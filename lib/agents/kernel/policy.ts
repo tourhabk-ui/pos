@@ -18,6 +18,8 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
+import { LLM_BUDGET_DENY_REASON, readBudgetState, recordBudgetStop } from './llm-budget';
 import type { PolicyContext, PolicyVerdict, TrustedPrincipal } from './types';
 
 export interface CapabilityEntry {
@@ -30,6 +32,13 @@ export interface CapabilityEntry {
    * null — разрешено; строка — причина отказа.
    */
   precommit?: (ctx: PolicyContext) => Promise<string | null>;
+  /**
+   * Исполнитель зовёт модель (PR 1b серии «ядро»). Пока закрыт суточный стоп
+   * трат LLM, допуск (admission) отвечает deny с code 'llm_budget', и
+   * вызывающий откладывает действие, а не отклоняет его навсегда.
+   * Ставится по коду исполнителя, не по названию.
+   */
+  spendsLlm?: boolean;
 }
 
 /** Оператор владеет туром — единственный источник правды operator_tours. */
@@ -111,9 +120,13 @@ export const CAPABILITY_REGISTRY: Readonly<Record<string, CapabilityEntry>> = {
     principalTypes: ['admin', 'cron'],
     reason: 'предупреждение оператору: запись в лог + Telegram владельцу, мутаций нет',
   },
+  // spendsLlm — по коду исполнителя (PR 1b, 29.11): модель зовут ровно эти
+  // четыре — initiative-executor (ui_copy_change, prompt_optimize) и
+  // handlers/code-change-executor (code_change, new_page_create).
   'initiative.ui_copy_change': {
     principalTypes: ['admin', 'cron'],
     reason: 'AI-переписывание описаний туров: обратимо, тот же класс действий давно делает Editor по крону',
+    spendsLlm: true,
   },
   'initiative.price_change': {
     principalTypes: ['admin', 'cron'],
@@ -126,6 +139,7 @@ export const CAPABILITY_REGISTRY: Readonly<Record<string, CapabilityEntry>> = {
   'initiative.prompt_optimize': {
     principalTypes: ['admin', 'cron'],
     reason: 'пишет инсайты в agent_memory: не исполняет, только предлагает',
+    spendsLlm: true,
   },
   'initiative.tour_suspend': {
     principalTypes: ['admin', 'cron'],
@@ -134,10 +148,12 @@ export const CAPABILITY_REGISTRY: Readonly<Record<string, CapabilityEntry>> = {
   'initiative.code_change': {
     principalTypes: ['admin', 'cron'],
     reason: 'готовит draft PR: решение принимает человек мержем — это и есть единственный human gate',
+    spendsLlm: true,
   },
   'initiative.new_page_create': {
     principalTypes: ['admin', 'cron'],
     reason: 'готовит draft PR новой страницы: решение принимает человек мержем',
+    spendsLlm: true,
   },
 };
 
@@ -162,6 +178,28 @@ export const FORBIDDEN_CAPABILITIES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Отказ по суточному стопу LLM или null. Сумма и порог — из одного снимка.
+ * Снимок не прочитался — null: «не смог прочитать» стопом не считается, как
+ * у самого стопа. Факт закрытия пишется в ядро фоном, тем же single-flight и
+ * троттлингом, что у пути стопа (PR 1a): партия sweep до 50 строк даёт не
+ * больше одной записи на процесс за окно.
+ */
+async function llmBudgetVerdict(): Promise<PolicyVerdict | null> {
+  let snap: Awaited<ReturnType<typeof readBudgetState>>;
+  try {
+    snap = await readBudgetState();
+  } catch (err) {
+    console.error('[policy] снимок бюджета LLM не прочитан — допуск без проверки бюджета:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+  if (!snap.stopped) return null;
+  void recordBudgetStop({ limitUsd: snap.limitUsd, trigger: 'gate' }).catch((err: unknown) => {
+    console.error('[policy] закрытие стопа LLM не записано:', err instanceof Error ? err.message : String(err));
+  });
+  return { decision: 'deny', reason: LLM_BUDGET_DENY_REASON(snap.spentUsd, snap.limitUsd), code: 'llm_budget' };
+}
+
+/**
  * Решение policy по контексту. unknown → deny (fail-closed), forbidden →
  * deny с причиной запрета; pre_commit дополнительно читает текущее
  * состояние ресурса. Решение вычисляется заново на каждой фазе — между
@@ -183,6 +221,12 @@ export async function decidePolicy(ctx: PolicyContext): Promise<PolicyVerdict> {
       decision: 'deny',
       reason: `principal типа '${ctx.principal.type}' не вправе звать '${ctx.capability}'`,
     };
+  }
+  // Суточный стоп LLM — только на допуске. pre_commit бюджет не проверяет:
+  // там задача уже захвачена, и отказ увёл бы одобренное в failed_terminal.
+  if (ctx.phase === 'admission' && entry.spendsLlm && llmBudgetKernelEnabled()) {
+    const stop = await llmBudgetVerdict();
+    if (stop) return stop;
   }
   if (ctx.phase === 'pre_commit' && entry.precommit) {
     try {
