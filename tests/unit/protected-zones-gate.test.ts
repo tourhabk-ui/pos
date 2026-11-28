@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { writesTo } from '../helpers/sql-table';
 import {
   PROTECTED_ZONES,
   PR_CHECK_WORKFLOW,
@@ -592,6 +593,10 @@ describe('вход, роли, комиссия и холд — в зонах (с
       'lib/security/timing-safe.ts': 'lib-auth',
       'lib/auth/server-owned-preferences.ts': 'auth-doors',
       'lib/payments/cloudpayments-body.ts': 'payments',
+      'app/api/admin/users/[id]/route.ts': 'lib-auth',
+      'app/api/profile/route.ts': 'auth-doors',
+      'app/hub/tourist/profile/_ProfileClient.tsx': 'auth-doors',
+      'components/operator/ForcePasswordChangeBanner.tsx': 'auth-doors',
     };
     for (const [file, zone] of Object.entries(expected)) {
       expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
@@ -665,18 +670,29 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * делу — файл подписывает JWT или ставит cookie auth_token. Такой файл вне
    * зон входа и токена — красный, где бы он ни лежал.
    */
-  it('каждый файл, который подписывает JWT или ставит auth_token, — в зоне входа или токена', () => {
-    const ISSUES = /new SignJWT|\bcreateToken\(|cookies\.set\(\s*['"]auth_token['"]\s*,(?!\s*['"]['"])/;
-    const hits: string[] = [];
+  /** Весь исполняемый код репозитория: lib, app, components, scripts — любые js/ts. */
+  const codeFiles = (): string[] => {
+    const files: string[] = [];
     const walk = (rel: string) => {
       for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
+        if (e.name === 'node_modules') continue;
         const p = `${rel}/${e.name}`;
         if (e.isDirectory()) walk(p);
-        else if (/\.tsx?$/.test(e.name) && ISSUES.test(read(p))) hits.push(p);
+        else if (/\.(?:[cm]?[jt]sx?)$/.test(e.name)) files.push(p);
       }
     };
-    walk('lib');
-    walk('app');
+    for (const root of ['lib', 'app', 'components', 'scripts']) walk(root);
+    return files;
+  };
+  const filesMatching = (re: RegExp | ((src: string) => boolean)): string[] =>
+    codeFiles().filter((f) => (typeof re === 'function' ? re(read(f)) : re.test(read(f))));
+
+  it('каждый файл, который подписывает JWT или ставит auth_token, — в зоне входа или токена', () => {
+    // Любой получатель .set (response.cookies, await cookies(), store) и
+    // объектная форма { name: 'auth_token', ... } — ревью PR 3833, 28.11.
+    const ISSUES =
+      /new SignJWT|\bcreateToken\(|\.set\(\s*['"]auth_token['"]\s*,(?!\s*['"]['"])|\.set\(\s*\{[^{}]*\bname:\s*['"]auth_token['"]/;
+    const hits = filesMatching(ISSUES);
     expect(hits.length).toBeGreaterThan(8);
     // Выход из аккаунта (cookie сбрасывается пустой строкой) — не дверь входа.
     expect(hits).not.toContain('app/api/user/delete/route.ts');
@@ -691,18 +707,10 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * оператор», срок удержания) проходит без слова владельца.
    */
   it('каждый файл, который считает возврат или двигает деньги в tour_payments / operator_payouts, — в зоне платежей', () => {
-    const MONEY =
-      /\brecordRefundDue\(|\bcomputeTourRefund\(|(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(public\.)?(tour_payments|operator_payouts|operator_commissions)\b/;
-    const hits: string[] = [];
-    const walk = (rel: string) => {
-      for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
-        const p = `${rel}/${e.name}`;
-        if (e.isDirectory()) walk(p);
-        else if (/\.tsx?$/.test(e.name) && MONEY.test(read(p))) hits.push(p);
-      }
-    };
-    walk('lib');
-    walk('app');
+    // Запись — в любом регистре, с кавычками, схемой и ONLY (tests/helpers/sql-table).
+    const WRITES = ['tour_payments', 'operator_payouts', 'operator_commissions'].map((t) => writesTo(t));
+    const CALLS = /\brecordRefundDue\(|\bcomputeTourRefund\(/;
+    const hits = filesMatching((src) => CALLS.test(src) || WRITES.some((re) => re.test(src)));
     expect(hits).toContain('app/api/cron/payouts/route.ts');
     expect(hits).toContain('lib/bookings/booking.service.ts');
     // INSERT строки HELD — каноническая дверь холда, сторож обязан её видеть.
@@ -718,20 +726,37 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * `verifiedOrigin` в обработчике проходит без слова владельца.
    */
   it('каждый файл, который сверяет вебхук MAX или выдаёт вход через MAX, — в зоне входа', () => {
-    const MAX_LOGIN = /\bisVerifiedMaxWebhook\(|\bclaimMaxLoginSession\(|\bconfirmMaxLoginSession\(/;
-    const hits: string[] = [];
-    const walk = (rel: string) => {
-      for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
-        const p = `${rel}/${e.name}`;
-        if (e.isDirectory()) walk(p);
-        else if (/\.tsx?$/.test(e.name) && MAX_LOGIN.test(read(p))) hits.push(p);
-      }
-    };
-    walk('lib');
-    walk('app');
+    const hits = filesMatching(/\bisVerifiedMaxWebhook\(|\bclaimMaxLoginSession\(|\bconfirmMaxLoginSession\(/);
     expect(hits).toContain('app/api/max/kuzmich/route.ts');
     const outside = hits.filter((f) => !ids(f).some((z) => z === 'messenger-login' || z === 'auth-doors'));
     expect(outside, 'вход через MAX вне зоны').toEqual([]);
+  });
+
+  /**
+   * Двери зонированных функций (ревью PR 3833, 28.11): вызов смены роли
+   * админом и фильтра серверных ключей профиля — только в зоне. Иначе PR
+   * возвращает прямую запись роли или preferences мимо нетронутой библиотеки.
+   */
+  it('каждый файл, который зовёт смену роли или фильтр preferences, — в зоне', () => {
+    const roleChange = filesMatching(/\bapplyAdminRoleChange\(/);
+    expect(roleChange).toContain('app/api/admin/users/[id]/route.ts');
+    expect(roleChange.filter((f) => !ids(f).includes('lib-auth'))).toEqual([]);
+    const prefs = filesMatching(/\buserPreferencesSql\(/);
+    expect(prefs).toContain('app/api/profile/route.ts');
+    expect(prefs.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
+  });
+
+  /** Формы пароля вне app/api: куда бы ни ушёл fetch смены или ввода пароля — файл в зоне входа. */
+  it('каждая форма, которая шлёт пароль на дверь входа, — в зоне входа', () => {
+    const PASSWORD_DOOR =
+      /['"`]\/api\/(?:auth\/(?:signin|login|register[a-z-]*|change-password|reset-password|forgot-password)|tourist\/profile\/password|partners\/register)\b/;
+    const forms = codeFiles()
+      .filter((f) => !f.startsWith('app/api/') && /\.[jt]sx$/.test(f))
+      .filter((f) => PASSWORD_DOOR.test(read(f)));
+    expect(forms).toEqual(
+      expect.arrayContaining(['app/hub/tourist/profile/_ProfileClient.tsx', 'components/operator/ForcePasswordChangeBanner.tsx']),
+    );
+    expect(forms.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
   });
 
   it('roles и прочие серверные ключи preferences клиент не присылает', () => {

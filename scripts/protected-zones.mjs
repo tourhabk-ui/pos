@@ -106,6 +106,9 @@ export const PROTECTED_ZONES = Object.freeze([
       'app/api/roles/**',
       // Выпуск токена администратором мимо дверей входа (ревью PR 3833).
       'app/api/admin/auth/issue-token/**',
+      // Ревью PR 3833 (28.11): единственная дверь смены роли админом
+      // (applyAdminRoleChange) и создания пользователя с ролью.
+      'app/api/admin/users/**',
     ],
     reason:
       'Выпуск и проверка JWT, проверка роли за роутами, какая роль попадает в токен, и сравнение секретов: ошибка здесь открывает чужие кабинеты и админку.',
@@ -138,6 +141,13 @@ export const PROTECTED_ZONES = Object.freeze([
       // Ревью PR 3833: какие ключи preferences (roles!) клиент не может
       // прислать в профиль — по roles switch-role выдаёт новый JWT.
       'lib/auth/server-owned-preferences.ts',
+      // Её единственная дверь — PUT профиля (userPreferencesSql).
+      'app/api/profile/**',
+      // Формы, где человек вводит пароль вне app/auth: смена пароля туриста
+      // и баннер принудительной смены пароля оператора. Подменённый адрес
+      // fetch — пароли на чужой хост.
+      'app/hub/tourist/profile/_ProfileClient.tsx',
+      'components/operator/ForcePasswordChangeBanner.tsx',
       'lib/partners/messenger-login.ts',
       'app/api/partners/register/**',
       'app/api/tourist/profile/password/**',
