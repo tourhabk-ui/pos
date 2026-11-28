@@ -109,6 +109,9 @@ export const PROTECTED_ZONES = Object.freeze([
       // Ревью PR 3833 (28.11): единственная дверь смены роли админом
       // (applyAdminRoleChange) и создания пользователя с ролью.
       'app/api/admin/users/**',
+      // Писатель preferences.roles и users.role при приёме приглашения в
+      // команду оператора и снятии роли — по ним switch-role выдаёт JWT.
+      'lib/operators/team.ts',
     ],
     reason:
       'Выпуск и проверка JWT, проверка роли за роутами, какая роль попадает в токен, и сравнение секретов: ошибка здесь открывает чужие кабинеты и админку.',
@@ -143,6 +146,14 @@ export const PROTECTED_ZONES = Object.freeze([
       'lib/auth/server-owned-preferences.ts',
       // Её единственная дверь — PUT профиля (userPreferencesSql).
       'app/api/profile/**',
+      // Двери админки, которые заводят пользователя с паролем, выпускают
+      // ссылку сброса («вход в чужой кабинет на один раз») или привязывают
+      // вход через мессенджер к карточке партнёра; приём приглашения в команду.
+      'app/api/admin/operators/create/**',
+      'app/api/admin/operators/[id]/account/**',
+      'app/api/admin/operators/[id]/reset-link/**',
+      'app/api/admin/operators/[id]/messenger-login/**',
+      'app/api/team/join/**',
       // Формы, где человек вводит пароль вне app/auth: смена пароля туриста
       // и баннер принудительной смены пароля оператора. Подменённый адрес
       // fetch — пароли на чужой хост.
@@ -178,6 +189,10 @@ export const PROTECTED_ZONES = Object.freeze([
       // Ревью PR 3833: разбор тела уведомления CloudPayments — его InvoiceId
       // и Amount решают, какую бронь оплатить.
       'lib/payments/cloudpayments-body.ts',
+      // Агентская комиссия: ставка, сумма и выплата агенту, и её двери.
+      'lib/payments/agent-commission.ts',
+      'app/api/admin/agent-commission/**',
+      'app/api/agent/commissions/**',
       // Ревью PR 3833: денежный путь обратно — сумма возврата, долг возврата,
       // гейт «отменена / не отменена» для возврата и выплаты оператору, и их
       // двери в админке.

@@ -597,6 +597,13 @@ describe('вход, роли, комиссия и холд — в зонах (с
       'app/api/profile/route.ts': 'auth-doors',
       'app/hub/tourist/profile/_ProfileClient.tsx': 'auth-doors',
       'components/operator/ForcePasswordChangeBanner.tsx': 'auth-doors',
+      'lib/operators/team.ts': 'lib-auth',
+      'app/api/admin/operators/create/route.ts': 'auth-doors',
+      'app/api/admin/operators/[id]/account/route.ts': 'auth-doors',
+      'app/api/admin/operators/[id]/reset-link/route.ts': 'auth-doors',
+      'app/api/admin/operators/[id]/messenger-login/route.ts': 'auth-doors',
+      'app/api/team/join/[token]/route.ts': 'auth-doors',
+      'lib/payments/agent-commission.ts': 'payments',
     };
     for (const [file, zone] of Object.entries(expected)) {
       expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
@@ -628,6 +635,12 @@ describe('вход, роли, комиссия и холд — в зонах (с
     userPreferencesSql: 'auth-doors',
     SERVER_OWNED_PREFERENCE_KEYS: 'auth-doors',
     parseCloudPaymentsBody: 'payments',
+    generatePassword: 'auth-doors',
+    issuePasswordResetToken: 'auth-doors',
+    acceptInvite: 'lib-auth',
+    commissionAmount: 'payments',
+    classifySale: 'payments',
+    payableForRequest: 'payments',
     validatePassword: 'auth-doors',
     linkMessengerLogin: 'auth-doors',
     linkMessengerLoginToPartner: 'auth-doors',
@@ -642,19 +655,28 @@ describe('вход, роли, комиссия и холд — в зонах (с
     notCancelledBookingSql: 'payments',
   };
 
-  const definedIn = (name: string): string[] => {
-    const hits: string[] = [];
-    const re = new RegExp(`export\\s+(async\\s+)?function\\s+${name}\\b|export\\s+const\\s+${name}\\b`);
+  /** Исходники lib и app — читаются один раз на все функции. */
+  let libAppSources: Array<[string, string]> | undefined;
+  const sourcesOfLibApp = (): Array<[string, string]> => {
+    if (libAppSources) return libAppSources;
+    const out: Array<[string, string]> = [];
     const walk = (rel: string) => {
       for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
         const p = `${rel}/${e.name}`;
         if (e.isDirectory()) walk(p);
-        else if (/\.tsx?$/.test(e.name) && re.test(read(p))) hits.push(p);
+        else if (/\.tsx?$/.test(e.name)) out.push([p, read(p)]);
       }
     };
     walk('lib');
     walk('app');
-    return hits;
+    return (libAppSources = out);
+  };
+
+  const definedIn = (name: string): string[] => {
+    const re = new RegExp(`export\\s+(async\\s+)?function\\s+${name}\\b|export\\s+const\\s+${name}\\b`);
+    return sourcesOfLibApp()
+      .filter(([, src]) => re.test(src))
+      .map(([p]) => p);
   };
 
   it('проверка токена и ролей, комиссия и холд определены только в своей зоне', () => {
@@ -684,8 +706,11 @@ describe('вход, роли, комиссия и холд — в зонах (с
     for (const root of ['lib', 'app', 'components', 'scripts']) walk(root);
     return files;
   };
-  const filesMatching = (re: RegExp | ((src: string) => boolean)): string[] =>
-    codeFiles().filter((f) => (typeof re === 'function' ? re(read(f)) : re.test(read(f))));
+  let codeSources: Array<[string, string]> | undefined;
+  const filesMatching = (re: RegExp | ((src: string) => boolean)): string[] => {
+    codeSources ??= codeFiles().map((f) => [f, read(f)]);
+    return codeSources.filter(([, src]) => (typeof re === 'function' ? re(src) : re.test(src))).map(([f]) => f);
+  };
 
   it('каждый файл, который подписывает JWT или ставит auth_token, — в зоне входа или токена', () => {
     // Любой получатель .set (response.cookies, await cookies(), store) и
@@ -708,14 +733,18 @@ describe('вход, роли, комиссия и холд — в зонах (с
    */
   it('каждый файл, который считает возврат или двигает деньги в tour_payments / operator_payouts, — в зоне платежей', () => {
     // Запись — в любом регистре, с кавычками, схемой и ONLY (tests/helpers/sql-table).
-    const WRITES = ['tour_payments', 'operator_payouts', 'operator_commissions'].map((t) => writesTo(t));
-    const CALLS = /\brecordRefundDue\(|\bcomputeTourRefund\(/;
+    const WRITES = ['tour_payments', 'operator_payouts', 'operator_commissions', 'commission_payouts', 'agent_payout_items'].map(
+      (t) => writesTo(t),
+    );
+    // Ставка агента пишется в partners: ловим её поле, а не всю таблицу.
+    const CALLS = /\brecordRefundDue\(|\bcomputeTourRefund\(|\bagent_commission_rate\s*=/i;
     const hits = filesMatching((src) => CALLS.test(src) || WRITES.some((re) => re.test(src)));
     expect(hits).toContain('app/api/cron/payouts/route.ts');
     expect(hits).toContain('lib/bookings/booking.service.ts');
     // INSERT строки HELD — каноническая дверь холда, сторож обязан её видеть.
     expect(hits).toContain('lib/payments/hold-tour-payment.ts');
     expect(hits).toContain('lib/payments/commission.ts');
+    expect(hits).toContain('lib/payments/agent-commission.ts');
     const outside = hits.filter((f) => !ids(f).includes('payments'));
     expect(outside, 'денежный путь вне зоны').toEqual([]);
   });
@@ -744,6 +773,21 @@ describe('вход, роли, комиссия и холд — в зонах (с
     const prefs = filesMatching(/\buserPreferencesSql\(/);
     expect(prefs).toContain('app/api/profile/route.ts');
     expect(prefs.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
+  });
+
+  /**
+   * Писатели ролей (ревью PR 3833, 28.11): файл, который пишет users.role или
+   * preferences.roles, — в зоне токена или входа, и дверь, которая заводит
+   * пароль или ссылку сброса, — в зоне входа.
+   */
+  it('каждый файл, который пишет роль или выпускает пароль и ссылку сброса, — в зоне', () => {
+    const ROLE_WRITE = /jsonb_set\([^)]*'\{roles\}'|update\s+(?:"?public"?\.)?"?users"?\s+set\b[^;`]*?\brole\s*=/i;
+    const roleWriters = filesMatching(ROLE_WRITE);
+    expect(roleWriters).toEqual(expect.arrayContaining(['lib/operators/team.ts', 'lib/auth/admin-role-change.ts']));
+    expect(roleWriters.filter((f) => !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors'))).toEqual([]);
+    const passwordIssuers = filesMatching(/\bissuePasswordResetToken\(|\bgeneratePassword\(/);
+    expect(passwordIssuers).toContain('app/api/admin/operators/[id]/reset-link/route.ts');
+    expect(passwordIssuers.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
   });
 
   /** Формы пароля вне app/api: куда бы ни ушёл fetch смены или ввода пароля — файл в зоне входа. */
