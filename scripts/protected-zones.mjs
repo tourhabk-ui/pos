@@ -275,6 +275,16 @@ export const PROTECTED_ZONES = Object.freeze([
       // целиком (выбор владельца 26.11 «1»): ветку входа из него не вынести
       // без правки самого бота.
       'app/api/max/kuzmich/**',
+      // Ревью PR 3833 (28.11): Telegram-половина того же механизма — ссылка
+      // привязки, её HMAC-токен, ветка /start link_ в вебхуке, которая пишет
+      // users.telegram_id (по нему /api/auth/telegram выдаёт вход), и сверка
+      // секрета вебхука.
+      'app/api/telegram/connect/**',
+      'app/api/telegram/webhook/**',
+      // Админ-бот Telegram: та же сверка секрета пускает к /leads с ПД и /post.
+      'app/api/telegram/admin/**',
+      'lib/telegram/connect-token.ts',
+      'lib/telegram/webhook-secret.ts',
     ],
     reason:
       'Проверка подписи initData мини-приложения (lib/miniapp/init-data.ts, 31.10, план CHAT_MINIAPPS_PLAN §6.2): по ней выдаётся вход в кабинет из мессенджера, ослабленная сверка или окно уводят вход в чужой кабинет. Секрет в адресе подписки MAX — единственное, что отличает настоящий вызов MAX от подделанного bot_started с чужим max_user_id, а по нему выдаётся вход в аккаунт (security-ревью #961). Тот же класс, что lib/auth.ts: ослабленная сверка или подменённый адрес вебхука уводят вход в чужой кабинет. Внесён аудитом 15.10 (ZONES, S-3).',

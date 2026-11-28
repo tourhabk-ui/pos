@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { writesTo } from '../helpers/sql-table';
+import { tableRef, writesTo } from '../helpers/sql-table';
 import {
   PROTECTED_ZONES,
   PR_CHECK_WORKFLOW,
@@ -604,6 +604,11 @@ describe('вход, роли, комиссия и холд — в зонах (с
       'app/api/admin/operators/[id]/messenger-login/route.ts': 'auth-doors',
       'app/api/team/join/[token]/route.ts': 'auth-doors',
       'lib/payments/agent-commission.ts': 'payments',
+      'app/api/telegram/connect/route.ts': 'messenger-login',
+      'app/api/telegram/webhook/route.ts': 'messenger-login',
+      'app/api/telegram/admin/route.ts': 'messenger-login',
+      'lib/telegram/connect-token.ts': 'messenger-login',
+      'lib/telegram/webhook-secret.ts': 'messenger-login',
     };
     for (const [file, zone] of Object.entries(expected)) {
       expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
@@ -647,6 +652,10 @@ describe('вход, роли, комиссия и холд — в зонах (с
     claimMaxLoginSession: 'auth-doors',
     confirmMaxLoginSession: 'auth-doors',
     isVerifiedMaxWebhook: 'messenger-login',
+    generateConnectToken: 'messenger-login',
+    verifyConnectToken: 'messenger-login',
+    buildConnectLink: 'messenger-login',
+    verifyWebhookSecret: 'messenger-login',
     recordCommissionFromBooking: 'payments',
     holdTourPayment: 'payments',
     computeTourRefund: 'payments',
@@ -755,8 +764,12 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * `verifiedOrigin` в обработчике проходит без слова владельца.
    */
   it('каждый файл, который сверяет вебхук MAX или выдаёт вход через MAX, — в зоне входа', () => {
-    const hits = filesMatching(/\bisVerifiedMaxWebhook\(|\bclaimMaxLoginSession\(|\bconfirmMaxLoginSession\(/);
-    expect(hits).toContain('app/api/max/kuzmich/route.ts');
+    const hits = filesMatching(
+      /\bisVerifiedMaxWebhook\(|\bclaimMaxLoginSession\(|\bconfirmMaxLoginSession\(|\b(?:generate|verify)ConnectToken\(|\bbuildConnectLink\(|\bverifyWebhookSecret\(/,
+    );
+    expect(hits).toEqual(
+      expect.arrayContaining(['app/api/max/kuzmich/route.ts', 'app/api/telegram/connect/route.ts', 'app/api/telegram/webhook/route.ts']),
+    );
     const outside = hits.filter((f) => !ids(f).some((z) => z === 'messenger-login' || z === 'auth-doors'));
     expect(outside, 'вход через MAX вне зоны').toEqual([]);
   });
@@ -781,10 +794,33 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * пароль или ссылку сброса, — в зоне входа.
    */
   it('каждый файл, который пишет роль или выпускает пароль и ссылку сброса, — в зоне', () => {
-    const ROLE_WRITE = /jsonb_set\([^)]*'\{roles\}'|update\s+(?:"?public"?\.)?"?users"?\s+set\b[^;`]*?\brole\s*=/i;
+    // Путь '{roles}' в jsonb_set, roles в jsonb_build_object, и INSERT / UPDATE /
+    // upsert users со столбцом role — в любом регистре, с ONLY, схемой и кавычками.
+    const ROLE_WRITE = new RegExp(
+      String.raw`'\{roles\}'|jsonb_build_object\(\s*'roles'|\b(?:insert\s+into|update)\s+${tableRef('users')}[^;\`]*?\brole\b`,
+      'i',
+    );
+    for (const sample of [
+      "UPDATE users SET preferences = jsonb_set(COALESCE(preferences, '{}'), '{roles}', $1)",
+      'INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)',
+      "insert into users (email, role) values ($1, 'x') on conflict (email) do update set role = 'x'",
+      'UPDATE ONLY "public"."users" SET role = $1',
+      "preferences || jsonb_build_object('roles', $1)",
+    ])
+      expect(ROLE_WRITE.test(sample), sample).toBe(true);
     const roleWriters = filesMatching(ROLE_WRITE);
-    expect(roleWriters).toEqual(expect.arrayContaining(['lib/operators/team.ts', 'lib/auth/admin-role-change.ts']));
-    expect(roleWriters.filter((f) => !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors'))).toEqual([]);
+    expect(roleWriters).toEqual(
+      expect.arrayContaining([
+        'lib/operators/team.ts',
+        'lib/auth/admin-role-change.ts',
+        'app/api/roles/route.ts',
+        'app/api/auth/register/route.ts',
+        'app/api/admin/users/create-agent/route.ts',
+      ]),
+    );
+    expect(
+      roleWriters.filter((f) => !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'messenger-login')),
+    ).toEqual([]);
     const passwordIssuers = filesMatching(/\bissuePasswordResetToken\(|\bgeneratePassword\(/);
     expect(passwordIssuers).toContain('app/api/admin/operators/[id]/reset-link/route.ts');
     expect(passwordIssuers.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
