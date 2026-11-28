@@ -112,6 +112,25 @@ export const PROTECTED_ZONES = Object.freeze([
       // Писатель preferences.roles и users.role при приёме приглашения в
       // команду оператора и снятии роли — по ним switch-role выдаёт JWT.
       'lib/operators/team.ts',
+      // Ревью PR 3833 (28.11, восьмой проход): остальная папка lib/auth —
+      // секрет кронов (verifyCronSecret), роль за страницами кабинетов
+      // (requirePageRole), допуск агента (requireApprovedAgent), роль
+      // в сессии и помощники ролей кабинетов. Тест следит, чтобы каждый
+      // файл lib/auth стоял в lib-auth или auth-doors.
+      'lib/auth/agent-approval.ts',
+      'lib/auth/agent-role.ts',
+      'lib/auth/cron.ts',
+      'lib/auth/gear-helpers.ts',
+      'lib/auth/guide-helpers.ts',
+      'lib/auth/operator-helpers.ts',
+      'lib/auth/partner-profile.ts',
+      'lib/auth/register-link.ts',
+      'lib/auth/role-routes.ts',
+      'lib/auth/server-page.ts',
+      'lib/auth/session-record.ts',
+      'lib/auth/session-state.ts',
+      'lib/auth/stay-helpers.ts',
+      'lib/auth/tourist-helpers.ts',
     ],
     reason:
       'Выпуск и проверка JWT, проверка роли за роутами, какая роль попадает в токен, и сравнение секретов: ошибка здесь открывает чужие кабинеты и админку.',

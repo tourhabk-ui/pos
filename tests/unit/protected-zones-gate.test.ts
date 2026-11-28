@@ -52,7 +52,7 @@ const bodyWith = (...lines: string[]) =>
 
 describe('решение по PR: граничные случаи', () => {
   it('PR без зоны — зелёный', () => {
-    const v = judgeZones({ files: [code('lib/places/aliases.ts'), code('lib/auth/role-routes.ts')], body: '' });
+    const v = judgeZones({ files: [code('lib/places/aliases.ts'), code('lib/account/erase.ts')], body: '' });
     expect(v.outcome).toBe('clean');
     expect(formatVerdict(v).exitCode).toBe(0);
   });
@@ -609,6 +609,10 @@ describe('вход, роли, комиссия и холд — в зонах (с
       'app/api/telegram/admin/route.ts': 'messenger-login',
       'lib/telegram/connect-token.ts': 'messenger-login',
       'lib/telegram/webhook-secret.ts': 'messenger-login',
+      'lib/auth/cron.ts': 'lib-auth',
+      'lib/auth/server-page.ts': 'lib-auth',
+      'lib/auth/agent-approval.ts': 'lib-auth',
+      'lib/auth/session-state.ts': 'lib-auth',
     };
     for (const [file, zone] of Object.entries(expected)) {
       expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
@@ -630,6 +634,22 @@ describe('вход, роли, комиссия и холд — в зонах (с
     expect(files.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
   });
 
+  it('каждый файл под lib/auth — в зоне токена или входа', () => {
+    const files: string[] = [];
+    const walk = (rel: string) => {
+      for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
+        const p = `${rel}/${e.name}`;
+        if (e.isDirectory()) walk(p);
+        else files.push(p);
+      }
+    };
+    walk('lib/auth');
+    expect(files.length).toBeGreaterThan(20);
+    expect(
+      files.filter((f) => !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'public-api-routes')),
+    ).toEqual([]);
+  });
+
   /** Функция → зона, где она обязана жить: проверка токена, роли, комиссия, холд. */
   const GUARDED: Record<string, string> = {
     verifyToken: 'lib-auth',
@@ -643,6 +663,10 @@ describe('вход, роли, комиссия и холд — в зонах (с
     generatePassword: 'auth-doors',
     issuePasswordResetToken: 'auth-doors',
     acceptInvite: 'lib-auth',
+    verifyCronSecret: 'lib-auth',
+    getCronSecret: 'lib-auth',
+    requirePageRole: 'lib-auth',
+    requireApprovedAgent: 'lib-auth',
     commissionAmount: 'payments',
     classifySale: 'payments',
     payableForRequest: 'payments',
@@ -821,6 +845,31 @@ describe('вход, роли, комиссия и холд — в зонах (с
     expect(
       roleWriters.filter((f) => !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'messenger-login')),
     ).toEqual([]);
+    // Запись preferences целиком (`SET preferences = $1::jsonb`) тоже решает
+    // роль: preferences.roles читает switch-role (ревью PR 3833, 28.11).
+    const PREFS_WRITE = new RegExp(
+      String.raw`\b(?:insert\s+into|update)\s+${tableRef('users')}[^;\`]*?\bpreferences\b`,
+      'i',
+    );
+    for (const sample of [
+      'UPDATE users SET preferences = $1::jsonb WHERE id = $2',
+      'update only public."users" set preferences = preferences || $1',
+      'INSERT INTO users (email, preferences) VALUES ($1, $2)',
+    ])
+      expect(PREFS_WRITE.test(sample), sample).toBe(true);
+    // Удаление аккаунта только обнуляет preferences — роль снимает, не выдаёт.
+    // Файл большой и живой, поэтому не в зоне; сторож держит его запись ровно '{}'.
+    const ERASE = 'lib/account/erase.ts';
+    const prefsWriters = filesMatching(PREFS_WRITE);
+    expect(prefsWriters).toEqual(expect.arrayContaining(['app/api/auth/change-password/route.ts', ERASE]));
+    expect(
+      prefsWriters.filter(
+        (f) => f !== ERASE && !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'messenger-login'),
+      ),
+    ).toEqual([]);
+    const eraseSrc = read(ERASE);
+    const erasePrefs = [...eraseSrc.matchAll(/(?<![\w.])preferences\b(?!_)[^,\n]*/g)].map((m) => m[0].trim());
+    expect(erasePrefs).toEqual(["preferences = '{}'::jsonb"]);
     const passwordIssuers = filesMatching(/\bissuePasswordResetToken\(|\bgeneratePassword\(/);
     expect(passwordIssuers).toContain('app/api/admin/operators/[id]/reset-link/route.ts');
     expect(passwordIssuers.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
