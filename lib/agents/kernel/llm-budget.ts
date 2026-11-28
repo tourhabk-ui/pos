@@ -25,6 +25,7 @@
 import { pool } from '@/lib/db-pool';
 import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
 import { readLlmSpendWithDayKey } from '@/lib/ai/anon-chat-guard';
+import { readDailyBudgetSnapshot } from '@/lib/ai/daily-spend-gate';
 import { appendEvent, claimTaskById, createTask, transition } from './kernel';
 
 export const LLM_BUDGET_CAPABILITY = 'llm.budget_stop';
@@ -40,6 +41,16 @@ const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function LLM_BUDGET_DENY_REASON(spentUsd: number, limitUsd: number): string {
   return `дневной бюджет LLM сайта исчерпан (потрачено $${spentUsd.toFixed(2)} из $${limitUsd.toFixed(2)}); `
     + 'действие, которое тратит ИИ, отклонено до 00:00 UTC. Лимит — AI_DAILY_BUDGET_USD';
+}
+
+/**
+ * Снимок стопа для политики ядра (PR 1b): сумма, порог и закрыт ли — одним
+ * чтением, тем же, что у стопа (кэш 15 с). Не бросает по построению:
+ * отказ чтения суммы отдаёт последнее известное значение или 0, то есть
+ * «не смог прочитать» стопом не считается (daily-spend-gate).
+ */
+export async function readBudgetState(): Promise<{ spentUsd: number; limitUsd: number; stopped: boolean }> {
+  return readDailyBudgetSnapshot();
 }
 
 export interface BudgetStopResult {

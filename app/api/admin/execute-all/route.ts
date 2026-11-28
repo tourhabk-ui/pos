@@ -203,9 +203,9 @@ export async function POST(req: NextRequest) {
   // вызов ничего не задваивает по построению.
   try {
     const sweep = await sweepApprovedInitiatives({ type: 'admin', id: String(auth.userId ?? 'panel') }, hours);
-    const counts = { enqueued: 0, already_active: 0, already_done: 0, rejected: 0 };
+    const counts = { enqueued: 0, already_active: 0, already_done: 0, rejected: 0, deferred_budget: 0 };
     for (const o of sweep.outcomes) counts[o.outcome] += 1;
-    log.push(`sweep: ${sweep.scanned} approved → enqueued ${counts.enqueued}, active ${counts.already_active}, done ${counts.already_done}, rejected ${counts.rejected}`);
+    log.push(`sweep: ${sweep.scanned} approved → enqueued ${counts.enqueued}, active ${counts.already_active}, done ${counts.already_done}, rejected ${counts.rejected}, deferred_budget ${counts.deferred_budget}`);
 
     const rejectedDetails = sweep.outcomes
       .filter((o): o is Extract<typeof o, { outcome: 'rejected' }> => o.outcome === 'rejected')
@@ -215,6 +215,9 @@ export async function POST(req: NextRequest) {
       `<b>Volcano OS: инициативы поставлены в очередь</b>\n` +
       `Просмотрено: ${sweep.scanned} | В очередь: ${counts.enqueued} | Уже в работе: ${counts.already_active}\n` +
       `Уже исполнено: ${counts.already_done} | Отклонено policy: ${counts.rejected}` +
+      // Отложенные по суточному стопу LLM — числом, без причин по каждой:
+      // причина у всех одна, и её уже назвал алерт стопа.
+      (counts.deferred_budget ? `\nОтложено до открытия стопа: ${counts.deferred_budget}` : '') +
       (rejectedDetails.length ? `\n${rejectedDetails.join('\n')}` : '') +
       `\nИсполнит kernel worker; итоги — в панели Volcano OS.`
     );
