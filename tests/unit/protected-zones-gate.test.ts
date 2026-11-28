@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tableRef, writesTo } from '../helpers/sql-table';
+import { repoCodeFiles } from '../helpers/repo-code';
 import {
   PROTECTED_ZONES,
   PR_CHECK_WORKFLOW,
@@ -742,30 +743,29 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * зон входа и токена — красный, где бы он ни лежал.
    */
   /**
-   * Весь исполняемый код репозитория — любые js/ts от корня, с корневыми
-   * файлами и будущим pages/ (ревью PR 3833, 28.11: «где бы он ни лежал»
-   * должно совпадать с обходом). Вне обхода — зависимости, тесты, документы,
-   * архив, статика и служебные папки с точкой.
+   * Весь исполняемый код репозитория — общий обход tests/helpers/repo-code
+   * (ревью PR 3833, 28.11): пропуск только служебных каталогов верхнего
+   * уровня, поэтому app/.well-known, app/api/public и app/api/admin/migrations
+   * читаются, как и корневые файлы и будущий pages/.
    */
-  const NOT_CODE = new Set(['node_modules', 'tests', 'test', 'docs', '_archive', 'public', 'media', 'data', 'migrations']);
-  const codeFiles = (): string[] => {
-    const files: string[] = [];
-    const walk = (rel: string) => {
-      for (const e of readdirSync(rel ? join(ROOT, rel) : ROOT, { withFileTypes: true })) {
-        if (e.name.startsWith('.') || (e.isDirectory() && (NOT_CODE.has(e.name) || e.name === 'node_modules'))) continue;
-        const p = rel ? `${rel}/${e.name}` : e.name;
-        if (e.isDirectory()) walk(p);
-        else if (/\.(?:[cm]?[jt]sx?)$/.test(e.name)) files.push(p);
-      }
-    };
-    walk('');
-    return files;
-  };
+  const codeFiles = (): string[] => repoCodeFiles(ROOT);
   let codeSources: Array<[string, string]> | undefined;
   const filesMatching = (re: RegExp | ((src: string) => boolean)): string[] => {
     codeSources ??= codeFiles().map((f) => [f, read(f)]);
     return codeSources.filter(([, src]) => (typeof re === 'function' ? re(src) : re.test(src))).map(([f]) => f);
   };
+
+  it('обход сторожей видит глубокие папки с точкой, public и migrations', () => {
+    const files = codeFiles();
+    for (const f of [
+      'app/.well-known/oauth-authorization-server/route.ts',
+      'app/api/public/now/route.ts',
+      'app/api/admin/migrations/apply/route.ts',
+      'instrumentation.ts',
+      'contexts/AuthContext.tsx',
+    ])
+      expect(files, f).toContain(f);
+  });
 
   it('каждый файл, который подписывает JWT или ставит auth_token, — в зоне входа или токена', () => {
     // Любой получатель .set (response.cookies, await cookies(), store) и
