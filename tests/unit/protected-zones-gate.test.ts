@@ -613,6 +613,13 @@ describe('вход, роли, комиссия и холд — в зонах (с
       'lib/auth/server-page.ts': 'lib-auth',
       'lib/auth/agent-approval.ts': 'lib-auth',
       'lib/auth/session-state.ts': 'lib-auth',
+      'lib/max/admin-link.ts': 'messenger-login',
+      'lib/max/admin-actions.ts': 'messenger-login',
+      'lib/telegram/admin-link.ts': 'messenger-login',
+      'lib/telegram/admin-chat.ts': 'messenger-login',
+      'app/api/admin/max-link/route.ts': 'messenger-login',
+      'app/api/admin/telegram-link/route.ts': 'messenger-login',
+      'contexts/AuthContext.tsx': 'auth-doors',
     };
     for (const [file, zone] of Object.entries(expected)) {
       expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
@@ -680,6 +687,15 @@ describe('вход, роли, комиссия и холд — в зонах (с
     verifyConnectToken: 'messenger-login',
     buildConnectLink: 'messenger-login',
     verifyWebhookSecret: 'messenger-login',
+    ownsAdminSql: 'messenger-login',
+    issueAdminMaxLink: 'messenger-login',
+    consumeAdminMaxLink: 'messenger-login',
+    findMaxAdmin: 'messenger-login',
+    issueAdminTelegramLink: 'messenger-login',
+    consumeAdminTelegramLink: 'messenger-login',
+    findTelegramAdmin: 'messenger-login',
+    adminTelegramTokenFromStart: 'messenger-login',
+    telegramAdminCallbackGate: 'messenger-login',
     recordCommissionFromBooking: 'payments',
     holdTourPayment: 'payments',
     computeTourRefund: 'payments',
@@ -725,18 +741,24 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * делу — файл подписывает JWT или ставит cookie auth_token. Такой файл вне
    * зон входа и токена — красный, где бы он ни лежал.
    */
-  /** Весь исполняемый код репозитория: lib, app, components, scripts — любые js/ts. */
+  /**
+   * Весь исполняемый код репозитория — любые js/ts от корня, с корневыми
+   * файлами и будущим pages/ (ревью PR 3833, 28.11: «где бы он ни лежал»
+   * должно совпадать с обходом). Вне обхода — зависимости, тесты, документы,
+   * архив, статика и служебные папки с точкой.
+   */
+  const NOT_CODE = new Set(['node_modules', 'tests', 'test', 'docs', '_archive', 'public', 'media', 'data', 'migrations']);
   const codeFiles = (): string[] => {
     const files: string[] = [];
     const walk = (rel: string) => {
-      for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
-        if (e.name === 'node_modules') continue;
-        const p = `${rel}/${e.name}`;
+      for (const e of readdirSync(rel ? join(ROOT, rel) : ROOT, { withFileTypes: true })) {
+        if (e.name.startsWith('.') || (e.isDirectory() && (NOT_CODE.has(e.name) || e.name === 'node_modules'))) continue;
+        const p = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) walk(p);
         else if (/\.(?:[cm]?[jt]sx?)$/.test(e.name)) files.push(p);
       }
     };
-    for (const root of ['lib', 'app', 'components', 'scripts']) walk(root);
+    walk('');
     return files;
   };
   let codeSources: Array<[string, string]> | undefined;
@@ -789,7 +811,7 @@ describe('вход, роли, комиссия и холд — в зонах (с
    */
   it('каждый файл, который сверяет вебхук MAX или выдаёт вход через MAX, — в зоне входа', () => {
     const hits = filesMatching(
-      /\bisVerifiedMaxWebhook\(|\bclaimMaxLoginSession\(|\bconfirmMaxLoginSession\(|\b(?:generate|verify)ConnectToken\(|\bbuildConnectLink\(|\bverifyWebhookSecret\(/,
+      /\bisVerifiedMaxWebhook\(|\bclaimMaxLoginSession\(|\bconfirmMaxLoginSession\(|\b(?:generate|verify)ConnectToken\(|\bbuildConnectLink\(|\bverifyWebhookSecret\(|\b(?:ownsAdminSql|findMaxAdmin|findTelegramAdmin|consumeAdminMaxLink|consumeAdminTelegramLink|issueAdminMaxLink|issueAdminTelegramLink|telegramAdminCallbackGate)\(/,
     );
     expect(hits).toEqual(
       expect.arrayContaining(['app/api/max/kuzmich/route.ts', 'app/api/telegram/connect/route.ts', 'app/api/telegram/webhook/route.ts']),
@@ -821,7 +843,7 @@ describe('вход, роли, комиссия и холд — в зонах (с
     // Путь '{roles}' в jsonb_set, roles в jsonb_build_object, и INSERT / UPDATE /
     // upsert users со столбцом role — в любом регистре, с ONLY, схемой и кавычками.
     const ROLE_WRITE = new RegExp(
-      String.raw`'\{roles\}'|jsonb_build_object\(\s*'roles'|\b(?:insert\s+into|update)\s+${tableRef('users')}[^;\`]*?\brole\b`,
+      String.raw`'\{roles\}'|jsonb_build_object\(\s*'roles'|\b(?:insert\s+into|update|merge\s+into|copy)\s+${tableRef('users')}[^;\`]*?\brole\b`,
       'i',
     );
     for (const sample of [
@@ -830,6 +852,8 @@ describe('вход, роли, комиссия и холд — в зонах (с
       "insert into users (email, role) values ($1, 'x') on conflict (email) do update set role = 'x'",
       'UPDATE ONLY "public"."users" SET role = $1',
       "preferences || jsonb_build_object('roles', $1)",
+      "MERGE INTO users u USING (VALUES ($1::uuid)) v(id) ON u.id = v.id WHEN MATCHED THEN UPDATE SET role = 'admin'",
+      'COPY users (email, role) FROM STDIN',
     ])
       expect(ROLE_WRITE.test(sample), sample).toBe(true);
     const roleWriters = filesMatching(ROLE_WRITE);
@@ -848,13 +872,15 @@ describe('вход, роли, комиссия и холд — в зонах (с
     // Запись preferences целиком (`SET preferences = $1::jsonb`) тоже решает
     // роль: preferences.roles читает switch-role (ревью PR 3833, 28.11).
     const PREFS_WRITE = new RegExp(
-      String.raw`\b(?:insert\s+into|update)\s+${tableRef('users')}[^;\`]*?\bpreferences\b`,
+      String.raw`\b(?:insert\s+into|update|merge\s+into|copy)\s+${tableRef('users')}[^;\`]*?\bpreferences\b`,
       'i',
     );
     for (const sample of [
       'UPDATE users SET preferences = $1::jsonb WHERE id = $2',
       'update only public."users" set preferences = preferences || $1',
       'INSERT INTO users (email, preferences) VALUES ($1, $2)',
+      'merge into public.users u using v on u.id = v.id when matched then update set preferences = $1',
+      'copy "users" (email, preferences) from stdin',
     ])
       expect(PREFS_WRITE.test(sample), sample).toBe(true);
     // Удаление аккаунта только обнуляет preferences — роль снимает, не выдаёт.

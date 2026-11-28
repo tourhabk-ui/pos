@@ -178,6 +178,9 @@ export const PROTECTED_ZONES = Object.freeze([
       // fetch — пароли на чужой хост.
       'app/hub/tourist/profile/_ProfileClient.tsx',
       'components/operator/ForcePasswordChangeBanner.tsx',
+      // Ревью PR 3833 (28.11): клиентская сторона входа всего сайта — шлёт
+      // пароль, код MFA и регистрацию, обновляет токен и меняет роль.
+      'contexts/AuthContext.tsx',
       'lib/partners/messenger-login.ts',
       'app/api/partners/register/**',
       'app/api/tourist/profile/password/**',
@@ -304,6 +307,17 @@ export const PROTECTED_ZONES = Object.freeze([
       'app/api/telegram/admin/**',
       'lib/telegram/connect-token.ts',
       'lib/telegram/webhook-secret.ts',
+      // Ревью PR 3833 (28.11, девятый проход): кто считается админом в ботах
+      // MAX и Telegram — привязка админа одноразовой ссылкой (ownsAdminSql,
+      // issue/consume), поиск админа по id мессенджера и ворота кнопок
+      // админ-бота. Ослабь предикат — и любой в мессенджере получает /leads с
+      // ПД и /post, а двери остаются нетронутыми.
+      'lib/max/admin-link.ts',
+      'lib/max/admin-actions.ts',
+      'lib/telegram/admin-link.ts',
+      'lib/telegram/admin-chat.ts',
+      'app/api/admin/max-link/**',
+      'app/api/admin/telegram-link/**',
     ],
     reason:
       'Проверка подписи initData мини-приложения (lib/miniapp/init-data.ts, 31.10, план CHAT_MINIAPPS_PLAN §6.2): по ней выдаётся вход в кабинет из мессенджера, ослабленная сверка или окно уводят вход в чужой кабинет. Секрет в адресе подписки MAX — единственное, что отличает настоящий вызов MAX от подделанного bot_started с чужим max_user_id, а по нему выдаётся вход в аккаунт (security-ревью #961). Тот же класс, что lib/auth.ts: ослабленная сверка или подменённый адрес вебхука уводят вход в чужой кабинет. Внесён аудитом 15.10 (ZONES, S-3).',
