@@ -621,6 +621,9 @@ describe('вход, роли, комиссия и холд — в зонах (с
       'app/api/admin/max-link/route.ts': 'messenger-login',
       'app/api/admin/telegram-link/route.ts': 'messenger-login',
       'contexts/AuthContext.tsx': 'auth-doors',
+      'lib/telegram/operator-availability.ts': 'messenger-login',
+      'tests/helpers/repo-code.ts': 'zones-gate',
+      'tests/helpers/sql-table.ts': 'zones-gate',
     };
     for (const [file, zone] of Object.entries(expected)) {
       expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
@@ -697,6 +700,10 @@ describe('вход, роли, комиссия и холд — в зонах (с
     findTelegramAdmin: 'messenger-login',
     adminTelegramTokenFromStart: 'messenger-login',
     telegramAdminCallbackGate: 'messenger-login',
+    setCanonicalWebhook: 'messenger-login',
+    canonicalWebhookUrl: 'messenger-login',
+    publicWebhookBase: 'messenger-login',
+    checkAndRestoreWebhook: 'messenger-login',
     recordCommissionFromBooking: 'payments',
     holdTourPayment: 'payments',
     computeTourRefund: 'payments',
