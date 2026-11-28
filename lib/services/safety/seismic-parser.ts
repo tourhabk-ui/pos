@@ -25,6 +25,7 @@ import { KRAI_COMMANDER_ZONE, KRAI_FAR_ZONES, KRAI_KORYAK_ZONE } from '@/lib/saf
 import { KRAI_WIDE_ZONES } from '@/lib/safety/alert-zones';
 import { KURIL_NORTH_ZONE } from '@/lib/safety/kuril-north';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { MAX_HYPOCENTER_DEPTH_KM } from '@/lib/services/safety/shaking';
 import { citeBulletin, parseBulletinPeriod, roadBannerTitle } from '@/lib/safety/mchs-bulletin';
 
 // ── Типы ─────────────────────────────────────────────────────────────────
@@ -67,6 +68,18 @@ export interface SeismicEvent {
   ash_height_m?: number;
   ash_direction?: string;
   expires_hours: number;
+}
+
+/**
+ * Глубина очага, которую можно записать в external_alerts.depth_km (28.11,
+ * #3904): конечное число в (0; MAX_HYPOCENTER_DEPTH_KM]. Всё прочее — null,
+ * «не знаем»: у USGS бывают 0, отрицательные и очень большие значения, и
+ * глубиной они не являются. Единственное место, решающее, что записать.
+ */
+export function depthKmForStorage(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  if (v <= 0 || v > MAX_HYPOCENTER_DEPTH_KM) return null;
+  return v;
 }
 
 export interface ParseResult {
@@ -1058,8 +1071,8 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
         affected_zones, created_at, expires_at,
         source_url, external_id,
         magnitude, lat, lng, volcano_name, affected_parks, last_published_at,
-        volcano_scope
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$6,$15)
+        volcano_scope, depth_km
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$6,$15,$16)
       ON CONFLICT (external_id) DO NOTHING
       RETURNING id`,
       [
@@ -1080,6 +1093,9 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
         // Охват (1301): колонка NOT NULL с умолчанием ring, поэтому «нет
         // поля» пишется явным ring, а не NULL.
         event.volcano_scope ?? 'ring',
+        // Глубина очага (1517, #3904): параметр в конце, чтобы номера прежних
+        // не сдвинулись. Вне (0; 700] км — NULL, «не знаем».
+        depthKmForStorage(event.depth_km),
       ]
     );
 
@@ -1191,7 +1207,7 @@ export async function ingestUsgs(): Promise<ParseResult> {
       const mag = f.properties.mag;
       if (!mag || mag < 1) continue;
       const place = f.properties.place ?? 'Камчатка';
-      const [lng, lat] = f.geometry.coordinates;
+      const [lng, lat, usgsDepth] = f.geometry.coordinates;
       const publishedAt = new Date(f.properties.time);
       const severity: 0 | 1 | 2 | 3 = severityForMagnitude(mag);
 
@@ -1211,6 +1227,9 @@ export async function ingestUsgs(): Promise<ParseResult> {
         description: `M${mag.toFixed(1)}, ${place}. Источник: USGS.`,
         affected_zones: zones,
         magnitude: mag,
+        // Глубина — третья координата GeoJSON USGS; 0, отрицательная и
+        // глубже 700 км — «не знаем» (depthKmForStorage).
+        depth_km: depthKmForStorage(usgsDepth) ?? undefined,
         epicenter: place,
         lat,
         lng,
@@ -1328,9 +1347,32 @@ export async function findSameQuake(event: SeismicEvent): Promise<string | null 
 export async function saveQuakeOnce(event: SeismicEvent): Promise<'inserted' | 'skipped' | 'same_quake'> {
   if (event.alert_type === 'earthquake') {
     const same = await findSameQuake(event);
-    if (typeof same === 'string') return 'same_quake';
+    if (typeof same === 'string') {
+      await fillSameQuakeDepth(same, event);
+      return 'same_quake';
+    }
   }
   return saveEvent(event);
+}
+
+/**
+ * Тот же толчок уже записан другим источником, но, возможно, без глубины
+ * (28.11, #3904): emsd.ru и EQKam её называют, USGS — не всегда. Дописываем
+ * глубину пришедшего вторым, только если у записанной её нет: условие держит
+ * база (depth_km IS NULL), а не чтение здесь. Больше у чужой записи ничего не
+ * меняется. Сбой не роняет приём: в лог с именем проверки.
+ */
+async function fillSameQuakeDepth(externalId: string, event: SeismicEvent): Promise<void> {
+  const depth = depthKmForStorage(event.depth_km);
+  if (depth === null) return;
+  try {
+    await query(
+      `UPDATE external_alerts SET depth_km = $1 WHERE external_id = $2 AND depth_km IS NULL`,
+      [depth, externalId],
+    );
+  } catch (e) {
+    console.error('[seismic-parser] saveQuakeOnce: глубина того же толчка не дописана:', (e as Error).message);
+  }
 }
 
 // ── КФ ФИЦ ЕГС РАН: таблица землетрясений с главной emsd.ru (24.09) ────────
