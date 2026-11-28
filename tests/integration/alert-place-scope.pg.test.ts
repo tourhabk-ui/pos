@@ -212,6 +212,10 @@ withPg('кого накрывает предупреждение', () => {
     parks?: string[] | null; magnitude?: number;
     /** Охват вулканической тревоги (1301); не задан — по умолчанию колонки, ring. */
     volcanoScope?: 'ring' | 'named';
+    /** Глубина очага (1517); не задана — NULL, «неизвестна». */
+    depthKm?: number;
+    /** Сколько часов назад записано (окно окраски, #3904); не задано — сейчас. */
+    createdAgoHours?: number;
   }): Promise<string> {
     const { rows } = await pool.query<{ id: string }>(
       // external_id отдельным параметром, а не `$2 || '-' || ...`: у параметра
@@ -219,13 +223,18 @@ withPg('кого накрывает предупреждение', () => {
       // «inconsistent types deduced» — первая редакция этого теста на нём и
       // упала, ровно как описано в CLAUDE.md про запрос, который не
       // выполнялся никогда.
+      // Время — стенным UTC, как пишет прод (UTC_WALL_NOW_SQL): окно окраски
+      // землетрясения сравнивает created_at именно с ним, и в сессии с другим
+      // поясом голый NOW() сдвинул бы запись на часы.
       `INSERT INTO external_alerts
          (alert_type, severity, title, description, affected_zones, created_at, expires_at,
           source_url, external_id, lat, lng, volcano_name, volcano_ark_id, affected_parks, magnitude,
-          volcano_scope)
-       VALUES ($1, 2, $2, $9, $3, NOW(), NOW() + INTERVAL '1 day',
+          volcano_scope, depth_km)
+       VALUES ($1, 2, $2, $9, $3,
+               (NOW() AT TIME ZONE 'UTC') - ($13::float8 * INTERVAL '1 hour'),
+               (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day',
                'https://example.test', $8, $4, $5, $6, $7, $10, $11,
-               COALESCE($12::text, 'ring'))
+               COALESCE($12::text, 'ring'), $14::numeric)
        RETURNING id::text AS id`,
       [fields.type, fields.title, fields.zones, fields.lat ?? null, fields.lng ?? null,
         fields.volcanoName ?? null, fields.volcanoArk ?? null,
@@ -235,7 +244,9 @@ withPg('кого накрывает предупреждение', () => {
         fields.title,
         fields.parks ?? null,
         fields.magnitude ?? null,
-        fields.volcanoScope ?? null],
+        fields.volcanoScope ?? null,
+        fields.createdAgoHours ?? 0,
+        fields.depthKm ?? null],
     );
     return rows[0].id;
   }
@@ -333,6 +344,165 @@ withPg('кого накрывает предупреждение', () => {
       type: 'earthquake', title: 'Землетрясение ML 5 (тест, без координат)', zones: ['avachinsky'], magnitude: 5,
     });
     expect(await coveredBy(id)).toContain(CITY.id);
+  });
+
+  // ── Глубина очага и окно окраски (28.11, #3904) ────────────────────────────
+  // ML 6.2 на 189 км, эпицентр на суше в 72 км от Петропавловска: КФ ЕГС — до
+  // 3 баллов в городе. Ведар красил перевал, кордон и Налычево красным.
+  const NORTH_60 = { lat: 53.56, lng: 158.65 };
+  const NEAR_20 = { lat: 52.9, lng: 158.85 };
+
+  it('глубокий толчок ML 6.2, глубина 189 км, рядом с эпицентром не красит место (28.11)', async () => {
+    for (const at of [NORTH_60, NEAR_20]) {
+      const id = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML 6.2 — глубина 189 км (тест ${at.lat})`, zones: ['avachinsky'],
+        ...at, magnitude: 6.2, depthKm: 189.1,
+      });
+      expect(await coveredBy(id), String(at.lat)).not.toContain(CITY.id);
+    }
+  });
+
+  it('тот же толчок на глубине 10 км красит — сигнал не погашен', async () => {
+    for (const at of [NORTH_60, NEAR_20]) {
+      const id = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML 6.2 — глубина 10 км (тест ${at.lat})`, zones: ['avachinsky'],
+        ...at, magnitude: 6.2, depthKm: 10,
+      });
+      expect(await coveredBy(id), String(at.lat)).toContain(CITY.id);
+    }
+  });
+
+  it('глубина неизвестна или глубже 700 км — красит, как до правки', async () => {
+    for (const depthKm of [undefined, 900]) {
+      const id = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML 6.2 — глубина ${String(depthKm)} (тест)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude: 6.2, depthKm,
+      });
+      expect(await coveredBy(id), String(depthKm)).toContain(CITY.id);
+    }
+  });
+
+  // Окно — решение владельца 28.11 по #3908: «3 ч при ML<6.5, 6 ч при 6.5–7,
+  // 12 ч при ML≥7»; в зональной ветке earthquake — то же. Каждая ступень — за
+  // час до края окна и через час после.
+  const WINDOWS = [
+    { magnitude: 6.2, inside: 2, outside: 4 },
+    { magnitude: 6.5, inside: 5, outside: 7 },
+    { magnitude: 7.0, inside: 11, outside: 13 },
+  ] as const;
+
+  for (const w of WINDOWS) {
+    it(`окно у толчка с координатой: ML ${w.magnitude} — ${w.inside} ч назад красит, ${w.outside} ч — никого`, async () => {
+      const fresh = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.inside} ч назад (тест окна)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.inside,
+      });
+      expect(await coveredBy(fresh)).toContain(CITY.id);
+      const old = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.outside} ч назад (тест окна)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.outside,
+      });
+      expect(await coveredBy(old)).toEqual([]);
+    });
+
+    it(`окно зональной копии КБГС: ML ${w.magnitude} — ${w.inside} ч красит зоной, ${w.outside} ч — никого`, async () => {
+      const e = classifyMessage(`t.me/kbgsras/test-window-${w.magnitude}`, `Землетрясение ML=${w.magnitude.toFixed(1)}. Угроза цунами не ожидается.`, new Date().toISOString());
+      expect(e?.alert_type).toBe('earthquake');
+      expect(e?.lat).toBeUndefined();
+      expect(e?.magnitude).toBe(w.magnitude);
+      const fresh = await insertAlert({
+        type: e!.alert_type, title: `${e!.title} (тест окна КБГС, ${w.inside} ч)`, zones: [...e!.affected_zones],
+        magnitude: e!.magnitude, createdAgoHours: w.inside,
+      });
+      expect(await coveredBy(fresh)).toContain(CITY.id);
+      expect(await zonalFor(fresh, CITY.id)).toBe(true);
+      const old = await insertAlert({
+        type: e!.alert_type, title: `${e!.title} (тест окна КБГС, ${w.outside} ч)`, zones: [...e!.affected_zones],
+        magnitude: e!.magnitude, createdAgoHours: w.outside,
+      });
+      expect(await coveredBy(old)).toEqual([]);
+    });
+  }
+
+  it('толчок с координатой за окном не падает в зональную ветку', async () => {
+    const id = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.5 — 20 км, 7 ч назад (тест окна)', zones: ['avachinsky'],
+      ...NEAR_20, magnitude: 6.5, createdAgoHours: 7,
+    });
+    expect(await coveredBy(id)).toEqual([]);
+  });
+
+  it('цунами не затронуто: двадцать часов спустя красит, рядом с глубоким и просроченным толчком', async () => {
+    const t = classifyMessage('t.me/kbgsras/test-tsunami-window', 'Объявлена угроза цунами для восточного побережья Камчатки.', new Date().toISOString());
+    expect(t?.alert_type).toBe('tsunami_warning');
+    const deep = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.2 — глубина 189 км (тест рядом с цунами)', zones: ['avachinsky'],
+      ...NORTH_60, magnitude: 6.2, depthKm: 189.1, createdAgoHours: 1,
+    });
+    const stale = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.2 без точки (тест рядом с цунами)', zones: ['avachinsky'],
+      magnitude: 6.2, createdAgoHours: 20,
+    });
+    const tsunami = await insertAlert({
+      type: 'tsunami_warning', title: `${t!.title} (тест окна)`, zones: [...t!.affected_zones], createdAgoHours: 20,
+    });
+    const covered = await coveredBy(tsunami);
+    for (const p of [COMMANDER, FAR_NORTH, CITY, SHIVELUCH]) expect(covered, p.id).toContain(p.id);
+    expect(await coveredBy(deep)).not.toContain(CITY.id);
+    expect(await coveredBy(stale)).toEqual([]);
+  });
+
+  it('бэкфилл 1518: глубина из двух живых форм описания; мусор, 0 и глубже 700 — NULL; цунами не трогается; повтор — без изменений', async () => {
+    const { rows: col } = await pool.query(
+      `SELECT data_type, numeric_precision, numeric_scale FROM information_schema.columns
+        WHERE table_name = 'external_alerts' AND column_name = 'depth_km'`);
+    expect(col).toEqual([{ data_type: 'numeric', numeric_precision: 5, numeric_scale: 1 }]);
+
+    const ins = async (type: string, description: string, depthKm: number | null = null): Promise<string> => (await pool.query<{ id: string }>(
+      `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at, source_url, external_id, depth_km)
+       VALUES ($1, 1, $2, $4, ARRAY['avachinsky'], (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day', 'https://example.test', $3, $5::numeric)
+       RETURNING id::text AS id`,
+      // Заголовок (varchar) и описание (text) — разными параметрами: один $2
+      // на оба даёт 42P08, как в insertAlert выше.
+      [type, `Землетрясение (тест бэкфилла ${type})`, `backfill-${Math.random().toString(36).slice(2)}`, description, depthKm],
+    )).rows[0].id;
+    // emsd.ru — по шаблону приёма таблицы (seismic-parser, ingestEmsdQuakes).
+    const emsd = await ins('earthquake', 'Ml 6.2, глубина 189.1 км, эпицентр 53.6, 158.4 — 72 км от Петропавловска-Камчатского. Время очага 2026-11-28 10:47:00 UTC. Источник: КФ ФИЦ ЕГС РАН (emsd.ru).');
+    // EQKam — живые строки (tests/unit/eqkam-origin-time.test.ts, фикстура emsd-home).
+    const eqkam = await ins('earthquake', [
+      'Время UTC: 30 SEP 2026  18:36:18',
+      'Координаты: 52.2028, 160.6734',
+      'Расстояние от ПК: 169',
+      'Глубина (КМ): 15.8',
+      'Магнитуда (Ml): 5.0',
+      'Ощутили землетрясение? Сообщите о нем здесь!',
+    ].join('\n'));
+    const eqkam2 = await ins('earthquake', 'Глубина (КМ): 41.6');
+    const comma = await ins('earthquake', 'Землетрясение, глубина 127,8 км');
+    const tooDeep = await ins('earthquake', 'Ml 5.0, глубина 900 км');
+    const zero = await ins('earthquake', 'Глубина (КМ): 0');
+    const none = await ins('earthquake', 'Землетрясение ML 6.2. Угроза цунами не ожидается.');
+    const tsunami = await ins('tsunami_warning', 'Угроза цунами, глубина 10 км');
+    // Глубина уже записана парсером — текст её не перезаписывает.
+    const known = await ins('earthquake', 'Ml 6.2, глубина 189.1 км, эпицентр 53.6, 158.4.', 150);
+
+    const backfill = readFileSync(join(process.cwd(), 'migrations/1518_external_alerts_depth_km_backfill.sql'), 'utf8');
+    const depths = async () => Object.fromEntries((await pool.query<{ id: string; depth_km: string | null }>(
+      `SELECT id::text AS id, depth_km::text AS depth_km FROM external_alerts WHERE id::text = ANY($1::text[])`,
+      [[emsd, eqkam, eqkam2, comma, tooDeep, zero, none, tsunami, known]],
+    )).rows.map((r) => [r.id, r.depth_km]));
+
+    await pool.query(backfill);
+    const first = await depths();
+    expect(first[emsd]).toBe('189.1');
+    expect(first[eqkam]).toBe('15.8');
+    expect(first[eqkam2]).toBe('41.6');
+    expect(first[comma]).toBe('127.8');
+    for (const id of [tooDeep, zero, none, tsunami]) expect(first[id], id).toBeNull();
+    expect(first[known]).toBe('150.0');
+
+    await pool.query(backfill);
+    expect(await depths()).toEqual(first);
   });
 
   it('извержение без привязки к вулкану не красит НИКОГО (было: всю северную зону)', async () => {

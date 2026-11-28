@@ -25,7 +25,8 @@
 import { routeInParkSql } from '@/lib/parks/route-in-park';
 import { ROAD_ALERT_RADIUS_KM } from '@/lib/safety/alert-anchor';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
-import { shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
+import { quakePlaceWindowHoursSql, shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
+import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { KRAI_SOUTH_MAX_LAT, KRAI_SOUTH_ZONE } from '@/lib/safety/krai-south';
 import { KURIL_NORTH_BOX_SQL } from '@/lib/safety/kuril-north';
@@ -428,6 +429,13 @@ export const PARK_SCOPED_SQL = `
  *
  * Без координаты или магнитуды землетрясение судится зоной, как раньше:
  * «не смогли измерить» не равно «далеко» (§4.0).
+ *
+ * С 28.11 (#3904, слово владельца «оно страшно в моменте»): сила сотрясения
+ * считается по расстоянию до ОЧАГА, когда глубина известна (ea.depth_km,
+ * миграция 1517), и толчок красит места только в окне от времени очага
+ * (quakePlaceWindowHoursSql: 3 / 6 / 12 ч по магнитуде). Окно стоит в ветке
+ * силы сотрясения, а не здесь: толчок с координатой, вышедший за окно,
+ * по-прежнему не падает в зональную ветку и не красит никого.
  */
 export const QUAKE_SCOPED_SQL = `
   ea.alert_type = 'earthquake'
@@ -457,7 +465,10 @@ export const ALERT_MATCH_SQL = `
   )
   OR (
     ${QUAKE_SCOPED_SQL}
-    AND ${shakingIntensitySql('ea.magnitude', distanceKmSql('ark.lat', 'ark.lng', 'ea.lat', 'ea.lng'))} >= ${SEISMIC_PLACE_MIN_INTENSITY}
+    AND ${shakingIntensitySql('ea.magnitude', distanceKmSql('ark.lat', 'ark.lng', 'ea.lat', 'ea.lng'), 'ea.depth_km')} >= ${SEISMIC_PLACE_MIN_INTENSITY}
+    -- Окно окраски от времени очага (28.11, #3904): запись живёт до
+    -- expires_at в ленте, места после окна не красятся.
+    AND ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude')}
   )
   OR (
     ${VOLCANO_SCOPED_SQL}
@@ -475,6 +486,13 @@ export const ALERT_MATCH_SQL = `
     -- Землетрясение с координатой и магнитудой судится силой сотрясения
     -- выше (QUAKE_SCOPED_SQL), в зональную ветку не падает (#2195).
     AND NOT (${QUAKE_SCOPED_SQL})
+    -- Землетрясение без координаты (пост КБГС) красит зону только в том же
+    -- окне от времени записи, что и толчок с точкой (28.11, #3904): иначе
+    -- зона стояла жёлтой весь срок записи, 24-48 ч. Только 'earthquake':
+    -- цунами, погода, паводок, сейсмосводка окна не получают; IS DISTINCT
+    -- FROM — чтобы NULL рода не считался землетрясением.
+    AND (ea.alert_type IS DISTINCT FROM 'earthquake'
+         OR ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude')})
     -- Пустые/NULL зоны совпадают НИ С КЕМ (17.09). Раньше здесь стояло
     -- «IS NULL OR = '{}' OR …» — пустота читалась как «весь край», и любое
     -- предупреждение, у которого зона не распозналась, красило каждое место
