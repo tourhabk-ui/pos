@@ -38,8 +38,12 @@ const OUTCOMES = [
 ];
 
 let sentTexts: string[] = [];
+let savedGha: string | undefined;
 
 beforeEach(() => {
+  // На раннере CI GITHUB_ACTIONS задана; снимаем, как во всех тестах серии.
+  savedGha = process.env.GITHUB_ACTIONS;
+  delete process.env.GITHUB_ACTIONS;
   sentTexts = [];
   h.sweep.mockReset();
   h.sweep.mockResolvedValue({ scanned: OUTCOMES.length, outcomes: OUTCOMES });
@@ -59,6 +63,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  if (savedGha === undefined) delete process.env.GITHUB_ACTIONS;
+  else process.env.GITHUB_ACTIONS = savedGha;
 });
 
 describe('execute-all: отложенные по бюджету — отдельным числом', () => {

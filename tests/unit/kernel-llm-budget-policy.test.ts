@@ -77,6 +77,7 @@ const LLM_CAPS = [
 let spent = 5.4;
 let budgetThrows = false;
 let savedKernel: string | undefined;
+let savedGha: string | undefined;
 let errSpy: ReturnType<typeof vi.spyOn>;
 
 /** Строки agent_approvals, которые «видит» sweep, и счётчик UPDATE. */
@@ -99,6 +100,10 @@ const failedUpdates = () => calls(/execution_status = 'failed'/);
 const createdCaps = () => h.createTask.mock.calls.map((c) => (c[0] as { capability: string }).capability);
 
 beforeEach(() => {
+  // На раннере CI GITHUB_ACTIONS задана: расход там стопом не считается, и
+  // проверки стопа молча прошли бы мимо (задание PR 1, «Тесты»).
+  savedGha = process.env.GITHUB_ACTIONS;
+  delete process.env.GITHUB_ACTIONS;
   savedKernel = process.env.LLM_BUDGET_KERNEL;
   delete process.env.LLM_BUDGET_KERNEL;
   spent = 5.4;
@@ -140,6 +145,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (savedGha === undefined) delete process.env.GITHUB_ACTIONS;
+  else process.env.GITHUB_ACTIONS = savedGha;
   if (savedKernel === undefined) delete process.env.LLM_BUDGET_KERNEL;
   else process.env.LLM_BUDGET_KERNEL = savedKernel;
   configureDailySpendGateForTests(null);
