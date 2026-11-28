@@ -86,20 +86,24 @@ describe('глубина очага (28.11, #3904)', () => {
 });
 
 describe('окно окраски места (28.11, #3904)', () => {
-  it('6 ч ниже ML 6.5, 12 ч до ML 7, 24 ч от ML 7; не больше суток', () => {
-    expect(QUAKE_PLACE_WINDOW_HOURS).toBe(6);
-    expect(quakePlaceWindowHours(6.2)).toBe(6);
-    expect(quakePlaceWindowHours(6.5)).toBe(12);
-    expect(quakePlaceWindowHours(6.9)).toBe(12);
-    expect(quakePlaceWindowHours(7.0)).toBe(24);
-    expect(quakePlaceWindowHours(Number.NaN)).toBe(6);
-    for (let m = 0; m <= 9.5; m += 0.1) expect(quakePlaceWindowHours(m)).toBeLessThanOrEqual(24);
+  // Решение владельца 28.11 по #3908: «3 ч при ML<6.5, 6 ч при 6.5–7, 12 ч при ML≥7».
+  it('3 ч ниже ML 6.5, 6 ч до ML 7, 12 ч от ML 7; не больше 12 ч', () => {
+    expect(QUAKE_PLACE_WINDOW_HOURS).toBe(3);
+    expect(quakePlaceWindowHours(6.2)).toBe(3);
+    expect(quakePlaceWindowHours(6.49)).toBe(3);
+    expect(quakePlaceWindowHours(6.5)).toBe(6);
+    expect(quakePlaceWindowHours(6.9)).toBe(6);
+    expect(quakePlaceWindowHours(7.0)).toBe(12);
+    expect(quakePlaceWindowHours(8.5)).toBe(12);
+    expect(quakePlaceWindowHours(Number.NaN)).toBe(3);
+    for (let m = 0; m <= 9.5; m += 0.1) expect(quakePlaceWindowHours(m)).toBeLessThanOrEqual(12);
   });
 
   it('SQL-окно собрано из тех же чисел: NULL магнитуды — базовое окно', () => {
     const sql = quakePlaceWindowHoursSql('ea.magnitude');
-    expect(sql).toContain('WHEN (ea.magnitude)::float8 >= 7 THEN 24');
-    expect(sql).toContain('WHEN (ea.magnitude)::float8 >= 6.5 THEN 12');
+    expect(sql).toContain('WHEN (ea.magnitude)::float8 >= 7 THEN 12');
+    expect(sql).toContain('WHEN (ea.magnitude)::float8 >= 6.5 THEN 6');
+    expect(sql).toContain('ELSE 3 END');
     expect(sql).toContain(`ELSE ${QUAKE_PLACE_WINDOW_HOURS} END`);
     expect(sql).toContain("INTERVAL '1 hour'");
   });

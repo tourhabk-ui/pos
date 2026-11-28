@@ -382,70 +382,54 @@ withPg('кого накрывает предупреждение', () => {
     }
   });
 
-  it('окно: ML 6.2 с координатой пять часов назад красит, семь часов назад — никого', async () => {
-    const fresh = await insertAlert({
-      type: 'earthquake', title: 'Землетрясение ML 6.2 — 5 ч назад (тест окна)', zones: ['avachinsky'],
-      ...NORTH_60, magnitude: 6.2, depthKm: 10, createdAgoHours: 5,
-    });
-    expect(await coveredBy(fresh)).toContain(CITY.id);
-    const old = await insertAlert({
-      type: 'earthquake', title: 'Землетрясение ML 6.2 — 7 ч назад (тест окна)', zones: ['avachinsky'],
-      ...NORTH_60, magnitude: 6.2, depthKm: 10, createdAgoHours: 7,
-    });
-    expect(await coveredBy(old)).toEqual([]);
-  });
+  // Окно — решение владельца 28.11 по #3908: «3 ч при ML<6.5, 6 ч при 6.5–7,
+  // 12 ч при ML≥7»; в зональной ветке earthquake — то же. Каждая ступень — за
+  // час до края окна и через час после.
+  const WINDOWS = [
+    { magnitude: 6.2, inside: 2, outside: 4 },
+    { magnitude: 6.5, inside: 5, outside: 7 },
+    { magnitude: 7.0, inside: 11, outside: 13 },
+  ] as const;
 
-  it('ML 7.0 с координатой: семь часов назад ещё красит (окно 24 ч), двадцать пять — никого', async () => {
-    const seven = await insertAlert({
-      type: 'earthquake', title: 'Землетрясение ML 7.0 — 7 ч назад (тест окна)', zones: ['avachinsky'],
-      ...NORTH_60, magnitude: 7.0, depthKm: 10, createdAgoHours: 7,
+  for (const w of WINDOWS) {
+    it(`окно у толчка с координатой: ML ${w.magnitude} — ${w.inside} ч назад красит, ${w.outside} ч — никого`, async () => {
+      const fresh = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.inside} ч назад (тест окна)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.inside,
+      });
+      expect(await coveredBy(fresh)).toContain(CITY.id);
+      const old = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.outside} ч назад (тест окна)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.outside,
+      });
+      expect(await coveredBy(old)).toEqual([]);
     });
-    expect(await coveredBy(seven)).toContain(CITY.id);
-    const late = await insertAlert({
-      type: 'earthquake', title: 'Землетрясение ML 7.0 — 25 ч назад (тест окна)', zones: ['avachinsky'],
-      ...NORTH_60, magnitude: 7.0, depthKm: 10, createdAgoHours: 25,
+
+    it(`окно зональной копии КБГС: ML ${w.magnitude} — ${w.inside} ч красит зоной, ${w.outside} ч — никого`, async () => {
+      const e = classifyMessage(`t.me/kbgsras/test-window-${w.magnitude}`, `Землетрясение ML=${w.magnitude.toFixed(1)}. Угроза цунами не ожидается.`, new Date().toISOString());
+      expect(e?.alert_type).toBe('earthquake');
+      expect(e?.lat).toBeUndefined();
+      expect(e?.magnitude).toBe(w.magnitude);
+      const fresh = await insertAlert({
+        type: e!.alert_type, title: `${e!.title} (тест окна КБГС, ${w.inside} ч)`, zones: [...e!.affected_zones],
+        magnitude: e!.magnitude, createdAgoHours: w.inside,
+      });
+      expect(await coveredBy(fresh)).toContain(CITY.id);
+      expect(await zonalFor(fresh, CITY.id)).toBe(true);
+      const old = await insertAlert({
+        type: e!.alert_type, title: `${e!.title} (тест окна КБГС, ${w.outside} ч)`, zones: [...e!.affected_zones],
+        magnitude: e!.magnitude, createdAgoHours: w.outside,
+      });
+      expect(await coveredBy(old)).toEqual([]);
     });
-    expect(await coveredBy(late)).toEqual([]);
-  });
+  }
 
   it('толчок с координатой за окном не падает в зональную ветку', async () => {
     const id = await insertAlert({
-      type: 'earthquake', title: 'Землетрясение ML 6.5 — 20 км, 13 ч назад (тест окна)', zones: ['avachinsky'],
-      ...NEAR_20, magnitude: 6.5, createdAgoHours: 13,
+      type: 'earthquake', title: 'Землетрясение ML 6.5 — 20 км, 7 ч назад (тест окна)', zones: ['avachinsky'],
+      ...NEAR_20, magnitude: 6.5, createdAgoHours: 7,
     });
     expect(await coveredBy(id)).toEqual([]);
-  });
-
-  it('окно зональной копии КБГС: ML 6.2 — пять часов красит зоной, семь — никого', async () => {
-    const e = classifyMessage('t.me/kbgsras/test-window', 'Землетрясение ML=6.2. Угроза цунами не ожидается.', new Date().toISOString());
-    expect(e?.alert_type).toBe('earthquake');
-    expect(e?.lat).toBeUndefined();
-    const fresh = await insertAlert({
-      type: e!.alert_type, title: `${e!.title} (тест окна КБГС, 5 ч)`, zones: [...e!.affected_zones],
-      magnitude: e!.magnitude, createdAgoHours: 5,
-    });
-    expect(await coveredBy(fresh)).toContain(CITY.id);
-    expect(await zonalFor(fresh, CITY.id)).toBe(true);
-    const old = await insertAlert({
-      type: e!.alert_type, title: `${e!.title} (тест окна КБГС, 7 ч)`, zones: [...e!.affected_zones],
-      magnitude: e!.magnitude, createdAgoHours: 7,
-    });
-    expect(await coveredBy(old)).toEqual([]);
-  });
-
-  it('окно зональной копии КБГС: ML 7.0 — семь часов ещё красит, двадцать пять — никого', async () => {
-    const e = classifyMessage('t.me/kbgsras/test-window-7', 'Землетрясение ML=7.0. Угроза цунами не ожидается.', new Date().toISOString());
-    expect(e?.alert_type).toBe('earthquake');
-    const seven = await insertAlert({
-      type: e!.alert_type, title: `${e!.title} (тест окна КБГС, 7 ч)`, zones: [...e!.affected_zones],
-      magnitude: e!.magnitude, createdAgoHours: 7,
-    });
-    expect(await coveredBy(seven)).toContain(CITY.id);
-    const late = await insertAlert({
-      type: e!.alert_type, title: `${e!.title} (тест окна КБГС, 25 ч)`, zones: [...e!.affected_zones],
-      magnitude: e!.magnitude, createdAgoHours: 25,
-    });
-    expect(await coveredBy(late)).toEqual([]);
   });
 
   it('цунами не затронуто: двадцать часов спустя красит, рядом с глубоким и просроченным толчком', async () => {
