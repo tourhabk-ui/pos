@@ -95,6 +95,9 @@ export const PROTECTED_ZONES = Object.freeze([
       // Сравнение секретов за Edge-гвардом и вызовами кронов: обычное `===`
       // здесь отдаёт секрет по времени ответа.
       'lib/security/constant-time-equal.ts',
+      // Ревью PR 3833: второй модуль сравнения секретов — им сверяют вебхуки
+      // MAX и Telegram и гейт отметок контроля выхода.
+      'lib/security/timing-safe.ts',
       // Скан 25.11 (ревью безопасности PR 3831, слово владельца 26.11
       // «Закрывай»): какая роль вообще попадает в токен — смена роли и
       // снятие роли администратора.
@@ -132,6 +135,9 @@ export const PROTECTED_ZONES = Object.freeze([
       // вторая дверь смены пароля в профиле туриста.
       'lib/auth/password-rule.ts',
       'lib/auth/messenger-link.ts',
+      // Ревью PR 3833: какие ключи preferences (roles!) клиент не может
+      // прислать в профиль — по roles switch-role выдаёт новый JWT.
+      'lib/auth/server-owned-preferences.ts',
       'lib/partners/messenger-login.ts',
       'app/api/partners/register/**',
       'app/api/tourist/profile/password/**',
@@ -159,6 +165,9 @@ export const PROTECTED_ZONES = Object.freeze([
       'lib/payments/cloudpayments-webhook.ts',
       'lib/payments/cloudpayments-check.ts',
       'lib/payments/tochka.ts',
+      // Ревью PR 3833: разбор тела уведомления CloudPayments — его InvoiceId
+      // и Amount решают, какую бронь оплатить.
+      'lib/payments/cloudpayments-body.ts',
       // Ревью PR 3833: денежный путь обратно — сумма возврата, долг возврата,
       // гейт «отменена / не отменена» для возврата и выплаты оператору, и их
       // двери в админке.

@@ -589,6 +589,9 @@ describe('вход, роли, комиссия и холд — в зонах (с
       'app/api/bookings/[id]/cancel/route.ts': 'payments',
       'app/api/cron/payouts/route.ts': 'payments',
       'app/api/max/kuzmich/route.ts': 'messenger-login',
+      'lib/security/timing-safe.ts': 'lib-auth',
+      'lib/auth/server-owned-preferences.ts': 'auth-doors',
+      'lib/payments/cloudpayments-body.ts': 'payments',
     };
     for (const [file, zone] of Object.entries(expected)) {
       expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
@@ -616,6 +619,10 @@ describe('вход, роли, комиссия и холд — в зонах (с
     requireAuth: 'lib-auth',
     requireRole: 'lib-auth',
     requireAdmin: 'lib-auth',
+    timingSafeCompare: 'lib-auth',
+    userPreferencesSql: 'auth-doors',
+    SERVER_OWNED_PREFERENCE_KEYS: 'auth-doors',
+    parseCloudPaymentsBody: 'payments',
     validatePassword: 'auth-doors',
     linkMessengerLogin: 'auth-doors',
     linkMessengerLoginToPartner: 'auth-doors',
@@ -684,7 +691,8 @@ describe('вход, роли, комиссия и холд — в зонах (с
    * оператор», срок удержания) проходит без слова владельца.
    */
   it('каждый файл, который считает возврат или двигает деньги в tour_payments / operator_payouts, — в зоне платежей', () => {
-    const MONEY = /\brecordRefundDue\(|\bcomputeTourRefund\(|UPDATE\s+tour_payments\b|(INSERT\s+INTO|UPDATE)\s+operator_payouts\b/;
+    const MONEY =
+      /\brecordRefundDue\(|\bcomputeTourRefund\(|(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(public\.)?(tour_payments|operator_payouts|operator_commissions)\b/;
     const hits: string[] = [];
     const walk = (rel: string) => {
       for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
@@ -697,6 +705,9 @@ describe('вход, роли, комиссия и холд — в зонах (с
     walk('app');
     expect(hits).toContain('app/api/cron/payouts/route.ts');
     expect(hits).toContain('lib/bookings/booking.service.ts');
+    // INSERT строки HELD — каноническая дверь холда, сторож обязан её видеть.
+    expect(hits).toContain('lib/payments/hold-tour-payment.ts');
+    expect(hits).toContain('lib/payments/commission.ts');
     const outside = hits.filter((f) => !ids(f).includes('payments'));
     expect(outside, 'денежный путь вне зоны').toEqual([]);
   });
@@ -721,6 +732,12 @@ describe('вход, роли, комиссия и холд — в зонах (с
     expect(hits).toContain('app/api/max/kuzmich/route.ts');
     const outside = hits.filter((f) => !ids(f).some((z) => z === 'messenger-login' || z === 'auth-doors'));
     expect(outside, 'вход через MAX вне зоны').toEqual([]);
+  });
+
+  it('roles и прочие серверные ключи preferences клиент не присылает', () => {
+    const src = read('lib/auth/server-owned-preferences.ts');
+    const keys = src.match(/SERVER_OWNED_PREFERENCE_KEYS\s*=\s*\[([^\]]*)\]/)?.[1] ?? '';
+    for (const k of ['roles', 'force_password_change', 'operator_level']) expect(keys, k).toContain(`'${k}'`);
   });
 
   it('правка проверки токена без слова владельца — красный', () => {
