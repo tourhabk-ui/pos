@@ -266,10 +266,16 @@ export const CRON_REGISTRY: CronEntry[] = [
     endpoint: 'crm-reminders',
   },
   {
+    // Вторая нога у этого крона не завелась: в супервизоре start.js его нет,
+    // в cronjob-jobs.json тоже. GitHub доставляет «каждые 2 ч» раз в 5,5–12 ч,
+    // и от порога everyMin 120 (мёртв через 495 мин) панель показывала живой
+    // крон мёртвым (29.11.2026: 11 из 19 разрывов длиннее 495 мин, все
+    // прогоны HTTP 200). Порог — от доставки GitHub, как у трёх соседей.
     key: 'support-escalate', label: 'Support Escalate',
     description: 'Эскалация зависших тикетов поддержки (>24ч).',
     workflow: 'cron-support-escalate.yml', cron: '0 */2 * * *', schedule: 'каждые 2 ч',
     everyMin: 120, tier: 'ops', agentId: 'support-escalate', triggerable: false,
+    githubOnly: true,
   },
   {
     key: 'document-expiry', label: 'Document Expiry',

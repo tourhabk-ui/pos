@@ -85,13 +85,24 @@ describe('журналы кронов без телеметрии', () => {
     }
   });
 
-  it('порог GitHub только у трёх кронов без второй ноги', () => {
+  it('порог GitHub только у четырёх кронов без второй ноги', () => {
     expect(CRON_REGISTRY.filter((e) => e.githubOnly).map((e) => e.key).sort()).toEqual([
       'agent-request-notify',
       'seat-requests-expire',
+      'support-escalate',
       'volcano-merge-gate',
     ]);
   });
+
+  // 29.11.2026: support-escalate ходит только с GitHub, раз в 5,5–12 ч, и
+  // при пороге от everyMin 120 числился мёртвым через 495 мин тишины.
+  it('support-escalate: девять часов тишины — не «мёртв», сутки с лишним — «мёртв»', () => {
+    const entry = CRON_REGISTRY.find((e) => e.key === 'support-escalate')!;
+    expect(computeLiveness(entry, now - 9 * 60 * MIN, now).status).toBe('alive');
+    expect(computeLiveness(entry, now - 13 * 60 * MIN, now).status).toBe('late');
+    expect(computeLiveness(entry, now - 25 * 60 * MIN, now).status).toBe('dead');
+  });
+
 });
 
 describe('реестр cron целостен', () => {
