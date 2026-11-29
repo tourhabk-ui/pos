@@ -26,7 +26,11 @@ import { NextRequest } from 'next/server';
 
 const { poolQuery } = vi.hoisted(() => ({ poolQuery: vi.fn() }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => poolQuery(...a) } }));
-vi.mock('@/lib/ai/providers', () => ({ callAIFast: vi.fn(async () => 'Завтра тур. Возьмите дождевик.') }));
+vi.mock('@/lib/ai/providers', () => ({
+  callAIFast: vi.fn(async () => 'Завтра тур. Возьмите дождевик.'),
+  // Ответ модели здесь всегда настоящий, не заглушка водопада (29.11).
+  isWaterfallErrorResponse: () => false,
+}));
 vi.mock('@/lib/max/max-fetch', () => ({ maxBot: vi.fn() }));
 
 import { TOURIST_TG_CHAT_SQL } from '@/lib/notifications/tourist-telegram';

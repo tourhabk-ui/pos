@@ -19,7 +19,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
-import { callAIFast } from '@/lib/ai/providers';
+import { callAIFast, isWaterfallErrorResponse } from '@/lib/ai/providers';
 import { maxBot } from '@/lib/max/max-fetch';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
@@ -180,6 +180,14 @@ ${mchs ? `- Предупреждение МЧС: ${mchs}` : ''}
       ]);
 
       if (!message?.trim()) { failed.push(b.id); continue; }
+      // Отказ всех провайдеров приходит строкой-заглушкой («Сервис временно
+      // недоступен.», AI_FAST_UNAVAILABLE), а не исключением — туристу её не
+      // шлём: та же ветка, что у пустого ответа, бронь без отметки (29.11).
+      if (isWaterfallErrorResponse(message.trim())) {
+        console.error(`[tour-reminder] бронь ${b.id}: модель не ответила (заглушка водопада), напоминание не отправлено`);
+        failed.push(b.id);
+        continue;
+      }
 
       if (b.platform === 'max') {
         await sendMaxMessage(b.tg_chat_id, message);
