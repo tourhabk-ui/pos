@@ -216,6 +216,9 @@ const AGENT_IDS: ReadonlyArray<{ id: string; exempt: boolean }> = Object.entries
 const COMPUTED: ReadonlyArray<{ file: string; arg: string; ids: string[] }> = [
   { file: 'app/api/cron/kuzmich-eval/route.ts', arg: 'agentId', ids: ['kuzmich-eval', 'kuzmich-eval-live', 'kuzmich-eval-commercial'] },
   { file: 'lib/agents/managed/kuzmich-outcomes.ts', arg: 'GRADER_AGENT_ID', ids: ['kuzmich-grader'] },
+  // Шаг 3 (30.11): помощник пропуска прогона при стопе спрашивает ворота от
+  // имени крона. Перечень id закрыт типом BudgetSkippingAgent в самом файле.
+  { file: 'lib/agents/budget-stop-skip.ts', arg: 'agentId', ids: ['editor', 'leads', 'user-photo-moderate'] },
 ];
 
 describe('сторож: список освобождённых', () => {
@@ -290,7 +293,7 @@ describe('сторож: перечень id фонового контекста'
     expect(stale).toEqual([]);
   });
 
-  it('нелитеральный первый аргумент — только известные agentId эвала и GRADER_AGENT_ID', () => {
+  it('нелитеральный первый аргумент — только agentId эвала, GRADER_AGENT_ID и помощник пропуска при стопе', () => {
     const allowed = new Set(COMPUTED.map((c) => `${c.file}:${c.arg}`));
     const extra = nonLiteral.filter((n) => !allowed.has(`${n.file}:${n.arg}`));
     expect(extra).toEqual([]);
@@ -303,12 +306,24 @@ describe('сторож: перечень id фонового контекста'
 });
 
 describe('сторож: где ставится фоновый контекст', () => {
-  it('вне кронов и скриптов — ровно оценщик Кузьмича и прогон дайджеста разведчика', () => {
+  it('вне кронов и скриптов — оценщик Кузьмича, прогон дайджеста разведчика и помощник пропуска при стопе', () => {
     const outside = SOURCES.filter((f) => !f.startsWith('app/api/cron/') && !f.startsWith('scripts/') && f !== USAGE_CONTEXT)
       .filter((f) => /(withSpendAgent|runWithUsageTracking)\(/.test(readFileSync(join(ROOT, f), 'utf8')));
     expect(outside.sort(), 'новый вызов вне кронов: достижим ли он с пути туриста?').toEqual([
+      'lib/agents/budget-stop-skip.ts',
       'lib/agents/managed/kuzmich-outcomes.ts',
       'lib/agents/scout-digest-run.ts',
+    ]);
+  });
+
+  it('помощник пропуска при стопе зовут только три крона — с пути туриста он недостижим', () => {
+    // Он ставит метку агента вне крона. Позови его туристский путь — вызов
+    // стал бы «фоновым» и остановился стопом, чего владелец не решал.
+    const importers = SOURCES.filter((f) => /from ['"]@\/lib\/agents\/budget-stop-skip['"]/.test(readFileSync(join(ROOT, f), 'utf8')));
+    expect(importers.sort()).toEqual([
+      'app/api/cron/editor/route.ts',
+      'app/api/cron/leads-process/route.ts',
+      'app/api/cron/user-photo-moderate/route.ts',
     ]);
   });
 });

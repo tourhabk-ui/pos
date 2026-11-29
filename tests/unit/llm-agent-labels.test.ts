@@ -285,6 +285,7 @@ const DECISION_IMPORTERS: readonly string[] = [
   'app/api/cron/llm-budget-check/route.ts',
   'app/api/widget/chat/route.ts',
   'lib/a2a/chat.ts',
+  'lib/agents/budget-stop-skip.ts',
   'lib/agents/kernel/adapters/initiative-tasks.ts',
   'lib/agents/kernel/llm-budget.ts',
   'lib/agents/kernel/policy.ts',

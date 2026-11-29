@@ -67,6 +67,14 @@ export interface FruitlessCron {
 export const FRUITLESS_RUNS_THRESHOLD = 3;
 
 /**
+ * Пропуск по суточному стопу LLM (lib/agents/budget-stop-skip.ts, эвал
+ * Кузьмича): прогон не успех и не отказ. О стопе владельцу уже сказал один
+ * алерт за сутки (lib/agents/kernel/llm-budget.ts), и вторая тревога «крон
+ * идёт, результата нет» назвала бы поломкой то, что сделано намеренно.
+ */
+const NEUTRAL_SKIP_REASON = 'daily_budget_stopped';
+
+/**
  * Кроны, которые идут и не доводят дело до конца (чистая).
  *
  * @param entries записи реестра (обычно CRON_REGISTRY)
@@ -93,7 +101,9 @@ export function findFruitlessCrons(
 
   for (const e of entries) {
     if (e.agentId === null) continue;
-    const history = byAgent.get(e.agentId) ?? [];
+    // Пропуски по стопу LLM из истории убираются, как будто их не было:
+    // серию они не продолжают и не обрывают.
+    const history = (byAgent.get(e.agentId) ?? []).filter((r) => (r.skip_reason ?? '').trim() !== NEUTRAL_SKIP_REASON);
     // Пустая или короткая история — предмет liveness, не этой проверки.
     if (history.length < threshold) continue;
 
