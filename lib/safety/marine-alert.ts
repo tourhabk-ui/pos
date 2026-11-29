@@ -76,17 +76,45 @@ export const INLAND_PLACE_TYPES = ['lake', 'hot_spring', 'viewpoint', 'historica
 /** Места без морской тревоги: горные (09.10) и внутренние (26.11). */
 export const MARINE_EXEMPT_PLACE_TYPES = [...MOUNTAIN_PLACE_TYPES, ...INLAND_PLACE_TYPES] as const;
 
+/**
+ * Ветер, названный НА МОРЕ (#3932, лента 29.11).
+ *
+ * «Экстренное предупреждение на 30 ноября - 2 декабря (штормовой ветер на
+ * акваториях и опасное волнение моря)» и «Так, в районе 11280 (Олюторский
+ * район) ожидается ветер … до 40–45 м/с» — оба про Берингово море. Слово
+ * «ветер» делало их сухопутными (LAND_TITLE), и они легли на Шивелуч,
+ * Ключевскую и Толбачик за 500 км от моря. Правило «ветер вулкана касается»
+ * верно для ветра без места; ветер на акватории или в морском подрайоне
+ * (пятизначный номер в сводках МЧС) вулкана не касается.
+ *
+ * Только ветер: метель, снег, дождь и прочее сухопутное рядом с акваторией
+ * по-прежнему оставляют тревогу на месте.
+ */
+export const SEA_PLACE_TITLE = /акватори|подрайон|в\s+район[а-яё]*\s+\d{5}(?!\d)/;
+
+/** LAND_TITLE без ветра — для заголовков, где ветер назван на море. */
+export const LAND_TITLE_NO_WIND = new RegExp(
+  LAND_TITLE.source.replace(/^ветер\|ветр\|шквал\|/, ''),
+);
+
 /** Морская ли тревога — то же правило, что MARINE_ALERT_SQL. */
 export function isMarineAlert(alertType: string | null | undefined, title: string | null | undefined): boolean {
   const t = (title ?? '').toLowerCase();
-  return alertType === 'weather' && MARINE_TITLE.test(t) && !LAND_TITLE.test(t);
+  if (alertType !== 'weather') return false;
+  if (MARINE_TITLE.test(t) && !LAND_TITLE.test(t)) return true;
+  // Ветер на акватории / в морском подрайоне — морской (#3932).
+  return SEA_PLACE_TITLE.test(t) && !LAND_TITLE_NO_WIND.test(t);
 }
 
 /** Тревога `ea` морская. Шаблоны в долларовых кавычках: обратная косая доходит до сервера как есть. */
 export const MARINE_ALERT_SQL = `(
   ea.alert_type = 'weather'
-  AND lower(COALESCE(ea.title, '')) ~ $marine$${MARINE_TITLE.source}$marine$
-  AND lower(COALESCE(ea.title, '')) !~ $land$${LAND_TITLE.source}$land$
+  AND (
+    (lower(COALESCE(ea.title, '')) ~ $marine$${MARINE_TITLE.source}$marine$
+     AND lower(COALESCE(ea.title, '')) !~ $land$${LAND_TITLE.source}$land$)
+    OR (lower(COALESCE(ea.title, '')) ~ $sea$${SEA_PLACE_TITLE.source}$sea$
+     AND lower(COALESCE(ea.title, '')) !~ $landnw$${LAND_TITLE_NO_WIND.source}$landnw$)
+  )
 )`;
 
 /** Место `ark` морской тревоги не получает: горное или внутреннее. Место без типа — получает. */
