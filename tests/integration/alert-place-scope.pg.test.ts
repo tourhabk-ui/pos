@@ -1042,7 +1042,8 @@ withPg('кого накрывает предупреждение', () => {
     const R_TRACK_TO_SEA = 'd0000000-0000-4000-8000-000000003902';
     const R_COAST = 'd0000000-0000-4000-8000-000000003903';
     const R_NOCOORD = 'd0000000-0000-4000-8000-000000003904';
-    const ROUTES = [R_INLAND, R_TRACK_TO_SEA, R_COAST, R_NOCOORD];
+    const R_NO_TRACK = 'd0000000-0000-4000-8000-000000003905';
+    const ROUTES = [R_INLAND, R_TRACK_TO_SEA, R_COAST, R_NOCOORD, R_NO_TRACK];
     const line = (pts: Array<[number, number]>) => JSON.stringify({ type: 'LineString', coordinates: pts.map(([lat, lng]) => [lng, lat]) });
     const alertIds: string[] = [];
 
@@ -1060,14 +1061,15 @@ withPg('кого накрывает предупреждение', () => {
            ($1, 'volcano', 'Вулкан Шивелуч (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, $5::jsonb),
            ($2, 'trekking', 'Сплав к морю (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, $6::jsonb),
            ($3, 'trekking', 'Берег Камчатского залива (тест 3932)', 'northern', TRUE, 56.2, 162.45, NULL),
-           ($4, 'trekking', 'Маршрут без координат (тест 3932)', 'northern', TRUE, NULL, NULL, NULL)`,
+           ($4, 'trekking', 'Маршрут без координат (тест 3932)', 'northern', TRUE, NULL, NULL, NULL),
+           ($7, 'trekking', 'Опоры у Шивелуча, трека нет (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, NULL)`,
         [R_INLAND, R_TRACK_TO_SEA, R_COAST, R_NOCOORD,
           line([[56.63814, 161.31534], [56.66, 161.25], [56.653, 161.36]]),
-          line([[56.63814, 161.31534], [56.4, 161.9], [56.2, 162.45]])],
+          line([[56.63814, 161.31534], [56.4, 161.9], [56.2, 162.45]]), R_NO_TRACK],
       );
       await pool.query(
-        `INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1, $3, 0, 'waypoint'), ($2, $3, 0, 'waypoint')`,
-        [R_INLAND, R_TRACK_TO_SEA, SHIVELUCH.id],
+        `INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1, $4, 0, 'waypoint'), ($2, $4, 0, 'waypoint'), ($3, $4, 0, 'waypoint')`,
+        [R_INLAND, R_TRACK_TO_SEA, R_NO_TRACK, SHIVELUCH.id],
       );
       for (const title of [OLYUTORSKY, SEAS, SNOW]) {
         alertIds.push(await insertAlert({ type: 'weather', title, zones: ['northern'] }));
@@ -1125,7 +1127,7 @@ withPg('кого накрывает предупреждение', () => {
       for (const p of [KL_PARK, BYSTR_PARK, COAST_PARK, SHIVELUCH]) expect(covered, p.id).toContain(p.id);
     });
 
-    it('маршрут к Шивелучу целиком в глубине края — морских строк нет, снег есть; трек к морю, берег и маршрут без координат — морские есть', async () => {
+    it('маршрут к Шивелучу целиком в глубине края — морских строк нет, снег есть; трек к морю, нет трека, берег и маршрут без координат — морские есть', async () => {
       const q: QueryFn = (sql, params) => pool.query(sql, params) as never;
       const titles = async (routeId: string) => {
         const s = await collectRouteSignals(routeId, { query: q, month: 11 });
@@ -1136,7 +1138,7 @@ withPg('кого накрывает предупреждение', () => {
       expect(inland).not.toContain(OLYUTORSKY);
       expect(inland).not.toContain(SEAS);
       expect(inland).toContain(SNOW);
-      for (const r of [R_TRACK_TO_SEA, R_COAST, R_NOCOORD]) {
+      for (const r of [R_TRACK_TO_SEA, R_NO_TRACK, R_COAST, R_NOCOORD]) {
         const t = await titles(r);
         expect(t, r).toContain(OLYUTORSKY);
         expect(t, r).toContain(SEAS);

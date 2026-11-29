@@ -87,11 +87,11 @@ describe('маршрут: тип «route» только для маршрута,
   const ROUTE_ID = '00000000-0000-0000-0000-00000000c932';
   const line = (pts: ReadonlyArray<readonly [number, number]>) => ({ type: 'LineString', coordinates: pts.map(([lat, lng]) => [lng, lat]) });
 
-  function db(route: { lat: string | null; lng: string | null }, waypoints: Array<{ lat: string; lng: string }>, geometry: unknown, failTrack = false) {
+  function db(route: { lat: string | null; lng: string | null }, waypoints: Array<{ lat: string; lng: string }>, geometry: unknown, failTrack = false, metadata: unknown = null) {
     const seen: { inland?: unknown } = {};
     const q = (async (sql: string, params: unknown[]) => {
       if (sql.includes('external_alerts') && sql.includes('JOIN ark')) { seen.inland = params[4]; return { rows: [] }; }
-      if (sql === ROUTE_TRACK_SQL) { if (failTrack) throw Object.assign(new Error('нет'), { code: '57014' }); return { rows: [{ geometry }] }; }
+      if (sql === ROUTE_TRACK_SQL) { if (failTrack) throw Object.assign(new Error('нет'), { code: '57014' }); return { rows: [{ geometry, metadata }] }; }
       if (sql.includes('kamchatka_routes') && sql.includes('ark_id::text = $1')) return { rows: [{ id: ROUTE_ID, zone: 'northern', season: null, title: 'Тест', ...route }] };
       if (sql.includes('route_waypoints') && !sql.includes('location_real_time_status')) return { rows: waypoints.map((w) => ({ zone: 'northern', ...w })) };
       return { rows: [] };
@@ -110,11 +110,22 @@ describe('маршрут: тип «route» только для маршрута,
   });
 
   it('одна опора у моря — null', async () => {
-    expect(await run(db(S, [{ lat: String(COAST.khalaktyrBeach[0]), lng: String(COAST.khalaktyrBeach[1]) }], null))).toBeNull();
+    expect(await run(db(S, [{ lat: String(COAST.khalaktyrBeach[0]), lng: String(COAST.khalaktyrBeach[1]) }], line([FAR.shiveluch, [56.66, 161.25]])))).toBeNull();
   });
 
   it('трек не прочитан — null: «не знаем» тревогу не гасит', async () => {
-    expect(await run(db(S, [S], null, true))).toBeNull();
+    expect(await run(db(S, [S], line([FAR.shiveluch, [56.66, 161.25]]), true))).toBeNull();
+  });
+
+  it('опоры далеко, а трека нет (geometry NULL) — null: пустой трек не доказывает «далеко»', async () => {
+    expect(await run(db(S, [S], null))).toBeNull();
+  });
+
+  it('трек только в metadata (прежнее место хранения): к морю — null, в глубине — route', async () => {
+    const toSea = { track: [{ lat: FAR.shiveluch[0], lng: FAR.shiveluch[1] }, { lat: COAST.khalaktyrBeach[0], lng: COAST.khalaktyrBeach[1] }] };
+    expect(await run(db(S, [S], null, false, toSea))).toBeNull();
+    const inland = { geometry: line([FAR.shiveluch, [56.66, 161.25]]) };
+    expect(await run(db(S, [S], null, false, inland))).toBe('route');
   });
 
   it('у маршрута нет ни одной координаты — null', async () => {

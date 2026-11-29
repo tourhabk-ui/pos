@@ -140,8 +140,8 @@ interface RouteShape {
   points: Array<{ lat: number; lng: number }>;
   /**
    * Весь маршрут — опоры и трек — далеко от моря (#3932,
-   * lib/safety/marine-inland): морская тревога его не касается. Трек не
-   * прочитался — false: «не знаем» тревогу не гасит.
+   * lib/safety/marine-inland): морская тревога его не касается. Трека нет,
+   * он не распознан или не прочитался — false: «не знаем» тревогу не гасит.
    */
   marineInland: boolean;
 }
@@ -221,17 +221,26 @@ async function loadRouteShape(routeId: string, q: QueryFn): Promise<RouteShape |
  * Трек маршрута — только для правила «далеко от моря» (#3932). Опорные точки
  * — начало и места пути; сплав или зимник может начинаться в глубине края и
  * кончаться у моря, и это видно только по треку. Опорами трек не становится:
- * коридор вулканов и радиусы тревог он не меняет.
+ * коридор вулканов и радиусы тревог он не меняет. Трек — из всех мест
+ * хранения, что знает общий читатель (geometry и прежние metadata.geometry /
+ * metadata.track, lib/routes/track).
  */
-export const ROUTE_TRACK_SQL = `SELECT geometry FROM kamchatka_routes WHERE id::text = $1`;
+export const ROUTE_TRACK_SQL = `SELECT geometry, metadata FROM kamchatka_routes WHERE id::text = $1`;
 
 async function loadMarineInland(
   dbId: string, points: Array<{ lat: number; lng: number }>, q: QueryFn,
 ): Promise<boolean> {
   if (!isInlandRoute(points)) return false;
   try {
-    const { rows } = await q<{ geometry: unknown }>(ROUTE_TRACK_SQL, [dbId]);
-    const track = extractTrackpoints(rows[0]?.geometry as Parameters<typeof extractTrackpoints>[0], null);
+    const { rows } = await q<{ geometry: unknown; metadata: unknown }>(ROUTE_TRACK_SQL, [dbId]);
+    const track = extractTrackpoints(
+      rows[0]?.geometry as Parameters<typeof extractTrackpoints>[0],
+      rows[0]?.metadata as Parameters<typeof extractTrackpoints>[1],
+    );
+    // Трека нет или он не распознан — куда маршрут уходит, не знаем: опоры
+    // в глубине края не доказывают, что сплав не кончается у моря. Тревога
+    // остаётся (ревью PR, «пустой трек ≠ трек на суше»).
+    if (track.length === 0) return false;
     return isInlandRoute([...points, ...track]);
   } catch (err) {
     const code = (err as { code?: string }).code ?? 'нет SQLSTATE';
