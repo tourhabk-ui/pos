@@ -220,6 +220,35 @@ describe('POST /api/cron/evo-findings', () => {
     expect(json.decision_error).toBe('нет ни одного ключа');
     expect(json.new_issues).toBe(0);
   });
+
+  it('решатель молчал — файлы НЕ пишутся в журнал покрытия как разобранные', async () => {
+    poolQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('INSERT INTO evo_growth_scans')) return { rows: [{ id: 'scan-3' }] };
+      return { rows: [] };
+    });
+    const { POST } = await import('@/app/api/cron/evo-findings/route');
+    const res = await POST(req('http://l/api/cron/evo-findings', {
+      method: 'POST', auth: 'test-secret',
+      body: { issues: [], review_files: ['a.ts', 'b.ts'], model: null, decision_error: 'все ступени отказали', provenance: null },
+    }));
+    expect(res.status).toBe(200);
+    expect(poolQueryMock.mock.calls.some((c) => String(c[0]).includes('evo_review_ledger'))).toBe(false);
+  });
+
+  it('решатель ответил — разобранные файлы пишутся в журнал покрытия', async () => {
+    poolQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('INSERT INTO evo_growth_scans')) return { rows: [{ id: 'scan-4' }] };
+      return { rows: [] };
+    });
+    const { POST } = await import('@/app/api/cron/evo-findings/route');
+    const res = await POST(req('http://l/api/cron/evo-findings', {
+      method: 'POST', auth: 'test-secret',
+      body: { issues: [], review_files: ['a.ts', 'b.ts'], model: 'deepseek-v4-pro', decision_error: null, provenance: [] },
+    }));
+    expect(res.status).toBe(200);
+    const ledger = poolQueryMock.mock.calls.filter((c) => String(c[0]).includes('INSERT INTO evo_review_ledger'));
+    expect(ledger.map((c) => (c[1] as unknown[])[0])).toEqual(['a.ts', 'b.ts']);
+  });
 });
 
 describe('GET /api/cron/evo-review-job', () => {

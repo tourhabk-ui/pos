@@ -75,7 +75,13 @@ export async function POST(request: NextRequest) {
 
     const newIssues = await persistGrowthIssues(scanId, kept);
 
-    if (review_files.length > 0) {
+    // Попытка — не покрытие (то же правило, что у прод-скана в growth-agent,
+    // находка аудита 08.09). Если решатель не ответил (model пуст), модель
+    // файлов не видела: пометить их разобранными значило бы отодвинуть их в
+    // конец очереди журнала, как будто ревью было и прошло чисто. 27 и 28.11
+    // так ушли 40 файлов: все ступени водопада отказали, а журнал записал
+    // «смотрели, 0 находок».
+    if (review_files.length > 0 && model) {
       const findingsByFile: Record<string, number> = {};
       for (const f of kept) if (f.file_path) findingsByFile[f.file_path] = (findingsByFile[f.file_path] ?? 0) + 1;
       await recordReviewed(pool, findingsByFile, review_files).catch(() => {});
