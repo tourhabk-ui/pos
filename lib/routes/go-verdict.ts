@@ -238,6 +238,42 @@ export const CLEAR_REASON = 'Предупреждений и опасных ко
 export const CLEAR_WITH_ALERTS_REASON =
   'Запретов и опасных кодов на маршруте нет; предупреждения из списка оценку не меняют';
 
+/**
+ * Заголовок дорожного алерта, который сообщает ОТКРЫТИЕ, а не закрытие (#3931).
+ *
+ * МЧС пишет об открытии участка в одном посте с ограничением на соседнем:
+ * «На Камчатке открыли часть закрытого ранее автозимника «Анавгай — Палана»»
+ * (27.11), а в тексте — «участок 321–435 км закрыт для легковых». Текст
+ * законно получает важность 2, но заголовок у него — новость об открытии.
+ * Вердикт печатал его причиной запрета: «Не сегодня — МЧС: открыли часть
+ * автозимника». Ответ спорил сам с собой.
+ */
+const ROAD_REOPENING_TITLE_RE =
+  /открыл[аио]?(?![а-яё])|открыт[аоы]?\s+(?:для|участ|движени|проезд)|возобнов|восстановлен[а-яё]*\s+(?:движени|проезд)|(?:движени|проезд)[а-яё]*\s+(?:полностью\s+)?восстановлен|снят[аоы]?\s+ограничени|ограничени[а-яё]*\s+снят/i;
+
+function isRoadReopening(a: { title: string; type?: string | null }): boolean {
+  return a.type === 'road_closure' && ROAD_REOPENING_TITLE_RE.test(a.title);
+}
+
+/**
+ * Дорожный запрет при новости об открытии той же дороги (#3931).
+ *
+ * Какая из двух новостей сегодня верна, по заголовкам не понять: открыли
+ * один участок и закрыт другой, или закрытие уже снято. Запрет остаётся —
+ * при сомнении «Не сегодня», а не «Идти»; другие запреты не трогаются.
+ * Меняется только причина: вместо новости об открытии — честное «статус не
+ * подтверждён, уточните у источника».
+ */
+function roadBanUnconfirmedReason(
+  alerts: NonNullable<RouteSignals['alerts']>, reopening: { title: string },
+): string {
+  const closure = alerts.find((a) => a.type === 'road_closure' && a.severity >= 2 && !a.zonal && !isRoadReopening(a));
+  const sides = closure
+    ? `МЧС сообщало и об ограничении («${closure.title}»), и об открытии («${reopening.title}»)`
+    : `в сообщении МЧС «${reopening.title}» есть и открытие, и ограничение участка`;
+  return `Статус дороги не подтверждён: ${sides}. Уточните у МЧС или Камчатуправтодора перед выездом`;
+}
+
 export function goVerdict(s: RouteSignals): Verdict {
   const unknown = missingCritical(s);
 
@@ -250,7 +286,21 @@ export function goVerdict(s: RouteSignals): Verdict {
   // Зональная тройка (цунами) и прямой запрет туристам (zonal=false по
   // построению, TOURIST_BAN_SQL) — по-прежнему запрет. То же правило, что у
   // статуса места в safety-ingest.
-  const ban = mostSpecific((s.alerts ?? []).filter((a) => a.severity >= 3 || !a.zonal), 2);
+  const bans = (s.alerts ?? []).filter((a) => a.severity >= 3 || !a.zonal);
+  // Новость об открытии дороги причиной запрета не печатается (#3931): при
+  // ней дорожный запрет — «статус не подтверждён», а запрет другого рода
+  // (погода, вулкан, цунами) называется сам, как раньше.
+  const reopening = (s.alerts ?? []).find(isRoadReopening);
+  if (reopening) {
+    const other = mostSpecific(bans.filter((a) => a.type !== 'road_closure'), 2);
+    if (other) {
+      return { status: 'no', code: 'alert_ban', reason: `МЧС: ${other.title}`, unknown };
+    }
+    if (bans.some((a) => a.severity >= 2 && a.type === 'road_closure')) {
+      return { status: 'no', code: 'alert_ban', reason: roadBanUnconfirmedReason(s.alerts ?? [], reopening), unknown };
+    }
+  }
+  const ban = mostSpecific(bans, 2);
   if (ban) {
     return { status: 'no', code: 'alert_ban', reason: `МЧС: ${ban.title}`, unknown };
   }
