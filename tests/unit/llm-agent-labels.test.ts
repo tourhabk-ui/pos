@@ -13,8 +13,10 @@
  *       модель в их прогоне не зовётся;
  *   (в) решение «стоп закрыт?» принимает только daily-spend-gate: импортёры
  *       его функций — замороженный список;
- *   (г) прямые пути к провайдеру в фоне (PR 2c): листья провайдеров и хосты
- *       в кронах и lib/agents — замороженный список с причиной у каждого.
+ *   (г) прямые пути к провайдеру в фоне (PR 2c): листья провайдеров, хосты
+ *       и точки егресса в кронах и lib/agents — замороженный список с
+ *       причиной у каждого. Что считать листом и хостом, сторож выводит сам:
+ *       листья — из экспортов providers.ts, хосты — из реестра D2.
  * PR 2a поведение во время выполнения не менял: (а)–(в) только читают. Сторож
  * (г) пришёл с PR 2c, который поставил ворота на два прямых пути (картинки
  * DashScope и первую ступень разведчика); их поведение проверяет
@@ -29,6 +31,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { CRON_CAPABILITIES } from '@/lib/agents/cron-capability-registry';
 import { LLM_AGENTS } from '@/lib/ai/llm-agent-registry';
+import { LLM_ENDPOINTS, LLM_EGRESS_FILES } from '@/lib/agents/compliance/provider-registry';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
@@ -346,19 +349,74 @@ describe('(в) одни ворота: импортёры функций реше
 
 // ── (г) Прямые пути к провайдеру в фоне ──────────────────────────────────
 
+/** Экспортированные функции lib/ai/providers.ts по имени. */
+const providerExports = new Map<string, ts.FunctionDeclaration>();
+for (const st of ast(PROVIDERS).statements) {
+  if (ts.isFunctionDeclaration(st) && st.name && st.body
+    && st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) providerExports.set(st.name.text, st);
+}
+/** Имена функций, вызванных внутри узла (на любой глубине). */
+function calledNames(root: ts.Node): Set<string> {
+  const out = new Set<string>();
+  const go = (n: ts.Node) => {
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) out.add(n.expression.text);
+    ts.forEachChild(n, go);
+  };
+  go(root);
+  return out;
+}
+const STOP_ASSERTS = new Set(['assertBackgroundLlmBudget', 'assertDailyLlmBudget']);
+/** Вход со стопом: ПЕРВАЯ инструкция тела — `await assert…LlmBudget()`. */
+function gateIsFirst(fn: ts.FunctionDeclaration): boolean {
+  const first = fn.body?.statements[0];
+  if (!first || !ts.isExpressionStatement(first) || !ts.isAwaitExpression(first.expression)) return false;
+  const call = first.expression.expression;
+  return ts.isCallExpression(call) && ts.isIdentifier(call.expression) && STOP_ASSERTS.has(call.expression.text);
+}
+/**
+ * Тонкие обёртки над входом со стопом: сами к провайдеру не ходят. Имя → вход,
+ * который обёртка зовёт. Список рукописный намеренно: обёртку читает человек,
+ * а сторож ниже проверяет, что она зовёт свой вход и не зовёт ни одного листа.
+ */
+const STOP_WRAPPERS: Readonly<Record<string, string>> = {
+  callAIDecision: 'callAIDecisionDetailed',
+  callVision: 'callVisionDetailed',
+  callAIWaterfall: 'callAIWaterfallDetailed',
+  callAIWaterfallOrNull: 'callAIWaterfall',
+  callAIQualityOrNull: 'callAIQuality',
+  callAIFastOrNull: 'callAIFast',
+  callAIWithModelDirect: 'callAIWithModel',
+};
+const CALL_EXPORTS = [...providerExports.keys()].filter((n) => /^call[A-Z]/.test(n));
+const STOP_ENTRIES = new Set(CALL_EXPORTS.filter((n) => gateIsFirst(providerExports.get(n)!)));
+/**
+ * Листья: любой экспорт `call*` из providers.ts, у которого ворота не стоят
+ * первой инструкцией и который не обёртка над входом со стопом. Список
+ * выводится из кода, а не пишется рукой: новый лист попадает под сторож сам
+ * (ревью безопасности на PR 2c: в рукописных тринадцати именах не было
+ * `callGLM`, который уже звала проба, и ещё шести листьев).
+ */
+const PROVIDER_LEAVES = CALL_EXPORTS.filter((n) => !STOP_ENTRIES.has(n) && !(n in STOP_WRAPPERS));
 /** Листья провайдеров и платная картинка: ходят к провайдеру мимо входов со стопом. */
-const DIRECT_NAMES = new Set([
-  'callDeepSeek', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT', 'callMinimax', 'callXai',
-  'callAnthropic', 'callOpenrouter', 'callGeminiDirect', 'callFugu', 'callYandexAgentWithMcp', 'generateQwenImageUrl',
-]);
-const PROVIDER_HOSTS = [
+const DIRECT_NAMES = new Set([...PROVIDER_LEAVES, 'generateQwenImageUrl']);
+/** Хосты задания: подстрока шире имени из реестра (`dashscope` ловит оба региона и новые). */
+const TASK_HOSTS = [
   'api.deepseek.com', 'dashscope', 'openrouter.ai', 'api.anthropic.com', 'generativelanguage.googleapis.com', 'api.x.ai',
 ];
+/** Все хосты LLM из реестра D2 (lib/agents/compliance/provider-registry.ts): новый хост реестра попадает под сторож сам. */
+const PROVIDER_HOSTS = [
+  ...TASK_HOSTS,
+  ...LLM_ENDPOINTS.map((e) => e.host).filter((h) => !TASK_HOSTS.some((t) => h.includes(t))),
+];
+/** Реестр хостов — источник списка: его собственные литералы прямым путём не считаются (проверка ниже). */
+const HOSTS_SOURCE = 'lib/agents/compliance/provider-registry.ts';
+/** Файл записан в реестре D2 точкой егресса к LLM: прямой путь, даже когда адрес приходит из переменной. */
+const EGRESS = 'egress:D2';
 
 /**
  * Что исходник берёт у провайдера напрямую: имена листьев как идентификаторы
- * (вызов или передача функцией, например probeAI(callOpenrouter)) и хосты в
- * любых строках и шаблонах. Импорт листа сам по себе не считается; комментарии
+ * (вызов или передача функцией, например probeAI(callOpenrouter)), хосты в
+ * любых строках и шаблонах и запись файла в реестре егресса D2. Импорт листа сам по себе не считается; комментарии
  * AST не видит; имя листа в тексте промпта — строка, а не идентификатор.
  * Импорт под другим именем (`import { callQwen as q }`) считается сразу:
  * дальше лист зовётся уже не своим именем, и по идентификатору его не найти.
@@ -367,6 +425,7 @@ function directPathHits(file: string, text: string): string[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true,
     file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const found = new Set<string>();
+  if (LLM_EGRESS_FILES.includes(file)) found.add(EGRESS);
   const inImport = (n: ts.Node) => {
     for (let p: ts.Node | undefined = n.parent; p; p = p.parent) if (ts.isImportDeclaration(p)) return true;
     return false;
@@ -379,7 +438,7 @@ function directPathHits(file: string, text: string): string[] {
     } else if (isStr(n) || n.kind === ts.SyntaxKind.TemplateHead || n.kind === ts.SyntaxKind.TemplateMiddle
       || n.kind === ts.SyntaxKind.TemplateTail) {
       const literal = (n as ts.LiteralLikeNode).text;
-      for (const h of PROVIDER_HOSTS) if (literal.includes(h)) found.add(`host:${h}`);
+      if (file !== HOSTS_SOURCE) for (const h of PROVIDER_HOSTS) if (literal.includes(h)) found.add(`host:${h}`);
     }
     ts.forEachChild(n, go);
   };
@@ -395,8 +454,17 @@ const PROBE = 'проба: вне стопа (решение руководит�
  */
 const DIRECT_PATHS: ReadonlyArray<{ file: string; found: string[]; reason: string }> = [
   { file: 'app/api/cron/ai-models/route.ts', found: ['host:api.deepseek.com'], reason: `${PROBE}; пинг ?ping=1` },
-  { file: 'app/api/cron/anthropic-path-probe/route.ts', found: ['host:api.anthropic.com'], reason: 'проба пути с раннера: вне стопа' },
+  {
+    file: 'app/api/cron/anthropic-path-probe/route.ts',
+    found: ['host:api.anthropic.com', 'host:gateway.ai.cloudflare.com'],
+    reason: 'проба пути с раннера: вне стопа',
+  },
   { file: 'app/api/cron/deepseek-model-probe/route.ts', found: ['host:api.deepseek.com'], reason: PROBE },
+  {
+    file: 'app/api/cron/gemini-path-probe/route.ts',
+    found: [EGRESS],
+    reason: 'проба пути прод → Gemini, одна генерация в один токен; метки нет — вне фона; адрес приходит из lib/ai/gemini-endpoint.ts',
+  },
   {
     file: 'app/api/cron/health/route.ts',
     found: ['callAnthropic', 'callDeepSeek', 'callFugu', 'callOpenrouter', 'callQwen'],
@@ -404,17 +472,15 @@ const DIRECT_PATHS: ReadonlyArray<{ file: string; found: string[]; reason: strin
   },
   {
     file: 'app/api/cron/model-knowledge-probe/route.ts',
-    found: ['callDeepSeek', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT'],
+    found: ['callDeepSeek', 'callGLM', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT'],
     reason: PROBE,
   },
-  { file: 'app/api/cron/voice-probe/route.ts', found: ['host:api.deepseek.com'], reason: PROBE },
-  { file: 'app/api/cron/yandex-mcp-probe/route.ts', found: ['callYandexAgentWithMcp'], reason: PROBE },
   {
-    file: 'lib/agents/compliance/provider-registry.ts',
-    found: ['host:api.anthropic.com', 'host:api.deepseek.com', 'host:api.x.ai', 'host:dashscope',
-      'host:generativelanguage.googleapis.com', 'host:openrouter.ai'],
-    reason: 'реестр провайдеров (D2): данные, не вызов',
+    file: 'app/api/cron/voice-probe/route.ts',
+    found: [EGRESS, 'host:api.deepseek.com'],
+    reason: `${PROBE}; синтез речи DeepSeek по литералу и DashScope по адресу из nativeBase()`,
   },
+  { file: 'app/api/cron/yandex-mcp-probe/route.ts', found: ['callYandexAgentWithMcp'], reason: PROBE },
   {
     file: 'lib/agents/scout-innovator.ts',
     found: ['callQwen'],
@@ -476,6 +542,55 @@ describe('(г) прямые пути к провайдеру в фоне — з�
     for (const e of DIRECT_PATHS) expect(e.reason.trim(), e.file).not.toBe('');
   });
 
+  describe('откуда берутся листья и хосты', () => {
+    // Входы со стопом PR 1a и 1c: сними ворота у любого — он станет листом,
+    // и каждый крон, который его зовёт, покраснеет как новый прямой путь.
+    const KNOWN_ENTRIES = [
+      'callToolsWaterfall', 'callAIWithModel', 'callAICheap', 'callAIDecisionDetailed', 'callVisionDetailed',
+      'callGeminiTranscribe', 'callGeminiPDF', 'callAIWaterfallDetailed', 'callAIQuality', 'callAIFast',
+    ];
+
+    it('у входов со стопом ворота — первая инструкция тела', () => {
+      expect(KNOWN_ENTRIES.filter((n) => !STOP_ENTRIES.has(n)), 'ворота сняты или стоят не первой инструкцией').toEqual([]);
+    });
+
+    it('обёртка зовёт свой вход со стопом и сама к провайдеру не ходит', () => {
+      for (const [name, target] of Object.entries(STOP_WRAPPERS)) {
+        const fn = providerExports.get(name);
+        expect(fn, `${name}: обёртки больше нет в providers.ts — убрать из STOP_WRAPPERS`).toBeDefined();
+        expect(STOP_ENTRIES.has(target) || target in STOP_WRAPPERS, `${name}: ${target} — не вход со стопом`).toBe(true);
+        const called = calledNames(fn!.body!);
+        expect(called.has(target), `${name} не зовёт ${target}`).toBe(true);
+        expect([...called].filter((c) => c === 'fetch' || PROVIDER_LEAVES.includes(c)), `${name} ходит к провайдеру сама`).toEqual([]);
+      }
+    });
+
+    it('листья — все остальные экспорты call* из providers.ts, включая тринадцать имён задания', () => {
+      const TASK_NAMES = ['callDeepSeek', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT', 'callMinimax', 'callXai',
+        'callAnthropic', 'callOpenrouter', 'callGeminiDirect', 'callFugu', 'callYandexAgentWithMcp', 'generateQwenImageUrl'];
+      expect(TASK_NAMES.filter((n) => !DIRECT_NAMES.has(n))).toEqual([]);
+      // Находка ревью безопасности: этих листьев в рукописном списке не было.
+      for (const n of ['callGLM', 'callNvidia', 'callGroq', 'callCerebras', 'callMistral', 'callMiniMax', 'callMuseSpark']) {
+        expect(DIRECT_NAMES.has(n), n).toBe(true);
+      }
+      // Каждый экспорт call* — вход со стопом, обёртка или лист: четвёртого нет.
+      for (const n of CALL_EXPORTS) {
+        expect([STOP_ENTRIES.has(n), n in STOP_WRAPPERS, DIRECT_NAMES.has(n)].filter(Boolean).length, n).toBe(1);
+      }
+    });
+
+    it('хосты — шесть из задания и все хосты LLM реестра D2', () => {
+      for (const e of LLM_ENDPOINTS) expect(PROVIDER_HOSTS.some((h) => e.host.includes(h)), e.host).toBe(true);
+      expect(PROVIDER_HOSTS).toEqual(expect.arrayContaining(['open.bigmodel.cn', 'api.groq.com', 'api.minimax.chat']));
+    });
+
+    it('реестр хостов — данные, не вызов: в нём нет ни листа, ни fetch', () => {
+      // Его литералы сторож не считает (он источник списка) — взамен проверяет это.
+      expect(directPathHits(HOSTS_SOURCE, read(HOSTS_SOURCE))).toEqual([]);
+      expect(callsAny(ast(HOSTS_SOURCE), new Set(['fetch']))).toBe(false);
+    });
+  });
+
   it('разведчик: ворота — первая инструкция generateStructuredProposals', () => {
     let first: ts.Statement | undefined;
     walk('lib/agents/scout-innovator.ts', (n) => {
@@ -483,6 +598,10 @@ describe('(г) прямые пути к провайдеру в фоне — з�
     });
     expect(first, 'generateStructuredProposals не найдена').toBeDefined();
     expect(isGateIf(first), 'первая инструкция — не if (await isBackgroundLlmBudgetStopped())').toBe(true);
+    // Ветка ворот возвращает управление, а не только пишет в лог.
+    const then = (first as ts.IfStatement).thenStatement;
+    const head = ts.isBlock(then) ? then.statements[0] : then;
+    expect(head && ts.isReturnStatement(head), 'ветка ворот не начинается с return').toBe(true);
   });
 
   it('картинки: ворота стоят до первого обращения к сети', () => {
@@ -512,6 +631,15 @@ describe('(г) прямые пути к провайдеру в фоне — з�
     it('вызов листа и передача его функцией — считаются', () => {
       expect(hits('const r = await callQwen(messages);')).toEqual(['callQwen']);
       expect(hits('await probeAI(callOpenrouter);')).toEqual(['callOpenrouter']);
+      // Листья, которых не было в рукописном списке (ревью безопасности на PR 2c).
+      expect(hits('const r = await callGLM(messages);')).toEqual(['callGLM']);
+      expect(hits('const r = await callGroq(messages);')).toEqual(['callGroq']);
+    });
+
+    it('вход со стопом и обёртка над ним — не прямой путь', () => {
+      expect(hits('const r = await callAIFast(messages);')).toEqual([]);
+      expect(hits('const r = await callAIWaterfallOrNull(messages);')).toEqual([]);
+      expect(hits('const r = await callGeminiPDF(pdf, prompt);')).toEqual([]);
     });
 
     it('лист под другим именем и через модуль целиком — считаются', () => {
@@ -532,6 +660,8 @@ describe('(г) прямые пути к провайдеру в фоне — з�
       expect(hits("const u = 'https://api.deepseek.com/v1/chat';")).toEqual(['host:api.deepseek.com']);
       expect(hits('const u = `https://dashscope-intl.aliyuncs.com/${path}`;')).toEqual(['host:dashscope']);
       expect(hits('const u = `https://api.x.ai/v1`;')).toEqual(['host:api.x.ai']);
+      expect(hits("const u = 'https://open.bigmodel.cn/api/paas/v4';")).toEqual(['host:open.bigmodel.cn']);
+      expect(hits("const u = 'https://api.groq.com/openai/v1';")).toEqual(['host:api.groq.com']);
       expect(hits('const u = `${base}/v1 через openrouter.ai`;')).toEqual(['host:openrouter.ai']);
       expect(hits('// https://openrouter.ai/api/v1 — только в комментарии\nexport const x = 1;')).toEqual([]);
     });
