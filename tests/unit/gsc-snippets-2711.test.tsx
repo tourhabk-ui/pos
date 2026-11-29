@@ -65,7 +65,7 @@ describe('/fish: царь лососей — чавыча', () => {
     expect(FISH_PAGE_DESCRIPTION).toMatch(/king salmon/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Рыбалка на Камчатке/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
-    expect(FISH_PAGE_DATE).toBe('2026-11-27');
+    expect(FISH_PAGE_DATE).toBe('2026-11-30');
   });
 
   it('на хабе есть прямой ответ со ссылкой на /fish/chavycha и источником NOAA', () => {
