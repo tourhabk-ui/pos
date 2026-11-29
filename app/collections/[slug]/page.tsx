@@ -4,6 +4,7 @@ import { CollectionDetailClient } from './_CollectionDetailClient';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { brandedTitle, fitTitle } from '@/lib/seo/title-fit';
 import { metaDescription } from '@/lib/seo/meta-description';
+import { collectionSearchMeta } from '@/lib/seo/collection-search-meta';
 import { loadPublicCollections } from '@/lib/collections/list';
 import { circularNext } from '@/lib/seo/circular-links';
 
@@ -51,8 +52,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // Хвост «— подборка»: у статей те же имена («Озёра Камчатки», «Вулканы
   // Камчатки»), и две страницы делили один заголовок в выдаче (аудит
   // vedarai.ru 01.10). Описание — по предложению, а не обрывом.
-  const title = fitTitle(col.title, [' — подборка']);
-  const description = metaDescription(col.description) || `Кураторская подборка «${col.title}»`;
+  // Точечный сниппет под запрос Search Console сильнее автохвоста; H1 и
+  // текст подборки берутся из записи, как раньше.
+  const search = collectionSearchMeta(slug);
+  const title = search?.title ?? fitTitle(col.title, [' — подборка']);
+  const description = search?.description ?? (metaDescription(col.description) || `Кураторская подборка «${col.title}»`);
   return {
     title: brandedTitle(title),
     description,
@@ -65,6 +69,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       // страницы целиком, и пустой массив оставлял ссылку без превью.
       images: col.cover_image ? [col.cover_image] : defaultOgImages(),
     },
+    twitter: { card: 'summary_large_image', title, description },
   };
 }
 
