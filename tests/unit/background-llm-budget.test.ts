@@ -128,6 +128,14 @@ describe('callAIFastOrNull / callAIQualityOrNull при стопе', () => {
     await expect(callAIQualityOrNull([{ role: 'user', content: 'вопрос' }])).rejects.toBeInstanceOf(DailyBudgetStopped);
   });
 
+  it('LLM_BUDGET_KERNEL=off: в фоне стоп из водопада не глотается — как на main', async () => {
+    vi.stubEnv('LLM_BUDGET_KERNEL', 'off');
+    // Новый гейт выключен, ноги без ключей молчат, водопад упирается в
+    // прежний стоп (callAIWaterfallDetailed) — исключение, а не null.
+    await expect(inAgent('x', () => callAIQualityOrNull([{ role: 'user', content: 'вопрос' }])))
+      .rejects.toBeInstanceOf(DailyBudgetStopped);
+  });
+
   it('в фоне прочие ошибки не глотаются', async () => {
     spent = 0;
     configureDailySpendGateForTests({ readSpendToday: async () => spent, budgetUsd: () => { throw new Error('порог не прочитан'); } });

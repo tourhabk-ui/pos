@@ -58,6 +58,7 @@ import { openRouterAttribution } from '@/lib/ai/attribution';
 import { isFreeQuotaExhausted, markFreeQuotaExhausted, isMarkedExhausted, exhaustedModels, freeQuotaSiblings, firstUnexhausted } from '@/lib/ai/qwen-free-quota';
 import { isQwenRetired } from '@/lib/ai/qwen-retired';
 import { assertBackgroundLlmBudget, assertDailyLlmBudget, isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
+import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
 import { stripImageMetadata } from '@/lib/images/strip-metadata';
 
 // ── Региональный релей (обход гео-блокировок RU) ──────────────────────────
@@ -5708,8 +5709,9 @@ export async function callAIQuality(
 /**
  * Как callAIQuality, но отказ виден как null, а не строкой-заглушкой.
  * Суточный стоп в фоне — тоже null (PR 1c): этого контракта ждут вызывающие
- * (lib/zh/translate.ts, lib/notifications/cover-image.ts). Вне фонового
- * контекста DailyBudgetStopped пробрасывается, как раньше из водопада.
+ * (lib/zh/translate.ts, lib/agents/editor.ts, lib/agents/scout-digest.ts).
+ * Вне фонового контекста и при выключенном ядре (LLM_BUDGET_KERNEL=off)
+ * DailyBudgetStopped пробрасывается, как раньше из водопада.
  */
 export async function callAIQualityOrNull(
   messages: ChatMessage[],
@@ -5719,7 +5721,7 @@ export async function callAIQualityOrNull(
     const text = await callAIQuality(messages, opts);
     return isWaterfallErrorResponse(text) ? null : text;
   } catch (err) {
-    if (isDailyBudgetStopped(err) && currentAgentId() !== null) return null;
+    if (isDailyBudgetStopped(err) && llmBudgetKernelEnabled() && currentAgentId() !== null) return null;
     throw err;
   }
 }
@@ -5803,9 +5805,10 @@ export async function callAIFastOrNull(
     const text = await callAIFast(messages, opts);
     return text === AI_FAST_UNAVAILABLE ? null : text;
   } catch (err) {
-    // Суточный стоп в фоне — null, как «не ответил никто» (PR 1c); вне фона
-    // и любые другие ошибки — как раньше.
-    if (isDailyBudgetStopped(err) && currentAgentId() !== null) return null;
+    // Суточный стоп в фоне — null, как «не ответил никто» (PR 1c): этого ждёт
+    // lib/notifications/cover-image.ts. Вне фона, при выключенном ядре и
+    // любые другие ошибки — как раньше.
+    if (isDailyBudgetStopped(err) && llmBudgetKernelEnabled() && currentAgentId() !== null) return null;
     throw err;
   }
 }
