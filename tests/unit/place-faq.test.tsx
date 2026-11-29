@@ -122,6 +122,38 @@ describe('правило: без ответа нет и вопроса', () => {
   });
 });
 
+
+describe('mapNote и официальная страница условий', () => {
+  it('фраза блока «на карте» дописывается к «как добраться», если её ещё нет в ответе', () => {
+    const note = 'До озера добираются вертолётом с аэродромов вблизи Елизово. Источник: https://kronoki.ru/ru/visit/information-for-all/excursions/150.html';
+    const qa = byQ(placeFaq({ ...FULL, mapNote: note }));
+    const a = qa['Как добраться до места «Вулкан Горелый»?'];
+    expect(a.startsWith(accessOf(FULL).join(' '))).toBe(true);
+    expect(a).toContain(note);
+    expect(a).toMatch(/kronoki\.ru/);
+  });
+
+  it('та же фраза повторно не дублируется', () => {
+    const note = 'Подъезд по грунтовой дороге от Паратунки';
+    const a = byQ(placeFaq({ ...FULL, mapNote: note }))['Как добраться до места «Вулкан Горелый»?'];
+    expect(a.split(note).length).toBe(2);
+  });
+
+  it('«сколько стоит» — ссылка без цифр; без officialTerms вопроса нет', () => {
+    expect(Object.keys(byQ(placeFaq(FULL))).some((q) => q.startsWith('Сколько стоит'))).toBe(false);
+    const qa = byQ(placeFaq({
+      ...FULL,
+      officialTerms: {
+        url: 'https://kronoki.ru/ru/visit/information-for-all/excursions/150.html',
+        label: 'Кроноцкий заповедник, «Озеро у Высокой горы»',
+      },
+    }));
+    const a = qa['Сколько стоит посещение места «Вулкан Горелый»?'];
+    expect(a).toBe('Стоимость на этой странице не публикуем. Актуальные условия — Кроноцкий заповедник, «Озеро у Высокой горы»: https://kronoki.ru/ru/visit/information-for-all/excursions/150.html.');
+    expect(a).not.toMatch(/₽|руб/);
+  });
+});
+
 const PLACE = {
   id: '4a474632-d8d6-4147-9fa1-ed149edb1a62',
   name: 'Вулкан Горелый',

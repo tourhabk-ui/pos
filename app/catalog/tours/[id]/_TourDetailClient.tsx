@@ -95,6 +95,8 @@ const CRUMB = 'pointer-events-auto inline-flex items-center min-h-[44px] px-1 te
 
 interface TourFull {
   id: number;
+  /** ЧПУ карточки; без адреса tourPath берёт id. */
+  slug?: string | null;
   /** Последняя правка записи тура — видимая дата (аудит 20.11). */
   updated_at?: string | Date | null;
   /** Короткие клипы из хранилища (миграция 1194); [] или нет — блока нет. */

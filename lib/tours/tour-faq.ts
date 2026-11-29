@@ -9,10 +9,12 @@
  *
  *  1. **Ответ — из данных тура, и только теми словами, что уже на карточке.**
  *     Каждый ответ собирает та же функция, что рисует раздел карточки, MCP и
- *     `/api/tours` (#3487): цена — `priceWithUnitWords`, длительность —
- *     `cardDuration`, сезон — `tourSeasonWords`, отмена — `tourCancellation`,
- *     подвоз — `pickupForCard`. Своих формулировок у блока нет, и разойтись с
- *     разделом выше ему нечем.
+ *     `/api/tours` (#3487): длительность — `cardDuration`, сезон —
+ *     `tourSeasonWords`, отмена — `tourCancellation`, подвоз — `pickupForCard`.
+ *     Вопрос «сколько стоит» — исключение по правилу владельца (30.11.2026):
+ *     цифр в ответе нет, только ссылка на страницу этого тура (`tourPath`).
+ *     Виджет бронирования с ценой оператора FAQ не повторяет. Остальные ответы
+ *     по-прежнему не расходятся с разделом выше.
  *  2. **Без ответа нет и вопроса.** Не записано — вопроса нет. «Уточните у
  *     оператора» вместо ответа выдало бы нашу неосведомлённость за условие тура.
  *  3. **Блок говорит не больше агентов.** Размер группы называется, только
@@ -27,7 +29,6 @@
  * Сторож: tests/unit/tour-faq.test.tsx.
  */
 
-import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { cardDuration, type CardFactsInput } from '@/lib/tours/card-facts';
 import { tourSeasonWords, SEASON_NOT_RECORDED, type CalendarRange, type SeasonFacts } from '@/lib/tours/season-words';
 import { groupSentenceIfUnlimited, type GroupSizeFacts } from '@/lib/tours/group-size';
@@ -38,6 +39,8 @@ import {
   type CancellationFacts,
 } from '@/lib/tours/cancellation-words';
 import { pickupForCard } from '@/lib/tours/pickup';
+import { tourPath, type TourRef } from '@/lib/tours/tour-url';
+import { CANONICAL_BASE_URL } from '@/lib/config';
 import type { FaqItem } from '@/lib/seo/faq';
 
 export type { FaqItem } from '@/lib/seo/faq';
@@ -55,6 +58,9 @@ export function tourPaymentLine(acceptsPayments: boolean): string {
 
 export interface TourFaqInput extends CardFactsInput, SeasonFacts, GroupSizeFacts, CancellationFacts {
   title: string;
+  /** Для ссылки «сколько стоит» — id или slug карточки (tourPath). */
+  id?: TourRef['id'];
+  slug?: TourRef['slug'];
   price_unit?: string | null;
   pickup_type?: string | null;
   pickup_details?: string | null;
@@ -71,8 +77,15 @@ export function tourFaq(
   const name = `«${t.title}»`;
   const items: FaqItem[] = [];
 
-  const price = priceWithUnitWords(t.base_price, t.price_unit);
-  if (price) items.push({ question: `Сколько стоит тур ${name}?`, answer: withDot(price) });
+  // Цена цифрами не называется: только ссылка на эту карточку.
+  const slug = (t.slug ?? '').trim();
+  if (t.id != null || slug) {
+    const url = `${CANONICAL_BASE_URL}${tourPath({ id: t.id ?? slug, slug: slug || null })}`;
+    items.push({
+      question: `Сколько стоит тур ${name}?`,
+      answer: `Актуальная цена — на странице этого тура: ${url}.`,
+    });
+  }
 
   items.push({ question: `Как записаться на тур ${name} и как его оплатить?`, answer: tourPaymentLine(opts.acceptsPayments) });
 

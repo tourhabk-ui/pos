@@ -30,6 +30,7 @@ import PhotoCredit, { creditFor } from '@/components/places/PhotoCredit';
 import { PlaceMapNote } from '@/components/places/PlaceMapNote';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { placeFaq } from '@/lib/places/place-faq';
+import { officialTermsForPlace } from '@/lib/places/official-terms';
 import FaqSection from '@/components/faq/FaqSection';
 import { trailLinkForPlace } from '@/lib/on-route/destination';
 
@@ -336,7 +337,13 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
   const hasNext = place.routes.length > 0 || showTours || place.nearby.length > 0;
   // Вопросы и ответы (слово владельца 17.11 «2 да но аккуратно») — словами
   // разделов этой же карточки, без туров и обстановки дня (lib/places/place-faq).
-  const faqItems = landingHeading ? [] : placeFaq(place);
+  const faqItems = landingHeading ? [] : placeFaq({
+    ...place,
+    mapNote: mapNote
+      ? `${mapNote.text} Источник: ${mapNote.source.title}, ${mapNote.source.url}`
+      : null,
+    officialTerms: officialTermsForPlace(id),
+  });
 
   return (
     <>
