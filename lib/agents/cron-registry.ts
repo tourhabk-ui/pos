@@ -552,12 +552,8 @@ export const CRON_REGISTRY: CronEntry[] = [
     workflow: 'cron-kuzmich-places.yml', cron: '33 0 * * *', schedule: 'ежедневно · 00:33 UTC',
     everyMin: DAY, tier: 'content', agentId: 'kuzmich-places', triggerable: false,
   },
-  {
-    key: 'import-routes', label: 'Import Route Passports',
-    description: 'Паспорта маршрутов visitkamchatka.ru.',
-    workflow: 'cron-import-routes.yml', cron: '0 0 * * *', schedule: 'ежедневно · 00:00 UTC',
-    everyMin: DAY, tier: 'content', agentId: 'import-routes', triggerable: false,
-  },
+  // import-routes снят с расписания 2026-11-29 (слово владельца: без новых
+  // скрейпов visitkamchatka.ru) — cron-import-routes.yml только ручной.
   {
     key: 'kuzmich-route', label: 'Kuzmich Route Post',
     description: 'Пост о маршруте в канал (TG + MAX).',
@@ -756,7 +752,6 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // прочиталась или разметка изменилась), и успешный ноль сюда не доезжает.
   'park-route-status': 'broken',
   'kuzmich-places': 'unknown',
-  'import-routes': 'unknown',
   'kuzmich-route': 'unknown',
   'kuzmich-tip': 'unknown',
   // Как route/tip: счётчика работы роут не пишет, судить по нулю нечем.
