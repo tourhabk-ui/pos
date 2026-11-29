@@ -24,10 +24,8 @@ import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import { knowledgeBase } from '@/lib/agents/memory/agent-knowledge';
 import { pool } from '@/lib/db-pool';
-import { postAINewsToChannel, postTravelNewsToChannel } from '@/lib/notifications/telegram-channel';
 import { bridgeMonitorFindings } from '@/lib/agents/evo/intel-bridge';
 import { triageActionItems } from '@/lib/agents/intel/action-quality';
-import { firecrawlScrape, firecrawlAvailable } from '@/lib/services/ingest/firecrawl';
 import { extractPageLinks } from '@/lib/services/intelligence/page-links';
 import {
   judgeEmptyGather, classifyFeedBody, describeFeedBody,
@@ -151,17 +149,9 @@ const SKIFT_RSS = 'https://skift.com/feed/';
 /** Product Hunt main feed (Atom, verified working) */
 const PRODUCTHUNT_FEED = 'https://www.producthunt.com/feed';
 
-/** Mindtrip blog — blocked by Cloudflare, use Firecrawl */
-const MINDTRIP_BLOG = 'https://mindtrip.ai/blog';
-
-/** Amadeus blog — no RSS, use Firecrawl */
-const AMADEUS_BLOG = 'https://amadeus.com/en/blog';
-
-/** PhocusWire — blocked by Cloudflare, use Firecrawl */
-const PHOCUSWIRE = 'https://www.phocuswire.com/Latest-News';
-
-/** TAAFT newsletter — blocked by Cloudflare, use Firecrawl */
-const TAAFT_NEWSLETTER = 'https://newsletter.taaft.com/';
+// Mindtrip, Amadeus, PhocusWire, TAAFT-рассылка через Firecrawl (обход
+// Cloudflare) сняты 29.11.2026: правило честности — сайты не скрейпим.
+// TAAFT остаётся страницей-источником из intelligence_sources (937/938).
 
 /** HN Algolia API base */
 const HN_ALGOLIA_API = 'https://hn.algolia.com/api/v1/search';
@@ -495,42 +485,10 @@ async function searchBrave(query: string): Promise<RawSignal[]> {
   }
 }
 
-// ── Competitor page scraping via Firecrawl ───────────────────────────────────
-
-const COMPETITOR_URLS = [
-  'https://explore-kamchatka.ru',
-  'https://kam.tours',
-  'https://kamchatkaland.ru',
-];
-
-async function scrapeCompetitorPages(): Promise<RawSignal[]> {
-  if (!firecrawlAvailable()) return [];
-
-  const results = await Promise.allSettled(
-    COMPETITOR_URLS.map(async (url) => {
-      const page = await firecrawlScrape(url);
-      if (!page?.markdown) return [] as RawSignal[];
-
-      const host = new URL(url).hostname;
-      const excerpt = page.markdown
-        .replace(/#+\s*/g, '')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim()
-        .slice(0, 800);
-
-      return [{
-        title: page.metadata.title ?? host,
-        url,
-        snippet: excerpt,
-        source: `firecrawl:${host}`,
-      }] as RawSignal[];
-    }),
-  );
-
-  return results
-    .filter((r): r is PromiseFulfilledResult<RawSignal[]> => r.status === 'fulfilled')
-    .flatMap(r => r.value);
-}
+// Скрейп сайтов конкурентов через Firecrawl (explore-kamchatka.ru, kam.tours,
+// kamchatkaland.ru) снят 29.11.2026: правило честности — чужие сайты не
+// скрейпим (аудит пользы агентов). Домен competitors читает только публичные
+// ленты и поиск из intelligence_sources.
 
 // ── Core Intelligence Gathering ──────────────────────────────────────────────
 
@@ -546,7 +504,7 @@ interface DomainHarvest {
   census: GatherCensus;
 }
 
-async function gatherDomain(domainKey: string, config: DomainSource): Promise<DomainHarvest> {
+async function gatherDomain(config: DomainSource): Promise<DomainHarvest> {
   const signals: RawSignal[] = [];
 
   // 1. Try premium search APIs first
@@ -558,13 +516,7 @@ async function gatherDomain(domainKey: string, config: DomainSource): Promise<Do
     signals.push(...brave);
   }
 
-  // 2. Firecrawl competitor pages (только для домена competitors)
-  if (domainKey === 'competitors') {
-    const competitorSignals = await scrapeCompetitorPages();
-    signals.push(...competitorSignals);
-  }
-
-  // 3. Always fetch RSS (free, complementary data)
+  // 2. Always fetch RSS (free, complementary data)
   //
   // Отказ ленты по-прежнему не роняет домен — но теперь и не исчезает:
   // раньше он превращался в пустой список, неотличимый от живой, но пустой
@@ -915,9 +867,9 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
 
   const gatherResults = await Promise.allSettled(
     domainEntries.map(async ([key, config]) => {
-      const { signals, census } = await gatherDomain(key, config);
+      const { signals, census } = await gatherDomain(config);
 
-      // ── travel_ai enrichment: add HN + Firecrawl sources ──
+      // ── travel_ai enrichment: HN Algolia (публичный API, без скрейпа) ──
       if (key === 'travel_ai') {
         const extraSignals = await gatherTravelAIExtra();
         signals.push(...extraSignals);
@@ -1034,21 +986,10 @@ export async function runIntelligenceCycle(): Promise<IntelligenceReport> {
     })));
   } catch { /* мост некритичен для цикла */ }
 
-  // Publish AI news to public AI channel
-  const aiFindings = findings.filter(f => f.domain === 'ai_tech' && (f.urgency === 'critical' || f.urgency === 'notable'));
-  for (const f of aiFindings) {
-    await postAINewsToChannel(f).catch(err => {
-      console.error('[intelligence] AI news publish failed:', err instanceof Error ? err.message : err);
-    });
-  }
-
-  // Publish travel industry news to TourHub channel
-  const travelFindings = findings.filter(f => f.domain === 'travel_industry' && (f.urgency === 'critical' || f.urgency === 'notable'));
-  for (const f of travelFindings) {
-    await postTravelNewsToChannel(f).catch(err => {
-      console.error('[intelligence] Travel news publish failed:', err instanceof Error ? err.message : err);
-    });
-  }
+  // Посты в каналы сняты 29.11.2026 (аудит пользы агентов): новости
+  // тревел-индустрии в туристическом канале Ведара — не контент для туриста,
+  // а ИИ-новости в @ai_hub_money публикует один scout-digest, без дублей.
+  // Находки остаются в памяти, в алерте владельцу и в мосте evo.
 
   return {
     timestamp: new Date().toISOString(),
@@ -1170,7 +1111,7 @@ export async function injectManualIntel(
 }
 
 /**
- * Extra gathering for travel_ai domain: HackerNews Algolia + Firecrawl.
+ * Extra gathering for travel_ai domain: HackerNews Algolia (публичный API).
  * Called after standard RSS gathering.
  */
 async function gatherTravelAIExtra(): Promise<RawSignal[]> {
@@ -1184,38 +1125,6 @@ async function gatherTravelAIExtra(): Promise<RawSignal[]> {
 
   if (hnTravel.status === 'fulfilled') results.push(...hnTravel.value);
   if (hnAgent.status === 'fulfilled') results.push(...hnAgent.value);
-
-  // 2. Firecrawl for Cloudflare-blocked sites
-  if (firecrawlAvailable()) {
-    const fcUrls = [
-      { url: MINDTRIP_BLOG, source: 'mindtrip' },
-      { url: PHOCUSWIRE, source: 'phocuswire' },
-      { url: AMADEUS_BLOG, source: 'amadeus' },
-      { url: TAAFT_NEWSLETTER, source: 'taaft' },
-    ];
-
-    const fcResults = await Promise.allSettled(
-      fcUrls.map(async ({ url, source }) => {
-        const page = await firecrawlScrape(url);
-        if (!page?.markdown) return [] as RawSignal[];
-
-        // Extract top headlines/links from the page
-        const lines = page.markdown.split('\n').filter(l => l.trim());
-        const topLines = lines.slice(0, 50).join('\n').substring(0, 2000);
-
-        return [{
-          title: page.metadata.title ?? source,
-          url,
-          snippet: topLines,
-          source: `firecrawl:${source}`,
-        }] as RawSignal[];
-      }),
-    );
-
-    for (const r of fcResults) {
-      if (r.status === 'fulfilled') results.push(...r.value);
-    }
-  }
 
   return results;
 }
