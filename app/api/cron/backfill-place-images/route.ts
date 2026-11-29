@@ -12,6 +12,8 @@ import { timingSafeCompare } from '@/lib/security/timing-safe';
 import {
   generateAndStoreRouteImage,
   getRoutesWithoutImages,
+  PLACE_IMAGE_GENERATION_ENABLED,
+  PLACE_IMAGE_GENERATION_OFF_TEXT,
 } from '@/lib/services/ingest/ai-image-generator';
 import { z } from 'zod';
 import { withSpendAgent } from '@/lib/ai/usage-context';
@@ -30,6 +32,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const secret = getCronSecret(request);
   if (!timingSafeCompare(secret, process.env.CRON_SECRET ?? '')) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  // Генерация выключена (#878, 29.07). 401 остаётся первым: workflow ждёт
+  // деплой по 401 без ключа; на 423 он печатает ответ и выходит («вызов не удался — стоп»).
+  if (!PLACE_IMAGE_GENERATION_ENABLED) {
+    return NextResponse.json(
+      { success: false, disabled: true, generated: 0, failed: 0, processed: 0, remaining: 0, error: PLACE_IMAGE_GENERATION_OFF_TEXT },
+      { status: 423 },
+    );
   }
 
   const parsed = Schema.safeParse(await request.json().catch(() => ({})));
