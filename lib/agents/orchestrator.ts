@@ -38,6 +38,30 @@ import { bridgeScoutIntel } from '@/lib/agents/evo/intel-bridge';
 import { runModelWatcher } from '@/lib/agents/evo/model-watcher';
 import { runScoutInnovator } from '@/lib/agents/scout-innovator';
 import { runMemoryReflector } from '@/lib/agents/memory-reflector';
+import { writeDailyBriefing } from '@/lib/agents/warmup';
+
+/**
+ * Scout-Innovator выключен 30.11.2026 (аудит пользы агентов, вердикт
+ * «выключить»). За 60 прогонов evo (25.10–29.11) предложения были только до
+ * 31.10: семь issue, из них два сделаны, пять закрыты NOT_PLANNED. С 31.10 —
+ * ноль: модель зовётся трижды в сутки, а сверка путей отсекает всё (ссылки на
+ * несуществующие файлы). Код агента, ручной /api/cron/scout и кнопка в
+ * админке остаются. Вернуть: true.
+ *
+ * Брифинг дня (agent_knowledge 'daily-briefing') писал только он, а читают
+ * scout-digest и editor (readAgentBriefing), поэтому в выключенном виде
+ * стадия пишет брифинг, как раньше, но модель не зовёт.
+ */
+export const SCOUT_INNOVATOR_ENABLED = false;
+
+async function scoutInnovatorSwitchedOff() {
+  await writeDailyBriefing();
+  return {
+    proposals_count: 0,
+    issues_created: [],
+    phase1_diag: 'стадия выключена 30.11 (аудит пользы: с 31.10 ни одного предложения); брифинг дня пишется, модель не зовётся',
+  };
+}
 
 export interface OrchestratorResult {
   scan: unknown;
@@ -82,7 +106,7 @@ export async function runEvoOrchestrator(scanType = 'full'): Promise<Orchestrato
     // Scout Digest здесь НЕ идёт с 05.09 — свой крон (см. шапку файла).
     // intel-bridge выше читает последний выпуск из базы знаний, а не ждёт
     // его от этого же прогона.
-    runScoutInnovator(),
+    SCOUT_INNOVATOR_ENABLED ? runScoutInnovator() : scoutInnovatorSwitchedOff(),
     runMemoryReflector(),
   ]);
 
