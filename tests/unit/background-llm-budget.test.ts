@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@/lib/agents/kernel/llm-budget', () => ({
   recordBudgetStop: vi.fn(async () => ({ first: false, throttled: true, taskId: null, spentUsd: null, dayKey: null })),
   ensureBudgetAlert: vi.fn(async () => ({ status: 'skipped' })),
+  recordAgentBudgetDenial: vi.fn(async () => 'written'),
 }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } }));
 vi.mock('@/lib/database', () => ({ query: vi.fn(async () => ({ rows: [], rowCount: 0 })) }));
