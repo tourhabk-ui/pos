@@ -7,6 +7,9 @@ import {
   Activity, HelpCircle, ExternalLink, ChevronDown, ChevronRight, type LucideIcon,
 } from 'lucide-react';
 import { describeRunEvidence, type EvidenceTone } from '@/lib/agents/run-evidence';
+import {
+  countsWithout, issuesEmptyText, issuesSummaryLine, issuesTabSuffix, type EvoIssueCounts,
+} from '@/lib/agents/evo/issues-count';
 
 // Дашборд «AI и автоматизации» — единая живость всех cron-агентов платформы в
 // эталонном «туристском» формате (как «Модели эволюции»). Источник статуса —
@@ -583,10 +586,17 @@ const CATEGORY_LABELS: Record<string, string> = {
   add_index: 'индекс БД',
 };
 
-function EvoIssuesSection() {
+const PATCH_FAILED = 'Не удалось сохранить, список не изменён.';
+
+/** Экспорт ради рендер-теста (tests/unit/evo-issues-screen.test.tsx). */
+export function EvoIssuesSection() {
   const [tab, setTab] = useState<'issues' | 'log'>('issues');
   const [issues, setIssues] = useState<EvoIssue[]>([]);
   const [log, setLog] = useState<EvoLogEntry[]>([]);
+  // undefined — ответа ещё не было (или первый не удался), null — API не
+  // отдал счёт. Оба после загрузки значат «счёт недоступен», а не «0».
+  const [counts, setCounts] = useState<EvoIssueCounts | null | undefined>(undefined);
+  const [patchError, setPatchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [expandedDiff, setExpandedDiff] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -596,9 +606,12 @@ function EvoIssuesSection() {
     try {
       const res = await fetch('/api/admin/evo/issues');
       if (!res.ok) return;
-      const data = await res.json() as { issues: EvoIssue[]; log: EvoLogEntry[] };
+      // Неудачное «Обновить» сюда не доходит: последний успешный снимок
+      // (список и счёт) остаётся на экране.
+      const data = await res.json() as { issues: EvoIssue[]; log: EvoLogEntry[]; counts?: EvoIssueCounts };
       setIssues(data.issues);
       setLog(data.log);
+      setCounts(data.counts ?? null);
     } catch {
       // silent
     } finally {
@@ -610,13 +623,23 @@ function EvoIssuesSection() {
 
   async function patchIssue(id: string, status: string) {
     setUpdating(id);
+    setPatchError(null);
     try {
-      await fetch('/api/admin/evo/issues', {
+      const res = await fetch('/api/admin/evo/issues', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind: 'issue', id, status }),
       });
+      // Сервер не сохранил — строка остаётся, счёт не меняется.
+      if (!res.ok) {
+        setPatchError(PATCH_FAILED);
+        return;
+      }
+      const gone = issues.find(i => i.id === id);
       setIssues(prev => prev.filter(i => i.id !== id));
+      if (gone) setCounts(prev => countsWithout(prev, gone));
+    } catch {
+      setPatchError(PATCH_FAILED);
     } finally {
       setUpdating(null);
     }
@@ -642,7 +665,8 @@ function EvoIssuesSection() {
     setTimeout(() => setCopied(null), 2000);
   }
 
-  const pendingCount = issues.length;
+  const issuesSuffix = issuesTabSuffix({ loading, shown: issues.length, counts });
+  const summaryLine = loading ? null : issuesSummaryLine(counts, issues.length);
   const logCount = log.length;
 
   return (
@@ -671,7 +695,7 @@ function EvoIssuesSection() {
               : 'text-[var(--text-secondary)] bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
           }`}
         >
-          Проблемы {pendingCount > 0 && <span className="ml-1 opacity-80">({pendingCount})</span>}
+          Проблемы {issuesSuffix && <span className="ml-1 opacity-80">{issuesSuffix}</span>}
         </button>
         <button
           onClick={() => setTab('log')}
@@ -685,6 +709,13 @@ function EvoIssuesSection() {
         </button>
       </div>
 
+      {tab === 'issues' && summaryLine && (
+        <p className="text-xs text-[var(--text-muted)] mb-3">{summaryLine}</p>
+      )}
+      {tab === 'issues' && patchError && (
+        <p role="alert" className="text-xs text-[var(--danger)] mb-3">{patchError}</p>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="w-6 h-6 animate-spin text-[var(--text-muted)]" />
@@ -692,7 +723,7 @@ function EvoIssuesSection() {
       ) : tab === 'issues' ? (
         issues.length === 0 ? (
           <div className="text-center py-10 text-sm text-[var(--text-secondary)]">
-            Нет открытых проблем — всё чисто.
+            {issuesEmptyText(counts)}
           </div>
         ) : (
           <div className="rounded-lg border border-[var(--border)] overflow-hidden">

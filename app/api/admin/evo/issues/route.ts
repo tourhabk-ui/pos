@@ -2,15 +2,23 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { z } from 'zod';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { foldIssueCounts, type EvoCountRow } from '@/lib/agents/evo/issues-count';
 
 export const dynamic = 'force-dynamic';
+
+/**
+ * Потолок списка. Один на запрос и на ответ: число на экране не должно
+ * разойтись с тем, сколько строк реально выбрано.
+ */
+const ISSUES_LIMIT = 100;
 
 export async function GET(request: NextRequest) {
   const authError = await requireAdmin(request);
   if (authError instanceof NextResponse) return authError;
 
   try {
-    const [issuesResult, logResult] = await Promise.all([
+    const [issuesResult, logResult, countRows] = await Promise.all([
       pool.query<{
         id: string; category: string; severity: string; file_path: string | null;
         title: string; description: string | null; suggestion: string | null;
@@ -22,7 +30,8 @@ export async function GET(request: NextRequest) {
          ORDER BY
            CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
            created_at ASC
-         LIMIT 100`,
+         LIMIT $1`,
+        [ISSUES_LIMIT],
       ),
       pool.query<{
         id: string; issue_id: string | null; action: string; status: string;
@@ -37,9 +46,21 @@ export async function GET(request: NextRequest) {
          ORDER BY l.created_at DESC
          LIMIT 30`,
       ),
+      // Настоящее число очереди, а не длина списка. Упал счёт — список всё
+      // равно отдаётся, а число — null («не знаю»), не 0.
+      pool.query<EvoCountRow>(
+        `SELECT severity, status, COUNT(*)::int AS n
+         FROM evo_growth_issues
+         WHERE status IN ('open', 'suggested')
+         GROUP BY severity, status`,
+      ).then((r) => r.rows).catch((err: unknown) => {
+        logSwallowedFailure('admin-evo-issues', 'счёт очереди', err);
+        return null;
+      }),
     ]);
 
-    return NextResponse.json({ issues: issuesResult.rows, log: logResult.rows });
+    const counts = foldIssueCounts(countRows, issuesResult.rows.length, ISSUES_LIMIT);
+    return NextResponse.json({ issues: issuesResult.rows, log: logResult.rows, counts });
   } catch {
     return NextResponse.json({ issues: [], log: [] });
   }
