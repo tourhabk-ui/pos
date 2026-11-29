@@ -111,9 +111,10 @@ describe('ядро узнаёт, какой агент упёрся в стоп 
   const stopped = () => configureDailySpendGateForTests({ readSpendToday: async () => 6, budgetUsd: () => 5 });
   const settle = () => new Promise((r) => setTimeout(r, 10));
 
-  it('стоп закрыт внутри метки editor — запись агента после записи суток, прежние аргументы суток', async () => {
+  it('стоп закрыт внутри метки editor — запись агента после записи суток и алерта, прежние аргументы суток', async () => {
     const order: string[] = [];
     kernelBudget.recordBudgetStop.mockImplementationOnce(async () => { order.push('day'); return dayTask; });
+    kernelBudget.ensureBudgetAlert.mockImplementationOnce(async () => { order.push('alert'); return { status: 'skipped' }; });
     kernelBudget.recordAgentBudgetDenial.mockImplementationOnce(async () => { order.push('agent'); return 'written'; });
     stopped();
     await runWithUsageTracking('editor', () => isDailyLlmBudgetStopped());
@@ -121,7 +122,7 @@ describe('ядро узнаёт, какой агент упёрся в стоп 
       taskId: 't-day', agentId: 'editor', spentUsd: 6, limitUsd: 5,
     }));
     expect(kernelBudget.recordBudgetStop).toHaveBeenCalledWith({ limitUsd: 5, trigger: 'gate' });
-    expect(order).toEqual(['day', 'agent']);
+    expect(order).toEqual(['day', 'alert', 'agent']);
   });
 
   it('запись суток из троттлинга — запись агента всё равно идёт', async () => {
@@ -154,7 +155,10 @@ describe('ядро узнаёт, какой агент упёрся в стоп 
     kernelBudget.recordBudgetStop.mockResolvedValueOnce(dayTask);
     kernelBudget.recordAgentBudgetDenial.mockImplementationOnce(() => new Promise(() => {}));
     stopped();
-    await expect(runWithUsageTracking('editor', () => assertDailyLlmBudget())).rejects.toBeInstanceOf(DailyBudgetStopped);
+    // Если бросок ждёт записи, побеждает таймер: отказ явный, а не тайм-аут теста.
+    const waited = new Promise((_, reject) => setTimeout(() => reject(new Error('бросок ждёт записи агента')), 500));
+    await expect(Promise.race([runWithUsageTracking('editor', () => assertDailyLlmBudget()), waited]))
+      .rejects.toBeInstanceOf(DailyBudgetStopped);
     await vi.waitFor(() => expect(kernelBudget.recordAgentBudgetDenial).toHaveBeenCalled());
   });
 

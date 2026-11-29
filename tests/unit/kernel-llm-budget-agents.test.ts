@@ -11,17 +11,26 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const h = vi.hoisted(() => ({
   poolQuery: vi.fn(),
   appendEvent: vi.fn(),
+  createTask: vi.fn(),
+  claimTaskById: vi.fn(),
+  transition: vi.fn(),
+  readSpendKey: vi.fn(),
 }));
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: h.poolQuery } }));
 vi.mock('@/lib/agents/kernel/kernel', () => ({
-  createTask: vi.fn(),
-  claimTaskById: vi.fn(),
+  createTask: h.createTask,
+  claimTaskById: h.claimTaskById,
   appendEvent: h.appendEvent,
-  transition: vi.fn(),
+  transition: h.transition,
+}));
+vi.mock('@/lib/ai/anon-chat-guard', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ai/anon-chat-guard')>()),
+  readLlmSpendWithDayKey: h.readSpendKey,
 }));
 
 import {
+  recordBudgetStop,
   recordAgentBudgetDenial,
   resetBudgetStopThrottleForTests,
   LLM_BUDGET_DENY_REASON,
@@ -40,8 +49,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(T0);
   resetBudgetStopThrottleForTests();
-  h.poolQuery.mockReset().mockResolvedValue({ rows: [], rowCount: 0 });
-  h.appendEvent.mockReset().mockResolvedValue({ ok: true });
+  for (const f of Object.values(h)) f.mockReset();
+  h.poolQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+  h.appendEvent.mockResolvedValue({ ok: true });
   errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -144,6 +154,19 @@ describe('recordAgentBudgetDenial', () => {
     await call('a-1001');
     expect(await call('a-0')).toBe('written');
     expect(h.poolQuery).toHaveBeenCalled();
+  });
+
+  it('запись суток из троттлинга отдаёт taskId и сумму — запись агента в окне 10 минут возможна', async () => {
+    h.readSpendKey.mockResolvedValue({ spentUsd: 6.2, dayKey: '2026-11-29' });
+    h.createTask.mockResolvedValue({ created: true, task: { id: TASK } });
+    h.claimTaskById.mockResolvedValue({ id: TASK });
+    h.transition.mockResolvedValue({ ok: true });
+    const first = await recordBudgetStop({ limitUsd: 5, trigger: 'gate' });
+    vi.setSystemTime(T0 + 60_000);
+    const second = await recordBudgetStop({ limitUsd: 5, trigger: 'gate' });
+    expect(first).toMatchObject({ first: true, taskId: TASK, spentUsd: 6.2 });
+    expect(second).toMatchObject({ throttled: true, taskId: TASK, spentUsd: 6.2 });
+    expect(h.createTask).toHaveBeenCalledTimes(1);
   });
 
   it('resetBudgetStopThrottleForTests чистит и эту карту', async () => {
