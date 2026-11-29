@@ -18,6 +18,11 @@
  * Гонка двух процессов (крон и стоп одновременно) может дать два алерта — это
  * принято и названо в PR.
  *
+ * Шаг 2 (PR 2b): на ту же задачу суток — событие `policy_denied` со
+ * `scope: 'agent'` на каждого фонового агента, который упёрся в стоп, не
+ * больше одного на агента за сутки (`recordAgentBudgetDenial`). Туристские
+ * пути (без метки агента) сюда не попадают: их зовёт только фоновый вход.
+ *
  * Выключатель — `LLM_BUDGET_KERNEL=off` (`llmBudgetKernelEnabled`). Функции
  * не бросают: ошибка — в лог с причиной.
  */
@@ -26,6 +31,7 @@ import { pool } from '@/lib/db-pool';
 import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
 import { readLlmSpendWithDayKey } from '@/lib/ai/anon-chat-guard';
 import { readDailyBudgetSnapshot } from '@/lib/ai/daily-spend-gate';
+import { llmAgentEntry } from '@/lib/ai/llm-agent-registry';
 import { appendEvent, claimTaskById, createTask, transition } from './kernel';
 
 export const LLM_BUDGET_CAPABILITY = 'llm.budget_stop';
@@ -73,12 +79,19 @@ let lastAttempt: { at: number; result: BudgetStopResult } | null = null;
 let inFlight: Promise<BudgetStopResult> | null = null;
 /** Идущая отправка алерта — по задаче суток. */
 const alertInFlight = new Map<string, Promise<BudgetAlertResult>>();
+/**
+ * Отказы агентам: ключ `<задача суток>:<агент>` → время последней попытки
+ * или 'done' (запись есть). Держит частоту, источник правды — журнал.
+ */
+const agentDenials = new Map<string, number | 'done'>();
+const AGENT_DENIALS_MAX = 1000;
 
 /** Только для юнит-тестов: сбросить троттлинг и идущие попытки. */
 export function resetBudgetStopThrottleForTests(): void {
   lastAttempt = null;
   inFlight = null;
   alertInFlight.clear();
+  agentDenials.clear();
 }
 
 function errText(err: unknown): string {
@@ -191,6 +204,58 @@ async function closeStopTask(taskId: string, spentUsd: number, info: { limitUsd:
     if (!tr.ok) console.error('[kernel/llm-budget] задача стопа не закрыта:', tr.reason ?? 'причина не названа');
   } catch (err) {
     console.error('[kernel/llm-budget] задача стопа не закрыта:', errText(err));
+  }
+}
+
+export type AgentDenialResult = 'written' | 'seen' | 'exists' | 'failed' | 'disabled';
+
+/**
+ * Записать, что фоновый агент упёрся в закрытый стоп: событие policy_denied
+ * со scope 'agent' на задаче суток, не больше одного на агента. Порядок:
+ * выключатель; память процесса (отметка ставится ДО обращения к БД, поэтому
+ * одновременные вызовы в процессе не пишут дважды); журнал; запись.
+ * Упавшая попытка держит окно 10 минут, как запись суток. Не бросает.
+ */
+export async function recordAgentBudgetDenial(info: {
+  taskId: string; agentId: string; spentUsd: number; limitUsd: number;
+}): Promise<AgentDenialResult> {
+  if (!llmBudgetKernelEnabled()) return 'disabled';
+  const key = `${info.taskId}:${info.agentId}`;
+  const mark = agentDenials.get(key);
+  if (mark === 'done') return 'seen';
+  if (typeof mark === 'number' && Date.now() - mark < BUDGET_STOP_THROTTLE_MS) return 'seen';
+  if (agentDenials.size > AGENT_DENIALS_MAX) agentDenials.clear();
+  agentDenials.set(key, Date.now());
+  try {
+    const found = await pool.query<{ found: number }>(
+      `SELECT 1 AS found FROM agent_events
+       WHERE task_id = $1 AND event_type = 'policy_denied' AND details->>'agent_id' = $2
+       LIMIT 1`,
+      [info.taskId, info.agentId],
+    );
+    if (found.rows.length > 0) {
+      agentDenials.set(key, 'done');
+      return 'exists';
+    }
+    // Только id и группа агента и суммы: ни промптов, ни постов, ни данных людей.
+    const ev = await appendEvent(info.taskId, ACTOR, 'policy_denied', {
+      reason: LLM_BUDGET_DENY_REASON(info.spentUsd, info.limitUsd),
+      phase: 'admission',
+      scope: 'agent',
+      agent_id: info.agentId,
+      agent_group: llmAgentEntry(info.agentId)?.group ?? 'unknown',
+      spent_usd: info.spentUsd,
+      limit_usd: info.limitUsd,
+    });
+    if (!ev.ok) {
+      console.error('[kernel/llm-budget] отказ агенту не записан:', ev.reason ?? 'причина не названа');
+      return 'failed';
+    }
+    agentDenials.set(key, 'done');
+    return 'written';
+  } catch (err) {
+    console.error('[kernel/llm-budget] отказ агенту не записан:', errText(err));
+    return 'failed';
   }
 }
 

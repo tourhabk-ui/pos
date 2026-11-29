@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const kernelBudget = vi.hoisted(() => ({
   recordBudgetStop: vi.fn(async () => ({ first: false, throttled: true, taskId: null, spentUsd: null, dayKey: null })),
   ensureBudgetAlert: vi.fn(async () => ({ status: 'skipped' })),
+  recordAgentBudgetDenial: vi.fn(async () => 'written'),
 }));
 vi.mock('@/lib/agents/kernel/llm-budget', () => kernelBudget);
 
@@ -23,6 +24,7 @@ import {
   DailyBudgetStopped,
   readDailyBudgetSnapshot,
 } from '@/lib/ai/daily-spend-gate';
+import { runWithUsageTracking } from '@/lib/ai/usage-context';
 
 let savedKernel: string | undefined;
 beforeEach(() => {
@@ -31,6 +33,7 @@ beforeEach(() => {
   delete process.env.LLM_BUDGET_KERNEL;
   kernelBudget.recordBudgetStop.mockClear();
   kernelBudget.ensureBudgetAlert.mockClear();
+  kernelBudget.recordAgentBudgetDenial.mockClear();
 });
 
 afterEach(() => {
@@ -100,6 +103,67 @@ describe('снимок бюджета для ядра (PR 1a серии «ядр
     await expect(assertDailyLlmBudget()).rejects.toBeInstanceOf(DailyBudgetStopped);
     await new Promise((r) => setTimeout(r, 10));
     expect(kernelBudget.recordBudgetStop).not.toHaveBeenCalled();
+  });
+});
+
+describe('ядро узнаёт, какой агент упёрся в стоп (PR 2b шага 2)', () => {
+  const dayTask = { first: false, throttled: false, taskId: 't-day', spentUsd: 6, dayKey: '2026-11-29' };
+  const stopped = () => configureDailySpendGateForTests({ readSpendToday: async () => 6, budgetUsd: () => 5 });
+  const settle = () => new Promise((r) => setTimeout(r, 10));
+
+  it('стоп закрыт внутри метки editor — запись агента после записи суток, прежние аргументы суток', async () => {
+    const order: string[] = [];
+    kernelBudget.recordBudgetStop.mockImplementationOnce(async () => { order.push('day'); return dayTask; });
+    kernelBudget.recordAgentBudgetDenial.mockImplementationOnce(async () => { order.push('agent'); return 'written'; });
+    stopped();
+    await runWithUsageTracking('editor', () => isDailyLlmBudgetStopped());
+    await vi.waitFor(() => expect(kernelBudget.recordAgentBudgetDenial).toHaveBeenCalledWith({
+      taskId: 't-day', agentId: 'editor', spentUsd: 6, limitUsd: 5,
+    }));
+    expect(kernelBudget.recordBudgetStop).toHaveBeenCalledWith({ limitUsd: 5, trigger: 'gate' });
+    expect(order).toEqual(['day', 'agent']);
+  });
+
+  it('запись суток из троттлинга — запись агента всё равно идёт', async () => {
+    kernelBudget.recordBudgetStop.mockResolvedValueOnce({ ...dayTask, throttled: true });
+    stopped();
+    await runWithUsageTracking('leads', () => isDailyLlmBudgetStopped());
+    await vi.waitFor(() => expect(kernelBudget.recordAgentBudgetDenial).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'leads', taskId: 't-day' })));
+  });
+
+  it('вне фонового контекста (турист, админка, заявка с сайта) — записи агента нет', async () => {
+    kernelBudget.recordBudgetStop.mockResolvedValueOnce(dayTask);
+    stopped();
+    await isDailyLlmBudgetStopped();
+    await vi.waitFor(() => expect(kernelBudget.recordBudgetStop).toHaveBeenCalled());
+    await settle();
+    expect(kernelBudget.recordAgentBudgetDenial).not.toHaveBeenCalled();
+  });
+
+  it('задачи суток нет (taskId: null) — записи агента нет', async () => {
+    kernelBudget.recordBudgetStop.mockResolvedValueOnce({ ...dayTask, taskId: null });
+    stopped();
+    await runWithUsageTracking('editor', () => isDailyLlmBudgetStopped());
+    await vi.waitFor(() => expect(kernelBudget.recordBudgetStop).toHaveBeenCalled());
+    await settle();
+    expect(kernelBudget.recordAgentBudgetDenial).not.toHaveBeenCalled();
+  });
+
+  it('бросок DailyBudgetStopped не ждёт записи агента', async () => {
+    kernelBudget.recordBudgetStop.mockResolvedValueOnce(dayTask);
+    kernelBudget.recordAgentBudgetDenial.mockImplementationOnce(() => new Promise(() => {}));
+    stopped();
+    await expect(runWithUsageTracking('editor', () => assertDailyLlmBudget())).rejects.toBeInstanceOf(DailyBudgetStopped);
+    await vi.waitFor(() => expect(kernelBudget.recordAgentBudgetDenial).toHaveBeenCalled());
+  });
+
+  it('открытый стоп — ни записи суток, ни записи агента', async () => {
+    configureDailySpendGateForTests({ readSpendToday: async () => 1, budgetUsd: () => 5 });
+    await runWithUsageTracking('editor', () => isDailyLlmBudgetStopped());
+    await settle();
+    expect(kernelBudget.recordBudgetStop).not.toHaveBeenCalled();
+    expect(kernelBudget.recordAgentBudgetDenial).not.toHaveBeenCalled();
   });
 });
 

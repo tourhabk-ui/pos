@@ -692,4 +692,29 @@ withPg('Agent Kernel на настоящем PostgreSQL', () => {
     expect(await llm.ensureBudgetAlert(alert)).toEqual({ status: 'already_sent' });
     expect(budget.notify).toHaveBeenCalledTimes(1);
   });
+
+  it('какой агент упёрся в стоп (PR 2b): два вызова editor и один leads — два события scope agent', async () => {
+    const llm = await import('@/lib/agents/kernel/llm-budget');
+    llm.resetBudgetStopThrottleForTests();
+    const stop = await llm.recordBudgetStop({ limitUsd: 5, trigger: 'gate' });
+    expect(stop.taskId).not.toBeNull();
+    const day = { id: stop.taskId! };
+    const deny = (agentId: string) => llm.recordAgentBudgetDenial({ taskId: day.id, agentId, spentUsd: 6.2, limitUsd: 5 });
+    expect(await deny('editor')).toBe('written');
+    // Память процесса сброшена: второй вызов editor отвечает по журналу.
+    llm.resetBudgetStopThrottleForTests();
+    expect(await deny('editor')).toBe('exists');
+    expect(await deny('leads')).toBe('written');
+
+    const { rows } = await pool.query<{ details: Record<string, unknown> }>(
+      `SELECT details FROM agent_events
+       WHERE task_id = $1 AND event_type = 'policy_denied' AND details->>'scope' = 'agent'
+       ORDER BY seq`, [day.id]);
+    expect(rows.map((r) => [r.details.agent_id, r.details.agent_group])).toEqual([
+      ['editor', 'content_growth'],
+      ['leads', 'leads_moderation_digest'],
+    ]);
+    expect(Object.keys(rows[0]!.details).sort()).toEqual(
+      ['agent_group', 'agent_id', 'limit_usd', 'phase', 'reason', 'scope', 'spent_usd']);
+  });
 });

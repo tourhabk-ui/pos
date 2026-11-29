@@ -95,8 +95,13 @@ export async function readDailyBudgetSnapshot(): Promise<{ spentUsd: number; lim
  * Ядро импортируется динамически: lib/ai не тянет lib/agents/kernel в свой
  * граф (кольцо и реестр возможностей кронов). Частоту держит само ядро:
  * троттлинг 10 минут и одна попытка на процесс одновременно.
+ *
+ * Шаг 2 (PR 2b): если стоп закрыл фоновый вызов (agentId — метка агента),
+ * ядро ещё записывает, какой агент упёрся, — после записи суток и алерта, и
+ * даже когда запись суток ответила из троттлинга: троттлинг держит запись
+ * суток, а не запись агента. Вне фона (турист, админка) — ничего нового.
  */
-function recordStopInKernel(limitUsd: number): void {
+function recordStopInKernel(limitUsd: number, agentId: string | null): void {
   void import('@/lib/agents/kernel/llm-budget')
     .then(async (m) => {
       const r = await m.recordBudgetStop({ limitUsd, trigger: 'gate' });
@@ -104,6 +109,9 @@ function recordStopInKernel(limitUsd: number): void {
       // (Telegram не ответил, крон молчит в not_configured) — повтор отсюда.
       if (!r.throttled && r.taskId && r.spentUsd !== null) {
         await m.ensureBudgetAlert({ taskId: r.taskId, spentUsd: r.spentUsd, limitUsd, runnerSpentUsd: null, mode: 'gate' });
+      }
+      if (agentId !== null && r.taskId && r.spentUsd !== null) {
+        await m.recordAgentBudgetDenial({ taskId: r.taskId, agentId, spentUsd: r.spentUsd, limitUsd });
       }
     })
     .catch((err: unknown) => {
@@ -113,7 +121,8 @@ function recordStopInKernel(limitUsd: number): void {
 
 export async function isDailyLlmBudgetStopped(): Promise<boolean> {
   const snap = await readDailyBudgetSnapshot();
-  if (snap.stopped && llmBudgetKernelEnabled()) recordStopInKernel(snap.limitUsd);
+  // Метка агента снимается здесь, синхронно, до динамического импорта ядра.
+  if (snap.stopped && llmBudgetKernelEnabled()) recordStopInKernel(snap.limitUsd, currentAgentId());
   return snap.stopped;
 }
 
