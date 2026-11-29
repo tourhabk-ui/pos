@@ -44,7 +44,7 @@ WITH upd AS (
         FROM places
        WHERE slug = 'uka'
     ) old
-   WHERE p.id = old.id
+   WHERE p.id::text = old.id::text
      AND p.description LIKE '%Высота — 1643 м%'
   RETURNING p.ark_id, p.name, p.description, old.prev_chars
 )
