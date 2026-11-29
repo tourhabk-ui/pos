@@ -12,7 +12,9 @@
  *       lib/ai/providers.ts, — замороженный список с доказательством, что
  *       модель в их прогоне не зовётся;
  *   (в) решение «стоп закрыт?» принимает только daily-spend-gate: импортёры
- *       его функций — замороженный список.
+ *       его функций — замороженный список;
+ *   (г) прямые пути к провайдеру в фоне (PR 2c): листья провайдеров и хосты
+ *       в кронах и lib/agents — замороженный список с причиной у каждого.
  * Поведение во время выполнения этот PR не меняет. Все три читают исходник
  * разбором AST пакетом `typescript`, а не регэкспом по тексту: вызов метки в
  * комментарии или строке меткой не считается, а импорт решения о стопе любой
@@ -260,12 +262,15 @@ describe('(б) кроны без метки, достающие providers.ts', (
 const DECISION_NAMES = [
   'isDailyLlmBudgetStopped', 'assertDailyLlmBudget', 'assertBackgroundLlmBudget', 'readDailyBudgetSnapshot',
   'cachedLlmSpendToday', 'readLlmSpendToday', 'readLlmSpendWithDayKey', 'readBudgetState', 'STOP_SPEND_SQL',
+  // PR 2c: ворота для прямых путей в фоне.
+  'isBackgroundLlmBudgetStopped',
 ];
 
 /**
  * Кто импортирует функции решения о стопе (ревизия PR 2a, 29.11). Решение
  * принимает только daily-spend-gate; остальные — его вход или чтение суммы
- * для своего ответа.
+ * для своего ответа. PR 2c добавил два прямых пути за воротами:
+ * картинки DashScope (cover-image) и первую ступень разведчика (scout-innovator).
  */
 const DECISION_IMPORTERS: readonly string[] = [
   'app/api/ai/chat-stream/route.ts',
@@ -277,11 +282,13 @@ const DECISION_IMPORTERS: readonly string[] = [
   'lib/agents/kernel/adapters/initiative-tasks.ts',
   'lib/agents/kernel/llm-budget.ts',
   'lib/agents/kernel/policy.ts',
+  'lib/agents/scout-innovator.ts',
   'lib/ai/anon-chat-guard.ts',
   'lib/ai/daily-spend-gate.ts',
   'lib/ai/providers.ts',
   'lib/kuzmich/core.ts',
   'lib/kuzmich/operator-chat.ts',
+  'lib/notifications/cover-image.ts',
 ];
 
 function sourceFiles(dir: string): string[] {
@@ -331,5 +338,170 @@ describe('(в) одни ворота: импортёры функций реше
       + 'assertBackgroundLlmBudget или явная запись сюда с причиной').toEqual([]);
     const stale = DECISION_IMPORTERS.filter((f) => !importers.includes(f));
     expect(stale, 'устаревшая запись: файл больше не импортирует функции решения').toEqual([]);
+  });
+});
+
+// ── (г) Прямые пути к провайдеру в фоне ──────────────────────────────────
+
+/** Листья провайдеров и платная картинка: ходят к провайдеру мимо входов со стопом. */
+const DIRECT_NAMES = new Set([
+  'callDeepSeek', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT', 'callMinimax', 'callXai',
+  'callAnthropic', 'callOpenrouter', 'callGeminiDirect', 'callFugu', 'callYandexAgentWithMcp', 'generateQwenImageUrl',
+]);
+const PROVIDER_HOSTS = [
+  'api.deepseek.com', 'dashscope', 'openrouter.ai', 'api.anthropic.com', 'generativelanguage.googleapis.com', 'api.x.ai',
+];
+
+/**
+ * Что исходник берёт у провайдера напрямую: имена листьев как идентификаторы
+ * (вызов или передача функцией, например probeAI(callOpenrouter)) и хосты в
+ * строках и шаблонах. Импорт сам по себе не считается; комментарии AST не
+ * видит; имя листа в тексте промпта — строка, а не идентификатор. Импорт под
+ * другим именем (`import { callQwen as q }`) считается сразу: дальше лист
+ * зовётся уже не своим именем, и по идентификатору его не найти.
+ */
+function directPathHits(file: string, text: string): string[] {
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true,
+    file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const found = new Set<string>();
+  const inImport = (n: ts.Node) => {
+    for (let p: ts.Node | undefined = n.parent; p; p = p.parent) if (ts.isImportDeclaration(p)) return true;
+    return false;
+  };
+  const go = (n: ts.Node) => {
+    if (ts.isImportSpecifier(n)) {
+      if (n.propertyName && DIRECT_NAMES.has(n.propertyName.text)) found.add(n.propertyName.text);
+    } else if (ts.isIdentifier(n)) {
+      if (DIRECT_NAMES.has(n.text) && !inImport(n)) found.add(n.text);
+    } else if (isStr(n) || n.kind === ts.SyntaxKind.TemplateHead || n.kind === ts.SyntaxKind.TemplateMiddle
+      || n.kind === ts.SyntaxKind.TemplateTail) {
+      const literal = (n as ts.LiteralLikeNode).text;
+      if (!inImport(n)) for (const h of PROVIDER_HOSTS) if (literal.includes(h)) found.add(`host:${h}`);
+    }
+    ts.forEachChild(n, go);
+  };
+  go(sf);
+  return [...found].sort();
+}
+
+const PROBE = 'проба: вне стопа (решение руководителя: единицы токенов, а в день стопа нужно знать, живы ли провайдеры)';
+
+/**
+ * Прямые пути в кронах и lib/agents (ревизия PR 2c, 29.11). Состав по файлам,
+ * без номеров строк: сдвиг кода сторожа не краснит, новое имя или хост — краснит.
+ */
+const DIRECT_PATHS: ReadonlyArray<{ file: string; found: string[]; reason: string }> = [
+  { file: 'app/api/cron/ai-models/route.ts', found: ['host:api.deepseek.com'], reason: `${PROBE}; пинг ?ping=1` },
+  { file: 'app/api/cron/anthropic-path-probe/route.ts', found: ['host:api.anthropic.com'], reason: 'проба пути с раннера: вне стопа' },
+  { file: 'app/api/cron/deepseek-model-probe/route.ts', found: ['host:api.deepseek.com'], reason: PROBE },
+  {
+    file: 'app/api/cron/health/route.ts',
+    found: ['callAnthropic', 'callDeepSeek', 'callFugu', 'callOpenrouter', 'callQwen'],
+    reason: `${PROBE}; пять листьев через probeAI`,
+  },
+  {
+    file: 'app/api/cron/model-knowledge-probe/route.ts',
+    found: ['callDeepSeek', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT'],
+    reason: PROBE,
+  },
+  { file: 'app/api/cron/voice-probe/route.ts', found: ['host:api.deepseek.com'], reason: PROBE },
+  { file: 'app/api/cron/yandex-mcp-probe/route.ts', found: ['callYandexAgentWithMcp'], reason: PROBE },
+  {
+    file: 'lib/agents/compliance/provider-registry.ts',
+    found: ['host:api.anthropic.com', 'host:api.deepseek.com', 'host:api.x.ai', 'host:dashscope',
+      'host:generativelanguage.googleapis.com', 'host:openrouter.ai'],
+    reason: 'реестр провайдеров (D2): данные, не вызов',
+  },
+  {
+    file: 'lib/agents/scout-innovator.ts',
+    found: ['callQwen'],
+    reason: 'за воротами: первая инструкция generateStructuredProposals — isBackgroundLlmBudgetStopped (PR 2c)',
+  },
+  {
+    file: 'lib/agents/sdk/sdk-runner.ts',
+    found: ['host:openrouter.ai'],
+    reason: 'туристский и операторский чат: вне стопа (решение владельца 29.11)',
+  },
+];
+
+describe('(г) прямые пути к провайдеру в фоне — замороженный список', () => {
+  const scanned = [...sourceFiles('app/api/cron'), ...sourceFiles('lib/agents')];
+  const actual = new Map<string, string[]>();
+  for (const f of scanned) {
+    const hits = directPathHits(f, read(f));
+    if (hits.length) actual.set(f, hits);
+  }
+  const known = new Map(DIRECT_PATHS.map((e) => [e.file, e]));
+  const HINT = 'прямой вызов провайдера в фоне: за ворота isBackgroundLlmBudgetStopped или запись с причиной';
+
+  it('новый файл с прямым путём — красный', () => {
+    const fresh = [...actual.keys()].filter((f) => !known.has(f));
+    expect(fresh.map((f) => `${f}: ${actual.get(f)!.join(', ')}`), HINT).toEqual([]);
+  });
+
+  it.each(DIRECT_PATHS.map((e) => [e.file]))('%s: состав имён и хостов прежний', (file) => {
+    // Новое имя или хост в известном файле — красный; запись, которой больше
+    // нет в коде, — тоже красный (устаревшая).
+    expect(actual.get(file) ?? [], HINT).toEqual([...known.get(file)!.found].sort());
+  });
+
+  it('у каждой записи есть причина', () => {
+    for (const e of DIRECT_PATHS) expect(e.reason.trim(), e.file).not.toBe('');
+  });
+
+  it('разведчик: ворота — первая инструкция generateStructuredProposals', () => {
+    let first: ts.Statement | undefined;
+    walk('lib/agents/scout-innovator.ts', (n) => {
+      if (ts.isFunctionDeclaration(n) && n.name?.text === 'generateStructuredProposals') first = n.body?.statements[0];
+    });
+    expect(first, 'generateStructuredProposals не найдена').toBeDefined();
+    expect(ts.isIfStatement(first!)).toBe(true);
+    const cond = (first as ts.IfStatement).expression;
+    expect(ts.isAwaitExpression(cond) && ts.isCallExpression(cond.expression)
+      && ts.isIdentifier(cond.expression.expression) && cond.expression.expression.text).toBe('isBackgroundLlmBudgetStopped');
+  });
+
+  it('картинки: ворота стоят до первого обращения к сети', () => {
+    let body: ts.Block | undefined;
+    walk('lib/notifications/cover-image.ts', (n) => {
+      if (ts.isFunctionDeclaration(n) && n.name?.text === 'generateQwenImageUrl') body = n.body;
+    });
+    expect(body, 'generateQwenImageUrl не найдена').toBeDefined();
+    const src = read('lib/notifications/cover-image.ts');
+    const texts = body!.statements.map((st) => src.slice(st.getStart(), st.getEnd()));
+    const gate = texts.findIndex((t) => /^if \(await isBackgroundLlmBudgetStopped\(\)\) return null;/.test(t));
+    const net = texts.findIndex((t) => /\bfetch\(|generateViaMultimodal\(/.test(t));
+    expect(gate, 'ворот нет').toBeGreaterThanOrEqual(0);
+    expect(net, 'обращение к сети не найдено — сторож разошёлся с кодом').toBeGreaterThan(0);
+    expect(gate).toBeLessThan(net);
+  });
+
+  describe('что считается прямым путём', () => {
+    const hits = (text: string) => directPathHits('x.ts', text);
+
+    it('вызов листа и передача его функцией — считаются', () => {
+      expect(hits('const r = await callQwen(messages);')).toEqual(['callQwen']);
+      expect(hits('await probeAI(callOpenrouter);')).toEqual(['callOpenrouter']);
+    });
+
+    it('лист под другим именем и через модуль целиком — считаются', () => {
+      expect(hits("import { callQwen as q } from '@/lib/ai/providers';\nexport const r = () => q([]);")).toEqual(['callQwen']);
+      expect(hits("import * as p from '@/lib/ai/providers';\nexport const r = () => p.callKimi([]);")).toEqual(['callKimi']);
+      expect(hits("export const r = async () => { const { callXai: x } = await import('@/lib/ai/providers'); return x([]); };"))
+        .toEqual(['callXai']);
+    });
+
+    it('имя листа в строке промпта, в комментарии и в одном импорте — не считается', () => {
+      expect(hits("const prompt = 'прямые вызовы callQwen/callDeepSeek запрещены';")).toEqual([]);
+      expect(hits('const p = `только через callAIFast, не callQwen`;')).toEqual([]);
+      expect(hits('// callQwen(messages) здесь не зовётся\nexport const x = 1;')).toEqual([]);
+      expect(hits("import { callQwen } from '@/lib/ai/providers';\nexport const x = 1;")).toEqual([]);
+    });
+
+    it('хост провайдера в строке и в шаблоне — считается', () => {
+      expect(hits("const u = 'https://api.deepseek.com/v1/chat';")).toEqual(['host:api.deepseek.com']);
+      expect(hits('const u = `https://dashscope-intl.aliyuncs.com/${path}`;')).toEqual(['host:dashscope']);
+      expect(hits('// https://openrouter.ai/api/v1 — только в комментарии\nexport const x = 1;')).toEqual([]);
+    });
   });
 });
