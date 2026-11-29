@@ -6,6 +6,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const route = readFileSync('app/api/cron/backfill-place-images/route.ts', 'utf8');
+const adminRoute = readFileSync('app/api/admin/generate-images/route.ts', 'utf8');
+const generator = readFileSync('lib/services/ingest/ai-image-generator.ts', 'utf8');
 const wf = readFileSync('.github/workflows/cron-place-images.yml', 'utf8');
 
 describe('cron backfill-place-images', () => {
@@ -19,6 +21,29 @@ describe('cron backfill-place-images', () => {
     expect(route).toMatch(/getRoutesWithoutImages/);
     expect(route).toMatch(/MAX_BATCH/);
     expect(route).toMatch(/remaining/);
+  });
+});
+
+describe('генерация выключена (#878, 29.07)', () => {
+  it('константа false в генераторе', () => {
+    expect(generator).toMatch(/export const PLACE_IMAGE_GENERATION_ENABLED = false;/);
+  });
+
+  it('cron-роут проверяет её после 401 и до getRoutesWithoutImages', () => {
+    const auth = route.indexOf('status: 401');
+    const gate = route.indexOf('if (!PLACE_IMAGE_GENERATION_ENABLED)');
+    const select = route.indexOf('await getRoutesWithoutImages(');
+    expect(auth).toBeGreaterThan(-1);
+    expect(gate, 'проверки выключателя нет').toBeGreaterThan(auth);
+    expect(select).toBeGreaterThan(gate);
+  });
+
+  it('админский POST проверяет её до выборки и генерации', () => {
+    const post = adminRoute.indexOf('export async function POST');
+    const gate = adminRoute.indexOf('if (!PLACE_IMAGE_GENERATION_ENABLED)');
+    expect(gate, 'проверки выключателя нет').toBeGreaterThan(post);
+    expect(adminRoute.indexOf('generateAndStoreRouteImage(', post)).toBeGreaterThan(gate);
+    expect(adminRoute.indexOf('await getRoutesWithoutImages(', post)).toBeGreaterThan(gate);
   });
 });
 
