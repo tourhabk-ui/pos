@@ -37,6 +37,7 @@ import { ACTIVE_ZONE_ALERTS_SQL, UNDATED_ALERT_HORIZON_DAYS } from '@/lib/safety
 import { KRAI_COMMANDER_ZONE, KRAI_KORYAK_ZONE } from '@/lib/safety/krai-far';
 import { KURIL_NORTH_ZONE } from '@/lib/safety/kuril-north';
 import { MARINE_ALERT_SQL, isMarineAlert } from '@/lib/safety/marine-alert';
+import { inlandPointSql, isInlandPoint } from '@/lib/safety/marine-inland';
 import { classifyMchsItem, classifyMessage, mchs_zones } from '@/lib/services/safety/seismic-parser';
 import { meteoalertEvents } from '@/lib/services/safety/meteoalert';
 import { ZONE_CENSUS_SQL, summarizeZoneCensus, zoneProbes, type ZoneCensusRow } from '@/lib/places/zone-census';
@@ -1016,6 +1017,147 @@ withPg('кого накрывает предупреждение', () => {
       });
       const covered = await coveredBy(id);
       for (const p of [SPRING, HISTORICAL, VIEW, FAR_NORTH, SHORE_NORTH]) expect(covered, p.id).toContain(p.id);
+    });
+  });
+
+  /**
+   * #3932, шаг 2: морская тревога не висит на парке и маршруте, далёких от
+   * моря, — по координатам и контуру берега (lib/safety/marine-inland). Прод
+   * 30.11: «район 11280 (Олюторский район)» и «штормовой ветер на акваториях»
+   * на «Парк «Ключевской»» и маршрутах к Шивелучу и Толбачику. Прибрежный
+   * парк, парк без координаты и маршрут, хоть одной точкой выходящий к морю,
+   * тревогу получают, как раньше.
+   */
+  describe('морская тревога: парки и маршруты далеко от моря — нет, у моря — да (#3932)', () => {
+    const OLYUTORSKY = 'Так, в районе 11280 (Олюторский район) ожидается ветер скоростью до 25–30 метров в секунду, порывами — до 40–45 метров в секунду';
+    const SEAS = 'Экстренное предупреждение на 30 ноября - 2 декабря 2026 г. (штормовой ветер на акваториях и опасное волнение моря)';
+    const SNOW = 'Росгидромет: снег — жёлтый уровень (север края, тест 3932)';
+    const KL_PARK = { id: 'Парк «Ключевской» (тест 3932)', ark: 'c0000000-0000-4000-8000-000000003901', lat: 55.9142783, lng: 160.5652711, type: 'national_park' };
+    const BYSTR_PARK = { id: 'Природный парк «Быстринский» (тест 3932)', ark: 'c0000000-0000-4000-8000-000000003902', lat: 56.058389, lng: 158.2561944, type: 'park' };
+    // У Усть-Камчатска, в паре километров от берега Камчатского залива.
+    const COAST_PARK = { id: 'Прибрежный парк (тест 3932)', ark: 'c0000000-0000-4000-8000-000000003903', lat: 56.2, lng: 162.45, type: 'national_park' };
+    const OWN = [KL_PARK, BYSTR_PARK, COAST_PARK];
+
+    const R_INLAND = 'd0000000-0000-4000-8000-000000003901';
+    const R_TRACK_TO_SEA = 'd0000000-0000-4000-8000-000000003902';
+    const R_COAST = 'd0000000-0000-4000-8000-000000003903';
+    const R_NOCOORD = 'd0000000-0000-4000-8000-000000003904';
+    const ROUTES = [R_INLAND, R_TRACK_TO_SEA, R_COAST, R_NOCOORD];
+    const line = (pts: Array<[number, number]>) => JSON.stringify({ type: 'LineString', coordinates: pts.map(([lat, lng]) => [lng, lat]) });
+    const alertIds: string[] = [];
+
+    beforeAll(async () => {
+      for (const p of OWN) {
+        await pool.query(
+          `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible)
+           VALUES ($1, $1, $2, $3, $4, $5, 'northern', TRUE)`,
+          [p.id, p.lat, p.lng, p.ark, p.type],
+        );
+        await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [p.ark]);
+      }
+      await pool.query(
+        `INSERT INTO kamchatka_routes (id, category, title, zone, is_visible, lat, lng, geometry) VALUES
+           ($1, 'volcano', 'Вулкан Шивелуч (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, $5::jsonb),
+           ($2, 'trekking', 'Сплав к морю (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, $6::jsonb),
+           ($3, 'trekking', 'Берег Камчатского залива (тест 3932)', 'northern', TRUE, 56.2, 162.45, NULL),
+           ($4, 'trekking', 'Маршрут без координат (тест 3932)', 'northern', TRUE, NULL, NULL, NULL)`,
+        [R_INLAND, R_TRACK_TO_SEA, R_COAST, R_NOCOORD,
+          line([[56.63814, 161.31534], [56.66, 161.25], [56.653, 161.36]]),
+          line([[56.63814, 161.31534], [56.4, 161.9], [56.2, 162.45]])],
+      );
+      await pool.query(
+        `INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1, $3, 0, 'waypoint'), ($2, $3, 0, 'waypoint')`,
+        [R_INLAND, R_TRACK_TO_SEA, SHIVELUCH.id],
+      );
+      for (const title of [OLYUTORSKY, SEAS, SNOW]) {
+        alertIds.push(await insertAlert({ type: 'weather', title, zones: ['northern'] }));
+      }
+    });
+
+    afterAll(async () => {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [alertIds]);
+      await pool.query(`DELETE FROM route_waypoints WHERE route_id = ANY($1::uuid[])`, [ROUTES]);
+      await pool.query(`DELETE FROM kamchatka_routes WHERE id = ANY($1::uuid[])`, [ROUTES]);
+      for (const p of OWN) {
+        await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = $1`, [p.ark]);
+        await pool.query(`DELETE FROM places WHERE id = $1`, [p.id]);
+      }
+    });
+
+    it('координаты сцены — по ту сторону порога, что задумано', () => {
+      expect(isInlandPoint(KL_PARK.lat, KL_PARK.lng)).toBe(true);
+      expect(isInlandPoint(BYSTR_PARK.lat, BYSTR_PARK.lng)).toBe(true);
+      expect(isInlandPoint(SHIVELUCH.lat, SHIVELUCH.lng)).toBe(true);
+      expect(isInlandPoint(COAST_PARK.lat, COAST_PARK.lng)).toBe(false);
+    });
+
+    it('олюторская морская строка не накрывает Шивелуч, Ключевскую и парки в глубине края; прибрежный парк — накрывает', async () => {
+      const covered = await coveredBy(alertIds[0]);
+      for (const p of [SHIVELUCH, KLYUCHEVSKOY, KL_PARK, BYSTR_PARK]) expect(covered, p.id).not.toContain(p.id);
+      expect(covered).toContain(COAST_PARK.id);
+    });
+
+    it('парк или маршрут без координаты морскую тревогу получает: NULL внутри NOT(...) её бы выбросил', async () => {
+      // У places координата обязательна, у псевдо-места маршрута — нет; судится сам предикат.
+      for (const type of ['national_park', 'park', 'route']) {
+        const { rows } = await pool.query<{ m: boolean | null }>(
+          `SELECT (${ALERT_MATCH_SQL}) AS m
+             FROM (SELECT $1::text AS title, 'weather'::text AS alert_type, ARRAY['northern']::text[] AS affected_zones,
+                          NULL::float8 AS lat, NULL::float8 AS lng, NULL::uuid AS volcano_ark_id, NULL::text AS volcano_scope,
+                          NULL::text[] AS affected_parks, NULL::numeric AS magnitude, NULL::numeric AS depth_km,
+                          (NOW() AT TIME ZONE 'UTC') AS created_at, NULL::text AS id) ea,
+                  (SELECT NULL::uuid AS id, 'т'::text AS title, 'northern'::text AS zone,
+                          NULL::float8 AS lat, NULL::float8 AS lng, $2::text AS location_type) ark`,
+          [OLYUTORSKY, type],
+        );
+        expect(rows[0].m, type).toBe(true);
+      }
+    });
+
+    it('«штормовой ветер на акваториях»: тот же охват', async () => {
+      const covered = await coveredBy(alertIds[1]);
+      for (const p of [SHIVELUCH, KLYUCHEVSKOY, KL_PARK, BYSTR_PARK]) expect(covered, p.id).not.toContain(p.id);
+      expect(covered).toContain(COAST_PARK.id);
+    });
+
+    it('сухопутная тревога по той же зоне парк «Ключевской» по-прежнему получает', async () => {
+      const covered = await coveredBy(alertIds[2]);
+      for (const p of [KL_PARK, BYSTR_PARK, COAST_PARK, SHIVELUCH]) expect(covered, p.id).toContain(p.id);
+    });
+
+    it('маршрут к Шивелучу целиком в глубине края — морских строк нет, снег есть; трек к морю, берег и маршрут без координат — морские есть', async () => {
+      const q: QueryFn = (sql, params) => pool.query(sql, params) as never;
+      const titles = async (routeId: string) => {
+        const s = await collectRouteSignals(routeId, { query: q, month: 11 });
+        expect(s.alerts, 'запрос предупреждений маршрута не выполнился').not.toBeNull();
+        return s.alerts!.map((a) => a.title);
+      };
+      const inland = await titles(R_INLAND);
+      expect(inland).not.toContain(OLYUTORSKY);
+      expect(inland).not.toContain(SEAS);
+      expect(inland).toContain(SNOW);
+      for (const r of [R_TRACK_TO_SEA, R_COAST, R_NOCOORD]) {
+        const t = await titles(r);
+        expect(t, r).toContain(OLYUTORSKY);
+        expect(t, r).toContain(SEAS);
+        expect(t, r).toContain(SNOW);
+      }
+    });
+
+    it('сервер судит «далеко от моря» так же, как isInlandPoint', async () => {
+      const pts: Array<[number | null, number | null]> = [
+        [KL_PARK.lat, KL_PARK.lng], [BYSTR_PARK.lat, BYSTR_PARK.lng], [SHIVELUCH.lat, SHIVELUCH.lng],
+        [COAST_PARK.lat, COAST_PARK.lng], [53.4571927, 158.8887989], [52.99476, 158.85724],
+        [55.0215754, 166.2712426], [54.0, 163.8], [null, null], [56.0, null],
+        // Края клеток: целые десятые и пятые доли градуса.
+        [56.2, 160.4], [56.0, 160.0], [55.8, 159.6],
+      ];
+      for (const [lat, lng] of pts) {
+        const { rows } = await pool.query<{ v: boolean }>(
+          `SELECT ${inlandPointSql('$1::numeric(10,7)', '$2::numeric(11,7)')} AS v`, [lat, lng],
+        );
+        expect(rows[0].v, `${lat},${lng}`).toBe(isInlandPoint(lat, lng));
+      }
     });
   });
 
