@@ -27,7 +27,7 @@ export const INACTIVE_TOUR_FALLBACKS: Readonly<Record<string, string>> = {
 const TOUR_URL_RE =
   /(?:https:\/\/vedarai\.ru)?(\/catalog)?\/tours\/([a-z0-9-]+)(?:[?#][^\s)\]"']*)?/gi;
 
-export function fallbackForInactiveTour(slug: string): string {
+function fallbackForInactiveTour(slug: string): string {
   return INACTIVE_TOUR_FALLBACKS[slug] ?? CATALOG_HUB;
 }
 
