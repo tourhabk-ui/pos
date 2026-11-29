@@ -50,7 +50,11 @@ vi.mock('@/lib/services/operators/lead-processor.service', () => ({
 }));
 
 const aiFast = vi.fn(async () => 'Завтра тур. Возьмите тёплую одежду.');
-vi.mock('@/lib/ai/providers', () => ({ callAIFast: () => aiFast() }));
+vi.mock('@/lib/ai/providers', () => ({
+  callAIFast: () => aiFast(),
+  // tour-reminder сверяет ответ с заглушкой водопада (29.11); здесь ответ настоящий.
+  isWaterfallErrorResponse: () => false,
+}));
 
 const maxFetch = vi.fn();
 vi.mock('@/lib/max/max-fetch', () => ({
