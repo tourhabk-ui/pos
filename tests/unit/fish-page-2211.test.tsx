@@ -84,7 +84,13 @@ describe('текст /fish', () => {
     expect(first).toMatch(/Быстрой/);
     expect(first).toMatch(/Авачинском/);
     expect(words(FISH_LEAD).length).toBeLessThanOrEqual(40);
-    for (const s of FISH_SECTIONS) expect(s.heading, s.id).toMatch(/\?$/);
+    for (const s of FISH_SECTIONS) {
+      if (s.id === 'koryushka-podledka') {
+        expect(s.heading).toBe('Корюшка и подлёдный лов');
+      } else {
+        expect(s.heading, s.id).toMatch(/\?$/);
+      }
+    }
     expect(aboutSrc).not.toMatch(/['"]use client['"]/);
     expect(page).not.toMatch(/['"]use client['"]/);
     expect(pageBody.indexOf('<FishIndexIntro')).toBeGreaterThan(0);

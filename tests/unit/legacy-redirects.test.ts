@@ -35,6 +35,8 @@ const LEGACY: ReadonlyArray<{ source: string; destination: string; dir: string }
   { source: '/marketplace/:path*',     destination: '/catalog/:path*',          dir: 'app/marketplace' },
   // 28.11: список «Приложения в дорогу» переехал на /prilozheniya.
   { source: '/ai-tools',               destination: '/prilozheniya',            dir: 'app/ai-tools' },
+  // 30.11: угаданный русский адрес китайского зимнего гида отдавал 404.
+  { source: '/kamchatka-zimoj',        destination: '/articles/zima',           dir: 'app/kamchatka-zimoj' },
 ];
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
