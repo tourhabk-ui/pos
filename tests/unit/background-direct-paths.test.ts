@@ -8,7 +8,8 @@
  *     и запасной путь не зовутся, в diag — честная причина.
  *
  * Вне фона, у освобождённых агентов и при LLM_BUDGET_KERNEL=off — как раньше.
- * Ни одного сетевого вызова: fetch подменён, ключи провайдеров сняты, сумма
+ * Ни одного сетевого вызова: fetch подменён и падает при вызове (там, где к
+ * провайдеру идти положено, — отвечает 500), ключи провайдеров сняты, сумма
  * подменена.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,6 +52,8 @@ let errSpy: ReturnType<typeof vi.spyOn>;
 
 const inAgent = <T>(id: string, fn: () => Promise<T>) => runWithUsageTracking(id, fn).then((r) => r.result);
 const stop = (spent: number) => configureDailySpendGateForTests({ readSpendToday: async () => spent, budgetUsd: () => 5 });
+/** Там, где к провайдеру идти положено: подменённый ответ не-200, результат — null. */
+const answer500 = () => fetchMock.mockImplementation(async () => new Response('нет сети в тесте', { status: 500 }));
 
 beforeEach(() => {
   // На CI GITHUB_ACTIONS задана: без снятия ворота в фоне там открыты всегда.
@@ -63,7 +66,8 @@ beforeEach(() => {
   vi.stubEnv('QWEN_IMAGE_MODEL', 'qwen-image-3.0');
   vi.stubEnv('QWEN_IMAGE_BASE', 'https://images.test');
   stop(5.4);
-  fetchMock = vi.fn(async () => new Response('нет сети в тесте', { status: 500 }));
+  // По умолчанию сеть закрыта: вызов fetch падает.
+  fetchMock = vi.fn(async () => { throw new Error('сеть в тесте закрыта'); });
   vi.stubGlobal('fetch', fetchMock);
   ai.callQwen.mockReset().mockResolvedValue('[]');
   ai.callAIQualityOrNull.mockReset().mockResolvedValue('[]');
@@ -86,6 +90,7 @@ describe('картинки DashScope: generateQwenImageUrl', () => {
 
   it.each(['qwen-image-3.0', 'wanx-test'])('вне фона при закрытом стопе — к провайдеру идём, как раньше (%s)', async (model) => {
     vi.stubEnv('QWEN_IMAGE_MODEL', model);
+    answer500();
     expect(await generateQwenImageUrl('вулкан на рассвете')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]![0])).toContain('https://images.test/');
@@ -93,23 +98,27 @@ describe('картинки DashScope: generateQwenImageUrl', () => {
 
   it('LLM_BUDGET_KERNEL=off в фоне при закрытом стопе — к провайдеру идём', async () => {
     vi.stubEnv('LLM_BUDGET_KERNEL', 'off');
+    answer500();
     await inAgent('channel-post', () => generateQwenImageUrl('вулкан на рассвете'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('стоп открыт в фоне — к провайдеру идём', async () => {
     stop(1);
+    answer500();
     await inAgent('channel-post', () => generateQwenImageUrl('вулкан на рассвете'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('раннер GitHub в фоне при закрытом стопе — к провайдеру идём', async () => {
     vi.stubEnv('GITHUB_ACTIONS', 'true');
+    answer500();
     await inAgent('channel-post', () => generateQwenImageUrl('вулкан на рассвете'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('освобождённый агент при закрытом стопе — к провайдеру идём', async () => {
+    answer500();
     await inAgent('tour-reminder', () => generateQwenImageUrl('вулкан на рассвете'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

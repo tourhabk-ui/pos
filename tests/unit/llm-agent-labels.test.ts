@@ -4,7 +4,7 @@
  *
  * Стоп фона (assertBackgroundLlmBudget, PR 1c) срабатывает только под
  * меткой агента. Крон без метки для стопа — «турист» и тратит мимо $5 молча.
- * Три сторожа чтением исходников:
+ * Четыре сторожа чтением исходников:
  *   (а) у каждого крона с возможностью `ai` (замороженный перечень
  *       lib/agents/cron-capability-registry.ts) есть метка из реестра
  *       lib/ai/llm-agent-registry.ts;
@@ -15,7 +15,10 @@
  *       его функций — замороженный список;
  *   (г) прямые пути к провайдеру в фоне (PR 2c): листья провайдеров и хосты
  *       в кронах и lib/agents — замороженный список с причиной у каждого.
- * Поведение во время выполнения этот PR не меняет. Все три читают исходник
+ * PR 2a поведение во время выполнения не менял: (а)–(в) только читают. Сторож
+ * (г) пришёл с PR 2c, который поставил ворота на два прямых пути (картинки
+ * DashScope и первую ступень разведчика); их поведение проверяет
+ * tests/unit/background-direct-paths.test.ts. Все четыре читают исходник
  * разбором AST пакетом `typescript`, а не регэкспом по тексту: вызов метки в
  * комментарии или строке меткой не считается, а импорт решения о стопе любой
  * формы (`import * as`, `import()`, `require`, реэкспорт) — считается.
@@ -355,10 +358,10 @@ const PROVIDER_HOSTS = [
 /**
  * Что исходник берёт у провайдера напрямую: имена листьев как идентификаторы
  * (вызов или передача функцией, например probeAI(callOpenrouter)) и хосты в
- * строках и шаблонах. Импорт сам по себе не считается; комментарии AST не
- * видит; имя листа в тексте промпта — строка, а не идентификатор. Импорт под
- * другим именем (`import { callQwen as q }`) считается сразу: дальше лист
- * зовётся уже не своим именем, и по идентификатору его не найти.
+ * любых строках и шаблонах. Импорт листа сам по себе не считается; комментарии
+ * AST не видит; имя листа в тексте промпта — строка, а не идентификатор.
+ * Импорт под другим именем (`import { callQwen as q }`) считается сразу:
+ * дальше лист зовётся уже не своим именем, и по идентификатору его не найти.
  */
 function directPathHits(file: string, text: string): string[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true,
@@ -376,7 +379,7 @@ function directPathHits(file: string, text: string): string[] {
     } else if (isStr(n) || n.kind === ts.SyntaxKind.TemplateHead || n.kind === ts.SyntaxKind.TemplateMiddle
       || n.kind === ts.SyntaxKind.TemplateTail) {
       const literal = (n as ts.LiteralLikeNode).text;
-      if (!inImport(n)) for (const h of PROVIDER_HOSTS) if (literal.includes(h)) found.add(`host:${h}`);
+      for (const h of PROVIDER_HOSTS) if (literal.includes(h)) found.add(`host:${h}`);
     }
     ts.forEachChild(n, go);
   };
@@ -424,6 +427,25 @@ const DIRECT_PATHS: ReadonlyArray<{ file: string; found: string[]; reason: strin
   },
 ];
 
+/** `if (await isBackgroundLlmBudgetStopped()) …` — ворота суточного стопа на прямом пути. */
+function isGateIf(st: ts.Node | undefined): st is ts.IfStatement {
+  if (!st || !ts.isIfStatement(st)) return false;
+  const cond = st.expression;
+  return ts.isAwaitExpression(cond) && ts.isCallExpression(cond.expression)
+    && ts.isIdentifier(cond.expression.expression) && cond.expression.expression.text === 'isBackgroundLlmBudgetStopped';
+}
+/** Есть ли внутри узла вызов одной из функций по имени (на любой глубине). */
+function callsAny(root: ts.Node, names: ReadonlySet<string>): boolean {
+  let hit = false;
+  const go = (n: ts.Node) => {
+    if (hit) return;
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && names.has(n.expression.text)) { hit = true; return; }
+    ts.forEachChild(n, go);
+  };
+  go(root);
+  return hit;
+}
+
 describe('(г) прямые пути к провайдеру в фоне — замороженный список', () => {
   const scanned = [...sourceFiles('app/api/cron'), ...sourceFiles('lib/agents')];
   const actual = new Map<string, string[]>();
@@ -440,9 +462,14 @@ describe('(г) прямые пути к провайдеру в фоне — з�
   });
 
   it.each(DIRECT_PATHS.map((e) => [e.file]))('%s: состав имён и хостов прежний', (file) => {
-    // Новое имя или хост в известном файле — красный; запись, которой больше
-    // нет в коде, — тоже красный (устаревшая).
-    expect(actual.get(file) ?? [], HINT).toEqual([...known.get(file)!.found].sort());
+    const now = actual.get(file) ?? [];
+    const was = known.get(file)!.found;
+    // Новое имя или хост в известном файле — прямой путь без записи.
+    expect(now.filter((x) => !was.includes(x)), HINT).toEqual([]);
+    // Записанного в файле больше нет — запись устарела: её убирают, а не
+    // держат про запас (под ней вырос бы новый прямой путь без причины).
+    expect(was.filter((x) => !now.includes(x)),
+      'устаревшая запись: этого в файле больше нет — убрать из DIRECT_PATHS').toEqual([]);
   });
 
   it('у каждой записи есть причина', () => {
@@ -455,23 +482,26 @@ describe('(г) прямые пути к провайдеру в фоне — з�
       if (ts.isFunctionDeclaration(n) && n.name?.text === 'generateStructuredProposals') first = n.body?.statements[0];
     });
     expect(first, 'generateStructuredProposals не найдена').toBeDefined();
-    expect(ts.isIfStatement(first!)).toBe(true);
-    const cond = (first as ts.IfStatement).expression;
-    expect(ts.isAwaitExpression(cond) && ts.isCallExpression(cond.expression)
-      && ts.isIdentifier(cond.expression.expression) && cond.expression.expression.text).toBe('isBackgroundLlmBudgetStopped');
+    expect(isGateIf(first), 'первая инструкция — не if (await isBackgroundLlmBudgetStopped())').toBe(true);
   });
 
   it('картинки: ворота стоят до первого обращения к сети', () => {
-    let body: ts.Block | undefined;
-    walk('lib/notifications/cover-image.ts', (n) => {
-      if (ts.isFunctionDeclaration(n) && n.name?.text === 'generateQwenImageUrl') body = n.body;
+    const file = 'lib/notifications/cover-image.ts';
+    const fns = new Map<string, ts.Block>();
+    walk(file, (n) => {
+      if (ts.isFunctionDeclaration(n) && n.name && n.body) fns.set(n.name.text, n.body);
     });
+    const body = fns.get('generateQwenImageUrl');
     expect(body, 'generateQwenImageUrl не найдена').toBeDefined();
-    const src = read('lib/notifications/cover-image.ts');
-    const texts = body!.statements.map((st) => src.slice(st.getStart(), st.getEnd()));
-    const gate = texts.findIndex((t) => /^if \(await isBackgroundLlmBudgetStopped\(\)\) return null;/.test(t));
-    const net = texts.findIndex((t) => /\bfetch\(|generateViaMultimodal\(/.test(t));
-    expect(gate, 'ворот нет').toBeGreaterThanOrEqual(0);
+    // Сеть в этой функции — свой fetch и generateViaMultimodal (у неё fetch внутри).
+    expect(fns.has('generateViaMultimodal') && callsAny(fns.get('generateViaMultimodal')!, new Set(['fetch'])),
+      'generateViaMultimodal больше не ходит в сеть — сторож разошёлся с кодом').toBe(true);
+    const NET = new Set(['fetch', 'generateViaMultimodal']);
+    // Ворота — инструкция верхнего уровня тела с `return null`, а не где-то в ветке.
+    const gate = body!.statements.findIndex((st) => isGateIf(st)
+      && ts.isReturnStatement(st.thenStatement) && st.thenStatement.expression?.kind === ts.SyntaxKind.NullKeyword);
+    const net = body!.statements.findIndex((st) => callsAny(st, NET));
+    expect(gate, 'ворот верхнего уровня нет').toBeGreaterThanOrEqual(0);
     expect(net, 'обращение к сети не найдено — сторож разошёлся с кодом').toBeGreaterThan(0);
     expect(gate).toBeLessThan(net);
   });
@@ -501,6 +531,8 @@ describe('(г) прямые пути к провайдеру в фоне — з�
     it('хост провайдера в строке и в шаблоне — считается', () => {
       expect(hits("const u = 'https://api.deepseek.com/v1/chat';")).toEqual(['host:api.deepseek.com']);
       expect(hits('const u = `https://dashscope-intl.aliyuncs.com/${path}`;')).toEqual(['host:dashscope']);
+      expect(hits('const u = `https://api.x.ai/v1`;')).toEqual(['host:api.x.ai']);
+      expect(hits('const u = `${base}/v1 через openrouter.ai`;')).toEqual(['host:openrouter.ai']);
       expect(hits('// https://openrouter.ai/api/v1 — только в комментарии\nexport const x = 1;')).toEqual([]);
     });
   });
