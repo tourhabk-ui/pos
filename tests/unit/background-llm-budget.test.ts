@@ -46,6 +46,7 @@ import {
 } from '@/lib/ai/daily-spend-gate';
 import { runWithUsageTracking } from '@/lib/ai/usage-context';
 import { callAIFastOrNull, callAIQualityOrNull } from '@/lib/ai/providers';
+import { LLM_AGENTS, LLM_BUDGET_EXEMPT_IDS, llmAgentEntry } from '@/lib/ai/llm-agent-registry';
 
 const EXEMPT = ['kuzmich-grader', 'tour-reminder', 'road-basis', 'danger-analysis', 'rescue'];
 const ROOT = process.cwd();
@@ -115,6 +116,14 @@ describe('assertBackgroundLlmBudget', () => {
     configureDailySpendGateForTests({ readSpendToday: async () => spent, budgetUsd: () => 5 });
     await expect(inAgent('x', () => assertBackgroundLlmBudget())).resolves.toBeUndefined();
   });
+
+  // Кейс выше берёт id 'x', которого в реестре нет. Каждый gated id реестра
+  // обязан останавливаться: иначе освобождение «по факту записи в реестре»
+  // прошло бы незамеченным.
+  const GATED = Object.entries(LLM_AGENTS).filter(([, e]) => e.budget === 'gated').map(([id]) => id);
+  it.each(GATED)('gated id %s при закрытом стопе — DailyBudgetStopped', async (id) => {
+    await expect(inAgent(id, () => assertBackgroundLlmBudget())).rejects.toBeInstanceOf(DailyBudgetStopped);
+  });
 });
 
 describe('callAIFastOrNull / callAIQualityOrNull при стопе', () => {
@@ -161,38 +170,12 @@ const CALL_RE = /(withSpendAgent|runWithUsageTracking)\(\s*['"]([^'"]+)['"]/g;
 const ANY_CALL_RE = /(withSpendAgent|runWithUsageTracking)\(\s*([^\s)])/g;
 
 /**
- * Перечень всех id фонового контекста (ревизия PR 1c, 29.11). Новый id —
- * красный тест с просьбой решить: туристский он, безопасный или фон.
+ * Перечень всех id фонового контекста — из реестра меток
+ * lib/ai/llm-agent-registry.ts (PR 2a шага 2). Новый id в коде без записи
+ * там — красный тест с просьбой решить: туристский он, безопасный или фон.
  */
-const AGENT_IDS: ReadonlyArray<{ id: string; exempt: boolean }> = [
-  // Освобождены: пишут туристу или работают на безопасность.
-  { id: 'kuzmich-grader', exempt: true },
-  { id: 'tour-reminder', exempt: true },
-  { id: 'road-basis', exempt: true },
-  { id: 'danger-analysis', exempt: true },
-  { id: 'rescue', exempt: true },
-  // Посты в публичный канал.
-  ...['kuzmich-route', 'kuzmich-tip', 'kuzmich-tour', 'kuzmich-friend', 'channel-post', 'channel-post-tour']
-    .map((id) => ({ id, exempt: false })),
-  // Заявки, модерация снимков, дайджест владельцу.
-  ...['leads', 'user-photo-moderate', 'photo-audit', 'digest'].map((id) => ({ id, exempt: false })),
-  // Контент и рост.
-  ...['editor', 'editor-runner', 'editor-eval', 'scout', 'scout-digest', 'scout-study', 'scout-diagnose',
-    'scout-relay-check', 'evo', 'kb-gap', 'intelligence', 'intel-feeds-census', 'place-description-drafts',
-    'legislation-sync', 'zh-translate', 'translation-probe', 'enrich-routes', 'enrich-passports',
-    'import-route-passports', 'route-endpoints', 'route-desc-census', 'routes-cache', 'backfill-place-images',
-    'kuzmich-places', 'memory-reflect', 'memory-contradiction'].map((id) => ({ id, exempt: false })),
-  // Пробы и диагностика.
-  ...['health', 'ai-models', 'voice-probe', 'vision-probe', 'yandex-mcp-probe', 'retrieval-probe',
-    'model-knowledge-probe', 'deepseek-model-probe', 'channel-parity'].map((id) => ({ id, exempt: false })),
-  { id: 'kernel_worker', exempt: false },
-  // Проверка Кузьмича: три id эвала вычисляются (переменная agentId).
-  ...['kuzmich-eval', 'kuzmich-eval-live', 'kuzmich-eval-commercial', 'kuzmich-redteam']
-    .map((id) => ({ id, exempt: false })),
-  // Скрипты раннера: GITHUB_ACTIONS и так обходит стоп.
-  { id: 'evo-review', exempt: false },
-  { id: 'evo-judge', exempt: false },
-];
+const AGENT_IDS: ReadonlyArray<{ id: string; exempt: boolean }> = Object.entries(LLM_AGENTS)
+  .map(([id, e]) => ({ id, exempt: e.budget === 'exempt' }));
 /** Id, которые передаются не литералом: имя переменной и где она задана. */
 const COMPUTED: ReadonlyArray<{ file: string; arg: string; ids: string[] }> = [
   { file: 'app/api/cron/kuzmich-eval/route.ts', arg: 'agentId', ids: ['kuzmich-eval', 'kuzmich-eval-live', 'kuzmich-eval-commercial'] },
@@ -211,6 +194,37 @@ describe('сторож: список освобождённых', () => {
   it('пометки exempt в перечне совпадают со списком', () => {
     for (const a of AGENT_IDS) expect(BUDGET_EXEMPT_AGENT_IDS.has(a.id), a.id).toBe(a.exempt);
     expect(new Set(AGENT_IDS.map((a) => a.id)).size).toBe(AGENT_IDS.length);
+  });
+});
+
+describe('сторож: реестр меток', () => {
+  it('выведенный список освобождённых равен литеральным пяти id', () => {
+    expect([...LLM_BUDGET_EXEMPT_IDS].sort()).toEqual([...EXEMPT].sort());
+  });
+
+  it('у каждого освобождённого есть непустая причина', () => {
+    for (const [id, e] of Object.entries(LLM_AGENTS)) {
+      if (e.budget === 'exempt') expect(e.reason?.trim(), id).toBeTruthy();
+    }
+  });
+
+  it('id в исходнике реестра уникальны (объект молча взял бы последний)', () => {
+    const src = read('lib/ai/llm-agent-registry.ts');
+    const body = src.slice(src.indexOf('export const LLM_AGENTS'), src.indexOf('export function llmAgentEntry'));
+    const keys = [...body.matchAll(/^\s+'([^']+)':/gm)].map((m) => m[1]);
+    expect(keys.length).toBe(Object.keys(LLM_AGENTS).length);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('llmAgentEntry: запись или null', () => {
+    expect(llmAgentEntry('leads')).toEqual({ budget: 'gated', group: 'leads_moderation_digest' });
+    expect(llmAgentEntry('нет-такого')).toBeNull();
+    expect(llmAgentEntry('toString')).toBeNull();
+  });
+
+  it('модуль реестра без импортов', () => {
+    expect(read('lib/ai/llm-agent-registry.ts')).not.toMatch(/^\s*(import|export)\b[^\n]*\bfrom\s+['"]/m);
+    expect(read('lib/ai/llm-agent-registry.ts')).not.toMatch(/\brequire\(|\bimport\(/);
   });
 });
 
