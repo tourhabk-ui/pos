@@ -701,7 +701,9 @@ ${config.ai_filter}
   ];
 
   try {
-    const text = await callAIWithModelDirect(messages, 'google/gemini-2.0-flash-001');
+    // Снятый Google gemini-2.0-flash-001 убран 29.11.2026: модель выбирает
+    // водопад по каталогу провайдера (CLAUDE.md §8).
+    const text = await callAIWithModelDirect(messages);
     // Модель не ответила — это ПРОВАЙДЕР, и чинится он не здесь. Прежде этот
     // исход был неотличим от «модель посмотрела и ничего не нашла».
     if (!text) {
@@ -1066,7 +1068,7 @@ export async function injectManualIntel(
     },
   ];
 
-  const text = await callAIWithModelDirect(messages, 'google/gemini-2.0-flash-001').catch(() => null);
+  const text = await callAIWithModelDirect(messages).catch(() => null);
 
   let summary = `Ручной сигнал: ${topic}`;
   let urgency: IntelligenceFinding['urgency'] = 'notable';
