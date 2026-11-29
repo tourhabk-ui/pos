@@ -220,6 +220,39 @@ describe('(б) кроны без метки, достающие providers.ts', (
   it('у каждой записи есть причина', () => {
     for (const e of UNLABELLED_REACHING_PROVIDERS) expect(e.reason.trim(), e.cron).not.toBe('');
   });
+
+  // Причина «модель не зовётся» — не только слова: в самом кроне и в модулях,
+  // которые он импортирует напрямую, нет ни одного входа к модели. Входы —
+  // все экспортированные call* из providers.ts и функции, через которые
+  // модель достижима на путях этих кронов (перевод, автозаполнение тура,
+  // уведомления о новой заявке, картинки). Глубже первого уровня не судим:
+  // там граф вызовов статикой не восстановить.
+  const MODEL_ENTRIES = new Set<string>([
+    'translateToRussian', 'translateFromRussian', 'translateFieldValue', 'translateForOwner', 'translateForGuest',
+    'clientTranslationLines', 'runAutoFillAI', 'notifyPartnerNewLeadPersonally', 'notifyPartnerRequestPersonally',
+    'submitStayRequest', 'generateQwenImageUrl',
+  ]);
+  walk(PROVIDERS, (n) => {
+    if (ts.isFunctionDeclaration(n) && n.name && /^call[A-Z]/.test(n.name.text)
+      && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) MODEL_ENTRIES.add(n.name.text);
+  });
+
+  it('входы к модели известны: providers.ts даёт свои call*', () => {
+    expect(MODEL_ENTRIES.has('callAIFast')).toBe(true);
+    expect(MODEL_ENTRIES.size).toBeGreaterThan(20);
+  });
+
+  it.each(UNLABELLED_REACHING_PROVIDERS.map((e) => [e.cron]))(
+    '%s: в кроне и его прямых модулях нет входов к модели',
+    (cron) => {
+      const files = [routeOf(cron), ...edges(routeOf(cron))];
+      const hits: string[] = [];
+      for (const f of files) {
+        walk(f, (n) => { if (ts.isIdentifier(n) && MODEL_ENTRIES.has(n.text)) hits.push(`${f}: ${n.text}`); });
+      }
+      expect(hits, 'крон без метки начал звать модель: поставить метку из реестра (стоп фона его не видит)').toEqual([]);
+    },
+  );
 });
 
 // ── (в) Одни ворота ───────────────────────────────────────────────────────
