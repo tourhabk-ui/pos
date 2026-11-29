@@ -44,6 +44,7 @@ import {
   BUDGET_EXEMPT_AGENT_IDS,
   configureDailySpendGateForTests,
   DailyBudgetStopped,
+  isBackgroundLlmBudgetStopped,
 } from '@/lib/ai/daily-spend-gate';
 import { runWithUsageTracking } from '@/lib/ai/usage-context';
 import { callAIFastOrNull, callAIQualityOrNull } from '@/lib/ai/providers';
@@ -124,6 +125,40 @@ describe('assertBackgroundLlmBudget', () => {
   const GATED = Object.entries(LLM_AGENTS).filter(([, e]) => e.budget === 'gated').map(([id]) => id);
   it.each(GATED)('gated id %s при закрытом стопе — DailyBudgetStopped', async (id) => {
     await expect(inAgent(id, () => assertBackgroundLlmBudget())).rejects.toBeInstanceOf(DailyBudgetStopped);
+  });
+});
+
+// PR 2c шага 2: та же проверка ответом, а не броском, — для прямых путей в
+// фоне (картинки DashScope, первая ступень разведчика). Те же шесть случаев.
+describe('isBackgroundLlmBudgetStopped', () => {
+  it('стоп закрыт, фоновый агент не из списка — true', async () => {
+    expect(await inAgent('x', () => isBackgroundLlmBudgetStopped())).toBe(true);
+  });
+
+  it.each(EXEMPT)('освобождённый агент %s — false', async (id) => {
+    expect(await inAgent(id, () => isBackgroundLlmBudgetStopped())).toBe(false);
+  });
+
+  it('вне фонового контекста (турист, админка) — false', async () => {
+    expect(await isBackgroundLlmBudgetStopped()).toBe(false);
+  });
+
+  it('раннер GitHub внутри фонового контекста при стопе — false и контекст не читает', async () => {
+    vi.stubEnv('GITHUB_ACTIONS', 'true');
+    expect(await inAgent('x', () => isBackgroundLlmBudgetStopped())).toBe(false);
+    expect(h.currentAgentSpy).not.toHaveBeenCalled();
+  });
+
+  it('LLM_BUDGET_KERNEL=off внутри фонового контекста при стопе — false и контекст не читает', async () => {
+    vi.stubEnv('LLM_BUDGET_KERNEL', ' Off ');
+    expect(await inAgent('x', () => isBackgroundLlmBudgetStopped())).toBe(false);
+    expect(h.currentAgentSpy).not.toHaveBeenCalled();
+  });
+
+  it('стоп открыт — false', async () => {
+    spent = 1;
+    configureDailySpendGateForTests({ readSpendToday: async () => spent, budgetUsd: () => 5 });
+    expect(await inAgent('x', () => isBackgroundLlmBudgetStopped())).toBe(false);
   });
 });
 

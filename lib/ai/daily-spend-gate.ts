@@ -153,11 +153,24 @@ export const BUDGET_EXEMPT_AGENT_IDS: ReadonlySet<string> = LLM_BUDGET_EXEMPT_ID
  *   4. иначе — тот же стоп, что у трёх старых входов (DailyBudgetStopped).
  */
 export async function assertBackgroundLlmBudget(): Promise<void> {
-  if (!llmBudgetKernelEnabled()) return;
-  if (process.env.GITHUB_ACTIONS === 'true') return;
+  if (await isBackgroundLlmBudgetStopped()) throw new DailyBudgetStopped();
+}
+
+/**
+ * Закрыт ли стоп для фонового вызова — те же ранние выходы и в том же
+ * порядке, что описаны у assertBackgroundLlmBudget, только ответом, а не
+ * броском (шаг 2, PR 2c). Нужен прямым путям в фоне, которые ходят к
+ * провайдеру мимо входов providers.ts и при стопе должны тихо уйти на
+ * запасной путь: картинки DashScope (lib/notifications/cover-image.ts) и
+ * первая ступень разведчика (lib/agents/scout-innovator.ts).
+ * При LLM_BUDGET_KERNEL=off всегда false: выключатель снимает и эти ворота.
+ */
+export async function isBackgroundLlmBudgetStopped(): Promise<boolean> {
+  if (!llmBudgetKernelEnabled()) return false;
+  if (process.env.GITHUB_ACTIONS === 'true') return false;
   const id = currentAgentId();
-  if (id === null || BUDGET_EXEMPT_AGENT_IDS.has(id)) return;
-  await assertDailyLlmBudget();
+  if (id === null || BUDGET_EXEMPT_AGENT_IDS.has(id)) return false;
+  return isDailyLlmBudgetStopped();
 }
 
 export { DEFAULT_DAILY_BUDGET_USD };
