@@ -43,6 +43,7 @@
 ### Шрифты
 - Заголовки: `var(--font-playfair)` (Playfair Display, serif) — крупно, `text-4xl`/`text-5xl`
 - Текст: `var(--font-outfit)` (Outfit, sans). Никаких импортов Google Fonts в компонентах.
+- Правила шкалы и набора для новых экранов — `.claude/rules/typography.md`. Вид сайта этим файлом не меняется.
 
 ---
 

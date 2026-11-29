@@ -84,6 +84,7 @@
 Скилл **`vedar-design-tokens`** (полные §2–3: таблица токенов `globals.css`, запреты,
 компоненты платформы, правила frontend-design) и скилл `vedar-design` (дизайн-язык).
 Значения токенов — `.claude/DESIGN_SYSTEM.md` и `app/globals.css`, не память.
+Типографика новых и правимых экранов — `.claude/rules/typography.md`.
 
 ## 4. КОД
 
