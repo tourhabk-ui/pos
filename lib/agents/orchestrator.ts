@@ -89,7 +89,9 @@ export async function runEvoOrchestrator(scanType = 'full'): Promise<Orchestrato
   // Phase 2: Evolution Loop — последовательно (применяет фиксы, пишет в БД)
   let evoResult: EvolutionResult | null = null;
   try {
-    const evolution = await runEvolutionLoop();
+    // Путь крона: только здесь Evolution Loop считает устаревшие находки
+    // (кнопка в админке зовёт цикл без параметра, и скана там нет).
+    const evolution = await runEvolutionLoop({ staleCleanup: true });
     evoResult = evolution;
     if (evolution.errors > 0) {
       errors.push(`EvolutionLoop: ${evolution.errors} issue(s) failed`);
