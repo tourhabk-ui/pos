@@ -201,7 +201,7 @@ function isHeroPhoto(src: string): boolean {
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null }: { id: string; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null }: { id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   const backHref = useCatalogReturnHref('/places');
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
@@ -342,7 +342,7 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
     mapNote: mapNote
       ? `${mapNote.text} Источник: ${mapNote.source.title}, ${mapNote.source.url}`
       : null,
-    officialTerms: officialTermsForPlace(id),
+    officialTerms: officialTermsForPlace(slug),
   });
 
   return (
