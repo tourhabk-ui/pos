@@ -16,6 +16,7 @@
 
 import { dailyBudgetUsd, readLlmSpendToday, DEFAULT_DAILY_BUDGET_USD } from '@/lib/ai/anon-chat-guard';
 import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
+import { currentAgentId } from '@/lib/ai/usage-context';
 
 /** Сколько держим прочитанную сумму, чтобы не ходить в БД на каждый вызов. */
 export const SPEND_CACHE_MS = 15_000;
@@ -118,6 +119,48 @@ export async function isDailyLlmBudgetStopped(): Promise<boolean> {
 /** Бросает DailyBudgetStopped, если новые вызовы LLM сегодня нельзя. */
 export async function assertDailyLlmBudget(): Promise<void> {
   if (await isDailyLlmBudgetStopped()) throw new DailyBudgetStopped();
+}
+
+/**
+ * Фоновые агенты, которых новый стоп (assertBackgroundLlmBudget, PR 1c серии
+ * «ядро», 29.11) не останавливает: пишут туристу или работают на
+ * безопасность (решение руководителя 28.11). Существующий стоп на трёх
+ * входах (callToolsWaterfall, callAIWithModel, callAIWaterfallDetailed)
+ * списком не ослабляется. Состав держит сторож-тест
+ * (tests/unit/background-llm-budget.test.ts), а не тип: во время выполнения
+ * это обычный Set.
+ *   kuzmich-grader  — оценщик ответов Кузьмича, зовётся из туристских ручек;
+ *   tour-reminder   — напоминание туристу о туре с предупреждениями МЧС;
+ *   road-basis      — зрение читает приказ о закрытии дороги;
+ *   danger-analysis — оценка опасностей зон;
+ *   rescue          — спасательный контур.
+ */
+export const BUDGET_EXEMPT_AGENT_IDS: ReadonlySet<string> = new Set([
+  'kuzmich-grader',
+  'tour-reminder',
+  'road-basis',
+  'danger-analysis',
+  'rescue',
+]);
+
+/**
+ * Стоп для фоновых агентов на входах, которые сегодня мимо стопа (PR 1c):
+ * callAIFast, callAIQuality, callAIDecisionDetailed, callAICheap,
+ * callVisionDetailed, callGeminiPDF, callGeminiTranscribe. Порядок проверок —
+ * ранние выходы:
+ *   1. ядро выключено (LLM_BUDGET_KERNEL=off) — ничего;
+ *   2. раннер GitHub — ничего: БД там закрыта, расход идёт в
+ *      spent_where = 'runner' и стопом не считается (lib/ai/spend-scope.ts);
+ *   3. вне фонового контекста (туристские ручки, админки, неразмеченный путь)
+ *      или агент из BUDGET_EXEMPT_AGENT_IDS — ничего;
+ *   4. иначе — тот же стоп, что у трёх старых входов (DailyBudgetStopped).
+ */
+export async function assertBackgroundLlmBudget(): Promise<void> {
+  if (!llmBudgetKernelEnabled()) return;
+  if (process.env.GITHUB_ACTIONS === 'true') return;
+  const id = currentAgentId();
+  if (id === null || BUDGET_EXEMPT_AGENT_IDS.has(id)) return;
+  await assertDailyLlmBudget();
 }
 
 export { DEFAULT_DAILY_BUDGET_USD };
