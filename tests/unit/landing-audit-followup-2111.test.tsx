@@ -45,10 +45,12 @@ describe('хвосты FAQ после #3632', () => {
     expect(text).toContain('pogodaiklimat.ru/climate/32583.htm');
   });
 
-  it('/kamchatka-s-detmi FAQ не подаёт сезон 1 июня — 15 сентября как текущий', () => {
+  it('/kamchatka-s-detmi FAQ не обещает снятые семейные туры на базе', () => {
     const text = body('kamchatka-s-detmi');
     expect(text).toMatch(/Есть ли семейные туры\?/);
-    expect(text).toMatch(/закончился 15 сентября/);
+    expect(text).toMatch(/Недельного семейного тура и тура выходного дня в каталоге сейчас нет/);
+    expect(text).toMatch(/дети от 2 лет/);
+    expect(text).not.toMatch(/закончился 15 сентября/);
     expect(text).not.toMatch(/с 1 июня по 15 сентября/);
     expect(text).toMatch(/Подходит ли детям морская прогулка\?/);
     expect(text).toMatch(/уточняйте у оператора/);
