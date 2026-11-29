@@ -17,6 +17,7 @@
 import { dailyBudgetUsd, readLlmSpendToday, DEFAULT_DAILY_BUDGET_USD } from '@/lib/ai/anon-chat-guard';
 import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
 import { currentAgentId } from '@/lib/ai/usage-context';
+import { LLM_BUDGET_EXEMPT_IDS } from '@/lib/ai/llm-agent-registry';
 
 /** Сколько держим прочитанную сумму, чтобы не ходить в БД на каждый вызов. */
 export const SPEND_CACHE_MS = 15_000;
@@ -123,25 +124,12 @@ export async function assertDailyLlmBudget(): Promise<void> {
 
 /**
  * Фоновые агенты, которых новый стоп (assertBackgroundLlmBudget, PR 1c серии
- * «ядро», 29.11) не останавливает: пишут туристу или работают на
- * безопасность (решение руководителя 28.11). Существующий стоп на трёх
- * входах (callToolsWaterfall, callAIWithModel, callAIWaterfallDetailed)
- * списком не ослабляется. Состав держит сторож-тест
- * (tests/unit/background-llm-budget.test.ts), а не тип: во время выполнения
- * это обычный Set.
- *   kuzmich-grader  — оценщик ответов Кузьмича, зовётся из туристских ручек;
- *   tour-reminder   — напоминание туристу о туре с предупреждениями МЧС;
- *   road-basis      — зрение читает приказ о закрытии дороги;
- *   danger-analysis — оценка опасностей зон;
- *   rescue          — спасательный контур.
+ * «ядро», 29.11) не останавливает. Источник — реестр меток
+ * lib/ai/llm-agent-registry.ts (записи с budget: 'exempt'; там же причины).
+ * Состав — те же пять id, его держит сторож-тест
+ * (tests/unit/background-llm-budget.test.ts), а не тип.
  */
-export const BUDGET_EXEMPT_AGENT_IDS: ReadonlySet<string> = new Set([
-  'kuzmich-grader',
-  'tour-reminder',
-  'road-basis',
-  'danger-analysis',
-  'rescue',
-]);
+export const BUDGET_EXEMPT_AGENT_IDS: ReadonlySet<string> = LLM_BUDGET_EXEMPT_IDS;
 
 /**
  * Стоп для фоновых агентов на входах, которые сегодня мимо стопа (PR 1c):

@@ -1,0 +1,335 @@
+/**
+ * Шаг 2 серии «ядро», PR 2a (29.11): метки фонового контекста LLM и одни
+ * ворота суточного стопа.
+ *
+ * Стоп фона (assertBackgroundLlmBudget, PR 1c) срабатывает только под
+ * меткой агента. Крон без метки для стопа — «турист» и тратит мимо $5 молча.
+ * Три сторожа чтением исходников:
+ *   (а) у каждого крона с возможностью `ai` (замороженный перечень
+ *       lib/agents/cron-capability-registry.ts) есть метка из реестра
+ *       lib/ai/llm-agent-registry.ts;
+ *   (б) кроны БЕЗ метки, из которых по графу исполняемых импортов достижим
+ *       lib/ai/providers.ts, — замороженный список с доказательством, что
+ *       модель в их прогоне не зовётся;
+ *   (в) решение «стоп закрыт?» принимает только daily-spend-gate: импортёры
+ *       его функций — замороженный список.
+ * Поведение во время выполнения этот PR не меняет. Все три читают исходник
+ * разбором AST пакетом `typescript`, а не регэкспом по тексту: вызов метки в
+ * комментарии или строке меткой не считается, а импорт решения о стопе любой
+ * формы (`import * as`, `import()`, `require`, реэкспорт) — считается.
+ */
+import { describe, it, expect } from 'vitest';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import ts from 'typescript';
+import { CRON_CAPABILITIES } from '@/lib/agents/cron-capability-registry';
+import { LLM_AGENTS } from '@/lib/ai/llm-agent-registry';
+
+const ROOT = process.cwd();
+const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
+const rel = (abs: string) => relative(ROOT, abs).split('\\').join('/');
+const CRON_DIR = 'app/api/cron';
+const PROVIDERS = 'lib/ai/providers.ts';
+
+const astCache = new Map<string, ts.SourceFile>();
+function ast(file: string): ts.SourceFile {
+  let sf = astCache.get(file);
+  if (!sf) {
+    sf = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true,
+      file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    astCache.set(file, sf);
+  }
+  return sf;
+}
+function walk(file: string, visit: (n: ts.Node) => void): void {
+  const go = (n: ts.Node) => { visit(n); ts.forEachChild(n, go); };
+  go(ast(file));
+}
+const isStr = (n: ts.Node | undefined): n is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral =>
+  !!n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n));
+
+const LABEL_FNS = new Set(['withSpendAgent', 'runWithUsageTracking']);
+/** Вызовы метки в коде (не в комментариях и строках): литерал id или имя переменной. */
+function labelCalls(file: string): Array<{ literal: string } | { arg: string }> {
+  const out: Array<{ literal: string } | { arg: string }> = [];
+  walk(file, (n) => {
+    if (!ts.isCallExpression(n)) return;
+    const callee = ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression;
+    if (!ts.isIdentifier(callee) || !LABEL_FNS.has(callee.text)) return;
+    const first = n.arguments[0];
+    out.push(isStr(first) ? { literal: first.text } : { arg: first && ts.isIdentifier(first) ? first.text : '<выражение>' });
+  });
+  return out;
+}
+
+const crons = readdirSync(join(ROOT, CRON_DIR))
+  .filter((d) => existsSync(join(ROOT, CRON_DIR, d, 'route.ts')))
+  .sort();
+const routeOf = (cron: string) => `${CRON_DIR}/${cron}/route.ts`;
+const labelled = (cron: string) => labelCalls(routeOf(cron)).length > 0;
+
+describe('(а) метка у каждого крона, который зовёт модель', () => {
+  const aiCrons = Object.entries(CRON_CAPABILITIES).filter(([, c]) => c.includes('ai')).map(([k]) => k).sort();
+  /** Крон, где id передаётся переменной: какие id она может принять. */
+  const COMPUTED_LABEL = { cron: 'kuzmich-eval', arg: 'agentId', ids: ['kuzmich-eval', 'kuzmich-eval-live', 'kuzmich-eval-commercial'] };
+
+  it('перечень не пуст: сторож проверяет хоть что-то', () => {
+    expect(aiCrons.length).toBeGreaterThan(0);
+  });
+
+  it.each(aiCrons)('%s: метка есть, и это id из реестра', (cron) => {
+    const calls = labelCalls(routeOf(cron));
+    expect(calls.length, `${cron}: крон с ai без withSpendAgent/runWithUsageTracking — стоп фона его не видит`).toBeGreaterThan(0);
+    const literals = calls.flatMap((c) => ('literal' in c ? [c.literal] : []));
+    const args = calls.flatMap((c) => ('arg' in c ? [c.arg] : []));
+    if (cron === COMPUTED_LABEL.cron) {
+      expect(args).toContain(COMPUTED_LABEL.arg);
+      const strings = new Set<string>();
+      walk(routeOf(cron), (n) => { if (isStr(n)) strings.add(n.text); });
+      for (const id of COMPUTED_LABEL.ids) {
+        expect(strings.has(id), `${cron}: ${id}`).toBe(true);
+        expect(LLM_AGENTS[id], `${id} нет в реестре`).toBeDefined();
+      }
+      return;
+    }
+    expect(args, `${cron}: первый аргумент метки — не литерал`).toEqual([]);
+    expect(literals.length, `${cron}: литеральной метки нет`).toBeGreaterThan(0);
+    for (const id of literals) expect(LLM_AGENTS[id], `${cron}: id '${id}' нет в lib/ai/llm-agent-registry.ts`).toBeDefined();
+  });
+});
+
+// ── Граф исполняемых импортов ─────────────────────────────────────────────
+
+const EXTS = ['', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.tsx', '/index.js'];
+
+function resolveSpec(from: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith('@/')) base = join(ROOT, spec.slice(2));
+  else if (spec.startsWith('./') || spec.startsWith('../')) base = resolve(dirname(join(ROOT, from)), spec);
+  else return null;
+  for (const ext of EXTS) {
+    const p = base + ext;
+    if (existsSync(p) && statSync(p).isFile()) return rel(p);
+  }
+  return null;
+}
+
+/**
+ * Исполняемые зависимости файла: `import … from` и `export … from` (кроме
+ * `import type` / `export type`; `import { type X, y }` — исполняемый),
+ * `import('…')`, `require('…')`. Типы стираются при сборке — по ним модель
+ * не позовётся.
+ */
+function executableSpecs(file: string): string[] {
+  const out: string[] = [];
+  const lit = (n: ts.Node | undefined) => (isStr(n) ? n.text : null);
+  walk(file, (n) => {
+    if (ts.isImportDeclaration(n)) {
+      const s = lit(n.moduleSpecifier);
+      if (s && !n.importClause?.isTypeOnly) out.push(s);
+    } else if (ts.isExportDeclaration(n)) {
+      const s = lit(n.moduleSpecifier);
+      if (s && !n.isTypeOnly) out.push(s);
+    } else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference)) {
+      const s = lit(n.moduleReference.expression);
+      if (s && !n.isTypeOnly) out.push(s);
+    } else if (ts.isCallExpression(n)) {
+      const callee = n.expression;
+      const isImport = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire = ts.isIdentifier(callee) && callee.text === 'require';
+      const s = lit(n.arguments[0]);
+      if ((isImport || isRequire) && s) out.push(s);
+    }
+  });
+  return out;
+}
+
+const edgeCache = new Map<string, string[]>();
+function edges(file: string): string[] {
+  const cached = edgeCache.get(file);
+  if (cached) return cached;
+  const list = executableSpecs(file)
+    .map((s) => resolveSpec(file, s))
+    .filter((p): p is string => p !== null && !/\.test\.tsx?$/.test(p));
+  edgeCache.set(file, list);
+  return list;
+}
+
+/** Путь от файла до providers.ts по исполняемым импортам или null. */
+function pathToProviders(start: string): string[] | null {
+  const prev = new Map<string, string | null>([[start, null]]);
+  const queue = [start];
+  while (queue.length) {
+    const f = queue.shift()!;
+    if (f === PROVIDERS) {
+      const path: string[] = [];
+      for (let cur: string | null = f; cur !== null; cur = prev.get(cur) ?? null) path.unshift(cur);
+      return path;
+    }
+    for (const next of edges(f)) {
+      if (!prev.has(next)) { prev.set(next, f); queue.push(next); }
+    }
+  }
+  return null;
+}
+
+/**
+ * Кроны без метки, из которых достижим providers.ts, — с доказательством, что
+ * модель в прогоне не зовётся (ревизия PR 2a, 29.11, на c752a4999).
+ */
+const UNLABELLED_REACHING_PROVIDERS: ReadonlyArray<{ cron: string; reason: string }> = [
+  {
+    cron: 'answer-notices',
+    reason: 'answer-notice → my-trip-date → notify-request-operator → lead-notify → foreign-text → translate-text. '
+      + 'Крон зовёт runAnswerNotices; из my-trip-date тот берёт только MY_TRIP_DATE_ACTIONS_SQL и чистую '
+      + 'myTripDatePressable, а notify-request-operator подгружает lead-notify ради кнопок ownerLeadAnswerButtons. '
+      + 'Перевод (clientTranslationLines → translateToRussian) зовут уведомления о новой заявке — в прогоне их нет',
+  },
+  {
+    cron: 'watchdog',
+    reason: 'lib/agents/watchdog → operator-agency → auto-fill-ai/route и watchdog → answer-notice → … → translate-text. '
+      + 'Из агентства watchdog берёт только detectRegistrationSpike (один SQL), runAutoFillAI зовёт другая функция; '
+      + 'из answer-notice — только константу NOTICE_STUCK_SQL через import()',
+  },
+];
+
+describe('(б) кроны без метки, достающие providers.ts', () => {
+  const found = new Map<string, string[]>();
+  for (const cron of crons) {
+    if (labelled(cron)) continue;
+    const path = pathToProviders(routeOf(cron));
+    if (path) found.set(cron, path);
+  }
+  const known = new Map(UNLABELLED_REACHING_PROVIDERS.map((e) => [e.cron, e]));
+
+  it('обход видит граф: помеченный крон с ai доходит до providers.ts', () => {
+    expect(pathToProviders(routeOf('kb-gap'))).not.toBeNull();
+  });
+
+  it('новый крон без метки, достающий providers.ts, — красный', () => {
+    const fresh = [...found.keys()].filter((c) => !known.has(c));
+    expect(fresh.map((c) => `${c}: ${found.get(c)!.join(' → ')}`),
+      'поставить метку из реестра или внести сюда с доказательством, что модель не зовётся').toEqual([]);
+  });
+
+  it('запись, которая больше не достаёт providers.ts или получила метку, — устаревшая', () => {
+    const stale = [...known.keys()].filter((c) => !found.has(c));
+    expect(stale, 'убрать устаревшую запись из UNLABELLED_REACHING_PROVIDERS').toEqual([]);
+  });
+
+  it('у каждой записи есть причина', () => {
+    for (const e of UNLABELLED_REACHING_PROVIDERS) expect(e.reason.trim(), e.cron).not.toBe('');
+  });
+
+  // Причина «модель не зовётся» — не только слова: в самом кроне и в модулях,
+  // которые он импортирует напрямую, нет ни одного входа к модели. Входы —
+  // все экспортированные call* из providers.ts и функции, через которые
+  // модель достижима на путях этих кронов (перевод, автозаполнение тура,
+  // уведомления о новой заявке, картинки). Глубже первого уровня не судим:
+  // там граф вызовов статикой не восстановить.
+  const MODEL_ENTRIES = new Set<string>([
+    'translateToRussian', 'translateFromRussian', 'translateFieldValue', 'translateForOwner', 'translateForGuest',
+    'clientTranslationLines', 'runAutoFillAI', 'notifyPartnerNewLeadPersonally', 'notifyPartnerRequestPersonally',
+    'submitStayRequest', 'generateQwenImageUrl',
+  ]);
+  walk(PROVIDERS, (n) => {
+    if (ts.isFunctionDeclaration(n) && n.name && /^call[A-Z]/.test(n.name.text)
+      && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) MODEL_ENTRIES.add(n.name.text);
+  });
+
+  it('входы к модели известны: providers.ts даёт свои call*', () => {
+    expect(MODEL_ENTRIES.has('callAIFast')).toBe(true);
+    expect(MODEL_ENTRIES.size).toBeGreaterThan(20);
+  });
+
+  it.each(UNLABELLED_REACHING_PROVIDERS.map((e) => [e.cron]))(
+    '%s: в кроне и его прямых модулях нет входов к модели',
+    (cron) => {
+      const files = [routeOf(cron), ...edges(routeOf(cron))];
+      const hits: string[] = [];
+      for (const f of files) {
+        walk(f, (n) => { if (ts.isIdentifier(n) && MODEL_ENTRIES.has(n.text)) hits.push(`${f}: ${n.text}`); });
+      }
+      expect(hits, 'крон без метки начал звать модель: поставить метку из реестра (стоп фона его не видит)').toEqual([]);
+    },
+  );
+});
+
+// ── (в) Одни ворота ───────────────────────────────────────────────────────
+
+const DECISION_NAMES = [
+  'isDailyLlmBudgetStopped', 'assertDailyLlmBudget', 'assertBackgroundLlmBudget', 'readDailyBudgetSnapshot',
+  'cachedLlmSpendToday', 'readLlmSpendToday', 'readLlmSpendWithDayKey', 'readBudgetState', 'STOP_SPEND_SQL',
+];
+
+/**
+ * Кто импортирует функции решения о стопе (ревизия PR 2a, 29.11). Решение
+ * принимает только daily-spend-gate; остальные — его вход или чтение суммы
+ * для своего ответа.
+ */
+const DECISION_IMPORTERS: readonly string[] = [
+  'app/api/ai/chat-stream/route.ts',
+  'app/api/ai/chat/route.ts',
+  'app/api/cron/kuzmich-eval/route.ts',
+  'app/api/cron/llm-budget-check/route.ts',
+  'app/api/widget/chat/route.ts',
+  'lib/a2a/chat.ts',
+  'lib/agents/kernel/adapters/initiative-tasks.ts',
+  'lib/agents/kernel/llm-budget.ts',
+  'lib/agents/kernel/policy.ts',
+  'lib/ai/anon-chat-guard.ts',
+  'lib/ai/daily-spend-gate.ts',
+  'lib/ai/providers.ts',
+  'lib/kuzmich/core.ts',
+  'lib/kuzmich/operator-chat.ts',
+];
+
+function sourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+      const p = `${d}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) out.push(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/**
+ * Файл берёт функцию решения о стопе в любой форме: именованный импорт или
+ * реэкспорт (`import { x }`, `export { x } from`), обращение к члену модуля
+ * (`gate.x` после `import * as gate` или `await import(...)`), деструктуризация
+ * (`const { x } = await import(...)`). Объявление функции и её вызов по имени
+ * внутри своего модуля — не импорт.
+ */
+function usesDecision(file: string): boolean {
+  const src = read(file);
+  if (!DECISION_NAMES.some((n) => src.includes(n))) return false;
+  const names = new Set(DECISION_NAMES);
+  let hit = false;
+  walk(file, (n) => {
+    if (hit) return;
+    if (ts.isImportSpecifier(n) || ts.isExportSpecifier(n)) hit = names.has((n.propertyName ?? n.name).text);
+    else if (ts.isPropertyAccessExpression(n)) hit = names.has(n.name.text);
+    else if (ts.isBindingElement(n)) {
+      const key = n.propertyName ?? n.name;
+      hit = ts.isIdentifier(key) && names.has(key.text);
+    }
+  });
+  return hit;
+}
+
+describe('(в) одни ворота: импортёры функций решения о стопе', () => {
+  const importers = ['app', 'lib', 'scripts'].flatMap(sourceFiles).filter(usesDecision).sort();
+
+  it('состав импортёров заморожен', () => {
+    const fresh = importers.filter((f) => !DECISION_IMPORTERS.includes(f));
+    expect(fresh, 'решение о стопе принимает только daily-spend-gate; новый вход — через '
+      + 'assertBackgroundLlmBudget или явная запись сюда с причиной').toEqual([]);
+    const stale = DECISION_IMPORTERS.filter((f) => !importers.includes(f));
+    expect(stale, 'устаревшая запись: файл больше не импортирует функции решения').toEqual([]);
+  });
+});
