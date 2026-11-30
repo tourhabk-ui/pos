@@ -360,3 +360,175 @@ describe('строка прихода для дежурного', () => {
       .toBe('Петропавловск-Камчатский (время прихода не разобрано)');
   });
 });
+
+
+// ── Живой бюллетень 30.11.2026 (M7.4, Крысьи острова) ─────────────────────────
+// Индекс и текст сняты с tsunami.gov 30.11 дословно. Финальный бюллетень №2
+// шёл с шапкой «...PTWC FINAL TSUNAMI THREAT MESSAGE...»: строгий шаблон его
+// не узнавал, и сверка дважды подряд отчиталась отказом (Watchdog, КРИТ).
+const LIVE_INDEX_2026 = `{
+  "eventDir" : "/events/PHEB/2026/11/30/26334000/2/WEPA40/",
+  "thisDocGenerated" : "Mon Nov 30 04:31:18 UTC 2026",
+  "thisDoc" : "/tsunami_ops_data/web/htdocs/events/json/PHEBWEPA40.json",
+  "TWCID" : "PHEB",
+  "WMOID" : "WEPA40",
+  "eventMagnitude" : 7.4,
+  "eventMagnitudeType" : "Mwp",
+  "eventDepth" : 10,
+  "eventDepthType" : "kilometers",
+  "eventLat" : 51.769,
+  "eventLon" : 177.149,
+  "originTime" : "2026-11-30T03:07:41Z",
+  "bulletinIssueTime" : "2026-11-30T04:31:08Z",
+  "quakeLocation" : "RAT ISLANDS  ALEUTIAN ISLANDS  ALASKA",
+  "issueYear" : "2026",
+  "issueMonth" : "11",
+  "issueDay" : "30",
+  "twcEventID" : "26334000",
+  "bulletinNr" : "2",
+  "rootURL" : "/events/",
+   "alerts" : {"areaList":[[]]},
+  "actions" : [ 
+  
+    {
+       "otherCenterActions" : "N/A", 
+       "nextActions" : " N/A " } 
+   ], 
+  
+ "breakpointZones" : [ 
+ ], 
+ "breakpointLocations" : [ 
+ ] 
+ }`;
+
+const LIVE_FINAL_2026 = ` ZCZC
+WEPA40 PHEB 300431
+TSUPAC
+
+TSUNAMI MESSAGE NUMBER 2
+NWS PACIFIC TSUNAMI WARNING CENTER HONOLULU HI
+0429 UTC MON NOV 30 2026
+
+...PTWC FINAL TSUNAMI THREAT MESSAGE...
+
+
+**** NOTICE **** NOTICE **** NOTICE **** NOTICE **** NOTICE *****
+
+ THIS MESSAGE IS ISSUED FOR INFORMATION ONLY IN SUPPORT OF THE
+ UNESCO/IOC PACIFIC TSUNAMI WARNING AND MITIGATION SYSTEM AND IS
+ MEANT FOR NATIONAL AUTHORITIES IN EACH COUNTRY OF THAT SYSTEM.
+
+ NATIONAL AUTHORITIES WILL DETERMINE THE APPROPRIATE LEVEL OF
+ ALERT FOR EACH COUNTRY AND MAY ISSUE ADDITIONAL OR MORE REFINED
+ INFORMATION.
+
+**** NOTICE **** NOTICE **** NOTICE **** NOTICE **** NOTICE *****
+
+THE TSUNAMI FORECAST IS UNCHANGED IN THIS MESSAGE.
+
+
+PRELIMINARY EARTHQUAKE PARAMETERS
+---------------------------------
+
+  * MAGNITUDE      7.4
+  * ORIGIN TIME    0308 UTC NOV 30 2026
+  * COORDINATES    51.8 NORTH  177.1 EAST
+  * DEPTH          10 KM / 6 MILES
+  * LOCATION       RAT ISLANDS  ALEUTIAN ISLANDS  ALASKA
+
+NOTE REVISED MAGNITUDE
+
+EVALUATION
+----------
+
+  * AN EARTHQUAKE WITH A PRELIMINARY MAGNITUDE OF 7.4 OCCURRED IN
+    THE RAT ISLANDS, ALEUTIAN ISLANDS, ALASKA AT 0308 UTC ON
+    MONDAY NOVEMBER 30 2026.
+
+  * BASED ON ALL AVAILABLE DATA... THE TSUNAMI THREAT FROM THIS
+    EARTHQUAKE HAS NOW PASSED.
+
+
+TSUNAMI THREAT FORECAST...UPDATED
+---------------------------------
+
+  * THERE IS NO LONGER A TSUNAMI THREAT FROM THIS EARTHQUAKE.
+
+
+RECOMMENDED ACTIONS
+-------------------
+
+  * REMAIN OBSERVANT AND EXERCISE NORMAL CAUTION NEAR THE SEA.
+    OTHERWISE... NO ACTION IS REQUIRED.
+
+
+POTENTIAL IMPACTS
+-----------------
+
+  * MINOR SEA LEVEL FLUCTUATIONS MAY OCCUR IN SOME COASTAL AREAS
+    NEAR THE EARTHQUAKE OVER THE NEXT FEW HOURS.
+
+
+NEXT UPDATE AND ADDITIONAL INFORMATION
+--------------------------------------
+
+  * THIS WILL BE THE FINAL STATEMENT ISSUED FOR THIS EVENT UNLESS
+    NEW INFORMATION IS RECEIVED OR THE SITUATION CHANGES.
+
+  * AUTHORITATIVE INFORMATION ABOUT THE EARTHQUAKE FROM THE U.S.
+    GEOLOGICAL SURVEY CAN BE FOUND ON THE INTERNET AT
+    EARTHQUAKE.USGS.GOV.
+
+  * FURTHER INFORMATION ABOUT THIS EVENT MAY BE FOUND AT
+    WWW.TSUNAMI.GOV.
+
+  * COASTAL REGIONS OF HAWAII... AMERICAN SAMOA... GUAM... AND
+    CNMI SHOULD REFER TO PACIFIC TSUNAMI WARNING CENTER MESSAGES
+    SPECIFICALLY FOR THOSE PLACES THAT CAN BE FOUND AT
+    WWW.TSUNAMI.GOV.
+
+  * COASTAL REGIONS OF CALIFORNIA... OREGON... WASHINGTON...
+    BRITISH COLUMBIA AND ALASKA SHOULD ONLY REFER TO U.S.
+    NATIONAL TSUNAMI WARNING CENTER MESSAGES THAT CAN BE FOUND
+    AT WWW.TSUNAMI.GOV.
+
+$$
+
+
+
+NNNN`;
+
+describe('финальный бюллетень 30.11.2026: «...PTWC FINAL TSUNAMI THREAT MESSAGE...»', () => {
+  const now = new Date('2026-11-30T05:00:00Z');
+
+  it('узнан как сообщение об угрозе, снятой самим центром', () => {
+    const m = parsePtwcMessage(LIVE_FINAL_2026);
+    expect(m).toMatchObject({
+      kind: 'threat', messageNumber: 2, magnitude: 7.4, threatPassed: true,
+      issuedAt: '2026-11-30T04:29:00.000Z', originTime: '2026-11-30T03:08:00.000Z',
+    });
+    expect(m.kraiPoints).toEqual([]);
+  });
+
+  it('«угроза от этого землетрясения миновала» через перевод строки — тоже снятие', () => {
+    const only = LIVE_FINAL_2026.replace('THERE IS NO LONGER A TSUNAMI THREAT FROM THIS EARTHQUAKE.', 'SEE ABOVE.');
+    expect(parsePtwcMessage(only).threatPassed).toBe(true);
+  });
+
+  it('загрузка: прогон ok, вердикт «снята центром», а не отказ', async () => {
+    const f = vi.fn(async (url: string) => new Response(url === PTWC_INDEX_URL ? LIVE_INDEX_2026 : LIVE_FINAL_2026, { status: 200 })) as unknown as typeof fetch;
+    const read = await loadPtwcLatest(f, now);
+    expect(read).toMatchObject({ kind: 'ok', verdict: 'passed' });
+  });
+
+  it('другие слова в шапке угрозы узнаются; незнакомая шапка — отказ с её словами', async () => {
+    for (const head of ['...PTWC TSUNAMI THREAT MESSAGE...', '...FINAL PTWC TSUNAMI THREAT MESSAGE...', '...PTWC UPDATED TSUNAMI THREAT MESSAGE...']) {
+      expect(parsePtwcMessage(LIVE_FINAL_2026.replace('...PTWC FINAL TSUNAMI THREAT MESSAGE...', head)).kind, head).toBe('threat');
+    }
+    const strange = LIVE_FINAL_2026.replace('...PTWC FINAL TSUNAMI THREAT MESSAGE...', '...PTWC TSUNAMI CANCELLATION...');
+    const f = vi.fn(async (url: string) => new Response(url === PTWC_INDEX_URL ? LIVE_INDEX_2026 : strange, { status: 200 })) as unknown as typeof fetch;
+    const read = await loadPtwcLatest(f, now);
+    expect(read.kind).toBe('failed');
+    if (read.kind === 'failed') expect(read.reason).toContain('«...PTWC TSUNAMI CANCELLATION...»');
+  });
+});

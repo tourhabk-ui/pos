@@ -147,6 +147,17 @@ export function parsePtwcIndex(text: string): PtwcIndex | null {
   };
 }
 
+/**
+ * Шапка сообщения об угрозе: «...PTWC TSUNAMI THREAT MESSAGE...» и с
+ * уточнением — «...PTWC FINAL TSUNAMI THREAT MESSAGE...» (30.11).
+ */
+const THREAT_HEADER_RE = /\.\.\.(?:[A-Z]+ )*TSUNAMI THREAT MESSAGE\.\.\./;
+
+/** Строка-шапка вида сообщения: «...ЧТО-ТО...» в начале строки — для причины отказа. */
+export function ptwcHeaderLine(text: string): string | null {
+  return /^\s*(\.\.\.[A-Z][A-Z ]+\.\.\.)\s*$/m.exec(text.replace(/\r/g, ''))?.[1] ?? null;
+}
+
 const BAND_PATTERNS: Array<[PtwcBand, RegExp]> = [
   ['gt3', /MORE THAN 3 METERS/],
   ['1to3', /1 TO 3 METERS/],
@@ -175,17 +186,25 @@ export function parsePtwcMessage(text: string, fallbackIssuedAt: string | null =
   // Берём только первое сообщение, если в файле их несколько (архивы шьют подряд).
   const first = body.split(/\n\$\$\n/)[0] ?? body;
 
-  const kind: PtwcMessage['kind'] = /\.\.\.PTWC TSUNAMI THREAT MESSAGE\.\.\./.test(first)
+  // Слово между многоточием и «TSUNAMI THREAT MESSAGE» бывает: финальный
+  // бюллетень 30.11 (Крысьи острова, M7.4) шёл «...PTWC FINAL TSUNAMI THREAT
+  // MESSAGE...», и строгий шаблон «...PTWC TSUNAMI THREAT MESSAGE...» его не
+  // узнавал — сверка отчитывалась отказом.
+  const kind: PtwcMessage['kind'] = THREAT_HEADER_RE.test(first)
     ? 'threat'
     : /TSUNAMI INFORMATION STATEMENT/.test(first) ? 'information' : 'unknown';
   const messageNumber = Number(/TSUNAMI MESSAGE NUMBER (\d+)/.exec(first)?.[1]);
   const headerTime = /^\d{4} UTC .+\d{4}$/m.exec(first)?.[0] ?? '';
-  const magnitude = Number(/\* MAGNITUDE (\d+(?:\.\d+)?)/.exec(first)?.[1]);
-  const origin = /\* ORIGIN TIME (\d{4} UTC [A-Z]{3} \d{1,2} \d{4})/.exec(first)?.[1] ?? '';
+  // В файле .txt колонки выровнены пробелами («* MAGNITUDE      7.4», живой
+  // бюллетень 30.11); в архиве .docx — одним пробелом. Шаблоны берут оба.
+  const magnitude = Number(/\* MAGNITUDE\s+(\d+(?:\.\d+)?)/.exec(first)?.[1]);
+  const origin = /\* ORIGIN TIME\s+(\d{4} UTC [A-Z]{3} \d{1,2} \d{4})/.exec(first)?.[1] ?? '';
   const location = /\* LOCATION (.+)/.exec(first)?.[1]?.trim() ?? null;
   // Снятие угрозы — только словами о самой угрозе. «FINAL MESSAGE» сюда не
   // входит: «это последнее сообщение» бывает и у бюллетеня с живыми ETA.
-  const threatPassed = /THREAT HAS (?:NOW )?(?:LARGELY )?PASSED|NO (?:LONGER|FURTHER) (?:A )?(?:TSUNAMI )?THREAT/.test(first);
+  // «THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED» переносится на
+  // две строки — пробелы шаблона ловят и перевод строки.
+  const threatPassed = /THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s+HAS\s+(?:NOW\s+)?(?:LARGELY\s+)?PASSED|NO\s+(?:LONGER|FURTHER)\s+(?:A\s+)?(?:TSUNAMI\s+)?THREAT/.test(first);
 
   // Прогноз высот: раздел между «TSUNAMI THREAT FORECAST» и «RECOMMENDED ACTIONS».
   const fcStart = first.search(/TSUNAMI THREAT FORECAST/);
@@ -322,8 +341,14 @@ export async function loadPtwcLatest(fetchImpl: typeof fetch = fetch, now: Date 
   if (!msg.ok) return { kind: 'failed', reason: msg.reason, index };
   const message = parsePtwcMessage(msg.text, index.issuedAt);
   // 200 с не-бюллетенем (страница-заглушка, HTML) — «не прочитали», а не «угрозы нет».
+  // Шапка есть, но вид не узнан — новый вид сообщения PTWC: причина называет
+  // шапку, чтобы правка разбора не начиналась с похода за бюллетенем.
   if (message.kind === 'unknown') {
-    return { kind: 'failed', reason: `текст бюллетеня не разобран (нет «TSUNAMI MESSAGE» в ответе) ${index.messageUrl}`, index };
+    const header = ptwcHeaderLine(msg.text);
+    const reason = header
+      ? `вид сообщения PTWC не узнан (шапка «${header}») ${index.messageUrl}`
+      : `текст бюллетеня не разобран (нет шапки сообщения PTWC) ${index.messageUrl}`;
+    return { kind: 'failed', reason, index };
   }
   return { kind: 'ok', index, message, verdict: ptwcVerdict(index, message, now) };
 }
