@@ -23,8 +23,9 @@
  * `setWorkerUrl(<абсолютный https-адрес>)`. Именно абсолютный: MapLibre
  * складывает переданный адрес с тем же `import.meta.url`, и относительный
  * `/vendor/...` превратился бы в `file:///vendor/...`. Воркер импортирует
- * `./maplibre-gl-shared.mjs` относительно СЕБЯ, поэтому в public/ лежат оба
- * файла рядом, байт в байт, в каталоге с версией — перенос делает
+ * `./maplibre-gl-shared.mjs` относительно СЕБЯ. В 6.11 так и было. С 6.19
+ * воркер собран в один файл, а shared.mjs пустой; оба всё равно лежат рядом,
+ * байт в байт: вернётся импорт соседа — файл уже на месте. Перенос делает
  * scripts/vendor-maplibre-worker.mjs, совпадение с node_modules держит
  * tests/unit/vedar-map-worker-url.test.ts.
  *
@@ -39,7 +40,7 @@
  * Сторож сверяет её с установленной: обновили пакет — обязаны перенести
  * воркер заново, иначе карта молчит с новой сборки.
  */
-export const MAPLIBRE_VENDOR_VERSION = '6.11.2';
+export const MAPLIBRE_VENDOR_VERSION = '6.19.0';
 
 /** Файлы, которые обязаны лежать рядом: воркер и его общий модуль. */
 export const MAPLIBRE_WORKER_FILES = ['maplibre-gl-worker.mjs', 'maplibre-gl-shared.mjs'] as const;

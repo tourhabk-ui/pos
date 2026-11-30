@@ -40,7 +40,7 @@ export const DEVICE_ROOTS = ['app', 'lib', 'components', 'hooks', 'contexts', 'p
  * (сторож проверяет), чтобы список не пережил свои файлы.
  */
 export const THIRD_PARTY: readonly string[] = [
-  'public/vendor/', // maplibre-gl 6.11.2
+  'public/vendor/', // maplibre-gl 6.19.0
   'public/leaflet/', // leaflet.min.js
   'public/safety/qrcode.js', // qrcode-generator@2.0.4
   'public/safety/jsqr.js', // jsqr@1.4.0
