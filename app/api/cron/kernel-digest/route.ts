@@ -112,7 +112,7 @@ export async function GET(req: Request) {
     // обязан её увидеть. Текста сводки в ней нет — только числа и флаги.
     const marked = await logAgentRun({
       agent_id: KERNEL_DIGEST_AGENT_ID, status: 'success', started_at: new Date(startedMs), duration_ms: Date.now() - startedMs,
-      items_processed: 1, items_created: 1,
+      items_processed: 1,
       metadata: { digest_date: digestDate, delivered: true, quiet, ...kernelDigestCounts(data) },
     });
     // Отметка не записалась — следующий вызов в окне пришлёт сводку ещё раз.
