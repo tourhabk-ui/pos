@@ -55,29 +55,9 @@ function lineIsFinished(line: string): boolean {
   return /[.!?…»")\]]$/.test(text);
 }
 
-/** Режим обрезки хвоста: по умолчанию как на main (дайджест владельцу). */
-export type DigestPolishOpts = { journal?: boolean };
-
-/** Строка — голый заголовок раздела: «<b>Камчатка</b>». Как на main. */
-function isBareSectionHeader(line: string): boolean {
+/** Строка — голый заголовок раздела: «<b>Камчатка</b>». */
+function isBareHeader(line: string): boolean {
   return /^<b>[^<]*<\/b>$/i.test(line.trim());
-}
-
-/**
- * В вёрстке «Журнал» заголовок-ссылка («<b><a href="…">…</a></b>») тоже
- * без точки, и это не обрыв: иначе порог пунктуации не набирается.
- * Только для канала; дайджест владельцу эти строки содержанием не считает
- * иначе — у него таких заголовков нет, а порог остаётся как на main.
- */
-function isJournalHeadline(line: string): boolean {
-  const raw = line.trim();
-  if (/^<(b|strong)>[^<]*<\/\1>$/i.test(raw)) return true;
-  return /^<(b|strong)>\s*<a\s+href="[^"]+"[^>]*>[\s\S]*?<\/a>\s*<\/\1>$/i.test(raw);
-}
-
-function isBareHeader(line: string, journal: boolean): boolean {
-  if (isBareSectionHeader(line)) return true;
-  return journal && isJournalHeadline(line);
 }
 
 /** Позиция последнего незакрытого тега или -1. */
@@ -100,8 +80,7 @@ function lastUnclosedTag(html: string): number {
  * обрыва не было). Обрывом считается только ПОСЛЕДНЯЯ строка: середину текста
  * модель не обрывает.
  */
-export function trimUnfinishedTail(html: string, opts?: DigestPolishOpts): { text: string; dropped: string[] } {
-  const journal = opts?.journal === true;
+export function trimUnfinishedTail(html: string): { text: string; dropped: string[] } {
   const dropped: string[] = [];
   let text = html.trimEnd();
 
@@ -121,20 +100,16 @@ export function trimUnfinishedTail(html: string, opts?: DigestPolishOpts): { tex
   // Строка без точки — обрыв, только если остальной текст точки ставит: пункт
   // «Product Hunt: minimi 2.0» законно кончается цифрой, и модель, которая
   // в этом выпуске пишет без точек, не должна терять последний пункт.
-  const content = lines.filter((l, k) => k !== i && l.trim() && !isBareHeader(l, journal));
+  const content = lines.filter((l, k) => k !== i && l.trim() && !isBareHeader(l));
   const finishedShare = content.length > 0 ? content.filter(lineIsFinished).length / content.length : 0;
-  // Дайджест владельцу — как на main: не меньше двух строк содержания.
-  // В «Журнале» у материала часто одно предложение, заголовки-ссылки в
-  // содержание не входят — иначе «• minimi 2.0» у владельца отрезался бы.
-  const minContent = journal ? 1 : 2;
-  const writesPunctuation = content.length >= minContent && finishedShare >= 0.8;
-  if (i !== -1 && writesPunctuation && !isBareHeader(lines[i], journal) && !lineIsFinished(lines[i])) {
+  const writesPunctuation = content.length >= 2 && finishedShare >= 0.8;
+  if (i !== -1 && writesPunctuation && !isBareHeader(lines[i]) && !lineIsFinished(lines[i])) {
     dropped.push(lines[i].trim());
     lines.splice(i);
     i = last();
   }
   // Раздел, оставшийся без пунктов, — заголовок без содержания.
-  if (dropped.length > 0 && i !== -1 && isBareHeader(lines[i], journal)) {
+  if (dropped.length > 0 && i !== -1 && isBareHeader(lines[i])) {
     dropped.push(lines[i].trim());
     lines.splice(i);
   }
@@ -142,7 +117,7 @@ export function trimUnfinishedTail(html: string, opts?: DigestPolishOpts): { tex
 }
 
 /** Полная правка выпуска: хвост, потом числа. */
-export function polishDigest(html: string, opts?: DigestPolishOpts): { text: string; dropped: string[] } {
-  const { text, dropped } = trimUnfinishedTail(html, opts);
+export function polishDigest(html: string): { text: string; dropped: string[] } {
+  const { text, dropped } = trimUnfinishedTail(html);
   return { text: ruThousands(text), dropped };
 }
