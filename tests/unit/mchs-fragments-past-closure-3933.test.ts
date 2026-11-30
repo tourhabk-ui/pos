@@ -1,22 +1,23 @@
 /**
- * #3933 (01.12): один пост МЧС уходил в ленту тремя обрывками, а прошедшее
+ * #3933 (01.12): один пост МЧС уходил в ленту обрывками, а прошедшее
  * «Движение было закрыто…» висело активным неделю.
  *
  * Лента 29.11 дословно:
- *   - «Так, в районе 11280 (Олюторский район) ожидается ветер скоростью до
- *     25–30 метров в секунду, порывами — до 40–45 метров в секунду»;
  *   - «Также, по данным УГМС, 30 ноября утром в северо-западной части
  *     Берингова моря, на побережье Олюторского района прогнозируется штормовой
- *     ветер»;
- *   - «На Камчатке в акваториях Берингова моря и Тихого океана прогнозируются
+ *     ветер» — своим предупреждением рядом с первой строкой того же поста
+ *     «На Камчатке в акваториях Берингова моря и Тихого океана прогнозируются
  *     опасное волнение и штормовой ветер»;
  *   - «Движение было закрыто в связи с ограниченной видимостью, снежными
  *     осадками, сильным ветром и метелью» — до 5 декабря, рядом с
  *     «На Камчатке возобновлено движение на закрытом ранее участке дороги
  *     „Анавгай — Палана“» за тот же день.
  *
- * Судит поведение: разбор поста, классификатор, проход срока над живыми
- * строками.
+ * Склейка не должна терять то, что main ловил: «Также закрыт проезд…»,
+ * «При этом … медведь», «Кроме того … лавинная опасность», «Также объявлена
+ * угроза цунами» в суточной сводке — новые темы (независимая проверка 30.11).
+ *
+ * Судит поведение: разбор поста и классификаторы.
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -28,56 +29,94 @@ import {
   classifyMchsItems,
   classifyMessage,
   isPastOnlyRoadClosure,
-  splitSummaryItems,
 } from '@/lib/services/safety/seismic-parser';
-import { capDatedWarnings } from '@/lib/services/safety/dated-warning-cap';
-import type { QueryFn } from '@/lib/services/safety/alert-prune';
 
 const PUB = '2026-11-29T05:00:00Z';
 const LINK = 'https://vk.com/wall-1_1';
 
-const WIND_POST = [
+const WIND_LINES = [
   'На Камчатке в акваториях Берингова моря и Тихого океана прогнозируются опасное волнение и штормовой ветер.',
   'Так, в районе 11280 (Олюторский район) ожидается ветер скоростью до 25–30 метров в секунду, порывами — до 40–45 метров в секунду.',
   'Также, по данным УГМС, 30 ноября утром в северо-западной части Берингова моря, на побережье Олюторского района прогнозируется штормовой ветер.',
-].join('\n');
+];
 
 const PAST_CLOSURE = 'Движение было закрыто в связи с ограниченной видимостью, снежными осадками, сильным ветром и метелью';
 
-const REOPENING_POST = [
-  'На Камчатке возобновлено движение на закрытом ранее участке дороги «Анавгай — Палана».',
-  `${PAST_CLOSURE}.`,
-  'Водителям рекомендуют учитывать погодные условия и соблюдать скоростной режим на всём участке автозимника.',
-].join('\n');
+const posted = (lines: string[]) => classifyMchsItems('vk.com/wall-1_1', '', lines.join('\n'), PUB, LINK);
+const types = (lines: string[]) => posted(lines).map((e) => e.alert_type);
 
-describe('обрывки одного поста склеиваются', () => {
-  it('строки с «Так,» и «Также,» — продолжение верхней, а не свои пункты', () => {
-    const items = splitSummaryItems(WIND_POST);
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatch(/^На Камчатке в акваториях/);
-    expect(items[0]).toContain('в районе 11280');
-    expect(items[0]).toContain('по данным УГМС');
+describe('продолжения одного пункта склеиваются', () => {
+  it('пост о ветре — одно событие с заголовком первой строки и зонами всех строк', () => {
+    const events = posted(WIND_LINES);
+    expect(events).toHaveLength(1);
+    const [ev] = events;
+    expect(ev.alert_type).toBe('weather');
+    expect(ev.severity).toBe(2);
+    expect(ev.title).toBe(WIND_LINES[0].replace(/\.$/, ''));
+    expect(ev.affected_zones).toContain('krai_koryak');
+    // Отпечаток — тот же, что у первой строки на main: уже записанный пост
+    // не ляжет второй строкой.
+    const alone = classifyMchsItem('vk.com/wall-1_1', '', WIND_LINES[0], PUB, LINK);
+    expect(ev.source_id).toBe(alone?.source_id);
   });
 
-  it('пост о ветре — одно событие, без заголовков «Так, …» и «Также, …»', () => {
-    const events = classifyMchsItems('vk.com/wall-1_1', '', WIND_POST, PUB, LINK);
-    expect(events.length).toBe(1);
-    for (const ev of events) expect(ev.title).not.toMatch(/^(Так|Также),/);
+  it('строки MAX без точек: заголовок — первая строка, без «Так, …» внутри', () => {
+    const lines = WIND_LINES.map((l) => l.replace(/\.$/, ''));
+    const events = posted(lines);
+    expect(events).toHaveLength(1);
+    expect(events[0].title).toBe(lines[0]);
+  });
+
+  it('строки MAX без точек в сводке из нескольких тем: заголовок склеенного пункта — первая строка', () => {
+    const lines = [
+      ...WIND_LINES.map((l) => l.replace(/\.$/, '')),
+      'На вулкане Ключевской сохраняется эффузивное извержение, к вулкану не приближаться',
+    ];
+    const weather = posted(lines).filter((e) => e.alert_type === 'weather');
+    expect(weather).toHaveLength(1);
+    expect(weather[0].title).toBe(lines[0]);
+    const alone = classifyMchsItem('vk.com/wall-1_1', '', lines[0], PUB, LINK);
+    expect(weather[0].source_id).toBe(alone?.source_id);
+  });
+
+  it('«Также закрыт проезд…» — своя тема: закрытие дороги не теряется', () => {
+    expect(types([
+      'На вулкане Ключевской сохраняется эффузивное извержение, к вулкану не приближаться.',
+      'Также закрыт проезд по автодороге Ключи — Козыревск в связи с пеплопадом и заносами.',
+      'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
+    ])).toEqual(expect.arrayContaining(['volcanic_eruption', 'road_closure', 'weather']));
+  });
+
+  it('«При этом … медведь» после строки о ветре — медведь своим заголовком', () => {
+    const events = posted([
+      'В Петропавловске-Камчатском ожидается сильный снег, местами метель.',
+      'Также временно ограничено движение на автодороге Мильково — Ключи в связи со снежными заносами.',
+      'На вулкане Шивелуч сохраняется активность, к вулкану не приближаться ближе 10 км.',
+      'В Соболевском районе ожидается усиление ветра до 25 метров в секунду.',
+      'При этом в селе Соболево замечен медведь, вышедший к жилым домам, жителей просят быть осторожными.',
+    ]);
+    expect(events.map((e) => e.alert_type)).toEqual(expect.arrayContaining(['road_closure', 'bear', 'volcanic_eruption']));
+    expect(events.find((e) => e.alert_type === 'bear')?.title).toMatch(/медведь/);
+  });
+
+  it('«Кроме того … лавинная опасность», «Также объявлена угроза цунами» — свои темы', () => {
+    expect(types([
+      'В Петропавловске-Камчатском ожидается сильный снег, местами метель.',
+      'Кроме того, в горных районах сохраняется лавинная опасность, выход в горы не рекомендуется.',
+      'На вулкане Шивелуч сохраняется активность, к вулкану не приближаться ближе 10 км.',
+      'В Соболевском районе ожидается усиление ветра до 25 метров в секунду.',
+      'Также объявлена угроза цунами для побережья Командорских островов.',
+    ])).toEqual(expect.arrayContaining(['avalanche', 'tsunami_warning', 'volcanic_eruption', 'weather']));
   });
 
   it('строка, называющая вулкан, остаётся своим пунктом и с «Также»', () => {
-    const items = splitSummaryItems([
+    const events = posted([
       'На вулкане Ключевской сохраняется эффузивное извержение, к вулкану не приближаться.',
-      'Также на вулкане Шивелуч зафиксирован выброс пепла на высоту до 12 километров над уровнем моря.',
+      'Также на вулкане Шивелуч сохраняется активность, к вулкану не приближаться ближе 10 км.',
       'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
-    ].join('\n'));
-    expect(items).toHaveLength(3);
-    expect(items[1]).toMatch(/^Также на вулкане Шивелуч/);
-  });
-
-  it('первая строка с «Так,» — своя: склеивать её не с чем', () => {
-    const items = splitSummaryItems('Так, в районе 11280 ожидается ветер скоростью до 25–30 метров в секунду.');
-    expect(items).toHaveLength(1);
+    ]);
+    const volcanoes = new Set(events.map((e) => e.volcano_name).filter(Boolean));
+    expect(volcanoes).toEqual(new Set(['Ключевской', 'Шивелуч']));
   });
 });
 
@@ -88,13 +127,28 @@ describe('закрытие дороги только в прошлом', () => {
     expect(isPastOnlyRoadClosure('На Камчатке возобновлено движение на закрытом ранее участке дороги «Анавгай — Палана»')).toBe(true);
   });
 
-  it('закрытие сегодня прошлым не считается', () => {
-    expect(isPastOnlyRoadClosure('Движение закрыто в связи с ограниченной видимостью и метелью')).toBe(false);
-    expect(isPastOnlyRoadClosure('Движение было закрыто и до сих пор не открыто')).toBe(false);
-    expect(isPastOnlyRoadClosure('Движение было закрыто до улучшения погодных условий')).toBe(false);
-    expect(isPastOnlyRoadClosure('Движение было закрыто, на участке 321–435 км проезд по-прежнему закрыт для легковых')).toBe(false);
-    expect(isPastOnlyRoadClosure('На Камчатке открыли часть закрытой ранее дороги «Анавгай — Палана». Участок 321–435 км закрыт для легкового транспорта')).toBe(false);
-    expect(isPastOnlyRoadClosure('Проезд по дороге разрешён только дорожной технике')).toBe(false);
+  it('любой знак сегодняшнего или ещё не кончившегося закрытия — не прошлое', () => {
+    for (const text of [
+      'Движение закрыто в связи с ограниченной видимостью и метелью',
+      'Движение было закрыто и до сих пор не открыто',
+      'Движение было закрыто до улучшения погодных условий',
+      'Движение было закрыто, на участке 321–435 км проезд по-прежнему закрыт для легковых',
+      'На Камчатке открыли часть закрытой ранее дороги «Анавгай — Палана». Участок 321–435 км закрыт для легкового транспорта',
+      'Проезд по дороге разрешён только дорожной технике',
+      // Независимая проверка 30.11: эти закрытия держатся и сейчас.
+      'Движение было закрыто на неопределённый срок',
+      'Дорога Анавгай — Палана была перекрыта сегодня утром из-за снежных заносов',
+      'Движение было закрыто в связи с метелью. Проезд запрещён.',
+      'Движение было закрыто в связи с метелью. Об открытии сообщим дополнительно.',
+      'Движение было закрыто, будет открыто после расчистки',
+      'Движение было закрыто до утра',
+      'Движение было закрыто до завтра',
+      'Движение по автодороге на Октябрьскую косу было закрыто до десяти утра завтрашнего дня',
+    ]) expect(isPastOnlyRoadClosure(text), text).toBe(false);
+  });
+
+  it('правило только для дорог: «Доступ к вулкану был ограничен» под него не попадает', () => {
+    expect(isPastOnlyRoadClosure('Доступ к вулкану Шивелуч был ограничен в связи с пепловыми выбросами')).toBe(false);
   });
 
   it('классификатор МЧС: прошедшее закрытие — сутки, закрытие сегодня — неделя, важность не понижается', () => {
@@ -109,66 +163,45 @@ describe('закрытие дороги только в прошлом', () => {
 
   it('новостной канал (classifyMessage) — то же правило срока', () => {
     const past = classifyMessage('t.me/news/1', PAST_CLOSURE, PUB);
-    if (past?.alert_type === 'road_closure') expect(past.expires_hours).toBe(PAST_ROAD_CLOSURE_HOURS);
     const now = classifyMessage('t.me/news/2', 'Движение закрыто в связи с метелью на трассе Анавгай — Палана', PUB);
-    if (now?.alert_type === 'road_closure') expect(now.expires_hours).toBe(24 * 7);
-    expect([past?.alert_type, now?.alert_type]).toContain('road_closure');
-  });
-
-  it('в посте об открытии строка «Движение было закрыто…» предупреждением не становится', () => {
-    const events = classifyMchsItems('vk.com/wall-1_4', '', REOPENING_POST, PUB, LINK);
-    expect(events.map((e) => e.title)).not.toContain(PAST_CLOSURE);
-    for (const ev of events) expect(ev.title).not.toMatch(/^Движение было закрыто/);
-  });
-
-  it('без новости об открытии строка «Движение было закрыто…» остаётся предупреждением — на сутки', () => {
-    const post = [
-      `${PAST_CLOSURE}.`,
-      'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
-      'На вулкане Ключевской сохраняется эффузивное извержение, к вулкану не приближаться.',
-    ].join('\n');
-    const events = classifyMchsItems('vk.com/wall-1_5', '', post, PUB, LINK);
-    const road = events.find((e) => e.alert_type === 'road_closure');
-    expect(road, 'прошедшее закрытие без открытия потерялось').toBeTruthy();
-    expect(road?.expires_hours).toBe(PAST_ROAD_CLOSURE_HOURS);
+    expect(past?.alert_type).toBe('road_closure');
+    expect(past?.expires_hours).toBe(PAST_ROAD_CLOSURE_HOURS);
+    expect(now?.alert_type).toBe('road_closure');
+    expect(now?.expires_hours).toBe(24 * 7);
   });
 });
 
-describe('уже лежащие строки догоняет проход срока', () => {
-  type Row = { id: string; alert_type: string; title: string; description: string; created_at: string; expires_at: string };
-
-  function fakeQuery(rows: Row[]) {
-    const updates: Array<{ ids: string[]; ends: string[] }> = [];
-    const q = (async (sql: string, params: unknown[]) => {
-      if (/^\s*SELECT/i.test(sql)) return { rows };
-      if (/UPDATE external_alerts/.test(sql)) {
-        updates.push({ ids: params[0] as string[], ends: params[1] as string[] });
-        return { rows: [] };
-      }
-      return { rows: [] };
-    }) as unknown as QueryFn;
-    return { q, updates };
-  }
-
-  it('прошедшее закрытие 28.11 со сроком до 5.12 — срок сокращается до суток от записи', async () => {
-    const { q, updates } = fakeQuery([
-      { id: '1', alert_type: 'road_closure', title: PAST_CLOSURE, description: PAST_CLOSURE, created_at: '2026-11-28T03:00:00Z', expires_at: '2026-12-05T03:00:00Z' },
-      { id: '2', alert_type: 'road_closure', title: 'Движение закрыто в связи с метелью', description: 'Движение закрыто в связи с метелью', created_at: '2026-11-27T03:00:00Z', expires_at: '2026-12-04T03:00:00Z' },
-      { id: '3', alert_type: 'road_closure', title: 'На Камчатке открыли часть закрытой ранее дороги «Анавгай — Палана»', description: 'Участок 321–435 км закрыт для легкового транспорта', created_at: '2026-11-27T03:00:00Z', expires_at: '2026-12-04T03:00:00Z' },
+describe('пост об открытии дороги ничего не гасит', () => {
+  it('строка «Движение было закрыто…» остаётся предупреждением — на сутки', () => {
+    const events = posted([
+      'На Камчатке возобновлено движение на закрытом ранее участке дороги «Анавгай — Палана».',
+      `${PAST_CLOSURE}.`,
+      'Водителям рекомендуют учитывать погодные условия и соблюдать скоростной режим на всём участке автозимника.',
     ]);
-    const r = await capDatedWarnings(q);
-    expect(r.past_road_closures).toBe(1);
-    expect(updates).toHaveLength(1);
-    expect(updates[0].ids).toEqual(['1']);
-    expect(updates[0].ends[0]).toBe('2026-11-29T03:00:00.000Z');
+    const closure = events.find((e) => e.title.startsWith('Движение было закрыто'));
+    expect(closure?.alert_type).toBe('road_closure');
+    expect(closure?.expires_hours).toBe(PAST_ROAD_CLOSURE_HOURS);
   });
 
-  it('срок только сокращается: уже короткий не трогается', async () => {
-    const { q, updates } = fakeQuery([
-      { id: '1', alert_type: 'road_closure', title: PAST_CLOSURE, description: '', created_at: '2026-11-28T03:00:00Z', expires_at: '2026-11-28T10:00:00Z' },
+  it('закрытие другой дороги в прошедшем времени не теряется', () => {
+    const events = posted([
+      'На Камчатке возобновлено движение на участке дороги Елизово — Паратунка после расчистки снега.',
+      'Движение на участке автодороги Мильково — Ключи было закрыто в 18:00 в связи с сильной метелью.',
+      'На вулкане Ключевской сохраняется эффузивное извержение, к вулкану не приближаться.',
+      'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
     ]);
-    const r = await capDatedWarnings(q);
-    expect(r.capped).toBe(0);
-    expect(updates).toHaveLength(0);
+    const road = events.find((e) => e.alert_type === 'road_closure');
+    expect(road?.title).toMatch(/Мильково — Ключи/);
+    expect(road?.severity).toBe(2);
+  });
+
+  it('запрет подходить к вулкану в прошедшем времени не теряется', () => {
+    const events = posted([
+      'На Камчатке возобновлено движение на участке дороги Елизово — Паратунка после расчистки снега.',
+      'Доступ к вулкану Шивелуч был ограничен в связи с пепловыми выбросами, туристам рекомендуется не приближаться к вулкану ближе 10 км.',
+      'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
+      'В Соболевском районе ожидается усиление ветра до 25 метров в секунду.',
+    ]);
+    expect(events.some((e) => e.volcano_name === 'Шивелуч')).toBe(true);
   });
 });
