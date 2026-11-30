@@ -48,6 +48,8 @@ import { runSDKAgent } from '@/lib/agents/sdk/sdk-runner';
 import { getOperatorTools } from '@/lib/agents/sdk/operator-tools';
 import { partnerContextFor } from '@/lib/crm/partner-context';
 import { pickChatBookingTour } from '@/lib/ai/chat-booking-tour';
+import { chatTourCards } from '@/lib/ai/chat-tour-cards';
+import { priceNumber } from '@/lib/tours/price-label';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { toursNamedInAnswer, linkNamedTours, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
 import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
@@ -796,11 +798,11 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
         messagesInHistory: history.length,
         remainingFree: remaining,
         isAuthenticated,
-        ...(tourSuggestions.length > 0 ? { tours: tourSuggestions } : {}),
+        ...(tourSuggestions.length > 0 ? { tours: chatTourCards(tourSuggestions) } : {}),
         ...(sources.length > 0 ? { sources } : {}),
         ...(finished.emergency ? { emergency: true } : {}),
         ...(visionDescription ? { visionDescription } : {}),
-        ...(bookingFormTour ? { bookingForm: { tourId: bookingFormTour.id, tourTitle: bookingFormTour.title, tourPrice: bookingFormTour.base_price, priceUnit: bookingFormTour.price_unit, duration: { multi_day_count: bookingFormTour.multi_day_count, duration_hours: bookingFormTour.duration_hours }, tourImage: bookingFormTour.tour_image, operatorName: bookingFormTour.operator_name, prefillDate: bookingPrefill.date ?? null, prefillGuests: bookingPrefill.guests ?? null } } : {}),
+        ...(bookingFormTour ? { bookingForm: { tourId: bookingFormTour.id, tourTitle: bookingFormTour.title, tourPrice: priceNumber(bookingFormTour.base_price), priceUnit: bookingFormTour.price_unit, duration: { multi_day_count: bookingFormTour.multi_day_count, duration_hours: bookingFormTour.duration_hours }, tourImage: bookingFormTour.tour_image, operatorName: bookingFormTour.operator_name, prefillDate: bookingPrefill.date ?? null, prefillGuests: bookingPrefill.guests ?? null } } : {}),
       },
     });
     });

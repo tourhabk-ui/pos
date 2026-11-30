@@ -14,10 +14,22 @@ const BOT_URL = 'https://t.me/kuzmichai_bot?start=lead';
 
 type State = 'idle' | 'sending' | 'done' | 'error';
 
+/**
+ * Что происходит с заявкой — словами того, что делает код (#3955). До 30.11
+ * здесь стояло «подбирает 3 лучших тура», «менеджер перезванивает в течение
+ * часа» и «за 15 секунд»: ни срока, ни звонка, ни числа туров код не держит.
+ * На деле (POST /api/leads → lib/leads/create, lib/services/operators/
+ * lead-processor.service, CLAUDE.md §23):
+ *   - заявку без адресата видят администратор Ведара и компании на витрине;
+ *     имя и телефон компания видит, только когда возьмёт заявку;
+ *   - ИИ разбирает пожелания и подбирает к заявке до трёх туров из каталога;
+ *   - предложение человеку отправляет оператор или администратор
+ *     (lib/leads/proposal-delivery), сам разбор ничего не отправляет.
+ */
 const STEPS = [
-  { n: 1, label: 'AI анализирует ваши интересы и пожелания' },
-  { n: 2, label: 'Подбирает 3 лучших тура под ваш запрос' },
-  { n: 3, label: 'Менеджер перезванивает в течение часа' },
+  { n: 1, label: 'Заявку видят администратор Ведара и компании на витрине' },
+  { n: 2, label: 'ИИ подбирает к ней до трёх туров из каталога' },
+  { n: 3, label: 'Предложение отправляет человек: оператор или администратор' },
 ];
 
 export default function RequestClient() {
@@ -120,7 +132,7 @@ export default function RequestClient() {
             </p>
             <h1 className="font-playfair text-3xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight md:mb-5">
               Опишите мечту —<br />
-              <span className="text-[var(--accent)]">AI подберёт тур</span>
+              <span className="text-[var(--accent)]">подберём туры</span>
             </h1>
           </div>
 
@@ -147,7 +159,7 @@ export default function RequestClient() {
                   <CheckCircle className="w-8 h-8 text-[var(--success)]" />
                 </div>
                 <p className="font-semibold text-[var(--text-primary)] mb-1">Заявка принята!</p>
-                <p className="text-sm text-[var(--text-muted)]">Менеджер свяжется с вами скоро.</p>
+                <p className="text-sm text-[var(--text-muted)]">Её увидят администратор Ведара и компании на витрине. Ответит оператор или администратор.</p>
                 <Link href="/" className="inline-block mt-5 text-sm text-[var(--ocean)] hover:underline">
                   Вернуться на главную
                 </Link>
@@ -204,8 +216,8 @@ export default function RequestClient() {
           {/* Описание и шаги */}
           <div className="md:col-start-1 md:row-start-2">
             <p className="text-[var(--text-secondary)] text-base leading-relaxed mb-8 max-w-sm">
-              Кузьмич квалифицирует заявку за 15 секунд
-              и пришлёт персональное предложение с 3 лучшими турами.
+              Имя и телефон компания узнает, только когда возьмёт заявку.
+              Срок ответа мы не обещаем.
             </p>
 
             <div className="space-y-4 mb-10">
