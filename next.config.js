@@ -204,19 +204,28 @@ const nextConfig = {
 
   // outputFileTracingRoot removed — may prevent standalone output
 
-  // pdfkit читает AFM-шрифты своего пакета при создании документа —
+  // pdfkit нельзя отдавать вебпаку Next. Сборка 0.21 читает sRGB-профиль
+  // через new URL(..., import.meta.url) и сама пишет: если пакет забандлен,
+  // import.meta.url пропадает и стандартный шрифт из каталога пакета не
+  // находится. На PR #3947 сборка умерла раньше, на сборе данных страницы
+  // /api/leads/[id]/proposal/pdf: бандлер передал fs путь-URL
+  // («Received an instance of URL»). Внешний пакет грузит Node как есть.
+  // Сторож: tests/unit/pdfkit-standalone-fonts.test.ts.
+  serverExternalPackages: ['pdfkit'],
+
+  // pdfkit читает AFM-шрифты и профиль своего пакета при создании документа —
   // без include standalone-трассировка может их потерять, и любой PDF
   // падает с ENOENT (~1 МБ данных, лимит 50 МБ не задевает).
   //
-  // С pdfkit 0.20 стандартные шрифты грузятся НЕ файлами из js/data, а
-  // модулями через подпутевой импорт пакета: require('#standard-fonts/Helvetica')
-  // → js/standard-fonts/Helvetica.cjs (поле "imports" в его package.json).
-  // Трассировка standalone такие require по шаблону не видит, каталог в
-  // образ не попадал, и PDF предложения на проде падал «Cannot find module
-  // '#standard-fonts/Helvetica'» (скрин владельца 11.10). ~200 КБ. Сторож
-  // tests/unit/pdfkit-standalone-fonts.test.ts сверяет список с полем
-  // "imports" установленного pdfkit — обновят пакет, сменится путь, и он
-  // покраснеет до деплоя, а не на телефоне.
+  // С pdfkit 0.20 стандартные шрифты грузятся модулями через подпутевой
+  // импорт: require('#standard-fonts/Helvetica') → js/standard-fonts/Helvetica.cjs
+  // (поле "imports"). С 0.21 то же каталог, но обычным require из сборки
+  // node: require('./standard-fonts/Helvetica.cjs'); поля imports для шрифтов
+  // больше нет. Трассировка standalone такой require по шаблону не видит,
+  // каталог в образ не попадал, и PDF предложения на проде падал
+  // «Cannot find module '#standard-fonts/Helvetica'» (скрин владельца 11.10).
+  // ~200 КБ. Сторож сверяет список с тем, как шрифты грузит УСТАНОВЛЕННЫЙ
+  // pdfkit — обновят пакет, сменится путь, и он покраснеет до деплоя.
   outputFileTracingIncludes: {
     '/api/**': [
       './node_modules/pdfkit/js/data/**',
