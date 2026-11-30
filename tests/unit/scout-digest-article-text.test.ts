@@ -151,7 +151,7 @@ describe('модель без текста статьи не вызываетс�
     expect(SRC).toMatch(/const aiSignals = usable/);
     const signalMap = SRC.slice(SRC.indexOf('const aiSignals = usable'), SRC.indexOf("join('\\n\\n---\\n\\n')") + 40);
     expect(signalMap).not.toMatch(/опирайся ТОЛЬКО на заголовок/);
-    expect(signalMap).toMatch(/ТЕКСТ СТАТЬИ:\\n\$\{i\.text\}/);
+    expect(signalMap).toMatch(/usable\.map\(formatAiChannelSignal\)/);
   });
 });
 

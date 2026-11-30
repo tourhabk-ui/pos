@@ -63,6 +63,7 @@ export const SKIP_REASON_LABELS: Record<string, string> = {
   ai_no_article_text: 'у отобранных новостей нет текста статьи (тело пустое или почти совпадает с заголовком) — модель не вызывали',
   ai_synthesis_null: 'модель не вернула AI-пост',
   ai_model_refusal: 'модель ответила репликой нам, а не AI-постом — публиковать нечего',
+  ai_model_no_materials: 'модель вернула «НЕТ МАТЕРИАЛОВ» — годных меньше двух, судью не вызывали',
   ai_unsourced_percents: 'в AI-посте проценты без ссылки на источник',
   ai_factcheck_failed: 'утверждения AI-поста не подтверждены статьями',
   ai_send_failed: 'AI-пост готов, но Telegram не принял отправку',
