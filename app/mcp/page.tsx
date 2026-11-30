@@ -29,6 +29,8 @@ import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { CopyButton } from '@/components/mcp/CopyButton';
 import { VEDAR_SKILL_NAME, VEDAR_SKILL_PATH, VEDAR_SKILL_URL, VEDAR_SKILL_INSTALL_CLAUDE_CODE } from '@/lib/agent/vedar-skill';
+import { MCP_SKILLS_ENABLED, SKILLS_EXTENSION_ID, skillUri } from '@/lib/mcp/skills/registry';
+import { TOUR_PICK_SKILL_DESCRIPTION, TOUR_PICK_SKILL_NAME } from '@/lib/mcp/skills/tour-pick';
 
 const REGISTRY_NAME = MCP_CATALOGS.find((c) => c.catalog.startsWith('MCP Registry'))?.name ?? '';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
@@ -108,6 +110,12 @@ export default function McpLandingPage() {
                 Возможности: туры, реальная доступность мест, безопасность маршрутов,
                 погода, жильё, трансферы, прокат машин без водителя и снаряжения,
                 планирование поездки и заявки с подтверждением человеком.
+                {MCP_SKILLS_ENABLED && (
+                  <>
+                    {' '}Расширение Skills over MCP (<code>{SKILLS_EXTENSION_ID}</code>):
+                    навык <code>{TOUR_PICK_SKILL_NAME}</code> — честный подбор тура.
+                  </>
+                )}
               </p>
               <p style={{ color: 'var(--text-secondary)' }}>
                 Манифест: <a className="underline" style={{ color: 'var(--ocean)' }} href="/.well-known/mcp.json">/.well-known/mcp.json</a>
@@ -203,6 +211,37 @@ export default function McpLandingPage() {
               </p>
             </div>
           </section>
+
+          {MCP_SKILLS_ENABLED && (
+            <section className="space-y-3" id="mcp-skill">
+              <h2 className="ds-h2">Навык MCP: {TOUR_PICK_SKILL_NAME}</h2>
+              <div className="ds-card p-4 space-y-2 text-sm">
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  После подключения сервер в <code>initialize</code> (и в{' '}
+                  <code>server/discover</code>) объявляет расширение{' '}
+                  <code>{SKILLS_EXTENSION_ID}</code> (Skills over MCP, SEP-2640).
+                  Метод <code>skills/list</code> отдаёт один навык{' '}
+                  <code>{TOUR_PICK_SKILL_NAME}</code> — честный подбор тура на Камчатке:
+                  места только из живого ответа сервера в момент вопроса, вердикт маршрута
+                  из инструментов сервера без смягчения, заявку на странице Ведара
+                  отправляет сам человек. Мгновенной брони нет.
+                </p>
+                <p style={{ color: 'var(--text-primary)' }}>
+                  URI: <code>{skillUri(TOUR_PICK_SKILL_NAME)}</code>
+                  {' '}· файл читается обычным <code>resources/read</code>
+                  (дайджест SHA-256 в манифесте навыка совпадает с байтами ответа).
+                </p>
+                <p lang="en" style={{ color: 'var(--text-secondary)' }}>
+                  {TOUR_PICK_SKILL_DESCRIPTION}
+                </p>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Это не скачиваемый файл из раздела «Установить как навык» выше
+                  (<code>{VEDAR_SKILL_NAME}</code>): тот ставится к агенту отдельно,
+                  этот отдаёт сам сервер MCP вместе с инструментами.
+                </p>
+              </div>
+            </section>
+          )}
 
           {/* Третий вход (ступень 3, 12.10): агентам без MCP- и A2A-клиента —
               описание OpenAPI 3.1 и каталог API по RFC 9727 (lib/api/openapi). */}
@@ -444,6 +483,13 @@ export default function McpLandingPage() {
             <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
               Endpoint <code>https://vedarai.ru/api/mcp</code> · transport Streamable HTTP · no authentication (no legacy SSE).
               Registry name: <code>{REGISTRY_NAME}</code>. Ready-made configs are above; copy them with the buttons.
+              {MCP_SKILLS_ENABLED && (
+                <>
+                  {' '}The server also declares the Skills over MCP extension (<code>{SKILLS_EXTENSION_ID}</code>):
+                  skill <code>{TOUR_PICK_SKILL_NAME}</code> at <code>{skillUri(TOUR_PICK_SKILL_NAME)}</code>,
+                  listed by <code>skills/list</code> and read with <code>resources/read</code>.
+                </>
+              )}
             </p>
             <ul className="text-sm list-disc pl-5 space-y-1" style={{ color: 'var(--text-secondary)' }}>
               <li><b>Qwen Chat Desktop:</b> Settings → MCP → Add MCP → Streamable HTTP → paste the URL.</li>

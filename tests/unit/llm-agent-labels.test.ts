@@ -16,7 +16,9 @@
  *   (г) прямые пути к провайдеру в фоне (PR 2c): листья провайдеров, хосты
  *       и точки егресса в кронах и lib/agents — замороженный список с
  *       причиной у каждого. Что считать листом и хостом, сторож выводит сам:
- *       листья — из экспортов providers.ts, хосты — из реестра D2.
+ *       листья — из экспортов providers.ts, хосты — из реестра D2. И чтение
+ *       ключа LLM-провайдера из окружения (шаг 4): имя переменной из
+ *       PROVIDER_KEY_ENVS или геттер provider-config.
  * PR 2a поведение во время выполнения не менял: (а)–(в) только читают. Сторож
  * (г) пришёл с PR 2c, который поставил ворота на два прямых пути (картинки
  * DashScope и первую ступень разведчика); их поведение проверяет
@@ -414,6 +416,79 @@ const HOSTS_SOURCE = 'lib/agents/compliance/provider-registry.ts';
 /** Файл записан в реестре D2 точкой егресса к LLM: прямой путь, даже когда адрес приходит из переменной. */
 const EGRESS = 'egress:D2';
 
+// ── Чтение ключа LLM-провайдера из окружения (шаг 4 серии «ядро») ─────────────
+// Крон может взять ключ из process.env и сходить в модель сам: адрес из
+// переменной (хоста в строке нет), листа нет. Тогда суточный стоп, метка агента
+// и учёт расхода проходят мимо. Четвёртый признак прямого пути — само чтение ключа.
+const PROVIDER_CONFIG = 'lib/ai/provider-config.ts';
+const GIGACHAT_CLIENT = 'lib/gigachat/client.ts';
+/** Где платформа сама читает ключи провайдеров: по этим файлам сверяется список ниже. */
+const KEY_SOURCES = [PROVIDER_CONFIG, PROVIDERS, GIGACHAT_CLIENT];
+/**
+ * Переменные окружения с ключами LLM-провайдеров. Только имена: значения
+ * сторожу не нужны и нигде не выводятся. У каждого имени — кто его читает.
+ *
+ * Сторож видит имя литералом: идентификатором или строкой, целиком равной
+ * имени. Чтение по имени из переменной (`process.env[name]`, `env[k.env]`) он
+ * по построению не видит — видит только место, где это имя записано.
+ */
+const PROVIDER_KEY_ENVS: ReadonlySet<string> = new Set([
+  'OR_API_KEY', 'OPENROUTER_API_KEY', // provider-config getOpenRouterKey: OpenRouter
+  'OPENROUTER_MANAGEMENT_KEY',        // providers.ts: ключ управления OpenRouter (баланс); модель не зовёт, но секрет провайдера
+  'DEEPSEEK_API_KEY',                 // provider-config getDeepSeekKey
+  'MOONSHOT_API_KEY',                 // provider-config getMoonshotKey
+  'ANTHROPIC_API_KEY',                // provider-config getAnthropicKey
+  'XAI_API_KEY',                      // provider-config getXaiKey
+  'GEMINI_API_KEY',                   // provider-config getGeminiKey
+  'XIAOMI_API_KEY',                   // provider-config getMiMoKey
+  'MINIMAX_API_KEY',                  // provider-config getMiniMaxKey
+  'MUSE_SPARK_API_KEY',               // provider-config getMuseSparkKey
+  'YANDEX_API_KEY',                   // provider-config getYandexKey
+  'GLM_API_KEY',                      // provider-config getGLMKey
+  'NVIDIA_API_KEY',                   // provider-config getNvidiaKey
+  'GROQ_API_KEY',                     // provider-config getGroqKey
+  'CEREBRAS_API_KEY',                 // provider-config getCerebrasKey
+  'MISTRAL_API_KEY',                  // provider-config getMistralKey
+  'FUGU_API_KEY',                     // provider-config getFuguKey
+  'TIMEWEB_AI_AGENTS',                // provider-config getTimewebAgents: JSON с токенами агентов Timeweb
+  'DASHSCOPE_API_KEY',                // providers.ts читает сам: Qwen (DashScope)
+  'YANDEX_AGENT_API_KEY',             // providers.ts читает сам: агент Yandex AI Studio
+  'TIMEWEB_AI_GATEWAY_KEY',           // providers.ts читает сам: шлюз Timeweb AI Gateway
+  'GIGACHAT_CREDENTIALS', 'GIGACHAT_AUTH_KEY', // lib/gigachat/client.ts
+]);
+/** Секреты из тех же файлов, которые ключом провайдера не являются, — с причиной. */
+const NOT_PROVIDER_KEYS: Readonly<Record<string, string>> = {
+  RELAY_SECRET: 'секрет реле в заголовке X-Relay-Secret: открывает наш релей, а не счёт у провайдера',
+};
+/**
+ * Геттеры ключей — экспорты provider-config вида get…Key и getTimewebAgents
+ * (отдаёт токены агентов Timeweb). Список выводится из кода, как листья:
+ * новый геттер попадает под сторож сам. getOpenRouterKeySource и
+ * describeOpenRouterKey сюда не входят: они отдают имя переменной и форму
+ * ключа, а не сам ключ.
+ */
+const KEY_GETTERS: ReadonlySet<string> = new Set(
+  ast(PROVIDER_CONFIG).statements
+    .filter((st): st is ts.FunctionDeclaration => ts.isFunctionDeclaration(st) && !!st.name
+      && !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
+    .map((st) => st.name!.text)
+    .filter((n) => /^get[A-Za-z]*Key$/.test(n) || n === 'getTimewebAgents'),
+);
+/** Имена переменных окружения, которые файл читает: process.env.X, process.env['X'] и envKey('X'). */
+function envNamesRead(file: string): Set<string> {
+  const out = new Set<string>();
+  const isProcessEnv = (e: ts.Expression) => ts.isPropertyAccessExpression(e) && e.name.text === 'env'
+    && ts.isIdentifier(e.expression) && e.expression.text === 'process';
+  walk(file, (n) => {
+    if (ts.isPropertyAccessExpression(n) && isProcessEnv(n.expression)) out.add(n.name.text);
+    else if (ts.isElementAccessExpression(n) && isProcessEnv(n.expression) && isStr(n.argumentExpression)) out.add(n.argumentExpression.text);
+    else if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'envKey' && isStr(n.arguments[0])) {
+      out.add(n.arguments[0].text);
+    }
+  });
+  return out;
+}
+
 /**
  * Что исходник берёт у провайдера напрямую: имена листьев как идентификаторы
  * (вызов или передача функцией, например probeAI(callOpenrouter)), хосты в
@@ -421,6 +496,12 @@ const EGRESS = 'egress:D2';
  * AST не видит; имя листа в тексте промпта — строка, а не идентификатор.
  * Импорт под другим именем (`import { callQwen as q }`) считается сразу:
  * дальше лист зовётся уже не своим именем, и по идентификатору его не найти.
+ *
+ * Шаг 4: чтение ключа провайдера из окружения. `env:<ИМЯ>` — имя из
+ * PROVIDER_KEY_ENVS идентификатором вне импорта (process.env.X, env.X,
+ * деструктуризация) или строкой, целиком равной имени (process.env['X'],
+ * envKey('X'), keyEnv: 'X'); имя внутри текста ошибки не считается.
+ * `key:<геттер>` — геттер ключа из provider-config по тем же правилам, что лист.
  */
 function directPathHits(file: string, text: string): string[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true,
@@ -434,12 +515,19 @@ function directPathHits(file: string, text: string): string[] {
   const go = (n: ts.Node) => {
     if (ts.isImportSpecifier(n)) {
       if (n.propertyName && DIRECT_NAMES.has(n.propertyName.text)) found.add(n.propertyName.text);
+      if (n.propertyName && KEY_GETTERS.has(n.propertyName.text)) found.add(`key:${n.propertyName.text}`);
     } else if (ts.isIdentifier(n)) {
-      if (DIRECT_NAMES.has(n.text) && !inImport(n)) found.add(n.text);
+      if (!inImport(n)) {
+        if (DIRECT_NAMES.has(n.text)) found.add(n.text);
+        if (PROVIDER_KEY_ENVS.has(n.text)) found.add(`env:${n.text}`);
+        if (KEY_GETTERS.has(n.text)) found.add(`key:${n.text}`);
+      }
     } else if (isStr(n) || n.kind === ts.SyntaxKind.TemplateHead || n.kind === ts.SyntaxKind.TemplateMiddle
       || n.kind === ts.SyntaxKind.TemplateTail) {
       const literal = (n as ts.LiteralLikeNode).text;
       if (file !== HOSTS_SOURCE) for (const h of PROVIDER_HOSTS) if (literal.includes(h)) found.add(`host:${h}`);
+      // Строка или шаблон без подстановок, целиком равные имени ключа.
+      if (isStr(n) && PROVIDER_KEY_ENVS.has(literal)) found.add(`env:${literal}`);
     }
     ts.forEachChild(n, go);
   };
@@ -457,28 +545,34 @@ const DIRECT_PATHS: ReadonlyArray<{ file: string; found: string[]; reason: strin
   { file: 'app/api/cron/ai-models/route.ts', found: ['host:api.deepseek.com'], reason: `${PROBE}; пинг ?ping=1` },
   {
     file: 'app/api/cron/anthropic-path-probe/route.ts',
-    found: ['host:api.anthropic.com', 'host:gateway.ai.cloudflare.com'],
+    found: ['env:ANTHROPIC_API_KEY', 'host:api.anthropic.com', 'host:gateway.ai.cloudflare.com'],
     reason: 'проба пути с раннера: вне стопа',
   },
-  { file: 'app/api/cron/deepseek-model-probe/route.ts', found: ['host:api.deepseek.com'], reason: PROBE },
+  {
+    file: 'app/api/cron/deepseek-model-probe/route.ts',
+    found: ['env:DEEPSEEK_API_KEY', 'host:api.deepseek.com'],
+    reason: PROBE,
+  },
   {
     file: 'app/api/cron/gemini-path-probe/route.ts',
-    found: [EGRESS],
+    found: [EGRESS, 'env:GEMINI_API_KEY'],
     reason: 'проба пути прод → Gemini, одна генерация в один токен; метки нет — вне фона; адрес приходит из lib/ai/gemini-endpoint.ts',
   },
   {
     file: 'app/api/cron/health/route.ts',
-    found: ['callAnthropic', 'callDeepSeek', 'callFugu', 'callOpenrouter', 'callQwen'],
+    found: ['callAnthropic', 'callDeepSeek', 'callFugu', 'callOpenrouter', 'callQwen',
+      'env:ANTHROPIC_API_KEY', 'env:DASHSCOPE_API_KEY', 'env:FUGU_API_KEY', 'key:getTimewebAgents'],
     reason: `${PROBE}; пять листьев через probeAI`,
   },
   {
     file: 'app/api/cron/model-knowledge-probe/route.ts',
-    found: ['callDeepSeek', 'callGLM', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT'],
+    found: ['callDeepSeek', 'callGLM', 'callKimi', 'callQwen', 'callQwenSearch', 'callYandexGPT',
+      'env:DASHSCOPE_API_KEY', 'env:DEEPSEEK_API_KEY', 'env:GLM_API_KEY', 'env:MOONSHOT_API_KEY', 'env:YANDEX_API_KEY'],
     reason: PROBE,
   },
   {
     file: 'app/api/cron/voice-probe/route.ts',
-    found: [EGRESS, 'host:api.deepseek.com'],
+    found: [EGRESS, 'env:DEEPSEEK_API_KEY', 'host:api.deepseek.com'],
     reason: `${PROBE}; синтез речи DeepSeek по литералу и DashScope по адресу из nativeBase()`,
   },
   { file: 'app/api/cron/yandex-mcp-probe/route.ts', found: ['callYandexAgentWithMcp'], reason: PROBE },
@@ -489,7 +583,7 @@ const DIRECT_PATHS: ReadonlyArray<{ file: string; found: string[]; reason: strin
   },
   {
     file: 'lib/agents/sdk/sdk-runner.ts',
-    found: ['host:openrouter.ai'],
+    found: ['host:openrouter.ai', 'key:getOpenRouterKey'],
     reason: 'туристский и операторский чат: вне стопа (решение владельца 29.11)',
   },
 ];
@@ -521,7 +615,8 @@ describe('(г) прямые пути к провайдеру в фоне — з�
     if (hits.length) actual.set(f, hits);
   }
   const known = new Map(DIRECT_PATHS.map((e) => [e.file, e]));
-  const HINT = 'прямой вызов провайдера в фоне: за ворота isBackgroundLlmBudgetStopped или запись с причиной';
+  const HINT = 'прямой путь к провайдеру в фоне (лист, хост, егресс или чтение ключа из окружения): '
+    + 'за ворота isBackgroundLlmBudgetStopped или запись с причиной';
 
   it('новый файл с прямым путём — красный', () => {
     const fresh = [...actual.keys()].filter((f) => !known.has(f));
@@ -583,6 +678,29 @@ describe('(г) прямые пути к провайдеру в фоне — з�
     it('хосты — шесть из задания и все хосты LLM реестра D2', () => {
       for (const e of LLM_ENDPOINTS) expect(PROVIDER_HOSTS.some((h) => e.host.includes(h)), e.host).toBe(true);
       expect(PROVIDER_HOSTS).toEqual(expect.arrayContaining(['open.bigmodel.cn', 'api.groq.com', 'api.minimax.chat']));
+    });
+
+    it('ключи — все секреты провайдеров, которые читают provider-config, providers и gigachat', () => {
+      const read = new Set(KEY_SOURCES.flatMap((f) => [...envNamesRead(f)]));
+      const secrets = [...read].filter((n) => /(_KEY|_TOKEN|_SECRET|_CREDENTIALS|_AGENTS)$/.test(n)).sort();
+      // Ноль найденных — отказ чтения, а не «секретов нет» (§4.0).
+      expect(secrets.length).toBeGreaterThan(0);
+      expect(secrets.filter((n) => !PROVIDER_KEY_ENVS.has(n) && !(n in NOT_PROVIDER_KEYS)),
+        'новый секрет провайдера: в PROVIDER_KEY_ENVS или в NOT_PROVIDER_KEYS с причиной').toEqual([]);
+      expect([...PROVIDER_KEY_ENVS].filter((n) => !read.has(n)),
+        'устаревший ключ: ни provider-config, ни providers, ни gigachat его не читают — убрать из PROVIDER_KEY_ENVS').toEqual([]);
+      expect(Object.keys(NOT_PROVIDER_KEYS).filter((n) => !read.has(n)),
+        'устаревшее исключение: этот секрет больше никто не читает — убрать из NOT_PROVIDER_KEYS').toEqual([]);
+      for (const [name, why] of Object.entries(NOT_PROVIDER_KEYS)) expect(why.trim(), name).not.toBe('');
+    });
+
+    it('геттеры ключей — экспорты provider-config', () => {
+      for (const n of ['getOpenRouterKey', 'getDeepSeekKey', 'getAnthropicKey', 'getGeminiKey', 'getGroqKey', 'getTimewebAgents']) {
+        expect(KEY_GETTERS.has(n), n).toBe(true);
+      }
+      // Эти отдают имя переменной и форму ключа, а не сам ключ.
+      expect(KEY_GETTERS.has('getOpenRouterKeySource')).toBe(false);
+      expect(KEY_GETTERS.has('describeOpenRouterKey')).toBe(false);
     });
 
     it('реестр хостов — данные, не вызов: в нём нет ни листа, ни fetch', () => {
@@ -655,6 +773,28 @@ describe('(г) прямые пути к провайдеру в фоне — з�
       expect(hits('const p = `только через callAIFast, не callQwen`;')).toEqual([]);
       expect(hits('// callQwen(messages) здесь не зовётся\nexport const x = 1;')).toEqual([]);
       expect(hits("import { callQwen } from '@/lib/ai/providers';\nexport const x = 1;")).toEqual([]);
+    });
+
+    it('чтение ключа провайдера из окружения — считается', () => {
+      expect(hits('const k = process.env.DEEPSEEK_API_KEY;')).toEqual(['env:DEEPSEEK_API_KEY']);
+      expect(hits("const k = process.env['GROQ_API_KEY'];")).toEqual(['env:GROQ_API_KEY']);
+      expect(hits('const k = process.env[`MOONSHOT_API_KEY`];')).toEqual(['env:MOONSHOT_API_KEY']);
+      expect(hits('const { ANTHROPIC_API_KEY } = process.env;')).toEqual(['env:ANTHROPIC_API_KEY']);
+      expect(hits('const { GEMINI_API_KEY: k } = process.env;')).toEqual(['env:GEMINI_API_KEY']);
+      expect(hits("const k = readSecret('OR_API_KEY');")).toEqual(['env:OR_API_KEY']);
+      expect(hits('export const f = (env = process.env) => env.XAI_API_KEY;')).toEqual(['env:XAI_API_KEY']);
+      expect(hits('const k = getDeepSeekKey();')).toEqual(['key:getDeepSeekKey']);
+      expect(hits("import { getOpenRouterKey as k } from '@/lib/ai/provider-config';\nexport const r = () => k();"))
+        .toEqual(['key:getOpenRouterKey']);
+    });
+
+    it('не ключ провайдера и не чтение — не считается', () => {
+      expect(hits('const a = process.env.CRON_SECRET; const b = process.env.TELEGRAM_BOT_TOKEN;')).toEqual([]);
+      expect(hits('const m = process.env.DEEPSEEK_MODEL;')).toEqual([]);
+      expect(hits("const msg = 'DEEPSEEK_API_KEY не задан';")).toEqual([]);
+      expect(hits('// ключ берётся из process.env.DEEPSEEK_API_KEY\nexport const x = 1;')).toEqual([]);
+      expect(hits("import { getDeepSeekKey } from '@/lib/ai/provider-config';\nexport const x = 1;")).toEqual([]);
+      expect(hits('const a = getOpenRouterKeySource(); const b = describeOpenRouterKey();')).toEqual([]);
     });
 
     it('хост провайдера в строке и в шаблоне — считается', () => {

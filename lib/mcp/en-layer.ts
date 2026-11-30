@@ -18,7 +18,7 @@ export function llmsEnFile(base: string, acceptsPayments: boolean = platformAcce
     '',
     `> Vedar Kamchatka (vedarai.ru, Russian name: Ведар Камчатка) is a Kamchatka travel information portal and AI guide. It is not a travel agency and not a tour operator. It lists tours by local operators, accommodation, transfers and vehicle charters, self-drive car rental, gear rental, volcano and safety status, weather and trip planning. It is free for tourists. Booking requests are confirmed by a human partner; there is no instant booking. ${paymentRuleEn(acceptsPayments)}`,
     '',
-    `MCP server for AI assistants: ${base}/api/mcp (Streamable HTTP, JSON-RPC 2.0, no auth required). Docs: ${base}/mcp. Manifest: ${base}/.well-known/mcp.json. A2A agent card: ${base}/.well-known/agent-card.json. Agent skill: ${base}${VEDAR_SKILL_PATH}.`,
+    `MCP server for AI assistants: ${base}/api/mcp (Streamable HTTP, JSON-RPC 2.0, no auth required). Docs: ${base}/mcp. Manifest: ${base}/.well-known/mcp.json. A2A agent card: ${base}/.well-known/agent-card.json. Agent skill: ${base}${VEDAR_SKILL_PATH}. MCP skills extension (io.modelcontextprotocol/skills): initialize declares it; skills/list returns kamchatka-tour-pick (skill://kamchatka-tour-pick/SKILL.md), a workflow for picking a tour honestly — live seats, the route safety call from the server, a request the person sends themselves.`,
     '',
     'Keywords: Kamchatka tours, Kamchatka volcanoes, Kamchatka bear watching, Kamchatka hotels, Petropavlovsk-Kamchatsky, Valley of Geysers, Kuril Lake, Klyuchevskaya Sopka.',
     '',
