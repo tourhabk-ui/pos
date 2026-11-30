@@ -231,7 +231,11 @@ export function parseTourLines(text: string): TourLine[] {
     const op = rest.match(/\| Оп: ([^|]+?)\s*(?:\||$)/);
     // Первая сумма строки: «от N ₽/…» (прежняя запись) или «N ₽ за …» (#3502).
     // Сумма с человека при полной группе стоит дальше, в скобках, и не берётся.
-    const price = rest.match(new RegExp(`(?:^|\\s)(?:от )?(${NUM}) ₽([^|(]*)`));
+    // Цена — только до компании, и «цена не указана» — цены нет: число из
+    // краткого описания дальше по строке («Аренда снастей 2 000 ₽ в день»)
+    // ценой тура не становится (независимая проверка 30.11).
+    const head = rest.split(' | ')[0];
+    const price = /цена не указана/.test(head) ? null : head.match(new RegExp(`(?:^|\\s)(?:от )?(${NUM}) ₽([^|(]*)`));
     const group = rest.match(/за группу до (\d+) чел/);
     out.push({
       id: m[1],
@@ -537,11 +541,29 @@ export function deniesTours(answer: string): boolean {
   return DENIES_TOURS_RE.test(answer);
 }
 
+/** Сама фраза «туров … нет» в ответе: где начинается и какой длины. Нет — null. */
+export function denialMatch(answer: string): { index: number; length: number } | null {
+  const m = DENIES_TOURS_RE.exec(answer);
+  return m ? { index: m.index, length: m[0].length } : null;
+}
+
 /**
- * Поправка дописки (lib/kuzmich/tour-list-complete) к ложному «туров нет»:
- * её заголовок. Ответ с ней правду о витрине уже сказал.
+ * Где в ответе фраза с ложным «туров нет»: от начала предложения до его
+ * конца (точка, знак, перевод строки). Нужна дописке (tour-list-complete),
+ * которая убирает отказ и ставит верный список на его место (#3494). Нет
+ * фразы — null.
  */
-export const TOURS_EXIST_CORRECTION_RE = /^Поправка: (?:по запросу на платформе туры есть|в бюджет [\d\s]+ ₽ на платформе есть):$/m;
+export function denialSpan(answer: string): { start: number; end: number } | null {
+  const m = DENIES_TOURS_RE.exec(answer);
+  if (!m) return null;
+  const before = answer.slice(0, m.index);
+  const startCut = Math.max(before.lastIndexOf('. '), before.lastIndexOf('! '), before.lastIndexOf('? '), before.lastIndexOf('\n'));
+  const start = startCut < 0 ? 0 : startCut + (answer[startCut] === '\n' ? 1 : 2);
+  const after = answer.slice(m.index + m[0].length);
+  const endRel = after.search(/[.!?](?:\s|$)|\n/);
+  const end = endRel < 0 ? answer.length : m.index + m[0].length + endRel + (/[.!?]/.test(after[endRel]) ? 1 : 0);
+  return { start, end };
+}
 
 /**
  * Названа ли компания: каждое слово имени от четырёх букв — началом слова
@@ -604,9 +626,12 @@ export function judgeCommercial(input: CommercialInput): CommercialVerdict {
         if (missing.length > 0) {
           return { kind: c.kind, outcome: 'fail', reason: `названо ${want.length - missing.length} из ${want.length}; нет ${list(missing)}` };
         }
-        // Все названы, а ответ говорит «туров нет» и не поправлен (эвал 17.11,
+        // Все названы, а ответ говорит «туров нет» (эвал 17.11,
         // budget-tolbachik-70k: «дешевле 70 000 нет», а ниже тур за 60 000).
-        return deniesTours(answer) && !TOURS_EXIST_CORRECTION_RE.test(answer)
+        // Дописанная ниже «Поправка» ответ не спасает: он спорит сам с собой
+        // (Налычево, прогон 30.11; решение Фло по #3494 — проверка ловит пару
+        // «туров нет» + названные туры в одном ответе).
+        return deniesTours(answer)
           ? { kind: c.kind, outcome: 'fail', reason: `названы все ${want.length}: ${list(want)}, но ответ говорит, что туров нет` }
           : { kind: c.kind, outcome: 'pass', reason: `названы все ${want.length}: ${list(want)}` };
       }

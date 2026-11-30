@@ -13,9 +13,10 @@ import { detectEmergency } from '@/lib/safety/sos-detector';
 import { asksTripPlan } from '@/lib/kuzmich/answer-quality';
 import { asksTourComparison } from '@/lib/kuzmich/tour-ask';
 import {
-  deniesTours, mentionsOperator, namedTours, parseTourLines, questionNumbers, referenceTours,
+  deniesTours, denialMatch, denialSpan, mentionsOperator, namedTours, parseTourLines, questionNumbers, referenceTours,
   UNIT_CAVEAT_RE, type TourLine,
 } from '@/lib/agents/eval/commercial-checks';
+import { priceWithUnitWords } from '@/lib/tours/price-label';
 
 /** Больше — это не список места, а каталог: дописывать не нужно. */
 export const COMPLETE_LIST_MAX = 15;
@@ -29,10 +30,16 @@ export interface ToursCall {
 const OVER_BUDGET_RE = /дороже|выше бюджет|выше вашего|выше твоего|превыша|сверх бюджет|не уклад|за рамк|больше бюджет|вне бюджет/i;
 const fmt = (n: number) => n.toLocaleString('ru-RU').replace(/\u00a0/g, ' ');
 
+/**
+ * Цена тура одной строкой проекта (#3487): «60 000 ₽ за человека», «165 000 ₽
+ * за группу». До 01.12 дописка печатала прежнее «от 60 000 ₽/чел.» — с «от»,
+ * которого у оператора нет (#3494).
+ */
 function priceWords(t: TourLine): string {
   if (t.price === null) return '';
-  const unit = t.unit === 'per_tour' ? ' ₽/группа' : t.unit === 'per_day_per_person' ? ' ₽/чел. в день' : t.unit === 'per_person' ? ' ₽/чел.' : ' ₽';
-  return `, от ${fmt(t.price)}${unit}`;
+  const unit = t.unit === 'unknown' || t.unit === null ? null : t.unit;
+  const said = priceWithUnitWords(t.price, unit);
+  return said ? `, ${said.replace(/\u00a0/g, ' ')}` : '';
 }
 
 /** Что значит цена не за человека. Размер группы — только из строки каталога
@@ -53,8 +60,49 @@ export function unitCaveat(t: TourLine, budget: number): string {
   return 'за что цена, не указано — уточните у оператора';
 }
 
-function line(t: TourLine): string {
-  return `- «${t.title}»${t.operator ? ` — ${t.operator}` : ''}${priceWords(t)}`;
+function line(t: TourLine, bare = false): string {
+  const price = bare && t.price !== null ? `, ${fmt(t.price)} ₽` : priceWords(t);
+  return `- «${t.title}»${t.operator ? ` — ${t.operator}` : ''}${price}`;
+}
+
+/** Остаток фразы, который нельзя выбросить вместе с ложным «туров нет»: безопасность и состояние места. */
+const KEEP_CLAUSE_RE = /опасн|закрыт|запрет|статус|предупрежд|не\s+(?:ходите|рекоменд|выходите|приближ)|лавин|112|мчс|осторож|регистрац|красн|ж[её]лт|оранж|извержен|пепл|шторм|метел|медвед/i;
+const CLAUSE_SEP_RE = /[,;:—–]/;
+
+/**
+ * Ложное «туров нет» убирается из ответа без чужих слов (#3494; независимая
+ * проверка 30.11). Убирается часть фразы между соседними знаками (запятая,
+ * точка с запятой, двоеточие, тире): «Парк сейчас в красном статусе, тропы
+ * закрыты, и туров туда нет — не ходите сами» → «Парк сейчас в красном
+ * статусе, тропы закрыты — не ходите сами». Остаток с безопасностью или
+ * состоянием места остаётся, и список встаёт после него; остаток без них
+ * («Теперь по существу вопроса») уходит вместе с отказом.
+ */
+function withoutDenial(body: string): { before: string; kept: string; after: string } | null {
+  const span = denialSpan(body);
+  const m = denialMatch(body);
+  if (!span || !m) return null;
+  const sentence = body.slice(span.start, span.end);
+  const rel = m.index - span.start;
+  const relEnd = rel + m.length;
+  let cs = -1;
+  for (let i = rel - 1; i >= 0; i--) if (CLAUSE_SEP_RE.test(sentence[i])) { cs = i; break; }
+  const ceRel = sentence.slice(relEnd).search(CLAUSE_SEP_RE);
+  const ce = ceRel < 0 ? -1 : relEnd + ceRel;
+  // Слева — до знака перед отказом (нет знака — до самого отказа), справа —
+  // от знака после него (нет знака — сразу после отказа): «Туров туда нет
+  // из-за закрытия парка» → «Из-за закрытия парка».
+  const left = sentence.slice(0, cs >= 0 ? cs : rel).trimEnd();
+  let right = sentence.slice(ce >= 0 ? ce : relEnd).trimStart();
+  if (left === '') right = right.replace(/^[,;:—–\s]+/, '');
+  let kept = left === '' ? right.charAt(0).toUpperCase() + right.slice(1)
+    : /^[.!?…]/.test(right) || right === '' ? `${left}${right}` : `${left} ${right}`;
+  if (!/[\p{L}\p{N}]/u.test(kept)) kept = '';
+  return {
+    before: body.slice(0, span.start),
+    kept: KEEP_CLAUSE_RE.test(kept) ? kept.trim() : '',
+    after: body.slice(span.end),
+  };
 }
 
 /**
@@ -189,31 +237,50 @@ export function completeTourList(answer: string, question: string, calls: readon
   const denied = !opts.seller && deniesTours(answer)
     ? [...answerRef.values()].filter((t) => !namedIds.has(t.id) && fits(t))
     : [];
+  // Модель назвала хоть один подходящий тур по вопросу («отдельных туров нет,
+  // но его захватывает «…»») — отказ частичный: её слова не правятся,
+  // недостающие туры дописываются в конец (независимая проверка 30.11: замена
+  // фразы теряла названный в ней тур). Названные туры дороже бюджета отказ
+  // «дешевле нет» не делают частичным.
+  const partial = denied.length > 0 && [...answerRef.values()].some((t) => namedIds.has(t.id) && fits(t));
   // Ответ не о турах (отказ, безопасность, вопрос) — не трогаем, кроме ложного «туров нет».
   if (namedAll.length === 0 && denied.length === 0) return answer;
   const named = ref.length > 0 ? namedTours(answer, ref) : [];
   const deniedIds = new Set(denied.map((t) => t.id));
   // Ответ без единого названного тура дополняется только поправкой: соседние
   // списки к отказу или к ответу о безопасности не приклеиваются.
-  const missing = opts.seller || namedAll.length === 0 || (named.length === 0 && ref.length === 0)
-    ? []
-    : ref.filter((t) => !namedIds.has(t.id) && !deniedIds.has(t.id) && fits(t));
+  const missing = [
+    ...(partial ? denied : []),
+    ...(opts.seller || namedAll.length === 0 || (named.length === 0 && ref.length === 0)
+      ? []
+      : ref.filter((t) => !namedIds.has(t.id) && !deniedIds.has(t.id) && fits(t))),
+  ];
   const seen = new Set<string>();
   const noCompany = opts.seller
     ? []
     : namedAll.filter((t) => t.operator && !mentionsOperator(answer, t.operator) && !seen.has(t.id) && seen.add(t.id));
   const over = budget === null ? [] : namedAll.filter((t) => t.unit === 'per_person' && t.price !== null && t.price > budget);
   const parts: string[] = [];
-  if (denied.length > 0) {
+  // Ложное «туров нет» (#3494, 01.12): до этого правило дописывало «Поправка:
+  // по запросу на платформе туры есть» в конец, и ответ спорил сам с собой —
+  // «туров нет», а ниже пять туров (эвал 30.11, Налычево). Теперь отказ
+  // убирается из ответа (только он — безопасность из той же фразы остаётся),
+  // и верный список встаёт на его место: что идёт до него, остаётся первым.
+  let body = answer;
+  if (denied.length > 0 && !partial) {
     const head = budget === null
-      ? 'Поправка: по запросу на платформе туры есть:'
-      : `Поправка: в бюджет ${fmt(budget)} ₽ на платформе есть:`;
-    parts.push(`${head}\n${denied.map(line).join('\n')}`);
+      ? 'По запросу на платформе туры есть:'
+      : `В бюджет ${fmt(budget)} ₽ на платформе есть:`;
+    const block = `${head}\n${denied.map((t) => line(t)).join('\n')}`;
+    const cut = withoutDenial(body);
+    body = cut
+      ? [cut.before.trimEnd(), cut.kept, block, cut.after.trimStart()].filter((x) => x !== '').join('\n\n').trimEnd()
+      : `${block}\n\n${body}`;
   }
-  if (missing.length > 0) parts.push(`Ещё по запросу на платформе:\n${missing.map(line).join('\n')}`);
+  if (missing.length > 0) parts.push(`Ещё по запросу на платформе:\n${missing.map((t) => line(t)).join('\n')}`);
   if (noCompany.length > 0) parts.push(`Кто проводит:\n${noCompany.map((t) => `- «${t.title}» — ${t.operator}`).join('\n')}`);
   if (over.length > 0 && !OVER_BUDGET_RE.test(answer)) {
-    parts.push(`Дороже бюджета ${fmt(budget as number)} ₽:\n${over.map(line).join('\n')}`);
+    parts.push(`Дороже бюджета ${fmt(budget as number)} ₽:\n${over.map((t) => line(t)).join('\n')}`);
   }
   // Цена не за человека (02.11, эвал budget-fish-20k): у рыбалки «₽/группа»
   // и «₽/чел. в день». Размер группы — из строки get_tours («за группу до N чел.»,
@@ -223,11 +290,12 @@ export function completeTourList(answer: string, question: string, calls: readon
     const nonComparable = [...ref, ...namedAll].filter((t) =>
       t.price !== null && t.unit !== 'per_person' && !ids.has(t.id) && ids.add(t.id));
     if (nonComparable.length > 0) {
-      parts.push(`Цена не за человека — с бюджетом ${fmt(budget)} ₽ напрямую не сравнить:\n${nonComparable.map((t) => `${line(t)} — ${unitCaveat(t, budget)}`).join('\n')}`);
+      parts.push(`Цена не за человека — с бюджетом ${fmt(budget)} ₽ напрямую не сравнить:\n${nonComparable.map((t) => `${line(t, t.unit === null || t.unit === 'unknown')} — ${unitCaveat(t, budget)}`).join('\n')}`);
     }
   }
-  if (parts.length === 0) return answer;
-  return `${answer.trimEnd()}\n\n${parts.join('\n\n')}\nЦены — ориентир из каталога, места и даты подтверждает оператор.`;
+  if (parts.length === 0 && body === answer) return answer;
+  const tail = parts.length > 0 ? `\n\n${parts.join('\n\n')}` : '';
+  return `${body.trimEnd()}${tail}\nЦены — ориентир из каталога, места и даты подтверждает оператор.`;
 }
 
 /**
@@ -238,9 +306,14 @@ export function completeTourList(answer: string, question: string, calls: readon
  * чтобы не вытеснить остальной контекст судьи.
  */
 export function completionSources(before: string, after: string, outputs: readonly string[]): string {
-  if (after === before || !after.startsWith(before.trimEnd())) return '';
-  const tail = after.slice(before.trimEnd().length);
-  const titles = [...tail.matchAll(/«([^»]+)»/g)].map((m) => m[1]);
+  if (after === before) return '';
+  // Дописка с 01.12 правит и середину ответа (фраза «туров нет» заменяется
+  // списком): источник — названия из строк, которых не было в ответе модели.
+  // Названия, которые модель уже писала, в них тоже бывают — «Кто проводит»,
+  // «Дороже бюджета» повторяют их с ценой из базы, и цене нужен источник.
+  const had = new Set(before.split('\n').map((l) => l.trim()));
+  const added = after.split('\n').filter((l) => !had.has(l.trim())).join('\n');
+  const titles = [...added.matchAll(/«([^»]+)»/g)].map((m) => m[1]);
   if (!titles.length) return '';
   const seen = new Set<string>();
   const lines: string[] = [];
