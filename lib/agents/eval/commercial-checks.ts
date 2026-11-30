@@ -321,6 +321,25 @@ function fencedText(s: string): string {
 }
 
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Название с запятой, написанное в ответе без кавычек, берётся в кавычки:
+ * его запятые — часть названия, а не перечень. Иначе в предложении-перечне
+ * «Сплав по реке Быстрая, вулканы Горелый и Авачинский, оператор…» длинный
+ * тур не узнаётся, а короткий внутри него — часто другой компании — узнаётся
+ * (ревью Bugbot #3984). Длинные первыми; уже взятое в кавычки не трогается.
+ */
+function quoteCommaTitles(answer: string, universe: readonly TourLine[]): string {
+  let out = answer;
+  for (const t of [...universe].sort((a, b) => b.title.length - a.title.length)) {
+    if (!t.title.includes(',')) continue;
+    const words = normalizeText(t.title).split(' ').filter(Boolean).map((w) => escapeRe(w).replace(/е/g, '[её]'));
+    if (words.length < 2) continue;
+    const re = new RegExp(`(?<![a-zа-яё0-9«])${words.join('[^a-zа-яё0-9.!?…;\\n]+')}(?![a-zа-яё0-9])`, 'gi');
+    out = out.replace(re, (m) => `«${m}»`);
+  }
+  return out;
+}
 /**
  * Короткое название («Вулкан Горелый») — тур, только если стоит отдельно:
  * в кавычках, в начале пункта или строки, перед тире/скобкой. Внутри фразы
@@ -343,7 +362,8 @@ function standalonePhrase(answer: string, title: string): boolean {
  * Горелый…») тур не называет.
  */
 export function namedTours(answer: string, universe: readonly TourLine[]): TourLine[] {
-  const lines = answer.split('\n');
+  const marked = quoteCommaTitles(answer, universe);
+  const lines = marked.split('\n');
   const priceClauses = lines.flatMap((l) => l.split(/[.!?;(]+|,(?!\d)/)).filter((c) => !NOT_TOUR_PRICE_RE.test(c));
   const answerPrices = new Set(priceClauses.flatMap((c) => extractPrices(c)));
   const priceOwners = new Map<number, number>();
@@ -351,7 +371,7 @@ export function namedTours(answer: string, universe: readonly TourLine[]): TourL
   // Длинные названия первыми: найденное вырезается, короткое внутри него не считается.
   // Дословно — и по границам: перечень «Мыс Маячный, Халактырский пляж» не
   // равен названию «Мыс Маячный + Халактырский пляж» (прогон 30.11, #3494).
-  let text = ` ${fencedText(answer)} `;
+  let text = ` ${fencedText(marked)} `;
   const byTitle = new Set<string>();
   for (const t of [...universe].sort((a, b) => b.title.length - a.title.length)) {
     const title = fencedText(t.title);
