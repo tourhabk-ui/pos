@@ -53,10 +53,14 @@ function namedDayEnd(title: string, publishedAt: Date): number | null {
   if (Number.isNaN(publishedAt.getTime())) return null;
   const m = title.toLowerCase().match(DATED_RE);
   if (!m) return null;
-  const day = Number(m[2] ?? m[1]);
-  const month = MONTHS[m[3]];
+  return dayEndUtc(Number(m[2] ?? m[1]), m[3], m[4], publishedAt);
+}
+
+/** Конец дня «N месяца [год]» по Камчатке, 12:00 UTC; год — названный или год публикации с переходом через Новый год. */
+function dayEndUtc(day: number, monthWord: string, yearWord: string | undefined, publishedAt: Date): number | null {
+  const month = MONTHS[monthWord];
   if (day < 1 || day > 31 || month === undefined) return null;
-  if (m[4]) return Date.UTC(Number(m[4]), month, day, 12, 0, 0);
+  if (yearWord) return Date.UTC(Number(yearWord), month, day, 12, 0, 0);
   const year = publishedAt.getUTCFullYear();
   const end = Date.UTC(year, month, day, 12, 0, 0);
   // «На 1 января», опубликовано 31 декабря — следующий год.
@@ -94,6 +98,60 @@ export function datedWarningHours(title: string, publishedAt: Date): number | nu
   const end = datedWarningEnd(title, publishedAt);
   if (!end) return null;
   return Math.ceil((end.getTime() - publishedAt.getTime()) / 3_600_000);
+}
+
+/**
+ * Срок, названный в тексте словами «до вечера 1 декабря», «до середины дня
+ * 2 декабря», «по 2 декабря» (01.12).
+ *
+ * ── Что случилось ──────────────────────────────────────────────────────────
+ *
+ * Штормовое МЧС 29.11 (16:17 по Камчатке) «в акваториях Берингова моря и
+ * Тихого океана … опасное волнение и штормовой ветер» само назвало срок:
+ * «явление сохранится до вечера 1 декабря», у западных Алеут — «до середины
+ * дня 2 декабря». Правило «на 3 октября» (`DATED_RE`) читает только заголовок
+ * и только «на …»; срок «до …» стоял в четвёртом абзаце, и предупреждение
+ * жило свои 24 часа по умолчанию — ушло из ленты 30.11, за двое суток до
+ * конца шторма.
+ *
+ * ── Правило ────────────────────────────────────────────────────────────────
+ *
+ * Весь текст поста: «до утра / ночи / вечера / середины дня / конца дня /
+ * конца суток / первой или второй половины дня N месяца» и «по N месяца».
+ * Срок — конец названного дня по Камчатке, часы не угадываются. Дат несколько
+ * — берётся самая поздняя из тех, что после публикации и не дальше недели.
+ * Это ТОЛЬКО продление: вызывающий берёт больший из сроков, и найденная дата
+ * никогда не делает срок короче (`Math.max` у классификатора).
+ *
+ * Голое «до N месяца» сюда не входит — его не просили (решение 01.12);
+ * «с 30 ноября по 2 декабря» ловится словом «по».
+ */
+const UNTIL_PART = '(?:утра|ночи|вечера|середины\\s+дня|конца\\s+(?:дня|суток)|(?:первой|второй)\\s+половины\\s+(?:дня|ночи|суток))';
+const UNTIL_RE = new RegExp(
+  `(?:^|[^а-яё])(?:до\\s+${UNTIL_PART}|по)\\s+(\\d{1,2})\\s+${MONTH}(?:\\s+(\\d{4}))?`,
+  'g',
+);
+
+/** Конец самого позднего дня «до … N месяца» / «по N месяца» после публикации и не дальше недели; нет — null. */
+export function untilWarningEnd(text: string, publishedAt: Date): Date | null {
+  if (Number.isNaN(publishedAt.getTime())) return null;
+  const published = publishedAt.getTime();
+  let latest: number | null = null;
+  for (const m of text.toLowerCase().matchAll(UNTIL_RE)) {
+    const end = dayEndUtc(Number(m[1]), m[2], m[3], publishedAt);
+    if (end === null) continue;
+    const hours = (end - published) / 3_600_000;
+    // Дата в прошлом не продлевает; дальше недели — скорее не про срок явления.
+    if (hours <= 0 || hours > DATED_WARNING_MAX_HOURS) continue;
+    if (latest === null || end > latest) latest = end;
+  }
+  return latest === null ? null : new Date(latest);
+}
+
+/** То же в часах от публикации (для `expires_hours` классификатора). */
+export function untilWarningHours(text: string, publishedAt: Date): number | null {
+  const end = untilWarningEnd(text, publishedAt);
+  return end ? Math.ceil((end.getTime() - publishedAt.getTime()) / 3_600_000) : null;
 }
 
 /** Категории, к которым правило применяется: погодное окно МЧС. */

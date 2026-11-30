@@ -17,7 +17,7 @@ import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { appendSafetyEvent, hashPayload } from '@/lib/safety/ledger';
 import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
-import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded } from '@/lib/safety/dated-warning';
+import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningHours } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
 import { KRAI_SOUTH_ZONE, namesKraiSouth } from '@/lib/safety/krai-south';
@@ -2172,7 +2172,45 @@ function withoutCoarseVolcanoBan(whole: SeismicEvent | null, extras: SeismicEven
   return [whole, ...extras];
 }
 
+/**
+ * Срок предупреждения, продлённый сроком из текста поста («до вечера
+ * 1 декабря», «по 2 декабря» — lib/safety/dated-warning, 01.12). Только
+ * больше, никогда меньше. Потолок запрета (48 ч) — как у датированного поста.
+ */
+function extendedByUntil(hours: number, postText: string, publishedAt: Date): number {
+  const until = untilWarningHours(postText, publishedAt);
+  if (until === null) return hours;
+  return Math.max(hours, addressesTouristsWithBan(postText) ? Math.min(until, 48) : until);
+}
+
+/**
+ * Посты МЧС → события. Срок, названный словами где-то в посте, судится по
+ * всему посту, а не по строке: шторм 29.11 назвал «до вечера 1 декабря» в
+ * четвёртом абзаце, а в ленту шла первая строка (01.12). Продлеваются только
+ * погодные и паводковые события поста (DATED_WARNING_TYPES), уровни и виды
+ * не меняются.
+ */
 export function classifyMchsItems(
+  id: string,
+  title: string,
+  description: string,
+  pubDate: string,
+  link: string,
+  sourcePrefix: string = MCHS_FEED_PREFIX,
+): SeismicEvent[] {
+  const events = classifyMchsItemsByLine(id, title, description, pubDate, link, sourcePrefix);
+  const publishedAt = new Date(pubDate);
+  if (Number.isNaN(publishedAt.getTime())) return events;
+  const postText = `${title}\n${description}`;
+  for (const ev of events) {
+    if ((DATED_WARNING_TYPES as readonly string[]).includes(ev.alert_type)) {
+      ev.expires_hours = extendedByUntil(ev.expires_hours, postText, publishedAt);
+    }
+  }
+  return events;
+}
+
+function classifyMchsItemsByLine(
   id: string,
   title: string,
   description: string,
@@ -3182,6 +3220,9 @@ export function classifyMchsItem(
     const dated = datedWarningHours(title || description.slice(0, 200), publishedAt);
     // Потолок запрета (48 ч) остаётся в силе и для датированного поста.
     if (dated !== null) expires_hours = addressesTouristsWithBan(text) ? Math.min(dated, 48) : dated;
+    // Срок словами во всём тексте — «до вечера 1 декабря», «по 2 декабря»
+    // (01.12): только продлевает, короче не делает.
+    expires_hours = extendedByUntil(expires_hours, `${title}\n${description}`, publishedAt);
   }
 
   // У постов ВК и МАХ заголовка нет — весь текст приходит в description. Пустой
