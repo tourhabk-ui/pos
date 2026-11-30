@@ -352,12 +352,21 @@ function quotedTitleWithPrice(question: string, answer: string): string | null {
  */
 export function peopleInQuestion(question: string): number | null {
   const q = question.toLowerCase().replace(/ё/g, 'е');
-  const words: Array<[RegExp, number]> = [
-    [/на двоих|вдвоем/, 2], [/на троих|втроем/, 3], [/на четверых|вчетвером/, 4],
-    [/на пятерых|впятером/, 5], [/на шестерых|вшестером/, 6],
+  const patterns: Array<[RegExp, number]> = [
+    [/на двоих|вдвоем/, 2],
+    [/на троих|втроем/, 3],
+    [/на четвер[ых]?|вчетвером/, 4],
+    [/на пят[ер]?|впятером/, 5],
+    [/на шест[ер]?|вшестером/, 6],
   ];
-  for (const [re, n] of words) if (re.test(q)) return n;
-  const m = q.match(/(\d{1,2})\s*(?:человек|чел(?![а-яё])|туриста|туристов|взросл)/);
+  for (const [re, n] of patterns) {
+    if (re.test(q)) return n;
+  }
+  // numeric form: "на 4 человека", "на 4 чел", etc.
+  const m = q.match(/на\s+(\d+)\s+чел(?:евек)?/);
+  if (m) return Number(m[1]);
+  return null;
+}tch(/(\d{1,2})\s*(?:человек|чел(?![а-яё])|туриста|туристов|взросл)/);
   const n = m ? Number(m[1]) : NaN;
   return Number.isInteger(n) && n >= 2 && n <= 30 ? n : null;
 }
