@@ -16,7 +16,7 @@
  * Цена одного тура — одна строка на все поверхности (`priceWithUnitWords`,
  * #3487 17.11, без «от»). Судит рендер: что видит человек.
  */
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { readFileSync } from 'node:fs';
@@ -36,6 +36,7 @@ import type { TourSuggestion } from '@/lib/ai/booking-intent';
 import { BookingFormCard, TourMiniCard } from '@/app/kuzmich/_KuzmichClient';
 import { BookingWidget, WidgetTourCard } from '@/components/kuzmich/KuzmichWidget';
 import RequestClient from '@/app/request/_RequestClient';
+import { TourCard as AssistantTourCard } from '@/app/ai-assistant/_AIAssistantClient';
 import { metadata as requestMetadata } from '@/app/request/page';
 
 afterEach(() => {
@@ -143,6 +144,20 @@ describe('карточка брони в чате /kuzmich: сумма', () => {
   });
 });
 
+describe('страница /ai-assistant — третий читатель того же ответа', () => {
+  it('«18000.00» — «18 000 ₽ за человека», без «от»; цены нет — «цена у оператора», не «0 ₽»', () => {
+    const [priced, empty] = chatTourCards([suggestion('18000.00', 'per_person'), suggestion(null, 'per_person')]);
+    const a = render(<AssistantTourCard tour={priced} />);
+    const text = flat(a.container.textContent);
+    expect(text).toContain('18 000 ₽ за человека');
+    expect(text).not.toMatch(/от \d/);
+    cleanup();
+    const b = render(<AssistantTourCard tour={empty} />);
+    expect(flat(b.container.textContent)).toContain(PRICE_AT_OPERATOR);
+    expect(flat(b.container.textContent)).not.toMatch(/(^|\s)0 ₽/);
+  });
+});
+
 describe('виджет Кузьмича', () => {
   it('мини-карточка: «18000.00» — «18 000 ₽ за человека»; цены нет — «цена у оператора»', () => {
     const [priced, empty] = chatTourCards([suggestion('18000.00', 'per_person'), suggestion(null, null)]);
@@ -171,8 +186,12 @@ describe('виджет Кузьмича', () => {
   });
 });
 
-/** Обещания, которых код не держит (#3955). */
-const BROKEN_PROMISES = [/в течение часа/i, /15 секунд/i, /3 лучших/i, /три лучших/i, /перезвон/i, /свяжется с вами скоро/i];
+/**
+ * Обещания, которых код не держит (#3955). «Только когда возьмёт» — тоже:
+ * добивка заявок без адресата шлёт имя и телефон в MAX оператору без взятия
+ * (app/api/cron/leads-followup), и обещать скрытие до взятия нельзя.
+ */
+const BROKEN_PROMISES = [/в течение часа/i, /15 секунд/i, /3 лучших/i, /три лучших/i, /перезвон/i, /свяжется с вами скоро/i, /только когда возьм/i, /получить предложение/i];
 
 describe('страница заявки /request', () => {
   it('не обещает срок, звонок и число туров', () => {
@@ -189,7 +208,22 @@ describe('страница заявки /request', () => {
     const { container } = render(<RequestClient />);
     const text = flat(container.textContent);
     expect(text).toContain('Заявку видят администратор Ведара и компании на витрине');
-    expect(text).toContain('Имя и телефон компания узнает, только когда возьмёт заявку');
+    expect(text).toContain('Имя и телефон получат туроператоры — партнёры Ведара, для связи по заявке');
     expect(text).toContain('Срок ответа мы не обещаем');
+  });
+
+  it('экран после отправки не обещает звонок, срок и предложение письмом', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/api/leads')
+      ? new Response(JSON.stringify({ success: true, id: 'lead-1' }), { status: 201, headers: { 'content-type': 'application/json' } })
+      : new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } }))));
+    const { container } = render(<RequestClient />);
+    fireEvent.change(document.getElementById('request-name') as HTMLInputElement, { target: { value: 'Тест Тестов' } });
+    fireEvent.change(document.getElementById('request-phone') as HTMLInputElement, { target: { value: '+79990000000' } });
+    fireEvent.click(document.getElementById('pd-consent-request') as HTMLInputElement);
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(screen.getByText('Заявка принята!')).toBeTruthy());
+    const text = flat(container.textContent);
+    for (const re of BROKEN_PROMISES) expect(text).not.toMatch(re);
+    expect(text).toContain('Ответят по телефону, который вы оставили');
   });
 });

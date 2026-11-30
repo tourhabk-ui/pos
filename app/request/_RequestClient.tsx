@@ -21,15 +21,20 @@ type State = 'idle' | 'sending' | 'done' | 'error';
  * На деле (POST /api/leads → lib/leads/create, lib/services/operators/
  * lead-processor.service, CLAUDE.md §23):
  *   - заявку без адресата видят администратор Ведара и компании на витрине;
- *     имя и телефон компания видит, только когда возьмёт заявку;
+ *   - имя и телефон уходят туроператорам — партнёрам Ведара: в кабинете они
+ *     скрыты до взятия, но добивка (app/api/cron/leads-followup) через 2 часа
+ *     шлёт их в MAX следующему оператору без взятия. Поэтому слова — те же,
+ *     что у галочки согласия на этой форме (PD_CONSENT_TEXT, «operators»),
+ *     а не «только когда возьмёт»;
  *   - ИИ разбирает пожелания и подбирает к заявке до трёх туров из каталога;
- *   - предложение человеку отправляет оператор или администратор
- *     (lib/leads/proposal-delivery), сам разбор ничего не отправляет.
+ *   - у заявки с этой страницы есть только телефон: предложение письмом или в
+ *     Telegram (lib/leads/proposal-delivery) ей не уходит, ответ — по
+ *     телефону. Срока ответа код не держит.
  */
 const STEPS = [
   { n: 1, label: 'Заявку видят администратор Ведара и компании на витрине' },
   { n: 2, label: 'ИИ подбирает к ней до трёх туров из каталога' },
-  { n: 3, label: 'Предложение отправляет человек: оператор или администратор' },
+  { n: 3, label: 'Ответ — по телефону, который вы оставили: от оператора или администратора' },
 ];
 
 export default function RequestClient() {
@@ -159,7 +164,7 @@ export default function RequestClient() {
                   <CheckCircle className="w-8 h-8 text-[var(--success)]" />
                 </div>
                 <p className="font-semibold text-[var(--text-primary)] mb-1">Заявка принята!</p>
-                <p className="text-sm text-[var(--text-muted)]">Её увидят администратор Ведара и компании на витрине. Ответит оператор или администратор.</p>
+                <p className="text-sm text-[var(--text-muted)]">Её увидят администратор Ведара и компании на витрине. Ответят по телефону, который вы оставили.</p>
                 <Link href="/" className="inline-block mt-5 text-sm text-[var(--ocean)] hover:underline">
                   Вернуться на главную
                 </Link>
@@ -207,7 +212,7 @@ export default function RequestClient() {
                   className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                   style={{ background: 'var(--accent)' }}>
                   <Send className="w-4 h-4" />
-                  {state === 'sending' ? 'Отправляю...' : 'Получить предложение'}
+                  {state === 'sending' ? 'Отправляю...' : 'Оставить заявку'}
                 </button>
               </form>
             )}
@@ -216,7 +221,7 @@ export default function RequestClient() {
           {/* Описание и шаги */}
           <div className="md:col-start-1 md:row-start-2">
             <p className="text-[var(--text-secondary)] text-base leading-relaxed mb-8 max-w-sm">
-              Имя и телефон компания узнает, только когда возьмёт заявку.
+              Имя и телефон получат туроператоры — партнёры Ведара, для связи по заявке.
               Срок ответа мы не обещаем.
             </p>
 
