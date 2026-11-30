@@ -52,6 +52,13 @@ export interface PlaceFaqInput {
   accessInfo: string | null;
   bestSeason: string | null;
   routes: AccessRoute[];
+  /** Фраза блока «на карте» (lib/seo/place-search-meta), чтобы FAQ не терял её. */
+  mapNote?: string | null;
+  /**
+   * Официальная страница условий или цены. В ответе «сколько стоит» цифр нет,
+   * только ссылка. Поля нет — вопроса нет.
+   */
+  officialTerms?: { url: string; label: string } | null;
   eco: { zone: string | null; permitRequired: boolean | null } | null;
   safety: {
     difficultyLevel: number | null;
@@ -90,13 +97,26 @@ export function placeFaq(p: PlaceFaqInput): FaqItem[] {
     eco: p.eco,
     toursCount: 0,
   });
-  const accessSentences = p.coordSource && UNSAYABLE_COORDS.has(p.coordSource) ? access.slice(1) : access;
+  const accessSentences = (p.coordSource && UNSAYABLE_COORDS.has(p.coordSource) ? access.slice(1) : access).slice();
+  const mapNote = p.mapNote?.trim();
+  if (mapNote && !accessSentences.join(' ').includes(mapNote)) {
+    accessSentences.push(withDot(mapNote));
+  }
   if (accessSentences.length > 0) {
     items.push({ question: `Как добраться до места ${name}?`, answer: accessSentences.join(' ') });
   }
 
   if (p.bestSeason?.trim()) {
     items.push({ question: `Когда лучше посещать место ${name}?`, answer: withDot(p.bestSeason) });
+  }
+
+  const termsUrl = p.officialTerms?.url?.trim();
+  const termsLabel = p.officialTerms?.label?.trim();
+  if (termsUrl && termsLabel) {
+    items.push({
+      question: `Сколько стоит посещение места ${name}?`,
+      answer: `Стоимость на этой странице не публикуем. Актуальные условия — ${termsLabel}: ${termsUrl}.`,
+    });
   }
 
   const d = p.safety.difficultyLevel;
