@@ -6,8 +6,10 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AI_POST_MIN_BODY_CHARS, aiPostBodyText, aiPostMaterials, aiPostShape, aiPostTooThin, kamchatkaDate, toJournalLayout,
+  AI_POST_MIN_BODY_CHARS, aiPostBodyText, aiPostMaterials, aiPostShape, aiPostTooThin,
+  endsWithFinishedSentence, kamchatkaDate, toJournalLayout,
 } from '@/lib/notifications/ai-post-shape';
+import { polishDigest } from '@/lib/text/digest-polish';
 
 /** Пост 26.09 в том виде, в каком он ушёл (без подвала). */
 const POST_2609 = `<b>AI-дайджест · 25 сентября</b>
@@ -220,5 +222,84 @@ describe('полнота материала без обязательного «
   it('обрывок 26.09 по-прежнему не материал: нет ссылки и нет законченного текста', () => {
     expect(aiPostMaterials(POST_2609)).toEqual([]);
     expect(aiPostTooThin(POST_2609)).toMatch(/0 полных материалов/);
+  });
+});
+
+const TRUNCATED_AFTER_LINK = `<b>AI-дайджест · 30 ноября</b>
+
+<b><a href="https://a/1">Первый</a></b>
+Sakana AI 2026-11-27 представила модель Namazu Small: 30 миллиардов параметров, база Nemotron 3 Nano.
+
+<b><a href="https://a/2">Второй</a></b>
+Компания выпустила новую версию инструмента, которая позв`;
+
+const HEADLINE_REPEAT = `<b>AI-дайджест · 30 ноября</b>
+
+<b><a href="https://a/1">Anthropic выпустила Claude Code 3.0 для всех</a></b>
+Anthropic выпустила Claude Code 3.0 для всех.
+
+<b><a href="https://a/2">OpenAI открыла новый API для агентов</a></b>
+openai открыла новый API для агентов!
+`;
+
+const LONG_DISCLAIMER = `<b>AI-дайджест · 30 ноября</b>
+
+<b><a href="https://a/1">Первый релиз</a></b>
+Подробностей нет: текст статьи недоступен в источнике.
+
+<b><a href="https://a/2">Второй релиз</a></b>
+Нет данных.
+`;
+
+const TITLE_PLUS_SUBSTANCE = `<b>AI-дайджест · 30 ноября</b>
+
+<b><a href="https://a/1">Anthropic выпустила Claude Code 3.0 для всех</a></b>
+Anthropic выпустила Claude Code 3.0 для всех. Доступ открыли без очереди, и лимиты запросов подняли в два раза.
+
+<b><a href="https://a/2">OpenAI открыла новый API для агентов</a></b>
+OpenAI открыла новый API для агентов. Документация уже в репозитории, ключ выдаётся в кабинете разработчика.
+`;
+
+describe('обрыв и пустое тело после снятия обязательного «Почему важно» (30.11)', () => {
+  it('обрыв после заголовка-ссылки — не материал, пост не выходит', () => {
+    expect(endsWithFinishedSentence('Компания выпустила новую версию инструмента, которая позв')).toBe(false);
+    expect(aiPostMaterials(TRUNCATED_AFTER_LINK).map((m) => m.title)).toEqual(['Первый']);
+    expect(aiPostTooThin(TRUNCATED_AFTER_LINK)).not.toBeNull();
+  });
+
+  it('после polishDigest оборванный хвост и оставшийся заголовок-ссылка уходят, выпуск не проходит', () => {
+    const { text, dropped } = polishDigest(TRUNCATED_AFTER_LINK);
+    expect(dropped.some((d) => /которая позв/.test(d))).toBe(true);
+    expect(text).not.toMatch(/которая позв/);
+    expect(text).not.toMatch(/href="https:\/\/a\/2"/);
+    expect(aiPostMaterials(text).map((m) => m.title)).toEqual(['Первый']);
+    expect(aiPostTooThin(text)).not.toBeNull();
+  });
+
+  it('тело, которое только повторяет заголовок — не материал (на main такие посты тоже не проходили)', () => {
+    const first = HEADLINE_REPEAT.split('\n\n')[1];
+    expect(aiPostBodyText(first, 'Anthropic выпустила Claude Code 3.0 для всех')).toBe('');
+    expect(aiPostMaterials(HEADLINE_REPEAT)).toEqual([]);
+    expect(aiPostTooThin(HEADLINE_REPEAT)).not.toBeNull();
+  });
+
+  it('длинная заглушка «текст недоступен» / «нет данных» — пустое тело (на main такие посты тоже не проходили)', () => {
+    expect(aiPostBodyText(LONG_DISCLAIMER.split('\n\n')[1], 'Первый релиз')).toBe('');
+    expect(aiPostMaterials(LONG_DISCLAIMER)).toEqual([]);
+    expect(aiPostTooThin(LONG_DISCLAIMER)).not.toBeNull();
+  });
+
+  it('повтор заголовка плюс отдельная суть на 40+ знаков — материал', () => {
+    expect(aiPostMaterials(TITLE_PLUS_SUBSTANCE).map((m) => m.title)).toEqual([
+      'Anthropic выпустила Claude Code 3.0 для всех',
+      'OpenAI открыла новый API для агентов',
+    ]);
+    expect(aiPostTooThin(TITLE_PLUS_SUBSTANCE)).toBeNull();
+    const first = TITLE_PLUS_SUBSTANCE.split('\n\n')[1];
+    const body = aiPostBodyText(first, 'Anthropic выпустила Claude Code 3.0 для всех');
+    expect(body.length).toBeGreaterThanOrEqual(AI_POST_MIN_BODY_CHARS);
+    expect(body).toMatch(/Доступ открыли/);
+    expect(body).not.toMatch(/Anthropic выпустила Claude Code 3\.0 для всех/i);
+    expect(endsWithFinishedSentence(body)).toBe(true);
   });
 });

@@ -55,9 +55,16 @@ function lineIsFinished(line: string): boolean {
   return /[.!?…»")\]]$/.test(text);
 }
 
-/** Строка — голый заголовок раздела: «<b>Камчатка</b>». */
+/**
+ * Строка — голый заголовок раздела («<b>Камчатка</b>») или заголовок-ссылка
+ * вёрстки «Журнал» («<b><a href="…">…</a></b>»). У таких строк нет точки,
+ * и это не обрыв: иначе порог «≥80% строк с пунктуацией» не набирается,
+ * и trimUnfinishedTail не отрезает оборванное тело после заголовка-ссылки.
+ */
 function isBareHeader(line: string): boolean {
-  return /^<b>[^<]*<\/b>$/i.test(line.trim());
+  const raw = line.trim();
+  if (/^<(b|strong)>[^<]*<\/\1>$/i.test(raw)) return true;
+  return /^<(b|strong)>\s*<a\s+href="[^"]+"[^>]*>[\s\S]*?<\/a>\s*<\/\1>$/i.test(raw);
 }
 
 /** Позиция последнего незакрытого тега или -1. */
@@ -102,7 +109,10 @@ export function trimUnfinishedTail(html: string): { text: string; dropped: strin
   // в этом выпуске пишет без точек, не должна терять последний пункт.
   const content = lines.filter((l, k) => k !== i && l.trim() && !isBareHeader(l));
   const finishedShare = content.length > 0 ? content.filter(lineIsFinished).length / content.length : 0;
-  const writesPunctuation = content.length >= 2 && finishedShare >= 0.8;
+  // Хватает одной законченной строки содержания: в «Журнале» у материала
+  // часто одно предложение, а заголовки-ссылки в содержание не входят.
+  // Две строки требовались, когда пункты и заголовки жили в одном потоке.
+  const writesPunctuation = content.length >= 1 && finishedShare >= 0.8;
   if (i !== -1 && writesPunctuation && !isBareHeader(lines[i]) && !lineIsFinished(lines[i])) {
     dropped.push(lines[i].trim());
     lines.splice(i);

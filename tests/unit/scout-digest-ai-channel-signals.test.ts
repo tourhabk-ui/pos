@@ -34,11 +34,18 @@ function item(over: Partial<AiChannelFeedItem> & { source: string; title?: strin
 }
 
 describe('feedDateForSignal', () => {
-  it('берёт UTC-день из ленты в виде ГГГГ-ММ-ДД, без выдумки', () => {
-    expect(feedDateForSignal('2026-11-28T15:40:00Z')).toBe('2026-11-28');
+  it('берёт камчатский день из ленты в виде ГГГГ-ММ-ДД, без выдумки', () => {
+    // 00:00 UTC = полдень на Камчатке, тот же календарный день.
+    expect(feedDateForSignal('2026-11-28T00:00:00Z')).toBe('2026-11-28');
     expect(feedDateForSignal(undefined)).toBeNull();
     expect(feedDateForSignal('')).toBeNull();
     expect(feedDateForSignal('позавчера')).toBeNull();
+  });
+
+  it('вечер UTC — уже следующие сутки на Камчатке, как у шапки выпуска', () => {
+    expect(feedDateForSignal('2026-11-28T11:59:00Z')).toBe('2026-11-28');
+    expect(feedDateForSignal('2026-11-28T12:00:00Z')).toBe('2026-11-29');
+    expect(feedDateForSignal('2026-11-28T15:40:00Z')).toBe('2026-11-29');
   });
 });
 
@@ -63,7 +70,7 @@ describe('formatAiChannelSignal', () => {
       source: 'Simon Willison',
       title: 'datasette-mcp 0.4',
       url: 'https://simonwillison.net/2026/Nov/27/datasette-mcp/',
-      publishedAt: '2026-11-27T12:00:00Z',
+      publishedAt: '2026-11-27T00:00:00Z',
       text: 'Выпуск 0.4 добавляет MCP-сервер.',
     });
     expect(text).toContain(`${AI_CHANNEL_FEED_DATE_LABEL} 2026-11-27`);

@@ -89,6 +89,37 @@ describe('оборванный хвост', () => {
     expect(text.endsWith('</a>')).toBe(true);
   });
 
+  it('вёрстка «Журнал»: обрыв после заголовка-ссылки отрезается вместе с оставшимся заголовком', () => {
+    const src = [
+      '<b>AI-дайджест · 30 ноября</b>',
+      '',
+      '<b><a href="https://a/1">Первый</a></b>',
+      'Sakana AI представила модель Namazu Small на базе Nemotron 3 Nano.',
+      '',
+      '<b><a href="https://a/2">Второй</a></b>',
+      'Компания выпустила новую версию инструмента, которая позв',
+    ].join('\n');
+    const { text, dropped } = trimUnfinishedTail(src);
+    expect(dropped.some((d) => /которая позв/.test(d))).toBe(true);
+    expect(dropped.some((d) => /href="https:\/\/a\/2"/.test(d))).toBe(true);
+    expect(text).toMatch(/Nemotron 3 Nano\.$/);
+    expect(text).not.toMatch(/которая позв/);
+    expect(text).not.toContain('https://a/2');
+  });
+
+  it('законченный пост в вёрстке «Журнал» не трогается', () => {
+    const src = [
+      '<b>AI-дайджест · 30 ноября</b>',
+      '',
+      '<b><a href="https://a/1">Первый</a></b>',
+      'Sakana AI представила модель Namazu Small на базе Nemotron 3 Nano.',
+      '',
+      '<b><a href="https://a/2">Второй</a></b>',
+      'leanprompt проверил 32 репозитория и нашёл 203 проблемы с кэшем промптов.',
+    ].join('\n');
+    expect(trimUnfinishedTail(src)).toEqual({ text: src, dropped: [] });
+  });
+
   it('polishDigest: сначала хвост, потом числа', () => {
     const { text, dropped } = polishDigest('<b>AI</b>\n- Совпали 1,702,790 граней.\n- Ещё один факт.\n- Оборван');
     expect(dropped).toEqual(['- Оборван']);

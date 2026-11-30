@@ -12,8 +12,10 @@
  *
  *  - материал — это блок поста с заголовком, содержательным текстом и ссылкой
  *    на источник. «Почему важно» необязателен (30.11): блок без него — всё
- *    ещё материал, если есть суть. Заголовок со ссылкой без текста или
- *    обрывок без ссылки — не материал;
+ *    ещё материал, если есть суть. Тело — не повтор заголовка и не заглушка
+ *    «текст недоступен»; оно кончается законченным предложением. Заголовок
+ *    со ссылкой без текста, обрывок на полуслове или тело из одного
+ *    заголовка — не материал;
  *  - выпуск — это минимум два материала. Один материал — не дайджест, а
  *    случайная новость под шапкой «дайджест»; такой день канал пропускает;
  *  - кнопки — только на материалы поста, подписанные его же русским
@@ -33,19 +35,103 @@ export interface AiMaterial {
 export const AI_POST_MIN_MATERIALS = 2;
 
 /**
- * Минимум видимых знаков тела материала (без заголовка, без метки
+ * Минимум видимых знаков тела материала, которых нет в заголовке (без метки
  * «Почему важно» и без «Читать →»). Два коротких предложения обычно
- * проходят; заголовок со ссылкой и одной репликой «Новость.» — нет.
+ * проходят; заголовок со ссылкой и одной репликой «Новость.», повтор
+ * заголовка или заглушка «текст недоступен» — нет.
  */
 export const AI_POST_MIN_BODY_CHARS = 40;
+
+/** Заглушки вместо текста статьи: в счёт тела не входят (30.11). */
+const EMPTY_DISCLAIMER_RX = /подробност(?:ей|и)\s+нет|текст(?:\s+статьи)?\s+недоступен(?:\s+в\s+источнике)?|нет\s+данных|статья\s+недоступна|материал\s+недоступен/giu;
 
 /** Выделенные фрагменты блока: <b> и <strong> — одно и то же для Telegram. */
 function boldParts(block: string): RegExpMatchArray[] {
   return [...block.matchAll(/<(b|strong)>([\s\S]*?)<\/\1>/g)];
 }
 
+/** Регистр, пунктуация и пробелы не различают повтор заголовка. */
+export function normalizeComparableText(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
- * Видимый текст тела блока: без заголовка, метки вывода и «Читать →».
+ * Тело кончается законченным предложением: `.!?…` или `...`,
+ * после них можно закрывающую кавычку или скобку (и наоборот: `».`).
+ */
+export function endsWithFinishedSentence(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  return /(?:[.!?…]|\.\.\.)[»“”"')\]]*$/u.test(t)
+    || /[»“”"')\]]+(?:[.!?…]|\.\.\.)$/u.test(t);
+}
+
+type TextToken = { kind: 'word' | 'sep'; raw: string; norm?: string };
+
+function tokenizeText(text: string): TextToken[] {
+  const out: TextToken[] = [];
+  const rx = /(\p{L}|\p{N})+|[^\p{L}\p{N}]+/gu;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(text)) !== null) {
+    if (/^[\p{L}\p{N}]+$/u.test(m[0])) out.push({ kind: 'word', raw: m[0], norm: m[0].toLowerCase() });
+    else out.push({ kind: 'sep', raw: m[0] });
+  }
+  return out;
+}
+
+/** Убирает все вхождения фразы без учёта регистра и пунктуации, слова целиком. */
+export function stripNormalizedPhrase(text: string, phrase: string): string {
+  const needle = normalizeComparableText(phrase).split(' ').filter(Boolean);
+  if (needle.length === 0) return text.trim();
+  const tokens = tokenizeText(text);
+  const wordAt: number[] = [];
+  tokens.forEach((t, i) => { if (t.kind === 'word') wordAt.push(i); });
+  const words = wordAt.map((i) => tokens[i].norm!);
+  const drop = new Set<number>();
+  for (let i = 0; i <= words.length - needle.length; i++) {
+    if (needle.every((w, k) => words[i + k] === w)) {
+      for (let k = 0; k < needle.length; k++) drop.add(wordAt[i + k]);
+    }
+  }
+  if (drop.size === 0) return text.replace(/\s+/g, ' ').trim();
+
+  let lastKept = -1;
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    if (tokens[i].kind === 'word' && !drop.has(i)) { lastKept = i; break; }
+  }
+  if (lastKept < 0) return '';
+
+  let out = '';
+  for (let i = 0; i <= lastKept; i++) {
+    if (tokens[i].kind === 'word' && drop.has(i)) continue;
+    out += tokens[i].raw;
+  }
+  // Знак конца фразы, стоявший сразу за последним оставшимся словом.
+  let trail = '';
+  for (let i = lastKept + 1; i < tokens.length; i++) {
+    if (tokens[i].kind === 'word') break;
+    trail += tokens[i].raw;
+  }
+  const punct = trail.match(/(?:[.!?…]|\.\.\.)[»“”"')\]]*/u)?.[0]
+    ?? trail.match(/[»“”"')\]]+(?:[.!?…]|\.\.\.)/u)?.[0]
+    ?? '';
+  return (out + punct).replace(/\s+/g, ' ').trim();
+}
+
+function stripEmptyDisclaimers(text: string): string {
+  EMPTY_DISCLAIMER_RX.lastIndex = 0;
+  if (!EMPTY_DISCLAIMER_RX.test(text)) return text;
+  EMPTY_DISCLAIMER_RX.lastIndex = 0;
+  const stripped = text.replace(EMPTY_DISCLAIMER_RX, ' ').replace(/\s+/g, ' ').trim();
+  const substance = stripped.replace(/^[:;.,\-–—\s]+|[:;.,\-–—\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (!substance) return '';
+  // Предложение на месте — его конечную точку не трогаем, только дыры от заглушки слева.
+  return stripped.replace(/^[:;.,\-–—\s]+/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Видимый текст тела блока: без заголовка (в любом регистре и пунктуации),
+ * без заглушек «текст недоступен», метки вывода и «Читать →».
  * Материалы поста — блоки с заголовком, этим телом и ссылкой; шапка
  * «AI-дайджест · …» и необязательная цитата-хвост материалами не считаются.
  */
@@ -54,10 +140,12 @@ export function aiPostBodyText(block: string, title: string): string {
   if (title) {
     const at = text.indexOf(title);
     if (at >= 0) text = text.slice(0, at) + text.slice(at + title.length);
+    text = stripNormalizedPhrase(text, title);
   }
   text = text.replace(/Почему важно\s*:?/gi, ' ');
   text = text.replace(/Читать\s*→/gi, ' ');
-  return text.replace(/\s+/g, ' ').trim();
+  text = text.replace(/\s+/g, ' ').trim();
+  return stripEmptyDisclaimers(text);
 }
 
 export function aiPostMaterials(html: string): AiMaterial[] {
@@ -69,7 +157,7 @@ export function aiPostMaterials(html: string): AiMaterial[] {
     const title = titles[0];
     const href = block.match(/<a\s+href="([^"]+)"/i)?.[1];
     const body = title ? aiPostBodyText(block, title) : '';
-    if (title && href && body.length >= AI_POST_MIN_BODY_CHARS) {
+    if (title && href && body.length >= AI_POST_MIN_BODY_CHARS && endsWithFinishedSentence(body)) {
       out.push({ title, url: decodeHtmlEntities(href) });
     }
   }

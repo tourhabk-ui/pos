@@ -278,14 +278,17 @@ export const AI_CHANNEL_FEED_DATE_LABEL = 'Дата публикации (лен
 export const AI_CHANNEL_MAX_ITEMS = 3;
 
 /**
- * Календарная дата ленты для сигнала — UTC-день publishedAt, вид ГГГГ-ММ-ДД.
- * Разобрать нельзя — null, дату не выдумываем.
+ * Календарная дата ленты для сигнала — камчатский день publishedAt,
+ * вид ГГГГ-ММ-ДД. Тот же пояс, что и шапка выпуска (kamchatkaDate):
+ * UTC-день расходился бы с шапкой (вечером UTC на Камчатке уже следующие
+ * сутки). Разобрать нельзя — null, дату не выдумываем.
  */
 export function feedDateForSignal(publishedAt: string | undefined): string | null {
   if (!publishedAt) return null;
   const t = Date.parse(publishedAt);
   if (!Number.isFinite(t)) return null;
-  return new Date(t).toISOString().slice(0, 10);
+  const day = new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Kamchatka' });
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
 }
 
 /**
