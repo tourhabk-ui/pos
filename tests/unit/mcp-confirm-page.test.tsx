@@ -50,7 +50,13 @@ describe('хранилище отложенных заявок', () => {
     // Тексты согласия — те, что дал проход исполнителя, хранятся при заявке.
     expect(insert[1]).toContainEqual(['stay', 'operators']);
     // Просроченные заявки уносят ПД с собой — удаляются перед записью новой.
-    expect(String(h.query.mock.calls[0]![0])).toMatch(/DELETE FROM mcp_pending_requests WHERE expires_at < NOW\(\)/);
+    expect(String(h.query.mock.calls[0]![0])).toMatch(/DELETE FROM mcp_pending_requests\s+WHERE expires_at < NOW\(\)/);
+    // Шаг воронки «черновик собран» (#3951): инструмент и дверь, без имени,
+    // телефона и токена.
+    const step = h.query.mock.calls.find((c) => /INSERT INTO funnel_events/.test(String(c[0])))!;
+    expect(step[1]).toEqual(['agent_draft_created', 'create_lead', null, false, null, 'mcp']);
+    expect(JSON.stringify(step[1])).not.toMatch(/Тест|\+7|черновик/);
+    expect(JSON.stringify(step[1])).not.toContain(token);
     expect(confirmPageUrl(token!)).toBe(`https://vedarai.ru/confirm#${token}`);
   });
 
@@ -62,7 +68,7 @@ describe('хранилище отложенных заявок', () => {
   it('забрать — один запрос, который отмечает отправку и стирает аргументы', async () => {
     h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_lead', args: { name: 'Тест' }, plan_revision: null, via: 'a2a' }] });
     const c = await claimPendingRequest(TOKEN);
-    expect(c).toEqual({ kind: 'claimed', tool: 'create_lead', args: { name: 'Тест' }, planRevision: null, via: 'a2a' });
+    expect(c).toEqual({ kind: 'claimed', tool: 'create_lead', args: { name: 'Тест' }, planRevision: null, via: 'a2a', isSelf: false });
     const sql = String(h.query.mock.calls[0]![0]);
     expect(sql).toMatch(/SET sent_at = NOW\(\), args = '\{\}'::jsonb/);
     expect(sql).toMatch(/sent_at IS NULL AND expires_at > NOW\(\)/);

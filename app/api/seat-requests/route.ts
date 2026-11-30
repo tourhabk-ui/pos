@@ -10,6 +10,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
@@ -67,6 +68,7 @@ export async function POST(req: NextRequest) {
     pdConsent: consent,
     referralCode: d.referral_code ?? null,
     source: d.source,
+    isSelf: isSelfVisit(req.headers.get('cookie')),
   });
 
   if (!result.ok) {

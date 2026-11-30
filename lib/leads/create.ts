@@ -16,6 +16,25 @@ import { AGENT_CONSENT_SOURCE } from '@/lib/mcp/request-status';
 import { planFingerprint } from '@/lib/leads/plan-fingerprint';
 import { currentLeadEntry } from '@/lib/leads/entry-context';
 import { NOT_CLIENT_CANCELLED_SQL } from '@/lib/leads/client-cancelled';
+import { recordFunnelEvent } from '@/lib/funnel/record';
+import type { FunnelRequestKind } from '@/lib/funnel/steps';
+import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
+
+/**
+ * Вид заявки для учёта воронки (#3951) — по роду, который лид уже несёт в
+ * source_data.kind (его ставят прокат, машина и часть поездки у менеджера).
+ * Без рода, но с туром (`tour_id`: заявка на тур от агента, вопрос о дате со
+ * страницы тура) — тур. Иначе — подбор.
+ */
+export function leadRequestKind(sourceData: Record<string, unknown> | null | undefined): FunnelRequestKind {
+  const kind = sourceData?.kind;
+  if (kind === 'car_rental') return 'rental';
+  if (kind === 'charter') return 'charter';
+  if (kind === TRIP_MANAGER_LEAD_KIND) return 'trip';
+  const tourId = sourceData?.tour_id;
+  if ((typeof tourId === 'number' && Number.isFinite(tourId)) || (typeof tourId === 'string' && tourId.trim() !== '')) return 'tour';
+  return 'lead';
+}
 
 /** Копия source_data без служебных ключей; без них — тот же объект, пустота — пустота. */
 function withoutKeys(data: Record<string, unknown> | undefined, keys: string[]): Record<string, unknown> | undefined {
@@ -263,6 +282,19 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
 
   // Лид оператора — его клиент в CRM (#2325); отказ CRM заявку не роняет.
   if (leadId) await linkContactQuietly('lead', leadId);
+
+  // Шаг воронки «заявка записана» (#3951) — только новой заявке: дубль выше
+  // вернул прежний лид и второго события не даёт. Без ПД: вид, дверь (канал)
+  // и маршрут. Запись не бросает — заявка от учёта не зависит.
+  if (leadId) {
+    await recordFunnelEvent({
+      step: 'request_submitted',
+      kind: leadRequestKind(source_data),
+      door: sourceChannel,
+      entityId: route_id ?? null,
+      isSelf: is_self === true,
+    });
+  }
 
   // ── 5. Уведомление админу (fire-and-forget) ─────────────────────────────
   // Пропускаем для низкого качества — не спамим

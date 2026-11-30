@@ -10,11 +10,34 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Users, Plug, Network, MessageCircle, AlertTriangle, ArrowUpRight } from 'lucide-react';
+import { Users, Plug, Network, MessageCircle, AlertTriangle, ArrowUpRight, Inbox, FileText } from 'lucide-react';
 import type { DaySummary, Metric } from '@/lib/analytics/day-summary-types';
+import { FUNNEL_REQUEST_KIND_RU, type FunnelRequestKind } from '@/lib/funnel/steps';
+
+/**
+ * Строка видов заявки: «бронь тура 2 · жильё 1». Неизвестный вид — как есть,
+ * без перевода: выдумывать имя ему нечем (§4.0).
+ */
+export function requestKindLine(byKind: Record<string, number>): string {
+  return Object.entries(byKind)
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${FUNNEL_REQUEST_KIND_RU[k as FunnelRequestKind] ?? k} ${n}`)
+    .join(' · ');
+}
+
+/** «учёт с 01.12» — до этого дня заявок другого вида не считали, и ноль раньше не факт. */
+export function requestsSinceLine(since: string | null): string {
+  if (!since) return 'учёт ещё не записал ни одной заявки';
+  const [, m, d] = since.split('-');
+  return `учёт видов заявки с ${d}.${m}`;
+}
 
 export { surfaceLine } from '@/lib/kuzmich/chat-source';
 import { surfaceLine } from '@/lib/kuzmich/chat-source';
+
+/** Ответ без поля (прежний сервер) — не ноль, а «не загрузилось» (§4.0). */
+const NOT_LOADED = { ok: false as const, error: 'не загрузилось' };
 
 interface Tile {
   key: string;
@@ -132,6 +155,31 @@ export default function DaySummaryStrip() {
         };
       },
     },
+    {
+      // Заявки всех видов (#3951). Свои и тестовые — отдельным числом, не в общем.
+      key: 'requests', label: 'Заявки', href: '/hub/admin/traffic', Icon: Inbox, metric: data.requests ?? NOT_LOADED,
+      value: (m) => {
+        const x = m as Extract<DaySummary['requests'], { ok: true }>;
+        return {
+          today: x.today.total, yesterday: x.yesterday.total,
+          sub: [
+            requestKindLine(x.today.by_kind) || 'заявок нет',
+            `через агентов ${x.today.by_agents} · свои и тестовые ${x.today.own}`,
+            requestsSinceLine(x.today.since),
+          ].join('\n'),
+        };
+      },
+    },
+    {
+      key: 'drafts', label: 'Черновики агентов', href: '/hub/admin/mcp', Icon: FileText, metric: data.drafts ?? NOT_LOADED,
+      value: (m) => {
+        const x = m as Extract<DaySummary['drafts'], { ok: true }>;
+        return {
+          today: x.today.created, yesterday: x.yesterday.created,
+          sub: `собрано · открыто ${x.today.opened} · отправлено ${x.today.sent} · истекло ${x.today.expired}`,
+        };
+      },
+    },
   ];
 
   return (
@@ -140,13 +188,15 @@ export default function DaySummaryStrip() {
         <h2 className="text-sm font-semibold text-[var(--text-primary)]">За сутки по Камчатке</h2>
         <button type="button" onClick={load} className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]">обновить</button>
       </div>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
         {tiles.map((t) => <TileView key={t.key} t={t} />)}
       </div>
       <p className="text-[10px] text-[var(--text-muted)]">
         Сегодня — с полуночи по Камчатке до этой минуты. Люди — разные посетители без ботов и ваших заходов; кто
         заходил и до, и после полудня, считается дважды (суточный отпечаток). MCP и A2A — без ваших вызовов и проверок,
-        A2A без чтения визитки. Кузьмич — ответы на всех входах, ваши разговоры с ним в числе.
+        A2A без чтения визитки. Кузьмич — ответы на всех входах, ваши разговоры с ним в числе. Заявки — брони туров и
+        записанные заявки остальных видов, без ваших и тестовых. Черновики — заявки, собранные ИИ-агентом: сколько
+        человек открыл, отправил и сколько истекло без отправки.
       </p>
     </section>
   );

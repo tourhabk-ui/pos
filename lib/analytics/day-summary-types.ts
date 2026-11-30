@@ -13,4 +13,14 @@ export interface DaySummary {
   mcp: Metric<{ calls: number; callers: number }>;
   a2a: Metric<{ requests: number; callers: number }>;
   kuzmich: Metric<{ answers: number; by_surface: Record<string, number> }>;
+  /**
+   * Заявки всех видов (#3951): брони тура и записанные заявки остальных видов
+   * по шагам воронки. `total` — без своих и тестовых, они в `own`.
+   * `by_kind` — вид (tour, seat, lead, trip, charter, rental, stay) → число;
+   * `by_agents` — из них через MCP и A2A. `since` — день первого записанного
+   * шага «заявка записана»: до него учёта не было, и ноль раньше — не факт.
+   */
+  requests: Metric<{ total: number; own: number; by_kind: Record<string, number>; by_agents: number; since: string | null }>;
+  /** Черновики заявок ИИ-агентов: собрано, открыто человеком, отправлено, истекло — без своих. */
+  drafts: Metric<{ created: number; opened: number; sent: number; expired: number }>;
 }
