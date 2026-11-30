@@ -310,7 +310,7 @@ export async function POST(request: NextRequest) {
     // Стоп расхода на ИИ за сутки — не сбой, а лимит (#3961). До 01.12 он
     // уходил «Failed to auto-fill tour» с кодом 500.
     if (isDailyBudgetStopped(error)) {
-      return NextResponse.json({ error: OPERATOR_AI_DAILY_LIMIT_TEXT, code: 'ai_daily_limit' }, { status: 503 });
+      return NextResponse.json({ error: OPERATOR_AI_DAILY_LIMIT_TEXT }, { status: 503 });
     }
     if (error instanceof SyntaxError) {
       return NextResponse.json(

@@ -142,3 +142,99 @@ describe('кабинет оператора называет лимит слов
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('админский импорт паспортов: стоп посреди партии', () => {
+  it('записанное остаётся в ответе и уходит в IndexNow, остальное названо необработанным', async () => {
+    vi.resetModules();
+    const updates: unknown[][] = [];
+    const ping = vi.fn();
+    vi.doMock('@/lib/auth/middleware', () => ({ requireAdmin: vi.fn(async () => ({ userId: 'a-1', role: 'admin' })) }));
+    vi.doMock('@/lib/seo/indexnow', () => ({ pingRoutesChanged: ping }));
+    vi.doMock('@/lib/scraping/brightdata', () => ({ fetchViaBrightData: vi.fn(async () => null) }));
+    vi.doMock('@/lib/db-pool', () => ({
+      pool: {
+        query: vi.fn(async (sql: string, params: unknown[]) => {
+          if (/FROM kamchatka_routes/.test(sql)) {
+            return { rows: [1, 2, 3].map((id) => ({ id, view_id: String(id), title: `Маршрут ${id}`, source_url: `https://example.test/route_passports/${id}.pdf`, slug: `r-${id}` })) };
+          }
+          if (/UPDATE kamchatka_routes/.test(sql)) updates.push(params);
+          return { rows: [], rowCount: 0 };
+        }),
+      },
+    }));
+    let calls = 0;
+    vi.doMock('@/lib/ai/providers', () => ({
+      callGeminiPDF: vi.fn(async () => {
+        calls += 1;
+        if (calls === 2) throw new DailyBudgetStopped();
+        return '{"description":"Описание маршрута по паспорту","distance_km":12}';
+      }),
+    }));
+    fetchMock.mockImplementation(async () => new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 }));
+    try {
+      const { POST } = await import('@/app/api/admin/import/route-passports/route');
+      const res = await POST(new NextRequest('http://localhost/api/admin/import/route-passports', {
+        method: 'POST', body: JSON.stringify({ batch: 3 }),
+      }));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.enriched).toBe(1);
+      expect(body.not_processed).toBe(2);
+      expect(body.message).toMatch(/Лимит ИИ на сегодня исчерпан/);
+      expect(updates).toHaveLength(1);
+      expect(ping).toHaveBeenCalledWith(['r-1']);
+    } finally {
+      for (const m of ['@/lib/ai/providers', '@/lib/db-pool', '@/lib/auth/middleware', '@/lib/seo/indexnow', '@/lib/scraping/brightdata']) vi.doUnmock(m);
+      vi.resetModules();
+    }
+  });
+});
+
+describe('агент оператора: «заполни тур N» при стопе', () => {
+  it('отвечает словами лимита кабинета, а не текстом Кузьмича для туриста', async () => {
+    vi.resetModules();
+    vi.doMock('@/lib/operators/team-access', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@/lib/operators/team-access')>()),
+      operatorAccess: vi.fn(async () => ({ kind: 'owner', partnerId: 'p-1' })),
+    }));
+    vi.doMock('@/app/api/operator/tours/auto-fill-ai/route', () => ({
+      runAutoFillAI: vi.fn(async () => { throw new DailyBudgetStopped(); }),
+    }));
+    const { OperatorAgency } = await import('@/lib/agents/agencies/operator-agency');
+    const ctx = {
+      user: { userId: 'u-1', role: 'operator' },
+      task: {}, platform: { routesCount: 0, activeOperators: 0, toursCount: 0 },
+      execution: { agentName: 't', startedAt: new Date() },
+    } as unknown as Parameters<InstanceType<typeof OperatorAgency>['fillAI']>[0];
+    try {
+      const r = await new OperatorAgency().fillAI(ctx, 'заполни тур 42');
+      expect(r.response).toBe(OPERATOR_AI_DAILY_LIMIT_TEXT);
+    } finally {
+      vi.doUnmock('@/lib/operators/team-access');
+      vi.doUnmock('@/app/api/operator/tours/auto-fill-ai/route');
+      vi.resetModules();
+    }
+  });
+});
+
+describe('расход нативного Gemini в числа книг', () => {
+  it('размышления оплачиваются как выход и складываются в него', async () => {
+    const { geminiUsage } = await import('@/lib/ai/providers');
+    expect(geminiUsage({ promptTokenCount: 3000, candidatesTokenCount: 400, thoughtsTokenCount: 2500 }))
+      .toEqual({ promptTokens: 3000, completionTokens: 2900, cacheReadTokens: null, outputNamed: true });
+  });
+
+  it('выход не назван — вход всё равно в книге, с пометкой нижней границы', async () => {
+    const { geminiUsage } = await import('@/lib/ai/providers');
+    expect(geminiUsage({ promptTokenCount: 3000 }))
+      .toEqual({ promptTokens: 3000, completionTokens: 0, cacheReadTokens: null, outputNamed: false });
+  });
+
+  it('кэш — своей колонкой; входа нет — «не знаю»', async () => {
+    const { geminiUsage } = await import('@/lib/ai/providers');
+    expect(geminiUsage({ promptTokenCount: 3000, candidatesTokenCount: 10, cachedContentTokenCount: 1000 }))
+      .toEqual({ promptTokens: 2000, completionTokens: 10, cacheReadTokens: 1000, outputNamed: true });
+    expect(geminiUsage({ candidatesTokenCount: 10 })).toBeNull();
+    expect(geminiUsage(undefined)).toBeNull();
+  });
+});

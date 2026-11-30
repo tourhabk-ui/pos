@@ -121,7 +121,7 @@ export async function POST(
   } catch (error) {
     // Стоп расхода на ИИ за сутки — не сбой, а лимит (#3961): называем его.
     if (isDailyBudgetStopped(error)) {
-      return NextResponse.json({ success: false, error: OPERATOR_AI_DAILY_LIMIT_TEXT, code: 'ai_daily_limit' }, { status: 503 });
+      return NextResponse.json({ success: false, error: OPERATOR_AI_DAILY_LIMIT_TEXT }, { status: 503 });
     }
     return NextResponse.json(
       { success: false, error: 'Ошибка генерации тегов' },
