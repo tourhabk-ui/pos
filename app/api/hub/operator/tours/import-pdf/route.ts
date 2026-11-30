@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/auth/middleware';
 import { callGeminiPDF } from '@/lib/ai/providers';
+import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -140,6 +141,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, data: result });
   } catch (error) {
+    // Стоп расхода на ИИ за сутки — не сбой, а лимит (#3961): называем его.
+    if (isDailyBudgetStopped(error)) {
+      return NextResponse.json({ success: false, error: OPERATOR_AI_DAILY_LIMIT_TEXT, code: 'ai_daily_limit' }, { status: 503 });
+    }
     const msg = error instanceof Error ? error.message : 'Unknown error';
     return NextResponse.json(
       { success: false, error: 'Ошибка обработки файла', details: process.env.NODE_ENV === 'development' ? msg : undefined },

@@ -4824,6 +4824,46 @@ export async function callGeminiTranscribe(
   return { ok: false, reason: 'unavailable', detail: failures.join('; ') || 'ступеней не осталось' };
 }
 
+/**
+ * Расход разбора PDF — в книги (#3961). Провайдер не назвал токены — «не
+ * знаю» в лог с именем пути, а не строка с нулями (§4.0).
+ */
+function logPdfUsage(model: string, prompt: unknown, completion: unknown): void {
+  if (typeof prompt !== 'number' || typeof completion !== 'number') {
+    console.warn(`[llm-usage] разбор PDF: провайдер не отдал usage (${model}) — расход не учтён`);
+    return;
+  }
+  logLLMUsage(model, { prompt_tokens: prompt, completion_tokens: completion }).catch((e) => {
+    console.error('[llm-usage] разбор PDF: учёт не записан', model, e instanceof Error ? e.message : e);
+  });
+}
+
+/**
+ * Ворота прямого вызова провайдера мимо водопада (#3961): теги фото
+ * (lib/ai/image-tagger) зовут Anthropic сами, и стоп их не видел. Те же
+ * ворота, что у разбора PDF: в фоне — фоновый стоп с его освобождёнными
+ * агентами, вне фона (кабинет оператора, админка) — общий дневной стоп.
+ * Решение о стопе остаётся в daily-spend-gate; здесь только вход к нему.
+ */
+export async function assertDirectProviderBudget(): Promise<void> {
+  await assertBackgroundLlmBudget();
+  if (currentAgentId() === null) await assertDailyLlmBudget();
+}
+
+/**
+ * Расход зрения (теги фото тура, lib/ai/image-tagger) — в книги (#3961).
+ * Anthropic отдаёт `usage.input_tokens` / `usage.output_tokens`. false —
+ * провайдер usage не отдал, и вызывающий говорит это вслух.
+ */
+export async function logVisionUsage(model: string, usage: unknown): Promise<boolean> {
+  const u = (usage ?? null) as { input_tokens?: unknown; output_tokens?: unknown } | null;
+  const prompt = typeof u?.input_tokens === 'number' ? u.input_tokens : 0;
+  const completion = typeof u?.output_tokens === 'number' ? u.output_tokens : 0;
+  if (prompt + completion === 0) return false;
+  await logLLMUsage(`anthropic:${model}`, { prompt_tokens: prompt, completion_tokens: completion });
+  return true;
+}
+
 // ── Gemini PDF Extraction via OpenRouter ──────────────────────
 // Принимает PDF как base64, возвращает текст с извлечёнными данными.
 // Используется для импорта туров из PDF-документов операторов.
@@ -4834,6 +4874,10 @@ export async function callGeminiPDF(
   // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
   // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
   await assertBackgroundLlmBudget();
+  // Вне фона — общий дневной стоп, как у трёх входов водопада (#3961): разбор
+  // PDF из кабинета оператора и админки шёл мимо стопа, потому что фоновые
+  // ворота вне фонового контекста ничего не делают.
+  if (currentAgentId() === null) await assertDailyLlmBudget();
   // Приоритет 1: нативный Google Gemini API (стабилен с сервера, нативно читает PDF).
   // Модель — по /models: хардкод gemini-2.0-flash снят с эксплуатации (404, 04.09).
   const geminiKey = getGeminiKey();
@@ -4858,6 +4902,9 @@ export async function callGeminiPDF(
       );
       if (res.ok) {
         const data = await res.json();
+        // Расход — в книги (#3961): до 01.12 разбор PDF в llm_usage_log не
+        // попадал, и дневной итог его не видел.
+        logPdfUsage(`google/${pdfModel}`, data?.usageMetadata?.promptTokenCount, data?.usageMetadata?.candidatesTokenCount);
         const text: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text?.trim()) return text.trim();
       }
@@ -4895,6 +4942,7 @@ export async function callGeminiPDF(
     });
     if (!res.ok) return null;
     const data = await res.json();
+    logPdfUsage('google/gemini-2.0-flash-001', data?.usage?.prompt_tokens, data?.usage?.completion_tokens);
     const text: string | undefined = data?.choices?.[0]?.message?.content;
     return text?.trim() || null;
   } catch { return null; }
