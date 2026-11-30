@@ -25,6 +25,7 @@ import { pool } from '@/lib/db-pool';
 import type { RouteSignals, Acc } from '@/lib/routes/go-verdict';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL } from '@/lib/services/safety/alert-place-scope';
+import { alertLineWithQuakeDepth } from '@/lib/safety/quake-depth';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { PARK_STATUS_FRESH_HOURS, routeParkStatus, type ParkRouteStatus } from '@/lib/parks/park-route-status';
@@ -123,7 +124,11 @@ export function isInSeason(season: string | null, month: number): boolean | null
 
 interface RouteRow { id: string | null; zone: string | null; season: string | null; lat: string | null; lng: string | null; title?: string | null }
 interface PointRow { zone: string | null; lat: string | null; lng: string | null }
-interface AlertRow { title: string; severity: number | null; alert_type: string | null; zonal: boolean | null }
+interface AlertRow {
+  title: string; severity: number | null; alert_type: string | null; zonal: boolean | null;
+  /** Глубина очага (NUMERIC приходит строкой); у дорожных ограничений её нет. */
+  depth_km?: string | number | null;
+}
 interface VolcanoRow { name: string; acc: string }
 interface ClosureRow { name: string; reason: string | null }
 
@@ -310,7 +315,7 @@ async function loadAlerts(
                  SELECT NULL::float8, NULL::float8 WHERE NOT EXISTS (SELECT 1 FROM anchor)
                ) a
        )
-       SELECT ea.title, ea.severity::int AS severity, ea.alert_type,
+       SELECT ea.title, ea.severity::int AS severity, ea.alert_type, ea.depth_km,
               -- Пришёл ли алерт к маршруту только по зоне (решение владельца
               -- 03.10, #2195): такой уровня 2 даёт «Осторожно», а не «нет».
               -- Прямой запрет туристам зональным не считается. Признак тот
@@ -319,7 +324,7 @@ async function loadAlerts(
          FROM external_alerts ea
          JOIN ark ON (${ALERT_MATCH_SQL})
         WHERE (ea.expires_at IS NULL OR ea.expires_at > ${UTC_WALL_NOW_SQL})
-        GROUP BY ea.id, ea.title, ea.severity, ea.alert_type, ea.created_at
+        GROUP BY ea.id, ea.title, ea.severity, ea.alert_type, ea.depth_km, ea.created_at
         ORDER BY severity DESC NULLS LAST, ea.created_at DESC
         LIMIT 50`,
       [zones, lats, lngs, routeId],
@@ -341,7 +346,10 @@ async function loadAlerts(
       if (key === '' || seen.has(key)) continue;
       seen.add(key);
       out.push({
-        title: r.title,
+        // Землетрясение с записанной глубиной очага называется с ней (#3904):
+        // та же строка, что пересчёт статуса пишет месту. Дописывается после
+        // отсева дублей — отпечаток считается по заголовку, как раньше.
+        title: alertLineWithQuakeDepth(r.title, r.alert_type, r.depth_km),
         severity: Number.isFinite(Number(r.severity)) && r.severity !== null
           ? Number(r.severity)
           : SEVERITY_WHEN_UNSET,
