@@ -1,13 +1,13 @@
 import type { Metadata } from 'next';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { LANDING_OG_LOCALE, landingAlternates, type QueryLanding } from '@/lib/seo/query-landings';
-import { landingLead, landingTitle, type LandingSummary } from '@/lib/seo/query-landing-view';
+import { landingMetaDescription, landingTitle, type LandingSummary } from '@/lib/seo/query-landing-view';
 
 /**
  * Метаданные посадочной: свой title/description, canonical, hreflang только у
  * группы. С `summary` (туры страницы прочитаны и есть) заголовок и описание
- * несут числа из базы — сколько туров, цена «от», годы свободных дат; без неё
- * — прежние слова без чисел.
+ * несут число туров (и компаний) из базы — без цены и годов (Сыщик 30.11);
+ * без неё — прежние слова без чисел.
  */
 export function landingMetadata(
   l: QueryLanding,
@@ -17,7 +17,7 @@ export function landingMetadata(
   const self = `${site}${l.path}`;
   const languages = landingAlternates(l, site);
   const title = landingTitle(l, summary);
-  const description = landingLead(l, summary) ?? l.description;
+  const description = landingMetaDescription(l, summary) ?? l.description;
   return {
     // absolute: шаблон корневого layout дописал бы « | Ведар» к чужому языку.
     title: { absolute: title },
