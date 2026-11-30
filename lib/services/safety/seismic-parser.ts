@@ -17,7 +17,7 @@ import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { appendSafetyEvent, hashPayload } from '@/lib/safety/ledger';
 import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
-import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningHours } from '@/lib/safety/dated-warning';
+import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningMatch } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
 import { KRAI_SOUTH_ZONE, namesKraiSouth } from '@/lib/safety/krai-south';
@@ -2173,14 +2173,41 @@ function withoutCoarseVolcanoBan(whole: SeismicEvent | null, extras: SeismicEven
 }
 
 /**
- * Срок предупреждения, продлённый сроком из текста поста («до вечера
- * 1 декабря», «по 2 декабря» — lib/safety/dated-warning, 01.12). Только
- * больше, никогда меньше. Потолок запрета (48 ч) — как у датированного поста.
+ * Срок, названный словами в посте («до вечера 1 декабря», «по 2 декабря» —
+ * lib/safety/dated-warning, 01.12). Фразы о дорогах из поиска убраны:
+ * «движение закрыто с 30 ноября по 4 декабря» — срок ремонта, а не явления.
  */
-function extendedByUntil(hours: number, postText: string, publishedAt: Date): number {
-  const until = untilWarningHours(postText, publishedAt);
-  if (until === null) return hours;
-  return Math.max(hours, addressesTouristsWithBan(postText) ? Math.min(until, 48) : until);
+function postUntil(postText: string, publishedAt: Date): { end: Date; phrase: string } | null {
+  const warningText = postText
+    .split(/\n|(?<=[.!?])\s+/)
+    .filter((s) => !detectRoadRestriction(s))
+    .join('\n');
+  return untilWarningMatch(warningText, publishedAt);
+}
+
+/** Предел описания события — тот же, что у классификатора. */
+const EVENT_DESCRIPTION_MAX = 800;
+
+/**
+ * Продлить событие до срока из поста. Только больше, никогда меньше.
+ *
+ * Строка в базе должна нести тот же срок: пятиминутный проход сроков
+ * (dated-warning-cap) читает заголовок и записанное описание, а описание —
+ * это одна строка поста, обрезанная до 800 знаков. Если в нём срока нет,
+ * проход срезал бы продлённое обратно до «на N» из заголовка (независимая
+ * проверка 01.12). Поэтому срок дописывается в описание: «Срок по сообщению
+ * МЧС: до середины дня 2 декабря.» — слова самого МЧС, не догадка.
+ *
+ * Потолка запрета (48 ч) здесь нет: срок назвал автор предупреждения.
+ */
+function extendToPostUntil(ev: SeismicEvent, until: { end: Date; phrase: string }, publishedAt: Date): void {
+  const hours = Math.ceil((until.end.getTime() - publishedAt.getTime()) / 3_600_000);
+  if (hours <= ev.expires_hours) return;
+  ev.expires_hours = hours;
+  const own = untilWarningMatch(`${ev.title}\n${ev.description}`, publishedAt);
+  if (own && own.end.getTime() >= until.end.getTime()) return;
+  const note = ` Срок по сообщению МЧС: ${until.phrase}.`;
+  ev.description = `${ev.description.slice(0, EVENT_DESCRIPTION_MAX - note.length).trimEnd()}${note}`;
 }
 
 /**
@@ -2201,11 +2228,10 @@ export function classifyMchsItems(
   const events = classifyMchsItemsByLine(id, title, description, pubDate, link, sourcePrefix);
   const publishedAt = new Date(pubDate);
   if (Number.isNaN(publishedAt.getTime())) return events;
-  const postText = `${title}\n${description}`;
+  const until = postUntil(`${title}\n${description}`, publishedAt);
+  if (!until) return events;
   for (const ev of events) {
-    if ((DATED_WARNING_TYPES as readonly string[]).includes(ev.alert_type)) {
-      ev.expires_hours = extendedByUntil(ev.expires_hours, postText, publishedAt);
-    }
+    if ((DATED_WARNING_TYPES as readonly string[]).includes(ev.alert_type)) extendToPostUntil(ev, until, publishedAt);
   }
   return events;
 }
@@ -3220,9 +3246,8 @@ export function classifyMchsItem(
     const dated = datedWarningHours(title || description.slice(0, 200), publishedAt);
     // Потолок запрета (48 ч) остаётся в силе и для датированного поста.
     if (dated !== null) expires_hours = addressesTouristsWithBan(text) ? Math.min(dated, 48) : dated;
-    // Срок словами во всём тексте — «до вечера 1 декабря», «по 2 декабря»
-    // (01.12): только продлевает, короче не делает.
-    expires_hours = extendedByUntil(expires_hours, `${title}\n${description}`, publishedAt);
+    // Срок словами во всём тексте поста («до вечера 1 декабря») ставит
+    // обёртка classifyMchsItems — по всему посту, а не по строке (01.12).
   }
 
   // У постов ВК и МАХ заголовка нет — весь текст приходит в description. Пустой

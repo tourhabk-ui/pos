@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/database', () => ({ query: vi.fn() }));
 
 import { untilWarningEnd, untilWarningHours } from '@/lib/safety/dated-warning';
-import { classifyMchsItem, classifyMchsItems } from '@/lib/services/safety/seismic-parser';
+import { classifyMchsItems, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { capDatedWarnings } from '@/lib/services/safety/dated-warning-cap';
 import type { QueryFn } from '@/lib/services/safety/alert-prune';
 
@@ -108,9 +108,78 @@ describe('классификатор: пост 29.11 живёт до конца 
   });
 
   it('пост с заголовком (RSS) — срок из текста под заголовком тоже читается', () => {
-    const ev = classifyMchsItem('rss/1', 'Штормовое предупреждение', STORM_POST, PUB, LINK);
+    const [ev] = classifyMchsItems('rss/1', 'Штормовое предупреждение', STORM_POST, PUB, LINK);
     expect(ev?.alert_type).toBe('weather');
     expect(ev?.expires_hours).toBe(HOURS_TO_DEC_2);
+  });
+
+  it('срок дописан в описание строки словами МЧС — проход сроков его увидит', () => {
+    const lead = events.find((e) => e.title.startsWith('На Камчатке в акваториях'))!;
+    expect(lead.description.endsWith('Срок по сообщению МЧС: до середины дня 2 декабря.')).toBe(true);
+    expect(lead.description.length).toBeLessThanOrEqual(800);
+  });
+
+  it('дата ремонта дороги («закрыто с 30 ноября по 4 декабря») погоду не продлевает', () => {
+    const post = [
+      'По данным Камчатского ЦГМС, 29 ноября в Петропавловске-Камчатском и Елизовском районе ожидается сильный ветер с порывами до 30 метров в секунду, метель.',
+      'В Мильковском районе 29 ноября ожидается сильный снег.',
+      'В связи с ремонтом моста движение по автодороге Мильково — Ключи закрыто с 30 ноября по 4 декабря.',
+    ].join('\n');
+    const out = classifyMchsItems('max/road', '', post, PUB, LINK, 'mchs');
+    const weather = out.filter((e) => e.alert_type === 'weather');
+    expect(weather.length).toBeGreaterThan(0);
+    for (const e of weather) expect(e.expires_hours, e.title).toBeLessThanOrEqual(24);
+  });
+
+  it('запрет туристам в посте не срезает названный МЧС срок до 48 часов', () => {
+    const post = `${STORM_POST}\nТуристическим группам запрещается выход на маршруты.`;
+    const out = classifyMchsItems('max/ban', '', post, PUB, LINK, 'mchs');
+    for (const e of out.filter((x) => x.alert_type === 'weather')) expect(e.expires_hours, e.title).toBe(HOURS_TO_DEC_2);
+  });
+});
+
+/** Строка базы из события классификатора — как её пишет приём: описание до 800 знаков, срок от публикации. */
+function rowOf(ev: SeismicEvent, i: number, pub: string) {
+  return {
+    id: String(i), title: ev.title, description: ev.description.slice(0, 800),
+    created_at: pub, expires_at: new Date(Date.parse(pub) + ev.expires_hours * 3_600_000).toISOString(),
+  };
+}
+
+async function capRows(rows: ReturnType<typeof rowOf>[]) {
+  const updates: Array<{ ids: string[]; ends: string[] }> = [];
+  const q = (async (sql: string, params: unknown[]) => {
+    if (/^\s*SELECT/i.test(sql)) return { rows };
+    updates.push({ ids: params[0] as string[], ends: params[1] as string[] });
+    return { rows: [] };
+  }) as unknown as QueryFn;
+  await capDatedWarnings(q);
+  const cut = new Map<string, string>();
+  for (const u of updates) u.ids.forEach((id, k) => cut.set(id, u.ends[k]));
+  return rows.map((r) => cut.get(r.id) ?? r.expires_at);
+}
+
+describe('проход сроков на строках, которые пишет классификатор', () => {
+  it('RSS «…на 30 ноября» с полным постом: «до середины дня 2 декабря» после 800-го знака не теряется', async () => {
+    const out = classifyMchsItems('rss/2', 'Штормовое предупреждение на 30 ноября', STORM_POST, PUB, LINK);
+    expect(STORM_POST.indexOf('до середины дня 2 декабря')).toBeGreaterThan(800);
+    const [end] = await capRows(out.map((e, i) => rowOf(e, i, PUB)));
+    // Не раньше конца 2 декабря по Камчатке (12:00 UTC): прежний проход обрезал бы до 30 ноября.
+    expect(Date.parse(end)).toBeGreaterThanOrEqual(Date.parse(END_DEC_2));
+  });
+
+  it('пост MAX без заголовка: строка «…на 30 ноября» без срока в себе не режется ниже «до вечера 1 декабря»', async () => {
+    const post = [
+      'Экстренное предупреждение на 30 ноября: в Петропавловске-Камчатском ожидается сильный ветер с порывами до 30 метров в секунду и метель.',
+      'По данным Камчатского ЦГМС, на побережье Авачинского залива ожидается сильный снег.',
+      'Явление сохранится до вечера 1 декабря.',
+      'В связи с ремонтом моста движение по автодороге Мильково — Ключи закрыто с 30 ноября по 4 декабря.',
+    ].join('\n');
+    const out = classifyMchsItems('max/b', '', post, PUB, LINK, 'mchs');
+    const weather = out.filter((e) => e.alert_type === 'weather');
+    expect(weather.length).toBeGreaterThan(0);
+    const ends = await capRows(weather.map((e, i) => rowOf(e, i, PUB)));
+    for (const end of ends) expect(Date.parse(end)).toBeGreaterThanOrEqual(Date.parse('2026-12-01T12:00:00.000Z'));
   });
 });
 

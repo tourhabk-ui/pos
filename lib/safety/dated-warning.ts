@@ -121,7 +121,8 @@ export function datedWarningHours(title: string, publishedAt: Date): number | nu
  * Срок — конец названного дня по Камчатке, часы не угадываются. Дат несколько
  * — берётся самая поздняя из тех, что после публикации и не дальше недели.
  * Это ТОЛЬКО продление: вызывающий берёт больший из сроков, и найденная дата
- * никогда не делает срок короче (`Math.max` у классификатора).
+ * никогда не делает срок короче. Фразы о дорогах («закрыто с 30 ноября по 4
+ * декабря» — срок ремонта, а не явления) классификатор из поиска убирает.
  *
  * Голое «до N месяца» сюда не входит — его не просили (решение 01.12);
  * «с 30 ноября по 2 декабря» ловится словом «по».
@@ -132,20 +133,30 @@ const UNTIL_RE = new RegExp(
   'g',
 );
 
-/** Конец самого позднего дня «до … N месяца» / «по N месяца» после публикации и не дальше недели; нет — null. */
-export function untilWarningEnd(text: string, publishedAt: Date): Date | null {
+/**
+ * Самый поздний срок «до … N месяца» / «по N месяца» после публикации и не
+ * дальше недели: конец дня и сама фраза («до середины дня 2 декабря») — её
+ * классификатор дописывает в описание события, чтобы проход сроков видел тот
+ * же срок. Нет — null.
+ */
+export function untilWarningMatch(text: string, publishedAt: Date): { end: Date; phrase: string } | null {
   if (Number.isNaN(publishedAt.getTime())) return null;
   const published = publishedAt.getTime();
-  let latest: number | null = null;
+  let latest: { end: number; phrase: string } | null = null;
   for (const m of text.toLowerCase().matchAll(UNTIL_RE)) {
     const end = dayEndUtc(Number(m[1]), m[2], m[3], publishedAt);
     if (end === null) continue;
     const hours = (end - published) / 3_600_000;
     // Дата в прошлом не продлевает; дальше недели — скорее не про срок явления.
     if (hours <= 0 || hours > DATED_WARNING_MAX_HOURS) continue;
-    if (latest === null || end > latest) latest = end;
+    if (latest === null || end > latest.end) latest = { end, phrase: m[0].replace(/^[^а-яё]/, '').replace(/\s+/g, ' ').trim() };
   }
-  return latest === null ? null : new Date(latest);
+  return latest === null ? null : { end: new Date(latest.end), phrase: latest.phrase };
+}
+
+/** Конец самого позднего дня «до … N месяца» / «по N месяца»; нет — null. */
+export function untilWarningEnd(text: string, publishedAt: Date): Date | null {
+  return untilWarningMatch(text, publishedAt)?.end ?? null;
 }
 
 /** То же в часах от публикации (для `expires_hours` классификатора). */
