@@ -61,6 +61,38 @@ function flagsSanctionedCallAIFast(text: string): boolean {
 }
 
 /**
+ * callAIWithModel и его обёртка callAIWithModelDirect заклеймены «прямым
+ * вызовом в обход водопада».
+ *
+ * Кейсы: #3821 (25.11, code-change-executor: «идут через callAIWithModelDirect
+ * с фиксированной моделью, без callAIWaterfall… фолбэка на другие модели нет»)
+ * и отчёт судьи #1428 от 29.11 (initiative-executor: «Прямой вызов AI вместо
+ * callAIWaterfall»). Слово владельца 30.11.
+ *
+ * Ложь по механизму (lib/ai/providers.ts): вход сначала проверяет суточный
+ * стоп, зовёт названную модель, а без её ответа отдаёт запрос в
+ * callAIWaterfall. Фолбэк есть. Запрет CLAUDE.md §4 — про прямые callDeepSeek
+ * и callOpenrouter; слово «Direct» в имени обёртки — про вид ответа (строка
+ * вместо объекта), а не про путь к провайдеру.
+ *
+ * Условие узкое: вход назван, его клеймят именно обходом водопада или
+ * отсутствием фолбэка, и в тексте нет имени настоящего прямого вызова
+ * провайдера. «callAIWithModelDirect без try/catch» и «рядом зовётся
+ * callDeepSeek» проходят.
+ */
+function flagsSanctionedCallAIWithModel(text: string): boolean {
+  if (!/callAIWithModel(?:Direct)?(?![A-Za-z])/.test(text)) return false;
+  // Назван вызов провайдера мимо общих входов (callDeepSeek, callOpenrouter…) —
+  // находка может быть настоящей, судить её не этому правилу.
+  if (/(?<![A-Za-z])call(?!AI)[A-Z][A-Za-z]+/.test(text)) return false;
+  const bypassesWaterfall =
+    /(?:вместо|без|в\s+обход|минуя|не\s+через|instead\s+of|bypass[a-z]*|without)\s+(?:вызова\s+)?(?:callAIWaterfall|водопад[а-яё]*|waterfall)/i;
+  const noFallback =
+    /(?:нет|без)\s+фол[лб]?б[еэ]к|фол[лб]?б[еэ]к[а-яё]*\s+(?:на\s+[а-яё\s]{0,30})?нет|no\s+fallback/i;
+  return bypassesWaterfall.test(text) || noFallback.test(text);
+}
+
+/**
  * callAIWaterfall предписан вызову, который к моделям не относится.
  *
  * Кейс #1504 (02.09): «Telegram-уведомление отправляется напрямую через fetch,
@@ -132,6 +164,7 @@ export function findingRejectionReason(f: CandidateFinding): string | null {
   if (complainsAboutMissingInput(text)) return 'scan_input_missing';
   if (incoherentSameToken(text)) return 'incoherent_same_token';
   if (flagsSanctionedCallAIFast(text)) return 'sanctioned_callaifast';
+  if (flagsSanctionedCallAIWithModel(text)) return 'sanctioned_callaiwithmodel';
   if (flagsWaterfallForNonAi(text)) return 'waterfall_is_not_http_client';
   if (flagsSanctionedConsoleError(text)) return 'sanctioned_console_error';
   if (flagsForeignStack(text)) return 'foreign_stack';

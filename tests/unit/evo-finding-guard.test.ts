@@ -4,6 +4,8 @@
  * находки, которые страж НЕ должен глушить.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { findingRejectionReason, isCredibleFinding, verifyAgainstSource, namedSqlParam, interpolatedIntoSql } from '@/lib/agents/evo/finding-guard';
 
 describe('finding-guard — режет галлюцинации ночных сканов', () => {
@@ -45,6 +47,80 @@ describe('finding-guard — режет галлюцинации ночных с�
       description: 'Использование console.error() в функции saveBotMemory() нарушает конвенцию проекта, где должны использоваться логгеры',
       suggestion: 'Заменить console.error() на соответствующий логгер из проекта',
     })).toBe('sanctioned_console_error');
+  });
+});
+
+describe('finding-guard — callAIWithModel(Direct) заклеймён обходом водопада (#3821, отчёт судьи #1428)', () => {
+  // Дословно из issue #3821 (25.11).
+  const ISSUE_3821 = {
+    title: 'Прямой вызов модели в обход водопада',
+    description: 'Определение целевого файла и генерация кода идут через callAIWithModelDirect с фиксированной моделью, без callAIWaterfall. Если провайдер vibe_coder недоступен, фолбэка на другие модели нет, и инициатива падает целиком. Это нарушает конвенцию проекта, которую этот же файл прописывает в промпте: «AI-провайдеры вызывай только через callAIWaterfall()».',
+    suggestion: 'В code-change-executor.ts заменить оба вызова callAIWithModelDirect(prompt, \'vibe_coder\', ...) на callAIWaterfall(...), передав vibe_coder как предпочтительную модель.',
+  };
+
+  it('дословная находка #3821 → reject', () => {
+    expect(findingRejectionReason(ISSUE_3821)).toBe('sanctioned_callaiwithmodel');
+  });
+
+  it('находка из отчёта судьи 29.11 (initiative-executor) → reject', () => {
+    expect(findingRejectionReason({
+      title: 'Прямой вызов AI вместо callAIWaterfall',
+      description: 'В lib/agents/execution/initiative-executor.ts описание тура генерируется через callAIWithModelDirect, а не через водопад.',
+      suggestion: 'Заменить callAIWithModelDirect на callAIWaterfall',
+    })).toBe('sanctioned_callaiwithmodel');
+  });
+
+  it('тот же вход без обёртки (callAIWithModel) и по-английски → reject', () => {
+    expect(findingRejectionReason({
+      title: 'Direct model call',
+      description: 'callAIWithModel is used instead of callAIWaterfall, so there is no fallback when the model is down.',
+      suggestion: 'Use callAIWaterfall',
+    })).toBe('sanctioned_callaiwithmodel');
+  });
+
+  it('рядом назван настоящий прямой вызов провайдера — находка проходит', () => {
+    expect(findingRejectionReason({
+      title: 'Прямой вызов провайдера',
+      description: 'После callAIWithModelDirect в том же файле зовётся callDeepSeek напрямую, без callAIWaterfall — запрос к модели минует водопад.',
+      suggestion: 'Убрать callDeepSeek, оставить общий вход',
+    })).toBeNull();
+  });
+
+  it('другая претензия к тому же входу (нет try/catch, ответ не проверен) — проходит', () => {
+    expect(findingRejectionReason({
+      title: 'callAIWithModelDirect без try/catch',
+      description: 'Вызов callAIWithModelDirect не обёрнут в try/catch — исключение суточного стопа уронит весь обработчик.',
+      suggestion: 'Обернуть вызов в try/catch',
+    })).toBeNull();
+    expect(findingRejectionReason({
+      title: 'Заглушка недоступности уходит как описание тура',
+      description: 'Ответ callAIWithModelDirect не сверяется со строкой «Сервис временно недоступен»: при отказе всех провайдеров водопада она записывается в очередь проверки как текст.',
+      suggestion: 'Проверять ответ через isWaterfallErrorResponse до записи',
+    })).toBeNull();
+  });
+
+  // Правило держится на устройстве входа. Уберут фолбэк или стоп — правило
+  // станет ложью, и этот тест обязан покраснеть раньше, чем страж начнёт
+  // глушить настоящую находку.
+  it('вход и правда не обходит водопад: стоп первым, без ответа модели — callAIWaterfall', () => {
+    const src = readFileSync(join(process.cwd(), 'lib/ai/providers.ts'), 'utf-8');
+    const body = (name: string): string => {
+      const start = src.indexOf(`export async function ${name}(`);
+      expect(start, `${name} не экспортируется из providers.ts`).toBeGreaterThan(-1);
+      return src.slice(start, src.indexOf('\n}\n', start));
+    };
+    const entry = body('callAIWithModel');
+    const gate = entry.indexOf('await assertDailyLlmBudget()');
+    const preferred = entry.indexOf('callOpenRouterModel(');
+    const fallback = entry.indexOf('callAIWaterfall(');
+    expect(gate, 'у входа нет проверки суточного стопа').toBeGreaterThan(-1);
+    expect(preferred, 'вход не зовёт названную модель').toBeGreaterThan(gate);
+    expect(fallback, 'у входа нет фолбэка на водопад').toBeGreaterThan(preferred);
+
+    const wrapper = body('callAIWithModelDirect');
+    expect(wrapper).toContain('await callAIWithModel(');
+    // Обёртка сама к провайдерам не ходит.
+    expect(wrapper).not.toMatch(/fetch\(|call(?!AIWithModel)[A-Z][A-Za-z]+\(/);
   });
 });
 
