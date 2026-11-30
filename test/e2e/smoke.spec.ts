@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Response } from '@playwright/test';
+import { test, expect, devices, type Page, type Response } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 // Относительный путь, а не `@/lib/theme`: каталог `test/` исключён из
 // tsconfig, алиас в e2e-спеках не резолвится (так же импортирует consent-gate).
@@ -146,19 +146,21 @@ test.describe('Route card smoke', () => {
 });
 
 /**
- * Доступность главной и каталога на ширине телефона (axe-core).
+ * Доступность главной и каталога на телефоне (axe-core).
  *
  * Решение владельца 30.11: `/` и `/catalog` каждую ночь проверяются сканером
  * axe на ширине 375px в светлой теме. Тест красный только на нарушениях
  * `critical` и `serious`; `moderate` и `minor` уходят в отчёт вложением и
  * прогон не роняют.
  *
- * ── Чего этот тест не видит ────────────────────────────────────────────────
+ * ── Почему кроме ширины задан телефонный User-Agent ────────────────────────
  *
  * Главная выбирает дерево по User-Agent, а не по ширине
  * (lib/home/device-tree.ts): телефону — мобильное, остальным — десктопное.
- * Проект `chromium` шлёт десктопный User-Agent, поэтому на `/` сканируется
- * десктопное дерево, сжатое до 375px. Мобильное дерево главной этот тест не
+ * С десктопным User-Agent проекта `chromium` на `/` пришло бы десктопное
+ * дерево, сжатое до 375px, — не то, что видит турист с телефона. Поэтому
+ * describe называется телефоном (слово владельца 30.11), как
+ * field-screen.spec.ts. Десктопное дерево главной на узком окне этот тест не
  * открывает. Каталог от User-Agent не зависит.
  *
  * ── Что здесь намеренно НЕ сделано ─────────────────────────────────────────
@@ -228,8 +230,12 @@ async function expectNoBlockingViolations(page: Page, response: Response | null)
   expect(blocking.map((v) => v.id), formatAxe(blocking)).toEqual([]);
 }
 
+// Телефон — Pixel 5 из набора Playwright, но без `defaultBrowserType`: это
+// поле внутри describe запрещено (оно меняет браузер, а браузер задаёт проект).
+const { defaultBrowserType: _engine, ...PHONE } = devices['Pixel 5'];
+
 test.describe('A11y smoke (axe-core, 375px, светлая тема)', () => {
-  test.use({ viewport: { width: 375, height: 812 }, colorScheme: 'light' }); // iPhone X
+  test.use({ ...PHONE, viewport: { width: 375, height: 812 }, colorScheme: 'light' });
 
   test.beforeEach(async ({ page }) => {
     // Явный выбор темы — до первого кадра: инлайн-скрипт страницы читает
