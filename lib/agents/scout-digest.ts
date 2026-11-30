@@ -290,30 +290,45 @@ export function interleaveBySource(items: RssItem[]): RssItem[] {
  * Порог «нет текста статьи» для канала.
  *
  * Тело берётся из `fetchArticleText` (Firecrawl или грубое извлечение из HTML,
- * потолок 2500 знаков) и подставляется в сигнал как «ТЕКСТ СТАТЬИ». Пустая
- * строка — статья не скачалась; раньше в сигнал уходила пометка «опирайся
- * ТОЛЬКО на заголовок», и модель писала пост из названия.
+ * потолок 2500 знаков; для t.me — текст поста из превью канала) и
+ * подставляется в сигнал как «ТЕКСТ СТАТЬИ». Пустая строка — статья не
+ * скачалась; раньше в сигнал уходила пометка «опирайся ТОЛЬКО на заголовок»,
+ * и модель писала пост из названия.
  *
- * Текст непригоден, если после нормализации (регистр, теги, пунктуация,
- * пробелы) он пуст, совпадает с заголовком или после удаления первого
- * вхождения заголовка как цельной фразы остаётся меньше
- * `AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS` знаков. 20 знаков — это «Читать
- * далее» или имя источника после заголовка, но не обычная короткая новость
- * («Cursor 2.1 добавил режим ревью диффа до коммита.»). Слова заголовка,
- * встречающиеся в середине чужого предложения, из тела не вычитаются:
- * короткая новость, которая повторяет название продукта и добавляет факт,
- * должна пройти.
+ * Цель порога — только пустое тело и тело, почти совпадающее с заголовком
+ * (веб-статья). Перед сравнением снимаются markdown-картинки и ссылки
+ * (текст ссылки остаётся, URL не считается). Заголовок вычитается как
+ * цельная фраза по границе слова и во всех вхождениях. Остаток пригоден,
+ * если в нём хотя бы `AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS` слова и
+ * `AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS` знаков — короткий факт вроде
+ * «с контекстом 1M» проходит.
+ *
+ * Хвосты «Read more», «Читать далее», имя источника этим порогом не ловятся:
+ * это не цель этого PR.
+ *
+ * У новостей из Telegram-источников тело и есть пост целиком, а заголовок —
+ * его первая строка. Для них проверка «тело = заголовок» не делается:
+ * непустое тело считается текстом статьи.
  *
  * Если пригодных текстов меньше двух, модель для канала не вызывается:
  * пост всё равно требует ≥2 материалов, а новость без тела в сигнал
  * не попадает.
  */
-export const AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS = 20;
+export const AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS = 10;
+export const AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS = 2;
 export const AI_CHANNEL_MIN_ITEMS_WITH_TEXT = 2;
+
+/** Картинки убираем, из markdown-ссылок оставляем текст, не URL. */
+export function stripMarkdownMedia(s: string): string {
+  return s
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '');
+}
 
 /** Сравнение тела с заголовком: без регистра, разметки и пунктуации. */
 export function normalizeArticleCompare(s: string): string {
-  return stripTags(s, ' ')
+  return stripTags(stripMarkdownMedia(s), ' ')
     .replace(/&[a-z#0-9]+;/gi, ' ')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -322,7 +337,8 @@ export function normalizeArticleCompare(s: string): string {
 }
 
 /**
- * То, что остаётся от тела после удаления заголовка как цельной фразы.
+ * То, что остаётся от тела веб-статьи после удаления всех вхождений
+ * заголовка как цельной фразы по границе слова.
  * Пустая строка — текста нет или он почти совпадает с заголовком.
  */
 export function articleTextLeftover(text: string | undefined | null, title: string): string {
@@ -332,27 +348,50 @@ export function articleTextLeftover(text: string | undefined | null, title: stri
   if (!nTitle) return nText;
   if (nText === nTitle) return '';
   // Тело целиком содержится в заголовке — это не новая статья, а обрывок названия.
-  if (nTitle.includes(nText)) return '';
-  if (nText.startsWith(`${nTitle} `)) return nText.slice(nTitle.length).trim();
-  const mid = nText.indexOf(` ${nTitle} `);
-  if (mid >= 0) {
-    return `${nText.slice(0, mid)} ${nText.slice(mid + nTitle.length + 2)}`.replace(/\s+/g, ' ').trim();
+  if (nTitle.includes(` ${nText} `) || nTitle.startsWith(`${nText} `) || nTitle.endsWith(` ${nText}`) || nTitle === nText) {
+    return '';
   }
-  if (nText.endsWith(` ${nTitle}`)) return nText.slice(0, nText.length - nTitle.length).trim();
-  if (nText.startsWith(nTitle)) return nText.slice(nTitle.length).trim();
-  return nText;
+  const titleParts = nTitle.split(' ');
+  const parts = nText.split(' ');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; ) {
+    if (parts.slice(i, i + titleParts.length).join(' ') === nTitle) {
+      i += titleParts.length;
+    } else {
+      out.push(parts[i]);
+      i += 1;
+    }
+  }
+  return out.join(' ').trim();
 }
 
-export function articleTextIsUsable(text: string | undefined | null, title: string): boolean {
-  return articleTextLeftover(text, title).length >= AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS;
+export function leftoverArticleTextIsEnough(leftover: string): boolean {
+  const words = leftover.split(' ').filter(Boolean);
+  return words.length >= AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS
+    && leftover.length >= AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS;
+}
+
+/** Ссылка на пост t.me или источник с kind: telegram — тело равно посту. */
+export function isTelegramChannelItem(item: { url?: string; source?: string }): boolean {
+  if (item.url && telegramPreviewUrlForPost(item.url)) return true;
+  return Boolean(item.source && RSS_SOURCES.some(s => s.label === item.source && s.kind === 'telegram'));
+}
+
+export function articleTextIsUsable(
+  text: string | undefined | null,
+  title: string,
+  opts?: { telegram?: boolean },
+): boolean {
+  if (opts?.telegram) return normalizeArticleCompare(text ?? '') !== '';
+  return leftoverArticleTextIsEnough(articleTextLeftover(text, title));
 }
 
 /** Из уже скачанных сигналов оставляет те, у которых есть текст статьи, не больше трёх. */
-export function selectAiChannelItemsWithArticleText<T extends { title: string; text?: string | null }>(
+export function selectAiChannelItemsWithArticleText<T extends { title: string; text?: string | null; url?: string; source?: string }>(
   items: T[],
   max = 3,
 ): T[] {
-  return items.filter(i => articleTextIsUsable(i.text, i.title)).slice(0, max);
+  return items.filter(i => articleTextIsUsable(i.text, i.title, { telegram: isTelegramChannelItem(i) })).slice(0, max);
 }
 
 /** Строки external_alerts → сигналы дайджеста (чистая, тестируется без БД). */
@@ -932,7 +971,9 @@ export async function readArticleHtml(url: string): Promise<string> {
 
 /**
  * Тянет текст статьи для фактчека: Firecrawl (если ключ) → обычный fetch + грубое
- * извлечение текста из HTML. Возвращает '' при неудаче (тогда модель опирается на заголовок).
+ * извлечение текста из HTML. Возвращает '' при неудаче. Дайджест владельцу
+ * тогда может опереться на заголовок; в канал такая новость не идёт — модель
+ * для неё не вызывается.
  */
 export async function fetchArticleText(url: string): Promise<string> {
   if (!url) return '';
