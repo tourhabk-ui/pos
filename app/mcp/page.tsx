@@ -31,6 +31,7 @@ import { CopyButton } from '@/components/mcp/CopyButton';
 import { VEDAR_SKILL_NAME, VEDAR_SKILL_PATH, VEDAR_SKILL_URL, VEDAR_SKILL_INSTALL_CLAUDE_CODE } from '@/lib/agent/vedar-skill';
 import { MCP_SKILLS_ENABLED, SKILLS_EXTENSION_ID, skillUri } from '@/lib/mcp/skills/registry';
 import { TOUR_PICK_SKILL_DESCRIPTION, TOUR_PICK_SKILL_NAME } from '@/lib/mcp/skills/tour-pick';
+import { ROUTE_SAFETY_SKILL_DESCRIPTION, ROUTE_SAFETY_SKILL_NAME } from '@/lib/mcp/skills/route-safety';
 
 const REGISTRY_NAME = MCP_CATALOGS.find((c) => c.catalog.startsWith('MCP Registry'))?.name ?? '';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
@@ -113,7 +114,8 @@ export default function McpLandingPage() {
                 {MCP_SKILLS_ENABLED && (
                   <>
                     {' '}Расширение Skills over MCP (<code>{SKILLS_EXTENSION_ID}</code>):
-                    навык <code>{TOUR_PICK_SKILL_NAME}</code> — честный подбор тура.
+                    навыки <code>{TOUR_PICK_SKILL_NAME}</code> (честный подбор тура)
+                    и <code>{ROUTE_SAFETY_SKILL_NAME}</code> (проверка маршрута перед выходом).
                   </>
                 )}
               </p>
@@ -214,30 +216,54 @@ export default function McpLandingPage() {
 
           {MCP_SKILLS_ENABLED && (
             <section className="space-y-3" id="mcp-skill">
-              <h2 className="ds-h2">Навык MCP: {TOUR_PICK_SKILL_NAME}</h2>
+              <h2 className="ds-h2">Навыки MCP</h2>
               <div className="ds-card p-4 space-y-2 text-sm">
                 <p style={{ color: 'var(--text-secondary)' }}>
                   После подключения сервер в <code>initialize</code> (и в{' '}
                   <code>server/discover</code>) объявляет расширение{' '}
                   <code>{SKILLS_EXTENSION_ID}</code> (Skills over MCP, SEP-2640).
-                  Метод <code>skills/list</code> отдаёт один навык{' '}
-                  <code>{TOUR_PICK_SKILL_NAME}</code> — честный подбор тура на Камчатке:
-                  места только из живого ответа сервера в момент вопроса, вердикт маршрута
-                  из инструментов сервера без смягчения, заявку на странице Ведара
-                  отправляет сам человек. Мгновенной брони нет.
+                  Метод <code>skills/list</code> отдаёт два навыка. Файлы читаются
+                  обычным <code>resources/read</code> (дайджест SHA-256 в манифесте
+                  навыка совпадает с байтами ответа). Это не скачиваемые файлы из
+                  раздела «Установить как навык» выше (<code>{VEDAR_SKILL_NAME}</code>):
+                  тот ставится к агенту отдельно, эти отдаёт сам сервер MCP вместе
+                  с инструментами. Список инструментов не меняется.
+                </p>
+              </div>
+              <div className="ds-card p-4 space-y-2 text-sm" id="mcp-skill-tour-pick">
+                <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {TOUR_PICK_SKILL_NAME}
+                </h3>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Честный подбор тура на Камчатке: места только из живого ответа
+                  сервера в момент вопроса, вердикт маршрута из инструментов сервера
+                  без смягчения, заявку на странице Ведара отправляет сам человек.
+                  Мгновенной брони нет.
                 </p>
                 <p style={{ color: 'var(--text-primary)' }}>
                   URI: <code>{skillUri(TOUR_PICK_SKILL_NAME)}</code>
-                  {' '}· файл читается обычным <code>resources/read</code>
-                  (дайджест SHA-256 в манифесте навыка совпадает с байтами ответа).
                 </p>
                 <p lang="en" style={{ color: 'var(--text-secondary)' }}>
                   {TOUR_PICK_SKILL_DESCRIPTION}
                 </p>
+              </div>
+              <div className="ds-card p-4 space-y-2 text-sm" id="mcp-skill-route-safety">
+                <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {ROUTE_SAFETY_SKILL_NAME}
+                </h3>
                 <p style={{ color: 'var(--text-secondary)' }}>
-                  Это не скачиваемый файл из раздела «Установить как навык» выше
-                  (<code>{VEDAR_SKILL_NAME}</code>): тот ставится к агенту отдельно,
-                  этот отдаёт сам сервер MCP вместе с инструментами.
+                  Проверка безопасности маршрута перед выходом: статус парка и
+                  маршрута, предупреждения МЧС и погода, вулканы, дорога и зимник —
+                  через инструменты сервера. Вердикт берётся только из ответа
+                  сервера; запрет не ослаблять. Нет данных или ошибка — сказать
+                  «не знаю, не выходите без сверки» и дать официальные контакты
+                  (МЧС 112, регистрация группы). Цен и мгновенной брони нет.
+                </p>
+                <p style={{ color: 'var(--text-primary)' }}>
+                  URI: <code>{skillUri(ROUTE_SAFETY_SKILL_NAME)}</code>
+                </p>
+                <p lang="en" style={{ color: 'var(--text-secondary)' }}>
+                  {ROUTE_SAFETY_SKILL_DESCRIPTION}
                 </p>
               </div>
             </section>
@@ -486,8 +512,10 @@ export default function McpLandingPage() {
               {MCP_SKILLS_ENABLED && (
                 <>
                   {' '}The server also declares the Skills over MCP extension (<code>{SKILLS_EXTENSION_ID}</code>):
-                  skill <code>{TOUR_PICK_SKILL_NAME}</code> at <code>{skillUri(TOUR_PICK_SKILL_NAME)}</code>,
+                  skills <code>{TOUR_PICK_SKILL_NAME}</code> at <code>{skillUri(TOUR_PICK_SKILL_NAME)}</code>
+                  and <code>{ROUTE_SAFETY_SKILL_NAME}</code> at <code>{skillUri(ROUTE_SAFETY_SKILL_NAME)}</code>,
                   listed by <code>skills/list</code> and read with <code>resources/read</code>.
+                  The route-safety skill never softens a prohibition; if data is missing it says not to go out without checking official sources.
                 </>
               )}
             </p>

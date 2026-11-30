@@ -5,12 +5,14 @@
  * Держит:
  *   · объявление расширения и resources в обеих эпохах (initialize, server/discover);
  *   · skills/list и skills/get: uri, шапка = YAML SKILL.md, манифест с sha256 и
- *     размером ровно тех байтов, что отдаёт resources/read;
+ *     размером ровно тех байтов, что отдаёт resources/read (неверный digest — красный);
  *   · -32602 на чужой uri; правила имени Agent Skills;
  *   · tools/list не изменился (тот же PUBLIC_MCP_TOOLS байт в байт);
  *   · выключатель: false — capabilities `{ tools: {} }` и методы не наши;
  *   · навык называет только существующие инструменты и их аргументы, а
- *     русские фразы-маркеры — те, что есть в инструкции сервера.
+ *     русские фразы-маркеры — те, что есть в инструкции сервера;
+ *   · в kamchatka-route-safety-check есть правило «запрет не ослаблять»
+ *     (убрать фразу — тест краснеет).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -28,15 +30,23 @@ vi.mock('@/lib/db-pool', () => ({
 import { POST } from '@/app/api/mcp/route';
 import { PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
 import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
+import { MCHS_REGISTRATION_LEAD } from '@/lib/facts/kamchatka';
 import {
   MCP_SKILLS_ENABLED, SKILLS_EXTENSION_ID, SKILL_NAME_RE, SKILL_METHODS,
-  handleSkillMethod, serverCapabilities, __skillsForTest,
+  handleSkillMethod, serverCapabilities, publicSkillCards, __skillsForTest,
 } from '@/lib/mcp/skills/registry';
 import { TOUR_PICK_SKILL_DESCRIPTION, TOUR_PICK_SKILL_NAME } from '@/lib/mcp/skills/tour-pick';
+import {
+  ROUTE_SAFETY_SKILL_DESCRIPTION, ROUTE_SAFETY_SKILL_NAME,
+  ROUTE_SAFETY_NO_SOFTEN_EN, ROUTE_SAFETY_NO_SOFTEN_RU,
+} from '@/lib/mcp/skills/route-safety';
 import { GET as mcpManifestGet } from '@/app/.well-known/mcp.json/route';
 
 const MODERN = '2026-07-28';
-const URI = `skill://${TOUR_PICK_SKILL_NAME}/SKILL.md`;
+const TOUR_URI = `skill://${TOUR_PICK_SKILL_NAME}/SKILL.md`;
+const SAFETY_URI = `skill://${ROUTE_SAFETY_SKILL_NAME}/SKILL.md`;
+const SKILL_URIS = [TOUR_URI, SAFETY_URI];
+const SKILL_NAMES = [TOUR_PICK_SKILL_NAME, ROUTE_SAFETY_SKILL_NAME];
 
 let ipCounter = 0;
 function post(body: unknown, headers: Record<string, string> = {}) {
@@ -84,6 +94,12 @@ function parseFrontmatter(md: string): Record<string, unknown> {
   return out;
 }
 
+function skillNamed(accepts: boolean, name: string) {
+  const found = __skillsForTest(accepts).find((s) => String(s.entry.frontmatter.name) === name);
+  if (!found) throw new Error(`нет навыка ${name}`);
+  return found;
+}
+
 beforeEach(() => { executeKuzmichTool.mockReset().mockResolvedValue('ok'); });
 afterEach(() => vi.restoreAllMocks());
 
@@ -105,70 +121,104 @@ describe('объявление расширения', () => {
     expect(json.result.capabilities.extensions[SKILLS_EXTENSION_ID]).not.toHaveProperty('directoryRead');
   });
 
-  it('манифест /.well-known/mcp.json — те же capabilities, что initialize, и навык kamchatka-tour-pick', async () => {
+  it('манифест /.well-known/mcp.json — те же capabilities, что initialize, и оба навыка', async () => {
     const init = await (await post({
       jsonrpc: '2.0', id: 1, method: 'initialize',
       params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } },
     })).json();
     const manifest = await (await mcpManifestGet(new Request('https://vedarai.ru/.well-known/mcp.json'))).json();
     expect(manifest.capabilities).toEqual(init.result.capabilities);
+    expect(manifest.skills).toEqual(publicSkillCards());
+    expect(manifest.skills.map((s: { name: string }) => s.name)).toEqual(SKILL_NAMES);
     expect(manifest.skills).toEqual([
       {
         name: TOUR_PICK_SKILL_NAME,
         description: TOUR_PICK_SKILL_DESCRIPTION,
-        uri: URI,
+        uri: TOUR_URI,
+        extension: SKILLS_EXTENSION_ID,
+      },
+      {
+        name: ROUTE_SAFETY_SKILL_NAME,
+        description: ROUTE_SAFETY_SKILL_DESCRIPTION,
+        uri: SAFETY_URI,
         extension: SKILLS_EXTENSION_ID,
       },
     ]);
+    expect(manifest.tools).toHaveLength(PUBLIC_MCP_TOOLS.length);
+    expect(PUBLIC_MCP_TOOLS).toHaveLength(25);
   });
 });
 
 describe('skills/list, skills/get, resources/read', () => {
-  it('legacy skills/list: один навык, полный манифест, без полей кэша 2026-07-28', async () => {
+  it('legacy skills/list: два навыка, полный манифест, без полей кэша 2026-07-28', async () => {
     const json = await (await legacy('skills/list')).json();
-    expect(json.result.skills).toHaveLength(1);
-    const [skill] = json.result.skills;
-    expect(skill.uri).toBe(URI);
-    expect(skill.frontmatter.name).toBe(TOUR_PICK_SKILL_NAME);
-    expect(skill.resources).toHaveLength(1);
-    expect(skill.resources[0].uri).toBe(URI);
-    expect(skill.resources[0].digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(json.result.skills).toHaveLength(2);
+    expect(json.result.skills.map((s: { uri: string }) => s.uri)).toEqual(SKILL_URIS);
+    for (const skill of json.result.skills) {
+      expect(skill.resources).toHaveLength(1);
+      expect(skill.resources[0].uri).toBe(skill.uri);
+      expect(skill.resources[0].digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    }
+    expect(json.result.skills[0].frontmatter.name).toBe(TOUR_PICK_SKILL_NAME);
+    expect(json.result.skills[1].frontmatter.name).toBe(ROUTE_SAFETY_SKILL_NAME);
     expect(json.result).not.toHaveProperty('ttlMs');
     expect(json.result).not.toHaveProperty('resultType');
   });
 
   it('resources/read отдаёт ровно те байты, чьи digest и size в манифесте; шапка = frontmatter', async () => {
     const list = await (await legacy('skills/list')).json();
-    const [skill] = list.result.skills;
-    const read = await (await legacy('resources/read', { uri: URI })).json();
-    const [content] = read.result.contents;
-    expect(content.uri).toBe(URI);
-    expect(content.mimeType).toBe('text/markdown');
-    expect(sha(content.text)).toBe(skill.resources[0].digest);
-    expect(Buffer.byteLength(content.text, 'utf8')).toBe(skill.resources[0].size);
-    expect(parseFrontmatter(content.text)).toEqual(skill.frontmatter);
+    expect(list.result.skills).toHaveLength(2);
+    for (const skill of list.result.skills) {
+      const read = await (await legacy('resources/read', { uri: skill.uri })).json();
+      const [content] = read.result.contents;
+      expect(content.uri).toBe(skill.uri);
+      expect(content.mimeType).toBe('text/markdown');
+      expect(sha(content.text)).toBe(skill.resources[0].digest);
+      expect(Buffer.byteLength(content.text, 'utf8')).toBe(skill.resources[0].size);
+      expect(parseFrontmatter(content.text)).toEqual(skill.frontmatter);
+    }
+  });
+
+  it('неверный digest не совпадает с байтами ответа', async () => {
+    const list = await (await legacy('skills/list')).json();
+    const skill = list.result.skills.find((s: { uri: string }) => s.uri === SAFETY_URI);
+    const read = await (await legacy('resources/read', { uri: SAFETY_URI })).json();
+    const digest = skill.resources[0].digest as string;
+    const wrong = `sha256:${'0'.repeat(64)}`;
+    expect(digest).not.toBe(wrong);
+    expect(sha(read.result.contents[0].text)).not.toBe(wrong);
+    expect(sha(read.result.contents[0].text)).toBe(digest);
   });
 
   it('skills/get по uri — та же запись; чужой uri — -32602', async () => {
     const list = await (await legacy('skills/list')).json();
-    const got = await (await legacy('skills/get', { uri: URI })).json();
-    expect(got.result.skill).toEqual(list.result.skills[0]);
+    for (const skill of list.result.skills) {
+      const got = await (await legacy('skills/get', { uri: skill.uri })).json();
+      expect(got.result.skill).toEqual(skill);
+    }
     const bad = await (await legacy('skills/get', { uri: 'skill://nope/SKILL.md' })).json();
     expect(bad.error.code).toBe(-32602);
     const badRead = await (await legacy('resources/read', { uri: 'skill://nope/SKILL.md' })).json();
     expect(badRead.error.code).toBe(-32602);
   });
 
-  it('resources/list и templates/list — файл навыка и пустые шаблоны', async () => {
+  it('resources/list и templates/list — файлы обоих навыков и пустые шаблоны', async () => {
     const list = await (await legacy('resources/list')).json();
-    expect(list.result.resources.map((r: { uri: string }) => r.uri)).toEqual([URI]);
-    expect(list.result.resources[0].name).toBe(TOUR_PICK_SKILL_NAME);
+    expect(list.result.resources.map((r: { uri: string }) => r.uri)).toEqual(SKILL_URIS);
+    expect(list.result.resources.map((r: { name: string }) => r.name)).toEqual(SKILL_NAMES);
     const tpl = await (await legacy('resources/templates/list')).json();
     expect(tpl.result.resourceTemplates).toEqual([]);
   });
 
   it('modern: resultType, ttlMs, cacheScope у list/get/read; Mcp-Name сверяется с uri', async () => {
-    for (const [method, params] of [['skills/list', {}], ['skills/get', { uri: URI }], ['resources/read', { uri: URI }]] as const) {
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ['skills/list', {}],
+      ['skills/get', { uri: TOUR_URI }],
+      ['skills/get', { uri: SAFETY_URI }],
+      ['resources/read', { uri: TOUR_URI }],
+      ['resources/read', { uri: SAFETY_URI }],
+    ];
+    for (const [method, params] of calls) {
       const res = await modern(method, params);
       expect(res.status).toBe(200);
       const json = await res.json();
@@ -185,6 +235,7 @@ describe('инструменты не изменились', () => {
     expect(JSON.stringify(l.result.tools)).toBe(JSON.stringify(PUBLIC_MCP_TOOLS));
     const m = await (await modern('tools/list')).json();
     expect(JSON.stringify(m.result.tools)).toBe(JSON.stringify(PUBLIC_MCP_TOOLS));
+    expect(PUBLIC_MCP_TOOLS).toHaveLength(25);
   });
 
   it('новые методы не пересекаются с инструментами и старыми методами', () => {
@@ -195,7 +246,8 @@ describe('инструменты не изменились', () => {
 describe('выключатель', () => {
   it('false — capabilities как до навыков, методы не наши (роут ответит -32601)', () => {
     expect(serverCapabilities(false)).toEqual({ tools: {} });
-    for (const m of SKILL_METHODS) expect(handleSkillMethod(m, { uri: URI }, false)).toBeNull();
+    expect(publicSkillCards(false)).toEqual([]);
+    for (const m of SKILL_METHODS) expect(handleSkillMethod(m, { uri: TOUR_URI }, false)).toBeNull();
     expect(handleSkillMethod('prompts/list', {}, true)).toBeNull();
   });
 });
@@ -205,44 +257,88 @@ describe('содержание навыка', () => {
   const argNames = new Set(PUBLIC_MCP_TOOLS.flatMap((t) => Object.keys((t.inputSchema as { properties?: object }).properties ?? {})));
 
   for (const accepts of [false, true]) {
-    const [{ entry, files }] = __skillsForTest(accepts);
-    const text = files[0].text;
+    for (const skillName of SKILL_NAMES) {
+      it(`оплата ${accepts ? 'включена' : 'выключена'}: ${skillName} — имя по правилам Agent Skills, uri кончается именем`, () => {
+        const { entry, files } = skillNamed(accepts, skillName);
+        const name = String(entry.frontmatter.name);
+        expect(name).toMatch(SKILL_NAME_RE);
+        expect(entry.uri).toBe(`skill://${name}/SKILL.md`);
+        const description = String(entry.frontmatter.description);
+        expect(description.length).toBeGreaterThan(0);
+        expect(description.length).toBeLessThanOrEqual(1024);
+        expect(files[0].text.split('\n').length).toBeLessThan(500);
+      });
 
-    it(`оплата ${accepts ? 'включена' : 'выключена'}: имя по правилам Agent Skills, uri кончается именем`, () => {
-      const name = String(entry.frontmatter.name);
-      expect(name).toMatch(SKILL_NAME_RE);
-      expect(entry.uri).toBe(`skill://${name}/SKILL.md`);
-      const description = String(entry.frontmatter.description);
-      expect(description.length).toBeGreaterThan(0);
-      expect(description.length).toBeLessThanOrEqual(1024);
-      expect(text.split('\n').length).toBeLessThan(500);
-    });
-
-    it(`оплата ${accepts ? 'включена' : 'выключена'}: каждый \`snake_case\` — существующий инструмент или его аргумент`, () => {
-      const tokens = [...text.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((m) => m[1]);
-      expect(tokens.length).toBeGreaterThan(0);
-      for (const t of tokens) expect(toolNames.has(t) || argNames.has(t), t).toBe(true);
-      for (const must of ['get_tours', 'get_tour_details', 'compare_tours', 'get_tour_availability', 'get_guardian_context', 'safety_status', 'create_booking_request', 'create_lead']) {
-        expect(text).toContain(`\`${must}\``);
-      }
-    });
+      it(`оплата ${accepts ? 'включена' : 'выключена'}: ${skillName} — каждый \`snake_case\` — существующий инструмент или его аргумент`, () => {
+        const { files } = skillNamed(accepts, skillName);
+        const text = files[0].text;
+        const tokens = [...text.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((m) => m[1]);
+        expect(tokens.length).toBeGreaterThan(0);
+        for (const tok of tokens) expect(toolNames.has(tok) || argNames.has(tok), tok).toBe(true);
+      });
+    }
   }
 
-  it('русские фразы-маркеры — дословно из инструкции сервера (её сторож сверяет их с ответами)', () => {
-    const [{ files }] = __skillsForTest(false);
+  it('подбор тура называет нужные инструменты', () => {
+    const { files } = skillNamed(false, TOUR_PICK_SKILL_NAME);
+    const text = files[0].text;
+    for (const must of ['get_tours', 'get_tour_details', 'compare_tours', 'get_tour_availability', 'get_guardian_context', 'safety_status', 'create_booking_request', 'create_lead']) {
+      expect(text).toContain(`\`${must}\``);
+    }
+  });
+
+  it('проверка маршрута называет инструменты статуса, МЧС, погоды, вулканов; дороги отдельным инструментом нет', () => {
+    const { files } = skillNamed(false, ROUTE_SAFETY_SKILL_NAME);
+    const text = files[0].text;
+    for (const must of ['get_guardian_context', 'get_place_info', 'safety_status', 'get_weather', 'get_volcano_status']) {
+      expect(text).toContain(`\`${must}\``);
+    }
+    expect(text).toMatch(/There is no separate road tool/);
+    expect(text).toMatch(/Отдельного инструмента дороги нет/);
+  });
+
+  it('русские фразы-маркеры подбора тура — дословно из инструкции сервера (её сторож сверяет их с ответами)', () => {
+    const { files } = skillNamed(false, TOUR_PICK_SKILL_NAME);
     for (const phrase of ['Мест: …', 'Расписания в системе нет', 'любой день сезона', 'ЗЕЛЁНЫЙ']) {
       expect(files[0].text).toContain(phrase);
       expect(SERVER_INSTRUCTIONS).toContain(phrase);
     }
   });
 
-  it('честность: портал, не агентство; места не обещаются из памяти; человек жмёт «Отправить» сам', () => {
-    const [{ files }] = __skillsForTest(false);
+  it('честность подбора тура: портал, не агентство; места не обещаются из памяти; человек жмёт «Отправить» сам', () => {
+    const { files } = skillNamed(false, TOUR_PICK_SKILL_NAME);
     const t = files[0].text;
     expect(t).toMatch(/not a travel agency/);
     expect(t).toMatch(/Never reuse seats/);
     expect(t).toMatch(/press Send themselves/);
     expect(t).toMatch(/не турагентство/);
     expect(t).toMatch(/There is no instant booking/);
+  });
+
+  it('проверка маршрута: запрет не ослаблять — фраза есть в тексте; убрать её — этот тест краснеет', () => {
+    const { files } = skillNamed(false, ROUTE_SAFETY_SKILL_NAME);
+    const t = files[0].text;
+    expect(t).toMatch(/Never soften "not today"/);
+    expect(t).toMatch(/Never reinterpret a prohibition as permission to go/);
+    expect(t).toMatch(/Запрет не ослабляй/);
+    expect(t).toMatch(/не перетолковывай в «можно»/);
+    expect(t).toContain(ROUTE_SAFETY_NO_SOFTEN_EN);
+    expect(t).toContain(ROUTE_SAFETY_NO_SOFTEN_RU);
+    expect(ROUTE_SAFETY_NO_SOFTEN_EN.length).toBeGreaterThan(20);
+    expect(ROUTE_SAFETY_NO_SOFTEN_RU.length).toBeGreaterThan(20);
+  });
+
+  it('проверка маршрута: нет данных — не выходите без сверки; контакты 112 и форма МЧС из справочника', () => {
+    const { files } = skillNamed(false, ROUTE_SAFETY_SKILL_NAME);
+    const t = files[0].text;
+    expect(t).toMatch(/do not know/);
+    expect(t).toMatch(/not to go out until they have checked with official sources/);
+    expect(t).toContain('не знаю, не выходите без сверки');
+    expect(t).toMatch(/Emergency number in Kamchatka: 112/);
+    expect(t).toContain(MCHS_REGISTRATION_LEAD.formUrl);
+    expect(t).toContain(MCHS_REGISTRATION_LEAD.sourceUrl);
+    expect(t).toMatch(/There is no instant booking/);
+    expect(t).toMatch(/does not quote prices or seats/);
+    expect(t).toMatch(/Never reuse a safety call/);
   });
 });

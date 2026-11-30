@@ -12,8 +12,7 @@
 
 import { NextResponse } from 'next/server';
 import { PUBLIC_MCP_TOOLS, MCP_SERVER_INFO } from '@/lib/mcp/public-tools';
-import { MCP_SKILLS_ENABLED, SKILLS_EXTENSION_ID, serverCapabilities, skillUri } from '@/lib/mcp/skills/registry';
-import { TOUR_PICK_SKILL_DESCRIPTION, TOUR_PICK_SKILL_NAME } from '@/lib/mcp/skills/tour-pick';
+import { MCP_SKILLS_ENABLED, publicSkillCards, serverCapabilities } from '@/lib/mcp/skills/registry';
 import { MCP_CATALOGS, MCP_TITLE_EN, MCP_DESCRIPTION_EN } from '@/lib/mcp/catalogs';
 import { MCP_TITLE_ZH, MCP_DESCRIPTION_ZH } from '@/lib/mcp/zh-layer';
 import { recordAgentEntryHit } from '@/lib/analytics/agent-entry-hits';
@@ -83,20 +82,10 @@ export async function GET(request?: Request) {
       // Те же capabilities, что в initialize / server/discover
       // (lib/mcp/skills/registry.ts): не расходиться с живым сервером.
       capabilities: serverCapabilities(),
-      // Навык MCP (Skills over MCP, SEP-2640) — только при включённом флаге,
-      // как в рукопожатии. Это не скачиваемый /skills/vedar-kamchatka.
-      ...(MCP_SKILLS_ENABLED
-        ? {
-            skills: [
-              {
-                name: TOUR_PICK_SKILL_NAME,
-                description: TOUR_PICK_SKILL_DESCRIPTION,
-                uri: skillUri(TOUR_PICK_SKILL_NAME),
-                extension: SKILLS_EXTENSION_ID,
-              },
-            ],
-          }
-        : {}),
+      // Навыки MCP (Skills over MCP, SEP-2640) — только при включённом флаге,
+      // как в рукопожатии. Состав — из реестра (publicSkillCards), не копия.
+      // Это не скачиваемый /skills/vedar-kamchatka.
+      ...(MCP_SKILLS_ENABLED ? { skills: publicSkillCards() } : {}),
       tools: PUBLIC_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
       contact: `${base}/contact`,
     },

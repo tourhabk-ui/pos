@@ -289,7 +289,7 @@ export function llmsSectionZh(base: string, acceptsPayments: boolean = platformA
     `- 中文版全文：${base}/llms-zh.txt`,
     `- Vedar 堪察加（${base}，俄文名 Ведар Камчатка）是堪察加旅游信息门户，不是旅行社：地点与路线目录、安全信息（火山活动、地震、天气预警）、本地运营商的团队游及真实余位、住宿、接送、行程规划。`,
     '- 中文页面给出价格、时长、季节与人数，均来自数据库；旅行社介绍仅在已存译文时显示，并标明机器翻译。堪察加：俄罗斯远东半岛，联合国教科文组织世界遗产“堪察加火山群”，300 多座火山（29 座活火山），旅游季 6–9 月，时区 UTC+12。',
-    `- AI 代理接口：MCP 服务器 ${base}/api/mcp（JSON-RPC 2.0，Streamable HTTP，无需认证），清单 ${base}/.well-known/mcp.json；A2A 代理卡片 ${base}/.well-known/agent-card.json，JSON-RPC ${base}/api/a2a。Skills over MCP（io.modelcontextprotocol/skills）：initialize 声明该扩展，skills/list 返回技能 kamchatka-tour-pick（skill://kamchatka-tour-pick/SKILL.md），用于诚实选团；余位以当时查询为准，申请由本人提交。`,
+    `- AI 代理接口：MCP 服务器 ${base}/api/mcp（JSON-RPC 2.0，Streamable HTTP，无需认证），清单 ${base}/.well-known/mcp.json；A2A 代理卡片 ${base}/.well-known/agent-card.json，JSON-RPC ${base}/api/a2a。Skills over MCP（io.modelcontextprotocol/skills）：initialize 声明该扩展，skills/list 返回两个技能：kamchatka-tour-pick（skill://kamchatka-tour-pick/SKILL.md），用于诚实选团，余位以当时查询为准，申请由本人提交；kamchatka-route-safety-check（skill://kamchatka-route-safety-check/SKILL.md），用于出发前核查路线，安全结论仅来自服务器且不得弱化禁令，无数据则先不要出发并核对官方来源。`,
     '- 新建记录仅限六种申请（create_trip_request、create_lead、create_booking_request、create_stay_request、request_charter、create_car_rental_request），均由人工确认。' + paymentRuleZh(acceptsPayments),
     '- 取消或改期团队游申请：change_request，凭创建申请时返回的密钥，且仅在用户本人要求时调用。运营商尚未回复——立即取消或改期；已回复、已有预订或已有约定——只向运营商转达请求，申请与预订不变。已取消的申请无法恢复。',
     ...llmsClientLines(base),

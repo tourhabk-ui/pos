@@ -30,6 +30,7 @@
 import { createHash } from 'node:crypto';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { TOUR_PICK_SKILL_NAME, tourPickFrontmatter, tourPickSkillBody } from '@/lib/mcp/skills/tour-pick';
+import { ROUTE_SAFETY_SKILL_NAME, routeSafetyFrontmatter, routeSafetySkillBody } from '@/lib/mcp/skills/route-safety';
 
 /** Выключатель навыков MCP. false — сервер как до них, байт в байт. */
 export const MCP_SKILLS_ENABLED = true;
@@ -70,18 +71,25 @@ export function skillUri(name: string, file = 'SKILL.md'): string {
   return `skill://${name}/${file}`;
 }
 
-function buildSkills(acceptsPayments: boolean): SkillDef[] {
-  const fm = tourPickFrontmatter();
-  return [{
-    name: TOUR_PICK_SKILL_NAME,
-    description: String(fm.description),
-    frontmatter: fm,
+function skillDef(name: string, frontmatter: Record<string, unknown>, body: string): SkillDef {
+  return {
+    name,
+    description: String(frontmatter.description),
+    frontmatter,
     files: [{
-      uri: skillUri(TOUR_PICK_SKILL_NAME),
+      uri: skillUri(name),
       mimeType: 'text/markdown',
-      text: skillMarkdown(fm, tourPickSkillBody(acceptsPayments)),
+      text: skillMarkdown(frontmatter, body),
     }],
-  }];
+  };
+}
+
+function buildSkills(acceptsPayments: boolean): SkillDef[] {
+  // Порядок стабильный: сначала подбор тура, затем проверка маршрута.
+  return [
+    skillDef(TOUR_PICK_SKILL_NAME, tourPickFrontmatter(), tourPickSkillBody(acceptsPayments)),
+    skillDef(ROUTE_SAFETY_SKILL_NAME, routeSafetyFrontmatter(), routeSafetySkillBody()),
+  ];
 }
 
 const SKILLS: SkillDef[] = buildSkills(platformAcceptsPayments());
@@ -103,6 +111,19 @@ function entryOf(def: SkillDef): SkillEntry {
 export function serverCapabilities(enabled: boolean = MCP_SKILLS_ENABLED): Record<string, unknown> {
   if (!enabled) return { tools: {} };
   return { tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION_ID]: {} } };
+}
+
+/** Карточки навыков для манифеста /.well-known/mcp.json — тот же состав, что skills/list. */
+export function publicSkillCards(enabled: boolean = MCP_SKILLS_ENABLED): Array<{
+  name: string; description: string; uri: string; extension: string;
+}> {
+  if (!enabled) return [];
+  return SKILLS.map((s) => ({
+    name: s.name,
+    description: s.description,
+    uri: skillUri(s.name),
+    extension: SKILLS_EXTENSION_ID,
+  }));
 }
 
 /** Методы, которые появляются вместе с навыками. */
