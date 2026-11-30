@@ -7,6 +7,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findingRejectionReason, isCredibleFinding, verifyAgainstSource, namedSqlParam, interpolatedIntoSql } from '@/lib/agents/evo/finding-guard';
+import { DOMESTIC_LLM_CALLERS, EGRESS_DOORS, FOREIGN_LLM_CALLERS } from '@/lib/agents/compliance/pii-flow-scanner';
+import { LLM_ENDPOINTS } from '@/lib/agents/compliance/provider-registry';
 
 describe('finding-guard — режет галлюцинации ночных сканов', () => {
   it('callAIFast заклеймён нарушением (run #255) → reject', () => {
@@ -97,6 +99,69 @@ describe('finding-guard — callAIWithModel(Direct) заклеймён обхо�
       description: 'Ответ callAIWithModelDirect не сверяется со строкой «Сервис временно недоступен»: при отказе всех провайдеров водопада она записывается в очередь проверки как текст.',
       suggestion: 'Проверять ответ через isWaterfallErrorResponse до записи',
     })).toBeNull();
+  });
+
+  // Ревью безопасности PR #3972: первая редакция правила искала слова где
+  // угодно и глушила бы настоящую находку про другую дверь к модели.
+  it('находка про runSDKAgent, которой советуют перейти на callAIWithModelDirect, — проходит', () => {
+    expect(findingRejectionReason({
+      title: 'runSDKAgent ходит в OpenRouter напрямую, без фолбэка',
+      description: 'lib/agents/sdk/sdk-runner.ts: runSDKAgent делает fetch к openrouter.ai и при !res.ok бросает ошибку — фолбэка на другие модели нет. userMessage уходит в зарубежную модель без redactPII.',
+      suggestion: 'Заменить прямой fetch на callAIWithModelDirect, как в providers.ts: там есть фолбэк на callAIWaterfall.',
+    })).toBeNull();
+  });
+
+  it('вход назван только в совете — предметом находки он не считается', () => {
+    expect(findingRejectionReason({
+      title: 'Запрос к модели без фолбэка',
+      description: 'Обработчик шлёт запрос к модели сам и при ошибке бросает исключение — фолбэка на другие модели нет.',
+      // В совете стоят и имя входа, и слова претензии — предметом он всё равно не становится.
+      suggestion: 'Перевести на callAIWithModelDirect, иначе запрос так и пойдёт без водопада.',
+    })).toBeNull();
+  });
+
+  it('вход упомянут для сравнения, а обвиняют другой код — проходит', () => {
+    expect(findingRejectionReason({
+      title: 'Свой запрос к модели в обход водопада',
+      description: 'В отличие от callAIWithModelDirect, askModel ходит к модели без водопада и без суточного стопа.',
+      suggestion: 'Перевести askModel на общий вход',
+    })).toBeNull();
+  });
+
+  it('претензия и имя входа в разных предложениях — правило судить не берётся', () => {
+    expect(findingRejectionReason({
+      title: 'Запрос к модели без фолбэка',
+      description: 'Обработчик зовёт callAIWithModelDirect. При ошибке модели фолбэка на другие модели нет.',
+      suggestion: 'Добавить фолбэк',
+    })).toBeNull();
+  });
+
+  // Модуль стража реестров не импортирует — двери узнаются по виду. Полноту
+  // держит этот тест: появится в реестре дверь или хост, которых правило не
+  // узнаёт, — он покраснеет, и правило придётся расширить.
+  it('любая дверь к модели из реестров, названная рядом, снимает отсев', () => {
+    const SHARED = new Set(['callAIWithModel', 'callAIWithModelDirect', 'callAIWaterfall']);
+    const doors = [
+      ...Object.values(EGRESS_DOORS).flatMap((e) => e.doors),
+      ...[...FOREIGN_LLM_CALLERS, ...DOMESTIC_LLM_CALLERS].filter((n) => !SHARED.has(n)),
+      ...LLM_ENDPOINTS.map((e) => e.host),
+      // Не из реестров, но тоже двери: голый запрос и реле.
+      'fetch', 'relayFetch',
+    ];
+    expect(doors.length).toBeGreaterThan(40);
+    // Судится именно это правило: находку с callAIFast рядом с водопадом
+    // отклоняет старшее правило `sanctioned_callaifast` — оно здесь не предмет.
+    const OWN = 'sanctioned_callaiwithmodel';
+    const missed = doors.filter((door) => findingRejectionReason({
+      ...ISSUE_3821,
+      description: `${ISSUE_3821.description} Тот же текст рядом уходит через ${door}.`,
+    }) === OWN);
+    expect(missed, `правило не узнаёт дверь к модели: ${missed.join(', ')}`).toEqual([]);
+    // И в совете: «замените на X» с настоящей дверью — тоже не повод глушить.
+    const missedInAdvice = doors
+      .filter((door) => /^call|\.|fetch/i.test(door))
+      .filter((door) => findingRejectionReason({ ...ISSUE_3821, suggestion: `Перевести вызов на ${door}` }) === OWN);
+    expect(missedInAdvice, `в совете не узнана дверь: ${missedInAdvice.join(', ')}`).toEqual([]);
   });
 
   // Правило держится на устройстве входа. Уберут фолбэк или стоп — правило

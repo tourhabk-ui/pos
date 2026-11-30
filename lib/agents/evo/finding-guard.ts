@@ -75,21 +75,70 @@ function flagsSanctionedCallAIFast(text: string): boolean {
  * и callOpenrouter; слово «Direct» в имени обёртки — про вид ответа (строка
  * вместо объекта), а не про путь к провайдеру.
  *
- * Условие узкое: вход назван, его клеймят именно обходом водопада или
- * отсутствием фолбэка, и в тексте нет имени настоящего прямого вызова
- * провайдера. «callAIWithModelDirect без try/catch» и «рядом зовётся
- * callDeepSeek» проходят.
+ * Правило привязано к ПРЕДМЕТУ находки, а не к слову в тексте (ревью
+ * безопасности PR #3972). Первая редакция искала имя входа и слова «нет
+ * фолбэка» где угодно, включая совет, и глушила бы настоящую находку про
+ * другую дверь — например, про `runSDKAgent` с прямым `fetch` в OpenRouter,
+ * которой в совете предлагают перейти на callAIWithModelDirect. Теперь нужно
+ * всё сразу:
+ *  - вход назван в заголовке или описании — совет предметом не считается;
+ *  - претензия «в обход водопада» или «нет фолбэка» стоит в том же
+ *    предложении, что и имя входа: обвиняют именно его;
+ *  - в заголовке и описании нет других идентификаторов кода, а во всей
+ *    находке — другой двери к модели (`namesAnotherModelDoor`).
+ * Иначе находка проходит: лишняя строка в отчёте дешевле потерянной.
+ *
+ * Модуль реестров дверей не импортирует: импорт стража 152-ФЗ приписал бы
+ * кронам Evo его возможности в переписи. Двери узнаются по виду (идентификатор,
+ * `call*`, `fetch`, имя хоста), а полноту держит тест: каждая дверь из
+ * EGRESS_DOORS, каждый `call*` провайдеров и каждый хост реестра D2 обязаны
+ * снимать отсев (tests/unit/evo-finding-guard.test.ts).
  */
-function flagsSanctionedCallAIWithModel(text: string): boolean {
-  if (!/callAIWithModel(?:Direct)?(?![A-Za-z])/.test(text)) return false;
-  // Назван вызов провайдера мимо общих входов (callDeepSeek, callOpenrouter…) —
-  // находка может быть настоящей, судить её не этому правилу.
-  if (/(?<![A-Za-z])call(?!AI)[A-Z][A-Za-z]+/.test(text)) return false;
-  const bypassesWaterfall =
-    /(?:вместо|без|в\s+обход|минуя|не\s+через|instead\s+of|bypass[a-z]*|without)\s+(?:вызова\s+)?(?:callAIWaterfall|водопад[а-яё]*|waterfall)/i;
-  const noFallback =
-    /(?:нет|без)\s+фол[лб]?б[еэ]к|фол[лб]?б[еэ]к[а-яё]*\s+(?:на\s+[а-яё\s]{0,30})?нет|no\s+fallback/i;
-  return bypassesWaterfall.test(text) || noFallback.test(text);
+// Имена вынесены в строки намеренно: регулярка вида `имя(?:…)` содержит в
+// исходнике «имя(», а перепись возможностей кронов (lib/agents/cron-capabilities.ts)
+// читает такой текст как вызов модели и приписала бы кронам Evo возможность `ai`.
+const ENTRY_NAME = 'callAIWithModel';
+const WATERFALL_NAME = 'callAIWaterfall';
+const MODEL_ENTRY = new RegExp(`(?<![A-Za-z])${ENTRY_NAME}(?:Direct)?(?![A-Za-z])`);
+const MODEL_ENTRY_OR_WATERFALL = new RegExp(
+  `(?<![A-Za-z])(?:${ENTRY_NAME}(?:Direct)?|${WATERFALL_NAME})(?![A-Za-z])(?:\\s*\\()?`,
+  'g',
+);
+const BYPASSES_WATERFALL =
+  /(?:вместо|без|в\s+обход|минуя|не\s+через|instead\s+of|bypass[a-z]*|without)\s+(?:вызова\s+)?(?:callAIWaterfall|водопад[а-яё]*|waterfall)/i;
+const NO_FALLBACK =
+  /(?:нет|без)\s+фол[лб]?б[еэ]к|фол[лб]?б[еэ]к[а-яё]*\s+(?:на\s+[а-яё\s]{0,30})?нет|no\s+fallback/i;
+/** Идентификатор кода: lowerCamelCase или вызов `имя(`. */
+const CODE_IDENTIFIER = /(?<![A-Za-z])[a-z]+[A-Z][A-Za-z]*|(?<![A-Za-z])[A-Za-z_]\w*\s*\(/;
+const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs|json|md|sql|ya?ml|css|html?)$/;
+
+/** Имя хоста в тексте: слова через точку с доменной зоной на конце; имена файлов кода — не хосты. */
+function namesHost(text: string): boolean {
+  const dotted = text.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? [];
+  return dotted.some((t) => /\.[a-z]{2,}$/.test(t) && !CODE_FILE.test(t));
+}
+
+/**
+ * Названо ли в находке что-то кроме самого входа и водопада. В заголовке и
+ * описании — любой другой идентификатор кода (так названы все двери реестра:
+ * runSDKAgent, searchX, callDeepSeek…). Во всей находке, включая совет, —
+ * другой `call*`, `fetch`, реле или хост.
+ */
+function namesAnotherModelDoor(f: CandidateFinding): boolean {
+  const strip = (text: string) => text.replace(MODEL_ENTRY_OR_WATERFALL, ' ');
+  if (CODE_IDENTIFIER.test(strip(`${f.title} ${f.description}`))) return true;
+  const whole = strip(`${f.title} ${f.description} ${f.suggestion}`);
+  if (/(?<![A-Za-z])call[A-Z][A-Za-z]+/.test(whole)) return true;
+  if (/(?<![A-Za-z])(?:fetch|relayFetch)(?![A-Za-z])/.test(whole)) return true;
+  return namesHost(whole);
+}
+
+function flagsSanctionedCallAIWithModel(f: CandidateFinding): boolean {
+  const subject = [f.title, ...f.description.split(/(?<=[.!?;])\s+|\n+/)];
+  const accused = subject.some(
+    (sentence) => MODEL_ENTRY.test(sentence) && (BYPASSES_WATERFALL.test(sentence) || NO_FALLBACK.test(sentence)),
+  );
+  return accused && !namesAnotherModelDoor(f);
 }
 
 /**
@@ -164,7 +213,7 @@ export function findingRejectionReason(f: CandidateFinding): string | null {
   if (complainsAboutMissingInput(text)) return 'scan_input_missing';
   if (incoherentSameToken(text)) return 'incoherent_same_token';
   if (flagsSanctionedCallAIFast(text)) return 'sanctioned_callaifast';
-  if (flagsSanctionedCallAIWithModel(text)) return 'sanctioned_callaiwithmodel';
+  if (flagsSanctionedCallAIWithModel(f)) return 'sanctioned_callaiwithmodel';
   if (flagsWaterfallForNonAi(text)) return 'waterfall_is_not_http_client';
   if (flagsSanctionedConsoleError(text)) return 'sanctioned_console_error';
   if (flagsForeignStack(text)) return 'foreign_stack';
