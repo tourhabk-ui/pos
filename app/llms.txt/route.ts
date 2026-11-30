@@ -422,7 +422,7 @@ ${parks.length ? parks.map((p) => `- [${p.displayName}](${BASE}/park/${p.slug})`
 - System prompt line for hosts: ${MCP_SYSTEM_PROMPT_LINE_EN}
 - Навык для агентов (Agent Skill — Claude Code, Codex и др.): ${VEDAR_SKILL_URL};
   список навыков: ${BASE}${VEDAR_SKILL_INDEX_PATH}
-- Навык MCP (Skills over MCP, расширение io.modelcontextprotocol/skills): initialize объявляет его в capabilities.extensions; skills/list отдаёт один навык kamchatka-tour-pick (skill://kamchatka-tour-pick/SKILL.md) — честный подбор тура, места только из get_tour_availability в момент вопроса, заявку отправляет человек. Это не тот же файл, что Agent Skill выше: тот ставится к агенту отдельно, этот отдаёт сам сервер MCP.
+- Навыки MCP (Skills over MCP, расширение io.modelcontextprotocol/skills): initialize объявляет его в capabilities.extensions; skills/list отдаёт два навыка — kamchatka-tour-pick (skill://kamchatka-tour-pick/SKILL.md, честный подбор тура, места только из get_tour_availability в момент вопроса, заявку отправляет человек) и kamchatka-route-safety-check (skill://kamchatka-route-safety-check/SKILL.md, проверка маршрута перед выходом: вердикт только из get_guardian_context, запрет не ослаблять; нет данных — не выходите без сверки, экстренный номер 112 и форма регистрации группы МЧС). Это не те же файлы, что Agent Skill выше: тот ставится к агенту отдельно, эти отдаёт сам сервер MCP.
 
 ## Для AI-агентов: A2A (Agent2Agent 1.0)
 
