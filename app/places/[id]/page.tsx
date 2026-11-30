@@ -368,7 +368,7 @@ export default async function PlaceDetailPage({ params }: Props) {
       )}
       {pageLd && <JsonLd data={pageLd} />}
       {breadcrumbItems && <BreadcrumbJsonLd items={breadcrumbItems} />}
-      <PlaceDetailClient id={arkId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} />
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} />
       {landing && (
         <div className={`${pageContainer('reading')} pb-10`}>
           <LandingContent landing={landing} tours={landingTours} showH1={false} />

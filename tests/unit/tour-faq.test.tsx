@@ -32,17 +32,19 @@ vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async 
 
 import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
 import { tourFaq, tourPaymentLine, type TourFaqInput } from '@/lib/tours/tour-faq';
-import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { tourSeasonWords } from '@/lib/tours/season-words';
 import { unlimitedGroupSentence } from '@/lib/tours/group-size';
 import { pickupForCard } from '@/lib/tours/pickup';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { CANONICAL_BASE_URL } from '@/lib/config';
+import { tourPath } from '@/lib/tours/tour-url';
 
 afterEach(() => cleanup());
 
 const FULL: TourFaqInput = {
   title: 'Вулкан Горелый',
+  id: 62, slug: 'gorelyy-test',
   base_price: '15000', price_unit: 'per_person',
   duration_type: 'day', duration_hours: '10', multi_day_count: null,
   season_start: '2026-06-15', season_end: '2026-09-30',
@@ -63,7 +65,10 @@ const byQ = (items: ReturnType<typeof tourFaq>) => Object.fromEntries(items.map(
 describe('правило: ответ — словами разделов карточки', () => {
   it('цена, длительность, сезон, группа, подвоз, отмена, кто проводит — из общих функций', () => {
     const qa = byQ(tourFaq(FULL, { acceptsPayments: false }));
-    expect(qa['Сколько стоит тур «Вулкан Горелый»?']).toBe(`${priceWithUnitWords('15000', 'per_person')}.`);
+    const priceAnswer = qa['Сколько стоит тур «Вулкан Горелый»?'];
+    expect(priceAnswer).toBe(`Актуальная цена — на странице этого тура: ${CANONICAL_BASE_URL}${tourPath(FULL)}.`);
+    expect(priceAnswer).toMatch(/^Актуальная цена — на странице этого тура: https:\/\/vedarai\.ru\/catalog\/tours\/gorelyy-test\.$/);
+    expect(priceAnswer).not.toMatch(/\d{2,}|₽|руб/);
     expect(qa['Сколько длится тур «Вулкан Горелый»?']).toBe(`${cardDuration(FULL)}.`);
     expect(qa['Когда проходит тур «Вулкан Горелый»?']).toBe(`Сезон: ${tourSeasonWords(FULL)}.`);
     expect(qa['Сколько человек в группе тура «Вулкан Горелый»?']).toBe(unlimitedGroupSentence(30));
@@ -104,9 +109,18 @@ describe('правило: без ответа нет и вопроса', () => {
     expect(Object.keys(qa).some((q) => q.startsWith('Сколько человек'))).toBe(false);
   });
 
-  it('единица цены не записана — так и сказано, а не «за человека»', () => {
-    const qa = byQ(tourFaq({ ...FULL, price_unit: null }, { acceptsPayments: false }));
-    expect(qa['Сколько стоит тур «Вулкан Горелый»?']).toMatch(/за что назначена цена, не записано/);
+  it('в ответе «сколько стоит» нет цифр цены — только ссылка на карточку, и без единицы цены тоже', () => {
+    const withUnit = byQ(tourFaq(FULL, { acceptsPayments: false }))['Сколько стоит тур «Вулкан Горелый»?'];
+    const noUnit = byQ(tourFaq({ ...FULL, price_unit: null, base_price: '15000' }, { acceptsPayments: false }))['Сколько стоит тур «Вулкан Горелый»?'];
+    expect(noUnit).toBe(withUnit);
+    expect(noUnit).toContain(`${CANONICAL_BASE_URL}/catalog/tours/gorelyy-test`);
+    expect(noUnit).not.toMatch(/\d{2,}|₽|руб|за человека/);
+  });
+
+  it('без id и slug вопроса про цену нет: ссылать некуда', () => {
+    const { id: _id, slug: _slug, ...noRef } = FULL;
+    const qa = byQ(tourFaq(noRef, { acceptsPayments: false }));
+    expect(Object.keys(qa).some((q) => q.startsWith('Сколько стоит'))).toBe(false);
   });
 });
 
@@ -130,6 +144,10 @@ describe('карточка тура: блок и разметка из одно�
     const expected = tourFaq(TOUR, { acceptsPayments: platformAcceptsPayments() }).map((i) => [i.question, i.answer]);
     expect(visible).toEqual(expected);
     expect(visible.map(([q]) => q)).toContain('Сколько стоит тур «Вулкан Горелый»?');
+    const priceVisible = visible.find(([q]) => String(q).startsWith('Сколько стоит'));
+    expect(priceVisible?.[1]).toBe(`Актуальная цена — на странице этого тура: ${CANONICAL_BASE_URL}${tourPath(TOUR)}.`);
+    expect(priceVisible?.[1]).not.toMatch(/₽|руб/);
+    expect(priceVisible?.[1]).not.toMatch(/15\s*000|15000/);
     expect(visible.some(([q]) => String(q).startsWith('Сколько человек'))).toBe(false);
 
     const ld = [...container.querySelectorAll('script[type="application/ld+json"]')]
