@@ -40,7 +40,7 @@ describe('промпт AI-канала (30.11)', () => {
     expect(PROMPT).toMatch(/НЕ ИСПОЛЬЗУЙ/);
     expect(AI_CHANNEL_NO_ARTICLE_TEXT).toMatch(/НЕ используй/);
     expect(AI_CHANNEL_NO_ARTICLE_TEXT).not.toMatch(/опирайся ТОЛЬКО на заголовок/);
-    expect(SRC).toMatch(/withText\.map\(formatAiChannelSignal\)/);
+    expect(SRC).toMatch(/usable\.map\(formatAiChannelSignal\)/);
     expect(SRC).not.toMatch(/опирайся ТОЛЬКО на заголовок/);
   });
 

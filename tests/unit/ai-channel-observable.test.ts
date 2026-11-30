@@ -59,6 +59,7 @@ describe('у каждого раннего выхода своя причина'
   const CODES = [
     'ai_channel_not_configured',
     'ai_no_items',
+    'ai_no_article_text',
     'ai_synthesis_null',
     'ai_unsourced_percents',
     'ai_unsupported_claims',

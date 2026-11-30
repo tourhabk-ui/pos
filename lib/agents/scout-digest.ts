@@ -434,6 +434,114 @@ export function interleaveBySource<T extends { source: string }>(items: T[]): T[
   return out;
 }
 
+/**
+ * Порог «нет текста статьи» для канала.
+ *
+ * Тело берётся из `fetchArticleText` (Firecrawl или грубое извлечение из HTML,
+ * потолок 2500 знаков; для t.me — текст поста из превью канала) и
+ * подставляется в сигнал как «ТЕКСТ СТАТЬИ». Пустая строка — статья не
+ * скачалась; раньше в сигнал уходила пометка писать только по заголовку,
+ * и модель писала пост из названия.
+ *
+ * Цель порога — только пустое тело и тело, почти совпадающее с заголовком
+ * (веб-статья). Перед сравнением снимаются markdown-картинки и ссылки
+ * (текст ссылки остаётся, URL не считается). Заголовок вычитается как
+ * цельная фраза по границе слова и во всех вхождениях. Остаток пригоден,
+ * если в нём хотя бы `AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS` слова и
+ * `AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS` знаков — короткий факт вроде
+ * «с контекстом 1M» проходит.
+ *
+ * Хвосты «Read more», «Читать далее», имя источника этим порогом не ловятся:
+ * это не цель этого PR.
+ *
+ * У новостей из Telegram-источников тело и есть пост целиком, а заголовок —
+ * его первая строка. Для них проверка «тело = заголовок» не делается:
+ * непустое тело считается текстом статьи.
+ *
+ * Если пригодных текстов меньше двух, модель для канала не вызывается:
+ * пост всё равно требует ≥2 материалов, а новость без тела в сигнал
+ * не попадает.
+ */
+export const AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS = 10;
+export const AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS = 2;
+export const AI_CHANNEL_MIN_ITEMS_WITH_TEXT = 2;
+
+/** Картинки убираем, из markdown-ссылок оставляем текст, не URL. */
+export function stripMarkdownMedia(s: string): string {
+  return s
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '');
+}
+
+/** Сравнение тела с заголовком: без регистра, разметки и пунктуации. */
+export function normalizeArticleCompare(s: string): string {
+  return stripTags(stripMarkdownMedia(s), ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * То, что остаётся от тела веб-статьи после удаления всех вхождений
+ * заголовка как цельной фразы по границе слова.
+ * Пустая строка — текста нет или он почти совпадает с заголовком.
+ */
+export function articleTextLeftover(text: string | undefined | null, title: string): string {
+  const nText = normalizeArticleCompare(text ?? '');
+  const nTitle = normalizeArticleCompare(title);
+  if (!nText) return '';
+  if (!nTitle) return nText;
+  if (nText === nTitle) return '';
+  // Тело целиком содержится в заголовке — это не новая статья, а обрывок названия.
+  if (nTitle.includes(` ${nText} `) || nTitle.startsWith(`${nText} `) || nTitle.endsWith(` ${nText}`) || nTitle === nText) {
+    return '';
+  }
+  const titleParts = nTitle.split(' ');
+  const parts = nText.split(' ');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; ) {
+    if (parts.slice(i, i + titleParts.length).join(' ') === nTitle) {
+      i += titleParts.length;
+    } else {
+      out.push(parts[i]);
+      i += 1;
+    }
+  }
+  return out.join(' ').trim();
+}
+
+export function leftoverArticleTextIsEnough(leftover: string): boolean {
+  const words = leftover.split(' ').filter(Boolean);
+  return words.length >= AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS
+    && leftover.length >= AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS;
+}
+
+/** Ссылка на пост t.me или источник с kind: telegram — тело равно посту. */
+export function isTelegramChannelItem(item: { url?: string; source?: string }): boolean {
+  if (item.url && telegramPreviewUrlForPost(item.url)) return true;
+  return Boolean(item.source && RSS_SOURCES.some(s => s.label === item.source && s.kind === 'telegram'));
+}
+
+export function articleTextIsUsable(
+  text: string | undefined | null,
+  title: string,
+  opts?: { telegram?: boolean },
+): boolean {
+  if (opts?.telegram) return normalizeArticleCompare(text ?? '') !== '';
+  return leftoverArticleTextIsEnough(articleTextLeftover(text, title));
+}
+
+/** Из уже скачанных сигналов оставляет те, у которых есть текст статьи, не больше трёх. */
+export function selectAiChannelItemsWithArticleText<T extends { title: string; text?: string | null; url?: string; source?: string }>(
+  items: T[],
+  max = 3,
+): T[] {
+  return items.filter(i => articleTextIsUsable(i.text, i.title, { telegram: isTelegramChannelItem(i) })).slice(0, max);
+}
+
 /** Строки external_alerts → сигналы дайджеста (чистая, тестируется без БД). */
 export function alertsToItems(rows: SafetyAlertRow[]): RssItem[] {
   const items: RssItem[] = [];
@@ -1011,7 +1119,9 @@ export async function readArticleHtml(url: string): Promise<string> {
 
 /**
  * Тянет текст статьи для фактчека: Firecrawl (если ключ) → обычный fetch + грубое
- * извлечение текста из HTML. Возвращает '' при неудаче (тогда модель опирается на заголовок).
+ * извлечение текста из HTML. Возвращает '' при неудаче. Дайджест владельцу
+ * тогда может опереться на заголовок; в канал такая новость не идёт — модель
+ * для неё не вызывается.
  */
 export async function fetchArticleText(url: string): Promise<string> {
   if (!url) return '';
@@ -1603,7 +1713,18 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       const withText = await Promise.all(
         aiItems.map(async i => ({ ...i, text: await fetchArticleText(i.url) })),
       );
-      const aiSignals = withText.map(formatAiChannelSignal).join('\n\n---\n\n');
+      // Без текста статьи новость в сигнал не идёт, и модель для неё не
+      // вызывается. Если пригодных меньше двух — весь синтез канала пропускаем:
+      // звать модель ради одного материала бессмысленно, ворота поста всё
+      // равно потребуют два.
+      const usable = selectAiChannelItemsWithArticleText(withText);
+      if (usable.length < AI_CHANNEL_MIN_ITEMS_WITH_TEXT) {
+        aiSkip = 'ai_no_article_text';
+        aiSkipDetail = usable.length === 0
+          ? 'ни у одной из отобранных новостей нет текста статьи'
+          : 'текст статьи есть только у одной новости — модель не вызываем';
+      } else {
+      const aiSignals = usable.map(formatAiChannelSignal).join('\n\n---\n\n');
       const aiMessages: ChatMessage[] = [
         {
           role: 'system',
@@ -1767,6 +1888,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         const aiPost = withAiChannelFooter(aiDigest, TELEGRAM_TEXT_LIMIT, repairTelegramHtml);
         aiSent = await tgSendRich(aiChannelId, aiPost, undefined, coverUrl, (reason) => { aiSkipDetail = reason; });
         aiSkip = aiSent ? undefined : 'ai_send_failed';
+      }
       }
     }
   }
