@@ -32,7 +32,8 @@ import {
   MCP_SKILLS_ENABLED, SKILLS_EXTENSION_ID, SKILL_NAME_RE, SKILL_METHODS,
   handleSkillMethod, serverCapabilities, __skillsForTest,
 } from '@/lib/mcp/skills/registry';
-import { TOUR_PICK_SKILL_NAME } from '@/lib/mcp/skills/tour-pick';
+import { TOUR_PICK_SKILL_DESCRIPTION, TOUR_PICK_SKILL_NAME } from '@/lib/mcp/skills/tour-pick';
+import { GET as mcpManifestGet } from '@/app/.well-known/mcp.json/route';
 
 const MODERN = '2026-07-28';
 const URI = `skill://${TOUR_PICK_SKILL_NAME}/SKILL.md`;
@@ -102,6 +103,23 @@ describe('объявление расширения', () => {
     expect(json.result.capabilities.resources).toEqual({});
     // directoryRead не объявлен — resources/directory/read клиенту звать нельзя.
     expect(json.result.capabilities.extensions[SKILLS_EXTENSION_ID]).not.toHaveProperty('directoryRead');
+  });
+
+  it('манифест /.well-known/mcp.json — те же capabilities, что initialize, и навык kamchatka-tour-pick', async () => {
+    const init = await (await post({
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+    })).json();
+    const manifest = await (await mcpManifestGet(new Request('https://vedarai.ru/.well-known/mcp.json'))).json();
+    expect(manifest.capabilities).toEqual(init.result.capabilities);
+    expect(manifest.skills).toEqual([
+      {
+        name: TOUR_PICK_SKILL_NAME,
+        description: TOUR_PICK_SKILL_DESCRIPTION,
+        uri: URI,
+        extension: SKILLS_EXTENSION_ID,
+      },
+    ]);
   });
 });
 
