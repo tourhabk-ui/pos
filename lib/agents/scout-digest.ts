@@ -270,10 +270,62 @@ export const AI_CHANNEL_TEMPERATURE = 0.2;
 export const AI_CHANNEL_NO_ARTICLE_TEXT =
   '(текст недоступен — этот материал НЕ используй, не пиши по заголовку)';
 
+
+/** Подпись строки с датой ленты в сигнале канала. Дата — только отсюда, вид ГГГГ-ММ-ДД. */
+export const AI_CHANNEL_FEED_DATE_LABEL = 'Дата публикации (лента):';
+
+/** Сколько материалов берём в сигнал канала (после отсева без даты и старья). */
+export const AI_CHANNEL_MAX_ITEMS = 3;
+
 /**
- * Системный промпт поста в AI-канал (30.11: переписан по разбору кринжа).
- * Дата в шапке — камчатская, как у выпуска.
+ * Календарная дата ленты для сигнала — UTC-день publishedAt, вид ГГГГ-ММ-ДД.
+ * Разобрать нельзя — null, дату не выдумываем.
  */
+export function feedDateForSignal(publishedAt: string | undefined): string | null {
+  if (!publishedAt) return null;
+  const t = Date.parse(publishedAt);
+  if (!Number.isFinite(t)) return null;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/**
+ * В сигнал канала идут только материалы с датой ленты внутри окна свежести
+ * (`MAX_ITEM_AGE_DAYS`, те же 14 дней, что у общего отсева старья).
+ *
+ * У основного дайджеста дата «не пришла» — это `unknown`, и материал остаётся:
+ * иначе молча обезглавились бы телеграм-превью. У канала дата обязательна
+ * (30.11): без неё модель либо выдумает, либо нарушит правило. Поэтому сюда
+ * `unknown` и `stale` не попадают. Общий отсев дайджеста владельцу не меняется.
+ */
+export function isDatedFreshForChannel(publishedAt: string | undefined, nowMs: number): boolean {
+  return classifyItemAge(publishedAt, nowMs) === 'fresh';
+}
+
+export type AiChannelFeedItem = {
+  title: string;
+  url: string;
+  source: string;
+  publishedAt?: string;
+  text?: string;
+};
+
+/** Берём свежие датированные, чередуем источники, режем до лимита. */
+export function pickAiChannelItems<T extends AiChannelFeedItem>(
+  items: T[],
+  nowMs: number,
+  limit: number = AI_CHANNEL_MAX_ITEMS,
+): T[] {
+  const fresh = items.filter((i) => isDatedFreshForChannel(i.publishedAt, nowMs));
+  return interleaveBySource(fresh).slice(0, limit);
+}
+
+/** Текст одного сигнала канала. Дату пишем только если она разобралась из ленты. */
+export function formatAiChannelSignal(item: AiChannelFeedItem): string {
+  const date = feedDateForSignal(item.publishedAt);
+  const dateLine = date ? `${AI_CHANNEL_FEED_DATE_LABEL} ${date}\n` : '';
+  return `[${item.source}] ${item.title}\nURL: ${item.url}\n${dateLine}ТЕКСТ СТАТЬИ:\n${item.text || AI_CHANNEL_NO_ARTICLE_TEXT}`;
+}
+
 export function aiChannelSystemPrompt(today: string): string {
   return `Ты редактор коротких практических заметок для людей, которые сами собирают агентов и пишут код с LLM (Claude Code, Cursor, MCP, локальные модели).
 
@@ -281,32 +333,32 @@ export function aiChannelSystemPrompt(today: string): string {
 
 Бери 2 материала, реже 3 — только если у каждого есть текст статьи и практический шаг. Если текста статьи нет (в выдержке сказано, что текст недоступен) — этот материал НЕ ИСПОЛЬЗУЙ, не пиши по заголовку. Если годных меньше двух — верни ровно: НЕТ МАТЕРИАЛОВ.
 
-ДАТА МАТЕРИАЛА ОБЯЗАТЕЛЬНА. Возьми её дословно из выдержки (дата публикации или дата события, как она там названа). Не выдумывай дату, которой в источнике нет. Не пиши «сегодня/вчера/на этой неделе». Старую новость нельзя выдавать за свежую: если в тексте событие прошлого года или ранее, эта дата должна стоять в блоке явно, а не прятаться под шапкой выпуска.
+ДАТА МАТЕРИАЛА ОБЯЗАТЕЛЬНА. Бери её только из строки «Дата публикации (лента): ГГГГ-ММ-ДД» в сигнале — дословно, в том же виде. Нет этой строки — материал не используй. Не бери дату из шапки выпуска, из своей памяти и не выдумывай. Не пиши «сегодня/вчера/на этой неделе». Старую новость нельзя выдавать за свежую: если в тексте событие прошлого года, а в сигнале более поздняя дата ленты, в блоке должны быть обе — дата ленты и дата события из текста.
 
-Не превращай имена файлов, пути и идентификаторы (CLAUDE.md, package.json, /-/mcp) в ссылки. <a href="URL"> только у заголовка материала и только если этот URL реально был в сигнале как адрес статьи. Строк «Читать →» нет: ссылка уже в заголовке.
+Не превращай имена файлов, пути и идентификаторы в ссылки. <a href="URL"> только у заголовка материала и только если этот URL реально был в сигнале как адрес статьи. Строк «Читать →» нет: ссылка уже в заголовке.
 
 Для каждого блока:
-- что появилось, конкретика из текста, с датой материала;
-- «Почему важно» — необязательно. Пиши этот блок только если есть практический шаг, которого нет в предыдущих предложениях. Не выдумывай вывод ради формата. Запрещено пересказывать заголовок, писать «может быть полезно», «стоит следить», «важно отметить», «для различных задач».
+- что появилось, конкретика из текста, с датой материала в виде ГГГГ-ММ-ДД из сигнала;
+- «Почему важно» — необязательно. Пиши этот блок только если есть практический шаг, которого нет в предыдущих предложениях. Не выдумывай вывод ради формата. Запрещено пересказывать заголовок, писать пустые оценки без действия и без даты.
 
 Формат — только Telegram HTML:
 
 <b>AI-дайджест · ${today}</b>
 
 <b><a href="URL">Суть в 5–8 словах, без кликбейта</a></b>
-[2 предложения конкретики, дата материала]
+[2 предложения конкретики, дата материала в виде ГГГГ-ММ-ДД]
 <blockquote><b>Почему важно:</b> [практический шаг — только если он есть]</blockquote>
 
 Без буллитов и нумерации, без «интересно/важно отметить», без markdown, без тройных кавычек. По-русски, коротко, как инженер инженеру.
 
 Так нельзя:
-«Статья с заголовком «I was hired by an AI agent». Почему важно: заголовок указывает на случай трудоустройства с помощью AI-агента.»
-«Почему важно: новая модель с 30 миллиардами параметров может быть полезна для различных задач.»
-Выпуск ноября 2026 года, где sqlite3_rsync «добавлен в октябре 2024 и улучшен в мае 2025», подан без этих дат как новость дня.
-Имя файла CLAUDE.md, превращённое в ссылку http://CLAUDE.md/.
+- пересказать один заголовок в блоке «Почему важно» вместо конкретного шага;
+- дать пустую оценку без даты и без действия;
+- подать материал прошлых лет как новость дня, без даты из сигнала;
+- превратить имя файла или путь в ссылку.
 
 Так можно:
-«leanprompt нашёл 203 проблемы в 32 репозиториях: ни один не размечает промпты для кэша. Почему важно: без cache_control каждый из 1000 циклов оплачивается целиком — проверьте свои вызовы той же методикой.»`;
+«leanprompt (2026-11-28) нашёл 203 проблемы в 32 репозиториях: ни один не размечает промпты для кэша. Почему важно: без cache_control каждый из 1000 циклов оплачивается целиком — проверьте свои вызовы той же методикой.»`;
 }
 
 
@@ -323,14 +375,14 @@ interface SafetyAlertRow {
  * каждого, и так далее. Порядок источников — как они встретились в списке.
  * Чистая; нужна там, где дальше берут первые N (AI-пост: три сигнала).
  */
-export function interleaveBySource(items: RssItem[]): RssItem[] {
-  const bySource = new Map<string, RssItem[]>();
+export function interleaveBySource<T extends { source: string }>(items: T[]): T[] {
+  const bySource = new Map<string, T[]>();
   for (const it of items) {
     const list = bySource.get(it.source);
     if (list) list.push(it); else bySource.set(it.source, [it]);
   }
   const queues = [...bySource.values()];
-  const out: RssItem[] = [];
+  const out: T[] = [];
   for (let round = 0; out.length < items.length; round++) {
     for (const q of queues) {
       if (round < q.length) out.push(q[round]);
@@ -1493,26 +1545,22 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   if (!aiChannelId) {
     aiSkip = 'ai_channel_not_configured';
   } else {
-    // Чередование по источникам (03.09): дальше берутся ПЕРВЫЕ ТРИ сигнала, а
-    // items лежат в порядке источников — по пять от каждого. Без чередования
-    // все три приходили из первого фида списка (Simon Willison), и любой
-    // источник, добавленный в конец, до AI-поста не доходил никогда — так
-    // было бы и с OpenAI/Google AI/DeepMind. Теперь три сигнала — из трёх
-    // разных источников.
-    const aiItems = interleaveBySource(dedupedItems.filter(i => AI_LABELS.has(i.source)));
+    // Чередование по источникам (03.09) — внутри pickAiChannelItems, уже
+    // после отсева: без даты или старше MAX_ITEM_AGE_DAYS (14 дней) в сигнал
+    // не попадают. Иначе бездатные заняли бы все три слота, а промпт дату
+    // требует и выдумывать её нельзя. Чередование нужно: иначе все три
+    // сигнала приходили из первого фида списка (Simon Willison).
+    const aiItems = pickAiChannelItems(dedupedItems.filter(i => AI_LABELS.has(i.source)), nowMs);
     if (aiItems.length === 0) {
       aiSkip = 'ai_no_items';
     } else {
       // Дата по Камчатке: вечерний прогон идёт уже в следующих камчатских сутках.
       const today = kamchatkaDate(new Date(), { day: 'numeric', month: 'long' });
       // Тянем текст статей (фон, cron) — чтобы модель опиралась на содержание, а не на заголовок
-      const aiTop = aiItems.slice(0, 3);
       const withText = await Promise.all(
-        aiTop.map(async i => ({ ...i, text: await fetchArticleText(i.url) })),
+        aiItems.map(async i => ({ ...i, text: await fetchArticleText(i.url) })),
       );
-      const aiSignals = withText
-        .map(i => `[${i.source}] ${i.title}\nURL: ${i.url}\nТЕКСТ СТАТЬИ:\n${i.text || AI_CHANNEL_NO_ARTICLE_TEXT}`)
-        .join('\n\n---\n\n');
+      const aiSignals = withText.map(formatAiChannelSignal).join('\n\n---\n\n');
       const aiMessages: ChatMessage[] = [
         {
           role: 'system',

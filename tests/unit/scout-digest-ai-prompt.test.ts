@@ -34,7 +34,7 @@ describe('промпт AI-канала (30.11)', () => {
     expect(PROMPT).toMatch(/НЕ ИСПОЛЬЗУЙ/);
     expect(AI_CHANNEL_NO_ARTICLE_TEXT).toMatch(/НЕ используй/);
     expect(AI_CHANNEL_NO_ARTICLE_TEXT).not.toMatch(/опирайся ТОЛЬКО на заголовок/);
-    expect(SRC).toMatch(/i\.text \|\| AI_CHANNEL_NO_ARTICLE_TEXT/);
+    expect(SRC).toMatch(/withText\.map\(formatAiChannelSignal\)/);
     expect(SRC).not.toMatch(/опирайся ТОЛЬКО на заголовок/);
   });
 
@@ -43,21 +43,28 @@ describe('промпт AI-канала (30.11)', () => {
     expect(PROMPT).not.toMatch(/ОБЯЗАТЕЛЬНЫЙ ФОРМАТ/);
   });
 
-  it('дата материала обязательна, старое нельзя выдавать за свежее', () => {
+  it('дата материала обязательна и берётся только из сигнала', () => {
     expect(PROMPT).toMatch(/ДАТА МАТЕРИАЛА ОБЯЗАТЕЛЬНА/);
+    expect(PROMPT).toMatch(/Бери её только из строки «Дата публикации \(лента\): ГГГГ-ММ-ДД»/);
+    expect(PROMPT).toMatch(/Нет этой строки — материал не используй/);
     expect(PROMPT).toMatch(/Старую новость нельзя выдавать за свежую/);
     expect(PROMPT).toMatch(/Не пиши «сегодня\/вчера\/на этой неделе»/);
-    expect(PROMPT).toContain('sqlite3_rsync');
   });
 
-  it('имена файлов нельзя превращать в ссылки', () => {
-    expect(PROMPT).toMatch(/Не превращай имена файлов/);
-    expect(PROMPT).toContain('http://CLAUDE.md/');
+  it('пример «Так можно» несёт дату в том же виде ГГГГ-ММ-ДД', () => {
+    expect(PROMPT).toContain('leanprompt (2026-11-28)');
   });
 
-  it('есть примеры «так нельзя» из разбора 30.11', () => {
-    expect(PROMPT).toContain('заголовок указывает на случай трудоустройства');
-    expect(PROMPT).toContain('может быть полезна для различных задач');
+  it('имена файлов нельзя превращать в ссылки, без дословного мёртвого URL', () => {
+    expect(PROMPT).toMatch(/превратить имя файла или путь в ссылку/);
+    expect(PROMPT).not.toContain('http://CLAUDE.md/');
+  });
+
+  it('примеры «так нельзя» описывают ошибку, а не дают канцелярит для копирования', () => {
+    expect(PROMPT).toMatch(/пересказать один заголовок/);
+    expect(PROMPT).toMatch(/пустую оценку без даты и без действия/);
+    expect(PROMPT).not.toContain('заголовок указывает на случай трудоустройства');
+    expect(PROMPT).not.toContain('может быть полезна для различных задач');
   });
 
   it('температура канала 0.2; число вызовов то же; основной дайджест не тронут', () => {

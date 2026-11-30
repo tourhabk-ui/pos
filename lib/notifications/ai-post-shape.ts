@@ -10,8 +10,10 @@
  *
  * Отсюда три правила, все детерминированные (§8: гард, а не абзац в промпте):
  *
- *  - материал — это блок поста с заголовком, выводом «Почему важно» и ссылкой
- *    на источник. Блок без любого из трёх — не материал, а обрывок или вода;
+ *  - материал — это блок поста с заголовком, содержательным текстом и ссылкой
+ *    на источник. «Почему важно» необязателен (30.11): блок без него — всё
+ *    ещё материал, если есть суть. Заголовок со ссылкой без текста или
+ *    обрывок без ссылки — не материал;
  *  - выпуск — это минимум два материала. Один материал — не дайджест, а
  *    случайная новость под шапкой «дайджест»; такой день канал пропускает;
  *  - кнопки — только на материалы поста, подписанные его же русским
@@ -31,15 +33,11 @@ export interface AiMaterial {
 export const AI_POST_MIN_MATERIALS = 2;
 
 /**
- * Вывод «Почему важно» в начале строки или цитаты — с выделением или без.
- *
- * 28.09 (вечерний выпуск) пост не вышел с «0 полных материалов». Шаблон
- * 27.09 ставит вывод внутрь цитаты — `<blockquote><b>Почему важно:</b> …`, —
- * а модели свойственно опускать внутренний `<b>`: цитата и так выделена.
- * Счётчик узнавал вывод только по `<b>Почему важно`, и пост с двумя
- * полными материалами читался пустым. Узнаётся смысл строки, а не её жирность.
+ * Минимум видимых знаков тела материала (без заголовка, без метки
+ * «Почему важно» и без «Читать →»). Два коротких предложения обычно
+ * проходят; заголовок со ссылкой и одной репликой «Новость.» — нет.
  */
-const WHY_RX = /(?:^|\n|<blockquote[^>]*>)[ \t]*(?:<(?:b|strong|i|em)>[ \t]*)?Почему важно/i;
+export const AI_POST_MIN_BODY_CHARS = 40;
 
 /** Выделенные фрагменты блока: <b> и <strong> — одно и то же для Telegram. */
 function boldParts(block: string): RegExpMatchArray[] {
@@ -47,9 +45,21 @@ function boldParts(block: string): RegExpMatchArray[] {
 }
 
 /**
- * Материалы поста по порядку. Блоки разделены пустой строкой; шапка
+ * Видимый текст тела блока: без заголовка, метки вывода и «Читать →».
+ * Материалы поста — блоки с заголовком, этим телом и ссылкой; шапка
  * «AI-дайджест · …» и необязательная цитата-хвост материалами не считаются.
  */
+export function aiPostBodyText(block: string, title: string): string {
+  let text = stripTags(block);
+  if (title) {
+    const at = text.indexOf(title);
+    if (at >= 0) text = text.slice(0, at) + text.slice(at + title.length);
+  }
+  text = text.replace(/Почему важно\s*:?/gi, ' ');
+  text = text.replace(/Читать\s*→/gi, ' ');
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 export function aiPostMaterials(html: string): AiMaterial[] {
   const out: AiMaterial[] = [];
   for (const block of html.split(/\n\s*\n/)) {
@@ -57,9 +67,11 @@ export function aiPostMaterials(html: string): AiMaterial[] {
       .map((m) => stripTags(m[2]).trim())
       .filter((t) => t && !/^AI-дайджест/i.test(t) && !/^Почему важно/i.test(t));
     const title = titles[0];
-    const why = WHY_RX.test(block);
     const href = block.match(/<a\s+href="([^"]+)"/i)?.[1];
-    if (title && why && href) out.push({ title, url: decodeHtmlEntities(href) });
+    const body = title ? aiPostBodyText(block, title) : '';
+    if (title && href && body.length >= AI_POST_MIN_BODY_CHARS) {
+      out.push({ title, url: decodeHtmlEntities(href) });
+    }
   }
   return out;
 }
@@ -125,7 +137,7 @@ export function aiPostShape(html: string): string {
 export function aiPostTooThin(html: string): string | null {
   const n = aiPostMaterials(html).length;
   if (n >= AI_POST_MIN_MATERIALS) return null;
-  return `в посте ${n} полных материалов (заголовок, «Почему важно», ссылка) из ${AI_POST_MIN_MATERIALS} нужных`;
+  return `в посте ${n} полных материалов (заголовок, содержательный текст, ссылка) из ${AI_POST_MIN_MATERIALS} нужных`;
 }
 
 /**

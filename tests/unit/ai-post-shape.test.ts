@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  aiPostMaterials, aiPostShape, aiPostTooThin, kamchatkaDate, toJournalLayout,
+  AI_POST_MIN_BODY_CHARS, aiPostBodyText, aiPostMaterials, aiPostShape, aiPostTooThin, kamchatkaDate, toJournalLayout,
 } from '@/lib/notifications/ai-post-shape';
 
 /** Пост 26.09 в том виде, в каком он ушёл (без подвала). */
@@ -88,11 +88,11 @@ describe('вёрстка «Журнал» (выбор владельца 27.09)'
 const UNBOLD_2809 = `<b>AI-дайджест · 29 сентября</b>
 
 <b><a href="https://a.example/1">Первый материал</a></b>
-Два предложения конкретики.
+Вышел релиз инструмента: что изменилось в сборке агентов и как это включить.
 <blockquote>Почему важно: вывод для строителя агентов.</blockquote>
 
 <strong><a href="https://a.example/2">Второй материал</a></strong>
-Ещё два предложения.
+Открылся аудит промптов: какие проверки гонять локально перед каждым вызовом.
 <blockquote><i>Почему важно:</i> второй вывод.</blockquote>
 
 Почему важно: строкой без тегов тоже вывод.`;
@@ -161,5 +161,64 @@ describe('разведчик пользуется этим', () => {
 
   it('ни одной даты по часам сервера', () => {
     expect(src).not.toMatch(/new Date\(\)\.toLocaleDateString\('ru-RU'/);
+  });
+});
+
+
+const TWO_WITHOUT_WHY = `<b>AI-дайджест · 30 ноября</b>
+
+<b><a href="https://a.example/1">Namazu Small на базе Nemotron</a></b>
+Sakana AI 2026-11-27 представила модель Namazu Small: 30 миллиардов параметров, база Nemotron 3 Nano.
+
+<b><a href="https://a.example/2">Аудит промптов leanprompt</a></b>
+leanprompt (2026-11-28) проверил 32 репозитория и нашёл 203 проблемы с кэшем промптов.
+`;
+
+const TITLE_AND_LINK_ONLY = `<b>AI-дайджест · 30 ноября</b>
+
+<b><a href="https://a.example/1">Первый заголовок без тела</a></b>
+
+<b><a href="https://a.example/2">Второй заголовок без тела</a></b>
+`;
+
+const STUB_BODY = `<b>AI-дайджест · 30 ноября</b>
+
+<b><a href="https://a.example/1">Первый</a></b>
+Новость.
+
+<b><a href="https://a.example/2">Второй</a></b>
+Ещё новость.
+`;
+
+describe('полнота материала без обязательного «Почему важно» (30.11)', () => {
+  it('два блока с заголовком, содержательным текстом и ссылкой — выпуск, даже без «Почему важно»', () => {
+    expect(aiPostMaterials(TWO_WITHOUT_WHY).map((m) => m.title)).toEqual([
+      'Namazu Small на базе Nemotron',
+      'Аудит промптов leanprompt',
+    ]);
+    expect(aiPostTooThin(TWO_WITHOUT_WHY)).toBeNull();
+    expect(TWO_WITHOUT_WHY).not.toMatch(/Почему важно/);
+  });
+
+  it('после вёрстки «Журнал» счёт материалов тот же', () => {
+    const J = toJournalLayout(TWO_WITHOUT_WHY);
+    expect(aiPostMaterials(J)).toEqual(aiPostMaterials(TWO_WITHOUT_WHY));
+    expect(aiPostTooThin(J)).toBeNull();
+  });
+
+  it('заголовок со ссылкой без текста — не материал, пост не выходит', () => {
+    expect(aiPostMaterials(TITLE_AND_LINK_ONLY)).toEqual([]);
+    expect(aiPostTooThin(TITLE_AND_LINK_ONLY)).toMatch(/0 полных материалов \(заголовок, содержательный текст, ссылка\)/);
+  });
+
+  it('короткая заглушка вместо текста не дотягивает до материала', () => {
+    expect(aiPostBodyText(STUB_BODY.split('\n\n')[1], 'Первый').length).toBeLessThan(AI_POST_MIN_BODY_CHARS);
+    expect(aiPostMaterials(STUB_BODY)).toEqual([]);
+    expect(aiPostTooThin(STUB_BODY)).not.toBeNull();
+  });
+
+  it('обрывок 26.09 по-прежнему не материал: нет ссылки и нет законченного текста', () => {
+    expect(aiPostMaterials(POST_2609)).toEqual([]);
+    expect(aiPostTooThin(POST_2609)).toMatch(/0 полных материалов/);
   });
 });
