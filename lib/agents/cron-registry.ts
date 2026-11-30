@@ -430,9 +430,9 @@ export const CRON_REGISTRY: CronEntry[] = [
     // по ключу реестра. agentId нет намеренно.
     key: 'evo-review', label: 'Evo Review',
     description: 'AI-ревью кода Growth Scan на раннере (без гео-блока) + запись находок.',
-    workflow: 'evo-review.yml', cron: '11 19 * * *', schedule: 'ежедневно · 19:11 UTC (07:11 по Камчатке)',
+    workflow: 'evo-review.yml', cron: '11 19 * * 1,4', schedule: 'пн и чт · 19:11 UTC (07:11 по Камчатке)',
     endpoint: 'evo-review-job',
-    everyMin: DAY, tier: 'growth', agentId: null, triggerable: false,
+    everyMin: 4 * DAY, tier: 'growth', agentId: null, triggerable: false,
   },
   // kb-gap снят с расписания 2026-11-29 (аудит пользы агентов): auto_gap
   // Кузьмич не читает — cron-kb-gap.yml только ручной.
