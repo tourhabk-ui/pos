@@ -10,12 +10,19 @@ import { describeRunEvidence, type EvidenceTone } from '@/lib/agents/run-evidenc
 import {
   countsWithout, issuesEmptyText, issuesSummaryLine, issuesTabSuffix, type EvoIssueCounts,
 } from '@/lib/agents/evo/issues-count';
+import {
+  deliveryLabel, formatMeasured, formatRuns, type AgentCounterRow,
+} from '@/lib/agents/agents-outreach-counters';
 
 // Дашборд «AI и автоматизации» — единая живость всех cron-агентов платформы в
 // эталонном «туристском» формате (как «Модели эволюции»). Источник статуса —
 // /api/admin/agents/liveness: реестр cron (cron-registry) × реальная телеметрия
 // agent_run_history. Честность: агент без телеметрии — «нет телеметрии», не
 // зелёный. Безопасность сортируется первой.
+// Счётчики 7/30 дней — GET /api/admin/agents/counters: запуски из журнала,
+// доставка только из таблиц с отметкой времени. Где источника нет — «нет данных».
+// Счётчики грузятся при открытии и по кнопке «обновить», не каждые 30 с:
+// сервер держит их 5 минут. Не прочитались — строка ошибки, не тишина.
 
 const REPO = 'tourhabk-ui/pos';
 
@@ -154,6 +161,28 @@ function formatAgo(minutes: number | null): string {
   return `${Math.floor(h / 24)} дн назад`;
 }
 
+function AgentCounterLines({ row }: { row: AgentCounterRow }) {
+  const line = (label: string, w: AgentCounterRow['d7']) => (
+    <div>
+      <span className="text-[var(--text-muted)]">{label}</span>
+      {' '}запуски {formatRuns(w)}
+      <span className="text-[var(--text-muted)]"> · </span>
+      {deliveryLabel(row.delivery_kind)} {formatMeasured(w.delivered)}
+      <span className="text-[var(--text-muted)]"> · </span>
+      прочитано {formatMeasured(w.read)}
+    </div>
+  );
+  return (
+    <div className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed space-y-0.5">
+      {line('7 дн.', row.d7)}
+      {line('30 дн.', row.d30)}
+      {row.delivery_note && (
+        <div className="text-[var(--text-muted)]">{row.delivery_note}</div>
+      )}
+    </div>
+  );
+}
+
 // ── Liveness визуал ────────────────────────────────────────────────────────
 
 const LIVENESS_META: Record<LivenessStatus, { color: string; label: string }> = {
@@ -251,6 +280,9 @@ function RunEvidencePanel({ run }: { run: RunRow }) {
 export default function AgentsClient() {
   const [liveness, setLiveness] = useState<LivenessResponse | null>(null);
   const [runs, setRuns] = useState<RunRow[]>([]);
+  const [counters, setCounters] = useState<Record<string, AgentCounterRow>>({});
+  const [countersError, setCountersError] = useState<string | null>(null);
+  const [countersGaps, setCountersGaps] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [triggers, setTriggers] = useState<Record<string, TriggerState>>({});
@@ -279,11 +311,39 @@ export default function AgentsClient() {
     }
   }, []);
 
+  // Счётчики — тяжёлый запрос по журналам: при открытии и по кнопке, не в интервале.
+  const loadCounters = useCallback(async (fresh: boolean) => {
+    try {
+      const res = await fetch(`/api/admin/agents/counters${fresh ? '?fresh=1' : ''}`);
+      const data = await res.json().catch(() => null) as {
+        success?: boolean;
+        items?: AgentCounterRow[];
+        code?: string;
+        unavailable?: Array<{ source: string; code: string }>;
+      } | null;
+      if (!res.ok || !data?.success || !data.items) {
+        setCountersError(`Счётчики не прочитаны (HTTP ${res.status}${data?.code ? `, ${data.code}` : ''}).`);
+        return;
+      }
+      const byKey: Record<string, AgentCounterRow> = {};
+      for (const row of data.items) byKey[row.key] = row;
+      setCounters(byKey);
+      setCountersError(null);
+      const gaps = data.unavailable ?? [];
+      setCountersGaps(gaps.length > 0
+        ? `Не прочитаны источники счётчиков: ${gaps.map((g) => `${g.source} (${g.code})`).join(', ')}.`
+        : null);
+    } catch (err) {
+      setCountersError(`Счётчики не прочитаны: ${err instanceof Error ? err.message : 'сеть'}.`);
+    }
+  }, []);
+
   useEffect(() => {
     void loadAll();
+    void loadCounters(false);
     const interval = setInterval(() => void loadAll(), 30_000);
     return () => clearInterval(interval);
-  }, [loadAll]);
+  }, [loadAll, loadCounters]);
 
   async function triggerAgent(agentId: string) {
     setTriggers(prev => ({ ...prev, [agentId]: { loading: true, result: null, error: null } }));
@@ -314,9 +374,17 @@ export default function AgentsClient() {
           <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">AI и автоматизации</h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Живость всех cron-агентов платформы. Статус — из реальной телеметрии, обновляется каждые 30 сек.
+            Счётчики за 7 и 30 дней: запуски из журнала, доставка — только из таблиц с отметкой отправки. Где источника нет — «нет данных».
+            Счётчики читаются при открытии и по кнопке обновления (на сервере — кэш 5 мин).
           </p>
+          {countersError && (
+            <p className="text-sm text-[var(--danger)] mt-1" role="alert">{countersError}</p>
+          )}
+          {!countersError && countersGaps && (
+            <p className="text-xs text-[var(--text-muted)] mt-1">{countersGaps}</p>
+          )}
         </div>
-        <RefreshButton onClick={() => void loadAll()} spinning={refreshing} />
+        <RefreshButton onClick={() => { void loadAll(); void loadCounters(true); }} spinning={refreshing} />
       </header>
 
       {loading && !liveness ? (
@@ -407,6 +475,7 @@ export default function AgentsClient() {
                               <ExternalLink className="w-3 h-3" /> Actions
                             </a>
                           </div>
+                          {counters[item.key] && <AgentCounterLines row={counters[item.key]} />}
                           {trig?.result && (
                             <div className="mt-2 text-xs bg-[var(--bg-hover)] rounded-lg p-2.5 font-mono text-[var(--text-secondary)] space-y-0.5">
                               {Object.entries(trig.result).map(([k, v]) => (
