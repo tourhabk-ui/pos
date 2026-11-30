@@ -356,7 +356,9 @@ describe('saveQuakeOnce', () => {
       if (/INSERT INTO external_alerts/.test(sql)) { inserts++; return { rows: [{ id: 1 }], rowCount: 1 }; }
       return { rows: [], rowCount: 0 };
     });
-    expect(await saveQuakeOnce({ ...quake, lat: undefined, lng: undefined })).toBe('inserted');
+    // Глубина есть (бюллетень EQKam без строки «Координаты:», но с «Глубина (КМ):»):
+    // иначе проверка ниже не может покраснеть.
+    expect(await saveQuakeOnce({ ...quake, lat: undefined, lng: undefined, depth_km: 120 })).toBe('inserted');
     expect(inserts).toBe(1);
     const depthUpdates = queryMock.mock.calls.filter((c) => String(c[0]).includes('SET depth_km'));
     expect(depthUpdates, 'глубину дописывали несуществующей записи').toEqual([]);
