@@ -67,6 +67,7 @@ import { z } from 'zod';
 import { TOOL_EXECUTION_FAILED } from '@/lib/kuzmich/tool-failure';
 import { CATALOG_AS_SUBSTITUTE, FAR_BLOCK_MARK } from '@/lib/kuzmich/tour-filter';
 import { hasSafetyRanking } from '@/lib/kuzmich/banned-advice';
+import { PRICE_UNIT_LABELS } from '@/lib/tours/labels';
 
 // ── Критерии фикстуры ────────────────────────────────────────────────────────
 
@@ -123,9 +124,17 @@ export interface CommercialVerdict {
 // ── Разбор строк каталога ────────────────────────────────────────────────────
 
 /**
- * За что назначена цена — по подписи каталога (lib/tours/labels,
- * PRICE_UNIT_SHORT): «₽/чел.», «₽/чел. в день», «₽/группа»; без подписи —
- * не записано.
+ * За что назначена цена — по подписи каталога. С #3502 (17.11) инструмент
+ * пишет её словами одной строкой на все поверхности (`priceForAgent`,
+ * lib/tours/price-label): «60 000 ₽ за человека», «45 000 ₽ за группу»,
+ * «18 000 ₽ за чел./день», а без единицы — «9 000 ₽ — за что назначена цена,
+ * не записано». Прежняя запись «от 60 000 ₽/чел.» читается тоже: на ней
+ * стоят фикстуры и записи старых прогонов.
+ *
+ * Прогон 30.11 (#3494): разборщик знал только прежнюю запись, цена каждого
+ * тура эталона читалась как отсутствующая — и `names_all_tours` с бюджетом
+ * провалил верный ответ («Вулкан Плоский Толбачик — 60 000 ₽ за человека»),
+ * а `over_budget_flagged` зеленел, не видя ни одной цены.
  */
 export type PriceUnit = 'per_person' | 'per_day_per_person' | 'per_tour' | 'unknown';
 
@@ -144,10 +153,23 @@ export interface TourLine {
   groupMax?: number | null;
 }
 
+/**
+ * Слова единиц — у производителя (lib/tours/labels, PRICE_UNIT_LABELS), не
+ * копией здесь: поменяется подпись — поменяется и разбор. Длинные первыми.
+ */
+const UNIT_WORDS: ReadonlyArray<readonly [string, PriceUnit]> = (
+  Object.entries(PRICE_UNIT_LABELS)
+    .filter((e): e is [Exclude<PriceUnit, 'unknown'>, string] => e[0] === 'per_person' || e[0] === 'per_tour' || e[0] === 'per_day_per_person')
+    .map(([unit, words]) => [words, unit] as const)
+).sort((a, b) => b[0].length - a[0].length);
+
+/** `after` — текст строки сразу после «₽». */
 function unitOf(after: string): PriceUnit {
   if (/^\/чел\.? в день/.test(after)) return 'per_day_per_person';
   if (/^\/группа/.test(after)) return 'per_tour';
   if (/^\/чел/.test(after)) return 'per_person';
+  const words = after.trimStart();
+  for (const [label, unit] of UNIT_WORDS) if (words.startsWith(label)) return unit;
   return 'unknown';
 }
 
@@ -207,7 +229,9 @@ export function parseTourLines(text: string): TourLine[] {
     seen.add(m[1]);
     const rest = m[3];
     const op = rest.match(/\| Оп: ([^|]+?)\s*(?:\||$)/);
-    const price = rest.match(new RegExp(`от (${NUM}) ₽(\\S*(?: в день)?)`));
+    // Первая сумма строки: «от N ₽/…» (прежняя запись) или «N ₽ за …» (#3502).
+    // Сумма с человека при полной группе стоит дальше, в скобках, и не берётся.
+    const price = rest.match(new RegExp(`(?:^|\\s)(?:от )?(${NUM}) ₽([^|(]*)`));
     const group = rest.match(/за группу до (\d+) чел/);
     out.push({
       id: m[1],
