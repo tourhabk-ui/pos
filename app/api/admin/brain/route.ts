@@ -100,7 +100,24 @@ export async function GET(request: NextRequest) {
       LIMIT 30
     `).catch(() => ({ rows: [] }));
 
+    // 8. ВНИМАНИЯ, о которых сторож молчит до конца окна (01.12): общая лента
+    // выше — последние 30 записей всех агентов, и запись сторожа из неё
+    // уходит. Не прочиталось — null и «не загрузилось», а не пустой список.
+    const watchdogQuiet = await pool.query(`
+      SELECT key, value->>'type' AS type, value->>'text' AS text, value->>'sent_at' AS sent_at,
+             expires_at::text AS expires_at
+        FROM agent_memory
+       WHERE agent_id = 'watchdog' AND memory_type = 'alert_sent' AND expires_at > NOW()
+       ORDER BY updated_at DESC
+       LIMIT 50
+    `).then((r) => r.rows).catch((err: unknown) => {
+      const code = (err as { code?: string } | null)?.code ?? 'нет SQLSTATE';
+      console.error('[admin/brain] память сторожа не прочитана, SQLSTATE', code);
+      return null;
+    });
+
     return NextResponse.json({
+      watchdogQuiet,
       health,
       memoryStats,
       recentMemory,

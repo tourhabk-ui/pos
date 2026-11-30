@@ -135,6 +135,13 @@ describe('ВНИМАНИЕ-алерт дебаунсится', () => {
     expect(debounceMemoryText('Крон X: 2 прогона с отказом')).toBe('Крон X: 2 прогона с отказом');
   });
 
+  it('обрезка не рвёт суррогатную пару: одинокая половина не прошла бы в JSONB', () => {
+    const t = debounceMemoryText(`${'x'.repeat(DEBOUNCE_TEXT_MAX - 2)}\u{1F30B} и дальше текст`);
+    expect(t.length).toBeLessThanOrEqual(DEBOUNCE_TEXT_MAX);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(t)).toBe(false);
+    expect(JSON.stringify({ t })).not.toMatch(/\\ud[89ab][0-9a-f]{2}/i);
+  });
+
   it('повтор в пределах окна — Telegram не получает новое сообщение, delivery: debounced', async () => {
     baseQueries();
     memoryGetMock.mockResolvedValue({ value: { sent_at: new Date().toISOString() } }); // уже писали

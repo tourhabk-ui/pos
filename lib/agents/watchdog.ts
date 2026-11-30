@@ -1993,7 +1993,10 @@ export const DEBOUNCE_TEXT_MAX = 300;
  */
 export function debounceMemoryText(details: string): string {
   const flat = redactPII(details).replace(/\s+/g, ' ').trim();
-  return flat.length <= DEBOUNCE_TEXT_MAX ? flat : `${flat.slice(0, DEBOUNCE_TEXT_MAX - 1)}…`;
+  if (flat.length <= DEBOUNCE_TEXT_MAX) return flat;
+  // Суррогатную пару не рвём: одинокая половина (\ud83c) не проходит в JSONB,
+  // remember() молча теряет строку, и ВНИМАНИЕ уходило бы каждые полчаса.
+  return `${flat.slice(0, DEBOUNCE_TEXT_MAX - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
 
 /** Отмечает отправленные ВНИМАНИЕ-алерты, чтобы не повторять их в окне дебаунса. */

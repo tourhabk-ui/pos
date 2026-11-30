@@ -85,7 +85,11 @@ export interface PtwcMessage {
   magnitude: number | null;
   originTime: string | null;
   location: string | null;
-  /** «THREAT HAS PASSED» / «FINAL» — угроза снята самим центром. */
+  /**
+   * Угроза снята самим центром — целой фразой о событии: «THE TSUNAMI THREAT
+   * (FROM THIS EARTHQUAKE) HAS NOW PASSED.», «THERE IS NO LONGER A TSUNAMI
+   * THREAT.». Слово FINAL в шапке и «FINAL MESSAGE» снятием не считаются.
+   */
   threatPassed: boolean;
   /** Высота волны, прогнозируемая для берегов России; null — Россия в полосах не названа. */
   russiaBand: PtwcBand | null;
@@ -157,6 +161,9 @@ export function parsePtwcIndex(text: string): PtwcIndex | null {
  */
 const THREAT_HEADER_RE = /\.\.\.(?:FINAL )?PTWC (?:FINAL )?TSUNAMI THREAT MESSAGE\.\.\./;
 
+/** Снятие угрозы целой фразой о событии — см. `threatPassed` в разборе. */
+const THREAT_PASSED_RE = /(?:^|\*\s+|\.\s+)THE\s+(?:TSUNAMI\s+)?THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s+HAS\s+(?:NOW\s+)?(?:LARGELY\s+)?PASSED\s*\.|(?:^|\*\s+|\.\s+)THERE\s+IS\s+NO\s+(?:LONGER|FURTHER)\s+(?:A\s+)?(?:TSUNAMI\s+)?THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s*\./;
+
 /** Строка-шапка вида сообщения: «...ЧТО-ТО...» в начале строки — для причины отказа. */
 export function ptwcHeaderLine(text: string): string | null {
   return /^\s*(\.\.\.[A-Z][A-Z ]+\.\.\.)\s*$/m.exec(text.replace(/\r/g, ''))?.[1] ?? null;
@@ -194,9 +201,15 @@ export function parsePtwcMessage(text: string, fallbackIssuedAt: string | null =
   // бюллетень 30.11 (Крысьи острова, M7.4) шёл «...PTWC FINAL TSUNAMI THREAT
   // MESSAGE...», и строгий шаблон «...PTWC TSUNAMI THREAT MESSAGE...» его не
   // узнавал — сверка отчитывалась отказом.
+  // Незнакомая шапка («...PTWC TSUNAMI CANCELLATION...») побеждает слова
+  // в теле: «A TSUNAMI INFORMATION STATEMENT WILL BE ISSUED…» не делает её
+  // информационным сообщением — иначе прогон кончился бы «края не касается»,
+  // а не громким отказом (независимая проверка 01.12).
+  const header = ptwcHeaderLine(first);
   const kind: PtwcMessage['kind'] = THREAT_HEADER_RE.test(first)
     ? 'threat'
-    : /TSUNAMI INFORMATION STATEMENT/.test(first) ? 'information' : 'unknown';
+    : header && !/TSUNAMI INFORMATION STATEMENT/.test(header) ? 'unknown'
+      : /TSUNAMI INFORMATION STATEMENT/.test(first) ? 'information' : 'unknown';
   const messageNumber = Number(/TSUNAMI MESSAGE NUMBER (\d+)/.exec(first)?.[1]);
   const headerTime = /^\d{4} UTC .+\d{4}$/m.exec(first)?.[0] ?? '';
   // В файле .txt колонки выровнены пробелами («* MAGNITUDE      7.4», живой
@@ -207,10 +220,15 @@ export function parsePtwcMessage(text: string, fallbackIssuedAt: string | null =
   // Снятие угрозы — только словами о самой угрозе. «FINAL MESSAGE» сюда не
   // входит: «это последнее сообщение» бывает и у бюллетеня с живыми ETA.
   // «THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED» переносится на
-  // две строки — пробелы шаблона ловят и перевод строки. «Будьте начеку,
-  // пока угроза не минует» (UNTIL … THREAT HAS PASSED) — совет при живой
-  // угрозе, а не её снятие.
-  const threatPassed = /(?<!UNTIL\s+(?:THE\s+)?(?:TSUNAMI\s+)?)THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s+HAS\s+(?:NOW\s+)?(?:LARGELY\s+)?PASSED|NO\s+(?:LONGER|FURTHER)\s+(?:A\s+)?(?:TSUNAMI\s+)?THREAT/.test(first);
+  // две строки — пробелы шаблона ловят и перевод строки. Снятием считается
+  // только ЦЕЛАЯ фраза о событии: с начала текста, пункта «* » или после
+  // точки — и до точки. «Будьте начеку, пока угроза не минует» (UNTIL …
+  // THREAT HAS PASSED), «для Японии угрозы больше нет» (FOR JAPAN THERE IS NO
+  // LONGER…), «угроза миновала для Японии» (… PASSED FOR JAPAN) и «берега
+  // Японии больше не под угрозой» (NO LONGER THREATENED) — не снятие: живой
+  // бюллетень с волнами для России так не потеряет угрозу (независимая
+  // проверка 01.12; прежний шаблон ловил часть этого и на main).
+  const threatPassed = THREAT_PASSED_RE.test(first);
 
   // Прогноз высот: раздел между «TSUNAMI THREAT FORECAST» и «RECOMMENDED ACTIONS».
   const fcStart = first.search(/TSUNAMI THREAT FORECAST/);

@@ -721,3 +721,51 @@ describe('снятие и угроза не путаются', () => {
     expect(ptwcVerdict(idx, m, fresh)).toBe('threat_to_krai');
   });
 });
+
+describe('снятие угрозы — только целой фразой о событии (независимая проверка 01.12)', () => {
+  const passed = (text: string) => parsePtwcMessage(`...PTWC TSUNAMI THREAT MESSAGE...\n${text}`).threatPassed;
+
+  it('снятие: «угроза миновала» и «угрозы больше нет» целой фразой, в том числе через перевод строки', () => {
+    expect(passed('* BASED ON ALL AVAILABLE DATA... THE TSUNAMI THREAT FROM THIS\nEARTHQUAKE HAS NOW PASSED.')).toBe(true);
+    expect(passed('* THERE IS NO LONGER A TSUNAMI THREAT FROM THIS EARTHQUAKE.')).toBe(true);
+    expect(passed('THE TSUNAMI THREAT HAS NOW LARGELY PASSED.')).toBe(true);
+  });
+
+  it('не снятие: совет «пока угроза не минует», угроза миновала для другой страны, «больше не под угрозой»', () => {
+    for (const text of [
+      'PERSONS IN THREATENED AREAS SHOULD STAY ALERT UNTIL THE TSUNAMI\nTHREAT HAS PASSED.',
+      'STAY ALERT UNTIL\nTHE TSUNAMI THREAT HAS PASSED.',
+      'TSUNAMI WAVES HAVE BEEN OBSERVED. FOR JAPAN THERE IS NO LONGER A\nTSUNAMI THREAT.',
+      'THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED FOR\nJAPAN. HAZARDOUS WAVES REMAIN POSSIBLE FOR RUSSIA.',
+      'PERSONS SHOULD STAY ALERT UNTIL THERE IS NO LONGER A TSUNAMI\nTHREAT.',
+      'COASTS OF JAPAN ARE NO LONGER\nTHREATENED. RUSSIA REMAINS THREATENED.',
+      'STAY AWAY FROM THE COAST UNTIL LOCAL AUTHORITIES\nDETERMINE THE THREAT HAS PASSED.',
+      'NO FURTHER\nTHREAT ASSESSMENT WILL BE ISSUED.',
+    ]) expect(passed(text), text).toBe(false);
+  });
+
+  it('бюллетень с волнами для России и «угроза миновала для Японии» — угроза краю', () => {
+    const idx = parsePtwcIndex(INDEX_JSON)!;
+    const m = parsePtwcMessage(MESSAGE_2.replace(
+      'THE TSUNAMI FORECAST IS UPDATED IN THIS MESSAGE.',
+      'THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED FOR\nJAPAN.',
+    ));
+    expect(m.threatPassed).toBe(false);
+    expect(ptwcVerdict(idx, m, new Date('2025-07-30T01:00:00Z'))).toBe('threat_to_krai');
+  });
+});
+
+describe('незнакомая шапка побеждает слова в теле', () => {
+  it('«...PTWC TSUNAMI CANCELLATION...» с «INFORMATION STATEMENT» в тексте — отказ, а не «информационное»', async () => {
+    const body = LIVE_N1_2026
+      .replace('...PTWC TSUNAMI THREAT MESSAGE...', '...PTWC TSUNAMI CANCELLATION...')
+      .replace('NEXT UPDATE AND ADDITIONAL INFORMATION', 'A TSUNAMI INFORMATION STATEMENT WILL BE ISSUED IF THE SITUATION WARRANTS.\n\nNEXT UPDATE AND ADDITIONAL INFORMATION');
+    expect(parsePtwcMessage(body).kind).toBe('unknown');
+    const f = vi.fn(async (url: string) => new Response(url === PTWC_INDEX_URL ? LIVE_INDEX_2026 : body, { status: 200 })) as unknown as typeof fetch;
+    expect((await loadPtwcLatest(f, new Date('2026-11-30T05:00:00Z'))).kind).toBe('failed');
+  });
+
+  it('шапка информационного сообщения по-прежнему узнаётся', () => {
+    expect(parsePtwcMessage('...TSUNAMI INFORMATION STATEMENT...\nNO TSUNAMI THREAT.').kind).toBe('information');
+  });
+});
