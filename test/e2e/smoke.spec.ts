@@ -1,4 +1,8 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page, type Response } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+// Относительный путь, а не `@/lib/theme`: каталог `test/` исключён из
+// tsconfig, алиас в e2e-спеках не резолвится (так же импортирует consent-gate).
+import { THEME_STORAGE_KEY } from '../../lib/theme';
 
 test.describe('Smoke Tests', () => {
   test('homepage loads and has title', async ({ page }) => {
@@ -138,5 +142,111 @@ test.describe('Route card smoke', () => {
     await page.goto(`/routes/${first!.id}`);
     await expect(page.locator('body')).not.toContainText(/не отдал данные|не открылся/i);
     await expect(page.locator('h1').first()).toBeVisible();
+  });
+});
+
+/**
+ * Доступность главной и каталога на ширине телефона (axe-core).
+ *
+ * Решение владельца 30.11: `/` и `/catalog` каждую ночь проверяются сканером
+ * axe на ширине 375px в светлой теме. Тест красный только на нарушениях
+ * `critical` и `serious`; `moderate` и `minor` уходят в отчёт вложением и
+ * прогон не роняют.
+ *
+ * ── Чего этот тест не видит ────────────────────────────────────────────────
+ *
+ * Главная выбирает дерево по User-Agent, а не по ширине
+ * (lib/home/device-tree.ts): телефону — мобильное, остальным — десктопное.
+ * Проект `chromium` шлёт десктопный User-Agent, поэтому на `/` сканируется
+ * десктопное дерево, сжатое до 375px. Мобильное дерево главной этот тест не
+ * открывает. Каталог от User-Agent не зависит.
+ *
+ * ── Что здесь намеренно НЕ сделано ─────────────────────────────────────────
+ *
+ * Правила axe не отключены, теги WCAG не сужены, виджеты не исключены, баннер
+ * согласия не закрыт и согласие заранее не посажено: первый заход туриста —
+ * часть проверяемого экрана. Нашлось нарушение — чинится вёрстка, а не порог:
+ * `test.skip`, `test.fixme` и список «известных» правил сюда не ставятся.
+ *
+ * ── Почему отдельный describe ──────────────────────────────────────────────
+ *
+ * `test.use` с шириной 375 действует на весь describe. Остальные тесты файла
+ * обязаны остаться на десктопной ширине проекта `chromium`.
+ */
+type AxeViolation = Awaited<ReturnType<AxeBuilder['analyze']>>['violations'][number];
+
+/** Нарушение, из-за которого тест красный. */
+const isBlocking = (v: AxeViolation): boolean => v.impact === 'critical' || v.impact === 'serious';
+
+/**
+ * Нарушения словами: правило, тяжесть, что не так, ссылка на разбор и
+ * CSS-селектор каждого узла с причиной. Без этого ночной лог говорит только
+ * «массив не пуст».
+ */
+function formatAxe(violations: AxeViolation[]): string {
+  if (violations.length === 0) return 'нарушений нет';
+  return violations
+    .map((v) => {
+      const nodes = v.nodes.map((n) => {
+        // Внешний список — путь через iframe, вложенный — через shadow DOM.
+        const selector = n.target.map((t) => (Array.isArray(t) ? t.join(' >>> ') : String(t))).join(' → ');
+        const why = (n.failureSummary ?? '').replace(/\s+/g, ' ').trim();
+        return `    ${selector}${why ? ` — ${why}` : ''}`;
+      });
+      return [`[${v.impact}] ${v.id}: ${v.help}`, `  ${v.helpUrl}`, `  узлов: ${v.nodes.length}`, ...nodes].join('\n');
+    })
+    .join('\n');
+}
+
+/**
+ * Страница открылась, тема светлая, шрифты на месте — тогда сканируем.
+ *
+ * Каждое условие до сканера — отдельный красный исход, а не «нарушений нет»:
+ * страница ошибки и страница в чужой теме прошли бы axe чисто.
+ */
+async function expectNoBlockingViolations(page: Page, response: Response | null): Promise<void> {
+  // `page.goto` на 4xx и 5xx не падает.
+  expect(response?.status(), 'страница не ответила 200 — сканировать нечего').toBe(200);
+  await expect(page.locator('header, nav').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('html'), 'тема не светлая — сканер не запускался').toHaveAttribute('data-theme', 'light');
+  // Подмена шрифта на лету меняет начертание, а с ним и порог контраста.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  const blocking = violations.filter(isBlocking);
+  const rest = violations.filter((v) => !isBlocking(v));
+  if (rest.length > 0) {
+    await test.info().attach('axe: moderate и minor (тест не роняют)', {
+      body: formatAxe(rest),
+      contentType: 'text/plain',
+    });
+  }
+  // Сравниваются id правил, а не объекты axe: в сообщении и так всё названо,
+  // а дифф объектов с разметкой каждого узла утопил бы его в логе.
+  expect(blocking.map((v) => v.id), formatAxe(blocking)).toEqual([]);
+}
+
+test.describe('A11y smoke (axe-core, 375px, светлая тема)', () => {
+  test.use({ viewport: { width: 375, height: 812 }, colorScheme: 'light' }); // iPhone X
+
+  test.beforeEach(async ({ page }) => {
+    // Явный выбор темы — до первого кадра: инлайн-скрипт страницы читает
+    // именно этот ключ (lib/theme.ts).
+    await page.addInitScript((key) => {
+      localStorage.setItem(key, 'light');
+    }, THEME_STORAGE_KEY);
+  });
+
+  // Не `networkidle`: на этих страницах сеть не затихает (тайлы, опросы).
+  test('главная: нет нарушений critical и serious', async ({ page }) => {
+    const response = await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await expectNoBlockingViolations(page, response);
+  });
+
+  test('каталог: нет нарушений critical и serious', async ({ page }) => {
+    const response = await page.goto('/catalog', { waitUntil: 'domcontentloaded' });
+    await expectNoBlockingViolations(page, response);
   });
 });
