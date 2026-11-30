@@ -54,7 +54,7 @@ vi.mock('@/lib/mcp/catalogs', async (importOriginal) => ({
   MCP_SILENCE_ALERT_FROM_DAYS: Number.POSITIVE_INFINITY,
 }));
 
-import { runWatchdog, WATCHDOG_ALERT_DEBOUNCE_HOURS } from '@/lib/agents/watchdog';
+import { runWatchdog, WATCHDOG_ALERT_DEBOUNCE_HOURS, debounceMemoryText, DEBOUNCE_TEXT_MAX } from '@/lib/agents/watchdog';
 
 const MIGRATIONS = 'FROM _migrations';
 const UNDELIVERED = 'push_sent_at IS NULL';
@@ -118,8 +118,21 @@ describe('ВНИМАНИЕ-алерт дебаунсится', () => {
     expect(result.delivery.status).toBe('delivered');
     // Отмечено ПОСЛЕ удачной отправки — remember вызван.
     expect(memoryRememberMock).toHaveBeenCalled();
-    const rememberedType = (memoryRememberMock.mock.calls[0]?.[0] as { value?: { type?: string } }).value?.type;
-    expect(rememberedType).toBe('migration_unapplied');
+    const remembered = (memoryRememberMock.mock.calls[0]?.[0] as { value?: { type?: string; text?: string } }).value;
+    expect(remembered?.type).toBe('migration_unapplied');
+    // Текст ВНИМАНИЯ — в памяти (01.12): «ещё N без изменений» читается в /hub/admin/brain.
+    const alert = result.alerts.find((a) => a.type === 'migration_unapplied')!;
+    expect(remembered?.text).toBe(debounceMemoryText(alert.details));
+    expect(remembered?.text?.length).toBeGreaterThan(10);
+  });
+
+  it('текст в памяти — без телефонов и почт, в одну строку, не длиннее 300 знаков', () => {
+    const t = debounceMemoryText(`Оператор «Тест» не отвечает: +7 914 123-45-67, test@example.com\n${'х'.repeat(400)}`);
+    expect(t).not.toMatch(/914|123-45-67|test@example\.com/);
+    expect(t).not.toContain('\n');
+    expect(t.length).toBeLessThanOrEqual(DEBOUNCE_TEXT_MAX);
+    expect(t.endsWith('…')).toBe(true);
+    expect(debounceMemoryText('Крон X: 2 прогона с отказом')).toBe('Крон X: 2 прогона с отказом');
   });
 
   it('повтор в пределах окна — Telegram не получает новое сообщение, delivery: debounced', async () => {
