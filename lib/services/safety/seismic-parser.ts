@@ -20,6 +20,7 @@ import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
 import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
+import { ROAD_REOPENING_RE } from '@/lib/safety/road-reopening';
 import { KRAI_SOUTH_ZONE, namesKraiSouth } from '@/lib/safety/krai-south';
 import { KRAI_COMMANDER_ZONE, KRAI_FAR_ZONES, KRAI_KORYAK_ZONE } from '@/lib/safety/krai-far';
 import { KRAI_WIDE_ZONES } from '@/lib/safety/alert-zones';
@@ -264,6 +265,54 @@ export function detectRoadRestriction(text: string): { severity: 1 | 2 } | null 
   return { severity };
 }
 
+/**
+ * Закрытие дороги только в прошедшем времени (#3933, 01.12).
+ *
+ * Лента 29.11: «Движение было закрыто в связи с ограниченной видимостью,
+ * снежными осадками, сильным ветром и метелью» стояло активным дорожным
+ * предупреждением до 5 декабря — рядом с «На Камчатке возобновлено движение
+ * на закрытом ранее участке дороги „Анавгай — Палана“» за тот же день. Строка
+ * — пояснение внутри новости об открытии, а не закрытие сегодня. Неделю она
+ * держала маршрут «Зимник Анавгай — Тигиль» на «Не сегодня».
+ *
+ * Прошедшим считается текст, где закрытие названо только в прошлом —
+ * «было закрыто», «было временно ограничено», «закрытый ранее», — а после
+ * вырезания этих оборотов (и «ограниченной видимостью»: это о погоде, не о
+ * дороге) ограничения не остаётся. Слова «по-прежнему», «до сих пор»,
+ * «остаётся», «до улучшения погоды», «до особого распоряжения» говорят о
+ * сегодня — такой текст прошедшим не считается.
+ *
+ * Важность прошедшее время не понижает: «движение было закрыто в 14:00»
+ * бывает и сегодняшним закрытием, а при сомнении — запрет. Понижается срок:
+ * сутки, а не неделя (`PAST_ROAD_CLOSURE_HOURS`, как у дорожного канала без
+ * срока в тексте — lib/services/safety/road-channel). В посте об открытии
+ * такая строка не становится предупреждением вовсе (`classifyMchsItems`).
+ */
+const PAST_TENSE_CLOSURE_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/i;
+const PAST_TENSE_CLOSURE_ALL_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/gi;
+const PAST_CLOSURE_ONE_RE = new RegExp(PAST_CLOSURE_RE.source, 'i');
+const LIMITED_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-яё]*/gi;
+const CLOSURE_STILL_HOLDS_RE = /по-прежнему|до\s+сих\s+пор|оста[её]тся|сохраня[её]тся|продолжа[её]т|пока\s+не|(?:^|[^а-яё])до\s+(?:улучшени|стабилизаци|особого|отмен|окончани|снижени|нормализаци|\d)/i;
+const STILL_CLOSED_WORD_RE = /закрыт|перекрыт|ограничен|разреш[её]н[а-яё]*\s+только|пропуск/i;
+
+/** Срок дорожного предупреждения, где закрытие названо только в прошлом. */
+export const PAST_ROAD_CLOSURE_HOURS = 24;
+
+export function isPastOnlyRoadClosure(text: string): boolean {
+  if (!PAST_TENSE_CLOSURE_RE.test(text) && !PAST_CLOSURE_ONE_RE.test(text)) return false;
+  if (CLOSURE_STILL_HOLDS_RE.test(text)) return false;
+  const rest = text
+    .replace(PAST_TENSE_CLOSURE_ALL_RE, ' ')
+    .replace(PAST_CLOSURE_RE, ' ')
+    .replace(LIMITED_VISIBILITY_RE, ' ');
+  return !ROAD_RESTRICTION_RE.test(rest) && !STILL_CLOSED_WORD_RE.test(rest);
+}
+
+/** Срок дорожного предупреждения: неделя, а закрытие только в прошлом — сутки. */
+export function roadClosureHours(text: string): number {
+  return isPastOnlyRoadClosure(text) ? PAST_ROAD_CLOSURE_HOURS : 24 * 7;
+}
+
 // ── Классификатор событий ─────────────────────────────────────────────────
 
 export function classifyMessage(id: string, text: string, datetime: string): SeismicEvent | null {
@@ -410,7 +459,7 @@ export function classifyMessage(id: string, text: string, datetime: string): Sei
       title: text.split('\n')[0].slice(0, 200) || 'Ограничение проезда',
       description: text.slice(0, 800),
       affected_zones: mchs_zones(text),
-      expires_hours: 24 * 7,
+      expires_hours: roadClosureHours(text),
     };
   }
 
@@ -1998,11 +2047,26 @@ function cleanPostText(text: string): string {
  * сводки, не темы.
  */
 export function splitSummaryItems(text: string): string[] {
-  return text
-    .split('\n')
-    .map((l) => l.replace(/^[^\p{L}\p{N}]+/u, '').trim())
-    .filter((l) => l.length >= 25);
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+    if (line.length < 25) continue;
+    // Строка с вводного «Так,», «Также,», «Кроме того,» — продолжение верхней
+    // мысли, а не своя тема (#3933): пост МЧС о ветре в Олюторском районе
+    // ушёл в ленту тремя обрывками, два из них — «Так, в районе 11280…» и
+    // «Также, по данным УГМС…». Строка, называющая вулкан, остаётся своим
+    // пунктом: «Также на вулкане Шивелуч…» в суточной сводке — другая тема.
+    if (out.length > 0 && CONTINUATION_START_RE.test(line) && volcanoesNamedIn(line).length === 0) {
+      out[out.length - 1] = `${out[out.length - 1]} ${line}`;
+      continue;
+    }
+    out.push(line);
+  }
+  return out;
 }
+
+/** Вводные слова продолжения: строка с них — часть верхнего пункта. */
+const CONTINUATION_START_RE = /^(?:так|также|кроме\s+того|помимо\s+этого|при\s+этом)(?:,|\s)/iu;
 
 /**
  * Пункты сводки Минтура с учётом раздела (12.11). Сводка о доступности делит
@@ -2248,7 +2312,13 @@ export function classifyMchsItems(
     const key = named[0].key.toLowerCase().replace(/ё/g, 'е');
     return key.startsWith(stem) || stem.startsWith(key.slice(0, 6));
   };
+  // Пост об открытии дороги (#3933): строка «Движение было закрыто в связи с
+  // …» в нём — пояснение к открытию, а не закрытие сегодня. Своим
+  // предупреждением она не становится; открытие и настоящее закрытие соседних
+  // участков судятся своими строками, как раньше.
+  const postReopens = ROAD_REOPENING_RE.test(`${title}\n${description}`);
   for (const item of items) {
+    if (postReopens && isPastOnlyRoadClosure(item)) continue;
     const raw = classifyMchsItem(id, '', item, pubDate, link, sourcePrefix);
     const approaches = approachVolcanoEvents(id, item, pubDate, link, sourcePrefix);
     const coarseMulti = coarseMultiVolcano(raw, approaches);
@@ -3052,7 +3122,7 @@ export function classifyMchsItem(
     // к туристическим местам (пропущенный кейс: Вилючинский перевал/Вачкажец)
     alert_type = 'road_closure';
     severity = detectRoadRestriction(text)!.severity;
-    expires_hours = 24 * 7;
+    expires_hours = roadClosureHours(text);
   } else if (/медвед/.test(text) && /выход|вышел|вышли|замечен|населённ|населен|повышенн[а-яё]* готовност/.test(text)) {
     // Медведи у людей — камчатская опасность номер один. До 10.09 ветка
     // отдавала `info` со severity 1: сводка Минтура 06.08 («в с. Соболево

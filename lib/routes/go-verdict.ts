@@ -50,6 +50,8 @@
  * рельефу принимают на трезвую голову, а не стоя в зоне зарождения.
  */
 
+import { ROAD_REOPENING_RE } from '@/lib/safety/road-reopening';
+
 export type VerdictStatus = 'go' | 'caution' | 'no';
 
 /** Авиационный цветовой код KVERT. */
@@ -248,8 +250,7 @@ export const CLEAR_WITH_ALERTS_REASON =
  * Вердикт печатал его причиной запрета: «Не сегодня — МЧС: открыли часть
  * автозимника». Ответ спорил сам с собой.
  */
-const ROAD_REOPENING_TITLE_RE =
-  /открыл[аио]?(?![а-яё])|открыт[аоы]?\s+(?:для|участ|движени|проезд)|возобнов|восстановлен[а-яё]*\s+(?:движени|проезд)|(?:движени|проезд)[а-яё]*\s+(?:полностью\s+)?восстановлен|снят[аоы]?\s+ограничени|ограничени[а-яё]*\s+снят/i;
+const ROAD_REOPENING_TITLE_RE = ROAD_REOPENING_RE;
 
 function isRoadReopening(a: { title: string; type?: string | null }): boolean {
   return a.type === 'road_closure' && ROAD_REOPENING_TITLE_RE.test(a.title);
