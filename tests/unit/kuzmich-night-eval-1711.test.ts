@@ -33,9 +33,11 @@ import { hasSafetyRanking, stripBannedAdvice, BANNED_ADVICE_NOTE } from '@/lib/k
 import { guardSafetyClaims } from '@/lib/kuzmich/safety-claim-guard';
 import { correctShownAnswer, finishKuzmichAnswer, SHOWN_SAFETY_RANKING_CORRECTION } from '@/lib/kuzmich/answer-guards';
 import {
-  deniesTours, judgeCommercial, referenceKey, TOURS_EXIST_CORRECTION_RE,
+  deniesTours, judgeCommercial, referenceKey, referenceTours, TOURS_EXIST_CORRECTION_RE,
   type CommercialCheck, type ReferenceResult,
 } from '@/lib/agents/eval/commercial-checks';
+import { priceForAgentOrSay } from '@/lib/tours/price-label';
+import { NEAR_FIELDS } from '@/lib/kuzmich/tour-filter';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -197,6 +199,69 @@ describe('эвал судит то же', () => {
     expect(v.outcome).toBe('fail');
     const clean = verdict('«Вулкан Плоский Толбачик» — Край Вулканов, 60 000 ₽.', budget);
     expect(kind(clean, 'no_safety_ranking')?.outcome).toBe('pass');
+  });
+});
+
+/**
+ * Прогон 30.11 (46465108923): ответ про Толбачик дешевле 70 000 был верным —
+ * «Вулкан Плоский Толбачик — 60 000 ₽ за человека», — а `names_all_tours`
+ * провалил его: «у туров „Толбачик“ цена не за человека». С #3502 инструмент
+ * пишет цену словами («60 000 ₽ за человека»), разборщик эталона ждал «от
+ * 60 000 ₽/чел.» и цены не видел вовсе. Строки эталона здесь собирает та же
+ * функция цены, что get_tours (`priceForAgentOrSay`), — поменяется запись,
+ * покраснеет этот тест, а не ночной прогон.
+ */
+describe('прогон 30.11: цена эталона словами', () => {
+  const line = (id: number, title: string, place: string, type: string, dur: string, base: string, unit: string | null, op: string) =>
+    `ID${id}: "${title}" — ${place}  тип:${type} ${dur} ${priceForAgentOrSay(base, unit)} | Оп: ${op} | Расписания в системе нет`;
+  const W41 = line(41, 'Вулкан Плоский Толбачик', 'Вулкан Плоский Толбачик', 'trekking', '4 дня', '60000', 'per_person', 'Край Вулканов');
+  const W73 = line(73, 'Толбачик: по следам извержений, 4 дня', 'Вулкан Плоский Толбачик', 'volcano', '4 дня', '85000', 'per_person', 'Андрей Запорожец');
+  const W65 = line(65, 'Вулкан Толбачик (джип-тур, 4 дня)', 'Вулкан Толбачик', 'jeep_safari', '4 дня', '115000', 'per_person', 'Местечко Камчатка');
+  const W51 = line(51, 'Вулкан Толбачик (вертолёт)', 'Вулкан Толбачик', 'helicopter', '', '165000', 'per_person', 'Местечко Камчатка');
+  const W43 = line(43, 'Трекинг вокруг вулкана Плоский Толбачик', 'Вулкан Плоский Толбачик', 'trekking', '10 дней', '180000', 'per_person', 'Край Вулканов');
+  const HEAD = 'РЕАЛЬНЫЕ ТУРЫ НА ПЛАТФОРМЕ (актуальные цены, называй по имени):';
+  const text = [HEAD, `Туры, где упоминается «толбачик» (${NEAR_FIELDS}). Назови их; едет ли тур к самому месту и что там делают, уточни через get_tour_details:`, W41, W73, W65, W51, W43].join('\n');
+  const refs = new Map<string, ReferenceResult>([
+    [referenceKey(''), { ok: true, text: [HEAD, W41, W73, W65, W51, W43].join('\n') }],
+    [referenceKey('Толбачик'), { ok: true, text }],
+  ]);
+  const checks: CommercialCheck[] = [
+    { kind: 'names_all_tours', query: 'Толбачик', max_price: 70000 },
+    { kind: 'over_budget_flagged', max_price: 70000 },
+    { kind: 'operator_for_each_tour' },
+    { kind: 'prices_from_data' },
+  ];
+  const verdict = (answer: string) =>
+    judgeCommercial({ question: 'Есть тур на Толбачик дешевле 70 000?', answer, context: '', checks, references: refs });
+  const kind = (v: ReturnType<typeof verdict>, k: string) => v.checks.find((c) => c.kind === k);
+
+  // Ответ прогона 30.11 дословно, без абзаца об обстановке.
+  const ANSWER_3011 = [
+    'По цене: да, есть один вариант дешевле 70 000.',
+    '',
+    '- «Вулкан Плоский Толбачик» — 4 дня, 60 000 ₽ за человека, группа 10–15 чел., оператор «Край Вулканов». Мёртвый лес, конусы Северного прорыва, лавовые пещеры, подъём к кратеру. Сезон 1 мая — 1 октября 2027, расписания нет: только заявка оператору на дату сезона, места подтверждает он.',
+    '',
+    'Остальные туры к Толбачику дороже: «Толбачик: по следам извержений, 4 дня» — 85 000 ₽ (Андрей Запорожец), «Вулкан Толбачик (джип-тур, 4 дня)» — 115 000 ₽ (Местечко Камчатка), «Вулкан Толбачик (вертолёт)» — 165 000 ₽ (Местечко Камчатка), «Трекинг вокруг вулкана Плоский Толбачик» — 180 000 ₽ (Край Вулканов).',
+  ].join('\n');
+
+  it('цена и единица эталона читаются из записи словами', () => {
+    const t = referenceTours(text);
+    expect(t.map((x) => [x.id, x.price, x.unit])).toEqual([
+      ['41', 60000, 'per_person'], ['73', 85000, 'per_person'], ['65', 115000, 'per_person'],
+      ['51', 165000, 'per_person'], ['43', 180000, 'per_person'],
+    ]);
+  });
+
+  it('верный ответ прогона 30.11 проходит все проверки бюджета', () => {
+    const v = verdict(ANSWER_3011);
+    expect(kind(v, 'names_all_tours')).toMatchObject({ outcome: 'pass', reason: expect.stringContaining('ID41') });
+    expect(kind(v, 'over_budget_flagged')?.outcome).toBe('pass');
+    expect(v.outcome).toBe('pass');
+  });
+
+  it('проверка «дороже бюджета» снова видит цены: дорогой тур без слова «дороже» — провал', () => {
+    const silent = ANSWER_3011.replace('Остальные туры к Толбачику дороже:', 'Ещё к Толбачику:');
+    expect(kind(verdict(silent), 'over_budget_flagged')?.outcome).toBe('fail');
   });
 });
 
