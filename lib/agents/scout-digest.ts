@@ -313,8 +313,7 @@ export const AI_CHANNEL_MIN_ITEMS_WITH_TEXT = 2;
 
 /** Сравнение тела с заголовком: без регистра, разметки и пунктуации. */
 export function normalizeArticleCompare(s: string): string {
-  return s
-    .replace(/<[^>]+>/g, ' ')
+  return stripTags(s, ' ')
     .replace(/&[a-z#0-9]+;/gi, ' ')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
