@@ -3,10 +3,10 @@
  *
  * Разбор: канал выдавал канцелярит («может быть полезна для различных задач»),
  * пересказ заголовка («заголовок указывает…»), старые новости без даты
- * и ссылку http://CLAUDE.md/. Причина — роль «40К подписчиков», обязательный
- * блок «Почему важно» и разрешение писать по заголовку. Этот сторож держит
- * новый промпт и температуру; конвейер (не звать модель без текста,
- * детерминированная резка шаблонов) — отдельные правки.
+ * и ссылку http://CLAUDE.md/. Причина — роль «40К подписчиков», вода в
+ * «Почему важно» и разрешение писать по заголовку. Этот сторож держит
+ * новый промпт (блок «Почему важно» снова обязателен, в форме ворот) и
+ * температуру; конвейер PR2/PR3 — отдельные правки.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
@@ -14,9 +14,15 @@ import { join } from 'path';
 import {
   AI_CHANNEL_TEMPERATURE,
   AI_CHANNEL_NO_ARTICLE_TEXT,
+  AI_CHANNEL_NO_MATERIALS_REPLY,
+  AI_CHANNEL_PROMPT_EXAMPLE_BLOCKS,
+  aiChannelPromptExamplePost,
   aiChannelSystemPrompt,
+  isAiChannelNoMaterialsReply,
 } from '@/lib/agents/scout-digest';
 import { AI_CHANNEL_REFERRALS, aiChannelFooter } from '@/lib/notifications/ai-channel-footer';
+import { aiPostMaterials, aiPostTooThin } from '@/lib/notifications/ai-post-shape';
+import { SKIP_REASON_LABELS } from '@/lib/agents/scout-skip-reasons';
 
 const SRC = readFileSync(join(process.cwd(), 'lib/agents/scout-digest.ts'), 'utf8');
 const PROMPT = aiChannelSystemPrompt('30 ноября');
@@ -38,9 +44,12 @@ describe('промпт AI-канала (30.11)', () => {
     expect(SRC).not.toMatch(/опирайся ТОЛЬКО на заголовок/);
   });
 
-  it('«Почему важно» не обязателен', () => {
-    expect(PROMPT).toMatch(/«Почему важно» — необязательно/);
-    expect(PROMPT).not.toMatch(/ОБЯЗАТЕЛЬНЫЙ ФОРМАТ/);
+  it('«Почему важно» обязателен в форме, которую узнают ворота', () => {
+    expect(PROMPT).toMatch(/«Почему важно» обязателен/);
+    expect(PROMPT).toMatch(/<blockquote><b>Почему важно:<\/b>/);
+    expect(PROMPT).toMatch(/Если такого шага нет — новость не бери целиком/);
+    expect(PROMPT).not.toMatch(/необязательно/);
+    expect(PROMPT).not.toMatch(/практический шаг — только если он есть/);
   });
 
   it('дата материала обязательна и берётся только из сигнала', () => {
@@ -53,6 +62,19 @@ describe('промпт AI-канала (30.11)', () => {
 
   it('пример «Так можно» несёт дату в том же виде ГГГГ-ММ-ДД', () => {
     expect(PROMPT).toContain('leanprompt (2026-11-28)');
+  });
+
+  it('примеры из промпта, собранные в пост из 3 блоков, проходят ворота', () => {
+    expect(AI_CHANNEL_PROMPT_EXAMPLE_BLOCKS).toHaveLength(3);
+    const post = aiChannelPromptExamplePost('30 ноября');
+    expect(PROMPT).toContain(post);
+    for (const block of AI_CHANNEL_PROMPT_EXAMPLE_BLOCKS) {
+      expect(PROMPT).toContain(block);
+      expect(block).toMatch(/^<b><a href="/);
+      expect(block).toMatch(/<blockquote><b>Почему важно:<\/b>/);
+    }
+    expect(aiPostMaterials(post)).toHaveLength(3);
+    expect(aiPostTooThin(post)).toBeNull();
   });
 
   it('имена файлов нельзя превращать в ссылки, без дословного мёртвого URL', () => {
@@ -85,5 +107,28 @@ describe('промпт AI-канала (30.11)', () => {
     const urls = AI_CHANNEL_REFERRALS.map((r) => r.url).join(' ');
     expect(urls).not.toMatch(/claude\.ai\/referral/i);
     expect(urls).not.toMatch(/manus/i);
+  });
+});
+
+describe('ответ НЕТ МАТЕРИАЛОВ — явный пропуск до судьи', () => {
+  it('узнаёт ровно эту фразу (с обёрткой и точкой), длинный текст — нет', () => {
+    expect(isAiChannelNoMaterialsReply(AI_CHANNEL_NO_MATERIALS_REPLY)).toBe(true);
+    expect(isAiChannelNoMaterialsReply(`  <b>${AI_CHANNEL_NO_MATERIALS_REPLY}</b>.\n`)).toBe(true);
+    expect(isAiChannelNoMaterialsReply(`${AI_CHANNEL_NO_MATERIALS_REPLY} и ещё абзац`)).toBe(false);
+    expect(isAiChannelNoMaterialsReply(aiChannelPromptExamplePost('30 ноября'))).toBe(false);
+  });
+
+  it('код ai_model_no_materials назван и ставится до судьи и процентного гейта', () => {
+    expect(SKIP_REASON_LABELS.ai_model_no_materials).toMatch(/НЕТ МАТЕРИАЛОВ/);
+    expect(SKIP_REASON_LABELS.ai_model_no_materials).toMatch(/судью не вызывали/);
+    expect(SKIP_REASON_LABELS.ai_model_no_materials).not.toBe('ai_model_no_materials');
+    expect(PROMPT).toContain(`верни ровно: ${AI_CHANNEL_NO_MATERIALS_REPLY}`);
+    expect(SRC).toMatch(/aiSkip = 'ai_model_no_materials'/);
+    const skipAt = SRC.indexOf("aiSkip = 'ai_model_no_materials'");
+    const percentsAt = SRC.indexOf('unsourcedPercents(aiDigest, aiSignals)');
+    const judgeAt = SRC.indexOf('judgeClaims(aiDigest, aiSignals)');
+    expect(skipAt).toBeGreaterThan(0);
+    expect(percentsAt).toBeGreaterThan(skipAt);
+    expect(judgeAt).toBeGreaterThan(skipAt);
   });
 });
