@@ -6,7 +6,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
-import { readAgentsOutreachCounters, WINDOW_LONG_DAYS, WINDOW_SHORT_DAYS } from '@/lib/agents/agents-outreach-counters';
+import { WINDOW_LONG_DAYS, WINDOW_SHORT_DAYS } from '@/lib/agents/agents-outreach-counters';
+import { readAgentsOutreachCounters } from '@/lib/agents/agents-outreach-counters-read';
 
 export const dynamic = 'force-dynamic';
 

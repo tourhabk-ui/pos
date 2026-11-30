@@ -27,10 +27,10 @@ import {
   formatMeasured,
   formatRuns,
   joinCounters,
-  readAgentsOutreachCounters,
   splitCounterRows,
   type WindowCounts,
 } from '@/lib/agents/agents-outreach-counters';
+import { readAgentsOutreachCounters } from '@/lib/agents/agents-outreach-counters-read';
 
 const SRC = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 
@@ -221,6 +221,13 @@ describe('UI панели и роут', () => {
     const src = SRC('lib/agents/agents-outreach-counters.ts');
     expect(src).not.toMatch(/openai|anthropic|callGemini|generateText|@\/lib\/ai\//i);
     expect(src).not.toMatch(/\b(INSERT|UPDATE |DELETE FROM|ALTER |CREATE )/);
+  });
+
+  it('клиентский импорт форматтеров не тянет db-pool в бандл', () => {
+    expect(SRC('lib/agents/agents-outreach-counters.ts')).not.toMatch(/db-pool/);
+    expect(SRC('app/hub/admin/volcano/_AgentsClient.tsx')).not.toMatch(/db-pool|agents-outreach-counters-read/);
+    expect(SRC('lib/agents/agents-outreach-counters-read.ts')).toMatch(/from '@\/lib\/db-pool'/);
+    expect(SRC('app/api/admin/agents/counters/route.ts')).toContain('agents-outreach-counters-read');
   });
 });
 

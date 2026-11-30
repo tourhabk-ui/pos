@@ -15,7 +15,6 @@
  * Сторож: tests/unit/agents-outreach-counters.test.ts.
  */
 
-import { pool } from '@/lib/db-pool';
 import { CRON_REGISTRY } from '@/lib/agents/cron-registry';
 
 export const WINDOW_SHORT_DAYS = 7;
@@ -150,7 +149,7 @@ SELECT 'delivered', key,
   FROM delivery_metrics
 `;
 
-interface RawCounterRow {
+export interface RawCounterRow {
   kind: 'runs' | 'delivered';
   key: string;
   ok_7: number | string | null;
@@ -244,8 +243,3 @@ export function formatRuns(w: WindowCounts): string {
   return w.runs_partial > 0 ? `${base} / ${w.runs_partial} част.` : base;
 }
 
-export async function readAgentsOutreachCounters(): Promise<AgentCounterRow[]> {
-  const { rows } = await pool.query<RawCounterRow>(COUNTERS_SQL);
-  const { runs, delivered } = splitCounterRows(rows);
-  return joinCounters(runs, delivered);
-}
