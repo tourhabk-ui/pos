@@ -10,12 +10,15 @@ import { describeRunEvidence, type EvidenceTone } from '@/lib/agents/run-evidenc
 import {
   countsWithout, issuesEmptyText, issuesSummaryLine, issuesTabSuffix, type EvoIssueCounts,
 } from '@/lib/agents/evo/issues-count';
+import { formatMeasured, formatRuns, type AgentCounterRow } from '@/lib/agents/agents-outreach-counters';
 
 // Дашборд «AI и автоматизации» — единая живость всех cron-агентов платформы в
 // эталонном «туристском» формате (как «Модели эволюции»). Источник статуса —
 // /api/admin/agents/liveness: реестр cron (cron-registry) × реальная телеметрия
 // agent_run_history. Честность: агент без телеметрии — «нет телеметрии», не
 // зелёный. Безопасность сортируется первой.
+// Счётчики 7/30 дней — GET /api/admin/agents/counters: запуски из журнала,
+// доставка только из таблиц с отметкой времени. Где источника нет — «нет данных».
 
 const REPO = 'tourhabk-ui/pos';
 
@@ -154,6 +157,25 @@ function formatAgo(minutes: number | null): string {
   return `${Math.floor(h / 24)} дн назад`;
 }
 
+function AgentCounterLines({ row }: { row: AgentCounterRow }) {
+  const line = (label: string, w: AgentCounterRow['d7']) => (
+    <div>
+      <span className="text-[var(--text-muted)]">{label}</span>
+      {' '}запуски {formatRuns(w)}
+      <span className="text-[var(--text-muted)]"> · </span>
+      доставлено {formatMeasured(w.delivered)}
+      <span className="text-[var(--text-muted)]"> · </span>
+      прочитано {formatMeasured(w.read)}
+    </div>
+  );
+  return (
+    <div className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed space-y-0.5">
+      {line('7 дн.', row.d7)}
+      {line('30 дн.', row.d30)}
+    </div>
+  );
+}
+
 // ── Liveness визуал ────────────────────────────────────────────────────────
 
 const LIVENESS_META: Record<LivenessStatus, { color: string; label: string }> = {
@@ -251,6 +273,7 @@ function RunEvidencePanel({ run }: { run: RunRow }) {
 export default function AgentsClient() {
   const [liveness, setLiveness] = useState<LivenessResponse | null>(null);
   const [runs, setRuns] = useState<RunRow[]>([]);
+  const [counters, setCounters] = useState<Record<string, AgentCounterRow>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [triggers, setTriggers] = useState<Record<string, TriggerState>>({});
@@ -259,9 +282,10 @@ export default function AgentsClient() {
   const loadAll = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [lvRes, runsRes] = await Promise.all([
+      const [lvRes, runsRes, countersRes] = await Promise.all([
         fetch('/api/admin/agents/liveness'),
         fetch('/api/admin/agents/runs?limit=30'),
+        fetch('/api/admin/agents/counters'),
       ]);
       if (lvRes.ok) {
         const lv = await lvRes.json() as LivenessResponse;
@@ -270,6 +294,14 @@ export default function AgentsClient() {
       if (runsRes.ok) {
         const data = await runsRes.json() as { runs: RunRow[] };
         setRuns(data.runs);
+      }
+      if (countersRes.ok) {
+        const data = await countersRes.json() as { success: boolean; items?: AgentCounterRow[] };
+        if (data.success && data.items) {
+          const byKey: Record<string, AgentCounterRow> = {};
+          for (const row of data.items) byKey[row.key] = row;
+          setCounters(byKey);
+        }
       }
     } catch {
       // silent — секции сами покажут пустоту
@@ -314,6 +346,7 @@ export default function AgentsClient() {
           <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">AI и автоматизации</h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Живость всех cron-агентов платформы. Статус — из реальной телеметрии, обновляется каждые 30 сек.
+            Счётчики за 7 и 30 дней: запуски из журнала, доставка — только из таблиц с отметкой отправки. Где источника нет — «нет данных».
           </p>
         </div>
         <RefreshButton onClick={() => void loadAll()} spinning={refreshing} />
@@ -407,6 +440,7 @@ export default function AgentsClient() {
                               <ExternalLink className="w-3 h-3" /> Actions
                             </a>
                           </div>
+                          {counters[item.key] && <AgentCounterLines row={counters[item.key]} />}
                           {trig?.result && (
                             <div className="mt-2 text-xs bg-[var(--bg-hover)] rounded-lg p-2.5 font-mono text-[var(--text-secondary)] space-y-0.5">
                               {Object.entries(trig.result).map(([k, v]) => (
