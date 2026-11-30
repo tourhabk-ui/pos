@@ -394,3 +394,127 @@ describe('заглушки и служебный повтор (отчёт чит
     expect(src).not.toMatch(/polishDigest\(digest,/);
   });
 });
+
+describe('эвристика заглушки и хорошие посты (отчёт читателя №4)', () => {
+  it('повтор заголовка с версией 3.0, затем «Подробностей пока нет» — не материал', () => {
+    const title = 'Claude Code 3.0 вышел для всех';
+    const body = 'Claude Code 3.0 вышел для всех. Подробностей пока нет, ждём официального анонса и документации.';
+    const post = journalPost([
+      { title, body },
+      { title: 'Другой релиз 3.0 вышел для всех', body: `Другой релиз 3.0 вышел для всех. Подробностей пока нет, ждём официального анонса и документации.` },
+    ]);
+    expect(aiPostBodyText(`<b><a href="https://a/1">${title}</a></b>\n${body}`, title)).toBe('');
+    expect(aiPostMaterials(post)).toEqual([]);
+    expect(aiPostTooThin(post)).not.toBeNull();
+  });
+
+  it('повтор заголовка с датой и источником, затем «Подробностей нет» — не материал', () => {
+    const title = 'Claude Code 3.0 вышел 2026-11-28 на Hacker News';
+    const body = 'Claude Code 3.0 вышел 2026-11-28 на Hacker News. Подробностей нет, ждём анонса и документации от команды.';
+    const post = journalPost([
+      { title, body },
+      {
+        title: 'Другой релиз 3.0 вышел 2026-11-28 на Hacker News',
+        body: 'Другой релиз 3.0 вышел 2026-11-28 на Hacker News. Подробностей нет, ждём анонса и документации от команды.',
+      },
+    ]);
+    expect(aiPostBodyText(`<b><a href="https://a/1">${title}</a></b>\n${body}`, title)).toBe('');
+    expect(aiPostMaterials(post)).toEqual([]);
+    expect(aiPostTooThin(post)).not.toBeNull();
+  });
+
+  const GOOD_READER4: Array<{ id: string; title: string; body: string }> = [
+    {
+      id: 'G1',
+      title: 'Cursor добавил ревью в диффе',
+      body: 'Cursor 2.1 (2026-11-27) добавил режим ревью: агент оставляет комментарии прямо в диффе.',
+    },
+    {
+      id: 'G6',
+      title: 'Ключи хранятся в keychain',
+      body: 'Утечки данных больше нет: с 2026-11-27 ключи хранятся в локальном keychain, а не на сервере.',
+    },
+    {
+      id: 'G7',
+      title: 'Zed работает без сети',
+      body: 'Ассистент Zed (2026-11-27) теперь работает офлайн, раньше без сети он был недоступен.',
+    },
+    {
+      id: 'G8',
+      title: 'mailparse экономит токены',
+      body: 'Библиотека mailparse (2026-11-26) читает только заголовок письма, тело не грузит, и так экономит токены.',
+    },
+  ];
+
+  it.each(GOOD_READER4)('$id: хороший блок не отсекается', ({ title, body }) => {
+    const post = journalPost([
+      { title, body },
+      { title: `${title} ещё раз`, body },
+    ]);
+    expect(aiPostMaterials(post)).toHaveLength(2);
+    expect(aiPostTooThin(post)).toBeNull();
+  });
+
+  it('хорошие блоки с «Почему важно» (G6–G8) проходят — не хуже main', () => {
+    const withWhy = (b: string) => `${b}\n<blockquote>Почему важно: это меняет сборку агента на своей машине.</blockquote>`;
+    const post = journalPost(
+      GOOD_READER4.filter((g) => g.id !== 'G1').map((g) => ({ title: g.title, body: withWhy(g.body) })),
+    );
+    expect(aiPostMaterials(post)).toHaveLength(3);
+    expect(aiPostTooThin(post)).toBeNull();
+  });
+
+  it.each([
+    [
+      'данных больше нет',
+      'Ключи в keychain',
+      'Утечки данных больше нет: с 2026-11-27 ключи хранятся в локальном keychain, а не на сервере.',
+    ],
+    [
+      'был недоступен',
+      'Zed офлайн',
+      'Ассистент Zed (2026-11-27) теперь работает офлайн, раньше без сети он был недоступен.',
+    ],
+    [
+      'только заголовок письма',
+      'mailparse',
+      'Библиотека mailparse (2026-11-26) читает только заголовок письма, тело не грузит, и так экономит токены.',
+    ],
+    [
+      'не удалось получить ключ',
+      'Сборка падает на старте',
+      'Не удалось получить ключ API из keychain, поэтому сборка падает на старте и не доходит до тестов.',
+    ],
+  ])('слово есть, но это не заглушка: %s', (_label, title, body) => {
+    const post = journalPost([
+      { title, body },
+      { title: `${title} (повтор)`, body },
+    ]);
+    expect(aiPostBodyText(`<b><a href="https://a/1">${title}</a></b>\n${body}`, title).length)
+      .toBeGreaterThanOrEqual(AI_POST_MIN_BODY_CHARS);
+    expect(aiPostMaterials(post)).toHaveLength(2);
+    expect(aiPostTooThin(post)).toBeNull();
+  });
+
+  it('обрывок с многоточием на полуфразе — не законченное предложение', () => {
+    expect(endsWithFinishedSentence('…которая позволяет запускать…')).toBe(false);
+    expect(endsWithFinishedSentence('которая позволяет запускать…')).toBe(false);
+    expect(endsWithFinishedSentence('Компания пока молчит…')).toBe(true);
+    const post = journalPost([
+      { title: 'Первый релиз', body: 'Компания выпустила стабильную ветку инструмента в версии 0.5.1.' },
+      { title: 'Второй', body: '…которая позволяет запускать…' },
+    ]);
+    expect(aiPostMaterials(post).map((m) => m.title)).toEqual(['Первый релиз']);
+    expect(aiPostTooThin(post)).not.toBeNull();
+  });
+
+  it('пустые скобки после вычета даты не идут в счёт 40 знаков', () => {
+    const body = aiPostBodyText(
+      '<b><a href="https://a/1">Cursor добавил ревью в диффе</a></b>\nCursor 2.1 (2026-11-27) добавил режим ревью: агент оставляет комментарии прямо в диффе.',
+      'Cursor добавил ревью в диффе',
+    );
+    expect(body).not.toMatch(/\(\s*\)/);
+    expect(body).toMatch(/2\.1/);
+    expect(aiPostNewContentWords(body).length).toBeGreaterThanOrEqual(AI_POST_MIN_NEW_WORDS);
+  });
+});

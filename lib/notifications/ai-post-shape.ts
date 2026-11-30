@@ -51,9 +51,20 @@ function boldParts(block: string): RegExpMatchArray[] {
   return [...block.matchAll(/<(b|strong)>([\s\S]*?)<\/\1>/g)];
 }
 
-/** Регистр, пунктуация и пробелы не различают повтор заголовка. */
+/**
+ * Регистр, пунктуация и пробелы не различают повтор заголовка.
+ * Версии вроде 3.0 / 0.5.1 остаются одним словом: иначе «3.0» распадается
+ * на «3» и «0», а точка между ними становится ложным «предложением».
+ */
+const VERSION_DOT = '\u2219';
+
 export function normalizeComparableText(text: string): string {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const protectedVersions = text.toLowerCase().replace(/\d+(?:\.\d+)+/g, (m) => m.replace(/\./g, VERSION_DOT));
+  return protectedVersions
+    .replace(/[^\p{L}\p{N}\u2219]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(new RegExp(VERSION_DOT, 'g'), '.');
 }
 
 /**
@@ -63,6 +74,13 @@ export function normalizeComparableText(text: string): string {
 export function endsWithFinishedSentence(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
+  const endsEllipsis = /(?:…|\.\.\.)[»“”"')\]]*$/u.test(t);
+  if (endsEllipsis) {
+    const start = t.replace(/^[«»“”"'(\[]+/u, '');
+    // Обрывок: «…которая позволяет запускать…» или фраза со строчной.
+    // Законченное «Компания пока молчит…» начинается с заглавной.
+    if (/^(?:…|\.\.\.)/u.test(start) || /^\p{Ll}/u.test(start)) return false;
+  }
   return /(?:[.!?…]|\.\.\.)[»“”"')\]]*$/u.test(t)
     || /[»“”"')\]]+(?:[.!?…]|\.\.\.)$/u.test(t);
 }
@@ -71,11 +89,14 @@ type TextToken = { kind: 'word' | 'sep'; raw: string; norm?: string };
 
 function tokenizeText(text: string): TextToken[] {
   const out: TextToken[] = [];
-  const rx = /(\p{L}|\p{N})+|[^\p{L}\p{N}]+/gu;
+  const rx = /\d+(?:\.\d+)+|(\p{L}|\p{N})+|[^\p{L}\p{N}]+/gu;
   let m: RegExpExecArray | null;
   while ((m = rx.exec(text)) !== null) {
-    if (/^[\p{L}\p{N}]+$/u.test(m[0])) out.push({ kind: 'word', raw: m[0], norm: m[0].toLowerCase() });
-    else out.push({ kind: 'sep', raw: m[0] });
+    if (/^\d+(?:\.\d+)+$/.test(m[0]) || /^[\p{L}\p{N}]+$/u.test(m[0])) {
+      out.push({ kind: 'word', raw: m[0], norm: m[0].toLowerCase() });
+    } else {
+      out.push({ kind: 'sep', raw: m[0] });
+    }
   }
   return out;
 }
@@ -151,27 +172,58 @@ const FILLER_PHRASES = [
   'источник',
 ];
 
+function cleanStrippedPunct(text: string): string {
+  let t = text.replace(/\(\s*\)/g, ' ').replace(/\{\s*\}/g, ' ').replace(/\[\s*\]/g, ' ');
+  // Одиночные разделители в середине («режим : агент», «. .»), конечную точку не трогаем.
+  t = t.replace(/(?<=\S)\s+[.,;:]+\s+(?=\S)/g, ' ');
+  t = t.replace(/^[:;.,\-–—()\s]+/g, '');
+  return t.replace(/\s+/g, ' ').trim();
+}
+
 function stripDatesSourcesFiller(text: string): string {
   let t = text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ');
   t = t.replace(/\b\d{1,2}\.\d{1,2}\.\d{2,4}\b/g, ' ');
   for (const phrase of [...KNOWN_SOURCE_NAMES, ...FILLER_PHRASES]) {
     t = stripNormalizedPhrase(t, phrase);
   }
-  return t.replace(/^[:;.,\-–—()\s]+/g, '').replace(/\s+/g, ' ').trim();
-}
-
-export function firstSentence(text: string): string {
-  const t = text.trim();
-  if (!t) return '';
-  const m = t.match(/^.+?(?:[.!?…]|\.\.\.)(?:[»“”"')\]]+)?/u);
-  return (m ? m[0] : t).trim();
+  return cleanStrippedPunct(t);
 }
 
 /**
- * Первое предложение говорит, что сведений нет — весь блок не материал,
- * остаток фразы («ждём анонса…») в счёт не идёт.
+ * Первое предложение, в котором есть буквы. Пустые куски из точек после
+ * вычета «3.0» и даты («. .») предложением не считаются.
  */
-const EMPTY_FIRST_SENTENCE_RX = /нет\s+(?:подробност(?:ей|и)|деталей|данных|информации)|(?:подробност(?:ей|и)|деталей|данных|информации).{0,40}?\s+нет|не\s+раскрыва|недоступ|не\s+загруз|не\s+удалось\s+получить|только\s+(?:название|заголовок)|подробност.{0,40}?по\s+ссылке/iu;
+export function firstSentence(text: string): string {
+  let rest = cleanStrippedPunct(text);
+  while (rest) {
+    const m = rest.match(/^.+?(?:[.!?…]|\.\.\.)(?:[»“”"')\]]+)?/u);
+    const sent = (m ? m[0] : rest).trim();
+    if (/\p{L}/u.test(sent)) return sent;
+    rest = cleanStrippedPunct(rest.slice(sent.length));
+  }
+  return '';
+}
+
+/**
+ * Явный дисклеймер отсутствия сведений о самой новости в начале тела.
+ * Обычные фразы («данных больше нет», «был недоступен», «только заголовок
+ * письма») не подходят. Пересказ другими словами («не поделилась деталями»,
+ * «известно лишь название») тоже не ловим: это эвристика, не полный фильтр.
+ */
+// \b в JS не видит кириллицу как слово — границы через \p{L}\p{N}.
+const EMPTY_FIRST_SENTENCE_RX = new RegExp(
+  [
+    '^нет\\s+(?:подробност(?:ей|и)|деталей|данных|информации)',
+    '^(?:подробност(?:ей|и)|деталей|данных|информации)(?![\\p{L}\\p{N}]).{0,40}?\\s+(?:пока\\s+)?нет(?![\\p{L}\\p{N}])',
+    '(?<![\\p{L}\\p{N}])(?:подробност(?:и|ей)|детал(?:и|ей))(?![\\p{L}\\p{N}]).{0,20}?\\s+не\\s+раскрыва',
+    '(?:в\\s+источнике|в\\s+материале|в\\s+статье|опубликован\\w*)\\s+.{0,30}?только\\s+(?:заголовок|название)',
+    'только\\s+(?:заголовок|название)\\s+(?:релиза|новости|материала|статьи|публикации)',
+    '(?:текст(?:\\s+статьи|\\s+материала)?|стать[яи]|материал(?:а)?)\\s+.{0,25}?(?:недоступ|не\\s+загруз|не\\s+удалось\\s+получить)',
+    'не\\s+удалось\\s+получить\\s+(?:текст|стать|материал)',
+    'подробност.{0,20}?по\\s+ссылке',
+  ].join('|'),
+  'iu',
+);
 
 export function firstSentenceIsEmptyDisclaimer(text: string): boolean {
   const sent = firstSentence(text);
@@ -186,7 +238,12 @@ const CONTENT_STOPWORDS = new Set([
   'the', 'a', 'an', 'of', 'for', 'in', 'to', 'and', 'or', 'on', 'at',
 ]);
 
-/** Содержательные слова оставшегося тела (уже без заголовка и служебного). */
+/**
+ * Содержательные слова оставшегося тела (уже без заголовка и служебного).
+ * Версии (2.1, 0.5.1) и числа из двух и более знаков считаются словами:
+ * короткий честный блок «Cursor 2.1 добавил режим ревью…» не должен
+ * отваливаться из-за того, что «2.1» распался на «2» и «1». Порог — 6.
+ */
 export function aiPostNewContentWords(text: string): string[] {
   return normalizeComparableText(text).split(' ').filter((w) => w.length >= 2 && !CONTENT_STOPWORDS.has(w));
 }
