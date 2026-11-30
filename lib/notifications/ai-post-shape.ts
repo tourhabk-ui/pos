@@ -12,10 +12,11 @@
  *
  *  - материал — это блок поста с заголовком, содержательным текстом и ссылкой
  *    на источник. «Почему важно» необязателен (30.11): блок без него — всё
- *    ещё материал, если есть суть. Тело — не повтор заголовка и не заглушка
- *    «текст недоступен»; оно кончается законченным предложением. Заголовок
- *    со ссылкой без текста, обрывок на полуслове или тело из одного
- *    заголовка — не материал;
+ *    ещё материал, если есть суть. Тело — новая конкретика, не повтор
+ *    заголовка, не дата/источник и не заглушка «текста нет»; первое
+ *    предложение-заглушка бракует весь блок. Тело кончается законченным
+ *    предложением. Заголовок со ссылкой без текста, обрывок на полуслове
+ *    или тело из одного заголовка — не материал;
  *  - выпуск — это минимум два материала. Один материал — не дайджест, а
  *    случайная новость под шапкой «дайджест»; такой день канал пропускает;
  *  - кнопки — только на материалы поста, подписанные его же русским
@@ -35,15 +36,15 @@ export interface AiMaterial {
 export const AI_POST_MIN_MATERIALS = 2;
 
 /**
- * Минимум видимых знаков тела материала, которых нет в заголовке (без метки
- * «Почему важно» и без «Читать →»). Два коротких предложения обычно
+ * Минимум видимых знаков новой сути в теле (без слов заголовка, дат,
+ * имён источников и служебных пометок). Два коротких предложения обычно
  * проходят; заголовок со ссылкой и одной репликой «Новость.», повтор
- * заголовка или заглушка «текст недоступен» — нет.
+ * заголовка с датой или заглушка «текст недоступен» — нет.
  */
 export const AI_POST_MIN_BODY_CHARS = 40;
 
-/** Заглушки вместо текста статьи: в счёт тела не входят (30.11). */
-const EMPTY_DISCLAIMER_RX = /подробност(?:ей|и)\s+нет|текст(?:\s+статьи)?\s+недоступен(?:\s+в\s+источнике)?|нет\s+данных|статья\s+недоступна|материал\s+недоступен/giu;
+/** Минимум новых содержательных слов, которых нет в заголовке. */
+export const AI_POST_MIN_NEW_WORDS = 6;
 
 /** Выделенные фрагменты блока: <b> и <strong> — одно и то же для Telegram. */
 function boldParts(block: string): RegExpMatchArray[] {
@@ -79,6 +80,31 @@ function tokenizeText(text: string): TextToken[] {
   return out;
 }
 
+function rebuildTokens(tokens: TextToken[], drop: Set<number>): string {
+  let lastKept = -1;
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    if (tokens[i].kind === 'word' && !drop.has(i)) { lastKept = i; break; }
+  }
+  if (lastKept < 0) return '';
+
+  let out = '';
+  for (let i = 0; i <= lastKept; i++) {
+    if (tokens[i].kind === 'word' && drop.has(i)) continue;
+    out += tokens[i].raw;
+  }
+  // Точка могла стоять после вычеркнутого слова заголовка в конце фразы
+  // («…с кэшем промптов.» при заголовке, где есть «промптов»).
+  let trail = '';
+  for (let i = lastKept + 1; i < tokens.length; i++) {
+    if (tokens[i].kind === 'word' && !drop.has(i)) break;
+    if (tokens[i].kind === 'sep') trail += tokens[i].raw;
+  }
+  const punct = trail.match(/(?:[.!?…]|\.\.\.)[»“”"')\]]*/u)?.[0]
+    ?? trail.match(/[»“”"')\]]+(?:[.!?…]|\.\.\.)/u)?.[0]
+    ?? '';
+  return (out + punct).replace(/\s+/g, ' ').trim();
+}
+
 /** Убирает все вхождения фразы без учёта регистра и пунктуации, слова целиком. */
 export function stripNormalizedPhrase(text: string, phrase: string): string {
   const needle = normalizeComparableText(phrase).split(' ').filter(Boolean);
@@ -94,58 +120,97 @@ export function stripNormalizedPhrase(text: string, phrase: string): string {
     }
   }
   if (drop.size === 0) return text.replace(/\s+/g, ' ').trim();
-
-  let lastKept = -1;
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    if (tokens[i].kind === 'word' && !drop.has(i)) { lastKept = i; break; }
-  }
-  if (lastKept < 0) return '';
-
-  let out = '';
-  for (let i = 0; i <= lastKept; i++) {
-    if (tokens[i].kind === 'word' && drop.has(i)) continue;
-    out += tokens[i].raw;
-  }
-  // Знак конца фразы, стоявший сразу за последним оставшимся словом.
-  let trail = '';
-  for (let i = lastKept + 1; i < tokens.length; i++) {
-    if (tokens[i].kind === 'word') break;
-    trail += tokens[i].raw;
-  }
-  const punct = trail.match(/(?:[.!?…]|\.\.\.)[»“”"')\]]*/u)?.[0]
-    ?? trail.match(/[»“”"')\]]+(?:[.!?…]|\.\.\.)/u)?.[0]
-    ?? '';
-  return (out + punct).replace(/\s+/g, ' ').trim();
+  return rebuildTokens(tokens, drop);
 }
 
-function stripEmptyDisclaimers(text: string): string {
-  EMPTY_DISCLAIMER_RX.lastIndex = 0;
-  if (!EMPTY_DISCLAIMER_RX.test(text)) return text;
-  EMPTY_DISCLAIMER_RX.lastIndex = 0;
-  const stripped = text.replace(EMPTY_DISCLAIMER_RX, ' ').replace(/\s+/g, ' ').trim();
-  const substance = stripped.replace(/^[:;.,\-–—\s]+|[:;.,\-–—\s]+$/g, '').replace(/\s+/g, ' ').trim();
-  if (!substance) return '';
-  // Предложение на месте — его конечную точку не трогаем, только дыры от заглушки слева.
-  return stripped.replace(/^[:;.,\-–—\s]+/g, '').replace(/\s+/g, ' ').trim();
+/** Вычитает из тела каждое слово заголовка (не только точную фразу целиком). */
+export function stripHeadlineWords(text: string, title: string): string {
+  const titleWords = new Set(normalizeComparableText(title).split(' ').filter(Boolean));
+  if (titleWords.size === 0) return text.replace(/\s+/g, ' ').trim();
+  const tokens = tokenizeText(text);
+  const drop = new Set<number>();
+  tokens.forEach((t, i) => {
+    if (t.kind === 'word' && t.norm && titleWords.has(t.norm)) drop.add(i);
+  });
+  if (drop.size === 0) return text.replace(/\s+/g, ' ').trim();
+  return rebuildTokens(tokens, drop);
+}
+
+const KNOWN_SOURCE_NAMES = [
+  'Hacker News', 'Reddit', 'GitHub', 'arXiv', 'Hugging Face', 'Simon Willison',
+  'MarkTechPost', 'Product Hunt', 'Google AI', 'DeepMind', 'OpenAI',
+  'Habr AI', 'Habr', 'TechCrunch', 'The Verge', 'Cursor changelog', 'HN',
+];
+
+const FILLER_PHRASES = [
+  'дата публикации',
+  'подробности по ссылке',
+  'по ссылке',
+  'в источнике',
+  'в заголовке',
+  'источник',
+];
+
+function stripDatesSourcesFiller(text: string): string {
+  let t = text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ');
+  t = t.replace(/\b\d{1,2}\.\d{1,2}\.\d{2,4}\b/g, ' ');
+  for (const phrase of [...KNOWN_SOURCE_NAMES, ...FILLER_PHRASES]) {
+    t = stripNormalizedPhrase(t, phrase);
+  }
+  return t.replace(/^[:;.,\-–—()\s]+/g, '').replace(/\s+/g, ' ').trim();
+}
+
+export function firstSentence(text: string): string {
+  const t = text.trim();
+  if (!t) return '';
+  const m = t.match(/^.+?(?:[.!?…]|\.\.\.)(?:[»“”"')\]]+)?/u);
+  return (m ? m[0] : t).trim();
 }
 
 /**
- * Видимый текст тела блока: без заголовка (в любом регистре и пунктуации),
- * без заглушек «текст недоступен», метки вывода и «Читать →».
- * Материалы поста — блоки с заголовком, этим телом и ссылкой; шапка
- * «AI-дайджест · …» и необязательная цитата-хвост материалами не считаются.
+ * Первое предложение говорит, что сведений нет — весь блок не материал,
+ * остаток фразы («ждём анонса…») в счёт не идёт.
+ */
+const EMPTY_FIRST_SENTENCE_RX = /нет\s+(?:подробност(?:ей|и)|деталей|данных|информации)|(?:подробност(?:ей|и)|деталей|данных|информации).{0,40}?\s+нет|не\s+раскрыва|недоступ|не\s+загруз|не\s+удалось\s+получить|только\s+(?:название|заголовок)|подробност.{0,40}?по\s+ссылке/iu;
+
+export function firstSentenceIsEmptyDisclaimer(text: string): boolean {
+  const sent = firstSentence(text);
+  if (!sent) return false;
+  EMPTY_FIRST_SENTENCE_RX.lastIndex = 0;
+  return EMPTY_FIRST_SENTENCE_RX.test(sent);
+}
+
+const CONTENT_STOPWORDS = new Set([
+  'и', 'в', 'на', 'с', 'по', 'для', 'от', 'до', 'из', 'о', 'а', 'но', 'или',
+  'к', 'у', 'же', 'ли', 'не', 'ни', 'то', 'это', 'как', 'что',
+  'the', 'a', 'an', 'of', 'for', 'in', 'to', 'and', 'or', 'on', 'at',
+]);
+
+/** Содержательные слова оставшегося тела (уже без заголовка и служебного). */
+export function aiPostNewContentWords(text: string): string[] {
+  return normalizeComparableText(text).split(' ').filter((w) => w.length >= 2 && !CONTENT_STOPWORDS.has(w));
+}
+
+/**
+ * Видимый текст тела блока: без слов заголовка, дат, имён источников,
+ * служебных пометок, метки вывода и «Читать →». Если первое предложение —
+ * заглушка «сведений нет», тело пустое целиком.
  */
 export function aiPostBodyText(block: string, title: string): string {
   let text = stripTags(block);
+  // Метку и «Читать →» снимаем до вычитания слов заголовка: иначе стрелка
+  // теряется как «не конечный знак», и голое «Читать» остаётся в конце тела.
+  text = text.replace(/Почему важно\s*:?/gi, ' ');
+  text = text.replace(/Читать\s*→/gi, ' ');
   if (title) {
     const at = text.indexOf(title);
     if (at >= 0) text = text.slice(0, at) + text.slice(at + title.length);
-    text = stripNormalizedPhrase(text, title);
+    text = stripHeadlineWords(text, title);
   }
-  text = text.replace(/Почему важно\s*:?/gi, ' ');
-  text = text.replace(/Читать\s*→/gi, ' ');
   text = text.replace(/\s+/g, ' ').trim();
-  return stripEmptyDisclaimers(text);
+  text = text.replace(/\s*Читать\s*$/i, '').trim();
+  if (firstSentenceIsEmptyDisclaimer(text)) return '';
+  return stripDatesSourcesFiller(text);
 }
 
 export function aiPostMaterials(html: string): AiMaterial[] {
@@ -157,7 +222,13 @@ export function aiPostMaterials(html: string): AiMaterial[] {
     const title = titles[0];
     const href = block.match(/<a\s+href="([^"]+)"/i)?.[1];
     const body = title ? aiPostBodyText(block, title) : '';
-    if (title && href && body.length >= AI_POST_MIN_BODY_CHARS && endsWithFinishedSentence(body)) {
+    const words = aiPostNewContentWords(body);
+    if (
+      title && href
+      && body.length >= AI_POST_MIN_BODY_CHARS
+      && words.length >= AI_POST_MIN_NEW_WORDS
+      && endsWithFinishedSentence(body)
+    ) {
       out.push({ title, url: decodeHtmlEntities(href) });
     }
   }

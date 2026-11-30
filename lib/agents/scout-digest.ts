@@ -1676,7 +1676,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       // чего не хватило и не срезала ли чистка пост целиком.
       const aiDraftShape = aiDigest ? aiPostShape(aiDigest) : null;
       if (aiDigest) {
-        const aiPolished = polishDigest(aiDigest);
+        const aiPolished = polishDigest(aiDigest, { journal: true });
         aiDigest = aiPolished.text;
         if (aiPolished.dropped.length > 0) {
           aiTailDropped = aiPolished.dropped.join(' | ').slice(0, 200);

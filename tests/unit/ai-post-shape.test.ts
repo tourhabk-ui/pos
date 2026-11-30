@@ -6,8 +6,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AI_POST_MIN_BODY_CHARS, aiPostBodyText, aiPostMaterials, aiPostShape, aiPostTooThin,
-  endsWithFinishedSentence, kamchatkaDate, toJournalLayout,
+  AI_POST_MIN_BODY_CHARS, AI_POST_MIN_NEW_WORDS, aiPostBodyText, aiPostMaterials, aiPostNewContentWords,
+  aiPostShape, aiPostTooThin, endsWithFinishedSentence, kamchatkaDate, toJournalLayout,
 } from '@/lib/notifications/ai-post-shape';
 import { polishDigest } from '@/lib/text/digest-polish';
 
@@ -131,7 +131,7 @@ describe('вывод без жирного — всё равно вывод (28.
     const src = readFileSync(join(process.cwd(), 'lib/agents/scout-digest.ts'), 'utf8');
     const draft = src.indexOf('const aiDraftShape = aiDigest ? aiPostShape(aiDigest) : null;');
     expect(draft).toBeGreaterThan(0);
-    expect(draft).toBeLessThan(src.indexOf('polishDigest(aiDigest)'));
+    expect(draft).toBeLessThan(src.indexOf('polishDigest(aiDigest, { journal: true })'));
     expect(src).toContain('черновик: ${aiDraftShape}; после чистки хвоста: ${aiPostShape(aiDigest)}');
   });
 });
@@ -268,7 +268,7 @@ describe('обрыв и пустое тело после снятия обяза
   });
 
   it('после polishDigest оборванный хвост и оставшийся заголовок-ссылка уходят, выпуск не проходит', () => {
-    const { text, dropped } = polishDigest(TRUNCATED_AFTER_LINK);
+    const { text, dropped } = polishDigest(TRUNCATED_AFTER_LINK, { journal: true });
     expect(dropped.some((d) => /которая позв/.test(d))).toBe(true);
     expect(text).not.toMatch(/которая позв/);
     expect(text).not.toMatch(/href="https:\/\/a\/2"/);
@@ -276,14 +276,14 @@ describe('обрыв и пустое тело после снятия обяза
     expect(aiPostTooThin(text)).not.toBeNull();
   });
 
-  it('тело, которое только повторяет заголовок — не материал (на main такие посты тоже не проходили)', () => {
+  it('тело, которое только повторяет заголовок — не материал', () => {
     const first = HEADLINE_REPEAT.split('\n\n')[1];
     expect(aiPostBodyText(first, 'Anthropic выпустила Claude Code 3.0 для всех')).toBe('');
     expect(aiPostMaterials(HEADLINE_REPEAT)).toEqual([]);
     expect(aiPostTooThin(HEADLINE_REPEAT)).not.toBeNull();
   });
 
-  it('длинная заглушка «текст недоступен» / «нет данных» — пустое тело (на main такие посты тоже не проходили)', () => {
+  it('длинная заглушка «текст недоступен» / «нет данных» — пустое тело, весь блок не материал', () => {
     expect(aiPostBodyText(LONG_DISCLAIMER.split('\n\n')[1], 'Первый релиз')).toBe('');
     expect(aiPostMaterials(LONG_DISCLAIMER)).toEqual([]);
     expect(aiPostTooThin(LONG_DISCLAIMER)).not.toBeNull();
@@ -301,5 +301,96 @@ describe('обрыв и пустое тело после снятия обяза
     expect(body).toMatch(/Доступ открыли/);
     expect(body).not.toMatch(/Anthropic выпустила Claude Code 3\.0 для всех/i);
     expect(endsWithFinishedSentence(body)).toBe(true);
+  });
+});
+
+function journalPost(blocks: Array<{ title: string; body: string; href?: string }>): string {
+  const head = '<b>AI-дайджест · 30 ноября</b>';
+  const parts = blocks.map((b, i) =>
+    `<b><a href="${b.href ?? `https://a/${i + 1}`}">${b.title}</a></b>\n${b.body}`,
+  );
+  return `${[head, ...parts].join('\n\n')}\n`;
+}
+
+const DISCLAIMER_FIRST_SENTENCES = [
+  'Подробностей нет, в источнике есть только название релиза и дата выхода.',
+  'Нет данных о том, что именно изменилось в этом релизе.',
+  'Деталей нет, в источнике опубликован только заголовок новости.',
+  'Подробности в источнике не раскрываются, известно только название.',
+  'Информации о релизе пока нет, ждём официального анонса компании.',
+  'Текст статьи не загрузился…',
+  'Полный текст материала недоступен, судить о деталях сложно.',
+];
+
+describe('заглушки и служебный повтор (отчёт читателя №3)', () => {
+  it.each(DISCLAIMER_FIRST_SENTENCES)('первое предложение-заглушка — весь блок не материал: %s', (body) => {
+    const post = journalPost([
+      { title: 'Первый релиз', body },
+      { title: 'Второй релиз', body },
+    ]);
+    expect(aiPostBodyText(`<b><a href="https://a/1">Первый релиз</a></b>\n${body}`, 'Первый релиз')).toBe('');
+    expect(aiPostMaterials(post)).toEqual([]);
+    expect(aiPostTooThin(post)).not.toBeNull();
+  });
+
+  it('заголовок + дата + источник + «подробности по ссылке» — не материал', () => {
+    const post = journalPost([
+      { title: 'Claude Code 3.0', body: 'Claude Code 3.0 (2026-11-28, Hacker News): подробности по ссылке в заголовке.' },
+      { title: 'Другой релиз', body: 'Другой релиз (2026-11-28, Hacker News): подробности по ссылке в заголовке.' },
+    ]);
+    expect(aiPostMaterials(post)).toEqual([]);
+    expect(aiPostTooThin(post)).not.toBeNull();
+  });
+
+  it('повтор заголовка, затем только дата публикации и источник — не материал', () => {
+    const post = journalPost([
+      {
+        title: 'Anthropic выпустила Claude Code 3.0 для всех',
+        body: 'Anthropic выпустила Claude Code 3.0 для всех. Дата публикации 2026-11-28, источник Hacker News.',
+      },
+      {
+        title: 'OpenAI открыла новый API для агентов',
+        body: 'OpenAI открыла новый API для агентов. Дата публикации 2026-11-28, источник Reddit.',
+      },
+    ]);
+    expect(aiPostMaterials(post)).toEqual([]);
+    expect(aiPostTooThin(post)).not.toBeNull();
+  });
+
+  it('предложение кончается версией или процентом — выпуск', () => {
+    const post = journalPost([
+      { title: 'Новый инструмент сборки', body: 'Компания выпустила стабильную ветку инструмента в версии 0.5.1.' },
+      { title: 'Рост точности модели', body: 'На открытом бенчмарке точность модели выросла на 72% по сравнению с прошлым выпуском.' },
+    ]);
+    expect(aiPostMaterials(post)).toHaveLength(2);
+    expect(aiPostTooThin(post)).toBeNull();
+    expect(endsWithFinishedSentence('Компания выпустила стабильную ветку инструмента в версии 0.5.1.')).toBe(true);
+    expect(endsWithFinishedSentence('На открытом бенчмарке точность модели выросла на 72% по сравнению с прошлым выпуском.')).toBe(true);
+  });
+
+  it('короткий честный блок с реальной сутью в «Почему важно» — выпуск', () => {
+    const post = journalPost([
+      {
+        title: 'MCP в Cursor',
+        body: 'Добавлен MCP.\n<blockquote>Почему важно: локальный сервер поднимается одной командой и не требует облака.</blockquote>',
+      },
+      {
+        title: 'Локальный запуск',
+        body: 'Запуск без облака.\n<blockquote>Почему важно: ключ хранится у себя, запросы не уходят на чужой сервер.</blockquote>',
+      },
+    ]);
+    const first = post.split('\n\n')[1];
+    const body = aiPostBodyText(first, 'MCP в Cursor');
+    expect(body.length).toBeGreaterThanOrEqual(AI_POST_MIN_BODY_CHARS);
+    expect(aiPostNewContentWords(body).length).toBeGreaterThanOrEqual(AI_POST_MIN_NEW_WORDS);
+    expect(aiPostMaterials(post)).toHaveLength(2);
+    expect(aiPostTooThin(post)).toBeNull();
+  });
+
+  it('канал вызывает polishDigest в режиме «Журнал», дайджест владельцу — без него', () => {
+    const src = readFileSync(join(process.cwd(), 'lib/agents/scout-digest.ts'), 'utf8');
+    expect(src).toMatch(/polishDigest\(aiDigest,\s*\{\s*journal:\s*true\s*\}\)/);
+    expect(src).toMatch(/polishDigest\(digest\)/);
+    expect(src).not.toMatch(/polishDigest\(digest,/);
   });
 });

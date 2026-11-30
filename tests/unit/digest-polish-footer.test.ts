@@ -99,7 +99,7 @@ describe('оборванный хвост', () => {
       '<b><a href="https://a/2">Второй</a></b>',
       'Компания выпустила новую версию инструмента, которая позв',
     ].join('\n');
-    const { text, dropped } = trimUnfinishedTail(src);
+    const { text, dropped } = trimUnfinishedTail(src, { journal: true });
     expect(dropped.some((d) => /которая позв/.test(d))).toBe(true);
     expect(dropped.some((d) => /href="https:\/\/a\/2"/.test(d))).toBe(true);
     expect(text).toMatch(/Nemotron 3 Nano\.$/);
@@ -117,7 +117,16 @@ describe('оборванный хвост', () => {
       '<b><a href="https://a/2">Второй</a></b>',
       'leanprompt проверил 32 репозитория и нашёл 203 проблемы с кэшем промптов.',
     ].join('\n');
+    expect(trimUnfinishedTail(src, { journal: true })).toEqual({ text: src, dropped: [] });
+  });
+
+  it('дайджест владельцу: пункт «minimi 2.0» без точки не отрезается (как на main)', () => {
+    const src = '<b>Product Hunt</b>\n• Cursor выпустил агент для ревью.\n• minimi 2.0';
     expect(trimUnfinishedTail(src)).toEqual({ text: src, dropped: [] });
+    expect(polishDigest(src).dropped).toEqual([]);
+    // В режиме «Журнал» одна законченная строка уже свидетельство обрыва —
+    // но этот вид относится к каналу, не к дайджесту владельцу.
+    expect(trimUnfinishedTail(src, { journal: true }).dropped).toEqual(['• minimi 2.0']);
   });
 
   it('polishDigest: сначала хвост, потом числа', () => {
