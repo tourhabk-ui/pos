@@ -148,10 +148,14 @@ export function parsePtwcIndex(text: string): PtwcIndex | null {
 }
 
 /**
- * Шапка сообщения об угрозе: «...PTWC TSUNAMI THREAT MESSAGE...» и с
- * уточнением — «...PTWC FINAL TSUNAMI THREAT MESSAGE...» (30.11).
+ * Шапка сообщения об угрозе — только виденные формы: «...PTWC TSUNAMI THREAT
+ * MESSAGE...» (2025, 30.11 №1) и с FINAL — «...PTWC FINAL TSUNAMI THREAT
+ * MESSAGE...» (30.11 №2), FINAL и перед PTWC. Список закрытый: любое другое
+ * слово в шапке — вид «не узнан», и прогон — отказ, громко (Watchdog), а не
+ * «угрозы нет». FINAL угрозу не снимает: снятие судят слова текста
+ * (`threatPassed`), а не шапка.
  */
-const THREAT_HEADER_RE = /\.\.\.(?:[A-Z]+ )*TSUNAMI THREAT MESSAGE\.\.\./;
+const THREAT_HEADER_RE = /\.\.\.(?:FINAL )?PTWC (?:FINAL )?TSUNAMI THREAT MESSAGE\.\.\./;
 
 /** Строка-шапка вида сообщения: «...ЧТО-ТО...» в начале строки — для причины отказа. */
 export function ptwcHeaderLine(text: string): string | null {
@@ -203,8 +207,10 @@ export function parsePtwcMessage(text: string, fallbackIssuedAt: string | null =
   // Снятие угрозы — только словами о самой угрозе. «FINAL MESSAGE» сюда не
   // входит: «это последнее сообщение» бывает и у бюллетеня с живыми ETA.
   // «THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED» переносится на
-  // две строки — пробелы шаблона ловят и перевод строки.
-  const threatPassed = /THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s+HAS\s+(?:NOW\s+)?(?:LARGELY\s+)?PASSED|NO\s+(?:LONGER|FURTHER)\s+(?:A\s+)?(?:TSUNAMI\s+)?THREAT/.test(first);
+  // две строки — пробелы шаблона ловят и перевод строки. «Будьте начеку,
+  // пока угроза не минует» (UNTIL … THREAT HAS PASSED) — совет при живой
+  // угрозе, а не её снятие.
+  const threatPassed = /(?<!UNTIL\s+(?:THE\s+)?(?:TSUNAMI\s+)?)THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s+HAS\s+(?:NOW\s+)?(?:LARGELY\s+)?PASSED|NO\s+(?:LONGER|FURTHER)\s+(?:A\s+)?(?:TSUNAMI\s+)?THREAT/.test(first);
 
   // Прогноз высот: раздел между «TSUNAMI THREAT FORECAST» и «RECOMMENDED ACTIONS».
   const fcStart = first.search(/TSUNAMI THREAT FORECAST/);
