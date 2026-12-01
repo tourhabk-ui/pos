@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryLandingView } from '@/components/seo/QueryLanding';
 import { landingByKey } from '@/lib/seo/query-landings';
 import type { LandingTourRow } from '@/lib/seo/query-landings-data';
-import { OFFER_ORDER_NOTE } from '@/lib/tours/offer-order';
+import { OFFER_ORDER_NOTE_TURNS } from '@/lib/tours/offer-order';
 
 const row: LandingTourRow = {
   id: '7', slug: 'vulkan-gorelyy', title: 'Вулкан Горелый', base_price: '15000', price_unit: 'per_person',
@@ -36,8 +36,8 @@ describe('QueryLandingView', () => {
     expect(html).toContain('俄文原名');
     expect(html).not.toContain('>Вулкан Горелый</a>');
   });
-  it('правило порядка 1в названо на языке страницы; без списка подписи нет', () => {
-    const cases = [['ru-bears', OFFER_ORDER_NOTE.ru], ['en-booking', OFFER_ORDER_NOTE.en], ['zh-volcano', OFFER_ORDER_NOTE.zh]] as const;
+  it('правило порядка 1в с кругом компаний (#3988) названо на языке страницы; без списка подписи нет', () => {
+    const cases = [['ru-bears', OFFER_ORDER_NOTE_TURNS.ru], ['en-booking', OFFER_ORDER_NOTE_TURNS.en], ['zh-volcano', OFFER_ORDER_NOTE_TURNS.zh]] as const;
     for (const [key, note] of cases) {
       expect(renderToStaticMarkup(<QueryLandingView landing={landingByKey(key)} tours={[row]} />), key).toContain(note);
       expect(renderToStaticMarkup(<QueryLandingView landing={landingByKey(key)} tours={null} />), key).not.toContain(note);

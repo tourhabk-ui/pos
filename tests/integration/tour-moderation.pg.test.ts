@@ -1008,6 +1008,46 @@ withPg('модерация правок тура', () => {
       expect(r.body.code).toBe('changed');
       expect((await liveOf(tour)).base_price).toBe(10000);
     });
+
+    /**
+     * «Пульс Ведара», этап 2.3: строка «Ждёт владельца: правки туров на
+     * проверке» считает тем же условием, что очередь в админке. Общий фрагмент
+     * условия не вынесен, поэтому согласие держит эта сцена: на одной базе два
+     * числа равны; правка удалённого тура не считается; дополнение черновика
+     * не сбрасывает возраст старшей правки.
+     */
+    it('«Пульс»: правок на проверке столько же, сколько в очереди админки; возраст — от первой записи', async () => {
+      const { OWNER_TOUR_EDITS_SQL, PULSE_PARSERS } = await import('@/lib/agents/pulse/pulse');
+      const { readPartnerQueues } = await import('@/lib/admin/partner-queues');
+      const pulse = async () => PULSE_PARSERS.owner_tour_edits((await pool.query(OWNER_TOUR_EDITS_SQL)).rows, Date.now())!;
+      const queues = async () => {
+        const q = (await readPartnerQueues(pool as never)).tourEdits;
+        if (q.newTours === 'unknown' || q.edits === 'unknown') throw new Error('очередь админки не прочитана');
+        return q.newTours + q.edits;
+      };
+
+      const tour = await addTour(OP, 'Пульс: правка на проверке', { published: true, price: 10000 });
+      await change(tour, OP, { base_price: 11000 });
+      const gone = await addTour(OP, 'Пульс: удалённый тур', { published: true, price: 10000 });
+      await change(gone, OP, { base_price: 9000 });
+      const before = (await pulse()).primary;
+      await pool.query(`UPDATE operator_tours SET deleted_at = NOW() WHERE id = $1::bigint`, [gone]);
+
+      const v = await pulse();
+      expect(v.primary).toBe(before - 1);
+      expect(v.primary).toBe(await queues());
+      expect(v.primary).toBeGreaterThan(0);
+
+      // Старшей правке пять дней; черновик дописан сегодня — возраст не сброшен.
+      await pool.query(
+        `UPDATE operator_tour_edits SET created_at = NOW() - INTERVAL '40 days'
+          WHERE tour_id = $1::bigint AND moderation_status = 'pending'`, [tour]);
+      await change(tour, OP, { base_price: 11500 });
+      expect(await pendingCount(tour)).toBe(1);
+      const aged = await pulse();
+      expect(aged.parts.find((p) => p.label === 'старшей, дней')?.value).toBeGreaterThanOrEqual(40);
+      expect(aged.primary).toBe(await queues());
+    });
   });
 
   /**
