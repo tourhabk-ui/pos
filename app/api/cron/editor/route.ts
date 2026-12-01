@@ -5,6 +5,7 @@ import { getCronSecret } from '@/lib/auth/cron';
 import { readAgentBriefing } from '@/lib/agents/warmup';
 import { smokeTestEditorWrites } from '@/lib/agents/smoke-test';
 import { runWithUsageTracking } from '@/lib/ai/usage-context';
+import { BUDGET_STOP_SKIP_REASON, isCronBudgetStopped } from '@/lib/agents/budget-stop-skip';
 
 /**
  * GET /api/cron/editor
@@ -26,6 +27,23 @@ export async function GET(req: Request) {
 
   const started_at = new Date();
   try {
+    // Суточный стоп LLM закрыт (шаг 3 серии «ядро»): модель не напишет ни одного
+    // описания. Редактор и дымовая проверка не запускаются — иначе каждый
+    // маршрут очереди записал бы «все провайдеры отказали», а проверка подняла
+    // бы тревогу о том, чего не было.
+    if (await isCronBudgetStopped('editor')) {
+      void logAgentRun({
+        agent_id: 'editor',
+        status: 'partial',
+        started_at,
+        duration_ms: Date.now() - started_at.getTime(),
+        items_processed: 0,
+        items_created: 0,
+        metadata: { skip_reason: BUDGET_STOP_SKIP_REASON },
+      });
+      return Response.json({ success: true, skipped: BUDGET_STOP_SKIP_REASON });
+    }
+
     // Warm-up: read platform briefing + own run history before editing.
     // Provides context so the agent knows what was already processed.
     const briefing = await readAgentBriefing('editor');

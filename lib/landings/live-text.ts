@@ -94,6 +94,3 @@ export function landingWithLiveText<T extends { before: string; after: string }>
   return { ...l, before: fillLiveText(l.before, rows, opts), after: fillLiveText(l.after, rows, opts) };
 }
 
-export function hasLiveMarks(l: { before: string; after: string }): boolean {
-  return l.before.includes('{{') || l.after.includes('{{');
-}

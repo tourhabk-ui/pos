@@ -112,6 +112,7 @@ import { getPublicBaseUrl } from '@/lib/config';
 // пути строит только серверный код по белому списку, сущности резолвятся
 // теми же функциями, какими их находят сами инструменты.
 import { handoffTargetForTool } from '@/lib/mcp/handoff-targets';
+import { handleSkillMethod, serverCapabilities } from '@/lib/mcp/skills/registry';
 
 export const dynamic = 'force-dynamic';
 
@@ -499,6 +500,7 @@ async function requestSeatsFromOperator(a: {
     replyChannel: 'phone',
     pdConsent: pd_consent,
     source: 'mcp',
+    isSelf: a.ctx.self,
   });
   if (!result.ok) {
     // «Запрос уже отправлен» и «у вас уже есть подтверждённая бронь» — одним
@@ -1258,6 +1260,7 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
     comment: [planCommentLine(planAttach), comment].filter(Boolean).join(' ') || null,
     consent,
     door: 'mcp',
+    isSelf: ctx.self,
   });
   if (!r.ok) {
     if (r.reason === 'not_accepting') {
@@ -1714,6 +1717,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
         consentPurposes: ctx.draftPurposes ?? [],
         planRevision: planId ? await planRevisionOf(planId) : null,
         via: call.via === 'a2a' ? 'a2a' : 'mcp',
+        isSelf: self,
       });
       if (!token) {
         logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: 'confirm_unavailable', argKey: arg.key, ip, userAgent, self });
@@ -1847,7 +1851,9 @@ async function handleMessage(
         // Версией клиента, если умеем её; иначе — своей новейшей. Решение
         // «жить с этим» за клиентом (lib/mcp/protocol-version.ts).
         protocolVersion: negotiateProtocolVersion(params.protocolVersion),
-        capabilities: { tools: {} },
+        // tools — всегда; resources и расширение навыков — при включённых
+        // навыках MCP (lib/mcp/skills/registry.ts).
+        capabilities: serverCapabilities(),
         serverInfo: serverImplementation(),
         // Сквозные правила для модели хоста — lib/mcp/server-instructions.ts.
         instructions: SERVER_INSTRUCTIONS,
@@ -1866,8 +1872,13 @@ async function handleMessage(
       return jsonrpcSuccess(id, {});
 
     // ── unknown method ──
-    default:
+    default: {
+      // Навыки MCP (SEP-2640): skills/*, resources/* — lib/mcp/skills/registry.ts.
+      // Выключены — null, и ответ тот же -32601, что до них.
+      const skill = handleSkillMethod(method, params);
+      if (skill) return skill.ok ? jsonrpcSuccess(id, skill.result) : jsonrpcError(id, skill.code, skill.message);
       return jsonrpcError(id, -32601, `Method not found: ${method.slice(0, 80)}`);
+    }
   }
 }
 
@@ -1986,7 +1997,7 @@ async function handleModernPost(request: NextRequest, body: unknown): Promise<Ne
       noteClient();
       return NextResponse.json(modernResult(jsonrpcSuccess(id, {
         supportedVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
-        capabilities: { tools: {} },
+        capabilities: serverCapabilities(),
         // Тот же текст, что в рукопожатии legacy, — lib/mcp/server-instructions.ts.
         instructions: SERVER_INSTRUCTIONS,
         ttlMs: MODERN_LIST_TTL_MS,
@@ -2011,8 +2022,20 @@ async function handleModernPost(request: NextRequest, body: unknown): Promise<Ne
         jsonrpcError(id, -32601, `Method not found: ${method} в ревизии 2026-07-28 нет. Без _meta версии ${LEGACY_PROTOCOL_VERSIONS.join(', ')} начинаются с initialize`, { supported: [...SUPPORTED_PROTOCOL_VERSIONS] }),
         { status: 404 },
       );
-    default:
+    default: {
+      // Навыки MCP: в modern у результатов ещё ttlMs/cacheScope (CacheableResult,
+      // как у tools/list). Навыки меняются только выкатом и ни о ком не говорят.
+      const skill = handleSkillMethod(method, params);
+      if (skill) {
+        if (!skill.ok) return NextResponse.json(jsonrpcError(id, skill.code, skill.message));
+        return NextResponse.json(modernResult(jsonrpcSuccess(id, {
+          ...skill.result,
+          ttlMs: MODERN_LIST_TTL_MS,
+          cacheScope: 'public',
+        })));
+      }
       return NextResponse.json(jsonrpcError(id, -32601, `Method not found: ${method.slice(0, 80)}`), { status: 404 });
+    }
   }
 }
 

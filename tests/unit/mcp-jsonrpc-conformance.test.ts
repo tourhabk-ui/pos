@@ -88,7 +88,8 @@ describe('неверные сообщения — -32600, а не 500', () => {
 
 describe('ошибки метода — телом JSON-RPC с HTTP 200', () => {
   it('неизвестный метод — -32601', async () => {
-    const res = await post({ jsonrpc: '2.0', id: 2, method: 'resources/list' });
+    // resources/list с 29.11 отдают навыки MCP; промптов у сервера нет.
+    const res = await post({ jsonrpc: '2.0', id: 2, method: 'prompts/list' });
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.id).toBe(2);

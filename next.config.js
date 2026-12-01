@@ -375,6 +375,10 @@ const nextConfig = {
       // страницы — /plans/…; остальные месяцы уже лежат в корне (/kamchatka-v-oktyabre и т.д.).
       { source: '/kamchatka-v-iyune', destination: '/plans/kamchatka-v-iyune', permanent: true },
       { source: '/kamchatka-v-sentyabre', destination: '/plans/kamchatka-v-sentyabre', permanent: true },
+      // Русской страницы /kamchatka-zimoj нет и не было: живой гид —
+      // /zh/kamchatka-zimoj, без языковой пары. Обходчики иногда отбрасывают
+      // префикс /zh/. Постоянный редирект на существующую статью «Зима на Камчатке».
+      { source: '/kamchatka-zimoj', destination: '/articles/zima', permanent: true },
       // Листинг операторов канонический на /operators: после SSR (шаг 3, #460)
       // дубли отдавали идентичный контент и каннибалили бы друг друга в индексе.
       // marketplace-вариант — до общего :path*-правила, чтобы редирект был одним хопом.
@@ -388,6 +392,26 @@ const nextConfig = {
       { source: '/marketplace/:path*', destination: '/catalog/:path*',                 permanent: true },
       { source: '/marketplace',        destination: '/catalog',                        permanent: true },
       { source: '/tours',              destination: '/catalog',                        permanent: true },
+      // 30.11: четыре тура «Камчатской рыбалки» сняты с витрины. Точные
+      // правила — выше общего /tours/:slug, иначе короткий адрес уйдёт на
+      // /catalog/tours/<slug> и там останется 404. Семейные — на посадочную
+      // «с детьми», рыболовные — на хаб рыбалки (живого 1:1 нет).
+      { source: '/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/catalog/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/catalog/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/catalog/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/catalog/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
       // ЧПУ туров (30.09): /tours/{адрес или число} — короткая форма карточки.
       { source: '/tours/:slug',        destination: '/catalog/tours/:slug',            permanent: true },
       // Страниц отдельных сторонних приложений больше нет (07.11, миграция 1396):

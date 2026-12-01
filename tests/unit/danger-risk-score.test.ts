@@ -154,6 +154,12 @@ describe('18.10.2026: рутинные вулканы и глубокий тол
     expect(deep).toBe(35);
   });
 
+  it('глубина вне (0; 700] км — «не знаю»: балл как без глубины (общее правило shaking.ts, 28.11)', () => {
+    for (const depth of [900, 0, -5, null]) {
+      expect(seismicEventPoints(6.2, 60, depth)).toBe(seismicEventPoints(6.2, 60));
+    }
+  });
+
   it('авачинская зона 18.10: глубокий ML 6.5 + Мутновский — умеренная, без эвакуации', () => {
     const events: SeismicInput[] = [{
       title: 'Землетрясение ML 6.5', description: 'глубина 127,8 км', magnitude: 6.5,

@@ -25,6 +25,8 @@ import { clientTranslationLines } from '@/lib/requests/foreign-text';
 import { stayAnswerButtons } from '@/lib/stay/owner-answer';
 import { objectBusyNightsSql } from '@/lib/stay/busy-flow';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
+import { recordFunnelEvent } from '@/lib/funnel/record';
+import { requestDoor } from '@/lib/funnel/request-door';
 import {
   MAX_REQUEST_NIGHTS,
   STAY_REQUESTS_ADMIN_PATH,
@@ -74,6 +76,11 @@ export interface StayRequestInput {
   consent: PdConsentRecord;
   /** Чьей дверью пришла заявка — в строку заявки (1213) и в лог. */
   door: 'form' | 'mcp';
+  /**
+   * Заявка владельца (кука «свой» на форме, ?self= в MCP) — в учёт воронки
+   * отдельной строкой (#3951). В строку заявки не пишется: колонки нет.
+   */
+  isSelf?: boolean;
 }
 
 export type StayRequestResult =
@@ -134,6 +141,15 @@ export async function submitStayRequest(i: StayRequestInput): Promise<StayReques
     console.error(`[stay-request:${i.door}] заявка не записана:`, e?.message ?? 'неизвестная ошибка', `SQLSTATE=${e?.code ?? 'нет'}`);
     return { ok: false, reason: 'save_failed' };
   }
+
+  // Шаг воронки «заявка записана» (#3951): вид, дверь и объект — без гостя.
+  await recordFunnelEvent({
+    step: 'request_submitted',
+    kind: 'stay',
+    door: requestDoor(i.door === 'form' ? 'site' : 'mcp'),
+    entityId: i.accommodationId,
+    isSelf: i.isSelf === true,
+  });
 
   // Комментарий гостя не по-русски — хозяину с машинным переводом рядом (13.11).
   // Заявка уже записана: перевод ждём недолго, и она уходит и без него.

@@ -1,8 +1,7 @@
 name: Cron — Enrich Routes
 
+# Расписание снято 2026-11-29 (аудит пользы агентов): с 22.10 эндпоинт на паузе словом владельца и модель не зовёт (lib/places/model-place-text.ts); ручной запуск и маркер оставлены.
 on:
-  schedule:
-    - cron: '0 23 * * *'  # 23:00 UTC — off-peak DeepSeek; окна пика — lib/ai/deepseek-peak.ts
   workflow_dispatch:
   # Запуск мержем в main (у Claude-интеграции нет actions:write, а мерж PR
   # есть) — паттерн import-osm-geometry-prod.yml

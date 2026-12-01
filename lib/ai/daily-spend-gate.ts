@@ -16,6 +16,8 @@
 
 import { dailyBudgetUsd, readLlmSpendToday, DEFAULT_DAILY_BUDGET_USD } from '@/lib/ai/anon-chat-guard';
 import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
+import { currentAgentId } from '@/lib/ai/usage-context';
+import { LLM_BUDGET_EXEMPT_IDS } from '@/lib/ai/llm-agent-registry';
 
 /** Сколько держим прочитанную сумму, чтобы не ходить в БД на каждый вызов. */
 export const SPEND_CACHE_MS = 15_000;
@@ -93,8 +95,13 @@ export async function readDailyBudgetSnapshot(): Promise<{ spentUsd: number; lim
  * Ядро импортируется динамически: lib/ai не тянет lib/agents/kernel в свой
  * граф (кольцо и реестр возможностей кронов). Частоту держит само ядро:
  * троттлинг 10 минут и одна попытка на процесс одновременно.
+ *
+ * Шаг 2 (PR 2b): если стоп закрыл фоновый вызов (agentId — метка агента),
+ * ядро ещё записывает, какой агент упёрся, — после записи суток и алерта, и
+ * даже когда запись суток ответила из троттлинга: троттлинг держит запись
+ * суток, а не запись агента. Вне фона (турист, админка) — ничего нового.
  */
-function recordStopInKernel(limitUsd: number): void {
+function recordStopInKernel(limitUsd: number, agentId: string | null): void {
   void import('@/lib/agents/kernel/llm-budget')
     .then(async (m) => {
       const r = await m.recordBudgetStop({ limitUsd, trigger: 'gate' });
@@ -102,6 +109,9 @@ function recordStopInKernel(limitUsd: number): void {
       // (Telegram не ответил, крон молчит в not_configured) — повтор отсюда.
       if (!r.throttled && r.taskId && r.spentUsd !== null) {
         await m.ensureBudgetAlert({ taskId: r.taskId, spentUsd: r.spentUsd, limitUsd, runnerSpentUsd: null, mode: 'gate' });
+      }
+      if (agentId !== null && r.taskId && r.spentUsd !== null) {
+        await m.recordAgentBudgetDenial({ taskId: r.taskId, agentId, spentUsd: r.spentUsd, limitUsd });
       }
     })
     .catch((err: unknown) => {
@@ -111,13 +121,56 @@ function recordStopInKernel(limitUsd: number): void {
 
 export async function isDailyLlmBudgetStopped(): Promise<boolean> {
   const snap = await readDailyBudgetSnapshot();
-  if (snap.stopped && llmBudgetKernelEnabled()) recordStopInKernel(snap.limitUsd);
+  // Метка агента снимается здесь, синхронно, до динамического импорта ядра.
+  if (snap.stopped && llmBudgetKernelEnabled()) recordStopInKernel(snap.limitUsd, currentAgentId());
   return snap.stopped;
 }
 
 /** Бросает DailyBudgetStopped, если новые вызовы LLM сегодня нельзя. */
 export async function assertDailyLlmBudget(): Promise<void> {
   if (await isDailyLlmBudgetStopped()) throw new DailyBudgetStopped();
+}
+
+/**
+ * Фоновые агенты, которых новый стоп (assertBackgroundLlmBudget, PR 1c серии
+ * «ядро», 29.11) не останавливает. Источник — реестр меток
+ * lib/ai/llm-agent-registry.ts (записи с budget: 'exempt'; там же причины).
+ * Состав — те же пять id, его держит сторож-тест
+ * (tests/unit/background-llm-budget.test.ts), а не тип.
+ */
+export const BUDGET_EXEMPT_AGENT_IDS: ReadonlySet<string> = LLM_BUDGET_EXEMPT_IDS;
+
+/**
+ * Стоп для фоновых агентов на входах, которые сегодня мимо стопа (PR 1c):
+ * callAIFast, callAIQuality, callAIDecisionDetailed, callAICheap,
+ * callVisionDetailed, callGeminiPDF, callGeminiTranscribe. Порядок проверок —
+ * ранние выходы:
+ *   1. ядро выключено (LLM_BUDGET_KERNEL=off) — ничего;
+ *   2. раннер GitHub — ничего: БД там закрыта, расход идёт в
+ *      spent_where = 'runner' и стопом не считается (lib/ai/spend-scope.ts);
+ *   3. вне фонового контекста (туристские ручки, админки, неразмеченный путь)
+ *      или агент из BUDGET_EXEMPT_AGENT_IDS — ничего;
+ *   4. иначе — тот же стоп, что у трёх старых входов (DailyBudgetStopped).
+ */
+export async function assertBackgroundLlmBudget(): Promise<void> {
+  if (await isBackgroundLlmBudgetStopped()) throw new DailyBudgetStopped();
+}
+
+/**
+ * Закрыт ли стоп для фонового вызова — те же ранние выходы и в том же
+ * порядке, что описаны у assertBackgroundLlmBudget, только ответом, а не
+ * броском (шаг 2, PR 2c). Нужен прямым путям в фоне, которые ходят к
+ * провайдеру мимо входов providers.ts и при стопе должны тихо уйти на
+ * запасной путь: картинки DashScope (lib/notifications/cover-image.ts) и
+ * первая ступень разведчика (lib/agents/scout-innovator.ts).
+ * При LLM_BUDGET_KERNEL=off всегда false: выключатель снимает и эти ворота.
+ */
+export async function isBackgroundLlmBudgetStopped(): Promise<boolean> {
+  if (!llmBudgetKernelEnabled()) return false;
+  if (process.env.GITHUB_ACTIONS === 'true') return false;
+  const id = currentAgentId();
+  if (id === null || BUDGET_EXEMPT_AGENT_IDS.has(id)) return false;
+  return isDailyLlmBudgetStopped();
 }
 
 export { DEFAULT_DAILY_BUDGET_USD };

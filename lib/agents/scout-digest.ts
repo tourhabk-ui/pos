@@ -257,6 +257,154 @@ import {
 export { RSS_SOURCES, SAFETY_LAYER_SOURCE, X_SOURCE };
 export type { ScoutSource, SourceCategory };
 
+/**
+ * Температура синтеза поста в @ai_hub_money.
+ *
+ * У `callAIQualityOrNull` по умолчанию 0.5. Для канала это давало канцелярит
+ * в обязательном «Почему важно» (разбор 30.11). Ниже — строже держит
+ * пересказ источников. Число вызовов то же: температура не добавляет ног.
+ */
+export const AI_CHANNEL_TEMPERATURE = 0.2;
+
+/** Подпись в сигнале, если текст статьи не прочитался. Писать по заголовку нельзя. */
+export const AI_CHANNEL_NO_ARTICLE_TEXT =
+  '(текст недоступен — этот материал НЕ используй, не пиши по заголовку)';
+
+
+/** Подпись строки с датой ленты в сигнале канала. Дата — только отсюда, вид ГГГГ-ММ-ДД. */
+export const AI_CHANNEL_FEED_DATE_LABEL = 'Дата публикации (лента):';
+
+/** Сколько материалов берём в сигнал канала (после отсева без даты и старья). */
+export const AI_CHANNEL_MAX_ITEMS = 3;
+
+/**
+ * Календарная дата ленты для сигнала — камчатский день publishedAt,
+ * вид ГГГГ-ММ-ДД. Тот же пояс, что и шапка выпуска (kamchatkaDate):
+ * UTC-день расходился бы с шапкой (вечером UTC на Камчатке уже следующие
+ * сутки). Разобрать нельзя — null, дату не выдумываем.
+ */
+export function feedDateForSignal(publishedAt: string | undefined): string | null {
+  if (!publishedAt) return null;
+  const t = Date.parse(publishedAt);
+  if (!Number.isFinite(t)) return null;
+  const day = new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Kamchatka' });
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+
+/**
+ * В сигнал канала идут только материалы с датой ленты внутри окна свежести
+ * (`MAX_ITEM_AGE_DAYS`, те же 14 дней, что у общего отсева старья).
+ *
+ * У основного дайджеста дата «не пришла» — это `unknown`, и материал остаётся:
+ * иначе молча обезглавились бы телеграм-превью. У канала дата обязательна
+ * (30.11): без неё модель либо выдумает, либо нарушит правило. Поэтому сюда
+ * `unknown` и `stale` не попадают. Общий отсев дайджеста владельцу не меняется.
+ */
+export function isDatedFreshForChannel(publishedAt: string | undefined, nowMs: number): boolean {
+  return classifyItemAge(publishedAt, nowMs) === 'fresh';
+}
+
+export type AiChannelFeedItem = {
+  title: string;
+  url: string;
+  source: string;
+  publishedAt?: string;
+  text?: string;
+};
+
+/** Берём свежие датированные, чередуем источники, режем до лимита. */
+export function pickAiChannelItems<T extends AiChannelFeedItem>(
+  items: T[],
+  nowMs: number,
+  limit: number = AI_CHANNEL_MAX_ITEMS,
+): T[] {
+  const fresh = items.filter((i) => isDatedFreshForChannel(i.publishedAt, nowMs));
+  return interleaveBySource(fresh).slice(0, limit);
+}
+
+/** Текст одного сигнала канала. Дату пишем только если она разобралась из ленты. */
+export function formatAiChannelSignal(item: AiChannelFeedItem): string {
+  const date = feedDateForSignal(item.publishedAt);
+  const dateLine = date ? `${AI_CHANNEL_FEED_DATE_LABEL} ${date}\n` : '';
+  return `[${item.source}] ${item.title}\nURL: ${item.url}\n${dateLine}ТЕКСТ СТАТЬИ:\n${item.text || AI_CHANNEL_NO_ARTICLE_TEXT}`;
+}
+
+/**
+ * Примеры блоков «Так можно». Тот же HTML вставляется в промпт — пост из
+ * этих трёх блоков должен проходить aiPostMaterials / aiPostTooThin
+ * (заголовок-ссылка, «Почему важно» в начале цитаты, как WHY_RX).
+ */
+export const AI_CHANNEL_PROMPT_EXAMPLE_BLOCKS: readonly string[] = [
+  `<b><a href="https://example.com/leanprompt">leanprompt: 203 проблемы кэша промптов</a></b>
+leanprompt (2026-11-28) нашёл 203 проблемы в 32 репозиториях: ни один не размечает промпты для кэша.
+<blockquote><b>Почему важно:</b> без cache_control каждый из 1000 циклов оплачивается целиком — проверьте свои вызовы той же методикой.</blockquote>`,
+  `<b><a href="https://example.com/cursor-review">Cursor 2.1: ревью диффа до коммита</a></b>
+Cursor 2.1 (2026-11-27) добавил режим ревью: агент читает дифф и оставляет комментарии в PR, не коммитя сам.
+<blockquote><b>Почему важно:</b> включите ревью в настройках, чтобы ловить лишние правки до пуша.</blockquote>`,
+  `<b><a href="https://example.com/agents-sdk">Agents SDK 0.5.1 закрыл утечку токенов</a></b>
+В Agents SDK 0.5.1 (2026-11-29) исправили утечку токенов в трассировке: их больше не пишут во внешний сервис.
+<blockquote><b>Почему важно:</b> обновитесь, если пишете трейсы во внешний коллектор.</blockquote>`,
+];
+
+/** Собрать из примеров промпта пост из трёх блоков — для сторожа ворот. */
+export function aiChannelPromptExamplePost(today: string): string {
+  return `<b>AI-дайджест · ${today}</b>\n\n${AI_CHANNEL_PROMPT_EXAMPLE_BLOCKS.join('\n\n')}`;
+}
+
+/** Явный ответ модели, когда годных материалов меньше двух. Не пост. */
+export const AI_CHANNEL_NO_MATERIALS_REPLY = 'НЕТ МАТЕРИАЛОВ';
+
+/**
+ * Ответ «НЕТ МАТЕРИАЛОВ» (ровно эта фраза, допускаются обёртка HTML и
+ * точка в конце). Более длинный текст постом не считается отказом.
+ */
+export function isAiChannelNoMaterialsReply(text: string): boolean {
+  const visible = stripTags(text).replace(/\s+/g, ' ').trim().replace(/[.!?…]+$/u, '').trim();
+  return visible === AI_CHANNEL_NO_MATERIALS_REPLY;
+}
+
+export function aiChannelSystemPrompt(today: string): string {
+  return `Ты редактор коротких практических заметок для людей, которые сами собирают агентов и пишут код с LLM (Claude Code, Cursor, MCP, локальные модели).
+
+НЕ ВРАТЬ. Опирайся только на данные выдержки. Цифры, версии, названия и механизмы — дословно из текста. Нет в тексте — не пиши. Не переноси цифру с одного инструмента на другой. Не обобщай чужие бенчмарки. Лучше скромный честный пост, чем эффектный с выдумкой. Выдуманный факт = провал.
+
+Бери 2 материала, реже 3 — только если у каждого есть текст статьи и практический шаг для «Почему важно». Если текста статьи нет (в выдержке сказано, что текст недоступен) — этот материал НЕ ИСПОЛЬЗУЙ, не пиши по заголовку. Если по новости сказать нечего — не бери её целиком. Если годных меньше двух — верни ровно: ${AI_CHANNEL_NO_MATERIALS_REPLY}.
+
+ДАТА МАТЕРИАЛА ОБЯЗАТЕЛЬНА. Бери её только из строки «Дата публикации (лента): ГГГГ-ММ-ДД» в сигнале — дословно, в том же виде. Нет этой строки — материал не используй. Не бери дату из шапки выпуска, из своей памяти и не выдумывай. Не пиши «сегодня/вчера/на этой неделе». Старую новость нельзя выдавать за свежую: если в тексте событие прошлого года, а в сигнале более поздняя дата ленты, в блоке должны быть обе — дата ленты и дата события из текста.
+
+Не превращай имена файлов, пути и идентификаторы в ссылки. <a href="URL"> только у заголовка материала и только если этот URL реально был в сигнале как адрес статьи. Строк «Читать →» нет: ссылка уже в заголовке.
+
+Для каждого блока:
+- что появилось, конкретика из текста, с датой материала в виде ГГГГ-ММ-ДД из сигнала;
+- «Почему важно» обязателен: практический шаг, которого нет в предыдущих предложениях, отдельной цитатой <blockquote><b>Почему важно:</b> …</blockquote>. В середине абзаца этот блок не считается. Не выдумывай вывод ради формата. Запрещено пересказывать заголовок и писать пустые оценки без действия и без даты. Если такого шага нет — новость не бери целиком.
+
+Формат — только Telegram HTML. Минимум два таких блока (реже три):
+
+<b>AI-дайджест · ${today}</b>
+
+<b><a href="URL">Суть в 5–8 словах, без кликбейта</a></b>
+[2 предложения конкретики, дата материала в виде ГГГГ-ММ-ДД]
+<blockquote><b>Почему важно:</b> [практический шаг, которого нет в предыдущих предложениях]</blockquote>
+
+<b><a href="URL">Второй материал</a></b>
+[2 предложения конкретики, дата материала в виде ГГГГ-ММ-ДД]
+<blockquote><b>Почему важно:</b> [практический шаг, которого нет в предыдущих предложениях]</blockquote>
+
+Без буллитов и нумерации, без «интересно/важно отметить», без markdown, без тройных кавычек. По-русски, коротко, как инженер инженеру.
+
+Так нельзя:
+- пересказать один заголовок в блоке «Почему важно» вместо конкретного шага;
+- дать пустую оценку без даты и без действия;
+- подать материал прошлых лет как новость дня, без даты из сигнала;
+- превратить имя файла или путь в ссылку;
+- пропустить «Почему важно» или поставить его в середину абзаца.
+
+Так можно — три блока в этой форме (заголовок-ссылка, конкретика с датой, «Почему важно» отдельной цитатой):
+
+${aiChannelPromptExamplePost(today)}`;
+}
+
+
 /** Потолок сигналов safety-слоя за прогон — раздел, а не сводка МЧС целиком. */
 const SAFETY_ALERTS_LIMIT = 8;
 
@@ -270,20 +418,128 @@ interface SafetyAlertRow {
  * каждого, и так далее. Порядок источников — как они встретились в списке.
  * Чистая; нужна там, где дальше берут первые N (AI-пост: три сигнала).
  */
-export function interleaveBySource(items: RssItem[]): RssItem[] {
-  const bySource = new Map<string, RssItem[]>();
+export function interleaveBySource<T extends { source: string }>(items: T[]): T[] {
+  const bySource = new Map<string, T[]>();
   for (const it of items) {
     const list = bySource.get(it.source);
     if (list) list.push(it); else bySource.set(it.source, [it]);
   }
   const queues = [...bySource.values()];
-  const out: RssItem[] = [];
+  const out: T[] = [];
   for (let round = 0; out.length < items.length; round++) {
     for (const q of queues) {
       if (round < q.length) out.push(q[round]);
     }
   }
   return out;
+}
+
+/**
+ * Порог «нет текста статьи» для канала.
+ *
+ * Тело берётся из `fetchArticleText` (Firecrawl или грубое извлечение из HTML,
+ * потолок 2500 знаков; для t.me — текст поста из превью канала) и
+ * подставляется в сигнал как «ТЕКСТ СТАТЬИ». Пустая строка — статья не
+ * скачалась; раньше в сигнал уходила пометка писать только по заголовку,
+ * и модель писала пост из названия.
+ *
+ * Цель порога — только пустое тело и тело, почти совпадающее с заголовком
+ * (веб-статья). Перед сравнением снимаются markdown-картинки и ссылки
+ * (текст ссылки остаётся, URL не считается). Заголовок вычитается как
+ * цельная фраза по границе слова и во всех вхождениях. Остаток пригоден,
+ * если в нём хотя бы `AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS` слова и
+ * `AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS` знаков — короткий факт вроде
+ * «с контекстом 1M» проходит.
+ *
+ * Хвосты «Read more», «Читать далее», имя источника этим порогом не ловятся:
+ * это не цель этого PR.
+ *
+ * У новостей из Telegram-источников тело и есть пост целиком, а заголовок —
+ * его первая строка. Для них проверка «тело = заголовок» не делается:
+ * непустое тело считается текстом статьи.
+ *
+ * Если пригодных текстов меньше двух, модель для канала не вызывается:
+ * пост всё равно требует ≥2 материалов, а новость без тела в сигнал
+ * не попадает.
+ */
+export const AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS = 10;
+export const AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS = 2;
+export const AI_CHANNEL_MIN_ITEMS_WITH_TEXT = 2;
+
+/** Картинки убираем, из markdown-ссылок оставляем текст, не URL. */
+export function stripMarkdownMedia(s: string): string {
+  return s
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '');
+}
+
+/** Сравнение тела с заголовком: без регистра, разметки и пунктуации. */
+export function normalizeArticleCompare(s: string): string {
+  return stripTags(stripMarkdownMedia(s), ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * То, что остаётся от тела веб-статьи после удаления всех вхождений
+ * заголовка как цельной фразы по границе слова.
+ * Пустая строка — текста нет или он почти совпадает с заголовком.
+ */
+export function articleTextLeftover(text: string | undefined | null, title: string): string {
+  const nText = normalizeArticleCompare(text ?? '');
+  const nTitle = normalizeArticleCompare(title);
+  if (!nText) return '';
+  if (!nTitle) return nText;
+  if (nText === nTitle) return '';
+  // Тело целиком содержится в заголовке — это не новая статья, а обрывок названия.
+  if (nTitle.includes(` ${nText} `) || nTitle.startsWith(`${nText} `) || nTitle.endsWith(` ${nText}`) || nTitle === nText) {
+    return '';
+  }
+  const titleParts = nTitle.split(' ');
+  const parts = nText.split(' ');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; ) {
+    if (parts.slice(i, i + titleParts.length).join(' ') === nTitle) {
+      i += titleParts.length;
+    } else {
+      out.push(parts[i]);
+      i += 1;
+    }
+  }
+  return out.join(' ').trim();
+}
+
+export function leftoverArticleTextIsEnough(leftover: string): boolean {
+  const words = leftover.split(' ').filter(Boolean);
+  return words.length >= AI_CHANNEL_MIN_ARTICLE_LEFTOVER_WORDS
+    && leftover.length >= AI_CHANNEL_MIN_ARTICLE_LEFTOVER_CHARS;
+}
+
+/** Ссылка на пост t.me или источник с kind: telegram — тело равно посту. */
+export function isTelegramChannelItem(item: { url?: string; source?: string }): boolean {
+  if (item.url && telegramPreviewUrlForPost(item.url)) return true;
+  return Boolean(item.source && RSS_SOURCES.some(s => s.label === item.source && s.kind === 'telegram'));
+}
+
+export function articleTextIsUsable(
+  text: string | undefined | null,
+  title: string,
+  opts?: { telegram?: boolean },
+): boolean {
+  if (opts?.telegram) return normalizeArticleCompare(text ?? '') !== '';
+  return leftoverArticleTextIsEnough(articleTextLeftover(text, title));
+}
+
+/** Из уже скачанных сигналов оставляет те, у которых есть текст статьи, не больше трёх. */
+export function selectAiChannelItemsWithArticleText<T extends { title: string; text?: string | null; url?: string; source?: string }>(
+  items: T[],
+  max = 3,
+): T[] {
+  return items.filter(i => articleTextIsUsable(i.text, i.title, { telegram: isTelegramChannelItem(i) })).slice(0, max);
 }
 
 /** Строки external_alerts → сигналы дайджеста (чистая, тестируется без БД). */
@@ -863,7 +1119,9 @@ export async function readArticleHtml(url: string): Promise<string> {
 
 /**
  * Тянет текст статьи для фактчека: Firecrawl (если ключ) → обычный fetch + грубое
- * извлечение текста из HTML. Возвращает '' при неудаче (тогда модель опирается на заголовок).
+ * извлечение текста из HTML. Возвращает '' при неудаче. Дайджест владельцу
+ * тогда может опереться на заголовок; в канал такая новость не идёт — модель
+ * для неё не вызывается.
  */
 export async function fetchArticleText(url: string): Promise<string> {
   if (!url) return '';
@@ -1440,72 +1698,44 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
   if (!aiChannelId) {
     aiSkip = 'ai_channel_not_configured';
   } else {
-    // Чередование по источникам (03.09): дальше берутся ПЕРВЫЕ ТРИ сигнала, а
-    // items лежат в порядке источников — по пять от каждого. Без чередования
-    // все три приходили из первого фида списка (Simon Willison), и любой
-    // источник, добавленный в конец, до AI-поста не доходил никогда — так
-    // было бы и с OpenAI/Google AI/DeepMind. Теперь три сигнала — из трёх
-    // разных источников.
-    const aiItems = interleaveBySource(dedupedItems.filter(i => AI_LABELS.has(i.source)));
+    // Чередование по источникам (03.09) — внутри pickAiChannelItems, уже
+    // после отсева: без даты или старше MAX_ITEM_AGE_DAYS (14 дней) в сигнал
+    // не попадают. Иначе бездатные заняли бы все три слота, а промпт дату
+    // требует и выдумывать её нельзя. Чередование нужно: иначе все три
+    // сигнала приходили из первого фида списка (Simon Willison).
+    const aiItems = pickAiChannelItems(dedupedItems.filter(i => AI_LABELS.has(i.source)), nowMs);
     if (aiItems.length === 0) {
       aiSkip = 'ai_no_items';
     } else {
       // Дата по Камчатке: вечерний прогон идёт уже в следующих камчатских сутках.
       const today = kamchatkaDate(new Date(), { day: 'numeric', month: 'long' });
       // Тянем текст статей (фон, cron) — чтобы модель опиралась на содержание, а не на заголовок
-      const aiTop = aiItems.slice(0, 3);
       const withText = await Promise.all(
-        aiTop.map(async i => ({ ...i, text: await fetchArticleText(i.url) })),
+        aiItems.map(async i => ({ ...i, text: await fetchArticleText(i.url) })),
       );
-      const aiSignals = withText
-        .map(i => `[${i.source}] ${i.title}\nURL: ${i.url}\nТЕКСТ СТАТЬИ:\n${i.text || '(текст недоступен — опирайся ТОЛЬКО на заголовок, без выдуманных деталей)'}`)
-        .join('\n\n---\n\n');
+      // Без текста статьи новость в сигнал не идёт, и модель для неё не
+      // вызывается. Если пригодных меньше двух — весь синтез канала пропускаем:
+      // звать модель ради одного материала бессмысленно, ворота поста всё
+      // равно потребуют два.
+      const usable = selectAiChannelItemsWithArticleText(withText);
+      if (usable.length < AI_CHANNEL_MIN_ITEMS_WITH_TEXT) {
+        aiSkip = 'ai_no_article_text';
+        aiSkipDetail = usable.length === 0
+          ? 'ни у одной из отобранных новостей нет текста статьи'
+          : 'текст статьи есть только у одной новости — модель не вызываем';
+      } else {
+      const aiSignals = usable.map(formatAiChannelSignal).join('\n\n---\n\n');
       const aiMessages: ChatMessage[] = [
         {
           role: 'system',
-          content: `Ты практикующий AI-инженер и редактор Telegram-канала о вайб-кодинге (40К подписчиков).
-Читатели САМИ строят с LLM и агентами: Claude Code, Cursor, LangGraph, MCP, локальные модели. Им нужен сигнал «что попробовать сегодня» и почему это меняет их работу.
-
-ГЛАВНОЕ ПРАВИЛО — НЕ ВРАТЬ. Тебе даны выдержки статей. Опирайся ТОЛЬКО на них:
-- Цифры, проценты, версии, названия фич, технический механизм бери ДОСЛОВНО из текста статьи. Нет в тексте — не пиши.
-- НЕ переноси цифру с одного инструмента на другой. НЕ обобщай чужие бенчмарки.
-- Если у материала текст недоступен (только заголовок) — пиши общо «что появилось и зачем», без выдуманной конкретики.
-- ДАТЫ: не пиши дат публикации и «сегодня/вчера/на этой неделе» — дата в шапке уже есть. Дата в тексте — только если она дословно стоит в статье как дата события.
-- Лучше скромный честный пост, чем эффектный с выдумкой. Выдуманный факт = провал.
-
-Из материалов выбери 2-3 САМЫХ СИЛЬНЫХ. Вводное и вторичное — выбрасывай.
-
-Для каждого:
-- что появилось (по тексту статьи, дословная конкретика)
-- <b>Почему важно:</b> практический takeaway (это твоя оценка-вывод, она допустима; факты-цифры — только из статьи)
-
-ОБЯЗАТЕЛЬНЫЙ ФОРМАТ — только Telegram HTML:
-
-<b>AI-дайджест · ${today}</b>
-
-<b><a href="URL">[Цепляющий заголовок — суть в 5-8 слов]</a></b>
-[2 предложения: что сделали, конкретика — версии/цифры/инструмент]
-<blockquote><b>Почему важно:</b> [1-2 предложения: практический вывод для строителя агентов]</blockquote>
-
-<b><a href="URL">[Второй заголовок]</a></b>
-[2 предложения конкретики]
-<blockquote><b>Почему важно:</b> [практический вывод]</blockquote>
-
-<blockquote expandable>[Необязательный третий материал или глубокий нюанс — что меняется в практике]</blockquote>
-
-ПРАВИЛА:
-- Заголовок материала — ссылка на его статью; <a href="URL"> только если URL реально был в сигнале
-- Строк «Читать →» нет: ссылка уже в заголовке
-- Без буллитов (•) и нумерации, без «интересно/важно отметить»
-- Технический, уверенный тон. Как пишет инженер инженерам, а не SMM
-- Пиши по-русски (даже если источник английский — синтезируй русский инсайт)`,
+          content: aiChannelSystemPrompt(today),
         },
         {
           role: 'user',
           content: `Сигналы:\n\n${wrapUntrusted('сигналы AI-лент', aiSignals)}`,
         },
       ];
-      let aiDigest = await callAIQualityOrNull(aiMessages, { maxTokens: 1600 }).catch((err: unknown) => {
+      let aiDigest = await callAIQualityOrNull(aiMessages, { maxTokens: 1600, temperature: AI_CHANNEL_TEMPERATURE }).catch((err: unknown) => {
         console.error('[scout-digest] AI-пост: запрос к модели упал:', err instanceof Error ? err.message : err);
         return null;
       });
@@ -1514,7 +1744,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
       // Размышление остаётся включённым — для прозы канала это решение
       // владельца (04.08, сторож deepseek-thinking-opt).
       if (!aiDigest) {
-        aiDigest = await callAIQualityOrNull(aiMessages, { maxTokens: 1600 }).catch((err: unknown) => {
+        aiDigest = await callAIQualityOrNull(aiMessages, { maxTokens: 1600, temperature: AI_CHANNEL_TEMPERATURE }).catch((err: unknown) => {
           console.error('[scout-digest] AI-пост: повтор запроса к модели упал:', err instanceof Error ? err.message : err);
           return null;
         });
@@ -1537,8 +1767,20 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         if (refusal) { aiDigest = null; aiSkip = 'ai_model_refusal'; aiSkipDetail = refusal; }
       }
 
-      // ── Фактчек-гейт: проценты в посте должны быть в исходных заголовках ──
-      // У модели только заголовки, поэтому любой процент, которого нет в источнике, — выдумка.
+      // «НЕТ МАТЕРИАЛОВ» — явный ответ по промпту, не пост и не отказ писать.
+      // Ловим до процентного гейта и до судьи: иначе лишний вызов LLM и
+      // ложный ai_post_too_thin («обрывок»). Не ai_no_items: тот код значит,
+      // что источники не дали сигналов и модель ещё не звали. Здесь модель
+      // посмотрела выдержки и сказала, что годных меньше двух.
+      if (aiDigest && isAiChannelNoMaterialsReply(aiDigest)) {
+        aiSkip = 'ai_model_no_materials';
+        aiSkipDetail = AI_CHANNEL_NO_MATERIALS_REPLY;
+        aiDigest = null;
+      }
+
+      // ── Фактчек-гейт: проценты в посте должны быть в сигнале ──
+      // В сигнале есть текст статьи и заголовок. Любой процент, которого нет
+      // в этом сигнале, — выдумка.
       if (aiDigest) {
         let bad = unsourcedPercents(aiDigest, aiSignals);
         if (bad.length > 0) {
@@ -1546,9 +1788,9 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
           const fix: ChatMessage[] = [
             ...aiMessages,
             { role: 'assistant', content: aiDigest },
-            { role: 'user', content: `В тексте есть проценты, которых НЕТ в исходных заголовках: ${bad.join(', ')}. Это запрещено. Перепиши пост, полностью убрав все цифры и проценты, не подтверждённые заголовками (формулируй без чисел). Верни только исправленный пост.` },
+            { role: 'user', content: `В тексте есть проценты, которых НЕТ в исходном сигнале (заголовки и текст статей): ${bad.join(', ')}. Это запрещено. Перепиши пост, полностью убрав все цифры и проценты, не подтверждённые сигналом (формулируй без чисел). Верни только исправленный пост.` },
           ];
-          const retry = await callAIQualityOrNull(fix, { maxTokens: 1600 }).catch(() => null);
+          const retry = await callAIQualityOrNull(fix, { maxTokens: 1600, temperature: AI_CHANNEL_TEMPERATURE }).catch(() => null);
           if (retry) { aiDigest = retry; bad = unsourcedPercents(aiDigest, aiSignals); }
         }
         if (bad.length > 0) {
@@ -1576,7 +1818,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
             { role: 'assistant', content: aiDigest },
             { role: 'user', content: `Эти утверждения НЕ подтверждаются текстом статей (выдумка или искажение): ${claims.join(' | ')}. Перепиши пост, убрав или исправив их строго по источникам. Не добавляй новых непроверенных фактов. Верни только исправленный пост.` },
           ];
-          const retry = await callAIQualityOrNull(fix, { maxTokens: 1600 }).catch(() => null);
+          const retry = await callAIQualityOrNull(fix, { maxTokens: 1600, temperature: AI_CHANNEL_TEMPERATURE }).catch(() => null);
           if (retry) {
             aiDigest = retry;
             const recheck = await judgeClaims(aiDigest, aiSignals);
@@ -1646,6 +1888,7 @@ export async function runScoutDigest(opts: ScoutDigestOptions = {}): Promise<Dig
         const aiPost = withAiChannelFooter(aiDigest, TELEGRAM_TEXT_LIMIT, repairTelegramHtml);
         aiSent = await tgSendRich(aiChannelId, aiPost, undefined, coverUrl, (reason) => { aiSkipDetail = reason; });
         aiSkip = aiSent ? undefined : 'ai_send_failed';
+      }
       }
     }
   }

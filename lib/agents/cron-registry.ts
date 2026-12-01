@@ -266,10 +266,16 @@ export const CRON_REGISTRY: CronEntry[] = [
     endpoint: 'crm-reminders',
   },
   {
+    // Вторая нога у этого крона не завелась: в супервизоре start.js его нет,
+    // в cronjob-jobs.json тоже. GitHub доставляет «каждые 2 ч» раз в 5,5–12 ч,
+    // и от порога everyMin 120 (мёртв через 495 мин) панель показывала живой
+    // крон мёртвым (29.11.2026: 11 из 19 разрывов длиннее 495 мин, все
+    // прогоны HTTP 200). Порог — от доставки GitHub, как у трёх соседей.
     key: 'support-escalate', label: 'Support Escalate',
     description: 'Эскалация зависших тикетов поддержки (>24ч).',
     workflow: 'cron-support-escalate.yml', cron: '0 */2 * * *', schedule: 'каждые 2 ч',
     everyMin: 120, tier: 'ops', agentId: 'support-escalate', triggerable: false,
+    githubOnly: true,
   },
   {
     key: 'document-expiry', label: 'Document Expiry',
@@ -424,16 +430,12 @@ export const CRON_REGISTRY: CronEntry[] = [
     // по ключу реестра. agentId нет намеренно.
     key: 'evo-review', label: 'Evo Review',
     description: 'AI-ревью кода Growth Scan на раннере (без гео-блока) + запись находок.',
-    workflow: 'evo-review.yml', cron: '11 19 * * *', schedule: 'ежедневно · 19:11 UTC (07:11 по Камчатке)',
+    workflow: 'evo-review.yml', cron: '11 19 * * 1,4', schedule: 'пн и чт · 19:11 UTC (07:11 по Камчатке)',
     endpoint: 'evo-review-job',
-    everyMin: DAY, tier: 'growth', agentId: null, triggerable: false,
+    everyMin: 4 * DAY, tier: 'growth', agentId: null, triggerable: false,
   },
-  {
-    key: 'kb-gap', label: 'KB Gap',
-    description: 'Анализ пробелов в знаниях Кузьмича.',
-    workflow: 'cron-kb-gap.yml', cron: '0 4 * * *', schedule: 'ежедневно · 04:00 UTC',
-    everyMin: DAY, tier: 'quality', agentId: 'kb-gap', triggerable: false,
-  },
+  // kb-gap снят с расписания 2026-11-29 (аудит пользы агентов): auto_gap
+  // Кузьмич не читает — cron-kb-gap.yml только ручной.
 
   // ── Рост ─────────────────────────────────────────────────────────────────
   {
@@ -522,20 +524,10 @@ export const CRON_REGISTRY: CronEntry[] = [
     // в свидетели CRON_SECRET (см. lib/agents/cron-blame.ts).
     everyMin: DAY, tier: 'content', agentId: 'editor-runner', triggerable: false,
   },
-  {
-    key: 'enrich-routes', label: 'Enrich Routes',
-    // С 15.10 пишет только местам и только по названию; с 22.10 выключен —
-    // слово владельца (lib/places/model-place-text.ts), отвечает paused.
-    description: 'Описания мест моделью по названию. Выключено словом владельца 22.10.',
-    workflow: 'cron-enrich-routes.yml', cron: '0 23 * * *', schedule: 'ежедневно · 23:00 UTC (off-peak)',
-    everyMin: DAY, tier: 'content', agentId: 'enrich-routes', triggerable: false,
-  },
-  {
-    key: 'routes-cache', label: 'Routes Cache Refresh',
-    description: 'Обновление кэша описаний маршрутов.',
-    workflow: 'cron-routes-cache.yml', endpoint: 'routes-cache-refresh', cron: '0 13 * * *', schedule: 'ежедневно · 13:00 UTC',
-    everyMin: DAY, tier: 'content', agentId: 'routes-cache', triggerable: false,
-  },
+  // enrich-routes (на паузе с 22.10) и routes-cache (кэш, который не показывает
+  // ни одна страница) сняты с расписания 2026-11-29 — аудит пользы агентов.
+  // Оба запускаются только руками; шаг статуса парков в cron-routes-cache.yml
+  // идёт по расписанию дальше (запись park-route-status ниже).
   {
     // 20.11, слово владельца «Статус открыт/закрыт»: колонка «Статус» страницы
     // парка → park_approved_routes.status (1469) → оценка дня маршрута.
@@ -552,12 +544,8 @@ export const CRON_REGISTRY: CronEntry[] = [
     workflow: 'cron-kuzmich-places.yml', cron: '33 0 * * *', schedule: 'ежедневно · 00:33 UTC',
     everyMin: DAY, tier: 'content', agentId: 'kuzmich-places', triggerable: false,
   },
-  {
-    key: 'import-routes', label: 'Import Route Passports',
-    description: 'Паспорта маршрутов visitkamchatka.ru.',
-    workflow: 'cron-import-routes.yml', cron: '0 0 * * *', schedule: 'ежедневно · 00:00 UTC',
-    everyMin: DAY, tier: 'content', agentId: 'import-routes', triggerable: false,
-  },
+  // import-routes снят с расписания 2026-11-29 (слово владельца: без новых
+  // скрейпов visitkamchatka.ru) — cron-import-routes.yml только ручной.
   {
     key: 'kuzmich-route', label: 'Kuzmich Route Post',
     description: 'Пост о маршруте в канал (TG + MAX).',
@@ -721,7 +709,6 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // отказ. Отказ решателя (нет ключа/никто не ответил) виден отдельно —
   // workflow сам краснеет на пустом model (см. evo-review.yml).
   'evo-review': 'normal',
-  'kb-gap': 'unknown',
 
   // ── Рост ────────────────────────────────────────────────────────────────
   // items = сырые сигналы из RSS: ноль означает, что фиды не достались.
@@ -750,13 +737,10 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // (скрипт выходит с отказом). Значит ноль, доехавший сюда, — это пустая
   // очередь, то есть законное «писать нечего».
   'editor-runner': 'normal',
-  'enrich-routes': 'unknown',
-  'routes-cache': 'unknown',
   // Ноль записанных вариантов — поломка: роут тогда отвечает 502 (страница не
   // прочиталась или разметка изменилась), и успешный ноль сюда не доезжает.
   'park-route-status': 'broken',
   'kuzmich-places': 'unknown',
-  'import-routes': 'unknown',
   'kuzmich-route': 'unknown',
   'kuzmich-tip': 'unknown',
   // Как route/tip: счётчика работы роут не пишет, судить по нулю нечем.

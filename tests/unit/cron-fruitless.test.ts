@@ -111,6 +111,50 @@ describe('findFruitlessCrons: щель между «сделал работу» 
     expect(findFruitlessCrons(registry, history, NOW)[0].dominantReason).toBe('judge_unavailable');
   });
 
+  describe('пропуск по суточному стопу LLM нейтрален (шаг 3 серии «ядро»)', () => {
+    const STOP = 'daily_budget_stopped';
+    /** Прогоны по одному в сутки, свежайший первым: [статус, причина]. */
+    const rows = (list: Array<[string, string | null]>): CronOutcomeRow[] => list.map(([status, skip_reason], i) => ({
+      agent_id: 'scout-digest', status, ended_at: new Date(NOW - i * DAY).toISOString(), skip_reason,
+    }));
+
+    it('пять пропусков по стопу подряд перед успехом — не тревога', () => {
+      const history = rows([...Array(5).fill(['partial', STOP]), ['success', null]] as Array<[string, string | null]>);
+      expect(findFruitlessCrons(registry, history, NOW)).toEqual([]);
+    });
+
+    it('три partial с другой причиной — тревога, как раньше', () => {
+      const history = rows([['partial', 'no_signals'], ['partial', 'no_signals'], ['partial', 'no_signals'], ['success', null]]);
+      const found = findFruitlessCrons(registry, history, NOW);
+      expect(found).toHaveLength(1);
+      expect(found[0].runs).toBe(3);
+      expect(found[0].dominantReason).toBe('no_signals');
+    });
+
+    it('пропуски по стопу вперемешку с настоящими — серия считается без них', () => {
+      const history = rows([
+        ['partial', STOP], ['partial', 'no_signals'], ['partial', STOP], ['partial', 'no_signals'], ['partial', 'no_signals'],
+      ]);
+      const found = findFruitlessCrons(registry, history, NOW);
+      expect(found).toHaveLength(1);
+      expect(found[0].runs).toBe(3);
+      expect(found[0].dominantReason).toBe('no_signals');
+    });
+
+    it('пропуск по стопу серию не обрывает: успех до него остаётся успехом, а не свежей бедой', () => {
+      // Без стопа: partial, partial, success — серия 2, тревоги нет. Пропуски по
+      // стопу между ними длину серии не меняют.
+      const history = rows([['partial', 'no_signals'], ['partial', STOP], ['partial', STOP], ['partial', 'no_signals'], ['success', null]]);
+      expect(findFruitlessCrons(registry, history, NOW)).toEqual([]);
+    });
+
+    it('порог короткой истории считается по прогонам без пропусков по стопу', () => {
+      // Два настоящих прогона и пять пропусков: судить ещё не по чему.
+      const history = rows([['partial', 'no_signals'], ...Array(5).fill(['partial', STOP]), ['partial', 'no_signals']] as Array<[string, string | null]>);
+      expect(findFruitlessCrons(registry, history, NOW)).toEqual([]);
+    });
+  });
+
   it('safety-крон делает тревогу критической', () => {
     const found = findFruitlessCrons(
       [entry('safety-thing', 'safety-thing', 'safety')],

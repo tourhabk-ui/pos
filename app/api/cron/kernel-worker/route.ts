@@ -77,6 +77,9 @@ export async function GET(request: NextRequest) {
         swept: sweep.scanned,
         enqueued: sweep.outcomes.filter((o) => o.outcome === 'enqueued').length,
         rejected: sweep.outcomes.filter((o) => o.outcome === 'rejected').length,
+        // Отложено суточным стопом LLM (PR 1b): строки остались assigned, это
+        // не отказ — статус прогона от них не краснеет.
+        deferred_budget: sweep.outcomes.filter((o) => o.outcome === 'deferred_budget').length,
         // Прибранные задачи видны в истории: их число — мера того, как часто
         // контейнер умирает посреди работы. Ноль здесь тоже факт.
         reaped: reaped.length,

@@ -15,6 +15,9 @@ vi.mock('@/components/legal/PdConsentCheckbox', () => ({
   ),
 }));
 vi.mock('@/components/requests/RequestChatLinks', () => ({ RequestChatLinks: () => null }));
+// Маяк начала заявки (#3951) свой сетевой вызов не делает в этих тестах.
+const beacon = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: beacon }));
 
 const ACC = '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607';
 const fetchMock = vi.fn();
@@ -28,6 +31,7 @@ function plus(d: string, n: number): string {
 const ru = (d: string) => d.split('-').reverse().join('.');
 
 beforeEach(() => {
+  beacon.mockReset();
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -95,5 +99,20 @@ describe('StayRequestForm — занятые даты хозяина', () => {
     expect(screen.getByRole('alert').textContent).toContain('Хозяин отметил эти даты занятыми');
     expect(screen.getByTestId('stay-busy-dates').textContent).toContain(ru(plus(t, 1)));
     expect((screen.getByRole('button', { name: /Отправить заявку/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('StayRequestForm — шаг «начал заявку на жильё» (#3951)', () => {
+  it('первое касание формы шлёт stay_request_start с объектом один раз; без касания — ничего', async () => {
+    fetchMock.mockResolvedValueOnce({ json: async () => ({ success: true, data: { blockedDates: [] } }) });
+    render(<StayRequestForm accommodationId={ACC} phoneLabel={null} ownerOnMax={false} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(beacon).not.toHaveBeenCalled();
+    const [checkIn, checkOut] = screen.getAllByDisplayValue(/\d{4}-\d{2}-\d{2}/) as HTMLInputElement[];
+    fireEvent.change(checkIn!, { target: { value: plus(today(), 10) } });
+    fireEvent.change(checkOut!, { target: { value: plus(today(), 12) } });
+    fireEvent.click(screen.getByLabelText('согласие'));
+    expect(beacon).toHaveBeenCalledTimes(1);
+    expect(beacon).toHaveBeenCalledWith('stay_request_start', ACC);
   });
 });
