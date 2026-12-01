@@ -952,6 +952,10 @@ describe('колонка «7 дней назад»: живое число про
     expect(html).toContain('исходов: было 40 · сейчас 40');
     expect(html).toContain('просмотров людей: было 100 · сейчас 112');
     expect(html).toContain(REASON_WORDS.guard_worse);
+    // Причина у строки без записи сказана один раз: под «записи нет», не ещё и под плашкой.
+    expect(html.split(REASON_WORDS.row_new).length - 1).toBe(1);
+    expect(html).toContain('тогда не ответил за 3 с');
+    expect(html).not.toContain(REASON_WORDS.then_unread);
     expect(html).toContain('без приговора: «изменился» — не беда и не успех');
     expect(html).toContain('Память с 20.11 · последний снимок');
     expect(html).toContain('«Лучше» — только если число упало, а парное число не ухудшилось; у счёта событий за неделю падение должно быть ещё и больше, чем даёт случай.');

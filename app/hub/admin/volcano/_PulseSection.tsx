@@ -94,6 +94,12 @@ function PastCell({ signal, past }: { signal: PulseSignal; past: PulsePast | und
   if (!past) return <div className="text-xs text-[var(--text-muted)]">—</div>;
   const spec = PULSE_JUDGE[signal.key];
   const nowGuard = signal.value?.guard;
+  const missingText = !past.value && past.missing ? pastMissingWords(past.missing, past.code) : null;
+  // Причину приговора не повторяем, если её уже сказала строка «записи нет»
+  // (у «тогда не прочитан» она там точнее — с кодом отказа).
+  const reasonText = past.verdict ? REASON_WORDS[past.verdict.reason] : null;
+  const showReason = reasonText !== null
+    && !(missingText !== null && (reasonText === missingText || past.verdict?.reason === 'then_unread'));
   return (
     <div>
       <span className="text-xs text-[var(--text-muted)] sm:hidden">7 дней назад: </span>
@@ -104,9 +110,7 @@ function PastCell({ signal, past }: { signal: PulseSignal; past: PulsePast | und
           {NO_RECORD}
         </span>
       )}
-      {!past.value && past.missing && (
-        <div className="mt-1 text-xs text-[var(--text-muted)]">{pastMissingWords(past.missing, past.code)}</div>
-      )}
+      {missingText && <div className="mt-1 text-xs text-[var(--text-muted)]">{missingText}</div>}
       {spec.judged && past.verdict ? (
         <div className="mt-1 space-y-0.5">
           <span className={`ds-badge inline-block ${VERDICT_CLASS[past.verdict.outcome]}`}>
@@ -117,7 +121,7 @@ function PastCell({ signal, past }: { signal: PulseSignal; past: PulsePast | und
               {spec.guardLabel}: было {past.value.guard} · сейчас {nowGuard}
             </div>
           )}
-          <div className="text-xs text-[var(--text-muted)]">{REASON_WORDS[past.verdict.reason]}</div>
+          {showReason && <div className="text-xs text-[var(--text-muted)]">{reasonText}</div>}
         </div>
       ) : (
         !spec.judged && <div className="mt-1 text-xs text-[var(--text-muted)]">без приговора: {spec.reason}</div>
