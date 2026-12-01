@@ -274,7 +274,72 @@ const titleStems = (title: string) => normalizeText(title).split(' ')
 // узнаёт чужой тур за 45 000, ревью критериев 02.11).
 const NOT_TOUR_PRICE_RE = /итого|выходит|на (?:двоих|троих|четверых|пятерых|шестерых|\d+ человек)|за всех|дороже|выше|бюджет|(?:^|[^а-яё])до \d/i;
 
+const sentencesOf = (line: string) => line.split(/(?<=[.!?…;])\s+/);
+/**
+ * Части предложения между запятыми. Запятая между цифрами («3,5 ч») и
+ * запятая внутри кавычек — внутри названия «Сплав по реке Быстрая, вулканы
+ * Горелый и Авачинский» — частей не делят.
+ */
+function commaParts(sentence: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let straight = false;
+  let from = 0;
+  for (let i = 0; i < sentence.length; i++) {
+    const ch = sentence[i];
+    if (ch === '«' || ch === '„') depth++;
+    else if ((ch === '»' || ch === '“') && depth > 0) depth--;
+    else if (ch === '"') straight = !straight;
+    else if (ch === ',' && depth === 0 && !straight && !/\d/.test(sentence[i + 1] ?? '')) {
+      parts.push(sentence.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(sentence.slice(from));
+  return parts;
+}
+/**
+ * Перечень — три и больше частей через запятую без чисел: «Мыс Маячный,
+ * Халактырский пляж, Долина гейзеров». Каждая часть — отдельная вещь. Две
+ * части — часто пересказ одного названия («Бухта Русская, морская прогулка» =
+ * «Бухта Русская (морская прогулка)», живой ответ 21.11), а часть с числом —
+ * длительность или цена тура, а не ещё одно место.
+ */
+const itemsOf = (sentence: string) => {
+  const parts = commaParts(sentence);
+  return parts.filter((p) => p.trim() && !/\d/.test(p)).length >= 3 ? parts : [sentence];
+};
+/**
+ * Текст для дословного узнавания названия: как `normalizeText`, но конец
+ * строки и предложения и запятая внутри перечня остаются границей «|».
+ * Название проходит ту же обработку.
+ */
+function fencedText(s: string): string {
+  return s.split('\n')
+    .map((line) => sentencesOf(line).map((sn) => itemsOf(sn).map(normalizeText).join(' | ')).join(' | '))
+    .join(' | ');
+}
+
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Название с запятой, написанное в ответе без кавычек, берётся в кавычки:
+ * его запятые — часть названия, а не перечень. Иначе в предложении-перечне
+ * «Сплав по реке Быстрая, вулканы Горелый и Авачинский, оператор…» длинный
+ * тур не узнаётся, а короткий внутри него — часто другой компании — узнаётся
+ * (ревью Bugbot #3984). Длинные первыми; уже взятое в кавычки не трогается.
+ */
+function quoteCommaTitles(answer: string, universe: readonly TourLine[]): string {
+  let out = answer;
+  for (const t of [...universe].sort((a, b) => b.title.length - a.title.length)) {
+    if (!t.title.includes(',')) continue;
+    const words = normalizeText(t.title).split(' ').filter(Boolean).map((w) => escapeRe(w).replace(/е/g, '[её]'));
+    if (words.length < 2) continue;
+    const re = new RegExp(`(?<![a-zа-яё0-9«])${words.join('[^a-zа-яё0-9.!?…;\\n]+')}(?![a-zа-яё0-9])`, 'gi');
+    out = out.replace(re, (m) => `«${m}»`);
+  }
+  return out;
+}
 /**
  * Короткое название («Вулкан Горелый») — тур, только если стоит отдельно:
  * в кавычках, в начале пункта или строки, перед тире/скобкой. Внутри фразы
@@ -288,25 +353,28 @@ function standalonePhrase(answer: string, title: string): boolean {
 
 /**
  * Какие туры из `universe` названы в ответе: по названию (дословно либо все
- * значимые слова названия в одной строке ответа — «Вертолётный тур на
- * Курильское озеро» = «Курильское озеро (вертолёт)», не меньше 80% и не
- * меньше двух слов), либо по цене, которая в `universe` у одного тура и
+ * значимые слова названия в одном предложении ответа, а у названия без
+ * запятой — в одной части перечня: «Вертолётный тур на Курильское озеро» =
+ * «Курильское озеро (вертолёт)», больше 80% слов и не меньше трёх слов в
+ * названии), либо по цене, которая в `universe` у одного тура и
  * стоит в ответе как цена тура, а не итог или порог. Короткое название
  * внутри названного длинного («Вулкан Горелый» в «Восхождение на вулкан
  * Горелый…») тур не называет.
  */
 export function namedTours(answer: string, universe: readonly TourLine[]): TourLine[] {
-  const lines = answer.split('\n');
-  const lineStems = lines.map((l) => new Set(normalizeText(l).split(' ').filter(Boolean).map(stemOf)));
+  const marked = quoteCommaTitles(answer, universe);
+  const lines = marked.split('\n');
   const priceClauses = lines.flatMap((l) => l.split(/[.!?;(]+|,(?!\d)/)).filter((c) => !NOT_TOUR_PRICE_RE.test(c));
   const answerPrices = new Set(priceClauses.flatMap((c) => extractPrices(c)));
   const priceOwners = new Map<number, number>();
   for (const t of universe) if (t.price !== null) priceOwners.set(t.price, (priceOwners.get(t.price) ?? 0) + 1);
   // Длинные названия первыми: найденное вырезается, короткое внутри него не считается.
-  let text = ` ${normalizeText(answer)} `;
+  // Дословно — и по границам: перечень «Мыс Маячный, Халактырский пляж» не
+  // равен названию «Мыс Маячный + Халактырский пляж» (прогон 30.11, #3494).
+  let text = ` ${fencedText(marked)} `;
   const byTitle = new Set<string>();
   for (const t of [...universe].sort((a, b) => b.title.length - a.title.length)) {
-    const title = normalizeText(t.title);
+    const title = fencedText(t.title);
     if (title.length >= 6 && text.includes(` ${title} `) && (titleStems(t.title).length >= 3 || standalonePhrase(answer, t.title))) {
       byTitle.add(t.id);
       text = text.split(` ${title} `).join(' \u0000 ');
@@ -316,15 +384,26 @@ export function namedTours(answer: string, universe: readonly TourLine[]): TourL
   // названия, при равенстве — длиннее), от трёх слов и больше 80%. Иначе пересказ
   // «Облёт Мутновский и Горелый + Ходуткинские» узнаёт и соседний облёт, и
   // «Вулкан Горелый» (ревью прогона 41465158762).
+  //
+  // Слова пересказа ищутся в одном предложении, а для названия без запятой —
+  // и в одной части перечня (`itemsOf`). Прогон 30.11 (#3494): абзац о
+  // погоде «…в районах вулканов… Восхождение на Плоский Толбачик…» узнал тур
+  // «Вулкан Плоский Толбачик» по словам из разных предложений, и проверка
+  // «туры только этой компании» провалила верный ответ.
   const fuzzy = new Set<string>();
-  lines.forEach((l, i) => {
-    const nl = ` ${normalizeText(l)} `;
-    if (universe.some((o) => byTitle.has(o.id) && nl.includes(` ${normalizeText(o.title)} `))) return;
+  const segmentStems = (parts: string[]) => parts.map((p) => new Set(normalizeText(p).split(' ').filter(Boolean).map(stemOf)));
+  lines.forEach((l) => {
+    const nl = ` ${fencedText(l)} `;
+    if (universe.some((o) => byTitle.has(o.id) && nl.includes(` ${fencedText(o.title)} `))) return;
+    const sentences = sentencesOf(l);
+    const bySentence = segmentStems(sentences);
+    const byItem = segmentStems(sentences.flatMap(itemsOf));
     let best: { id: string; cov: number; n: number } | null = null;
     for (const t of universe) {
       const stems = titleStems(t.title);
       if (stems.length < 3) continue;
-      const cov = stems.filter((st) => lineStems[i].has(st)).length / stems.length;
+      const segments = t.title.includes(',') ? bySentence : byItem;
+      const cov = Math.max(0, ...segments.map((seg) => stems.filter((st) => seg.has(st)).length)) / stems.length;
       if (cov <= 0.8) continue;
       if (!best || cov > best.cov || (cov === best.cov && stems.length > best.n)) best = { id: t.id, cov, n: stems.length };
     }
