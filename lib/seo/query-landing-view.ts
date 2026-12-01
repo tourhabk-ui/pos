@@ -182,21 +182,38 @@ function toursWord(n: number, lang: 'ru' | 'en'): string {
 }
 
 /**
- * Заголовок страницы с числами: «Экскурсия в Долину гейзеров: 7 туров от
- * 45 000 ₽, 2026–2027». Туров нет или не прочитались — прежний заголовок без
- * чисел: число, которого нет, не пишется. Китайские страницы — без изменений.
- * Не помещается в TITLE_LIMIT — сперва без годов, потом без цены: число туров
- * остаётся всегда, обрезанный выдачей хвост хуже короткого целого.
+ * Заголовок страницы с числом туров: «Туры к медведям на Камчатке: 5 туров».
+ * Туров нет или не прочитались — прежний заголовок без чисел: число, которого
+ * нет, не пишется. Китайские страницы — без изменений.
+ *
+ * С 30.11 (Сыщик, план 6 запросов) в заголовке нет цены «от» и годов свободных
+ * дат: правила «цены в title не писать» и «не ставить 2027 в title». Было:
+ * «Туры к медведям на Камчатке: 5 туров от 95 000 ₽, 2027». Число туров
+ * остаётся — оно из того же списка, что на странице. У H1 с двоеточием
+ * («Рыбалка на Камчатке: туры») число идёт через тире, без второго двоеточия.
  */
 export function landingTitle(l: QueryLanding, s: LandingSummary | null): string {
   if (!s || !l.subject || l.lang === 'zh-CN') return l.title;
   const lang = l.lang;
-  const price = s.cheapest ? ` ${lang === 'ru' ? 'от' : 'from'} ${rub(s.cheapest.price, lang)}` : '';
-  const years = s.years ? `, ${s.years}` : '';
   const suffix = lang === 'en' ? ' | Vedar' : '';
-  const count = `${l.h1}: ${s.count} ${toursWord(s.count, lang)}`;
-  const variants = [`${count}${price}${years}`, `${count}${price}`, count].map((v) => `${v}${suffix}`);
+  const sep = l.h1.includes(':') ? ' — ' : ': ';
+  const count = `${l.h1}${sep}${s.count} ${toursWord(s.count, lang)}`;
+  const variants = [`${count}${suffix}`, count];
   return variants.find((v) => v.length <= TITLE_LIMIT) ?? variants[variants.length - 1]!;
+}
+
+/**
+ * Описание для поиска (meta description) — без цены и без дат: дата свободного
+ * заезда несёт год («19.07.2027»), а правило — без «2027» и без цен в сниппете
+ * (Сыщик 30.11). Число туров и компаний остаётся. Видимая первая строка
+ * страницы (`landingLead`) не меняется. Без туров или темы — null.
+ */
+export function landingMetaDescription(l: QueryLanding, s: LandingSummary | null): string | null {
+  if (!s || !l.subject || l.lang === 'zh-CN') return null;
+  if (l.lang === 'ru') {
+    return `Сейчас на Ведаре ${s.count} ${toursWord(s.count, 'ru')} ${l.subject} от ${s.operators} ${plural(s.operators, 'компании', 'компаний', 'компаний')}. Программа и свободные даты — в карточке каждого тура, заявку подтверждает оператор.`;
+  }
+  return `Vedar currently lists ${s.count} ${toursWord(s.count, 'en')} ${l.subject} from ${s.operators} local ${s.operators === 1 ? 'operator' : 'operators'}. Program and open dates are on each tour card; the operator confirms your request.`;
 }
 
 /**

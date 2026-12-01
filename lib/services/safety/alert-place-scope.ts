@@ -32,6 +32,7 @@ import { KRAI_SOUTH_MAX_LAT, KRAI_SOUTH_ZONE } from '@/lib/safety/krai-south';
 import { KURIL_NORTH_BOX_SQL } from '@/lib/safety/kuril-north';
 import { KRAI_FAR_MATCH_SQL } from '@/lib/safety/krai-far';
 import { MARINE_ALERT_SQL, MARINE_EXEMPT_PLACE_SQL } from '@/lib/safety/marine-alert';
+import { MARINE_INLAND_EXEMPT_SQL } from '@/lib/safety/marine-inland';
 
 /**
  * Когда у события и у точки есть координаты И тип события таков, что
@@ -522,10 +523,12 @@ export const ALERT_MATCH_SQL = `
     -- #2293, lib/safety/marine-alert.ts): волнение моря у Усть-Камчатского
     -- округа доходило зоной до Ключевской и Шивелуча. Морская тревога —
     -- погодная, поэтому в другие ветки не попадает, и ограничения здесь
-    -- достаточно. У маршрутов типа места нет (collect-signals) — их правило
-    -- не трогает. С 26.11 (слово владельца «2в», #3859) — и внутренние места:
-    -- озёра, горячие источники, смотровые, исторические места.
-    AND NOT (${MARINE_ALERT_SQL} AND ${MARINE_EXEMPT_PLACE_SQL})
+    -- достаточно. С 26.11 (слово владельца «2в», #3859) — и внутренние места:
+    -- озёра, горячие источники, смотровые, исторические места. С 30.11
+    -- (#3932, lib/safety/marine-inland.ts) — и парки и маршруты, далёкие от
+    -- моря по координатам: у них тип о береге не говорит. Маршрут получает
+    -- тип 'route' в collect-signals, только если весь он далеко от моря.
+    AND NOT (${MARINE_ALERT_SQL} AND (${MARINE_EXEMPT_PLACE_SQL} OR ${MARINE_INLAND_EXEMPT_SQL}))
   )
 `;
 

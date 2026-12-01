@@ -83,7 +83,7 @@ const WRITERS: Record<string, { kind: Kind; why: string }> = {
   'app/api/operator/tours/auto-fill-ai/route.ts': { kind: 'not_content', why: 'заметки заполнения; содержание уходит дверью владельца' },
   'lib/guides/own-tour-publish.ts': { kind: 'not_content', why: 'скрыть, показать и снять с публикации — сразу' },
   'lib/services/tours/tour.service.ts': { kind: 'not_content', why: 'старый сервис туров: publish и unpublish пишут только is_active' },
-  'lib/agents/execution/initiative-executor.ts': { kind: 'not_content', why: 'приостановка тура с плохими отзывами: скрыть — сразу; описание от модели уходит дверью' },
+  'lib/agents/execution/initiative-executor.ts': { kind: 'not_content', why: 'исполнитель приостановки тура пишет только is_active; сам путь запрещён политикой ядра 30.11 (initiative.tour_suspend), исполнитель недостижим; описание от модели уходит дверью' },
 
   'app/api/cron/payment-test-setup/route.ts': { kind: 'service', why: 'служебный тур проверки оплаты у тестового партнёра' },
   'app/api/cron/sql-shape-check/route.ts': { kind: 'service', why: 'PREPARE: запрос разбирается, но не выполняется' },
