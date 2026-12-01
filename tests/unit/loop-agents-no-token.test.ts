@@ -52,9 +52,22 @@ for (const name of LOOPS) {
       expect(String(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)).toBe('1');
     });
 
-    it('экшену не передан github_token', () => {
-      expect(hand.with?.github_token).toBeUndefined();
-    });
+    // Рука по задачам (свежий читатель #3831): экшен сам кладёт свой токен
+    // в .git/config до агента. Без github_token это токен Claude App с
+    // записью (OIDC); поэтому ей дан github.token работы без прав записи.
+    if (name === 'claude') {
+      it('экшену дан github.token, а у работы руки нет записи и OIDC', () => {
+        expect(hand.with?.github_token).toBe('${{ github.token }}');
+        const perms = (job as { permissions?: Record<string, string> } | undefined)?.permissions ?? {};
+        expect(Object.keys(perms).length).toBeGreaterThan(0);
+        for (const [k, v] of Object.entries(perms)) expect(`${k}: ${v}`).not.toMatch(/write/);
+        expect(perms['id-token']).toBeUndefined();
+      });
+    } else {
+      it('экшену не передан github_token', () => {
+        expect(hand.with?.github_token).toBeUndefined();
+      });
+    }
 
     it('checkout до агента не оставляет учётку в .git/config', () => {
       for (const s of steps.slice(0, handIdx)) {
@@ -102,7 +115,10 @@ describe('claude: запись руки — своей работой, без а
   it('токен записи — ровно в одной работе, и это не работа агента', () => {
     expect(entries.map(([id]) => id)).toEqual([writeId]);
     expect(isHand(write)).toBe(false);
-    expect(JSON.stringify(handJob.steps)).not.toMatch(/github\.token|GH_TOKEN/);
+    // github.token в работе руки — только вход экшена (права работы — чтение,
+    // блок выше); в env шагов, где его увидел бы Bash, его нет.
+    expect(JSON.stringify((handJob.steps ?? []).map((st) => st.env ?? {}))).not.toMatch(/github\.token|GH_TOKEN/);
+    expect(JSON.stringify(handJob.permissions ?? {})).not.toMatch(/write/);
   });
 
   it('работа записи ждёт руку и идёт только при её успехе', () => {
@@ -133,7 +149,8 @@ describe('claude: запись руки — своей работой, без а
     expect(run).toMatch(/base=\$\(git rev-parse --verify 'HEAD\^\{commit\}'\)/);
     expect(run).not.toMatch(/hand-base-sha/);
     expect(run).toMatch(/merge-base --is-ancestor "\$base" "\$tip"/);
-    expect(run).toMatch(/--min-parents=2/);
+    expect(run).toMatch(/merges=\$\(git rev-list --min-parents=2 "\$base\.\.\$tip"\)/);
+    expect(run).toMatch(/\[ -z "\$merges" \] \|\| \{[^}]*exit 1; \}/);
   });
 
   it('пути — по каждому коммиту, без кавычек git, по реестру зон', () => {

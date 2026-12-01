@@ -85,11 +85,16 @@ jobs:
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
     runs-on: ubuntu-latest
+    # Права работы руки — только чтение (свежий читатель #3831): экшен до
+    # запуска агента сам пишет свой токен в .git/config (configureGitAuth,
+    # origin с x-access-token), и у агента с Bash он читался `git remote -v`.
+    # Прежде это был токен Claude App через OIDC с записью в код; теперь
+    # экшену дан github.token этой работы, а он без записи. Запись — только
+    # в hand-write. Сторож: tests/unit/loop-agents-no-token.test.ts.
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      id-token: write
+      contents: read
+      pull-requests: read
+      issues: read
     # Учёт расхода руки — отдельной работой usage-books ниже (аудит 15.10,
     # AC-1): ей нужен исход шага руки и путь файла выполнения, названный
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
@@ -175,6 +180,10 @@ jobs:
           # отказ должен читаться как «ключ», а не «какой из двух».
           # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
           anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}
+          # Токен экшена — github.token работы с правами только на чтение
+          # (см. permissions выше), а не токен Claude App с записью через
+          # OIDC: экшен кладёт его в .git/config, где его видит агент.
+          github_token: ${{ github.token }}
           # --max-turns 60, как у ночного триажа (решение владельца 06.09).
           # Прогон 550 без потолка ушёл на 70 ходов; у соседних рук потолки
           # стояли с самого начала, у этой не было. Потолок может обрезать
@@ -229,8 +238,9 @@ jobs:
             ${{ steps.ctx.outputs.RULES }}
 
             ══ ЧЕМ ЗАКОНЧИТЬ ══
-            Доступа к GitHub у тебя нет: gh и git push работать не будут, и это
-            нарочно — запись делает отдельная работа по твоему выводу.
+            Записи в GitHub у тебя нет: gh и git push работать не будут
+            (токен в рабочей копии только на чтение), и это нарочно —
+            запись делает отдельная работа по твоему выводу.
             Ровно один исход, записанный в .agent-out/hand.json:
             {"action": "pr" | "comment" | "none", "title": "<заголовок PR>", "body": "<текст>"}
               pr      — изменения закоммичены ЛОКАЛЬНО в текущую ветку (без
