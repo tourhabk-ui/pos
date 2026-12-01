@@ -1257,6 +1257,12 @@ withPg('модерация правок тура', () => {
       expect(await onStorefront(tour)).toBe(false);
       expect(await pendingCount(tour)).toBe(1);
 
+      // Конец сезона раньше начала — не сезон (правило seasonDates): запрет остаётся.
+      expect((await change(tour, OP, { season_start: '2027-11-01', season_end: '2027-02-28' })).outcome).toBe('pending');
+      const reversed = (await queue()).find((e) => e.tourId === tour)!;
+      expect(codes(reversed.blockers)).toEqual(['season']);
+      expect((await decide(reversed.id, 'approve', reversed.seen)).outcome).toBe('blocked');
+
       // Владелец дописал сезон в ту же просьбу — запрета нет, публикация проходит.
       expect((await change(tour, OP, { season_start: '2027-06-01', season_end: '2027-09-30' })).outcome).toBe('pending');
       const fixed = (await queue()).find((e) => e.tourId === tour)!;

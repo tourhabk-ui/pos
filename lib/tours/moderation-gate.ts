@@ -24,7 +24,8 @@
  * любой день сезона» календаря не ведёт и сезон ему нужен по определению.
  */
 import { blockerLabel, missingFields, type ReadinessRow } from '@/lib/tours/readiness';
-import { tourDayKey, type ModeratedTourColumn } from '@/lib/tours/moderation';
+import type { ModeratedTourColumn } from '@/lib/tours/moderation';
+import { seasonDates } from '@/lib/tours/season';
 
 export interface TourGap {
   code: string;
@@ -76,9 +77,14 @@ export function profileBlockerLabel(status: string | null): string {
   return `Профиль владельца ${profileStatusWords(status)}. Новый тур публикуется только после одобрения профиля.`;
 }
 
-/** Записаны ли начало и конец сезона — днями календаря. */
+/**
+ * Записан ли сезон — тем же правилом, что у карточки, разметки и дат
+ * (`seasonDates`, lib/tours/season): конец раньше начала, битая дата и номер
+ * месяца без года — сезона нет. Своя проверка пропустила бы перепутанные
+ * даты, и тур ушёл бы агентам с «все даты свободны» (Bugbot #4031).
+ */
 export function seasonRecorded(content: Partial<Record<ModeratedTourColumn, unknown>>): boolean {
-  return tourDayKey(content.season_start) !== null && tourDayKey(content.season_end) !== null;
+  return seasonDates(content.season_start, content.season_end) !== null;
 }
 
 function text(v: unknown): string {

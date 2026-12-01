@@ -11,6 +11,7 @@ import {
   profileStatusWords, readinessOfContent, seasonRecorded, tourModerationGate, type TourGateInput,
 } from '@/lib/tours/moderation-gate';
 import { missingFields } from '@/lib/tours/readiness';
+import { seasonDates } from '@/lib/tours/season';
 
 /** Тур, готовый по правилу готовности, с сезоном. */
 const FULL: TourGateInput['content'] = {
@@ -84,6 +85,16 @@ describe('сезон: новый тур без календаря публику
 
   it('отметки «круглый год» нет: «только в сезон: нет» сезон не заменяет', () => {
     expect(codes(gate({ content: { ...FULL, season_start: null, season_end: null, seasonal_only: false } }).blockers)).toEqual([SEASON_GAP]);
+  });
+
+  it('конец раньше начала, битая дата, месяц без года — не сезон: правило одно с карточкой (seasonDates)', () => {
+    for (const [start, end] of [['2027-11-01', '2027-02-28'], ['2027-02-30', '2027-09-30'], ['06', '09']]) {
+      expect(seasonRecorded({ season_start: start, season_end: end }), `${start}…${end}`).toBe(false);
+      expect(seasonRecorded({ season_start: start, season_end: end })).toBe(seasonDates(start, end) !== null);
+      expect(codes(gate({ content: { ...FULL, season_start: start, season_end: end } }).blockers)).toEqual([SEASON_GAP]);
+    }
+    // Зимний сезон через Новый год — с годами, как в базе, — сезон.
+    expect(seasonRecorded({ season_start: '2026-11-15', season_end: '2027-01-15' })).toBe(true);
   });
 
   it('сезон читается днём календаря из строки базы, формы и объекта времени', () => {
