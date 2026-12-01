@@ -31,7 +31,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 import { PRICE_AT_OPERATOR, priceNumber } from '@/lib/tours/price-label';
-import { chatTourCards } from '@/lib/ai/chat-tour-cards';
+import { chatBookingForm, chatTourCards } from '@/lib/ai/chat-tour-cards';
 import type { TourSuggestion } from '@/lib/ai/booking-intent';
 import { BookingFormCard, TourMiniCard } from '@/app/kuzmich/_KuzmichClient';
 import { BookingWidget, WidgetTourCard } from '@/components/kuzmich/KuzmichWidget';
@@ -95,11 +95,24 @@ describe('цена тура числом на выходе сервера чат
     expect(empty.price_unit).toBe('per_tour');
   });
 
-  it('ответ чата не отдаёт сырые строки читателя', () => {
-    // Запрет, не поиск присутствия: прежние формы ответа не возвращаются.
+  it('форма брони: цена из базы «18000.00» — число, цены нет — null, а не 0', () => {
+    const priced = chatBookingForm(suggestion('18000.00', 'per_person'), { date: '2026-12-20', guests: 3 });
+    expect(priced.tourPrice).toBe(18000);
+    expect(priced).toMatchObject({ priceUnit: 'per_person', prefillDate: '2026-12-20', prefillGuests: 3 });
+    const empty = chatBookingForm(suggestion(null, 'per_tour'), {});
+    expect(empty.tourPrice).toBeNull();
+    expect(empty).toMatchObject({ prefillDate: null, prefillGuests: null });
+    // Та же форма — в карточку брони: цены нет — «цена у оператора», не «0 р.».
+    render(<BookingFormCard data={empty as unknown as React.ComponentProps<typeof BookingFormCard>['data']} onConfirmed={vi.fn()} />);
+    expect(flat(screen.getByText('Итого:').nextElementSibling?.textContent)).toBe(PRICE_AT_OPERATOR);
+  });
+
+  it('ответ чата собирает карточки и форму брони только общими сборками (запрет)', () => {
+    // Запрет, не поиск присутствия: форма и карточки не собираются в роуте
+    // руками — иначе цена снова уходит строкой или нулём мимо проверки выше.
     const src = readFileSync(join(process.cwd(), 'app/api/ai/chat/route.ts'), 'utf8');
-    expect(src).not.toMatch(/tours:\s*tourSuggestions\b/);
-    expect(src).not.toMatch(/tourPrice:\s*bookingFormTour\.base_price\b/);
+    expect(src).not.toMatch(/tours:\s*\[?\.{0,3}tourSuggestions\b/);
+    expect(src).not.toMatch(/\btourPrice\s*:/);
   });
 });
 
@@ -141,6 +154,12 @@ describe('карточка брони в чате /kuzmich: сумма', () => {
     render(<BookingFormCard data={{ ...base, tourPrice: 60000, priceUnit: 'per_person' }} onConfirmed={vi.fn()} />);
     const total = screen.getByText('Итого:').nextElementSibling;
     expect(flat(total?.textContent)).toBe('60 000 р.');
+  });
+
+  it('цена пришла строкой «60000.00» (другой источник, старый сервер в окне выката) — та же сумма, не 0', () => {
+    const data = { ...base, tourPrice: '60000.00' as unknown as number, priceUnit: 'per_person' };
+    render(<BookingFormCard data={data} onConfirmed={vi.fn()} />);
+    expect(flat(screen.getByText('Итого:').nextElementSibling?.textContent)).toBe('60 000 р.');
   });
 });
 
@@ -207,7 +226,10 @@ describe('страница заявки /request', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })));
     const { container } = render(<RequestClient />);
     const text = flat(container.textContent);
+    // Все три шага — дословно: обещание, которого код не держит, не вернётся.
     expect(text).toContain('Заявку видят администратор Ведара и компании на витрине');
+    expect(text).toContain('ИИ подбирает к ней до трёх туров из каталога');
+    expect(text).toContain('Ответ — по телефону, который вы оставили: от оператора или администратора');
     expect(text).toContain('Имя и телефон получат туроператоры — партнёры Ведара, для связи по заявке');
     expect(text).toContain('Срок ответа мы не обещаем');
   });

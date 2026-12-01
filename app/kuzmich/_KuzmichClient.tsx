@@ -6,7 +6,7 @@ import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import ChatText from '@/components/kuzmich/ChatText';
 import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { bookingTotal } from '@/lib/tours/booking-total';
-import { PRICE_AT_OPERATOR, priceWithUnitWordsOrSay } from '@/lib/tours/price-label';
+import { PRICE_AT_OPERATOR, priceNumber, priceWithUnitWordsOrSay } from '@/lib/tours/price-label';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import Image from 'next/image';
@@ -122,8 +122,12 @@ export function BookingFormCard({
 
   // Та же сумма, что запишет сервер (reserve.ts) и выставит QR. Цены нет —
   // суммы нет: `bookingTotal` от null дал бы «0 р.» (§4.0).
-  const total = data.tourPrice === null ? null : bookingTotal({
-    basePrice: data.tourPrice,
+  // Цена — числом и здесь: форма из другого источника или ответ старого
+  // сервера в окне выката могут прислать строку «18000.00», а bookingTotal
+  // строку не читает и дал бы 0.
+  const price = priceNumber(data.tourPrice);
+  const total = price === null ? null : bookingTotal({
+    basePrice: price,
     priceUnit: data.priceUnit,
     participants,
     duration: data.duration,
