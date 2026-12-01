@@ -131,6 +131,21 @@ describe('предел ИИ: база отказала', () => {
     vi.restoreAllMocks();
   });
 
+  it('общий стоп закрыт — DailyBudgetStopped до счёта: место компании не списано (Bugbot #4026)', async () => {
+    vi.resetModules();
+    const tx = vi.fn();
+    vi.doMock('@/lib/database', () => ({ transaction: tx }));
+    const gate = await import('@/lib/ai/daily-spend-gate');
+    gate.configureDailySpendGateForTests({ readSpendToday: async () => 5.4, budgetUsd: () => 5 });
+    const { takeOperatorAiCall } = await import('@/lib/operators/ai-quota');
+    await expect(takeOperatorAiCall('a', 'auto_fill')).rejects.toBeInstanceOf(gate.DailyBudgetStopped);
+    expect(tx).not.toHaveBeenCalled();
+    gate.configureDailySpendGateForTests({ readSpendToday: async () => 0.1, budgetUsd: () => 5 });
+    tx.mockResolvedValueOnce({ ok: true, used: 1, limit: 5 });
+    expect(await takeOperatorAiCall('a', 'auto_fill')).toEqual({ ok: true, used: 1, limit: 5 });
+    expect(tx).toHaveBeenCalledTimes(1);
+  });
+
   it('«не смог проверить» — отказ check_failed и SQLSTATE в лог, а не «можно»', async () => {
     vi.resetModules();
     vi.doMock('@/lib/database', () => ({

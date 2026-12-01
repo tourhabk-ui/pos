@@ -20,9 +20,15 @@
  *
  * У ответа третий исход (§4.0): не смогли проверить — вызова нет, причина
  * в лог, человеку — «попробуйте через минуту», а не «лимит исчерпан».
+ *
+ * Общий дневной стоп проверяется ДО счёта (Bugbot #4026): закрыт — к модели
+ * вызов всё равно не пойдёт, и списывать за него место компании нельзя.
+ * Стоп считает сутки по UTC, предел — по Камчатке: без этой проверки
+ * закрытые UTC-сутки до полудня по Камчатке съедали бы свежий предел.
  */
 import type { PoolClient } from 'pg';
 import { transaction } from '@/lib/database';
+import { assertDailyLlmBudget } from '@/lib/ai/daily-spend-gate';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 
 export type OperatorAiKind = 'auto_fill' | 'pdf_import' | 'photo_tags';
@@ -77,12 +83,17 @@ export async function takeOperatorAiCallOn(
   return { ok: true, used: mine + 1, limit };
 }
 
-/** Засчитать вызов ИИ компании за сегодняшние камчатские сутки. Не бросает. */
+/**
+ * Засчитать вызов ИИ компании за сегодняшние камчатские сутки. Бросает только
+ * `DailyBudgetStopped` — общий стоп закрыт, вызов не засчитан; входы кабинета
+ * уже отвечают на него словами лимита (503).
+ */
 export async function takeOperatorAiCall(
   partnerId: string,
   kind: OperatorAiKind,
   now: number = Date.now(),
 ): Promise<AiQuotaOutcome> {
+  await assertDailyLlmBudget();
   try {
     return await transaction((client) => takeOperatorAiCallOn(client, partnerId, kind, kamchatkaToday(now)));
   } catch (err) {
