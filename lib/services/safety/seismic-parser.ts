@@ -2121,13 +2121,18 @@ function topicKey(ev: SeismicEvent): string {
   return `${ev.alert_type}|${[...ev.affected_zones].sort().join(',')}`;
 }
 
-function citeEvents(events: SeismicEvent[], description: string, link: string): SeismicEvent[] {
+function citeEvents(
+  events: SeismicEvent[],
+  description: string,
+  link: string,
+  kept: ReadonlyMap<SeismicEvent, string> = new Map(),
+): SeismicEvent[] {
   // Период дописывается только если сводка его назвала. Без периода ссылка
   // остаётся в source_url и в описание не подставляется «на всякий случай».
   const period = parseBulletinPeriod(description)?.label ?? null;
   if (!period) return events;
   const source = link.trim();
-  for (const ev of events) ev.description = citeBulletin(ev.description, source || null, period);
+  for (const ev of events) ev.description = citeBulletin(ev.description, source || null, period, kept.get(ev) ?? null);
   return events;
 }
 
@@ -2198,6 +2203,12 @@ const EVENT_DESCRIPTION_MAX = 800;
  * проверка 01.12). Поэтому срок дописывается в описание: «Срок по сообщению
  * МЧС: до середины дня 2 декабря.» — слова самого МЧС, не догадка.
  *
+ * Срок встаёт В НАЧАЛО описания и дописывается ДО хвостов разбора (ревью
+ * Bugbot 01.12): запрет сплава (`attachRiverBan`) и период сводки
+ * (`citeBulletin`) кладут свой текст в конец и ради него режут начало, а
+ * дописка в конец резала бы их хвост — оператор сплава терял бы запрет.
+ * При таком порядке оба шага режут середину, и выживают и срок, и запрет.
+ *
  * Потолка запрета (48 ч) здесь нет: срок назвал автор предупреждения.
  */
 function extendToPostUntil(ev: SeismicEvent, until: { end: Date; phrase: string }, publishedAt: Date): void {
@@ -2206,8 +2217,8 @@ function extendToPostUntil(ev: SeismicEvent, until: { end: Date; phrase: string 
   ev.expires_hours = hours;
   const own = untilWarningMatch(`${ev.title}\n${ev.description}`, publishedAt);
   if (own && own.end.getTime() >= until.end.getTime()) return;
-  const note = ` Срок по сообщению МЧС: ${until.phrase}.`;
-  ev.description = `${ev.description.slice(0, EVENT_DESCRIPTION_MAX - note.length).trimEnd()}${note}`;
+  const note = `Срок по сообщению МЧС: ${until.phrase}.`;
+  ev.description = `${note} ${ev.description}`.slice(0, EVENT_DESCRIPTION_MAX).trimEnd();
 }
 
 /**
@@ -2225,24 +2236,31 @@ export function classifyMchsItems(
   link: string,
   sourcePrefix: string = MCHS_FEED_PREFIX,
 ): SeismicEvent[] {
-  const events = classifyMchsItemsByLine(id, title, description, pubDate, link, sourcePrefix);
   const publishedAt = new Date(pubDate);
-  if (Number.isNaN(publishedAt.getTime())) return events;
-  const until = postUntil(`${title}\n${description}`, publishedAt);
-  if (!until) return events;
-  for (const ev of events) {
-    if ((DATED_WARNING_TYPES as readonly string[]).includes(ev.alert_type)) extendToPostUntil(ev, until, publishedAt);
-  }
-  return events;
+  const until = Number.isNaN(publishedAt.getTime()) ? null : postUntil(`${title}\n${description}`, publishedAt);
+  const extend = (events: SeismicEvent[]): SeismicEvent[] => {
+    if (!until) return events;
+    for (const ev of events) {
+      if ((DATED_WARNING_TYPES as readonly string[]).includes(ev.alert_type)) extendToPostUntil(ev, until, publishedAt);
+    }
+    return events;
+  };
+  return classifyMchsItemsByLine(id, title, description, pubDate, link, sourcePrefix, extend);
 }
 
+/**
+ * Разбор поста по пунктам. `extend` — продление сроком из всего поста; оно
+ * зовётся ДО хвостов разбора (запрет сплава, период сводки) на каждом пути
+ * выхода, чтобы хвосты не срезали срок, а срок — хвосты (см. extendToPostUntil).
+ */
 function classifyMchsItemsByLine(
   id: string,
   title: string,
   description: string,
   pubDate: string,
   link: string,
-  sourcePrefix: string = MCHS_FEED_PREFIX,
+  sourcePrefix: string,
+  extend: (events: SeismicEvent[]) => SeismicEvent[],
 ): SeismicEvent[] {
   const whole = classifyMchsItem(id, title, description, pubDate, link, sourcePrefix);
 
@@ -2261,7 +2279,7 @@ function classifyMchsItemsByLine(
   // не доходили вовсе (плоское сохранение стояло с пометкой «построчный разбор
   // — следующий шаг, когда накопятся образцы»; второй образец принёс владелец).
   const mintur = isMinturBulletin(`${title} ${description}`);
-  if (title.trim() !== '' && !mintur) return citeEvents(whole ? [whole] : [], description, link);
+  if (title.trim() !== '' && !mintur) return citeEvents(extend(whole ? [whole] : []), description, link);
 
   const items = mintur ? minturSummaryItems(description) : splitSummaryItems(description);
   // Короче трёх пунктов — не суточная сводка. Но одна строка «не приближаться
@@ -2269,7 +2287,7 @@ function classifyMchsItemsByLine(
   // иначе запрет теряется, потому что не набрал порог «три темы».
   if (items.length < (mintur ? 2 : 3)) {
     const extras = items.flatMap((item) => approachIfUnclassified(id, item, pubDate, link, sourcePrefix));
-    return citeEvents(withoutCoarseVolcanoBan(whole, extras), description, link);
+    return citeEvents(extend(withoutCoarseVolcanoBan(whole, extras)), description, link);
   }
 
   // Тема = тип + зоны. Совпали — оставляем строгую: пеплопад с рекомендацией
@@ -2343,11 +2361,11 @@ function classifyMchsItemsByLine(
   // «открыто» законно не классифицируются, порог «≥2 темы» здесь не о том.
   if (byTopic.size < (mintur ? 1 : 2)) {
     const extras = items.flatMap((item) => approachIfUnclassified(id, item, pubDate, link, sourcePrefix));
-    return citeEvents(withoutCoarseVolcanoBan(whole, extras), description, link);
+    return citeEvents(extend(withoutCoarseVolcanoBan(whole, extras)), description, link);
   }
-  const out = [...byTopic.values()];
-  if (mintur) attachRiverBan(items, out);
-  return citeEvents(out, description, link);
+  const out = extend([...byTopic.values()]);
+  const bans = mintur ? attachRiverBan(items, out) : new Map<SeismicEvent, string>();
+  return citeEvents(out, description, link, bans);
 }
 
 /** Запрет сплава по рекам: «сплавы на рафтах … необходимо исключить». */
@@ -2370,13 +2388,17 @@ const RIVER_BAN = /сплав|рафт/;
  *
  * Паводка в сводке нет — запрету не к чему прикладываться, и события не
  * меняются: выдумывать ему реку нельзя.
+ *
+ * Возвращает события, получившие запрет, и его текст: следующий шаг (период
+ * сводки) режет место перед запретом, а не сам запрет.
  */
-function attachRiverBan(items: string[], events: SeismicEvent[]): void {
+function attachRiverBan(items: string[], events: SeismicEvent[]): Map<SeismicEvent, string> {
+  const kept = new Map<SeismicEvent, string>();
   const ban = items.find((it) => {
     const t = it.toLowerCase();
     return RIVER_BAN.test(t) && addressesTouristsWithBan(t);
   });
-  if (!ban) return;
+  if (!ban) return kept;
   const floods = events.filter((ev) => ev.alert_type === 'flood');
   const zoned = floods.filter((ev) => ev.affected_zones.length > 0);
   for (const ev of zoned.length > 0 ? zoned : floods) {
@@ -2385,7 +2407,9 @@ function attachRiverBan(items: string[], events: SeismicEvent[]): void {
       // Обрезается описание, а не запрет: без него весь смысл приложения пропал бы.
       ev.description = `${ev.description.slice(0, Math.max(0, 799 - ban.length))} ${ban}`.trim();
     }
+    if (ev.description.endsWith(ban)) kept.set(ev, ban);
   }
+  return kept;
 }
 
 /**
