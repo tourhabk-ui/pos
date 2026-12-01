@@ -26,6 +26,7 @@
 import { locationTypeLabel } from '@/lib/places/location-types';
 import { difficultyLabel } from '@/lib/tours/labels';
 import type { TourGap } from '@/lib/tours/moderation-gate';
+import type { SimilarTour } from '@/lib/tours/similar-words';
 
 /** Колонки тура, которые идут на витрину через проверку. */
 export const MODERATED_TOUR_COLUMNS = [
@@ -452,4 +453,6 @@ export interface PendingTourEdit {
   blockers: TourGap[];
   /** Статус профиля владельца, как записан. */
   profileStatus: string | null;
+  /** До трёх похожих туров (#3959); null — не прочитано. */
+  similar: SimilarTour[] | null;
 }
