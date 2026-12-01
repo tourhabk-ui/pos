@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { handleAliceTours, type FetchTours } from '@/lib/alice/tours-skill';
+import { OFFER_ORDER_NOTE_TURNS_SHORT_RU } from '@/lib/tours/offer-order';
 import type { AliceRequest } from '@/lib/alice/types';
 import type { MarketplaceTourRow, MarketplaceToursResult } from '@/lib/search/tour-search';
 
@@ -226,6 +227,9 @@ describe('несколько продавцов — компания, прави
     expect(res.response.text).toContain('1) Вулкан Горелый — Компания А —');
     expect(res.response.text).toContain('2) Вулкан Горелый — Компания Б —');
     expect(res.response.text).toContain('Место в списке не продаётся.');
+    // #3988: список каталога идёт кругом компаний — правило вслух называет круг.
+    expect(res.response.text).toContain(OFFER_ORDER_NOTE_TURNS_SHORT_RU);
+    expect(OFFER_ORDER_NOTE_TURNS_SHORT_RU).toMatch(/компании идут по очереди, по одному туру/);
   });
 
   it('«подешевле» — правило называет выбор туриста, а не жребий', async () => {
