@@ -74,6 +74,11 @@ describe('site-audit: только чтение', () => {
     expect(WF).toMatch(/lighthouse@12[^\n]*\n(?:[^\n]*\\\n)*[^\n]*--emulatedUserAgent="\$LH_UA"/);
   });
 
+  it('страницы Lighthouse из маркера (lhPages) доходят до скрипта', () => {
+    expect(WF).toMatch(/LHX=\$\(python3 -c [^\n]*\.get\("lhPages",\[\]\)/);
+    expect(WF).toMatch(/--lh-pages \/tmp\/lh-pages\.txt --lh-extra "\$LHX"/);
+  });
+
   it('маркер называет домен без схемы', () => {
     expect(MARKER.host).toMatch(/^[a-z0-9.-]+\.[a-z]{2,}$/);
     expect(MARKER.maxPages ?? 60).toBeLessThanOrEqual(200);

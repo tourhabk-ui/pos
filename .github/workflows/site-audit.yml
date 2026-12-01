@@ -54,11 +54,12 @@ jobs:
           LINKS=$(python3 -c 'import json,os;print(json.load(open(os.environ["MARKER"])).get("linkChecks",120))')
           CENSUS=$(python3 -c 'import json,os;print(int(json.load(open(os.environ["MARKER"])).get("census",0)))')
           UAK=$(python3 -c 'import json,os;print(json.load(open(os.environ["MARKER"])).get("ua","default"))')
+          LHX=$(python3 -c 'import json,os;print(",".join(json.load(open(os.environ["MARKER"])).get("lhPages",[])))')
           echo "хост: $HOST · страниц до $MAXP · проверок ссылок до $LINKS · перепись sitemap до $CENSUS · UA $UAK"
           set -o pipefail
           python3 scripts/site-audit.py --host "$HOST" --max-pages "$MAXP" --link-checks "$LINKS" \
             --sitemap-census "$CENSUS" --ua "$UAK" --census-md /tmp/site-audit-census.md \
-            --json /tmp/site-audit.json --lh-pages /tmp/lh-pages.txt | tee /tmp/site-audit.md
+            --json /tmp/site-audit.json --lh-pages /tmp/lh-pages.txt --lh-extra "$LHX" | tee /tmp/site-audit.md
 
       - name: Lighthouse (мобильный)
         id: lh
