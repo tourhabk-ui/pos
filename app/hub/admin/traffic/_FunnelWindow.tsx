@@ -27,6 +27,20 @@ import VisitsBreakdown from './_VisitsBreakdown';
 type Range = 'today' | 'yesterday' | '7d' | '30d';
 type Selection = { range: Range } | { date: string };
 
+/**
+ * Строка «все заявки» рядом с воронкой туров (#3951). Ноль и «не сосчитано»
+ * — разные слова (§4.0). Виды кроме брони тура пишутся с выката #3951:
+ * окно раньше показывает только брони тура.
+ */
+export function AllRequestsLine({ n }: { n: number | null }) {
+  return (
+    <p className="text-xs text-[var(--text-secondary)]">
+      Все заявки за окно, всех видов: <b>{n === null ? 'не сосчитано' : n.toLocaleString('ru-RU')}</b>
+      {' '}— брони туров и заявки на жильё, подбор, поездку, машину, прокат и места, без ваших и тестовых. Виды кроме брони тура считаются с того дня, как учёт заработал (дата — в сводке суток).
+    </p>
+  );
+}
+
 interface Counts {
   visits: number | null; tour_views: number | null; booking_starts: number | null;
   leads: number | null; bookings: number | null; paid: number | null;
@@ -37,6 +51,12 @@ interface Report {
     partial: boolean; visitor_unit: 'people' | 'visitor_days';
   };
   counts: Counts;
+  /**
+   * Все заявки всех видов за окно (#3951): брони тура и записанные заявки
+   * жилья, подбора, поездки, машины, проката и мест. null — замер не удался;
+   * нет поля — прежний ответ.
+   */
+  all_requests?: number | null;
   bot_views: number | null;
   /** Люди — в counts.visits. Рядом: боты, свои, ИИ. null — замер не удался. */
   visit_aside?: { bots: number; selfs: number; ai: number } | null;
@@ -280,6 +300,7 @@ export default function FunnelWindow() {
           {visitsOpen && <VisitsBreakdown query={query} onClose={() => setVisitsOpen(false)} />}
 
           <div className="mt-3 space-y-1">
+            {r.all_requests !== undefined && <AllRequestsLine n={r.all_requests} />}
             <p className="text-xs text-[var(--text-secondary)]">
               {r.verdict_state === 'broken_link' && r.verdict
                 ? `${r.verdict.title}. ${r.verdict.suggestion}`

@@ -14,6 +14,7 @@ import { pruneRejectedGenres, type PruneResult } from '@/lib/services/safety/ale
 import { capDatedWarnings, type DatedCapResult } from '@/lib/services/safety/dated-warning-cap';
 import { holdParkClosures, type ParkHoldResult } from '@/lib/services/safety/park-closure-hold';
 import { parkClosureKinds } from '@/lib/services/safety/park-season';
+import { ALERT_LINE_WITH_QUAKE_DEPTH_SQL } from '@/lib/safety/quake-depth';
 import { applyParkReopenings, markParkStatusUnknown, type ParkReopeningResult, type ParkStatusUnknownResult } from '@/lib/services/safety/park-reopening';
 import { sameParksParam, sameParksSql } from '@/lib/services/safety/push-same-kind';
 import { ingestFirmsWildfires } from '@/lib/services/safety/wildfire-firms';
@@ -373,7 +374,10 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           -- Закрытие парка, красное по опасности из описания (#3607): строка
           -- тревоги называет эту опасность словами источника. Заголовок
           -- «маршруты закрыты на зимний сезон» красного не объясняет.
-          CASE WHEN hz.phrase IS NOT NULL THEN ea.title || ': ' || hz.phrase ELSE ea.title END AS title,
+          -- Землетрясение с записанной глубиной очага (#3904, 30.11) — тем же
+          -- способом: «…: глубина очага 40 км». Заголовок называет только
+          -- расстояние до эпицентра.
+          CASE WHEN hz.phrase IS NOT NULL THEN ea.title || ': ' || hz.phrase ELSE ${ALERT_LINE_WITH_QUAKE_DEPTH_SQL} END AS title,
           ea.severity,
           -- Пришёл ли алерт только по зоне края (решение владельца 03.10,
           -- #2195): зональный уровня 2 даёт жёлтый, а не красный.

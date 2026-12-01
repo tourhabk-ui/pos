@@ -17,7 +17,8 @@
  * без неё не проходит (tests/unit/pd-consent-registry.test.ts).
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
 import { Send, CheckCircle2 } from 'lucide-react';
@@ -67,6 +68,14 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
   // не выдался: заявка принята, но переписки на сайте не будет.
   const [links, setLinks] = useState<{ page: string | null; max: string | null }>({ page: null, max: null });
   const [busy, setBusy] = useState<BusyState>(undefined);
+  // Маяк воронки (#3951): первое касание заявки хозяину — stay_request_start,
+  // один раз за показ. Фокус или изменение поля, не прокрутка над формой.
+  const started = useRef(false);
+  const markStart = () => {
+    if (started.current) return;
+    started.current = true;
+    funnelBeacon('stay_request_start', accommodationId);
+  };
   // Глубокая ссылка агента: ?date= (или check_in) &check_out=&guests=
   // (или participants/passengers) — форма открывается заполненной (разбор 01.11).
   useEffect(() => {
@@ -168,7 +177,7 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} onFocusCapture={markStart} onChangeCapture={markStart} className="space-y-3">
       <div>
         <p className="text-sm font-semibold text-[var(--text-primary)]">Заявка владельцу</p>
         {/* Владелец 10.10, вопрос гостя «где MAX?»: кнопки по номеру в MAX не
