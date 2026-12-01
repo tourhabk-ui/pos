@@ -107,9 +107,10 @@ export const GATES: Record<string, Gate> = {
   // меняется; администратор и гид — вне квоты кабинета.
   'app/api/hub/operator/upload/route.ts': { seat: 'team', resolvedIn: 'lib/operators/cabinet-quotas.ts' },
   'app/api/upload/tour-photo/route.ts': { seat: 'team', resolvedIn: 'lib/operators/cabinet-quotas.ts' },
-  'app/api/hub/operator/tours/import-pdf/route.ts': {
-    seat: 'user', why: 'разбор PDF в поля формы, ничего не пишет; тур создаёт роут с правом can_edit_prices',
-  },
+  // #3961 шаг 3: разбор PDF зовёт модель, и её вызов засчитывается компании
+  // (дневной предел ИИ) — кабинет ищется общим резолвером. Тур по-прежнему
+  // создаёт роут с правом can_edit_prices; сам разбор ничего не пишет.
+  'app/api/hub/operator/tours/import-pdf/route.ts': { seat: 'team' },
   'app/api/ai/booking-intake/route.ts': {
     seat: 'user', why: 'разбор текста заявки в поля, ничего не пишет; бронь создаёт роут ручной брони',
   },
