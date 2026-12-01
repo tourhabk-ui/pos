@@ -26,7 +26,7 @@ import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
-import PhotoCredit, { creditFor } from '@/components/places/PhotoCredit';
+import PhotoCredit, { creditFor, creditLine } from '@/components/places/PhotoCredit';
 import { PlaceMapNote } from '@/components/places/PlaceMapNote';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { placeFaq } from '@/lib/places/place-faq';
@@ -345,6 +345,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     officialTerms: officialTermsForPlace(slug),
   });
 
+  const heroCredit = creditFor(currentPhoto, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto);
+
   return (
     <>
       <Header overPhoto />
@@ -363,6 +365,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         images={place.images as string[]}
         facts={heroFacts}
         onCurrentChange={setCurrentPhoto}
+        // Подпись автора кадра на экране: на телефоне — под снимком, рядом с
+        // родом места; на широком экране она ниже, как и была.
+        credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
+        captionFor={(src) => creditLine(creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto))}
       />
 
       {/* Прямой ответ на вопрос из выдачи — первым абзацем под героем, с
@@ -402,14 +408,11 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           Автора кадра не знаем — имени нет, имя героя ему не приписываем.
           С 15.10 у кадра галереи и его лицензия со страницей файла: снимку
           Commons одного имени мало (components/places/PhotoCredit). */}
-      {(() => {
-        const credit = creditFor(currentPhoto, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto);
-        return credit ? (
-          <div className="mx-auto w-full max-w-3xl px-4 lg:max-w-6xl lg:px-6">
-            <PhotoCredit {...credit} />
-          </div>
-        ) : null;
-      })()}
+      {heroCredit && (
+        <div className="mx-auto hidden w-full max-w-3xl px-4 lg:block lg:max-w-6xl lg:px-6">
+          <PhotoCredit {...heroCredit} />
+        </div>
+      )}
 
       {/* Action bar: navigate, bookmark, share, weather.
           Полноширинный липкий бар — намеренно вне сетки ниже: он относится ко

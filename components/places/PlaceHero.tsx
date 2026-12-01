@@ -2,10 +2,12 @@
 
 import Link from 'next/link';
 import { ArrowLeft, Copy, Check, Images } from 'lucide-react';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { LOCATION_TYPE_LABELS } from './types';
 import { RouteGradientPlaceholder } from '@/components/routes/RouteGradientPlaceholder';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
+import { PhotoLightbox } from '@/components/shared/PhotoLightbox';
+import { photoSrc } from '@/lib/images/variant';
 
 interface Props {
   placeId: string;
@@ -37,11 +39,25 @@ interface Props {
    * автора именно его (04.10, владелец: «если фото Ильи — то и подпись его»).
    */
   onCurrentChange?: (src: string | null) => void;
+  /**
+   * Подпись автора кадра на экране. На телефоне стоит под снимком в одной
+   * строке с родом места; на широком экране её рисует карточка под героем,
+   * как и прежде (здесь она скрыта).
+   */
+  credit?: ReactNode;
+  /**
+   * Подпись кадра по адресу — для просмотрщика на весь экран. Нет подписи —
+   * null. Подпись автора там обязательна, если автор известен.
+   */
+  captionFor?: (src: string) => string | null;
 }
 
-export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange }: Props) {
+export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange, credit, captionFor }: Props) {
   const [copied, setCopied] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
+  // Просмотрщик на весь экран: номер кадра, с которого открыт, или null.
+  const [viewerAt, setViewerAt] = useState<number | null>(null);
+  const viewerIdx = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const label = LOCATION_TYPE_LABELS[locationType ?? 'other'] ?? 'Место';
   const imgSrc = photoUrl ?? (photoCount > 0 ? `/api/images/route/${placeId}` : null);
@@ -91,8 +107,37 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
     setCurrentIdx(idx);
   }
 
+  /** Закрыли просмотрщик — лента под ним встаёт на кадр, где остановились. */
+  function closeViewer() {
+    const el = scrollRef.current;
+    const i = viewerIdx.current;
+    setViewerAt(null);
+    setCurrentIdx(i);
+    if (el && el.clientWidth > 0) el.scrollTo?.({ left: i * el.clientWidth });
+  }
+
+  /**
+   * Нажатие на снимок открывает его на весь экран. Кнопка лежит поверх кадра
+   * (а не оборачивает его): кадр остаётся обычной картинкой с alt, а сама
+   * кнопка доступна с клавиатуры — Tab, Enter, пробел.
+   */
+  function opener(i: number) {
+    return (
+      <button
+        type="button"
+        onClick={() => { viewerIdx.current = i; setViewerAt(i); }}
+        aria-label={gallery.length > 1 ? `Открыть фото ${i + 1} из ${gallery.length} на весь экран` : 'Открыть фото на весь экран'}
+        className="absolute inset-0 z-[2] cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[var(--accent)]"
+      />
+    );
+  }
+
   return (
-    <div className="relative w-full overflow-hidden bg-[var(--bg-hover)]" style={{ height: 'clamp(320px, 62vh, 560px)' }}>
+    <div className="relative w-full lg:h-[clamp(320px,62vh,560px)] lg:overflow-hidden lg:bg-[var(--bg-hover)]">
+
+      {/* Снимок. До lg — отдельный блок фиксированной высоты, название под ним
+          (новая мобильная карточка); от lg — как раньше, на всю высоту героя. */}
+      <div className="relative h-[320px] w-full overflow-hidden bg-[var(--bg-hover)] lg:absolute lg:inset-0 lg:h-auto">
 
       {/* Photo / Gallery */}
       {isGallery ? (
@@ -105,11 +150,15 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
           {gallery.map((src, i) => (
             <div key={i} className="flex-shrink-0 w-full snap-start relative h-full">
               <HeroPhoto src={src} alt={`${name} ${i + 1}`} objectPosition="50% 50%" priority={i === 0} onError={() => markBroken(src)} />
+              {opener(i)}
             </div>
           ))}
         </div>
       ) : gallery.length === 1 ? (
-        <HeroPhoto src={gallery[0]} alt={name} objectPosition="50% 50%" onError={() => markBroken(gallery[0])} />
+        <>
+          <HeroPhoto src={gallery[0]} alt={name} objectPosition="50% 50%" onError={() => markBroken(gallery[0])} />
+          {opener(0)}
+        </>
       ) : (
         <RouteGradientPlaceholder title={name} locationType={locationType} className="w-full h-full" showLabel={false} />
       )}
@@ -124,18 +173,24 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
         подложка нижней трети с нелинейной кривой. Текст всегда лежит на
         своём фоне, а не на удачном месте фотографии.
       */}
-      <div className="absolute inset-0 bg-black/15 pointer-events-none" />
+      {/* На телефоне снимок чистый: затемнение низа нужно только широкому
+          экрану, где название лежит на фото; сверху — лёгкая тень под шапку. */}
+      <div className="hidden lg:block absolute inset-0 bg-black/15 pointer-events-none" />
       <div
-        className="absolute inset-x-0 bottom-0 h-2/3 pointer-events-none"
+        className="hidden lg:block absolute inset-x-0 bottom-0 h-2/3 pointer-events-none"
         style={{
           background:
             'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.72) 28%, rgba(0,0,0,0.35) 62%, rgba(0,0,0,0) 100%)',
         }}
       />
+      <div
+        className="lg:hidden absolute inset-x-0 top-0 h-[70px] pointer-events-none"
+        style={{ background: 'linear-gradient(to bottom, rgba(13,17,23,0.55), transparent)' }}
+      />
 
       {/* Dot indicators for gallery */}
       {isGallery && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 flex gap-1.5 z-20">
+        <div className="absolute bottom-3 lg:bottom-auto lg:top-4 left-1/2 -translate-x-1/2 flex gap-1.5 z-20 pointer-events-none">
           {gallery.map((_, i) => (
             <div key={i} className={`rounded-full transition-all duration-200 ${
               i === currentIdx ? 'w-4 h-1.5 bg-white' : 'w-1.5 h-1.5 bg-white/40'
@@ -145,7 +200,7 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
       )}
 
       {/* Top bar */}
-      <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-20 pb-4 z-20">
+      <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-20 pb-4 z-20 pointer-events-none [&>*]:pointer-events-auto">
         <Link
           href="/routes?kind=place"
           className="inline-flex items-center gap-1.5 text-sm text-white/90 bg-black/50 px-3 py-1.5 rounded-full border border-white/15 hover:bg-black/70 transition-colors"
@@ -171,31 +226,48 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
           </button>
 
           {(isGallery ? gallery.length : photoCount) > 1 && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-white/80 bg-black/40 px-2.5 py-1.5 rounded-full border border-white/15">
-              <Images className="w-3.5 h-3.5" />
-              {isGallery ? `${currentIdx + 1}/${gallery.length}` : photoCount}
-            </span>
+            isGallery ? (
+              <button
+                type="button"
+                onClick={() => { viewerIdx.current = currentIdx; setViewerAt(currentIdx); }}
+                aria-label={`Все фото: ${currentIdx + 1} из ${gallery.length}`}
+                className="inline-flex items-center gap-1.5 text-xs text-white/80 bg-black/40 px-2.5 py-1.5 rounded-full border border-white/15"
+              >
+                <Images className="w-3.5 h-3.5" />
+                {`${currentIdx + 1}/${gallery.length}`}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs text-white/80 bg-black/40 px-2.5 py-1.5 rounded-full border border-white/15">
+                <Images className="w-3.5 h-3.5" />
+                {photoCount}
+              </span>
+            )
           )}
         </div>
       </div>
 
-      {/* Bottom overlay: type + name + coords */}
-      <div className="absolute bottom-0 left-0 right-0 px-4 pb-5 z-10 pointer-events-none lg:px-6">
+      </div>
+
+      {/* Название, род и подпись автора. До lg — ПОД снимком (чистое фото без
+          текста поверх); от lg — как раньше, поверх фото внизу героя. */}
+      <div className="relative px-4 pt-3 pb-1 lg:absolute lg:bottom-0 lg:left-0 lg:right-0 lg:z-10 lg:px-6 lg:pt-0 lg:pb-5 lg:pointer-events-none">
         {/* Ширина та же, что у сетки карточки ниже (_PlaceDetailClient):
             иначе на широком экране имя места висит по центру, а текст под ним
             начинается левее — разъезд, который читается как небрежность. */}
         <div className="max-w-3xl lg:max-w-6xl mx-auto">
-          {/* Род места — надзаголовок, а не оранжевая плашка.
-              Плашка спорила по яркости с кнопкой «Навигация» в двухстах
-              пикселях ниже: акцент, употреблённый дважды подряд, перестаёт
-              быть акцентом. Типографика справляется тут лучше цвета. */}
-          <p className="mb-2 text-[13px] font-semibold text-white/80">
-            {label}
-          </p>
+          {/* Род места — надзаголовок, а не оранжевая плашка (на широком экране
+              спорила по яркости с кнопкой «Навигация»). На телефоне — акцентный
+              капс, справа подпись автора снимка: автор виден сразу под фото. */}
+          <div className="flex items-baseline justify-between gap-3 lg:block">
+            <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--accent)] lg:mb-2 lg:text-[13px] lg:leading-[inherit] lg:font-semibold lg:normal-case lg:tracking-normal lg:text-white/80">
+              {label}
+            </p>
+            {credit && <div className="lg:hidden min-w-0 [&>div]:pt-0">{credit}</div>}
+          </div>
 
           <h1
-            className="text-[36px] leading-[1.1] sm:text-5xl md:text-[56px] md:leading-[1.08] font-bold text-white"
-            style={{ fontFamily: 'var(--font-playfair)', textShadow: '0 2px 24px rgba(0,0,0,0.45)' }}
+            className="mt-0.5 text-[30px] leading-[1.1] sm:text-[36px] lg:mt-0 lg:text-[56px] lg:leading-[1.08] font-bold text-[var(--text-primary)] lg:text-white lg:[text-shadow:0_2px_24px_rgba(0,0,0,0.45)]"
+            style={{ fontFamily: 'var(--font-playfair)' }}
           >
             {heading ?? name}
           </h1>
@@ -204,17 +276,37 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
               Пузырьки-«стекляшки» на фото складывались в нашлёпки; здесь
               работает та же типографика, что и в заголовке. */}
           {facts && facts.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 lg:mt-4 lg:gap-y-2">
               {facts.slice(0, 3).map((f) => (
                 <span key={f.label} className="flex items-baseline gap-2">
-                  <span className="text-xs text-white/70">{f.label}</span>
-                  <span className="text-sm font-semibold text-white/95">{f.value}</span>
+                  <span className="text-xs text-[var(--text-muted)] lg:text-white/70">{f.label}</span>
+                  <span className="text-sm font-semibold text-[var(--text-primary)] lg:text-white/95">{f.value}</span>
                 </span>
               ))}
             </div>
           )}
         </div>
       </div>
+
+      {viewerAt !== null && gallery.length > 0 && (
+        <PhotoLightbox
+          images={gallery.map((g) => photoSrc(g, 1280))}
+          thumbnails={gallery.map((g) => photoSrc(g, 320))}
+          alt={name}
+          startIdx={Math.min(viewerAt, gallery.length - 1)}
+          onClose={closeViewer}
+          onIndexChange={(i) => { viewerIdx.current = i; }}
+          captions={gallery.map((g) => {
+            const line = captionFor?.(g) ?? null;
+            return line ? `${name}\n${line}` : name;
+          })}
+          counter
+          closeOnBack
+          // SOS-бар страницы (z-100) остаётся поверх просмотрщика — снимок и
+          // миниатюры не должны уходить под него.
+          bottomInset="calc(env(safe-area-inset-bottom) + 64px)"
+        />
+      )}
     </div>
   );
 }
