@@ -15,6 +15,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 import AvailabilityCalendar, { SLOTS_TIMEOUT_MS, type CalendarLoadState } from '@/components/routes/AvailabilityCalendar';
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
+import TourDateField from '@/components/marketplace/TourDateField';
 
 function futureDate(daysAhead: number): string {
   const d = new Date();
@@ -105,6 +106,34 @@ describe('календарь: три исхода загрузки дат', () =
     slotsAnswer({ 7: [], 8: 'network' });
     render(<AvailabilityCalendar offers={[offer(7), offer(8)]} />);
     expect(await screen.findByText(FAILED_TEXT)).toBeInTheDocument();
+  });
+});
+
+describe('ручной ввод обещан только там, где он есть', () => {
+  it('страница маршрута (без onLoadState): строка о сбое без «укажите день вручную»', async () => {
+    slotsAnswer({ 7: 500 });
+    render(<AvailabilityCalendar offers={[offer(7)]} />);
+    const line = await screen.findByText(FAILED_TEXT);
+    expect(line.textContent).toBe('Не смогли загрузить свободные даты.');
+  });
+
+  it('форма (с onLoadState): строка о сбое зовёт указать день вручную', async () => {
+    slotsAnswer({ 7: 500 });
+    render(<AvailabilityCalendar offers={[offer(7)]} onLoadState={() => {}} />);
+    expect((await screen.findByText(FAILED_TEXT)).textContent).toMatch(/Укажите день вручную/);
+  });
+});
+
+describe('поле даты: режим принадлежит туру', () => {
+  it('сменили тур после сбоя — ручное поле прошлого тура не остаётся, календарь нового тура рисуется', async () => {
+    slotsAnswer({ 7: 500, 8: [{ date: futureDate(10), free_slots: 3 }] });
+    const { rerender } = render(<TourDateField tourId={7} value="" onChange={() => {}} />);
+    await screen.findByText(FAILED_TEXT);
+    expect(document.querySelector('input[name="booking_date"]')).not.toBeNull();
+
+    rerender(<TourDateField tourId={8} value="" onChange={() => {}} />);
+    expect(await screen.findByRole('group', { name: 'Доступные даты' })).toBeInTheDocument();
+    expect(document.querySelector('input[name="booking_date"]')).toBeNull();
   });
 });
 

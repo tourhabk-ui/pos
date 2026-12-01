@@ -64,7 +64,17 @@ export default function TourDateField({ tourId, tourTitle, value, onChange, inpu
    * смогли загрузить (#3990); manual — так решил турист. При empty и failed
    * ручной ввод стоит сразу: заявку можно оставить и без календаря.
    */
-  const [mode, setMode] = useState<'calendar' | 'empty' | 'failed' | 'manual'>('calendar');
+  // Режим принадлежит туру: сменили тур (кабинет агента) — режим прошлого
+  // тура («дат нет», «не смогли») к новому не переходит, календарь заново.
+  type Mode = 'calendar' | 'empty' | 'failed' | 'manual';
+  const [modeOf, setModeOf] = useState<{ tourId: number; mode: Mode }>({ tourId, mode: 'calendar' });
+  const mode: Mode = modeOf.tourId === tourId ? modeOf.mode : 'calendar';
+  const setMode = useCallback((next: Mode | ((m: Mode) => Mode)) => {
+    setModeOf(prev => {
+      const cur: Mode = prev.tourId === tourId ? prev.mode : 'calendar';
+      return { tourId, mode: typeof next === 'function' ? next(cur) : next };
+    });
+  }, [tourId]);
 
   // offers — в зависимостях эффекта календаря: новый массив на каждый рендер
   // зациклил бы перезапрос слотов.
@@ -73,15 +83,15 @@ export default function TourDateField({ tourId, tourTitle, value, onChange, inpu
     [tourId, tourTitle],
   );
 
-  const handleEmpty = useCallback(() => setMode(m => (m === 'manual' ? m : 'empty')), []);
+  const handleEmpty = useCallback(() => setMode(m => (m === 'manual' ? m : 'empty')), [setMode]);
   const handleLoadState = useCallback((state: CalendarLoadState) => {
     if (state === 'failed') setMode(m => (m === 'manual' ? m : 'failed'));
     onCalendarState?.(state);
-  }, [onCalendarState]);
+  }, [onCalendarState, setMode]);
   const toManual = useCallback(() => {
     setMode('manual');
     onCalendarState?.('manual');
-  }, [onCalendarState]);
+  }, [onCalendarState, setMode]);
 
   const manualInput = (
     <input

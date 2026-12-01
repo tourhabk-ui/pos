@@ -266,7 +266,11 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
   if (load === 'failed') {
     return (
       <p className="text-sm text-[var(--text-secondary)] py-2" role="status" data-calendar-state="failed">
-        Не смогли загрузить свободные даты. Укажите день вручную — оператор подтвердит его в ответ на заявку.
+        Не смогли загрузить свободные даты.
+        {/* Ручной ввод обещаем, только где он есть: его показывает владелец
+            экрана, который слушает onLoadState (форма заявки). На странице
+            маршрута поля даты нет — там строка кончается на сбое. */}
+        {onLoadState && ' Укажите день вручную — оператор подтвердит его в ответ на заявку.'}
       </p>
     );
   }
