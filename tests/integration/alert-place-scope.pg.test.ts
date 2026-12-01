@@ -38,7 +38,7 @@ import { KRAI_COMMANDER_ZONE, KRAI_KORYAK_ZONE } from '@/lib/safety/krai-far';
 import { KURIL_NORTH_ZONE } from '@/lib/safety/kuril-north';
 import { MARINE_ALERT_SQL, isMarineAlert } from '@/lib/safety/marine-alert';
 import { inlandPointSql, isInlandPoint } from '@/lib/safety/marine-inland';
-import { isOnshoreEpicentre } from '@/lib/safety/quake-onshore';
+import { isOnshoreEpicentre, onshoreEpicentreSql } from '@/lib/safety/quake-onshore';
 import { classifyMchsItem, classifyMessage, mchs_zones } from '@/lib/services/safety/seismic-parser';
 import { meteoalertEvents } from '@/lib/services/safety/meteoalert';
 import { ZONE_CENSUS_SQL, summarizeZoneCensus, zoneProbes, type ZoneCensusRow } from '@/lib/places/zone-census';
@@ -474,6 +474,30 @@ withPg('кого накрывает предупреждение', () => {
       expect(await coveredBy(quake)).toEqual([]);
     } finally {
       await pool.query(`DELETE FROM external_alerts WHERE id::text = $1`, [tsunami]);
+    }
+  });
+
+  it('у самого берега — «не знаем», лестница: ML 6.8 в городе на набережной — 4 ч назад красит', async () => {
+    expect(isOnshoreEpicentre(CITY.lat, CITY.lng)).toBe(false);
+    const id = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.8 у берега — 4 ч назад (тест)', zones: ['avachinsky'],
+      lat: CITY.lat, lng: CITY.lng, magnitude: 6.8, depthKm: 10, createdAgoHours: 4,
+    });
+    expect(await coveredBy(id)).toContain(CITY.id);
+  });
+
+  it('сервер судит «эпицентр на суше» так же, как isOnshoreEpicentre', async () => {
+    const pts: Array<[number | null, number | null]> = [
+      [NORTH_60.lat, NORTH_60.lng], [NEAR_20.lat, NEAR_20.lng], [CITY.lat, CITY.lng], [53.905, 158.07],
+      [52.5, 160.5], [54.3, 161.0], [56.06, 160.64], [null, null], [53.9, null],
+      // Края клеток: целые пятые доли градуса.
+      [53.8, 158.0], [54.0, 158.2], [56.2, 160.4],
+    ];
+    for (const [lat, lng] of pts) {
+      const { rows } = await pool.query<{ v: boolean }>(
+        `SELECT ${onshoreEpicentreSql('$1::numeric(10,7)', '$2::numeric(11,7)')} AS v`, [lat, lng],
+      );
+      expect(rows[0].v, `${lat},${lng}`).toBe(isOnshoreEpicentre(lat, lng));
     }
   });
 
