@@ -48,16 +48,25 @@ export function parseBulletinPeriod(text: string): BulletinPeriod | null {
   return { label: `${pad2(t1.split(':')[0])}:${pad2(t1.split(':')[1])} ${pad2(d1)}.${pad2(mo1)}–${pad2(t2.split(':')[0])}:${pad2(t2.split(':')[1])} ${pad2(d2)}.${pad2(mo2)}` };
 }
 
-/** Дописать к описанию период и ссылку источника, если их ещё нет в тексте. */
-export function citeBulletin(description: string, sourceUrl: string | null, period: string | null): string {
+/**
+ * Дописать к описанию период и ссылку источника, если их ещё нет в тексте.
+ *
+ * `keep` — хвост, который уже приложил разбор и который резать нельзя (запрет
+ * сплава у паводка сводки Минтура). Ради места режется текст пункта перед
+ * ним, а не он сам: иначе на длинном пункте период «съедал» запрет, и
+ * оператор сплава его не видел (ревью Bugbot 01.12).
+ */
+export function citeBulletin(description: string, sourceUrl: string | null, period: string | null, keep: string | null = null): string {
   const bits: string[] = [];
   if (period && !description.includes(period)) bits.push(`Период сводки: ${period}.`);
   if (sourceUrl && !description.includes(sourceUrl)) bits.push(`Источник: ${sourceUrl}`);
   if (bits.length === 0) return description.slice(0, 800);
   const extra = bits.join(' ');
-  const room = 800 - extra.length - 1;
+  const tail = keep && description.endsWith(keep) ? keep : '';
+  const head = tail ? description.slice(0, description.length - tail.length).trimEnd() : description;
+  const room = 800 - extra.length - 1 - (tail ? tail.length + 1 : 0);
   if (room < 40) return description.slice(0, 800);
-  return `${description.slice(0, room).trim()} ${extra}`.slice(0, 800);
+  return `${head.slice(0, room).trim()}${tail ? ` ${tail}` : ''} ${extra}`.slice(0, 800);
 }
 
 /**

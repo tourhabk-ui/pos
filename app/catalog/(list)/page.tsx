@@ -23,7 +23,7 @@ import { defaultOgImages } from '@/lib/seo/og-image';
 import { catalogHreflang } from '@/lib/zh/pages';
 import { plural } from '@/lib/home/data-freshness';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
-import { loadOpenDateYears, openYearsLabel } from '@/lib/tours/nearest-free-date';
+import { loadOpenDateYears } from '@/lib/tours/nearest-free-date';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { landingBySlug } from '@/lib/landings/landings';
 import { loadPublicTours } from '@/lib/landings/tours';
@@ -34,21 +34,27 @@ export const dynamic = 'force-dynamic';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
+const CATALOG_TITLE = 'Туры на Камчатку от местных операторов: даты и заявка';
+const CATALOG_DESCRIPTION =
+  'Туры на Камчатку от местных операторов: вулканы, рыбалка, медведи, источники. Программа и свободные даты до заявки, без комиссии; место в списке не продаётся.';
+
 /**
  * Год в заголовке — из данных, а не числом в коде (владелец 11.11: «туры на
  * Камчатку 2026? там же есть и 2027»). «2026» стоял здесь литералом и в
  * ноябре звал в кончившийся сезон, хотя у туров открыты даты и на 2027.
  * Годы — те, на которые у туров витрины есть свободная дата
- * (`loadOpenDateYears`); не прочитались или дат нет — заголовок без года.
+ * (`loadOpenDateYears`); не прочитались или дат нет — без года.
+ *
+ * С 30.11 (Сыщик, план 6 запросов; правило «не ставить 2027 в title», цены
+ * в title не пишутся) годы и слово «цены» ушли из title и description: title
+ * был 70 знаков и резался выдачей. Годы остаются только в словах поиска.
  */
 export async function generateMetadata(): Promise<Metadata> {
   const open = await loadOpenDateYears();
-  const years = openYearsLabel(open);
-  const head = years ? `Туры на Камчатку ${years}` : 'Туры на Камчатку';
-  const title = `${head} — цены и даты от местных операторов`;
+  const title = CATALOG_TITLE;
   return {
     title,
-    description: `${head}: вулканы, рыбалка, медведи, термальные источники — цены и свободные даты от местных операторов, заявка без комиссии.`,
+    description: CATALOG_DESCRIPTION,
     keywords: [
       'туры Камчатка',
       ...(open ?? []).map((y) => `туры Камчатка ${y}`),

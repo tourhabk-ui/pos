@@ -1,11 +1,12 @@
 /**
  * Короткие ответы туристу для llms.txt (разбор видимости Ведара в ответах ИИ,
- * 19.11): «сколько стоит» и «когда ехать» — числа из туров витрины тем же
- * правилом, что FAQ посадочных (lib/seo/query-landing-faq); правила
- * заповедника и МЧС — те же формулировки с источником (lib/seo/query-landings).
+ * 19.11; правка 01.12): «когда ехать» — числа из туров витрины тем же
+ * правилом, что FAQ посадочных (lib/seo/query-landing-faq); «сколько стоит» —
+ * без сумм в ₽, с отсылкой к карточкам и каталогу; правила заповедника и
+ * МЧС — те же формулировки с источником (lib/seo/query-landings).
  */
 import { plural } from '@/lib/home/data-freshness';
-import { busiestMonthsWords, monthsWords, priceRangesWords, seasonCover } from '@/lib/seo/query-landing-faq';
+import { busiestMonthsWords, monthsWords, seasonCover } from '@/lib/seo/query-landing-faq';
 import { KRONOKI_ESCORT, RU_MCHS_FAQ } from '@/lib/seo/query-landings';
 
 export type AnswerTour = { base_price: string; price_unit: string | null; season_start: string | null; season_end: string | null };
@@ -17,11 +18,7 @@ export type AnswerTour = { base_price: string; price_unit: string | null; season
 export function touristAnswersRu(tours: readonly AnswerTour[], BASE: string): string {
   const lines = ['', '## Короткие ответы туристу (посчитано по базе Ведара при выдаче этого файла)', ''];
   if (tours.length > 0) {
-    const prices = priceRangesWords(tours, 'ru');
-    if (prices) {
-      const rest = prices.rest > 0 ? ` У ${prices.rest} ${plural(prices.rest, 'тура', 'туров', 'туров')} цена записана иначе или не записана.` : '';
-      lines.push(`- **Сколько стоит тур на Камчатку?** В каталоге ${tours.length} ${plural(tours.length, 'тур', 'тура', 'туров')} местных операторов: ${prices.text}. Это цены, которые операторы указали на Ведаре; итог называет оператор при подтверждении заявки.${rest} Подробно — [каталог](${BASE}/catalog), по темам — [Долина гейзеров](${BASE}/dolina-gejzerov-ekskursiya), [Курильское озеро](${BASE}/kurilskoe-ozero-tury), [рыбалка](${BASE}/rybalka-na-kamchatke-tury), [вертолётные экскурсии](${BASE}/vertoletnye-ekskursii-kamchatka).`);
-    }
+    lines.push(`- **Сколько стоит тур на Камчатку?** В каталоге ${tours.length} ${plural(tours.length, 'тур', 'тура', 'туров')} местных операторов. Цены — в карточках туров и в [каталоге](${BASE}/catalog); итог называет оператор при подтверждении заявки. По темам — [Долина гейзеров](${BASE}/dolina-gejzerov-ekskursiya), [Курильское озеро](${BASE}/kurilskoe-ozero-tury), [рыбалка](${BASE}/rybalka-na-kamchatke-tury), [вертолётные экскурсии](${BASE}/vertoletnye-ekskursii-kamchatka).`);
     const cover = seasonCover(tours);
     const busiest = busiestMonthsWords(cover.months);
     if (busiest) {

@@ -2563,7 +2563,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         </p>
       </div>
     ) : !showContact ? (
-      <button onClick={() => setShowContact(true)} className="w-full ds-btn ds-btn-primary py-2.5 font-semibold">
+      <button onClick={() => { setShowContact(true); funnelBeacon('lead_start', 'planner'); }} className="w-full ds-btn ds-btn-primary py-2.5 font-semibold">
         Запросить подробное предложение
       </button>
     ) : (
