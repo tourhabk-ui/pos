@@ -14,6 +14,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { runAutoFillAI } from '@/app/api/operator/tours/auto-fill-ai/route';
+import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
 import type { AgentContext } from '../context-hub';
 import { managerMay, operatorAccess, type ManagerPermission } from '@/lib/operators/team-access';
 import {
@@ -326,6 +327,9 @@ export class OperatorAgency {
         data:     { tourId },
       };
     } catch (err) {
+      // Стоп расхода на ИИ за сутки — те же слова, что у кабинета (#3961), а
+      // не текст Кузьмича для туриста.
+      if (isDailyBudgetStopped(err)) return { response: OPERATOR_AI_DAILY_LIMIT_TEXT };
       const msg = err instanceof Error ? err.message : String(err);
       return { response: `Не удалось запустить AI-заполнение: ${msg}` };
     }
