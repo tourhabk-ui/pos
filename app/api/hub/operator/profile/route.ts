@@ -7,8 +7,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireOperatorOwner, requireOperatorTeam, type OperatorTeamContext } from '@/lib/operators/team-access';
 import { requireOperator } from '@/lib/auth/middleware';
 import { ensurePartnerForRole } from '@/lib/auth/partner-profile';
-import { query } from '@/lib/database';
+import { query, transaction } from '@/lib/database';
 import { reachForPartner, requestsChannelStatus } from '@/lib/partners/reach';
+import { PROFILE_STATUS_FOR_UPDATE_SQL, recordOperatorApplication, wentToReview } from '@/lib/operators/application';
+import { notifyAdminOperatorPending } from '@/lib/telegram/admin-notify';
 import { isCleared, mergeClearable } from '@/lib/operator/profile-patch';
 import { RESUBMIT_RACE_TEXT, RESUBMITTED_TEXT, resubmitRefusal } from '@/lib/operator/profile-status';
 import { z } from 'zod';
@@ -234,28 +236,57 @@ export async function PATCH(request: NextRequest) {
   p('contacts', JSON.stringify(newContacts));
 
   params.push(partnerId);
-  // Итоговый статус нужен только повторной подаче: по нему видно, ушла ли заявка.
-  const returning = submit_for_review === true ? ' RETURNING profile_status' : '';
-  const written = await query<{ profile_status: string }>(
-    `UPDATE partners SET ${setClauses.join(', ')} WHERE id = $${params.length}${returning}`,
-    params
-  );
+  const update = `UPDATE partners SET ${setClauses.join(', ')} WHERE id = $${params.length}`;
+
+  // Без перехода «на проверку» — обычная запись профиля.
+  if (complete_onboarding !== true && submit_for_review !== true) {
+    await query(update, params);
+    return NextResponse.json({ success: true, message: 'Профиль сохранён' });
+  }
+
+  // Переход «на проверку» (#3958): статус до записи читается под блокировкой
+  // строки, журнал заявок (052) пишется в той же транзакции. Сообщение
+  // администратору — только при настоящем переходе (none → pending из
+  // онбординга, rejected → pending при повторной подаче): второе нажатие и
+  // уже одобренный профиль его не шлют.
+  const moved = await transaction(async (c) => {
+    const prev = await c.query<{ profile_status: string | null }>(PROFILE_STATUS_FOR_UPDATE_SQL, [partnerId]);
+    const written = await c.query<{ profile_status: string | null; company: string | null }>(
+      `${update} RETURNING profile_status, COALESCE(NULLIF(btrim(company_name), ''), name) AS company`,
+      params,
+    );
+    const was = prev.rows[0]?.profile_status ?? null;
+    const now = written.rows[0]?.profile_status ?? null;
+    const company = written.rows[0]?.company ?? null;
+    const toReview = wentToReview(was, now);
+    if (toReview) {
+      // Отказ журнала заявку не отменяет — она уже в очереди (как до #3958):
+      // откатывается только журнал, до точки сохранения; причина — в лог.
+      await c.query('SAVEPOINT operator_application');
+      try {
+        await recordOperatorApplication(c, { partnerId, userId: owner.userId, companyName: company });
+        await c.query('RELEASE SAVEPOINT operator_application');
+      } catch (err) {
+        await c.query('ROLLBACK TO SAVEPOINT operator_application');
+        console.error('[hub/operator/profile] журнал заявок не обновлён, SQLSTATE', (err as { code?: string })?.code ?? 'нет');
+      }
+    }
+    return { was, now, company, toReview };
+  });
+
+  if (moved.toReview) {
+    const sent = await notifyAdminOperatorPending({ companyName: moved.company, resubmitted: moved.was === 'rejected' })
+      .catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : 'ошибка отправки' }));
+    if (!sent.ok) console.error('[hub/operator/profile] сообщение администратору о заявке не доставлено:', sent.reason);
+  }
 
   if (submit_for_review === true) {
     // Заявка ушла в очередь, только если статус стал «на проверке».
-    if (written.rows[0]?.profile_status !== 'pending') {
+    if (moved.now !== 'pending') {
       return NextResponse.json({ success: false, error: RESUBMIT_RACE_TEXT }, { status: 409 });
     }
-    // Журнал заявок (052) считает очередь в сводке администратора: заявка
-    // снова ждёт. Отказ журнала заявку не отменяет — она уже в очереди.
-    await query(
-      `UPDATE operator_applications SET status = 'pending' WHERE partner_id = $1 AND status = 'rejected'`,
-      [partnerId],
-    ).catch((err: unknown) => {
-      console.error('[hub/operator/profile] журнал заявок не обновлён, SQLSTATE', (err as { code?: string })?.code ?? 'нет');
-    });
     return NextResponse.json({ success: true, message: RESUBMITTED_TEXT, profile_status: 'pending' });
   }
 
-  return NextResponse.json({ success: true, message: 'Профиль сохранён' });
+  return NextResponse.json({ success: true, message: 'Профиль сохранён', profile_status: moved.now });
 }
