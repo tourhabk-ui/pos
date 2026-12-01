@@ -321,6 +321,82 @@ withPg('регистрация на настоящем PostgreSQL', () => {
       expect(prow.rows[0]).toMatchObject({ role: 'admin', preferences: { roles: ['tourist', 'admin'] } });
     });
 
+    // 01.12, слово владельца: «я сменил в админке роль с Admin на Турист и все
+    // не могу в Админу зайти». Снять админа с себя нельзя — вернуть его себе
+    // потом нечем; снять может только другой администратор.
+    it('админ не снимает админа с самого себя: 400, роль, собственные роли и сессии целы, в журнале пусто', async () => {
+      const self = await seedUser('self.demote.guard@example.com', 'admin', ['tourist', 'admin'], true);
+      const { PATCH } = await import('@/app/api/admin/users/[id]/route');
+      for (const role of ['tourist', 'user', 'operator']) {
+        const res = await PATCH(authed(`/api/admin/users/${self.id}`, 'PATCH', self.token!, { role }),
+          { params: Promise.resolve({ id: self.id }) });
+        expect(res.status, role).toBe(400);
+        expect(((await res.json()) as { error: string }).error).toMatch(/Снять роль администратора с себя нельзя/);
+      }
+      const row = await pool.query<{ role: string; preferences: { roles: string[] } }>('SELECT role, preferences FROM users WHERE id = $1', [self.id]);
+      expect(row.rows[0]).toMatchObject({ role: 'admin', preferences: { roles: ['tourist', 'admin'] } });
+      expect((await pool.query('SELECT 1 FROM user_sessions WHERE user_id = $1', [self.id])).rows).toHaveLength(1);
+      expect((await pool.query(`SELECT 1 FROM audit_log WHERE entity_id = $1 AND action = 'role_change'`, [self.id])).rows).toHaveLength(0);
+      // Имя себе менять можно, и назначить себе admin повторно — тоже не запрет.
+      const renamed = await PATCH(authed(`/api/admin/users/${self.id}`, 'PATCH', self.token!, { name: 'Новое имя' }),
+        { params: Promise.resolve({ id: self.id }) });
+      expect(renamed.status).toBe(200);
+    });
+
+    it('миграция 1530 возвращает админа ровно тому, кто 01.12 снял его с себя; повтор — без изменений', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { join } = await import('node:path');
+      const migration = readFileSync(join(process.cwd(), 'migrations/1530_restore_self_demoted_admin.sql'), 'utf-8');
+      const roleOf = async (id: string) => (await pool.query<{ role: string; preferences: { roles: string[] } }>(
+        'SELECT role, preferences FROM users WHERE id = $1', [id])).rows[0];
+      const restoreLog = async (id: string) => (await pool.query<{ data: Record<string, unknown> }>(
+        `SELECT data FROM audit_log WHERE entity_id = $1 AND action = 'role_change' AND data->>'changedBy' = 'migration 1530'`, [id])).rows.map((r) => r.data);
+      const AT = '2026-12-01T12:40:00Z';
+
+      // Снял сам с себя 01.12 — возвращается.
+      const owner = await seedUser('self.demoted@example.com', 'tourist', ['tourist']);
+      await audit(owner.id, 'role_change', { role: 'tourist', from: 'admin', changedBy: owner.id, sessions_revoked: 1 }, AT);
+      // Снял ДРУГОЙ админ — не трогается.
+      const byOther = await seedUser('demoted.by.other@example.com', 'tourist', ['tourist']);
+      await audit(byOther.id, 'role_change', { role: 'tourist', from: 'admin', changedBy: owner.id }, AT);
+      // Снял сам с себя, но потом роль менял другой админ (и снова на туриста) — не трогается.
+      const changedLater = await seedUser('changed.later@example.com', 'tourist', ['tourist']);
+      await audit(changedLater.id, 'role_change', { role: 'tourist', from: 'admin', changedBy: changedLater.id }, '2026-12-01T09:00:00Z');
+      await audit(changedLater.id, 'role_change', { role: 'tourist', from: 'tourist', changedBy: byOther.id }, '2026-12-01T10:00:00Z');
+      // Снял сам с себя, а роль потом стала другой путём без записи в журнал — не трогается.
+      const movedOn = await seedUser('moved.on@example.com', 'operator', ['operator']);
+      await audit(movedOn.id, 'role_change', { role: 'tourist', from: 'admin', changedBy: movedOn.id }, '2026-12-01T08:00:00Z');
+      // Снял сам с себя вне окна 01–02.12 — не трогается.
+      const outside = await seedUser('outside.window@example.com', 'tourist', ['tourist']);
+      await audit(outside.id, 'role_change', { role: 'tourist', from: 'admin', changedBy: outside.id }, '2026-11-25T10:00:00Z');
+
+      await pool.query(migration);
+      expect(await roleOf(owner.id)).toMatchObject({ role: 'admin', preferences: { roles: ['admin', 'tourist'] } });
+      expect(await restoreLog(owner.id)).toEqual([{
+        role: 'admin', from: 'tourist', changedBy: 'migration 1530',
+        reason: 'слово владельца 01.12: роль администратора снята с себя по ошибке',
+      }]);
+      for (const other of [byOther, outside, changedLater]) expect((await roleOf(other.id)).role).toBe('tourist');
+      expect((await roleOf(movedOn.id)).role).toBe('operator');
+
+      // Повтор ничего не меняет: роль уже admin, вторая запись в журнал не пишется.
+      await pool.query(migration);
+      expect(await restoreLog(owner.id)).toHaveLength(1);
+    });
+
+    it('миграция 1530: двое сняли админа с себя в окне — не возвращает никому', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { join } = await import('node:path');
+      const migration = readFileSync(join(process.cwd(), 'migrations/1530_restore_self_demoted_admin.sql'), 'utf-8');
+      const a = await seedUser('twin.a@example.com', 'tourist', ['tourist']);
+      const b = await seedUser('twin.b@example.com', 'operator', ['operator']);
+      await audit(a.id, 'role_change', { role: 'tourist', from: 'admin', changedBy: a.id }, '2026-12-01T20:00:00Z');
+      await audit(b.id, 'role_change', { role: 'operator', from: 'admin', changedBy: b.id }, '2026-12-02T01:00:00Z');
+      await pool.query(migration);
+      const roles = await pool.query<{ role: string }>('SELECT role FROM users WHERE id = ANY($1::uuid[]) ORDER BY email', [[a.id, b.id]]);
+      expect(roles.rows.map((r) => r.role)).toEqual(['tourist', 'operator']);
+    });
+
     it('перепись админов называет записанное до закрытия двери: признаки по журналу, итоги сходятся, без почт', async () => {
       // Записано дверью профиля и использовано: первый переход — из туриста в админа.
       const forgedSwitched = await seedUser('forged.switched@example.com', 'admin', ['tourist', 'admin']);
