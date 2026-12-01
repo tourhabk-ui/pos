@@ -47,6 +47,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { sellerLegalName } from '@/lib/tours/seller-requisites';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { offerOrderDay, orderOffersBy } from '@/lib/tours/offer-order';
@@ -325,6 +326,8 @@ interface TourRow {
   program: Array<{ title?: string; text?: string }> | null; price_note: string | null; cancellation_policy: string | null;
   max_participants: number | null; group_size_unlimited: boolean | null;
   operator_name: string | null;
+  /** Юрлицо исполнителя — только legal_info.companyName, как в get_tour_details. */
+  operator_legal_name: string | null;
 }
 
 async function fetchTour(key: string, base: string): Promise<FetchResult> {
@@ -336,7 +339,8 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
             ot.duration_type, ot.multi_day_count, ot.difficulty,
             ot.season_start::text AS season_start, ot.season_end::text AS season_end, ot.location_name,
             ot.included, ot.not_included, ot.what_to_bring, ot.safety_notes, ot.program, ot.price_note,
-            ot.cancellation_policy, ot.max_participants, ot.group_size_unlimited, p.name AS operator_name
+            ot.cancellation_policy, ot.max_participants, ot.group_size_unlimited, p.name AS operator_name,
+            NULLIF(btrim(p.legal_info->>'companyName'), '') AS operator_legal_name
        FROM operator_tours ot
        LEFT JOIN partners p ON p.id::text = ot.operator_id::text
       WHERE ot.id = $1::bigint AND ${publicTourSql('ot')}
@@ -359,6 +363,8 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
   const duration = cardDuration(t);
   const text = joinLines([
     `Тур «${t.title}»${t.operator_name ? ` — оператор ${t.operator_name}` : ''}.`,
+    // Продавец в fetch — только юрлицо, без ИНН; нет имени — строку не печатаем.
+    line('Продавец', sellerLegalName(t)),
     line('Место', t.location_name),
     line('Цена', price),
     line('Длительность', duration),

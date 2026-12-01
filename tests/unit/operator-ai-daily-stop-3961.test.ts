@@ -39,6 +39,16 @@ vi.mock('@/lib/auth/middleware', () => ({
   requireOperator: vi.fn(async () => ({ userId: 'u-1', role: 'operator' })),
 }));
 vi.mock('@/lib/auth/operator-helpers', () => ({ getOperatorPartnerId: vi.fn(async () => 'p-1') }));
+// Предел ИИ компании (#3961, шаг 3) открыт: здесь судится общий дневной стоп.
+// Сам предел — tests/unit/operator-ai-quota.test.ts и сцена на PostgreSQL.
+vi.mock('@/lib/operators/ai-quota', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/operators/ai-quota')>()),
+  takeOperatorAiCall: vi.fn(async () => ({ ok: true, used: 1, limit: 20 })),
+}));
+vi.mock('@/lib/operators/team-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/operators/team-access')>()),
+  operatorAccess: vi.fn(async () => ({ kind: 'owner', partnerId: 'p-1' })),
+}));
 
 import { configureDailySpendGateForTests, DailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
 import { callGeminiPDF } from '@/lib/ai/providers';

@@ -13,7 +13,7 @@ import { searchTerms } from '@/lib/search/query-words';
 import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
-import { compareTourOffers, offerOrderDay, pinnedOfferDay } from '@/lib/tours/offer-order';
+import { compareTourOffers, offerOrderDay, orderOffersByCompanyTurns, pinnedOfferDay } from '@/lib/tours/offer-order';
 import { z } from 'zod';
 import { unstable_cache } from 'next/cache';
 import { pool } from '@/lib/db-pool';
@@ -235,12 +235,16 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
 }
 
 /**
- * Порядок выдачи каталога. `recommended` — правило 1в как есть. Цена — только
- * когда её выбрал турист (кнопка с подписью SORT_CHOICE_NOTE_RU), и равные
- * цены идут тем же правилом, а не по названию. Цена без записи (null) — в
+ * Порядок выдачи каталога. `recommended` — правило 1в кругом компаний
+ * (`orderOffersByCompanyTurns`, как get_tours и каталог Кузьмича): ступени
+ * правила те же, внутри ступени — по одному туру от компании за круг (#3988:
+ * среди первых 24 карточек 23 были одной компании — у неё много туров с
+ * местами на сегодня). Подпись на странице — OFFER_ORDER_NOTE_TURNS. Цена —
+ * только когда её выбрал турист (кнопка с подписью SORT_CHOICE_NOTE_RU), и
+ * равные цены идут правилом 1в, а не по названию. Цена без записи (null) — в
  * конце при любом направлении: «не знаем» не дешевле и не дороже.
  */
-export function orderMarketplaceTours<T extends { id: number | string; base_price: number | string | null; nearest_free_date: string | null; any_day_open?: boolean | null }>(
+export function orderMarketplaceTours<T extends { id: number | string; base_price: number | string | null; nearest_free_date: string | null; any_day_open?: boolean | null; operator_id?: string | null }>(
   rows: readonly T[],
   sort: MarketplaceToursFilters['sort'],
   day: string,
@@ -265,7 +269,11 @@ export function orderMarketplaceTours<T extends { id: number | string; base_pric
       return byRule(a, b);
     });
   }
-  return [...rows].sort(byRule);
+  return orderOffersByCompanyTurns(
+    rows,
+    (r) => ({ id: r.id, nearestFreeDate: r.nearest_free_date, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id }),
+    { day },
+  );
 }
 
 /**
@@ -282,7 +290,9 @@ export async function queryMarketplaceToursForPage(filters: MarketplaceToursFilt
     // v4 — правило 1в (29.10): строка несёт nearest_free_date, а в ключе стоит
     // день Камчатки — иначе после полуночи до 10 минут стоял бы вчерашний жребий.
     // v5 — строка несёт any_day_open (#3476, тур «в любой день сезона»).
-    ['marketplace-tours-query-v5', offerOrderDay(), JSON.stringify(filters)],
+    // v6 — порядок по умолчанию идёт кругом компаний (#3988): иначе до 10
+    // минут после выката отдавался бы прежний порядок под новой подписью.
+    ['marketplace-tours-query-v6', offerOrderDay(), JSON.stringify(filters)],
     { revalidate: 600 }
   )();
 }

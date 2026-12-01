@@ -352,6 +352,7 @@ function createBlockedText(b: Exclude<SaveCreate, { kind: 'created' | 'created_b
     case 'expired': return CREATE_TEXT.expired;
     case 'invalid': return CREATE_TEXT.invalid;
     case 'not_guide': return CREATE_TEXT.notGuide;
+    case 'tour_quota': return b.text;
     case 'created_before': return 'Этот тур уже создан — второй не заводил.';
     case 'db_error': return CREATE_TEXT.saveFailed;
     case 'cancelled': return CREATE_TEXT.cancelled;

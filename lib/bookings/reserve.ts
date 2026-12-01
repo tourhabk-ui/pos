@@ -98,7 +98,7 @@
 import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
 import type { PoolClient } from 'pg';
 import { honestTourPrice } from '@/lib/tours/honest-price';
-import { PriceTierMissError } from '@/lib/tours/price-tiers';
+import { PriceTierMissError, TOUR_PRICE_UNKNOWN_TEXT } from '@/lib/tours/price-tiers';
 import { transaction } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
 import { linkContactQuietly } from '@/lib/crm/contacts';
@@ -116,7 +116,7 @@ export type ReserveErrorCode =
   | 'MAX_EXCEEDED'   // запрошено больше, чем вмещает тур или дата
   | 'NO_SLOTS'       // мест на дату не осталось
   | 'OUT_OF_SEASON'  // даты нет в календаре, и она вне записанного сезона тура
-  | 'PRICE_UNKNOWN'  // размер группы вне ступеней цены: суммы нет, её называет оператор
+  | 'PRICE_UNKNOWN'  // суммы нет: группа вне ступеней цены или у тура цены нет вовсе — её называет оператор
   | 'DUPLICATE';     // у этого аккаунта уже есть живая бронь на этот тур и эту дату (слово владельца 16.11)
 
 /**
@@ -670,6 +670,13 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
       throw err;
     }
     const totalPrice = price.total;
+    // Цены у тура нет (base_price NULL или 0) и ступень её не дала:
+    // `Number(null)` = 0, и бронь записалась бы с суммой 0 ₽, а турист получил
+    // бы письмо «Сумма: 0 ₽» (#3955). Сумму, которой оператор не называл, не
+    // записываем — тот же довод, что у группы вне ступеней выше.
+    if (!(Number.isFinite(totalPrice) && totalPrice > 0)) {
+      throw new ReserveError('PRICE_UNKNOWN', TOUR_PRICE_UNKNOWN_TEXT);
+    }
 
     /**
      * Чья продажа. Бронь за клиента агента — его, без вопросов. Иначе —

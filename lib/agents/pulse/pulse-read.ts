@@ -12,7 +12,11 @@
  *  - результат кэшируется на сервере на 10 минут; «обновить» с fresh=1
  *    читает заново не чаще раза в минуту.
  *
- * Восьмой запрос — память (этап 2.1, `pulse-memory.ts`): снимок за день
+ * Две строки этапа 2.3 читаются из GitHub (`pulse-github.ts`): запрос
+ * стартует до соединения с базой и ждётся после COMMIT и возврата клиента —
+ * сеть не держит соединение пула. Отказ GitHub — «нет данных» у своей строки.
+ *
+ * Последний запрос — память (этап 2.1, `pulse-memory.ts`): снимок за день
  * «сегодня минус 7» из журнала прогонов, под той же точкой сохранения. Отказ
  * памяти — подпись «Память не прочитана (код)» под таблицей и «не смог
  * проверить» в колонке; числа строк те же, 500 нет.
@@ -34,11 +38,13 @@ import {
   sortPulseSignals,
   withTrafficGuard,
   type PulseFailure,
+  type PulseKey,
   type PulseMemoryInfo,
   type PulseSignal,
   type PulseSourceSpec,
   type PulseValue,
 } from '@/lib/agents/pulse/pulse';
+import { readPulseGitHub } from '@/lib/agents/pulse/pulse-github';
 import {
   PULSE_AGENT_ID,
   PULSE_MEMORY_SQL,
@@ -121,6 +127,7 @@ async function readMemory(client: PoolClient, pastDate: string): Promise<PulseMe
 
 async function readSource(client: PoolClient, spec: PulseSourceSpec, nowMs: number): Promise<SourceOutcome> {
   if (spec.kind === 'season') return readSeasons(client, nowMs);
+  if (spec.kind === 'github') return { code: 'compute_error' }; // строки GitHub читаются вне транзакции
   const parse = PULSE_PARSERS[spec.key as keyof typeof PULSE_PARSERS];
   if (!spec.sql || !parse) return { code: 'compute_error' };
   const r = await isolated(client, spec.sql, spec.params());
@@ -136,38 +143,56 @@ async function readSource(client: PoolClient, spec: PulseSourceSpec, nowMs: numb
 }
 
 export async function readVedarPulse(nowMs: number = Date.now()): Promise<PulseReadResult> {
+  // GitHub — до соединения с базой: сеть идёт параллельно и не держит клиента пула.
+  // readPulseGitHub не бросает: отказ — код у своей строки.
+  const github = readPulseGitHub(nowMs);
+  const pastDate = pastDateOf(nowMs);
+  const { outcomes, memory } = await readDatabase(nowMs, pastDate);
+  const gh = await github;
+
+  const unavailable: PulseFailure[] = [];
+  const signals: PulseSignal[] = [];
+  for (const spec of PULSE_SOURCES) {
+    const outcome = spec.kind === 'github' ? gh[spec.key as keyof typeof gh] : outcomes.get(spec.key);
+    if (outcome && 'value' in outcome) {
+      signals.push(signalOf(spec, outcome.value));
+    } else {
+      signals.push(signalOf(spec, null));
+      unavailable.push({ source: spec.key, code: outcome?.code ?? 'compute_error' });
+    }
+  }
+  if (unavailable.length > 0) {
+    console.error('[vedar-pulse] источники не прочитаны', unavailable.map((u) => `${u.source}:${u.code}`).join(', '));
+  }
+  if (memory.state === 'failed') console.error('[vedar-pulse] память не прочитана', memory.code);
+  const judged = withPast(withTrafficGuard(signals), memory, nowMs, unavailable);
+  return {
+    signals: sortPulseSignals(judged),
+    unavailable,
+    measured_at: new Date(nowMs).toISOString(),
+    memory: memoryInfoOf(memory, pastDate),
+  };
+}
+
+/** Источники из базы и память — одной транзакцией READ ONLY. */
+async function readDatabase(
+  nowMs: number,
+  pastDate: string,
+): Promise<{ outcomes: Map<PulseKey, SourceOutcome>; memory: PulseMemoryRead }> {
   const client = await pool.connect();
   let fatal: Error | undefined;
   try {
     await client.query('BEGIN READ ONLY');
     await client.query(`SET LOCAL statement_timeout = ${PULSE_STATEMENT_TIMEOUT_MS}`);
 
-    const unavailable: PulseFailure[] = [];
-    const signals: PulseSignal[] = [];
+    const outcomes = new Map<PulseKey, SourceOutcome>();
     for (const spec of PULSE_SOURCES) {
-      const outcome = await readSource(client, spec, nowMs);
-      if ('value' in outcome) {
-        signals.push(signalOf(spec, outcome.value));
-      } else {
-        signals.push(signalOf(spec, null));
-        unavailable.push({ source: spec.key, code: outcome.code });
-      }
+      if (spec.kind === 'github') continue;
+      outcomes.set(spec.key, await readSource(client, spec, nowMs));
     }
-    const pastDate = pastDateOf(nowMs);
     const memory = await readMemory(client, pastDate);
     await client.query('COMMIT');
-
-    if (unavailable.length > 0) {
-      console.error('[vedar-pulse] источники не прочитаны', unavailable.map((u) => `${u.source}:${u.code}`).join(', '));
-    }
-    if (memory.state === 'failed') console.error('[vedar-pulse] память не прочитана', memory.code);
-    const judged = withPast(withTrafficGuard(signals), memory, nowMs, unavailable);
-    return {
-      signals: sortPulseSignals(judged),
-      unavailable,
-      measured_at: new Date(nowMs).toISOString(),
-      memory: memoryInfoOf(memory, pastDate),
-    };
+    return { outcomes, memory };
   } catch (err) {
     fatal = err instanceof Error ? err : new Error(String(err));
     try {

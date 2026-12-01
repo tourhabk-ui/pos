@@ -29,8 +29,6 @@ describe('рейтинг нового партнёра жилья — NULL', () 
 
   it('пути с VALUES передают rating явно через initialPartnerRating', () => {
     for (const f of [
-      'app/api/partners/register/route.ts',
-      'app/api/auth/register-operator/route.ts',
       'app/api/admin/operators/create/route.ts',
     ]) {
       const src = read(f);

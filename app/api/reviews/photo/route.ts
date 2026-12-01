@@ -16,6 +16,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/middleware';
+import { uploadGate } from '@/lib/operators/cabinet-quotas';
 import { query } from '@/lib/database';
 import { isS3Configured, uploadToS3 } from '@/lib/storage/s3';
 import { redactPII } from '@/lib/security/pii-redact';
@@ -84,6 +85,10 @@ export async function POST(request: NextRequest) {
     console.error('[reviews/photo] снимок не разобрался:', file.type || 'тип не указан', prepared.reason);
     return NextResponse.json({ error: photoRefusal(file.type, file.name) }, { status: 400 });
   }
+
+  // Предел загрузок за сутки (#3961): после проверки снимка, до хранилища.
+  const quotaDenied = await uploadGate(authResult);
+  if (quotaDenied) return quotaDenied;
 
   try {
     const buffer = prepared.buf;

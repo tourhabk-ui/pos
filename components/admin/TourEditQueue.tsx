@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { AlertCircle, Check, Loader2, X } from 'lucide-react';
 import type { PendingTourEdit } from '@/lib/tours/moderation';
 import { TourEditDiff, TourEditValue } from '@/components/tours/TourEditDiff';
+import { profileStatusWords } from '@/lib/tours/moderation-gate';
 
 /** Карточка очереди — то, что отдаёт GET /api/admin/moderation/tour-edits. */
 export type TourEditCard = PendingTourEdit;
@@ -32,6 +33,11 @@ const OWNER_WORD: Record<string, string> = { operator: 'Туроператор',
  * На сайте этого ещё нет: у правки карточка показывает, что на витрине сейчас
  * и что станет; у нового тура — всё содержание, которое выйдет на сайт.
  * Одобряется ровно показанное: отпечаток карточки едет вместе с решением.
+ *
+ * #3959: у каждой карточки — статус профиля владельца и всё, чего не хватает
+ * туру. Опубликовать новый тур нельзя без календаря и без сезона и при
+ * неодобренном профиле: кнопка закрыта, причина написана рядом. Остальные
+ * пробелы одобрение не запирают — решает администратор.
  */
 export function TourEditQueue({ loading, error, edits, actingId, actionError, onRetry, onApprove, onReject }: Props) {
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -92,6 +98,10 @@ export function TourEditQueue({ loading, error, edits, actingId, actionError, on
             const reasonOk = reason.trim().length >= 5;
             const isNew = edit.kind === 'publish';
             const owner = OWNER_WORD[edit.partnerCategory ?? ''] ?? 'Партнёр';
+            const gaps = edit.gaps;
+            const blockers = edit.blockers;
+            const blocked = blockers.length > 0;
+            const blockersId = `tour-edit-blockers-${edit.id}`;
             return (
               <article
                 key={edit.id}
@@ -104,6 +114,7 @@ export function TourEditQueue({ loading, error, edits, actingId, actionError, on
                 </p>
                 <p className="font-medium text-[var(--text-primary)]">{edit.tourTitle}</p>
                 <p className="text-sm text-[var(--text-secondary)]">{owner}: {edit.partnerName}</p>
+                <p className="text-sm text-[var(--text-secondary)]">Профиль: {profileStatusWords(edit.profileStatus)}</p>
                 <p className="text-xs text-[var(--text-muted)] mb-3">
                   {when(edit.since)}
                   {!isNew && (
@@ -135,6 +146,26 @@ export function TourEditQueue({ loading, error, edits, actingId, actionError, on
                   <div className="mb-3"><TourEditDiff changes={edit.changes} /></div>
                 )}
 
+                <section className="mb-3" aria-label="Чего не хватает">
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">Чего не хватает</h3>
+                  {gaps.length === 0 ? (
+                    <p className="text-sm text-[var(--text-secondary)]">Пробелов по правилу готовности нет.</p>
+                  ) : (
+                    <ul className="list-disc pl-5 text-sm text-[var(--text-secondary)]">
+                      {gaps.map((g) => <li key={g.code}>{g.label}</li>)}
+                    </ul>
+                  )}
+                </section>
+
+                {blocked && (
+                  <div id={blockersId} className="mb-3 rounded-lg border border-[var(--warning)] p-3 text-sm text-[var(--text-primary)]">
+                    <p className="font-semibold">{isNew ? 'Опубликовать нельзя' : 'Одобрить нельзя'}</p>
+                    <ul className="list-disc pl-5">
+                      {blockers.map((b) => <li key={b.code}>{b.label}</li>)}
+                    </ul>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                   <label className="flex-1 text-xs text-[var(--text-muted)]">
                     Причина отказа
@@ -150,7 +181,8 @@ export function TourEditQueue({ loading, error, edits, actingId, actionError, on
                     <button
                       type="button"
                       onClick={() => onApprove(edit.id)}
-                      disabled={busy}
+                      disabled={busy || blocked}
+                      aria-describedby={blocked ? blockersId : undefined}
                       className="min-h-[44px] px-3 py-2 rounded-lg bg-[var(--success)] text-[var(--text-primary)] text-sm font-medium inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-50"
                     >
                       {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}

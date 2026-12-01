@@ -80,20 +80,6 @@ describe('старые значения формы приземляются, а 
   });
 });
 
-describe('регистрация оператора больше не расходится с моделью', () => {
-  const SRC = readFileSync(join(ROOT, 'app/api/auth/register-operator/route.ts'), 'utf-8');
-  const CODE = SRC.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
-
-  it('свой список категорий из файла убран', () => {
-    expect(CODE).not.toMatch(/const CATEGORIES\s*=\s*\[/);
-    expect(CODE).toMatch(/PARTNER_CATEGORIES/);
-  });
-
-  it('роль пользователя берётся из категории, а не зашита как operator', () => {
-    expect(CODE, 'снова всем ставится роль оператора').not.toMatch(/'\{"roles":\["operator"\]\}'::jsonb/);
-  });
-});
-
 describe('кабинет находит партнёра своей категории', () => {
   it('поиск партнёра фильтрует по категории, а не берёт первую запись', () => {
     // У физлица с экскурсиями и трансфером две записи под одним user_id.

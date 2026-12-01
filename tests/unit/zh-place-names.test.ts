@@ -8,7 +8,9 @@
  * не пропускает ни до показа, ни после (поправкой хвостом).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { ZH_PLACE_NAMES, ZH_WRONG_NAMES, zhPlaceNamesIn, zhPlaceNamesNote, fixWrongZhPlaceNames } from '@/lib/zh/place-names';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ZH_PLACE_NAMES, ZH_PLACE_TITLES, ZH_WRONG_NAMES, zhPlaceNamesIn, zhPlaceNamesNote, fixWrongZhPlaceNames, zhPlaceTitleName } from '@/lib/zh/place-names';
 import { localizeQuery } from '@/lib/mcp/query-lang';
 
 vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn(async () => undefined) }));
@@ -83,5 +85,30 @@ describe('llms-zh.txt', () => {
     expect(file).toContain('## 地名的中文写法');
     expect(file).toContain('- 库里尔湖（Курильское озеро）');
     expect(file).toContain('不要写“库页湖”，应为“库里尔湖”');
+  });
+});
+
+describe('ZH_PLACE_TITLES — китайское имя карточки места (аудит /zh/ 01.12)', () => {
+  it('точное русское название → имя с источником; иначе null', () => {
+    expect(zhPlaceTitleName('Курильское озеро')).toEqual({ name: '库里尔湖', source: expect.stringContaining('中国地图出版社') });
+    expect(zhPlaceTitleName(' Вулкан Ключевская сопка ')?.name).toBe('克柳切夫火山');
+    expect(zhPlaceTitleName('Авачинский перевал')).toBeNull();
+    expect(zhPlaceTitleName(null)).toBeNull();
+  });
+  it('имя сходится со словарём ответа, ошибочного написания нет, источник назван', () => {
+    for (const t of ZH_PLACE_TITLES) {
+      const dict = ZH_PLACE_NAMES.find((p) => p.re.test(t.ru));
+      expect(dict, t.ru).toBeDefined();
+      expect(t.zh.startsWith(dict!.zh), `${t.zh} ↔ ${dict!.zh}`).toBe(true);
+      expect(ZH_WRONG_NAMES.some((w) => t.zh.includes(w.wrong))).toBe(false);
+      expect(t.source.length).toBeGreaterThan(5);
+    }
+  });
+  it('миграция 1529 сводит «库里尔斯科耶湖» и «库页湖» к «库里尔湖» у туров и мест, не трогая хэш', () => {
+    const sql = readFileSync(join(process.cwd(), 'migrations/1529_zh_kurile_lake_one_name.sql'), 'utf8').replace(/--.*$/gm, '');
+    expect(sql).toContain("replace(replace(text, '库里尔斯科耶湖', '库里尔湖'), '库页湖', '库里尔湖')");
+    expect(sql).toContain("entity_type IN ('tour', 'place')");
+    expect(sql).toContain("lang = 'zh-CN'");
+    expect(sql).not.toMatch(/source_hash|translated_at/);
   });
 });

@@ -2,9 +2,10 @@
  * Туры для посадочных страниц (lib/seo/query-landings) — из базы на запросе.
  *
  * Витрина — тот же предикат, что каталог, /zh и sitemap (publicTourSql).
- * Порядок — правило 1в (слово владельца 29.10, lib/tours/offer-order), то же,
- * что у /zh и всех общих витрин: со свободной датой — по ближайшему выезду,
- * остальные — жребий дня; без поднятий (CLAUDE.md §0). Ближайшая открытая
+ * Порядок — правило 1в (слово владельца 29.10, lib/tours/offer-order): со
+ * свободной датой — по ближайшему выезду, остальные — жребий дня; без
+ * поднятий (CLAUDE.md §0). С #3988 внутри ступени — круг компаний, как в
+ * каталоге: по одному туру от компании за круг. Ближайшая открытая
  * дата — то самое одно условие (lib/tours/nearest-free-date), по которому
  * строится порядок; своей копии по CURRENT_DATE здесь больше нет. Отказ базы
  * — null и SQLSTATE в лог: страница говорит «не загрузилось», а не
@@ -15,7 +16,7 @@ import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateSql, loadOpenDateYears } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
-import { orderOffersBy } from '@/lib/tours/offer-order';
+import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 import { logText } from '@/lib/log/log-text';
 import { withZhTitles, type ZhTourRow } from '@/lib/zh/entry';
 import type { LandingTopic, QueryLanding } from '@/lib/seo/query-landings';
@@ -29,6 +30,8 @@ export interface LandingTourRow extends ZhTourRow {
   any_day_open: boolean | null;
   activity_type?: string | null;
   location_name?: string | null;
+  /** Компания тура (partners.id) — ключ круга компаний (#3988). */
+  operator_id?: string | null;
 }
 
 const BEAR_TYPES = new Set(['bears', 'bear_watching']);
@@ -112,7 +115,7 @@ export function landingToursSql(): string {
   return `SELECT ot.id::text AS id, ot.slug, ot.title, ot.base_price::text AS base_price, ot.price_unit,
               ot.duration_hours::text AS duration_hours,
               ot.season_start::text AS season_start, ot.activity_type, ot.location_name, ot.season_end::text AS season_end,
-              p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
+              p.id::text AS operator_id, p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
               ${nearestFreeDateSql('ot')} AS next_open_date, ${anyDayOpenSql('ot')} AS any_day_open
          FROM operator_tours ot
          JOIN partners p ON ot.operator_id = p.id
@@ -124,7 +127,8 @@ export async function loadLandingTours(topic: LandingTopic, withZh: boolean): Pr
   try {
     const { rows } = await pool.query<LandingTourRow>(landingToursSql());
     const picked = rows.filter((r) => matchesTopic({ activity_type: r.activity_type ?? null, title: r.title, location_name: r.location_name ?? null }, topic));
-    const ordered = orderOffersBy(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null }));
+    // Кругом компаний, как каталог (#3988): подпись страницы — OFFER_ORDER_NOTE_TURNS.
+    const ordered = orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id }));
     return withZh ? await withZhTitles(ordered) : ordered;
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
