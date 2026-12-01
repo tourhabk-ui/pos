@@ -22,7 +22,7 @@ import {
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
 import RescueChat from '@/components/safety/RescueChat';
 import { ACC_META, type AccColor, volcanoObservationAgeDays, isVolcanoObservationStale, formatObservationAge } from '@/lib/services/safety/kvert-vona';
-import { parseBulletinPeriod } from '@/lib/safety/mchs-bulletin';
+import { parseBulletinPeriod, periodEndMs } from '@/lib/safety/mchs-bulletin';
 
 // ── Типы ──────────────────────────────────────────────────────────
 
@@ -239,6 +239,36 @@ function bannerWhen(alerts: BannerAlert[]): string | null {
   return `${labels.slice(0, 2).join(', ')} и ещё ${labels.length - 2}`;
 }
 
+/**
+ * Когда случилось событие — для порядка в баннере. Берём конец периода
+ * сводки; если периода нет, дату записи. Год в подписи сводки часто не
+ * пишут: тогда его даёт дата записи, а без неё — начало периода в
+ * условном 2000-м, чтобы сравнить месяцы, в том числе через новый год.
+ */
+function periodPublishedFallback(label: string): string | null {
+  const m = /(\d{2}):(\d{2}) (\d{2})\.(\d{2})–/.exec(label);
+  if (!m) return null;
+  return `2000-${m[4]}-${m[3]}T00:00:00+12:00`;
+}
+
+function alertRecencyMs(alert: BannerAlert): number {
+  const period = parseBulletinPeriod(alert.description ?? '');
+  if (period) {
+    const end = periodEndMs(period.label, alert.at ?? periodPublishedFallback(period.label));
+    if (end != null) return end;
+  }
+  if (alert.at) {
+    const t = Date.parse(alert.at);
+    if (!Number.isNaN(t)) return t;
+  }
+  return Number.NEGATIVE_INFINITY;
+}
+
+/** Свежее событие раньше старого. При равном времени порядок ленты не трогаем. */
+function newestFirst(alerts: BannerAlert[]): BannerAlert[] {
+  return [...alerts].sort((a, b) => alertRecencyMs(b) - alertRecencyMs(a));
+}
+
 export function zoneBanner(
   known: boolean,
   levels: string[],
@@ -272,7 +302,7 @@ export function zoneBanner(
   const worstAlert = alerts.reduce((max, a) => Math.max(max, a.severity ?? 0), 0);
   const alertLevel = alerts.length > 0 ? severityToLevel(worstAlert) : null;
   const atWorst = alertLevel && alertLevel !== 'low'
-    ? alerts.filter((a) => severityToLevel(a.severity ?? 0) === alertLevel)
+    ? newestFirst(alerts.filter((a) => severityToLevel(a.severity ?? 0) === alertLevel))
     : [];
   const placeScope = atWorst.length > 0
     ? compactPlaces(atWorst.map((a) => alertPlace(a)).filter((x): x is string => Boolean(x)))
