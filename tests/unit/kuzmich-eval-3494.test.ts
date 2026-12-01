@@ -211,6 +211,16 @@ describe('отказ и причина в одной части фразы', () 
     expect(deniesTours(out)).toBe(false);
   });
 
+  it('многоточие закрывает отказ: текст модели после «туров нет…» остаётся (Bugbot #4028)', () => {
+    const out = completeTourList('К сожалению, туров нет… Могу подсказать, когда откроется сезон.', 'Какие туры захватывают Налычево?', [{ query: 'налычево', output: NALYCHEVO }], NALYCHEVO);
+    expect(out).toContain('Могу подсказать, когда откроется сезон.');
+    expect(deniesTours(out)).toBe(false);
+    // И перед отказом: предложение, кончившееся многоточием, отказом не считается.
+    const before = completeTourList('Сезон ещё не начался… Туров туда нет.', 'Какие туры захватывают Налычево?', [{ query: 'налычево', output: NALYCHEVO }], NALYCHEVO);
+    expect(before.startsWith('Сезон ещё не начался…')).toBe(true);
+    expect(deniesTours(before)).toBe(false);
+  });
+
   it('«К сожалению, туров нет» — уходит целиком, на месте — список', () => {
     const out = completeTourList('К сожалению, туров нет.', 'Какие туры захватывают Налычево?', [{ query: 'налычево', output: NALYCHEVO }], NALYCHEVO);
     expect(out.startsWith('По запросу на платформе туры есть:')).toBe(true);

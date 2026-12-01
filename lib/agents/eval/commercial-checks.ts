@@ -596,11 +596,16 @@ export function denialSpan(answer: string): { start: number; end: number } | nul
   const m = DENIES_TOURS_RE.exec(answer);
   if (!m) return null;
   const before = answer.slice(0, m.index);
-  const startCut = Math.max(before.lastIndexOf('. '), before.lastIndexOf('! '), before.lastIndexOf('? '), before.lastIndexOf('\n'));
+  // Многоточие «…» — тоже конец предложения, как в разборе строк каталога
+  // (Bugbot #4028): без него текст модели после «туров нет…» уходил бы вместе
+  // с отказом.
+  const startCut = Math.max(
+    before.lastIndexOf('. '), before.lastIndexOf('! '), before.lastIndexOf('? '), before.lastIndexOf('… '), before.lastIndexOf('\n'),
+  );
   const start = startCut < 0 ? 0 : startCut + (answer[startCut] === '\n' ? 1 : 2);
   const after = answer.slice(m.index + m[0].length);
-  const endRel = after.search(/[.!?](?:\s|$)|\n/);
-  const end = endRel < 0 ? answer.length : m.index + m[0].length + endRel + (/[.!?]/.test(after[endRel]) ? 1 : 0);
+  const endRel = after.search(/[.!?…](?:\s|$)|\n/);
+  const end = endRel < 0 ? answer.length : m.index + m[0].length + endRel + (/[.!?…]/.test(after[endRel]) ? 1 : 0);
   return { start, end };
 }
 
