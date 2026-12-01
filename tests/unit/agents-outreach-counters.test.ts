@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * Счётчики агентов в «AI и автоматизации» (30.11, владелец: «добавь счетчик»).
- * Сторож держит: 59 строк реестра (58 + память «Пульса», 01.12); ноль ≠ «нет данных»; доставка только из
+ * Сторож держит: 60 строк реестра (58 + память «Пульса», 01.12, + сводка ядра, #3949); ноль ≠ «нет данных»; доставка только из
  * таблиц с меткой времени; smart-notify — только telegram и «попыток»;
  * ручные посты Кузьмича не засчитываются крону; crm-reminders — сообщения;
  * safety-ingest и checkin-watchdog со своими источниками; каждый источник —
@@ -167,7 +167,7 @@ describe('joinCounters', () => {
   it('ровно по одной строке на запись реестра, порядок сохранён, прочтение везде неизвестно', () => {
     const rows = joinCounters(new Map(), new Map());
     expect(rows).toHaveLength(CRON_REGISTRY.length);
-    expect(CRON_REGISTRY.length).toBe(59);
+    expect(CRON_REGISTRY.length).toBe(60);
     expect(rows.map((r) => r.key)).toEqual(CRON_REGISTRY.map((e) => e.key));
     for (const r of rows) {
       expect(r.d7.read).toBeNull();
@@ -244,7 +244,7 @@ describe('readAgentsOutreachCounters — поведение с подменён�
       [/FROM agent_run_history/, async () => ({ rows: [{ key: 'smart-notify', ok_7: 1, failed_7: 0, partial_7: 0, ok_30: 4, failed_30: 1, partial_30: 0 }] })],
     ]);
     const res = await readAgentsOutreachCounters();
-    expect(res.items).toHaveLength(59);
+    expect(res.items).toHaveLength(60);
     expect(res.unavailable).toEqual([{ source: 'crm-reminders', code: '42P01' }]);
     expect(res.runs_available).toBe(true);
     const crm = res.items.find((r) => r.key === 'crm-reminders')!;
@@ -351,14 +351,14 @@ describe('GET /api/admin/agents/counters', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('админ получает 59 строк только с числами; нет одной таблицы — 200 и unavailable', async () => {
+  it('админ получает 60 строк только с числами; нет одной таблицы — 200 и unavailable', async () => {
     requireAdmin.mockResolvedValue({ userId: 'admin-1', role: 'admin' } as never);
     fakeDb([[/FROM trip_situation_notices/, async () => { throw pgError('42P01'); }]]);
     const res = await call();
     const json = await res.json();
     expect(res.status).toBe(200);
     expect(json.success).toBe(true);
-    expect(json.count).toBe(59);
+    expect(json.count).toBe(60);
     expect(json.windows).toEqual({ days_short: 7, days_long: 30 });
     expect(json.unavailable).toEqual([{ source: 'trip-reminders', code: '42P01' }]);
     expect(json.items.find((r: { key: string }) => r.key === 'trip-reminders').d7.delivered).toBeNull();
