@@ -12,7 +12,11 @@
  *
  * Сравнение — живое число против снимка за день «сегодня минус 7» по
  * Камчатке. На экране судится ровно то, что видно в колонках «Число» и
- * «7 дней назад»; окна по 7 дней не перекрываются.
+ * «7 дней назад». Окна скользят от момента замера: снимок пишется в первый
+ * час суток, а блок открывают в любое время, поэтому окна событий могут
+ * делить несколько часов. Общие события делают тест осторожнее, а не смелее:
+ * ложного «лучше» они не дают. Правило `windows_overlap` приговора здесь не
+ * срабатывает (разрыв по датам — ровно 7 суток); оно для этапа 5.
  *
  * Две записи за одну дату (стык окон двух планировщиков) безвредны: читатель
  * берёт раннюю.
@@ -173,11 +177,18 @@ export function memoryInfoOf(memory: PulseMemoryRead, pastDate: string): PulseMe
 
 /**
  * Колонка «7 дней назад» и приговор каждой строке. Сторона «сейчас» — живое
- * число и пара или `not_read`, если источник сейчас не прочитан.
+ * число и пара или `not_read` с кодом отказа источника (`no_rows` — перепись
+ * без входа).
  */
-export function withPast(signals: readonly PulseSignal[], memory: PulseMemoryRead, nowMs: number): PulseSignal[] {
+export function withPast(
+  signals: readonly PulseSignal[],
+  memory: PulseMemoryRead,
+  nowMs: number,
+  unavailable: readonly PulseFailure[] = [],
+): PulseSignal[] {
   const today = kamchatkaToday(nowMs);
   const pastDate = pastDateOf(nowMs);
+  const codeNow = new Map(unavailable.map((u) => [u.source, u.code]));
   return signals.map((s) => {
     const then = pastSideOf(s.key, memory, pastDate);
     const spec = PULSE_JUDGE[s.key];
@@ -185,7 +196,7 @@ export function withPast(signals: readonly PulseSignal[], memory: PulseMemoryRea
     if (spec.judged) {
       const now: VerdictSide = s.value
         ? { kind: 'measured', date: today, k: s.value.primary, n: s.value.guard ?? null }
-        : { kind: 'absent', date: today, why: 'not_read', code: null };
+        : { kind: 'absent', date: today, why: 'not_read', code: codeNow.get(s.key) ?? null };
       verdict = judgeChange(then.side, now, spec.rule);
     }
     const past: PulsePast = {

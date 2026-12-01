@@ -87,8 +87,12 @@ import AgentsClient from '@/app/hub/admin/volcano/_AgentsClient';
 const SRC = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 const pgError = (code: string) => Object.assign(new Error(`pg ${code}: подробность сервера`), { code });
 
-/** 30.11.2026 00:00 UTC = 30.11 12:00 по Камчатке: сегодня по Камчатке — 2026-11-30. */
-const NOW = Date.parse('2026-11-30T00:00:00Z');
+/**
+ * 29.11.2026 13:00 UTC = 30.11 01:00 по Камчатке: сегодня по Камчатке —
+ * 2026-11-30, а по UTC ещё 29.11. Дата по UTC вместо камчатской дала бы
+ * другой день снимка и «тогда», и тест это увидит.
+ */
+const NOW = Date.parse('2026-11-29T13:00:00Z');
 
 const KEYS: PulseKey[] = ['kuzmich', 'client_errors', 'partner_sites', 'park_status', 'tour_seasons', 'traffic', 'fruitless_agents'];
 
@@ -950,7 +954,7 @@ describe('колонка «7 дней назад»: живое число про
     expect(html).toContain(REASON_WORDS.guard_worse);
     expect(html).toContain('без приговора: «изменился» — не беда и не успех');
     expect(html).toContain('Память с 20.11 · последний снимок');
-    expect(html).toContain('«Лучше» — только если число упало больше, чем даёт случай, и парное число не ухудшилось.');
+    expect(html).toContain('«Лучше» — только если число упало, а парное число не ухудшилось; у счёта событий за неделю падение должно быть ещё и больше, чем даёт случай.');
   });
 
   it('память моложе недели и пустая — «судить рано»; старше недели без снимка — «не смог проверить»', async () => {
@@ -1016,6 +1020,15 @@ describe('колонка «7 дней назад»: живое число про
     expect(html.split(`>${NO_RECORD}<`).length - 1).toBe(emptyPast);
     // Пара ошибок браузера не прочитана — «не смог проверить», а не ноль просмотров.
     expect(byKey(r.signals).client_errors.past?.verdict).toMatchObject({ outcome: 'cannot_check', reason: 'guard_unread' });
+  });
+
+  it('перепись без входа сейчас — «судить не о чем», а не «источник не прочитан»', async () => {
+    const withTours = { ...SNAPSHOT_23, signals: { ...SNAPSHOT_23.signals, tour_seasons: { primary: 2, guard: 4 } } };
+    fakeDb({ memory: memoryRows({ past: withTours }), tour_seasons: async () => ({ rows: [] }) });
+    const r = await readVedarPulse(NOW);
+    expect(r.unavailable).toEqual([{ source: 'tour_seasons', code: 'no_rows' }]);
+    expect(byKey(r.signals).tour_seasons.past?.verdict).toMatchObject({ outcome: 'cannot_check', reason: 'no_input' });
+    expect(render({ success: true, ...r })).toContain(REASON_WORDS.no_input);
   });
 
   it('круг «писатель → читатель»: снимок из чтения отдаёт те же числа каждой строки', async () => {

@@ -41,7 +41,7 @@ import { REASON_WORDS, VERDICT_WORDS, type VerdictOutcome } from '@/lib/agents/p
 const SUBTITLE =
   'Только чтение: сигналы из существующих таблиц. Числа, без текстов и персональных данных. «Нет данных» — источник не прочитан, это не ноль.';
 const VERDICT_RULE =
-  '«Лучше» — только если число упало больше, чем даёт случай, и парное число не ухудшилось.';
+  '«Лучше» — только если число упало, а парное число не ухудшилось; у счёта событий за неделю падение должно быть ещё и больше, чем даёт случай.';
 
 const VERDICT_CLASS: Record<VerdictOutcome, string> = {
   better: 'border border-[var(--success)] text-[var(--success)]',

@@ -26,8 +26,8 @@ if (!PG_URL) {
 
 const TEST_DB = 'vedar_pulse_test';
 const DAY = 86_400_000;
-/** 30.11 00:00 UTC — 30.11 по Камчатке; «тогда» — 23.11. */
-const NOW = Date.parse('2026-11-30T00:00:00Z');
+/** 29.11 13:00 UTC — 30.11 01:00 по Камчатке (по UTC ещё 29.11); «тогда» — 23.11. */
+const NOW = Date.parse('2026-11-29T13:00:00Z');
 
 withPg('Пульс Ведара: память и чтение на настоящей схеме', () => {
   let pool: import('pg').Pool;

@@ -68,6 +68,8 @@ const CASES: Row[] = [
   ['тогда память не прочитана', ab(B, 'memory_unread', '42P01'), m(A, 1, 40), E, 'cannot_check', 'memory_unread'],
   ['тогда память молода', ab(B, 'memory_young'), m(A, 1, 40), E, 'too_early', 'memory_young'],
   ['тогда строки не было', ab(B, 'row_new'), m(A, 1, 40), CL, 'too_early', 'row_new'],
+  ['тогда перепись без входа — не «не прочитан»', ab(B, 'not_read', 'no_rows'), m(A, 1, 40), CL, 'cannot_check', 'no_input'],
+  ['сейчас перепись без входа', m(B, 1, 40), ab(A, 'not_read', 'no_rows'), CL, 'cannot_check', 'no_input'],
 ];
 
 describe('judgeChange: таблица случаев', () => {

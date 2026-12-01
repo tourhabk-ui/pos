@@ -37,8 +37,8 @@ import { PULSE_TODAY_SQL, parseSnapshot } from '@/lib/agents/pulse/pulse-memory'
 import { rememberPulseIfDue } from '@/lib/agents/pulse/pulse-write';
 import { GET } from '@/app/api/cron/vedar-pulse-snapshot/route';
 
-/** 30.11 00:00 UTC — 30.11 по Камчатке. */
-const NOW = Date.parse('2026-11-30T00:00:00Z');
+/** 29.11 13:00 UTC — 30.11 01:00 по Камчатке: камчатская дата и UTC расходятся. */
+const NOW = Date.parse('2026-11-29T13:00:00Z');
 
 const signal = (key: PulseSignal['key'], primary: number | null, guard?: number | null): PulseSignal => {
   const spec = PULSE_SOURCES.find((s) => s.key === key)!;
@@ -151,6 +151,9 @@ describe('писатель', () => {
     expect(arg).toMatchObject({
       agent_id: 'vedar-pulse', status: 'success', items_processed: PULSE_SOURCES.length - 2, items_created: 1, errors_count: 1,
     });
+    // Длительность — по настоящим часам: от подставленного «сейчас» (дни назад)
+    // она вышла бы за INT колонки duration_ms, и запись отказала бы (22003).
+    expect((arg as unknown as { duration_ms: number }).duration_ms).toBeLessThan(60_000);
     // Снимок читается обратно и несёт ровно числа и коды.
     const snap = parseSnapshot(arg.metadata);
     expect(snap?.pulse_date).toBe('2026-11-30');

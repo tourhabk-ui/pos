@@ -161,7 +161,7 @@ export async function readVedarPulse(nowMs: number = Date.now()): Promise<PulseR
       console.error('[vedar-pulse] источники не прочитаны', unavailable.map((u) => `${u.source}:${u.code}`).join(', '));
     }
     if (memory.state === 'failed') console.error('[vedar-pulse] память не прочитана', memory.code);
-    const judged = withPast(withTrafficGuard(signals), memory, nowMs);
+    const judged = withPast(withTrafficGuard(signals), memory, nowMs, unavailable);
     return {
       signals: sortPulseSignals(judged),
       unavailable,

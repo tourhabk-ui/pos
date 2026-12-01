@@ -35,6 +35,11 @@ const codeOf = (err: unknown): string =>
 export async function rememberPulseIfDue(nowMs: number = Date.now()): Promise<RememberOutcome> {
   const pulse_date = kamchatkaToday(nowMs);
   const started = new Date(nowMs);
+  // Длительность — по настоящим часам, а не от `nowMs`: подставленное «сейчас»
+  // (проверка на настоящей базе) дало бы длительность в недели, а колонка
+  // duration_ms — INT (до 24,8 суток) и отказала бы записью (22003).
+  const clockStart = Date.now();
+  const elapsed = () => Date.now() - clockStart;
 
   try {
     const hit = await pool.query(PULSE_TODAY_SQL, [PULSE_AGENT_ID, pulse_date]);
@@ -50,7 +55,7 @@ export async function rememberPulseIfDue(nowMs: number = Date.now()): Promise<Re
       agent_id: 'vedar-pulse',
       status: 'failed',
       started_at: started,
-      duration_ms: Date.now() - started.getTime(),
+      duration_ms: elapsed(),
       items_processed: 0,
       error_msg: code,
       metadata: { skip_reason },
@@ -76,7 +81,7 @@ export async function rememberPulseIfDue(nowMs: number = Date.now()): Promise<Re
     agent_id: 'vedar-pulse',
     status: 'success',
     started_at: started,
-    duration_ms: Date.now() - started.getTime(),
+    duration_ms: elapsed(),
     items_processed: values,
     items_created: 1,
     errors_count: unread,

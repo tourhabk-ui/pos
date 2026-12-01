@@ -58,6 +58,7 @@ export type VerdictSide =
 export type VerdictRule = { measure: 'events' } | { measure: 'census'; guard: 'not_less' | 'not_more' };
 
 export type VerdictReason =
+  | 'no_input'
   | 'now_unread'
   | 'then_unread'
   | 'no_snapshot'
@@ -75,6 +76,7 @@ export type VerdictReason =
   | 'within_chance';
 
 export const REASON_WORDS: Readonly<Record<VerdictReason, string>> = Object.freeze({
+  no_input: 'перепись без входа — судить не о чем',
   now_unread: 'сейчас источник не прочитан',
   then_unread: 'тогда источник не прочитан',
   no_snapshot: 'снимка за тот день нет',
@@ -135,6 +137,9 @@ function daysBetween(a: string, b: string): number {
 const HARD: ReadonlySet<AbsentWhy> = new Set<AbsentWhy>(['not_read', 'no_snapshot', 'memory_unread']);
 
 function hardReason(side: Extract<VerdictSide, { kind: 'absent' }>, now: boolean): VerdictReason {
+  // «Перепись без входа» (туров на витрине нет, истории нет) — не отказ
+  // чтения, и слова приговора не спорят с соседней ячейкой.
+  if (side.why === 'not_read' && side.code === 'no_rows') return 'no_input';
   if (side.why === 'no_snapshot') return 'no_snapshot';
   if (side.why === 'memory_unread') return 'memory_unread';
   return now ? 'now_unread' : 'then_unread';
