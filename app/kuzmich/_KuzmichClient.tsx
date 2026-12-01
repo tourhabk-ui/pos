@@ -6,6 +6,7 @@ import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import ChatText from '@/components/kuzmich/ChatText';
 import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { bookingTotal } from '@/lib/tours/booking-total';
+import { PRICE_AT_OPERATOR, priceNumber, priceWithUnitWordsOrSay } from '@/lib/tours/price-label';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import Image from 'next/image';
@@ -39,7 +40,10 @@ interface TourCard {
   id: number;
   slug?: string | null;
   title: string;
-  base_price: number;
+  /** Число от сервера (lib/ai/chat-tour-cards); цены нет — null. */
+  base_price: number | null;
+  /** За что назначена цена — словами печатает priceWithUnitWords. */
+  price_unit?: string | null;
   tour_image: string | null;
   operator_name: string;
   /** partners.slug / partners.is_public — страница оператора; закрыта или без адреса — имя текстом (13.10). */
@@ -52,7 +56,8 @@ interface TourCard {
 interface BookingFormData {
   tourId: number;
   tourTitle: string;
-  tourPrice: number;
+  /** Число от сервера; цены нет — null, и суммы нет. */
+  tourPrice: number | null;
   priceUnit?: string | null;
   duration?: { multi_day_count: number | null; duration_hours: number | null };
   tourImage: string | null;
@@ -115,9 +120,14 @@ export function BookingFormCard({
    * странице бронирования», куда без ключа не пускает 404 (#1889).
    */
 
-  // Та же сумма, что запишет сервер (reserve.ts) и выставит QR.
-  const total = bookingTotal({
-    basePrice: Number(data.tourPrice),
+  // Та же сумма, что запишет сервер (reserve.ts) и выставит QR. Цены нет —
+  // суммы нет: `bookingTotal` от null дал бы «0 р.» (§4.0).
+  // Цена — числом и здесь: форма из другого источника или ответ старого
+  // сервера в окне выката могут прислать строку «18000.00», а bookingTotal
+  // строку не читает и дал бы 0.
+  const price = priceNumber(data.tourPrice);
+  const total = price === null ? null : bookingTotal({
+    basePrice: price,
     priceUnit: data.priceUnit,
     participants,
     duration: data.duration,
@@ -256,7 +266,7 @@ export function BookingFormCard({
         {/* Итог */}
         <div className="flex items-center justify-between text-sm pt-1 border-t border-[var(--border)]">
           <span className="text-[var(--text-muted)]">Итого:</span>
-          <span className="font-semibold text-[var(--text-primary)]">{total} р.</span>
+          <span className="font-semibold text-[var(--text-primary)]">{total === null ? PRICE_AT_OPERATOR : `${total} р.`}</span>
         </div>
 
         <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
@@ -280,7 +290,8 @@ export function BookingFormCard({
 
 // ── TourMiniCard ───────────────────────────────────────────────────
 
-function TourMiniCard({ tour }: { tour: TourCard }) {
+// Экспорт — для теста рендером: цена приходит числом или null (#3955).
+export function TourMiniCard({ tour }: { tour: TourCard }) {
   return (
     <div className="relative flex gap-3 p-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition-all group">
       {/* Ссылка на тур — слоем, имя оператора — своей ссылкой поверх (13.10). */}
@@ -300,7 +311,7 @@ function TourMiniCard({ tour }: { tour: TourCard }) {
         </p>
         <p className="text-xs text-[var(--text-muted)] mt-0.5"><OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto" /></p>
         <p className="text-xs font-medium text-[var(--accent)] mt-1">
-          от {tour.base_price.toLocaleString('ru-RU')} ₽
+          {priceWithUnitWordsOrSay(tour.base_price, tour.price_unit, PRICE_AT_OPERATOR)}
         </p>
       </div>
       <ExternalLink className="relative z-[2] pointer-events-none w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5 group-hover:text-[var(--accent)] transition-colors" />
@@ -809,11 +820,12 @@ export default function KuzmichClient() {
       {/* Под чатом — только эта строка (слово владельца 28.11: «под чатом
           оставь только строку "Предпочитаете живое общение? Оставьте
           заявку"»). «Оставить заявку» — только здесь, один раз; Telegram и
-          MAX — знаками под заголовком, на главную ведут шапка и нижнее меню. */}
+          MAX — знаками под заголовком, на главную ведут шапка и нижнее меню.
+          Хвост «— менеджер перезвонит в течение часа» снят (#3955): срок
+          ответа на заявку код не держит, звонка по расписанию нет. */}
       <p className="text-center text-xs text-[var(--text-muted)] mt-4">
         Предпочитаете живое общение?{' '}
-        <Link href="/request" className="text-[var(--ocean)] hover:underline">Оставьте заявку</Link>
-        {' '}— менеджер перезвонит в течение часа.
+        <Link href="/request" className="text-[var(--ocean)] hover:underline">Оставьте заявку</Link>.
       </p>
     </section>
   );

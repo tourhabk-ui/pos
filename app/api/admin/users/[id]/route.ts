@@ -6,6 +6,7 @@ import { ApiResponse } from '@/types';
 import { UserDetailRow, UserCheckRow, UserUpdateRow } from '@/lib/types/db-rows';
 import { ensurePartnerForRole } from '@/lib/auth/partner-profile';
 import { applyAdminRoleChange } from '@/lib/auth/admin-role-change';
+import { ownedRoles } from '@/lib/auth/role-switch';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,9 +67,30 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: parsed.error.issues[0].message }, { status: 400 });
     }
 
-    const checkResult = await query<UserCheckRow>('SELECT id, role FROM users WHERE id = $1', [id]);
+    const checkResult = await query<UserCheckRow & { preferences: { roles?: unknown } | null }>(
+      'SELECT id, role, preferences FROM users WHERE id = $1', [id],
+    );
     if (checkResult.rows.length === 0) {
       return NextResponse.json({ success: false, error: 'Пользователь не найден' }, { status: 404 });
+    }
+
+    // Снять админа с самого себя нельзя (01.12, слово владельца «я сменил в
+    // админке роль с Admin на Турист и все не могу в Админу зайти»): смена
+    // убирает admin из собственных ролей и отзывает сессии, вернуть его себе
+    // нечем. Снять админа может только другой администратор.
+    const target = checkResult.rows[0];
+    if (
+      parsed.data.role !== undefined && parsed.data.role !== 'admin'
+      // Сверка — по id из базы (канонический uuid), а не по параметру пути:
+      // `A0EEBC99-…` в верхнем регистре база найдёт, а строки не совпадут
+      // (ревью безопасности #4023).
+      && target.id === adminOrResponse.userId
+      && ownedRoles(target.preferences?.roles, target.role).includes('admin')
+    ) {
+      return NextResponse.json(
+        { success: false, error: 'Снять роль администратора с себя нельзя: вы потеряете вход в админку. Это может сделать другой администратор.' },
+        { status: 400 },
+      );
     }
 
     // Роль — одной транзакцией с собственными ролями, отзывом сессий снятого
