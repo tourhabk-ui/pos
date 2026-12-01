@@ -15,7 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/auth/middleware';
 import { isS3Configured, uploadToS3 } from '@/lib/storage/s3';
-import { operatorUploadGate } from '@/lib/operators/cabinet-quotas';
+import { uploadGate } from '@/lib/operators/cabinet-quotas';
 import { uploadFocusMark } from '@/lib/images/upload-focus';
 import { preparePhoto, photoRefusal, uploadBodyTooLarge, UPLOAD_PHOTO_MAX_BYTES, PHOTO_TOO_LARGE } from '@/lib/images/upload-photo';
 import path from 'path';
@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
 
   // Предел загрузок компании за сутки (#3961): оператору — после проверки
   // файла, до хранилища; администратор и гид — вне квоты кабинета.
-  const quotaDenied = await operatorUploadGate(authOrResponse);
+  const quotaDenied = await uploadGate(authOrResponse);
   if (quotaDenied) return quotaDenied;
 
   try {

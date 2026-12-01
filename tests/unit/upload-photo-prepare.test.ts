@@ -21,7 +21,7 @@ vi.mock('@/lib/storage/s3', () => ({ isS3Configured: true, uploadToS3: s3.upload
 vi.mock('@/lib/database', () => ({ query: db.query }));
 // Предел загрузок компании (#3961, шаг 4) открыт: здесь судится подготовка
 // снимка. Сам предел — tests/unit/cabinet-quotas.test.ts.
-vi.mock('@/lib/operators/cabinet-quotas', () => ({ operatorUploadGate: vi.fn(async () => null) }));
+vi.mock('@/lib/operators/cabinet-quotas', () => ({ uploadGate: vi.fn(async () => null) }));
 vi.mock('@/lib/auth/middleware', () => {
   const who = vi.fn(async () => ({ userId: 'u-1', role: 'operator' }));
   return { requireRole: who, requireOperator: who, requireAuth: who, requireAdmin: who };

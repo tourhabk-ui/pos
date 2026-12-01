@@ -24,6 +24,9 @@ vi.mock('@/lib/storage/s3', () => ({
   isS3Configured: false,
   uploadToS3: (...a: unknown[]) => uploadToS3Mock(...a),
 }));
+// Предел загрузок (#3961, шаг 4) открыт: здесь судится разбор файла.
+// Сам предел — tests/unit/cabinet-quotas.test.ts.
+vi.mock('@/lib/operators/cabinet-quotas', () => ({ uploadGate: vi.fn(async () => null) }));
 vi.mock('@/lib/auth/middleware', () => ({
   requireAuth: vi.fn().mockResolvedValue({ userId: 'u', role: 'stay' }),
 }));

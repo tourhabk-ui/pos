@@ -27,6 +27,7 @@
  */
 
 import type { PoolClient } from 'pg';
+import { assertTourQuota } from '@/lib/operators/cabinet-quotas';
 import { z } from 'zod';
 import { getColumnTypes, valueForColumn } from '@/lib/db/column-types';
 import { TOUR_DESCRIPTION_MAX, TOUR_LIST_ITEM_MAX, TOUR_SAFETY_ITEM_MAX } from '@/lib/tours/text-limits';
@@ -71,6 +72,9 @@ export async function createOwnTourDraft(
   opts: { ownerId: string; userId: string; input: OwnTourDraftInput },
 ): Promise<CreateOwnTour> {
   const input = OwnTourDraftSchema.parse(opts.input);
+  // Предел туров до одобрения профиля (#3961) — та же проверка, что у
+  // оператора, на клиенте той же транзакции, до вставки.
+  await assertTourQuota(client, opts.ownerId);
   // Состав и списки — тип колонки из схемы (TEXT[] или jsonb), как у createTour.
   const types = await getColumnTypes('operator_tours');
   const list = (v: string[] | undefined, column: string) => (v === undefined ? null : valueForColumn(v, column, types));

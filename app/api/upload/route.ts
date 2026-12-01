@@ -4,6 +4,7 @@ import { join } from 'path';
 import crypto from 'crypto';
 import { ApiResponse } from '@/types';
 import { requireAuth } from '@/lib/auth/middleware';
+import { uploadGate } from '@/lib/operators/cabinet-quotas';
 import { isS3Configured, uploadToS3 } from '@/lib/storage/s3';
 import { sniffImage } from '@/lib/storage/image-sniff';
 import { preparePhoto, photoRefusal, uploadBodyTooLarge, UPLOAD_PHOTO_MAX_BYTES, PHOTO_TOO_LARGE } from '@/lib/images/upload-photo';
@@ -97,6 +98,11 @@ export async function POST(request: NextRequest) {
     }
     prepared.push({ buffer: photo.buf, mime: photo.mime, ext: photo.ext });
   }
+
+  // Предел загрузок за сутки (#3961): вся пачка разом, после проверки файлов,
+  // до хранилища. Не влезает вся — не грузится ни один.
+  const quotaDenied = await uploadGate(userOrResponse, prepared.length);
+  if (quotaDenied) return quotaDenied;
 
   try {
     const uploadedFiles: string[] = [];

@@ -1,24 +1,32 @@
 /**
- * Квоты кабинета оператора до одобрения профиля (#3961, шаг 4).
+ * Квоты до одобрения профиля: туры и загрузки снимков (#3961, шаг 4).
  *
- * Регистрация оператора открыта, кабинет доступен сразу после неё. До этого
- * шага новый аккаунт мог завести сколько угодно черновиков туров (CSV-импорт
- * — по 200 строк, сколько угодно раз) и залить в хранилище сколько угодно
- * снимков. Критерий #3961: «новый аккаунт не может завести сотни черновиков
- * и гигабайты фото».
+ * Регистрация оператора и гида открыта, кабинет доступен сразу после неё. До
+ * этого шага новый аккаунт мог завести сколько угодно черновиков туров
+ * (CSV-импорт — по 200 строк, сколько угодно раз) и залить в хранилище
+ * сколько угодно снимков. Критерий #3961: «новый аккаунт не может завести
+ * сотни черновиков и гигабайты фото».
  *
- *   - Туры: пока профиль компании не одобрен (`partners.profile_status`), в
- *     кабинете не больше 10 неудалённых туров. После одобрения предела нет.
- *   - Снимки: 30 загрузок за камчатские сутки до одобрения и 300 после — от
- *     цикла загрузок и у одобренной компании.
+ *   - Туры: пока профиль карточки (оператора или гида) не одобрен
+ *     (`partners.profile_status`), у неё не больше 10 неудалённых туров. После
+ *     одобрения предела нет. Проверка стоит в каждой функции записи тура:
+ *     `createTour` (форма и CSV-импорт оператора), черновик агента оператора,
+ *     `createOwnTourDraft` (свои туры гида).
+ *   - Снимки: одни ворота на всех дверях, где вошедший пишет файл в
+ *     хранилище (`uploadGate`). Счёт — на компанию, если у оператора или гида
+ *     она есть: 30 за камчатские сутки до одобрения, 300 после. Иначе — на сам
+ *     аккаунт: 30. Администратор — вне счёта. Роль выбирается при регистрации,
+ *     поэтому исключений по роли, кроме администратора, нет (проверка
+ *     безопасности #4027).
  *
- * Проверка и запись — в одной транзакции под блокировкой по компании: два
- * запроса разом на последнем месте не проходят оба. Запросы на клиенте
- * транзакции идут по одному (CLAUDE.md §4).
+ * Проверка и запись — в одной транзакции под блокировкой по компании или
+ * аккаунту: два запроса разом на последнем месте не проходят оба. Запросы на
+ * клиенте транзакции идут по одному (CLAUDE.md §4).
  */
 import type { PoolClient } from 'pg';
 import { NextResponse } from 'next/server';
-import { accessFailure, operatorAccess } from '@/lib/operators/team-access';
+import { operatorAccess } from '@/lib/operators/team-access';
+import { getGuidePartnerId } from '@/lib/auth/guide-helpers';
 import { transaction } from '@/lib/database';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 
@@ -26,6 +34,8 @@ import { kamchatkaToday } from '@/lib/seat-requests/core';
 export const TOURS_BEFORE_APPROVAL = 10;
 /** Загрузок снимков за сутки на компанию. */
 export const UPLOADS_PER_DAY = { approved: 300, notApproved: 30 } as const;
+/** Загрузок снимков за сутки на аккаунт без компании. */
+export const ACCOUNT_UPLOADS_PER_DAY = 30;
 
 type Exec = Pick<PoolClient, 'query'>;
 
@@ -38,7 +48,7 @@ export const TOUR_QUOTA_COUNT_SQL = `
   SELECT COUNT(*)::int AS n FROM operator_tours WHERE operator_id = $1::uuid AND deleted_at IS NULL`;
 
 export const tourQuotaText = (limit: number): string =>
-  `Пока профиль компании не одобрен, в кабинете можно завести не больше ${limit} туров. ` +
+  `Пока профиль не одобрен, можно завести не больше ${limit} туров. ` +
   'Отправьте профиль на проверку — после одобрения этого предела нет.';
 
 /** Предел туров до одобрения исчерпан. Тур не создан. */
@@ -64,37 +74,56 @@ export async function assertTourQuota(client: Exec, operatorId: string): Promise
 
 // ── Снимки ──────────────────────────────────────────────────────────────────
 
+/** На кого считается загрузка: компания (оператор, гид) или сам аккаунт. */
+export type UploadSubject = { kind: 'partner'; id: string } | { kind: 'user'; id: string };
+
+export type UploadScope = 'company_approved' | 'company_pending' | 'account';
+
 export type UploadQuotaOutcome =
   | { ok: true; used: number; limit: number }
-  | { ok: false; reason: 'daily_limit'; limit: number; approved: boolean }
+  | { ok: false; reason: 'daily_limit'; limit: number; scope: UploadScope }
   | { ok: false; reason: 'check_failed' };
 
-export const UPLOAD_QUOTA_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtext('operator_uploads:' || $1::text))`;
-export const UPLOAD_QUOTA_USED_SQL = `SELECT n FROM operator_uploads WHERE day = $1::date AND partner_id = $2::uuid`;
-export const UPLOAD_QUOTA_TAKE_SQL = `
-  INSERT INTO operator_uploads (day, partner_id) VALUES ($1::date, $2::uuid)
-  ON CONFLICT (day, partner_id) DO UPDATE SET n = operator_uploads.n + 1`;
+const subjectKey = (s: UploadSubject): string => `${s.kind}:${s.id}`;
 
+export const UPLOAD_QUOTA_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtext('account_uploads:' || $1::text))`;
+export const UPLOAD_QUOTA_USED_SQL = `SELECT n FROM account_uploads WHERE day = $1::date AND subject = $2`;
+export const UPLOAD_QUOTA_TAKE_SQL = `
+  INSERT INTO account_uploads (day, subject, n) VALUES ($1::date, $2, $3::int)
+  ON CONFLICT (day, subject) DO UPDATE SET n = account_uploads.n + EXCLUDED.n`;
+
+/** Засчитать `count` файлов разом: не влезают все — не засчитан ни один. */
 export async function takeUploadOn(
   client: Exec,
-  partnerId: string,
+  subject: UploadSubject,
+  count: number,
   day: string,
 ): Promise<Exclude<UploadQuotaOutcome, { reason: 'check_failed' }>> {
-  await client.query(UPLOAD_QUOTA_LOCK_SQL, [partnerId]);
-  const profile = await client.query<{ profile_status: string | null }>(PROFILE_STATUS_SQL, [partnerId]);
-  const approved = profile.rows[0]?.profile_status === 'approved';
-  const limit = approved ? UPLOADS_PER_DAY.approved : UPLOADS_PER_DAY.notApproved;
-  const used = await client.query<{ n: number }>(UPLOAD_QUOTA_USED_SQL, [day, partnerId]);
+  const key = subjectKey(subject);
+  await client.query(UPLOAD_QUOTA_LOCK_SQL, [key]);
+  let limit: number = ACCOUNT_UPLOADS_PER_DAY;
+  let scope: UploadScope = 'account';
+  if (subject.kind === 'partner') {
+    const profile = await client.query<{ profile_status: string | null }>(PROFILE_STATUS_SQL, [subject.id]);
+    const approved = profile.rows[0]?.profile_status === 'approved';
+    limit = approved ? UPLOADS_PER_DAY.approved : UPLOADS_PER_DAY.notApproved;
+    scope = approved ? 'company_approved' : 'company_pending';
+  }
+  const used = await client.query<{ n: number }>(UPLOAD_QUOTA_USED_SQL, [day, key]);
   const mine = Number(used.rows[0]?.n ?? 0);
-  if (mine >= limit) return { ok: false, reason: 'daily_limit', limit, approved };
-  await client.query(UPLOAD_QUOTA_TAKE_SQL, [day, partnerId]);
-  return { ok: true, used: mine + 1, limit };
+  if (mine + count > limit) return { ok: false, reason: 'daily_limit', limit, scope };
+  await client.query(UPLOAD_QUOTA_TAKE_SQL, [day, key, count]);
+  return { ok: true, used: mine + count, limit };
 }
 
-/** Засчитать загрузку снимка компании за сегодняшние камчатские сутки. Не бросает. */
-export async function takeOperatorUpload(partnerId: string, now: number = Date.now()): Promise<UploadQuotaOutcome> {
+/** Засчитать загрузку за сегодняшние камчатские сутки. Не бросает. */
+export async function takeUploads(
+  subject: UploadSubject,
+  count = 1,
+  now: number = Date.now(),
+): Promise<UploadQuotaOutcome> {
   try {
-    return await transaction((client) => takeUploadOn(client, partnerId, kamchatkaToday(now)));
+    return await transaction((client) => takeUploadOn(client, subject, count, kamchatkaToday(now)));
   } catch (err) {
     const code = (err as { code?: string } | null)?.code ?? 'нет SQLSTATE';
     console.error('[cabinet-quotas] предел загрузок не проверен', code);
@@ -107,26 +136,52 @@ export function uploadQuotaRefusal(outcome: Exclude<UploadQuotaOutcome, { ok: tr
   if (outcome.reason === 'check_failed') {
     return { status: 503, error: 'Не удалось проверить предел загрузок — попробуйте через минуту.' };
   }
-  return {
-    status: 429,
-    error: outcome.approved
-      ? `На сегодня загружено ${outcome.limit} снимков — это предел компании на сутки. Продолжите завтра.`
-      : `Пока профиль компании не одобрен, можно загружать ${outcome.limit} снимков в сутки. Продолжите завтра или отправьте профиль на проверку.`,
-  };
+  switch (outcome.scope) {
+    case 'company_approved':
+      return { status: 429, error: `Предел компании — ${outcome.limit} снимков в сутки, на сегодня он исчерпан. Продолжите завтра.` };
+    case 'company_pending':
+      return { status: 429, error: `Пока профиль не одобрен, можно загружать ${outcome.limit} снимков в сутки, на сегодня предел исчерпан. Продолжите завтра или отправьте профиль на проверку.` };
+    case 'account':
+      return { status: 429, error: `Предел аккаунта — ${outcome.limit} снимков в сутки, на сегодня он исчерпан. Продолжите завтра.` };
+  }
 }
 
 /**
- * Ворота загрузки снимка для двух дверей (`/api/hub/operator/upload`,
- * `/api/upload/tour-photo`): вошедший оператор — компания находится общим
- * резолвером кабинета (владелец или менеджер команды), загрузка
- * засчитывается ей. Администратор и гид — вне квоты кабинета оператора.
- * null — можно грузить; иначе готовый отказ.
+ * На кого считать загрузку вошедшего. Оператор — компания общим резолвером
+ * кабинета (владелец или менеджер команды); гид — его карточка гида; без
+ * компании и прочие роли — сам аккаунт. Администратор — вне счёта.
+ * `unavailable` — не смогли проверить кабинет: загрузки нет.
  */
-export async function operatorUploadGate(user: { userId: string; role: string }): Promise<NextResponse | null> {
-  if (user.role !== 'operator') return null;
-  const access = await operatorAccess(user.userId);
-  if (access.kind !== 'owner' && access.kind !== 'manager') return accessFailure(access);
-  const quota = await takeOperatorUpload(access.partnerId);
+export async function uploadSubjectFor(
+  user: { userId: string; role: string },
+): Promise<UploadSubject | 'exempt' | 'unavailable'> {
+  if (user.role === 'admin') return 'exempt';
+  if (user.role === 'operator') {
+    const access = await operatorAccess(user.userId);
+    // Владелец и менеджер команды — оба с компанией (partnerId).
+    if ('partnerId' in access) return { kind: 'partner', id: access.partnerId };
+    if (access.kind === 'unavailable') return 'unavailable';
+  }
+  if (user.role === 'guide') {
+    const guide = await getGuidePartnerId(user.userId);
+    if (guide) return { kind: 'partner', id: guide };
+  }
+  return { kind: 'user', id: user.userId };
+}
+
+/**
+ * Ворота загрузки для всех дверей, где вошедший пишет файл в хранилище:
+ * `/api/hub/operator/upload`, `/api/upload/tour-photo`, `/api/upload`,
+ * `/api/places/[id]/photos`, `/api/reviews/photo`. `count` — сколько файлов
+ * в запросе. null — можно грузить; иначе готовый отказ.
+ */
+export async function uploadGate(user: { userId: string; role: string }, count = 1): Promise<NextResponse | null> {
+  const subject = await uploadSubjectFor(user);
+  if (subject === 'exempt') return null;
+  if (subject === 'unavailable') {
+    return NextResponse.json({ success: false, error: 'Не удалось проверить предел загрузок — попробуйте через минуту.' }, { status: 503 });
+  }
+  const quota = await takeUploads(subject, count);
   if (quota.ok) return null;
   const refusal = uploadQuotaRefusal(quota);
   return NextResponse.json({ success: false, error: refusal.error }, { status: refusal.status });

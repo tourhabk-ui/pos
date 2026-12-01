@@ -2,8 +2,8 @@
  * #3961, шаг 4: квоты кабинета оператора на настоящем PostgreSQL.
  *
  * Мок ответил бы на любой SQL. Создание тура идёт настоящим `createTour`
- * (та же транзакция, что у формы и CSV-импорта), счёт загрузок — настоящим
- * `takeOperatorUpload`. Выдержит ли блокировка по компании гонку двух
+ * (та же транзакция, что у формы и CSV-импорта) и `createOwnTourDraft` (свои
+ * туры гида), счёт загрузок — настоящим `takeUploads`. Выдержит ли блокировка по компании гонку двух
  * запросов на последнем месте и что вернут счётчики, решает сервер.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -92,19 +92,50 @@ withPg('квоты кабинета оператора на настоящем P
     expect(n).toBe(12);
   });
 
-  it('загрузки: тридцать за сутки до одобрения, двое разом на последнем месте — проходит одна; одобренной — 300', async () => {
-    const { takeOperatorUpload } = await import('@/lib/operators/cabinet-quotas');
+  it('свои туры гида: десять до одобрения карточки, одиннадцатый — отказ (проверка безопасности #4027)', async () => {
+    const { createOwnTourDraft } = await import('@/lib/guides/own-tour-create');
+    const { TourQuotaReached } = await import('@/lib/operators/cabinet-quotas');
+    const { transaction } = await import('@/lib/database');
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, profile_status)
+       VALUES ('quota-guide', 'guide', '{}', FALSE, FALSE, 'quota-guide', 'none') RETURNING id`,
+    )).rows[0]!.id;
+    const input = { title: 'Прогулка к водопаду', base_price: 5000, price_unit: 'per_person', max_participants: 6, description: 'Короткая прогулка к водопаду' };
+    for (let i = 0; i < 10; i++) {
+      const made = await transaction((c) => createOwnTourDraft(c, { ownerId: guide, userId, input }));
+      expect(made.outcome).toBe('created');
+    }
+    await expect(transaction((c) => createOwnTourDraft(c, { ownerId: guide, userId, input }))).rejects.toBeInstanceOf(TourQuotaReached);
+    const n = (await pool.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM operator_tours WHERE operator_id = $1`, [guide])).rows[0]!.n;
+    expect(n).toBe(10);
+  });
+
+  it('загрузки: компания на проверке — тридцать, двое разом на последнем месте проходит одна; одобренной — 300', async () => {
+    const { takeUploads } = await import('@/lib/operators/cabinet-quotas');
     const pending = await company('upload-pending', 'pending');
-    for (let i = 0; i < 29; i++) expect((await takeOperatorUpload(pending, NOON)).ok).toBe(true);
-    const race = await Promise.all([takeOperatorUpload(pending, NOON), takeOperatorUpload(pending, NOON)]);
+    const P = { kind: 'partner', id: pending } as const;
+    for (let i = 0; i < 29; i++) expect((await takeUploads(P, 1, NOON)).ok).toBe(true);
+    const race = await Promise.all([takeUploads(P, 1, NOON), takeUploads(P, 1, NOON)]);
     expect(race.filter((o) => o.ok)).toHaveLength(1);
-    expect(race.find((o) => !o.ok)).toEqual({ ok: false, reason: 'daily_limit', limit: 30, approved: false });
-    const row = await pool.query<{ n: number }>(`SELECT n FROM operator_uploads WHERE partner_id = $1 AND day = '2026-12-01'`, [pending]);
+    expect(race.find((o) => !o.ok)).toEqual({ ok: false, reason: 'daily_limit', limit: 30, scope: 'company_pending' });
+    const row = await pool.query<{ n: number }>(`SELECT n FROM account_uploads WHERE subject = $1 AND day = '2026-12-01'`, [`partner:${pending}`]);
     expect(row.rows[0]!.n).toBe(30);
 
     const approved = await company('upload-approved', 'approved');
-    await pool.query(`INSERT INTO operator_uploads (day, partner_id, n) VALUES ('2026-12-01', $1, 299)`, [approved]);
-    expect(await takeOperatorUpload(approved, NOON)).toEqual({ ok: true, used: 300, limit: 300 });
-    expect(await takeOperatorUpload(approved, NOON)).toMatchObject({ ok: false, reason: 'daily_limit', limit: 300, approved: true });
+    await pool.query(`INSERT INTO account_uploads (day, subject, n) VALUES ('2026-12-01', $1, 299)`, [`partner:${approved}`]);
+    expect(await takeUploads({ kind: 'partner', id: approved }, 1, NOON)).toEqual({ ok: true, used: 300, limit: 300 });
+    expect(await takeUploads({ kind: 'partner', id: approved }, 1, NOON)).toMatchObject({ ok: false, reason: 'daily_limit', limit: 300, scope: 'company_approved' });
+  });
+
+  it('загрузки аккаунта без компании: тридцать за сутки, пачка из пяти при 28 не засчитана целиком', async () => {
+    const { takeUploads } = await import('@/lib/operators/cabinet-quotas');
+    const U = { kind: 'user', id: userId } as const;
+    expect(await takeUploads(U, 28, NOON)).toEqual({ ok: true, used: 28, limit: 30 });
+    expect(await takeUploads(U, 5, NOON)).toEqual({ ok: false, reason: 'daily_limit', limit: 30, scope: 'account' });
+    const row = await pool.query<{ n: number }>(`SELECT n FROM account_uploads WHERE subject = $1 AND day = '2026-12-01'`, [`user:${userId}`]);
+    expect(row.rows[0]!.n).toBe(28);
+    expect(await takeUploads(U, 2, NOON)).toEqual({ ok: true, used: 30, limit: 30 });
+    // Чужой текст в субъекте счётчик не примет: только partner:/user: и UUID.
+    await expect(pool.query(`INSERT INTO account_uploads (day, subject, n) VALUES ('2026-12-01', 'кто-то', 1)`)).rejects.toMatchObject({ code: '23514' });
   });
 });
