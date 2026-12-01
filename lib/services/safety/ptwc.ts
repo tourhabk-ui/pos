@@ -161,8 +161,27 @@ export function parsePtwcIndex(text: string): PtwcIndex | null {
  */
 const THREAT_HEADER_RE = /\.\.\.(?:FINAL )?PTWC (?:FINAL )?TSUNAMI THREAT MESSAGE\.\.\./;
 
+/**
+ * Где может начинаться фраза о снятии угрозы: начало текста, пункт «* »,
+ * конец предыдущего предложения ОДИНОЧНОЙ точкой, следующая строка после
+ * строки-шапки «...PTWC TSUNAMI THREAT MESSAGE...» — или ровно вводная
+ * живого финального бюллетеня «* BASED ON ALL AVAILABLE DATA...» (30.11 №2).
+ *
+ * Многоточие границей не считается (ревью безопасности 01.12): у PTWC оно
+ * разделяет части одной фразы, и «FOR JAPAN... THERE IS NO LONGER A TSUNAMI
+ * THREAT» — снятие для Японии, а «STAY ALERT UNTIL... THE TSUNAMI THREAT HAS
+ * PASSED» — совет. Приняв последнюю точку многоточия за конец предложения,
+ * разбор читал бы их как снятие угрозы целиком, и бюллетень с волнами для
+ * края уходил бы вердиктом «снята» мимо дежурного. Ошибка в другую сторону —
+ * незнакомая вводная перед снятием — даёт только лишнее сообщение дежурному.
+ */
+const PASSED_LEAD = String.raw`(?:^|\*\s+|(?<!\.)\.\s+|(?:^|\n)[ \t]*\.\.\.[A-Z][A-Z ]*\.\.\.[ \t]*\r?\n[ \t]*|\*\s+BASED\s+ON\s+ALL\s+AVAILABLE\s+DATA\.\.\.\s+)`;
+
 /** Снятие угрозы целой фразой о событии — см. `threatPassed` в разборе. */
-const THREAT_PASSED_RE = /(?:^|\*\s+|\.\s+)THE\s+(?:TSUNAMI\s+)?THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s+HAS\s+(?:NOW\s+)?(?:LARGELY\s+)?PASSED\s*\.|(?:^|\*\s+|\.\s+)THERE\s+IS\s+NO\s+(?:LONGER|FURTHER)\s+(?:A\s+)?(?:TSUNAMI\s+)?THREAT(?:\s+FROM\s+THIS\s+EARTHQUAKE)?\s*\./;
+const THREAT_PASSED_RE = new RegExp(
+  `${PASSED_LEAD}THE\\s+(?:TSUNAMI\\s+)?THREAT(?:\\s+FROM\\s+THIS\\s+EARTHQUAKE)?\\s+HAS\\s+(?:NOW\\s+)?(?:LARGELY\\s+)?PASSED\\s*\\.`
+  + `|${PASSED_LEAD}THERE\\s+IS\\s+NO\\s+(?:LONGER|FURTHER)\\s+(?:A\\s+)?(?:TSUNAMI\\s+)?THREAT(?:\\s+FROM\\s+THIS\\s+EARTHQUAKE)?\\s*\\.`,
+);
 
 /** Строка-шапка вида сообщения: «...ЧТО-ТО...» в начале строки — для причины отказа. */
 export function ptwcHeaderLine(text: string): string | null {
@@ -221,8 +240,9 @@ export function parsePtwcMessage(text: string, fallbackIssuedAt: string | null =
   // входит: «это последнее сообщение» бывает и у бюллетеня с живыми ETA.
   // «THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED» переносится на
   // две строки — пробелы шаблона ловят и перевод строки. Снятием считается
-  // только ЦЕЛАЯ фраза о событии: с начала текста, пункта «* » или после
-  // точки — и до точки. «Будьте начеку, пока угроза не минует» (UNTIL …
+  // только ЦЕЛАЯ фраза о событии: с начала текста, пункта «* », после
+  // одиночной точки или после вводной «BASED ON ALL AVAILABLE DATA...» — и до
+  // точки (PASSED_LEAD: многоточие у PTWC — не конец предложения). «Будьте начеку, пока угроза не минует» (UNTIL …
   // THREAT HAS PASSED), «для Японии угрозы больше нет» (FOR JAPAN THERE IS NO
   // LONGER…), «угроза миновала для Японии» (… PASSED FOR JAPAN) и «берега
   // Японии больше не под угрозой» (NO LONGER THREATENED) — не снятие: живой

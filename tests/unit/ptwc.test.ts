@@ -741,6 +741,13 @@ describe('снятие угрозы — только целой фразой о 
       'COASTS OF JAPAN ARE NO LONGER\nTHREATENED. RUSSIA REMAINS THREATENED.',
       'STAY AWAY FROM THE COAST UNTIL LOCAL AUTHORITIES\nDETERMINE THE THREAT HAS PASSED.',
       'NO FURTHER\nTHREAT ASSESSMENT WILL BE ISSUED.',
+      // Многоточие у PTWC разделяет части одной фразы, а не предложения (ревью безопасности 01.12).
+      'FOR JAPAN... THERE IS NO LONGER A TSUNAMI THREAT. HAZARDOUS WAVES REMAIN POSSIBLE FOR RUSSIA.',
+      'STAY ALERT UNTIL... THE TSUNAMI THREAT HAS PASSED.',
+      '* FOR JAPAN... THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED.',
+      'FOR JAPAN BASED ON ALL AVAILABLE DATA... THE TSUNAMI THREAT HAS PASSED.',
+      // Перенос строки сразу после многоточия посреди фразы — тоже не граница: границей служит только строка-шапка.
+      'FOR JAPAN...\nTHERE IS NO LONGER A TSUNAMI THREAT.',
     ]) expect(passed(text), text).toBe(false);
   });
 
@@ -751,7 +758,14 @@ describe('снятие угрозы — только целой фразой о 
       'THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED FOR\nJAPAN.',
     ));
     expect(m.threatPassed).toBe(false);
+    // То же через многоточие: «для Японии... угрозы больше нет» угрозу краю не снимает.
+    const ellipsis = parsePtwcMessage(MESSAGE_2.replace(
+      'THE TSUNAMI FORECAST IS UPDATED IN THIS MESSAGE.',
+      'FOR JAPAN... THERE IS NO LONGER A TSUNAMI THREAT.',
+    ));
+    expect(ellipsis.threatPassed).toBe(false);
     expect(ptwcVerdict(idx, m, new Date('2025-07-30T01:00:00Z'))).toBe('threat_to_krai');
+    expect(ptwcVerdict(idx, ellipsis, new Date('2025-07-30T01:00:00Z'))).toBe('threat_to_krai');
   });
 });
 
