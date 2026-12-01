@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-11-30 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1522_agents_counters_time_indexes.sql`.
+> Снято 2026-12-01 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1523_pending_request_opened.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 343 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4399 |
+| Колонок | 4401 |
 | Внешних ключей | 409 |
 | Таблиц без единого FK в обе стороны | 93 |
 
@@ -1173,9 +1173,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `token_hash character!` `mcp_session_id text` `mcp_invocation_id uuid` `tool_name text!` `target_path text!` `target_type text!` `created_at timestamptz!=` `expires_at timestamptz!` `first_opened_at timestamptz` `last_opened_at timestamptz` `open_count integer!=`
 
-**mcp_pending_requests** · 11 кол. · PK id · индексов 4
+**mcp_pending_requests** · 13 кол. · PK id · индексов 4
 
-`id bigint!=` `token_hash text!` `tool text!` `args jsonb!` `draft_text text!` `consent_purposes text[]!=` `plan_revision text` `via text!=` `created_at timestamptz!=` `expires_at timestamptz!` `sent_at timestamptz`
+`id bigint!=` `token_hash text!` `tool text!` `args jsonb!` `draft_text text!` `consent_purposes text[]!=` `plan_revision text` `via text!=` `created_at timestamptz!=` `expires_at timestamptz!` `sent_at timestamptz` `opened_at timestamptz` `is_self boolean!=`
 
 **mcp_tool_calls** · 12 кол. · PK id · индексов 3
 
