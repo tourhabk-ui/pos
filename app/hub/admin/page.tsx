@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import DaySummaryStrip from './_DaySummary';
 import AdminMessengers from './_AdminMessengers';
+import PulseButton from './_PulseButton';
 import { formatRuPercent } from '@/lib/text/ru-percent';
 
 /* ═══════════════════════════════════════════
@@ -316,6 +317,11 @@ export default function AdminDashboard() {
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
+
+      {/* ─── Пульс Ведара: кнопка к блоку на «Работе Volcano OS» (слово владельца 01.12) ─── */}
+      <div className="flex flex-wrap gap-2">
+        <PulseButton />
       </div>
 
       {/* ─── За сутки: люди, MCP, A2A, Кузьмич (слово владельца 22.10) ─── */}
