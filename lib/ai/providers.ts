@@ -5437,7 +5437,7 @@ export async function callFugu(messages: ChatMessage[]): Promise<string | null> 
 
 // ── Waterfall: race tiers for speed ─────────────────────────
 // Tier 1: OpenRouter + DeepSeek + Gemini + MiMo + MuseSpark — race (кто быстрее)
-// Tier 2: Yandex + MiniMax — fallback
+// Tier 2: MiniMax + xAI — fallback (YandexGPT убран 01.12.2026, см. ниже)
 // Tier 3: Anthropic — sequential fallback
 //
 // Fugu Ultra сюда сознательно НЕ включена: raceProviders() не отменяет
@@ -5510,8 +5510,12 @@ export async function callAIWaterfallDetailed(input: ChatMessage[]): Promise<Wat
   // числился мёртвым. Здесь берётся быстрая модель каталога (13 с по замеру),
   // а не флагман (43 с): во втором эшелоне ждёт человек, которому первый
   // эшелон уже не ответил.
+  //
+  // YandexGPT убран 01.12.2026: аккаунт Yandex Cloud заблокирован за долг,
+  // YandexGPT Pro дорог как запасной. Функция callYandexGPT остаётся — её
+  // зовут пробы видимости. Вернуть в гонку одной строкой:
+  //   { provider: 'yandex',  call: callYandexGPT(messages) },
   const tier2 = await raceProvidersLabelled([
-    { provider: 'yandex',  call: callYandexGPT(messages) },
     { provider: 'minimax', call: callMiniMax(messages) },
     { provider: 'xai',     call: callXai(messages, { purpose: 'fast' }) },
   ]);
