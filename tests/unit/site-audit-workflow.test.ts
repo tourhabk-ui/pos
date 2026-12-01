@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
+import { execFileSync } from 'child_process';
 import { join } from 'path';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
@@ -72,6 +73,14 @@ describe('site-audit: только чтение', () => {
     expect(cfg.htmlLimitedBots?.test(ua), 'с этой строкой Next стримит метаданные в <body>').toBe(true);
     // Строка доходит до самого Lighthouse, а не только объявлена.
     expect(WF).toMatch(/lighthouse@12[^\n]*\n(?:[^\n]*\\\n)*[^\n]*--emulatedUserAgent="\$LH_UA"/);
+  });
+
+  it('шаг Lighthouse не обрывает список раньше, чем кончаются страницы из маркера', () => {
+    const max = Number(execFileSync('python3', ['-c',
+      'import importlib.util,sys; s=importlib.util.spec_from_file_location("sa", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.LH_EXTRA_MAX)',
+      join(process.cwd(), 'scripts/site-audit.py')], { encoding: 'utf-8' }).trim());
+    const cap = Number(/\[ \$n -gt (\d+) \] && break/.exec(WF)?.[1]);
+    expect(cap).toBe(3 + max);
   });
 
   it('страницы Lighthouse из маркера (lhPages) доходят до скрипта', () => {
