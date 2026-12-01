@@ -16,8 +16,9 @@
  *
  * Токен — только `GITHUB_API_TOKEN` через `githubFetch` (пишущий
  * `GITHUB_TOKEN` не берётся). Без токена GitHub даёт 60 запросов в час на
- * адрес; здесь шесть запросов на прочтение и кэш модуля 30 минут — и на
- * удачу, и на отказ, «обновить» его не сбрасывает: не больше 12 запросов в час.
+ * адрес; здесь шесть запросов на прочтение (список задач — до трёх страниц,
+ * то есть до восьми) и кэш модуля 30 минут — и на удачу, и на отказ,
+ * «обновить» его не сбрасывает: не больше 16 запросов в час.
  * Отказ одного запроса гасит только свою строку — «нет данных» с кодом, а не
  * ноль. Выключатель — `VEDAR_PULSE_GITHUB=off`: ни одного запроса.
  */
@@ -30,6 +31,12 @@ export const TRIAGE_WORKFLOW = 'issue-triage.yml';
 export const GITHUB_TIMEOUT_MS = 5_000;
 export const PULSE_GITHUB_CACHE_MS = 30 * 60_000;
 const PAGE = 100;
+/**
+ * Список задач GitHub отдаёт задачи вместе с PR; он читается постранично, не
+ * дальше трёх страниц. Три полные страницы — «не уместилось», а не заниженное
+ * число.
+ */
+export const ISSUE_PAGES_MAX = 3;
 const DAY_MS = 86_400_000;
 
 export type GitHubOutcome = { value: PulseValue } | { code: string };
@@ -92,7 +99,12 @@ export function daysSinceSuccess(body: unknown, nowMs: number): number {
   if (b.total_count === 0) fail('no_success_in_history');
   const runs = list(b.workflow_runs).map(record);
   const run = runs.find((r) => r.event !== 'push');
-  if (!run) fail('page_full');
+  if (!run) {
+    // Вся история на странице и в ней одни push — успеха петли нет вовсе;
+    // на странице не вся история — дальше мог быть успех, число неизвестно.
+    const whole = typeof b.total_count === 'number' && b.total_count <= runs.length;
+    fail(whole ? 'no_success_in_history' : 'page_full');
+  }
   return daysSince(nowMs, timeOf(run!.updated_at));
 }
 
@@ -128,12 +140,15 @@ const labelsOf = (item: Record<string, unknown>): string[] =>
         .filter((n): n is string => typeof n === 'string')
     : [];
 
-/** Строка `owner_github` из списков открытых PR и задач. */
+/**
+ * Строка `owner_github` из списка открытых PR (одна страница) и всех страниц
+ * списка задач (`fetchIssuePages`: в нём и PR — они отбрасываются здесь).
+ */
 export function ownerGithubValue(r: { pulls: unknown; issues: unknown }, nowMs: number): PulseValue {
   const pulls = list(r.pulls).map(record);
   const items = list(r.issues).map(record);
-  // Полная страница — значит, могли не увидеть остальное: число было бы ниже правды.
-  if (pulls.length >= PAGE || items.length >= PAGE) fail('page_full');
+  // Полная страница PR — могли не увидеть остальные: число было бы ниже правды.
+  if (pulls.length >= PAGE) fail('page_full');
 
   const isBot = (p: Record<string, unknown>) =>
     typeof p.user === 'object' && p.user !== null && (p.user as { type?: unknown }).type === 'Bot';
@@ -160,6 +175,22 @@ export function ownerGithubValue(r: { pulls: unknown; issues: unknown }, nowMs: 
     });
   }
   return { primary: human.length + needsOwner.length, parts };
+}
+
+/**
+ * Все открытые задачи — страница за страницей, пока страница не окажется
+ * неполной. Три полные страницы — «не уместилось».
+ */
+async function fetchIssuePages(): Promise<Fetched> {
+  const all: unknown[] = [];
+  for (let page = 1; page <= ISSUE_PAGES_MAX; page++) {
+    const r = await getJson(`/issues?state=open&per_page=${PAGE}&page=${page}`);
+    if ('code' in r) return r;
+    if (!Array.isArray(r.body)) return { code: 'github_bad_json' };
+    all.push(...r.body);
+    if (r.body.length < PAGE) return { body: all };
+  }
+  return { code: 'page_full' };
 }
 
 /** Посчитать строку; отказ запроса или формы — код, а не исключение. */
@@ -191,7 +222,7 @@ export async function fetchPulseGitHub(nowMs: number): Promise<PulseGitHubRead> 
   const triageOk = runs(TRIAGE_WORKFLOW, 'status=success&per_page=30');
   const triageFailed = runs(TRIAGE_WORKFLOW, `status=failure&created=%3E%3D${since}&per_page=${PAGE}`);
   const pulls = getJson(`/pulls?state=open&per_page=${PAGE}&sort=created&direction=asc`);
-  const issues = getJson(`/issues?state=open&per_page=${PAGE}`);
+  const issues = fetchIssuePages();
 
   const [hands, owner_github] = await Promise.all([
     outcome({ handOk, handFailed, triageOk, triageFailed }, (b) =>

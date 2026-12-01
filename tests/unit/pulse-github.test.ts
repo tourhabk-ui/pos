@@ -78,6 +78,11 @@ describe('рука и ночной разбор', () => {
     expect(codeOf(() => daysSinceSuccess(ok([{ event: 'push', updated_at: ago(0) }], 40), NOW))).toBe('page_full');
   });
 
+  it('вся история на странице и в ней одни push — «успехов нет», а не «не уместилось» (Bugbot #4010)', () => {
+    const whole = ok([{ event: 'push', updated_at: ago(0) }, { event: 'push', updated_at: ago(3) }], 2);
+    expect(codeOf(() => daysSinceSuccess(whole, NOW))).toBe('no_success_in_history');
+  });
+
   it('отказов больше страницы — «не уместилось»; не тот ответ — «не разобрался»', () => {
     expect(codeOf(() => failuresNotPush({ total_count: 150, workflow_runs: [{ event: 'issues' }] }))).toBe('page_full');
     expect(codeOf(() => failuresNotPush({ workflow_runs: [] }))).toBe('page_full');
@@ -119,10 +124,9 @@ describe('ждёт владельца', () => {
     expect(v.parts.map((p) => p.label)).not.toContain('старшей задаче «нужен владелец», дней');
   });
 
-  it('сто элементов — страница полная: «не уместилось», а не заниженное число', () => {
-    const many = Array.from({ length: 100 }, () => ({ labels: [], created_at: ago(1) }));
-    expect(codeOf(() => ownerGithubValue({ pulls: [], issues: many }, NOW))).toBe('page_full');
-    expect(codeOf(() => ownerGithubValue({ pulls: many.map((x) => ({ ...x, user: { type: 'User' } })), issues: [] }, NOW))).toBe('page_full');
+  it('сто PR — страница полная: «не уместилось», а не заниженное число', () => {
+    const many = Array.from({ length: 100 }, () => ({ labels: [], created_at: ago(1), user: { type: 'User' } }));
+    expect(codeOf(() => ownerGithubValue({ pulls: many, issues: [] }, NOW))).toBe('page_full');
   });
 });
 
@@ -179,6 +183,42 @@ describe('чтение из GitHub', () => {
       expect(failureWords(code)).not.toMatch(/^не прочитан \(/);
     });
   }
+
+  it('список задач читается по страницам: PR в нём не съедают место задач (Bugbot #4010)', async () => {
+    // Страница 1 — 90 PR и 10 задач (ровно сто), страница 2 — ещё 5 задач «нужен владелец».
+    const pr = { pull_request: {}, labels: [], created_at: ago(1) };
+    const issue = (owner: boolean) => ({ labels: owner ? [{ name: 'needs-owner' }] : [{ name: 'triaged' }], created_at: ago(2) });
+    const page1 = [...Array.from({ length: 90 }, () => pr), ...Array.from({ length: 10 }, () => issue(false))];
+    const page2 = Array.from({ length: 5 }, () => issue(true));
+    github({ issues: async () => json([]) });
+    ghFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/issues?')) {
+        const page = Number(/[?&]page=(\d+)/.exec(url)?.[1]);
+        return json(page === 1 ? page1 : page === 2 ? page2 : []);
+      }
+      if (url.includes('/pulls?')) return json([]);
+      if (url.includes('/runs?status=success')) return json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+      return json({ total_count: 0, workflow_runs: [] });
+    });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.owner_github).toMatchObject({ value: { primary: 5 } });
+    const v = (r.owner_github as { value: { parts: Array<{ label: string; value: number }> } }).value;
+    expect(v.parts.find((p) => p.label === 'задач «нужен владелец»')?.value).toBe(5);
+    expect(ghFetch.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/issues?'))).toHaveLength(2);
+  });
+
+  it('три полные страницы задач — «не уместилось», четвёртую не спрашиваем', async () => {
+    const full = Array.from({ length: 100 }, () => ({ labels: [], created_at: ago(1) }));
+    ghFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/issues?')) return json(full);
+      if (url.includes('/pulls?')) return json([]);
+      if (url.includes('/runs?status=success')) return json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+      return json({ total_count: 0, workflow_runs: [] });
+    });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.owner_github).toEqual({ code: 'page_full' });
+    expect(ghFetch.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/issues?'))).toHaveLength(3);
+  });
 
   it('у кода http — номер ответа словами', () => {
     expect(failureWords('github_http_403')).toBe('GitHub отказал (403)');
