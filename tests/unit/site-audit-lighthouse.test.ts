@@ -241,6 +241,42 @@ describe('lighthouse_summary: строка таблицы и «что тормо
       const text = run(withRequests({ selector: 'h1', snippet: '<h1 class="ds-h1">' }, [{ url: 'https://vedarai.ru/map', networkRequestTime: 0 }]), 'lcp-text');
       expect(block(text.details)).toBeNull();
     });
+
+    // Ревью #4040: пять мест, где разбор врал или падал.
+    it('перенаправление: запрос находится по последнему адресу, число шагов названо', () => {
+      const moved = { traceEvents: [
+        { name: 'ResourceSendRequest', args: { data: { requestId: '7', url: 'https://vedarai.ru/old/cover.webp' } } },
+        ...req('7', IMG, 3, { receiveHeadersStart: 101, receiveHeadersEnd: 102 }, 3.2),
+      ] };
+      const d = runTraced(withRequests(NODE, [{ url: IMG }]), moved, 'lcp-redirect');
+      expect(block(d)?.[1]).toBe('  - по трассе: начат через 0 мс от первого запроса, перенаправлений перед ним 1, времена — последнего шага, '
+        + 'ожидание ответа сервера 100 мс, передача 98 мс (без замедления, как увидел раннер)');
+    });
+
+    it('конец 0 (ответ из кэша) — передачи нет, а не «передача 0 мс»', () => {
+      const cached = { traceEvents: req('8', IMG, 3, { receiveHeadersStart: 11, receiveHeadersEnd: 12 }, 0) };
+      const d = runTraced(withRequests(NODE, [{ url: IMG }]), cached, 'lcp-cache');
+      expect(block(d)?.[1]).toBe('  - по трассе: начат через 0 мс от первого запроса, ожидание ответа сервера 10 мс (без замедления, как увидел раннер)');
+    });
+
+    it('data-src — не src: берётся адрес, который браузер грузит', () => {
+      const lazy = { selector: 'img', snippet: '<img data-src="/api/images/s3/photos/b/other.640.webp" src="/api/images/s3/photos/a/cover.640.webp">' };
+      const { details } = run(withRequests(lazy, [{ url: 'https://vedarai.ru/api/images/s3/photos/b/other.640.webp', transferSize: 2048 }, { url: IMG, transferSize: 1024 }]), 'lcp-datasrc');
+      expect(block(details)?.[0]).toBe('- запрос LCP: /api/images/s3/photos/a/cover.640.webp — 1 КБ');
+    });
+
+    it('битый адрес в разметке — строка «не разобран», таблица и остальная расшифровка на месте', () => {
+      const broken = { selector: 'img', snippet: '<img src="http://[x/cover.webp">' };
+      const { row, details } = run(withRequests(broken, [{ url: IMG }]), 'lcp-broken');
+      expect(row).toBe(`| ${PAGE} | 33 | 92 | 92 | 96 | 6.2 s | 0.153 | 11,720 ms |`);
+      expect(details ?? '').toMatch(/^- запрос LCP: не разобран \(ValueError: /m);
+      expect(details ?? '').toContain('- вес страницы: 3 072 КБ');
+    });
+
+    it('трасса — JSON null: «трасса не прочитана» с причиной, а не пустые скобки', () => {
+      const d = runTraced(withRequests(NODE, [{ url: IMG }]), null, 'lcp-null');
+      expect(d ?? '').toContain('- горячие функции: трасса не прочитана (трасса пуста)');
+    });
   });
 
   it('аудитов нет — расшифровки нет: молчание не печатается как «хорошо»', () => {
@@ -613,5 +649,32 @@ describe('lighthouse-runs: медиана прогонов и разброс', (
     const r = report(0.5, 4000, 300, 0.01);
     const { details } = runRuns([r, r, r], 'medsame');
     expect(details ?? '').toContain('- 3 прогона: производительность 50 (в таблице 50), LCP 4.0 с, TBT 300 мс, CLS 0.010');
+  });
+
+  // Ревью #4040: ожидание сервера плавает от прогона к прогону, по одной цифре
+  // медианного прогона «сервер медленный» не решить.
+  it('запрос LCP — ожидание и передача в каждом прогоне по порядку, «—» у не разобранного', () => {
+    const img = 'https://vedarai.ru/api/images/s3/photos/a/cover.640.webp';
+    const withImg = (perf: number) => ({ ...report(perf, 4000, 300, 0), audits: { ...report(perf, 4000, 300, 0).audits,
+      'largest-contentful-paint-element': { details: { type: 'list', items: [{ type: 'table', items: [
+        { node: { selector: 'img', snippet: '<img src="/api/images/s3/photos/a/cover.640.webp">' } }] }] } },
+      'network-requests': { details: { items: [{ url: img }] } } } });
+    const traceFor = (wait: number, transfer: number) => ({ traceEvents: [
+      { name: 'ResourceSendRequest', args: { data: { requestId: '1', url: img } } },
+      { name: 'ResourceReceiveResponse', args: { data: { requestId: '1', timing: { requestTime: 10, sendEnd: 1, receiveHeadersStart: 1 + wait, receiveHeadersEnd: 1 + wait } } } },
+      { name: 'ResourceFinish', args: { data: { requestId: '1', finishTime: 10 + (1 + wait + transfer) / 1000 } } },
+    ] });
+    const md = join(dir, 'across.md');
+    const runs: Array<[number, unknown]> = [[0.7, traceFor(812, 51)], [0.5, traceFor(1490, 60)], [0.6, { traceEvents: [] }]];
+    const paths = runs.map(([perf, trace], i) => {
+      const p = join(dir, `across-${i + 1}.json`);
+      writeFileSync(p, JSON.stringify(withImg(perf)));
+      writeFileSync(join(dir, `across-${i + 1}-0.trace.json`), JSON.stringify(trace));
+      return p;
+    });
+    execFileSync('python3', [SCRIPT, 'lighthouse-runs', PAGE, md, ...paths], { encoding: 'utf-8' });
+    const lines = readFileSync(md, 'utf-8').split('\n');
+    expect(lines[2]).toBe('- запрос LCP по прогонам (3): ожидание ответа сервера 812, 1 490, — мс; передача 51, 60, — мс '
+      + '(по трассе каждого прогона, «—» — не разобрано)');
   });
 });

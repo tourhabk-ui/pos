@@ -1102,9 +1102,10 @@ def _lh_lcp_phases(details) -> list[tuple[str, float]]:
 LH_PHASES = {'TTFB': 'ответ сервера', 'Load Delay': 'задержка загрузки', 'Load Time': 'загрузка',
              'Render Delay': 'задержка отрисовки'}
 
-# Адреса картинки в разметке узла LCP: src и кандидаты srcset.
-_LH_SRC = re.compile(r'\bsrc="([^"]+)"')
-_LH_SRCSET = re.compile(r'\bsrcset="([^"]+)"')
+# Адреса картинки в разметке узла LCP: src и кандидаты srcset. Не `data-src`:
+# граница слова стоит и между «-» и «s», поэтому перед именем — ни буквы, ни дефиса.
+_LH_SRC = re.compile(r'(?<![\w-])src="([^"]+)"')
+_LH_SRCSET = re.compile(r'(?<![\w-])srcset="([^"]+)"')
 
 
 def _lh_lcp_item(node: dict | None, audits: dict, page: str) -> dict | None:
@@ -1140,8 +1141,16 @@ def trace_request_timings(trace) -> dict[str, dict]:
     настоящем прогоне: в `network-requests` нет `responseHeadersEndTime`),
     а трасса даёт: `ResourceReceiveResponse.timing` — отметки от `requestTime`
     (−1 — отметки нет), `ResourceFinish.finishTime` — конец, в секундах.
-    Запрос без ответа в трассе пропускается; чего нет — того нет и в записи."""
+    Запрос без ответа в трассе пропускается; чего нет — того нет и в записи.
+
+    Перенаправление: у одного `requestId` несколько `ResourceSendRequest`, а
+    ответ с отметками — один, у последнего шага. Поэтому адрес — последний
+    (с ним запрос и стоит в `network-requests`), а число шагов до него — в
+    записи (`redirects`). Конец 0 (ответ из кэша) — не «передача 0 мс», а нет
+    передачи. «Передача» — от конца заголовков до конца запроса: в неё входит
+    и ожидание в очереди соединения, не только байты."""
     urls: dict[str, str] = {}
+    sends: dict[str, int] = {}
     resp: dict[str, dict] = {}
     fin: dict[str, float] = {}
     for e in _trace_events(trace):
@@ -1152,7 +1161,8 @@ def trace_request_timings(trace) -> dict[str, dict]:
             continue
         rid, name = d['requestId'], e.get('name')
         if name == 'ResourceSendRequest' and isinstance(d.get('url'), str):
-            urls.setdefault(rid, d['url'].split('#')[0])
+            urls[rid] = d['url'].split('#')[0]
+            sends[rid] = sends.get(rid, 0) + 1
         elif name == 'ResourceReceiveResponse' and isinstance(d.get('timing'), dict):
             resp.setdefault(rid, d['timing'])
         elif name == 'ResourceFinish' and _num(d.get('finishTime')) is not None:
@@ -1168,6 +1178,8 @@ def trace_request_timings(trace) -> dict[str, dict]:
             return v if v is not None and v >= 0 else None
 
         rec: dict = {'start': req}
+        if sends.get(rid, 0) > 1:
+            rec['redirects'] = sends[rid] - 1
         cs, ce, ds = mark('connectStart'), mark('connectEnd'), mark('dnsStart')
         if cs is not None and ce is not None and ce >= cs:
             rec['connect'] = ce - (ds if ds is not None and ds <= cs else cs)
@@ -1177,7 +1189,7 @@ def trace_request_timings(trace) -> dict[str, dict]:
         if send is not None and head is not None and head >= send:
             rec['wait'] = head - send
         hend = mark('receiveHeadersEnd')
-        if rid in fin and hend is not None:
+        if rid in fin and fin[rid] > 0 and hend is not None:
             rec['transfer'] = max(0.0, fin[rid] * 1000 - (req * 1000 + hend))
         out[url] = rec
     return out
@@ -1217,6 +1229,8 @@ def _lh_lcp_request(node: dict | None, audits: dict, page: str, trace=None) -> l
     if rec:
         first = min(r['start'] for r in timings.values())
         times = [f"начат через {_lh_ms((rec['start'] - first) * 1000)} от первого запроса"]
+        if rec.get('redirects'):
+            times.append(f"перенаправлений перед ним {rec['redirects']}, времена — последнего шага")
         if rec.get('connect', 0) >= 0.5:
             times.append(f"соединение {_lh_ms(rec['connect'])}")
         if 'wait' in rec:
@@ -1348,7 +1362,12 @@ def lighthouse_summary(url: str, lh: dict, trace=None) -> tuple[str, list[str]]:
     phases = _lh_lcp_phases((a.get('largest-contentful-paint-element') or {}).get('details'))
     if phases:
         det.append('- фазы LCP: ' + ', '.join(f"{LH_PHASES.get(n, n)} {_lh_ms(t)}" for n, t in phases))
-    det.extend(_lh_lcp_request(node, a, url, trace))
+    # Разбор запроса — справка, а не мерило: его сбой не роняет шаг Lighthouse
+    # (bash -e в workflow), а называется строкой (§4.0).
+    try:
+        det.extend(_lh_lcp_request(node, a, url, trace))
+    except (ValueError, TypeError, AttributeError, KeyError) as e:
+        det.append(f"- запрос LCP: не разобран ({type(e).__name__}: {str(e)[:60]})")
     # Сдвиги вёрстки: в Lighthouse 12 — `layout-shifts` (с причиной), в 10–11 —
     # `layout-shift-elements`. Прогон 9 (14.10): CLS /map 0,171 при пороге 0,1,
     # а что сдвигается — не сказано, и чинить было не по чему.
@@ -1654,6 +1673,39 @@ def lighthouse_median(paths: list[str]) -> tuple[str | None, dict | None, str]:
     return path, lh, line
 
 
+def lcp_request_across_runs(url: str, paths: list[str]) -> str | None:
+    """Ожидание ответа сервера и передача у картинки LCP в КАЖДОМ прогоне.
+
+    Расшифровка выше — по одному прогону (с медианой производительности), а
+    ожидание сервера плавает от прогона к прогону (ревью #4040): по одной
+    цифре «сервер медленный» не решить. Порядок — как прогоны шли; «—» —
+    у прогона не разобрано (нет отчёта, трассы, узла-картинки или запроса).
+    Не разобрано ни у одного — строки нет."""
+    waits: list[float | None] = []
+    transfers: list[float | None] = []
+    for p in paths:
+        rec = None
+        try:
+            lh = json.load(open(p, encoding='utf-8'))
+            trace = json.load(open(lh_trace_for(p), encoding='utf-8'))
+            a = lh.get('audits') or {}
+            item = _lh_lcp_item(_lh_first_node((a.get('largest-contentful-paint-element') or {}).get('details')), a, url)
+            if item is not None:
+                rec = trace_request_timings(trace).get(str(item.get('url', '')).split('#')[0])
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            rec = None
+        waits.append(rec.get('wait') if rec else None)
+        transfers.append(rec.get('transfer') if rec else None)
+    if all(v is None for v in waits + transfers):
+        return None
+
+    def fmt(vals: list[float | None]) -> str:
+        return ', '.join('—' if v is None else f"{round(v):,}".replace(',', ' ') for v in vals) + ' мс'
+
+    return (f"- запрос LCP по прогонам ({len(paths)}): ожидание ответа сервера {fmt(waits)}; "
+            f"передача {fmt(transfers)} (по трассе каждого прогона, «—» — не разобрано)")
+
+
 def lighthouse_runs_cli(argv: list[str]) -> int:
     """`site-audit.py lighthouse-runs URL РАСШИФРОВКА.md ОТЧЁТ1.json [ОТЧЁТ2.json …]` —
     как `lighthouse`, но по прогону с медианой производительности; трасса — того же
@@ -1664,7 +1716,8 @@ def lighthouse_runs_cli(argv: list[str]) -> int:
         print(f"| {url} | не измерено: {spread} | | | | | | |")
         return 0
     trace = lh_trace_for(path)
-    return lighthouse_cli([url, path, details_path, trace], spread=spread)
+    across = lcp_request_across_runs(url, paths)
+    return lighthouse_cli([url, path, details_path, trace], spread=spread + (f"\n{across}" if across else ''))
 
 
 def lighthouse_cli(argv: list[str], spread: str = '') -> int:
@@ -1686,6 +1739,10 @@ def lighthouse_cli(argv: list[str], spread: str = '') -> int:
             trace = json.load(open(trace_path, encoding='utf-8'))
         except (OSError, ValueError) as e:
             trace_error = str(e)[:80]
+        if trace is not None and not isinstance(trace, (dict, list)):
+            trace, trace_error = None, 'трасса не того вида'
+        elif trace is None and not trace_error:
+            trace_error = 'трасса пуста'
     row, det = lighthouse_summary(url, lh, trace)
     if spread:
         # Разброс — сразу под заголовком страницы: читается раньше цифр прогона.
