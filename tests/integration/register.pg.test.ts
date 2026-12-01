@@ -333,6 +333,12 @@ withPg('регистрация на настоящем PostgreSQL', () => {
         expect(res.status, role).toBe(400);
         expect(((await res.json()) as { error: string }).error).toMatch(/Снять роль администратора с себя нельзя/);
       }
+      // Тот же id другим написанием — верхний регистр, без дефисов: база найдёт ту же строку.
+      for (const spelled of [self.id.toUpperCase(), self.id.replace(/-/g, '')]) {
+        const res = await PATCH(authed(`/api/admin/users/${spelled}`, 'PATCH', self.token!, { role: 'tourist' }),
+          { params: Promise.resolve({ id: spelled }) });
+        expect(res.status, spelled).toBe(400);
+      }
       const row = await pool.query<{ role: string; preferences: { roles: string[] } }>('SELECT role, preferences FROM users WHERE id = $1', [self.id]);
       expect(row.rows[0]).toMatchObject({ role: 'admin', preferences: { roles: ['tourist', 'admin'] } });
       expect((await pool.query('SELECT 1 FROM user_sessions WHERE user_id = $1', [self.id])).rows).toHaveLength(1);

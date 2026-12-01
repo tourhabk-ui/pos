@@ -81,7 +81,10 @@ export async function PATCH(
     const target = checkResult.rows[0];
     if (
       parsed.data.role !== undefined && parsed.data.role !== 'admin'
-      && id === adminOrResponse.userId
+      // Сверка — по id из базы (канонический uuid), а не по параметру пути:
+      // `A0EEBC99-…` в верхнем регистре база найдёт, а строки не совпадут
+      // (ревью безопасности #4023).
+      && target.id === adminOrResponse.userId
       && ownedRoles(target.preferences?.roles, target.role).includes('admin')
     ) {
       return NextResponse.json(
