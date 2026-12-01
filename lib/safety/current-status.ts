@@ -27,6 +27,7 @@ import {
 } from '@/lib/safety/quake-depth';
 import { PLACE_STATUS_FRESH_MS } from '@/lib/safety/place-day-status';
 import { quakePlaceWindowHoursSql } from '@/lib/services/safety/shaking';
+import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 import { basisLine, basisOf, type AlertBasis } from '@/lib/safety/alert-basis';
 import { RESOLUTION_SQL_PATTERN } from '@/lib/safety/resolution-notice';
 import { alertDayLabel } from '@/lib/safety/alert-dates';
@@ -317,7 +318,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
           FROM external_alerts ea
          WHERE ea.expires_at > ${UTC_WALL_NOW_SQL}
            AND ea.alert_type = $1
-           AND ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude')}
+           AND ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude', onshoreWithoutTsunamiSql('ea.lat', 'ea.lng'))}
       `, [QUAKE_ALERT_TYPE]);
       const row = onPlaces.rows[0];
       const n = row?.n;

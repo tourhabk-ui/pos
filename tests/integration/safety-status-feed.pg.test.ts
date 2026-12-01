@@ -379,6 +379,20 @@ withPg('safety_status на настоящем PostgreSQL: даты, остато
     // Сильный толчок красит дольше: ML 7 — двенадцать часов.
     await pool.query(`UPDATE external_alerts SET magnitude = 7.0 WHERE external_id = $1`, [QUAKE.external_id]);
     expect(await count()).toBe(1);
+    // Эпицентр на суше и тревоги цунами нет — три часа при любой магнитуде
+    // (слово владельца 01.12): тот же ML 7 спустя три часа места уже не красит.
+    await pool.query(`UPDATE external_alerts SET lat = 53.56, lng = 158.65 WHERE external_id = $1`, [QUAKE.external_id]);
+    expect(await count()).toBe(0);
+    // В ленте действует тревога цунами — снова лестница по магнитуде.
+    await pool.query(
+      `INSERT INTO external_alerts (alert_type, severity, title, external_id, created_at, expires_at)
+       VALUES ('tsunami_warning', 3, 'Угроза цунами (тест окна на суше)', 'pg-onshore-tsunami', (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day')`,
+    );
+    expect(await count()).toBe(1);
+    await pool.query(`DELETE FROM external_alerts WHERE external_id = 'pg-onshore-tsunami'`);
+    // Эпицентр в Авачинском заливе — лестница: ML 7 красит двенадцать часов.
+    await pool.query(`UPDATE external_alerts SET lat = 52.9, lng = 158.85 WHERE external_id = $1`, [QUAKE.external_id]);
+    expect(await count()).toBe(1);
 
     // Запись о толчке истекла, а строка у места ещё стоит: считаются только действующие.
     await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 second' WHERE external_id = $1`, [QUAKE.external_id]);

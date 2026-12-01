@@ -100,12 +100,23 @@ export const PD_CONSENT_PARTNER_SIGNER_TEXT =
 export const PD_CONSENT_PARTNER_SIGNER_VERSION = '2026-10-23-partner-signer';
 
 /**
+ * Заявка на подключение со страницы /partner (23.10, обновлено 01.12):
+ * имя контактного лица и его телефон/мессенджер нужны только Ведару, чтобы
+ * связаться по заявке. Никому не передаются — поэтому текст об обработке для
+ * связи, а не о передаче.
+ */
+export const PD_CONSENT_PARTNER_APPLY_TEXT =
+  'Согласен на обработку моих персональных данных (имя и контакт) для связи со мной по заявке на подключение к Ведару';
+export const PD_CONSENT_PARTNER_APPLY_VERSION = '2026-12-01-partner-apply';
+
+/**
  * Для чего согласие: передача по заявке туроператору (по умолчанию),
  * туроператорам — партнёрам Ведара (заявка без адресата), владельцу жилья,
  * перевозчику, прокату снаряжения или прокату автомобилей — либо учёт
- * подписанта согласия партнёра на материалы.
+ * подписанта согласия партнёра на материалы, либо связь по заявке партнёра
+ * на подключение (/partner).
  */
-export type PdConsentPurpose = 'operator' | 'operators' | 'stay' | 'carrier' | 'gear' | 'rental' | 'partner-signer';
+export type PdConsentPurpose = 'operator' | 'operators' | 'stay' | 'carrier' | 'gear' | 'rental' | 'partner-signer' | 'partner-apply';
 
 /**
  * Что форма заявки вправе назвать двери `/api/leads` как показанный текст:
@@ -128,6 +139,7 @@ export function consentWording(purpose: PdConsentPurpose = 'operator'): { text: 
     case 'gear': return { text: PD_CONSENT_GEAR_TEXT, version: PD_CONSENT_GEAR_VERSION };
     case 'rental': return { text: PD_CONSENT_RENTAL_TEXT, version: PD_CONSENT_RENTAL_VERSION };
     case 'partner-signer': return { text: PD_CONSENT_PARTNER_SIGNER_TEXT, version: PD_CONSENT_PARTNER_SIGNER_VERSION };
+    case 'partner-apply': return { text: PD_CONSENT_PARTNER_APPLY_TEXT, version: PD_CONSENT_PARTNER_APPLY_VERSION };
     default: {
       const never: never = purpose;
       return never;

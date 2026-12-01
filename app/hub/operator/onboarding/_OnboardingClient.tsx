@@ -4,10 +4,11 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Building2, Phone, Globe, FileText, Check,
-  ChevronRight, Loader2, CreditCard, Shield, AlertTriangle
+  ChevronRight, Loader2, CreditCard, Shield, AlertTriangle, Send
 } from 'lucide-react';
 import { profileStatusView } from '@/lib/operator/profile-status';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { MessengerConnectCard, fetchMessengerCode, type MessengerCodeView } from '@/components/operator/MessengerConnectCard';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -22,7 +23,11 @@ interface OperatorProfile {
   contacts: Record<string, string> | null;
   payout_method: string | null;
   payout_verified: boolean;
+  /** Канал заявок по правилу доставки (lib/partners/reach): MAX или Telegram. */
+  telegram_notifications?: { status: ChannelStatus };
 }
+
+type ChannelStatus = 'connected' | 'not_connected' | 'unknown';
 
 // ─── Step 1 — Профиль компании ────────────────────────────────────────────────
 
@@ -105,7 +110,7 @@ function Step1Profile({
           />
         </div>
         <div>
-          <label className={labelCls}>Telegram</label>
+          <label className={labelCls}>Telegram для клиентов</label>
           <input
             value={telegram}
             onChange={e => setTelegram(e.target.value)}
@@ -139,6 +144,107 @@ function Step1Profile({
       >
         {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
         Сохранить и продолжить
+        <ChevronRight className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}
+
+// ─── Шаг «Куда присылать заявки» (#3958) ──────────────────────────────────────
+
+/** Без канала заявки до оператора не доходят — это говорится прямо, а не молчанием. */
+export const NO_CHANNEL_NOTE =
+  'Заявки к вам не дойдут, пока не привязан канал. Привязать можно и позже — в профиле, блок «Заявки в Telegram и MAX».';
+
+const CHANNEL_FIELD_NOTE =
+  'Поле «Telegram для клиентов» на прошлом шаге — контакт для туристов, уведомления туда не приходят.';
+
+const LOADING_PANEL: MessengerCodeView = {
+  loading: true, error: null, code: null, telegramUrl: null, maxUrl: null, telegramQr: null, maxQr: null,
+};
+
+/**
+ * Привязка канала заявок прямо в онбординге. До #3958 онбординг его не
+ * просил, а одобрение без канала закрыто (lib/partners/storefront-gate):
+ * оператор заканчивал настройку, администратор жал «Одобрить», получал отказ
+ * и шёл выдавать ссылку руками. Закончить без канала можно — со строкой
+ * `NO_CHANNEL_NOTE`; администратор видит «Нет канала» в очереди.
+ */
+export function StepChannel({ initialStatus, finalStep, onNext }: {
+  initialStatus: ChannelStatus;
+  /** Последний ли это шаг: «Завершить» или «Продолжить». */
+  finalStep: boolean;
+  onNext: () => void | Promise<void>;
+}) {
+  const [status, setStatus] = useState<ChannelStatus>(initialStatus);
+  const [panel, setPanel] = useState<MessengerCodeView | null>(initialStatus === 'connected' ? null : LOADING_PANEL);
+  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialStatus === 'connected') return;
+    let cancelled = false;
+    void fetchMessengerCode().then((p) => { if (!cancelled) setPanel(p); });
+    return () => { cancelled = true; };
+  }, [initialStatus]);
+
+  async function issue() {
+    setPanel((prev) => ({ ...(prev ?? LOADING_PANEL), loading: true, error: null }));
+    setPanel(await fetchMessengerCode());
+  }
+
+  async function recheck() {
+    setChecking(true);
+    try {
+      const r = await fetch('/api/hub/operator/profile');
+      const j = (await r.json().catch(() => null)) as { data?: { telegram_notifications?: { status?: ChannelStatus } } } | null;
+      setStatus(j?.data?.telegram_notifications?.status ?? 'unknown');
+    } catch {
+      setStatus('unknown');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function next() {
+    setBusy(true);
+    try { await onNext(); } finally { setBusy(false); }
+  }
+
+  const connected = status === 'connected';
+  const label = finalStep
+    ? (connected ? 'Завершить настройку' : 'Завершить без канала')
+    : (connected ? 'Продолжить' : 'Продолжить без канала');
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[var(--text-secondary)]">
+        Сюда придут заявки туристов. MAX — основной канал: только там у заявки кнопки «Подтвердить»
+        и «Отклонить» и контакты туриста. Telegram — запасной.
+      </p>
+      <MessengerConnectCard status={status} panel={panel} onIssue={() => { void issue(); }} maxFirst fieldNote={CHANNEL_FIELD_NOTE} />
+      {!connected && (
+        <button
+          type="button"
+          onClick={() => { void recheck(); }}
+          disabled={checking}
+          className="ds-btn ds-btn-secondary inline-flex items-center gap-2 min-h-[44px] px-4"
+        >
+          {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+          Я отправил код — проверить
+        </button>
+      )}
+      {!connected && (
+        <p role="note" className="text-sm text-[var(--warning)]">{NO_CHANNEL_NOTE}</p>
+      )}
+      <button
+        type="button"
+        onClick={() => { void next(); }}
+        disabled={busy}
+        className="w-full min-h-[44px] flex items-center justify-center gap-2 py-3 bg-[var(--accent)] hover:bg-[var(--accent)]/90 text-white rounded-lg font-medium text-sm transition-colors disabled:opacity-50"
+      >
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+        {label}
         <ChevronRight className="w-4 h-4" />
       </button>
     </div>
@@ -318,12 +424,17 @@ function Step2Payout({ onFinish }: { onFinish: () => void }) {
 // Реквизиты для выплат нужны, только пока платформа принимает оплату: при
 // выключенном приёме (05.10) денег через Ведар не идёт и выплачивать нечего —
 // шаг не показывается, настройка завершается на профиле.
+// Шаг канала — второй всегда (#3958): без канала заявки не доходят.
 const STEPS = platformAcceptsPayments()
   ? [
       { icon: Building2, label: 'Профиль компании' },
+      { icon: Send, label: 'Куда присылать заявки' },
       { icon: CreditCard, label: 'Реквизиты' },
     ]
-  : [{ icon: Building2, label: 'Профиль компании' }];
+  : [
+      { icon: Building2, label: 'Профиль компании' },
+      { icon: Send, label: 'Куда присылать заявки' },
+    ];
 
 export default function OnboardingClient() {
   const router = useRouter();
@@ -438,10 +549,17 @@ export default function OnboardingClient() {
         {step === 0 && (
           <Step1Profile
             profile={profile}
-            onNext={platformAcceptsPayments() ? () => setStep(1) : finishWithoutPayout}
+            onNext={() => setStep(1)}
           />
         )}
-        {step === 1 && platformAcceptsPayments() && (
+        {step === 1 && (
+          <StepChannel
+            initialStatus={profile.telegram_notifications?.status ?? 'unknown'}
+            finalStep={!platformAcceptsPayments()}
+            onNext={platformAcceptsPayments() ? () => setStep(2) : finishWithoutPayout}
+          />
+        )}
+        {step === 2 && platformAcceptsPayments() && (
           <Step2Payout onFinish={finish} />
         )}
         {finishError && (

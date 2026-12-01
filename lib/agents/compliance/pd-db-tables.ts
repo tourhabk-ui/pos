@@ -81,7 +81,6 @@ export const PD_TABLES: readonly PdTableEntry[] = [
   { table: 'users', kept: 'erase', holds: 'аккаунт: имя, почта, телефон, имя из Telegram' },
   { table: 'user_sessions', kept: 'erase', holds: 'токен сессии; в его теле почта пользователя' },
   { table: 'partners', kept: 'erase', holds: 'карточка партнёра: контактное лицо, телефон и почта' },
-  { table: 'operator_applications', kept: 'erase', holds: 'заявка в операторы: телефон и почта контакта' },
   { table: 'crm_contacts', kept: 'erase', holds: 'карточка клиента в CRM партнёра: телефон и почта' },
   { table: 'booking_waivers', kept: 'erase', holds: 'подписанный отказ: телефон экстренного контакта' },
   { table: 'gear_rentals', kept: 'erase', holds: 'аренда снаряжения: имя, почта и телефон клиента' },
@@ -118,6 +117,10 @@ export const PD_TABLES: readonly PdTableEntry[] = [
   {
     table: 'outreach_queue', kept: 'gap', holds: 'очередь писем операторам: почта компании (у ИП — почта человека)',
     why: 'адрес компании с её открытой страницы; у ИП это почта человека, а срока у очереди нет',
+  },
+  {
+    table: 'partner_prospects', kept: 'gap', holds: 'заявка на подключение с /partner: имя контактного лица и его телефон или мессенджер (details.applications)',
+    why: 'у заявителя ещё нет аккаунта, удаление аккаунта строку не найдёт; срока у заметок отдела продаж нет — убирает администратор после разговора',
   },
 ];
 

@@ -450,7 +450,7 @@ describe('запреты', () => {
     expect(step).not.toMatch(/offer_version|accepted_at|partner_id\s*=/i);
   });
 
-  it('акцепт пишут только названные двери — три регистрации и кабинет партнёра; администратор среди них нет', () => {
+  it('акцепт пишут только названные двери — регистрация и кабинет партнёра; администратор среди них нет', () => {
     // Список точный, а не «каталоги администратора»: дверь администратора может
     // лежать где угодно (app/api/hub/admin, app/api/telegram/admin, крон), и
     // перечень префиксов её пропустил бы (находка ревью безопасности 23.11).
@@ -458,10 +458,8 @@ describe('запреты', () => {
     // пока не назван здесь с тем, чьим входом он пишет.
     const users = sources().filter((f) => /recordOfferAcceptanceFor(?:User|Partner)|readOfferAcceptance\b|from '@\/lib\/legal\/offer-acceptance'/.test(read(f))).sort();
     const WRITERS: Record<string, string> = {
-      'app/api/auth/register-operator/route.ts': 'сам человек при регистрации партнёром: отметка в его запросе',
       'app/api/auth/register/route.ts': 'сам человек при регистрации партнёром: отметка в его запросе',
       'app/api/hub/partner/offer/route.ts': 'владелец кабинета партнёра: вход requirePartner, карточка из входа',
-      'app/api/partners/register/route.ts': 'сам человек при регистрации юрлица: согласие с офертой обязательно схемой',
     };
     const READERS = ['lib/partners/readiness-store.ts'];
     expect(users).toEqual([...Object.keys(WRITERS), 'lib/legal/offer-acceptance.ts', ...READERS].sort());
@@ -489,8 +487,6 @@ describe('запреты', () => {
       | 'existing_card';
     const DOORS: Record<string, Kind> = {
       'app/api/auth/register/route.ts': 'self_partner',
-      'app/api/auth/register-operator/route.ts': 'self_partner',
-      'app/api/partners/register/route.ts': 'self_partner',
       'app/api/auth/telegram/route.ts': 'tourist_only',
       'app/api/auth/max/status/route.ts': 'tourist_only',
       'app/api/admin/users/create-agent/route.ts': 'admin',

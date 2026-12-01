@@ -29,6 +29,10 @@
  *     эпицентральному: «не знаю» не превращается в «спокойно» (§4.0);
  *   • окраска места — только в окне от времени толчка (quakePlaceWindowHours).
  *     Запись остаётся в ленте до своего срока, места после окна не красятся.
+ *
+ * С 01.12 (слово владельца «землетресение согласен 3 часа»): толчок с
+ * эпицентром на суше, пока нет тревоги цунами, красит места три часа при
+ * любой магнитуде (QUAKE_ONSHORE_WINDOW_HOURS, lib/safety/quake-onshore.ts).
  */
 
 /** Ближе этого расстояние не берётся: формула на нуле уходит в бесконечность. */
@@ -108,8 +112,21 @@ export const QUAKE_PLACE_WINDOW_STEPS: ReadonlyArray<{ minMagnitude: number; fac
   { minMagnitude: 6.5, factor: 2 },
 ];
 
-/** Окно окраски мест, часы. Нет магнитуды (NaN) — базовое окно. */
-export function quakePlaceWindowHours(magnitude: number): number {
+/**
+ * Окно толчка с эпицентром на суше, пока в ленте нет тревоги цунами, — при
+ * любой магнитуде (слово владельца 01.12 «землетресение согласен 3 часа»,
+ * продолжение #3904: «толчок был не в океане, цунами не угрожало, поэтому
+ * долгое окрашивание после события не нужно»). Как решается «на суше» и «без
+ * цунами» — lib/safety/quake-onshore.ts. Ступени выше — для остальных.
+ */
+export const QUAKE_ONSHORE_WINDOW_HOURS = 3;
+
+/**
+ * Окно окраски мест, часы. Нет магнитуды (NaN) — базовое окно. Эпицентр на
+ * суше и тревоги цунами нет — QUAKE_ONSHORE_WINDOW_HOURS при любой магнитуде.
+ */
+export function quakePlaceWindowHours(magnitude: number, onshoreWithoutTsunami = false): number {
+  if (onshoreWithoutTsunami) return QUAKE_ONSHORE_WINDOW_HOURS;
   for (const step of QUAKE_PLACE_WINDOW_STEPS) {
     if (magnitude >= step.minMagnitude) return QUAKE_PLACE_WINDOW_HOURS * step.factor;
   }
@@ -118,11 +135,15 @@ export function quakePlaceWindowHours(magnitude: number): number {
 
 /**
  * То же окно для SQL — интервал, собранный из тех же констант. Магнитуда NULL
- * попадает в ELSE: базовое окно. Аргумент — выражение из кода модуля (§4).
+ * попадает в ELSE: базовое окно. Аргументы — выражения из кода модуля (§4).
+ * `onshoreWithoutTsunamiExpr` — условие «эпицентр на суше и тревоги цунами
+ * нет» (onshoreWithoutTsunamiSql из lib/safety/quake-onshore); без него —
+ * лестница по магнитуде, как у толчка без координаты.
  */
-export function quakePlaceWindowHoursSql(magnitudeExpr: string): string {
+export function quakePlaceWindowHoursSql(magnitudeExpr: string, onshoreWithoutTsunamiExpr?: string): string {
+  const onshore = onshoreWithoutTsunamiExpr ? `WHEN ${onshoreWithoutTsunamiExpr} THEN ${QUAKE_ONSHORE_WINDOW_HOURS} ` : '';
   const whens = QUAKE_PLACE_WINDOW_STEPS
     .map((step) => `WHEN (${magnitudeExpr})::float8 >= ${step.minMagnitude} THEN ${QUAKE_PLACE_WINDOW_HOURS * step.factor}`)
     .join(' ');
-  return `((CASE ${whens} ELSE ${QUAKE_PLACE_WINDOW_HOURS} END) * INTERVAL '1 hour')`;
+  return `((CASE ${onshore}${whens} ELSE ${QUAKE_PLACE_WINDOW_HOURS} END) * INTERVAL '1 hour')`;
 }

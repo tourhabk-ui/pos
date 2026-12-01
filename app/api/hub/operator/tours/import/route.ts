@@ -21,6 +21,7 @@ import { query } from '@/lib/database';
 import { createTour, CreateTourSchema } from '@/lib/api/operator-tours';
 import { getOperatorPartnerId } from '@/lib/auth/operator-helpers';
 import { requireTeamPermission } from '@/lib/operators/team-access';
+import { TourQuotaReached } from '@/lib/operators/cabinet-quotas';
 
 export const dynamic = 'force-dynamic';
 
@@ -185,6 +186,16 @@ export async function POST(request: NextRequest) {
       results.push({ row: rowNum, status: 'created', id: tour.id, title: input.title });
       created++;
     } catch (err) {
+      // Предел туров до одобрения (#3961): дальше строки не идут — каждая
+      // упёрлась бы в тот же предел. Они названы необработанными, а не тихо
+      // отброшены.
+      if (err instanceof TourQuotaReached) {
+        for (let j = i; j < rows.length; j++) {
+          results.push({ row: j + 2, status: 'error', title: rows[j]['title'] || `строка ${j + 2}`, reason: `не создан: ${err.message}` });
+          failed++;
+        }
+        break;
+      }
       const reason = err instanceof z.ZodError
         ? err.issues.map(e => `${e.path.join('.')}: ${e.message}`).join('; ')
         : err instanceof Error ? err.message : 'Неизвестная ошибка';
