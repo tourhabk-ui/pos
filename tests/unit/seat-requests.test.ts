@@ -244,7 +244,8 @@ describe('создание запроса', () => {
     tourId: 7, date: '2099-07-10', participants: 2, touristName: 'Иван Петров', touristPhone: '8 900 000-00-00',
     replyChannel: 'max' as const, pdConsent: { at: new Date(), ip: '1.1.1.1', source: 'seat-request', version: 'v1' },
   };
-  const TOUR = { match: /FROM operator_tours\s+WHERE id/, rows: [{ operator_id: 'op', title: 'Тур' }] };
+  // Цена у тура есть: без неё запрос до оператора не доходит (#3955, сцена ниже).
+  const TOUR = { match: /FROM operator_tours\s+WHERE id/, rows: [{ operator_id: 'op', title: 'Тур', base_price: '12000' }] };
   const reachOk = { reachable: true, maxChatId: '1', telegramChatId: '2' };
 
   it('расписание тура: есть будущая неотменённая дата / нет / не смогли проверить — три разных исхода', async () => {
@@ -276,7 +277,7 @@ describe('создание запроса', () => {
   });
 
   it('группа больше потолка тура — отказ до оператора (иначе его «Есть места» кончилось бы MAX_EXCEEDED, ревью 1342)', async () => {
-    const TOUR10 = { match: /FROM operator_tours\s+WHERE id/, rows: [{ operator_id: 'op', title: 'Бухта Русская', max_participants: 10 }] };
+    const TOUR10 = { match: /FROM operator_tours\s+WHERE id/, rows: [{ operator_id: 'op', title: 'Бухта Русская', max_participants: 10, base_price: '12000' }] };
     setDb([TOUR10]);
     reachMock.mockResolvedValue(reachOk);
     expect(await createSeatRequest({ ...input, participants: 15 })).toEqual({ ok: false, reason: 'group_too_large' });
@@ -290,6 +291,32 @@ describe('создание запроса', () => {
     // Отказ назван человеку словами — и в веб-форме, и в MCP.
     expect(SEAT_REQUEST_FAILURE.group_too_large).toMatchObject({ status: 422 });
     expect(SEAT_REQUEST_FAILURE.group_too_large!.error).toMatch(/обычной заявке/);
+  });
+
+  it('у тура нет цены и ступеней — отказ до оператора (иначе его «Есть места» кончилось бы PRICE_UNKNOWN брони, #3955)', async () => {
+    for (const base_price of [null, '0']) {
+      poolQueryMock.mockClear();
+      reachMock.mockClear();
+      const PRICELESS = { match: /FROM operator_tours\s+WHERE id/, rows: [{ operator_id: 'op', title: 'Тур без цены', base_price }] };
+      setDb([PRICELESS]);
+      reachMock.mockResolvedValue(reachOk);
+      expect(await createSeatRequest(input)).toEqual({ ok: false, reason: 'tour_price_unknown' });
+      expect(findCall(/FROM operator_tours\s+WHERE id/)![0]).toMatch(/base_price/);
+      expect(reachMock).not.toHaveBeenCalled();
+      expect(sqlCalls().some(s => /INSERT INTO tour_seat_requests/.test(s))).toBe(false);
+      expect(pdAlertMock).not.toHaveBeenCalled();
+    }
+    // Цены у тура нет, но ступень для группы есть — сумма известна, запрос идёт
+    // дальше (здесь упирается в недоступного оператора).
+    const PRICELESS_TIER = { match: /FROM operator_tours\s+WHERE id/, rows: [{ operator_id: 'op', title: 'Тур со ступенью', base_price: null, price_unit: 'per_person' }] };
+    const TIER = { match: /FROM tour_price_tiers/, rows: [{ min_people: 1, max_people: null, price_per_person: '9000' }] };
+    setDb([PRICELESS_TIER, TIER]);
+    reachMock.mockResolvedValue({ reachable: false, maxChatId: null, telegramChatId: null });
+    expect(await createSeatRequest(input)).toEqual({ ok: false, reason: 'operator_unreachable' });
+    // Отказ назван словами, и не словами «для группы такого размера».
+    expect(SEAT_REQUEST_FAILURE.tour_price_unknown).toMatchObject({ status: 422 });
+    expect(SEAT_REQUEST_FAILURE.tour_price_unknown!.error).toMatch(/^Цену этого тура оператор называет отдельно/);
+    expect(SEAT_REQUEST_FAILURE.tour_price_unknown!.error).not.toMatch(/групп/);
   });
 
   it('не смогли проверить канал — «не смог», а не «недоступен»', async () => {
