@@ -76,6 +76,9 @@ describe('кнопка «Пульс Ведара» на панели управ�
     const section = await renderPulseSection();
     expect(`#${section.id}`).toBe(new URL(href, 'http://localhost').hash);
     expect(scrolled).toEqual([section]);
+    // Раскладки в jsdom нет: судится отступ, который уходит в браузер. Шапка
+    // кабинета липкая, около 69 px; scroll-mt-4 (16 px) прятал заголовок под ней.
+    expect(section.className.split(/\s+/)).toContain('scroll-mt-24');
   });
 
   it('без якоря в адресе блок страницу не двигает', async () => {

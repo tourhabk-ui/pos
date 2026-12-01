@@ -149,7 +149,9 @@ export function PulseBlock({ view }: { view: PulseView }) {
   const pastDate = memory?.past_date ?? signals.find((s) => s.past)?.past?.date ?? null;
 
   return (
-    <section id={PULSE_ANCHOR} className="ds-card scroll-mt-4 p-4 sm:p-5" aria-label="Пульс Ведара">
+    // scroll-mt-24: шапка кабинета липкая (около 69 px), отступ ниже неё — иначе
+    // кнопка с панели прокручивает заголовок блока под шапку (находка Bugbot #4045).
+    <section id={PULSE_ANCHOR} className="ds-card scroll-mt-24 p-4 sm:p-5" aria-label="Пульс Ведара">
       <div className="mb-4 flex items-start gap-3">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--ocean)]/10">
           <HeartPulse className="h-[22px] w-[22px] text-[var(--ocean)]" strokeWidth={1.75} />
