@@ -1074,6 +1074,7 @@ describe('запреты', () => {
     expect(readers).toEqual([
       'lib/account/erase.ts',            // удаление аккаунта: таблица названа в ERASE_KEEP с причиной, SQL к ней нет
       'lib/admin/partner-queues.ts',     // отчёт очередей администратора: счёт ждущих, только чтение (этап 6)
+      'lib/agents/pulse/pulse.ts',       // «Пульс», этап 2.3: счёт правок на проверке и возраст старшей, только чтение; согласие с очередью админки — tour-moderation.pg
       'lib/guides/tour-edit/store.ts',   // «тур идёт через проверку» — слова чата гида перед сохранением
       'lib/partners/readiness-store.ts', // счёт «на проверке» в чек-листе готовности
       'lib/tours/moderation-read.ts',    // правки владельца для его кабинета — только чтение
@@ -1082,7 +1083,7 @@ describe('запреты', () => {
       'lib/tours/moderation.ts',         // упоминание в шапке правила
     ]);
     // Читающие модули не пишут: ни INSERT, ни UPDATE, ни DELETE.
-    for (const reader of ['lib/tours/moderation-read.ts', 'lib/admin/partner-queues.ts']) {
+    for (const reader of ['lib/tours/moderation-read.ts', 'lib/admin/partner-queues.ts', 'lib/agents/pulse/pulse.ts']) {
       expect(read(reader), reader).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\b/);
     }
   });
