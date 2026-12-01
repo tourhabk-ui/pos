@@ -49,10 +49,29 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
  *  9. «Сентябрь 2026 Г.» — класс `capitalize` поднимал каждое слово. Заглавной
  *     делаем только первую букву месяца, год без «г.».
  *
+ * 10. «НЕ СМОГЛИ» ВЫДАВАЛОСЬ ЗА «ДАТ НЕТ» (#3990, аудит сайта 01.12). Ответ
+ *     не 200 и сетевая ошибка превращались в пустой список, и календарь писал
+ *     «Оператор пока не открыл даты» — хотя даты могли быть. Таймаута не было:
+ *     повисший запрос держал скелет бесконечно. Теперь исходов три (§4.0):
+ *     даты есть, дат нет, не смогли загрузить; ответа нет за
+ *     `SLOTS_TIMEOUT_MS` — тоже «не смогли», запрос отменяется. О каждом
+ *     исходе владелец экрана узнаёт через `onLoadState`.
+ *
  * Честность: сетка рисует ровно то, что вернул /api/tours/[id]/slots (там
  * занятость считается по реальным броням). Нет дат — говорим прямо и отдаём
  * решение наверх через `onEmpty`, а не изображаем доступность.
  */
+
+/**
+ * Сколько ждать ответа о датах. Замер 01.12 (#3990): сам запрос дат в базе —
+ * единицы миллисекунд даже на годе ежедневных дат; долгий ответ — это
+ * ожидание соединения с базой (5 с и один повтор, lib/db-pool). Шесть секунд
+ * дают дождаться первого ожидания и не держат туриста дольше.
+ */
+export const SLOTS_TIMEOUT_MS = 6_000;
+
+/** Исход загрузки дат: грузим, даты есть, дат нет, не смогли загрузить. */
+export type CalendarLoadState = 'loading' | 'ready' | 'empty' | 'failed';
 
 interface SlotDay {
   date: string; // YYYY-MM-DD
@@ -84,6 +103,12 @@ interface AvailabilityCalendarProps {
   value?: string | null;
   /** Повторный тап по выбранной дате: снять выбор у владельца. */
   onDateClear?: () => void;
+  /**
+   * Исход загрузки дат — владельцу экрана (#3990): пока «loading», кнопка
+   * заявки говорит «загружаем даты», а не «выберите дату выше»; при «failed»
+   * владелец показывает ручной ввод даты, как при «empty».
+   */
+  onLoadState?: (state: CalendarLoadState) => void;
 }
 
 /** Ключ месяца для сравнения без возни с датами. */
@@ -105,10 +130,10 @@ function isoOf(year: number, monthIdx: number, day: number): string {
   return `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, onDateClear }: AvailabilityCalendarProps) {
+export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, onDateClear, onLoadState }: AvailabilityCalendarProps) {
   const [slots, setSlots] = useState<Map<string, number>>(new Map());
   const [slotTours, setSlotTours] = useState<Map<string, number>>(new Map());
-  const [loading, setLoading] = useState(true);
+  const [load, setLoad] = useState<CalendarLoadState>('loading');
   const [ownDate, setOwnDate] = useState<string | null>(null);
   const [month, setMonth] = useState<Date | null>(null);
 
@@ -120,20 +145,39 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
   useEffect(() => {
     let alive = true;
+    const settle = (state: CalendarLoadState) => {
+      if (!alive) return;
+      setLoad(state);
+      onLoadState?.(state);
+      if (state === 'empty') onEmpty?.();
+    };
     if (!controlled) setOwnDate(null);
-    if (offers.length === 0) { setLoading(false); return; }
+    if (offers.length === 0) { settle('empty'); return; }
 
     const tourIds = [...new Set(offers.map(o => o.tourId))];
-    setLoading(true);
+    setLoad('loading');
+    onLoadState?.('loading');
+
+    // Повисший запрос отменяется по таймауту и считается «не смогли»: скелет
+    // не висит бесконечно (#3990).
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), SLOTS_TIMEOUT_MS);
 
     Promise.all(
       tourIds.map(id =>
-        fetch(`/api/tours/${id}/slots`)
-          .then(r => (r.ok ? r.json() : { slots: [] }))
-          .then((data: { slots?: SlotDay[] }) => ({ id, days: data.slots ?? [] }))
-          .catch(() => ({ id, days: [] as SlotDay[] })),
+        fetch(`/api/tours/${id}/slots`, { signal: ctrl.signal })
+          .then(async (r) => {
+            // Не 200 — «не смогли», а не «дат нет» (§4.0).
+            if (!r.ok) return { id, ok: false, days: [] as SlotDay[] };
+            const data = (await r.json()) as { slots?: unknown };
+            return Array.isArray(data.slots)
+              ? { id, ok: true, days: data.slots as SlotDay[] }
+              : { id, ok: false, days: [] as SlotDay[] };
+          })
+          .catch(() => ({ id, ok: false, days: [] as SlotDay[] })),
       ),
     ).then(results => {
+      clearTimeout(timer);
       if (!alive) return;
       const merged = new Map<string, number>();
       const tourMap = new Map<string, number>();
@@ -145,15 +189,17 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       }
       setSlots(merged);
       setSlotTours(tourMap);
-      setLoading(false);
-      if (merged.size === 0) onEmpty?.();
+      // Даты, которые пришли, показываем, даже если по другому туру ответа нет.
+      // «Дат нет» — только когда ответили ВСЕ и пусто у всех.
+      if (merged.size > 0) settle('ready');
+      else settle(results.every(r => r.ok) ? 'empty' : 'failed');
     });
 
-    return () => { alive = false; };
+    return () => { alive = false; clearTimeout(timer); ctrl.abort(); };
     // controlled намеренно не в зависимостях: сброс своей копии нужен только
     // при смене набора туров, а не при каждом выборе даты.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offers, onEmpty]);
+  }, [offers, onEmpty, onLoadState]);
 
   /** Границы доступности — из самих дат, а не из предположений о сезоне. */
   const bounds = useMemo(() => {
@@ -202,7 +248,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
     }
   }, [selectedDate, controlled, onDateClear, onDateSelect, slotTours, offers]);
 
-  if (loading) {
+  if (load === 'loading') {
     return (
       <div className="space-y-2" aria-busy="true" aria-label="Загружаем свободные даты">
         <div className="ds-skeleton" style={{ height: 24, width: '60%', borderRadius: 8 }} />
@@ -212,6 +258,16 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
           ))}
         </div>
       </div>
+    );
+  }
+
+  // Не смогли загрузить — так и говорим, а не «дат нет» (#3990, §4.0).
+  // Владелец экрана получил onLoadState('failed') и показывает ручной ввод.
+  if (load === 'failed') {
+    return (
+      <p className="text-sm text-[var(--text-secondary)] py-2" role="status" data-calendar-state="failed">
+        Не смогли загрузить свободные даты. Укажите день вручную — оператор подтвердит его в ответ на заявку.
+      </p>
     );
   }
 
