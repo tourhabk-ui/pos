@@ -17,6 +17,12 @@
  * судятся (это тормоз петли, а не мерило). Две читаются из GitHub
  * (`pulse-github.ts`, кэш 30 минут), одна — правки туров на проверке.
  *
+ * Этап 2.2 — судьба заявки: четыре строки о туристе и продавце. Заявки без
+ * ответа дольше 48 часов (судится как перепись, пара — все заявки окна),
+ * запросы мест, не отвеченные за 2 часа (судится как события, пара — все
+ * запросы), отказы по причинам и «после отказа заявку взяла другая компания»
+ * (не судятся). Правила «без ответа» — сторожа Watchdog, не свои.
+ *
  * Только числа. Ни текстов туристов, ни сообщений ошибок, ни адресов, ни
  * названий туров и компаний, ни имён и хэшей посетителей — ни в ответе, ни в
  * логах, ни в кэше. Ключи агентов реестра (`scout-digest` и т. п.) — не ПД.
@@ -37,6 +43,9 @@ import { findFailingCrons } from '@/lib/agents/cron-failing';
 import type { AbsentWhy, VerdictOutcome, VerdictReason, VerdictRule } from '@/lib/agents/pulse/verdict';
 import { SKIP_REASON_LABELS } from '@/lib/agents/scout-skip-reasons';
 import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
+import { DECLINE_REASONS, DECLINE_REASON_LABEL, isDeclineReason } from '@/lib/requests/decline-reasons';
+import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
+import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 
 /** Потолок одного запроса пульса: пул общий с SOS и оплатой. */
 export const PULSE_STATEMENT_TIMEOUT_MS = 3_000;
@@ -54,7 +63,11 @@ export type PulseKey =
   | 'fruitless_agents'
   | 'hands'
   | 'owner_github'
-  | 'owner_tour_edits';
+  | 'owner_tour_edits'
+  | 'requests_unanswered'
+  | 'seat_requests'
+  | 'refusals'
+  | 'refusal_replaced';
 
 export interface PulseValue {
   /** Главное число строки; у traffic — просмотры людей за 7 дней. */
@@ -238,6 +251,88 @@ SELECT COUNT(*)::int AS pending,
   JOIN operator_tours ot ON ot.id = e.tour_id
  WHERE e.moderation_status = 'pending' AND ot.deleted_at IS NULL`;
 
+// ── Этап 2.2: судьба заявки ──────────────────────────────────────────────
+// Данные пишутся с ноября, ни один агент их не читал. Только числа: ни имён,
+// ни телефонов, ни названий туров и компаний.
+
+/** Окно строки «без ответа»: заявки моложе 30 дней — старее уже не мерило правок. */
+export const REQUEST_FATE_DAYS = 30;
+/** «Без ответа дольше 48 часов» — порог сторожа Watchdog для броней. */
+export const UNANSWERED_HOURS = 48;
+
+/**
+ * 11. Заявки без ответа дольше 48 часов, созданные за 30 дней. Правила «без
+ * ответа» — те же, что у сторожа Watchdog, а не свои:
+ *  - бронь тура — `operator_bookings` в `new` (watchdog, «брони без ответа >48ч»);
+ *  - заявка — `leads` в UNATTENDED_LEAD_STATUSES без ответа хозяина в
+ *    переписке и без псевдолидов чата виджета (watchdog, «лиды без реакции»);
+ *  - заявка на жильё — `stay_requests` без ответа хозяина кнопкой (миграция
+ *    1359) и без его сообщения в переписке — как напоминания «Входящих»
+ *    (lib/crm/inbox-reminders).
+ * Пара — все заявки тех же трёх видов за то же окно.
+ */
+/** Окно строки «без ответа»: создана за 30 дней ($2) и раньше, чем 48 часов назад ($3). */
+const FATE_WINDOW = (alias: string): string =>
+  `AND ${alias}.created_at >= NOW() - make_interval(days => $2::int) AND ${alias}.created_at < NOW() - make_interval(hours => $3::int)`;
+
+export const REQUESTS_UNANSWERED_SQL = `
+SELECT (SELECT COUNT(*) FROM operator_bookings ob
+         WHERE ob.deleted_at IS NULL ${FATE_WINDOW('ob')})::int AS bookings_total,
+       (SELECT COUNT(*) FROM operator_bookings ob
+         WHERE ob.deleted_at IS NULL ${FATE_WINDOW('ob')}
+           AND ob.booking_status = 'new')::int AS bookings_unanswered,
+       (SELECT COUNT(*) FROM leads
+         WHERE NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL} ${FATE_WINDOW('leads')})::int AS leads_total,
+       (SELECT COUNT(*) FROM leads
+         WHERE NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL} ${FATE_WINDOW('leads')}
+           AND leads.status = ANY($1::text[])
+           AND NOT EXISTS (SELECT 1 FROM request_messages m WHERE m.lead_id = leads.id AND m.author = 'owner'))::int AS leads_unanswered,
+       (SELECT COUNT(*) FROM stay_requests s
+         WHERE TRUE ${FATE_WINDOW('s')})::int AS stays_total,
+       (SELECT COUNT(*) FROM stay_requests s
+         WHERE s.owner_answer IS NULL ${FATE_WINDOW('s')}
+           AND NOT EXISTS (SELECT 1 FROM request_messages m WHERE m.stay_request_id = s.id AND m.author = 'owner'))::int AS stays_unanswered`;
+
+/**
+ * 12. Запросы мест в туре: срок ответа 2 часа (lib/seat-requests). Не успели —
+ * `expired` или «ждёт» после срока без ответа: тем же правилом, что
+ * `effectiveStatus`, — по времени, а не по крону, который переводит строку в
+ * `expired` позже.
+ */
+export const SEAT_REQUESTS_SQL = `
+SELECT COUNT(*)::int AS total,
+       COUNT(*) FILTER (WHERE status = 'expired'
+                          OR (status = 'pending' AND answered_at IS NULL AND deadline_at <= NOW()))::int AS overdue,
+       COUNT(*) FILTER (WHERE status IN ('confirmed', 'declined', 'other_date'))::int AS answered
+  FROM tour_seat_requests
+ WHERE created_at > ${W7}`;
+
+/**
+ * 13. Отказы продавцов по причинам: ответ кнопкой «мест нет» или «отказ» на
+ * заявку (answer_notices, миграция 1424). Кнопка «мест нет» без записанной
+ * причины — это и есть причина «нет мест». Отказ хозяина жилья и отказ по
+ * запросу места причины не пишут и сюда не входят.
+ */
+export const REFUSALS_SQL = `
+SELECT COALESCE(decline_reason, CASE WHEN answer = 'no_seats' THEN 'seats' END) AS reason,
+       COUNT(*)::int AS n
+  FROM answer_notices
+ WHERE answer IN ('no_seats', 'decline') AND created_at > ${W7}
+ GROUP BY 1`;
+
+/**
+ * 14. После отказа другая компания взяла заявку: вопрос Ведара другим
+ * компаниям (other_offer_asks, миграция 1433), ответ «Беру». Сколько отказов
+ * кончилось списком других компаний на странице заявки, база не пишет — эта
+ * строка его не считает.
+ */
+export const REFUSAL_REPLACED_SQL = `
+SELECT COUNT(DISTINCT lead_id)::int AS asked,
+       COUNT(DISTINCT lead_id) FILTER (WHERE answer = 'take')::int AS taken,
+       COUNT(DISTINCT lead_id) FILTER (WHERE answer = 'take' AND told_at IS NOT NULL)::int AS told
+  FROM other_offer_asks
+ WHERE asked_at > ${W7}`;
+
 /** Ключи agent_id реестра — без записей, которые не пишут в журнал. */
 export function registryAgentIds(): string[] {
   return CRON_REGISTRY.map((e) => e.agentId).filter((id): id is string => id !== null);
@@ -345,11 +440,52 @@ export const PULSE_SOURCES: readonly PulseSourceSpec[] = Object.freeze([
     sql: OWNER_TOUR_EDITS_SQL,
     params: () => [],
   },
+  {
+    key: 'requests_unanswered',
+    label: 'Заявки без ответа дольше 48 часов',
+    window: `созданные за ${REQUEST_FATE_DAYS} дней, без ответа сейчас`,
+    source_table: 'operator_bookings, leads, stay_requests',
+    writer_agent: null,
+    kind: 'sql',
+    sql: REQUESTS_UNANSWERED_SQL,
+    params: () => [[...UNATTENDED_LEAD_STATUSES], REQUEST_FATE_DAYS, UNANSWERED_HOURS],
+  },
+  {
+    key: 'seat_requests',
+    label: 'Запросы мест: не ответили за 2 часа',
+    window: '7 дней',
+    source_table: 'tour_seat_requests',
+    writer_agent: null,
+    kind: 'sql',
+    sql: SEAT_REQUESTS_SQL,
+    params: () => [],
+  },
+  {
+    key: 'refusals',
+    label: 'Отказы продавцов по причинам',
+    window: '7 дней, ответ кнопкой на заявку',
+    source_table: 'answer_notices',
+    writer_agent: null,
+    kind: 'sql',
+    sql: REFUSALS_SQL,
+    params: () => [],
+  },
+  {
+    key: 'refusal_replaced',
+    label: 'После отказа заявку взяла другая компания',
+    window: '7 дней, вопрос Ведара другим компаниям',
+    source_table: 'other_offer_asks',
+    writer_agent: null,
+    kind: 'sql',
+    sql: REFUSAL_REPLACED_SQL,
+    params: () => [],
+  },
 ]);
 
 /** Ключи сигналов-проблем: у traffic «проблемы» нет, порог не придумывается. */
 const PROBLEM_KEYS: ReadonlySet<PulseKey> = new Set<PulseKey>([
   'kuzmich', 'client_errors', 'partner_sites', 'park_status', 'tour_seasons', 'fruitless_agents',
+  'requests_unanswered', 'seat_requests',
 ]);
 
 // ── Разбор строк ───────────────────────────────────────────────────────────
@@ -485,6 +621,53 @@ export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons' | '
     }
     return { primary: pending, parts };
   },
+  requests_unanswered: (rows) => {
+    const r = onlyRow(rows);
+    const kinds = [
+      { label: 'брони туров', total: count(r, 'bookings_total'), open: count(r, 'bookings_unanswered') },
+      { label: 'заявки', total: count(r, 'leads_total'), open: count(r, 'leads_unanswered') },
+      { label: 'жильё', total: count(r, 'stays_total'), open: count(r, 'stays_unanswered') },
+    ];
+    const total = kinds.reduce((a, k) => a + k.total, 0);
+    // Заявок за окно нет — «нет данных», а не «все отвечены».
+    if (total === 0) return null;
+    return {
+      primary: kinds.reduce((a, k) => a + k.open, 0),
+      parts: [...kinds.map((k) => ({ label: k.label, value: k.open })), { label: 'заявок за окно', value: total }],
+      guard: total,
+    };
+  },
+  seat_requests: (rows) => {
+    const r = onlyRow(rows);
+    const total = count(r, 'total');
+    return {
+      primary: count(r, 'overdue'),
+      parts: [{ label: 'запросов', value: total }, { label: 'ответили', value: count(r, 'answered') }],
+      guard: total,
+    };
+  },
+  refusals: (rows) => {
+    const by = new Map<string, number>();
+    for (const raw of rows) {
+      if (typeof raw !== 'object' || raw === null) throw new Error('строка отказов не объект');
+      const r = raw as Record<string, unknown>;
+      const reason = r.reason === null || r.reason === undefined ? 'none' : String(r.reason);
+      by.set(reason, (by.get(reason) ?? 0) + count(r, 'n'));
+    }
+    const total = [...by.values()].reduce((a, n) => a + n, 0);
+    // Подписи — из одного словаря причин; незнакомый код показывается как записан.
+    const known = DECLINE_REASONS.map((code) => ({ label: DECLINE_REASON_LABEL[code], value: by.get(code) ?? 0 }));
+    const unknown = [...by.keys()].filter((k) => k !== 'none' && !isDeclineReason(k))
+      .map((k) => ({ label: k, value: by.get(k) ?? 0 }));
+    return { primary: total, parts: [...known, ...unknown, { label: 'причина не записана', value: by.get('none') ?? 0 }] };
+  },
+  refusal_replaced: (rows) => {
+    const r = onlyRow(rows);
+    return {
+      primary: count(r, 'taken'),
+      parts: [{ label: 'заявок спросили', value: count(r, 'asked') }, { label: 'человеку сообщили', value: count(r, 'told') }],
+    };
+  },
 });
 
 /**
@@ -524,6 +707,12 @@ export const PULSE_JUDGE: Readonly<Record<PulseKey, PulseJudgeSpec>> = Object.fr
   hands: { judged: false, reason: 'живость петли — тормоз, а не мерило' },
   owner_github: { judged: false, reason: 'очередь владельца — тормоз петли, а не мерило' },
   owner_tour_edits: { judged: false, reason: 'очередь владельца — тормоз петли, а не мерило' },
+  requests_unanswered: {
+    judged: true, rule: { measure: 'census', guard: 'not_less' }, kLabel: 'без ответа', guardLabel: 'заявок за окно',
+  },
+  seat_requests: { judged: true, rule: { measure: 'events' }, kLabel: 'не ответили за 2 часа', guardLabel: 'запросов' },
+  refusals: { judged: false, reason: 'число отказов зависит от спроса и мест, а не от правки' },
+  refusal_replaced: { judged: false, reason: 'здесь «больше» — лучше; приговор пока судит только убывание беды' },
 });
 
 /**
