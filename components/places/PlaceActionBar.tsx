@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Navigation, Bookmark, Share2 } from 'lucide-react';
+import Link from 'next/link';
+import { Navigation, Bookmark, Share2, Compass } from 'lucide-react';
 import WeatherNowChip from '@/components/shared/WeatherNowChip';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
@@ -12,9 +13,12 @@ interface Props {
   lng: number;
   placeId: string;
   name: string;
+  /** Пеший путь с компасом: на телефоне — квадрат рядом с «Проложить путь»,
+   *  на широком экране ссылка живёт в столбце «как добраться» (lg:hidden). */
+  trailHref?: string;
 }
 
-export function PlaceActionBar({ lat, lng, placeId, name }: Props) {
+export function PlaceActionBar({ lat, lng, placeId, name, trailHref }: Props) {
   // Раньше отметка жила только в localStorage этого устройства: в личный
   // кабинет она не попадала и на втором устройстве исчезала — снаружи это
   // «избранное не работает» (владелец 09.08). Теперь тот же контракт, что у
@@ -58,6 +62,16 @@ export function PlaceActionBar({ lat, lng, placeId, name }: Props) {
           <Navigation className="w-4 h-4" />
           Проложить путь
         </button>
+
+        {trailHref && (
+          <Link
+            href={trailHref}
+            aria-label="Пройти сюда с компасом и GPS"
+            className="lg:hidden p-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--accent)] transition-colors hover:bg-[var(--bg-card)]"
+          >
+            <Compass className="w-4 h-4" aria-hidden />
+          </Link>
+        )}
 
         <button
           onClick={fav.toggle}

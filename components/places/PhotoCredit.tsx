@@ -70,3 +70,13 @@ export function creditFor(
     : hero;
   return credit && (credit.author || credit.license) ? credit : null;
 }
+
+/**
+ * Подпись одной строкой для просмотрщика на весь экран: «Фото: автор · лицензия».
+ * Те же слова, что у PhotoCredit, без ссылок (в просмотрщике они не нужны —
+ * ссылки на страницу файла остаются под снимком). Нет ни автора, ни лицензии — null.
+ */
+export function creditLine(credit: PlacePhotoAttribution | null): string | null {
+  if (!credit || (!credit.author && !credit.license)) return null;
+  return `Фото: ${[credit.author, credit.license].filter(Boolean).join(' · ')}`;
+}
