@@ -19,6 +19,7 @@ import { withCardExcerpts } from '@/lib/routes/card-excerpt';
 import { listActiveParks, type ParkLite } from '@/lib/parks/list';
 import { listLiveCategories, type CategoryLink } from '@/lib/routes/live-categories';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { catalogHref } from '@/lib/routes/url-slug';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 const LIMIT = 24;
@@ -217,7 +218,10 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           '@type': 'ListItem',
           position: (page - 1) * LIMIT + i + 1,
           name: it.title,
-          url: `${SITE}${it.kind === 'place' ? '/places/' : '/routes/'}${it.id}`,
+          // Адрес — ЧПУ карточки, как у /places (lib/routes/url-slug): по id
+          // карточка отвечает 308, и Google брал UUID-копию главной вместо ЧПУ
+          // из sitemap (GSC 01.12: /places/kurilskoe-ozero, visitkamchatka-kuril-lake).
+          url: `${SITE}${catalogHref(it, '/routes')}`,
         })),
       }
     : null;
