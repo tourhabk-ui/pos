@@ -47,6 +47,7 @@ describe('buildTourContext: оператор — из partners', () => {
   it('джойн идёт в partners; фантомного users.company_name больше нет', () => {
     expect(CORE).toMatch(/LEFT JOIN partners p ON p\.id = ot\.operator_id/);
     expect(CORE).toMatch(/p\.name AS operator_name/);
+    expect(CORE).toMatch(/NULLIF\(btrim\(p\.legal_info->>'companyName'\), ''\) AS operator_legal_name/);
     expect(CORE).not.toMatch(/LEFT JOIN users u ON u\.id = ot\.operator_id/);
     expect(CORE).not.toMatch(/u\.company_name/);
   });
@@ -164,5 +165,39 @@ describe('get_tours: проводка страниц', () => {
     const p2 = await getTours(many, { activity_type: 'озеро', page: '2' }, 'mcp');
     expect(p2).toContain('туров всего 10.');
     expect(p2).not.toContain('(Ещё ');
+  });
+});
+
+describe('get_tours: продавец — юрлицо из legal_info', () => {
+  it('тур с записанным юрлицом показывает «Продавец: …» без ИНН', async () => {
+    const out = await getTours([row(1, {
+      title: 'Малкинские источники',
+      operator_name: 'Лагуна Экспедиция',
+      operator_legal_name: 'ООО «Экспедиция»',
+    })], {}, 'mcp');
+    expect(out).toContain('Продавец: ООО «Экспедиция»');
+    expect(out).toContain('Оп: Лагуна Экспедиция');
+    expect(out).not.toMatch(/ИНН|ОГРН/);
+    expect(out).not.toMatch(/продавец уточняется/i);
+  });
+
+  it('тура без юрлица строка «Продавец» не появляется', async () => {
+    const out = await getTours([row(2, {
+      title: 'Сплав',
+      operator_name: 'Тестовая компания',
+      operator_legal_name: null,
+    })], {}, 'mcp');
+    expect(out).toContain('Оп: Тестовая компания');
+    expect(out).not.toMatch(/Продавец/);
+    expect(out).not.toMatch(/продавец уточняется/i);
+  });
+
+  it('пустая строка юрлица — как отсутствие: подпись не выдумывается', async () => {
+    const out = await getTours([row(3, {
+      title: 'Облёт',
+      operator_name: 'Гид',
+      operator_legal_name: '   ',
+    })], {}, 'mcp');
+    expect(out).not.toMatch(/Продавец/);
   });
 });

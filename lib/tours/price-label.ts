@@ -98,6 +98,26 @@ export function priceWithUnitWords(
   return priceUnitKnown(priceUnit) ? `${sum} ${priceUnitWords(priceUnit)}` : `${sum} — ${PRICE_UNIT_NOT_RECORDED}`;
 }
 
+/**
+ * Цена тура числом — для ответа API. `operator_tours.base_price` — NUMERIC, и
+ * node-postgres отдаёт его строкой («18000.00»): `toLocaleString` у строки
+ * возвращает её как есть, и в чате Кузьмича стояло «от 18000.00 ₽» (#3955).
+ * Число получается здесь, один раз на выходе сервера, а не в каждом
+ * компоненте. Цены нет (null, пусто, ноль, не число) — `null`, как у
+ * `priceSum`: ноль невозможен по CHECK колонки.
+ */
+export function priceNumber(basePrice: unknown): number | null {
+  if (basePrice == null || basePrice === '') return null;
+  const n = typeof basePrice === 'number' ? basePrice : typeof basePrice === 'string' ? Number(basePrice) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Цены у тура нет — её называет оператор. Слова карточек чата Кузьмича вместо
+ * «от 0 ₽» (решение Фло 30.11 по #3955).
+ */
+export const PRICE_AT_OPERATOR = 'цена у оператора';
+
 /** То же, но строка непуста: цены нет — так и говорим. */
 export function priceWithUnitWordsOrSay(
   basePrice: string | number | null | undefined,

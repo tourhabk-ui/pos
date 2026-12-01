@@ -1076,6 +1076,58 @@ withPg('общая вставка и гейт брони на настоящем
       expect(Number(row.rows[0]!.final_price)).toBe(19800);
     });
   });
+
+  /**
+   * #3955: у тура нет цены — бронь не заводится с суммой 0 ₽. Раньше
+   * `Number(null)` давал 0: в заявку и письмо туристу уходило «Сумма: 0 ₽».
+   * Тур без базовой цены, но со ступенью для группы, бронируется по ступени —
+   * отказывает только отсутствие суммы, а не пустая колонка.
+   */
+  describe('тур без цены (#3955)', () => {
+    const guest = {
+      touristName: 'Ольга', touristPhone: '+79140004455', touristEmail: null,
+      specialRequests: null, createdVia: 'website', pdConsent: null, referralCode: null, userId: null,
+    };
+    async function priceless(title: string): Promise<string> {
+      const t = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tours (operator_id, title, base_price, price_unit, max_participants,
+                                     is_active, is_published, activity_type, difficulty)
+         VALUES ($1, $2, NULL, 'per_person', 6, TRUE, TRUE, 'hiking', 'easy') RETURNING id::text AS id`,
+        [operatorId, title],
+      );
+      return t.rows[0]!.id;
+    }
+
+    it('цены нет ни у тура, ни у ступени — отказ PRICE_UNKNOWN словами, брони и суммы 0 нет', async () => {
+      const { reserveBooking } = await import('@/lib/bookings/reserve');
+      const { TOUR_PRICE_UNKNOWN_TEXT } = await import('@/lib/tours/price-tiers');
+      const tid = await priceless('Тур без цены');
+      let refused: { code?: string; message?: string } | null = null;
+      try { await reserveBooking({ ...guest, tourId: Number(tid), date: '2099-08-01', participants: 2 }); }
+      catch (e) { refused = e as { code?: string; message?: string }; }
+      expect(refused).toMatchObject({ code: 'PRICE_UNKNOWN', message: TOUR_PRICE_UNKNOWN_TEXT });
+      const rows = await pool.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM operator_bookings WHERE operator_tour_id = $1`, [tid]);
+      expect(rows.rows[0]!.n).toBe(0);
+      const funnel = await pool.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM funnel_events WHERE step = 'booking_rejected' AND reason = 'PRICE_UNKNOWN' AND entity_id = $1`,
+        [tid],
+      );
+      expect(funnel.rows[0]!.n).toBe(1);
+    });
+
+    it('цены у тура нет, но ступень для группы есть — бронь по ступени', async () => {
+      const { reserveBooking } = await import('@/lib/bookings/reserve');
+      const tid = await priceless('Тур без цены, со ступенью');
+      await pool.query(
+        `INSERT INTO tour_price_tiers (operator_tour_id, min_people, max_people, price_per_person) VALUES ($1, 1, 6, 7000)`, [tid]);
+      const booked = await reserveBooking({ ...guest, tourId: Number(tid), date: '2099-08-02', participants: 2 });
+      const row = await pool.query<{ total: string }>(
+        `SELECT final_price::text AS total FROM operator_bookings WHERE id = $1`, [booked.bookingId]);
+      expect(Number(row.rows[0]!.total)).toBe(14000);
+      expect(booked.totalPrice).toBe(14000);
+    });
+  });
 });
 
 /**

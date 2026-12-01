@@ -286,8 +286,9 @@ describe('xAI: живой провайдер, а не украшение', () =>
   it('водопад его наконец зовёт', () => {
     // Срезы берём по КОДУ: PROVIDERS очищен от комментариев, и якорь-комментарий
     // молча даёт indexOf -1, то есть тест проверяет не тот кусок (или весь файл).
-    const tier2 = PROVIDERS.slice(PROVIDERS.indexOf('callYandexGPT(messages)'), PROVIDERS.indexOf('const anthropic = await callAnthropic'));
+    const tier2 = PROVIDERS.slice(PROVIDERS.indexOf('callMiniMax(messages)'), PROVIDERS.indexOf('const anthropic = await callAnthropic'));
     expect(tier2, 'xAI снова не подключён ни к одному живому пути').toMatch(/callXai\(/);
+    expect(tier2, 'YandexGPT убран из второго эшелона 01.12.2026').not.toMatch(/callYandexGPT\(/);
   });
 
   it('отказ xAI называется, а не глотается', () => {

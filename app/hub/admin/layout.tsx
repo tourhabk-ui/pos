@@ -25,6 +25,8 @@ const SIDEBAR_ITEMS = [
   { href: '/hub/admin/clients', label: 'Клиенты партнёров', icon: BookUser, section: 'Продажи' },
   { href: '/hub/admin/bookings', label: 'Бронирования', icon: Calendar, section: 'Продажи' },
   { href: '/hub/admin/operators', label: 'Операторы', icon: UserCheck, section: 'Продажи' },
+  // Заявки со страницы /partner (знакомые партнёры по ссылке владельца), 23.10 / 01.12.
+  { href: '/hub/admin/partner-applications', label: 'Заявки партнёров', icon: UserCheck, section: 'Продажи' },
   // Объекты жилья выходят на витрину только после одобрения (26.09, миграция 1027).
   { href: '/hub/admin/accommodations', label: 'Жильё: проверка', icon: Building2, section: 'Продажи' },
   // Позиции проката — тем же правилом (26.09, миграция 1030): до этого дня

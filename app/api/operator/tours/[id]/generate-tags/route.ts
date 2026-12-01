@@ -9,6 +9,7 @@ import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/dai
 import { query } from '@/lib/database';
 import { requireOperator } from '@/lib/auth/middleware';
 import { getOperatorPartnerId } from '@/lib/auth/operator-helpers';
+import { aiQuotaRefusal, takeOperatorAiCall } from '@/lib/operators/ai-quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +39,7 @@ async function getStrictOperatorId(request: NextRequest): Promise<string | NextR
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const operatorIdOrResponse = await getStrictOperatorId(request);
@@ -47,7 +48,7 @@ export async function POST(
     }
     const operatorId = operatorIdOrResponse;
 
-    const tourId = params.id;
+    const { id: tourId } = await params;
 
     // Получаем данные тура только при подтверждённом владении.
     const tourResult = await query<{
@@ -82,6 +83,13 @@ export async function POST(
         { success: false, error: 'У тура нет фотографий для анализа' },
         { status: 422 }
       );
+    }
+
+    // Дневной предел ИИ компании (#3961): после владения и снимков, до модели.
+    const quota = await takeOperatorAiCall(operatorId, 'photo_tags');
+    if (!quota.ok) {
+      const refusal = aiQuotaRefusal(quota);
+      return NextResponse.json({ success: false, error: refusal.error }, { status: refusal.status });
     }
 
     // Генерируем теги
@@ -133,7 +141,7 @@ export async function POST(
 /** GET — получить текущие ai_tags тура */
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const operatorIdOrResponse = await getStrictOperatorId(request);
@@ -141,7 +149,7 @@ export async function GET(
       return operatorIdOrResponse;
     }
     const operatorId = operatorIdOrResponse;
-    const tourId = params.id;
+    const { id: tourId } = await params;
 
     const result = await query<{ ai_tags: Record<string, unknown> }>(
       `SELECT ai_tags

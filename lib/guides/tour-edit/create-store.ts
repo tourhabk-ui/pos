@@ -15,6 +15,7 @@
 import type { PoolClient } from 'pg';
 import { pool } from '@/lib/db-pool';
 import { createOwnTourDraft, OwnTourDraftSchema, type OwnTourDraftInput } from '@/lib/guides/own-tour-create';
+import { TourQuotaReached } from '@/lib/operators/cabinet-quotas';
 import { DRAFT_TTL_HOURS, type EditChannel } from './store';
 
 function sqlstate(err: unknown): string {
@@ -113,6 +114,8 @@ export type SaveCreate =
   | { kind: 'not_guide' }
   /** Поля черновика не прошли схему общей функции — ничего не записано. */
   | { kind: 'invalid' }
+  /** Предел туров до одобрения профиля (#3961) — ничего не записано; слова предела. */
+  | { kind: 'tour_quota'; text: string }
   | CreateBlocked;
 
 /**
@@ -128,7 +131,15 @@ export async function saveTourCreateDraft(who: CreateWho): Promise<SaveCreate> {
     if (blocked) return blocked;
     const values = OwnTourDraftSchema.safeParse(row.draft_values);
     if (!values.success) return { kind: 'invalid' };
-    const made = await createOwnTourDraft(c, { ownerId: who.partnerId, userId: who.userId, input: values.data });
+    // Предел туров до одобрения (#3961, Bugbot #4027): не «база не ответила»,
+    // а слова предела — повтор нажатия его не обойдёт.
+    let made: Awaited<ReturnType<typeof createOwnTourDraft>>;
+    try {
+      made = await createOwnTourDraft(c, { ownerId: who.partnerId, userId: who.userId, input: values.data });
+    } catch (err) {
+      if (err instanceof TourQuotaReached) return { kind: 'tour_quota', text: err.message };
+      throw err;
+    }
     if (made.outcome !== 'created') return { kind: 'not_guide' };
     await c.query(
       `UPDATE tour_create_drafts SET status = 'created', tour_id = $2::bigint, decided_at = NOW()
