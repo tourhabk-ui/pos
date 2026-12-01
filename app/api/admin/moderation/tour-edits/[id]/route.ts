@@ -96,6 +96,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       error: 'Главное место из правки скрыто или слито в другое, пока правка ждала. Тур не изменён — верните правку владельцу с причиной.',
     }, { status: 409 });
   }
+  if (decided.outcome === 'blocked') {
+    // #3959: публикацию запирают только сезон и профиль владельца; причины — словами.
+    return NextResponse.json({
+      success: false,
+      code: 'blocked',
+      blockers: decided.blockers,
+      error: `Тур не опубликован. ${decided.blockers.map((b) => b.label).join(' ')}`,
+    }, { status: 409 });
+  }
   if (decided.outcome === 'already') {
     return NextResponse.json({ success: false, error: 'По этой правке решение уже записано' }, { status: 409 });
   }
