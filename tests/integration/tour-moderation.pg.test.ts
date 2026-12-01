@@ -43,6 +43,16 @@ vi.mock('@/lib/notifications/pd-alert', () => ({
     return { channel: 'max', delivered: true };
   }),
 }));
+// Сообщение администратору о новых правках (#3959) — в память теста; исход
+// доставки задаёт сцена.
+const adminTg = vi.hoisted(() => ({ texts: [] as string[], fail: null as null | ((text: string) => boolean) }));
+vi.mock('@/lib/telegram/admin-notify', async (orig) => ({
+  ...(await orig<typeof import('@/lib/telegram/admin-notify')>()),
+  notifyAdminTourEdits: vi.fn(async (text: string) => {
+    adminTg.texts.push(text);
+    return adminTg.fail?.(text) ? { ok: false as const, reason: 'http_403' } : { ok: true as const };
+  }),
+}));
 // Поисковикам из теста не пишем; что пинг уходит только после одобрения — считаем вызовы.
 const pings = vi.hoisted(() => ({ tours: [] as string[] }));
 vi.mock('@/lib/seo/indexnow', async (orig) => ({
@@ -1442,6 +1452,98 @@ withPg('модерация правок тура', () => {
       expect((await batchPost({ partnerId: OP, items: [{ id: shown.id, seen: shown.seen }, { id: shown.id, seen: shown.seen }] })).body)
         .toMatchObject({ success: false, error: 'Тур отмечен в пакете дважды' });
       await decide(shown.id, 'reject', null, 'Пакет: сцена');
+    });
+  });
+
+  describe('#3959, третий PR: раз в час на оператора — одно сообщение о новых правках', () => {
+    const run = async () => {
+      const { runTourEditSignal } = await import('@/lib/tours/edit-signal');
+      return runTourEditSignal();
+    };
+    beforeAll(async () => {
+      // Как миграция 1534: правки, ждущие на день выката, уже названы.
+      await pool.query(`UPDATE operator_tour_edits SET admin_signalled_at = updated_at WHERE moderation_status = 'pending'`);
+      await pool.query(`UPDATE partners SET name = 'Другой <оператор>' WHERE id = $1`, [OTHER]);
+    });
+    afterAll(async () => {
+      await pool.query(`UPDATE partners SET name = 'Другой оператор' WHERE id = $1`, [OTHER]);
+    });
+
+    it('правки, ждавшие до выката, не повторяются: прогон без новых правок — ноль сообщений', async () => {
+      adminTg.texts.length = 0;
+      expect(await run()).toEqual({ status: 'ok', claimed: 0, partners: 0, delivered: 0, failed: 0, reasons: [] });
+      expect(adminTg.texts).toEqual([]);
+    });
+
+    it('новые правки: одно сообщение на оператора со счётом и названиями; второй прогон молчит; дописанная правка — снова', async () => {
+      const fresh = await addTour(OP, 'Сигнал: новый тур', { season: true });
+      const live = await addTour(OP, 'Сигнал: тур на сайте', { published: true, price: 10000 });
+      const foreign = await addTour(OTHER, 'Сигнал: тур другой компании', { published: true, price: 10000 });
+      const gone = await addTour(OP, 'Сигнал: удалят', { published: true, price: 10000 });
+      await change(fresh, OP, { is_published: true });
+      await change(live, OP, { base_price: 11000, title: 'Сигнал: тур на сайте, новое название' });
+      await change(foreign, OTHER, { base_price: 12000 });
+      await change(gone, OP, { base_price: 13000 });
+      await pool.query(`UPDATE operator_tours SET deleted_at = NOW() WHERE id = $1::bigint`, [gone]);
+
+      adminTg.texts.length = 0;
+      expect(await run()).toEqual({ status: 'ok', claimed: 3, partners: 2, delivered: 2, failed: 0, reasons: [] });
+      expect([...adminTg.texts].sort()).toEqual([
+        '<b>Туры ждут проверки</b>\nКомпания: Другой &lt;оператор&gt;\nПравок туров на сайте: 1.\n«Сигнал: тур другой компании»',
+        '<b>Туры ждут проверки</b>\nКомпания: Оператор\nНовых туров на публикацию: 1, правок туров на сайте: 1.\n«Сигнал: новый тур»\n«Сигнал: тур на сайте, новое название»',
+      ]);
+
+      adminTg.texts.length = 0;
+      expect((await run()).claimed).toBe(0);
+      expect(adminTg.texts).toEqual([]);
+
+      // Владелец дописал правку после сообщения — она уйдёт в следующий прогон.
+      await change(live, OP, { base_price: 11500 });
+      expect(await run()).toMatchObject({ claimed: 1, partners: 1, delivered: 1 });
+      expect(adminTg.texts).toEqual(['<b>Туры ждут проверки</b>\nКомпания: Оператор\nПравок туров на сайте: 1.\n«Сигнал: тур на сайте, новое название»']);
+      for (const t of [fresh, live, foreign]) {
+        const edit = (await queue()).find((e) => e.tourId === t)!;
+        await decide(edit.id, 'reject', null, 'Сигнал: сцена');
+      }
+    });
+
+    it('сообщение не доставлено — захват снят, правка уходит в следующий прогон; доставленное другого оператора не повторяется', async () => {
+      const a = await addTour(OP, 'Сигнал: недоставка', { published: true, price: 10000 });
+      const b = await addTour(OTHER, 'Сигнал: доставка', { published: true, price: 10000 });
+      await change(a, OP, { base_price: 14000 });
+      await change(b, OTHER, { base_price: 15000 });
+      adminTg.texts.length = 0;
+      adminTg.fail = (text) => text.includes('Компания: Оператор');
+      expect(await run()).toEqual({ status: 'ok', claimed: 2, partners: 2, delivered: 1, failed: 1, reasons: ['http_403'] });
+      adminTg.fail = null;
+      adminTg.texts.length = 0;
+      expect(await run()).toMatchObject({ claimed: 1, partners: 1, delivered: 1, failed: 0 });
+      expect(adminTg.texts).toEqual(['<b>Туры ждут проверки</b>\nКомпания: Оператор\nПравок туров на сайте: 1.\n«Сигнал: недоставка»']);
+      for (const t of [a, b]) {
+        const edit = (await queue()).find((e) => e.tourId === t)!;
+        await decide(edit.id, 'reject', null, 'Сигнал: сцена');
+      }
+    });
+
+    it('дверь крона: без секрета — 401; с секретом — прогон; второй вызов в том же часе — пропуск по аренде окна', async () => {
+      const { GET } = await import('@/app/api/cron/tour-edit-signal/route');
+      process.env.CRON_SECRET = 'test-cron-secret';
+      const call = (auth?: string) => GET(new Request('http://localhost/api/cron/tour-edit-signal', auth ? { headers: { Authorization: `Bearer ${auth}` } } : {}));
+      expect((await call()).status).toBe(401);
+      expect((await call('wrong')).status).toBe(401);
+      const t = await addTour(OP, 'Сигнал: через дверь крона', { published: true, price: 10000 });
+      await change(t, OP, { base_price: 16000 });
+      adminTg.texts.length = 0;
+      const first = await call('test-cron-secret');
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ success: true, claimed: 1, delivered: 1 });
+      await change(t, OP, { base_price: 17000 });
+      const second = await call('test-cron-secret');
+      expect(second.status).toBe(200);
+      expect(await second.json()).not.toHaveProperty('claimed');
+      expect(adminTg.texts).toHaveLength(1);
+      const edit = (await queue()).find((e) => e.tourId === t)!;
+      await decide(edit.id, 'reject', null, 'Сигнал: сцена');
     });
   });
 
