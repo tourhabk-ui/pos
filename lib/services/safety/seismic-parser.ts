@@ -1347,7 +1347,12 @@ export async function findSameQuake(event: SeismicEvent): Promise<string | null 
 export async function saveQuakeOnce(event: SeismicEvent): Promise<'inserted' | 'skipped' | 'same_quake'> {
   if (event.alert_type === 'earthquake') {
     const same = await findSameQuake(event);
-    if (typeof same === 'string') {
+    // 'unknown' — тоже строка. До 01.12 здесь стояло `typeof same === 'string'`,
+    // и «сверить не смогли» (толчок без координат или магнитуды, отказ БД)
+    // читалось как «тот же толчок уже записан»: событие не писалось вовсе, а
+    // глубина дописывалась записи с external_id 'unknown', которой нет. Шапка
+    // findSameQuake обещает обратное — на 'unknown' пишем (§4.0).
+    if (same !== null && same !== 'unknown') {
       await fillSameQuakeDepth(same, event);
       return 'same_quake';
     }
