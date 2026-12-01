@@ -126,6 +126,23 @@ describe('отправка человеком', () => {
     expect(JSON.parse(String(release[1][1]))).toMatchObject({ tour: '36', phone: '+70000000000' });
   });
 
+  it('шаг «черновик отправлен» — только когда заявка записана; отказ исполнителя его не пишет (#3951)', async () => {
+    const sentSteps = () => h.query.mock.calls.filter(
+      (c) => /INSERT INTO funnel_events/.test(String(c[0])) && Array.isArray(c[1]) && c[1][0] === 'agent_draft_sent',
+    );
+    claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
+    h.runPublicTool.mockResolvedValue({ kind: 'refused', text: 'Тура с таким номером нет в каталоге.' });
+    const refused = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' });
+    expect(refused).toMatchObject({ kind: 'sent', created: false });
+    expect(sentSteps()).toHaveLength(0);
+
+    claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
+    h.runPublicTool.mockResolvedValue({ kind: 'ok', text: BOOKED, handoffUrl: null });
+    const ok = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' });
+    expect(ok).toMatchObject({ kind: 'sent', created: true });
+    expect(sentSteps()).toHaveLength(1);
+  });
+
   it('сбой исполнителя — заявка в ожидание НЕ возвращается: дошла ли запись, неизвестно', async () => {
     claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
     h.runPublicTool.mockResolvedValue({ kind: 'failed', text: 'Инструмент сейчас не смог получить данные' });

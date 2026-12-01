@@ -81,7 +81,7 @@ describe('обзор админки — числа суток', () => {
     expect(req.getByText('вчера 1')).toBeTruthy();
     expect(req.getByText('тур 2 · жильё 1 · подбор 1')).toBeTruthy();
     expect(req.getByText('через агентов 3 · свои и тестовые 2')).toBeTruthy();
-    expect(req.getByText('учёт видов заявки с 20.10')).toBeTruthy();
+    expect(req.getByText('заявки в учёте с 20.10')).toBeTruthy();
     const drafts = within(region.getByRole('link', { name: /^Черновики агентов/ }));
     expect(drafts.getByText('5')).toBeTruthy();
     expect(drafts.getByText('собрано · открыто 3 · отправлено 2 · истекло 1')).toBeTruthy();
