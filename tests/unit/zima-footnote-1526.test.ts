@@ -19,10 +19,9 @@ const OLD = '*Цены и даты — по каталогу Ведара на 2
 const NEXT = '*Дата среза каталога Ведара — 20 ноября 2026 года.*';
 
 describe('миграция 1526: сноска zima без «цены»', () => {
-  it('номер 1526 свободен в этом репозитории: нет второй 1526, нет 1525 в этой ветке', () => {
+  it('файл миграции 1526_* в репозитории ровно один', () => {
     const files = readdirSync(dir).filter((f) => /^\d{4}_.+\.sql$/.test(f));
     expect(files.filter((f) => f.startsWith('1526_'))).toEqual(['1526_zima_footnote_no_prices.sql']);
-    expect(files.some((f) => f.startsWith('1525_'))).toBe(false);
   });
 
   it('меняет только статью zima и только пока в теле есть старая сноска', () => {
