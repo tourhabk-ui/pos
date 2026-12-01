@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
-import { nearestFreeDateSql, loadOpenDateYears, openYearsLabel } from '@/lib/tours/nearest-free-date';
+import { nearestFreeDateSql, loadOpenDateYears } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { orderOffersBy } from '@/lib/tours/offer-order';
 import { FishingPageClient } from './_FishingPageClient';
@@ -17,18 +17,17 @@ import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 export const dynamic = 'force-dynamic';
 
 /**
- * Год в заголовке — из данных (владелец 11.11: «туры на Камчатку 2026? там же
- * есть и 2027»): годы, на которые у туров-рыбалок витрины есть свободная
- * дата. Не прочитались или дат нет — заголовок без года, а не с прошлым.
+ * Годы свободных дат туров-рыбалок (владелец 11.11: «туры на Камчатку 2026?
+ * там же есть и 2027») остаются только в словах поиска. Из title и description
+ * годы и цены ушли 30.11 (Сыщик, план 6 запросов: «не ставить 2027 в title»,
+ * цены в сниппет не пишутся). H1, canonical и витрина — без изменений.
  */
 export async function generateMetadata(): Promise<Metadata> {
   const open = await loadOpenDateYears({ activityType: 'fishing' });
-  const years = openYearsLabel(open);
-  const head = years ? `Рыбалка на Камчатке ${years}` : 'Рыбалка на Камчатке';
-  const title = `${head} — туры, цены, сезоны`;
+  const title = 'Рыболовные туры на Камчатке: сезоны и программы';
   return {
     title,
-    description: `Рыболовные туры на Камчатке${years ? ` ${years}` : ''}: цены операторов, сезоны чавычи, нерки, кеты и кижуча, зимняя рыбалка. Заявка оператору напрямую, без комиссии.`,
+    description: 'Рыболовные туры на Камчатке: программы операторов, сезоны чавычи, нерки, кеты и кижуча, зимняя рыбалка. Заявка оператору напрямую, без комиссии.',
     keywords: ['рыбалка Камчатка тур', ...(open ?? []).map((y) => `рыбалка на Камчатке ${y}`), 'рыбалка Камчатка', 'рыболовные туры Камчатка', 'рыбалка на лосося', 'рыбалка на реке Камчатка', 'рыбалка тур'],
     // Посадочная «Рыбалка» из шапки сайта и главной. Родительский /hub/layout
     // ставит noindex всему кабинету — и эта публичная страница молча выпадала

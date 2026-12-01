@@ -79,6 +79,9 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'ugms-forecast': ['db_read', 'db_write', 'net_out'],
   'user-photo-hero': ['db_read', 'db_write', 'pd_direct'],
   'user-photo-moderate': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
+  // 01.12: память «Пульса Ведара» (этап 2.1) — чтение блока, одна строка
+  // журнала прогонов в сутки и аренда окна; без сети, модели и сообщений.
+  'vedar-pulse-snapshot': ['db_read', 'db_write'],
   'build-sha-probe': [],
   // 15.10, P3-02: проба заголовков адреса клиента — без БД и без сети.
   'client-ip-headers-probe': [],

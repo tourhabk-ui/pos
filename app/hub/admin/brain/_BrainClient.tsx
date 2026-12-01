@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Brain, RefreshCw, Activity, Database, Zap, AlertTriangle, CheckCircle, Clock, TrendingUp, Layers, Radar } from 'lucide-react';
 import IntelligenceClient from './_IntelligenceClient';
+import WatchdogQuiet, { type WatchdogQuietItem } from './_WatchdogQuiet';
 
 interface MemoryStat {
   agent_id: string;
@@ -84,6 +85,8 @@ interface BrainData {
   memoryTypes: MemoryType[];
   recentEdits: Edit[];
   knowledgePages: KnowledgePage[];
+  /** null — память сторожа не прочиталась; нет поля — сервер старый. */
+  watchdogQuiet?: WatchdogQuietItem[] | null;
   generatedAt: string;
 }
 
@@ -277,6 +280,8 @@ export function BrainClient() {
       </div>
 
       {/* Feed tab */}
+      {tab === 'feed' && <WatchdogQuiet items={data.watchdogQuiet} />}
+
       {tab === 'feed' && (
         <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg overflow-hidden">
           <div className="px-4 py-3 border-b border-[var(--border)]">

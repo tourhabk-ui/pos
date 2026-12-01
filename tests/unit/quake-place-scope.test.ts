@@ -16,12 +16,14 @@ import {
   QUAKE_PLACE_WINDOW_HOURS,
   quakePlaceWindowHours,
   quakePlaceWindowHoursSql,
+  QUAKE_ONSHORE_WINDOW_HOURS,
   shakingIntensity,
   shakingIntensitySql,
   SEISMIC_PLACE_MIN_INTENSITY,
 } from '@/lib/services/safety/shaking';
 import { shakingIntensity as fromAnalyst } from '@/lib/agents/agencies/danger-analyst-agency';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { isOnshoreEpicentre, onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 
 describe('землетрясение и место', () => {
   it('ML 6.2 за 182 км — ниже порога места, ML 6.5 за 20 км — выше', () => {
@@ -99,6 +101,30 @@ describe('окно окраски места (28.11, #3904)', () => {
     for (let m = 0; m <= 9.5; m += 0.1) expect(quakePlaceWindowHours(m)).toBeLessThanOrEqual(12);
   });
 
+  // Слово владельца 01.12 «землетресение согласен 3 часа» (продолжение #3904):
+  // эпицентр на суше и тревоги цунами нет — три часа при любой магнитуде.
+  it('эпицентр на суше без тревоги цунами — 3 ч при любой магнитуде; иначе — лестница', () => {
+    expect(QUAKE_ONSHORE_WINDOW_HOURS).toBe(3);
+    for (const m of [5, 6.2, 6.5, 6.9, 7.0, 8.5, Number.NaN]) expect(quakePlaceWindowHours(m, true), String(m)).toBe(3);
+    expect(quakePlaceWindowHours(7.0, false)).toBe(12);
+    const sql = quakePlaceWindowHoursSql('ea.magnitude', 'ONSHORE');
+    // Суша проверяется ПЕРВОЙ: иначе ступень ML 7 перехватила бы толчок на суше.
+    expect(sql.indexOf('WHEN ONSHORE THEN 3')).toBeGreaterThan(0);
+    expect(sql.indexOf('WHEN ONSHORE THEN 3')).toBeLessThan(sql.indexOf('>= 7 THEN 12'));
+  });
+
+  it('на суше — только клетка целиком на суше; у берега, в море, без координаты — «не знаем»', () => {
+    // 28.11: эпицентр у горы Бакенинг, 98 км до берега.
+    expect(isOnshoreEpicentre(53.905, 158.07)).toBe(true);
+    expect(isOnshoreEpicentre(56.06, 160.64)).toBe(true); // Ключевская группа
+    expect(isOnshoreEpicentre(52.9, 158.85)).toBe(false); // Авачинский залив
+    expect(isOnshoreEpicentre(52.5, 160.5)).toBe(false); // океан
+    expect(isOnshoreEpicentre(54.3, 161.0)).toBe(false); // Кроноцкий залив
+    expect(isOnshoreEpicentre(53.02, 158.65)).toBe(false); // набережная Петропавловска — у самого берега
+    expect(isOnshoreEpicentre(null, 158.07)).toBe(false);
+    expect(isOnshoreEpicentre(Number.NaN, 158.07)).toBe(false);
+  });
+
   it('SQL-окно собрано из тех же чисел: NULL магнитуды — базовое окно', () => {
     const sql = quakePlaceWindowHoursSql('ea.magnitude');
     expect(sql).toContain('WHEN (ea.magnitude)::float8 >= 7 THEN 12');
@@ -110,8 +136,11 @@ describe('окно окраски места (28.11, #3904)', () => {
 
   it('ALERT_MATCH_SQL: глубина и окно у толчка с точкой, окно у зональной копии earthquake', () => {
     const windowCond = `ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude')}`;
+    // У толчка с точкой окно знает «на суше без цунами» (01.12); у зональной копии координаты нет.
+    const pointWindowCond = `ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude', onshoreWithoutTsunamiSql('ea.lat', 'ea.lng'))}`;
     expect(ALERT_MATCH_SQL).toContain('ea.depth_km');
-    expect(ALERT_MATCH_SQL.split(windowCond)).toHaveLength(3);
+    expect(ALERT_MATCH_SQL.split(pointWindowCond)).toHaveLength(2);
+    expect(ALERT_MATCH_SQL.split(windowCond)).toHaveLength(2);
     const zonalWindow = ALERT_MATCH_SQL.indexOf(`ea.alert_type IS DISTINCT FROM 'earthquake'`);
     expect(zonalWindow).toBeGreaterThan(0);
     const zonalCond = ALERT_MATCH_SQL.slice(zonalWindow, ALERT_MATCH_SQL.indexOf(')', ALERT_MATCH_SQL.indexOf(windowCond, zonalWindow) + windowCond.length));

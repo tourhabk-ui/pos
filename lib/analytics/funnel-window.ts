@@ -42,6 +42,7 @@ import { pool } from '@/lib/db-pool';
 import { AI_FAMILY_NAMES } from '@/lib/analytics/bot-detect';
 import { pickFunnelFinding, funnelSampleShortfall, type FunnelCounts } from '@/lib/agents/evo/growth-agent';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
 import {
   DAY_MS, KAMCHATKA_TIMEZONE_LABEL,
   isRealDate, kamchatkaDate, kamchatkaDayStart, ruShort, shiftDate,
@@ -254,7 +255,7 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
   const [
     views, starts, leadRows, bookingRows,
     viewsAlive, beaconAlive, topPaths, tourEdges, leadStatuses, leadSources, bookingStatuses,
-    aside,
+    aside, allRequests,
   ] = await Promise.all([
     // Верх воронки — собственная метрика. Пути обеих публичных карточек тура:
     // /catalog и /marketplace рендерят одну реализацию (§11).
@@ -378,6 +379,17 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
         WHERE ${WINDOW_SQL} AND visitor_hash IS NOT NULL`,
       asideParams,
     )).rows[0] ?? { bot_visits: 0, self_visits: 0, ai_visits: 0 }),
+
+    // Все заявки всех видов (#3951): брони тура и записанные заявки остальных
+    // видов по шагам воронки. Бронь из ответа на запрос мест второй раз не
+    // считается — запрос уже в числе. Свои и тестовые — не в числе.
+    measure('funnel_events.requests', async () => (await exec.query<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM funnel_events
+        WHERE is_self = FALSE AND ${WINDOW_SQL}
+          AND (step = 'request_submitted'
+               OR (step = 'booking_submitted' AND COALESCE(source, '') <> $3::text))`,
+      [...p, SEAT_ANSWER_BOOKING_SOURCE],
+    )).rows[0]?.n ?? 0),
   ]);
 
   const counts = {
@@ -399,6 +411,7 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
     ['funnel_events.alive', beaconAlive], ['top_paths', topPaths],
     ['tour_edges', tourEdges], ['leads_by_status', leadStatuses],
     ['leads_by_source', leadSources], ['bookings_by_status', bookingStatuses],
+    ['funnel_events.requests', allRequests],
   ];
   const failed = measures.filter(([, m]) => m.failed !== null);
 
@@ -416,6 +429,8 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
     },
     window_days: w.days,
     counts,
+    // Все заявки всех видов за окно; null — замер не удался, не ноль.
+    all_requests: allRequests.value ?? null,
     bot_views: views.value?.bot_views ?? null,
     // null — замер подписи не удался. Это не ноль ботов.
     visit_aside: aside.failed || !aside.value ? null : {

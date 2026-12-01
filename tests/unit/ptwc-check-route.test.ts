@@ -161,6 +161,28 @@ describe('угроза точкам края без официальной тр�
     err.mockRestore();
   });
 
+  it('время очага названо в UTC и по Камчатке', async () => {
+    loadPtwcLatest.mockResolvedValue(threatRead());
+    dbAnswers({ official: 'none', noted: false });
+    await call();
+    expect(String(tgSend.mock.calls[0][1])).toContain('Время очага: 23:25 UTC 29.07 (11:25 по Камчатке 30.07).');
+  });
+
+  it('магнитуда, время очага и номер не прочитались — так и сказано, а не «?», пусто или 0', async () => {
+    const read = threatRead() as Extract<PtwcRead, { kind: 'ok' }>;
+    read.index.magnitude = null;
+    read.index.originTime = null;
+    read.message = { ...read.message!, magnitude: null, originTime: null, messageNumber: null };
+    loadPtwcLatest.mockResolvedValue(read);
+    dbAnswers({ official: 'none', noted: false });
+    await call();
+    const text = String(tgSend.mock.calls[0][1]);
+    expect(text).toContain('с магнитудой «не прочитано»');
+    expect(text).toContain('Время очага: не прочитано.');
+    expect(text).toContain('сообщение (номер не прочитан)');
+    expect(text).not.toMatch(/M\?|M0\b|Mnull|№\?|№null|undefined/);
+  });
+
   it('ленту прочитать не удалось — будят всё равно, и в тексте так и сказано', async () => {
     loadPtwcLatest.mockResolvedValue(threatRead());
     dbAnswers({ official: 'down', noted: false });

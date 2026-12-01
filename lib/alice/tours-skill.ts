@@ -24,7 +24,7 @@ import { z } from 'zod';
 import type { AliceRequest, AliceResponse, AliceButton, AliceEntity } from './types';
 import type { MarketplaceTourRow, MarketplaceToursFilters, MarketplaceToursResult } from '@/lib/search/tour-search';
 import { priceWithUnitWordsOrSay } from '@/lib/tours/price-label';
-import { OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
+import { OFFER_ORDER_NOTE_TURNS_SHORT_RU } from '@/lib/tours/offer-order';
 
 export type FetchTours = (
   filters: Partial<MarketplaceToursFilters>,
@@ -164,7 +164,7 @@ function listLine(t: MarketplaceTourRow, i: number): string {
 function orderPhrase(sort: SkillState['sort']): string {
   return sort === 'price_asc' || sort === 'price_desc'
     ? 'По цене — как вы попросили. Место в списке не продаётся.'
-    : OFFER_ORDER_NOTE_SHORT_RU;
+    : OFFER_ORDER_NOTE_TURNS_SHORT_RU; // список каталога идёт кругом компаний (#3988)
 }
 
 function tourButton(row: { id: number; title: string }): AliceButton {
@@ -269,7 +269,7 @@ async function respondDetailsByQuery(fetchTours: FetchTours, q: string, prior: S
     : '';
   const text = cap(
     `По «${q.slice(0, 60)}» есть туры разных компаний:\n${result.tours.map(listLine).join('\n')}\n` +
-      `${OFFER_ORDER_NOTE_SHORT_RU}\n` +
+      `${OFFER_ORDER_NOTE_TURNS_SHORT_RU}\n` +
       `Назовите номер, чтобы узнать подробнее.${more}`,
   );
   return {

@@ -141,10 +141,6 @@ export const CAPABILITY_REGISTRY: Readonly<Record<string, CapabilityEntry>> = {
     reason: 'пишет инсайты в agent_memory: не исполняет, только предлагает',
     spendsLlm: true,
   },
-  'initiative.tour_suspend': {
-    principalTypes: ['admin', 'cron'],
-    reason: 'приостановка тура с плохими отзывами: is_active=false, обратимо, защищает туристов',
-  },
   'initiative.code_change': {
     principalTypes: ['admin', 'cron'],
     reason: 'готовит draft PR: решение принимает человек мержем — это и есть единственный human gate',
@@ -175,6 +171,11 @@ export const FORBIDDEN_CAPABILITIES: Readonly<Record<string, string>> = {
   'initiative.sql_query_fix': 'правка кода на проде мимо PR запрещена: код меняется только draft PR + merge человека',
   'initiative.ab_scale_winner': 'применение победителя A/B меняет цены — вне автономии до отдельного policy-PR',
   'initiative.operator_outreach': 'исходящие сообщения третьим лицам необратимы — вне автономии до отдельного policy-PR',
+  // Слово владельца 30.11. До этого дня строка стояла в разрешённых: автомат
+  // мог снять тур партнёра с витрины «за плохие отзывы» (is_active=false).
+  // Производителя у пути не было, но право было записано, и оно спорит с
+  // главным правилом: чужое правдивое не убирается (CLAUDE.md §0).
+  'initiative.tour_suspend': 'приостановка тура партнёра автоматом запрещена: чужое правдивое не убирается (CLAUDE.md §0), тур с витрины снимает только человек (слово владельца 30.11)',
 };
 
 /**

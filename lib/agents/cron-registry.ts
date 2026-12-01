@@ -223,6 +223,15 @@ export const CRON_REGISTRY: CronEntry[] = [
     everyMin: DAY, tier: 'ops', agentId: 'client-errors-census', triggerable: false,
   },
   {
+    key: 'vedar-pulse-snapshot', label: 'Пульс: память чисел',
+    description: 'Раз в камчатские сутки — одна строка журнала прогонов с числами блока «Пульс Ведара»; колонка «7 дней назад» сравнивает с ней живые числа (этап 2.1 плана самоулучшения). Без модели.',
+    // Две ноги: супервизор start.js раз в час и четвёртый шаг суточного
+    // cron-client-errors.yml. Адрес явно: workflow общий.
+    endpoint: 'vedar-pulse-snapshot',
+    workflow: 'cron-client-errors.yml', cron: '17 19 * * *', schedule: 'раз в сутки (супервизор — каждый час, пишет первый за сутки)',
+    everyMin: DAY, tier: 'quality', agentId: 'vedar-pulse', triggerable: false,
+  },
+  {
     key: 'payments', label: 'Abandoned Booking Recovery',
     description: 'Поиск брошенных бронирований.',
     workflow: 'cron-payments.yml', cron: '0 * * * *', schedule: 'каждый час',
@@ -437,9 +446,9 @@ export const CRON_REGISTRY: CronEntry[] = [
     // по ключу реестра. agentId нет намеренно.
     key: 'evo-review', label: 'Evo Review',
     description: 'AI-ревью кода Growth Scan на раннере (без гео-блока) + запись находок.',
-    workflow: 'evo-review.yml', cron: '11 19 * * *', schedule: 'ежедневно · 19:11 UTC (07:11 по Камчатке)',
+    workflow: 'evo-review.yml', cron: '11 19 * * 1,4', schedule: 'пн и чт · 19:11 UTC (07:11 по Камчатке)',
     endpoint: 'evo-review-job',
-    everyMin: DAY, tier: 'growth', agentId: null, triggerable: false,
+    everyMin: 4 * DAY, tier: 'growth', agentId: null, triggerable: false,
   },
   // kb-gap снят с расписания 2026-11-29 (аудит пользы агентов): auto_gap
   // Кузьмич не читает — cron-kb-gap.yml только ручной.
@@ -653,6 +662,9 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // приёмник вообще). Отказ самой переписи — HTTP не 200 или ok=false, и он
   // красит прогон на месте.
   'client-errors-census': 'normal',
+  // Успех без чисел не пишется: ноль значений — прогон `failed` с кодом. Успех
+  // с нулём созданного значит, что запись пропала, — это поломка.
+  'vedar-pulse-snapshot': 'broken',
   'eco-expire': 'normal',
   // Ноль напоминаний = ни у кого из туристов документ не кончается в ближайшие
   // 30 дней. При нынешнем числе загруженных документов это обычное дело, а не

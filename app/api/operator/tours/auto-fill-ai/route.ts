@@ -12,6 +12,7 @@ import type { TourPatchInput } from '@/lib/tours/tour-write';
 import { requireOperator } from '@/lib/auth/middleware';
 import { accessFailure, operatorAccess } from '@/lib/operators/team-access';
 import { callAIWaterfall } from '@/lib/ai/providers';
+import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
 
 export const dynamic = 'force-dynamic';
 
@@ -306,6 +307,11 @@ export async function POST(request: NextRequest) {
     const outcome = await runAutoFillAI(operatorId, tourId);
     return NextResponse.json(outcome.body, { status: outcome.status });
   } catch (error) {
+    // Стоп расхода на ИИ за сутки — не сбой, а лимит (#3961). До 01.12 он
+    // уходил «Failed to auto-fill tour» с кодом 500.
+    if (isDailyBudgetStopped(error)) {
+      return NextResponse.json({ error: OPERATOR_AI_DAILY_LIMIT_TEXT }, { status: 503 });
+    }
     if (error instanceof SyntaxError) {
       return NextResponse.json(
         { error: 'AI generated invalid response, please try again' },

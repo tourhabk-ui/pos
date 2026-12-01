@@ -323,6 +323,12 @@ describe('создание запроса', () => {
     pdAlertMock.mockResolvedValue({ channel: 'max', delivered: true, reason: 'ok' });
     expect(await createSeatRequest(input)).toMatchObject({ ok: true });
     const calls = sqlCalls();
+    // Шаг воронки «заявка записана» (#3951): один, вид «места», тур в entity_id,
+    // без имени и телефона туриста.
+    const steps = poolQueryMock.mock.calls.filter((c) => /INSERT INTO funnel_events/.test(String(c[0])));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]![1]).toEqual(['request_submitted', '7', null, false, null, 'seat:planner']);
+    expect(JSON.stringify(steps[0]![1])).not.toContain('9000000000');
     const close = calls.findIndex(q => /SET status = 'expired'/.test(q) && /deadline_at <= NOW\(\)/.test(q) && /answered_at IS NULL/.test(q));
     const dup = calls.findIndex(q => /r\.status = 'pending' AND r\.deadline_at > NOW\(\)/.test(q));
     expect(close).toBeGreaterThanOrEqual(0);

@@ -37,6 +37,8 @@ import { ACTIVE_ZONE_ALERTS_SQL, UNDATED_ALERT_HORIZON_DAYS } from '@/lib/safety
 import { KRAI_COMMANDER_ZONE, KRAI_KORYAK_ZONE } from '@/lib/safety/krai-far';
 import { KURIL_NORTH_ZONE } from '@/lib/safety/kuril-north';
 import { MARINE_ALERT_SQL, isMarineAlert } from '@/lib/safety/marine-alert';
+import { inlandPointSql, isInlandPoint } from '@/lib/safety/marine-inland';
+import { isOnshoreEpicentre, onshoreEpicentreSql } from '@/lib/safety/quake-onshore';
 import { classifyMchsItem, classifyMessage, mchs_zones } from '@/lib/services/safety/seismic-parser';
 import { meteoalertEvents } from '@/lib/services/safety/meteoalert';
 import { ZONE_CENSUS_SQL, summarizeZoneCensus, zoneProbes, type ZoneCensusRow } from '@/lib/places/zone-census';
@@ -53,6 +55,9 @@ import { sameParksParam, sameParksSql } from '@/lib/services/safety/push-same-ki
 import { PARK_CLOSURE_HOLD_HOURS } from '@/lib/safety/park-closure';
 import { parkClosureKinds } from '@/lib/services/safety/park-season';
 import { alertLineIsTitleSql } from '@/lib/safety/alert-line';
+import {
+  ALERT_LINE_WITH_QUAKE_DEPTH_SQL, alertLineWithQuakeDepth, alertLineWithQuakeDepthSql, quakeDepthPhrase, quakeDepthPhraseSql,
+} from '@/lib/safety/quake-depth';
 import { PARK_SEASON_ANSWER, PARK_SEASON_NOTE } from '@/lib/safety/place-day-status';
 import { createTestDatabase } from '../helpers/pg-schema';
 import { applyPlanParkStatus, loadPlanParkAlerts, PARK_STATUS_UNREAD_NOTE } from '@/lib/planner/park-status';
@@ -384,7 +389,8 @@ withPg('кого накрывает предупреждение', () => {
 
   // Окно — решение владельца 28.11 по #3908: «3 ч при ML<6.5, 6 ч при 6.5–7,
   // 12 ч при ML≥7»; в зональной ветке earthquake — то же. Каждая ступень — за
-  // час до края окна и через час после.
+  // час до края окна и через час после. Толчок — в Авачинском заливе (NEAR_20,
+  // море): с 01.12 эпицентр на суше держит три часа при любой магнитуде.
   const WINDOWS = [
     { magnitude: 6.2, inside: 2, outside: 4 },
     { magnitude: 6.5, inside: 5, outside: 7 },
@@ -392,15 +398,15 @@ withPg('кого накрывает предупреждение', () => {
   ] as const;
 
   for (const w of WINDOWS) {
-    it(`окно у толчка с координатой: ML ${w.magnitude} — ${w.inside} ч назад красит, ${w.outside} ч — никого`, async () => {
+    it(`окно у толчка с координатой в море: ML ${w.magnitude} — ${w.inside} ч назад красит, ${w.outside} ч — никого`, async () => {
       const fresh = await insertAlert({
         type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.inside} ч назад (тест окна)`, zones: ['avachinsky'],
-        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.inside,
+        ...NEAR_20, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.inside,
       });
       expect(await coveredBy(fresh)).toContain(CITY.id);
       const old = await insertAlert({
         type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.outside} ч назад (тест окна)`, zones: ['avachinsky'],
-        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.outside,
+        ...NEAR_20, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.outside,
       });
       expect(await coveredBy(old)).toEqual([]);
     });
@@ -423,6 +429,77 @@ withPg('кого накрывает предупреждение', () => {
       expect(await coveredBy(old)).toEqual([]);
     });
   }
+
+  // ── Эпицентр на суше без тревоги цунами — три часа (слово владельца 01.12) ──
+  // «Землетресение согласен 3 часа»: толчок не в океане и без угрозы цунами
+  // долго места не красит (#3904). NORTH_60 — на суше, в 55 км от берега.
+  it('на суше без тревоги цунами: ML 6.8 и ML 7.1 — 2 ч назад красят, 4 ч — никого', async () => {
+    expect(isOnshoreEpicentre(NORTH_60.lat, NORTH_60.lng)).toBe(true);
+    for (const magnitude of [6.8, 7.1]) {
+      const fresh = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${magnitude} на суше — 2 ч назад (тест)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude, depthKm: 10, createdAgoHours: 2,
+      });
+      expect(await coveredBy(fresh), String(magnitude)).toContain(CITY.id);
+      const old = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${magnitude} на суше — 4 ч назад (тест)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude, depthKm: 10, createdAgoHours: 4,
+      });
+      expect(await coveredBy(old), String(magnitude)).toEqual([]);
+    }
+  });
+
+  it('тот же толчок в море держит лестницу: ML 6.8 — 4 ч назад красит', async () => {
+    expect(isOnshoreEpicentre(NEAR_20.lat, NEAR_20.lng)).toBe(false);
+    const id = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.8 в заливе — 4 ч назад (тест)', zones: ['avachinsky'],
+      ...NEAR_20, magnitude: 6.8, depthKm: 10, createdAgoHours: 4,
+    });
+    expect(await coveredBy(id)).toContain(CITY.id);
+  });
+
+  it('на суше, но в ленте действует тревога цунами — лестница: ML 6.8 — 4 ч назад красит; срок тревоги вышел — снова три часа', async () => {
+    const quake = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.8 на суше при тревоге цунами — 4 ч назад (тест)', zones: ['avachinsky'],
+      ...NORTH_60, magnitude: 6.8, depthKm: 10, createdAgoHours: 4,
+    });
+    expect(await coveredBy(quake)).toEqual([]);
+    const tsunami = await insertAlert({ type: 'tsunami_warning', title: 'Угроза цунами (тест окна на суше)', zones: ['avachinsky'] });
+    try {
+      expect(await coveredBy(quake)).toContain(CITY.id);
+      // Срок не записан — тревога считается действующей.
+      await pool.query(`UPDATE external_alerts SET expires_at = NULL WHERE id::text = $1`, [tsunami]);
+      expect(await coveredBy(quake)).toContain(CITY.id);
+      await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 minute' WHERE id::text = $1`, [tsunami]);
+      expect(await coveredBy(quake)).toEqual([]);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = $1`, [tsunami]);
+    }
+  });
+
+  it('у самого берега — «не знаем», лестница: ML 6.8 в городе на набережной — 4 ч назад красит', async () => {
+    expect(isOnshoreEpicentre(CITY.lat, CITY.lng)).toBe(false);
+    const id = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.8 у берега — 4 ч назад (тест)', zones: ['avachinsky'],
+      lat: CITY.lat, lng: CITY.lng, magnitude: 6.8, depthKm: 10, createdAgoHours: 4,
+    });
+    expect(await coveredBy(id)).toContain(CITY.id);
+  });
+
+  it('сервер судит «эпицентр на суше» так же, как isOnshoreEpicentre', async () => {
+    const pts: Array<[number | null, number | null]> = [
+      [NORTH_60.lat, NORTH_60.lng], [NEAR_20.lat, NEAR_20.lng], [CITY.lat, CITY.lng], [53.905, 158.07],
+      [52.5, 160.5], [54.3, 161.0], [56.06, 160.64], [null, null], [53.9, null],
+      // Края клеток: целые пятые доли градуса.
+      [53.8, 158.0], [54.0, 158.2], [56.2, 160.4],
+    ];
+    for (const [lat, lng] of pts) {
+      const { rows } = await pool.query<{ v: boolean }>(
+        `SELECT ${onshoreEpicentreSql('$1::numeric(10,7)', '$2::numeric(11,7)')} AS v`, [lat, lng],
+      );
+      expect(rows[0].v, `${lat},${lng}`).toBe(isOnshoreEpicentre(lat, lng));
+    }
+  });
 
   it('толчок с координатой за окном не падает в зональную ветку', async () => {
     const id = await insertAlert({
@@ -1016,6 +1093,149 @@ withPg('кого накрывает предупреждение', () => {
       });
       const covered = await coveredBy(id);
       for (const p of [SPRING, HISTORICAL, VIEW, FAR_NORTH, SHORE_NORTH]) expect(covered, p.id).toContain(p.id);
+    });
+  });
+
+  /**
+   * #3932, шаг 2: морская тревога не висит на парке и маршруте, далёких от
+   * моря, — по координатам и контуру берега (lib/safety/marine-inland). Прод
+   * 30.11: «район 11280 (Олюторский район)» и «штормовой ветер на акваториях»
+   * на «Парк «Ключевской»» и маршрутах к Шивелучу и Толбачику. Прибрежный
+   * парк, парк без координаты и маршрут, хоть одной точкой выходящий к морю,
+   * тревогу получают, как раньше.
+   */
+  describe('морская тревога: парки и маршруты далеко от моря — нет, у моря — да (#3932)', () => {
+    const OLYUTORSKY = 'Так, в районе 11280 (Олюторский район) ожидается ветер скоростью до 25–30 метров в секунду, порывами — до 40–45 метров в секунду';
+    const SEAS = 'Экстренное предупреждение на 30 ноября - 2 декабря 2026 г. (штормовой ветер на акваториях и опасное волнение моря)';
+    const SNOW = 'Росгидромет: снег — жёлтый уровень (север края, тест 3932)';
+    const KL_PARK = { id: 'Парк «Ключевской» (тест 3932)', ark: 'c0000000-0000-4000-8000-000000003901', lat: 55.9142783, lng: 160.5652711, type: 'national_park' };
+    const BYSTR_PARK = { id: 'Природный парк «Быстринский» (тест 3932)', ark: 'c0000000-0000-4000-8000-000000003902', lat: 56.058389, lng: 158.2561944, type: 'park' };
+    // У Усть-Камчатска, в паре километров от берега Камчатского залива.
+    const COAST_PARK = { id: 'Прибрежный парк (тест 3932)', ark: 'c0000000-0000-4000-8000-000000003903', lat: 56.2, lng: 162.45, type: 'national_park' };
+    const OWN = [KL_PARK, BYSTR_PARK, COAST_PARK];
+
+    const R_INLAND = 'd0000000-0000-4000-8000-000000003901';
+    const R_TRACK_TO_SEA = 'd0000000-0000-4000-8000-000000003902';
+    const R_COAST = 'd0000000-0000-4000-8000-000000003903';
+    const R_NOCOORD = 'd0000000-0000-4000-8000-000000003904';
+    const R_NO_TRACK = 'd0000000-0000-4000-8000-000000003905';
+    const ROUTES = [R_INLAND, R_TRACK_TO_SEA, R_COAST, R_NOCOORD, R_NO_TRACK];
+    const line = (pts: Array<[number, number]>) => JSON.stringify({ type: 'LineString', coordinates: pts.map(([lat, lng]) => [lng, lat]) });
+    const alertIds: string[] = [];
+
+    beforeAll(async () => {
+      for (const p of OWN) {
+        await pool.query(
+          `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible)
+           VALUES ($1, $1, $2, $3, $4, $5, 'northern', TRUE)`,
+          [p.id, p.lat, p.lng, p.ark, p.type],
+        );
+        await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [p.ark]);
+      }
+      await pool.query(
+        `INSERT INTO kamchatka_routes (id, category, title, zone, is_visible, lat, lng, geometry) VALUES
+           ($1, 'volcano', 'Вулкан Шивелуч (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, $5::jsonb),
+           ($2, 'trekking', 'Сплав к морю (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, $6::jsonb),
+           ($3, 'trekking', 'Берег Камчатского залива (тест 3932)', 'northern', TRUE, 56.2, 162.45, NULL),
+           ($4, 'trekking', 'Маршрут без координат (тест 3932)', 'northern', TRUE, NULL, NULL, NULL),
+           ($7, 'trekking', 'Опоры у Шивелуча, трека нет (тест 3932)', 'northern', TRUE, 56.63814, 161.31534, NULL)`,
+        [R_INLAND, R_TRACK_TO_SEA, R_COAST, R_NOCOORD,
+          line([[56.63814, 161.31534], [56.66, 161.25], [56.653, 161.36]]),
+          line([[56.63814, 161.31534], [56.4, 161.9], [56.2, 162.45]]), R_NO_TRACK],
+      );
+      await pool.query(
+        `INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1, $4, 0, 'waypoint'), ($2, $4, 0, 'waypoint'), ($3, $4, 0, 'waypoint')`,
+        [R_INLAND, R_TRACK_TO_SEA, R_NO_TRACK, SHIVELUCH.id],
+      );
+      for (const title of [OLYUTORSKY, SEAS, SNOW]) {
+        alertIds.push(await insertAlert({ type: 'weather', title, zones: ['northern'] }));
+      }
+    });
+
+    afterAll(async () => {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [alertIds]);
+      await pool.query(`DELETE FROM route_waypoints WHERE route_id = ANY($1::uuid[])`, [ROUTES]);
+      await pool.query(`DELETE FROM kamchatka_routes WHERE id = ANY($1::uuid[])`, [ROUTES]);
+      for (const p of OWN) {
+        await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = $1`, [p.ark]);
+        await pool.query(`DELETE FROM places WHERE id = $1`, [p.id]);
+      }
+    });
+
+    it('координаты сцены — по ту сторону порога, что задумано', () => {
+      expect(isInlandPoint(KL_PARK.lat, KL_PARK.lng)).toBe(true);
+      expect(isInlandPoint(BYSTR_PARK.lat, BYSTR_PARK.lng)).toBe(true);
+      expect(isInlandPoint(SHIVELUCH.lat, SHIVELUCH.lng)).toBe(true);
+      expect(isInlandPoint(COAST_PARK.lat, COAST_PARK.lng)).toBe(false);
+    });
+
+    it('олюторская морская строка не накрывает Шивелуч, Ключевскую и парки в глубине края; прибрежный парк — накрывает', async () => {
+      const covered = await coveredBy(alertIds[0]);
+      for (const p of [SHIVELUCH, KLYUCHEVSKOY, KL_PARK, BYSTR_PARK]) expect(covered, p.id).not.toContain(p.id);
+      expect(covered).toContain(COAST_PARK.id);
+    });
+
+    it('парк или маршрут без координаты морскую тревогу получает: NULL внутри NOT(...) её бы выбросил', async () => {
+      // У places координата обязательна, у псевдо-места маршрута — нет; судится сам предикат.
+      for (const type of ['national_park', 'park', 'route']) {
+        const { rows } = await pool.query<{ m: boolean | null }>(
+          `SELECT (${ALERT_MATCH_SQL}) AS m
+             FROM (SELECT $1::text AS title, 'weather'::text AS alert_type, ARRAY['northern']::text[] AS affected_zones,
+                          NULL::float8 AS lat, NULL::float8 AS lng, NULL::uuid AS volcano_ark_id, NULL::text AS volcano_scope,
+                          NULL::text[] AS affected_parks, NULL::numeric AS magnitude, NULL::numeric AS depth_km,
+                          (NOW() AT TIME ZONE 'UTC') AS created_at, NULL::text AS id) ea,
+                  (SELECT NULL::uuid AS id, 'т'::text AS title, 'northern'::text AS zone,
+                          NULL::float8 AS lat, NULL::float8 AS lng, $2::text AS location_type) ark`,
+          [OLYUTORSKY, type],
+        );
+        expect(rows[0].m, type).toBe(true);
+      }
+    });
+
+    it('«штормовой ветер на акваториях»: тот же охват', async () => {
+      const covered = await coveredBy(alertIds[1]);
+      for (const p of [SHIVELUCH, KLYUCHEVSKOY, KL_PARK, BYSTR_PARK]) expect(covered, p.id).not.toContain(p.id);
+      expect(covered).toContain(COAST_PARK.id);
+    });
+
+    it('сухопутная тревога по той же зоне парк «Ключевской» по-прежнему получает', async () => {
+      const covered = await coveredBy(alertIds[2]);
+      for (const p of [KL_PARK, BYSTR_PARK, COAST_PARK, SHIVELUCH]) expect(covered, p.id).toContain(p.id);
+    });
+
+    it('маршрут к Шивелучу целиком в глубине края — морских строк нет, снег есть; трек к морю, нет трека, берег и маршрут без координат — морские есть', async () => {
+      const q: QueryFn = (sql, params) => pool.query(sql, params) as never;
+      const titles = async (routeId: string) => {
+        const s = await collectRouteSignals(routeId, { query: q, month: 11 });
+        expect(s.alerts, 'запрос предупреждений маршрута не выполнился').not.toBeNull();
+        return s.alerts!.map((a) => a.title);
+      };
+      const inland = await titles(R_INLAND);
+      expect(inland).not.toContain(OLYUTORSKY);
+      expect(inland).not.toContain(SEAS);
+      expect(inland).toContain(SNOW);
+      for (const r of [R_TRACK_TO_SEA, R_NO_TRACK, R_COAST, R_NOCOORD]) {
+        const t = await titles(r);
+        expect(t, r).toContain(OLYUTORSKY);
+        expect(t, r).toContain(SEAS);
+        expect(t, r).toContain(SNOW);
+      }
+    });
+
+    it('сервер судит «далеко от моря» так же, как isInlandPoint', async () => {
+      const pts: Array<[number | null, number | null]> = [
+        [KL_PARK.lat, KL_PARK.lng], [BYSTR_PARK.lat, BYSTR_PARK.lng], [SHIVELUCH.lat, SHIVELUCH.lng],
+        [COAST_PARK.lat, COAST_PARK.lng], [53.4571927, 158.8887989], [52.99476, 158.85724],
+        [55.0215754, 166.2712426], [54.0, 163.8], [null, null], [56.0, null],
+        // Края клеток: целые десятые и пятые доли градуса.
+        [56.2, 160.4], [56.0, 160.0], [55.8, 159.6],
+      ];
+      for (const [lat, lng] of pts) {
+        const { rows } = await pool.query<{ v: boolean }>(
+          `SELECT ${inlandPointSql('$1::numeric(10,7)', '$2::numeric(11,7)')} AS v`, [lat, lng],
+        );
+        expect(rows[0].v, `${lat},${lng}`).toBe(isInlandPoint(lat, lng));
+      }
     });
   });
 
@@ -1963,6 +2183,7 @@ withPg('кого накрывает предупреждение', () => {
       expect(end).toBeGreaterThan(start);
       const subs: Record<string, string> = {
         ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, TOURIST_BAN_SQL, PARK_STATUS_UNKNOWN_SQL, UTC_WALL_NOW_SQL,
+        ALERT_LINE_WITH_QUAKE_DEPTH_SQL,
       };
       const sql = fn.slice(start + open.length, end).replace(/\$\{(\w+)\}/g, (_m, name: string) => {
         if (!(name in subs)) throw new Error(`в запросе пересчёта новая подстановка \${${name}} — добавь её в тест`);
@@ -2456,6 +2677,116 @@ withPg('кого накрывает предупреждение', () => {
         await pool.query(`DELETE FROM parks WHERE slug = ANY($1::text[])`, [PARKS.map((p) => p.slug)]);
       }
     }, 30_000);
+
+    /**
+     * #3904, слово владельца 30.11 («3б»): землетрясение называется с глубиной
+     * очага. 28.11 строка места и ответ агенту называли толчок одним
+     * заголовком «… — 72 км от Петропавловска-Камчатского»: расстояние до
+     * эпицентра есть, глубины нет.
+     */
+    it('землетрясение: строка места и строка маршрута называют глубину очага, одна и та же; без глубины — заголовок как есть', async () => {
+      const PLACE = { id: 'Перевал у очага (тест 3904)', ark: 'c0000000-0000-4000-8000-0000000039a4', lat: 54.60, lng: 159.90 };
+      // Место без единой тревоги: далеко от очага, своя зона.
+      const CALM = { id: 'Тихое место (тест 3904)', ark: 'c0000000-0000-4000-8000-0000000039a5', lat: 60.40, lng: 166.00 };
+      const ROUTE = 'd0000000-0000-4000-8000-0000000039a4';
+      const DEEP = 'Землетрясение ML 6.6 — 12 км от перевала (тест 3904, глубина записана)';
+      const BARE = 'Землетрясение ML 6.4 — 12 км от перевала (тест 3904, глубины нет)';
+      const SHALLOW = 'Землетрясение ML 6.0 — 12 км от перевала (тест 3904, очаг у поверхности)';
+      const WEATHER = 'Штормовое предупреждение у перевала (тест 3904)';
+      try {
+        await pool.query(
+          `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible)
+           VALUES ($1, $1, $2, $3, $4, 'lake', 'eastern', TRUE)`,
+          [PLACE.id, PLACE.lat, PLACE.lng, PLACE.ark],
+        );
+        await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [PLACE.ark]);
+        await pool.query(
+          `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible)
+           VALUES ($1, $1, $2, $3, $4, 'lake', 'test_calm_3904', TRUE)`,
+          [CALM.id, CALM.lat, CALM.lng, CALM.ark],
+        );
+        // Прежняя строка тревоги: пересчёт обязан её снять, а не оставить.
+        await pool.query(
+          `INSERT INTO location_real_time_status (agent_route_id, active_alerts, alert_severity) VALUES ($1, ARRAY['прежняя тревога'], 2)`,
+          [CALM.ark],
+        );
+        await pool.query(
+          `INSERT INTO kamchatka_routes (id, category, title, zone, lat, lng, is_visible)
+           VALUES ($1, 'trekking', 'Тропа через перевал у очага (тест 3904)', 'eastern', $2, $3, TRUE)`,
+          [ROUTE, PLACE.lat, PLACE.lng],
+        );
+        // Очаг в ~12 км от места: балл выше порога при любой из трёх глубин.
+        const at = { lat: PLACE.lat + 0.1, lng: PLACE.lng + 0.05 };
+        made.push(await insertAlert({ type: 'earthquake', title: DEEP, zones: [], ...at, magnitude: 6.6, depthKm: 40.5 }));
+        made.push(await insertAlert({ type: 'earthquake', title: BARE, zones: [], ...at, magnitude: 6.4 }));
+        made.push(await insertAlert({ type: 'earthquake', title: SHALLOW, zones: [], ...at, magnitude: 6.0, depthKm: 0.4 }));
+        // Не землетрясение с числом в колонке глубины: хвоста нет.
+        const weather = await insertAlert({ type: 'weather', title: WEATHER, zones: ['eastern'], depthKm: 33 });
+        made.push(weather);
+
+        await recomputeStatus();
+        const place = await statusOf(PLACE.ark);
+        expect(place.status).toBe('red');
+        const withDepth = `${DEEP}: глубина очага 41 км`;
+        const nearSurface = `${SHALLOW}: глубина очага менее 1 км`;
+        // Слова — те же, что строит TS: одна формулировка на SQL и на код.
+        expect(alertLineWithQuakeDepth(DEEP, 'earthquake', 40.5)).toBe(withDepth);
+        expect(alertLineWithQuakeDepth(SHALLOW, 'earthquake', 0.4)).toBe(nearSurface);
+        expect(place.alerts).toContain(withDepth);
+        expect(place.alerts).toContain(nearSurface);
+        expect(place.alerts).toContain(BARE);
+        expect(place.alerts).toContain(WEATHER);
+        expect(place.alerts).not.toContain(DEEP);
+        expect(place.alerts.filter((l) => l.includes('глубина очага'))).toHaveLength(2);
+        // Место без тревог получает пустой список, а не пустую строку тревоги:
+        // заголовка нет — и строки нет.
+        expect((await statusOf(CALM.ark)).alerts).toEqual([]);
+
+        // Маршрут через то же место называет толчок той же строкой: об одном
+        // толчке место и маршрут говорят одними словами.
+        const q3904: QueryFn = (sql, params) => pool.query(sql, params) as never;
+        const signals = await collectRouteSignals(ROUTE, { query: q3904, month: 11 });
+        expect(signals.alerts, 'запрос предупреждений маршрута не выполнился').not.toBeNull();
+        const routeLines = signals.alerts!.map((a) => a.title);
+        for (const line of [withDepth, nearSurface, BARE]) expect(routeLines, line).toContain(line);
+        expect(routeLines).not.toContain(DEEP);
+        expect(signals.alerts!.find((a) => a.title === withDepth)?.type).toBe('earthquake');
+
+        // Читатели, ищущие тревогу места по заголовку, находят и строку с
+        // глубиной — тем же правилом, что строку закрытия с опасностью.
+        const found = await pool.query<{ title: string }>(
+          `SELECT ea.title
+             FROM location_real_time_status lrs
+             JOIN external_alerts ea ON EXISTS (SELECT 1 FROM unnest(lrs.active_alerts) AS line WHERE ${alertLineIsTitleSql('line', 'ea.title')})
+            WHERE lrs.agent_route_id = $1`,
+          [PLACE.ark],
+        );
+        expect(found.rows.map((r) => r.title)).toEqual(expect.arrayContaining([BARE, DEEP, SHALLOW, WEATHER]));
+
+        // Кузьмич и MCP читают ту же строку места.
+        const d = await getGuardianContextDetailed(PLACE.id);
+        expect(d.text).toContain(withDepth);
+      } finally {
+        await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [[PLACE.ark, CALM.ark]]);
+        await pool.query(`DELETE FROM kamchatka_routes WHERE id = $1`, [ROUTE]);
+        await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [[PLACE.id, CALM.id]]);
+      }
+    }, 30_000);
+
+    it('фраза глубины в SQL и в коде — одна: округление, «менее 1 км», пустота вне (0; 700]', async () => {
+      const depths: Array<number | null> = [null, -3, 0, 0.04, 0.4, 0.5, 1.4, 1.5, 2.5, 12.4, 40.5, 188.5, 189.1, 699.9, 700, 700.1, 900];
+      for (const d of depths) {
+        const { rows } = await pool.query<{ phrase: string | null }>(
+          `SELECT ${quakeDepthPhraseSql('$1::numeric')} AS phrase`, [d],
+        );
+        expect(rows[0].phrase, String(d)).toBe(quakeDepthPhrase(d));
+      }
+      // Заголовка нет (точка без тревог) — строки нет, что бы ни стояло в глубине.
+      const { rows: none } = await pool.query<{ line: string | null }>(
+        `SELECT ${alertLineWithQuakeDepthSql('NULL::text', "'earthquake'::text", '40.5::numeric')} AS line`,
+      );
+      expect(none[0].line).toBeNull();
+    });
   });
 
   describe('планер видит закрытие парка на днях плана (разбор 06.11)', () => {

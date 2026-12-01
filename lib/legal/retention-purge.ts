@@ -31,6 +31,7 @@
  */
 
 import { TECH_LOG_DAYS } from '@/lib/legal/retention-census';
+import { sweepPendingRequests } from '@/lib/mcp/pending-request';
 
 /** Метка вместо значения в колонке, где NULL запрещён схемой. */
 export const ERASED_MARK = 'erased';
@@ -60,6 +61,14 @@ export interface PurgeStep {
   action: PurgeAction;
   /** Почему это действие, словами. */
   why: string;
+  /**
+   * Своя уборка писателя таблицы — до общих пачек и только с `apply`. Нужна,
+   * когда удаляемая строка должна оставить след: истёкший черновик заявки
+   * агента пишет шаг воронки agent_draft_expired (#3951), а общий DELETE
+   * этого не умеет. Отказ своей уборки (null) уборку не роняет: общие пачки
+   * всё равно удаляют строки с ПД — срок хранения важнее учёта.
+   */
+  sweep?: (query: Query) => Promise<number | null>;
 }
 
 const del = (table: string, why: string, column = 'created_at'): PurgeStep =>
@@ -113,6 +122,8 @@ export const PURGE_STEPS: readonly PurgeStep[] = [
   {
     table: 'mcp_pending_requests', column: 'expires_at', days: 0, action: { kind: 'delete' },
     why: 'черновик заявки ИИ-агента: имя, телефон и комментарий до отправки человеком; после срока ссылки его не открывает никто',
+    // Неотправленный — шаг воронки «истёк» (#3951) до удаления строки.
+    sweep: (query) => sweepPendingRequests(query),
   },
 ];
 
@@ -212,7 +223,8 @@ export async function runRetentionPurge(
         rows.push({ ...base, state: 'ok', rows: Number(r[0]?.n ?? 0), more: false });
         continue;
       }
-      let done = 0;
+      // Своя уборка писателя: её удалённые строки входят в счёт шага.
+      let done = s.sweep ? (await s.sweep(query)) ?? 0 : 0;
       let more = false;
       for (let i = 0; i < maxBatches; i++) {
         const res = await query(purgeBatchSql(s), [s.days, batch]);
