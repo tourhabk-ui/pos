@@ -53,6 +53,7 @@ import { findUnappliedMigrations, formatUnappliedMigrations } from '@/lib/agents
 import { needsEscalation, type SosOriginClass } from '@/lib/safety/sos-origin';
 import { hashPayload } from '@/lib/safety/ledger';
 import { agentMemory } from '@/lib/agents/memory/agent-memory';
+import { redactPII } from '@/lib/security/pii-redact';
 import {
   MCP_CATALOG_LAUNCH_DATE, MCP_SILENCE_ALERT_FROM_DAYS, MCP_SILENCE_ALERT_UNTIL_DAYS,
 } from '@/lib/mcp/catalogs';
@@ -1979,6 +1980,25 @@ async function splitByDebounce(
   return { due, suppressed };
 }
 
+/** Предел текста ВНИМАНИЯ в памяти сторожа. */
+export const DEBOUNCE_TEXT_MAX = 300;
+
+/**
+ * Короткий текст ВНИМАНИЯ для памяти сторожа (слово Фло 01.12). Сообщение
+ * говорит «и ещё N без изменений — писали в последние 12 ч, не повторяю», а в
+ * памяти до этого лежали только тип и время: что именно «без изменений»,
+ * прочитать было негде. Текст — тот же `details`, без телефонов и почт
+ * (`redactPII`), в одну строку, не длиннее DEBOUNCE_TEXT_MAX. Читается в
+ * /hub/admin/brain, в ленте памяти агентов (watchdog · alert_sent).
+ */
+export function debounceMemoryText(details: string): string {
+  const flat = redactPII(details).replace(/\s+/g, ' ').trim();
+  if (flat.length <= DEBOUNCE_TEXT_MAX) return flat;
+  // Суррогатную пару не рвём: одинокая половина (\ud83c) не проходит в JSONB,
+  // remember() молча теряет строку, и ВНИМАНИЕ уходило бы каждые полчаса.
+  return `${flat.slice(0, DEBOUNCE_TEXT_MAX - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
+
 /** Отмечает отправленные ВНИМАНИЕ-алерты, чтобы не повторять их в окне дебаунса. */
 async function markDebounced(alerts: readonly WatchdogAlert[]): Promise<void> {
   const expires = new Date(Date.now() + WATCHDOG_ALERT_DEBOUNCE_HOURS * 3_600_000);
@@ -1989,7 +2009,7 @@ async function markDebounced(alerts: readonly WatchdogAlert[]): Promise<void> {
         agent_id: 'watchdog',
         memory_type: 'alert_sent',
         key: watchdogDebounceKey(a),
-        value: { type: a.type, sent_at: new Date().toISOString() },
+        value: { type: a.type, sent_at: new Date().toISOString(), text: debounceMemoryText(a.details) },
         expires_at: expires,
       })),
   );
