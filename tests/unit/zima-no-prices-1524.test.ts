@@ -60,4 +60,30 @@ describe('миграция 1524: /articles/zima без ₽', () => {
       expect(p.next, p.next).not.toMatch(/₽/);
     }
   });
+
+  it('старые строки o1–o8 есть в теле статьи после 1471 и 1475', () => {
+    const sql1471 = readFileSync(join(__dirname, '../../migrations/1471_articles_rewritten_texts.sql'), 'utf8');
+    const where = sql1471.lastIndexOf("WHERE slug = 'zima'");
+    const upd = sql1471.lastIndexOf('UPDATE articles', where);
+    const block = sql1471.slice(upd, where);
+    const bodyMatch = block.match(/body\s+=\s+\$md\$([\s\S]*?)\$md\$/);
+    if (!bodyMatch) throw new Error('в 1471 нет тела zima');
+    let body = bodyMatch[1];
+    const rename: [string, string][] = [
+      ['семидневный тур «Новый год на Камчатке»', 'семидневный тур «Камчатка: здесь начинается Новый год»'],
+      ['[Новый год на Камчатке](https://vedarai.ru/catalog/tours/lagexp-novyj-god-na-kamchatke)', '[Камчатка: здесь начинается Новый год](https://vedarai.ru/catalog/tours/lagexp-novyj-god-na-kamchatke)'],
+      ['Ведар — тур «Новый год на Камчатке» (Лагуна Экспедиция)', 'Ведар — тур «Камчатка: здесь начинается Новый год» (Лагуна Экспедиция)'],
+      [' У подножий Авачинского и Козельского вулканов стоят горнолыжные базы, где благодаря снежникам можно кататься даже летом [11].', ''],
+    ];
+    for (const [from, to] of rename) {
+      expect(body, from).toContain(from);
+      body = body.split(from).join(to);
+    }
+    for (const p of pairs) expect(body, p.old.slice(0, 40)).toContain(p.old);
+    let next = body;
+    for (const p of pairs) next = next.split(p.old).join(p.next);
+    expect(next).toContain('Актуальные цены и даты — в [карточках туров](/catalog).');
+    expect(next).not.toMatch(/₽/);
+    expect(next).toContain('*Цены и даты — по каталогу Ведара на 20 ноября 2026 года.*');
+  });
 });
