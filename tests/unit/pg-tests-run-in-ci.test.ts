@@ -695,7 +695,16 @@ describe('pg-тесты доходят до CI', () => {
     // Что выберет WHERE с timestamptz и LIKE по кириллице, решает сервер; мок
     // ответил бы на любой SQL. Восемь тестов, одна копия шаблона; локальный
     // прогон файла на PostgreSQL 18 — меньше секунды: размен честен.
-    const SEQUENTIAL_BUDGET = 70;
+    // Семьдесят первый (30.11, задача #3951 «учёт пути до заявки») —
+    // `funnel-requests`: каждый писатель заявки пишет ровно один шаг
+    // request_submitted с видом и дверью, черновик агента проходит «собран,
+    // открыт, отправлен, истёк», сводка суток не считает бронь из запроса мест
+    // дважды. Что вернут DELETE … RETURNING, UPDATE … WHERE opened_at IS NULL
+    // и split_part по source, решает сервер; мок ответил бы на любой SQL;
+    // мутация (убран шаг у жилья) краснит. Своя база `funnel_requests_test`,
+    // четыре теста; локальный прогон файла на PostgreSQL 16 — около 2 с:
+    // размен честен.
+    const SEQUENTIAL_BUDGET = 71;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

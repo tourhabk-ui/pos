@@ -35,6 +35,8 @@ import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { telegramService } from '@/lib/notifications/telegram';
 import { maxSendDm } from '@/lib/notifications/max-channel';
 import { reserveBooking, ReserveError } from '@/lib/bookings/reserve';
+import { recordFunnelEvent } from '@/lib/funnel/record';
+import { requestDoor } from '@/lib/funnel/request-door';
 import { loadPriceTiers } from '@/lib/tours/honest-price';
 import { pickPriceTier } from '@/lib/tours/price-tiers';
 import { requestWindow, dateInWindow, type WindowInput } from '@/lib/tours/request-window';
@@ -157,6 +159,8 @@ export interface CreateSeatRequestInput {
   pdConsent: PdConsentRecord;
   referralCode?: string | null;
   source?: string;
+  /** Запрос владельца (кука «свой», ?self= в MCP) — в учёт воронки отдельной строкой (#3951). */
+  isSelf?: boolean;
 }
 
 export type CreateSeatRequestFailure =
@@ -340,6 +344,16 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
     logFail('запрос не записан', err);
     return { ok: false, reason: 'check_failed' };
   }
+
+  // Шаг воронки «заявка записана» (#3951): вид, дверь и тур — без туриста.
+  // Запрос к тестовому стенду — свой: в общую цифру не идёт.
+  await recordFunnelEvent({
+    step: 'request_submitted',
+    kind: 'seat',
+    door: requestDoor(input.source ?? 'planner'),
+    entityId: String(input.tourId),
+    isSelf: input.isSelf === true || TEST_STAND_PARTNER_IDS.includes(tour.operator_id),
+  });
 
   await seatStatusEvent(requestId, tour.operator_id, null, 'pending', input.source === 'mcp' ? 'mcp' : 'tourist', {
     tour_date: input.date, participants: input.participants, source: input.source ?? 'planner',

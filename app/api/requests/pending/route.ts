@@ -14,7 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
-import { readPendingRequest, maskedPhone, fromVedarPage, PENDING_CHANGE_TOOL } from '@/lib/mcp/pending-request';
+import { readPendingRequest, maskedPhone, fromVedarPage, markPendingOpened, PENDING_CHANGE_TOOL } from '@/lib/mcp/pending-request';
 import { consentPurposesForTool } from '@/lib/mcp/pending-confirm';
 
 export const dynamic = 'force-dynamic';
@@ -50,6 +50,8 @@ export async function POST(req: NextRequest) {
   if (read.tool === PENDING_CHANGE_TOOL) {
     return NextResponse.json({ success: true, data: { state: 'pending', kind: 'change', draft: read.draftText, expires_at: read.expiresAt } });
   }
+  // Шаг воронки «черновик открыт» (#3951) — один раз на черновик; не бросает.
+  await markPendingOpened(parsed.data.token);
   return NextResponse.json({
     success: true,
     data: {
