@@ -133,6 +133,9 @@ withPg('Пульс Ведара: память и чтение на настоя�
     await stay('3 days');
     const freeStay = (await stay('3 days')).id;
     await q(`UPDATE stay_requests SET owner_answer = 'free', owner_answered_at = NOW(), owner_answer_via = 'site' WHERE id = $1::uuid`, [freeStay]);
+    // Хозяин ответил только в переписке — это ответ, как у напоминаний «Входящих» (Bugbot #4037).
+    const chatStay = (await stay('3 days')).id;
+    await q(`INSERT INTO request_messages (stay_request_id, author, door, body) VALUES ($1::uuid, 'owner', 'max', 'Свободно')`, [chatStay]);
 
     // Запросы мест за 7 дней: просрочен кроном; ждёт после срока; отказан (ответ); ждёт в срок. Девятидневный — вне окна.
     let seatDay = 20;
@@ -176,14 +179,15 @@ withPg('Пульс Ведара: память и чтение на настоя�
     const r = await pulseRead.readVedarPulse(Date.now());
     const val = (k: string) => r.signals.find((s) => s.key === k)?.value;
     expect(r.unavailable.filter((u) => !['hands', 'owner_github', 'tour_seasons', 'park_status', 'partner_sites', 'fruitless_agents', 'client_errors', 'traffic'].includes(u.source))).toEqual([]);
-    // Без ответа: бронь 1 из 2, заявки 1 из 3 (псевдолид не в счёт; заявки отказов и вопросов моложе 48 часов), жильё 1 из 2.
+    // Без ответа: бронь 1 из 2, заявки 1 из 3 (псевдолид не в счёт; заявки отказов и вопросов моложе 48 часов),
+    // жильё 1 из 3 (ответ кнопкой и ответ в переписке — ответы).
     expect(val('requests_unanswered')).toEqual({
       primary: 3,
       parts: [
         { label: 'брони туров', value: 1 }, { label: 'заявки', value: 1 }, { label: 'жильё', value: 1 },
-        { label: 'заявок за окно', value: 7 },
+        { label: 'заявок за окно', value: 8 },
       ],
-      guard: 7,
+      guard: 8,
     });
     expect(val('seat_requests')).toEqual({
       primary: 2, parts: [{ label: 'запросов', value: 4 }, { label: 'ответили', value: 1 }], guard: 4,

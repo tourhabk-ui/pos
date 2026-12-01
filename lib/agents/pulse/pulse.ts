@@ -266,7 +266,9 @@ export const UNANSWERED_HOURS = 48;
  *  - бронь тура — `operator_bookings` в `new` (watchdog, «брони без ответа >48ч»);
  *  - заявка — `leads` в UNATTENDED_LEAD_STATUSES без ответа хозяина в
  *    переписке и без псевдолидов чата виджета (watchdog, «лиды без реакции»);
- *  - заявка на жильё — `stay_requests` без ответа хозяина (миграция 1359).
+ *  - заявка на жильё — `stay_requests` без ответа хозяина кнопкой (миграция
+ *    1359) и без его сообщения в переписке — как напоминания «Входящих»
+ *    (lib/crm/inbox-reminders).
  * Пара — все заявки тех же трёх видов за то же окно.
  */
 /** Окно строки «без ответа»: создана за 30 дней ($2) и раньше, чем 48 часов назад ($3). */
@@ -288,7 +290,8 @@ SELECT (SELECT COUNT(*) FROM operator_bookings ob
        (SELECT COUNT(*) FROM stay_requests s
          WHERE TRUE ${FATE_WINDOW('s')})::int AS stays_total,
        (SELECT COUNT(*) FROM stay_requests s
-         WHERE s.owner_answer IS NULL ${FATE_WINDOW('s')})::int AS stays_unanswered`;
+         WHERE s.owner_answer IS NULL ${FATE_WINDOW('s')}
+           AND NOT EXISTS (SELECT 1 FROM request_messages m WHERE m.stay_request_id = s.id AND m.author = 'owner'))::int AS stays_unanswered`;
 
 /**
  * 12. Запросы мест в туре: срок ответа 2 часа (lib/seat-requests). Не успели —
