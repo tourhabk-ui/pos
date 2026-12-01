@@ -1,0 +1,324 @@
+/**
+ * Изоляция кабинета оператора на настоящем PostgreSQL (#3961, второй PR).
+ *
+ * Вошёл владелец компании «А». Он подставляет номера строк компании «Б» в
+ * каждый маршрут кабинета с номером в адресе — и в два, где номер тура
+ * приходит в теле. Судится то, что решает база: ответ «не найдено» (404), а
+ * строки «Б» после всех запросов те же, что до них: ни одна колонка
+ * не изменилась, нового не записано, чужая бронь и чужой тур не тронуты.
+ *
+ * Подменены только разбор JWT (вошедший — владелец «А»), сообщения и пинги
+ * поисковикам (их число судится: ни одного), модель и подписи к фото (их
+ * вызов — уже провал: до модели чужой тур доходить не должен).
+ *
+ * Своя база `operator_foreign_id_test`. Запуск ТРЕБУЕТ базы:
+ * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
+ * пропускается — «не прогнано», а не «прошло».
+ */
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { readdirSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { NextRequest } from 'next/server';
+import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
+
+vi.mock('next/cache', () => ({ unstable_cache: (fn: () => unknown) => fn, revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
+
+const who = vi.hoisted(() => ({ userId: 'c5000000-0000-4000-8000-0000000000a1' }));
+vi.mock('@/lib/auth/middleware', async (orig) => ({
+  ...(await orig<typeof import('@/lib/auth/middleware')>()),
+  requireOperator: vi.fn(async () => ({ userId: who.userId, role: 'operator' })),
+  requireRole: vi.fn(async () => ({ userId: who.userId, role: 'operator' })),
+}));
+
+/** Всё, что ушло бы наружу: сообщения, пинги, модель. Должно остаться пустым. */
+const outside = vi.hoisted(() => ({ calls: [] as string[] }));
+vi.mock('@/lib/notifications/pd-alert', () => ({
+  sendPdAlert: vi.fn(async () => { outside.calls.push('pd-alert'); return { channel: 'max', delivered: true }; }),
+}));
+vi.mock('@/lib/seo/indexnow', async (orig) => ({
+  ...(await orig<typeof import('@/lib/seo/indexnow')>()),
+  pingTourChanged: vi.fn(() => { outside.calls.push('indexnow'); }),
+}));
+vi.mock('@/lib/ai/providers', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ai/providers')>()),
+  callAIWaterfall: vi.fn(async () => { outside.calls.push('ai'); throw new Error('модель не должна звучать на чужой тур'); }),
+}));
+vi.mock('@/lib/ai/image-tagger', () => ({
+  tagTourPhotos: vi.fn(async () => { outside.calls.push('tags'); throw new Error('подписи к фото не должны звучать на чужой тур'); }),
+}));
+
+const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
+const withPg = PG_URL ? describe : describe.skip;
+if (!PG_URL) {
+  console.warn('[operator-foreign-id.pg] KERNEL_PG_TEST_URL не задан — интеграционные тесты пропущены (не прогнаны, а не зелёные)');
+}
+
+const TEST_DB = 'operator_foreign_id_test';
+const USER_A = 'c5000000-0000-4000-8000-0000000000a1';
+const USER_B = 'c5000000-0000-4000-8000-0000000000b1';
+const MEMBER_B = 'c5000000-0000-4000-8000-0000000000b2';
+const PARTNER_A = 'c5000000-0000-4000-8000-0000000000aa';
+const PARTNER_B = 'c5000000-0000-4000-8000-0000000000bb';
+
+/** Строки «Б»: таблица и условие — снимок до и после сравнивается целиком. */
+const FOREIGN_TABLES: Array<[string, string]> = [
+  ['operator_tours', 'operator_id = $1::uuid'],
+  ['operator_bookings', 'operator_tour_id IN (SELECT id FROM operator_tours WHERE operator_id = $1::uuid)'],
+  ['booking_direct_payments', 'booking_id IN (SELECT b.id FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id WHERE t.operator_id = $1::uuid)'],
+  ['operator_tour_reviews', 'tour_id IN (SELECT id FROM operator_tours WHERE operator_id = $1::uuid)'],
+  ['mchs_registrations', 'operator_id = $1::uuid'],
+  ['operator_members', 'partner_id = $1::uuid'],
+  ['operator_price_changes', 'operator_id = $1::uuid'],
+  ['operator_tour_edits', 'partner_id = $1::uuid'],
+  ['tour_availability', 'operator_tour_id IN (SELECT id FROM operator_tours WHERE operator_id = $1::uuid)'],
+];
+
+withPg('кабинет оператора: чужой номер — «не найдено», чужие строки не тронуты', () => {
+  let pool: import('pg').Pool;
+  const ids = { tour: '', booking: '', payment: '', review: '', mchs: '', member: '', price: '' };
+
+  const snapshot = async () => {
+    const out: Record<string, unknown[]> = {};
+    for (const [table, where] of FOREIGN_TABLES) {
+      out[table] = (await pool.query(`SELECT to_jsonb(x) AS row FROM ${table} x WHERE ${where} ORDER BY x::text`, [PARTNER_B])).rows;
+    }
+    return out;
+  };
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
+    pool = new Pool({ connectionString: dbUrl, max: 4 });
+    process.env.DATABASE_URL = dbUrl;
+    process.env.DATABASE_SSL = 'false';
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await pool.query(
+      `INSERT INTO users (id, email, name, password_hash, role) VALUES
+         ($1, 'iso-a@example.test', 'Владелец А', 'x', 'operator'),
+         ($2, 'iso-b@example.test', 'Владелец Б', 'x', 'operator'),
+         ($3, 'iso-m@example.test', 'Менеджер Б', 'x', 'operator')`,
+      [USER_A, USER_B, MEMBER_B],
+    );
+    for (const [id, user, name] of [[PARTNER_A, USER_A, 'Компания А'], [PARTNER_B, USER_B, 'Компания Б']] as const) {
+      await pool.query(
+        `INSERT INTO partners (id, user_id, name, category, contact, profile_status, is_public)
+         VALUES ($1, $2, $3, 'operator', '{}'::jsonb, 'approved', TRUE)`, [id, user, name],
+      );
+    }
+    // Свой тур у «А» — чтобы кабинет «А» был не пустым и гейт пускал владельца.
+    await pool.query(
+      `INSERT INTO operator_tours (operator_id, title, description, base_price, price_unit, max_participants, is_active,
+                                   is_published, activity_type, duration_hours, photos, tour_image, included)
+       VALUES ($1, 'Тур А', 'Описание тура компании А для проверки изоляции.', 9000, 'person', 8, TRUE, TRUE, 'hiking', 6,
+               ARRAY['/a.jpg'], '/a.jpg', ARRAY['Гид'])`, [PARTNER_A],
+    );
+    ids.tour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, description, base_price, price_unit, max_participants, is_active,
+                                   is_published, activity_type, duration_hours, photos, tour_image, included)
+       VALUES ($1, 'Тур Б', 'Описание тура компании Б для проверки изоляции.', 10000, 'person', 8, TRUE, FALSE, 'hiking', 6,
+               ARRAY['/b.jpg'], '/b.jpg', ARRAY['Гид'])
+       RETURNING id::text AS id`, [PARTNER_B],
+    )).rows[0].id;
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1::bigint, CURRENT_DATE + 20, 6)`, [ids.tour],
+    );
+    ids.booking = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status, payment_status,
+                                      final_price, tourist_name, tourist_email)
+       VALUES ($1::bigint, CURRENT_DATE + 20, 2, 'confirmed', 'pending', 20000, 'Турист Б', 'tourist-b@example.test')
+       RETURNING id::text AS id`, [ids.tour],
+    )).rows[0].id;
+    ids.payment = (await pool.query<{ id: string }>(
+      `INSERT INTO booking_direct_payments (booking_id, amount, method, received_on, recorded_by)
+       VALUES ($1::bigint, 5000, 'cash', CURRENT_DATE, $2) RETURNING id::text AS id`, [ids.booking, USER_B],
+    )).rows[0].id;
+    ids.review = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tour_reviews (tour_id, author_name, rating, comment, operator_reply)
+       VALUES ($1::bigint, 'Анна П.', 5, 'Хорошо', 'Спасибо!') RETURNING id::text AS id`, [ids.tour],
+    )).rows[0].id;
+    ids.mchs = (await pool.query<{ id: string }>(
+      `INSERT INTO mchs_registrations (operator_id, operator_booking_id, group_composition, route, start_date, end_date,
+                                       guide_contacts, emergency_contacts)
+       VALUES ($1, $2::bigint, '[]'::jsonb, 'Маршрут Б', CURRENT_DATE + 20, CURRENT_DATE + 20, '{}'::jsonb, '{}'::jsonb)
+       RETURNING id::text AS id`, [PARTNER_B, ids.booking],
+    )).rows[0].id;
+    ids.member = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_members (partner_id, user_id, status, accepted_at)
+       VALUES ($1, $2, 'active', NOW()) RETURNING id::text AS id`, [PARTNER_B, MEMBER_B],
+    )).rows[0].id;
+    ids.price = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_price_changes (operator_id, change, preview, expires_at)
+       VALUES ($1, '{"percent": 50}'::jsonb, '{"tours": []}'::jsonb, NOW() + INTERVAL '1 hour') RETURNING id::text AS id`,
+      [PARTNER_B],
+    )).rows[0].id;
+    await pool.query(
+      `INSERT INTO operator_tour_edits (tour_id, partner_id, created_by, patch, moderation_status)
+       VALUES ($1::bigint, $2, $3, '{"base_price": 12000}'::jsonb, 'pending')`,
+      [ids.tour, PARTNER_B, USER_B],
+    );
+  });
+
+  afterAll(async () => {
+    const { pool: appPool } = await import('@/lib/db-pool');
+    await appPool.end().catch(() => undefined);
+    await pool?.end();
+    await dropTestDatabase(PG_URL, TEST_DB);
+  });
+
+  /** Маршруты, которые сцена с чужим номером вызвала. */
+  const covered = new Set<string>();
+  const r = async (p: string) => {
+    covered.add(`app/api/${p}/route.ts`);
+    return import(`@/app/api/${p}/route`) as Promise<Record<string, unknown>>;
+  };
+
+  type Handler = (req: NextRequest, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  const call = async (
+    mod: Record<string, unknown>, method: string, url: string, id: string | null, body?: unknown,
+  ): Promise<number> => {
+    const fn = mod[method] as Handler | ((req: NextRequest) => Promise<Response>);
+    const req = new NextRequest(`http://localhost${url}`, {
+      method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+    });
+    // Как у Next 15: params — обещание, на котором для совместимости лежат и
+    // сами поля. Голое обещание сделало бы номер пустым у маршрута, читающего
+    // поле напрямую, и 404 пришёл бы не от проверки владения.
+    const params = Object.assign(Promise.resolve({ id: id ?? '' }), { id: id ?? '' });
+    const res = id === null
+      ? await (fn as (req: NextRequest) => Promise<Response>)(req)
+      : await (fn as Handler)(req, { params });
+    return res.status;
+  };
+
+  it('каждый маршрут с чужим номером отвечает «не найдено»; строки «Б» после всех запросов прежние', async () => {
+    const before = await snapshot();
+    expect(before.operator_tours).toHaveLength(1);
+    expect(before.operator_bookings).toHaveLength(1);
+
+    const day = new Date(Date.now() + 25 * 86_400_000).toISOString().slice(0, 10);
+    // Вызовы по одному: общий пул приложения, и порядок важен для разбора.
+    const results: Array<[string, number]> = [];
+    const run = async (name: string, f: () => Promise<number>) => { results.push([name, await f()]); };
+
+    const dp = await r('hub/operator/bookings/[id]/direct-payments');
+    await run('direct-payments GET', () => call(dp, 'GET', `/api/hub/operator/bookings/${ids.booking}/direct-payments`, ids.booking));
+    await run('direct-payments POST', () => call(dp, 'POST', `/api/hub/operator/bookings/${ids.booking}/direct-payments`, ids.booking,
+      { amount: 1000, method: 'cash', received_on: day.slice(0, 8) + '01' }));
+    await run('direct-payments PATCH', () => call(dp, 'PATCH', `/api/hub/operator/bookings/${ids.booking}/direct-payments`, ids.booking,
+      { payment_id: ids.payment, reason: 'проверка чужой записи' }));
+
+    const guide = await r('hub/operator/bookings/[id]/guide');
+    await run('booking guide PUT', () => call(guide, 'PUT', `/api/hub/operator/bookings/${ids.booking}/guide`, ids.booking, { guidePartnerId: null }));
+
+    const hubBooking = await r('hub/operator/bookings/[id]');
+    await run('hub booking GET', () => call(hubBooking, 'GET', `/api/hub/operator/bookings/${ids.booking}`, ids.booking));
+    await run('hub booking PATCH', () => call(hubBooking, 'PATCH', `/api/hub/operator/bookings/${ids.booking}`, ids.booking,
+      { booking_status: 'cancelled', cancellation_reason: 'чужая бронь' }));
+
+    const price = await r('hub/operator/price-changes/[id]');
+    await run('price-change GET', () => call(price, 'GET', `/api/hub/operator/price-changes/${ids.price}`, ids.price));
+    await run('price-change POST', () => call(price, 'POST', `/api/hub/operator/price-changes/${ids.price}`, ids.price, {}));
+
+    const team = await r('hub/operator/team/[id]');
+    await run('team PATCH', () => call(team, 'PATCH', `/api/hub/operator/team/${ids.member}`, ids.member, { can_edit_prices: true }));
+    await run('team DELETE', () => call(team, 'DELETE', `/api/hub/operator/team/${ids.member}`, ids.member));
+
+    const avail = await r('hub/operator/tours/[id]/availability');
+    await run('availability POST', () => call(avail, 'POST', `/api/hub/operator/tours/${ids.tour}/availability`, ids.tour,
+      { dates: [{ date: day, available_slots: 3 }] }));
+    await run('availability GET', () => call(avail, 'GET', `/api/hub/operator/tours/${ids.tour}/availability`, ids.tour));
+
+    const edit = await r('hub/operator/tours/[id]/edit');
+    await run('tour edit DELETE', () => call(edit, 'DELETE', `/api/hub/operator/tours/${ids.tour}/edit`, ids.tour));
+
+    const hubTour = await r('hub/operator/tours/[id]');
+    await run('hub tour GET', () => call(hubTour, 'GET', `/api/hub/operator/tours/${ids.tour}`, ids.tour));
+    await run('hub tour PATCH', () => call(hubTour, 'PATCH', `/api/hub/operator/tours/${ids.tour}`, ids.tour, { title: 'Чужой тур переименован' }));
+    await run('hub tour DELETE', () => call(hubTour, 'DELETE', `/api/hub/operator/tours/${ids.tour}`, ids.tour));
+
+    const opBooking = await r('operator/bookings/[id]');
+    await run('operator booking PUT', () => call(opBooking, 'PUT', `/api/operator/bookings/${ids.booking}`, ids.booking, { status: 'cancelled' }));
+
+    const mchs = await r('operator/mchs/[id]');
+    await run('mchs GET', () => call(mchs, 'GET', `/api/operator/mchs/${ids.mchs}`, ids.mchs));
+
+    const reply = await r('operator/reviews/[id]/reply');
+    await run('review reply POST', () => call(reply, 'POST', `/api/operator/reviews/${ids.review}/reply`, ids.review, { reply: 'Чужой ответ' }));
+    await run('review reply DELETE', () => call(reply, 'DELETE', `/api/operator/reviews/${ids.review}/reply`, ids.review));
+
+    const deactivate = await r('operator/tours/[id]/deactivate');
+    await run('tour deactivate POST', () => call(deactivate, 'POST', `/api/operator/tours/${ids.tour}/deactivate`, ids.tour));
+
+    const tags = await r('operator/tours/[id]/generate-tags');
+    await run('generate-tags POST', () => call(tags, 'POST', `/api/operator/tours/${ids.tour}/generate-tags`, ids.tour));
+    await run('generate-tags GET', () => call(tags, 'GET', `/api/operator/tours/${ids.tour}/generate-tags`, ids.tour));
+
+    const publish = await r('operator/tours/[id]/publish');
+    await run('tour publish POST', () => call(publish, 'POST', `/api/operator/tours/${ids.tour}/publish`, ids.tour));
+
+    const quick = await r('operator/tours/quick-fill');
+    await run('quick-fill PATCH', () => call(quick, 'PATCH', '/api/operator/tours/quick-fill', null,
+      { tourId: ids.tour, field: 'difficulty', value: 'hard' }));
+
+    const auto = await r('operator/tours/auto-fill-ai');
+    await run('auto-fill-ai POST', () => call(auto, 'POST', '/api/operator/tours/auto-fill-ai', null, { tourId: ids.tour }));
+
+    const notFound = results.filter(([, s]) => s !== 404);
+    expect(notFound, `не «не найдено»: ${notFound.map(([n, s]) => `${n} → ${s}`).join('; ')}`).toEqual([]);
+    expect(results).toHaveLength(26);
+
+    expect(await snapshot()).toEqual(before);
+    expect(outside.calls).toEqual([]);
+
+    // Полнота: каждый маршрут кабинета с номером в адресе — в этой сцене.
+    // Новый маршрут с [id] без проверки чужим номером краснеет здесь.
+    const routes: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (name === 'route.ts') routes.push(relative(process.cwd(), full).split(sep).join('/'));
+      }
+    };
+    walk(join(process.cwd(), 'app/api/operator'));
+    walk(join(process.cwd(), 'app/api/hub/operator'));
+    const withId = routes.filter((f) => /\/\[[^\]]+\]\//.test(f));
+    expect(withId.length).toBeGreaterThanOrEqual(14);
+    expect(withId.filter((f) => !covered.has(f)), 'маршрут с номером в адресе без проверки чужим номером').toEqual([]);
+  });
+
+  /**
+   * Контроль: те же строки владелец «Б» читает — 200. Без этого 404 выше
+   * могли бы прийти не от проверки владения, а от сломанного гейта или
+   * посева. Только чтение: строки «Б» не меняются и здесь.
+   */
+  it('контроль: свои строки владелец «Б» читает теми же маршрутами — 200', async () => {
+    const before = await snapshot();
+    who.userId = USER_B;
+    try {
+      const results: Array<[string, number]> = [];
+      const run = async (name: string, f: () => Promise<number>) => { results.push([name, await f()]); };
+      const dp = await r('hub/operator/bookings/[id]/direct-payments');
+      await run('direct-payments GET', () => call(dp, 'GET', `/api/hub/operator/bookings/${ids.booking}/direct-payments`, ids.booking));
+      const hubBooking = await r('hub/operator/bookings/[id]');
+      await run('hub booking GET', () => call(hubBooking, 'GET', `/api/hub/operator/bookings/${ids.booking}`, ids.booking));
+      const price = await r('hub/operator/price-changes/[id]');
+      await run('price-change GET', () => call(price, 'GET', `/api/hub/operator/price-changes/${ids.price}`, ids.price));
+      const avail = await r('hub/operator/tours/[id]/availability');
+      await run('availability GET', () => call(avail, 'GET', `/api/hub/operator/tours/${ids.tour}/availability`, ids.tour));
+      const hubTour = await r('hub/operator/tours/[id]');
+      await run('hub tour GET', () => call(hubTour, 'GET', `/api/hub/operator/tours/${ids.tour}`, ids.tour));
+      const mchs = await r('operator/mchs/[id]');
+      await run('mchs GET', () => call(mchs, 'GET', `/api/operator/mchs/${ids.mchs}`, ids.mchs));
+      const tags = await r('operator/tours/[id]/generate-tags');
+      await run('generate-tags GET', () => call(tags, 'GET', `/api/operator/tours/${ids.tour}/generate-tags`, ids.tour));
+      const notOk = results.filter(([, s]) => s !== 200);
+      expect(notOk, `свои строки не читаются: ${notOk.map(([n, s]) => `${n} → ${s}`).join('; ')}`).toEqual([]);
+    } finally {
+      who.userId = USER_A;
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+});
