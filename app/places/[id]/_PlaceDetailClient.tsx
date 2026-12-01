@@ -318,12 +318,14 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     || Boolean(place.volcanoStatus)
     || (place.locationType === 'volcano' && hasVolcanoCamera(place.name));
   const hideWithdrawnBanner = Boolean(landingHeading);
-  const hasAbout = Boolean(place.essence || place.description || (place.descriptionWithdrawn && !hideWithdrawnBanner))
-    || Boolean(place.indigenous)
+  // Описание вынесено под шапку действий (первый экран). «О месте» — только
+  // то, что осталось в разделе: иначе заголовок стоял бы над пустотой.
+  const hasAbout = Boolean(place.indigenous)
     || place.safety.hazardTypes.length > 0
     || place.safety.altitudeM != null
     || place.safety.difficultyLevel != null
-    || Boolean(place.zone);
+    || Boolean(place.zone)
+    || place.chronicle.length > 0;
   // «Что знать» — без условия (15.10): в разделе всегда есть кнопка 112 и
   // инструкции выживания (PlaceSafety), то есть заголовок никогда не стоит
   // над пустотой. Прежнее условие — режим, сезон, опасности, медпомощь или
@@ -417,7 +419,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
       {/* Action bar: navigate, bookmark, share, weather.
           Полноширинный липкий бар — намеренно вне сетки ниже: он относится ко
           всей странице, а не к колонке текста. */}
-      <PlaceActionBar lat={place.lat} lng={place.lng} placeId={place.id} name={place.name} />
+      <PlaceActionBar lat={place.lat} lng={place.lng} placeId={place.id} name={place.name} trailHref={trailLinkForPlace(place)} />
 
       {/* Offline cache notice */}
       {fromCache && (
@@ -444,17 +446,18 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         колонка — «как добраться»: она прилипает и едет вместе с чтением,
         вместо того чтобы уезжать вверх и теряться.
 
-        Порядок DOM — сначала столбец «как добраться», потом основной текст —
-        выбран НЕ случайно: на телефоне сетки нет, и блоки идут подряд, то
-        есть свой путь остаётся сразу под шапкой (решение владельца 07.09).
-        На широком экране `lg:col-start-2 lg:row-start-1` переносит его
-        вправо, не трогая порядок на телефоне и не создавая второй копии
-        компонента — две копии одного действия уже расходились поведением (#887).
+        Порядок в исходнике — сначала столбец «как добраться» (PlaceOwnRoute
+        выше описания, сторож place-own-route-wired), потом текст. На телефоне
+        сетка одноколоночная, и порядок на экране другой: сначала вводный
+        абзац (владелец 02.12: описание видно на первом экране), потом ссылки
+        пути, потом «Сейчас». На широком экране описание и текст — левая
+        колонка, «как добраться» — правая. Второй копии действий нет (#887).
       */}
-      <div className="mx-auto w-full max-w-3xl px-4 lg:max-w-6xl lg:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:items-start">
+      <div className="mx-auto grid w-full max-w-3xl px-4 lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:items-start lg:px-6">
 
-        {/* Как добраться — правый столбец на широком экране */}
-        <aside className="lg:col-start-2 lg:row-start-1 lg:sticky lg:top-[120px] pt-3 space-y-3">
+        {/* Как добраться — правый столбец на широком экране; на телефоне
+            ниже вводного абзаца (order-2). */}
+        <aside className="order-2 pt-3 space-y-3 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-[120px]">
           {/* Свой рассчитанный автопуть (владелец 07.09: «добавить свой трек на
               место»): до той правки НИ ОДНА ссылка навигации на карточке не
               вела на платформу, обе уходили во внешние навигаторы.
@@ -480,9 +483,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               навигации подряд («Навигация», автопуть, пеший путь, GPX) и ни
               одного слова о самом месте. Элемент один и тот же — вторая копия
               ради второго вида расходится поведением (#887). */}
+          {/* На телефоне эта ссылка — квадрат компаса в PlaceActionBar,
+              рядом с «Проложить путь»: два текстовых действия подряд
+              читались как дубль (владелец 02.12). Здесь остаётся вид
+              широкого экрана, одна ссылка на странице. */}
           <Link
             href={trailLinkForPlace(place)}
-            className="flex items-center gap-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)] lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--bg-card)] lg:px-4 lg:py-2.5 lg:text-[var(--text-primary)] lg:hover:border-[var(--accent)]"
+            className="hidden items-center gap-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)] lg:flex lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--bg-card)] lg:px-4 lg:py-2.5 lg:text-[var(--text-primary)] lg:hover:border-[var(--accent)]"
           >
             <Navigation className="h-4 w-4 text-[var(--accent)]" aria-hidden />
             Пройти сюда с компасом и GPS
@@ -508,11 +515,27 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           <PlaceCoordSource source={place.coordSource} />
         </aside>
 
+        {/* Вводный абзац — на телефоне сразу под шапкой действий, на первом
+            экране. В исходнике ниже PlaceOwnRoute (сторож 07.09). */}
+        <div className="order-1 min-w-0 pt-3 lg:order-none lg:col-start-1 lg:row-start-1">
+          <PlaceDescription
+            name={place.name}
+            essence={place.essence}
+            description={place.description}
+            descriptionSource={place.descriptionSource}
+            descriptionWithdrawn={place.descriptionWithdrawn}
+            hideWithdrawnBanner={hideWithdrawnBanner}
+            byModel={place.descriptionByModel}
+            impression={place.descriptionImpression}
+            placeId={place.id}
+          />
+        </div>
+
         {/* Основной столбец */}
-        <div className="lg:col-start-1 lg:row-start-1 min-w-0">
+        <div className="order-3 min-w-0 lg:order-none lg:col-start-1 lg:row-start-2">
 
           {/* СЕЙЧАС — всё, что меняется день ото дня и решает, ехать ли
-              сегодня. Стоит первым и без него раздела нет вовсе. */}
+              сегодня. На широком экране идёт следом за вводным абзацем. */}
           {hasNow && (
             <Section title="Сейчас">
               {place.realtime && (
@@ -564,18 +587,6 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {/* О МЕСТЕ — что это такое: текст, коренной контекст, показатели. */}
           {hasAbout && (
             <Section title="О месте">
-              <PlaceDescription
-                name={place.name}
-                essence={place.essence}
-                description={place.description}
-                descriptionSource={place.descriptionSource}
-                descriptionWithdrawn={place.descriptionWithdrawn}
-                hideWithdrawnBanner={hideWithdrawnBanner}
-                byModel={place.descriptionByModel}
-                impression={place.descriptionImpression}
-                placeId={place.id}
-              />
-
               {/* Летопись Камчатки: статья об истории места целиком — своей
                   страницей, как справочник рыб (владелец 03.10). */}
               {place.chronicle.length > 0 && (
