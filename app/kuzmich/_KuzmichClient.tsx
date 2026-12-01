@@ -6,6 +6,7 @@ import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import ChatText from '@/components/kuzmich/ChatText';
 import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { bookingTotal } from '@/lib/tours/booking-total';
+import { chatTourPrice } from '@/lib/tours/chat-price';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import Image from 'next/image';
@@ -39,7 +40,9 @@ interface TourCard {
   id: number;
   slug?: string | null;
   title: string;
-  base_price: number;
+  /** Число или null — «цена по запросу»; приводит сервер (lib/ai/booking-intent, #3955). */
+  base_price: number | null;
+  price_unit?: string | null;
   tour_image: string | null;
   operator_name: string;
   /** partners.slug / partners.is_public — страница оператора; закрыта или без адреса — имя текстом (13.10). */
@@ -52,7 +55,8 @@ interface TourCard {
 interface BookingFormData {
   tourId: number;
   tourTitle: string;
-  tourPrice: number;
+  /** null — цены в карточке тура нет: итог называет оператор (#3955). */
+  tourPrice: number | null;
   priceUnit?: string | null;
   duration?: { multi_day_count: number | null; duration_hours: number | null };
   tourImage: string | null;
@@ -116,8 +120,9 @@ export function BookingFormCard({
    */
 
   // Та же сумма, что запишет сервер (reserve.ts) и выставит QR.
-  const total = bookingTotal({
-    basePrice: Number(data.tourPrice),
+  // Цены нет — суммы нет: «0 р.» был бы неправдой (§4.0, #3955).
+  const total = data.tourPrice === null ? null : bookingTotal({
+    basePrice: data.tourPrice,
     priceUnit: data.priceUnit,
     participants,
     duration: data.duration,
@@ -256,7 +261,7 @@ export function BookingFormCard({
         {/* Итог */}
         <div className="flex items-center justify-between text-sm pt-1 border-t border-[var(--border)]">
           <span className="text-[var(--text-muted)]">Итого:</span>
-          <span className="font-semibold text-[var(--text-primary)]">{total} р.</span>
+          <span className="font-semibold text-[var(--text-primary)]">{total === null ? 'назовёт оператор' : `${total} р.`}</span>
         </div>
 
         <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
@@ -300,7 +305,7 @@ function TourMiniCard({ tour }: { tour: TourCard }) {
         </p>
         <p className="text-xs text-[var(--text-muted)] mt-0.5"><OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto" /></p>
         <p className="text-xs font-medium text-[var(--accent)] mt-1">
-          от {tour.base_price.toLocaleString('ru-RU')} ₽
+          {chatTourPrice(tour.base_price, tour.price_unit)}
         </p>
       </div>
       <ExternalLink className="relative z-[2] pointer-events-none w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5 group-hover:text-[var(--accent)] transition-colors" />
@@ -813,7 +818,8 @@ export default function KuzmichClient() {
       <p className="text-center text-xs text-[var(--text-muted)] mt-4">
         Предпочитаете живое общение?{' '}
         <Link href="/request" className="text-[var(--ocean)] hover:underline">Оставьте заявку</Link>
-        {' '}— менеджер перезвонит в течение часа.
+        {/* «Менеджер перезвонит в течение часа» снято (#3955): срока ответа
+            код не держит — строка ровно та, что назвал владелец 28.11. */}
       </p>
     </section>
   );

@@ -17,6 +17,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { detectTourIntent, findRelevantTours } from './booking-intent';
+import { chatTourPrice } from '@/lib/tours/chat-price';
 import { detectEmergency } from '@/lib/safety/sos-detector';
 import { semanticSearch } from './embeddings';
 import { noteSemanticSearchOff, semanticSearchEnabled } from './semantic-search-state';
@@ -363,7 +364,7 @@ export async function buildRAGContext(
     ctx += tours
       .map(
         (t) =>
-          `• "${t.title}" | Оператор: ${t.operator_name} | от ${t.base_price.toLocaleString('ru-RU')} ₽ | vedarai.ru${tourPath(t)}`,
+          `• "${t.title}" | Оператор: ${t.operator_name} | ${chatTourPrice(t.base_price, t.price_unit)} | vedarai.ru${tourPath(t)}`,
       )
       .join('\n');
     // Экзамен 22.10: по этой выборке из 3 туров Кузьмич отвечал «тура

@@ -29,7 +29,8 @@ describe('/kuzmich', () => {
   });
 
   // Слово владельца 28.11: «под чатом оставь только строку "Предпочитаете
-  // живое общение? Оставьте заявку"».
+  // живое общение? Оставьте заявку"». С #3955 — без «менеджер перезвонит в
+  // течение часа»: срока ответа код не держит.
   it('под чатом — одна строка про заявку, единственная ссылка в ней — /request', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: { messages: [] } }))));
     Element.prototype.scrollIntoView = () => {};
@@ -38,7 +39,7 @@ describe('/kuzmich', () => {
     const line = section.lastElementChild as HTMLElement;
     expect(line.tagName).toBe('P');
     expect(line.textContent?.replace(/\s+/g, ' ').trim())
-      .toBe('Предпочитаете живое общение? Оставьте заявку — менеджер перезвонит в течение часа.');
+      .toBe('Предпочитаете живое общение? Оставьте заявку');
     expect([...line.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['/request']);
   });
 

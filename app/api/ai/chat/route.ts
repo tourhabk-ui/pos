@@ -650,7 +650,7 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     if (bookingTriggered && !emergencyNow) {
       const pick = await pickChatBookingTour(rawMessage, tourSuggestions);
       bookingFormTour = pick.tour;
-      if (!pick.tour && tourSuggestions.length === 0) tourSuggestions = pick.candidates.filter((c) => c.base_price > 0);
+      if (!pick.tour && tourSuggestions.length === 0) tourSuggestions = pick.candidates.filter((c) => c.base_price !== null);
     }
     const bookingPrefill = bookingFormTour ? parseChatBookingPrefill(rawMessage) : {};
     // Имя, телефон и согласие уже в реплике — заявку создаём здесь же тем

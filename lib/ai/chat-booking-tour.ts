@@ -14,6 +14,7 @@ import {
   type TourChoice,
 } from '@/lib/kuzmich/tour-availability-tool';
 import type { TourSuggestion } from '@/lib/ai/booking-intent';
+import { priceNumber } from '@/lib/tours/chat-price';
 
 export interface ChatBookingPick {
   /** Тур формы брони; null — однозначного тура нет. */
@@ -28,7 +29,8 @@ export function candidateToSuggestion(c: TourCandidate): TourSuggestion {
     slug: c.slug ?? null,
     title: c.title,
     description: null,
-    base_price: c.base_price == null ? 0 : Number(c.base_price),
+    // Нет цены — null, «цена по запросу», а не ноль (§4.0, #3955).
+    base_price: priceNumber(c.base_price),
     price_unit: c.price_unit,
     multi_day_count: c.multi_day_count ?? null,
     duration_hours: c.duration_hours ?? null,
@@ -79,7 +81,7 @@ export async function pickChatBookingTour(
     // Резолвер слов не нашёл; одна карточка в ходе — она и есть тур.
     if (suggestions.length === 1) return { tour: suggestions[0], candidates: [] };
     const n = narrowToursByText(rawMessage, suggestions);
-    return { tour: n && n.base_price > 0 ? n : null, candidates: [] };
+    return { tour: n && n.base_price !== null ? n : null, candidates: [] };
   }
   const tours = choiceTours(choice);
   if (choice.kind === 'one' || (choice.kind === 'seller' && tours.length === 1)) {
@@ -94,7 +96,7 @@ export async function pickChatBookingTour(
   // Несколько туров — сужаем по словам реплики и месяцу даты (ретест 01.11:
   // «зимнюю рыбалку 15.11» → 36 «ноябрь — январь», не 37 и не осенняя).
   const narrowed = narrowToursByText(rawMessage, cands.length ? cands : suggestions);
-  if (narrowed && narrowed.base_price > 0) return { tour: narrowed, candidates: [] };
+  if (narrowed && narrowed.base_price !== null) return { tour: narrowed, candidates: [] };
   return { tour: null, candidates: cands };
 }
 

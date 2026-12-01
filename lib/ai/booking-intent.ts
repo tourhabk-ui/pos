@@ -12,6 +12,7 @@ import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { compareTourOffers, offerOrderDay } from '@/lib/tours/offer-order';
 import { namesVehicle } from '@/lib/ai/vehicle-words';
+import { priceNumber } from '@/lib/tours/chat-price';
 
 export interface TourSuggestion {
   id: number;
@@ -19,7 +20,12 @@ export interface TourSuggestion {
   slug: string | null;
   title: string;
   description: string | null;
-  base_price: number;
+  /**
+   * Цена числом или null — «цена по запросу» (#3955). База отдаёт NUMERIC
+   * строкой "18000.00": её приводит withPriceNumber при чтении, а не каждый
+   * компонент («от 18000.00 ₽» в чате сайта, разбор 30.11).
+   */
+  base_price: number | null;
   /** За что стоит base_price — нужно форме брони в чате (lib/tours/booking-total). */
   price_unit: string | null;
   multi_day_count: number | null;
@@ -38,6 +44,11 @@ export interface TourSuggestion {
   any_day_open?: boolean | null;
   /** Совпало ли с местом, названным в вопросе (релевантность). */
   place_hit?: boolean | null;
+}
+
+/** Строка тура из базы → карточка: цена числом или null (lib/tours/chat-price). */
+export function withPriceNumber<T extends { base_price: unknown }>(row: T): Omit<T, 'base_price'> & { base_price: number | null } {
+  return { ...row, base_price: priceNumber(row.base_price) };
 }
 
 // Keywords that signal the user wants to find / book something concrete
@@ -321,10 +332,10 @@ async function findRelevantToursUncached(
            AND ot.title ILIKE $1`,
         [`%${rawText.split(' ').slice(0, 3).join('%')}%`],
       );
-      return pickToursForMessage(rawText, suggestionOrder(fallback.rows).slice(0, candidates), limit);
+      return pickToursForMessage(rawText, suggestionOrder(fallback.rows.map(withPriceNumber)).slice(0, candidates), limit);
     }
 
-    return pickToursForMessage(rawText, suggestionOrder(result.rows).slice(0, candidates), limit);
+    return pickToursForMessage(rawText, suggestionOrder(result.rows.map(withPriceNumber)).slice(0, candidates), limit);
   } catch (e) {
     // Подсказки туров необязательны для ответа, но отказ — в лог (§4.0).
     console.error('[booking-intent] подбор туров не выполнен', {
@@ -356,7 +367,7 @@ export async function findToursByIds(ids: readonly string[]): Promise<TourSugges
        WHERE ${publicTourSql('ot')} AND ot.id = ANY($1::int[])`,
       [nums],
     );
-    const byId = new Map(rows.map((r) => [Number(r.id), r]));
+    const byId = new Map(rows.map((r) => [Number(r.id), withPriceNumber(r)]));
     return nums.flatMap((n) => {
       const r = byId.get(n);
       return r ? [r] : [];

@@ -20,6 +20,7 @@ import { tourPath } from '@/lib/tours/tour-url';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
+import { chatTourPrice } from '@/lib/tours/chat-price';
 
 // Страницы где виджет не нужен
 const HIDDEN_PATHS = ['/', '/kuzmich', '/hub/admin', '/hub/operator', '/planning', '/ai-assistant', '/sos', '/register', '/safety/offline'];
@@ -27,7 +28,9 @@ const HIDDEN_PATHS = ['/', '/kuzmich', '/hub/admin', '/hub/operator', '/planning
 interface BookingFormData {
   tourId: number;
   tourTitle: string;
-  tourPrice: number;
+  /** null — цены в карточке тура нет (#3955). */
+  tourPrice: number | null;
+  priceUnit?: string | null;
   tourImage: string | null;
   operatorName: string;
 }
@@ -36,7 +39,8 @@ interface Message {
   role: 'user' | 'assistant';
   content: string;
   imagePreview?: string;
-  tours?: { id: number; slug?: string | null; title: string; base_price: number; tour_image: string | null; operator_name: string }[];
+  /** base_price — число или null («цена по запросу»), приводит сервер (#3955). */
+  tours?: { id: number; slug?: string | null; title: string; base_price: number | null; price_unit?: string | null; tour_image: string | null; operator_name: string }[];
   bookingForm?: BookingFormData;
   bookingConfirmed?: { id: number };
   sources?: AnswerSource[];     // источники ответа (#3412, п. 1)
@@ -143,7 +147,7 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
       className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 flex flex-col gap-2">
       <div className="flex flex-col gap-0.5">
         <p className="text-xs font-semibold text-[var(--text-primary)] leading-tight">{data.tourTitle}</p>
-        <p className="text-xs text-[var(--accent)]">от {data.tourPrice.toLocaleString('ru-RU')} ₽/чел</p>
+        <p className="text-xs text-[var(--accent)]">{chatTourPrice(data.tourPrice, data.priceUnit)}</p>
       </div>
       <input required value={name} onChange={e => setName(e.target.value)}
         placeholder="Ваше имя"
@@ -529,7 +533,7 @@ export default function KuzmichWidget() {
                       }
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent)]">{t.title}</p>
-                        <p className="text-xs text-[var(--accent)]">от {t.base_price.toLocaleString('ru-RU')} ₽</p>
+                        <p className="text-xs text-[var(--accent)]">{chatTourPrice(t.base_price, t.price_unit)}</p>
                       </div>
                     </Link>
                   ))}
