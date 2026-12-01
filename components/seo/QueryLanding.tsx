@@ -27,7 +27,7 @@ import { CHRONICLE_ARTICLES } from '@/lib/chronicle/articles';
 import type { ParkListItem } from '@/lib/parks/list';
 import { OFFER_ORDER_NOTE } from '@/lib/tours/offer-order';
 import { landingFaq } from '@/lib/seo/query-landing-faq';
-import { landingDates, landingDuration, landingJsonLd, landingLead, landingPrice, landingSeason, type LandingSummary } from '@/lib/seo/query-landing-view';
+import { fishingCalendarLine, fishingLead, landingDates, landingDuration, landingJsonLd, landingLead, landingPrice, landingSeason, type LandingSummary } from '@/lib/seo/query-landing-view';
 import { CharterPriceList } from '@/components/transfers/CharterPriceList';
 import { carrierPagePath, charterOrderPath, type CharterState } from '@/lib/transfers/charter-format';
 
@@ -102,7 +102,9 @@ export function QueryLandingView({ landing, tours, parks = [], charter = null, s
   /** Гид над витриной (хаб Сыщика, lib/landings) — после шапки и ссылок «По теме». */
   guide?: ReactNode;
 }) {
-  const lead = landingLead(landing, summary);
+  const fishing = landing.key === 'ru-fishing';
+  const lead = fishing ? fishingLead(landing, summary) : landingLead(landing, summary);
+  const calendar = fishing && summary ? fishingCalendarLine(summary) : null;
   const closure = landingClosure(landing.key);
   // Вопросы с ответом из туров страницы — и на экране, и в разметке одни.
   const faq = landingFaq(landing, transferOrTours(landing, tours), summary?.nearest ?? null);
@@ -118,7 +120,17 @@ export function QueryLandingView({ landing, tours, parks = [], charter = null, s
         <header className="space-y-3">
           <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>{landing.h1}</h1>
           {lead && <p className="text-base" style={{ color: 'var(--text-primary)' }} data-landing-lead>{lead}</p>}
-          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{landing.intro}</p>
+          {calendar && <p className="text-base" style={{ color: 'var(--text-primary)' }} data-landing-calendar>{calendar}</p>}
+          {fishing ? (
+            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+              {landing.intro}{' '}
+              Подробнее — <Link className="underline" style={{ color: 'var(--ocean)' }} href="/fish">виды рыбы, сезоны и правила</Link>
+              {' '}и{' '}
+              <Link className="underline" style={{ color: 'var(--ocean)' }} href="/hub/fishing">рыболовные туры с датами</Link>.
+            </p>
+          ) : (
+            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{landing.intro}</p>
+          )}
         </header>
 
         {closure && <ClosureNotice closure={closure} />}
@@ -228,6 +240,16 @@ export function QueryLandingView({ landing, tours, parks = [], charter = null, s
             ))}
           </dl>
         </section>
+
+        {fishing && (
+          <section className="space-y-2 text-sm" data-fishing-see-also>
+            <h2 className="ds-h2">Смотрите также</h2>
+            <ul className="space-y-1">
+              <li><Link className="underline" style={{ color: 'var(--ocean)' }} href="/hub/fishing">Рыболовные туры с датами</Link></li>
+              <li><Link className="underline" style={{ color: 'var(--ocean)' }} href="/fish">Виды рыбы, сезоны и правила</Link></li>
+            </ul>
+          </section>
+        )}
 
         <footer className="text-sm space-x-3" style={{ color: 'var(--text-secondary)' }}>
           <span>{ui.more}:</span>

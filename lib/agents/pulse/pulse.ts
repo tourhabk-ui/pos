@@ -1,0 +1,514 @@
+/**
+ * «Пульс Ведара» — один список «что сломано / чего нет» на странице
+ * «AI и автоматизации» (решение владельца «чтоб Ведар жил сам и развивался»).
+ *
+ * Это первый шаг петли самоулучшения, её «глаза»: Ведар сам собирает уже
+ * существующие сигналы в одну таблицу из семи строк. Ничего не меняет на сайте,
+ * не зовёт модель, не пишет в базу и никому ничего не отправляет.
+ *
+ * Только числа. Ни текстов туристов, ни сообщений ошибок, ни адресов, ни
+ * названий туров и компаний, ни имён и хэшей посетителей — ни в ответе, ни в
+ * логах, ни в кэше. Ключи агентов реестра (`scout-digest` и т. п.) — не ПД.
+ *
+ * «Нет данных» и 0 — разные исходы (§4.0): источник не прочитан — `value: null`
+ * и запись в `unavailable`, нулём он не показывается. Перепись с нулевым входом
+ * (вариантов маршрутов парков нет, туров на витрине нет, истории прогонов нет)
+ * — тоже «нет данных», а не «всё хорошо».
+ *
+ * Модуль чистый (без пула БД): его типы и форматтеры импортирует клиент
+ * панели. Чтение с таймаутом и точками сохранения — в `pulse-read.ts`.
+ * Сторож: tests/unit/vedar-pulse.test.ts.
+ */
+
+import { CRON_REGISTRY } from '@/lib/agents/cron-registry';
+import { findFruitlessCrons, FRUITLESS_RUNS_THRESHOLD, type CronOutcomeRow } from '@/lib/agents/cron-fruitless';
+import { SKIP_REASON_LABELS } from '@/lib/agents/scout-skip-reasons';
+import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
+
+/** Потолок одного запроса пульса: пул общий с SOS и оплатой. */
+export const PULSE_STATEMENT_TIMEOUT_MS = 3_000;
+
+/** Сколько последних прогонов каждого агента читает источник 7 — как сторож бесплодных кронов. */
+export const FRUITLESS_HISTORY_PER_AGENT = FRUITLESS_RUNS_THRESHOLD * 8;
+
+export type PulseKey =
+  | 'kuzmich'
+  | 'client_errors'
+  | 'partner_sites'
+  | 'park_status'
+  | 'tour_seasons'
+  | 'traffic'
+  | 'fruitless_agents';
+
+export interface PulseValue {
+  /** Главное число строки; у traffic — просмотры людей за 7 дней. */
+  primary: number;
+  /** Справочные части, порядок как в задании. */
+  parts: Array<{ label: string; value: number }>;
+  /** Только kuzmich и traffic: то же число за прошлые 7 дней; pct null при prev = 0. */
+  change?: { prev: number; pct: number | null };
+  /** Только fruitless_agents: ключ реестра и причина подписью. */
+  keys?: Array<{ key: string; reason: string }>;
+}
+
+export interface PulseSignal {
+  key: PulseKey;
+  label: string;
+  /** Подпись окна. У разных источников она разная. */
+  window: string;
+  source_table: string;
+  writer_agent: string | null;
+  /** null — «нет данных»: источник не прочитан или перепись без входа. */
+  value: PulseValue | null;
+}
+
+/** Отказ источника: SQLSTATE, `no_rows` или `compute_error`. Текста ошибки нет. */
+export interface PulseFailure {
+  source: PulseKey;
+  code: string;
+}
+
+export interface PulseSourceSpec {
+  key: PulseKey;
+  label: string;
+  window: string;
+  source_table: string;
+  writer_agent: string | null;
+  /** `season` — перепись сезонов туров: запрос и разбор живут в pulse-read. */
+  kind: 'sql' | 'season';
+  sql: string | null;
+  /** Значения запроса — вторым аргументом, текст запроса из кода. */
+  params: () => unknown[];
+}
+
+const W7 = `NOW() - INTERVAL '7 days'`;
+const W14 = `NOW() - INTERVAL '14 days'`;
+
+/**
+ * 1. Кузьмич: отказы модели и ответы без опоры в данных. Отбор как в BASE
+ * переписи качества Кузьмича (`type = 'outcome' AND agent_id = 'kuzmich'`),
+ * без CTE. Балл живёт в заголовке записи («Оценка ответа: 7/10») — он читается
+ * только внутри FILTER, сам заголовок не выбирается.
+ */
+export const KUZMICH_SQL = `
+SELECT COUNT(*) FILTER (WHERE created_at > ${W7})::int AS outcomes_7,
+       COUNT(*) FILTER (WHERE created_at > ${W7} AND metadata->>'outcome_kind' = 'refusal')::int AS refusals_7,
+       COUNT(*) FILTER (WHERE created_at > ${W7} AND metadata->>'grounding' = 'ungrounded')::int AS ungrounded_7,
+       COUNT(*) FILTER (WHERE created_at > ${W7}
+                          AND substring(title from 'Оценка ответа: ([0-9]+)/10')::int < 6)::int AS low_7,
+       COUNT(*) FILTER (WHERE created_at <= ${W7} AND metadata->>'outcome_kind' = 'refusal')::int AS refusals_prev,
+       COUNT(*) FILTER (WHERE created_at <= ${W7} AND metadata->>'grounding' = 'ungrounded')::int AS ungrounded_prev
+  FROM agent_knowledge
+ WHERE type = 'outcome' AND agent_id = 'kuzmich'
+   AND created_at > ${W14}`;
+
+/**
+ * 2. Ошибки в браузере: отпечатки, встреченные за 7 дней и не встреченные в
+ * предыдущие 23 (хранение — 30 дней). Фильтр людей общий для обоих окон:
+ * отпечаток, раньше встреченный только у себя или у бота, считается новым.
+ * Фильтр написан без псевдонима: внутри NOT EXISTS он относится к `prev`,
+ * снаружи — к `ce` (ближайший FROM), а сторож своих посещений
+ * (tests/unit/self-visits-separated.test.ts) узнаёт пару флагов по тексту.
+ */
+export const CLIENT_ERRORS_SQL = `
+SELECT COUNT(*)::int AS events_7,
+       COUNT(DISTINCT ce.fingerprint)::int AS fingerprints_7,
+       COUNT(DISTINCT ce.fingerprint) FILTER (WHERE NOT EXISTS (
+         SELECT 1
+           FROM client_errors prev
+          WHERE prev.fingerprint = ce.fingerprint
+            AND is_bot = FALSE AND is_self = FALSE
+            AND prev.created_at > NOW() - INTERVAL '30 days'
+            AND prev.created_at <= ${W7}
+       ))::int AS new_fingerprints_7
+  FROM client_errors ce
+ WHERE is_bot = FALSE AND is_self = FALSE
+   AND ce.created_at > ${W7}`;
+
+/**
+ * 3. Сайты партнёров: события перехода за 7 дней, а не текущее состояние.
+ * `gone` пишется один раз (повтор уже `quiet`), `failing` — второй отказ
+ * подряд. Сами адреса, тексты и разницы не выбираются.
+ */
+export const PARTNER_SITES_SQL = `
+SELECT COUNT(DISTINCT url) FILTER (WHERE event = 'changed')::int AS changed,
+       COUNT(DISTINCT url) FILTER (WHERE event = 'gone')::int AS gone,
+       COUNT(DISTINCT url) FILTER (WHERE event = 'failing')::int AS failing
+  FROM partner_page_snapshots
+ WHERE checked_at > ${W7}
+   AND event IN ('changed', 'gone', 'failing')`;
+
+/**
+ * 4. Статусы маршрутов парков: «не проверено» — статуса нет, время чтения не
+ * записано или старше порога свежести. «Закрыт среди свежих» — только справка:
+ * летние варианты зимой закрыты законно. Порог — параметром $1.
+ */
+export const PARK_STATUS_SQL = `
+SELECT COUNT(*)::int AS variants_total,
+       COUNT(*) FILTER (WHERE status IS NULL
+                           OR status_read_at IS NULL
+                           OR status_read_at < NOW() - make_interval(hours => $1::int))::int AS unchecked,
+       COUNT(*) FILTER (WHERE status = 'closed'
+                          AND status_read_at >= NOW() - make_interval(hours => $1::int))::int AS closed_fresh
+  FROM park_approved_routes`;
+
+/** 6. Просмотры людей: тот же фильтр, что у переписи посещений (`is_bot` и `is_self`). */
+export const TRAFFIC_SQL = `
+SELECT COUNT(*) FILTER (WHERE created_at > ${W7})::int AS views_7,
+       COUNT(*) FILTER (WHERE created_at <= ${W7})::int AS views_prev
+  FROM page_views
+ WHERE is_bot = FALSE AND is_self = FALSE
+   AND created_at > ${W14}`;
+
+/**
+ * 7. История прогонов агентов реестра — той же формы, что у сторожа бесплодных
+ * кронов в watchdog. Только четыре колонки: подробность прогона и причины
+ * пустоты (`detail`, `empty_reasons`) не выбираются — там имена лент.
+ * $1 — ключи agent_id из реестра, $2 — сколько последних прогонов на агента.
+ */
+export const FRUITLESS_SQL = `
+SELECT h.agent_id, h.status, h.ended_at::text AS ended_at, h.skip_reason
+  FROM (
+    SELECT agent_id, status, ended_at,
+           COALESCE(metadata->>'skip_reason', metadata->>'digest_skip_reason') AS skip_reason,
+           ROW_NUMBER() OVER (PARTITION BY agent_id ORDER BY ended_at DESC) AS rn
+      FROM agent_run_history
+     WHERE agent_id = ANY($1::text[]) AND ended_at IS NOT NULL
+  ) h
+ WHERE h.rn <= $2::int`;
+
+/** Ключи agent_id реестра — без записей, которые не пишут в журнал. */
+export function registryAgentIds(): string[] {
+  return CRON_REGISTRY.map((e) => e.agentId).filter((id): id is string => id !== null);
+}
+
+/** Семь источников по порядку задания. */
+export const PULSE_SOURCES: readonly PulseSourceSpec[] = Object.freeze([
+  {
+    key: 'kuzmich',
+    label: 'Кузьмич: отказы и ответы без опоры',
+    window: '7 дней против прошлых 7',
+    source_table: 'agent_knowledge',
+    writer_agent: null,
+    kind: 'sql',
+    sql: KUZMICH_SQL,
+    params: () => [],
+  },
+  {
+    key: 'client_errors',
+    label: 'Ошибки в браузере: новые',
+    window: 'новые за 7 дней (против прошлых 23)',
+    source_table: 'client_errors',
+    writer_agent: null,
+    kind: 'sql',
+    sql: CLIENT_ERRORS_SQL,
+    params: () => [],
+  },
+  {
+    key: 'partner_sites',
+    label: 'Сайты партнёров: стало за 7 дней',
+    window: 'стало за 7 дней',
+    source_table: 'partner_page_snapshots',
+    writer_agent: 'partner-site-watch',
+    kind: 'sql',
+    sql: PARTNER_SITES_SQL,
+    params: () => [],
+  },
+  {
+    key: 'park_status',
+    label: 'Статусы маршрутов парков: не проверено',
+    window: `сейчас (свежесть ${PARK_STATUS_FRESH_HOURS} ч)`,
+    source_table: 'park_approved_routes',
+    writer_agent: 'park-route-status',
+    kind: 'sql',
+    sql: PARK_STATUS_SQL,
+    params: () => [PARK_STATUS_FRESH_HOURS],
+  },
+  {
+    key: 'tour_seasons',
+    label: 'Туры: заявка на любую дату',
+    window: 'сейчас (на сегодня по Камчатке)',
+    source_table: 'operator_tours',
+    writer_agent: null,
+    kind: 'season',
+    sql: null,
+    params: () => [],
+  },
+  {
+    key: 'traffic',
+    label: 'Просмотры людей',
+    window: '7 дней против прошлых 7',
+    source_table: 'page_views',
+    writer_agent: null,
+    kind: 'sql',
+    sql: TRAFFIC_SQL,
+    params: () => [],
+  },
+  {
+    key: 'fruitless_agents',
+    label: 'Агенты идут, но не доводят дело',
+    window: `последние ${FRUITLESS_HISTORY_PER_AGENT} прогона каждого агента`,
+    source_table: 'agent_run_history',
+    writer_agent: null,
+    kind: 'sql',
+    sql: FRUITLESS_SQL,
+    params: () => [registryAgentIds(), FRUITLESS_HISTORY_PER_AGENT],
+  },
+]);
+
+/** Ключи сигналов-проблем: у traffic «проблемы» нет, порог не придумывается. */
+const PROBLEM_KEYS: ReadonlySet<PulseKey> = new Set<PulseKey>([
+  'kuzmich', 'client_errors', 'partner_sites', 'park_status', 'tour_seasons', 'fruitless_agents',
+]);
+
+// ── Разбор строк ───────────────────────────────────────────────────────────
+
+/** Поле агрегата → целое. Не число — исключение: у источника будет compute_error. */
+function count(row: Record<string, unknown>, field: string): number {
+  const raw = row[field];
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+    throw new Error(`поле ${field}: не целое неотрицательное число`);
+  }
+  return n;
+}
+
+/** Агрегат без GROUP BY отдаёт ровно одну строку; иначе разбирать нечего. */
+function onlyRow(rows: readonly unknown[]): Record<string, unknown> {
+  const row = rows[0];
+  if (rows.length !== 1 || typeof row !== 'object' || row === null) {
+    throw new Error(`агрегат вернул ${rows.length} строк вместо одной`);
+  }
+  return row as Record<string, unknown>;
+}
+
+/** Изменение против прошлого окна: целый процент; при prev = 0 сравнивать не с чем. */
+export function changeOf(cur: number, prev: number): { prev: number; pct: number | null } {
+  return { prev, pct: prev === 0 ? null : Math.round(((cur - prev) / prev) * 100) };
+}
+
+/**
+ * Разбор строк источника в значение. null — перепись без входа («нет данных»,
+ * в `unavailable` — `no_rows`). Исключение — `compute_error` только у этого
+ * источника.
+ */
+export type PulseParser = (rows: readonly unknown[], nowMs: number) => PulseValue | null;
+
+export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons'>, PulseParser>> = Object.freeze({
+  kuzmich: (rows) => {
+    const r = onlyRow(rows);
+    const primary = count(r, 'refusals_7') + count(r, 'ungrounded_7');
+    const prev = count(r, 'refusals_prev') + count(r, 'ungrounded_prev');
+    return {
+      primary,
+      parts: [
+        { label: 'исходов', value: count(r, 'outcomes_7') },
+        { label: 'отказов', value: count(r, 'refusals_7') },
+        { label: 'без опоры', value: count(r, 'ungrounded_7') },
+        { label: 'оценка ниже 6', value: count(r, 'low_7') },
+      ],
+      change: changeOf(primary, prev),
+    };
+  },
+  client_errors: (rows) => {
+    const r = onlyRow(rows);
+    return {
+      primary: count(r, 'new_fingerprints_7'),
+      parts: [
+        { label: 'событий', value: count(r, 'events_7') },
+        { label: 'разных отпечатков', value: count(r, 'fingerprints_7') },
+      ],
+    };
+  },
+  partner_sites: (rows) => {
+    const r = onlyRow(rows);
+    const changed = count(r, 'changed');
+    const gone = count(r, 'gone');
+    const failing = count(r, 'failing');
+    return {
+      primary: changed + gone + failing,
+      parts: [
+        { label: 'изменились', value: changed },
+        { label: 'пропали', value: gone },
+        { label: 'не открываются второй раз подряд', value: failing },
+      ],
+    };
+  },
+  park_status: (rows) => {
+    const r = onlyRow(rows);
+    const total = count(r, 'variants_total');
+    // Вариантов нет — это не «не проверено: 0», а перепись без входа.
+    if (total === 0) return null;
+    return {
+      primary: count(r, 'unchecked'),
+      parts: [
+        { label: 'вариантов всего', value: total },
+        { label: 'закрыт среди свежих', value: count(r, 'closed_fresh') },
+      ],
+    };
+  },
+  traffic: (rows) => {
+    const r = onlyRow(rows);
+    const views = count(r, 'views_7');
+    return { primary: views, parts: [], change: changeOf(views, count(r, 'views_prev')) };
+  },
+  fruitless_agents: (rows, nowMs) => {
+    // История пуста — не «все доводят дело», а судить не о чем.
+    if (rows.length === 0) return null;
+    const history: CronOutcomeRow[] = rows.map((raw) => {
+      if (typeof raw !== 'object' || raw === null) throw new Error('строка истории не объект');
+      const r = raw as Record<string, unknown>;
+      if (typeof r.agent_id !== 'string' || typeof r.status !== 'string' || typeof r.ended_at !== 'string') {
+        throw new Error('строка истории без agent_id, status или ended_at');
+      }
+      if (!Number.isFinite(Date.parse(r.ended_at))) throw new Error('ended_at не читается как время');
+      const skip = r.skip_reason;
+      if (skip !== null && skip !== undefined && typeof skip !== 'string') throw new Error('skip_reason не строка');
+      return { agent_id: r.agent_id, status: r.status, ended_at: r.ended_at, skip_reason: skip ?? null };
+    });
+    const found = findFruitlessCrons(CRON_REGISTRY, history, nowMs);
+    return {
+      primary: found.length,
+      parts: [],
+      keys: found.map((c) => ({ key: c.key, reason: skipReasonLabel(c.dominantReason) })),
+    };
+  },
+});
+
+/**
+ * Перепись сезонов → значение. В сигнал идут только два числа; массивы туров
+ * отбрасываются вызывающим сразу после разбора. Туров на витрине нет — «нет
+ * данных», а не «всё хорошо» (как в самой переписи).
+ */
+export function seasonValue(census: { tours_total: number; accepts_any_date_total: number }): PulseValue | null {
+  const total = census.tours_total;
+  const anyDate = census.accepts_any_date_total;
+  if (!Number.isInteger(total) || total < 0 || !Number.isInteger(anyDate) || anyDate < 0) {
+    throw new Error('перепись сезонов вернула не числа');
+  }
+  if (total === 0) return null;
+  return { primary: anyDate, parts: [{ label: 'туров на витрине', value: total }] };
+}
+
+/** Причина пропуска подписью; нет подписи — сам код; null — не записана. */
+export function skipReasonLabel(code: string | null): string {
+  if (code === null) return 'причина не записана';
+  return SKIP_REASON_LABELS[code] ?? code;
+}
+
+/** Строка сигнала: метаданные источника и значение (или «нет данных»). */
+export function signalOf(spec: PulseSourceSpec, value: PulseValue | null): PulseSignal {
+  return {
+    key: spec.key,
+    label: spec.label,
+    window: spec.window,
+    source_table: spec.source_table,
+    writer_agent: spec.writer_agent,
+    value,
+  };
+}
+
+/**
+ * Порядок строк: проблемы с главным числом больше нуля — по убыванию; затем
+ * проблемы с нулём; затем просмотры людей; в конце «нет данных». При равенстве
+ * — порядок задания. Других порогов «плохо / хорошо» нет.
+ */
+export function sortPulseSignals(signals: readonly PulseSignal[]): PulseSignal[] {
+  const order = new Map(PULSE_SOURCES.map((s, i) => [s.key, i]));
+  const group = (s: PulseSignal): number => {
+    if (s.value === null) return 3;
+    if (!PROBLEM_KEYS.has(s.key)) return 2;
+    return s.value.primary > 0 ? 0 : 1;
+  };
+  return [...signals].sort((a, b) => {
+    const ga = group(a);
+    const gb = group(b);
+    if (ga !== gb) return ga - gb;
+    if (ga === 0 && a.value && b.value && a.value.primary !== b.value.primary) {
+      return b.value.primary - a.value.primary;
+    }
+    return (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0);
+  });
+}
+
+// ── Форматтеры (клиент) ────────────────────────────────────────────────────
+
+export const NO_DATA = 'нет данных';
+
+/** Главное число или честное «нет данных» — ноль не подменяет отсутствие источника. */
+export function formatPulseValue(value: PulseValue | null): string {
+  return value === null ? NO_DATA : String(value.primary);
+}
+
+/** Процент со знаком: «+12 %», «−50 %», «0 %»; без прошлого окна — «не с чем сравнить». */
+export function formatPct(pct: number | null): string {
+  if (pct === null) return 'не с чем сравнить';
+  if (pct > 0) return `+${pct} %`;
+  if (pct < 0) return `−${Math.abs(pct)} %`;
+  return '0 %';
+}
+
+/** «было 10 · +20 %»: то же число за прошлое окно и изменение. */
+export function formatChange(change: { prev: number; pct: number | null }): string {
+  return `было ${change.prev} · ${formatPct(change.pct)}`;
+}
+
+/**
+ * Части строкой: «исходов: 12 · отказов: 3». Двоеточие — потому что подпись
+ * может кончаться числом («оценка ниже 6: 2»), и без него число сливалось бы
+ * с подписью.
+ */
+export function formatParts(parts: ReadonlyArray<{ label: string; value: number }>): string {
+  return parts.map((p) => `${p.label}: ${p.value}`).join(' · ');
+}
+
+/** Источник строкой: таблица и, если есть, ключ агента реестра, который её пишет. */
+export function formatSource(signal: Pick<PulseSignal, 'source_table' | 'writer_agent'>): string {
+  return signal.writer_agent ? `${signal.source_table} · пишет ${signal.writer_agent}` : signal.source_table;
+}
+
+/** Почему источник без значения — словами; код SQLSTATE остаётся рядом для разбора. */
+export function failureWords(code: string): string {
+  if (code === '42P01' || code === '42703') return 'таблица или колонка не найдена';
+  if (code === '57014') return `не ответил за ${PULSE_STATEMENT_TIMEOUT_MS / 1000} с`;
+  if (code === 'no_rows') return 'перепись без входа — судить не о чем';
+  if (code === 'compute_error') return 'строки не разобрались';
+  return `не прочитан (${code})`;
+}
+
+/** Адрес запроса блока: при монтировании — без fresh, по кнопке «Обновить» — с fresh. */
+export function pulseUrl(refreshToken: number): string {
+  return refreshToken > 0 ? '/api/admin/agents/pulse?fresh=1' : '/api/admin/agents/pulse';
+}
+
+export interface PulseResponseBody {
+  success?: boolean;
+  measured_at?: string;
+  cached?: boolean;
+  code?: string;
+  unavailable?: PulseFailure[];
+  signals?: PulseSignal[];
+}
+
+/** Что рисует блок по ответу роута. */
+export type PulseView =
+  | { kind: 'loading' }
+  | { kind: 'down'; code: string | null; signals: PulseSignal[]; unavailable: PulseFailure[]; measured_at: string | null }
+  | { kind: 'ok'; signals: PulseSignal[]; unavailable: PulseFailure[]; measured_at: string | null };
+
+/**
+ * «Пульс недоступен» — и при ответе не-200 (нет соединения, транзакции), и при
+ * 200, когда все семь источников без значения. Иначе — таблица.
+ */
+export function pulseViewOf(status: number, body: PulseResponseBody | null): PulseView {
+  const signals = Array.isArray(body?.signals) ? body!.signals : [];
+  const unavailable = Array.isArray(body?.unavailable) ? body!.unavailable : [];
+  const measured_at = typeof body?.measured_at === 'string' ? body!.measured_at : null;
+  if (status !== 200 || body?.success !== true || signals.length === 0) {
+    return { kind: 'down', code: typeof body?.code === 'string' ? body!.code : `HTTP ${status}`, signals, unavailable, measured_at };
+  }
+  if (signals.every((s) => s.value === null)) {
+    return { kind: 'down', code: null, signals, unavailable, measured_at };
+  }
+  return { kind: 'ok', signals, unavailable, measured_at };
+}

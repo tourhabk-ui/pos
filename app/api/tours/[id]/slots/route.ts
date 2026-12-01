@@ -18,16 +18,27 @@ import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 
 export const dynamic = 'force-dynamic';
 
+/** SQLSTATE ошибки pg или null — для строки в журнале (§4.0). */
+function sqlstateOf(err: unknown): string | null {
+  if (typeof err !== 'object' || err === null) return null;
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'string' ? code : null;
+}
+
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  // Какой запрос шёл, когда случился сбой: журнал называет его (#3990).
+  let step: 'visibility' | 'dates' = 'visibility';
+  let tourIdForLog: number | null = null;
   try {
     // Next 15: params — Promise; синхронное чтение предупреждает сейчас и
     // ломается в следующей мажорной (#1780).
     const { id } = await params;
     const tourId = parseInt(id, 10);
     if (!tourId) return NextResponse.json({ success: false, error: 'Invalid id' }, { status: 400 });
+    tourIdForLog = tourId;
 
     // Сам тур обязан быть на витрине. До этой правки даты отдавались по ЛЮБОМУ
     // id — черновик оператора, снятый с витрины тур, удалённый, — и календарь
@@ -45,6 +56,7 @@ export async function GET(
       return NextResponse.json({ success: false, error: 'Тур не найден' }, { status: 404 });
     }
 
+    step = 'dates';
     const { rows } = await pool.query(
       `SELECT
          ta.date::text AS date,
@@ -73,7 +85,17 @@ export async function GET(
     );
 
     return NextResponse.json({ success: true, slots: rows });
-  } catch {
+  } catch (err) {
+    // Сбой не глушится (§4.0, #3990): ответ 500 этот роут отдаёт сам, поэтому
+    // onRequestError и /api/cron/prod-errors его не видят — строка здесь
+    // единственный след. Ожидание соединения с базой (lib/db-pool) видно по
+    // тексту «timeout exceeded when trying to connect».
+    console.error('[tours/slots] свободные даты не прочитаны', {
+      step,
+      tourId: tourIdForLog,
+      sqlstate: sqlstateOf(err),
+      message: err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
+    });
     return NextResponse.json({ success: false, error: 'Ошибка загрузки дат' }, { status: 500 });
   }
 }

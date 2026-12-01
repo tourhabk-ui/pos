@@ -16,19 +16,24 @@
  *
  * Срок только СОКРАЩАЕТСЯ (`LEAST`): продлевать здесь нечего, продление —
  * дело повторной публикации (saveEvent).
+ *
+ * И не ниже срока, названного словами в тексте («до вечера 1 декабря», «по
+ * 2 декабря» — `untilWarningEnd`, 01.12): пост «на 30 ноября … сохранится до
+ * вечера 1 декабря» классификатор продлил до 1 декабря, и проход не должен
+ * срезать его обратно до 30-го. Текст — заголовок и записанное описание.
  */
 
-import { datedWarningEnd, DATED_WARNING_TYPES } from '@/lib/safety/dated-warning';
+import { datedWarningEnd, DATED_WARNING_TYPES, untilWarningEnd } from '@/lib/safety/dated-warning';
 import type { QueryFn } from '@/lib/services/safety/alert-prune';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 
-interface Row { id: string; title: string | null; created_at: Date | string | null; expires_at: Date | string | null }
+interface Row { id: string; title: string | null; description: string | null; created_at: Date | string | null; expires_at: Date | string | null }
 
 export interface DatedCapResult { checked: number; capped: number }
 
 export async function capDatedWarnings(query: QueryFn): Promise<DatedCapResult> {
   const res = await query<Row>(
-    `SELECT id::text, title, created_at, expires_at
+    `SELECT id::text, title, description, created_at, expires_at
        FROM external_alerts
       WHERE expires_at > ${UTC_WALL_NOW_SQL}
         AND alert_type = ANY($1::text[])`,
@@ -39,8 +44,11 @@ export async function capDatedWarnings(query: QueryFn): Promise<DatedCapResult> 
   const ends: string[] = [];
   for (const row of res.rows) {
     if (!row.title || row.created_at == null || row.expires_at == null) continue;
-    const end = datedWarningEnd(row.title, new Date(row.created_at));
-    if (!end) continue;
+    const created = new Date(row.created_at);
+    const named = datedWarningEnd(row.title, created);
+    if (!named) continue;
+    const until = untilWarningEnd(`${row.title}\n${row.description ?? ''}`, created);
+    const end = until && until.getTime() > named.getTime() ? until : named;
     if (end.getTime() >= new Date(row.expires_at).getTime()) continue;
     ids.push(row.id);
     ends.push(end.toISOString());

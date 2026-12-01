@@ -7,6 +7,7 @@ import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { RecontactConsentCheckbox } from '@/components/legal/RecontactConsentCheckbox';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -31,6 +32,14 @@ export default function RequestClient() {
   const [recontactEligible, setRecontactEligible] = useState(false);
   const [recontact, setRecontact] = useState(false);
   const draftToken = useRef<string | null>(null);
+  // Маяк воронки (#3951): первое касание формы — lead_start, один раз за показ.
+  // Касание — фокус или изменение поля, а не прокрутка над формой.
+  const leadStarted = useRef(false);
+  const markLeadStart = () => {
+    if (leadStarted.current) return;
+    leadStarted.current = true;
+    funnelBeacon('lead_start', 'request');
+  };
 
   useEffect(() => {
     try {
@@ -153,7 +162,7 @@ export default function RequestClient() {
                 </Link>
               </div>
             ) : (
-              <form onSubmit={submit} className="space-y-3">
+              <form onSubmit={submit} onFocusCapture={markLeadStart} onChangeCapture={markLeadStart} className="space-y-3">
                 {/* Подпись над каждым полем: подсказка внутри пропадала с
                     первой буквой, и человек не видел, что заполняет (аудит 10.11).
                     Подсказка осталась только примером. */}

@@ -30,14 +30,17 @@ describe('явные ссылки на справочник /fish', () => {
   it('посадочная туров на рыбалку ссылается на справочник в лиде и в «Куда дальше»', () => {
     const l = landingBySlug('rybalka-na-kamchatke-gde-i-kogda-lovit');
     const text = `${l.before}\n${l.after}`;
-    expect(l.before).toMatch(/\[«Рыбалка на Камчатке»\]\(\/fish\)/);
-    expect(text).toMatch(/\[Рыбалка на Камчатке: где и когда ловить\]\(\/fish\)/);
+    expect(l.before).toMatch(/\[виды рыбы, сезоны и правила\]\(\/fish\)/);
+    expect(l.before).toMatch(/\[рыболовные туры с датами\]\(\/hub\/fishing\)/);
+    expect(text).toMatch(/\[Виды рыбы, сезоны и правила\]\(\/fish\)/);
+    expect(text).toMatch(/\[Рыболовные туры с датами\]\(\/hub\/fishing\)/);
   });
 
   it('хаб /hub/fishing ведёт в справочник из блока сезонов', () => {
     const html = renderToStaticMarkup(<FishingGuide />);
     expect(html).toContain('href="/fish"');
-    expect(html).toContain('Рыбалка на Камчатке');
+    expect(html).toContain('виды рыбы, сезоны и правила');
+    expect(html).toContain('href="/rybalka-na-kamchatke-tury"');
   });
 });
 

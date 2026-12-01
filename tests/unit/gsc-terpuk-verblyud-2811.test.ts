@@ -35,7 +35,8 @@ describe('Верблюд: title называет экструзию и два в
 describe('/routes и разница во времени не затронуты', () => {
   it('файлы каталога маршрутов и посадочной не менялись в этом коммите по смыслу теста-сторожа', () => {
     const routes = readFileSync('app/routes/(list)/page.tsx', 'utf8');
-    expect(routes).toMatch(/title: 'Маршруты к вулканам Камчатки: какие выбрать'/);
+    // 30.11 title /routes сменил план 6 запросов (tests/unit/gsc-snippets-2911.test.ts).
+    expect(routes).toMatch(/title: 'Маршруты к вулканам Камчатки: какие лучше новичку'/);
     // Слово «лучшие» только в комментарии про запрос GSC, в title/description его нет.
     const meta = routes.slice(routes.indexOf('const BASE_METADATA'), routes.indexOf('interface PageProps'));
     expect(meta).not.toMatch(/лучшие/);

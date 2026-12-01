@@ -500,6 +500,7 @@ async function requestSeatsFromOperator(a: {
     replyChannel: 'phone',
     pdConsent: pd_consent,
     source: 'mcp',
+    isSelf: a.ctx.self,
   });
   if (!result.ok) {
     // «Запрос уже отправлен» и «у вас уже есть подтверждённая бронь» — одним
@@ -1259,6 +1260,7 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
     comment: [planCommentLine(planAttach), comment].filter(Boolean).join(' ') || null,
     consent,
     door: 'mcp',
+    isSelf: ctx.self,
   });
   if (!r.ok) {
     if (r.reason === 'not_accepting') {
@@ -1715,6 +1717,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
         consentPurposes: ctx.draftPurposes ?? [],
         planRevision: planId ? await planRevisionOf(planId) : null,
         via: call.via === 'a2a' ? 'a2a' : 'mcp',
+        isSelf: self,
       });
       if (!token) {
         logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: 'confirm_unavailable', argKey: arg.key, ip, userAgent, self });

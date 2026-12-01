@@ -13,6 +13,7 @@ import {
 import {
   deliveryLabel, formatMeasured, formatRuns, type AgentCounterRow,
 } from '@/lib/agents/agents-outreach-counters';
+import PulseSection from './_PulseSection';
 
 // Дашборд «AI и автоматизации» — единая живость всех cron-агентов платформы в
 // эталонном «туристском» формате (как «Модели эволюции»). Источник статуса —
@@ -287,6 +288,7 @@ export default function AgentsClient() {
   const [refreshing, setRefreshing] = useState(false);
   const [triggers, setTriggers] = useState<Record<string, TriggerState>>({});
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
+  const [pulseToken, setPulseToken] = useState(0);
 
   const loadAll = useCallback(async () => {
     setRefreshing(true);
@@ -384,7 +386,7 @@ export default function AgentsClient() {
             <p className="text-xs text-[var(--text-muted)] mt-1">{countersGaps}</p>
           )}
         </div>
-        <RefreshButton onClick={() => { void loadAll(); void loadCounters(true); }} spinning={refreshing} />
+        <RefreshButton onClick={() => { void loadAll(); void loadCounters(true); setPulseToken((n) => n + 1); }} spinning={refreshing} />
       </header>
 
       {loading && !liveness ? (
@@ -404,6 +406,8 @@ export default function AgentsClient() {
               <StatChip icon={HelpCircle} label="Без телеметрии" value={String(counts.unknown)} tone="muted" />
             </div>
           )}
+
+          <PulseSection refreshToken={pulseToken} />
 
           {/* Кроны вне GitHub Actions: расписание обещано, подтвердить нечем.
               Блок стоит ПЕРЕД разрядами намеренно — иначе панель, полная
