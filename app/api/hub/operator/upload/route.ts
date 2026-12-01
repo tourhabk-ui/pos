@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/auth/middleware';
 import { uploadToS3, isS3Configured } from '@/lib/storage/s3';
+import { operatorUploadGate } from '@/lib/operators/cabinet-quotas';
 import { uploadFocusMark } from '@/lib/images/upload-focus';
 import { preparePhoto, photoRefusal, uploadBodyTooLarge, UPLOAD_PHOTO_MAX_BYTES, PHOTO_TOO_LARGE } from '@/lib/images/upload-photo';
 
@@ -69,6 +70,10 @@ export async function POST(request: NextRequest) {
     console.error('[hub/operator/upload] снимок не разобрался:', file.type, prepared.reason);
     return NextResponse.json({ success: false, error: photoRefusal(file.type, file.name) }, { status: 400 });
   }
+
+  // Предел загрузок компании за сутки (#3961): после проверки файла, до хранилища.
+  const quotaDenied = await operatorUploadGate(authOrResponse);
+  if (quotaDenied) return quotaDenied;
 
   const mark = await uploadFocusMark(prepared.buf, 'hub/operator/upload');
   const key = `tours/${authOrResponse.userId}/${Date.now()}${mark}.${prepared.ext}`;

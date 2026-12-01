@@ -157,7 +157,13 @@ describe('создание тура: главное место сразу (1344,
     });
     const res = await create({ ...NEW_TOUR, main_place_id: 'vulkan-gorelyj' });
     expect(res.status).toBe(201);
-    expect(clientQuery.mock.calls[0][0]).toMatch(/FROM places[\s\S]*FOR SHARE/);
+    // #3961 шаг 4: первой в транзакции идёт блокировка предела туров до
+    // одобрения профиля, затем проверка места — и обе до записи тура.
+    const sqls = clientQuery.mock.calls.map(([q]) => String(q));
+    expect(sqls[0]).toMatch(/pg_advisory_xact_lock/);
+    const placeAt = sqls.findIndex((q) => /FROM places[\s\S]*FOR SHARE/.test(q));
+    expect(placeAt).toBeGreaterThan(0);
+    expect(placeAt).toBeLessThan(sqls.findIndex((q) => /INSERT INTO operator_tours/.test(q)));
     const [sql, values] = insertCall()!;
     const cols = (sql as string).slice((sql as string).indexOf('(') + 1, (sql as string).indexOf(')')).split(',').map((c) => c.trim());
     expect(cols).toContain('main_place_id');
@@ -175,8 +181,11 @@ describe('создание тура: главное место сразу (1344,
   it('место не выбрано — тур создаётся без связи, место не проверяется', async () => {
     const res = await create(NEW_TOUR);
     expect(res.status).toBe(201);
-    expect(clientQuery).not.toHaveBeenCalled();
-    const [sql, values] = plainQuery.mock.calls.find(([q]) => /INSERT INTO operator_tours/.test(q as string))!;
+    // Запись тура — в транзакции и без выбранного места (#3961 шаг 4: предел
+    // туров до одобрения проверяется там же); места не проверяются.
+    expect(clientQuery.mock.calls.some(([q]) => /FROM places/.test(q as string))).toBe(false);
+    expect(plainQuery.mock.calls.some(([q]) => /INSERT INTO operator_tours/.test(q as string))).toBe(false);
+    const [sql, values] = insertCall()!;
     expect(sql).toMatch(/main_place_id/);
     expect((values as unknown[])[32]).toBeNull();
   });

@@ -22,6 +22,9 @@ const s3 = vi.hoisted(() => ({
   upload: vi.fn(async (key: string, _body: Buffer, _type: string) => ({ url: `https://s3.twcstorage.ru/bucket/${key}`, key })),
 }));
 vi.mock('@/lib/storage/s3', () => ({ isS3Configured: true, uploadToS3: s3.upload, deleteFromS3: vi.fn(async () => undefined) }));
+// Предел загрузок компании (#3961, шаг 4) открыт: здесь судится подготовка
+// снимка. Сам предел — tests/unit/cabinet-quotas.test.ts.
+vi.mock('@/lib/operators/cabinet-quotas', () => ({ operatorUploadGate: vi.fn(async () => null) }));
 vi.mock('@/lib/auth/middleware', () => {
   const who = vi.fn(async () => ({ userId: 'u-1', role: 'operator' }));
   return { requireRole: who, requireOperator: who, requireAuth: who, requireAdmin: who };

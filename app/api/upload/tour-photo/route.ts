@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/auth/middleware';
 import { isS3Configured, uploadToS3 } from '@/lib/storage/s3';
+import { operatorUploadGate } from '@/lib/operators/cabinet-quotas';
 import { uploadFocusMark } from '@/lib/images/upload-focus';
 import { preparePhoto, photoRefusal, uploadBodyTooLarge, UPLOAD_PHOTO_MAX_BYTES, PHOTO_TOO_LARGE } from '@/lib/images/upload-photo';
 import path from 'path';
@@ -73,6 +74,11 @@ export async function POST(request: NextRequest) {
     console.error('[upload/tour-photo] снимок не разобрался:', file.type || 'тип не указан', prepared.reason);
     return NextResponse.json({ error: photoRefusal(file.type, file.name) }, { status: 400 });
   }
+
+  // Предел загрузок компании за сутки (#3961): оператору — после проверки
+  // файла, до хранилища; администратор и гид — вне квоты кабинета.
+  const quotaDenied = await operatorUploadGate(authOrResponse);
+  if (quotaDenied) return quotaDenied;
 
   try {
     const buffer = prepared.buf;
