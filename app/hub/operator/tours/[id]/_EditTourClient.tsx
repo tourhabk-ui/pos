@@ -106,6 +106,12 @@ export default function EditTourClient() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // Таймер, гасящий «Сохранено». Снимается при закрытии формы: иначе он
+  // срабатывает в уже закрытой форме (и в тестах — после снятия окружения).
+  const successTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (successTimer.current) clearTimeout(successTimer.current);
+  }, []);
   // Что сказать после сохранения, когда правка ушла на проверку, а не на сайт.
   const [pendingNotice, setPendingNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -413,7 +419,8 @@ export default function EditTourClient() {
       }));
       setExtrasLoaded(extras);
       setSuccess(true);
-      setTimeout(() => setSuccess(false), 3000);
+      if (successTimer.current) clearTimeout(successTimer.current);
+      successTimer.current = setTimeout(() => setSuccess(false), 3000);
       // Подписи снимков и «видит ли турист» после записи — с сервера: их
       // решает не форма (карта партнёра, шлюз каталога).
       try {

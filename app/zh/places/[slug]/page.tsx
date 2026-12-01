@@ -4,9 +4,10 @@
  *
  * Только места по объявленному правилу (lib/zh/content, zhPlaceRuleSql):
  * через место проходит маршрут живого тура. Правило названо на странице.
- * Китайское имя — только из источника (OSM name:zh), иначе русское с
- * пометкой; описание — машинный перевод с пометкой; координаты и высота — из
- * базы; опасности — по-русски из профиля, и только когда профиль не шаблон
+ * Китайское имя — только из источника (OSM name:zh или ZH_PLACE_TITLES с
+ * названным источником), иначе русское с пометкой; описание — машинный
+ * перевод с пометкой; координаты и высота — из базы; опасности — по-русски
+ * из профиля, и только когда профиль не шаблон
  * (lib/safety/profile-source). Цен и туров здесь нет (§9).
  *
  * Индексируется с hreflang ru ↔ zh-CN только с переводом описания, сделанным
@@ -24,6 +25,7 @@ import { ZH_PLACES_RULE, loadZhPlacePage, logZhFailure, zhPlaceIndexable } from 
 import { decodePathParam, ruPlacePath, zhPlacePath } from '@/lib/zh/pages';
 import { readField, ZH_PLACE_FIELDS } from '@/lib/zh/fields';
 import { ZH_DETAIL } from '@/lib/zh/detail-text';
+import { zhPlaceTitleName } from '@/lib/zh/place-names';
 import { recordZhEntryHit } from '@/lib/analytics/agent-entry-hits';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { JsonLd } from '@/components/seo/JsonLd';
@@ -39,7 +41,9 @@ interface Props {
 
 const load = cache(async (slug: string) => {
   try {
-    return await loadZhPlacePage(slug);
+    const data = await loadZhPlacePage(slug);
+    // Нет OSM name:zh — китайское имя из закрытого списка с источником.
+    return data && !data.zhName ? { ...data, zhName: zhPlaceTitleName(data.place.name) } : data;
   } catch (err) {
     logZhFailure('страница /zh/places', err);
     throw err;

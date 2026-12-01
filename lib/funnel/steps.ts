@@ -118,7 +118,7 @@ export const BOOKING_REJECT_REASONS = [
   'MAX_EXCEEDED',         // запрошено больше, чем вмещает тур или дата
   'NO_SLOTS',             // мест на дату не осталось
   'OUT_OF_SEASON',        // даты нет в календаре, и она вне сезона тура
-  'PRICE_UNKNOWN',        // размер группы вне ступеней цены
+  'PRICE_UNKNOWN',        // суммы нет: группа вне ступеней цены или у тура цены нет
   'DUPLICATE',            // у аккаунта уже есть живая бронь на этот тур и дату
   'DATE_PAST',           // дата в прошлом (проверка формы сайта)
   'GUEST_EMAIL_REQUIRED', // гость без e-mail (форма сайта)
@@ -135,7 +135,7 @@ export const BOOKING_REJECT_REASON_RU: Record<BookingRejectReason, string> = {
   MAX_EXCEEDED: 'группа больше вместимости',
   NO_SLOTS: 'мест на дату нет',
   OUT_OF_SEASON: 'дата вне сезона',
-  PRICE_UNKNOWN: 'цена для группы не названа',
+  PRICE_UNKNOWN: 'цена не названа (у тура или для группы)',
   DUPLICATE: 'повторная бронь того же аккаунта на тот же день',
   DATE_PAST: 'дата в прошлом',
   GUEST_EMAIL_REQUIRED: 'гость без e-mail',

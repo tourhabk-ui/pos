@@ -9,6 +9,7 @@ import { PHOTO_ADDRESS_TEXT, openablePhotoAddress, photoAddressHasForeignScheme 
 import { SCHEDULE_KINDS } from '@/lib/tours/schedule-kind';
 import { query, transaction } from '@/lib/database';
 import { assertLiveMainPlace } from '@/lib/tours/main-place';
+import { assertTourQuota } from '@/lib/operators/cabinet-quotas';
 import { getColumnTypes, valueForColumn } from '@/lib/db/column-types';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { openTourDates, type OpenDatesResult } from '@/lib/tours/availability-open';
@@ -390,15 +391,14 @@ export async function createTour(
     return tour;
   };
 
-  // Главное место выбрано — проверка места и запись тура в ОДНОЙ транзакции
-  // (lib/tours/main-place): скрытое или слитое место — 400, тур не создаётся.
-  if (mainPlace !== null) {
-    return transaction(async (client) => {
-      await assertLiveMainPlace(client, mainPlace);
-      return insert((sql, params) => client.query(sql, params));
-    });
-  }
-  return insert((sql, params) => query(sql, params));
+  // Предел туров до одобрения профиля (#3961) и главное место — проверки и
+  // запись тура в ОДНОЙ транзакции: исчерпан предел (TourQuotaReached) или
+  // место скрыто либо слито (lib/tours/main-place) — тур не создаётся.
+  return transaction(async (client) => {
+    await assertTourQuota(client, operatorId);
+    if (mainPlace !== null) await assertLiveMainPlace(client, mainPlace);
+    return insert((sql, params) => client.query(sql, params));
+  });
 }
 
 /**

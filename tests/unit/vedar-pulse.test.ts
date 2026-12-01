@@ -18,6 +18,11 @@
  * tests/unit/pulse-verdict.test.ts, писатель и роут —
  * tests/unit/vedar-pulse-snapshot.test.ts.
  *
+ * Этап 2.3 (01.12): ещё три строки — рука и ночной разбор, PR и задачи,
+ * ждущие владельца (из GitHub), и правки туров на проверке. GitHub здесь
+ * подменён: тест в сеть не ходит. Разбор ответов GitHub и кэш —
+ * tests/unit/pulse-github.test.ts.
+ *
  * Поведение судится вызовом с подменённым клиентом пула и рендером блока.
  * Текст SQL и импорты читаются только там, где предмет проверки — сам текст
  * запроса и импорты (п. 7 и 11 задания).
@@ -43,6 +48,30 @@ vi.mock('@/lib/auth/middleware', () => ({
   requireAdmin: (...a: unknown[]) => requireAdmin(...a),
 }));
 
+/** GitHub подменён: ответ по адресу, в сеть тест не ходит. */
+const ghFetch = vi.fn();
+vi.mock('@/lib/agents/evo/github-fetch', () => ({
+  githubFetch: (...a: unknown[]) => ghFetch(...a),
+}));
+const ghJson = (body: unknown, status = 200) =>
+  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
+/** Рука и разбор: успех два дня назад, один отказ за неделю; один PR-черновик человека и одна задача «нужен владелец». */
+function fakeGitHub() {
+  ghFetch.mockImplementation(async (url: string) => {
+    if (url.includes('/runs?status=success')) {
+      return ghJson({ total_count: 5, workflow_runs: [{ event: 'workflow_dispatch', updated_at: '2026-11-27T13:00:00Z' }] });
+    }
+    if (url.includes('/runs?status=failure')) return ghJson({ total_count: 1, workflow_runs: [{ event: 'issues' }] });
+    if (url.includes('/pulls?')) {
+      return ghJson([{ user: { type: 'User', login: 'chelovek-login' }, draft: true, created_at: '2026-11-20T13:00:00Z', title: 'Заголовок PR' }]);
+    }
+    if (url.includes('/issues?')) {
+      return ghJson([{ labels: [{ name: 'needs-owner' }, { name: 'triaged' }], created_at: '2026-11-10T13:00:00Z', title: 'Заголовок задачи' }]);
+    }
+    return ghJson({ message: 'Not Found' }, 404);
+  });
+}
+
 import { NextRequest, NextResponse } from 'next/server';
 import { CRON_REGISTRY } from '@/lib/agents/cron-registry';
 import { SKIP_REASON_LABELS } from '@/lib/agents/scout-skip-reasons';
@@ -57,6 +86,13 @@ import {
   PARTNER_SITES_SQL,
   NO_RECORD,
   PULSE_JUDGE,
+  OWNER_TOUR_EDITS_SQL,
+  REFUSALS_SQL,
+  REFUSAL_REPLACED_SQL,
+  REQUESTS_UNANSWERED_SQL,
+  REQUEST_FATE_DAYS,
+  SEAT_REQUESTS_SQL,
+  UNANSWERED_HOURS,
   PULSE_PARSERS,
   PULSE_SOURCES,
   PULSE_STATEMENT_TIMEOUT_MS,
@@ -79,7 +115,8 @@ import {
   readVedarPulseCached,
   resetVedarPulseCache,
 } from '@/lib/agents/pulse/pulse-read';
-import { PULSE_MEMORY_SQL, pastSideOf, snapshotOf, withPast } from '@/lib/agents/pulse/pulse-memory';
+import { PULSE_MEMORY_SQL, parseSnapshot, pastSideOf, snapshotOf, withPast } from '@/lib/agents/pulse/pulse-memory';
+import { resetPulseGitHubCache } from '@/lib/agents/pulse/pulse-github';
 import { REASON_WORDS, VERDICT_WORDS, type AbsentWhy } from '@/lib/agents/pulse/verdict';
 import PulseSection, { PulseBlock } from '@/app/hub/admin/volcano/_PulseSection';
 import AgentsClient from '@/app/hub/admin/volcano/_AgentsClient';
@@ -94,15 +131,26 @@ const pgError = (code: string) => Object.assign(new Error(`pg ${code}: подр�
  */
 const NOW = Date.parse('2026-11-29T13:00:00Z');
 
-const KEYS: PulseKey[] = ['kuzmich', 'client_errors', 'partner_sites', 'park_status', 'tour_seasons', 'traffic', 'fruitless_agents'];
+const KEYS: PulseKey[] = [
+  'kuzmich', 'client_errors', 'partner_sites', 'park_status', 'tour_seasons', 'traffic', 'fruitless_agents',
+  'hands', 'owner_github', 'owner_tour_edits',
+  'requests_unanswered', 'seat_requests', 'refusals', 'refusal_replaced',
+];
+/** Строки из базы (без двух строк GitHub) — столько точек сохранения, плюс память. */
+const DB_SOURCES = PULSE_SOURCES.filter((s) => s.kind !== 'github').length;
 
-const SQL_BY_KEY: Record<Exclude<PulseKey, 'tour_seasons'>, string> = {
+const SQL_BY_KEY: Record<Exclude<PulseKey, 'tour_seasons' | 'hands' | 'owner_github'>, string> = {
   kuzmich: KUZMICH_SQL,
   client_errors: CLIENT_ERRORS_SQL,
   partner_sites: PARTNER_SITES_SQL,
   park_status: PARK_STATUS_SQL,
   traffic: TRAFFIC_SQL,
   fruitless_agents: FRUITLESS_SQL,
+  owner_tour_edits: OWNER_TOUR_EDITS_SQL,
+  requests_unanswered: REQUESTS_UNANSWERED_SQL,
+  seat_requests: SEAT_REQUESTS_SQL,
+  refusals: REFUSALS_SQL,
+  refusal_replaced: REFUSAL_REPLACED_SQL,
 };
 
 // Синтетические туры: «Тур A» с календарём, «Тур B» без сезона, «Тур C» с
@@ -137,13 +185,20 @@ const HISTORY = [
   { agent_id: RECOVERED.agentId, status: 'partial', ended_at: at(3), skip_reason: 'no_rss_items' },
 ];
 
-const ROWS: Record<Exclude<PulseKey, 'tour_seasons'>, unknown[]> = {
+const ROWS: Record<Exclude<PulseKey, 'tour_seasons' | 'hands' | 'owner_github'>, unknown[]> = {
   kuzmich: [{ outcomes_7: 40, refusals_7: 3, ungrounded_7: 5, low_7: 6, refusals_prev: 2, ungrounded_prev: 2 }],
   client_errors: [{ events_7: 31, fingerprints_7: 9, new_fingerprints_7: 4 }],
   partner_sites: [{ changed: 2, gone: 1, failing: 3 }],
   park_status: [{ variants_total: 40, unchecked: 7, closed_fresh: 12 }],
   traffic: [{ views_7: '112', views_prev: '100' }],
   fruitless_agents: HISTORY,
+  owner_tour_edits: [{ pending: 3, new_tours: 1, oldest_days: 12 }],
+  requests_unanswered: [{
+    bookings_total: 10, bookings_unanswered: 2, leads_total: 20, leads_unanswered: 3, stays_total: 5, stays_unanswered: 1,
+  }],
+  seat_requests: [{ total: 12, overdue: 4, answered: 7 }],
+  refusals: [{ reason: 'seats', n: 5 }, { reason: 'weather', n: 2 }, { reason: null, n: 1 }],
+  refusal_replaced: [{ asked: 6, taken: 2, told: 1 }],
 };
 
 type Override = Partial<Record<PulseKey | 'memory', () => Promise<{ rows: unknown }>>>;
@@ -185,13 +240,16 @@ beforeEach(() => {
   queryImpl = async () => ({ rows: [] });
   fakeDb();
   resetVedarPulseCache();
+  resetPulseGitHubCache();
+  ghFetch.mockReset();
+  fakeGitHub();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
 // ── 1. Все источники прочитаны ────────────────────────────────────────────
 
 describe('все источники прочитаны', () => {
-  it('ровно 7 сигналов с ключами задания, числа из строк, writer_agent по таблице', async () => {
+  it('ровно десять сигналов с ключами задания, числа из строк, writer_agent по таблице', async () => {
     const r = await readVedarPulse(NOW);
     expect(r.signals.map((s) => s.key).sort()).toEqual([...KEYS].sort());
     expect(r.unavailable).toEqual([]);
@@ -225,14 +283,55 @@ describe('все источники прочитаны', () => {
     expect(s.fruitless_agents.value?.parts).toEqual([{ label: 'падают подряд', value: 0 }]);
     expect(s.fruitless_agents.value?.guard).toBe(0);
 
+    // Этап 2.3: правки туров на проверке, рука и разбор, очередь в GitHub.
+    expect(s.owner_tour_edits.value).toEqual({
+      primary: 3, parts: [{ label: 'новых туров', value: 1 }, { label: 'старшей, дней', value: 12 }],
+    });
+    expect(s.hands.value).toEqual({
+      primary: 2,
+      parts: [
+        { label: 'рука: дней без успеха', value: 2 }, { label: 'отказов руки за 7 дней', value: 1 },
+        { label: 'ночной разбор: дней без успеха', value: 2 }, { label: 'отказов разбора за 7 дней', value: 1 },
+      ],
+    });
+    expect(s.owner_github.value?.primary).toBe(2);
+    // Этап 2.2: судьба заявки.
+    expect(s.requests_unanswered.value).toEqual({
+      primary: 6,
+      parts: [
+        { label: 'брони туров', value: 2 }, { label: 'заявки', value: 3 }, { label: 'жильё', value: 1 },
+        { label: 'заявок за окно', value: 35 },
+      ],
+      guard: 35,
+    });
+    expect(s.requests_unanswered.window).toBe(`созданные за ${REQUEST_FATE_DAYS} дней, без ответа сейчас`);
+    expect(s.seat_requests.value).toEqual({
+      primary: 4, parts: [{ label: 'запросов', value: 12 }, { label: 'ответили', value: 7 }], guard: 12,
+    });
+    expect(s.refusals.value).toEqual({
+      primary: 8,
+      parts: [
+        { label: 'Нет мест', value: 5 }, { label: 'Погода, безопасность', value: 2 }, { label: 'Даты не подходят', value: 0 },
+        { label: 'Не подходит группа', value: 0 }, { label: 'Другое', value: 0 }, { label: 'причина не записана', value: 1 },
+      ],
+    });
+    expect(s.refusal_replaced.value).toEqual({
+      primary: 2, parts: [{ label: 'заявок спросили', value: 6 }, { label: 'человеку сообщили', value: 1 }],
+    });
+    expect(PULSE_SOURCES).toHaveLength(14);
+
     expect(Object.fromEntries(r.signals.map((x) => [x.key, x.writer_agent]))).toEqual({
       kuzmich: null, client_errors: null, partner_sites: 'partner-site-watch', park_status: 'park-route-status',
-      tour_seasons: null, traffic: null, fruitless_agents: null,
+      tour_seasons: null, traffic: null, fruitless_agents: null, hands: null, owner_github: null, owner_tour_edits: null,
+      requests_unanswered: null, seat_requests: null, refusals: null, refusal_replaced: null,
     });
     expect(Object.fromEntries(r.signals.map((x) => [x.key, x.source_table]))).toEqual({
       kuzmich: 'agent_knowledge', client_errors: 'client_errors', partner_sites: 'partner_page_snapshots',
       park_status: 'park_approved_routes', tour_seasons: 'operator_tours', traffic: 'page_views',
-      fruitless_agents: 'agent_run_history',
+      fruitless_agents: 'agent_run_history', hands: 'GitHub Actions: claude.yml, issue-triage.yml',
+      owner_github: 'GitHub: pulls, issues', owner_tour_edits: 'operator_tour_edits',
+      requests_unanswered: 'operator_bookings, leads, stay_requests', seat_requests: 'tour_seat_requests',
+      refusals: 'answer_notices', refusal_replaced: 'other_offer_asks',
     });
     expect(s.park_status.window).toBe(`сейчас (свежесть ${PARK_STATUS_FRESH_HOURS} ч)`);
     expect(s.fruitless_agents.window).toBe('последние 24 прогона каждого агента');
@@ -383,8 +482,9 @@ describe('транзакция', () => {
     expect(PULSE_STATEMENT_TIMEOUT_MS).toBe(3_000);
     const firstSource = calls.findIndex((c) => Object.values(SQL_BY_KEY).includes(c) || c === TOUR_SEASON_CENSUS_SQL);
     expect(firstSource).toBeGreaterThan(1);
-    // Семь источников и память — восемь точек сохранения; память — последней, до COMMIT.
-    expect(calls.filter((c) => c === 'SAVEPOINT vedar_pulse_source')).toHaveLength(PULSE_SOURCES.length + 1);
+    // Источники из базы и память — по точке сохранения; GitHub в транзакцию не входит.
+    expect(calls.filter((c) => c === 'SAVEPOINT vedar_pulse_source')).toHaveLength(DB_SOURCES + 1);
+    expect(DB_SOURCES).toBe(12);
     expect(calls.indexOf(PULSE_MEMORY_SQL)).toBeLessThan(calls.indexOf('COMMIT'));
     expect(calls.at(-1)).toBe('COMMIT');
     expect(release).toHaveBeenCalledTimes(1);
@@ -599,6 +699,8 @@ describe('SQL: только агрегаты, никакой записи и т�
       ['s.key', 's.label', 's.source_table', 's.value.parts[].label', 's.window', ...PAST].sort());
     expect(tourSignal.writer_agent).toBeNull();
     expect(JSON.stringify(json)).not.toMatch(/Тур [ABCD]|Компания B/);
+    // Из GitHub — только числа: ни логина, ни заголовка PR или задачи.
+    expect(JSON.stringify(json)).not.toMatch(/chelovek-login|Заголовок PR|Заголовок задачи/);
 
     strings.length = 0;
     walk(json.signals.find((s) => s.key === 'fruitless_agents'), 's');
@@ -651,6 +753,13 @@ describe('агенты, которые идут и не доводят дело'
     expect(v.guard).toBe(1);
   });
 
+  it('правки туров на проверке: пустая очередь — 0 без возраста; правки без возраста — не разобралось', () => {
+    expect(PULSE_PARSERS.owner_tour_edits([{ pending: 0, new_tours: 0, oldest_days: null }], NOW)).toEqual({
+      primary: 0, parts: [{ label: 'новых туров', value: 0 }],
+    });
+    expect(() => PULSE_PARSERS.owner_tour_edits([{ pending: 2, new_tours: 0, oldest_days: null }], NOW)).toThrow();
+  });
+
   it('причина без подписи — сам код; не записана — «причина не записана»', () => {
     const run = (reason: string | null) => PULSE_PARSERS.fruitless_agents([0, 1, 2].map((i) => ({
       agent_id: STUCK.agentId, status: 'partial', ended_at: at(i), skip_reason: reason,
@@ -701,18 +810,20 @@ describe('GET /api/admin/agents/pulse', () => {
     expect(JSON.stringify(json)).not.toMatch(/password|authentication/);
   });
 
-  it('все семь источников отказали по отдельности — 200, семь «нет данных», семь записей', async () => {
+  it('все источники отказали по отдельности — 200, у каждой строки «нет данных» и запись', async () => {
     requireAdmin.mockResolvedValue({ userId: 'admin-1', role: 'admin' } as never);
     const fail = async () => { throw pgError('57014'); };
     fakeDb({
       kuzmich: fail, client_errors: fail, partner_sites: fail, park_status: fail,
-      tour_seasons: fail, traffic: fail, fruitless_agents: fail,
+      tour_seasons: fail, traffic: fail, fruitless_agents: fail, owner_tour_edits: fail,
+      requests_unanswered: fail, seat_requests: fail, refusals: fail, refusal_replaced: fail,
     });
+    ghFetch.mockImplementation(async () => ghJson({ message: 'rate limit' }, 403));
     const res = await call();
     const json = await res.json();
     expect(res.status).toBe(200);
     expect(json.signals.every((s: PulseSignal) => s.value === null)).toBe(true);
-    expect(json.unavailable).toHaveLength(7);
+    expect(json.unavailable).toHaveLength(PULSE_SOURCES.length);
     expect(pulseViewOf(200, json).kind).toBe('down');
   });
 });
@@ -731,6 +842,8 @@ describe('кэш', () => {
     expect(clientQuery.mock.calls.length).toBe(after);
     expect((await readVedarPulseCached({ now: t0 + 61_000, fresh: true })).cached).toBe(false);
     expect(clientQuery.mock.calls.length).toBeGreaterThan(after);
+    // «Обновить» перечитывает базу, но не GitHub: у него свой кэш на 30 минут.
+    expect(ghFetch).toHaveBeenCalledTimes(6);
     resetVedarPulseCache();
     clientQuery.mockClear();
     await readVedarPulseCached({ now: t0 });
@@ -751,7 +864,8 @@ describe('клиент не тянет базу', () => {
       .map((m) => resolveImport(file, m[1] ?? m[2] ?? m[3] ?? m[4]));
   const BANNED = [
     'lib/db-pool', 'lib/database', 'lib/agents/pulse/pulse-read', 'lib/tours/season-census', 'lib/seat-requests/core',
-    'lib/agents/pulse/pulse-write', 'lib/agents/pulse/pulse-memory',
+    'lib/agents/pulse/pulse-write', 'lib/agents/pulse/pulse-memory', 'lib/agents/pulse/pulse-github',
+    'lib/agents/evo/github-fetch',
   ];
 
   it('блок, чистый модуль и приговор не импортируют пул, чтение, память и серверные переписи (кроме import type)', () => {
@@ -828,7 +942,7 @@ describe('блок «Пульс Ведара»', () => {
     const r = await readVedarPulse(NOW);
     const html = render(200, { success: true, ...r });
     expect(html).toContain('Пульс Ведара');
-    expect(html).toContain('Только чтение: сигналы из существующих таблиц. Числа, без текстов и персональных данных. «Нет данных» — источник не прочитан, это не ноль.');
+    expect(html).toContain('Только чтение: сигналы из существующих таблиц и GitHub. Числа, без текстов и персональных данных. «Нет данных» — источник не прочитан, это не ноль.');
     expect(html).toContain('Ошибки в браузере: новые');
     expect(html).toContain('нет данных');
     expect(html).toContain('не ответил за 3 с');
@@ -870,23 +984,26 @@ describe('блок «Пульс Ведара»', () => {
     expect(html).toContain('var(--danger)');
   });
 
-  it('200, но все семь без значения — та же красная строка и семь «нет данных»', () => {
+  it('200, но все строки без значения — та же красная строка и «нет данных» у каждой', () => {
     const signals = PULSE_SOURCES.map((s) => ({
       key: s.key, label: s.label, window: s.window, source_table: s.source_table, writer_agent: s.writer_agent, value: null,
     }));
     const html = render(200, { success: true, signals, unavailable: signals.map((s) => ({ source: s.key, code: '57014' })) });
     expect(html).toContain('role="alert"');
     expect(html).toContain('Пульс недоступен');
-    expect(html.match(/нет данных/g)?.length).toBe(7);
+    expect(html.match(/нет данных/g)?.length).toBe(PULSE_SOURCES.length);
   });
 });
 
 // ── Этап 2.1: память и приговор ───────────────────────────────────────────
 
 describe('PULSE_JUDGE: какие строки судятся', () => {
-  it('ровно пять судимых строк; у несудимых названа причина', () => {
+  it('ровно семь судимых строк; у несудимых названа причина', () => {
     const judged = KEYS.filter((k) => PULSE_JUDGE[k].judged);
-    expect(judged.sort()).toEqual(['client_errors', 'fruitless_agents', 'kuzmich', 'park_status', 'tour_seasons']);
+    // Этап 2.2 добавил две: «без ответа 48 часов» (перепись) и «запросы мест» (события).
+    expect(judged.sort()).toEqual([
+      'client_errors', 'fruitless_agents', 'kuzmich', 'park_status', 'requests_unanswered', 'seat_requests', 'tour_seasons',
+    ]);
     for (const k of KEYS) {
       const spec = PULSE_JUDGE[k];
       if (!spec.judged) expect(spec.reason.trim().length, k).toBeGreaterThan(0);
@@ -953,7 +1070,12 @@ describe('колонка «7 дней назад»: живое число про
     expect(html).toContain('просмотров людей: было 100 · сейчас 112');
     expect(html).toContain(REASON_WORDS.guard_worse);
     // Причина у строки без записи сказана один раз: под «записи нет», не ещё и под плашкой.
-    expect(html.split(REASON_WORDS.row_new).length - 1).toBe(1);
+    // Строк, которых в снимке 23.11 не было, восемь: туры, три строки этапа 2.3 и четыре — этапа 2.2.
+    const rowNew = r.signals.filter((x) => x.past?.missing === 'row_new').map((x) => x.key).sort();
+    expect(rowNew).toEqual([
+      'hands', 'owner_github', 'owner_tour_edits', 'refusal_replaced', 'refusals', 'requests_unanswered', 'seat_requests', 'tour_seasons',
+    ]);
+    expect(html.split(REASON_WORDS.row_new).length - 1).toBe(rowNew.length);
     expect(html).toContain('тогда не ответил за 3 с');
     expect(html).not.toContain(REASON_WORDS.then_unread);
     expect(html).toContain('без приговора: «изменился» — не беда и не успех');
@@ -1020,10 +1142,19 @@ describe('колонка «7 дней назад»: живое число про
     expect(html.match(/нет данных/g)?.length).toBe(r.unavailable.length);
     expect(r.unavailable).toHaveLength(1);
     const emptyPast = r.signals.filter((x) => x.past && x.past.value === null).length;
-    expect(emptyPast).toBe(2);
+    // Туры и агенты — как прежде; трёх строк этапа 2.3 и четырёх этапа 2.2 в снимке 23.11 ещё не было.
+    expect(emptyPast).toBe(9);
     expect(html.split(`>${NO_RECORD}<`).length - 1).toBe(emptyPast);
     // Пара ошибок браузера не прочитана — «не смог проверить», а не ноль просмотров.
     expect(byKey(r.signals).client_errors.past?.verdict).toMatchObject({ outcome: 'cannot_check', reason: 'guard_unread' });
+  });
+
+  it('чужой ключ в снимке пропускается: только свои ключи словаря, не унаследованные', () => {
+    const snap = parseSnapshot(JSON.parse(JSON.stringify({
+      ...SNAPSHOT_23, signals: { kuzmich: { primary: 20, guard: 40 }, toString: { primary: 1, guard: 1 }, constructor: { code: 'x' } },
+    })));
+    expect(snap).not.toBeNull();
+    expect(Object.keys(snap!.signals)).toEqual(['kuzmich']);
   });
 
   it('перепись без входа сейчас — «судить не о чем», а не «источник не прочитан»', async () => {

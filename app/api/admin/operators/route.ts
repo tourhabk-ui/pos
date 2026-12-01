@@ -93,6 +93,10 @@ export async function GET(request: NextRequest) {
       -- через partners.user_id), а не по contacts JSONB.
       (p.telegram_chat_id IS NOT NULL OR u.telegram_id IS NOT NULL) AS has_telegram,
       (p.max_chat_id IS NOT NULL)      AS has_max,
+      -- Туров в черновике (не опубликованы, не удалены) — #3958: администратор
+      -- видит у заявки, готов ли оператор к витрине.
+      (SELECT COUNT(t.id)::int FROM operator_tours t
+        WHERE t.operator_id = p.id AND t.deleted_at IS NULL AND t.is_published IS NOT TRUE) AS draft_tours,
       -- Есть ли у карточки аккаунт. Карточку, заведённую миграцией без
       -- пользователя (1174, «Край Вулканов»), прежний JOIN users прятал из
       -- списка целиком — и кнопка «Завести аккаунт» была бы недостижима.

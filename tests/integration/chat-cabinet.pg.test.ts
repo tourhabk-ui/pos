@@ -874,6 +874,9 @@ withPg('кабинет в чате на настоящем PostgreSQL', () => {
       const waiting = await press(`cb:u:${t!.id}`);
       expect(waiting.text).toContain('Тур ждёт проверки администратором: на сайт он выйдет после одобрения.');
       expect(button(waiting, 'На проверку')).toBe('');
+      // Новый тур без календаря публикуется только с датами сезона (#3959);
+      // эта сцена судит кнопки чата, поэтому сезон — записью в базу.
+      await pool.query(`UPDATE operator_tours SET season_start = '2027-06-01', season_end = '2027-09-30' WHERE id = $1::bigint`, [t!.id]);
       await approveTourEdit(t!.id);
       expect((await toursOf(guideId))[0]!.on_storefront).toBe(true);
       const shown = await press(`cb:u:${t!.id}`);
