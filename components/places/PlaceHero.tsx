@@ -256,10 +256,12 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
             начинается левее — разъезд, который читается как небрежность. */}
         <div className="max-w-3xl lg:max-w-6xl mx-auto">
           {/* Род места — надзаголовок, а не оранжевая плашка (на широком экране
-              спорила по яркости с кнопкой «Навигация»). На телефоне — акцентный
-              капс, справа подпись автора снимка: автор виден сразу под фото. */}
+              спорила по яркости с кнопкой «Навигация»). На телефоне — акцентным
+              цветом, строчными: капс в кириллице на карточке места читается как
+              прибор (19.09). Справа подпись автора снимка: автор виден сразу
+              под фото. */}
           <div className="flex items-baseline justify-between gap-3 lg:block">
-            <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--accent)] lg:mb-2 lg:text-[13px] lg:leading-[inherit] lg:font-semibold lg:normal-case lg:tracking-normal lg:text-white/80">
+            <p className="text-xs font-bold text-[var(--accent)] lg:mb-2 lg:text-[13px] lg:leading-[inherit] lg:font-semibold lg:text-white/80">
               {label}
             </p>
             {credit && <div className="lg:hidden min-w-0 [&>div]:pt-0">{credit}</div>}
