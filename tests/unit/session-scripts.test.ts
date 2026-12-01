@@ -15,7 +15,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { planFor } from '@/scripts/session/prepush.mjs';
-import { mutateOnce } from '@/scripts/session/mutate.mjs';
+import { mutateOnce, splitArgs } from '@/scripts/session/mutate.mjs';
 
 const names = (p: ReturnType<typeof planFor>) => p.steps.map((s) => s.name);
 
@@ -75,6 +75,34 @@ describe('mutate: сломать, прогнать, вернуть', () => {
     expect(quiet.verdict).toBe('GREEN(!)');
     expect(mutateOnce({ name: 'n', file, old: 'нет такой строки', new: 'x', cmd: check(file) }, run).verdict).toBe('NO-MATCH');
     expect(readFileSync(file, 'utf8')).toBe('export const LIMIT = 10;\n');
+  });
+
+  // 01.12: строка `test` уходила в vitest одним аргументом — два файла или
+  // `-t "имя"` vitest читал как один фильтр, не находил тестов, выходил с 1,
+  // и мутация считалась пойманной.
+  it('строка test делится на аргументы с кавычками и уходит в vitest списком', () => {
+    const file = setup();
+    let seen: string[] = [];
+    const spy = (cmd: string[]) => { seen = cmd; return { status: 1, output: ' Tests  1 failed | 3 passed (4)' }; };
+    const res = mutateOnce({ name: 'm', file, old: 'LIMIT = 10', new: 'LIMIT = 11', test: 'tests/a.test.ts tests/b.test.ts -t "живая дописка"' }, spy);
+    expect(seen).toEqual(['npx', 'vitest', 'run', 'tests/a.test.ts', 'tests/b.test.ts', '-t', 'живая дописка']);
+    expect(res.verdict).toBe('RED');
+    expect(splitArgs("a  'b c' \"d\"")).toEqual(['a', 'b c', 'd']);
+    expect(() => splitArgs('a "b')).toThrow('незакрытая кавычка');
+  });
+
+  it('vitest не нашёл тестов — NO-TESTS, а не RED; файл возвращён', () => {
+    const file = setup();
+    const none = () => ({ status: 1, output: 'No test files found, exiting with code 1\n' });
+    const res = mutateOnce({ name: 'm', file, old: 'LIMIT = 10', new: 'LIMIT = 11', test: 'tests/нет-такого.test.ts' }, none);
+    expect(res.verdict).toBe('NO-TESTS');
+    expect(readFileSync(file, 'utf8')).toBe('export const LIMIT = 10;\n');
+  });
+
+  it('фраза «No test files found» в выводе упавшего теста — это поимка, а не пустой прогон', () => {
+    const file = setup();
+    const failedWithText = () => ({ status: 1, output: "- Expected 'No test files found'\n Tests  1 failed | 11 passed (12)\n" });
+    expect(mutateOnce({ name: 'm', file, old: 'LIMIT = 10', new: 'LIMIT = 11', test: 'tests/x.test.ts' }, failedWithText).verdict).toBe('RED');
   });
 
   it('прогон упал с исключением — файл всё равно возвращён', () => {

@@ -25,10 +25,13 @@ import { pool } from '@/lib/db-pool';
 import type { RouteSignals, Acc } from '@/lib/routes/go-verdict';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL } from '@/lib/services/safety/alert-place-scope';
+import { alertLineWithQuakeDepth } from '@/lib/safety/quake-depth';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { PARK_STATUS_FRESH_HOURS, routeParkStatus, type ParkRouteStatus } from '@/lib/parks/park-route-status';
 import { roadAlertNamesRoute, routeRoadKind } from '@/lib/safety/road-route-alert';
+import { isInlandRoute, ROUTE_ARK_LOCATION_TYPE } from '@/lib/safety/marine-inland';
+import { extractTrackpoints } from '@/lib/routes/track';
 
 /** Минимальный контракт запроса — ровно то, что нужно сборщику. */
 export type QueryFn = <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }>;
@@ -123,7 +126,11 @@ export function isInSeason(season: string | null, month: number): boolean | null
 
 interface RouteRow { id: string | null; zone: string | null; season: string | null; lat: string | null; lng: string | null; title?: string | null }
 interface PointRow { zone: string | null; lat: string | null; lng: string | null }
-interface AlertRow { title: string; severity: number | null; alert_type: string | null; zonal: boolean | null }
+interface AlertRow {
+  title: string; severity: number | null; alert_type: string | null; zonal: boolean | null;
+  /** Глубина очага (NUMERIC приходит строкой); у дорожных ограничений её нет. */
+  depth_km?: string | number | null;
+}
 interface VolcanoRow { name: string; acc: string }
 interface ClosureRow { name: string; reason: string | null }
 
@@ -136,6 +143,12 @@ interface RouteShape {
   zones: string[];
   season: string | null;
   points: Array<{ lat: number; lng: number }>;
+  /**
+   * Весь маршрут — опоры и трек — далеко от моря (#3932,
+   * lib/safety/marine-inland): морская тревога его не касается. Трека нет,
+   * он не распознан или не прочитался — false: «не знаем» тревогу не гасит.
+   */
+  marineInland: boolean;
 }
 
 /**
@@ -198,13 +211,46 @@ async function loadRouteShape(routeId: string, q: QueryFn): Promise<RouteShape |
     push(r.lat, r.lng);
     for (const p of points.rows) push(p.lat, p.lng);
 
-    return { dbId, title: r.title ?? null, zones: [...zones], season: r.season, points: coords };
+    const marineInland = await loadMarineInland(dbId, coords, q);
+    return { dbId, title: r.title ?? null, zones: [...zones], season: r.season, points: coords, marineInland };
   } catch (err) {
     // Форма маршрута неизвестна — значит неизвестно и всё, что от неё зависит.
     // Молчать при этом нельзя (§4.0): отказ чтения — в лог с SQLSTATE.
     const code = (err as { code?: string }).code ?? 'нет SQLSTATE';
     console.error(`[collect-signals] строка или точки маршрута не прочитаны, SQLSTATE ${code}`);
     return null;
+  }
+}
+
+/**
+ * Трек маршрута — только для правила «далеко от моря» (#3932). Опорные точки
+ * — начало и места пути; сплав или зимник может начинаться в глубине края и
+ * кончаться у моря, и это видно только по треку. Опорами трек не становится:
+ * коридор вулканов и радиусы тревог он не меняет. Трек — из всех мест
+ * хранения, что знает общий читатель (geometry и прежние metadata.geometry /
+ * metadata.track, lib/routes/track).
+ */
+export const ROUTE_TRACK_SQL = `SELECT geometry, metadata FROM kamchatka_routes WHERE id::text = $1`;
+
+async function loadMarineInland(
+  dbId: string, points: Array<{ lat: number; lng: number }>, q: QueryFn,
+): Promise<boolean> {
+  if (!isInlandRoute(points)) return false;
+  try {
+    const { rows } = await q<{ geometry: unknown; metadata: unknown }>(ROUTE_TRACK_SQL, [dbId]);
+    const track = extractTrackpoints(
+      rows[0]?.geometry as Parameters<typeof extractTrackpoints>[0],
+      rows[0]?.metadata as Parameters<typeof extractTrackpoints>[1],
+    );
+    // Трека нет или он не распознан — куда маршрут уходит, не знаем: опоры
+    // в глубине края не доказывают, что сплав не кончается у моря. Тревога
+    // остаётся (ревью PR, «пустой трек ≠ трек на суше»).
+    if (track.length === 0) return false;
+    return isInlandRoute([...points, ...track]);
+  } catch (err) {
+    const code = (err as { code?: string }).code ?? 'нет SQLSTATE';
+    console.error(`[collect-signals] трек маршрута не прочитан, SQLSTATE ${code}: морская тревога остаётся`);
+    return false;
   }
 }
 
@@ -279,6 +325,7 @@ async function loadNamedRoadAlerts(routeTitle: string | null, q: QueryFn): Promi
 
 async function loadAlerts(
   zones: string[], points: Array<{ lat: number; lng: number }>, routeId: string, routeTitle: string | null, q: QueryFn,
+  marineInland = false,
 ): Promise<Array<{ title: string; severity: number; type: string | null; zonal: boolean }> | null> {
   try {
     const lats = points.map((p) => p.lat);
@@ -296,9 +343,12 @@ async function loadAlerts(
          SELECT unnest($2::float8[]) AS lat, unnest($3::float8[]) AS lng
        ),
        ark AS (
-         -- location_type NULL: маршрут не место, и правило «морская тревога
-         -- не висит на горных местах» (#2293) его не трогает.
-         SELECT kr.view_id AS id, kr.title, z.zone, a.lat, a.lng, NULL::text AS location_type
+         -- Тип места у маршрута NULL: правило «морская тревога не висит на
+         -- горных местах» (#2293) судит тип, а у маршрута его нет. Маршрут,
+         -- весь лежащий далеко от моря (#3932), получает тип 'route' ($5) —
+         -- тогда морская тревога его не касается (MARINE_INLAND_EXEMPT_SQL).
+         SELECT kr.view_id AS id, kr.title, z.zone, a.lat, a.lng,
+                $5::text AS location_type
            FROM (SELECT COALESCE(ark_id, id) AS view_id, title
                    FROM kamchatka_routes WHERE id::text = $4) kr
           CROSS JOIN unnest(
@@ -310,7 +360,7 @@ async function loadAlerts(
                  SELECT NULL::float8, NULL::float8 WHERE NOT EXISTS (SELECT 1 FROM anchor)
                ) a
        )
-       SELECT ea.title, ea.severity::int AS severity, ea.alert_type,
+       SELECT ea.title, ea.severity::int AS severity, ea.alert_type, ea.depth_km,
               -- Пришёл ли алерт к маршруту только по зоне (решение владельца
               -- 03.10, #2195): такой уровня 2 даёт «Осторожно», а не «нет».
               -- Прямой запрет туристам зональным не считается. Признак тот
@@ -319,10 +369,10 @@ async function loadAlerts(
          FROM external_alerts ea
          JOIN ark ON (${ALERT_MATCH_SQL})
         WHERE (ea.expires_at IS NULL OR ea.expires_at > ${UTC_WALL_NOW_SQL})
-        GROUP BY ea.id, ea.title, ea.severity, ea.alert_type, ea.created_at
+        GROUP BY ea.id, ea.title, ea.severity, ea.alert_type, ea.depth_km, ea.created_at
         ORDER BY severity DESC NULLS LAST, ea.created_at DESC
         LIMIT 50`,
-      [zones, lats, lngs, routeId],
+      [zones, lats, lngs, routeId, marineInland ? ROUTE_ARK_LOCATION_TYPE : null],
     );
     // Запросы идут по одному: оба — на одном `q`, а он может быть клиентом
     // транзакции (CLAUDE.md §4).
@@ -341,7 +391,10 @@ async function loadAlerts(
       if (key === '' || seen.has(key)) continue;
       seen.add(key);
       out.push({
-        title: r.title,
+        // Землетрясение с записанной глубиной очага называется с ней (#3904):
+        // та же строка, что пересчёт статуса пишет месту. Дописывается после
+        // отсева дублей — отпечаток считается по заголовку, как раньше.
+        title: alertLineWithQuakeDepth(r.title, r.alert_type, r.depth_km),
         severity: Number.isFinite(Number(r.severity)) && r.severity !== null
           ? Number(r.severity)
           : SEVERITY_WHEN_UNSET,
@@ -515,7 +568,7 @@ export async function collectRouteSignals(
   // Тревоги и закрытия — по id найденной строки, а не по тому, что пришло:
   // пришёл мог id карточки (см. ROUTE_ROW_BY_ANY_ID_SQL).
   const [alerts, volcanoes, closures, park] = await Promise.all([
-    loadAlerts(shape.zones, shape.points, shape.dbId, shape.title, q),
+    loadAlerts(shape.zones, shape.points, shape.dbId, shape.title, q, shape.marineInland),
     loadVolcanoes(shape.points, q),
     loadClosures(shape.dbId, q),
     loadParkStatus(shape.dbId, q),

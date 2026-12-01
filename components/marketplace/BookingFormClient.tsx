@@ -9,7 +9,7 @@ import { useRouter } from 'next/navigation';
 import { Calendar, Users, Phone, Mail, User, ChevronRight, AlertCircle, MessageSquare } from 'lucide-react';
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
-import TourDateField from '@/components/marketplace/TourDateField';
+import TourDateField, { type DateFieldState } from '@/components/marketplace/TourDateField';
 import type { SeasonWindowView } from '@/lib/tours/request-window';
 import { SeatRequestForm } from '@/components/planner/SeatRequestForm';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
@@ -195,6 +195,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
    * аккаунта, и права на это у неё не было записано нигде.
    */
   const [pdConsent, setPdConsent] = useState(false);
+  // Что сейчас с полем даты (#3990): пока календарь грузит даты, подпись у
+  // выключенной кнопки говорит «загружаем», а не «выберите в календаре выше» —
+  // календаря на экране ещё нет. После сбоя или при ручном вводе дата
+  // указывается в поле, а не в календаре.
+  const [dateFieldState, setDateFieldState] = useState<DateFieldState>('loading');
 
   const participants = parseInt(formData.participants_count) || 1;
   const unit = normalizePriceUnit(priceUnit);
@@ -547,6 +552,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
           inputId="booking-date"
           invalid={invalid('booking_date')}
           seasonWindow={seasonWindow}
+          onCalendarState={setDateFieldState}
         />
         {seasonNote && (
           <p data-season-note className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed border-l-2 border-[var(--warning)] pl-3">
@@ -822,7 +828,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
         {!formData.booking_date ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--warning)]" aria-hidden="true" />
-            Сначала выберите дату заезда в календаре выше.
+            {dateFieldState === 'loading'
+              ? 'Загружаем свободные даты…'
+              : dateFieldState === 'ready'
+                ? 'Сначала выберите дату заезда в календаре выше.'
+                : 'Сначала укажите дату заезда выше.'}
           </p>
         ) : !pdConsent ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">

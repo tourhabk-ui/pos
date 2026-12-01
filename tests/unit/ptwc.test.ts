@@ -360,3 +360,426 @@ describe('строка прихода для дежурного', () => {
       .toBe('Петропавловск-Камчатский (время прихода не разобрано)');
   });
 });
+
+
+// ── Событие 30.11.2026: M7.4, Крысьи острова (Алеуты) ─────────────────────────
+// Дословно с tsunami.gov, снято 30.11:
+//   индекс слота  https://www.tsunami.gov/events/json/PHEBWEPA40.json
+//   бюллетень №1  https://www.tsunami.gov/events/PHEB/2026/11/30/26334000/1/WEPA40/WEPA40.txt
+//   бюллетень №2  https://www.tsunami.gov/events/PHEB/2026/11/30/26334000/2/WEPA40/WEPA40.txt
+// №2 шёл с шапкой «...PTWC FINAL TSUNAMI THREAT MESSAGE...»: прежний шаблон
+// её не узнавал, и сверка дважды подряд отчиталась отказом (Watchdog, КРИТ 01.12).
+const LIVE_INDEX_2026 = `{
+  "eventDir" : "/events/PHEB/2026/11/30/26334000/2/WEPA40/",
+  "thisDocGenerated" : "Mon Nov 30 04:31:18 UTC 2026",
+  "thisDoc" : "/tsunami_ops_data/web/htdocs/events/json/PHEBWEPA40.json",
+  "TWCID" : "PHEB",
+  "WMOID" : "WEPA40",
+  "eventMagnitude" : 7.4,
+  "eventMagnitudeType" : "Mwp",
+  "eventDepth" : 10,
+  "eventDepthType" : "kilometers",
+  "eventLat" : 51.769,
+  "eventLon" : 177.149,
+  "originTime" : "2026-11-30T03:07:41Z",
+  "bulletinIssueTime" : "2026-11-30T04:31:08Z",
+  "quakeLocation" : "RAT ISLANDS  ALEUTIAN ISLANDS  ALASKA",
+  "issueYear" : "2026",
+  "issueMonth" : "11",
+  "issueDay" : "30",
+  "twcEventID" : "26334000",
+  "bulletinNr" : "2",
+  "rootURL" : "/events/",
+   "alerts" : {"areaList":[[]]},
+  "actions" : [ 
+  
+    {
+       "otherCenterActions" : "N/A", 
+       "nextActions" : " N/A " } 
+   ], 
+  
+ "breakpointZones" : [ 
+ ], 
+ "breakpointLocations" : [ 
+ ] 
+ }`;
+
+const LIVE_N1_2026 = ` ZCZC
+WEPA40 PHEB 300316
+TSUPAC
+
+TSUNAMI MESSAGE NUMBER 1
+NWS PACIFIC TSUNAMI WARNING CENTER HONOLULU HI
+0315 UTC MON NOV 30 2026
+
+...PTWC TSUNAMI THREAT MESSAGE...
+
+
+**** NOTICE **** NOTICE **** NOTICE **** NOTICE **** NOTICE *****
+
+ THIS MESSAGE IS ISSUED FOR INFORMATION ONLY IN SUPPORT OF THE
+ UNESCO/IOC PACIFIC TSUNAMI WARNING AND MITIGATION SYSTEM AND IS
+ MEANT FOR NATIONAL AUTHORITIES IN EACH COUNTRY OF THAT SYSTEM.
+
+ NATIONAL AUTHORITIES WILL DETERMINE THE APPROPRIATE LEVEL OF
+ ALERT FOR EACH COUNTRY AND MAY ISSUE ADDITIONAL OR MORE REFINED
+ INFORMATION.
+
+**** NOTICE **** NOTICE **** NOTICE **** NOTICE **** NOTICE *****
+
+
+PRELIMINARY EARTHQUAKE PARAMETERS
+---------------------------------
+
+  * MAGNITUDE      7.5
+  * ORIGIN TIME    0308 UTC NOV 30 2026
+  * COORDINATES    51.6 NORTH  177.0 EAST
+  * DEPTH          31 KM / 19 MILES
+  * LOCATION       RAT ISLANDS  ALEUTIAN ISLANDS  ALASKA
+
+
+EVALUATION
+----------
+
+  * AN EARTHQUAKE WITH A PRELIMINARY MAGNITUDE OF 7.5 OCCURRED IN
+    THE RAT ISLANDS, ALEUTIAN ISLANDS, ALASKA AT 0308 UTC ON
+    MONDAY NOVEMBER 30 2026.
+
+  * BASED ON THE PRELIMINARY EARTHQUAKE PARAMETERS... HAZARDOUS
+    TSUNAMI WAVES ARE POSSIBLE FOR COASTS LOCATED WITHIN 300 KM
+    OF THE EARTHQUAKE EPICENTER.
+
+
+TSUNAMI THREAT FORECAST
+-----------------------
+
+  * HAZARDOUS TSUNAMI WAVES FROM THIS EARTHQUAKE ARE POSSIBLE
+    WITHIN 300 KM OF THE EPICENTER ALONG THE COASTS OF
+
+      NO AREAS COVERED BY THIS MESSAGE APPEAR TO BE IMMEDIATELY
+      THREATENED. HOWEVER... THE SITUATION IS STILL UNDER
+      INVESTIGATION. THIS THREAT EVALUATION WILL BE UPDATED AS
+      SOON AS FURTHER INFORMATION BECOMES AVAILABLE.
+
+
+RECOMMENDED ACTIONS
+-------------------
+
+  * GOVERNMENT AGENCIES RESPONSIBLE FOR THREATENED COASTAL AREAS
+    SHOULD TAKE ACTION TO INFORM AND INSTRUCT ANY COASTAL
+    POPULATIONS AT RISK IN ACCORDANCE WITH THEIR OWN
+    EVALUATION... PROCEDURES AND THE LEVEL OF THREAT.
+
+  * PERSONS LOCATED IN THREATENED COASTAL AREAS SHOULD STAY ALERT
+    FOR INFORMATION AND FOLLOW INSTRUCTIONS FROM NATIONAL AND
+    LOCAL AUTHORITIES.
+
+
+POTENTIAL IMPACTS
+-----------------
+
+  * A TSUNAMI IS A SERIES OF WAVES. THE TIME BETWEEN WAVE CRESTS
+    CAN VARY FROM 5 MINUTES TO AN HOUR. THE HAZARD MAY PERSIST
+    FOR MANY HOURS OR LONGER AFTER THE INITIAL WAVE.
+
+  * IMPACTS CAN VARY SIGNIFICANTLY FROM ONE SECTION OF COAST TO
+    THE NEXT DUE TO LOCAL BATHYMETRY AND THE SHAPE AND ELEVATION
+    OF THE SHORELINE.
+
+  * IMPACTS CAN ALSO VARY DEPENDING UPON THE STATE OF THE TIDE AT
+    THE TIME OF THE MAXIMUM TSUNAMI WAVES.
+
+  * PERSONS CAUGHT IN THE WATER OF A TSUNAMI MAY DROWN... BE
+    CRUSHED BY DEBRIS IN THE WATER... OR BE SWEPT OUT TO SEA.
+
+
+NEXT UPDATE AND ADDITIONAL INFORMATION
+--------------------------------------
+
+  * THE NEXT MESSAGE WILL BE ISSUED IN ONE HOUR... OR SOONER IF
+    THE SITUATION WARRANTS.
+
+  * AUTHORITATIVE INFORMATION ABOUT THE EARTHQUAKE FROM THE U.S.
+    GEOLOGICAL SURVEY CAN BE FOUND ON THE INTERNET AT
+    EARTHQUAKE.USGS.GOV.
+
+  * FURTHER INFORMATION ABOUT THIS EVENT MAY BE FOUND AT
+    WWW.TSUNAMI.GOV.
+
+  * COASTAL REGIONS OF HAWAII... AMERICAN SAMOA... GUAM... AND
+    CNMI SHOULD REFER TO PACIFIC TSUNAMI WARNING CENTER MESSAGES
+    SPECIFICALLY FOR THOSE PLACES THAT CAN BE FOUND AT
+    WWW.TSUNAMI.GOV.
+
+  * COASTAL REGIONS OF CALIFORNIA... OREGON... WASHINGTON...
+    BRITISH COLUMBIA AND ALASKA SHOULD ONLY REFER TO U.S.
+    NATIONAL TSUNAMI WARNING CENTER MESSAGES THAT CAN BE FOUND
+    AT WWW.TSUNAMI.GOV.
+
+$$
+
+
+
+NNNN`;
+
+const LIVE_N2_2026 = ` ZCZC
+WEPA40 PHEB 300431
+TSUPAC
+
+TSUNAMI MESSAGE NUMBER 2
+NWS PACIFIC TSUNAMI WARNING CENTER HONOLULU HI
+0429 UTC MON NOV 30 2026
+
+...PTWC FINAL TSUNAMI THREAT MESSAGE...
+
+
+**** NOTICE **** NOTICE **** NOTICE **** NOTICE **** NOTICE *****
+
+ THIS MESSAGE IS ISSUED FOR INFORMATION ONLY IN SUPPORT OF THE
+ UNESCO/IOC PACIFIC TSUNAMI WARNING AND MITIGATION SYSTEM AND IS
+ MEANT FOR NATIONAL AUTHORITIES IN EACH COUNTRY OF THAT SYSTEM.
+
+ NATIONAL AUTHORITIES WILL DETERMINE THE APPROPRIATE LEVEL OF
+ ALERT FOR EACH COUNTRY AND MAY ISSUE ADDITIONAL OR MORE REFINED
+ INFORMATION.
+
+**** NOTICE **** NOTICE **** NOTICE **** NOTICE **** NOTICE *****
+
+THE TSUNAMI FORECAST IS UNCHANGED IN THIS MESSAGE.
+
+
+PRELIMINARY EARTHQUAKE PARAMETERS
+---------------------------------
+
+  * MAGNITUDE      7.4
+  * ORIGIN TIME    0308 UTC NOV 30 2026
+  * COORDINATES    51.8 NORTH  177.1 EAST
+  * DEPTH          10 KM / 6 MILES
+  * LOCATION       RAT ISLANDS  ALEUTIAN ISLANDS  ALASKA
+
+NOTE REVISED MAGNITUDE
+
+EVALUATION
+----------
+
+  * AN EARTHQUAKE WITH A PRELIMINARY MAGNITUDE OF 7.4 OCCURRED IN
+    THE RAT ISLANDS, ALEUTIAN ISLANDS, ALASKA AT 0308 UTC ON
+    MONDAY NOVEMBER 30 2026.
+
+  * BASED ON ALL AVAILABLE DATA... THE TSUNAMI THREAT FROM THIS
+    EARTHQUAKE HAS NOW PASSED.
+
+
+TSUNAMI THREAT FORECAST...UPDATED
+---------------------------------
+
+  * THERE IS NO LONGER A TSUNAMI THREAT FROM THIS EARTHQUAKE.
+
+
+RECOMMENDED ACTIONS
+-------------------
+
+  * REMAIN OBSERVANT AND EXERCISE NORMAL CAUTION NEAR THE SEA.
+    OTHERWISE... NO ACTION IS REQUIRED.
+
+
+POTENTIAL IMPACTS
+-----------------
+
+  * MINOR SEA LEVEL FLUCTUATIONS MAY OCCUR IN SOME COASTAL AREAS
+    NEAR THE EARTHQUAKE OVER THE NEXT FEW HOURS.
+
+
+NEXT UPDATE AND ADDITIONAL INFORMATION
+--------------------------------------
+
+  * THIS WILL BE THE FINAL STATEMENT ISSUED FOR THIS EVENT UNLESS
+    NEW INFORMATION IS RECEIVED OR THE SITUATION CHANGES.
+
+  * AUTHORITATIVE INFORMATION ABOUT THE EARTHQUAKE FROM THE U.S.
+    GEOLOGICAL SURVEY CAN BE FOUND ON THE INTERNET AT
+    EARTHQUAKE.USGS.GOV.
+
+  * FURTHER INFORMATION ABOUT THIS EVENT MAY BE FOUND AT
+    WWW.TSUNAMI.GOV.
+
+  * COASTAL REGIONS OF HAWAII... AMERICAN SAMOA... GUAM... AND
+    CNMI SHOULD REFER TO PACIFIC TSUNAMI WARNING CENTER MESSAGES
+    SPECIFICALLY FOR THOSE PLACES THAT CAN BE FOUND AT
+    WWW.TSUNAMI.GOV.
+
+  * COASTAL REGIONS OF CALIFORNIA... OREGON... WASHINGTON...
+    BRITISH COLUMBIA AND ALASKA SHOULD ONLY REFER TO U.S.
+    NATIONAL TSUNAMI WARNING CENTER MESSAGES THAT CAN BE FOUND
+    AT WWW.TSUNAMI.GOV.
+
+$$
+
+
+
+NNNN`;
+
+describe('событие 30.11.2026: бюллетени №1 и №2 дословно', () => {
+  const now = new Date('2026-11-30T05:00:00Z');
+  const index = parsePtwcIndex(LIVE_INDEX_2026)!;
+  const load = (message: string) => loadPtwcLatest(
+    vi.fn(async (url: string) => new Response(url === PTWC_INDEX_URL ? LIVE_INDEX_2026 : message, { status: 200 })) as unknown as typeof fetch,
+    now,
+  );
+
+  it('№1: угроза у эпицентра, России и точек края нет — края не касается', () => {
+    const m = parsePtwcMessage(LIVE_N1_2026);
+    expect(m).toMatchObject({
+      kind: 'threat', messageNumber: 1, magnitude: 7.5, threatPassed: false,
+      issuedAt: '2026-11-30T03:15:00.000Z', originTime: '2026-11-30T03:08:00.000Z',
+      russiaBand: null, russiaPreliminary: false,
+    });
+    expect(m.kraiPoints).toEqual([]);
+    expect(ptwcVerdict(index, m, now)).toBe('no_krai_threat');
+  });
+
+  it('№2: «...PTWC FINAL TSUNAMI THREAT MESSAGE...» узнан, угроза снята центром', () => {
+    const m = parsePtwcMessage(LIVE_N2_2026);
+    expect(m).toMatchObject({
+      kind: 'threat', messageNumber: 2, magnitude: 7.4, threatPassed: true,
+      issuedAt: '2026-11-30T04:29:00.000Z', originTime: '2026-11-30T03:08:00.000Z',
+    });
+    expect(ptwcVerdict(index, m, now)).toBe('passed');
+  });
+
+  it('загрузка №2: прогон ok с вердиктом «снята центром», а не отказ', async () => {
+    expect(await load(LIVE_N2_2026)).toMatchObject({ kind: 'ok', verdict: 'passed' });
+  });
+
+  it('«угроза от этого землетрясения миновала» через перевод строки — тоже снятие', () => {
+    const only = LIVE_N2_2026.replace('THERE IS NO LONGER A TSUNAMI THREAT FROM THIS EARTHQUAKE.', 'SEE ABOVE.');
+    expect(parsePtwcMessage(only).threatPassed).toBe(true);
+  });
+});
+
+describe('незнакомая шапка или нечитаемый бюллетень — отказ, громко', () => {
+  const now = new Date('2026-11-30T05:00:00Z');
+  const load = (message: string) => loadPtwcLatest(
+    vi.fn(async (url: string) => new Response(url === PTWC_INDEX_URL ? LIVE_INDEX_2026 : message, { status: 200 })) as unknown as typeof fetch,
+    now,
+  );
+
+  it('выдуманная шапка — отказ с её словами, а не «угрозы нет» и не «снята»', async () => {
+    for (const head of ['...PTWC TSUNAMI CANCELLATION...', '...PTWC UPDATED TSUNAMI THREAT MESSAGE...', '...PTWC TSUNAMI THREAT MESSAGE CANCELLED...']) {
+      const read = await load(LIVE_N2_2026.replace('...PTWC FINAL TSUNAMI THREAT MESSAGE...', head));
+      expect(read.kind, head).toBe('failed');
+      if (read.kind === 'failed') expect(read.reason).toContain(`«${head}»`);
+      expect(read).not.toHaveProperty('verdict');
+    }
+  });
+
+  it('текст без шапки (заглушка, обрезанный ответ) — отказ', async () => {
+    const read = await load(LIVE_N2_2026.slice(0, 120).replace('...PTWC FINAL TSUNAMI THREAT MESSAGE...', ''));
+    expect(read.kind).toBe('failed');
+    if (read.kind === 'failed') expect(read.reason).toMatch(/не разобран/);
+  });
+
+  it('виденные формы шапки угрозы узнаются: с FINAL и без, FINAL до и после PTWC', () => {
+    for (const head of ['...PTWC TSUNAMI THREAT MESSAGE...', '...PTWC FINAL TSUNAMI THREAT MESSAGE...', '...FINAL PTWC TSUNAMI THREAT MESSAGE...']) {
+      expect(parsePtwcMessage(LIVE_N2_2026.replace('...PTWC FINAL TSUNAMI THREAT MESSAGE...', head)).kind, head).toBe('threat');
+    }
+  });
+});
+
+describe('снятие и угроза не путаются', () => {
+  const idx = parsePtwcIndex(INDEX_JSON)!;
+  const fresh = new Date('2025-07-30T01:00:00Z');
+
+  it('FINAL с «угроза миновала» — снятие (30.11 №2)', () => {
+    const idx2026 = parsePtwcIndex(LIVE_INDEX_2026)!;
+    expect(ptwcVerdict(idx2026, parsePtwcMessage(LIVE_N2_2026), new Date('2026-11-30T05:00:00Z'))).toBe('passed');
+  });
+
+  it('сообщение об угрозе с волнами для России — угроза краю, не снятие', () => {
+    const m = parsePtwcMessage(MESSAGE_2);
+    expect(m.russiaBand).toBe('gt3');
+    expect(m.threatPassed).toBe(false);
+    expect(ptwcVerdict(idx, m, fresh)).toBe('threat_to_krai');
+  });
+
+  it('слово FINAL в шапке угрозу не снимает: волны для России и точки края — угроза', () => {
+    const finalThreat = MESSAGE_2.replace('...PTWC TSUNAMI THREAT MESSAGE...', '...PTWC FINAL TSUNAMI THREAT MESSAGE...');
+    const m = parsePtwcMessage(finalThreat);
+    expect(m.kind).toBe('threat');
+    expect(m.threatPassed).toBe(false);
+    expect(ptwcVerdict(idx, m, fresh)).toBe('threat_to_krai');
+  });
+
+  it('«будьте начеку, пока угроза не минует» — совет при угрозе, а не снятие', () => {
+    const advice = MESSAGE_2.replace(
+      'THE TSUNAMI FORECAST IS UPDATED IN THIS MESSAGE.',
+      'PERSONS IN THREATENED AREAS SHOULD STAY ALERT UNTIL THE TSUNAMI\nTHREAT HAS PASSED.',
+    );
+    expect(advice).not.toBe(MESSAGE_2);
+    const m = parsePtwcMessage(advice);
+    expect(m.threatPassed).toBe(false);
+    expect(ptwcVerdict(idx, m, fresh)).toBe('threat_to_krai');
+  });
+});
+
+describe('снятие угрозы — только целой фразой о событии (независимая проверка 01.12)', () => {
+  const passed = (text: string) => parsePtwcMessage(`...PTWC TSUNAMI THREAT MESSAGE...\n${text}`).threatPassed;
+
+  it('снятие: «угроза миновала» и «угрозы больше нет» целой фразой, в том числе через перевод строки', () => {
+    expect(passed('* BASED ON ALL AVAILABLE DATA... THE TSUNAMI THREAT FROM THIS\nEARTHQUAKE HAS NOW PASSED.')).toBe(true);
+    expect(passed('* THERE IS NO LONGER A TSUNAMI THREAT FROM THIS EARTHQUAKE.')).toBe(true);
+    expect(passed('THE TSUNAMI THREAT HAS NOW LARGELY PASSED.')).toBe(true);
+  });
+
+  it('не снятие: совет «пока угроза не минует», угроза миновала для другой страны, «больше не под угрозой»', () => {
+    for (const text of [
+      'PERSONS IN THREATENED AREAS SHOULD STAY ALERT UNTIL THE TSUNAMI\nTHREAT HAS PASSED.',
+      'STAY ALERT UNTIL\nTHE TSUNAMI THREAT HAS PASSED.',
+      'TSUNAMI WAVES HAVE BEEN OBSERVED. FOR JAPAN THERE IS NO LONGER A\nTSUNAMI THREAT.',
+      'THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED FOR\nJAPAN. HAZARDOUS WAVES REMAIN POSSIBLE FOR RUSSIA.',
+      'PERSONS SHOULD STAY ALERT UNTIL THERE IS NO LONGER A TSUNAMI\nTHREAT.',
+      'COASTS OF JAPAN ARE NO LONGER\nTHREATENED. RUSSIA REMAINS THREATENED.',
+      'STAY AWAY FROM THE COAST UNTIL LOCAL AUTHORITIES\nDETERMINE THE THREAT HAS PASSED.',
+      'NO FURTHER\nTHREAT ASSESSMENT WILL BE ISSUED.',
+      // Многоточие у PTWC разделяет части одной фразы, а не предложения (ревью безопасности 01.12).
+      'FOR JAPAN... THERE IS NO LONGER A TSUNAMI THREAT. HAZARDOUS WAVES REMAIN POSSIBLE FOR RUSSIA.',
+      'STAY ALERT UNTIL... THE TSUNAMI THREAT HAS PASSED.',
+      '* FOR JAPAN... THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED.',
+      'FOR JAPAN BASED ON ALL AVAILABLE DATA... THE TSUNAMI THREAT HAS PASSED.',
+      // Перенос строки сразу после многоточия посреди фразы — тоже не граница: границей служит только строка-шапка.
+      'FOR JAPAN...\nTHERE IS NO LONGER A TSUNAMI THREAT.',
+    ]) expect(passed(text), text).toBe(false);
+  });
+
+  it('бюллетень с волнами для России и «угроза миновала для Японии» — угроза краю', () => {
+    const idx = parsePtwcIndex(INDEX_JSON)!;
+    const m = parsePtwcMessage(MESSAGE_2.replace(
+      'THE TSUNAMI FORECAST IS UPDATED IN THIS MESSAGE.',
+      'THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED FOR\nJAPAN.',
+    ));
+    expect(m.threatPassed).toBe(false);
+    // То же через многоточие: «для Японии... угрозы больше нет» угрозу краю не снимает.
+    const ellipsis = parsePtwcMessage(MESSAGE_2.replace(
+      'THE TSUNAMI FORECAST IS UPDATED IN THIS MESSAGE.',
+      'FOR JAPAN... THERE IS NO LONGER A TSUNAMI THREAT.',
+    ));
+    expect(ellipsis.threatPassed).toBe(false);
+    expect(ptwcVerdict(idx, m, new Date('2025-07-30T01:00:00Z'))).toBe('threat_to_krai');
+    expect(ptwcVerdict(idx, ellipsis, new Date('2025-07-30T01:00:00Z'))).toBe('threat_to_krai');
+  });
+});
+
+describe('незнакомая шапка побеждает слова в теле', () => {
+  it('«...PTWC TSUNAMI CANCELLATION...» с «INFORMATION STATEMENT» в тексте — отказ, а не «информационное»', async () => {
+    const body = LIVE_N1_2026
+      .replace('...PTWC TSUNAMI THREAT MESSAGE...', '...PTWC TSUNAMI CANCELLATION...')
+      .replace('NEXT UPDATE AND ADDITIONAL INFORMATION', 'A TSUNAMI INFORMATION STATEMENT WILL BE ISSUED IF THE SITUATION WARRANTS.\n\nNEXT UPDATE AND ADDITIONAL INFORMATION');
+    expect(parsePtwcMessage(body).kind).toBe('unknown');
+    const f = vi.fn(async (url: string) => new Response(url === PTWC_INDEX_URL ? LIVE_INDEX_2026 : body, { status: 200 })) as unknown as typeof fetch;
+    expect((await loadPtwcLatest(f, new Date('2026-11-30T05:00:00Z'))).kind).toBe('failed');
+  });
+
+  it('шапка информационного сообщения по-прежнему узнаётся', () => {
+    expect(parsePtwcMessage('...TSUNAMI INFORMATION STATEMENT...\nNO TSUNAMI THREAT.').kind).toBe('information');
+  });
+});

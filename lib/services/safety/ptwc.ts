@@ -85,7 +85,11 @@ export interface PtwcMessage {
   magnitude: number | null;
   originTime: string | null;
   location: string | null;
-  /** «THREAT HAS PASSED» / «FINAL» — угроза снята самим центром. */
+  /**
+   * Угроза снята самим центром — целой фразой о событии: «THE TSUNAMI THREAT
+   * (FROM THIS EARTHQUAKE) HAS NOW PASSED.», «THERE IS NO LONGER A TSUNAMI
+   * THREAT.». Слово FINAL в шапке и «FINAL MESSAGE» снятием не считаются.
+   */
   threatPassed: boolean;
   /** Высота волны, прогнозируемая для берегов России; null — Россия в полосах не названа. */
   russiaBand: PtwcBand | null;
@@ -147,6 +151,43 @@ export function parsePtwcIndex(text: string): PtwcIndex | null {
   };
 }
 
+/**
+ * Шапка сообщения об угрозе — только виденные формы: «...PTWC TSUNAMI THREAT
+ * MESSAGE...» (2025, 30.11 №1) и с FINAL — «...PTWC FINAL TSUNAMI THREAT
+ * MESSAGE...» (30.11 №2), FINAL и перед PTWC. Список закрытый: любое другое
+ * слово в шапке — вид «не узнан», и прогон — отказ, громко (Watchdog), а не
+ * «угрозы нет». FINAL угрозу не снимает: снятие судят слова текста
+ * (`threatPassed`), а не шапка.
+ */
+const THREAT_HEADER_RE = /\.\.\.(?:FINAL )?PTWC (?:FINAL )?TSUNAMI THREAT MESSAGE\.\.\./;
+
+/**
+ * Где может начинаться фраза о снятии угрозы: начало текста, пункт «* »,
+ * конец предыдущего предложения ОДИНОЧНОЙ точкой, следующая строка после
+ * строки-шапки «...PTWC TSUNAMI THREAT MESSAGE...» — или ровно вводная
+ * живого финального бюллетеня «* BASED ON ALL AVAILABLE DATA...» (30.11 №2).
+ *
+ * Многоточие границей не считается (ревью безопасности 01.12): у PTWC оно
+ * разделяет части одной фразы, и «FOR JAPAN... THERE IS NO LONGER A TSUNAMI
+ * THREAT» — снятие для Японии, а «STAY ALERT UNTIL... THE TSUNAMI THREAT HAS
+ * PASSED» — совет. Приняв последнюю точку многоточия за конец предложения,
+ * разбор читал бы их как снятие угрозы целиком, и бюллетень с волнами для
+ * края уходил бы вердиктом «снята» мимо дежурного. Ошибка в другую сторону —
+ * незнакомая вводная перед снятием — даёт только лишнее сообщение дежурному.
+ */
+const PASSED_LEAD = String.raw`(?:^|\*\s+|(?<!\.)\.\s+|(?:^|\n)[ \t]*\.\.\.[A-Z][A-Z ]*\.\.\.[ \t]*\r?\n[ \t]*|\*\s+BASED\s+ON\s+ALL\s+AVAILABLE\s+DATA\.\.\.\s+)`;
+
+/** Снятие угрозы целой фразой о событии — см. `threatPassed` в разборе. */
+const THREAT_PASSED_RE = new RegExp(
+  `${PASSED_LEAD}THE\\s+(?:TSUNAMI\\s+)?THREAT(?:\\s+FROM\\s+THIS\\s+EARTHQUAKE)?\\s+HAS\\s+(?:NOW\\s+)?(?:LARGELY\\s+)?PASSED\\s*\\.`
+  + `|${PASSED_LEAD}THERE\\s+IS\\s+NO\\s+(?:LONGER|FURTHER)\\s+(?:A\\s+)?(?:TSUNAMI\\s+)?THREAT(?:\\s+FROM\\s+THIS\\s+EARTHQUAKE)?\\s*\\.`,
+);
+
+/** Строка-шапка вида сообщения: «...ЧТО-ТО...» в начале строки — для причины отказа. */
+export function ptwcHeaderLine(text: string): string | null {
+  return /^\s*(\.\.\.[A-Z][A-Z ]+\.\.\.)\s*$/m.exec(text.replace(/\r/g, ''))?.[1] ?? null;
+}
+
 const BAND_PATTERNS: Array<[PtwcBand, RegExp]> = [
   ['gt3', /MORE THAN 3 METERS/],
   ['1to3', /1 TO 3 METERS/],
@@ -175,17 +216,39 @@ export function parsePtwcMessage(text: string, fallbackIssuedAt: string | null =
   // Берём только первое сообщение, если в файле их несколько (архивы шьют подряд).
   const first = body.split(/\n\$\$\n/)[0] ?? body;
 
-  const kind: PtwcMessage['kind'] = /\.\.\.PTWC TSUNAMI THREAT MESSAGE\.\.\./.test(first)
+  // Слово между многоточием и «TSUNAMI THREAT MESSAGE» бывает: финальный
+  // бюллетень 30.11 (Крысьи острова, M7.4) шёл «...PTWC FINAL TSUNAMI THREAT
+  // MESSAGE...», и строгий шаблон «...PTWC TSUNAMI THREAT MESSAGE...» его не
+  // узнавал — сверка отчитывалась отказом.
+  // Незнакомая шапка («...PTWC TSUNAMI CANCELLATION...») побеждает слова
+  // в теле: «A TSUNAMI INFORMATION STATEMENT WILL BE ISSUED…» не делает её
+  // информационным сообщением — иначе прогон кончился бы «края не касается»,
+  // а не громким отказом (независимая проверка 01.12).
+  const header = ptwcHeaderLine(first);
+  const kind: PtwcMessage['kind'] = THREAT_HEADER_RE.test(first)
     ? 'threat'
-    : /TSUNAMI INFORMATION STATEMENT/.test(first) ? 'information' : 'unknown';
+    : header && !/TSUNAMI INFORMATION STATEMENT/.test(header) ? 'unknown'
+      : /TSUNAMI INFORMATION STATEMENT/.test(first) ? 'information' : 'unknown';
   const messageNumber = Number(/TSUNAMI MESSAGE NUMBER (\d+)/.exec(first)?.[1]);
   const headerTime = /^\d{4} UTC .+\d{4}$/m.exec(first)?.[0] ?? '';
-  const magnitude = Number(/\* MAGNITUDE (\d+(?:\.\d+)?)/.exec(first)?.[1]);
-  const origin = /\* ORIGIN TIME (\d{4} UTC [A-Z]{3} \d{1,2} \d{4})/.exec(first)?.[1] ?? '';
+  // В файле .txt колонки выровнены пробелами («* MAGNITUDE      7.4», живой
+  // бюллетень 30.11); в архиве .docx — одним пробелом. Шаблоны берут оба.
+  const magnitude = Number(/\* MAGNITUDE\s+(\d+(?:\.\d+)?)/.exec(first)?.[1]);
+  const origin = /\* ORIGIN TIME\s+(\d{4} UTC [A-Z]{3} \d{1,2} \d{4})/.exec(first)?.[1] ?? '';
   const location = /\* LOCATION (.+)/.exec(first)?.[1]?.trim() ?? null;
   // Снятие угрозы — только словами о самой угрозе. «FINAL MESSAGE» сюда не
   // входит: «это последнее сообщение» бывает и у бюллетеня с живыми ETA.
-  const threatPassed = /THREAT HAS (?:NOW )?(?:LARGELY )?PASSED|NO (?:LONGER|FURTHER) (?:A )?(?:TSUNAMI )?THREAT/.test(first);
+  // «THE TSUNAMI THREAT FROM THIS EARTHQUAKE HAS NOW PASSED» переносится на
+  // две строки — пробелы шаблона ловят и перевод строки. Снятием считается
+  // только ЦЕЛАЯ фраза о событии: с начала текста, пункта «* », после
+  // одиночной точки или после вводной «BASED ON ALL AVAILABLE DATA...» — и до
+  // точки (PASSED_LEAD: многоточие у PTWC — не конец предложения). «Будьте начеку, пока угроза не минует» (UNTIL …
+  // THREAT HAS PASSED), «для Японии угрозы больше нет» (FOR JAPAN THERE IS NO
+  // LONGER…), «угроза миновала для Японии» (… PASSED FOR JAPAN) и «берега
+  // Японии больше не под угрозой» (NO LONGER THREATENED) — не снятие: живой
+  // бюллетень с волнами для России так не потеряет угрозу (независимая
+  // проверка 01.12; прежний шаблон ловил часть этого и на main).
+  const threatPassed = THREAT_PASSED_RE.test(first);
 
   // Прогноз высот: раздел между «TSUNAMI THREAT FORECAST» и «RECOMMENDED ACTIONS».
   const fcStart = first.search(/TSUNAMI THREAT FORECAST/);
@@ -322,8 +385,14 @@ export async function loadPtwcLatest(fetchImpl: typeof fetch = fetch, now: Date 
   if (!msg.ok) return { kind: 'failed', reason: msg.reason, index };
   const message = parsePtwcMessage(msg.text, index.issuedAt);
   // 200 с не-бюллетенем (страница-заглушка, HTML) — «не прочитали», а не «угрозы нет».
+  // Шапка есть, но вид не узнан — новый вид сообщения PTWC: причина называет
+  // шапку, чтобы правка разбора не начиналась с похода за бюллетенем.
   if (message.kind === 'unknown') {
-    return { kind: 'failed', reason: `текст бюллетеня не разобран (нет «TSUNAMI MESSAGE» в ответе) ${index.messageUrl}`, index };
+    const header = ptwcHeaderLine(msg.text);
+    const reason = header
+      ? `вид сообщения PTWC не узнан (шапка «${header}») ${index.messageUrl}`
+      : `текст бюллетеня не разобран (нет шапки сообщения PTWC) ${index.messageUrl}`;
+    return { kind: 'failed', reason, index };
   }
   return { kind: 'ok', index, message, verdict: ptwcVerdict(index, message, now) };
 }
