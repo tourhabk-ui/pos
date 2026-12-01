@@ -33,7 +33,7 @@ import { hasSafetyRanking, stripBannedAdvice, BANNED_ADVICE_NOTE } from '@/lib/k
 import { guardSafetyClaims } from '@/lib/kuzmich/safety-claim-guard';
 import { correctShownAnswer, finishKuzmichAnswer, SHOWN_SAFETY_RANKING_CORRECTION } from '@/lib/kuzmich/answer-guards';
 import {
-  deniesTours, judgeCommercial, referenceKey, referenceTours, TOURS_EXIST_CORRECTION_RE,
+  deniesTours, judgeCommercial, referenceKey, referenceTours,
   type CommercialCheck, type ReferenceResult,
 } from '@/lib/agents/eval/commercial-checks';
 import { priceForAgentOrSay } from '@/lib/tours/price-label';
@@ -67,26 +67,30 @@ describe('1. ложное «туров нет» поправляется тур�
       '- «Вулкан Толбачик (джип-тур, 4 дня)» — Местечко Камчатка — 115 000 ₽/чел.',
     ].join('\n');
     const out = completeTourList(answer, 'Есть тур на Толбачик дешевле 70 000?', [{ query: 'толбачик', output: TOLBACHIK }], TOLBACHIK);
-    expect(out).toMatch(TOURS_EXIST_CORRECTION_RE);
-    expect(out).toContain('Поправка: в бюджет 70 000 ₽ на платформе есть:\n- «Вулкан Плоский Толбачик» — Край Вулканов, от 60 000 ₽/чел.');
-    // Тур за 165 000 в поправку не попадает: он не в бюджет.
-    expect(out.slice(out.indexOf('Поправка'))).not.toContain('вертолёт');
+    // С 01.12 (#3494): фраза «туров нет» заменяется верным списком на своём
+    // месте — ответ больше не спорит сам с собой.
+    expect(deniesTours(out)).toBe(false);
+    expect(out.startsWith('В бюджет 70 000 ₽ на платформе есть:\n- «Вулкан Плоский Толбачик» — Край Вулканов, 60 000 ₽ за человека')).toBe(true);
+    // Тур за 165 000 в список не попадает: он не в бюджет.
+    expect(out.slice(0, out.indexOf('Вот что есть'))).not.toContain('вертолёт');
     expect(out).not.toContain('Ещё по запросу');
   });
 
   it('«туров нет» без единого названного тура (Налычево) — поправка, а не молчание', () => {
     const answer = 'Сразу важное: природный парк «Налычево» сейчас в красном статусе. По турам: на витрине Ведара туров, которые захватывают именно Налычево, сейчас нет.';
     const out = completeTourList(answer, 'Какие туры захватывают Налычево?', [{ query: 'налычево', output: NALYCHEVO }], NALYCHEVO);
-    expect(out.startsWith(answer)).toBe(true);
-    expect(out).toContain('Поправка: по запросу на платформе туры есть:');
-    expect(out).toContain('«Налычевские термальные источники» — Лагуна Экспедиция, от 70 000 ₽/чел.');
-    expect(out).toContain('«Природный парк Налычево, 3 дня» — Андрей Запорожец, от 45 000 ₽/чел.');
+    // Безопасность остаётся первой, «туров нет» заменено списком (#3494).
+    expect(out.startsWith('Сразу важное: природный парк «Налычево» сейчас в красном статусе.')).toBe(true);
+    expect(deniesTours(out)).toBe(false);
+    expect(out).toContain('По запросу на платформе туры есть:');
+    expect(out).toContain('«Налычевские термальные источники» — Лагуна Экспедиция, 70 000 ₽ за человека');
+    expect(out).toContain('«Природный парк Налычево, 3 дня» — Андрей Запорожец, 45 000 ₽ за человека');
   });
 
   it('поправка — только турами по словам вопроса, а не всем, что модель смотрела', () => {
     const answer = 'На витрине туров на Налычево сейчас нет.';
     const out = completeTourList(answer, 'Какие туры захватывают Налычево?', [{ query: 'толбачик', output: TOLBACHIK }, { query: 'налычево', output: NALYCHEVO }], `${TOLBACHIK}\n${NALYCHEVO}`);
-    const fix = out.slice(out.indexOf('Поправка'));
+    const fix = out.slice(out.indexOf('По запросу на платформе туры есть:'));
     expect(fix).toContain('Налычевские');
     expect(fix).not.toContain('Толбачик');
   });
