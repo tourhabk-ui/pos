@@ -16,7 +16,7 @@
  * единого намёка на причину.
  */
 
-import { ANTHROPIC_BASE, fetchWithRetry } from '@/lib/ai/providers';
+import { ANTHROPIC_BASE, assertDirectProviderBudget, fetchWithRetry, logVisionUsage } from '@/lib/ai/providers';
 
 /** Vision-модель. Переопределяется env без правки кода. */
 const VISION_MODEL = process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-5';
@@ -141,6 +141,10 @@ Rules:
     }
 
     const data = await res.json();
+    // Расход зрения — в книги (#3961): до 01.12 теги фото шли мимо llm_usage_log.
+    if (!(await logVisionUsage(VISION_MODEL, data?.usage))) {
+      console.warn(`[llm-usage] теги фото: провайдер не отдал usage (${VISION_MODEL}) — расход не учтён`);
+    }
     const text = data?.content?.[0]?.text ?? '';
     if (!text) return { ok: false, reason: 'Пустой ответ модели' };
     return { ok: true, tags: sanitizeTags(parseTagsFromText(text)) };
@@ -170,6 +174,10 @@ export interface TagTourPhotosResult {
 
 // ── Теггинг всех фото тура (агрегированный результат) ─────────
 export async function tagTourPhotos(photoUrls: string[]): Promise<TagTourPhotosResult> {
+  // Дневной стоп (#3961): прямой вызов Anthropic шёл мимо входов providers.ts,
+  // и стоп его не останавливал. Закрыт — DailyBudgetStopped, ни одного
+  // запроса к модели.
+  await assertDirectProviderBudget();
   const validUrls = photoUrls.filter((u) => u?.startsWith('http'));
 
   if (validUrls.length === 0) {
