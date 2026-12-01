@@ -11,6 +11,7 @@ const mockRunScoutDigest = vi.fn();
 const mockRunScoutInnovator = vi.fn();
 const mockScanIndustryChannels = vi.fn();
 const mockRunMemoryReflector = vi.fn();
+const mockWriteDailyBriefing = vi.fn();
 
 vi.mock('@/lib/agents/evo/growth-agent', () => ({
   runGrowthScan: (...args: unknown[]) => mockRunGrowthScan(...args),
@@ -42,6 +43,9 @@ vi.mock('@/lib/telegram/industry-channels', () => ({
 vi.mock('@/lib/agents/memory-reflector', () => ({
   runMemoryReflector: (...args: unknown[]) => mockRunMemoryReflector(...args),
 }));
+vi.mock('@/lib/agents/warmup', () => ({
+  writeDailyBriefing: (...args: unknown[]) => mockWriteDailyBriefing(...args),
+}));
 vi.mock('@/lib/auth/middleware', () => ({
   requireAdmin: vi.fn().mockResolvedValue({ userId: 1, role: 'admin' }),
 }));
@@ -68,6 +72,7 @@ beforeEach(() => {
   mockRunScoutInnovator.mockResolvedValue({ proposals_count: 0, issues_created: [], intel_entries: 0, duration_ms: 1 });
   mockScanIndustryChannels.mockResolvedValue({ signals_found: 0 });
   mockRunMemoryReflector.mockResolvedValue({});
+  mockWriteDailyBriefing.mockResolvedValue(undefined);
 });
 
 describe('runEvoOrchestrator: внутренние ошибки не становятся зелёными', () => {
@@ -79,6 +84,23 @@ describe('runEvoOrchestrator: внутренние ошибки не стано�
 
     expect(result.evolution).toMatchObject({ errors: 2 });
     expect(result.errors).toContain('EvolutionLoop: 2 issue(s) failed');
+  });
+});
+
+// 30.11.2026: Scout-Innovator выключен в стадии evo (аудит пользы: с 31.10
+// ни одного предложения). Брифинг дня, который читают scout-digest и
+// editor, продолжает писаться; модель разведчика не зовётся.
+describe('runEvoOrchestrator: Scout-Innovator выключен, брифинг дня остаётся', () => {
+  it('runScoutInnovator не зовётся, writeDailyBriefing зовётся, причина названа', async () => {
+    const { runEvoOrchestrator, SCOUT_INNOVATOR_ENABLED } = await import('@/lib/agents/orchestrator');
+    expect(SCOUT_INNOVATOR_ENABLED).toBe(false);
+    const result = await runEvoOrchestrator('full');
+
+    expect(mockRunScoutInnovator).not.toHaveBeenCalled();
+    expect(mockWriteDailyBriefing).toHaveBeenCalledTimes(1);
+    expect(result.scoutInnovator).toMatchObject({ proposals_count: 0, issues_created: [] });
+    expect((result.scoutInnovator as { phase1_diag: string }).phase1_diag).toMatch(/выключена 30\.11/);
+    expect(result.errors.some((e) => e.startsWith('ScoutInnovator'))).toBe(false);
   });
 });
 

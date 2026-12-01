@@ -11,6 +11,22 @@ import { stripTags } from '@/lib/html/text';
 
 export { buildPollinationsUrl };
 
+/**
+ * Генерация AI-картинок мест выключена решением владельца 29.07 (#878):
+ * фотореалистичная картинка вулкана читается как фото вулкана. При false обе
+ * двери генератора — POST /api/cron/backfill-place-images (ручной запуск
+ * cron-place-images.yml) и POST /api/admin/generate-images — отвечают 423 и до
+ * выборки и генерации не доходят. Код генератора оставлен.
+ *
+ * Как вернуть: поставить true; для ночного прогона ещё вернуть блок schedule
+ * в .github/workflows/cron-place-images.yml и запись реестра
+ * (lib/agents/cron-registry.ts, комментарий «place-images удалён из реестра»).
+ */
+export const PLACE_IMAGE_GENERATION_ENABLED = false;
+
+export const PLACE_IMAGE_GENERATION_OFF_TEXT =
+  'Генерация картинок мест выключена решением владельца 29.07 (#878): AI-картинка читается как фото.';
+
 // ──────────────────────────────────────────────────────────────
 // Prompt builder — English prompts for Kamchatka locations
 // ──────────────────────────────────────────────────────────────

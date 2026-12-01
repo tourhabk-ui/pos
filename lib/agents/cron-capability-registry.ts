@@ -79,6 +79,9 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'ugms-forecast': ['db_read', 'db_write', 'net_out'],
   'user-photo-hero': ['db_read', 'db_write', 'pd_direct'],
   'user-photo-moderate': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
+  // 01.12: память «Пульса Ведара» (этап 2.1) — чтение блока, одна строка
+  // журнала прогонов в сутки и аренда окна; без сети, модели и сообщений.
+  'vedar-pulse-snapshot': ['db_read', 'db_write'],
   'build-sha-probe': [],
   // 15.10, P3-02: проба заголовков адреса клиента — без БД и без сети.
   'client-ip-headers-probe': [],
@@ -183,6 +186,9 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // 20.11: проба пути прод → Gemini (по шлюзу Cloudflare и напрямую): список
   // моделей и одна генерация в один токен. Ходит наружу, базу не трогает.
   'gemini-path-probe': ['net_out'],
+  // 27.11: проверка ключа GigaChat и один вопрос модели с прода. Ходит
+  // наружу на шлюзы Сбера (OAuth и chat/completions), базу не трогает.
+  'gigachat-check': ['net_out'],
   'guide-readiness': ['db_read', 'pd_direct'],
   // 15.10 (аудит, P4-01): pd_direct снят — его давал не ПД, а адрес
   // `api.telegram.org` в своём fetch (признак ловит «.telegram»). Отправка ушла
@@ -410,9 +416,13 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // запись лежит глубже обхода переписи. Писать крон не перестал: у тура на
   // сайте он кладёт правку на проверку (`writes: true` в cron-schedulers).
   'tour-describe': ['db_read'],
-  'tour-photos': ['db_read', 'db_write'],
+  // 'db_write' снят 23.11 у обоих кронов ниже по той же причине, что у
+  // tour-describe: снимки и точка сбора уходят дверью автомата
+  // (lib/tours/photos-door → lib/tours/tour-change), своей записи в тур у
+  // роутов нет. Писать они не перестали (`writes: true` в cron-schedulers).
+  'tour-photos': ['db_read'],
   'tour-photos-census': ['db_read', 'net_out'],
-  'tour-pickup': ['db_read', 'db_write'],
+  'tour-pickup': ['db_read'],
   'tour-reminder': ['db_read', 'db_write', 'net_out', 'telegram', 'ai', 'pd_direct'],
   'tour-review-request': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
   // 13.10: завершает подтверждённые брони после даты тура и начисляет баллы — только база.

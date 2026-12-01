@@ -157,7 +157,7 @@ describe('про конкретного оператора — по его is_ve
     });
     const { GET } = await import('@/app/llms.txt/route');
     const text = await (await GET()).text();
-    const line = (title: string) => text.split('\n').find((l) => l.includes(`[${title}]`)) ?? '';
+    const line = (title: string) => text.split('\n').find((l) => l.includes(`[${title}]`) && l.includes('/catalog/tours/')) ?? '';
     expect(line('Мыс Маячный')).toMatch(/оператор: Местечко \(проверен платформой\)/);
     expect(line('Долина гейзеров')).toMatch(/оператор: Край Вулканов$/);
     expect(text).not.toMatch(CLAIM);

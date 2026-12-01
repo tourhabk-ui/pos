@@ -57,7 +57,9 @@ import { runPlace, keyReport, type RunPlace, type KeyReport } from '@/lib/ai/key
 import { openRouterAttribution } from '@/lib/ai/attribution';
 import { isFreeQuotaExhausted, markFreeQuotaExhausted, isMarkedExhausted, exhaustedModels, freeQuotaSiblings, firstUnexhausted } from '@/lib/ai/qwen-free-quota';
 import { isQwenRetired } from '@/lib/ai/qwen-retired';
-import { assertDailyLlmBudget } from '@/lib/ai/daily-spend-gate';
+import { assertBackgroundLlmBudget, assertDailyLlmBudget, isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
+import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
+import { stripImageMetadata } from '@/lib/images/strip-metadata';
 
 // ── Региональный релей (обход гео-блокировок RU) ──────────────────────────
 // Timeweb-хостинг в РФ: openrouter.ai и api.anthropic.com гео-блокируют РФ-IP,
@@ -2826,6 +2828,9 @@ export async function callAICheap(
   messages: ChatMessage[],
   opts?: Omit<FastCallOptions, 'deepseekModel'>,
 ): Promise<string | null> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const model = await resolveDeepSeekFastModel();
   if (!model) return null;
   return callDeepSeek(messages, { ...opts, deepseekModel: model });
@@ -3126,6 +3131,9 @@ export async function callAIDecision(messages: ChatMessage[]): Promise<string | 
  * вместе с ответом и штампуется в находку.
  */
 export async function callAIDecisionDetailed(messages: ChatMessage[]): Promise<DecisionResult> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const payload = messages.map(({ role, content }) => ({ role, content }));
   // Причины отказа по ступеням — едут в DecisionResult.error при полной немоте.
   const why: string[] = [];
@@ -4440,12 +4448,29 @@ function visionChatBody(model: string, imageBase64: string, mimeType: string, pr
  * возврат — на первом непустом ответе.
  */
 export async function callVisionDetailed(
-  imageBase64: string,
-  mimeType: string,
+  rawImageBase64: string,
+  /** Тип, который назвал вызывающий; в модель идёт тип по байтам снимка. */
+  _claimedMimeType: string,
   prompt: string,
   opts: VisionOptions = {},
 ): Promise<VisionResult> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const legs: VisionLeg[] = [];
+  // Метаданные места съёмки (EXIF, XMP, IPTC) снимаются ДО любой ступени:
+  // все модели зрения зарубежные, а GPS снимка из похода — точное место
+  // человека (152-ФЗ; проверка безопасности ИИ-части 26.11). Формат, который
+  // очистить нечем, в модель не уходит — отказ с причиной, а не снимок как есть.
+  // Тип берётся по байтам: клиент мог назвать PNG «image/jpeg».
+  const clean = stripImageMetadata(rawImageBase64);
+  if (!clean.ok) {
+    legs.push({ provider: 'metadata_strip', model: null, outcome: 'refused', detail: clean.reason, ms: 0 });
+    recordAiLegFailure('vision_metadata_strip', clean.reason);
+    return { text: null, legs };
+  }
+  const imageBase64 = clean.base64;
+  const mimeType = `image/${clean.format}`;
   const add = (
     provider: string,
     model: string | null,
@@ -4709,6 +4734,9 @@ export async function callGeminiTranscribe(
   audioBase64: string,
   mimeType: string = 'audio/ogg',
 ): Promise<TranscribeOutcome> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const failures: string[] = [];
   const note = (leg: string, reason: string): void => {
     failures.push(`${leg}: ${reason}`);
@@ -4803,6 +4831,9 @@ export async function callGeminiPDF(
   pdfBase64: string,
   prompt: string,
 ): Promise<string | null> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   // Приоритет 1: нативный Google Gemini API (стабилен с сервера, нативно читает PDF).
   // Модель — по /models: хардкод gemini-2.0-flash снят с эксплуатации (404, 04.09).
   const geminiKey = getGeminiKey();
@@ -5545,6 +5576,9 @@ export async function callAIQuality(
   messages: ChatMessage[],
   opts: { maxTokens?: number; temperature?: number; json?: boolean; deepThinking?: boolean } = {},
 ): Promise<string> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   // `deepThinking` (по умолчанию true — прежнее поведение для прозы) даёт
   // структурированным вызывающим отказаться от размышления.
   //
@@ -5672,13 +5706,24 @@ export async function callAIQuality(
   return callAIWaterfall(messages);
 }
 
-/** Как callAIQuality, но отказ виден как null, а не строкой-заглушкой. */
+/**
+ * Как callAIQuality, но отказ виден как null, а не строкой-заглушкой.
+ * Суточный стоп в фоне — тоже null (PR 1c): этого контракта ждут вызывающие
+ * (lib/zh/translate.ts, lib/agents/editor.ts, lib/agents/scout-digest.ts).
+ * Вне фонового контекста и при выключенном ядре (LLM_BUDGET_KERNEL=off)
+ * DailyBudgetStopped пробрасывается, как раньше из водопада.
+ */
 export async function callAIQualityOrNull(
   messages: ChatMessage[],
   opts: { maxTokens?: number; temperature?: number; json?: boolean; deepThinking?: boolean } = {},
 ): Promise<string | null> {
-  const text = await callAIQuality(messages, opts);
-  return isWaterfallErrorResponse(text) ? null : text;
+  try {
+    const text = await callAIQuality(messages, opts);
+    return isWaterfallErrorResponse(text) ? null : text;
+  } catch (err) {
+    if (isDailyBudgetStopped(err) && llmBudgetKernelEnabled() && currentAgentId() !== null) return null;
+    throw err;
+  }
 }
 
 /**
@@ -5756,14 +5801,25 @@ export async function callAIFastOrNull(
   messages: ChatMessage[],
   opts?: FastCallOptions,
 ): Promise<string | null> {
-  const text = await callAIFast(messages, opts);
-  return text === AI_FAST_UNAVAILABLE ? null : text;
+  try {
+    const text = await callAIFast(messages, opts);
+    return text === AI_FAST_UNAVAILABLE ? null : text;
+  } catch (err) {
+    // Суточный стоп в фоне — null, как «не ответил никто» (PR 1c): этого ждёт
+    // lib/notifications/cover-image.ts. Вне фона, при выключенном ядре и
+    // любые другие ошибки — как раньше.
+    if (isDailyBudgetStopped(err) && llmBudgetKernelEnabled() && currentAgentId() !== null) return null;
+    throw err;
+  }
 }
 
 export async function callAIFast(
   messages: ChatMessage[],
   opts?: FastCallOptions,
 ): Promise<string> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const apiKey = getOpenRouterKey();
 
   // MiMo убран 04.07.2026 — прямой api.xiaomimimo.com не отвечал (см. callAIWaterfall).

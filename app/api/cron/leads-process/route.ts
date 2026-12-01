@@ -18,6 +18,7 @@ import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lea
 import { recordCronRun } from '@/lib/agents/cron-heartbeat';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 import { withSpendAgent } from '@/lib/ai/usage-context';
+import { BUDGET_STOP_SKIP_REASON, isCronBudgetStopped } from '@/lib/agents/budget-stop-skip';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -71,6 +72,18 @@ export async function GET(request: NextRequest) {
   if (rows.length === 0) {
     recordCronRun('leads', t0, 'success', { items: 0 });
     return NextResponse.json({ ok: true, processed: 0, message: 'Нет необработанных лидов' });
+  }
+
+  // Суточный стоп LLM закрыт (шаг 3 серии «ядро»): модель не разберёт ни один
+  // лид. Разбор не начинается — статус лида не трогается и в его журнал, который
+  // видит оператор, ничего не пишется; лиды возьмёт прогон после открытия стопа.
+  // Номеров лидов в ответе нет: его печатает workflow в лог публичного репозитория.
+  if (await isCronBudgetStopped('leads')) {
+    recordCronRun('leads', t0, 'partial', {
+      items: 0,
+      metadata: { skip_reason: BUDGET_STOP_SKIP_REASON, waiting: rows.length },
+    });
+    return NextResponse.json({ ok: true, processed: 0, skipped: BUDGET_STOP_SKIP_REASON, waiting: rows.length });
   }
 
   const results: { id: string; ok: boolean; error?: string }[] = [];

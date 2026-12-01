@@ -175,7 +175,86 @@ export async function readLlmSpendToday(): Promise<number> {
   return parseFloat(rows[0]?.spent ?? '0') || 0;
 }
 
+/**
+ * Та же сумма, что `readLlmSpendToday`, и ключ суток (`YYYY-MM-DD` окна
+ * `DATE_TRUNC('day', NOW())`) — из ОДНОГО запроса, на часах БД, а не
+ * приложения. Без кэша: нужна только при записи закрытия стопа в ядро
+ * (`lib/agents/kernel/llm-budget.ts`), где ключ суток — ключ идемпотентности.
+ * Агрегат без GROUP BY всегда даёт одну строку. Пустой ключ возвращается как
+ * есть — решает вызывающий (это ошибка чтения, а не «суток нет»).
+ */
+export async function readLlmSpendWithDayKey(): Promise<{ spentUsd: number; dayKey: string }> {
+  const { pool } = await import('@/lib/db-pool');
+  const { rows } = await pool.query<{ spent: string; day_key: string }>(
+    `SELECT COALESCE(SUM(estimated_cost_usd), 0)::text AS spent,
+            to_char(DATE_TRUNC('day', NOW()), 'YYYY-MM-DD') AS day_key
+       FROM llm_usage_log
+      WHERE ${SPEND_TODAY_SQL}
+        AND ${STOP_SPEND_SQL}`,
+  );
+  return { spentUsd: parseFloat(rows[0]?.spent ?? '0') || 0, dayKey: rows[0]?.day_key ?? '' };
+}
+
 export const anonChatGuard: AnonGuard = createAnonGuard({ readSpendToday: readLlmSpendToday });
 
 /** Срок окна в мс — для пояснений и тестов. */
 export const ANON_WINDOW_MS = DAY_MS;
+
+/* ─── Анонимные двери кроме гостевого чата (26.11) ─────────────────────────
+ *
+ * Проверка безопасности ИИ-части 26.11 (слово владельца «чини Карт бланш»):
+ * у свободного разговора чужого агента по A2A и у чата виджета на сайтах
+ * партнёров не было ни дневного предела на адрес, ни своей доли бюджета —
+ * только 10–15 вопросов в минуту. Один посетитель за минуты доводил траты до
+ * общего суточного стопа, и Кузьмич замолкал для всех: на сайте, в Telegram
+ * и MAX.
+ *
+ * Те же три линии, что у гостя, и ещё одна: эти двери останавливаются на
+ * доле бюджета (ANON_DOORS_BUDGET_SHARE), а не на всём. Остаток дня остаётся
+ * сайту и мессенджерам, где отвечают людям, а не неизвестному клиенту.
+ * Пределы держат и вопрос о беде: признак беды — слова, которые пишет сам
+ * клиент, и «sos» в конце вопроса выключал бы весь счёт (ревью безопасности
+ * PR #3837). Сверх предела двери отдают вопросу о беде готовый блок 112 и
+ * советы без вызова модели (`withEmergencyBlock` в lib/a2a/chat, `limitAnswer`
+ * в роуте виджета).
+ */
+
+/** Доля суточного бюджета, после которой A2A-разговор и виджет молчат. */
+export const ANON_DOORS_BUDGET_SHARE = 0.5;
+/** Вопросов текстом с одного адреса за сутки — как у гостя. */
+export const A2A_PER_IP_DAILY = ANON_PER_IP_DAILY;
+export const WIDGET_PER_IP_DAILY = ANON_PER_IP_DAILY;
+export const DEFAULT_A2A_DAILY_MAX = 300;
+export const DEFAULT_WIDGET_DAILY_MAX = 400;
+
+function positiveIntOr(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+export function a2aDailyMax(raw: string | undefined = process.env.AI_A2A_DAILY_MAX): number {
+  return positiveIntOr(raw, DEFAULT_A2A_DAILY_MAX);
+}
+
+export function widgetDailyMax(raw: string | undefined = process.env.AI_WIDGET_DAILY_MAX): number {
+  return positiveIntOr(raw, DEFAULT_WIDGET_DAILY_MAX);
+}
+
+/** Порог трат для анонимных дверей: доля дневного бюджета. */
+export function anonDoorsBudgetUsd(): number {
+  return dailyBudgetUsd() * ANON_DOORS_BUDGET_SHARE;
+}
+
+export const a2aChatGuard: AnonGuard = createAnonGuard({
+  readSpendToday: readLlmSpendToday,
+  budgetUsd: anonDoorsBudgetUsd,
+  dailyMax: () => a2aDailyMax(),
+  perIpDaily: A2A_PER_IP_DAILY,
+});
+
+export const widgetChatGuard: AnonGuard = createAnonGuard({
+  readSpendToday: readLlmSpendToday,
+  budgetUsd: anonDoorsBudgetUsd,
+  dailyMax: () => widgetDailyMax(),
+  perIpDaily: WIDGET_PER_IP_DAILY,
+});

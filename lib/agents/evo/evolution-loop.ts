@@ -14,6 +14,7 @@ import { pool } from '@/lib/db-pool';
 import { callAIDecision } from '@/lib/ai/providers';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { deterministicFix } from '@/lib/agents/evo/deterministic-fix';
+import { scanStaleFindings, type StaleSummary } from '@/lib/agents/evo/stale-findings';
 
 export interface EvolutionResult {
   processed: number;
@@ -21,17 +22,39 @@ export interface EvolutionResult {
   suggestions: number;
   errors: number;
   duration_ms: number;
+  /**
+   * Сводка скана устаревших находок (только счёт, ничего не закрыто). Есть
+   * только у прогона по пути крона (`staleCleanup: true`); кнопка в админке
+   * скан не запускает, и поля у неё нет.
+   */
+  stale?: StaleSummary;
+}
+
+export interface EvolutionLoopOptions {
+  /** Путь крона (оркестратор). По умолчанию скан не идёт. */
+  staleCleanup?: boolean;
+  /** Корень с repo-manifest.json; на проде не передаётся (process.cwd()). */
+  root?: string;
 }
 
 /**
  * Главный цикл эволюции.
  */
-export async function runEvolutionLoop(): Promise<EvolutionResult> {
+export async function runEvolutionLoop(opts: EvolutionLoopOptions = {}): Promise<EvolutionResult> {
   const start = Date.now();
   let processed = 0;
   let autoFixes = 0;
   let suggestions = 0;
   let errors = 0;
+
+  // 0. Скан устаревших находок — до выборки и до раннего выхода, иначе пустая
+  // очередь `open` его бы пропустила. Только счёт: ни одна строка не меняется,
+  // на выборку ниже он не влияет. Сам не бросает (отказ — в skipped_reason),
+  // поэтому в `errors` не идёт.
+  const stale = opts.staleCleanup === true
+    ? await scanStaleFindings({ env: process.env, root: opts.root })
+    : undefined;
+  const withStale = stale === undefined ? {} : { stale };
 
   // 1. Берём открытые issues, отсортированные по severity
   const { rows } = await pool.query<{
@@ -58,7 +81,7 @@ export async function runEvolutionLoop(): Promise<EvolutionResult> {
   `);
 
   if (rows.length === 0) {
-    return { processed: 0, auto_fixes: 0, suggestions: 0, errors: 0, duration_ms: Date.now() - start };
+    return { processed: 0, auto_fixes: 0, suggestions: 0, errors: 0, duration_ms: Date.now() - start, ...withStale };
   }
 
   // 2. Получаем learning summary из предыдущих циклов
@@ -112,7 +135,7 @@ export async function runEvolutionLoop(): Promise<EvolutionResult> {
     `UPDATE evo_agent_state SET value = to_jsonb((value#>>'{}')::int + 1), updated_at = NOW() WHERE key = 'cycle_count'`,
   );
 
-  return { processed, auto_fixes: autoFixes, suggestions, errors, duration_ms: Date.now() - start };
+  return { processed, auto_fixes: autoFixes, suggestions, errors, duration_ms: Date.now() - start, ...withStale };
 }
 
 async function generateSuggestion(issue: {

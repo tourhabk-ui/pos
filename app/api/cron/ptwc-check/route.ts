@@ -86,9 +86,12 @@ function dutyText(read: Extract<PtwcRead, { kind: 'ok' }>, official: OfficialTsu
   const band = m.russiaBand ? `Высота у берегов России по PTWC: ${PTWC_BAND_WORDS[m.russiaBand]}.`
     : m.russiaPreliminary ? 'Предварительно: опасные волны у берегов России возможны, высоты ещё не посчитаны.'
       : 'Россия в полосах высот не названа.';
+  // Не прочиталось — так и сказано, а не «?», пусто или 0.
+  const magnitude = m.magnitude ?? index.magnitude;
+  const origin = m.originTime ?? index.originTime;
   const lines = [
-    `PTWC (Гонолулу): угроза цунами точкам Камчатки — сообщение №${m.messageNumber ?? '?'} от ${when}.`,
-    `Землетрясение M${m.magnitude ?? index.magnitude ?? '?'}, ${m.location ?? index.location ?? 'место не разобрано'}.`,
+    `PTWC (Гонолулу): угроза цунами точкам Камчатки — сообщение ${m.messageNumber !== null ? `№${m.messageNumber}` : '(номер не прочитан)'} от ${when}.`,
+    `Землетрясение ${magnitude !== null ? `M${magnitude}` : 'с магнитудой «не прочитано»'}, ${m.location ?? index.location ?? 'место не прочитано'}. Время очага: ${origin ? utcAndKamchatka(origin) : 'не прочитано'}.`,
     band,
     `Расчётный приход волны: ${m.kraiPoints.map(etaLineRu).join('; ')}.`,
     official === 'none'

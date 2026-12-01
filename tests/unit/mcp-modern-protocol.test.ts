@@ -25,6 +25,7 @@ import { MCP_SERVER_INFO, PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
 import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
 import { SUPPORTED_PROTOCOL_VERSIONS, LEGACY_PROTOCOL_VERSIONS } from '@/lib/mcp/protocol-version';
 import { decodeMcpHeaderValue } from '@/lib/mcp/modern-request';
+import { serverCapabilities } from '@/lib/mcp/skills/registry';
 
 const MODERN = '2026-07-28';
 const SERVER_INFO_KEY = 'io.modelcontextprotocol/serverInfo';
@@ -102,7 +103,8 @@ describe('modern-клиент: server/discover, tools/list, tools/call', () => {
     expect(json.result.resultType).toBe('complete');
     expect(json.result.supportedVersions).toEqual([...SUPPORTED_PROTOCOL_VERSIONS]);
     expect(json.result.supportedVersions).toContain(MODERN);
-    expect(json.result.capabilities).toEqual({ tools: {} });
+    expect(json.result.capabilities).toEqual(serverCapabilities());
+    expect(json.result.capabilities.tools).toEqual({});
     expect(json.result.instructions).toBe(SERVER_INSTRUCTIONS);
     expect(json.result._meta[SERVER_INFO_KEY].name).toBe(MCP_SERVER_INFO.name);
     expect(json.result._meta[SERVER_INFO_KEY].version).toBe(MCP_SERVER_INFO.version);
@@ -239,8 +241,10 @@ describe('версия и обязательные поля _meta', () => {
 });
 
 describe('метода нет — HTTP 404 и -32601', () => {
-  it('resources/list — 404', async () => {
-    const res = await modern('resources/list');
+  it('prompts/list — 404', async () => {
+    // До навыков MCP примером был resources/list; теперь его отдаёт
+    // lib/mcp/skills/registry.ts, а промптов у сервера нет.
+    const res = await modern('prompts/list');
     expect(res.status).toBe(404);
     const json = await res.json();
     expect(json.id).toBe(11);

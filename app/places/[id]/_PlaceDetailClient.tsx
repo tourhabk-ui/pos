@@ -27,8 +27,10 @@ import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
 import PhotoCredit, { creditFor } from '@/components/places/PhotoCredit';
+import { PlaceMapNote } from '@/components/places/PlaceMapNote';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { placeFaq } from '@/lib/places/place-faq';
+import { officialTermsForPlace } from '@/lib/places/official-terms';
 import FaqSection from '@/components/faq/FaqSection';
 import { trailLinkForPlace } from '@/lib/on-route/destination';
 
@@ -199,7 +201,7 @@ function isHeroPhoto(src: string): boolean {
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null }: { id: string; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null }: { id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   const backHref = useCatalogReturnHref('/places');
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
@@ -335,7 +337,13 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
   const hasNext = place.routes.length > 0 || showTours || place.nearby.length > 0;
   // Вопросы и ответы (слово владельца 17.11 «2 да но аккуратно») — словами
   // разделов этой же карточки, без туров и обстановки дня (lib/places/place-faq).
-  const faqItems = landingHeading ? [] : placeFaq(place);
+  const faqItems = landingHeading ? [] : placeFaq({
+    ...place,
+    mapNote: mapNote
+      ? `${mapNote.text} Источник: ${mapNote.source.title}, ${mapNote.source.url}`
+      : null,
+    officialTerms: officialTermsForPlace(slug),
+  });
 
   return (
     <>
@@ -650,6 +658,11 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
                 toursCount: place.tours.length,
               }).join(' ')}
             </p>
+            {/* Блок «на карте» — только у мест из lib/seo/place-search-meta с
+                полем mapNote (Сыщик 28.11, GSC «кроноцкое озеро на карте»). */}
+            {mapNote && mapRef && (
+              <PlaceMapNote name={place.name} lat={place.lat} lng={place.lng} mapRef={mapRef} note={mapNote} />
+            )}
             <PlaceAccess
               placeId={place.id}
               name={place.name}

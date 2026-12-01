@@ -2,7 +2,14 @@
 /**
  * Мутации списком: сломать правило в одном месте, прогнать тест, вернуть файл.
  * Одна строка на мутацию — RED (тест поймал), GREEN(!) (не поймал),
- * NO-MATCH (строки в файле нет). Полный вывод теста — в лог, не в консоль.
+ * NO-MATCH (строки в файле нет), NO-TESTS (vitest не нашёл ни одного теста).
+ * Полный вывод теста — в лог, не в консоль.
+ *
+ * NO-TESTS (01.12): до этого дня `test` уходил в vitest одним аргументом.
+ * Два файла или `-t "имя"` в одной строке vitest читал как один фильтр,
+ * не находил тестов, выходил с кодом 1 — и скрипт писал RED. Отчёты
+ * «мутации N из N» в нескольких PR были не подтверждены. Теперь строка
+ * делится на аргументы с учётом кавычек, а «тестов не найдено» — не поимка.
  *
  * Зачем скриптом: раньше каждая мутация — отдельный вызов модели с полным
  * выводом vitest (статья arXiv 2611.10022: механические шаги дешевле
@@ -10,14 +17,55 @@
  *
  *   node scripts/session/mutate.mjs list.json
  *   list.json: [{ "name", "file", "old", "new", "test" }] или "cmd": [...]
+ *   "test": "tests/a.test.ts tests/b.test.ts -t \"имя теста\"" — несколько
+ *   файлов и фильтр в одной строке, кавычки держат пробелы.
  *
  * Файл возвращается всегда — и при падении теста, и при Ctrl+C.
- * Код выхода 1, если есть GREEN(!) или NO-MATCH.
+ * Код выхода 1, если есть GREEN(!), NO-MATCH или NO-TESTS.
  */
 import { readFileSync, writeFileSync, mkdtempSync, appendFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+/**
+ * Строка аргументов → массив, как её разобрал бы shell: пробелы делят,
+ * двойные и одинарные кавычки держат пробелы внутри и снимаются.
+ */
+export function splitArgs(line) {
+  const out = [];
+  let cur = '';
+  let quote = null;
+  let has = false;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      has = true;
+    } else if (/\s/.test(ch)) {
+      if (has) { out.push(cur); cur = ''; has = false; }
+    } else {
+      cur += ch;
+      has = true;
+    }
+  }
+  if (quote) throw new Error(`незакрытая кавычка в «${line}»`);
+  if (has) out.push(cur);
+  return out;
+}
+
+/**
+ * vitest не нашёл ни одного теста: файл не тот или фильтр мимо. Фраза
+ * должна стоять без итоговой строки «Tests N …»: падающий тест может сам
+ * напечатать её в диффе ожидания, и это поимка, а не пустой прогон.
+ */
+const NO_TESTS_RE = /No test files found|No test found in suite|No tests found/i;
+const TESTS_RAN_RE = /^\s*Tests\s+\d+/m;
+export function noTestsRan(output) {
+  return NO_TESTS_RE.test(output) && !TESTS_RAN_RE.test(output);
+}
 
 /** Одна мутация. `run(cmd)` — исполнитель, подменяемый в тесте. */
 export function mutateOnce(m, run) {
@@ -32,8 +80,11 @@ export function mutateOnce(m, run) {
   process.once('SIGTERM', onSignal);
   try {
     writeFileSync(m.file, original.replace(m.old, m.new));
-    const cmd = Array.isArray(m.cmd) && m.cmd.length > 0 ? m.cmd : ['npx', 'vitest', 'run', m.test];
+    const cmd = Array.isArray(m.cmd) && m.cmd.length > 0
+      ? m.cmd
+      : ['npx', 'vitest', 'run', ...(Array.isArray(m.test) ? m.test : splitArgs(String(m.test ?? '')))];
     const r = run(cmd);
+    if (noTestsRan(r.output)) return { name: m.name, verdict: 'NO-TESTS', detail: 'тестов не найдено', output: r.output };
     const failed = /Tests\s+(\d+ failed[^\n]*)/.exec(r.output)?.[1] ?? '';
     return { name: m.name, verdict: r.status === 0 ? 'GREEN(!)' : 'RED', detail: failed, output: r.output };
   } finally {

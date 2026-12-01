@@ -3,6 +3,20 @@
  * All models are called via OpenRouter (single API key, single billing).
  *
  * To change an agent's model, edit the map below. No other files need changing.
+ *
+ * null — у агента нет закреплённой модели: вызов сразу идёт в водопад
+ * (`callAIWaterfall`), где модель каждой ноги выбирается по каталогу
+ * провайдера (`resolveBestModel` → `pickBestModel`, CLAUDE.md §8 «без
+ * привязки к id»). 29.11.2026 (аудит пользы агентов): так переведены
+ * служебные агенты, у которых стояли снятый `google/gemini-2.0-flash-001`
+ * (Google отключил его 01.06.2026) и снапшоты 2024–2025 годов. Закреплённый
+ * id без проверки по каталогу стоил каждому вызову до 15 с таймаута на
+ * OpenRouter перед тем же водопадом.
+ *
+ * Не тронуты: rescue (разбор опасностей для туристов — отдельное решение),
+ * флагманы planning/evo/vibe_coder (живые, выбраны намеренно) и туристские
+ * kuzmich/planner/operator/router (правило владельца: модель ответов туристу
+ * Кузьмича до конца 30.11 не меняется).
  */
 
 export type AgentId =
@@ -15,20 +29,20 @@ export type AgentId =
  * Map of agent ID to OpenRouter model ID.
  * Every model here is callable via https://openrouter.ai/api/v1/chat/completions.
  */
-export const AGENT_MODEL_MAP: Record<AgentId, string> = {
-  // Board Directors — быстрые и проверенные модели (апрель 2026)
-  admin:      'google/gemini-2.0-flash-001',              // лидер: быстрый, надёжный
-  legal:      'openai/gpt-4o-mini',                       // compliance, структурированный
-  security:   'mistralai/mistral-small-3.2-24b-instruct', // безопасность: сильный
-  hacker:     'deepseek/deepseek-chat-v3-0324',           // рост: аналитика, дешёвый
-  rescue:     'meta-llama/llama-3.3-70b-instruct',        // SAR: быстрый, проверенный
-  eco:        'google/gemini-2.5-flash-lite',             // эко: 1M context, дешёвый
-  content:    'google/gemini-2.0-flash-001',              // аудит: быстрый
-  quality:    'openai/gpt-4o-mini',                       // качество: надёжный
+export const AGENT_MODEL_MAP: Record<AgentId, string | null> = {
+  // Board Directors — служебные: модель выбирает водопад по каталогу (29.11.2026)
+  admin:      null,
+  legal:      null,
+  security:   null,
+  hacker:     null,
+  rescue:     'meta-llama/llama-3.3-70b-instruct',        // SAR: не тронут, см. шапку
+  eco:        null,
+  content:    null,
+  quality:    null,
   planning:   'anthropic/claude-fable-5',                 // стратегия: flagship качество
   evo:        'anthropic/claude-opus-5',                  // архитектор: premium reasoning
-  finance:    'deepseek/deepseek-chat-v3-0324',           // CFO: аналитика, дешёвый
-  infra:      'google/gemini-2.0-flash-001',              // SRE: быстрый
+  finance:    null,
+  infra:      null,
   vibe_coder: 'anthropic/claude-fable-5',                 // кодер: flagship качество кода
   // Site-wide agents — Fable 5 (flagship)
   kuzmich:    'anthropic/claude-fable-5',   // Telegram persona
@@ -55,5 +69,5 @@ export const CONSENSUS_MODEL = 'anthropic/claude-fable-5';
  * вызова (сейчас таких мест нет).
  */
 export function getModelForAgent(agentId: string): string | null {
-  return (AGENT_MODEL_MAP as Record<string, string>)[agentId] ?? null;
+  return (AGENT_MODEL_MAP as Record<string, string | null>)[agentId] ?? null;
 }

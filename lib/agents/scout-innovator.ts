@@ -14,6 +14,7 @@ import { salvageTruncatedArray } from '@/lib/ai/json-salvage';
 import { join } from 'path';
 import { callQwen, callAIQualityOrNull, callAIFast, isWaterfallErrorResponse } from '@/lib/ai/providers';
 import { describeRecentAiFailures } from '@/lib/ai/failure-trace';
+import { isBackgroundLlmBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { knowledgeBase } from '@/lib/agents/memory/agent-knowledge';
 import { pool } from '@/lib/db-pool';
 import { writeDailyBriefing, readAgentBriefing } from '@/lib/agents/warmup';
@@ -54,7 +55,25 @@ export interface ScoutInnovatorResult {
 
 async function readCodebaseRules(): Promise<string> {
   try {
-    const raw = await readFile(join(process.cwd(), 'CLAUDE.md'), 'utf-8');
+    // С 25.11 корневой CLAUDE.md — ядро, а §4, §4.1 и §7 лежат дословно в
+    // скиллах проекта. Полный текст раздела — из скилла; нет скилла — ядро.
+    const files = [
+      '.claude/skills/vedar-code-rules/SKILL.md',
+      '.claude/skills/vedar-data-structure/SKILL.md',
+      '.claude/skills/vedar-protected-zones/SKILL.md',
+      'CLAUDE.md',
+    ];
+    const texts: string[] = [];
+    for (const f of files) {
+      try {
+        // Шапку скилла (name/description) срезаем: в выдержку идут только правила.
+        texts.push((await readFile(join(process.cwd(), f), 'utf-8')).replace(/^---\n[\s\S]*?\n---\n/, ''));
+      } catch (e) {
+        console.warn(`[scout-innovator] правила: ${f} не прочитан`, e instanceof Error ? e.message : e);
+      }
+    }
+    if (texts.length === 0) return '';
+    const raw = texts.join('\n\n');
     // Extract sections 4, 4.1, 7 — code rules, schema, protected files
     const markers = ['## 4. КОД', '## 4.1 СТРУКТУРА ДАННЫХ', '## 7. НЕ ТРОГАТЬ'];
     const sections: string[] = [];
@@ -198,13 +217,20 @@ export function parseProposalsResponse(raw: string): { proposals: StructuredProp
  */
 export { salvageTruncatedArray };
 
-async function generateStructuredProposals(
+/** Экспорт для тестов: зовётся только из runScoutInnovator ниже. */
+export async function generateStructuredProposals(
   repoContext: string,
   intelContext: string,
   platformStats: PlatformWeekRead,
   apiRoutesList: string,
   gitContext?: { git_log?: string; changed_files?: string },
 ): Promise<{ proposals: StructuredProposal[]; diag: string; modelUsed: string }> {
+  // Суточный стоп LLM (шаг 2, PR 2c): первая ступень ниже — лист callQwen,
+  // он ходит к провайдеру мимо стопа. В фоне при закрытом стопе не зовём ни
+  // его, ни запасной путь и говорим причину прямо, а не «провайдер не ответил».
+  if (await isBackgroundLlmBudgetStopped()) {
+    return { proposals: [], diag: 'суточный стоп LLM закрыт — предложения не генерировались', modelUsed: 'none' };
+  }
   const gitSection = gitContext?.git_log || gitContext?.changed_files
     ? [
         '',

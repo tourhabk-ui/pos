@@ -18,6 +18,13 @@
  * нет по построению БД, миграция 918); после провала ключ свободен, и
  * следующий проход честно заводит новую попытку (ретрай-бюджет держит
  * бухгалтерия agent_approvals: retry_count, статусы done/failed).
+ *
+ * Суточный стоп трат LLM (PR 1b серии «ядро», 29.11) — временный отказ, не
+ * запрет: инициатива, чей исполнитель зовёт модель (spendsLlm в реестре),
+ * при закрытом стопе ОТКЛАДЫВАЕТСЯ. Строка agent_approvals остаётся
+ * assigned, в execution_notes дописывается маркер deferred_by=llm_budget
+ * (прежние заметки не теряются), а sweep берёт такие строки и за окном 168 ч.
+ * Стоп открылся — инициатива встаёт в очередь, маркер снимается.
  */
 
 import { pool } from '@/lib/db-pool';
@@ -30,6 +37,8 @@ import {
   transition,
 } from '../kernel';
 import { decidePolicy, CAPABILITY_REGISTRY } from '../policy';
+import { readBudgetState } from '../llm-budget';
+import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
 import type { TrustedPrincipal } from '../types';
 
 export interface ApprovalPayload {
@@ -40,13 +49,20 @@ export interface ApprovalPayload {
   executor_agent_id: string | null;
   executor_name: string | null;
   due_date: string | null;
+  /**
+   * Заметки исполнения (TEXT). Нужны, чтобы отложить по бюджету, не затерев
+   * прежнее, и снять маркер потом. Нет поля — читаются одним SELECT.
+   */
+  execution_notes?: string | null;
 }
 
 export type EnqueueOutcome =
   | { outcome: 'enqueued'; taskId: string }
   | { outcome: 'already_active'; taskId: string }
   | { outcome: 'already_done'; taskId: string }
-  | { outcome: 'rejected'; taskId: string; reason: string };
+  | { outcome: 'rejected'; taskId: string; reason: string }
+  /** Закрыт суточный стоп LLM: строка осталась assigned, задачи нет. */
+  | { outcome: 'deferred_budget'; reason: string };
 
 const WORKER_PRINCIPAL: TrustedPrincipal = { type: 'cron', id: 'kernel-worker' };
 
@@ -63,9 +79,108 @@ export function allowedInitiativeCapabilities(): string[] {
   return Object.keys(CAPABILITY_REGISTRY).filter((c) => c.startsWith('initiative.'));
 }
 
+// ── Маркер отложенного по бюджету ─────────────────────────────────────────
+
+const BUDGET_MARK = 'llm_budget';
+const MARK_KEYS = ['deferred_by', 'deferred_reason', 'deferred_at', 'deferred_prev_notes'] as const;
+
+function parseNotesObject(notes: string): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(notes);
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    // Не JSON — обычный текст заметок; это не отказ, а другой вид заметок.
+    return null;
+  }
+}
+
+/**
+ * Заметки с маркером «отложено по бюджету». Прежнее не теряется: JSON-объект
+ * получает ключи deferred_*, иной текст оборачивается целиком в
+ * deferred_prev_notes. Маркер уже стоит — null: писать нечего, повторный
+ * sweep ничего не накапливает.
+ */
+export function withBudgetDeferMark(notes: string | null | undefined, reason: string, atIso: string): string | null {
+  const mark = { deferred_by: BUDGET_MARK, deferred_reason: reason, deferred_at: atIso };
+  if (notes == null || notes.trim() === '') return JSON.stringify(mark);
+  const obj = parseNotesObject(notes);
+  if (obj) return obj.deferred_by === BUDGET_MARK ? null : JSON.stringify({ ...obj, ...mark });
+  return JSON.stringify({ ...mark, deferred_prev_notes: notes });
+}
+
+/**
+ * Заметки без маркера или null, если снимать нечего. Обёртка возвращает
+ * исходный текст; у JSON-объекта остаются все прежние поля (retry_scheduled
+ * и т. п.), пустой объект — NULL. Не разобралось — не трогаем.
+ */
+export function withoutBudgetDeferMark(notes: string | null | undefined): { notes: string | null } | null {
+  if (notes == null) return null;
+  const obj = parseNotesObject(notes);
+  if (!obj || obj.deferred_by !== BUDGET_MARK) return null;
+  const rest: Record<string, unknown> = { ...obj };
+  for (const k of MARK_KEYS) delete rest[k];
+  const prev = obj.deferred_prev_notes;
+  if (typeof prev === 'string') {
+    // Обёртка: вернуть сырой текст. Если рядом появились чужие поля —
+    // вернуть текст значило бы их потерять, поэтому не трогаем.
+    return Object.keys(rest).length === 0 ? { notes: prev } : null;
+  }
+  return { notes: Object.keys(rest).length === 0 ? null : JSON.stringify(rest) };
+}
+
+async function currentNotes(approval: ApprovalPayload): Promise<string | null> {
+  if (approval.execution_notes !== undefined) return approval.execution_notes;
+  const { rows } = await pool.query<{ execution_notes: string | null }>(
+    `SELECT execution_notes FROM agent_approvals WHERE id = $1`,
+    [approval.id],
+  );
+  return rows[0]?.execution_notes ?? null;
+}
+
+/** Записать заметки, только пока строка assigned: исполнитель мог сменить статус. */
+async function writeNotesIfAssigned(approvalId: string, notes: string | null, what: string): Promise<void> {
+  try {
+    await pool.query(
+      `UPDATE agent_approvals SET execution_notes = $2
+       WHERE id = $1 AND execution_status = 'assigned'`,
+      [approvalId, notes],
+    );
+  } catch (err) {
+    console.error(`[initiative-tasks] ${what} не записан для ${approvalId}:`, err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function deferByBudget(approval: ApprovalPayload, reason: string): Promise<void> {
+  let notes: string | null;
+  try {
+    notes = await currentNotes(approval);
+  } catch (err) {
+    // Не прочитали прежние заметки — не пишем: затёрли бы их. Строка всё
+    // равно остаётся assigned и не помечена failed.
+    console.error(`[initiative-tasks] заметки ${approval.id} не прочитаны — маркер бюджета не поставлен:`, err instanceof Error ? err.message : String(err));
+    return;
+  }
+  const next = withBudgetDeferMark(notes, reason, new Date().toISOString());
+  if (next !== null) await writeNotesIfAssigned(approval.id, next, 'маркер бюджета');
+}
+
+async function clearBudgetDefer(approval: ApprovalPayload): Promise<void> {
+  let notes: string | null;
+  try {
+    notes = await currentNotes(approval);
+  } catch (err) {
+    console.error(`[initiative-tasks] заметки ${approval.id} не прочитаны — маркер бюджета не снят:`, err instanceof Error ? err.message : String(err));
+    return;
+  }
+  const cleared = withoutBudgetDeferMark(notes);
+  if (cleared) await writeNotesIfAssigned(approval.id, cleared.notes, 'снятие маркера бюджета');
+}
+
 /**
  * Поставить одобренную инициативу в очередь ядра. Идемпотентно: повторный
- * вызов при живой/успешной задаче ничего не создаёт.
+ * вызов при живой/успешной задаче ничего не создаёт. Закрыт суточный стоп
+ * LLM, а исполнитель зовёт модель — отложить: задачи нет, строка остаётся
+ * assigned с маркером, не failed.
  */
 export async function enqueueInitiative(
   approval: ApprovalPayload,
@@ -73,6 +188,11 @@ export async function enqueueInitiative(
 ): Promise<EnqueueOutcome> {
   const capability = initiativeCapability(approval.action_type);
   const admission = await decidePolicy({ principal, capability, phase: 'admission' });
+
+  if (admission.decision === 'deny' && admission.code === 'llm_budget') {
+    await deferByBudget(approval, admission.reason);
+    return { outcome: 'deferred_budget', reason: admission.reason };
+  }
 
   if (admission.decision === 'deny') {
     const denied = await createTask({
@@ -105,6 +225,10 @@ export async function enqueueInitiative(
     idempotencyKey: `initiative:${approval.id}`,
     inputHash: initiativeInputHash(approval),
   });
+  // Стоп открылся (или не закрывался): маркер прошлого отлагательства не
+  // нужен. Снимается и при already_active / already_done — строка могла
+  // стоять в очереди ещё до стопа и получить маркер на sweep при стопе.
+  await clearBudgetDefer(approval);
   if (created.created) return { outcome: 'enqueued', taskId: created.task.id };
   return created.existing.state === 'succeeded'
     ? { outcome: 'already_done', taskId: created.existing.id }
@@ -116,6 +240,12 @@ export async function enqueueInitiative(
  * ядра. Читается без FOR UPDATE намеренно: дедуп держит идемпотентность
  * ядра (ключ initiative:<id>), два конкурентных sweep'а не создадут двух
  * задач по построению.
+ *
+ * Отложенные по бюджету берутся и за окном windowHours, но после остальных:
+ * LIMIT 50 не отдаётся целиком давно отложенным LLM-строкам, пока стоп
+ * закрыт. Маркер ищется LIKE, без регэкспа и ::jsonb — невалидный текст
+ * заметок запрос не роняет; «_» в LIKE — любой символ, шаблон чуть шире
+ * задуманного, это безвредно.
  */
 export async function sweepApprovedInitiatives(
   principal: TrustedPrincipal,
@@ -123,12 +253,22 @@ export async function sweepApprovedInitiatives(
 ): Promise<{ scanned: number; outcomes: EnqueueOutcome[] }> {
   const { rows } = await pool.query<ApprovalPayload>(
     `SELECT id, action_type, description, context,
-            executor_agent_id, executor_name, due_date
+            executor_agent_id, executor_name, due_date, execution_notes
      FROM agent_approvals
      WHERE status = 'approved'
        AND execution_status = 'assigned'
-       AND created_at >= NOW() - ($1 || ' hours')::interval
-     ORDER BY created_at ASC
+       AND (
+         created_at >= NOW() - ($1 || ' hours')::interval
+         OR (
+           execution_notes IS NOT NULL
+           AND execution_notes LIKE '{%'
+           AND execution_notes LIKE '%"deferred_by":"llm_budget"%'
+         )
+       )
+     ORDER BY CASE
+       WHEN execution_notes LIKE '%"deferred_by":"llm_budget"%' THEN 1
+       ELSE 0
+     END ASC, created_at ASC
      LIMIT 50`,
     [windowHours],
   );
@@ -152,12 +292,32 @@ export interface WorkerItemResult {
  * LOCKED — два worker'а не возьмут одну задачу), payload из agent_approvals
  * со сверкой хэша, pre_commit policy, эффект ВНЕ транзакций, независимое
  * завершение каждого item.
+ *
+ * Закрыт суточный стоп LLM — capability, чей исполнитель зовёт модель, не
+ * захватывается: её задачи ждут в queued, а не уходят в failed_terminal.
+ * Остаётся узкое окно: стоп закрылся между этой проверкой и вызовом модели —
+ * исполнитель вернёт ошибку, задача уйдёт в failed_terminal, как и раньше.
  */
+async function llmBudgetStoppedForDrain(): Promise<boolean> {
+  if (!llmBudgetKernelEnabled()) return false;
+  try {
+    return (await readBudgetState()).stopped;
+  } catch (err) {
+    console.error('[kernel-worker] снимок бюджета LLM не прочитан — очередь без проверки бюджета:', err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
 export async function drainInitiativeQueue(limit = 10): Promise<WorkerItemResult[]> {
   const { executeInitiativeEffect } = await import('@/lib/agents/execution/initiative-executor');
   const results: WorkerItemResult[] = [];
+  let budgetStopped: boolean | null = null;
 
   for (const capability of allowedInitiativeCapabilities()) {
+    if (CAPABILITY_REGISTRY[capability]?.spendsLlm) {
+      budgetStopped ??= await llmBudgetStoppedForDrain();
+      if (budgetStopped) continue;
+    }
     while (results.length < limit) {
       const task = await claimNextTask(capability, 'cron:kernel-worker', 240);
       if (!task) break;

@@ -84,27 +84,37 @@ describe('Редакция Vedar на посадочных партий 4 и п�
   });
 
   it('у всех посадочных есть дата ревизии текста', () => {
-    const earliest = new Date('2026-11-20T00:00:00Z').getTime();
+    // Дата ревизии — календарный день по Камчатке, не полночь UTC:
+    // 30.11 до полудня по Камчатке ещё «в будущем», если сравнивать с Date.now().
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kamchatka' });
     for (const l of LANDINGS) {
       expect(l.date, l.slug).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      const ts = new Date(`${l.date}T00:00:00Z`).getTime();
-      expect(Number.isNaN(ts), l.slug).toBe(false);
-      expect(ts, l.slug).toBeGreaterThanOrEqual(earliest);
-      expect(ts, l.slug).toBeLessThanOrEqual(Date.now());
+      expect(l.date >= '2026-11-20', l.slug).toBe(true);
+      expect(l.date <= today, l.slug).toBe(true);
     }
   });
 });
 
 describe('NAP: подвал и Organization sameAs', () => {
-  it('в подвале поддержка @kuzmichai_bot, канал Telegram и канал MAX _biz', () => {
+  // Новостной канал в подвале один: без пропа — Telegram, по стране
+  // посетителя — проп с сервера (lib/seo/news-channel, слово владельца 28.11).
+  it('в подвале поддержка @kuzmichai_bot и канал Telegram; MAX — не обязателен', () => {
     const { container } = render(<Footer />);
     const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(hrefs).toContain(ORGANIZATION_PROFILES.telegramSupport);
     expect(hrefs).toContain(ORGANIZATION_PROFILES.telegramChannel);
-    expect(hrefs).toContain(ORGANIZATION_PROFILES.maxChannel);
     expect(container.textContent).toContain('@kuzmichai_bot');
     expect(container.innerHTML).not.toMatch(/kamchatourhub/);
     expect(hrefs.some((h) => h?.includes('kamchatourhub'))).toBe(false);
+  });
+
+  it('подвал с каналом MAX — ссылка на канал MAX _biz, без Telegram-канала; поддержка на месте', () => {
+    const { container } = render(<Footer newsChannel={{ href: ORGANIZATION_PROFILES.maxChannel, label: 'Канал в MAX' }} />);
+    const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain(ORGANIZATION_PROFILES.maxChannel);
+    expect(hrefs).not.toContain(ORGANIZATION_PROFILES.telegramChannel);
+    expect(hrefs).toContain(ORGANIZATION_PROFILES.telegramSupport);
+    expect(container.textContent).toContain('Канал в MAX');
   });
 
   it('sameAs содержит канал Telegram, канал MAX _biz, бота поддержки и канал Дзена', () => {

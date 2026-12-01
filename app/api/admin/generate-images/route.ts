@@ -3,6 +3,8 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import {
   generateAndStoreRouteImage,
   getRoutesWithoutImages,
+  PLACE_IMAGE_GENERATION_ENABLED,
+  PLACE_IMAGE_GENERATION_OFF_TEXT,
 } from '@/lib/services/ingest/ai-image-generator';
 import { z } from 'zod';
 
@@ -36,6 +38,15 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const authError = await requireAdmin(req);
   if (authError instanceof NextResponse) return authError;
+
+  // Генерация выключена (#878, 29.07): ни пачкой, ни одним местом с force —
+  // иначе генерация могла бы затереть настоящий снимок героя.
+  if (!PLACE_IMAGE_GENERATION_ENABLED) {
+    return NextResponse.json(
+      { success: false, disabled: true, error: PLACE_IMAGE_GENERATION_OFF_TEXT },
+      { status: 423 },
+    );
+  }
 
   const parsed = GenerateSchema.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) {

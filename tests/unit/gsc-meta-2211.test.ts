@@ -10,9 +10,9 @@ const BRAND = ' | Ведар';
 const STATIC = {
   routes: {
     file: 'app/routes/(list)/page.tsx',
-    title: 'Маршруты к вулканам Камчатки — сложность и сезон',
+    title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
     description:
-      'Для первой поездки обычно выбирают Авачинский или Горелый: оба близко к городу. Сезон — июль–сентябрь. В каталоге также маршруты к источникам и озёрам.',
+      'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
   },
   weather: {
     file: 'app/weather/(list)/page.tsx',
@@ -51,7 +51,8 @@ describe('сниппеты под страницы GSC 18–20.11 без кли�
     expect(t.title).toMatch(/^Вулкан Терпук/);
     expect(t.title).toMatch(/щитовой/);
     expect(t.description).toMatch(/2500–3000/);
-    expect(t.description).toMatch(/Седанкинском доле/);
+    expect(t.description).toMatch(/472 км по прямой к северу/);
+    expect(t.description).toMatch(/южнее Леутонгея/);
     expect(t.description).not.toMatch(/что о нём известно/);
 
     const s = PLACE_SEARCH_META.shlen;

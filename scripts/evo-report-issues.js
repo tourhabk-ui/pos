@@ -3,10 +3,17 @@
  * Evo — рука действия: заведение GitHub Issues из находок Growth Scan.
  *
  * Читает готовые (title/body) находки в статусе 'suggested' с прода
- * (/api/cron/evo-report), заводит по каждой GitHub Issue через `gh`, затем
+ * (/api/cron/evo-report), заводит GitHub Issue через `gh`, затем
  * POST-колбэком проставляет github_issue_url, чтобы следующий прогон не
  * дублировал. Дедуп второй линии: перед созданием ищем открытую issue с тем
  * же заголовком (колбэк мог не пройти в прошлый раз) — тогда переиспользуем.
+ *
+ * Выдача intel (вердикт тройки evo, 30.11): отдельный issue только для идей
+ * приоритета high и critical. Остальные intel за прогон уходят одной сводкой
+ * (новый дайджест или комментарий в уже открытый дайджест за тот же день
+ * Камчатки). Баг/прочие категории по-прежнему получают свой issue.
+ * Очередь в БД и evo-judge этот скрипт не меняет: колбэк как раньше пишет
+ * github_issue_url (у пунктов дайджеста — URL сводки).
  *
  * Раннер на GitHub Actions (не на Timeweb) → RF-блокировки не мешают gh/API.
  * Никаких изменений кода: только заведение задач в трекер — безопасно, обратимо.
@@ -27,6 +34,10 @@ const LABEL = 'evo';
 // прогоны, включает владелец переменной Actions.
 const AUTO_LABEL = 'agent-proposal';
 const AUTOPR_ENABLED = process.env.EVO_AUTOPR === '1';
+
+/** Intel с этими severity получает свой GitHub issue; ниже — в дайджест. */
+const OWN_INTEL_SEVERITIES = Object.freeze(['critical', 'high']);
+const KAMCHATKA_TZ = 'Asia/Kamchatka';
 
 function log(stage, message, data = {}) {
   console.log(JSON.stringify({ ts: new Date().toISOString(), stage, message, ...data }));
@@ -120,6 +131,124 @@ function createIssue(title, body, autoRunnable) {
   return gh(args);
 }
 
+function issueNumberFromUrl(url) {
+  return String(url).match(/\/issues\/(\d+)/)?.[1] ?? null;
+}
+
+function addIssueComment(url, body) {
+  const num = issueNumberFromUrl(url);
+  if (!num) throw new Error(`не разобрать номер issue: ${url}`);
+  gh(['issue', 'comment', num, '--repo', REPO, '--body', body]);
+  return url;
+}
+
+function intelGetsOwnIssue(f) {
+  return f.category === 'intel' && OWN_INTEL_SEVERITIES.includes(f.severity);
+}
+
+function kamchatkaYmd(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: KAMCHATKA_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+function digestTitle(dayYmd) {
+  return `[evo/intel] Дайджест за ${dayYmd}`;
+}
+
+function findingDigestSection(f, index) {
+  const heading = `${index}. ${f.title || '(без заголовка)'} (\`${f.severity || '?'}\`)`;
+  const body = String(f.body || '').trim();
+  const idLine = f.id ? `\n\n_id: \`${f.id}\`_` : '';
+  return `### ${heading}\n\n${body}${idLine}`;
+}
+
+function buildDigestBody(findings, { dayYmd }) {
+  const intro = [
+    `Сводка intel-идей ниже приоритета high за ${dayYmd} (Камчатка).`,
+    'Отдельный issue по-прежнему заводится только для intel уровня high и critical.',
+    'Эта сводка не меняет очередь в базе и не подменяет разбор судьи.',
+    '',
+  ].join('\n');
+  const sections = findings.map((f, i) => findingDigestSection(f, i + 1));
+  return `${intro}${sections.join('\n\n')}\n`;
+}
+
+function buildDigestCommentBody(findings, { dayYmd }) {
+  const intro = [
+    `Дополнение дайджеста за ${dayYmd} (Камчатка): ещё ${findings.length} ${findings.length === 1 ? 'идея' : 'идей'} ниже high.`,
+    '',
+  ].join('\n');
+  const sections = findings.map((f, i) => findingDigestSection(f, i + 1));
+  return `${intro}${sections.join('\n\n')}\n`;
+}
+
+function partitionReportable(findings) {
+  const own = [];
+  const digest = [];
+  for (const f of findings) {
+    if (f.category === 'intel' && !intelGetsOwnIssue(f)) digest.push(f);
+    else own.push(f);
+  }
+  return { own, digest };
+}
+
+/**
+ * План выдачи без обращения к GitHub: что получит свой issue, что уйдёт
+ * в дайджест, и будет ли это новый issue или комментарий к уже открытому.
+ *
+ * @param {Array<object>} findings
+ * @param {{ findExisting?: (title: string) => string | null, now?: Date }} [opts]
+ */
+function planPublish(findings, opts = {}) {
+  const findExisting = opts.findExisting || (() => null);
+  const now = opts.now || new Date();
+  const dayYmd = kamchatkaYmd(now);
+  const title = digestTitle(dayYmd);
+  const actions = [];
+  const digestCandidates = [];
+
+  for (const f of findings) {
+    const existing = findExisting(f.title);
+    if (existing) {
+      actions.push({ kind: 'dedup', finding: f, url: existing });
+      continue;
+    }
+    if (f.category === 'intel' && !intelGetsOwnIssue(f)) {
+      digestCandidates.push(f);
+      continue;
+    }
+    actions.push({ kind: 'create', finding: f });
+  }
+
+  if (digestCandidates.length > 0) {
+    const existingDigest = findExisting(title);
+    if (existingDigest) {
+      actions.push({
+        kind: 'comment-digest',
+        findings: digestCandidates,
+        url: existingDigest,
+        title,
+        body: buildDigestCommentBody(digestCandidates, { dayYmd }),
+      });
+    } else {
+      actions.push({
+        kind: 'create-digest',
+        findings: digestCandidates,
+        title,
+        body: buildDigestBody(digestCandidates, { dayYmd }),
+      });
+    }
+  }
+
+  return { actions, dayYmd, digestTitle: title };
+}
+
 async function callback(reported) {
   if (reported.length === 0) return;
   const res = await fetch(`${PROD_URL}/api/cron/evo-report`, {
@@ -200,14 +329,45 @@ async function main() {
   if (AUTOPR_ENABLED && findings.some((f) => f.auto_runnable)) ensureAutoLabel();
 
   const reported = [];
-  for (const f of findings) {
+  const plan = planPublish(findings, { findExisting: findExistingIssue });
+  log('EVO_REPORT', 'план выдачи intel', {
+    day: plan.dayYmd,
+    digest_title: plan.digestTitle,
+    actions: plan.actions.map((a) => a.kind),
+  });
+
+  for (const action of plan.actions) {
     try {
-      const existing = findExistingIssue(f.title);
-      const url = existing || createIssue(f.title, f.body, f.auto_runnable === true);
-      reported.push({ id: f.id, issue_url: url });
-      log(existing ? 'DEDUP' : 'CREATE', f.title, { url, auto: f.auto_runnable === true && AUTOPR_ENABLED });
+      if (action.kind === 'dedup') {
+        reported.push({ id: action.finding.id, issue_url: action.url });
+        log('DEDUP', action.finding.title, { url: action.url });
+        continue;
+      }
+      if (action.kind === 'create') {
+        const url = createIssue(action.finding.title, action.finding.body, action.finding.auto_runnable === true);
+        reported.push({ id: action.finding.id, issue_url: url });
+        log('CREATE', action.finding.title, { url, auto: action.finding.auto_runnable === true && AUTOPR_ENABLED });
+        continue;
+      }
+      if (action.kind === 'create-digest') {
+        const url = createIssue(action.title, action.body, false);
+        for (const f of action.findings) reported.push({ id: f.id, issue_url: url });
+        log('CREATE_DIGEST', action.title, { url, count: action.findings.length });
+        continue;
+      }
+      if (action.kind === 'comment-digest') {
+        const url = addIssueComment(action.url, action.body);
+        for (const f of action.findings) reported.push({ id: f.id, issue_url: url });
+        log('COMMENT_DIGEST', action.title, { url, count: action.findings.length });
+        continue;
+      }
+      log('ERROR', 'неизвестный шаг плана', { kind: action.kind });
     } catch (e) {
-      log('ERROR', 'не удалось завести issue', { id: f.id, error: String(e) });
+      log('ERROR', 'не удалось завести issue', {
+        kind: action.kind,
+        id: action.finding?.id,
+        error: String(e),
+      });
     }
   }
 
@@ -221,7 +381,22 @@ async function main() {
   log('EVO_REPORT', `готово: заведено/переиспользовано ${reported.length}`);
 }
 
-main().catch((e) => {
-  log('ERROR', 'Fatal', { error: String(e) });
-  process.exit(1);
-});
+module.exports = {
+  OWN_INTEL_SEVERITIES,
+  KAMCHATKA_TZ,
+  intelGetsOwnIssue,
+  kamchatkaYmd,
+  digestTitle,
+  buildDigestBody,
+  buildDigestCommentBody,
+  partitionReportable,
+  planPublish,
+  issueNumberFromUrl,
+};
+
+if (require.main === module) {
+  main().catch((e) => {
+    log('ERROR', 'Fatal', { error: String(e) });
+    process.exit(1);
+  });
+}

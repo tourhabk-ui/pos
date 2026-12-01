@@ -41,7 +41,7 @@ export const TOUR_PATCH_COLUMNS = [
   'title', 'short_description', 'description',
   'location_type', 'activity_type', 'location_name',
   'latitude', 'longitude',
-  'base_price', 'price_old', 'price_unit',
+  'base_price', 'price_old', 'price_unit', 'price_note',
   'max_participants', 'min_participants',
   'duration_hours', 'duration_type', 'multi_day_count',
   'season_start', 'season_end', 'seasonal_only', 'schedule_kind',
@@ -51,7 +51,7 @@ export const TOUR_PATCH_COLUMNS = [
   'included', 'not_included', 'what_to_bring',
   'program', 'safety_notes',
   'cancellation_policy',
-  'pickup_type', 'pickup_details',
+  'pickup_type', 'pickup_details', 'meeting_point',
   'photos', 'tour_image', 'video_clips',
   'available_slots', 'next_available_date',
 ] as const;

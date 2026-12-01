@@ -32,6 +32,9 @@ import { offerOrderDay } from '@/lib/tours/offer-order';
 import { brandedTitle, fitTitle, PLAN_TITLE_TAILS } from '@/lib/seo/title-fit';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { landingByPath } from '@/lib/landings/landings';
+import { landingWithLiveText } from '@/lib/landings/live-text';
+import { landingWithActiveTourLinks } from '@/lib/landings/inactive-tour-links';
+import { loadPublicTours } from '@/lib/landings/tours';
 import { LandingContent } from '@/components/landings/LandingContent';
 
 export const revalidate = 86400;
@@ -144,6 +147,10 @@ export default async function PlanPresetPage({ params }: PageProps) {
   let kindTours: Record<string, TopTour> = {};
   let fillNote: string | null = null;
   const landing = landingByPath(`/plans/${preset.slug}`);
+  const publicTours = await loadPublicTours();
+  const landingText = landing
+    ? landingWithActiveTourLinks(landingWithLiveText(landing, publicTours), publicTours)
+    : null;
   const { arrival, departure } = presetPlanDates(preset.days, preset.interests, new Date(), preset.months);
   try {
     ({ days, engineTours, kindTours, fillNote } = await loadPresetPlan(slug, arrival, departure, offerOrderDay()));
@@ -310,7 +317,7 @@ export default async function PlanPresetPage({ params }: PageProps) {
             </section>
           )}
 
-          {landing ? <LandingContent landing={landing} tours={null} showH1={false} middle={planSection} /> : planSection}
+          {landingText ? <LandingContent landing={landingText} tours={null} showH1={false} middle={planSection} /> : planSection}
 
           <section className="ds-card p-6 text-center space-y-3">
             <h2 className="font-playfair text-xl font-bold" style={{ color: 'var(--text-primary)' }}>

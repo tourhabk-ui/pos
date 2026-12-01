@@ -96,7 +96,10 @@ function externalAlertsDdl(): string {
   // volcano_scope. Её UPDATE трогают только строки сводки 16.10, которых в
   // этой базе нет.
   const m1301 = readFileSync(join(process.cwd(), 'migrations', '1301_volcano_restriction_named_scope.sql'), 'utf-8');
-  return `${block[0]}\n${m687}\n${m1044}\n${parksCol[0]}\n${m1212}\n${m1394}\n${m1301}`;
+  // 1517 (28.11, #3904): глубина очага — saveEvent пишет depth_km. Файл —
+  // только ALTER этой таблицы; бэкфилл 1518 сюда не входит.
+  const m1517 = readFileSync(join(process.cwd(), 'migrations', '1517_external_alerts_depth_km.sql'), 'utf-8');
+  return `${block[0]}\n${m687}\n${m1044}\n${parksCol[0]}\n${m1212}\n${m1394}\n${m1301}\n${m1517}`;
 }
 
 // Даты — ОТНОСИТЕЛЬНО «сейчас», не литералом. Первая редакция (09.09) ставила
@@ -371,6 +374,32 @@ withPg('дедуп external_alerts на настоящем PostgreSQL', () => {
     expect(await parser.saveEvent(ash('2', 'named'))).toBe('skipped');
     const { rows } = await pool.query(`SELECT volcano_scope FROM external_alerts WHERE external_id = 't.me/kbgsras/pg-test-ashscope-1'`);
     expect(rows[0].volcano_scope).toBe('ring');
+  });
+
+  // Глубина того же толчка от второго источника (28.11, #3904): мок видит
+  // только SQL, значение в строке — здесь.
+  it('тот же толчок со вторым источником: глубина дописывается в пустую, известная не перезаписывается', async () => {
+    const quake = (id: string, over: Partial<SeismicEvent>): SeismicEvent => sampleEvent({
+      source_id: `t.me/kbgsras/pg-test-depth-${id}`,
+      title: `Землетрясение ML 6.2 — тест глубины ${id}`,
+      severity: 2, magnitude: 6.2, lat: 53.6, lng: 158.4, expires_hours: 48,
+      ...over,
+    });
+    const depthOf = async () => (await pool.query<{ depth_km: string | null }>(
+      `SELECT depth_km::text AS depth_km FROM external_alerts WHERE external_id = 't.me/kbgsras/pg-test-depth-a'`,
+    )).rows[0]?.depth_km;
+
+    expect(await parser.saveQuakeOnce(quake('a', {}))).toBe('inserted');
+    expect(await depthOf()).toBeNull();
+
+    expect(await parser.saveQuakeOnce(quake('b', { lat: 53.62, magnitude: 6.1, depth_km: 189.1 }))).toBe('same_quake');
+    expect(await depthOf()).toBe('189.1');
+
+    expect(await parser.saveQuakeOnce(quake('c', { lat: 53.61, depth_km: 150 }))).toBe('same_quake');
+    expect(await depthOf()).toBe('189.1');
+
+    const { rows } = await pool.query(`SELECT external_id FROM external_alerts WHERE external_id LIKE 't.me/kbgsras/pg-test-depth-%'`);
+    expect(rows).toHaveLength(1);
   });
 
   it('повтор с тем же сроком ничего не меняет и не пишет dedup_skipped', async () => {

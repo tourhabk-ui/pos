@@ -349,6 +349,44 @@ describe('saveQuakeOnce', () => {
     expect(inserts).toBe(0);
   });
 
+  // 01.12: «сверить не смогли» читалось как «тот же толчок» — 'unknown' тоже
+  // строка, и событие без координат (или при отказе БД на сверке) не писалось.
+  it('толчок без координат — сверить нельзя, и он записывается', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/INSERT INTO external_alerts/.test(sql)) { inserts++; return { rows: [{ id: 1 }], rowCount: 1 }; }
+      return { rows: [], rowCount: 0 };
+    });
+    // Глубина есть (бюллетень EQKam без строки «Координаты:», но с «Глубина (КМ):»):
+    // иначе проверка ниже не может покраснеть.
+    expect(await saveQuakeOnce({ ...quake, lat: undefined, lng: undefined, depth_km: 120 })).toBe('inserted');
+    expect(inserts).toBe(1);
+    const depthUpdates = queryMock.mock.calls.filter((c) => String(c[0]).includes('SET depth_km'));
+    expect(depthUpdates, 'глубину дописывали несуществующей записи').toEqual([]);
+  });
+
+  it('толчок без магнитуды — сверить нельзя, и он записывается', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/INSERT INTO external_alerts/.test(sql)) { inserts++; return { rows: [{ id: 1 }], rowCount: 1 }; }
+      return { rows: [], rowCount: 0 };
+    });
+    expect(await saveQuakeOnce({ ...quake, magnitude: undefined })).toBe('inserted');
+    expect(inserts).toBe(1);
+  });
+
+  it('сверка упала на базе — толчок всё равно записывается', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/lat::float8 AS lat/.test(sql)) throw new Error('connection refused');
+      if (/INSERT INTO external_alerts/.test(sql)) { inserts++; return { rows: [{ id: 1 }], rowCount: 1 }; }
+      return { rows: [], rowCount: 0 };
+    });
+    expect(await saveQuakeOnce(quake)).toBe('inserted');
+    expect(inserts).toBe(1);
+    // Отказ сверки не глохнет: имя проверки в журнале.
+    expect(err.mock.calls.some((c) => String(c[0]).includes('findSameQuake'))).toBe(true);
+    err.mockRestore();
+  });
+
   it('не землетрясение — физическая сверка не спрашивается', async () => {
     queryMock.mockResolvedValue({ rows: [], rowCount: 0 });
     await saveQuakeOnce({ ...quake, alert_type: 'flood', source_id: 'mchs/1' });

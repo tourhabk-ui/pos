@@ -87,6 +87,29 @@ describe('реестр оформления', () => {
   });
 });
 
+describe('кадр «Раздолья Камчатки» (владелец 26.11)', () => {
+  // Обложка тура «Лагуны» «Зеленовские озерки» снята не на озерках:
+  // «на месте зеленовских озерков фото Раздолья камчатки».
+  const RAZDOLYE = '/api/images/s3/photos/laguna-expedition/zelenovskie-ozerki-cover.jpg';
+
+  it('не подписан как Зеленовские озерки ни на одной посадочной', () => {
+    for (const { slug, photo } of allLandingPhotos()) {
+      if (photo.src !== RAZDOLYE) continue;
+      expect(`${photo.caption} ${photo.alt}`, slug).not.toMatch(/зеленовск/i);
+    }
+  });
+
+  it('героем страницы озерков стоит снимок самого озера, подпись автора — его имя', () => {
+    const hero = landingDesign('zelenovskie-ozerki').hero!;
+    expect(hero.src).not.toBe(RAZDOLYE);
+    expect(hero.src).toMatch(/^\/api\/images\/s3\/photos\/zaporozhets\/zelenovskie-ozerki-/);
+    expect(hero.credit.name).toBe('Андрей Запорожец');
+    const { container } = render(<LandingHero h1="Зеленовские озерки" photo={hero} />);
+    expect(container.textContent).toContain('Андрей Запорожец');
+    expect(container.innerHTML).not.toContain('laguna-expedition/zelenovskie-ozerki-cover');
+  });
+});
+
 describe('страница', () => {
   it('у каждой посадочной текст не потерян: все абзацы, пункты и ответы FAQ в HTML', () => {
     for (const l of LANDINGS) {
@@ -143,7 +166,7 @@ describe('страница', () => {
       operator_slug: 'laguna-expedition', operator_public: true, season_start: null, season_end: null,
       next_open_date: null, any_day_open: null,
     } as unknown as LandingBlockTour;
-    const l = LANDINGS.find((x) => x.tours.kind !== 'none')!;
+    const l = LANDINGS.find((x) => x.tours.kind !== 'none' && landingDesign(x.slug).hero)!;
     const { container } = render(
       <LandingContent landing={l} showH1={false} tours={[
         { ...base, id: '1', slug, title: 'Тур А', cover: src },
@@ -152,9 +175,33 @@ describe('страница', () => {
     );
     const cards = container.querySelectorAll('[data-landing-tour]');
     expect(cards[0].querySelector('img.landing-tour-cover')?.getAttribute('loading')).toBe('lazy');
+    expect(cards[0].querySelector('img.landing-tour-cover')?.getAttribute('fetchpriority')).toBeNull();
     expect(cards[0].textContent).toMatch(/Фото: Лагуна Экспедиция/);
     expect(cards[1].querySelector('img')).toBeNull();
     expect(cards[1].querySelector('.landing-tour-cover--plain')).toBeTruthy();
+  });
+
+  it('без героя первая обложка — eager, вторая остаётся lazy', () => {
+    const [slug, src] = Object.entries(REVIEWED_TOUR_COVERS)[0];
+    const base = {
+      base_price: '10000', price_unit: 'per_person', duration_hours: '8', operator_name: 'Лагуна Экспедиция',
+      operator_slug: 'laguna-expedition', operator_public: true, season_start: null, season_end: null,
+      next_open_date: null, any_day_open: null,
+    } as unknown as LandingBlockTour;
+    const l = landingBySlug('chto-vzyat-s-soboj-na-kamchatku');
+    expect(landingDesign(l.slug).hero).toBeNull();
+    const { container } = render(
+      <LandingContent landing={l} showH1={false} tours={[
+        { ...base, id: '1', slug, title: 'Тур А', cover: src },
+        { ...base, id: '2', slug, title: 'Тур Б', cover: src },
+      ]} />,
+    );
+    const covers = [...container.querySelectorAll('img.landing-tour-cover')];
+    expect(covers).toHaveLength(2);
+    expect(covers[0].getAttribute('loading')).toBeNull();
+    expect(covers[0].getAttribute('fetchpriority')).toBe('high');
+    expect(covers[1].getAttribute('loading')).toBe('lazy');
+    expect(covers[1].getAttribute('fetchpriority')).toBeNull();
   });
 });
 
