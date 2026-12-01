@@ -27,15 +27,17 @@ export function requestKindLine(byKind: Record<string, number>): string {
 }
 
 /**
- * «заявки в учёте с 01.12» — самый ранний шаг заявки, что ещё хранится. Сначала
+ * «другие виды заявок в учёте с 01.12». Брони тура считались и раньше (шаг
+ * booking_submitted), поэтому строка говорит только о других видах (замечание
+ * Bugbot к PR 3981). Дата — самый ранний шаг request_submitted, что ещё хранится. Сначала
  * это день начала учёта, а когда старые шаги уйдут по сроку хранения
  * funnel_events, — день, раньше которого данных нет. В обоих случаях ноль раньше
  * этого дня — не факт, и слова верны (разбор свежего читателя PR 3981).
  */
 export function requestsSinceLine(since: string | null): string {
-  if (!since) return 'учёт ещё не записал ни одной заявки';
+  if (!since) return 'другие виды заявок в учёте ещё не появлялись';
   const [, m, d] = since.split('-');
-  return `заявки в учёте с ${d}.${m}`;
+  return `другие виды заявок в учёте с ${d}.${m}`;
 }
 
 export { surfaceLine } from '@/lib/kuzmich/chat-source';
