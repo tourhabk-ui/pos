@@ -65,6 +65,7 @@ import { loadPlaceNames } from '@/lib/tours/moderation-read';
 import { TOUR_PATCH_COLUMNS } from '@/lib/tours/tour-write';
 import { repoCodeFiles } from '../helpers/repo-code';
 import { TourEditQueue, type TourEditCard } from '@/components/admin/TourEditQueue';
+import { SEASON_BLOCKER_LABEL, SEASON_GAP, SEASON_GAP_LABEL, profileBlockerLabel } from '@/lib/tours/moderation-gate';
 import { TourModerationStatus, type TourModerationView } from '@/components/tours/TourModerationStatus';
 import { OwnTourCard, OwnTourForm } from '@/components/guide/OwnToursManager';
 import { ownTourReviewWords } from '@/lib/guides/own-tour-words';
@@ -323,6 +324,7 @@ const EDIT: TourEditCard = {
     { base_price: 12000, photos: ['/images/tours/b.jpg', '/images/tours/c.jpg'] },
   ),
   content: [], seen: 'a'.repeat(64), since: '2026-11-23T10:00:00.000Z',
+  gaps: [], blockers: [], profileStatus: 'approved',
 };
 const NEW_TOUR: TourEditCard = {
   id: 'e1000000-0000-4000-8000-000000000002', tourId: '52', tourTitle: 'Новый сплав',
@@ -334,6 +336,7 @@ const NEW_TOUR: TourEditCard = {
     { field: 'photos', label: 'Фото', text: 'снимков: 1', photos: ['/images/tours/n.jpg'] },
   ],
   seen: 'b'.repeat(64), since: '2026-11-23T11:00:00.000Z',
+  gaps: [], blockers: [], profileStatus: 'approved',
 };
 
 function queue(over: Partial<React.ComponentProps<typeof TourEditQueue>> = {}) {
@@ -344,6 +347,64 @@ function queue(over: Partial<React.ComponentProps<typeof TourEditQueue>> = {}) {
   render(<TourEditQueue {...props} />);
   return props;
 }
+
+describe('очередь администратора: чего не хватает и что запирает публикацию (#3959)', () => {
+  const NO_SEASON: TourEditCard = {
+    ...NEW_TOUR,
+    gaps: [{ code: 'photos', label: 'Нет ни одной фотографии' }, { code: SEASON_GAP, label: SEASON_GAP_LABEL }],
+    blockers: [{ code: SEASON_GAP, label: SEASON_BLOCKER_LABEL }],
+  };
+
+  it('новый тур без сезона: кнопка «Опубликовать» закрыта, причина написана рядом и связана с кнопкой', () => {
+    const props = queue({ edits: [NO_SEASON] });
+    const card = within(screen.getByRole('article', { name: 'Новый тур: Новый сплав' }));
+    const publish = card.getByRole('button', { name: 'Опубликовать' });
+    expect(publish).toHaveProperty('disabled', true);
+    const reason = document.getElementById(publish.getAttribute('aria-describedby') ?? '');
+    expect(reason?.textContent).toContain('Опубликовать нельзя');
+    expect(reason?.textContent).toContain(SEASON_BLOCKER_LABEL);
+    fireEvent.click(publish);
+    expect(props.onApprove).not.toHaveBeenCalled();
+    // Отклонить с причиной можно: запрет только на одобрение.
+    fireEvent.change(card.getByLabelText('Причина отказа'), { target: { value: 'Укажите сезон тура' } });
+    fireEvent.click(card.getByRole('button', { name: 'Отклонить' }));
+    expect(props.onReject).toHaveBeenCalledWith(NEW_TOUR.id, 'Укажите сезон тура');
+  });
+
+  it('«Чего не хватает» перечисляет все пробелы; статус профиля виден', () => {
+    queue({ edits: [NO_SEASON] });
+    const card = within(screen.getByRole('article', { name: 'Новый тур: Новый сплав' }));
+    const gaps = within(card.getByRole('region', { name: 'Чего не хватает' }));
+    expect(gaps.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Нет ни одной фотографии', SEASON_GAP_LABEL]);
+    expect(card.getByText('Профиль: одобрен')).toBeTruthy();
+  });
+
+  it('профиль не одобрен: публикация закрыта со словами о профиле', () => {
+    const label = profileBlockerLabel('pending');
+    queue({ edits: [{ ...NEW_TOUR, profileStatus: 'pending', blockers: [{ code: 'profile', label }] }] });
+    const card = within(screen.getByRole('article', { name: 'Новый тур: Новый сплав' }));
+    expect(card.getByText('Профиль: на проверке')).toBeTruthy();
+    expect(card.getByRole('button', { name: 'Опубликовать' })).toHaveProperty('disabled', true);
+    expect(card.getByText(label)).toBeTruthy();
+  });
+
+  it('правка тура на сайте с пробелами одобряется: пробелы видны, кнопка открыта', () => {
+    const props = queue({ edits: [{ ...EDIT, profileStatus: 'pending', gaps: [{ code: SEASON_GAP, label: SEASON_GAP_LABEL }] }] });
+    const card = within(screen.getByRole('article', { name: 'Правка тура: Вулкан Горелый' }));
+    expect(within(card.getByRole('region', { name: 'Чего не хватает' })).getByText(SEASON_GAP_LABEL)).toBeTruthy();
+    const approve = card.getByRole('button', { name: 'Одобрить' });
+    expect(approve).toHaveProperty('disabled', false);
+    expect(approve.getAttribute('aria-describedby')).toBeNull();
+    fireEvent.click(approve);
+    expect(props.onApprove).toHaveBeenCalledWith(EDIT.id);
+  });
+
+  it('пробелов нет — сказано словами', () => {
+    queue({ edits: [EDIT] });
+    const card = within(screen.getByRole('article', { name: 'Правка тура: Вулкан Горелый' }));
+    expect(card.getByText('Пробелов по правилу готовности нет.')).toBeTruthy();
+  });
+});
 
 describe('очередь администратора: что видно', () => {
   it('правка тура на сайте — было и стало по полям, снимки превью, ссылка на живую карточку', () => {

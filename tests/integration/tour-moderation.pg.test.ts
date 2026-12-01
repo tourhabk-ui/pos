@@ -87,13 +87,16 @@ const sp = (s: string | undefined) => (s ?? '').replace(/[\u00a0\u202f]/g, ' ');
 withPg('модерация правок тура', () => {
   let pool: import('pg').Pool;
 
-  const addTour = async (owner: string, title: string, o: { published?: boolean; price?: number } = {}) => (await pool.query<{ id: string }>(
+  // `season` — записанный сезон: без него и без календаря новый тур не
+  // публикуется (#3959), а сцены первой публикации судят другое.
+  const addTour = async (owner: string, title: string, o: { published?: boolean; price?: number; season?: boolean } = {}) => (await pool.query<{ id: string }>(
     `INSERT INTO operator_tours (operator_id, title, description, base_price, price_unit, max_participants, is_active, is_published,
-                                 activity_type, duration_hours, photos, tour_image, included)
+                                 activity_type, duration_hours, photos, tour_image, included, season_start, season_end)
      VALUES ($1, $2, 'Описание тура для проверки модерации правок.', $3, 'person', 8, TRUE, $4, 'hiking', 6,
-             ARRAY['/a.jpg'], '/a.jpg', ARRAY['Гид'])
+             ARRAY['/a.jpg'], '/a.jpg', ARRAY['Гид'],
+             CASE WHEN $5::boolean THEN DATE '2027-06-01' END, CASE WHEN $5::boolean THEN DATE '2027-09-30' END)
      RETURNING id::text AS id`,
-    [owner, title, o.price ?? 10000, o.published === true],
+    [owner, title, o.price ?? 10000, o.published === true, o.season === true],
   )).rows[0].id;
 
   const liveOf = async (id: string) => (await pool.query(
@@ -291,7 +294,7 @@ withPg('модерация правок тура', () => {
 
   describe('первый выклад', () => {
     let tour = '';
-    beforeAll(async () => { tour = await addTour(OP, 'Черновик сплава'); });
+    beforeAll(async () => { tour = await addTour(OP, 'Черновик сплава', { season: true }); });
 
     it('тур не на витрине правится свободно: проверять нечего', async () => {
       const r = await change(tour, OP, { base_price: 9000, title: 'Сплав по реке Быстрая' });
@@ -985,7 +988,7 @@ withPg('модерация правок тура', () => {
     });
 
     it('новый тур: одобрение ставит публикацию, владельцу — «тур одобрен»', async () => {
-      const tour = await addTour(OP, 'Дверь админа: новый тур');
+      const tour = await addTour(OP, 'Дверь админа: новый тур', { season: true });
       await change(tour, OP, { is_published: true });
       await pool.query(`UPDATE partners SET max_chat_id = 555001 WHERE id = $1`, [OP]);
       const card = (await adminGet()).data.edits.find((e) => e.tourId === tour)!;
@@ -1211,9 +1214,140 @@ withPg('модерация правок тура', () => {
     });
   });
 
+  describe('#3959: публикацию запирают только сезон и профиль; пробелы видны все', () => {
+    const PENDING_OP = 'c4000000-0000-4000-8000-000000000104';
+    const adminPost = async (id: string, body: unknown) => {
+      const { POST } = await import('@/app/api/admin/moderation/tour-edits/[id]/route');
+      const res = await POST(
+        new NextRequest(`http://localhost/api/admin/moderation/tour-edits/${id}`, { method: 'POST', body: JSON.stringify(body) }),
+        { params: Promise.resolve({ id }) },
+      );
+      return { status: res.status, body: await res.json() };
+    };
+    const ask = async (tour: string, owner: string, input: Record<string, unknown> = {}) => {
+      const r = await change(tour, owner, { is_published: true, ...input });
+      expect(r.outcome).toBe('pending');
+      return (await queue()).find((e) => e.tourId === tour)!;
+    };
+    const codes = (list: Array<{ code: string }>) => list.map((g) => g.code);
+    const futureDay = async () => (await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 20)::text AS d`,
+    )).rows[0].d;
+
+    beforeAll(async () => {
+      await pool.query(
+        `INSERT INTO partners (id, name, category, contact, profile_status, is_public, is_test)
+         VALUES ($1, 'Оператор на проверке', 'operator', '{}'::jsonb, 'pending', TRUE, FALSE)`,
+        [PENDING_OP],
+      );
+    });
+
+    it('без календаря и без сезона: в карточке пробел и запрет; одобрение не публикует; сезон в правке — публикует', async () => {
+      const tour = await addTour(OP, '3959: без сезона');
+      const card = await ask(tour, OP);
+      expect(card.kind).toBe('publish');
+      expect(card.profileStatus).toBe('approved');
+      expect(codes(card.gaps)).toContain('season');
+      expect(codes(card.blockers)).toEqual(['season']);
+
+      const r = await decide(card.id, 'approve', card.seen);
+      expect(r.outcome).toBe('blocked');
+      expect(r.outcome === 'blocked' && codes(r.blockers)).toEqual(['season']);
+      expect((await liveOf(tour)).is_published).toBe(false);
+      expect(await onStorefront(tour)).toBe(false);
+      expect(await pendingCount(tour)).toBe(1);
+
+      // Конец сезона раньше начала — не сезон (правило seasonDates): запрет остаётся.
+      expect((await change(tour, OP, { season_start: '2027-11-01', season_end: '2027-02-28' })).outcome).toBe('pending');
+      const reversed = (await queue()).find((e) => e.tourId === tour)!;
+      expect(codes(reversed.blockers)).toEqual(['season']);
+      expect((await decide(reversed.id, 'approve', reversed.seen)).outcome).toBe('blocked');
+
+      // Владелец дописал сезон в ту же просьбу — запрета нет, публикация проходит.
+      expect((await change(tour, OP, { season_start: '2027-06-01', season_end: '2027-09-30' })).outcome).toBe('pending');
+      const fixed = (await queue()).find((e) => e.tourId === tour)!;
+      expect(codes(fixed.gaps)).not.toContain('season');
+      expect(fixed.blockers).toEqual([]);
+      expect(await decide(fixed.id, 'approve', fixed.seen)).toMatchObject({ outcome: 'approved', published: true });
+      expect(await onStorefront(tour)).toBe(true);
+    });
+
+    it('будущая дата в календаре вместо сезона — публикуется; тур «в любой день сезона» с той же датой — нет', async () => {
+      const day = await futureDay();
+      const dated = await addTour(OP, '3959: с календарём');
+      await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1::bigint, $2::date, 8)`, [dated, day]);
+      const card = await ask(dated, OP);
+      expect(codes(card.gaps)).not.toContain('season');
+      expect(card.blockers).toEqual([]);
+      expect((await decide(card.id, 'approve', card.seen)).outcome).toBe('approved');
+      expect(await onStorefront(dated)).toBe(true);
+
+      // Строка календаря у тура «в любой день сезона» — исключение, а не дата
+      // выезда (lib/tours/schedule): сезон ему нужен по определению.
+      const anyDay = await addTour(OP, '3959: любой день без сезона');
+      await pool.query(`UPDATE operator_tours SET schedule_kind = 'any_day' WHERE id = $1::bigint`, [anyDay]);
+      await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1::bigint, $2::date, 8)`, [anyDay, day]);
+      const anyCard = await ask(anyDay, OP);
+      expect(codes(anyCard.blockers)).toEqual(['season']);
+      expect((await decide(anyCard.id, 'approve', anyCard.seen)).outcome).toBe('blocked');
+      expect(await onStorefront(anyDay)).toBe(false);
+    });
+
+    it('профиль не одобрен: публикация закрыта, дверь отвечает 409 словами; тур не на витрине', async () => {
+      const tour = await addTour(PENDING_OP, '3959: профиль на проверке', { season: true });
+      const card = await ask(tour, PENDING_OP);
+      expect(card.profileStatus).toBe('pending');
+      expect(codes(card.blockers)).toEqual(['profile']);
+      const r = await adminPost(card.id, { action: 'approve', seen: card.seen });
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('blocked');
+      expect(r.body.error).toBe('Тур не опубликован. Профиль владельца на проверке. Новый тур публикуется только после одобрения профиля.');
+      expect((await liveOf(tour)).is_published).toBe(false);
+      expect(await pendingCount(tour)).toBe(1);
+      // Отклонить можно: запрет только на одобрение.
+      expect((await decide(card.id, 'reject', null, 'Сначала одобрим профиль')).outcome).toBe('rejected');
+    });
+
+    it('профиль не одобрен: живой тур остаётся на витрине, правку к нему одобрить можно', async () => {
+      const tour = await addTour(PENDING_OP, '3959: живой тур компании на проверке', { published: true });
+      expect(await onStorefront(tour)).toBe(true);
+      expect((await change(tour, PENDING_OP, { base_price: 12500 })).outcome).toBe('pending');
+      const card = (await queue()).find((e) => e.tourId === tour)!;
+      expect(card.kind).toBe('edit');
+      // Сезона нет и календаря нет — пробел виден, но правку тура на сайте он не запирает.
+      expect(codes(card.gaps)).toContain('season');
+      expect(card.blockers).toEqual([]);
+      expect((await decide(card.id, 'approve', card.seen)).outcome).toBe('approved');
+      expect((await liveOf(tour)).base_price).toBe(12500);
+      expect(await onStorefront(tour)).toBe(true);
+    });
+
+    it('«Чего не хватает» — правило готовности целиком: без фото, условий отмены и контакта в профиле', async () => {
+      const tour = await addTour(OP, '3959: пробелы', { season: true });
+      await pool.query(`UPDATE operator_tours SET photos = NULL, tour_image = NULL WHERE id = $1::bigint`, [tour]);
+      const card = await ask(tour, OP);
+      // Правило готовности (lib/tours/readiness) — то же, что держит ленты витрин.
+      expect(codes(card.gaps)).toEqual(['description', 'photos', 'pickup', 'cancellation_policy', 'coordinates', 'operator_contact']);
+      expect(card.gaps.find((g) => g.code === 'photos')?.label).toBe('Нет ни одной фотографии');
+      // Эти пробелы одобрение не запирают — решает администратор.
+      expect(card.blockers).toEqual([]);
+      // У профиля OP контактов нет: колонка с умолчанием '[]'. Пустой массив и
+      // пустая строка — не контакт; записанный телефон — контакт.
+      expect((await pool.query(`SELECT contacts::text AS c FROM partners WHERE id = $1`, [OP])).rows[0].c).toBe('[]');
+      const gapsWith = async (contacts: string) => {
+        await pool.query(`UPDATE partners SET contacts = $2::jsonb WHERE id = $1`, [OP, contacts]);
+        return codes((await queue()).find((e) => e.tourId === tour)!.gaps);
+      };
+      expect(await gapsWith('{"phone":"  ","email":null}')).toContain('operator_contact');
+      expect(await gapsWith('{"phone":"+70000000000"}')).not.toContain('operator_contact');
+      await pool.query(`UPDATE partners SET contacts = '[]'::jsonb WHERE id = $1`, [OP]);
+      await decide(card.id, 'reject', null, 'Пробелы в карточке тура');
+    });
+  });
+
   describe('края', () => {
     it('одобренный тур тестового профиля на витрину не выходит', async () => {
-      const tour = await addTour(STAND, 'Тур стенда');
+      const tour = await addTour(STAND, 'Тур стенда', { season: true });
       await change(tour, STAND, { is_published: true });
       const shown = (await queue()).find((e) => e.tourId === tour)!;
       expect((await decide(shown.id, 'approve', shown.seen)).outcome).toBe('approved');

@@ -125,10 +125,18 @@ describe('предел ИИ: слова отказа', () => {
 });
 
 describe('предел ИИ: база отказала', () => {
+  // Ни одна сцена не ходит в настоящую базу. Закрытый стоп ядро записывает в
+  // фоне, и без выключателя эта запись падала бы на отказе соединения уже во
+  // время следующей сцены — под нагрузкой полного набора её строка в логе
+  // попадала в чужую проверку.
+  beforeEach(() => {
+    vi.stubEnv('LLM_BUDGET_KERNEL', 'off');
+  });
   afterEach(() => {
     vi.doUnmock('@/lib/database');
     vi.resetModules();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it('общий стоп закрыт — DailyBudgetStopped до счёта: место компании не списано (Bugbot #4026)', async () => {
@@ -151,10 +159,13 @@ describe('предел ИИ: база отказала', () => {
     vi.doMock('@/lib/database', () => ({
       transaction: vi.fn(async () => { throw Object.assign(new Error('нет таблицы'), { code: '42P01' }); }),
     }));
+    // Стоп открыт подменой, а не чтением расхода из настоящей базы.
+    const gate = await import('@/lib/ai/daily-spend-gate');
+    gate.configureDailySpendGateForTests({ readSpendToday: async () => 0.1, budgetUsd: () => 5 });
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { takeOperatorAiCall } = await import('@/lib/operators/ai-quota');
     expect(await takeOperatorAiCall('a', 'auto_fill')).toEqual({ ok: false, reason: 'check_failed' });
-    expect(err).toHaveBeenCalledWith('[operator-ai-quota] предел ИИ не проверен', 'auto_fill', '42P01');
+    expect(err.mock.calls).toEqual([['[operator-ai-quota] предел ИИ не проверен', 'auto_fill', '42P01']]);
   });
 });
 

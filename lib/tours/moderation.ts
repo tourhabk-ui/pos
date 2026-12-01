@@ -25,6 +25,7 @@
 
 import { locationTypeLabel } from '@/lib/places/location-types';
 import { difficultyLabel } from '@/lib/tours/labels';
+import type { TourGap } from '@/lib/tours/moderation-gate';
 
 /** Колонки тура, которые идут на витрину через проверку. */
 export const MODERATED_TOUR_COLUMNS = [
@@ -445,4 +446,10 @@ export interface PendingTourEdit {
   /** Отпечаток содержания: решение возвращает его обратно. */
   seen: string;
   since: string;
+  /** Чего не хватает туру, каким он станет (#3959): все пробелы правила готовности и сезона. */
+  gaps: TourGap[];
+  /** Почему одобрить нельзя (#3959): только сезон и профиль, только у публикации. */
+  blockers: TourGap[];
+  /** Статус профиля владельца, как записан. */
+  profileStatus: string | null;
 }
