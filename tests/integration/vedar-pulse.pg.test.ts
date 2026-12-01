@@ -53,6 +53,8 @@ withPg('Пульс Ведара: память и чтение на настоя�
     pool = new Pool({ connectionString: dbUrl, max: 2 });
     process.env.DATABASE_URL = dbUrl;
     process.env.DATABASE_SSL = 'false';
+    // Две строки этапа 2.3 читаются из GitHub — проверка на базе в сеть не ходит.
+    process.env.VEDAR_PULSE_GITHUB = 'off';
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     ({ logAgentRun } = await import('@/lib/agents/run-logger'));
     pulseRead = await import('@/lib/agents/pulse/pulse-read');
@@ -72,10 +74,13 @@ withPg('Пульс Ведара: память и чтение на настоя�
     expect(await memoryFor('2026-11-23')).toEqual([{ first_date: null, last_at: null, past: null }]);
 
     const r = await pulseRead.readVedarPulse(NOW);
-    const codes = r.unavailable.map((u) => u.code);
+    const codes = r.unavailable.filter((u) => u.source !== 'hands' && u.source !== 'owner_github').map((u) => u.code);
     for (const bad of ['42P01', '42703', '42883', '42P08', 'compute_error']) expect(codes, bad).not.toContain(bad);
     expect(codes.every((c) => c === 'no_rows'), codes.join(',')).toBe(true);
-    expect(r.signals).toHaveLength(7);
+    expect(r.unavailable.filter((u) => u.code === 'switched_off').map((u) => u.source).sort()).toEqual(['hands', 'owner_github']);
+    expect(r.signals).toHaveLength(10);
+    // Правки туров на проверке на пустой базе — честный 0, а не «нет данных».
+    expect(r.signals.find((s) => s.key === 'owner_tour_edits')?.value?.primary).toBe(0);
     expect(r.memory).toEqual({ state: 'read', past_date: '2026-11-23', first_date: null, last_snapshot_at: null });
     // Ноль событий у Кузьмича — число 0, а не «нет данных»; приговор — «рано».
     const kuz = r.signals.find((s) => s.key === 'kuzmich')!;
