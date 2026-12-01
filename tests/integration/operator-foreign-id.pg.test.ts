@@ -3,7 +3,10 @@
  *
  * Вошёл владелец компании «А». Он подставляет номера строк компании «Б» в
  * каждый маршрут кабинета с номером в адресе — и в два, где номер тура
- * приходит в теле. Судится то, что решает база: ответ «не найдено» (404), а
+ * приходит в теле. Кабинет — все каталоги реестра гейтов (`CABINET_DIRS`):
+ * и CRM (`app/api/hub/crm`). Два маршрута CRM пускают только перевозчика —
+ * для них вошедший перевозчик «В» подставляет номер заявки перевозчика «Г»;
+ * они по задумке отвечают «не ваша» (403), а не «не найдено». Судится то, что решает база: ответ «не найдено» (404), а
  * строки «Б» после всех запросов те же, что до них: ни одна колонка
  * не изменилась, нового не записано, чужая бронь и чужой тур не тронуты.
  *
@@ -20,14 +23,15 @@ import { readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { NextRequest } from 'next/server';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
+import { CABINET_DIRS } from '../helpers/operator-gates';
 
 vi.mock('next/cache', () => ({ unstable_cache: (fn: () => unknown) => fn, revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 
-const who = vi.hoisted(() => ({ userId: 'c5000000-0000-4000-8000-0000000000a1' }));
+const who = vi.hoisted(() => ({ userId: 'c5000000-0000-4000-8000-0000000000a1', role: 'operator' }));
 vi.mock('@/lib/auth/middleware', async (orig) => ({
   ...(await orig<typeof import('@/lib/auth/middleware')>()),
-  requireOperator: vi.fn(async () => ({ userId: who.userId, role: 'operator' })),
-  requireRole: vi.fn(async () => ({ userId: who.userId, role: 'operator' })),
+  requireOperator: vi.fn(async () => ({ userId: who.userId, role: who.role })),
+  requireRole: vi.fn(async () => ({ userId: who.userId, role: who.role })),
 }));
 
 /** Всё, что ушло бы наружу: сообщения, пинги, модель. Должно остаться пустым. */
@@ -59,6 +63,11 @@ const USER_B = 'c5000000-0000-4000-8000-0000000000b1';
 const MEMBER_B = 'c5000000-0000-4000-8000-0000000000b2';
 const PARTNER_A = 'c5000000-0000-4000-8000-0000000000aa';
 const PARTNER_B = 'c5000000-0000-4000-8000-0000000000bb';
+/** Перевозчики: «В» входит, «Г» — владелец заявки на машину. */
+const USER_C = 'c5000000-0000-4000-8000-0000000000c1';
+const USER_D = 'c5000000-0000-4000-8000-0000000000d1';
+const PARTNER_C = 'c5000000-0000-4000-8000-0000000000cc';
+const PARTNER_D = 'c5000000-0000-4000-8000-0000000000dd';
 
 /** Строки «Б»: таблица и условие — снимок до и после сравнивается целиком. */
 const FOREIGN_TABLES: Array<[string, string]> = [
@@ -71,17 +80,27 @@ const FOREIGN_TABLES: Array<[string, string]> = [
   ['operator_price_changes', 'operator_id = $1::uuid'],
   ['operator_tour_edits', 'partner_id = $1::uuid'],
   ['tour_availability', 'operator_tour_id IN (SELECT id FROM operator_tours WHERE operator_id = $1::uuid)'],
+  ['crm_contacts', 'partner_id = $1::uuid'],
+  ['crm_events', 'partner_id = $1::uuid'],
+  ['crm_tasks', 'partner_id = $1::uuid'],
+  ['partner_api_keys', 'partner_id = $1::uuid'],
+  ['tour_seat_requests', 'operator_id = $1::uuid'],
 ];
 
 withPg('кабинет оператора: чужой номер — «не найдено», чужие строки не тронуты', () => {
   let pool: import('pg').Pool;
-  const ids = { tour: '', booking: '', payment: '', review: '', mchs: '', member: '', price: '' };
+  const ids = {
+    tour: '', booking: '', payment: '', review: '', mchs: '', member: '', price: '',
+    contact: '', task: '', key: '', seat: '', charter: '',
+  };
 
   const snapshot = async () => {
     const out: Record<string, unknown[]> = {};
     for (const [table, where] of FOREIGN_TABLES) {
       out[table] = (await pool.query(`SELECT to_jsonb(x) AS row FROM ${table} x WHERE ${where} ORDER BY x::text`, [PARTNER_B])).rows;
     }
+    // Заявка на машину перевозчика «Г» — целиком, со статусом и данными.
+    out.leads = (await pool.query(`SELECT to_jsonb(x) AS row FROM leads x WHERE operator_id = $1::uuid ORDER BY x::text`, [PARTNER_D])).rows;
     return out;
   };
 
@@ -158,6 +177,43 @@ withPg('кабинет оператора: чужой номер — «не на
        VALUES ($1::bigint, $2, $3, '{"base_price": 12000}'::jsonb, 'pending')`,
       [ids.tour, PARTNER_B, USER_B],
     );
+    // CRM «Б»: клиент, задача, ключ MCP, запрос мест на тур.
+    ids.contact = (await pool.query<{ id: string }>(
+      `INSERT INTO crm_contacts (partner_id, display_name, phone, phone_e164, origin)
+       VALUES ($1, 'Клиент Б', '+79140001122', '+79140001122', 'manual') RETURNING id::text AS id`, [PARTNER_B],
+    )).rows[0].id;
+    ids.task = (await pool.query<{ id: string }>(
+      `INSERT INTO crm_tasks (partner_id, contact_id, title, due_at) VALUES ($1, $2, 'Задача Б', NOW() + INTERVAL '1 day')
+       RETURNING id::text AS id`, [PARTNER_B, ids.contact],
+    )).rows[0].id;
+    ids.key = (await pool.query<{ id: string }>(
+      `INSERT INTO partner_api_keys (partner_id, label, key_prefix, key_hash) VALUES ($1, 'Ключ Б', 'vdr_pk_b', repeat('b', 64))
+       RETURNING id::text AS id`, [PARTNER_B],
+    )).rows[0].id;
+    ids.seat = (await pool.query<{ id: string }>(
+      `INSERT INTO tour_seat_requests (tour_id, operator_id, tour_date, participants, tourist_name, tourist_phone,
+         reply_channel, status_token_hash, deadline_at, pd_consent_at)
+       VALUES ($1::bigint, $2, CURRENT_DATE + 20, 2, 'Турист Б', '+79140003030', 'telegram',
+               encode(sha256('iso-seat'::bytea), 'hex'), NOW() + INTERVAL '2 hours', NOW())
+       RETURNING id::text AS id`, [ids.tour, PARTNER_B],
+    )).rows[0].id;
+    // Перевозчики «В» и «Г»; заявка на машину целиком адресована «Г».
+    await pool.query(
+      `INSERT INTO users (id, email, name, password_hash, role) VALUES
+         ($1, 'iso-c@example.test', 'Перевозчик В', 'x', 'transfer'), ($2, 'iso-d@example.test', 'Перевозчик Г', 'x', 'transfer')`,
+      [USER_C, USER_D],
+    );
+    for (const [id, user, name] of [[PARTNER_C, USER_C, 'Перевозчик В'], [PARTNER_D, USER_D, 'Перевозчик Г']] as const) {
+      await pool.query(
+        `INSERT INTO partners (id, user_id, name, category, contact, profile_status, is_public)
+         VALUES ($1, $2, $3, 'transfer', '{}'::jsonb, 'approved', TRUE)`, [id, user, name],
+      );
+    }
+    ids.charter = (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at)
+       VALUES ('Заказчик Г', '+79990001122', 'машина целиком', 'new', $1, $2::jsonb, NOW()) RETURNING id::text AS id`,
+      [PARTNER_D, JSON.stringify({ kind: 'charter', carrier_id: PARTNER_D, destination: 'Мутновский', date_from: '2026-12-20', date_to: '2026-12-20' })],
+    )).rows[0].id;
   });
 
   afterAll(async () => {
@@ -265,9 +321,46 @@ withPg('кабинет оператора: чужой номер — «не на
     const auto = await r('operator/tours/auto-fill-ai');
     await run('auto-fill-ai POST', () => call(auto, 'POST', '/api/operator/tours/auto-fill-ai', null, { tourId: ids.tour }));
 
+    // CRM кабинета: клиент, касание, задача, ключ, запрос мест.
+    const contact = await r('hub/crm/contacts/[id]');
+    await run('crm contact GET', () => call(contact, 'GET', `/api/hub/crm/contacts/${ids.contact}`, ids.contact));
+    await run('crm contact PATCH', () => call(contact, 'PATCH', `/api/hub/crm/contacts/${ids.contact}`, ids.contact, { notes: 'чужое' }));
+    const events = await r('hub/crm/contacts/[id]/events');
+    await run('crm contact events POST', () => call(events, 'POST', `/api/hub/crm/contacts/${ids.contact}/events`, ids.contact,
+      { kind: 'note', title: 'чужое касание' }));
+    const task = await r('hub/crm/tasks/[id]');
+    await run('crm task PATCH', () => call(task, 'PATCH', `/api/hub/crm/tasks/${ids.task}`, ids.task, { title: 'чужая задача' }));
+    await run('crm task done PATCH', () => call(task, 'PATCH', `/api/hub/crm/tasks/${ids.task}`, ids.task, { action: 'done' }));
+    await run('crm task DELETE', () => call(task, 'DELETE', `/api/hub/crm/tasks/${ids.task}`, ids.task));
+    const key = await r('hub/crm/keys/[id]');
+    await run('crm key DELETE', () => call(key, 'DELETE', `/api/hub/crm/keys/${ids.key}`, ids.key));
+    const seat = await r('hub/crm/seat-requests/[id]/answer');
+    await run('seat request answer POST', () => call(seat, 'POST', `/api/hub/crm/seat-requests/${ids.seat}/answer`, ids.seat, { answer: 'no' }));
+
+    // Вход оператора вне каталогов кабинета (реестр гейтов его не держит):
+    // публикация тура из старого раздела «discovery».
+    const discovery = await r('discovery/tours/[id]/publish');
+    await run('discovery tour publish POST', () => call(discovery, 'POST', `/api/discovery/tours/${ids.tour}/publish`, ids.tour));
+
     const notFound = results.filter(([, s]) => s !== 404);
     expect(notFound, `не «не найдено»: ${notFound.map(([n, s]) => `${n} → ${s}`).join('; ')}`).toEqual([]);
-    expect(results).toHaveLength(26);
+    expect(results).toHaveLength(35);
+
+    // Перевозчик «В» и заявка на машину перевозчика «Г»: «не ваша» (403) — так
+    // задумано у этих двух маршрутов; главное — заявка «Г» не тронута.
+    who.userId = USER_C;
+    who.role = 'transfer';
+    const carrier: Array<[string, number]> = [];
+    try {
+      const charter = await r('hub/crm/charter-requests/[id]/answer');
+      carrier.push(['charter request answer POST', await call(charter, 'POST', `/api/hub/crm/charter-requests/${ids.charter}/answer`, ids.charter, { answer: 'take' })]);
+      const ride = await r('hub/crm/charter-rides/[id]/outcome');
+      carrier.push(['charter ride outcome POST', await call(ride, 'POST', `/api/hub/crm/charter-rides/${ids.charter}/outcome`, ids.charter, { outcome: 'held' })]);
+    } finally {
+      who.userId = USER_A;
+      who.role = 'operator';
+    }
+    expect(carrier).toEqual([['charter request answer POST', 403], ['charter ride outcome POST', 403]]);
 
     expect(await snapshot()).toEqual(before);
     expect(outside.calls).toEqual([]);
@@ -282,10 +375,11 @@ withPg('кабинет оператора: чужой номер — «не на
         else if (name === 'route.ts') routes.push(relative(process.cwd(), full).split(sep).join('/'));
       }
     };
-    walk(join(process.cwd(), 'app/api/operator'));
-    walk(join(process.cwd(), 'app/api/hub/operator'));
+    // Каталоги — из реестра гейтов кабинета, а не списком здесь: новый каталог
+    // кабинета попадает в проверку сам.
+    for (const dir of CABINET_DIRS) walk(join(process.cwd(), dir));
     const withId = routes.filter((f) => /\/\[[^\]]+\]\//.test(f));
-    expect(withId.length).toBeGreaterThanOrEqual(14);
+    expect(withId.length).toBeGreaterThanOrEqual(21);
     expect(withId.filter((f) => !covered.has(f)), 'маршрут с номером в адресе без проверки чужим номером').toEqual([]);
   });
 
@@ -314,6 +408,8 @@ withPg('кабинет оператора: чужой номер — «не на
       await run('mchs GET', () => call(mchs, 'GET', `/api/operator/mchs/${ids.mchs}`, ids.mchs));
       const tags = await r('operator/tours/[id]/generate-tags');
       await run('generate-tags GET', () => call(tags, 'GET', `/api/operator/tours/${ids.tour}/generate-tags`, ids.tour));
+      const contact = await r('hub/crm/contacts/[id]');
+      await run('crm contact GET', () => call(contact, 'GET', `/api/hub/crm/contacts/${ids.contact}`, ids.contact));
       const notOk = results.filter(([, s]) => s !== 200);
       expect(notOk, `свои строки не читаются: ${notOk.map(([n, s]) => `${n} → ${s}`).join('; ')}`).toEqual([]);
     } finally {
