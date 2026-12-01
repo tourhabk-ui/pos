@@ -811,6 +811,9 @@ withPg('витрина туров: снятый тур не в плане и н�
     expect(await setOwnTourOnSite({ ownerId: guide, tourId, publish: true })).toMatchObject({ outcome: 'requested' });
     expect(await inCatalog()).toBe(false);
     expect(await setOwnTourOnSite({ ownerId: guide, tourId, publish: true })).toMatchObject({ outcome: 'already_requested' });
+    // Новый тур без календаря публикуется только с датами сезона (#3959);
+    // эта сцена судит дверь гида, поэтому сезон — записью в базу.
+    await pool.query(`UPDATE operator_tours SET season_start = '2027-06-01', season_end = '2027-09-30' WHERE id = $1::bigint`, [tourId]);
     await approveTourEdit(tourId);
     expect(await inCatalog()).toBe(true);
     expect((await section())?.on_storefront).toBe(true);
