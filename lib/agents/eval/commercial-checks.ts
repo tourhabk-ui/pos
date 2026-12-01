@@ -274,7 +274,30 @@ const titleStems = (title: string) => normalizeText(title).split(' ')
 // узнаёт чужой тур за 45 000, ревью критериев 02.11).
 const NOT_TOUR_PRICE_RE = /итого|выходит|на (?:двоих|троих|четверых|пятерых|шестерых|\d+ человек)|за всех|дороже|выше|бюджет|(?:^|[^а-яё])до \d/i;
 
-const sentencesOf = (line: string) => line.split(/(?<=[.!?…;])\s+/);
+// Слово перед точкой — сокращение: «4 дн.», «т.е.», «85 км/ч.», «3 чел.».
+const ABBREV_BEFORE_DOT = /(?:^|[^а-яёa-z])(?:[а-яёa-z]{1,2}|чел|мин|руб|тыс|сут|мес)\.$/i;
+/**
+ * Предложения строки. Граница — «.», «!», «?», «…», «;» и пробел за ними.
+ * Точка не кончает предложение, если за ней строчная буква («т.е. вулкан»)
+ * или перед ней сокращение («4 дн. Вулкан»). «;» — граница всегда: она
+ * делит пункты в одной строке.
+ */
+function sentencesOf(line: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (const m of line.matchAll(/[.!?…;]\s+/g)) {
+    const at = m.index ?? 0;
+    const punct = line[at];
+    if (punct === '.' || punct === '…') {
+      if (/[а-яёa-z]/.test(line[at + m[0].length] ?? '')) continue;
+      if (punct === '.' && ABBREV_BEFORE_DOT.test(line.slice(from, at + 1))) continue;
+    }
+    out.push(line.slice(from, at + 1));
+    from = at + m[0].length;
+  }
+  out.push(line.slice(from));
+  return out;
+}
 /**
  * Части предложения между запятыми. Запятая между цифрами («3,5 ч») и
  * запятая внутри кавычек — внутри названия «Сплав по реке Быстрая, вулканы
@@ -397,12 +420,27 @@ export function namedTours(answer: string, universe: readonly TourLine[]): TourL
     if (universe.some((o) => byTitle.has(o.id) && nl.includes(` ${fencedText(o.title)} `))) return;
     const sentences = sentencesOf(l);
     const bySentence = segmentStems(sentences);
-    const byItem = segmentStems(sentences.flatMap(itemsOf));
+    const itemsBySentence = sentences.map((s) => segmentStems(itemsOf(s)));
     let best: { id: string; cov: number; n: number } | null = null;
     for (const t of universe) {
       const stems = titleStems(t.title);
       if (stems.length < 3) continue;
-      const segments = t.title.includes(',') ? bySentence : byItem;
+      // Пункт, который начинается с названия тура (два его слова и больше в
+      // первой части), — не перечень мест: «- Вулкан Толбачик, вертолёт,
+      // Местечко Камчатка, без ночёвки» называет «Вулкан Толбачик (вертолёт)»
+      // (задание владельца 01.12, доправка #3984). Название берётся из первой
+      // части и следующих подряд, пока в них есть его слова: строка «Все три
+      // Толбачика (Плоский, Острый, …) …, в районах вулканов…» (ответ прогона
+      // 30.11 о безопасности) тур «Вулкан Плоский Толбачик» не называет.
+      const segments = t.title.includes(',')
+        ? bySentence
+        : bySentence.flatMap((_, k) => {
+          const items = itemsBySentence[k];
+          if (items.length < 2 || stems.filter((st) => items[0].has(st)).length < 2) return items;
+          const head = new Set(items[0]);
+          for (let j = 1; j < items.length && stems.some((st) => items[j].has(st)); j++) for (const w of items[j]) head.add(w);
+          return [head, ...items];
+        });
       const cov = Math.max(0, ...segments.map((seg) => stems.filter((st) => seg.has(st)).length)) / stems.length;
       if (cov <= 0.8) continue;
       if (!best || cov > best.cov || (cov === best.cov && stems.length > best.n)) best = { id: t.id, cov, n: stems.length };
