@@ -45,11 +45,9 @@ function allowedByLatestCheck(): Set<string> {
 const WRITERS: Record<string, string[]> = {
   'app/api/auth/register (VALID_ROLES)':
     literalsIn(read('app/api/auth/register/route.ts'), /const VALID_ROLES = \[([^\]]+)\]/),
-  'app/api/partners/register (roles enum)':
-    literalsIn(read('app/api/partners/register/route.ts'), /roles: z\.array\(z\.enum\(\[([^\]]+)\]/),
   'app/api/roles (validRoles)':
     literalsIn(read('app/api/roles/route.ts'), /const validRoles = \[([^\]]+)\]/),
-  'lib/auth/role-routes PARTNER_ROLES (register-operator, admin/operators/create)': [...PARTNER_ROLES],
+  'lib/auth/role-routes PARTNER_ROLES (admin/operators/create)': [...PARTNER_ROLES],
   'lib/auth/role-switch SWITCHABLE_ROLES (switch-role)': [...SWITCHABLE_ROLES],
 };
 
