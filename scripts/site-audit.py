@@ -1025,6 +1025,28 @@ def report(a: dict) -> str:
 
 # ─── Lighthouse: строка таблицы и «что тормозит» ───────────────────────────
 
+LH_EXTRA_MAX = 3
+
+
+def lighthouse_pages_with_extra(pages: list, host: str, scheme: str, extra: str) -> list:
+    """Страницы Lighthouse плюс названные маркером (lhPages): только пути того
+    же хоста, без схемы и чужого домена, не больше LH_EXTRA_MAX, без повторов.
+    Чужой адрес или путь не с «/» — отказ, а не тихий пропуск (§4.0)."""
+    out = list(pages)
+    added = 0
+    for raw in [x.strip() for x in extra.split(',') if x.strip()]:
+        if not re.fullmatch(r'/[A-Za-z0-9._~%/-]*(\?[A-Za-z0-9._~%=&-]*)?', raw) or raw.startswith('//'):
+            raise SystemExit(f'::error::lhPages: «{raw}» — не путь этого сайта (нужен вид /catalog)')
+        url = f'{scheme}://{host}{raw}'
+        if url in out:
+            continue
+        if added >= LH_EXTRA_MAX:
+            raise SystemExit(f'::error::lhPages: больше {LH_EXTRA_MAX} страниц — прогон затянется за предел задачи')
+        out.append(url)
+        added += 1
+    return out
+
+
 def _lh_ms(v) -> str:
     try:
         return f"{round(float(v)):,}".replace(',', ' ') + ' мс'
@@ -1539,6 +1561,8 @@ def main() -> int:
     ap.add_argument('--link-checks', type=int, default=120)
     ap.add_argument('--json', default='')
     ap.add_argument('--lh-pages', default='')
+    ap.add_argument('--lh-extra', default='',
+                    help='пути того же хоста через запятую — ещё страницы для Lighthouse (маркер lhPages)')
     ap.add_argument('--scheme', default='https', choices=['https', 'http'])
     ap.add_argument('--sitemap-census', type=int, default=0, help='пройти до N адресов sitemap (0 — не проходить)')
     ap.add_argument('--ua', default='default', choices=['default', *BOT_UA.keys()])
@@ -1563,6 +1587,8 @@ def main() -> int:
     if args.json:
         with open(args.json, 'w', encoding='utf-8') as f:
             json.dump(a, f, ensure_ascii=False, indent=1, default=str)
+    if args.lh_extra:
+        a['lighthouse_pages'] = lighthouse_pages_with_extra(a['lighthouse_pages'], host, args.scheme, args.lh_extra)
     if args.lh_pages:
         with open(args.lh_pages, 'w', encoding='utf-8') as f:
             f.write('\n'.join(a['lighthouse_pages']) + '\n')
