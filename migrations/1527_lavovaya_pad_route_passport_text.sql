@@ -83,7 +83,7 @@ upd AS (
 Источник: паспорт туристского маршрута «Лавовая падь» (зимний лыжный), Министерство туризма Камчатского края, 2023.',
          updated_at = NOW()
     FROM r
-   WHERE kr.id = r.id
+   WHERE kr.id::text = r.id::text
   RETURNING r.entity_id, kr.title, kr.description, r.prev_chars
 )
 INSERT INTO description_provenance
