@@ -313,6 +313,11 @@ git push origin main  # → CI на main → deploy.yml выкатывает п�
 - `app/api/safety/sos` — SOS (только через staging)
 - **Контроль выхода** — свой манифест `docs/safety/WATCH_MANIFEST.md` (решение владельца
   30.09); правки сверяются с ним, правила меняет только владелец
+- **Ограничители** (слово владельца 01.12 «3.1 да», план самоулучшения, этап 3.1) — то, что
+  держит автоматы и мерит их пользу: политика ядра и её пределы (`lib/agents/kernel/policy.ts`,
+  `lib/agents/kernel/guardrails.ts`), суточный предел расхода LLM (`lib/ai/daily-budget.ts`,
+  `lib/ai/daily-spend-gate.ts`), порядок витрины (`lib/tours/offer-order.ts`), сторож правды
+  Editor (`lib/agents/editor-truth-gate.ts`) и мерило «Пульса» (`lib/agents/pulse/**`)
 
 ### Ставку комиссии назначает владелец (разбор денежного пути 11.09)
 
