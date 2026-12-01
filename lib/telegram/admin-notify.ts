@@ -150,6 +150,15 @@ export function notifyAdminEscalated(ticket: SupportTicket, reason: string): voi
  * название компании и ссылка на очередь, без контактов. Исход доставки
  * возвращается: вызывающий пишет недоставку в лог с именем шага.
  */
+/**
+ * Новые правки туров одного оператора ждут проверки (#3959): одно сообщение
+ * на оператора в час, текст — lib/tours/edit-signal. Без контактов.
+ */
+export function notifyAdminTourEdits(text: string): Promise<TgSendOutcome> {
+  return sendAdminMessage('tour-edit-signal', text,
+    { label: 'Открыть очередь', url: `${getPublicBaseUrl()}/hub/admin/moderation` });
+}
+
 export function notifyAdminOperatorPending(opts: { companyName: string | null; resubmitted: boolean }): Promise<TgSendOutcome> {
   const site = getPublicBaseUrl();
   return sendAdminMessage('operator-pending', operatorPendingAdminText({ ...opts, site }),

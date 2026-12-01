@@ -1236,6 +1236,7 @@ describe('запреты', () => {
       'lib/agents/pulse/pulse.ts',       // «Пульс», этап 2.3: счёт правок на проверке и возраст старшей, только чтение; согласие с очередью админки — tour-moderation.pg
       'lib/guides/tour-edit/store.ts',   // «тур идёт через проверку» — слова чата гида перед сохранением
       'lib/partners/readiness-store.ts', // счёт «на проверке» в чек-листе готовности
+      'lib/tours/edit-signal.ts',        // сигнал администратору о новых правках (#3959): пишет только отметку admin_signalled_at
       'lib/tours/moderation-read.ts',    // правки владельца для его кабинета — только чтение
       'lib/tours/moderation-review.ts',  // очередь администратора и решение
       'lib/tours/moderation-store.ts',   // черновик: положить и отозвать
@@ -1245,6 +1246,10 @@ describe('запреты', () => {
     for (const reader of ['lib/tours/moderation-read.ts', 'lib/admin/partner-queues.ts', 'lib/agents/pulse/pulse.ts']) {
       expect(read(reader), reader).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\b/);
     }
+    // Сигнал пишет только свою отметку: ни содержания, ни статуса правки.
+    const signal = read('lib/tours/edit-signal.ts');
+    expect(signal).not.toMatch(/\b(INSERT INTO|DELETE FROM)\b/);
+    expect([...signal.matchAll(/\bSET\s+(\w+)/g)].map((m) => m[1])).toEqual(['admin_signalled_at', 'admin_signalled_at']);
   });
 
   it('склад черновиков и единую дверь подключают только кабинеты владельца и админка', () => {
