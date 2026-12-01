@@ -30,6 +30,7 @@ import {
   classifyMessage,
   isPastOnlyRoadClosure,
 } from '@/lib/services/safety/seismic-parser';
+import { roadAlertNamesRoute } from '@/lib/safety/road-route-alert';
 
 const PUB = '2026-11-29T05:00:00Z';
 const LINK = 'https://vk.com/wall-1_1';
@@ -85,6 +86,28 @@ describe('продолжения одного пункта склеиваютс�
       'Также закрыт проезд по автодороге Ключи — Козыревск в связи с пеплопадом и заносами.',
       'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
     ])).toEqual(expect.arrayContaining(['volcanic_eruption', 'road_closure', 'weather']));
+  });
+
+  it('две дороги подряд: «Также закрыт автозимник…» — своё закрытие со своим заголовком (ревью Bugbot 01.12)', () => {
+    const roads = posted([
+      'В Мильковском округе закрыт проезд по автодороге Мильково — Ключи в связи с заносами.',
+      'Также закрыт проезд по автозимнику Анавгай — Тигиль из-за метели.',
+      'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
+    ]).filter((e) => e.alert_type === 'road_closure');
+    expect(roads).toHaveLength(2);
+    // Маршрут узнаёт закрытие своей дороги по заголовку тревоги — у зимника он свой.
+    expect(roads.some((r) => roadAlertNamesRoute('Зимник Анавгай - Тигиль', r.alert_type, r.title))).toBe(true);
+  });
+
+  it('два парка подряд: «Также закрыт „Южно-Камчатский“» — своё закрытие', () => {
+    const parks = posted([
+      'Природный парк «Налычево» закрыт для посещения в связи с паводком.',
+      'Также закрыт для посещения Южно-Камчатский природный парк из-за схода лавин.',
+      'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
+    ]).filter((e) => e.alert_type === 'park_closure');
+    const parkKeys = new Set(parks.map((p) => [...(p.affected_parks ?? [])].sort().join(',')));
+    expect(parkKeys.size).toBe(parks.length);
+    expect(parks.length).toBeGreaterThanOrEqual(2);
   });
 
   it('«При этом … медведь» после строки о ветре — медведь своим заголовком', () => {

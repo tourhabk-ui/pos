@@ -2110,9 +2110,22 @@ function glueContinuations(lines: string[], classify: (text: string) => SeismicE
   return out;
 }
 
+/**
+ * Роды, у которых событие — названный объект, а не зона: дорога (тема — по
+ * заголовку), парк (тема — по паркам). Своё событие строки такого рода о
+ * ДРУГОМ объекте — новая тема, а не продолжение (ревью Bugbot 01.12): «Также
+ * закрыт автозимник Анавгай — Тигиль» после закрытия другой дороги, склеенный
+ * с ней, получил бы чужой заголовок, а маршрут «Зимник Анавгай — Тигиль»
+ * узнаёт закрытие своей дороги только по заголовку тревоги
+ * (`roadAlertNamesRoute`) — и стоял бы «Идти» при закрытом зимнике. Погода и
+ * паводок — по зонам: их продолжения склеиваются, как просил #3933.
+ */
+const OBJECT_KEYED_TYPES: ReadonlySet<string> = new Set(['road_closure', 'park_closure', 'park_reopening']);
+
 /** Склеенный пункт сохраняет род, важность и зоны обеих частей. */
 function gluingKeeps(top: SeismicEvent | null, line: SeismicEvent | null, glued: SeismicEvent | null): boolean {
   if (line !== null && (top === null || top.alert_type !== line.alert_type)) return false;
+  if (line !== null && top !== null && OBJECT_KEYED_TYPES.has(line.alert_type) && topicKey(line) !== topicKey(top)) return false;
   for (const part of [top, line]) {
     if (part === null) continue;
     if (glued === null || glued.alert_type !== part.alert_type || glued.severity < part.severity) return false;
