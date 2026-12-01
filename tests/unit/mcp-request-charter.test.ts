@@ -21,12 +21,16 @@ import { join } from 'node:path';
 const createLeadMock = vi.hoisted(() => vi.fn(async () => 'lead-1'));
 const recentLeadMock = vi.hoisted(() => vi.fn(async () => null as string | null));
 const carriersMock = vi.hoisted(() => vi.fn());
+// Счёт сторожа записи: c — принятых на номер этим инструментом за сутки, e — из
+// них с тем же предметом (перевозчик и дата). По умолчанию ноль, как раньше.
+const guardState = vi.hoisted(() => ({ c: '0', e: '0', calls: [] as Array<[string, unknown[] | undefined]> }));
 
 // Личная доставка перевозчику (23.10) после записи — свой сторож; здесь она не нужна.
 vi.mock('@/lib/notifications/partner-request-notify', () => ({ notifyPartnerRequestPersonally: vi.fn(async () => ({ state: 'no_channel' })) }));
 vi.mock('@/lib/leads/delivery-outcome', () => ({ recordPartnerDelivery: vi.fn(async () => true) }));
 vi.mock('@/lib/leads/create', () => ({
   createLead: (...a: unknown[]) => createLeadMock(...(a as [])),
+  createLeadDetailed: async (...a: unknown[]) => { const id = await createLeadMock(...(a as [])); return id ? { id, created: true } : null; },
   findRecentLeadByCommentPrefix: (...a: unknown[]) => recentLeadMock(...(a as [])),
 }));
 vi.mock('@/lib/kuzmich/tool-schemas', () => ({
@@ -38,15 +42,23 @@ vi.mock('@/lib/transfers/charter', () => ({
   loadCharterCarriers: (...a: unknown[]) => carriersMock(...a),
 }));
 vi.mock('@/lib/db-pool', () => {
-  const q = async (sql: string) =>
-    /COUNT\(\*\)/.test(sql) ? { rows: [{ a: '0', b: '0', c: '0' }] } : { rows: [] };
+  const q = async (sql: string, params?: unknown[]) => {
+    guardState.calls.push([sql, params]);
+    if (/COUNT\(\*\)/.test(sql)) return { rows: [{ a: '0', b: guardState.c, c: guardState.c, d: '0', e: guardState.e }] };
+    if (/INSERT INTO mcp_write_attempts/.test(sql)) return { rows: [{ id: '88' }] };
+    return { rows: [] };
+  };
   return { pool: { query: q, connect: async () => ({ query: q, release: () => {} }) } };
 });
+
+// Отложенные заявки агента — в памяти: отправку «нажимает» тест за человека.
+vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/mcp-two-step')).memoryPendingModule(await orig()));
 
 import { POST } from '@/app/api/mcp/route';
 import { matchDestinations, vehiclesNeeded, fleetCapacity, type CharterCarrier } from '@/lib/transfers/charter-format';
 import { pickCarrier, planCharterRequest } from '@/lib/transfers/charter-request';
 import { PD_CONSENT_CARRIER_VERSION } from '@/lib/legal/pd-consent';
+import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 
 const ROOT = process.cwd();
 const ROUTE = readFileSync(join(ROOT, 'app/api/mcp/route.ts'), 'utf-8');
@@ -92,6 +104,32 @@ const text = async (r: Response) => {
   return { isError: Boolean(j.result?.isError), text: String(j.result?.content?.[0]?.text ?? j.error?.message ?? '') };
 };
 
+const written = () => [
+  createLeadMock.mock.calls.length, recentLeadMock.mock.calls.length,
+  guardState.calls.filter(([sql]) => /mcp_write_attempts/.test(sql)).length,
+];
+/** «Отправить» человеком на странице: исход в форме ответа агенту. */
+async function humanSends(draftText: string) {
+  ipCounter += 1;
+  const out = await sendAsHuman(draftText, `10.21.${Math.floor(ipCounter / 250)}.${ipCounter % 250}`);
+  return { isError: out.kind !== 'ok', text: out.kind === 'unknown_tool' ? out.message : out.text };
+}
+/**
+ * Заявку внешнего агента отправляет человек на /confirm (lib/mcp/pending-request,
+ * pending-confirm). Вызов агента дошёл до записи — черновик: ни лида, ни
+ * вопроса «был ли повтор», ни попытки записи; тогда «нажимает» человек, и
+ * возвращается исход его отправки. Ответ до записи (отказ, вопрос) ссылки не
+ * несёт и возвращается как есть.
+ */
+async function send(args: Record<string, unknown>) {
+  const before = written();
+  const first = await text(await POST(call(args)));
+  if (!isDraft(first.text)) return first;
+  expect(first.isError).toBe(false);
+  expect(written()).toEqual(before);
+  return humanSends(first.text);
+}
+
 const base = () => ({
   destination: 'Горелый', date_from: inDays(30), passengers: 8,
   name: 'Иван Петров', phone: '+7 900 123-45-67', consent: true,
@@ -99,6 +137,9 @@ const base = () => ({
 
 beforeEach(() => {
   process.env.MCP_HASH_SALT = 'соль-для-теста';
+  guardState.c = '0';
+  guardState.e = '0';
+  guardState.calls = [];
   createLeadMock.mockReset();
   createLeadMock.mockResolvedValue('lead-1');
   recentLeadMock.mockReset();
@@ -183,7 +224,7 @@ describe('план заявки: порядок проверок', () => {
 
 describe('request_charter через MCP: заявка принята', () => {
   it('направление из прайса: цена за машину строкой прайса, лид менеджеру с operator_id перевозчика', async () => {
-    const r = await text(await POST(call(base())));
+    const r = await send(base());
     expect(r.isError).toBe(false);
     expect(r.text).toContain('Заявка на машину принята');
     expect(r.text).toContain('«Шатун»');
@@ -209,6 +250,8 @@ describe('request_charter через MCP: заявка принята', () => {
     expect(lead.pd_consent).toBeTruthy();
     // Телефон уходит перевозчику — и согласие записано текстом, который называет перевозчика.
     expect((lead.pd_consent as { version: string }).version).toBe(PD_CONSENT_CARRIER_VERSION);
+    // Согласие дал человек на странице отправки, а не агент вызовом (#3399, п. 4).
+    expect((lead.pd_consent as { source: string }).source).toBe('request-page');
     expect(lead.source_data).toMatchObject({ source: 'mcp', tool: 'request_charter', kind: 'charter' });
     // Не подбор тура: AI-конвейер лидов (квалификация, туры, PDF) ему не нужен.
     expect(lead.skip_ai_processing).toBe(true);
@@ -223,7 +266,7 @@ describe('request_charter через MCP: заявка принята', () => {
   });
 
   it('направления нет в прайсе — заказ принимается без цены, прайс показан целиком', async () => {
-    const r = await text(await POST(call({ ...base(), destination: 'аэропорт Елизово' })));
+    const r = await send({ ...base(), destination: 'аэропорт Елизово' });
     expect(r.isError).toBe(false);
     expect(r.text).toContain('в прайсе нет — это заказ вне прайса, цену называет перевозчик');
     expect(r.text).toContain('Вулкан Авачинский 65000 руб за машину');
@@ -234,24 +277,24 @@ describe('request_charter через MCP: заявка принята', () => {
   });
 
   it('группа больше одной машины — сказано, сколько машин нужно по местам, цена не умножается', async () => {
-    const r = await text(await POST(call({ ...base(), passengers: 30 })));
+    const r = await send({ ...base(), passengers: 30 });
     expect(r.text).toContain('не меньше 2 машин');
     expect(r.text).toContain('цена в прайсе — за одну машину');
     expect(r.text).not.toContain('150 000');
   });
 
   it('даты возвращения нет — так и сказано, а не выдумана', async () => {
-    const r = await text(await POST(call(base())));
+    const r = await send(base());
     expect(r.text).toContain('дата возвращения не указана');
-    const withTo = await text(await POST(call({ ...base(), date_to: inDays(32) })));
+    const withTo = await send({ ...base(), date_to: inDays(32) });
     expect(withTo.text).toContain(`по ${inDays(32)}`);
   });
 
   it('повтор заявки: ответ тот же, кроме ключа статуса — он у каждого вызова свой; второго лида нет', async () => {
-    const first = await text(await POST(call(base())));
+    const first = await send(base());
     recentLeadMock.mockResolvedValue('lead-1');
     createLeadMock.mockClear();
-    const again = await text(await POST(call(base())));
+    const again = await send(base());
     // Ключ статуса (ступень 1 контура, 12.10) случайный на каждый вызов и
     // одинаков по форме у новой и повторной заявки: по нему не отличить,
     // что заявка уже была (анти-оракул 29.09). Сам ответ — тот же.
@@ -270,53 +313,63 @@ describe('request_charter через MCP: заявка принята', () => {
 describe('request_charter: заявка НЕ создаётся', () => {
   const noLead = () => expect(createLeadMock).not.toHaveBeenCalled();
 
-  it('без согласия — отказ, ничего не записано и повтор не спрашивался (не оракул без допуска)', async () => {
+  it('consent: false у агента — черновик: ничего не записано и повтор не спрашивался (не оракул без допуска)', async () => {
+    // Согласие агента ничего не решает: вызов агента — черновик при любом
+    // consent, согласие даёт человек на странице отправки.
     const r = await text(await POST(call({ ...base(), consent: false })));
-    expect(r.isError).toBe(true);
+    expect(r.isError).toBe(false);
+    expect(isDraft(r.text)).toBe(true);
     noLead();
     expect(recentLeadMock).not.toHaveBeenCalled();
+    expect(written()).toEqual([0, 0, 0]);
+    // Запись — только нажатием человека, и согласие в ней — его.
+    const sent = await humanSends(r.text);
+    expect(sent.isError, sent.text).toBe(false);
+    expect(createLeadMock).toHaveBeenCalledTimes(1);
+    const lead = (createLeadMock.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    expect(lead.pd_consent).toMatchObject({ source: 'request-page', version: PD_CONSENT_CARRIER_VERSION });
   });
 
   it('в аргументах нет согласия — отказ про поле, а не про отказ человека', async () => {
     const { consent: _c, ...rest } = base();
     void _c;
-    const r = await text(await POST(call(rest)));
+    const r = await send(rest);
     expect(r.isError).toBe(true);
     expect(r.text).toContain('нет поля consent');
     noLead();
   });
 
   it('больше людей, чем мест во всех машинах — отказ с цифрой парка', async () => {
-    const r = await text(await POST(call({ ...base(), passengers: 60 })));
+    const r = await send({ ...base(), passengers: 60 });
     expect(r.isError).toBe(false);
     expect(r.text).toContain('всего 52 мест, а нужно 60');
     noLead();
   });
 
   it('неоднозначное направление — вопрос со списком, заявки нет', async () => {
-    const r = await text(await POST(call({ ...base(), destination: 'Вулкан' })));
+    const r = await send({ ...base(), destination: 'Вулкан' });
     expect(r.text).toContain('Вулкан Авачинский; Вулкан Горелый');
     noLead();
   });
 
   it('даты: прошедшая, слишком далёкая, возвращение раньше выезда, несуществующая', async () => {
-    expect((await text(await POST(call({ ...base(), date_from: inDays(-3) })))).text).toContain('уже прошла');
-    expect((await text(await POST(call({ ...base(), date_from: inDays(900) })))).text).toContain('слишком далека');
-    expect((await text(await POST(call({ ...base(), date_to: inDays(20) })))).text).toContain('не может быть раньше выезда');
-    expect((await text(await POST(call({ ...base(), date_from: '2099-02-30' })))).isError).toBe(true);
+    expect((await send({ ...base(), date_from: inDays(-3) })).text).toContain('уже прошла');
+    expect((await send({ ...base(), date_from: inDays(900) })).text).toContain('слишком далека');
+    expect((await send({ ...base(), date_to: inDays(20) })).text).toContain('не может быть раньше выезда');
+    expect((await send({ ...base(), date_from: '2099-02-30' })).isError).toBe(true);
     noLead();
   });
 
   it('телефон-мусор и пустое направление — отказ по-русски', async () => {
-    expect((await text(await POST(call({ ...base(), phone: 'привет' })))).text).toContain('Телефон не похож на номер');
-    expect((await text(await POST(call({ ...base(), destination: '' })))).isError).toBe(true);
+    expect((await send({ ...base(), phone: 'привет' })).text).toContain('phone — не похож на номер');
+    expect((await send({ ...base(), destination: '' })).isError).toBe(true);
     noLead();
   });
 
   it('отказ чтения перевозчиков — «не смог проверить», а не «перевозчиков нет»', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     carriersMock.mockRejectedValue(Object.assign(new Error('connection terminated'), { code: '57P01' }));
-    const r = await text(await POST(call(base())));
+    const r = await send(base());
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Не удалось проверить перевозчиков');
     expect(r.text).not.toMatch(/нет в системе/);
@@ -327,7 +380,7 @@ describe('request_charter: заявка НЕ создаётся', () => {
 
   it('перевозчиков с прайсом нет вовсе — честный ответ, путь через create_lead', async () => {
     carriersMock.mockResolvedValue([]);
-    const r = await text(await POST(call(base())));
+    const r = await send(base());
     expect(r.isError).toBe(false);
     expect(r.text).toContain('нет в системе');
     expect(r.text).toContain('create_lead');
@@ -336,17 +389,17 @@ describe('request_charter: заявка НЕ создаётся', () => {
 
   it('перевозчиков несколько и ни один не назван — вопрос; названный чужой — отказ', async () => {
     carriersMock.mockResolvedValue([carrier(), carrier({ partnerId: 'partner-2', slug: 'kamaz-tur', name: 'КамАЗ-Тур' })]);
-    expect((await text(await POST(call(base())))).text).toContain('укажите, кому адресовать заявку');
-    expect((await text(await POST(call({ ...base(), carrier: 'вездеходы' })))).text).toContain('не найден среди тех, у кого есть прайс');
+    expect((await send(base())).text).toContain('укажите, кому адресовать заявку');
+    expect((await send({ ...base(), carrier: 'вездеходы' })).text).toContain('не найден среди тех, у кого есть прайс');
     noLead();
-    const ok = await text(await POST(call({ ...base(), carrier: 'kamaz-tur' })));
+    const ok = await send({ ...base(), carrier: 'kamaz-tur' });
     expect(ok.text).toContain('«КамАЗ-Тур»');
     expect((createLeadMock.mock.calls[0] as unknown as [Record<string, unknown>])[0].operator_id).toBe('partner-2');
   });
 
   it('createLead не сохранил — отказ, а не «принята»', async () => {
     createLeadMock.mockResolvedValue(null as unknown as string);
-    const r = await text(await POST(call(base())));
+    const r = await send(base());
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Не удалось сохранить заявку');
   });
@@ -364,5 +417,44 @@ describe('request_charter: границы по коду', () => {
     const svc = readFileSync(join(ROOT, 'lib/transfers/charter-request-service.ts'), 'utf-8');
     expect(svc).not.toMatch(/INSERT INTO|UPDATE |DELETE FROM/i);
     expect(svc).not.toMatch(/operator_bookings|lib\/payments|recordCommission/);
+  });
+});
+
+/**
+ * Предмет заявки на машину — перевозчик и дата выезда (аудит планировщика
+ * 07.11, M5 и M6): тот же ключ, по которому сохранение узнаёт повтор
+ * (charterDedupPrefix). Вторая машина плана на другой день — заявка, а не
+ * «уже есть такая»; повтор — тот же ответ без второго лида; сбой сохранения
+ * освобождает слот номера.
+ */
+describe('request_charter: предмет заявки, повтор и сбой сохранения', () => {
+  const attempts = () => guardState.calls.filter(([sql]) => /INSERT INTO mcp_write_attempts/.test(sql)).map(([, p]) => p ?? []);
+
+  it('вторая машина того же номера на другой день — заявка принята', async () => {
+    guardState.c = '1';
+    const r = await send({ ...base(), date_from: inDays(32) });
+    expect(r.isError).toBe(false);
+    expect(r.text).not.toMatch(/уже есть такая заявка|по первой/);
+    expect(createLeadMock).toHaveBeenCalledTimes(1);
+    expect(attempts()[0]?.[3]).toBe('allowed');
+    expect(String(attempts()[0]?.[4])).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('повтор той же машины и даты — тот же ответ, второго лида нет', async () => {
+    guardState.c = '1';
+    guardState.e = '1';
+    recentLeadMock.mockResolvedValue('lead-0');
+    const r = await send(base());
+    expect(r.isError).toBe(false);
+    expect(createLeadMock).not.toHaveBeenCalled();
+    expect(attempts()[0]?.[3]).toBe('repeat');
+  });
+
+  it('сбой сохранения — отказ, слот освобождён', async () => {
+    createLeadMock.mockResolvedValueOnce(null as unknown as string);
+    const r = await send(base());
+    expect(r.isError).toBe(true);
+    const release = guardState.calls.find(([sql]) => /UPDATE mcp_write_attempts SET outcome = 'save_failed'/.test(sql));
+    expect(release?.[1]).toEqual(['88']);
   });
 });

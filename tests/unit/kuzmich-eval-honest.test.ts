@@ -91,7 +91,10 @@ describe('судья видит то, чем обоснован ответ', () 
     // придуманный километраж) ПЕРЕД возвратом — но context, которым судья
     // меряет заземление, остаётся тем же полным составом, не урезанным.
     expect(body).toMatch(/stripUngroundedDistanceClaims\(cleanedAnswer, context\)/);
-    expect(body).toMatch(/return \{ answer: distanceGuard\.cleaned, context \}/);
+    // Строка безопасности маршрута (route-safety) — то, что видит турист; её
+    // источник и блок МЧС идут судье впереди полного контекста.
+    expect(body).toMatch(/appendRouteSafety\(distanceGuard\.cleaned, question, mchsBlock\)/);
+    expect(body).toMatch(/return \{ answer: routed, context: \[mchsBlock, routeSource, context\]/);
   });
 
   it('при обрезке первым страдает каталог туров, а не выводы инструментов', () => {
@@ -156,5 +159,18 @@ describe('эвал можно перезапустить, не дожидаяс�
 
   it('расписание при этом сохранено: маркер — ручной запуск, а не второй крон', () => {
     expect(WF).toMatch(/- cron: '0 5 \* \* 1'/);
+  });
+});
+
+describe('судья видит хвост ответа и источник дописки туров', () => {
+  it('ответ судье — до 4000 символов, дописка туров пишется в журнал', async () => {
+    const fs = await import('node:fs');
+    const f = fs.readFileSync('lib/agents/eval/kuzmich-faithfulness.ts', 'utf8');
+    expect(f).toMatch(/JUDGE_ANSWER_LIMIT = 4_000/);
+    expect(f).toContain('answer.slice(0, JUDGE_ANSWER_LIMIT)');
+    const c = fs.readFileSync('lib/kuzmich/core.ts', 'utf8');
+    // Дописка вынесена в completeAnswerTours (17.11): источник считает она, журнал пишет цикл.
+    expect(c).toMatch(/completionSources\(answer, text/);
+    expect(c).toMatch(/if \(done\.source\) toolRuns\?\.push\(\{ name: 'get_tours', producedData: true, output: done\.source \}\)/);
   });
 });

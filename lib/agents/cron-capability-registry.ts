@@ -41,10 +41,20 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // сюда не приезжал транзитивно.
   'a2a-census': ['db_read'],
   'abandoned-bookings': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
+  // 23.10: у кого роль администратора — только чтение users и audit_log.
+  'admin-owners-census': ['db_read'],
   // 12.10: перепись входов для агентов по семействам ботов — только чтение
   // agent_entry_hits; список путей берёт из модуля без базы, чтобы db_write
   // счётчика сюда не приезжал транзитивно.
   'agent-entry-census': ['db_read'],
+  // 29.10: уведомления агентам об изменении заявок (1348) — читает заявки и
+  // подписки, пишет исход доставки, ходит наружу node:https на адрес агента
+  // (защита адреса — lib/security/public-address, lib/mcp/notify-send). ПД
+  // наружу не уходят: тело собирается поимённо без них.
+  'agent-request-notify': ['db_read', 'db_write', 'net_out'],
+  // 05.11: перепись пользы агентов — только чтение журнала прогонов
+  // (agent_run_history) за окно; ничего не пишет, наружу не ходит.
+  'agents-value-census': ['db_read'],
   'ai-channel-check': ['net_out', 'telegram', 'pd_direct'],
   'ai-models': ['db_read', 'db_write', 'net_out', 'ai'],
   'alert-scope-census': ['db_read'],
@@ -56,22 +66,42 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'booking-attempts': ['db_read'],
   'bookings-origin-census': ['db_read'],
   // 15.10 (аудит, A11): перепись статусов броней перед CHECK — только чтение.
+  'booking-integrity-census': ['db_read'],
   'booking-status-census': ['db_read'],
+  'duplicate-indexes-census': ['db_read'],
+  // 02.11: отмена НАШЕЙ тестовой брони (имя «ТЕСТ…»), без уведомлений.
+  'test-booking-cancel': ['db_read', 'db_write', 'pd_direct'],
   'booking-stall-alert': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
   // net_out — удаление в хранилище и проверка HEAD по публичному адресу.
   's3-object-delete': ['db_read', 'net_out'],
+  // 29.10: прогноз Камчатского УГМС — чтение двух страниц kammeteo.ru,
+  // запись в ugms_forecasts, аренда окна, здоровье источника.
+  'ugms-forecast': ['db_read', 'db_write', 'net_out'],
   'user-photo-hero': ['db_read', 'db_write', 'pd_direct'],
   'user-photo-moderate': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
+  // 01.12: память «Пульса Ведара» (этап 2.1) — чтение блока, одна строка
+  // журнала прогонов в сутки и аренда окна; без сети, модели и сообщений.
+  'vedar-pulse-snapshot': ['db_read', 'db_write'],
   'build-sha-probe': [],
   // 15.10, P3-02: проба заголовков адреса клиента — без БД и без сети.
   'client-ip-headers-probe': [],
   'catalog-census': ['db_read'],
   'pricing-rules-census': ['db_read'],
+  // 29.10: сверка с PTWC. db_write — аренда окна, здоровье источника и
+  // журнал решений; в external_alerts только SELECT (tsunami_warning не
+  // пишет и не снимает). telegram — дежурному при расхождении с лентой.
+  'ptwc-check': ['db_read', 'db_write', 'net_out', 'telegram'],
   'catalog-diag': ['db_read'],
   'channel-photo-check': ['db_read'],
   'channel-post': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'channel-post-tour': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'channel-readiness': ['db_read', 'pd_direct'],
+  // Кабинет в чате (1354, слово владельца 30.10 «счёт: пользуются ли»): числа
+  // нажатий и сводок. pd_direct — идентификаторы чатов (max_chat_id,
+  // telegram_chat_id): перепись сравнивает их в SQL, чтобы посчитать, у кого чат
+  // — кабинет, и наружу не отдаёт; имя в ответе — витринное имя карточки
+  // партнёра, оно и так на сайте. Объявлено, чтобы это было видно.
+  'chat-cabinet-census': ['db_read', 'pd_direct'],
   // Статическая перепись видит всё, что достижимо через executeKuzmichTool
   // (весь реестр инструментов Кузьмича: запись, сеть, Telegram, модели). Проба
   // зовёт ровно четыре читающих инструмента (get_tours, get_tour_availability,
@@ -153,6 +183,12 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // что возможность пропала, а потому, что статика её больше не достаёт.
   // Перепись по-прежнему только читает и в сеть сама не ходит.
   'funnel-census': ['db_read', 'db_write'],
+  // 20.11: проба пути прод → Gemini (по шлюзу Cloudflare и напрямую): список
+  // моделей и одна генерация в один токен. Ходит наружу, базу не трогает.
+  'gemini-path-probe': ['net_out'],
+  // 27.11: проверка ключа GigaChat и один вопрос модели с прода. Ходит
+  // наружу на шлюзы Сбера (OAuth и chat/completions), базу не трогает.
+  'gigachat-check': ['net_out'],
   'guide-readiness': ['db_read', 'pd_direct'],
   // 15.10 (аудит, P4-01): pd_direct снят — его давал не ПД, а адрес
   // `api.telegram.org` в своём fetch (признак ловит «.telegram»). Отправка ушла
@@ -180,8 +216,12 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'hero-web-variant': ['db_read', 'db_write', 'net_out'],
   'import-route-passports': ['db_read', 'db_write', 'net_out', 'ai', 'pd_direct'],
   'import-routes': ['db_read', 'db_write', 'net_out'],
+  // Сыщик 21.11: пинг IndexNow (Яндекс и Bing) по текстам выката — карта сайта (db_read), журнал пинга (db_write), POST в IndexNow (net_out).
+  'indexnow-content': ['db_read', 'db_write', 'net_out'],
   // 18.09: пинг IndexNow по /plans после деплоя правок текстов; db_write — журнал отказов пинга (ai_actions_log) внутри lib/seo/indexnow.
   'indexnow-plans': ['db_read', 'db_write', 'net_out'],
+  // 19.11: вся карта сайта в IndexNow после выката (задача индексации); db_read — сборка карты, db_write — журнал пинга.
+  'indexnow-sitemap': ['db_read', 'db_write', 'net_out'],
   'inspect-tour-card': ['db_read', 'pd_direct'],
   'intel-feeds-census': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'intel-note': ['db_read', 'db_write'],
@@ -196,13 +236,19 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'kuzmich-eval': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'kuzmich-load-census': ['db_read'],
   'kuzmich-quality-census': ['db_read'],
+  // 19.11: диалоги веб-чата и A2A для оценки вместо судьи (слово владельца «у судьи баланса нет»);
+  // pd_direct — маска redactChatPD до шифра, тексты наружу только шифром ключом проверяющего.
+  'kuzmich-review-batch': ['db_read', 'pd_direct'],
+  'kuzmich-bad-outcomes': ['db_read'],
   'kuzmich-places': ['db_read', 'db_write', 'net_out', 'ai'],
   // 14.10: что заметки Кузьмича о местах утверждают сверх данных места — только чтение
   'kuzmich-review-census': ['db_read'],
   'kuzmich-redteam': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'kvert-acc': ['db_read', 'db_write', 'net_out'],
   'leads-followup': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
-  'leads-process': ['db_read', 'db_write', 'net_out', 'ai', 'pd_direct'],
+  // 12.11 (1427): имя туриста крон больше не читает и в ответе не отдаёт — ответ печатает
+  // workflow в лог публичного репозитория. Работа с ПД ушла из самого роута.
+  'leads-process': ['db_read', 'db_write', 'net_out', 'ai'],
   'legacy-tours-census': ['db_read'],
   'legacy-tours-cleanup': ['db_write'],
   'legislation-sync': ['db_read', 'db_write', 'net_out', 'ai'],
@@ -241,6 +287,11 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // 22.10: сайты партнёров против прошлого раза (1311) — читает страницы, пишет
   // снимки, изменения владельцу в Telegram.
   'partner-site-watch': ['db_read', 'db_write', 'net_out', 'telegram'],
+  // 20.11: читает страницу парка «Туристические маршруты», пишет статусы (1469).
+  // pd_direct — хэши адреса и посетителя только в подсчёте, наружу одни счётчики (21.11).
+  'page-visits-census': ['db_read', 'pd_direct'],
+  'park-route-status': ['db_read', 'db_write', 'net_out'],
+  'park-scope-census': ['db_read'],
   'passport-flag-census': ['db_read', 'pd_direct'],
   'payment-config': [],
   'payment-test-setup': ['db_read', 'db_write', 'money'],
@@ -278,6 +329,11 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'repo-scan': ['db_read', 'db_write', 'net_out'],
   'referral-census': ['db_read'],
   'rescue': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
+  // Перепись сроков хранения (16.11, #3388 п.2): только счёт строк по сроку.
+  'retention-census': ['db_read'],
+  // Уборка журналов старше срока хранения (16.11, #3388 п.2): сухой прогон
+  // читает, ?apply=1 удаляет или обезличивает строки и пишет журнал уборки.
+  'retention-purge': ['db_read', 'db_write'],
   'retrieval-probe': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   // Снимки приказов к дорожным закрытиям (10.10): зрение читает фото документа.
   'road-basis': ['db_read', 'db_write', 'net_out', 'ai'],
@@ -299,6 +355,8 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'route-lay-census': ['db_read'],
   'route-link-suggest': ['db_read'],
   'route-links-repair': ['db_read', 'db_write'],
+  // Условия посещения территорий по маршрутам — только счёт (#3302, срез 4).
+  'route-permit-census': ['db_read'],
   'route-place-twins': ['db_read'],
   'route-popularity': ['db_read'],
   'route-sanity-census': ['db_read'],
@@ -337,6 +395,9 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // Запрос мест (29.09): закрывает просроченные и пишет туристу в его мессенджер
   // (Telegram или MAX) — без ПД, только исход запроса.
   'seat-requests-expire': ['db_read', 'db_write', 'net_out', 'telegram'],
+  // Сообщение после ответа оператора (2б): человеку — без ПД; менеджеру о
+  // недоставленном — имя и телефон через sendPdAlert (только MAX).
+  'answer-notices': ['db_read', 'db_write', 'net_out', 'telegram'],
   'smart-notify': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
   'sos-census': ['db_read', 'pd_direct'],
   'sos-events-bridge': ['db_read', 'db_write'],
@@ -350,10 +411,18 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // из TG-групп. Экстрактор удалён, вебхуку модель не нужна.
   'telegram-webhook-watchdog': ['db_read', 'db_write', 'net_out', 'telegram'],
   'tochka-check': ['net_out'],
-  'tour-describe': ['db_read', 'db_write'],
-  'tour-photos': ['db_read', 'db_write'],
+  // 'db_write' снят 23.11: своей записи в тур у роута больше нет — текст уходит
+  // дверью автомата (lib/tours/describe-door → lib/tours/tour-change), а её
+  // запись лежит глубже обхода переписи. Писать крон не перестал: у тура на
+  // сайте он кладёт правку на проверку (`writes: true` в cron-schedulers).
+  'tour-describe': ['db_read'],
+  // 'db_write' снят 23.11 у обоих кронов ниже по той же причине, что у
+  // tour-describe: снимки и точка сбора уходят дверью автомата
+  // (lib/tours/photos-door → lib/tours/tour-change), своей записи в тур у
+  // роутов нет. Писать они не перестали (`writes: true` в cron-schedulers).
+  'tour-photos': ['db_read'],
   'tour-photos-census': ['db_read', 'net_out'],
-  'tour-pickup': ['db_read', 'db_write'],
+  'tour-pickup': ['db_read'],
   'tour-reminder': ['db_read', 'db_write', 'net_out', 'telegram', 'ai', 'pd_direct'],
   'tour-review-request': ['db_read', 'db_write', 'net_out', 'telegram', 'pd_direct'],
   // 13.10: завершает подтверждённые брони после даты тура и начисляет баллы — только база.
@@ -361,7 +430,16 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'tour-tracks-census': ['db_read'],
   'track-attachment-audit': ['db_read', 'db_write'],
   'track-import-queue': ['db_read', 'db_write', 'net_out'],
-  'trip-reminders': ['db_read', 'net_out', 'telegram', 'pd_direct'],
+  // 13.11: живая проба машинного перевода — зовёт модель на постоянных
+  // придуманных текстах (один вызов на случай), в базу не пишет, людям не шлёт.
+  'translation-probe': ['ai'],
+  'trip-reminders': ['db_read', 'db_write', 'net_out', 'telegram'],
+  // 14.11: живые туры без календаря, принимающие заявку на любую дату (#3347) — один SELECT.
+  'tour-season-census': ['db_read'],
+  // Двойники контроля выхода с формы /register — только счёт (docs/safety/MCHS_PLAN.md, волна 0).
+  'trip-watch-twins-census': ['db_read'],
+  // 14.11: кто проходил к заявкам без адресата до правки — три SELECT со счётом, без имён и id.
+  'unowned-leads-access-census': ['db_read'],
   'verdict-census': ['db_read'],
   'volcano-merge-gate': ['db_read', 'db_write', 'net_out', 'telegram'],
   'watchdog': ['db_read', 'db_write', 'net_out', 'telegram', 'money'],
@@ -380,6 +458,7 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'voice-probe': ['net_out', 'ai', 'db_read', 'db_write'],
   'weathernext-probe': ['net_out', 'db_read', 'db_write'], // db: запас прогноза Open-Meteo (weather_forecast_last_good, 21.10)
   'web-routes-census': ['db_read'],
+  'webmaster-census': ['net_out'], // только чтение API Яндекс Вебмастера для vedarai.ru (08.11, пункт 1 плана SEO)
   // Перепись виджетов партнёров (аудит 15.10, WID-measure): чтение базы и,
   // только с ?probe_sites=1, запрос главной каждого домена партнёра — есть ли
   // там наш скрипт. Записи нет.

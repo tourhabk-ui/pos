@@ -12,9 +12,26 @@
  * «не прогнано», а не «прошло»); в CI базу даёт job kernel-pg с сервисом
  * postgres:16, локально — кластер PostgreSQL 16.
  */
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+// Запись закрытия стопа LLM (PR 1a серии «ядро»): сумма и ключ суток
+// подменены (в этой базе нет llm_usage_log — сам SQL проверяет
+// admin-day-counts.pg.test.ts), отправка в Telegram подменена. Настоящие —
+// задачи, события и журнал алерта ядра.
+const budget = vi.hoisted(() => ({
+  readSpendKey: vi.fn(async () => ({ spentUsd: 6.2, dayKey: '2026-11-29' })),
+  notify: vi.fn(async () => ({ ok: true as const })),
+}));
+vi.mock('@/lib/ai/anon-chat-guard', async (orig) => ({
+  ...(await orig<typeof import('@/lib/ai/anon-chat-guard')>()),
+  readLlmSpendWithDayKey: budget.readSpendKey,
+}));
+vi.mock('@/lib/telegram/admin-notify', async (orig) => ({
+  ...(await orig<typeof import('@/lib/telegram/admin-notify')>()),
+  notifyBudgetAlert: budget.notify,
+}));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -57,6 +74,25 @@ withPg('Agent Kernel на настоящем PostgreSQL', () => {
       );
     `);
 
+    // Минимальная agent_approvals — типы колонок как в миграциях 063 и 066:
+    // для sweep отложенных по бюджету (PR 1b).
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS agent_approvals (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        action_type VARCHAR(100) NOT NULL,
+        description TEXT,
+        context JSONB NOT NULL DEFAULT '{}',
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        executor_agent_id VARCHAR(50),
+        executor_name VARCHAR(100),
+        execution_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        execution_notes TEXT,
+        due_date DATE,
+        completed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
     kernel = await import('@/lib/agents/kernel');
   });
 
@@ -71,6 +107,7 @@ withPg('Agent Kernel на настоящем PostgreSQL', () => {
     // правка истории по-прежнему запрещена (проверяется тестом ниже).
     await pool.query('TRUNCATE agent_effects, agent_events, agent_tasks CASCADE');
     await pool.query('TRUNCATE operator_tours RESTART IDENTITY');
+    await pool.query('TRUNCATE agent_approvals');
   });
 
   const principal = { type: 'cron', id: 'pg-test' } as const;
@@ -586,5 +623,98 @@ withPg('Agent Kernel на настоящем PostgreSQL', () => {
       });
       expect(after.created, 'жнец обязан вернуть ресурс в оборот').toBe(true);
     });
+  });
+
+  it('sweep при закрытом стопе: отложенное берётся и за окном, после остальных; failed нет; стоп открылся — в очередь, заметки целы', async () => {
+    const gate = await import('@/lib/ai/daily-spend-gate');
+    const llm = await import('@/lib/agents/kernel/llm-budget');
+    const tasks = await import('@/lib/agents/kernel/adapters/initiative-tasks');
+    llm.resetBudgetStopThrottleForTests();
+    let spent = 6.2;
+    gate.configureDailySpendGateForTests({ readSpendToday: async () => spent, budgetUsd: () => 5 });
+    const marked = tasks.withBudgetDeferMark(JSON.stringify({ retry_scheduled: true }), 'бюджет', '2026-11-20T01:00:00.000Z');
+    const ins = async (action: string, notes: string | null, daysAgo: number) => (await pool.query<{ id: string }>(
+      `INSERT INTO agent_approvals (action_type, description, status, execution_status, execution_notes, created_at)
+       VALUES ($1, 'инициатива', 'approved', 'assigned', $2, NOW() - ($3 || ' days')::interval) RETURNING id`,
+      [action, notes, daysAgo],
+    )).rows[0].id;
+    const oldMarked = await ins('ui_copy_change', marked, 10);
+    await ins('ui_copy_change', null, 10); // старая без маркера — за окном
+    await ins('ui_copy_change', 'x "deferred_by":"llm_budget"', 10); // не JSON-объект — за окном
+    const fresh = await ins('send_notification', null, 0);
+    const broken = await ins('ui_copy_change', '{сломанный', 0);
+    const notes = async (id: string) => (await pool.query<{ execution_notes: string | null }>(
+      `SELECT execution_notes FROM agent_approvals WHERE id = $1`, [id])).rows[0].execution_notes;
+
+    try {
+      const sweep = await tasks.sweepApprovedInitiatives(principal);
+      expect(sweep.scanned).toBe(3);
+      expect(sweep.outcomes.map((o) => o.outcome)).toEqual(['enqueued', 'deferred_budget', 'deferred_budget']);
+      const { rows: notAssigned } = await pool.query(`SELECT id FROM agent_approvals WHERE execution_status <> 'assigned'`);
+      expect(notAssigned).toEqual([]);
+      expect(await notes(oldMarked)).toBe(marked);
+      expect(JSON.parse(String(await notes(broken)))).toMatchObject({ deferred_by: 'llm_budget', deferred_prev_notes: '{сломанный' });
+      const { rows: queued } = await pool.query<{ capability: string; resource_id: string }>(
+        `SELECT capability, resource_id FROM agent_tasks WHERE capability LIKE 'initiative.%'`);
+      expect(queued).toEqual([{ capability: 'initiative.send_notification', resource_id: fresh }]);
+
+      spent = 0.4;
+      gate.configureDailySpendGateForTests({ readSpendToday: async () => spent, budgetUsd: () => 5 });
+      const reopened = await tasks.sweepApprovedInitiatives(principal);
+      expect(reopened.outcomes.map((o) => o.outcome).sort()).toEqual(['already_active', 'enqueued', 'enqueued']);
+      expect(JSON.parse(String(await notes(oldMarked)))).toEqual({ retry_scheduled: true });
+      expect(await notes(broken)).toBe('{сломанный');
+    } finally {
+      gate.configureDailySpendGateForTests(null);
+    }
+  });
+
+  it('закрытие стопа LLM: два recordBudgetStop за сутки — одна задача и одно policy_denied; алерт — один', async () => {
+    const llm = await import('@/lib/agents/kernel/llm-budget');
+    llm.resetBudgetStopThrottleForTests();
+    budget.notify.mockClear();
+    const first = await llm.recordBudgetStop({ limitUsd: 5, trigger: 'gate' });
+    llm.resetBudgetStopThrottleForTests();
+    const second = await llm.recordBudgetStop({ limitUsd: 5, trigger: 'cron' });
+    expect(first).toMatchObject({ first: true, dayKey: '2026-11-29' });
+    expect(second).toMatchObject({ first: false, taskId: first.taskId });
+
+    const { rows: tasks } = await pool.query<{ id: string; state: string; capability: string }>(
+      `SELECT id, state, capability FROM agent_tasks WHERE idempotency_key = 'llm-budget-stop:2026-11-29'`);
+    expect(tasks).toEqual([{ id: first.taskId, state: 'succeeded', capability: 'llm.budget_stop' }]);
+    const { rows: denied } = await pool.query<{ details: { spent_usd: number; limit_usd: number } }>(
+      `SELECT details FROM agent_events WHERE task_id = $1 AND event_type = 'policy_denied'`, [first.taskId]);
+    expect(denied).toHaveLength(1);
+    expect(denied[0].details).toMatchObject({ spent_usd: 6.2, limit_usd: 5, phase: 'admission' });
+
+    const alert = { taskId: first.taskId, spentUsd: 6.2, limitUsd: 5, runnerSpentUsd: null, mode: 'cron' as const };
+    expect(await llm.ensureBudgetAlert(alert)).toEqual({ status: 'sent' });
+    expect(await llm.ensureBudgetAlert(alert)).toEqual({ status: 'already_sent' });
+    expect(budget.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('какой агент упёрся в стоп (PR 2b): два вызова editor и один leads — два события scope agent', async () => {
+    const llm = await import('@/lib/agents/kernel/llm-budget');
+    llm.resetBudgetStopThrottleForTests();
+    const stop = await llm.recordBudgetStop({ limitUsd: 5, trigger: 'gate' });
+    expect(stop.taskId).not.toBeNull();
+    const day = { id: stop.taskId! };
+    const deny = (agentId: string) => llm.recordAgentBudgetDenial({ taskId: day.id, agentId, spentUsd: 6.2, limitUsd: 5 });
+    expect(await deny('editor')).toBe('written');
+    // Память процесса сброшена: второй вызов editor отвечает по журналу.
+    llm.resetBudgetStopThrottleForTests();
+    expect(await deny('editor')).toBe('exists');
+    expect(await deny('leads')).toBe('written');
+
+    const { rows } = await pool.query<{ details: Record<string, unknown> }>(
+      `SELECT details FROM agent_events
+       WHERE task_id = $1 AND event_type = 'policy_denied' AND details->>'scope' = 'agent'
+       ORDER BY seq`, [day.id]);
+    expect(rows.map((r) => [r.details.agent_id, r.details.agent_group])).toEqual([
+      ['editor', 'content_growth'],
+      ['leads', 'leads_moderation_digest'],
+    ]);
+    expect(Object.keys(rows[0]!.details).sort()).toEqual(
+      ['agent_group', 'agent_id', 'limit_usd', 'phase', 'reason', 'scope', 'spent_usd']);
   });
 });

@@ -15,12 +15,19 @@
  * ставку назначает владелец платформы, и число, выдуманное здесь, агент
  * принял бы за обещание (§4.0, §7). Цена отдаётся вместе с единицей
  * (`price_unit`) — «за группу» и «за человека» разные деньги.
+ *
+ * Порядок — правило 1в (слово владельца 29.10): дата выезда — фильтр запроса
+ * и первый ключ (раньше — выше), внутри одной даты туры идут жребием дня, а
+ * не «дешевле выше», как до 29.10. Потолок `limit` — после порядка.
  */
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
+import { publicTourSql } from '@/lib/tours/public-visibility';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { requireAgent } from '@/lib/auth/middleware';
+import { orderOffersBy } from '@/lib/tours/offer-order';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,7 +63,7 @@ export async function GET(req: NextRequest) {
   const dateStart = date ?? date_from ?? new Date().toISOString().split('T')[0];
   const dateEnd   = date ?? date_to   ?? dateStart;
 
-  const params: unknown[] = [dateStart, dateEnd, group_size, limit];
+  const params: unknown[] = [dateStart, dateEnd, group_size];
   let activityFilter = '';
   if (activity_type) {
     params.push(activity_type);
@@ -85,7 +92,8 @@ export async function GET(req: NextRequest) {
       GREATEST(0, LEAST(a.available_slots, COALESCE(t.max_participants, a.available_slots)) - occ.taken) AS available_spots,
       COALESCE(a.base_price_override, t.base_price)::numeric          AS price,
       t.price_unit,
-      t.multi_day_count
+      t.multi_day_count,
+      ${anyDayOpenSql('t')}                                            AS any_day_open
     FROM operator_tours t
     JOIN partners p ON t.operator_id = p.id
     JOIN tour_availability a
@@ -96,13 +104,9 @@ export async function GET(req: NextRequest) {
     CROSS JOIN LATERAL (
       ${occupiedOnDaySql({ booking: 'ob', day: 'a.date', tourId: 'a.operator_tour_id' })}
     ) occ
-    WHERE t.is_published  = TRUE
-      AND t.is_active     = TRUE
-      AND t.deleted_at    IS NULL
+    WHERE ${publicTourSql('t')}
       AND GREATEST(0, LEAST(a.available_slots, COALESCE(t.max_participants, a.available_slots)) - occ.taken) >= $3
       ${activityFilter}
-    ORDER BY a.date ASC, price ASC
-    LIMIT $4
   `;
 
   let rows;
@@ -118,14 +122,21 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // Строка — пара «тур × дата»: ключ правила — эта дата.
+  const data = orderOffersBy(rows.rows, (r) => ({
+    id: String(r.tour_id),
+    nearestFreeDate: typeof r.available_date === 'string' ? r.available_date : null,
+    anyDayOpen: typeof r.any_day_open === 'boolean' ? r.any_day_open : null,
+  })).slice(0, limit);
+
   return NextResponse.json({
     success: true,
-    data: rows.rows,
+    data,
     meta: {
       date_start: dateStart,
       date_end:   dateEnd,
       group_size,
-      total:      rows.rowCount ?? 0,
+      total:      data.length,
     },
   });
 }

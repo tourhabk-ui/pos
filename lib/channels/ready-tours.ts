@@ -18,6 +18,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { publicTourSql } from '@/lib/tours/public-visibility';
 import type { ChannelTour } from '@/lib/channels/types';
 import { missingFields, type ReadinessRow } from '@/lib/tours/readiness';
 import { catalogAvailability } from '@/lib/tours/catalog-availability';
@@ -28,7 +29,7 @@ interface FeedRow {
   short_description: string | null; activity_type: string;
   location_name: string | null; latitude: string | number | null;
   longitude: string | number | null; base_price: string;
-  max_participants: number; duration_hours: string | number | null;
+  max_participants: number; group_size_unlimited: boolean | null; duration_hours: string | number | null;
   difficulty: string | null; photos: string[] | null;
   included: unknown; season_start: string | null; season_end: string | null;
   price_unit: string | null; duration_type: string | null; multi_day_count: number | null;
@@ -53,7 +54,7 @@ const SQL = `
   SELECT
     ot.id, ot.slug, ot.title, ot.description, ot.short_description,
     ot.activity_type, ot.location_name, ot.latitude, ot.longitude,
-    ot.base_price, ot.max_participants, ot.duration_hours,
+    ot.base_price, ot.max_participants, ot.group_size_unlimited, ot.duration_hours,
     ot.difficulty, ot.photos, ot.included,
     ot.season_start::text AS season_start, ot.season_end::text AS season_end,
     ot.price_unit, ot.duration_type, ot.multi_day_count,
@@ -74,9 +75,8 @@ const SQL = `
     (p.contacts IS NOT NULL AND p.contacts::text <> '{}')                 AS has_operator_contact
   FROM operator_tours ot
   LEFT JOIN partners p ON p.id = ot.operator_id
-  WHERE ot.is_active = true
-    AND ot.is_published = true
-    AND ot.deleted_at IS NULL
+  -- Шлюз витрины: тур тестового партнёра (1495) в ленты площадок не уходит.
+  WHERE ${publicTourSql('ot')}
   ORDER BY ot.id
 `;
 
@@ -93,6 +93,7 @@ function toChannelTour(r: FeedRow): ChannelTour {
     longitude: r.longitude !== null ? Number(r.longitude) : null,
     base_price: Number(r.base_price),
     max_participants: r.max_participants,
+    group_size_unlimited: r.group_size_unlimited === true,
     duration_hours: r.duration_hours !== null ? Number(r.duration_hours) : null,
     difficulty: r.difficulty,
     photos: Array.isArray(r.photos) ? r.photos : [],

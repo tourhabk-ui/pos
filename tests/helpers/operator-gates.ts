@@ -31,6 +31,9 @@ export const GATES: Record<string, Gate> = {
   'app/api/hub/crm/channel/route.ts': { seat: 'owner' },
   'app/api/hub/crm/channel/link/route.ts': { seat: 'owner' },
   'app/api/mcp/partner/oauth/authorize/route.ts': { seat: 'owner' },
+  // Код «/start ABC123» привязывает чат к карточке партнёра — настройка канала
+  // кабинета: выдаёт его только владелец карточки (requirePartnerOwner).
+  'app/api/hub/operator/messenger-code/route.ts': { seat: 'owner' },
 
   // ── Команда: владелец и менеджер ──
   'app/api/hub/operator/me/route.ts': { seat: 'team' },
@@ -54,9 +57,14 @@ export const GATES: Record<string, Gate> = {
   'app/api/hub/operator/bookings/[id]/route.ts': { seat: 'team', perms: ['can_cancel_bookings'] },
   'app/api/hub/operator/bookings/[id]/guide/route.ts': { seat: 'team' },
   'app/api/hub/operator/pricing-rules/route.ts': { seat: 'team', perms: ['can_edit_prices'] },
+  'app/api/hub/operator/weekend-markup/route.ts': { seat: 'team', perms: ['can_edit_prices'] },
+  'app/api/hub/operator/price-changes/[id]/route.ts': { seat: 'team', perms: ['can_edit_prices'] },
   'app/api/hub/operator/tours/route.ts': { seat: 'team', perms: ['can_edit_prices'] },
   'app/api/hub/operator/tours/[id]/route.ts': { seat: 'team', perms: ['can_edit_prices'] },
   'app/api/hub/operator/tours/[id]/availability/route.ts': { seat: 'team', perms: ['can_edit_prices'] },
+  // Отзыв правки, ждущей проверки (план готовности 23.11, этап 4): менеджеру
+  // команды открыт, как и сама правка; денег и настроек не касается.
+  'app/api/hub/operator/tours/[id]/edit/route.ts': { seat: 'team' },
   // Календарь (2г-2б): даты и места — команде, цена на дату — по праву цен,
   // выручка месяца — владельцу.
   'app/api/operator/calendar/route.ts': { seat: 'team', perms: ['can_edit_prices'] },
@@ -69,7 +77,6 @@ export const GATES: Record<string, Gate> = {
   'app/api/operator/bookings/[id]/route.ts': { seat: 'team', perms: ['can_cancel_bookings'], ownerOnly: 'статус оплаты брони' },
   'app/api/operator/completeness/route.ts': { seat: 'team' },
   'app/api/operator/guides/route.ts': { seat: 'team', ownerOnly: 'исключить гида из команды' },
-  'app/api/operator/mchs-registrations/route.ts': { seat: 'team' },
   'app/api/operator/mchs/[id]/route.ts': { seat: 'team' },
   'app/api/operator/mchs/register/route.ts': { seat: 'team' },
   'app/api/operator/reviews/route.ts': { seat: 'team' },
@@ -85,7 +92,13 @@ export const GATES: Record<string, Gate> = {
   'app/api/hub/crm/contacts/export/route.ts': { seat: 'team' },
   'app/api/hub/crm/inbox/route.ts': { seat: 'team' },
   'app/api/hub/crm/seat-requests/[id]/answer/route.ts': { seat: 'team' },
+  // Ответ перевозчика на заявку на машину (#2862): requirePartner, категория transfer.
+  'app/api/hub/crm/charter-requests/[id]/answer/route.ts': { seat: 'team' },
+  // Исход поездки от перевозчика (#2862 этап B): requirePartner, категория transfer.
+  'app/api/hub/crm/charter-rides/[id]/outcome/route.ts': { seat: 'team' },
   'app/api/hub/crm/tasks/route.ts': { seat: 'team' },
+  // Отчёт за период (K.ai A2): брони и оплачено — только владельцу.
+  'app/api/hub/crm/report/route.ts': { seat: 'team', ownerOnly: 'отчёт с деньгами' },
   'app/api/hub/crm/tasks/[id]/route.ts': { seat: 'team' },
 
   // ── Данные самого аккаунта: кабинет не ищется ──
@@ -119,7 +132,7 @@ export const CABINET_DIRS = ['app/api/hub/operator', 'app/api/operator', 'app/ap
 
 /** Адреса, которые кабинет зовёт, но держит другой сторож. */
 export const HELD_ELSEWHERE: Record<string, string> = {
-  'app/api/leads/': 'лиды кабинета — leadOwnershipCond / canAccessLead, сторож leads-idor',
+  'app/api/leads/': 'лиды кабинета — leadOwnershipCond / leadAccess (взята ли), сторожа leads-idor и leads-unclaimed-contact',
   'app/api/auth/': 'свой аккаунт: профиль и пароль',
   'app/api/kamchatka-routes/': 'публичный каталог маршрутов',
   'app/api/telegram/connect/': 'свой Telegram аккаунта (users.telegram_id)',

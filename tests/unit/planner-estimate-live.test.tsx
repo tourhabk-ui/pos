@@ -59,11 +59,14 @@ const text = (el: Element) => (el.textContent ?? '').replace(/\u00a0/g, ' ');
 
 /** Кнопка «Удалить день» в карточке дня с этим заголовком. */
 function deleteButtonOf(title: string): HTMLElement {
+  // Карточка дня — ближайший предок кнопки с этим заголовком и без заголовков
+  // других дней. С 14.11 первый и последний день местного тоже удаляются
+  // (экран-8): «единственная кнопка» больше не признак нужного дня.
+  const others = RECOMMENDATION.days.map((d) => d.title).filter((t) => t !== title);
   for (const btn of screen.getAllByTitle('Удалить день')) {
     let el: HTMLElement | null = btn;
     while (el && !(el.textContent ?? '').includes(title)) el = el.parentElement;
-    if (el && (el.textContent ?? '').split('Удалить').length <= 2) return btn;
-    if (el && !(el.textContent ?? '').includes('Авачинский вулкан')) return btn;
+    if (el && !others.some((o) => (el!.textContent ?? '').includes(o))) return btn;
   }
   throw new Error(`кнопка удаления дня «${title}» не найдена`);
 }
@@ -86,10 +89,10 @@ describe('смета на группу в /planner', () => {
     expect(within(estimate).getByText(/Смета на группу · 2 чел\./)).toBeTruthy();
     expect(within(estimate).getByText('10 000 ₽ × 2 чел.')).toBeTruthy();
     expect(within(estimate).getByText('30 000 ₽ за группу')).toBeTruthy();
-    // 10 000 × 2 + 30 000 = 50 000; верх вилки тура ×1.2 → 60 000.
-    expect(text(estimate)).toContain('Итого на группу50 000 — 60 000 ₽');
-    // Ориентиров в этом плане нет — подпись не выдаёт пустую вилку «(0 ₽)».
-    expect(text(estimate)).toContain('Все суммы — цены туров от операторов.');
+    // 10 000 × 2 + 30 000 = 50 000; множителей нет (решение владельца 11.11, #3199 E12) — одна сумма.
+    expect(text(estimate)).toContain('Итого на группу50 000 ₽');
+    // Итог — только цены туров: подпись не выдаёт пустую вилку «(0 ₽)».
+    expect(text(estimate)).toContain('Итог — цены туров от операторов.');
     expect(text(estimate)).not.toContain('(0 ₽)');
   });
 
@@ -114,7 +117,7 @@ describe('смета на группу в /planner', () => {
     const sd = JSON.parse(String(call![1]!.body)).source_data;
     expect(sd.plan.party).toEqual({ adults: 2, children: [] });
     expect(sd.plan.days[1].tour).toMatchObject({ id: 't-2', price: 30000, unit: 'per_tour' });
-    expect(sd.plan.estimate.total).toEqual([50000, 60000]);
+    expect(sd.plan.estimate.total).toEqual([50000, 50000]);
     expect(sd.day_plan).toBeUndefined();
   });
 
@@ -122,6 +125,6 @@ describe('смета на группу в /planner', () => {
     const estimate = await buildPlan();
     fireEvent.click(deleteButtonOf('Мутновский вулкан'));
     expect(screen.queryByText('30 000 ₽ за группу')).toBeNull();
-    expect(text(estimate)).toContain('Итого на группу20 000 — 24 000 ₽');
+    expect(text(estimate)).toContain('Итого на группу20 000 ₽');
   });
 });

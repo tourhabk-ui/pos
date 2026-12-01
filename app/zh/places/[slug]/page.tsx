@@ -26,6 +26,8 @@ import { readField, ZH_PLACE_FIELDS } from '@/lib/zh/fields';
 import { ZH_DETAIL } from '@/lib/zh/detail-text';
 import { recordZhEntryHit } from '@/lib/analytics/agent-entry-hits';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { zhPlaceJsonLd } from '@/lib/zh/zh-jsonld';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,7 +49,7 @@ const load = cache(async (slug: string) => {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const data = await load(slug);
-  if (!data) return { title: { absolute: '未找到地点｜Vedar' }, robots: { index: false, follow: false } };
+  if (!data) return { title: { absolute: '未找到地点｜Vedar 堪察加' }, robots: { index: false, follow: false } };
   const { place, zhName, translations } = data;
   const desc = readField(ZH_PLACE_FIELDS.description, place.description, translations, 'description');
   const name = zhName?.name ?? `${place.name}${ZH_DETAIL.ruName}`;
@@ -59,11 +61,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     // absolute: бренд Vedar уже в строке, а шаблон корневого layout дописал бы
     // русское « | Ведар» к китайскому заголовку (prod-check 137).
-    title: { absolute: `${name}｜堪察加地点（中文摘要）｜Vedar` },
+    title: { absolute: `${name}｜堪察加地点（中文摘要）｜Vedar 堪察加` },
     description: zhDesc,
     alternates: {
       canonical: self,
-      ...(indexable ? { languages: { ru: ruCard, 'zh-CN': self } } : {}),
+      ...(indexable ? { languages: { ru: ruCard, 'zh-CN': self, 'x-default': ruCard } } : {}),
     },
     openGraph: {
       url: self,
@@ -85,8 +87,12 @@ export default async function ZhPlacePage({ params }: Props) {
   if (!data) notFound();
   // Пришли по id, а у места есть ЧПУ — 308 на него: один адрес на конспект.
   if (data.place.slug && decodePathParam(slug) !== data.place.slug) permanentRedirect(zhPlacePath(data.place));
+  const desc = readField(ZH_PLACE_FIELDS.description, data.place.description, data.translations, 'description');
+  const fresh = desc.state === 'fresh' ? (desc.zh as string).replace(/\s+/g, ' ').trim() : null;
+  const name = data.zhName?.name ?? `${data.place.name}${ZH_DETAIL.ruName}`;
   return (
     <>
+      <JsonLd data={zhPlaceJsonLd(SITE, data.place, zhPlacePath(data.place), ruPlacePath(data.place), name, fresh)} />
       <Header />
       <main className="ds-page" lang="zh-CN">
         <ZhPlaceSummary place={data.place} zhName={data.zhName} translations={data.translations} rule={ZH_PLACES_RULE} />

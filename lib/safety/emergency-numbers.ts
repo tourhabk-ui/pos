@@ -20,6 +20,13 @@
  * См. также lib/services/emergency-contacts.ts + миграция 722 (source='verified').
  */
 
+import {
+  CUKS_CONSULT_PHONE,
+  CUKS_DUTY_PHONE,
+  CUKS_DUTY_RESERVE_PHONE,
+  FEDERAL_EMERGENCY_NUMBERS,
+} from '@/lib/facts/kamchatka';
+
 export interface EmergencyNumber {
   /** Что за служба — подпись в UI */
   name: string;
@@ -39,39 +46,35 @@ export interface EmergencyNumber {
 export const FEDERAL_EMERGENCY: EmergencyNumber[] = [
   {
     name: 'Спасение · полиция · скорая',
-    phone: '112',
+    phone: FEDERAL_EMERGENCY_NUMBERS.value[0],
     type: 'Единый номер',
     primary: true,
     hint: 'Работает без баланса и SIM. Дозвонится и переключит на нужную службу.',
   },
-  { name: 'Пожарные и спасатели (МЧС)', phone: '101', type: 'МЧС' },
-  { name: 'Полиция', phone: '102', type: 'Полиция' },
-  { name: 'Скорая помощь', phone: '103', type: 'Медицина' },
+  { name: 'Пожарные и спасатели (МЧС)', phone: FEDERAL_EMERGENCY_NUMBERS.value[1], type: 'МЧС' },
+  { name: 'Полиция', phone: FEDERAL_EMERGENCY_NUMBERS.value[2], type: 'Полиция' },
+  { name: 'Скорая помощь', phone: FEDERAL_EMERGENCY_NUMBERS.value[3], type: 'Медицина' },
 ];
 
 /** Главный номер — для мест, где нужен один акцентный контакт. */
 export const EMERGENCY_PRIMARY: EmergencyNumber = FEDERAL_EMERGENCY[0];
 
 /**
- * Региональные линии Камчатки — ТОЛЬКО проверенные владельцем номера.
- * Верифицировано Артёмом Клоковым 2026-07-17: дежурная смена МЧС Камчатки —
- * СОД (старший оперативный дежурный) 30-10-89 и 20-01-12, НДС (начальник
- * дежурной смены) 30-10-91. Код города — 4152 (Петропавловск-Камчатский).
+ * Региональные экстренные линии Камчатки — только подтверждённые по
+ * официальной странице ГУ МЧС (FAQ о связи при ЧП с туристами, сверка
+ * 23.11.2026). 200-112 — старший оперативный дежурный ЦУКС; 30-10-89 —
+ * начальник дежурной смены ЦУКС. Номер 30-10-91 убран: на страницах
+ * ведомства он не найден.
  */
 export const VERIFIED_REGIONAL: EmergencyNumber[] = [
   {
-    name: 'МЧС Камчатки — оперативный дежурный (СОД)',
-    phone: '+7 (4152) 30-10-89',
+    name: 'Старший оперативный дежурный ЦУКС МЧС',
+    phone: CUKS_DUTY_RESERVE_PHONE.value,
     type: 'МЧС',
   },
   {
-    name: 'МЧС Камчатки — оперативный дежурный, резерв (СОД)',
-    phone: '+7 (4152) 20-01-12',
-    type: 'МЧС',
-  },
-  {
-    name: 'МЧС Камчатки — начальник дежурной смены (НДС)',
-    phone: '+7 (4152) 30-10-91',
+    name: 'Начальник дежурной смены ЦУКС',
+    phone: CUKS_DUTY_PHONE.value,
     type: 'МЧС',
   },
 ];
@@ -120,7 +123,24 @@ export function telHref(phone: string): string {
 export const VERIFIED_REFERENCE: EmergencyNumber[] = [
   {
     name: 'ЦУКС ГУ МЧС Камчатки — консультации по маршрутному листу и предупреждениям на маршруте',
-    phone: '+7 (4152) 30-10-81',
+    phone: CUKS_CONSULT_PHONE.value,
     type: 'МЧС',
   },
 ];
+
+/**
+ * Номер из данных маршрута (`kamchatka_routes.mchs_phone`) — только если он
+ * среди проверенных: региональных экстренных или справочных (ЦУКС). Колонку
+ * заполнял импорт с чужих страниц, номера никто не сверял, а Кузьмич диктовал
+ * их для регистрации (разбор 19.11, #3179 п.1). Непроверенный номер — null:
+ * строки с телефоном нет, ответ называет 112 и форму МЧС.
+ */
+export function verifiedRouteMchsPhone(phone: string | null | undefined): EmergencyNumber | null {
+  const norm = (p: string) => {
+    const d = p.replace(/\D/g, '');
+    return d.length === 11 && (d.startsWith('7') || d.startsWith('8')) ? d.slice(1) : d;
+  };
+  const want = norm(phone ?? '');
+  if (!want) return null;
+  return [...VERIFIED_REGIONAL, ...VERIFIED_REFERENCE].find((n) => norm(n.phone) === want) ?? null;
+}

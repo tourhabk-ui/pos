@@ -17,7 +17,7 @@ vi.mock('@/lib/db-pool', () => ({
   pool: { query, connect: vi.fn(async () => ({ query, release: vi.fn() })) },
 }));
 
-import { requestWindow, dateInWindow, isoDay, windowLabel, outOfSeasonText, seasonWindowView } from '@/lib/tours/request-window';
+import { requestWindow, dateInWindow, isoDay, windowLabel, outOfSeasonText, seasonWindowView, monthSpan, onRequestLine } from '@/lib/tours/request-window';
 import { getTourAvailabilityForKuzmich } from '@/lib/kuzmich/tour-availability-tool';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
@@ -87,7 +87,7 @@ describe('get_tour_availability по сезону', () => {
   beforeEach(() => {
     spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     query.mockImplementation(async (sql: string) => {
-      if (/FROM operator_tours/.test(sql) && /WHERE id = \$1/.test(sql)) return { rows: [TOUR] };
+      if (/FROM operator_tours/.test(sql) && /(WHERE|AND) (ot\.)?id = \$1/.test(sql)) return { rows: [TOUR] };
       if (/SELECT EXISTS/.test(sql)) return { rows: [{ has: false }] };
       return { rows: [] };
     });
@@ -97,7 +97,10 @@ describe('get_tour_availability по сезону', () => {
   it('окно целиком до сезона — показано начало сезона, а не «дат нет»', async () => {
     const text = await getTourAvailabilityForKuzmich({ tour: '50', date_from: '2099-01-10', days: '3' });
     expect(text).toContain('показываю с начала сезона');
-    expect(text).toContain('предварительная бронь только по сезону');
+    expect(text).toContain('только заявка оператору на дату сезона');
+    // Заявка — не бронь (правило 0 и инструкция MCP): слова «бронь» как обещания нет.
+    expect(text).toContain('это не бронь');
+    expect(text).not.toMatch(/предварительн\S* брон/i);
     expect(text).toMatch(/- 01\.05–03\.05(\.2099)?: свободно для заявки/);
     expect(text).not.toContain('10.01');
   });
@@ -106,6 +109,19 @@ describe('get_tour_availability по сезону', () => {
     const text = await getTourAvailabilityForKuzmich({ tour: '50', date_from: '2099-09-26', days: '7' });
     expect(text).toContain('Окно обрезано по сезону');
     expect(text).toMatch(/- 26\.09–28\.09(\.2099)?: свободно для заявки/);
+  });
+
+  it('«в любой день сезона» (#3476): слово оператора вместо «расписания в системе нет»', async () => {
+    query.mockImplementation(async (sql: string) => {
+      if (/FROM operator_tours/.test(sql) && /(WHERE|AND) (ot\.)?id = \$1/.test(sql)) return { rows: [{ ...TOUR, schedule_kind: 'any_day' }] };
+      if (/SELECT \(?EXISTS/.test(sql)) return { rows: [{ has: false }] };
+      return { rows: [] };
+    });
+    const text = await getTourAvailabilityForKuzmich({ tour: '50', date_from: '2099-06-01', days: '3' });
+    expect(text).toContain('Тур "Плоский Толбачик" (ID50): Оператор выезжает в любой день сезона (сезон 1 мая 2099 — 1 октября 2099');
+    expect(text).toContain('место и группу подтверждает он');
+    expect(text).toMatch(/- 01\.06–03\.06(\.2099)?: свободно для заявки/);
+    expect(text).not.toContain('расписания в системе нет');
   });
 
   it('окно целиком после сезона — «не записан», без дат', async () => {
@@ -132,7 +148,7 @@ describe('одно правило на всех дверях', () => {
   });
 
   it('get_tours и карточка тура читают то же окно', () => {
-    expect(read('lib/kuzmich/core.ts')).toMatch(/предварительная бронь только по сезону \(\$\{windowLabel\(window\)\}\)/);
+    expect(read('lib/kuzmich/core.ts')).toMatch(/только заявка оператору на дату сезона \(\$\{windowLabel\(window\)\}\)/);
     const page = read('app/catalog/tours/[id]/page.tsx');
     expect(page).toMatch(/seasonWindowView\(requestWindow\(/);
     expect(read('components/marketplace/TourDateField.tsx')).toMatch(/max=\{seasonWindow\?\.to\}/);
@@ -164,5 +180,20 @@ describe('миграция 1183 — данные решений 08.10', () => {
     expect(sql).toMatch(/SET is_cancelled = TRUE/);
     expect(sql).toMatch(/NOT EXISTS \(\s+SELECT 1 FROM operator_bookings b/);
     expect(sql).toMatch(/booking_status NOT IN \('cancelled', 'rejected'\)/);
+  });
+});
+
+describe('строка каталога для тура без календаря (#3473)', () => {
+  const one = { duration_type: 'single_day', multi_day_count: null, duration_hours: 8 } as const;
+  it('месяцы сезона: один год, один месяц, через год', () => {
+    expect(monthSpan('2027-07-01', '2027-10-15')).toBe('июль — октябрь 2027');
+    expect(monthSpan('2027-07-01', '2027-07-30')).toBe('июль 2027');
+    expect(monthSpan('2026-12-01', '2027-03-31')).toBe('декабрь 2026 — март 2027');
+  });
+  it('сезон записан и идёт — месяцы и «даты у оператора»; нет сезона или прошёл — «Даты по запросу»', () => {
+    expect(onRequestLine({ ...one, season_start: '2027-07-01', season_end: '2027-10-15' }, '2027-05-01'))
+      .toBe('Сезон июль — октябрь 2027, даты — по запросу у оператора');
+    expect(onRequestLine({ ...one, season_start: null, season_end: null }, '2027-05-01')).toBe('Даты по запросу');
+    expect(onRequestLine({ ...one, season_start: '2026-07-01', season_end: '2026-10-15' }, '2027-05-01')).toBe('Даты по запросу');
   });
 });

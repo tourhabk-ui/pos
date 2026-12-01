@@ -26,7 +26,14 @@ interface AccommodationCardProps {
   starRating?: number;
   /** false — объект создан владельцем и ещё не проверен платформой */
   isVerified?: boolean;
+  /**
+   * Поиск по датам, а номеров у объекта нет: свободное место карточка не
+   * обещает — хозяин не отметил эти даты занятыми, и только (30.10).
+   */
+  datesByOwner?: boolean;
   onFavoriteToggle?: (id: string) => void;
+  /** Первая карточка списка /accommodations (аудит 27.11): снимок без ленивой загрузки. */
+  priority?: boolean;
   isFavorite?: boolean;
 }
 
@@ -72,8 +79,10 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
   reviewCount,
   amenities,
   images,
+  priority = false,
   starRating,
   isVerified,
+  datesByOwner,
   onFavoriteToggle,
   isFavorite = false,
 }) => {
@@ -110,6 +119,7 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
               src={mainImage}
               alt={images[0]?.alt || name}
               fill
+              priority={priority}
               sizes="(max-width: 768px) 100vw, 50vw"
               className="object-cover transition-transform duration-500 group-hover:scale-110"
               onError={() => setImgError(true)}
@@ -127,7 +137,7 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
               absolute top-4 right-4 p-2 rounded-full
               transition-all duration-200
               ${isFavorite
-                ? 'bg-[var(--danger)]/90 text-white'
+                ? 'bg-[var(--danger)]/90 text-[var(--on-danger)]'
                 : 'bg-[rgba(0,0,0,0.3)] text-[var(--text-muted)] hover:bg-[rgba(0,0,0,0.5)] hover:text-[var(--text-primary)]'}
             `}
             aria-label={isFavorite ? "Убрать из избранного" : "Добавить в избранное"}
@@ -161,6 +171,11 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
             {isVerified === false && (
               <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--warning)] font-medium">
                 Новый объект
+              </span>
+            )}
+            {datesByOwner === true && (
+              <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--text-secondary)] font-medium">
+                Даты уточняет хозяин
               </span>
             )}
             {starRating && (

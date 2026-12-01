@@ -13,6 +13,7 @@ import { jwtVerify } from 'jose';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis/cloudflare';
 import { isPathMatch, isPublicApiPath } from '@/lib/auth/public-api-routes';
+import { getTrustedClientIp } from '@/lib/rate-limit';
 import { constantTimeEqual } from '@/lib/security/constant-time-equal';
 
 const JWT_ALGORITHM = 'HS256';
@@ -58,6 +59,10 @@ type AuthRole =
   // они не значились ни в одном правиле, и потому `normalizeRole` отвечал о
   // них null. Молчание читалось как «роли нет» (§4.0).
   | 'stay' | 'gear'
+  // Прокат автомобилей (23.11, миграция 1506). Правила доступа по роли для
+  // него на Edge нет — кабинет проверяет роль сам (requireCarrier); здесь
+  // роль названа, чтобы `normalizeRole` не отвечал о ней null.
+  | 'cars'
   | 'admin';
 
 const API_ROLE_REQUIREMENTS: Record<string, AuthRole> = {
@@ -106,6 +111,7 @@ function normalizeRole(role: string | null | undefined): AuthRole | null {
     'agent',
     'stay',
     'gear',
+    'cars',
     'admin',
   ]);
 
@@ -122,6 +128,18 @@ function hasRequiredRole(userRole: string | null, requiredRole: AuthRole): boole
 
   if (normalizedRequiredRole === 'transfer_operator' || normalizedRequiredRole === 'transfer') {
     return normalizedUserRole === 'transfer_operator' || normalizedUserRole === 'transfer';
+  }
+
+  // Четвёртое исключение §7 — слово владельца 15.11 «Разрешить админу».
+  // Кабинет оператора пускает администратора (app/hub/operator/layout.tsx,
+  // роли operator и admin), и роуты /api/operator/* — тоже (requireOperator:
+  // operator или admin, компанию проверяет requireOperatorTeam). Не пускал
+  // только этот вход: администратор с компанией видел кабинет, а каждый
+  // запрос — 403 «Forbidden» на экране (скрин владельца 15.11, «Обзор
+  // оператора»). Расширено одно правило, а не все: /api/tourist, /api/guide
+  // и прочие по-прежнему только своей роли.
+  if (normalizedRequiredRole === 'operator') {
+    return normalizedUserRole === 'operator' || normalizedUserRole === 'admin';
   }
 
   return normalizedUserRole === normalizedRequiredRole;
@@ -154,10 +172,23 @@ function applySecurityHeaders(response: NextResponse, pathname?: string): NextRe
 
   // Content Security Policy (базовый)
   if (process.env.NODE_ENV === 'production') {
-    const scriptSrc = "'self' 'unsafe-inline' https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://unpkg.com";
-    const styleSrc = "'self' 'unsafe-inline' https://*.yandex.ru https://unpkg.com";
+    // unpkg.com снят 16.11 (аудит 09.11, слово владельца «карт-бланш»): ни один
+    // скрипт и ни один стиль сайта с него не грузится, а лишний источник в
+    // script-src — лишняя дверь для чужого кода.
+    // Метрика / Вебвизор — официальная CSP:
+    // https://yandex.ru/support/metrica/ru/code/install-counter-csp
+    // Берутся хосты из примеров и общего списка, нужные счётчику и Вебвизору:
+    // mc.yandex.ru, mc.yandex.com, yastatic.net, mc.webvisor.com, mc.webvisor.org.
+    // Региональные зоны (kz, by и пр.) не добавляем: счётчик грузится с .ru/.com.
+    // img-src https: уже покрывает пиксель /watch/.
+    const scriptSrc = "'self' 'unsafe-inline' https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net";
+    const styleSrc = "'self' 'unsafe-inline' https://*.yandex.ru";
     const imgSrc = "'self' data: https: blob:";
-    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.md wss://mc.yandex.ru https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://s3.twcstorage.ru";
+    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org";
+    // Виджет входа и страница бота. Без frame-src iframe падает под default-src 'self'.
+    // blob: и хосты Метрики — Вебвизор и карта кликов (офиц. док., frame-src / child-src).
+    const frameSrc = "'self' blob: https://oauth.telegram.org https://web.telegram.org https://t.me https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org";
+    const childSrc = "'self' blob: https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org";
     const fontSrc = "'self' data: https://*.yandex.ru";
     const workerSrc = "'self' blob:";
     // Клипы туров лежат в хранилище (решение владельца 09.10, миграция 1190).
@@ -167,12 +198,12 @@ function applySecurityHeaders(response: NextResponse, pathname?: string): NextRe
     if (pathname && pathname.startsWith('/widget/')) {
       response.headers.set(
         'Content-Security-Policy',
-        `default-src 'self'; script-src ${scriptSrc}; style-src ${styleSrc}; img-src ${imgSrc}; connect-src ${connectSrc}; font-src ${fontSrc}; worker-src ${workerSrc}; frame-ancestors *;`
+        `default-src 'self'; script-src ${scriptSrc}; style-src ${styleSrc}; img-src ${imgSrc}; connect-src ${connectSrc}; font-src ${fontSrc}; worker-src ${workerSrc}; frame-src ${frameSrc}; frame-ancestors *;`
       );
     } else {
       response.headers.set(
         'Content-Security-Policy',
-        `default-src 'self'; script-src ${scriptSrc}; style-src ${styleSrc}; img-src ${imgSrc}; media-src ${mediaSrc}; connect-src ${connectSrc}; font-src ${fontSrc}; worker-src ${workerSrc};`
+        `default-src 'self'; script-src ${scriptSrc}; style-src ${styleSrc}; img-src ${imgSrc}; media-src ${mediaSrc}; connect-src ${connectSrc}; font-src ${fontSrc}; worker-src ${workerSrc}; child-src ${childSrc}; frame-src ${frameSrc};`
       );
     }
   }
@@ -228,13 +259,10 @@ export async function middleware(request: NextRequest) {
 
   // Skip rate limiting if Redis is not configured (development mode)
   if (ratelimit) {
-    // x-real-ip — устанавливается nginx (нельзя подделать снаружи)
-    // cf-connecting-ip — устанавливается Cloudflare (надёжно только за CF CDN)
-    // x-forwarded-for — берём первый IP из списка (ближайший к клиенту)
-    const ip = request.headers.get('x-real-ip')
-      || request.headers.get('cf-connecting-ip')
-      || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      || '127.0.0.1';
+    // Адрес — доверенный порядок lib/rate-limit (x-real-ip ставит start.js из
+    // правого элемента XFF от Caddy; присланные клиентом заголовки адреса
+    // start.js стирает — замер пробы client-ip-headers-probe 21.11).
+    const ip = getTrustedClientIp(request.headers);
     const { success } = await ratelimit.limit(ip);
 
     if (!success) {
@@ -248,8 +276,11 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const method = request.method;
 
-  // MCP server — public, no auth required (Timeweb AI agent calls this)
-  if (pathname.startsWith('/api/mcp')) {
+  // MCP server — public, no auth required (Timeweb AI agent calls this).
+  // Сверка по сегментам, а не startsWith (проверка безопасности 26.11, слово
+  // владельца «чини Карт бланш»): префикс строки пускал бы без входа любой
+  // будущий роут, чьё имя начинается с mcp, — /api/mcp-admin, /api/mcpstats.
+  if (isPathMatch(pathname, '/api/mcp')) {
     return applySecurityHeaders(NextResponse.next(), pathname);
   }
 

@@ -21,7 +21,11 @@ import { isAuditableUrl, isPrivateAddress } from '@/lib/security/site-audit';
 
 const TIMEOUT_MS = 15_000;
 const MAX_HOPS = 5;
-/** Потолок вычитываемого: страница-гигант не должна съесть память процесса. */
+/**
+ * Потолок отдаваемого тела, знаков. Тело длиннее отдаётся обрезанным и с
+ * `truncated: true` — читающий обязан это учесть: обрезанная страница не равна
+ * прочитанной (§4.0). Свой потолок читающий задаёт через `opts.bodyLimit`.
+ */
 const BODY_LIMIT = 600_000;
 
 const USER_AGENT = 'VedarScout/1.0 (+https://vedarai.ru)';
@@ -29,7 +33,11 @@ const USER_AGENT = 'VedarScout/1.0 (+https://vedarai.ru)';
 export type FetchResult =
   | { ok: true; body: string; finalUrl: string; truncated: boolean }
   /** `status` — ответ сервера, если до него дошло: 404 «страницы нет» и обрыв сети — разные исходы. */
-  | { ok: false; reason: string; status?: number };
+  /**
+   * `blocked` — адрес отвергнут до запроса: не годится для чтения или имя не
+   * ведёт на публичный адрес. Вызывающему нельзя обходить это другой дорогой.
+   */
+  | { ok: false; reason: string; status?: number; blocked?: true };
 
 /** Все ли адреса имени публичные. Ошибка разрешения — «нет», а не «да». */
 async function resolvesPublic(hostname: string): Promise<boolean> {
@@ -47,14 +55,16 @@ async function resolvesPublic(hostname: string): Promise<boolean> {
  * причина уходит человеку в ответ, поэтому она на русском и по делу.
  *
  * `opts.userAgent` — имя читающего: наблюдение за сайтами партнёров
- * представляется своим именем, а не разведчиком.
+ * представляется своим именем, а не разведчиком. `opts.bodyLimit` — свой
+ * потолок тела: страница тура с календарём выездов на год длиннее общего.
  */
-export async function safeFetchText(rawUrl: string, opts?: { userAgent?: string }): Promise<FetchResult> {
+export async function safeFetchText(rawUrl: string, opts?: { userAgent?: string; bodyLimit?: number; timeoutMs?: number }): Promise<FetchResult> {
   let current = rawUrl;
+  const limit = opts?.bodyLimit ?? BODY_LIMIT;
 
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (!isAuditableUrl(current)) {
-      return { ok: false, reason: `адрес не годится для чтения: ${current.slice(0, 120)}` };
+      return { ok: false, reason: `адрес не годится для чтения: ${current.slice(0, 120)}`, blocked: true };
     }
 
     let host: string;
@@ -65,7 +75,7 @@ export async function safeFetchText(rawUrl: string, opts?: { userAgent?: string 
     }
 
     if (!(await resolvesPublic(host))) {
-      return { ok: false, reason: `имя ${host} не разрешается в публичный адрес` };
+      return { ok: false, reason: `имя ${host} не разрешается в публичный адрес`, blocked: true };
     }
 
     let res: Response;
@@ -73,7 +83,7 @@ export async function safeFetchText(rawUrl: string, opts?: { userAgent?: string 
       res = await fetch(current, {
         redirect: 'manual',
         headers: { 'User-Agent': opts?.userAgent ?? USER_AGENT, Accept: 'text/html,text/plain,*/*' },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(opts?.timeoutMs ?? TIMEOUT_MS),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -105,10 +115,10 @@ export async function safeFetchText(rawUrl: string, opts?: { userAgent?: string 
       return { ok: false, reason: `тело не прочиталось: ${message}` };
     }
 
-    const truncated = body.length > BODY_LIMIT;
+    const truncated = body.length > limit;
     return {
       ok: true,
-      body: truncated ? body.slice(0, BODY_LIMIT) : body,
+      body: truncated ? body.slice(0, limit) : body,
       finalUrl: current,
       truncated,
     };

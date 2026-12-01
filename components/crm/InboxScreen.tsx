@@ -12,11 +12,14 @@
 import { useEffect, useState } from 'react';
 import { Inbox, Clock, ArrowUpRight, MessageSquare, AlertTriangle } from 'lucide-react';
 import type { Inbox as InboxData, InboxItem } from '@/lib/crm/inbox';
-import { INBOX_ACTION, INBOX_KIND_LABELS, INBOX_SLOW_MINUTES, RESPONSE_MIN_SAMPLE } from '@/lib/crm/inbox-kinds';
+import { INBOX_KIND_LABELS, INBOX_SLOW_MINUTES, RESPONSE_MIN_SAMPLE, inboxActionFor, inboxChatHint } from '@/lib/crm/inbox-kinds';
+import type { PartnerCategory } from '@/lib/crm/partner-context';
 import { CRM_INBOX_API } from './api';
 import { formatSourceDate } from './labels';
 import { ContactPanel } from './ContactPanel';
 import { SeatRequestActions } from './SeatRequestActions';
+import { CharterRequestActions, type AnswerNotice } from './CharterRequestActions';
+import { CharterRideActions } from './CharterRideActions';
 
 type LoadState =
   | { kind: 'loading' }
@@ -62,8 +65,16 @@ function ResponseLine({ data }: { data: InboxData }) {
   );
 }
 
-function ItemRow({ item, onOpenContact, onAnswered }: { item: InboxItem; onOpenContact: (id: string) => void; onAnswered: () => void }) {
-  const action = INBOX_ACTION[item.kind];
+function ItemRow({ item, category, onOpenContact, onAnswered }: {
+  item: InboxItem;
+  category: PartnerCategory;
+  onOpenContact: (id: string) => void;
+  /** Ответ записан: список перечитывается; итог, если он есть, остаётся над списком. */
+  onAnswered: (notice?: AnswerNotice) => void;
+}) {
+  // Где ответить — по роли: бронь тура гид подтверждает в «Своих турах», а не
+  // в кабинете оператора, куда его не пустят.
+  const action = inboxActionFor(category, item.kind);
   const slow = item.waiting_minutes >= INBOX_SLOW_MINUTES;
   const date = formatSourceDate(item.date);
   return (
@@ -102,8 +113,26 @@ function ItemRow({ item, onOpenContact, onAnswered }: { item: InboxItem; onOpenC
       ) : (
         <p className="text-xs text-[var(--text-muted)]">{action.hint}</p>
       )}
-      {item.kind === 'seat_request' && <SeatRequestActions requestId={item.id} onAnswered={onAnswered} />}
+      {item.kind === 'seat_request' && <SeatRequestActions requestId={item.id} onAnswered={() => onAnswered()} />}
+      {item.kind === 'charter_request' && category === 'transfer' && <CharterRequestActions leadId={item.id} onAnswered={onAnswered} />}
+      {item.kind === 'charter_ride' && category === 'transfer' && <CharterRideActions leadId={item.id} onAnswered={onAnswered} />}
     </li>
+  );
+}
+
+/** Непрочитанное в чате с туристами и где его открыть (lib/crm/inbox-kinds, partnerChatPath). */
+function ChatUnreadLine({ unread, category }: { unread: number; category: PartnerCategory }) {
+  const hint = inboxChatHint(category);
+  return (
+    <p className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+      <MessageSquare className="w-4 h-4 text-[var(--ocean)]" />
+      Непрочитанных сообщений в чате: {unread} —{' '}
+      {hint.href ? (
+        <a href={hint.href} className="text-[var(--accent)] hover:underline">{hint.text}</a>
+      ) : (
+        <>{hint.text}.</>
+      )}
+    </p>
   );
 }
 
@@ -112,6 +141,8 @@ export function InboxScreen() {
   const [result, setResult] = useState<{ key: number; state: LoadState } | null>(null);
   const state: LoadState = result?.key === reload ? result.state : { kind: 'loading' };
   const [openId, setOpenId] = useState<string | null>(null);
+  /** Итог последнего ответа из списка: карточка после ответа уходит, итог остаётся. */
+  const [notice, setNotice] = useState<AnswerNotice | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -132,6 +163,10 @@ export function InboxScreen() {
   }, [reload]);
 
   const refresh = () => setReload((n) => n + 1);
+  const answered = (n?: AnswerNotice) => {
+    setNotice(n ?? null);
+    refresh();
+  };
 
   return (
     <div className="p-5 lg:p-6 space-y-4">
@@ -156,6 +191,12 @@ export function InboxScreen() {
         </div>
       )}
 
+      {notice && (
+        <p role="status" className={`text-xs ${notice.tone === 'ok' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}>
+          {notice.text}
+        </p>
+      )}
+
       {state.kind === 'ready' && (
         <>
           <ResponseLine data={state.data} />
@@ -169,10 +210,7 @@ export function InboxScreen() {
           )}
 
           {state.data.chat.state === 'ok' && state.data.chat.unread > 0 && (
-            <p className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <MessageSquare className="w-4 h-4 text-[var(--ocean)]" />
-              Непрочитанных сообщений в чате: {state.data.chat.unread} — чат открывается кнопкой внизу экрана.
-            </p>
+            <ChatUnreadLine unread={state.data.chat.unread} category={state.data.category} />
           )}
           {state.data.chat.state === 'failed' && (
             <p className="text-xs text-[var(--warning)]">Непрочитанные сообщения чата не посчитались.</p>
@@ -187,7 +225,7 @@ export function InboxScreen() {
           ) : (
             <ul className="space-y-2">
               {state.data.items.map((it) => (
-                <ItemRow key={`${it.kind}:${it.id}`} item={it} onOpenContact={setOpenId} onAnswered={refresh} />
+                <ItemRow key={`${it.kind}:${it.id}`} item={it} category={state.data.category} onOpenContact={setOpenId} onAnswered={answered} />
               ))}
             </ul>
           )}

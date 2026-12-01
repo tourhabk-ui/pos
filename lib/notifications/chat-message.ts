@@ -14,8 +14,9 @@
  * то же, что у заявок: сначала MAX, потом Telegram-заглушка.
  *
  * Текст сообщения: у заявок комментарий туриста уходит оператору обрезанным
- * до 200 символов — здесь тот же предел и то же место (только MAX-текст;
- * в заглушку ни имя автора, ни текст не попадают).
+ * до 200 символов — здесь тот же предел. В Telegram-заглушку имя автора не
+ * попадает, текст — с маской ПД. Кнопка «Ответить» — ответ туристу из
+ * мессенджера с предпросмотром и «Отправить» (lib/chat/conversation-reply).
  *
  * Антиспам без новой схемы: уведомление уходит, только когда это сообщение —
  * ЕДИНСТВЕННОЕ непрочитанное у партнёра в беседе (счёт по
@@ -25,13 +26,20 @@
  *
  * Хук в `chat.service.sendMessage`: никогда не роняет отправку сообщения,
  * отказ — в лог.
+ *
+ * Выход без уведомления по правилу (пишет сам партнёр, серия, не текст,
+ * беседа не один на один) молчит. Выход, при котором партнёр должен был
+ * узнать и не узнает, — роль без чата, нет карточки, не прочитан счёт, —
+ * пишет причину в лог (29.10): гид, записанный в беседу «оператором»,
+ * уходил отсюда без единой строки, и о сообщениях туристов не знал никто.
  */
 import { pool } from '@/lib/db-pool';
 import { ROLE_TO_CATEGORY } from '@/lib/crm/partner-context';
-import { INBOX_CHAT_CATEGORIES } from '@/lib/crm/inbox-kinds';
+import { INBOX_CHAT_CATEGORIES, partnerChatPath } from '@/lib/crm/inbox-kinds';
 import { reachForPartner } from '@/lib/partners/reach';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
+import { convReplyButton, maskConvText } from '@/lib/chat/conversation-reply';
 
 interface Queryable {
   query: typeof pool.query;
@@ -70,13 +78,19 @@ export async function notifyPartnerOfChatMessageQuietly(
     if (!partnerSide || !touristSide || partnerSide.user_id === touristSide.user_id) return;
 
     const category = ROLE_TO_CATEGORY[partnerSide.role];
-    // Чат с туристами на платформе есть только у оператора и гида
-    // (INBOX_CHAT_CATEGORIES): остальным ролям отвечать негде.
-    if (!INBOX_CHAT_CATEGORIES.has(category)) return;
-
     // Пишет партнёр — уведомлять его же не о чем. Туристов не уведомляем.
     if (senderId === partnerSide.user_id) return;
-    if (senderId !== touristSide.user_id) return;
+    if (senderId !== touristSide.user_id) {
+      console.error(`[chat-notify] беседа ${conversationId}: сообщение не от участника беседы — уведомление не отправлено`);
+      return;
+    }
+
+    // Чат с туристами на платформе есть только у оператора и гида
+    // (INBOX_CHAT_CATEGORIES): остальным ролям отвечать негде.
+    if (!INBOX_CHAT_CATEGORIES.has(category)) {
+      console.error(`[chat-notify] беседа ${conversationId}: у роли «${partnerSide.role}» нет чата с туристами на платформе — уведомление не отправлено`);
+      return;
+    }
 
     const partner = (await db.query<{ id: string }>(
       `SELECT id FROM partners
@@ -84,7 +98,10 @@ export async function notifyPartnerOfChatMessageQuietly(
         ORDER BY created_at ASC NULLS LAST, id ASC LIMIT 1`,
       [partnerSide.user_id, category],
     )).rows[0];
-    if (!partner) return;
+    if (!partner) {
+      console.error(`[chat-notify] беседа ${conversationId}: у собеседника с ролью «${partnerSide.role}» нет карточки категории «${category}» — о сообщении туриста он не узнает`);
+      return;
+    }
 
     // Дедуп серией: уведомляем только о первом непрочитанном. Запрос идёт
     // после вставки, поэтому «1» значит «это сообщение — единственное,
@@ -100,7 +117,11 @@ export async function notifyPartnerOfChatMessageQuietly(
         WHERE cp.conversation_id = $1 AND cp.user_id = $2`,
       [conversationId, partnerSide.user_id],
     )).rows[0];
-    if (!unread || parseInt(unread.count, 10) !== 1) return;
+    if (!unread) {
+      console.error(`[chat-notify] беседа ${conversationId}: счёт непрочитанных у партнёра ${partner.id} не вернулся — уведомление не отправлено`);
+      return;
+    }
+    if (parseInt(unread.count, 10) !== 1) return;
 
     const reach = await reachForPartner(partner.id);
     if (reach === null) {
@@ -125,15 +146,28 @@ export async function notifyPartnerOfChatMessageQuietly(
       senderName ? `Написал(а): ${esc(senderName)}` : '',
       excerpt ? `Сообщение: ${esc(excerpt)}` : '',
     ].filter(Boolean).join('\n');
+    // Telegram (30.10, владелец: «отвечать из TG можно, с маской ПД»): текст
+    // туриста без имени, телефоны, почта и ссылки скрыты; «Ответить» — только
+    // если Telegram партнёра назван (stubActions уходят лишь ему).
+    // Маска — до обрезки (разбор 03.11): иначе телефон, разрезанный на 200-м
+    // символе, уже не узнаётся и уходит хвостом.
+    const flat = content.trim().replace(/\s+/g, ' ');
+    const masked = flat ? maskConvText(flat, [senderName]).slice(0, 200) : '';
     const stub = [
       ...common,
-      'Имя автора и текст сообщения — в кабинете: в Telegram они не передаются.',
-    ].join('\n');
+      masked ? `Сообщение: ${esc(masked)}` : '',
+      'Имя автора в Telegram не передаётся, телефоны и почта скрыты. Ответить — кнопка ниже.',
+    ].filter(Boolean).join('\n');
 
+    const reply = convReplyButton(conversationId);
+    // «Открыть чат» ведёт туда, где партнёр читает беседу на сайте: у
+    // туроператора — страница «Сообщения» с этой беседой (22.11, #2770).
+    const chatPath = partnerChatPath(category, conversationId) ?? `/hub/${category}`;
     const res = await sendPdAlert({
-      text,
+      text: `${text}\n\nОтветить туристу в этом чате — кнопка «Ответить».`,
       stub,
-      buttons: [{ text: 'Открыть чат', url: `${getPublicBaseUrl()}/hub/${category}` }],
+      buttons: [reply, { text: 'Открыть чат', url: `${getPublicBaseUrl()}${chatPath}` }],
+      stubActions: reach.telegramChatId ? [reply] : undefined,
       to: { maxChatId: reach.maxChatId, telegramChatId: reach.telegramChatId },
     });
     if (!res.delivered && res.channel === 'none') {

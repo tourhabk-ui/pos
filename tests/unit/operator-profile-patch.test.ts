@@ -20,7 +20,10 @@ vi.mock('@/lib/database', () => ({
   query: (...args: unknown[]) => queryMock(...args),
 }));
 const reachMock = vi.fn();
-vi.mock('@/lib/partners/reach', () => ({
+// Подменяется только чтение адреса из базы; правило статуса
+// (requestsChannelStatus: MAX или Telegram) — настоящее.
+vi.mock('@/lib/partners/reach', async (orig) => ({
+  ...(await orig<typeof import('@/lib/partners/reach')>()),
   reachForPartner: (...args: unknown[]) => reachMock(...args),
 }));
 vi.mock('@/lib/auth/middleware', () => ({
@@ -51,6 +54,7 @@ vi.mock('@/lib/operators/team-access', async () => {
 
 import { GET, PATCH } from '@/app/api/hub/operator/profile/route';
 import { mergeClearable, isCleared } from '@/lib/operator/profile-patch';
+import { RESUBMIT_RACE_TEXT, RESUBMITTED_TEXT, resubmitRefusal } from '@/lib/operator/profile-status';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 
@@ -68,16 +72,34 @@ function updateCall(): [string, unknown[]] {
   return call as [string, unknown[]];
 }
 
+/** Что стоит в карточке до запроса и что вернёт запись — для сцен повторной подачи. */
+const card = { status: 'none' as string | null, after: 'pending' as string | null, journalFails: false };
+
 beforeEach(() => {
   queryMock.mockReset();
   reachMock.mockReset();
   partnerIdMock.mockReset();
   partnerIdMock.mockResolvedValue('partner-op');
+  seatMock.mockReturnValue('owner');
+  card.status = 'none';
+  card.after = 'pending';
+  card.journalFails = false;
   queryMock.mockImplementation((sql: string) => {
-    if (sql.includes('SELECT contacts, location FROM partners')) {
+    if (sql.includes('SELECT contacts, location, profile_status FROM partners')) {
       return Promise.resolve({
-        rows: [{ contacts: { phone: '+7 900', telegram: '@old', website: 'https://a.ru' }, location: { city: 'ПК', address: 'ул. 1' } }],
+        rows: [{
+          contacts: { phone: '+7 900', telegram: '@old', website: 'https://a.ru' }, location: { city: 'ПК', address: 'ул. 1' },
+          profile_status: card.status,
+        }],
       });
+    }
+    if (sql.startsWith('UPDATE partners')) {
+      return Promise.resolve({ rows: sql.includes('RETURNING profile_status') ? [{ profile_status: card.after }] : [] });
+    }
+    if (sql.includes('UPDATE operator_applications')) {
+      return card.journalFails
+        ? Promise.reject(Object.assign(new Error('журнал недоступен'), { code: '57014' }))
+        : Promise.resolve({ rows: [], rowCount: 1 });
     }
     return Promise.resolve({ rows: [{ id: 'partner-op', company_name: 'Оператор' }] });
   });
@@ -112,6 +134,21 @@ describe('три исхода поля: записать / очистить / н
 
     const locIdx = Number(/location = \$(\d+)/.exec(sql)?.[1]) - 1;
     expect(JSON.parse(String(params[locIdx]))).toEqual({ address: 'ул. 2' });
+  });
+
+  it('канал уведомлений из профиля не пишется: chat id в запросе не доходит до базы', async () => {
+    // Ревью 23.11: оператор вписывал любой id, и шлюз «канал до витрины»
+    // принимал его за подключённый Telegram. Канал привязывает только бот.
+    for (const sent of [-1, 0, 123456789, null]) {
+      queryMock.mockClear();
+      const res = await PATCH(patchReq({ phone: '+7 900', telegram_chat_id: sent, max_chat_id: sent }));
+      expect(res.status, String(sent)).toBe(200);
+      const [sql, params] = updateCall();
+      expect(sql, String(sent)).not.toMatch(/telegram_chat_id|max_chat_id/);
+      // Ни в одном параметре записи присланного id нет (в contacts — тоже).
+      expect(JSON.stringify(params)).not.toMatch(/telegram_chat_id|max_chat_id/);
+      if (typeof sent === 'number' && sent !== 0) expect(params).not.toContain(sent);
+    }
   });
 
   it('клиент профиля шлёт пустую строку, а не undefined', () => {
@@ -168,6 +205,114 @@ describe('завершение онбординга подаёт заявку (�
     expect(sql).not.toMatch(/profile_status/);
     expect(sql).not.toMatch(/applied_at/);
   });
+
+  it('повторное завершение настройки отклонённую заявку в очередь не возвращает', async () => {
+    // Вернуть её может только явная подача: иначе любое сохранение формы настройки
+    // молча ставило бы отклонённого обратно в очередь.
+    card.status = 'rejected';
+    await PATCH(patchReq({ complete_onboarding: true }));
+    const [sql] = updateCall();
+    expect(sql).not.toMatch(/profile_status = 'rejected'/);
+    expect(queryMock.mock.calls.some(([q]) => String(q).includes('operator_applications'))).toBe(false);
+  });
+});
+
+/**
+ * Слово владельца 23.11: «отклонённый оператор видит причину отказа и может
+ * подать заявку снова, как у гида». Дверь — та же, что правит профиль:
+ * владелец кабинета, флаг `submit_for_review`.
+ */
+describe('повторная подача после отказа (слово владельца 23.11)', () => {
+  const journalCalls = () => queryMock.mock.calls.filter(([sql]) => String(sql).includes('UPDATE operator_applications'));
+  const partnerUpdates = () => queryMock.mock.calls.filter(([sql]) => String(sql).startsWith('UPDATE partners'));
+
+  it('отклонённая заявка уходит на проверку: статус и время подачи — только из «отклонена», журнал снова ждёт', async () => {
+    card.status = 'rejected';
+    const res = await PATCH(patchReq({ submit_for_review: true }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, message: RESUBMITTED_TEXT, profile_status: 'pending' });
+    const [sql, params] = updateCall();
+    expect(sql).toMatch(/profile_status = CASE WHEN profile_status = 'rejected' THEN 'pending' ELSE profile_status END/);
+    expect(sql).toMatch(/applied_at = CASE WHEN profile_status = 'rejected' THEN NOW\(\) ELSE applied_at END/);
+    expect(sql).toMatch(/RETURNING profile_status$/);
+    // Причина прошлого отказа остаётся до следующего решения, как у гида.
+    expect(sql).not.toMatch(/profile_review_comment/);
+    expect(params.at(-1)).toBe('partner-op');
+    expect(journalCalls()).toHaveLength(1);
+    expect(journalCalls()[0][0]).toMatch(/SET status = 'pending' WHERE partner_id = \$1 AND status = 'rejected'/);
+    expect(journalCalls()[0][1]).toEqual(['partner-op']);
+  });
+
+  it.each([
+    ['pending', 'Заявка уже на проверке — дождитесь решения администратора'],
+    ['approved', 'Профиль уже одобрен — подавать заявку снова не нужно'],
+    ['none', 'Заявка ещё не подана — завершите настройку профиля, и она уйдёт на проверку'],
+    ['что-то новое', 'Статус заявки определить не удалось — попробуйте позже'],
+    [null, 'Статус заявки определить не удалось — попробуйте позже'],
+  ])('статус «%s»: подавать нечего — 409 словами, ни записи, ни журнала', async (status, words) => {
+    card.status = status;
+    const res = await PATCH(patchReq({ submit_for_review: true, phone: '+7 999' }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ success: false, error: words });
+    expect(partnerUpdates()).toHaveLength(0);
+    expect(journalCalls()).toHaveLength(0);
+  });
+
+  it('заявку решили между чтением и записью — 409, а не «отправлено»; журнал не тронут', async () => {
+    card.status = 'rejected';
+    card.after = 'approved';
+    const res = await PATCH(patchReq({ submit_for_review: true }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ success: false, error: RESUBMIT_RACE_TEXT });
+    expect(journalCalls()).toHaveLength(0);
+  });
+
+  it('журнал не обновился — заявка всё равно в очереди, отказ журнала в логе без данных', async () => {
+    card.status = 'rejected';
+    card.journalFails = true;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await PATCH(patchReq({ submit_for_review: true }));
+    expect(res.status).toBe(200);
+    expect(errors).toHaveBeenCalledWith('[hub/operator/profile] журнал заявок не обновлён, SQLSTATE', '57014');
+    errors.mockRestore();
+  });
+
+  it('вместе с правкой профиля: поля сохранены той же записью, что ставит заявку в очередь', async () => {
+    card.status = 'rejected';
+    const res = await PATCH(patchReq({ submit_for_review: true, description: 'Новое описание компании.' }));
+    expect(res.status).toBe(200);
+    const [sql, params] = updateCall();
+    expect(sql).toMatch(/description = \$\d+/);
+    expect(params).toContain('Новое описание компании.');
+    expect(partnerUpdates()).toHaveLength(1);
+  });
+
+  it('флаг — только настоящее true: строка и число — ошибка запроса; false — обычное сохранение', async () => {
+    card.status = 'rejected';
+    for (const flag of ['true', 1, {}]) {
+      const res = await PATCH(patchReq({ submit_for_review: flag }));
+      expect(res.status, JSON.stringify(flag)).toBe(422);
+    }
+    expect(partnerUpdates()).toHaveLength(0);
+    const plain = await PATCH(patchReq({ submit_for_review: false, phone: '1' }));
+    expect(await plain.json()).toEqual({ success: true, message: 'Профиль сохранён' });
+    expect(updateCall()[0]).not.toMatch(/profile_status/);
+    expect(journalCalls()).toHaveLength(0);
+  });
+
+  it('менеджер компании заявку не подаёт: дверь — владельца кабинета', async () => {
+    card.status = 'rejected';
+    seatMock.mockReturnValue('manager');
+    const res = await PATCH(patchReq({ submit_for_review: true }));
+    expect(res.status).toBe(403);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it('слова правила: подать можно только из «отклонена»; срок и исход не обещаны', () => {
+    expect(resubmitRefusal('rejected')).toBeNull();
+    for (const s of ['pending', 'approved', 'none', '', undefined, null, 42]) expect(resubmitRefusal(s), String(s)).not.toBeNull();
+    expect(RESUBMITTED_TEXT).not.toMatch(/\d|сутк|час|дн[яей]|одобр/i);
+  });
 });
 
 describe('статус Telegram-уведомлений — по реальному источнику (п.4)', () => {
@@ -192,14 +337,17 @@ describe('статус Telegram-уведомлений — по реальном
     expect(await tgStatus()).toEqual({ status: 'unknown', source: null });
   });
 
-  it('профиль и справка называют настоящий способ подключения — бота по ссылке /start link_', () => {
+  it('профиль выдаёт короткий код кабинета, а не ссылку человека /start link_', () => {
     const profile = read('app/hub/operator/profile/_ProfileClient.tsx');
-    expect(profile).toContain("fetch('/api/telegram/connect')");
-    expect(profile).toContain('/start link_');
+    expect(profile).toContain("fetch('/api/hub/operator/messenger-code'");
+    expect(profile).not.toContain("fetch('/api/telegram/connect')");
+    expect(profile).not.toContain('/start link_');
     const help = read('app/hub/operator/help/_OperatorHelpClient.tsx');
     expect(help).not.toMatch(/chat_id в контактах/);
-    expect(help).toContain('/start link_');
-    // Сама команда существует в вебхуке бота — справка не выдумывает.
+    expect(help).toContain('/start');
+    expect(help).not.toContain('/start link_');
+    // Привязка аккаунта человека остаётся в вебхуке — кабинет её больше не зовёт.
     expect(read('app/api/telegram/webhook/route.ts')).toMatch(/arg\.startsWith\('link_'\)/);
+    expect(read('app/api/telegram/webhook/route.ts')).toMatch(/normalizeBindCode\(arg\)/);
   });
 });

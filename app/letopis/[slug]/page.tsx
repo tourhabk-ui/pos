@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { chronicleHeading } from '@/lib/seo/h1-templates';
+import { pageContainer } from '@/lib/layout/page-width';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
@@ -71,8 +73,8 @@ export default async function ChronicleArticlePage({ params }: Props) {
       <Header />
       {/* px-4: ds-page даёт только отступ сверху, без полей текст на телефоне
           лежал вплотную к краю экрана (снимок 14.10, 390 px). */}
-      <main className="ds-page px-4 pt-20 pb-16">
-        <article className="max-w-2xl mx-auto">
+      <main className="ds-page pt-20 pb-16">
+        <article className={pageContainer('reading')}>
           <Link
             href="/letopis"
             className="inline-flex items-center gap-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] mb-6 transition-colors"
@@ -130,7 +132,8 @@ export default async function ChronicleArticlePage({ params }: Props) {
             className="text-4xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight mb-4"
             style={{ fontFamily: 'var(--font-playfair)' }}
           >
-            {a.title}
+            {/* У объекта со страницей парка — типизированный H1 (Сыщик 21.11, T4). */}
+            {chronicleHeading(a.title, a.parkSlugs)}
           </h1>
           <p className="text-lg text-[var(--text-secondary)] leading-relaxed mb-10">{a.lead}</p>
 

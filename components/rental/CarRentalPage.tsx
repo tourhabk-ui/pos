@@ -60,9 +60,12 @@ export function CarRentalPage({ rental }: { rental: RentalState }) {
               {/* Правило порядка — словами (§0): по алфавиту, одно для всех. */}
               <p className="text-xs text-[var(--text-muted)] mb-3">{RENTAL_ORDER_NOTE}</p>
               <div className="flex flex-col gap-4">
-                {rental.companies.map((c) => <RentalCompanyCard key={c.partnerId} company={c} />)}
+                {rental.companies.map((c, i) => <RentalCompanyCard key={c.partnerId} company={c} priority={i === 0} />)}
               </div>
             </>
+          ) : rental.pausedReturnsOn ? (
+            // Прокатчик есть, его прячет пауза (слово владельца 23.10), — не «прокатчиков нет».
+            <p className="text-sm text-[var(--text-secondary)]">Прокат вернётся на витрину {rental.pausedReturnsOn}.</p>
           ) : (
             <p className="text-sm text-[var(--text-secondary)]">Прокатчиков с прайсом пока нет.</p>
           )}

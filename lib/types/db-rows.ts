@@ -6,7 +6,7 @@
  * Use Number() / parseFloat() / parseInt() at the call site.
  */
 
-import type { TripDayPlan, TripParty, TripChoices } from '@/lib/trips/trip-schema';
+import type { TripDayPlan, TripParty, TripChoices, TripWarning } from '@/lib/trips/trip-schema';
 
 // ──────────────────────────────────────────────────────────
 // Generic helpers
@@ -162,8 +162,13 @@ export interface BookingAdminRow {
   created_at: Date;
   updated_at: Date;
   tour_name: string;
-  user_name: string;
-  user_email: string;
+  user_name: string | null;
+  user_email: string | null;
+  booking_day?: string | null;
+  created_at_utc?: string;
+  tourist_name?: string | null;
+  tourist_email?: string | null;
+  tourist_phone?: string | null;
 }
 
 // ──────────────────────────────────────────────────────────
@@ -462,10 +467,16 @@ export interface TourBookCheckRow {
 export interface TourCheckRow {
   id: string;
   name: string;
-  max_group_size: number;
-  min_group_size: number;
+  /** max_participants; драйвер может отдать строкой, не записано — null */
+  max_group_size: number | string | null;
+  min_group_size: number | string | null;
   price: string;
   is_active: boolean;
+  season_start?: string | null;
+  season_end?: string | null;
+  duration_type?: string | null;
+  duration_hours?: string | number | null;
+  multi_day_count?: number | string | null;
 }
 
 /** Date-series availability row from CTE query */
@@ -1388,6 +1399,8 @@ export interface PartnerSiteTourRow extends OperatorPageTourRow {
   not_included: string[] | null;
   min_participants: number | null;
   max_participants: number | null;
+  /** operator_tours.group_size_unlimited (1342): группа тура не ограничена. Нет поля — FALSE. */
+  group_size_unlimited?: boolean | null;
 }
 
 /** Строка снимка официального реестра (official_registry_operators, migration 742) */
@@ -1447,10 +1460,17 @@ export interface UserTripRow {
   flight_arrival_time: string | null;
   flight_departure_time: string | null;
   needs_airport_transfer: boolean;
+  /** Просил жильё / машину напрокат; null — не записано, поездка до 07.11 (миграция 1397). */
+  needs_lodging: boolean | null;
+  needs_car: boolean | null;
   /** Состав и уровень плана; null — поездка сохранена до 09.10 (миграция 1191). */
   party: TripParty | null;
   /** Выбранные жильё и трансфер, снимок на день сохранения; null — не выбирали (миграция 1193). */
   choices: TripChoices | null;
+  /** Предупреждения плана снимком на день сохранения; null — не записано (миграция 1397). */
+  warnings: TripWarning[] | null;
+  /** Открыта ли ссылка для близких (миграция 664); закрыть — DELETE /api/trips/[id]/share. */
+  is_public: boolean;
   deleted_at: Date | null;
   created_at: Date;
   updated_at: Date;
@@ -1636,4 +1656,71 @@ export interface OperatorChatDateProposalRow {
   created_at: Date;
   expires_at: Date;
   used_at: Date | null;
+}
+
+/**
+ * partner_chat_actions — действие кнопкой из чата кабинета (MAX, Telegram):
+ * бронь своего тура в два шага (миграция 1346, lib/bookings/chat-owner-action).
+ * BIGINT `chat_id` приходит строкой.
+ */
+export interface PartnerChatActionRow {
+  id: string;
+  partner_id: string;
+  channel: 'max' | 'telegram';
+  chat_id: string;
+  subject_kind: 'booking' | 'lead';
+  /** id брони (цифры) или заявки (uuid). */
+  subject_id: string;
+  action: 'confirm' | 'cancel' | 'complete' | 'no_show' | 'contacted' | 'qualified' | 'converted' | 'lost';
+  /**
+   * Причина отклонения брони для туриста; только у action = 'cancel'. О нём:
+   * удаление его аккаунта заменяет её подписью ERASED_REASON (lib/account/erase).
+   */
+  reason: string | null;
+  status: 'awaiting_reason' | 'ready' | 'running' | 'done' | 'refused' | 'cancelled' | 'superseded';
+  /** Итог — только у done и refused. */
+  outcome: unknown;
+  created_at: Date;
+  expires_at: Date;
+  used_at: Date | null;
+}
+
+/**
+ * agent_request_notify — подписка внешнего агента на изменения заявки
+ * (миграция 1348, lib/mcp/request-notify). Адрес и ключ подписи —
+ * шифртекст, привязанный к `ref` (encryptBound); открыт только хост.
+ * `last_*` — последний доставленный снимок без ПД (тур — из каталога).
+ */
+export interface AgentRequestNotifyRow {
+  id: string;
+  key_id: string;
+  /** Номер подписки для агента: nr_ + base64url. */
+  ref: string;
+  /** NULL после отключения. */
+  url_enc: string | null;
+  url_host: string;
+  /** NULL после отключения. */
+  secret_enc: string | null;
+  created_at: Date;
+  expires_at: Date;
+  baseline_at: Date | null;
+  last_state: string | null;
+  last_date: string | null;
+  last_alt_date: string | null;
+  last_tour: string | null;
+  last_participants: number | null;
+  last_fingerprint: string | null;
+  last_body_sha256: string | null;
+  last_delivered_at: Date | null;
+  delivered_count: number;
+  attempts: number;
+  next_attempt_at: Date | null;
+  last_attempt_at: Date | null;
+  /** Начало текущей серии неудач; NULL — серии нет. */
+  failing_since: Date | null;
+  /** Машинный код исхода: http_503, timeout, tls, dns_failed, address_refused… Без адреса. */
+  last_error: string | null;
+  claimed_until: Date | null;
+  disabled_at: Date | null;
+  disabled_reason: 'gone' | 'rejected' | 'undeliverable' | 'expired' | 'undecryptable' | null;
 }

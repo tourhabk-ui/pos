@@ -1,0 +1,407 @@
+{
+  "note": "20.11. Треки утверждённых маршрутов природных парков «Вулканы Камчатки» (страница «Туристические маршруты») — в очередь треков (route_track_imports) через публичный приём /api/field-check/track. Режим ingest ничего не применяет: записи ложатся со статусом pending. Применение к маршруту — режимом apply, сухой прогон по умолчанию. Прогон 2 (20.11): сухое применение 30 записей — все 200, старшинство источников замену разрешает. Прогон 3 (20.11): запись 13 треков на 18 маршрутов — только сплошные (разрывы до ~60 м), плотные (от 158 точек) и с длиной, близкой к нашей. Отложены: «Авачинский — Центральный» (разрывы 10–19 км: в файле несколько треков), «Восхождение на Авачинский вулкан» (разрыв 5,4 км), «Радыгино — Центральный» (115 км — длину не с чем сверить), «Вулкашики» (отдельная точка в 8,6 км от трека), «Ичинский вулкан» (заменил бы уже загруженный KML), «Вулкан Вилючинский», «Вилючинский водопад», «Экструзия Верблюд», «Центральный — Таловские источники» зимний (10–67 точек: тоньше линии, что стоит сейчас или чертежа), зимний маршрут к озеру Зелёному (трек летний). Прогон 4: повтор прогона 3 — тот ответил dry_run:true у всех 18 (в workflow «.dry_run // true» превращал false в true); выражение исправлено.",
+  "run": 4,
+  "why": "Слово владельца 20.11: «Треки парка как линии» — только у маршрутов, сверенных с утверждёнными (миграция 1468).",
+  "mode": "apply",
+  "source_page": "https://vulcanikamchatki.ru/v_pomow_gostyu/nomera_marshrutov/",
+  "trip_tag": "park-vulcanikamchatki",
+  "ingest": [
+    {
+      "park": "nalychevo",
+      "title": "Пиначево — Центральный",
+      "seasons": [
+        "summer",
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/1_pinachevo-central_nyj.zip"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Авачинский — Центральный",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/2_avachinskij-central_nyj.zip"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Пятая стройка — Центральный",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/5-ya_strojka_-_central_nyj.7z"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Центральный — Таловские источники — вулкан Дзендзур",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/3_talovskie-dzendzur.zip"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Центральный — Таловские источники",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/central_nyj_-_talovskie.zip"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Центральный — Аагские нарзаны",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/anyconv_com_tsentr-aagskie-shumninskie.7z"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Центральный — Аагские нарзаны",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/central_nyj_agskie.7z"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Экструзия Верблюд",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/6_k_ekstruzii_verblyud.zip"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Восхождение на Авачинский вулкан",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/7_voshozhdenie_na_avachinskij_vulkan.zip"
+    },
+    {
+      "park": "nalychevo",
+      "title": "На Авачинский перевал и экструзию Верблюд: зимний",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/na_pereval_i_verblyud_-_tropa_i_ob_ekty.7z"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Радыгино — Центральный",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/4_radygino_central_nyj.zip"
+    },
+    {
+      "park": "nalychevo",
+      "title": "Река Налычева — Река Островная: Транзитный",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/kalagir_tranzit.7z"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Пионерская сопка",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/1_bp_pionerskaya_sopka.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Белые скалы",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/2_bp_belye_skaly.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Тупикин ключ",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/3_bp_tupikin_klyuch.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Ручей Черемшанка",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/4_bp_cheremshanka.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Озеро Икар",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/5_bp_ikar.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Черный замок",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/6_bp_chyornyj_zamok.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Озеро Илмаган",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/7_bp_ilmagan.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Вулкашики",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/8_bp_vulkashiki.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Вулкашики",
+      "seasons": [
+        "winter",
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2022/12/gps/8_bp_vulkashiki_gpx.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Вулкан Дыгерен-Олегенде",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/10_bp_dygeren-olengende.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Озеро Галямаки",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/11_bp_galyamaki_leto.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Озеро Галямаки",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2022/12/gps/galyamaki_zim_cherez_krasnuyu_sop_1.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Димшиканский кордон",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/12_bp_dimshikanskij.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Димшиканский кордон",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2022/12/gps/12_bp_dimshikanskij_gpx.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Ичинский вулкан",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/14_bp_ichinskij_k_dal_nij.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Каньон сноубордистов",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/13_bp_kan_on_snoubordistov.zip"
+    },
+    {
+      "park": "bystrinskiy",
+      "title": "Каньон сноубордистов",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/kan_on_snoubordistov_1.7z"
+    },
+    {
+      "park": "vilyuchinsky",
+      "title": "Восхождение на вулкан Вилючинский",
+      "seasons": [
+        "all"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/2_trek_voshozhdenie_vilyuchinskij.zip"
+    },
+    {
+      "park": "vilyuchinsky",
+      "title": "Вилючинский водопад",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2024/gpx/1_trek_vilyuchinskij_vodopad.zip"
+    },
+    {
+      "park": "vilyuchinsky",
+      "title": "Вилючинский водопад",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/vilyuchinskij_vodopad.7z"
+    },
+    {
+      "park": "vilyuchinsky",
+      "title": "К озеру Тополовому",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/snegohodnyj_ozero_topolovoe.7z"
+    },
+    {
+      "park": "vilyuchinsky",
+      "title": "К озеру Зелёному",
+      "seasons": [
+        "winter"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/snegohodnyj_ozero_zelenoe.7z"
+    },
+    {
+      "park": "vilyuchinsky",
+      "title": "К озеру Зелёному",
+      "seasons": [
+        "summer"
+      ],
+      "track_url": "https://www.vulcanikamchatki.ru/files/2025/gpx/3_trek_ozero_zelenoe.zip"
+    }
+  ],
+  "apply": [
+    {
+      "id": "0bf1a1fa-8e48-49e3-9310-499deb3f154d",
+      "route_slug": "visitkamchatka-pinachevo-centre",
+      "dry_run": false,
+      "label": "Пиначево — Центральный (summer,winter) → visitkamchatka-pinachevo-centre; 1187 точек, 37.83 км"
+    },
+    {
+      "id": "0bf1a1fa-8e48-49e3-9310-499deb3f154d",
+      "route_slug": "marshrut-pinachevo-tsentralnyy-25f624cb",
+      "dry_run": false,
+      "label": "Пиначево — Центральный (summer,winter) → marshrut-pinachevo-tsentralnyy-25f624cb; 1187 точек, 37.83 км",
+      "reapply": true
+    },
+    {
+      "id": "bb1ad1f1-d2eb-4715-bcde-cb76a52eaa69",
+      "route_slug": "visitkamchatka-talov-ist",
+      "dry_run": false,
+      "label": "Центральный — Таловские источники — вулкан Дзендзур (summer) → visitkamchatka-talov-ist; 158 точек, 11.11 км"
+    },
+    {
+      "id": "daea8b10-23b8-46d0-9bbf-fce72b02701e",
+      "route_slug": "sopka-pionerskaya",
+      "dry_run": false,
+      "label": "Пионерская сопка (summer) → sopka-pionerskaya; 747 точек, 4.16 км"
+    },
+    {
+      "id": "5b8b44dd-318f-47af-b77a-c96d5d57e6bd",
+      "route_slug": "belye-skaly-marshrut",
+      "dry_run": false,
+      "label": "Белые скалы (summer) → belye-skaly-marshrut; 589 точек, 4.49 км"
+    },
+    {
+      "id": "5a1255bf-72fd-4814-bcf2-622f7730ed3b",
+      "route_slug": "visitkamchatka-tupikin",
+      "dry_run": false,
+      "label": "Тупикин ключ (summer) → visitkamchatka-tupikin; 542 точек, 4.43 км"
+    },
+    {
+      "id": "5a1255bf-72fd-4814-bcf2-622f7730ed3b",
+      "route_slug": "eko-tropa-tupikin-klyuch-2",
+      "dry_run": false,
+      "label": "Тупикин ключ (summer) → eko-tropa-tupikin-klyuch-2; 542 точек, 4.43 км",
+      "reapply": true
+    },
+    {
+      "id": "bc061fad-0c1c-4a7b-9692-fd274ab8dca2",
+      "route_slug": "visitkamchatka-cheremshanka",
+      "dry_run": false,
+      "label": "Ручей Черемшанка (summer) → visitkamchatka-cheremshanka; 282 точек, 5.21 км"
+    },
+    {
+      "id": "bc061fad-0c1c-4a7b-9692-fd274ab8dca2",
+      "route_slug": "eko-tropa-cheremshanka",
+      "dry_run": false,
+      "label": "Ручей Черемшанка (summer) → eko-tropa-cheremshanka; 282 точек, 5.21 км",
+      "reapply": true
+    },
+    {
+      "id": "238657ed-95b2-48e0-94e6-f1a6be2111ca",
+      "route_slug": "visitkamchatka-chernyi-zamok",
+      "dry_run": false,
+      "label": "Черный замок (summer) → visitkamchatka-chernyi-zamok; 1957 точек, 12.62 км"
+    },
+    {
+      "id": "238657ed-95b2-48e0-94e6-f1a6be2111ca",
+      "route_slug": "skala-chernyj-zamok-marshrut",
+      "dry_run": false,
+      "label": "Черный замок (summer) → skala-chernyj-zamok-marshrut; 1957 точек, 12.62 км",
+      "reapply": true
+    },
+    {
+      "id": "676570b3-80d4-4a22-89c5-373d17f55ba3",
+      "route_slug": "ozero-ilmagan-marshrut",
+      "dry_run": false,
+      "label": "Озеро Илмаган (summer) → ozero-ilmagan-marshrut; 2822 точек, 19.55 км"
+    },
+    {
+      "id": "41d5d832-c702-45cf-8a75-e4553b778114",
+      "route_slug": "visitkamchatka-volcano-dygeren",
+      "dry_run": false,
+      "label": "Вулкан Дыгерен-Олегенде (summer) → visitkamchatka-volcano-dygeren; 962 точек, 22.77 км"
+    },
+    {
+      "id": "41d5d832-c702-45cf-8a75-e4553b778114",
+      "route_slug": "gora-dygeren-olengende-marshrut",
+      "dry_run": false,
+      "label": "Вулкан Дыгерен-Олегенде (summer) → gora-dygeren-olengende-marshrut; 962 точек, 22.77 км",
+      "reapply": true
+    },
+    {
+      "id": "c7000b80-63de-4a92-86fc-dd9f9b69de44",
+      "route_slug": "ozero-galyamaki-marshrut",
+      "dry_run": false,
+      "label": "Озеро Галямаки (summer) → ozero-galyamaki-marshrut; 6660 точек, 36.08 км"
+    },
+    {
+      "id": "d10331d5-b5c7-4ff1-b44c-513dae9c0cb1",
+      "route_slug": "dimshikanskij-kordon-marshrut",
+      "dry_run": false,
+      "label": "Димшиканский кордон (summer) → dimshikanskij-kordon-marshrut; 496 точек, 10.59 км"
+    },
+    {
+      "id": "0b6b5c31-c564-46c2-9804-d7be73461617",
+      "route_slug": "kanon-snoubordistov-marshrut",
+      "dry_run": false,
+      "label": "Каньон сноубордистов (summer) → kanon-snoubordistov-marshrut; 446 точек, 9.03 км"
+    },
+    {
+      "id": "5f3cbb39-25db-4022-9725-8d8cd5ab9b71",
+      "route_slug": "ozero-zelenoe-marshrut",
+      "dry_run": false,
+      "label": "К озеру Зелёному (summer) → ozero-zelenoe-marshrut; 572 точек, 4.86 км"
+    }
+  ]
+}

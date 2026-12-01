@@ -12,7 +12,12 @@ import MaxLoginButton from './_MaxLoginButton';
 import { loadReferral, forgetReferral } from '@/lib/referral/link';
 import { safePartnerOAuthReturn } from '@/lib/crm/partner-oauth-public';
 import { safeTeamJoinReturn } from '@/lib/operators/team-join-path';
+import { safePlannerReturn } from '@/lib/planner/login-gate';
 import { validatePassword, PASSWORD_RULE_HINT } from '@/lib/auth/password-rule';
+import { agentRoleOpen } from '@/lib/auth/agent-role';
+import { registerRoleFromSearch } from '@/lib/auth/register-link';
+import { OfferAcceptCheckbox } from '@/components/legal/OfferAcceptCheckbox';
+import { OFFER_REQUIRED_TEXT, offerRequiredFor } from '@/lib/legal/offer';
 
 type Mode = 'login' | 'register';
 type UserType = 'tourist' | 'partner';
@@ -20,7 +25,10 @@ type UserType = 'tourist' | 'partner';
 const PARTNER_ROLES = [
   { id: 'operator', label: 'Туроператор',       desc: 'Организация туров' },
   { id: 'guide',    label: 'Гид',               desc: 'Проведение экскурсий' },
-  { id: 'transfer', label: 'Трансфер',          desc: 'Перевозка туристов' },
+  { id: 'transfer', label: 'Трансфер',          desc: 'Машина с водителем под заказ' },
+  // Прокат автомобилей (23.11): машина без водителя — не трансфер и не
+  // прокат снаряжения. Кабинет — раздел «Прокат» кабинета перевозчика.
+  { id: 'cars',     label: 'Прокат автомобилей', desc: 'Машины без водителя' },
   { id: 'agent',    label: 'Агент',             desc: 'Продажа туров' },
   { id: 'stay',     label: 'Владелец жилья',    desc: 'Отели и гостевые дома' },
   { id: 'gear',     label: 'Прокат снаряжения', desc: 'Аренда снаряжения' },
@@ -34,10 +42,12 @@ export default function AuthPageClient() {
   const { signIn, completeMfaSignIn } = useAuth();
 
   const [mode, setMode] = useState<Mode>('login');
+  const [userType, setUserType] = useState<UserType>('tourist');
+  const [partnerRoles, setPartnerRoles] = useState<string[]>([]);
   // Куда вернуть после входа. Узко: экран согласия OAuth MCP партнёра
-  // (подключение Claude к CRM) и страница приглашения в команду оператора
-  // (CRM 2г) — открытого перенаправления быть не может, всё прочее ведёт в
-  // кабинет, как раньше.
+  // (подключение Claude к CRM), страница приглашения в команду оператора
+  // (CRM 2г) и планер (с 14.11 он открывается только после входа) —
+  // открытого перенаправления быть не может, всё прочее ведёт в кабинет.
   const [returnTo, setReturnTo] = useState<string | null>(null);
   // /auth/login?mode=register — прямая дорога к регистрации аккаунта (с
   // /register, где регистрируют маршрут в МЧС, #1780). Читается после
@@ -45,10 +55,17 @@ export default function AuthPageClient() {
   useEffect(() => {
     const search = new URLSearchParams(window.location.search);
     if (search.get('mode') === 'register') setMode('register');
+    // Страница роли (/guides/join, /stays/join, /transfers/join) ведёт сюда
+    // с выбранным направлением: «Партнёр» и роль уже отмечены, человеку не
+    // надо искать свой пункт. Роль — из закрытого списка; проверяет её сервер.
+    const linkRole = registerRoleFromSearch(window.location.search);
+    if (linkRole) {
+      setUserType('partner');
+      setPartnerRoles([linkRole]);
+    }
     const next = search.get('next');
-    setReturnTo(safePartnerOAuthReturn(next) ?? safeTeamJoinReturn(next));
+    setReturnTo(safePartnerOAuthReturn(next) ?? safeTeamJoinReturn(next) ?? safePlannerReturn(next));
   }, []);
-  const [userType, setUserType] = useState<UserType>('tourist');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -63,8 +80,9 @@ export default function AuthPageClient() {
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [partnerRoles, setPartnerRoles] = useState<string[]>([]);
   const [pdConsent, setPdConsent] = useState(false);
+  // Отметка «принимаю оферту» — только партнёру, который сторона оферты (этап 5).
+  const [offerAccepted, setOfferAccepted] = useState(false);
   // Ошибка регистрации у своего поля + ссылка на блок ошибки у кнопки. Общая
   // плашка сверху формы на телефоне уезжала за экран: «Зарегистрироваться»
   // жали, сервер отвечал 400, а человек видел, что «ничего не происходит».
@@ -181,6 +199,12 @@ export default function AuthPageClient() {
       setLoading(false);
       return;
     }
+    const needsOffer = userType === 'partner' && offerRequiredFor(partnerRoles);
+    if (needsOffer && !offerAccepted) {
+      showRegisterError(OFFER_REQUIRED_TEXT);
+      setLoading(false);
+      return;
+    }
 
     try {
       // Код приглашения, пойманный при входе на сайт (ReferralCapture). До этой
@@ -202,6 +226,8 @@ export default function AuthPageClient() {
           roles: userType === 'tourist' ? ['tourist'] : partnerRoles,
           referralCode: referralCode ?? undefined,
           pd_consent: true,
+          // Состояние галочки, а не литерал: сервер проверяет пришедшее.
+          ...(needsOffer ? { offer_accepted: offerAccepted } : {}),
         }),
       });
 
@@ -235,7 +261,7 @@ export default function AuthPageClient() {
       // Полная загрузка, а не router.push: AuthContext держит user=null и
       // закэшированное «гость» — клиентский переход приводил в кабинет, и
       // его страж тут же отправлял на /auth/login?from=… (20.10, прод).
-      window.location.assign(safeTeamJoinReturn(returnTo) ?? ROLE_HUB[primaryRole] ?? '/hub/tourist');
+      window.location.assign(safeTeamJoinReturn(returnTo) ?? safePlannerReturn(returnTo) ?? ROLE_HUB[primaryRole] ?? '/hub/tourist');
     } catch (err) {
       showRegisterError(
         err instanceof TypeError
@@ -265,6 +291,15 @@ export default function AuthPageClient() {
     resetForm();
   };
 
+  // Вход через MAX/Telegram (03.11): полная загрузка, а не router.push —
+  // AuthContext держит user=null и закэшированное «гость», и страж кабинета
+  // (HubLayout) тут же возвращал на /auth/login: вход «не происходил», хотя
+  // сессия уже выдана. Тот же приём, что у регистрации (#2622). И в кабинет
+  // своей роли, а не всегда туриста.
+  const goToCabinet = (role: string | undefined) => {
+    window.location.assign(returnTo ?? (role ? ROLE_HUB[role] : undefined) ?? '/hub/tourist');
+  };
+
   const handleTelegramAuth = async (tgUser: TelegramUser) => {
     setLoading(true);
     setError('');
@@ -279,7 +314,7 @@ export default function AuthPageClient() {
 
       const userData = { ...result.data, preferences: {}, createdAt: new Date(), updatedAt: new Date() };
       localStorage.setItem('user', JSON.stringify(userData));
-      router.push(returnTo ?? '/hub/tourist');
+      goToCabinet(result.data?.role);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка входа через Telegram');
     } finally {
@@ -291,7 +326,7 @@ export default function AuthPageClient() {
     // Статус-эндпоинт уже выдал JWT + куку — осталось сохранить профиль и увести в ЛК.
     const userData = { ...maxUser, preferences: {}, createdAt: new Date(), updatedAt: new Date() };
     localStorage.setItem('user', JSON.stringify(userData));
-    router.push(returnTo ?? '/hub/tourist');
+    goToCabinet(maxUser.role);
   };
 
   return (
@@ -447,6 +482,7 @@ export default function AuthPageClient() {
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
+                aria-pressed={userType === 'tourist'}
                 onClick={() => setUserType('tourist')}
                 className={`flex flex-col items-center gap-2 p-4 rounded-lg border transition-colors ${
                   userType === 'tourist'
@@ -463,6 +499,7 @@ export default function AuthPageClient() {
 
               <button
                 type="button"
+                aria-pressed={userType === 'partner'}
                 onClick={() => setUserType('partner')}
                 className={`flex flex-col items-center gap-2 p-4 rounded-lg border transition-colors ${
                   userType === 'partner'
@@ -483,12 +520,15 @@ export default function AuthPageClient() {
               <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg p-4">
                 <p className="text-xs text-[var(--text-muted)] mb-3">Выберите направления деятельности</p>
                 <div className="grid grid-cols-2 gap-2">
-                  {PARTNER_ROLES.map(role => {
+                  {/* Агента нет, пока роль заморожена (#3212): сервер такую
+                      регистрацию всё равно отклонит, а пункт обещал бы её. */}
+                  {PARTNER_ROLES.filter(role => role.id !== 'agent' || agentRoleOpen()).map(role => {
                     const selected = partnerRoles.includes(role.id);
                     return (
                       <button
                         key={role.id}
                         type="button"
+                        aria-pressed={selected}
                         onClick={() => toggleRole(role.id)}
                         className={`flex items-center gap-2 p-2.5 rounded-md border text-left transition-colors ${
                           selected
@@ -630,6 +670,11 @@ export default function AuthPageClient() {
                   в соответствии с 152-ФЗ
                 </span>
               </label>
+
+              {/* Оферта — партнёру, чьи услуги платформа размещает (этап 5 плана готовности) */}
+              {userType === 'partner' && offerRequiredFor(partnerRoles) && (
+                <OfferAcceptCheckbox checked={offerAccepted} onChange={setOfferAccepted} id="register-offer-accept" required />
+              )}
 
               {error && (
                 <div

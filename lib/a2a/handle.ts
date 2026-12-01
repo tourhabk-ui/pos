@@ -18,8 +18,14 @@
  *
  * Чего нет и что сказано вслух: потока (SendStreamingMessage, SubscribeToTask
  * → UnsupportedOperationError), push-уведомлений (→
- * PushNotificationNotSupportedError), списка задач (анонимному клиенту чужие
- * задачи не отдаются → UnsupportedOperationError), расширенной карточки.
+ * PushNotificationNotSupportedError), расширенной карточки.
+ *
+ * ListTasks (раздел 3.1.4: «только задачи, видимые клиенту») отвечает пустым
+ * списком: клиенты анонимны, и задачи, видимой одному клиенту и не видимой
+ * другому, здесь нет — задача читается только по своему id (GetTask). Чужих
+ * задач список не отдаёт ни при каком фильтре (слово владельца 25.11). До
+ * 25.11 здесь был отказ UnsupportedOperation, и проверка A2A считала его
+ * провалом пяти требований.
  * CancelTask у завершённой задачи — TaskNotCancelableError: задачи здесь
  * рождаются уже завершёнными.
  *
@@ -34,8 +40,11 @@ import { randomUUID } from 'node:crypto';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import type { AgentAnswer } from './chat';
 import type { A2ATaskStore, ChatTurn, TaskLookup } from './task-store';
+import { safeRejectCode } from './reject-reason';
+import { toolNameIsQuestion } from '@/lib/mcp/unknown-tool';
+import { nonIdentifierKind } from '@/lib/mcp/call-log';
 import {
-  a2aError, encodeSendMessageResult, encodeTask, readSendMessageParams, readTaskIdParams,
+  a2aError, encodeSendMessageResult, encodeTask, readListTasksParams, readSendMessageParams, readTaskIdParams,
   TERMINAL_STATES,
   type A2AError, type A2AOperation, type A2AVersion, type InboundPart, type OutMessage, type OutPart, type TaskRecord, type TaskState,
 } from './wire';
@@ -64,6 +73,21 @@ export function readToolCall(parts: InboundPart[]): ToolCallPart | null {
   for (const p of parts) {
     if (p.kind === 'data' && typeof p.data.tool === 'string' && p.data.tool.trim() !== '') {
       return { tool: p.data.tool.trim().slice(0, 80), arguments: p.data.arguments ?? {} };
+    }
+  }
+  return null;
+}
+
+/**
+ * Вопрос словами в поле `tool` DataPart (21.11, слово владельца «го
+ * карт-бланш»): текст целиком, не обрезанный до 80 знаков имени. null — в
+ * поле имя (живое, алиас или просто неизвестное), а не вопрос.
+ */
+export function readToolPhrase(parts: InboundPart[]): string | null {
+  for (const p of parts) {
+    if (p.kind === 'data' && typeof p.data.tool === 'string' && p.data.tool.trim() !== '') {
+      const raw = p.data.tool.trim();
+      return toolNameIsQuestion(raw) ? raw : null;
     }
   }
   return null;
@@ -136,11 +160,20 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
 
   const contextId = message.contextId ?? ids();
   const taskId = ids();
-  const call = readToolCall(message.parts);
+  // Вопрос словами вместо имени инструмента (панель 20.11: 18 «не-идентификаторов»
+  // за день) — не отказ, а тот же разговор, что у TextPart. Род («фраза»,
+  // «не латиница») — в metadata задачи и оттуда в журнал A2A; текст — нет.
+  const phrase = readToolPhrase(message.parts);
+  const call = phrase ? null : readToolCall(message.parts);
 
   if (call) {
     const outcome = await deps.executors.runTool(call.tool, call.arguments);
     const metadata = { input: 'tool', tool: call.tool };
+    // Причина отказа — кодом рядом с видом входа (13.11): агент чинит запрос по
+    // коду, а журнал A2A называет причину, не читая текст (lib/a2a/reject-reason).
+    // Код проходит ту же проверку вида, что перед записью в журнал: в metadata
+    // задачи тоже не попадёт ни слов агента, ни значения аргумента.
+    const rejected = (reason: string) => ({ ...metadata, reason });
     let task: TaskRecord;
     switch (outcome.kind) {
       case 'ok': {
@@ -153,11 +186,13 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
         break;
       }
       case 'unknown_tool':
-        task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.message, extra: outcome.data, metadata });
+        task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.message, extra: outcome.data, metadata: rejected('unknown_tool') });
         break;
       case 'refused':
+        task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.text, metadata: rejected(safeRejectCode(outcome.code) ?? 'refused') });
+        break;
       case 'rate_limited':
-        task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.text, metadata });
+        task = makeTask({ ids, now, id: taskId, contextId, state: 'rejected', text: outcome.text, metadata: rejected('rate_limited') });
         break;
       case 'failed':
         task = makeTask({ ids, now, id: taskId, contextId, state: 'failed', text: outcome.text, metadata });
@@ -167,16 +202,18 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
     return { ok: true, result: encodeSendMessageResult(task, ctx.version, historyLength) };
   }
 
-  const text = readText(message.parts);
+  const plain = readText(message.parts);
+  const text = phrase ? [phrase, plain].filter((x, i, xs) => x && xs.indexOf(x) === i).join('\n') : plain;
   if (!text) {
     const hasFile = message.parts.some((p) => p.kind === 'file');
     return { ok: false, error: a2aError(hasFile ? 'ContentTypeNotSupported' : 'InvalidParams', hasFile ? FILES_NOT_ACCEPTED : EMPTY_MESSAGE) };
   }
   const answer = await deps.executors.chat(text, await deps.store.historyFor(contextId), contextId);
-  const metadata = { input: 'text' };
+  const metadata: Record<string, unknown> = phrase ? { input: 'text', tool_kind: nonIdentifierKind(phrase) } : { input: 'text' };
+  // Отказ текстовому вопросу один — лимит на адрес (app/api/a2a/_shared).
   const task = answer.ok
     ? makeTask({ ids, now, id: taskId, contextId, state: 'completed', text: answer.text, metadata })
-    : makeTask({ ids, now, id: taskId, contextId, state: answer.rejected ? 'rejected' : 'failed', text: answer.text, metadata });
+    : makeTask({ ids, now, id: taskId, contextId, state: answer.rejected ? 'rejected' : 'failed', text: answer.text, metadata: answer.rejected ? { ...metadata, reason: answer.reason ?? 'rate_limited' } : metadata });
   if (answer.ok) await deps.store.remember(contextId, [{ role: 'user', content: text }, { role: 'assistant', content: answer.text }]);
   await deps.store.put(task);
   return { ok: true, result: encodeSendMessageResult(task, ctx.version, historyLength) };
@@ -204,10 +241,13 @@ export async function handleA2A(
       const found = lookupResult(await deps.store.get(read.id), read.id);
       if (!found.ok) return found;
       const { state } = found.task;
-      return { ok: false, error: a2aError('TaskNotCancelable', `Задача ${read.id} уже завершена (${state}): отменять нечего.`, { taskId: read.id, state }) };
+      return { ok: false, error: a2aError('TaskNotCancelable', `Задача ${read.id} уже завершена (${state}): отменять нечего. CancelTask отменяет задачу A2A, а не заявку: заявку на тур отменяет инструмент change_request по её ключу.`, { taskId: read.id, state }) };
     }
-    case 'ListTasks':
-      return { ok: false, error: a2aError('UnsupportedOperation', 'Список задач анонимному клиенту не отдаётся: задачи читаются по id (GetTask).') };
+    case 'ListTasks': {
+      const read = readListTasksParams(params);
+      if (!read.ok) return { ok: false, error: a2aError('InvalidParams', read.reason) };
+      return { ok: true, result: { tasks: [], nextPageToken: '', pageSize: read.pageSize, totalSize: 0 } };
+    }
     case 'SendStreamingMessage':
     case 'SubscribeToTask':
       return { ok: false, error: a2aError('UnsupportedOperation', 'Поток не поддерживается (capabilities.streaming = false): используйте SendMessage — ответ приходит целиком.') };
@@ -215,7 +255,7 @@ export async function handleA2A(
     case 'GetTaskPushNotificationConfig':
     case 'ListTaskPushNotificationConfigs':
     case 'DeleteTaskPushNotificationConfig':
-      return { ok: false, error: a2aError('PushNotificationNotSupported', 'Push-уведомления не поддерживаются (capabilities.pushNotifications = false): задача завершается в ответе на SendMessage.') };
+      return { ok: false, error: a2aError('PushNotificationNotSupported', 'Push-уведомления задач не поддерживаются (capabilities.pushNotifications = false): задача завершается в ответе на SendMessage. Об изменении самой заявки — необязательный notify_url в аргументах пишущего инструмента: подписанный POST по Standard Webhooks.') };
     case 'GetExtendedAgentCard':
       return { ok: false, error: a2aError('UnsupportedOperation', 'Расширенной карточки нет (capabilities.extendedAgentCard = false): всё — в /.well-known/agent-card.json.') };
   }

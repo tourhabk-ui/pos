@@ -33,7 +33,11 @@ export const INTEREST_WORDS: Record<string, string> = {
   'медвед': 'bears',
   'вертолет': 'helicopter', 'вертолёт': 'helicopter',
   'термал': 'thermal', 'источник': 'thermal',
-  'треккинг': 'trekking', 'поход': 'trekking',
+  // «трекинг» с одной «к» (разбор планера 14.11): так пишут люди, и так
+  // переводит MCP hiking, trekking и 徒步 — словарь его не знал, и план
+  // уходил в классику. «Сплав» и «рафтинг» — сплав по реке (river).
+  'треккинг': 'trekking', 'трекинг': 'trekking', 'поход': 'trekking',
+  'сплав': 'river', 'рафтинг': 'river',
   'море': 'boat_trip', 'морск': 'boat_trip', 'океан': 'boat_trip', 'катер': 'boat_trip',
   'гейзер': 'geyser',
   'снегоход': 'snowmobile',
@@ -51,4 +55,19 @@ export function parseInterestWords(raw: string): string[] {
     if (text.includes(word)) found.add(key);
   }
   return [...found];
+}
+
+/**
+ * Текст без слов, уже разобранных словарём (#3199, Б23). Второй словарь
+ * (`parseInterestsFromText`, подбор маршрутов) читает «вулкан», «гора»,
+ * «маршрут» как треккинг. Читая тот же текст целиком, он добавлял
+ * непрошенный треккинг к «вулканам» — план вёз на восхождение того, кто
+ * просил посмотреть. Ему отдаётся только то, чего этот словарь не понял.
+ */
+export function withoutInterestWords(raw: string): string {
+  let rest = (raw || '').toLowerCase();
+  for (const word of Object.keys(INTEREST_WORDS)) {
+    if (rest.includes(word)) rest = rest.split(word).join(' ');
+  }
+  return rest;
 }

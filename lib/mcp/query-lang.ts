@@ -23,6 +23,9 @@
  * Сторож: tests/unit/mcp-query-lang.test.ts.
  */
 
+import { parseTourQuery } from '@/lib/search/tour-match';
+import { splitTourList } from '@/lib/tours/compare-input';
+
 export type QueryLang = 'ru' | 'en' | 'zh' | 'other';
 
 const HAN = /[\u3400-\u9fff]/;
@@ -61,7 +64,7 @@ export const ZH_TO_RU: Readonly<Record<string, string>> = {
   // что ищет турист
   '火山': 'вулкан', '观熊': 'медведи', '棕熊': 'медведи', '熊': 'медведи', '钓鱼': 'рыбалка', '海钓': 'рыбалка',
   '温泉': 'термальные источники', '热泉': 'термальные источники', '间歇泉': 'гейзер',
-  '直升机': 'вертолёт', '漂流': 'сплав', '徒步': 'трекинг', '登山': 'восхождение', '登顶': 'восхождение',
+  '出海': 'море', '直升机': 'вертолёт', '漂流': 'сплав', '徒步': 'трекинг', '登山': 'восхождение', '登顶': 'восхождение',
   '雪地摩托': 'снегоход', '滑雪': 'лыжи', '海滩': 'пляж', '海上游': 'морская прогулка', '游船': 'морская прогулка',
   '鲸': 'киты', '湖': 'озеро', '河': 'река', '湾': 'бухта', '机场': 'аэропорт',
   '住宿': 'жильё', '酒店': 'гостиница', '宾馆': 'гостиница', '民宿': 'гостевой дом', '接送': 'трансфер',
@@ -95,6 +98,7 @@ export const EN_TO_RU_NAMES: Readonly<Record<string, string>> = {
   'bear watching': 'медведи', 'bear viewing': 'медведи', 'bears': 'медведи', 'bear': 'медведи',
   'volcanoes': 'вулканы', 'volcano': 'вулкан', 'fishing': 'рыбалка', 'helicopter': 'вертолёт',
   'rafting': 'сплав', 'hiking': 'трекинг', 'trekking': 'трекинг', 'ascent': 'восхождение', 'climb': 'восхождение',
+  'boat trip': 'море', 'sea': 'море', 'ocean': 'океан',
   'snowmobile': 'снегоход', 'whales': 'киты', 'geysers': 'гейзеры', 'beach': 'пляж', 'airport': 'аэропорт',
   'sleeping bag': 'спальник', 'tent': 'палатка', 'hotel': 'гостиница', 'guesthouse': 'гостевой дом',
 };
@@ -144,14 +148,26 @@ export function localizeQuery(raw: string): Localized {
 
 /** Поля читающих инструментов, в которых человек называет место, тур или интерес. */
 export const LOCALIZABLE_FIELDS: readonly string[] = [
-  'query', 'name', 'place', 'zone', 'activity_type', 'volcano', 'tour', 'interests',
+  'query', 'name', 'place', 'zone', 'activity_type', 'volcano', 'tour', 'interests', 'tours',
+  // Занятие правки плана (edit_trip_plan add_day/replace_day): «fishing»
+  // давало «не разобрал» (разбор планера 14.11).
+  'interest',
+  // Синонимы tours у compare_tours (схема сводит их к tours уже после
+  // перевода): без них английское название под tour_list дошло бы до
+  // резолвера как есть и стало «не найден среди активных» (ревью 29.10).
+  'tour_ids', 'ids', 'tour_list',
 ];
+
+/** Поля-списки: значения через «;» (или массив) переводятся по одному. */
+const LIST_FIELDS: ReadonlySet<string> = new Set(['tours', 'tour_ids', 'ids', 'tour_list']);
 
 /** Инструменты, чьи аргументы переводятся. Пишущие сюда не входят: там имя и телефон человека. */
 export const LOCALIZABLE_TOOLS: ReadonlySet<string> = new Set([
   'search', 'get_tours', 'get_tour_details', 'get_place_info', 'get_guardian_context', 'get_weather',
   'get_volcano_status', 'search_accommodations', 'search_transfers', 'search_car_rental', 'search_gear', 'make_trip_plan',
-  'get_tour_availability',
+  'get_tour_availability', 'compare_tours',
+  // Правка плана — тоже: имени и телефона человека в ней нет.
+  'edit_trip_plan',
 ]);
 
 export interface LocalizedArgs {
@@ -168,6 +184,20 @@ export function localizeToolArgs(tool: string, args: Record<string, unknown>): L
   const mapped: Localized['mapped'] = [];
   for (const f of LOCALIZABLE_FIELDS) {
     const v = out[f];
+    if (LIST_FIELDS.has(f)) {
+      // Список туров (compare_tours) переводится по одному: «；» и «、» —
+      // разделители, а перевод всей строки вырезал бы их вместе с прочей
+      // китайской пунктуацией, и четыре названия слились бы в одно.
+      const items = Array.isArray(v) ? v.map((x) => String(x)) : typeof v === 'string' ? splitTourList(v) : [];
+      const ls = items.map(localizeQuery);
+      const foreign = ls.find((l) => l.lang === 'en' || l.lang === 'zh');
+      if (foreign) {
+        if (lang === 'ru') lang = foreign.lang;
+        out[f] = ls.map((l) => l.text).join('; ');
+        for (const l of ls) mapped.push(...l.mapped);
+      }
+      continue;
+    }
     if (typeof v !== 'string' || !v.trim()) continue;
     const l = localizeQuery(v);
     if (l.lang === 'en' || l.lang === 'zh') {
@@ -179,11 +209,32 @@ export function localizeToolArgs(tool: string, args: Record<string, unknown>): L
   return { args: out, lang, mapped };
 }
 
-/** Пометка в конце текстового ответа: данные по-русски, перевести человеку — дело клиента. */
-export function langNote(lang: QueryLang, mapped: Localized['mapped']): string {
+/**
+ * Пометка в конце текстового ответа: данные по-русски, перевести человеку —
+ * дело клиента. `notSearched` — слова, по которым инструмент сам сказал «не
+ * искал»: про них «searched as written» было бы неправдой.
+ */
+export function langNote(lang: QueryLang, mapped: Localized['mapped'], notSearched: readonly string[] = []): string {
   if (lang !== 'en' && lang !== 'zh') return '';
   const pairs = mapped.slice(0, 8).map((m) => `${m.from} → ${m.to}`).join('; ');
   const head = lang === 'zh' ? 'Query language: Chinese (zh).' : 'Query language: English (en).';
-  const how = pairs ? ` Matched to Russian data terms: ${pairs}.` : ' No dictionary match: searched as written.';
-  return `\n\n[${head}${how} Platform data is in Russian: translate it for the user yourself; do not add facts that are not in this answer.]`;
+  const skipped = notSearched.length > 0
+    ? ` Not searched — no Russian stem for it in the platform dictionary: ${notSearched.slice(0, 8).join(', ')}.`
+    : '';
+  const how = pairs ? ` Matched to Russian data terms: ${pairs}.` : skipped ? '' : ' No dictionary match: searched as written.';
+  return `\n\n[${head}${how}${skipped} Platform data is in Russian: translate it for the user yourself; do not add facts that are not in this answer.]`;
+}
+
+/**
+ * Пометка для ответа инструмента. get_tours переводит слова сам, своим
+ * словарём основ (lib/search/tour-match), уже после перевода фраз здесь:
+ * «river» он ищет как «рек» с окончанием, «kayaking» не ищет вовсе. Пометка
+ * говорит то же, что тело ответа, а не «searched as written» (ревью 29.10).
+ */
+export function toolLangNote(tool: string, localized: LocalizedArgs): string {
+  const want = localized.args.activity_type;
+  if (tool !== 'get_tours' || typeof want !== 'string' || !want.trim()) return langNote(localized.lang, localized.mapped);
+  const q = parseTourQuery(want);
+  const mapped = [...localized.mapped, ...q.translated.map((t) => ({ from: t.from, to: t.to.join(' / ') }))];
+  return langNote(localized.lang, mapped, q.english);
 }

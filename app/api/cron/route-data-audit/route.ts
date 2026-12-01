@@ -58,10 +58,14 @@ export const maxDuration = 120;
  *  13 — итог печатается В КОНЦЕ: разбор расхождений занимает полторы сотни
  *       строк, и до этого главные цифры были недостижимы из хвоста лога
  *  18 — поимённый список тех, кого держит РОД связи, а не её отсутствие
+ *  19 — даты сохранённых сверок с источником: когда сделаны и когда
+ *       устареют (до этого было видно, сколько свежих, но не до какого дня)
  *       (#1493): счёт 6 против 23 говорил «сколько», но размечают запись,
  *       а не строку счёта
+ *  20 — срок годности сверки — год (слово владельца 13.11 «продлить»), и
+ *       перепись говорит, можно ли сверку повторить (recheck_available)
  */
-export const AUDIT_SHAPE_VERSION = 18;
+export const AUDIT_SHAPE_VERSION = 20;
 
 export async function GET(request: NextRequest) {
   const secret = getCronSecret(request);
@@ -82,6 +86,8 @@ export async function GET(request: NextRequest) {
     void logAgentRun({
       agent_id: 'routes-census', status: 'success', started_at,
       duration_ms: Date.now() - started_at.getTime(),
+      // Мера (перепись пользы агентов, 05.11): маршрутов сверено переписью.
+      items_processed: audit.routes_counted,
       metadata: { v: AUDIT_SHAPE_VERSION, limit: limit ?? null },
     });
     return NextResponse.json({ success: true, v: AUDIT_SHAPE_VERSION, ...audit });

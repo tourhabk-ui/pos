@@ -12,6 +12,7 @@ import type { SupportTicket } from '@/lib/support/ticket.service';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tgSend, type TgSendOutcome } from '@/lib/notifications/tg-send';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const CATEGORY_LABELS: Record<string, string> = {
   billing:  'Оплата',
@@ -76,7 +77,7 @@ export function notifyAdminNewTicket(ticket: SupportTicket): void {
       if (!res.delivered) {
         console.error(`[notifyAdminNewTicket] ПД не доставлены (${res.channel}) — ${res.reason}`);
       }
-    } catch { /* silent */ }
+    } catch (err) { logSwallowedFailure('telegram/admin-notify', 'сообщение админу о новом обращении', err); }
   })();
 }
 
@@ -84,16 +85,34 @@ export function notifyAdminNewTicket(ticket: SupportTicket): void {
  * Бюджет LLM превышен — алерт владельцу. Возвращает исход доставки: «алерт
  * отправлен» вызывающий вправе сказать только при `ok: true`.
  */
-export function notifyBudgetAlert(spentUsd: number, limitUsd: number): Promise<TgSendOutcome> {
-  return sendAdminMessage('llm-budget-check', [
-    '<b>Превышен дневной бюджет LLM</b>',
+export function notifyBudgetAlert(spentUsd: number, limitUsd: number, runnerUsd: number | null = null): Promise<TgSendOutcome> {
+  return sendAdminMessage('llm-budget-check', budgetAlertText(spentUsd, limitUsd, runnerUsd));
+}
+
+/**
+ * Текст тревоги о бюджете. Ссылка — на раздел, где расход разложен по
+ * моделям и агентам: «Расходы AI», вкладка «Деньги» (`/hub/admin/ai-usage`).
+ * До 22.11 тревога вела в корень админки и звала в «Статистику LLM» —
+ * раздела с таким именем нет (разбор 03.11).
+ *
+ * С 23.11 порог сверяется с расходом сайта — тем, что считает суточный стоп
+ * (слово владельца «1 да», `lib/ai/spend-scope.ts`). Расход раннера GitHub
+ * стоп не закрывает и назван отдельной строкой; null — сумма не передана.
+ */
+export function budgetAlertText(spentUsd: number, limitUsd: number, runnerUsd: number | null = null): string {
+  return [
+    '<b>Превышен дневной бюджет LLM сайта</b>',
     '',
-    `<b>Потрачено:</b> $${spentUsd.toFixed(4)}`,
+    `<b>Потрачено сайтом:</b> $${spentUsd.toFixed(4)}`,
     `<b>Лимит:</b> $${limitUsd.toFixed(2)}`,
     `<b>Превышение:</b> $${(spentUsd - limitUsd).toFixed(4)}`,
+    ...(runnerUsd !== null && Number.isFinite(runnerUsd)
+      ? [`<b>Раннер GitHub (в лимит не входит):</b> $${runnerUsd.toFixed(4)}`]
+      : []),
     '',
-    'Проверь <a href="https://vedarai.ru/hub/admin">панель</a> → Статистика LLM.',
-  ].join('\n'));
+    'Суточный стоп закрыт до 00:00 UTC: Кузьмич отвечает туристам, что на сегодня отдыхает.',
+    'Расход по моделям и агентам — <a href="https://vedarai.ru/hub/admin/ai-usage">Расходы AI → Деньги</a>.',
+  ].join('\n');
 }
 
 /**
@@ -121,6 +140,6 @@ export function notifyAdminEscalated(ticket: SupportTicket, reason: string): voi
         '',
         `<a href="${site}/hub/admin/support">Открыть в панели →</a>`,
       ].join('\n'));
-    } catch { /* silent */ }
+    } catch (err) { logSwallowedFailure('telegram/admin-notify', 'сообщение админу об эскалации обращения', err); }
   })();
 }

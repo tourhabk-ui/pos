@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { pageContainer } from '@/lib/layout/page-width';
 import Link from 'next/link';
 import {
   ClipboardCheck, TreePine, Mountain, Radio, ShieldAlert, CloudRain, Phone, Backpack, WifiOff,
@@ -6,9 +7,9 @@ import {
 import { Header } from '@/components/layout/Header';
 import { FAQJsonLd } from '@/components/seo/JsonLd';
 import {
-  MCHS_SOURCE, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_DEADLINE_SHORT, MCHS_LEAD_WORKING_DAYS,
+  MCHS_SOURCE, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_DEADLINE_SHORT, MCHS_LEAD_WORKING_DAYS, MCHS_AFTER_RETURN,
 } from '@/lib/safety/mchs-registration';
-import { PARK_PERMIT_SOURCE, PARK_PERMIT_CHANNELS, FREE_VISIT_AREAS } from '@/lib/safety/park-permit';
+import { PARK_PERMIT_SOURCE, PARK_PERMIT_CHANNELS, FREE_VISIT_AREAS, FEDERALIZED_PARKS, VOLCANOES_DECREE_DOC, FEDERAL_PERMIT_UNKNOWN_RU } from '@/lib/safety/park-permit';
 import { DIFFICULTY_SCALE } from '@/lib/routes/difficulty-scale';
 import { DIFFICULTY_WORDS } from '@/lib/tours/describe';
 import { alertGuidance } from '@/lib/safety/alert-guidance';
@@ -102,7 +103,7 @@ export default function PreparePage() {
     },
     {
       question: 'Нужно ли разрешение на посещение природного парка?',
-      answer: `Для посещения природного парка нужно разрешение парка; регистрация в МЧС его не заменяет. Оформить: ${PARK_PERMIT_CHANNELS.map((c) => c.title).join(', ')}. Источник: ${PARK_PERMIT_SOURCE.authority}.`,
+      answer: `Для посещения природного парка нужно разрешение парка; регистрация в МЧС его не заменяет. Оформить: ${PARK_PERMIT_CHANNELS.map((c) => c.title).join(', ')}. Источник: ${PARK_PERMIT_SOURCE.authority}. Парки ${FEDERALIZED_PARKS.map((p) => p.name).join(' и ')} по ${VOLCANOES_DECREE_DOC.title.split(' «')[0]} вошли в национальный парк «Вулканы Камчатки» в ведении Минприроды России. Как теперь выдаются разрешения на этих территориях, ещё не объявлено: положение о парке Минприроды должно утвердить в течение шести месяцев — уточните перед выходом.`,
     },
     {
       question: 'Что делать при встрече с медведем?',
@@ -119,7 +120,7 @@ export default function PreparePage() {
       <Header />
       <FAQJsonLd questions={faq} />
       <main className="pb-16">
-        <section className="max-w-3xl mx-auto px-4 pt-12 pb-8">
+        <section className={`${pageContainer('reading')} pt-12 pb-8`}>
           <p className="ds-label">Перед поездкой</p>
           <h1 className="font-playfair font-bold text-4xl md:text-5xl text-[var(--text-primary)] leading-tight mt-2">
             {TITLE}
@@ -127,12 +128,17 @@ export default function PreparePage() {
           <p className="mt-4 text-base text-[var(--text-secondary)] leading-relaxed">
             Здесь собрано то, что нужно сделать до выхода на маршрут. Сроки, адреса и номера взяты у
             ведомств и обновляются вместе с платформой — источник указан в каждом разделе.
+            Готовый маршрут по дням — в{' '}
+            <Link href="/plans" className="text-[var(--ocean)] hover:underline">готовых маршрутах по дням</Link>,
+            подобрать его можно с{' '}
+            <Link href="/kuzmich" className="text-[var(--ocean)] hover:underline">Кузьмичом</Link>.
           </p>
         </section>
 
-        <div className="max-w-3xl mx-auto px-4 space-y-4">
+        <div className={`${pageContainer('reading')} space-y-4`}>
           <Card icon={<ClipboardCheck className="w-5 h-5" />} title="Зарегистрируйте группу в МЧС">
             <p className="font-semibold text-[var(--text-primary)]">{MCHS_DEADLINE_SHORT}.</p>
+            <p className="font-semibold text-[var(--text-primary)]">{MCHS_AFTER_RETURN}</p>
             <p>Способы подачи:</p>
             <ul className="space-y-1.5">
               {MCHS_CHANNELS.map((c) => (
@@ -152,6 +158,12 @@ export default function PreparePage() {
               Находиться на территории природного парка можно только с разрешением парка. Это
               отдельная обязанность: регистрация в МЧС её не заменяет, и наоборот.
               {FREE_VISIT_AREAS.length > 0 && <> Без разрешения можно посетить: {FREE_VISIT_AREAS.join(', ')}.</>}
+            </p>
+            <p data-federal-parks>
+              <span className="font-semibold text-[var(--text-primary)]">Парки {FEDERALIZED_PARKS.map((p) => p.name).join(' и ')} теперь федеральные.</span>{' '}
+              По{' '}
+              <a href={VOLCANOES_DECREE_DOC.url} className="text-[var(--ocean)] hover:underline" rel="noopener noreferrer" target="_blank">{VOLCANOES_DECREE_DOC.title.replace(/^постановление/, 'постановлению')}</a>{' '}
+              они вошли в национальный парк «Вулканы Камчатки» в ведении Минприроды России. {FEDERAL_PERMIT_UNKNOWN_RU}
             </p>
             <ul className="space-y-1.5">
               {PARK_PERMIT_CHANNELS.map((c) => (
@@ -184,8 +196,9 @@ export default function PreparePage() {
 
           <Card icon={<Backpack className="w-5 h-5" />} title="Соберите снаряжение под маршрут">
             <p>
-              Общего списка на все случаи нет и быть не может: восхождение на вулкан, сплав и
-              рыбалка требуют разного. Снаряжение указано на странице каждого маршрута, а у туров —
+              Общего списка на все случаи нет и быть не может: восхождение на вулкан, сплав и{' '}
+              <Link href="/fish" className="text-[var(--ocean)] hover:underline">рыбалка</Link>
+              {' '}требуют разного. Снаряжение указано на странице каждого маршрута, а у туров —
               в разделе «Что взять с собой», который заполняет оператор.
             </p>
             <p>
@@ -205,6 +218,10 @@ export default function PreparePage() {
 
           <Card icon={<ShieldAlert className="w-5 h-5" />} title="Медведи">
             <Steps items={bear.steps} />
+            <p>
+              Подробнее — на{' '}
+              <Link href="/medvedi-kamchatki" className="text-[var(--ocean)] hover:underline">странице о медведях Камчатки</Link>.
+            </p>
           </Card>
 
           <Card icon={<CloudRain className="w-5 h-5" />} title="Реки и непогода">
@@ -237,7 +254,7 @@ export default function PreparePage() {
           </Card>
         </div>
 
-        <section className="max-w-3xl mx-auto px-4 mt-10">
+        <section className={`${pageContainer('reading')} mt-10`}>
           <p className="text-xs text-[var(--text-muted)] leading-relaxed border-t border-[var(--border)] pt-5">
             Памятка не заменяет инструктаж гида и регистрацию в МЧС. Если сведения ведомства
             расходятся с этой страницей, верно ведомство — напишите нам, и мы обновим справочник.

@@ -46,7 +46,14 @@
  *     число при готовом предложении), снимает предложение со строкой
  *     «напишите фразу целиком», и его «Открыть» не пишет; «Выставь Горелый
  *     на <дату>» — предложение по турам из базы, а не помощнику; знак вне
- *     списка — отказ.
+ *     списка — отказ;
+ *   - гид со своими турами (29.10): признак «продаёт свои туры» — настоящий
+ *     (findPartnerByChat, EXISTS по его турам); фраза — предложение с
+ *     кнопкой «Открыть» и строкой меню гида, нажатие открывает даты ЕГО тура
+ *     (черновик тоже: это его тур), вне сезона — не открывает, ссылки — в
+ *     раздел «Свои туры»; чужой тур в его предложении — refused, календарь
+ *     чужого тура не тронут; гид команды без своих туров — помощнику, строки
+ *     предложения нет.
  *
  * Своя база `chat_open_dates_test` — копия шаблона схемы. Без
  * KERNEL_PG_TEST_URL файл честно пропускается — «не прогнано», а не «прошло».
@@ -62,6 +69,22 @@ const { sent, partnerMessage } = vi.hoisted(() => ({
   partnerMessage: vi.fn(async () => undefined),
 }));
 
+// Память процесса о виденных mid (lib/max/update-dedup, 25.10) после
+// перезапуска пуста, и тогда копии держит только база: здесь проверяется она.
+vi.mock('@/lib/max/update-dedup', () => ({
+  isRepeatedMaxMessage: () => false,
+  isRepeatedMaxCallback: () => false,
+  clearMaxMessageDedup: () => undefined,
+}));
+// Учёт входящих в базе (lib/chat/inbound-seen, #3433) — первая линия; здесь
+// судится вторая: колонки потока дат (seats_source_mid, source_mid) и
+// повторное нажатие, дошедшие до потока. Учёт проверен в
+// tests/unit/chat-inbound-seen.test.ts и на вебхуках.
+vi.mock('@/lib/chat/inbound-seen', () => ({
+  isRepeatedInbound: async () => false,
+  admitInbound: async () => 'unknown',
+  markInboundDone: async () => undefined,
+}));
 vi.mock('@/lib/max/max-fetch', () => ({
   maxBot: () => ({
     api: {
@@ -76,6 +99,8 @@ vi.mock('@/lib/max/max-fetch', () => ({
 }));
 // Мозг Кузьмича сюда не доходит: фразы про даты ведёт поток дат.
 vi.mock('@/lib/kuzmich/core', () => ({
+  // Живого черновика заявки нет: развилка чата судится без него.
+  hasLiveBookingFlow: vi.fn(async () => false),
   processMessage: vi.fn(async () => undefined),
   cleanupPending: vi.fn(),
   saveMsg: vi.fn(async () => undefined),
@@ -102,6 +127,8 @@ const CHAT_B = 810_002;
 const CHAT_NO_ACCOUNT = 810_003;
 const CHAT_CARRIER = 810_004;
 const CHAT_A2 = 810_005;
+const CHAT_GUIDE = 810_011;
+const CHAT_TEAM_GUIDE = 810_012;
 
 interface Button { type: string; text: string; payload: string }
 
@@ -137,7 +164,9 @@ const to = (chatId: number) => sent.filter((s) => s.chatId === chatId);
 const lastTo = (chatId: number) => to(chatId).at(-1);
 function buttons(msg: { opts: unknown } | undefined): Button[] {
   const opts = msg?.opts as { attachments?: Array<{ payload?: { buttons?: Button[][] } }> } | undefined;
-  return (opts?.attachments?.[0]?.payload?.buttons ?? []).flat();
+  // Подпись кнопок записи (~срок~подпись) — снимаем: тесты сверяют смысл payload.
+  return (opts?.attachments?.[0]?.payload?.buttons ?? []).flat()
+    .map((b) => (b.payload ? { ...b, payload: b.payload.replace(/~[0-9a-z]+~[A-Za-z0-9_-]{8}$/, '') } : b));
 }
 /** id предложения из кнопок последнего сообщения. */
 function proposalId(chatId: number): string {
@@ -153,8 +182,8 @@ function day(n: number): string {
 
 withPg('«открой даты словами» на настоящем PostgreSQL', () => {
   let pool: import('pg').Pool;
-  const partner = { a: '', b: '', noAccount: '', carrier: '' };
-  const tour = { gorely: '', fish: '', foreign: '', hidden: '' };
+  const partner = { a: '', b: '', noAccount: '', carrier: '', guide: '', teamGuide: '' };
+  const tour = { gorely: '', fish: '', foreign: '', hidden: '', guideDraft: '' };
 
   async function rows(tourId: string): Promise<Array<{ date: string; slots: number; cancelled: boolean | null; reason: string | null; updated_at: string }>> {
     const r = await pool.query(
@@ -186,8 +215,8 @@ withPg('«открой даты словами» на настоящем Postgre
     let userId: string | null = null;
     if (withAccount) {
       userId = (await pool.query<{ id: string }>(
-        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, $2, 'x', 'operator') RETURNING id::text AS id`,
-        [`${chatId}@chat-dates.test`, name],
+        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, $2, 'x', $3) RETURNING id::text AS id`,
+        [`${chatId}@chat-dates.test`, name, category === 'guide' ? 'guide' : 'operator'],
       )).rows[0]!.id;
     }
     return (await pool.query<{ id: string }>(
@@ -213,6 +242,12 @@ withPg('«открой даты словами» на настоящем Postgre
     tour.fish = await addTour(partner.a, 'Летняя рыбалка', { season_start: day(30), season_end: day(60) });
     tour.hidden = await addTour(partner.a, 'Скрытый сплав', { is_active: false });
     tour.foreign = await addTour(partner.b, 'Чужой тур');
+    // Гид с авторским туром (1338): черновик (не опубликован) с сезоном — его тур.
+    partner.guide = await addPartner('Гид со своими турами', 'guide', CHAT_GUIDE, true);
+    partner.teamGuide = await addPartner('Гид команды', 'guide', CHAT_TEAM_GUIDE, true);
+    tour.guideDraft = await addTour(partner.guide, 'Толбачик гида', {
+      is_published: false, season_start: day(20), season_end: day(80), max_participants: 4,
+    });
   }, 300_000);
 
   afterAll(async () => {
@@ -234,7 +269,9 @@ withPg('«открой даты словами» на настоящем Postgre
     expect(lastTo(CHAT_A)?.text).toMatch(/Понял так:[\s\S]*Вулкан Горелый[\s\S]*Мест на каждый выезд: 8[\s\S]*Откроются \(2\)/);
     expect(await rows(tour.gorely)).toEqual([]);
     const id = proposalId(CHAT_A);
-    expect(buttons(lastTo(CHAT_A)).map((b) => b.payload)).toEqual([`od:o:${id}`, `od:x:${id}`]);
+    expect(buttons(lastTo(CHAT_A)).map((b) => b.payload)).toEqual([
+      `od:o:${id}`, `od:x:${id}`, 'rm:op:td', 'rm:op:in', 'rm:op:cl', 'rm:op:mn',
+    ]);
 
     await press(CHAT_A, `od:o:${id}`);
     expect(lastTo(CHAT_A)?.text).toMatch(/^Готово, «Вулкан Горелый», 8 мест на выезд\.\nОткрыты \(2\)/);
@@ -246,7 +283,7 @@ withPg('«открой даты словами» на настоящем Postgre
     await press(CHAT_A, `od:o:${id}`);
     expect(lastTo(CHAT_A)?.text).toMatch(/^Уже сделано в \d\d:\d\d \(по Камчатке\)/);
     expect((await rows(tour.gorely)).map((r) => r.updated_at)).toEqual(written.map((r) => r.updated_at));
-  });
+  }, 20_000); // первый тест файла грузит роут MAX холодным: 4,4–4,6 с локально при пределе 5 (#2977)
 
   it('одновременное двойное нажатие — одна запись, второй видит «уже сделано»', async () => {
     const d = day(14);
@@ -473,6 +510,56 @@ withPg('«открой даты словами» на настоящем Postgre
     expect(to(CHAT_A)).toHaveLength(1);
   });
 
+  it('копия того же сообщения, зафиксированная между проверками, — повтор, а не «устарело» (#2977)', async () => {
+    // Окно гонки, которое Promise.all выше ловит раз на сотни прогонов, здесь
+    // открыто нарочно: сразу после первой проверки повтора в транзакции
+    // createProposal другое соединение фиксирует копию того же сообщения
+    // (тот же mid, то же время отправки). Следующая проверка «есть ли
+    // предложение новее» её видит, и прежде отвечала «устарело» — оператор
+    // получал второй ответ на одно сообщение.
+    const { pool: appPool } = await import('@/lib/db-pool');
+    const { createProposal } = await import('@/lib/operators/chat-dates/proposals');
+    await pool.query(
+      `UPDATE operator_chat_date_proposals SET status = 'superseded' WHERE chat_id = $1 AND status IN ('draft', 'ready')`,
+      [CHAT_A],
+    );
+    const mid = 'race-mid-2977';
+    const sentAtMs = Date.now();
+    const realConnect = appPool.connect.bind(appPool);
+    const spy = vi.spyOn(appPool, 'connect').mockImplementationOnce((async () => {
+      const client = await realConnect();
+      const c = client as unknown as { query: (...a: unknown[]) => Promise<unknown> };
+      const realQuery = c.query.bind(client);
+      let injected = false;
+      c.query = async (...a: unknown[]) => {
+        const res = await realQuery(...a);
+        if (!injected && typeof a[0] === 'string' && a[0].includes('AND source_mid = $3')) {
+          injected = true;
+          await pool.query(
+            `INSERT INTO operator_chat_date_proposals
+               (partner_id, channel, chat_id, source_mid, dates, seats, status, expires_at, source_sent_at)
+             VALUES ($1::uuid, 'max', $2::bigint, $3, ARRAY[$4::date], 5, 'draft', NOW() + INTERVAL '30 minutes',
+                     to_timestamp($5::double precision / 1000))`,
+            [partner.a, String(CHAT_A), mid, day(29), sentAtMs],
+          );
+        }
+        return res;
+      };
+      return client;
+    }) as never);
+    try {
+      const result = await createProposal({
+        partnerId: partner.a, chatId: CHAT_A, sourceMid: mid, tourId: null, candidateIds: null,
+        dates: [day(29)], seats: 5, priceMentioned: false, weekdayWords: false, rule: null, sentAtMs,
+      });
+      expect(result).toEqual({ kind: 'duplicate_mid' });
+    } finally {
+      spy.mockRestore();
+    }
+    const n = await pool.query(`SELECT COUNT(*)::int AS n FROM operator_chat_date_proposals WHERE source_mid = $1`, [mid]);
+    expect(n.rows[0].n).toBe(1);
+  });
+
   it('компания без кабинета — отказ; перевозчик — помощнику кабинета; строки предложения нет', async () => {
     await say(CHAT_NO_ACCOUNT, `открой ${day(30)}, 5 мест`);
     expect(lastTo(CHAT_NO_ACCOUNT)?.text).toMatch(/только компания с кабинетом/);
@@ -521,7 +608,7 @@ withPg('«открой даты словами» на настоящем Postgre
     const hiddenText = lastTo(CHAT_A)?.text ?? '';
     expect(hiddenText).toMatch(/^Туры «Каньон Ветровой \((?:летний|зимний)\)», «Каньон Ветровой \((?:летний|зимний)\)» скрыты[\s\S]*Ничего не открыто\.$/);
     for (const t of ['«Каньон Ветровой (летний)»', '«Каньон Ветровой (зимний)»']) expect(hiddenText).toContain(t);
-    expect(buttons(lastTo(CHAT_A))).toEqual([]);
+    expect(buttons(lastTo(CHAT_A)).map((b) => b.payload)).toEqual(['rm:op:td', 'rm:op:in', 'rm:op:cl', 'rm:op:mn']);
     const after = (await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM operator_chat_date_proposals WHERE chat_id = $1`, [CHAT_A])).rows[0]!.n;
     expect(after).toBe(before);
     expect(await rows(summer)).toEqual([]);
@@ -698,7 +785,7 @@ withPg('«открой даты словами» на настоящем Postgre
     ])('«%s» — отказ, строки предложения нет, календарь не тронут', async (text) => {
       const before = await count();
       await say(CHAT_A, text);
-      expect(buttons(lastTo(CHAT_A))).toEqual([]);
+      expect(buttons(lastTo(CHAT_A)).map((b) => b.payload)).toEqual(['rm:op:td', 'rm:op:in', 'rm:op:cl', 'rm:op:mn']);
       expect(await count()).toBe(before);
       expect((await rows(tour.gorely)).some((r) => r.date === day(60) || r.date === day(61))).toBe(false);
     });
@@ -740,5 +827,107 @@ withPg('«открой даты словами» на настоящем Postgre
       );
       expect(col.rows[0]).toEqual({ data_type: 'timestamp with time zone' });
     });
+  });
+
+  describe('гид со своими турами (29.10)', () => {
+    const allTo = (chatId: number) => to(chatId).map((m) => m.text);
+
+    it('фраза — предложение с «Открыть» и строкой меню гида; нажатие — даты его черновика, вне сезона — нет; ссылки — «Свои туры»', async () => {
+      const [inSeason, outSeason] = [day(30), day(90)];
+      await say(CHAT_GUIDE, `открой ${inSeason} и ${outSeason} на Толбачик, 3 места`);
+      expect(partnerMessage).not.toHaveBeenCalled();
+      const preview = lastTo(CHAT_GUIDE)!.text;
+      expect(preview).toMatch(/Понял так:[\s\S]*Тур: «Толбачик гида»[\s\S]*Мест на каждый выезд: 3/);
+      expect(preview).toMatch(/Откроются \(1\)/);
+      expect(preview).toMatch(/Вне сезона тура, не открою \(1\): .*сезон меняется кнопкой «Править» у тура в кабинете, раздел «Свои туры»\./);
+      expect(preview).toMatch(/Тур — черновик, туристы даты пока не видят: пришлите описание менеджеру Ведара/);
+      expect(await rows(tour.guideDraft)).toEqual([]);
+      const id = proposalId(CHAT_GUIDE);
+      expect(buttons(lastTo(CHAT_GUIDE)).map((b) => b.payload)).toEqual([
+        `od:o:${id}`, `od:x:${id}`, 'rm:gd:td', 'rm:gd:in', 'rm:gd:cl', 'rm:gd:mn',
+      ]);
+
+      await press(CHAT_GUIDE, `od:o:${id}`);
+      expect(lastTo(CHAT_GUIDE)?.text).toMatch(/^Готово, «Толбачик гида», 3 места на выезд\.\nОткрыты \(1\)/);
+      expect(lastTo(CHAT_GUIDE)?.text).toMatch(/Проверить: https?:\/\/\S+\/hub\/guide\/own$/);
+      expect((await rows(tour.guideDraft)).map((r) => [r.date, r.slots, r.cancelled])).toEqual([[inSeason, 3, false]]);
+      expect(await proposal(id)).toMatchObject({ status: 'done', outcome: { kind: 'done', written: 1 } });
+      // Ни одной ссылки в кабинет оператора: гида он не пустит.
+      for (const t of allTo(CHAT_GUIDE)) expect(t).not.toMatch(/\/hub\/operator/);
+    });
+
+    it('чужой тур в предложении гида (вставлено руками) — refused, календарь чужого тура не тронут', async () => {
+      const d = day(25);
+      await pool.query(`UPDATE operator_chat_date_proposals SET status = 'superseded' WHERE chat_id = $1 AND status IN ('draft', 'ready')`, [CHAT_GUIDE]);
+      const id = (await pool.query<{ id: string }>(
+        `INSERT INTO operator_chat_date_proposals (partner_id, chat_id, tour_id, dates, seats, status, expires_at)
+         VALUES ($1, $2, $3, ARRAY[$4::date], 5, 'ready', NOW() + INTERVAL '30 minutes') RETURNING id::text AS id`,
+        [partner.guide, CHAT_GUIDE, tour.foreign, d],
+      )).rows[0]!.id;
+      await press(CHAT_GUIDE, `od:o:${id}`);
+      expect(lastTo(CHAT_GUIDE)?.text).toBe('Тур снят с продажи или больше не ваш — даты не открыты.');
+      expect(await proposal(id)).toMatchObject({ status: 'refused', outcome: { kind: 'refused' } });
+      expect((await rows(tour.foreign)).some((r) => r.date === d)).toBe(false);
+    });
+
+    it('предложение туроператора из чата гида — «не найдено в этом чате», ничего не записано', async () => {
+      const d = day(71);
+      await say(CHAT_A, `открой ${d} на Горелый, 5 мест`);
+      const id = proposalId(CHAT_A);
+      await press(CHAT_GUIDE, `od:o:${id}`);
+      expect(lastTo(CHAT_GUIDE)?.text).toBe('Это предложение не найдено в этом чате — ничего не изменено.');
+      expect((await proposal(id)).status).toBe('ready');
+      expect((await rows(tour.gorely)).some((r) => r.date === d)).toBe(false);
+    });
+
+    it('гид команды без своих туров — фраза помощнику кабинета, строки предложения нет', async () => {
+      await say(CHAT_TEAM_GUIDE, `открой ${day(30)}, 5 мест`);
+      expect(to(CHAT_TEAM_GUIDE)).toEqual([]);
+      expect(partnerMessage).toHaveBeenCalledTimes(1);
+      const n = await pool.query(`SELECT COUNT(*)::int AS n FROM operator_chat_date_proposals WHERE partner_id = $1::uuid`, [partner.teamGuide]);
+      expect(n.rows[0].n).toBe(0);
+    });
+  });
+  it('даты кнопками (31.10): «Обновить места» → тур → месяц → выходные → 6 мест — предложение без записи, «Открыть» пишет ровно их', async () => {
+    const { kamchatkaDate } = await import('@/lib/analytics/kamchatka-day');
+    const { dw, wizardDates, wizardMonths } = await import('@/lib/operators/chat-dates/wizard');
+    const wizardTour = await addTour(partner.a, 'Мутновский кнопками');
+    const today = kamchatkaDate(new Date());
+    const month = wizardMonths(today)[2]!;
+    const expected = wizardDates(month, 'e', today);
+    expect(expected.length).toBeGreaterThanOrEqual(8);
+
+    await press(CHAT_A, 'opd:seats');
+    const start = buttons(lastTo(CHAT_A)).map((b) => b.payload);
+    expect(start).toContain(dw.month(wizardTour));
+    expect(start).toContain(dw.month(tour.gorely));
+    expect(start).not.toContain(dw.month(tour.hidden));
+    expect(start).not.toContain(dw.month(tour.foreign));
+    // Чужой тур кнопкой — «тура нет», предложения нет.
+    await press(CHAT_A, dw.go(tour.foreign, month, 'e', 6));
+    expect(lastTo(CHAT_A)?.text).toContain('Этого тура больше нет среди ваших живых');
+
+    await press(CHAT_A, dw.month(wizardTour));
+    await press(CHAT_A, dw.days(wizardTour, month));
+    expect(buttons(lastTo(CHAT_A)).map((b) => b.payload)).toContain(dw.seats(wizardTour, month, 'e'));
+    await press(CHAT_A, dw.seats(wizardTour, month, 'e'));
+    await press(CHAT_A, dw.go(wizardTour, month, 'e', 6));
+    expect(lastTo(CHAT_A)?.text).toMatch(/Понял так:[\s\S]*Мутновский кнопками[\s\S]*Мест на каждый выезд: 6[\s\S]*Правило: выходные/);
+    expect(await rows(wizardTour)).toEqual([]);
+    const id = proposalId(CHAT_A);
+    const stored = (await pool.query<{ dates: string[]; seats: number; rule_words: string | null; source_mid: string | null }>(
+      `SELECT dates::text[] AS dates, seats, rule_words, source_mid FROM operator_chat_date_proposals WHERE id = $1`, [id],
+    )).rows[0]!;
+    expect(stored).toMatchObject({ dates: expected, seats: 6, source_mid: null });
+    expect(stored.rule_words).toMatch(/^выходные /);
+    // Повтор той же кнопки — то же предложение, второй строки нет.
+    await press(CHAT_A, dw.go(wizardTour, month, 'e', 6));
+    expect(proposalId(CHAT_A)).toBe(id);
+
+    await press(CHAT_A, `od:o:${id}`);
+    const written = await rows(wizardTour);
+    expect(written.map((r) => r.date)).toEqual(expected);
+    expect(written.every((r) => r.slots === 6)).toBe(true);
+    expect((await proposal(id)).status).toBe('done');
   });
 });

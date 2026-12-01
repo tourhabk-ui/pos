@@ -88,12 +88,14 @@ describe('четыре шага по порядку', () => {
   it('Когда → Кто едет → Как хотите ехать → Что интересно', () => {
     render(<PlannerClient />);
     expect(screen.getByText('шаг 1 из 4')).toBeTruthy();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^Конструктор маршрута по Камчатке/);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^План поездки с Кузьмичом · /);
     expect(heading()).toBe('Когда');
     // Быстрый путь — сверху первого шага.
     expect(screen.getByLabelText(/Опишите поездку/)).toBeTruthy();
     fillDates();
-    expect(screen.getByText('9 дней на Камчатке')).toBeTruthy();
+    // 3→12 августа — десять дней поездки, девять ночей: дни по календарю, как
+    // у движка (волна 2 аудита 07.11, H3). Прежнее «9 дней» были ночи.
+    expect(screen.getByText('10 дней (9 ночей) на Камчатке')).toBeTruthy();
     next();
     expect(screen.getByText('шаг 2 из 4')).toBeTruthy();
     expect(heading()).toBe('Кто едет');
@@ -128,11 +130,63 @@ describe('четыре шага по порядку', () => {
     // По умолчанию — «Вперемешку»: прежнее поведение движка.
     expect(within(style).getByRole('radio', { checked: true }).textContent).toMatch(/^Вперемешку/);
     expect(screen.getByLabelText('Больше дней отдыха')).toBeTruthy();
-    // Режим маршрутов — как был.
-    expect(screen.getByText('Режим маршрутов')).toBeTruthy();
     next();
     expect(screen.getByText('Места')).toBeTruthy();
     expect(screen.getByText('Активности')).toBeTruthy();
+  });
+});
+
+/**
+ * Блок «Режим маршрутов» убран 10.11 (карт-бланш владельца по Б12, #3199).
+ * На подбор он не влиял никогда, а подкрепить слово «Безопасный» отбором
+ * нечем: сложность записана не у всех туров, профиль места — шаблон по типу,
+ * и «не записано» не значит «безопасно». Переключатель, который ничего не
+ * выбирает, — обещание без исполнения; вернуться он может только вместе с
+ * отбором и его сторожем.
+ */
+describe('«Режима маршрутов» в анкете нет (Б12)', () => {
+  it('ни блока, ни его кнопок ни на одном шаге', () => {
+    render(<PlannerClient />);
+    fillDates();
+    for (let step = 0; step < 4; step++) {
+      expect(screen.queryByText('Режим маршрутов'), `шаг ${step + 1}`).toBeNull();
+      for (const name of ['Безопасный', 'Приключение', 'Свободные']) {
+        expect(screen.queryByRole('button', { name }), `шаг ${step + 1}: ${name}`).toBeNull();
+      }
+      if (step < 3) next();
+    }
+    // Проверка дошла до последнего шага анкеты, а не топталась на первом.
+    expect(screen.getByText('Активности')).toBeTruthy();
+  });
+
+  it('запрос плана режима не несёт', async () => {
+    render(<PlannerClient />);
+    fillDates();
+    next();
+    next();
+    next();
+    fireEvent.click(screen.getByRole('button', { name: /Вулканы/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Собрать маршрут/ }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/planner/recommend')).toBe(true));
+    const body = calls.find((c) => c.url === '/api/planner/recommend')?.body;
+    expect(body).toMatchObject({ interests: expect.any(Array), adults: expect.any(Number) });
+    expect(body).not.toHaveProperty('riskMode');
+    // И на экране результата блока нет.
+    await waitFor(() => expect(screen.getByText('Ваши пожелания')).toBeTruthy());
+    expect(screen.queryByText('Режим маршрутов')).toBeNull();
+    for (const name of ['Безопасный', 'Приключение', 'Свободные']) {
+      expect(screen.queryByRole('button', { name }), name).toBeNull();
+    }
+  });
+
+  it('подсказки «Как ехать» не называют самостоятельный день безопасным', () => {
+    render(<PlannerClient />);
+    fillDates();
+    next();
+    next();
+    const style = screen.getByRole('radiogroup', { name: 'Как ехать' });
+    expect(style.textContent).toContain('Идёте без гида там, где по нашим данным это не запрещено');
+    expect(style.textContent).not.toMatch(/безопасн/i);
   });
 });
 
@@ -155,10 +209,12 @@ describe('новое доходит до движка', () => {
     expect(body.healthNotes).toBe('колено, астма');
     expect(body.mobilityLevel).toBe('limited');
     expect(body.travelStyle).toBe('self');
-    // 3–12 августа: по датам 1 день отдыха (lib/planner/travel-style,
-    // suggestRestDays), плюс один нажатием «+» — 2 (владелец 26.09: «от дат,
-    // с возможностью корректировки»).
-    expect(body.restDays).toBe(2);
+    // 3–12 августа — десять дней поездки по календарю (H3): по датам 2 дня
+    // отдыха, один на каждые пять дней (lib/planner/travel-style,
+    // suggestRestDays), плюс один нажатием «+» — 3 (владелец 26.09: «от дат,
+    // с возможностью корректировки»). До волны 2 форма считала ночи (9) и
+    // предлагала один.
+    expect(body.restDays).toBe(3);
     expect(body.interests).toEqual(['volcano']);
 
     // Заметки движка — на экране результата.
@@ -260,5 +316,38 @@ describe('здоровье — только в recommend (по коду)', () =>
     const chat = read('app/api/planner/chat/route.ts');
     const schema = chat.slice(chat.indexOf('const BodySchema'), chat.indexOf('});', chat.indexOf('const BodySchema')));
     expect(schema).not.toMatch(/health|mobility/i);
+  });
+});
+
+describe('возраст ребёнка не подставляется (независимая проверка 07.11, Б4)', () => {
+  it('новый ребёнок — «Возраст?», а не 10 лет; без возраста план не собирается', async () => {
+    render(<PlannerClient />);
+    fillDates();
+    next();
+    fireEvent.change(screen.getByLabelText(/Детей/), { target: { value: '1' } });
+    const age = screen.getByLabelText('Возраст ребёнка 1') as HTMLSelectElement;
+    expect(age.value).toBe('');
+    expect(age.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText(/Укажите возраст каждого ребёнка/)).toBeTruthy();
+    next();
+    next();
+    fireEvent.click(screen.getByRole('button', { name: /Вулканы/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Собрать маршрут/ }));
+    await waitFor(() => expect(screen.getAllByText(/Укажите возраст каждого ребёнка/).length).toBeGreaterThan(0));
+    expect(calls.some((c) => c.url === '/api/planner/recommend')).toBe(false);
+  });
+
+  it('возраст выбран — уходит в запрос как есть', async () => {
+    render(<PlannerClient />);
+    fillDates();
+    next();
+    fireEvent.change(screen.getByLabelText(/Детей/), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Возраст ребёнка 1'), { target: { value: '4' } });
+    next();
+    next();
+    fireEvent.click(screen.getByRole('button', { name: /Вулканы/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Собрать маршрут/ }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/planner/recommend')).toBe(true));
+    expect(calls.find((c) => c.url === '/api/planner/recommend')?.body?.children).toEqual([4]);
   });
 });

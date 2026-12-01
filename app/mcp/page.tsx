@@ -10,19 +10,28 @@
  * (lib/mcp/public-tools.ts): страница не может разойтись с сервером.
  */
 
+import { pageContainer } from '@/lib/layout/page-width';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { JsonLd } from '@/components/seo/JsonLd';
-import { PUBLIC_MCP_TOOLS, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
+import { PUBLIC_MCP_TOOLS, MCP_SERVER_INFO, MCP_READ_PER_MINUTE, PUBLIC_MCP_TOOL_DESCRIPTIONS_RU } from '@/lib/mcp/public-tools';
+import { CHANGE_REQUEST_RULE } from '@/lib/mcp/change-request-schema';
+import { DATE_CHANGE_DAILY_LIMIT } from '@/lib/requests/date-change-limit';
+import { NOTIFY_TOOL_NAMES, NOTIFY_HOW_TO_VERIFY, NOTIFY_RESPONSE_RULES } from '@/lib/mcp/request-notify-schema';
 // Числа лимитов — из модуля без базы: страница пререндерится на сборке, где
 // DATABASE_URL нет, а write-guard тянет lib/db-pool (no-build-time-db).
 import { CLIENT_WINDOW_MINUTES, CLIENT_MAX_PER_WINDOW, CLIENT_MAX_PER_DAY } from '@/lib/mcp/write-limits';
 import { MCP_CATALOGS, MCP_TITLE_EN, MCP_DESCRIPTION_EN } from '@/lib/mcp/catalogs';
 import { MCP_TITLE_ZH, MCP_DESCRIPTION_ZH } from '@/lib/mcp/zh-layer';
 import { MCP_CONNECT_OPTIONS, MCP_SYSTEM_PROMPT_LINE_EN, MCP_SYSTEM_PROMPT_LINE_RU, MCP_TRANSPORT_SPELLINGS } from '@/lib/mcp/connect';
+import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { CopyButton } from '@/components/mcp/CopyButton';
+import { VEDAR_SKILL_NAME, VEDAR_SKILL_PATH, VEDAR_SKILL_URL, VEDAR_SKILL_INSTALL_CLAUDE_CODE } from '@/lib/agent/vedar-skill';
+import { MCP_SKILLS_ENABLED, SKILLS_EXTENSION_ID, skillUri } from '@/lib/mcp/skills/registry';
+import { TOUR_PICK_SKILL_DESCRIPTION, TOUR_PICK_SKILL_NAME } from '@/lib/mcp/skills/tour-pick';
+import { ROUTE_SAFETY_SKILL_DESCRIPTION, ROUTE_SAFETY_SKILL_NAME } from '@/lib/mcp/skills/route-safety';
 
 const REGISTRY_NAME = MCP_CATALOGS.find((c) => c.catalog.startsWith('MCP Registry'))?.name ?? '';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
@@ -85,7 +94,7 @@ export default function McpLandingPage() {
       <JsonLd data={howToLd} />
       <Header />
       <main className="ds-page">
-        <div className="max-w-3xl mx-auto px-4 py-8 space-y-8">
+        <div className={`${pageContainer('reading')} py-8 space-y-8`}>
           {/* Факт — в первых строках страницы, для поисковика и AI-ответов. */}
           <header className="space-y-3">
             <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>
@@ -100,8 +109,15 @@ export default function McpLandingPage() {
               <p>Transport: Streamable HTTP (JSON-RPC 2.0) · Auth: не требуется</p>
               <p>
                 Возможности: туры, реальная доступность мест, безопасность маршрутов,
-                погода, жильё, трансферы, планирование поездки и заявки с подтверждением
-                человеком.
+                погода, жильё, трансферы, прокат машин без водителя и снаряжения,
+                планирование поездки и заявки с подтверждением человеком.
+                {MCP_SKILLS_ENABLED && (
+                  <>
+                    {' '}Расширение Skills over MCP (<code>{SKILLS_EXTENSION_ID}</code>):
+                    навыки <code>{TOUR_PICK_SKILL_NAME}</code> (честный подбор тура)
+                    и <code>{ROUTE_SAFETY_SKILL_NAME}</code> (проверка маршрута перед выходом).
+                  </>
+                )}
               </p>
               <p style={{ color: 'var(--text-secondary)' }}>
                 Манифест: <a className="underline" style={{ color: 'var(--ocean)' }} href="/.well-known/mcp.json">/.well-known/mcp.json</a>
@@ -150,7 +166,7 @@ export default function McpLandingPage() {
               <p style={{ color: 'var(--text-secondary)' }}>
                 Тот же агент по протоколу Agent2Agent (A2A 1.0) — для фреймворков и песочниц без MCP-клиента.
                 Текстом отвечает Кузьмич с теми же инструментами; точный вызов инструмента — DataPart с полями
-                <code> tool </code> и <code> arguments</code>. Заявки те же четыре, подтверждает человек.
+                <code> tool </code> и <code> arguments</code>. Заявки те же, что в MCP, — подтверждает человек.
               </p>
               <p style={{ color: 'var(--text-primary)' }}>
                 Визитка:{' '}
@@ -165,6 +181,94 @@ export default function McpLandingPage() {
             </div>
           </section>
 
+          {/* Навык Ведара (Agent Skill, #3408): SKILL.md с тем же сервером,
+              порядком работы и правилами заявки (lib/agent/vedar-skill). */}
+          <section className="space-y-3" id="skill">
+            <h2 className="ds-h2">Установить как навык</h2>
+            <div className="ds-card p-4 space-y-2 text-sm">
+              <p style={{ color: 'var(--text-secondary)' }}>
+                Навык (Agent Skill) — файл <code>SKILL.md</code> для Claude Code, Codex и других агентов с поддержкой
+                навыков: как подключить сервер, в каком порядке проверять обстановку, туры и погоду и как
+                отправляется заявка — её отправляет сам человек.
+              </p>
+              <p style={{ color: 'var(--text-primary)' }}>
+                Файл:{' '}
+                <a className="underline break-all" style={{ color: 'var(--ocean)' }} href={VEDAR_SKILL_PATH}>
+                  <code>{VEDAR_SKILL_URL}</code>
+                </a>
+              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>Claude Code</p>
+                <CopyButton text={VEDAR_SKILL_INSTALL_CLAUDE_CODE} />
+              </div>
+              <pre
+                className="text-xs whitespace-pre-wrap break-all rounded-lg p-3"
+                style={{ background: 'var(--bg-hover)', color: 'var(--text-primary)' }}
+                data-skill-install="claude_code"
+              >
+                {VEDAR_SKILL_INSTALL_CLAUDE_CODE}
+              </pre>
+              <p style={{ color: 'var(--text-secondary)' }}>
+                Другим агентам — положить этот файл в папку навыков <code>{VEDAR_SKILL_NAME}/</code>.
+              </p>
+            </div>
+          </section>
+
+          {MCP_SKILLS_ENABLED && (
+            <section className="space-y-3" id="mcp-skill">
+              <h2 className="ds-h2">Навыки MCP</h2>
+              <div className="ds-card p-4 space-y-2 text-sm">
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  После подключения сервер в <code>initialize</code> (и в{' '}
+                  <code>server/discover</code>) объявляет расширение{' '}
+                  <code>{SKILLS_EXTENSION_ID}</code> (Skills over MCP, SEP-2640).
+                  Метод <code>skills/list</code> отдаёт два навыка. Файлы читаются
+                  обычным <code>resources/read</code> (дайджест SHA-256 в манифесте
+                  навыка совпадает с байтами ответа). Это не скачиваемые файлы из
+                  раздела «Установить как навык» выше (<code>{VEDAR_SKILL_NAME}</code>):
+                  тот ставится к агенту отдельно, эти отдаёт сам сервер MCP вместе
+                  с инструментами. Список инструментов не меняется.
+                </p>
+              </div>
+              <div className="ds-card p-4 space-y-2 text-sm" id="mcp-skill-tour-pick">
+                <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {TOUR_PICK_SKILL_NAME}
+                </h3>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Честный подбор тура на Камчатке: места только из живого ответа
+                  сервера в момент вопроса, вердикт маршрута из инструментов сервера
+                  без смягчения, заявку на странице Ведара отправляет сам человек.
+                  Мгновенной брони нет.
+                </p>
+                <p style={{ color: 'var(--text-primary)' }}>
+                  URI: <code>{skillUri(TOUR_PICK_SKILL_NAME)}</code>
+                </p>
+                <p lang="en" style={{ color: 'var(--text-secondary)' }}>
+                  {TOUR_PICK_SKILL_DESCRIPTION}
+                </p>
+              </div>
+              <div className="ds-card p-4 space-y-2 text-sm" id="mcp-skill-route-safety">
+                <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {ROUTE_SAFETY_SKILL_NAME}
+                </h3>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Проверка безопасности маршрута перед выходом: статус парка и
+                  маршрута, предупреждения МЧС и погода, вулканы, дорога и зимник —
+                  через инструменты сервера. Вердикт берётся только из ответа
+                  сервера; запрет не ослаблять. Нет данных или ошибка — сказать
+                  «не знаю, не выходите без сверки» и дать официальные контакты
+                  (МЧС 112, регистрация группы). Цен и мгновенной брони нет.
+                </p>
+                <p style={{ color: 'var(--text-primary)' }}>
+                  URI: <code>{skillUri(ROUTE_SAFETY_SKILL_NAME)}</code>
+                </p>
+                <p lang="en" style={{ color: 'var(--text-secondary)' }}>
+                  {ROUTE_SAFETY_SKILL_DESCRIPTION}
+                </p>
+              </div>
+            </section>
+          )}
+
           {/* Третий вход (ступень 3, 12.10): агентам без MCP- и A2A-клиента —
               описание OpenAPI 3.1 и каталог API по RFC 9727 (lib/api/openapi). */}
           <section className="space-y-3">
@@ -173,7 +277,7 @@ export default function McpLandingPage() {
               <p style={{ color: 'var(--text-secondary)' }}>
                 GPT Actions, Copilot Studio и OpenAPI-наборы фреймворков читают описание OpenAPI 3.1: в нём REST-биндинг A2A
                 (любой инструмент одним POST), публичные читающие эндпоинты и входы обнаружения. Авторизации нет; запись —
-                те же четыре заявки, подтверждает человек.
+                те же шесть заявок, подтверждает человек.
               </p>
               <p style={{ color: 'var(--text-primary)' }}>
                 OpenAPI:{' '}
@@ -197,10 +301,33 @@ export default function McpLandingPage() {
                     <code>{t.name}</code>
                   </p>
                   <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
-                    {t.description}
+                    {PUBLIC_MCP_TOOL_DESCRIPTIONS_RU[t.name] ?? t.description}
                   </p>
                 </div>
               ))}
+            </div>
+          </section>
+
+          {/* Уведомления об изменении заявки (29.10): описание инструментов
+              выше называет поле, здесь — как проверить подпись. Текст один с
+              ответом инструмента и OpenAPI (NOTIFY_HOW_TO_VERIFY). */}
+          <section className="space-y-3" id="notify">
+            <h2 className="ds-h2">Уведомления об изменении заявки</h2>
+            <div className="ds-card p-4 space-y-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+              <p>
+                Необязательное поле <code>notify_url</code> у {NOTIFY_TOOL_NAMES.map((n, i) => (
+                  <span key={n}>{i > 0 ? ', ' : ''}<code>{n}</code></span>
+                ))}: когда меняются состояние заявки, дата, предложенная оператором дата, тур или число человек, на адрес
+                приходит POST с JSON. Номер подписки (<code>nr_…</code>) и ключ подписи (<code>whsec_…</code>) — в ответе
+                инструмента, один раз. Адрес — только https по имени хоста, порт 443.
+              </p>
+              <p>{NOTIFY_HOW_TO_VERIFY}</p>
+              <p>{NOTIFY_RESPONSE_RULES}</p>
+              <p>
+                Сверка идёт по расписанию примерно раз в 30 минут, срок не гарантирован; <code>get_request_status</code> отвечает
+                сразу, поле <code>notify</code> в нём показывает, жива ли подписка. В теле нет
+                ни ключа статуса, ни имени и телефона. У заявки на жильё уведомлений нет: её состояние после передачи не меняется.
+              </p>
             </div>
           </section>
 
@@ -360,6 +487,18 @@ export default function McpLandingPage() {
                 {MCP_SYSTEM_PROMPT_LINE_RU}
               </pre>
             </div>
+            {/* Правила, которые сервер сам отдаёт в рукопожатии: строку выше
+                вставляет человек, этот текст хост получает без него. Один
+                источник — lib/mcp/server-instructions.ts. */}
+            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+              Правила работы с инструментами сервер отдаёт сам — в ответе <code>initialize</code>, поле{' '}
+              <code>instructions</code>; хост может положить их в контекст модели:
+            </p>
+            <div className="ds-card p-4" data-server-instructions>
+              <pre className="text-xs whitespace-pre-wrap rounded-lg p-3" style={{ background: 'var(--bg-hover)', color: 'var(--text-primary)' }}>
+                {SERVER_INSTRUCTIONS}
+              </pre>
+            </div>
           </section>
 
           {/* English section: the same options, short steps for non-Russian readers. */}
@@ -370,6 +509,15 @@ export default function McpLandingPage() {
             <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
               Endpoint <code>https://vedarai.ru/api/mcp</code> · transport Streamable HTTP · no authentication (no legacy SSE).
               Registry name: <code>{REGISTRY_NAME}</code>. Ready-made configs are above; copy them with the buttons.
+              {MCP_SKILLS_ENABLED && (
+                <>
+                  {' '}The server also declares the Skills over MCP extension (<code>{SKILLS_EXTENSION_ID}</code>):
+                  skills <code>{TOUR_PICK_SKILL_NAME}</code> at <code>{skillUri(TOUR_PICK_SKILL_NAME)}</code>
+                  and <code>{ROUTE_SAFETY_SKILL_NAME}</code> at <code>{skillUri(ROUTE_SAFETY_SKILL_NAME)}</code>,
+                  listed by <code>skills/list</code> and read with <code>resources/read</code>.
+                  The route-safety skill never softens a prohibition; if data is missing it says not to go out without checking official sources.
+                </>
+              )}
             </p>
             <ul className="text-sm list-disc pl-5 space-y-1" style={{ color: 'var(--text-secondary)' }}>
               <li><b>Qwen Chat Desktop:</b> Settings → MCP → Add MCP → Streamable HTTP → paste the URL.</li>
@@ -392,11 +540,18 @@ export default function McpLandingPage() {
               В любом MCP-клиенте (Yandex AI Studio и других без готового способа выше)
               укажите тип подключения Streamable HTTP, адрес
               {' '}<code>https://vedarai.ru/api/mcp</code> и «без авторизации».
-              Чтение анонимно. Записей четыре — заявка на подбор тура, заявка оператору на тур
-              и дату, заявка на машину целиком и заявка владельцу жилья; для каждой нужны согласие
+              Чтение анонимно. Заявок шесть — на подбор тура, оператору на тур
+              и дату, на машину целиком, владельцу жилья, прокатчику
+              на машину без водителя и на поездку целиком (тур, жильё и машина одним вызовом);
+              для каждой нужны согласие
               и телефон, подтверждает её человек. Мгновенной брони и оплаты через MCP нет.
-              Лимиты с одного IP: чтение — {MCP_READ_PER_MINUTE} вызовов в минуту, заявки — {CLIENT_MAX_PER_WINDOW} за
-              {' '}{CLIENT_WINDOW_MINUTES} минут и {CLIENT_MAX_PER_DAY} в сутки.
+              Проверить подключение, не отправляя заявку, — <code>test: true</code>: те же
+              проверки, но ничего не записывается и никому не уходит. Ключ статуса, страница
+              заявки и подписка приходят и в <code>structuredContent</code>.
+              {' '}{CHANGE_REQUEST_RULE}
+              {' '}Лимиты с одного IP: чтение — {MCP_READ_PER_MINUTE} вызовов в минуту, заявки — {CLIENT_MAX_PER_WINDOW} за
+              {' '}{CLIENT_WINDOW_MINUTES} минут и {CLIENT_MAX_PER_DAY} в сутки; отмена и перенос идут в счёте чтения,
+              а по одной заявке — не больше {DATE_CHANGE_DAILY_LIMIT} переносов в сутки.
               Клиент умеет только stdio или уходит в SSE — мост:
               {' '}<code>npx -y mcp-remote https://vedarai.ru/api/mcp --transport http-only</code>.
             </p>

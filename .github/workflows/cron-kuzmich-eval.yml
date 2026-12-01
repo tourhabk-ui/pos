@@ -7,7 +7,7 @@ name: Cron — Kuzmich Faithfulness Eval
 #
 # Прогон 07.09: живой шаг отработал 10 вопросов за 145 с (14,5 с на вопрос —
 # агент-цикл Кузьмича плюс судья), а фикстурный шаг из 20 вопросов упёрся в
-# curl --max-time 280 и упал с кодом 28. Так было КАЖДЫЙ раз: все десять
+# потолок curl в 280 с и упал с кодом 28. Так было КАЖДЫЙ раз: все десять
 # прогонов workflow красные, успешных в истории нет. Watchdog читал это как
 # регрессию ответов, хотя это была арифметика.
 #
@@ -19,6 +19,13 @@ on:
   schedule:
     - cron: '0 5 * * 1'  # каждый понедельник 05:00 UTC
   workflow_dispatch:
+    inputs:
+      sets:
+        description: 'Что гонять вручную: base (20 вопросов, ~$1) или all (base + 68 о турах + живые, ~$5+). all — только с «да» владельца'
+        required: true
+        default: base
+        type: choice
+        options: [base, all]
   # Запуск маркером (11.09): workflow_dispatch через интеграцию отвечает 403,
   # а перемерять эвал надо после КАЖДОЙ правки промпта, поиска или набора
   # вопросов. До этого дня проверить починку можно было только дождавшись
@@ -30,6 +37,13 @@ on:
     paths:
       - '.github/triggers/kuzmich-eval.json'
 
+# Предохранитель расхода (03.11, $69 за день от ручных прогонов): два прогона
+# сразу не идут — новый отменяет ещё ждущий/идущий. Сервер дополнительно
+# отказывает (429) повтору набора чаще раза в 20 ч — см. route.ts.
+concurrency:
+  group: kuzmich-eval
+  cancel-in-progress: true
+
 permissions:
   contents: read
   deployments: read   # запись выката для scripts/wait-for-deploy.sh
@@ -38,9 +52,10 @@ jobs:
   kuzmich-eval:
     runs-on: ubuntu-latest
     # Потолок задачи больше суммы окон внутри: ожидание сборки до 70 минут плюс
-    # два шага по 9. Потолок вровень с суммой и есть настоящее окно, а цифры
-    # внутри — украшение (урок deploy.yml).
-    timeout-minutes: 95
+    # три шага по 16 (базовая фикстура, вопросы о турах, живые; в шаге — первый
+    # вызов до 5 минут, пауза 2 и повтор до 9 при 502). Потолок вровень с суммой
+    # и есть настоящее окно, а цифры внутри — украшение (урок deploy.yml).
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@v7
 
@@ -48,6 +63,7 @@ jobs:
       # мерить нечего, и прогон обязан покраснеть на своей причине, а не на
       # чужом результате (сторож tests/unit/marker-waits-for-deploy.test.ts).
       - name: Wait for fresh deploy
+        id: wait
         if: github.event_name == 'push'
         env:
           BASE: https://vedarai.ru
@@ -62,25 +78,73 @@ jobs:
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -z "$CRON_SECRET" ]; then echo "::error::CRON_SECRET не задан в секретах репозитория — эндпоинт не вызван, прогон не состоялся"; exit 1; fi
-          HTTP=$(curl -s -o /tmp/out.json -w "%{http_code}" --max-time 540 \
-            "https://vedarai.ru/api/cron/kuzmich-eval" \
-            -H "Authorization: Bearer $CRON_SECRET")
-          echo "HTTP: $HTTP" && cat /tmp/out.json 2>/dev/null || true
-          [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
+          # 502/503/504/000 быстрее 300 с — шлюз (прогон 43875975789: пустой
+          # 502 за 40 с). Один повтор через 120 с. 429 и 500 роута не повторяем:
+          # первый вызов уже занял окно расхода.
+          node scripts/cron-gateway-retry.mjs \
+            --url "https://vedarai.ru/api/cron/kuzmich-eval" \
+            -o /tmp/out.json \
+            --max-time 540 \
+            --attempts 2 \
+            --pause 120 \
+            --fast-only 300
+          echo "HTTP: 200" && cat /tmp/out.json 2>/dev/null || true
 
-      # Живой сэмпл: реальные вопросы туристов из chat_sessions за 7 дней
-      # (PII маскируется на сервере). Модели различают тестовый и живой
-      # контекст (J-Lens) — фикстурный прогон может быть систематически
-      # оптимистичнее реального трафика.
-      - name: Kuzmich Eval — живые вопросы из chat_sessions
-        if: always()
+      # Вопросы о турах (29.10, шаг 1 разбора «мозг Кузьмича»): назвал ли все
+      # предложения к месту, компанию у каждого тура, цены только из данных,
+      # честное «нет на платформе». Отдельным прогоном: pass_rate базовых
+      # двадцати остаётся сравним со своей историей. Это база «до» для
+      # сравнения моделей и устройства памяти, а не порог выката.
+      # Не дождались сборки — на старом коде этот шаг прогнал бы базовый набор
+      # под чужим именем; от провала базового шага он не зависит.
+      - name: Kuzmich Eval — вопросы о турах (критерии)
+        # Ручной/маркерный запуск гоняет только base: 68 вопросов о турах и
+        # живые — по расписанию или явным sets=all.
+        if: always() && steps.wait.outcome != 'failure' && (github.event_name == 'schedule' || inputs.sets == 'all')
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -z "$CRON_SECRET" ]; then echo "::error::CRON_SECRET не задан в секретах репозитория — эндпоинт не вызван, прогон не состоялся"; exit 1; fi
-          HTTP=$(curl -s -o /tmp/live.json -w "%{http_code}" --max-time 540 \
-            "https://vedarai.ru/api/cron/kuzmich-eval?source=live&limit=10" \
-            -H "Authorization: Bearer $CRON_SECRET")
-          echo "HTTP: $HTTP" && cat /tmp/live.json 2>/dev/null || true
-          [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
+          node scripts/cron-gateway-retry.mjs \
+            --url "https://vedarai.ru/api/cron/kuzmich-eval?set=commercial" \
+            -o /tmp/commercial.json \
+            --max-time 540 \
+            --attempts 2 \
+            --pause 120 \
+            --fast-only 300
+          echo "HTTP: 200" && cat /tmp/commercial.json 2>/dev/null || true
+          # Сводка отдельной строкой (02.11): полный ответ прогона 02.11 в лог
+          # не попал, и провалы пришлось искать вслепую.
+          echo; jq -c '{pass_rate, wilson_low, asked, judged, judge_unavailable_ratio, commercial: (.commercial | if . then {pass_rate} else null end)}' /tmp/commercial.json 2>/dev/null || true
+          jq -c '.cases[]? | select((.score // 5) < 4) | {id, score, context_len, reason: (.reason // "" | .[0:300])}' /tmp/commercial.json 2>/dev/null || true
+          jq -c '.cases[]? | select(.commercial.outcome != "pass") | {id, fails: [.commercial.checks[]? | select(.outcome != "pass") | "\(.kind): \(.reason)"]}' /tmp/commercial.json 2>/dev/null || true
+          echo "OK"
+
+      # Живой сэмпл: реальные вопросы туристов из chat_sessions за 7 дней.
+      # Модели различают тестовый и живой контекст (J-Lens) — фикстурный
+      # прогон может быть систематически оптимистичнее реального трафика.
+      #
+      # В лог идут числа и причина отказа, текстов нет (10.11). Лог прогона у
+      # публичного репозитория открыт любому, а живой вопрос — сообщение
+      # туриста: маска на сервере закрывает телефон, почту и ник, имя и
+      # остальное оставляет. До 10.11 шаг печатал ответ роута целиком — с
+      # вопросами и ответами. Роут тексты живых вопросов больше не отдаёт;
+      # тело целиком шаг не печатает всё равно, чтобы возврат текстов в ответ
+      # не вернул их и сюда. Что именно упало — в журнале прогона на проде
+      # (failed_cases), под админ-доступом. Отказ виден: пропуск по окну
+      # (skipped, note) и ошибка сервера (error) печатаются.
+      - name: Kuzmich Eval — живые вопросы из chat_sessions
+        if: always() && (github.event_name == 'schedule' || inputs.sets == 'all')
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          node scripts/cron-gateway-retry.mjs \
+            --url "https://vedarai.ru/api/cron/kuzmich-eval?source=live&limit=10" \
+            -o /tmp/live.json \
+            --max-time 540 \
+            --attempts 2 \
+            --pause 120 \
+            --fast-only 300
+          echo "HTTP: 200"
+          jq -c '{ok, source, asked, judged, pass_rate, wilson_low, judge_unavailable_ratio, alerts_sent, skip_reason, skipped, note, error}' /tmp/live.json 2>/dev/null || echo "тело ответа не разобрано как JSON"
+          jq -c '.cases[]? | {id, score, context_len, answered}' /tmp/live.json 2>/dev/null || true
+          echo "OK"

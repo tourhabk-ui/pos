@@ -8,7 +8,7 @@
  *   1. Бронирования без подтверждения > 24ч
  *   2. Операторы без ответа > 48ч
  *   3. Лиды без обработки > 2ч
- *   4. SOS-сигналы без реакции > 30 мин
+ *   4. SOS-сигналы без реакции > 15 мин
  *   5. Сейсмо-крон (safety-ingest) мёртв > 15 мин
  *   6. Любой safety-крон из реестра мёртв (liveness по cron-registry), а с
  *      19.09 — и любой крон вне безопасности: три часа немоты мониторинга
@@ -41,7 +41,10 @@ import { detectRegistrationSpike } from '@/lib/agents/agencies/operator-agency';
 import { computeLiveness, livenessWatch } from '@/lib/agents/cron-liveness';
 import { blameSilentCrons, describeBlame, type CronWitness, type CronBlame, witnessEligibleAgentIds } from '@/lib/agents/cron-blame';
 import { tgSend as tgSendShared, type TgSendOutcome } from '@/lib/notifications/tg-send';
+import { buildWatchdogMessage, rejectedAsBadMessage } from '@/lib/agents/watchdog-message';
 import { sendPartnerNotice, type NoticeChannel, type NoticeTarget } from '@/lib/partners/notice';
+import { nudgePartnerOncePerDay, nudgeSummary, type NudgeOutcome } from '@/lib/partners/daily-nudge';
+import { ownerBookingsListUrl } from '@/lib/partners/cabinet-links';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { findIdleCrons, formatIdleCrons, IDLE_RUNS_THRESHOLD, type CronRunRow } from '@/lib/agents/cron-idle';
 import { findFailingCrons, formatFailingCrons, FAILING_RUNS_THRESHOLD, type CronStatusRow } from '@/lib/agents/cron-failing';
@@ -50,6 +53,7 @@ import { findUnappliedMigrations, formatUnappliedMigrations } from '@/lib/agents
 import { needsEscalation, type SosOriginClass } from '@/lib/safety/sos-origin';
 import { hashPayload } from '@/lib/safety/ledger';
 import { agentMemory } from '@/lib/agents/memory/agent-memory';
+import { redactPII } from '@/lib/security/pii-redact';
 import {
   MCP_CATALOG_LAUNCH_DATE, MCP_SILENCE_ALERT_FROM_DAYS, MCP_SILENCE_ALERT_UNTIL_DAYS,
 } from '@/lib/mcp/catalogs';
@@ -58,7 +62,7 @@ import { join } from 'path';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 
 export interface WatchdogAlert {
-  type: 'unconfirmed_booking' | 'operator_no_response' | 'unprocessed_lead' | 'sos_ignored' | 'sos_unattributed' | 'sos_abandoned' | 'seismic_cron_dead' | 'unconfirmed_stay_booking' | 'safety_cron_dead' | 'pending_gear_rental' | 'pending_transfer_booking' | 'push_undelivered' | 'cron_idle' | 'cron_failing' | 'migration_unapplied' | 'migration_failed' | 'operator_registration_spike' | 'payout_release_stuck' | 'payment_held_for_cancelled_booking' | 'cron_fruitless' | 'operator_unreachable' | 'mcp_silent' | 'nonsafety_cron_dead' | 'seat_request_failed';
+  type: 'unconfirmed_booking' | 'operator_no_response' | 'unprocessed_lead' | 'sos_ignored' | 'sos_unattributed' | 'sos_abandoned' | 'seismic_cron_dead' | 'unconfirmed_stay_booking' | 'safety_cron_dead' | 'pending_gear_rental' | 'pending_transfer_booking' | 'push_undelivered' | 'cron_idle' | 'cron_failing' | 'migration_unapplied' | 'migration_failed' | 'operator_registration_spike' | 'payout_release_stuck' | 'payment_held_for_cancelled_booking' | 'cron_fruitless' | 'operator_unreachable' | 'mcp_silent' | 'nonsafety_cron_dead' | 'seat_request_failed' | 'lead_delivery_failed' | 'answer_notice_stuck' | 'tourist_mail_undelivered';
   count: number;
   details: string;
   /**
@@ -129,7 +133,8 @@ function isCheckFailure(v: CheckResult): v is CheckFailure {
  */
 export type WatchdogDelivery =
   | { status: 'nothing_to_send' }
-  | { status: 'delivered' }
+  /** `note` — тревога дошла, но не как задумано (ушла простым текстом). */
+  | { status: 'delivered'; note?: string }
   | { status: 'failed'; reason: string }
   /**
    * Нарушения ЕСТЬ, но по каждому из них Telegram уже писали в пределах
@@ -191,6 +196,10 @@ async function checkUnconfirmedBookings(): Promise<CheckResult> {
       type: 'unconfirmed_booking',
       count,
       details: `${count} бронирований без подтверждения. Старейшее — ${hours}ч назад.`,
+      // Часы в тексте растут каждый прогон: без своего ключа дебаунс не
+      // срабатывал, и одна забытая бронь давала тревогу каждый час (23.11).
+      // Повторяем раз в окно либо когда меняется число броней.
+      debounceOn: `unconfirmed_booking:${count}`,
     };
   } catch (err) {
     // §4.0: «не смог проверить» — не «всё хорошо». Сторож, чей запрос
@@ -263,6 +272,7 @@ async function notifyOperatorDirectly(
   partnerName: string,
   count: number,
   oldest: string,
+  category: string | null,
 ): Promise<NoticeChannel | null> {
   const body = [
     `<b>Привет, ${escapeHtml(partnerName)}!</b>`,
@@ -272,7 +282,8 @@ async function notifyOperatorDirectly(
   ].join('\n');
   return sendPartnerNotice(
     to, body,
-    { text: 'Мои бронирования', url: `${getPublicBaseUrl()}/hub/operator/bookings` },
+    // Гид со своими турами — в «Свои туры»: кабинет оператора его не пустит.
+    { text: 'Мои бронирования', url: ownerBookingsListUrl(category) },
     `напоминание оператору «${partnerName}»`,
   );
 }
@@ -346,6 +357,7 @@ async function checkOperatorNoResponse(): Promise<CheckResult> {
       operator_id: string;
       partner_slug: string | null;
       partner_name: string | null;
+      partner_category: string | null;
       count: string;
       oldest: string;
     } & PartnerReachRow>(
@@ -360,6 +372,7 @@ async function checkOperatorNoResponse(): Promise<CheckResult> {
       `SELECT ot.operator_id::text,
               p.slug AS partner_slug,
               COALESCE(p.company_name, p.name) AS partner_name,
+              p.category AS partner_category,
               p.telegram_chat_id,
               u_reach.telegram_id AS user_telegram_id,
               p.max_chat_id,
@@ -372,7 +385,7 @@ async function checkOperatorNoResponse(): Promise<CheckResult> {
        WHERE ob.booking_status = 'new'
          AND ob.created_at < NOW() - INTERVAL '48 hours'
          AND ob.deleted_at IS NULL
-       GROUP BY ot.operator_id, p.slug, p.company_name, p.name,
+       GROUP BY ot.operator_id, p.slug, p.company_name, p.name, p.category,
                 p.telegram_chat_id, u_reach.telegram_id, p.max_chat_id`,
     );
     if (rows.length === 0) return null;
@@ -400,13 +413,16 @@ async function checkOperatorNoResponse(): Promise<CheckResult> {
       }).then(() => knowledgeBase.appendTimeline(slug, entry)).catch(() => {});
 
       const reach = reachFrom(row);
-      if (row.partner_name) {
-        notifyOperatorDirectly(
+      const partnerName = row.partner_name;
+      if (partnerName) {
+        // Раз в сутки и не ночью (#3433 п. 6): прежде — при каждом прогоне.
+        await nudgePartnerOncePerDay(row.operator_id, 'operator_booking', () => notifyOperatorDirectly(
           { maxChatId: reach.maxChatId, telegramChatId: reach.telegramChatId },
-          row.partner_name,
+          partnerName,
           parseInt(row.count, 10),
           row.oldest,
-        ).catch(() => null);
+          row.partner_category,
+        ));
       }
     }
 
@@ -488,20 +504,26 @@ async function checkUnconfirmedStayBookings(): Promise<CheckResult> {
     if (rows.length === 0) return null;
 
     let total = 0;
-    let notified = 0;
+    const nudges: NudgeOutcome[] = [];
     for (const row of rows) {
       total += parseInt(row.count, 10) || 0;
       const reach = reachFrom(row);
-      if (reach.reachable && row.owner_name) {
-        const channel = await notifyStayOwnerDirectly(reach, row.owner_name, parseInt(row.count, 10), row.oldest);
-        if (channel) notified += 1;
+      const ownerName = row.owner_name;
+      if (reach.reachable && ownerName) {
+        const nudge = await nudgePartnerOncePerDay(row.partner_id, 'stay_booking',
+          () => notifyStayOwnerDirectly(reach, ownerName, parseInt(row.count, 10), row.oldest));
+        nudges.push(nudge);
       }
     }
 
     return {
       type: 'unconfirmed_stay_booking',
       count: total,
-      details: `${total} бронь(и) жилья без подтверждения > 24ч у ${rows.length} владельц(ев).${notified > 0 ? ` Уведомлено напрямую: ${notified}.` : ' Напрямую не доставлено никому: нет ни MAX, ни Telegram, или доставка отказала (причина — в логе).'}`,
+      details: `${total} бронь(и) жилья без подтверждения > 24ч у ${rows.length} владельц(ев).${nudgeSummary(nudges)}`,
+      // Исход напоминаний меняется от прогона к прогону («уведомлено» →
+      // «уже напоминали сегодня»); дебаунс тревоги владельцу — по самому
+      // условию, иначе он вышел бы чаще прежнего.
+      debounceOn: `${total} бронь(и) жилья без подтверждения > 24ч у ${rows.length} владельц(ев).`,
     };
   } catch (err) {
     // §4.0: «не смог проверить» — не «всё хорошо». Сторож, чей запрос
@@ -536,11 +558,13 @@ async function checkPendingGearRentals(): Promise<CheckResult> {
     // проката > 24ч. До этого gear был слепым пятном сторожа — заявка могла
     // висеть в pending неделями, и никто об этом не узнавал.
     const { rows } = await pool.query<{
+      partner_id: string | null;
       partner_name: string | null;
       count: string;
       oldest: string;
     } & PartnerReachRow>(
-      `SELECT COALESCE(p.company_name, p.name) AS partner_name,
+      `SELECT p.id::text AS partner_id,
+              COALESCE(p.company_name, p.name) AS partner_name,
               p.telegram_chat_id,
               u_reach.telegram_id AS user_telegram_id,
               p.max_chat_id,
@@ -552,25 +576,31 @@ async function checkPendingGearRentals(): Promise<CheckResult> {
        LEFT JOIN users u_reach ON u_reach.id = p.user_id
        WHERE gr.status = 'pending'
          AND gr.created_at < NOW() - INTERVAL '24 hours'
-       GROUP BY p.company_name, p.name, p.telegram_chat_id, u_reach.telegram_id, p.max_chat_id`,
+       GROUP BY p.id, p.company_name, p.name, p.telegram_chat_id, u_reach.telegram_id, p.max_chat_id`,
     );
     if (rows.length === 0) return null;
 
     let total = 0;
-    let notified = 0;
+    const nudges: NudgeOutcome[] = [];
     for (const row of rows) {
       total += parseInt(row.count, 10) || 0;
       const reach = reachFrom(row);
-      if (reach.reachable && row.partner_name) {
-        const channel = await notifyGearPartnerDirectly(reach, row.partner_name, parseInt(row.count, 10), row.oldest);
-        if (channel) notified += 1;
+      const partnerName = row.partner_name;
+      if (reach.reachable && partnerName) {
+        const nudge = await nudgePartnerOncePerDay(row.partner_id, 'gear_rental',
+          () => notifyGearPartnerDirectly(reach, partnerName, parseInt(row.count, 10), row.oldest));
+        nudges.push(nudge);
       }
     }
 
     return {
       type: 'pending_gear_rental',
       count: total,
-      details: `${total} заявк(и) на аренду снаряжения без подтверждения > 24ч у ${rows.length} прокат(ов).${notified > 0 ? ` Уведомлено напрямую: ${notified}.` : ' Напрямую не доставлено никому: нет ни MAX, ни Telegram, или доставка отказала (причина — в логе).'}`,
+      details: `${total} заявк(и) на аренду снаряжения без подтверждения > 24ч у ${rows.length} прокат(ов).${nudgeSummary(nudges)}`,
+      // Исход напоминаний меняется от прогона к прогону («уведомлено» →
+      // «уже напоминали сегодня»); дебаунс тревоги владельцу — по самому
+      // условию, иначе он вышел бы чаще прежнего.
+      debounceOn: `${total} заявк(и) на аренду снаряжения без подтверждения > 24ч у ${rows.length} прокат(ов).`,
     };
   } catch (err) {
     // §4.0: «не смог проверить» — не «всё хорошо». Сторож, чей запрос
@@ -720,11 +750,13 @@ async function checkPendingTransferBookings(): Promise<CheckResult> {
     // LATERAL было нужно лишь потому, что `operators` жила отдельно от
     // `partners`; сущности больше нет — нет и склейки по совпадению почты.
     const { rows } = await pool.query<{
+      partner_id: string;
       operator_name: string | null;
       count: string;
       oldest: string;
     } & PartnerReachRow>(
-      `SELECT p.name AS operator_name,
+      `SELECT p.id::text AS partner_id,
+              p.name AS operator_name,
               p.telegram_chat_id,
               u_reach.telegram_id AS user_telegram_id,
               p.max_chat_id,
@@ -737,25 +769,31 @@ async function checkPendingTransferBookings(): Promise<CheckResult> {
        LEFT JOIN users u_reach ON u_reach.id = p.user_id
        WHERE sb.status = 'requested'
          AND sb.created_at < NOW() - INTERVAL '24 hours'
-       GROUP BY p.name, p.telegram_chat_id, u_reach.telegram_id, p.max_chat_id`,
+       GROUP BY p.id, p.name, p.telegram_chat_id, u_reach.telegram_id, p.max_chat_id`,
     );
     if (rows.length === 0) return null;
 
     let total = 0;
-    let notified = 0;
+    const nudges: NudgeOutcome[] = [];
     for (const row of rows) {
       total += parseInt(row.count, 10) || 0;
       const reach = reachFrom(row);
-      if (reach.reachable && row.operator_name) {
-        const channel = await notifyTransferOperatorDirectly(reach, row.operator_name, parseInt(row.count, 10), row.oldest);
-        if (channel) notified += 1;
+      const operatorName = row.operator_name;
+      if (reach.reachable && operatorName) {
+        const nudge = await nudgePartnerOncePerDay(row.partner_id, 'transfer_seat',
+          () => notifyTransferOperatorDirectly(reach, operatorName, parseInt(row.count, 10), row.oldest));
+        nudges.push(nudge);
       }
     }
 
     return {
       type: 'pending_transfer_booking',
       count: total,
-      details: `${total} запрос(ов) мест в трансфере без ответа > 24ч у ${rows.length} перевозчик(ов).${notified > 0 ? ` Уведомлено напрямую: ${notified}.` : ' Напрямую не доставлено никому: нет ни MAX, ни Telegram, или доставка отказала (причина — в логе).'}`,
+      details: `${total} запрос(ов) мест в трансфере без ответа > 24ч у ${rows.length} перевозчик(ов).${nudgeSummary(nudges)}`,
+      // Исход напоминаний меняется от прогона к прогону («уведомлено» →
+      // «уже напоминали сегодня»); дебаунс тревоги владельцу — по самому
+      // условию, иначе он вышел бы чаще прежнего.
+      debounceOn: `${total} запрос(ов) мест в трансфере без ответа > 24ч у ${rows.length} перевозчик(ов).`,
     };
   } catch (err) {
     // §4.0: «не смог проверить» — не «всё хорошо». Сторож, чей запрос
@@ -941,12 +979,15 @@ async function checkUnprocessedLeads(): Promise<CheckResult> {
     // Псевдолиды чата виджета (первое сообщение без телефона и согласия,
     // записанные до 15.10) заявками не были: ответить на них нечем, и тревога
     // о них — шум (lib/leads/widget-chat-pseudo, аудит 15.10, WID-safety).
+    // Ответ партнёра клиенту в переписке по заявке (1350) — реакция, даже
+    // если статус ещё не переведён: так же считают «Входящие» (lib/crm/inbox-sql).
     const { rows } = await pool.query<{ count: string }>(`
       SELECT COUNT(*)::text AS count
       FROM leads
       WHERE status = ANY($1::text[])
         AND created_at < NOW() - INTERVAL '2 hours'
         AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}
+        AND NOT EXISTS (SELECT 1 FROM request_messages m WHERE m.lead_id = leads.id AND m.author = 'owner')
     `, [[...UNATTENDED_LEAD_STATUSES]]);
     const count = parseInt(rows[0]?.count ?? '0', 10);
     if (count === 0) return null;
@@ -1786,8 +1827,94 @@ export function mcpSilenceIssue(input: {
     details:
       `MCP-канал молчит: с публикации в каталогах (${MCP_CATALOG_LAUNCH_DATE}) ни одного вызова ` +
       `инструментов в mcp_tool_calls — ни чужого, ни нашего. Эндпоинт и каталоги здесь ни при чём, ` +
-      `вопрос в том, кто и как ищет: реестр, Smithery, Glama, список awesome-remote. Срез: /hub/admin/mcp.`,
+      `вопрос в том, кто и как ищет: реестр, Glama, список awesome-remote. Срез: /hub/admin/mcp.`,
   };
+}
+
+/**
+ * Заявка не дошла до оператора: личная доставка (MAX/Telegram) записана
+ * исходом 'failed' (lib/leads/delivery-outcome) за последние сутки.
+ * Только внутренняя тревога админу — ничего не переотправляет, операторов
+ * не ранжирует (правило 1в). ПД нет: лишь число и id заявок для дебаунса.
+ */
+async function checkFailedLeadDeliveries(): Promise<CheckResult> {
+  try {
+    const { rows } = await pool.query<{ count: string; ids: string | null; channels: string | null }>(`
+      SELECT COUNT(DISTINCT lead_id)::text AS count,
+             string_agg(DISTINCT lead_id::text, ',') AS ids,
+             string_agg(DISTINCT COALESCE(details->>'channel', '?'), ', ') AS channels
+        FROM lead_activity_log
+       WHERE action = 'partner_notified'
+         AND details->>'state' = 'failed'
+         AND (details->>'at')::timestamptz > NOW() - INTERVAL '24 hours'
+    `);
+    const count = parseInt(rows[0]?.count ?? '0', 10);
+    if (count === 0) return null;
+    return {
+      type: 'lead_delivery_failed',
+      count,
+      details: `${count} заявок за сутки не доставлены оператору лично (каналы: ${rows[0]?.channels ?? '?'}). Проверить связь вручную.`,
+      debounceOn: `lead_delivery_failed:${rows[0]?.ids ?? ''}`,
+    };
+  } catch (err) {
+    console.error('[watchdog] checkFailedLeadDeliveries:', err instanceof Error ? err.message : err);
+    return checkFailure('checkFailedLeadDeliveries', err);
+  }
+}
+
+/**
+ * Сообщение человеку после ответа партнёра застряло (план «после отказа», 2б,
+ * answer_notices 1424; с 2б-2 — и «Не могу» перевозчика и прокатчика, 1425) —
+ * выборка NOTICE_STUCK_SQL в lib/requests/answer-notice, окно — сутки. Две
+ * разные беды, и слова у них разные: до человека не дошло и менеджер не знает —
+ * звонить; дошло, а «звонить не нужно» менеджеру не ушло — НЕ звонить. Без ПД:
+ * число и короткие номера заявок.
+ */
+async function checkStuckAnswerNotices(): Promise<CheckResult> {
+  try {
+    const { NOTICE_STUCK_SQL } = await import('@/lib/requests/answer-notice');
+    const { rows } = await pool.query<{ count: string; ids: string | null; uncleared: string; uncleared_ids: string | null }>(NOTICE_STUCK_SQL);
+    const stuck = parseInt(rows[0]?.count ?? '0', 10);
+    const uncleared = parseInt(rows[0]?.uncleared ?? '0', 10);
+    if (stuck + uncleared === 0) return null;
+    const parts = [
+      stuck > 0 ? `${stuck} ответов партнёра (оператора, перевозчика или прокатчика) не дошли до человека, и менеджеру письмо не ушло (заявки: ${rows[0]?.ids ?? '?'}) — позвонить по ним из админки.` : null,
+      uncleared > 0 ? `${uncleared} ответов дошли до человека уже после письма менеджеру, а «звонить не нужно» ему не ушло (заявки: ${rows[0]?.uncleared_ids ?? '?'}) — по ним звонить не нужно.` : null,
+    ].filter(Boolean);
+    return {
+      type: 'answer_notice_stuck',
+      count: stuck + uncleared,
+      details: parts.join(' '),
+      debounceOn: `answer_notice_stuck:${rows[0]?.ids ?? ''}|${rows[0]?.uncleared_ids ?? ''}`,
+    };
+  } catch (err) {
+    console.error('[watchdog] checkStuckAnswerNotices:', err instanceof Error ? err.message : err);
+    return checkFailure('checkStuckAnswerNotices', err);
+  }
+}
+
+/**
+ * Письмо туристу о брони не ушло, и ни повтор, ни тревога о нём не дошли —
+ * их держал таймер в памяти, и процесс перезапустился (#3433 п. 4, слово
+ * владельца 16.11 «Тревога надёжно»). Факт — tourist_mail_failures (1450),
+ * выборка — TOURIST_MAIL_STUCK_SQL. Без ПД: номера броней.
+ */
+async function checkUndeliveredTouristMail(): Promise<CheckResult> {
+  try {
+    const { TOURIST_MAIL_STUCK_SQL } = await import('@/lib/notifications/tourist-mail');
+    const { rows } = await pool.query<{ count: string; ids: string | null }>(TOURIST_MAIL_STUCK_SQL);
+    const count = parseInt(rows[0]?.count ?? '0', 10);
+    if (count === 0) return null;
+    return {
+      type: 'tourist_mail_undelivered',
+      count,
+      details: `${count} писем туристам о брони не ушли, а повтор и тревога не состоялись — сервер перезапускался (брони: ${rows[0]?.ids ?? '?'}). Турист мог не получить ссылку на бронь — передайте её вручную из /hub/admin/bookings.`,
+      debounceOn: `tourist_mail_undelivered:${rows[0]?.ids ?? ''}`,
+    };
+  } catch (err) {
+    console.error('[watchdog] checkUndeliveredTouristMail:', err instanceof Error ? err.message : err);
+    return checkFailure('checkUndeliveredTouristMail', err);
+  }
 }
 
 async function checkMcpSilent(): Promise<CheckResult> {
@@ -1853,6 +1980,25 @@ async function splitByDebounce(
   return { due, suppressed };
 }
 
+/** Предел текста ВНИМАНИЯ в памяти сторожа. */
+export const DEBOUNCE_TEXT_MAX = 300;
+
+/**
+ * Короткий текст ВНИМАНИЯ для памяти сторожа (слово Фло 01.12). Сообщение
+ * говорит «и ещё N без изменений — писали в последние 12 ч, не повторяю», а в
+ * памяти до этого лежали только тип и время: что именно «без изменений»,
+ * прочитать было негде. Текст — тот же `details`, без телефонов и почт
+ * (`redactPII`), в одну строку, не длиннее DEBOUNCE_TEXT_MAX. Читается в
+ * /hub/admin/brain, в ленте памяти агентов (watchdog · alert_sent).
+ */
+export function debounceMemoryText(details: string): string {
+  const flat = redactPII(details).replace(/\s+/g, ' ').trim();
+  if (flat.length <= DEBOUNCE_TEXT_MAX) return flat;
+  // Суррогатную пару не рвём: одинокая половина (\ud83c) не проходит в JSONB,
+  // remember() молча теряет строку, и ВНИМАНИЕ уходило бы каждые полчаса.
+  return `${flat.slice(0, DEBOUNCE_TEXT_MAX - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
+
 /** Отмечает отправленные ВНИМАНИЕ-алерты, чтобы не повторять их в окне дебаунса. */
 async function markDebounced(alerts: readonly WatchdogAlert[]): Promise<void> {
   const expires = new Date(Date.now() + WATCHDOG_ALERT_DEBOUNCE_HOURS * 3_600_000);
@@ -1863,7 +2009,7 @@ async function markDebounced(alerts: readonly WatchdogAlert[]): Promise<void> {
         agent_id: 'watchdog',
         memory_type: 'alert_sent',
         key: watchdogDebounceKey(a),
-        value: { type: a.type, sent_at: new Date().toISOString() },
+        value: { type: a.type, sent_at: new Date().toISOString(), text: debounceMemoryText(a.details) },
         expires_at: expires,
       })),
   );
@@ -1919,6 +2065,11 @@ export async function runWatchdog(): Promise<WatchdogResult> {
     // Рост, не безопасность: молчание MCP-канала в окне после публикации в
     // каталогах (18.09). Один сигнал, панель /hub/admin/mcp — полный срез.
     checkMcpSilent,
+    // Недоставленные оператору заявки (MAX/TG) — только тревога админу.
+    checkFailedLeadDeliveries,
+    // Ответ партнёра не дошёл до человека и не передан менеджеру (2б, 2б-2).
+    checkStuckAnswerNotices,
+    checkUndeliveredTouristMail,
   ];
 
   const results = await Promise.all(CHECKS.map(run => run()));
@@ -1945,38 +2096,37 @@ export async function runWatchdog(): Promise<WatchdogResult> {
   // так же редко, как лог: при недоступной БД alerts пуст, и без этой ветки
   // Telegram молчал бы ровно как раньше.
   if (due.length > 0 || failed.length > 0) {
-    const lines: string[] = ['<b>Watchdog — требует внимания</b>', ''];
-    for (const a of due) {
-      // push_undelivered из этого списка убран: его уровень решает причина, а
-      // не тип. При нуле подписчиков «турист не получил предупреждение» верно,
-      // но неисправимо этим алертом — и КРИТ висел бы неделю, пока запись не
-      // истечёт. Теперь уровень ставит сама проверка через `critical`.
-      //
-      // safety_cron_dead убран по той же логике раньше: молчание крона бывает
-      // и задержкой расписания GitHub, поэтому решает длительность молчания,
-      // а не сам тип алерта.
-      const prefix = isDisplayedCritical(a) ? 'КРИТ:' : 'ВНИМАНИЕ:';
-      lines.push(`${prefix} ${a.details}`);
-    }
-    if (suppressed.length > 0) {
-      lines.push(`(и ещё ${suppressed.length} без изменений — писали в последние ${WATCHDOG_ALERT_DEBOUNCE_HOURS} ч, не повторяю)`);
-    }
-    // «Не смог проверить» идёт отдельным блоком и НЕ смешивается с
-    // нарушениями: у них разная природа и разное действие. Нарушение чинят
-    // в предметной области, отказ проверки — в самом стороже или в БД.
-    if (failed.length > 0) {
-      lines.push('', `<b>НЕ ПРОВЕРЕНО: ${failed.length} из ${checks.total}</b>`);
-      for (const f of failed.slice(0, 6)) {
-        lines.push(`· ${f.check}: ${f.reason.slice(0, 160)}`);
+    // push_undelivered и safety_cron_dead критичны не по типу, а по причине и
+    // длительности: уровень ставит сама проверка (`isDisplayedCritical`).
+    //
+    // Текст собирает `buildWatchdogMessage`: чужие строки (ошибка базы,
+    // error_msg крона, название тревоги) экранируются, длина укладывается в
+    // предел Telegram. До 23.11 один знак «<» в тексте давал 400 на всё
+    // сообщение, вместе с SOS, и так каждый прогон.
+    const message = buildWatchdogMessage({
+      due: due.map((a) => ({ critical: isDisplayedCritical(a), details: a.details })),
+      suppressedCount: suppressed.length,
+      debounceHours: WATCHDOG_ALERT_DEBOUNCE_HOURS,
+      failed,
+      checksTotal: checks.total,
+      adminUrl: getPublicBaseUrl(),
+    });
+    let sent = await tgSend(message.html);
+    let note: string | undefined;
+    if (!sent.ok && rejectedAsBadMessage(sent.reason)) {
+      // Telegram отверг само сообщение — шлём тот же текст без разметки.
+      // Тревога без жирного шрифта лучше тревоги, которая не дошла.
+      const rejected = sent.reason;
+      const plain = await tgSendShared('watchdog', message.plain, undefined, 'plain');
+      if (plain.ok) {
+        sent = plain;
+        note = `Telegram отверг разметку (${rejected.slice(0, 120)}) — ушло простым текстом`;
+        console.error('[watchdog] тревога ушла простым текстом:', rejected.slice(0, 200));
       }
-      if (failed.length > 6) lines.push(`· и ещё ${failed.length - 6}`);
-      lines.push('Это не «нарушений нет» — по этим проверкам ответа нет вовсе.');
     }
-
-    const adminUrl = getPublicBaseUrl();
-    lines.push('', `<a href="${adminUrl}/hub/admin">Открыть панель</a>`);
-    const sent = await tgSend(lines.join('\n'));
-    delivery = sent.ok ? { status: 'delivered' } : { status: 'failed', reason: sent.reason };
+    delivery = sent.ok
+      ? { status: 'delivered', ...(note ? { note } : {}) }
+      : { status: 'failed', reason: sent.reason };
     // Отмечаем ТОЛЬКО при удачной отправке: если Telegram не принял, владелец
     // ничего не увидел, и следующий прогон обязан повторить попытку, а не
     // молчать «уже писали».

@@ -26,7 +26,7 @@
  * сверить» не выдавалось за «совпало». Разбор, который не смог ничего
  * извлечь из непустого ответа, — отказ (`failed`), а не пустой снимок.
  */
-import { PRICE_UNIT_SHORT } from '@/lib/tours/labels';
+import { PRICE_UNIT_LABELS, PRICE_UNIT_SHORT } from '@/lib/tours/labels';
 
 // ── Общее ───────────────────────────────────────────────────────────────────
 
@@ -95,18 +95,28 @@ export function emptyTour(id: number): TourFacts {
   };
 }
 
-/** Обратная карта подписей: `/группа` → `per_tour`. Словарь один — `PRICE_UNIT_SHORT`. */
-function unitFromShort(short: string): string | null {
-  for (const [code, label] of Object.entries(PRICE_UNIT_SHORT)) if (label === short) return code;
+/**
+ * Обратная карта подписей: `/группа` и `за группу` → `per_tour`. Словари —
+ * те, которыми печатает цену `lib/tours/price-label` (`PRICE_UNIT_LABELS`,
+ * с #3487 — словами и без «от») и прежние короткие (`PRICE_UNIT_SHORT`).
+ */
+function unitFromShort(label: string): string | null {
+  const said = label.trim();
+  for (const [code, short] of Object.entries(PRICE_UNIT_SHORT)) if (short === said) return code;
+  for (const [code, words] of Object.entries(PRICE_UNIT_LABELS)) if (words === said) return code;
   return null;
 }
 
 // Единицу искать от самой длинной подписи к короткой: «/чел. в день» раньше «/чел.».
-const UNIT_ALTERNATION = Object.values(PRICE_UNIT_SHORT)
+const UNIT_ALTERNATION = [
+  ...Object.values(PRICE_UNIT_SHORT),
+  ...Object.values(PRICE_UNIT_LABELS).map((w) => ` ${w}`),
+]
   .sort((a, b) => b.length - a.length)
   .map((s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
   .join('|');
-const PRICE_RE = new RegExp(`от\\s+([\\d\\s\\u00a0\\u202f]+?)\\s*₽(${UNIT_ALTERNATION})?`);
+// «От» — необязательно: с #3487 цена тура печатается без него.
+const PRICE_RE = new RegExp(`(?:от\\s+)?(\\d[\\d\\s\\u00a0\\u202f]*?)\\s*₽(${UNIT_ALTERNATION})?`);
 
 /**
  * Каталог туров `get_tours` → факты по id. Строка каталога:
@@ -128,7 +138,7 @@ export function parseToursText(text: string, today: string): Map<number, TourFac
 
     const type = /тип:(\S+)/.exec(rest);
     if (type) t.activity_type = type[1];
-    const dur = /(\d+)\s+дн\./.exec(rest);
+    const dur = /(\d+)\s+(?:дн\.|день|дня|дней)(?![а-яё])/.exec(rest);
     if (dur) t.duration_days = Number(dur[1]);
     const price = PRICE_RE.exec(rest);
     if (price) {
@@ -208,7 +218,9 @@ export function parseSafetyText(text: string): SafetyFacts | null {
   const count = /Активных предупреждений по Камчатскому краю:\s*(\d+)\s*\(наивысший уровень — «[^»]*»,\s*(\d+) по шкале 0–\d+\)/.exec(text);
   const none = /Активных предупреждений по Камчатскому краю нет/.test(text);
   if (!count && !none) return null;
-  const top = /^Наиболее значимое:\s*(.*?)(?:\s+\(([a-z_]+)\))?\.\s*$/m.exec(text);
+  // После рода у землетрясения стоит глубина очага (#3904): «…, глубина очага
+  // 189 км», «…менее 1 км», «…не записана» — в заголовок и род она не входит.
+  const top = /^Наиболее значимое:\s*(.*?)(?:\s+\(([a-z_]+)\))?(?:, глубина очага [^.]*)?\.\s*$/m.exec(text);
   const src = /^Источник этого предупреждения:\s*(.*?)\.\s*$/m.exec(text);
   const upd = /^Данные обновлены:\s*(.*?)\.\s*$/m.exec(text);
   const feed = /^Из них меняют решение туриста сегодня[^:]*:\s*(\d+)\.\s*$/m.exec(text);
@@ -284,9 +296,13 @@ export function eventsFromGist(s: string | null | undefined): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** Часть строки вулкана про КФ ЕГС: `КФ ЕГС (сейсмичность, за 24.09): жёлтый — … событий 255`. */
+/**
+ * Часть строки вулкана про КФ ЕГС: `КФ ЕГС (за 24.09): жёлтый (шкала сводки: …);
+ * сейсмичность — … событий 255` (прежний вид — `КФ ЕГС (сейсмичность, за 24.09):
+ * жёлтый — …`). Число событий ищется во всём хвосте после цвета.
+ */
 export function parseEgsPhrase(s: string): { color: string | null; events: number | null; present: boolean } {
-  const m = /КФ ЕГС\s*\([^)]*за\s+\d{2}\.\d{2}\):\s*(зел[её]ный|ж[её]лтый|оранжевый|красный)(?:\s*—\s*(.*))?/i.exec(s);
+  const m = /КФ ЕГС\s*\([^)]*за\s+\d{2}\.\d{2}\):\s*(зел[её]ный|ж[её]лтый|оранжевый|красный)(.*)/i.exec(s);
   if (!m) return { color: null, events: null, present: /КФ ЕГС/.test(s) };
   return { color: colorFromWord(m[1]), events: eventsFromGist(m[2]), present: true };
 }

@@ -27,8 +27,9 @@ const FILES = readdirSync(join(process.cwd(), DESK)).filter((f) => f.endsWith('.
 const BRIEF = code('lib/home/desk-brief.ts');
 
 describe('порядок доски', () => {
-  it('сводка → что меняет план и вулканы → можно поехать → помощь', () => {
-    const order = ['<DeskHero', '<DeskPlanChanges', '<DeskVolcanoBoard', '<DeskTours', '<DeskHelp', '<DeskAbout'].map((t) => DESKTOP.indexOf(t));
+  // Туры выше обстановки — слово владельца 12.11 (до этого с 30.09 было наоборот).
+  it('сводка → можно поехать → что меняет план и вулканы → помощь', () => {
+    const order = ['<DeskHero', '<DeskTours', '<DeskPlanChanges', '<DeskVolcanoBoard', '<DeskHelp', '<DeskAbout'].map((t) => DESKTOP.indexOf(t));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
@@ -38,12 +39,13 @@ describe('порядок доски', () => {
   });
 
   it('мобильное дерево не тронуто: только HomeV8Client', () => {
-    expect(MOBILE).toMatch(/<HomeV8Client data=\{homeData\} \/>/);
+    // С 23.10 у главной телефона второй пропс — виджет погоды (HomeWeatherStrip).
+    expect(MOBILE).toMatch(/<HomeV8Client data=\{homeData\} weather=\{weather\} \/>/);
     expect(MOBILE).not.toMatch(/Desk/);
   });
 
   it('футер скрыт на телефонных ширинах, BottomNav — в обоих деревьях (#43, #1839)', () => {
-    expect(DESKTOP).toMatch(/<div className="hidden md:block">\s*<Footer \/>\s*<\/div>/);
+    expect(DESKTOP).toMatch(/<div className="hidden md:block">\s*<Footer(?: showGuide=\{false\})?(?: newsChannel=\{newsChannel\})? \/>\s*<\/div>/);
     expect(DESKTOP).toContain('<BottomNav activePath="/" />');
   });
 });

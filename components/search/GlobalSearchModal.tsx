@@ -1,5 +1,7 @@
 'use client';
 
+import { isImeKeyEvent } from '@/lib/ui/ime';
+import { useModalDialog } from '@/hooks/use-modal-dialog';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -36,6 +38,25 @@ const QUICK_LINKS = [
   { title: 'Спросить Кузьмича',        href: '/ai-assistant', type: 'chat' as const },
 ];
 
+type SearchPart = 'tours' | 'geo' | 'places' | 'routes';
+
+/**
+ * Подпись частичного отказа называет КАЖДУЮ часть, что не ответила (04.11).
+ * Цепочка тернариев называла одну: при отказе туров и маршрутов разом турист
+ * читал только про туры и принимал пустоту маршрутов за «их нет».
+ * 'places' и 'routes' вместе сервер не шлёт — это 'geo'.
+ */
+function partialNote(partial: SearchPart[]): string {
+  const names = [
+    partial.includes('tours') ? 'туры' : null,
+    partial.includes('geo') ? 'места и маршруты' : null,
+    !partial.includes('geo') && partial.includes('places') ? 'места' : null,
+    !partial.includes('geo') && partial.includes('routes') ? 'маршруты' : null,
+  ].filter((n): n is string => n !== null);
+  const what = names.join(' и ');
+  return `${what.charAt(0).toUpperCase()}${what.slice(1)} сейчас не ищутся — это сбой, а не пустой результат.`;
+}
+
 export function GlobalSearchModal() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -49,7 +70,7 @@ export function GlobalSearchModal() {
    */
   const [status, setStatus] = useState<'idle' | 'ok' | 'failed'>('idle');
   /** Какой источник не ответил, хотя остальные ответили (поле `unavailable`). */
-  const [partial, setPartial] = useState<Array<'tours' | 'geo'>>([]);
+  const [partial, setPartial] = useState<Array<'tours' | 'geo' | 'places' | 'routes'>>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -79,11 +100,15 @@ export function GlobalSearchModal() {
         e.preventDefault();
         setOpen(prev => { if (!prev) { setTimeout(() => inputRef.current?.focus(), 50); } return !prev; });
       }
-      if (e.key === 'Escape') closeModal();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [closeModal]);
+
+  // Escape, ловушка фокуса, возврат фокуса на кнопку поиска в шапке —
+  // общим правилом слоёв (hooks/use-modal-dialog).
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog(dialogRef, closeModal, () => true, open);
 
   // Custom event from Header button
   useEffect(() => {
@@ -101,7 +126,7 @@ export function GlobalSearchModal() {
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}&limit=10`);
         const json = await res.json().catch(() => null) as
-          | { success: boolean; data?: SearchResult[]; unavailable?: Array<'tours' | 'geo'>; error?: string }
+          | { success: boolean; data?: SearchResult[]; unavailable?: Array<'tours' | 'geo' | 'places' | 'routes'>; error?: string }
           | null;
         if (!res.ok || !json || !json.success || !Array.isArray(json.data)) {
           throw new Error(`HTTP ${res.status}${json?.error ? `: ${json.error}` : ''}`);
@@ -124,6 +149,8 @@ export function GlobalSearchModal() {
   const allItems = query.trim() ? results : QUICK_LINKS.map((q, i) => ({ ...q, id: String(i), subtitle: undefined }));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Набор иероглифа: Enter и стрелки выбирают подсказку IME, а не результат.
+    if (isImeKeyEvent(e.nativeEvent)) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex(i => Math.min(i + 1, allItems.length - 1));
@@ -183,6 +210,7 @@ export function GlobalSearchModal() {
         ничего. Тест был прав, разметка — нет (DS §10).
       */}
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Поиск по платформе"
@@ -242,7 +270,9 @@ export function GlobalSearchModal() {
               </div>
             )}
 
-            {query.trim() && !loading && status === 'ok' && allItems.length === 0 && (
+            {/* При частичном отказе «Ничего не найдено» было бы неправдой:
+                не нашлось среди того, что искалось, — о прочем сказано ниже. */}
+            {query.trim() && !loading && status === 'ok' && allItems.length === 0 && partial.length === 0 && (
               <div className="px-4 py-8 text-center text-sm text-[var(--text-muted)]">
                 Ничего не найдено по &laquo;{query}&raquo;
               </div>
@@ -250,9 +280,7 @@ export function GlobalSearchModal() {
 
             {query.trim() && status === 'ok' && partial.length > 0 && (
               <p className="px-4 pt-3 text-xs text-[var(--text-secondary)]">
-                {partial.includes('tours')
-                  ? 'Туры сейчас не ищутся — это сбой, а не пустой каталог. '
-                  : 'Места и маршруты сейчас не ищутся — показаны только туры.'}
+                {partialNote(partial)}{' '}
                 {partial.includes('tours') && (
                   <Link href="/catalog" onClick={closeModal} className="font-semibold text-[var(--accent)]">Каталог туров</Link>
                 )}

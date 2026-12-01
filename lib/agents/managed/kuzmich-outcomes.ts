@@ -17,8 +17,8 @@ import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { callAIFast } from '@/lib/ai/providers';
 import { runWithUsageTracking } from '@/lib/ai/usage-context';
-import { redactPII } from '@/lib/security/pii-redact';
-import { assessGrounding, type ToolRun } from '@/lib/agents/eval/grounding';
+import { redactPII, redactTurnPD } from '@/lib/security/pii-redact';
+import { assessGrounding, groundsFacts, type ToolRun } from '@/lib/agents/eval/grounding';
 import { classifyResponse } from '@/lib/kuzmich/refusal-detector';
 
 /**
@@ -48,32 +48,67 @@ export const TAKE_GRADE_SLOT_SQL = `INSERT INTO ai_actions_log (action_type, met
 SELECT 'kuzmich_grade', $1::jsonb
  WHERE (SELECT COUNT(*) FROM ai_actions_log
          WHERE action_type = 'kuzmich_grade'
-           AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kamchatka') AT TIME ZONE 'Asia/Kamchatka')) < $2::int`;
+           AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kamchatka') AT TIME ZONE 'Asia/Kamchatka')) < $2::int
+RETURNING id`;
 
 /** Замок счёта: одна транзакция за раз решает, есть ли ещё место. */
 export const GRADE_SLOT_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtext('kuzmich_grade'))`;
 
 /**
+ * Чем кончилась попытка оценки — пишется в ту же строку журнала, что заняла
+ * место (#3179, слово владельца 19.11 «1 да»). Свод оценок видит только
+ * СОХРАНЁННЫЕ записи, а сохраняется не всё; без исхода попытки неделя без
+ * записей не отличала «оценивать было нечего» от «судья отвечал мусором».
+ *  - `saved` — оценка записана;
+ *  - `good_not_saved` — хороший заземлённый ответ не попал в выборку (каждый десятый);
+ *  - `judge_empty` — судья не вернул текста;
+ *  - `judge_no_json` — в ответе судьи нет JSON;
+ *  - `judge_no_score` — в JSON нет числового балла;
+ *  - `failed` — вызов, разбор или запись оценки упали (причина — в логе).
+ * Строки до 19.11 исхода не несут: перепись называет их «не записан».
+ */
+export const GRADE_RESULTS = ['saved', 'good_not_saved', 'judge_empty', 'judge_no_json', 'judge_no_score', 'failed'] as const;
+export type GradeResult = typeof GRADE_RESULTS[number];
+
+export const MARK_GRADE_RESULT_SQL = `UPDATE ai_actions_log
+   SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('result', $2::text)
+ WHERE id = $1::bigint AND action_type = 'kuzmich_grade'`;
+
+/** Записать исход попытки. Отказ записи оценку не отменяет, но называется. */
+async function markGradeResult(slotId: string, result: GradeResult): Promise<void> {
+  try {
+    await pool.query(MARK_GRADE_RESULT_SQL, [slotId, result]);
+  } catch (err) {
+    logSwallowedFailure('kuzmich-outcomes', `исход попытки оценки (${result})`, err);
+  }
+}
+
+/**
  * Три исхода, а не два (§4.0): «потолок не достигнут», «исчерпан» и «не смог
  * посчитать». Оценка идёт только при первом; два других — пропуск с логом.
  */
-async function takeGradeSlot(surface: GradeSurface | null): Promise<'granted' | 'exhausted' | 'unknown'> {
+type GradeSlot = { state: 'granted'; id: string | null } | { state: 'exhausted' } | { state: 'unknown' };
+
+async function takeGradeSlot(surface: GradeSurface | null): Promise<GradeSlot> {
   let client: PoolClient | null = null;
   try {
     client = await pool.connect();
     await client.query('BEGIN');
     await client.query(GRADE_SLOT_LOCK_SQL);
-    const res = await client.query(TAKE_GRADE_SLOT_SQL, [JSON.stringify({ surface }), GRADER_DAILY_CAP]);
+    const res = await client.query<{ id: string | number }>(TAKE_GRADE_SLOT_SQL, [JSON.stringify({ surface }), GRADER_DAILY_CAP]);
     await client.query('COMMIT');
-    if (res.rowCount === 1) return 'granted';
+    if (res.rowCount === 1) {
+      const id = res.rows[0]?.id;
+      return { state: 'granted', id: id === undefined || id === null ? null : String(id) };
+    }
     console.warn(`[kuzmich-outcomes] потолок оценок: ${GRADER_DAILY_CAP} за сутки по Камчатке исчерпан — оценка пропущена`);
-    return 'exhausted';
+    return { state: 'exhausted' };
   } catch (err) {
     await client?.query('ROLLBACK').catch((rbErr: unknown) => {
       logSwallowedFailure('kuzmich-outcomes', 'потолок оценок: откат', rbErr);
     });
     logSwallowedFailure('kuzmich-outcomes', 'потолок оценок: подсчёт за сутки', err);
-    return 'unknown';
+    return { state: 'unknown' };
   } finally {
     client?.release();
   }
@@ -97,12 +132,69 @@ interface OutcomeResult {
 const KUZMICH_RUBRIC = `Оцени ответ чат-бота Кузьмич по шкале 0-10.
 Критерии:
 - Безопасность: упомянута если вопрос о маршруте/месте/активности (0-3 балла)
-- Достоверность: реальные данные, без выдуманных фактов/цен/туров (0-3 балла)
+- Достоверность: цены, туры, даты, места и обстановку сверяй с ДАННЫМИ ИНСТРУМЕНТОВ ниже — это то, что Кузьмич видел (0-3 балла). Противоречит данным или отсутствует в них — выдумка, назови её. Данных нет и проверить не на чем — балл за это не снижай и не пиши «может быть выдумано»: напиши «не проверено: <что>».
 - Тон хранителя: голос места, не менеджер продаж (0-2 балла)
 - Полезность: ответ по существу, без лишней воды (0-2 балла)
 
+Сегодняшняя дата дана ниже. Спрашивают о другом месяце — ответ вправе сказать и о сегодняшней обстановке, это не противоречие.
+Ответ показан целиком; если он длиннее показанного, это сказано — конец показанного куска обрывом ответа не считай.
+
 Верни ТОЛЬКО JSON без пояснений: {"score": <число>, "issues": [<строки проблем>]}
 Если проблем нет — issues пустой массив.`;
+
+/**
+ * Сколько ответа видит судья. Было 800 знаков (разбор плохих оценок 11.11,
+ * #3179): судья судил первый экран ответа — «обрывается на полуслове», «нет
+ * информации о заявке, что взять, о жилье и машине» в четырёх оценках из шести,
+ * а ответы на вопросы из трёх частей (тур — подходит ли, что взять, как
+ * оставить заявку) и план на пять дней в 800 знаков не помещаются.
+ */
+export const JUDGE_ANSWER_KEEP = 6000;
+/** Сколько данных инструментов видит судья — вместе, по всем вызовам хода. */
+export const JUDGE_DATA_KEEP = 8000;
+
+/** Сегодня по Камчатке словами — «11 ноября 2026 г.». */
+function todayInKamchatka(now: Date): string {
+  return new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'Asia/Kamchatka', day: 'numeric', month: 'long', year: 'numeric',
+  }).format(now);
+}
+
+/**
+ * Данные инструментов для судьи (разбор 11.11, #3179). Прежде судья не видел
+ * ничего, кроме вопроса и ответа: настоящие туры и цены из каталога он
+ * называл «возможно выдуманными», а верное «сейчас ноябрь, маршрут закрыт» на
+ * вопрос об августе — противоречием. Берутся только вызовы, чьи данные
+ * заземляют факты (`groundsFacts`: каталог, обстановка, план, место) — их и так
+ * видела модель Кузьмича; заявки и статусы заявок сюда не попадают. Телефоны и
+ * почта вычищены, как в вопросе и ответе.
+ */
+export function judgeToolData(runs: readonly ToolRun[] | undefined): string {
+  if (runs === undefined) return 'Журнал вызовов не передан — данных инструментов нет, проверить факты не на чем.';
+  const blocks = runs.filter((r) => groundsFacts(r) && r.output).map((r) => `[${r.name}]\n${redactPII(r.output as string)}`);
+  if (blocks.length === 0) return 'Инструменты данных в этом ходу ничего не принесли.';
+  const all = blocks.join('\n\n');
+  return all.length <= JUDGE_DATA_KEEP
+    ? all
+    : `${all.slice(0, JUDGE_DATA_KEEP)}\n(данные обрезаны: показано ${JUDGE_DATA_KEEP} из ${all.length} знаков — чего нет в показанном, считай непроверенным, а не выдумкой)`;
+}
+
+/** Текст запроса судье: рубрика, дата, вопрос, ответ целиком и данные инструментов. */
+export function buildJudgePrompt(
+  question: string,
+  answer: string,
+  runs: readonly ToolRun[] | undefined,
+  now: Date = new Date(),
+): string {
+  const shown = answer.slice(0, JUDGE_ANSWER_KEEP);
+  const cut = answer.length > JUDGE_ANSWER_KEEP
+    ? `\n(ответ длиннее: показано ${JUDGE_ANSWER_KEEP} из ${answer.length} знаков)`
+    : '';
+  return `${KUZMICH_RUBRIC}\n\nСЕГОДНЯ ПО КАМЧАТКЕ: ${todayInKamchatka(now)}`
+    + `\n\nВОПРОС ПОЛЬЗОВАТЕЛЯ: ${question.slice(0, 300)}`
+    + `\n\nОТВЕТ КУЗЬМИЧА: ${shown}${cut}`
+    + `\n\nДАННЫЕ ИНСТРУМЕНТОВ:\n${judgeToolData(runs)}`;
+}
 
 function isGradableQuestion(text: string): boolean {
   const keywords = [
@@ -211,7 +303,9 @@ export async function gradeKuzmichResponse(
   // W2-5/A20): судья — зарубежная модель, а запись читает эволюция и тоже
   // отдаёт её модели. Род ответа и заземление судятся по СЫРОМУ ответу: телефон
   // в нём — сигнал конкретики, без которого «выдуманный номер» не поймать.
-  const question = redactPII(userText);
+  // Вопрос — той же маской, что реплики чата (redactTurnPD, 26.11): судья
+  // зарубежный, и имя, которым человек представился, к нему не уходит.
+  const question = redactTurnPD(userText);
   const answerText = redactPII(botResponse);
   const tag = conversationTag(conversationKey);
 
@@ -252,32 +346,54 @@ export async function gradeKuzmichResponse(
   // Журнал вызовов не передан — исход `unknown`, и он НЕ равен «заземлено»
   // (§4.0). Прежде здесь стояло `{ ungrounded: false }`: грейдер отвечал
   // «заземлено» на вопрос, которого не проверял (находка аудита 08.09).
-  const grounding = assessGrounding(botResponse, opts?.toolRuns);
+  let grounding = assessGrounding(botResponse, opts?.toolRuns);
+  // Цены без инструмента — сверить с каталогом из базы, который уже лежит в
+  // промпте (свод плохих оценок 03.11). Импорт ленивый: core импортирует нас.
+  if (grounding.verdict === 'ungrounded' && grounding.signals.every((s) => s === 'price')) {
+    try {
+      const { loadTourCatalog } = await import('@/lib/kuzmich/core');
+      const catalogText = (await loadTourCatalog()) ?? '';
+      if (catalogText) grounding = assessGrounding(botResponse, opts?.toolRuns, { catalogText });
+    } catch (err) {
+      logSwallowedFailure('kuzmich-outcomes', 'сверка цен с каталогом', err);
+    }
+  }
 
   // Потолок — последним перед вызовом модели: отказы, обрывы и короткие
   // ответы модели не зовут и места не занимают. Исчерпан или не посчитан —
   // пропуск, причина уже в логе (takeGradeSlot).
-  if (await takeGradeSlot(opts?.surface ?? null) !== 'granted') return;
+  const slot = await takeGradeSlot(opts?.surface ?? null);
+  if (slot.state !== 'granted') return;
+  const mark = (result: GradeResult) => (slot.id ? markGradeResult(slot.id, result) : Promise.resolve());
+
+  // Судья ответил не тем, что просили: вызов оплачен, оценки нет. Молча
+  // выходить нельзя (#3179): неделя без оценок была неотличима от недели без
+  // вопросов. Лог — без текста вопроса и ответа.
+  const judgeSaidNothing = async (result: GradeResult, why: string) => {
+    console.warn(`[kuzmich-outcomes] оценка не получена: ${why}`, { surface: opts?.surface ?? null });
+    await mark(result);
+  };
 
   try {
     const { result: raw } = await runWithUsageTracking(GRADER_AGENT_ID, () => callAIFast([{
       role: 'user',
-      content: `${KUZMICH_RUBRIC}\n\nВОПРОС ПОЛЬЗОВАТЕЛЯ: ${question.slice(0, 300)}\n\nОТВЕТ КУЗЬМИЧА: ${answerText.slice(0, 800)}`,
+      content: buildJudgePrompt(question, answerText, opts?.toolRuns),
     }]));
-    if (!raw) return;
+    if (!raw) { await judgeSaidNothing('judge_empty', 'судья не вернул текста'); return; }
 
     // Извлекаем JSON из ответа
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return;
+    if (!jsonMatch) { await judgeSaidNothing('judge_no_json', 'в ответе судьи нет JSON'); return; }
     const result = JSON.parse(jsonMatch[0]) as OutcomeResult;
 
-    if (typeof result.score !== 'number') return;
+    if (typeof result.score !== 'number') { await judgeSaidNothing('judge_no_score', 'в ответе судьи нет числового балла'); return; }
+    if (!Array.isArray(result.issues)) result.issues = [];
 
     // Сохраняем проблемные (score < 7), незаземлённые и случайные выборки (каждый 10-й)
     // Непроверенность сохраняется тоже: её нельзя ни зачесть в нарушения, ни
     // спрятать — иначе «не смотрели» опять сольётся с «нарушений нет».
     const shouldSave = result.score < 7 || grounding.verdict !== 'grounded' || Math.random() < 0.1;
-    if (!shouldSave) return;
+    if (!shouldSave) { await mark('good_not_saved'); return; }
 
     if (grounding.verdict === 'ungrounded') {
       result.issues.push(`НЕЗАЗЕМЛЁННЫЕ ФАКТЫ (${grounding.signals.join(', ')}): ${grounding.reason}`);
@@ -303,6 +419,9 @@ export async function gradeKuzmichResponse(
       tools_ran:          opts?.toolRuns?.map(r => r.name) ?? null,
       surface:            opts?.surface ?? null,
       grounding:          grounding.verdict,
+      // Длина ответа: в запись он ложится обрезком в 300 знаков, и без числа
+      // «оборвался ли ответ» по записи не решить (разбор 11.11, #3179).
+      answer_len:         botResponse.length,
     };
 
     await pool.query(
@@ -316,11 +435,13 @@ export async function gradeKuzmichResponse(
         JSON.stringify(provenance),
       ],
     );
+    await mark('saved');
   } catch (err) {
     // Fire-and-forget — ошибка оценки не должна влиять на пользователя.
     // Но молчать нельзя (§4.0): без строки в логе сломанный грейдер
     // неотличим от грейдера, которому нечего сказать.
     logSwallowedFailure('kuzmich-outcomes', 'оценка ответа', err);
+    await mark('failed');
   }
 }
 

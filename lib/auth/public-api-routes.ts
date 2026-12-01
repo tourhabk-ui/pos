@@ -27,6 +27,8 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   '/api/tours': ['GET'],
   '/api/routes': ['GET'],          // публичный каталог маршрутов + поиск
   '/api/leads': ['POST'],          // форма заявки без регистрации
+  '/api/partner-applications': ['POST'], // заявка партнёра со страницы /partner (без аккаунта): только запись, частота по IP и honeypot внутри
+  '/api/request-drafts/resume': ['POST'], // ссылка напоминания о неотправленной заявке: прочитать/отозвать по ключу
   '/api/reviews': ['GET'],         // отзывы (LiveFeed на главной)
   '/api/public': 'ALL',            // публичная статистика
   // Поиск и каталог туров — только чтение. POST снят 15.10 (аудит, W2-2):
@@ -77,17 +79,22 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   '/api/a2a': 'ALL',
   '/api/telegram': 'ALL',          // Telegram webhook
   '/api/max': 'ALL',               // MAX bot webhook
+  // Репостер TG→MAX. До 27.11 записи не было, и Edge отвечал 401
+  // анонимному POST от Telegram — даже после setWebhook посты не доходили.
+  // Секрет сверяет хендлер (REPOSTER_WEBHOOK_SECRET, заголовок
+  // X-Telegram-Bot-Api-Secret-Token): без секрета 503, несовпадение 403.
+  // /setup, /chats и /bulk в реестр не входят — только admin.
+  '/api/bots/reposter/webhook': ['POST'],
   '/api/exolve/events': ['POST'],  // события SMS от МТС Exolve (статусы доставки, входящие); секрет в URL сверяется внутри
   '/api/operators': ['GET'],        // публичный каталог партнёров
   '/api/assistant': ['GET', 'POST'],  // «АI-помощник Камчатки» — история + чат
   '/api/loyalty/levels': ['GET'],   // уровни программы лояльности (публичный каталог)
-  '/api/planner/recommend':      ['POST'], // AI trip recommender
-  '/api/planner/partners':       ['GET'],  // операторы для дня маршрута
-  '/api/planner/chat':           ['POST'], // NL → plan fill
-  '/api/planner/tours-for-day':  ['GET'],  // marketplace tours per activity
-  '/api/planner/validate':       ['POST'], // AI route sequence validation
-  '/api/planner/companion':      ['POST'], // AI trip companion chat
-  '/api/planner/trip-extras':    ['POST'], // жильё/трансфер/машина к плану (лимитер внутри)
+  // Планер — только после входа (слово владельца 14.11 «6-3»: без входа
+  // планер не работает). Шесть его адресов из реестра сняты: recommend,
+  // partners, chat, tours-for-day, validate, trip-extras. Спутник остаётся:
+  // человек в ЧП получает телефоны и без входа, ответ модели — только
+  // вошедшему (проверка в обработчике, lib/planner/require-session).
+  '/api/planner/companion':      ['POST'], // спутник планера: без входа — только SOS-блок
   '/api/routing/path':           ['GET'],  // роутер по OSM-дорогам — гость планирует подъезд
   '/api/support/knowledge-base': ['GET'], // База знаний (публичная)
   '/api/faq': ['GET'],              // FAQ (публичная)
@@ -135,6 +142,10 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   // Доступ — знанием id группы; наружу только сводка, без строк участников.
   // Внутри Zod, rate-limit и обязательное согласие на ПД у пожеланий.
   '/api/trip-groups': ['GET', 'POST'],
+  // Голосование группы по дням (фича 6, слово владельца 23.11: «по ссылке
+  // БЕЗ входа»). Доступ — знанием токена (в БД только sha256); наружу —
+  // заголовки дней и итог. Внутри Zod, лимит по IP, срок, потолок голосующих.
+  '/api/trip-vote': ['GET', 'POST'],
   // Брифинг похода: контакт вне маршрута читает план и время возврата по
   // ссылке, не заводя аккаунт. POST создаёт ссылку анонимно (подготовка не
   // требует регистрации) — внутри Zod и rate-limit. Координат и контактных

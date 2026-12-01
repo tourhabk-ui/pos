@@ -24,8 +24,12 @@
  */
 import type { SourceKind } from '@/lib/crm/contacts';
 import type { InboxKind } from '@/lib/crm/inbox-kinds';
+import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
+import { leadPeopleSql } from '@/lib/leads/lead-people';
 
 const RESPONSE_ACTORS = `('partner_user', 'kuzmich', 'mcp')`;
+/** Заявка ждёт ответа — один набор с разделом «Свои туры» гида (lib/leads/owner-lead-words). */
+const LEAD_WAITING_SQL = `(${LEAD_WAITING_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 const RESPONSE_EVENT_KINDS = `('status_change', 'call', 'meeting', 'message_out')`;
 
 /** Первый ответ партнёра по источнику CRM — из ленты. */
@@ -70,16 +74,25 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
        AND (r.status = 'pending' OR r.created_at >= $2)`,
 
   // Только заявки, отданные этому оператору, и не его собственные пробы.
+  // Ответ в переписке с клиентом (1350) — тоже ответ: заявка, на которую
+  // партнёр уже написал клиенту, не висит «ждёт ответа», даже если статус ещё
+  // не переведён. Первое сообщение партнёра идёт и в медиану. Число людей —
+  // только записанное дверью (lib/leads/lead-people): `group_size` не пишет
+  // никто, и «1 чел» у каждой заявки было выдумкой (§4.0).
   lead: `
     SELECT l.id::text AS item_id, l.created_at, COALESCE(NULLIF(btrim(l.route_title), ''), 'Подбор тура') AS title,
-           l.desired_dates AS item_date, l.group_size::int AS people,
-           (l.status IN ('new', 'ai_qualified', 'awaiting_confirm')) AS waiting,
-           ${firstResponse('lead', 'l.id::text')} AS responded_at,
+           l.desired_dates AS item_date, ${leadPeopleSql('l')} AS people,
+           (l.status IN ${LEAD_WAITING_SQL} AND lm.first_at IS NULL) AS waiting,
+           LEAST(${firstResponse('lead', 'l.id::text')}, lm.first_at) AS responded_at,
            ${CONTACT}
       FROM leads l
+      CROSS JOIN LATERAL (
+        SELECT min(m.created_at) AS first_at FROM request_messages m
+         WHERE m.lead_id = l.id AND m.author = 'owner'
+      ) lm
       ${contactJoin('lead', 'l.id::text')}
      WHERE l.operator_id = $1 AND l.is_self = FALSE
-       AND (l.status IN ('new', 'ai_qualified', 'awaiting_confirm') OR l.created_at >= $2)`,
+       AND ((l.status IN ${LEAD_WAITING_SQL} AND lm.first_at IS NULL) OR l.created_at >= $2)`,
 
   accommodation_booking: `
     SELECT ab.id::text AS item_id, ab.created_at, a.name AS title, ab.check_in_date::text AS item_date,
@@ -93,6 +106,30 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
      WHERE a.partner_id = $1
        AND (ab.status = 'pending' OR ab.created_at >= $2)`,
 
+  // Заявка хозяину жилья (1206). Ответ — первое сообщение хозяина в переписке
+  // (1349) или его касание в ленте («запиши звонок»): звонка самого платформа
+  // не видит. Ждёт ответа, пока не наступил день заезда по Камчатке.
+  stay_request: `
+    SELECT x.* FROM (
+      SELECT s.id::text AS item_id, s.created_at, a.name AS title, s.check_in_date::text AS item_date,
+             s.guests::int AS people,
+             (r.responded_at IS NULL AND s.check_in_date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date) AS waiting,
+             r.responded_at,
+             ${CONTACT}
+        FROM stay_requests s
+        JOIN accommodations a ON a.id = s.accommodation_id
+        CROSS JOIN LATERAL (
+          SELECT LEAST(
+                   (SELECT min(m.created_at) FROM request_messages m
+                     WHERE m.stay_request_id = s.id AND m.author = 'owner'),
+                   ${firstResponse('stay_request', 's.id::text')}
+                 ) AS responded_at
+        ) r
+        ${contactJoin('stay_request', 's.id::text')}
+       WHERE a.partner_id = $1
+    ) x
+     WHERE x.waiting OR x.created_at >= $2`,
+
   gear_rental: `
     SELECT gr.id::text AS item_id, gr.created_at, gi.name AS title, gr.start_date::text AS item_date,
            gr.quantity::int AS people,
@@ -105,18 +142,85 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
      WHERE gi.partner_id = $1
        AND (gr.status = 'pending' OR gr.created_at >= $2)`,
 
-  transfer_seat_booking: `
-    SELECT sb.id::text AS item_id, sb.created_at, (tr.from_text || ' — ' || tr.to_text) AS title,
-           tr.trip_date::text AS item_date, sb.seats::int AS people,
-           (sb.status = 'requested') AS waiting,
-           ${firstResponse('transfer_seat_booking', 'sb.id::text')} AS responded_at,
-           ${CONTACT}
-      FROM transfer_seat_bookings sb
-      JOIN transfer_trips tr ON tr.id = sb.trip_id
-      JOIN transfer_fleet_vehicles v ON v.id = tr.vehicle_id
-      ${contactJoin('transfer_seat_booking', 'sb.id::text')}
-     WHERE v.partner_id = $1
-       AND (sb.status = 'requested' OR sb.created_at >= $2)`,
+  // Заявка на машину целиком перевозчику (#2862 этап A): лид с
+  // source_data.kind = 'charter' (lib/transfers/charter-request). Ответ —
+  // «Беру» / «Не могу» (lead_activity_log.partner_answered, один на заявку,
+  // 1326), первое сообщение перевозчика в переписке (1350) или его касание в
+  // ленте; время ответа — `at` из деталей журнала (ISO из приложения). Ждёт,
+  // пока нет ответа, статус ждущий и день выезда по Камчатке не прошёл: о
+  // поездке на вчера отвечать поздно, и висеть вечно она не должна. Факты —
+  // из структурных полей заявки, не из комментария: направление, дата
+  // выезда, люди. Направление пишет заказчик словами — `inboxItemField`
+  // прогонит его через redactPII на экране чата (TOURIST_TEXT_KINDS).
+  charter_request: `
+    SELECT x.* FROM (
+      SELECT l.id::text AS item_id, l.created_at,
+             COALESCE(NULLIF(btrim(l.source_data->>'destination'), ''), NULLIF(btrim(l.route_title), ''), 'Машина под заказ') AS title,
+             NULLIF(btrim(l.source_data->>'date_from'), '') AS item_date,
+             CASE WHEN l.source_data->>'passengers' ~ '^[0-9]{1,4}$' THEN (l.source_data->>'passengers')::int END AS people,
+             (pa.answers = 0 AND lm.first_at IS NULL
+               AND l.status IN ${LEAD_WAITING_SQL}
+               AND COALESCE(
+                 CASE WHEN l.source_data->>'date_from' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+                      THEN (l.source_data->>'date_from')::date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date END,
+                 TRUE)) AS waiting,
+             LEAST(${firstResponse('lead', 'l.id::text')}, lm.first_at, pa.answered_at) AS responded_at,
+             ${CONTACT}
+        FROM leads l
+        CROSS JOIN LATERAL (
+          SELECT min(m.created_at) AS first_at FROM request_messages m
+           WHERE m.lead_id = l.id AND m.author = 'owner'
+        ) lm
+        CROSS JOIN LATERAL (
+          SELECT count(*)::int AS answers,
+                 min(CASE WHEN a.details->>'at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}' THEN (a.details->>'at')::timestamptz END) AS answered_at
+            FROM lead_activity_log a
+           WHERE a.lead_id = l.id AND a.action = 'partner_answered'
+        ) pa
+        ${contactJoin('lead', 'l.id::text')}
+       WHERE l.operator_id = $1 AND l.is_self = FALSE
+         AND l.source_data->>'kind' = 'charter'
+    ) x
+     WHERE x.waiting OR x.created_at >= $2`,
+
+  // «Поездка состоялась?» (#2862 этап B, 1353): вопрос перевозчику по заявке
+  // на машину, на которую он ответил «Беру», когда поездка закончилась по
+  // Камчатке (последний день — дата возвращения, без неё — выезда). «Создан»
+  // вопрос в полночь по Камчатке после последнего дня: от этого момента
+  // считается, сколько он ждёт, и по нему же идёт напоминание (2 часа после,
+  // то есть утром — тихие часы до 08:00). Ответ — одна запись ride_outcome в
+  // журнале лида; второго вопроса по заявке нет.
+  charter_ride: `
+    SELECT x.* FROM (
+      SELECT l.id::text AS item_id,
+             ((d.last_day + 1)::timestamp AT TIME ZONE 'Asia/Kamchatka') AS created_at,
+             COALESCE(NULLIF(btrim(l.source_data->>'destination'), ''), NULLIF(btrim(l.route_title), ''), 'Машина под заказ') AS title,
+             NULLIF(btrim(l.source_data->>'date_from'), '') AS item_date,
+             CASE WHEN l.source_data->>'passengers' ~ '^[0-9]{1,4}$' THEN (l.source_data->>'passengers')::int END AS people,
+             (ro.n = 0 AND d.last_day < (NOW() AT TIME ZONE 'Asia/Kamchatka')::date) AS waiting,
+             ro.answered_at AS responded_at,
+             ${CONTACT}
+        FROM leads l
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(
+                   CASE WHEN l.source_data->>'date_to' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN (l.source_data->>'date_to')::date END,
+                   CASE WHEN l.source_data->>'date_from' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN (l.source_data->>'date_from')::date END
+                 ) AS last_day
+        ) d
+        CROSS JOIN LATERAL (
+          SELECT count(*)::int AS n,
+                 min(CASE WHEN a.details->>'at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}' THEN (a.details->>'at')::timestamptz END) AS answered_at
+            FROM lead_activity_log a
+           WHERE a.lead_id = l.id AND a.action = 'ride_outcome'
+        ) ro
+        ${contactJoin('lead', 'l.id::text')}
+       WHERE l.operator_id = $1 AND l.is_self = FALSE
+         AND l.source_data->>'kind' = 'charter'
+         AND d.last_day IS NOT NULL
+         AND EXISTS (SELECT 1 FROM lead_activity_log t
+                      WHERE t.lead_id = l.id AND t.action = 'partner_answered' AND t.details->>'answer' = 'take')
+    ) x
+     WHERE x.waiting OR x.created_at >= $2`,
 
   guide_invite: `
     SELECT i.id::text AS item_id, i.created_at, op.name AS title, NULL::text AS item_date, NULL::int AS people,

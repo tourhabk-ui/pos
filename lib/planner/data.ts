@@ -5,11 +5,20 @@
 
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { pool } from '@/lib/db-pool';
+import { isoUtcSql } from '@/lib/db/timestamp-iso';
+import { placeDayStatus } from '@/lib/safety/place-day-status';
+import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
 import type { ZoneId } from '@/lib/planner/engine';
-import { rawTypesFor, normalizeActivity } from '@/lib/planner/constants';
+import { rawTypesFor, normalizeActivity, ACTIVITY_CONSTRAINTS } from '@/lib/planner/constants';
+import { seasonCoversMonth } from '@/lib/tours/season-month';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { nearestFreeDateSql, nearestFreeDateInWindowSql } from '@/lib/tours/nearest-free-date';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { orderOffersBy } from '@/lib/tours/offer-order';
+import { zoneMatchSql } from '@/lib/planner/zone-match';
 import type { SelfSafetyRow } from '@/lib/planner/travel-style';
+import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 // ── Cache ────────────────────────────────────────────────────────────────────
 
@@ -43,8 +52,14 @@ export interface RealTour {
   tourReviewCount: number;
   basePrice: number;
   priceUnit: string;
-  maxParticipants: number;
-  minParticipants: number;
+  /**
+   * Потолок группы тура; `null` — группа без ограничения
+   * (`group_size_unlimited`, аудит 07.11, E3). Своего потолка план не
+   * выдумывает: до 07.11 пустое поле становилось 20.
+   */
+  maxParticipants: number | null;
+  /** Нижняя граница группы; `null` — не записана. */
+  minParticipants: number | null;
   durationHours: number | null;
   /**
    * Дни тура словами оператора (`multi_day_count`). Бронь считает длительность
@@ -59,8 +74,44 @@ export interface RealTour {
   included: string[] | null;
   lat: number;
   lng: number;
+  /**
+   * Точка места записана у тура (`operator_tours.latitude/longitude`).
+   * `false` — точки нет, и `lat/lng` — центр Петропавловска для карты, а не
+   * место тура: расстояние до него не проверяется (аудит дорог 22.11).
+   * Нет поля — старый вызов, считать как `true`.
+   */
+  coordsKnown?: boolean;
   zone: string;
   activityType: string;
+  /** Адрес карточки (`operator_tours.slug`). Нет — ссылка по числу, если id число; UUID без адреса не публикуется. */
+  slug?: string | null;
+  /**
+   * Главное место тура (`operator_tours.main_place_id` → `places`), как
+   * записано: имя, зона и точка места (PDF владельца 23.11: вертолёт на
+   * Толбачик без маршрута считался «городским» и показывался Авачинской
+   * зоной с авачинской погодой). Нет поля или `null` — место не записано.
+   * `openFrom` / `openTo` — окно карточки места (`location_safety_profile`),
+   * живое, без кэша. Окна нет — место этим полем не закрыто.
+   */
+  place?: {
+    name: string;
+    zone: string | null;
+    lat: number | null;
+    lng: number | null;
+    slug?: string | null;
+    openFrom?: string | null;
+    openTo?: string | null;
+    /**
+     * Уровень карточки места на сегодня (`placeDayStatus`). Нет пересчёта
+     * или он старше трёх часов — `unknown`, не красный. Это не статус на
+     * дату тура.
+     */
+    level?: 'closed' | 'red' | 'yellow' | 'green' | 'unknown' | null;
+    /** Место отмечено закрытым. `false` красный park_closure не отменяет. */
+    closed?: boolean;
+    /** Текст сводки места (`alert_message`). Пусто — сводки в строке нет. */
+    parkSummary?: string | null;
+  } | null;
 }
 
 export interface SlotInfo {
@@ -107,7 +158,12 @@ export interface ReviewSignal {
 // ── Queries ──────────────────────────────────────────────────────────────────
 
 /**
- * Fetch real operator tours for a zone+activity, sorted by rating (not random).
+ * Туры зоны и вида — порядком правила 1в (слово владельца 29.10, lib/tours/
+ * offer-order): сначала со свободной датой по ближайшему выезду, остальные —
+ * жребием дня. До 29.10 здесь стояли рейтинги и `RANDOM()`: план на одних и
+ * тех же данных менялся от запроса к запросу, а рейтинг поднимал туры по
+ * оценкам, которых у большинства нет. Порядок считается в TypeScript после
+ * SQL, потолок `limit` отрезается после порядка.
  *
  * ── `null` — это «не смогли спросить», и оно НЕ равно пустому списку ─────
  *
@@ -122,23 +178,36 @@ export interface ReviewSignal {
  *
  * Отказ кэшируется наравне с ответом — намеренно. Кэш живёт один вызов
  * `recommendTrip`, и долбиться в упавшую базу по разу на зону незачем.
+ *
+ * `window` — окно дат поездки (YYYY-MM-DD). Есть — «ближайший выезд» правила
+ * 1в считается в днях поездки, и срез `limit` отрезает уже после этого (аудит
+ * 07.11, E5): иначе тур с выездами в дни поездки уступал место туру с выездом
+ * завтра. Нет — ближайший выезд вообще, как у витрин.
  */
 export async function fetchRealToursForZone(
   zone: ZoneId,
   activityType: string,
   limit: number,
-  cache: PlannerCache
+  cache: PlannerCache,
+  window?: { from: string; to: string } | null,
 ): Promise<RealTour[] | null> {
-  return cached(cache, `tours:${zone}:${activityType}`, async () => {
+  // Лимит — в ключе (независимая проверка 07.11): без него первый вызов,
+  // оценка зоны с лимитом 3, оставлял в кэше три тура, и блок зоны видел их
+  // же, сколько бы дней в нём ни было.
+  const inWindow = window && /^\d{4}-\d{2}-\d{2}$/.test(window.from) && /^\d{4}-\d{2}-\d{2}$/.test(window.to) ? window : null;
+  return cached(cache, `tours:${zone}:${activityType}:${limit}:${inWindow ? `${inWindow.from}:${inWindow.to}` : '-'}`, async () => {
     try {
       const { rows } = await pool.query<{
         tour_id: string;
         title: string;
         short_description: string | null;
+        nearest_free_date: string | null;
+        any_day_open: boolean | null;
         base_price: string;
         price_unit: string;
-        max_participants: number;
-        min_participants: number;
+        max_participants: number | null;
+        min_participants: number | null;
+        group_size_unlimited: boolean;
         duration_hours: number | null;
         multi_day_count: number | null;
         difficulty: string | null;
@@ -157,40 +226,69 @@ export async function fetchRealToursForZone(
         operator_rating: string;
         operator_review_count: string;
         operator_verified: boolean;
+        place_name: string | null;
+        place_zone: string | null;
+        place_lat: number | string | null;
+        place_lng: number | string | null;
+        tour_slug: string | null;
+        place_slug: string | null;
+        place_open_from: string | null;
+        place_open_to: string | null;
+        place_is_open: boolean | null;
+        place_status: string | null;
+        place_status_reason: string | null;
+        place_alert_message: string | null;
+        place_status_at: string | null;
       }>(
         `SELECT
           ot.id AS tour_id, ot.title, ot.short_description,
           ot.base_price, ot.price_unit,
           ot.max_participants, ot.min_participants, ot.duration_hours, ot.multi_day_count,
+          COALESCE(ot.group_size_unlimited, FALSE) AS group_size_unlimited,
           ot.difficulty, ot.weather_dependent,
           ot.season_start::text, ot.season_end::text,
           ot.latitude AS lat, ot.longitude AS lng,
           ot.activity_type,
           ot.included,
+          ot.slug AS tour_slug,
           ark.zone,
           ot.rating AS tour_rating,
           COALESCE(ot.review_count, 0) AS tour_review_count,
           p.name AS operator_name, p.slug AS operator_slug,
           COALESCE(p.rating, 0) AS operator_rating,
           COALESCE(p.review_count, 0) AS operator_review_count,
-          COALESCE(p.is_verified, false) AS operator_verified
+          COALESCE(p.is_verified, false) AS operator_verified,
+          mp.name AS place_name, mp.zone AS place_zone, mp.lat AS place_lat, mp.lng AS place_lng,
+          mp.slug AS place_slug,
+          sp.place_open_from, sp.place_open_to,
+          lrs.is_open AS place_is_open, lrs.recommender_status AS place_status,
+          lrs.status_reason AS place_status_reason, lrs.alert_message AS place_alert_message,
+          ${isoUtcSql('lrs.updated_at')} AS place_status_at,
+          ${inWindow ? nearestFreeDateInWindowSql('ot', '$3', '$4') : nearestFreeDateSql('ot')} AS nearest_free_date,
+          ${anyDayOpenSql('ot')} AS any_day_open
         FROM operator_tours ot
         JOIN partners p ON p.id = ot.operator_id
         LEFT JOIN agent_route_knowledge ark ON ark.id = ot.agent_route_id
-        WHERE (ark.zone = $1 OR $1 = 'avachinsky')
+        LEFT JOIN places mp ON mp.id = ot.main_place_id AND mp.is_visible = TRUE AND mp.merged_into_id IS NULL
+        LEFT JOIN LATERAL (
+          SELECT open_from_date::text AS place_open_from, open_to_date::text AS place_open_to
+            FROM location_safety_profile
+           WHERE agent_route_id = mp.ark_id
+           ORDER BY open_to_date DESC NULLS LAST
+           LIMIT 1
+        ) sp ON TRUE
+        LEFT JOIN location_real_time_status lrs ON lrs.agent_route_id = mp.ark_id
+        WHERE ${zoneMatchSql('ark', '$1')}
           AND ot.activity_type = ANY($2)
           AND ${publicTourSql('ot')}
-          AND p.is_public = TRUE
-        ORDER BY
-          COALESCE(ot.rating, 0) DESC,
-          COALESCE(p.rating, 0) DESC,
-          ot.review_count DESC NULLS LAST,
-          RANDOM()
-        LIMIT $3`,
-        [zone, rawTypesFor(activityType), limit]
+          AND ${publicPartnerSql('p')}`,
+        inWindow ? [zone, rawTypesFor(activityType), inWindow.from, inWindow.to] : [zone, rawTypesFor(activityType)]
       );
 
-      return rows.map(r => ({
+      const ordered = orderOffersBy(rows, r => ({ id: String(r.tour_id), nearestFreeDate: r.nearest_free_date ?? null, anyDayOpen: r.any_day_open ?? null }))
+        .slice(0, Math.max(0, limit));
+
+      return ordered.map(r => ({
         tourId: r.tour_id,
         title: r.title,
         shortDescription: r.short_description,
@@ -203,8 +301,8 @@ export async function fetchRealToursForZone(
         tourReviewCount: parseInt(String(r.tour_review_count), 10) || 0,
         basePrice: parseFloat(String(r.base_price)) || 0,
         priceUnit: r.price_unit ?? 'per_person',
-        maxParticipants: r.max_participants ?? 20,
-        minParticipants: r.min_participants ?? 1,
+        maxParticipants: r.group_size_unlimited ? null : (r.max_participants ?? null),
+        minParticipants: r.min_participants ?? null,
         durationHours: r.duration_hours,
         multiDayCount: r.multi_day_count ?? null,
         difficulty: r.difficulty,
@@ -214,8 +312,33 @@ export async function fetchRealToursForZone(
         included: Array.isArray(r.included) ? r.included : null,
         lat: parseFloat(String(r.lat)) || 53.01,
         lng: parseFloat(String(r.lng)) || 158.65,
+        coordsKnown: Number.isFinite(parseFloat(String(r.lat))) && Number.isFinite(parseFloat(String(r.lng)))
+          && parseFloat(String(r.lat)) !== 0 && parseFloat(String(r.lng)) !== 0,
         zone: r.zone ?? zone,
         activityType: r.activity_type ?? activityType,
+        slug: r.tour_slug ?? null,
+        place: r.place_name ? (() => {
+          const day = placeDayStatus({
+            isOpen: r.place_is_open ?? null,
+            status: r.place_status ?? null,
+            updatedAt: r.place_status_at ?? null,
+            outsideKraiSources: isOutsideKraiSources(r.place_zone ?? null),
+            reason: r.place_status_reason ?? null,
+          });
+          const summary = (r.place_alert_message ?? '').trim();
+          return {
+            name: r.place_name,
+            zone: r.place_zone ?? null,
+            lat: Number.isFinite(parseFloat(String(r.place_lat))) ? parseFloat(String(r.place_lat)) : null,
+            lng: Number.isFinite(parseFloat(String(r.place_lng))) ? parseFloat(String(r.place_lng)) : null,
+            slug: r.place_slug ?? null,
+            openFrom: r.place_open_from ?? null,
+            openTo: r.place_open_to ?? null,
+            level: day.level,
+            closed: r.place_is_open === false,
+            parkSummary: summary || null,
+          };
+        })() : null,
       }));
     } catch (err) {
       // Молчать нельзя: имя проверки и причина — в лог (§4.0). Пустой catch
@@ -322,15 +445,12 @@ export async function fetchZoneCapacity(
         LEFT JOIN v_tour_daily_occupancy occ
           ON occ.operator_tour_id = ta.operator_tour_id
           AND occ.date = ta.date
-        -- Предикат зоны — ТОТ ЖЕ, что у отбора туров на день (выше, строка с
-        -- ark.zone = $1 OR $1 = 'avachinsky'). Ослабление для Авачинской
-        -- зоны там записано осознанно: тур без зоны считается городским. Здесь
-        -- предикат был СТРОГИМ, и получалось, что дни Авачинской зоны движок
-        -- берёт из таких туров, а их заполненность не считает никогда — на
-        -- экране метка загрузки зоны не могла зажечься ни при какой
-        -- занятости. Два запроса об одном и том же обязаны отбирать одно и то
-        -- же (CLAUDE.md §12).
-        WHERE (ark.zone = $1 OR $1 = 'avachinsky')
+        -- Предикат зоны — ТОТ ЖЕ, что у отбора туров на день: одна функция
+        -- zoneMatchSql (lib/planner/zone-match). Тур без зоны — городской.
+        -- До 27.09 здесь был строгий предикат, и заполненность туров, которые
+        -- движок ставит в Авачинскую зону, не считалась никогда; до 07.11
+        -- (E4) оба запроса брали в Авачинскую зону туры любой зоны.
+        WHERE ${zoneMatchSql('ark', '$1')}
           AND ${publicTourSql('ot')}`,
         [zone, dateFrom, dateTo]
       );
@@ -486,7 +606,7 @@ export async function fetchActivitiesBookableInMonth(
            JOIN partners p ON p.id = ot.operator_id
            JOIN tour_availability ta ON ta.operator_tour_id = ot.id
           WHERE ${publicTourSql('ot')}
-            AND p.is_public = TRUE
+            AND ${publicPartnerSql('p')}
             AND ta.available_slots > COALESCE(ta.booked_slots, 0)
             AND ta.date >= CURRENT_DATE
             AND EXTRACT(MONTH FROM ta.date) = $1`,
@@ -519,19 +639,31 @@ export async function fetchActivitiesBookableInMonth(
  * Правило «ведёт расписание» — общее (`keepsScheduleSql`): то же, что у
  * get_tour_availability и каталога. `null` — спросить не вышло.
  */
-export async function fetchActivitiesOnRequest(cache: PlannerCache): Promise<Set<string> | null> {
-  return cached(cache, 'on-request-activities', async () => {
+export async function fetchActivitiesOnRequest(cache: PlannerCache, month?: number): Promise<Set<string> | null> {
+  // Месяц (21.11): тур без календаря открывает своё занятие только в месяцы
+  // своего сезона (season_start/season_end, lib/tours/season-month). Сезона
+  // в данных нет — только месяцы нашего ориентира: иначе тур медведей без
+  // дат открывал медведей в январе. Без месяца — прежний ответ (все занятия).
+  return cached(cache, `on-request-activities:${month ?? '-'}`, async () => {
     try {
-      const { rows } = await pool.query<{ activity_type: string }>(
-        `SELECT DISTINCT ot.activity_type
+      const { rows } = await pool.query<{ activity_type: string; season_start: string | null; season_end: string | null }>(
+        `SELECT DISTINCT ot.activity_type, ot.season_start::text AS season_start, ot.season_end::text AS season_end
            FROM operator_tours ot
            JOIN partners p ON p.id = ot.operator_id
           WHERE ${publicTourSql('ot')}
-            AND p.is_public = TRUE
+            AND ${publicPartnerSql('p')}
             AND ot.activity_type IS NOT NULL
             AND NOT ${keepsScheduleSql('ot.id')}`,
       );
-      return new Set(rows.map((r) => normalizeActivity(r.activity_type)));
+      const out = new Set<string>();
+      for (const r of rows) {
+        const activity = normalizeActivity(r.activity_type);
+        if (month === undefined) { out.add(activity); continue; }
+        const covers = seasonCoversMonth(r.season_start, r.season_end, month);
+        const floor = ACTIVITY_CONSTRAINTS[activity]?.months.includes(month) ?? false;
+        if (covers === true || (covers === null && floor)) out.add(activity);
+      }
+      return out;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error('[planner] туры без календаря не прочитались:', message);

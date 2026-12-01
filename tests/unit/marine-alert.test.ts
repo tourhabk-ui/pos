@@ -8,15 +8,27 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  isMarineAlert, LAND_TITLE, MARINE_ALERT_SQL, MARINE_TITLE, MOUNTAIN_PLACE_SQL, MOUNTAIN_PLACE_TYPES,
+  INLAND_PLACE_TYPES, isMarineAlert, LAND_TITLE, MARINE_ALERT_SQL, MARINE_EXEMPT_PLACE_SQL, MARINE_EXEMPT_PLACE_TYPES,
+  MARINE_TITLE, MOUNTAIN_PLACE_TYPES,
 } from '@/lib/safety/marine-alert';
 import { ALERT_MATCH_SQL } from '@/lib/services/safety/alert-place-scope';
+import { MARINE_INLAND_EXEMPT_SQL } from '@/lib/safety/marine-inland';
 import { LOCATION_TYPES } from '@/lib/places/location-types';
 
 describe('что считается морской тревогой', () => {
   it('заголовки с прода 08–09.10 — морские', () => {
     expect(isMarineAlert('weather', 'Экстренное предупреждение на 8-9 октября 2026 г. (опасное волнение моря)')).toBe(true);
     expect(isMarineAlert('weather', 'Росгидромет: прибрежные события — жёлтый уровень (юг края)')).toBe(true);
+  });
+
+  it('перелив кос морской водой — морская (#3859, лента 26.11)', () => {
+    expect(isMarineAlert('weather', 'Экстренное предупреждение на 27 ноября 2026 г. (переливание песчаных кос морской водой)')).toBe(true);
+    expect(isMarineAlert('weather', 'Переливание кос на побережье')).toBe(true);
+    expect(isMarineAlert('weather', 'Подъём морской воды у косы')).toBe(true);
+    // Перелив без кос и без моря — не морское явление.
+    expect(isMarineAlert('weather', 'Переливание через дамбу')).toBe(false);
+    // Перелив кос вместе с ветром — ветер вулкана касается.
+    expect(isMarineAlert('weather', 'Сильный ветер, переливание кос морской водой')).toBe(false);
   });
 
   it('морское вместе с сухопутным — не морская: ветер вулкана касается', () => {
@@ -58,6 +70,23 @@ describe('горные места — слово владельца 09.10', () =
   });
 });
 
+describe('внутренние места — слово владельца 26.11 «2в» (#3859)', () => {
+  it('озёра, горячие источники, смотровые и исторические места морской тревоги не получают', () => {
+    expect([...INLAND_PLACE_TYPES].sort()).toEqual(['historical', 'hot_spring', 'lake', 'viewpoint']);
+    expect([...MARINE_EXEMPT_PLACE_TYPES].sort()).toEqual([...MOUNTAIN_PLACE_TYPES, ...INLAND_PLACE_TYPES].sort());
+  });
+
+  it('каждый тип есть в справочнике типов мест', () => {
+    for (const t of INLAND_PLACE_TYPES) expect(LOCATION_TYPES[t], t).toBeDefined();
+  });
+
+  it('бухта, пляж, мыс, остров, село и место без типа морскую тревогу получают', () => {
+    for (const t of ['bay', 'beach', 'cape', 'island', 'settlement', '']) {
+      expect((MARINE_EXEMPT_PLACE_TYPES as readonly string[]).includes(t), t).toBe(false);
+    }
+  });
+});
+
 describe('SQL держит то же правило', () => {
   it('шаблоны в SQL — те же, что в isMarineAlert', () => {
     expect(MARINE_ALERT_SQL).toContain(MARINE_TITLE.source);
@@ -65,12 +94,15 @@ describe('SQL держит то же правило', () => {
     expect(MARINE_ALERT_SQL).toContain(`ea.alert_type = 'weather'`);
   });
 
-  it('правило мест исключает пару «морская тревога × горное место»', () => {
-    expect(ALERT_MATCH_SQL).toContain(`AND NOT (${MARINE_ALERT_SQL} AND ${MOUNTAIN_PLACE_SQL})`);
+  it('правило мест исключает пару «морская тревога × горное или внутреннее место»', () => {
+    // С 30.11 (#3932) рядом — парки и маршруты, далёкие от моря по координатам.
+    expect(ALERT_MATCH_SQL).toContain(`AND NOT (${MARINE_ALERT_SQL} AND (${MARINE_EXEMPT_PLACE_SQL} OR ${MARINE_INLAND_EXEMPT_SQL}))`);
   });
 
   it('маршрутное зеркало отдаёт тип места колонкой — иначе общее правило упадёт на маршрутах', () => {
     const src = readFileSync('lib/routes/collect-signals.ts', 'utf8');
-    expect(src).toMatch(/NULL::text AS location_type/);
+    // Тип NULL, а у маршрута далеко от моря — 'route' (#3932); колонка есть всегда.
+    expect(src).toMatch(/\$5::text AS location_type/);
+    expect(src).toMatch(/marineInland \? ROUTE_ARK_LOCATION_TYPE : null/);
   });
 });

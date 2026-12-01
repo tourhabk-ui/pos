@@ -12,6 +12,37 @@ import { normalizeLeadChannel } from '@/lib/leads/channel';
 import { notifyAdminNewLead } from '@/lib/notifications/telegram-channel';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
 import { linkContactQuietly } from '@/lib/crm/contacts';
+import { AGENT_CONSENT_SOURCE } from '@/lib/mcp/request-status';
+import { planFingerprint } from '@/lib/leads/plan-fingerprint';
+import { currentLeadEntry } from '@/lib/leads/entry-context';
+import { NOT_CLIENT_CANCELLED_SQL } from '@/lib/leads/client-cancelled';
+import { recordFunnelEvent } from '@/lib/funnel/record';
+import type { FunnelRequestKind } from '@/lib/funnel/steps';
+import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
+
+/**
+ * Вид заявки для учёта воронки (#3951) — по роду, который лид уже несёт в
+ * source_data.kind (его ставят прокат, машина и часть поездки у менеджера).
+ * Без рода, но с туром (`tour_id`: заявка на тур от агента, вопрос о дате со
+ * страницы тура) — тур. Иначе — подбор.
+ */
+export function leadRequestKind(sourceData: Record<string, unknown> | null | undefined): FunnelRequestKind {
+  const kind = sourceData?.kind;
+  if (kind === 'car_rental') return 'rental';
+  if (kind === 'charter') return 'charter';
+  if (kind === TRIP_MANAGER_LEAD_KIND) return 'trip';
+  const tourId = sourceData?.tour_id;
+  if ((typeof tourId === 'number' && Number.isFinite(tourId)) || (typeof tourId === 'string' && tourId.trim() !== '')) return 'tour';
+  return 'lead';
+}
+
+/** Копия source_data без служебных ключей; без них — тот же объект, пустота — пустота. */
+function withoutKeys(data: Record<string, unknown> | undefined, keys: string[]): Record<string, unknown> | undefined {
+  if (!data || !keys.some((k) => k in data)) return data;
+  const copy = { ...data };
+  for (const k of keys) delete copy[k];
+  return copy;
+}
 
 export interface CreateLeadParams {
   /** Имя туриста */
@@ -64,8 +95,9 @@ export interface CreateLeadParams {
  * Для /api/leads (форма сайта) вызывается с дополнительными полями:
  *   route_id, route_title, operator_id — они заполняются из schema.
  *
- * Для дедупликации (тот же телефон + комментарий за 24ч)
- * возвращает ID существующего лида вместо вставки.
+ * Для дедупликации возвращает ID существующего лида вместо вставки: тот же
+ * телефон и комментарий за 24ч, у заявки с планом поездки — ещё и тот же
+ * план (отпечаток).
  */
 /**
  * Свежий лид по телефону и ДЕТЕРМИНИРОВАННОМУ префиксу комментария (24ч).
@@ -81,6 +113,7 @@ export async function findRecentLeadByCommentPrefix(phone: string, prefix: strin
       `SELECT id FROM leads
         WHERE phone = $1 AND comment LIKE $2 || '%'
           AND created_at > NOW() - INTERVAL '24 hours'
+          AND ${NOT_CLIENT_CANCELLED_SQL}
         LIMIT 1`,
       [phone, escaped],
     );
@@ -94,6 +127,16 @@ export async function findRecentLeadByCommentPrefix(phone: string, prefix: strin
 }
 
 export async function createLead(params: CreateLeadParams): Promise<string | null> {
+  return (await createLeadDetailed(params))?.id ?? null;
+}
+
+/**
+ * То же, что createLead, но говорит, новая ли заявка: дубль (тот же телефон и
+ * комментарий за сутки) возвращает прежний лид с `created: false`. Это
+ * различие нужно двери, которая выдаёт ключ переписки (1350): ключ повтора
+ * переписку не открывает — телефон не секрет.
+ */
+export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id: string; created: boolean } | null> {
   const {
     name,
     phone = '',
@@ -101,7 +144,6 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
     route_id,
     route_title,
     source_url,
-    source_data,
     operator_id,
     telegram_chat_id,
     status = 'new',
@@ -110,22 +152,59 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
     skip_ai_processing = false,
   } = params;
 
+  // Вход и инструмент заявки через инструменты Ведара (08.11, владелец:
+  // «откуда лиды — человек или ИИ и через какой инструмент»): их знает граница
+  // вызова (runPublicTool → lib/leads/entry-context), а не исполнитель, и до
+  // этого чат Кузьмича и A2A записывались как MCP. Вход пишет только граница:
+  // присланный в source_data (анонимная форма POST /api/leads принимает его
+  // целиком) не принимается — иначе форма сайта подписалась бы «ИИ-агент · MCP»
+  // (ревью безопасности #3157). Инструмент вне вызова инструмента — тоже;
+  // внутри него записанный исполнителем не перетирается.
+  const entryCtx = currentLeadEntry();
+  const entered = entryCtx
+    ? { ...withoutKeys(params.source_data, ['entry']), entry: entryCtx.entry, tool: params.source_data?.tool ?? entryCtx.tool }
+    : withoutKeys(params.source_data, ['entry', 'tool']);
+
+  // Отпечаток плана поездки (аудит планировщика 07.11, H8) — пишется в
+  // source_data, чтобы следующая заявка с тем же планом его нашла.
+  const fingerprint = planFingerprint(entered?.plan);
+  const source_data = fingerprint
+    ? { ...entered, plan_fingerprint: fingerprint }
+    : entered;
+
   // ── 1. Скоринг ──────────────────────────────────────────────────────────
   const quickScore = computeQuickScore(name, phone, comment ?? null, source_data ?? null);
   const isLowQuality = quickScore < LOW_QUALITY_SCORE;
 
-  // ── 2. Дубль: тот же телефон + тот же комментарий за 24ч ────────────────
-  if (phone && comment) {
+  // ── 2. Дубль за 24ч ─────────────────────────────────────────────────────
+  // Тот же телефон и тот же комментарий; у заявки с планом — ещё и тот же
+  // план (отпечаток, аудит 07.11, H8). У заявки со страницы поездки
+  // комментарий «Маршрут: <название> (5 дн.)» одинаков у разных планов на те
+  // же даты: без плана в ключе новая заявка молча возвращала прежнюю, и
+  // оператор видел старый план. Комментарий из ключа не убран: агент
+  // прикладывает один план (plan_id) к заявкам на разные туры, жильё и
+  // машину, и различает их только комментарий — без него заявка на второй тур
+  // вернула бы первую. Заявка из планировщика бывает без комментария: с
+  // планом она тоже ловится, без плана — как прежде, нет.
+  const dup = phone && fingerprint
+    ? { sql: `SELECT id FROM leads
+               WHERE phone = $1 AND COALESCE(comment, '') = $2
+                 AND source_data->>'plan_fingerprint' = $3
+                 AND created_at > NOW() - INTERVAL '24 hours'
+                 AND ${NOT_CLIENT_CANCELLED_SQL}
+               LIMIT 1`, values: [phone, comment ?? '', fingerprint] }
+    : phone && comment
+      ? { sql: `SELECT id FROM leads
+                 WHERE phone = $1 AND comment = $2
+                   AND created_at > NOW() - INTERVAL '24 hours'
+                   AND ${NOT_CLIENT_CANCELLED_SQL}
+                 LIMIT 1`, values: [phone, comment] }
+      : null;
+  if (dup) {
     try {
-      const dupCheck = await pool.query<{ id: string }>(
-        `SELECT id FROM leads
-         WHERE phone = $1 AND comment = $2
-           AND created_at > NOW() - INTERVAL '24 hours'
-         LIMIT 1`,
-        [phone, comment],
-      );
+      const dupCheck = await pool.query<{ id: string }>(dup.sql, dup.values);
       if (dupCheck.rows.length > 0) {
-        return dupCheck.rows[0].id;
+        return { id: dupCheck.rows[0].id, created: false };
       }
     } catch (err) {
       // Не блокируем — дедуп опционален, но отказ проверки не «дубля нет»,
@@ -204,6 +283,19 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
   // Лид оператора — его клиент в CRM (#2325); отказ CRM заявку не роняет.
   if (leadId) await linkContactQuietly('lead', leadId);
 
+  // Шаг воронки «заявка записана» (#3951) — только новой заявке: дубль выше
+  // вернул прежний лид и второго события не даёт. Без ПД: вид, дверь (канал)
+  // и маршрут. Запись не бросает — заявка от учёта не зависит.
+  if (leadId) {
+    await recordFunnelEvent({
+      step: 'request_submitted',
+      kind: leadRequestKind(source_data),
+      door: sourceChannel,
+      entityId: route_id ?? null,
+      isSelf: is_self === true,
+    });
+  }
+
   // ── 5. Уведомление админу (fire-and-forget) ─────────────────────────────
   // Пропускаем для низкого качества — не спамим
   if (leadId && !isLowQuality) {
@@ -218,8 +310,10 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
       score: quickScore,
       labelRu: quality.labelRu,
       isSelf: is_self === true,
+      byAgent: pd_consent?.source === AGENT_CONSENT_SOURCE,
+      pdConsentSource: pd_consent?.source ?? null,
     }).catch((e) => console.error('[createLead] notifyAdminNewLead failed:', e));
   }
 
-  return leadId;
+  return leadId ? { id: leadId, created: true } : null;
 }

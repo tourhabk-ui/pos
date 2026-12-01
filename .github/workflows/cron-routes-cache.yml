@@ -11,7 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     name: Refresh route descriptions
     steps:
+      # Кэш описаний — только ручным запуском с 2026-11-29 (аудит пользы агентов):
+      # route_description_cache не показывает ни одна страница, читают лишь
+      # счётчики /api/health/*. Расписание файла осталось ради шага статуса парков ниже.
       - name: Trigger API
+        if: github.event_name == 'workflow_dispatch'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -21,6 +25,24 @@ jobs:
             -H "Authorization: Bearer $CRON_SECRET")
           echo "HTTP: $HTTP" && cat /tmp/out.json 2>/dev/null || true
           [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
+
+      # Статус «открыт / закрыт» утверждённых маршрутов природных парков со
+      # страницы парка (слово владельца 20.11). Тот же суточный прогон, а не
+      # своё расписание: GitHub душит очередь по числу расписаний (CLAUDE.md
+      # §8, 20.09). Отдельный шаг: отказ кэша описаний не отменяет чтение
+      # статусов, и наоборот. Статус старше трёх суток карточка и оценка дня
+      # читают «не проверено» — пропущенный прогон не выдаётся за свежий.
+      - name: Статус маршрутов природных парков
+        if: always()
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "::error::CRON_SECRET не задан — статус парка не прочитан. Это не «без перемен»."; exit 1; fi
+          HTTP=$(curl -s -o /tmp/park.json -w "%{http_code}" --max-time 120 \
+            "https://vedarai.ru/api/cron/park-route-status" \
+            -H "Authorization: Bearer $CRON_SECRET")
+          echo "HTTP: $HTTP" && cat /tmp/park.json 2>/dev/null || true
+          [ "$HTTP" = "200" ] || { echo "FAIL $HTTP"; exit 1; }
 
       - name: Notify on failure
         if: failure()

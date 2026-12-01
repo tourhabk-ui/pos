@@ -26,6 +26,22 @@
  * `tests/integration/public-tour-gate.pg.test.ts`.
  */
 
+import { testPartnerTourSql } from '@/lib/partners/test-profile';
+import { partnerOffStorefrontIdSql } from '@/lib/operators/site-pause';
+
+function checkTourAlias(fn: string, alias: string): void {
+  if (alias !== '' && !/^[a-z_][a-z0-9_]*$/i.test(alias)) {
+    throw new Error(`${fn}: недопустимый алиас «${alias}»`);
+  }
+}
+
+/** Флаги тура и отметка тестового профиля — общее у витрины и прямой ссылки. */
+function tourFlagsSql(alias: string): string {
+  const p = alias ? `${alias}.` : '';
+  // Тур тестового партнёра на витрину не выходит (миграция 1495, #2770).
+  return `${p}is_active = true AND ${p}is_published = true AND ${p}deleted_at IS NULL AND NOT ${testPartnerTourSql(alias)}`;
+}
+
 /**
  * SQL-условие «тур на витрине». Алиас — имя таблицы `operator_tours` в
  * запросе; пустая строка — без префикса. Алиас задаёт код, не пользователь,
@@ -33,11 +49,59 @@
  * однажды встретит строку из запроса.
  */
 export function publicTourSql(alias = 'ot'): string {
-  if (alias !== '' && !/^[a-z_][a-z0-9_]*$/i.test(alias)) {
-    throw new Error(`publicTourSql: недопустимый алиас «${alias}»`);
-  }
+  checkTourAlias('publicTourSql', alias);
+  // Тур оператора на паузе или отклонённого — тоже не на витрине (23.11,
+  // «Разберись с Местечком», lib/operators/site-pause): каталог, поиск, план,
+  // главная, Кузьмич и MCP зовут этот шлюз.
+  const operatorColumn = alias ? `${alias}.operator_id` : 'operator_tours.operator_id';
+  return `(${tourFlagsSql(alias)} AND NOT ${partnerOffStorefrontIdSql(operatorColumn)})`;
+}
+
+/**
+ * SQL-условие «тур открывается по прямой ссылке»: то же, что витрина, без
+ * паузы оператора. Для читателей, которые показывают ОДИН тур или одну
+ * компанию по адресу, уже бывшему у человека в руках: карточка тура, её даты,
+ * цена и вопрос оператору, страница компании, её сайт, виджет, подборка по
+ * ссылке. Тур на паузе Ведар не предлагает, но заявку по старой ссылке
+ * оставить можно (решение 21.11, lib/operators/site-pause). Черновик,
+ * удалённый тур и тестовый профиль закрыты и здесь.
+ *
+ * Отбор, где турист выбирает из нескольких туров или компаний, зовёт
+ * `publicTourSql`, а не это условие.
+ */
+export function tourOpenByLinkSql(alias = 'ot'): string {
+  checkTourAlias('tourOpenByLinkSql', alias);
+  return `(${tourFlagsSql(alias)})`;
+}
+
+/**
+ * Почему тур НЕ на витрине — SQL-предикаты тех же трёх флагов, что у шлюза
+ * (#2881, 30.10). Нужны переписям («не видны туристу 12: черновики 7,
+ * выключены 4, и то и другое 1»): у шлюза два флага тура и отметка партнёра
+ * «тестовый профиль» (1495), других причин невидимости он не знает — тур без
+ * цены, дат или линии маршрута турист ВИДИТ. Живут здесь, а не в переписи,
+ * чтобы семантика флагов имела одного хозяина (сторож `public-tour-gate`
+ * считает копии условия по `app/` и `lib/`).
+ *
+ *   draft       — включён, но не опубликован (черновик оператора; `storefrontState` → 'draft')
+ *   inactive    — опубликован, но выключен оператором (→ 'hidden')
+ *   testProfile — тур тестового партнёра (→ 'hidden' по ответу шлюза); у
+ *                 переписи эта причина старше флагов
+ *
+ * Третьего предиката нет намеренно: «остальное невидимое» (выключен и не
+ * опубликован, либо флаг не записан) перепись считает как «невидим и не
+ * черновик и не выключен», и сумма трёх вёдер равна числу невидимых по
+ * построению, а не по удаче.
+ */
+export function hiddenTourReasonSql(alias = 'ot'): { draft: string; inactive: string; testProfile: string } {
+  checkTourAlias('hiddenTourReasonSql', alias);
   const p = alias ? `${alias}.` : '';
-  return `(${p}is_active = true AND ${p}is_published = true AND ${p}deleted_at IS NULL)`;
+  return {
+    draft: `(${p}is_active IS TRUE AND ${p}is_published IS FALSE)`,
+    inactive: `(${p}is_active IS FALSE AND ${p}is_published IS TRUE)`,
+    // Тур тестового партнёра (1495): шлюз прячет его при любых флагах.
+    testProfile: testPartnerTourSql(alias),
+  };
 }
 
 /**

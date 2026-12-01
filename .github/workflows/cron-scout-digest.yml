@@ -141,13 +141,19 @@ jobs:
                   body['x_source'] = {'ok': False, 'reason': f'файл результата не прочитан: {e}'}
           json.dump(body, open('/tmp/digest-body.json', 'w'), ensure_ascii=False)
           PY
-          HTTP=$(curl -s -o /tmp/out.json -w "%{http_code}" --max-time 900 \
-            -X POST "https://vedarai.ru/api/cron/scout-digest" \
-            -H "Authorization: Bearer $CRON_SECRET" \
-            -H "Content-Type: application/json" \
-            --data-binary @/tmp/digest-body.json)
-          echo "HTTP: $HTTP" && cat /tmp/out.json 2>/dev/null || true
-          [ "$HTTP" = "200" ] || { echo "FAIL $HTTP"; exit 1; }
+          # Ретрай только шлюзовых 502/503/504 и обрыва (000). Прогоны
+          # 44954714899 и 43020712927: пустое тело за 18 и 147 с — шлюз,
+          # не роут и не RSS. Скрипт называет адрес в ::error::. 401/429/500
+          # роута не повторяет.
+          node scripts/cron-gateway-retry.mjs \
+            --max-time 900 \
+            --url "https://vedarai.ru/api/cron/scout-digest" \
+            -o /tmp/out.json \
+            --method POST \
+            --data /tmp/digest-body.json \
+            --attempts 3 \
+            --pause 20,40
+          cat /tmp/out.json 2>/dev/null || true
 
           # Молчание подряд краснит прогон.
           #

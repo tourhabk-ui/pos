@@ -14,6 +14,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { searchSql, searchParams } from '@/lib/mcp/connector-tools';
+import { placesSearchQuery, routesSearchQuery, parksSearchQuery } from '@/lib/search/geo-query';
+import { exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql } from '@/lib/places/name-match';
 import { createTestDatabase } from '../helpers/pg-schema';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -90,5 +92,164 @@ withPg('search коннектора на настоящем PostgreSQL', () => {
     const row = res.rows.find((r) => r.title === 'Курильское озеро — проба трёх слов');
     expect(row).toBeDefined();
     expect(Number(row!.hits)).toBe(3);
+  });
+});
+
+// ── Поиск в шапке сайта (/api/search) тем же правилом слов (05.11) ──────────
+//
+// До этого дня шапка искала места, маршруты и парки всей строкой одним ILIKE:
+// «озеро Курильское» не находило «Курильское озеро», «Kurile Lake» — ничего,
+// скрытые места находились. Запросы lib/search/geo-query здесь ИСПОЛНЯЮТСЯ на
+// схеме прода: неиспользованный параметр или ORDER BY по псевдониму рядом с
+// выражением статикой не судятся. Своя база `search_geo_test`.
+
+const GEO_TEST_DB = 'search_geo_test';
+const LAKE = 'Пробное Курильское озеро';
+const HIDDEN = 'Пробное Курильское озеро скрытое';
+const ALIASED = 'Пробный вулкан Алиасный';
+const ROUTE_ID = '7b1c0a52-0000-4000-8000-00000000d051';
+
+withPg('поиск в шапке сайта по словам (lib/search/geo-query, 05.11)', () => {
+  let pool: import('pg').Pool;
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, GEO_TEST_DB);
+    pool = new Pool({ connectionString: dbUrl, max: 4 });
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('probe-lake', $1, 51.45, 157.1, 'lake', TRUE),
+         ('probe-hidden', $2, 51.46, 157.1, 'lake', FALSE),
+         ('probe-aliased', $3, 53.3, 158.8, 'volcano', TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+      [LAKE, HIDDEN, ALIASED],
+    );
+    await pool.query(
+      `INSERT INTO place_aliases (place_id, alias) VALUES ('probe-aliased', 'Пробная сопка Псевдонимная')`,
+    );
+    await pool.query(
+      `INSERT INTO kamchatka_routes (id, category, title, is_visible)
+       VALUES ($1, 'trekking', 'Пробная тропа к Курильскому озеру', TRUE)`,
+      [ROUTE_ID],
+    );
+    await pool.query(
+      `INSERT INTO kamchatka_routes (id, category, title, is_visible)
+       VALUES (gen_random_uuid(), 'trekking', 'Пробный вулкан Дыгерен-Оленгендэ', TRUE)`,
+    );
+  }, 300_000);
+
+  afterAll(async () => {
+    await pool?.end().catch(() => undefined);
+  });
+
+  it('все три запроса исполняются на схеме прода для одного, двух и шести слов', async () => {
+    for (const q of ['озеро', 'озеро Курильское', 'вулкан озеро гейзер медведь сплав рыбалка', '%', 'и']) {
+      for (const built of [placesSearchQuery(q, 4), routesSearchQuery(q, 4), parksSearchQuery(q)]) {
+        const res = await pool.query(built.sql, built.params);
+        expect(Array.isArray(res.rows)).toBe(true);
+      }
+    }
+  });
+
+  it('«озеро Курильское» находит «Курильское озеро» первым по числу слов; скрытое место не находится', async () => {
+    const built = placesSearchQuery('озеро Курильское пробное', 20);
+    const { rows } = await pool.query<{ title: string; hits: number | string }>(built.sql, built.params);
+    const titles = rows.map((r) => r.title);
+    expect(titles[0]).toBe(LAKE);
+    expect(Number(rows[0].hits)).toBe(3);
+    expect(titles).not.toContain(HIDDEN);
+    for (let i = 1; i < rows.length; i++) expect(Number(rows[i - 1].hits)).toBeGreaterThanOrEqual(Number(rows[i].hits));
+  });
+
+  it('по-английски: «Kurile Lake» находит место и маршрут', async () => {
+    const p = placesSearchQuery('Kurile Lake', 50);
+    const places = (await pool.query<{ title: string }>(p.sql, p.params)).rows.map((r) => r.title);
+    expect(places).toContain(LAKE);
+    const r = routesSearchQuery('Kurile Lake', 50);
+    const routes = (await pool.query<{ id: string; title: string }>(r.sql, r.params)).rows;
+    expect(routes.map((x) => x.title)).toContain('Пробная тропа к Курильскому озеру');
+  });
+
+  it('нечётко (21.11): «дигерен», «оленгенде» и опечатка «дигереен» находят «Дыгерен-Оленгендэ»', async () => {
+    for (const q of ['дигерен', 'Оленгенде', 'дигереен']) {
+      const r = routesSearchQuery(q, 20);
+      const titles = (await pool.query<{ title: string }>(r.sql, r.params)).rows.map((x) => x.title);
+      expect(titles, q).toContain('Пробный вулкан Дыгерен-Оленгендэ');
+    }
+  });
+
+  it('псевдоним тоже ищется по словам: «сопка Псевдонимная» находит место', async () => {
+    const built = placesSearchQuery('Псевдонимная сопка', 10);
+    const titles = (await pool.query<{ title: string }>(built.sql, built.params)).rows.map((r) => r.title);
+    expect(titles[0]).toBe(ALIASED);
+  });
+
+  it('«%» ищется буквой, а не маской «всё подряд»', async () => {
+    const built = placesSearchQuery('%', 50);
+    const { rows } = await pool.query(built.sql, built.params);
+    expect(rows).toHaveLength(0);
+  });
+});
+
+// Аудит 09.11: get_place_info("Курильское озеро") отвечал «Кальдерой
+// Курильское озеро» — вулкан стоял раньше точного имени. Порядок один у
+// стража и get_place_info (placeRankOrderSql); здесь он ИСПОЛНЯЕТСЯ.
+withPg('порядок мест у стража и get_place_info (placeRankOrderSql, 09.11)', () => {
+  let pool: import('pg').Pool;
+  const WATER = 'Пробная Заводь';
+  const CALDERA = 'Кальдера Пробная Заводь';
+  const SPRING = 'Ключ Пробный Нижний';
+  const SPRING_VOLCANO = 'Вулкан Пробная Падь Нижняя';
+
+  const rank = async (q: string): Promise<string[]> => {
+    const match = placeNameOrAliasSearchSql('p', q, 1);
+    const exact = match.params.length + 1;
+    const { rows } = await pool.query<{ name: string }>(
+      `SELECT p.name FROM places p
+        WHERE p.merged_into_id IS NULL AND (${match.clause})
+        ORDER BY ${placeRankOrderSql('p', exact)}
+        LIMIT 3`,
+      [...match.params, exactNameKey(q)],
+    );
+    return rows.map((r) => r.name);
+  };
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, 'place_rank_test');
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('rank-water', $1, 51.45, 157.1, 'lake', TRUE),
+         ('rank-caldera', $2, 51.47, 157.2, 'volcano', TRUE),
+         ('rank-spring', $3, 52.1, 158.1, 'hot_spring', TRUE),
+         ('rank-spring-volcano', $4, 52.2, 158.2, 'volcano', TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+      [WATER, CALDERA, SPRING, SPRING_VOLCANO],
+    );
+    await pool.query(
+      `INSERT INTO place_aliases (place_id, alias) VALUES ('rank-spring', 'Пробная Падь Нижняя')`,
+    );
+  }, 300_000);
+
+  afterAll(async () => {
+    await pool?.end().catch(() => undefined);
+  });
+
+  it('точное имя первым, хотя вулкан с тем же именем внутри тоже совпал', async () => {
+    expect(await rank('Пробная Заводь')).toEqual([WATER, CALDERA]);
+  });
+
+  it('точность без регистра, «ё» и лишних пробелов', async () => {
+    expect((await rank('  пробная   заводь '))[0]).toBe(WATER);
+  });
+
+  it('неточное совпадение — вулкан по-прежнему первым (#2888)', async () => {
+    expect((await rank('Заводь'))[0]).toBe(CALDERA);
+  });
+
+  it('точный псевдоним — раньше вулкана, в чьём имени он стоит', async () => {
+    expect((await rank('Пробная Падь Нижняя'))[0]).toBe(SPRING);
+    expect((await rank('Падь Нижняя'))[0]).toBe(SPRING_VOLCANO);
   });
 });

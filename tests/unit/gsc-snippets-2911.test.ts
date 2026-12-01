@@ -1,0 +1,64 @@
+/**
+ * Сниппеты GSC 18–26.11, слово владельца 29.11: менять только title
+ * и meta description (og/twitter из тех же полей). H1 и текст страниц
+ * не трогаем. /flights, Терпук и Верблюд уже правили 28.11 — здесь нет.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { landingBySlug } from '@/lib/landings/landings';
+import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
+
+describe('разница во времени: title с +9 и ответ «полдень → 21:00»', () => {
+  const l = landingBySlug('raznica-vo-vremeni-kamchatka-moskva');
+  it('title и description в лимите, факты со страницы, H1 прежний', () => {
+    expect(l.title).toBe('Разница во времени Камчатка — Москва: +9 часов');
+    expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
+    expect(l.description).toBe(
+      'Камчатка на 9 часов впереди Москвы (МСК+9, UTC+12) круглый год, перевода часов нет. Когда в Москве полдень, на Камчатке 21:00. С Владивостоком разница 2 часа.',
+    );
+    expect(l.description.length).toBeLessThanOrEqual(160);
+    expect(l.h1).toBe('Разница во времени между Камчаткой и Москвой');
+    expect(l.before).toMatch(/когда в Москве 9:00, в Петропавловске-Камчатском 18:00/);
+    expect(l.description).not.toMatch(/₽|руб/);
+  });
+});
+
+describe('каталог /routes: запрос «маршруты к вулканам», «лучше» только с критерием «новичку» (30.11), без слова «лучшие»', () => {
+  it('BASE_METADATA и og/twitter — один title и одно description', () => {
+    const src = readFileSync('app/routes/(list)/page.tsx', 'utf8');
+    const meta = src.slice(src.indexOf('const BASE_METADATA'), src.indexOf('interface PageProps'));
+    expect(meta).toMatch(/title: 'Маршруты к вулканам Камчатки: какие лучше новичку'/);
+    expect(meta).toMatch(
+      /Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь\. Ограничения и маршруты к источникам и озёрам\./,
+    );
+    expect(meta).not.toMatch(/лучшие/);
+    expect(meta.match(/Маршруты к вулканам Камчатки: какие лучше новичку/g)?.length).toBe(3);
+  });
+});
+
+describe('гонка «Берингия»: description — старт 2027 в Мильково', () => {
+  const l = landingBySlug('gonka-beringiya');
+  it('title и description в лимите, H1 и даты в тексте прежние', () => {
+    expect(l.title).toBe('Гонка «Берингия»: даты и где смотреть');
+    expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
+    expect(l.description).toBe(
+      'Гонка на собачьих упряжках «Берингия» с 1990 года. В 2027-м старт 27 февраля в Мильково. Заявки — orgeo.ru, календарь — берингия.рф.',
+    );
+    expect(l.description.length).toBeLessThanOrEqual(160);
+    expect(l.h1).toBe('Гонка «Берингия»');
+    expect(l.before).toMatch(/старт основной гонки в календаре портала стоял на 28 февраля/);
+    expect(l.before).toMatch(/Даты 2027 года на 21 ноября 2026-го на портале не были опубликованы/);
+    expect(l.description).not.toMatch(/₽|руб/);
+  });
+});
+
+describe('Камчатка в декабре: title целиком в лимите выдачи', () => {
+  const l = landingBySlug('kamchatka-v-dekabre');
+  it('укороченный title, description и H1 как были', () => {
+    expect(l.title).toBe('Камчатка в декабре: погода, Новый год и снегоходы');
+    expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
+    expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(60);
+    expect(l.description).toMatch(/климат Петропавловска и Эссо/);
+    expect(l.h1).toBe('Камчатка в декабре: погода, Новый год и начало зимних развлечений');
+  });
+});

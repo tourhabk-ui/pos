@@ -1,0 +1,6 @@
+{
+  "server": "integrations/glama/server/server.mjs",
+  "buildSteps": ["node integrations/glama/server/server.mjs --self-check"],
+  "cmdArguments": ["node", "integrations/glama/server/server.mjs"],
+  "mcpProxyVersion": "6.9.0"
+}

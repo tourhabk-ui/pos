@@ -39,7 +39,10 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { AI_FAMILY_NAMES } from '@/lib/analytics/bot-detect';
 import { pickFunnelFinding, funnelSampleShortfall, type FunnelCounts } from '@/lib/agents/evo/growth-agent';
+import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
 import {
   DAY_MS, KAMCHATKA_TIMEZONE_LABEL,
   isRealDate, kamchatkaDate, kamchatkaDayStart, ruShort, shiftDate,
@@ -247,10 +250,12 @@ const TOUR_PATH = `(path LIKE '/catalog/tours/%' OR path LIKE '/marketplace/tour
 export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = pool) {
   const startedAt = Date.now();
   const p = windowParams(w);
+  const asideParams = [...p, AI_FAMILY_NAMES];
 
   const [
     views, starts, leadRows, bookingRows,
     viewsAlive, beaconAlive, topPaths, tourEdges, leadStatuses, leadSources, bookingStatuses,
+    aside, allRequests,
   ] = await Promise.all([
     // Верх воронки — собственная метрика. Пути обеих публичных карточек тура:
     // /catalog и /marketplace рендерят одну реализацию (§11).
@@ -354,6 +359,37 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
         WHERE ${WINDOW_SQL} GROUP BY booking_status ORDER BY n DESC`,
       p,
     )).rows),
+
+    // Рядом с «визитами» (люди): боты, свои и ИИ-краулеры — те же сутки и
+    // тот же суточный хэш, поэтому N в подписи — та же единица, что большое
+    // число. Отказ этого замера не обнуляет визиты: колонки ua_family ещё
+    // нет — люди остаются, подпись говорит «не сосчитано».
+    measure('page_views.aside', async () => (await exec.query<{
+      bot_visits: number; self_visits: number; ai_visits: number;
+    }>(
+      `SELECT COUNT(DISTINCT visitor_hash) FILTER (WHERE is_self)::int AS self_visits,
+              COUNT(DISTINCT visitor_hash) FILTER (
+                WHERE is_bot AND NOT is_self AND ua_family = ANY ($3::text[])
+              )::int AS ai_visits,
+              COUNT(DISTINCT visitor_hash) FILTER (
+                WHERE is_bot AND NOT is_self
+                  AND (ua_family IS NULL OR NOT (ua_family = ANY ($3::text[])))
+              )::int AS bot_visits
+         FROM page_views
+        WHERE ${WINDOW_SQL} AND visitor_hash IS NOT NULL`,
+      asideParams,
+    )).rows[0] ?? { bot_visits: 0, self_visits: 0, ai_visits: 0 }),
+
+    // Все заявки всех видов (#3951): брони тура и записанные заявки остальных
+    // видов по шагам воронки. Бронь из ответа на запрос мест второй раз не
+    // считается — запрос уже в числе. Свои и тестовые — не в числе.
+    measure('funnel_events.requests', async () => (await exec.query<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM funnel_events
+        WHERE is_self = FALSE AND ${WINDOW_SQL}
+          AND (step = 'request_submitted'
+               OR (step = 'booking_submitted' AND COALESCE(source, '') <> $3::text))`,
+      [...p, SEAT_ANSWER_BOOKING_SOURCE],
+    )).rows[0]?.n ?? 0),
   ]);
 
   const counts = {
@@ -375,6 +411,7 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
     ['funnel_events.alive', beaconAlive], ['top_paths', topPaths],
     ['tour_edges', tourEdges], ['leads_by_status', leadStatuses],
     ['leads_by_source', leadSources], ['bookings_by_status', bookingStatuses],
+    ['funnel_events.requests', allRequests],
   ];
   const failed = measures.filter(([, m]) => m.failed !== null);
 
@@ -392,7 +429,15 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
     },
     window_days: w.days,
     counts,
+    // Все заявки всех видов за окно; null — замер не удался, не ноль.
+    all_requests: allRequests.value ?? null,
     bot_views: views.value?.bot_views ?? null,
+    // null — замер подписи не удался. Это не ноль ботов.
+    visit_aside: aside.failed || !aside.value ? null : {
+      bots: aside.value.bot_visits,
+      selfs: aside.value.self_visits,
+      ai: aside.value.ai_visits,
+    },
     // Вердикт — от того же судьи, что в петле эволюции.
     verdict: verdict
       ? { title: verdict.title, severity: verdict.severity, suggestion: verdict.suggestion }
@@ -405,6 +450,9 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
       : (verdict ? 'broken_link' : (insufficient ? 'insufficient_sample' : 'no_broken_link')),
     unknown_inputs: unknown,
     insufficient_sample: insufficient,
+    // Принимает ли Ведар оплату сейчас. Выключена (решение 05.10) — звено
+    // «бронь → оплата» судья не судит, а экран говорит, почему оплат нет.
+    payments_accepted: platformAcceptsPayments(),
     failed_measures: failed.map(([name, m]) => ({ measure: name, error: m.failed })),
     liveness: {
       views_last_at:     viewsAlive.value?.last_at ?? null,

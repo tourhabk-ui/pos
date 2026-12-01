@@ -42,8 +42,8 @@ import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
-import { resolveCostUsd } from '@/lib/ai/providers';
-import { inputEquivalentTokens } from '@/lib/ai/cache-pricing';
+import { resolveCostWithCache } from '@/lib/ai/providers';
+import { SPENT_ON_RUNNER } from '@/lib/ai/spend-scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -104,25 +104,25 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (total === 0 && (cacheCreation ?? 0) === 0 && (cacheRead ?? 0) === 0) continue;
 
     // Кэш — во входо-эквиваленте: его цена — доля цены входа, и считает её тот
-    // же источник цен, что и вход. null — множителей вендора не знаем, и цена
-    // строки честно неизвестна, а не посчитана без кэша.
-    const promptEquivalent = inputEquivalentTokens(row.model, row.prompt_tokens, {
+    // же источник цен, что и вход. Множителей вендора не знаем — при одном
+    // чтении верхняя граница с пометкой, при записи в кэш цена неизвестна
+    // (одно правило с прямой записью, resolveCostWithCache).
+    const { cost, basis } = await resolveCostWithCache(row.model, row.prompt_tokens, row.completion_tokens, {
       creation: cacheCreation,
       read: cacheRead,
     });
-    const { cost, basis } = promptEquivalent === null
-      ? { cost: null, basis: 'unknown' as const }
-      : await resolveCostUsd(row.model, promptEquivalent, row.completion_tokens);
     if (cost === null) unknownCost += 1;
 
     try {
       await pool.query(
+        // spent_where — расход раннера (миграция 1510): суточный стоп сайта его
+        // не считает (слово владельца 23.11 «1 да», lib/ai/spend-scope.ts).
         `INSERT INTO llm_usage_log
            (id, route, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, cost_basis, agent_id,
-            cache_creation_tokens, cache_read_tokens, created_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+            cache_creation_tokens, cache_read_tokens, spent_where, created_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
         [row.model, row.prompt_tokens, row.completion_tokens, total, cost, basis, row.agent_id ?? null,
-          cacheCreation, cacheRead],
+          cacheCreation, cacheRead, SPENT_ON_RUNNER],
       );
       written += 1;
       if (cost !== null) knownCostUsd += cost;

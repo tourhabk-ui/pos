@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import Logo from '@/components/shared/Logo';
@@ -29,6 +29,7 @@ import {
 import {
   fixInfo, fixLabel, figuresAreLive, canAdvanceWaypoint,
   readHeading, compassLabel, compassNeedsPermission, fixAccuracyPlausible,
+  coarseFixStatus, coarseFixOriginText,
   type CompassState,
 } from '@/lib/on-route/fix-quality';
 import { remainingRelief, distanceAlongTrack } from '@/lib/routes/relief';
@@ -64,7 +65,11 @@ import {
   passportGradeLabel, passportGradeNote, type PassportGrade,
 } from '@/lib/routes/passport';
 import { navigabilityCtaLabel, type NavigabilityVerdict } from '@/lib/routes/navigability';
-import { groupRoutesByDestination, type Destination, type DestinationOption, type RouteOption } from '@/lib/on-route/destination';
+import {
+  groupRoutesByDestination, withLinkedPlace, linkedPlaceFromApi, autoDestination,
+  linkedPlaceIdFrom, TRAIL_PLACE_PARAM,
+  type Destination, type DestinationOption, type RouteOption, type LinkedPlace,
+} from '@/lib/on-route/destination';
 import { originLabel, type Origin } from '@/lib/on-route/origin';
 import { httpRouteBuilder, type RouteBuildResult, type RouteBuildMode } from '@/lib/on-route/route-build';
 import { wantsRoadApproach, roadApproachKey, displayableRoadApproach, trailheadGap } from '@/lib/on-route/road-approach';
@@ -100,6 +105,7 @@ import { coordIsTrustworthy, coordSourceLabel, asCoordSource, type CoordSource }
 import { useGeofenceZones, useGeofenceBreach, refreshGeofenceZones } from '@/hooks/useGeofence';
 import { GeofenceAlert } from '@/components/safety/GeofenceAlert';
 import { geolocationOnce, geolocationWatch } from '@/lib/geo/current-position';
+import { PLANNER_NAME } from '@/lib/navigation/tool-names';
 
 /** Ключ памяти «лист развёрнут» (см. sheetOpen). */
 const SHEET_OPEN_KEY = 'field_sheet_open_v1';
@@ -473,6 +479,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   // потому что новых событий от мёртвого GPS не приходит по определению.
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
+  // Последняя ОТБРОШЕННАЯ точка — догадка браузера по сети (точность хуже
+  // GPS_ACCURACY_IMPLAUSIBLE_M). В положение она не идёт, но экран обязан
+  // сказать, что ответ пришёл, а не «ищем спутники» без конца (24.11).
+  const [coarseFixAccuracy, setCoarseFixAccuracy] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [isOffline, setIsOffline] = useState(false);
   const [gpsError, setGpsError] = useState(false);
@@ -654,6 +664,14 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   const [mapCenter, setMapCenter] = useState<[number, number] | undefined>(undefined);
   const [modalRoutes, setModalRoutes] = useState<RoutePreview[]>([]);
   const [modalError, setModalError] = useState<string | null>(null);
+  // Для какой строки поиск уже ответил (или не смог) — пока не ответил,
+  // автовыбор цели ждёт: иначе место из ссылки обгоняло бы готовые треки.
+  const [searchDoneFor, setSearchDoneFor] = useState<string | null>(null);
+  // Место, с карточки которого пришли (?place=, 24.11): цель известна и без
+  // маршрутов каталога. 'none' — ссылка его не несла (старая ссылка, ручной
+  // ввод), 'loading' — читаем, 'failed' — не прочиталось.
+  const [linkedPlace, setLinkedPlace] = useState<LinkedPlace | null>(null);
+  const [linkedPlacePhase, setLinkedPlacePhase] = useState<'none' | 'loading' | 'ok' | 'failed'>('none');
   // Навигаторный выбор (фидбэк владельца 2026-07-19): ищем по НАЗВАНИЮ МЕСТА,
   // варианты смотрим на карте и только потом фиксируем маршрут.
   const [modalQuery, setModalQuery] = useState('');
@@ -698,6 +716,26 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           // (автовыбор доводит до цели, но не отменяет «Изменить»).
           setShowRouteModal(true);
         }
+        // Само место из ссылки (24.11): координата — из базы по id, не из
+        // адреса. Не прочиталось — цель ищется по имени, как до этого дня,
+        // и пустой поиск говорит, что место не прочиталось.
+        const placeId = linkedPlaceIdFrom(params.get(TRAIL_PLACE_PARAM));
+        if (placeId) {
+          const query = q.trim();
+          setLinkedPlacePhase('loading');
+          fetch(`/api/places/${encodeURIComponent(placeId)}?view=0`)
+            .then(r => (r.ok ? r.json() : null))
+            .then((json: unknown) => {
+              const place = linkedPlaceFromApi(json, query);
+              setLinkedPlace(place);
+              setLinkedPlacePhase(place ? 'ok' : 'failed');
+              if (!place) console.error('[trail] место из ссылки не прочиталось', { code: 'linked_place_unreadable' });
+            })
+            .catch((err: unknown) => {
+              console.error('[trail] место из ссылки не прочиталось', { code: 'linked_place_fetch', message: err instanceof Error ? err.message : String(err) });
+              setLinkedPlacePhase('failed');
+            });
+        }
       }
     } catch { /* параметра нет — ничего не меняем */ }
   }, []);
@@ -710,16 +748,22 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   // старта не трогает и не сбрасывает зафиксированную цель (критерий PR 4).
   const [selectedOrigin, setSelectedOrigin] = useState<Origin | null>(null);
 
-  // Автовыбор цели: как только поиск нашёл путь к месту из деплинка.
+  // Автовыбор цели по деплинку: место с готовыми путями из поиска, а если
+  // маршрутов каталога к нему нет — само место из ссылки (24.11, «Урочище
+  // Аквариум»: карточка путь построила, экран ответил «Ничего не нашлось»).
   useEffect(() => {
     if (!cameFromPlaceRef.current || autoDestConsumedRef.current) return;
-    if (searchRoutes.length === 0) return;
-    const { destinations } = groupRoutesByDestination(searchRoutes, modalQuery.trim());
-    if (destinations.length > 0) {
+    const query = modalQuery.trim();
+    const { destinations } = groupRoutesByDestination(searchRoutes, query);
+    const picked = autoDestination({
+      destinations, linked: linkedPlace, linkedPhase: linkedPlacePhase,
+      searchDone: searchDoneFor === query, query,
+    });
+    if (picked) {
       autoDestConsumedRef.current = true;
-      setSelectedDestination(destinations[0]);
+      setSelectedDestination(picked);
     }
-  }, [searchRoutes, modalQuery]);
+  }, [searchRoutes, modalQuery, searchDoneFor, linkedPlace, linkedPlacePhase]);
 
   // Автовыбор старта: текущая позиция, как только у GPS есть фикс. Второй
   // опрос геолокации не заводим — coords уже идёт с датчика самого экрана.
@@ -1411,7 +1455,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
        * говорит слежение, и третий голос о том же только путал бы.
        */
       const seedFix = (pos: GeolocationPosition) => {
-        if (typeof pos.coords.accuracy === 'number' && !fixAccuracyPlausible(pos.coords.accuracy)) return;
+        if (typeof pos.coords.accuracy === 'number' && !fixAccuracyPlausible(pos.coords.accuracy)) {
+          setCoarseFixAccuracy(pos.coords.accuracy);
+          return;
+        }
         const t = pos.timestamp ?? Date.now();
         setCoords(prev => (prev && prev.t >= t) ? prev : {
           lat: pos.coords.latitude,
@@ -1438,6 +1485,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           // портим: пробел просто состарит текущий фикс честно, тем же
           // fixInfo, что уже отличает stale/dead от live.
           if (typeof pos.coords.accuracy === 'number' && !fixAccuracyPlausible(pos.coords.accuracy)) {
+            setCoarseFixAccuracy(pos.coords.accuracy);
             return;
           }
           setGpsMessage(null);
@@ -1661,6 +1709,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // «Ищем» и «не отвечает» — разные решения человека: первое значит
     // подождать, второе — что ждать нечего (§4.0).
     if (gpsMessage) return { tone: 'warn', text: gpsMessage };
+    // Ответ браузера пришёл, но в масштабе города (24.11): «ищем» здесь
+    // обещало бы, что стоит подождать, — на компьютере спутников не будет.
+    if (fix.state === 'none' && coarseFixAccuracy != null) {
+      return { tone: 'warn', text: coarseFixStatus(coarseFixAccuracy) };
+    }
     if (fix.state === 'none') return { tone: 'info', text: 'Ищем спутники…' };
     if (fix.state === 'dead' || fix.state === 'stale') return { tone: 'warn', text: fixLabel(fix) };
     // Ступень связи, а не только режим. Прежняя строка сообщала «офлайн» и
@@ -1703,7 +1756,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       };
     }
     return null;
-  }, [gpsError, fix, gpsMessage, isOffline, compassState, waypoints, currentWpIdx]);
+  }, [gpsError, fix, gpsMessage, coarseFixAccuracy, isOffline, compassState, waypoints, currentWpIdx]);
 
   const hours = Math.floor(elapsed / 3600);
   const mins = Math.floor((elapsed % 3600) / 60);
@@ -2678,6 +2731,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     if (!pickerVisible || q.length < 2) { setSearchRoutes([]); setSearching(false); setSearchFailed(false); return; }
     setSearching(true);
     setSearchFailed(false);
+    setSearchDoneFor(null);
     modalSearchRef.current = setTimeout(() => {
       fetch(`/api/routes/search?q=${encodeURIComponent(q)}`)
         .then(r => {
@@ -2720,7 +2774,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         // сообщало бы туристу факт о Камчатке там, где мы просто не смогли
         // спросить сервер.
         .catch(() => { setSearchRoutes([]); setSearchFailed(true); })
-        .finally(() => setSearching(false));
+        .finally(() => { setSearching(false); setSearchDoneFor(q); });
     }, 350);
     return () => clearTimeout(modalSearchRef.current);
   }, [modalQuery, pickerVisible]);
@@ -2885,7 +2939,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           <p className="text-xs mb-2" style={{ color: 'var(--text-muted)' }}>
             {gpsError
               ? 'Доступ к геопозиции запрещён — разрешите его в браузере, чтобы начинать от текущего места, или укажите точку на карте.'
-              : 'Определяем вашу позицию…'}
+              // Ответ датчика — словами, а не вечное «определяем» (24.11):
+              // отказ и грубая точка — разные причины, лекарство у обеих одно.
+              : gpsMessage
+                ? `${gpsMessage} — укажите старт на карте.`
+                : coarseFixAccuracy != null
+                  ? coarseFixOriginText(coarseFixAccuracy)
+                  : 'Определяем вашу позицию…'}
           </p>
         )}
         {renderMapPickButton('origin', 'Указать точку на карте')}
@@ -2960,11 +3020,16 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             </div>
           </>
         ) : (
+          // До 24.11 здесь стояло «ведение по ней платформа пока не
+          // предлагает» — неправда с 03.10: путь до точки по дорогам и тропам
+          // считает build() выше, и его можно открыть и вести.
           <div className="px-3 py-3 rounded-lg" style={{ background: 'var(--bg-hover)' }}>
-            <p className="text-xs font-semibold" style={{ color: 'var(--warning)' }}>Путь не найден</p>
+            <p className="text-xs font-semibold" style={{ color: 'var(--warning)' }}>Путь не найден в каталоге</p>
             <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-              В данных платформы нет маршрута к этой точке — ни трека, ни путевых точек рядом.
-              Координата сохранена как цель; ведение по ней платформа пока не предлагает.
+              Готовых треков к этой точке нет — ни снятого трека, ни путевых точек рядом.
+              {selectedOrigin
+                ? ' Путь от старта ищется по дорогам и тропам — ответ выше.'
+                : ' Укажите старт — путь до точки посчитаем по дорогам и тропам.'}
             </p>
           </div>
         )}
@@ -3446,22 +3511,27 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                                 не сама цель. Совпавшие только названием
                                 маршрута — своей секцией, честно подписанной:
                                 настоящей цели за ними нет. ── */
-                            searchRoutes.length === 0 ? (
+                            searchRoutes.length === 0 && !(linkedPlace && linkedPlace.query === modalQuery.trim()) ? (
                               <div>
                                 <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
                                   {searching ? 'Ищем пути…' : `Пути к «${modalQuery.trim()}»`}
                                 </p>
                                 <div className="text-sm text-center py-6"
-                                  style={{ color: searchFailed && !searching ? 'var(--warning)' : 'var(--text-muted)' }}>
-                                  {searching
+                                  style={{ color: (searchFailed || linkedPlacePhase === 'failed') && !searching ? 'var(--warning)' : 'var(--text-muted)' }}>
+                                  {searching || linkedPlacePhase === 'loading'
                                     ? 'Секунду…'
                                     : searchFailed
                                       ? 'Поиск не дошёл до сервера — проверьте связь. Это не значит, что путей нет.'
-                                      : 'Ничего не нашлось — попробуйте другое место'}
+                                      : linkedPlacePhase === 'failed'
+                                        ? 'Место с карточки не прочиталось, а маршрутов каталога по этому названию нет. Проверьте связь или укажите точку на карте.'
+                                        : 'Ничего не нашлось — попробуйте другое место'}
                                 </div>
                               </div>
                             ) : (() => {
-                              const { destinations, titleOnly } = groupRoutesByDestination(searchRoutes, modalQuery.trim());
+                              const query = modalQuery.trim();
+                              const grouped = groupRoutesByDestination(searchRoutes, query);
+                              const destinations = withLinkedPlace(grouped.destinations, linkedPlace, query);
+                              const { titleOnly } = grouped;
 
                               return (
                                 <div className="space-y-4">
@@ -3481,7 +3551,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                                                 {destinationTitle(d.destination)}
                                               </p>
                                               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                                                {d.routeOptions.length} {plural(d.routeOptions.length, 'путь', 'пути', 'путей')}
+                                                {d.routeOptions.length === 0
+                                                  ? 'Готовых треков нет — путь посчитаем от старта'
+                                                  : `${d.routeOptions.length} ${plural(d.routeOptions.length, 'путь', 'пути', 'путей')}`}
                                               </p>
                                             </div>
                                             <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
@@ -5342,7 +5414,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             )}
             <EmergencyAction
               className="flex items-center justify-center gap-2 px-3 py-3 rounded-xl text-sm font-bold"
-              style={{ background: 'var(--danger)', color: '#fff' }}>
+              style={{ background: 'var(--danger)', color: 'var(--on-danger)' }}>
               <Phone className="w-4 h-4" /> 112 — экстренный вызов
             </EmergencyAction>
             <p className="text-xs mt-2" style={{ color: 'var(--text-muted)' }}>
@@ -5446,7 +5518,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
 
 // ─── Планирование tab ─────────────────────────────────────────────────────────
 
-function PlanningTab({ onStartTrail }: { onStartTrail?: (routeId: string) => void }) {
+function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string) => void; intro?: ReactNode }) {
   const [checklist, setChecklist] = useState<ChecklistItem[]>(DEFAULT_CHECKLIST);
   const [routes, setRoutes] = useState<RoutePreview[]>([]);
   /**
@@ -5690,7 +5762,8 @@ function PlanningTab({ onStartTrail }: { onStartTrail?: (routeId: string) => voi
   const doneCount = effectiveChecklist.filter(i => i.done).length;
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-6 pb-32 space-y-6">
+    <main className="max-w-2xl mx-auto px-4 py-6 pb-32 space-y-6">
+      {intro}
       {/* Kuzmich recommendation banner */}
       <div className="rounded-lg overflow-hidden"
         style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
@@ -5699,6 +5772,8 @@ function PlanningTab({ onStartTrail }: { onStartTrail?: (routeId: string) => voi
             src="/images/hero/bears-kurilskoye.jpg"
             alt="Камчатка"
             fill
+            // Единственный снимок первого экрана (аудит 27.11): без ленивой загрузки.
+            priority
             sizes="(max-width: 640px) 100vw, 600px"
             className="object-cover"
           />
@@ -5724,8 +5799,13 @@ function PlanningTab({ onStartTrail }: { onStartTrail?: (routeId: string) => voi
           <Link href="/planner"
             className="flex items-center justify-center gap-2 w-full py-3 rounded-xl font-semibold text-sm text-white transition-opacity hover:opacity-90"
             style={{ background: 'var(--accent)' }}>
-            Собрать маршрут <ChevronRight className="w-4 h-4" />
+            {PLANNER_NAME} <ChevronRight className="w-4 h-4" />
           </Link>
+          {/* Конструктор открывается после входа (слово владельца 14.11 «6-3»):
+              сказать это до нажатия, а не экраном входа после (21.11). */}
+          <p className="text-xs text-center mt-2" style={{ color: 'var(--text-muted)' }}>
+            Поездка по дням с турами операторов — после входа: план сохранится в личном кабинете.
+          </p>
         </div>
       </div>
 
@@ -5782,6 +5862,23 @@ function PlanningTab({ onStartTrail }: { onStartTrail?: (routeId: string) => voi
           </div>
         )}
       </div>
+
+      {/* Популярные маршруты — сразу под поиском, до чек-листа (21.11, разбор уходов:
+          на телефоне они стояли за первым экраном, и без набора текста человек
+          не видел ни одного маршрута). */}
+      {routes.length > 0 && (
+        <div>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-bold text-[var(--text-primary)]">Популярные маршруты</h2>
+            <Link href="/routes" className="text-sm text-[var(--ocean)] hover:underline flex items-center gap-0.5">
+              Все маршруты <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollbarWidth: 'none' }}>
+            {routes.map(route => <RouteCard key={route.id} route={route} onNavigate={onStartTrail} />)}
+          </div>
+        </div>
+      )}
 
       {/* Checklist */}
       <div className="rounded-lg p-5" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
@@ -5871,21 +5968,6 @@ function PlanningTab({ onStartTrail }: { onStartTrail?: (routeId: string) => voi
         </div>
       </div>
 
-      {/* Popular routes */}
-      {routes.length > 0 && (
-        <div>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold text-[var(--text-primary)]">Популярные маршруты</h2>
-            <Link href="/routes" className="text-sm text-[var(--ocean)] hover:underline flex items-center gap-0.5">
-              Все маршруты <ChevronRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-          <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollbarWidth: 'none' }}>
-            {routes.map(route => <RouteCard key={route.id} route={route} onNavigate={onStartTrail} />)}
-          </div>
-        </div>
-      )}
-
       {/* Gear checklist modal */}
       {showGearModal && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end" style={{ background: 'rgba(0,0,0,0.5)' }}
@@ -5943,18 +6025,20 @@ function PlanningTab({ onStartTrail }: { onStartTrail?: (routeId: string) => voi
           <p className="text-xs text-[var(--text-secondary)]">Единый номер экстренных служб</p>
         </div>
         <EmergencyAction
-          className="text-sm font-bold px-3 py-1.5 rounded-lg text-white"
+          className="text-sm font-bold px-3 py-1.5 rounded-lg text-[var(--on-danger)]"
           style={{ background: 'var(--danger)' }}
           label="112"
         />
       </div>
-    </div>
+    </main>
   );
 }
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 interface PlanningClientProps {
+  /** Видимый H1 и вводный текст страницы — серверной разметкой (page.tsx, 22.11). */
+  intro?: ReactNode;
   /**
    * Адрес хранилища пакетов своей карты. Приходит с СЕРВЕРА (page.tsx),
    * а не из process.env здесь: `NEXT_PUBLIC_*` вшивается при сборке, а
@@ -5965,7 +6049,7 @@ interface PlanningClientProps {
   mapPackBaseUrl?: string | null;
 }
 
-export function PlanningClient({ mapPackBaseUrl = null }: PlanningClientProps = {}) {
+export function PlanningClient({ mapPackBaseUrl = null, intro = null }: PlanningClientProps = {}) {
   const [tab, setTab] = useState<string>('planning');
 
   useEffect(() => {
@@ -6049,12 +6133,18 @@ export function PlanningClient({ mapPackBaseUrl = null }: PlanningClientProps = 
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]">
+    // Шапка сайта — position: fixed высотой var(--header-h) (64px + safe area):
+    // в потоке её нет, и до 22.11 полоса вкладок липла на 56px (на 8px под
+    // шапкой), а начало вкладки — видимый H1 «Подготовка к походу» — уезжало
+    // под шапку и полосу. Отступ на высоту шапки и липкость ровно под ней.
+    <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]"
+      style={tab === 'planning' ? { paddingTop: 'var(--header-h)' } : undefined}
+      data-planning-root>
       {tab === 'planning' && <Header />}
 
       {/* Tab bar */}
-      <div ref={tabBarRef} className={`sticky z-40 ${tab === 'planning' ? 'top-[56px]' : 'top-0'}`}
-        style={{ background: tab === 'trail' ? 'var(--bg-primary)' : 'var(--bg-card)', borderBottom: `1px solid ${tab === 'trail' ? 'var(--bg-card)' : 'var(--border)'}` }}>
+      <div ref={tabBarRef} className="sticky z-40"
+        style={{ top: tab === 'planning' ? 'var(--header-h)' : 0, background: tab === 'trail' ? 'var(--bg-primary)' : 'var(--bg-card)', borderBottom: `1px solid ${tab === 'trail' ? 'var(--bg-card)' : 'var(--border)'}` }}>
         <div className={`max-w-2xl mx-auto flex gap-0 ${tab === 'trail' ? 'pl-1 pr-4' : 'px-4'}`}>
           {/* Домой (владелец 26.09: «маленький косячок — нет домой»). На
               «На маршруте» нет ни общей шапки, ни нижнего меню — выйти с
@@ -6100,7 +6190,7 @@ export function PlanningClient({ mapPackBaseUrl = null }: PlanningClientProps = 
         </div>
       </div>
 
-      {tab === 'planning' && <PlanningTab onStartTrail={handleStartTrail} />}
+      {tab === 'planning' && <PlanningTab onStartTrail={handleStartTrail} intro={intro} />}
       {tab === 'trail' && <OnTrailTab mapPackBaseUrl={mapPackBaseUrl} topInset={tabBarH} />}
     </div>
   );

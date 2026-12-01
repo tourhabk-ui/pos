@@ -1,5 +1,7 @@
 'use client';
 
+import { routeSlugPath } from '@/lib/routes/url-slug';
+import { collectionHeading } from '@/lib/seo/h1-templates';
 import Link from 'next/link';
 import { MapPin, Route, Eye, ArrowLeft, Share2, Copy } from 'lucide-react';
 import { useState } from 'react';
@@ -73,7 +75,7 @@ function PlaceCard({ place }: { place: Place }) {
 
 function RouteCard({ route }: { route: RouteItem }) {
   return (
-    <Link href={`/routes/${route.slug ?? route.id}`} className="ds-card group block hover:shadow-md transition-all duration-200 p-4">
+    <Link href={routeSlugPath(route.slug ?? route.id)} className="ds-card group block hover:shadow-md transition-all duration-200 p-4">
       <div className="flex items-start justify-between gap-2 mb-2">
         <h3 className="font-playfair font-bold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
           {route.title}
@@ -140,7 +142,7 @@ export function CollectionDetailClient({ collection, others = [] }: {
           </div>
           <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
             <div>
-              <h1 className="ds-h1 mb-2">{collection.title}</h1>
+              <h1 className="ds-h1 mb-2">{collectionHeading(collection.title, { places: collection.places.length, routes: collection.routes.length })}</h1>
               {collection.description && (
                 <p className="text-[var(--text-secondary)] text-lg">{collection.description}</p>
               )}

@@ -41,6 +41,7 @@ function txNoise(sql: string): boolean {
 const {
   checkMcpWrite, CLIENT_MAX_PER_WINDOW, PHONE_MAX_PER_DAY,
 } = await import('@/lib/mcp/write-guard');
+const { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } = await import('@/lib/mcp/public-tools');
 
 const ROOT = process.cwd();
 const GUARD_SRC = readFileSync(join(ROOT, 'lib/mcp/write-guard.ts'), 'utf-8');
@@ -128,9 +129,23 @@ describe('согласие спрашивается и объясняется', 
   });
 
   it('все заявочные инструменты ТРЕБУЮТ consent в схеме', () => {
-    const required = [...TOOLS.matchAll(/required:\s*\[([^\]]*)\]/g)].map((m) => m[1]);
-    expect(required.length).toBe(4);
-    for (const r of required) expect(r).toContain("'consent'");
+    const requests = PUBLIC_MCP_TOOLS.filter((t) => WRITE_TOOL_NAMES.has(t.name));
+    expect(requests.length).toBe(6);
+    for (const t of requests) {
+      expect((t.inputSchema as { required: string[] }).required, t.name).toContain('consent');
+    }
+  });
+
+  it('изменение заявки по ключу ПД не берёт: ни имени, ни телефона, ни согласия', () => {
+    // Потому и не заявка: согласие спрашивают на передачу данных, а здесь
+    // передавать нечего — только ключ, действие и дата.
+    const changes = PUBLIC_MCP_TOOLS.filter((t) => CHANGE_TOOL_NAMES.has(t.name));
+    expect(changes.map((t) => t.name)).toEqual(['change_request']);
+    for (const t of changes) {
+      const schema = t.inputSchema as { properties: Record<string, unknown>; required: string[] };
+      expect(Object.keys(schema.properties).sort(), t.name).toEqual(['action', 'date', 'key', 'test']);
+      expect(schema.required, t.name).toEqual(['key', 'action']);
+    }
   });
 });
 
@@ -185,14 +200,14 @@ describe('в журнале нет персональных данных', () =>
 
 describe('согласие доезжает до лида всеми путями', () => {
   it('все createLead из MCP получают pd_consent', () => {
-    const calls = [...ROUTE.matchAll(/createLead\(\{[\s\S]*?\n  \}\)/g)].map((m) => m[0]);
+    const calls = [...ROUTE.matchAll(/createLead(?:Detailed)?\(\{[\s\S]*?\n  \}\)/g)].map((m) => m[0]);
     expect(calls.length).toBe(2);
     for (const c of calls) expect(c).toContain('pd_consent');
     // Заявка на машину — общим путём с формой на странице перевозчика (13.10):
-    // согласие уходит в saveCharterLead, оттуда — в createLead.
-    expect(ROUTE).toMatch(/saveCharterLead\(\{[\s\S]*?consent: pd_consent/);
+    // согласие уходит в saveCharterLeadDetailed, оттуда — в createLeadDetailed.
+    expect(ROUTE).toMatch(/saveCharterLeadDetailed\(\{[\s\S]*?consent: pd_consent/);
     const svc = readFileSync(join(ROOT, 'lib/transfers/charter-request-service.ts'), 'utf-8');
-    expect(svc).toMatch(/createLead\(\{[\s\S]*?pd_consent: i\.consent/);
+    expect(svc).toMatch(/createLeadDetailed\(\{[\s\S]*?pd_consent: i\.consent/);
   });
 
   it('источник согласия назван «mcp», а не подставлен от формы сайта', () => {
@@ -200,7 +215,8 @@ describe('согласие доезжает до лида всеми путям�
     // Заявка хозяину жилья — вариант текста «владельцу жилья», а не туроператору.
     expect(ROUTE).toMatch(/admitWrite\(ctx, STAY_REQUEST_TOOL\.name, phone, parsed\.data\.consent, 'stay'\)/);
     // Заявка на машину — «перевозчику»: телефон уходит ему (13.10).
-    expect(ROUTE).toMatch(/admitWrite\(ctx, REQUEST_CHARTER_TOOL\.name, phone, parsed\.data\.consent, 'carrier'\)/);
+    // Шестой аргумент — предмет заявки (аудит 07.11, M5): получатель от него не меняется.
+    expect(ROUTE).toMatch(/admitWrite\(ctx, REQUEST_CHARTER_TOOL\.name, phone, parsed\.data\.consent, 'carrier'[,)]/);
   });
 
   it('интервал параметризован, а не склеен строкой', () => {

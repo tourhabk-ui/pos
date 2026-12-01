@@ -1,5 +1,6 @@
 'use client';
 
+import { pageContainer } from '@/lib/layout/page-width';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search, SlidersHorizontal, X, Building2 } from 'lucide-react';
@@ -29,6 +30,8 @@ interface Accommodation {
   rating: number | null;
   reviewCount: number;
   isVerified: boolean;
+  /** Номеров у объекта нет: при поиске по датам он остаётся, если хозяин их не закрыл, с подписью «Даты уточняет хозяин». */
+  datesByOwner?: boolean;
   images: Array<{ url: string; alt?: string }>;
 }
 
@@ -236,7 +239,7 @@ export function AccommodationsClient({ initial = null }: { initial?: Accommodati
   const hasMore = accommodations.length < total;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-5 sm:py-10">
+    <div className={`${pageContainer('showcase')} py-5 sm:py-10`}>
 
       {/* Шапка — по образцу каталога туров (владелец 12.10, снимок с телефона:
           «жильё: верхний блок забирает много места»). На телефоне заголовок
@@ -371,9 +374,10 @@ export function AccommodationsClient({ initial = null }: { initial?: Accommodati
                 </div>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                {accommodations.map(acc => (
+                {accommodations.map((acc, i) => (
                   <AccommodationCard
                     key={acc.id}
+                    priority={i === 0}
                     id={acc.id}
                     name={acc.name}
                     type={acc.type}
@@ -386,6 +390,7 @@ export function AccommodationsClient({ initial = null }: { initial?: Accommodati
                     images={acc.images}
                     starRating={acc.starRating ?? undefined}
                     isVerified={acc.isVerified}
+                    datesByOwner={acc.datesByOwner === true && filters.checkIn !== '' && filters.checkOut !== ''}
                     isFavorite={favMap.has(acc.id)}
                     onFavoriteToggle={toggleFavorite}
                   />

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { UPLOAD_PHOTO_MAX_MB } from '@/lib/images/upload-limits';
 import Image from 'next/image';
 import { Partner } from '@/types';
 import {
@@ -17,6 +18,7 @@ import {
   AlertCircle, CheckCircle, Upload, ImageIcon,
 } from 'lucide-react';
 import TildaPanel from '@/components/admin/TildaPanel';
+import ChannelLinkPanel from '@/components/admin/ChannelLinkPanel';
 import { PartnerMaterialsConsentPanel } from '@/components/admin/PartnerMaterialsConsentPanel';
 import { PARTNER_GROUP_LABELS } from '@/lib/partners/partner-groups';
 import type { PartnerGroup } from '@/lib/partners/partner-groups';
@@ -606,7 +608,7 @@ export default function PartnersManagement() {
                           Удалить
                         </button>
                       )}
-                      <p className="text-[10px] text-[var(--text-muted)]">PNG, JPG или WebP, до 5 МБ</p>
+                      <p className="text-[10px] text-[var(--text-muted)]">PNG, JPG или WebP, до {UPLOAD_PHOTO_MAX_MB} МБ</p>
                     </div>
                   </div>
                 </div>
@@ -638,7 +640,7 @@ export default function PartnersManagement() {
                           type="button"
                           onClick={() => handleDeleteImage('hero')}
                           disabled={uploadingType !== null || editId === NEW_PARTNER}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--danger)]/90 rounded-lg text-xs text-white font-medium hover:bg-[var(--danger)] transition-colors"
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--danger)]/90 rounded-lg text-xs text-[var(--on-danger)] font-medium hover:bg-[var(--danger)] transition-colors"
                         >
                           <Trash2 className="w-3 h-3" />
                           Удалить
@@ -662,7 +664,7 @@ export default function PartnersManagement() {
                       ) : (
                         <>
                           <Upload className="w-5 h-5" />
-                          <span className="text-xs">Загрузить фото (до 5 МБ)</span>
+                          <span className="text-xs">Загрузить фото (до {UPLOAD_PHOTO_MAX_MB} МБ)</span>
                         </>
                       )}
                     </button>
@@ -770,6 +772,13 @@ export default function PartnersManagement() {
 
                 {/* Ключи Tilda API партнёра — общий блок с экраном «Операторы» */}
                 <TildaPanel operatorId={editId} />
+
+                {/* Мессенджеры для заявок (02.11): подключён ли MAX/Telegram — по правилу доставки, и ссылка для подключения. */}
+                {editId !== NEW_PARTNER && (
+                  <div className="border-t border-[var(--border)] pt-3">
+                    <ChannelLinkPanel key={editId} partnerId={editId} title="Мессенджеры для заявок" />
+                  </div>
+                )}
 
                 {/* Согласие партнёра на материалы его сайта (1321, владелец 23.10). У нового партнёра id ещё нет. */}
                 {editId !== NEW_PARTNER && <PartnerMaterialsConsentPanel partnerId={editId} />}

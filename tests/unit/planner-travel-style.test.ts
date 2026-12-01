@@ -50,12 +50,24 @@ function realTour(t: Tour) {
   };
 }
 
+/** Даты с `from` по `to` включительно (YYYY-MM-DD). */
+function tripDates(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86_400_000) {
+    out.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return out;
+}
+
 vi.mock('@/lib/planner/data', () => ({
   createPlannerCache: () => new Map(),
   fetchRealToursForZone: vi.fn(async (zone: string, act: string, limit: number) =>
     (TOURS[`${zone}:${act}`] ?? []).slice(0, limit).map(realTour)),
-  fetchAvailabilityForTour: vi.fn(async (tourId: string, from: string) =>
-    SLOTS[tourId] ? [{ date: from, availableSlots: 10, bookedSlots: 10 - SLOTS[tourId], remaining: SLOTS[tourId], priceOverride: null }] : []),
+  // Места — на КАЖДУЮ дату окна поездки: тур встаёт только на день, где у
+  // него есть выезд (волна 3 аудита 07.11, 3.2). Одна дата `from` — день
+  // прилёта, и тур с ней на дни занятий не встал бы.
+  fetchAvailabilityForTour: vi.fn(async (tourId: string, from: string, to: string) =>
+    SLOTS[tourId] ? tripDates(from, to).map((date) => ({ date, availableSlots: 10, bookedSlots: 10 - SLOTS[tourId], remaining: SLOTS[tourId], priceOverride: null })) : []),
   fetchZoneCapacity: vi.fn(async () => ({ tourCount: 0, totalSlots: 0, totalBooked: 0, utilizationPercent: 0 })),
   fetchContingencyAlternatives: vi.fn(async () => []),
   fetchReviewSignals: vi.fn(async () => null),
@@ -122,11 +134,14 @@ const SAFETY: Record<string, Record<string, unknown>> = {
   'r-volc-self': { id: 'r-volc-self', is_route: true, route_difficulty: 'easy', mchs_registration_required: false, route_registration_required: false, has_profile: false, sat_communicator_required: null, place_registration_required: null },
 };
 let safetyFails = false;
+/** Живые тревоги парков по ссылкам дней — то, что читает проверка парков плана. */
+let PARK_ALERTS: unknown[] = [];
 
 vi.mock('@/lib/db-pool', () => ({
   pool: {
     query: vi.fn(async (sql: string, params: unknown[]) => {
       if (sql.includes('FROM safety_alerts')) return { rows: [] };
+      if (sql.includes('WITH refs AS')) return { rows: PARK_ALERTS };
       if (sql.includes('FROM agent_route_knowledge')) {
         const [zone, act, limit] = params as [string, string, number];
         const rows = ROUTES.filter((r) => r.zone === zone && r.activity_type === act)
@@ -144,7 +159,7 @@ vi.mock('@/lib/db-pool', () => ({
   },
 }));
 
-import { recommendTrip, type TripProfile } from '@/lib/planner/engine';
+import { recommendTrip, aiItineraryText, type DayPlan, type TripProfile } from '@/lib/planner/engine';
 import {
   activitySelfBlocker, routeSelfBlocker, fitRestDays, SELF_SAFETY_UNKNOWN,
 } from '@/lib/planner/travel-style';
@@ -164,6 +179,7 @@ const shape = (days: Array<{ type: string; activityMode?: string; title: string;
 
 beforeEach(() => {
   SLOTS = { 't-volc': 6, 't-fish-free': 4 };
+  PARK_ALERTS = [];
   safetyFails = false;
   aiPrompts.length = 0;
 });
@@ -176,38 +192,39 @@ beforeEach(() => {
  *   - «Подход к Козельскому» (выход на вулкан без гида) больше не день «сам»;
  *   - «Перевал с регистрацией» (МЧС), «Траверс хребта» (extreme) и «Место без
  *     профиля» (данных нет) — тоже; на их месте общие дни, туры не тронуты.
+ *
+ * 07.11 (независимая проверка, Б1): маршруты подбираются КАЖДОМУ интересу
+ * блока, а не только первому. Раньше треккинг и источники в блоке, который
+ * открывал вулкан, получали общие дни без места, хотя проверенные маршруты
+ * для них были; теперь — «Тропа к Сухой речке» и «Источник у дороги».
  */
 const GOLDEN_MIXED: string[] = [
+  // Кейс владельца 21.11: дня без тура и без маршрута («open») в плане нет —
+  // на его месте честный слот; в чужую зону без тура не едут.
   'arrival|-|avachinsky|Прилёт днём. Размещение, акклиматизация. Прогулка по городу',
   'activity|operator|avachinsky|Восхождение на Авачинский',
   'rest|-|avachinsky|День отдыха. Термальные источники',
-  'activity|open|avachinsky|треккинг — Авачинская зона',
-  'activity|open|avachinsky|рыбалка — Авачинская зона',
-  // Этот день ПОЯВИЛСЯ 27.09 вместе с починкой счёта дней: 3-12 августа — это
-  // десять календарных дней, а не девять. Движок считал разницу дат (ночи) и
-  // терял последний день поездки; восстановленный день заполнен настоящим
-  // материалом, а не набивкой.
-  'activity|open|avachinsky|горячие источники — Авачинская зона',
-  'travel|-|avachinsky|Переезд: Авачинская зона → Восточная зона',
-  'activity|open|eastern|треккинг — Восточная зона',
-  'activity|open|eastern|горячие источники — Восточная зона',
+  'activity|self|avachinsky|Тропа к Сухой речке',
+  'rest|-|avachinsky|День на своё усмотрение',
+  'activity|self|avachinsky|Источник у дороги',
+  'travel|-|avachinsky|Переезд: Авачинская зона → Западная зона',
+  'activity|operator|western|Рыбалка на Опале',
+  'travel|-|avachinsky|Возвращение: Западная зона → Петропавловск',
   'departure|-|avachinsky|Сборы утром. Трансфер в аэропорт, вылет днём',
 ];
 
 /** Второй снимок: треккинг первым — день материала «сам». */
 const TREK: TripProfile = { ...BASE, interests: ['trekking', 'hot_spring'] };
 const GOLDEN_TREK: string[] = [
+  // Кейс владельца 21.11: дня без тура и без маршрута («open») в плане нет —
+  // на его месте честный слот; в чужую зону без тура не едут.
   'arrival|-|avachinsky|Прилёт днём. Размещение, акклиматизация. Прогулка по городу',
   'activity|self|avachinsky|Тропа к Сухой речке',
-  'activity|open|avachinsky|горячие источники — Авачинская зона',
-  'activity|open|avachinsky|треккинг — Авачинская зона',
-  'travel|-|avachinsky|Переезд: Авачинская зона → Восточная зона',
-  'activity|open|eastern|треккинг — Восточная зона',
-  'activity|open|eastern|горячие источники — Восточная зона',
-  'travel|-|avachinsky|Возвращение: Восточная зона → Петропавловск',
-  // Тот же восстановленный день (см. GOLDEN_MIXED): материала на него у этого
-  // набора интересов нет, поэтому он свободный, а не выдуманный.
+  'activity|self|avachinsky|Источник у дороги',
+  'rest|-|avachinsky|День на своё усмотрение',
+  'rest|-|avachinsky|День на своё усмотрение',
   'activity|self|avachinsky|Свободный день. Город, сувениры, рыбный рынок',
+  'rest|-|avachinsky|Резервный день на погоду',
   'departure|-|avachinsky|Сборы утром. Трансфер в аэропорт, вылет днём',
 ];
 
@@ -246,8 +263,8 @@ describe('«Вперемешку» — туры как прежде, «сам» 
 
   it('общий день по активности «только с гидом» говорит это на самом дне', async () => {
     const rec = await recommendTrip({ ...BASE, interests: ['volcano'], arrivalDate: '2027-08-01', departureDate: '2027-08-12' });
-    const generic = rec.days.find((d) => d.activityMode === 'open' && d.activityType === 'volcano');
-    expect(generic?.dayWarnings[0]).toMatch(/^Только с гидом: .*Ищите тур оператора\.$/);
+    // С 21.11 общего дня без тура нет вовсе — «только с гидом» говорить некому.
+    expect(rec.days.some((d) => d.activityMode === 'open' && d.activityType === 'volcano')).toBe(false);
   });
 
   it('не прочиталась безопасность мест — самостоятельных маршрутов нет, и это сказано', async () => {
@@ -261,14 +278,17 @@ describe('«Вперемешку» — туры как прежде, «сам» 
 
 describe('«Вперемешку» равно отсутствию стиля', () => {
   it('план, предупреждения и смета совпадают целиком', async () => {
+    // Время проверки мест у двух сборок разное по построению (принцип 2,
+    // 07.11): сравнивается, у каких дней оно есть, а не его значение.
+    const sansTime = (days: DayPlan[]) => days.map((d) => ({ ...d, availabilityCheckedAt: d.availabilityCheckedAt === undefined ? undefined : 'есть' }));
     for (const profile of [BASE, TREK]) {
       const none = await recommendTrip(profile);
       const mixed = await recommendTrip({ ...profile, travelStyle: 'mixed' });
       const zeroRest = await recommendTrip({ ...profile, travelStyle: 'mixed', restDays: 0 });
-      expect(mixed.days).toEqual(none.days);
+      expect(sansTime(mixed.days)).toEqual(sansTime(none.days));
       expect(mixed.warnings).toEqual(none.warnings);
       expect(mixed.priceBreakdown).toEqual(none.priceBreakdown);
-      expect(zeroRest.days).toEqual(none.days);
+      expect(sansTime(zeroRest.days)).toEqual(sansTime(none.days));
       // Без просьбы нового поля нет вовсе; с просьбой «вперемешку» — есть и пусто.
       expect(none.preferences).toBeUndefined();
       expect(mixed.preferences?.notes).toEqual([]);
@@ -398,6 +418,19 @@ describe('здоровье не уходит в модель', () => {
     expect(all).not.toMatch(/безбарьерн|подвижност|коляск/i);
   });
 
+  it('через «Подробную программу» (JSON туда-обратно) — тоже не уходит (ревью #3743)', async () => {
+    for (const mobilityLevel of ['wheelchair', 'limited'] as const) {
+      const profile: TripProfile = { ...BASE, mobilityLevel };
+      const rec = await recommendTrip(profile, { itinerary: 'plain' });
+      const back = JSON.parse(JSON.stringify(rec)) as typeof rec;
+      expect(back.warnings.some((w) => /безбарьерн|подвижност/i.test(w.message))).toBe(true);
+      aiPrompts.length = 0;
+      await aiItineraryText(profile, back.zones, back.days, back.warnings);
+      expect(aiPrompts.length).toBe(1);
+      expect(aiPrompts.join('\n')).not.toMatch(/безбарьерн|подвижност|коляск/i);
+    }
+  });
+
   it('а человеку предупреждение о подвижности показывается', async () => {
     const rec = await recommendTrip({ ...BASE, mobilityLevel: 'limited' });
     expect(rec.warnings.some((w) => w.message.includes('Ограниченная подвижность'))).toBe(true);
@@ -469,5 +502,51 @@ describe('план без AI-пересказа — модель не зовёт
   it('make_trip_plan просит движок без пересказа', () => {
     const src = readFileSync('lib/kuzmich/trip-plan-tool.ts', 'utf-8');
     expect(src).toMatch(/\}, \{ itinerary: 'plain' \}\);/);
+  });
+});
+
+describe('закрытие парка доходит до дня плана и до «Важно» (разбор 06.11)', () => {
+  it('самостоятельный день в закрытом парке: строка дня первой, критическое предупреждение плана; без тревог — снимки прежние', async () => {
+    PARK_ALERTS = [{
+      ref_kind: 'route', ref_id: 'r-trek-ok', alert_id: 'a-park', alert_type: 'park_closure',
+      title: 'Маршруты природного парка закрыты на период межсезонья', description: '',
+      published_iso: '2026-07-30T03:00:00.000Z', expires_iso: '2026-08-20T03:00:00.000Z',
+    }];
+    const rec = await recommendTrip({ ...BASE, travelStyle: 'self' });
+    const parkDay = rec.days.find((d) => d.routeId === 'r-trek-ok');
+    expect(parkDay, 'день по маршруту в парке есть в плане').toBeTruthy();
+    expect(parkDay!.dayWarnings[0]).toMatch(/^Закрытие парка по сводке от 30\.07: «Маршруты природного парка закрыты/);
+    expect(rec.warnings[0]).toMatchObject({ type: 'safety', severity: 'critical' });
+    expect(rec.warnings[0]!.message).toMatch(new RegExp(`^День ${parkDay!.day}: Закрытие парка`));
+  });
+});
+
+
+/**
+ * «Режим маршрутов» убран 10.11 (аудит планировщика, находка Б12; карт-бланш
+ * владельца). Отбора по режиму в движке не было никогда, а слово «Безопасный»
+ * подкрепить нечем. Движок режима не знает; страница из кэша PWA ещё может
+ * прислать прежнее поле — план от него не зависит, и напоминания
+ * «Вы выбрали режим…» в плане больше нет. Появится настоящий отбор — он
+ * приходит со своим входом и своим сторожем, а не с этим полем.
+ */
+describe('режима маршрутов в движке нет (Б12)', () => {
+  const picks = (days: DayPlan[]) => days.map((d) => d.realTour?.tourId ?? d.routeId ?? null);
+
+  it('прежнее поле riskMode от старого клиента не меняет ни дней, ни предупреждений', async () => {
+    const none = await recommendTrip(BASE);
+    expect(shape(none.days)).toEqual(GOLDEN_MIXED);
+    for (const riskMode of ['safe_only', 'adventure', 'available']) {
+      const rec = await recommendTrip({ ...BASE, riskMode } as typeof BASE);
+      expect(shape(rec.days), riskMode).toEqual(GOLDEN_MIXED);
+      expect(picks(rec.days), riskMode).toEqual(picks(none.days));
+      expect(rec.zones.map((z) => z.zone), riskMode).toEqual(none.zones.map((z) => z.zone));
+      expect(rec.warnings.map((w) => w.message), riskMode).toEqual(none.warnings.map((w) => w.message));
+    }
+  });
+
+  it('план не говорит о режиме, которого нет', async () => {
+    const rec = await recommendTrip({ ...BASE, riskMode: 'adventure' } as typeof BASE);
+    expect(rec.warnings.map((w) => w.message).join('\n')).not.toMatch(/режим|Приключение/i);
   });
 });

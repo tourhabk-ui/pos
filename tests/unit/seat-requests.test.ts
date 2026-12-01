@@ -39,7 +39,7 @@ vi.mock('@/lib/bookings/reserve', async () => {
 import {
   SEAT_REQUEST_DEADLINE_MS, SEAT_REQUEST_STATUSES, FAILURE_KINDS, effectiveStatus, answerPayload, parseAnswerPayload,
   statusTokenFromStart, newStatusToken, hashStatusToken, operatorAnswerKey, verifyOperatorAnswerKey,
-  isFutureOrToday, isRealDate, kamchatkaToday, touristOutcomeText, operatorReplyText,
+  isFutureOrToday, isRealDate, kamchatkaToday, touristOutcomeText, operatorReplyText, SEAT_REQUEST_FAILURE,
 } from '@/lib/seat-requests/core';
 import {
   createSeatRequest, answerSeatRequest, recoverUnfinished, expireOverdue, notifyTourist, statusUrl, bindTouristChat, tourKeepsSchedule,
@@ -275,6 +275,23 @@ describe('создание запроса', () => {
     expect(sqlCalls().some(s => /INSERT INTO tour_seat_requests/.test(s))).toBe(false);
   });
 
+  it('группа больше потолка тура — отказ до оператора (иначе его «Есть места» кончилось бы MAX_EXCEEDED, ревью 1342)', async () => {
+    const TOUR10 = { match: /FROM operator_tours\s+WHERE id/, rows: [{ operator_id: 'op', title: 'Бухта Русская', max_participants: 10 }] };
+    setDb([TOUR10]);
+    reachMock.mockResolvedValue(reachOk);
+    expect(await createSeatRequest({ ...input, participants: 15 })).toEqual({ ok: false, reason: 'group_too_large' });
+    expect(findCall(/FROM operator_tours\s+WHERE id/)![0]).toMatch(/max_participants/);
+    expect(reachMock).not.toHaveBeenCalled();
+    expect(sqlCalls().some(s => /INSERT INTO tour_seat_requests/.test(s))).toBe(false);
+    expect(pdAlertMock).not.toHaveBeenCalled();
+    // Ровно потолок — проходит дальше (здесь упирается в недоступного оператора).
+    reachMock.mockResolvedValue({ reachable: false, maxChatId: null, telegramChatId: null });
+    expect(await createSeatRequest({ ...input, participants: 10 })).toEqual({ ok: false, reason: 'operator_unreachable' });
+    // Отказ назван человеку словами — и в веб-форме, и в MCP.
+    expect(SEAT_REQUEST_FAILURE.group_too_large).toMatchObject({ status: 422 });
+    expect(SEAT_REQUEST_FAILURE.group_too_large!.error).toMatch(/обычной заявке/);
+  });
+
   it('не смогли проверить канал — «не смог», а не «недоступен»', async () => {
     setDb([TOUR]);
     reachMock.mockResolvedValue(null);
@@ -306,6 +323,12 @@ describe('создание запроса', () => {
     pdAlertMock.mockResolvedValue({ channel: 'max', delivered: true, reason: 'ok' });
     expect(await createSeatRequest(input)).toMatchObject({ ok: true });
     const calls = sqlCalls();
+    // Шаг воронки «заявка записана» (#3951): один, вид «места», тур в entity_id,
+    // без имени и телефона туриста.
+    const steps = poolQueryMock.mock.calls.filter((c) => /INSERT INTO funnel_events/.test(String(c[0])));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]![1]).toEqual(['request_submitted', '7', null, false, null, 'seat:planner']);
+    expect(JSON.stringify(steps[0]![1])).not.toContain('9000000000');
     const close = calls.findIndex(q => /SET status = 'expired'/.test(q) && /deadline_at <= NOW\(\)/.test(q) && /answered_at IS NULL/.test(q));
     const dup = calls.findIndex(q => /r\.status = 'pending' AND r\.deadline_at > NOW\(\)/.test(q));
     expect(close).toBeGreaterThanOrEqual(0);
@@ -701,20 +724,20 @@ describe('провода', () => {
     expect(f).toMatch(/fetch\('\/api\/seat-requests'/);
     expect(f).toMatch(/referral_code: agentReferralForBooking/);
     expect(f).toMatch(/pd_consent: consent/);
-    // Escape закрывает окно, фокус уходит внутрь.
-    expect(f).toMatch(/e\.key === 'Escape'/);
+    // Escape закрывает окно, фокус уходит внутрь — общим правилом слоёв
+    // (hooks/use-modal-dialog); поведение правила — рендером в overlay-stack.test.tsx.
+    expect(f).toMatch(/useModalDialog\(dialogRef, onClose,/);
   });
 
   it('окно запроса: пока идёт отправка, закрыть нельзя; поверх нижней навигации; прокрутка страницы под ним заперта', () => {
     const f = read('components/planner/SeatRequestForm.tsx');
     // Закрытие во время отправки отвязало бы страницу от запроса, который уже
     // ушёл оператору, — ключа статуса турист бы не увидел.
-    expect(f).toMatch(/e\.key === 'Escape' && !sendingRef\.current/);
+    expect(f).toMatch(/useModalDialog\(dialogRef, onClose, \(\) => !sendingRef\.current\)/);
     expect(f).toMatch(/onClick=\{onClose\} disabled=\{sending\}/);
     expect(f).toMatch(/z-\[1100\]/);
     expect(f).toMatch(/max-h-\[92dvh\]/);
-    expect(f).toMatch(/document\.body\.style\.overflow = 'hidden'/);
-    expect(f).toMatch(/document\.body\.style\.overflow = prevOverflow/);
+    // Прокрутка под окном заперта — правилом слоёв, рендером в overlay-stack.test.tsx.
     // Ссылка на запрос переживает закрытие окна и перезагрузку — но только в браузере зрителя.
     expect(f).toMatch(/localStorage\.setItem\(STORE_KEY/);
   });

@@ -14,11 +14,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  buildAgentCard, buildLegacyAgentCard, buildSkills, skillToolNames, SKILL_TAGS, CHAT_SKILL_ID,
+  buildAgentCard, buildLegacyAgentCard, buildSkills, skillToolNames, SKILL_TAGS, CHAT_SKILL_ID, A2A_DESCRIPTION, firstSentence,
   AGENT_CARD_PATH, LEGACY_AGENT_CARD_PATH, A2A_JSONRPC_PATH, A2A_REST_PATH, A2A_PROTOCOL_VERSION, A2A_LEGACY_PROTOCOL_VERSION,
 } from '@/lib/a2a/agent-card';
 import { PUBLIC_MCP_TOOL_NAMES, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, MCP_SERVER_INFO } from '@/lib/mcp/public-tools';
 import { validateToolArgs } from '@/lib/kuzmich/tool-schemas';
+import { ANSWER_RELAY_RULE, REQUEST_STATUS_TOOL_NAME } from '@/lib/mcp/request-status-schema';
 
 const BASE = 'https://vedarai.ru';
 const card = buildAgentCard(BASE) as Record<string, unknown>;
@@ -34,7 +35,8 @@ describe('карточка 1.0', () => {
     expect(card.defaultInputModes).toEqual(['text/plain', 'application/json']);
     expect(card.defaultOutputModes).toEqual(['text/plain', 'application/json']);
     expect(Array.isArray(card.skills)).toBe(true);
-    expect(card.provider).toEqual({ organization: 'Ведар (vedarai.ru)', url: BASE });
+    expect(card.provider).toEqual({ organization: 'Ведар Камчатка (vedarai.ru)', url: BASE });
+    expect(card.name).toBe('Vedar Kamchatka');
     expect(card.documentationUrl).toBe(`${BASE}/mcp`);
   });
 
@@ -88,17 +90,35 @@ describe('навыки — из реестра инструментов', () => 
     }
   });
 
-  it('навык инструмента показывает форму DataPart с его именем; пишущие говорят про согласие и rejected', () => {
+  it('навык инструмента показывает форму DataPart с его именем первым примером; пишущие говорят про согласие и rejected', () => {
+    // Форма вызова и исходы задачи с 17.11 сказаны один раз в описании
+    // карточки, а не в каждом навыке: навык несёт форму первым примером.
+    expect(card.description).toMatch(/DataPart \{"tool", "arguments"\}/);
+    expect(card.description).toMatch(/first example/);
+    expect(card.description).toMatch(/completed Task/);
+    expect(card.description).toMatch(/rejected with the reason/);
+    expect(card.description).toMatch(/is failed/);
     for (const s of skills.slice(1)) {
       const example = JSON.parse(s.examples[0]) as { tool: string; arguments: unknown };
       expect(example.tool, s.id).toBe(s.id);
-      expect(s.description, s.id).toContain(`"tool":"${s.id}"`);
+      expect(s.examples[0], s.id).toContain(`"tool":"${s.id}"`);
       if (WRITE_TOOL_NAMES.has(s.id)) {
         expect(s.tags, s.id).toContain('human-confirmed');
         expect(s.tags, s.id).toContain('consent');
+        expect(s.description, s.id).toMatch(/consent/);
         expect(s.description, s.id).toMatch(/rejected/);
+      } else {
+        // Чтение не просит согласия — и не говорит о нём.
+        expect(s.description, s.id).not.toMatch(/consent/);
       }
     }
+  });
+
+  it('навык статуса заявки несёт правило доставки ответа — агент A2A читает его там же, где агент MCP', () => {
+    // Чтение статуса через A2A отмечает ответ дошедшим тем же исполнителем,
+    // что MCP (runPublicTool), — значит и слова об этом обязаны быть в навыке.
+    const status = skills.find((s) => s.id === REQUEST_STATUS_TOOL_NAME);
+    expect(status?.description).toContain(ANSWER_RELAY_RULE);
   });
 
   it('пример DataPart называет только параметры инструмента, все обязательные, и схема их не отбрасывает', () => {
@@ -126,6 +146,24 @@ describe('навыки — из реестра инструментов', () => 
     }
   });
 
+  it('карточка не разрастается: до 20 КБ, навык — суть инструмента, а не всё его описание (аудит 16.11, #3463)', () => {
+    // Было ~62 КБ: каждый навык нёс полное описание инструмента. 16.11 — 24 КБ,
+    // 17.11 — без повтора формы вызова и исходов в каждом навыке. Карточку
+    // целиком читает роутер агентов — это его контекст, а полный текст
+    // инструмента есть в tools/list.
+    expect(Buffer.byteLength(JSON.stringify(card))).toBeLessThan(20_000);
+    expect(Buffer.byteLength(JSON.stringify(legacy))).toBeLessThan(20_000);
+    expect((card.description as string).length).toBeLessThan(2_000);
+    const byName = new Map(PUBLIC_MCP_TOOLS.map((t) => [t.name, t.description]));
+    for (const s of skills.slice(1)) {
+      expect(s.description.length, s.id).toBeLessThan(500);
+      // Суть — первое предложение самого инструмента: своего текста у навыка нет.
+      expect(s.description.startsWith(firstSentence(byName.get(s.id) ?? '')), s.id).toBe(true);
+    }
+    expect(firstSentence('Первое. Второе.')).toBe('Первое.');
+    expect(firstSentence('Без точки')).toBe('Без точки');
+  });
+
   it('разговорный навык честно говорит, что заявок не оформляет', () => {
     expect(skills[0].description).toMatch(/Заявки в этом режиме не оформляются/);
     expect(skills[0].inputModes).toEqual(['text/plain']);
@@ -144,10 +182,18 @@ describe('описание не обещает лишнего', () => {
 
   it('описание начинается по-английски, русский и китайский текст следом', () => {
     const d = card.description as string;
-    expect(d.startsWith('Vedar Kamchatka travel agent')).toBe(true);
+    expect(d.startsWith('Vedar Kamchatka is a Kamchatka travel information portal')).toBe(true);
+    expect(d).toMatch(/not a travel agency and not a tour operator/);
+    expect(d).not.toMatch(/travel agent/i);
     expect(d.slice(0, 300)).not.toMatch(/[А-Яа-яЁё]/);
     expect(d.indexOf('Русский:')).toBeGreaterThan(0);
     expect(legacy.description).toBe(d);
+  });
+
+  it('изменения заявки — notify_url пишущего инструмента; push задач не объявлен (29.10)', () => {
+    expect(A2A_DESCRIPTION).toMatch(/notify_url/);
+    expect(A2A_DESCRIPTION).toMatch(/Standard Webhooks/);
+    expect((card.capabilities as { pushNotifications: boolean }).pushNotifications).toBe(false);
   });
 
   it('ни телефонов, ни почт людей, ни секретов', () => {

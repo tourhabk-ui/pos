@@ -33,7 +33,8 @@ import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { STAY_PHOTO_ORDER_SQL } from '@/lib/stay/photo-order';
 import { loadCharterCarriers } from '@/lib/transfers/charter';
 import { catalogAvailability, type CatalogAvailability } from '@/lib/tours/catalog-availability';
-import { hasAvailabilitySql } from '@/lib/search/tour-search';
+import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { HOME_ALERTS_LIMIT } from '@/lib/home/radar-summary';
@@ -42,6 +43,8 @@ import { alertOrigin } from '@/lib/safety/alert-origin';
 import { queryCatalog } from '@/lib/routes/catalog-query';
 import { locationTypeLabel } from '@/lib/places/location-types';
 import { varietyByType } from '@/lib/home/explore-variety';
+import { EXPLORE_PINNED_PLACES, exploreWithPinned } from '@/lib/home/explore-pinned';
+import { rentalSitePauseActive } from '@/lib/rental/site-pause';
 
 export interface SafetyAlert {
   title: string;
@@ -117,6 +120,12 @@ export interface Plate {
   cancellationPolicy: string | null;
   /** Исход по датам и сезону — тем же правилом, что карточка каталога. */
   availability: CatalogAvailability;
+  /** partners.id — компания тура: очередь круга и жребий дня компании (правило 1в). */
+  partnerId?: string | null;
+  /** Ближайшая дата со свободными местами ('YYYY-MM-DD'); нет — null. Ключ правила 1в. */
+  nearestFreeDate?: string | null;
+  /** Тур «в любой день сезона» открыт сейчас (`anyDayOpenSql`). Ключ правила 1в. */
+  anyDayOpen?: boolean | null;
 }
 /**
  * Место для «Исследовать» — направление «сам» (решение владельца 25.09:
@@ -229,6 +238,12 @@ export interface HomeV8Data {
   transfer: TransferPlate | null;
   /** Жильё в ленте туров (10.10); null — нет объекта с ценой и фото или база не ответила. */
   stay: StayPlate | null;
+  /**
+   * Дверь «Прокат» в ряду инструментов. false — прокат на сайте на паузе
+   * (lib/rental/site-pause, слово владельца 23.10): плитка вела бы на
+   * пустую витрину. Нет поля — дверь есть.
+   */
+  rentalDoor?: boolean;
   /** Места для «Исследовать»; пусто — блока нет (причина отказа в логе). */
   explore: ExplorePlace[];
   feed: FeedItem[];
@@ -257,12 +272,14 @@ async function fetchSafety(): Promise<SafetySnapshot> {
         // это и есть ответ туристу: не «новости 18 дней», а «действует до».
         // Время — ISO с «Z» (стенное время UTC, lib/db/timestamp-iso): строку
         // без пояса сервер (UTC) и телефон на Камчатке разбирали по-разному.
+        // «Сообщение от» — дата ПОСЛЕДНЕЙ сводки (миграция 1394): повтор
+        // подтверждает тревогу, и подпись первого поста состарила бы её.
         `SELECT title, description, alert_type, severity,
-                ${utcWallIsoSql('created_at')} AS created_at, ${utcWallIsoSql('expires_at')} AS expires_at,
+                ${utcWallIsoSql('COALESCE(last_published_at, created_at)')} AS created_at, ${utcWallIsoSql('expires_at')} AS expires_at,
                 external_id, source_url, basis_title, basis_url, basis_origin
            FROM (
              SELECT DISTINCT ON (lower(title))
-                    title, description, alert_type, severity::int AS severity, created_at, expires_at,
+                    title, description, alert_type, severity::int AS severity, created_at, last_published_at, expires_at,
                     external_id, source_url, basis_title, basis_url, basis_origin
                FROM external_alerts
               WHERE expires_at > ${UTC_WALL_NOW_SQL}
@@ -338,22 +355,39 @@ export async function fetchPlates(): Promise<Plate[]> {
   // «Туры сезона» — РЕАЛЬНЫЕ туры операторов (operator_tours), а не
   // места/маршруты. Прежде тянули из agent_route_knowledge (места+маршруты,
   // туров там нет) и добивали маршрутами — на телефоне коммерция была спрятана.
-  // Теперь только коммерция: опубликованные туры, сначала с фото. Нет туров →
-  // пустой массив (блок честно не рисуется), никаких мест-заглушек.
+  // Теперь только коммерция: опубликованные туры СО СНИМКОМ (29.10, #2832:
+  // тур без снимка на витрину главной не попадает вовсе, при любом сезоне —
+  // правило в orderPlates, здесь оно же отсекает такие туры ещё в SQL, чтобы
+  // они не входили в выборку). Снимок — тем же правилом, что герой карточки
+  // (tourHeroImageSql). Нет туров → пустой массив (блок честно не рисуется),
+  // никаких мест-заглушек.
   //
   // Аудит 24.09 (#39/#120/#122): карточка знала только цену. Теперь выборка
   // несёт то, что карточка обещает словами — имя оператора, длительность,
   // единицу цены и условия отмены (дословно из поля тура, решение владельца
   // 24.09 п.3), — и то, чем решается порядок: даты и сезон. Тур с кончившимся
   // сезоном не прячется, а уходит в конец — тем же правилом, что в каталоге
-  // (lib/tours/catalog-availability), без своей копии порогов. LIMIT шире
-  // витрины: сортировка по сезону идёт после выборки, и закрытый тур не
-  // должен занимать место открытого.
+  // (lib/tours/catalog-availability), без своей копии порогов.
   //
-  // «Живой тур» и «даты есть» — не свои копии, а фрагменты каталога
-  // (шлюз витрины publicTourSql и lib/search/tour-search hasAvailabilitySql): та же
-  // витрина, тот же ответ для того же тура. JOIN partners — как в каталоге и
-  // его сводке: тур без оператора каталог не показывает, и главная не должна.
+  // Предела выборки нет — ни общего, ни на оператора. Общий
+  // `ORDER BY created_at DESC LIMIT 24` (до 29.10) отдавал всю выборку
+  // оператору с самыми свежими турами, и круг компаний уже не из кого было
+  // собирать (после 1343 — восемь карточек «Лагуны Экспедиции»). Ревью #2832
+  // лечило это пределом на оператора (24 тура, «даты, затем свежие»); при
+  // правиле 1в он не нужен: выбираются ВСЕ живые туры со снимком, и круг
+  // компаний в orderPlates видит каждую компанию целиком. Предел с порядком
+  // «затем свежие» вернул бы новизну в отбор, а правило 1в её не знает.
+  //
+  // С 29.10 (правило 1в, слово владельца) порядок — не «с фото, потом
+  // новые» и не LIMIT 24 по свежести, а правило в TypeScript (orderPlates):
+  // выбираются ВСЕ живые туры, снимок — допуск на главную, порядок — по
+  // ближайшей свободной дате и жребию дня, компании по очереди.
+  //
+  // «Живой тур» и «даты есть» — не свои копии, а общие фрагменты: шлюз
+  // витрины publicTourSql и «ближайшая свободная дата» nearestFreeDateSql
+  // (на ней же стоит hasAvailabilitySql каталога): «даты есть» — это «есть
+  // ближайшая свободная дата». JOIN partners — как в каталоге и его сводке:
+  // тур без оператора каталог не показывает, и главная не должна.
   try {
     const { rows } = await query<{
       id: string; slug: string | null; title: string; description: string | null;
@@ -362,7 +396,8 @@ export async function fetchPlates(): Promise<Plate[]> {
       operator_slug: string | null; operator_public: boolean | null;
       duration_hours: string | null; duration_type: string | null; multi_day_count: number | null;
       season_start: string | null; season_end: string | null;
-      cancellation_policy: string | null; has_availability: boolean;
+      cancellation_policy: string | null; partner_id: string; nearest_free_date: string | null;
+      any_day_open: boolean | null;
     }>(`
       SELECT ot.id::text, ot.slug, ot.title,
              COALESCE(NULLIF(ot.short_description, ''), LEFT(ot.description, 140)) AS description,
@@ -375,14 +410,13 @@ export async function fetchPlates(): Promise<Plate[]> {
              ot.duration_hours::text, ot.duration_type, ot.multi_day_count,
              ot.season_start::text, ot.season_end::text,
              NULLIF(btrim(ot.cancellation_policy), '') AS cancellation_policy,
-             ${hasAvailabilitySql()} AS has_availability
+             p.id::text AS partner_id,
+             ${nearestFreeDateSql('ot')} AS nearest_free_date,
+             ${anyDayOpenSql('ot')} AS any_day_open
         FROM operator_tours ot
         JOIN partners p ON ot.operator_id = p.id
        WHERE ${publicTourSql('ot')}
-       ORDER BY (ot.tour_image IS NOT NULL
-                 OR (ot.photos IS NOT NULL AND array_length(ot.photos, 1) > 0)) DESC,
-                ot.created_at DESC
-       LIMIT 24
+         AND ${tourHeroImageSql('ot')} IS NOT NULL
     `);
     const plates: Plate[] = rows.map((r) => {
       const multi = r.multi_day_count == null ? null : Number(r.multi_day_count);
@@ -406,8 +440,11 @@ export async function fetchPlates(): Promise<Plate[]> {
         multiDayCount: multi,
         durationHours: hours,
         cancellationPolicy: r.cancellation_policy,
+        partnerId: r.partner_id,
+        nearestFreeDate: r.nearest_free_date,
+        anyDayOpen: r.any_day_open ?? null,
         availability: catalogAvailability({
-          has_availability: r.has_availability,
+          has_availability: r.nearest_free_date != null,
           season_start: r.season_start,
           season_end: r.season_end,
           duration_type: r.duration_type,
@@ -427,7 +464,10 @@ export async function fetchPlates(): Promise<Plate[]> {
   }
 }
 
-/** Сколько мест в ленте «Исследовать»: столько же, сколько туров в витрине. */
+/**
+ * Сколько мест каталога в ленте «Исследовать»: столько же, сколько туров в
+ * витрине. Места владельца (lib/home/explore-pinned) стоят сверх них.
+ */
 export const EXPLORE_LIMIT = 8;
 /** Из скольких первых мест каталога собирается лента: хватает, чтобы типы нашлись. */
 const EXPLORE_POOL = 60;
@@ -435,27 +475,52 @@ const EXPLORE_POOL = 60;
 export async function fetchExplore(): Promise<ExplorePlace[]> {
   // Та же выдача, что у каталога мест (/routes?kind=place), тем же порядком
   // `recommended`: места со снимком впереди, без снимка — в конце (решение
-  // владельца 20.09). Своей сортировки и своего отбора здесь нет — иначе
-  // главная и каталог отвечали бы на один вопрос по-разному.
-  try {
-    // Берём с запасом и раскладываем по типам (lib/home/explore-variety): в
-    // порядке `recommended` первые восемь были сплошь вулканами (29.09).
-    const { items } = await queryCatalog({ kind: 'place', page: 1, limit: EXPLORE_POOL, sort: 'recommended' });
-    return varietyByType(items, EXPLORE_LIMIT).map((it) => ({
-      id: it.id,
-      title: it.title,
-      typeLabel: locationTypeLabel(it.locationType),
-      description: (it.description || '').slice(0, 140),
-      imageUrl: it.imageUrl ?? null,
-      urlSlug: it.urlSlug ?? null,
-    }));
-  } catch (err) {
-    // Пусто — блок не рисуется; но «мест нет» и «запрос упал» различимы только
-    // в логе, и молчать здесь нельзя (§4.0).
+  // владельца 20.09). Своей сортировки здесь нет — иначе главная и каталог
+  // отвечали бы на один вопрос по-разному.
+  //
+  // Свой отбор один, и он назван: места, которые владелец поставил в ленту
+  // сам (lib/home/explore-pinned, слово 25.11). Они стоят первыми и читаются
+  // тем же каталогом, по номеру места; восемь мест каталога идут за ними.
+  //
+  // Берём с запасом и раскладываем по типам (lib/home/explore-variety): в
+  // порядке `recommended` первые восемь были сплошь вулканами (29.09).
+  const [poolRes, pinnedRes] = await Promise.allSettled([
+    queryCatalog({ kind: 'place', page: 1, limit: EXPLORE_POOL, sort: 'recommended' }),
+    queryCatalog(
+      { kind: 'place', page: 1, limit: EXPLORE_PINNED_PLACES.length, sort: 'recommended' },
+      { placeIds: EXPLORE_PINNED_PLACES.map((p) => p.placeId) },
+    ),
+  ]);
+
+  // Пусто — блок не рисуется; но «мест нет» и «запрос упал» различимы только
+  // в логе, и молчать здесь нельзя (§4.0). Отказ одной половины не гасит
+  // другую: места владельца без ленты каталога — всё ещё лента.
+  const failed = (what: string, err: unknown) => {
     const e = err as { code?: string; message?: string } | undefined;
-    console.error('[home] fetchExplore не выполнен', { sqlstate: e?.code, message: e?.message });
-    return [];
+    console.error(`[home] fetchExplore: ${what} не прочитаны`, { sqlstate: e?.code, message: e?.message });
+  };
+  if (poolRes.status === 'rejected') failed('места каталога', poolRes.reason);
+  if (pinnedRes.status === 'rejected') failed('места владельца', pinnedRes.reason);
+
+  const pool = poolRes.status === 'fulfilled' ? poolRes.value.items : [];
+  const pinned = pinnedRes.status === 'fulfilled' ? pinnedRes.value.items : [];
+  if (pinnedRes.status === 'fulfilled' && pinned.length < EXPLORE_PINNED_PLACES.length) {
+    // Место скрыто или слито — каталог его не вернул, и в ленте его нет.
+    // Карточку за него не придумываем; кто пропал, видно по именам.
+    console.warn('[home] fetchExplore: не все места владельца в каталоге', {
+      expected: EXPLORE_PINNED_PLACES.map((p) => p.name),
+      got: pinned.map((p) => p.title),
+    });
   }
+
+  return exploreWithPinned(pinned, pool, (rest) => varietyByType(rest, EXPLORE_LIMIT)).map((it) => ({
+    id: it.id,
+    title: it.title,
+    typeLabel: locationTypeLabel(it.locationType),
+    description: (it.description || '').slice(0, 140),
+    imageUrl: it.imageUrl ?? null,
+    urlSlug: it.urlSlug ?? null,
+  }));
 }
 
 async function fetchFeed(): Promise<FeedItem[]> {
@@ -908,5 +973,5 @@ export async function getHomeV8Data(): Promise<HomeV8Data> {
   const stats: Stat[] = counts ? deriveStats(counts) : [{ value: '24/7', label: 'мониторинг угроз' }];
   const elements: Element[] = counts ? deriveElements(counts) : [];
 
-  return { ...live, zones, plates, transfer, stay, explore, feed: feedItems, stats, elements };
+  return { ...live, zones, plates, transfer, stay, rentalDoor: !rentalSitePauseActive(), explore, feed: feedItems, stats, elements };
 }

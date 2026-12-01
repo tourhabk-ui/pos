@@ -1,11 +1,15 @@
 'use client';
 
+import { routeSlugPath } from '@/lib/routes/url-slug';
+import { parkHeading } from '@/lib/seo/h1-templates';
 import Link from 'next/link';
+import { RecordModified } from '@/components/seo/RecordModified';
 import { MapPin, Shield, Clock, Mountain, AlertTriangle, Download, FileText, Phone, Mail, Building2, Globe, Smartphone, ScrollText, ChevronRight } from 'lucide-react';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
 import { VERIFIED_REGIONAL } from '@/lib/safety/emergency-numbers';
 import type { ParkPageData } from '@/lib/parks/park-page';
 import { parkKindLabel } from '@/lib/parks/park-kind';
+import { publicExternalHref } from '@/lib/seo/public-external-href';
 
 /**
  * Региональный номер МЧС на карточке экстренного вызова берётся из ЕДИНОГО
@@ -70,9 +74,22 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
 
       {/* Hero */}
       <div style={{ marginBottom: 28 }}>
+        {/* Дорога к списку территорий (аудит 20.11: /park был 404). */}
+        <Link href="/park" className="text-sm" style={{ color: 'var(--ocean)', display: 'inline-block', marginBottom: 12 }}>
+          ← Все парки и заповедники
+        </Link>
         <p className="ds-label" style={{ marginBottom: 6 }}>{parkKindLabel(park.displayName)} · Камчатка</p>
-        <h1 className="ds-h1" style={{ marginBottom: 12 }}>{park.displayName}</h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: 15, lineHeight: 1.6 }}>{park.description}</p>
+        <h1 className="ds-h1" style={{ marginBottom: 12 }}>{parkHeading(park.displayName, chronicle.length > 0)}</h1>
+        {/* Описание — абзацами: второй абзац о природе территории (21.11, 1483). */}
+        {(park.description ?? '')
+          .split('\n')
+          .map((para) => para.trim())
+          .filter(Boolean)
+          .map((para, i) => (
+            <p key={i} style={{ color: 'var(--text-secondary)', fontSize: 15, lineHeight: 1.6, marginTop: i > 0 ? 10 : 0 }}>
+              {para}
+            </p>
+          ))}
       </div>
 
       {/* Три действия — главный блок */}
@@ -146,12 +163,17 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
                 {park.permitChannels.email}
               </a>
             )}
-            {park.permitChannels.gosuslugiUrl && (
-              <a href={park.permitChannels.gosuslugiUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ocean)', textDecoration: 'none' }}>
+            {park.permitChannels.gosuslugiUrl && (publicExternalHref(park.permitChannels.gosuslugiUrl) ? (
+              <a href={publicExternalHref(park.permitChannels.gosuslugiUrl)} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ocean)', textDecoration: 'none' }}>
                 <Globe size={13} style={{ flexShrink: 0 }} />
                 Госуслуги 41
               </a>
-            )}
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
+                <Globe size={13} style={{ flexShrink: 0 }} />
+                Госуслуги 41
+              </div>
+            ))}
             {park.permitChannels.onlineUrl && (
               <a href={park.permitChannels.onlineUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ocean)', textDecoration: 'none' }}>
                 <Smartphone size={13} style={{ flexShrink: 0 }} />
@@ -209,14 +231,14 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
               return (
                 <Link
                   key={route.id}
-                  href={`/routes/${route.slug ?? route.id}`}
+                  href={routeSlugPath(route.slug ?? route.id)}
                   className="ds-card"
                   style={{ padding: '14px 16px', textDecoration: 'none', display: 'block' }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 6 }}>
                     <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 14 }}>{route.title}</span>
                     {route.mchs_registration_required && (
-                      <span style={{ fontSize: 10, padding: '2px 6px', background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)', borderRadius: 6, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                      <span style={{ fontSize: 12, padding: '2px 6px', background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)', borderRadius: 6, whiteSpace: 'nowrap', flexShrink: 0 }}>
                         МЧС обязательно
                       </span>
                     )}
@@ -246,7 +268,7 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
                   {route.hazards && route.hazards.length > 0 && (
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 8 }}>
                       {route.hazards.slice(0, 3).map(h => (
-                        <span key={h} style={{ fontSize: 10, padding: '2px 6px', background: 'var(--bg-hover)', color: 'var(--text-muted)', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 3 }}>
+                        <span key={h} style={{ fontSize: 12, padding: '2px 6px', background: 'var(--bg-hover)', color: 'var(--text-muted)', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 3 }}>
                           <AlertTriangle size={9} />{h}
                         </span>
                       ))}
@@ -257,6 +279,9 @@ export default function ParkClient({ park, chronicle = [] }: { park: ParkPageDat
             })}
           </div>
         )}
+
+        {/* Дата правки записи парка (lib/seo/record-modified, замечание Сыщика 21.11). */}
+        <RecordModified value={park.updatedAt} className="mt-8 text-xs text-[var(--text-muted)]" />
       </div>
     </div>
   );

@@ -28,10 +28,11 @@ import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextRequest } from 'next/server';
-import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, TOOL_ANNOTATIONS, MCP_SERVER_INFO } from '@/lib/mcp/public-tools';
+import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES, TOOL_ANNOTATIONS, MCP_SERVER_INFO } from '@/lib/mcp/public-tools';
 import { CANONICAL_BASE_URL } from '@/lib/config';
 import {
   SUPPORTED_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION, negotiateProtocolVersion,
+  LEGACY_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS, LATEST_LEGACY_PROTOCOL_VERSION,
 } from '@/lib/mcp/protocol-version';
 import {
   MCP_REGISTRY_PUBKEY, MCP_REGISTRY_PRIVATE_KEY_SECRET, ED25519_PUBKEY_B64, registryAuthLine,
@@ -213,14 +214,21 @@ describe('аннотации — у каждого инструмента, и п
     }
   });
 
-  it('заявок ровно четыре; edit_trip_plan — честная запись черновика, остальное читает', () => {
-    expect([...WRITE_TOOL_NAMES].sort()).toEqual(['create_booking_request', 'create_lead', 'create_stay_request', 'request_charter']);
+  it('заявок ровно пять; make_trip_plan и edit_trip_plan — честная запись черновика, остальное читает', () => {
+    expect([...WRITE_TOOL_NAMES].sort()).toEqual(['create_booking_request', 'create_car_rental_request', 'create_lead', 'create_stay_request', 'create_trip_request', 'request_charter']);
     for (const t of PUBLIC_MCP_TOOLS) {
       const a = t.annotations!;
       if (WRITE_TOOL_NAMES.has(t.name)) {
         expect(a.readOnlyHint).toBe(false);
         expect(a.destructiveHint).toBe(false);
-      } else if (t.name === 'edit_trip_plan') {
+      } else if (CHANGE_TOOL_NAMES.has(t.name)) {
+        // Меняет уже существующую заявку, отмену не вернуть: хост обязан
+        // спросить человека. Повтор не всегда пуст — не идемпотентен.
+        expect(a.readOnlyHint, t.name).toBe(false);
+        expect(a.destructiveHint, t.name).toBe(true);
+        expect(a.idempotentHint, t.name).toBe(false);
+        expect(a.openWorldHint, t.name).toBe(false);
+      } else if (t.name === 'edit_trip_plan' || t.name === 'make_trip_plan') {
         // Persists an anonymous draft plan server-side (7 days, by id):
         // honest annotation is a write, but no human/operator receives
         // it, so it is not in WRITE_TOOL_NAMES and keeps the read limit.
@@ -250,11 +258,20 @@ describe('версия протокола договаривается, а не 
     expect(SUPPORTED_PROTOCOL_VERSIONS).toContain('2025-03-26');
   });
 
-  it('запрошенную поддерживаемую — возвращает ту же; незнакомую — новейшую нашу', () => {
-    for (const v of SUPPORTED_PROTOCOL_VERSIONS) expect(negotiateProtocolVersion(v)).toBe(v);
-    expect(negotiateProtocolVersion('2099-01-01')).toBe(LATEST_PROTOCOL_VERSION);
-    expect(negotiateProtocolVersion(undefined)).toBe(LATEST_PROTOCOL_VERSION);
-    expect(negotiateProtocolVersion(42)).toBe(LATEST_PROTOCOL_VERSION);
+  it('две эпохи: общий список — modern, затем legacy; ни одна версия не в обеих', () => {
+    expect([...SUPPORTED_PROTOCOL_VERSIONS]).toEqual([...MODERN_PROTOCOL_VERSIONS, ...LEGACY_PROTOCOL_VERSIONS]);
+    for (const v of MODERN_PROTOCOL_VERSIONS) expect(LEGACY_PROTOCOL_VERSIONS as readonly string[]).not.toContain(v);
+    expect(LATEST_LEGACY_PROTOCOL_VERSION).toBe(LEGACY_PROTOCOL_VERSIONS[0]);
+  });
+
+  it('initialize: запрошенную legacy — ту же; незнакомую и modern — новейшую legacy', () => {
+    for (const v of LEGACY_PROTOCOL_VERSIONS) expect(negotiateProtocolVersion(v)).toBe(v);
+    // В modern рукопожатия нет: назвать её в ответе на initialize — назвать
+    // то, чем этот разговор не является (lib/mcp/protocol-version.ts).
+    for (const v of MODERN_PROTOCOL_VERSIONS) expect(negotiateProtocolVersion(v)).toBe(LATEST_LEGACY_PROTOCOL_VERSION);
+    expect(negotiateProtocolVersion('2099-01-01')).toBe(LATEST_LEGACY_PROTOCOL_VERSION);
+    expect(negotiateProtocolVersion(undefined)).toBe(LATEST_LEGACY_PROTOCOL_VERSION);
+    expect(negotiateProtocolVersion(42)).toBe(LATEST_LEGACY_PROTOCOL_VERSION);
   });
 
   it('роут зовёт переговоры и не держит версию константой', () => {

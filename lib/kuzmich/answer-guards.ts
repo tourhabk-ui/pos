@@ -28,11 +28,17 @@
 
 import { stripUngroundedDistanceClaims, DISTANCE_HONEST_LINE } from '@/lib/kuzmich/distance-guard';
 import { guardSafetyClaims, type GuardResult } from '@/lib/kuzmich/safety-claim-guard';
+import { appendOfferingFlags, appendUnreadSafety, MCHS_UNREAD_NOTE, warningsFromBlock } from '@/lib/safety/mchs-bulletin';
 import { stripBannedAdvice, BANNED_ADVICE_NOTE } from '@/lib/kuzmich/banned-advice';
 import { guardDeliveryClaims, DELIVERY_HONEST_LINE, type DeliveryGuardResult } from '@/lib/kuzmich/delivery-claim-guard';
+import { guardOutageClaims } from '@/lib/kuzmich/outage-claim-guard';
+import { appendRouteSafety } from '@/lib/kuzmich/route-safety';
+import { appendTourApplyLink } from '@/lib/kuzmich/tour-ask';
 import { recordSafetyReview } from '@/lib/kuzmich/safety-review-log';
 import { withSosBlock, type SosLang } from '@/lib/safety/sos-detector';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
+import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
+import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
 
 /** Где прозвучал ответ. Имя идёт в лог и в журнал проверок безопасности. */
 export type GuardSurface = 'telegram' | 'max' | 'web' | 'web-stream' | 'widget' | 'a2a';
@@ -102,18 +108,50 @@ function logGuards(surface: GuardSurface, distance: string[], safety: GuardResul
   }
 }
 
-/** Ответ ещё не показан: правим целиком, в порядке расстояния → безопасность → доставка → SOS. */
-export function finishKuzmichAnswer(input: FinishInput): FinishedAnswer {
+function logZhNames(surface: GuardSurface, fix: ZhNameFix): void {
+  if (fix.fixed.length > 0) console.error('[kuzmich-zh-place-names] ошибочное китайское название места', { surface, fixed: fix.fixed });
+}
+
+/**
+ * Поправка к ошибочному китайскому названию места, которое человек уже
+ * прочитал (#3382): «库页» — Сахалин, а не Курильское озеро.
+ */
+export function shownZhNameCorrection(fixed: ZhNameFix['fixed']): string {
+  return fixed.map((f) => `更正：上文的“${f.wrong}”应为“${f.right}”。`).join('\n');
+}
+
+/** Ответ ещё не показан: правим целиком, в порядке названия мест → расстояния → безопасность → доставка → SOS. */
+export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
+  // Ошибочное китайское название места (库页湖 вместо 库里尔湖) — первым: это
+  // замена написания, а не смысла, и сторожа ниже судят уже верный текст.
+  const zhNames = fixWrongZhPlaceNames(raw.answer);
+  logZhNames(raw.surface, zhNames);
+  const input: FinishInput = { ...raw, answer: zhNames.text };
   const distance = stripUngroundedDistanceClaims(input.answer, groundingContext(input.toolRuns, input.context));
-  const safety = guardSafetyClaims(distance.cleaned, input.toolRuns);
+  const safety = guardSafetyClaims(distance.cleaned, input.toolRuns, input.question);
   void recordSafetyReview(input.surface, safety, input.toolRuns);
   const delivery = guardDeliveryClaims(safety.text, input.toolRuns);
   logGuards(input.surface, distance.removed, safety, delivery);
+  // Выдуманный «сбой базы» вместо штатной заявки (снимок CTO 31.10).
+  const outage = guardOutageClaims(delivery.text);
+  if (outage.removed.length > 0) console.error('[kuzmich-outage-claim-guard] выдуманный сбой вместо заявки', { surface: input.surface, removed: outage.removed });
+  const offer = guardOfferClaims(outage.text, input.toolRuns);
+  if (offer.removed.length > 0) console.error('[kuzmich-offer-claim-guard] цена, места или статус маршрута без вывода инструмента', { surface: input.surface, removed: offer.removed });
+  const offered = appendUnreadSafety(
+    appendOfferingFlags(offer.text, warningsFromBlock(input.context)),
+    input.context.includes(MCHS_UNREAD_NOTE),
+  );
+  // Строка безопасности под ответом о маршруте (lib/kuzmich/route-safety) — по-русски.
+  const routed = (input.lang ?? 'ru') === 'ru'
+    ? appendRouteSafety(offered, input.question, input.context)
+    : offered;
+  // Вопрос «как оставить заявку» про названный тур — адрес карточки из вывода инструмента.
+  const flagged = (input.lang ?? 'ru') === 'ru' ? appendTourApplyLink(routed, input.question, input.toolRuns) : routed;
 
   if (input.sos === false) {
-    return { text: delivery.text, emergency: false, distanceRemoved: distance.removed, safety, delivery };
+    return { text: flagged, emergency: false, distanceRemoved: distance.removed, safety, delivery };
   }
-  const sos = withSosBlock(delivery.text, input.question, input.lang ?? 'ru');
+  const sos = withSosBlock(flagged, input.question, input.lang ?? 'ru');
   return { text: sos.text, emergency: sos.emergency, distanceRemoved: distance.removed, safety, delivery };
 }
 
@@ -124,6 +162,20 @@ export function finishKuzmichAnswer(input: FinishInput): FinishedAnswer {
  */
 export const SHOWN_BANNED_ADVICE_CORRECTION =
   `Поправка к сказанному выше: притворяться мёртвым нельзя. Не беги, не поворачивайся спиной, медленно отходи. ${BANNED_ADVICE_NOTE}`;
+
+/**
+ * Поправка к выдуманной оценке безопасности, которую человек уже прочитал
+ * («единственный безопасный способ увидеть …», ночной эвал 17.11): сравнивать
+ * туры по безопасности Ведару не по чему.
+ */
+/** Поправка к уже показанному совету писать SMS на 112 (#3179 п.4). */
+export const SHOWN_SMS_112_CORRECTION =
+  'Поправка к сказанному выше: работает ли SMS на 112 на Камчатке, не подтверждено — не рассчитывай на ответ по SMS. '
+  + 'Звони 112: звонок проходит и без баланса и SIM.';
+
+export const SHOWN_SAFETY_RANKING_CORRECTION =
+  'Поправка к сказанному выше: какой способ или тур безопаснее, в данных Ведара не сказано — это была не проверенная оценка. '
+  + 'Обстановку на день выезда уточни у оператора и в сводках; экстренно — 112.';
 
 export interface ShownCorrection {
   /** Что дописать к уже отданному тексту; пусто — поправок нет. */
@@ -139,7 +191,7 @@ export interface ShownCorrection {
  */
 export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): ShownCorrection {
   const distance = stripUngroundedDistanceClaims(input.answer, groundingContext(input.toolRuns, input.context));
-  const safety = guardSafetyClaims(input.answer, input.toolRuns);
+  const safety = guardSafetyClaims(input.answer, input.toolRuns, input.question);
   void recordSafetyReview(input.surface, safety, input.toolRuns);
   const delivery = guardDeliveryClaims(input.answer, input.toolRuns);
   logGuards(input.surface, distance.removed, safety, delivery);
@@ -150,11 +202,27 @@ export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): Sh
   const banned = stripBannedAdvice(input.answer);
   const notes: string[] = [];
   if (distance.removed.length > 0) notes.push(DISTANCE_HONEST_LINE);
+  const zhNames = fixWrongZhPlaceNames(input.answer);
+  logZhNames(input.surface, zhNames);
+  if (zhNames.fixed.length > 0) notes.push(shownZhNameCorrection(zhNames.fixed));
   if (banned.removed.length > 0) notes.push(SHOWN_BANNED_ADVICE_CORRECTION);
+  if (banned.ranking.length > 0) notes.push(SHOWN_SAFETY_RANKING_CORRECTION);
+  if (banned.sms112.length > 0) notes.push(SHOWN_SMS_112_CORRECTION);
   if (safety.text.startsWith(banned.text) && safety.text.length > banned.text.length) {
     notes.push(safety.text.slice(banned.text.length).trim());
   }
   if (delivery.verdict === 'unbacked') notes.push(DELIVERY_HONEST_LINE);
+  const offer = guardOfferClaims(input.answer, input.toolRuns);
+  if (offer.removed.length > 0) notes.push(OFFER_HONEST_LINE);
+  const flagged = appendUnreadSafety(
+    appendOfferingFlags(input.answer, warningsFromBlock(input.context)),
+    input.context.includes(MCHS_UNREAD_NOTE),
+  );
+  if (flagged !== input.answer) notes.push(flagged.slice(input.answer.length).trim());
+  const routed = appendRouteSafety(flagged, input.question, input.context);
+  if (routed !== flagged) notes.push(routed.slice(flagged.trim().length).trim());
+  const linked = appendTourApplyLink(routed, input.question, input.toolRuns);
+  if (linked !== routed) notes.push(linked.slice(routed.trim().length).trim());
   return {
     tail: notes.length > 0 ? `\n\n${notes.join('\n\n')}` : '',
     distanceRemoved: distance.removed,
@@ -162,3 +230,5 @@ export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): Sh
     delivery,
   };
 }
+
+export { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';

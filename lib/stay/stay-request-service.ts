@@ -19,7 +19,14 @@ import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
 import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { containsPattern } from '@/lib/db/like';
+import { linkContactQuietly } from '@/lib/crm/contacts';
+import { ownerReplyButton } from '@/lib/requests/request-chat';
+import { clientTranslationLines } from '@/lib/requests/foreign-text';
+import { stayAnswerButtons } from '@/lib/stay/owner-answer';
+import { objectBusyNightsSql } from '@/lib/stay/busy-flow';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
+import { recordFunnelEvent } from '@/lib/funnel/record';
+import { requestDoor } from '@/lib/funnel/request-door';
 import {
   MAX_REQUEST_NIGHTS,
   STAY_REQUESTS_ADMIN_PATH,
@@ -69,6 +76,11 @@ export interface StayRequestInput {
   consent: PdConsentRecord;
   /** Чьей дверью пришла заявка — в строку заявки (1213) и в лог. */
   door: 'form' | 'mcp';
+  /**
+   * Заявка владельца (кука «свой» на форме, ?self= в MCP) — в учёт воронки
+   * отдельной строкой (#3951). В строку заявки не пишется: колонки нет.
+   */
+  isSelf?: boolean;
 }
 
 export type StayRequestResult =
@@ -76,6 +88,8 @@ export type StayRequestResult =
   | { ok: true; delivered: StayRequestDelivery; accommodationName: string; requestId: string }
   /** Объект заявку через форму не принимает (снят, с номерами, с сайтом брони). */
   | { ok: false; reason: 'not_accepting' }
+  /** Хозяин отметил часть этих ночей занятыми («занято с … по …», 30.10): заявка не записывается, даты — гостю. */
+  | { ok: false; reason: 'busy'; busyDates: string[] }
   /** Не записалась: база не ответила. Причина — в логе с SQLSTATE. */
   | { ok: false; reason: 'save_failed' };
 
@@ -101,6 +115,14 @@ export async function submitStayRequest(i: StayRequestInput): Promise<StayReques
     ));
     if (!obj) return { ok: false, reason: 'not_accepting' };
 
+    // Ночи заявки [заезд, выезд) против слова хозяина «занято»: заявка на
+    // закрытые даты — лишний звонок обоим, гостю сразу называются даты.
+    const busy = await pool.query<{ night: string }>(
+      `${objectBusyNightsSql('$1::uuid', '$2::date', '$3::date')} ORDER BY av.date`,
+      [i.accommodationId, i.checkIn, i.checkOut],
+    );
+    if (busy.rows.length > 0) return { ok: false, reason: 'busy', busyDates: busy.rows.map((r) => r.night) };
+
     // Согласие пишется в той же вставке, что заявка (NOT NULL в 1206).
     const ins = await pool.query<{ id: string }>(
       `INSERT INTO stay_requests
@@ -120,7 +142,23 @@ export async function submitStayRequest(i: StayRequestInput): Promise<StayReques
     return { ok: false, reason: 'save_failed' };
   }
 
+  // Шаг воронки «заявка записана» (#3951): вид, дверь и объект — без гостя.
+  await recordFunnelEvent({
+    step: 'request_submitted',
+    kind: 'stay',
+    door: requestDoor(i.door === 'form' ? 'site' : 'mcp'),
+    entityId: i.accommodationId,
+    isSelf: i.isSelf === true,
+  });
+
+  // Комментарий гостя не по-русски — хозяину с машинным переводом рядом (13.11).
+  // Заявка уже записана: перевод ждём недолго, и она уходит и без него.
+  const translation = await clientTranslationLines(
+    [{ what: 'комментарий', text: i.comment }],
+    `заявка на жильё ${requestId}`,
+  );
   const { text, ownerStub, platformStub } = stayRequestTexts({
+    translation,
     accommodationName: obj.name,
     checkIn: i.checkIn,
     checkOut: i.checkOut,
@@ -141,7 +179,14 @@ export async function submitStayRequest(i: StayRequestInput): Promise<StayReques
   let ownerReason = 'у хозяина нет подключённого MAX или Telegram';
   let ownerDelivered = false;
   if (obj.max_chat_id || obj.telegram_chat_id) {
-    const r = await sendPdAlert({ text, stub: ownerStub, buttons: [card], to: { maxChatId: obj.max_chat_id, telegramChatId: obj.telegram_chat_id } });
+    // Три кнопки ответа одним нажатием — «Свободно, беру», «Занято», «Позвоню
+    // сам» (lib/stay/owner-answer, 30.10): гость получает ответ словами
+    // хозяина, заявка перестаёт ждать. «Ответить гостю» — переписка в этом же
+    // чате (1349). Действия работают только в MAX: в Telegram-заглушку
+    // кнопка-действие не уходит (pd-alert).
+    const answers = stayAnswerButtons(requestId) ?? [];
+    const reply = ownerReplyButton({ kind: 'stay', id: requestId });
+    const r = await sendPdAlert({ text, stub: ownerStub, buttons: [...answers, reply, card], to: { maxChatId: obj.max_chat_id, telegramChatId: obj.telegram_chat_id } });
     ownerChannel = r.channel;
     ownerReason = r.reason;
     ownerDelivered = r.delivered;
@@ -159,6 +204,9 @@ export async function submitStayRequest(i: StayRequestInput): Promise<StayReques
   if (!adminRes.delivered) console.error(`[stay-request:${i.door}] ${requestId}: оператору не доставлено (${adminRes.channel}) — ${adminRes.reason}`);
 
   await recordStayDelivery(requestId, i.door, ownerChannel, ownerReason, adminRes.channel, adminRes.reason);
+  // Клиент CRM хозяина (1349): имя и телефон гостя хозяин получил в этом же
+  // сообщении. Отказ заявку не роняет — подберёт задел crm-contacts-sync.
+  await linkContactQuietly('stay_request', requestId);
 
   const delivered: StayRequestDelivery = ownerDelivered ? 'owner' : adminRes.delivered ? 'platform' : 'none';
   return { ok: true, delivered, accommodationName: obj.name, requestId };

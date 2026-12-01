@@ -7,7 +7,7 @@ import {
   Activity, Bell, Settings, Brain, Tag, Award, ClipboardList, Plug, TrendingUp, Send,
   Building2, HardHat, AlertTriangle, Share2, Sparkles, Mail, Database, Image as ImageIcon, Globe,
   Route, LineChart, Video, Sprout, MessageCircle, ShieldCheck, LifeBuoy,
-  Trash2, Webhook, Gauge, Package, BookUser, Bot,} from 'lucide-react';
+  Trash2, Webhook, Gauge, Package, PhoneCall, BookUser, Bot,} from 'lucide-react';
 import { HubLayout } from '@/components/layout/HubLayout';
 import { AiAssistant } from '@/components/admin/AiAssistant';
 
@@ -19,10 +19,14 @@ const SIDEBAR_ITEMS = [
 
   // Продажи
   { href: '/hub/admin/leads', label: 'CRM — Лиды', icon: ClipboardList, section: 'Продажи' },
+  // Клиенты, которым после отказа нужен звонок или замена, и отметка «Взял» (план «после отказа», этап 3б).
+  { href: '/hub/admin/queue', label: 'Очередь менеджера', icon: PhoneCall, section: 'Продажи' },
   // Клиенты всех партнёров — только просмотр: метки и заметки ведёт партнёр (CRM #2325).
   { href: '/hub/admin/clients', label: 'Клиенты партнёров', icon: BookUser, section: 'Продажи' },
   { href: '/hub/admin/bookings', label: 'Бронирования', icon: Calendar, section: 'Продажи' },
   { href: '/hub/admin/operators', label: 'Операторы', icon: UserCheck, section: 'Продажи' },
+  // Заявки со страницы /partner (знакомые партнёры по ссылке владельца), 23.10 / 01.12.
+  { href: '/hub/admin/partner-applications', label: 'Заявки партнёров', icon: UserCheck, section: 'Продажи' },
   // Объекты жилья выходят на витрину только после одобрения (26.09, миграция 1027).
   { href: '/hub/admin/accommodations', label: 'Жильё: проверка', icon: Building2, section: 'Продажи' },
   // Позиции проката — тем же правилом (26.09, миграция 1030): до этого дня
@@ -46,6 +50,9 @@ const SIDEBAR_ITEMS = [
   // Разбор утверждений Кузьмича о безопасности (#2300): сверка — автоматом,
   // отметка «верно / ошибка» — человеком, после отправки, а не до неё.
   { href: '/hub/admin/kuzmich-safety', label: 'Кузьмич: безопасность', icon: ShieldCheck, section: 'Контент' },
+  // Плохие оценки Кузьмича случаями (#3179): свод в публичном issue называет
+  // только числа и номера, здесь их можно открыть — вопрос, ответ, судья.
+  { href: '/hub/admin/kuzmich-outcomes', label: 'Кузьмич: плохие оценки', icon: ShieldCheck, section: 'Контент' },
   { href: '/hub/admin/content/partners', label: 'Партнёры', icon: Briefcase, section: 'Контент' },
   { href: '/hub/admin/guide-certifications', label: 'Сертификаты гидов', icon: Award, section: 'Контент' },
   { href: '/hub/admin/enrich-places', label: 'Обогащение мест', icon: Sprout, section: 'Контент' },
@@ -81,26 +88,30 @@ const SIDEBAR_ITEMS = [
   { href: '/hub/admin/operator-sites', label: 'Сайты операторов', icon: ShieldCheck, section: 'Аналитика' },
 
   // AI
+  // 07.11 (владелец: «как смотреть расходы и за что», «наведи порядок в этом
+  // разделе»): первыми — деньги. «Расходы AI» открываются на вкладке «Деньги»
+  // (сутки против лимита, за что по агентам, по моделям, остаток на счетах).
+  { href: '/hub/admin/ai-usage', label: 'Расходы AI', icon: Coins, section: 'AI' },
+  // 10.09: владелец искал «Кузьмич AI и чаты» и не нашёл — вкладка внутри
+  // «Расходов AI» по названию раздела не угадывается. Отдельный пункт ведёт
+  // на ту же страницу с открытой вкладкой: страницы две не заводим.
+  { href: '/hub/admin/ai-usage?tab=kuzmich', label: 'Кузьмич и чаты', icon: MessageCircle, section: 'AI' },
   // Кокпит ядра (P3): задачи/события kernel и «Ждут моего решения». Только
   // просмотр — решения по agent-PR принимаются в GitHub, не здесь.
   // 03.09: «AI и автоматизации» (/hub/admin/agents, живость cron-агентов)
   // стала вкладкой кокпита — обе плитки отвечали на один вопрос «жив ли
   // агент». Старый адрес — редирект в next.config.
   { href: '/hub/admin/volcano', label: 'Работа Volcano OS', icon: Gauge, section: 'AI' },
-  { href: '/hub/admin/ai-usage', label: 'Расходы AI', icon: Coins, section: 'AI' },
-  // 10.09: владелец искал «Кузьмич AI и чаты» и не нашёл — вкладка внутри
-  // «Расходов AI» по названию раздела не угадывается. Отдельный пункт ведёт
-  // на ту же страницу с открытой вкладкой: страницы две не заводим.
-  { href: '/hub/admin/ai-usage?tab=kuzmich', label: 'Кузьмич и чаты', icon: MessageCircle, section: 'AI' },
   // 03.09: «Модели эволюции» (/hub/admin/evo/models) стали вкладкой
   // Health-метрик — та же проба провайдеров, другим взглядом. Редирект в next.config.
   // 03.09: «Разведка» (/hub/admin/intelligence) стала вкладкой Brain — обе
   // страницы читали одну agent_memory. Старый адрес — редирект в next.config.
   { href: '/hub/admin/brain', label: 'Память и разведка', icon: Brain, section: 'AI' },
-  { href: '/hub/admin/taaft', label: 'AI-инструменты', icon: Globe, section: 'AI' },
-  // Отчёт по AI-инициативам. Живёт вне /hub/admin, свою проверку роли делает
-  // сам; в меню его не было ни разу.
-  { href: '/hub/admin/ai-prompts', label: 'Оптим. промптов', icon: Sparkles, section: 'AI' },
+  { href: '/hub/admin/taaft', label: 'Сторонние сервисы', icon: Globe, section: 'AI' },
+  // Инструкция Кузьмича: просмотр и тест со своим вариантом (тест — настоящий
+  // вызов модели). 07.11: «Оптим. промптов» обещало оптимизацию, которой на
+  // странице нет, — подпись говорит, что там.
+  { href: '/hub/admin/ai-prompts', label: 'Промпты ИИ', icon: Sparkles, section: 'AI' },
 
   // Каналы
   { href: '/hub/admin/channels', label: 'Каналы продаж', icon: Share2, section: 'Каналы' },

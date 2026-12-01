@@ -51,6 +51,9 @@
  *      только отказу базы (третий круг ревью #2642).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// Планер — только после входа (14.11, «6-3»): здесь проверяется сам роут,
+// вход держит tests/unit/planner-login-gate.test.tsx.
+vi.mock('@/lib/planner/require-session', () => ({ plannerSession: vi.fn(async () => ({ userId: 'u-planner' })) }));
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
@@ -69,7 +72,7 @@ vi.mock('@/lib/db-pool', () => ({
   },
 }));
 
-import { publicTourSql, storefrontState, missingStorefrontMarks, STOREFRONT_LABELS } from '@/lib/tours/public-visibility';
+import { publicTourSql, tourOpenByLinkSql, storefrontState, missingStorefrontMarks, STOREFRONT_LABELS } from '@/lib/tours/public-visibility';
 import { isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { GET as toursList } from '@/app/api/tours/route';
 import { GET as tourDetail } from '@/app/api/tours/[id]/route';
@@ -184,7 +187,9 @@ describe('каждый публичный роут туров спрашивае
       // мутация это и показала. Чистые писатели (POST/PATCH оператора) под
       // правило не попадают: они пишут свой тур, а не показывают чужой витрине.
       if (!/(FROM|JOIN)\s+operator_tours/i.test(src)) continue;
-      if (!src.includes('publicTourSql(')) without.push(f.replace(process.cwd() + '/', ''));
+      const rel = f.replace(process.cwd() + '/', '');
+      const gated = src.includes('publicTourSql(') || (rel in BY_LINK_READERS && src.includes('tourOpenByLinkSql('));
+      if (!gated) without.push(rel);
     }
     expect(
       without,
@@ -198,7 +203,7 @@ describe('каждый публичный роут туров спрашивае
 // Проверка MCP 29.09: публичный MCP и Кузьмич — тоже витрина. Резолвер тура
 // смотрел только is_active и deleted_at: черновик находился картой и заявкой.
 describe('туры на пути Кузьмича и MCP — через тот же шлюз', () => {
-  const FILES = ['lib/kuzmich/tour-availability-tool.ts', 'lib/kuzmich/core.ts'];
+  const FILES = ['lib/kuzmich/tour-availability-tool.ts', 'lib/kuzmich/core.ts', 'lib/kuzmich/tour-compare-tool.ts'];
   it('каждый FROM operator_tours в них зовёт publicTourSql', () => {
     for (const f of FILES) {
       const src = readFileSync(join(process.cwd(), f), 'utf-8');
@@ -345,38 +350,36 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
  * Только сокращается. Перевёл файл на publicTourSql — уменьши число; убрал
  * все — удали запись; новый файл появиться здесь не может. Причина говорит,
  * чем запись является: не витрина (админка, перепись, кабинет партнёра,
- * внутренний агент — им снятый тур виден по делу) или витрина с ВСЕМИ тремя
- * флагами руками (совпадает со шлюзом, пока его не поправят).
+ * внутренний агент, дверь по номеру тура — им снятый тур виден по делу).
  *
- * Третьего рода — витрины с НЕПОЛНОЙ копией — больше нет и быть не может
- * (ревью #2642): кабинет подписывает черновик «туристы не видят», и витрина
- * без is_published делает эту подпись ложью. Тринадцать таких записей
- * переведены на шлюз; запись с иной причиной, чем две выше, сторож не примет.
+ * Витрины с копией условия здесь больше нет и быть не может. Неполная копия
+ * делала ложью подпись кабинета «туристы не видят» (ревью #2642, тринадцать
+ * записей переведены на шлюз). Полная — три флага руками — «совпадала со
+ * шлюзом, пока его не поправят»: 22.11 шлюз получил отметку тестового
+ * профиля (1495), и ревью безопасности #3703 нашло тестовые туры в лентах
+ * Авито и Яндекса и на страницах готовых планов. Восемь таких витрин
+ * переведены на шлюз; запись с иной причиной, чем «не витрина», сторож не
+ * примет.
  */
 const NOT_SHOWCASE = 'не витрина';
-const FULL_COPY = 'витрина, все три флага руками: сегодня совпадает со шлюзом, разойдётся при первой его правке';
 const KNOWN_HAND_COPIES: Record<string, { n: number; why: string }> = {
+  'app/seat-request/test/page.tsx': { n: 1, why: `${NOT_SHOWCASE}: тестовый стенд 24.10 — только неопубликованный тур тестового оператора, по прямой ссылке` },
   'app/api/admin/ai-assistant/route.ts': { n: 1, why: `${NOT_SHOWCASE}: счёт активных туров в контекст ассистента админки` },
   'app/api/admin/content/tours/route.ts': { n: 1, why: `${NOT_SHOWCASE}: фильтр админки по статусу — видит все состояния намеренно` },
   'app/api/admin/stats/route.ts': { n: 1, why: `${NOT_SHOWCASE}: сводка админки «активных туров»` },
   'app/api/admin/tours/route.ts': { n: 1, why: `${NOT_SHOWCASE}: фильтр админки по статусу — видит все состояния намеренно` },
-  'app/api/agent/find-tours/route.ts': { n: 2, why: `${FULL_COPY} (подбор для турагента)` },
-  'app/api/agent/tours/route.ts': { n: 2, why: `${FULL_COPY} (список для турагента)` },
   'app/api/cron/channel-readiness/route.ts': { n: 1, why: `${NOT_SHOWCASE}: перепись считает именно «активен, но не опубликован» — обратное условие` },
   'app/api/cron/digest/route.ts': { n: 2, why: `${NOT_SHOWCASE}: дайджест владельцу, счёт активных туров` },
   'app/api/cron/guide-readiness/route.ts': { n: 1, why: `${NOT_SHOWCASE}: перепись готовности гидов` },
   'app/api/cron/leads-followup/route.ts': { n: 1, why: `${NOT_SHOWCASE}: добивка лидов выбирает партнёра по виду его тура, тур туристу не показывается` },
   'app/api/cron/partner-candidates-census/route.ts': { n: 1, why: `${NOT_SHOWCASE}: перепись кандидатов в партнёры` },
-  'app/api/cron/planner-material-census/route.ts': { n: 2, why: `${FULL_COPY} (перепись меряет материал витрины планера)` },
   'app/api/cron/pricing-rules-census/route.ts': { n: 3, why: `${NOT_SHOWCASE}: перепись правил цены, своё определение «живого» в ответе` },
-  'app/api/cron/smart-notify/route.ts': { n: 2, why: `${FULL_COPY} (рассылка туристам)` },
   'app/api/cron/tour-describe/route.ts': { n: 1, why: `${NOT_SHOWCASE}: писатель описаний — черновику тоже нужен текст до публикации` },
   'app/api/cron/tour-photos-census/route.ts': { n: 1, why: `${NOT_SHOWCASE}: перепись снимков туров` },
   'app/api/hub/operator/pricing-rules/route.ts': { n: 1, why: `${NOT_SHOWCASE}: кабинет оператора, свои туры` },
   'app/api/routes/analysis/route.ts': { n: 1, why: `${NOT_SHOWCASE}: аналитика маршрутов, счёт активных среди всех туров места` },
   'app/api/telegram/admin/route.ts': { n: 1, why: `${NOT_SHOWCASE}: статистика админ-бота` },
   'app/api/telegram/webhook/route.ts': { n: 1, why: `${NOT_SHOWCASE}: команда статистики для админа в боте` },
-  'app/hub/admin/channels/page.tsx': { n: 2, why: `${FULL_COPY} (счёт готовых к выкладке в админке каналов)` },
   'lib/admin/alerts.ts': { n: 1, why: `${NOT_SHOWCASE}: тревоги админки о состоянии каталога` },
   'lib/agents/agencies/marketing-agency.ts': { n: 1, why: `${NOT_SHOWCASE}: контекст внутреннего агента` },
   'lib/agents/agencies/rescue-agency.ts': { n: 1, why: `${NOT_SHOWCASE}: безопасность — турист уже едет и на снятый с витрины тур` },
@@ -384,19 +387,16 @@ const KNOWN_HAND_COPIES: Record<string, { n: number; why: string }> = {
   'lib/agents/scout-innovator.ts': { n: 1, why: `${NOT_SHOWCASE}: счёт в контекст внутреннего агента` },
   'lib/agents/sdk/operator-tools.ts': { n: 1, why: `${NOT_SHOWCASE}: инструменты оператора, свои туры` },
   'lib/agents/warmup.ts': { n: 1, why: `${NOT_SHOWCASE}: счёт в контекст прогрева` },
-  'lib/bookings/reserve.ts': { n: 2, why: `${FULL_COPY} (дверь брони под FOR UPDATE — компонент брони, правка по §5 отдельным планом)` },
-  'lib/channels/ready-tours.ts': { n: 2, why: `${FULL_COPY} (фид каналов; пункт 1.10 его оставляет как есть)` },
+  'lib/bookings/reserve.ts': { n: 2, why: `${NOT_SHOWCASE}: дверь брони по номеру тура под FOR UPDATE — тур витрины или черновик своего оператора; тестовый профиль (1495) свои туры проверочно бронирует. Компонент брони — правка двери по §5 отдельным планом` },
   'lib/eco/compensation.ts': { n: 1, why: `${NOT_SHOWCASE}: порог эко «активный оператор», не показ тура` },
   'lib/guides/team-queries.ts': { n: 1, why: `${NOT_SHOWCASE}: кабинет гида и команды` },
   'lib/leads/create.ts': { n: 1, why: `${NOT_SHOWCASE}: атрибуция лида оператору, тур не показывается` },
-  'lib/notifications/telegram-channel.ts': { n: 2, why: `${FULL_COPY} (пост в канал)` },
   'lib/safety/safety-selfcheck.ts': { n: 1, why: `${NOT_SHOWCASE}: самопроверка «есть покупаемый тур», диагностика` },
-  'lib/seat-requests/service.ts': { n: 2, why: `${FULL_COPY} (запрос мест из планера)` },
+  'lib/seat-requests/service.ts': { n: 2, why: `${NOT_SHOWCASE}: дверь запроса мест по номеру тура — тур витрины или черновик своего оператора (тестовый стенд 24.10); отбора туров для показа здесь нет` },
   'lib/services/analytics.service.ts': { n: 1, why: `${NOT_SHOWCASE}: аналитика, счёт` },
   'lib/services/routes/route-description-cache.ts': { n: 1, why: `${NOT_SHOWCASE}: писатель кэша описаний` },
   'lib/services/tours/booking-funnel-stages.ts': { n: 2, why: `${NOT_SHOWCASE}: диагностика воронки, счёт предложения` },
   'lib/telegram/welcome.ts': { n: 1, why: `${NOT_SHOWCASE}: приветствие оператора, свои туры` },
-  'lib/tours/top-tour-by-activity.ts': { n: 4, why: `${FULL_COPY} (пункт 1.10 его оставляет как есть)` },
 };
 
 /** Читатели, переведённые на шлюз находкой P1-04: в список долга не возвращаются. */
@@ -409,7 +409,8 @@ const MOVED_TO_GATE = [
   'lib/agents/sdk/tourist-tools.ts',
   'app/_home/data.ts',
   'lib/operators/list-query.ts',
-  'lib/places/place-detail.ts',
+  // 29.10: «Туры сюда» переехали из карточки места в свой загрузчик.
+  'lib/places/place-tours.ts',
   // Ревью #2642: подпись кабинета «Черновик — туристы не видят» правдива,
   // только если черновик не уходит туристу ни одним отбором.
   'app/api/ai/knowledge-base/route.ts',
@@ -421,8 +422,7 @@ const MOVED_TO_GATE = [
   'app/api/planner/partners/route.ts',
   'app/api/planner/tours-for-day/route.ts',
   'app/api/public/now/route.ts',
-  'app/api/trip/plan/route.ts',
-  'app/fish/[id]/page.tsx',
+  'lib/fish/fishing-tours.ts',
   'app/hub/fishing/page.tsx',
   'lib/kuzmich/engagement.ts',
   'lib/notifications/tour-channel-post.ts',
@@ -430,6 +430,16 @@ const MOVED_TO_GATE = [
   'lib/services/operators/lead-processor.service.ts',
   'lib/services/search.service.ts',
   'lib/services/tours/tour.service.ts',
+  // 22.11 (#3703, ревью безопасности): полные копии разошлись со шлюзом,
+  // получившим отметку тестового профиля (1495) — переведены на шлюз.
+  'app/api/agent/find-tours/route.ts',
+  'app/api/agent/tours/route.ts',
+  'app/api/cron/planner-material-census/route.ts',
+  'app/api/cron/smart-notify/route.ts',
+  'app/hub/admin/channels/page.tsx',
+  'lib/channels/ready-tours.ts',
+  'lib/notifications/telegram-channel.ts',
+  'lib/tours/top-tour-by-activity.ts',
 ];
 
 describe('перепись детектора ручной копии (сторож на сторожа)', () => {
@@ -488,12 +498,13 @@ describe('витрина туров в app/ и lib/ — через шлюз (н�
     for (const [f, { why }] of Object.entries(KNOWN_HAND_COPIES)) expect(why.length, f).toBeGreaterThan(25);
   });
 
-  it('витрина с неполной копией в долге стоять не может (ревью #2642)', () => {
-    // Причина записи — один из двух родов. Витрина без is_published или без
-    // deleted_at делает ложью подпись кабинета «туристы не видят»: такой файл
+  it('витрина с копией условия в долге стоять не может (ревью #2642, #3703)', () => {
+    // Причина записи — только «не витрина». Витрина с неполной копией делает
+    // ложью подпись кабинета «туристы не видят», с полной — расходится со
+    // шлюзом при первой его правке (тестовый профиль, 1495): такой файл
     // переводится на шлюз, а не записывается в долг.
     const other = Object.entries(KNOWN_HAND_COPIES)
-      .filter(([, { why }]) => !why.startsWith(`${NOT_SHOWCASE}:`) && !why.startsWith(FULL_COPY))
+      .filter(([, { why }]) => !why.startsWith(`${NOT_SHOWCASE}:`))
       .map(([f, { why }]) => `${f}: ${why}`);
     expect(other).toEqual([]);
   });
@@ -542,7 +553,10 @@ describe('переведённые читатели — поведением: в
       return { rows: [] };
     });
     await getRecommendations('00000000-0000-4000-8000-000000000001', 6);
-    const candidates = sentQuery().filter((s) => /\bLIMIT\s+\$\d/.test(s) && !/FROM operator_bookings\s+WHERE user_id/.test(s));
+    // С 29.10 (правило 1в) у кандидатов нет LIMIT — потолок после порядка в
+    // TypeScript; кандидат — чтение тура, кроме профиля и видов туриста.
+    const candidates = sentQuery().filter((s) => /\b(?:FROM|JOIN)\s+operator_tours\b/.test(s)
+      && !/AVG\(base_price\)/.test(s) && !/SELECT DISTINCT activity_type AS category/.test(s));
     // похожие, по содержимому, эко и запасной список
     expect(candidates).toHaveLength(4);
     expect(candidates[0]).toContain(publicTourSql('t'));
@@ -567,10 +581,19 @@ describe('переведённые читатели — поведением: в
     await run('search_tours', {});
     await run('get_tour_details', { tour_id: '1' });
     await run('check_availability', { tour_id: '1' });
-    await run('compare_tours', { tour_ids: '1,2' });
     const sent = sentPool();
-    expect(sent).toHaveLength(4);
+    expect(sent).toHaveLength(3);
     for (const s of sent) expect(s).toContain(publicTourSql('t'));
+    // Сравнение — общее ядро compare_tours (29.10): каждый тур ищет резолвер
+    // Кузьмича со шлюзом витрины, и тур, которого витрина не отдала, назван
+    // «не найден среди активных», а не выброшен молча.
+    poolQueryMock.mockClear();
+    const cmp = JSON.parse(await run('compare_tours', { tour_ids: '1,2' })) as { comparison?: string };
+    const cmpSent = sentPool();
+    expect(cmpSent.length).toBeGreaterThan(0);
+    for (const s of cmpSent.filter((q) => /\b(?:FROM|JOIN)\s+operator_tours\b/.test(q))) expect(s).toContain(publicTourSql('ot'));
+    expect(cmp.comparison).toContain('Тур по запросу "1" не найден среди активных — в сравнение не взят.');
+    expect(cmp.comparison).toContain('Тур по запросу "2" не найден среди активных — в сравнение не взят.');
   });
 });
 
@@ -616,11 +639,12 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'app/api/public/now/route.ts': 'плашка «ближайший выезд»',
   'app/api/availability/route.ts': 'публичный календарь дат',
   'app/api/availability/day/route.ts': 'туры на выбранный день календаря',
-  'app/fish/[id]/page.tsx': 'туры на странице вида рыбы',
+  'lib/fish/fishing-tours.ts': 'туры справочника рыб: /fish и /fish/[id]',
   'app/hub/fishing/page.tsx': 'витрина рыбалки',
   'app/operators/[slug]/page.tsx': 'страница оператора',
+  'app/guides/[id]/page.tsx': 'страница гида: счёт его собственных туров (1338)',
   'lib/operators/list-query.ts': 'список компаний /operators, факты из живых туров',
-  'lib/places/place-detail.ts': '«Туры сюда» на карточке места',
+  'lib/places/place-tours.ts': '«Туры сюда» на карточке места (все предложения, правило 1в)',
   // Поиск /api/discovery/search
   'app/api/discovery/search/route.ts': 'поиск туров по AI-тегам',
   'lib/services/tours/tour.service.ts': 'поиск туров по словам и фильтрам',
@@ -630,14 +654,15 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'lib/planner/data.ts': 'туры и запасные туры планера',
   'app/api/planner/partners/route.ts': 'операторы дня планера по их турам',
   'app/api/planner/tours-for-day/route.ts': 'туры на день планера',
-  'app/api/trip/plan/route.ts': 'план поездки ИИ (вызывающих нет, запрос читает несуществующие колонки — шлюз стоит, чтобы починка не вернула черновик)',
   'lib/services/operators/lead-processor.service.ts': 'подбор трёх туров в предложение клиенту по лиду',
   'app/api/p/[code]/route.ts': 'подборка оператора, открытая клиентом по ссылке',
   // Кузьмич, ИИ и агенты
   'lib/kuzmich/core.ts': 'общий мозг Кузьмича',
   'lib/kuzmich/tour-availability-tool.ts': 'инструмент дат Кузьмича',
   'lib/agents/sdk/tourist-tools.ts': 'инструменты туриста: поиск, подробности, даты, сравнение',
+  'lib/kuzmich/tour-compare-tool.ts': 'сравнение 2–4 туров для Кузьмича, MCP и A2A (compare_tours)',
   'lib/ai/booking-intent.ts': 'туры в чате по намерению',
+  'lib/telegram/tourist-tours.ts': 'кнопки туров в Telegram-боте туриста',
   'lib/kuzmich/engagement.ts': 'напоминание туристу о туре в Telegram',
   'lib/embed/widget-chat.ts': 'чат виджета на сайте партнёра',
   'lib/mcp/connector-tools.ts': 'MCP-коннекторы (ChatGPT)',
@@ -654,6 +679,32 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'lib/zh/content.ts': 'китайские конспекты туров и мест',
 };
 
+/**
+ * Читатели, которые показывают ОДИН тур или одну компанию по адресу, уже
+ * бывшему у человека, и потому зовут `tourOpenByLinkSql` — шлюз без паузы
+ * оператора (23.11, «Разберись с Местечком», lib/operators/site-pause). Тур
+ * оператора на паузе Ведар не предлагает на общих витринах, но открытая по
+ * старой ссылке карточка, её даты и заявка работают. Отбор, где турист
+ * выбирает из нескольких туров или компаний, сюда не вносится.
+ *
+ * Реестр закрыт с двух сторон: вызов `tourOpenByLinkSql` вне реестра —
+ * красный (пауза не должна утечь мимо витрины молча), запись без вызова —
+ * тоже (самоустаревает).
+ */
+const BY_LINK_READERS: Record<string, string> = {
+  'app/api/tours/[id]/route.ts': 'карточка тура по id',
+  'app/api/tours/[id]/slots/route.ts': 'даты открытой карточки',
+  'app/api/tours/[id]/price/route.ts': 'цена открытой карточки на дату',
+  'app/api/tours/[id]/availability/route.ts': 'доступность открытой карточки',
+  'lib/tours/tour-detail-query.ts': 'чтение карточки /catalog/tours/[id]',
+  'lib/tours/nearest-free-date.ts': 'ближайшие свободные даты одного тура на его карточке',
+  'lib/requests/tour-date-question.ts': 'вопрос оператору о дате с формы открытой карточки',
+  'app/operators/[slug]/page.tsx': 'страница самой компании — её витрина',
+  'lib/partner-sites/load.ts': 'сайт партнёра — его витрина',
+  'lib/embed/widget-chat.ts': 'чат виджета на сайте партнёра — его витрина',
+  'app/api/p/[code]/route.ts': 'подборка оператора, отправленная клиенту ссылкой',
+};
+
 /** Префиксы, которые перепись публичных роутов не судит, — с причиной. */
 const CENSUS_SKIP: Record<string, string> = {
   '/api/cron/': 'Edge пускает крон без входа, но внутри CRON_SECRET: турист сюда не ходит; '
@@ -665,6 +716,7 @@ const CENSUS_SKIP: Record<string, string> = {
  * причиной. Самоустаревает: файл ушёл из переписи — запись удаляется.
  */
 const NOT_TOURIST_SELECTION: Record<string, string> = {
+  'app/seat-request/test/page.tsx': 'тестовый стенд пилота рыбалки (24.10): тур тестового оператора по прямой ссылке, витрины нет',
   'app/api/reviews/route.ts': 'отбор отзывов, а не туров: правдивый отзыв туриста не убирается вместе с туром (§0), название тура — подпись к нему',
   'app/api/reviews/my/route.ts': 'свои отзывы туриста о турах, на которых он был',
   'app/api/hub/bookings/[id]/route.ts': 'бронь туриста по её ключу: тур — тот, что он купил, даже если его сняли с витрины потом',
@@ -702,13 +754,14 @@ function readsTours(fileName: string, src: string): boolean {
 }
 
 /** Зовёт ли файл шлюз — вызовом, а не упоминанием в комментарии. */
-function callsGate(fileName: string, src: string): boolean {
+function callsGate(fileName: string, src: string, gateNames: readonly string[] = ['publicTourSql']): boolean {
+  const names = new Set(gateNames);
   const kind = fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, false, kind);
   let found = false;
   const visit = (n: ts.Node): void => {
     if (found) return;
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'publicTourSql') found = true;
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && names.has(n.expression.text)) found = true;
     else ts.forEachChild(n, visit);
   };
   visit(file);
@@ -735,6 +788,41 @@ function touristSurfaceReaders(): { api: string[]; pages: string[] } {
   return { api: api.sort(), pages: pages.sort() };
 }
 
+describe('шлюз по прямой ссылке — только у читателей одного тура или своей компании', () => {
+  it('tourOpenByLinkSql зовут только файлы BY_LINK_READERS, и каждая запись зовёт', () => {
+    const callers: string[] = [];
+    for (const dir of ['app', 'lib', 'components']) {
+      for (const f of sourceFiles(join(ROOT, dir))) {
+        const rel = relative(ROOT, f);
+        if (rel === 'lib/tours/public-visibility.ts') continue;
+        if (callsGate(f, readFileSync(f, 'utf-8'), ['tourOpenByLinkSql'])) callers.push(rel);
+      }
+    }
+    const outside = callers.filter((f) => !(f in BY_LINK_READERS));
+    expect(
+      outside,
+      'шлюз без паузы оператора позван вне реестра. Общий отбор (каталог, поиск, план, агенты) '
+      + 'зовёт publicTourSql; показ одного тура по ссылке — внесите файл в BY_LINK_READERS с причиной',
+    ).toEqual([]);
+    const stale = Object.keys(BY_LINK_READERS).filter((f) => !callers.includes(f));
+    expect(stale, 'запись реестра больше не зовёт tourOpenByLinkSql — удалите её').toEqual([]);
+    for (const [f, why] of Object.entries(BY_LINK_READERS)) expect(why.length, f).toBeGreaterThan(10);
+    // Обход всех исходников app/lib/components: на нагруженном раннере CI
+    // дольше 5 с (прогон PR 3799 — 5,4 с).
+  }, 60_000);
+
+  it('витрина отсекает паузу оператора, прямая ссылка — нет; флаги тура у обоих', () => {
+    for (const a of ['ot', '']) {
+      expect(publicTourSql(a)).toContain(tourOpenByLinkSql(a).slice(1, -1));
+      expect(publicTourSql(a)).toContain('off_gate');
+      expect(tourOpenByLinkSql(a)).not.toContain('off_gate');
+      expect(tourOpenByLinkSql(a)).toContain('is_published = true');
+      expect(tourOpenByLinkSql(a)).toContain('test_gate');
+    }
+    expect(() => tourOpenByLinkSql('ot; DROP TABLE x')).toThrow();
+  });
+});
+
 describe('отборы для туриста — через шлюз (ревью #2642)', () => {
   const surfaces = touristSurfaceReaders();
 
@@ -753,7 +841,9 @@ describe('отборы для туриста — через шлюз (ревью
       if (!existsSync(p)) { bad.push(`${f}: файла нет (${surface})`); continue; }
       const src = readFileSync(p, 'utf-8');
       if (!readsTours(p, src)) bad.push(`${f}: operator_tours не читает — запись устарела`);
-      else if (!callsGate(p, src)) bad.push(`${f}: читает тур без publicTourSql (${surface})`);
+      else if (!callsGate(p, src, f in BY_LINK_READERS ? ['publicTourSql', 'tourOpenByLinkSql'] : ['publicTourSql'])) {
+        bad.push(`${f}: читает тур без publicTourSql (${surface})`);
+      }
       const hand = handShowcaseFlags(p, src);
       if (hand > 0) bad.push(`${f}: флагов витрины руками ${hand} — рядом со шлюзом их быть не должно`);
     }
@@ -783,11 +873,14 @@ describe('отборы для туриста — через шлюз (ревью
 
 describe('отборы ревью #2642 — поведением: в отправленном SQL стоит шлюз', () => {
   const GATES = ['ot', 't', ''].map((a) => publicTourSql(a));
+  // Поверхности по прямой ссылке (BY_LINK_READERS) — шлюз без паузы оператора.
+  const LINK_GATES = ['ot', 't', ''].map((a) => tourOpenByLinkSql(a));
   /** SQL, читающие тур, — каждый со шлюзом; и хотя бы один такой был. */
-  const expectGated = (sent: string[], label: string) => {
+  const expectGated = (sent: string[], label: string, byLink = false) => {
     const reads = sent.filter((s) => /\b(?:FROM|JOIN)\s+operator_tours\b/i.test(s));
     expect(reads.length, `${label}: тур не читался вовсе`).toBeGreaterThan(0);
-    for (const s of reads) expect(GATES.some((g) => s.includes(g)), `${label}: ${s.slice(0, 160)}`).toBe(true);
+    const gates = byLink ? [...GATES, ...LINK_GATES] : GATES;
+    for (const s of reads) expect(gates.some((g) => s.includes(g)), `${label}: ${s.slice(0, 160)}`).toBe(true);
   };
   const sentPool = () => poolQueryMock.mock.calls.map((c) => String(c[0]));
   const sentQuery = () => queryMock.mock.calls.map((c) => String(c[0]));
@@ -801,7 +894,9 @@ describe('отборы ревью #2642 — поведением: в отпра�
     expect((await GET(new NextRequest('http://localhost/api/discovery/search?landscape=volcano'))).status).toBe(200);
     expectGated(sentQuery(), 'ai_tags');
     expect((await GET(new NextRequest('http://localhost/api/discovery/search?q=%D0%B2%D1%83%D0%BB%D0%BA%D0%B0%D0%BD'))).status).toBe(200);
-    expect(sentPool()).toHaveLength(2); // счёт и выдача
+    // Выдача одним запросом: число — длина отобранного списка, страница режется
+    // после порядка правила 1в (29.10), отдельного счёта нет.
+    expect(sentPool()).toHaveLength(1);
     expectGated(sentPool(), 'поиск по словам');
   });
 
@@ -951,20 +1046,22 @@ describe('отборы ревью #2642 — поведением: в отпра�
       poolQueryMock.mockResolvedValue({ rows: [{ total: 0 }], rowCount: 1 });
       const res = await search('q=x&page=10000&limit=100&minPrice=0&maxPrice=1500.5&rating=4.5');
       expect(res.status).toBe(200);
-      // [счёт, выдача]; у выдачи последние два — LIMIT и OFFSET.
-      expect(poolQueryMock.mock.calls[1][1]).toEqual(['%x%', 0, 1500.5, 4.5, 100, 999_900]);
+      // Одна выдача; страница (LIMIT/OFFSET) режется после порядка правила 1в
+      // в TypeScript (29.10), до базы доходят только фильтры — числами.
+      expect(poolQueryMock.mock.calls[0][1]).toEqual(['%x%', 0, 1500.5, 4.5]);
 
       poolQueryMock.mockClear();
       expect((await search('q=x&page=&limit=&minPrice=')).status).toBe(200);
-      expect(poolQueryMock.mock.calls[1][1]).toEqual(['%x%', 20, 0]);
+      expect(poolQueryMock.mock.calls[0][1]).toEqual(['%x%']);
 
       queryMock.mockResolvedValue(empty);
       expect((await search('landscape=volcano&page=3&limit=5')).status).toBe(200);
-      expect(queryMock.mock.calls[0][1]).toEqual(['volcano', 5, 10]);
+      expect(queryMock.mock.calls[0][1]).toEqual(['volcano']);
 
       poolQueryMock.mockClear();
       expect((await day('date=2099-02-28&activity=fishing')).status).toBe(200);
-      expect(poolQueryMock.mock.calls[0][1]).toEqual(['2099-02-28', 'fishing']);
+      // Вид — всеми написаниями (lib/tours/labels → activitySpellings, 16.11).
+      expect(poolQueryMock.mock.calls[0][1]).toEqual(['2099-02-28', ['fishing']]);
       poolQueryMock.mockClear();
       expect((await month('month=2099-02')).status).toBe(200);
       expect(poolQueryMock.mock.calls[0][1]).toEqual(['2099-02-01', '2099-02-28']);
@@ -1035,7 +1132,7 @@ describe('отборы ревью #2642 — поведением: в отпра�
     const sel = await import('@/app/api/p/[code]/route');
     const res = await sel.GET(new NextRequest('http://localhost/api/p/abc'), { params: Promise.resolve({ code: 'abc' }) });
     expect(res.status).toBe(200);
-    expectGated(sentPool(), 'подборка по ссылке');
+    expectGated(sentPool(), 'подборка по ссылке', true);
   });
 
   it('напоминание в Telegram и пост в канал', async () => {

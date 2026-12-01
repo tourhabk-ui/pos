@@ -30,6 +30,7 @@
  * (рендер).
  */
 
+import { isImeKeyEvent } from '@/lib/ui/ime';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, Send } from 'lucide-react';
@@ -357,18 +358,18 @@ export default function WidgetPage() {
               type="text"
               value={input}
               onChange={e => setInput(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && !e.shiftKey && sendMessage()}
+              onKeyDown={e => !isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !e.shiftKey && sendMessage()}
               placeholder={t.inputPlaceholder}
               aria-label={t.inputLabel}
               maxLength={2000}
               disabled={sending}
+              className="text-[14px]"
               style={{
                 flex: 1,
                 padding: '10px 14px',
                 border: '1px solid var(--border)',
                 borderRadius: 20,
                 outline: 'none',
-                fontSize: 14,
                 fontFamily: 'inherit',
                 background: 'var(--bg-primary)',
               }}

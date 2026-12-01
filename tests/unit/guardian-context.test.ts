@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { gradeNameMatch, getGuardianContext } from '@/lib/kuzmich/guardian-context';
+import { gradeNameMatch, getGuardianContext, getGuardianContextDetailed, HIDDEN_RECORD_NOTE, HIDDEN_RECORD_WARN_NOTE } from '@/lib/kuzmich/guardian-context';
 
 const mockQuery = vi.fn();
 vi.mock('@/lib/db-pool', () => ({
@@ -310,7 +310,8 @@ describe('getGuardianContext — запрос «имя тип» находит �
     await getGuardianContext('Мутновский вулкан');
     const placesCall = mockQuery.mock.calls.find(([sql]) => (sql as string).includes('FROM places'));
     expect(placesCall![0]).toContain('p.name ILIKE $1 AND p.name ILIKE $2');
-    expect(placesCall![1]).toEqual(['%мутновский%', '%вулкан%']);
+    // Последний параметр — ключ точного имени для порядка (аудит 09.11).
+    expect(placesCall![1]).toEqual(['%мутновский%', '%вулкан%', 'мутновский вулкан']);
   });
 
   it('среди нескольких совпадений короткое каноническое имя побеждает и несёт KVERT-строку', async () => {
@@ -348,6 +349,9 @@ describe('getGuardianContext — раздел каталога в заголов
     capacity_per_day: null, open_from_date: null, open_to_date: null, is_open: true,
     current_crowds: null, active_alerts: null, recommender_status: 'red',
     alert_message: null, alert_severity: null, tourists_today: null,
+    // Свежий пересчёт: цвет без времени пересчёта не печатается (правило
+    // карточки места, placeStatusFields — общее с 08.11).
+    status_updated_at: new Date().toISOString(),
   };
 
   function mockDbFor(placeRow: Record<string, unknown>) {
@@ -421,9 +425,12 @@ describe('getGuardianContext — вторая шкала вулкана, КФ Е
     mockPlace(row);
     const ctx = await getGuardianContext('Мутновский вулкан');
     expect(ctx).toContain('KVERT: ЗЕЛЁНЫЙ');
-    expect(ctx).toContain('КФ ЕГС (сейсмичность, за 22.09): жёлтый');
+    expect(ctx).toContain('КФ ЕГС (за 22.09): жёлтый (шкала сводки: сейсмичность, газ, термоаномалии, пепел); сейсмичность — ');
     expect(ctx).toContain('255');
     expect(ctx).toContain('не авиационный код');
+    // Повышено хотя бы одно из четырёх, а не обязательно сейсмичность (#3138).
+    expect(ctx).toContain('повышено хотя бы одно из четырёх (сейсмичность, газ, термоаномалии или пепел)');
+    expect(ctx).not.toContain('повышенная сейсмичность и эмиссия газов');
     // Прод 24.09: «событий 255.. Это» — точка источника плюс своя.
     expect(ctx).not.toMatch(/\.\./);
   });
@@ -447,8 +454,8 @@ describe('getGuardianContext — вторая шкала вулкана, КФ Е
     vi.setSystemTime(new Date('2026-09-24T03:00:00Z'));
     mockPlace({ ...row, kfegs_color: 'green', kfegs_raw: 'Зеленый', kfegs_seismicity: null });
     const ctx = await getGuardianContext('Мутновский вулкан');
-    expect(ctx).toContain('КФ ЕГС (сейсмичность, за 22.09): зелёный');
-    expect(ctx).not.toContain('повышенная сейсмичность');
+    expect(ctx).toContain('КФ ЕГС (за 22.09): зелёный (шкала сводки');
+    expect(ctx).not.toContain('повышено хотя бы одно');
   });
 
   it('оранжевый КФ ЕГС не теряется при слабом совпадении имени', async () => {
@@ -606,5 +613,124 @@ describe('getGuardianContext — Северные Курилы вне сводо
     const ctx = (await getGuardianContext('Эбеко')) ?? '';
     expect(ctx).toContain('ЗЕЛЁНЫЙ значит');
     expect(ctx).not.toContain('Сахалинская область');
+  });
+});
+
+/**
+ * 08.11, внешний агент Qwen: «Вулкан Авачинский [КРАСНЫЙ]» с закрытием парка, а
+ * сразу под ним — «Авачинский вулкан: путь на вершину (место) [ЗЕЛЁНЫЙ]» и
+ * «Активные алерты: те же, что у места выше (1)». Запись скрыта с карты
+ * (миграция 851: название тура, не место), её цвет посчитан для точки, которой
+ * не доверяют, а «те же» читалось как «и закрытие парка тоже».
+ */
+describe('getGuardianContext — скрытая запись и честная подпись повторов (08.11)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const CLOSURE = 'Закрытие маршрутов «Вулканы Камчатки» сообщают о закрытии туристических маршрутов на всех территориях природных парков на период межсезонья';
+  const WIND = 'Росгидромет: ветер — жёлтый уровень (юг края)';
+  const row = {
+    description: null, location_type: 'volcano', lat: 53.255, lng: 158.836,
+    hazard_types: null, difficulty_level: null, altitude_m: null, nearest_medical_km: null,
+    sat_communicator_required: null, capacity_per_day: null, open_from_date: null, open_to_date: null,
+    is_open: true, current_crowds: null, alert_message: null, alert_severity: null, tourists_today: null,
+    volcano_acc: null, volcano_ash_height_m: null, volcano_observed_at: null,
+    status_updated_at: new Date(Date.now() - 600_000).toISOString(),
+  };
+  const volcano = { ...row, id: 'v1', name: 'Вулкан Авачинский', is_visible: true, recommender_status: 'red', active_alerts: [CLOSURE, WIND] };
+  const hiddenTrail = { ...row, id: 'h1', name: 'Авачинский вулкан: путь на вершину', location_type: 'other', is_visible: false, recommender_status: 'green', active_alerts: [WIND] };
+
+  function mockPlaces(places: Record<string, unknown>[]) {
+    mockQuery.mockImplementation((sql: string) =>
+      Promise.resolve({ rows: sql.includes('FROM places') ? places : [] }));
+  }
+
+  it('рядом с видимым вулканом скрытая запись в ответ не идёт', async () => {
+    mockPlaces([volcano, hiddenTrail]);
+    const ctx = await getGuardianContext('Авачинский вулкан');
+    expect(ctx).toMatch(/Вулкан Авачинский \(вулкан\) \[КРАСНЫЙ\]/);
+    expect(ctx).toContain(CLOSURE);
+    expect(ctx).not.toContain('путь на вершину');
+    expect(ctx).not.toContain('ЗЕЛЁНЫЙ');
+  });
+
+  it('видимые — первыми в запросе: скрытая не занимает место видимой в тройке', async () => {
+    mockPlaces([volcano]);
+    await getGuardianContext('Авачинский вулкан');
+    const sql = String(mockQuery.mock.calls.find((c) => String(c[0]).includes('FROM places p'))?.[0] ?? '');
+    expect(sql).toMatch(/ORDER BY \(p\.is_visible IS NOT FALSE\) DESC/);
+  });
+
+  it('скрытая запись без видимого тёзки остаётся, но без цвета и с причиной', async () => {
+    mockPlaces([hiddenTrail]);
+    const ctx = await getGuardianContext('Авачинский вулкан: путь на вершину');
+    expect(ctx).toContain('Авачинский вулкан: путь на вершину');
+    expect(ctx).toContain('Запись скрыта с карты Ведара');
+    expect(ctx).not.toMatch(/\[ЗЕЛЁНЫЙ/);
+    expect(ctx).not.toContain('ЗЕЛЁНЫЙ значит');
+    // Тревоги записи не теряются.
+    expect(ctx).toContain(WIND);
+  });
+
+  it('скрытая запись с красным — цвет печатается и в полях (#3168: скитур на Мутновский при красном вулкане)', async () => {
+    const NEAR = 'Вулкан Мутновский: не приближаться';
+    const hiddenSkitour = {
+      ...row, id: 's1', name: 'Скитур на Мутновский вулкан', location_type: 'other', is_visible: false,
+      recommender_status: 'red', active_alerts: [NEAR, WIND],
+    };
+    mockPlaces([hiddenSkitour]);
+    const { text, places } = await getGuardianContextDetailed('Скитур на Мутновский вулкан');
+    expect(text).toMatch(/Скитур на Мутновский вулкан(?: \([^)]+\))? \[КРАСНЫЙ\]/);
+    expect(text).toContain(HIDDEN_RECORD_WARN_NOTE);
+    expect(text).not.toContain(HIDDEN_RECORD_NOTE);
+    expect(text).toContain(NEAR);
+    expect(places[0]).toMatchObject({ name: 'Скитур на Мутновский вулкан', color: 'red', level: 'red' });
+  });
+
+  it('скрытая запись с жёлтым — жёлтый остаётся; с зелёным — в полях цвета нет', async () => {
+    mockPlaces([{ ...hiddenTrail, recommender_status: 'yellow' }]);
+    const yellow = await getGuardianContextDetailed('Авачинский вулкан: путь на вершину');
+    expect(yellow.text).toMatch(/путь на вершину(?: \([^)]+\))? \[ЖЁЛТЫЙ\]/);
+    expect(yellow.places[0]).toMatchObject({ color: 'yellow', level: 'yellow' });
+
+    mockPlaces([hiddenTrail]);
+    const green = await getGuardianContextDetailed('Авачинский вулкан: путь на вершину');
+    expect(green.places[0]).toMatchObject({ color: null, level: 'unknown' });
+    expect(green.text).toContain(HIDDEN_RECORD_NOTE);
+  });
+
+  it('слабое совпадение видимого места скрытую запись не вытесняет', async () => {
+    const weakVisible = { ...row, id: 'w1', name: 'Авачинская бухта', location_type: 'bay', is_visible: true, recommender_status: 'green', active_alerts: null };
+    mockPlaces([weakVisible, hiddenTrail]);
+    const ctx = await getGuardianContext('Авачинский вулкан: путь на вершину');
+    expect(ctx).toContain('Авачинский вулкан: путь на вершину');
+    expect(ctx).toContain('Запись скрыта с карты Ведара');
+  });
+
+  it('повторы не совпадают с алертами места выше — названы поимённо, без «те же»', async () => {
+    const pass = { ...row, id: 'p1', name: 'Авачинский перевал', location_type: 'pass', is_visible: true, recommender_status: 'yellow', active_alerts: [WIND] };
+    mockPlaces([volcano, pass]);
+    const ctx = await getGuardianContext('Авачинский');
+    const second = ctx.slice(ctx.indexOf('Авачинский перевал'));
+    expect(second).not.toContain('те же, что у места выше');
+    expect(second).toContain(`Активные алерты (уже названы выше): ${WIND}.`);
+    expect(second).not.toContain(CLOSURE);
+  });
+
+  it('повторы совпадают целиком — короткая подпись, как раньше', async () => {
+    const pass = { ...row, id: 'p1', name: 'Авачинский перевал', location_type: 'pass', is_visible: true, recommender_status: 'red', active_alerts: [CLOSURE, WIND] };
+    mockPlaces([volcano, pass]);
+    const ctx = await getGuardianContext('Авачинский');
+    const second = ctx.slice(ctx.indexOf('Авачинский перевал'));
+    expect(second).toContain('Активные алерты: те же, что у места выше (2).');
+    expect(ctx.split(CLOSURE).length - 1).toBe(1);
+  });
+
+  it('свежие и неполные повторы — свежие отдельно, повторы поимённо', async () => {
+    const pass = { ...row, id: 'p1', name: 'Авачинский перевал', location_type: 'pass', is_visible: true, recommender_status: 'yellow', active_alerts: [WIND, 'Камнепад на подходе'] };
+    mockPlaces([volcano, pass]);
+    const ctx = await getGuardianContext('Авачинский');
+    const second = ctx.slice(ctx.indexOf('Авачинский перевал'));
+    expect(second).toContain('Активные алерты: Камнепад на подходе.');
+    expect(second).toContain(`И ещё 1, уже названные выше: ${WIND}.`);
   });
 });

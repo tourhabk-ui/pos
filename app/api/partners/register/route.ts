@@ -6,6 +6,7 @@
  * профиль с привязкой partners.user_id в одной транзакции; выдаёт JWT-cookie.
  */
 
+import { recordOfferAcceptanceForUser } from '@/lib/legal/offer-acceptance';
 import { NextRequest, NextResponse } from 'next/server';
 import { SignJWT } from 'jose';
 import { z } from 'zod';
@@ -14,12 +15,14 @@ import { query } from '@/lib/database';
 import { hashPassword, passwordSchema } from '@/lib/auth/password';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { initialPartnerRating } from '@/lib/partners/categories';
-import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { OWNER_DECISIONS } from '@/lib/legal/offer';
 
 // Валидация входных данных
 const registerSchema = z.object({
   // Тип бизнеса
-  businessType: z.enum(['individual', 'ip', 'ooo', 'other']),
+  // Самозанятый — сторона оферты (слово владельца 24.11); у него ИНН из 12
+  // цифр и нет ОГРН — схема ниже это уже пропускала.
+  businessType: z.enum(['individual', 'self_employed', 'ip', 'ooo', 'other']),
 
   // Юридические данные
   companyName: z.string().min(2, 'Наименование должно быть минимум 2 символа'),
@@ -56,10 +59,10 @@ const registerSchema = z.object({
   agreePersonalData: z.literal(true, { message: 'Необходимо согласие на обработку персональных данных' }),
   agreeUserAgreement: z.literal(true, { message: 'Необходимо согласие с пользовательским соглашением' }),
   agreeOffer: z.literal(true, { message: 'Необходимо согласие с офертой' }),
-  // Пока платформа платежи не принимает (05.10), комиссии нет — и согласия на неё не требуем.
-  agreeCommission: platformAcceptsPayments()
-    ? z.literal(true, { message: 'Необходимо согласие с условиями комиссии 10%' })
-    : z.boolean().optional(),
+  // Слово владельца 24.11: «До апреля 2027 комиссии нет». Согласия с комиссией
+  // не требуем и ставку не называем: ставки, с которой можно согласиться, нет.
+  // Поле принимается ради прежних клиентов формы и ни на что не влияет.
+  agreeCommission: z.boolean().optional(),
   agreeNotifications: z.boolean().optional(),
 
   // Пароль
@@ -174,7 +177,11 @@ export async function POST(request: NextRequest) {
       personalData: { agreed: true, timestamp: now, ip },
       userAgreement: { agreed: true, timestamp: now },
       offer: { agreed: true, timestamp: now },
-      commission: { agreed: true, rate: 10, timestamp: now },
+      // Раньше сюда всегда, что бы ни прислала форма, писалось «согласен, ставка
+      // десять процентов»: запись о согласии, которого никто не давал, со
+      // ставкой, которой нет в оферте. Теперь записано условие, действующее
+      // на день регистрации.
+      commission: { terms: OWNER_DECISIONS.noCommission, timestamp: now },
       notifications: { agreed: data.agreeNotifications || false, timestamp: now },
     };
 
@@ -234,6 +241,12 @@ export async function POST(request: NextRequest) {
     );
     const partnerId = partnerResult.rows[0].id;
 
+    // Акцепт оферты (`agreeOffer` обязателен схемой) — строкой журнала с версией
+    // оферты, в той же транзакции, что и карточка (план готовности 23.11, этап 5).
+    // До этого согласие жило только флагом в partners.consents, без версии.
+    const logged = await recordOfferAcceptanceForUser(client, { userId: user.id as string, ipAddress: ip, source: 'registration' });
+    if (logged === 0) throw new Error('акцепт оферты не записан: карточка партнёра не найдена');
+
     await client.query('COMMIT');
 
     // Логируем регистрацию для аудита (152-ФЗ); сбой аудита не блокирует ответ
@@ -247,7 +260,11 @@ export async function POST(request: NextRequest) {
         JSON.stringify({ email: emailLower, inn: data.inn, roles: data.roles, consents }),
         ip,
       ]
-    ).catch(() => {});
+    ).catch((err: unknown) => {
+      // Партнёр уже заведён — ответ не роняем, но «записи нет» обязано быть
+      // видно (§4.0): по этой строке видно, кто и когда зарегистрировался.
+      console.error('[partners/register] запись регистрации в audit_log не сделана, SQLSTATE', (err as { code?: string })?.code ?? 'нет SQLSTATE');
+    });
 
     // JWT cookie — партнёр сразу залогинен в свой кабинет
     const token = await new SignJWT({ userId: user.id, email: user.email, role: primaryRole, roles: data.roles })

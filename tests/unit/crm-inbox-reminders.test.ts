@@ -29,8 +29,29 @@ const row = (over: Partial<Record<string, unknown>> = {}) => ({
 beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => undefined));
 
 describe('SQL', () => {
-  it('виды — только те, где напоминание наше: без заявок, запросов мест и отзывов', () => {
-    expect([...R.INBOX_REMIND_KINDS]).toEqual(['operator_booking', 'accommodation_booking', 'gear_rental', 'transfer_seat_booking', 'guide_invite']);
+  it('виды — только те, где напоминание наше: без заявок на подбор, запросов мест и отзывов; заявка на машину — наша (#2862), заявка на жильё — наша (30.10)', () => {
+    expect([...R.INBOX_REMIND_KINDS]).toEqual(['operator_booking', 'accommodation_booking', 'gear_rental', 'charter_request', 'charter_ride', 'guide_invite', 'stay_request']);
+    // Заявка на жильё ждёт, пока хозяин не ответил кнопкой и не написал гостю, и пока не наступил заезд.
+    expect(R.INBOX_REMIND_SQL.stay_request).toMatch(/s\.owner_answer IS NULL/);
+    expect(R.INBOX_REMIND_SQL.stay_request).toMatch(/m\.stay_request_id = s\.id AND m\.author = 'owner'/);
+    expect(R.INBOX_REMIND_SQL.stay_request).toMatch(/check_in_date >= \(\$1::timestamptz AT TIME ZONE 'Asia\/Kamchatka'\)::date/);
+  });
+
+  it('одна заявка на жильё — три кнопки ответа прямо в напоминании (30.10); несколько предметов — только «Входящие»', () => {
+    const id = '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607';
+    const one = R.inboxReminderMessage([{ ...row({ item_id: id, title: 'Кутха' }), kind: 'stay_request' } as never]);
+    expect(one.buttons?.slice(0, 3)).toEqual([
+      { text: 'Свободно, беру', payload: `sa:f:${id}` },
+      { text: 'Занято', payload: `sa:b:${id}` },
+      { text: 'Позвоню сам', payload: `sa:c:${id}` },
+    ]);
+    expect(one.text).toContain('Нажмите одну кнопку');
+    expect(one.stub).not.toMatch(/Анна|Кутха/);
+    const two = R.inboxReminderMessage([
+      { ...row({ item_id: id }), kind: 'stay_request' } as never,
+      { ...row({ item_id: 'b2' }), kind: 'accommodation_booking' } as never,
+    ]);
+    expect(two.buttons?.some((b) => 'payload' in b && b.payload.startsWith('sa:'))).toBe(false);
   });
 
   it('у каждого вида: ждёт статус «новый», ступень и окно — параметрами, напоминание одно', () => {
@@ -41,7 +62,10 @@ describe('SQL', () => {
       expect(sql, k).toMatch(new RegExp(`NOT EXISTS \\(SELECT 1 FROM crm_inbox_reminders r[\\s\\S]*r\\.item_kind = '${k}'`));
     }
     expect(R.INBOX_REMIND_SQL.operator_booking).toMatch(/booking_status = 'new' AND b\.deleted_at IS NULL/);
-    expect(R.INBOX_REMIND_SQL.transfer_seat_booking).toMatch(/sb\.status = 'requested'/);
+    // Заявка на машину ждёт, пока перевозчик не ответил кнопкой и не написал заказчику.
+    expect(R.INBOX_REMIND_SQL.charter_request).toMatch(/source_data->>'kind' = 'charter'/);
+    expect(R.INBOX_REMIND_SQL.charter_request).toMatch(/action = 'partner_answered'/);
+    expect(R.INBOX_REMIND_SQL.charter_request).toMatch(/m\.author = 'owner'/);
     expect(R.INBOX_REMIND_SQL.guide_invite).toMatch(/i\.status = 'pending'/);
   });
 
@@ -62,13 +86,17 @@ describe('сообщение', () => {
     expect(m.text).toContain('Бронь жилья «Дом у &lt;реки&gt;» · 20.10 — Анна &lt;П.&gt;');
     expect(m.stub).not.toMatch(/Анна|Дом у/);
     expect(m.stub).toContain('во «Входящих»');
-    expect(m.buttons).toEqual([{ text: 'Открыть входящие', url: 'https://vedarai.ru/hub/stay/inbox' }]);
+    // «Входящие в чате» — кабинет в чате (30.10); кнопка-действие — только в MAX, в заглушке остаётся ссылка.
+    expect(m.buttons).toEqual([
+      { text: 'Входящие в чате', payload: 'cb:n:i' },
+      { text: 'Открыть входящие', url: 'https://vedarai.ru/hub/stay/inbox' },
+    ]);
   });
 
   it('перевозчик ведётся в свой кабинет; больше десяти — «и ещё»', () => {
-    const many = Array.from({ length: 12 }, (_, i) => ({ ...row({ item_id: `t${i}`, category: 'transfer', contact_name: null }), kind: 'transfer_seat_booking' }));
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...row({ item_id: `t${i}`, category: 'transfer', contact_name: null }), kind: 'charter_request' }));
     const m = R.inboxReminderMessage(many as never);
-    expect(m.buttons?.[0].url).toBe('https://vedarai.ru/hub/carrier/inbox');
+    expect(m.buttons?.find((b) => 'url' in b)).toEqual({ text: 'Открыть входящие', url: 'https://vedarai.ru/hub/carrier/inbox' });
     expect(m.text).toContain('…и ещё 2');
   });
 });

@@ -5,10 +5,10 @@
  * Конспект — НЕ вторая карточка тура (CLAUDE.md §11): брони и своей SOS нет,
  * бронь — одна, на русской карточке, и конспект ведёт на неё. Машинный
  * перевод помечен; цифры и оператор — из полей базы, а не из перевода;
- * безопасность — по-русски с пометкой; непереведённое — русский текст с
- * пометкой, без придуманной транслитерации; устаревший по хэшу перевод не
- * показывается. Пара hreflang ru ↔ zh-CN — только у переведённой страницы, и
- * у русской карточки тоже.
+ * безопасность — по-русски с пометкой; непереведённая проза тура на страницу
+ * не кладётся (китайские факты и пометка), без придуманной транслитерации;
+ * устаревший по хэшу перевод не показывается. Пара hreflang ru ↔ zh-CN —
+ * у каждого живого тура. У места — только при свежем переводе описания.
  *
  * Судится то, что видит человек и обходчик: текст, href, lang, порядок,
  * метаданные — не исходник (CLAUDE.md §4).
@@ -32,6 +32,12 @@ vi.mock('@/lib/tours/tour-detail-query', () => ({
 vi.mock('@/app/catalog/tours/[id]/_TourDetailClient', () => ({ default: () => null }));
 vi.mock('@/app/places/[id]/_PlaceDetailClient', () => ({ default: () => null }));
 vi.mock('@/components/places/PlaceSOS', () => ({ default: () => null }));
+// Курс ЦБ (≈ ¥ у цены) — без сети; по умолчанию его нет, тест с курсом ставит свой.
+const { cnyRate } = vi.hoisted(() => ({ cnyRate: { current: null as null | { code: string; rubPerUnit: number; date: string } } }));
+vi.mock('@/lib/currency/cbr-rate', async (orig) => ({
+  ...(await orig<typeof import('@/lib/currency/cbr-rate')>()),
+  loadCnyRate: async () => cnyRate.current,
+}));
 
 import { ZhTourSummary, ZhPlaceSummary } from '@/components/zh/ZhDetail';
 import { ZH_DETAIL } from '@/lib/zh/detail-text';
@@ -40,7 +46,7 @@ import {
   encodeStored, normalizeSource, sourceHash,
   type ZhFieldKind, type ZhFieldValue, type ZhStoredTranslation,
 } from '@/lib/zh/fields';
-import { priceZh } from '@/lib/zh/entry';
+import { priceZh, zhFactDescription, zhFactHeading } from '@/lib/zh/entry';
 import { ZH_PAGE } from '@/lib/mcp/zh-layer';
 
 const TOUR: ZhTourSourceRow = {
@@ -132,19 +138,23 @@ describe('конспект тура: перевод помечен, оригин
     expect(fact(ZH_DETAIL.facts.price)).toBe('99,000 卢布 每人');
     // Не записано — «未填写», а не ноль.
     expect(fact(ZH_DETAIL.facts.group)).toBe(ZH_DETAIL.notRecorded);
+    // Группа тура не ограничена (1342): «人数不限» и потолок одной заявки
+    // (меньшее из числа тура и потолка формы 12), а не «最多 20 人».
+    rerender(<ZhTourSummary tour={{ ...TOUR, group_size_unlimited: true }} translations={FRESH()} />);
+    expect(fact(ZH_DETAIL.facts.group)).toBe('人数不限（网站单次申请最多 12 人）');
     rerender(<ZhTourSummary tour={{ ...TOUR, base_price: '0' }} translations={FRESH()} />);
     expect(fact(ZH_DETAIL.facts.price)).toBe(ZH_DETAIL.notRecorded);
     expect(container.textContent).not.toContain('0 卢布');
   });
 
-  it('непереведённое — русский текст с пометкой «暂无中文翻译», без придуманной транслитерации', () => {
+  it('непереведённая проза не вставляется по-русски: пометка «暂无中文翻译», без транслитерации', () => {
     const { container } = render(<ZhTourSummary tour={TOUR} translations={FRESH()} />);
     const program = container.querySelector('[data-zh-field="program"]') as HTMLElement;
     expect(program.getAttribute('data-zh-state')).toBe('missing');
     expect(within(program).getByText(ZH_DETAIL.missing)).toBeTruthy();
-    const ru = program.querySelector('[lang="ru"]') as HTMLElement;
-    expect(ru.textContent).toContain('Вылет');
-    expect(ru.textContent).toContain('Сбор в 8:30 у вертолётной площадки');
+    expect(program.querySelector('[lang="ru"]')).toBeNull();
+    expect(program.textContent).not.toContain('Вылет');
+    expect(program.textContent).not.toContain('вертолётной');
     // Свежий перевод описания — по-китайски, без пометки.
     const desc = container.querySelector('[data-zh-field="description"]') as HTMLElement;
     expect(desc.getAttribute('data-zh-state')).toBe('fresh');
@@ -154,7 +164,7 @@ describe('конспект тура: перевод помечен, оригин
     expect(container.querySelector('[data-zh-field="not_included"]')).toBeNull();
   });
 
-  it('перевод старого текста не показывается: исходник правили — русский текст и «原文已更新»', () => {
+  it('перевод старого текста не показывается и русский оригинал на страницу не кладётся', () => {
     const OLD_ZH = '旧的翻译';
     const tours = translated(
       tr('title', 'text', TOUR.title, ZH_TITLE),
@@ -165,19 +175,27 @@ describe('конспект тура: перевод помечен, оригин
     expect(desc.getAttribute('data-zh-state')).toBe('stale');
     expect(within(desc).getByText(ZH_DETAIL.stale)).toBeTruthy();
     expect(container.textContent).not.toContain(OLD_ZH);
-    expect((desc.querySelector('[lang="ru"]') as HTMLElement).textContent).toContain(TOUR.description as string);
+    expect(desc.querySelector('[lang="ru"]')).toBeNull();
+    expect(desc.textContent).not.toContain('Вылет в 9:00');
   });
 
-  it('переводы не прочитались — «暂时无法读取», а не «перевода нет»; название русское', () => {
+  // С 21.11 (Сыщик, T6): без перевода H1 — официальное русское имя тура, а
+  // строка из факта длительности стоит под ним. Общее «堪察加团队游» давало
+  // пяти турам один заголовок.
+  it('переводы не прочитались — H1 русское имя тура, факт длительности под ним, не «перевода нет»', () => {
     const { container } = render(<ZhTourSummary tour={TOUR} translations={null} />);
     const h1 = screen.getByRole('heading', { level: 1 });
     expect(h1.textContent).toBe(TOUR.title);
-    expect(h1.getAttribute('lang')).toBe('ru');
+    expect(h1.querySelector('[lang="ru"]')).not.toBeNull();
+    expect((container.querySelector('[data-zh-original-title]') as HTMLElement).textContent).toBe(TOUR.title);
+    expect((container.querySelector('[data-zh-fact-heading]') as HTMLElement).textContent).toBe(zhFactHeading(TOUR));
     expect((container.querySelector('[data-zh-field="description"]') as HTMLElement).getAttribute('data-zh-state')).toBe('unknown');
     expect(container.textContent).toContain(ZH_DETAIL.unknown);
     const note = container.querySelector('[data-zh-mt-note]') as HTMLElement;
-    expect(note.textContent).toContain(ZH_DETAIL.noPageTranslation);
+    expect(note.textContent).toContain(ZH_DETAIL.tourUnread);
+    expect(note.textContent).not.toContain(ZH_DETAIL.noPageTranslation);
     expect(note.textContent).not.toContain(ZH_DETAIL.mtUnreviewed);
+    expect(container.textContent).not.toContain('Полёт на Ми-8');
   });
 
   it('безопасность — по-русски из базы с пометкой «安全信息仅提供俄语原文»', () => {
@@ -281,7 +299,7 @@ function withEntity(id: string, rows: Map<string, ZhStoredTranslation>) {
   return [...rows.values()].map((r) => ({ ...r, entity_id: id }));
 }
 
-describe('/zh/tours/[slug]: индексируется и получает пару языков только с переводом', () => {
+describe('/zh/tours/[slug]: индексируется и получает пару языков у живого тура', () => {
   it('перевод есть — index, canonical на себя, hreflang ru ↔ zh-CN; страница рисует конспект без брони', async () => {
     translationRows = withEntity('51', FRESH());
     const mod = await import('@/app/zh/tours/[slug]/page');
@@ -291,11 +309,12 @@ describe('/zh/tours/[slug]: индексируется и получает па�
     expect(meta.alternates?.languages).toEqual({
       ru: 'https://vedarai.ru/catalog/tours/dolina-geyzerov',
       'zh-CN': 'https://vedarai.ru/zh/tours/dolina-geyzerov',
+      'x-default': 'https://vedarai.ru/catalog/tours/dolina-geyzerov',
     });
     // absolute: бренд Vedar в строке, русского « | Ведар» шаблона layout нет (prod-check 137).
     const title = (meta.title as { absolute: string }).absolute;
     expect(title).toContain(ZH_TITLE);
-    expect(title).toMatch(/｜Vedar$/);
+    expect(title).toMatch(/｜Vedar 堪察加$/);
     expect(title).not.toContain('Ведар');
 
     const page = await mod.default({ params: Promise.resolve({ slug: 'dolina-geyzerov' }) });
@@ -305,14 +324,38 @@ describe('/zh/tours/[slug]: индексируется и получает па�
     expect(container.querySelector('form, button')).toBeNull();
   });
 
-  it('перевода нет — noindex и без пары языков; страница всё равно открывается', async () => {
+  it('курс ЦБ прочитан — у цены ориентир в юанях с датой курса и «цена в рублях»; нет курса — только рубли', async () => {
+    translationRows = withEntity('51', FRESH());
+    const mod = await import('@/app/zh/tours/[slug]/page');
+    cnyRate.current = { code: 'CNY', rubPerUnit: 11.2, date: '30.10.2026' };
+    try {
+      const { container } = render(await mod.default({ params: Promise.resolve({ slug: 'dolina-geyzerov' }) }));
+      expect(container.textContent).toContain('105,000 卢布 每人（约 9,400 元，按俄罗斯央行 2026-10-30 汇率估算，以卢布计价）');
+    } finally {
+      cnyRate.current = null;
+    }
+    cleanup();
+    const { container } = render(await mod.default({ params: Promise.resolve({ slug: 'dolina-geyzerov' }) }));
+    expect(container.textContent).toContain('105,000 卢布 每人');
+    expect(container.textContent).not.toContain('俄罗斯央行');
+  });
+
+  it('перевода нет — index, hreflang и заголовок с русским именем тура; страница открывается', async () => {
     const mod = await import('@/app/zh/tours/[slug]/page');
     const meta = await mod.generateMetadata({ params: Promise.resolve({ slug: 'dolina-geyzerov' }) });
-    expect(meta.robots).toMatchObject({ index: false });
-    expect(meta.alternates?.languages).toBeUndefined();
+    expect(meta.robots).toMatchObject({ index: true });
+    expect(meta.alternates?.languages).toEqual({
+      ru: 'https://vedarai.ru/catalog/tours/dolina-geyzerov',
+      'zh-CN': 'https://vedarai.ru/zh/tours/dolina-geyzerov',
+      'x-default': 'https://vedarai.ru/catalog/tours/dolina-geyzerov',
+    });
+    expect((meta.title as { absolute: string }).absolute).toBe(`${TOUR.title}｜堪察加团队游（中文摘要）｜Vedar 堪察加`);
+    expect(meta.description).toBe(zhFactDescription(TOUR));
+    expect(meta.description).not.toContain(TOUR.description);
     const page = await mod.default({ params: Promise.resolve({ slug: 'dolina-geyzerov' }) });
     const { container } = render(page);
-    expect(container.textContent).toContain(ZH_DETAIL.missing);
+    expect(container.textContent).toContain(ZH_DETAIL.tourFactsOnly);
+    expect(container.textContent).not.toContain('Полёт на Ми-8');
   });
 
   it('нет живого тура — 404, а не пустая страница', async () => {
@@ -341,22 +384,25 @@ describe('/zh: список ведёт на китайские конспект�
     const link = within(first).getByRole('link', { name: ZH_TITLE });
     expect(link.getAttribute('href')).toBe('/zh/tours/dolina-geyzerov');
     expect(within(first).getByText(TOUR.title).getAttribute('lang')).toBe('ru');
-    // Без перевода — русское название, но ссылка всё равно на китайский конспект.
+    // Без перевода ссылка называется фактом длительности, русский оригинал — подписью.
     const second = container.querySelector('[data-zh-tour="52"]') as HTMLElement;
-    const ru = within(second).getByRole('link', { name: 'Рыбалка на Быстрой' });
+    const ru = within(second).getByRole('link', { name: zhFactHeading(TOUR) });
     expect(ru.getAttribute('href')).toBe('/zh/tours/52');
-    expect(ru.getAttribute('lang')).toBe('ru');
+    expect(ru.getAttribute('lang')).toBeNull();
+    expect(within(second).getByText('Рыбалка на Быстрой').getAttribute('lang')).toBe('ru');
     // Ни одна ссылка списка не ведёт на русскую карточку мимо конспекта.
     const tourLinks = [...container.querySelectorAll('[data-zh-tour] a')].map((a) => a.getAttribute('href'));
     expect(tourLinks.some((h) => h?.startsWith('/catalog/tours/'))).toBe(false);
   });
 
-  it('название переведено со старого текста — в списке русское', async () => {
+  it('название переведено со старого текста — в списке факт длительности, не устаревший перевод', async () => {
     translationRows = withEntity('51', translated(tr('title', 'text', TOUR.title, ZH_TITLE, { staleFrom: 'Старое название' })));
     const { default: ZhEntryPage } = await import('@/app/zh/page');
     const { container } = render(await ZhEntryPage());
     expect(container.textContent).not.toContain(ZH_TITLE);
-    expect(within(container.querySelector('[data-zh-tour="51"]') as HTMLElement).getByRole('link', { name: TOUR.title })).toBeTruthy();
+    const card = container.querySelector('[data-zh-tour="51"]') as HTMLElement;
+    expect(within(card).getByRole('link', { name: zhFactHeading(TOUR) })).toBeTruthy();
+    expect(within(card).getByText(TOUR.title).getAttribute('lang')).toBe('ru');
   });
 });
 
@@ -373,6 +419,7 @@ describe('/zh/places/[slug]: та же пара по тому же правил�
     expect(after.alternates?.languages).toEqual({
       ru: 'https://vedarai.ru/places/kronotskij-zapovednik',
       'zh-CN': 'https://vedarai.ru/zh/places/kronotskij-zapovednik',
+      'x-default': 'https://vedarai.ru/places/kronotskij-zapovednik',
     });
   });
 });
@@ -386,6 +433,7 @@ describe('/zh/places/[slug]: адрес русской карточки и би�
     expect(meta.alternates?.languages).toEqual({
       ru: `https://vedarai.ru/places/${PLACE.ark_id}`,
       'zh-CN': `https://vedarai.ru/zh/places/${PLACE.id}`,
+      'x-default': `https://vedarai.ru/places/${PLACE.ark_id}`,
     });
     const { container } = render(await mod.default({ params: Promise.resolve({ slug: PLACE.id }) }));
     const note = container.querySelector('[data-zh-mt-note]') as HTMLElement;
@@ -401,30 +449,32 @@ describe('/zh/places/[slug]: адрес русской карточки и би�
   });
 });
 
-describe('русские карточки: ответная ссылка hreflang — только на переведённый конспект', () => {
+describe('русские карточки: у тура ответная ссылка hreflang всегда, у места — только со свежим переводом', () => {
   const CARD = {
     id: 51, slug: 'dolina-geyzerov', title: TOUR.title, description: TOUR.description,
     short_description: TOUR.short_description, activity_type: 'helicopter', operator_name: 'Вертолётный Тест',
     operator_verified: true, photos: [], tour_image: null,
   };
 
-  it('карточка тура: перевод свежий — zh-CN в alternates; нет — только canonical', async () => {
+  it('карточка тура: zh-CN в alternates и без перевода, и когда перевод названия устарел', async () => {
     loadTourCard.mockResolvedValue({ tour: CARD, byId: false });
     const { generateMetadata } = await import('@/app/catalog/tours/[id]/page');
+    const pair = {
+      ru: 'https://vedarai.ru/catalog/tours/dolina-geyzerov',
+      'zh-CN': 'https://vedarai.ru/zh/tours/dolina-geyzerov',
+      'x-default': 'https://vedarai.ru/catalog/tours/dolina-geyzerov',
+    };
     const without = await generateMetadata({ params: Promise.resolve({ id: 'dolina-geyzerov' }) });
-    expect(without.alternates).toEqual({ canonical: 'https://vedarai.ru/catalog/tours/dolina-geyzerov' });
+    expect(without.alternates?.canonical).toBe('https://vedarai.ru/catalog/tours/dolina-geyzerov');
+    expect(without.alternates?.languages).toEqual(pair);
 
     translationRows = withEntity('51', FRESH());
     const withZh = await generateMetadata({ params: Promise.resolve({ id: 'dolina-geyzerov' }) });
-    expect(withZh.alternates?.languages).toEqual({
-      ru: 'https://vedarai.ru/catalog/tours/dolina-geyzerov',
-      'zh-CN': 'https://vedarai.ru/zh/tours/dolina-geyzerov',
-    });
+    expect(withZh.alternates?.languages).toEqual(pair);
 
-    // Оператор переписал название — перевод устарел, пары нет.
     loadTourCard.mockResolvedValue({ tour: { ...CARD, title: 'Новое название' }, byId: false });
     const stale = await generateMetadata({ params: Promise.resolve({ id: 'dolina-geyzerov' }) });
-    expect(stale.alternates?.languages).toBeUndefined();
+    expect(stale.alternates?.languages).toEqual(pair);
   });
 
   it('карточка места: пара только при свежем переводе описания', async () => {
@@ -440,6 +490,36 @@ describe('русские карточки: ответная ссылка hreflan
     expect(withZh.alternates?.languages).toEqual({
       ru: 'https://vedarai.ru/places/kronotskij-zapovednik',
       'zh-CN': 'https://vedarai.ru/zh/places/kronotskij-zapovednik',
+      'x-default': 'https://vedarai.ru/places/kronotskij-zapovednik',
     });
+  });
+});
+
+// Ширина страницы (lib/layout/page-width, владелец 14.11 «do it»): конспект —
+// карточка, а не колонка 768 px посреди монитора. Факты и ссылка на русскую
+// карточку — колонкой справа на компьютере и первыми в документе.
+describe('конспект — ширина карточки, факты первыми', () => {
+  it('тур: контейнер карточки (max-w-6xl), колонка фактов до текста', () => {
+    const { container } = render(<ZhTourSummary tour={TOUR} translations={FRESH()} />);
+    const article = container.querySelector('[data-zh-tour-summary]') as HTMLElement;
+    expect(article.className).toContain('max-w-6xl');
+    expect(article.className).not.toContain('max-w-3xl');
+    const aside = container.querySelector('[data-zh-aside]') as HTMLElement;
+    expect(aside.querySelector('[data-zh-mt-note]')).not.toBeNull();
+    expect(aside.querySelector('[data-zh-facts]')).not.toBeNull();
+    const body = container.querySelector('[data-zh-field="description"]') as HTMLElement;
+    expect(aside.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Текст — в ширине чтения, безопасность — после текста, в той же колонке.
+    const main = body.parentElement as HTMLElement;
+    expect(main.className).toContain('max-w-3xl');
+    expect(main.querySelector('[data-zh-safety]')).not.toBeNull();
+  });
+
+  it('место: тот же контейнер и та же колонка фактов', () => {
+    const { container } = render(<ZhPlaceSummary place={PLACE} zhName={null} translations={new Map()} rule={ZH_PLACES_RULE} />);
+    const article = container.querySelector('[data-zh-place-summary]') as HTMLElement;
+    expect(article.className).toContain('max-w-6xl');
+    const aside = container.querySelector('[data-zh-aside]') as HTMLElement;
+    expect(aside.querySelector('[data-zh-facts]')).not.toBeNull();
   });
 });

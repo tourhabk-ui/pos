@@ -22,6 +22,9 @@
  * блоки живут. Сырых User-Agent и IP нет ни в одном источнике; текст есть
  * только в журнале общения, с вычищенными телефонами и почтами.
  *
+ *     С 13.11 у реплики есть перевод на русский (миграция 1437): кнопка
+ *     страницы зовёт POST ./translate, перевод лежит в той же строке.
+ *
  * Сторож: tests/unit/a2a-journal-admin.test.ts.
  */
 import { NextRequest, NextResponse } from 'next/server';
@@ -29,7 +32,9 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { logText } from '@/lib/log/log-text';
 import { a2aAgentKind, type A2aAgentKind } from '@/lib/a2a/journal';
+import { rejectReasonLabel } from '@/lib/a2a/reject-reason';
 import { RETENTION_DAYS } from '@/lib/a2a/dialog-log';
+import { needsRussian } from '@/lib/ai/russian-text';
 import { isProbeClient } from '@/lib/mcp/probe-clients';
 import { clientRegion } from '@/lib/mcp/china-clients';
 import { BOT_FAMILIES } from '@/lib/analytics/bot-detect';
@@ -84,13 +89,19 @@ interface A2aToolRow { tool: string; calls: number; completed: number; rejected:
 interface A2aRecentRow {
   at: string; binding: string; op: string; version: string; version_declared: boolean; ok: boolean;
   error_code: string | null; method: string | null; input: string | null; tool: string | null; state: string | null;
+  /** Причина отказа кодом (1438); NULL — не отклонена или записана до миграции. */
+  reject_code: string | null;
   duration_ms: number | null; agent: string; ua_family: string; is_self: boolean;
 }
+/** Отказы окна по причинам; `code: null` — причина не записана (строки до 1438). */
+interface A2aReasonRow { code: string | null; tool: string | null; tasks: number; agents: number }
 interface BoundsRow { since: string | null; total: number }
 interface DialogRow {
+  id: string | number;
   at: string; agent: string; ua_family: string; is_self: boolean; context_key: string | null;
   turn: number; question: string; answer: string; state: string; duration_ms: number | null;
   client_ip: string | null; user_agent: string | null;
+  question_ru: string | null; answer_ru: string | null;
 }
 interface McpClientRow { client_name: string | null; ua_family: string | null; caller_days: number; days: number; first_seen: string | null; last_seen: string | null }
 interface EntryFamilyRow { family: string; hits: number; paths: number; last_day: string }
@@ -99,7 +110,7 @@ const WINDOW = `created_at >= NOW() - ($1::int * INTERVAL '1 day')`;
 const KAM = `AT TIME ZONE 'Asia/Kamchatka'`;
 
 export async function readA2a(days: number) {
-  const [bounds, byAgent, byDay, byTool, recent] = await Promise.all([
+  const [bounds, byAgent, byDay, byTool, recent, byReason] = await Promise.all([
     pool.query<BoundsRow>(`SELECT to_char(MIN(created_at) ${KAM}, 'YYYY-MM-DD') AS since, COUNT(*)::int AS total FROM a2a_requests`),
     pool.query<A2aAgentRow>(
       `SELECT agent, ua_family, is_self,
@@ -147,11 +158,24 @@ export async function readA2a(days: number) {
     ),
     pool.query<A2aRecentRow>(
       `SELECT to_char(created_at ${KAM}, 'YYYY-MM-DD HH24:MI:SS') AS at,
-              binding, op, version, version_declared, ok, error_code, method, input, tool, state, duration_ms, agent, ua_family, is_self
+              binding, op, version, version_declared, ok, error_code, method, input, tool, state, reject_code, duration_ms, agent, ua_family, is_self
          FROM a2a_requests
         ORDER BY created_at DESC
         LIMIT $1::int`,
       [RECENT_LIMIT],
+    ),
+    // Отчего отклоняли (13.11): «отказ» без причины читался как «нет согласия»
+    // при любом случае. Счёт тот же, что у столбца «отказ» по агентам: сумма
+    // строк здесь равна сумме отказов там.
+    pool.query<A2aReasonRow>(
+      `SELECT reject_code AS code, tool,
+              COUNT(*)::int AS tasks,
+              COUNT(DISTINCT agent)::int AS agents
+         FROM a2a_requests
+        WHERE state = 'rejected' AND ${WINDOW}
+        GROUP BY reject_code, tool
+        ORDER BY COUNT(*) DESC, reject_code NULLS LAST, tool NULLS LAST`,
+      [days],
     ),
   ]);
   const b = bounds.rows[0] ?? { since: null, total: 0 };
@@ -172,7 +196,13 @@ export async function readA2a(days: number) {
     by_agent: byAgentRows,
     by_day: byDay.rows,
     by_tool: byTool.rows,
-    recent: recent.rows.map((r) => ({ ...r, kind: a2aAgentKind(r.agent, r.ua_family, r.is_self) })),
+    by_reason: byReason.rows.map((r) => ({ ...r, label: rejectReasonLabel(r.code) })),
+    recent: recent.rows.map((r) => ({
+      ...r,
+      kind: a2aAgentKind(r.agent, r.ua_family, r.is_self),
+      // Причина словами — только у отказа: у выполненной задачи её нет.
+      reject_label: r.state === 'rejected' ? rejectReasonLabel(r.reject_code) : null,
+    })),
   };
 }
 
@@ -186,9 +216,9 @@ export async function readDialogs() {
   const [bounds, rows] = await Promise.all([
     pool.query<BoundsRow>(`SELECT to_char(MIN(created_at) ${KAM}, 'YYYY-MM-DD') AS since, COUNT(*)::int AS total FROM a2a_dialogs`),
     pool.query<DialogRow>(
-      `SELECT to_char(created_at ${KAM}, 'YYYY-MM-DD HH24:MI:SS') AS at,
+      `SELECT id, to_char(created_at ${KAM}, 'YYYY-MM-DD HH24:MI:SS') AS at,
               agent, ua_family, is_self, context_key, turn, question, answer, state, duration_ms,
-              client_ip, user_agent
+              client_ip, user_agent, question_ru, answer_ru
          FROM a2a_dialogs
         ORDER BY created_at DESC
         LIMIT $1::int`,
@@ -202,6 +232,7 @@ export async function readDialogs() {
     retention_days: RETENTION_DAYS,
     limit: DIALOG_LIMIT,
     items: rows.rows.map((r) => ({
+      id: Number(r.id),
       at: r.at,
       agent: r.agent,
       kind: a2aAgentKind(r.agent, r.ua_family, r.is_self),
@@ -213,6 +244,13 @@ export async function readDialogs() {
       duration_ms: r.duration_ms,
       ip: r.client_ip ?? null,
       user_agent: r.user_agent ?? null,
+      // Перевод на русский (миграция 1437): null — перевода в строке нет.
+      // *_foreign — поле не по-русски: по нему страница решает, предлагать ли
+      // перевод, тем же правилом, каким переводчик решает «переводить нечего».
+      question_ru: r.question_ru ?? null,
+      answer_ru: r.answer_ru ?? null,
+      question_foreign: needsRussian(r.question),
+      answer_foreign: needsRussian(r.answer),
     })),
   };
 }

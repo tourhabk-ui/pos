@@ -9,8 +9,10 @@
  *     называет, что в неё входит, есть ли минимальный срок и сколько стоит
  *     водитель; умножить на число дней значило бы выдать догадку за цену.
  *     Называется строка прайса как есть;
- *   · занятости машин. Система её не ведёт — «машины нет на эти даты» была бы
- *     ложью. Подтверждает прокатчик через менеджера;
+ *   · занятости для туриста. Ответ прокатчика «Беру» пишет его календарь
+ *     (`rental_car_busy`, source `request`); витрина и этот ответ человеку
+ *     календарь не читают — «машина закреплена» была бы обещанием, которого
+ *     прайс не даёт. Подтверждает менеджер;
  *   · контактов прокатчика в ответе человеку. Они уходят менеджеру в заявку.
  */
 
@@ -93,15 +95,16 @@ export function rentalRequestLines(f: RentalRequestFacts): string[] {
 }
 
 /** Чьей дверью пришла заявка. Пока дверь одна — форма на странице прокатчика. */
-export type RentalDoor = 'form';
+export type RentalDoor = 'form' | 'mcp';
 
 /** Структурные поля в source_data лида — чтобы заявку можно было разобрать, не парся комментарий. */
 export function rentalSourceData(f: RentalRequestFacts, door: RentalDoor = 'form'): Record<string, unknown> {
   return {
-    source: door === 'form' ? 'car_rental_page' : door,
+    source: door === 'form' ? 'car_rental_page' : 'mcp',
     kind: 'car_rental',
     company_id: f.company.partnerId,
     company_slug: f.company.slug,
+    offer_id: f.offer.id,
     offer_title: f.offer.title,
     date_from: f.dateFrom,
     date_to: f.dateTo,

@@ -1,16 +1,16 @@
 # Схема базы данных Ведара
 
-> Снято 2026-10-23 с настоящего PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1322_editor_no_write_rest.sql`.
+> Снято 2026-12-01 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1523_pending_request_opened.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
 | Что | Сколько |
 |---|---:|
-| Таблиц | 288 |
-| Представлений (VIEW) | 10 |
-| Колонок | 3830 |
-| Внешних ключей | 337 |
-| Таблиц без единого FK в обе стороны | 85 |
+| Таблиц | 343 |
+| Представлений (VIEW) | 13 |
+| Колонок | 4401 |
+| Внешних ключей | 409 |
+| Таблиц без единого FK в обе стороны | 93 |
 
 Обозначения в списках колонок: `!` — NOT NULL, `=` — есть DEFAULT, `PK` — первичный ключ, `→` — внешний ключ.
 
@@ -19,20 +19,20 @@
 | Домен | Таблиц | Таблицы |
 |---|---:|---|
 | [Платежи и деньги](#платежи-и-деньги) | 10 | `affiliate_clicks` `affiliate_payouts` `agent_commissions` `agent_market_payments` `commission_payouts` `operator_commissions` `operator_payouts` `refund_requests` `tour_payments` `transfer_transactions` |
-| [Безопасность](#безопасность) | 17 | `danger_assessments` `emergency_contacts` `external_alerts` `mchs_group_registrations` `mchs_registrations` `route_registration_notifications` `route_registrations` `safety_alerts` `safety_checkins` `safety_decision_events` `safety_source_health` `sos_events` `tourist_incidents` `volcano_status` `weather_alert_bookings` `weather_alerts` `zone_capacity_limits` |
-| [Точки, маршруты, карта](#точки-маршруты-карта) | 37 | `_agent_route_knowledge_legacy` `_route_description_cache_legacy` `activities` `ai_route_images` `collections` `crowd_log` `description_provenance` `kamchatka_routes` `location_real_time_status` `location_safety_profile` `parks` `place_aliases` `place_description_drafts` `place_gallery_photos` `place_safety_reports` `place_text_archive` `place_volcano_links` `places` `road_graph_edges` `road_graph_imports` `road_graph_nodes` `route_categories` `route_description_cache` `route_field_check_photos` `route_field_checks` `route_geometry_archive` `route_order_decisions` `route_passport_ocr` `route_source_checks` `route_subcategories` `route_tags` `route_templates` `route_track_imports` `route_waypoints` `trail_report_photos` `trail_reports` `user_place_photos` |
-| [Туры и брони](#туры-и-брони) | 32 | `booking_change_requests` `booking_direct_payments` `booking_group_members` `booking_logs` `booking_transfers` `booking_waivers` `bookings` `cancellation_policies` `channel_orders` `contingency_rules` `octo_api_keys` `octo_booking_log` `octo_webhook_log` `operator_bookings` `operator_tour_reviews` `operator_tour_tags` `operator_tours` `promo_codes` `tour_assets` `tour_availability` `tour_availability_alternatives` `tour_departures` `tour_options` `tour_price_tiers` `tour_pricing_rules` `tour_seat_requests` `tour_selection_events` `tour_selection_items` `tour_selections` `tour_transfer_requests` `tours` `uon_sync_log` |
-| [Люди и доступ](#люди-и-доступ) | 32 | `accounts` `audit_log` `audit_logs` `max_login_sessions` `official_registry_operators` `operator_ai_actions` `operator_ai_config` `operator_applications` `operator_settings` `operator_signups` `operator_site_audits` `operator_staff` `operator_stats_cache` `operator_vehicles` `partner_api_keys` `partner_assets` `partner_consent_invites` `partner_integrations` `partner_material_consents` `partner_oauth_codes` `partner_page_snapshots` `partner_prospects` `partners` `referrals` `security_blocks` `sessions` `tourist_documents` `tourist_profiles` `user_role_history` `user_sessions` `users` `verification_tokens` |
-| [Гиды](#гиды) | 7 | `guide_availability` `guide_certifications` `guide_earnings` `guide_groups` `guide_operator_invites` `guide_reviews` `guide_schedule` |
-| [Жильё, снаряжение, трансферы](#жильё-снаряжение-трансферы) | 22 | `accommodation_assets` `accommodation_availability` `accommodation_bookings` `accommodation_reviews` `accommodation_rooms` `accommodations` `driver_documents` `driver_schedules` `drivers` `gear_availability` `gear_items` `gear_rentals` `stay_requests` `transfer_charter_prices` `transfer_fleet_vehicles` `transfer_reviews` `transfer_routes` `transfer_seat_bookings` `transfer_trips` `transfers` `vehicle_documents` `vehicles` |
+| [Безопасность](#безопасность) | 18 | `danger_assessments` `emergency_contacts` `external_alerts` `mchs_group_registrations` `mchs_letters` `mchs_registrations` `route_registration_notifications` `route_registrations` `safety_alerts` `safety_checkins` `safety_decision_events` `safety_source_health` `sos_events` `tourist_incidents` `volcano_status` `weather_alert_bookings` `weather_alerts` `zone_capacity_limits` |
+| [Точки, маршруты, карта](#точки-маршруты-карта) | 39 | `_agent_route_knowledge_legacy` `_route_description_cache_legacy` `activities` `ai_route_images` `collections` `crowd_log` `description_provenance` `kamchatka_routes` `location_real_time_status` `location_safety_profile` `parks` `place_aliases` `place_description_drafts` `place_gallery_photos` `place_park_links` `place_park_outside` `place_safety_reports` `place_text_archive` `place_volcano_links` `places` `road_graph_edges` `road_graph_imports` `road_graph_nodes` `route_categories` `route_description_cache` `route_field_check_photos` `route_field_checks` `route_geometry_archive` `route_order_decisions` `route_passport_ocr` `route_source_checks` `route_subcategories` `route_tags` `route_templates` `route_track_imports` `route_waypoints` `trail_report_photos` `trail_reports` `user_place_photos` |
+| [Туры и брони](#туры-и-брони) | 39 | `booking_change_requests` `booking_direct_payments` `booking_group_members` `booking_logs` `booking_transfers` `booking_waivers` `bookings` `cancellation_policies` `channel_orders` `contingency_rules` `octo_api_keys` `octo_booking_log` `octo_webhook_log` `operator_bookings` `operator_tour_edits` `operator_tour_reviews` `operator_tour_tags` `operator_tours` `promo_codes` `tour_assets` `tour_availability` `tour_availability_alternatives` `tour_chat_edits` `tour_create_drafts` `tour_departures` `tour_doc_drafts` `tour_options` `tour_price_tiers` `tour_pricing_rules` `tour_promotions` `tour_seat_holds` `tour_seat_requests` `tour_selection_events` `tour_selection_items` `tour_selections` `tour_stop_sales` `tour_transfer_requests` `tours` `uon_sync_log` |
+| [Люди и доступ](#люди-и-доступ) | 36 | `accounts` `audit_log` `audit_logs` `max_login_sessions` `official_registry_operators` `operator_ai_actions` `operator_ai_config` `operator_applications` `operator_settings` `operator_signups` `operator_site_audits` `operator_staff` `operator_stats_cache` `operator_vehicles` `partner_api_keys` `partner_assets` `partner_chat_actions` `partner_consent_invites` `partner_incoming_answers` `partner_integrations` `partner_material_consents` `partner_nudges` `partner_oauth_codes` `partner_offer_acceptances` `partner_page_snapshots` `partner_prospects` `partners` `referrals` `security_blocks` `sessions` `tourist_documents` `tourist_profiles` `user_role_history` `user_sessions` `users` `verification_tokens` |
+| [Гиды](#гиды) | 8 | `guide_availability` `guide_certifications` `guide_chat_drafts` `guide_earnings` `guide_groups` `guide_operator_invites` `guide_reviews` `guide_schedule` |
+| [Жильё, снаряжение, трансферы](#жильё-снаряжение-трансферы) | 23 | `accommodation_assets` `accommodation_availability` `accommodation_bookings` `accommodation_reviews` `accommodation_rooms` `accommodations` `driver_documents` `driver_schedules` `drivers` `gear_availability` `gear_items` `gear_rentals` `stay_requests` `transfer_charter_price_edits` `transfer_charter_prices` `transfer_fleet_vehicles` `transfer_reviews` `transfer_routes` `transfer_seat_bookings` `transfer_trips` `transfers` `vehicle_documents` `vehicles` |
 | [Турагенты (роль agent)](#турагенты-роль-agent) | 4 | `agent_bookings` `agent_clients` `agent_referral_events` `agent_referral_links` |
-| [Лиды и продажи](#лиды-и-продажи) | 14 | `client_communications` `crm_contact_links` `crm_contacts` `crm_events` `crm_inbox_reminders` `crm_tasks` `funnel_events` `lead_activity_log` `lead_followups` `lead_proposals` `leads` `outreach_queue` `sales_campaigns` `sales_outreach_log` |
-| [Кузьмич, чат, RAG](#кузьмич-чат-rag) | 23 | `chat_messages` `chat_sessions` `conversation_messages` `conversation_participants` `conversations` `knowledge_base_articles` `kuzmich_engagement_signals` `kuzmich_safety_reviews` `llm_usage_log` `mcp_clients` `mcp_handoff_events` `mcp_handoffs` `mcp_tool_calls` `mcp_write_attempts` `message_templates` `query_expansion_log` `rag_feedback` `rag_quality_log` `tg_booking_flow` `tg_conversations` `tg_operator_groups` `tg_ratings` `user_ai_memory` |
-| [AI-агенты, эволюция, ядро](#ai-агенты-эволюция-ядро) | 30 | `agent_actions` `agent_approvals` `agent_effects` `agent_entry_hits` `agent_events` `agent_experiments` `agent_knowledge` `agent_knowledge_links` `agent_memory` `agent_memory_edits` `agent_payout_items` `agent_request_keys` `agent_run_history` `agent_sdk_sessions` `agent_tasks` `agent_tools` `ai_actions_log` `approval_execution_log` `board_meeting_sessions` `cron_leases` `evo_agent_state` `evo_evolution_log` `evo_feedback` `evo_growth_issues` `evo_growth_scans` `evo_review_ledger` `external_tools` `intelligence_sources` `legislation_docs` `stakeholder_wishes` |
+| [Лиды и продажи](#лиды-и-продажи) | 15 | `client_communications` `crm_chat_digests` `crm_contact_links` `crm_contacts` `crm_events` `crm_inbox_reminders` `crm_tasks` `funnel_events` `lead_activity_log` `lead_followups` `lead_proposals` `leads` `outreach_queue` `sales_campaigns` `sales_outreach_log` |
+| [Кузьмич, чат, RAG](#кузьмич-чат-rag) | 32 | `chat_cabinet_settings` `chat_cabinet_usage` `chat_cabinet_waits` `chat_inbound_seen` `chat_messages` `chat_request_links` `chat_sessions` `conversation_messages` `conversation_participants` `conversation_reply_waits` `conversations` `knowledge_base_articles` `kuzmich_engagement_signals` `kuzmich_safety_reviews` `kuzmich_write_journal` `llm_usage_log` `mcp_clients` `mcp_handoff_events` `mcp_handoffs` `mcp_pending_requests` `mcp_tool_calls` `mcp_write_attempts` `message_templates` `query_expansion_log` `rag_feedback` `rag_quality_log` `tg_booking_flow` `tg_channel_own_posts` `tg_conversations` `tg_operator_groups` `tg_ratings` `user_ai_memory` |
+| [AI-агенты, эволюция, ядро](#ai-агенты-эволюция-ядро) | 31 | `agent_actions` `agent_approvals` `agent_effects` `agent_entry_hits` `agent_events` `agent_experiments` `agent_knowledge` `agent_knowledge_links` `agent_memory` `agent_memory_edits` `agent_payout_items` `agent_request_keys` `agent_request_notify` `agent_run_history` `agent_sdk_sessions` `agent_tasks` `agent_tools` `ai_actions_log` `approval_execution_log` `board_meeting_sessions` `cron_leases` `evo_agent_state` `evo_evolution_log` `evo_feedback` `evo_growth_issues` `evo_growth_scans` `evo_review_ledger` `external_tools` `intelligence_sources` `legislation_docs` `stakeholder_wishes` |
 | [Эко и лояльность](#эко-и-лояльность) | 10 | `eco_achievements` `eco_balances` `eco_compensation_claims` `eco_ledger` `eco_points` `loyalty_levels` `loyalty_transactions` `user_achievements` `user_eco_activities` `user_eco_points` |
 | [Контент, уведомления, поездки туриста](#контент-уведомления-поездки-туриста) | 21 | `articles` `assets` `email_templates` `faqs` `notification_log` `notification_preferences` `notifications` `page_views` `platform_settings` `push_subscriptions` `pwa_installs` `review_assets` `reviews` `smart_notifications_log` `support_tickets` `system_settings` `trip_preparation_events` `trip_preparation_items` `trip_preparation_plans` `trip_preparation_shares` `user_trips` |
 | [Служебные](#служебные) | 2 | `_migration_failures` `_migrations` |
-| [Прочее](#прочее) | 27 | `a2a_contexts` `a2a_dialogs` `a2a_requests` `a2a_tasks` `car_rental_offers` `car_rental_terms` `carrier_review_invites` `carrier_reviews` `client_errors` `content_translations` `editor_no_write` `model_catalog` `operator_chat_date_proposals` `operator_client_notes` `operator_members` `operator_notification_reads` `password_reset_tokens` `tourist_notification_preferences` `tourist_wishlist` `tracker_links` `trip_group_members` `trip_groups` `trip_plan_drafts` `trip_watch_flow` `volcano_bulletin_kfegs` `weather_forecast_last_good` `widget_daily` |
+| [Прочее](#прочее) | 55 | `a2a_contexts` `a2a_dialogs` `a2a_requests` `a2a_tasks` `admin_chat_actions` `admin_max_bindings` `admin_max_link_tokens` `admin_tg_bindings` `admin_tg_link_tokens` `answer_notices` `car_rental_offers` `car_rental_terms` `carrier_review_invites` `carrier_reviews` `client_errors` `content_translations` `editor_no_write` `magic_link_redemptions` `manager_queue_takes` `max_bot_chats` `messenger_bind_codes` `model_catalog` `operator_chat_date_proposals` `operator_client_notes` `operator_members` `operator_notification_reads` `operator_price_changes` `other_offer_asks` `park_approved_route_links` `park_approved_routes` `password_reset_tokens` `rental_car_busy` `rental_offer_edits` `request_chat_waits` `request_drafts` `request_handoff_codes` `request_messages` `retention_purge_log` `tourist_mail_failures` `tourist_notification_preferences` `tourist_wishlist` `tracker_links` `trip_group_members` `trip_groups` `trip_plan_drafts` `trip_situation_notices` `trip_situations` `trip_vote_links` `trip_votes` `trip_watch_flow` `ugms_forecasts` `user_last_login` `volcano_bulletin_kfegs` `weather_forecast_last_good` `widget_daily` |
 
 ## ER-диаграмма ядра (две дороги туриста)
 
@@ -305,7 +305,7 @@ erDiagram
 
 `id uuid!=` `agent_id uuid!` `booking_id uuid!` `amount numeric!` `rate numeric!` `status varchar!=` `paid_at timestamp` `payout_reference varchar` `notes text` `created_at timestamp=` `updated_at timestamp=`
 
-**agent_market_payments** · 12 кол. · PK id · индексов 5
+**agent_market_payments** · 12 кол. · PK id · индексов 4
 
 `id uuid!=` `payment_id varchar!=` `query_type varchar!=` `query_params jsonb!=` `price_usdt numeric!=` `wallet_to text!` `tx_id text` `status varchar!=` `expires_at timestamptz!=` `created_at timestamptz!=` `confirmed_at timestamptz` `confirmed_by text`
 
@@ -345,25 +345,29 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id bigint!=` `zone varchar` `contact_type varchar` `name varchar` `phone varchar` `location_lat numeric` `location_lng numeric` `service_hours text` `capabilities text[]` `updated_at timestamp=` `purpose varchar` `source varchar` `source_url text` `verified_at timestamptz` `verified_by text` `notes text`
 
-**external_alerts** · 28 кол. · PK id · индексов 5
+**external_alerts** · 31 кол. · PK id · индексов 5
 
-`id bigint!=` `alert_type varchar` `severity integer` `title varchar` `description text` `affected_zones text[]` `affected_locations uuid[]=` `created_at timestamp=` `expires_at timestamp` `source_url varchar` `external_id varchar` `updated_at timestamp=` `push_sent_at timestamptz` `magnitude numeric` `lat numeric` `lng numeric` `push_suppressed_at timestamptz` `push_suppressed_reason text` `volcano_name text` `volcano_ark_id uuid` `affected_parks text[]` `basis_title text` `basis_url text` `basis_origin text` `basis_valid_until timestamptz` `basis_checked_at timestamptz` `basis_check_outcome text` `volcano_scope text!=`
+`id bigint!=` `alert_type varchar` `severity integer` `title varchar` `description text` `affected_zones text[]` `affected_locations uuid[]=` `created_at timestamp=` `expires_at timestamp` `source_url varchar` `external_id varchar` `updated_at timestamp=` `push_sent_at timestamptz` `magnitude numeric` `lat numeric` `lng numeric` `push_suppressed_at timestamptz` `push_suppressed_reason text` `volcano_name text` `volcano_ark_id uuid` `affected_parks text[]` `basis_title text` `basis_url text` `basis_origin text` `basis_valid_until timestamptz` `basis_checked_at timestamptz` `basis_check_outcome text` `volcano_scope text!=` `last_published_at timestamp` `ended_by varchar` `depth_km numeric`
 
 **mchs_group_registrations** · 19 кол. · PK id · operator_partner_id → partners.id, operator_user_id → users.id · индексов 4
 
 `id uuid!=` `operator_partner_id uuid` `operator_user_id uuid` `group_name text!` `group_members jsonb!=` `route_description text!` `route_region text` `start_date date!` `end_date date!` `guide_contact jsonb!=` `emergency_contacts jsonb!=` `participant_count integer!=` `status varchar!=` `mchs_request_id text` `mchs_response jsonb` `last_error text` `submitted_at timestamptz` `created_at timestamptz!=` `updated_at timestamptz!=`
 
+**mchs_letters** · 12 кол. · PK id · partner_id → partners.id · индексов 2
+
+`id uuid!=` `partner_id uuid!` `operator_tour_id bigint!` `departure_date date!` `channel text!` `sent_to text!` `is_test boolean!` `outcome text!` `error text` `people integer!` `bookings integer!` `created_at timestamptz!=`
+
 **mchs_registrations** · 14 кол. · PK id · booking_id → bookings.id, operator_booking_id → operator_bookings.id, operator_id → partners.id · индексов 6
 
 `id uuid!=` `booking_id uuid` `operator_id uuid` `group_composition jsonb!` `route text!` `start_date date!` `end_date date!` `guide_contacts jsonb!` `emergency_contacts jsonb!` `status varchar=` `mchs_reference text` `created_at timestamptz=` `updated_at timestamptz=` `operator_booking_id bigint`
 
-**route_registration_notifications** · 9 кол. · PK id · registration_id → route_registrations.id · индексов 2
+**route_registration_notifications** · 9 кол. · PK id · registration_id → route_registrations.id · индексов 3
 
 `id uuid!=` `registration_id uuid` `step integer!` `channel varchar!` `recipient text!` `status varchar=` `error_message text` `sent_at timestamptz` `created_at timestamptz=`
 
-**route_registrations** · 40 кол. · PK id · user_id → users.id · на неё ссылаются: route_registration_notifications, tracker_links · индексов 8
+**route_registrations** · 41 кол. · PK id · user_id → users.id · на неё ссылаются: route_registration_notifications, tracker_links · индексов 9
 
-`id uuid!=` `user_id uuid` `route_name text!` `route_description text` `start_date date!` `end_date date!` `region text!=` `group_size integer!` `group_members jsonb` `leader_name text!` `leader_phone text!` `leader_email text` `emergency_contact_name text!` `emergency_contact_phone text!` `emergency_contact_relation text` `emergency_contact_telegram_chat_id bigint` `emergency_contact_email text` `emergency_contact_consent boolean=` `emergency_contact_consent_at timestamptz` `mchs_status varchar=` `mchs_reference text` `submitted_at timestamptz` `completed_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=` `expected_return_at timestamptz` `trip_kind varchar=` `last_position_lat numeric` `last_position_lng numeric` `last_position_at timestamptz` `checkin_confirmed_at timestamptz` `reminder_sent boolean!=` `mchs_informed_at timestamptz` `last_position_source text` `source text!=` `tourist_chat_channel text` `tourist_chat_id bigint` `closed_by text` `closed_reason text` `ladder_reset_at timestamptz`
+`id uuid!=` `user_id uuid` `route_name text!` `route_description text` `start_date date!` `end_date date!` `region text!=` `group_size integer!` `group_members jsonb` `leader_name text!` `leader_phone text!` `leader_email text` `emergency_contact_name text!` `emergency_contact_phone text!` `emergency_contact_relation text` `emergency_contact_telegram_chat_id bigint` `emergency_contact_email text` `emergency_contact_consent boolean=` `emergency_contact_consent_at timestamptz` `mchs_status varchar=` `mchs_reference text` `submitted_at timestamptz` `completed_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=` `expected_return_at timestamptz` `trip_kind varchar=` `last_position_lat numeric` `last_position_lng numeric` `last_position_at timestamptz` `checkin_confirmed_at timestamptz` `reminder_sent boolean!=` `mchs_informed_at timestamptz` `last_position_source text` `source text!=` `tourist_chat_channel text` `tourist_chat_id bigint` `closed_by text` `closed_reason text` `ladder_reset_at timestamptz` `submit_key_hash text`
 
 **safety_alerts** · 12 кол. · PK id · created_by → users.id · индексов 3 · триггеры: trg_safety_alerts_updated_at
 
@@ -401,7 +405,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id bigint!=` `operator_tour_id bigint!` `location_name varchar` `alert_date date!` `alert_type varchar` `severity varchar` `weather_data jsonb` `processed boolean=` `processed_at timestamp` `action_taken varchar` `created_at timestamp=`
 
-**zone_capacity_limits** · 7 кол. · PK id · индексов 3
+**zone_capacity_limits** · 7 кол. · PK id · индексов 2
 
 `id uuid!=` `zone text!` `max_daily_visitors integer!` `reason text` `set_by text!=` `created_at timestamptz=` `updated_at timestamptz=`
 
@@ -425,7 +429,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id uuid!=` `route_id uuid!` `image_data bytea` `mime_type varchar=` `prompt text` `model varchar=` `width integer=` `height integer=` `created_at timestamptz=` `photo_verified boolean` `ai_audit_reason text` `ai_audit_at timestamptz` `manually_reviewed boolean=` `source_url text` `author text` `license text` `license_url text` `s3_key text` `s3_url text` `thumb_url text` `phash varchar` `phash_at timestamptz` `vision_verdict jsonb` `vision_at timestamptz`
 
-**collections** · 20 кол. · PK id · created_by → users.id · индексов 5
+**collections** · 20 кол. · PK id · created_by → users.id · индексов 4
 
 `id uuid!=` `slug varchar!` `title varchar!` `description text` `cover_image text` `place_ids uuid[]!=` `route_ids uuid[]!=` `tags text[]!=` `is_public boolean!=` `created_by uuid` `view_count integer!=` `created_at timestamptz!=` `updated_at timestamptz!=` `rule_kind varchar` `rule_location_type varchar` `rule_activity_type varchar` `rule_difficulty varchar` `rule_query varchar` `rule_limit integer=` `accent varchar=`
 
@@ -437,19 +441,19 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id bigint!=` `entity_id uuid!` `entity_kind text!` `entity_title text` `written_by text!` `model text` `facts_given jsonb!=` `facts_count integer!=` `chars integer` `previous_chars integer` `written_at timestamptz!=`
 
-**kamchatka_routes** · 55 кол. · PK id · на неё ссылаются: operator_tours, route_geometry_archive, route_passport_ocr, route_track_imports, route_waypoints, tours, transfer_trips, trip_preparation_plans · индексов 8 · триггеры: kamchatka_routes_assign_slug, trg_archive_route_geometry, trg_route_version_geometry
+**kamchatka_routes** · 57 кол. · PK id · на неё ссылаются: operator_tours, park_approved_route_links, route_geometry_archive, route_passport_ocr, route_track_imports, route_waypoints, tours, transfer_trips, trip_preparation_plans · индексов 7 · триггеры: kamchatka_routes_assign_slug, trg_archive_route_geometry, trg_route_version_geometry
 
-`id uuid!=` `category text!` `title text!` `description text` `lat numeric` `lng numeric` `source_url text` `source_name text` `metadata jsonb!=` `dedupe_key text` `created_at timestamptz!=` `updated_at timestamptz!=` `slug text` `ark_id uuid` `activity_type varchar` `zone varchar` `geometry jsonb` `difficulty varchar` `pdf_url text` `season varchar` `route_type varchar` `hazards text[]` `equipment text[]` `registration_required boolean=` `flora_fauna text` `distance_km numeric` `elevation_gain_m integer` `duration_hours numeric` `accessibility text` `mchs_registration_required boolean=` `mchs_phone varchar` `park_name varchar` `park_approval_url text` `search_count integer!=` `is_visible boolean!=` `view_count integer!=` `kuzmich_review text` `embedding jsonb` `official_passport_url text` `passport_agency varchar` `passport_verified_at timestamptz` `surface_types text[]` `elevation_loss_m integer` `elevation_min_m integer` `elevation_max_m integer` `duration_days integer` `route_version integer!=` `merged_into_id text` `merged_at timestamptz` `difficulty_source varchar` `route_kind text` `route_kind_reason text` `description_withdrawn text` `description_withdrawn_reason text` `description_withdrawn_at timestamptz`
+`id uuid!=` `category text!` `title text!` `description text` `lat numeric` `lng numeric` `source_url text` `source_name text` `metadata jsonb!=` `dedupe_key text` `created_at timestamptz!=` `updated_at timestamptz!=` `slug text` `ark_id uuid` `activity_type varchar` `zone varchar` `geometry jsonb` `difficulty varchar` `pdf_url text` `season varchar` `route_type varchar` `hazards text[]` `equipment text[]` `registration_required boolean=` `flora_fauna text` `distance_km numeric` `elevation_gain_m integer` `duration_hours numeric` `accessibility text` `mchs_registration_required boolean=` `mchs_phone varchar` `park_name varchar` `park_approval_url text` `search_count integer!=` `is_visible boolean!=` `view_count integer!=` `kuzmich_review text` `embedding jsonb` `official_passport_url text` `passport_agency varchar` `passport_verified_at timestamptz` `surface_types text[]` `elevation_loss_m integer` `elevation_min_m integer` `elevation_max_m integer` `duration_days integer` `route_version integer!=` `merged_into_id text` `merged_at timestamptz` `difficulty_source varchar` `route_kind text` `route_kind_reason text` `description_withdrawn text` `description_withdrawn_reason text` `description_withdrawn_at timestamptz` `distance_note text` `registry_passports jsonb`
 
-**location_real_time_status** · 14 кол. · PK id · agent_route_id → places.ark_id · индексов 3
+**location_real_time_status** · 15 кол. · PK id · agent_route_id → places.ark_id · индексов 3
 
-`id bigint!=` `agent_route_id uuid` `is_open boolean=` `current_crowds integer` `current_weather jsonb` `active_alerts text[]=` `alert_severity integer=` `alert_message varchar` `alert_source varchar` `alert_expires_at timestamp` `tourists_today integer` `tourists_hour integer` `recommender_status varchar=` `updated_at timestamp=`
+`id bigint!=` `agent_route_id uuid` `is_open boolean=` `current_crowds integer` `current_weather jsonb` `active_alerts text[]=` `alert_severity integer=` `alert_message varchar` `alert_source varchar` `alert_expires_at timestamp` `tourists_today integer` `tourists_hour integer` `recommender_status varchar=` `updated_at timestamp=` `status_reason text`
 
 **location_safety_profile** · 30 кол. · PK id · agent_route_id → places.ark_id · индексов 2
 
 `id bigint!=` `agent_route_id uuid` `capacity_per_day integer=` `capacity_per_hour integer=` `optimal_group_size integer=` `open_from_date date` `open_to_date date` `closed_reason varchar` `hazard_types text[]=` `difficulty_level integer=` `altitude_m integer` `terrain_type varchar` `road_type varchar=` `road_accessibility integer=` `altitude_diff_m integer` `distance_km numeric` `nearest_medical_km numeric` `emergency_access text` `phone_ranger_mches varchar` `sat_communicator_required boolean=` `rules_required text` `weather_threshold jsonb` `updated_at timestamp=` `required_gear text[]` `connectivity jsonb` `registration_required boolean!=` `medical_info text` `tsunami_risk boolean!=` `profile_source varchar` `profile_source_at timestamptz`
 
-**parks** · 16 кол. · PK id · индексов 2
+**parks** · 16 кол. · PK id · на неё ссылаются: park_approved_routes, place_park_links, place_park_outside · индексов 2
 
 `id bigint!=` `slug varchar!` `display_name varchar!` `description text` `zone varchar` `mchs_phone varchar` `permit_url text` `search_term varchar!` `is_active boolean!=` `created_at timestamptz!=` `updated_at timestamptz!=` `permit_email varchar` `permit_office_address text` `permit_office_hours text` `permit_gosuslugi_url text` `permit_online_url text`
 
@@ -461,9 +465,17 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `place_id text!` `source text!` `source_ref text!` `original_text text!` `translated_text text!` `model text!` `status text!=` `created_at timestamptz!=` `reviewed_at timestamptz` `reviewed_by uuid`
 
-**place_gallery_photos** · 16 кол. · PK id · индексов 2
+**place_gallery_photos** · 17 кол. · PK id · partner_id → partners.id · индексов 3
 
-`id uuid!=` `ark_id uuid!` `position integer!` `image_data bytea` `s3_url text` `s3_key text` `mime_type varchar!=` `width integer!` `height integer!` `caption text` `author text` `license text` `license_url text` `source_url text` `created_at timestamptz!=` `hidden_reason text`
+`id uuid!=` `ark_id uuid!` `position integer!` `image_data bytea` `s3_url text` `s3_key text` `mime_type varchar!=` `width integer!` `height integer!` `caption text` `author text` `license text` `license_url text` `source_url text` `created_at timestamptz!=` `hidden_reason text` `partner_id uuid`
+
+**place_park_links** · 4 кол. · PK place_id, park_slug · park_slug → parks.slug · индексов 2
+
+`place_id text!` `park_slug varchar!` `reason text!` `created_at timestamptz!=`
+
+**place_park_outside** · 8 кол. · PK place_id, park_slug · park_slug → parks.slug · индексов 2
+
+`place_id text!` `park_slug varchar!` `checked_lat numeric!` `checked_lng numeric!` `osm_area text!` `reason text!` `checked_on date!` `created_at timestamptz!=`
 
 **place_safety_reports** · 9 кол. · PK id · индексов 3
 
@@ -477,7 +489,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `place_id text!` `volcano_place_id text!` `reason text!` `created_at timestamptz!=`
 
-**places** · 51 кол. · PK id · на неё ссылаются: location_real_time_status, location_safety_profile, operator_tours, place_description_drafts, reviews, route_waypoints, transfer_charter_prices, volcano_status · индексов 8
+**places** · 51 кол. · PK id · на неё ссылаются: location_real_time_status, location_safety_profile, operator_tours, place_description_drafts, reviews, route_waypoints, transfer_charter_prices, volcano_status · индексов 8 · триггеры: places_assign_slug
 
 `id text!` `name text!` `description text` `category text` `category_slug text` `lat numeric!` `lng numeric!` `district text` `length_km numeric` `duration varchar` `difficulty varchar` `images jsonb=` `created_at timestamptz=` `ark_id uuid` `location_type varchar` `activity_type varchar` `zone varchar` `source_url text` `source_name varchar` `updated_at timestamptz=` `search_count integer!=` `is_visible boolean!=` `essence text` `photo_url text` `best_season text` `seasonal_notes jsonb` `access_info text` `eco_zone varchar` `eco_permit_required boolean` `eco_rules text` `eco_permit_url text` `indigenous_info jsonb` `view_count integer!=` `dedupe_key text` `kuzmich_review text` `embedding jsonb` `merged_into_id uuid` `merged_at timestamptz` `geocode_failed_at timestamptz` `slug varchar` `coord_source varchar!=` `coord_source_at timestamptz` `visitor_limit_per_day integer` `visitor_limit_source text` `visitor_limit_set_at timestamptz` `description_withdrawn text` `description_withdrawn_reason text` `description_withdrawn_at timestamptz` `eco_rules_withdrawn text` `eco_rules_withdrawn_reason text` `eco_rules_withdrawn_at timestamptz`
 
@@ -569,9 +581,9 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id uuid!=` `booking_id bigint!` `amount numeric!` `method text!` `received_on date!` `note text` `recorded_by uuid` `created_at timestamptz!=` `voided_at timestamptz` `voided_by uuid` `void_reason text`
 
-**booking_group_members** · 17 кол. · PK id · booking_id → operator_bookings.id · индексов 2
+**booking_group_members** · 15 кол. · PK id · booking_id → operator_bookings.id · индексов 2
 
-`id integer!=` `booking_id integer!` `full_name text!` `phone text` `passport_number text` `emergency_contact_name text` `emergency_contact_phone text` `dietary_restrictions text` `medical_notes text` `created_at timestamptz=` `passport_encrypted bytea` `medical_encrypted bytea` `consent_given_at timestamptz` `consent_expires_at timestamptz` `delete_after date` `mchs_notified_at timestamptz` `mchs_reference text`
+`id integer!=` `booking_id integer!` `full_name text!` `phone text` `emergency_contact_name text` `emergency_contact_phone text` `dietary_restrictions text` `medical_notes text` `created_at timestamptz=` `medical_encrypted bytea` `consent_given_at timestamptz` `consent_expires_at timestamptz` `delete_after date` `mchs_notified_at timestamptz` `mchs_reference text`
 
 **booking_logs** · 7 кол. · PK id · booking_id → operator_bookings.id, changed_by → users.id · индексов 3
 
@@ -613,9 +625,13 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id bigint!=` `api_key_id uuid!` `booking_id bigint` `event varchar!` `url varchar!` `status_code integer` `success boolean!=` `request_body jsonb` `response_body text` `duration_ms integer` `created_at timestamp=`
 
-**operator_bookings** · 59 кол. · PK id · agent_user_id → users.id, alternative_offered_tour_id → operator_tours.id, guide_partner_id → partners.id, lead_id → leads.id, octo_api_key_id → octo_api_keys.id, operator_tour_id → operator_tours.id, option_id → tour_options.id, referral_link_id → agent_referral_links.id, user_id → users.id · на неё ссылаются: agent_payout_items, agent_referral_events, booking_change_requests, booking_direct_payments, booking_group_members, booking_logs, booking_waivers, guide_schedule, mchs_registrations, octo_booking_log, octo_webhook_log, operator_commissions, refund_requests, tour_payments, tour_seat_requests, weather_alert_bookings · индексов 26 · триггеры: trigger_operator_bookings_timestamp
+**operator_bookings** · 59 кол. · PK id · agent_user_id → users.id, alternative_offered_tour_id → operator_tours.id, guide_partner_id → partners.id, lead_id → leads.id, octo_api_key_id → octo_api_keys.id, operator_tour_id → operator_tours.id, option_id → tour_options.id, referral_link_id → agent_referral_links.id, user_id → users.id · на неё ссылаются: agent_payout_items, agent_referral_events, booking_change_requests, booking_direct_payments, booking_group_members, booking_logs, booking_waivers, guide_schedule, mchs_registrations, octo_booking_log, octo_webhook_log, operator_commissions, refund_requests, tour_payments, tour_seat_requests, weather_alert_bookings · индексов 26 · триггеры: trg_operator_bookings_cancelled_is_final, trigger_operator_bookings_timestamp
 
 `id bigint!=` `operator_tour_id bigint!` `tourist_email varchar` `tourist_phone varchar` `tourist_name varchar` `booking_date date!` `participants integer!` `adult_count integer` `child_count integer` `base_total_price numeric` `discount_percent integer=` `discount_reason varchar` `final_price numeric` `currency varchar=` `payment_status varchar!=` `payment_method varchar` `payment_id varchar` `paid_at timestamp` `booking_status varchar!=` `cancellation_reason varchar` `cancelled_at timestamp` `weather_alert_triggered boolean=` `alternative_offered_tour_id bigint` `customer_chose_alternative boolean=` `alternative_booked_date date` `confirmation_sent boolean=` `reminder_sent_24h boolean=` `weather_alert_sent boolean=` `special_requests text` `notes text` `metadata jsonb` `created_at timestamp=` `updated_at timestamp=` `created_via varchar` `deleted_at timestamp` `octo_uuid uuid=` `octo_api_key_id uuid` `hold_expires_at timestamp` `option_id bigint` `availability_id varchar` `tochka_qr_id varchar` `paid_amount numeric` `end_date date` `duration_days integer` `uon_request_id integer` `uon_synced_at timestamptz` `referral_link_id uuid` `user_id uuid` `reseller_reference varchar` `admin_notes text` `review_requested_at timestamptz` `access_token uuid!=` `pd_consent_at timestamptz` `pd_consent_ip varchar` `pd_consent_source varchar` `pd_consent_version varchar` `guide_partner_id uuid` `agent_user_id uuid` `lead_id uuid`
+
+**operator_tour_edits** · 14 кол. · PK id · created_by → users.id, moderated_by → users.id, partner_id → partners.id, tour_id → operator_tours.id · индексов 4
+
+`id uuid!=` `tour_id bigint!` `partner_id uuid!` `created_by uuid` `patch jsonb!=` `wants_publish boolean!=` `live_before jsonb` `moderation_status varchar!=` `moderation_reason text` `moderated_at timestamptz` `moderated_by uuid` `created_at timestamptz!=` `updated_at timestamptz!=` `proposed_by jsonb!=`
 
 **operator_tour_reviews** · 15 кол. · PK id · tour_id → operator_tours.id, user_id → users.id · индексов 4
 
@@ -625,11 +641,11 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `tour_id bigint!` `tag varchar!`
 
-**operator_tours** · 72 кол. · PK id · created_by → users.id, main_place_id → places.id, operator_id → partners.id, route_id → kamchatka_routes.id · на неё ссылаются: agent_bookings, agent_referral_links, booking_change_requests, cancellation_policies, channel_orders, contingency_rules, kuzmich_engagement_signals, operator_bookings, operator_chat_date_proposals, operator_tour_reviews, operator_tour_tags, route_description_cache, _route_description_cache_legacy, tour_availability, tour_availability_alternatives, tour_options, tour_price_tiers, tour_pricing_rules, tour_seat_requests, tour_selection_items, weather_alerts · индексов 16 · триггеры: operator_tours_assign_slug, trigger_operator_tours_timestamp
+**operator_tours** · 74 кол. · PK id · created_by → users.id, main_place_id → places.id, operator_id → partners.id, route_id → kamchatka_routes.id · на неё ссылаются: agent_bookings, agent_referral_links, booking_change_requests, cancellation_policies, channel_orders, contingency_rules, kuzmich_engagement_signals, operator_bookings, operator_chat_date_proposals, operator_tour_edits, operator_tour_reviews, operator_tour_tags, other_offer_asks, route_description_cache, _route_description_cache_legacy, tour_availability, tour_availability_alternatives, tour_chat_edits, tour_create_drafts, tour_doc_drafts, tour_options, tour_price_tiers, tour_pricing_rules, tour_promotions, tour_seat_holds, tour_seat_requests, tour_selection_items, tour_stop_sales, trip_situations, weather_alerts · индексов 15 · триггеры: operator_tours_assign_slug, trigger_operator_tours_timestamp
 
-`id bigint!=` `operator_id uuid!` `title varchar!` `description text` `slug varchar` `location_type varchar` `activity_type varchar` `location_name varchar` `latitude numeric` `longitude numeric` `base_price numeric=` `currency varchar=` `max_participants integer!=` `min_participants integer=` `duration_hours numeric` `duration_type varchar` `multi_day_count integer` `season_start date` `season_end date` `seasonal_only boolean=` `weather_dependent boolean=` `min_visibility_m integer=` `max_wind_kmh integer=` `max_precipitation_mm integer=` `is_active boolean=` `is_published boolean=` `notes text` `created_at timestamp=` `updated_at timestamp=` `created_by uuid` `deleted_at timestamp` `price_old numeric` `price_unit varchar=` `short_description text` `difficulty varchar` `included text[]` `not_included text[]` `what_to_bring text[]` `photos text[]=` `tour_image text` `agent_route_id uuid` `rating numeric=` `review_count integer=` `tripster_experience_id varchar` `avito_listing_id varchar` `sputnik8_product_id varchar` `channel_sync_at timestamp` `available_slots integer` `next_available_date date` `route_id uuid` `group_size_max integer` `price_note text` `includes text` `source_url text` `parsed_at timestamptz` `is_stale boolean=` `ai_tags jsonb=` `meeting_point text` `program jsonb` `safety_notes text[]` `excludes text[]=` `itinerary jsonb=` `cancellation_policy text` `pickup_type varchar` `pickup_details text` `cancellation_free_days integer` `cancellation_late_refund_percent integer` `hazards_hidden text[]!=` `video_clips jsonb!=` `pinned_at timestamptz` `main_place_id text` `main_place_source text`
+`id bigint!=` `operator_id uuid!` `title varchar!` `description text` `slug varchar` `location_type varchar` `activity_type varchar` `location_name varchar` `latitude numeric` `longitude numeric` `base_price numeric=` `currency varchar=` `max_participants integer!=` `min_participants integer=` `duration_hours numeric` `duration_type varchar` `multi_day_count integer` `season_start date` `season_end date` `seasonal_only boolean=` `weather_dependent boolean=` `min_visibility_m integer=` `max_wind_kmh integer=` `max_precipitation_mm integer=` `is_active boolean=` `is_published boolean=` `notes text` `created_at timestamp=` `updated_at timestamp=` `created_by uuid` `deleted_at timestamp` `price_old numeric` `price_unit varchar=` `short_description text` `difficulty varchar` `included text[]` `not_included text[]` `what_to_bring text[]` `photos text[]=` `tour_image text` `agent_route_id uuid` `rating numeric=` `review_count integer=` `tripster_experience_id varchar` `avito_listing_id varchar` `sputnik8_product_id varchar` `channel_sync_at timestamp` `available_slots integer` `next_available_date date` `route_id uuid` `group_size_max integer` `price_note text` `includes text` `source_url text` `parsed_at timestamptz` `is_stale boolean=` `ai_tags jsonb=` `meeting_point text` `program jsonb` `safety_notes text[]` `excludes text[]=` `itinerary jsonb=` `cancellation_policy text` `pickup_type varchar` `pickup_details text` `cancellation_free_days integer` `cancellation_late_refund_percent integer` `hazards_hidden text[]!=` `video_clips jsonb!=` `pinned_at timestamptz` `main_place_id text` `main_place_source text` `group_size_unlimited boolean!=` `schedule_kind text`
 
-**promo_codes** · 10 кол. · PK id · created_by → users.id · индексов 4
+**promo_codes** · 10 кол. · PK id · created_by → users.id · индексов 3
 
 `id varchar!` `code varchar!` `discount_type varchar!` `discount_value numeric!` `max_uses integer!` `current_uses integer=` `expires_at timestamp` `is_active boolean=` `created_at timestamp=` `created_by uuid`
 
@@ -637,17 +653,29 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `tour_id uuid!` `asset_id uuid!`
 
-**tour_availability** · 15 кол. · PK id · operator_tour_id → operator_tours.id · на неё ссылаются: tour_availability_alternatives · индексов 6 · триггеры: trigger_tour_availability_timestamp
+**tour_availability** · 16 кол. · PK id · operator_tour_id → operator_tours.id · на неё ссылаются: tour_availability_alternatives · индексов 6 · триггеры: trigger_tour_availability_closed_by, trigger_tour_availability_timestamp
 
-`id bigint!=` `operator_tour_id bigint!` `date date!` `day_of_week integer` `available_slots integer!` `booked_slots integer=` `base_price_override numeric` `weather_status varchar=` `weather_data jsonb` `weather_check_time timestamp` `is_cancelled boolean=` `cancellation_reason varchar` `created_at timestamp=` `updated_at timestamp=` `deleted_at timestamp`
+`id bigint!=` `operator_tour_id bigint!` `date date!` `day_of_week integer` `available_slots integer!` `booked_slots integer=` `base_price_override numeric` `weather_status varchar=` `weather_data jsonb` `weather_check_time timestamp` `is_cancelled boolean=` `cancellation_reason varchar` `created_at timestamp=` `updated_at timestamp=` `deleted_at timestamp` `closed_by text`
 
 **tour_availability_alternatives** · 3 кол. · PK availability_id, alternative_tour_id · alternative_tour_id → operator_tours.id, availability_id → tour_availability.id · индексов 2
 
 `availability_id bigint!` `alternative_tour_id bigint!` `priority integer=`
 
-**tour_departures** · 12 кол. · PK id · tour_id → tours.id · на неё ссылаются: bookings · индексов 9 · триггеры: trg_tour_departures_updated_at
+**tour_chat_edits** · 13 кол. · PK id · partner_id → partners.id, tour_id → operator_tours.id · индексов 3
+
+`id uuid!=` `partner_id uuid!` `channel text!` `chat_id bigint!` `tour_id bigint` `candidate_ids int8[]!=` `field text!` `new_value jsonb!` `live_value jsonb` `status text!=` `created_at timestamptz!=` `expires_at timestamptz!` `decided_at timestamptz`
+
+**tour_create_drafts** · 11 кол. · PK id · partner_id → partners.id, tour_id → operator_tours.id · индексов 3
+
+`id uuid!=` `partner_id uuid!` `channel text!` `chat_id bigint!` `source text!` `draft_values jsonb!` `tour_id bigint` `status text!=` `created_at timestamptz!=` `expires_at timestamptz!` `decided_at timestamptz`
+
+**tour_departures** · 12 кол. · PK id · tour_id → tours.id · на неё ссылаются: bookings · индексов 6 · триггеры: trg_tour_departures_updated_at
 
 `id uuid!=` `tour_id uuid!` `start_date date!` `end_date date` `available_slots integer!=` `booked_slots integer!=` `price_override numeric` `min_group_size integer=` `status text!=` `notes text` `created_at timestamptz!=` `updated_at timestamptz!=`
+
+**tour_doc_drafts** · 13 кол. · PK id · partner_id → partners.id, tour_id → operator_tours.id · индексов 3
+
+`id uuid!=` `partner_id uuid!` `channel text!` `chat_id bigint!` `tour_id bigint` `candidate_ids int8[]!=` `doc_values jsonb!` `live_values jsonb` `saved_fields text[]!=` `status text!=` `created_at timestamptz!=` `expires_at timestamptz!` `decided_at timestamptz`
 
 **tour_options** · 12 кол. · PK id · operator_tour_id → operator_tours.id · на неё ссылаются: operator_bookings · индексов 2
 
@@ -657,9 +685,17 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id bigint!=` `operator_tour_id bigint!` `min_people integer!` `max_people integer` `price_per_person numeric!` `created_at timestamptz!=`
 
-**tour_pricing_rules** · 12 кол. · PK id · operator_tour_id → operator_tours.id · индексов 2
+**tour_pricing_rules** · 18 кол. · PK id · moderated_by → users.id, operator_tour_id → operator_tours.id, requested_by → users.id · индексов 3
 
-`id bigint!=` `operator_tour_id bigint!` `rule_type varchar!` `date_from date` `date_to date` `days_before_min integer` `days_before_max integer` `occupancy_min integer` `guests_min integer` `multiplier numeric!` `is_active boolean=` `created_at timestamp=`
+`id bigint!=` `operator_tour_id bigint!` `rule_type varchar!` `date_from date` `date_to date` `days_before_min integer` `days_before_max integer` `occupancy_min integer` `guests_min integer` `multiplier numeric!` `is_active boolean=` `created_at timestamp=` `moderation_status varchar!=` `moderation_reason text` `moderated_at timestamptz` `moderated_by uuid` `requested_by uuid` `removal_requested_at timestamptz`
+
+**tour_promotions** · 10 кол. · PK id · tour_id → operator_tours.id · индексов 3
+
+`id bigint!=` `tour_id integer!` `title text!` `offer text!` `conditions text!` `booking_from date!` `booking_until date!` `source_url text!` `checked_on date!` `created_at timestamptz!=`
+
+**tour_seat_holds** · 12 кол. · PK id · tour_id → operator_tours.id · индексов 3
+
+`id bigint!=` `operator_id uuid!` `tour_id bigint!` `hold_date date!` `seats integer!` `subject_kind text!` `subject_id text!` `created_by uuid` `via text!` `created_at timestamptz!=` `released_at timestamptz` `released_by uuid`
 
 **tour_seat_requests** · 31 кол. · PK id · booking_id → operator_bookings.id, operator_id → partners.id, tour_id → operator_tours.id · на неё ссылаются: agent_request_keys · индексов 7
 
@@ -673,15 +709,19 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id uuid!=` `selection_id uuid!` `operator_tour_id integer!` `position integer=` `note text` `created_at timestamptz=`
 
-**tour_selections** · 12 кол. · PK id · created_by → users.id, operator_id → partners.id · на неё ссылаются: tour_selection_events, tour_selection_items · индексов 4
+**tour_selections** · 12 кол. · PK id · created_by → users.id, operator_id → partners.id · на неё ссылаются: tour_selection_events, tour_selection_items · индексов 3
 
 `id uuid!=` `code varchar!` `title text` `client_name text` `client_phone text` `client_telegram text` `operator_id uuid` `created_by uuid` `created_via varchar=` `expires_at timestamptz=` `created_at timestamptz=` `updated_at timestamptz=`
+
+**tour_stop_sales** · 11 кол. · PK id · tour_id → operator_tours.id · индексов 3
+
+`id bigint!=` `operator_id uuid!` `tour_id bigint!` `action text!` `date_from date!` `date_to date!` `dates date[]!` `kept_booked date[]!=` `created_by uuid` `via text!` `created_at timestamptz!=`
 
 **tour_transfer_requests** · 15 кол. · PK id · from_partner_id → partners.id, to_partner_id → partners.id · индексов 3
 
 `id integer!=` `from_partner_id uuid!` `to_partner_id uuid` `booking_ids int4[]!` `tourist_count integer!` `original_amount numeric!` `transfer_amount numeric` `platform_commission numeric` `originator_fee numeric` `reason text!` `status text=` `message text` `expires_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=`
 
-**tours** · 26 кол. · PK id · guide_id → partners.id, operator_id → partners.id, route_id → kamchatka_routes.id · на неё ссылаются: bookings, conversations, guide_earnings, reviews, tour_assets, tour_departures · индексов 11 · триггеры: update_tours_updated_at
+**tours** · 26 кол. · PK id · guide_id → partners.id, operator_id → partners.id, route_id → kamchatka_routes.id · на неё ссылаются: bookings, conversations, guide_earnings, reviews, tour_assets, tour_departures · индексов 10 · триггеры: update_tours_updated_at
 
 `id uuid!=` `name varchar!` `description text!` `short_description text` `category varchar=` `difficulty varchar!` `duration integer!` `price numeric!` `currency varchar=` `season jsonb=` `coordinates jsonb=` `requirements jsonb=` `included jsonb=` `not_included jsonb=` `operator_id uuid` `guide_id uuid` `max_group_size integer=` `min_group_size integer=` `rating numeric=` `review_count integer=` `is_active boolean=` `created_at timestamptz=` `updated_at timestamptz=` `ai_tags jsonb=` `route_id uuid` `tour_image text`
 
@@ -737,7 +777,7 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id bigint!=` `partner_id uuid!` `site_url text!` `checked_at timestamptz!=` `verdict text!=` `checks jsonb!=` `bad_count integer!=` `unknown_count integer!=` `failure text`
 
-**operator_staff** · 15 кол. · PK id · partner_id → partners.id, user_id → users.id · на неё ссылаются: booking_change_requests, operator_ai_actions, refund_requests · индексов 8
+**operator_staff** · 15 кол. · PK id · partner_id → partners.id, user_id → users.id · на неё ссылаются: booking_change_requests, operator_ai_actions, refund_requests · индексов 5
 
 `id integer!=` `partner_id uuid!` `user_id uuid` `role text!` `full_name text!` `phone text` `max_chat_id bigint` `telegram_chat_id bigint` `assigned_tour_ids int4[]` `certification jsonb` `is_active boolean=` `created_at timestamptz=` `employment_type text=` `email text` `password_hash text`
 
@@ -757,9 +797,17 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `partner_id uuid!` `asset_id uuid!`
 
+**partner_chat_actions** · 13 кол. · PK id · partner_id → partners.id · индексов 3
+
+`id uuid!=` `partner_id uuid!` `channel varchar!` `chat_id bigint!` `subject_kind varchar!` `subject_id text!` `action varchar!` `reason varchar` `status varchar!` `outcome jsonb` `created_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz`
+
 **partner_consent_invites** · 5 кол. · PK partner_id · partner_id → partners.id · индексов 2
 
 `partner_id uuid!` `key_hash text!` `issued_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz`
+
+**partner_incoming_answers** · 9 кол. · PK id · partner_id → partners.id · на неё ссылаются: answer_notices · индексов 2
+
+`id bigint!=` `partner_id uuid!` `subject_kind text!` `subject_id text!` `answer text!` `created_at timestamptz!=` `decline_reason text` `decline_note text` `subject_date text`
 
 **partner_integrations** · 6 кол. · PK id · partner_id → partners.id · индексов 3
 
@@ -769,23 +817,31 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id bigint!=` `partner_id uuid!` `text_version varchar!` `signed_text text!` `sites text[]!=` `signer_name varchar!` `signer_role varchar!` `source varchar!` `granted_at timestamptz!=` `pd_consent_at timestamptz!` `pd_consent_ip varchar!` `pd_consent_source varchar!` `pd_consent_version varchar!` `revoked_at timestamptz` `revoke_reason text`
 
+**partner_nudges** · 7 кол. · PK id · partner_id → partners.id · индексов 3
+
+`id uuid!=` `partner_id uuid!` `kind text!` `day date!` `status text!=` `created_at timestamptz!=` `sent_at timestamptz`
+
 **partner_oauth_codes** · 9 кол. · PK code_hash · partner_id → partners.id, user_id → users.id · индексов 2
 
 `code_hash character!` `partner_id uuid!` `user_id uuid` `client_id text!` `redirect_uri text!` `code_challenge text!` `can_write boolean!=` `expires_at timestamptz!` `created_at timestamptz!=`
 
-**partner_page_snapshots** · 11 кол. · PK id · partner_id → partners.id · индексов 2
+**partner_offer_acceptances** · 7 кол. · PK id · partner_id → partners.id, user_id → users.id · индексов 3
 
-`id bigint!=` `partner_id uuid!` `url text!` `checked_at timestamptz!=` `outcome text!` `http_status integer` `text_hash text` `text text` `diff jsonb` `event text!` `failure text`
+`id bigint!=` `partner_id uuid!` `user_id uuid` `offer_version varchar!` `accepted_at timestamptz!=` `ip varchar` `source varchar!`
+
+**partner_page_snapshots** · 12 кол. · PK id · partner_id → partners.id · индексов 2
+
+`id bigint!=` `partner_id uuid!` `url text!` `checked_at timestamptz!=` `outcome text!` `http_status integer` `text_hash text` `text text` `diff jsonb` `event text!` `failure text` `body_chars integer`
 
 **partner_prospects** · 9 кол. · PK id · индексов 3
 
 `id uuid!=` `name varchar!` `source text` `website text` `details jsonb!=` `notes text` `status text!=` `created_at timestamptz!=` `updated_at timestamptz!=`
 
-**partners** · 92 кол. · PK id · agent_rate_set_by → users.id, guide_operator_id → partners.id, user_id → users.id, user_id → users.id, verified_by → users.id · на неё ссылаются: accommodations, booking_change_requests, booking_transfers, cancellation_policies, car_rental_offers, car_rental_terms, carrier_review_invites, carrier_reviews, contingency_rules, crm_contact_links, crm_contacts, crm_events, crm_inbox_reminders, crm_tasks, drivers, gear_items, guide_availability, guide_certifications, guide_earnings, guide_operator_invites, guide_reviews, guide_schedule, lead_proposals, leads, mchs_group_registrations, mchs_registrations, octo_api_keys, official_registry_operators, operator_ai_actions, operator_ai_config, operator_applications, operator_bookings, operator_chat_date_proposals, operator_client_notes, operator_commissions, operator_members, operator_notification_reads, operator_payouts, operator_signups, operator_site_audits, operator_staff, operator_stats_cache, operator_tours, operator_vehicles, partner_api_keys, partner_assets, partner_consent_invites, partner_integrations, partner_material_consents, partner_oauth_codes, partner_page_snapshots, refund_requests, tour_payments, tours, tour_seat_requests, tour_selections, tour_transfer_requests, transfer_charter_prices, transfer_fleet_vehicles, transfer_routes, transfers, transfer_seat_bookings, transfer_transactions, vehicles, widget_daily · индексов 16 · триггеры: trg_sync_partner_company_name, update_partners_updated_at
+**partners** · 95 кол. · PK id · agent_rate_set_by → users.id, guide_operator_id → partners.id, user_id → users.id, user_id → users.id, verified_by → users.id · на неё ссылаются: accommodations, booking_change_requests, booking_transfers, cancellation_policies, car_rental_offers, car_rental_terms, carrier_review_invites, carrier_reviews, chat_cabinet_settings, chat_cabinet_usage, chat_cabinet_waits, contingency_rules, conversation_reply_waits, crm_chat_digests, crm_contact_links, crm_contacts, crm_events, crm_inbox_reminders, crm_tasks, drivers, gear_items, guide_availability, guide_certifications, guide_chat_drafts, guide_earnings, guide_operator_invites, guide_reviews, guide_schedule, lead_proposals, leads, mchs_group_registrations, mchs_letters, mchs_registrations, messenger_bind_codes, octo_api_keys, official_registry_operators, operator_ai_actions, operator_ai_config, operator_applications, operator_bookings, operator_chat_date_proposals, operator_client_notes, operator_commissions, operator_members, operator_notification_reads, operator_payouts, operator_signups, operator_site_audits, operator_staff, operator_stats_cache, operator_tour_edits, operator_tours, operator_vehicles, other_offer_asks, partner_api_keys, partner_assets, partner_chat_actions, partner_consent_invites, partner_incoming_answers, partner_integrations, partner_material_consents, partner_nudges, partner_oauth_codes, partner_offer_acceptances, partner_page_snapshots, place_gallery_photos, refund_requests, rental_offer_edits, tour_chat_edits, tour_create_drafts, tour_doc_drafts, tour_payments, tours, tour_seat_requests, tour_selections, tour_transfer_requests, transfer_charter_price_edits, transfer_charter_prices, transfer_fleet_vehicles, transfer_routes, transfers, transfer_seat_bookings, transfer_transactions, vehicles, widget_daily · индексов 16 · триггеры: trg_sync_partner_company_name, update_partners_updated_at
 
-`id uuid!=` `user_id uuid` `name varchar!` `category varchar!` `description text` `contact jsonb!` `rating numeric=` `review_count integer=` `is_verified boolean=` `logo_asset_id uuid` `created_at timestamptz=` `updated_at timestamptz=` `legal_info jsonb` `bank_details jsonb` `consents jsonb` `operator_info jsonb` `roles jsonb` `password_hash varchar` `status varchar=` `slug varchar` `short_description text` `hero_image varchar` `gallery jsonb=` `services jsonb=` `features jsonb=` `faq jsonb=` `season_info jsonb=` `reviews_data jsonb=` `contacts jsonb=` `location jsonb` `is_public boolean=` `commission_rate numeric!=` `commission_rules jsonb=` `logo_image varchar` `payout_method varchar` `payout_details jsonb` `payout_verified boolean=` `payout_verified_at timestamp` `commission_start numeric=` `commission_current numeric=` `verified_at timestamp` `verified_by uuid` `company_name varchar` `profile_status text!=` `profile_draft jsonb` `profile_review_comment text` `onboarding_completed boolean!=` `applied_at timestamp` `telegram_chat_id bigint` `reestr_number text` `license_expiry date` `insurance_policy text` `insurance_amount numeric` `widget_enabled boolean=` `widget_domains text[]=` `widget_config jsonb=` `max_chat_id bigint` `company_inn varchar` `company_ogrn varchar` `legal_address text` `efrt_number varchar` `external_source varchar` `external_source_url text` `external_id varchar` `telegram_group_url text` `license_number varchar` `external_rating numeric` `website text` `uon_api_key text` `uon_company_id integer` `registry_status varchar!=` `registry_number varchar` `registry_source_url text` `registry_checked_at timestamptz` `is_available boolean=` `site_audit_consent text!=` `guide_operator_id uuid` `languages text[]` `specializations text[]` `photo_url text` `experience_years integer` `phone varchar` `agent_commission_rate numeric` `agent_rate_set_by uuid` `agent_rate_set_at timestamptz` `agent_rate_reason text` `video_url text` `video_poster_url text` `gallery_credits jsonb!=` `video_clips jsonb!=` `fleet_seat_classes int4[]` `site_managed_by_platform boolean!=`
+`id uuid!=` `user_id uuid` `name varchar!` `category varchar!` `description text` `contact jsonb!` `rating numeric=` `review_count integer=` `is_verified boolean=` `logo_asset_id uuid` `created_at timestamptz=` `updated_at timestamptz=` `legal_info jsonb` `bank_details jsonb` `consents jsonb` `operator_info jsonb` `roles jsonb` `password_hash varchar` `status varchar=` `slug varchar` `short_description text` `hero_image varchar` `gallery jsonb=` `services jsonb=` `features jsonb=` `faq jsonb=` `season_info jsonb=` `reviews_data jsonb=` `contacts jsonb=` `location jsonb` `is_public boolean=` `commission_rate numeric!=` `commission_rules jsonb=` `logo_image varchar` `payout_method varchar` `payout_details jsonb` `payout_verified boolean=` `payout_verified_at timestamp` `commission_start numeric=` `commission_current numeric=` `verified_at timestamp` `verified_by uuid` `company_name varchar` `profile_status text!=` `profile_draft jsonb` `profile_review_comment text` `onboarding_completed boolean!=` `applied_at timestamp` `telegram_chat_id bigint` `reestr_number text` `license_expiry date` `insurance_policy text` `insurance_amount numeric` `widget_enabled boolean=` `widget_domains text[]=` `widget_config jsonb=` `max_chat_id bigint` `company_inn varchar` `company_ogrn varchar` `legal_address text` `efrt_number varchar` `external_source varchar` `external_source_url text` `external_id varchar` `telegram_group_url text` `license_number varchar` `external_rating numeric` `website text` `uon_api_key text` `uon_company_id integer` `registry_status varchar!=` `registry_number varchar` `registry_source_url text` `registry_checked_at timestamptz` `is_available boolean=` `site_audit_consent text!=` `guide_operator_id uuid` `languages text[]` `specializations text[]` `photo_url text` `experience_years integer` `phone varchar` `agent_commission_rate numeric` `agent_rate_set_by uuid` `agent_rate_set_at timestamptz` `agent_rate_reason text` `video_url text` `video_poster_url text` `gallery_credits jsonb!=` `video_clips jsonb!=` `fleet_seat_classes int4[]` `site_managed_by_platform boolean!=` `max_owner_user_id bigint` `telegram_owner_user_id bigint` `is_test boolean!=`
 
-**referrals** · 8 кол. · PK id · referred_id → users.id, referrer_id → users.id · индексов 6
+**referrals** · 8 кол. · PK id · referred_id → users.id, referrer_id → users.id · индексов 5
 
 `id uuid!=` `referrer_id uuid!` `referred_id uuid` `referral_code varchar!` `status varchar=` `reward_amount integer=` `created_at timestamp=` `completed_at timestamp`
 
@@ -809,11 +865,11 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id uuid!=` `user_id uuid` `old_role varchar` `new_role varchar!` `changed_by uuid` `reason text` `created_at timestamptz=`
 
-**user_sessions** · 5 кол. · PK id · user_id → users.id · индексов 4
+**user_sessions** · 5 кол. · PK id · user_id → users.id · индексов 3 · триггеры: user_sessions_touch_last_login
 
 `id uuid!=` `user_id uuid` `token text!` `expires_at timestamptz!` `created_at timestamptz=`
 
-**users** · 33 кол. · PK id · active_trip_id → user_trips.id, referred_by → users.id · на неё ссылаются: accommodation_bookings, accommodation_reviews, accommodations, agent_approvals, agent_bookings, agent_clients, agent_commissions, agent_payout_items, agent_referral_links, audit_logs, board_meeting_sessions, booking_direct_payments, booking_logs, bookings, booking_waivers, carrier_review_invites, carrier_reviews, chat_sessions, client_communications, collections, commission_payouts, content_translations, conversation_messages, conversation_participants, conversations, crm_contacts, crm_events, crm_tasks, gear_items, gear_rentals, guide_certifications, guide_operator_invites, guide_reviews, kuzmich_engagement_signals, loyalty_transactions, mchs_group_registrations, message_templates, notification_preferences, notifications, octo_api_keys, operator_applications, operator_bookings, operator_client_notes, operator_members, operator_payouts, operator_settings, operator_signups, operator_staff, operator_tour_reviews, operator_tours, partner_api_keys, partner_oauth_codes, partners, password_reset_tokens, place_description_drafts, promo_codes, push_subscriptions, referrals, reviews, route_registrations, safety_alerts, security_blocks, sos_events, support_tickets, tourist_profiles, tour_payments, tour_selections, tracker_links, transfer_reviews, transfers, transfer_seat_bookings, user_achievements, user_ai_memory, user_eco_activities, user_eco_points, user_role_history, user_sessions, user_trips · индексов 14 · триггеры: update_users_updated_at
+**users** · 33 кол. · PK id · active_trip_id → user_trips.id, referred_by → users.id · на неё ссылаются: accommodation_bookings, accommodation_reviews, accommodations, admin_chat_actions, admin_max_bindings, admin_max_link_tokens, admin_tg_bindings, admin_tg_link_tokens, agent_approvals, agent_bookings, agent_clients, agent_commissions, agent_payout_items, agent_referral_links, audit_logs, board_meeting_sessions, booking_direct_payments, booking_logs, bookings, booking_waivers, carrier_review_invites, carrier_reviews, chat_cabinet_settings, chat_sessions, client_communications, collections, commission_payouts, content_translations, conversation_messages, conversation_participants, conversation_reply_waits, conversations, crm_contacts, crm_events, crm_tasks, gear_items, gear_rentals, guide_certifications, guide_operator_invites, guide_reviews, kuzmich_engagement_signals, loyalty_transactions, magic_link_redemptions, manager_queue_takes, mchs_group_registrations, message_templates, notification_preferences, notifications, octo_api_keys, operator_applications, operator_bookings, operator_client_notes, operator_members, operator_payouts, operator_settings, operator_signups, operator_staff, operator_tour_edits, operator_tour_reviews, operator_tours, partner_api_keys, partner_oauth_codes, partner_offer_acceptances, partners, password_reset_tokens, place_description_drafts, promo_codes, push_subscriptions, referrals, rental_offer_edits, request_drafts, reviews, route_registrations, safety_alerts, security_blocks, sos_events, support_tickets, tourist_profiles, tour_payments, tour_pricing_rules, tour_selections, tracker_links, transfer_charter_price_edits, transfer_reviews, transfers, transfer_seat_bookings, user_achievements, user_ai_memory, user_eco_activities, user_eco_points, user_last_login, user_role_history, user_sessions, user_trips · индексов 12 · триггеры: update_users_updated_at
 
 `id uuid!=` `email varchar!` `name varchar!` `password_hash varchar!` `role varchar!` `preferences jsonb=` `created_at timestamptz=` `updated_at timestamptz=` `recommendations jsonb` `recommended_at timestamptz` `phone varchar` `pd_consent_at timestamptz` `pd_consent_ip varchar` `referral_code varchar` `referred_by uuid` `total_spent numeric=` `pending_role text` `role_applied_at timestamp` `telegram_id bigint` `telegram_username varchar` `pd_consent_given boolean=` `marketing_consent boolean=` `telegram_chat_id bigint` `is_active boolean=` `mfa_secret text` `mfa_enabled boolean=` `metadata jsonb=` `active_trip_id uuid` `active_trip_since timestamptz` `max_user_id bigint` `max_username text` `is_blocked boolean!=` `blocked_reason text`
 
@@ -833,6 +889,10 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id uuid!=` `guide_id uuid!` `name text!` `issuing_authority text!` `issue_date date` `expiry_date date` `certificate_number text` `document_url text` `is_verified boolean=` `created_at timestamptz=` `updated_at timestamptz=` `source text` `reviewed_at timestamptz` `reviewed_by uuid` `review_comment text`
 
+**guide_chat_drafts** · 13 кол. · PK id · partner_id → partners.id, review_id → guide_reviews.id · индексов 3
+
+`id uuid!=` `partner_id uuid!` `channel text!` `chat_id bigint!` `kind text!` `review_id uuid` `field text` `new_value jsonb` `live_value jsonb` `status text!` `created_at timestamptz!=` `expires_at timestamptz!` `decided_at timestamptz`
+
 **guide_earnings** · 16 кол. · PK id · guide_id → partners.id, schedule_id → guide_schedule.id, tour_id → tours.id · индексов 4
 
 `id uuid!=` `guide_id uuid` `schedule_id uuid` `tour_id uuid` `amount numeric!` `commission_rate numeric=` `commission_amount numeric` `payment_status varchar=` `payment_date date` `notes text` `created_at timestamptz=` `status varchar=` `date date` `booking_id uuid` `payment_method varchar` `payment_reference text`
@@ -845,7 +905,7 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id uuid!=` `operator_id uuid!` `guide_partner_id uuid!` `status text!=` `invited_by uuid` `created_at timestamptz!=` `responded_at timestamptz`
 
-**guide_reviews** · 15 кол. · PK id · booking_id → bookings.id, guide_id → partners.id, tourist_id → users.id · индексов 4 · триггеры: update_guide_reviews_updated_at
+**guide_reviews** · 15 кол. · PK id · booking_id → bookings.id, guide_id → partners.id, tourist_id → users.id · на неё ссылаются: guide_chat_drafts · индексов 4 · триггеры: update_guide_reviews_updated_at
 
 `id uuid!=` `guide_id uuid!` `tourist_id uuid` `booking_id uuid` `rating integer!` `professionalism_rating integer` `knowledge_rating integer` `communication_rating integer` `comment text` `guide_reply text` `guide_reply_at timestamptz` `is_verified boolean=` `is_public boolean=` `created_at timestamptz=` `updated_at timestamptz=`
 
@@ -893,7 +953,7 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id uuid!=` `operator_id uuid!` `first_name varchar!` `last_name varchar!` `phone varchar!` `email varchar` `date_of_birth date` `license_number varchar!` `license_category varchar` `license_issue_date date` `license_expiry date!` `experience integer=` `languages jsonb=` `rating numeric=` `total_trips integer=` `completed_trips integer=` `cancelled_trips integer=` `status varchar=` `vehicle_id uuid` `emergency_contact jsonb` `address text` `city varchar` `postal_code varchar` `country varchar=` `hire_date date` `notes text` `created_at timestamptz=` `updated_at timestamptz=`
 
-**gear_availability** · 7 кол. · PK id · gear_item_id → gear_items.id · индексов 3
+**gear_availability** · 7 кол. · PK id · gear_item_id → gear_items.id · индексов 2
 
 `id uuid!=` `gear_item_id uuid!` `date date!` `total_quantity integer!` `rented_quantity integer=` `available_quantity integer!` `created_at timestamptz=`
 
@@ -905,11 +965,15 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id uuid!=` `gear_id uuid!` `customer_name varchar!` `customer_email varchar!` `customer_phone varchar!` `start_date date!` `end_date date!` `quantity integer!=` `days_count integer!` `insurance boolean=` `base_price numeric!` `insurance_cost numeric=` `total_price numeric!` `comments text` `status varchar!=` `created_at timestamptz=` `updated_at timestamptz=` `user_id uuid` `pd_consent_at timestamptz` `pd_consent_ip varchar` `pd_consent_source varchar` `pd_consent_version varchar`
 
-**stay_requests** · 19 кол. · PK id · accommodation_id → accommodations.id · на неё ссылаются: agent_request_keys · индексов 2
+**stay_requests** · 24 кол. · PK id · accommodation_id → accommodations.id · на неё ссылаются: agent_request_keys, request_chat_waits, request_messages · индексов 2
 
-`id uuid!=` `accommodation_id uuid!` `check_in_date date!` `check_out_date date!` `guests integer!` `guest_name text!` `guest_phone text!` `comment text` `pd_consent_at timestamptz!` `pd_consent_ip varchar!` `pd_consent_source varchar!` `pd_consent_version varchar!` `created_at timestamptz!=` `door text` `owner_channel text` `owner_reason text` `platform_channel text` `platform_reason text` `delivery_recorded_at timestamptz`
+`id uuid!=` `accommodation_id uuid!` `check_in_date date!` `check_out_date date!` `guests integer!` `guest_name text!` `guest_phone text!` `comment text` `pd_consent_at timestamptz!` `pd_consent_ip varchar!` `pd_consent_source varchar!` `pd_consent_version varchar!` `created_at timestamptz!=` `door text` `owner_channel text` `owner_reason text` `platform_channel text` `platform_reason text` `delivery_recorded_at timestamptz` `guest_max_chat_id bigint` `guest_chat_bound_at timestamptz` `owner_answer text` `owner_answered_at timestamptz` `owner_answer_via text`
 
-**transfer_charter_prices** · 15 кол. · PK id · partner_id → partners.id, place_id → places.id · индексов 5
+**transfer_charter_price_edits** · 18 кол. · PK id · moderated_by → users.id, partner_id → partners.id, price_id → transfer_charter_prices.id · индексов 4
+
+`id uuid!=` `partner_id uuid!` `price_id uuid` `vehicle_kind varchar` `line_kind varchar` `from_text varchar` `to_text varchar` `price_rub integer` `price_note varchar` `conditions text` `valid_year integer` `is_active boolean` `moderation_status varchar!=` `moderation_reason text` `moderated_at timestamptz` `moderated_by uuid` `created_at timestamptz!=` `updated_at timestamptz!=`
+
+**transfer_charter_prices** · 15 кол. · PK id · partner_id → partners.id, place_id → places.id · на неё ссылаются: transfer_charter_price_edits · индексов 5
 
 `id uuid!=` `partner_id uuid!` `vehicle_kind varchar!` `line_kind varchar!` `from_text varchar` `to_text varchar` `price_rub integer!` `price_note varchar` `conditions text` `valid_year integer` `sort_order integer!=` `is_active boolean!=` `created_at timestamptz!=` `updated_at timestamptz!=` `place_id text`
 
@@ -933,7 +997,7 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id uuid!=` `vehicle_id uuid!` `trip_date date!` `from_text varchar!` `to_text varchar!` `to_place_id text` `to_route_id uuid` `departure_note varchar` `seats_total integer!` `price_per_seat numeric` `is_published boolean!=` `status varchar!=` `comment text` `created_at timestamptz!=` `updated_at timestamptz!=`
 
-**transfers** · 39 кол. · PK id · driver_id → drivers.id, operator_id → partners.id, route_id → transfer_routes.id, user_id → users.id, vehicle_id → vehicles.id · на неё ссылаются: driver_schedules, transfer_reviews, transfer_transactions · индексов 11 · триггеры: update_transfers_updated_at
+**transfers** · 39 кол. · PK id · driver_id → drivers.id, operator_id → partners.id, route_id → transfer_routes.id, user_id → users.id, vehicle_id → vehicles.id · на неё ссылаются: driver_schedules, transfer_reviews, transfer_transactions · индексов 10 · триггеры: update_transfers_updated_at
 
 `id uuid!=` `booking_reference varchar!` `operator_id uuid!` `route_id uuid` `client_name varchar!` `client_phone varchar!` `client_email varchar` `user_id uuid` `vehicle_id uuid` `driver_id uuid` `pickup_location text!` `pickup_coordinates jsonb` `dropoff_location text!` `dropoff_coordinates jsonb` `pickup_datetime timestamptz!` `dropoff_datetime timestamptz` `passengers integer!` `luggage integer=` `special_requests text` `price numeric!` `currency varchar=` `status varchar=` `payment_status varchar=` `payment_method varchar` `notes text` `actual_pickup_time timestamptz` `actual_dropoff_time timestamptz` `actual_distance numeric` `actual_duration integer` `rating integer` `feedback text` `cancellation_reason text` `cancelled_by varchar` `cancelled_at timestamptz` `assigned_at timestamptz` `confirmed_at timestamptz` `completed_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=`
 
@@ -941,7 +1005,7 @@ JWT в httpOnly-куке `auth_token`; роли — `users.role`, партнёр
 
 `id uuid!=` `vehicle_id uuid!` `type varchar!` `name varchar!` `file_url text!` `document_number varchar` `issue_date date` `expiry_date date` `issuing_authority varchar` `status varchar=` `notes text` `uploaded_at timestamptz=` `updated_at timestamptz=`
 
-**vehicles** · 22 кол. · PK id · operator_id → partners.id · на неё ссылаются: drivers, driver_schedules, transfer_reviews, transfers, transfer_transactions, vehicle_documents · индексов 6 · триггеры: update_vehicles_updated_at
+**vehicles** · 22 кол. · PK id · operator_id → partners.id · на неё ссылаются: drivers, driver_schedules, transfer_reviews, transfers, transfer_transactions, vehicle_documents · индексов 5 · триггеры: update_vehicles_updated_at
 
 `id uuid!=` `operator_id uuid!` `name varchar!` `type varchar!` `license_plate varchar!` `capacity integer!` `category varchar=` `status varchar=` `location varchar` `features jsonb=` `images jsonb=` `purchase_date date` `last_service_date date` `next_service_date date` `mileage integer=` `fuel_type varchar` `year integer` `color varchar` `vin varchar` `notes text` `created_at timestamptz=` `updated_at timestamptz=`
 
@@ -973,6 +1037,10 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `booking_id uuid!` `sender_id uuid!` `recipient_id uuid!` `message text!` `is_read boolean=` `is_system_message boolean=` `attachments jsonb=` `metadata jsonb=` `created_at timestamptz=` `read_at timestamptz`
 
+**crm_chat_digests** · 4 кол. · PK partner_id, digest_date · partner_id → partners.id · индексов 1
+
+`partner_id uuid!` `digest_date date!` `channel text!` `created_at timestamptz!=`
+
 **crm_contact_links** · 7 кол. · PK id · contact_id → crm_contacts.id, partner_id → partners.id · индексов 3
 
 `id bigint!=` `contact_id uuid!` `partner_id uuid!` `source_kind text!` `source_id text!` `occurred_at timestamptz!` `created_at timestamptz!=`
@@ -985,19 +1053,19 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id bigint!=` `partner_id uuid!` `contact_id uuid` `source_kind text` `source_id text` `kind text!` `actor_kind text!` `actor_user_id uuid` `title text!` `payload jsonb!=` `occurred_at timestamptz!=` `created_at timestamptz!=`
 
-**crm_inbox_reminders** · 5 кол. · PK partner_id, item_kind, item_id · partner_id → partners.id · индексов 1
+**crm_inbox_reminders** · 5 кол. · PK partner_id, item_kind, item_id · partner_id → partners.id · индексов 2
 
 `partner_id uuid!` `item_kind text!` `item_id text!` `channel text!` `sent_at timestamptz!=`
 
-**crm_tasks** · 14 кол. · PK id · contact_id → crm_contacts.id, created_by → users.id, done_by → users.id, partner_id → partners.id · индексов 5
+**crm_tasks** · 14 кол. · PK id · contact_id → crm_contacts.id, created_by → users.id, done_by → users.id, partner_id → partners.id · индексов 6
 
 `id uuid!=` `partner_id uuid!` `contact_id uuid` `title text!` `details text` `due_at timestamptz!` `done_at timestamptz` `done_by uuid` `origin text!=` `created_by uuid` `created_at timestamptz!=` `updated_at timestamptz!=` `reminded_at timestamptz` `reminder_channel text`
 
-**funnel_events** · 6 кол. · PK id · индексов 3
+**funnel_events** · 8 кол. · PK id · индексов 4
 
-`id bigint!=` `step varchar!` `entity_id text` `visitor_hash varchar` `created_at timestamptz!=` `is_self boolean!=`
+`id bigint!=` `step varchar!` `entity_id text` `visitor_hash varchar` `created_at timestamptz!=` `is_self boolean!=` `reason varchar` `source varchar`
 
-**lead_activity_log** · 6 кол. · PK id · lead_id → leads.id · индексов 3
+**lead_activity_log** · 6 кол. · PK id · lead_id → leads.id · на неё ссылаются: answer_notices · индексов 7
 
 `id bigint!=` `lead_id uuid!` `actor varchar!=` `action varchar!` `details jsonb=` `created_at timestamp=`
 
@@ -1009,9 +1077,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `lead_id uuid!` `operator_id uuid` `primary_tour_id text` `alt_tour_ids text[]=` `headline varchar!` `summary text!` `highlights jsonb=` `price_from integer` `price_to integer` `duration_days smallint` `ai_model varchar` `generation_ms integer` `pdf_url text` `status varchar=` `sent_at timestamp` `accepted_at timestamp` `expires_at timestamp=` `created_at timestamp=` `updated_at timestamp=` `bull_signals jsonb=` `bear_risks jsonb=` `conversion_prob smallint` `recommended_action varchar=` `call_strategy text` `verdict_urgency varchar=`
 
-**leads** · 30 кол. · PK id · operator_id → partners.id, proposal_id → lead_proposals.id · на неё ссылаются: agent_request_keys, carrier_review_invites, carrier_reviews, lead_activity_log, lead_followups, lead_proposals, operator_bookings · индексов 8 · триггеры: trg_leads_updated_at
+**leads** · 33 кол. · PK id · operator_id → partners.id, proposal_id → lead_proposals.id · на неё ссылаются: agent_request_keys, answer_notices, carrier_review_invites, carrier_reviews, lead_activity_log, lead_followups, lead_proposals, operator_bookings, other_offer_asks, rental_car_busy, request_chat_waits, request_messages · индексов 8 · триггеры: trg_leads_clear_lost_reason, trg_leads_updated_at
 
-`id uuid!=` `name varchar!` `phone varchar!` `comment text` `route_id uuid` `route_title varchar` `source_url varchar` `status varchar!=` `created_at timestamptz!=` `updated_at timestamptz!=` `source_data jsonb` `notes text` `ai_score smallint` `ai_summary text` `ai_intent jsonb=` `matched_tour_ids text[]=` `operator_id uuid` `processed_at timestamp` `email varchar` `telegram_chat_id varchar` `group_size smallint=` `budget_rub integer` `desired_dates text` `proposal_id uuid` `source_channel varchar` `pd_consent_at timestamptz` `pd_consent_ip varchar` `pd_consent_source varchar` `pd_consent_version varchar` `is_self boolean!=`
+`id uuid!=` `name varchar!` `phone varchar!` `comment text` `route_id uuid` `route_title varchar` `source_url varchar` `status varchar!=` `created_at timestamptz!=` `updated_at timestamptz!=` `source_data jsonb` `notes text` `ai_score smallint` `ai_summary text` `ai_intent jsonb=` `matched_tour_ids text[]=` `operator_id uuid` `processed_at timestamp` `email varchar` `telegram_chat_id varchar` `group_size smallint=` `budget_rub integer` `desired_dates text` `proposal_id uuid` `source_channel varchar` `pd_consent_at timestamptz` `pd_consent_ip varchar` `pd_consent_source varchar` `pd_consent_version varchar` `is_self boolean!=` `guest_max_chat_id bigint` `guest_chat_bound_at timestamptz` `lost_reason text`
 
 **outreach_queue** · 14 кол. · PK id · индексов 3
 
@@ -1021,7 +1089,7 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id integer!=` `status varchar!=` `batch_size integer!` `sent_count integer=` `failed_count integer=` `interested_count integer=` `signed_count integer=` `started_at timestamp!` `completed_at timestamp` `created_at timestamp=`
 
-**sales_outreach_log** · 11 кол. · PK id · campaign_id → sales_campaigns.id · индексов 4
+**sales_outreach_log** · 11 кол. · PK id · campaign_id → sales_campaigns.id · индексов 3
 
 `id integer!=` `campaign_id integer` `operator_telegram varchar!` `operator_name varchar!` `message_text text!` `status varchar!=` `response_text text` `response_at timestamp` `notes text` `created_at timestamp=` `updated_at timestamp=`
 
@@ -1029,11 +1097,31 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 Общий мозг — `lib/kuzmich/core.ts`; каналы Telegram (`tg_*`), MAX, web. Память — `user_ai_memory`, `agent_memory`.
 
+**chat_cabinet_settings** · 4 кол. · PK partner_id · partner_id → partners.id, updated_by → users.id · индексов 1
+
+`partner_id uuid!` `digest text!=` `updated_at timestamptz!=` `updated_by uuid`
+
+**chat_cabinet_usage** · 7 кол. · PK day, partner_id, seat, channel, action, outcome · partner_id → partners.id · индексов 1
+
+`day date!` `partner_id uuid!` `seat text!` `channel text!` `action text!` `outcome text!` `n integer!=`
+
+**chat_cabinet_waits** · 9 кол. · PK id · partner_id → partners.id · индексов 2
+
+`id uuid!=` `channel text!` `chat_id bigint!` `partner_id uuid!` `purpose text!=` `status text!=` `created_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz`
+
+**chat_inbound_seen** · 8 кол. · PK source, update_key · индексов 3
+
+`source text!` `update_key text!` `hits integer!=` `received_at timestamptz!=` `boot_id text` `processed_at timestamptz` `attempts integer!=` `payload jsonb`
+
 **chat_messages** · 6 кол. · PK id · session_id → chat_sessions.id · индексов 3
 
 `id uuid!=` `session_id uuid` `role varchar!` `content text!` `timestamp timestamptz=` `metadata jsonb=`
 
-**chat_sessions** · 16 кол. · PK id · user_id → users.id · на неё ссылаются: chat_messages · индексов 7 · триггеры: update_chat_sessions_updated_at
+**chat_request_links** · 6 кол. · PK id · key_id → agent_request_keys.id · индексов 4
+
+`id bigint!=` `channel text!` `chat_id text!` `key_id uuid!` `origin text!` `created_at timestamptz!=`
+
+**chat_sessions** · 16 кол. · PK id · user_id → users.id · на неё ссылаются: chat_messages · индексов 6 · триггеры: update_chat_sessions_updated_at
 
 `id uuid!=` `user_id uuid` `context jsonb=` `created_at timestamptz=` `updated_at timestamptz=` `session_id text` `role text!=` `messages jsonb!=` `user_message_count integer!=` `interests_encrypted text` `is_authenticated boolean!=` `referrer_source varchar` `utm_source varchar` `utm_medium varchar` `utm_campaign varchar` `widget_origin jsonb`
 
@@ -1045,7 +1133,11 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `conversation_id uuid!` `user_id uuid!` `role varchar!` `joined_at timestamptz=` `last_read_at timestamptz` `is_muted boolean=` `consent_given boolean=`
 
-**conversations** · 8 кол. · PK id · booking_id → bookings.id, created_by → users.id, tour_id → tours.id · на неё ссылаются: conversation_messages, conversation_participants · индексов 4
+**conversation_reply_waits** · 11 кол. · PK id · conversation_id → conversations.id, partner_id → partners.id, sender_user_id → users.id · индексов 3
+
+`id uuid!=` `channel text!` `chat_id bigint!` `conversation_id uuid!` `partner_id uuid!` `sender_user_id uuid!` `status text!=` `draft_text text` `created_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz`
+
+**conversations** · 8 кол. · PK id · booking_id → bookings.id, created_by → users.id, tour_id → tours.id · на неё ссылаются: conversation_messages, conversation_participants, conversation_reply_waits · индексов 4
 
 `id uuid!=` `type varchar!=` `subject varchar` `booking_id uuid` `tour_id uuid` `created_by uuid!` `created_at timestamptz=` `updated_at timestamptz=`
 
@@ -1053,7 +1145,7 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id bigint!=` `title varchar!` `slug varchar!` `content text!` `content_search tsvector` `category varchar` `tags text[]=` `author varchar` `views integer=` `helpful integer=` `unhelpful integer=` `is_published boolean=` `published_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=`
 
-**kuzmich_engagement_signals** · 7 кол. · PK id · tour_id → operator_tours.id, user_id → users.id · индексов 4
+**kuzmich_engagement_signals** · 7 кол. · PK id · tour_id → operator_tours.id, user_id → users.id · индексов 5
 
 `id bigint!=` `user_id uuid!` `tour_id bigint!` `session_id text` `signal_type text!=` `pushed_at timestamp` `created_at timestamp!=`
 
@@ -1061,9 +1153,13 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id bigint!=` `created_at timestamptz!=` `surface varchar!` `verdict varchar!` `claims jsonb!=` `flagged jsonb!=` `tools text[]!=` `reply_excerpt text!` `review_mark varchar` `review_note text` `reviewed_by text` `reviewed_at timestamptz`
 
-**llm_usage_log** · 12 кол. · PK id · индексов 4
+**kuzmich_write_journal** · 10 кол. · PK id · индексов 3 · триггеры: trg_kuzmich_write_journal_append_only
 
-`id uuid!=` `route text!` `prompt_tokens integer!=` `completion_tokens integer!=` `total_tokens integer!=` `estimated_cost_usd numeric` `user_id uuid` `created_at timestamptz!=` `agent_id text` `cost_basis text` `cache_creation_tokens integer` `cache_read_tokens integer`
+`id bigint!=` `idempotency_key varchar!` `phase varchar!` `channel varchar!` `session_ref varchar!` `tool varchar!` `request_ref varchar` `outcome varchar` `reason varchar` `created_at timestamptz!=`
+
+**llm_usage_log** · 13 кол. · PK id · индексов 4
+
+`id uuid!=` `route text!` `prompt_tokens integer!=` `completion_tokens integer!=` `total_tokens integer!=` `estimated_cost_usd numeric` `user_id uuid` `created_at timestamptz!=` `agent_id text` `cost_basis text` `cache_creation_tokens integer` `cache_read_tokens integer` `spent_where text=`
 
 **mcp_clients** · 7 кол. · PK caller_hash, day · индексов 2
 
@@ -1077,13 +1173,17 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `token_hash character!` `mcp_session_id text` `mcp_invocation_id uuid` `tool_name text!` `target_path text!` `target_type text!` `created_at timestamptz!=` `expires_at timestamptz!` `first_opened_at timestamptz` `last_opened_at timestamptz` `open_count integer!=`
 
+**mcp_pending_requests** · 13 кол. · PK id · индексов 4
+
+`id bigint!=` `token_hash text!` `tool text!` `args jsonb!` `draft_text text!` `consent_purposes text[]!=` `plan_revision text` `via text!=` `created_at timestamptz!=` `expires_at timestamptz!` `sent_at timestamptz` `opened_at timestamptz` `is_self boolean!=`
+
 **mcp_tool_calls** · 12 кол. · PK id · индексов 3
 
 `id bigint!=` `tool varchar!` `ok boolean!` `error_kind varchar` `duration_ms integer` `caller_hash varchar` `created_at timestamptz!=` `requested_tool varchar` `is_self boolean!=` `error_code varchar` `arg_key varchar` `arg_value varchar`
 
-**mcp_write_attempts** · 6 кол. · PK id · индексов 4
+**mcp_write_attempts** · 7 кол. · PK id · индексов 5
 
-`id bigint!=` `client_key character!` `tool varchar!` `phone_hash character` `outcome varchar!` `created_at timestamptz!=`
+`id bigint!=` `client_key character!` `tool varchar!` `phone_hash character` `outcome varchar!` `created_at timestamptz!=` `subject_hash character`
 
 **message_templates** · 11 кол. · PK id · user_id → users.id · индексов 3 · триггеры: update_message_templates_updated_at
 
@@ -1105,6 +1205,10 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `chat_id bigint!` `mode text!=` `state jsonb!` `created_at timestamptz!=` `updated_at timestamptz!=`
 
+**tg_channel_own_posts** · 3 кол. · PK tg_chat_id, message_id · индексов 1
+
+`tg_chat_id bigint!` `message_id bigint!` `created_at timestamptz!=`
+
 **tg_conversations** · 9 кол. · PK id · индексов 4
 
 `id bigint!=` `chat_id bigint!` `mode varchar!=` `role varchar!` `content text!` `created_at timestamptz!=` `user_id bigint` `user_name varchar` `platform varchar=`
@@ -1117,7 +1221,7 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id bigint!=` `chat_id bigint!` `mode text!=` `rating smallint!` `created_at timestamptz!=`
 
-**user_ai_memory** · 17 кол. · PK id · user_id → users.id · индексов 4
+**user_ai_memory** · 17 кол. · PK id · user_id → users.id · индексов 3
 
 `id bigint!=` `user_id uuid!` `preferred_activities text[]=` `preferred_locations text[]=` `travel_style text` `sessions_count integer!=` `last_updated timestamp!=` `created_at timestamp!=` `group_size varchar` `budget_level varchar` `ai_notes text` `messages_count integer=` `budget_max integer` `group_size_num integer` `preferred_months int4[]=` `viewed_tour_ids int4[]=` `last_intent text`
 
@@ -1169,9 +1273,13 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `payout_id uuid!` `agent_user_id uuid!` `booking_id bigint!` `sale_amount numeric!` `rate numeric!` `amount numeric!` `released_at timestamptz` `created_at timestamptz!=`
 
-**agent_request_keys** · 10 кол. · PK id · lead_id → leads.id, seat_request_id → tour_seat_requests.id, stay_request_id → stay_requests.id · индексов 5
+**agent_request_keys** · 11 кол. · PK id · lead_id → leads.id, seat_request_id → tour_seat_requests.id, stay_request_id → stay_requests.id · на неё ссылаются: agent_request_notify, chat_request_links, request_handoff_codes · индексов 5
 
-`id uuid!=` `key_hash character!` `lead_id uuid` `seat_request_id uuid` `tool_name text!` `created_at timestamptz!=` `expires_at timestamptz!` `last_read_at timestamptz` `read_count integer!=` `stay_request_id uuid`
+`id uuid!=` `key_hash character!` `lead_id uuid` `seat_request_id uuid` `tool_name text!` `created_at timestamptz!=` `expires_at timestamptz!` `last_read_at timestamptz` `read_count integer!=` `stay_request_id uuid` `opens_chat boolean!=`
+
+**agent_request_notify** · 26 кол. · PK id · key_id → agent_request_keys.id · индексов 5
+
+`id uuid!=` `key_id uuid!` `ref varchar!` `url_enc text` `url_host varchar!` `secret_enc text` `created_at timestamptz!=` `expires_at timestamptz!` `baseline_at timestamptz` `last_state varchar` `last_date date` `last_alt_date date` `last_tour varchar` `last_participants integer` `last_fingerprint character` `last_body_sha256 character` `last_delivered_at timestamptz` `delivered_count integer!=` `attempts smallint!=` `next_attempt_at timestamptz` `last_attempt_at timestamptz` `failing_since timestamptz` `last_error varchar` `claimed_until timestamptz` `disabled_at timestamptz` `disabled_reason varchar`
 
 **agent_run_history** · 16 кол. · PK id · индексов 4
 
@@ -1271,7 +1379,7 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id integer!=` `name varchar!` `min_spent numeric!` `discount_percentage numeric!` `earn_multiplier numeric!=` `benefits text[]` `color varchar` `is_active boolean=`
 
-**loyalty_transactions** · 9 кол. · PK id · user_id → users.id · индексов 9
+**loyalty_transactions** · 9 кол. · PK id · user_id → users.id · индексов 6
 
 `id varchar!` `user_id uuid!` `type varchar!` `amount integer!` `source varchar!=` `description text!` `booking_id varchar` `created_at timestamp=` `expires_at timestamp`
 
@@ -1291,9 +1399,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 Поездка туриста — `user_trips`; подготовка к походу — `trip_preparation_*` (миграция 864).
 
-**articles** · 10 кол. · PK id · индексов 3
+**articles** · 15 кол. · PK id · индексов 3
 
-`id uuid!=` `slug varchar!` `title text!` `body text` `source_url text` `source_name varchar` `topic varchar` `is_visible boolean!=` `created_at timestamptz!=` `updated_at timestamptz!=`
+`id uuid!=` `slug varchar!` `title text!` `body text` `source_url text` `source_name varchar` `topic varchar` `is_visible boolean!=` `created_at timestamptz!=` `updated_at timestamptz!=` `rewritten_at timestamptz` `meta_title text` `meta_description text` `body_withdrawn text` `source_url_withdrawn text`
 
 **assets** · 9 кол. · PK id · на неё ссылаются: accommodation_assets, partner_assets, review_assets, tour_assets · индексов 2
 
@@ -1319,9 +1427,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `user_id uuid!` `type varchar!` `title varchar!` `message text!` `data jsonb=` `is_read boolean=` `is_archived boolean=` `priority varchar=` `action_url text` `created_at timestamptz=` `read_at timestamptz` `expires_at timestamptz` `updated_at timestamptz=`
 
-**page_views** · 12 кол. · PK id · индексов 6
+**page_views** · 16 кол. · PK id · индексов 7
 
-`id bigint!=` `path varchar!` `referrer varchar` `created_at timestamptz=` `visitor_hash text` `session_id text` `from_path text` `dwell_ms integer` `is_bot boolean!=` `is_not_found boolean!=` `is_self boolean!=` `device text`
+`id bigint!=` `path varchar!` `referrer varchar` `created_at timestamptz=` `visitor_hash text` `session_id text` `from_path text` `dwell_ms integer` `is_bot boolean!=` `is_not_found boolean!=` `is_self boolean!=` `device text` `client_beacon boolean!=` `ua_family text` `ip_hash text` `anomaly_bot boolean!=`
 
 **platform_settings** · 3 кол. · PK key · индексов 1
 
@@ -1343,7 +1451,7 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `user_id uuid` `tour_id uuid` `rating integer!` `comment text` `is_verified boolean=` `operator_reply text` `operator_reply_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=` `place_id uuid` `author_name varchar`
 
-**smart_notifications_log** · 5 кол. · PK id · индексов 2
+**smart_notifications_log** · 5 кол. · PK id · индексов 3
 
 `id bigint!=` `user_id uuid!` `tours_matched int8[]!=` `channel varchar!=` `created_at timestamptz=`
 
@@ -1371,9 +1479,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `token uuid!=` `plan_id uuid!` `snapshot jsonb!` `scope varchar!=` `expires_at timestamptz!` `revoked_at timestamptz` `created_at timestamptz!=`
 
-**user_trips** · 21 кол. · PK id · user_id → users.id · на неё ссылаются: users · индексов 3 · триггеры: trg_user_trips_updated_at
+**user_trips** · 25 кол. · PK id · user_id → users.id · на неё ссылаются: trip_vote_links, users · индексов 4 · триггеры: trg_user_trips_updated_at
 
-`id uuid!=` `user_id uuid!` `title varchar!=` `arrival_date date` `departure_date date` `places text[]!=` `activities text[]!=` `days jsonb!=` `transport_by_day jsonb!=` `deleted_at timestamptz` `created_at timestamptz!=` `updated_at timestamptz!=` `flight_arrival varchar` `flight_departure varchar` `flight_arrival_time varchar=` `flight_departure_time varchar=` `needs_airport_transfer boolean!=` `share_token uuid=` `is_public boolean!=` `party jsonb` `choices jsonb`
+`id uuid!=` `user_id uuid!` `title varchar!=` `arrival_date date` `departure_date date` `places text[]!=` `activities text[]!=` `days jsonb!=` `transport_by_day jsonb!=` `deleted_at timestamptz` `created_at timestamptz!=` `updated_at timestamptz!=` `flight_arrival varchar` `flight_departure varchar` `flight_arrival_time varchar=` `flight_departure_time varchar=` `needs_airport_transfer boolean!=` `share_token uuid=` `is_public boolean!=` `party jsonb` `choices jsonb` `needs_lodging boolean` `needs_car boolean` `warnings jsonb` `save_key uuid`
 
 ## Служебные
 
@@ -1393,19 +1501,43 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `context_key varchar!` `turns jsonb!` `updated_at timestamptz!=` `expires_at timestamptz!`
 
-**a2a_dialogs** · 14 кол. · PK id · индексов 2
+**a2a_dialogs** · 18 кол. · PK id · индексов 2
 
-`id bigint!=` `created_at timestamptz!=` `agent varchar!` `ua_family varchar!` `caller_hash varchar!` `context_key varchar` `turn integer!=` `question text!` `answer text!` `state varchar!` `duration_ms integer` `is_self boolean!=` `client_ip varchar` `user_agent varchar`
+`id bigint!=` `created_at timestamptz!=` `agent varchar!` `ua_family varchar!` `caller_hash varchar!` `context_key varchar` `turn integer!=` `question text!` `answer text!` `state varchar!` `duration_ms integer` `is_self boolean!=` `client_ip varchar` `user_agent varchar` `question_ru text` `answer_ru text` `translated_at timestamptz` `translation_model varchar`
 
-**a2a_requests** · 18 кол. · PK id · индексов 3
+**a2a_requests** · 19 кол. · PK id · индексов 3
 
-`id bigint!=` `created_at timestamptz!=` `binding varchar!` `op varchar!` `version varchar!` `version_declared boolean!=` `ok boolean!` `error_code varchar` `input varchar` `tool varchar` `state varchar` `duration_ms integer` `agent varchar!` `ua_family varchar!` `caller_hash varchar!` `context_key varchar` `is_self boolean!=` `method varchar`
+`id bigint!=` `created_at timestamptz!=` `binding varchar!` `op varchar!` `version varchar!` `version_declared boolean!=` `ok boolean!` `error_code varchar` `input varchar` `tool varchar` `state varchar` `duration_ms integer` `agent varchar!` `ua_family varchar!` `caller_hash varchar!` `context_key varchar` `is_self boolean!=` `method varchar` `reject_code varchar`
 
 **a2a_tasks** · 4 кол. · PK task_id · индексов 2
 
 `task_id varchar!` `record jsonb!` `created_at timestamptz!=` `expires_at timestamptz!`
 
-**car_rental_offers** · 20 кол. · PK id · partner_id → partners.id · индексов 3
+**admin_chat_actions** · 13 кол. · PK id · admin_user_id → users.id · индексов 2
+
+`id uuid!=` `admin_user_id uuid!` `channel varchar!=` `chat_id bigint!` `subject_kind varchar!` `subject_id text` `action varchar!` `status varchar!` `outcome jsonb` `created_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz` `params jsonb`
+
+**admin_max_bindings** · 3 кол. · PK user_id · user_id → users.id · индексов 2
+
+`user_id uuid!` `max_user_id bigint!` `bound_at timestamptz!=`
+
+**admin_max_link_tokens** · 6 кол. · PK id · user_id → users.id · индексов 3
+
+`id bigint!=` `user_id uuid!` `token_hash text!` `expires_at timestamptz!` `used_at timestamptz` `created_at timestamptz!=`
+
+**admin_tg_bindings** · 3 кол. · PK user_id · user_id → users.id · индексов 2
+
+`user_id uuid!` `telegram_user_id bigint!` `bound_at timestamptz!=`
+
+**admin_tg_link_tokens** · 6 кол. · PK id · user_id → users.id · индексов 3
+
+`id bigint!=` `user_id uuid!` `token_hash text!` `expires_at timestamptz!` `used_at timestamptz` `created_at timestamptz!=`
+
+**answer_notices** · 19 кол. · PK id · activity_id → lead_activity_log.id, answer_id → partner_incoming_answers.id, lead_id → leads.id · индексов 5
+
+`id bigint!=` `lead_id uuid!` `answer_id bigint` `answer text!` `decline_reason text` `lead_status_before text` `state text!=` `skipped_reason text` `delivered_via text` `tried text` `attempts integer!=` `claimed_until timestamptz` `manager_channel text` `manager_alerted_at timestamptz` `manager_cleared_at timestamptz` `created_at timestamptz!=` `decided_at timestamptz` `delivered_at timestamptz` `activity_id bigint`
+
+**car_rental_offers** · 20 кол. · PK id · partner_id → partners.id · на неё ссылаются: rental_car_busy, rental_offer_edits · индексов 3
 
 `id uuid!=` `partner_id uuid!` `title varchar!` `body_kind varchar!` `seats integer` `transmission varchar` `drive varchar` `engine_hp integer` `price_rub_per_day integer!` `price_is_from boolean!=` `deposit_rub integer` `driver varchar!` `conditions text` `source_url text` `prices_seen_on date` `sort_order integer!=` `is_active boolean!=` `created_at timestamptz!=` `updated_at timestamptz!=` `photo_url text`
 
@@ -1413,9 +1545,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `partner_id uuid!` `items text[]!` `source_url text` `seen_on date` `updated_at timestamptz!=`
 
-**carrier_review_invites** · 8 кол. · PK lead_id · lead_id → leads.id, partner_id → partners.id, ride_confirmed_by → users.id · индексов 2
+**carrier_review_invites** · 10 кол. · PK lead_id · confirmed_partner_id → partners.id, lead_id → leads.id, partner_id → partners.id, ride_confirmed_by → users.id · индексов 2
 
-`lead_id uuid!` `partner_id uuid!` `key_hash text!` `ride_confirmed_by uuid` `ride_confirmed_at timestamptz!=` `issued_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz`
+`lead_id uuid!` `partner_id uuid!` `key_hash text!` `ride_confirmed_by uuid` `ride_confirmed_at timestamptz!=` `issued_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz` `confirmed_by_kind text!=` `confirmed_partner_id uuid`
 
 **carrier_reviews** · 17 кол. · PK id · lead_id → leads.id, partner_id → partners.id, seat_booking_id → transfer_seat_bookings.id, user_id → users.id · индексов 4
 
@@ -1432,6 +1564,22 @@ B2B-агенты, продающие туры за комиссию. Не пут
 **editor_no_write** · 7 кол. · PK entity_id · индексов 2
 
 `entity_id uuid!` `entity_kind text!` `outcome text!` `reason text!` `attempted_by text!` `facts_count integer!=` `attempted_at timestamptz!=`
+
+**magic_link_redemptions** · 3 кол. · PK jti · user_id → users.id · индексов 2
+
+`jti uuid!` `user_id uuid` `redeemed_at timestamptz!=`
+
+**manager_queue_takes** · 5 кол. · PK subject_kind, subject_id · taken_by → users.id · индексов 1
+
+`subject_kind text!` `subject_id text!` `taken_by uuid` `taken_at timestamptz!=` `via text!=`
+
+**max_bot_chats** · 5 кол. · PK chat_id · индексов 1
+
+`chat_id bigint!` `chat_type text` `title text` `first_seen_at timestamptz!=` `last_event_at timestamptz!=`
+
+**messenger_bind_codes** · 6 кол. · PK code · partner_id → partners.id · индексов 2
+
+`code text!` `partner_id uuid!` `expires_at timestamptz!` `telegram_chat_id bigint` `max_chat_id bigint` `created_at timestamptz!=`
 
 **model_catalog** · 9 кол. · PK model_id · индексов 3
 
@@ -1453,9 +1601,57 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `partner_id uuid!` `notification_id text!` `read_at timestamptz!=`
 
+**operator_price_changes** · 9 кол. · PK id · индексов 2
+
+`id uuid!=` `operator_id uuid!` `change jsonb!` `preview jsonb!` `source varchar!=` `created_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz` `confirmed_by uuid`
+
+**other_offer_asks** · 16 кол. · PK id · lead_id → leads.id, partner_id → partners.id, tour_id → operator_tours.id · индексов 3
+
+`id bigint!=` `lead_id uuid!` `partner_id uuid!` `tour_id bigint!` `ask_date date!` `people integer!` `asked_at timestamptz!=` `sent_via text` `send_note text` `answer text` `answered_at timestamptz` `answered_via text` `told_via text` `told_at timestamptz` `manager_via text` `manager_at timestamptz`
+
+**park_approved_route_links** · 3 кол. · PK approved_route_id, route_id · approved_route_id → park_approved_routes.id, route_id → kamchatka_routes.id · индексов 2
+
+`approved_route_id bigint!` `route_id uuid!` `checked_note text!`
+
+**park_approved_routes** · 12 кол. · PK id · park_slug → parks.slug · на неё ссылаются: park_approved_route_links · индексов 2
+
+`id bigint!=` `park_slug varchar!` `title text!` `season varchar!` `period text` `movement text` `passport_urls text[]!=` `track_url text` `source_url text!` `read_on date!` `status varchar` `status_read_at timestamptz`
+
 **password_reset_tokens** · 7 кол. · PK id · issued_by → users.id, user_id → users.id · индексов 3
 
 `id bigint!=` `user_id uuid!` `token_hash text!` `expires_at timestamptz!` `used_at timestamptz` `issued_by uuid` `created_at timestamptz!=`
+
+**rental_car_busy** · 7 кол. · PK offer_id, day · lead_id → leads.id, offer_id → car_rental_offers.id · индексов 1
+
+`offer_id uuid!` `day date!` `busy boolean!` `source varchar!` `lead_id uuid` `created_at timestamptz!=` `updated_at timestamptz!=`
+
+**rental_offer_edits** · 11 кол. · PK id · moderated_by → users.id, offer_id → car_rental_offers.id, partner_id → partners.id · индексов 3
+
+`id uuid!=` `offer_id uuid!` `partner_id uuid!` `price_rub_per_day integer` `conditions text` `moderation_status varchar!=` `moderation_reason text` `moderated_at timestamptz` `moderated_by uuid` `created_at timestamptz!=` `updated_at timestamptz!=`
+
+**request_chat_waits** · 11 кол. · PK id · lead_id → leads.id, stay_request_id → stay_requests.id · индексов 2
+
+`id uuid!=` `channel text!=` `chat_id bigint!` `stay_request_id uuid` `side text!` `status text!=` `created_at timestamptz!=` `expires_at timestamptz!` `used_at timestamptz` `lead_id uuid` `draft_text text`
+
+**request_drafts** · 13 кол. · PK id · user_id → users.id · индексов 3
+
+`id bigint!=` `resume_token text!` `user_id uuid!` `channel text` `title text` `comment text` `recontact_consent_version text` `recontact_consent_at timestamptz` `recontact_withdrawn_at timestamptz` `reminders_sent integer!=` `reminded_at timestamptz` `submitted_at timestamptz` `created_at timestamptz!=`
+
+**request_handoff_codes** · 7 кол. · PK id · request_key_id → agent_request_keys.id · индексов 3
+
+`id bigint!=` `code_hash character!` `request_key_id uuid!` `expires_at timestamptz!` `created_at timestamptz!=` `used_at timestamptz` `used_channel text`
+
+**request_messages** · 12 кол. · PK id · lead_id → leads.id, stay_request_id → stay_requests.id · индексов 3
+
+`id uuid!=` `stay_request_id uuid` `author text!` `door text!` `body text!` `delivery_channel text` `delivery_reason text` `created_at timestamptz!=` `lead_id uuid` `translation text` `translated_at timestamptz` `translation_model varchar`
+
+**retention_purge_log** · 7 кол. · PK id · индексов 2
+
+`id bigint!=` `ran_at timestamptz!=` `table_name text!` `action text!` `rows_affected integer!` `state text!` `sqlstate text`
+
+**tourist_mail_failures** · 6 кол. · PK id · индексов 2
+
+`id bigint!=` `booking_id text!` `scope text!` `failed_at timestamptz!=` `resolved_at timestamptz` `resolution text`
 
 **tourist_notification_preferences** · 21 кол. · PK id · tourist_id → tourist_profiles.id · индексов 2
 
@@ -1469,9 +1665,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `registration_id uuid!` `token text!` `label text` `vendor text` `created_at timestamptz!=` `created_by uuid` `revoked_at timestamptz` `points_total integer!=` `last_point_at timestamptz` `last_error text` `last_error_at timestamptz`
 
-**trip_group_members** · 14 кол. · PK id · group_id → trip_groups.id · индексов 2
+**trip_group_members** · 15 кол. · PK id · group_id → trip_groups.id · индексов 2
 
-`id uuid!=` `group_id uuid!` `interests text[]!=` `fitness varchar!` `no_hard_climbs boolean!=` `seasickness boolean!=` `limited_mobility boolean!=` `youngest_child smallint` `budget varchar!` `pd_consent_at timestamptz!` `pd_consent_ip varchar` `pd_consent_source varchar` `pd_consent_version varchar` `created_at timestamptz!=`
+`id uuid!=` `group_id uuid!` `interests text[]!=` `fitness varchar!` `no_hard_climbs boolean!=` `seasickness boolean!=` `limited_mobility boolean!=` `youngest_child smallint` `budget varchar!` `pd_consent_at timestamptz!` `pd_consent_ip varchar` `pd_consent_source varchar` `pd_consent_version varchar` `created_at timestamptz!=` `children_ages int2[]`
 
 **trip_groups** · 5 кол. · PK id · на неё ссылаются: trip_group_members · индексов 2
 
@@ -1481,9 +1677,33 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `params jsonb!` `days jsonb!` `wishes text` `surface text!` `revision integer!=` `created_at timestamptz!=` `updated_at timestamptz!=` `expires_at timestamptz!=`
 
+**trip_situation_notices** · 10 кол. · PK id · индексов 3
+
+`id bigint!=` `recipient_kind text!` `recipient_ref text!` `tour_id bigint!` `trip_date date!` `fingerprint text!` `outcome text!` `channel text` `reason text` `created_at timestamptz!=`
+
+**trip_situations** · 6 кол. · PK tour_id, trip_date · tour_id → operator_tours.id · индексов 1
+
+`tour_id bigint!` `trip_date date!` `kind text!` `line text!` `fingerprint text!` `checked_at timestamptz!=`
+
+**trip_vote_links** · 6 кол. · PK id · trip_id → user_trips.id · на неё ссылаются: trip_votes · индексов 3
+
+`id uuid!=` `trip_id uuid!` `token_hash text!` `deadline_at timestamptz!` `created_at timestamptz!=` `closed_at timestamptz`
+
+**trip_votes** · 5 кол. · PK link_id, day_num, voter_key · link_id → trip_vote_links.id · индексов 1
+
+`link_id uuid!` `day_num smallint!` `voter_key text!` `vote smallint!` `updated_at timestamptz!=`
+
 **trip_watch_flow** · 4 кол. · PK channel, chat_id · индексов 1
 
 `channel text!` `chat_id bigint!` `state jsonb!` `updated_at timestamptz!=`
+
+**ugms_forecasts** · 11 кол. · PK id · индексов 3
+
+`id bigint!=` `kind text!` `forecast_date date!` `zone text!` `text text!` `notes text[]!=` `source_url text!` `text_hash text!` `fetched_at timestamptz!=` `created_at timestamptz!=` `updated_at timestamptz!=`
+
+**user_last_login** · 2 кол. · PK user_id · user_id → users.id · индексов 1
+
+`user_id uuid!` `last_login_at timestamptz!`
 
 **volcano_bulletin_kfegs** · 10 кол. · PK id · индексов 3
 
@@ -1506,6 +1726,14 @@ B2B-агенты, продающие туры за комиссию. Не пут
 **partner_details** · 14 кол.
 
 `id uuid` `user_id uuid` `name varchar` `category varchar` `description text` `contact jsonb` `rating numeric` `review_count integer` `is_verified boolean` `logo_asset_id uuid` `created_at timestamptz` `updated_at timestamptz` `logo_url text` `images text[]`
+
+**stay_chat_waits** · 9 кол.
+
+`id uuid` `channel text` `chat_id bigint` `stay_request_id uuid` `side text` `status text` `created_at timestamptz` `expires_at timestamptz` `used_at timestamptz`
+
+**stay_request_messages** · 8 кол.
+
+`id uuid` `stay_request_id uuid` `author text` `door text` `body text` `delivery_channel text` `delivery_reason text` `created_at timestamptz`
 
 **tour_details** · 29 кол.
 
@@ -1538,4 +1766,8 @@ B2B-агенты, продающие туры за комиссию. Не пут
 **v_tour_daily_occupancy** · 3 кол.
 
 `operator_tour_id bigint` `date date` `occupied bigint`
+
+**v_user_last_activity** · 2 кол.
+
+`user_id uuid` `last_activity_at timestamptz`
 

@@ -1,15 +1,17 @@
 'use client';
 
-import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowLeft, Copy, Check, Images } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { LOCATION_TYPE_LABELS } from './types';
 import { RouteGradientPlaceholder } from '@/components/routes/RouteGradientPlaceholder';
+import { HeroPhoto } from '@/components/media/HeroPhoto';
 
 interface Props {
   placeId: string;
   name: string;
+  /** Текст H1, если отличается от имени (ООПТ, Сыщик 21.11); иначе — имя. */
+  heading?: string;
   locationType: string | null;
   lat: number;
   lng: number;
@@ -37,7 +39,7 @@ interface Props {
   onCurrentChange?: (src: string | null) => void;
 }
 
-export default function PlaceHero({ placeId, name, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange }: Props) {
+export default function PlaceHero({ placeId, name, heading, locationType, lat, lng, photoUrl, photoCount, images, facts, onCurrentChange }: Props) {
   const [copied, setCopied] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -102,12 +104,12 @@ export default function PlaceHero({ placeId, name, locationType, lat, lng, photo
         >
           {gallery.map((src, i) => (
             <div key={i} className="flex-shrink-0 w-full snap-start relative h-full">
-              <Image src={src} alt={`${name} ${i + 1}`} fill className="object-cover" priority={i === 0} sizes="100vw" onError={() => markBroken(src)} />
+              <HeroPhoto src={src} alt={`${name} ${i + 1}`} objectPosition="50% 50%" priority={i === 0} onError={() => markBroken(src)} />
             </div>
           ))}
         </div>
       ) : gallery.length === 1 ? (
-        <Image src={gallery[0]} alt={name} fill className="object-cover" priority sizes="100vw" onError={() => markBroken(gallery[0])} />
+        <HeroPhoto src={gallery[0]} alt={name} objectPosition="50% 50%" onError={() => markBroken(gallery[0])} />
       ) : (
         <RouteGradientPlaceholder title={name} locationType={locationType} className="w-full h-full" showLabel={false} />
       )}
@@ -195,7 +197,7 @@ export default function PlaceHero({ placeId, name, locationType, lat, lng, photo
             className="text-[36px] leading-[1.1] sm:text-5xl md:text-[56px] md:leading-[1.08] font-bold text-white"
             style={{ fontFamily: 'var(--font-playfair)', textShadow: '0 2px 24px rgba(0,0,0,0.45)' }}
           >
-            {name}
+            {heading ?? name}
           </h1>
 
           {/* Факты первого экрана — строкой, через тонкие разделители.

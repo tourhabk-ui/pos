@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { CITY_WEATHER_OPTION, WEATHER_RESERVE_TITLE } from '@/lib/planner/weather-plan-b';
 import { topToursByActivity, toursByIds, type TopTour } from '@/lib/tours/top-tour-by-activity';
 import { readSharedPlan } from '@/lib/trips/shared-plan';
+import type { TripDayAvailability } from '@/lib/trips/day-availability';
+import { readDayAvailability, readDayForecast, type TripDayForecast } from '@/lib/trips/day-fresh';
+import { safetyNotesForSharedDays, type SharedSafetyDay } from '@/lib/trips/plan-page-safety';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,38 +28,65 @@ export async function GET(
     if (read.kind === 'missing') {
       return NextResponse.json({ success: false, error: 'Маршрут не найден или не опубликован' }, { status: 404 });
     }
-    const { day_tour_ids: dayTourIds, ...plan } = read.plan;
+    // Сколько человек в группе — только для сверки мест ниже: наружу не
+    // уходит, состав группы по ссылке не виден (H14).
+    const { day_tour_ids: dayTourIds, people, ...plan } = read.plan;
 
-    // Туры к дням плана: по activityType (+зона дня), тот же подбор, что у
-    // /api/planner/tours-for-day. Сохранённые дни туров не несут (схема
-    // сохранения режет realTour), поэтому резолвим на чтении — публичная
-    // страница плана должна вести к брони, а не быть витриной цен «от-до»:
-    // «план, который бронирует» — наше отличие от планировщиков TAAFT
-    // (разведка 08.08, карт-бланш владельца). Сбой подбора не роняет план.
-    const days = plan.days as Array<{ day?: number; activityType?: string; type?: string; coords?: [number, number] }>;
+    // Тур дня — тот, что поставил план: у черновика его назвал чат (#2225), у
+    // опубликованной поездки — выбрал человек в планировщике (аудит 07.11,
+    // H13). До 07.11 поездке тур подбирался заново «лучший по типу», и места
+    // на дату считались для подменённого тура. Публичная страница плана
+    // ведёт к брони, а не витрина цен «от-до» (разведка 08.08). Сбой подбора
+    // не роняет план.
+    const days = plan.days as Array<{
+      day?: number; activityType?: string; type?: string; title?: string; description?: string | null;
+      zone?: string; dayWarnings?: string[] | null; coords?: [number, number];
+    }>;
     const activityDays = days.filter((d) => d.activityType && (d.type === undefined || d.type === 'activity'));
-    // У черновика тур дня уже выбран планом — показываем его; подбор «лучшего
-    // по типу» там подменил бы тур, названный в чате, другим (#2225).
+    const weatherDays = days.filter((d) =>
+      (d.activityType && (d.type === undefined || d.type === 'activity'))
+      || d.type === 'buffer'
+      || d.title === WEATHER_RESERVE_TITLE);
     const isDraft = plan.source === 'draft';
-    const topTours = isDraft ? {} : await topToursByActivity(activityDays.map((d) => d.activityType as string));
-    const planTours = isDraft ? await toursByIds(Object.values(dayTourIds ?? {})) : {};
+    const planTours = await toursByIds(Object.values(dayTourIds ?? {}));
     const dayTours: Record<string, TopTour> = {};
     for (const [day, tourId] of Object.entries(dayTourIds ?? {})) {
       if (planTours[tourId]) dayTours[day] = planTours[tourId];
     }
-    const tourFor = (d: { day?: number; activityType?: string }): TopTour | undefined => (isDraft
-      ? (typeof d.day === 'number' ? dayTours[String(d.day)] : undefined)
-      : (d.activityType ? topTours[d.activityType] : undefined));
+    // Подбор по виду занятия (правило 1в, названо на странице) — только дням
+    // поездки, где тура плана нет: поездка до 09.10 или тур снят с витрины.
+    // У черновика подбора нет вовсе: он подменил бы тур, названный в чате.
+    const unplanned = activityDays.filter((d) => typeof d.day !== 'number' || !dayTours[String(d.day)]);
+    const topTours = isDraft || unplanned.length === 0 ? {} : await topToursByActivity(unplanned.map((d) => d.activityType as string));
+    const tourFor = (d: { day?: number; activityType?: string }): TopTour | undefined =>
+      (typeof d.day === 'number' ? dayTours[String(d.day)] : undefined)
+      ?? (!isDraft && d.activityType ? topTours[d.activityType] : undefined);
+    // Мест на дату должно хватить на всю группу; группа не записана — на одного.
+    const need = typeof people === 'number' && people > 1 ? people : 1;
 
     // Честная доступность на дату каждого дня («Мой план 2.0», B-4):
     // «на 12.08 — 4 места» из реальной занятости (fetchAvailabilityForTour —
-    // тот же расчёт, что у гейта брони). Только будущие даты; сбой подбора
-    // не роняет план — строка доступности просто не показывается.
-    const availability: Record<string, { date: string; remaining: number }> = {};
+    // тот же расчёт, что у гейта брони). Только будущие даты.
+    //
+    // Пять исходов, а не «места есть» и тишина (пруф с прода 06.11: план
+    // агента на 10–14.07.2027, Горелый на 11.07 без мест — ответ агенту это
+    // говорил, а страница плана показывала цену и «оставить заявку» без слова):
+    //  - open — на дату есть места;
+    //  - none — тур ведёт расписание, на дату мест нет; next — ближайшая
+    //    свободная дата в 60 сутках, если есть;
+    //  - on_request — расписания в системе нет: дату подтверждает оператор
+    //    по заявке, и это не «мест нет»;
+    //  - unread — проверить не смогли; сбой называется, а не глушится (§4.0);
+    //  - short — места есть, но меньше, чем людей в группе (H14): до 07.11
+    //    одно место на двоих было «места есть». `next` — ближайшая дата,
+    //    где хватит на всех.
+    // Правило мест и прогноза на дату дня — lib/trips/day-fresh, одно с
+    // перепроверкой поездки в личном кабинете (#3394).
+    const availability: Record<string, TripDayAvailability> = {};
     const arrivalRaw = plan.arrival_date;
     const arrivalMs = arrivalRaw ? new Date(arrivalRaw).getTime() : NaN;
     if (Number.isFinite(arrivalMs)) {
-      const { createPlannerCache, fetchAvailabilityForTour } = await import('@/lib/planner');
+      const { createPlannerCache } = await import('@/lib/planner');
       const cache = createPlannerCache();
       const today = new Date().toISOString().slice(0, 10);
       await Promise.all(activityDays.map(async (d) => {
@@ -63,11 +94,7 @@ export async function GET(
         if (!tour || typeof d.day !== 'number') return;
         const date = new Date(arrivalMs + (d.day - 1) * 86400000).toISOString().slice(0, 10);
         if (date < today) return;
-        try {
-          const slots = await fetchAvailabilityForTour(tour.id, date, date, cache);
-          const remaining = slots[0]?.remaining ?? 0;
-          if (remaining > 0) availability[String(d.day)] = { date, remaining };
-        } catch { /* строка доступности необязательна */ }
+        availability[String(d.day)] = await readDayAvailability(tour.id, date, need, cache, 'trips/share');
       }));
     }
 
@@ -76,50 +103,52 @@ export async function GET(
     // сочинение модели: запасные туры заводят операторы в contingency_rules,
     // показываем их, когда тур дня погодозависим и прогноз плохой
     // (детерминированные пороги: ветер ≥ 40 км/ч или осадки ≥ 10 мм).
-    // Любой сбой — блок просто не показывается.
-    const weather: Record<string, { date: string; tempMin: number; tempMax: number; windKmh: number; precipMm: number; description: string; bad: boolean }> = {};
-    const planB: Record<string, Array<{ tour_id: string; slug: string | null; title: string }>> = {};
+    // Сбой — блок не показывается, причина в логе.
+    const weather: Record<string, TripDayForecast> = {};
+    const planB: Record<string, Array<{ tour_id: string | null; slug: string | null; title: string; place_href?: string }>> = {};
     if (Number.isFinite(arrivalMs)) {
-      try {
-        const { createPlannerCache, fetchForecastDays, fetchContingencyAlternatives } = await import('@/lib/planner');
-        const cache = createPlannerCache();
-        const todayMs = Date.parse(new Date().toISOString().slice(0, 10));
-        const horizonMs = todayMs + 16 * 86400000;
-        await Promise.all(activityDays.map(async (d) => {
-          if (typeof d.day !== 'number' || !Array.isArray(d.coords) || d.coords.length !== 2) return;
-          const dateMs = arrivalMs + (d.day - 1) * 86400000;
-          if (dateMs < todayMs || dateMs >= horizonMs) return;
-          const date = new Date(dateMs).toISOString().slice(0, 10);
+      const today = new Date().toISOString().slice(0, 10);
+      await Promise.all(weatherDays.map(async (d) => {
+        if (typeof d.day !== 'number' || !Array.isArray(d.coords) || d.coords.length !== 2) return;
+        const date = new Date(arrivalMs + (d.day - 1) * 86400000).toISOString().slice(0, 10);
+        const forecast = await readDayForecast([d.coords[0], d.coords[1]], date, today, 'trips/share');
+        if (!forecast) return;
+        weather[String(d.day)] = forecast;
+        if (!forecast.bad) return;
+        const tour = tourFor(d);
+        if (tour?.weather_dependent) {
           try {
-            const daysAhead = Math.ceil((dateMs - todayMs) / 86400000) + 1;
-            const forecast = await fetchForecastDays(d.coords[0], d.coords[1], Math.min(16, daysAhead));
-            if (!forecast.ok) return;
-            const f = forecast.days.find((x) => x.date === date);
-            // Неполный день не показывается: ноль вместо пропуска рисовал
-            // туристу штиль и «0 °C» там, где данных не было (§4.0).
-            if (!f || f.tempMin === null || f.tempMax === null || f.windKmh === null
-              || f.precipMm === null || f.description === null) return;
-            const bad = f.windKmh >= 40 || f.precipMm >= 10;
-            weather[String(d.day)] = {
-              date, tempMin: Math.round(f.tempMin), tempMax: Math.round(f.tempMax),
-              windKmh: Math.round(f.windKmh), precipMm: Math.round(f.precipMm),
-              description: f.description, bad,
-            };
-            const tour = tourFor(d);
-            if (bad && tour?.weather_dependent) {
-              const alts = await fetchContingencyAlternatives(tour.id, cache);
-              if (alts.length > 0) {
-                planB[String(d.day)] = alts.slice(0, 2).map((a) => ({ tour_id: a.tourId, slug: a.slug ?? null, title: a.title }));
-              }
+            const { createPlannerCache, fetchContingencyAlternatives } = await import('@/lib/planner');
+            const alts = await fetchContingencyAlternatives(tour.id, createPlannerCache());
+            if (alts.length > 0) {
+              planB[String(d.day)] = alts.slice(0, 2).map((a) => ({ tour_id: a.tourId, slug: a.slug ?? null, title: a.title }));
+              return;
             }
-          } catch { /* погода и план Б необязательны */ }
-        }));
-      } catch { /* движок недоступен — план живёт без погоды */ }
+          } catch (err) {
+            console.error('[trips/share] план Б на день не прочитан, SQLSTATE', (err as { code?: string } | null)?.code ?? 'нет SQLSTATE');
+          }
+        }
+        planB[String(d.day)] = [{
+          tour_id: null, slug: null, title: CITY_WEATHER_OPTION.title, place_href: CITY_WEATHER_OPTION.place_href,
+        }];
+      }));
     }
+
+    const safetyDays: SharedSafetyDay[] = days.flatMap((d) => {
+      if (typeof d.title !== 'string' || typeof d.zone !== 'string') return [];
+      return [{
+        type: d.type ?? 'activity', zone: d.zone, title: d.title,
+        description: d.description, dayWarnings: d.dayWarnings,
+      }];
+    });
+    const safetyNotes = await safetyNotesForSharedDays(
+      safetyDays,
+      typeof plan.arrival_date === 'string' ? plan.arrival_date : null,
+    );
 
     return NextResponse.json({
       success: true,
-      data: { ...plan, top_tours: topTours, ...(isDraft ? { day_tours: dayTours } : {}), availability, weather, plan_b: planB },
+      data: { ...plan, top_tours: topTours, day_tours: dayTours, availability, weather, plan_b: planB, safety_notes: safetyNotes },
     });
   } catch (err) {
     // Отказ не глушится (§4.0): причина — в лог, без данных плана.

@@ -3,11 +3,14 @@ import { headers } from 'next/headers'
 import { Header } from '@/components/layout/Header'
 import { HOME_CONTAINER } from '@/lib/home/desktop-layout'
 import { Footer } from '@/components/layout/Footer'
+import { newsChannelForRequest } from '@/lib/seo/news-channel'
+import { KamchatkaGuide } from '@/components/landings/KamchatkaGuide'
 import { OnSiteBanner } from '@/components/geo/OnSiteBanner'
 import { SectionErrorBoundary } from '@/components/shared/SectionErrorBoundary'
 import BottomNav from '@/components/shared/BottomNav'
 import HomeV8Client from './_home/_HomeV8Client'
 import { getHomeV8Data, fetchPlates, fetchTransferPlate, fetchStayPlate } from './_home/data'
+import { loadHomeWeatherWithin } from '@/lib/weather/home-widget'
 import { homeTreeFor } from '@/lib/home/device-tree'
 import { queryCatalogSummaryForPage } from '@/lib/search'
 import { loadDeskBrief } from '@/lib/home/desk-brief'
@@ -75,23 +78,28 @@ export default async function Page() {
 
   // ── Мобильное дерево: только v8, только для телефонов ──────────────
   if (isMobile) {
-    const homeData = await getHomeV8Data();
+    // Погода — здесь, а не в data.ts: data.ts читают и клиентские модули
+    // (типы), и серверный загрузчик прогноза протащил бы им цепочку до
+    // node:crypto. Не дольше бюджета: холодный кэш не держит главную до 12 с.
+    const [homeData, weather] = await Promise.all([getHomeV8Data(), loadHomeWeatherWithin()]);
     return (
       <div className="bg-[var(--bg-primary)] text-[var(--text-primary)] min-h-[100dvh] flex flex-col">
         <OnSiteBanner />
         <main className="flex-1">
           {/* Новая Главная v8 «Воронка» — фото-герой, радар безопасности,
               карусель, реальная сейсмика. Своя навигация и SOS. */}
-          <HomeV8Client data={homeData} />
+          <HomeV8Client data={homeData} weather={weather} />
         </main>
       </div>
     );
   }
 
   // ── Десктоп-дерево (и все боты/SEO): «Сводка дня» (доска 30.09) ───────
-  // Порядок доски «Десктоп — сводка дня»: сводка поверх фото → что меняет
-  // план и табло вулканов → можно поехать → Кузьмич и подготовка без связи →
-  // о Ведаре и остальные разделы.
+  // Порядок доски «Десктоп — сводка дня»: сводка поверх фото → можно поехать
+  // → что меняет план и табло вулканов → Кузьмич и подготовка без связи →
+  // о Ведаре и остальные разделы. Туры выше обстановки — слово владельца
+  // 12.11 («в дестопе поменять местами блоки туры и что меняет план с табло
+  // вулканов»); главное об обстановке остаётся в сводке героя. Телефон не тронут.
   // Сводка — та же, что уходит гидам и что говорит Кузьмич (lib/svodka);
   // витрина туров — та же, что у телефона (fetchPlates): порядок, фильтр
   // живого тура и правило сезона одни на оба дерева.
@@ -116,6 +124,8 @@ export default async function Page() {
       return null;
     }),
   ]);
+  // Новостной канал в подвале: в РФ — MAX, иначе Telegram (lib/seo/news-channel).
+  const newsChannel = newsChannelForRequest(await headers());
 
   return (
     <div className="bg-[var(--bg-primary)] text-[var(--text-primary)] min-h-[100dvh] flex flex-col">
@@ -126,6 +136,10 @@ export default async function Page() {
         <DeskHero brief={brief} />
 
         <div className={`${HOME_CONTAINER} flex flex-col gap-24 pb-24 pt-20`}>
+          <SectionErrorBoundary>
+            <DeskTours plates={plates} transfer={transfer} stay={stay} total={catalogSummary?.total ?? null} />
+          </SectionErrorBoundary>
+
           <section className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:gap-14" aria-label="Обстановка сегодня">
             <div className="lg:col-span-7">
               <DeskPlanChanges changes={brief.changes} feedCount={brief.svodka?.safety?.feedCount ?? null} trusted={brief.safetyTrusted} />
@@ -135,21 +149,24 @@ export default async function Page() {
             </div>
           </section>
 
-          <SectionErrorBoundary>
-            <DeskTours plates={plates} transfer={transfer} stay={stay} total={catalogSummary?.total ?? null} />
-          </SectionErrorBoundary>
-
           <DeskHelp />
 
           {/* О платформе и дороги в остальные разделы (владелец 30.09). */}
           <DeskAbout counts={counts} />
+
         </div>
       </main>
+      {/* Сыщик 23.11: гид вне <main>, короткий список. На телефоне подвал
+          главной скрыт (hidden md:block, issue #43), поэтому блок здесь
+          виден на всех ширинах; в подвале главной его не дублируем. */}
+      <div className="ds-page px-4 pb-10">
+        <KamchatkaGuide variant="full" />
+      </div>
       {/* Футер — только desktop (CLAUDE.md §2); на мобильном — своя нижняя навигация v8 */}
       {/* hidden md:block: это дерево получает и телефон с неопознанным UA, а
           футер из десятков ссылок на телефоне — 2000 пикселей (#43). */}
       <div className="hidden md:block">
-        <Footer />
+        <Footer showGuide={false} newsChannel={newsChannel} />
       </div>
       {/* §2/§10.09 (issue #1839): это дерево рендерится не только настоящему
           десктопу, но и любому UA, который серверная эвристика выше не

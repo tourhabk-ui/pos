@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { storefrontState } from '@/lib/tours/public-visibility';
 import { StorefrontBadge } from '@/components/operator/StorefrontBadge';
+import { TOUR_REVIEW_LABELS, type TourReviewMark } from '@/lib/tours/moderation';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -27,6 +28,8 @@ interface Tour {
   is_published: boolean;
   /** Ответ шлюза каталога (publicTourSql) — видит ли тур турист (#2642). */
   on_storefront: boolean;
+  /** Проверка администратором: ждёт, возвращён или «не прочитано»; нет метки — проверки нет. */
+  review?: TourReviewMark | null;
   tour_image: string | null;
   photos: string[] | null;
   rating: string | null;
@@ -218,7 +221,7 @@ export default function ToursManagementClient() {
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>Мои туры</h1>
+          <h1 className="text-2xl font-semibold" style={{ color: 'var(--text-primary)' }}>Мои туры</h1>
           <p className="text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
             Всего: {total}
           </p>
@@ -324,7 +327,17 @@ export default function ToursManagementClient() {
                       </div>
                     </div>
 
-                    <StorefrontBadge state={state} />
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      {tour.review && (
+                        <span className={`ds-badge shrink-0 ${tour.review === 'rejected'
+                          ? 'bg-[var(--danger)]/10 text-[var(--danger)]'
+                          : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}
+                        >
+                          {TOUR_REVIEW_LABELS[tour.review]}
+                        </span>
+                      )}
+                      <StorefrontBadge state={state} />
+                    </div>
                   </div>
 
                   {/* Stats row */}
@@ -445,7 +458,7 @@ export default function ToursManagementClient() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
           <div className="w-full max-w-lg ds-card rounded-xl p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h2 className="font-playfair text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+              <h2 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
                 Импорт тура из PDF
               </h2>
               <button onClick={() => setPdfOpen(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors">
@@ -533,7 +546,7 @@ export default function ToursManagementClient() {
                 </div>
 
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Тур будет создан черновиком: туристы его не увидят, пока в редакторе не отмечено «Опубликован». Там же уточните детали и координаты.
+                  Тур будет создан черновиком: туристы его не увидят, пока вы не отправите его на проверку в редакторе и администратор не одобрит. Там же уточните детали и координаты.
                 </p>
 
                 <div className="flex gap-2">

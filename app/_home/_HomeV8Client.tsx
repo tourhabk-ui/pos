@@ -13,12 +13,16 @@
  * Данные приходят из серверного data-слоя (app/_home/data.ts).
  */
 
+import { PlanEntryLink } from '@/components/planner/PlanEntryLink';
+import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Waves, Droplets, Sun, Moon, Phone, X, ChevronDown, MapPin, User, Mountain, Footprints, CalendarDays, Navigation, Radar, ClipboardCheck, LifeBuoy, Compass, Camera, Fish, Map as MapIcon, CalendarX, Clock, Pause, Play, CloudSun, Bus, Ticket, BedDouble, Car, type LucideIcon } from 'lucide-react';
+import { Waves, Droplets, Sun, Moon, Phone, X, ChevronDown, MapPin, User, Mountain, Footprints, CalendarDays, Navigation, Radar, ClipboardCheck, LifeBuoy, Compass, Camera, Fish, Map as MapIcon, CalendarX, Clock, Pause, Play, Bus, Ticket, BedDouble, Car, type LucideIcon } from 'lucide-react';
 import BottomNav from '@/components/shared/BottomNav';
 import { HeroKuzmichChats } from '@/components/homepage/HeroKuzmichChats';
+import { HomeWeatherStrip } from '@/components/homepage/HomeWeatherStrip';
+import type { HomeWeather } from '@/lib/weather/home-widget-types';
 
 // P0-3b: реализации радара/ленты/пульса переехали в components/safety/LiveStatus.
 // Реэкспорт — обратная совместимость импортов (home-alerts-ticker.test.ts и
@@ -33,11 +37,12 @@ import { EMERGENCY_NUMBERS } from '@/lib/safety/emergency-numbers';
 import { INTENT_CHIPS } from '@/lib/home/intent-chips';
 import { safetyPill } from '@/lib/home/safety-pill';
 import { photoSrc } from '@/lib/images/variant';
+import { PlatePhoto } from '@/components/media/PlatePhoto';
 import { BEAR_PHOTOS, type CreditedPhoto } from '@/lib/media/wildlife-photos';
 import {
-  dataFreshness, freshnessDot, freshnessShort,
+  dataFreshness, freshnessShort,
 } from '@/lib/home/data-freshness';
-import { plateFacts } from '@/lib/home/plate-facts';
+import { plateFacts, HOME_PLATES_ORDER_NOTE, HOME_TOURS_PHOTO_NOTE } from '@/lib/home/plate-facts';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { AVAILABILITY_LABEL } from '@/lib/tours/catalog-availability';
 import EmergencyAction from '@/components/shared/EmergencyAction';
@@ -51,6 +56,9 @@ import { withTransferPlate, isTransferPlate } from '@/lib/home/transfer-plate';
 import { withStayPlate, isStayPlate } from '@/lib/home/stay-plate';
 import { sessionState } from '@/lib/auth/session-state';
 import { HeroBackdrop } from '@/components/homepage/HeroBackdrop';
+import { PlaceSwipeDeck } from '@/components/places/PlaceSwipeDeck';
+import { LiveFreshnessDot } from '@/components/ui/LiveFreshnessDot';
+import { useNow } from '@/hooks/use-now';
 import { geolocationOnce } from '@/lib/geo/current-position';
 
 
@@ -97,8 +105,9 @@ interface ActiveTrip {
   progress: { day: number | null; total: number | null; phase: 'before' | 'during' | 'after' | 'unknown' };
 }
 
-export default function HomeV8Client({ data }: { data: HomeV8Data }) {
+export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weather: HomeWeather }) {
   const { safety, seismic, radar, plates, explore, feed, stats } = data;
+  const rentalDoor = data.rentalDoor !== false;
   // Все туры витрины — одной лентой. Крупной карточки первого тура над ней
   // больше нет (владелец 30.09: «Туры сезона … ниже дублируются туры, наверное
   // этот блок лишний»): крупно «Зимняя рыбалка: февраль — апрель», а сразу под
@@ -146,7 +155,10 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
   // Свежесть источника — отдельно от состояния. «Спокойно» по позавчерашним
   // данным и «спокойно» по свежим — разные утверждения, и человек должен
   // видеть, какое из них ему показали.
-  const fresh = dataFreshness({ updatedAt: safety.updatedAt, source: 'safety' });
+  // «Сейчас» тикает раз в полминуты (12.11): «3 мин назад» на плитке «Радар»
+  // идёт само, а данные, состарившиеся при открытой странице, честно желтеют.
+  const now = useNow();
+  const fresh = dataFreshness({ updatedAt: safety.updatedAt, source: 'safety', now });
   // Состояние обстановки словом. Дроби нет: районного статуса в базе не
   // существует, а знаменатель по 763 точкам читается как шум — см. safety-pill.
   // Свежесть передаётся внутрь (аудит 24.09, #44): «Спокойно» в шапке при
@@ -244,6 +256,7 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
           comment: interests.length ? `Интересы: ${interests.join(', ')}` : undefined,
           source_url: typeof window !== 'undefined' ? window.location.pathname : undefined,
           pd_consent: true,
+          pd_consent_purpose: 'operators',
         }),
       });
       if (!res.ok) throw new Error('fail');
@@ -434,10 +447,10 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
           {/* «Своя поездка» (владелец 25.09: «сегодня сам, завтра с оператором,
               потом отдых — на всё время на Камчатке»). Обещание подписи
               держит движок: день плана несёт род (lib/planner/day-mode). */}
-          <Link href="/planner" className="qt qt-plan" aria-label="Своя поездка по дням: дни самостоятельно, туры операторов и отдых на всё время на Камчатке">
+          <PlanEntryLink className="qt qt-plan" aria-label="Своя поездка по дням: дни самостоятельно, туры операторов и отдых на всё время на Камчатке">
             <span className="qt-ic"><CalendarDays size={19} strokeWidth={1.8} aria-hidden /></span>
             <span className="qt-tx"><b>Своя поездка</b><span>сам, тур, отдых</span></span>
-          </Link>
+          </PlanEntryLink>
           {/* Радар — дверь на сам радар (владелец 26.09, вечер: «по кнопке
               радар должен открываться наш радар»). Утром того же дня плитка
               раскрывала сводку, а на радар вела ссылка внутри сводки — лишний
@@ -450,12 +463,8 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
           >
             <span className="qt-ic">
               <Radar size={19} strokeWidth={1.8} aria-hidden />
-              <i
-                className="qt-badge"
-                style={freshnessDot(fresh.state)
-                  ? { background: freshnessDot(fresh.state) as string }
-                  : { border: '1px solid var(--text-muted)', background: 'var(--bg-card)' }}
-              />
+              {/* Пульс — только у свежих данных; возраст ниже идёт сам (12.11). */}
+              <LiveFreshnessDot className="qt-badge" state={fresh.state} />
             </span>
             <span className="qt-tx">
               <b>Радар</b>
@@ -464,6 +473,12 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
               <span className="qt-st" suppressHydrationWarning>{freshnessShort(fresh)}</span>
             </span>
           </Link>
+          {/* Погода (владелец 23.10: «между кнопками своя поездка и радар ниже
+              нужно добавить длинный стильный виджет с погодой, при нажатии
+              переход на страницу погоды»). Во всю ширину сетки, между рядом
+              инструментов и рядом разделов; та же сцена и тот же прогноз, что у
+              /weather — components/homepage/HomeWeatherStrip. */}
+          <HomeWeatherStrip initial={weather} />
           {/* Туры (владелец 09.10: «туры тогда тоже сделай кнопкой») — дверь в
               витрину /catalog, как «Туры» нижнего меню. Вторым рядом с
               «Трансфером»: ряд инструментов стал сеткой 2×2 вместо третьей
@@ -494,11 +509,15 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
           {/* Прокат (владелец 23.10: «и кнопку на главную прокат добавляем») —
               дверь в /car-rental: машина без водителя, цена за сутки за машину
               (схема 1317). Четыре двери одним рядом по четверти ширины: пятая
-              плитка новым рядом съела бы первый экран (владелец 25.09). */}
-          <Link href="/car-rental" className="qt qt-rental" aria-label="Прокат автомобилей: машина без водителя, цена за сутки за машину">
-            <span className="qt-ic"><Car size={19} strokeWidth={1.8} aria-hidden /></span>
-            <span className="qt-tx"><b>Прокат</b><span>без водителя</span></span>
-          </Link>
+              плитка новым рядом съела бы первый экран (владелец 25.09). Пока
+              прокат на сайте на паузе (lib/rental/site-pause), двери нет, а
+              три оставшиеся встают по трети ряда (правило :has в стилях). */}
+          {rentalDoor && (
+            <Link href="/car-rental" className="qt qt-rental" aria-label="Прокат автомобилей: машина без водителя, цена за сутки за машину">
+              <span className="qt-ic"><Car size={19} strokeWidth={1.8} aria-hidden /></span>
+              <span className="qt-tx"><b>Прокат</b><span>без водителя</span></span>
+            </Link>
+          )}
         </nav>
 
         {/* ТУРЫ СЕЗОНА — сразу под рядом «Своя поездка / Радар» (26.09): тур с
@@ -510,6 +529,9 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
         {tours.length > 0 ? (
           <section className="fp-sec">
             <div className="shead"><h2>Туры сезона</h2><span className="line" /><Link className="all" href="/catalog">Все туры</Link></div>
+            {/* Правило отбора — словами на самой витрине (§0): туры без снимка
+                здесь не стоят, в каталоге они есть (lib/home/plate-facts). */}
+            <p className="snote">{HOME_TOURS_PHOTO_NOTE}</p>
             <div className="plates more-tours" ref={platesRef}>
               {(drift.looping ? [...cards, ...cards] : cards).map((p, k) => {
                 // Вторая половина — копия для бесшовной петли дрейфа: экранному
@@ -521,8 +543,8 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
                   // на место её не делим (lib/home/transfer-plate.ts).
                   return (
                     <figure className="plate transfer" key={clone ? `${p.id}-loop` : p.id} role={clone ? undefined : 'group'} aria-label={clone ? undefined : `Карточка ${i + 1} из ${cards.length}: трансфер`} aria-hidden={clone || undefined}>
-                      <Link href={p.href} tabIndex={-1} aria-hidden><div className="img" style={p.imageUrl ? { backgroundImage: `url('${photoSrc(p.imageUrl, 640)}')` } : undefined}>
-                        {!p.imageUrl && <span className="noimg" />}
+                      <Link href={p.href} tabIndex={-1} aria-hidden><div className="img">
+                        {p.imageUrl ? <PlatePhoto src={p.imageUrl} fallback={<span className="noimg" />} /> : <span className="noimg" />}
                       </div></Link>
                       <span className="kind"><Bus aria-hidden size={12} />Трансфер под заказ</span>
                       <div className="row"><b>{p.title}</b></div>
@@ -542,7 +564,7 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
                   // на карточке объекта (lib/home/stay-plate.ts).
                   return (
                     <figure className="plate transfer" key={clone ? `${p.id}-loop` : p.id} role={clone ? undefined : 'group'} aria-label={clone ? undefined : `Карточка ${i + 1} из ${cards.length}: жильё`} aria-hidden={clone || undefined}>
-                      <Link href={p.href} tabIndex={-1} aria-hidden><div className="img" style={{ backgroundImage: `url('${photoSrc(p.imageUrl, 640)}')` }} /></Link>
+                      <Link href={p.href} tabIndex={-1} aria-hidden><div className="img"><PlatePhoto src={p.imageUrl} fallback={<span className="noimg" />} /></div></Link>
                       <span className="kind"><BedDouble aria-hidden size={12} />Жильё</span>
                       <div className="row"><b>{p.title}</b></div>
                       {p.caption && <div className="cap">{p.caption}</div>}
@@ -560,8 +582,8 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
                 const pf = plateFacts(p);
                 return (
                   <figure className="plate" key={clone ? `${p.id}-loop` : p.id} role={clone ? undefined : 'group'} aria-label={clone ? undefined : `Карточка ${i + 1} из ${cards.length}: тур`} aria-hidden={clone || undefined}>
-                    <Link href={href} tabIndex={-1} aria-hidden><div className="img" style={p.imageUrl ? { backgroundImage: `url('${photoSrc(p.imageUrl, 640)}')` } : undefined}>
-                      {!p.imageUrl && <span className="noimg" />}
+                    <Link href={href} tabIndex={-1} aria-hidden><div className="img">
+                      {p.imageUrl ? <PlatePhoto src={p.imageUrl} fallback={<span className="noimg" />} /> : <span className="noimg" />}
                       {/* Длительность — стеклянным чипом на фото (владелец 20.10):
                           видна до чтения текста. Ссылка-обёртка aria-hidden,
                           поэтому та же длительность есть ниже для чтеца. */}
@@ -603,6 +625,8 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
                 )}
               </div>
             )}
+            {/* Правило порядка — словами под лентой (правило 1в, 29.10). */}
+            <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">{HOME_PLATES_ORDER_NOTE}</p>
             {intentChips}
             {feed.length > 0 && (
               <div className="arrivals">
@@ -749,15 +773,8 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
             </a>
           </nav>
 
-          {/* Погода по местам (08.10, решение владельца): прогноз на неделю и
-              предупреждения Росгидромета — то, что смотрят перед выходом.
-              Строкой под сеткой, а не пятой плиткой: сетка 2×2 держит четыре
-              (владелец 25.09: «место жалко на главной»). */}
-          <Link className="wx-go" href="/weather" aria-label="Погода по местам маршрутов: прогноз на 7 дней и предупреждения Росгидромета">
-            <CloudSun size={16} strokeWidth={1.8} aria-hidden />
-            <span>Погода по местам на 7 дней</span>
-            <span aria-hidden>→</span>
-          </Link>
+          {/* Строка «Погода по местам на 7 дней» снята 23.10: вход на /weather —
+              виджет погоды в первом ряду инструментов (HomeWeatherStrip). */}
 
         </section>
 
@@ -769,42 +786,15 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
         {explore.length > 0 && (
           <section className="explore-sec">
             <div className="shead"><h2>Исследовать</h2><span className="line" /><Link className="all" href="/routes?kind=place">Все места</Link></div>
-            <div className="plates explore">
-              {explore.map((pl, i) => (
-                <Link key={pl.id} href={`/places/${pl.urlSlug ?? pl.id}`} className="plate place" aria-label={`${pl.title}, место ${i + 1} из ${explore.length}`}>
-                  <div className="img" style={pl.imageUrl ? { backgroundImage: `url('${photoSrc(pl.imageUrl, 640)}')` } : undefined}>
-                    {!pl.imageUrl && <span className="noimg" />}
-                  </div>
-                  <span className="kind">{pl.typeLabel}</span>
-                  <div className="row"><b>{pl.title}</b></div>
-                  {pl.description && <div className="cap">{pl.description}</div>}
-                </Link>
-              ))}
-            </div>
+            {/* Колода мест (12.11, «Свайп мест»): листается пальцем и кнопками,
+                тап открывает карточку места; цены и брони здесь нет (§9). */}
+            <PlaceSwipeDeck places={explore} />
           </section>
         )}
 
-        {/* III. КУЗЬМИЧ */}
-        <section>
-          <div className="shead"><h2>Проводник Кузьмич</h2><span className="line" /></div>
-          <div className="guide">
-            <div className="gtop">
-              <img
-                className="face"
-                src="/images/kuzmich/portrait-192.webp"
-                srcSet="/images/kuzmich/portrait-96.webp 96w, /images/kuzmich/portrait-192.webp 192w, /images/kuzmich/portrait-384.webp 384w"
-                sizes="72px"
-                width={72}
-                height={72}
-                alt="Кузьмич"
-                loading="lazy"
-                decoding="async"
-              />
-              <q>Скажите, что хотите увидеть — соберу маршрут по реальным статусам и передам оператору.</q>
-            </div>
-            <div className="sig"><span className="caps">Кузьмич</span><span className="dot" /><span className="mono">по данным, не по слухам</span></div>
-          </div>
-        </section>
+        {/* Блока «Проводник Кузьмич» больше нет (владелец 23.10: «да убери,
+            есть в нижней панели мишка»): Кузьмич встречает медальоном
+            таб-бара, а его чаты — в герое под «Поделиться». */}
 
         {/* V. ЦИФРЫ */}
         <section>
@@ -819,9 +809,9 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
         </section>
 
         {/* Сбор поездки — действие Кузьмича, а не отдельная секция-двойник.
-            Заголовок «Собрать поездку» снят: он повторял то, что уже обещает
-            блок проводника выше, и добавлял главной ещё один вход в то же
-            самое. Форма и её POST /api/leads остались нетронутыми, ссылка
+            Заголовок «Собрать поездку» снят: он повторял то, что обещал
+            блок проводника (снят 23.10), и добавлял главной ещё один вход в
+            то же самое. Форма и её POST /api/leads остались нетронутыми, ссылка
             Чаты Кузьмича — в герое, под «Поделиться». */}
         <section ref={leadRef} id="lead" className="sub">
           <div className={`lead${sent ? ' sent' : ''}`}>
@@ -847,7 +837,7 @@ export default function HomeV8Client({ data }: { data: HomeV8Data }) {
               </div>
             </div>
             <div className="fine">
-              <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-home" />
+              <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-home" purpose="operators" />
             </div>
             {err && <div className="err" role="alert">{err}</div>}
             <div className="fine">Данные уходят только операторам по вашему запросу. Без спама.</div>
@@ -968,6 +958,12 @@ function EmergencyPanel({ open, onClose }: { open: boolean; onClose: () => void 
     );
   }, [open]);
 
+  // Панель на весь экран — модальная: фокус внутрь (экранный диктор сразу
+  // читает «Экстренная помощь»), Tab не уходит на главную под ней, Escape
+  // закрывает, фокус возвращается на кнопку SOS (hooks/use-modal-dialog).
+  const panelRef = useRef<HTMLDivElement>(null);
+  useModalDialog(panelRef, onClose, () => true, open);
+
   if (!open) return null;
 
   const coordText = coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : '';
@@ -980,7 +976,7 @@ function EmergencyPanel({ open, onClose }: { open: boolean; onClose: () => void 
   const smsBody = coords ? `SOS. Нужна помощь. Мои координаты: ${coordText}` : 'SOS. Нужна помощь.';
 
   return (
-    <div className="emg" role="dialog" aria-label="Экстренная помощь">
+    <div ref={panelRef} className="emg" role="dialog" aria-modal="true" aria-label="Экстренная помощь">
       <div className="emg-top">
         <b>Экстренная помощь</b>
         <button className="emg-x" onClick={onClose} aria-label="Закрыть"><X size={20} strokeWidth={2.2} /></button>
@@ -1185,12 +1181,13 @@ const CSS = `
 .v7 .hero-kick{margin-bottom:10px;font:600 12px/1.4 var(--fm);letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.85)}
 .v7 .hero-photo .sub{margin-top:12px;font:500 14px/1.55 var(--font-outfit),system-ui,sans-serif;color:rgba(255,255,255,.92);max-width:34ch}
 .v7 .hero-photo .kvert{margin-top:14px;display:inline-flex;align-items:center;gap:8px;font:400 9.5px/1 var(--fm);letter-spacing:.08em;color:rgba(255,255,255,.85)}
-.v7 .hero-photo .kvert i{width:7px;height:7px;border-radius:50%}
+.v7 .hero-photo .kvert i{width:7px;height:7px;border-radius:50%;transition:background-color .6s ease}
 /* Первый блок встаёт на растворяющийся низ фото — место, где раньше лежала
    строка поиска (снята 25.09). */
 .v7 nav.qt-top{position:relative;z-index:2;margin:-16px 0 0}
 .v7 section.fp-sec{margin-top:12px}
 .v7 .fp-sec .shead{margin-bottom:8px}
+.v7 .fp-sec .snote{margin:-2px 0 10px;font:400 12px/1.4 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
 /* Чипы — ОДИН ряд плиток (владелец 25.09: «занимают 2 строчки, не
    экономно»). Иконка над подписью: в ширину телефона 360px пилюли в строку не
    входят, а столбиком входят — 56px вместо двух рядов по 44. Колонок столько,
@@ -1205,6 +1202,8 @@ const CSS = `
 .v7 .qtools > .qt{grid-column:span 6}
 .v7 .qtools > .qt-tours,.v7 .qtools > .qt-transfer,.v7 .qtools > .qt-stay,.v7 .qtools > .qt-rental{grid-column:span 3;flex-direction:column;justify-content:center;text-align:center;gap:5px;padding:9px 6px}
 .v7 .qt-tours .qt-tx,.v7 .qt-transfer .qt-tx,.v7 .qt-stay .qt-tx,.v7 .qt-rental .qt-tx{align-items:center;max-width:100%}
+/* Прокат на паузе (lib/rental/site-pause): двери «Прокат» нет — три оставшиеся по трети ряда, без дыры на месте четвёртой. Браузер без :has оставит четверти — дыра, но не поломка. */
+.v7 .qtools:not(:has(> .qt-rental)) > .qt-tours,.v7 .qtools:not(:has(> .qt-rental)) > .qt-transfer,.v7 .qtools:not(:has(> .qt-rental)) > .qt-stay{grid-column:span 4}
 .v7 .qt{min-height:64px;min-width:0;display:flex;align-items:center;gap:8px;padding:8px;border-radius:16px;text-decoration:none;background:var(--bg-card);border:1px solid var(--border);transition:transform .13s ease,background .2s ease}
 .v7 .qt:hover{background:var(--bg-hover)}
 .v7 .qt:active{transform:scale(.98)}
@@ -1238,6 +1237,33 @@ const CSS = `
 .v7 nav.qt-top .qt-tx > span{font-size:11px}
 .v7 nav.qt-top .qt-plan .qt-tx > span,.v7 nav.qt-top .qt-tours .qt-tx > span,.v7 nav.qt-top .qt-transfer .qt-tx > span,.v7 nav.qt-top .qt-stay .qt-tx > span,.v7 nav.qt-top .qt-rental .qt-tx > span{display:none}
 .v7 nav.qt-top .qt-badge{width:9px;height:9px}
+/* Погода (23.10): длинная плитка во всю ширину сетки, ведёт на /weather.
+   С вечера 23.10 — стекло, как у соседних плиток («из-за виджета погоды
+   теряется всё остальное»): прежняя сцена неба в 98 px была самым ярким
+   пятном экрана и перекрикивала двери ниже. Колодец знака — как у плиток
+   ряда, температура — крупной лёгкой цифрой, место и ветер — строкой под
+   небом, дни — колонками справа; на узкой плитке остаются два дня, а не
+   половина третьего. Предупреждение — полосой снизу с кромкой --warning,
+   текст переносится, а не обрезается. */
+.v7 nav.qt-top > .hw{grid-column:1 / -1;container-type:inline-size;display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:52px;margin:0;padding:6px 10px 6px 6px;border-radius:14px;border:1px solid var(--border);background:color-mix(in srgb,var(--bg-card) 78%,transparent);-webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%);color:var(--text-primary);text-decoration:none;overflow:hidden;transition:transform .13s ease}
+.v7 nav.qt-top > .hw:active{transform:scale(.985)}
+.v7 nav.qt-top > .hw:focus-visible{outline:2px solid var(--ocean);outline-offset:2px}
+.v7 .hw-row{display:flex;align-items:center;gap:8px;min-width:0}
+.v7 .hw-ic{flex:none;width:28px;height:28px;border-radius:9px;display:grid;place-items:center;color:var(--ocean);background:color-mix(in srgb,var(--ocean) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ocean) 18%,transparent)}
+.v7 .hw-temp{flex:none;font:400 24px/1 var(--font-outfit),system-ui,sans-serif;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.v7 .hw-mid{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+.v7 .hw-mid b{font-size:13px;font-weight:600;line-height:1.25}
+.v7 .hw-mid > span{font-size:11.5px;line-height:1.3;color:var(--text-secondary)}
+.v7 .hw-nw{white-space:nowrap}
+.v7 .hw-days{display:flex;gap:2px;flex:none}
+.v7 .hw-day{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:30px}
+.v7 .hw-day i{font-style:normal;font-size:11px;line-height:1.2;color:var(--text-secondary)}
+.v7 .hw-day b{font-size:12px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+.v7 .hw-warn{display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;row-gap:1px;margin:0 -10px -6px -6px;padding:5px 10px 6px 12px;border-top:1px solid var(--border);background:color-mix(in srgb,var(--warning) 9%,transparent);box-shadow:inset 3px 0 0 var(--warning);font-size:12px;font-weight:600;line-height:1.3}
+.v7 .hw-warn svg{flex:none;color:var(--warning)}
+.v7 .hw-warn-n{font-weight:500;color:var(--text-secondary)}
+@container (max-width:330px){.v7 .hw-day:nth-child(3){display:none}}
+@media (prefers-reduced-motion:reduce){.v7 nav.qt-top > .hw{transition:none}.v7 nav.qt-top > .hw:active{transform:none}}
 @media (prefers-reduced-motion: reduce){.v7 .qt:active{transform:none}}
 /* Самые узкие телефоны (320px): подписи чипов и плиток не входят — чуть мельче, а не многоточие. Стоит ПОСЛЕ правил .qt, иначе те перекрывают. */
 @media (max-width:340px){.v7 .hero-chips{gap:4px}.v7 .hchip{font-size:9.5px}.v7 .qtools{gap:6px}.v7 .qt{gap:6px;padding:8px 6px}.v7 .qt-ic{width:32px;height:32px;border-radius:10px}.v7 .qt-tx b{font-size:11.5px}.v7 .qt-tx > span{font-size:9.5px}}
@@ -1307,7 +1333,6 @@ const CSS = `
 .v7 .plate.place .row{padding-top:5px}
 .v7 .plate.place .cap{display:-webkit-box;-webkit-line-clamp:3;line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .v7 .stools{margin:0}
-.v7 .wx-go{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:8px;font:600 11.5px/1 var(--font-outfit),system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--ocean);text-decoration:none}
 /* Регистрация в МЧС — тёплая подложка (--warning): просьба, не тревога (--danger только SOS). */
 .v7 .mchsline{background:color-mix(in srgb,var(--warning) 10%,var(--bg-card));border-color:color-mix(in srgb,var(--warning) 30%,transparent)}
 .v7 .mchsline .qt-ic{color:color-mix(in srgb,var(--warning) 80%,var(--text-primary));background:color-mix(in srgb,var(--warning) 16%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warning) 28%,transparent)}
@@ -1342,6 +1367,7 @@ const CSS = `
    поэтому им эта привязка ничего не меняет. */
 .v7 .plate .img{position:relative;aspect-ratio:4/3;overflow:hidden;background:var(--bg-hover) center top/cover no-repeat}
 .v7 .plate .img::after{content:"";position:absolute;inset:7px;border:1px solid rgba(244,244,240,.35);pointer-events:none}
+.v7 .plate .plate-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 .v7 .plate .noimg{position:absolute;inset:0;background:linear-gradient(180deg,#7C9E88,#2E5140)}
 .v7 .plate .row{display:flex;align-items:baseline;gap:10px;padding:11px 12px 0}
 .v7 .plate .row b{font:600 13px/1.25 var(--font-playfair),Georgia,serif;letter-spacing:-.015em}
@@ -1362,31 +1388,6 @@ const CSS = `
 .v7 .arrivals{margin-top:18px;border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);padding-top:11px;display:flex;gap:10px;align-items:baseline}
 .v7 .arrivals .k{font:600 8.5px/1 var(--font-outfit),system-ui,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:var(--text-muted);flex:none}
 .v7 .arrivals .t{font:500 11.5px/1.5 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
-/* проводник */
-.v7 .guide{border-left:2px solid var(--success);padding:2px 0 2px 18px}
-.v7 .guide .gtop{display:flex;align-items:flex-start;gap:16px}
-/* Медальон-гравюра: у Кузьмича не было лица — секция была цитатой без говорящего.
-   Кремовый круг вшит в сам PNG, поэтому подложка не нужна ни в одной теме. */
-.v7 .guide .face{width:72px;height:72px;flex:none;border-radius:50%;object-fit:cover}
-.v7 .guide q{display:block;font:500 15px/1.5 var(--font-playfair),Georgia,serif;letter-spacing:-.01em;quotes:"«" "»"}
-.v7 .guide .sig{margin-top:10px;margin-bottom:14px;display:flex;align-items:center;gap:10px}
-.v7 .guide .sig .caps{font:600 10px/1 var(--font-outfit),system-ui,sans-serif;letter-spacing:.22em;text-transform:uppercase;color:var(--text-secondary)}
-.v7 .guide .sig .dot{width:4px;height:4px;border-radius:50%;background:var(--text-muted)}
-.v7 .guide .sig .mono{font:400 9px/1 var(--fm);color:var(--text-muted)}
-.v7 .guide .acts{margin-top:16px;display:flex;flex-direction:column;gap:10px;align-items:stretch}
-/* Одна система вместо трёх разных стилей: главная кнопка сайта на всю
-   ширину, под ней — две равные кнопки мессенджеров с официальными знаками.
-   Цели не ниже 48px. */
-.v7 .guide .acts a{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}
-.v7 .guide .acts a.ask-site{min-height:52px;padding:0 20px;border-radius:14px;background:var(--accent);color:var(--on-accent);font:700 15px/1 var(--font-outfit),system-ui,sans-serif;letter-spacing:.01em;box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 32%,transparent);transition:background .15s,transform .15s}
-.v7 .guide .acts a.ask-site:active{transform:scale(.99)}
-.v7 .guide .messengers{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.v7 .guide .acts a.msg{min-height:48px;padding:0 12px;gap:8px;border:1px solid var(--border-strong);border-radius:14px;background:var(--bg-card);color:var(--text-primary);font:600 14px/1 var(--font-outfit),system-ui,sans-serif;transition:border-color .15s,background .15s}
-.v7 .guide .acts a.msg svg{flex:none;display:block}
-@media (hover:hover){
-  .v7 .guide .acts a.ask-site:hover{background:var(--accent-hover)}
-  .v7 .guide .acts a.msg:hover{background:var(--bg-hover)}
-}
 /* цифры */
 .v7 .dataline{display:flex;overflow-x:auto;scrollbar-width:none}
 .v7 .dataline::-webkit-scrollbar{display:none}
@@ -1495,7 +1496,6 @@ const CSS = `
   /* Узкие по смыслу блоки — комфортная центрированная ширина, не весь экран */
   .v7 .hero-chips{max-width:760px;margin-left:auto;margin-right:auto}
   .v7 .qtools,.v7 .alerts-now{max-width:640px;margin-left:auto;margin-right:auto}
-  .v7 .guide{max-width:760px;margin-left:auto;margin-right:auto}
   .v7 .lead{max-width:680px;margin-left:auto;margin-right:auto}
   .v7 .lead .field2{flex-direction:row;flex-wrap:wrap}
   .v7 .lead .lfield{flex:1;min-width:200px}

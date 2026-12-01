@@ -8,10 +8,11 @@ import {
   type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core';
 import { Phone, AlertTriangle } from 'lucide-react';
-import { MANUAL_LEAD_STATUSES, type LeadStatus } from '@/lib/types/statuses';
+import { LEAD_CLIENT_CANCELLED, MANUAL_LEAD_STATUSES, type LeadStatus } from '@/lib/types/statuses';
 import { LEADS_PAGE_MAX, leadsPageUrl } from '@/lib/leads/list-page';
 import { Sensitive } from '@/components/admin/shared/Sensitive';
 import { STATUS_META, ScoreBadge, formatDate, type Lead } from './_LeadsClient';
+import { LeadOriginLine } from '@/components/leads/LeadOriginLine';
 
 /**
  * Канбан — только для 5 ручных статусов (те же, что на кнопках карточки и
@@ -51,7 +52,9 @@ export const OPERATOR_COLUMNS: readonly KanbanColumnSpec[] = [
   { key: 'contacted', members: ['contacted', 'proposal_sent', 'awaiting_confirm'] },
   { key: 'qualified', members: ['qualified'] },
   { key: 'converted', members: ['converted'] },
-  { key: 'lost',      members: ['lost'] },
+  // Отменённая клиентом (1427) лежит рядом с отказом: на карточке — точный
+  // статус, а перенос из неё выключен — вернуть её в работу нельзя.
+  { key: 'lost',      members: ['lost', 'cancelled'] },
 ];
 
 /**
@@ -101,7 +104,7 @@ function KanbanCard({ lead, columnKey, href }: { lead: Lead; columnKey: LeadStat
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: lead.id,
     data: { lead },
-    disabled: lead.status === 'ai_processing',
+    disabled: lead.status === 'ai_processing' || lead.status === LEAD_CLIENT_CANCELLED,
   });
   const exactStatus = lead.status !== columnKey ? STATUS_META[lead.status] : null;
   const interests = lead.source_data?.interests ?? [];
@@ -130,10 +133,16 @@ function KanbanCard({ lead, columnKey, href }: { lead: Lead; columnKey: LeadStat
       {exactStatus && (
         <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${exactStatus.color}`}>{exactStatus.label}</span>
       )}
+      {lead.contact_hidden ? (
+        // Заявка без адресата, кабинетом не взята (14.11): контактов в ответе нет.
+        <div data-contact-hidden className="mt-1 text-xs text-[var(--text-secondary)]">Контакты — после взятия заявки</div>
+      ) : (
       <div className="flex items-center gap-1 mt-1 text-xs text-[var(--text-secondary)]">
         <Phone size={11} />
         <Sensitive>{lead.phone}</Sensitive>
       </div>
+      )}
+      <LeadOriginLine origin={lead.origin} className="mt-1 text-[11px] text-[var(--text-muted)]" />
       {interests.length > 0 && (
         <div className="flex flex-wrap gap-1 mt-2">
           {interests.slice(0, 3).map(i => (

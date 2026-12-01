@@ -20,6 +20,9 @@ import { loadSchemaModel } from '@/lib/agents/evo/schema-model';
 import { scanSourceAgainstSchema, schemaMismatchToIssue } from '@/lib/agents/evo/schema-lens';
 import { findOrphanHubPages, findPostWithoutClientUsage, findUnattributedAffiliateLinks, hubLayoutPaths, navModulePaths } from '@/lib/agents/evo/structural-scan';
 import { paymentAvailability } from '@/lib/payments/availability';
+import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { scanKuzmichStall } from '@/lib/agents/evo/kuzmich-stall-lens';
+import { CONNECTION_ABORT_SQL } from '@/lib/server-errors/connection-abort';
 
 export interface GrowthIssue {
   // 'compliance' — требования закона (маркировка рекламы, 152-ФЗ): не баг и не
@@ -47,6 +50,13 @@ export interface GrowthIssue {
    * выносит наружу только 'suggested' — иначе находка не дойдёт до Issues.
    */
   status?: 'open' | 'suggested';
+  /**
+   * Когда событие видели последним (ISO). Есть только у находок о событиях
+   * прода (`scanProdErrors`): у них «повторилось после починки» — новый факт,
+   * а не дубль. Принятая находка, закрытая раньше этого момента, повтор не
+   * глушит (см. persistGrowthIssues).
+   */
+  last_seen_at?: string;
 }
 
 /**
@@ -159,10 +169,13 @@ const AI_EXCLUDED_FILES = new Set([
 /**
  * Security issues которые приняты осознанно — не баг, а архитектурное решение.
  * Evo не должен их репортить каждый скан.
+ *
+ * Пусто с 07.11: единственная запись — `app/api/webhook/route.ts` (выкат по
+ * вебхуку GitHub через exec) — удалена вместе с роутом. Выкат давно идёт
+ * через deploy.yml, а роут, которого нет в реестре публичных API, Edge
+ * закрывал на входе (аудит 15.10, P1-26).
  */
-const ACCEPTED_RISKS = new Set([
-  'app/api/webhook/route.ts',         // exec() защищён HMAC-SHA256, команда захардкожена
-]);
+const ACCEPTED_RISKS = new Set<string>([]);
 
 /**
  * Подтверждённые мёртвые модули (0 импортов). Список — ручной, поэтому
@@ -519,8 +532,7 @@ severity: critical = утечка данных/обход auth/инъекция/
 
 Исключённые файлы (проверены вручную, НЕ репорти):
 - lib/payments/tochka.ts — все секреты через process.env
-- lib/bookings/booking.service.ts — все SQL параметризованы ($1, $2)
-- app/api/webhook/route.ts — exec() защищён HMAC, команда захардкожена`;
+- lib/bookings/booking.service.ts — все SQL параметризованы ($1, $2)`;
 
 /** Пользовательское сообщение ревью — та же функция для прод-фоллбэка и раннера. */
 export function buildReviewUserMessage(fileBlocks: string[], learnedBlock: string): string {
@@ -650,20 +662,26 @@ const MAX_MOCK_FILES = 20;
  * Объектив агрегирует их за сутки и рождает детерминированные находки.
  * Заголовок СТАБИЛЕН (без счётчиков): дедуп находок идёт по file_path+title,
  * и «Прод 500: /api/x (17 за сутки)» плодил бы новую находку каждый день.
+ *
+ * Обрыв соединения (посетитель ушёл посреди ответа, стек целиком во
+ * внутренностях Node.js) находкой не становится: страница не падала, чинить
+ * нечего (слово владельца 19.11 «1», `lib/server-errors/connection-abort.ts`).
  */
 export function prodRouteToFile(route: string): string | undefined {
   if (!route.startsWith('/api/')) return undefined;
   return `app${route}/route.ts`;
 }
 
-async function scanProdErrors(): Promise<GrowthIssue[]> {
-  const { rows } = await pool.query<{ route: string | null; n: number; last_message: string | null; methods: string | null }>(
+export async function scanProdErrors(): Promise<GrowthIssue[]> {
+  const { rows } = await pool.query<{ route: string | null; n: number; last_message: string | null; methods: string | null; last_at: string | null }>(
     `SELECT metadata->>'route' AS route,
             COUNT(*)::int AS n,
             (ARRAY_AGG(metadata->>'message' ORDER BY created_at DESC))[1] AS last_message,
-            STRING_AGG(DISTINCT metadata->>'method', '/') AS methods
+            STRING_AGG(DISTINCT metadata->>'method', '/') AS methods,
+            to_char(MAX(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_at
      FROM ai_actions_log
      WHERE action_type = 'server_error' AND created_at > NOW() - INTERVAL '25 hours'
+       AND NOT ${CONNECTION_ABORT_SQL}
      GROUP BY 1 ORDER BY n DESC LIMIT 20`,
   );
   return rows
@@ -679,6 +697,7 @@ async function scanProdErrors(): Promise<GrowthIssue[]> {
         `Источник — журнал onRequestError (прод-факт, не чтение кода).`,
       suggestion: 'Воспроизвести по сообщению и починить причину; глушить catch-ем нельзя.',
       model: 'deterministic',
+      ...(r.last_at ? { last_seen_at: r.last_at } : {}),
     }));
 }
 
@@ -786,8 +805,26 @@ export function funnelSampleShortfall(c: FunnelCounts): string | null {
   return null;
 }
 
+/**
+ * Что знает о платформе судья воронки, помимо счётчиков.
+ *
+ * `paymentsAccepted` — принимает ли Ведар оплату сейчас
+ * (`lib/payments/accepting`). С 05.10 приём выключен решением владельца:
+ * турист платит исполнителю напрямую, и «броней 2, оплат 0» — следствие этого
+ * решения, а не поломка платёжного пути. Звено «бронь → оплата» тогда не
+ * судится вовсе: находка «брони есть, оплат нет» советовала проверять QR и
+ * вебхуки, которые выключены намеренно (перепись воронки 14.11 и страница
+ * «Трафик» админки). Включат оплату — звено снова судится само.
+ */
+export interface FunnelJudgeOptions {
+  paymentsAccepted: boolean;
+}
+
 /** Чистая: самое верхнее сломанное звено воронки → находка (или null). */
-export function pickFunnelFinding(c: FunnelCounts): GrowthIssue | null {
+export function pickFunnelFinding(
+  c: FunnelCounts,
+  opts: FunnelJudgeOptions = { paymentsAccepted: platformAcceptsPayments() },
+): GrowthIssue | null {
   const numbers =
     `За 7 суток: визитов ${c.visits}, просмотров тура ${c.tour_views}, ` +
     `начатых броней ${c.booking_starts}, заявок ${c.leads}, броней ${c.bookings}, оплат ${c.paid}; ` +
@@ -845,7 +882,7 @@ export function pickFunnelFinding(c: FunnelCounts): GrowthIssue | null {
       suggestion: 'Заявки обрабатывает человек: проверить статусы leads (новые / обработанные), срок ответа и доводится ли разговор до брони В СИСТЕМЕ. Бронь, оформленная вне платформы, здесь невидима — тогда её надо заводить рукой, иначе оплата и комиссия невозможны.',
     };
   }
-  if (c.bookings > 0 && c.paid === 0) {
+  if (c.bookings > 0 && c.paid === 0 && opts.paymentsAccepted) {
     return {
       ...base, severity: 'high',
       title: 'Воронка: брони есть, оплат нет',
@@ -1315,6 +1352,30 @@ async function scanStructural(): Promise<GrowthIssue[]> {
  * прода, но и с раннера GitHub — вставка обязана быть ОДНОЙ и той же
  * функцией, иначе дедуп/кап/разметка разойдутся между двумя источниками.
  */
+/**
+ * Есть ли уже такая находка — дубль, которую новый прогон не заводит.
+ *
+ * Отклонённая и проигнорированная дублем не считаются (их заводят заново).
+ * Принятая считается — кроме одного случая (26.11, разбор очереди): событие
+ * прода (`last_seen_at`, $3) случилось ПОСЛЕ того, как находку приняли и
+ * закрыли (`resolved_at`). До этого дня issue «Прод 500: /operators/[slug]»,
+ * закрытая как сделанная, глушила ту же ошибку навсегда: повтор после починки
+ * не доходил до трекера. Без `last_seen_at` (находки по коду) и без
+ * `resolved_at` принятая находка по-прежнему дубль.
+ */
+export const EXISTING_GROWTH_ISSUE_SQL = `
+  SELECT id FROM evo_growth_issues
+   WHERE status NOT IN ('rejected', 'ignored')
+     AND file_path IS NOT DISTINCT FROM $1
+     AND title = $2
+     AND NOT (
+       status = 'accepted'
+       AND resolved_at IS NOT NULL
+       AND $3::timestamptz IS NOT NULL
+       AND resolved_at < $3::timestamptz
+     )
+   LIMIT 1`;
+
 export async function persistGrowthIssues(scanId: string, issues: GrowthIssue[]): Promise<number> {
   let newIssues = 0;
   for (const issue of issues) {
@@ -1325,12 +1386,8 @@ export async function persistGrowthIssues(scanId: string, issues: GrowthIssue[])
     // сравнение через `=` не находило существующую запись, и такая находка
     // плодилась бы заново каждый прогон.
     const { rows: existing } = await pool.query<{ id: string }>(
-      `SELECT id FROM evo_growth_issues
-       WHERE status NOT IN ('rejected', 'ignored')
-         AND file_path IS NOT DISTINCT FROM $1
-         AND title = $2
-       LIMIT 1`,
-      [issue.file_path ?? null, issue.title],
+      EXISTING_GROWTH_ISSUE_SQL,
+      [issue.file_path ?? null, issue.title, issue.last_seen_at ?? null],
     );
 
     if (existing.length > 0) {
@@ -1446,6 +1503,7 @@ export async function runGrowthScan(scanType: string = 'full'): Promise<GrowthSc
     // чем платить. Переписи operator-reach и payment-config — в петле.
     issues.push(...(await lens(lenses, 'путь денег', scanMoneyPath, [] as GrowthIssue[])));
     issues.push(...(await lens(lenses, 'Кузьмич-евал', scanKuzmichEval, [] as GrowthIssue[])));
+    issues.push(...(await lens(lenses, 'Кузьмич застревает', scanKuzmichStall, [] as GrowthIssue[])));
     // Структурные объективы: сироты-страницы хабов, POST без формы в UI.
     issues.push(...(await lens(lenses, 'структура', scanStructural, [] as GrowthIssue[])));
     // Объектив схемы: запрос против baseline и миграций. Единственный, кто

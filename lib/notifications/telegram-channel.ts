@@ -7,13 +7,15 @@
  */
 
 import { maxFetch } from '@/lib/max/max-fetch';
+import { publicTourSql } from '@/lib/tours/public-visibility';
 import { channelHeadline, channelKicker, channelFacts, channelPost, escHtml } from '@/lib/notifications/channel-style';
 import { query } from '@/lib/database';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { withAiChannelFooter } from '@/lib/notifications/ai-channel-footer';
 import { ruThousands } from '@/lib/text/digest-polish';
 import { callAIWithModelDirect, callAIQuality } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
-import { validateRoutePost, validateTextPost, logValidationFailure, blockingTextIssue, promisesRouteOrTrack, advisesLeavingTrail, familiarVoiceIssue } from '@/lib/notifications/post-validation';
+import { validateRoutePost, validateTextPost, logValidationFailure, blockingTextIssue, promisesRouteOrTrack, advisesLeavingTrail, familiarVoiceIssue, MIN_DESTINATION_CHARS } from '@/lib/notifications/post-validation';
 import { unsourcedPercents, unsupportedClaims } from '@/lib/agents/fact-check';
 import { stripTags } from '@/lib/html/text';
 import { absolutePhotoUrls } from '@/lib/notifications/photo-urls';
@@ -26,6 +28,19 @@ import { repairTelegramHtml, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/
 import { BEAR_PHOTOS } from '@/lib/media/wildlife-photos';
 import { fetchPhotoForUpload, isFetched } from '@/lib/notifications/telegram-upload';
 import { asPlanForLead, planLeadLines } from '@/lib/planner/plan-for-lead';
+import { tripFactsOf, tripPartyWords, wishesWords, PLAN_UNREADABLE } from '@/lib/planner/trip-request-lines';
+import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
+import { redactPII } from '@/lib/security/pii-redact';
+import { leadOrigin, ORIGIN_NOT_RECORDED } from '@/lib/leads/origin';
+import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
+import {
+  noTgIds,
+  sentMessagesFromTelegramBody,
+  tgDeliveryIds,
+  type TgDeliveryIds,
+  type TgSentMessage,
+} from '@/lib/notifications/tg-sent-messages';
+import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -40,11 +55,31 @@ function esc(s: string): string {
  * HTTP-ответ Telegram (даже с ошибкой типа "chat not found") НЕ повторяем —
  * это не сетевая проблема, ретрай не поможет.
  */
+interface TgApiBody {
+  ok: boolean;
+  description?: string;
+  sent: TgSentMessage[];
+}
+
+/** Ответ Bot API: ok/description как раньше, плюс сообщения с chat.id и message_id. */
+function readTgApiBody(body: unknown): TgApiBody {
+  const obj = body !== null && typeof body === 'object'
+    ? body as { ok?: unknown; description?: unknown }
+    : {};
+  const ok = obj.ok === true;
+  const description = typeof obj.description === 'string' ? obj.description : undefined;
+  return {
+    ok,
+    ...(description !== undefined ? { description } : {}),
+    sent: ok ? sentMessagesFromTelegramBody(body) : [],
+  };
+}
+
 async function tgFetchWithRetry(
   url: string,
   body: Record<string, unknown>,
   maxAttempts = 3,
-): Promise<{ ok: boolean; description?: string }> {
+): Promise<TgApiBody> {
   let lastErr = 'fetch error';
   for (let i = 0; i < maxAttempts; i++) {
     try {
@@ -55,7 +90,7 @@ async function tgFetchWithRetry(
         signal: AbortSignal.timeout(12000),
       });
       // Получили HTTP-ответ — возвращаем как есть, не ретраим логические ошибки
-      return await res.json() as { ok: boolean; description?: string };
+      return readTgApiBody(await res.json());
     } catch (e) {
       lastErr = e instanceof Error ? e.message : 'fetch error';
       if (i < maxAttempts - 1) {
@@ -63,17 +98,22 @@ async function tgFetchWithRetry(
       }
     }
   }
-  return { ok: false, description: `${lastErr} (после ${maxAttempts} попыток)` };
+  return { ok: false, description: `${lastErr} (после ${maxAttempts} попыток)`, sent: [] };
 }
 
-async function tgPost(chatId: string, text: string, botToken?: string): Promise<{ ok: boolean; error?: string }> {
+interface TgPostDelivery extends TgDeliveryIds {
+  ok: boolean;
+  error?: string;
+}
+
+async function tgPost(chatId: string, text: string, botToken?: string): Promise<TgPostDelivery> {
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
-  if (!token || !chatId) return { ok: false, error: 'not configured' };
+  if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
   const data = await tgFetchWithRetry(
     `${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendMessage`,
     { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: false },
   );
-  return { ok: data.ok, error: data.description };
+  return { ok: data.ok, error: data.description, ...tgDeliveryIds(data.sent) };
 }
 
 const tgApiBase = () => process.env.TELEGRAM_API_BASE || 'https://api.telegram.org';
@@ -86,16 +126,16 @@ const tgApiBase = () => process.env.TELEGRAM_API_BASE || 'https://api.telegram.o
  * URL content» и «WEBPAGE_CURL_FAILED» при живых снимках (перепись с прода:
  * 200, image/jpeg, 68–214 КБ). Байты убирают это условие целиком.
  */
-async function tgSendMultipart(method: string, token: string, form: FormData): Promise<{ ok: boolean; description?: string }> {
+async function tgSendMultipart(method: string, token: string, form: FormData): Promise<TgApiBody> {
   try {
     const res = await fetch(`${tgApiBase()}/bot${token}/${method}`, {
       method: 'POST',
       body: form,
       signal: AbortSignal.timeout(30000),
     });
-    return await res.json() as { ok: boolean; description?: string };
+    return readTgApiBody(await res.json());
   } catch (err) {
-    return { ok: false, description: err instanceof Error ? err.message : String(err) };
+    return { ok: false, description: err instanceof Error ? err.message : String(err), sent: [] };
   }
 }
 
@@ -109,7 +149,7 @@ async function tgSendMultipart(method: string, token: string, form: FormData): P
  * и «Telegram не смог скачать» — разные беды, и вторая ссылкой ещё может
  * решиться.
  */
-async function tgSendPhotoOnce(chatId: string, photoUrl: string, caption: string, token: string): Promise<{ ok: boolean; error?: string }> {
+async function tgSendPhotoOnce(chatId: string, photoUrl: string, caption: string, token: string): Promise<TgPostDelivery> {
   const safeCaption = repairTelegramHtml(caption, TELEGRAM_CAPTION_LIMIT);
   const fetched = await fetchPhotoForUpload(photoUrl);
 
@@ -120,8 +160,8 @@ async function tgSendPhotoOnce(chatId: string, photoUrl: string, caption: string
     form.append('parse_mode', 'HTML');
     form.append('photo', fetched.blob, fetched.filename);
     const data = await tgSendMultipart('sendPhoto', token, form);
-    if (data.ok) return { ok: true };
-    return { ok: false, error: `загрузкой: ${data.description ?? 'unknown'}` };
+    if (data.ok) return { ok: true, ...tgDeliveryIds(data.sent) };
+    return { ok: false, error: `загрузкой: ${data.description ?? 'unknown'}`, ...noTgIds() };
   }
 
   console.error('[tgSendPhotoOnce] свой снимок не скачался, пробуем ссылкой:', fetched.error, '| photo:', photoUrl);
@@ -129,7 +169,7 @@ async function tgSendPhotoOnce(chatId: string, photoUrl: string, caption: string
     `${tgApiBase()}/bot${token}/sendPhoto`,
     { chat_id: chatId, photo: photoUrl, caption: safeCaption, parse_mode: 'HTML' },
   );
-  return { ok: data.ok, error: data.description };
+  return { ok: data.ok, error: data.description, ...tgDeliveryIds(data.sent) };
 }
 
 /** Фиксирует пропажу картинки у поста — раньше фолбэк был молчаливым, и посты
@@ -140,7 +180,7 @@ function logPhotoFallback(photoUrl: string, error: string | undefined, outcome: 
   query(
     `INSERT INTO ai_actions_log (action_type, metadata) VALUES ($1, $2)`,
     ['channel_photo_fallback', JSON.stringify({ photo_url: photoUrl, error: error ?? 'unknown', outcome })],
-  ).catch(() => { /* лог не должен ронять пост */ });
+  ).catch((err: unknown) => logSwallowedFailure('channel/journal', 'запись channel_photo_fallback', err));
 }
 
 /**
@@ -159,10 +199,10 @@ export async function tgPostMediaGroup(
   photoUrls: string[],
   caption: string,
   botToken?: string,
-): Promise<{ ok: boolean; error?: string; sent: number; fellBackToSingle?: boolean }> {
+): Promise<{ ok: boolean; error?: string; sent: number; fellBackToSingle?: boolean } & TgDeliveryIds> {
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
-  if (!token || !chatId) return { ok: false, error: 'not configured', sent: 0 };
-  if (photoUrls.length === 0) return { ok: false, error: 'нет фотографий', sent: 0 };
+  if (!token || !chatId) return { ok: false, error: 'not configured', sent: 0, ...noTgIds() };
+  if (photoUrls.length === 0) return { ok: false, error: 'нет фотографий', sent: 0, ...noTgIds() };
 
   const photos = photoUrls.slice(0, 10);
   if (photos.length > 1) {
@@ -183,7 +223,7 @@ export async function tgPostMediaGroup(
       ))));
       files.forEach((f, i) => form.append(`p${i}`, f.blob, f.filename));
       const uploaded = await tgSendMultipart('sendMediaGroup', token, form);
-      if (uploaded.ok) return { ok: true, sent: files.length };
+      if (uploaded.ok) return { ok: true, sent: files.length, ...tgDeliveryIds(uploaded.sent) };
       console.error('[tgPostMediaGroup] альбом загрузкой не ушёл:', uploaded.description ?? 'unknown');
     } else {
       // Скачать свои же снимки не вышло — это НАША беда, и она называется
@@ -201,12 +241,12 @@ export async function tgPostMediaGroup(
       `${tgApiBase()}/bot${token}/sendMediaGroup`,
       { chat_id: chatId, media },
     );
-    if (data.ok) return { ok: true, sent: photos.length };
+    if (data.ok) return { ok: true, sent: photos.length, ...tgDeliveryIds(data.sent) };
     console.error('[tgPostMediaGroup] альбом не ушёл:', data.description ?? 'unknown');
     query(
       `INSERT INTO ai_actions_log (action_type, metadata) VALUES ($1, $2)`,
       ['channel_media_group_fallback', JSON.stringify({ count: photos.length, error: data.description ?? 'unknown' })],
-    ).catch(() => { /* лог не должен ронять пост */ });
+    ).catch((err: unknown) => logSwallowedFailure('channel/journal', 'запись channel_media_group_fallback', err));
   }
 
   const single = await tgPostPhoto(chatId, photos[0], caption, token);
@@ -224,17 +264,17 @@ export async function tgPostPhoto(
   caption: string,
   botToken?: string,
   fallbackPhotoUrl?: string | null,
-): Promise<{ ok: boolean; error?: string; fellBackToText?: boolean }> {
+): Promise<{ ok: boolean; error?: string; fellBackToText?: boolean } & TgDeliveryIds> {
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
-  if (!token || !chatId) return { ok: false, error: 'not configured' };
+  if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
 
   const first = await tgSendPhotoOnce(chatId, photoUrl, caption, token);
-  if (first.ok) return { ok: true };
+  if (first.ok) return { ok: true, ...tgDeliveryIds(first.messages) };
 
   if (fallbackPhotoUrl && fallbackPhotoUrl !== photoUrl) {
     logPhotoFallback(photoUrl, first.error, 'fallback_photo');
     const second = await tgSendPhotoOnce(chatId, fallbackPhotoUrl, caption, token);
-    if (second.ok) return { ok: true };
+    if (second.ok) return { ok: true, ...tgDeliveryIds(second.messages) };
     logPhotoFallback(fallbackPhotoUrl, second.error, 'text_only');
   } else {
     logPhotoFallback(photoUrl, first.error, 'text_only');
@@ -242,6 +282,49 @@ export async function tgPostPhoto(
 
   const textResult = await tgPost(chatId, caption, token);
   return { ...textResult, fellBackToText: true };
+}
+
+/**
+ * Видео-пост (sendVideo) ссылкой: Telegram сам скачивает файл по URL
+ * (лимит для ссылок — 20 МБ). Без фолбэка в текст: видео-пост, ушедший
+ * голым текстом, — это не видео-пост, отказ должен быть виден.
+ */
+export async function tgPostVideo(
+  chatId: string,
+  videoUrl: string,
+  caption: string,
+  botToken?: string,
+): Promise<TgPostDelivery> {
+  const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
+  if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
+  const safeCaption = repairTelegramHtml(caption, TELEGRAM_CAPTION_LIMIT);
+  // Загрузкой (multipart, до 50 МБ): хостинги вроде GitHub Releases отдают
+  // application/octet-stream, а sendVideo ссылкой требует video/mp4.
+  try {
+    const res = await fetch(videoUrl, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
+    if (res.ok) {
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > 0 && buf.byteLength <= 50 * 1024 * 1024) {
+        const form = new FormData();
+        form.append('chat_id', chatId);
+        form.append('caption', safeCaption);
+        form.append('parse_mode', 'HTML');
+        form.append('supports_streaming', 'true');
+        const name = videoUrl.split('/').pop()?.split('?')[0] || 'video.mp4';
+        form.append('video', new Blob([buf], { type: 'video/mp4' }), name);
+        const up = await tgSendMultipart('sendVideo', token, form);
+        if (up.ok) return { ok: true, ...tgDeliveryIds(up.sent) };
+        console.error('[tgPostVideo] загрузка отклонена:', up.description);
+      }
+    }
+  } catch (e) {
+    console.error('[tgPostVideo] не скачалось, пробуем ссылкой:', e instanceof Error ? e.message : e);
+  }
+  const data = await tgFetchWithRetry(
+    `${tgApiBase()}/bot${token}/sendVideo`,
+    { chat_id: chatId, video: videoUrl, caption: safeCaption, parse_mode: 'HTML', supports_streaming: true },
+  );
+  return { ok: data.ok, error: data.description, ...tgDeliveryIds(data.sent) };
 }
 
 /** Отправка в MAX канал через MAX Platform API.
@@ -264,7 +347,7 @@ async function recordMaxFailure(error: string, text: string): Promise<void> {
       `INSERT INTO ai_actions_log (action_type, metadata) VALUES ($1, $2)`,
       ['max_post_failed', JSON.stringify({ error: error.slice(0, 300), text_preview: text.slice(0, 120) })],
     );
-  } catch { /* лог недоступен — хотя бы console остался */ }
+  } catch (err) { logSwallowedFailure('channel/journal', 'запись max_post_failed', err); }
 }
 
 export async function maxChannelPost(
@@ -337,7 +420,8 @@ export async function maxChannelPost(
  */
 /**
  * Единственный путь автоматической публикации в оба канала — и единственное
- * место, где текст проверяется целиком.
+ * место, где текст проверяется целиком. Им же идёт пост администратора из MAX
+ * (`postAdminText`, фаза 2г): текст человека проходит те же ворота.
  *
  * `postType` нужен не для красоты: без него отказ ложится в журнал безымянным,
  * и «пост не вышел» нельзя связать с публикатором.
@@ -364,6 +448,13 @@ interface ChannelPost {
    * задан, photoUrl игнорируется; в MAX уходит первый кадр альбома.
    */
   photoUrls?: string[] | null;
+  /**
+   * Ждать ответа MAX и вернуть его исход (`max`). Ставит только пост
+   * администратора из MAX (`postAdminText`, фаза 2г): нажавший «Да» должен
+   * знать, дошло ли в оба канала. Автоматические публикаторы MAX не ждут —
+   * как раньше.
+   */
+  awaitMax?: boolean;
 }
 
 /**
@@ -384,15 +475,38 @@ export interface ChannelPostResult {
   photo: PhotoOutcome;
   /** Почему снимок не ушёл — при `text_only`. */
   photoError?: string;
+  /**
+   * Проверка текста не пропустила — причина без приставки «Публикация
+   * отменена». Тогда не ушло ни в один канал: ни Telegram, ни MAX.
+   */
+  checkRefused?: string;
+  /** Исход MAX — только при `awaitMax` и только если до отправки дошло. */
+  max?: { ok: boolean; error?: string };
 }
 
-async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> {
-  const { channelId: mainChannelId, postType, text, photoUrl, fallbackPhotoUrl, photoUrls } = post;
+/**
+ * Текст для каждого канала со ссылкой на СВОЙ канал (слово владельца 28.11):
+ * в Telegram — корень Telegram-канала, в MAX — корень канала MAX. Меняется
+ * только корень канала, названный в тексте (`adaptNewsChannelLinks`);
+ * ссылка на пост остаётся, новой строки «мы в …» нет. Одно правило для всех
+ * постов и для превью поста администратора (lib/max/admin-post): превью
+ * показывает telegram-версию, а в MAX уходит тот же текст после подстановки
+ * канала MAX.
+ */
+export function crossLinkedTexts(text: string): { telegram: string; max: string } {
+  return {
+    telegram: adaptNewsChannelLinks(text, 'telegram'),
+    max: adaptNewsChannelLinks(text, 'max'),
+  };
+}
+
+export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> {
+  const { channelId: mainChannelId, postType, text, photoUrl, fallbackPhotoUrl, photoUrls, awaitMax } = post;
   const issue = blockingTextIssue(text);
   if (issue) {
     const error = `Публикация отменена: ${issue}`;
     console.error('[postToAllChannels]', error, `| текст: ${JSON.stringify(text.slice(0, 120))}`);
-    return { ok: false, error, photo: 'none' };
+    return { ok: false, error, photo: 'none', checkRefused: issue };
   }
 
   // Полная проверка текста: качество, запрещённое и ЖИВОСТЬ ВСЕХ ССЫЛОК.
@@ -406,21 +520,11 @@ async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> 
     const error = `Публикация отменена: ${validation.errors.join('; ')}`;
     console.error('[postToAllChannels]', postType, error);
     await logValidationFailure(postType, validation);
-    return { ok: false, error, photo: 'none' };
+    return { ok: false, error, photo: 'none', checkRefused: validation.errors.join('; ') };
   }
 
-  const tgLink = process.env.TELEGRAM_CHANNEL_LINK ?? '';
-  const maxLink = process.env.MAX_CHANNEL_LINK ?? '';
-
-  // Текст для TG → добавляем ссылку на MAX
-  const tgText = maxLink
-    ? text + `\n\n<a href="${maxLink}">Мы в MAX</a>`
-    : text;
-
-  // Текст для MAX → добавляем ссылку на TG
-  const maxText = tgLink
-    ? text + `\n\n<a href="${tgLink}">Мы в Telegram</a>`
-    : text;
+  // В каждом канале — ссылка на свой канал, не на соседний.
+  const { telegram: tgText, max: maxText } = crossLinkedTexts(text);
 
   // 1. Основной TG-канал. Альбом настоящих фото (photoUrls) — приоритетный
   // путь: sendMediaGroup со своей честной деградацией (альбом → одно фото →
@@ -431,10 +535,32 @@ async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> 
       ? await tgPostPhoto(mainChannelId, photoUrl, tgText, undefined, fallbackPhotoUrl)
       : await tgPost(mainChannelId, tgText);
 
-  // 2. MAX канал (fire-and-forget); альбом MAX не умеет — уходит первый кадр
-  maxChannelPost(maxText, photoUrls?.[0] ?? photoUrl).then(r => {
+  // Свой пост уже уходит в MAX отсюда. Репостер получит channel_post сразу
+  // после ответа Telegram: пары (chat.id, message_id) пишем до MAX, иначе
+  // вебхук успеет переслать то же сообщение вторым постом. У альбома — все id.
+  if (mainResult.ok) {
+    if (mainResult.messages.length > 0) {
+      await recordOwnChannelPosts(mainResult.messages);
+    } else {
+      console.error(
+        '[postToAllChannels] Telegram не вернул message_id — репостер может отправить пост в MAX второй раз',
+        { postType },
+      );
+    }
+  }
+
+  // 2. MAX канал; альбом MAX не умеет — уходит первый кадр. Автоматические
+  // публикаторы ответа не ждут; пост администратора (awaitMax) ждёт, чтобы
+  // назвать исход человеку.
+  const maxSent = maxChannelPost(maxText, photoUrls?.[0] ?? photoUrl).then((r) => {
     if (!r.ok) console.error('[postToAllChannels] MAX channel error:', r.error);
-  }).catch(() => {});
+    return r;
+  }, (e: unknown) => {
+    const error = e instanceof Error ? e.message : 'MAX fetch error';
+    console.error('[postToAllChannels] MAX channel error:', error);
+    return { ok: false, error };
+  });
+  const max = awaitMax ? await maxSent : undefined;
 
   // Исход ФОТО отделён от исхода публикации: пост мог уйти, а снимок — нет,
   // и раньше эти два случая были неразличимы снаружи.
@@ -446,6 +572,44 @@ async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> 
     ...(mainResult.error ? { error: mainResult.error } : {}),
     photo,
     ...(photo === 'text_only' && mainResult.error ? { photoError: mainResult.error } : {}),
+    ...(max ? { max } : {}),
+  };
+}
+
+/** Каналы поста администратора: настроены ли они на сервере — для превью до «Да». */
+export function adminPostChannels(): { telegram: boolean; max: boolean } {
+  return {
+    telegram: Boolean(process.env.TELEGRAM_CHANNEL_ID && process.env.TELEGRAM_BOT_TOKEN),
+    max: Boolean(process.env.MAX_BOT_TOKEN && process.env.MAX_CHANNEL_ID),
+  };
+}
+
+/** Исход канала: ушло или нет и почему. */
+export type ChannelMark = { ok: true } | { ok: false; error: string };
+
+export type AdminPostResult =
+  /** Telegram-канал не настроен на сервере: не отправлено никуда. */
+  | { kind: 'not_configured' }
+  /** Проверка текста не пропустила: не отправлено никуда. */
+  | { kind: 'refused'; reason: string }
+  /** Дошло до отправки: исход по каждому каналу. */
+  | { kind: 'sent'; telegram: ChannelMark; max: ChannelMark };
+
+/**
+ * Пост администратора из MAX (фаза 2г, lib/max/admin-post): текст человека
+ * слово в слово — без модели и без подписи «написал ИИ». Идёт тем же
+ * единственным путём, что автоматические посты: проверка текста и ссылок,
+ * Telegram, затем MAX — и ответа MAX ждёт, чтобы назвать исход человеку.
+ */
+export async function postAdminText(html: string): Promise<AdminPostResult> {
+  const channelId = process.env.TELEGRAM_CHANNEL_ID;
+  if (!channelId || !process.env.TELEGRAM_BOT_TOKEN) return { kind: 'not_configured' };
+  const r = await postToAllChannels({ channelId, postType: 'admin_max', text: html, awaitMax: true });
+  if (r.checkRefused !== undefined) return { kind: 'refused', reason: r.checkRefused };
+  return {
+    kind: 'sent',
+    telegram: r.ok ? { ok: true } : { ok: false, error: r.error ?? 'Telegram не ответил' },
+    max: r.max?.ok ? { ok: true } : { ok: false, error: r.max?.error ?? 'MAX не ответил' },
   };
 }
 
@@ -554,7 +718,7 @@ export async function postOperatorToChannel(slug: string, photoUrl?: string): Pr
   const res = await query<PartnerRow>(
     `SELECT id, name, description, slug, location->>'city' AS location, hero_image
      FROM partners
-     WHERE slug = $1 AND is_public = TRUE`,
+     WHERE slug = $1 AND ${publicPartnerSql('')}`,
     [slug]
   );
   const p = res.rows[0];
@@ -772,21 +936,13 @@ function ownPhotoUrl(routeId: string): string {
  * Промпт запрещал выдумывать — и не помог, как не помог 12.07 и 19.08.
  * Сторож структурный: тексту неоткуда взять то, чего нет в записи.
  */
-export async function postKuzmichRoute(): Promise<{ ok: boolean; routeId?: string; error?: string; photo?: PhotoOutcome; photoError?: string }> {
-  const channelId = process.env.TELEGRAM_CHANNEL_ID;
-  if (!channelId) return { ok: false, error: 'TELEGRAM_CHANNEL_ID not set' };
-
-  // Пост ОБЯЗАН пройти validateRoutePost (12.07: канал опубликовал ссылку на
-  // мёртвую страницу — валидатор существовал, но не был подключён). Невалидный
-  // кандидат логируется и заменяется следующим, до 3 попыток.
-  const rejectedIds: string[] = [];
-
-  for (let attempt = 0; attempt < 6; attempt++) {
-    // Берём маршрут, который не постили последние 30 дней. Приоритет — местам
-    // с реальным GPS-треком: пост «Гора Красная поляна» вёл на карточку без
-    // маршрута («место есть, трека нет» — владелец, 12.07), обещание в тексте
-    // не совпадало с содержимым страницы
-    const pickResult = await query<KuzmichRouteRow>(`
+/**
+ * Кандидат в «место дня» (#3305 разбор, 12.11): со своим фото, с описанием,
+ * которое пройдёт validateRoutePost, и не опубликованный за 30 дней. Места с
+ * треком — первыми. $1 — уже отклонённые id, $2 — роды своих снимков, $3 —
+ * MIN_DESTINATION_CHARS.
+ */
+export const KUZMICH_ROUTE_PICK_SQL = `
       SELECT ark.id, ark.title, ark.description, ark.location_type, ark.activity_type,
              EXISTS (
                SELECT 1 FROM kamchatka_routes k
@@ -797,6 +953,11 @@ export async function postKuzmichRoute(): Promise<{ ok: boolean; routeId?: strin
       FROM agent_route_knowledge ark
       WHERE ark.is_visible = TRUE
         AND ark.id::text <> ALL($1)
+        -- Описание, с которым карточка пройдёт проверку поста
+        -- (destinationTextIssue: от $3 знаков без разметки). С 22.10 тексты
+        -- мест сняты (1309, 1310), и случайный кандидат без описания
+        -- отбраковывался шесть раз подряд — пост падал 500 почти каждый день.
+        AND char_length(btrim(regexp_replace(COALESCE(ark.description, ''), '<[^>]*>', '', 'g'))) >= $3
         AND EXISTS (
           SELECT 1 FROM ai_route_images i
           WHERE i.route_id = ark.id AND i.model = ANY($2)
@@ -815,9 +976,25 @@ export async function postKuzmichRoute(): Promise<{ ok: boolean; routeId?: strin
                       OR k.metadata->>'place_ark_id' = ark.id::text)
              ) DESC, RANDOM()
       LIMIT 1
-    `, [rejectedIds, [...OWN_PHOTO_MODELS]]);
+    `;
 
-    if (!pickResult.rows[0]) return { ok: false, error: 'Нет мест для поста: со своим фото и не опубликованных за 30 дней не осталось' };
+export async function postKuzmichRoute(): Promise<{ ok: boolean; routeId?: string; error?: string; photo?: PhotoOutcome; photoError?: string }> {
+  const channelId = process.env.TELEGRAM_CHANNEL_ID;
+  if (!channelId) return { ok: false, error: 'TELEGRAM_CHANNEL_ID not set' };
+
+  // Пост ОБЯЗАН пройти validateRoutePost (12.07: канал опубликовал ссылку на
+  // мёртвую страницу — валидатор существовал, но не был подключён). Невалидный
+  // кандидат логируется и заменяется следующим, до 3 попыток.
+  const rejectedIds: string[] = [];
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    // Берём маршрут, который не постили последние 30 дней. Приоритет — местам
+    // с реальным GPS-треком: пост «Гора Красная поляна» вёл на карточку без
+    // маршрута («место есть, трека нет» — владелец, 12.07), обещание в тексте
+    // не совпадало с содержимым страницы
+    const pickResult = await query<KuzmichRouteRow>(KUZMICH_ROUTE_PICK_SQL, [rejectedIds, [...OWN_PHOTO_MODELS], MIN_DESTINATION_CHARS]);
+
+    if (!pickResult.rows[0]) return { ok: false, error: 'Нет мест для поста: со своим фото, с описанием от ' + MIN_DESTINATION_CHARS + ' знаков и не опубликованных за 30 дней не осталось' };
     const r = pickResult.rows[0];
 
     const locLabel = LOCATION_LABELS[r.location_type ?? ''] ?? r.location_type ?? '';
@@ -848,7 +1025,7 @@ export async function postKuzmichRoute(): Promise<{ ok: boolean; routeId?: strin
               : 'пост обещает маршрут или трек, а у карточки трека нет'],
           })],
         );
-      } catch { /* не блокируем перевыбор */ }
+      } catch (err) { logSwallowedFailure('channel/journal', 'запись kuzmich_post_rejected', err); }
       continue;
     }
 
@@ -860,7 +1037,7 @@ export async function postKuzmichRoute(): Promise<{ ok: boolean; routeId?: strin
           `INSERT INTO ai_actions_log (action_type, metadata) VALUES ($1, $2)`,
           ['kuzmich_post_rejected', JSON.stringify({ route_id: r.id, route_title: r.title, errors: validation.errors })]
         );
-      } catch { /* не блокируем перевыбор */ }
+      } catch (err) { logSwallowedFailure('channel/journal', 'запись kuzmich_post_rejected', err); }
       continue;
     }
 
@@ -883,7 +1060,7 @@ export async function postKuzmichRoute(): Promise<{ ok: boolean; routeId?: strin
           // текстом, без чтения канала глазами.
           ['kuzmich_post', JSON.stringify({ route_id: r.id, route_title: r.title, photo: result.photo, photo_error: result.photoError ?? null })]
         );
-      } catch { /* таблица ещё не создана — не блокируем пост */ }
+      } catch (err) { logSwallowedFailure('channel/journal', 'запись kuzmich_post', err); }
     }
 
     return { ...result, routeId: r.id };
@@ -1019,7 +1196,7 @@ ${KUZMICH_CHANNEL_VOICE}`;
         `INSERT INTO ai_actions_log (action_type, metadata) VALUES ($1, $2)`,
         ['kuzmich_tip', JSON.stringify({ topic, photo: picked.photo })]
       );
-    } catch { /* таблица ещё не создана */ }
+    } catch (err) { logSwallowedFailure('channel/journal', 'запись kuzmich_tip', err); }
   }
 
   return result;
@@ -1074,6 +1251,7 @@ export async function postKuzmichTour(): Promise<{ ok: boolean; tourId?: number;
            ot.duration_hours,
            ot.multi_day_count,
            ot.max_participants,
+           ot.group_size_unlimited,
            ot.difficulty,
            ot.activity_type,
            ot.location_name AS location,
@@ -1091,7 +1269,7 @@ export async function postKuzmichTour(): Promise<{ ok: boolean; tourId?: number;
          WHERE action_type IN ('kuzmich_tour_post', 'tour_channel_post')
            AND metadata->>'tour_id' = ot.id::text
       ) lp ON TRUE
-     WHERE ot.is_published = TRUE AND ot.is_active = TRUE AND ot.deleted_at IS NULL
+     WHERE ${publicTourSql('ot')}
        -- Тур без фотографий в канал не идёт ВООБЩЕ (правило владельца 05.08):
        -- рисованной обложки у тура быть не может, а голый текст продаёт хуже,
        -- чем не продаёт. Фильтр здесь, а не после выбора.
@@ -1141,7 +1319,7 @@ export async function postKuzmichTour(): Promise<{ ok: boolean; tourId?: number;
         // текстом, без чтения канала глазами.
         ['kuzmich_tour_post', JSON.stringify({ tour_id: t.id, tour_title: t.title, text_hash: tourPostHash(text), photo: result.photo, photo_error: result.photoError ?? null, season: verdict?.reason ?? null })]
       );
-    } catch { /* таблица ещё не создана — не блокируем пост */ }
+    } catch (err) { logSwallowedFailure('channel/journal', 'запись kuzmich_tour_post', err); }
   }
 
   return { ...result, tourId: Number(t.id), season: verdict?.reason, skipped };
@@ -1341,7 +1519,7 @@ ${signalCtx}
           signals_count: finding.signals.length,
         })],
       );
-    } catch { /* not critical */ }
+    } catch (err) { logSwallowedFailure('channel/journal', 'запись ai_news_post', err); }
   }
 
   return result;
@@ -1428,7 +1606,7 @@ ${signalCtx}
           signals_count: finding.signals.length,
         })],
       );
-    } catch { /* not critical */ }
+    } catch (err) { logSwallowedFailure('channel/journal', 'запись travel_news_post', err); }
   }
 
   return result;
@@ -1471,7 +1649,7 @@ export async function postSafetyToChannel(topic?: string): Promise<{ ok: boolean
       const xml = await res.text();
       newsItems = parseRssItems(xml, 15);
     }
-  } catch { /* feed unavailable */ }
+  } catch (err) { logSwallowedFailure('channel/safety-post', 'лента новостей aif.ru', err); }
 
   // Filter for safety/tourism relevant news
   const safetyKeywords = ['турист', 'безопасн', 'спасат', 'мчс', 'погиб', 'пострад', 'поиск', 'эвакуац', 'вулкан', 'извержен', 'медвед', 'шторм', 'лавин'];
@@ -1521,7 +1699,7 @@ ${KUZMICH_CHANNEL_VOICE}`;
         `INSERT INTO ai_actions_log (action_type, metadata) VALUES ($1, $2)`,
         ['kuzmich_safety_post', JSON.stringify({ topic: topic ?? 'auto', news_count: relevantNews.length })]
       );
-    } catch { /* not critical */ }
+    } catch (err) { logSwallowedFailure('channel/journal', 'запись kuzmich_safety_post', err); }
   }
 
   return result;
@@ -1547,23 +1725,6 @@ interface LeadSourceData {
   referrer?: string;
 }
 
-const LEAD_SOURCE_LABELS: Record<string, string> = {
-  telegram_bot:        'Телеграм-бот',
-  telegram_lead_flow:  'ТГ-бот (форма)',
-  trip_planner:        'TripPlanner',
-  saved_trip:          'Сохранённая поездка',
-  website:             'Сайт',
-  homepage_cta:        'Главная (CTA)',
-  route_page:          'Страница маршрута',
-  max_bot:             'MAX-бот',
-  widget:              'Виджет партнёра',
-  booking_intake_bot:  'AI-бронирование',
-  // Заявки на машину и прокат (13.10, 23.10): форма на странице партнёра или агент через MCP.
-  transfer_page:       'Страница перевозчика',
-  car_rental_page:     'Страница прокатчика',
-  mcp:                 'Агент через MCP',
-};
-
 const LEAD_INTEREST_LABELS: Record<string, string> = {
   volcano: 'Вулкан', trekking: 'Треккинг', fishing: 'Рыбалка',
   thermal: 'Термальный', helicopter: 'Вертолёт', boat_trip: 'Море',
@@ -1583,19 +1744,40 @@ export async function notifyAdminNewLead(lead: {
   labelRu?: string;
   /** Свой лид (проверка владельца): уведомление идёт с пометкой, не прячется. */
   isSelf?: boolean;
+  /**
+   * Заявку оставил ИИ-агент через MCP, и согласие на данные пока подтвердил
+   * только он (`pd_consent_source = 'mcp'`), не человек (05.11).
+   */
+  byAgent?: boolean;
+  /** Канал согласия: след входа у заявок через инструменты без записанного входа (lib/leads/origin). */
+  pdConsentSource?: string | null;
 }): Promise<void> {
   const sd = lead.sourceData as LeadSourceData | null | undefined;
   const interests = sd?.interests ?? [];
   const dateFrom  = sd?.date_from ?? sd?.arrival;
   const dateTo    = sd?.date_to   ?? sd?.departure;
-  const source    = sd?.source ? (LEAD_SOURCE_LABELS[sd.source] ?? sd.source) : null;
+  // Откуда заявка — та же подпись, что на экранах лидов (слово владельца 08.11):
+  // кто отправил (человек или ИИ-агент) и каким путём.
+  const from = leadOrigin({ source_url: lead.sourceUrl, source_data: lead.sourceData, pd_consent_source: lead.pdConsentSource });
 
-  const scoreText = lead.score != null ? ` \u00b7 ${lead.score}/100` : '';
-  const label = lead.labelRu ? ` (${lead.labelRu})` : '';
+  // Заявка ИИ-агента (05.11, владелец: «мы пока не различаем лиды людей от
+  // mcp»): балл считает заполненность формы — имя с фамилией, телефон,
+  // длинный комментарий с цифрами, — а агент заполняет её целиком всегда, и
+  // любая его заявка выходила «Горячей». Балла и метки у неё нет; вместо них
+  // сказано, кто её оставил и подтвердил ли её человек.
+  const scoreText = lead.score != null && !lead.byAgent ? ` \u00b7 ${lead.score}/100` : '';
+  const label = lead.byAgent ? ' · человек не подтвердил' : lead.labelRu ? ` (${lead.labelRu})` : '';
+  const agentLine = lead.byAgent
+    ? 'Заявку оставил ИИ-агент от имени человека; согласие на данные пока подтвердил только агент. Когда человек подтвердит заявку на её странице, придёт отдельное сообщение.'
+    : null;
   const selfMark = lead.isSelf ? 'Свой тест · ' : '';
-  const title = source
-    ? `<b>${selfMark}Лид — ${esc(source)}${label}${scoreText}</b>`
+  // Подпись — в заголовке: её видно в превью сообщения. В заглушке Telegram
+  // она идёт сквозь чистку: в ней бывает путь страницы, а адрес присылает форма.
+  const fromWords = from.label === ORIGIN_NOT_RECORDED ? null : from.label;
+  const titleWith = (words: string | null) => words
+    ? `<b>${selfMark}Лид — ${esc(words)}${label}${scoreText}</b>`
     : `<b>${selfMark}Новый лид${label}${scoreText}</b>`;
+  const title = titleWith(fromWords);
 
   const baseUrl = getPublicBaseUrl();
 
@@ -1605,6 +1787,7 @@ export async function notifyAdminNewLead(lead: {
     `<b>Имя:</b> ${esc(lead.name)}`,
     `<b>Тел:</b> <code>${esc(lead.phone)}</code>`,
   ];
+  if (agentLine) lines.push(agentLine);
 
   if (interests.length > 0) {
     const labels = interests.map(i => LEAD_INTEREST_LABELS[i] ?? i).join(', ');
@@ -1613,7 +1796,8 @@ export async function notifyAdminNewLead(lead: {
   if (dateFrom) {
     lines.push(`<b>Даты:</b> ${esc(dateFrom)} — ${dateTo ? esc(dateTo) : '?'}`);
   }
-  if (sd?.trip_days) lines.push(`<b>Длина:</b> ${sd.trip_days} дн.`);
+  // Число дней — только числом: `source_data` публичной формы — свободный ввод.
+  if (typeof sd?.trip_days === 'number' && Number.isFinite(sd.trip_days)) lines.push(`<b>Длина:</b> ${sd.trip_days} дн.`);
   // План целиком (#2304, шаг 2): состав, смета, туры по дням — те же строки,
   // что в карточке лида в админке. Названия туров — из базы, но экранируются
   // всё равно: строка уходит в HTML-разметку. Персональных данных в плане нет,
@@ -1621,11 +1805,30 @@ export async function notifyAdminNewLead(lead: {
   // видит, что человек выбрал.
   const planLines: string[] = [];
   const plan = asPlanForLead((lead.sourceData as { plan?: unknown } | null | undefined)?.plan);
+  // Состав без плана и пожелания из анкеты (проверка сценариев 07.11): «без
+  // катеров» в заявку не писалось вовсе, а группа уходила только с планом.
+  // Имени и телефона в этих строках нет; поля плана — свободный ввод публичной
+  // формы, поэтому в заглушку они идут сквозь чистку (ниже).
+  const facts = tripFactsOf(lead.sourceData);
+  if (!plan && facts.party) planLines.push(`<b>Группа:</b> ${esc(tripPartyWords(facts.party))}`);
+  const wishes = wishesWords(facts.wishes);
+  if (wishes) planLines.push(`<b>Пожелания из анкеты:</b> ${esc(wishes)}`);
   if (plan) {
-    const [group, estimate, ...tours] = planLeadLines(plan);
-    planLines.push(`<b>План:</b> ${esc(group!)}`, esc(estimate!));
-    for (const t of tours.slice(0, 8)) planLines.push(esc(t));
-    if (tours.length > 8) planLines.push(`…и ещё ${tours.length - 8} дн. с турами — в карточке лида`);
+    // Каркас плана проверен, содержимое — нет: неполный план из публичной
+    // формы не должен ронять уведомление о заявке (ревью PR #3133).
+    let planText: string[] | null = null;
+    try {
+      planText = planLeadLines(plan);
+    } catch (err) {
+      console.error('[notifyAdminNewLead] план заявки не прочитался:', err instanceof Error ? err.message : String(err));
+      planLines.push(esc(PLAN_UNREADABLE));
+    }
+    if (planText) {
+      const [group, estimate, ...tours] = planText;
+      planLines.push(`<b>План:</b> ${esc(group!)}`, esc(estimate!));
+      for (const t of tours.slice(0, 8)) planLines.push(esc(t));
+      if (tours.length > 8) planLines.push(`…и ещё ${tours.length - 8} дн. — в карточке лида`);
+    }
   }
   lines.push(...planLines);
   if (lead.comment) {
@@ -1639,11 +1842,14 @@ export async function notifyAdminNewLead(lead: {
   // Заглушка без ПД — на случай, когда MAX недоступен: о лиде узнают, но имя
   // и телефон остаются за логином, в Telegram они не уходят.
   const stub = [
-    title,
+    titleWith(fromWords ? redactPII(fromWords) : null),
     '',
-    `Заявка <code>${esc(lead.id)}</code>${source ? ` — ${esc(source)}` : ''}.`,
-    lead.routeTitle ? `Маршрут: ${esc(lead.routeTitle)}` : '',
-    ...planLines,
+    `Заявка <code>${esc(lead.id)}</code>.`,
+    agentLine ?? '',
+    // Маршрут и план — свободный ввод публичной формы: в Telegram только
+    // сквозь чистку, телефон и почта туда не уходят.
+    lead.routeTitle ? `Маршрут: ${esc(redactPII(lead.routeTitle))}` : '',
+    ...planLines.map((line) => redactPII(line)),
     'Имя и телефон — в кабинете: MAX недоступен, в Telegram они не передаются.',
   ].filter(Boolean).join('\n');
 
@@ -1671,10 +1877,11 @@ export async function notifyAdminNewLead(lead: {
         delivered: res.delivered,
         reason: res.reason.slice(0, 200),
         score: lead.score ?? null,
-        source: source ?? 'unknown',
+        source: sd?.source ?? 'unknown',
+        actor: from.actor ?? 'unknown',
       }),
     ],
-  ).catch(() => {});
+  ).catch((err: unknown) => logSwallowedFailure('channel/journal', 'запись lead_notification', err));
 
   if (!res.delivered) {
     console.error(`[notifyAdminNewLead] ПД не доставлены: ${res.channel} — ${res.reason}`);

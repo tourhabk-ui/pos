@@ -39,7 +39,8 @@ const calls: Call[] = [];
 /** Ответ пула по форме запроса — только то, что нужно путям ниже дойти до записи. */
 function answer(sql: string): { rows: Record<string, unknown>[]; rowCount: number } {
   const s = sql.replace(/\s+/g, ' ');
-  if (/SELECT user_id FROM partners/i.test(s)) return { rows: [{ user_id: 'operator-user-1' }], rowCount: 1 };
+  // Роль собеседника — категория карточки (29.10): запрос читает и её.
+  if (/SELECT user_id(?:, category)? FROM partners/i.test(s)) return { rows: [{ user_id: 'operator-user-1', category: 'operator' }], rowCount: 1 };
   if (/INSERT INTO conversations\b/i.test(s)) {
     return { rows: [{ id: 'conv-new', type: 'direct', subject: null, tour_id: null, booking_id: null }], rowCount: 1 };
   }
@@ -121,7 +122,7 @@ describe('«Написать оператору» с карточки тура �
     // плюс bookingId: старый контракт роута его принимал.
     const res = await POST(
       jsonReq('http://localhost/api/chat/conversations', {
-        operatorPartnerId: 'partner-5',
+        operatorPartnerId: 'c3300000-0000-4000-8000-000000000005',
         tourId: 51,
         bookingId: '77',
         subject: 'Вулкан Горелый',
@@ -192,6 +193,9 @@ describe('мёртвые писатели сняты', () => {
     // отзывы тем же несовместимым соединением uuid = bigint.
     expect('reviewService' in services, 'reviewService писал отзыв о туре в reviews.tour_id → tours').toBe(false);
     expect('getStats' in tourService, 'tourService.getStats читал reviews.tour_id = bigint и падал на любом туре').toBe(false);
+    // 23.11: мёртвые create и delete сняты — тур они заводили и стирали своим запросом, мимо кабинета и очереди проверки.
+    expect('create' in tourService, 'tourService.create заводил тур своим INSERT').toBe(false);
+    expect('delete' in tourService, 'tourService.delete стирал строку тура безвозвратно').toBe(false);
   });
 
   it.each([

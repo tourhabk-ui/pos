@@ -1,13 +1,23 @@
 import type { Metadata } from 'next';
 import { Header } from '@/components/layout/Header';
-import { Footer } from '@/components/layout/Footer';
 import PartnerApplyClient from './_PartnerApplyClient';
 
+/*
+ * /partner — заявка на подключение для знакомых партнёров.
+ *
+ * Слово владельца (23.10): форма для турбизнеса, ссылку на которую он сам
+ * даёт. Обновлено 01.12: партнёров берём только знакомых или по договору,
+ * поэтому страница не зазывает всех подряд — она закрыта от поисковиков
+ * (noindex) и не стоит в sitemap и меню. Ни комиссии, ни процентов, ни чисел
+ * людей в группе здесь нет: комиссии нет до апреля 2027, условия — в оферте.
+ * Подвал ставит корневой layout (tests/unit/site-footer-ssr.test.tsx).
+ */
 export const metadata: Metadata = {
   alternates: { canonical: '/partner' },
-  title: 'Подключить свой бизнес к Ведару — заявка для партнёров на Камчатке',
+  title: 'Заявка на подключение к Ведару',
   description:
-    'Туроператоры, рыбалка, гостевые дома, прокат автомобилей, трансферы и гиды Камчатки: заявки с сайта и от ИИ-помощников, ответ кнопками в MAX или Telegram. Оплату туристы вносят вам напрямую.',
+    'Заявка на подключение к Ведару для туроператоров, гидов, жилья, проката и трансферов Камчатки. Платежей Ведар не принимает: турист платит вам напрямую.',
+  robots: { index: false, follow: false },
 };
 
 export default function PartnerPage() {
@@ -17,7 +27,6 @@ export default function PartnerPage() {
       <main className="pt-16">
         <PartnerApplyClient />
       </main>
-      <Footer />
     </div>
   );
 }

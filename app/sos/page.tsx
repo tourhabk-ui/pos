@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { MapPin, Phone, Loader2, CheckCircle, AlertTriangle, WifiOff, RotateCw } from 'lucide-react';
-import { queueSOS, registerSOSSync } from '@/lib/offline/pending-queue';
+import { enqueueSOSFirst, dropPendingSOS, registerSOSSync } from '@/lib/offline/pending-queue';
 import { buildRelayUrl } from '@/lib/mesh/qr-relay';
 import { SatelliteDictationCard } from '@/components/safety/SatelliteDictationCard';
 import { MeshStatusWidget } from '@/components/mesh/MeshStatusWidget';
@@ -13,6 +13,9 @@ import { EMERGENCY_PRIMARY } from '@/lib/safety/emergency-numbers';
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
 import RescueChat from '@/components/safety/RescueChat';
 import { geolocationOnce } from '@/lib/geo/current-position';
+import { reportClientError } from '@/lib/client-errors/report';
+import { dedupId } from '@/lib/security/random-uuid';
+import { SOS_SMS_LABEL, SOS_SMS_STEP, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 
 type SendStatus = 'idle' | 'locating' | 'sending' | 'sent' | 'queued' | 'error';
 
@@ -224,8 +227,10 @@ export default function SosPage() {
   const [qrState, setQrState] = useState<{ key: string; svg: string } | null>(null);
   const [qrMode, setQrMode] = useState<'relay' | 'geo'>('relay');
   const qrSosIdRef = useRef<string>('');
-  if (!qrSosIdRef.current && typeof crypto !== 'undefined') {
-    qrSosIdRef.current = crypto.randomUUID();
+  // Не `crypto.randomUUID()` напрямую: в Chrome до 92 его нет, и экран SOS
+  // падал при открытии (экран в машине, 21.11). dedupId не падает никогда.
+  if (!qrSosIdRef.current) {
+    qrSosIdRef.current = dedupId('sos');
   }
   const relayUrl = useMemo(() => {
     if (!coords) return null;
@@ -257,7 +262,11 @@ export default function SosPage() {
         qr.addData(qrKey);
         qr.make();
         setQrState({ key: qrKey, svg: qr.createSvgTag({ cellSize: 4, margin: 0 }) });
-      } catch { /* QR не рисуем — координаты текстом уже на экране */ }
+      } catch (err) {
+        // QR не рисуем — координаты текстом уже на экране. Но сбой рисования
+        // уходит в ловушку ошибок: иначе QR пропал бы у всех, и никто не узнал.
+        reportClientError('error', err);
+      }
     });
     return () => { cancelled = true; };
   }, [qrKey]);
@@ -295,28 +304,40 @@ export default function SosPage() {
       tourist_phone: phone.trim() || null,
     };
 
+    // СНАЧАЛА на диск, потом в сеть (#2802). До этой правки порядок был
+    // обратный: очередь писалась только в ветке отказа `fetch`. Пока запрос
+    // висел, сигнал не существовал нигде — ни на сервере, ни на телефоне, — и
+    // телефон, умерший в эту секунду (а умирает он в поле ровно тогда, когда
+    // человек жмёт SOS), уносил его без следа. Теперь запись ложится до
+    // первого байта в сеть, и дальше её в любом случае дошлёт очередь.
+    const queued = await enqueueSOSFirst(sosPayload);
+    // Background Sync может быть недоступен (весь iOS/WebKit) — это НЕ ошибка:
+    // очередь дошлёт глобальный installSOSFlush (ставится в
+    // ServiceWorkerRegistrar) при возврате сети или следующей загрузке.
+    // Регистрируем сразу после записи, а не в ветке отказа: если вкладку убьют
+    // во время `fetch`, досылать будет уже некому.
+    // БЕЗ await — намеренно: внутри `navigator.serviceWorker.ready`, а этот
+    // промис не отклоняется никогда и ждёт живого воркера бесконечно. Не
+    // установился SW — ожидание здесь не дало бы уйти самому сигналу.
+    if (queued.kind === 'queued') void registerSOSSync();
+
     // Прямой путь не подтвердил приём (сеть оборвалась ИЛИ сервер честно
     // ответил, что не смог записать сигнал — 502, см. правку роута 28.08).
-    // Две страховки параллельно: 1) меш — сосед с живой сетью ретранслирует
-    // немедленно; 2) офлайн-очередь — отправка при появлении своей сети.
-    // Меш НЕ зовём при подтверждённом успехе прямого пути — иначе каждый
-    // онлайн-SOS приходил бы спасателям дважды (прямой + через соседа).
-    const fallbackToMeshAndQueue = async () => {
+    // Страховок две: 1) меш — сосед с живой сетью ретранслирует немедленно;
+    // 2) офлайн-очередь — она уже написана выше. Меш НЕ зовём при
+    // подтверждённом успехе прямого пути — иначе каждый онлайн-SOS приходил бы
+    // спасателям дважды (прямой + через соседа).
+    // Диска нет (приватный режим, переполненное хранилище) — говорим правду:
+    // сигнал не сохранён, и сам он не уйдёт.
+    const fallbackToMesh = () => {
       try {
         meshSendSOS(sosPayload);
-      } catch { /* меш не должен ломать офлайн-очередь */ }
-      try {
-        await queueSOS(sosPayload);
-        // Background Sync может быть недоступен (весь iOS/WebKit) — это НЕ
-        // ошибка: очередь дошлёт глобальный installSOSFlush (ставится в
-        // ServiceWorkerRegistrar) при возврате сети или следующей загрузке.
-        // Раньше здесь стоял 'error', и человеку с успешно сохранённым SOS
-        // говорили «не удалось» — ложный отказ на iOS в 100% случаев.
-        await registerSOSSync();
-        setSendStatus('queued');
-      } catch {
-        setSendStatus('error');
+      } catch (err) {
+        // Меш не решает, что сказать человеку, — статус ниже ставится как
+        // прежде. Но отказ меша уходит в ловушку ошибок, а не глотается.
+        reportClientError('error', err);
       }
+      setSendStatus(queued.kind === 'queued' ? 'queued' : 'error');
     };
 
     try {
@@ -325,20 +346,22 @@ export default function SosPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(sosPayload),
       });
+      // 429 — сервер уже принял этот сигнал (ровно так его читает досыл
+      // flushPendingItems). Запись не снимаем: её снимет досыл, получив тот же
+      // ответ; снять её здесь значило бы поверить коду, а не приёму.
       if (res.status === 429) { setSendStatus('error'); return; }
-      if (!res.ok) { await fallbackToMeshAndQueue(); return; }
+      if (!res.ok) { fallbackToMesh(); return; }
+      // Приём подтверждён — запись в очереди больше не нужна, иначе досыл
+      // отправил бы тот же SOS второй раз.
+      await dropPendingSOS(queued.id);
       setSendStatus('sent');
     } catch {
-      await fallbackToMeshAndQueue();
+      fallbackToMesh();
     }
   };
 
-  const smsBody = coords
-    ? `SOS! Мне нужна помощь. Мои координаты: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)} — vedarai.ru`
-    : 'SOS! Мне нужна помощь — vedarai.ru';
-
   return (
-    <div style={{
+    <main style={{
       minHeight: '100dvh',
       background: '#0a0a0a',
       color: 'white',
@@ -361,6 +384,7 @@ export default function SosPage() {
             width: '36px', height: '36px',
             borderRadius: '50%',
             background: 'var(--danger)',
+            color: 'var(--on-danger)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: '11px', fontWeight: 800, letterSpacing: '0.05em',
           }}>
@@ -390,7 +414,7 @@ export default function SosPage() {
             padding: '18px 16px',
             borderRadius: '14px',
             background: 'var(--danger)',
-            color: 'white',
+            color: 'var(--on-danger)',
             textDecoration: 'none',
             minHeight: '72px',
           }}
@@ -495,6 +519,7 @@ export default function SosPage() {
                 onChange={e => setName(e.target.value)}
                 placeholder="Имя"
                 disabled={sendStatus === 'sending' || sendStatus === 'sent'}
+                className="text-[14px]"
                 style={{
                   width: '100%',
                   padding: '8px 12px',
@@ -502,7 +527,6 @@ export default function SosPage() {
                   border: '1px solid rgba(255,255,255,0.1)',
                   background: 'rgba(255,255,255,0.05)',
                   color: 'white',
-                  fontSize: '14px',
                   outline: 'none',
                 }}
               />
@@ -517,6 +541,7 @@ export default function SosPage() {
                 onChange={e => setPhone(e.target.value)}
                 placeholder="+7..."
                 disabled={sendStatus === 'sending' || sendStatus === 'sent'}
+                className="text-[14px]"
                 style={{
                   width: '100%',
                   padding: '8px 12px',
@@ -524,7 +549,6 @@ export default function SosPage() {
                   border: '1px solid rgba(255,255,255,0.1)',
                   background: 'rgba(255,255,255,0.05)',
                   color: 'white',
-                  fontSize: '14px',
                   outline: 'none',
                 }}
               />
@@ -567,33 +591,49 @@ export default function SosPage() {
             {sendStatus === 'queued' && 'Сохранено — отправим при появлении сети'}
             {sendStatus === 'error' && 'Ошибка — позвоните 112 напрямую'}
           </button>
+          <p style={{
+            margin: '8px 0 0',
+            fontSize: '11px',
+            lineHeight: 1.45,
+            color: 'rgba(255,255,255,0.45)',
+            textAlign: 'center',
+          }}>
+            Координаты, имя и телефон уйдут дежурным Ведара в Telegram — не в МЧС.{' '}
+            <a href="/legal/privacy" style={{ color: 'rgba(255,255,255,0.7)', textDecoration: 'underline' }}>
+              Как обрабатываем данные
+            </a>
+          </p>
 
-          {/* SMS с координатами (без интернета).
+          {/* SMS на 112 — есть всегда, с координатами и без них (21.11:
+              кнопка появлялась только после того, как нашлись координаты, а
+              шаг «Что делать» звал её чужим именем; lib/safety/sos-sms.ts).
               112 официально принимает SMS во всех сетях РФ — раньше здесь
               стоял плейсхолдер +79000000000, сигнал бедствия уходил в никуда. */}
-          {coords && (
-            <a
-              href={`sms:112?body=${encodeURIComponent(smsBody)}`}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                width: '100%',
-                marginTop: '8px',
-                padding: '10px',
-                borderRadius: '10px',
-                border: '1px solid rgba(255,255,255,0.15)',
-                background: 'rgba(255,255,255,0.05)',
-                color: 'white',
-                fontWeight: 600,
-                fontSize: '13px',
-                textDecoration: 'none',
-              }}
-            >
-              SMS с координатами (без интернета)
-            </a>
-          )}
+          <a
+            href={sosSmsHref(coords)}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '2px',
+              width: '100%',
+              marginTop: '8px',
+              padding: '10px',
+              borderRadius: '10px',
+              border: '1px solid rgba(255,255,255,0.15)',
+              background: 'rgba(255,255,255,0.05)',
+              color: 'white',
+              fontWeight: 600,
+              fontSize: '13px',
+              textDecoration: 'none',
+            }}
+          >
+            <span>{SOS_SMS_LABEL}</span>
+            <span style={{ fontWeight: 400, fontSize: '11px', color: 'rgba(255,255,255,0.6)' }}>
+              {sosSmsHint(coords !== null)}
+            </span>
+          </a>
         </div>
 
         {/* 4 шага — прямо на экране, человек в панике не уйдёт читать */}
@@ -612,7 +652,7 @@ export default function SosPage() {
               { n: 2, text: 'Нажми кнопку «Отправить координаты» выше', color: 'var(--danger)' },
               // Владельцы маяков в панике забывают про маяк — напоминание спасает.
               { n: 3, text: 'Есть спутниковый маяк (PLB, inReach) или трекер — активируй его сейчас', color: 'var(--danger)' },
-              { n: 4, text: 'Нет голоса — отправь SMS (кнопка «Без интернета»)', color: 'var(--warning)' },
+              { n: 4, text: SOS_SMS_STEP, color: 'var(--warning)' },
               { n: 5, text: 'Оставайся на месте, если оно безопасно, и жди помощи', color: 'var(--warning)' },
             ].map(({ n, text, color }) => (
               <li key={n} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
@@ -842,6 +882,6 @@ export default function SosPage() {
           to { transform: rotate(360deg); }
         }
       `}</style>
-    </div>
+    </main>
   );
 }

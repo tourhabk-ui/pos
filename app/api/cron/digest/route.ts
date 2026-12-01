@@ -14,6 +14,7 @@ import { getLatestIntelligence } from '@/lib/services/intelligence-monitor.servi
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { getCronSecret } from '@/lib/auth/cron';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
+import { withSpendAgent } from '@/lib/ai/usage-context';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -292,6 +293,7 @@ function buildPrompt(m: PlatformMetrics, date: string): ChatMessage[] {
 // ── Main handler ──────────────────────────────────────────────────────────────
 
 export async function GET(request: NextRequest) {
+  return withSpendAgent('digest', async () => {
   const secret = getCronSecret(request);
 
   const cronSecret = process.env.CRON_SECRET;
@@ -311,7 +313,9 @@ export async function GET(request: NextRequest) {
   const metrics = await collectMetrics();
   const messages = buildPrompt(metrics, date);
 
-  const analysis = await callAIWithModelDirect(messages, 'openai/gpt-4o-mini');
+  // Без закреплённого id (29.11.2026, CLAUDE.md §8): модель выбирает водопад
+  // по каталогу провайдера, а не снапшот 2024 года через OpenRouter.
+  const analysis = await callAIWithModelDirect(messages);
 
   if (!analysis) {
     return NextResponse.json({ ok: false, error: 'AI недоступен' }, { status: 503 });
@@ -391,4 +395,5 @@ export async function GET(request: NextRequest) {
   } catch { /* не критично */ }
 
   return NextResponse.json({ ok: true, date, leadsNew: metrics.leadsNew, toursNoSlots: metrics.toursNoSlots.length });
+  });
 }

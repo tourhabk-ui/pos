@@ -13,6 +13,21 @@ import {
   TourAlreadyPublishedError,
 } from '../_helpers';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { compareTourOffers, offerOrderDay } from '@/lib/tours/offer-order';
+
+/**
+ * Поля, по которым вызывающий может отсортировать сам (кнопка туриста).
+ * Рейтинга и новизны среди них нет — правило 1в (слово владельца 29.10):
+ * они в порядок не входят; запрос с ними идёт порядком платформы, как и без
+ * sortBy вовсе.
+ */
+const CHOSEN_SORT: Record<string, string> = {
+  price: 'base_price',
+  duration: 'duration_hours',
+  name: 'title',
+};
 
 export const tourService = {
   normalize(row: Record<string, unknown> | null) {
@@ -50,7 +65,7 @@ export const tourService = {
     const limit = Math.min(toNumberOrNull(params.limit) ?? 20, 100);
     const offset = toNumberOrNull(params.offset) ?? 0;
     const query = toStringOrNull(params.query)?.trim();
-    const sortBy = toStringOrNull(params.sortBy) ?? 'rating';
+    const sortBy = toStringOrNull(params.sortBy) ?? 'order';
     const sortOrder = (toStringOrNull(params.sortOrder) ?? 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const filters = params.filters && typeof params.filters === 'object'
       ? (params.filters as Record<string, unknown>)
@@ -98,36 +113,46 @@ export const tourService = {
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const allowedSortFields: Record<string, string> = {
-      rating: 't.rating',
-      price: 't.base_price',
-      created_at: 't.created_at',
-      duration: 't.duration_hours',
-      name: 't.title',
-    };
-    const orderField = allowedSortFields[sortBy] ?? 't.rating';
-
-    const count = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM operator_tours t ${whereClause}`,
-      queryParams
-    );
-    const total = Number(count.rows[0]?.total ?? 0);
-
+    // Порядок — правило 1в в TypeScript после SQL; выбранное вызывающим поле
+    // (цена, длительность, название) — первым ключом, ничья — правилом.
+    // Страница режется после порядка, total — все прошедшие фильтры.
     const result = await pool.query(
       `SELECT
          t.*,
-         p.name AS operator_name
+         p.name AS operator_name,
+         ${nearestFreeDateSql('t')} AS nearest_free_date, ${anyDayOpenSql('t')} AS any_day_open
        FROM operator_tours t
        LEFT JOIN partners p ON t.operator_id = p.id
-       ${whereClause}
-       ORDER BY ${orderField} ${sortOrder}
-       LIMIT $${queryParams.length + 1}
-       OFFSET $${queryParams.length + 2}`,
-      [...queryParams, limit, offset]
+       ${whereClause}`,
+      queryParams
     );
+    const rule = compareTourOffers(offerOrderDay());
+    const byRule = (a: Record<string, unknown>, b: Record<string, unknown>) => rule(
+      { id: String(a.id), nearestFreeDate: toStringOrNull(a.nearest_free_date), anyDayOpen: typeof a.any_day_open === 'boolean' ? a.any_day_open : null },
+      { id: String(b.id), nearestFreeDate: toStringOrNull(b.nearest_free_date), anyDayOpen: typeof b.any_day_open === 'boolean' ? b.any_day_open : null },
+    );
+    const field = CHOSEN_SORT[sortBy];
+    const dir = sortOrder === 'ASC' ? 1 : -1;
+    const ordered = [...result.rows as Record<string, unknown>[]].sort((a, b) => {
+      if (field) {
+        const va = a[field];
+        const vb = b[field];
+        if ((va == null) !== (vb == null)) return va == null ? 1 : -1;
+        if (va != null && vb != null) {
+          const na = Number(va);
+          const nb = Number(vb);
+          const c = Number.isFinite(na) && Number.isFinite(nb)
+            ? na - nb
+            : String(va).localeCompare(String(vb), 'ru');
+          if (c !== 0) return c * dir;
+        }
+      }
+      return byRule(a, b);
+    });
+    const total = ordered.length;
 
     return {
-      tours: result.rows.map(row => this.normalize(row)),
+      tours: ordered.slice(offset, offset + limit).map(row => this.normalize(row)),
       total,
       hasMore: offset + limit < total,
     };
@@ -149,56 +174,10 @@ export const tourService = {
   async read(id: string) {
     return this.getById(id);
   },
-  async create(data: Record<string, unknown>) {
-    const name = toStringOrNull(data.name) ?? toStringOrNull(data.title);
-    const description = toStringOrNull(data.description);
-    const operatorId = toStringOrNull(data.operatorId) ?? toStringOrNull(data.operator_id);
-    const difficulty = toStringOrNull(data.difficulty) ?? 'medium';
-    const duration = toNumberOrNull(data.duration) ?? 1;
-    const price = toNumberOrNull(data.price) ?? toNumberOrNull(data.priceFrom) ?? toNumberOrNull(data.price_from);
-    const category = toStringOrNull(data.category) ?? toStringOrNull(data.activity) ?? 'adventure';
-    const currency = toStringOrNull(data.currency) ?? 'RUB';
-    const maxGroupSize = toNumberOrNull(data.maxGroupSize) ?? toNumberOrNull(data.max_group_size) ?? 20;
-    const minGroupSize = toNumberOrNull(data.minGroupSize) ?? toNumberOrNull(data.min_group_size) ?? 1;
-
-    if (!name || !description || !operatorId || price === null) {
-      throw new TourValidationError('Required fields: name, description, operatorId, price');
-    }
-
-    if (duration < 1 || duration > 30) {
-      throw new TourValidationError('Duration must be between 1 and 30');
-    }
-
-    const validDifficulties = new Set(['easy', 'medium', 'hard', 'extreme']);
-    if (!validDifficulties.has(difficulty)) {
-      throw new TourValidationError('Invalid difficulty value');
-    }
-
-    const result = await pool.query(
-      // Пишем в мастер-таблицу: `tours` — совместимая VIEW (миграция 132), и
-      // половины этих колонок в ней нет (currency, max_group_size), а значит
-      // запрос падал на разборе.
-      `INSERT INTO operator_tours (
-         title,
-         description,
-         activity_type,
-         difficulty,
-         duration_hours,
-         base_price,
-         currency,
-         operator_id,
-         max_participants,
-         min_participants,
-         is_active,
-         created_at,
-         updated_at
-       )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, NOW(), NOW())
-       RETURNING *`,
-      [name, description, category, difficulty, duration, price, currency, operatorId, maxGroupSize, minGroupSize]
-    );
-    return this.normalize(result.rows[0] ?? null);
-  },
+  // `create()` снят 23.11: вызывающих не было, а тур он заводил своим INSERT
+  // — мимо кабинета оператора и очереди проверки (слово владельца: автоматы
+  // и сервисы пишут в туры только через одну дверь). Новый тур заводят
+  // `lib/api/operator-tours` (оператор) и `lib/guides/own-tour-create` (гид).
   // `update()` снят (аудит 15.10, P2-02): сирота без единого вызывающего
   // (#1827), писал `UPDATE tours` — в запрещённую таблицу (CLAUDE.md §4) и
   // колонками, которых у мастер-таблицы нет (`name`, `category`, `duration`,
@@ -229,11 +208,6 @@ export const tourService = {
   // ни одного вызова из интерфейса. Запрос отзывов в нём не выполнялся
   // никогда (`reviews.tour_id` uuid против bigint id тура), и роут отвечал
   // 500 на любой тур.
-  async delete(id: string) {
-    const result = await pool.query(`DELETE FROM operator_tours WHERE id = $1 RETURNING id`, [id]);
-    if (!result.rows[0]) {
-      throw new TourNotFoundError(id);
-    }
-    return { success: true, id: result.rows[0].id };
-  },
+  // `delete()` снят 23.11: вызывающих не было, а строку тура он стирал
+  // безвозвратно. Удаление тура — отметка `deleted_at` в кабинете оператора.
 };

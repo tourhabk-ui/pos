@@ -1,12 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/database';
 import { ApiResponse } from '@/types';
-import { TotalRow } from '@/lib/types/db-rows';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 import { publicRating } from '@/lib/reviews/public-rating';
 import { BEAR_FALLBACK } from '@/lib/media/wildlife-photos';
+import { groupSizeOf } from '@/lib/tours/card-facts';
 
 export const dynamic = 'force-dynamic';
+
+/**
+ * Кэш списка (аудит 16.11, #3463 п. 3): минута при успехе — список туров
+ * меняется не чаще, а обходчики и агенты зовут его пачками. Отказ базы
+ * (`degraded`) не кэшируется: пустой список не должен застревать на минуту.
+ * Обстановку и вулканы так не кэшируем — устаревшая тревога хуже лишнего
+ * запроса. Общее правило no-store в next.config.js этот адрес исключает.
+ */
+const TOURS_CACHE_CONTROL = 'public, max-age=60';
+const TOURS_DEGRADED_CACHE_CONTROL = 'no-store';
 
 interface TourResponse {
   id: string;
@@ -23,8 +36,9 @@ interface TourResponse {
   requirements: string[];
   included: string[];
   notIncluded: string[];
-  maxGroupSize: number;
-  minGroupSize: number;
+  /** Из `max_participants`; не записано — null, без умолчания 20 (#3487). */
+  maxGroupSize: number | null;
+  minGroupSize: number | null;
   /**
    * `null` — тур никто не оценивал. Тип обязан допускать отсутствие (§4.0):
    * объявленный `number` принуждал бы выдумать число, а ноль читается экраном
@@ -108,7 +122,6 @@ export async function GET(request: NextRequest) {
         `(t.title ILIKE $${paramIndex} OR t.description ILIKE $${paramIndex})`
       );
       queryParams.push(`%${search}%`);
-      paramIndex++;
     }
 
     const whereClause = `WHERE ${whereConditions.join(' AND ')}`;
@@ -145,25 +158,30 @@ export async function GET(request: NextRequest) {
         t.photos AS images,
         t.created_at,
         t.updated_at,
+        t.operator_id::text AS operator_id,
         p.name as operator_name,
-        p.hero_image as partner_hero_image
+        p.hero_image as partner_hero_image,
+        ${nearestFreeDateSql('t')} AS nearest_free_date, ${anyDayOpenSql('t')} AS any_day_open
       FROM operator_tours t
       LEFT JOIN partners p ON t.operator_id = p.id
       ${whereClause}
-      ORDER BY t.created_at DESC
-      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
     `;
 
-    queryParams.push(limit, offset);
+    // Порядок — правило 1в (слово владельца 29.10), а не новизна: до 29.10
+    // здесь стояло `created_at DESC`. Порядок считается после SQL, страница
+    // (offset/limit) режется после порядка, total — все прошедшие фильтры.
+    // С #3988 внутри ступени — круг компаний, как get_tours и каталог: список
+    // читают страницами сверху вниз, и одна компания не занимает первую.
     const result = await query(selectSql, queryParams);
+    const ordered = orderOffersByCompanyTurns(result.rows, (r) => ({
+      id: String(r.id),
+      nearestFreeDate: typeof r.nearest_free_date === 'string' ? r.nearest_free_date : null,
+      anyDayOpen: typeof r.any_day_open === 'boolean' ? r.any_day_open : null,
+      partnerId: typeof r.operator_id === 'string' ? r.operator_id : null,
+    }));
+    const total = ordered.length;
 
-    const countResult = await query<TotalRow>(
-      `SELECT COUNT(*)::int AS total FROM operator_tours t ${whereClause}`,
-      queryParams.slice(0, -2),
-    );
-    const total = parseInt(countResult.rows[0]?.total ?? '0');
-
-    const tours: TourResponse[] = result.rows.map(row => {
+    const tours: TourResponse[] = ordered.slice(offset, offset + limit).map(row => {
       const included = Array.isArray(row.included) ? (row.included as string[]) : [];
       const notIncluded = Array.isArray(row.not_included) ? (row.not_included as string[]) : [];
       // Схема хранит сезон парой дат, а точку — парой координат; форму ответа
@@ -188,8 +206,11 @@ export async function GET(request: NextRequest) {
         requirements: [],
         included,
         notIncluded,
-        maxGroupSize: typeof row.max_participants === 'number' ? row.max_participants : 20,
-        minGroupSize: typeof row.min_participants === 'number' ? row.min_participants : 1,
+        // Число группы — из колонки, без умолчания (#3487): прежде строка из
+        // драйвера («8») не проходила `typeof === 'number'`, и тур «до 8»
+        // отдавался как «до 20».
+        maxGroupSize: groupSizeOf(row.max_participants),
+        minGroupSize: groupSizeOf(row.min_participants),
         // «Не оценивали» — null, а не ноль (§4.0). Правило одно на все выдачи
         // (lib/reviews/public-rating): оценка отдаётся, только когда её
         // подтверждает непустой счёт отзывов — колонка rating у туров стоит
@@ -237,7 +258,8 @@ export async function GET(request: NextRequest) {
           hasMore: offset + limit < total,
         },
       },
-    } as ApiResponse<{ tours: TourResponse[]; pagination: { total: number; limit: number; offset: number; hasMore: boolean } }>);
+    } as ApiResponse<{ tours: TourResponse[]; pagination: { total: number; limit: number; offset: number; hasMore: boolean } }>,
+    { headers: { 'Cache-Control': TOURS_CACHE_CONTROL } });
 
   } catch (error) {
     // Деградация была немой: причина глоталась, и «tours: []» на проде месяцами
@@ -262,7 +284,8 @@ export async function GET(request: NextRequest) {
         },
       },
       degraded: true,
-    } as ApiResponse<{ tours: TourResponse[]; pagination: { total: number; limit: number; offset: number; hasMore: boolean } }>, { status: 200 });
+    } as ApiResponse<{ tours: TourResponse[]; pagination: { total: number; limit: number; offset: number; hasMore: boolean } }>,
+    { status: 200, headers: { 'Cache-Control': TOURS_DEGRADED_CACHE_CONTROL } });
   }
 }
 

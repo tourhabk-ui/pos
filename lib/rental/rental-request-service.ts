@@ -9,7 +9,7 @@
  * Сторож: tests/unit/car-rental-request-api.test.ts.
  */
 
-import { createLead, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
+import { createLeadDetailed, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
 import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { logText } from '@/lib/log/log-text';
 import { notifyPartnerRequestPersonally } from '@/lib/notifications/partner-request-notify';
@@ -83,6 +83,8 @@ export interface SaveRentalLeadInput {
   consent: PdConsentRecord | null;
   isSelf: boolean;
   sourceUrl: string;
+  /** Свой ключ повтора (пробная заявка из MCP): иначе — rentalDedupPrefix. */
+  dedupPrefix?: string;
 }
 
 /**
@@ -92,9 +94,22 @@ export interface SaveRentalLeadInput {
  * не нужен. null — не записалась (причину пишет createLead).
  */
 export async function saveRentalLead(i: SaveRentalLeadInput): Promise<string | null> {
-  const existing = await findRecentLeadByCommentPrefix(i.phone, rentalDedupPrefix(i.facts.company.name, i.facts.dateFrom));
-  if (existing) return existing;
-  const leadId = await createLead({
+  return (await saveRentalLeadDetailed(i))?.id ?? null;
+}
+
+/**
+ * То же, но говорит, новая ли заявка (1350): повтор — прежний лид с
+ * `created: false`. Ключ переписки дверь выдаёт только новой заявке — ключ
+ * повтора получил бы любой, кто знает чужой телефон, компанию и дату.
+ * Повтор узнаётся дважды: по префиксу комментария и внутренним дублем
+ * createLead (тот же телефон и комментарий за сутки) — второй ловит повтор,
+ * когда первая проверка не выполнилась (её отказ назван в логе). Повтор
+ * прокатчика не будит: заявка до него уже дошла первым вызовом.
+ */
+export async function saveRentalLeadDetailed(i: SaveRentalLeadInput): Promise<{ id: string; created: boolean } | null> {
+  const existing = await findRecentLeadByCommentPrefix(i.phone, i.dedupPrefix ?? rentalDedupPrefix(i.facts.company.name, i.facts.dateFrom));
+  if (existing) return { id: existing, created: false };
+  const saved = await createLeadDetailed({
     name: i.name,
     phone: i.phone,
     comment: i.lead.comment,
@@ -106,8 +121,8 @@ export async function saveRentalLead(i: SaveRentalLeadInput): Promise<string | n
     is_self: i.isSelf,
     skip_ai_processing: true,
   });
-  if (leadId && !i.isSelf) deliverToCompany(leadId, i);
-  return leadId;
+  if (saved?.created && !i.isSelf) deliverToCompany(saved.id, i);
+  return saved;
 }
 
 /**
@@ -122,6 +137,7 @@ function deliverToCompany(leadId: string, i: SaveRentalLeadInput): void {
     partnerId, leadId, kind: 'car_rental',
     lines: rentalRequestLines(i.facts),
     name: i.name, phone: i.phone, comment: i.facts.comment,
+    companySlug: i.facts.company.slug,
   })
     .then((outcome) => recordPartnerDelivery(leadId, partnerId, outcome))
     .catch((err: unknown) => {

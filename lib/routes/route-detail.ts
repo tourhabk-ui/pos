@@ -19,6 +19,9 @@ import { collapseOperationalAlerts } from '@/lib/routes/operational-alerts';
 import { buildRoutePassport } from '@/lib/routes/passport';
 import { MIN_ROUTE_WAYPOINTS } from '@/lib/routes/navigability';
 import { routeInParkSql } from '@/lib/parks/route-in-park';
+import { routePermitCaseFor } from '@/lib/parks/route-permit';
+import { permitCardCase } from '@/lib/parks/route-permit-card';
+import { approvedRouteCaseFor } from '@/lib/parks/approved-routes';
 import { routeCardNavigability, hasCoords, type WaypointRow } from '@/lib/routes/card-navigability';
 import { explainNavigability, type ExplainedDecision } from '@/lib/explain/navigability-explainer';
 import { deriveStages, NEAR_LINE_KM, type DerivedStagesResult } from '@/lib/routes/derived-stages';
@@ -31,8 +34,18 @@ import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source
 import { publicReviewerName } from '@/lib/reviews/public-name';
 import { stripFillerLead } from '@/lib/text/filler-lead';
 import { WAYPOINT_PHOTOS_SQL, toWaypointPhotos, type WaypointPhotos } from '@/lib/routes/waypoint-photos';
+import { ROUTE_TOUR_PHOTOS_SQL, toRouteTourPhotos, type RouteTourPhoto, type TourPhotoRow } from '@/lib/routes/tour-photos';
+import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
 import { payloadText, payloadStrings } from '@/lib/routes/payload-text';
+import { registryPassportPdf } from '@/lib/routes/distance-words';
+import { parseRegistryPassports } from '@/lib/routes/registry-passport';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { loadNearestFreeDates } from '@/lib/tours/nearest-free-date';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { orderOffersBy, offerOrderDay } from '@/lib/tours/offer-order';
+import { routeToursKeySql } from '@/lib/routes/route-tour-price';
+import { publicSourceUrl } from '@/lib/text/source-attribution';
+import { routeMarketplaceSql } from '@/lib/routes/marketplace-view';
 
 /**
  * Сбой запроса — в лог, с тем, чем его чинят.
@@ -84,6 +97,9 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        kr.hazards,
        kr.equipment     AS kr_equipment,
        kr.distance_km,
+       kr.distance_note,
+       kr.registry_passports,
+       kr.season AS kr_season,
        kr.elevation_gain_m,
        kr.elevation_loss_m,
        kr.elevation_min_m,
@@ -102,6 +118,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        -- это словами, а не молчит пустым местом.
        (kr.description_withdrawn IS NOT NULL) AS description_withdrawn,
        pk.slug AS park_slug,
+       pk.display_name AS park_display_name,
        COALESCE(kr.geometry, krs.geometry) AS geometry
      FROM agent_route_knowledge ark
      LEFT JOIN ai_route_images ari ON ari.route_id = ark.id
@@ -124,7 +141,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        LIMIT 1
      ) krs ON TRUE
      LEFT JOIN LATERAL (
-       SELECT slug FROM parks
+       SELECT slug, display_name FROM parks
        WHERE kr.park_name IS NOT NULL
          AND ${routeInParkSql('kr.park_name', 'search_term', 'display_name')}
          AND is_active
@@ -145,12 +162,44 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
   // а route_waypoints / operator_tours / view_count живут на kr.id.
   const routeDbId = (r.kr_id as string | null) ?? id;
 
+  // Условия посещения территории. Справочник парков спрашивается, только когда
+  // правило не отвечает по названию, а территория у маршрута записана. Отказ
+  // базы — случай `unread` (в лог пишет loadParkLookup): карточку он не роняет
+  // и за «условий нет» не выдаётся (§4.0).
+  const permitCase = permitCardCase(await routePermitCaseFor({
+    title: r.title as string | null,
+    park_name: r.park_name as string | null,
+  }));
+
+  // Утверждённый маршрут парка (20.11, lib/parks/approved-routes): есть в
+  // списке парка — что и когда разрешено; парк из трёх, а в списке не нашли —
+  // так и сказано; отказ чтения — null, карточка молчит.
+  const approvedRoute = await approvedRouteCaseFor(
+    routeDbId,
+    (r.park_slug as string | null) ?? null,
+    (r.park_display_name as string | null) ?? null,
+  );
+
   // Increment view count (fire-and-forget)
   if (opts.countView) {
     pool.query('UPDATE kamchatka_routes SET view_count = view_count + 1 WHERE id = $1', [routeDbId]).catch(() => {});
   }
 
-  // Загружаем предложения операторов из operator_tours (через v_route_marketplace)
+  // Загружаем предложения операторов из operator_tours (через v_route_marketplace).
+  //
+  // Порядок — правило 1в (слово владельца 29.10), а не `marketplace_score`
+  // вьюхи: тот складывал рейтинг тура с КОМИССИЕЙ платформы, то есть
+  // оператор с меньшей ставкой стоял выше — место в списке продавалось.
+  // Вьюха — не наш SQL, поэтому ближайшая свободная дата читается отдельным
+  // батчем (lib/tours/nearest-free-date) и порядок задаётся в TypeScript.
+  // Отказ батча — в лог, туры идут жребием дня (§4.0): «не смог» не роняет
+  // карточку и не выдаётся за «дат нет» — у оффера `datesState: 'failed'`, и
+  // карточка пишет «даты не загрузились».
+  //
+  // Дата и места на экране — из ТОГО ЖЕ батча, что и порядок (ревью 29.10).
+  // Вьюха считает «сегодня» по CURRENT_DATE, а занятость — по booked_slots,
+  // который растёт только при оплате: дата на карточке расходилась с
+  // подписью «по ближайшему выезду» и с кнопкой «Дата».
   let offers: unknown[] = [];
   {
     const offersResult = await query(
@@ -161,7 +210,6 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
          v.tour_price_base,
          v.price_old,
          v.price_unit,
-         v.effective_price,
          v.tour_duration_hours,
          v.duration_type,
          v.multi_day_count,
@@ -181,34 +229,60 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
          v.operator_verified,
          v.tour_image,
          v.operator_hero_image,
-         v.commission_rate,
-         v.next_departure_date,
-         v.next_departure_slots,
-         v.marketplace_score,
-         p.is_public AS operator_public
-       FROM v_route_marketplace v
+         p.is_public AS operator_public,
+         -- Признака группы во вьюхе нет (1342): читается из самого тура.
+         ot.group_size_unlimited,
+         -- Адрес тура в разметке цены маршрута (lib/seo/route-offers):
+         -- по номеру карточка тура переадресует на slug.
+         ot.slug AS tour_slug,
+         -- «В любой день сезона» — тоже из тура: вторая ступень правила 1в.
+         ${anyDayOpenSql('ot')} AS any_day_open
+       FROM ${routeMarketplaceSql('v')}
        -- Открыта ли карточка оператора — из partners, а не «по построению»
        -- WHERE вьюхи: ссылке на его страницу (13.10) нужен источник.
        JOIN partners p ON p.id = v.operator_id
-       WHERE v.route_id = $1
-       ORDER BY v.marketplace_score DESC`,
-      [routeDbId]
+       JOIN operator_tours ot ON ot.id = v.tour_id
+       -- Туры маршрута — по обоим его номерам (lib/routes/route-tour-price):
+       -- до 18.11 только по kamchatka_routes.id, и маршрут, чей номер карточки
+       -- (ark_id) с ним расходится, терял туры, привязанные по номеру карточки.
+       -- То же правило считает цену маршрута в каталоге.
+       WHERE ${routeToursKeySql('v', '$1')}`,
+      [id]
     );
 
-    offers = offersResult.rows.map(o => ({
+    const nearest = await loadNearestFreeDates(offersResult.rows.map(o => String(o.tour_id)));
+    const nearestOf = (id: unknown): string | null =>
+      nearest.state === 'ok' ? nearest.byId.get(String(id)) ?? null : null;
+    const seatsOf = (id: unknown): number | null =>
+      nearest.state === 'ok' ? nearest.seatsById.get(String(id)) ?? null : null;
+    const ordered = orderOffersBy(
+      offersResult.rows,
+      o => ({
+        id: String(o.tour_id),
+        nearestFreeDate: nearestOf(o.tour_id),
+        anyDayOpen: typeof o.any_day_open === 'boolean' ? o.any_day_open : null,
+      }),
+      { day: offerOrderDay() },
+    );
+
+    offers = ordered.map(o => ({
       tourId:           Number(o.tour_id),
+      tourSlug:         (o.tour_slug as string | null) ?? null,
       tourName:         o.tour_name as string,
       shortDesc:        (o.tour_short_desc as string | null) ?? null,
       priceBase:        o.tour_price_base != null ? Number(o.tour_price_base) : null,
       priceOld:         o.price_old != null ? Number(o.price_old) : null,
       priceUnit:        (o.price_unit as string | null) ?? null,
-      effectivePrice:   o.effective_price != null ? Number(o.effective_price) : null,
+      // Цена тура — base_price, как на его карточке (§11). effective_price
+      // вьюхи — COALESCE(price_old, base_price), а price_old — зачёркнутая
+      // старая цена: показывать её действующей нельзя (18.11).
       durationHours:    o.tour_duration_hours != null ? Number(o.tour_duration_hours) : null,
       durationType:     (o.duration_type as string | null) ?? null,
       multiDayCount:    o.multi_day_count != null ? Number(o.multi_day_count) : null,
       difficulty:       (o.tour_difficulty as string | null) ?? null,
       maxGroupSize:     o.max_group_size != null ? Number(o.max_group_size) : null,
       minGroupSize:     o.min_group_size != null ? Number(o.min_group_size) : null,
+      groupSizeUnlimited: o.group_size_unlimited === true,
       rating:           o.tour_rating != null ? Number(o.tour_rating) : null,
       reviewCount:      o.tour_review_count != null ? Number(o.tour_review_count) : null,
       included:         (o.included as unknown[]) ?? [],
@@ -225,8 +299,9 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       },
       tourImage:        (o.tour_image as string | null) ?? null,
       operatorHeroImage: (o.operator_hero_image as string | null) ?? null,
-      nextDeparture:    (o.next_departure_date as string | null) ?? null,
-      nextSlots:        o.next_departure_slots != null ? Number(o.next_departure_slots) : null,
+      nextDeparture:    nearestOf(o.tour_id),
+      nextSlots:        seatsOf(o.tour_id),
+      datesState:       nearest.state,
     }));
   }
 
@@ -290,9 +365,17 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
   // открывался компасом при трёх снимках места). Отказ не роняет карточку,
   // но и не глушится: в лог с именем части, на экране — честная заглушка.
   const ownPhotos = (Array.isArray(payload.photos) && payload.photos.length > 0) || Boolean(r.has_real_image);
+  const feedSlugs = ownPhotos ? new Set<string>() : await loadFeedAuthorSlugs();
   const waypointPhotos: WaypointPhotos | null = ownPhotos ? null : await query(WAYPOINT_PHOTOS_SQL, [routeDbId])
-    .then(res => toWaypointPhotos(res.rows as Array<{ url: unknown; author: unknown; place_name: unknown }>))
+    .then(res => toWaypointPhotos(res.rows as Array<{ url: unknown; author: unknown; place_name: unknown }>, { feedSlugs }))
     .catch((err: unknown) => { logQueryFailure('waypoint_photos', err, id); return null; });
+
+  // Ни своих кадров, ни кадров точек пути — снимки туров, записанных на
+  // маршрут или на его точку пути, с подписью автора (21.11, lib/routes/
+  // tour-photos): только под действующим согласием партнёра и с автором.
+  const tourPhotos: RouteTourPhoto[] = ownPhotos || (waypointPhotos?.urls.length ?? 0) > 0 ? [] : await query(ROUTE_TOUR_PHOTOS_SQL, [routeDbId])
+    .then(res => toRouteTourPhotos(res.rows as unknown as TourPhotoRow[], { feedSlugs }))
+    .catch((err: unknown) => { logQueryFailure('route_tour_photos', err, id); return []; });
 
   // Оперативные ограничения точек маршрута: точечные сообщения
   // (alert_message из PATCH /api/admin/places/[id]/status и миграций),
@@ -465,11 +548,10 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       descriptionWithdrawn: r.description_withdrawn === true && !stripFillerLead(r.description as string | null).trim(),
       lat:         r.lat != null ? parseFloat(r.lat as string) : null,
       lng:         r.lng != null ? parseFloat(r.lng as string) : null,
-      sourceUrl:   (r.source_url as string | null) ?? null,
+      sourceUrl:   publicSourceUrl(r.source_url as string | null, r.source_name as string | null),
       sourceName:  (r.source_name as string | null) ?? null,
-      priceFrom:   payload.price_from != null ? Number(payload.price_from) : null,
       // payload — JSONB: season бывает массивом (перепись 13.10) — тип проверяется.
-      season:      payloadText(payload.season),
+      season:      payloadText(payload.season) ?? payloadText(r.kr_season),
       difficulty:  payloadText(payload.difficulty),
       durationDays: payload.duration_days != null ? Number(payload.duration_days) : null,
       bestMonths:  payloadStrings(payload.best_months),
@@ -481,20 +563,34 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       kuzmichReview: (r.kuzmich_review as string | null) ?? null,
       hasRealImage: Boolean(r.has_real_image),
       waypointPhotos: waypointPhotos && waypointPhotos.urls.length > 0 ? waypointPhotos : null,
+      tourPhotos:  tourPhotos.length > 0 ? tourPhotos : null,
       mchsRequired:    (r.mchs_registration_required as boolean | null) ?? false,
       mchsPhone:       (r.mchs_phone as string | null) ?? null,
       parkName:        (r.park_name as string | null) ?? null,
       parkApprovalUrl: (r.park_approval_url as string | null) ?? null,
       parkSlug:        (r.park_slug as string | null) ?? null,
+      /**
+       * Условия посещения территории — то же правило, что в ответе Кузьмича и
+       * MCP (lib/parks/route-permit). Карточка по нему решает, утверждать ли
+       * «нужно разрешение парка» или сказать, что территория не записана.
+       */
+      permit: permitCase,
+      /** Утверждённый маршрут парка; null — вне трёх парков или не прочиталось. */
+      approvedRoute,
       hazards:         (r.hazards as string[] | null) ?? null,
       distanceKm:      r.distance_km != null ? Number(r.distance_km) : null,
+      distanceNote:    (r.distance_note as string | null) ?? null,
+      /** Паспорт реестра, к карточке не привязанный (1478, #3568): «может отличаться». */
+      registryPassports: parseRegistryPassports(r.registry_passports),
       elevationGainM:  r.elevation_gain_m != null ? Number(r.elevation_gain_m) : null,
       elevationLossM:  r.elevation_loss_m != null ? Number(r.elevation_loss_m) : null,
       elevationMinM:   r.elevation_min_m != null ? Number(r.elevation_min_m) : null,
       elevationMaxM:   r.elevation_max_m != null ? Number(r.elevation_max_m) : null,
       surfaceTypes:    (r.surface_types as string[] | null) ?? null,
       durationHours:   r.kr_duration_hours != null ? Number(r.kr_duration_hours) : null,
-      pdfUrl:          (r.pdf_url as string | null) ?? null,
+      // Нет ссылки на паспорт, а источником маршрута записан PDF реестра —
+      // это и есть паспорт (импорт клал его только в source_url, #3568).
+      pdfUrl:          (r.pdf_url as string | null) ?? registryPassportPdf(r.source_url as string | null),
       officialPassportUrl: (r.official_passport_url as string | null) ?? null,
       passportAgency:      (r.passport_agency as string | null) ?? null,
       /**

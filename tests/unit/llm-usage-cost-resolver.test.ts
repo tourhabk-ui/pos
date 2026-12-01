@@ -67,7 +67,7 @@ describe('resolveCostUsd: каталог первичен, запас — тол
 
   it('модели нет нигде — cost: null, не умолчание $0.0005', async () => {
     queryMock.mockResolvedValueOnce({ rows: [] });
-    const { cost, basis } = await resolveCostUsd('deepseek-v4-pro', 1000, 200);
+    const { cost, basis } = await resolveCostUsd('vendorx-unknown-9', 1000, 200);
     expect(cost).toBeNull();
     expect(basis).toBe('unknown');
   });
@@ -75,8 +75,9 @@ describe('resolveCostUsd: каталог первичен, запас — тол
   it('каталог не спросился (сеть/БД упала) — не выдумывает цену, падает на запас', async () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     queryMock.mockRejectedValueOnce(new Error('connection refused'));
-    const { cost, basis } = await resolveCostUsd('deepseek-chat', 1000, 200);
-    expect(cost).toBeCloseTo((0.00050 * 1200) / 1000, 10);
+    // Не DeepSeek: прямой DeepSeek с 06.11 каталог не спрашивает вовсе.
+    const { cost, basis } = await resolveCostUsd('anthropic/claude-opus-5', 1000, 200);
+    expect(cost).toBeCloseTo((0.00750 * 1200) / 1000, 10);
     expect(basis).toBe('cost_table_fallback');
     expect(consoleSpy).toHaveBeenCalled();
     consoleSpy.mockRestore();
@@ -207,7 +208,9 @@ describe('версия Anthropic через дефис находит цену, 
 
   it('версия из одного числа и чужой вендор третьего кандидата не порождают', () => {
     expect(priceLookupIds('anthropic:claude-opus-5')).toEqual(['anthropic:claude-opus-5', 'anthropic/claude-opus-5']);
-    expect(priceLookupIds('deepseek:deepseek-v4-1-2')).toEqual(['deepseek:deepseek-v4-1-2', 'deepseek/deepseek-v4-1-2']);
+    // DeepSeek — голое имя третьим кандидатом: так ту же модель пишет текстовый путь callDeepSeek (ревью 29.10).
+    expect(priceLookupIds('deepseek:deepseek-v4-1-2')).toEqual(['deepseek:deepseek-v4-1-2', 'deepseek/deepseek-v4-1-2', 'deepseek-v4-1-2']);
+    expect(priceLookupIds('qwen:qwen-plus')).toEqual(['qwen:qwen-plus', 'qwen/qwen-plus']);
   });
 });
 
@@ -222,7 +225,7 @@ describe('logLLMUsage пишет cost_basis рядом с ценой', () => {
     const start = SRC.indexOf('async function logLLMUsage');
     const body = SRC.slice(start, start + WINDOW);
     expect(body).toMatch(/estimated_cost_usd,\s*cost_basis/);
-    expect(body).toMatch(/\[model, prompt, completion, total, cost, basis, currentAgentId\(\)\]/);
+    expect(body).toMatch(/\[model, prompt, completion, total, cost, basis, agentId, cacheRead\]/);
   });
 
   it('отказ INSERT не глушится молча — логируется с моделью и причиной', () => {
@@ -230,5 +233,130 @@ describe('logLLMUsage пишет cost_basis рядом с ценой', () => {
     const body = SRC.slice(start, start + WINDOW);
     expect(body).not.toMatch(/\.catch\(\(\) => \{\s*\/\* silent \*\/\s*\}\)/);
     expect(body).toMatch(/console\.error\(.*llm-usage.*строка не записана/);
+  });
+});
+
+// 03.11.2026: $33 за день на deepseek-v4-pro, а бюджет молчал — строки шли с
+// cost NULL. Цены с https://api-docs.deepseek.com/quick_start/pricing (пик).
+describe('DeepSeek V4 в запасной таблице', () => {
+  beforeEach(() => { queryMock.mockReset(); });
+  const cases: Array<[string, number]> = [
+    ['deepseek-v4-pro', 0.00165],
+    ['deepseek:deepseek-v4-pro', 0.00165],
+    ['deepseek/deepseek-v4-pro', 0.00165],
+    ['deepseek-flash', 0.0004125],
+    ['deepseek-v4-flash', 0.0004125],
+    ['deepseek:deepseek-flash', 0.0004125],
+  ];
+  for (const [model, per1k] of cases) {
+    it(`${model} — не null`, async () => {
+      queryMock.mockResolvedValue({ rows: [] });
+      const { cost, basis } = await resolveCostUsd(model, 1000, 200);
+      expect(cost).not.toBeNull();
+      expect(cost).toBeCloseTo((per1k * 1200) / 1000, 10);
+      expect(basis).toBe('cost_table_fallback');
+    });
+  }
+});
+
+/**
+ * 06.11, перепись agents-value-census (prod-check 181), пары «агент × модель».
+ * Две дыры одной сводкой: вызовы самого DeepSeek оценивались ценой OpenRouter
+ * за ту же модель, а Opus рук с 03.11 ложился в книги без цены — ключом
+ * `anthropic:anthropic/claude-opus-5`.
+ */
+describe('прямой DeepSeek — цена его страницы, а не каталога перепродавца', () => {
+  const OPENROUTER_PRICE = { rows: [{ usd_per_mtok_in: '1.6', usd_per_mtok_out: '3.2' }] };
+
+  for (const model of ['deepseek:deepseek-v4-pro', 'deepseek-v4-pro']) {
+    it(`${model} — по запасной таблице, каталог не спрашивается`, async () => {
+      queryMock.mockResolvedValue(OPENROUTER_PRICE);
+      const { cost, basis } = await resolveCostUsd(model, 1000, 200);
+      expect(cost).toBeCloseTo((0.00165 * 1200) / 1000, 10);
+      expect(basis).toBe('cost_table_fallback');
+      expect(queryMock).not.toHaveBeenCalled();
+    });
+  }
+
+  it('слаг OpenRouter — вызов шёл через OpenRouter, и цена его каталога', async () => {
+    queryMock.mockResolvedValue(OPENROUTER_PRICE);
+    const { cost, basis } = await resolveCostUsd('deepseek/deepseek-v4-pro', 1000, 200);
+    expect(cost).toBeCloseTo((1000 * 1.6 + 200 * 3.2) / 1e6, 10);
+    expect(basis).toBe('model_catalog');
+  });
+
+  it('модели DeepSeek нет в таблице — остаётся каталог, а не «не знаем»', async () => {
+    queryMock.mockImplementation(async (_sql: string, params: unknown[]) => (
+      params[0] === 'deepseek/deepseek-v4.1-flash'
+        ? { rows: [{ usd_per_mtok_in: '0.045', usd_per_mtok_out: '0.5' }] }
+        : { rows: [] }
+    ));
+    const { cost, basis } = await resolveCostUsd('deepseek:deepseek-v4.1-flash', 1000, 200);
+    expect(cost).toBeCloseTo((1000 * 0.045 + 200 * 0.5) / 1e6, 10);
+    expect(basis).toBe('model_catalog');
+  });
+
+  it('та же модель у DashScope (qwen:deepseek-…) прямым DeepSeek не считается', async () => {
+    queryMock.mockResolvedValue({ rows: [] });
+    const { cost, basis } = await resolveCostUsd('qwen:deepseek-v4-pro-0813', 1000, 200);
+    expect(cost).toBeNull();
+    expect(basis).toBe('unknown');
+  });
+});
+
+describe('руки называют модель слагом: anthropic:anthropic/<модель>', () => {
+  it('хвост после вендора — уже слаг того же вендора, он и кандидат', () => {
+    expect(priceLookupIds('anthropic:anthropic/claude-opus-5'))
+      .toEqual(['anthropic:anthropic/claude-opus-5', 'anthropic/claude-opus-5']);
+    expect(priceLookupIds('anthropic:anthropic/claude-haiku-5.5'))
+      .toEqual(['anthropic:anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-5.5']);
+    expect(priceLookupIds('anthropic:anthropic/claude-opus-5-5'))
+      .toEqual(['anthropic:anthropic/claude-opus-5-5', 'anthropic/claude-opus-5-5', 'anthropic/claude-opus-5.5']);
+  });
+
+  it('слаг чужого вендора в хвосте кандидатом не становится', () => {
+    expect(priceLookupIds('qwen:anthropic/claude-opus-5')).toEqual(['qwen:anthropic/claude-opus-5']);
+  });
+
+  it('Opus 5 рук находит цену и без каталога (раннер)', async () => {
+    delete process.env.DATABASE_URL;
+    const { cost, basis } = await resolveCostUsd('anthropic:anthropic/claude-opus-5', 1000, 200);
+    expect(cost).toBeCloseTo((0.0075 * 1200) / 1000, 10);
+    expect(basis).toBe('cost_table_fallback');
+  });
+
+  const anthropicTable: Array<[string, number]> = [
+    ['anthropic:anthropic/claude-haiku-5.5', 0.00015],
+    ['anthropic:anthropic/claude-sonnet-5.5', 0.003],
+    ['anthropic:claude-sonnet-5-5', 0.003],
+    ['anthropic:claude-sonnet-5', 0.003],
+    // Fable 5.2 — $8/$40 за млн: на ней с 13.11 идёт аудит платформы.
+    ['anthropic:claude-fable-5-2', 0.012],
+    // Haiku 4.5 — $1/$5 за млн; прежние 0.00025 были ставками Haiku 3.
+    ['anthropic:claude-haiku-4-5-20251001', 0.0015],
+  ];
+  for (const [model, per1k] of anthropicTable) {
+    it(`${model} — цена таблицы моделей Anthropic в запасе`, async () => {
+      delete process.env.DATABASE_URL;
+      const { cost, basis } = await resolveCostUsd(model, 1000, 200);
+      expect(cost).toBeCloseTo((per1k * 1200) / 1000, 10);
+      expect(basis).toBe('cost_table_fallback');
+    });
+  }
+});
+
+describe('шлюз Timeweb продаёт по цене производителя', () => {
+  it('ключ timeweb-gateway:<слаг> ищет цену по слагу производителя', () => {
+    expect(priceLookupIds('timeweb-gateway:anthropic/claude-haiku-5-5'))
+      .toEqual(['timeweb-gateway:anthropic/claude-haiku-5-5', 'anthropic/claude-haiku-5-5', 'anthropic/claude-haiku-5.5']);
+    expect(priceLookupIds('timeweb-gateway:openai/gpt-6-luna'))
+      .toEqual(['timeweb-gateway:openai/gpt-6-luna', 'openai/gpt-6-luna']);
+  });
+
+  it('Haiku 5.5 через шлюз — цена запаса без каталога', async () => {
+    delete process.env.DATABASE_URL;
+    const { cost, basis } = await resolveCostUsd('timeweb-gateway:anthropic/claude-haiku-5-5', 1000, 200);
+    expect(cost).toBeCloseTo((0.00015 * 1200) / 1000, 10);
+    expect(basis).toBe('cost_table_fallback');
   });
 });

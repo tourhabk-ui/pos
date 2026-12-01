@@ -16,9 +16,10 @@
 
 import { pool } from '@/lib/db-pool';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
-import { callAIWithModelDirect } from '@/lib/ai/providers';
+import { AI_FAST_UNAVAILABLE, callAIWithModelDirect, isWaterfallErrorResponse } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import type { ChatMessage } from '@/lib/ai/prompts';
+import { DESCRIBE_OUTCOME_WORDS, proposeRewrittenDescription } from '@/lib/tours/describe-door';
 import { executeCodeChange, executeNewPageCreate } from './handlers/code-change-executor';
 import { executeABScaleWinner } from './handlers/ab-scale-executor';
 import { executeOperatorOutreach } from './handlers/operator-outreach-executor';
@@ -221,6 +222,13 @@ async function executeSendNotification(task: ExecutionTask): Promise<ExecutionRe
   }
 }
 
+/** Ответ — заглушка водопада, а не текст модели: все провайдеры отказали. */
+function modelUnavailable(text: string | null | undefined): boolean {
+  if (typeof text !== 'string') return false;
+  const t = text.trim();
+  return t === AI_FAST_UNAVAILABLE || isWaterfallErrorResponse(t);
+}
+
 // ═══════════════════════════════════════════════════════════════
 // EXECUTOR 3: TOUR DESCRIPTION REWRITE (Content Agent)
 // Переписывает описания туров с низким рейтингом через AI
@@ -276,12 +284,19 @@ async function executeTourDescriptionRewrite(task: ExecutionTask): Promise<Execu
         ];
         const newDesc = await callAIWithModelDirect(messages, getModelForAgent('content'));
 
+        // Отказ всех провайдеров приходит не исключением, а строкой-заглушкой
+        // («Сервис временно недоступен…»). Она длиннее 20 знаков и раньше
+        // уходила в очередь проверки как описание тура (разбор находок #1428).
+        if (modelUnavailable(newDesc)) {
+          errors.push(`"${tour.title}": модель недоступна`);
+          continue;
+        }
         if (newDesc && newDesc.length > 20) {
-          await pool.query(
-            `UPDATE operator_tours SET description = $1, updated_at = NOW() WHERE id = $2`,
-            [newDesc.trim(), tour.id]
-          );
-          changes.push(`✓ "${tour.title}" — описание обновлено (${newDesc.length} симв.)`);
+          // Своей записи в тур здесь нет (слово владельца 23.11: автоматы —
+          // только через очередь проверки). Текст модели уходит дверью правки
+          // под своим именем: у тура на сайте он ждёт проверки администратора.
+          const outcome = await proposeRewrittenDescription(String(tour.id), newDesc.trim());
+          changes.push(`"${tour.title}" — ${DESCRIBE_OUTCOME_WORDS[outcome]} (${newDesc.length} симв.)`);
         }
       } catch (err) {
         errors.push(`"${tour.title}": ${err instanceof Error ? err.message : String(err)}`);
@@ -624,6 +639,11 @@ KPI: ${task.context.kpi_target ?? 'снизить p95 latency на 25%'}
     ];
 
     const aiResponse = await callAIWithModelDirect(messages, model);
+    if (modelUnavailable(aiResponse)) {
+      // Заглушка водопада — не ответ модели: в память агента её не кладём.
+      errors.push('модель недоступна');
+      return { success: false, changes_made: changes, errors, rollback_available: false, verification_passed: false };
+    }
 
     let optimizations: Array<{ agent: string; issue: string; fix: string }> = [];
     try {
@@ -666,7 +686,10 @@ KPI: ${task.context.kpi_target ?? 'снизить p95 latency на 25%'}
 
 // ═══════════════════════════════════════════════════════════════
 // EXECUTOR: TOUR SUSPEND (Quality Agent)
-// Деактивирует тур с плохими отзывами, уведомляет оператора
+// Деактивирует тур с плохими отзывами, сообщает владельцу в Telegram.
+// ЗАПРЕЩЁН политикой ядра с 30.11 (слово владельца): initiative.tour_suspend
+// стоит в FORBIDDEN_CAPABILITIES — автомат тур партнёра с витрины не снимает.
+// Код недостижим, как у остальных запрещённых типов.
 // ═══════════════════════════════════════════════════════════════
 async function executeTourSuspend(task: ExecutionTask): Promise<ExecutionResult> {
   const changes: string[] = [];

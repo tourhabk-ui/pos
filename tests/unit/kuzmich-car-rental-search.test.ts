@@ -100,10 +100,9 @@ describe('rentalAnswer: три исхода', () => {
     }
   });
 
-  it('инструмента заявки на прокат нет — сказано на обеих поверхностях, request_* не обещается', () => {
+  it('на MCP заявка — create_car_rental_request, в чате инструмента заявки нет', () => {
     const mcp = rentalAnswer([LAGUNA], undefined, BASE, { surface: 'mcp' });
-    expect(mcp).toMatch(/Инструмента заявки на прокат в MCP нет/);
-    expect(mcp).not.toMatch(/request_\w+/);
+    expect(mcp).toMatch(/create_car_rental_request/);
     const chat = rentalAnswer([LAGUNA], undefined, BASE, { surface: 'chat' });
     expect(chat).toMatch(/инструмента заявки на прокат у агента нет/);
     expect(chat).not.toMatch(/request_\w+/);
@@ -192,7 +191,8 @@ describe('rentalAnswer: кириллица и латиница — одно сл
 
 describe('searchCarRentalForKuzmich: загрузчик и отказ', () => {
   it('прайс прочитан — ответ с машинами и адресом страницы прокатчика', async () => {
-    const out = await searchCarRentalForKuzmich({ query: 'джип' });
+    // Момент после паузы проката на сайте (lib/rental/site-pause): здесь судится путь загрузчика, а не пауза.
+    const out = await searchCarRentalForKuzmich({ query: 'джип' }, { now: new Date('2026-11-01T00:00:00Z') });
     expect(loadMock).toHaveBeenCalledTimes(1);
     expect(out).toContain('Suzuki Jimny');
     expect(out).toContain('https://vedarai.ru/car-rental/laguna-prokat');
@@ -218,7 +218,7 @@ describe('исполнитель Кузьмича и реестр', () => {
     expect(loadMock).toHaveBeenCalledTimes(1);
     expect(out).toContain('Suzuki Jimny');
     expect(out).not.toContain('Toyota HiAce');
-    expect(out).toMatch(/Инструмента заявки на прокат в MCP нет/);
+    expect(out).toMatch(/create_car_rental_request/);
   });
 
   it('схема: необязательные query, type и даты, лишние поля отброшены, у Кузьмича и MCP одна русская часть', () => {
@@ -259,13 +259,27 @@ describe('search_car_rental: слова просьбы, вид и даты (23.1
       expect(text, q).not.toContain('Toyota HiAce');
     }
   });
-  it('type=minibus отбирает микроавтобус; даты дают сутки и сумму по прайсу', () => {
+  it('type=minibus отбирает микроавтобус; даты дают сутки, сумму за них прайс не считает', () => {
     const text = rentalAnswer([LAGUNA], undefined, BASE, { surface: 'mcp' }, { type: 'minibus', date_from: '2026-11-10', date_to: '2026-11-14' });
     expect(text).toContain('Toyota HiAce');
     expect(text).not.toContain('Suzuki Jimny');
     expect(text).toContain('5 сут.');
-    expect(text).toContain('60000 руб');
+    expect(text).toContain('календарные даты включительно');
+    expect(text).toContain('Время подачи и возврата называет прокатчик');
+    expect(text).toContain('12000 руб за сутки');
+    expect(text).not.toContain('60000');
     expect(text).toContain('подтверждает прокатчик');
+  });
+  it('Лагуна: водитель назван по прайсу один раз, «входит» и «не сказано» вместе не стоят', () => {
+    const text = rentalAnswer([LAGUNA], undefined, BASE, { surface: 'mcp' }, { date_from: '2026-11-10', date_to: '2026-11-14' });
+    expect(text).toContain('Лагуна Прокат');
+    expect(text).toContain('без водителя');
+    expect(text).not.toMatch(/входит в стоимость/);
+    expect(text).not.toMatch(/входит ли водитель/);
+    expect(text).not.toMatch(/требования к водителю на платформе не записаны/);
+    const saysIncluded = /водитель входит в стоимость/i.test(text);
+    const saysUnknown = /входит ли водитель/i.test(text);
+    expect(saysIncluded && saysUnknown).toBe(false);
   });
   it('кривые даты и чужой type не ломают вызов', () => {
     expect(validateToolArgs('search_car_rental', { type: 'tank', date_from: 'завтра' }).ok).toBe(true);

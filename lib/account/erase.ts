@@ -53,7 +53,8 @@
  *   - причина отмены его брони тура и жилья (её пишет оператор, хозяин жилья
  *     или он сам: «турист в больнице») становится нейтральной подписью — и в
  *     брони, и в журнале смены статуса (booking_logs), где прочие комментарии
- *     к его броням тоже заменяются подписью; в ленте CRM — снимается из
+ *     к его броням тоже заменяются подписью, и в журнале действия кнопкой из
+ *     чата гида (partner_chat_actions.reason); в ленте CRM — снимается из
  *     событий его броней;
  *   - медицинское и аллергии в подписанном отказе (booking_waivers) и
  *     контакты его заявки в операторы (operator_applications);
@@ -89,7 +90,10 @@
  *     столбцам: его id в Telegram или MAX, или диалог MAX, где он писал
  *     Кузьмичу; чужой канал карточки (чат команды) остаётся и называется в
  *     ответе (ERASE_STEP_LEAVES); предложения «открыть даты» из его диалога
- *     MAX (operator_chat_date_proposals) удаляются тем же ключом;
+ *     MAX (operator_chat_date_proposals), действия кнопкой из его чата
+ *     кабинета (partner_chat_actions), ожидания поиска клиента кабинета в чате
+ *     (chat_cabinet_waits), черновики правки тура из чата (tour_chat_edits), черновики ответа на отзыв и профиля гида (guide_chat_drafts), документы тура гида (tour_doc_drafts), новые туры гида до кнопки (tour_create_drafts) и коды привязки мессенджера, которыми этот канал
+ *     заводили (messenger_bind_codes), удаляются тем же ключом;
  *   - спутники, описание маршрута и последняя точка в его прошедших
  *     регистрациях маршрута, адресат в журнале доставки тревог по ним
  *     (телефон и почта экстренного контакта) и текст отказа доставки, где
@@ -808,9 +812,30 @@ const HIS_MESSENGER_IDS = `SELECT
         ARRAY(SELECT u.max_user_id::bigint FROM users u WHERE u.id = $1 AND u.max_user_id IS NOT NULL
               UNION
               SELECT t.chat_id::bigint FROM tg_conversations t JOIN users u ON u.id = $1
-               WHERE t.platform = 'max' AND t.user_id = u.max_user_id) AS mx`;
+               WHERE t.platform = 'max' AND t.user_id = u.max_user_id) AS mx,
+        ARRAY(SELECT u.telegram_id::bigint FROM users u WHERE u.id = $1 AND u.telegram_id IS NOT NULL) AS tu,
+        ARRAY(SELECT u.max_user_id::bigint FROM users u WHERE u.id = $1 AND u.max_user_id IS NOT NULL) AS mu,
+        -- Чаты Telegram, где он писал Кузьмичу, — и группы (ревью #3454): только
+        -- для памяти Кузьмича о чате, не для каналов карточки (tg выше).
+        ARRAY(SELECT DISTINCT t.chat_id::bigint FROM tg_conversations t JOIN users u ON u.id = $1
+               WHERE COALESCE(t.platform, 'telegram') = 'telegram' AND t.user_id = u.telegram_id) AS tc`;
+/**
+ * Память Кузьмича о чате (lib/kuzmich/core, botMemKey): его Telegram, его
+ * диалог MAX и чаты, где он писал Кузьмичу, — группа тоже: заметки о группе
+ * собраны и с его слов (ревью #3454). Стирается вся заметка группы, а не его
+ * доля: разобрать, чьи слова в ней, нечем.
+ */
+const KUZMICH_MEMORY_OF = (p: string) => `${p}.agent_id = 'kuzmich' AND ${p}.memory_type = 'user_pref'
+        AND ${p}.key = ANY(ARRAY(SELECT 'kuzmich_mem_tg_' || x FROM unnest(his.tg) AS x
+                                 UNION ALL
+                                 SELECT 'kuzmich_mem_tg_' || x FROM unnest(his.tc) AS x
+                                 UNION ALL
+                                 SELECT 'kuzmich_mem_max_' || x FROM unnest(his.mx) AS x))`;
 const OWN_TG = (p: string) => `${p}.telegram_chat_id::bigint = ANY(his.tg)`;
 const OWN_MAX = (p: string) => `${p}.max_chat_id::bigint = ANY(his.mx)`;
+/** Владелец ссылки подключения (1336) — его id человека (tu, mu), не id чата. */
+const OWN_LINK_TG = (p: string) => `${p}.telegram_owner_user_id = ANY(his.tu)`;
+const OWN_LINK_MAX = (p: string) => `${p}.max_owner_user_id = ANY(his.mu)`;
 const OWN_TG_MIRROR = (p: string) => `(jsonb_typeof(${p}.contacts) = 'object'
           AND (${p}.contacts->>'telegram_chat_id') = ANY(his.tg::text[]))`;
 
@@ -971,10 +996,21 @@ export async function eraseUser(
           WHEN to_status = 'cancelled' THEN ${sqlTextLiteral(ERASED_REASON)}
           ELSE ${sqlTextLiteral(ERASED_COMMENT)} END
       WHERE booking_id IN (${HIS_BOOKINGS})`],
+    // Третья копия причины отклонения его брони — в журнале действия кнопкой
+    // из чата гида (миграция 1346, lib/bookings/chat-owner-action): «Отклонить»
+    // кладёт слова продавца в partner_chat_actions.reason дословно, и там же
+    // они остаются, если после причины нажато «Не надо». Строка ссылается на
+    // бронь текстом (subject_id) без внешнего ключа, и перепись её по брони
+    // не видит; шаг partner_chat_actions ниже снимает только строки чатов
+    // самого удаляемого. Причина — та же подпись, что в брони; журнал
+    // действия гида (кто, что, когда, итог) остаётся.
+    ['partner_chat_actions.reason', `UPDATE partner_chat_actions SET ${reasonErased('reason')}
+      WHERE subject_kind = 'booking'
+        AND subject_id IN (SELECT hb.id::text FROM (${HIS_BOOKINGS}) hb)
+        AND NULLIF(btrim(reason), '') IS NOT NULL`],
     // full_name NOT NULL (baseline) — имя-заглушка; отметки согласия и МЧС —
-    // не ПД, а след обработки, они остаются.
+    // не ПД, а след обработки, они остаются. Колонок паспорта нет с 1445.
     ['booking_group_members', `UPDATE booking_group_members SET full_name = '${N}', phone = NULL,
-        passport_number = NULL, passport_encrypted = NULL,
         emergency_contact_name = NULL, emergency_contact_phone = NULL,
         dietary_restrictions = NULL, medical_notes = NULL, medical_encrypted = NULL
       WHERE booking_id IN (${HIS_BOOKINGS})`],
@@ -983,6 +1019,12 @@ export async function eraseUser(
     // но колонки есть, и старые строки могли их нести.
     ['agent_referral_events', `UPDATE agent_referral_events SET ip = NULL, user_agent = NULL
       WHERE booking_id IN (${HIS_BOOKINGS})`],
+    // Журнал акцепта оферты (1508, этап 5 плана готовности 23.11): у строки
+    // уходят IP и ссылка на человека. Сам акцепт — версия оферты и время —
+    // остаётся у карточки партнёра: это запись о договоре компании, а карточка
+    // при удалении аккаунта не стирается (ERASE_DETACH_ONLY).
+    ['partner_offer_acceptances', `UPDATE partner_offer_acceptances SET ip = NULL, user_id = NULL
+      WHERE user_id = $1`],
     ['gear_rentals', `UPDATE gear_rentals SET customer_name = '${N}', customer_email = '', customer_phone = '',
         comments = NULL, pd_consent_ip = NULL
       WHERE user_id = $1`],
@@ -1042,10 +1084,12 @@ export async function eraseUser(
     // держит тоже (CLOSED_WATCH_MAY_ALERT) — пока не дошёл отбой. group_members — спутники (имя, телефон, год рождения), route_description
     // — его слова о маршруте, last_position_* — где он был: точка с телефона
     // или трекера и её источник. Все NULL-допустимы (baseline, 680, 995).
+    // submit_key_hash (1417) — хэш ключа повтора формы: метка устройства, по
+    // которой стёртый выход связывался бы с его же записью без аккаунта.
     ['route_registrations', `UPDATE route_registrations SET leader_name = '${N}', leader_phone = '', leader_email = NULL,
         emergency_contact_name = '', emergency_contact_phone = '', emergency_contact_email = NULL,
         emergency_contact_relation = NULL, emergency_contact_telegram_chat_id = NULL, tourist_chat_channel = NULL, tourist_chat_id = NULL,
-        group_members = NULL, route_description = NULL,
+        group_members = NULL, route_description = NULL, submit_key_hash = NULL,
         last_position_lat = NULL, last_position_lng = NULL, last_position_at = NULL, last_position_source = NULL
       WHERE user_id = $1`],
     // Лента его карточек у партнёров (HIS_CRM_CONTACTS — до шага
@@ -1086,7 +1130,22 @@ export async function eraseUser(
       WHERE user_id = $1`],
     ['operator_signups', `UPDATE operator_signups SET telegram_handle = NULL WHERE user_id = $1`],
     ['audit_logs', `UPDATE audit_logs SET ip_address = NULL, user_agent = NULL WHERE user_id = $1`],
+    // Журнал прав (audit_log, без ссылки на аккаунт колонкой — перепись его
+    // не видит): запись регистрации его карточки партнёра несёт почту и ИНН,
+    // записи о нём самом (смена и переключение роли) — IP и браузер. Слово
+    // владельца 16.11 «1»: стирать сразу при удалении, а не ждать 90 дней
+    // уборки (lib/legal/retention-purge — то же правило для всех). Остаётся
+    // доказательство, кто и когда выдал права: роль, from, to, changedBy —
+    // их читает перепись admin-owners-census. Карточка партнёра и её
+    // реквизиты не трогаются (ERASE_KEEP, partners.*).
+    ['audit_log', `UPDATE audit_log SET ip_address = NULL, user_agent = NULL,
+        data = CASE WHEN entity_type = 'partner' AND action = 'register'
+                    THEN data - 'email' - 'inn' ELSE data END
+      WHERE (entity_type = 'user' AND entity_id = $1::uuid)
+         OR (entity_type = 'partner' AND action = 'register'
+             AND EXISTS (SELECT 1 FROM partners p WHERE p.id = audit_log.entity_id AND p.user_id = $1))`],
     ['user_ai_memory', `DELETE FROM user_ai_memory WHERE user_id = $1`],
+    ['request_drafts', `DELETE FROM request_drafts WHERE user_id = $1`],
     // Оценка ответа Кузьмича: автор — в metadata.author_user_id, свой
     // комментарий — там же (app/api/tourist/feedback/agent). Оценка остаётся
     // счётом качества, без текста и без ссылки на него. Колонка user_id
@@ -1106,6 +1165,9 @@ export async function eraseUser(
     // Его планы поездки: состав компании (party), рейсы, дни. users.active_trip_id
     // обнуляет внешний ключ (ON DELETE SET NULL).
     ['user_trips', `DELETE FROM user_trips WHERE user_id = $1`],
+    // Его ожидания и черновики ответа туристу из мессенджера (1371): чат и
+    // неотправленный текст — его, после удаления не нужны.
+    ['conversation_reply_waits', `DELETE FROM conversation_reply_waits WHERE sender_user_id = $1`],
     // Его сообщения в переписке с оператором: текст и вложения стираются,
     // строка остаётся помеченной удалённой — как у удалённого сообщения,
     // чтобы разговор оператора не терял порядок. Ответы оператора — его.
@@ -1140,14 +1202,21 @@ export async function eraseUser(
     // (ERASE_STEP_LEAVES). Карточку и прочие её поля шаг не трогает
     // (ERASE_KEEP, partners.*), строки, ссылающиеся на неё, — не его
     // (ERASE_DETACH_ONLY).
+    // Владелец ссылки подключения (1336: кто открыл op_ в личном чате, для
+    // входа на сайт через мессенджер) — его id в MAX или Telegram, и он
+    // снимается с ЛЮБОЙ карточки: ссылку он мог открыть и у карточки, которой
+    // аккаунт не владеет.
     ['partners', `UPDATE partners SET
-        telegram_chat_id = CASE WHEN ${OWN_TG('partners')} THEN NULL ELSE partners.telegram_chat_id END,
-        max_chat_id = CASE WHEN ${OWN_MAX('partners')} THEN NULL ELSE partners.max_chat_id END,
-        contacts = CASE WHEN ${OWN_TG_MIRROR('partners')} THEN partners.contacts - 'telegram_chat_id' ELSE partners.contacts END,
+        telegram_chat_id = CASE WHEN partners.user_id = $1 AND ${OWN_TG('partners')} THEN NULL ELSE partners.telegram_chat_id END,
+        max_chat_id = CASE WHEN partners.user_id = $1 AND ${OWN_MAX('partners')} THEN NULL ELSE partners.max_chat_id END,
+        contacts = CASE WHEN partners.user_id = $1 AND ${OWN_TG_MIRROR('partners')} THEN partners.contacts - 'telegram_chat_id' ELSE partners.contacts END,
+        telegram_owner_user_id = CASE WHEN ${OWN_LINK_TG('partners')} THEN NULL ELSE partners.telegram_owner_user_id END,
+        max_owner_user_id = CASE WHEN ${OWN_LINK_MAX('partners')} THEN NULL ELSE partners.max_owner_user_id END,
         updated_at = NOW()
       FROM (${HIS_MESSENGER_IDS}) his
-      WHERE partners.user_id = $1
-        AND (${OWN_TG('partners')} OR ${OWN_MAX('partners')} OR ${OWN_TG_MIRROR('partners')})`],
+      WHERE (partners.user_id = $1
+             AND (${OWN_TG('partners')} OR ${OWN_MAX('partners')} OR ${OWN_TG_MIRROR('partners')}))
+         OR ${OWN_LINK_TG('partners')} OR ${OWN_LINK_MAX('partners')}`],
     // Предложения «открыть даты» из его диалога MAX с ботом (миграция 1315,
     // lib/operators/chat-dates): chat_id строки — копия канала карточки, и
     // шаг partners выше её не видит — строки ссылаются на карточку, а не на
@@ -1158,6 +1227,76 @@ export async function eraseUser(
     ['operator_chat_date_proposals', `DELETE FROM operator_chat_date_proposals p
       USING (${HIS_MESSENGER_IDS}) his
       WHERE p.channel = 'max' AND p.chat_id = ANY(his.mx)`],
+    // Действия кнопкой из его чата кабинета (миграция 1346,
+    // lib/bookings/chat-owner-action): бронь своего тура в два шага. Строка
+    // ссылается на карточку, а не на него (ERASE_DETACH_ONLY), но несёт id его
+    // диалога и причину отклонения, написанную им. Ключ тот же, что у
+    // предложений дат: его Telegram или его диалог MAX. Статус брони, который
+    // он поставил, живёт в operator_bookings и не трогается. ДО шагов
+    // tg_conversations и users — ключи к диалогу живут там.
+    ['partner_chat_actions', `DELETE FROM partner_chat_actions a
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE (a.channel = 'max' AND a.chat_id = ANY(his.mx))
+         OR (a.channel = 'telegram' AND a.chat_id = ANY(his.tg))`],
+    // Ожидание поиска клиента кабинета в чате (миграция 1351, lib/chat-cabinet):
+    // строка ссылается на карточку, а не на него, но несёт id его диалога MAX.
+    // Текста поиска в ней нет. Ключ — его диалог MAX, как у действий кнопкой;
+    // ДО шагов tg_conversations и users.
+    ['chat_cabinet_waits', `DELETE FROM chat_cabinet_waits w
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE w.channel = 'max' AND w.chat_id = ANY(his.mx)`],
+    // Черновики правки своего тура из чата кабинета (миграция 1357,
+    // lib/guides/tour-edit): строка ссылается на карточку, а не на него, но
+    // несёт id его диалога. Текст в ней — текст тура, не ПД; сохранённая
+    // правка живёт в operator_tours и не трогается. Ключ — его Telegram или
+    // его диалог MAX, как у действий кнопкой; ДО шагов tg_conversations и users.
+    ['tour_chat_edits', `DELETE FROM tour_chat_edits e
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE (e.channel = 'max' AND e.chat_id = ANY(his.mx))
+         OR (e.channel = 'telegram' AND e.chat_id = ANY(his.tg))`],
+    // Черновики ответа на отзыв и профиля гида из чата (миграция 1360,
+    // lib/guides/chat-role): та же форма — карточка, его диалог; несохранённый
+    // текст ответа — его слова, сохранённый живёт в guide_reviews.
+    ['guide_chat_drafts', `DELETE FROM guide_chat_drafts d
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE (d.channel = 'max' AND d.chat_id = ANY(his.mx))
+         OR (d.channel = 'telegram' AND d.chat_id = ANY(his.tg))`],
+    // Документ тура гида из MAX (миграция 1361): та же форма; файл не
+    // хранится, в строке — разобранный текст тура, не ПД.
+    ['tour_doc_drafts', `DELETE FROM tour_doc_drafts d
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE (d.channel = 'max' AND d.chat_id = ANY(his.mx))
+         OR (d.channel = 'telegram' AND d.chat_id = ANY(his.tg))`],
+    // Новый тур гида до кнопки «Создать черновик» (миграция 1362): та же
+    // форма; в строке — поля тура, не ПД; созданный тур живёт в operator_tours.
+    ['tour_create_drafts', `DELETE FROM tour_create_drafts d
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE (d.channel = 'max' AND d.chat_id = ANY(his.mx))
+         OR (d.channel = 'telegram' AND d.chat_id = ANY(his.tg))`],
+    // Коды «/start ABC123» из кабинета (миграция 1333, lib/partners/bind-code):
+    // погашенный код хранит id чата, которым канал карточки заводили, — ту же
+    // копию, что снимает шаг partners выше, и по ссылке на карточку она не его
+    // (ERASE_DETACH_ONLY). Срока у строки нет: код гаснет, а id чата остался бы
+    // навсегда. Ключ тот же: его Telegram или его диалог MAX; непогашенный код
+    // обоих id не несёт и под ANY(...) не попадает. ДО шагов tg_conversations и
+    // users — ключи к этим id живут там.
+    ['messenger_bind_codes', `DELETE FROM messenger_bind_codes b
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE b.telegram_chat_id = ANY(his.tg) OR b.max_chat_id = ANY(his.mx)`],
+    // Память Кузьмича о человеке в чате (lib/kuzmich/core, ключ
+    // kuzmich_mem_{tg|max}_{чат}): интересы и заметки «со слов туриста» —
+    // даты поездки, группа, пожелания. До 16.11 удаление аккаунта стирало
+    // переписку, а память оставляло (#3433 п. 5). Ключ — его Telegram или его
+    // диалог MAX; ДО шага tg_conversations — диалоги MAX доказаны перепиской.
+    // Журнал правок той же памяти (старое и новое значение) — первым: внешний
+    // ключ его удалил бы каскадом, но шаг держит это явно, а не по схеме.
+    ['agent_memory_edits', `DELETE FROM agent_memory_edits e
+      USING agent_memory m, (${HIS_MESSENGER_IDS}) his
+      WHERE e.memory_id = m.id
+        AND ${KUZMICH_MEMORY_OF('m')}`],
+    ['agent_memory', `DELETE FROM agent_memory m
+      USING (${HIS_MESSENGER_IDS}) his
+      WHERE ${KUZMICH_MEMORY_OF('m')}`],
     // Переписка с Кузьмичом — ДО шага users: ключ к ней (id в мессенджере)
     // живёт только в users и обнуляется там. Telegram пишет chat_id чата и
     // user_id отправителя (в личке они равны), MAX — chat_id диалога (в users
@@ -1191,6 +1330,15 @@ export async function eraseUser(
     ['tourist_wishlist', `DELETE FROM tourist_wishlist
       WHERE tourist_id IN (SELECT id FROM tourist_profiles WHERE user_id = $1)`],
     ['tourist_profiles', `DELETE FROM tourist_profiles WHERE user_id = $1`],
+    // MAX администратора (1324) и Telegram (1330): id его человека в мессенджере
+    // и одноразовые ссылки. Внешний ключ с ON DELETE CASCADE снял бы их и так;
+    // явный шаг — чтобы стирание не зависело от того, объявлен ли ключ на проде.
+    ['admin_max_link_tokens', `DELETE FROM admin_max_link_tokens WHERE user_id = $1`],
+    ['admin_max_bindings', `DELETE FROM admin_max_bindings WHERE user_id = $1`],
+    // Вопросы и решения администратора в MAX (1400): кто, что, когда, итог.
+    ['admin_chat_actions', `DELETE FROM admin_chat_actions WHERE admin_user_id = $1`],
+    ['admin_tg_link_tokens', `DELETE FROM admin_tg_link_tokens WHERE user_id = $1`],
+    ['admin_tg_bindings', `DELETE FROM admin_tg_bindings WHERE user_id = $1`],
     ['user_sessions', `DELETE FROM user_sessions WHERE user_id = $1`],
     ['users', `UPDATE users SET
         email = 'deleted-' || id::text || '@deleted.invalid',
@@ -1338,6 +1486,15 @@ export const ERASE_KEEP: Readonly<Record<string, KeepEntry>> = {
   gear_items: {
     reason: 'ссылка moderated_by — на модератора; name — название снаряжения, а не имя человека',
   },
+  'rental_offer_edits.moderation_reason': {
+    reason: 'ссылка moderated_by — на администратора, который решил правку цены или описания машины; текст — причина по строке прайса, а не данные этого человека',
+  },
+  'transfer_charter_price_edits.moderation_reason': {
+    reason: 'ссылка moderated_by — на администратора, который решил правку прайса перевозчика (1355); текст — причина по строке прайса, а не данные этого человека',
+  },
+  'transfer_charter_price_edits.price_note': {
+    reason: 'ссылка moderated_by — на администратора; примечание — к цене строки прайса («плюс переправы»), о машине и дороге, а не о человеке',
+  },
   guide_certifications: {
     reason: 'ссылка reviewed_by — на проверявшего администратора; имя в строке — аттестованного гида из реестра, не его',
   },
@@ -1357,6 +1514,17 @@ export const ERASE_KEEP: Readonly<Record<string, KeepEntry>> = {
   },
   operator_tours: {
     reason: 'ссылка created_by — на автора строки тура; notes, price_note, safety_notes — о туре, а не о человеке',
+  },
+  operator_tour_edits: {
+    reason: 'черновик правки тура (1507): created_by — кто из кабинета партнёра сохранил правку, moderated_by — администратор, '
+      + 'который её решил; patch и live_before — поля тура (название, тексты, цена, снимки), moderation_reason — причина по туру. '
+      + 'Это данные тура партнёра, как сама строка operator_tours, а не данные этого человека',
+  },
+  tour_pricing_rules: {
+    reason: 'скидка или наценка тура (1514): requested_by — кто из кабинета партнёра попросил правило, moderated_by — администратор, '
+      + 'который его решил; moderation_reason — причина по правилу цены. Это данные тура партнёра, как сама строка operator_tours, '
+      + 'а не данные этого человека; строку users удаление аккаунта не удаляет, а обезличивает, поэтому обе ссылки остаются '
+      + 'и ведут на обезличенную строку — как у правок тура (operator_tour_edits)',
   },
   'sos_events.notes': {
     reason: 'служебная отметка об исходе сигнала («снят через 24ч», архив) — пишет система, а не человек; имя, телефон и адрес стираются шагом',
@@ -1402,17 +1570,17 @@ export const ERASE_KEEP: Readonly<Record<string, KeepEntry>> = {
     },
   },
   mchs_group_registrations: {
-    reason: 'уведомление МЧС о выходе группы, поданное оператором: ссылка — на оператора, экстренные контакты — участников группы',
+    reason: 'запись оператора о группе для МЧС, сохранённая в кабинете (роут записи удалён 10.11; что лежит в таблице на проде, не замерено): ссылка — на оператора, экстренные контакты — участников группы',
     remains: {
-      category: 'уведомления МЧС о выходе групп, поданные вами как оператором',
+      category: 'записи о группах для МЧС, сохранённые вами в кабинете оператора',
       why: 'это документ по всей группе, срок его хранения решает владелец платформы',
       countSql: `SELECT count(*)::int AS n FROM mchs_group_registrations WHERE operator_user_id = $1`,
     },
   },
   mchs_registrations: {
-    reason: 'уведомление МЧС о выходе группы — документ оператора по всей группе (jsonb NOT NULL), а не анкета автора брони; срок хранения — решение владельца (#2327)',
+    reason: 'запись оператора о группе для МЧС — документ оператора по всей группе (jsonb NOT NULL), а не анкета автора брони; в МЧС её подаёт оператор сам; срок хранения — решение владельца (#2327)',
     remains: {
-      category: 'уведомления МЧС о выходе групп по вашим броням',
+      category: 'записи операторов о группах для МЧС по вашим броням',
       why: 'это документ оператора по всей группе, срок его хранения решает владелец платформы',
       countSql: `SELECT count(*)::int AS n FROM mchs_registrations WHERE operator_booking_id IN (${HIS_BOOKINGS})`,
     },
@@ -1750,10 +1918,11 @@ export const ERASE_UNLINKED: Readonly<Record<string, RemainingCategory & { table
       + 'поэтому по обращению — только закрытые',
   },
   requests: {
-    tables: ['leads', 'stay_requests'],
-    category: 'заявки на подбор тура, на машину и на жильё, оставленные формой или в чате',
+    tables: ['leads', 'stay_requests', 'request_messages'],
+    category: 'заявки на подбор тура, на машину и на жильё, оставленные формой или в чате, и переписка по ним',
     why: 'к аккаунту они не привязаны, это заявки у менеджера и партнёров',
-    reason: 'заявки (lib/leads/create.ts, lib/stay/stay-request-service.ts) пишутся без user_id: имя и телефон — из формы; стирать живую заявку оператору при удалении аккаунта — решение владельца (#2327)',
+    reason: 'заявки (lib/leads/create.ts, lib/stay/stay-request-service.ts) пишутся без user_id: имя и телефон — из формы; стирать живую заявку оператору при удалении аккаунта — решение владельца (#2327). '
+      + 'Переписка по заявке (request_messages, 1349, 1350) — часть заявки: уходит вместе с ней (ON DELETE CASCADE), с аккаунтом её связывает только ключ ссылки, а не user_id',
   },
 };
 

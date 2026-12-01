@@ -47,6 +47,7 @@ vi.mock('@/lib/auth/jwt', () => ({
 }));
 
 import { POST } from '@/app/api/hub/bookings/create/route';
+import { OWN_LIVE_BOOKING_SQL } from '@/lib/bookings/reserve';
 
 const TOUR_ROW = {
   operator_id: 'op-1',
@@ -73,6 +74,9 @@ function mockHappyPathQueries() {
     // Ступени цены по размеру группы (миграция 1173): у тестового тура их нет.
     if (sql.includes('FROM tour_price_tiers')) return Promise.resolve({ rows: [] });
     if (sql.includes('v_tour_daily_occupancy')) return Promise.resolve({ rows: [] });
+    // Повторная бронь того же аккаунта (слово владельца 16.11): живой брони
+    // этого человека на тот же тур и день в сцене нет.
+    if (sql === OWN_LIVE_BOOKING_SQL) return Promise.resolve({ rows: [] });
     throw new Error('unexpected SQL: ' + sql);
   });
   poolQueryMock.mockResolvedValue({ rows: [{ name: 'Operator', telegram_chat_id: null, max_chat_id: null, uon_api_key: null }] });
@@ -93,6 +97,7 @@ const VALID_BODY = {
   tour_id: 1,
   tourist_name: 'Иван Иванов',
   tourist_phone: '+79991234567',
+  pd_consent: true,
   tourist_email: 'guest@example.com',
   participants_count: 2,
   booking_date: '2099-01-01',
@@ -141,6 +146,56 @@ describe('POST /api/hub/bookings/create — user_id linkage', () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ field: 'tourist_email' });
     expect(clientQueryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO operator_bookings'))).toBe(false);
+  });
+
+  it('внешний гость без pd_consent — 400 на поле pd_consent, бронь не создаётся (01.11)', async () => {
+    getUserFromRequestMock.mockResolvedValue(null);
+    const { pd_consent: _drop, ...noConsent } = VALID_BODY;
+    void _drop;
+    const res = await POST(postReq(noConsent));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ field: 'pd_consent' });
+    expect(clientQueryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO operator_bookings'))).toBe(false);
+  });
+
+  it('заголовок своей поверхности больше не пропуск: аноним без галочки — 400 на любой из пяти (06.11)', async () => {
+    // До 06.11 X-Vedar-Client пропускал анонима без согласия, и виджет Кузьмича
+    // с подборкой /p/[code] писали имя и телефон без галочки; подделать
+    // заголовок мог кто угодно.
+    getUserFromRequestMock.mockResolvedValue(null);
+    const { pd_consent: _drop, ...noConsent } = VALID_BODY;
+    void _drop;
+    for (const client of ['tour-form', 'cart', 'kuzmich', 'kuzmich-widget', 'selection']) {
+      clientQueryMock.mockClear();
+      const res = await POST(postReq(noConsent, { 'X-Vedar-Client': client }));
+      expect(res.status, client).toBe(400);
+      expect(await res.json(), client).toMatchObject({ field: 'pd_consent' });
+      expect(clientQueryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO operator_bookings')), client).toBe(false);
+    }
+  });
+
+  it('заголовок — подпись канала согласия: форма записана словом из словаря, чужое значение — «api»', async () => {
+    getUserFromRequestMock.mockResolvedValue(null);
+    const insertParams = (): unknown[] => {
+      const call = clientQueryMock.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO operator_bookings'));
+      return (call?.[1] as unknown[] | undefined) ?? [];
+    };
+    for (const [client, source] of [['selection', 'selection'], ['kuzmich', 'kuzmich-page'], ['kuzmich-widget', 'kuzmich-widget']] as const) {
+      clientQueryMock.mockClear();
+      mockHappyPathQueries();
+      const res = await POST(postReq(VALID_BODY, { 'X-Vedar-Client': client }));
+      expect(res.status, client).toBe(200);
+      expect(insertParams(), client).toContain(source);
+    }
+    // Строка от клиента в базу как есть не попадает: колонка VARCHAR(64), а
+    // подделанный заголовок может быть любым.
+    clientQueryMock.mockClear();
+    mockHappyPathQueries();
+    const spoof = 'x'.repeat(200);
+    const res = await POST(postReq(VALID_BODY, { 'X-Vedar-Client': spoof }));
+    expect(res.status).toBe(200);
+    expect(insertParams()).toContain('api');
+    expect(insertParams()).not.toContain(spoof);
   });
 
   it('вошедший без почты — бронь создаётся: у него есть каналы аккаунта', async () => {

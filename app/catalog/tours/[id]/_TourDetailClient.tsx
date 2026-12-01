@@ -1,6 +1,16 @@
 'use client';
 
+import { ClosureNotice } from '@/components/routes/ClosureNotice';
+import type { RouteClosure } from '@/lib/routes/closures';
+import type { NewsChannelLink } from '@/lib/seo/news-channel';
+import { tourHeadingTail } from '@/lib/seo/h1-templates';
+import { RecordModified } from '@/components/seo/RecordModified';
+import { kuzmichAskHref } from '@/lib/kuzmich/ask-link';
+import { tourAskQuestion } from '@/lib/kuzmich/tour-ask';
+import AskYourAi from '@/components/kuzmich/AskYourAi';
+import { CANONICAL_BASE_URL } from '@/lib/config';
 import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
+import { seasonLabel as formatSeasonLabel } from '@/lib/tours/season';
 import { wishlistFailureText } from '@/lib/wishlist/contract';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -10,7 +20,7 @@ import {
   MapPin, Clock, CheckCircle2, XCircle, ChevronDown,
   ChevronRight, Users, Backpack, Shield, LifeBuoy,
   Calendar, Star, Share2, Heart, MessageSquare, PenLine,
-  Phone, Send, AlertTriangle, Check, Video, Globe, MessageCircle, RotateCcw, ArrowUpRight,
+  Phone, Send, AlertTriangle, Check, Video, Globe, MessageCircle, RotateCcw, ArrowUpRight, HelpCircle,
 } from 'lucide-react';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { pickupForCard } from '@/lib/tours/pickup';
@@ -22,9 +32,11 @@ import { operatorPagePath } from '@/lib/operators/page-link';
 // Просмотрщик фото — общий для всех галерей (карточка тура, оператор, перевозчик).
 import { PhotoLightbox } from '@/components/shared/PhotoLightbox';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
+import { tourPhotoCaptions, tourPhotoCreditLine } from '@/lib/tours/photo-credits';
 import type { SeasonWindowView } from '@/lib/tours/request-window';
 import type { TourClip } from '@/lib/tours/tour-clips';
 import { TourClips } from '@/components/tours/TourClips';
+import { PlaceOffersLine, type PlaceOffersView } from '@/components/tours/PlaceOffersLine';
 import MessageOperatorButton from '@/components/marketplace/MessageOperatorButton';
 import SafetyWarnings from '@/components/safety/SafetyWarnings';
 // SOS здесь не импортируется: её несёт общая шапка (§2, #887). До 24.09
@@ -35,7 +47,7 @@ import { KuzmichActions } from '@/components/shared/KuzmichActions';
 import { Footer } from '@/components/layout/Footer';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import FishSeasonCalendar from '@/components/tours/FishSeasonCalendar';
-import { detectFishSpecies } from '@/lib/fish-species';
+import { detectFishSpecies, seasonMonthsBetween } from '@/lib/fish-species';
 import { plural } from '@/lib/home/data-freshness';
 import { UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
 
@@ -47,13 +59,25 @@ import { UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
  * (аудит 03.08 — `boat_trip` был подписан пятью способами, два из них «Сплав»).
  */
 import {
-  activityLabel, locationLabel, priceUnitLabel, difficultyLabel,
+  activityLabel, locationLabel, difficultyLabel,
   DIFFICULTY_LABELS as DIFFICULTY_MAP,
 } from '@/lib/tours/labels';
 import { telegramContactHref } from '@/lib/operators/profile-parse';
 import { sessionState } from '@/lib/auth/session-state';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { TOUR_REVIEWS_ANCHOR } from '@/lib/tours/tour-anchors';
+import type { TourPromotionView } from '@/lib/tours/tour-promotion';
+import { TourPromotions } from '@/components/tours/TourPromotions';
+import { groupRangeShort, groupStripValue, isGroupSizeUnlimited, unlimitedGroupSentence } from '@/lib/tours/group-size';
+// Цена, длительность, сезон, программа и отмена — теми же функциями, что MCP
+// и /api/tours (#3487): одно поле — одна строка на всех поверхностях.
+import { priceSum, priceUnitWords } from '@/lib/tours/price-label';
+import { aboutEmptyText, cardDuration } from '@/lib/tours/card-facts';
+import { tourSeasonWords, type CalendarRange } from '@/lib/tours/season-words';
+import { programSteps } from '@/lib/tours/describe';
+import { tourCancellation, SAFETY_NOTES_CANCELLATION_HEAD, CANCELLATION_REST_WITH_OPERATOR } from '@/lib/tours/cancellation-words';
+import { tourFaq, tourPaymentLine } from '@/lib/tours/tour-faq';
+import FaqSection from '@/components/faq/FaqSection';
 
 /* Шрифты платформы: Playfair — дисплей (голос края), JetBrains Mono — метки. */
 const FD = 'var(--font-playfair)';
@@ -69,10 +93,12 @@ const CRUMB = 'pointer-events-auto inline-flex items-center min-h-[44px] px-1 te
 
 /* ─── Types ─── */
 
-interface ProgramStep { title: string; text: string }
-
 interface TourFull {
   id: number;
+  /** ЧПУ карточки; без адреса tourPath берёт id. */
+  slug?: string | null;
+  /** Последняя правка записи тура — видимая дата (аудит 20.11). */
+  updated_at?: string | Date | null;
   /** Короткие клипы из хранилища (миграция 1194); [] или нет — блока нет. */
   clips?: TourClip[];
   title: string;
@@ -81,7 +107,8 @@ interface TourFull {
   base_price: string;
   price_old: string | null;
   price_unit: string | null;
-  activity_type: string;
+  /** Вид занятия; у части туров не записан (null) — §4.0. */
+  activity_type: string | null;
   location_type: string;
   location_name: string | null;
   latitude: string | null;
@@ -96,6 +123,11 @@ interface TourFull {
   photos: string[] | null;
   max_participants: number;
   min_participants: number | null;
+  /**
+   * Группа тура не ограничена (1342, слово владельца 29.10). Ёмкость не
+   * меняет: потолок заявки и места на датах — прежние. Нет поля — FALSE.
+   */
+  group_size_unlimited?: boolean | null;
   duration_hours: string | null;
   duration_type: string | null;
   multi_day_count: number | null;
@@ -134,6 +166,8 @@ interface TourFull {
   /** partners.slug / partners.is_public — адрес страницы оператора; закрыта или без адреса — ссылки нет. */
   operator_slug?: string | null;
   operator_public?: boolean | null;
+  /** `partners.gallery_credits`: адрес снимка → автор (lib/tours/photo-credits). */
+  operator_photo_credits?: unknown;
   /** operator_tours.route_id: без маршрута нет и «контура безопасности». */
   route_id?: string | null;
   /**
@@ -158,23 +192,6 @@ interface TourReview {
 }
 
 /* ─── Helpers ─── */
-
-/** Программа приходит из JSONB — форму не гарантирует никто, разбираем защитно. */
-function toProgram(v: unknown): ProgramStep[] {
-  if (!Array.isArray(v)) return [];
-  const out: ProgramStep[] = [];
-  for (const item of v) {
-    if (typeof item === 'string' && item.trim()) {
-      out.push({ title: item.trim(), text: '' });
-    } else if (item && typeof item === 'object') {
-      const o = item as Record<string, unknown>;
-      const title = typeof o.title === 'string' ? o.title.trim() : '';
-      const text = typeof o.text === 'string' ? o.text.trim() : '';
-      if (title) out.push({ title, text });
-    }
-  }
-  return out;
-}
 
 interface OperatorContact { label: string; href: string; icon: 'phone' | 'telegram' | 'video' | 'site' | 'whatsapp' | 'max' }
 
@@ -281,31 +298,7 @@ function splitOperatorContacts(contacts: OperatorContact[]): { primary: Operator
   return { primary, more: contacts.filter(c => !primary.includes(c)) };
 }
 
-function formatDuration(tour: TourFull): string | null {
-  if (tour.duration_type === 'multi_day' && tour.multi_day_count) {
-    const d = tour.multi_day_count;
-    return `${d} ${d === 1 ? 'день' : d < 5 ? 'дня' : 'дней'}`;
-  }
-  if (tour.duration_type === 'half_day') return 'Полдня';
-  if (tour.duration_type === 'day') return '1 день';
-  if (tour.duration_hours) {
-    const h = Number(tour.duration_hours);
-    if (h < 24) return `${h} ч`;
-    const d = Math.round(h / 24);
-    return `${d} ${d === 1 ? 'день' : d < 5 ? 'дня' : 'дней'}`;
-  }
-  return null;
-}
-
 /** Принимает и строку, и `Date` из БД; на мусоре молча возвращает null. */
-function formatSeason(start: string | Date | null, end: string | Date | null): string | null {
-  if (!start || !end) return null;
-  const months = ['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
-  const s = new Date(start), e = new Date(end);
-  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return null;
-  return `${months[s.getMonth()]} — ${months[e.getMonth()]}`;
-}
-
 function formatPrice(p: number): string {
   return new Intl.NumberFormat('ru-RU').format(p) + ' ₽';
 }
@@ -385,7 +378,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = false, seasonWindow = null }: { tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null }) {
+export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, newsChannel }: { prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const dayStatus = useDayStatus();
   const [wishlisted, setWishlisted] = useState(false);
@@ -419,7 +412,6 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
   );
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
-  const [openStep, setOpenStep] = useState<number | null>(0);
   const [packed, setPacked] = useState<Set<number>>(new Set());
 
   /**
@@ -524,25 +516,42 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
   }, []);
 
   const price = parseFloat(tour.base_price);
+  // Цена одной строкой — та же, что в MCP и /api/tours (priceWithUnitWords):
+  // сумма и «за что». Без выдуманного «от» и без «за человека» по умолчанию.
+  const priceText = priceSum(tour.base_price) ?? 'Цена по запросу';
+  const priceLabel = priceSum(tour.base_price) ? priceUnitWords(tour.price_unit) : '';
   const priceOld = tour.price_old ? parseFloat(tour.price_old) : null;
   const activity = activityLabel(tour.activity_type);
   const location = locationLabel(tour.location_type);
-  const durationLabel = formatDuration(tour);
+  const durationLabel = cardDuration(tour);
   const diffBadge = tour.difficulty ? DIFFICULTY_MAP[tour.difficulty] : null;
-  const priceLabel = priceUnitLabel(tour.price_unit);
-  const seasonLabel = formatSeason(tour.season_start, tour.season_end);
+  // Сезон с днями и годом (lib/tours/season, 08.11): «Июл — Сен» без года
+  // делал прошедший сезон 2026 неотличимым от будущего.
+  const seasonLabel = formatSeasonLabel(tour.season_start, tour.season_end);
+  // Полоса фактов: сезон не записан — так и сказано, а если в календаре есть
+  // даты — названы они (lib/tours/season-words, #3487). Чип «О туре» — только
+  // у записанного сезона.
+  const seasonStrip = tourSeasonWords(tour, calendarRange);
   const rating = tour.rating ? Number(tour.rating) : 0;
 
   const allPhotos = tour.photos?.length ? tour.photos : (tour.tour_image ? [tour.tour_image] : []);
   const heroImg = allPhotos[0] ?? null;
   const stripPhotos = allPhotos.slice(1);
+  // «Фото: автор» — из карты подписей партнёра, только у записанных кадров (26.10).
+  const photoCaptions = tourPhotoCaptions(allPhotos, tour.operator_photo_credits);
+  const photoCreditLine = tourPhotoCreditLine(photoCaptions);
 
   const included = Array.isArray(tour.included) ? tour.included : [];
   const notIncluded = Array.isArray(tour.not_included) ? tour.not_included : [];
   const whatToBring = Array.isArray(tour.what_to_bring) ? tour.what_to_bring : [];
   const safetyNotes = Array.isArray(tour.safety_notes) ? tour.safety_notes : [];
 
-  const program = useMemo(() => toProgram(tour.program), [tour.program]);
+  const program = useMemo(() => programSteps(tour.program), [tour.program]);
+  const cancellation = useMemo(() => tourCancellation(tour), [tour]);
+  const faqItems = useMemo(
+    () => tourFaq(tour, { acceptsPayments: platformAcceptsPayments(), calendar: calendarRange }),
+    [tour, calendarRange],
+  );
   const contacts = useMemo(() => toContacts(tour.operator_contacts), [tour.operator_contacts]);
   const { primary: primaryContacts, more: moreContacts } = useMemo(() => splitOperatorContacts(contacts), [contacts]);
   // Часы звонков (contacts.phone_hours, миграция 840) — строка из БД как есть.
@@ -568,9 +577,12 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
   // Значение сложности берём КОРОТКОЕ: под меткой «Сложность» полная форма
   // давала заикание «СЛОЖНОСТЬ · Средняя сложность».
   const instrument: { k: string; v: string }[] = [];
-  if (seasonLabel) instrument.push({ k: 'Сезон', v: seasonLabel });
+  instrument.push({ k: 'Сезон', v: seasonStrip });
   if (durationLabel) instrument.push({ k: 'Длится', v: durationLabel });
-  instrument.push({ k: 'Группа', v: `до ${tour.max_participants}` });
+  // «до N» — только когда группа тура ограничена: у тура с признаком
+  // group_size_unlimited число N — потолок одной заявки, а не предел гида.
+  const groupValue = groupStripValue(tour);
+  if (groupValue) instrument.push({ k: 'Группа', v: groupValue });
   if (tour.difficulty) {
     const short = difficultyLabel(tour.difficulty, true);
     if (short) instrument.push({ k: 'Сложность', v: short });
@@ -588,7 +600,12 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
           сами. */}
       <Header overPhoto />
       {/* ═══ Кино-герой ═══ */}
-      <header className="relative overflow-hidden" style={{ height: 'min(64vh, 560px)', minHeight: 380, background: 'var(--bg-hover)' }}>
+      {/* Высота — НЕ фиксированная (11.11, гид Андрей Запорожец: «кнопка обстановка не
+          даёт прочитать название тура»). Прежде герой стоял высотой min(64vh, 560px), а
+          текст прижимался к низу абсолютом: длинное название и описание росли вверх,
+          уходили под плашку «Обстановка в крае», и крошки обрезал край героя. Теперь
+          плашка и текст в потоке колонки, и длинный текст растит героя, а не наезжает. */}
+      <header data-testid="tour-hero" className="relative overflow-hidden flex flex-col" style={{ minHeight: 'max(380px, min(64vh, 560px))', paddingTop: 'calc(env(safe-area-inset-top, 0px) + 72px)', background: 'var(--bg-hover)' }}>
         {heroImg ? (
           <button className="absolute inset-0 w-full h-full" onClick={() => setLightbox(0)} aria-label="Открыть фото">
             {/* 1280-вариант: оптимизатор Next выключен (unoptimized), и без
@@ -616,7 +633,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
             SOS здесь больше нет — она в общей шапке, фиксированной на каждом
             экране; вторая кнопка того же действия на экране запрещена (#887). */}
         {dayStatus && (
-          <div className="absolute left-4 right-4 z-[2] flex items-start" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 72px)' }}>
+          <div data-testid="tour-hero-status" className="relative z-[2] px-4 flex items-start">
             <Link
               href="/safety"
               className="inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:text-white hover:no-underline backdrop-blur-md bg-black/40 border border-white/15 transition-colors hover:bg-black/55"
@@ -647,7 +664,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
         {/* Подложка привязана к текстовому блоку, а не к процентам героя:
             тёмный низ начинается над крошками и держит заголовок, описание и
             полосу фактов на любом кадре (аудит П6, #67/#72). */}
-        <div className="absolute inset-x-0 bottom-0 pointer-events-none bg-gradient-to-t from-black/70 via-black/40 to-transparent pt-16">
+        <div data-testid="tour-hero-text" className="relative mt-auto pointer-events-none bg-gradient-to-t from-black/70 via-black/40 to-transparent pt-16">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-9">
             {/* Цвет — на КАЖДОЙ ссылке: цвет, заданный на <nav>, перебивало
                 глобальное a{color:var(--ocean)}, и крошки выходили бирюзой по
@@ -656,17 +673,36 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               <Link href="/" className={CRUMB}>Главная</Link>
               <ChevronRight className="w-3 h-3 text-white/60" aria-hidden />
               <Link href="/catalog" className={CRUMB}>Туры</Link>
-              <ChevronRight className="w-3 h-3 text-white/60" aria-hidden />
-              <Link href={`/catalog?activity_type=${tour.activity_type}`} className={CRUMB}>{activity}</Link>
+              {/* Тура без вида занятия крошка вела на /catalog?activity_type=null
+                  (выгрузка Search Console 28.11): пустой вид — пункта нет. */}
+              {tour.activity_type && (
+                <>
+                  <ChevronRight className="w-3 h-3 text-white/60" aria-hidden />
+                  <Link href={`/catalog?activity_type=${encodeURIComponent(tour.activity_type)}`} className={CRUMB}>{activity}</Link>
+                </>
+              )}
             </nav>
 
-            <div className="flex items-center gap-2.5 mb-3">
-              <span className="w-6 h-0.5 bg-[var(--accent)]" />
-              <span className="text-[12px] font-semibold uppercase tracking-[0.2em]" style={{ fontFamily: FM, color: '#fff' }}>{activity}</span>
-            </div>
+            {tour.activity_type && (
+              <div data-testid="tour-hero-activity" className="flex items-center gap-2.5 mb-3">
+                <span className="w-6 h-0.5 bg-[var(--accent)]" />
+                <span className="text-[12px] font-semibold uppercase tracking-[0.2em]" style={{ fontFamily: FM, color: '#fff' }}>{activity}</span>
+              </div>
+            )}
 
             <h1 className="text-white max-w-[16ch]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 'clamp(30px,5vw,56px)', lineHeight: 1.04, letterSpacing: '-0.02em', textShadow: '0 2px 34px rgba(0,0,0,.4)', textWrap: 'balance' }}>
               {tour.title}
+              {/* Оператор в H1 (Сыщик 21.11, T3): тур с именем места или
+                  маршрута повторял их H1. Тире — для текста заголовка, на
+                  экране оператор — второй строкой мельче. */}
+              {tourHeadingTail(tour.operator_name) && (
+                <>
+                  <span className="sr-only"> — </span>
+                  <span data-h1-operator="" className="block mt-2" style={{ fontSize: 'max(12px, 0.42em)', fontWeight: 500, letterSpacing: 0, opacity: 0.85 }}>
+                    {tourHeadingTail(tour.operator_name)}
+                  </span>
+                </>
+              )}
             </h1>
 
             {/* Самодостаточный ответ в первом экране (SEO-аудит 06.08): AI-поиск
@@ -700,7 +736,10 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 {instrument.map((c, i) => (
                   <div key={c.k} className="min-w-0 px-2.5 sm:px-4 py-2.5" style={i > 0 ? { boxShadow: 'inset 1px 0 0 rgba(255,255,255,.12)' } : undefined}>
                     <div className="text-xs uppercase tracking-[0.06em] sm:tracking-[0.14em] truncate" style={{ fontFamily: FM, color: 'rgba(255,255,255,.7)' }}>{c.k}</div>
-                    <div className="text-sm font-semibold text-white mt-1 whitespace-nowrap" style={{ fontFamily: FD, ...NUMS }}>{c.v}</div>
+                    {/* На телефоне значение переносится (10.11): в колонке ~110 px
+                        «30 окт — 15 ноя 2026» в одну строку залезало на «1 день»
+                        соседней ячейки. С sm полоса — пилюля по содержимому. */}
+                    <div className="text-sm font-semibold text-white mt-1 leading-snug break-words sm:whitespace-nowrap" style={{ fontFamily: FD, ...NUMS }}>{c.v}</div>
                   </div>
                 ))}
               </div>
@@ -715,7 +754,9 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 pt-5">
 
           <div className="lg:col-span-8 space-y-12">
-            <div className={`space-y-5${stripPhotos.length > 0 ? '' : ' lg:hidden'}`}>
+            {/* Статус вулкана (lib/routes/closures, Сыщик 21.11) — первым в колонке. */}
+            {closure && <ClosureNotice closure={closure} />}
+            <div className={`space-y-5${stripPhotos.length > 0 || photoCreditLine ? '' : ' lg:hidden'}`}>
               {/* ═══ Филмстрип остальных фото ═══
                   Внутри колонки 8/12, а не над сеткой: колонка брони начинается
                   вровень с ним, и цена с кнопкой попадают в первый экран десктопа
@@ -739,6 +780,11 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                   ))}
                 </div>
               )}
+              {/* Чьи снимки — словами под ними; у каждого кадра подпись ещё и в
+                  просмотрщике. Нет записи об авторе — строки нет (26.10). */}
+              {photoCreditLine && (
+                <p className="text-xs text-[var(--text-muted)]" data-testid="tour-photo-credit">{photoCreditLine}</p>
+              )}
 
               {/* ═══ Карточка решения — только мобайл (аудит мобильной компоновки,
                   этап 1). До неё цена и путь к заявке жили в aside, который при
@@ -751,13 +797,11 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               <div ref={decisionRef} className="lg:hidden ds-card p-5">
                 <div className="flex items-baseline gap-2">
                   {priceOld && priceOld > price && <span className="text-sm text-[var(--text-muted)] line-through">{formatPrice(priceOld)}</span>}
-                  <span className="text-[var(--accent)]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{formatPrice(price)}</span>
+                  <span className="text-[var(--accent)]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
                   <span className="text-sm text-[var(--text-secondary)]">{priceLabel}</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {platformAcceptsPayments()
-                    ? 'Дату и детали подтверждает оператор — оплата только после подтверждения.'
-                    : 'Дату и детали подтверждает оператор. Оплата — ему напрямую, после подтверждения: Ведар платежи не принимает.'}
+                  {tourPaymentLine(platformAcceptsPayments())}
                 </p>
                 <a href="#booking" className="ds-btn ds-btn-primary w-full mt-4 justify-center text-sm" style={{ minHeight: 44 }}>
                   Узнать свободные даты
@@ -788,11 +832,17 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 за которую мы уже платили (§11, сторож дублирования). */}
             <section>
               <Eyebrow>О туре</Eyebrow>
-              {tour.description && (
+              {tour.description?.trim() ? (
                 <DescriptionWithFishLinks
                   paragraphs={tour.description.split('\n').filter(p => p.trim())}
                   className="text-[var(--text-secondary)] leading-relaxed space-y-3 text-[15.5px]"
                 />
+              ) : (
+                // Пустой «О туре» читался как сбой страницы (ID119, ID121, #3487):
+                // описания нет — так и сказано, коротко о туре — в начале страницы.
+                <p className="text-[var(--text-secondary)] leading-relaxed text-[15.5px]" data-testid="tour-no-description">
+                  {aboutEmptyText(tour.short_description)}
+                </p>
               )}
               <div className="flex flex-wrap gap-2 mt-5">
                 {diffBadge && (
@@ -807,6 +857,10 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               </div>
             </section>
 
+            {/* Акция оператора — его слово о своём туре, со сроком и источником
+                (слово владельца 17.11 «покажи»). Цену не меняет. */}
+            <TourPromotions promotions={promotions} />
+
             {/* Рыбалка по сезонам — только для туров, где упомянуты виды рыб
                 (решение владельца 06.08). Вопросный заголовок — цитируемый
                 блок для AI-поиска, продолжение GEO-линии. */}
@@ -814,63 +868,66 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               <section>
                 <Eyebrow>Рыбалка по сезонам</Eyebrow>
                 <SectionTitle>Когда какая рыба клюёт?</SectionTitle>
-                <FishSeasonCalendar species={fishSpecies} />
+                <FishSeasonCalendar
+                  species={fishSpecies}
+                  tourMonths={seasonMonthsBetween(tour.season_start, tour.season_end)}
+                />
               </section>
             )}
 
-            {/* Программа дня — только если оператор её прислал */}
+            {/* Программа дня — только если оператор её прислал. Текст шага виден
+                сразу, без клика (#3487): до 17.11 он прятался в аккордеон, и
+                «перелёт (10 минут)» у Узона был в MCP, а на карточке — нет.
+                Разбор программы тот же, что у MCP (programSteps). */}
             {program.length > 0 && (
               <section>
                 <Eyebrow>Как проходит день</Eyebrow>
                 <SectionTitle>Программа</SectionTitle>
-                <div className="ds-card overflow-hidden p-0">
-                  {program.map((step, i) => {
-                    const open = openStep === i;
-                    return (
-                      <div key={`${step.title}-${i}`} className={i > 0 ? 'border-t border-[var(--border)]' : ''}>
-                        <button
-                          type="button"
-                          aria-expanded={open}
-                          onClick={() => setOpenStep(open ? null : i)}
-                          className="relative flex w-full items-center gap-3 p-4 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                          style={{ minHeight: 44 }}
-                        >
-                          {open && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent)]" />}
-                          <span
-                            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-bold"
-                            style={{ background: 'color-mix(in srgb, var(--accent) 14%, transparent)', color: 'var(--accent)', fontFamily: FM }}
-                          >
-                            {i + 1}
-                          </span>
-                          <span className="flex-1 text-sm font-semibold text-[var(--text-primary)]">{step.title}</span>
-                          <ChevronDown
-                            className={`w-4 h-4 shrink-0 transition-transform duration-200 ${open ? 'rotate-180 text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
-                            aria-hidden
-                          />
-                        </button>
-                        {open && step.text && (
-                          <p className="px-4 pb-4 pl-[64px] text-sm leading-relaxed text-[var(--text-secondary)]">{step.text}</p>
+                <ol className="ds-card overflow-hidden p-0">
+                  {program.map((step, i) => (
+                    <li key={`${step.title}-${i}`} className={`flex items-start gap-3 p-4 ${i > 0 ? 'border-t border-[var(--border)]' : ''}`}>
+                      <span
+                        className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-bold"
+                        style={{ background: 'color-mix(in srgb, var(--accent) 14%, transparent)', color: 'var(--accent)', fontFamily: FM }}
+                        aria-hidden
+                      >
+                        {i + 1}
+                      </span>
+                      <div className="flex-1 min-w-0 pt-1.5">
+                        <p className="text-sm font-semibold text-[var(--text-primary)]">{step.title}</p>
+                        {step.text && (
+                          <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]">{step.text}</p>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+                    </li>
+                  ))}
+                </ol>
               </section>
             )}
 
-            {/* Что включено / не входит */}
-            {(included.length > 0 || notIncluded.length > 0) && (
+            {/* Что входит и что не входит — две секции со своими заголовками
+                (#3487): под одним «Что включено» пункт «не входит» читался как
+                входящий в цену. */}
+            {included.length > 0 && (
               <section>
                 <Eyebrow>Снаряжение и сборы</Eyebrow>
-                <SectionTitle>Что включено</SectionTitle>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
+                <SectionTitle>Входит в стоимость</SectionTitle>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
                   {included.map(item => (
-                    <div key={item} className="flex items-start gap-2.5"><CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0 mt-0.5" /><span className="text-sm text-[var(--text-primary)]">{item}</span></div>
+                    <li key={item} className="flex items-start gap-2.5"><CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0 mt-0.5" aria-hidden /><span className="text-sm text-[var(--text-primary)]">{item}</span></li>
                   ))}
+                </ul>
+              </section>
+            )}
+            {notIncluded.length > 0 && (
+              <section>
+                {included.length === 0 && <Eyebrow>Снаряжение и сборы</Eyebrow>}
+                <SectionTitle>Не входит в стоимость</SectionTitle>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
                   {notIncluded.map(item => (
-                    <div key={item} className="flex items-start gap-2.5"><XCircle className="w-5 h-5 text-[var(--text-secondary)] shrink-0 mt-0.5" /><span className="text-sm text-[var(--text-secondary)]">{item}</span></div>
+                    <li key={item} className="flex items-start gap-2.5"><XCircle className="w-5 h-5 text-[var(--text-secondary)] shrink-0 mt-0.5" aria-hidden /><span className="text-sm text-[var(--text-secondary)]">{item}</span></li>
                   ))}
-                </div>
+                </ul>
               </section>
             )}
 
@@ -948,7 +1005,12 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 {[
                   'Условия и детали подтверждаются оператором до оплаты',
                   ...(tour.route_id ? ['Маршрут проходит через контур безопасности платформы'] : []),
-                  `Группа: ${tour.min_participants ?? 1}–${tour.max_participants} чел.`,
+                  // Диапазон группы — общим правилом (lib/tours/group-size):
+                  // до #3487 здесь стояло `min ?? 1` — минимум, которого
+                  // оператор не записывал, и «1–null чел.» у тура без числа.
+                  ...(isGroupSizeUnlimited(tour)
+                    ? [unlimitedGroupSentence(tour.max_participants).replace(/\.$/, '')]
+                    : groupRangeShort(tour) ? [`Группа: ${groupRangeShort(tour)} чел.`] : []),
                 ].map(t => (
                   <div key={t} className="flex items-start gap-2.5"><CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0 mt-0.5" /><span className="text-sm text-[var(--text-secondary)]">{t}</span></div>
                 ))}
@@ -994,16 +1056,27 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               </section>
             )}
 
-            {/* Отмена и возврат — только слова оператора (931). Нет записи —
-                нет блока: типовых условий за оператора карточка не сочиняет. */}
-            {tour.cancellation_policy && (
+            {/* Отмена и возврат — только слова оператора (931). Текста условий
+                нет, а в правилах безопасности оператор пишет о возврате денег —
+                показываются эти слова с подписью, откуда они (#3487): тем же
+                правилом, что форма заявки и MCP (lib/tours/cancellation-words).
+                Нет ни того, ни другого — нет блока: типовых условий за
+                оператора карточка не сочиняет. */}
+            {cancellation.kind !== 'none' && (
               <section>
                 <SectionTitle icon={RotateCcw}>Отмена и возврат</SectionTitle>
-                <div className="ds-card p-5 space-y-2.5">
-                  {tour.cancellation_policy.split('\n').filter(l => l.trim()).map((line, i) => (
+                <div className="ds-card p-5 space-y-2.5" data-tour-cancellation={cancellation.kind}>
+                  {cancellation.kind === 'safety_notes' && (
+                    <p className="text-xs text-[var(--text-muted)]">{SAFETY_NOTES_CANCELLATION_HEAD}:</p>
+                  )}
+                  {cancellation.lines.map((line, i) => (
                     <p key={i} className="text-sm text-[var(--text-secondary)]">{line}</p>
                   ))}
-                  <p className="text-xs text-[var(--text-muted)] pt-1">Условия оператора. Спорные случаи решаются с ним напрямую.</p>
+                  <p className="text-xs text-[var(--text-muted)] pt-1">
+                    {cancellation.kind === 'safety_notes'
+                      ? `${CANCELLATION_REST_WITH_OPERATOR} Спорные случаи решаются с ним напрямую.`
+                      : 'Условия оператора. Спорные случаи решаются с ним напрямую.'}
+                  </p>
                 </div>
               </section>
             )}
@@ -1094,7 +1167,20 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                   </div>
                 )}
               </div>
+              {/* Другие предложения к тому же месту (слово владельца 29.10,
+                  «3 да»): нейтральная строка, без цен и сравнений. */}
+              <div className="mt-3">
+                <PlaceOffersLine offers={placeOffers} />
+              </div>
             </section>
+
+            {/* Вопросы и ответы (слово владельца 17.11 «2 да но аккуратно»):
+                ответы — теми же функциями, что разделы выше (lib/tours/tour-faq),
+                без ответа нет и вопроса; разметка FAQPage — из того же массива. */}
+            <FaqSection
+              items={faqItems}
+              heading={<SectionTitle icon={HelpCircle}>Вопросы и ответы</SectionTitle>}
+            />
 
             {/* Отзывы. id — якорь ссылки из просьбы об отзыве после тура
                 (lib/tours/tour-anchors): до 13.10 его не было, и ссылка
@@ -1182,9 +1268,16 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                   изменился только вид: единая система KuzmichActions в компактной плотности. */}
               <p className="text-xs text-[var(--text-secondary)] mb-3">Подходит ли детям, как одеться, что взять — Кузьмич знает Камчатку.</p>
               <KuzmichActions
-                primaryHref={`/planner?hint=${encodeURIComponent(tour.activity_type)}`}
+                primaryHref={kuzmichAskHref(tourAskQuestion(tour.title))}
                 primaryLabel="Спросить Кузьмича"
                 compact
+              />
+              {/* Внешние ИИ — второй уровень, вопрос о самой странице (#3468): «стоит ли ехать»
+                  ChatGPT понял как «сравни с рынком» и ушёл к другим компаниям. */}
+              <AskYourAi
+                className="mt-4"
+                question={`Что входит в тур «${tour.title}», как проходят дни программы и что взять с собой?`}
+                pageUrl={`${CANONICAL_BASE_URL}/catalog/tours/${encodeURIComponent((tour as { slug?: string | null }).slug || tour.id)}`}
               />
             </div>
           </div>
@@ -1201,7 +1294,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               <div className="ds-card p-6">
                 <div className="flex items-baseline gap-2 mb-1">
                   {priceOld && priceOld > price && <span className="text-base text-[var(--text-muted)] line-through">{formatPrice(priceOld)}</span>}
-                  <span className="text-[var(--accent)]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 30, letterSpacing: '-0.02em', ...NUMS }}>{formatPrice(price)}</span>
+                  <span className="text-[var(--accent)]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 30, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
                 </div>
                 <p className="text-sm text-[var(--text-secondary)] mb-4">{priceLabel}</p>
 
@@ -1227,15 +1320,19 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
 
                 {/* scroll-mt: на якорь ведут карточка решения и нижняя панель —
                     без отступа форма уходит под фиксированную шапку. */}
-                <div id="booking" ref={bookingRef} className="scroll-mt-24">
-                  <BookingFormClient tourId={tour.id} basePrice={price} maxParticipants={tour.max_participants} tourTitle={tour.title}
+                <div id="booking" ref={bookingRef} className="scroll-mt-24" data-tour-id={tour.id} data-tour-slug={(tour as { slug?: string | null }).slug ?? undefined}>
+                  <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места, оплата только после подтверждения.</p>
+                  <BookingFormClient initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} maxParticipants={tour.max_participants} tourTitle={tour.title}
+                    groupSizeUnlimited={isGroupSizeUnlimited(tour)}
                     priceUnit={tour.price_unit}
                     askSeatsFirst={askSeatsFirst}
                     seasonWindow={seasonWindow}
+                    seasonNote={seasonNote}
                     cancellationTerms={{
                       freeDays: tour.cancellation_free_days ?? null,
                       lateRefundPercent: tour.cancellation_late_refund_percent ?? null,
                     }}
+                    cancellationFacts={{ cancellation_policy: tour.cancellation_policy, safety_notes: tour.safety_notes ?? null }}
                     duration={{ multi_day_count: tour.multi_day_count, duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours) }} />
                 </div>
               </div>
@@ -1257,6 +1354,9 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
             </div>
           </aside>
         </div>
+
+        {/* Дата правки записи тура (lib/seo/record-modified, аудит 20.11). */}
+        <RecordModified value={tour.updated_at} className="mt-8 text-xs text-[var(--text-muted)]" />
 
         {/* Партнёрских блоков здесь НЕТ (решение владельца 04.08). Агрегаторы
             билетов и отелей выводили под карточкой рекламный дисклеймер с ИНН
@@ -1287,7 +1387,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
         <div className="flex items-center gap-3 px-4 py-2.5">
           <div className="flex-1 min-w-0">
             <div className="flex items-baseline gap-1.5">
-              <span className="text-[var(--accent)] whitespace-nowrap" style={{ fontFamily: FD, fontWeight: 700, fontSize: 19, letterSpacing: '-0.02em', ...NUMS }}>{formatPrice(price)}</span>
+              <span className="text-[var(--accent)] whitespace-nowrap" style={{ fontFamily: FD, fontWeight: 700, fontSize: 19, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
               <span className="text-xs text-[var(--text-secondary)] truncate">{priceLabel}</span>
             </div>
           </div>
@@ -1300,11 +1400,11 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
       {/* Футер — только desktop (§2): юрлицо, ИНН, оферта и контакты на
           странице, где продаём (аудит П6, #30). */}
       <div className="hidden md:block">
-        <Footer />
+        <Footer newsChannel={newsChannel} />
       </div>
 
       {lightbox !== null && allPhotos.length > 0 && (
-        <PhotoLightbox images={allPhotos} alt={tour.title} startIdx={lightbox} onClose={() => setLightbox(null)} />
+        <PhotoLightbox images={allPhotos} alt={tour.title} startIdx={lightbox} onClose={() => setLightbox(null)} captions={photoCaptions} />
       )}
     </div>
   );

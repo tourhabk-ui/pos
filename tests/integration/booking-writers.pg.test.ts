@@ -32,6 +32,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createTestDatabase } from '../helpers/pg-schema';
+import { INTEGRITY_MEASURES, assembleIntegrityCensus, type IntegrityMeasure } from '@/lib/bookings/integrity-census';
 
 // Уведомления реселлеров по вебхукам — наружу; здесь проверяется запись.
 vi.mock('@/lib/octo/webhooks', () => ({ notifyOctoWebhooks: vi.fn(async () => undefined) }));
@@ -182,6 +183,41 @@ withPg('общая вставка и гейт брони на настоящем
       expect(() => assertDaysOpen(days, { participants: 3, maxParticipants: 4, durationDays: 3 }))
         .toThrow(ReserveError);
       expect(() => assertDaysOpen(days, { participants: 2, maxParticipants: 4, durationDays: 3 }))
+        .not.toThrow();
+    } finally {
+      client.release();
+    }
+  });
+
+  it('«Занять места» держит места и при брони: тур на 10, занято 8 — бронь на 10 отклонена (разбор 03.11)', async () => {
+    const { readTourDays, assertDaysOpen, ReserveError } = await import('@/lib/bookings/reserve');
+    const t = await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, multi_day_count,
+                                   is_active, is_published, activity_type, difficulty)
+       VALUES ($1, 'Тур на 10 (холд)', 5000, 10, 1, TRUE, TRUE, 'hiking', 'easy') RETURNING id::text AS id`,
+      [operatorId],
+    );
+    const tid = t.rows[0]!.id;
+    await pool.query(
+      `INSERT INTO tour_seat_holds (operator_id, tour_id, hold_date, seats, subject_kind, subject_id, via)
+       VALUES ($1, $2, '2026-09-10', 8, 'manual', 'test', 'site')`,
+      [operatorId, tid],
+    );
+    // Снятый холд мест не держит.
+    await pool.query(
+      `INSERT INTO tour_seat_holds (operator_id, tour_id, hold_date, seats, subject_kind, subject_id, via, released_at)
+       VALUES ($1, $2, '2026-09-10', 2, 'manual', 'test-released', 'site', NOW())`,
+      [operatorId, tid],
+    );
+    const client = await pool.connect();
+    try {
+      const days = await readTourDays(client, tid, '2026-09-10', '2026-09-10');
+      expect(days.map((d) => Number(d.occupied))).toEqual([8]);
+      expect(() => assertDaysOpen(days, { participants: 10, maxParticipants: 10, durationDays: 1 }))
+        .toThrow(ReserveError);
+      expect(() => assertDaysOpen(days, { participants: 3, maxParticipants: 10, durationDays: 1 }))
+        .toThrow(ReserveError);
+      expect(() => assertDaysOpen(days, { participants: 2, maxParticipants: 10, durationDays: 1 }))
         .not.toThrow();
     } finally {
       client.release();
@@ -656,9 +692,11 @@ withPg('общая вставка и гейт брони на настоящем
 
     it('каждое слово словаря проходит и вставкой, и сменой статуса', async () => {
       const { BOOKING_STATUSES } = await import('@/lib/types/statuses');
-      const id = await insertWithStatus('new');
       for (const status of BOOKING_STATUSES) {
         expect(await sqlstateOf(() => insertWithStatus(status)), `вставка ${status}`).toBeNull();
+        // Смена — со свежей брони «new»: из «cancelled» дороги назад нет
+        // (триггер 1458), и общая бронь на весь цикл застряла бы на отмене.
+        const id = await insertWithStatus('new');
         expect(await sqlstateOf(() => pool.query(
           `UPDATE operator_bookings SET booking_status = $2 WHERE id = $1::bigint`, [id, status],
         )), `смена на ${status}`).toBeNull();
@@ -695,5 +733,494 @@ withPg('общая вставка и гейт брони на настоящем
       );
       expect(r.rows[0]!.n).toBe(1);
     });
+  });
+
+  describe('правила целостности броней и заявок в базе (#3388 п.3, миграция 1458)', () => {
+    type PgErr = { code?: string; constraint?: string; message?: string };
+    async function fails(run: () => Promise<unknown>): Promise<PgErr | null> {
+      try { await run(); return null; } catch (e) { return e as PgErr; }
+    }
+    async function insert(cols: Record<string, unknown>): Promise<string> {
+      const row = { operator_tour_id: tourId, booking_date: '2099-12-05', participants: 3, booking_status: 'new', ...cols };
+      const keys = Object.keys(row);
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO operator_bookings (${keys.join(', ')})
+         VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id::text AS id`,
+        Object.values(row),
+      );
+      return r.rows[0]!.id;
+    }
+
+    it('четыре ограничения стоят и проверены, триггер на месте', async () => {
+      const c = await pool.query<{ conname: string; convalidated: boolean }>(
+        `SELECT conname, convalidated FROM pg_constraint
+          WHERE conname IN ('operator_bookings_parts_not_negative', 'operator_bookings_parts_sum',
+                            'operator_bookings_end_not_before_start', 'leads_group_size_positive')
+          ORDER BY conname`,
+      );
+      expect(c.rows).toEqual([
+        { conname: 'leads_group_size_positive', convalidated: true },
+        { conname: 'operator_bookings_end_not_before_start', convalidated: true },
+        { conname: 'operator_bookings_parts_not_negative', convalidated: true },
+        { conname: 'operator_bookings_parts_sum', convalidated: true },
+      ]);
+      const t = await pool.query(`SELECT 1 FROM pg_trigger WHERE tgname = 'trg_operator_bookings_cancelled_is_final'`);
+      expect(t.rowCount).toBe(1);
+    });
+
+    it('взрослые и дети: не меньше нуля и в сумме — число людей; одно число не записано — правило молчит', async () => {
+      expect(await fails(() => insert({ adult_count: -1, child_count: 4 }))).toMatchObject({ code: '23514', constraint: 'operator_bookings_parts_not_negative' });
+      expect(await fails(() => insert({ adult_count: 2, child_count: 2 }))).toMatchObject({ code: '23514', constraint: 'operator_bookings_parts_sum' });
+      expect(await fails(() => insert({ adult_count: 2, child_count: 1 }))).toBeNull();
+      expect(await fails(() => insert({ adult_count: 2 }))).toBeNull();
+    });
+
+    it('дата окончания не раньше начала', async () => {
+      expect(await fails(() => insert({ booking_date: '2099-12-10', end_date: '2099-12-08' })))
+        .toMatchObject({ code: '23514', constraint: 'operator_bookings_end_not_before_start' });
+      expect(await fails(() => insert({ booking_date: '2099-12-10', end_date: '2099-12-10' }))).toBeNull();
+    });
+
+    it('отменённая бронь не возвращается в работу; отмена, заметка и повтор отмены проходят', async () => {
+      const id = await insert({});
+      expect(await fails(() => pool.query(`UPDATE operator_bookings SET booking_status = 'cancelled', cancelled_at = NOW() WHERE id = $1::bigint`, [id]))).toBeNull();
+      for (const status of ['new', 'confirmed', 'completed', 'pending_payment', 'no_show']) {
+        const e = await fails(() => pool.query(`UPDATE operator_bookings SET booking_status = $2 WHERE id = $1::bigint`, [id, status]));
+        expect(e, status).toMatchObject({ code: '23514' });
+        expect(e?.message).toContain('не возвращается в работу');
+      }
+      expect(await fails(() => pool.query(`UPDATE operator_bookings SET booking_status = 'cancelled' WHERE id = $1::bigint`, [id]))).toBeNull();
+      expect(await fails(() => pool.query(`UPDATE operator_bookings SET special_requests = 'заметка' WHERE id = $1::bigint`, [id]))).toBeNull();
+      const left = await pool.query<{ booking_status: string }>(`SELECT booking_status FROM operator_bookings WHERE id = $1::bigint`, [id]);
+      expect(left.rows[0]!.booking_status).toBe('cancelled');
+    });
+
+    it('размер группы в заявке больше нуля, если записан', async () => {
+      expect(await fails(() => pool.query(`INSERT INTO leads (name, phone, status, group_size) VALUES ('Т', '+79140000009', 'new', 0)`)))
+        .toMatchObject({ code: '23514', constraint: 'leads_group_size_positive' });
+      expect(await fails(() => pool.query(`INSERT INTO leads (name, phone, status, group_size) VALUES ('Т', '+79140000009', 'new', NULL)`))).toBeNull();
+    });
+
+    it('перенос с другим числом людей стирает разбивку, с тем же — сохраняет', async () => {
+      // Тур трёхдневный на четверых: даты сцены разнесены, чтобы брони не делили дни.
+      const admin = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role)
+         VALUES ('integrity-admin@test.local', 'Админ', 'x', 'admin') RETURNING id::text AS id`,
+      );
+      const { rescheduleBooking } = await import('@/lib/bookings/booking.service');
+      const same = await insert({ booking_date: '2099-10-02', adult_count: 2, child_count: 1 });
+      await rescheduleBooking(same, admin.rows[0]!.id, 'admin', { targetTourId: tourId, targetDate: '2099-10-06' });
+      const more = await insert({ booking_date: '2099-10-20', adult_count: 2, child_count: 1 });
+      await rescheduleBooking(more, admin.rows[0]!.id, 'admin', { targetTourId: tourId, targetDate: '2099-10-24', participants: 4 });
+      const rows = await pool.query<{ id: string; participants: number; adult_count: number | null; child_count: number | null }>(
+        `SELECT id::text AS id, participants, adult_count, child_count FROM operator_bookings WHERE id = ANY($1::bigint[]) ORDER BY id`,
+        [[same, more]],
+      );
+      const byId = new Map(rows.rows.map((r) => [r.id, r]));
+      expect(byId.get(same)).toMatchObject({ participants: 3, adult_count: 2, child_count: 1 });
+      expect(byId.get(more)).toMatchObject({ participants: 4, adult_count: null, child_count: null });
+    });
+  });
+
+  describe('воронка брони и причины невидимости на настоящей базе (#2881, #2882, 30.10)', () => {
+    const base = {
+      touristName: 'Анна', touristPhone: '+79140001122', touristEmail: 'a@example.com',
+      specialRequests: null, createdVia: 'website', userId: null, pdConsent: null, referralCode: null,
+    };
+
+    it('заявка заведена — строка booking_submitted с id тура и каналом; отказ — booking_rejected с кодом', async () => {
+      const { reserveBooking, ReserveError } = await import('@/lib/bookings/reserve');
+      // Больше вместимости (4) — отказ MAX_EXCEEDED из общего модуля.
+      let refused: unknown = null;
+      try {
+        await reserveBooking({ ...base, tourId: Number(tourId), participants: 5, date: '2031-07-01' });
+      } catch (e) { refused = e; }
+      expect(refused).toBeInstanceOf(ReserveError);
+      expect((refused as InstanceType<typeof ReserveError>).code).toBe('MAX_EXCEEDED');
+
+      const ok = await reserveBooking({
+        ...base, tourId: Number(tourId), participants: 1, date: '2031-07-10',
+        visitor: { ip: '198.51.100.3', userAgent: 'Mozilla/5.0 (iPhone)', cookie: null },
+      });
+      expect(ok.bookingId).toBeTruthy();
+
+      const rows = await pool.query<{ step: string; reason: string | null; source: string | null; entity_id: string | null; has_hash: boolean }>(
+        `SELECT step, reason, source, entity_id, visitor_hash IS NOT NULL AS has_hash
+           FROM funnel_events WHERE entity_id = $1 ORDER BY id`,
+        [tourId],
+      );
+      expect(rows.rows).toEqual([
+        { step: 'booking_rejected', reason: 'MAX_EXCEEDED', source: 'website', entity_id: tourId, has_hash: false },
+        { step: 'booking_submitted', reason: null, source: 'website', entity_id: tourId, has_hash: true },
+      ]);
+    });
+
+    it('сводка за 7 дней: вёдра невидимых в сумме равны tours_hidden, воронка считает заявку и отказ с причиной', async () => {
+      // Три невидимых тура разного рода и один с незаписанным флагом — в остаток.
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, base_price, is_active, is_published, activity_type, difficulty) VALUES
+           ($1, 'Черновик', 1000, TRUE,  FALSE, 'hiking', 'easy'),
+           ($1, 'Выключен', 1000, FALSE, TRUE,  'hiking', 'easy'),
+           ($1, 'И то и другое', 1000, FALSE, FALSE, 'hiking', 'easy')`,
+        [operatorId],
+      );
+      const { PLATFORM_WEEK_SQL } = await import('@/lib/agents/platform-week-stats');
+      const { rows } = await pool.query<{
+        tours_visible: number; tours_hidden: number; hidden_draft: number; hidden_inactive: number; hidden_both: number; hidden_test_profile: number;
+        funnel_booking_submitted: number; funnel_booking_rejected: number; funnel_top_reject_reason: string | null; funnel_top_reject_count: number;
+      }>(PLATFORM_WEEK_SQL);
+      const s = rows[0]!;
+      expect(s.tours_visible).toBeGreaterThanOrEqual(1);
+      expect(s.hidden_draft).toBeGreaterThanOrEqual(1);
+      expect(s.hidden_inactive).toBeGreaterThanOrEqual(1);
+      expect(s.hidden_both).toBeGreaterThanOrEqual(1);
+      expect(s.hidden_draft + s.hidden_inactive + s.hidden_both + s.hidden_test_profile).toBe(s.tours_hidden);
+      expect(s.funnel_booking_submitted).toBeGreaterThanOrEqual(1);
+      expect(s.funnel_booking_rejected).toBeGreaterThanOrEqual(1);
+      expect(s.funnel_top_reject_reason).toBe('MAX_EXCEEDED');
+      expect(s.funnel_top_reject_count).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('повторная бронь того же аккаунта на тот же тур и день (слово владельца 16.11)', () => {
+    const base = {
+      touristName: 'Анна', touristPhone: '+79140001133', touristEmail: 'dup@example.com',
+      specialRequests: null, createdVia: 'website', pdConsent: null, referralCode: null, participants: 1,
+    };
+    async function account(email: string): Promise<string> {
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, 'Турист', 'x', 'tourist') RETURNING id::text AS id`,
+        [email],
+      );
+      return r.rows[0]!.id;
+    }
+    async function attempt(run: () => Promise<unknown>): Promise<string> {
+      try { await run(); return 'ok'; } catch (e) { return (e as { code?: string }).code ?? String(e); }
+    }
+
+    it('второй раз — отказ DUPLICATE словами о «Моих заявках»; другой день, другой человек и гость проходят; после отмены — снова можно', async () => {
+      const { reserveBooking, DUPLICATE_BOOKING_TEXT } = await import('@/lib/bookings/reserve');
+      const anna = await account('dup-anna@test.local');
+      const boris = await account('dup-boris@test.local');
+      const tid = Number(tourId);
+
+      const first = await reserveBooking({ ...base, tourId: tid, date: '2098-08-01', userId: anna });
+      let refused: { code?: string; message?: string } | null = null;
+      try { await reserveBooking({ ...base, tourId: tid, date: '2098-08-01', userId: anna, participants: 2 }); }
+      catch (e) { refused = e as { code?: string; message?: string }; }
+      expect(refused).toMatchObject({ code: 'DUPLICATE', message: DUPLICATE_BOOKING_TEXT });
+      expect(refused?.message).toContain('«Мои заявки»');
+
+      // Другой день того же человека, другой человек и гость в тот же день — не повтор.
+      expect(await attempt(() => reserveBooking({ ...base, tourId: tid, date: '2098-08-10', userId: anna }))).toBe('ok');
+      expect(await attempt(() => reserveBooking({ ...base, tourId: tid, date: '2098-08-01', userId: boris }))).toBe('ok');
+      expect(await attempt(() => reserveBooking({ ...base, tourId: tid, date: '2098-08-01', userId: null }))).toBe('ok');
+
+      // Отменённая бронь места не держит — и повтором не считается.
+      await pool.query(`UPDATE operator_bookings SET booking_status = 'cancelled', cancelled_at = NOW() WHERE id = $1`, [first.bookingId]);
+      expect(await attempt(() => reserveBooking({ ...base, tourId: tid, date: '2098-08-01', userId: anna }))).toBe('ok');
+
+      const rows = await pool.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM operator_bookings
+          WHERE operator_tour_id = $1 AND booking_date = '2098-08-01' AND user_id = $2::uuid AND booking_status <> 'cancelled'`,
+        [tourId, anna],
+      );
+      expect(rows.rows[0]!.n).toBe(1);
+
+      const funnel = await pool.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM funnel_events WHERE step = 'booking_rejected' AND reason = 'DUPLICATE' AND entity_id = $1`,
+        [tourId],
+      );
+      expect(funnel.rows[0]!.n).toBe(1);
+    });
+
+    it('бронь, привязанная к аккаунту только в metadata (старая), тоже повтор', async () => {
+      const { reserveBooking } = await import('@/lib/bookings/reserve');
+      const vera = await account('dup-vera@test.local');
+      await pool.query(
+        `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status, metadata)
+         VALUES ($1, '2098-09-01', 1, 'confirmed', jsonb_build_object('user_id', $2::text))`,
+        [tourId, vera],
+      );
+      expect(await attempt(() => reserveBooking({ ...base, tourId: Number(tourId), date: '2098-09-01', userId: vera }))).toBe('DUPLICATE');
+    });
+
+    it('две одновременные отправки одной формы — одна бронь, вторая видит первую под блокировкой тура', async () => {
+      const { reserveBooking } = await import('@/lib/bookings/reserve');
+      const gleb = await account('dup-gleb@test.local');
+      const both = await Promise.all([1, 2].map(() =>
+        attempt(() => reserveBooking({ ...base, tourId: Number(tourId), date: '2098-10-01', userId: gleb }))));
+      expect(both.sort()).toEqual(['DUPLICATE', 'ok']);
+    });
+  });
+
+  /**
+   * Слово владельца 23.11: «Расчёт цены брони … запросы последовательно или в
+   * одной транзакции, без параллельных запросов на одном соединении».
+   *
+   * Дверь брони держит одно соединение на всю транзакцию. Правила цены,
+   * занятость даты и ступени читались на нём через `Promise.all`: драйвер
+   * ставил лишние запросы в свою очередь, предупреждал и в `pg@9` это уберёт.
+   * Здесь судит настоящее соединение: на каждом выданном пулом клиенте
+   * считаются запросы «в полёте» — событие `acquire` пула публичное.
+   */
+  describe('цена брони читается по одному запросу на соединении транзакции (слово владельца 23.11)', () => {
+    type AnyArgs = unknown[];
+    type Watched = { query: (...args: AnyArgs) => unknown };
+
+    async function watchAppConnections() {
+      const { pool: appPool } = await import('@/lib/db-pool');
+      const inFlight = new WeakMap<object, number>();
+      const wrapped = new Set<Watched>();
+      const seen = { max: 0, queries: 0, overlaps: [] as string[] };
+      // Обёртка пула приложения отдаёт `on`, но не `off`: слушатель остаётся
+      // до конца файла и после `stop()` ничего не делает.
+      let watching = true;
+      const head = (first: unknown): string => {
+        const text = typeof first === 'string' ? first : (first as { text?: unknown } | null)?.text;
+        return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 70);
+      };
+      const onAcquire = (client: unknown): void => {
+        const c = client as Watched;
+        if (!watching || wrapped.has(c)) return;
+        wrapped.add(c);
+        const real = c.query.bind(c);
+        c.query = (...args: AnyArgs) => {
+          const now = (inFlight.get(c) ?? 0) + 1;
+          inFlight.set(c, now);
+          seen.queries += 1;
+          if (now > seen.max) seen.max = now;
+          if (now > 1) seen.overlaps.push(head(args[0]));
+          const done = (): void => { inFlight.set(c, (inFlight.get(c) ?? 1) - 1); };
+          const last = args[args.length - 1];
+          if (typeof last === 'function') {
+            const cb = last as (...a: AnyArgs) => unknown;
+            args[args.length - 1] = (...cbArgs: AnyArgs) => { done(); return cb(...cbArgs); };
+            return real(...args);
+          }
+          const out = real(...args);
+          if (out && typeof (out as PromiseLike<unknown>).then === 'function') (out as PromiseLike<unknown>).then(done, done);
+          else done();
+          return out;
+        };
+      };
+      appPool.on('acquire', onAcquire);
+      return {
+        seen,
+        stop(): void {
+          watching = false;
+          // Своё свойство снято — у клиента снова метод прототипа.
+          for (const c of wrapped) Reflect.deleteProperty(c, 'query');
+          wrapped.clear();
+        },
+      };
+    }
+
+    it('бронь: на соединении не больше одного запроса разом, а сумма собрана из правил, занятости и ступеней', async () => {
+      const { reserveBooking } = await import('@/lib/bookings/reserve');
+      // Все три чтения участвуют в сумме: ступень задаёт базу, занятость даты
+      // включает правило, правило даёт надбавку.
+      const t = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tours (operator_id, title, base_price, price_unit, max_participants,
+                                     is_active, is_published, activity_type, difficulty)
+         VALUES ($1, 'Тур со ступенью и правилом', 10000, 'per_person', 4, TRUE, TRUE, 'hiking', 'easy')
+         RETURNING id::text AS id`,
+        [operatorId],
+      );
+      const tid = t.rows[0]!.id;
+      await pool.query(
+        `INSERT INTO tour_price_tiers (operator_tour_id, min_people, max_people, price_per_person)
+         VALUES ($1, 1, NULL, 9000)`,
+        [tid],
+      );
+      await pool.query(
+        `INSERT INTO tour_pricing_rules (operator_tour_id, rule_type, occupancy_min, multiplier, is_active, moderation_status)
+         VALUES ($1, 'occupancy_high', 50, 1.1, TRUE, 'approved')`,
+        [tid],
+      );
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots)
+         VALUES ($1, '2099-07-10', 4, 0)`,
+        [tid],
+      );
+      // Половина мест уже занята чужой бронью.
+      await pool.query(
+        `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status)
+         VALUES ($1, '2099-07-10', 2, 'confirmed')`,
+        [tid],
+      );
+
+      const watch = await watchAppConnections();
+      let bookingId: string | number;
+      try {
+        const done = await reserveBooking({
+          touristName: 'Тест', touristPhone: '+70000000000', touristEmail: null,
+          specialRequests: null, createdVia: 'website', userId: null, pdConsent: null, referralCode: null,
+          tourId: Number(tid), participants: 2, date: '2099-07-10',
+        });
+        bookingId = done.bookingId;
+      } finally {
+        watch.stop();
+      }
+
+      expect(watch.seen.queries, 'счётчик не увидел ни одного запроса — проверка ничего не проверила').toBeGreaterThan(3);
+      expect(watch.seen.overlaps, 'запросы ушли на одно соединение разом').toEqual([]);
+      expect(watch.seen.max).toBe(1);
+
+      const row = await pool.query<{ base_total_price: string; final_price: string }>(
+        `SELECT base_total_price, final_price FROM operator_bookings WHERE id = $1`,
+        [bookingId],
+      );
+      // Ступень 9 000 × 2 = 18 000; занято 2 из 4 → надбавка 10%: 9 900 × 2.
+      expect(Number(row.rows[0]!.base_total_price)).toBe(18000);
+      expect(Number(row.rows[0]!.final_price)).toBe(19800);
+    });
+  });
+});
+
+/**
+ * Перепись целостности броней и заявок (#3388 п.3, шаг 1). Своя база: сцена
+ * считает брони точными числами, и брони сцен выше их бы сбили. Мок отвечает
+ * на любой SQL; выполняются ли запросы переписи на схеме прода и считают ли
+ * они то, что обещают, говорит только сервер. Каждое правило переписи обязано
+ * назвать ровно своё число, а «повтор того же человека» — не путать две
+ * разные группы на одну дату с повтором.
+ */
+withPg('перепись целостности броней на настоящем PostgreSQL', () => {
+  const TEST_DB = 'booking_integrity_census_test';
+  let pool: import('pg').Pool;
+  let tourId = '';
+  let goneTourId = '';
+
+  async function run() {
+    const got: Partial<Record<IntegrityMeasure, Record<string, unknown>[]>> = {};
+    for (const [measure, sql] of INTEGRITY_MEASURES) {
+      got[measure] = (await pool.query(sql)).rows;
+    }
+    return assembleIntegrityCensus(got, [], '2026-11-16T00:00:00Z');
+  }
+
+  async function booking(fields: Record<string, unknown>): Promise<void> {
+    const row = {
+      operator_tour_id: tourId,
+      booking_date: '2027-07-20',
+      participants: 2,
+      booking_status: 'new',
+      created_at: '2026-11-10 10:00:00',
+      ...fields,
+    };
+    const cols = Object.keys(row);
+    await pool.query(
+      `INSERT INTO operator_bookings (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`,
+      Object.values(row),
+    );
+  }
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    const partner = await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug)
+       VALUES ('Оператор', 'operator', '{}', TRUE, TRUE, 'op-integrity') RETURNING id`,
+    );
+    const tour = await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty)
+       VALUES ($1, 'Горелый', 15000, 20, TRUE, TRUE, 'hiking', 'medium') RETURNING id::text AS id`,
+      [partner.rows[0]!.id],
+    );
+    tourId = tour.rows[0]!.id;
+    const gone = await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, deleted_at)
+       VALUES ($1, 'Снятый тур', 15000, 20, FALSE, FALSE, 'hiking', 'medium', NOW()) RETURNING id::text AS id`,
+      [partner.rows[0]!.id],
+    );
+    goneTourId = gone.rows[0]!.id;
+  }, 300_000);
+
+  afterAll(async () => {
+    await pool?.end().catch(() => undefined);
+  });
+
+  it('пустая база: все запросы выполняются, нарушений ноль, правила готовы к ограничению', async () => {
+    const r = await run();
+    expect(r.ok).toBe(true);
+    expect(r.bookings).toMatchObject({ total: 0, participants_not_positive: 0, cancelled_then_active: 0 });
+    expect(r.booking_repeats).toEqual({ groups: 0, rows: 0 });
+    expect(r.leads).toMatchObject({ total: 0 });
+    expect(Object.values(r.constraint_ready).every((v) => v === true)).toBe(true);
+    // Что база уже держит — читается из самой базы: CHECK статуса брони (1291)
+    // и «число людей больше нуля» (baseline) там есть.
+    const guards = r.existing_guards.operator_bookings?.map((g) => g.name) ?? [];
+    expect(guards).toContain('operator_bookings_booking_status_check');
+    expect(guards).toContain('participants_valid');
+    // Правила 1458 перепись видит в самой базе.
+    expect(guards).toEqual(expect.arrayContaining([
+      'operator_bookings_parts_not_negative', 'operator_bookings_parts_sum',
+      'operator_bookings_end_not_before_start', 'trg_operator_bookings_cancelled_is_final',
+    ]));
+    expect(r.existing_guards.leads?.map((g) => g.name)).toContain('leads_group_size_positive');
+  });
+
+  it('каждое нарушение названо своим числом, а две группы на одну дату — не повтор', async () => {
+    // Перепись считает и старые данные, записанные до правил 1458. Чтобы
+    // положить такие строки, правила снимаются — только в базе этой сцены.
+    await pool.query(`ALTER TABLE operator_bookings
+      DROP CONSTRAINT operator_bookings_parts_sum,
+      DROP CONSTRAINT operator_bookings_end_not_before_start`);
+    await pool.query(`ALTER TABLE leads DROP CONSTRAINT leads_group_size_positive`);
+    // Повтор: тот же человек (одна почта в разном регистре), тот же тур и дата, обе действующие.
+    await booking({ tourist_email: 'anna@example.org', tourist_phone: '+7 914 000-00-01' });
+    await booking({ tourist_email: 'Anna@Example.org ', tourist_phone: '+7 914 000-00-01', booking_status: 'confirmed' });
+    // Другая группа на ту же дату — обычное дело, не повтор.
+    await booking({ tourist_email: 'boris@example.org' });
+    // Нарушения правил по одному.
+    // Ноль людей база уже не примет (participants_valid) — счёт обязан остаться нулём.
+    await expect(booking({ participants: 0, tourist_email: 'p0@example.org' })).rejects.toThrow(/participants_valid/);
+    await booking({ participants: 3, adult_count: 2, child_count: 2, tourist_email: 'mix@example.org' });
+    await booking({ booking_date: '2026-11-01', tourist_email: 'past@example.org' });
+    await booking({ booking_date: '2029-01-01', tourist_email: 'far@example.org' });
+    await booking({ booking_date: '2027-07-20', end_date: '2027-07-18', tourist_email: 'end@example.org' });
+    await booking({ booking_status: 'confirmed', cancelled_at: '2026-11-12 10:00:00', tourist_email: 'back@example.org' });
+    await booking({ booking_status: 'cancelled', tourist_email: 'notime@example.org' });
+    // Правильно отменённая бронь (статус и время отмены) — не улика возврата в работу.
+    await booking({ booking_status: 'cancelled', cancelled_at: '2026-11-12 10:00:00', tourist_email: 'proper@example.org' });
+    await booking({ operator_tour_id: goneTourId, tourist_email: 'gone@example.org' });
+    await booking({ pd_consent_at: '2026-11-10 10:00:00', tourist_email: 'ok@example.org', booking_date: '2027-08-01' });
+    await pool.query(
+      `INSERT INTO leads (name, phone, status, group_size, pd_consent_at) VALUES
+         ('Турист', '+79140000002', 'new', 2, NOW()),
+         ('Турист', '+79140000003', 'cancelled', 0, NULL)`,
+    );
+
+    const r = await run();
+    expect(r.ok).toBe(true);
+    expect(r.bookings).toMatchObject({
+      total: 12,
+      participants_not_positive: 0,
+      parts_mismatch: 1,
+      date_before_creation: 1,
+      date_beyond_two_years: 1,
+      end_before_start: 1,
+      cancelled_then_active: 1,
+      cancelled_without_time: 1,
+      without_consent: 11,
+    });
+    expect(r.booking_repeats).toEqual({ groups: 1, rows: 2 });
+    // На 20.07 у тура несколько действующих броней разных людей — дата одна.
+    expect(r.booking_shared_dates).toMatchObject({ dates: 1 });
+    expect(r.booking_tour_gone).toEqual({ on_deleted_tour: 1, active_on_deleted_tour: 1 });
+    expect(r.leads).toMatchObject({ total: 2, cancelled_by_client: 1, without_consent: 1, group_size_not_positive: 1 });
+    expect(r.constraint_ready).toMatchObject({
+      participants_positive: true,
+      cancelled_stays_cancelled: false,
+      no_repeat_same_person: false,
+      lead_group_size_positive: false,
+    });
+
+    // В ответе — только числа и имена схемы: ни почт, ни телефонов.
+    const text = JSON.stringify(r);
+    expect(text).not.toContain('@example.org');
+    expect(text).not.toContain('914');
   });
 });

@@ -71,10 +71,10 @@ function req(): NextRequest {
 }
 const ctx = { params: Promise.resolve({ id: ROUTE_ID }) };
 
-function mockQueries(reviews: unknown[] | Error) {
+function mockQueries(reviews: unknown[] | Error, offers: unknown[] = []) {
   queryMock.mockImplementation((sql: string) => {
     if (sql.includes('FROM agent_route_knowledge')) return Promise.resolve({ rows: [ROUTE_ROW] });
-    if (sql.includes('FROM v_route_marketplace')) return Promise.resolve({ rows: [] });
+    if (sql.includes('FROM v_route_marketplace')) return Promise.resolve({ rows: offers });
     if (sql.includes('FROM route_waypoints')) return Promise.resolve({ rows: [] });
     if (sql.includes('FROM reviews')) {
       return reviews instanceof Error ? Promise.reject(reviews) : Promise.resolve({ rows: reviews });
@@ -107,6 +107,22 @@ describe('GET /api/routes/[id] — reviews + pdfUrl (объединение ка
     expect(reviewsCall[1]).toEqual([ARK_ID]);
   });
 
+  it('ссылки на паспорт нет, источник — PDF реестра паспортов: карточка показывает его как паспорт (#3568)', async () => {
+    const registry = 'https://visitkamchatka.ru/upload/route_passports/malkin_all_seasones.PDF';
+    const original = { ...ROUTE_ROW };
+    Object.assign(ROUTE_ROW, { pdf_url: null, source_url: registry });
+    try {
+      mockQueries([]);
+      expect((await (await GET(req(), ctx)).json()).data.pdfUrl).toBe(registry);
+
+      Object.assign(ROUTE_ROW, { source_url: 'https://extraguide.ru/route/1' });
+      mockQueries([]);
+      expect((await (await GET(req(), ctx)).json()).data.pdfUrl).toBeNull();
+    } finally {
+      Object.assign(ROUTE_ROW, original);
+    }
+  });
+
   it('нет отзывов → пустой массив, не выдуманные данные', async () => {
     mockQueries([]);
 
@@ -124,5 +140,26 @@ describe('GET /api/routes/[id] — reviews + pdfUrl (объединение ка
     expect(json.success).toBe(true);
     expect(json.data.reviews).toEqual([]);
     expect(json.data.title).toBe('Авачинский перевал');
+  });
+});
+
+describe('GET /api/routes/[id] — туры по маршруту знают признак группы (1342)', () => {
+  it('group_size_unlimited читается из тура и уходит в предложение; нет — FALSE', async () => {
+    const offer = {
+      tour_id: 77, tour_name: 'Курильское озеро, 3 дня', min_group_size: 1, max_group_size: 12,
+      operator_id: 'p-77', operator_name: 'Андрей Запорожец', operator_verified: false, included: [],
+    };
+    mockQueries([], [{ ...offer, group_size_unlimited: true }, { ...offer, tour_id: 79, group_size_unlimited: false }]);
+    const json = await (await GET(req(), ctx)).json();
+    const offersSql = String(queryMock.mock.calls.find(([sql]) => String(sql).includes('FROM v_route_marketplace'))![0]);
+    expect(offersSql).toContain('ot.group_size_unlimited');
+    expect(offersSql).toMatch(/JOIN operator_tours ot ON ot\.id = v\.tour_id/);
+    // Порядок предложений — правило 1в с жребием дня (lib/tours/offer-order):
+    // у туров без даты он меняется раз в сутки, поэтому признак сверяется по
+    // номеру тура, а не по месту в списке.
+    const byTour = Object.fromEntries(
+      json.data.offers.map((o: { tourId: number; groupSizeUnlimited: boolean }) => [o.tourId, o.groupSizeUnlimited]),
+    );
+    expect(byTour).toEqual({ 77: true, 79: false });
   });
 });

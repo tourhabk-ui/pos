@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
-import { isForeignSurface } from '@/lib/embed/widget-frame';
+import { isForeignSurface, isMiniAppPath } from '@/lib/embed/widget-frame';
 
 /**
  * Где приглашение установить приложение НЕ показывается: путь покупки.
@@ -14,12 +14,15 @@ import { isForeignSurface } from '@/lib/embed/widget-frame';
  * покупкой; приложение ему предлагают в поле, а не посреди брони.
  * Сторож: tests/unit/install-prompt-placement.test.tsx.
  */
-export const INSTALL_PROMPT_HIDDEN_PREFIXES = ['/catalog', '/marketplace', '/booking-success'];
+// /confirm — отправка заявки агента: карточка выезжала на кнопку «Отправить» (проход 25.11).
+export const INSTALL_PROMPT_HIDDEN_PREFIXES = ['/catalog', '/marketplace', '/booking-success', '/confirm'];
 
 export function installPromptHiddenOn(pathname: string | null): boolean {
   if (!pathname) return true;
   // Внутри iframe виджета и на сайте партнёра приложение Ведара не предлагают.
   if (isForeignSurface(pathname)) return true;
+  // Внутри мини-приложения мессенджера ставить приложение бессмысленно (план §6.1).
+  if (isMiniAppPath(pathname)) return true;
   return INSTALL_PROMPT_HIDDEN_PREFIXES.some(p => pathname === p || pathname.startsWith(p + '/'));
 }
 
@@ -35,8 +38,15 @@ export function InstallPrompt() {
   const [hidden, setHidden] = useState(true);
 
   useEffect(() => {
-    // Не показывать если пользователь уже отклонил (14 дней)
-    const wasDismissed = localStorage.getItem('pwa-install-dismissed');
+    // Не показывать если пользователь уже отклонил (14 дней). Хранилища
+    // может не быть вовсе (встроенный браузер, экран в машине 21.11:
+    // localStorage равен null) — тогда отказа не помним, а каркас не падает.
+    let wasDismissed: string | null = null;
+    try {
+      wasDismissed = window.localStorage?.getItem('pwa-install-dismissed') ?? null;
+    } catch (err) {
+      console.warn('[InstallPrompt] хранилище недоступно:', err instanceof Error ? err.name : 'неизвестно');
+    }
     if (wasDismissed) {
       const dismissedAt = parseInt(wasDismissed, 10);
       if (Date.now() - dismissedAt < 14 * 24 * 60 * 60 * 1000) {
@@ -66,7 +76,11 @@ export function InstallPrompt() {
   };
 
   const handleDismiss = () => {
-    localStorage.setItem('pwa-install-dismissed', Date.now().toString());
+    try {
+      window.localStorage?.setItem('pwa-install-dismissed', Date.now().toString());
+    } catch (err) {
+      console.warn('[InstallPrompt] отказ не сохранён:', err instanceof Error ? err.name : 'неизвестно');
+    }
     setShow(false);
   };
 

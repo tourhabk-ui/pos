@@ -6,20 +6,26 @@ import { EMSD_QUAKES_URL } from '@/lib/services/safety/emsd-quakes';
 import { kamgovUnreachable } from '@/lib/services/safety/kamgov-fetch';
 import { ingestEmsdQuakes, type EmsdIngestResult, ingestAll, ingestFromHtml, ingestNewsFeeds, ingestTelegramNewsHtml, ingestMaxItems, ingestNewsFeedXmls, type ParseResult } from '@/lib/services/safety/seismic-parser';
 import { ingestRoadChannelHtml, type RoadChannelResult } from '@/lib/services/safety/road-channel';
+import { ingestVisitkamchatkaChannelHtml, type VisitkamchatkaChannelResult } from '@/lib/services/safety/visitkamchatka-channel';
 import { pendingBasisChecks } from '@/lib/safety/road-basis-queue';
 import { appendSafetyEvent } from '@/lib/safety/ledger';
 import { sourceReport, TRIGGER_LABEL, type IngestTrigger, ingestRunStatus, ingestRunDetail, type RunSource, type IngestRunStatus } from '@/lib/services/safety/ingest-outcome';
 import { pruneRejectedGenres, type PruneResult } from '@/lib/services/safety/alert-prune';
 import { capDatedWarnings, type DatedCapResult } from '@/lib/services/safety/dated-warning-cap';
+import { holdParkClosures, type ParkHoldResult } from '@/lib/services/safety/park-closure-hold';
+import { parkClosureKinds } from '@/lib/services/safety/park-season';
+import { ALERT_LINE_WITH_QUAKE_DEPTH_SQL } from '@/lib/safety/quake-depth';
+import { applyParkReopenings, markParkStatusUnknown, type ParkReopeningResult, type ParkStatusUnknownResult } from '@/lib/services/safety/park-reopening';
+import { sameParksParam, sameParksSql } from '@/lib/services/safety/push-same-kind';
 import { ingestFirmsWildfires } from '@/lib/services/safety/wildfire-firms';
 import { ingestMeteoalert } from '@/lib/services/safety/meteoalert';
-import { query } from '@/lib/database';
+import { query, transaction } from '@/lib/database';
 import { VOLCANO_STALE_DAYS } from '@/lib/services/safety/kvert-vona';
 import { KFEGS_MAX_AGE_DAYS } from '@/lib/services/safety/volcano-scales';
 import { pool } from '@/lib/db-pool';
 import { buildAnchorIndex, matchAlertAnchor } from '@/lib/safety/alert-anchor';
 import { buildVolcanoIndex, matchVolcanoPlace } from '@/lib/services/safety/volcano-match';
-import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, TOURIST_BAN_SQL } from '@/lib/services/safety/alert-place-scope';
+import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, PARK_STATUS_UNKNOWN_SQL, TOURIST_BAN_SQL } from '@/lib/services/safety/alert-place-scope';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { sendPushBroadcast } from '@/lib/notifications/web-push';
@@ -339,9 +345,25 @@ async function anchorVolcanoAlerts(): Promise<VolcanoAnchorResult> {
   }
 }
 
+/**
+ * Потолок пересчёта статусов точек (03.11). Сейсмо молчало с 07:19Z: с 12:10Z
+ * каждый GET упирался в 100 с и называл «висит: после сбора источников» —
+ * источники собраны, стоит раскладка по точкам. Запрос без потолка держал
+ * соединение общего пула (max 20) и heartbeat не писался вовсе.
+ * SET LOCAL — только в этой транзакции: пул и SOS не затронуты (db-pool.ts).
+ */
+export const RT_STATUS_STATEMENT_TIMEOUT_MS = 45_000;
+export const RT_STATUS_LOCK_TIMEOUT_MS = 10_000;
+
 async function updateRealTimeStatus(): Promise<{ updated: number; error?: string }> {
   try {
-    const r = await query(`
+    // Закрытия парков (#3487, #3607) — до транзакции: отказ чтения даёт
+    // пустые списки (все красные), а не обрыв пересчёта.
+    const closures = await parkClosureKinds(query);
+    const r = await transaction(async (client) => {
+    await client.query(`SET LOCAL statement_timeout = ${RT_STATUS_STATEMENT_TIMEOUT_MS}`);
+    await client.query(`SET LOCAL lock_timeout = ${RT_STATUS_LOCK_TIMEOUT_MS}`);
+    return client.query(`
       WITH matched AS (
         -- LEFT JOIN external_alerts: каждая точка обязана попасть в агрегат
         -- ровно один раз, даже без единого совпадения — иначе точка без
@@ -349,18 +371,31 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         -- прогоном и останется со вчерашним значением.
         SELECT
           lrs.id AS lrs_id,
-          ea.title,
+          -- Закрытие парка, красное по опасности из описания (#3607): строка
+          -- тревоги называет эту опасность словами источника. Заголовок
+          -- «маршруты закрыты на зимний сезон» красного не объясняет.
+          -- Землетрясение с записанной глубиной очага (#3904, 30.11) — тем же
+          -- способом: «…: глубина очага 40 км». Заголовок называет только
+          -- расстояние до эпицентра.
+          CASE WHEN hz.phrase IS NOT NULL THEN ea.title || ': ' || hz.phrase ELSE ${ALERT_LINE_WITH_QUAKE_DEPTH_SQL} END AS title,
           ea.severity,
           -- Пришёл ли алерт только по зоне края (решение владельца 03.10,
           -- #2195): зональный уровня 2 даёт жёлтый, а не красный.
           -- Прямой запрет туристам зональным не считается: он красный и по
           -- зоне (TOURIST_BAN_SQL).
-          COALESCE(${ALERT_ZONAL_ONLY_SQL} AND NOT ${TOURIST_BAN_SQL}, false) AS zonal
+          COALESCE(${ALERT_ZONAL_ONLY_SQL} AND NOT ${TOURIST_BAN_SQL}, false) AS zonal,
+          -- «Статус парка не известен» (06.11): закрытие на межсезонье истекло,
+          -- сводки об открытии не было. Жёлтый — своим правилом ниже.
+          COALESCE(${PARK_STATUS_UNKNOWN_SQL}, false) AS park_unknown,
+          -- Закрытие парка на межсезонье (#3487, 19.11): тропы закрыты до
+          -- сезона, опасности дня оно не называет. Жёлтый своим правилом ниже.
+          COALESCE(ea.id::text = ANY($3::text[]), false) AS park_season
         FROM location_real_time_status lrs
         LEFT JOIN agent_route_knowledge ark ON ark.id = lrs.agent_route_id
         LEFT JOIN external_alerts ea
           ON ea.expires_at > ${UTC_WALL_NOW_SQL}
           AND (${ALERT_MATCH_SQL})
+        LEFT JOIN unnest($4::text[], $5::text[]) AS hz(id, phrase) ON hz.id = ea.id::text
       ),
       dedup AS (
         -- DISTINCT: RSS-перепубликации одного предупреждения (разные guid,
@@ -368,9 +403,11 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         -- Теперь дедуп отдельным шагом, чтобы ниже осталась ВОЗМОЖНОСТЬ
         -- отсортировать: у array_agg(DISTINCT ...) порядок задать нечем,
         -- кроме самого title.
-        SELECT DISTINCT ON (lrs_id, title) lrs_id, title, severity, zonal
+        SELECT DISTINCT ON (lrs_id, title) lrs_id, title, severity, zonal, park_unknown, park_season
         FROM matched
-        ORDER BY lrs_id, title, severity DESC, zonal
+        -- Из повторов одного заголовка остаётся не межсезонный: сомнение — в
+        -- сторону красного.
+        ORDER BY lrs_id, title, severity DESC, zonal, park_season
       ),
       agg AS (
         -- ПОРЯДОК ПО ОПАСНОСТИ, а не по алфавиту (правка 15.09).
@@ -387,16 +424,21 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         -- человек сверяет одно с другим и перестаёт верить обоим.
         SELECT
           lrs_id,
+          -- При равном уровне межсезонное закрытие — после прочих: первой
+          -- стоит тревога, которая решила цвет (#3607, 21.11).
           COALESCE(
-            array_agg(title ORDER BY severity DESC, title)
+            array_agg(title ORDER BY severity DESC, park_season, title)
               FILTER (WHERE title IS NOT NULL),
             '{}'
           ) AS alerts,
           COALESCE(MAX(severity), 0) AS max_severity,
           -- Уровень по алертам, привязанным к САМОМУ месту, и по зональным —
           -- раздельно: красный от зоны только при уровне 3 (цунами).
-          COALESCE(MAX(severity) FILTER (WHERE NOT zonal), 0) AS place_severity,
-          COALESCE(MAX(severity) FILTER (WHERE zonal), 0) AS zonal_severity
+          -- Межсезонное закрытие парка красного уровня места не даёт.
+          COALESCE(MAX(severity) FILTER (WHERE NOT zonal AND NOT park_season), 0) AS place_severity,
+          COALESCE(MAX(severity) FILTER (WHERE zonal), 0) AS zonal_severity,
+          COALESCE(bool_or(park_unknown), false) AS park_unknown,
+          COALESCE(bool_or(park_season), false) AS park_season
         FROM dedup
         GROUP BY lrs_id
       ),
@@ -451,32 +493,55 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           )) AS level
         FROM volc_arks va
         GROUP BY va.lrs_id
+      ),
+      decided AS (
+        -- Цвет и причина — ОДНИМ CASE: ветка межсезонья отдаёт
+        -- 'yellow:park_season', и при записи это делится на цвет и причину.
+        -- Причина пишется ровно той ветке, что решила цвет, и разойтись с
+        -- ним не может.
+        SELECT
+          agg.lrs_id,
+          agg.alerts,
+          agg.max_severity,
+          CASE
+            WHEN agg.place_severity >= 2 THEN 'red'
+            WHEN agg.zonal_severity >= 3 THEN 'red'
+            WHEN volc.level >= 2 THEN 'red'
+            WHEN lrs.tourists_today >= COALESCE(
+              (SELECT capacity_per_day FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
+              50
+            ) THEN 'red'
+            WHEN lrs.tourists_today >= COALESCE(
+              (SELECT ROUND(capacity_per_day * 0.7) FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
+              35
+            ) THEN 'yellow'
+            WHEN volc.level >= 1 THEN 'yellow'
+            WHEN agg.zonal_severity >= 2 THEN 'yellow'
+            -- Тропы парка закрыты на межсезонье (#3487, 19.11) — жёлтый с
+            -- причиной: карточка скажет «тропы закрыты», а не «опасно». После
+            -- прочих жёлтых: при вулкане или зональной тревоге ответ общий.
+            WHEN agg.park_season THEN 'yellow:park_season'
+            -- Статус парка не известен — жёлтый, а не зелёный: уровень 1 прочих
+            -- родов места жёлтого не даёт, а «не знаю» о закрытом парке — даёт.
+            -- После красных веток: живое закрытие того же парка красное.
+            WHEN agg.park_unknown THEN 'yellow'
+            ELSE 'green'
+          END AS verdict
+        FROM agg
+        JOIN volc ON volc.lrs_id = agg.lrs_id
+        JOIN location_real_time_status lrs ON lrs.id = agg.lrs_id
       )
       UPDATE location_real_time_status lrs
       SET
-        active_alerts = agg.alerts,
-        alert_severity = agg.max_severity,
-        recommender_status = CASE
-          WHEN agg.place_severity >= 2 THEN 'red'
-          WHEN agg.zonal_severity >= 3 THEN 'red'
-          WHEN volc.level >= 2 THEN 'red'
-          WHEN lrs.tourists_today >= COALESCE(
-            (SELECT capacity_per_day FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
-            50
-          ) THEN 'red'
-          WHEN lrs.tourists_today >= COALESCE(
-            (SELECT ROUND(capacity_per_day * 0.7) FROM location_safety_profile WHERE agent_route_id = lrs.agent_route_id),
-            35
-          ) THEN 'yellow'
-          WHEN volc.level >= 1 THEN 'yellow'
-          WHEN agg.zonal_severity >= 2 THEN 'yellow'
-          ELSE 'green'
-        END,
+        active_alerts = decided.alerts,
+        alert_severity = decided.max_severity,
+        recommender_status = split_part(decided.verdict, ':', 1),
+        status_reason = NULLIF(split_part(decided.verdict, ':', 2), ''),
         updated_at = NOW()
-      FROM agg
-      JOIN volc ON volc.lrs_id = agg.lrs_id
-      WHERE agg.lrs_id = lrs.id
-    `, [VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS + 1]);
+      FROM decided
+      WHERE decided.lrs_id = lrs.id
+    `, [VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS + 1, closures.seasonal, closures.hazardIds, closures.hazardPhrases]);
+    });
     // Safety Decision Ledger (925): одно событие на прогон, не на алерт — сам
     // SQL агрегатный (array_agg/MAX(severity) по CTE), per-alert разбивка
     // здесь не восстановима без переписывания запроса на построчный проход
@@ -509,8 +574,9 @@ async function dispatchPushAlerts(): Promise<{ dispatched: number; suppressed: n
       magnitude: string | null;
       title: string;
       description: string | null;
+      affected_parks: string[] | null;
     }>(`
-      SELECT id, alert_type, severity, magnitude, title, description
+      SELECT id, alert_type, severity, magnitude, title, description, affected_parks
       FROM external_alerts
       -- road_closure убран из push (решение владельца 06.09, отменяет #836):
       -- одно и то же ограничение приходит сразу с нескольких источников
@@ -562,6 +628,8 @@ async function dispatchPushAlerts(): Promise<{ dispatched: number; suppressed: n
       //     нести другую волну и другое время подхода, и цена ошибки в этом
       //     типе не такая, как в остальных.
       if (alert.alert_type !== 'tsunami_warning') {
+        // Закрытие парка глушится только закрытием тех же парков (06.11,
+        // push-same-kind.ts): тип один, а парки разные.
         const louder = await pool.query<{ id: number }>(
           `SELECT id FROM external_alerts
             WHERE alert_type = $1
@@ -569,8 +637,9 @@ async function dispatchPushAlerts(): Promise<{ dispatched: number; suppressed: n
               AND push_sent_at IS NOT NULL
               AND expires_at > ${UTC_WALL_NOW_SQL}
               AND COALESCE(severity, 0) >= COALESCE($3::int, 0)
+              AND ${sameParksSql('$4')}
             LIMIT 1`,
-          [alert.alert_type, alert.id, alert.severity]
+          [alert.alert_type, alert.id, alert.severity, sameParksParam(alert)]
         );
         if ((louder.rowCount ?? 0) > 0) {
           const reason = `дубль по типу ${alert.alert_type}: push об алерте ${louder.rows[0].id} уже разослан и ещё действует`;
@@ -684,6 +753,7 @@ function buildResponse(
     firms?: ParseResultSummary;
     meteoalert?: ParseResultSummary;
     road?: ParseResultSummary;
+    visitkamchatka?: ParseResultSummary;
     total_inserted: number;
   },
   rtStatus: { updated: number; error?: string },
@@ -743,6 +813,13 @@ function buildResponse(
   // Предупреждения, назвавшие свой день: сколько живых проверено и скольким
   // срок сокращён до конца этого дня (lib/safety/dated-warning.ts).
   datedCaps?: DatedCapResult | { error: string },
+  // Сезонные закрытия парков: сколько живых проверено и скольким срок
+  // продлён правилом 06.11 (park-closure-hold.ts).
+  parkHolds?: ParkHoldResult | { error: string },
+  // Сводки об открытии: с каких закрытий сняты открытые парки (park-reopening.ts).
+  parkReopenings?: ParkReopeningResult | { error: string },
+  // «Статус парка не известен» после предела: какие парки, что начато и погашено.
+  parkUnknown?: ParkStatusUnknownResult | { error: string },
 ) {
   const errors = [
     ...ingestResult.kbgsras.errors,
@@ -755,12 +832,16 @@ function buildResponse(
     ...(ingestResult.firms?.errors ?? []),
     ...(ingestResult.meteoalert?.errors ?? []),
     ...(ingestResult.road?.errors ?? []),
+    ...(ingestResult.visitkamchatka?.errors ?? []),
     ...(rtStatus.error ? [rtStatus.error] : []),
     ...(pushResult?.error ? [pushResult.error] : []),
     ...(pruned && 'error' in pruned ? [pruned.error] : []),
     ...(roadAnchors && 'error' in roadAnchors && roadAnchors.error ? [roadAnchors.error] : []),
     ...(volcanoAnchors && 'error' in volcanoAnchors && volcanoAnchors.error ? [volcanoAnchors.error] : []),
     ...(datedCaps && 'error' in datedCaps ? [datedCaps.error] : []),
+    ...(parkHolds && 'error' in parkHolds ? [parkHolds.error] : []),
+    ...(parkReopenings && 'error' in parkReopenings ? [parkReopenings.error] : []),
+    ...(parkUnknown && 'error' in parkUnknown ? [parkUnknown.error] : []),
   ];
   // Кто из двух планировщиков это и что случилось с каждым источником.
   // Разбор #883: `inserted: 0` у ВК читался как «канал МЧС молчит», а означал
@@ -782,6 +863,7 @@ function buildResponse(
       ['firms', ingestResult.firms, 'FIRMS_MAP_KEY'],
       ['meteoalert', ingestResult.meteoalert, undefined],
       ['pravonarul', ingestResult.road, undefined],
+      ['visitkamchatka', ingestResult.visitkamchatka, undefined],
     ] as const).map(([key, result, requiresEnv]) => [
       key,
       sourceReport({
@@ -833,6 +915,11 @@ function buildResponse(
       inserted: ingestResult.road.inserted,
       skipped: ingestResult.road.skipped,
     } : undefined,
+    visitkamchatka: ingestResult.visitkamchatka ? {
+      events_found: ingestResult.visitkamchatka.events.length,
+      inserted: ingestResult.visitkamchatka.inserted,
+      skipped: ingestResult.visitkamchatka.skipped,
+    } : undefined,
     // Раннер читает это поле и приносит снимки второй ходкой (cron-safety-ingest.yml).
     road_basis_needed: extras?.roadBasisNeeded ?? [],
     vk: ingestResult.vk ? {
@@ -872,6 +959,11 @@ function buildResponse(
     // по разным причинам чинится по-разному.
     road_anchors: roadAnchors ?? null,
     dated_caps: datedCaps ?? null,
+    park_holds: parkHolds ?? null,
+    // Отказ этих двух проходов открывает дорогу к зелёному: ошибка — в
+    // errors выше и здесь причиной, а не нулём (§4.0).
+    park_reopenings: parkReopenings ?? null,
+    park_status_unknown: parkUnknown ?? null,
     // Вулканическая привязка теми же тремя исходами: привязано / имя
     // неоднозначно / такого вулкана нет в каталоге. Непривязанное извержение
     // не красит места — цифра здесь единственный способ это заметить.
@@ -995,6 +1087,23 @@ async function telegramSeismicAgeMin(): Promise<number | null> {
   }
 }
 
+/**
+ * Потолок прогона GET (03.11). Супервизор start.js ждёт 120 с и рвёт запрос;
+ * до этой правки heartbeat писался только В КОНЦЕ, и зависший шаг (03.11 с
+ * 07:19 UTC — ни одной записи четыре часа при живом супервизоре) стирал
+ * свидетельство целиком: монитор видел «сейсмо молчит», а какой шаг висит —
+ * не видел никто. Теперь в 100 с прогон пишет heartbeat «failed» с именами
+ * незавершённых шагов и отвечает 504; сами шаги идемпотентны и дорабатывают
+ * в фоне.
+ */
+const GET_DEADLINE_MS = 100_000;
+
+/** Отмечает шаг незавершённым, пока его промис не осел. */
+function tracked<T>(pending: Set<string>, name: string, p: Promise<T>): Promise<T> {
+  pending.add(name);
+  return p.finally(() => pending.delete(name));
+}
+
 // GET — сервер сам тянет t.me (fallback если хостинг разблокирован)
 export async function GET(req: Request) {
   const err = authError(req);
@@ -1002,6 +1111,27 @@ export async function GET(req: Request) {
 
   const t0 = Date.now();
   const startedAt = new Date(t0);
+  const pending = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<'deadline'>((resolve) => {
+    timer = setTimeout(() => resolve('deadline'), GET_DEADLINE_MS);
+  });
+  const run = runGet(t0, startedAt, pending);
+  try {
+    const outcome = await Promise.race([run, deadline]);
+    if (outcome !== 'deadline') return outcome;
+  } finally {
+    clearTimeout(timer);
+  }
+  const stuck = pending.size > 0 ? [...pending] : ['после сбора источников'];
+  const detail = [`прогон не уложился в ${GET_DEADLINE_MS / 1000} с; висит: ${stuck.join(', ')}`];
+  console.error('[safety-ingest]', detail[0]);
+  logHeartbeat(startedAt, Date.now() - t0, 0, 0, 'heartbeat_get', 'failed', detail);
+  run.catch((e) => console.error('[safety-ingest] фоновый хвост прогона упал:', e instanceof Error ? e.message : e));
+  return Response.json({ ok: false, error: 'deadline', stuck }, { status: 504 });
+}
+
+async function runGet(t0: number, startedAt: Date, pending: Set<string>): Promise<Response> {
   // ── Сейсмика больше не ждёт планировщика GitHub (21.09) ─────────────────
   //
   // EQKam приходит страницей t.me, и до сегодня её приносил ТОЛЬКО воркфлоу.
@@ -1025,16 +1155,16 @@ export async function GET(req: Request) {
   // того как USGS уже записал своё: одновременная запись двух источников не
   // увидела бы друг друга, и один толчок стал бы двумя предупреждениями.
   const [ingestAllResult, firmsResult, meteoalertResult, kbgsrasPage, eqkamPage, emsdPage] = await Promise.all([
-    ingestAll(),
-    ingestFirmsWildfires(),
+    tracked(pending, 'ingestAll (USGS/МЧС/VK/новости)', ingestAll()),
+    tracked(pending, 'FIRMS', ingestFirmsWildfires()),
     // Предупреждения Росгидромета структурой: уровень, район, срок (08.10).
-    ingestMeteoalert(),
-    fetchTelegramPreview('kbgsras'),
-    fetchTelegramPreview('eqkam'),
-    fetchEmsdPage(EMSD_QUAKES_URL),
+    tracked(pending, 'meteoalert', ingestMeteoalert()),
+    tracked(pending, 't.me/kbgsras', fetchTelegramPreview('kbgsras')),
+    tracked(pending, 't.me/eqkam', fetchTelegramPreview('eqkam')),
+    tracked(pending, 'emsd.ru', fetchEmsdPage(EMSD_QUAKES_URL)),
   ]);
   const emsdResult: EmsdIngestResult | { error: string } | null = emsdPage.html !== null
-    ? await safely('emsd-ingest', () => ingestEmsdQuakes(emsdPage.html as string))
+    ? await tracked(pending, 'emsd-запись', safely('emsd-ingest', () => ingestEmsdQuakes(emsdPage.html as string)))
     : null;
   const emsdOk = emsdResult !== null && !('error' in emsdResult);
   // Разбор — только когда есть ОБЕ страницы: ingestFromHtml принимает их
@@ -1045,7 +1175,7 @@ export async function GET(req: Request) {
     ? { kbgsras: kbgsrasPage.html, eqkam: eqkamPage.html }
     : null;
   const telegramResult = telegramPages
-    ? await safely('telegram-ingest', () => ingestFromHtml(telegramPages.kbgsras, telegramPages.eqkam))
+    ? await tracked(pending, 'telegram-запись', safely('telegram-ingest', () => ingestFromHtml(telegramPages.kbgsras, telegramPages.eqkam)))
     : null;
   const telegramOk = telegramResult !== null && !('error' in telegramResult);
   const ingestResult = {
@@ -1079,18 +1209,33 @@ export async function GET(req: Request) {
   // Уборка не имеет права убивать приём. Сейсмика — безопасность людей,
   // чистка жанров — гигиена витрины; когда второе роняет первое, порядок
   // важности перевёрнут. Ошибка называется в ответе и не мешает работать.
-  const pruned = await safely('prune', () => pruneRejectedGenres(query));
+  const pruned = await tracked(pending, 'prune', safely('prune', () => pruneRejectedGenres(query)));
   // ДО пересчёта статуса: предупреждение «на 3 октября» после конца дня не
   // должно красить места ещё один прогон.
-  const datedCaps = await safely('dated-cap', () => capDatedWarnings(query));
+  const datedCaps = await tracked(pending, 'dated-cap', safely('dated-cap', () => capDatedWarnings(query)));
+  // Тем же порядком: сезонное закрытие парка, записанное до правила 06.11,
+  // должно держаться по новому сроку уже в этом пересчёте, а не гаснуть
+  // по прежнему недельному сроку (park-closure-hold.ts).
+  const parkHolds = await tracked(pending, 'park-hold', safely('park-hold', () => holdParkClosures(query)));
+  // Тем же порядком (решение владельца 06.11): сводка об открытии снимает
+  // открытые парки с более раннего закрытия, а после — истёкшее сезонное
+  // закрытие без открытия становится «статус не известен». Оба — ДО
+  // пересчёта статуса и рассылки: закрытие, принятое сейчас, но опубликованное
+  // раньше открытия, гаснет до пуша, а место «не знаю» жёлтое уже в этом
+  // пересчёте.
+  const parkReopenings = await tracked(pending, 'park-reopening', safely('park-reopening', () => applyParkReopenings(query)));
+  const parkUnknown = await tracked(pending, 'park-unknown', safely('park-unknown', () => markParkStatusUnknown(query)));
   // ДО раскладки по точкам: привязка даёт дорожному предупреждению
   // координаты, а радиусную ветку ALERT_MATCH_SQL включает именно их
   // наличие. После — предупреждение ушло бы по зоне ещё на один прогон.
-  const roadAnchors = await safely('road-anchor', () => anchorRoadAlerts());
+  const roadAnchors = await tracked(pending, 'road-anchor', safely('road-anchor', () => anchorRoadAlerts()));
   // Тем же порядком и по той же причине: без привязки вулканическое
   // предупреждение не попадёт в свою ветку и уйдёт зоной ещё на прогон.
-  const volcanoAnchors = await safely('volcano-anchor', () => anchorVolcanoAlerts());
-  const [rtStatus, pushResult] = await Promise.all([updateRealTimeStatus(), dispatchPushAlerts()]);
+  const volcanoAnchors = await tracked(pending, 'volcano-anchor', safely('volcano-anchor', () => anchorVolcanoAlerts()));
+  const [rtStatus, pushResult] = await Promise.all([
+    tracked(pending, 'статусы точек', updateRealTimeStatus()),
+    tracked(pending, 'push', dispatchPushAlerts()),
+  ]);
   const durationMs = Date.now() - t0;
   // Статус — по источникам, которыми владеет heartbeat (см. записи здоровья
   // ниже): kbgsras/eqkam сюда НЕ входят, t.me с хостинга гео-закрыт, и по ним
@@ -1193,7 +1338,7 @@ export async function GET(req: Request) {
         skipped_same_quake: emsdOk ? emsdResult.skippedSameQuake : null,
         problems: emsdOk ? emsdResult.table.problems : [],
       },
-    }, pruned, roadAnchors, volcanoAnchors, datedCaps);
+    }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown);
 }
 
 const HtmlBodySchema = z.object({
@@ -1208,6 +1353,13 @@ const HtmlBodySchema = z.object({
    * road-channel.ts). Optional: старый воркфлоу и реле его не шлют.
    */
   pravonarul_html: z.string().max(2_000_000).optional(),
+  /**
+   * Telegram-канал турпортала края (t.me/s/visitkamchatka41): еженедельная
+   * сводка Минтура о доступности туристических объектов слово в слово
+   * (29.10, lib/services/safety/visitkamchatka-channel). Optional: реле и
+   * старый воркфлоу её не шлют.
+   */
+  visitkamchatka_html: z.string().max(2_000_000).optional(),
   /**
    * RSS kamgov.ru, скачанный раннером: с Timeweb гос-сайт не открывается, и
    * сервер каждый прогон писал «news feed unavailable: kamgov» при живом фиде.
@@ -1285,7 +1437,7 @@ export async function POST(req: Request) {
   // t.me-HTML, kamgov-XML, minec-HTML и посты MAX, принесённые раннером.
   // Двойная работа снята: у VK API лимиты, и лишний поход туда каждые ~час
   // бесплатным не был.
-  const [telegramResult, newsFeedResult, kamgovResult, minecResult, maxResult, roadResult] = await Promise.all([
+  const [telegramResult, newsFeedResult, kamgovResult, minecResult, maxResult, roadResult, visitkamchatkaResult] = await Promise.all([
     ingestFromHtml(parsed.data.kbgsras_html, parsed.data.eqkam_html),
     // kamgov с сервера не тянется НИКОГДА (гео-блок с Timeweb): его приносит
     // раннер XML'ом ниже. Прежнее условие «тянуть, если раннер не принёс»
@@ -1310,6 +1462,11 @@ export async function POST(req: Request) {
     parsed.data.pravonarul_html
       ? ingestRoadChannelHtml(parsed.data.pravonarul_html)
       : Promise.resolve(undefined as RoadChannelResult | undefined),
+    // Сводка Минтура из канала турпортала — тоже только когда раннер принёс
+    // страницу: «не ходили» не равно «сводки не было».
+    parsed.data.visitkamchatka_html
+      ? ingestVisitkamchatkaChannelHtml(parsed.data.visitkamchatka_html)
+      : Promise.resolve(undefined as VisitkamchatkaChannelResult | undefined),
   ]);
   // Одна половина новостей пришла с сервера, другая — с раннера; в ответе
   // это по-прежнему один блок `news`.
@@ -1325,8 +1482,10 @@ export async function POST(req: Request) {
     minec: minecResult,
     max: maxResult,
     road: roadResult,
+    visitkamchatka: visitkamchatkaResult,
     total_inserted: telegramResult.total_inserted
-      + newsResult.inserted + (minecResult?.inserted ?? 0) + (maxResult?.inserted ?? 0) + (roadResult?.inserted ?? 0),
+      + newsResult.inserted + (minecResult?.inserted ?? 0) + (maxResult?.inserted ?? 0) + (roadResult?.inserted ?? 0)
+      + (visitkamchatkaResult?.inserted ?? 0),
   };
   // Какие снимки дорожных постов ещё не проверены на основание — раннер
   // принесёт только их. Отказ чтения называется в ответе, приём не роняет.
@@ -1359,6 +1518,9 @@ export async function POST(req: Request) {
   // ДО пересчёта статуса: предупреждение «на 3 октября» после конца дня не
   // должно красить места ещё один прогон.
   const datedCaps = await safely('dated-cap', () => capDatedWarnings(query));
+  const parkHolds = await safely('park-hold', () => holdParkClosures(query));
+  const parkReopenings = await safely('park-reopening', () => applyParkReopenings(query));
+  const parkUnknown = await safely('park-unknown', () => markParkStatusUnknown(query));
   // ДО раскладки по точкам: привязка даёт дорожному предупреждению
   // координаты, а радиусную ветку ALERT_MATCH_SQL включает именно их
   // наличие. После — предупреждение ушло бы по зоне ещё на один прогон.
@@ -1375,6 +1537,7 @@ export async function POST(req: Request) {
     { label: 'EMSD/EQKam (сейсмо)', errors: telegramResult.eqkam.errors, inserted: telegramResult.eqkam.inserted },
     ...(maxResult ? [{ label: 'MAX — МЧС Камчатки', errors: maxResult.errors, inserted: maxResult.inserted }] : []),
     ...(roadResult ? [{ label: 'Право на Руль — дороги', errors: roadResult.errors, inserted: roadResult.inserted }] : []),
+    ...(visitkamchatkaResult ? [{ label: 'Турпортал края — сводка Минтура', errors: visitkamchatkaResult.errors, inserted: visitkamchatkaResult.inserted }] : []),
   ];
   logHeartbeat(
     startedAt, durationMs, ingestResult.total_inserted, pushResult.dispatched, 'workflow_post',
@@ -1394,6 +1557,10 @@ export async function POST(req: Request) {
     entryFor('max_mchs', 'MAX — МЧС Камчатки', maxResult),
     // «Право на Руль» — только когда раннер принёс страницу (реле её не шлёт).
     ...(parsed.data.pravonarul_html ? [entryFor('pravonarul', 'Право на Руль — дороги (Telegram)', roadResult)] : []),
+    // Турпортал — тем же правилом: запись только когда раннер принёс страницу.
+    ...(parsed.data.visitkamchatka_html
+      ? [entryFor('visitkamchatka', 'Турпортал края — сводка Минтура (t.me/visitkamchatka41)', visitkamchatkaResult)]
+      : []),
     // kamgov — только когда раннер сообщил, что ходил (kamgov_fetch): POST'ы
     // реле Cloudflare его не тянут, и «не ходили» не должно читаться как
     // «молчит» (тот же приём, что с делегированными выше).
@@ -1406,5 +1573,5 @@ export async function POST(req: Request) {
     delegated_to_heartbeat: ['mchs_rss', 'usgs', 'vk_mchs', 'firms', 'meteoalert'],
     knownDormantSources: knownDormantPost,
     roadBasisNeeded,
-  }, pruned, roadAnchors, volcanoAnchors, datedCaps);
+  }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown);
 }

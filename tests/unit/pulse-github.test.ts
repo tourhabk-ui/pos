@@ -1,0 +1,253 @@
+// @vitest-environment node
+/**
+ * «Пульс Ведара», этап 2.3: строки из GitHub (`lib/agents/pulse/pulse-github.ts`).
+ *
+ * Держится: запуски по push не в счёт; дни — целые вниз; главное число руки —
+ * худшее из двух; пустая история и полная страница — «нет данных» с кодом, а
+ * не ноль; боты, черновики и PR в списке задач; отказ одного запроса гасит
+ * только свою строку; кэш 30 минут и на удачу, и на отказ; выключатель не
+ * делает ни одного запроса; логины и заголовки наружу не уходят.
+ * GitHub подменён — в сеть тест не ходит.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ghFetch = vi.fn();
+vi.mock('@/lib/agents/evo/github-fetch', () => ({
+  githubFetch: (...a: unknown[]) => ghFetch(...a),
+}));
+
+import {
+  PULSE_GITHUB_CACHE_MS,
+  daysSinceSuccess,
+  failuresNotPush,
+  fetchPulseGitHub,
+  handsValue,
+  ownerGithubValue,
+  readPulseGitHub,
+  resetPulseGitHubCache,
+} from '@/lib/agents/pulse/pulse-github';
+import { failureWords } from '@/lib/agents/pulse/pulse';
+
+const NOW = Date.parse('2026-11-30T12:00:00Z');
+const ago = (days: number, hours = 0) => new Date(NOW - days * 86_400_000 - hours * 3_600_000).toISOString();
+const json = (body: unknown, status = 200) =>
+  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
+const codeOf = (fn: () => unknown): string | null => {
+  try { fn(); return null; } catch (e) { return (e as { code?: string }).code ?? 'бросило без кода'; }
+};
+
+const ok = (runs: Array<{ event: string; updated_at: string }>, total = runs.length) => ({ total_count: total, workflow_runs: runs });
+
+beforeEach(() => {
+  ghFetch.mockReset();
+  resetPulseGitHubCache();
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+
+describe('рука и ночной разбор', () => {
+  it('запуск по push не в счёт: последний успех по push вчера, по расписанию — 12 дней назад → 12', () => {
+    const body = ok([{ event: 'push', updated_at: ago(1) }, { event: 'schedule', updated_at: ago(12) }], 30);
+    expect(daysSinceSuccess(body, NOW)).toBe(12);
+  });
+
+  it('дни — целые вниз: 13 дней 23 часа → 13', () => {
+    expect(daysSinceSuccess(ok([{ event: 'issues', updated_at: ago(13, 23) }]), NOW)).toBe(13);
+  });
+
+  it('главное число — худшее из двух; части называют обе', () => {
+    const v = handsValue({
+      handOk: ok([{ event: 'issues', updated_at: ago(2) }]),
+      handFailed: { total_count: 3, workflow_runs: [{ event: 'issues' }, { event: 'push' }, { event: 'workflow_dispatch' }] },
+      triageOk: ok([{ event: 'schedule', updated_at: ago(14) }]),
+      triageFailed: { total_count: 0, workflow_runs: [] },
+    }, NOW);
+    expect(v.primary).toBe(14);
+    expect(v.parts).toEqual([
+      { label: 'рука: дней без успеха', value: 2 },
+      { label: 'отказов руки за 7 дней', value: 2 },
+      { label: 'ночной разбор: дней без успеха', value: 14 },
+      { label: 'отказов разбора за 7 дней', value: 0 },
+    ]);
+  });
+
+  it('успехов в истории нет — свой код; на странице одни push — «не уместилось», а не ноль дней', () => {
+    expect(codeOf(() => daysSinceSuccess(ok([], 0), NOW))).toBe('no_success_in_history');
+    expect(codeOf(() => daysSinceSuccess(ok([{ event: 'push', updated_at: ago(0) }], 40), NOW))).toBe('page_full');
+  });
+
+  it('вся история на странице и в ней одни push — «успехов нет», а не «не уместилось» (Bugbot #4010)', () => {
+    const whole = ok([{ event: 'push', updated_at: ago(0) }, { event: 'push', updated_at: ago(3) }], 2);
+    expect(codeOf(() => daysSinceSuccess(whole, NOW))).toBe('no_success_in_history');
+  });
+
+  it('отказов больше страницы — «не уместилось»; не тот ответ — «не разобрался»', () => {
+    expect(codeOf(() => failuresNotPush({ total_count: 150, workflow_runs: [{ event: 'issues' }] }))).toBe('page_full');
+    expect(codeOf(() => failuresNotPush({ workflow_runs: [] }))).toBe('page_full');
+    expect(codeOf(() => daysSinceSuccess([], NOW))).toBe('github_bad_json');
+    expect(codeOf(() => daysSinceSuccess(ok([{ event: 'issues', updated_at: 'вчера' }]), NOW))).toBe('github_bad_json');
+  });
+});
+
+describe('ждёт владельца', () => {
+  it('PR людей и задачи «нужен владелец»; боты, черновики, PR в списке задач, задачи без разбора', () => {
+    const v = ownerGithubValue({
+      pulls: [
+        { user: { type: 'User' }, draft: false, created_at: ago(43) },
+        { user: { type: 'User' }, draft: true, created_at: ago(3) },
+        { user: { type: 'Bot' }, draft: false, created_at: ago(90) },
+      ],
+      issues: [
+        { labels: [{ name: 'needs-owner' }, { name: 'triaged' }], created_at: ago(94) },
+        { labels: [], created_at: ago(5) },
+        { labels: [{ name: 'needs-owner' }], created_at: ago(1), pull_request: {} },
+      ],
+    }, NOW);
+    expect(v.primary).toBe(3);
+    expect(v.parts).toEqual([
+      { label: 'PR от людей', value: 2 },
+      { label: 'из них черновиков', value: 1 },
+      { label: 'PR от ботов', value: 1 },
+      { label: 'задач «нужен владелец»', value: 1 },
+      { label: 'задач без разбора', value: 1 },
+      { label: 'старшему PR, дней', value: 43 },
+      { label: 'старшей задаче «нужен владелец», дней', value: 94 },
+    ]);
+  });
+
+  it('пустая очередь — 0, и возраста у неё нет', () => {
+    const v = ownerGithubValue({ pulls: [], issues: [] }, NOW);
+    expect(v.primary).toBe(0);
+    expect(v.parts.map((p) => p.label)).not.toContain('старшему PR, дней');
+    expect(v.parts.map((p) => p.label)).not.toContain('старшей задаче «нужен владелец», дней');
+  });
+
+  it('сто PR — страница полная: «не уместилось», а не заниженное число', () => {
+    const many = Array.from({ length: 100 }, () => ({ labels: [], created_at: ago(1), user: { type: 'User' } }));
+    expect(codeOf(() => ownerGithubValue({ pulls: many, issues: [] }, NOW))).toBe('page_full');
+  });
+});
+
+/** Ответы GitHub по адресу; в них есть логины и заголовки — наружу они не должны уйти. */
+function github(over: Partial<Record<'runsOk' | 'runsFailed' | 'pulls' | 'issues', () => Promise<Response>>> = {}) {
+  ghFetch.mockImplementation(async (url: string) => {
+    if (url.includes('/runs?status=success')) {
+      return over.runsOk ? over.runsOk() : json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+    }
+    if (url.includes('/runs?status=failure')) {
+      return over.runsFailed ? over.runsFailed() : json({ total_count: 1, workflow_runs: [{ event: 'issues', actor: { login: 'login-v-otvete' } }] });
+    }
+    if (url.includes('/pulls?')) {
+      return over.pulls ? over.pulls() : json([{ user: { type: 'User', login: 'login-v-otvete' }, draft: false, created_at: ago(4), title: 'Заголовок из GitHub' }]);
+    }
+    if (url.includes('/issues?')) {
+      return over.issues ? over.issues() : json([{ labels: [{ name: 'needs-owner' }], created_at: ago(9), title: 'Заголовок из GitHub', body: 'текст задачи' }]);
+    }
+    return json({ message: 'Not Found' }, 404);
+  });
+}
+
+describe('чтение из GitHub', () => {
+  it('шесть запросов к репозиторию, с заголовком API и тайм-аутом; наружу — только числа', async () => {
+    github();
+    const r = await fetchPulseGitHub(NOW);
+    expect(ghFetch).toHaveBeenCalledTimes(6);
+    for (const [url, init] of ghFetch.mock.calls as Array<[string, RequestInit]>) {
+      expect(url.startsWith('https://api.github.com/repos/tourhabk-ui/pos/')).toBe(true);
+      expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.github+json');
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    }
+    const urls = ghFetch.mock.calls.map((c) => String(c[0]));
+    expect(urls.filter((u) => u.includes('/actions/workflows/claude.yml/'))).toHaveLength(2);
+    expect(urls.filter((u) => u.includes('/actions/workflows/issue-triage.yml/'))).toHaveLength(2);
+    // Окно отказов — 7 суток до «сейчас».
+    expect(urls.some((u) => u.includes('created=%3E%3D2026-11-23'))).toBe(true);
+    expect(r.hands).toMatchObject({ value: { primary: 2 } });
+    expect(r.owner_github).toMatchObject({ value: { primary: 2 } });
+    expect(JSON.stringify(r)).not.toMatch(/login-v-otvete|Заголовок из GitHub|текст задачи/);
+  });
+
+  for (const [name, reply, code] of [
+    ['403', async () => json({ message: 'API rate limit exceeded' }, 403), 'github_http_403'],
+    ['тайм-аут', async () => { throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); }, 'github_timeout'],
+    ['сеть', async () => { throw new TypeError('fetch failed'); }, 'github_network'],
+    ['не JSON', async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } }) as unknown as Response, 'github_bad_json'],
+  ] as const) {
+    it(`отказ списка PR (${name}) — «нет данных» только у своей строки; рука цела`, async () => {
+      github({ pulls: reply as () => Promise<Response> });
+      const r = await fetchPulseGitHub(NOW);
+      expect(r.owner_github).toEqual({ code });
+      expect(r.hands).toMatchObject({ value: { primary: 2 } });
+      expect(failureWords(code)).not.toMatch(/^не прочитан \(/);
+    });
+  }
+
+  it('список задач читается по страницам: PR в нём не съедают место задач (Bugbot #4010)', async () => {
+    // Страница 1 — 90 PR и 10 задач (ровно сто), страница 2 — ещё 5 задач «нужен владелец».
+    const pr = { pull_request: {}, labels: [], created_at: ago(1) };
+    const issue = (owner: boolean) => ({ labels: owner ? [{ name: 'needs-owner' }] : [{ name: 'triaged' }], created_at: ago(2) });
+    const page1 = [...Array.from({ length: 90 }, () => pr), ...Array.from({ length: 10 }, () => issue(false))];
+    const page2 = Array.from({ length: 5 }, () => issue(true));
+    github({ issues: async () => json([]) });
+    ghFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/issues?')) {
+        const page = Number(/[?&]page=(\d+)/.exec(url)?.[1]);
+        return json(page === 1 ? page1 : page === 2 ? page2 : []);
+      }
+      if (url.includes('/pulls?')) return json([]);
+      if (url.includes('/runs?status=success')) return json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+      return json({ total_count: 0, workflow_runs: [] });
+    });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.owner_github).toMatchObject({ value: { primary: 5 } });
+    const v = (r.owner_github as { value: { parts: Array<{ label: string; value: number }> } }).value;
+    expect(v.parts.find((p) => p.label === 'задач «нужен владелец»')?.value).toBe(5);
+    expect(ghFetch.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/issues?'))).toHaveLength(2);
+  });
+
+  it('три полные страницы задач — «не уместилось», четвёртую не спрашиваем', async () => {
+    const full = Array.from({ length: 100 }, () => ({ labels: [], created_at: ago(1) }));
+    ghFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/issues?')) return json(full);
+      if (url.includes('/pulls?')) return json([]);
+      if (url.includes('/runs?status=success')) return json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
+      return json({ total_count: 0, workflow_runs: [] });
+    });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.owner_github).toEqual({ code: 'page_full' });
+    expect(ghFetch.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/issues?'))).toHaveLength(3);
+  });
+
+  it('у кода http — номер ответа словами', () => {
+    expect(failureWords('github_http_403')).toBe('GitHub отказал (403)');
+    expect(failureWords('github_http_502')).toBe('GitHub отказал (502)');
+  });
+
+  it('выключатель VEDAR_PULSE_GITHUB=off — ни одного запроса, обе строки с кодом', async () => {
+    vi.stubEnv('VEDAR_PULSE_GITHUB', 'off');
+    github();
+    const r = await fetchPulseGitHub(NOW);
+    expect(ghFetch).not.toHaveBeenCalled();
+    expect(r).toEqual({ hands: { code: 'switched_off' }, owner_github: { code: 'switched_off' } });
+  });
+
+  it('кэш 30 минут — и на удачу, и на отказ; после — заново', async () => {
+    expect(PULSE_GITHUB_CACHE_MS).toBe(30 * 60_000);
+    github({ pulls: async () => json({}, 403) });
+    await readPulseGitHub(NOW);
+    expect(ghFetch).toHaveBeenCalledTimes(6);
+    const again = await readPulseGitHub(NOW + 29 * 60_000);
+    expect(again.owner_github).toEqual({ code: 'github_http_403' });
+    expect(ghFetch).toHaveBeenCalledTimes(6);
+    await readPulseGitHub(NOW + 30 * 60_000);
+    expect(ghFetch).toHaveBeenCalledTimes(12);
+  });
+
+  it('модуль не берёт пишущий токен (запрет)', () => {
+    const src = readFileSync(join(process.cwd(), 'lib/agents/pulse/pulse-github.ts'), 'utf-8')
+      .split('\n').filter((l) => !l.trim().startsWith('*') && !l.trim().startsWith('//')).join('\n');
+    expect(src).not.toMatch(/GITHUB_TOKEN|process\.env\.GITHUB_API_TOKEN/);
+  });
+});

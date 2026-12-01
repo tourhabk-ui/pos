@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +29,7 @@ interface TourExportRow {
   category: string;
   max_group_size: number | null;
   min_group_size: number | null;
+  group_size_unlimited: boolean | null;
   op_name: string;
   op_slug: string;
   op_phone: string | null;
@@ -43,7 +45,7 @@ export async function GET(request: NextRequest) {
   // флагов (находка аудита 15.10 P1-04). Копия держала is_active и deleted_at,
   // но не is_published — снятый с витрины тур (черновик, несезонное окно,
   // демо) уезжал в фид как продаваемый, хотя у нас его не купить.
-  const conditions = [publicTourSql('t'), 'p.is_public = true', 'p.slug IS NOT NULL'];
+  const conditions = [publicTourSql('t'), publicPartnerSql('p'), 'p.slug IS NOT NULL'];
   const params: unknown[] = [];
 
   if (operatorSlug) {
@@ -62,6 +64,7 @@ export async function GET(request: NextRequest) {
        t.activity_type AS category,
        t.max_participants AS max_group_size,
        t.min_participants AS min_group_size,
+       t.group_size_unlimited,
        p.name as op_name,
        p.slug as op_slug,
        p.contacts->>'phone' as op_phone,
@@ -91,6 +94,9 @@ export async function GET(request: NextRequest) {
     group: {
       min: t.min_group_size || 1,
       max: t.max_group_size || 10,
+      // Группа тура не ограничена (1342): max тогда — потолок одной заявки,
+      // а не предел тура; площадке это сказано полем, а не умолчанием.
+      unlimited: t.group_size_unlimited === true,
     },
     location: {
       city: 'Петропавловск-Камчатский',

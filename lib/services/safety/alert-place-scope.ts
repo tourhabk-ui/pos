@@ -22,14 +22,18 @@
  * Зеркало для маршрутов — `lib/routes/collect-signals.ts`; сторож обоих —
  * `tests/unit/alert-zone-unknown.test.ts`.
  */
+import { routeInParkSql } from '@/lib/parks/route-in-park';
 import { ROAD_ALERT_RADIUS_KM } from '@/lib/safety/alert-anchor';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
-import { shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
+import { quakePlaceWindowHoursSql, shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
+import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
+import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { KRAI_SOUTH_MAX_LAT, KRAI_SOUTH_ZONE } from '@/lib/safety/krai-south';
 import { KURIL_NORTH_BOX_SQL } from '@/lib/safety/kuril-north';
 import { KRAI_FAR_MATCH_SQL } from '@/lib/safety/krai-far';
-import { MARINE_ALERT_SQL, MOUNTAIN_PLACE_SQL } from '@/lib/safety/marine-alert';
+import { MARINE_ALERT_SQL, MARINE_EXEMPT_PLACE_SQL } from '@/lib/safety/marine-alert';
+import { MARINE_INLAND_EXEMPT_SQL } from '@/lib/safety/marine-inland';
 
 /**
  * Когда у события и у точки есть координаты И тип события таков, что
@@ -89,7 +93,7 @@ export const GEO_SCOPED_SQL = `
  * Придуманный радиус здесь опаснее широкой зоны — он ГАСИТ настоящий сигнал
  * (§4.0: не знаем — не гадаем).
  */
-export const PLACE_SCOPED_TYPES = ['road_closure', 'fire_danger', 'volcanic_eruption', 'park_closure'] as const;
+export const PLACE_SCOPED_TYPES = ['road_closure', 'fire_danger', 'volcanic_eruption', 'park_closure', 'park_status_unknown'] as const;
 export const PLACE_SCOPED_SQL = `ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) => `'${t}'`).join(', ')})`;
 
 /**
@@ -185,34 +189,232 @@ export const VOLCANO_SCOPED_SQL = `
  *   2. это место, через которое ИДЁТ такой маршрут (связь рода не `nearby`:
  *      «рядом, загляните» в парке не лежит, §4.1);
  *   3. имя места называет парк («Природный парк Налычево»).
+ * Пути 4 и 5 ниже — имя места в названии маршрута парка и наоборот. Путь 6 —
+ * связь «место — парк» (`place_park_links`, миграция 1407): точка места
+ * внутри контура парка, проверенная миграцией парка; путь 7 — маршрут через
+ * такое место. Без них Корякская сопка стояла зелёной при закрытом Налычево
+ * (08.11): маршрутов с записанным парком к ней нет, а внутри контура она по
+ * 1248.
  *
  * Зона здесь не участвует: «avachinsky» — это и Налычево, и город. Парк
  * тревогой не назван — она не красит никого (род в PLACE_SCOPED_TYPES).
  * `parks.is_active` не смотрится: закрытый парк закрыт и без своей страницы.
  */
+/** Родовые слова имени места: по ним маршрут с местом не связывается. */
+const PLACE_GENERIC_WORDS = [
+  'вулкан', 'вулкана', 'сопка', 'озеро', 'река', 'бухта', 'источники', 'источник',
+  'горячие', 'термальные', 'долина', 'природный', 'парк', 'перевал', 'водопад',
+  'кратер', 'плато', 'хребет', 'гейзеры', 'гейзер', 'остров', 'мыс', 'лагуна',
+];
+const PLACE_GENERIC_WORDS_SQL = PLACE_GENERIC_WORDS.map((w) => `'${w}'`).join(', ');
+
+/**
+ * «Статус парка не известен» (решение владельца 06.11, «1 да»): закрытие на
+ * межсезонье истекло, а сводки об открытии не было
+ * (lib/services/safety/park-reopening.ts). Привязка — та же, что у закрытия
+ * этого парка (PARK_SCOPED_SQL ниже): «не знаю» о парке накрывает ровно то,
+ * что закрытие накрывало.
+ */
+export const PARK_STATUS_UNKNOWN_TYPE = 'park_status_unknown';
+
+/**
+ * Совпавшая с местом тревога — «не знаю» о парке. Крон пересчёта статуса
+ * (safety-ingest, updateRealTimeStatus) красит такое место ЖЁЛТЫМ отдельным
+ * правилом: уровень 1 прочих родов, привязанных к месту, жёлтого не даёт
+ * (пропуска на перевал, дорога), и общее «своё предупреждение 1 → жёлтый»
+ * перекрасило бы и их. Без правила место осталось бы ЗЕЛЁНЫМ рядом со словами
+ * «статус не известен». Предикат здесь, а не в роуте, чтобы pg-тест исполнял
+ * тот же SQL.
+ */
+export const PARK_STATUS_UNKNOWN_SQL = `ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}'`;
+
+export type ParkPathKey =
+  | 'own_name' | 'route_park' | 'route_through_place' | 'place_in_route_title'
+  | 'route_title_in_place' | 'contour' | 'route_through_contour_place';
+
+/**
+ * Пути «в парке» по одному (22.11, перепись park-scope-census, слово
+ * владельца «1 да»). Каждый — условие на `ark` (место или маршрут: `id`,
+ * `title`, как у agent_route_knowledge) и `pk` (строка `parks`). Правило
+ * закрытия складывает их через OR (PARK_MEMBERSHIP_SQL ниже) — то же условие,
+ * что стояло здесь одним текстом; перепись зовёт пути по одному, чтобы назвать,
+ * каким путём закрытие парка дошло до места. Своей копии путей у переписи нет.
+ */
+export const PARK_PATHS: ReadonlyArray<{ readonly key: ParkPathKey; readonly what: string; readonly sql: string }> = [
+  {
+    key: 'own_name',
+    what: 'имя места или маршрута называет парк',
+    sql: `
+    -- Заказник — не парк (#3335, слово владельца 13.11 «развести»):
+    -- корень «Южно-Камчат» один у природного парка и у федерального
+    -- заказника у Курильского озера, а закрытие парка заказник не
+    -- называет. Правило то же, что у справочника (routeInParkSql):
+    -- слово «заказник» в имени места или территории маршрута должно
+    -- совпасть со словом «заказник» в имени парка тревоги.
+    (ark.title ILIKE '%' || pk.search_term || '%'
+     AND (ark.title ILIKE '%заказник%') = (pk.display_name ILIKE '%заказник%'))
+`,
+  },
+  {
+    key: 'route_park',
+    what: 'это маршрут, чья записанная территория называет парк',
+    sql: `
+    EXISTS (
+      SELECT 1 FROM kamchatka_routes kr
+       WHERE COALESCE(kr.ark_id, kr.id) = ark.id
+         AND ${routeInParkSql('kr.park_name', 'pk.search_term', 'pk.display_name')}
+    )
+`,
+  },
+  {
+    key: 'route_through_place',
+    what: 'через место идёт маршрут парка (связь не «рядом»)',
+    sql: `
+    EXISTS (
+      SELECT 1
+        FROM places pl
+        JOIN route_waypoints rw ON rw.place_id = pl.id
+        JOIN kamchatka_routes kr ON kr.id = rw.route_id
+       WHERE pl.ark_id = ark.id
+         AND COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') <> 'nearby'
+         AND ${routeInParkSql('kr.park_name', 'pk.search_term', 'pk.display_name')}
+    )
+`,
+  },
+  {
+    key: 'place_in_route_title',
+    what: 'каждое значимое слово имени места стоит в названии маршрута парка',
+    sql: `
+    -- 4. Маршрут парка называет место по имени (разбор 03.11): «К подножию
+    --    вулкана Мутновский» записан территорией «Южно-Камчатский», но
+    --    путевых точек у него нет — Кузьмич связывает его с местом по
+    --    названию (routesByName), и закрытие парка должно идти тем же путём.
+    --    Каждое значимое слово имени места (≥5 букв, не родовое) — корнем
+    --    без двух последних букв (не короче 5) — должно стоять в названии маршрута.
+    EXISTS (
+      SELECT 1
+        FROM places pl
+        JOIN kamchatka_routes kr
+          ON ${routeInParkSql('kr.park_name', 'pk.search_term', 'pk.display_name')}
+         AND COALESCE(kr.is_visible, TRUE) AND kr.merged_into_id IS NULL
+       WHERE pl.ark_id = ark.id
+         AND EXISTS (
+           SELECT 1 FROM regexp_split_to_table(lower(pl.name), '[^а-яёa-z]+') w
+            WHERE length(w) >= 5 AND w NOT IN (${PLACE_GENERIC_WORDS_SQL})
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM regexp_split_to_table(lower(pl.name), '[^а-яёa-z]+') w
+            WHERE length(w) >= 5 AND w NOT IN (${PLACE_GENERIC_WORDS_SQL})
+              AND lower(kr.title) NOT LIKE '%' || left(w, GREATEST(5, length(w) - 2)) || '%'
+         )
+    )
+`,
+  },
+  {
+    key: 'route_title_in_place',
+    what: 'название маршрута парка целиком стоит в имени места',
+    sql: `
+    -- 5. Имя маршрута парка целиком стоит в имени места (#2980): маршрут
+    --    «Пещеры вулкана Горелый», место «Лавовые пещеры вулкана Горелый».
+    --    Путь 4 судит в обратную сторону и спотыкается о лишнее слово места
+    --    («лавовые»). Значимых слов в имени маршрута не меньше двух: одно
+    --    («Курильское озеро» → «курильское») назвало бы и Курильские острова.
+    EXISTS (
+      SELECT 1
+        FROM places pl
+        JOIN kamchatka_routes kr
+          ON ${routeInParkSql('kr.park_name', 'pk.search_term', 'pk.display_name')}
+         AND COALESCE(kr.is_visible, TRUE) AND kr.merged_into_id IS NULL
+       WHERE pl.ark_id = ark.id
+         AND (
+           SELECT COUNT(*) FROM regexp_split_to_table(lower(kr.title), '[^а-яёa-z]+') w
+            WHERE length(w) >= 5 AND w NOT IN (${PLACE_GENERIC_WORDS_SQL})
+         ) >= 2
+         AND NOT EXISTS (
+           SELECT 1 FROM regexp_split_to_table(lower(kr.title), '[^а-яёa-z]+') w
+            WHERE length(w) >= 5 AND w NOT IN (${PLACE_GENERIC_WORDS_SQL})
+              AND lower(pl.name) NOT LIKE '%' || left(w, GREATEST(5, length(w) - 2)) || '%'
+         )
+    )
+`,
+  },
+  {
+    key: 'contour',
+    what: 'точка места внутри контура парка (place_park_links)',
+    sql: `
+    -- 6. Точка места внутри контура парка (миграция 1407): связь пишет
+    --    миграция парка по проверке «точка в контуре», а не по имени.
+    EXISTS (
+      SELECT 1
+        FROM places pl
+        JOIN place_park_links ppl ON ppl.place_id = pl.id::text AND ppl.park_slug = pk.slug
+       WHERE pl.ark_id = ark.id
+    )
+`,
+  },
+  {
+    key: 'route_through_contour_place',
+    what: 'маршрут идёт через место внутри контура парка',
+    sql: `
+    -- 7. Маршрут идёт через такое место (связь не «рядом»): закрытый
+    --    парк закрывает и путь, который в него заходит. У маршрутов на
+    --    Корякскую сопку парк не записан — без этого пути карточка
+    --    маршрута и день плана молчали бы при красной сопке.
+    EXISTS (
+      SELECT 1
+        FROM kamchatka_routes kr
+        JOIN route_waypoints rw ON rw.route_id = kr.id
+        JOIN places pl ON pl.id = rw.place_id
+        JOIN place_park_links ppl ON ppl.place_id = pl.id::text AND ppl.park_slug = pk.slug
+       WHERE COALESCE(kr.ark_id, kr.id) = ark.id
+         AND COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') <> 'nearby'
+    )
+`,
+  },
+];
+
+/** «Место или маршрут в парке `pk`» — любой из путей. */
+export const PARK_MEMBERSHIP_SQL = PARK_PATHS.map((p) => `(${p.sql})`).join('\n         OR ');
+
+/**
+ * Проверено: точка места вне контура парка `pk` (миграция 1499, #3487,
+ * решение владельца 22.11 «вариант 1»). Запись сильнее путей по имени и
+ * через маршрут: Озеро Плоское под Петропавловском было красным из-за
+ * закрытия Ключевского парка по совпадению корня «плоск».
+ *
+ * Действует, пока точка места та же, что проверена: поправленная координата
+ * возвращает место под обычные пути, а не прячет настоящее закрытие. Связь
+ * «внутри контура» того же парка (place_park_links) сильнее записи «вне».
+ * Маршрута запись не касается: у строки маршрута нет записи места.
+ */
+export const PARK_OUTSIDE_SQL = `
+    EXISTS (
+      SELECT 1
+        FROM places pl
+        JOIN place_park_outside ppo ON ppo.place_id = pl.id::text AND ppo.park_slug = pk.slug
+       WHERE pl.ark_id = ark.id
+         AND pl.lat = ppo.checked_lat
+         AND pl.lng = ppo.checked_lng
+         AND NOT EXISTS (
+           SELECT 1 FROM place_park_links ppl
+            WHERE ppl.place_id = pl.id::text AND ppl.park_slug = pk.slug
+         )
+    )
+`;
+
+/** Правило «в парке» целиком: любой из путей, если точка не проверена вне контура. */
+export const PARK_SCOPE_SQL = `(${PARK_MEMBERSHIP_SQL})
+         AND NOT ${PARK_OUTSIDE_SQL}`;
+
 export const PARK_SCOPED_SQL = `
-  ea.alert_type = 'park_closure'
+  ea.alert_type IN ('park_closure', '${PARK_STATUS_UNKNOWN_TYPE}')
   AND ea.affected_parks IS NOT NULL
   AND EXISTS (
     SELECT 1
       FROM parks pk
      WHERE pk.slug = ANY(ea.affected_parks)
        AND (
-         ark.title ILIKE '%' || pk.search_term || '%'
-         OR EXISTS (
-           SELECT 1 FROM kamchatka_routes kr
-            WHERE COALESCE(kr.ark_id, kr.id) = ark.id
-              AND kr.park_name ILIKE '%' || pk.search_term || '%'
-         )
-         OR EXISTS (
-           SELECT 1
-             FROM places pl
-             JOIN route_waypoints rw ON rw.place_id = pl.id
-             JOIN kamchatka_routes kr ON kr.id = rw.route_id
-            WHERE pl.ark_id = ark.id
-              AND COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') <> 'nearby'
-              AND kr.park_name ILIKE '%' || pk.search_term || '%'
-         )
+         ${PARK_SCOPE_SQL}
        )
   )
 `;
@@ -229,6 +431,14 @@ export const PARK_SCOPED_SQL = `
  *
  * Без координаты или магнитуды землетрясение судится зоной, как раньше:
  * «не смогли измерить» не равно «далеко» (§4.0).
+ *
+ * С 28.11 (#3904, слово владельца «оно страшно в моменте»): сила сотрясения
+ * считается по расстоянию до ОЧАГА, когда глубина известна (ea.depth_km,
+ * миграция 1517), и толчок красит места только в окне от времени очага
+ * (quakePlaceWindowHoursSql: 3 / 6 / 12 ч по магнитуде; с 01.12 эпицентр на
+ * суше без тревоги цунами — 3 ч при любой магнитуде). Окно стоит в ветке
+ * силы сотрясения, а не здесь: толчок с координатой, вышедший за окно,
+ * по-прежнему не падает в зональную ветку и не красит никого.
  */
 export const QUAKE_SCOPED_SQL = `
   ea.alert_type = 'earthquake'
@@ -258,7 +468,12 @@ export const ALERT_MATCH_SQL = `
   )
   OR (
     ${QUAKE_SCOPED_SQL}
-    AND ${shakingIntensitySql('ea.magnitude', distanceKmSql('ark.lat', 'ark.lng', 'ea.lat', 'ea.lng'))} >= ${SEISMIC_PLACE_MIN_INTENSITY}
+    AND ${shakingIntensitySql('ea.magnitude', distanceKmSql('ark.lat', 'ark.lng', 'ea.lat', 'ea.lng'), 'ea.depth_km')} >= ${SEISMIC_PLACE_MIN_INTENSITY}
+    -- Окно окраски от времени очага (28.11, #3904): запись живёт до
+    -- expires_at в ленте, места после окна не красятся.
+    -- Эпицентр на суше и тревоги цунами нет — три часа при любой магнитуде
+    -- (слово владельца 01.12, lib/safety/quake-onshore.ts).
+    AND ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude', onshoreWithoutTsunamiSql('ea.lat', 'ea.lng'))}
   )
   OR (
     ${VOLCANO_SCOPED_SQL}
@@ -276,6 +491,13 @@ export const ALERT_MATCH_SQL = `
     -- Землетрясение с координатой и магнитудой судится силой сотрясения
     -- выше (QUAKE_SCOPED_SQL), в зональную ветку не падает (#2195).
     AND NOT (${QUAKE_SCOPED_SQL})
+    -- Землетрясение без координаты (пост КБГС) красит зону только в том же
+    -- окне от времени записи, что и толчок с точкой (28.11, #3904): иначе
+    -- зона стояла жёлтой весь срок записи, 24-48 ч. Только 'earthquake':
+    -- цунами, погода, паводок, сейсмосводка окна не получают; IS DISTINCT
+    -- FROM — чтобы NULL рода не считался землетрясением.
+    AND (ea.alert_type IS DISTINCT FROM 'earthquake'
+         OR ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude')})
     -- Пустые/NULL зоны совпадают НИ С КЕМ (17.09). Раньше здесь стояло
     -- «IS NULL OR = '{}' OR …» — пустота читалась как «весь край», и любое
     -- предупреждение, у которого зона не распозналась, красило каждое место
@@ -305,9 +527,12 @@ export const ALERT_MATCH_SQL = `
     -- #2293, lib/safety/marine-alert.ts): волнение моря у Усть-Камчатского
     -- округа доходило зоной до Ключевской и Шивелуча. Морская тревога —
     -- погодная, поэтому в другие ветки не попадает, и ограничения здесь
-    -- достаточно. У маршрутов типа места нет (collect-signals) — их правило
-    -- не трогает.
-    AND NOT (${MARINE_ALERT_SQL} AND ${MOUNTAIN_PLACE_SQL})
+    -- достаточно. С 26.11 (слово владельца «2в», #3859) — и внутренние места:
+    -- озёра, горячие источники, смотровые, исторические места. С 30.11
+    -- (#3932, lib/safety/marine-inland.ts) — и парки и маршруты, далёкие от
+    -- моря по координатам: у них тип о береге не говорит. Маршрут получает
+    -- тип 'route' в collect-signals, только если весь он далеко от моря.
+    AND NOT (${MARINE_ALERT_SQL} AND (${MARINE_EXEMPT_PLACE_SQL} OR ${MARINE_INLAND_EXEMPT_SQL}))
   )
 `;
 

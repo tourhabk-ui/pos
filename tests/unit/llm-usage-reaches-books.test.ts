@@ -52,10 +52,11 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync, existsSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { load } from 'js-yaml';
+import ts from 'typescript';
 import { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
@@ -69,6 +70,9 @@ import {
   ANTHROPIC_CACHE_WRITE_5M_MULTIPLIER,
 } from '@/lib/ai/cache-pricing';
 import { parseExecution, runHandsUsage } from '../../scripts/hands-usage.mjs';
+import { LLM_ENDPOINTS } from '@/lib/agents/compliance/provider-registry';
+import { reportUsageNow, usageRowFromAnthropic, usageRowFromResponse } from '@/lib/ai/usage-sink';
+import { priceLookupIds } from '@/lib/ai/providers';
 
 const ROOT = process.cwd();
 const WORKFLOWS = join(ROOT, '.github/workflows');
@@ -182,6 +186,453 @@ describe('расход раннера доходит до книг', () => {
   });
 });
 
+// ── Прямые вызовы модели из раннера (07.11) ─────────────────────────────
+//
+// Обход импортов выше видит только тех, кто идёт через providers.ts. Скрипт со
+// своим fetch к модели до logLLMUsage не доходит вовсе: так Editor на раннере
+// (OpenRouter, Opus по умолчанию, каждый день) ни разу не попал в книги, и
+// дневной бюджет его трат не видел. Такие скрипты находятся по адресу модели из
+// реестра D2 в их коде; каждый пишет расход сам (usage-sink, CRON_SECRET в шаге)
+// или назван ниже с причиной. Список только сокращается: скрипт начал писать
+// расход или перестал звать модель — запись убрать.
+//
+// Адрес ищется в строковых литералах РАЗБОРОМ (TypeScript), а не в тексте с
+// вырезанными регэкспом комментариями (ревью безопасности #3144): строка
+// 'text/html,*/*' открывала «комментарий» до первого */ и прятала за ним
+// настоящий fetch к api.anthropic.com в unique-routes-scraper.js.
+const DIRECT_CALLERS_OUTSIDE_BOOKS: Record<string, string> = {
+  'model-catalog-runner.ts': 'читает каталог /models OpenRouter — токенов не тратит',
+  'list-ai-models.js': 'читает списки /models у провайдеров — токенов не тратит; ни одним workflow не запускается',
+  'astra-probe.ts': 'очная ставка моделей по маркеру (проба); расход в книги не пишет — перевести на usage-sink',
+  'qwen-image-probe.ts': 'проба обложек Qwen-Image по маркеру; расход в книги не пишет',
+  'qwen-key-probe.ts': 'проба ключа DashScope по маркеру; расход в книги не пишет',
+  'xai-x-search-probe.ts': 'проба x_search по маркеру; расход в книги не пишет',
+  'route-scraper-agent.js': 'локальный скрипт из package.json, ни одним workflow не запускается — расход на ключе запускающего',
+  'unique-routes-scraper.js': 'локальный скрипт из package.json, ни одним workflow не запускается — расход на ключе запускающего',
+};
+
+const SCRIPTS_DIR = join(ROOT, 'scripts');
+const LLM_HOSTS = LLM_ENDPOINTS.map((e) => e.host);
+
+function scriptFiles(dir = SCRIPTS_DIR, out: string[] = []): string[] {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'node_modules') continue;
+    const full = join(dir, e.name);
+    if (e.isDirectory()) scriptFiles(full, out);
+    else if (/\.(ts|mjs|js|cjs)$/.test(e.name)) out.push(full);
+  }
+  return out;
+}
+
+interface CodeFacts { hosts: string[]; importsUsageSink: boolean; callsSendUsage: boolean }
+
+/** Что скрипт делает В КОДЕ — по дереву разбора: комментарии туда не входят, строки входят целиком. */
+function codeFacts(src: string, fileName: string): CodeFacts {
+  const kind = /\.[cm]?js$/.test(fileName) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, kind);
+  const hosts = new Set<string>();
+  const facts: CodeFacts = { hosts: [], importsUsageSink: false, callsSendUsage: false };
+  const visit = (n: ts.Node): void => {
+    if (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
+      for (const h of LLM_HOSTS) if (n.text.includes(h)) hosts.add(h);
+    }
+    if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && /(^|\/)lib\/ai\/usage-sink$/.test(n.moduleSpecifier.text)) {
+      facts.importsUsageSink = true;
+    }
+    // Отправка — sendUsageToProd или reportUsageNow (строка одного ответа сразу).
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)
+      && (n.expression.text === 'sendUsageToProd' || n.expression.text === 'reportUsageNow')) {
+      facts.callsSendUsage = true;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  facts.hosts = [...hosts].sort();
+  return facts;
+}
+
+/** Скрипты, в чьём коде стоит адрес модели из реестра D2, — путь от scripts/. */
+function directCallers(): string[] {
+  return scriptFiles()
+    .filter((f) => {
+      const src = readFileSync(f, 'utf-8');
+      // Дешёвый отбор по сырому тексту, приговор — по разбору.
+      return LLM_HOSTS.some((h) => src.includes(h)) && codeFacts(src, f).hosts.length > 0;
+    })
+    .map((f) => relative(SCRIPTS_DIR, f));
+}
+
+function writesUsageItself(rel: string): boolean {
+  const facts = codeFacts(readFileSync(join(SCRIPTS_DIR, rel), 'utf-8'), rel);
+  return facts.importsUsageSink && facts.callsSendUsage;
+}
+
+describe('скрипт, зовущий модель своим fetch, пишет расход сам', () => {
+  it('такие скрипты есть, и разбор их видит', () => {
+    // Ноль найденных — сломался поиск (переименовали реестр, сменили хосты), а не «все чисты».
+    expect(directCallers()).toContain('editor-runner.ts');
+    expect(directCallers()).toContain('unique-routes-scraper.js');
+  });
+
+  it('строка с «/*» не прячет вызов модели, а адрес в комментарии вызовом не считается', () => {
+    const hidden = [
+      "const headers = { Accept: 'text/html,application/xml;q=0.9,*/*;q=0.8' };",
+      "await fetch('https://api.anthropic.com/v1/messages', { method: 'POST' });",
+      'try { run(); } catch { /* ignore */ }',
+    ].join('\n');
+    expect(codeFacts(hidden, 'scraper.js').hosts).toEqual(['api.anthropic.com']);
+    const base = 'const base = `https://openrouter.ai/api/v1`;\nawait fetch(`${base}/chat/completions`);';
+    expect(codeFacts(base, 'runner.ts').hosts).toEqual(['openrouter.ai']);
+    const onlyComments = "// fetch('https://api.anthropic.com/v1/messages')\n/* openrouter.ai — по гео */\nexport {};";
+    expect(codeFacts(onlyComments, 'note.ts').hosts).toEqual([]);
+    // Слова в комментарии — не отправка расхода.
+    expect(codeFacts("// sendUsageToProd(rows)\nimport { x } from '../lib/ai/usage-sink';", 'r.ts'))
+      .toMatchObject({ importsUsageSink: true, callsSendUsage: false });
+  });
+
+  it('каждый пишет расход в книги или назван с причиной', () => {
+    const bad = directCallers().filter((f) => !Object.prototype.hasOwnProperty.call(DIRECT_CALLERS_OUTSIDE_BOOKS, f) && !writesUsageItself(f));
+    expect(bad, `модель зовут мимо книг: ${bad.join(', ')} — usage-sink или запись с причиной`).toEqual([]);
+  });
+
+  it('шаг, который запускает пишущего, несёт CRON_SECRET из секретов', () => {
+    const writers = directCallers().filter((f) => !Object.prototype.hasOwnProperty.call(DIRECT_CALLERS_OUTSIDE_BOOKS, f));
+    expect(writers.length).toBeGreaterThan(0);
+    for (const f of writers) {
+      const steps = stepsRunning([f]);
+      expect(steps.length, `${f} не запускается ни одним workflow`).toBeGreaterThan(0);
+      for (const st of steps) {
+        expect(String(st.env.CRON_SECRET ?? ''), `${st.file} → ${st.step}: без секрета расход в книги не попадёт`).toMatch(/secrets\.CRON_SECRET/);
+      }
+    }
+  });
+
+  it('артефакт ложится вне рабочей копии: шаг с секретом исполняет код из checkout, а не из артефакта', () => {
+    // Ревью безопасности #3149: os-audit распаковывал артефакт произвольного
+    // прогона поверх checkout, а следующий шаг запускал scripts/ с секретами.
+    type DlStep = { name?: string; uses?: string; with?: Record<string, unknown> };
+    const downloads: Array<{ file: string; step: string; path: unknown }> = [];
+    for (const file of readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f))) {
+      const doc = load(readFileSync(join(WORKFLOWS, file), 'utf-8')) as { jobs?: Record<string, { steps?: DlStep[] }> } | null;
+      for (const job of Object.values(doc?.jobs ?? {})) {
+        for (const st of job.steps ?? []) {
+          if (!String(st.uses ?? '').startsWith('actions/download-artifact')) continue;
+          downloads.push({ file, step: st.name ?? '(без имени)', path: st.with?.path });
+        }
+      }
+    }
+    // Ноль найденных — сломался разбор, а не «скачиваний нет».
+    expect(downloads.length).toBeGreaterThan(0);
+    for (const d of downloads) {
+      expect(String(d.path ?? ''), `${d.file} → ${d.step}: артефакт распаковывается в рабочую копию`)
+        .toMatch(/^\$\{\{\s*runner\.temp\s*\}\}\//);
+    }
+  });
+
+  it('список «мимо книг» только сокращается', () => {
+    const callers = new Set(directCallers());
+    for (const [f, why] of Object.entries(DIRECT_CALLERS_OUTSIDE_BOOKS)) {
+      expect(why.length, f).toBeGreaterThan(20);
+      expect(callers.has(f), `${f} больше не зовёт модель напрямую — уберите запись`).toBe(true);
+      expect(writesUsageItself(f), `${f} уже пишет расход сам — уберите запись`).toBe(false);
+    }
+  });
+
+  // Исполнением: настоящий скрипт под node, fetch подменён до его старта.
+  const ROUTE_ROW = {
+    id: '11111111-1111-1111-1111-111111111111', title: 'Вулкан Горелый', description: null, category: null,
+    kind: 'place', lat: 52.5, lng: 158.0, location_type: 'volcano', activity_type: null, zone: null,
+    source_name: null, altitude_m: 1829, terrain_type: null, hazard_types: null, difficulty_level: null,
+    nearest_medical_km: null, distance_km: null, elevation_gain_m: null, duration_hours: null, season: null,
+    route_type: null, hazards: null, equipment: null, park_name: null,
+  };
+  const PRELOAD = `
+import { writeFileSync } from 'node:fs';
+globalThis.fetch = async (url, init) => {
+  const u = String(url);
+  if (u.startsWith('https://openrouter.ai/')) {
+    return new Response(JSON.stringify({
+      model: 'anthropic/claude-opus-5-answered',
+      choices: [{ message: { content: 'Горелый — действующий вулкан высотой 1829 метров в южной части полуострова.' } }],
+      usage: { prompt_tokens: 1200, completion_tokens: 300, prompt_tokens_details: { cached_tokens: 200 } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (u === 'https://vedarai.ru/api/admin/llm-usage/report') {
+    writeFileSync(process.env.USAGE_CAPTURE, JSON.stringify({ auth: init.headers.Authorization, body: JSON.parse(init.body) }));
+    const status = Number(process.env.USAGE_REPORT_STATUS);
+    return new Response(JSON.stringify(status === 200 ? { success: true, written: 1 } : { error: 'сбой' }), { status });
+  }
+  throw new Error('неожиданный адрес ' + u);
+};
+`;
+  // Асинхронно: прогон скрипта не держит поток воркера, пока node собирает TS.
+  async function runEditorRunner(reportStatus: number) {
+    const dir = mkdtempSync(join(tmpdir(), 'editor-runner-usage-'));
+    try {
+      const preload = join(dir, 'preload.mjs');
+      const job = join(dir, 'job.json');
+      const out = join(dir, 'out.json');
+      const capture = join(dir, 'capture.json');
+      writeFileSync(preload, PRELOAD);
+      writeFileSync(job, JSON.stringify({ queue_total: 1, routes: [ROUTE_ROW] }));
+      const child = spawn(process.execPath, ['--import', 'tsx', '--import', preload, 'scripts/editor-runner.ts', job, out], {
+        cwd: ROOT,
+        env: {
+          PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '',
+          OPENROUTER_API_KEY: 'test-key', CRON_SECRET: 'test-secret',
+          USAGE_CAPTURE: capture, USAGE_REPORT_STATUS: String(reportStatus),
+        },
+      });
+      let output = '';
+      child.stdout.on('data', (d) => { output += String(d); });
+      child.stderr.on('data', (d) => { output += String(d); });
+      const status = await new Promise<number | null>((resolve, reject) => {
+        child.on('error', reject);
+        child.on('close', (code) => resolve(code));
+      });
+      return {
+        status,
+        output,
+        capture: existsSync(capture) ? JSON.parse(readFileSync(capture, 'utf-8')) : null,
+        result: existsSync(out) ? JSON.parse(readFileSync(out, 'utf-8')) : null,
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('Editor на раннере отправляет расход: модель ответа, вход без кэша, подпись editor-runner', async () => {
+    const r = await runEditorRunner(200);
+    expect(r.status, r.output).toBe(0);
+    expect(r.capture?.auth).toBe('Bearer test-secret');
+    expect(r.capture?.body.rows).toEqual([{
+      model: 'anthropic/claude-opus-5-answered', prompt_tokens: 1000, completion_tokens: 300,
+      cache_read_tokens: 200, agent_id: 'editor-runner',
+    }]);
+    expect(r.result?.usage).toEqual({ rows: 1, missing: 0, reported: true });
+    expect(r.result?.written).toBe(1);
+  }, 90_000);
+
+  it('прод не принял расход — описания всё равно уходят, а отказ назван', async () => {
+    const r = await runEditorRunner(500);
+    expect(r.status, r.output).toBe(0);
+    expect(r.result?.usage).toEqual({ rows: 1, missing: 0, reported: false });
+    expect(r.result?.written).toBe(1);
+    expect(r.output).toContain('прод НЕ принял');
+  }, 90_000);
+});
+
+describe('строка книг из ответа OpenAI-совместимого API', () => {
+  it('модель — из ответа, вход без кэша, кэш отдельно', () => {
+    const row = usageRowFromResponse(
+      { model: 'deepseek-v4-pro', usage: { prompt_tokens: 1000, completion_tokens: 200, prompt_tokens_details: { cached_tokens: 300 } } },
+      'deepseek-chat', 'editor-runner',
+    );
+    expect(row).toEqual({ model: 'deepseek-v4-pro', prompt_tokens: 700, completion_tokens: 200, cache_read_tokens: 300, agent_id: 'editor-runner' });
+  });
+
+  it('модель не названа — запрошенная; кэш не сообщён — null, а не ноль', () => {
+    expect(usageRowFromResponse({ usage: { prompt_tokens: 50, completion_tokens: 10 } }, 'z-ai/glm-5.3', 'a'))
+      .toEqual({ model: 'z-ai/glm-5.3', prompt_tokens: 50, completion_tokens: 10, cache_read_tokens: null, agent_id: 'a' });
+  });
+
+  it('нет usage или он неполон — null, а не строка с нулями', () => {
+    expect(usageRowFromResponse({ choices: [] }, 'm', 'a')).toBeNull();
+    expect(usageRowFromResponse({ usage: { prompt_tokens: 5 } }, 'm', 'a')).toBeNull();
+    expect(usageRowFromResponse(null, 'm', 'a')).toBeNull();
+    expect(usageRowFromResponse('oops', 'm', 'a')).toBeNull();
+  });
+});
+
+describe('строка книг из usage Anthropic', () => {
+  it('ключ anthropic:<модель>, вход без кэша, запись и чтение кэша своими полями', () => {
+    expect(usageRowFromAnthropic(
+      { input_tokens: 820_000, output_tokens: 41_000, cache_read_input_tokens: 30_000, cache_creation_input_tokens: 5_000 },
+      'claude-fable-5-1', 'os-audit',
+    )).toEqual({
+      model: 'anthropic:claude-fable-5-1', prompt_tokens: 820_000, completion_tokens: 41_000,
+      cache_read_tokens: 30_000, cache_creation_tokens: 5_000, agent_id: 'os-audit',
+    });
+    // Ноль кэша — сообщённый ноль, а не «не сообщено».
+    expect(usageRowFromAnthropic({ input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0 }, 'm', 'a'))
+      .toMatchObject({ cache_read_tokens: 0 });
+  });
+
+  it('кэш не сообщён — null, а не ноль; нет входа или выхода — строки нет', () => {
+    expect(usageRowFromAnthropic({ input_tokens: 12, output_tokens: 3, cache_read_input_tokens: null }, 'claude-opus-5-5', 'a'))
+      .toMatchObject({ cache_read_tokens: null, cache_creation_tokens: null });
+    expect(usageRowFromAnthropic({ output_tokens: 3 }, 'm', 'a')).toBeNull();
+    expect(usageRowFromAnthropic({ input_tokens: -1, output_tokens: 3 }, 'm', 'a')).toBeNull();
+    expect(usageRowFromAnthropic(null, 'm', 'a')).toBeNull();
+  });
+
+  it('цена ищется тем же правилом, что у прямого пути решателя', () => {
+    expect(priceLookupIds('anthropic:claude-fable-5-1')).toContain('anthropic/claude-fable-5.1');
+  });
+});
+
+describe('строка одного ответа уходит сразу', () => {
+  const realFetch = globalThis.fetch;
+  const realSecret = process.env.CRON_SECRET;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    if (realSecret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = realSecret;
+    vi.restoreAllMocks();
+  });
+
+  it('ответ без usage — «расход неизвестен» вслух, на прод ничего не уходит', async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await reportUsageNow(null, 'проход')).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(String(err.mock.calls[0]?.[0])).toContain('расход неизвестен');
+  });
+
+  it('строка есть — одна строка на прод с секретом', async () => {
+    process.env.CRON_SECRET = 'test-secret';
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const row = { model: 'm', prompt_tokens: 5, completion_tokens: 1, agent_id: 'os-audit' };
+    expect(await reportUsageNow(row, 'проход')).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://vedarai.ru/api/admin/llm-usage/report');
+    expect(JSON.parse(String(init.body))).toEqual({ rows: [row] });
+  });
+});
+
+// Исполнением: разовые прогоны по маркеру пишут расход сразу после ответа —
+// и тогда, когда дальше прогон падает (пустой ответ, ничего не подтвердилось).
+// Провальный прогон стоит тех же денег, а process.exit отложенную строку теряет.
+const MARKER_PRELOAD = `
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+const ROUTES = JSON.parse(process.env.FAKE_ROUTES);
+globalThis.fetch = async (url, init) => {
+  const u = String(url);
+  if (u === 'https://vedarai.ru/api/admin/llm-usage/report') {
+    const cap = process.env.USAGE_CAPTURE;
+    const prev = existsSync(cap) ? JSON.parse(readFileSync(cap, 'utf-8')) : [];
+    prev.push({ auth: init.headers.Authorization, body: JSON.parse(init.body) });
+    writeFileSync(cap, JSON.stringify(prev));
+    return new Response(JSON.stringify({ ok: true, written: 1 }), { status: 200 });
+  }
+  for (const [prefix, body] of ROUTES) {
+    if (u.startsWith(prefix)) {
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+  }
+  throw new Error('неожиданный адрес ' + u);
+};
+`;
+
+async function runMarkerScript(
+  script: string, args: (dir: string) => string[], routes: Array<[string, unknown]>,
+  env: (dir: string) => Record<string, string>,
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'marker-usage-'));
+  try {
+    const preload = join(dir, 'preload.mjs');
+    const capture = join(dir, 'capture.json');
+    writeFileSync(preload, MARKER_PRELOAD);
+    const child = spawn(process.execPath, ['--import', 'tsx', '--import', preload, script, ...args(dir)], {
+      cwd: ROOT,
+      env: {
+        PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '',
+        CRON_SECRET: 'test-secret', USAGE_CAPTURE: capture, FAKE_ROUTES: JSON.stringify(routes),
+        ...env(dir),
+      },
+    });
+    let output = '';
+    child.stdout.on('data', (d) => { output += String(d); });
+    child.stderr.on('data', (d) => { output += String(d); });
+    const status = await new Promise<number | null>((resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', (code) => resolve(code));
+    });
+    const reports = existsSync(capture)
+      ? (JSON.parse(readFileSync(capture, 'utf-8')) as Array<{ auth: string; body: { rows: unknown[] } }>)
+      : [];
+    return { status, output, reports };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('разовые прогоны по маркеру пишут расход сразу после ответа', () => {
+  it('разбор маршрутов: пустой ответ — прогон красный, расход в книгах', async () => {
+    const r = await runMarkerScript(
+      'scripts/route-analysis-runner.ts',
+      (dir) => {
+        const corpus = join(dir, 'corpus.json');
+        writeFileSync(corpus, JSON.stringify({ routes: [{ id: 'r1', title: 'Тест', description_head: null, description_len: 0 }] }));
+        return [corpus, 'openai/gpt-test'];
+      },
+      [['https://openrouter.ai/', {
+        model: 'openai/gpt-test-answered', choices: [{ message: { content: '' } }],
+        usage: { prompt_tokens: 90_000, completion_tokens: 0 },
+      }]],
+      () => ({ OPENROUTER_API_KEY: 'test-key' }),
+    );
+    expect(r.status, r.output).toBe(1);
+    expect(r.output).toContain('Ответ без содержимого');
+    expect(r.reports).toHaveLength(1);
+    expect(r.reports[0].auth).toBe('Bearer test-secret');
+    expect(r.reports[0].body.rows).toEqual([{
+      model: 'openai/gpt-test-answered', prompt_tokens: 90_000, completion_tokens: 0,
+      cache_read_tokens: null, agent_id: 'route-analysis',
+    }]);
+  }, 90_000);
+
+  it('аудит, проверка сохранённых находок: опровергнуто — прогон красный, расход проверки в книгах', async () => {
+    const r = await runMarkerScript(
+      'scripts/os-audit-runner.ts',
+      () => ['openai/gpt-test'],
+      [['https://openrouter.ai/', {
+        model: 'openai/gpt-test', choices: [{ message: { content: '{"verdict":"refuted","why":"примета не найдена"}' } }],
+        usage: { prompt_tokens: 30_000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 10_000 } },
+      }]],
+      (dir) => {
+        const findings = join(dir, 'findings.json');
+        writeFileSync(findings, JSON.stringify({
+          commit: null, invented: 0, unquoted: 0,
+          good: [{ kind: 'defect', severity: 'low', files: ['CLAUDE.md'], what: 'Тест', evidence: '«Тест»', proposal: '' }],
+        }));
+        return { OPENROUTER_API_KEY: 'test-key', AUDIT_FINDINGS_IN: findings };
+      },
+    );
+    expect(r.status, r.output).toBe(1);
+    expect(r.output).toContain('Ни одной ПОДТВЕРЖДЁННОЙ');
+    expect(r.reports.map((x) => x.body.rows)).toEqual([[{
+      model: 'openai/gpt-test', prompt_tokens: 20_000, completion_tokens: 50,
+      cache_read_tokens: 10_000, agent_id: 'os-audit',
+    }]]);
+  }, 90_000);
+
+  it('подбор источников через DeepSeek: пустой ответ — отказ назван, оплаченный расход в книгах', async () => {
+    const r = await runMarkerScript(
+      'scripts/source-discovery-runner.ts',
+      () => ['deepseek'],
+      [
+        ['https://api.deepseek.com/models', { data: [{ id: 'deepseek-v4-pro' }] }],
+        ['https://api.deepseek.com/v1/chat/completions', {
+          model: 'deepseek-v4-pro', choices: [{ message: { content: '' } }],
+          usage: {
+            prompt_tokens: 3_000, completion_tokens: 8_000, prompt_cache_hit_tokens: 1_000, prompt_cache_miss_tokens: 2_000,
+            completion_tokens_details: { reasoning_tokens: 8_000 },
+          },
+        }],
+      ],
+      () => ({ DEEPSEEK_API_KEY: 'test-key' }),
+    );
+    expect(r.status, r.output).toBe(1);
+    expect(r.output).toContain('пустой ответ');
+    expect(r.reports.map((x) => x.body.rows)).toEqual([[{
+      model: 'deepseek-v4-pro', prompt_tokens: 2_000, completion_tokens: 8_000,
+      cache_read_tokens: 1_000, agent_id: 'source-discovery',
+    }]]);
+  }, 90_000);
+});
+
 describe('сток расхода включается фактами, а не настройкой', () => {
   const SINK = readFileSync(join(ROOT, 'lib/ai/usage-sink.ts'), 'utf-8');
   const PROVIDERS = readFileSync(join(ROOT, 'lib/ai/providers.ts'), 'utf-8');
@@ -218,7 +669,9 @@ describe('недостижимый каталог цен не выдаётся �
     // разбор немоты флагмана в сторону БД, хотя сломан был сток расхода.
     expect(PROVIDERS).toMatch(/function priceCatalogReachable\(\): boolean \{\s*\n\s*return Boolean\(process\.env\.DATABASE_URL\);/);
     const at = PROVIDERS.indexOf('export async function resolveCostUsd');
-    const head = PROVIDERS.slice(at, at + 400);
+    // 600, а не 400: с 06.11 перед запросом стоит строка прямого DeepSeek
+    // (цена его страницы, без каталога) — порядок проверяется тот же.
+    const head = PROVIDERS.slice(at, at + 600);
     expect(head).toContain('if (!priceCatalogReachable()) return fromCostTable(candidates);');
     // Проверка стоит ДО try с запросом, а не внутри.
     expect(head.indexOf('priceCatalogReachable()')).toBeLessThan(head.indexOf('pool.query'));
@@ -783,7 +1236,8 @@ describe('приёмник расхода: кэш подсказок', () => {
     expect(params[4] as number).toBeCloseTo(expected, 10);
     expect(params[5]).toBe('model_catalog');
     expect(params[6]).toBe('claude');
-    expect(params.slice(7)).toEqual([10_000, 100_000]);
+    // Последний параметр — место траты: приём раннера (миграция 1510, суточный стоп его не считает).
+    expect(params.slice(7)).toEqual([10_000, 100_000, 'runner']);
     const body = await res.json() as { written: number; cost_usd_known: number };
     expect(body.written).toBe(1);
     expect(body.cost_usd_known).toBeCloseTo(expected, 6);
@@ -794,11 +1248,23 @@ describe('приёмник расхода: кэш подсказок', () => {
     expect(res.status).toBe(200);
     const [[, params]] = inserts() as Array<[string, unknown[]]>;
     expect(params[4] as number).toBeCloseTo((1000 * IN_PRICE + 200 * OUT_PRICE) / 1e6, 10);
-    expect(params.slice(7)).toEqual([null, null]);
+    expect(params.slice(7)).toEqual([null, null, 'runner']);
   });
 
-  it('кэш у вендора, чьих множителей мы не знаем, — цена неизвестна, а не вход без кэша', async () => {
+  it('чтение кэша у вендора, чьих множителей мы не знаем, — оценка сверху с пометкой, а не вход без кэша', async () => {
+    // Чтение кэша не дороже входа: прочитанное по полной цене входа — граница
+    // сверху, видимая дневному бюджету (ревью 29.10). Прежде здесь была NULL.
     const res = await post([{ model: 'othervendor:some-model', prompt_tokens: 1000, completion_tokens: 200, cache_read_tokens: 5000 }]);
+    expect(res.status).toBe(200);
+    const [[, params]] = inserts() as Array<[string, unknown[]]>;
+    expect(params[4] as number).toBeCloseTo(((1000 + 5000) * IN_PRICE + 200 * OUT_PRICE) / 1e6, 10);
+    expect(params[5]).toBe('model_catalog_cache_upper_bound');
+    const body = await res.json() as { unknown_cost: number };
+    expect(body.unknown_cost).toBe(0);
+  });
+
+  it('запись в кэш у вендора, чьих множителей мы не знаем, — цена неизвестна: граница есть только у чтения', async () => {
+    const res = await post([{ model: 'othervendor:some-model', prompt_tokens: 1000, completion_tokens: 200, cache_creation_tokens: 5000 }]);
     expect(res.status).toBe(200);
     const [[, params]] = inserts() as Array<[string, unknown[]]>;
     expect(params[4]).toBeNull();

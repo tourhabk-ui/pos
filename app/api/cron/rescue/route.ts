@@ -13,11 +13,13 @@ import { runRescueScan } from '@/lib/agents/evo/rescue-agent';
 import { logAgentRun } from '@/lib/agents/run-logger';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
+import { withSpendAgent } from '@/lib/ai/usage-context';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
+  return withSpendAgent('rescue', async () => {
   const secret = getCronSecret(request);
 
   const cronSecret = process.env.CRON_SECRET;
@@ -51,6 +53,11 @@ export async function GET(request: NextRequest) {
         : 'success',
       started_at: startedAt,
       duration_ms: Date.now() - startedAt.getTime(),
+      // Мера работы (перепись пользы агентов, 05.11): проверено — сколько
+      // проверок отработало, создано — сколько тревог собрано, без строк
+      // «проверка не отработала» (они уже в errors_count).
+      items_processed: result.checks_total - failed.length,
+      items_created: result.alerts.filter(a => a.type !== 'check_failed').length,
       errors_count: failed.length,
       error_msg: failed.length > 0 ? `проверки не отработали: ${failed.join('; ')}` : undefined,
       metadata: result as unknown as Record<string, unknown>,
@@ -72,4 +79,5 @@ export async function GET(request: NextRequest) {
       { status: 500 },
     );
   }
+  });
 }

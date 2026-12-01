@@ -7,13 +7,20 @@
  * который как route-handler исполняется на запросе). Теперь XML отдаёт
  * app/sitemap.xml/route.ts с force-dynamic — тем же паттерном, что llms.txt.
  */
+import { placeInSitemap, routeInSitemap } from '@/lib/seo/h1-templates';
+import { NEW_LANDINGS, LANDINGS, LANDING_CANONICAL } from '@/lib/landings/landings';
+import { FISH_TEXT_REVISION } from '@/lib/fish/fish-sources';
+import { FISH_PAGE_DATE } from '@/lib/seo/fish-page';
+import { PARK_HUB_TEXT_REVISION } from '@/lib/parks/park-hub';
 import { tourPath } from '@/lib/tours/tour-url';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { partnerSitemapRows } from '@/lib/seo/partner-sitemap';
 import { MetadataRoute } from 'next';
 import { pool } from '@/lib/db-pool';
 import { carrierPagePath } from '@/lib/transfers/charter-format';
 import { rentalPagePath } from '@/lib/rental/rental-format';
 import { HAS_ACTIVE_RENTAL_OFFERS_SQL } from '@/lib/rental/rental';
+import { rentalOnSite } from '@/lib/rental/site-pause';
 import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { publicGuideWhere } from '@/lib/guides/visibility';
 import { getCatalogPages } from '@/lib/routes/catalog-sitemap';
@@ -21,10 +28,12 @@ import { PLAN_PRESETS, planLastModified, plansHubLastModified } from '@/lib/plan
 import { NOT_MERGED } from '@/lib/places/aliases';
 import { FISH_SPECIES } from '@/lib/fish-species';
 import { CHRONICLE_ARTICLES } from '@/lib/chronicle/articles';
+import { isArticleIndexable } from '@/lib/articles/noindex';
 import { DEFAULT_WEATHER_SLUG, WEATHER_PLACES, weatherPlaceHref } from '@/lib/weather/places';
-import { zhPageUrls } from '@/lib/zh/pages';
+import { ZH_STATIC_REVISION, zhPageUrls } from '@/lib/zh/pages';
 import { QUERY_LANDINGS } from '@/lib/seo/query-landings';
-import { loadZhDetailEntries } from '@/lib/zh/content';
+import { loadZhDetailEntries, ZhTranslationsUnread } from '@/lib/zh/content';
+import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 const BASE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -79,42 +88,65 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Safety-кластер — уникальный контент ниши (аудит 01.08): регистрация
     // МЧС, связь в поле, правила природы. Страницы существовали, но в
     // sitemap не попали и для поиска не существовали.
-    { url: `${BASE}/register`,             lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.85 },
+    // /register — noindex с 21.11 (спецификация Сыщика): в sitemap не идёт.
     { url: `${BASE}/safety/communication`, lastModified: new Date('2026-07-31'), changeFrequency: 'monthly', priority: 0.75 },
     // Памятка перед поездкой (30.09): факты — импортом из справочников МЧС, парка, SOS.
     { url: `${BASE}/prepare`,             lastModified: new Date('2026-09-30'), changeFrequency: 'monthly', priority: 0.8 },
     // Сводка дня (аудит 01.10): живая, на неё ведут двадцать три страницы, а в
     // sitemap её не было. Собирается на каждый запрос (force-dynamic), поэтому
-    // дата — сегодняшняя. /emergency сюда НЕ внесена намеренно: сторож
-    // mobile-two-taps требует у каждой страницы sitemap ссылку в меню, а
-    // страница SOS открывается кнопкой в шапке — вторая дорога к тому же
-    // действию расходилась бы с ней поведением (§2, #887).
+    // дата — сегодняшняя.
     { url: `${BASE}/svodka`,               lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.85 },
+    // Экстренная помощь: в карте сайта только /sos (канон). Статический
+    // /emergency — офлайн-шлюз без React, noindex, из sitemap убран (аудит 24.11).
+    // Страница жива: кнопка SOS в офлайне и пункт «Экстренные номера» в /menu
+    // ведут сюда. /sos/relay — приём QR, noindex, в sitemap не идёт.
+    { url: `${BASE}/sos`,                  lastModified: new Date('2026-11-23'), changeFrequency: 'monthly', priority: 0.8 },
     // Погода (08.10): страница края и страницы мест — из одного списка
     // lib/weather/places, sitemap не разъезжается с роутом.
     { url: `${BASE}/weather`,              lastModified: new Date(),  changeFrequency: 'hourly',  priority: 0.85 },
     ...WEATHER_PLACES.filter((p) => p.slug !== DEFAULT_WEATHER_SLUG).map((p) => ({
       url: `${BASE}${weatherPlaceHref(p)}`, lastModified: new Date(), changeFrequency: 'hourly' as const, priority: 0.75,
     })),
+    // Табло аэропорта Елизово (29.10): задержки и отмены, меняется за минуты.
+    { url: `${BASE}/flights`,              lastModified: new Date(),  changeFrequency: 'hourly',  priority: 0.6 },
     { url: `${BASE}/eco`,                  lastModified: new Date('2026-08-01'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${BASE}/planner`,              lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.8 },
+    // /planner с 14.11 открывается только после входа (слово владельца «6-3»):
+    // поисковику там экран входа, и в карте сайта страницы нет. Готовые планы
+    // для поиска — /plans/<slug>.
     // Человекочитаемый первоисточник о MCP-сервере: поисковые AI-ответы читают
     // HTML, а не JSON-манифест (диагноз 15.08 — Алиса галлюцинировала «MCP нет»).
     { url: `${BASE}/mcp`,                  lastModified: new Date('2026-08-15'), changeFrequency: 'monthly', priority: 0.7 },
+    // Журнал 21.11: /kuzmich открывается из Google, robots index, follow,
+    // в карте сайта страницы не было. Достижима с таб-бара (mobile-two-taps).
+    { url: `${BASE}/kuzmich`,              lastModified: new Date('2026-11-21'), changeFrequency: 'weekly',  priority: 0.7 },
+    // Текст о Кузьмиче уехал с чата на свою страницу (слово владельца 28.11).
+    { url: `${BASE}/o-kuzmiche`,           lastModified: new Date('2026-11-28'), changeFrequency: 'monthly', priority: 0.6 },
     // Китайский HTML-вход (12.10): поисковики КНР индексируют HTML, а не llms.txt.
     // Список китайских страниц один — lib/zh/pages (аудит 15.10, CN-quick): тот
     // же читает пинг IndexNow, и новая /zh/<…> не разъедется между ними.
     ...zhPageUrls(BASE).map((url) => ({
-      url, lastModified: new Date('2026-10-12'), changeFrequency: 'monthly' as const, priority: 0.7,
+      url, lastModified: new Date(ZH_STATIC_REVISION), changeFrequency: 'monthly' as const, priority: 0.7,
     })),
     // Посадочные под запросы туристов (17.10); китайские — выше, через zhPageUrls.
+    // Дата посадочной — дата её туров (ниже, после чтения секций), а не
+    // «сейчас»: `new Date()` говорил поисковику «изменено» на каждом запросе
+    // карты (задача индексации, 19.11).
     ...QUERY_LANDINGS.filter((l) => l.lang !== 'zh-CN').map((l) => ({
-      url: `${BASE}${l.path}`, lastModified: new Date(), changeFrequency: 'daily' as const, priority: 0.8,
+      url: `${BASE}${l.path}`, changeFrequency: 'daily' as const, priority: 0.8,
     })),
     // Программатик-страницы готовых планов («Мой план 2.0», A-1): пресеты из
     // lib/plans/presets — единственный источник, sitemap не разъезжается с роутом.
     // Дата — ревизия текста плана (кластер или общая PLANS_TEXT_REVISION), а не
     // STABLE: константа июня говорила поисковику «не менялось четыре месяца».
+    // Две страницы, посчитанные из базы (разбор видимости в ответах ИИ, 19.11).
+    { url: `${BASE}/skolko-stoit-poezdka-na-kamchatku`, lastModified: new Date(), changeFrequency: 'daily', priority: 0.8 },
+    // Справка о разрешениях (#3566 п.5): факты — справочник lib/safety/park-permit.
+    { url: `${BASE}/razreshenie-na-poseshchenie`, lastModified: new Date(), changeFrequency: 'weekly', priority: 0.7 },
+    { url: `${BASE}/kogda-ehat-na-kamchatku`, lastModified: new Date(), changeFrequency: 'daily', priority: 0.8 },
+    // Посадочные Сыщика (20.11, lib/landings): lastmod — дата ревизии текста.
+    ...NEW_LANDINGS.map((l) => ({
+      url: `${BASE}${l.path}`, lastModified: new Date(`${l.date}T00:00:00Z`), changeFrequency: 'monthly' as const, priority: 0.7,
+    })),
     { url: `${BASE}/plans`,                lastModified: plansHubLastModified(), changeFrequency: 'weekly', priority: 0.85 },
     ...PLAN_PRESETS.map((p) => ({
       url: `${BASE}/plans/${p.slug}`, lastModified: planLastModified(p), changeFrequency: 'weekly' as const, priority: 0.8,
@@ -124,9 +156,10 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Посадочная «Рыбалка» из шапки сайта (открыта для индекса 29.09) и
     // справочник рыб — страницы были, в sitemap их не было (аудит SEO 29.09, Н9).
     { url: `${BASE}/hub/fishing`,          lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.85 },
-    { url: `${BASE}/fish`,                 lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.7 },
+    // Дата ревизии текста справочника — та же, что Article.dateModified (Сыщик 21.11).
+    { url: `${BASE}/fish`,                 lastModified: new Date(`${FISH_PAGE_DATE}T00:00:00Z`), changeFrequency: 'monthly', priority: 0.7 },
     ...FISH_SPECIES.map((f) => ({
-      url: `${BASE}/fish/${f.id}`, lastModified: STABLE, changeFrequency: 'monthly' as const, priority: 0.6,
+      url: `${BASE}/fish/${f.id}`, lastModified: new Date(`${FISH_TEXT_REVISION}T00:00:00Z`), changeFrequency: 'monthly' as const, priority: 0.6,
     })),
     // Летопись Камчатки (03.10): оглавление и статьи; дата — последней сверки с источниками.
     { url: `${BASE}/letopis`,              lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.6 },
@@ -139,6 +172,12 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // Аренда автомобилей: машина без водителя за сутки (23.10, схема 1317).
     { url: `${BASE}/car-rental`,           lastModified: new Date('2026-10-23'), changeFrequency: 'daily', priority: 0.6 },
     { url: `${BASE}/collections`,          lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.75 },
+    // Список охраняемых территорий (аудит 20.11: /park отвечал 404) — дата
+    // ниже, по самой поздней правке карточек парков.
+    { url: `${BASE}/park`,                 changeFrequency: 'monthly', priority: 0.75 },
+    // Календарь туров (аудит 20.11): страница была в меню, но не в карте.
+    // Даты выездов — живые из каталога; дата — по турам, ниже.
+    { url: `${BASE}/calendar`,             changeFrequency: 'daily',   priority: 0.6 },
     { url: `${BASE}/trending`,             lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.7 },
     { url: `${BASE}/blog`,                 lastModified: new Date(),  changeFrequency: 'daily',   priority: 0.75 },
     // Раздел статей (11.08): двадцать шесть текстов о природе и крае, до
@@ -146,7 +185,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     // раздел для поиска не существует — ровно так уже пропали туры (08.08).
     { url: `${BASE}/articles`,             lastModified: new Date(),  changeFrequency: 'weekly',  priority: 0.75 },
     { url: `${BASE}/guides`,               lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.75 },
-    { url: `${BASE}/ai-tools`,             lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.7 },
+    { url: `${BASE}/prilozheniya`,         lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.7 },
     { url: `${BASE}/about`,                lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.7 },
     { url: `${BASE}/partners`,             lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.6 },
     { url: `${BASE}/operators`,            lastModified: STABLE,      changeFrequency: 'weekly',  priority: 0.7 },
@@ -160,6 +199,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     { url: `${BASE}/legal/privacy`,        lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.4 },
     { url: `${BASE}/legal/terms`,          lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.4 },
     { url: `${BASE}/legal/offer`,          lastModified: STABLE,      changeFrequency: 'monthly', priority: 0.4 },
+    // Английские переводы en/legal закрыты noindex (24.11): оригинал русский,
+    // в карту сайта не идут. Пара hreflang на страницах сохраняется.
   ];
 
   // Категории и зонные срезы каталога — динамически, только живые (≥3
@@ -197,7 +238,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
       ORDER BY updated_at DESC
       LIMIT 2000
     `);
-    placesPages = rows.map(row => ({
+    // Смотровые с каноникалом на родителя и noindex — не в sitemap (Сыщик 21.11).
+    placesPages = rows.filter((row) => placeInSitemap(row.slug)).map(row => ({
       url: `${BASE}/places/${row.slug ?? row.ark_id}`,
       lastModified: row.updated_at,
       changeFrequency: 'weekly' as const,
@@ -210,15 +252,20 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
   // Страницы статей (11.08). Оглавление без страниц — половина работы:
   // обходчик увидел бы раздел и ни одного текста в нём.
   let articlePages: MetadataRoute.Sitemap = [];
+  let articlesUnread = false;
   try {
-    const { rows } = await pool.query<{ slug: string; updated_at: Date }>(`
-      SELECT slug, updated_at
+    const { rows } = await pool.query<{ slug: string; updated_at: Date; source_url: string | null }>(`
+      SELECT slug, updated_at, source_url
       FROM articles
       WHERE is_visible = TRUE
       ORDER BY updated_at DESC
       LIMIT 500
     `);
-    articlePages = rows.map((row) => ({
+    // Копии источника (noindex, аудит 20.11) в карту не идут: slug в списке
+    // lib/articles/noindex или источник — kamchatkaland.ru. Переписанные
+    // (миграция 1471) возвращаются с lastmod = updated_at записи.
+    // Статья с canonical на посадочную (LANDING_CANONICAL) в карту не идёт.
+    articlePages = rows.filter((row) => isArticleIndexable(row.slug, row.source_url) && !LANDING_CANONICAL[`/articles/${row.slug}`]).map((row) => ({
       url: `${BASE}/articles/${row.slug}`,
       lastModified: row.updated_at,
       changeFrequency: 'monthly' as const,
@@ -226,6 +273,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     }));
   } catch (e) {
     // Без статей, а не выдуманный список адресов — но отказ виден.
+    articlesUnread = true;
     fail('статьи', e);
   }
 
@@ -255,7 +303,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
       LIMIT 2000
     `);
 
-    routePages = rows.map(row => ({
+    // Маршрут с canonical на посадочную (LANDING_CANONICAL) sitemap не предлагает.
+    routePages = rows.filter(row => !LANDING_CANONICAL[`/routes/${row.slug ?? row.id}`] && routeInSitemap(row.slug)).map(row => ({
       url: `${BASE}/routes/${row.slug ?? row.id}`,
       lastModified: row.updated_at,
       changeFrequency: 'weekly' as const,
@@ -346,17 +395,13 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     fail('подборки', e);
   }
 
-  // Профили операторов /operators/[slug]
+  // Профили операторов и гидов с турами /operators/[slug]. Правило — в
+  // lib/seo/partner-sitemap (09.11): страница открывается только при
+  // is_public (без него sitemap раздавал 404, Н9); гид — с туром на витрине;
+  // тестовый стенд — никогда.
   let operatorPages: MetadataRoute.Sitemap = [];
   try {
-    const { rows } = await pool.query<{ slug: string; updated_at: Date }>(
-      `SELECT slug, updated_at FROM partners
-       WHERE category = 'operator' AND slug IS NOT NULL
-         -- Страница оператора открывается только при is_public; без этого
-         -- условия sitemap раздавал адреса, отвечающие 404 (Н9).
-         AND is_public = TRUE
-       ORDER BY updated_at DESC LIMIT 200`
-    );
+    const rows = await partnerSitemapRows(pool);
     operatorPages = rows.map(row => ({
       url: `${BASE}/operators/${row.slug}`,
       lastModified: row.updated_at,
@@ -376,7 +421,7 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
   try {
     const { rows } = await pool.query<{ slug: string; updated_at: Date }>(
       `SELECT slug, updated_at FROM partners
-       WHERE category = 'transfer' AND slug IS NOT NULL AND is_public = TRUE
+       WHERE category = 'transfer' AND slug IS NOT NULL AND ${publicPartnerSql('')}
        ORDER BY updated_at DESC LIMIT 200`
     );
     carrierPages = rows.map(row => ({
@@ -396,11 +441,13 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
   try {
     const { rows } = await pool.query<{ slug: string; updated_at: Date }>(
       `SELECT p.slug, p.updated_at FROM partners p
-       WHERE p.slug IS NOT NULL AND p.is_public = TRUE
+       WHERE p.slug IS NOT NULL AND ${publicPartnerSql('p')}
          AND ${HAS_ACTIVE_RENTAL_OFFERS_SQL('p')}
        ORDER BY p.updated_at DESC LIMIT 200`
     );
-    rentalPages = rows.map(row => ({
+    // Прокатчик под паузой (lib/rental/site-pause) в sitemap не стоит: его
+    // страница открывается только по прямой ссылке из MCP и A2A.
+    rentalPages = rentalOnSite(rows).shown.map(row => ({
       url: `${BASE}${rentalPagePath(row.slug)}`,
       lastModified: row.updated_at,
       changeFrequency: 'weekly' as const,
@@ -429,16 +476,15 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     fail('парки', e);
   }
 
-  // Китайские конспекты туров и мест (аудит 15.10, CN-pages): только с
-  // переводом, сделанным с нынешнего текста (lib/zh/content). Страница без
-  // перевода открывается, но в sitemap не идёт: китайский поиск получил бы
-  // русский текст под китайским адресом. Адреса собирает тот же zhPageUrls,
-  // что у пинга IndexNow; lastmod — дата перевода.
+  // Китайские страницы из базы. Туры — все живые (китайские факты, не
+  // дожидаясь перевода прозы). Места — только со свежим переводом: иначе под
+  // китайским адресом был бы русский текст. Переводы не прочитались — туры
+  // остаются (они от таблицы не зависят), места не выдаются за «переводов нет».
+  // Адреса собирает тот же zhPageUrls, что у пинга IndexNow.
   let zhDetailPages: MetadataRoute.Sitemap = [];
-  try {
-    const detail = await loadZhDetailEntries();
+  const zhDetailToPages = (detail: { path: string; lastModified: Date | null }[]): MetadataRoute.Sitemap => {
     const lastmod = new Map(detail.map((d) => [`${BASE}${d.path}`, d.lastModified]));
-    zhDetailPages = zhPageUrls(BASE, detail.map((d) => d.path))
+    return zhPageUrls(BASE, detail.map((d) => d.path))
       .filter((url) => lastmod.has(url))
       .map((url) => ({
         url,
@@ -446,14 +492,25 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
         changeFrequency: 'weekly' as const,
         priority: 0.6,
       }));
+  };
+  try {
+    zhDetailPages = zhDetailToPages(await loadZhDetailEntries());
   } catch (e) {
-    fail('китайские страницы', e);
+    if (e instanceof ZhTranslationsUnread) {
+      fail('переводы китайских мест', e);
+      zhDetailPages = zhDetailToPages(e.tours);
+    } else {
+      fail('китайские страницы', e);
+    }
   }
 
   // Пустой раздел жилья — тонкая страница с обещанием «реальных цен»: пока нет
   // ни одного опубликованного объекта, в sitemap её не предлагаем (Н9).
   const staticLive = staticPages
     .filter((p) => accommodationPages.length > 0 || p.url !== `${BASE}/accommodations`)
+    // Оглавление статей закрыто noindex, пока в индексе нет ни одной статьи
+    // (lib/articles/noindex). Секция не прочиталась — оглавление остаётся.
+    .filter((p) => articlePages.length > 0 || articlesUnread || p.url !== `${BASE}/articles`)
     .filter((p) => publicGuides !== 0 || p.url !== `${BASE}/guides`);
 
   // Страница-список меняется, когда меняется её содержимое. `new Date()` у
@@ -468,11 +525,38 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     [`${BASE}/accommodations`, accommodationPages],
     [`${BASE}/collections`, collectionPages],
     [`${BASE}/operators`, operatorPages],
+    [`${BASE}/articles`, articlePages],
+    [`${BASE}/park`, parkPages],
+    [`${BASE}/calendar`, marketplacePages],
   ];
   for (const [url, section] of listOf) {
     const at = latestModified(section);
     const page = staticLive.find((e) => e.url === url);
     if (at && page) page.lastModified = at;
+  }
+  // Хаб /park: вводный текст (21.11) — тоже правка страницы; дата — позднейшая
+  // из записей парков и ревизии текста.
+  {
+    const hub = staticLive.find((e) => e.url === `${BASE}/park`);
+    const rev = new Date(`${PARK_HUB_TEXT_REVISION}T00:00:00Z`);
+    if (hub && (!hub.lastModified || new Date(hub.lastModified) < rev)) hub.lastModified = rev;
+  }
+  // Посадочные под запросы — списки туров (и одна — перевозчиков). Дата — самое
+  // позднее изменение туров и перевозчиков; не прочиталось ничего — даты нет
+  // вовсе: «не знаю» честнее, чем «изменено сейчас» (§4.0).
+  const landingAt = latestModified([...marketplacePages, ...carrierPages]);
+  if (landingAt) {
+    const landingUrls = new Set(QUERY_LANDINGS.map((l) => `${BASE}${l.path}`));
+    for (const page of staticLive) if (landingUrls.has(page.url)) page.lastModified = landingAt;
+  }
+  // Апгрейды посадочных Сыщика (страница жила раньше, текст — посадочной):
+  // lastmod — дата ревизии текста, та же, что Article.dateModified на странице
+  // (Сыщик 21.11: у /dolina-gejzerov-ekskursiya стояла дата туров, у Паратунки —
+  // дата записи места).
+  const upgradeAt = new Map(LANDINGS.filter((l) => l.type === 'upgrade').map((l) => [`${BASE}${l.path}`, new Date(`${l.date}T00:00:00Z`)]));
+  for (const page of [...staticLive, ...placesPages]) {
+    const at = upgradeAt.get(page.url);
+    if (at) page.lastModified = at;
   }
 
   const entries: MetadataRoute.Sitemap = [

@@ -4,18 +4,17 @@ import Link from 'next/link';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { ChevronRight, MapPin, ShieldCheck, BadgeCheck, Fish, Home, Calendar, Users, Star, Shield, Phone, Send } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
-import { Footer } from '@/components/layout/Footer';
 import { OperatorRating } from '@/components/operator/OperatorRating';
 import { query } from '@/lib/database';
 import type { OperatorProfileRow, OperatorPageTourRow } from '@/lib/types/db-rows';
 import { ACTIVE_CONSENT_JSON_SQL, parseActiveConsent } from '@/lib/partners/material-consent';
-import { publicTourSql } from '@/lib/tours/public-visibility';
+import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { priceUnitLabel } from '@/lib/tours/labels';
 import {
   extractServices, extractFeatures, extractContacts, extractFaq,
   extractGallery, extractLegalInfo,
 } from '@/lib/operators/profile-parse';
-import { TOUR_PHOTO_POSITION } from '@/lib/tours/photo-focus';
+import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { operatorMetaDescription } from '@/lib/seo/operator-meta';
@@ -28,6 +27,7 @@ import { OperatorLegalInfo } from '@/components/operator/OperatorLegalInfo';
 import { OperatorLeadForm } from '@/components/operators/OperatorLeadForm';
 import { carrierPagePath } from '@/lib/transfers/charter-format';
 import { rentalPagePath } from '@/lib/rental/rental-format';
+import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,7 +78,7 @@ async function getOperatorProfile(slug: string): Promise<OperatorProfileRow | nu
             created_at::text,
             ${ACTIVE_CONSENT_JSON_SQL('partners')} AS materials_consent
      FROM partners
-     WHERE slug = ANY($1) AND is_public = TRUE
+     WHERE slug = ANY($1) AND ${publicPartnerSql('')}
      ORDER BY CASE
        WHEN slug = $2 THEN 0
        WHEN slug = 'kamchatskaya-rybalka' THEN 1
@@ -95,8 +95,10 @@ async function getOperatorProfile(slug: string): Promise<OperatorProfileRow | nu
 /**
  * Туры оператора на витрине. До 29.09 страница оператора не показывала его
  * туров вовсе: турист видел описание базы и цены «от», но дойти отсюда до
- * брони было нельзя. Шлюз витрины — общий (`publicTourSql`): черновик и
- * снятый с витрины тур здесь не появляются.
+ * брони было нельзя. Шлюз — прямой ссылки (`tourOpenByLinkSql`): черновик и
+ * снятый с витрины тур здесь не появляются. Компания на паузе (23.11,
+ * lib/operators/site-pause) из списка /operators убрана, но её страница по
+ * ссылке открывается со своими турами: это её витрина, не общая.
  */
 async function getOperatorTours(operatorId: string): Promise<OperatorPageTourRow[]> {
   const result = await query<OperatorPageTourRow>(
@@ -107,7 +109,7 @@ async function getOperatorTours(operatorId: string): Promise<OperatorPageTourRow
             to_char(ot.season_end, 'DD.MM.YYYY') AS season_end,
             ot.photos, ot.tour_image
        FROM operator_tours ot
-      WHERE ot.operator_id::text = $1::text AND ${publicTourSql('ot')}
+      WHERE ot.operator_id::text = $1::text AND ${tourOpenByLinkSql('ot')}
       ORDER BY (ot.pinned_at IS NULL), ot.pinned_at, ot.season_start NULLS LAST, ot.id`,
     [operatorId]
   );
@@ -282,7 +284,7 @@ export default async function OperatorProfilePage(
               <div>
                 <div className="relative w-full h-64 sm:h-80 rounded-lg overflow-hidden bg-[var(--bg-hover)] border border-[var(--border)]">
                   {heroImage ? (
-                    <Image src={heroImage} alt={profile.name} fill className="object-cover" style={{ objectPosition: TOUR_PHOTO_POSITION }} sizes="(max-width: 1024px) 100vw, 50vw" priority />
+                    <Image src={heroImage} alt={profile.name} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(heroImage) }} sizes="(max-width: 1024px) 100vw, 50vw" priority />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)]">
                       <MapPin className="w-10 h-10" />
@@ -323,7 +325,7 @@ export default async function OperatorProfilePage(
                       <Link href={tourPath(t)} className="flex flex-col flex-1">
                         {img && (
                           <div className="relative h-36">
-                            <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: TOUR_PHOTO_POSITION }} sizes="(max-width: 640px) 100vw, 33vw" />
+                            <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 640px) 100vw, 33vw" />
                           </div>
                         )}
                         <div className="p-4 pb-2 space-y-1.5 flex-1">
@@ -489,7 +491,6 @@ export default async function OperatorProfilePage(
 
         </div>
       </main>
-      <Footer />
     </div>
   );
 }

@@ -27,6 +27,20 @@ import VisitsBreakdown from './_VisitsBreakdown';
 type Range = 'today' | 'yesterday' | '7d' | '30d';
 type Selection = { range: Range } | { date: string };
 
+/**
+ * Строка «все заявки» рядом с воронкой туров (#3951). Ноль и «не сосчитано»
+ * — разные слова (§4.0). Виды кроме брони тура пишутся с выката #3951:
+ * окно раньше показывает только брони тура.
+ */
+export function AllRequestsLine({ n }: { n: number | null }) {
+  return (
+    <p className="text-xs text-[var(--text-secondary)]">
+      Все заявки за окно, всех видов: <b>{n === null ? 'не сосчитано' : n.toLocaleString('ru-RU')}</b>
+      {' '}— брони туров и заявки на жильё, подбор, поездку, машину, прокат и места, без ваших и тестовых. Виды кроме брони тура считаются с того дня, как учёт заработал (дата — в сводке суток).
+    </p>
+  );
+}
+
 interface Counts {
   visits: number | null; tour_views: number | null; booking_starts: number | null;
   leads: number | null; bookings: number | null; paid: number | null;
@@ -37,11 +51,21 @@ interface Report {
     partial: boolean; visitor_unit: 'people' | 'visitor_days';
   };
   counts: Counts;
+  /**
+   * Все заявки всех видов за окно (#3951): брони тура и записанные заявки
+   * жилья, подбора, поездки, машины, проката и мест. null — замер не удался;
+   * нет поля — прежний ответ.
+   */
+  all_requests?: number | null;
   bot_views: number | null;
+  /** Люди — в counts.visits. Рядом: боты, свои, ИИ. null — замер не удался. */
+  visit_aside?: { bots: number; selfs: number; ai: number } | null;
   verdict: { title: string; severity: string; suggestion: string } | null;
   verdict_state: 'unknown' | 'broken_link' | 'insufficient_sample' | 'no_broken_link';
   unknown_inputs: string[];
   insufficient_sample: string | null;
+  /** Принимает ли Ведар оплату сейчас; нет поля — прежний ответ, о приёме не сказано. */
+  payments_accepted?: boolean;
   failed_measures: Array<{ measure: string; error: string | null }>;
   liveness: {
     views_last_at: string | null; views_rows_total: number | null;
@@ -54,6 +78,14 @@ interface Report {
   leads_by_source?: Array<{ source: string; n: number }> | null;
   bookings_by_status: Array<{ booking_status: string | null; n: number }> | null;
 }
+/**
+ * Почему оплат нет, когда Ведар оплату не принимает (решение владельца 05.10).
+ * Без этой строки «оплат 0» под словами «сломанного звена не видно» читается
+ * как недосмотр, а прежде судья воронки называл его поломкой платёжного пути.
+ */
+export const PAYMENTS_OFF_NOTE =
+  'Оплату Ведар сейчас не принимает (решение владельца 05.10): туристы платят исполнителю напрямую, поэтому оплат здесь нет, и звено «бронь → оплата» не судится.';
+
 interface DayRow extends Counts { date: string; partial: boolean }
 interface Payload {
   generated_at: string;
@@ -140,7 +172,7 @@ export default function FunnelWindow() {
     { key: 'booking_starts', label: 'Начали бронь', hint: 'первое касание формы' },
     { key: 'leads', label: 'Заявки', hint: 'оставили контакт' },
     { key: 'bookings', label: 'Брони', hint: 'создано в системе' },
-    { key: 'paid', label: 'Оплаты', hint: 'оплачено' },
+    { key: 'paid', label: 'Оплаты', hint: r.payments_accepted === false ? 'приём через Ведар выключен' : 'оплачено' },
   ] : [];
 
   return (
@@ -234,6 +266,13 @@ export default function FunnelWindow() {
                     {num(v)}
                   </p>
                   <p className="text-[10px] text-[var(--text-muted)]">{s.hint}</p>
+                  {s.key === 'visits' && (
+                    <p className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                      {r.visit_aside
+                        ? `боты: ${r.visit_aside.bots.toLocaleString('ru-RU')}, свои: ${r.visit_aside.selfs.toLocaleString('ru-RU')}`
+                        : 'боты и свои: не сосчитано'}
+                    </p>
+                  )}
                 </>
               );
               if (s.key === 'visits') {
@@ -261,6 +300,7 @@ export default function FunnelWindow() {
           {visitsOpen && <VisitsBreakdown query={query} onClose={() => setVisitsOpen(false)} />}
 
           <div className="mt-3 space-y-1">
+            {r.all_requests !== undefined && <AllRequestsLine n={r.all_requests} />}
             <p className="text-xs text-[var(--text-secondary)]">
               {r.verdict_state === 'broken_link' && r.verdict
                 ? `${r.verdict.title}. ${r.verdict.suggestion}`
@@ -268,9 +308,10 @@ export default function FunnelWindow() {
                   ? `Оценка воронки: ${(r.insufficient_sample ?? 'наблюдений слишком мало, чтобы судить').replace(/[.\s]+$/, '')}.${r.window.kind === 'day' ? ' На одних сутках это обычное дело — смотрите неделю.' : ''}`
                   : r.verdict_state === 'unknown'
                     ? `Не смог оценить воронку: не сосчитано ${r.unknown_inputs.join(', ')}.`
-                    : `Сломанного звена не видно. За окно: заявок ${num(r.counts.leads)}, броней ${num(r.counts.bookings)}, оплат ${num(r.counts.paid)}${(r.counts.bookings ?? 0) === 0 ? ' — до брони в системе поток пока не дошёл' : ''}.`}
+                    : `Сломанного звена не видно. За окно: заявок ${num(r.counts.leads)}, броней ${num(r.counts.bookings)}, оплат ${num(r.counts.paid)}${(r.counts.bookings ?? 0) === 0 ? ' — до брони в системе поток пока не дошёл' : ''}.${r.payments_accepted === false ? ` ${PAYMENTS_OFF_NOTE}` : ''}`}
             </p>
             <p className="text-[11px] text-[var(--text-muted)]">
+              ИИ, исполнившие скрипт: {r.visit_aside ? r.visit_aside.ai.toLocaleString('ru-RU') : 'не сосчитано'} (обходчики ИИ скрипт не исполняют, их здесь не видно).{' '}
               {r.bot_views !== null && `Краулеры: ${r.bot_views.toLocaleString('ru-RU')} просмотров — в цифры выше не входят. `}
               Последний просмотр записан: {fmtKamchatka(r.liveness.views_last_at) ?? 'нет данных'}
               {'; '}

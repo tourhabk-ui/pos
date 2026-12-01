@@ -4,8 +4,9 @@
  *
  * ── Откуда номер ──────────────────────────────────────────────────────────
  *
- * Счётчик 113581440 — вставка владельца 09.10 (сниппет с Вебвизором,
- * картой кликов, электронной коммерцией через `dataLayer`, `ssr:true`).
+ * Счётчик 114292233 создан 2026-11-17 через API после удаления старого
+ * 113581440 (сниппет с Вебвизором, картой кликов, электронной коммерцией
+ * через `dataLayer`, `ssr:true`).
  * Номер — константа, а не переменная окружения: он публичен по определению
  * (стоит в HTML каждой страницы), а константа в коде — факт с
  * производителем (§10.09). До этого номер жил в двух местах с разными
@@ -38,10 +39,11 @@ declare global {
   }
 }
 
-/** Номер счётчика — вставка владельца 09.10. */
-export const METRIKA_ID = 113581440;
+/** Номер счётчика 114292233 — создан 2026-11-17 через API после удаления 113581440. */
+export const METRIKA_ID = 114292233;
 
-export const METRIKA_TAG_URL = 'https://mc.yandex.ru/metrika/tag.js';
+/** URL загрузчика — как в сниппете кабинета; номер из константы, чтобы не разъехаться. */
+export const METRIKA_TAG_URL = `https://mc.yandex.ru/metrika/tag.js?id=${METRIKA_ID}`;
 
 /**
  * Опции инициализации — ровно те, что в сниппете владельца. `referrer` и
@@ -74,13 +76,30 @@ export const METRIKA_EXCLUDED_PREFIXES: ReadonlyArray<{ prefix: string; reason: 
   { prefix: '/field-check', reason: 'полевая проверка маршрутов: офлайн-контур' },
   { prefix: '/team', reason: 'приглашение в команду оператора: в адресе одноразовый ключ, по которому входят в кабинет' },
   { prefix: '/partner-consent', reason: 'согласие партнёра на материалы: в адресе одноразовый ключ, по которому подписывают, и поля имени и должности подписанта' },
+  { prefix: '/request-status', reason: 'страница заявки: в адресе ключ статуса, по которому читают и пишут переписку с адресатом заявки (1350), а на экране — сами сообщения людей' },
+  { prefix: '/vote', reason: 'голосование группы (#3744): в адресе токен — ключ к поездке и голосам; на экране название поездки, даты и дни' },
+  { prefix: '/confirm', reason: 'отправка заявки, подготовленной ИИ-агентом (#3399): в адресе токен, по которому заявку отправляют, на экране — имя, телефон и черновик заявки' },
+  { prefix: '/seat-request', reason: 'ответ оператора на запрос мест: в адресе ключ `?k=`, по которому отвечают за оператора (lib/seat-requests/service), а Метрика получает адрес целиком' },
+];
+
+/**
+ * Страницы без счётчика, которые префиксом не выразить (23.11).
+ *
+ * `/transfers/<перевозчик>/review#<ключ>` — ссылка на отзыв о перевозчике:
+ * одноразовый ключ лежит во фрагменте адреса (lib/transfers/carrier-review-rules),
+ * а загрузчик Метрики шлёт `location.href` вместе с фрагментом. Сама страница
+ * перевозчика `/transfers/<перевозчик>` остаётся со счётчиком.
+ */
+export const METRIKA_EXCLUDED_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
+  { pattern: /^\/transfers\/[^/]+\/review(?:\/|$)/, reason: 'отзыв о перевозчике по ссылке: одноразовый ключ во фрагменте адреса' },
 ];
 
 export function shouldTrackPath(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
-  return !METRIKA_EXCLUDED_PREFIXES.some(
+  if (METRIKA_EXCLUDED_PREFIXES.some(
     ({ prefix }) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-  );
+  )) return false;
+  return !METRIKA_EXCLUDED_PATTERNS.some(({ pattern }) => pattern.test(pathname));
 }
 
 /**

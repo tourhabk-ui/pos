@@ -7,25 +7,29 @@
  *
  * ── Настоящее против оценки (§4.0) ───────────────────────────────────────
  *
- * У движка уже есть «Размещение» и «Транспорт» в priceBreakdown — это ОЦЕНКА
- * из констант (ZONE_ACCOMMODATION, +2500..5000 ₽ за трансфер), а не
- * предложения. Здесь — только то, что лежит на платформе: объекты с витрины
- * и опубликованные поездки перевозчиков. Экран держит их раздельно и
- * подписывает оценку оценкой, чтобы одно не читалось как другое.
+ * До 14.11 у движка были «Размещение» и «Транспорт» в priceBreakdown — ОЦЕНКА
+ * из констант, а не предложения; с 14.11 их нет (слово владельца «5 -1»):
+ * в смете ночь и трансфер стоят строками без суммы. Здесь — только то, что
+ * лежит на платформе: объекты с витрины и опубликованные поездки
+ * перевозчиков.
  *
  * ── Ночи ──────────────────────────────────────────────────────────────────
  *
  * Ночь дня N — дата прилёта + (N−1). Ночуют все дни, кроме дня отъезда.
- * Зона ночи — sleepZoneOf(day.zone): северная зона однодневная, ночь в
- * Авачинской (то же правило, что у оценки движка). Ночь дня, чей тур
- * ВКЛЮЧАЕТ проживание (`lodgingIncluded === true`), жилья не требует — она
+ * Зона ночи — nightZoneOf: северная зона однодневная, ночь в Авачинской, а
+ * ночь дня переезда — в зоне, куда приехали (то же правило, что у сметы,
+ * аудит 07.11, E11). Ночь, которую тур ПОКРЫВАЕТ (`lodgingIncluded === true`;
+ * вызывающий считает флаг nightLodgingIncluded — у последнего дня тура он
+ * false, #3199, Б32), жилья не требует — она
  * разрывает стоянку и считается отдельно. `null` («не разобрали состав»)
  * считается как «нужно жильё»: лишний вариант дешевле ночи без крыши.
  * Соседние ночи одной зоны сливаются в одну стоянку — её и бронируют.
  *
- * Местный ночует дома (nightIsAtHome — то же правило, что у сметы): до
- * 09.10 смета ночь в Авачинской зоне ему не считала, а здесь на ту же ночь
- * подбиралось жильё — два ответа на один вопрос в соседних блоках экрана.
+ * Ночи в Авачинской зоне у того, кто выбрал «Живу на Камчатке», в смете не
+ * стоят (nightIsAtHome). В списке жилья они есть: PDF 23.11 оставлял дни
+ * 6–11 без варианта ночёвки. Выбрал вариант — он в сумму не входит, пока
+ * выбран пункт «живу здесь»; приезжий («Прилетаю») получает те же ночи и в
+ * списке, и в смете.
  *
  * ── Цена стоянки на группу (#2304, шаг 3) ────────────────────────────────
  *
@@ -37,8 +41,8 @@
  * это решает хозяин, и экран так и говорит, а не выдумывает раскладку.
  */
 
-import { sleepZoneOf, type ZoneId } from '@/lib/planner/constants';
-import { nightIsAtHome, type TripOrigin } from '@/lib/planner/trip-origin';
+import { nightZoneOf, type ZoneId } from '@/lib/planner/constants';
+import type { TripOrigin } from '@/lib/planner/trip-origin';
 import { dateOfTripDay } from '@/lib/planner/flow-balance';
 
 export const TRIP_NEEDS = ['lodging', 'transfer', 'car'] as const;
@@ -47,6 +51,51 @@ export type TripNeeds = Partial<Record<TripNeed, boolean>>;
 
 /** Сколько вариантов жилья показывать на одну стоянку. */
 export const LODGING_OPTIONS_PER_STAY = 3;
+
+/**
+ * Порядок жилья в подборе к плану (#3394 п.1, карт-бланш владельца 16.11).
+ *
+ *  - `default` — как было: проверенные Ведаром, затем оценка гостей и цена
+ *    за ночь;
+ *  - `cheapest` — уровень «эконом»: сначала дешевле на группу за все ночи.
+ *
+ * Классов жилья в базе нет, поэтому «эконом» значит только порядок по цене:
+ * объект «эконом-жильём» не называется, его цена стоит рядом. Порядок
+ * говорится человеку словами (§0): `LODGING_ORDER_NOTE_RU`.
+ */
+export type LodgingOrder = 'default' | 'cheapest';
+
+export function lodgingOrderFor(tier: 'economy' | 'comfort' | 'premium' | null | undefined): LodgingOrder {
+  return tier === 'economy' ? 'cheapest' : 'default';
+}
+
+/** Порядок списка словами — экран планера (там только номера по календарю). */
+export const LODGING_ORDER_NOTE_RU: Record<LodgingOrder, string> = {
+  default: 'Порядок: сначала проверенные Ведаром, затем по оценке гостей и цене за ночь. Место в списке не продаётся.',
+  cheapest: 'Порядок по уровню «эконом»: сначала дешевле на вашу группу за все ночи; где цену на группу не посчитать — после, по цене за ночь. Место в списке не продаётся.',
+};
+
+/** Порядок словами для ответа Кузьмича и ИИ-агента: там и жильё по заявке хозяину. */
+export const PLAN_LODGING_ORDER_NOTE_RU: Record<LodgingOrder, string> = {
+  default: 'Порядок жилья: сначала номера по календарю — проверенные Ведаром, затем по оценке гостей и цене за ночь; затем жильё по заявке хозяину — проверенные, затем по цене за ночь. Место в списке не продаётся.',
+  cheapest: 'Порядок жилья по уровню «эконом»: сначала номера по календарю — дешевле на группу за все ночи (где цену на группу не посчитать — после, по цене за ночь); затем жильё по заявке хозяину — по цене за ночь. Место в списке не продаётся.',
+};
+
+/**
+ * Дешевле на группу — раньше. Цена на группу считается тем же правилом, что
+ * бронь (stayPriceForGroup); где группа не помещается или цены нет — после,
+ * по цене за ночь «от»; цены нет вовсе — в конце. Ничья — по имени, чтобы
+ * порядок не зависел от того, как база отдала строки.
+ */
+export function cheapestFirst<T extends { name: string; priceFrom: number | null; stay: StayPrice }>(items: readonly T[]): T[] {
+  const groupTotal = (x: T) => (x.stay.kind === 'priced' ? x.stay.total : null);
+  const cmpNullLast = (a: number | null, b: number | null) =>
+    a === b ? 0 : a === null ? 1 : b === null ? -1 : a - b;
+  return [...items].sort((a, b) =>
+    cmpNullLast(groupTotal(a), groupTotal(b))
+    || cmpNullLast(a.priceFrom, b.priceFrom)
+    || a.name.localeCompare(b.name, 'ru'));
+}
 
 /** Минимум, который нужен от дня плана, чтобы посчитать ночи. */
 export interface ExtrasDay {
@@ -84,7 +133,7 @@ export function lodgingStays(
   let current: LodgingStay | null = null;
 
   const sorted = [...days].sort((a, b) => a.day - b.day);
-  for (const d of sorted) {
+  for (const [i, d] of sorted.entries()) {
     if (d.type === 'departure') { current = null; continue; }
     const night = dateOfTripDay(arrivalDate, d.day);
     if (!night) { current = null; continue; }
@@ -92,8 +141,11 @@ export function lodgingStays(
     if (departureDate && night >= departureDate) { current = null; continue; }
     if (d.lodgingIncluded === true) { nightsInTours++; current = null; continue; }
 
-    const zone = sleepZoneOf(d.zone);
-    if (nightIsAtHome(origin, zone)) { current = null; continue; }
+    // Ночь дня переезда — в зоне, куда приехали (nightZoneOf, E11).
+    // Ночь дома тоже в списке. Смета сама её не ставит; выбранный вариант
+    // считает отдельно, и текст у сметы так и говорит.
+    const zone = nightZoneOf(d, sorted[i + 1]);
+    void origin;
     if (current && current.zone === zone && current.checkOut === night) {
       current.checkOut = addDays(night, 1);
       current.nights++;
@@ -156,6 +208,18 @@ export const CAR_RENTAL_ANSWER = {
   message: 'Аренды автомобилей на платформе пока нет',
   hint: 'Доехать можно трансфером перевозчика или выбрать тур, где транспорт уже включён.',
 };
+
+/**
+ * Прокатчики есть, но сайт их сейчас не показывает — пауза владельца 23.10
+ * (lib/rental/site-pause). Не «проката нет»: называется, когда вернётся.
+ */
+export function carRentalPausedAnswer(returnsOn: string) {
+  return {
+    state: 'not_offered' as const,
+    message: `Прокат автомобилей вернётся на сайт ${returnsOn}`,
+    hint: CAR_RENTAL_ANSWER.hint,
+  };
+}
 
 export const CAR_RENTAL_UNAVAILABLE = {
   state: 'unavailable' as const,

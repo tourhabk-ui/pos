@@ -1,5 +1,7 @@
 'use client';
 
+import { isImeKeyEvent } from '@/lib/ui/ime';
+import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
@@ -17,20 +19,35 @@ import {
   X, ChevronDown, ChevronUp, Truck,
   ArrowRight, ExternalLink, Map as MapIcon, List, Pencil,
   Save, BookmarkCheck, PlaneLanding, PlaneTakeoff, Lock,
-  Send, ShieldAlert, Info, Baby, Dumbbell, Wallet,
+  Send, ShieldAlert, Baby, Dumbbell, Wallet,
   ArrowLeftRight, Coffee, CloudOff, Home,
   CheckCircle, Download, MessageCircle, Eye,
-  Share2, Copy, UserCheck, Compass,
+  Share2, Copy, Compass,
   ArrowLeft, Minus, CalendarDays, Accessibility, HeartPulse,
-  BedDouble, Bus, Car,
+  BedDouble, Bus, Car, CloudSun,
 } from 'lucide-react';
-import { ACTIVITY_MODE_LABEL } from '@/lib/planner/day-mode';
+import { planItemStatus, PLAN_ITEM_STATUS } from '@/lib/planner/item-status';
+import { PlanItemBadge } from '@/components/planner/PlanItemBadge';
 import { activityIcon, locationIcon } from '@/lib/tours/activity-icons';
-import { frameReason, tourGroup, insertIndex, orderProblem, replaceRefusal, replaceRefusalShort } from '@/lib/planner/plan-ops';
+import { frameReason, tourGroup, orderProblem, replaceRefusal, replaceRefusalShort } from '@/lib/planner/plan-ops';
+import {
+  fillCalendarGaps, freeDay, freeDaysInstead, renumberByPosition, extendTrip, firstFreeDay, isFreeDay,
+  inCalendarOrder, followDays, followDaySet, tripLengthWords, tripDatesProblem, kamchatkaToday,
+  type NewNumbers,
+} from '@/lib/planner/calendar-days';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { FORM_DRAFT_KEY, DRAFT_SIGNOUT_KEY, EMPTY_FORM_DRAFT, draftSignOutGeneration, linkCarriesForm, parseFormDraft, serializeFormDraft, type PlannerFormDraft } from '@/lib/planner/form-draft';
+import { plannerLoginHref } from '@/lib/planner/login-gate';
+import { tripCalendarDays, dateOfTripDay } from '@/lib/planner/flow-balance';
 import { TRAVEL_STYLES, TRAVEL_STYLE_LABEL, REST_EVERY_DAYS, suggestRestDays, type TravelStyle } from '@/lib/planner/travel-style';
 import { TRIP_ORIGINS, TRIP_ORIGIN_LABEL, activeBudget, type TripOrigin } from '@/lib/planner/trip-origin';
 import { PLANNER_HEADER_OFFSET, CONTENT_BOTTOM_CLEARANCE, PAGE_ACTION_BAR_VAR } from './planner-layout';
-import { buildPlannerMarkers, plannerLegend, ROUTE_LINE_ID, parseDayPinId, nextDayOnPin, sameZoneCount } from '@/lib/planner/map-markers';
+import { buildPlannerMarkers, plannerLegend, ROUTE_LINE_ID, parseDayPinId, nextDayOnPin, sameZoneCount, planFocusPoints } from '@/lib/planner/map-markers';
+import { usePlannerMapDays } from '@/components/planner/usePlannerMapDays';
+import { PlannerDayStrip } from '@/components/planner/PlannerDayStrip';
+import { usePlannerDayCards } from '@/components/planner/usePlannerDayCards';
+import { DayPlaceCard } from '@/components/planner/DayPlaceCard';
+import type { DayPlaceCard as DayPlaceCardData } from '@/lib/planner/day-place-cards';
 import { loadBackgroundRoutes, BG_DEFAULT_TYPES, type BgRoutesResult } from '@/lib/planner/bg-routes';
 import { zoneName, zoneHex, planDayHex } from '@/lib/planner/zone-style';
 import { placeTypeLabel } from '@/lib/places/type-label';
@@ -45,15 +62,48 @@ import { GroupEstimateBlock } from '@/components/planner/GroupEstimate';
 import { dayPrice, dayPriceLine } from '@/lib/planner/day-price';
 import { estimateGroup, type EstimateProfile } from '@/lib/planner/estimate';
 import { planForLead } from '@/lib/planner/plan-for-lead';
+import { plannerLeadSource, tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines';
+import { RequestNotBooking, RequestSummary } from '@/components/planner/RequestSummary';
+import { PlanZones } from '@/components/planner/PlanZones';
+import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { EMPTY_SELECTION, resolveChoices, toggleLodging, type ChoiceSelection } from '@/lib/planner/plan-choices';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { buildPlanPrintHtml } from '@/lib/planner/print-html';
+import { loadPrintPhotos } from '@/lib/planner/print-photos';
+import { resolvingTourPath } from '@/lib/tours/tour-url';
 import type {
   TransportType, DayType, FitnessLevel, BudgetTier,
   SelectItem, DayPlan, TripWarning, Recommendation,
   RoutePoint, Partner, TourPreview, ValidationResult, MobileTab, TripExtrasData,
 } from './planner-types';
+import { planStaleReasons, planStaleText, type PlanSnapshot } from '@/lib/planner/plan-stale';
+import { PhraseEdit, type PhraseApplied } from './PhraseEdit';
+import { TripToday } from '@/components/planner/TripToday';
+import { PlanProgram } from './PlanProgram';
+import type { BriefWeather } from '@/lib/planner/day-brief';
+import { PlanStaleNotice } from '@/components/planner/PlanStaleNotice';
+import { dayFrame } from '@/lib/planner/day-frame';
+import { PlanReturnWarning } from '@/components/planner/PlanReturnWarning';
+import { applyTourDayRead, awaitsTourReread, parseTourDayRead, type TourDayRead } from '@/lib/planner/tour-day-apply';
+import { DayTourChip } from '@/components/planner/DayTourChip';
+import { planTourChip } from '@/lib/planner/day-tour-chip';
+import { mapDayDetails } from '@/lib/planner/map-day';
 import { SeatRequestForm } from '@/components/planner/SeatRequestForm';
-import { tourPath } from '@/lib/tours/tour-url';
+import { planDayDate, planDayTourHref } from '@/lib/planner/day-tour-link';
+import { maxShareUrl, telegramShareUrl } from '@/lib/trips/share-links';
+import { nightLodgingIncluded } from '@/lib/planner/lodging-included';
+import { adultsFromParam, MAX_ADULTS } from '@/lib/planner/party-limits';
+import { dayCardWarning, planShapeWarnings, runLabel, safetyBlock, shortWeather, tourRuns, type TourRun } from '@/lib/planner/day-card-view';
+import { SafetyBlock } from '@/components/planner/SafetyBlock';
+import { PLANNER_NAME, PLANNING_MENU } from '@/lib/navigation/tool-names';
+import { DayPhoto } from '@/components/planner/DayPhoto';
+import { NotInPlan } from '@/components/planner/NotInPlan';
+import { PlanOverview } from '@/components/planner/PlanOverview';
+import { buildWaitLine, dayDateShort, notInPlanLines, splitPlanShape } from '@/lib/planner/plan-notes';
+import { dayWithOption, type DayOption } from '@/lib/planner/day-options';
+import { swapDays } from '@/lib/planner/weather-plan-b';
+import { DayCompare } from './DayCompare';
+import { DayPlanB } from './DayPlanB';
+import type { PrintPhoto } from '@/lib/planner/print-html';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -61,6 +111,9 @@ const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr
 
 // Модульная константа: инлайн-литерал center пересоздавал LeafletMap на каждом рендере
 const MAP_CENTER: [number, number] = [54.5, 158.5];
+
+/** Пока возраст ребёнка не выбран, плана нет (Б4, 07.11): от возраста зависит, какие дни плана детям можно. */
+const CHILD_AGE_MISSING = 'Укажите возраст каждого ребёнка: от него зависит, какие дни плана детям подходят.';
 
 /**
  * Плитка интереса обещает дни под этот интерес, поэтому у каждой обязано быть
@@ -115,7 +168,7 @@ const ACTIVITY_LABEL: Record<string, string> = {
   bears:      'Медведи',
   snowmobile: 'Снегоходы',
   boat_trip:  'Катер',
-  volcano:    'Вулкан',
+  volcano:    'Вулканы',
   hot_spring: 'Термальные',
   geyser:     'Гейзеры',
   sea:        'Побережье',
@@ -123,27 +176,23 @@ const ACTIVITY_LABEL: Record<string, string> = {
   river:      'Реки',
 };
 
-const INTEREST_PRICE: Record<string, [number, number]> = {
-  trekking:   [3000,  8000],
-  fishing:    [8000,  20000],
-  bears:      [15000, 35000],
-  helicopter: [25000, 60000],
-  thermal:    [2000,  6000],
-  hot_spring: [2000,  5000],
-  boat_trip:  [5000,  15000],
-  snowmobile: [8000,  18000],
-  volcano:    [5000,  12000],
-  geyser:     [8000,  20000],
-  mountain:   [3000,  9000],
-  sea:        [4000,  12000],
-  river:      [5000,  15000],
-};
+/**
+ * Что человек должен знать о ссылке «Поделиться»: она открытая. Закрывается
+ * кнопкой «Закрыть ссылку» в карточке поездки (components/trips/TripActions).
+ */
+export const SHARE_LINK_NOTE =
+  'По этой ссылке план увидит любой, у кого она есть. В плане — дни, места и даты поездки; '
+  + 'состава группы, рейсов и контактов в нём нет. Закрыть ссылку можно в кабинете, в карточке поездки.';
 
-const TRANSPORT_OPTIONS: Record<TransportType, { label: string; Icon: React.ElementType; priceAdd: number }> = {
-  walking:    { label: 'Пешком',   Icon: activityIcon('hiking'), priceAdd: 0 },
-  jeep:       { label: 'Джип',     Icon: Truck,      priceAdd: 3000 },
-  boat:       { label: 'Катер',    Icon: activityIcon('boat_trip'), priceAdd: 8000 },
-  helicopter: { label: 'Вертолёт', Icon: activityIcon('helicopter'), priceAdd: 25000 },
+// Цен у вида транспорта здесь нет намеренно (#3347, 14.11). До этого дня у
+// кнопок стояли подсказки «Джип (+3 000 ₽)», «Катер (+8 000 ₽)», «Вертолёт
+// (+25 000 ₽)»: числа были вписаны в этот файл, источника у них не было, и в
+// смету они не входили. Цену называет оператор.
+const TRANSPORT_OPTIONS: Record<TransportType, { label: string; Icon: React.ElementType }> = {
+  walking:    { label: 'Пешком',   Icon: activityIcon('hiking') },
+  jeep:       { label: 'Джип',     Icon: Truck },
+  boat:       { label: 'Катер',    Icon: activityIcon('boat_trip') },
+  helicopter: { label: 'Вертолёт', Icon: activityIcon('helicopter') },
 };
 
 const ACTIVITY_DEFAULT_TRANSPORT: Record<string, TransportType> = {
@@ -153,18 +202,22 @@ const ACTIVITY_DEFAULT_TRANSPORT: Record<string, TransportType> = {
   geyser: 'helicopter', mountain: 'walking', sea: 'boat', river: 'boat',
 };
 
-const DEFAULT_PRICE: [number, number] = [3000, 10000];
-
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function today(): string { return new Date().toISOString().split('T')[0]; }
+/** Сегодня по Камчатке: утром по местному времени по UTC ещё вчера (H5). */
+function today(): string { return kamchatkaToday(); }
 function maxDate(): string {
   const d = new Date(); d.setFullYear(d.getFullYear() + 2); return d.toISOString().split('T')[0];
 }
+/**
+ * Дни поездки по календарю — тем же правилом, что у движка (tripCalendarDays):
+ * 10→14 июля — пять дней. До 07.11 здесь считались ночи, и форма говорила
+ * «4 дня» про план на пять, а в заявку уходило 4 (H3). Равные даты — один
+ * день (житель края, H4).
+ */
 function calcDays(from: string, to: string): number | null {
-  if (!from || !to) return null;
-  const diff = new Date(to).getTime() - new Date(from).getTime();
-  return diff > 0 ? Math.round(diff / 86400000) : null;
+  if (!from || !to || to < from) return null;
+  return tripCalendarDays(from, to) || null;
 }
 function fmt(n: number): string { return n.toLocaleString('ru-RU'); }
 function trunc(s: string | null | undefined, len: number): string {
@@ -172,12 +225,46 @@ function trunc(s: string | null | undefined, len: number): string {
   return s.length > len ? s.slice(0, len).trimEnd() + '...' : s;
 }
 
-/** Дата дня плана: прилёт + номер дня; прилёт не задан — пусто, турист выберет сам. */
-function dayDateFrom(arrival: string, idx: number): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(arrival)) return '';
-  const d = new Date(`${arrival}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + idx);
-  return d.toISOString().slice(0, 10);
+/**
+ * Дата дня плана: прилёт + номер дня − 1; прилёт не задан — пусто, турист
+ * выберет сам. Номер дня — календарный (lib/planner/calendar-days), одно
+ * правило с сметой, заявкой и сохранением.
+ */
+function dayDateFrom(arrival: string, day: Pick<DayPlan, 'day'>): string {
+  return planDayDate(arrival, day.day - 1);
+}
+
+/** Ключ тура дня: вид занятия, зона и дата — тур подбирается под этот день (#3338). */
+function dayTourKey(day: Pick<DayPlan, 'day' | 'activityType' | 'zone'>, arrival: string): string {
+  return `${day.activityType}|${day.zone ?? ''}|${dayDateFrom(arrival, day)}`;
+}
+
+/**
+ * Ключ карточки дня на экране. Номер дня — календарный и после перестановки
+ * меняется; будь он ключом React, карточки пересоздавались бы и
+ * перепрыгивали анимацией под пальцем.
+ */
+let uiKeySeq = 0;
+function withUiKeys(list: DayPlan[]): DayPlan[] {
+  return list.map(d => (d.uiKey ? d : { ...d, uiKey: `day-${++uiKeySeq}` }));
+}
+
+/**
+ * Ключ повтора сохранения (аудит 07.11, H12): один на сессию плана. Ответ на
+ * «Сохранить» потерялся в сети, человек нажал ещё раз — тот же ключ, та же
+ * поездка, а не вторая (/api/trips, lib/trips/trip-write). Браузеру без
+ * криптографии ключ не выдумывается: null — сохранение без ключа, как до 07.11.
+ */
+function newSaveKey(): string | null {
+  const c = typeof globalThis.crypto === 'object' ? globalThis.crypto : undefined;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  if (!c || typeof c.getRandomValues !== 'function') return null;
+  const b = new Uint8Array(16);
+  c.getRandomValues(b);
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 function guessZone(lat: number, lng: number): DayPlan['zone'] {
@@ -196,9 +283,10 @@ function shownZone(day: Pick<DayPlan, 'zone' | 'zoneShown'>): string | null {
   return day.zoneShown !== undefined ? day.zoneShown : day.zone;
 }
 
+/** День, поставленный с карты; что о нём известно — lib/planner/map-day. */
 function routeToDayPlan(route: RoutePoint, dayNum: number): DayPlan {
+  const details = mapDayDetails(route.activity_type);
   const activity = route.activity_type ?? 'trekking';
-  const [priceFrom, priceTo] = INTEREST_PRICE[activity] ?? DEFAULT_PRICE;
   const transport = ACTIVITY_DEFAULT_TRANSPORT[activity] ?? 'walking';
   // Зона дня для логистики — записанная в базе; нет её среди четырёх —
   // угадывается по расстоянию. Догадка нужна транспорту, человеку же
@@ -212,14 +300,11 @@ function routeToDayPlan(route: RoutePoint, dayNum: number): DayPlan {
     title: route.title,
     description: '',
     activityType: activity,
-    priceFrom, priceTo,
     coords: [route.lat, route.lng],
     ...(route.plannerZone ? {} : { zoneShown: route.zone }),
     defaultTransport: transport,
     allowedTransports: zoneTransports.filter(t => t === transport || ['walking', 'jeep'].includes(t)) as TransportType[],
-    difficulty: 'moderate',
-    childFriendly: true,
-    minChildAge: 0,
+    ...details,
     dayWarnings: [],
   };
 }
@@ -316,22 +401,42 @@ const ZONE_TRANSPORTS: Record<string, TransportType[]> = {
   northern:   ['walking', 'jeep', 'helicopter'],
   eastern:    ['walking', 'jeep', 'helicopter', 'boat'],
   western:    ['walking', 'jeep', 'boat'],
+  southern:   ['jeep', 'helicopter'],
 };
 
-function TransportSelector({ selected, onChange, zone }: {
-  selected: TransportType; onChange: (t: TransportType) => void; zone?: string;
+/**
+ * Есть ли у дня выбор транспорта. У дня с туром его нет: транспорт — часть
+ * тура, и «вертолёт» у снегоходного тура уходил в заявку бессмыслицей (#3347).
+ */
+export function dayOffersTransportChoice(
+  day: Pick<DayPlan, 'type' | 'realTour' | 'allowedTransports'>,
+  isConfirmed: boolean | undefined,
+): boolean {
+  return day.type === 'activity' && !isConfirmed && !day.realTour && day.allowedTransports.length > 1;
+}
+
+/**
+ * Чем добираться в день без тура. Выбор — из того, что движок разрешил этому
+ * дню (`allowedTransports`: занятие и зона вместе), а не из всего, что бывает
+ * в зоне: иначе у свободного дня в городе предлагался вертолёт (#3347).
+ * Выбирать не из чего — селектора нет.
+ */
+export function TransportSelector({ selected, onChange, allowed }: {
+  selected: TransportType; onChange: (t: TransportType) => void; allowed: readonly TransportType[];
 }) {
-  const allowed = zone ? (ZONE_TRANSPORTS[zone] ?? Object.keys(TRANSPORT_OPTIONS) as TransportType[]) : Object.keys(TRANSPORT_OPTIONS) as TransportType[];
-  // if currently selected transport is not allowed in this zone, use first allowed
+  if (allowed.length < 2) return null;
+  // if currently selected transport is not allowed for this day, use first allowed
   const effective = allowed.includes(selected) ? selected : allowed[0];
   return (
-    <div className="flex gap-1">
+    <div className="flex gap-1" role="group" aria-label="Чем добираться">
       {allowed.map(key => {
-        const { label, Icon, priceAdd } = TRANSPORT_OPTIONS[key];
+        const { label, Icon } = TRANSPORT_OPTIONS[key];
         const active = effective === key;
         return (
           <button key={key} type="button"
-            title={`${label}${priceAdd > 0 ? ` (+${fmt(priceAdd)} ₽)` : ''}`}
+            title={label}
+            aria-label={label}
+            aria-pressed={active}
             onClick={() => onChange(key)}
             className={`flex items-center justify-center w-8 h-8 rounded-md transition-all border text-xs ${
               active
@@ -354,6 +459,14 @@ const DIFFICULTY_LABEL: Record<string, string> = {
 
 interface DayCardProps {
   day: DayPlan;
+  /** Под карточкой дня: «Сравнить и заменить» и «План Б» (DayCompare, DayPlanB). */
+  extra?: React.ReactNode;
+  /** Кадр тура с подписью автора (lib/planner/print-photos) — «день как журнал». */
+  photo?: PrintPhoto | null;
+  /** «ср, 26 ноя» — дата дня по началу поездки; дат нет — пусто. */
+  dateLabel?: string;
+  /** Карточка места/маршрута дня (lib/planner/day-place-cards); нет — null. */
+  placeCard?: DayPlaceCardData | null;
   idx: number;
   isEditing: boolean;
   transport: TransportType;
@@ -371,11 +484,25 @@ interface DayCardProps {
   /** Запрос свободных мест у оператора по туру дня (29.09). */
   onAskSeats?: (tour: TourPreview) => void;
   /**
+   * Дата этого дня и вся группа — в форму тура по ссылке «оставить заявку»
+   * (07.11: форма открывалась с одним участником и без даты).
+   */
+  requestArrival?: string;
+  requestGuests?: number;
+  /**
    * Открытый день не заменяют — почему, коротко (plan-ops,
    * replaceRefusalShort); null — заменяют, и строка дня говорит
    * «редактирование».
    */
   editRefusal?: string | null;
+  /**
+   * Перетаскивание кончилось: номера дней встают по местам. Во время
+   * перетаскивания номер — ключ карточки и не меняется, иначе карточка
+   * пересоздалась бы под пальцем.
+   */
+  onDragDone?: () => void;
+  /** Многодневный тур одним блоком (21.11): дни отрезка и первый ли это день. */
+  run?: TourRun;
 }
 
 /**
@@ -395,13 +522,20 @@ function DayPriceTag({ day }: { day: DayPlan }) {
 }
 
 function DayCard({
-  day, idx, isEditing, transport, flightBadge, isLocked, isConfirmed, topTour,
+  day, idx, isEditing, transport, flightBadge, isLocked, isConfirmed, topTour, requestArrival, requestGuests,
   onToggleEdit, onTransportChange, onShowPartners, onDelete, onShowMap, onConfirm, onRef, onAskSeats,
-  editRefusal = null,
+  editRefusal = null, onDragDone, run, photo = null, dateLabel = '', placeCard = null, extra = null,
 }: DayCardProps) {
+  // Продолжение многодневного тура — в блоке его первого дня (21.11).
+  const continuation = run !== undefined && run.first !== day.day;
+  const cardWarning = dayCardWarning(day);
+  const weatherShort = shortWeather(day);
+  // Свободный день (lib/planner/calendar-days): убирать нечего, операторов
+  // под «ничего» нет — только заменить маршрутом с карты.
+  const free = isFreeDay(day);
   const dragControls = useDragControls();
   const { Icon: TransIcon } = TRANSPORT_OPTIONS[transport];
-  const FlightIcon = idx === 0 ? PlaneLanding : PlaneTakeoff;
+  const FlightIcon = day.type === 'arrival' ? PlaneLanding : PlaneTakeoff;
   const [showDetail, setShowDetail] = useState(false);
 
   // Day type styling
@@ -415,20 +549,13 @@ function DayCard({
     activity:  { label: '',          Icon: Sparkles,       color: 'var(--accent)' },
   };
   const typeConf = dayTypeConfig[day.type] ?? dayTypeConfig.activity;
-  // Род активного дня (владелец 25.09: «сегодня сам, завтра с оператором,
-  // потом отдых»). Производит движок; нет поля — метки нет, не угадываем.
-  const modeConfig = {
-    operator: { Icon: UserCheck, color: 'var(--accent)' },
-    self:     { Icon: activityIcon('hiking'), color: 'var(--success)' },
-    open:     { Icon: Compass, color: 'var(--text-muted)' },
-  } as const;
-  const mode = day.type === 'activity' && day.activityMode ? day.activityMode : null;
 
   return (
     <Reorder.Item
       value={day}
       dragControls={dragControls}
       dragListener={false}
+      onDragEnd={onDragDone}
       className={`rounded-lg select-none transition-all ${
         isConfirmed
           ? 'bg-[var(--bg-card)] border-2 border-[var(--success)]/40 ring-1 ring-[var(--success)]/10'
@@ -436,13 +563,25 @@ function DayCard({
           ? 'bg-[var(--bg-card)] border-2 border-[var(--accent)] ring-2 ring-[var(--accent)]/20'
           : 'bg-[var(--bg-card)] border border-[var(--border)]'
       }`}
-      style={{ listStyle: 'none' }}
+      style={{ listStyle: 'none', ...(continuation ? { display: 'none' } : {}) }}
+      data-day-continuation={continuation ? 'true' : undefined}
     >
       <div ref={onRef}>
+        {/* День как журнал (22.11): кадр тура с подписью автора — сверху. */}
+        {photo && day.type === 'activity' && <DayPhoto photo={photo} />}
         {/* Row 1 — clickable to toggle edit */}
+        {/* С клавиатуры день тоже открывается (разбор 14.11, экран-14). */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={isEditing}
+          aria-label={`День ${day.day}: ${day.title} — ${isEditing ? 'закрыть правку' : 'открыть правку'}`}
           className="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer"
           onClick={() => onToggleEdit(day.day)}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget || isImeKeyEvent(e.nativeEvent)) return;
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggleEdit(day.day); }
+          }}
         >
           {isConfirmed
             ? <CheckCircle className="w-3.5 h-3.5 text-[var(--success)] shrink-0" />
@@ -460,11 +599,21 @@ function DayCard({
             // Кружок дня — тем же цветом, что его пин с номером на карте.
             style={{ background: planDayHex() }}
           >
-            {idx + 1}
+            {/* Номер дня — календарный: тот же, что в смете, заявке и дате дня. */}
+            {day.day}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <p className="text-xs font-medium text-[var(--text-primary)] truncate">{day.title}</p>
+            <div className="flex items-start gap-1.5 min-w-0">
+              {run && (
+                <span className="mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 whitespace-nowrap bg-[var(--accent)]/15 text-[var(--accent)]" data-tour-run>
+                  {runLabel(run)}
+                </span>
+              )}
+              <p data-day-title className="text-sm font-semibold leading-snug text-[var(--text-primary)] min-w-0 line-clamp-2 break-words" title={day.title}>{day.title}</p>
+            </div>
+            {/* Метки — под названием (22.11): название читается целиком, а не
+                «Зимняя рыбалка:…» рядом с плашками. */}
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-[var(--text-muted)]">
               {isSpecialDay && (
                 <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 whitespace-nowrap"
                   style={{ background: `color-mix(in srgb, ${typeConf.color} 15%, transparent)`, color: typeConf.color }}>
@@ -472,43 +621,46 @@ function DayCard({
                   {typeConf.label}
                 </span>
               )}
-              {mode && (() => {
-                const m = modeConfig[mode];
-                return (
-                  <span
-                    title={ACTIVITY_MODE_LABEL[mode].hint}
-                    className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 whitespace-nowrap"
-                    style={{ background: `color-mix(in srgb, ${m.color} 15%, transparent)`, color: m.color }}
-                  >
-                    <m.Icon className="w-2.5 h-2.5" aria-hidden />
-                    {ACTIVITY_MODE_LABEL[mode].label}
-                  </span>
-                );
-              })()}
+              {/* Метка пункта (#3399, п. 7): что за пункт и проверено ли, что он
+                  состоится — словарь один с печатью, Кузьмичом и MCP. */}
+              <PlanItemBadge day={day} />
               {flightBadge && !isSpecialDay && (
                 <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--ocean)]/15 text-[var(--ocean)] text-[9px] font-bold shrink-0 whitespace-nowrap">
                   <FlightIcon className="w-2.5 h-2.5" />
                   {flightBadge}
                 </span>
               )}
-            </div>
-            <p className="text-[10px] text-[var(--text-muted)]">
-              <span aria-hidden className="inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle" style={{ background: zoneHex(shownZone(day)) }} />
-              {zoneName(shownZone(day))}
+              {dateLabel && <span className="font-medium text-[var(--text-secondary)] whitespace-nowrap" data-day-date>{dateLabel}</span>}
+              <span className="whitespace-nowrap">
+                <span aria-hidden className="inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle" style={{ background: zoneHex(shownZone(day)) }} />
+                {zoneName(shownZone(day))}
+              </span>
+              {/* Погода — в той же строке, что дата и зона (22.11); совет по
+                  одежде — в общем блоке. */}
+              {weatherShort && (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap" data-day-weather>
+                  <CloudSun className="w-3 h-3 shrink-0" aria-hidden="true" />{weatherShort}
+                </span>
+              )}
               {isEditing && (editRefusal
-                ? <span className="ml-1.5 text-[var(--text-secondary)] font-medium">— {editRefusal}</span>
-                : <span className="ml-1.5 text-[var(--accent)] font-medium">— редактирование</span>)}
-            </p>
+                ? <span className="text-[var(--text-secondary)] font-medium">— {editRefusal}</span>
+                : <span className="text-[var(--accent)] font-medium">— редактирование</span>)}
+            </div>
           </div>
           <DayPriceTag day={day} />
         </div>
+        {/* Что в этот день — двумя строками, без «глаза» (22.11): программа
+            видна сразу; полный текст — в «Подробнее». */}
+        {day.description && !showDetail && (
+          <p className="px-3 pb-1 text-[12.5px] leading-snug text-[var(--text-secondary)] line-clamp-2" data-day-desc>{day.description}</p>
+        )}
+        {/* Место или маршрут дня — миниатюрой со ссылкой на его страницу (22.11). */}
+        {placeCard && <DayPlaceCard card={placeCard} />}
         {/* Row 2 — transport + actions */}
         <div className="flex items-center gap-2 px-3 pb-2.5 pt-0.5">
-          {day.type === 'activity' && !isConfirmed && (
-            <TransportSelector selected={transport} onChange={t => onTransportChange(day.day, t)} zone={day.zone} />
-          )}
-          {day.description && day.type !== 'activity' && (
-            <p className="text-[10px] text-[var(--text-muted)] italic">{day.description}</p>
+          {/* У дня с туром транспорт — часть тура: выбирать нечего (#3347). */}
+          {dayOffersTransportChoice(day, isConfirmed) && (
+            <TransportSelector selected={transport} onChange={t => onTransportChange(day.day, t)} allowed={day.allowedTransports} />
           )}
           <div className="flex-1" />
           {/* Detail toggle */}
@@ -526,11 +678,15 @@ function DayCard({
               <MapIcon className="w-3.5 h-3.5" />
             </button>
           )}
-          <button type="button" title="Операторы" onClick={() => onShowPartners(day.activityType)}
-            className="w-7 h-7 flex items-center justify-center rounded-md border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--ocean)] hover:border-[var(--ocean)] transition-colors bg-[var(--bg-hover)]">
-            <Users className="w-3.5 h-3.5" />
-          </button>
-          {!isLocked && !isConfirmed && (
+          {/* У переезда и отъезда операторов вида занятия нет — кнопка отвечала
+              «Некорректный тип активности» (разбор 14.11, экран-10). */}
+          {!free && day.type !== 'travel' && day.type !== 'departure' && (
+            <button type="button" title="Операторы" onClick={() => onShowPartners(day.activityType)}
+              className="w-7 h-7 flex items-center justify-center rounded-md border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--ocean)] hover:border-[var(--ocean)] transition-colors bg-[var(--bg-hover)]">
+              <Users className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {!isLocked && !isConfirmed && !free && (
             <button type="button" title="Удалить день" onClick={() => onDelete(day.day)}
               className="w-7 h-7 flex items-center justify-center rounded-md border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--danger)] hover:border-[var(--danger)] transition-colors bg-[var(--bg-hover)]">
               <Trash2 className="w-3.5 h-3.5" />
@@ -541,23 +697,10 @@ function DayCard({
             оператора: id тура в руках, а «план, который бронирует» — наше
             отличие от 84 планировщиков TAAFT, которые только планируют
             (разведка 08.08). Оператор виден на самой карточке. */}
-        {topTour && day.type === 'activity' && (
-          <a
-            href={tourPath(topTour)}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Открыть тур и оставить заявку"
-            className="flex items-center justify-between gap-2 mx-3 mb-2.5 px-2.5 py-1.5 rounded-md bg-[var(--bg-hover)] border border-[var(--border)] hover:border-[var(--ocean)] transition-colors"
-          >
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Star className="w-3 h-3 text-[var(--warning)] shrink-0" />
-              <span className="text-[10px] text-[var(--text-secondary)] truncate">{topTour.title}</span>
-            </div>
-            <span className="text-[10px] font-semibold text-[var(--ocean)] whitespace-nowrap">
-              от {Number(topTour.base_price).toLocaleString('ru-RU')} ₽ · оставить заявку
-            </span>
-          </a>
-        )}
+        {topTour && day.type === 'activity' && (() => {
+          const href = planDayTourHref(topTour, requestArrival ?? '', day.day - 1, requestGuests ?? 0);
+          return href ? <DayTourChip chip={topTour} href={href} /> : null;
+        })()}
         {/* Свободные места — спросить у оператора (29.09): расписание в базе
             ведут не все, а оператор отвечает одним нажатием в мессенджере. */}
         {topTour && day.type === 'activity' && onAskSeats && (
@@ -569,17 +712,15 @@ function DayCard({
             Уточнить места у оператора
           </button>
         )}
-        {/* Day warnings */}
-        {day.dayWarnings && day.dayWarnings.length > 0 && (
-          <div className="mx-3 mb-2 space-y-1">
-            {day.dayWarnings.map((w, i) => (
-              <div key={i} className="flex items-start gap-1.5 px-2 py-1 rounded bg-[var(--warning)]/8 text-[10px] text-[var(--warning)]">
-                <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
-                <span>{w}</span>
-              </div>
-            ))}
+        {/* Не больше одной строки-предупреждения — и только о месте из программы
+            дня (21.11). Остальное — в блоке «Безопасность и разрешения» под планом. */}
+        {cardWarning && (
+          <div className="mx-3 mb-2 flex items-start gap-1.5 px-2 py-1 rounded bg-[var(--warning)]/8 text-[10px] text-[var(--warning)]" data-day-warning>
+            <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+            <span>{cardWarning}</span>
           </div>
         )}
+        {extra}
         {/* Expandable detail panel */}
         {showDetail && (
           <div className="mx-3 mb-2.5 p-3 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)] space-y-2.5">
@@ -594,16 +735,16 @@ function DayCard({
               {day.type === 'activity' && (
                 <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
                   <Dumbbell className="w-3 h-3" />
-                  <span>{DIFFICULTY_LABEL[day.difficulty] ?? day.difficulty}</span>
+                  <span>{day.detailsUnknown ? 'сложность и возраст не записаны' : DIFFICULTY_LABEL[day.difficulty] ?? day.difficulty}</span>
                 </div>
               )}
-              {day.minChildAge > 0 && (
+              {!day.detailsUnknown && day.minChildAge > 0 && (
                 <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
                   <Baby className="w-3 h-3" />
                   <span>от {day.minChildAge} лет</span>
                 </div>
               )}
-              {day.childFriendly && day.minChildAge === 0 && (
+              {!day.detailsUnknown && day.childFriendly && day.minChildAge === 0 && (
                 <div className="flex items-center gap-1.5 text-[10px] text-[var(--success)]">
                   <Baby className="w-3 h-3" />
                   <span>для всех возрастов</span>
@@ -627,18 +768,19 @@ function DayCard({
                 {day.coords[0].toFixed(4)}, {day.coords[1].toFixed(4)}
               </div>
             )}
-            {/* Confirm day button */}
+            {/* Личная отметка «этот день посмотрел» (разбор 14.11, экран-13): не
+                подтверждение — ни брони, ни мест, в заявку не уходит. */}
             {!isConfirmed && (
               <button type="button" onClick={(e) => { e.stopPropagation(); onConfirm(day.day); }}
                 className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[var(--success)]/10 border border-[var(--success)]/30 text-[var(--success)] text-xs font-medium hover:bg-[var(--success)]/20 transition-colors">
                 <CheckCircle className="w-3.5 h-3.5" />
-                Подтвердить день
+                Отметить день как просмотренный
               </button>
             )}
             {isConfirmed && (
               <div className="flex items-center gap-1.5 py-1.5 text-xs text-[var(--success)] font-medium">
                 <CheckCircle className="w-3.5 h-3.5" />
-                День подтверждён
+                Отмечен вами — это не бронь
               </div>
             )}
           </div>
@@ -725,7 +867,7 @@ function RouteDetailCard({ route, days, editingDayId, onReplace, onAddDay, onClo
           >
             <ArrowRight className="w-3.5 h-3.5" />
             {/* Те же слова, что в плашке карты (editActionText). */}
-            Заменить день {editingIdx + 1}
+            Заменить день {editingDayId}
           </button>
         )}
 
@@ -741,7 +883,7 @@ function RouteDetailCard({ route, days, editingDayId, onReplace, onAddDay, onClo
               className="ds-input flex-1 min-w-0 text-xs py-1.5"
             >
               {replaceable.map(d => (
-                <option key={d.day} value={d.day}>День {days.indexOf(d) + 1}: {trunc(d.title, 22)}</option>
+                <option key={d.day} value={d.day}>День {d.day}: {trunc(d.title, 22)}</option>
               ))}
             </select>
             <button
@@ -801,16 +943,21 @@ function PartnersModal({ activityType, onClose }: {
 
   const label = [...ACTIVITIES, ...PLACES].find(a => a.id === activityType)?.label ?? activityType;
 
+  // Окно по общему правилу слоёв (разбор 14.11, экран-14): Escape закрывает
+  // только его, фокус внутри, после закрытия — на кнопке, что его открыла.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog(dialogRef, onClose);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-[var(--bg-card)] rounded-lg border border-[var(--border)] w-full max-w-md max-h-[80vh] flex flex-col">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={`Операторы: ${label}`} className="relative bg-[var(--bg-card)] rounded-lg border border-[var(--border)] w-full max-w-md max-h-[80vh] flex flex-col">
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)]">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">Операторы</p>
             <p className="text-sm font-semibold text-[var(--text-primary)]">{label}</p>
           </div>
-          <button onClick={onClose}
+          <button type="button" onClick={onClose} aria-label="Закрыть" autoFocus
             className="w-7 h-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors">
             <X className="w-4 h-4" />
           </button>
@@ -839,7 +986,8 @@ function PartnersModal({ activityType, onClose }: {
               <div key={p.id} className="bg-[var(--bg-hover)] border border-[var(--border)] rounded-lg p-3 space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-sm font-semibold text-[var(--text-primary)]"><OperatorNameLink name={p.name} slug={p.slug} isPublic={p.is_public} /></p>
-                  {Number(p.rating) > 0 && (
+                  {/* Нет отзывов — нет рейтинга (§0, разбор 14.11, экран-16). */}
+                  {Number(p.rating) > 0 && Number(p.review_count) > 0 && (
                     <div className="flex items-center gap-1 shrink-0">
                       <Star className="w-3 h-3 text-[var(--warning)] fill-current" />
                       <span className="text-xs font-medium text-[var(--text-primary)]">{Number(p.rating).toFixed(1)}</span>
@@ -882,7 +1030,7 @@ function PartnersModal({ activityType, onClose }: {
 function MobileTabBar({ active, onChange, editingDay }: {
   active: MobileTab;
   onChange: (tab: MobileTab) => void;
-  editingDay: { idx: number; title: string; refusal: string | null } | null;
+  editingDay: { number: number; title: string; refusal: string | null } | null;
 }) {
   return (
     <div className="lg:hidden border-b border-[var(--border)] bg-[var(--bg-primary)]">
@@ -890,7 +1038,7 @@ function MobileTabBar({ active, onChange, editingDay }: {
         <div className="px-4 py-2 bg-[var(--accent)]/10 border-b border-[var(--accent)]/20 flex items-center gap-2">
           <Pencil className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
           <p className="text-xs text-[var(--accent)] font-medium truncate">
-            {editingDayTitle(editingDay.idx + 1, editingDay.refusal === null)}: {editingDay.title}
+            {editingDayTitle(editingDay.number, editingDay.refusal === null)}: {editingDay.title}
           </p>
         </div>
       )}
@@ -946,8 +1094,8 @@ function CompanionWidget({ days, arrival, departure }: {
     setMessages(prev => [...prev, { role: 'user', text }]);
     setLoading(true);
 
-    const daysSummary = days.map((d, i) =>
-      `День ${i + 1}: ${d.title} (${d.zone}, ${d.activityType})`
+    const daysSummary = days.map((d) =>
+      `День ${d.day}: ${d.title} (${d.zone}, ${d.activityType})`
     ).join('\n');
 
     try {
@@ -1031,7 +1179,7 @@ function CompanionWidget({ days, arrival, departure }: {
           type="text"
           value={message}
           onChange={e => setMessage(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') sendMessage(); }}
+          onKeyDown={e => { if (!isImeKeyEvent(e.nativeEvent) && e.key === 'Enter') sendMessage(); }}
           placeholder="Ваш вопрос..."
           className="flex-1 ds-input text-xs py-2"
         />
@@ -1091,8 +1239,14 @@ function tilesFromLink(interestsText: string | null, hint: string | null): {
 } {
   const keys = new Set<string>();
   if (interestsText) for (const k of parseInterestWords(interestsText)) keys.add(k);
-  // `hint` — уже ключ активности (activity_type тура), а не свободный текст.
-  if (hint) keys.add(hint.trim().toLowerCase());
+  // `hint` — уже ключи, а не свободный текст: activity_type тура или id плиток
+  // сохранённой поездки через запятую («Собрать заново», H17).
+  if (hint) {
+    for (const part of hint.split(',')) {
+      const key = part.trim().toLowerCase();
+      if (key) keys.add(key);
+    }
+  }
 
   const places: string[] = [];
   const activities: string[] = [];
@@ -1175,12 +1329,28 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [needsCar, setNeedsCar] = useState(false);
 
   // Group profile
-  const [adults, setAdults] = useState(2);
-  const [childAges, setChildAges] = useState<number[]>([]);
+  // Состав из ссылки «Собрать заново» (H17): взрослых 1–MAX_ADULTS, как в
+  // списке шага «Кто едет», в чате и в сохранённой поездке (разбор 14.11,
+  // Кузьмич-9); битое значение не принимается — остаётся обычное «двое».
+  const [adults, setAdults] = useState(() => adultsFromParam(searchParams.get('adults')) ?? 2);
+  // Возраст ребёнка не подставляется: пока он не выбран — null, и плана нет
+  // (независимая проверка 07.11, Б4). До этого новый ребёнок молча получал
+  // 10 лет, и с четырёхлетним, не поправившим цифру, план давал треккинг,
+  // сплав и медведей. MCP и чат на неразобранный возраст тоже отказывают.
+  // Из ссылки «Собрать заново» (H17) возрасты приходят через запятую: 0–17,
+  // не больше четырёх — как в списке шага. Иное отбрасывается целиком, и детей
+  // в форме нет, как без ссылки: частично принятый состав хуже пустого.
+  const [childAges, setChildAges] = useState<Array<number | null>>(() => {
+    const raw = searchParams.get('children') ?? '';
+    if (!/^\d{1,2}(,\d{1,2}){0,3}$/.test(raw)) return [];
+    const ages = raw.split(',').map(Number);
+    return ages.every((a) => a <= 17) ? ages : [];
+  });
+  const knownChildAges = useMemo(() => childAges.filter((a): a is number => a !== null), [childAges]);
+  const childAgeMissing = knownChildAges.length < childAges.length;
   const [fitnessLevel, setFitnessLevel] = useState<FitnessLevel>('moderate');
   const [budgetTier, setBudgetTier] = useState<BudgetTier>('comfort');
   const [seasickness, setSeasickness] = useState(false);
-  const [riskMode, setRiskMode] = useState<'safe_only' | 'adventure' | 'available'>('safe_only');
   // Здоровье — только в /api/planner/recommend (наш движок). Не в чат, не в
   // заявку, не в сохранённый маршрут, не в модель — сторож planner-health-stays-local.
   const [healthNotes, setHealthNotes] = useState('');
@@ -1197,6 +1367,67 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   // Пока человек не трогал счётчик, дни отдыха считаются от дат (suggestRestDays).
   const [restManual, setRestManual] = useState(false);
 
+  // Черновик анкеты на этом устройстве (#3347; слово владельца 15.11: «Да, без
+  // заметок о здоровье»): возвращается при открытии, если ссылка сама ничего
+  // не назвала, и записывается при каждой правке. Заметок о здоровье и
+  // контактов в черновике нет по построению (lib/planner/form-draft).
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const applyDraft = useCallback((d: PlannerFormDraft) => {
+    setPlaces(d.places); setActivities(d.activities);
+    setArrival(d.arrival); setDeparture(d.departure);
+    setFlightArrival(d.flightArrival); setFlightDeparture(d.flightDeparture);
+    setFlightArrivalTime(d.flightArrivalTime); setFlightDepartureTime(d.flightDepartureTime);
+    setNeedsAirportTransfer(d.needsAirportTransfer); setNeedsLodging(d.needsLodging); setNeedsCar(d.needsCar);
+    setAdults(d.adults); setChildAges(d.childAges);
+    setFitnessLevel(d.fitnessLevel); setBudgetTier(d.budgetTier); setSeasickness(d.seasickness);
+    setMobilityLevel(d.mobilityLevel); setTravelStyle(d.travelStyle); setTripOrigin(d.tripOrigin);
+    setRestDays(d.restDays); setRestManual(d.restManual);
+  }, []);
+  // Черновик принадлежит вошедшему (initialUserId): чужой на общем устройстве
+  // не возвращается, а без известного вошедшего не пишется и не читается.
+  useEffect(() => {
+    if (initialUserId && !linkCarriesForm(searchParams)) {
+      let raw: string | null = null;
+      try { raw = localStorage.getItem(FORM_DRAFT_KEY); } catch (err) { logSwallowedFailure('planner-form-draft', 'чтение черновика анкеты', err); }
+      const d = parseFormDraft(raw, kamchatkaToday(), initialUserId);
+      if (d) { applyDraft(d); setDraftRestored(true); }
+    }
+    setDraftReady(true);
+    // Только при открытии: дальше анкету ведёт человек.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // После «Выйти» — в этой вкладке или в другой — открытый планер черновик не
+  // пишет: проп initialUserId остаётся от старого входа до перезагрузки.
+  const signOutGenAtOpen = useRef(draftSignOutGeneration());
+  const [draftStopped, setDraftStopped] = useState(false);
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DRAFT_SIGNOUT_KEY) setDraftStopped(true);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  useEffect(() => {
+    if (!draftReady || !initialUserId || draftStopped) return;
+    if (draftSignOutGeneration() !== signOutGenAtOpen.current) return;
+    try {
+      localStorage.setItem(FORM_DRAFT_KEY, serializeFormDraft({
+        places, activities, arrival, departure, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime,
+        needsAirportTransfer, needsLodging, needsCar, adults, childAges, fitnessLevel, budgetTier, seasickness,
+        mobilityLevel, travelStyle, tripOrigin, restDays, restManual,
+      }, initialUserId));
+    } catch (err) { logSwallowedFailure('planner-form-draft', 'запись черновика анкеты', err); }
+  }, [draftReady, initialUserId, draftStopped, places, activities, arrival, departure, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime,
+    needsAirportTransfer, needsLodging, needsCar, adults, childAges, fitnessLevel, budgetTier, seasickness,
+    mobilityLevel, travelStyle, tripOrigin, restDays, restManual]);
+  const startOver = useCallback(() => {
+    try { localStorage.removeItem(FORM_DRAFT_KEY); } catch (err) { logSwallowedFailure('planner-form-draft', 'стирание черновика анкеты', err); }
+    applyDraft(EMPTY_FORM_DRAFT);
+    setHealthNotes('');
+    setDraftRestored(false);
+  }, [applyDraft]);
+
   // Анкета по шагам
   const [step, setStep] = useState<PlannerStep>(1);
   const [formOpen, setFormOpen] = useState(true);
@@ -1210,26 +1441,32 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [shareUrl, setShareUrl]     = useState<string | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
-  const [shareCopied, setShareCopied] = useState(false);
+  /** `failed` — буфер обмена отказал (нет разрешения, не https): ссылка видна, её выделяют руками. */
+  const [shareCopied, setShareCopied] = useState<false | true | 'failed'>(false);
   // «Отправь группе свой план» (стратегия 14.08): ссылка залогиненного несёт
   // его реферальную метку. Код спрашивается заранее — к нажатию ссылка готова.
   const myReferralCode = useMyReferralCode(!!initialUserId);
 
   // Plan
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
+  // Сколько секунд идёт сборка — для честной строки ожидания (22.11).
+  const [waitSec, setWaitSec] = useState(0);
+  // Кадры туров плана с подписью автора — для карточек дней и PDF (22.11).
+  const [dayPhotos, setDayPhotos] = useState<Record<string, PrintPhoto>>({});
   /**
    * Состав и уровень, на которые собран план (#2304). Смета считается по ним,
    * а не по форме: поменял человек форму и не пересобрал — план прежний, и
    * смета прежнего состава.
    */
   const [planProfile, setPlanProfile] = useState<EstimateProfile | null>(null);
+  /** На что собран план (lib/planner/plan-stale): анкету поправили — план устарел. */
+  const [builtFor, setBuiltFor] = useState<PlanSnapshot | null>(null);
   const [days, setDays]   = useState<DayPlan[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError]   = useState('');
   // Отказ правки дня (plan-ops): показывается под списком дней — баннер
   // error живёт в панели шагов анкеты, на экране плана его не видно.
   const [editNote, setEditNote] = useState<string | null>(null);
-  const [showItinerary, setShowItinerary] = useState(false);
 
   // Level 2
   const [transportByDay, setTransportByDay] = useState<Record<number, TransportType>>({});
@@ -1284,18 +1521,32 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [chatInput, setChatInput]   = useState('');
   const [chatLoading, setChatLoading] = useState(false);
 
-  // TripBuilder v2: marketplace tours per activity type
-  const [toursPerActivity, setToursPerActivity] = useState<Record<string, TourPreview>>({});
-  const loadedActivitiesRef = useRef<Set<string>>(new Set());
+  // Тур дня в карточке — свой у каждого дня: вид, зона и дата (#3338).
+  const [toursPerDay, setToursPerDay] = useState<Record<string, TourPreview>>({});
+  const loadedDayToursRef = useRef<Set<string>>(new Set());
 
   // TripBuilder v2: AI route validation after DnD
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const validationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Номер последнего запроса проверки: ответ прежнего не затирает новый. */
+  const validationSeqRef = useRef(0);
+  // Последний порядок дней, который видел onReorder: перетаскивание кончается
+  // отпусканием, и состояние React к нему может ещё не обновиться.
+  const daysRef = useRef<DayPlan[]>(days);
+  useEffect(() => { daysRef.current = days; }, [days]);
+  /** Номер последней перестановки: ответ о цене прежней не ложится на новую. */
+  const tourRereadSeqRef = useRef(0);
+  /** Номер последней сборки плана: ответ прежней не ложится на новую. */
+  const recommendSeqRef = useRef(0);
 
   // Day confirmation
   const [confirmedDays, setConfirmedDays] = useState<Set<number>>(new Set());
 
   const allInterests = [...new Set([...places, ...activities])];
+  // Анкета и план расходятся — сказано и заявка не уходит (разбор 14.11, экран-1).
+  const staleReasons = builtFor && recommendation
+    ? planStaleReasons(builtFor, { arrival, departure, adults, children: knownChildAges, tripOrigin, interests: allInterests, budgetTier })
+    : [];
 
   // «Что ещё нужно» — настоящие варианты к ТЕКУЩЕМУ плану. Отдельный запрос
   // после плана, а не поле recommend: дни на экране переставляют и удаляют,
@@ -1310,14 +1561,17 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       // Состав и «откуда едут» — плана, а не формы: цена стоянки на группу
       // обязана совпасть со сметой (#2304, шаг 3).
       adults: planProfile?.adults ?? adults,
-      children: planProfile?.children ?? childAges,
+      children: planProfile?.children ?? knownChildAges,
       tripOrigin: planProfile?.tripOrigin ?? tripOrigin,
+      // «Эконом» — жильё сначала дешевле на группу (#3394 п.1); уровень — плана.
+      budgetTier: planProfile?.budgetTier ?? budgetTier,
+      // Флаг — про ночь ПОСЛЕ дня: последний день тура её не покрывает (Б32).
       days: days.map((d, i) => ({
-        day: i + 1, type: d.type, zone: d.zone,
-        lodgingIncluded: d.realTour?.lodgingIncluded ?? null,
+        day: d.day, type: d.type, zone: d.zone,
+        lodgingIncluded: nightLodgingIncluded(d, days[i + 1]),
       })),
     });
-  }, [recommendation, needsLodging, needsAirportTransfer, needsCar, arrival, departure, adults, childAges, tripOrigin, planProfile, days]);
+  }, [recommendation, needsLodging, needsAirportTransfer, needsCar, arrival, departure, adults, knownChildAges, tripOrigin, budgetTier, planProfile, days]);
   // Ответ привязан к телу запроса: пока ответа на ТЕКУЩЕЕ тело нет — «ищем»,
   // без синхронного setState в эффекте.
   const [extrasResult, setExtrasResult] = useState<{ key: string; load: ExtrasLoad } | null>(null);
@@ -1357,13 +1611,54 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   // Смета текущего плана — из дней, какими они стали после правок (#2304).
   // До 09.10 «Оценка стоимости» приходила с сервера один раз и после
   // перестановки, удаления или добавления дней показывала цену прежнего плана.
+  // Машина напрокат (аудит 07.11, E7): за рулём трансфер аэропорта не нужен,
+  // если его не отметили отдельно, — смета и заявка считают одинаково.
+  useEffect(() => {
+    if (!loading) return;
+    const t0 = Date.now();
+    const id = setInterval(() => setWaitSec(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [loading]);
+
+  // Кадры туров с подписью автора: один раз на набор туров плана; не пришли —
+  // карточки без снимков (как и PDF).
+  const photoTourKey = useMemo(
+    () => [...new Set(days.filter((d) => d.type === 'activity' && d.realTour).map((d) => d.realTour!.tourId))].join(','),
+    [days],
+  );
+  useEffect(() => {
+    if (!photoTourKey) return;
+    let alive = true;
+    void loadPrintPhotos(photoTourKey.split(',')).then((p) => { if (alive) setDayPhotos(p); })
+      .catch((err) => { logSwallowedFailure('planner-photos', 'загрузка кадров туров плана', err); });
+    return () => { alive = false; };
+  }, [photoTourKey]);
+
   const estimate = useMemo(
     () => (planProfile && days.length > 0
-      ? estimateGroup(days, { ...planProfile, arrivalDate: arrival || null }, planChoices)
+      ? estimateGroup(days, { ...planProfile, arrivalDate: arrival || null, needs: { car: needsCar, transfer: needsAirportTransfer } }, planChoices)
       : null),
-    [days, planProfile, arrival, planChoices],
+    [days, planProfile, arrival, planChoices, needsCar, needsAirportTransfer],
   );
   const tripDays = useMemo(() => calcDays(arrival, departure), [arrival, departure]);
+
+  // Что уйдёт в заявке (проверка сценариев 07.11): тело и сводка над
+  // контактами — из одного объекта, поэтому человек видит ровно отправляемое.
+  // Состав и пожелания — всегда, не только с планом; заметки о здоровье нет.
+  const leadSource = useMemo(() => plannerLeadSource({
+    interests: [...new Set([...places, ...activities])],
+    arrival, departure, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime,
+    tripDays: tripDays ?? null,
+    transportByDay,
+    adults, childAges, seasickness,
+    plan: planProfile && days.length > 0
+      ? planForLead(days, { ...planProfile, arrivalDate: arrival || null }, planChoices,
+        { lodging: needsLodging, transfer: needsAirportTransfer, car: needsCar })
+      : null,
+  }), [places, activities, arrival, departure, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime,
+    tripDays, transportByDay, adults, childAges, seasickness, planProfile, days, planChoices,
+    needsLodging, needsAirportTransfer, needsCar]);
+  const requestLines = useMemo(() => tripRequestLines(tripFactsOf(leadSource)), [leadSource]);
 
   // planner_started — первое осмысленное действие в анкете, один раз за сессию
   // компонента (стратегия 14.08). Приход с плиткой намерения (?mood=...) — тоже
@@ -1410,7 +1705,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
     // Зона — показанная человеку (записанная у маршрута), а не угаданная для
     // логистики: по ней карта красит «ту же зону» (lib/planner/map-markers).
     return {
-      idx, title: days[idx].title, zone: shownZone(days[idx]),
+      idx, number: days[idx].day, title: days[idx].title, zone: shownZone(days[idx]),
       refusal: replaceRefusal(days, days[idx]),
       refusalShort: replaceRefusalShort(days, days[idx]),
     };
@@ -1422,28 +1717,45 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const setTransport = useCallback((dayNum: number, t: TransportType) =>
     setTransportByDay(prev => ({ ...prev, [dayNum]: t })), []);
 
-  // Load top tour per activity type when days change
+  // Тур дня — с выездом в ЭТОТ день (#3338). Прогон 13.11: на 21.11 карточка
+  // звала на Горелый с сезоном 15.07–15.10 — тур брался один на вид занятия,
+  // без даты. Теперь запрос несёт дату дня, и подходящего нет — ссылки нет.
   useEffect(() => {
-    const uniqueActivities = [...new Set(days.map(d => d.activityType))].filter(
-      at => !loadedActivitiesRef.current.has(at)
-    );
-    if (uniqueActivities.length === 0) return;
-    uniqueActivities.forEach(at => loadedActivitiesRef.current.add(at));
-    void Promise.all(uniqueActivities.map(async (at) => {
+    // День с туром плана ссылку не ищет: его тур — тот, что стоит в плане
+    // (разбор планера 14.11, lib/planner/day-tour-chip).
+    const wanted = days
+      .filter((d) => d.type === 'activity' && !d.realTour)
+      .map((d) => ({ key: dayTourKey(d, arrival), day: d }))
+      .filter(({ key }) => !loadedDayToursRef.current.has(key));
+    if (wanted.length === 0) return;
+    wanted.forEach(({ key }) => loadedDayToursRef.current.add(key));
+    void Promise.all(wanted.map(async ({ key, day }) => {
       try {
-        // Find the zone of the first day with this activity
-        const dayWithActivity = days.find(d => d.activityType === at);
-        const zone = dayWithActivity?.zone ?? '';
-        const params = new URLSearchParams({ activity_type: at, limit: '1' });
-        if (zone) params.set('zone', zone);
+        const params = new URLSearchParams({ activity_type: day.activityType, limit: '1' });
+        if (day.zone) params.set('zone', day.zone);
+        const date = dayDateFrom(arrival, day);
+        if (date) params.set('date', date);
         const res = await fetch(`/api/planner/tours-for-day?${params.toString()}`);
-        const data: { success: boolean; tours?: TourPreview[] } = await res.json();
-        if (data.success && data.tours && data.tours.length > 0) {
-          setToursPerActivity(prev => ({ ...prev, [at]: data.tours![0] }));
+        const data: { success: boolean; tours?: TourPreview[]; error?: string } = await res.json();
+        if (!data.success) {
+          // Отказ — не «тура нет» (разбор 14.11, экран-15): ключ снят, и
+          // следующая правка плана спросит снова.
+          loadedDayToursRef.current.delete(key);
+          console.error('[planner] тур дня не загрузился', data.error ?? `HTTP ${res.status}`);
+          return;
         }
-      } catch { /* silent -- tours are optional */ }
+        if (data.tours && data.tours.length > 0) {
+          const first = data.tours[0]!;
+          setToursPerDay(prev => ({ ...prev, [key]: first }));
+        }
+      } catch (err) {
+        // Ссылка на тур необязательна: без неё день остаётся, отказ — в консоль,
+        // ключ снят — следующая правка плана спросит снова.
+        loadedDayToursRef.current.delete(key);
+        console.error('[planner] тур дня не загрузился', err instanceof Error ? err.message : String(err));
+      }
     }));
-  }, [days]);
+  }, [days, arrival]);
 
   // Toggle edit mode on a day
   const toggleEditDay = useCallback((dayId: number) => {
@@ -1451,13 +1763,17 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
     setSelectedRoute(null);
   }, []);
 
-  // Save / update trip in DB (requires auth)
-  const saveTrip = useCallback(async () => {
+  // Ключ повтора сохранения — один на сессию плана (newSaveKey, H12).
+  const saveKeyRef = useRef<string | null>(null);
+
+  // Save / update trip in DB (requires auth). Возвращает id поездки — его
+  // ждёт «Поделиться»: ссылка — на то, что сейчас на экране (H10).
+  const saveTrip = useCallback(async (): Promise<string | null> => {
     if (!initialUserId) {
-      router.push(`/auth/login?from=/planner`);
-      return;
+      router.push(plannerLoginHref());
+      return null;
     }
-    if (days.length === 0) return;
+    if (days.length === 0) return null;
 
     setSaveStatus('saving');
     try {
@@ -1474,6 +1790,12 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         flightArrivalTime: flightArrivalTime || null,
         flightDepartureTime: flightDepartureTime || null,
         needsAirportTransfer,
+        // Что ещё человек отметил и о чём план предупреждал (аудит 07.11,
+        // H6, H7): до этого в поездку уходил только трансфер, а предупреждения
+        // и предупреждения дней срезались.
+        needsLodging,
+        needsCar,
+        warnings: recommendation?.warnings ?? null,
         // Состав и уровень, на которые собран план (#2304, шаг 2): без них
         // страница поездки не посчитает смету, а заявка уйдёт без состава.
         ...(planProfile ? {
@@ -1495,33 +1817,60 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
           body: JSON.stringify(payload),
         });
       } else {
+        saveKeyRef.current ??= newSaveKey();
         res = await fetch('/api/trips', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(saveKeyRef.current ? { ...payload, saveKey: saveKeyRef.current } : payload),
         });
       }
 
       const data: { success: boolean; data?: { id: string } } = await res.json();
       if (!data.success) throw new Error('save failed');
 
+      const savedId = data.data?.id ?? tripId;
       if (!tripId && data.data?.id) setTripId(data.data.id);
       setSaveStatus('saved');
       // Сохранённый план — первое действие исполнения «активированной поездки».
-      funnelBeacon('plan_saved', data.data?.id ?? tripId ?? undefined);
+      funnelBeacon('plan_saved', savedId ?? undefined);
       setTimeout(() => setSaveStatus('idle'), 3000);
+      return savedId ?? null;
     } catch {
       setSaveStatus('error');
       setTimeout(() => setSaveStatus('idle'), 3000);
+      return null;
     }
-  }, [router, initialUserId, days, arrival, departure, places, activities, transportByDay, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime, needsAirportTransfer, recommendation, tripId, planProfile, planChoices]);
+  }, [router, initialUserId, days, arrival, departure, places, activities, transportByDay, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime, needsAirportTransfer, needsLodging, needsCar, recommendation, tripId, planProfile, planChoices]);
 
+  // План хранится в личном кабинете (слово владельца 14.11: «6 хранить в
+  // лк»): собранный план сохраняется сам, сразу после сборки. Правки дней
+  // сохраняет кнопка «Обновить маршрут» — тихая запись на каждое
+  // перетаскивание переписала бы поездку незаметно для человека.
+  const autosavedFor = useRef<unknown>(null);
+  useEffect(() => {
+    if (!initialUserId || !recommendation || days.length === 0) return;
+    if (autosavedFor.current === recommendation) return;
+    autosavedFor.current = recommendation;
+    void saveTrip();
+  }, [initialUserId, recommendation, days.length, saveTrip]);
+
+  // Подпись к ссылке плана — одна для Telegram и MAX.
+  const planShareText = `${(recommendation as { title?: string } | null)?.title ?? 'Маршрут'} — ${days.length} ${pluralDaysRu(days.length)} по Камчатке`;
+
+  // «Поделиться» сначала сохраняет (аудит 07.11, H10): ссылка — на план,
+  // который сейчас на экране, а не на последнюю сохранённую версию. До этого
+  // без сохранённой поездки первое нажатие только сохраняло, и ссылки не было.
   const shareTrip = useCallback(async () => {
-    if (!initialUserId) { router.push(`/auth/login?from=/planner`); return; }
-    if (!tripId) { await saveTrip(); return; }
+    if (!initialUserId) { router.push(plannerLoginHref()); return; }
     setShareStatus('loading');
+    const savedId = await saveTrip();
+    if (!savedId) {
+      setShareStatus('error');
+      setTimeout(() => setShareStatus('idle'), 3000);
+      return;
+    }
     try {
-      const res = await fetch(`/api/trips/${tripId}/share`, { method: 'POST' });
+      const res = await fetch(`/api/trips/${savedId}/share`, { method: 'POST' });
       const data: { success: boolean; shareUrl?: string } = await res.json();
       if (!data.success || !data.shareUrl) throw new Error('share failed');
       setShareUrl(data.shareUrl);
@@ -1530,24 +1879,59 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       setShareStatus('error');
       setTimeout(() => setShareStatus('idle'), 3000);
     }
-  }, [router, initialUserId, tripId, saveTrip]);
+  }, [router, initialUserId, saveTrip]);
 
+  // Отказ буфера обмена — не молчание (разбор 14.11, экран-15): человек
+  // нажимал «Копировать», ничего не происходило, а в консоли висело
+  // необработанное отклонение.
   const handleShareCopy = useCallback(async () => {
     if (!shareUrl) return;
-    await navigator.clipboard.writeText(shareUrl);
-    setShareCopied(true);
-    setTimeout(() => setShareCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+    } catch (err) {
+      console.error('[planner] ссылка не скопировалась:', err instanceof Error ? err.message : String(err));
+      setShareCopied('failed');
+    }
+    setTimeout(() => setShareCopied(false), 4000);
   }, [shareUrl]);
 
   // Карта: фоновые точки цветом своей зоны, дни плана — кружками с номером,
   // линия между зонами — построение. Правило — lib/planner/map-markers.
+  // Дни с туром без своей точки — в место тура по каталогу (map-tour-points).
+  const mapDays = usePlannerMapDays(days);
+  // Карточки мест/маршрутов у дней (day-place-cards) — в списке и в полосе карты.
+  const dayCards = usePlannerDayCards(days);
   const mapMarkers = useMemo(
     () => buildPlannerMarkers({
-      routes: bgRoutes, days, editingDayId,
+      routes: bgRoutes, days: mapDays, editingDayId,
       editingReplaceable: editingDayInfo?.refusal === null,
     }),
-    [days, bgRoutes, editingDayId, editingDayInfo],
+    [mapDays, bgRoutes, editingDayId, editingDayInfo],
   );
+  // Открыли день — карта едет к его пину; закрыли — показывает весь план.
+  const mapFocus = useMemo(() => {
+    const points = planFocusPoints(mapDays, editingDayId);
+    if (points.length === 0) return null;
+    return { key: editingDayId !== null ? `day_${editingDayId}` : `plan_${points.flat().join(',')}`, points };
+  }, [mapDays, editingDayId]);
+  const stripDays = useMemo(
+    () => mapDays.map(d => ({ ...d, dateLabel: arrival ? dayDateShort(dayDateFrom(arrival, d)) : '', place: dayCards[d.day] ?? null })),
+    [mapDays, arrival, dayCards],
+  );
+  // Полоса дней: день открывается/закрывается, карта едет к пину (mapFocus).
+  const pickDayFromStrip = useCallback((key: number) => {
+    setSelectedRoute(null);
+    setEditingDayId(prev => (prev === key ? null : key));
+    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches) {
+      dayRefs.current.get(key)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, []);
+  const openDayFromStrip = useCallback((key: number) => {
+    setEditingDayId(key);
+    setMobileTab('plan');
+    requestAnimationFrame(() => dayRefs.current.get(key)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  }, []);
   const mapLegend = useMemo(() => plannerLegend(bgRoutes), [bgRoutes]);
   // Что карта искала — подписями плиток (lib/planner/bg-routes): плитка
   // места — маршруты через место этого вида, занятие — маршруты этого вида.
@@ -1587,10 +1971,10 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       setSelectedRoute(null);
       setEditingDayId(next);
       if (next !== null) {
-        const el = dayRefs.current.get(next);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        // На телефоне — вкладка «План», где этот день виден.
+        // На телефоне — вкладка «План», где этот день виден. Прокрутка — после
+        // показа вкладки: в скрытой колонке scrollIntoView не двигал ничего.
         setMobileTab('plan');
+        requestAnimationFrame(() => dayRefs.current.get(next)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
       }
       return;
     }
@@ -1628,19 +2012,227 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
 
   // Правила правки — общие с диалогом Кузьмича и MCP (lib/planner/plan-ops,
   // #2224): каркас поездки не трогается, многодневный тур убирается целиком,
-  // новый день встаёт перед отъездом. Номер дня здесь — ключ карточки, а не
-  // позиция, поэтому не пересчитывается.
+  // новый день встаёт перед отъездом. Номер дня — календарный день поездки
+  // (lib/planner/calendar-days, волна 2 аудита 07.11): удалённый день
+  // становится свободным, а не сжимает поездку; перестановка меняет
+  // содержимое дней, а не их даты.
   function deleteDay(dayNum: number) {
     const target = days.find(d => d.day === dayNum);
-    if (!target) return;
+    if (!target || isFreeDay(target)) return;
     const frame = frameReason(target);
     if (frame) { setEditNote(`Это ${frame} — без него поездка не сходится, его не убирают.`); return; }
     const gone = new Set(tourGroup(days, target).map(d => d.day));
     setEditNote(null);
-    setDays(prev => prev.filter(d => !gone.has(d.day)));
+    setDays(prev => withUiKeys(freeDaysInstead(prev, gone)));
     setTransportByDay(prev => { const n = { ...prev }; for (const g of gone) delete n[g]; return n; });
     setConfirmedDays(prev => { const n = new Set(prev); for (const g of gone) n.delete(g); return n; });
     if (editingDayId !== null && gone.has(editingDayId)) setEditingDayId(null);
+  }
+
+  /**
+   * Номера дней сменились (перестановка, день вставлен перед отъездом):
+   * транспорт дня, отметки и открытый день уходят вслед за днём.
+   */
+  function followNewNumbers(newNumbers: NewNumbers) {
+    setTransportByDay(prev => followDays(prev, newNumbers));
+    setConfirmedDays(prev => followDaySet(prev, newNumbers));
+    setEditingDayId(prev => (prev === null ? null : (newNumbers.get(prev) ?? null)));
+  }
+
+  /**
+   * Карточку отпустили: номера дней встают по местам — содержимое, сменившее
+   * место, сменило и дату (lib/planner/calendar-days). Проверка порядка
+   * получает уже календарные номера.
+   */
+  function finishReorder() {
+    const current = daysRef.current;
+    if (inCalendarOrder(current)) return;
+    const { days: next, newNumbers } = renumberByPosition(current);
+    daysRef.current = next;
+    setDays(next);
+    followNewNumbers(newNumbers);
+    scheduleValidation(next);
+    rereadMovedTours(next);
+  }
+
+  /**
+   * Тур, сменивший дату, перечитывает места и цену на новую дату (разбор
+   * 14.11, смета-5): цена по правилу брони зависит от дня выезда. Пока ответа
+   * нет — «цену ещё не перечитали», смета её не складывает. Ответ прежней
+   * перестановки не ложится на новую.
+   */
+  function rereadMovedTours(list: DayPlan[]) {
+    const pending = list.filter(awaitsTourReread);
+    const seq = ++tourRereadSeqRef.current;
+    if (pending.length === 0) return;
+    const planArrival = builtFor?.arrival ?? arrival;
+    const people = builtFor ? builtFor.adults + builtFor.children.length : adults + knownChildAges.length;
+    for (const d of pending) {
+      const tour = d.realTour!;
+      const apply = (read: TourDayRead | null) => {
+        if (seq !== tourRereadSeqRef.current) return;
+        setDays((cur) => cur.map((x) => (x.day === d.day ? applyTourDayRead(x, tour.tourId, read) : x)));
+      };
+      const date = planArrival ? dateOfTripDay(planArrival, d.day) : null;
+      if (!date) { apply(null); continue; }
+      const q = new URLSearchParams({ tour_id: tour.tourId, date, participants: String(people) });
+      if (tour.maxParticipants) q.set('max', String(tour.maxParticipants));
+      void fetch(`/api/planner/tours-for-day?${q.toString()}`)
+        .then((r) => r.json())
+        .then((body: unknown) => {
+          const read = parseTourDayRead(body);
+          if (!read) console.error('[planner] цена тура на новую дату не перечитана: ответ без данных');
+          apply(read);
+        })
+        .catch((err: unknown) => {
+          console.error('[planner] цена тура на новую дату не перечитана:', err instanceof Error ? err.message : String(err));
+          apply(null);
+        });
+    }
+  }
+
+  /** Сколько едет и с какой даты — как у перечитки цены (rereadMovedTours). */
+  const planPeople = builtFor ? builtFor.adults + builtFor.children.length : adults + knownChildAges.length;
+  const planStart = builtFor?.arrival ?? arrival;
+
+  /**
+   * «Поставить» из «Сравнить и заменить» и «Плана Б» (супер-планер, 22.11):
+   * тур встаёт в день, цена и места на дату перечитываются, смета следом.
+   */
+  function putOptionOnDay(dayNum: number, option: DayOption) {
+    const ages = builtFor ? builtFor.children : knownChildAges;
+    const youngest = ages.length > 0 ? Math.min(...ages) : null;
+    const next = daysRef.current.map((d) => (d.day === dayNum ? dayWithOption(d, option, planPeople, youngest) : d));
+    daysRef.current = next;
+    setDays(next);
+    setEditNote(null);
+    // Выбор транспорта и отметка были о прежнем туре — новый их не наследует (как replaceDay).
+    setTransportByDay((prev) => { const n = { ...prev }; delete n[dayNum]; return n; });
+    setConfirmedDays((prev) => { if (!prev.has(dayNum)) return prev; const n = new Set(prev); n.delete(dayNum); return n; });
+    scheduleValidation(next);
+    rereadMovedTours(next);
+  }
+
+  /** «Поменять местами» из «Плана Б»: прогноз остаётся у своей даты. */
+  function swapPlanDays(a: number, b: number) {
+    const { days: next, newNumbers } = swapDays(daysRef.current, a, b);
+    daysRef.current = next;
+    setDays(next);
+    setEditNote(null);
+    followNewNumbers(newNumbers);
+    scheduleValidation(next);
+    rereadMovedTours(next);
+  }
+
+  // Правка фразой (фича 5): сервер правит тем же путём, что MCP edit_trip_plan;
+  // прежний план — в ref, «Отменить» возвращает его одним нажатием.
+  const phraseUndoRef = useRef<null | {
+    days: DayPlan[]; arrival: string; departure: string; adults: number; budgetTier: BudgetTier;
+    builtFor: PlanSnapshot | null; planProfile: EstimateProfile | null;
+  }>(null);
+  function phraseCurrent(): PhraseApplied<DayPlan> | null {
+    if (!builtFor) return null;
+    return {
+      params: {
+        interests: [...builtFor.interests], arrivalDate: builtFor.arrival, departureDate: builtFor.departure,
+        adults: builtFor.adults, children: [...builtFor.children], budgetTier: builtFor.budgetTier as BudgetTier,
+        travelStyle, restDays,
+      },
+      days: daysRef.current,
+    };
+  }
+  function restorePhraseState(list: DayPlan[], arr: string, dep: string, ad: number, tier: BudgetTier) {
+    daysRef.current = list;
+    setDays(list);
+    setArrival(arr);
+    setDeparture(dep);
+    setAdults(ad);
+    setBudgetTier(tier);
+    setEditNote(null);
+    setTransportByDay({});
+    setConfirmedDays(new Set());
+    scheduleValidation(list);
+  }
+  function applyPhrase(next: PhraseApplied<DayPlan>) {
+    phraseUndoRef.current = { days: daysRef.current, arrival, departure, adults, budgetTier, builtFor, planProfile };
+    const p = next.params;
+    setBuiltFor((b) => (b ? { ...b, arrival: p.arrivalDate, departure: p.departureDate, adults: p.adults, budgetTier: p.budgetTier } : b));
+    setPlanProfile((pp) => (pp ? { ...pp, adults: p.adults, budgetTier: p.budgetTier } : pp));
+    restorePhraseState(withUiKeys(next.days), p.arrivalDate, p.departureDate, p.adults, p.budgetTier);
+  }
+  function undoPhrase() {
+    const u = phraseUndoRef.current;
+    if (!u) return;
+    phraseUndoRef.current = null;
+    setBuiltFor(u.builtFor);
+    setPlanProfile(u.planProfile);
+    restorePhraseState(u.days, u.arrival, u.departure, u.adults, u.budgetTier);
+  }
+
+  function scheduleValidation(list: DayPlan[]) {
+    if (validationTimerRef.current) clearTimeout(validationTimerRef.current);
+    if (list.length < 2) return;
+    // Ответ прежнего запроса не затирает новый (разбор 14.11, экран-6).
+    const seq = ++validationSeqRef.current;
+    validationTimerRef.current = setTimeout(() => {
+      void fetch('/api/planner/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          days: list.map(d => ({
+            day: d.day,
+            type: d.type,
+            zone: d.zone,
+            title: d.title,
+            activityType: d.activityType,
+            defaultTransport: d.defaultTransport,
+          })),
+          arrivalDate: arrival || undefined,
+          fitnessLevel,
+          seasickness,
+          children: knownChildAges.length > 0 ? knownChildAges : undefined,
+        }),
+      }).then(r => r.json()).then((data: { success: boolean; valid?: boolean; message?: string; error?: string; issues?: Array<{ type: string; severity: string; message: string; day?: number }> }) => {
+        if (seq !== validationSeqRef.current) return;
+        if (data.success && data.message) {
+          const issueText = data.issues && data.issues.length > 0
+            ? `${data.message}\n${data.issues.map(i => `- ${i.message}`).join('\n')}`
+            : data.message;
+          setValidation({ valid: data.valid ?? true, message: issueText });
+        } else {
+          // Проверка не выполнилась — прежний вердикт о другом плане не висит.
+          console.error('[planner] проверка плана отказала:', data.error ?? 'нет ответа');
+          setValidation(null);
+        }
+      }).catch((err: unknown) => {
+        if (seq !== validationSeqRef.current) return;
+        console.error('[planner] проверка плана не выполнилась:', err instanceof Error ? err.message : String(err));
+        setValidation(null);
+      });
+    }, 800);
+  }
+
+  // Вердикт проверки — о текущих днях: после удаления, замены и добавления
+  // дня он перечитывается, а не висит от прошлой перестановки (разбор 14.11,
+  // экран-6). Проверки ещё не было — её и не начинаем.
+  const validationShown = validation !== null;
+  useEffect(() => {
+    if (validationShown) scheduleValidation(days);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- только по смене дней
+  }, [days]);
+
+  /**
+   * Поездка стала на день длиннее: дата отъезда — на день позже, и это
+   * сказано. Без сдвига отъезда план на день длиннее дат: последний день
+   * пришёлся бы на дату после рейса.
+   */
+  function lengthenTrip(added: number) {
+    const nextDeparture = departure ? dateOfTripDay(departure, 2) : null;
+    if (nextDeparture) setDeparture(nextDeparture);
+    setEditNote(nextDeparture
+      // «6 авг.» уже с точкой — второй не ставим (разбор 14.11, экран-18).
+      ? `Поездка стала на день длиннее: новый день ${added}, отъезд — ${shortDate(nextDeparture).replace(/\.?$/, '.')}`
+      : `Поездка стала на день длиннее: новый день ${added}.`);
   }
 
   function confirmDay(dayNum: number) {
@@ -1654,93 +2246,95 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       rest: 'Отдых', buffer: 'Резерв', activity: 'Активность',
     };
 
-    const dateRange = arrival && departure ? `${arrival} — ${departure}` : '';
-
-    const html = `<!DOCTYPE html>
-<html lang="ru"><head><meta charset="UTF-8"/>
-<title>Маршрут по Камчатке${dateRange ? ` | ${dateRange}` : ''}</title>
-<style>
-  body { font-family: 'Segoe UI', system-ui, sans-serif; margin: 40px; color: #1a1714; line-height: 1.5; }
-  h1 { font-size: 22px; margin-bottom: 4px; }
-  .subtitle { color: #6b6560; font-size: 13px; margin-bottom: 24px; }
-  .day { border: 1px solid #e5e5e5; border-radius: 8px; padding: 14px 16px; margin-bottom: 10px; page-break-inside: avoid; }
-  .day-header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-  .day-num { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: white; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; }
-  .day-title { font-weight: 600; font-size: 14px; flex: 1; }
-  .day-badge { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: #f0f0f0; }
-  .day-price { font-size: 12px; color: var(--accent); font-weight: 600; white-space: nowrap; }
-  .day-desc { font-size: 12px; color: #6b6560; margin-top: 4px; }
-  .day-meta { font-size: 11px; color: #9a9590; margin-top: 4px; }
-  .day-warn { font-size: 11px; color: #d29922; margin-top: 4px; padding: 4px 8px; background: #fef9ec; border-radius: 4px; }
-  .confirmed { border-color: var(--success); border-width: 2px; }
-  .footer { margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e5e5; font-size: 12px; color: #6b6560; }
-  .price-row { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
-  .price-total { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e5e5e5; color: var(--accent); }
-  .warnings { margin-top: 16px; }
-  .warning { padding: 6px 10px; border-radius: 6px; font-size: 12px; margin-bottom: 6px; }
-  .warning-critical { background: #fde8e8; color: #dc2626; }
-  .warning-important { background: #fef9ec; color: #d29922; }
-  .warning-info { background: #eef6ff; color: #2568b0; }
-  @media print { body { margin: 20px; } }
-</style></head><body>
-<h1>Маршрут по Камчатке</h1>
-<div class="subtitle">${dateRange ? `${dateRange} | ` : ''}${days.length} дней | ${adults} взрослых${childAges.length > 0 ? ` + дети: ${childAges.join(', ')} лет` : ''}</div>
-${days.map((d, i) => `<div class="day${confirmedDays.has(d.day) ? ' confirmed' : ''}">
-  <div class="day-header">
-    <div class="day-num">${i + 1}</div>
-    <div class="day-title">${d.title}</div>
-    ${d.type !== 'activity' ? `<span class="day-badge">${dayTypeLabels[d.type] ?? d.type}</span>` : d.activityMode ? `<span class="day-badge">${ACTIVITY_MODE_LABEL[d.activityMode].label}</span>` : ''}
-    <span class="day-price">${escapeHtml(dayPriceLine(d))}</span>
-  </div>
-  ${d.description ? `<div class="day-desc">${d.description}</div>` : ''}
-  <div class="day-meta">${escapeHtml(zoneName(shownZone(d)))}${d.type === 'activity' ? ` | ${DIFFICULTY_LABEL[d.difficulty] ?? d.difficulty}` : ''}</div>
-  ${d.dayWarnings.map(w => `<div class="day-warn">${w}</div>`).join('')}
-</div>`).join('\n')}
-${estimate ? `<div class="footer">
-  <div style="font-size:11px;font-weight:600;margin-bottom:6px">Смета на группу · ${estimate.people} чел. — цены туров от операторов и выбранных предложений, остальное ориентир по средним ценам</div>
-  ${estimate.lines.map(l => `<div class="price-row"><span>${escapeHtml(l.label)} · ${escapeHtml(l.basis)}${l.source === 'estimate' ? ' · ориентир' : l.source === 'offer' ? ' · выбрано' : ''}</span><span>${l.total ? `${fmt(l.total[0])} — ${fmt(l.total[1])} ₽` : 'цена не указана'}</span></div>`).join('')}
-  <div class="price-total"><span>Итого на группу</span><span>${fmt(estimate.total[0])} — ${fmt(estimate.total[1])} ₽</span></div>
-  <div class="price-row"><span>На человека</span><span>${fmt(estimate.perPerson[0])} — ${fmt(estimate.perPerson[1])} ₽</span></div>
-  ${estimate.assumptions.map(a => `<div style="font-size:11px;color:#9a9590;margin-top:4px">${escapeHtml(a)}</div>`).join('')}
-  <div style="font-size:11px;color:#9a9590;margin-top:6px">Без авиабилетов Москва — Камчатка</div>
-</div>` : ''}
-${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="warnings">
-  ${recommendation.warnings.map(w => `<div class="warning warning-${w.severity}">${w.message}</div>`).join('')}
-</div>` : ''}
-<div style="margin-top:24px;font-size:11px;color:#9a9590;text-align:center">vedarai.ru — Камчатка с заботой</div>
-</body></html>`;
+    // Сборка документа — чистой функцией, и каждое значение экранирует она
+    // сама (lib/planner/print-html): название и описание тура пишет оператор,
+    // а документ открывается в окне того же источника, что сайт (разбор 06.11).
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vedarai.ru';
+    const printInput = {
+      origin,
+      dateRange: arrival && departure ? `${arrival} — ${departure}` : '',
+      adults,
+      childAges: knownChildAges,
+      days: days.map((d) => ({
+        num: d.day,
+        confirmed: confirmedDays.has(d.day),
+        title: d.title,
+        badge: d.type !== 'activity'
+          ? (dayTypeLabels[d.type] ?? d.type)
+          : (() => { const st = planItemStatus(d); return st ? PLAN_ITEM_STATUS[st].label : null; })(),
+        priceLine: dayPriceLine(d),
+        description: d.description ?? '',
+        meta: `${zoneName(shownZone(d))}${d.type === 'activity' ? ` | ${d.detailsUnknown ? 'сложность не записана' : DIFFICULTY_LABEL[d.difficulty] ?? d.difficulty}` : ''}`,
+        warnings: d.dayWarnings ?? [],
+        weatherKit: d.weatherKit ?? null,
+        place: dayCards[d.day] ? { kind: dayCards[d.day].kind, title: dayCards[d.day].title, href: dayCards[d.day].href } : null,
+        // Макет 21.11: многодневный тур — одним блоком, ссылка и QR на тур.
+        dayType: d.type,
+        tourId: d.type === 'activity' ? d.realTour?.tourId ?? null : null,
+        tourTitle: d.type === 'activity' && d.realTour ? d.title : null,
+        tourHref: d.type === 'activity' && d.realTour
+          ? (() => {
+            const path = resolvingTourPath({ id: d.realTour.tourId, slug: d.realTour.slug });
+            return path ? `${origin}${path}` : null;
+          })()
+          : null,
+      })),
+      estimate: estimate ?? null,
+      warnings: recommendation?.warnings ?? [],
+      fmt,
+    };
+    // Кадры уже пришли для карточек — документ сразу с ними (обложка — кадр
+    // первого тура), без второй загрузки.
+    const known = printInput.days.map((d) => (d.tourId ? dayPhotos[d.tourId] : undefined)).filter((p): p is PrintPhoto => Boolean(p));
+    const html = buildPlanPrintHtml(known.length > 0 ? { ...printInput, photos: dayPhotos, cover: known[0] } : printInput);
 
     const win = window.open('', '_blank');
     if (!win) return;
     win.document.write(html);
     win.document.close();
-    // auto-print after a short delay for rendering
-    setTimeout(() => { win.print(); }, 400);
+    if (known.length > 0) {
+      // Печать — когда кадры догрузились (или через 3 с), иначе обложка пустая.
+      const imgs = Array.from(win.document.images);
+      const ready = Promise.all(imgs.map((im) => (im.complete ? null : new Promise((r) => { im.onload = r; im.onerror = r; }))));
+      void Promise.race([ready, new Promise((r) => setTimeout(r, 3000))]).then(() => { win.print(); });
+      return;
+    }
+    // Снимки туров с подписью автора (обложка и превью) — догружаются: окно
+    // открыто сразу (блокировщик окон), документ переписывается, когда кадры
+    // пришли; не пришли — печатается без них.
+    const tourIds = printInput.days.map((d) => d.tourId).filter((x): x is string => Boolean(x));
+    if (tourIds.length === 0) {
+      setTimeout(() => { win.print(); }, 400);
+      return;
+    }
+    void loadPrintPhotos(tourIds).then((photos) => {
+      const first = Object.values(photos)[0] ?? null;
+      if (!first) return;
+      win.document.open();
+      win.document.write(buildPlanPrintHtml({ ...printInput, photos, cover: first }));
+      win.document.close();
+    }).finally(() => { setTimeout(() => { win.print(); }, 600); });
   }
 
+  /**
+   * «Добавить день»: свободный день уже есть — он и открывается для замены
+   * маршрутом с карты; нет — поездка становится на день длиннее (новый день
+   * перед отъездом, общим правилом plan-ops), и отъезд сдвигается.
+   */
   function addDay() {
     if (days.length === 0) return;
-    const newNum = Math.max(...days.map(d => d.day)) + 1;
-    // Insert a free/rest day before the departure day
-    const newDay: DayPlan = {
-      day: newNum,
-      type: 'activity',
-      zone: 'avachinsky',
-      title: 'Свободный день',
-      description: 'Выберите активность или замените на карте',
-      activityType: 'hot_spring',
-      priceFrom: 0, priceTo: 5000,
-      coords: [52.80, 158.80],
-      defaultTransport: 'walking',
-      allowedTransports: ['walking', 'jeep', 'helicopter'],
-      difficulty: 'easy',
-      childFriendly: true,
-      minChildAge: 0,
-      dayWarnings: [],
-    };
-    // Перед отъездом — общим правилом plan-ops.
-    setDays(prev => { const at = insertIndex(prev); return [...prev.slice(0, at), newDay, ...prev.slice(at)]; });
-    setEditingDayId(newNum);
+    const free = firstFreeDay(days);
+    if (free) {
+      setEditNote(null);
+      setEditingDayId(free.day);
+      setMobileTab('map');
+      return;
+    }
+    const { days: next, added, newNumbers } = extendTrip(days, freeDay);
+    setDays(withUiKeys(next));
+    followNewNumbers(newNumbers);
+    lengthenTrip(added);
+    setEditingDayId(added);
     setMobileTab('map');
   }
 
@@ -1749,19 +2343,33 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
     const refusal = target ? replaceRefusal(days, target) : null;
     if (refusal) { setEditNote(refusal); return; }
     setEditNote(null);
-    setDays(prev => prev.map(d => d.day === dayNum ? routeToDayPlan(route, dayNum) : d));
+    setDays(prev => withUiKeys(prev.map(d => d.day === dayNum ? routeToDayPlan(route, dayNum) : d)));
     setTransportByDay(prev => { const n = { ...prev }; delete n[dayNum]; return n; });
+    // Отметка была о прежнем дне: новый день её не наследует (экран-13).
+    setConfirmedDays(prev => { if (!prev.has(dayNum)) return prev; const n = new Set(prev); n.delete(dayNum); return n; });
     setSelectedRoute(null);
     setEditingDayId(null);
   }
 
+  /**
+   * Маршрут с карты — в план: в свободный день той же зоны, а если такого
+   * нет — новым днём перед отъездом (поездка на день длиннее). До #2224
+   * маршрут вставал в конец — после дня отъезда.
+   */
   function addRouteAsDay(route: RoutePoint) {
-    // До #2224 маршрут вставал в конец — после дня отъезда.
-    setDays(prev => {
-      const newNum = prev.length > 0 ? Math.max(...prev.map(d => d.day)) + 1 : 1;
-      const at = insertIndex(prev);
-      return [...prev.slice(0, at), routeToDayPlan(route, newNum), ...prev.slice(at)];
-    });
+    if (days.length === 0) return;
+    const free = firstFreeDay(days, routeToDayPlan(route, 0).zone);
+    if (free) {
+      setDays(prev => withUiKeys(prev.map(d => (d.day === free.day ? routeToDayPlan(route, free.day) : d))));
+      setTransportByDay(prev => { const n = { ...prev }; delete n[free.day]; return n; });
+      setConfirmedDays(prev => { if (!prev.has(free.day)) return prev; const n = new Set(prev); n.delete(free.day); return n; });
+      setEditNote(`Маршрут встал в свободный день ${free.day}.`);
+    } else {
+      const { days: next, added, newNumbers } = extendTrip(days, (num) => routeToDayPlan(route, num));
+      setDays(withUiKeys(next));
+      followNewNumbers(newNumbers);
+      lengthenTrip(added);
+    }
     setSelectedRoute(null);
   }
 
@@ -1784,8 +2392,14 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
     const restCap = span != null && span > 0 ? Math.max(0, activeBudget(span, tripOrigin) - 1) : 0;
     const rest = Math.min(over.restDays ?? (restManual ? restDays : suggestRestDays(span)), restCap);
     if (interests.length === 0) { setError('Выберите место или активность'); return; }
+    if (childAgeMissing) { setError(CHILD_AGE_MISSING); return; }
     setError('');
+    setWaitSec(0);
     setLoading(true);
+    // Номер сборки: ответ прежней сборки не ложится поверх новой (разбор
+    // 14.11, экран-15: вторая быстрая фраза во время сборки запускала
+    // параллельную, и на экране оставался тот ответ, что пришёл последним).
+    const seq = ++recommendSeqRef.current;
     try {
       const res = await fetch('/api/planner/recommend', {
         method: 'POST',
@@ -1797,11 +2411,10 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
           flightArrivalTime: flightArrivalTime || undefined,
           flightDepartureTime: flightDepartureTime || undefined,
           adults,
-          children: childAges,
+          children: knownChildAges,
           fitnessLevel,
           budgetTier,
           seasickness,
-          riskMode,
           healthNotes: healthNotes.trim() || undefined,
           mobilityLevel,
           travelStyle: over.travelStyle ?? travelStyle,
@@ -1810,29 +2423,41 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         }),
       });
       const data = await res.json();
+      if (seq !== recommendSeqRef.current) return;
       if (data.success) {
         setFormOpen(false);
         setStepError('');
         setRecommendation(data.data);
-        setPlanProfile({ adults, children: childAges, budgetTier, tripOrigin });
-        setDays(data.data.days ?? []);
+        setPlanProfile({ adults, children: knownChildAges, budgetTier, tripOrigin });
+        setBuiltFor({ arrival: arr, departure: dep, adults, children: knownChildAges, tripOrigin, interests, budgetTier });
+        // Номер дня — календарный (lib/planner/calendar-days): недобор движка
+        // — свободными днями, а не дырой в номерах, по которой день отъезда
+        // съезжал на дату раньше рейса. Конец поездки прилетающего — день
+        // отъезда движка; у местного его нет, и незаполненный хвост — тоже
+        // свободные дни, до последнего дня по датам.
+        setDays(withUiKeys(fillCalendarGaps(data.data.days ?? [], tripOrigin === 'local' ? span : null)));
         setTransportByDay({});
         setConfirmedDays(new Set());
         setSelectedRoute(null);
         setEditingDayId(null);
-        setShowItinerary(false);
         // Результат получен и показан — вторая ступень воронки. Дедуп на
         // приёмнике (60 минут), повторные пересборки план не задваивают.
         funnelBeacon('planner_result_viewed');
       } else {
         setError(data.error || 'Ошибка при получении рекомендации');
       }
-    } catch { setError('Нет соединения. Попробуйте снова.'); }
-    finally { setLoading(false); }
+    } catch (err) {
+      if (seq !== recommendSeqRef.current) return;
+      console.error('[planner] сборка плана не выполнилась:', err instanceof Error ? err.message : String(err));
+      setError('Нет соединения. Попробуйте снова.');
+    } finally {
+      if (seq === recommendSeqRef.current) setLoading(false);
+    }
   }
 
   async function submitLead() {
     setContactError('');
+    if (staleReasons.length > 0) { setContactError(planStaleText(staleReasons)); return; }
     const name  = contactName.trim();
     const phone = contactPhone.trim();
     if (name.length < 2)   { setContactError('Введите имя'); return; }
@@ -1847,30 +2472,9 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
           name, phone,
           comment: contactComment.trim() || undefined,
           source_url: typeof window !== 'undefined' ? window.location.href : '/planner',
-          source_data: {
-            // `trip_planner` — имя, которое знают оценка лида (+15) и подписи
-            // админки и Телеграма. Здесь стояло `planner_page`: бонус за
-            // собранную поездку не срабатывал ни разу, подпись не находилась.
-            source: 'trip_planner',
-            interests: allInterests,
-            arrival: arrival || undefined,
-            departure: departure || undefined,
-            flight_arrival: flightArrival || undefined,
-            flight_departure: flightDeparture || undefined,
-            flight_arrival_time: flightArrivalTime || undefined,
-            flight_departure_time: flightDepartureTime || undefined,
-            needs_airport_transfer: needsAirportTransfer || undefined,
-            trip_days: tripDays ?? undefined,
-            transport_choices: transportByDay,
-            // План целиком (#2304, шаг 2): состав, уровень, туры дня с датами и
-            // ценами и смета — та же, что на экране. Вместо `day_plan` и
-            // `recommendation`: их не читал никто, а оператор видел одни
-            // названия дней и переспрашивал то, что человек уже выбрал.
-            ...(planProfile && days.length > 0
-              ? { plan: planForLead(days, { ...planProfile, arrivalDate: arrival || null }, planChoices) }
-              : {}),
-          },
+          source_data: leadSource,
           pd_consent: true,
+          pd_consent_purpose: 'operators',
         }),
       });
       const data = await res.json();
@@ -1948,18 +2552,33 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
   // которая рисовалась только под готовым маршрутом, то есть нигде).
   const contactBlock = (
     <>
-    {!showContact ? (
-      <button onClick={() => setShowContact(true)} className="w-full ds-btn ds-btn-primary py-2.5 font-semibold">
+    {done ? (
+      // Заявка ушла — план остаётся на экране (разбор 14.11, экран-19): раньше
+      // «Готово!» заменяло весь планер, и сохранить или отправить план было
+      // уже нельзя.
+      <div role="status" className="flex items-start gap-2 rounded-lg p-3 border border-[var(--border)] bg-[var(--bg-card)]">
+        <Check className="w-4 h-4 mt-0.5 text-[var(--success)] shrink-0" />
+        <p className="text-sm text-[var(--text-primary)]">
+          Заявка отправлена — менеджер свяжется с вами. План остаётся здесь: его можно сохранить или отправить.
+        </p>
+      </div>
+    ) : !showContact ? (
+      <button onClick={() => { setShowContact(true); funnelBeacon('lead_start', 'planner'); }} className="w-full ds-btn ds-btn-primary py-2.5 font-semibold">
         Запросить подробное предложение
       </button>
     ) : (
       <div className="space-y-3 pt-1 border-t border-[var(--border)]">
+        <RequestSummary lines={requestLines} healthNoted={healthNotes.trim().length > 0} />
         <p className="text-xs font-bold uppercase tracking-widest text-[var(--text-muted)]">Контакты</p>
+        {/* Подпись поля — не только подсказка внутри (разбор 14.11, экран-14). */}
         <input type="text" value={contactName} onChange={e => setContactName(e.target.value)}
+          aria-label="Ваше имя" autoComplete="name"
           placeholder="Ваше имя" className="ds-input w-full text-sm" />
         <input type="tel" value={contactPhone} onChange={e => setContactPhone(e.target.value)}
+          aria-label="Телефон" autoComplete="tel"
           placeholder="+7 900 000-00-00" className="ds-input w-full text-sm" />
         <textarea value={contactComment} onChange={e => setContactComment(e.target.value)}
+          aria-label="Пожелания" 
           placeholder="Пожелания, вопросы, особые требования..."
           rows={3}
           className="ds-input w-full text-sm resize-none" />
@@ -1969,7 +2588,8 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
             <p className="text-xs text-[var(--danger)]">{contactError}</p>
           </div>
         )}
-        <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-planner" />
+        <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-planner" purpose="operators" />
+        <RequestNotBooking acceptsPayments={platformAcceptsPayments()} />
         <button onClick={submitLead} disabled={submitting || !pdConsent}
           className="w-full ds-btn ds-btn-primary py-2.5 font-semibold disabled:opacity-50">
           {submitting ? 'Отправляем...' : 'Отправить заявку'}
@@ -2000,8 +2620,11 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         setStepError('Укажите даты прилёта и отъезда: без них маршрут по дням не собрать.');
         return;
       }
-      if (departure <= arrival) {
-        setStepError('Дата отъезда должна быть позже даты прилёта.');
+      // Житель края может уложиться в один день; у прилетающего прилёт и
+      // отъезд в один день — не поездка (lib/planner/calendar-days, H4).
+      const datesProblem = tripDatesProblem(arrival, departure, isLocal);
+      if (datesProblem) {
+        setStepError(datesProblem);
         return;
       }
     }
@@ -2019,9 +2642,15 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
       setStepError('Выберите хотя бы одно место или занятие.');
       return;
     }
-    if (!arrival || !departure || departure <= arrival) {
+    if (!arrival || !departure) {
       setStep(1);
       setStepError('Укажите даты прилёта и отъезда: без них маршрут по дням не собрать.');
+      return;
+    }
+    const datesProblem = tripDatesProblem(arrival, departure, isLocal);
+    if (datesProblem) {
+      setStep(1);
+      setStepError(datesProblem);
       return;
     }
     void getRecommendation();
@@ -2033,7 +2662,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         {/* H1 страницы — что это за страница, а не название шага: поисковик
             видел H1 «Когда» (аудит 29.09, Н14). Название шага — H2 ниже. */}
         <h1 className="text-xs font-medium text-[var(--text-secondary)]">
-          Конструктор маршрута по Камчатке · <span aria-live="polite">шаг {step} из 4</span>
+          {PLANNER_NAME} · <span aria-live="polite">шаг {step} из 4</span>
         </h1>
         {recommendation && (
           <button type="button" onClick={() => { setFormOpen(false); setStepError(''); }}
@@ -2077,7 +2706,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
             type="text"
             value={chatInput}
             onChange={e => setChatInput(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !chatLoading) void handleChatFill(); }}
+            onKeyDown={e => { if (!isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !chatLoading) void handleChatFill(); }}
             placeholder="вулканы и рыбалка, 7 дней в июле, сами"
             maxLength={500}
             className="ds-input flex-1 text-sm"
@@ -2116,7 +2745,12 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
             const active = tripOrigin === o;
             return (
               <button key={o} type="button" role="radio" aria-checked={active}
-                onClick={() => setTripOrigin(o)}
+                onClick={() => {
+                  setTripOrigin(o);
+                  // У жителя края рейсов нет: введённые раньше номер и время не
+                  // уходят в заявку и не подписывают день (разбор 14.11, экран-19).
+                  if (o === 'local') { setFlightArrival(''); setFlightDeparture(''); setFlightArrivalTime(''); setFlightDepartureTime(''); }
+                }}
                 className={`text-left rounded-lg border px-4 py-3 min-h-[44px] transition-colors duration-200 motion-reduce:transition-none ${
                   active
                     ? 'border-[var(--accent)] bg-[var(--accent-muted)]'
@@ -2140,7 +2774,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         </legend>
         <div className={isLocal ? 'grid gap-2' : 'grid grid-cols-[1.4fr_1fr] gap-2'}>
           <input type="date" aria-label={isLocal ? 'Первый день поездки' : 'Дата прилёта'} value={arrival} min={today()} max={maxDate()}
-            onChange={e => { setStepError(''); setArrival(e.target.value); if (departure && departure <= e.target.value) setDeparture(''); }}
+            onChange={e => { setStepError(''); setArrival(e.target.value); if (departure && tripDatesProblem(e.target.value, departure, isLocal)) setDeparture(''); }}
             className="ds-input w-full text-sm" />
           {!isLocal && (
             <input type="time" aria-label="Время прилёта" value={flightArrivalTime}
@@ -2171,7 +2805,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
           <>
             <CalendarDays className="w-4 h-4 text-[var(--success)]" />
             <span className="text-[var(--text-primary)]">
-              {tripDays} {pluralDaysRu(tripDays)} на Камчатке
+              {tripLengthWords(tripDays)} на Камчатке
             </span>
           </>
         ) : (
@@ -2179,6 +2813,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         )}
       </p>
 
+      {!isLocal && (
       <details className="group rounded-lg border border-[var(--border)] bg-[var(--bg-card)]">
         <summary className="flex items-center justify-between gap-2 px-4 min-h-[44px] cursor-pointer text-sm text-[var(--text-secondary)] list-none">
           Номера рейсов
@@ -2197,6 +2832,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
           </div>
         </div>
       </details>
+      )}
     </div>
   );
 
@@ -2208,7 +2844,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
             <Users className="w-4 h-4 text-[var(--ocean)]" />Взрослых
           </span>
           <select value={adults} onChange={e => setAdults(Number(e.target.value))} className="ds-input w-full text-sm">
-            {[1,2,3,4,5,6,7,8].map(n => <option key={n} value={n}>{n}</option>)}
+            {Array.from({ length: MAX_ADULTS }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
         <label className="space-y-1.5">
@@ -2218,7 +2854,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
           <select value={childAges.length} onChange={e => {
             const count = Number(e.target.value);
             setChildAges(prev => {
-              if (count > prev.length) return [...prev, ...Array(count - prev.length).fill(10) as number[]];
+              if (count > prev.length) return [...prev, ...Array<number | null>(count - prev.length).fill(null)];
               return prev.slice(0, count);
             });
           }} className="ds-input w-full text-sm">
@@ -2231,14 +2867,16 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
           <p className="text-sm text-[var(--text-secondary)]">Возраст детей</p>
           <div className="flex flex-wrap gap-2">
             {childAges.map((age, i) => (
-              <select key={i} aria-label={`Возраст ребёнка ${i + 1}`} value={age} onChange={e => {
-                const newAge = Number(e.target.value);
+              <select key={i} aria-label={`Возраст ребёнка ${i + 1}`} value={age ?? ''} aria-invalid={age === null} onChange={e => {
+                const newAge = e.target.value === '' ? null : Number(e.target.value);
                 setChildAges(prev => prev.map((a, j) => j === i ? newAge : a));
               }} className="ds-input text-sm w-24">
+                <option value="" disabled>Возраст?</option>
                 {Array.from({ length: 18 }, (_, k) => <option key={k} value={k}>{k === 0 ? 'до года' : `${k} ${k === 1 ? 'год' : k < 5 ? 'года' : 'лет'}`}</option>)}
               </select>
             ))}
           </div>
+          {childAgeMissing && <p className="text-xs text-[var(--warning)]">{CHILD_AGE_MISSING}</p>}
         </div>
       )}
 
@@ -2360,7 +2998,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         </div>
         <p className="text-xs text-[var(--text-secondary)]">
           {maxRestDays > 0
-            ? `${restManual ? 'Поставили вы' : `Посчитали по датам: день отдыха на каждые ${REST_EVERY_DAYS} дней поездки`}. До ${maxRestDays} при ${tripDays} ${pluralDaysRu(tripDays ?? 0)}. Резерв на нелётную погоду добавим сами, если он нужен.`
+            ? `${restManual ? 'Поставили вы' : `Посчитали по датам: день отдыха на каждые ${REST_EVERY_DAYS} дней поездки`}. До ${maxRestDays} при поездке на ${tripDays} ${pluralDaysRu(tripDays ?? 0)}. Резерв на нелётную погоду добавим сами, если он нужен.`
             : 'Поездка короткая: место нужно прилёту, вылету и хотя бы одному дню на маршруте.'}
         </p>
         {restManual && maxRestDays > 0 && restDaysToSend !== Math.min(restSuggested, maxRestDays) && (
@@ -2372,11 +3010,15 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
       </div>
 
       <div className="space-y-2">
+        {/* Уровень — пожелание исполнителю: уходит с заявкой из плана. До
+            14.11 он менял вилку жилья в смете, теперь цены жилья без
+            выбранного объекта в плане нет (слово владельца «5 -1»). Подпись
+            «Бюджет» обещала дешевле туры (#3199, раздел 4). */}
         <p className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
-          <Wallet className="w-4 h-4 text-[var(--ocean)]" />Бюджет
+          <Wallet className="w-4 h-4 text-[var(--ocean)]" />Жильё
         </p>
         <Segmented
-          label="Бюджет"
+          label="Уровень жилья"
           value={budgetTier}
           onChange={setBudgetTier}
           options={[
@@ -2385,42 +3027,9 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
             { value: 'premium', label: 'Премиум' },
           ]}
         />
-      </div>
-
-      {/* Risk Mode — как было (решение владельца 26.09: блок не переименовывать) */}
-      <div className="space-y-2">
-        <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)] flex items-center gap-1">
-          <ShieldAlert className="w-3 h-3" />Режим маршрутов
+        <p className="text-xs text-[var(--text-muted)]">
+          Пожелание к жилью — уйдёт исполнителю с заявкой. Цену жилья называет хозяин.
         </p>
-        <div className="grid grid-cols-3 gap-1">
-          {([
-            { value: 'safe_only', label: 'Безопасный', desc: 'Только проверенные, без alerts' },
-            { value: 'adventure', label: 'Приключение', desc: 'Все маршруты включая опасные' },
-            { value: 'available', label: 'Свободные', desc: 'Все что есть по наличию мест' },
-          ] as const).map(m => (
-            <button
-              key={m.value}
-              type="button"
-              onClick={() => setRiskMode(m.value)}
-              title={m.desc}
-              className={`px-2 py-2 min-h-[44px] rounded text-xs font-medium transition-all border ${
-                riskMode === m.value
-                  ? m.value === 'adventure'
-                    ? 'bg-[color-mix(in_srgb,var(--warning)_16%,var(--bg-card))] border-[var(--warning)] text-[var(--warning)]'
-                    : 'bg-[color-mix(in_srgb,var(--accent)_16%,var(--bg-card))] border-[var(--accent)] text-[var(--accent)]'
-                  : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--accent)]'
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-        {riskMode === 'adventure' && (
-          <p className="text-[10px] text-[var(--warning)] flex items-start gap-1">
-            <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
-            Включены маршруты с предупреждениями МЧС. Требуется опыт и снаряжение.
-          </p>
-        )}
       </div>
 
       {/* Что ещё нужно (решение владельца 26.09): в результате — настоящие
@@ -2490,7 +3099,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
   /** Короткая сводка анкеты над результатом: каждая строка открывает свой шаг. */
   const summaryRows: Array<{ n: PlannerStep; label: string; value: string }> = [
     { n: 1, label: 'Когда', value: tripDays
-      ? `${TRIP_ORIGIN_LABEL[tripOrigin].label}, ${shortDate(arrival)} — ${shortDate(departure)}, ${tripDays} ${pluralDaysRu(tripDays)}`
+      ? `${TRIP_ORIGIN_LABEL[tripOrigin].label}, ${shortDate(arrival)} — ${shortDate(departure)}, ${tripLengthWords(tripDays)}`
       : 'даты не выбраны' },
     { n: 2, label: 'Кто едет', value: `${adults} взр.${childAges.length > 0 ? `, детей ${childAges.length}` : ''}` },
     { n: 3, label: 'Как', value: `${TRAVEL_STYLE_LABEL[travelStyle].label}${restDaysToSend > 0 ? `, отдых ${restDaysToSend}` : ''}` },
@@ -2505,7 +3114,9 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         <button key={r.n} type="button" onClick={() => { setStep(r.n); setFormOpen(true); }}
           className="w-full flex items-center gap-3 px-4 min-h-[44px] py-2 text-left transition-colors duration-200 motion-reduce:transition-none hover:bg-[var(--bg-hover)]">
           <span className="w-24 shrink-0 text-xs text-[var(--text-muted)]">{r.label}</span>
-          <span className="flex-1 min-w-0 text-sm text-[var(--text-primary)] truncate">{r.value}</span>
+          {/* Значение переносится, а не обрезается: на телефоне «15 фе…» и
+              «Снегох…» прятали то, что человек проверяет перед заявкой (#3347). */}
+          <span data-summary-value={r.n} className="flex-1 min-w-0 text-sm leading-snug text-[var(--text-primary)] break-words">{r.value}</span>
           <Pencil className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
         </button>
       ))}
@@ -2548,6 +3159,20 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{error}
         </p>
       )}
+      {/* Честное ожидание (22.11): что делается и сколько уже идёт, без «за секунды». */}
+      {loading && step === 4 && (
+        <p role="status" aria-live="polite" data-build-wait className="mb-2 text-xs text-[var(--text-secondary)]">
+          {buildWaitLine(waitSec)}
+        </p>
+      )}
+      {draftRestored && (
+        <p className="mb-2 text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-x-2" data-form-draft="restored">
+          Анкета восстановлена с этого устройства (без заметок о здоровье).
+          <button type="button" onClick={startOver} className="underline text-[var(--ocean)] min-h-[44px]">
+            Начать заново
+          </button>
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <button type="button" onClick={goBack} disabled={step === 1}
           className="ds-btn ds-btn-secondary px-4 disabled:opacity-40">
@@ -2567,78 +3192,68 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
     </div>
   );
 
+  // Многодневный тур — одним блоком «Дни 1–5» (21.11).
+  const runs = tourRuns(days);
   const resultsView = (
     <div className="p-4 space-y-4" style={{ paddingBottom: CONTENT_BOTTOM_CLEARANCE }}>
+      {recommendation && days.length > 0 && (
+        <PlanOverview
+          title={`${days.length} ${pluralDaysRu(days.length)} на Камчатке`}
+          sub={[tripDays ? `${shortDate(arrival)} — ${shortDate(departure)}` : '', `${planProfile?.adults ?? adults} взр.${(planProfile?.children ?? childAges).length > 0 ? `, детей ${(planProfile?.children ?? childAges).length}` : ''}`].filter(Boolean).join(' · ')}
+          estimate={estimate ?? null}
+          onShowMap={() => setMobileTab('map')}
+          estimateAnchor="plan-estimate"
+        />
+      )}
       {summaryCard}
       {preferenceNotesBlock}
 
       {/* Results */}
       {recommendation && (
         <>
-          {recommendation.warnings && recommendation.warnings.length > 0 && (
+          {/* Сверху — только критичное о плане («план не собрался»); остальные
+              заметки о плане — одним свёрнутым блоком под днями (22.11). */}
+          {planShapeWarnings(recommendation.warnings ?? []).some(w => w.severity === 'critical') && (
             <div className="space-y-1.5">
-              {recommendation.warnings.filter(w => w.severity === 'critical').map((w, i) => (
+              {planShapeWarnings(recommendation.warnings ?? []).filter(w => w.severity === 'critical').map((w, i) => (
                 <div key={`crit-${i}`} className="flex items-start gap-2 p-3 bg-[var(--danger)]/10 border border-[var(--danger)]/30 rounded-lg">
                   <ShieldAlert className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
-                  <p className="text-xs text-[var(--danger)]">
-                    {w.type === 'mchs' && <span className="font-bold mr-1">МЧС</span>}
-                    {w.message}
-                  </p>
-                </div>
-              ))}
-              {recommendation.warnings.filter(w => w.severity === 'important').map((w, i) => (
-                <div key={`imp-${i}`} className="flex items-start gap-2 p-3 bg-[var(--warning)]/10 border border-[var(--warning)]/30 rounded-lg">
-                  <AlertTriangle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
-                  <p className="text-xs text-[var(--warning)]">
-                    {w.type === 'mchs' && <span className="font-bold mr-1">МЧС</span>}
-                    {w.type === 'crowd' && <span className="font-bold mr-1">Загрузка</span>}
-                    {w.message}
-                  </p>
-                </div>
-              ))}
-              {recommendation.warnings.filter(w => w.severity === 'info').map((w, i) => (
-                <div key={`info-${i}`} className="flex items-start gap-2 p-3 bg-[var(--ocean)]/10 border border-[var(--ocean)]/20 rounded-lg">
-                  <Info className="w-4 h-4 text-[var(--ocean)] shrink-0 mt-0.5" />
-                  <p className="text-xs text-[var(--ocean)]">
-                    {w.type === 'crowd' && <span className="font-bold mr-1">Загрузка</span>}
-                    {w.message}
-                  </p>
+                  <p className="text-xs text-[var(--danger)]">{w.message}</p>
                 </div>
               ))}
             </div>
           )}
+          {/* В поездке (фича 4): сегодня/завтра — только в дни поездки. */}
+          <TripToday arrival={planStart} zoneLabel={zoneName} days={days.map((d) => ({
+            day: d.day, title: d.title, zone: d.zone, dayWarnings: d.dayWarnings, kit: d.weatherKit ?? null,
+            weatherDependent: d.realTour?.weatherDependent,
+            // Прогноз дня движка (engine DayPlan.weatherForecast) — в типе экрана поля нет, в данных есть.
+            weather: (d as { weatherForecast?: BriefWeather }).weatherForecast ?? null,
+          }))} />
 
-          {/* Zones */}
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)] mb-2">Зоны</p>
-            <div className="flex flex-wrap gap-1.5">
-              {recommendation.zones.map(z => (
-                <div key={z.zone} className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--bg-hover)] rounded-full border border-[var(--border)]">
-                  <div className="w-2 h-2 rounded-full" style={{ background: zoneHex(z.zone) }} />
-                  <span className="text-xs font-medium text-[var(--text-primary)]">{zoneName(z.zone)}</span>
-                  <span className="text-[10px] text-[var(--text-muted)]">{z.score}%</span>
-                  {/* Загрузка зоны — из реальных броней на даты поездки
-                      (27.09). До этого движок отдавал захардкоженный ноль, и
-                      метка не зажигалась ни при какой заполненности.
-                      `null` — не измерено (слотов на даты нет либо запрос не
-                      выполнился): тогда метки нет вовсе. Молчание честнее
-                      «свободно», которое мы не проверяли. */}
-                  {typeof z.crowdScore === 'number' && z.crowdScore > 50 && (
-                    <span className={`text-[10px] font-medium ${z.crowdScore > 70 ? 'text-[var(--warning)]' : 'text-[var(--text-secondary)]'}`}>
-                      {z.crowdScore > 70 ? 'загружено' : 'умеренно'}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+          {/* Что из просьбы не вошло — спокойным списком; остальные оговорки
+              о плане — в одном свёрнутом блоке под днями (lib/planner/plan-notes). */}
+          <NotInPlan lines={notInPlanLines(recommendation.warnings ?? [], builtFor?.interests ?? allInterests, days, (id) => ACTIVITY_LABEL[id] ?? tileLabel(id))} />
+
+          <PlanStaleNotice reasons={staleReasons} onRebuild={() => { void getRecommendation(); }} busy={loading} />
+
+          {/* Зоны — по дням плана, а не балл совпадения (#3338). */}
+          <PlanZones days={days} crowd={recommendation.zones} />
+
+          {/* Дня на возвращение из дальней зоны нет — после правки на экране (экран-4). */}
+          <PlanReturnWarning days={days} origin={tripOrigin} shown={recommendation.warnings.map((w) => w.message)} />
+
+          {/* Правка фразой — над днями: что сделано и смета до/после, с отменой. */}
+          {days.length > 0 && builtFor && (
+            <PhraseEdit<DayPlan> current={phraseCurrent} onApply={applyPhrase} onUndo={undoPhrase} />
+          )}
 
           {/* Days */}
           {days.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-2">
                 <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                  {days.length} {days.length === 1 ? 'день' : days.length < 5 ? 'дня' : 'дней'}
+                  {days.length} {pluralDaysRu(days.length)}
                 </p>
                 <p className="text-[10px] text-[var(--text-muted)]">
                   {/* Открытый день не заменяют — так и сказано, а не «кликните карту». */}
@@ -2655,65 +3270,53 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
                   const broken = orderProblem(newDays);
                   if (broken) { setEditNote(broken); return; }
                   setEditNote(null);
+                  // Пока карточку держат, номер дня — её ключ: номера встанут
+                  // по местам, когда карточку отпустят (finishReorder).
+                  daysRef.current = newDays;
                   setDays(newDays);
                   setValidation(null);
                   if (validationTimerRef.current) clearTimeout(validationTimerRef.current);
-                  if (newDays.length >= 2) {
-                    validationTimerRef.current = setTimeout(() => {
-                      void fetch('/api/planner/validate', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          days: newDays.map(d => ({
-                            day: d.day,
-                            zone: d.zone,
-                            title: d.title,
-                            activityType: d.activityType,
-                            defaultTransport: d.defaultTransport,
-                          })),
-                          arrivalDate: arrival || undefined,
-                          fitnessLevel,
-                          seasickness,
-                          children: childAges.length > 0 ? childAges : undefined,
-                        }),
-                      }).then(r => r.json()).then((data: { success: boolean; valid?: boolean; message?: string; issues?: Array<{ type: string; severity: string; message: string; day?: number }> }) => {
-                        if (data.success && data.message) {
-                          const issueText = data.issues && data.issues.length > 0
-                            ? `${data.message}\n${data.issues.map(i => `- ${i.message}`).join('\n')}`
-                            : data.message;
-                          setValidation({ valid: data.valid ?? true, message: issueText });
-                        }
-                      }).catch(() => { /* silent */ });
-                    }, 800);
-                  }
                 }}
                 className="space-y-1.5"
               >
                 {days.map((day, idx) => (
                   <DayCard
-                    key={day.day}
+                    key={day.uiKey ?? day.day}
                     day={day}
                     idx={idx}
                     isEditing={day.day === editingDayId}
                     isConfirmed={confirmedDays.has(day.day)}
                     transport={getTransport(day)}
-                    topTour={toursPerActivity[day.activityType]}
-                    flightBadge={
-                      days.length >= 3 && idx === 0
-                        ? (flightArrival || 'Прилёт')
-                        : days.length >= 3 && idx === days.length - 1
-                          ? (flightDeparture || 'Вылет')
-                          : undefined
-                    }
-                    isLocked={days.length >= 3 && (idx === 0 || idx === days.length - 1)}
+                    topTour={day.type !== 'activity' ? undefined
+                      : day.realTour ? planTourChip(day) ?? undefined : toursPerDay[dayTourKey(day, arrival)]}
+                    requestArrival={arrival}
+                    requestGuests={(planProfile?.adults ?? adults) + (planProfile?.children ?? childAges).length}
+                    flightBadge={dayFrame(day, { arrival: flightArrival, departure: flightDeparture }).badge}
+                    isLocked={dayFrame(day).locked}
                     onToggleEdit={toggleEditDay}
                     onTransportChange={setTransport}
                     onShowPartners={(at) => setPartnersModal({ activityType: at })}
-                    onAskSeats={(t) => setSeatModal({ tour: t, date: dayDateFrom(arrival, idx) })}
+                    onAskSeats={(t) => setSeatModal({ tour: t, date: dayDateFrom(arrival, day) })}
                     onDelete={deleteDay}
                     onShowMap={() => setMobileTab('map')}
                     onConfirm={confirmDay}
                     editRefusal={day.day === editingDayId ? (editingDayInfo?.refusalShort ?? null) : null}
+                    onDragDone={finishReorder}
+                    run={runs.get(day.day)}
+                    photo={day.realTour ? dayPhotos[day.realTour.tourId] ?? null : null}
+                    placeCard={dayCards[day.day] ?? null}
+                    dateLabel={arrival ? dayDateShort(dayDateFrom(arrival, day)) : ''}
+                    extra={(
+                      // key по дате: после обмена дней варианты прежней даты не остаются (ревью #3708).
+                      <>
+                        <DayPlanB key={`planb-${planStart ? dayDateFrom(planStart, day) : ''}`} day={day} days={days} people={planPeople}
+                          date={planStart ? dayDateFrom(planStart, day) : ''}
+                          dateOf={(n) => (planStart ? dayDateShort(planDayDate(planStart, n - 1)) : '')}
+                          onPut={putOptionOnDay} onSwap={swapPlanDays} />
+                        <DayCompare key={`compare-${planStart ? dayDateFrom(planStart, day) : ''}`} day={day} days={days} people={planPeople}
+                          date={planStart ? dayDateFrom(planStart, day) : ''} onPut={putOptionOnDay} />
+                      </>
+                    )}
                     onRef={(el) => {
                       if (el) dayRefs.current.set(day.day, el as HTMLElement);
                       else dayRefs.current.delete(day.day);
@@ -2721,6 +3324,8 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
                   />
                 ))}
               </Reorder.Group>
+
+              <SafetyBlock items={safetyBlock(days, recommendation.warnings ?? [])} planItems={splitPlanShape(recommendation.warnings ?? []).aboutPlan.map((w) => w.message)} />
 
               {editNote && (
                 <p role="status" className="px-3 py-2 rounded-lg text-xs font-medium mt-1.5 flex items-start gap-2 bg-[var(--warning)]/10 text-[var(--warning)] border border-[var(--warning)]/20">
@@ -2758,7 +3363,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
                 Добавить день
               </button>
 
-              {estimate && <GroupEstimateBlock estimate={estimate} />}
+              {estimate && <div id="plan-estimate" className="scroll-mt-4"><GroupEstimateBlock estimate={estimate} /></div>}
             </div>
           )}
 
@@ -2766,25 +3371,32 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
             <TripExtrasSection load={extras}
               selection={choiceSel}
               onToggleLodging={(key, id) => setChoiceSel((sel) => toggleLodging(sel, key, id))}
-              party={{ adults: planProfile?.adults ?? adults, children: planProfile?.children ?? childAges }} />
+              party={{ adults: planProfile?.adults ?? adults, children: planProfile?.children ?? knownChildAges }} />
           )}
 
-          {/* AI itinerary */}
+          {/* Подробная программа — по кнопке (фича 7): план на экране сразу. */}
           {recommendation.itinerary && (
-            <div>
-              <button onClick={() => setShowItinerary(v => !v)}
-                className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors">
-                {showItinerary ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                {showItinerary ? 'Скрыть программу' : 'Подробная программа'}
-              </button>
-              {showItinerary && (
-                <div className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed space-y-1.5 p-3 bg-[var(--bg-hover)] rounded-lg">
-                  {recommendation.itinerary.split('\n').filter(l => l.trim()).map((line, i) => (
-                    <p key={i}>{line}</p>
-                  ))}
-                </div>
-              )}
-            </div>
+            <PlanProgram key={recommendation.itinerary + days.length} plain={recommendation.itinerary} body={() => (builtFor ? {
+              profile: {
+                adults: builtFor.adults, children: [...builtFor.children], fitnessLevel, budgetTier: builtFor.budgetTier,
+                ...(builtFor.arrival ? { arrivalDate: builtFor.arrival } : {}), ...(builtFor.departure ? { departureDate: builtFor.departure } : {}),
+              },
+              zones: recommendation.zones.slice(0, 5).map((z) => ({ zone: z.zone, score: Math.max(0, Math.min(100, Math.round(z.score))) })),
+              // Без свободного текста: id тура, типы и числа; названия — из БД на сервере (ревью #3743).
+              days: days.slice(0, 40).map((d) => ({
+                day: d.day, type: d.type, zone: d.zone,
+                ...(/^[a-z_]{1,30}$/.test(d.activityType ?? '') ? { activityType: d.activityType } : {}),
+                ...(d.type === 'activity' && d.realTour?.tourId ? { tourId: d.realTour.tourId } : {}),
+                ...(d.realPrice ? { realPrice: d.realPrice } : {}),
+                ...(d.priceMissing ? { priceMissing: true } : {}),
+                ...(() => {
+                  const f = (d as { weatherForecast?: { tempMin?: number; tempMax?: number } }).weatherForecast;
+                  return f && Number.isFinite(f.tempMin) && Number.isFinite(f.tempMax)
+                    ? { temp: { min: f.tempMin as number, max: f.tempMax as number } } : {};
+                })(),
+              })),
+              warnings: (recommendation.warnings ?? []).slice(0, 30).map((w) => ({ type: w.type, severity: w.severity })),
+            } : null)} />
           )}
 
           {/* Confirmation progress + PDF export */}
@@ -2804,7 +3416,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
               {confirmedDays.size === days.length && days.length > 0 && (
                 <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--success)]/10 border border-[var(--success)]/20">
                   <CheckCircle className="w-4 h-4 text-[var(--success)] shrink-0" />
-                  <span className="text-xs font-medium text-[var(--success)]">Все дни подтверждены. Маршрут готов!</span>
+                  <span className="text-xs font-medium text-[var(--success)]">Все дни отмечены вами. Отметки видны только здесь: места и даты подтверждает оператор по заявке.</span>
                 </div>
               )}
               <button type="button" onClick={exportPDF}
@@ -2812,6 +3424,10 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
                 <Download className="w-4 h-4" />
                 Скачать PDF маршрута
               </button>
+              {/* Взаимная ссылка (22.11): поход — чек-лист и офлайн-карта. */}
+              <p className="text-[11px] text-center text-[var(--text-muted)]">
+                Идёте в поход сами? <Link href="/planning" className="text-[var(--ocean)] hover:underline">{PLANNING_MENU}</Link>: чек-лист и карта без интернета.
+              </p>
             </div>
           )}
 
@@ -2825,7 +3441,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
                   saveStatus === 'saved'
                     ? 'bg-[var(--success)] border-[var(--success)] text-white'
                     : saveStatus === 'error'
-                    ? 'bg-[var(--danger)] border-[var(--danger)] text-white'
+                    ? 'bg-[var(--danger)] border-[var(--danger)] text-[var(--on-danger)]'
                     : 'ds-btn-secondary'
                 }`}
               >
@@ -2859,6 +3475,12 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
               )}
             </div>
           )}
+          {/* Где лежит план — словами (слово владельца 14.11 «6 хранить в лк»). */}
+          {days.length > 0 && tripId && (
+            <p className="text-xs text-[var(--text-secondary)]" data-testid="plan-stored-note">
+              План лежит в личном кабинете, в «Моих маршрутах». Правки дней сохраняет кнопка «Обновить маршрут».
+            </p>
+          )}
 
           {shareStatus === 'done' && shareUrl && (
             <div className="rounded-lg p-4 space-y-3" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
@@ -2867,10 +3489,15 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
                 <button onClick={handleShareCopy}
                   className="flex items-center gap-2 px-3 py-2 rounded-md text-xs font-medium transition-all"
                   style={{ background: 'var(--bg-hover)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}>
-                  {shareCopied ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--success)' }} /> : <Copy className="w-3.5 h-3.5" />}
-                  {shareCopied ? 'Скопировано' : 'Копировать ссылку'}
+                  {shareCopied === true ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--success)' }} /> : <Copy className="w-3.5 h-3.5" />}
+                  {shareCopied === true ? 'Скопировано' : 'Копировать ссылку'}
                 </button>
-                <a href={`https://t.me/share/url?url=${encodeURIComponent(withReferral(shareUrl, myReferralCode))}&text=${encodeURIComponent(`${(recommendation as { title?: string } | null)?.title ?? 'Маршрут'} — ${days.length} дней по Камчатке`)}`}
+                {shareCopied === 'failed' && (
+                  <p role="status" className="w-full text-xs" style={{ color: 'var(--warning)' }}>
+                    Не скопировалось — выделите ссылку и скопируйте вручную: <span className="break-all select-all" style={{ color: 'var(--text-primary)' }}>{shareUrl}</span>
+                  </p>
+                )}
+                <a href={telegramShareUrl(withReferral(shareUrl, myReferralCode), planShareText)}
                   target="_blank" rel="noopener noreferrer"
                   className="flex items-center gap-2 px-3 py-2 rounded-md text-xs font-medium"
                   style={{ background: 'color-mix(in srgb, var(--ocean) 15%, transparent)', color: 'var(--ocean)', border: '1px solid color-mix(in srgb, var(--ocean) 30%, transparent)' }}
@@ -2878,13 +3505,19 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
                   onClick={() => funnelBeacon('plan_sent_to_telegram', tripId ?? undefined)}>
                   <ExternalLink className="w-3.5 h-3.5" />Telegram
                 </a>
-                <a href="https://max.ru/id4101147649_bot" target="_blank" rel="noopener noreferrer"
+                <a href={maxShareUrl(withReferral(shareUrl, myReferralCode), planShareText)} target="_blank" rel="noopener noreferrer"
                   className="flex items-center gap-2 px-3 py-2 rounded-md text-xs font-medium"
                   style={{ background: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 25%, transparent)' }}>
                   <ExternalLink className="w-3.5 h-3.5" />MAX
                 </a>
               </div>
               <p className="text-xs break-all" style={{ color: 'var(--text-muted)' }}>{shareUrl}</p>
+              {/* Ссылка открытая — это сказано словами, а не только видно по
+                  адресу (#3347). Что в плане по ссылке есть и чего нет — как
+                  отдаёт lib/trips/shared-plan. */}
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {SHARE_LINK_NOTE}
+              </p>
             </div>
           )}
 
@@ -2917,7 +3550,16 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         // Подгонка вида оставляет плашки карты над точками: на телефоне
         // легенда поперёк верха закрывала север края.
         fitClearOf={mapOverlayRef}
+        focus={mapFocus}
+        bottomInset={days.length > 0 && !selectedRoute ? (editingDayId !== null ? 104 : 72) : 0}
       />
+
+      {/* Дни плана полосой внизу карты (components/planner/PlannerDayStrip). */}
+      {days.length > 0 && !selectedRoute && (
+        <div className="absolute left-2 right-[4.25rem] bottom-2 lg:left-4 lg:right-4 lg:bottom-3 z-10 pointer-events-none">
+          <PlannerDayStrip days={stripDays} activeDay={editingDayId} onPick={pickDayFromStrip} onOpen={openDayFromStrip} />
+        </div>
+      )}
 
       {/* Что на карте — словами: замена дня, загрузка/отказ/пусто, легенда зон
           тем же цветом, что пины, и что делать с точкой. */}
@@ -2932,7 +3574,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         search={mapSearch}
         cardOpen={selectedRoute !== null}
         editing={editingDayInfo ? {
-          number: editingDayInfo.idx + 1,
+          number: editingDayInfo.number,
           title: editingDayInfo.title,
           refusal: editingDayInfo.refusal,
           sameZone: sameZoneCount(bgRoutes, editingDayInfo.zone),
@@ -2974,20 +3616,6 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
 
   // ── Layout ──────────────────────────────────────────────────────────────────
 
-  if (done) {
-    return (
-      <div className="flex items-center justify-center" style={{ minHeight: '100dvh', paddingTop: PLANNER_HEADER_OFFSET, boxSizing: 'border-box' }}>
-        <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg p-10 md:p-16 text-center max-w-md mx-4">
-          <div className="w-12 h-12 rounded-full bg-[var(--success)]/15 flex items-center justify-center mx-auto mb-4">
-            <Check className="w-6 h-6 text-[var(--success)]" />
-          </div>
-          <h2 className="font-playfair text-2xl font-bold text-[var(--text-primary)] mb-2">Готово!</h2>
-          <p className="text-sm text-[var(--text-secondary)]">Ваши предпочтения отправлены. Скоро свяжемся с вами.</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     // Корень экрана начинается ПОД фиксированной шапкой сайта (planner-layout):
     // до 26.09 он стоял с верхнего края окна, и полоса «План / Карта» на
@@ -3011,7 +3639,7 @@ ${recommendation?.warnings && recommendation.warnings.length > 0 ? `<div class="
         </div>
 
         {/* Plan panel (right on desktop, shown when plan tab active on mobile) */}
-        <div className={`w-full lg:w-[420px] shrink-0 min-h-0 flex-col lg:border-l border-[var(--border)] bg-[var(--bg-primary)] ${
+        <div className={`w-full lg:w-[460px] xl:w-[500px] shrink-0 min-h-0 flex-col lg:border-l border-[var(--border)] bg-[var(--bg-primary)] ${
           mobileTab === 'plan' ? 'flex' : 'hidden'
         } lg:flex`}>
           {planPanel}

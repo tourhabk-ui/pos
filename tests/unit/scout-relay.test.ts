@@ -87,9 +87,8 @@ describe('разведчик: прямой путь первый, путь за�
     expect(DIGEST).toMatch(/error: `напрямую: \$\{direct\.error\}; \$\{relayed\.error\}`/);
   });
 
-  it('текст статьи тоже идёт через реле после гео-отказа', () => {
-    expect(DIGEST).toMatch(/shouldFallbackToRelay\(\{ status: res\.status \}\)\) && relayConfigured\(\)/);
-  });
+  // «Текст статьи тоже идёт через реле после гео-отказа» судится поведением:
+  // tests/unit/scout-article-fetch.test.ts (23.11, вместо сравнения строки кода).
 
   it('отчёт здоровья несёт via, когда он есть', () => {
     const report = buildSourceReport(
@@ -124,7 +123,7 @@ describe('воркер: /fetch закрыт секретом и белым сп�
     const m = /RELAY_HOSTS = "([^"]+)"/.exec(TOML);
     expect(m, 'RELAY_HOSTS нет в wrangler.toml').not.toBeNull();
     const hosts = m![1].split(',');
-    for (const h of ['simonwillison.net', 'huggingface.co', 'habr.com', 'openai.com', 'anthropic.com', 't.me']) {
+    for (const h of ['simonwillison.net', 'huggingface.co', 'habr.com', 'openai.com', 'anthropic.com', 't.me', 'github.com', 'cursor.com']) {
       expect(hosts, `в белом списке нет ${h}`).toContain(h);
     }
   });

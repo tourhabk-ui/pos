@@ -19,12 +19,14 @@
 import { pool } from '@/lib/db-pool';
 import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence';
 import { insideKrai } from '@/lib/geo/krai-envelope';
+import { coarseDegrees } from '@/lib/geo/kamchatka';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { containsPattern } from '@/lib/db/like';
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { KURIL_NORTH_NOTE, inKurilNorthBox } from '@/lib/safety/kuril-north';
+import { loadUgmsForecast, ugmsLinesForKuzmich } from '@/lib/weather/ugms-forecast';
 
 export const DEFAULT_WEATHER_PLACE = { name: 'Петропавловск-Камчатский', lat: 53.02, lng: 158.65 } as const;
 export const WEATHER_DAYS_DEFAULT = 3;
@@ -122,8 +124,8 @@ export function weatherTarget(args: { place?: string; lat?: string; lng?: string
     // Огрубление до сотых (~1 км): агент может прислать геопозицию человека,
     // а прогнозу хватает сетки Open-Meteo. Точная координата не уходит ни в
     // зарубежный сервис, ни в лог прода (проверка MCP 29.09).
-    const cLat = coarse(lat);
-    const cLng = coarse(lng);
+    const cLat = coarseDegrees(lat);
+    const cLng = coarseDegrees(lng);
     return {
       kind: 'point',
       name: `точка ${cLat.toFixed(2)}, ${cLng.toFixed(2)}`,
@@ -135,10 +137,6 @@ export function weatherTarget(args: { place?: string; lat?: string; lng?: string
   return { kind: 'default' };
 }
 
-/** Сотые градуса — около километра: точнее прогноз не бывает, а человека выдаёт. */
-function coarse(v: number): number {
-  return Math.round(v * 100) / 100;
-}
 
 export function parseDays(raw: string | undefined): number {
   const n = raw === undefined ? NaN : Math.round(Number(raw));
@@ -274,11 +272,19 @@ export async function weatherForKuzmich(args: { place?: string; lat?: string; ln
       + `${elevationNote(forecast.elevationM)}, дней: ${forecast.days.length}.${note}`
       + `${forecast.staleSince ? ` ВНИМАНИЕ: источник сейчас не отвечает — это последний полученный прогноз, от ${kamchatkaTime(forecast.staleSince)} по Камчатке; так и скажи.` : ''}`;
     const warnings = await officialWarningLines(point.lat, point.lng);
+    // Прогноз синоптиков Камчатского УГМС по району точки — дословно, рядом с
+    // моделью (29.10, владелец: «есть же камчатский гидромет»). Это второй
+    // источник, и Кузьмич обязан называть, чей прогноз он пересказывает.
+    // Прогноз написан для Камчатского края: точке вне края и Северным Курилам
+    // (Сахалинская область, своя записка в officialWarningLines) он не
+    // подставляется — иначе «южные районы края» выдавались бы за Парамушир.
+    const ugmsApplies = insideKrai(point.lat, point.lng) === true && !inKurilNorthBox(point.lat, point.lng);
+    const ugms = ugmsApplies ? ugmsLinesForKuzmich(await loadUgmsForecast(point.lat, point.lng)) : [];
     // Экзамен 22.10: для Мутновского (−13…−10 °C, снег) Кузьмич назвал «+1…+4, дождь»
     // и «прогноз на 7 дней» при 3 днях в ответе. Правило едет вместе с цифрами.
     const honesty = `Погоду для «${point.name}» называй ТОЛЬКО по строкам выше, с их датами; `
       + `прогноза дальше ${forecast.days.length} дн. нет — так и скажи. Цифры других мест и блоков сюда не подставляй.`;
-    return [head, ...forecast.days.map(forecastLine), honesty, ...warnings].join('\n');
+    return [head, ...forecast.days.map(forecastLine), ...ugms, honesty, ...warnings].join('\n');
   } catch (err) {
     logSwallowedFailure('kuzmich', 'прогноз погоды по месту', err);
     return 'ПОГОДА НЕДОСТУПНА: свериться с прогнозом не удалось — не называй погоду по памяти.';

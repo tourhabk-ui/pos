@@ -8,12 +8,13 @@
  * Запускается через /api/cron/scout (08:00 UTC, после Scout Digest в 07:00).
  */
 
-import { readFile, readdir } from 'fs/promises';
+import { readFile } from 'fs/promises';
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
 import { salvageTruncatedArray } from '@/lib/ai/json-salvage';
 import { join } from 'path';
 import { callQwen, callAIQualityOrNull, callAIFast, isWaterfallErrorResponse } from '@/lib/ai/providers';
 import { describeRecentAiFailures } from '@/lib/ai/failure-trace';
+import { isBackgroundLlmBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { knowledgeBase } from '@/lib/agents/memory/agent-knowledge';
 import { pool } from '@/lib/db-pool';
 import { writeDailyBriefing, readAgentBriefing } from '@/lib/agents/warmup';
@@ -22,6 +23,9 @@ import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { repairTelegramHtml } from '@/lib/notifications/telegram-html';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { loadRepoFiles, apiRoutesFromFiles, realFileListForPrompt, validateProposalPaths } from '@/lib/agents/scout-path-guard';
+import { buildProposalIssue, scoutAutoPrEnabled, HAND_LABEL, SCOUT_PROPOSAL_LABEL } from '@/lib/agents/scout-proposal-issue';
+import { loadPlatformWeekStats, platformWeekLine, platformWeekPromptLines, type PlatformWeekRead } from '@/lib/agents/platform-week-stats';
 
 interface StructuredProposal {
   title: string;
@@ -51,7 +55,25 @@ export interface ScoutInnovatorResult {
 
 async function readCodebaseRules(): Promise<string> {
   try {
-    const raw = await readFile(join(process.cwd(), 'CLAUDE.md'), 'utf-8');
+    // С 25.11 корневой CLAUDE.md — ядро, а §4, §4.1 и §7 лежат дословно в
+    // скиллах проекта. Полный текст раздела — из скилла; нет скилла — ядро.
+    const files = [
+      '.claude/skills/vedar-code-rules/SKILL.md',
+      '.claude/skills/vedar-data-structure/SKILL.md',
+      '.claude/skills/vedar-protected-zones/SKILL.md',
+      'CLAUDE.md',
+    ];
+    const texts: string[] = [];
+    for (const f of files) {
+      try {
+        // Шапку скилла (name/description) срезаем: в выдержку идут только правила.
+        texts.push((await readFile(join(process.cwd(), f), 'utf-8')).replace(/^---\n[\s\S]*?\n---\n/, ''));
+      } catch (e) {
+        console.warn(`[scout-innovator] правила: ${f} не прочитан`, e instanceof Error ? e.message : e);
+      }
+    }
+    if (texts.length === 0) return '';
+    const raw = texts.join('\n\n');
     // Extract sections 4, 4.1, 7 — code rules, schema, protected files
     const markers = ['## 4. КОД', '## 4.1 СТРУКТУРА ДАННЫХ', '## 7. НЕ ТРОГАТЬ'];
     const sections: string[] = [];
@@ -62,50 +84,6 @@ async function readCodebaseRules(): Promise<string> {
       sections.push(raw.slice(start, nextH2 > 0 ? nextH2 : start + 2000));
     }
     return sections.join('\n\n---\n\n').slice(0, 5000);
-  } catch {
-    return '';
-  }
-}
-
-async function scanApiRoutes(): Promise<string> {
-  try {
-    const apiDir = join(process.cwd(), 'app', 'api');
-    const routes: string[] = [];
-
-    async function walk(dir: string, prefix = '/api'): Promise<void> {
-      const entries = await readdir(dir, { withFileTypes: true });
-      for (const e of entries) {
-        if (e.isDirectory()) {
-          await walk(join(dir, e.name), `${prefix}/${e.name}`);
-        } else if (e.name === 'route.ts') {
-          routes.push(prefix);
-        }
-      }
-    }
-
-    await walk(apiDir);
-    return routes.sort().join('\n');
-  } catch {
-    return '';
-  }
-}
-
-async function scanLibFiles(): Promise<string> {
-  try {
-    const libDir = join(process.cwd(), 'lib');
-    const lines: string[] = [];
-    async function walk(dir: string): Promise<void> {
-      const entries = await readdir(dir, { withFileTypes: true });
-      for (const e of entries) {
-        const full = join(dir, e.name);
-        if (e.isDirectory()) { await walk(full); }
-        else if (e.name.endsWith('.ts') || e.name.endsWith('.tsx')) {
-          lines.push(full.replace(process.cwd() + '/', ''));
-        }
-      }
-    }
-    await walk(libDir);
-    return lines.sort().join('\n');
   } catch {
     return '';
   }
@@ -123,9 +101,23 @@ async function scanLibFiles(): Promise<string> {
 async function readGitHubIssues(state: 'open' | 'closed'): Promise<string | null> {
   const token = process.env.GITHUB_ISSUES_TOKEN;
   if (!token) return null;
+  // Две метки: прежние предложения несут только метку руки, новые — метку
+  // разведки (23.11). Не прочиталась любая — дедуп не выполнен (null).
+  const titles = new Set<string>();
+  for (const label of [HAND_LABEL, SCOUT_PROPOSAL_LABEL]) {
+    const list = await readIssueTitlesByLabel(state, label, token);
+    if (list === null) return null;
+    for (const t of list) titles.add(t);
+  }
+  // Пустой список — настоящий ответ «открытых задач нет», и он НЕ равен
+  // отказу чтения. Именно это различие и было потеряно.
+  return [...titles].map(t => `- ${t}`).join('\n');
+}
+
+async function readIssueTitlesByLabel(state: 'open' | 'closed', label: string, token: string): Promise<string[] | null> {
   try {
     const res = await githubFetch(
-      `https://api.github.com/repos/tourhabk-ui/pos/issues?state=${state}&labels=agent-proposal&per_page=15`,
+      `https://api.github.com/repos/tourhabk-ui/pos/issues?state=${state}&labels=${encodeURIComponent(label)}&per_page=15`,
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -140,10 +132,7 @@ async function readGitHubIssues(state: 'open' | 'closed'): Promise<string | null
       return null;
     }
     const issues = await res.json() as Array<{ title: string; created_at: string }>;
-    // Пустой список — настоящий ответ «открытых задач нет», и он НЕ равен
-    // отказу чтения. Именно это различие и было потеряно.
-    if (!issues.length) return '';
-    return issues.map(i => `- ${i.title}`).join('\n');
+    return issues.map(i => i.title);
   } catch (err) {
     console.error('[scout-innovator] список задач не прочитан:',
       err instanceof Error ? err.message : String(err));
@@ -228,13 +217,20 @@ export function parseProposalsResponse(raw: string): { proposals: StructuredProp
  */
 export { salvageTruncatedArray };
 
-async function generateStructuredProposals(
+/** Экспорт для тестов: зовётся только из runScoutInnovator ниже. */
+export async function generateStructuredProposals(
   repoContext: string,
   intelContext: string,
-  platformStats: { bookings_week: string; confirmed_week: string; new_operators: string },
+  platformStats: PlatformWeekRead,
   apiRoutesList: string,
   gitContext?: { git_log?: string; changed_files?: string },
 ): Promise<{ proposals: StructuredProposal[]; diag: string; modelUsed: string }> {
+  // Суточный стоп LLM (шаг 2, PR 2c): первая ступень ниже — лист callQwen,
+  // он ходит к провайдеру мимо стопа. В фоне при закрытом стопе не зовём ни
+  // его, ни запасной путь и говорим причину прямо, а не «провайдер не ответил».
+  if (await isBackgroundLlmBudgetStopped()) {
+    return { proposals: [], diag: 'суточный стоп LLM закрыт — предложения не генерировались', modelUsed: 'none' };
+  }
   const gitSection = gitContext?.git_log || gitContext?.changed_files
     ? [
         '',
@@ -259,7 +255,7 @@ async function generateStructuredProposals(
 
 КРИТЕРИИ ХОРОШЕГО ПРЕДЛОЖЕНИЯ:
 - Решает наблюдаемую проблему, а не "было бы неплохо". В поле why — назови триггер дословно (цифра/факт из контекста) + измеримый эффект.
-- Реализуемо за 1-4 существующих или новых файла. Пути в files_to_change бери ТОЛЬКО из переданных списков API-роутов и lib/-файлов, либо помечай как новый файл по реальной структуре (app/api/.../route.ts, lib/services/*.ts, migrations/NNN_*.sql). Не выдумывай пути.
+- Реализуемо за 1-4 СУЩЕСТВУЮЩИХ файла. Пути в files_to_change копируй ДОСЛОВНО из переданного списка реальных файлов (lib/ и app/api/.../route.ts). Новые файлы не указывай. Любой /api/... в тексте предложения обязан быть из списка существующих API-роутов. Код сверяет каждый путь и эндпоинт с деревом репозитория: предложение с несуществующим файлом или роутом выбрасывается целиком.
 - acceptance_criteria — проверяемые утверждения (что покажет тест/запрос/экран), не "работает корректно".
 - implementation_steps — конкретные действия по файлам, а не пересказ why.
 
@@ -289,8 +285,7 @@ ${apiRoutesSection}
 ${intelContext}
 
 === СТАТИСТИКА ПЛАТФОРМЫ ЗА 7 ДНЕЙ ===
-- Бронирований: ${platformStats.bookings_week} всего, ${platformStats.confirmed_week} подтверждено
-- Новых операторов: ${platformStats.new_operators}
+${platformWeekPromptLines(platformStats).join('\n')}
 ${gitSection}
 
 Прежде чем писать JSON, мысленно выбери 2-3 САМЫХ ОСТРЫХ триггера выше (не общие идеи). Для каждого проверь: (а) нет ли уже такого в открытых/закрытых задачах и прошлых запусках, (б) что все пути в files_to_change есть в списках выше или это явно новый файл в существующей структуре, (в) что why ссылается на дословный факт из контекста. Если острых триггеров меньше трёх — верни меньше предложений, не добивай водой. Если в контексте недостаточно данных для предложения — верни пустой массив [].
@@ -357,7 +352,7 @@ ${gitSection}
 function formatTelegramMessage(
   proposals: StructuredProposal[],
   dateKey: string,
-  platformStats: { bookings_week: string; confirmed_week: string; new_operators: string },
+  platformStats: PlatformWeekRead,
 ): string {
   const lines: string[] = [
     `<b>Scout-Innovator ${dateKey}</b>`,
@@ -374,7 +369,7 @@ function formatTelegramMessage(
     lines.push('');
   });
 
-  lines.push(`<b>Платформа за 7 дней:</b> ${platformStats.bookings_week} бронирований, ${platformStats.confirmed_week} подтверждено, ${platformStats.new_operators} новых операторов`);
+  lines.push(platformWeekLine(platformStats));
 
   return lines.join('\n');
 }
@@ -505,39 +500,14 @@ async function createGitHubIssue(
   dateKey: string,
   /** Критик не смог оценить предложение — причина. null — оценил. */
   uncheckedReason: string | null = null,
+  /** Рука стартует сама — только при SCOUT_AUTOPR=1 (lib/agents/scout-proposal-issue). */
+  autoRun: boolean = false,
 ): Promise<string | null> {
   const token = process.env.GITHUB_ISSUES_TOKEN;
   const repo = 'tourhabk-ui/pos';
   if (!token) return null;
 
-  const body = [
-    // Непроверенное предложение обязано выглядеть иначе, чем прошедшее ревью:
-    // человек в очереди читает первым делом верх тела.
-    uncheckedReason
-      ? `> **Критик НЕ СМОГ оценить это предложение:** ${uncheckedReason}. Задача заведена (гейт не обнуляет выдачу), но вторых глаз у неё не было — проверь сам.\n`
-      : null,
-    `## Зачем (Scout-Innovator ${dateKey})`,
-    p.why,
-    '',
-    '## Файлы для изменения',
-    p.files_to_change.map(f => `- \`${f}\``).join('\n'),
-    '',
-    '## Шаги реализации',
-    p.implementation_steps.map((s, i) => `${i + 1}. ${s}`).join('\n'),
-    '',
-    '## Критерии приёмки',
-    p.acceptance_criteria.map(c => `- [ ] ${c}`).join('\n'),
-    '',
-    '---',
-    `*Scout-Innovator ${dateKey} · Сложность: ${p.complexity} · Категория: ${p.category}${uncheckedReason ? ' · БЕЗ РЕВЬЮ КРИТИКА' : ''}*`,
-    '',
-    '---',
-    '',
-    `@claude Реализуй это предложение. Ограничься файлами: ${p.files_to_change.join(', ')} (если нужен ещё файл — обоснуй в PR, не трогай защищённые: middleware.ts, lib/auth.ts, app/api/payments/, app/api/safety/sos).
-Definition of done — все критерии приёмки из этой задачи выполнены и проверяемы.
-Обязательно по CLAUDE.md: TypeScript strict (unknown + type guards, без any), все цвета — CSS vars, SQL только параметризованный ($1,$2) и import { pool } from '@/lib/db-pool', таблицы operator_bookings (booking_status) / operator_tours / v_kamchatka_routes_api (не устаревшие bookings и tours, не прямой выбор из kamchatka_routes), Zod-валидация входных данных API и JWT на защищённых роутах, AI только через callAIWaterfall/callAIFast, без отладочного console-вывода в продакшн-коде, без эмодзи в коде/UI/логах, новая миграция — следующий свободный номер, идемпотентная.
-Перед завершением: npx tsc --noEmit (0 ошибок) и npx vitest run (зелёные). Оформи изменения как PR, не пушь напрямую в main.`,
-  ].filter((x): x is string => x !== null).join('\n');
+  const issue = buildProposalIssue(p, { dateKey, uncheckedReason, autoRun });
 
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
@@ -548,11 +518,7 @@ Definition of done — все критерии приёмки из этой за
         'Accept': 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
       },
-      body: JSON.stringify({
-        title: p.title,
-        body,
-        labels: ['agent-proposal', p.category],
-      }),
+      body: JSON.stringify(issue),
     });
     if (!res.ok) return null;
     const data = await res.json() as { html_url?: string };
@@ -603,8 +569,7 @@ export async function runScoutInnovator(
     openIssues,
     closedIssues,
     inventoryStr,
-    apiRoutesList,
-    libFilesList,
+    repoFiles,
   ] = await Promise.all([
     knowledgeBase.list({ type: 'intel', limit: 5 }),
     knowledgeBase.search('scout digest дайджест', { limit: 3 }),
@@ -612,30 +577,18 @@ export async function runScoutInnovator(
     readGitHubIssues('open'),
     readGitHubIssues('closed'),
     readPlatformInventory(),
-    scanApiRoutes(),
-    scanLibFiles(),
+    loadRepoFiles(),
   ]);
+  // Реальное дерево файлов (манифест сборки на проде, ФС локально). Без него
+  // сверять предложения не с чем — issue не заводим вовсе (см. ниже).
+  const apiRoutesList = repoFiles ? apiRoutesFromFiles(repoFiles).join('\n') : '';
+  const libFilesList = repoFiles ? realFileListForPrompt(repoFiles) : '';
 
   const allPages = [...intelPages, ...scoutPages].slice(0, 6);
 
-  // 2. Платформа за 7 дней
-  let platformStats = { bookings_week: '0', confirmed_week: '0', new_operators: '0' };
-  try {
-    const { rows } = await pool.query<{
-      bookings_week: string;
-      confirmed_week: string;
-      new_operators: string;
-    }>(`
-      SELECT
-        COUNT(*) FILTER (WHERE created_at > NOW() - '7 days'::interval)::text AS bookings_week,
-        COUNT(*) FILTER (WHERE created_at > NOW() - '7 days'::interval AND booking_status = 'confirmed')::text AS confirmed_week,
-        (SELECT COUNT(*)::text FROM partners WHERE created_at > NOW() - '7 days'::interval) AS new_operators
-      FROM operator_bookings
-    `);
-    if (rows[0]) platformStats = rows[0];
-  } catch (err) {
-    console.error('[scout-innovator] Failed to read platform stats:', err);
-  }
+  // 2. Платформа за 7 дней — одна выборка с правилом витрины (#2767);
+  // отказ базы остаётся отказом, а не нулями.
+  const platformStats = await loadPlatformWeekStats();
 
   if (allPages.length === 0) {
     console.error('[scout-innovator] No intel data in Brain — skipping');
@@ -657,7 +610,7 @@ export async function runScoutInnovator(
   const repoContext = [
     codebaseRules ? `=== ПРАВИЛА КОДОВОЙ БАЗЫ (CLAUDE.md) ===\n${codebaseRules}` : '',
     inventoryStr ? `=== ИНВЕНТАРЬ ПЛАТФОРМЫ ===\n${inventoryStr}` : '',
-    libFilesList ? `=== СУЩЕСТВУЮЩИЕ ФАЙЛЫ В lib/ (проверяй перед предложением новой утилиты) ===\n${libFilesList.slice(0, 3000)}\nПравило: если предлагаешь новую утилиту — сначала проверь список выше. Если похожий файл уже есть — предлагай РАСШИРИТЬ его, не создавать новый.` : '',
+    libFilesList ? `=== СУЩЕСТВУЮЩИЕ ФАЙЛЫ В lib/ (проверяй перед предложением новой утилиты) ===\n${libFilesList}\nПравило: если предлагаешь новую утилиту — сначала проверь список выше. Если похожий файл уже есть — предлагай РАСШИРИТЬ его, не создавать новый.` : '',
     selfBriefing.recentRuns ? `=== МОИ ПРЕДЫДУЩИЕ ЗАПУСКИ (не повторять уже созданные предложения) ===\n${selfBriefing.recentRuns}` : '',
     openIssues ? `=== УЖЕ ОТКРЫТЫЕ ЗАДАЧИ (agent-proposal issues, не дублировать) ===\n${openIssues}` : '',
     closedIssues ? `=== УЖЕ РЕАЛИЗОВАННЫЕ ПРЕДЛОЖЕНИЯ (закрытые issues) ===\n${closedIssues}` : '',
@@ -715,15 +668,46 @@ export async function runScoutInnovator(
   // персистентного набора недавно созданных предложений — чтобы то же самое не
   // предлагалось заново после закрытия issue. Детерминированный backstop к critic-gate.
   const locks = await loadProposalLocks();
-  const blockTitles = [...openTitles, ...locks];
+  // Закрытые задачи тоже блокируют: закрытое «не будем делать» не должно
+  // возвращаться новым issue под чуть другим заголовком.
+  const closedTitles = (closedIssues ?? '')
+    .split('\n')
+    .filter((l) => l.startsWith('- '))
+    .map((l) => l.slice(2).trim())
+    .filter(Boolean);
+  const blockTitles = [...openTitles, ...closedTitles, ...locks];
   const deduped = rawProposals.filter((p) => !isDuplicateTitle(p.title, blockTitles));
   const skipped_duplicates = rawProposals.length - deduped.length;
 
+  // Сверка с реальным кодом (#2898/#2904): несуществующий файл или /api/...
+  // — предложение не идёт дальше. Дерева нет — не заводим ничего.
+  if (!repoFiles) {
+    return {
+      proposals_count: 0,
+      skipped_duplicates,
+      sent_to_tg: false,
+      intel_entries: allPages.length,
+      duration_ms: Date.now() - start,
+      issues_created: [],
+      phase1_diag: `${phase1Diag}; список файлов репо НЕДОСТУПЕН — пути не сверить, issue не создавались`,
+    };
+  }
+  const grounded: StructuredProposal[] = [];
+  const pathSkips: string[] = [];
+  for (const p of deduped) {
+    const check = validateProposalPaths(p, repoFiles);
+    if (check.kind === 'ok') grounded.push(check.proposal);
+    else {
+      pathSkips.push(`${p.title}: ${check.reason}`);
+      console.error(`[scout-innovator] пропуск (нереальный код): ${p.title} — ${check.reason}`);
+    }
+  }
+
   // Critic-gate: вторая пара глаз перед созданием Issue (fail-open, параллельно)
   const verdicts = await Promise.all(
-    deduped.map((p) => criticReviewProposal(p, codebaseRules, closedIssues ?? '', libFilesList)),
+    grounded.map((p) => criticReviewProposal(p, codebaseRules, closedIssues ?? '', libFilesList)),
   );
-  const passing = deduped
+  const passing = grounded
     .map((p, i) => ({ p, v: verdicts[i] }))
     .filter(({ v }) => criticPasses(v));
   const proposals = passing.map(({ p }) => p);
@@ -733,9 +717,9 @@ export async function runScoutInnovator(
   for (const { p, v } of passing) {
     if (v.verdict === 'unknown') uncheckedReason.set(p.title, v.reason);
   }
-  const skipped_by_critic = deduped.length - proposals.length;
+  const skipped_by_critic = grounded.length - proposals.length;
   verdicts.forEach((v, i) => {
-    if (v.verdict === 'rejected') console.error(`[scout-innovator] critic отклонил: ${deduped[i].title} — ${v.reason}`);
+    if (v.verdict === 'rejected') console.error(`[scout-innovator] critic отклонил: ${grounded[i].title} — ${v.reason}`);
   });
 
   if (proposals.length === 0) {
@@ -747,7 +731,7 @@ export async function runScoutInnovator(
       intel_entries: allPages.length,
       duration_ms: Date.now() - start,
       issues_created: [],
-      phase1_diag: `${phase1Diag}; после дедупа/критика осталось 0 (dup=${skipped_duplicates}, critic=${skipped_by_critic})`,
+      phase1_diag: `${phase1Diag}; после дедупа/сверки/критика осталось 0 (dup=${skipped_duplicates}, paths=${pathSkips.length}, critic=${skipped_by_critic})`,
     };
   }
 
@@ -763,7 +747,7 @@ export async function runScoutInnovator(
       compiled_truth: tgMessage,
       metadata: {
         intel_entries: allPages.length,
-        bookings_week: platformStats.bookings_week,
+        bookings_week: platformStats.kind === 'ok' ? platformStats.stats.bookings_week : null,
         generated_at: dateKey,
         proposals_count: proposals.length,
         skipped_duplicates,
@@ -781,13 +765,17 @@ export async function runScoutInnovator(
   // 8. GitHub Issues — каждое предложение → задача для агента-кодера
   const issueUrls: string[] = [];
   const createdTitles: string[] = [];
+  const autoRun = scoutAutoPrEnabled();
 
   for (const p of proposals) {
-    const url = await createGitHubIssue(p, dateKey, uncheckedReason.get(p.title) ?? null);
+    const url = await createGitHubIssue(p, dateKey, uncheckedReason.get(p.title) ?? null, autoRun);
     if (url) {
       issueUrls.push(url);
       createdTitles.push(p.title);
-      await tgSend(`<b>Создана задача для кодера</b>\n${p.title}\n${url}`);
+      // Без выключателя рука сама не начнёт — владельцу это сказано прямо.
+      await tgSend(autoRun
+        ? `<b>Создана задача для кодера</b>\n${p.title}\n${url}`
+        : `<b>Создана задача — ждёт вашей метки ${HAND_LABEL}</b>\nРука сама не начнёт.\n${p.title}\n${url}`);
     }
   }
 

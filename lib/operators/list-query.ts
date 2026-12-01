@@ -21,19 +21,22 @@
  * `publicTourSql`), своего здесь нет.
  */
 
+import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
 import { z } from 'zod';
 import { unstable_cache } from 'next/cache';
 import { query } from '@/lib/database';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { sqlState } from '@/lib/guides/db-failure';
 import type { OperatorListRow } from '@/lib/types/db-rows';
-import { ACTIVITY_ALIASES, canonicalActivity } from '@/lib/tours/labels';
+import { activitySpellings, canonicalActivity } from '@/lib/tours/labels';
 import {
   sortActivityCounts,
   summarizeOperatorTourRows,
   type ActivityCount,
   type OperatorTourFacts,
 } from '@/lib/operators/tour-facts';
+import { publicPartnerSql } from '@/lib/partners/test-profile';
+import { operatorShownInTourBlocksSql } from '@/lib/operators/site-pause';
 
 /** Ключ вида тура: тот же алфавит, что у `operator_tours.activity_type`. */
 export const ACTIVITY_KEY = /^[a-z_]{1,40}$/;
@@ -76,13 +79,33 @@ export interface OperatorsResult {
 }
 
 /**
+ * Исключение тестового стенда. id берутся из кода (не из запроса) и
+ * проверяются на вид UUID — строка SQL не собирается из чужого ввода.
+ */
+function testStandExclusion(alias: string): string[] {
+  const ids = TEST_STAND_PARTNER_IDS.filter((id) => UUID_RE.test(id));
+  if (ids.length === 0) return [];
+  return [`${alias}.id::text NOT IN (${ids.map((id) => `'${id}'`).join(', ')})`];
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
  * Кто входит в список «Операторы Камчатки». Одно определение на выдачу,
  * счёт и кнопки фильтра — иначе «Вертолёт · 2» на кнопке и выдача по ней
  * разошлись бы, как «13 туров» каталога (#1780).
  */
 function listedPartner(alias: string): string[] {
   return [
-    `${alias}.is_public = TRUE`,
+    publicPartnerSql(alias),
+    // Компания на паузе или отклонённая (lib/operators/site-pause, 23.11):
+    // её туры шлюз витрины уже не пускает, и в списке она стояла бы с
+    // «0 туров» — витрина обещала бы компанию, которую Ведар не предлагает.
+    operatorShownInTourBlocksSql(alias),
+    // Тестовый стенд (lib/seat-requests/test-stand): компания «Тестовый
+    // оператор Ведар» нужна для прогона запросов мест, а не туристу. В списке
+    // она стояла ссылкой на 404 (аудит 20.11). Признак — id из кода стенда.
+    ...testStandExclusion(alias),
     `${alias}.slug IS NOT NULL`,
     `${alias}.category <> 'transfer'`,
     // Прокат автомобилей — не туроператор (23.10): его страница —
@@ -103,12 +126,6 @@ const LIVE = publicTourSql('ot');
  * на возможную выдумку (§4.0).
  */
 export { OPERATORS_ORDER_NOTE } from '@/lib/operators/order-note';
-
-/** Все написания вида в базе: канонический ключ и его синонимы (lib/tours/labels). */
-function activitySpellings(activity: string): string[] {
-  const canon = canonicalActivity(activity);
-  return [canon, ...Object.keys(ACTIVITY_ALIASES).filter((k) => ACTIVITY_ALIASES[k] === canon)];
-}
 
 /** Отказ вспомогательного запроса называется вслух (§4.0): имя и SQLSTATE. */
 function logListFailure(name: string, err: unknown): void {
@@ -229,6 +246,34 @@ export async function queryOperators(filters: OperatorsFilters): Promise<Operato
     meta: { total, page, limit, pages: Math.ceil(total / limit) },
     activities,
   };
+}
+
+/**
+ * Первые компании витрины для чата (кнопка «Операторы» в Telegram): тот же
+ * отбор и тот же порядок, что у /operators, плюс счёт всего списка — чтобы
+ * чат мог сказать «первые N из M», а не выдать часть за весь список.
+ *
+ * `hiddenSlugs` — кого сайт сейчас прячет от людей (пауза проката,
+ * lib/rental/site-pause): их нет ни в строках, ни в счёте.
+ * Отказ базы бросается — вызывающий говорит «не загрузился», а не «пусто».
+ */
+export async function queryOperatorLinks(
+  limit: number,
+  hiddenSlugs: readonly string[] = [],
+): Promise<{ items: Array<{ name: string; slug: string }>; total: number }> {
+  const where = [...listedPartner('p'), `NOT (p.slug = ANY($1::text[]))`].join(' AND ');
+  const [rows, count] = await Promise.all([
+    query<{ name: string; slug: string }>(
+      `SELECT p.name, p.slug FROM partners p WHERE ${where} ORDER BY lower(p.name), p.id LIMIT $2`,
+      [[...hiddenSlugs], limit],
+    ),
+    query<{ total: string }>(
+      `SELECT COUNT(*)::text AS total FROM partners p WHERE ${where}`,
+      [[...hiddenSlugs]],
+    ),
+  ]);
+  const total = parseInt(count.rows[0]?.total ?? '0', 10);
+  return { items: rows.rows, total: Math.max(Number.isFinite(total) ? total : 0, rows.rows.length) };
 }
 
 /**

@@ -43,7 +43,12 @@ import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { safeMsg } from '@/lib/errors/sanitize';
 import { buildRAGContext } from '@/lib/ai/rag-context';
 import { getCurrentSafetyStatus, formatSafetyStatusForAgent } from '@/lib/safety/current-status';
+import { mchsPromptBlock } from '@/lib/safety/active-warnings';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
+import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
+import { withUntrustedRun, wrapUntrusted } from '@/lib/ai/untrusted';
+import { isDailyLlmBudgetStopped, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { widgetChatGuard } from '@/lib/ai/anon-chat-guard';
 import { detectEmergency, withSosBlock } from '@/lib/safety/sos-detector';
 import { getPublicBaseUrl } from '@/lib/config';
 import { logText } from '@/lib/log/log-text';
@@ -113,6 +118,16 @@ function widgetChatSchema(t: WidgetTexts) {
 function requestLang(body: unknown): WidgetLang {
   const raw = body && typeof body === 'object' ? (body as { lang?: unknown }).lang : undefined;
   return isWidgetLang(raw) ? raw : 'ru';
+}
+
+/**
+ * Ответ по пределу или стопу без вызова модели. Вопрос о беде получает блок
+ * 112 и советы на языке окна (ревью безопасности PR #3837): пределы держат и
+ * его, но человек в беде не уходит с одним «на сегодня всё».
+ */
+function limitAnswer(refusal: string, message: string, lang: WidgetLang): { answer: string; emergency?: true } {
+  const sos = withSosBlock(refusal, message, lang);
+  return sos.emergency ? { answer: sos.text, emergency: true } : { answer: refusal };
 }
 
 interface PartnerRow extends WidgetPartner {
@@ -198,28 +213,55 @@ export async function POST(request: NextRequest) {
     const origin = request.headers.get('origin');
     const corsHeaders = getCorsHeaders(origin, partner.widget_domains ?? []);
 
+    if (await isDailyLlmBudgetStopped()) {
+      return NextResponse.json({ success: true, data: { ...limitAnswer(KUZMICH_DAILY_REST_TEXT, message, lang), dailyStop: true } }, { headers: corsHeaders });
+    }
+
     const emergency = detectEmergency(message).detected;
+
+    // Сутки и доля бюджета (lib/ai/anon-chat-guard, проверка безопасности
+    // 26.11): окно на чужом сайте анонимно, и до этого дня один посетитель мог
+    // спрашивать сутки напролёт по 15 раз в минуту, пока общий стоп не
+    // закрывал Кузьмича всем. Пределы держат и вопрос о беде: признак беды —
+    // слова, которые пишет сам посетитель, и «sos» в вопросе выключал бы счёт
+    // (ревью безопасности PR #3837). Сверх предела вопрос о беде получает
+    // готовый блок 112 и советы на языке окна, без вызова модели.
+    if (await widgetChatGuard.dailyStopped()) {
+      return NextResponse.json({ success: true, data: { ...limitAnswer(KUZMICH_DAILY_REST_TEXT, message, lang), dailyStop: true } }, { headers: corsHeaders });
+    }
+    if (!widgetChatGuard.takeIpSlot(ip)) {
+      return NextResponse.json({ success: true, data: { ...limitAnswer(t.ipDailyLimit, message, lang), limitReached: true } }, { headers: corsHeaders });
+    }
+    widgetChatGuard.countAnonCall();
 
     // Три источника данных порознь: отказ одного не отменяет ответ, но
     // называется — в логе и в промпте («не загрузился», а не «нет»).
-    const [routesCtx, tours, safetyStatus] = await Promise.all([
+    const [routesCtx, tours, safetyStatus, mchsBlock] = await Promise.all([
       buildRAGContext(message, 'tourist', undefined, { tours: false }).catch((err: unknown) => {
         console.error('[widget-chat] контекст маршрутов не собран:', logText(err instanceof Error ? err.message : err, 200));
         return '';
       }),
       emergency ? Promise.resolve(null) : loadPartnerTours(partner.id),
       getCurrentSafetyStatus(),
+      mchsPromptBlock(),
     ]);
     const safetyText = formatSafetyStatusForAgent(safetyStatus);
+    const toursText = partnerToursBlock(partner.name, tours, getPublicBaseUrl(), emergency);
     const toolRuns: ToolRun[] = [
       { name: 'safety_status', producedData: safetyStatus !== null, output: safetyText },
+      ...catalogToolRuns(toursText),
     ];
 
     // Данные хода: туры партнёра, сводка, маршруты. Ими же сверяется
     // километраж в ответе (аудит 15.10, 1.14).
-    const widgetContext = partnerToursBlock(partner.name, tours, getPublicBaseUrl(), emergency)
+    return await withUntrustedRun(async () => {
+    const widgetContext = wrapUntrusted(
+      'widget-context',
+      toursText
       + safetyBlock(safetyText)
-      + routesCtx;
+      + (mchsBlock ? `\n${mchsBlock}\n` : '')
+      + routesCtx,
+    );
     const messages: ChatMessage[] = [
       {
         role: 'system',
@@ -294,7 +336,11 @@ export async function POST(request: NextRequest) {
       { success: true, data: { answer: sos.text, emergency: sos.emergency, modelFailed } },
       { headers: corsHeaders }
     );
+    });
   } catch (error: unknown) {
+    if (isDailyBudgetStopped(error)) {
+      return NextResponse.json({ success: true, data: { answer: KUZMICH_DAILY_REST_TEXT, dailyStop: true } });
+    }
     // Причина — только в лог. Публичному чату на чужом сайте детали отказа
     // (имена таблиц, тексты базы) не нужны: посетителю хватает «не получилось»,
     // а разбору — строки лога (аудит 15.10, W3-widget, ревью WID-safety).

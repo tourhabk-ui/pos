@@ -51,7 +51,7 @@ const bodyWith = (...lines: string[]) =>
 
 describe('решение по PR: граничные случаи', () => {
   it('PR без зоны — зелёный', () => {
-    const v = judgeZones({ files: [code('lib/places/aliases.ts'), code('lib/auth/middleware.ts')], body: '' });
+    const v = judgeZones({ files: [code('lib/places/aliases.ts'), code('lib/auth/role-routes.ts')], body: '' });
     expect(v.outcome).toBe('clean');
     expect(formatVerdict(v).exitCode).toBe(0);
   });
@@ -232,7 +232,70 @@ function fakeGitHub(opts: {
   return fetchImpl as unknown as typeof fetch;
 }
 
-const ENV = { GH_TOKEN: 't', REPO: 'o/r', PR_NUMBER: '7', BASE_SHA: 'main0000', HEAD_SHA: 'head0000' };
+const ENV = { GH_TOKEN: 't', REPO: 'o/r', PR_NUMBER: '7', BASE_SHA: 'main0000', HEAD_SHA: 'head0000', PR_AUTHOR_ASSOCIATION: 'OWNER' };
+
+// Проверка безопасности 26.11 (слово владельца «чини Карт бланш»): тело PR
+// пишет его автор, а PR в открытый репозиторий открывает кто угодно.
+describe('слово владельца приносит только участник репозитория', () => {
+  const PAY = 'app/api/payments/webhook/route.ts';
+  const WORD = bodyWith('- payments — «пока уберём оплату» (05.10)');
+
+  it('PR постороннего с разделом в теле — красный и говорит почему', () => {
+    for (const assoc of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN', '']) {
+      const v = judgeZones({ files: [code(PAY)], body: WORD, authorAssociation: assoc });
+      expect(v.outcome, assoc).toBe('fail');
+      const f = formatVerdict(v);
+      expect(f.exitCode).toBe(1);
+      expect(f.out.join('\n')).toMatch(/не засчитано: PR открыт не владельцем, участником или соавтором/);
+      expect(f.summary).toMatch(/Раздел в теле не засчитан/);
+    }
+  });
+
+  it('владелец, участник и соавтор — раздел засчитан', () => {
+    for (const assoc of ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+      expect(judgeZones({ files: [code(PAY)], body: WORD, authorAssociation: assoc }).outcome, assoc).toBe('ok');
+    }
+  });
+
+  it('посторонний правит одни комментарии — предупреждение, как у всех', () => {
+    expect(judgeZones({ files: [commentsOnly(PAY)], body: '', authorAssociation: 'NONE' }).outcome).toBe('warn');
+  });
+
+  it('проход по PR: отметка не пришла — раздел не засчитан, пришла OWNER — засчитан', async () => {
+    const gh = () => fakeGitHub({
+      files: [{ filename: PAY, status: 'modified' }],
+      contents: { [`base0000:${PAY}`]: 'export const a = 1;\n', [`head0000:${PAY}`]: 'export const a = 2;\n' },
+    });
+    const { PR_AUTHOR_ASSOCIATION: _drop, ...noAssoc } = ENV;
+    const missing = await runZonesCheck({ env: { ...noAssoc, CHANGED_FILES: '1', PR_BODY: WORD }, fetchImpl: gh(), ts });
+    expect(missing.exitCode).toBe(1);
+    expect(missing.out.join('\n')).toMatch(/отметка автора: не пришла/);
+    const outsider = await runZonesCheck({ env: { ...ENV, PR_AUTHOR_ASSOCIATION: 'NONE', CHANGED_FILES: '1', PR_BODY: WORD }, fetchImpl: gh(), ts });
+    expect(outsider.exitCode).toBe(1);
+    const owner = await runZonesCheck({ env: { ...ENV, CHANGED_FILES: '1', PR_BODY: WORD }, fetchImpl: gh(), ts });
+    expect(owner.exitCode).toBe(0);
+  });
+
+  it('workflow передаёт отметку автора из события', () => {
+    const wf = load(read('.github/workflows/protected-zones.yml')) as {
+      jobs: Record<string, { steps: Array<{ run?: string; env?: Record<string, string> }> }>;
+    };
+    const run = Object.values(wf.jobs).flatMap((j) => j.steps).find((s) => s.run?.includes('scripts/protected-zones.mjs'));
+    expect(run?.env?.PR_AUTHOR_ASSOCIATION).toBe('${{ github.event.pull_request.author_association }}');
+  });
+});
+
+describe('зона JWT — там, где живёт JWT', () => {
+  it('подпись и проверка токена, проверка роли и сравнение секретов — в зоне lib-auth', () => {
+    for (const f of ['lib/auth.ts', 'lib/auth/jwt.ts', 'lib/auth/middleware.ts', 'lib/security/constant-time-equal.ts']) {
+      expect(zonesOfFile(f).map((z) => z.id), f).toEqual(['lib-auth']);
+    }
+  });
+
+  it('lib/auth.ts берёт проверку токена из lib/auth/jwt.ts — зона без него стерегла бы обёртку', () => {
+    expect(read('lib/auth.ts')).toMatch(/from '@\/lib\/auth\/jwt'/);
+  });
+});
 
 describe('проход поверх API GitHub', () => {
   it('список файлов не получен — красный «не смог проверить», а не «зон нет»', async () => {
@@ -325,10 +388,49 @@ describe('проход поверх API GitHub', () => {
   });
 });
 
+/**
+ * §7 живёт в двух местах (25.11, слово владельца «Разбей на скиллы»): сжатое
+ * ядро в `CLAUDE.md` и полный текст в скилле `vedar-protected-zones`, который
+ * объявлен источником истины. Сторож судит оба: пункт, добавленный только в
+ * скилл или только в ядро без зоны реестра, — красный (находка ревью
+ * безопасности #3832).
+ */
+const RULES_SKILL_S7 = '.claude/skills/vedar-protected-zones/SKILL.md';
+function section7Of(text: string): { start: number; section: string } {
+  const start = text.indexOf('## 7. НЕ ТРОГАТЬ');
+  const next = text.indexOf('\n## 8.', start);
+  return { start, section: start < 0 ? '' : text.slice(start, next < 0 ? text.length : next) };
+}
+
+/**
+ * Пункты §7, которые зоной согласия не являются, — с причиной. Список
+ * самоустаревающий: пункт ушёл из §7 — запись обязана уйти отсюда.
+ */
+const NOT_A_ZONE: Record<string, string> = {
+  'Ставку комиссии назначает владелец':
+    'правило о данных (partners.commission_current меняет только владелец), не о файлах; держит tests/unit/commission-rate-decided.test.ts',
+  Миграции: 'правило нумерации (только вперёд, max + 1), не зона согласия; держит tests/unit/migration-order.test.ts',
+};
+
+/** Головное слово пункта: `путь`, **жирное**, заголовок ### или слово до тире. */
+const lead = (line: string): string => {
+  const tick = /^- (`[^`]+`)/.exec(line);
+  if (tick) return tick[1];
+  const bold = /^- (\*\*[^*]+\*\*)/.exec(line);
+  if (bold) return bold[1];
+  const h = /^### (.+?)(?:\s*\(|$)/.exec(line);
+  if (h) return h[1].trim();
+  return (/^- (.+?)\s+—/.exec(line)?.[1] ?? line).trim();
+};
+function itemsOf(section: string): string[] {
+  return section.split('\n')
+    .filter((l) => /^- /.test(l) || /^### /.test(l))
+    .map(lead);
+}
+
 describe('реестр зон против репозитория и CLAUDE.md §7', () => {
   const CLAUDE = read('CLAUDE.md');
-  const s7start = CLAUDE.indexOf('## 7. НЕ ТРОГАТЬ');
-  const SECTION7 = CLAUDE.slice(s7start, CLAUDE.indexOf('\n## 8.', s7start));
+  const { start: s7start, section: SECTION7 } = section7Of(CLAUDE);
 
   it('§7 найден и ссылается на реестр, проверку и этот сторож', () => {
     expect(s7start).toBeGreaterThan(0);
@@ -357,29 +459,7 @@ describe('реестр зон против репозитория и CLAUDE.md �
     }
   });
 
-  /**
-   * Пункты §7, которые зоной согласия не являются, — с причиной. Список
-   * самоустаревающий: пункт ушёл из §7 — запись обязана уйти отсюда.
-   */
-  const NOT_A_ZONE: Record<string, string> = {
-    'Ставку комиссии назначает владелец':
-      'правило о данных (partners.commission_current меняет только владелец), не о файлах; держит tests/unit/commission-rate-decided.test.ts',
-    Миграции: 'правило нумерации (только вперёд, max + 1), не зона согласия; держит tests/unit/migration-order.test.ts',
-  };
-
-  /** Головное слово пункта: `путь`, **жирное**, заголовок ### или слово до тире. */
-  const lead = (line: string): string => {
-    const tick = /^- (`[^`]+`)/.exec(line);
-    if (tick) return tick[1];
-    const bold = /^- (\*\*[^*]+\*\*)/.exec(line);
-    if (bold) return bold[1];
-    const h = /^### (.+?)(?:\s*\(|$)/.exec(line);
-    if (h) return h[1].trim();
-    return (/^- (.+?)\s+—/.exec(line)?.[1] ?? line).trim();
-  };
-  const ITEMS = SECTION7.split('\n')
-    .filter((l) => /^- /.test(l) || /^### /.test(l))
-    .map(lead);
+  const ITEMS = itemsOf(SECTION7);
 
   it('каждый пункт §7 — зона реестра либо записан с причиной', () => {
     expect(ITEMS.length).toBeGreaterThan(4);
@@ -405,7 +485,8 @@ describe('реестр зон против репозитория и CLAUDE.md �
 
   it('реестр публичных API — зона (третье исключение §7 по слову владельца 14.10)', () => {
     expect(zonesOfFile('lib/auth/public-api-routes.ts').map((z) => z.id)).toEqual(['public-api-routes']);
-    expect(zonesOfFile('lib/auth/middleware.ts')).toEqual([]);
+    // Тёзка middleware.ts — проверка роли за роутами — в зоне JWT, а не Edge-гварда.
+    expect(zonesOfFile('lib/auth/middleware.ts').map((z) => z.id)).toEqual(['lib-auth']);
   });
 
   it('граница пути зоны — каталог целиком, а не префикс строки', () => {
@@ -423,6 +504,43 @@ describe('реестр зон против репозитория и CLAUDE.md �
   it('третий приёмник оплаты вне app/api/payments — в зоне оплаты', () => {
     expect(SECTION7).toContain('/api/hub/operator/payments/webhook');
     expect(zonesOfFile('app/api/hub/operator/payments/webhook/route.ts').map((z) => z.id)).toEqual(['payments']);
+  });
+});
+
+describe('полный §7 в скилле vedar-protected-zones против реестра зон', () => {
+  const { start, section: SKILL7 } = section7Of(read(RULES_SKILL_S7));
+  const ITEMS = itemsOf(SKILL7);
+  const CORE_ITEMS = itemsOf(section7Of(read('CLAUDE.md')).section);
+
+  it('§7 найден в скилле и называет реестр, проверку и этот сторож', () => {
+    expect(start).toBeGreaterThan(0);
+    for (const p of [
+      'scripts/protected-zones.mjs',
+      '.github/workflows/protected-zones.yml',
+      '.github/workflows/protected-zones-push.yml',
+      'tests/unit/protected-zones-gate.test.ts',
+    ]) {
+      expect(SKILL7, `§7 скилла не называет ${p}`).toContain(p);
+    }
+  });
+
+  it('каждый пункт §7 скилла — зона реестра либо записан с причиной', () => {
+    expect(ITEMS.length).toBeGreaterThan(4);
+    const unclaimed = ITEMS.filter((it) => !PROTECTED_ZONES.some((z) => z.claude.includes(it)) && !(it in NOT_A_ZONE));
+    expect(unclaimed, 'пункт §7 скилла без зоны и без причины').toEqual([]);
+  });
+
+  it('ссылка каждой зоны на §7 стоит и в скилле', () => {
+    for (const z of PROTECTED_ZONES) {
+      const named = [...z.claude.matchAll(/(`[^`]+`|\*\*[^*]+\*\*)/g)].map((m) => m[1]);
+      for (const n of named) expect(SKILL7, `${z.id}: в §7 скилла нет ${n}`).toContain(n);
+    }
+  });
+
+  it('ядро и скилл перечисляют одни и те же пункты §7', () => {
+    // Ядро сжато, но список зон в нём полный: пункт в одном месте без другого —
+    // расхождение, которое читающий ядро не увидит.
+    expect([...new Set(CORE_ITEMS)].sort()).toEqual([...new Set(ITEMS)].sort());
   });
 });
 

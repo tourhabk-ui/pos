@@ -23,10 +23,47 @@ on:
 # прогона подряд вместо двух параллельных — то же самое по деньгам. Здесь
 # нужен один, и побеждает последнее событие: новая просьба человека важнее
 # начатой работы по старой.
+#
+# В группу тикета встаёт только событие, которое руку ЗАПУСКАЕТ (аудит 23.11).
+# Группа считается раньше `if:` у работы: прежде в неё вставало любое событие
+# под тикетом, отменяло идущую руку и само пропускалось. По истории запусков
+# события cursor[bot] отменяли соседние прогоны за секунду (2904, 2920, 2923);
+# так же отменял работу комментарий без «@claude» и вторая метка у задачи.
+# Теперь событие, которое руку не запускает, получает собственную группу
+# (`claude-idle-<номер прогона>`) и не отменяет ничего.
+#
+# Условие здесь — то же, что `if:` у работы ниже, слово в слово: сторож
+# tests/unit/hand-foreign-event.test.ts вычисляет оба на одних событиях.
+#
+# «@claude» в теле или заголовке задачи постороннего руку больше не запускает
+# (проверка безопасности ИИ-части 26.11, слово владельца «чини Карт бланш»).
+# Экшен сверяет право записи у того, кто ВЫЗВАЛ событие: на `opened` это
+# автор, и посторонний получал отказ, а на `assigned` — владелец, назначивший
+# исполнителя, и текст постороннего, включая скрытые HTML-комментарии, уходил
+# руке с правом записи. Задачу постороннего рука берёт только по метке
+# agent-proposal или комментарию с «@claude» — их ставит человек.
 concurrency:
-  group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: >-
+    claude-${{
+    (
+    (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+    (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'agent-proposal') ||
+    (github.event_name == 'issues' && github.event.action != 'labeled' && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association) && !contains(github.event.issue.body, '<!-- scout-proposal -->')) ||
+    (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+    (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
+    )
+    && (github.event.issue.number || github.event.pull_request.number)
+    || format('idle-{0}', github.run_id)
+    }}
   cancel-in-progress: true
 
+# Провайдер рук (решение владельца 03.11 «агентов переключи пока на
+# оупенррут»): Anthropic отвечает 403 verification_required (проверка
+# организации). По умолчанию руки идут через OpenRouter (его
+# Anthropic-совместимый /api/v1/messages, ключ OPENROUTER_API_KEY, модель
+# anthropic/claude-opus-5.5). Вернуть Anthropic без правки кода:
+# переменная репозитория AGENTS_PROVIDER=anthropic.
+# Сторож: tests/unit/issue-hand-model-pinned.test.ts.
 jobs:
   claude:
     # Issues от владельца/коллабораторов обрабатываются БЕЗ маркеров — раньше
@@ -34,11 +71,17 @@ jobs:
     # и без лейбла agent-proposal, и владелец ждал автоматику впустую.
     # Репо публичный, поэтому чужие issues — по-прежнему только через лейбл
     # (его вешает владелец) или @claude-упоминание в комментарии владельца.
+    #
+    # Предложение разведки, которое ждёт человека (пометка
+    # `<!-- scout-proposal -->` в теле), заводит токен владельца, а текст в
+    # нём — пересказ чужих лент: ни «открыл владелец», ни «@claude» в теле
+    # для него не довод (аудит и ревью 23.11). Руку по нему запускает человек:
+    # метка agent-proposal или комментарий с «@claude». При SCOUT_AUTOPR=1
+    # задача заводится без пометки (lib/agents/scout-proposal-issue.ts).
     if: |
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'agent-proposal') ||
-      (github.event_name == 'issues' && github.event.action != 'labeled' && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)) ||
-      (github.event_name == 'issues' && github.event.action != 'labeled' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude'))) ||
+      (github.event_name == 'issues' && github.event.action != 'labeled' && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association) && !contains(github.event.issue.body, '<!-- scout-proposal -->')) ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
     runs-on: ubuntu-latest
@@ -70,9 +113,30 @@ jobs:
             echo 'HEREDOC'
           } >> "$GITHUB_OUTPUT"
 
+      # Claude Code (с 2.1.288) с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 требует
+      # bubblewrap («bubblewrap is required for subprocess env scrubbing»).
+      # Экшен ставит его сам только при allowed_non_write_users — ставим здесь.
+      - name: bubblewrap для изоляции подпроцессов
+        run: |
+          # Вне раннера GitHub (симуляция шагов в tests/unit) — не ставим ничего.
+          [ "${GITHUB_ACTIONS:-}" = "true" ] || exit 0
+          # Оба, а не один bwrap: с 15.11 образ раннера несёт bwrap без socat, и
+          # песочница Claude Code не стартовала («socat not installed»), а установка
+          # пропускалась по одному bwrap.
+          if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat
+          fi
+          for t in bwrap socat; do command -v "$t" >/dev/null || { echo "::error::Нет $t после установки — песочница Claude Code не стартует."; exit 1; }; done
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Run Claude
         id: hand
-        uses: anthropics/claude-code-action@ed670b4cf9de2a5a570d130d2f6197b9e543cd64 # v1
+        uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
+        env:
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER != 'anthropic' && 'anthropic/claude-haiku-5.5' || '' }}
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
           # «я пополню лучше баланс», после того как выпуск токена подписки
@@ -89,7 +153,7 @@ jobs:
           # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
           # отказ должен читаться как «ключ», а не «какой из двух».
           # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}
           # --max-turns 60, как у ночного триажа (решение владельца 06.09).
           # Прогон 550 без потолка ушёл на 70 ходов; у соседних рук потолки
           # стояли с самого начала, у этой не было. Потолок может обрезать
@@ -99,7 +163,7 @@ jobs:
           # в CLI как аргументы, и строка с решёткой стала бы аргументом «#»,
           # а не пояснением.
           claude_args: |
-            --model claude-opus-5
+            --model ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'claude-opus-5-5' || 'anthropic/claude-opus-5.5' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
             --max-turns 60
           show_full_output: true
@@ -125,7 +189,9 @@ jobs:
             gh issue comment ${{ github.event.issue.number }} --body "..."
 
             ОБЯЗАТЕЛЬНО ПЕРЕД ЛЮБЫМИ ИЗМЕНЕНИЯМИ:
-            1. Прочитай CLAUDE.md полностью (он есть в корне репозитория)
+            1. CLAUDE.md уже у тебя в контексте — Claude Code кладёт его сам. Не
+               перечитывай его целиком (220 КБ на каждом следующем ходу — главная
+               статья расхода руки, разбор 07.11): нужный раздел ищи grep'ом.
             2. Найди и прочитай 2-3 похожих существующих файла — не угадывай паттерны
             3. Проверь типы: npx tsc --noEmit после всех изменений
 
@@ -241,7 +307,7 @@ jobs:
       # HAND_EXECUTION_FILE, а не этот шаг.
       - name: Счётчики расхода руки — из работы руки
         continue-on-error: true
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: hand-usage
           path: ${{ runner.temp }}/hand

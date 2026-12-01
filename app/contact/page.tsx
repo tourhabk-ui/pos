@@ -2,7 +2,9 @@ import type { Metadata } from 'next';
 import { Header } from '@/components/layout/Header';
 import ContactClient from './_ContactClient';
 import { defaultOgImages } from '@/lib/seo/og-image';
-import { REQUISITES } from '@/lib/legal/requisites';
+import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
+import { KUZMICH_MAX_URL } from '@/components/shared/KuzmichActions';
+import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 
 export const metadata: Metadata = {
   // На странице и форма заявки, и реквизиты с почтой (аудит vedarai.ru 01.10).
@@ -49,7 +51,7 @@ export default function ContactPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(contactPageSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLdHtml(contactPageSchema) }}
       />
       <Header />
       <ContactClient />
@@ -83,7 +85,7 @@ export default function ContactPage() {
                 <dt className="text-[var(--text-muted)]">Кузьмич, помощник Ведара</dt>
                 <dd className="flex flex-wrap gap-x-4 gap-y-1">
                   <a href="https://t.me/kuzmichai_bot" className="text-[var(--ocean)] hover:underline" rel="noopener noreferrer" target="_blank">Telegram</a>
-                  <a href="https://max.ru/id4101147649_bot" className="text-[var(--ocean)] hover:underline" rel="noopener noreferrer" target="_blank">MAX</a>
+                  <a href={KUZMICH_MAX_URL} className="text-[var(--ocean)] hover:underline" rel="noopener noreferrer" target="_blank">MAX</a>
                 </dd>
               </div>
               <div>
@@ -94,7 +96,7 @@ export default function ContactPage() {
               </div>
               <div>
                 <dt className="text-[var(--text-muted)]">Адрес</dt>
-                <dd className="text-[var(--text-primary)]">{REQUISITES.address}</dd>
+                <dd className="text-[var(--text-primary)]">{PUBLIC_NAP.line}</dd>
               </div>
             </dl>
           </div>

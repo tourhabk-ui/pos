@@ -15,10 +15,22 @@ import type { Metadata } from 'next';
  *
  * Bing перепроверяет тег периодически: убрать его — потерять подтверждение
  * и отчёты вебмастера, поэтому layout собирает блок только отсюда (сторож —
- * tests/unit/site-verification.test.ts). Baidu (`baidu-site-verification`)
- * встанет сюда же, когда владелец пришлёт значение (docs/agents/CHINA.md, шаг 4).
+ * tests/unit/site-verification.test.ts). Baidu (`baidu-site-verification`) —
+ * слот BAIDU_SITE_VERIFICATION ниже: пустая переменная — тега нет, значение
+ * владелец вставляет на Timeweb, без коммита кода (docs/agents/CHINA.md, шаг 4).
  */
 export const BING_SITE_VERIFICATION = 'AC1C1C2A5C527F87684D3E2571543A82';
+
+/**
+ * Яндекс для https://vedarai.ru/ — значением в коде, как Bing (11.11).
+ * Вебмастер держит http:// и https:// отдельными сайтами: в аккаунте был
+ * подтверждён только http://vedarai.ru/ (его код — в YANDEX_VERIFICATION на
+ * Timeweb), и перепись по нему видела нули. Владелец добавил https-версию,
+ * Вебмастер выдал код; он публичный по природе (Яндекс читает его из <head>),
+ * поэтому не переменная. Прежний код из окружения остаётся рядом: убрать его —
+ * потерять подтверждение http-версии.
+ */
+export const YANDEX_HTTPS_SITE_VERIFICATION = '39aeed623ef83a6e';
 
 /**
  * Китайские вебмастера — из переменных окружения, а не значением в коде
@@ -41,6 +53,9 @@ export const BING_SITE_VERIFICATION = 'AC1C1C2A5C527F87684D3E2571543A82';
  *  - Shenma: `shenma-site-verification` — по вторичным источникам 15.10, НЕ
  *    сверено с формой: код выдаётся только после входа, а справка
  *    zhanzhang.sm.cn/open/helpuser имени тега не называет.
+ *  - Baidu: `baidu-site-verification` — HTML-метка в справке 搜索资源平台
+ *    (шаг 4 docs/agents/CHINA.md). Код живёт дольше шести часов, но слот
+ *    тот же: значение присылает владелец, в репозиторий оно не пишется.
  *
  * Поэтому переменная принимает и голый код, и тег целиком, как его показывает
  * форма: из вставленного `<meta name="…" content="…">` берётся content, а
@@ -48,6 +63,7 @@ export const BING_SITE_VERIFICATION = 'AC1C1C2A5C527F87684D3E2571543A82';
  * догадка об имени (Shenma) не стоит нового кода и нового окна проверки.
  */
 export const CHINA_VERIFICATION_SLOTS = [
+  { env: 'BAIDU_SITE_VERIFICATION', name: 'baidu-site-verification' },
   { env: 'SHENMA_SITE_VERIFICATION', name: 'shenma-site-verification' },
   { env: 'SOGOU_SITE_VERIFICATION', name: 'sogou_site_verification' },
   { env: 'TOUTIAO_SITE_VERIFICATION', name: 'bytedance-verification-code' },
@@ -103,9 +119,10 @@ export function siteVerification(env: NodeJS.ProcessEnv = process.env): NonNulla
     const tag = verificationTagFromEnv(env[slot.env], slot);
     if (tag) other[tag.name] = tag.content;
   }
+  const yandex = [...new Set([env.YANDEX_VERIFICATION?.trim(), YANDEX_HTTPS_SITE_VERIFICATION].filter((v): v is string => !!v))];
   return {
     google: env.GOOGLE_SITE_VERIFICATION,
-    yandex: env.YANDEX_VERIFICATION,
+    yandex: yandex.length === 1 ? yandex[0] : yandex,
     other,
   };
 }

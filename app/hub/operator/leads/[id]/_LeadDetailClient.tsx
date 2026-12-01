@@ -1,5 +1,7 @@
 'use client';
 
+import { TripBlock } from '@/components/requests/TripBlock';
+import { LeadTripFacts } from '@/components/requests/LeadTripFacts';
 import { useState, useCallback } from 'react';
 import Link from 'next/link';
 import useSWR from 'swr';
@@ -9,6 +11,13 @@ import {
   TrendingUp, TrendingDown, Target, RefreshCw, Send,
   MapPin, Calendar, Users, Wallet, ExternalLink, Ticket,
 } from 'lucide-react';
+import { LeadConsentLine, LeadOriginLine, type LeadOriginView } from '@/components/leads/LeadOriginLine';
+import { leadPageUrl } from '@/lib/leads/origin';
+import { LEAD_CANCELLED_STATUS_TEXT } from '@/lib/leads/client-cancelled';
+import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
+import { LOST_REASON_LABEL, isLostReason, type LostReason } from '@/lib/leads/lost-reason';
+import { LostReasonChooser } from '@/components/leads/LostReasonChooser';
+import { CONTACT_HIDDEN_NOTE } from '@/lib/leads/unclaimed-contact';
 
 // ── Типы ──────────────────────────────────────────────────────────────────────
 
@@ -30,18 +39,24 @@ interface Lead {
   id: string;
   name: string;
   phone: string;
+  /** Заявка без адресата, кабинетом не взята (14.11): имени и контактов в ответе нет. */
+  contact_hidden?: boolean;
   email: string | null;
   comment: string | null;
   route_id: string | null;
   route_title: string | null;
   source_url: string | null;
   source_data: Record<string, unknown> | null;
+  /** Откуда заявка — подпись сервера (lib/leads/origin); нет поля — строки нет. */
+  origin?: LeadOriginView | null;
   status: string;
   notes: string | null;
   created_at: string;
   updated_at: string;
   /** Есть ли Telegram или почта: без них отправлять некуда (#1804). */
   has_recipient?: boolean;
+  /** Причина отказа продавца (1429) — только у текущего закрытия. */
+  lost_reason?: string | null;
 }
 
 interface MatchedTour {
@@ -111,6 +126,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   qualified:        { label: 'Квалифицирован',        color: 'text-[var(--success)] bg-[var(--success)]/10' },
   converted:        { label: 'Конвертирован',         color: 'text-[var(--success)] bg-[var(--success)]/10' },
   lost:             { label: 'Потерян',               color: 'text-[var(--text-muted)] bg-[var(--bg-hover)]' },
+  cancelled:        { label: 'Отменена клиентом', color: 'text-[var(--text-muted)] bg-[var(--bg-hover)]' },
 };
 
 const URGENCY_CONFIG = {
@@ -178,16 +194,21 @@ interface Props {
 export default function LeadDetailClient({ leadId }: Props) {
   const [processingAI, setProcessingAI] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  /** Открыт выбор причины отказа (этап 3а): «Потерян» у продавца — только с причиной. */
+  const [choosingLost, setChoosingLost] = useState(false);
+  /** Что на деле ушло туристу после отказа — остаётся на экране: уведомление гаснет через пять секунд. */
+  const [touristLine, setTouristLine] = useState<string | null>(null);
   const [sendingProposal, setSendingProposal] = useState(false);
   const [notes, setNotes] = useState('');
   const [notesEditing, setNotesEditing] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const { data: leadData, error: leadError, isLoading: leadLoading, mutate: mutateLead } =
-    useSWR<{ lead: Lead; bookings?: LeadBooking[] | null }>(`/api/leads/${leadId}`, fetcher);
+    useSWR<{ lead: Lead; bookings?: LeadBooking[] | null; lost_needs_reason?: boolean }>(`/api/leads/${leadId}`, fetcher);
 
   const { data: proposalData, error: proposalError, mutate: mutateProposal } =
-    useSWR<{ proposal: Proposal }>(`/api/leads/${leadId}/proposal`, fetcher, {
+    // Предложение не взятой заявки сервер не отдаёт (в нём имя человека) — и не спрашиваем.
+    useSWR<{ proposal: Proposal }>(leadData?.lead && !leadData.lead.contact_hidden ? `/api/leads/${leadId}/proposal` : null, fetcher, {
       onSuccess: (d) => { if (!notesEditing) setNotes(d.proposal ? '' : ''); },
     });
 
@@ -196,7 +217,8 @@ export default function LeadDetailClient({ leadId }: Props) {
   const leadBookings = leadData?.bookings;
   const proposal = proposalData?.proposal;
 
-  const canProcess = lead ? ['new', 'contacted', 'qualified'].includes(lead.status) : false;
+  const canProcess = lead ? !lead.contact_hidden && ['new', 'contacted', 'qualified'].includes(lead.status) : false;
+  const [claiming, setClaiming] = useState(false);
 
   const showNotification = (type: 'success' | 'error', text: string) => {
     setNotification({ type, text });
@@ -223,17 +245,41 @@ export default function LeadDetailClient({ leadId }: Props) {
     }
   }, [leadId, mutateLead, mutateProposal]);
 
-  const handleStatusChange = useCallback(async (status: string) => {
+  // Взять заявку без адресата (14.11): после этого её видит только эта компания,
+  // и открываются имя и контакты человека.
+  const handleClaim = useCallback(async () => {
+    setClaiming(true);
+    try {
+      const res = await fetch(`/api/leads/${leadId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ claim: true }),
+      });
+      const json = await res.json() as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? 'Не удалось взять заявку');
+      showNotification('success', 'Заявка ваша: имя и контакты открыты, другие компании её больше не видят.');
+      mutateLead();
+    } catch (err) {
+      showNotification('error', err instanceof Error ? err.message : 'Не удалось взять заявку');
+    } finally {
+      setClaiming(false);
+    }
+  }, [leadId, mutateLead]);
+
+  const handleStatusChange = useCallback(async (status: string, lostReason?: LostReason) => {
     setUpdatingStatus(true);
     try {
       const res = await fetch(`/api/leads/${leadId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(lostReason ? { status, lostReason } : { status }),
       });
-      const json = await res.json() as { success?: boolean; error?: string };
+      const json = await res.json() as { success?: boolean; error?: string; changed?: boolean; tourist?: string | null };
       if (!res.ok) throw new Error(json.error ?? 'Ошибка');
-      showNotification('success', `Статус изменён`);
+      // После отказа с причиной сервер говорит, что на деле ушло туристу, — показываем как есть.
+      showNotification('success', json.changed === false ? 'Статус уже был таким' : 'Статус изменён');
+      setTouristLine(json.tourist ?? null);
+      setChoosingLost(false);
       mutateLead();
     } catch (err) {
       showNotification('error', err instanceof Error ? err.message : 'Ошибка');
@@ -368,6 +414,15 @@ export default function LeadDetailClient({ leadId }: Props) {
         {/* Контактная информация */}
         <div className="ds-card p-5 space-y-3">
           <h2 className="ds-h2 text-base">Контакт</h2>
+          {lead.contact_hidden ? (
+            <div data-contact-hidden className="space-y-3">
+              <p className="text-sm text-[var(--text-secondary)]">{CONTACT_HIDDEN_NOTE}</p>
+              <button type="button" onClick={handleClaim} disabled={claiming} className="ds-btn-primary gap-2">
+                {claiming ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+                Взять заявку
+              </button>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <a
               href={`tel:${lead.phone}`}
@@ -386,22 +441,29 @@ export default function LeadDetailClient({ leadId }: Props) {
               </a>
             )}
           </div>
+          )}
           {lead.route_title && (
             <div className="flex items-start gap-2 text-sm text-[var(--text-secondary)]">
               <MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[var(--accent)]" />
               <span>Интерес: <strong>{lead.route_title}</strong></span>
             </div>
           )}
+          <TripBlock comment={lead.comment} />
+          <LeadTripFacts sourceData={lead.source_data} />
           {lead.comment && (
             <div className="flex items-start gap-2 text-sm text-[var(--text-secondary)]">
               <MessageSquare className="w-4 h-4 shrink-0 mt-0.5" />
               <p className="leading-relaxed">{lead.comment}</p>
             </div>
           )}
-          {lead.source_url && (
+          {/* Откуда заявка — словами сервера, а не сырым адресом вроде mcp://vedar/booking (08.11). */}
+          <LeadOriginLine origin={lead.origin} className="text-xs text-[var(--text-muted)]" />
+          {/* Заявка ИИ-агента: подтвердил ли сам человек согласие (11.11). */}
+          <LeadConsentLine origin={lead.origin} className="text-xs text-[var(--text-muted)]" />
+          {leadPageUrl(lead.source_url) && (
             <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
               <ExternalLink className="w-3 h-3" />
-              <span>Источник: {lead.source_url}</span>
+              <span>Страница: {leadPageUrl(lead.source_url)}</span>
             </div>
           )}
         </div>
@@ -595,8 +657,8 @@ export default function LeadDetailClient({ leadId }: Props) {
             {['contacted', 'qualified', 'proposal_sent', 'converted', 'lost'].map(s => (
               <button
                 key={s}
-                onClick={() => handleStatusChange(s)}
-                disabled={updatingStatus || lead.status === s}
+                onClick={() => (s === 'lost' && leadData?.lost_needs_reason ? setChoosingLost(true) : handleStatusChange(s))}
+                disabled={updatingStatus || lead.status === s || lead.status === LEAD_CLIENT_CANCELLED}
                 className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors border ${
                   lead.status === s
                     ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent)]/10 cursor-default'
@@ -607,6 +669,22 @@ export default function LeadDetailClient({ leadId }: Props) {
               </button>
             ))}
           </div>
+          {choosingLost && lead.status !== 'lost' && lead.status !== LEAD_CLIENT_CANCELLED && (
+            <LostReasonChooser
+              busy={updatingStatus}
+              onChoose={(reason) => handleStatusChange('lost', reason)}
+              onCancel={() => setChoosingLost(false)}
+            />
+          )}
+          {lead.status === 'lost' && isLostReason(lead.lost_reason) && (
+            <p className="text-sm text-[var(--text-secondary)]">Причина отказа: {LOST_REASON_LABEL[lead.lost_reason].toLowerCase()}.</p>
+          )}
+          {touristLine && lead.status === 'lost' && (
+            <p className="text-sm text-[var(--text-primary)]" role="status">{touristLine}</p>
+          )}
+          {lead.status === LEAD_CLIENT_CANCELLED && (
+            <p className="text-sm text-[var(--text-muted)]">{LEAD_CANCELLED_STATUS_TEXT}.</p>
+          )}
         </div>
 
         {/* Бронь из лида (CRM фаза 2): лид доводится до брони здесь же, и
@@ -617,13 +695,17 @@ export default function LeadDetailClient({ leadId }: Props) {
               <Ticket className="w-4 h-4" />
               Бронь по лиду
             </h2>
-            <Link
-              href={`/hub/operator/bookings?lead=${leadId}`}
-              className="ds-btn ds-btn-primary text-sm gap-1.5"
-            >
-              <Ticket className="w-4 h-4" />
-              Завести бронь
-            </Link>
+            {lead.contact_hidden ? (
+              <span className="text-sm text-[var(--text-muted)]">Бронь — после взятия заявки</span>
+            ) : (
+              <Link
+                href={`/hub/operator/bookings?lead=${leadId}`}
+                className="ds-btn ds-btn-primary text-sm gap-1.5"
+              >
+                <Ticket className="w-4 h-4" />
+                Завести бронь
+              </Link>
+            )}
           </div>
           {leadBookings === null ? (
             <p className="text-sm text-[var(--danger)]">Брони по лиду не прочитались — обновите страницу.</p>

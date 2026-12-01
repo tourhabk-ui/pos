@@ -28,8 +28,6 @@ const CHAT_WRITERS: Readonly<Record<string, string>> = {
     'ссылка op_ подписана HMAC без запасного секрета; выдаёт её администратор (requireAdmin) или сам партнёр после входа на свою карточку (requirePartner, решение 09.10); срок 72 часа; перепривязку видят администратор и прежний чат',
   'app/api/admin/operators/[id]/contacts/route.ts':
     'правка карточки партнёра администратором (requireAdmin)',
-  'app/api/hub/operator/profile/route.ts':
-    'оператор правит СВОЙ профиль после входа (requireOperator, строка партнёра по его user_id)',
   'app/api/telegram/webhook/route.ts':
     '/start link_ — токен HMAC, выданный вошедшему пользователю (/api/telegram/connect, requireAuth); пишется по его user_id',
   'app/api/auth/telegram/route.ts':
@@ -63,6 +61,25 @@ function writesChat(src: string): boolean {
 const files = [...walk('app'), ...walk('lib'), ...walk('scripts')];
 const writers = files.filter((f) => writesChat(read(f)));
 
+/**
+ * Владелец ссылки подключения (`partners.max_owner_user_id` /
+ * `telegram_owner_user_id`, 1336) решает, кому администратор заведёт вход на
+ * сайт через мессенджер (lib/partners/messenger-login.ts): чей это кабинет.
+ * Пишет его только привязка по подписанной ссылке; удаление аккаунта — только
+ * снимает (NULL).
+ */
+const LINK_OWNER_WRITERS: Readonly<Record<string, string>> = {
+  'lib/partners/bind-channel.ts':
+    'кто открыл ссылку op_ (подпись HMAC, выдаёт администратор) — id человека из личного диалога и заверенного апдейта',
+  'lib/account/erase.ts':
+    'удаление аккаунта самим человеком: его id снимается (NULL) с любой карточки, нового не назначает',
+};
+
+function writesLinkOwner(src: string): boolean {
+  return [...src.matchAll(/UPDATE\s+partners\b[\s\S]*?\bSET\b([\s\S]*?)(\bWHERE\b|`)/g)]
+    .some((m) => /\b(max_owner_user_id|telegram_owner_user_id)\s*=/.test(m[1]));
+}
+
 describe('адрес партнёра в мессенджере назначает только проверенный', () => {
   it('поиск писателей работает: находит заведомого (bind-channel)', () => {
     expect(writers).toContain('lib/partners/bind-channel.ts');
@@ -77,6 +94,16 @@ describe('адрес партнёра в мессенджере назначае
     }
   });
 
+  it('владельца ссылки подключения пишет только привязка по подписанной ссылке (1336)', () => {
+    const ownerWriters = files.filter((f) => writesLinkOwner(read(f)));
+    expect(ownerWriters, 'новый писатель владельца ссылки — назови, чем доказано право писать').toEqual(
+      expect.arrayContaining(Object.keys(LINK_OWNER_WRITERS)),
+    );
+    expect(ownerWriters.filter((f) => !(f in LINK_OWNER_WRITERS))).toEqual([]);
+    // Что удаление только снимает его id — исполнением на настоящей базе:
+    // tests/integration/tourist-cabinet.pg.test.ts (каналы карточки партнёра).
+  });
+
   it('ни один писатель не ищет партнёра по почте', () => {
     for (const f of writers) {
       expect(read(f), f).not.toMatch(/contact(?:s)?->>'email'\)?\s*=/);
@@ -88,7 +115,7 @@ describe('адрес партнёра в мессенджере назначае
     expect(chat).not.toMatch(/registerOperator(Max)?ChatId/);
     expect(chat).not.toMatch(/UPDATE\s+partners/);
     expect(chat).toMatch(/export const PARTNER_EMAIL_BIND_CLOSED/);
-    for (const bot of ['app/api/telegram/kuzmich/route.ts', 'app/api/max/kuzmich/route.ts']) {
+    for (const bot of ['app/api/max/kuzmich/route.ts']) {
       expect(read(bot), bot).toMatch(/PARTNER_EMAIL_BIND_CLOSED/);
       expect(read(bot), bot).not.toMatch(/registerOperator(Max)?ChatId/);
     }

@@ -3,6 +3,9 @@
 import Link from 'next/link';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
+import type { RouteTourPrice } from '@/lib/routes/route-tour-price';
+import RouteTourPriceLine from './RouteTourPriceLine';
+import type { PhotoCredit } from '@/lib/media/author-credit';
 import { Heart, Flame, Thermometer, Anchor, Mountain, Leaf, Fish, Snowflake, Plane, Car, Wind, Footprints, PawPrint, MapPin, Waves, Droplets, Landmark, TreePine, Globe } from 'lucide-react';
 
 export interface RouteItem {
@@ -13,6 +16,10 @@ export interface RouteItem {
   /** Готовый адрес карточки, если вызывающий знает его лучше (страница категории). */
   href?: string;
   imageUrl?: string;
+  /** Подпись автора обложки — снимка тура (21.11); имя и ссылка. */
+  photoCredit?: PhotoCredit | null;
+  /** alt обложки — название места на снимке. */
+  photoAlt?: string | null;
   hasRealImage?: boolean;
   category: string;
   locationType?: string | null;
@@ -23,13 +30,27 @@ export interface RouteItem {
   lng: number | null;
   sourceUrl?: string | null;
   sourceName?: string | null;
-  priceFrom: number | null;
+  /**
+   * Цена маршрута — самая низкая цена его тура за человека (слово владельца
+   * 18.11 «1», lib/routes/route-tour-price); нет — цены нет.
+   */
+  tourPrice?: RouteTourPrice | null;
+  /**
+   * Сколько туров витрины идут к месту — тем же отбором, что блок «Туры к
+   * этому месту» на странице места (слово владельца 20.11). 0 или null —
+   * плитка о турах молчит.
+   */
+  placeTours?: number | null;
   difficulty: string | null;
   durationDays: number | null;
+  /** Цифры маршрута (kamchatka_routes); нет — не записано (22.11). */
+  distanceKm?: number | null;
+  distanceNote?: string | null;
+  elevationGainM?: number | null;
+  durationHours?: number | null;
   bestMonths?: number[] | null;
   offerCount?: number;
   topOperatorName?: string;
-  minOfferPrice?: number | null;
   /** Живой статус точки (location_real_time_status); null/undefined — данных нет */
   isOpen?: boolean | null;
 }
@@ -68,9 +89,9 @@ import PlaceCard from './PlaceCard';
 import RoutePathCard from './RoutePathCard';
 import TourCard from './TourCard';
 
-export default function RouteCard({ route }: { route: RouteItem }) {
-  if (route.kind === 'place') return <PlaceCard route={route} />;
-  if (route.kind === 'route') return <RoutePathCard route={route} />;
+export default function RouteCard({ route, eager = false }: { route: RouteItem; eager?: boolean }) {
+  if (route.kind === 'place') return <PlaceCard route={route} eager={eager} />;
+  if (route.kind === 'route') return <RoutePathCard route={route} eager={eager} />;
   if (route.kind === 'tour')  return <TourCard route={route} />;
   // fallback
   return <LegacyCard route={route} />;
@@ -79,7 +100,9 @@ export default function RouteCard({ route }: { route: RouteItem }) {
 function LegacyCard({ route }: { route: RouteItem }) {
   const meta = CATEGORY_META[route.category] ?? { label: route.category, icon: MapPin, accent: 'var(--accent)' };
   const Icon = meta.icon;
-  const displayPrice = route.minOfferPrice ?? route.priceFrom;
+  // Своей цены у маршрута нет (17.11): прежде здесь стояло «от N ₽» из
+  // payload.price_from — числа, скачанного со статьи-источника, без тура за
+  // ним (§0, §24). Цена маршрута — из его туров (18.11 «1»), строкой ниже.
   const hasOffers = (route.offerCount ?? 0) > 0;
   const isTourOrRoute = route.kind === 'tour' || route.kind === 'route';
 
@@ -125,12 +148,12 @@ function LegacyCard({ route }: { route: RouteItem }) {
       </div>
 
       <Link href={route.href ?? catalogHref(route, '/routes')} className="block space-y-1">
-        <h3
+        <h2
           className="font-semibold text-[var(--text-primary)] leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
           style={{ fontFamily: 'var(--font-playfair)', fontSize: '1rem' }}
         >
           {route.title}
-        </h3>
+        </h2>
 
         {/* Начало описания — как у карточки маршрута (RoutePathCard). До
             14.10 здесь было одно имя, и зонный срез из трёх карточек
@@ -141,11 +164,7 @@ function LegacyCard({ route }: { route: RouteItem }) {
           </p>
         )}
 
-        {displayPrice != null && displayPrice > 0 && (
-          <span className="inline-flex text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-hover)] px-2 py-1 rounded">
-            от {displayPrice.toLocaleString('ru-RU')} ₽
-          </span>
-        )}
+        <RouteTourPriceLine price={route.tourPrice} />
 
         <div className="flex items-center justify-between">
           {isTourOrRoute ? (

@@ -28,7 +28,9 @@ import { isPublicApiPath } from '@/lib/auth/public-api-routes';
 const ROOT = process.cwd();
 const SKIP_DIRS = new Set(['node_modules', '.next', '.git', 'api']);
 /** Разделы за входом: их клиенты законно зовут защищённые API. */
-const PROTECTED_PREFIXES = ['app/hub', 'app/profile', 'app/operator'].map(p => join(ROOT, p));
+// Планер — за входом с 14.11 (слово владельца «6-3»): страница /planner без
+// входа показывает экран входа, и его клиент законно зовёт закрытые API.
+const PROTECTED_PREFIXES = ['app/hub', 'app/profile', 'app/operator', 'app/planner'].map(p => join(ROOT, p));
 /**
  * Компоненты, монтируемые ТОЛЬКО на страницах за входом. Каталог components/
  * не знает, где его используют, поэтому принадлежность фиксируется здесь
@@ -53,10 +55,18 @@ const PROTECTED_COMPONENT_DIRS = [
  * отсутствия входа на клиенте. Формат: "METHOD путь" («X» — сегмент-параметр).
  */
 const KNOWN_PERSONAL_CALLS = new Set([
+  'POST /api/upload/tour-video',    // кабинет гида «Свои туры»: видео тура — под входом гида (05.11)
+  'POST /api/upload/tour-video/confirm', // кабинет гида: проверка, что видео легло в хранилище (05.11)
+  'POST /api/guide/own/material-consent', // кабинет гида: ссылка на подпись согласия — под входом (05.11)
+  'POST /api/guide/own/bookings',   // кабинет гида «Свои туры»: бронь рукой (#3211) — под входом гида (11.11)
+  'POST /api/upload/tour-photo',    // кабинет гида «Свои туры»: фото тура — под входом гида (05.11)
   'GET /api/trips/active',          // главная: блок «активная поездка», гостю тихо не показывается
-  'PATCH /api/trips/X',             // планер: сохранение поездки — под входом
-  'POST /api/trips',                // планер: создание поездки
   'POST /api/trips/X/share',        // планер: ссылка на поездку
+  'DELETE /api/trips/X/share',      // кабинет поездки: «Закрыть ссылку» — под входом владельца, отказ словами (H15, 07.11)
+  'GET /api/trips/X/now',           // кабинет поездки: «Сейчас на ваши даты» — под входом владельца, отказ словами «не получилось» (#3394, 19.11)
+  'POST /api/trips/X/replace-day',  // кабинет поездки: «Подобрать замену» дня — под входом владельца, отказ словами (#3394, срез 2, 19.11)
+  'GET /api/trips/X/vote-link',    // кабинет поездки: итог голосования группы — под входом владельца (фича 6, 23.11)
+  'POST /api/trips/X/vote-link',   // кабинет поездки: открыть ссылку голосования — под входом владельца (фича 6, 23.11)
   'GET /api/tourist/wishlist',      // избранное
   'POST /api/tourist/wishlist',
   'DELETE /api/tourist/wishlist',
@@ -70,11 +80,9 @@ const KNOWN_PERSONAL_CALLS = new Set([
   'POST /api/places/X/reviews',
   'POST /api/places/X/photos',      // фото места: форма сама спрашивает вход (PhotoUpload)
   'GET /api/referral/my-code',      // реферальный код вошедшего
+  'GET /api/request-drafts',        // /request: галочка напоминания — только вошедшему с MAX/Telegram, гостю не показывается
+  'POST /api/request-drafts',       // /request: черновик для одного напоминания — под входом
   'GET /api/tourist/profile',       // регистрация маршрута: экстренный контакт из профиля вошедшего, гостю форма как была
-  // Карточка места на витрине: кнопка «удалить» рисуется только при роли
-  // admin (user_roles в localStorage), вызов несёт Bearer либо cookie. До
-  // 01.09 вызов числился публичным, потому что публичным был весь /api/admin.
-  'DELETE /api/admin/places/X',
   // Блок «сняли туристы» на карточке места (14.09): кнопка «сделать главным»
   // рисуется ТОЛЬКО при активной роли admin, которую компонент спрашивает у
   // /api/auth/me — то есть у сервера, а не выводит на клиенте. Гость кнопки

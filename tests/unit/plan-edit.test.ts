@@ -23,8 +23,15 @@ vi.mock('@/lib/planner/data', () => ({
       weatherDependent: false, seasonStart: null, seasonEnd: null, included: null,
       lat: 53, lng: 158, zone: t.zone, activityType: t.activityType,
     }))),
-  fetchAvailabilityForTour: vi.fn(async (_id: string, from: string) =>
-    [{ date: from, availableSlots: 10, bookedSlots: 0, remaining: 10, priceOverride: null }]),
+  // Места — на каждую дату окна поездки: тур встаёт только на день с выездом
+  // (волна 3 аудита 07.11, 3.2), а дата `from` — день прилёта.
+  fetchAvailabilityForTour: vi.fn(async (_id: string, from: string, to: string) => {
+    const out = [];
+    for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86_400_000) {
+      out.push({ date: new Date(t).toISOString().slice(0, 10), availableSlots: 10, bookedSlots: 0, remaining: 10, priceOverride: null });
+    }
+    return out;
+  }),
   fetchZoneCapacity: vi.fn(async () => ({ tourCount: 0, totalSlots: 0, totalBooked: 0, utilizationPercent: 0 })),
   fetchContingencyAlternatives: vi.fn(async () => []),
   fetchReviewSignals: vi.fn(async () => null),
@@ -94,10 +101,11 @@ describe('сценарий из задачи: план → добавь день
     expect(r3.ok).toBe(true);
     if (!r3.ok) return;
     const p3 = r3.plan;
-    // Дни те же целиком, поменялась только оценка жилья.
+    // Дни те же целиком, цена плана та же: уровень жилья — пожелание
+    // исполнителю, цены жилья без выбранного объекта в плане нет (14.11, «5 -1»).
     expect(p3.days).toEqual(p2.days);
-    expect(planPrice(p3).accommodation[0]).toBeLessThan(planPrice(p2).accommodation[0]);
-    expect(planPrice(p3).activities).toEqual(planPrice(p2).activities);
+    expect(planPrice(p3)).toEqual(planPrice(p2));
+    expect(r3.note).toMatch(/Цены жилья в плане нет — уровень уйдёт исполнителю пожеланием/);
     // Правка не мутирует прежний план.
     expect(p2.params.budgetTier).toBe('comfort');
   });
@@ -128,9 +136,14 @@ describe('убрать и переставить', () => {
 
   it('переставить день внутри зоны: меняется только отрезок между местами', async () => {
     const p = await freshPlan();
+    // Отрезок внутри одной зоны: день «Медведи» с 19.11 — в южной зоне
+    // (#3394 п.3), и перенос через него — переезд, которого в плане нет.
     const movable = p.days.filter((d) => d.type === 'activity' || d.type === 'rest');
     expect(movable.length).toBeGreaterThanOrEqual(2);
-    const [a, b] = [movable[0], movable[movable.length - 1]];
+    const firstOther = p.days.findIndex((d) => d.day > movable[0].day && d.zone !== movable[0].zone);
+    const sameZone = movable.filter((d) => d.zone === movable[0].zone && (firstOther < 0 || d.day < p.days[firstOther].day));
+    expect(sameZone.length).toBeGreaterThanOrEqual(2);
+    const [a, b] = [sameZone[0], sameZone[sameZone.length - 1]];
     const r = await applyPlanEdit(p, { kind: 'move_day', day: b.day, to: a.day });
     expect(r.ok).toBe(true);
     if (!r.ok) return;

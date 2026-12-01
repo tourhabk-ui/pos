@@ -2,11 +2,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Shield, MapPin, Users, Zap, ChevronRight } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
-import { Footer } from '@/components/layout/Footer';
 import { getPlatformCounts } from '@/lib/stats/platform-counts';
 import { queryCatalogSummaryForPage } from '@/lib/search';
 import { defaultOgImages } from '@/lib/seo/og-image';
-import { REQUISITES } from '@/lib/legal/requisites';
+import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -173,7 +172,7 @@ export default async function AboutPage() {
                 <div>
                   <dt className="text-[var(--text-muted)]">Адрес</dt>
                   <dd className="text-[var(--text-primary)] font-medium">
-                    683024, Камчатский край,<br />г. Петропавловск-Камчатский
+                    {PUBLIC_NAP.postalCode}, {PUBLIC_NAP.addressRegion},<br />г. {PUBLIC_NAP.addressLocality}
                   </dd>
                 </div>
                 <div>
@@ -255,7 +254,6 @@ export default async function AboutPage() {
         </section>
 
       </main>
-      <Footer />
     </>
   );
 }

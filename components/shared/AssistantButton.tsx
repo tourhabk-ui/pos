@@ -8,6 +8,7 @@
  * и добавляет его в системный промпт при первом вызове.
  */
 
+import { isImeKeyEvent } from '@/lib/ui/ime';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Sparkles, X, Send, Loader2 } from 'lucide-react';
 import { getInterestContext } from '@/hooks/useInterestTracker';
@@ -214,7 +215,7 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
   }, [input, sendText]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (!isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       send();
     }
@@ -447,6 +448,7 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
               onKeyDown={onKeyDown}
               placeholder="Спроси что угодно..."
               rows={1}
+              className="text-[13px]"
               style={{
                 flex: 1,
                 resize: 'none',
@@ -454,7 +456,6 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
                 border: '1px solid var(--border)',
                 borderRadius: '8px',
                 padding: '8px 10px',
-                fontSize: '13px',
                 color: 'var(--text-primary)',
                 outline: 'none',
                 fontFamily: 'inherit',

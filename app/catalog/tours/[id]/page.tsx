@@ -1,17 +1,26 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { tourClosure } from '@/lib/routes/closures';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/title-fit';
+import { tourTitleTails } from '@/lib/seo/h1-templates';
+import { cardDuration } from '@/lib/tours/card-facts';
 import { loadTourCard, getTourReviews } from '@/lib/tours/tour-detail-query';
 import { tourPath } from '@/lib/tours/tour-url';
 import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
 import { buildTourStructuredData } from '@/lib/seo/tour-structured-data';
 import { tourHeroImage } from '@/lib/tours/hero-image';
-import { countTourDates, availabilityFromDates } from '@/lib/tours/open-dates';
-import { requestWindow, seasonWindowView } from '@/lib/tours/request-window';
+import { countTourDates, offerAvailability } from '@/lib/tours/open-dates';
+import { formSeasonNote, requestWindow, seasonWindowView } from '@/lib/tours/request-window';
+import { calendarRangeOf } from '@/lib/tours/season-words';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { zhTourAlternatePath } from '@/lib/zh/content';
+import { loadPlaceOffersForTour } from '@/lib/places/place-tours';
+import { splitPrefillId } from '@/lib/booking/request-prefill';
+import { loadActiveTourPromotions, promotionView } from '@/lib/tours/tour-promotion';
+import { newsChannelForRequest, type NewsChannelLink } from '@/lib/seo/news-channel';
 
 export const revalidate = 3600;
 
@@ -19,6 +28,8 @@ const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
 /** Подписи — из единого словаря (lib/tours/labels), своих копий не держим. */
 import { activityLabel } from '@/lib/tours/labels';
+import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -54,18 +65,21 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const hero = tourHeroImage(tour.photos, tour.tour_image);
   const images = hero ? [{ url: hero }] : [];
 
-  // Пара ru ↔ zh-CN — только когда у тура есть китайский конспект с
-  // переводом, сделанным с нынешнего текста (аудит 15.10, CN-pages): ссылка на
-  // китайскую страницу без перевода отдала бы поиску русский текст дважды.
-  // Отказ чтения — без пары, причина в логе (lib/zh/content).
+  // Пара ru ↔ zh-CN есть у каждого живого тура: китайская страница — факты
+  // из базы, проза без перевода туда не кладётся (lib/zh/content).
   const zh = await zhTourAlternatePath(tour);
 
   return {
-    title: brandedTitle(fitTitleRequired(tour.title, TOUR_TITLE_TAILS)),
+    // Хвост с полями записи (Сыщик 21.11, T3): срок, цена, оператор — что
+    // заполнено и помещается; иначе прежний « — тур на Камчатке».
+    title: brandedTitle(fitTitleRequired(tour.title, [
+      ...tourTitleTails({ duration: cardDuration(tour), basePrice: tour.base_price, priceUnit: tour.price_unit, operatorName: tour.operator_name }),
+      ...TOUR_TITLE_TAILS,
+    ])),
     description: desc,
     alternates: {
       canonical: `${SITE}${tourPath(tour)}`,
-      ...(zh ? { languages: { ru: `${SITE}${tourPath(tour)}`, 'zh-CN': `${SITE}${zh}` } } : {}),
+      ...(zh ? { languages: { ru: `${SITE}${tourPath(tour)}`, 'zh-CN': `${SITE}${zh}`, 'x-default': `${SITE}${tourPath(tour)}` } } : {}),
     },
     openGraph: {
       title: tour.title,
@@ -78,14 +92,27 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function CatalogTourDetailPage({ params }: Props) {
-  const { id } = await params;
+  const { id: rawId } = await params;
+  // Предзаполнение формы из ?date=/?guests= приходит только от динамического
+  // двойника request/page.tsx (rewrite в next.config.js) как «<id>~<query>»:
+  // сам ISR-маршрут адрес не читает и из кэша не выпадает.
+  const { id, prefill } = splitPrefillId(rawId);
   const loaded = await loadTourCard(id);
   if (!loaded) notFound();
   const { tour } = loaded;
   // Пришли по числу, а у тура есть адрес — 308 на адрес: в выдаче и у
   // людей должен жить один адрес карточки (ЧПУ туров, 30.09).
   if (loaded.byId && tour.slug) permanentRedirect(tourPath(tour));
-  const [reviews, dates, reach] = await Promise.all([getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id)]);
+  // «К месту ещё N предложений» (слово владельца 29.10, «3 да») — по записанной
+  // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
+  // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
+  // бронирования по Камчатке; не прочиталась — блока нет, отказ в логе.
+  const [reviews, dates, reach, placeOffers, promoRead] = await Promise.all([
+    getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id),
+    loadPlaceOffersForTour({ id: tour.id, main_place_id: tour.main_place_id }),
+    loadActiveTourPromotions(tour.id),
+  ]);
+  const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
   // идёт запрос мест (04.10). «Не смог прочитать» (null) — не повод менять
   // путь: остаётся обычная заявка.
@@ -93,26 +120,62 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // Даты без календаря — только по сезону (#2244, #2245): та же граница, что
   // у брони и запроса мест на сервере, — форма не даёт выбрать то, что
   // сервер отвергнет.
-  const seasonWindow = seasonWindowView(requestWindow({
+  const seasonInput = {
     season_start: tour.season_start, season_end: tour.season_end,
     duration_type: tour.duration_type, multi_day_count: tour.multi_day_count,
     duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours),
-  }, kamchatkaToday()));
+  };
+  const seasonWindow = seasonWindowView(requestWindow(seasonInput, kamchatkaToday()));
+  // Записанный сезон кончился, календаря нет (#3347): дата принимается любая,
+  // и форма говорит, что о следующем сезоне в данных нет ни слова.
+  const seasonNote = formSeasonNote(seasonInput, dates === null ? null : dates.recorded, kamchatkaToday());
 
   const structuredData = buildTourStructuredData(tour, reviews, {
     canonicalUrl: `${SITE}${tourPath(tour)}`,
     siteUrl: SITE,
     activityLabel: activityLabel(tour.activity_type),
-    availability: availabilityFromDates(dates),
+    availability: offerAvailability(dates, requestWindow(seasonInput, kamchatkaToday())),
   });
+  // Заявка как действие для агентов (schema.org ReserveAction): запрос
+  // оператору, не мгновенная бронь.
+  (structuredData as Record<string, unknown>).potentialAction = {
+    '@type': 'ReserveAction',
+    name: 'Оставить заявку на тур (оператор подтвердит)',
+    target: {
+      '@type': 'EntryPoint',
+      urlTemplate: `${SITE}${tourPath(tour)}?date={date}&guests={guests}#booking`,
+      actionPlatform: ['https://schema.org/DesktopWebPlatform', 'https://schema.org/MobileWebPlatform'],
+    },
+  };
+
+  // Дата правки — узлом WebPage в том же @graph: у TouristTrip и Product
+  // нет dateModified (lib/seo/record-modified, аудит 20.11). Поля нет — узла нет.
+  const pageLd = webPageModifiedJsonLd({
+    url: `${SITE}${tourPath(tour)}`,
+    name: tour.title,
+    dateModified: tour.updated_at,
+    mainEntityId: `${SITE}${tourPath(tour)}#trip`,
+  });
+  const graph = (structuredData as { '@graph'?: unknown[] })['@graph'];
+  if (pageLd && Array.isArray(graph)) {
+    const { '@context': _ctx, ...node } = pageLd;
+    void _ctx;
+    graph.push(node);
+  }
+
+  // Новостной канал подвала: в РФ — MAX, иначе Telegram. Считается здесь, на
+  // сервере: клиентская карточка заголовков не читает. HTML карточки отдаётся
+  // с no-store, а заголовки в корневом layout делают маршрут рендером на
+  // запрос — один снимок со ссылкой канала на час для всех стран не кэшируется.
+  const newsChannel: NewsChannelLink = newsChannelForRequest(await headers());
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+        dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient tour={tour} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} />
+      <TourDetailClient newsChannel={newsChannel} prefill={prefill} tour={tour} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
     </>
   );
 }

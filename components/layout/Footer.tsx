@@ -6,8 +6,27 @@ import { Send } from 'lucide-react';
 // как расходились две SOS-кнопки. Ссылка на /mcp остаётся здесь по требованию
 // сторожа mcp-landing — теперь через реестр.
 import { PLATFORM_LINKS as PLATFORM, LEGAL_LINKS as LEGAL } from '@/lib/navigation/platform-links';
+import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
+import { KamchatkaGuide } from '@/components/landings/KamchatkaGuide';
+import { PUBLIC_NAP } from '@/lib/legal/requisites';
+// Только тип: модуль считает канал по заголовкам и переменным окружения, а
+// подвал живёт и в клиентском дереве карточки тура. Канал приходит пропом с
+// сервера (newsChannelForRequest).
+import type { NewsChannelLink } from '@/lib/seo/news-channel';
 
-export function Footer() {
+/**
+ * Без пропа — Telegram-канал из реестра. Переменные окружения здесь не
+ * читаются: адрес с их учётом и по стране посетителя считает сервер.
+ */
+const DEFAULT_NEWS_CHANNEL: NewsChannelLink = {
+  href: ORGANIZATION_PROFILES.telegramChannel,
+  label: 'Telegram-канал',
+};
+
+export function Footer({
+  showGuide = true,
+  newsChannel = DEFAULT_NEWS_CHANNEL,
+}: { showGuide?: boolean; newsChannel?: NewsChannelLink } = {}) {
   return (
     <footer className="border-t border-[var(--border)] bg-[var(--bg-primary)]">
       <div className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 py-12">
@@ -32,29 +51,31 @@ export function Footer() {
             </p>
 <div className="flex flex-col gap-2 mt-3">
               <a
-                href="https://t.me/kamchatourhub"
+                href={ORGANIZATION_PROFILES.telegramSupport}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
-                Telegram-канал
+                Поддержка Telegram @kuzmichai_bot
               </a>
+              {/* Один новостной канал: в РФ — MAX, иначе Telegram (слово
+                  владельца 28.11). Оба адреса остаются в разметке организации. */}
               <a
-                href="https://max.ru/id4101147649_biz"
+                href={newsChannel.href}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
-                Канал в MAX
+                {newsChannel.label}
               </a>
             </div>
           </div>
 
           {/* Platform links */}
           <div className="md:col-span-2 lg:col-span-3">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
               Платформа
             </p>
             <ul className="columns-2 lg:columns-3 gap-x-8 [&>li]:mb-2.5 [&>li]:break-inside-avoid">
@@ -73,7 +94,7 @@ export function Footer() {
 
           {/* Legal links */}
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
               Правовые документы
             </p>
             <ul className="space-y-2.5">
@@ -92,6 +113,14 @@ export function Footer() {
 
         </div>
 
+        {/* Сыщик 23.11: короткий гид (15–20 ссылок). На главной блок стоит
+            вне <main> отдельно, поэтому сюда его не ставим. */}
+        {showGuide && (
+          <div className="mt-10">
+            <KamchatkaGuide variant="compact" />
+          </div>
+        )}
+
         {/* Статус платформы — решение владельца 05.10: информационная система,
             оплату не принимает (lib/payments/accepting). */}
         <p className="mt-10 text-xs leading-relaxed text-[var(--text-muted)] max-w-3xl">
@@ -106,11 +135,14 @@ export function Footer() {
             © {new Date().getFullYear()} ООО «ПОС-СЕРВИС» (ИНН 4101147649). Все права защищены.
           </p>
           <div className="flex items-center gap-4">
-            <Link href="/sos" className="text-xs text-red-500 hover:text-red-400 font-semibold transition-colors">
+            {/* Цвет — токен опасности: red-500 на светлом фоне давал 3,45:1
+                (ниже AA 4,5), и на компьютере это единственное нарушение
+                контраста главной (PageSpeed 20.11, #3564 п.6). */}
+            <Link href="/sos" className="text-xs text-[var(--danger)] hover:underline font-semibold transition-colors">
               SOS
             </Link>
             <p className="text-xs text-[var(--text-muted)]">
-              683024, Камчатский край, г. Петропавловск-Камчатский
+              {PUBLIC_NAP.line}
             </p>
           </div>
         </div>

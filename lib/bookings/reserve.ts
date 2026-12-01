@@ -95,6 +95,7 @@
  * она принадлежит атрибуции, которая решается именно здесь.
  */
 
+import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
 import type { PoolClient } from 'pg';
 import { honestTourPrice } from '@/lib/tours/honest-price';
 import { PriceTierMissError } from '@/lib/tours/price-tiers';
@@ -105,15 +106,51 @@ import { tourDurationDays, tourEndDate, type TourDurationSource } from '@/lib/bo
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
 import { requestWindow, dateInWindow, outOfSeasonText } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
+import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 
 /** Причины отказа. Текст решает вызывающий: у чата и формы он разный. */
 export type ReserveErrorCode =
   | 'NOT_FOUND'      // тура нет, снят с публикации или удалён
   | 'DATE_BLOCKED'   // оператор закрыл дату в календаре
+  | 'DATE_CLOSED_BY_PLATFORM' // дату закрыл Ведар по оценке (1421, closed_by = platform), оператор её не закрывал
   | 'MAX_EXCEEDED'   // запрошено больше, чем вмещает тур или дата
   | 'NO_SLOTS'       // мест на дату не осталось
   | 'OUT_OF_SEASON'  // даты нет в календаре, и она вне записанного сезона тура
-  | 'PRICE_UNKNOWN'; // размер группы вне ступеней цены: суммы нет, её называет оператор
+  | 'PRICE_UNKNOWN'  // размер группы вне ступеней цены: суммы нет, её называет оператор
+  | 'DUPLICATE';     // у этого аккаунта уже есть живая бронь на этот тур и эту дату (слово владельца 16.11)
+
+/**
+ * Слова отказа повторной брони. Своего аккаунта человеку и так видно всё, что
+ * здесь сказано: номер брони, имя и телефон в ней не называются — их он
+ * найдёт в «Моих заявках».
+ */
+export const DUPLICATE_BOOKING_TEXT =
+  'У вас уже есть заявка на этот тур на эту дату — она в личном кабинете, в разделе «Мои заявки». '
+  + 'Вторую на тот же день мы не заводим, чтобы оператор не держал места дважды. '
+  + 'Если едет больше людей или нужна другая дата, напишите оператору.';
+
+/**
+ * Живая бронь того же аккаунта на тот же тур и ту же дату.
+ *
+ * Аккаунт ищется там же, где его ищет личный кабинет (lib/tourist/cabinet):
+ * в колонке `user_id` и в `metadata->>'user_id'` — у старых броней заполнено
+ * одно из двух. «Живая» — тем же предикатом, что занятость в `readTourDays`:
+ * отменённая и отклонённая место не держат, снятая (`deleted_at`) — тоже.
+ *
+ * Запрет — по аккаунту, а не по почте или телефону: аноним с чужим контактом
+ * узнал бы из отказа, что у того человека есть бронь. И не уникальным
+ * индексом в базе: ручная бронь оператора и перепродавцы через OCTO законно
+ * пишут один контакт на две группы, а аккаунта у них нет.
+ */
+export const OWN_LIVE_BOOKING_SQL = `
+  SELECT id
+    FROM operator_bookings
+   WHERE operator_tour_id = $1
+     AND booking_date = $2::date
+     AND deleted_at IS NULL
+     AND booking_status NOT IN ('cancelled', 'rejected')
+     AND (user_id = $3::uuid OR metadata->>'user_id' = $4::text)
+   LIMIT 1`;
 
 export class ReserveError extends Error {
   constructor(public readonly code: ReserveErrorCode, message: string) {
@@ -133,6 +170,11 @@ export interface ReserveInput {
   specialRequests?: string | null;
   /** Откуда пришла бронь: 'website', 'kuzmich_tg', 'kuzmich_max'. */
   createdVia: string;
+  /**
+   * Заголовки запроса для анонимного суточного хэша в воронке (#2882). Есть у
+   * двери сайта; у чата и агента нет — событие пишется без хэша.
+   */
+  visitor?: VisitorContext | null;
   /**
    * Аккаунт платформы, если он известен. У гостевой брони и у брони из чата
    * его может не быть вовсе — тогда null, и это честное «мы не знаем», а не
@@ -225,6 +267,19 @@ export interface TourDay {
   occupied: string;
   available_slots: number | null;
   is_cancelled: boolean | null;
+  /** `platform` — дату закрыл Ведар по оценке (миграция 1435); иначе null. */
+  closed_by?: string | null;
+}
+
+/**
+ * Дату закрыл Ведар, а не оператор (1421: «зимой тур по его описанию под
+ * вопросом»). Сказать о ней «оператор закрыл» — неправда: он её не закрывал и
+ * не подтверждал. Слова одни на форму сайта, чат и агента.
+ */
+export function platformClosedText(date: string, multiDay: boolean): string {
+  return multiDay
+    ? `Дату ${date} (она входит в тур) в календаре закрыл Ведар по описанию тура — оператор её не закрывал и не подтверждал. Выберите другие даты или спросите оператора, ходит ли он в эти дни.`
+    : 'Эту дату в календаре закрыл Ведар по описанию тура — оператор её не закрывал и не подтверждал. Выберите другую дату или спросите оператора, ходит ли он в этот день.';
 }
 
 /**
@@ -268,9 +323,10 @@ export async function readTourDays(
   if (exclude != null) params.push(exclude);
   const days = await exec.query<TourDay>(
     `SELECT d.day::date AS date,
-            COALESCE(occ.occupied, 0) AS occupied,
+            (COALESCE(occ.occupied, 0) + COALESCE(hold.held, 0)) AS occupied,
             ta.available_slots,
-            ta.is_cancelled
+            ta.is_cancelled,
+            ta.closed_by
        FROM generate_series($2::date, $3::date, '1 day') AS d(day)
        LEFT JOIN tour_availability ta
               ON ta.operator_tour_id = $1 AND ta.date = d.day::date
@@ -285,6 +341,14 @@ export async function readTourDays(
             AND d.day::date BETWEEN b.booking_date
                                 AND COALESCE(b.end_date, b.booking_date)
        ) occ ON true
+       -- Места, занятые оператором («Занять места», миграция 1368), держатся
+       -- до «Освободить» — как на витрине (occupiedOnDaySql, разбор 03.11).
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(h.seats), 0) AS held
+           FROM tour_seat_holds h
+          WHERE h.tour_id = $1 AND h.hold_date = d.day::date
+            AND h.released_at IS NULL
+       ) hold ON true
       ORDER BY d.day`,
     params,
   );
@@ -301,6 +365,9 @@ export function assertDaysOpen(
   opts: { participants: number; maxParticipants: number | null; durationDays: number },
 ): void {
   for (const day of days) {
+    if (day.is_cancelled && day.closed_by === 'platform') {
+      throw new ReserveError('DATE_CLOSED_BY_PLATFORM', platformClosedText(day.date, opts.durationDays > 1));
+    }
     if (day.is_cancelled) {
       throw new ReserveError(
         'DATE_BLOCKED',
@@ -478,6 +545,25 @@ export async function insertBookingRow(
  * одновременных туриста прочитают одну и ту же занятость и оба пройдут.
  */
 export async function reserveBooking(input: ReserveInput): Promise<Reserved> {
+  // Воронка брони (#2882): заявка заведена или отклонена — пишет этот модуль,
+  // потому что через него идут все двери (форма сайта, Кузьмич, агент, запрос
+  // мест). Код отказа — тот же ReserveErrorCode, типизирован словарём причин
+  // (lib/funnel/steps): новый код без записи там не соберётся. Запись не
+  // бросает и не меняет ответ — бронь от аналитики не зависит.
+  const entityId = String(input.tourId);
+  try {
+    const reserved = await reserveBookingInner(input);
+    await recordFunnelEvent({ step: 'booking_submitted', entityId, source: input.createdVia, visitor: input.visitor ?? null });
+    return reserved;
+  } catch (err) {
+    if (err instanceof ReserveError) {
+      await recordFunnelEvent({ step: 'booking_rejected', entityId, source: input.createdVia, reason: err.code, visitor: input.visitor ?? null });
+    }
+    throw err;
+  }
+}
+
+async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
   const reserved = await transaction(async (client: PoolClient): Promise<Reserved> => {
     const tourResult = await client.query<{
       operator_id: string;
@@ -495,15 +581,28 @@ export async function reserveBooking(input: ReserveInput): Promise<Reserved> {
               ot.multi_day_count, ot.duration_hours, ot.price_unit,
               ot.duration_type, ot.season_start::text, ot.season_end::text
          FROM operator_tours ot
-        WHERE ot.id = $1 AND ot.is_active = true AND ot.is_published = true
+        WHERE ot.id = $1 AND ot.is_active = true
+          AND (ot.is_published = true OR ot.operator_id = ANY($2::uuid[]))
           AND ot.deleted_at IS NULL
         FOR UPDATE`,
-      [input.tourId],
+      [input.tourId, TEST_STAND_PARTNER_IDS],
     );
     if (tourResult.rows.length === 0) {
       throw new ReserveError('NOT_FOUND', 'Тур не найден или больше не доступен.');
     }
     const tour = tourResult.rows[0]!;
+
+    // Повторная бронь того же человека на тот же тур и ту же дату (слово
+    // владельца 16.11 «да»). Под `FOR UPDATE` строки тура: две одновременные
+    // отправки одной формы встают в очередь, и вторая видит первую. Без
+    // аккаунта (гость, агент за клиента, запрос мест) проверять не по чему —
+    // см. OWN_LIVE_BOOKING_SQL.
+    if (input.userId) {
+      const own = await client.query(OWN_LIVE_BOOKING_SQL, [input.tourId, input.date, input.userId, input.userId]);
+      if (own.rows.length > 0) {
+        throw new ReserveError('DUPLICATE', DUPLICATE_BOOKING_TEXT);
+      }
+    }
 
     // Многодневный тур занимает ВСЕ свои дни, а не только день выезда. До
     // 14.09 этот модуль о многодневности не знал вовсе: `end_date` оставался

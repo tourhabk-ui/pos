@@ -55,7 +55,7 @@ describe('get_tours → факты (тексты делает настоящий
   it('единица цены читается из подписи и совпадает с кодом колонки', async () => {
     q.mockResolvedValueOnce({ rows: [
       tourRow({ id: 27, price_unit: 'per_person' }),
-      tourRow({ id: 9, base_price: 140000, price_unit: 'per_tour', multi_day_count: 5, activity_type: 'trekking' }),
+      tourRow({ id: 9, base_price: 140000, price_unit: 'per_tour', duration_type: 'multi_day', multi_day_count: 5, activity_type: 'trekking' }),
       tourRow({ id: 6, base_price: 28000, price_unit: 'per_day_per_person' }),
     ] });
     // Кэш каталога — в процессе: сбрасываем модуль, чтобы не читать чужое.
@@ -116,12 +116,17 @@ describe('get_tour_availability → даты', () => {
     // Расписание у тура есть — значит пусто это именно «мест нет» (29.09).
     q.mockResolvedValueOnce({ rows: [{ has: true }] });
     availability.mockResolvedValueOnce([]);
-    const f = parseAvailabilityText(await getTourAvailabilityForKuzmich({ tour: '27' }));
+    // Пустое окно называет ближайшую дату за ним (ловушка 29.10): строка
+    // соседа не должна читаться разборщиком как дата окна.
+    availability.mockResolvedValueOnce([{ date: '2027-07-19', remaining: 12, priceOverride: null }]);
+    const text = await getTourAvailabilityForKuzmich({ tour: '27' });
+    expect(text).toMatch(/после этого окна — 19\.07\.2027, свободно 12/);
+    const f = parseAvailabilityText(text);
     expect(f).toMatchObject({ dates: [], none_free: true });
   });
 
   it('«занятость недоступна» — не разобрано (null), а не «мест нет»', () => {
-    expect(parseAvailabilityText('Занятость временно недоступна — не называй даты по памяти.')).toBeNull();
+    expect(parseAvailabilityText('Свободные даты по туру этим запросом не получены — не называй даты по памяти.')).toBeNull();
   });
 });
 

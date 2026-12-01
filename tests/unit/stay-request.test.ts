@@ -100,7 +100,10 @@ describe('согласие называет настоящего получат�
     expect(FORM).toMatch(/pd_consent: pdConsent/);
     expect(FORM).not.toMatch(/pd_consent:\s*true/);
     expect(FORM).toMatch(/if \(!pdConsent\)/);
-    expect(FORM).toMatch(/disabled=\{sending \|\| !pdConsent\}/);
+    // Кнопка гаснет без согласия; с 30.10 — и на даты, закрытые хозяином (stay-request-form-busy — рендером).
+    // С 12.11 кнопка — SubmitButton: на отправке она гаснет сама (phase), без согласия — по disabled.
+    expect(FORM).toMatch(/phase=\{sentOk \? 'done' : sending \? 'sending' : 'idle'\}/);
+    expect(FORM).toMatch(/disabled=\{!pdConsent/);
   });
 
   it('роут записывает согласие варианта «жильё» в той же вставке', () => {
@@ -131,7 +134,11 @@ describe('роут: кто может принять заявку и куда о
   });
 
   it('хозяину — строго в его адрес, оператору платформы — всегда; три исхода', () => {
-    expect(SERVICE).toMatch(/sendPdAlert\(\{ text, stub: ownerStub, buttons: \[card\], to: \{ maxChatId: obj\.max_chat_id, telegramChatId: obj\.telegram_chat_id \} \}\)/);
+    // Под заявкой у хозяина — «Ответить гостю» (переписка в этом же чате, 1349).
+    // 30.10: перед ней — три кнопки ответа одним нажатием (lib/stay/owner-answer).
+    expect(SERVICE).toMatch(/const answers = stayAnswerButtons\(requestId\) \?\? \[\];/);
+    expect(SERVICE).toMatch(/sendPdAlert\(\{ text, stub: ownerStub, buttons: \[\.\.\.answers, reply, card\], to: \{ maxChatId: obj\.max_chat_id, telegramChatId: obj\.telegram_chat_id \} \}\)/);
+    expect(SERVICE).toMatch(/const reply = ownerReplyButton\(\{ kind: 'stay', id: requestId \}\);/);
     expect(SERVICE).toMatch(/const adminRes = await sendPdAlert\(\{\s*text,\s*stub: platformStub,\s*buttons: \[card, \{ text: 'Заявки гостей', url: `\$\{base\}\$\{STAY_REQUESTS_ADMIN_PATH\}` \}\],\s*\}\)/);
     expect(SERVICE).toMatch(/ownerDelivered \? 'owner' : adminRes\.delivered \? 'platform' : 'none'/);
     // «Не дошло никому» — не успех.
@@ -228,7 +235,7 @@ describe('миграция 1207: снимок владельца платфор�
   const sql = read('migrations/1207_kutha_owner_photo.sql');
 
   it('файл в репозитории, sha256 и размер от него, без EXIF, подпись автора', () => {
-    const path = join(ROOT, 'public/images/kutha/kutha-21.jpg');
+    const path = join(ROOT, 'media/s3/photos/kutha/kutha-21.jpg');
     expect(existsSync(path)).toBe(true);
     const buf = readFileSync(path);
     expect(sql).toContain(createHash('sha256').update(buf).digest('hex'));

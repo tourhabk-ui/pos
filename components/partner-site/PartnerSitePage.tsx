@@ -26,7 +26,7 @@ import {
 } from '@/lib/operators/profile-parse';
 import { priceUnitLabel } from '@/lib/tours/labels';
 import { tourPath } from '@/lib/tours/tour-url';
-import { TOUR_PHOTO_POSITION } from '@/lib/tours/photo-focus';
+import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { OperatorGallery } from '@/components/operator/OperatorGallery';
 import { OperatorLegalInfo } from '@/components/operator/OperatorLegalInfo';
 import { OperatorLeadForm, PARTNER_SITE_LEAD_SOURCE } from '@/components/operators/OperatorLeadForm';
@@ -47,6 +47,8 @@ export function tourPriceText(t: Pick<PartnerSiteTourRow, 'base_price' | 'price_
 }
 
 function groupText(t: PartnerSiteTourRow): string | null {
+  // Группа не ограничена (1342) — без «до N»: тем же словом, что карточка тура.
+  if (t.group_size_unlimited === true) return 'группа не ограничена';
   const min = t.min_participants ?? 0;
   const max = t.max_participants ?? 0;
   if (min > 0 && max > 0) return min === max ? `группа ${min} чел.` : `группа ${min}–${max} чел.`;
@@ -125,7 +127,7 @@ export function PartnerSitePage({ data, host, vedarBase }: {
                 fill
                 priority
                 className="object-cover"
-                style={{ objectPosition: TOUR_PHOTO_POSITION }}
+                style={{ objectPosition: tourPhotoPosition(hero) }}
                 sizes="100vw"
               />
             )}
@@ -169,7 +171,7 @@ export function PartnerSitePage({ data, host, vedarBase }: {
                     <article key={t.id} className="ds-card overflow-hidden flex flex-col" aria-labelledby={`tour-${t.id}`}>
                       {img && (
                         <div className="relative h-44">
-                          <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: TOUR_PHOTO_POSITION }} sizes="(max-width: 768px) 100vw, 33vw" />
+                          <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 768px) 100vw, 33vw" />
                         </div>
                       )}
                       <div className="p-5 flex flex-col gap-2 flex-1">

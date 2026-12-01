@@ -35,19 +35,20 @@
  * глаголов пополняется в одном месте, и хранилище догоняет само.
  */
 
-import { isDailyBulletin, isRescueOperationReport, isServiceStatistics, isServiceDuties, isRetrospectivePost } from '@/lib/services/safety/seismic-parser';
+import { isDailyBulletin, isRescueOperationReport, isServiceStatistics, isServiceDuties, isRetrospectivePost, isPublicOutreachPost } from '@/lib/services/safety/seismic-parser';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { alertLineIsTitleSql } from '@/lib/safety/alert-line';
 
 export type RejectedGenre =
   | 'daily_bulletin' | 'rescue_report' | 'service_statistics'
-  | 'service_duties' | 'retrospective' | 'warning_ended' | 'past_forecast';
+  | 'service_duties' | 'public_outreach' | 'retrospective' | 'warning_ended' | 'past_forecast';
 
 /** Пустой счёт по всем жанрам — один, чтобы новый жанр не забыть в отчёте. */
 export function emptyGenreCounts(): Record<RejectedGenre, number> {
   return {
     daily_bulletin: 0, rescue_report: 0, service_statistics: 0,
-    service_duties: 0, retrospective: 0, warning_ended: 0, past_forecast: 0,
+    service_duties: 0, public_outreach: 0, retrospective: 0, warning_ended: 0, past_forecast: 0,
   };
 }
 
@@ -67,6 +68,10 @@ function genreOf(text: string): RejectedGenre | null {
   // 04.10: описание профессии из очерка МЧС («Спасатели участвуют в
   // противопаводковых мероприятиях…») висело паводком на главной.
   if (isServiceDuties(text)) return 'service_duties';
+  // 17.11 (#3487): «второклассники познакомились с работой кинологов» стояло
+  // предупреждением на 168 карточках мест. Страж на приёме такую новость уже
+  // не пропустит, а лежащую строку снимает этот проход — без миграции.
+  if (isPublicOutreachPost(text)) return 'public_outreach';
   return null;
 }
 
@@ -195,7 +200,8 @@ export async function pruneRejectedGenres(query: QueryFn): Promise<PruneResult> 
 
   // Тот же текст уже разложен по точкам массивом — снять его надо и там,
   // иначе запись исчезнет из источника и останется на карточках (миграция
-  // 846 напоролась ровно на это).
+  // 846 напоролась ровно на это). Строка места может нести дописанную
+  // опасность (#3607) — сравнение правилом alertLineIsTitle.
   let places_cleaned = 0;
   if (doomedTitles.length > 0) {
     const upd = await query<{ id: string }>(
@@ -203,10 +209,10 @@ export async function pruneRejectedGenres(query: QueryFn): Promise<PruneResult> 
           SET active_alerts = (
             SELECT COALESCE(array_agg(a), ARRAY[]::TEXT[])
               FROM unnest(active_alerts) AS a
-             WHERE NOT (a = ANY($1::text[]))
+             WHERE NOT EXISTS (SELECT 1 FROM unnest($1::text[]) AS t WHERE ${alertLineIsTitleSql('a', 't')})
           )
         WHERE EXISTS (
-          SELECT 1 FROM unnest(active_alerts) AS a WHERE a = ANY($1::text[])
+          SELECT 1 FROM unnest(active_alerts) AS a, unnest($1::text[]) AS t WHERE ${alertLineIsTitleSql('a', 't')}
         )
         RETURNING id::text`,
       [doomedTitles],

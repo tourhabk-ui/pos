@@ -83,6 +83,16 @@ export const DRIFT_WARN_SHARE = 0.25;
  */
 export const VENDOR_PREFIX = 'anthropic:';
 
+/**
+ * Вендор, у которого считал Claude Code, — переменная HAND_VENDOR (07.11).
+ * Claude Code ходит и к DeepSeek (его Anthropic-совместимый адрес), и тогда
+ * ключ журнала — `deepseek:<модель>`: под ним книги знают цену DeepSeek и его
+ * долю за чтение кэша (lib/ai/cache-pricing.ts). Под `anthropic:` та же строка
+ * легла бы с чужой ценой или без цены. Неизвестный вендор — ошибка настройки
+ * шага, а не повод угадать.
+ */
+export const VENDOR_PREFIXES = Object.freeze({ anthropic: 'anthropic:', deepseek: 'deepseek:' });
+
 /** @param {unknown} v */
 function isObj(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -131,9 +141,10 @@ function addMaybe(a, b) {
  * моделям.
  *
  * @param {unknown} messages — содержимое файла, уже разобранное как JSON
+ * @param {string} [vendorPrefix] — префикс ключа журнала (VENDOR_PREFIXES)
  * @returns {Parsed}
  */
-export function parseExecution(messages) {
+export function parseExecution(messages, vendorPrefix = VENDOR_PREFIX) {
   // Метка выжимки: файл выполнения был, но jq в работе руки его не прочёл.
   // Причина — постоянная строка здесь, а не текст из артефакта.
   if (isObj(messages) && messages.hands_usage === 'unreadable') {
@@ -164,7 +175,7 @@ export function parseExecution(messages) {
         return unknownForm(`modelUsage «${model}»: нет целых inputTokens/outputTokens`, reportedCostUsd);
       }
       rows.push({
-        model: `${VENDOR_PREFIX}${model}`,
+        model: `${vendorPrefix}${model}`,
         prompt_tokens: input,
         completion_tokens: output,
         cache_creation_tokens: tokenCount(u.cacheCreationInputTokens),
@@ -203,7 +214,7 @@ export function parseExecution(messages) {
     if (input === null || output === null) {
       return unknownForm(`ответ модели «${model}»: нет целых input_tokens/output_tokens`, reportedCostUsd);
     }
-    const key = `${VENDOR_PREFIX}${model}`;
+    const key = `${vendorPrefix}${model}`;
     const acc = perModel.get(key) ?? {
       model: key,
       prompt_tokens: 0,
@@ -273,6 +284,13 @@ export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeout
     return finish(1);
   }
 
+  const vendor = env.HAND_VENDOR || 'anthropic';
+  if (!Object.prototype.hasOwnProperty.call(VENDOR_PREFIXES, vendor)) {
+    fail(`${agentId}: HAND_VENDOR «${vendor.slice(0, 40)}» не знаю (${Object.keys(VENDOR_PREFIXES).join(', ')}) — под чужим вендором расход лёг бы с чужой ценой; шаг учёта настроен неверно`);
+    return finish(1);
+  }
+  const vendorPrefix = VENDOR_PREFIXES[/** @type {keyof typeof VENDOR_PREFIXES} */ (vendor)];
+
   if (!file || !existsSync(file)) {
     if (reportedByAction) {
       fail(`${agentId}: экшен оставил файл выполнения, а до учёта он не доехал — расход прогона в книги не попал`);
@@ -289,7 +307,7 @@ export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeout
       warn(`${agentId}: расход руки не разобран — файл выполнения ${size} байт, больше предела ${MAX_EXECUTION_BYTES}`);
       return finish(0);
     }
-    parsed = parseExecution(JSON.parse(readFileSync(file, 'utf-8')));
+    parsed = parseExecution(JSON.parse(readFileSync(file, 'utf-8')), vendorPrefix);
   } catch (e) {
     warn(`${agentId}: расход руки не разобран — файл выполнения не читается как JSON (${e instanceof Error ? e.message : String(e)})`);
     return finish(0);
@@ -354,13 +372,20 @@ export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeout
   const unknownCost = typeof body.unknown_cost === 'number' ? body.unknown_cost : null;
   const booksUsd = typeof body.cost_usd_known === 'number' ? body.cost_usd_known : null;
 
-  out.push(`::notice::${escapeAnnotation(`${agentId}: в книги записано строк: ${written ?? 'не названо'}, цена по книгам ${fmtUsd(booksUsd)}, экшен заявил ${fmtUsd(parsed.reportedCostUsd)}`)}`);
+  // Цену Claude Code знает только у моделей Anthropic: у DeepSeek его «заявлено»
+  // — догадка по чужому прайсу (проба ревьюера 07.11: $0.04 по книгам при
+  // $1.25 заявленных). Сверять с ней книги — ложная тревога на каждом прогоне.
+  const claimedIsPrice = vendor === 'anthropic';
+  const claimedWords = claimedIsPrice
+    ? `экшен заявил ${fmtUsd(parsed.reportedCostUsd)}`
+    : `Claude Code заявил ${fmtUsd(parsed.reportedCostUsd)} — для ${vendor} это не цена: его прайса он не знает`;
+  out.push(`::notice::${escapeAnnotation(`${agentId}: в книги записано строк: ${written ?? 'не названо'}, цена по книгам ${fmtUsd(booksUsd)}, ${claimedWords}`)}`);
   summary.push(`- Записано строк: ${written ?? 'не названо'}; цена по книгам: ${fmtUsd(booksUsd)}.`);
 
   if (unknownCost !== null && unknownCost > 0) {
     warn(`${agentId}: цену ${unknownCost} строк книги не знают (модели нет ни в каталоге, ни в запасной таблице) — дневной бюджет их не сложит`);
   }
-  if (booksUsd !== null && parsed.reportedCostUsd !== null && parsed.reportedCostUsd > 0 && (unknownCost ?? 0) === 0) {
+  if (claimedIsPrice && booksUsd !== null && parsed.reportedCostUsd !== null && parsed.reportedCostUsd > 0 && (unknownCost ?? 0) === 0) {
     const drift = Math.abs(booksUsd - parsed.reportedCostUsd) / parsed.reportedCostUsd;
     if (drift > DRIFT_WARN_SHARE) {
       warn(`${agentId}: книги (${fmtUsd(booksUsd)}) и экшен (${fmtUsd(parsed.reportedCostUsd)}) расходятся на ${Math.round(drift * 100)}% — проверить цены каталога и множители кэша (lib/ai/cache-pricing.ts)`);

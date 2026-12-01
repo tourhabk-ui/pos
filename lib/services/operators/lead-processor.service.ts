@@ -15,11 +15,56 @@
 import { pool } from '@/lib/db-pool';
 import { callAIFast } from '@/lib/ai/providers';
 import { redactPII } from '@/lib/security/pii-redact';
+import { sourceDataForModel } from '@/lib/leads/source-for-model';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 import { tourDays } from '@/lib/tours/catalog-availability';
 import { groundIntentNumbers } from '@/lib/leads/intent-grounding';
 import { isVehicleOrder, LeadIsVehicleOrderError } from '@/lib/leads/vehicle-order';
+import { LeadCancelledByClientError } from '@/lib/leads/client-cancelled';
+import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { compareTourOffers, offerOrderDay } from '@/lib/tours/offer-order';
+
+/**
+ * Записи статуса конвейера — именованные, чтобы их исполнял тест на настоящем
+ * PostgreSQL (tests/integration/request-chat.pg.test.ts). Правило одно: конвейер
+ * не затирает статус, поставленный за время разбора клиентом (отмена, 1427)
+ * или оператором.
+ */
+/**
+ * Статусы, при которых разбор не начинается: уже идёт или уже есть предложение.
+ * Проверяется в самой записи (LEAD_AI_START_SQL), а не до неё (#3433 п. 3).
+ */
+export const LEAD_AI_BUSY_STATUSES = ['ai_processing', 'proposal_sent', 'converted'] as const;
+
+/**
+ * «В обработке» — захват заявки. `$1` — лид, `$2` — статус «отменена клиентом».
+ * Условие на статус стоит в самой записи: разбор зовут шесть мест (крон, кнопка
+ * «Обработать AI» в MAX и Telegram, создание заявки, два роута), и проверка
+ * «уже обрабатывается» ДО записи пропускала оба одновременных вызова — два
+ * хода модели и два предложения на одну заявку (#3433 п. 3). Нет строки —
+ * заявку взял другой вызов, у неё уже есть предложение или её отменил клиент.
+ */
+export const LEAD_AI_START_SQL = `UPDATE leads SET status = 'ai_processing', updated_at = NOW()
+  WHERE id = $1 AND status <> $2
+    AND status NOT IN (${LEAD_AI_BUSY_STATUSES.map((st) => `'${st}'`).join(', ')})`;
+/** Итог разбора: поля пишутся всегда, статус — только если он всё ещё «в обработке». */
+export const LEAD_AI_DONE_SQL = `UPDATE leads
+         SET status = CASE WHEN status = 'ai_processing' THEN 'ai_qualified' ELSE status END,
+             ai_score = $1,
+             ai_summary = $2,
+             ai_intent = $3,
+             matched_tour_ids = $4,
+             proposal_id = $5,
+             processed_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $6`;
+/** Откат ошибки снимает только СВОЮ отметку «в обработке». */
+export const LEAD_AI_ROLLBACK_SQL = `UPDATE leads SET status = 'new', updated_at = NOW() WHERE id = $1 AND status = 'ai_processing'`;
+/** «Предложение отправлено» — не по заявке, которую отменил клиент (`$2`). */
+export const LEAD_PROPOSAL_SENT_SQL = `UPDATE leads SET status = 'proposal_sent', updated_at = NOW() WHERE id = $1 AND status <> $2`;
 
 // ── Типы ──────────────────────────────────────────────────────────────────────
 
@@ -120,6 +165,10 @@ interface TourRow {
   duration_hours: number | string | null;
   activity_type: string | null;
   description: string | null;
+  /** Ближайшая дата со свободными местами; читается только подбором (правило 1в). */
+  nearest_free_date?: string | null;
+  /** Тур «в любой день сезона» открыт сейчас; читается только подбором (правило 1в). */
+  any_day_open?: boolean | null;
 }
 
 /** Колонки длительности тура — для tourDays(), правила каталога и брони. */
@@ -195,7 +244,6 @@ export class LeadProcessorService {
     if (lead.status === 'proposal_sent' || lead.status === 'converted') {
       throw new Error('Лид уже имеет предложение');
     }
-
     // Заявка на машину — не подбор тура. Лид закрывается для крона (как
     // заявка из request_charter), статус остаётся прежним: его ведёт менеджер.
     if (isVehicleOrder([lead.route_title, lead.comment].filter(Boolean).join('\n'))) {
@@ -207,11 +255,18 @@ export class LeadProcessorService {
       throw new LeadIsVehicleOrderError();
     }
 
-    // 2. Ставим статус "в обработке"
-    await pool.query(
-      `UPDATE leads SET status = 'ai_processing', updated_at = NOW() WHERE id = $1`,
-      [leadId]
-    );
+    // 2. Ставим статус "в обработке". Отменённую клиентом заявку (1427) конвейер
+    // не трогает — ни прочитанную такой, ни отменённую между чтением и записью:
+    // условие стоит в самой записи, и по ней подбирать и писать предложение некому.
+    const started = await pool.query(LEAD_AI_START_SQL, [leadId, LEAD_CLIENT_CANCELLED]);
+    if (started.rowCount === 0) {
+      // Захват не прошёл — почему, говорит статус на сейчас: отменённую клиентом
+      // вызывающие считают отдельно, остальное — «уже взята другим вызовом».
+      const now = await pool.query<{ status: string | null }>(`SELECT status FROM leads WHERE id = $1`, [leadId]);
+      const status = now.rows[0]?.status ?? null;
+      if (status === LEAD_CLIENT_CANCELLED) throw new LeadCancelledByClientError();
+      throw new Error(status === 'ai_processing' ? 'Лид уже обрабатывается' : 'Лид уже имеет предложение');
+    }
     await this.logActivity(leadId, 'ai', 'processing_started', {});
 
     try {
@@ -255,17 +310,11 @@ export class LeadProcessorService {
       });
 
       // 8. Обновляем лид
+      // Разбор идёт минуты (вызов модели): за это время заявку мог отменить
+      // клиент или взять оператор. Итог разбора записывается всегда, а статус —
+      // только если он всё ещё «в обработке»: чужой статус конвейер не затирает.
       await pool.query(
-        `UPDATE leads
-         SET status = 'ai_qualified',
-             ai_score = $1,
-             ai_summary = $2,
-             ai_intent = $3,
-             matched_tour_ids = $4,
-             proposal_id = $5,
-             processed_at = NOW(),
-             updated_at = NOW()
-         WHERE id = $6`,
+        LEAD_AI_DONE_SQL,
         [
           aiScore,
           proposal.summary.slice(0, 500),
@@ -305,11 +354,9 @@ export class LeadProcessorService {
         adversarial:  verdict,
       };
     } catch (err) {
-      // При ошибке — снимаем статус
-      await pool.query(
-        `UPDATE leads SET status = 'new', updated_at = NOW() WHERE id = $1`,
-        [leadId]
-      );
+      // При ошибке — снимаем СВОЮ отметку: статус, поставленный за это время
+      // клиентом (отмена) или оператором, остаётся.
+      await pool.query(LEAD_AI_ROLLBACK_SQL, [leadId]);
       await this.logActivity(leadId, 'system', 'processing_error', {
         error: err instanceof Error ? err.message : String(err),
       });
@@ -353,11 +400,11 @@ export class LeadProcessorService {
 
 Заявка (152-ФЗ: имя/телефон туриста в модель не передаём):
 - Комментарий: ${redactPII(lead.comment) || 'не указан'}
-- Интересующий маршрут: ${lead.route_title ?? 'не указан'}
+- Интересующий маршрут: ${redactPII(lead.route_title) || 'не указан'}
 - Размер группы: ${lead.group_size ?? 'не указан'}
 - Бюджет (руб): ${lead.budget_rub ?? 'не указан'}
-- Желаемые даты: ${lead.desired_dates ?? 'не указаны'}
-- Доп. данные: ${redactPII(JSON.stringify(lead.source_data ?? {}))}
+- Желаемые даты: ${redactPII(lead.desired_dates) || 'не указаны'}
+- Доп. данные: ${JSON.stringify(sourceDataForModel(lead.source_data))}
 
 Верни ТОЛЬКО валидный JSON без markdown и комментариев:
 {
@@ -418,6 +465,11 @@ export class LeadProcessorService {
    * Предложение уходит клиенту — туристу, — поэтому тур берётся шлюзом
    * витрины (#2642). Без is_published в PDF попадал черновик, карточка
    * которого туристу отвечает 404, а кабинет говорил «туристы не видят».
+   *
+   * Окна «последние 30 по номеру» больше нет (правило 1в, слово владельца
+   * 29.10): `ORDER BY id DESC LIMIT 30` оценивал только новые туры, и старый
+   * подходящий тур не доходил до оценки вовсе. Оцениваются все кандидаты,
+   * баллы совпадения — как были, ничью решает правило 1в.
    */
   private async matchTours(
     intent: LeadIntent,
@@ -446,14 +498,13 @@ export class LeadProcessorService {
     }
 
     const { rows } = await pool.query<TourRow>(
-      `SELECT id::text, title, ROUND(base_price)::int AS price,
+      `SELECT ot.id::text AS id, title, ROUND(base_price)::int AS price,
               ${TOUR_DURATION_COLUMNS},
-              activity_type, description
-       FROM operator_tours
-       WHERE ${publicTourSql('')}
-         ${filters.join('\n         ')}
-       ORDER BY id DESC
-       LIMIT 30`,
+              activity_type, description,
+              ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open
+       FROM operator_tours ot
+       WHERE ${publicTourSql('ot')}
+         ${filters.join('\n         ')}`,
       params
     );
 
@@ -461,6 +512,7 @@ export class LeadProcessorService {
   }
 
   private rankTours(tours: TourRow[], intent: LeadIntent): MatchedTour[] {
+    const tie = compareTourOffers(offerOrderDay());
     return tours
       .map(t => {
         const days = rowTourDays(t);
@@ -474,7 +526,12 @@ export class LeadProcessorService {
         }
         return { ...t, days, score };
       })
-      .sort((a, b) => b.score - a.score)
+      // Балл совпадения — релевантность заявке; ничья — правило 1в, а не
+      // номер тура (новый тур не выигрывает ничью только потому, что новый).
+      .sort((a, b) => b.score - a.score || tie(
+        { id: a.id, nearestFreeDate: a.nearest_free_date ?? null, anyDayOpen: a.any_day_open ?? null },
+        { id: b.id, nearestFreeDate: b.nearest_free_date ?? null, anyDayOpen: b.any_day_open ?? null },
+      ))
       .map(t => ({
         id:            t.id,
         title:         t.title,
@@ -870,10 +927,7 @@ ${toursText}
         `UPDATE lead_proposals SET status = 'sent', sent_at = NOW(), updated_at = NOW() WHERE id = $1`,
         [proposalId]
       ),
-      pool.query(
-        `UPDATE leads SET status = 'proposal_sent', updated_at = NOW() WHERE id = $1`,
-        [leadId]
-      ),
+      pool.query(LEAD_PROPOSAL_SENT_SQL, [leadId, LEAD_CLIENT_CANCELLED]),
     ]);
     await this.logActivity(leadId, 'system', 'proposal_sent', { proposal_id: proposalId });
   }

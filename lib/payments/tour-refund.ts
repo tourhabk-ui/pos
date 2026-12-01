@@ -82,6 +82,16 @@ function validDays(d: number | null): d is number {
   return d !== null && Number.isInteger(d) && d >= 0;
 }
 
+/**
+ * Числа условий записаны ОБА и годны — тем же правилом, что computeTourRefund
+ * отличает «условия есть» от «не записаны». Для показа условий рядом с
+ * другими турами (compare_tours): одно число из двух — не условие, и
+ * досчитывать второе нельзя (§4.0). Расчёт возврата не меняет.
+ */
+export function refundTermsRecorded(t: TourRefundTerms): boolean {
+  return validDays(t.freeDays) && validPercent(t.lateRefundPercent);
+}
+
 function money(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -174,4 +184,31 @@ export function cancellationTermsLine(
   return lateRefundPercent === 0
     ? `До тура меньше ${freeDays} ${daysGen(freeDays)}: по условиям оператора при отмене возврата нет.`
     : `До тура меньше ${freeDays} ${daysGen(freeDays)}: по условиям оператора при отмене возвращается ${lateRefundPercent}%.`;
+}
+
+/**
+ * Что форма говорит, когда условия отмены не записаны, а оплату платформа не
+ * принимает (#3347, 14.11). «При отмене вернём всю сумму» — обещание платёжного
+ * пути: его даёт тот, кто держит деньги. Пока приём оплаты выключен
+ * (lib/payments/accepting), деньги идут оператору напрямую, и возвращать их
+ * Ведару не из чего. Сравнение туров (lib/tours/compare-render) эту ветку не
+ * зовёт с самого начала; форма заявки показывала её рядом с «Ведар платежи не
+ * принимает».
+ */
+export const TERMS_NOT_RECORDED_NO_PAYMENTS =
+  'Условия отмены оператор не записал — уточните их у оператора: оплату вы вносите ему напрямую, Ведар платежи не принимает.';
+
+/**
+ * Условия отмены для формы заявки. Правило возврата то же
+ * (`cancellationTermsLine`); отличается один случай — условий нет и оплаты
+ * через платформу нет: тогда возврата Ведар не обещает.
+ */
+export function cancellationTermsForForm(
+  terms: TourRefundTerms,
+  tourDate: string | null,
+  acceptsPayments: boolean,
+  now: Date = new Date(),
+): string {
+  if (!acceptsPayments && !refundTermsRecorded(terms)) return TERMS_NOT_RECORDED_NO_PAYMENTS;
+  return cancellationTermsLine(terms, tourDate, now);
 }

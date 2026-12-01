@@ -8,17 +8,24 @@ import { notifyOperatorNewLead, notifyPartnerNewLeadPersonally } from '@/lib/not
 import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { leadProcessor } from '@/lib/services/operators/lead-processor.service';
-import { createLead } from '@/lib/leads/create';
+import { createLeadDetailed } from '@/lib/leads/create';
+import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp/request-status';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { attachMcpAttribution, MCP_ATTRIBUTION } from '@/lib/mcp/handoff';
-import { buildConsentRecord } from '@/lib/legal/pd-consent';
+import { buildConsentRecord, LEAD_FORM_CONSENT_PURPOSES } from '@/lib/legal/pd-consent';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
-import { leadOwnershipCond } from '@/lib/leads/ownership';
+import { leadScopeCond, operatorLeadScope, unownedPoolOpen } from '@/lib/leads/ownership';
+import { hideUnclaimedContact } from '@/lib/leads/unclaimed-contact';
 import { LEADS_PAGE_MAX } from '@/lib/leads/list-page';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { LeadIsVehicleOrderError } from '@/lib/leads/vehicle-order';
+import { LEAD_STATUSES } from '@/lib/types/statuses';
 import { widgetOrigin } from '@/lib/embed/widget-origin';
+import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
+
+/** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
+type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
 
 const leadLimiter = createRateLimiter({ windowMs: 60_000, max: 5 }); // 5 заявок/мин с одного IP
 
@@ -36,13 +43,18 @@ const LeadSchema = z.object({
   // галочкой, которая жила только в браузере (замер 23.08 — она приходила
   // на сервер ровно ниоткуда).
   pd_consent: z.literal(true, { message: 'Необходимо согласие на обработку персональных данных' }),
+  // Какой текст стоял рядом с галочкой: «туроператору» (страница и виджет
+  // оператора) или «туроператорам — партнёрам Ведара» (заявка без адресата,
+  // 14.11). В запись идёт версия ПОКАЗАННОГО текста. Не названо — прежний
+  // текст: так шлёт форма, закэшированная у посетителя до этой правки.
+  pd_consent_purpose: z.enum(LEAD_FORM_CONSENT_PURPOSES).optional(),
 });
 
 const ListSchema = z.object({
-  status: z.enum([
-    'new', 'ai_processing', 'ai_qualified', 'proposal_sent',
-    'awaiting_confirm', 'contacted', 'qualified', 'converted', 'lost', 'all',
-  ]).optional().default('all'),
+  // Все статусы словаря, а не свой список: доска оператора спрашивает колонку
+  // «Отказ» двумя статусами — `lost` и `cancelled` (отменена клиентом, 1427), и
+  // статус, которого здесь нет, отвечал бы 400 пустой колонкой.
+  status: z.enum([...LEAD_STATUSES, 'all']).optional().default('all'),
   // Потолок общий с канбаном (lib/leads/list-page.ts): доска читает страницами.
   limit:  z.coerce.number().min(1).max(LEADS_PAGE_MAX).optional().default(50),
   offset: z.coerce.number().min(0).optional().default(0),
@@ -67,11 +79,13 @@ export async function GET(req: NextRequest) {
     vals.push(status);
     conditions.push(`status = $${vals.length}`);
   }
-  // Скоуп — единая формула lib/leads/ownership: свои и ничейные, а у
-  // оператора без партнёрской записи — только ничейные. До 25.09 список
-  // считал скоуп сам и при отсутствии записи не ставил фильтра вовсе:
-  // оператор видел ВСЕ лиды платформы с именами и телефонами.
-  const scope = await leadOwnershipCond(user, vals.length + 1);
+  // Скоуп — единая формула lib/leads/ownership: свои, а ничейные — только
+  // оператору, чью карточку допустил на витрину администратор (14.11). До
+  // 25.09 список считал скоуп сам и при отсутствии записи не ставил фильтра
+  // вовсе: оператор видел ВСЕ лиды платформы с именами и телефонами; до 14.11
+  // ничейные видел любой, кто зарегистрировался с ролью оператора.
+  const leadScope = await operatorLeadScope(user);
+  const scope = leadScopeCond(leadScope, vals.length + 1);
   if (scope.cond) {
     conditions.push(scope.cond.replace(/^ AND /, ''));
     vals.push(...scope.vals);
@@ -83,12 +97,14 @@ export async function GET(req: NextRequest) {
   vals.push(limit, offset);
 
   const [rows, cnt] = await Promise.all([
+    // pd_consent_source — только ради подписи «откуда» (lib/leads/origin):
+    // у старых заявок через инструменты Ведара это единственный след входа.
     pool.query(
       `SELECT id, name, phone, email, comment, route_id, route_title, source_url, source_data,
               group_size, budget_rub, desired_dates,
               status, notes,
               ai_score, ai_summary, ai_intent, matched_tour_ids, proposal_id, processed_at,
-              operator_id, created_at, updated_at
+              operator_id, created_at, updated_at, pd_consent_source
        FROM leads ${where} ORDER BY created_at DESC LIMIT $${lIdx} OFFSET $${oIdx}`,
       vals
     ),
@@ -98,7 +114,15 @@ export async function GET(req: NextRequest) {
     ),
   ]);
 
-  return NextResponse.json({ leads: rows.rows, total: cnt.rows[0].total });
+  // Откуда заявка — одной подписью (слово владельца 08.11: человек или ИИ и каким путём).
+  return NextResponse.json({
+    // Не взятая заявка без адресата — без имени и контактов (слово владельца 14.11).
+    leads: (rows.rows as LeadOriginRow[]).map(withLeadOrigin).map((r) => hideUnclaimedContact(leadScope, r)),
+    total: cnt.rows[0].total,
+    // Закрыт общий список заявок без адресата — экран говорит об этом, а не
+    // показывает молча пустую доску (§4.0).
+    unowned_pool: unownedPoolOpen(leadScope) ? 'open' : 'closed',
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -126,7 +150,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { name, phone, comment, route_id, route_title, source_url, source_data, partner_slug } = parse.data;
+  const { name, phone, comment, route_id, route_title, source_url, source_data, partner_slug, pd_consent_purpose } = parse.data;
 
   // Если пришёл partner_slug — резолвим operator_id. Форма виджета до 29.09
   // клала slug только в source_data, и лид вставал без оператора: в пул и в
@@ -177,18 +201,20 @@ export async function POST(req: NextRequest) {
   );
 
   // Единый путь: скоринг → INSERT → уведомление админу
-  const leadId = await createLead({
+  const isSelf = isSelfVisit(req.headers.get('cookie'));
+  const created = await createLeadDetailed({
     name, phone, comment, route_id, route_title, source_url,
-    pd_consent: buildConsentRecord(true, getTrustedClientIp(req.headers), widgetSlug ? 'widget' : 'web-form'),
+    pd_consent: buildConsentRecord(true, getTrustedClientIp(req.headers), widgetSlug ? 'widget' : 'web-form', pd_consent_purpose ?? 'operator'),
     source_data: mcpHandoffId ? { ...(leadSourceData ?? {}), mcp_handoff_id: mcpHandoffId } : leadSourceData,
     operator_id: operatorId,
     // Свой заход (cookie владельца) — лид с пометкой, вне счёта спроса (1145).
-    is_self: isSelfVisit(req.headers.get('cookie')),
+    is_self: isSelf,
   });
 
-  if (!leadId) {
+  if (!created) {
     return NextResponse.json({ success: false, error: 'Ошибка сервера. Попробуйте позже.' }, { status: 500 });
   }
+  const leadId = created.id;
 
   // Telegram — LEADS_CHAT_ID (старый канал, параллельно с admin-чатом).
   // ПД сюда больше не уходят (решение владельца 23.08): имя, телефон и
@@ -230,6 +256,8 @@ export async function POST(req: NextRequest) {
       ? await notifyPartnerNewLeadPersonally({
           operatorId: partner.id, leadId, name, phone, comment,
           routeTitle: route_title, origin, sourceUrl: source_url,
+          // Своя проба (1145) — без переписки: партнёру некому отвечать.
+          chat: !isSelf,
         })
       : null;
     // Итог личной доставки — в журнал заявки: «дошла ли до оператора» должно
@@ -250,7 +278,14 @@ export async function POST(req: NextRequest) {
   // AI обработка — fire-and-forget, не блокирует ответ туристу
   void autoProcessLead(leadId, name);
 
-  return NextResponse.json({ success: true, id: leadId }, { status: 201 });
+  // Заявка компании (страница, её сайт, виджет) — страница заявки с перепиской
+  // и ссылка подключить MAX (1350). Ключ выдаётся и повтору (ответ тот же), но
+  // переписку открывает только ключ новой заявки. Заявка без компании — менеджеру
+  // Ведара: переписки с адресатом у неё нет, ключа тоже.
+  const key = partner
+    ? await issueRequestKey({ leadId }, LEAD_FORM_KEY_NAME, { opensChat: created.created && !isSelf })
+    : null;
+  return NextResponse.json({ success: true, id: leadId, ...(partner ? requestPageLinks(key) : {}) }, { status: 201 });
 }
 
 function escHtml(s: string): string {
@@ -356,6 +391,10 @@ async function scheduleFollowups(
        VALUES ($1, $2, $3, $4)
        ON CONFLICT DO NOTHING`,
       [leadId, types[i], scheduledAt.toISOString(), messages[i]]
-    ).catch(() => {});
+    ).catch((err: unknown) => {
+      // Заявка записана, а напоминание по ней — нет: без строки в логе такая
+      // заявка просто выпадала из добивки.
+      logSwallowedFailure('leads/followups', `напоминание ${types[i]} по заявке ${leadId}`, err);
+    });
   }
 }

@@ -14,7 +14,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { publicTourSql } from '@/lib/tours/public-visibility';
+import { publicTourSql, tourOpenByLinkSql } from '@/lib/tours/public-visibility';
+import { programSteps } from '@/lib/tours/describe';
 
 const CARD = join(process.cwd(), 'app/catalog/tours/[id]/_TourDetailClient.tsx');
 const src = readFileSync(CARD, 'utf-8');
@@ -73,9 +74,13 @@ describe('стандарт карточки тура — безопасност�
     // знали вовсе и отдавали черновики. Поэтому сторож спрашивает ВЫЗОВ шлюза
     // и отдельно — что сам шлюз держит флаг (проверять только вызов значило бы
     // зеленеть при выпотрошенном шлюзе, §10.09).
-    expect(query).toMatch(/publicTourSql\('ot'\)/);
+    // С 23.11 карточка зовёт шлюз прямой ссылки: тур компании на паузе
+    // открывается по бывшей у человека ссылке, но в общих списках его нет
+    // (CLAUDE.md §0, «Пауза оператора»). Флаги тура у обоих шлюзов одни.
+    expect(query).toMatch(/tourOpenByLinkSql\('ot'\)/);
+    expect(tourOpenByLinkSql('ot')).toMatch(/ot\.is_published = true/);
+    expect(tourOpenByLinkSql('ot')).toMatch(/ot\.deleted_at IS NULL/);
     expect(publicTourSql('ot')).toMatch(/ot\.is_published = true/);
-    expect(publicTourSql('ot')).toMatch(/ot\.deleted_at IS NULL/);
     // С 26.09 бронь заводит только reserveBooking (/api/bookings/tour удалён).
     const booking = readFileSync(
       join(process.cwd(), 'lib/bookings/reserve.ts'), 'utf-8');
@@ -117,6 +122,19 @@ describe('стандарт карточки тура — честность да
     expect(src).not.toMatch(/k: 'Сложность', v: diffBadge\.label/);
   });
 
+  it('другие предложения к месту — отдельным компонентом, без сравнений (29.10, «3 да»)', () => {
+    // Что видит турист и что строка стоит на карточке, судит рендер
+    // (tests/unit/tour-card-place-offers.test.tsx, tour-place-offers.test.tsx);
+    // здесь — только запрет: ни карточка, ни строка не сравнивают туры словами.
+    // Комментарии вырезаются: в них слово «лучше» живёт законно.
+    const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const line = readFileSync(join(process.cwd(), 'components/tours/PlaceOffersLine.tsx'), 'utf-8');
+    for (const text of [code(src), code(line)]) {
+      expect(text).not.toMatch(/дешевле|выгоднее|альтернатив/i);
+      expect(text).not.toMatch(/[^а-яё]лучше[^а-яё]/i);
+    }
+  });
+
   it('нет партнёрских блоков агрегаторов', () => {
     // Решение владельца 04.08. Они печатали рекламный дисклеймер с ИНН чужих
     // юрлиц под карточкой тура нашего проверенного оператора — турист видел
@@ -132,8 +150,17 @@ describe('стандарт карточки тура — честность да
   });
 
   it('программа разбирается защитно (JSONB форму никто не гарантирует)', () => {
-    expect(src).toContain('function toProgram');
-    expect(src).toMatch(/Array\.isArray\(v\)/);
+    // Разбор один на карточку и MCP (#3487) — lib/tours/describe.programSteps.
+    expect(programSteps(null)).toEqual([]);
+    expect(programSteps('строка')).toEqual([]);
+    expect(programSteps({ title: 'не массив' })).toEqual([]);
+    expect(programSteps([null, 5, {}, { title: 7 }, '  ', { text: 'без заголовка' }])).toEqual([]);
+    expect(programSteps(['Выезд', { title: ' Подъём ', text: ' 6 часов ' }])).toEqual([
+      { title: 'Выезд', text: '' },
+      { title: 'Подъём', text: '6 часов' },
+    ]);
+    // Своей копии разбора в карточке нет.
+    expect(src).not.toContain('function toProgram');
   });
 
   it('статус дня fail-soft: нет данных — блока нет', () => {

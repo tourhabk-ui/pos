@@ -8,8 +8,12 @@
  * Двоеточие в сегменте Next отдаёт как есть, поэтому один catch-all вместо
  * папок с двоеточием в имени (на Windows такие имена запрещены).
  *
- * Тип содержимого ответа — application/a2a+json, как рекомендует
- * спецификация; на входе принимается любой JSON.
+ * Тип содержимого ответа — application/json: раздел 11.1 требует его для
+ * запросов и ответов REST-биндинга (до 25.11 здесь был application/a2a+json, и
+ * проверка A2A считала это провалом). На входе принимается любой JSON.
+ *
+ * `GET /tasks` — ListTasks: пустой список (почему — lib/a2a/handle); размер
+ * страницы берётся из строки запроса.
  *
  * Сторож: tests/unit/a2a-route.test.ts.
  */
@@ -20,7 +24,7 @@ import { MCP_INTERNAL_ERROR_TEXT } from '@/lib/mcp/jsonrpc';
 import { handleA2A } from '@/lib/a2a/handle';
 import { a2aTaskStore } from '@/lib/a2a/durable-store';
 import { buildAgentCard, A2A_REST_PATH } from '@/lib/a2a/agent-card';
-import { a2aError, httpErrorBody, A2A_SUPPORTED_VERSIONS, type A2AError, type A2AOperation, type VersionRead } from '@/lib/a2a/wire';
+import { a2aError, httpErrorBody, A2A_SUPPORTED_VERSIONS, A2A_VERSION_HEADER, type A2AError, type A2AOperation, type VersionRead } from '@/lib/a2a/wire';
 import { logText } from '@/lib/log/log-text';
 import { buildExecutors, CORS_HEADERS, journalA2a, optionsResponse, publicBase, versionOf } from '../../_shared';
 
@@ -29,28 +33,29 @@ export const dynamic = 'force-dynamic';
 type RouteContext = { params: Promise<{ path?: string[] }> };
 type VersionOk = Extract<VersionRead, { ok: true }>;
 
-function restError(err: A2AError): NextResponse {
+function restError(err: A2AError, version?: VersionRead): NextResponse {
   const { status, body } = httpErrorBody(err);
-  return NextResponse.json(body, { status, headers: CORS_HEADERS });
+  const headers = { ...CORS_HEADERS };
+  if (version?.ok) headers[A2A_VERSION_HEADER] = version.version;
+  return NextResponse.json(body, { status, headers });
 }
 
-function restOk(result: Record<string, unknown>): NextResponse {
-  return new NextResponse(JSON.stringify(result), {
-    status: 200,
-    headers: { 'Content-Type': 'application/a2a+json; charset=utf-8', ...CORS_HEADERS },
-  });
+function restOk(result: Record<string, unknown>, version?: VersionRead): NextResponse {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS };
+  if (version?.ok) headers[A2A_VERSION_HEADER] = version.version;
+  return new NextResponse(JSON.stringify(result), { status: 200, headers });
 }
 
 async function run(request: NextRequest, read: VersionOk, op: A2AOperation, params: unknown, startedAt: number): Promise<NextResponse> {
   try {
     const out = await handleA2A(op, params, { version: read.version }, { executors: buildExecutors(request), store: a2aTaskStore });
     journalA2a(request, 'rest', startedAt, { op, version: read, out });
-    return out.ok ? restOk(out.result) : restError(out.error);
+    return out.ok ? restOk(out.result, read) : restError(out.error, read);
   } catch (err) {
     journalA2a(request, 'rest', startedAt, { op, version: read, errorCode: 'Internal' });
     const code = (err as { code?: unknown })?.code;
     console.error('[a2a/rest] операция упала:', op, typeof code === 'string' ? logText(code, 10) : '', logText(err instanceof Error ? err.message : err, 300));
-    return restError(a2aError('Internal', MCP_INTERNAL_ERROR_TEXT));
+    return restError(a2aError('Internal', MCP_INTERNAL_ERROR_TEXT), read);
   }
 }
 
@@ -61,7 +66,7 @@ async function pathOf(ctx: RouteContext): Promise<string> {
 /** Отказ до диспетчера (версия, путь, неподдерживаемая операция) — тоже в журнал. */
 function refuse(request: NextRequest, startedAt: number, version: VersionRead, errorCode: string, err: A2AError): NextResponse {
   journalA2a(request, 'rest', startedAt, { op: 'invalid', version, errorCode });
-  return restError(err);
+  return restError(err, version);
 }
 
 /**
@@ -69,13 +74,13 @@ function refuse(request: NextRequest, startedAt: number, version: VersionRead, e
  * корень POST-ом (внешняя проверка 22.10), из «нет такого пути» не узнал бы,
  * куда идти.
  */
-const REST_PATHS_HINT = 'POST /message:send, GET /tasks/{id}, POST /tasks/{id}:cancel';
+const REST_PATHS_HINT = 'POST /message:send, GET /tasks/{id}, GET /tasks, POST /tasks/{id}:cancel';
 
 /** Пути нет: в журнал — что прислали («ГЛАГОЛ /путь»), агенту — что прислал и какие пути есть. */
 function noSuchPath(request: NextRequest, startedAt: number, version: VersionRead, path: string): NextResponse {
   const method = `${request.method} /${path.slice(0, 80)}`;
   journalA2a(request, 'rest', startedAt, { op: 'invalid', version, errorCode: 'MethodNotFound', method });
-  return restError(a2aError('MethodNotFound', `Нет такого пути: ${method}. Пути от ${A2A_REST_PATH}: ${REST_PATHS_HINT}`));
+  return restError(a2aError('MethodNotFound', `Нет такого пути: ${method}. Пути от ${A2A_REST_PATH}: ${REST_PATHS_HINT}`), version);
 }
 
 function versionOr400(request: NextRequest, startedAt: number): { ok: true; read: VersionOk } | { ok: false; res: NextResponse } {
@@ -90,7 +95,7 @@ const TASK_GET = /^tasks\/([^/:]+)$/;
 const TASK_PUSH = /^tasks\/[^/:]+\/pushNotificationConfigs(?:\/.*)?$/;
 
 const UNSUPPORTED_STREAM = 'Поток не поддерживается (capabilities.streaming = false): используйте POST /message:send.';
-const PUSH_UNSUPPORTED = 'Push-уведомления не поддерживаются (capabilities.pushNotifications = false).';
+const PUSH_UNSUPPORTED = 'Push-уведомления задач не поддерживаются (capabilities.pushNotifications = false). Об изменении самой заявки — необязательный notify_url в аргументах пишущего инструмента: подписанный POST по Standard Webhooks.';
 
 export async function OPTIONS() {
   return optionsResponse();
@@ -107,7 +112,11 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
   const v = versionOr400(request, startedAt);
   if (!v.ok) return v.res;
 
-  if (path === 'tasks') return run(request, v.read, 'ListTasks', {}, startedAt);
+  if (path === 'tasks') {
+    const q = request.nextUrl.searchParams;
+    const pageSize = q.get('pageSize') ?? q.get('page_size');
+    return run(request, v.read, 'ListTasks', pageSize !== null ? { pageSize } : {}, startedAt);
+  }
   if (path === 'extendedAgentCard') return run(request, v.read, 'GetExtendedAgentCard', {}, startedAt);
   if (TASK_PUSH.test(path)) return refuse(request, startedAt, v.read, 'PushNotificationNotSupported', a2aError('PushNotificationNotSupported', PUSH_UNSUPPORTED));
   const get = TASK_GET.exec(path);

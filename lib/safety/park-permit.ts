@@ -77,9 +77,10 @@ export const PARK_PERMIT_CHANNELS: readonly PermitChannel[] = [
     key: 'gosuslugi',
     title: 'Портал Госуслуги41',
     detail:
-      'Электронная форма и оплата рекреационного сбора. По транзитным маршрутам, ' +
-      'где платы нет, разрешение формируется автоматически в течение 15 минут',
-    href: 'https://gosuslugi41.ru/pgu/volcano_info.htm',
+      'Электронная форма и оплата рекреационного сбора — на портале gosuslugi41.ru, ' +
+      'раздел «Спорт и туризм». По транзитным маршрутам, где платы нет, разрешение ' +
+      'формируется автоматически в течение 15 минут. Прямая ссылка на форму сейчас ' +
+      'не открывается (портал отвечает 403), актуальная инструкция — на сайте парка',
   },
   {
     key: 'email',
@@ -195,10 +196,28 @@ const VOLCANOES_DECREE = {
   url: 'https://www.interfax.ru/russia/1121613',
 } as const;
 
+/**
+ * Само постановление (Сыщик 21.11, сверено на government.ru): номер и
+ * официальная публикация — для /prepare и ответов, где нужен первоисточник.
+ */
+export const VOLCANOES_DECREE_DOC = {
+  title: 'постановление Правительства России от 9 октября 2026 г. № 1323 «О создании национального парка „Вулканы Камчатки“»',
+  url: 'https://government.ru/docs/all/166655/',
+} as const;
+
 export const FEDERALIZED_PARKS: readonly FederalizedPark[] = [
   { match: 'ключевск', name: '«Ключевской»', ...VOLCANOES_DECREE },
   { match: 'южно-камчат', name: '«Южно-Камчатский»', ...VOLCANOES_DECREE },
 ];
+
+/**
+ * Оговорка у парка, ушедшего в федеральное ведение, — одни слова на карточку
+ * маршрута и на ответ агенту (lib/parks/route-permit, #3302).
+ */
+export const FEDERAL_PERMIT_UNKNOWN_RU =
+  'Как теперь выдаются разрешения, ещё не объявлено: положение о парке Минприроды должно ' +
+  'утвердить в течение шести месяцев, а способы ниже действовали до перехода — уточните ' +
+  'перед выходом.';
 
 /** Парк, ушедший в федеральное ведение, — по `park_name` маршрута или названию. */
 export function federalizedPark(...names: Array<string | null | undefined>): FederalizedPark | null {
@@ -250,10 +269,24 @@ export const KRONOKI_REQUESTS = {
   asOf: 'октябрь 2026',
 } as const;
 
+/**
+ * Порядок посещения территорий Кроноцкого заповедника словами — один на
+ * карточку маршрута и на ответ агенту (lib/parks/route-permit, #3302).
+ */
+export const KRONOKI_ORDER_RU =
+  `Посещение — по заявке и разрешению ${KRONOKI_REQUESTS.authority}: форму заявки скачивают на ` +
+  `сайте заповедника и отправляют на ${KRONOKI_REQUESTS.email}. Заявка включает группу в план ` +
+  'посещений — многодневные группы и однодневные пешие группы у Курильского озера, — а ' +
+  `разрешение оформляется отдельно (${KRONOKI_REQUESTS.asOf}).`;
+
 export const KRONOKI_TERRITORIES: readonly KronokiTerritory[] = [
   {
     name: 'Южно-Камчатский федеральный заказник',
-    match: /южно-камчатск\S*\s+(?:федеральн\S*\s+)?заказник|заказник\S*\s+(?:федерального\s+значения\s+)?имени\s+т\.\s?и\.\s?шпиленка|курильск\S*\s+озер/i,
+    // Третий вариант — обратный порядок слов (перепись 13.11): у двух маршрутов
+    // записано «…заказник федерального значения «Южно-Камчатский»», и карточка
+    // звала их за разрешением краевого КГБУ. Слово «заказник» обязательно:
+    // природный парк «Южно-Камчатский» — другая территория и другое ведомство.
+    match: /южно-камчатск\S*\s+(?:федеральн\S*\s+)?заказник|заказник\S*\s+(?:федерального\s+значения\s+)?имени\s+т\.\s?и\.\s?шпиленка|заказник\S*\s+(?:федерального\s+значения\s+)?[«"„]?южно-камчатск|курильск\S*\s+озер/i,
   },
   {
     name: 'Кроноцкий заповедник',
@@ -274,3 +307,43 @@ export function kronokiTerritory(...names: Array<string | null | undefined>): Kr
   }
   return null;
 }
+
+/**
+ * Какое правило разрешения относится к маршруту или месту — ОДНО на карточку
+ * (components/safety/ParkPermitAction) и на ответ агенту
+ * (lib/parks/route-permit, #3302).
+ *
+ * Порядок проверок — часть правила, а не оформление: Вачкажец лежит вне парка
+ * и разрешения не требует, хотя в `park_name` его маршрутов стоит имя
+ * территории; Курильское озеро — заказник Кроноцкого заповедника, а не
+ * краевой парк; Авачинский перевал — зона свободного посещения внутри парка.
+ * Пока порядок жил только в разметке компонента, второй читатель правила
+ * (текст для Кузьмича и MCP) повторил бы его на память — и разошёлся бы.
+ *
+ *   no_permit  — территория, где разрешение не предусмотрено её режимом;
+ *   kronoki    — заявка в Кроноцкий заповедник;
+ *   free_visit — зона свободного посещения парка;
+ *   park       — всё остальное: способы зависят от территории.
+ */
+export type PermitRule =
+  | { kind: 'no_permit'; territory: NoPermitTerritory }
+  | { kind: 'kronoki'; territory: KronokiTerritory }
+  | { kind: 'free_visit' }
+  | { kind: 'park'; federal: FederalizedPark | null };
+
+export function permitRuleFor(input: { title?: string | null; parkName?: string | null }): PermitRule {
+  const noPermit = noPermitTerritory(input.title);
+  if (noPermit) return { kind: 'no_permit', territory: noPermit };
+  const kronoki = kronokiTerritory(input.parkName, input.title);
+  if (kronoki) return { kind: 'kronoki', territory: kronoki };
+  if (isFreeVisitArea(input.title)) return { kind: 'free_visit' };
+  return { kind: 'park', federal: federalizedPark(input.parkName, input.title) };
+}
+
+/**
+ * Разрешение территории и регистрация в МЧС — разные обязанности. Строка здесь,
+ * а не в lib/parks/route-permit: её читает и статическая справка
+ * «Нужно ли разрешение», которой нельзя тянуть модули базы на сборке.
+ */
+export const PERMIT_NOT_MCHS_RU =
+  'Разрешение территории — не регистрация в МЧС: это разные обязанности, одно не заменяет другое.';

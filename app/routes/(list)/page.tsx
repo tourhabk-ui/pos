@@ -10,7 +10,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import RoutesPageClient from '../_RoutesPageClient';
 import { queryCatalogForPage, type CatalogFilters, type CatalogResult } from '@/lib/routes/catalog-query';
-import { findToursForQuery } from '@/lib/search/tour-query-match';
+import { findToursForQueryCounted } from '@/lib/search/tour-query-match';
 import { ToursForQuery, type ToursForQueryState } from '@/components/search/ToursForQuery';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { catalogCanonical, parsePage } from '@/lib/seo/catalog-paging';
@@ -18,6 +18,8 @@ import { clampPage } from '@/lib/routes/catalog-return';
 import { withCardExcerpts } from '@/lib/routes/card-excerpt';
 import { listActiveParks, type ParkLite } from '@/lib/parks/list';
 import { listLiveCategories, type CategoryLink } from '@/lib/routes/live-categories';
+import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { catalogHref } from '@/lib/routes/url-slug';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 const LIMIT = 24;
@@ -28,10 +30,13 @@ const TOURS_LIMIT = 9;
 // описание совпадали с /places дословно — две страницы соперничали за один
 // запрос, и ни одна не отвечала «маршруты» (аудит SEO 29.09, вечер).
 // Сторож: tests/unit/seo-audit-2909-evening.test.ts.
+// GSC 18–20.11: «лучшие маршруты к вулканам» — 38 показов в топ-10, 0 кликов.
+// Вулканы — первыми в title; в описании — что есть в карточках, без рейтинга «лучшие».
+// 30.11 (план 6 запросов): «лучше» — только с критерием «новичку» (лид страницы).
 const BASE_METADATA: Metadata = {
-  title: 'Маршруты по Камчатке — к вулканам, источникам и озёрам',
+  title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
   description:
-    'Маршруты по Камчатке: пешие и автомобильные пути к вулканам, термальным источникам и озёрам. Точки пути, сложность, сезон и опасности на маршруте.',
+    'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
   keywords: [
     'маршруты по Камчатке',
     'треккинг Камчатка',
@@ -42,8 +47,9 @@ const BASE_METADATA: Metadata = {
   alternates: { canonical: `${SITE}/routes` },
   openGraph: {
     images: defaultOgImages(),
-    title: 'Маршруты по Камчатке',
-    description: 'Пешие и автомобильные маршруты к вулканам, источникам и озёрам Камчатки.',
+    title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
+    description:
+      'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
     url: `${SITE}/routes`,
     siteName: 'Ведар',
     locale: 'ru_RU',
@@ -51,8 +57,9 @@ const BASE_METADATA: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Маршруты по Камчатке — к вулканам, источникам и озёрам',
-    description: 'Пешие и автомобильные маршруты к вулканам, источникам и озёрам Камчатки.',
+    title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
+    description:
+      'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
   },
 };
 
@@ -135,9 +142,10 @@ export default async function RoutesPage({ searchParams }: PageProps) {
    * список: «туров нет» и «туры не искались» — разные ответы (§4.0).
    */
   const toursPromise: Promise<ToursForQueryState | null> = q.trim()
-    ? findToursForQuery(q, TOURS_LIMIT).then(
-        (tours): ToursForQueryState => ({
+    ? findToursForQueryCounted(q, TOURS_LIMIT).then(
+        ({ tours, total }): ToursForQueryState => ({
           status: 'ok',
+          total,
           tours: tours.map(t => ({
             id: t.id,
             slug: t.slug,
@@ -210,7 +218,10 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           '@type': 'ListItem',
           position: (page - 1) * LIMIT + i + 1,
           name: it.title,
-          url: `${SITE}${it.kind === 'place' ? '/places/' : '/routes/'}${it.id}`,
+          // Адрес — ЧПУ карточки, как у /places (lib/routes/url-slug): по id
+          // карточка отвечает 308, и Google брал UUID-копию главной вместо ЧПУ
+          // из sitemap (GSC 01.12: /places/kurilskoe-ozero, visitkamchatka-kuril-lake).
+          url: `${SITE}${catalogHref(it, '/routes')}`,
         })),
       }
     : null;
@@ -220,7 +231,7 @@ export default async function RoutesPage({ searchParams }: PageProps) {
       {itemListJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: jsonLdHtml(itemListJsonLd) }}
         />
       )}
       <Suspense>

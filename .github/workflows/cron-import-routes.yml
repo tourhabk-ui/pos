@@ -1,9 +1,7 @@
 name: Import Route Passports
 
+# Расписание снято 2026-11-29 по слову владельца: новых скрейпов реестра visitkamchatka.ru (и kamchatkaland.ru) не делаем; ручной запуск оставлен.
 on:
-  schedule:
-    # 00:00 UTC — после editor (22:00) и enrich-routes (23:00)
-    - cron: '0 0 * * *'
   workflow_dispatch:
     inputs:
       batch:

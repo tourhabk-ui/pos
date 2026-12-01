@@ -46,6 +46,11 @@ vi.mock('@/lib/auth/middleware', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/middleware')>()),
   requireAuth: async () => ({ ...authAs }),
   requireOperator: async () => ({ ...authAs }),
+  // Раздел «Свои туры» кабинета гида (28.10) — от имени гида: роль сверяется
+  // как у настоящего requireRole, вход — тот же подменённый.
+  requireRole: async (_req: unknown, roles: string[]) => (roles.includes(authAs.role)
+    ? { ...authAs }
+    : (await import('next/server')).NextResponse.json({ success: false }, { status: 403 })),
   // Стирание карточки CRM по обращению (#2327, круг 10) — от имени администратора.
   requireAdmin: async () => (authAs.role === 'admin'
     ? { ...authAs }
@@ -56,6 +61,39 @@ vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   verifyAuth: async () => ({ userId: authAs.userId, role: authAs.role, email: null, isAuthenticated: true }),
 }));
+
+// Письмо, push и Telegram туриста при смене статуса продавцом тура
+// (lib/bookings/owner-status) — счётчиками: повтор того же статуса (29.10)
+// доказывается числом отправок. Письмо никуда не уходит (SMTP в тестах нет),
+// Telegram туриста не зовётся, push — настоящий (без ключей VAPID молчит).
+const touristOut = vi.hoisted(() => ({
+  mail: [] as Array<{ bookingId: string; subject: string }>,
+  tgConfirmed: [] as string[],
+  tgCancelled: [] as string[],
+  push: [] as string[],
+}));
+vi.mock('@/lib/notifications/tourist-mail', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/notifications/tourist-mail')>()),
+  sendTouristMail: async (_scope: string, bookingId: string | number, mail: { subject: string }) => {
+    touristOut.mail.push({ bookingId: String(bookingId), subject: mail.subject });
+    return 'sent' as const;
+  },
+}));
+vi.mock('@/lib/telegram/booking-notify', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/telegram/booking-notify')>()),
+  notifyTouristBookingConfirmed: (_userId: string, b: { id: string }) => { touristOut.tgConfirmed.push(String(b.id)); },
+  notifyTouristBookingCancelled: (_userId: string, b: { id: string }) => { touristOut.tgCancelled.push(String(b.id)); },
+}));
+vi.mock('@/lib/notifications/web-push', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/notifications/web-push')>();
+  return {
+    ...real,
+    sendPushToUser: (...args: Parameters<typeof real.sendPushToUser>) => {
+      touristOut.push.push(String(args[0]));
+      return real.sendPushToUser(...args);
+    },
+  };
+});
 
 const TEST_DB = 'tourist_cabinet_test';
 
@@ -343,11 +381,16 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
 
   // ── Удаление аккаунта и отзыв согласия (152-ФЗ, аудит кабинета 20.10) ──
   // Своя пара туристов: стирание необратимо, общий посев не трогаем.
+  // telegram_id уникален в users: 46 случайных из 99 999 совпадали примерно
+  // в одном прогоне из сотни (CI PR 3188, 23505 на 987078). Счётчик от
+  // случайного начала даёт разные номера внутри прогона, диапазон прежний.
+  const TG_BASE = 900000 + Math.floor(Math.random() * 90000);
+  let tgSeq = 0;
   async function freshTourist(tag: string): Promise<string> {
     const r = await pool.query<{ id: string }>(
       `INSERT INTO users (email, name, password_hash, role, phone, telegram_id)
        VALUES ($1, 'Стираемый ' || $2, 'x', 'tourist', '+79990000000', $3) RETURNING id`,
-      [`erase-${tag}@example.com`, tag, 900000 + Math.floor(Math.random() * 99999)],
+      [`erase-${tag}@example.com`, tag, TG_BASE + ++tgSeq],
     );
     return r.rows[0].id;
   }
@@ -450,10 +493,10 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     );
     const bookingId = b.rows[0].id;
     const member = await pool.query<{ id: number }>(
-      `INSERT INTO booking_group_members (booking_id, full_name, phone, passport_number, passport_encrypted,
+      `INSERT INTO booking_group_members (booking_id, full_name, phone,
          emergency_contact_name, emergency_contact_phone, dietary_restrictions, medical_notes, medical_encrypted,
          consent_given_at, mchs_reference)
-       VALUES ($1, 'Пётр Спутник', '+79990002233', '4510 654321', '\\x01'::bytea,
+       VALUES ($1, 'Пётр Спутник', '+79990002233',
          'Жена Петра', '+79990003344', 'без глютена', 'астма', '\\x02'::bytea, NOW(), 'МЧС-77') RETURNING id`,
       [bookingId],
     );
@@ -524,12 +567,12 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
       `SELECT notes, special_requests, pd_consent_ip, booking_status FROM operator_bookings WHERE id = $1`, [bookingId],
     )).rows).toEqual([{ notes: null, special_requests: null, pd_consent_ip: null, booking_status: 'completed' }]);
     const m = await pool.query(
-      `SELECT full_name, phone, passport_number, passport_encrypted, emergency_contact_name, emergency_contact_phone,
+      `SELECT full_name, phone, emergency_contact_name, emergency_contact_phone,
               dietary_restrictions, medical_notes, medical_encrypted, consent_given_at IS NOT NULL AS consent_kept, mchs_reference
          FROM booking_group_members WHERE id = $1`, [member.rows[0].id],
     );
     expect(m.rows[0]).toEqual({
-      full_name: 'Удалённый пользователь', phone: null, passport_number: null, passport_encrypted: null,
+      full_name: 'Удалённый пользователь', phone: null,
       emergency_contact_name: null, emergency_contact_phone: null, dietary_restrictions: null,
       medical_notes: null, medical_encrypted: null, consent_kept: true, mchs_reference: 'МЧС-77',
     });
@@ -591,6 +634,31 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
        VALUES ($1, 'authenticated', $2, 'Иван', 'ivan_max', NOW() + interval '1 hour')`,
       [`erase-${uid}`, maxUser],
     );
+    // Память Кузьмича о его чатах (#3433 п. 5): заметки «со слов туриста».
+    // Его Telegram, его диалог MAX и группа, где он упоминал бота (ревью
+    // #3454), — стираются; чужой чат и группа, где он не писал, — нет.
+    const group = -(1_000_000_000_000 + Math.floor(Math.random() * 999_999));
+    await pool.query(
+      `INSERT INTO tg_conversations (chat_id, mode, role, content, user_id, user_name, platform) VALUES
+         ($1, 'tourist', 'user', 'едем 12 июля, нас четверо', $2, 'Иван', 'telegram'),
+         ($3, 'tourist', 'user', 'другая группа', $4, 'Пётр', 'telegram')`,
+      [group, tg, group - 1, tg + 1],
+    );
+    const { botMemKey } = await import('@/lib/kuzmich/core');
+    const memKeys = [botMemKey(tg, 'tg'), botMemKey(maxChat, 'max'), botMemKey(group, 'tg'), botMemKey(tg + 1, 'tg'), botMemKey(group - 1, 'tg')];
+    for (const key of memKeys) {
+      const { rows: [mem] } = await pool.query<{ id: string }>(
+        `INSERT INTO agent_memory (agent_id, memory_type, key, value, memory_tier, tags)
+         VALUES ('kuzmich', 'user_pref', $1, '{"ai_notes":"едем 12 июля, группа 4"}'::jsonb, 1, ARRAY['bot_memory'])
+         RETURNING id::text AS id`,
+        [key],
+      );
+      await pool.query(
+        `INSERT INTO agent_memory_edits (memory_id, agent_id, old_value, new_value, edited_by)
+         VALUES ($1, 'kuzmich', '{}'::jsonb, '{"ai_notes":"едем 12 июля"}'::jsonb, 'kuzmich')`,
+        [mem.id],
+      );
+    }
 
     const ok = await callDelete(uid, { confirm: true, phrase: 'УДАЛИТЬ' });
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
@@ -600,10 +668,40 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
       [tg, maxChat, tg + 1, maxChat + 1],
     );
     expect(left.rows.map((r) => r.content)).toEqual(['чужой в MAX', 'чужой вопрос']);
+    expect((await pool.query(
+      `SELECT key FROM agent_memory WHERE agent_id = 'kuzmich' AND key = ANY($1)`, [memKeys],
+    )).rows.map((r) => r.key).sort()).toEqual([memKeys[3], memKeys[4]].sort());
+    expect((await pool.query(
+      `SELECT COUNT(*)::int AS n FROM agent_memory_edits e JOIN agent_memory m ON m.id = e.memory_id WHERE m.key = ANY($1)`, [memKeys],
+    )).rows[0].n).toBe(2);
     expect((await pool.query(`SELECT 1 FROM max_login_sessions WHERE nonce = $1`, [`erase-${uid}`])).rows).toHaveLength(0);
     expect((await pool.query(
       `SELECT telegram_id, telegram_chat_id, max_user_id FROM users WHERE id = $1`, [uid],
     )).rows).toEqual([{ telegram_id: null, telegram_chat_id: null, max_user_id: null }]);
+  });
+
+  it('память Кузьмича о чате: старше 180 дней в ответ не идёт и удаляется, свежая — на месте (#3433 п. 5)', async () => {
+    // Слово владельца 16.11 «180 дней»: заметки с датами прошлогодней поездки
+    // читались в каждом ответе. Срок — по updated_at.
+    const { botMemKey, loadBotMemory, pruneStaleBotMemory, BOT_MEMORY_DAYS } = await import('@/lib/kuzmich/core');
+    expect(BOT_MEMORY_DAYS).toBe(180);
+    const fresh = 990000 + Math.floor(Math.random() * 9999);
+    const stale = fresh + 1;
+    for (const [chat, days] of [[fresh, 179], [stale, 181]] as const) {
+      await pool.query(
+        `INSERT INTO agent_memory (agent_id, memory_type, key, value, memory_tier, tags, updated_at)
+         VALUES ('kuzmich', 'user_pref', $1, $2::jsonb, 1, ARRAY['bot_memory'], NOW() - make_interval(days => $3))`,
+        [botMemKey(chat, 'tg'), JSON.stringify({ activities: [], locations: [], travel_style: null, budget_level: null, ai_notes: `чат ${chat}`, messages_count: 3 }), days],
+      );
+    }
+    expect((await loadBotMemory(fresh, 'tg'))?.ai_notes).toBe(`чат ${fresh}`);
+    expect(await loadBotMemory(stale, 'tg')).toBeNull();
+
+    expect(await pruneStaleBotMemory()).toBeGreaterThanOrEqual(1);
+    const keys = (await pool.query<{ key: string }>(
+      `SELECT key FROM agent_memory WHERE key = ANY($1)`, [[botMemKey(fresh, 'tg'), botMemKey(stale, 'tg')]],
+    )).rows.map((r) => r.key);
+    expect(keys).toEqual([botMemKey(fresh, 'tg')]);
   });
 
   it('удаление: веб-чат и Telegram в chat_sessions, спутники и точка регистрации, текст обращений и SOS стираются; чужое — нет (#2327, третий круг)', async () => {
@@ -1034,6 +1132,46 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     expect(ok.json.kept?.map((k) => k.category)).toContain(ERASE_STEP_LEAVES['partners.channels'].category);
   });
 
+  it('удаление: запись регистрации его карточки партнёра в audit_log теряет почту, ИНН и IP сразу; роль и согласия остаются; чужие записи не тронуты (слово владельца 16.11 «1»)', async () => {
+    const uid = await freshTourist('auditreg');
+    const mine = await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+       VALUES ('Скрытая карточка аудита', 'operator', '{}', FALSE, FALSE, 'erase-audit-reg', $1) RETURNING id`,
+      [uid],
+    );
+    const theirs = await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug)
+       VALUES ('Чужая карточка аудита', 'operator', '{}', FALSE, FALSE, 'erase-audit-other') RETURNING id`,
+    );
+    const reg = (email: string, inn: string) =>
+      JSON.stringify({ email, inn, roles: ['operator'], consents: { pd: true } });
+    const rows = await pool.query<{ id: string }>(
+      `INSERT INTO audit_log (entity_type, entity_id, action, data, ip_address, user_agent, created_at) VALUES
+         ('partner', $1, 'register', $3::jsonb, '203.0.113.5', 'UA-reg', NOW()),
+         ('partner', $2, 'register', $4::jsonb, '203.0.113.7', 'UA-other', NOW()),
+         ('user', $5, 'role_switch', '{"from":"tourist","to":"operator"}'::jsonb, '203.0.113.6', 'UA-sw', NOW()),
+         ('user', $6, 'role_switch', '{"from":"tourist","to":"guide"}'::jsonb, '203.0.113.8', 'UA-sw2', NOW())
+       RETURNING id`,
+      [mine.rows[0].id, theirs.rows[0].id, reg('erase-auditreg@example.com', '410101010101'),
+        reg('other-partner@example.com', '410202020202'), uid, otherUserId],
+    );
+    const ok = await callDelete(uid, { confirm: true, phrase: 'УДАЛИТЬ' });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+
+    const after = await pool.query<{ id: string; data: Record<string, unknown>; ip: string | null; ua: string | null }>(
+      `SELECT id::text AS id, data, ip_address AS ip, user_agent AS ua FROM audit_log WHERE id = ANY($1::uuid[])`,
+      [rows.rows.map((r) => r.id)],
+    );
+    const byId = new Map(after.rows.map((r) => [r.id, r]));
+    const [myReg, otherReg, mySwitch, otherSwitch] = rows.rows.map((r) => byId.get(r.id));
+    expect(myReg).toMatchObject({ data: { roles: ['operator'], consents: { pd: true } }, ip: null, ua: null });
+    expect(myReg?.data).not.toHaveProperty('email');
+    expect(myReg?.data).not.toHaveProperty('inn');
+    expect(otherReg).toMatchObject({ data: { email: 'other-partner@example.com', inn: '410202020202' }, ip: '203.0.113.7', ua: 'UA-other' });
+    expect(mySwitch).toMatchObject({ data: { from: 'tourist', to: 'operator' }, ip: null, ua: null });
+    expect(otherSwitch).toMatchObject({ ip: '203.0.113.8', ua: 'UA-sw2' });
+  });
+
   it('удаление: карточка CRM из брони Telegram до привязки — его: имя и телефон стираются; две карточки у одного партнёра не роняют удаление (#2327, четвёртый круг)', async () => {
     // Ревью: бронь из Telegram стиралась, а карточка клиента, которую из неё
     // завела CRM (user_id пуст, имя и телефон из брони), оставалась целой —
@@ -1224,7 +1362,8 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     expect((await pool.query(`SELECT cancellation_reason FROM operator_bookings WHERE id = $1`, [silent])).rows)
       .toEqual([{ cancellation_reason: null }]);
     const after = await pool.query<{ payload: Record<string, unknown> }>(`SELECT payload FROM crm_events WHERE id = $1`, [ev.rows[0].id]);
-    expect(after.rows[0].payload).toEqual({ from: 'confirmed', to: 'cancelled' });
+    // Канал смены (29.10) — не ПД и остаётся; причина отмены стирается.
+    expect(after.rows[0].payload).toEqual({ from: 'confirmed', to: 'cancelled', via: 'site' });
     expect((await pool.query(`SELECT title, payload FROM crm_events WHERE id = $1`, [confirmEv])).rows)
       .toEqual([{ title: 'Бронь тура: ждёт ответа → подтверждена', payload: { from: 'new', to: 'confirmed' } }]);
     expect((await pool.query(`SELECT decline_reason FROM transfer_seat_bookings WHERE id = $1`, [seat])).rows)
@@ -1235,6 +1374,1247 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     expect(ok.json.unchecked).toEqual([]);
     expect(ok.json.message).toMatch(/^Аккаунт удалён, персональные данные стёрты\./);
   });
+
+  it('гид со своими турами: «Свои туры» — его брони с контактами, подтверждение и отмена тем же правилом, что у оператора; чужая бронь — 404; даты — только в сезон своего тура (28.10)', async () => {
+    // Гид продаёт авторские туры со своей карточки (1338), а кабинет броней
+    // оператора его не пускает (категория не operator). Раздел гида зовёт то же
+    // правило (lib/bookings/owner-status) — здесь настоящими дверями.
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('own-guide@example.com', 'Гид своих туров', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+       VALUES ('Гид своих туров', 'guide', '{}', TRUE, TRUE, 'own-guide', $1) RETURNING id`, [guideUser],
+    )).rows[0].id;
+    const guideTour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, season_start, season_end)
+       VALUES ($1, 'Авторский тур гида', 15000, 4, TRUE, TRUE, CURRENT_DATE + 5, CURRENT_DATE + 40) RETURNING id`, [guide],
+    )).rows[0].id;
+    const otherOp = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug)
+       VALUES ('Чужой оператор', 'operator', '{}', TRUE, TRUE, 'own-guide-foreign') RETURNING id`,
+    )).rows[0].id;
+    const foreignTour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+       VALUES ($1, 'Тур чужого оператора', 9000, 10, TRUE, TRUE) RETURNING id`, [otherOp],
+    )).rows[0].id;
+    const tourist = await freshTourist('own-guide');
+    const mine = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, user_id, tourist_name, tourist_phone, booking_status)
+       VALUES ($1, CURRENT_DATE + 12, 2, $2, 'Пётр', '+79990001122', 'new') RETURNING id`, [guideTour, tourist],
+    )).rows[0].id;
+    const foreign = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, user_id, tourist_name, booking_status)
+       VALUES ($1, CURRENT_DATE + 12, 1, $2, 'Чужой турист', 'new') RETURNING id`, [foreignTour, tourist],
+    )).rows[0].id;
+    const statusOf = async (id: string) => (await pool.query<{ booking_status: string; cancellation_reason: string | null }>(
+      `SELECT booking_status, cancellation_reason FROM operator_bookings WHERE id = $1`, [id],
+    )).rows[0];
+
+    const { NextRequest } = await import('next/server');
+    authAs.userId = guideUser;
+    authAs.role = 'guide';
+    try {
+      const { GET } = await import('@/app/api/guide/own/route');
+      const own = await GET(new NextRequest('http://localhost/api/guide/own') as unknown as NextRequest);
+      const body = await own.json() as { data: { tours: Array<{ title: string; open_dates: number }>; bookings: Array<Record<string, unknown>>; leads: unknown[] } };
+      expect(own.status, JSON.stringify(body)).toBe(200);
+      expect(body.data.tours.map((t) => t.title)).toEqual(['Авторский тур гида']);
+      // Только его бронь — с контактами туриста, как у оператора в кабинете.
+      expect(body.data.bookings.map((b) => b.id)).toEqual([String(mine)]);
+      expect(body.data.bookings[0]).toMatchObject({ tourist_name: 'Пётр', tourist_phone: '+79990001122', booking_status: 'new', participants: 2 });
+      expect(body.data.leads).toEqual([]);
+
+      const { PATCH } = await import('@/app/api/guide/own/bookings/[id]/route');
+      const patch = (id: string, payload: Record<string, unknown>) => PATCH(
+        new NextRequest(`http://localhost/api/guide/own/bookings/${id}`, {
+          method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+        }) as unknown as NextRequest,
+        { params: Promise.resolve({ id: String(id) }) },
+      );
+
+      // Чужая бронь — «не найдена среди ваших», и она не тронута.
+      expect((await patch(foreign, { booking_status: 'confirmed' })).status).toBe(404);
+      expect((await statusOf(foreign)).booking_status).toBe('new');
+
+      const confirmed = await patch(mine, { booking_status: 'confirmed' });
+      expect(confirmed.status, JSON.stringify(await confirmed.clone().json())).toBe(200);
+      expect((await statusOf(mine)).booking_status).toBe('confirmed');
+
+      // Отмена без причины не принимается: её получит турист.
+      expect((await patch(mine, { booking_status: 'cancelled' })).status).toBe(400);
+      expect((await statusOf(mine)).booking_status).toBe('confirmed');
+      const cancelled = await patch(mine, { booking_status: 'cancelled', cancellation_reason: 'Закрыт подъезд к вулкану' });
+      expect(cancelled.status, JSON.stringify(await cancelled.clone().json())).toBe(200);
+      expect(await statusOf(mine)).toEqual({ booking_status: 'cancelled', cancellation_reason: 'Закрыт подъезд к вулкану' });
+      // Из отменённой обратно не перевести — правило оператора отвечает 409.
+      expect((await patch(mine, { booking_status: 'confirmed' })).status).toBe(409);
+      expect((await statusOf(mine)).booking_status).toBe('cancelled');
+
+      // Даты: только своего тура и только в его сезон.
+      const { POST } = await import('@/app/api/guide/own/dates/route');
+      const open = (payload: Record<string, unknown>) => POST(new NextRequest('http://localhost/api/guide/own/dates', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+      }) as unknown as NextRequest);
+      const d = (await pool.query<{ a: string; b: string; c: string; e: string }>(
+        `SELECT (CURRENT_DATE + 10)::text AS a, (CURRENT_DATE + 12)::text AS b,
+                (CURRENT_DATE + 50)::text AS c, (CURRENT_DATE + 51)::text AS e`,
+      )).rows[0];
+      const inSeason = await open({ tourId: String(guideTour), startDate: d.a, endDate: d.b, slots: 4 });
+      expect(inSeason.status).toBe(200);
+      expect((await inSeason.json()).message).toBe('Открыто дат: 3');
+      const outOfSeason = await open({ tourId: String(guideTour), startDate: d.c, endDate: d.e, slots: 4 });
+      // Сезон называется из самой строки тура, а не литералом: даты заведены от
+      // CURRENT_DATE, и вписанный в тест день назавтра разошёлся бы с ними сам.
+      const season = (await pool.query<{ s: string; e: string }>(
+        `SELECT to_char(season_start, 'DD.MM.YYYY') AS s, to_char(season_end, 'DD.MM.YYYY') AS e
+         FROM operator_tours WHERE id = $1`, [guideTour],
+      )).rows[0];
+      expect((await outOfSeason.json()).message).toBe(`Открыто дат: 0, не открыто 2 вне сезона тура (${season.s} — ${season.e}): расширьте сезон кнопкой «Править» у тура и откройте эти даты снова`);
+      expect((await open({ tourId: String(foreignTour), startDate: d.a, endDate: d.a, slots: 4 })).status).toBe(404);
+      expect((await pool.query(
+        `SELECT date::text AS date, available_slots, booked_slots FROM tour_availability WHERE operator_tour_id = $1 ORDER BY date`, [guideTour],
+      )).rows).toEqual([
+        { date: d.a, available_slots: 4, booked_slots: 0 },
+        expect.objectContaining({ available_slots: 4, booked_slots: 0 }),
+        { date: d.b, available_slots: 4, booked_slots: 0 },
+      ]);
+      expect((await pool.query(`SELECT count(*)::int AS n FROM tour_availability WHERE operator_tour_id = $1`, [foreignTour])).rows[0].n).toBe(0);
+
+      // Личные сообщения гиду ведут в «Свои туры»: категорию приносит тот же
+      // запрос, что и адрес (lib/partners/reach → lib/partners/cabinet-links).
+      const { reachForPartner } = await import('@/lib/partners/reach');
+      expect((await reachForPartner(guide))?.category).toBe('guide');
+      expect((await reachForPartner(otherOp))?.category).toBe('operator');
+    } finally {
+      authAs.userId = userId;
+      authAs.role = 'tourist';
+    }
+  });
+
+  it('гид: «Входящие» и «Свои туры» — одна карточка и одни брони: каждая ждущая бронь «Входящих» есть там, куда ведёт ссылка ответа, и давняя неподтверждённая тоже (29.10)', async () => {
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('one-card-guide@example.com', 'Гид одной карточки', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    const older = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, user_id) VALUES ('Гид, карточка', 'guide', '{}', $1) RETURNING id`,
+      [guideUser],
+    )).rows[0].id;
+    // Вторую карточку гида тому же человеку база не примет
+    // (idx_partners_user_category): «Свои туры» (getGuidePartnerId) и CRM
+    // (partnerContextFor) не могут взять разные карточки.
+    await expect(pool.query(
+      `INSERT INTO partners (name, category, contact, user_id) VALUES ('Гид, вторая карточка', 'guide', '{}', $1)`, [guideUser],
+    )).rejects.toMatchObject({ code: '23505' });
+    const tour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+       VALUES ($1, 'Тур гида одной карточки', 12000, 6, TRUE, TRUE) RETURNING id`, [older],
+    )).rows[0].id;
+    const tourist = await freshTourist('one-card');
+    const booking = async (date: string, status: string) => (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, user_id, tourist_name, booking_status)
+       VALUES ($1, CURRENT_DATE + $2::int, 2, $3, 'Турист гида', $4) RETURNING id::text`, [tour, date, tourist, status],
+    )).rows[0].id;
+    const fresh = await booking('7', 'new');
+    const stale = await booking('-45', 'new');      // давняя, так и не подтверждённая
+    const old = await booking('-45', 'completed');  // давняя и закрытая — ответа не ждёт
+
+    const { getGuidePartnerId } = await import('@/lib/auth/guide-helpers');
+    const { partnerContextFor } = await import('@/lib/crm/partner-context');
+    const { loadInbox } = await import('@/lib/crm/inbox');
+    const { inboxActionFor } = await import('@/lib/crm/inbox-kinds');
+    // Раздел «Свои туры» и CRM («Входящие», чат) выбирают одну карточку.
+    expect(await getGuidePartnerId(guideUser)).toBe(older);
+    expect(await partnerContextFor(guideUser, 'guide')).toMatchObject({ outcome: 'ok', partnerId: older });
+
+    const inbox = await loadInbox(older, 'guide', guideUser, { unreadChat: async () => 0 });
+    expect(inbox.failed).toEqual([]);
+    const waiting = inbox.items.filter((i) => i.kind === 'operator_booking').map((i) => i.id).sort();
+    expect(waiting).toEqual([fresh, stale].sort());
+    expect(inboxActionFor('guide', 'operator_booking').href).toBe('/hub/guide/own');
+
+    const { NextRequest } = await import('next/server');
+    authAs.userId = guideUser;
+    authAs.role = 'guide';
+    try {
+      const { GET } = await import('@/app/api/guide/own/route');
+      const res = await GET(new NextRequest('http://localhost/api/guide/own') as unknown as NextRequest);
+      const body = await res.json() as { data: { bookings: Array<{ id: string }> } };
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      const own = body.data.bookings.map((b) => b.id);
+      // Ссылка ответа ведёт сюда — значит каждая ждущая бронь здесь есть.
+      for (const id of waiting) expect(own, `бронь ${id} из «Входящих»`).toContain(id);
+      expect(own).not.toContain(old);
+    } finally {
+      authAs.userId = userId;
+      authAs.role = 'tourist';
+    }
+  });
+
+  it('гид в мессенджере (29.10): привязка узнаёт продавца своих туров тем же запросом, что пишет чат; «Брони» в Telegram — без имени и телефона, в MAX — с ними', async () => {
+    const { bindPartnerChannel, boundMenuRow } = await import('@/lib/partners/bind-channel');
+    const { guideBookingsScreen, guideToursScreen } = await import('@/lib/guides/chat-screens');
+    const guide = async (name: string) => (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact) VALUES ($1, 'guide', '{}') RETURNING id`, [name],
+    )).rows[0].id;
+    const seller = await guide('Гид-продавец в мессенджере');
+    const team = await guide('Гид команды в мессенджере');
+    const gone = await guide('Гид с удалённым туром в мессенджере');
+    await pool.query(`UPDATE partners SET guide_operator_id = $2 WHERE id = $1`, [team, operatorId]);
+    // Черновик — тоже его тур; удалённый — нет.
+    const draft = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+       VALUES ($1, 'Черновик гида <в чате>', 9000, 6, TRUE, FALSE) RETURNING id`, [seller],
+    )).rows[0].id;
+    await pool.query(
+      `INSERT INTO operator_tours (operator_id, title, base_price, deleted_at) VALUES ($1, 'Удалённый тур гида в чате', 9000, NOW())`, [gone],
+    );
+    const b = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, tourist_name, tourist_phone, tourist_email, special_requests, booking_status)
+       VALUES ($1, CURRENT_DATE + 3, 2, 'Турист мессенджера', '+70000000088', 'pd-msgr@example.com', 'пожелание туриста', 'new')
+       RETURNING id::text`, [draft],
+    )).rows[0].id;
+
+    const boundSeller = await bindPartnerChannel(seller, 'max', 929_001, 929_001);
+    expect(boundSeller).toMatchObject({ ok: true, partnerId: seller, category: 'guide', sellsTours: true, cabinetOf: null });
+    // Кабинет в чате (30.10): вкладки одни у всех; «Брони» и «Мои туры» гида со своими турами — в «Ещё».
+    expect(boundMenuRow(boundSeller)?.map((x) => x.payload)).toEqual(['rm:gd:td', 'rm:gd:in', 'rm:gd:cl', 'rm:gd:mn']);
+    for (const [id, chat] of [[team, 929_002], [gone, 929_003]] as const) {
+      const r = await bindPartnerChannel(id, 'telegram', chat, null);
+      expect(r).toMatchObject({ ok: true, partnerId: id, sellsTours: false });
+      expect(boundMenuRow(r)?.map((x) => x.payload)).toEqual(['rm:gd:td', 'rm:gd:in', 'rm:gd:cl', 'rm:gd:mn']);
+    }
+    // Чат записан туда, откуда его читают доставка и findPartnerByChat.
+    expect((await pool.query(`SELECT max_chat_id::text AS c FROM partners WHERE id = $1`, [seller])).rows[0].c).toBe('929001');
+
+    const tg = await guideBookingsScreen(seller, 'telegram', Date.now());
+    expect(tg.pd).toBe(false);
+    expect(tg.text).toContain(`№${b}`);
+    expect(tg.text).toContain('Черновик гида &lt;в чате&gt;');
+    expect(tg.text).not.toMatch(/Турист мессенджера|70000000088|pd-msgr|пожелание туриста/);
+    const mx = await guideBookingsScreen(seller, 'max', Date.now());
+    expect(mx.pd).toBe(true);
+    expect(mx.text).toContain('Турист мессенджера, +70000000088');
+    expect(mx.text).not.toMatch(/pd-msgr|пожелание туриста/);
+    // Туры — те же, что раздел «Свои туры»: черновик назван черновиком.
+    expect(await guideToursScreen(seller)).toContain('Черновик гида &lt;в чате&gt; — Черновик — туристы не видят');
+    expect(await guideToursScreen(team)).toContain('Своих туров в кабинете нет');
+  });
+
+  it('заявка своего тура: гид отмечает ответ одним правилом с оператором — событие в ленте один раз, повтор «уже»; чужая и ничейная — 404 и не тронуты; дверь оператора ничейную занимает, как раньше; своя проба владельца — не заявка (29.10)', async () => {
+    // До 29.10 заявку гида можно было только прочитать: дверь заявок
+    // (/api/leads/[id]) пускала одного оператора, и во «Входящие» гида
+    // заявку класть было нельзя. Правило смены теперь одно
+    // (lib/leads/owner-lead-status), скоуп у двери свой.
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('lead-guide@example.com', 'Гид заявок', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+       VALUES ('Гид заявок', 'guide', '{}', TRUE, TRUE, 'lead-guide', $1) RETURNING id`, [guideUser],
+    )).rows[0].id;
+    const opUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('lead-op@example.com', 'Оператор заявок', 'x', 'operator') RETURNING id`,
+    )).rows[0].id;
+    const op = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+       VALUES ('Оператор заявок', 'operator', '{}', TRUE, TRUE, 'lead-op', $1) RETURNING id`, [opUser],
+    )).rows[0].id;
+    const lead = async (operatorId: string | null, phone: string, isSelf = false) => (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id, is_self, desired_dates, group_size)
+       VALUES ('Турист заявки', $2, 'Хотим на вулкан', 'new', $1, $3, 'конец июля', 2) RETURNING id::text AS id`,
+      [operatorId, phone, isSelf],
+    )).rows[0].id;
+    const mine = await lead(guide, '+79990100001');
+    const selfProbe = await lead(guide, '+79990100002', true);
+    const foreign = await lead(op, '+79990100003');
+    const unowned = await lead(null, '+79990100004');
+    const row = async (id: string) => (await pool.query<{ status: string; operator_id: string | null; updated_at: string }>(
+      `SELECT status, operator_id::text AS operator_id, updated_at::text AS updated_at FROM leads WHERE id = $1`, [id],
+    )).rows[0];
+    const events = async (id: string) => (await pool.query<{ partner_id: string; actor_kind: string; actor_user_id: string | null; from: string; to: string; via: string }>(
+      `SELECT partner_id::text AS partner_id, actor_kind, actor_user_id::text AS actor_user_id,
+              payload->>'from' AS from, payload->>'to' AS to, payload->>'via' AS via
+         FROM crm_events WHERE source_kind = 'lead' AND source_id = $1 AND kind = 'status_change' ORDER BY id`, [id],
+    )).rows;
+
+    const { NextRequest } = await import('next/server');
+    const guidePatch = async (id: string, body: unknown) => {
+      authAs.userId = guideUser;
+      authAs.role = 'guide';
+      try {
+        const { PATCH } = await import('@/app/api/guide/own/leads/[id]/route');
+        const res = await PATCH(new NextRequest(`http://localhost/api/guide/own/leads/${id}`, {
+          method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        }) as unknown as NextRequest, { params: Promise.resolve({ id }) });
+        return { status: res.status, json: await res.json() as { changed?: boolean; data?: { id: string; status: string }; error?: string } };
+      } finally {
+        authAs.userId = userId;
+        authAs.role = 'tourist';
+      }
+    };
+    const opPatch = async (id: string, body: unknown) => {
+      authAs.userId = opUser;
+      authAs.role = 'operator';
+      try {
+        const { PATCH } = await import('@/app/api/leads/[id]/route');
+        const res = await PATCH(new NextRequest(`http://localhost/api/leads/${id}`, {
+          method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        }) as unknown as NextRequest, { params: Promise.resolve({ id }) });
+        return { status: res.status, json: await res.json() as { changed?: boolean; lead?: { status: string }; error?: string } };
+      } finally {
+        authAs.userId = userId;
+        authAs.role = 'tourist';
+      }
+    };
+
+    // «Свои туры» и «Входящие» — одни заявки: своя проба владельца не заявка,
+    // чужая и ничейная не его; ссылка ответа ведёт туда, где заявка есть.
+    authAs.userId = guideUser;
+    authAs.role = 'guide';
+    let ownLeads: string[];
+    try {
+      const { GET } = await import('@/app/api/guide/own/route');
+      const res = await GET(new NextRequest('http://localhost/api/guide/own') as unknown as NextRequest);
+      const body = await res.json() as { data: { leads: Array<{ id: string }> } };
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      ownLeads = body.data.leads.map((l) => l.id);
+    } finally {
+      authAs.userId = userId;
+      authAs.role = 'tourist';
+    }
+    expect(ownLeads).toEqual([mine]);
+    const { loadInbox } = await import('@/lib/crm/inbox');
+    const { inboxActionFor } = await import('@/lib/crm/inbox-kinds');
+    const before = await loadInbox(guide, 'guide', guideUser, { unreadChat: async () => 0 });
+    expect(before.failed).toEqual([]);
+    expect(before.items.filter((i) => i.kind === 'lead').map((i) => i.id)).toEqual([mine]);
+    expect(inboxActionFor('guide', 'lead').href).toBe('/hub/guide/own');
+
+    // Чужая и ничейная — «не найдена среди ваших», и ни одна не тронута:
+    // ничейную гид не занимает.
+    for (const id of [foreign, unowned]) {
+      expect((await guidePatch(id, { status: 'contacted' })).status, id).toBe(404);
+    }
+    expect(await row(foreign)).toMatchObject({ status: 'new', operator_id: op });
+    expect(await row(unowned)).toMatchObject({ status: 'new', operator_id: null });
+    // Статусы конвейера платформы гиду не ставятся; номер — только uuid.
+    expect((await guidePatch(mine, { status: 'ai_qualified' })).status).toBe(400);
+    expect((await guidePatch('not-a-uuid', { status: 'contacted' })).status).toBe(400);
+    expect((await row(mine)).status).toBe('new');
+
+    // Своя: отметка записана, событие в ленте — одно, от гида, с каналом.
+    const first = await guidePatch(mine, { status: 'contacted' });
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    expect(first.json).toMatchObject({ changed: true, data: { id: mine, status: 'contacted' } });
+    const afterFirst = await row(mine);
+    expect(afterFirst).toMatchObject({ status: 'contacted', operator_id: guide });
+    expect(await events(mine)).toEqual([
+      { partner_id: guide, actor_kind: 'partner_user', actor_user_id: guideUser, from: 'new', to: 'contacted', via: 'site' },
+    ]);
+    // Повтор — «уже»: второго события нет, время правки прежнее.
+    const again = await guidePatch(mine, { status: 'contacted' });
+    expect(again.status).toBe(200);
+    expect(again.json.changed).toBe(false);
+    expect(await row(mine)).toEqual(afterFirst);
+    expect(await events(mine)).toHaveLength(1);
+    // Ответ снял заявку из «Входящих».
+    const after = await loadInbox(guide, 'guide', guideUser, { unreadChat: async () => 0 });
+    expect(after.items.filter((i) => i.kind === 'lead')).toEqual([]);
+
+    // Дверь оператора — как раньше: ничейную занимает первым действием,
+    // заявку гида не видит.
+    const claimed = await opPatch(unowned, { status: 'contacted' });
+    expect(claimed.status, JSON.stringify(claimed.json)).toBe(200);
+    expect(claimed.json).toMatchObject({ changed: true, lead: { status: 'contacted' } });
+    expect(await row(unowned)).toMatchObject({ status: 'contacted', operator_id: op });
+    expect(await events(unowned)).toEqual([
+      { partner_id: op, actor_kind: 'partner_user', actor_user_id: opUser, from: 'new', to: 'contacted', via: 'site' },
+    ]);
+    // «Отказ» продавец ставит только с причиной (этап 3а) — и с ней чужая заявка «не найдена», как раньше.
+    expect((await opPatch(mine, { status: 'lost' })).status).toBe(422);
+    expect((await opPatch(mine, { status: 'lost', lostReason: 'seats' })).status).toBe(404);
+    expect((await row(mine)).status).toBe('contacted');
+    // Заметка без статуса — пишется, события смены нет.
+    const note = await opPatch(foreign, { notes: 'перезвонить в среду' });
+    expect(note.status).toBe(200);
+    expect(note.json.changed).toBe(false);
+    expect((await pool.query<{ notes: string }>(`SELECT notes FROM leads WHERE id = $1`, [foreign])).rows[0].notes).toBe('перезвонить в среду');
+    expect(await events(foreign)).toEqual([]);
+
+    // Гид закрывает свою заявку «Отказ» — дверь, поток и запись вместе (этап 3а):
+    // без причины не принимается; причина на стороне клиента записана в заявку и журнал,
+    // а человеку ничего не уходит — и гиду так и сказано.
+    expect((await guidePatch(mine, { status: 'lost' })).status).toBe(422);
+    expect((await row(mine)).status).toBe('contacted');
+    const closedByGuide = await guidePatch(mine, { status: 'lost', lostReason: 'client_declined' });
+    expect(closedByGuide.status, JSON.stringify(closedByGuide.json)).toBe(200);
+    expect(closedByGuide.json).toMatchObject({ changed: true, data: { id: mine, status: 'lost' } });
+    expect((closedByGuide.json as { tourist?: string | null }).tourist).toMatch(/^Туристу ничего не отправлено: причина на стороне клиента/);
+    const closedRow = (await pool.query<{ status: string; lost_reason: string | null }>(
+      `SELECT status, lost_reason FROM leads WHERE id = $1`, [mine],
+    )).rows[0];
+    expect(closedRow).toEqual({ status: 'lost', lost_reason: 'client_declined' });
+    const journal = await pool.query<{ actor: string; details: Record<string, unknown> }>(
+      `SELECT actor, details FROM lead_activity_log WHERE lead_id = $1 AND action = 'seller_closed'`, [mine],
+    );
+    expect(journal.rows).toEqual([{ actor: 'partner', details: { reason: 'client_declined', via: 'site', from: 'contacted' } }]);
+    expect((await pool.query(`SELECT 1 FROM answer_notices WHERE lead_id = $1::uuid`, [mine])).rowCount).toBe(0);
+    // Чужая заявка этой дверью не закрылась и сообщения по ней нет.
+    expect((await pool.query(`SELECT 1 FROM answer_notices WHERE lead_id = ANY($1::uuid[])`, [[foreign, unowned]])).rowCount).toBe(0);
+  });
+
+  it('заявка без адресата — только допущенному кабинету (14.11): список, карточка, предложение и смена статуса; допуск читается из базы при каждом входе', async () => {
+    // До 14.11 заявки без адресата с именем и телефоном читал любой вошедший с
+    // ролью оператора: роль и карточку партнёра даёт обычная регистрация
+    // (is_public = FALSE). Допуск — partners.is_public, его ставит администратор.
+    // Перепись доступа (lib/leads/unowned-access-census) — настоящими запросами:
+    // снимок до посева и после; судим приросты, в базе есть аккаунты соседних сцен.
+    const { runUnownedAccessCensus } = await import('@/lib/leads/unowned-access-census');
+    const censusBefore = await runUnownedAccessCensus();
+    const mkUser = async (email: string) => (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ($1, 'Кабинет', 'x', 'operator') RETURNING id`, [email],
+    )).rows[0].id;
+    const mkCard = async (userId_: string, slug: string, isPublic: boolean) => (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+       VALUES ($2, 'operator', '{}', FALSE, $3, $2, $1) RETURNING id`, [userId_, slug, isPublic],
+    )).rows[0].id;
+    const newcomerUser = await mkUser('pool-newcomer@example.com');
+    const newcomer = await mkCard(newcomerUser, 'pool-newcomer', false);
+    const shownUser = await mkUser('pool-shown@example.com');
+    const shown = await mkCard(shownUser, 'pool-shown', true);
+    const noCardUser = await mkUser('pool-nocard@example.com');
+    const mkLead = async (name: string, phone: string, operatorId: string | null) => (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id) VALUES ($1, $2, 'Подберите тур', 'new', $3) RETURNING id::text AS id`,
+      [name, phone, operatorId],
+    )).rows[0].id;
+    const free = await mkLead('Пул Ничья', '+79990140001', null);
+    const ofNewcomer = await mkLead('Пул Новичку', '+79990140002', newcomer);
+    const ofShown = await mkLead('Пул Витрине', '+79990140003', shown);
+    const mine = [free, ofNewcomer, ofShown];
+    // Вторая карточка не на витрине, без аккаунта, со своей заявкой: счёт заявок
+    // «у карточек не на витрине» не должен совпадать со счётом у карточек на витрине.
+    const silent = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug)
+       VALUES ('pool-silent', 'operator', '{}', FALSE, FALSE, 'pool-silent') RETURNING id`,
+    )).rows[0].id;
+    await mkLead('Пул Молчащей', '+79990140005', silent);
+
+    // Три аккаунта: один на витрине, один с карточкой не на витрине, один без
+    // карточки; одна заявка без адресата и две — у двух карточек не на витрине.
+    const censusAfter = await runUnownedAccessCensus();
+    const grew = (pick: (c: typeof censusAfter) => number) => pick(censusAfter) - pick(censusBefore);
+    expect(grew((c) => c.accounts.accounts_total)).toBe(3);
+    expect(grew((c) => c.accounts.admitted)).toBe(1);
+    expect(grew((c) => c.accounts.own_card_not_shown)).toBe(1);
+    expect(grew((c) => c.accounts.team_card_not_shown)).toBe(0);
+    expect(grew((c) => c.accounts.no_card)).toBe(1);
+    expect(grew((c) => c.accounts.closed_now)).toBe(2);
+    expect(grew((c) => c.accounts.closed_registered_90d)).toBe(2);
+    expect(grew((c) => c.unowned_leads.unowned_total)).toBe(1);
+    expect(grew((c) => c.unowned_leads.unowned_30d)).toBe(1);
+    expect(grew((c) => c.unowned_leads.leads_total)).toBe(4);
+    expect(grew((c) => c.held_by_not_shown_cards.leads)).toBe(2);
+    expect(grew((c) => c.held_by_not_shown_cards.cards)).toBe(2);
+    // На умолчании колонки стоит допуск: два пути создания карточки её не называют.
+    // Миграция, которая сделает умолчанием TRUE, откроет заявки без адресата всем новым карточкам.
+    expect(censusAfter.new_card_default).toEqual({ column_default: 'false', shown_by_default: false });
+    const byDefault = (await pool.query<{ is_public: boolean | null }>(
+      `INSERT INTO partners (name, category, contact, slug) VALUES ('pool-by-default', 'operator', '{}', 'pool-by-default') RETURNING is_public`,
+    )).rows[0];
+    expect(byDefault.is_public).toBe(false);
+    // Менеджер команды карточки не на витрине — своя группа: кабинет ему находит карточка команды.
+    const managerUser = await mkUser('pool-manager@example.com');
+    await pool.query(
+      `INSERT INTO operator_members (partner_id, user_id, status, accepted_at) VALUES ($1, $2, 'active', NOW())`, [newcomer, managerUser],
+    );
+    const censusTeam = await runUnownedAccessCensus();
+    expect(censusTeam.accounts.team_card_not_shown - censusAfter.accounts.team_card_not_shown).toBe(1);
+    expect(censusTeam.accounts.no_card - censusAfter.accounts.no_card).toBe(0);
+
+    const { NextRequest } = await import('next/server');
+    const as = async <T,>(user: string, fn: () => Promise<T>): Promise<T> => {
+      authAs.userId = user;
+      authAs.role = 'operator';
+      try { return await fn(); } finally { authAs.userId = userId; authAs.role = 'tourist'; }
+    };
+    const listOf = (user: string) => as(user, async () => {
+      const { GET } = await import('@/app/api/leads/route');
+      const res = await GET(new NextRequest('http://localhost/api/leads?limit=100') as unknown as NextRequest);
+      const body = await res.json() as { leads: Array<{ id: string; phone: string }>; total: number; unowned_pool: string };
+      expect(res.status, JSON.stringify(body).slice(0, 300)).toBe(200);
+      // В базе сцены есть заявки соседних сцен — судим только свои три.
+      return { ids: body.leads.map((l) => l.id).filter((id) => mine.includes(id)).sort(), pool: body.unowned_pool, phones: body.leads.map((l) => l.phone) };
+    });
+    const cardOf = (user: string, id: string) => as(user, async () => {
+      const { GET } = await import('@/app/api/leads/[id]/route');
+      const res = await GET(new NextRequest(`http://localhost/api/leads/${id}`) as unknown as NextRequest, { params: Promise.resolve({ id }) });
+      return { status: res.status, body: await res.json() as { lead?: { name?: string; phone?: string; contact_hidden?: boolean } } };
+    });
+    const proposalOf = (user: string, id: string) => as(user, async () => {
+      const { GET } = await import('@/app/api/leads/[id]/proposal/route');
+      const res = await GET(new NextRequest(`http://localhost/api/leads/${id}/proposal`) as unknown as NextRequest, { params: Promise.resolve({ id }) });
+      return { status: res.status, body: await res.json() as { error?: string } };
+    });
+    const patchAs = (user: string, id: string) => as(user, async () => {
+      const { PATCH } = await import('@/app/api/leads/[id]/route');
+      const res = await PATCH(new NextRequest(`http://localhost/api/leads/${id}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'contacted' }),
+      }) as unknown as NextRequest, { params: Promise.resolve({ id }) });
+      return res.status;
+    });
+    const claimAs = (user: string, id: string) => as(user, async () => {
+      const { PATCH } = await import('@/app/api/leads/[id]/route');
+      const res = await PATCH(new NextRequest(`http://localhost/api/leads/${id}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ claim: true }),
+      }) as unknown as NextRequest, { params: Promise.resolve({ id }) });
+      return res.status;
+    });
+    const freeRow = async () => (await pool.query<{ status: string; operator_id: string | null }>(
+      `SELECT status, operator_id::text AS operator_id FROM leads WHERE id = $1`, [free],
+    )).rows[0];
+
+    // Кабинет после регистрации (не на витрине): только адресованная ему заявка.
+    const n1 = await listOf(newcomerUser);
+    expect(n1.ids).toEqual([ofNewcomer]);
+    expect(n1.pool).toBe('closed');
+    expect(n1.phones).not.toContain('+79990140001');
+    expect((await cardOf(newcomerUser, free)).status).toBe(404);
+    expect((await cardOf(newcomerUser, ofNewcomer)).body.lead?.phone).toBe('+79990140002');
+    // «Лид не найден» — а не «предложение ещё не сформировано»: ответ не выдаёт, что заявка есть.
+    expect(await proposalOf(newcomerUser, free)).toMatchObject({ status: 404, body: { error: 'Лид не найден' } });
+    expect(await patchAs(newcomerUser, free)).toBe(404);
+    expect(await freeRow()).toEqual({ status: 'new', operator_id: null });
+
+    // Роль оператора без карточки партнёра: ничего.
+    const c1 = await listOf(noCardUser);
+    expect(c1.ids).toEqual([]);
+    expect(c1.pool).toBe('closed');
+    expect(c1.phones).toEqual([]);
+    expect((await cardOf(noCardUser, free)).status).toBe(404);
+    expect(await patchAs(noCardUser, free)).toBe(404);
+    expect(await freeRow()).toEqual({ status: 'new', operator_id: null });
+
+    // Кабинет на витрине: своя и ничейная, чужой нет. Ничейная — без имени и
+    // телефона, пока кабинет её не взял (слово владельца 14.11 «скрывать до взятия»);
+    // предложение по ней не открывается.
+    const { HIDDEN_NAME } = await import('@/lib/leads/unclaimed-contact');
+    const { CLAIM_FIRST_TEXT } = await import('@/lib/leads/ownership');
+    const s1 = await listOf(shownUser);
+    expect(s1.ids).toEqual([free, ofShown].sort());
+    expect(s1.pool).toBe('open');
+    expect(s1.phones).not.toContain('+79990140001');
+    expect(s1.phones).toContain('+79990140003');
+    const hiddenCard = await cardOf(shownUser, free);
+    expect(hiddenCard.status).toBe(200);
+    expect(hiddenCard.body.lead).toMatchObject({ name: HIDDEN_NAME, phone: '', contact_hidden: true });
+    expect(JSON.stringify(hiddenCard.body)).not.toContain('Пул Ничья');
+    expect(JSON.stringify(hiddenCard.body)).not.toContain('+79990140001');
+    expect(await proposalOf(shownUser, free)).toMatchObject({ status: 409, body: { error: CLAIM_FIRST_TEXT } });
+    expect((await cardOf(shownUser, ofShown)).body.lead).toMatchObject({ phone: '+79990140003', contact_hidden: false });
+    expect((await cardOf(shownUser, ofNewcomer)).status).toBe(404);
+
+    // Допуск читается из базы при каждом входе: администратор поставил карточку
+    // на витрину — список открылся; снял — закрылся.
+    await pool.query(`UPDATE partners SET is_public = TRUE WHERE id = $1`, [newcomer]);
+    const n2 = await listOf(newcomerUser);
+    expect(n2.ids).toEqual([free, ofNewcomer].sort());
+    expect(n2.pool).toBe('open');
+    await pool.query(`UPDATE partners SET is_public = FALSE WHERE id = $1`, [newcomer]);
+    expect((await listOf(newcomerUser)).ids).toEqual([ofNewcomer]);
+    await pool.query(`UPDATE partners SET is_public = NULL WHERE id = $1`, [newcomer]);
+    expect((await listOf(newcomerUser)).pool).toBe('closed');
+    // «Не записано» перепись считает так же, как дверь: не на витрине.
+    const censusNull = await runUnownedAccessCensus();
+    expect(censusNull.accounts.admitted).toBe(censusTeam.accounts.admitted);
+    expect(censusNull.accounts.own_card_not_shown).toBe(censusTeam.accounts.own_card_not_shown);
+    expect(censusNull.accounts.team_card_not_shown).toBe(censusTeam.accounts.team_card_not_shown);
+
+    // «Взять заявку»: ничейная уходит кабинету, статус не меняется; имя и
+    // телефон открыты ему, второму кабинету на витрине заявка больше не видна.
+    await pool.query(`UPDATE partners SET is_public = TRUE WHERE id = $1`, [newcomer]);
+    expect(await claimAs(shownUser, free)).toBe(200);
+    expect(await freeRow()).toEqual({ status: 'new', operator_id: shown });
+    expect((await cardOf(shownUser, free)).body.lead).toMatchObject({ name: 'Пул Ничья', phone: '+79990140001', contact_hidden: false });
+    expect(await proposalOf(shownUser, free)).toMatchObject({ status: 404, body: { error: 'Предложение ещё не сформировано' } });
+    expect((await cardOf(newcomerUser, free)).status).toBe(404);
+    expect(await claimAs(newcomerUser, free)).toBe(404);
+    expect((await listOf(newcomerUser)).ids).toEqual([ofNewcomer]);
+    await pool.query(`UPDATE partners SET is_public = FALSE WHERE id = $1`, [newcomer]);
+
+    // Дальше — как раньше: смена статуса взятой заявки.
+    expect(await patchAs(shownUser, free)).toBe(200);
+    expect(await freeRow()).toEqual({ status: 'contacted', operator_id: shown });
+  });
+
+  it('бронь рукой гида-продавца (#3211): по звонку и из заявки одной транзакцией; чужой тур, чужая и ничейная заявка — 404 и не тронуты; клиент в CRM; заявка уходит из «Входящих»', async () => {
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('manual-guide@example.com', 'Гид брони', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+       VALUES ('Гид брони', 'guide', '{}', TRUE, TRUE, 'manual-guide', $1) RETURNING id`, [guideUser],
+    )).rows[0].id;
+    const op = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug)
+       VALUES ('Оператор чужой брони', 'operator', '{}', TRUE, TRUE, 'manual-op') RETURNING id`,
+    )).rows[0].id;
+    // Трёхдневный тур: общая вставка пишет конец брони, а не один день.
+    const tour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, price_unit, max_participants, is_active, is_published, multi_day_count)
+       VALUES ($1, 'Тур гида по звонку', 12000, 'per_person', 6, TRUE, TRUE, 3) RETURNING id::text AS id`, [guide],
+    )).rows[0].id;
+    const foreignTour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+       VALUES ($1, 'Тур чужого оператора', 9000, 10, TRUE, TRUE) RETURNING id::text AS id`, [op],
+    )).rows[0].id;
+    const lead = async (operatorId: string | null, phone: string) => (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data)
+       VALUES ('Турист звонка', $2, 'Хотим втроём', 'new', $1, $3::jsonb) RETURNING id::text AS id`,
+      [operatorId, phone, JSON.stringify({ source: 'mcp', tool: 'create_booking_request', tour_id: Number(tour), date: '2027-07-26', participants: 3 })],
+    )).rows[0].id;
+    const mine = await lead(guide, '+79990200001');
+    const foreign = await lead(op, '+79990200002');
+    const unowned = await lead(null, '+79990200003');
+
+    const { NextRequest } = await import('next/server');
+    const asGuide = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      authAs.userId = guideUser;
+      authAs.role = 'guide';
+      try { return await fn(); } finally { authAs.userId = userId; authAs.role = 'tourist'; }
+    };
+    const post = (body: Record<string, unknown>) => asGuide(async () => {
+      const { POST } = await import('@/app/api/guide/own/bookings/route');
+      const res = await POST(new NextRequest('http://localhost/api/guide/own/bookings', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }) as unknown as NextRequest);
+      return { status: res.status, json: await res.json() as { data?: { id: string; lead_id: string | null }; error?: string } };
+    });
+    const bookingsCount = async () => Number((await pool.query(`SELECT count(*) FROM operator_bookings WHERE operator_tour_id = ANY($1::bigint[])`, [[tour, foreignTour]])).rows[0].count);
+
+    // «Свои туры»: заявка — с тем, что записала дверь заявки, без броней.
+    const ownBefore = await asGuide(async () => {
+      const { GET } = await import('@/app/api/guide/own/route');
+      return (await (await GET(new NextRequest('http://localhost/api/guide/own') as unknown as NextRequest)).json()) as { data: { leads: Array<Record<string, unknown>> } };
+    });
+    expect(ownBefore.data.leads).toHaveLength(1);
+    expect(ownBefore.data.leads[0]).toMatchObject({ id: mine, people: 3, tour_id: tour, requested_date: '2027-07-26', bookings: [] });
+
+    // По звонку: подтверждённая, без оплаты, цена тура × люди, конец трёхдневной брони записан.
+    const call = await post({ operator_tour_id: Number(tour), booking_date: '2027-08-02', participants: 2, tourist_name: 'Иван', tourist_phone: '+79990200009', payment_status: 'paid' });
+    expect(call.status, JSON.stringify(call.json)).toBe(201);
+    const callRow = (await pool.query(
+      `SELECT booking_status, payment_status, payment_method, created_via, final_price::numeric::int AS final_price,
+              end_date::text AS end_date, lead_id FROM operator_bookings WHERE id = $1`, [call.json.data!.id],
+    )).rows[0];
+    expect(callRow).toEqual({
+      booking_status: 'confirmed', payment_status: 'pending', payment_method: null, created_via: 'direct_contact',
+      final_price: 24000, end_date: '2027-08-04', lead_id: null,
+    });
+
+    // Чужой тур, чужая и ничейная заявка — 404, ни брони, ни правки заявки.
+    const before = await bookingsCount();
+    expect((await post({ operator_tour_id: Number(foreignTour), booking_date: '2027-08-02', participants: 1 })).status).toBe(404);
+    for (const id of [foreign, unowned]) {
+      const r = await post({ operator_tour_id: Number(tour), booking_date: '2027-07-26', participants: 3, lead_id: id });
+      expect(r.status, id).toBe(404);
+      expect(r.json.error).toBe('Заявка не найдена среди ваших');
+    }
+    expect(await bookingsCount()).toBe(before);
+    const leadRow = async (id: string) => (await pool.query<{ status: string; operator_id: string | null }>(
+      `SELECT status, operator_id::text AS operator_id FROM leads WHERE id = $1`, [id],
+    )).rows[0];
+    expect(await leadRow(foreign)).toEqual({ status: 'new', operator_id: op });
+    expect(await leadRow(unowned)).toEqual({ status: 'new', operator_id: null });
+
+    // Из своей заявки: бронь помнит заявку, заявка «Договорились», событие от гида.
+    const { loadInbox } = await import('@/lib/crm/inbox');
+    const waitingLeads = async () => (await loadInbox(guide, 'guide', guideUser, { unreadChat: async () => 0 })).items.filter((i) => i.kind === 'lead').map((i) => i.id);
+    expect(await waitingLeads()).toEqual([mine]);
+    const fromLead = await post({ operator_tour_id: Number(tour), booking_date: '2027-07-26', participants: 3, tourist_name: 'Турист звонка', tourist_phone: '+79990200001', lead_id: mine });
+    expect(fromLead.status, JSON.stringify(fromLead.json)).toBe(201);
+    expect(fromLead.json.data!.lead_id).toBe(mine);
+    expect((await pool.query(`SELECT lead_id::text AS lead_id FROM operator_bookings WHERE id = $1`, [fromLead.json.data!.id])).rows[0].lead_id).toBe(mine);
+    expect(await leadRow(mine)).toEqual({ status: 'converted', operator_id: guide });
+    const ev = (await pool.query(
+      `SELECT partner_id::text AS partner_id, actor_user_id::text AS actor, payload->>'from' AS "from", payload->>'to' AS "to", payload->>'booking_id' AS booking
+         FROM crm_events WHERE source_kind = 'lead' AND source_id = $1 AND kind = 'status_change'`, [mine],
+    )).rows;
+    expect(ev).toEqual([{ partner_id: guide, actor: guideUser, from: 'new', to: 'converted', booking: fromLead.json.data!.id }]);
+    // Заявка ушла из «Входящих»; подтверждённые брони там не ждут ответа.
+    expect(await waitingLeads()).toEqual([]);
+    const inbox = await loadInbox(guide, 'guide', guideUser, { unreadChat: async () => 0 });
+    expect(inbox.failed).toEqual([]);
+    expect(inbox.items.filter((i) => i.kind === 'operator_booking')).toEqual([]);
+    // Клиенты в CRM гида — обе брони.
+    const links = (await pool.query(
+      `SELECT source_id FROM crm_contact_links WHERE partner_id = $1 AND source_kind = 'operator_booking' ORDER BY source_id`, [guide],
+    )).rows.map((r) => String(r.source_id));
+    expect(links).toEqual([call.json.data!.id, fromLead.json.data!.id].sort());
+    // Под заявкой в «Своих турах» — её бронь.
+    const ownAfter = await asGuide(async () => {
+      const { GET } = await import('@/app/api/guide/own/route');
+      return (await (await GET(new NextRequest('http://localhost/api/guide/own') as unknown as NextRequest)).json()) as { data: { leads: Array<{ id: string; bookings: unknown[] }> } };
+    });
+    expect(ownAfter.data.leads.find((l) => l.id === mine)?.bookings).toEqual([
+      { id: fromLead.json.data!.id, booking_date: '2027-07-26', booking_status: 'confirmed' },
+    ]);
+  });
+
+  it('повтор того же статуса — не новое действие: двери оператора и гида подтверждают и отменяют дважды — письмо, push, Telegram, места и возврат по разу, ответ changed:false, время и причина отмены первые; из отменённой в подтверждённую — 409 (29.10)', async () => {
+    // Второе нажатие (двойной клик, повтор кнопки в чате) раньше слало
+    // туристу второе письмо «подтверждено» и переписывало время и причину
+    // отмены, которые турист уже получил. Правило одно на две двери
+    // (lib/bookings/owner-status) — здесь обеими, на настоящей базе.
+    const { NextRequest } = await import('next/server');
+    const seller = async (tag: string, category: 'operator' | 'guide') => {
+      const user = (await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, $2, 'x', $3) RETURNING id`,
+        [`repeat-${tag}@example.com`, `Продавец ${tag}`, category],
+      )).rows[0].id;
+      const partner = (await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+         VALUES ($1, $2, '{}', TRUE, TRUE, $3, $4) RETURNING id`,
+        [`Продавец ${tag}`, category, `repeat-${tag}`, user],
+      )).rows[0].id;
+      const tour = (await pool.query<{ id: string }>(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+         VALUES ($1, $2, 8000, 6, TRUE, TRUE) RETURNING id`, [partner, `Тур повтора ${tag}`],
+      )).rows[0].id;
+      const tourist = await freshTourist(`repeat-${tag}`);
+      const booking = (await pool.query<{ id: string }>(
+        `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, user_id, tourist_name, tourist_email, booking_status, final_price)
+         VALUES ($1, CURRENT_DATE + 15, 2, $2, 'Турист повтора', $3, 'new', 16000) RETURNING id::text AS id`,
+        [tour, tourist, `erase-repeat-${tag}@example.com`],
+      )).rows[0].id;
+      return { user, partner, tour, tourist, booking, role: category };
+    };
+    const call = async (s: { user: string; role: 'operator' | 'guide'; booking: string }, body: Record<string, unknown>) => {
+      authAs.userId = s.user;
+      authAs.role = s.role;
+      try {
+        const url = s.role === 'operator' ? `http://localhost/api/hub/operator/bookings/${s.booking}` : `http://localhost/api/guide/own/bookings/${s.booking}`;
+        const { PATCH } = s.role === 'operator'
+          ? await import('@/app/api/hub/operator/bookings/[id]/route')
+          : await import('@/app/api/guide/own/bookings/[id]/route');
+        const res = await PATCH(new NextRequest(url, {
+          method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        }) as unknown as NextRequest, { params: Promise.resolve({ id: s.booking }) });
+        return { status: res.status, json: await res.json() as { changed?: boolean; tourist_notice?: string | null; error?: string } };
+      } finally {
+        authAs.userId = userId;
+        authAs.role = 'tourist';
+      }
+    };
+    const sent = (id: string) => ({
+      mail: touristOut.mail.filter((m) => m.bookingId === id).map((m) => m.subject.split(':')[0]),
+      tgConfirmed: touristOut.tgConfirmed.filter((x) => x === id).length,
+      tgCancelled: touristOut.tgCancelled.filter((x) => x === id).length,
+    });
+    const row = async (id: string) => (await pool.query<{ booking_status: string; reason: string | null; cancelled_at: string | null; updated_at: string }>(
+      `SELECT booking_status, cancellation_reason AS reason, cancelled_at::text AS cancelled_at, updated_at::text AS updated_at
+         FROM operator_bookings WHERE id = $1`, [id],
+    )).rows[0];
+
+    for (const s of [await seller('op', 'operator'), await seller('guide', 'guide')]) {
+      const pushesBefore = touristOut.push.filter((u) => u === s.tourist).length;
+
+      // Подтверждение — письмо, Telegram и push туристу, событие в ленте.
+      const first = await call(s, { booking_status: 'confirmed' });
+      expect(first.status, `${s.role}: ${JSON.stringify(first.json)}`).toBe(200);
+      expect(first.json).toMatchObject({ changed: true, tourist_notice: 'sent' });
+      const confirmedRow = await row(s.booking);
+      // Повтор — 200 «уже», но туристу ничего, и строка не переписана.
+      const again = await call(s, { booking_status: 'confirmed' });
+      expect(again.status, s.role).toBe(200);
+      expect(again.json, s.role).toMatchObject({ changed: false, tourist_notice: null });
+      expect(await row(s.booking), s.role).toEqual(confirmedRow);
+      expect(sent(s.booking), s.role).toEqual({ mail: ['Бронирование подтверждено'], tgConfirmed: 1, tgCancelled: 0 });
+      expect(touristOut.push.filter((u) => u === s.tourist).length - pushesBefore, s.role).toBe(1);
+
+      // Турист оплатил подтверждённую бронь: деньги удержаны, места выкуплены
+      // (две из четырёх на дату — его).
+      await pool.query(`UPDATE operator_bookings SET payment_status = 'paid', paid_at = NOW() WHERE id = $1`, [s.booking]);
+      await pool.query(
+        `INSERT INTO tour_payments (booking_id, operator_id, retail_amount, net_amount, commission_amount, commission_rate, status)
+         VALUES ($1, $2, 16000, 14400, 1600, 10, 'HELD')`, [s.booking, s.partner],
+      );
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots) VALUES ($1, CURRENT_DATE + 15, 6, 4)`, [s.tour],
+      );
+      const money = async () => (await pool.query<{ refund_due: string | null; updated_at: string; booked: number }>(
+        `SELECT tp.refund_due::text AS refund_due, tp.updated_at::text AS updated_at,
+                (SELECT booked_slots FROM tour_availability WHERE operator_tour_id = $2) AS booked
+           FROM tour_payments tp WHERE tp.booking_id = $1`, [s.booking, s.tour],
+      )).rows[0];
+
+      // Отмена продавцом — 100% к возврату, места вернулись, письмо с причиной.
+      const cancel = await call(s, { booking_status: 'cancelled', cancellation_reason: 'Закрыт подъезд к вулкану' });
+      expect(cancel.status, `${s.role}: ${JSON.stringify(cancel.json)}`).toBe(200);
+      expect(cancel.json.changed).toBe(true);
+      const afterCancel = await money();
+      expect(afterCancel).toMatchObject({ booked: 2 });
+      expect(Number(afterCancel.refund_due)).toBe(16000);
+      const cancelledRow = await row(s.booking);
+      expect(cancelledRow).toMatchObject({ booking_status: 'cancelled', reason: 'Закрыт подъезд к вулкану' });
+
+      // Вторая отмена с другой причиной: туристу ничего, места и возврат не
+      // тронуты, время и причина — те, что турист получил.
+      const cancelAgain = await call(s, { booking_status: 'cancelled', cancellation_reason: 'Другая причина' });
+      expect(cancelAgain.status, s.role).toBe(200);
+      expect(cancelAgain.json, s.role).toMatchObject({ changed: false, tourist_notice: null });
+      expect(await money(), s.role).toEqual(afterCancel);
+      expect(await row(s.booking), s.role).toEqual(cancelledRow);
+      expect(sent(s.booking), s.role).toEqual({ mail: ['Бронирование подтверждено', 'Бронирование отменено'], tgConfirmed: 1, tgCancelled: 1 });
+
+      // Из отменённой обратно — 409, как было.
+      expect((await call(s, { booking_status: 'confirmed' })).status, s.role).toBe(409);
+      expect((await row(s.booking)).booking_status).toBe('cancelled');
+
+      // Лента клиента: по событию на настоящую смену, с каналом.
+      const events = await pool.query<{ from: string; to: string; via: string }>(
+        `SELECT payload->>'from' AS from, payload->>'to' AS to, payload->>'via' AS via
+           FROM crm_events WHERE source_kind = 'operator_booking' AND source_id = $1 AND kind = 'status_change' ORDER BY id`,
+        [s.booking],
+      );
+      expect(events.rows, s.role).toEqual([
+        { from: 'new', to: 'confirmed', via: 'site' },
+        { from: 'confirmed', to: 'cancelled', via: 'site' },
+      ]);
+    }
+  });
+
+  it('«Написать» с карточки тура гида: собеседник записан гидом, и уведомление о сообщении находит карточку гида (29.10)', async () => {
+    // До 29.10 собеседник записывался «оператором» всегда; уведомление искало
+    // карточку оператора у гида и молча выходило — гид о сообщениях туриста
+    // не знал.
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('chat-guide@example.com', 'Гид чата', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, user_id)
+       VALUES ('Гид чата', 'guide', '{}', TRUE, TRUE, 'chat-guide', $1) RETURNING id`, [guideUser],
+    )).rows[0].id;
+    const tourist = await freshTourist('chat-guide');
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    authAs.userId = tourist;
+    authAs.role = 'tourist';
+    try {
+      const { NextRequest } = await import('next/server');
+      const { POST } = await import('@/app/api/chat/conversations/route');
+      const res = await POST(new NextRequest('http://localhost/api/chat/conversations', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operatorPartnerId: guide, subject: 'Авторский тур', message: 'Есть места на субботу?' }),
+      }) as unknown as NextRequest);
+      const json = (await res.json()) as { data?: { conversationId: string }; details?: string };
+      expect(res.status, json.details ?? '').toBe(201);
+      const members = await pool.query<{ user_id: string; role: string }>(
+        `SELECT user_id::text AS user_id, role FROM conversation_participants WHERE conversation_id = $1 ORDER BY role`,
+        [json.data?.conversationId],
+      );
+      expect(members.rows).toEqual([{ user_id: guideUser, role: 'guide' }, { user_id: tourist, role: 'tourist' }]);
+      // Карточка гида найдена: дальше уведомление упирается в отсутствие
+      // мессенджеров у этой карточки и говорит это её номером.
+      const logged = errSpy.mock.calls.flat().map(String).join('\n');
+      expect(logged).toContain(`у партнёра ${guide} нет ни MAX, ни Telegram`);
+      expect(logged).not.toContain('нет карточки категории');
+    } finally {
+      errSpy.mockRestore();
+      authAs.userId = userId;
+      authAs.role = 'tourist';
+    }
+  });
+
+  it('бронь кнопкой в чате гида (29.10): вопрос, затем «Да» — два одновременных «Да» дают одну смену и одно письмо; «Не надо», истёкший вопрос и чужая карточка чата — бронь не тронута; причина отклонения доходит до брони; CHECK отвергают несогласованные строки; бронь тура оператора гиду команды недоступна', async () => {
+    const { handleOwnerPress, captureOwnerReason } = await import('@/lib/bookings/chat-owner-action');
+    const { findPartnerByChat } = await import('@/lib/kuzmich/operator-chat');
+    const CHAT = 931_001;
+    const PRESSER = 931_501;
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('chat-action-guide@example.com', 'Гид кнопок', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    // Гид со своим туром и в команде оператора: свой тур — его, тур оператора — нет.
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, user_id, guide_operator_id, max_chat_id, max_owner_user_id)
+       VALUES ('Гид кнопок', 'guide', '{}', $1, $2, $3, $4) RETURNING id`,
+      [guideUser, operatorId, CHAT, PRESSER],
+    )).rows[0].id;
+    const tour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+       VALUES ($1, 'Тур кнопок гида', 9000, 6, TRUE, TRUE) RETURNING id`, [guide],
+    )).rows[0].id;
+    const booking = async (tourId: string | number, email: string | null) => (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, tourist_name, tourist_email, booking_status, final_price)
+       VALUES ($1, CURRENT_DATE + 9, 2, 'Турист кнопок', $2, 'new', 18000) RETURNING id::text AS id`, [tourId, email],
+    )).rows[0].id;
+    const twice = await booking(tour, 'chat-action-twice@example.com');
+    const declined = await booking(tour, 'chat-action-decline@example.com');
+    const stale = await booking(tour, null);
+    const foreign = await booking(tourId, 'chat-action-foreign@example.com');
+    const press = (payload: string, presserId = PRESSER) => handleOwnerPress({
+      channel: 'max', chatId: CHAT, privateChat: true, presserId, payload,
+    });
+    const actionIdOf = (reply: { buttons: Array<Array<{ payload: string }>> }, prefix: string) => {
+      const p = reply.buttons.flat().map((b) => b.payload).find((x) => x.startsWith(prefix));
+      if (!p) throw new Error(`нет кнопки ${prefix}: ${JSON.stringify(reply)}`);
+      return p.slice(prefix.length);
+    };
+    const statusOf = async (id: string) => (await pool.query<{ s: string; r: string | null }>(
+      `SELECT booking_status AS s, cancellation_reason AS r FROM operator_bookings WHERE id = $1`, [id],
+    )).rows[0];
+    const mails = (id: string) => touristOut.mail.filter((m) => m.bookingId === id).length;
+    const actionsOf = async (subject: string) => (await pool.query<{ status: string }>(
+      `SELECT status FROM partner_chat_actions WHERE subject_id = $1 ORDER BY created_at`, [subject],
+    )).rows.map((r) => r.status);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // Бронь тура оператора, в чьей команде гид, — «не найдена», строки нет.
+      const alien = await press(`bk:c:${foreign}`);
+      expect(alien.text).toContain(`Бронь №${foreign} не найдена среди ваших туров`);
+      expect(await actionsOf(foreign)).toEqual([]);
+      expect((await statusOf(foreign)).s).toBe('new');
+
+      // Вопрос без ПД; до «Да» бронь не меняется.
+      const ask = await press(`bk:c:${twice}`);
+      expect(ask.text).toContain(`Подтвердить бронь №${twice} («Тур кнопок гида»`);
+      expect(ask.text).not.toContain('Турист кнопок');
+      expect((await statusOf(twice)).s).toBe('new');
+      const id = actionIdOf(ask, 'oc:y:');
+      // Нажал не тот, кто подключил чат, — ничего.
+      expect((await press(`oc:y:${id}`, PRESSER + 1)).text).toContain('Кнопки брони и заявки нажимает тот, кто подключил этот чат');
+      // Два «Да» одновременно: одна смена статуса, одно письмо.
+      const [a, b] = await Promise.all([press(`oc:y:${id}`), press(`oc:y:${id}`)]);
+      const texts = [a.text, b.text];
+      expect(texts.filter((t) => t.startsWith(`Бронь №${twice} подтверждена. Туристу ушло письмо.`))).toHaveLength(1);
+      expect(texts.filter((t) => /Уже выполняю|Уже нажато раньше/.test(t))).toHaveLength(1);
+      expect((await statusOf(twice)).s).toBe('confirmed');
+      expect(mails(twice)).toBe(1);
+      expect(await actionsOf(twice)).toEqual(['done']);
+      // Повтор после итога — прежний итог, письма нет.
+      expect((await press(`oc:y:${id}`)).text).toBe(`Уже нажато раньше. Бронь №${twice} подтверждена. Туристу ушло письмо.`);
+      expect(mails(twice)).toBe(1);
+      // Лента клиента знает канал.
+      const ev = await pool.query<{ via: string | null; actor: string | null }>(
+        `SELECT payload->>'via' AS via, actor_user_id::text AS actor FROM crm_events
+          WHERE source_kind = 'operator_booking' AND source_id = $1 AND kind = 'status_change'`, [twice],
+      );
+      expect(ev.rows).toEqual([{ via: 'max', actor: guideUser }]);
+
+      // «Отклонить»: сначала причина, «Да» без неё не исполняется.
+      const decline = await press(`bk:x:${declined}`);
+      expect(decline.text).toContain('Напишите одним сообщением причину');
+      const declineId = actionIdOf(decline, 'oc:x:');
+      expect((await press(`oc:y:${declineId}`)).text).toContain('Сначала напишите причину');
+      expect((await statusOf(declined)).s).toBe('new');
+      const lookup = await findPartnerByChat('max', CHAT);
+      if (lookup.outcome !== 'found') throw new Error('карточка чата не найдена');
+      const q = await captureOwnerReason({ channel: 'max', chatId: CHAT, partner: lookup.partner, text: 'Перевал закрыт <снег>' });
+      expect(q?.text).toContain('Причина для туриста: «Перевал закрыт &lt;снег&gt;»');
+      expect(await captureOwnerReason({ channel: 'max', chatId: CHAT, partner: lookup.partner, text: 'второе сообщение' })).toBeNull();
+      const done = await press(`oc:y:${actionIdOf(q!, 'oc:y:')}`);
+      expect(done.text).toBe(`Бронь №${declined} отклонена. Туристу ушло письмо с причиной.`);
+      expect(await statusOf(declined)).toEqual({ s: 'cancelled', r: 'Перевал закрыт <снег>' });
+      expect(mails(declined)).toBe(1);
+
+      // «Не надо», затем «Да» — бронь не тронута.
+      const askStale = await press(`bk:c:${stale}`);
+      const staleId = actionIdOf(askStale, 'oc:y:');
+      expect((await press(`oc:x:${staleId}`)).text).toBe(`Хорошо, бронь №${stale} без изменений.`);
+      expect((await press(`oc:y:${staleId}`)).text).toContain('Это действие отменено');
+      expect((await statusOf(stale)).s).toBe('new');
+      // Новый вопрос заменяет прежний; истёкший — не исполняется.
+      const first = actionIdOf(await press(`bk:c:${stale}`), 'oc:y:');
+      const second = actionIdOf(await press(`bk:c:${stale}`), 'oc:y:');
+      expect((await press(`oc:y:${first}`)).text).toContain('заменено следующей кнопкой');
+      await pool.query(`UPDATE partner_chat_actions SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [second]);
+      expect((await press(`oc:y:${second}`)).text).toContain('Вопрос устарел');
+      expect((await statusOf(stale)).s).toBe('new');
+
+      // Чат перепривязан к другой карточке гида — строка прежней не исполняется.
+      const third = actionIdOf(await press(`bk:c:${stale}`), 'oc:y:');
+      const otherUser = (await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ('chat-action-other@example.com', 'Другой гид', 'x', 'guide') RETURNING id`,
+      )).rows[0].id;
+      const other = (await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact, user_id, max_owner_user_id) VALUES ('Другой гид кнопок', 'guide', '{}', $1, $2) RETURNING id`,
+        [otherUser, PRESSER],
+      )).rows[0].id;
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, base_price) VALUES ($1, 'Тур другого гида', 7000)`, [other],
+      );
+      await pool.query(`UPDATE partners SET max_chat_id = NULL WHERE id = $1`, [guide]);
+      await pool.query(`UPDATE partners SET max_chat_id = $2 WHERE id = $1`, [other, CHAT]);
+      expect((await press(`oc:y:${third}`)).text).toBe('Эта кнопка не из этого чата или устарела — ничего не изменено.');
+      expect((await statusOf(stale)).s).toBe('new');
+      expect(mails(stale)).toBe(0);
+
+      // CHECK: несогласованная строка в таблицу не ложится.
+      const bad = async (status: string, action: string, extra: { reason?: string | null; used?: boolean; outcome?: string | null; subject?: string } = {}) => {
+        const err = await pool.query(
+          `INSERT INTO partner_chat_actions (partner_id, channel, chat_id, subject_kind, subject_id, action, reason, status, outcome, expires_at, used_at)
+           VALUES ($1, 'max', 931999, 'booking', $2, $3, $4, $5, $6::jsonb, NOW() + INTERVAL '5 minutes', CASE WHEN $7 THEN NOW() END)`,
+          [guide, extra.subject ?? twice, action, extra.reason ?? null, status, extra.outcome ?? null, extra.used ?? false],
+        ).then(() => null, (e: { code?: string }) => e.code);
+        return err;
+      };
+      expect(await bad('ready', 'cancel')).toBe('23514');                 // отклонение без причины
+      expect(await bad('awaiting_reason', 'confirm')).toBe('23514');       // причину ждёт только отклонение
+      expect(await bad('done', 'confirm', { used: true })).toBe('23514');  // итог без outcome
+      expect(await bad('ready', 'confirm', { used: true })).toBe('23514'); // нажато, а статус «вопрос»
+      expect(await bad('ready', 'contacted')).toBe('23514');               // действие заявки над бронью
+      expect(await bad('ready', 'confirm', { subject: 'abc' })).toBe('23514');
+      // Согласованная — ложится (и вторая действующая в том же чате — нет).
+      expect(await bad('ready', 'confirm')).toBeNull();
+      expect(await bad('awaiting_reason', 'cancel')).toBe('23505');
+    } finally {
+      errSpy.mockRestore();
+    }
+  }, 60_000);
+
+  it('удаление туриста: причина отклонения его брони кнопкой в чате гида — подпись и в журнале действия чата, как в брони; чужая причина и журнал гида остаются (ревью 29.10)', async () => {
+    // Ревью: причина «Отклонить» из чата гида лежит дословно в трёх местах —
+    // operator_bookings.cancellation_reason, crm_events.payload.reason и
+    // partner_chat_actions.reason. Удаление туриста стирало первые две, а
+    // третью — только по мессенджеру самого удаляемого (то есть гида), и
+    // ответ говорил «стёрты». Отклонение — настоящей дверью чата.
+    const { handleOwnerPress, captureOwnerReason } = await import('@/lib/bookings/chat-owner-action');
+    const { findPartnerByChat } = await import('@/lib/kuzmich/operator-chat');
+    const { ERASED_REASON } = await import('@/lib/account/erase');
+    // Вне диапазона telegram_id стираемых туристов (freshTourist): совпадение
+    // ключа не должно подменить проверку дороги по брони.
+    const CHAT = 7_340_001;
+    const PRESSER = 7_340_501;
+    const uid = await freshTourist('chat-reason');
+    const otherTourist = await freshTourist('chat-reason-other');
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('chat-reason-guide@example.com', 'Гид причин', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, user_id, max_chat_id, max_owner_user_id)
+       VALUES ('Гид причин', 'guide', '{}', $1, $2, $3) RETURNING id`,
+      [guideUser, CHAT, PRESSER],
+    )).rows[0].id;
+    const tour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+       VALUES ($1, 'Тур причин гида', 9000, 6, TRUE, TRUE) RETURNING id`, [guide],
+    )).rows[0].id;
+    // Свой телефон у каждого: у обоих туристов freshTourist один номер, и CRM
+    // склеила бы их брони в одну карточку — не доказанно его (другая проверка).
+    const booking = async (owner: string, days: number, phone: string) => (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, user_id, tourist_name, tourist_email, tourist_phone, booking_status, final_price)
+       VALUES ($1, CURRENT_DATE + $3::int, 1, $2::uuid, 'Турист причин', 'chat-reason-' || $2::text || '@example.com', $4, 'new', 9000) RETURNING id::text AS id`,
+      [tour, owner, days, phone],
+    )).rows[0].id;
+    const declined = await booking(uid, 9, '+79991117001');
+    const keptNew = await booking(uid, -2, '+79991117001');
+    const foreign = await booking(otherTourist, 9, '+79991117002');
+    const press = (payload: string) => handleOwnerPress({ channel: 'max', chatId: CHAT, privateChat: true, presserId: PRESSER, payload });
+    const actionIdOf = (reply: { buttons: Array<Array<{ payload: string }>> }, prefix: string) => {
+      const p = reply.buttons.flat().map((b) => b.payload).find((x) => x.startsWith(prefix));
+      if (!p) throw new Error(`нет кнопки ${prefix}: ${JSON.stringify(reply)}`);
+      return p.slice(prefix.length);
+    };
+    const lookup = await findPartnerByChat('max', CHAT);
+    if (lookup.outcome !== 'found') throw new Error('карточка чата не найдена');
+    /** «Отклонить» → причина одним сообщением → вопрос; ответ на вопрос — «Да» или «Не надо». */
+    const decline = async (bk: string, reason: string, yes: boolean) => {
+      await press(`bk:x:${bk}`);
+      const q = await captureOwnerReason({ channel: 'max', chatId: CHAT, partner: lookup.partner, text: reason });
+      if (!q) throw new Error(`причина к брони ${bk} не принята`);
+      return press(`oc:${yes ? 'y' : 'x'}:${actionIdOf(q, yes ? 'oc:y:' : 'oc:x:')}`);
+    };
+    const actions = async (bk: string) => (await pool.query<{ status: string; reason: string | null; outcome: unknown }>(
+      `SELECT status, reason, outcome FROM partner_chat_actions WHERE subject_kind = 'booking' AND subject_id = $1 ORDER BY created_at`, [bk],
+    )).rows;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const mine = 'У туриста диабет, по здоровью не может';
+      expect((await decline(declined, mine, true)).text).toBe(`Бронь №${declined} отклонена. Туристу ушло письмо с причиной.`);
+      // Причину написал, затем «Не надо»: бронь не тронута, а слова в строке остались.
+      const mineAbandoned = 'Турист с переломом, думаю отклонить';
+      expect((await decline(keptNew, mineAbandoned, false)).text).toBe(`Хорошо, бронь №${keptNew} без изменений.`);
+      const theirs = 'Другой турист опоздал на сбор';
+      expect((await decline(foreign, theirs, true)).text).toBe(`Бронь №${foreign} отклонена. Туристу ушло письмо с причиной.`);
+      expect((await actions(declined)).map((a) => [a.status, a.reason])).toEqual([['done', mine]]);
+      expect((await actions(keptNew)).map((a) => [a.status, a.reason])).toEqual([['cancelled', mineAbandoned]]);
+      const doneOutcome = (await actions(declined))[0].outcome;
+
+      const ok = await callDelete(uid, { confirm: true, phrase: 'УДАЛИТЬ' });
+      expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+      // Его слова — нигде; журнал действия гида (статус, итог) — на месте.
+      expect((await pool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM partner_chat_actions WHERE reason ILIKE '%диабет%' OR reason ILIKE '%перелом%'`,
+      )).rows[0].n).toBe(0);
+      expect(await actions(declined)).toEqual([{ status: 'done', reason: ERASED_REASON, outcome: doneOutcome }]);
+      expect((await actions(keptNew)).map((a) => [a.status, a.reason])).toEqual([['cancelled', ERASED_REASON]]);
+      expect((await pool.query(`SELECT cancellation_reason, booking_status FROM operator_bookings WHERE id = $1`, [declined])).rows)
+        .toEqual([{ cancellation_reason: ERASED_REASON, booking_status: 'cancelled' }]);
+      // Чужая бронь и её причина — не его.
+      expect((await actions(foreign)).map((a) => [a.status, a.reason])).toEqual([['done', theirs]]);
+      expect((await pool.query(`SELECT cancellation_reason FROM operator_bookings WHERE id = $1`, [foreign])).rows)
+        .toEqual([{ cancellation_reason: theirs }]);
+      // Ответ правдив: стёрто всё, что о нём.
+      expect(ok.json.kept).toEqual([]);
+      expect(ok.json.unchecked).toEqual([]);
+      expect(ok.json.message).toMatch(/^Аккаунт удалён, персональные данные стёрты\./);
+    } finally {
+      errSpy.mockRestore();
+    }
+  }, 60_000);
+
+  it('заявка кнопкой в чате гида (29.10, шаг 7): вопрос без ПД, два одновременных «Да» — одна смена и одно событие ленты от гида с каналом max; заявка уходит из ждущих «Входящих»; чужая и ничейная — «не найдена», не тронуты и строки нет; повтор — «уже»; CHECK держит род заявки', async () => {
+    const { handleOwnerPress, OWNER_ACTION_TEXT } = await import('@/lib/bookings/chat-owner-action');
+    const { findPartnerByChat } = await import('@/lib/kuzmich/operator-chat');
+    const { loadInbox } = await import('@/lib/crm/inbox');
+    const { cabinetSectionFor, handleCabinetPress } = await import('@/lib/chat-cabinet/service');
+    const { cabinetPayload } = await import('@/lib/chat-cabinet/payload');
+    const payloadsOf = (scr: { rows: ReadonlyArray<ReadonlyArray<object>> }) =>
+      scr.rows.flat().flatMap((b) => ('payload' in b && typeof b.payload === 'string' ? [b.payload] : []));
+    const CHAT = 932_001;
+    const PRESSER = 932_501;
+    const guideUser = (await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('chat-lead-guide@example.com', 'Гид заявок кнопкой', 'x', 'guide') RETURNING id`,
+    )).rows[0].id;
+    const guide = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, user_id, max_chat_id, max_owner_user_id)
+       VALUES ('Гид заявок кнопкой', 'guide', '{}', $1, $2, $3) RETURNING id`,
+      [guideUser, CHAT, PRESSER],
+    )).rows[0].id;
+    await pool.query(
+      `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published)
+       VALUES ($1, 'Тур заявок гида', 9000, 6, TRUE, TRUE)`, [guide],
+    );
+    // Телефон и имя туриста — и в своих полях, и вписанные в свободный текст.
+    const PHONE = '+79990200001';
+    const lead = async (operator: string | null) => (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id, desired_dates, group_size, route_title)
+       VALUES ('Турист кнопки заявки', $2, 'перезвоните', 'new', $1, $3, 3, 'Пещеры у вулкана') RETURNING id::text AS id`,
+      [operator, PHONE, `конец июля, звоните ${PHONE}`],
+    )).rows[0].id;
+    const mine = await lead(guide);
+    const foreign = await lead(operatorId);
+    const unowned = await lead(null);
+    const press = (payload: string) => handleOwnerPress({ channel: 'max', chatId: CHAT, privateChat: true, presserId: PRESSER, payload });
+    const actionIdOf = (reply: { buttons: Array<Array<{ payload: string }>> }, prefix: string) => {
+      const p = reply.buttons.flat().map((b) => b.payload).find((x) => x.startsWith(prefix));
+      if (!p) throw new Error(`нет кнопки ${prefix}: ${JSON.stringify(reply)}`);
+      return p.slice(prefix.length);
+    };
+    const row = async (id: string) => (await pool.query<{ status: string; operator_id: string | null }>(
+      `SELECT status, operator_id::text AS operator_id FROM leads WHERE id = $1`, [id],
+    )).rows[0];
+    const events = async (id: string) => (await pool.query<{ actor_kind: string; actor_user_id: string | null; from: string; to: string; via: string }>(
+      `SELECT actor_kind, actor_user_id::text AS actor_user_id, payload->>'from' AS from, payload->>'to' AS to, payload->>'via' AS via
+         FROM crm_events WHERE source_kind = 'lead' AND source_id = $1 AND kind = 'status_change' ORDER BY id`, [id],
+    )).rows;
+    const actionsOf = async (subject: string) => (await pool.query<{ status: string }>(
+      `SELECT status FROM partner_chat_actions WHERE subject_kind = 'lead' AND subject_id = $1 ORDER BY created_at`, [subject],
+    )).rows.map((r) => r.status);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // Чужая (оператора) и ничейная — «не найдена»: скоуп гида ничейную не видит и не занимает.
+      for (const id of [foreign, unowned]) {
+        expect((await press(`ld:k:${id}`)).text, id).toBe(OWNER_ACTION_TEXT.leadNotFound);
+        expect(await actionsOf(id)).toEqual([]);
+      }
+      expect(await row(foreign)).toEqual({ status: 'new', operator_id: operatorId });
+      expect(await row(unowned)).toEqual({ status: 'new', operator_id: null });
+
+      // «Входящие» кабинета в чате на настоящей базе: заявка ждёт строкой, в её карточке — кнопки ответа.
+      const lookup = await findPartnerByChat('max', CHAT);
+      if (lookup.outcome !== 'found') throw new Error('карточка чата не найдена');
+      expect(lookup.partner.sellsTours).toBe(true);
+      const itemPayload = cabinetPayload.item('lead', mine);
+      expect(payloadsOf(await cabinetSectionFor(lookup.partner, 'max', 'inbox'))).toContain(itemPayload);
+      const card = await handleCabinetPress({ channel: 'max', chatId: CHAT, privateChat: true, payload: itemPayload });
+      expect(payloadsOf(card).filter((x) => x.startsWith('ld:'))).toEqual([`ld:k:${mine}`, `ld:w:${mine}`, `ld:l:${mine}`]);
+      const waitingBefore = await loadInbox(guide, 'guide', guideUser, { unreadChat: async () => 0 });
+      expect(waitingBefore.items.filter((i) => i.kind === 'lead').map((i) => i.id)).toEqual([mine]);
+
+      // Вопрос: тур, люди, день — без имени, телефона, желаемых дат и комментария.
+      const ask = await press(`ld:k:${mine}`);
+      expect(ask.text).toContain('Отметить заявку «Пещеры у вулкана», 3 чел, от ');
+      expect(ask.text).toContain(': «Связался»? Сейчас: «Новая — ждёт вашего ответа».');
+      for (const pd of ['Турист кнопки заявки', PHONE, '9990200001', 'конец июля', 'перезвоните']) expect(ask.text).not.toContain(pd);
+      expect((await row(mine)).status).toBe('new');
+      const id = actionIdOf(ask, 'oc:y:');
+
+      // Два «Да» одновременно: одна смена, одно событие — от человека карточки, с каналом.
+      const [a, b] = await Promise.all([press(`oc:y:${id}`), press(`oc:y:${id}`)]);
+      const texts = [a.text, b.text];
+      expect(texts.filter((t) => t === 'Заявка отмечена: «Вы связались». Туристу ничего не отправлено.')).toHaveLength(1);
+      expect(texts.filter((t) => /Уже выполняю|Уже нажато раньше/.test(t))).toHaveLength(1);
+      expect(await row(mine)).toEqual({ status: 'contacted', operator_id: guide });
+      expect(await events(mine)).toEqual([
+        { actor_kind: 'partner_user', actor_user_id: guideUser, from: 'new', to: 'contacted', via: 'max' },
+      ]);
+      expect(await actionsOf(mine)).toEqual(['done']);
+      expect((await press(`oc:y:${id}`)).text).toBe('Уже нажато раньше. Заявка отмечена: «Вы связались». Туристу ничего не отправлено.');
+      expect(await events(mine)).toHaveLength(1);
+
+      // Ответ снял заявку из ждущих «Входящих» — кнопок под ней больше нет.
+      const waitingAfter = await loadInbox(guide, 'guide', guideUser, { unreadChat: async () => 0 });
+      expect(waitingAfter.items.filter((i) => i.kind === 'lead')).toEqual([]);
+      expect(payloadsOf(await cabinetSectionFor(lookup.partner, 'max', 'inbox'))).not.toContain(itemPayload);
+
+      // Тот же статус — «уже», вопроса и строки нет; другой — второе событие.
+      expect((await press(`ld:k:${mine}`)).text).toBe('Заявка уже отмечена: «Вы связались» — ничего не изменено.');
+      expect(await actionsOf(mine)).toEqual(['done']);
+      const won = await press(`ld:w:${mine}`);
+      expect((await press(`oc:y:${actionIdOf(won, 'oc:y:')}`)).text).toBe('Заявка отмечена: «Договорились». Туристу ничего не отправлено.');
+      expect((await events(mine)).map((e) => [e.from, e.to, e.via])).toEqual([['new', 'contacted', 'max'], ['contacted', 'converted', 'max']]);
+
+      // «Не надо» — заявка без изменений.
+      const lost = await press(`ld:l:${mine}`);
+      expect((await press(`oc:x:${actionIdOf(lost, 'oc:x:')}`)).text).toBe('Хорошо, заявка без изменений.');
+      expect((await row(mine)).status).toBe('converted');
+
+      // «Отказ» — только с причиной (этап 3а): под вопросом причины, кнопки «Да» нет.
+      const lostAsk = await press(`ld:l:${mine}`);
+      const lostId = actionIdOf(lostAsk, 'oc:x:');
+      const lostPayloads = lostAsk.buttons.flat().map((b) => b.payload).filter((x) => x.startsWith('oc:'));
+      expect(lostPayloads).toEqual([...['s', 'w', 'd', 'g', 'o', 'n', 'c'].map((c) => `oc:r${c}:${lostId}`), `oc:x:${lostId}`]);
+      for (const pd of ['Турист кнопки заявки', PHONE, '9990200001', 'конец июля', 'перезвоните']) expect(lostAsk.text).not.toContain(pd);
+      // «Да» без причины (старая кнопка) заявку не закрывает: причина спрашивается ещё раз.
+      expect((await press(`oc:y:${lostId}`)).text).toContain('Выберите причину — от неё зависит, что узнает турист.');
+      expect((await row(mine)).status).toBe('converted');
+      // Две причины одновременно: закрытие одно — одна причина в заявке, одна запись журнала, одно событие.
+      const [r1, r2] = await Promise.all([press(`oc:rn:${lostId}`), press(`oc:rc:${lostId}`)]);
+      const lostTexts = [r1.text, r2.text];
+      expect(lostTexts.filter((t) => t.startsWith('Заявка отмечена: «Отказ». Туристу ничего не отправлено: причина на стороне клиента.'))).toHaveLength(1);
+      expect(lostTexts.filter((t) => /Уже выполняю|Уже нажато раньше/.test(t))).toHaveLength(1);
+      const closedLead = (await pool.query<{ status: string; lost_reason: string | null }>(
+        `SELECT status, lost_reason FROM leads WHERE id = $1`, [mine],
+      )).rows[0];
+      expect(closedLead.status).toBe('lost');
+      expect(['no_contact', 'client_declined']).toContain(closedLead.lost_reason);
+      const closings = await pool.query<{ actor: string; details: Record<string, unknown> }>(
+        `SELECT actor, details FROM lead_activity_log WHERE lead_id = $1 AND action = 'seller_closed'`, [mine],
+      );
+      expect(closings.rows).toEqual([{ actor: 'partner', details: { reason: closedLead.lost_reason, via: 'max', from: 'converted' } }]);
+      // Причина клиента: строки сообщения туристу нет.
+      expect((await pool.query(`SELECT 1 FROM answer_notices WHERE lead_id = $1::uuid`, [mine])).rowCount).toBe(0);
+      // Строка действия несёт ту же причину, что заявка, и итог со словами для гида.
+      const lostRow = (await pool.query<{ status: string; reason: string | null; outcome: { tourist?: string } }>(
+        `SELECT status, reason, outcome FROM partner_chat_actions WHERE id = $1::uuid`, [lostId],
+      )).rows[0];
+      expect(lostRow).toMatchObject({ status: 'done', reason: closedLead.lost_reason });
+      expect(lostRow.outcome.tourist).toMatch(/^Туристу ничего не отправлено: причина на стороне клиента/);
+      expect((await events(mine)).map((e) => [e.from, e.to, e.via]).at(-1)).toEqual(['converted', 'lost', 'max']);
+
+      // CHECK: действие брони над заявкой и заявка не uuid — не ложатся; согласованная — ложится.
+      const put = async (action: string, subject: string) => pool.query(
+        `INSERT INTO partner_chat_actions (partner_id, channel, chat_id, subject_kind, subject_id, action, status, expires_at)
+         VALUES ($1, 'telegram', 932999, 'lead', $2, $3, 'ready', NOW() + INTERVAL '5 minutes')`,
+        [guide, subject, action],
+      ).then(() => null, (e: { code?: string }) => e.code);
+      expect(await put('confirm', mine)).toBe('23514');
+      expect(await put('contacted', '501')).toBe('23514');
+      expect(await put('lost', mine)).toBeNull();
+    } finally {
+      errSpy.mockRestore();
+    }
+  }, 60_000);
 
   it('удаление: причина отмены словами самого туриста («ковид») стирается в брони, журнале статусов и ленте CRM; комментарий оператора к подтверждению — подпись (#2327, пятый круг)', async () => {
     // Ревью: cancelBooking писал причину туриста дословно в booking_logs.comment
@@ -1937,7 +3317,8 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     )).rows[0];
     expect(await phones(overdue)).toEqual({ leader_phone: '+79990004444', emergency_contact_phone: '+79990005555', lat: 53.25 });
 
-    await pool.query(`UPDATE route_registrations SET completed_at = NOW(), closed_reason = 'returned' WHERE id = $1`, [overdue]);
+    // Закрыт мимо closeTripWatch — хэш ключа повтора формы (1417) на записи остался.
+    await pool.query(`UPDATE route_registrations SET completed_at = NOW(), closed_reason = 'returned', submit_key_hash = $2 WHERE id = $1`, [overdue, 'd'.repeat(64)]);
     const alive = await reg(`VALUES ($1, 'Мутновский', CURRENT_DATE, CURRENT_DATE + 2, 2, 'Иван', '+79990004444',
          'Мама', '+79990005555', NOW() + interval '2 days', NOW(), 52.45, 158.19)`);
     const r2 = await callDelete(uid, { confirm: true, phrase: 'УДАЛИТЬ' });
@@ -1964,6 +3345,10 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     for (const id of [overdue, alive]) {
       expect(await phones(id)).toEqual({ leader_phone: '', emergency_contact_phone: '', lat: null });
     }
+    // Хэш ключа устройства стёрт тоже: по нему стёртый выход связывался бы с
+    // записью того же человека, сделанной без аккаунта.
+    const key = await pool.query<{ submit_key_hash: string | null }>(`SELECT submit_key_hash FROM route_registrations WHERE id = $1`, [overdue]);
+    expect(key.rows[0]?.submit_key_hash).toBeNull();
   });
 
   it('удаление: закрытый недавно контроль, по которому писали контакту, держит, пока не дойдёт отбой; потом журнал доставки теряет телефон и почту контакта — роли, ступени и отказ без адреса остаются (#2327, ревью круга 10)', async () => {
@@ -2072,6 +3457,17 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     // Чужая карточка с тем же числом — не его карточка.
     const stranger = await freshTourist('partner-stranger');
     const foreign = await card('erase-foreign', stranger, 'operator', tg, maxUser, { telegram_chat_id: String(tg) });
+    // Владелец ссылки подключения (1336) — его id человека; снимается с любой
+    // карточки, и с ничьей (ссылку открыл, аккаунт к карточке ещё не привязан).
+    // Чужой владелец на его карточке остаётся.
+    const otherOwner = 770000 + Math.floor(Math.random() * 9999);
+    const nobody = (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, widget_enabled, slug, max_owner_user_id, telegram_owner_user_id)
+       VALUES ($1, 'gear', '{}', TRUE, FALSE, FALSE, $1, $2, $3) RETURNING id`,
+      [`erase-nobody-${uid.slice(0, 8)}`, maxUser, tg],
+    )).rows[0].id;
+    await pool.query(`UPDATE partners SET max_owner_user_id = $2, telegram_owner_user_id = $3 WHERE id = ANY($1::uuid[])`, [[own, foreign], maxUser, tg]);
+    await pool.query(`UPDATE partners SET max_owner_user_id = $2 WHERE id = $1`, [mixed, otherOwner]);
 
     const ok = await callDelete(uid, { confirm: true, phrase: 'УДАЛИТЬ' });
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
@@ -2081,6 +3477,11 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     expect(await channels(own)).toEqual({ tg: null, max: null, contacts: { phone: '+74150000001' } });
     expect(await channels(mixed)).toEqual({ tg: String(team), max: null, contacts: { telegram_chat_id: String(team) } });
     expect(await channels(foreign)).toEqual({ tg: String(tg), max: String(maxUser), contacts: { telegram_chat_id: String(tg) } });
+    const owners = async (id: string) => (await pool.query(
+      `SELECT max_owner_user_id::text AS max, telegram_owner_user_id::text AS tg FROM partners WHERE id = $1`, [id],
+    )).rows[0];
+    for (const id of [own, foreign, nobody]) expect(await owners(id), id).toEqual({ max: null, tg: null });
+    expect(await owners(mixed)).toEqual({ max: String(otherOwner), tg: null });
     // Чат команды назван: по записям он не его, напоминания идут туда.
     const leaves = ERASE_STEP_LEAVES['partners.channels'];
     expect(ok.json.kept).toContainEqual({ category: leaves.category, why: leaves.why, count: 1 });
@@ -2118,10 +3519,19 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     await pool.query(`UPDATE tour_payments SET refund_due = 0 WHERE id = $1`, [payment]);
     expect(await findEraseBlockers(pool, uid)).toEqual([]);
     // Бронь не отменена — платёж уйдёт оператору, возврата нет, не держит.
-    await pool.query(`UPDATE tour_payments SET refund_due = 2500 WHERE id = $1`, [payment]);
-    await pool.query(`UPDATE operator_bookings SET booking_status = 'completed', booking_date = CURRENT_DATE - 5 WHERE id = $1`, [booking]);
+    // Своя бронь: отменённую в работу не вернуть (триггер 1458).
+    const kept = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, user_id, tourist_name, tourist_phone,
+         tourist_email, booking_status, payment_status, paid_at)
+       VALUES ($1, CURRENT_DATE - 5, 1, $2, 'Иван', '+79990009999', 'refund@example.com', 'completed', 'paid', NOW() - interval '9 days')
+       RETURNING id`, [tourId, uid],
+    )).rows[0].id;
+    await pool.query(
+      `INSERT INTO tour_payments (booking_id, operator_id, retail_amount, net_amount, commission_amount, commission_rate, status, refund_due)
+       VALUES ($1, $2, 5000, 4500, 500, 10, 'HELD', 2500)`, [kept, operatorId],
+    );
     expect(await findEraseBlockers(pool, uid)).toEqual([]);
-    await pool.query(`UPDATE operator_bookings SET booking_status = 'cancelled' WHERE id = $1`, [booking]);
+    await pool.query(`UPDATE tour_payments SET refund_due = 2500 WHERE id = $1`, [payment]);
     expect(await findEraseBlockers(pool, uid)).toEqual(['refund_pending']);
 
     // Администратор отметил возврат (POST /api/admin/finance/refunds) — удаление проходит.
@@ -2711,6 +4121,314 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     expect(files).toEqual(live);
   });
 
+  // ── Волна 0 плана МЧС (docs/safety/MCHS_PLAN.md, С1): одна запись на выход ──
+  // До 10.11 форма /register слала два запроса, и каждый писал свою запись
+  // контроля: «Я вернулся» закрывал одну, по второй сторож поднимал тревогу.
+  const DEVICE_A = 'a'.repeat(64);
+  const DEVICE_B = 'b'.repeat(64);
+  const watchInput = (phone: string, over: Record<string, unknown> = {}) => ({
+    source: 'form' as const,
+    userId: null,
+    routeName: 'Авачинский перевал',
+    routeDescription: null,
+    startDate: '2031-07-10',
+    endDate: '2031-07-11',
+    expectedReturnAt: new Date('2031-07-11T07:00:00Z'),
+    region: 'Камчатский край',
+    groupSize: 2,
+    groupMembers: [{ name: 'Тест Второй', birth_year: 1990 }] as unknown[],
+    leaderName: 'Тест',
+    leaderPhone: phone,
+    leaderEmail: null,
+    contactName: 'Контакт',
+    contactPhone: '+70000000002',
+    contactRelation: null,
+    contactTelegramChatId: null,
+    contactEmail: null,
+    contactConsent: true,
+    touristChat: null,
+    // Форма шлёт ключ повтора своего устройства; в базе — его SHA-256.
+    submitKeyHash: DEVICE_A,
+    ...over,
+  });
+  const rowsOf = async (phone: string) => (await pool.query<{ id: string; completed_at: Date | null }>(
+    `SELECT id, completed_at FROM route_registrations WHERE leader_phone = $1 ORDER BY created_at`, [phone],
+  )).rows;
+
+  it('контроль с формы: повтор той же формы возвращает ту же запись, правка — новую, закрытая не в счёт', async () => {
+    const { createTripWatchOnce } = await import('@/lib/safety/trip-watch');
+    const phone = '+70000001001';
+    const first = await createTripWatchOnce(watchInput(phone));
+    expect(first.repeated).toBe(false);
+    const again = await createTripWatchOnce(watchInput(phone));
+    expect(again).toEqual({ id: first.id, repeated: true });
+    expect(await rowsOf(phone)).toHaveLength(1);
+
+    // Пустые поля сверяются как пустые: повтор формы без времени возврата, без
+    // состава и с почтой узнаёт себя так же.
+    const sparse = { expectedReturnAt: null, groupMembers: null, leaderEmail: 'test@example.com', routeDescription: 'по тропе' };
+    const s1 = await createTripWatchOnce(watchInput(phone, sparse));
+    const s2 = await createTripWatchOnce(watchInput(phone, sparse));
+    expect(s1.repeated).toBe(false);
+    expect(s2).toEqual({ id: s1.id, repeated: true });
+    expect(await rowsOf(phone)).toHaveLength(2);
+
+    // Поправил телефон контакта — это другая запись: прежнюю молча не возвращаем,
+    // иначе правка потерялась бы.
+    const fixed = await createTripWatchOnce(watchInput(phone, { contactPhone: '+70000000003' }));
+    expect(fixed.repeated).toBe(false);
+    expect(fixed.id).not.toBe(first.id);
+    // Состав группы — тоже часть записи.
+    const crew = await createTripWatchOnce(watchInput(phone, { groupMembers: [{ name: 'Тест Третий' }] }));
+    expect(crew.repeated).toBe(false);
+    expect(await rowsOf(phone)).toHaveLength(4);
+
+    // Вернулся и идёт снова теми же датами — новый контроль, а не закрытый старый.
+    await pool.query(`UPDATE route_registrations SET completed_at = now(), closed_by = 'link', closed_reason = 'returned' WHERE id = $1`, [first.id]);
+    const anew = await createTripWatchOnce(watchInput(phone));
+    expect(anew.repeated).toBe(false);
+    expect(anew.id).not.toBe(first.id);
+  });
+
+  it('контроль с формы: свою запись узнаёт то же устройство или тот же аккаунт; чужой с теми же данными номера не получает', async () => {
+    const { createTripWatchOnce } = await import('@/lib/safety/trip-watch');
+    const phone = '+70000001011';
+    const mine = await createTripWatchOnce(watchInput(phone, { userId, submitKeyHash: DEVICE_A }));
+    expect(mine.repeated).toBe(false);
+    // Сессия истекла между двумя нажатиями: второй запрос пришёл анонимным,
+    // но с того же устройства — ключ тот же.
+    expect(await createTripWatchOnce(watchInput(phone, { userId: null, submitKeyHash: DEVICE_A }))).toEqual({ id: mine.id, repeated: true });
+    // Тот же аккаунт с другого устройства и вовсе без ключа (старая форма) — запись его.
+    expect(await createTripWatchOnce(watchInput(phone, { userId, submitKeyHash: DEVICE_B }))).toEqual({ id: mine.id, repeated: true });
+    expect(await createTripWatchOnce(watchInput(phone, { userId, submitKeyHash: null }))).toEqual({ id: mine.id, repeated: true });
+    expect(await rowsOf(phone)).toHaveLength(1);
+
+    // Посторонний знает заявку слово в слово (лист с данными группы у него в
+    // руках). Номер чужой записи он получить не должен: номер с телефоном
+    // руководителя закрывает контроль. Ему пишется своя запись — как до 10.11.
+    const strangers = [
+      { userId: null, submitKeyHash: null },          // аноним без ключа
+      { userId: null, submitKeyHash: DEVICE_B },      // аноним с другого устройства
+      { userId: otherUserId, submitKeyHash: null },   // другой аккаунт
+    ];
+    const seen = new Set([mine.id]);
+    let lastStranger = '';
+    for (const who of strangers) {
+      const theirs = await createTripWatchOnce(watchInput(phone, who));
+      expect(theirs.repeated, JSON.stringify(who)).toBe(false);
+      expect(seen.has(theirs.id), JSON.stringify(who)).toBe(false);
+      seen.add(theirs.id);
+      lastStranger = theirs.id;
+    }
+    // Тем же правилом посторонний узнаёт СВОЮ запись: другой аккаунт с третьего
+    // устройства получает свою прежнюю, а не запись первого человека.
+    expect(await createTripWatchOnce(watchInput(phone, { userId: otherUserId, submitKeyHash: 'c'.repeat(64) })))
+      .toEqual({ id: lastStranger, repeated: true });
+    // И запись без владельца и без ключа не достаётся никому: ни анониму, ни вошедшему.
+    const orphanPhone = '+70000001013';
+    const orphan = await createTripWatchOnce(watchInput(orphanPhone, { userId: null, submitKeyHash: null }));
+    for (const who of [{ userId: null, submitKeyHash: null }, { userId, submitKeyHash: DEVICE_A }]) {
+      const next = await createTripWatchOnce(watchInput(orphanPhone, who));
+      expect(next.repeated, JSON.stringify(who)).toBe(false);
+      expect(next.id).not.toBe(orphan.id);
+    }
+    // В базе — то, что прислали: по ключу устройства запись находится.
+    const stored = await pool.query<{ submit_key_hash: string | null }>(
+      `SELECT submit_key_hash FROM route_registrations WHERE id = $1`, [mine.id]);
+    expect(stored.rows[0]?.submit_key_hash).toBe(DEVICE_A);
+  });
+
+  it('контроль с формы: замок занят дольше срока — отказ 55P03, а не вечное ожидание и не вторая запись', async () => {
+    const { createTripWatchOnce, tripWatchLockKey, WATCH_LOCK_WAIT_MS } = await import('@/lib/safety/trip-watch');
+    const phone = '+70000001012';
+    const input = watchInput(phone);
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtext($1::text))', [tripWatchLockKey(phone, input.startDate, input.endDate)]);
+      const started = Date.now();
+      await expect(createTripWatchOnce(input)).rejects.toMatchObject({ code: '55P03' });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(WATCH_LOCK_WAIT_MS - 500);
+      expect(await rowsOf(phone)).toHaveLength(0);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    // Замок освободился — та же форма проходит.
+    expect((await createTripWatchOnce(input)).repeated).toBe(false);
+  }, 20_000);
+
+  it('контроль с формы: пять одинаковых запросов разом — запись одна', async () => {
+    const { createTripWatchOnce } = await import('@/lib/safety/trip-watch');
+    const phone = '+70000001002';
+    // Соединения — заранее: иначе первый запрос успевает закончиться, пока
+    // остальные только подключаются, и проверка зеленеет и без замка.
+    const { pool: appPool } = await import('@/lib/db-pool');
+    const warm = await Promise.all(Array.from({ length: 6 }, () => appPool.connect()));
+    warm.forEach((c) => c.release());
+    const all = await Promise.all(Array.from({ length: 5 }, () => createTripWatchOnce(watchInput(phone))));
+    expect(new Set(all.map((r) => r.id)).size).toBe(1);
+    expect(all.filter((r) => !r.repeated)).toHaveLength(1);
+    expect(await rowsOf(phone)).toHaveLength(1);
+  });
+
+  it('форма /register: сохранить и скачать лист — одна запись, и «Я вернулся» не оставляет открытого двойника', async () => {
+    const { NextRequest } = await import('next/server');
+    const { POST } = await import('@/app/api/safety/register/route');
+    const phone = '+70000001003';
+    authAs.userId = userId;
+    const kam = (days: number) => new Date(Date.now() + 12 * 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    const payload: Record<string, unknown> = {
+      route_name: 'Вулкан Горелый', start_date: kam(2), end_date: kam(3), expected_return_time: '19:00',
+      group_size: 2, group_members: [{ name: 'Тест Второй' }],
+      leader_name: 'Тест', leader_phone: phone,
+      emergency_contact_name: 'Контакт', emergency_contact_phone: '+70000000002',
+      emergency_contact_consent: true, accepted_disclaimer: true,
+      // Ключ повтора этого устройства — его шлёт форма с запросом на запись.
+      submit_key: 'device-key-of-this-form-0001',
+    };
+    const post = (url: string, ip: string) => POST(new NextRequest(`https://vedarai.ru${url}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      body: JSON.stringify(payload),
+    }));
+    // Ровно то, что делает страница: сначала запись, потом лист.
+    const saved = await post('/api/safety/register', '203.0.113.201');
+    const savedJson = await saved.json() as { success: boolean; registration_id: string };
+    expect(saved.status).toBe(200);
+    const sheet = await post('/api/safety/register?pdf=1', '203.0.113.201');
+    expect(sheet.status).toBe(200);
+    expect(sheet.headers.get('content-type')).toBe('application/pdf');
+    let rows = await rowsOf(phone);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(savedJson.registration_id);
+
+    // Ответ потерялся на плохой связи, человек нажал ещё раз — та же запись.
+    const retry = await (await post('/api/safety/register', '203.0.113.202')).json() as { registration_id: string };
+    expect(retry.registration_id).toBe(savedJson.registration_id);
+
+    // Вышел из аккаунта и нажал ещё раз с того же устройства — ключ тот же, запись та же.
+    // verifyAuth в этом файле отдаёт authAs.userId как есть: null — запрос без аккаунта.
+    (authAs as { userId: string | null }).userId = null;
+    const sameDevice = await (await post('/api/safety/register', '203.0.113.203')).json() as { registration_id: string };
+    expect(sameDevice.registration_id).toBe(savedJson.registration_id);
+    // Посторонний шлёт те же данные без ключа и со своим — чужого номера в ответе нет.
+    for (const [i, key] of [undefined, 'stranger-device-key-0001'].entries()) {
+      const res = await POST(new NextRequest('https://vedarai.ru/api/safety/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${210 + i}` },
+        body: JSON.stringify({ ...payload, submit_key: key }),
+      }));
+      const json = await res.json() as { success: boolean; registration_id: string };
+      expect(json.success).toBe(true);
+      expect(json.registration_id).not.toBe(savedJson.registration_id);
+      await pool.query(`UPDATE route_registrations SET completed_at = now(), closed_by = 'link', closed_reason = 'cancelled' WHERE id = $1`, [json.registration_id]);
+    }
+    authAs.userId = userId;
+
+    // Тот же вошедший с другого устройства и из кэша старой формы (ключа нет
+    // вовсе) — запись его: узнаётся по аккаунту, а не по ключу. Без этой ноги
+    // вошедший турист получал бы вторую открытую запись — тот самый С1.
+    const send = async (body: Record<string, unknown>, ip: string) => {
+      const res = await POST(new NextRequest('https://vedarai.ru/api/safety/register', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body),
+      }));
+      return await res.json() as { success: boolean; registration_id: string };
+    };
+    const { submit_key: _ownKey, ...noKey } = payload;
+    expect((await send({ ...payload, submit_key: 'another-device-of-same-user-01' }, '203.0.113.220')).registration_id).toBe(savedJson.registration_id);
+    expect((await send(noKey, '203.0.113.221')).registration_id).toBe(savedJson.registration_id);
+    const owner = await pool.query<{ user_id: string | null }>(`SELECT user_id FROM route_registrations WHERE id = $1`, [savedJson.registration_id]);
+    expect(owner.rows[0]?.user_id).toBe(userId);
+    // Другой аккаунт с теми же данными — без ключа и с чужим ключом — чужого номера не получает.
+    authAs.userId = otherUserId;
+    for (const [i, body] of [noKey, { ...payload, submit_key: 'device-of-another-account-0001' }].entries()) {
+      const theirs = await send(body, `203.0.113.${230 + i}`);
+      expect(theirs.success).toBe(true);
+      expect(theirs.registration_id).not.toBe(savedJson.registration_id);
+      await pool.query(`UPDATE route_registrations SET completed_at = now(), closed_by = 'link', closed_reason = 'cancelled' WHERE id = $1`, [theirs.registration_id]);
+    }
+    authAs.userId = userId;
+
+    // Пока контроль открыт, на записи лежит хэш ключа, а не сам ключ.
+    const hashOf = async () => (await pool.query<{ submit_key_hash: string | null }>(
+      `SELECT submit_key_hash FROM route_registrations WHERE id = $1`, [savedJson.registration_id])).rows[0]?.submit_key_hash;
+    expect(await hashOf()).toMatch(/^[0-9a-f]{64}$/);
+    expect(await hashOf()).not.toContain(String(payload.submit_key));
+
+    // «Я вернулся» по единственной ссылке закрывает всё, что было открыто.
+    const { closeTripWatch } = await import('@/lib/safety/trip-watch');
+    expect(await closeTripWatch(savedJson.registration_id, 'link', 'returned')).toBe(true);
+    rows = await rowsOf(phone);
+    expect(rows.filter((r) => r.completed_at === null)).toHaveLength(0);
+    // Закрытой записи ключ не нужен: метка устройства с неё снята.
+    expect(await hashOf()).toBeNull();
+  });
+
+  it('перепись двойников: считает пары в окне, открытых при закрытой первой и тех, по кому уже будили', async () => {
+    const { TRIP_WATCH_TWINS_SQL, twinsReportFromRow } = await import('@/lib/safety/trip-watch-twins');
+    const census = async (windowSeconds: number) => {
+      const { rows } = await pool.query(TRIP_WATCH_TWINS_SQL, [windowSeconds, new Date()]);
+      const report = twinsReportFromRow(rows[0] as Record<string, unknown>);
+      if (!report) throw new Error('перепись не разобрана');
+      return report;
+    };
+    const before = await census(120);
+    const before600 = await census(900);
+
+    const twin = async (
+      phone: string, gapSeconds: number,
+      sql: { first: string; second: string; secondEmail?: string },
+    ) => {
+      const ins = async (extraCols: string, extraVals: string, ago: number, email: string | null) => (await pool.query<{ id: string }>(
+        `INSERT INTO route_registrations (route_name, start_date, end_date, group_size, leader_name, leader_phone,
+           emergency_contact_name, emergency_contact_phone, source, created_at, leader_email${extraCols})
+         VALUES ('Двойник', CURRENT_DATE - 3, CURRENT_DATE - 2, 1, 'Тест', $1, 'Контакт', '+70000000002', 'form',
+           now() - make_interval(secs => $2::int), $3${extraVals}) RETURNING id`, [phone, ago, email],
+      )).rows[0].id;
+      const a = await ins(sql.first ? ', completed_at, closed_by, closed_reason' : '', sql.first, 3600 + gapSeconds, null);
+      const b = await ins(sql.second ? ', completed_at, closed_by, closed_reason' : '', sql.second, 3600, sql.secondEmail ?? null);
+      return { a, b };
+    };
+    // Пара формы: первая закрыта «вернулся», двойник открыт, срок прошёл, тревога по нему уже уходила.
+    const hot = await twin('+70000001004', 2, { first: `, now(), 'link', 'returned'`, second: '' });
+    await pool.query(
+      `INSERT INTO route_registration_notifications (registration_id, step, channel, recipient, status, sent_at)
+       VALUES ($1, 2, 'telegram', 'contact', 'sent', now())`, [hot.b],
+    );
+    // Пара в окне, обе закрыты — двойник есть, но тревоги по нему не будет.
+    await twin('+70000001005', 3, { first: `, now(), 'link', 'returned'`, second: `, now(), 'link', 'returned'` });
+    // Те же данные, но через десять минут — в окно 120 с не попадает.
+    await twin('+70000001006', 600, { first: '', second: '' });
+    // Обе открыты: человек ещё на маршруте, первую он закроет, двойник останется.
+    await twin('+70000001007', 4, { first: '', second: '' });
+    // Первая снята «отменил», двойник открыт: закрыта — но не словом «вернулся».
+    await twin('+70000001008', 5, { first: `, now(), 'link', 'cancelled'`, second: '' });
+    // Исправленная повторная отправка: те же руководитель, контакт и даты, но
+    // добавлена почта. Двойник по ключу — и НЕ двойник слово в слово.
+    await twin('+70000001009', 6, { first: '', second: '', secondEmail: 'test@example.com' });
+    // Человек отметился по второй ссылке, первая запись осталась открытой.
+    await twin('+70000001010', 7, { first: '', second: `, now(), 'link', 'returned'` });
+
+    const after = await census(120);
+    expect(after.form_total - before.form_total).toBe(14);
+    expect(after.twin_rows - before.twin_rows).toBe(6);
+    expect(after.twin_identical - before.twin_identical).toBe(5);
+    expect(after.twin_identical_open - before.twin_identical_open).toBe(3);
+    expect(after.first_open_twin_closed - before.first_open_twin_closed).toBe(1);
+    expect(after.twin_open - before.twin_open).toBe(4);
+    expect(after.twin_open_first_closed - before.twin_open_first_closed).toBe(2);
+    expect(after.twin_open_first_returned - before.twin_open_first_returned).toBe(1);
+    expect(after.twin_open_overdue - before.twin_open_overdue).toBe(4);
+    expect(after.twin_alerted - before.twin_alerted).toBe(1);
+    expect(after.last_twin_day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    // Шире окно — пара «через десять минут» тоже двойник, и она открыта.
+    const after600 = await census(900);
+    expect(after600.twin_rows - before600.twin_rows).toBe(7);
+    expect(after600.twin_open - before600.twin_open).toBe(5);
+  });
+
   it('экстренный контакт из tourist_profiles читается профилем (его подставляет «Контрольный срок»)', async () => {
     const uid = await freshTourist('emergency');
     await pool.query(
@@ -2720,5 +4438,30 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     const { getTouristProfile } = await import('@/lib/auth/tourist-helpers');
     const pr = await getTouristProfile(uid);
     expect(pr).toMatchObject({ emergency_contact_name: 'Мама', emergency_contact_phone: '+79990001122', emergency_contact_relation: 'мать' });
+  });
+
+  // #3394, срез 2: замена дня сохранённой поездки ложится черновиком с
+  // поверхностью 'cabinet' (миграция 1465) — настоящая запись и чтение.
+  it('черновик «из кабинета»: 1465 принимает поверхность, чтение её возвращает, незнакомую база не пускает', async () => {
+    const { saveDraft, loadDraft } = await import('@/lib/planner/plan-drafts');
+    const plan = {
+      params: { interests: ['thermal'], arrivalDate: '2026-12-01', departureDate: '2026-12-03', adults: 2, children: [8], budgetTier: 'comfort' as const },
+      days: [{ day: 1, type: 'arrival', zone: 'avachinsky', title: 'Прилёт', dayWarnings: [] }] as never,
+    };
+    const id = await saveDraft(plan, 'cabinet', undefined);
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    const read = await loadDraft(id!);
+    expect(read.kind).toBe('found');
+    if (read.kind === 'found') {
+      expect(read.draft.surface).toBe('cabinet');
+      expect(read.draft.params).toMatchObject({ adults: 2, children: [8] });
+      expect(read.draft.wishes).toBeNull();
+    }
+    await expect(pool.query(
+      `INSERT INTO trip_plan_drafts (params, days, surface) VALUES ('{}'::jsonb, '[]'::jsonb, 'site')`,
+    )).rejects.toMatchObject({ code: '23514' });
+    // Повтор миграции ничего не ломает.
+    await pool.query(readFileSync(join(process.cwd(), 'migrations/1465_trip_plan_drafts_cabinet.sql'), 'utf-8'));
+    expect((await loadDraft(id!)).kind).toBe('found');
   });
 });

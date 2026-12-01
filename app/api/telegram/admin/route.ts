@@ -3,7 +3,8 @@
  * POST /api/telegram/admin
  * Личный admin-бот владельца (@tourhab_bot). Работает 24/7.
  *
- * GET: Тестирование команд без webhook
+ * GET: Тестирование команд без webhook — только с Authorization: Bearer
+ *      CRON_SECRET (25.10: анонимный GET публиковал в каналы)
  *      ?command=health
  *      ?command=stats
  *      ?command=leads
@@ -32,10 +33,12 @@ import { callAIWaterfall, callOpenrouter, callDeepSeek, callQwen, callXai } from
 import { postKuzmichRoute, postKuzmichTip } from '@/lib/notifications/telegram-channel';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
+import { constantTimeEqual } from '@/lib/security/constant-time-equal';
 import { PlatformAgent } from '@/lib/agents';
 import { verifyWebhookSecret, refuseUnconfiguredWebhook } from '@/lib/telegram/webhook-secret';
 import { MCHS_DEADLINE_SHORT } from '@/lib/safety/mchs-registration';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const adminGetLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
 
@@ -67,7 +70,9 @@ async function saveAdminMessage(
       `INSERT INTO tg_conversations (chat_id, mode, role, content) VALUES ($1, 'admin', $2, $3)`,
       [chatId, role, content],
     );
-  } catch { /* таблица ещё не создана — не блокируем */ }
+  } catch (err) {
+    logSwallowedFailure('telegram/admin', 'запись истории админ-бота', err);
+  }
 }
 
 export const dynamic = 'force-dynamic';
@@ -77,11 +82,17 @@ export const dynamic = 'force-dynamic';
 async function reply(chatId: number, text: string): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return;
-  await fetch(`${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
-  }).catch(() => {});
+  try {
+    const res = await fetch(`${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
+    });
+    // Telegram отвечает 400 (битая разметка), не бросая: ответ владельцу пропал бы молча.
+    if (!res.ok) logSwallowedFailure('telegram/admin', 'ответ владельцу в админ-боте', new Error(`HTTP ${res.status}`));
+  } catch (err) {
+    logSwallowedFailure('telegram/admin', 'ответ владельцу в админ-боте', err);
+  }
 }
 
 // ── Platform stats ────────────────────────────────────────────────────────────
@@ -605,8 +616,32 @@ interface TgUpdate {
 }
 
 // ── GET: Тестирование команд ─────────────────────────────────────────────────
+//
+// До 25.10 GET был открыт анониму: Edge пускает весь /api/telegram без токена
+// (вебхуки), и ?command=testchannels публиковал тестовые посты в публичный
+// канал («Маршрут на кратер открыт»), testpush рассылал push подписчикам,
+// kuzmich и tip — посты канала, digest и health — платные модели. Лимит по IP
+// не держал: адрес берётся из X-Forwarded-For, его пишет сам клиент.
+//
+// Теперь — только с CRON_SECRET в заголовке Authorization: Bearer, как
+// /api/admin/* на Edge. ?secret= не читается: секрет в адресе оседает в логах.
+
+/** Совпал ли Bearer с CRON_SECRET. Секрет не задан — никого не пускаем. */
+function adminGetAuthorized(request: NextRequest): boolean {
+  const expected = process.env.CRON_SECRET;
+  const header = request.headers.get('authorization');
+  if (!expected || !header) return false;
+  const provided = header.replace(/^Bearer\s+/i, '');
+  return provided !== header && constantTimeEqual(provided, expected);
+}
 
 export async function GET(request: NextRequest) {
+  if (!adminGetAuthorized(request)) {
+    return NextResponse.json(
+      { error: 'Нужен CRON_SECRET в заголовке Authorization: Bearer' },
+      { status: 401 },
+    );
+  }
   const ip = getClientIp(request.headers);
   if (!adminGetLimiter.check(ip)) {
     return NextResponse.json({ error: 'Слишком много запросов' }, { status: 429 });
@@ -695,7 +730,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     } else {
       await handleFreeText(text, ownerId);
     }
-  } catch { /* silent */ }
+  } catch (err) {
+    // Telegram повторяет апдейт при не-200, поэтому ответ — 200, но отказ
+    // назван: до 16.11 команда владельца без ответа не оставляла следа.
+    logSwallowedFailure('telegram/admin', 'команда владельца в админ-боте', err);
+  }
 
   return NextResponse.json({ ok: true });
 }

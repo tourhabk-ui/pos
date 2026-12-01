@@ -41,8 +41,9 @@ describe('один H1', () => {
     expect(code('components/homepage/OperatorPromo.tsx')).toMatch(/headingLevel = 'h2'/);
   });
 
-  it('/planning: H1 есть', () => {
-    expect(code('app/planning/page.tsx')).toMatch(/<h1 className="sr-only">Планирование похода по Камчатке<\/h1>/);
+  it('/planning: H1 есть — видимый, серверной разметкой (22.11)', () => {
+    expect(code('app/planning/page.tsx')).toMatch(/intro=\{<PlanningIntro \/>\}/);
+    expect(code('app/planning/PlanningIntro.tsx')).toMatch(/<h1 className="font-playfair[^"]*">\{PLANNING_NAME\}<\/h1>/);
   });
 });
 
@@ -80,12 +81,12 @@ describe('описание укладывается в выдачу', () => {
       expect(d.length, s.id).toBeLessThanOrEqual(160);
       expect(d.startsWith(`Сезон: ${s.season}.`), s.id).toBe(true);
     }
-    expect(code('app/fish/[id]/page.tsx')).toMatch(/const desc = fishMetaDescription\(species\)/);
+    expect(code('app/fish/[id]/page.tsx')).toMatch(/fishMetaDescription\(species\)/);
   });
 
   it('статья режется по предложению, а не посреди слова', () => {
     const src = code('app/articles/[slug]/page.tsx');
-    expect(src).toMatch(/const description = metaDescription\(article\.body\)/);
+    expect(src).toMatch(/metaDescription\(article\.body\)/);
     expect(src).not.toMatch(/\.slice\(0, 160\)/);
   });
 });

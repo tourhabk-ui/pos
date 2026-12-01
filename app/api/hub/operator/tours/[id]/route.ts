@@ -2,6 +2,17 @@
  * GET   /api/hub/operator/tours/[id] — Get single tour
  * PATCH /api/hub/operator/tours/[id] — Update tour
  * DELETE /api/hub/operator/tours/[id] — Soft-delete tour
+ *
+ * С 08.11 правка несёт и программу дня, правила безопасности, клипы и
+ * подпись снимков — те же поля и пределы, что у формы гида
+ * (lib/guides/own-tour-edit); подпись уходит в карту авторов владельца тура
+ * (lib/tours/editor-media). GET отдаёт форме клипы с адресами превью,
+ * подписи снимков и «видит ли тур турист» (шлюз каталога).
+ *
+ * С 23.11 (план готовности, этап 4) содержание тура идёт на витрину через
+ * проверку: PATCH владельца кладёт его черновиком (lib/tours/tour-change),
+ * а GET отдаёт форме «витрину плюс правку на проверке» — иначе следующее
+ * сохранение формы стёрло бы черновик значениями витрины.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -10,10 +21,17 @@ import { requireOperator } from '@/lib/auth/middleware';
 import {
   UpdateTourSchema,
   getTourById,
+  kindChangeRejected,
   softDeleteTour,
 } from '@/lib/api/operator-tours';
+import { MainPlaceRejected } from '@/lib/tours/main-place';
+import { PHOTO_ADDRESS_TEXT, photoAddressesOf, rejectedPhotoAddresses } from '@/lib/tours/photo-address';
+import { saveTourChange } from '@/lib/tours/tour-change';
+import { loadOwnTourEdits } from '@/lib/tours/moderation-store';
+import { loadPlaceNames } from '@/lib/tours/moderation-read';
+import { tourModerationState } from '@/lib/tours/moderation';
+import { editorClips, photoCreditsOf, writePhotoCredits } from '@/lib/tours/editor-media';
 import { transaction } from '@/lib/database';
-import { getColumnTypes, valueForColumn } from '@/lib/db/column-types';
 import { pingTourChanged } from '@/lib/seo/indexnow';
 import { getOperatorPartnerId } from '@/lib/auth/operator-helpers';
 import { requireTeamPermission } from '@/lib/operators/team-access';
@@ -32,17 +50,6 @@ function parseTourId(raw: string): bigint | null {
     return BigInt(raw);
   } catch {
     return null;
-  }
-}
-
-/**
- * Главное место тура не принято: такого места нет, оно скрыто или слито в
- * другое. Отказ клиенту (400), а не сбой: выбрать можно только живое место
- * справочника (аудит 15.10, TOUR-PLACE).
- */
-class MainPlaceRejected extends Error {
-  constructor() {
-    super('Главное место не найдено в справочнике мест или скрыто — выберите место из списка');
   }
 }
 
@@ -72,7 +79,51 @@ export async function GET(
       return NextResponse.json({ error: 'Tour not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: tour });
+    // Правка на проверке: форма показывает то, что владелец ввёл, а не то,
+    // что стоит на витрине. Не прочитали — форму не отдаём вовсе: сохранение
+    // формы со значениями витрины стёрло бы черновик (§4.0).
+    const edits = await loadOwnTourEdits([String(tourId)], new Map([[String(tourId), tour as Record<string, unknown>]]));
+    if (edits === null) {
+      return NextResponse.json({ error: 'Не удалось прочитать правку на проверке, попробуйте позже' }, { status: 503 });
+    }
+    const edit = edits.get(String(tourId)) ?? { pending: null, rejected: null };
+    // Администратор правит саму витрину: чужой черновик в его форму не
+    // подмешивается, иначе «Сохранить» записало бы правку владельца в живую
+    // строку в обход очереди и без решения по ней.
+    const shown = (isAdmin ? tour : { ...tour, ...(edit.pending?.patch ?? {}) }) as typeof tour;
+    // Главное место из правки на проверке форма показывает именем: имя в
+    // строке тура — от места с витрины, а не от выбранного владельцем.
+    const waitingPlace = isAdmin ? undefined : (edit.pending?.patch as Record<string, unknown> | undefined)?.main_place_id;
+    if (waitingPlace !== undefined) {
+      const names = typeof waitingPlace === 'string' ? await loadPlaceNames([waitingPlace]) : new Map<string, string>();
+      // Не прочиталось — показываем адрес записи, а не имя прежнего места.
+      (shown as Record<string, unknown>).main_place_name = typeof waitingPlace === 'string'
+        ? (names?.get(waitingPlace) ?? waitingPlace)
+        : null;
+    }
+
+    // Клипы — с адресами для превью в форме, подписи — только строки (08.11,
+    // те же правила, что у формы гида: lib/tours/editor-media).
+    return NextResponse.json({
+      success: true,
+      data: {
+        ...shown,
+        video_clips: editorClips(shown.video_clips),
+        photo_credits: photoCreditsOf(tour.photo_credits),
+        moderation: {
+          state: tourModerationState({
+            published: tour.is_published === true, pending: edit.pending !== null, rejected: edit.rejected !== null,
+          }),
+          published: tour.is_published === true,
+          // Администратор публикует и снимает сам, владелец — через проверку.
+          direct: isAdmin,
+          pending: edit.pending
+            ? { changes: edit.pending.changes, wantsPublish: edit.pending.wantsPublish, since: edit.pending.since }
+            : null,
+          rejected: edit.rejected,
+        },
+      },
+    });
   } catch (error) {
     const e = error as { code?: string; message?: string };
     console.error('[hub/operator/tours/[id]] GET отказ:', `sqlstate=${e?.code ?? 'нет'}`, e?.message ?? String(error));
@@ -107,148 +158,91 @@ export async function PATCH(
     }
 
     const body = await request.json();
-    const input = UpdateTourSchema.parse(body);
+    // Подпись снимков — не колонка тура: она уходит в карту авторов
+    // владельца тура (partners.gallery_credits), как у формы гида.
+    const { photo_credit: photoCredit, ...input } = UpdateTourSchema.parse(body);
+
+    // Вид места и активности: сохранённое у тура проходит как было (туры из
+    // миграций несут jeep_safari, snowmobile, sightseeing…), новое — только из
+    // списка формы. Прежде схема отвергала сохранённое, и тур из миграции
+    // нельзя было сохранить вовсе — вместе с выбором главного места.
+    const kindRejected = kindChangeRejected(input, tour as Record<string, unknown>);
+    if (kindRejected) return NextResponse.json({ error: kindRejected }, { status: 400 });
 
     // Цена тура — право, которое даёт владелец кабинета (CRM 2г): менеджер
     // без него правит программу, описание и даты, но не цену. Редактор шлёт
     // форму целиком, поэтому судим по изменению против строки из базы, а не
     // по тому, что поле прислано.
-    if (!isAdmin && changesTourPrice(input, tour as Record<string, unknown>)) {
-      const denied = await requireTeamPermission(authOrResponse.userId, 'can_edit_prices');
-      if (denied) return denied;
-    }
-
-    // Build SET clause dynamically from provided fields
-    const fields: string[] = [];
-    const values: unknown[] = [];
-    let idx = 1;
-
-    const allowed = [
-      'title', 'short_description', 'description',
-      'location_type', 'activity_type', 'location_name',
-      'latitude', 'longitude',
-      'base_price', 'price_old', 'price_unit',
-      'max_participants', 'min_participants',
-      'duration_hours', 'duration_type', 'multi_day_count',
-      'season_start', 'season_end', 'seasonal_only',
-      'difficulty', 'weather_dependent',
-      'min_visibility_m', 'max_wind_kmh', 'max_precipitation_mm',
-      'is_active', 'is_published',
-      'included', 'not_included', 'what_to_bring',
-      'cancellation_policy',
-      'pickup_type', 'pickup_details',
-      'photos', 'tour_image',
-      'available_slots', 'next_available_date',
-    ] as const;
-
-    // Тип колонки берём из схемы, а не из предположения: состав тура на проде
-    // год был jsonb там, где репозиторий объявлял TEXT[], и сохранение падало.
-    const columnTypes = await getColumnTypes('operator_tours');
-
-    for (const key of allowed) {
-      const rec = input as Record<string, unknown>;
-      if (key in rec && rec[key] !== undefined) {
-        fields.push(`${key} = $${idx++}`);
-        values.push(valueForColumn(rec[key], key, columnTypes));
+    // Цена сверяется с тем, что форма показала: с витриной плюс правкой на
+    // проверке. Иначе менеджер без права цены не смог бы сохранить форму,
+    // пока чужая правка цены ждёт администратора.
+    let waitingPatch: Record<string, unknown> = {};
+    if (!isAdmin) {
+      const edits = await loadOwnTourEdits([String(tourId)], new Map());
+      if (edits === null) {
+        return NextResponse.json({ error: 'Не удалось прочитать правку на проверке, попробуйте позже' }, { status: 503 });
+      }
+      waitingPatch = (edits.get(String(tourId))?.pending?.patch ?? {}) as Record<string, unknown>;
+      const shown = { ...(tour as Record<string, unknown>), ...waitingPatch };
+      if (changesTourPrice(input, shown)) {
+        const denied = await requireTeamPermission(authOrResponse.userId, 'can_edit_prices');
+        if (denied) return denied;
       }
     }
 
-    // Главное фото каталога — первое фото галереи. Редактор пишет только
-    // photos («первое — главное»), а плитка каталога и OG-картинка читают
-    // tour_image: до 25.09 в каталоге оставалась старая картинка.
-    const rec = input as Record<string, unknown>;
-    if (Array.isArray(rec.photos) && rec.tour_image === undefined) {
-      const first = (rec.photos as unknown[]).find((p): p is string => typeof p === 'string' && p.trim().length > 0);
-      fields.push(`tour_image = $${idx++}`);
-      values.push(first ?? null);
+    // Новый адрес снимка обязан быть снимком: путь раздачи картинок сайта или
+    // https:// (lib/tours/photo-address, перепроверка 23.11). Путь вроде
+    // `/api/admin/…` браузер проверяющего запросил бы сам, со своей кукой.
+    // Адреса, которые уже стоят у тура или в правке на проверке, форма
+    // присылает обратно при каждом сохранении — их оставляем как есть, иначе
+    // тур со старым снимком нельзя было бы сохранить вовсе.
+    const knownPhotos = new Set([...photoAddressesOf(tour), ...photoAddressesOf(waitingPatch)]);
+    if (rejectedPhotoAddresses(photoAddressesOf(input), knownPhotos).length > 0) {
+      return NextResponse.json({ error: PHOTO_ADDRESS_TEXT }, { status: 400 });
     }
 
-    // Числа условий отмены (1012) выведены из ПРЕЖНЕГО текста. Оператор
-    // переписал текст — числа больше ему не соответствуют, и счёт возврата
-    // разошёлся бы с тем, что турист читает на карточке. Сбрасываем их в NULL
-    // («условия не записаны» → 100%, lib/payments/tour-refund.ts): пробел в
-    // данных безопаснее для туриста, чем число от чужой фразы. RHS в SET
-    // читает старое значение строки, поэтому сравнение — со старым текстом.
-    const policyInput = (input as Record<string, unknown>).cancellation_policy;
-    if (policyInput !== undefined) {
-      const p = `$${idx++}`;
-      values.push(policyInput);
-      fields.push(
-        `cancellation_free_days = CASE WHEN cancellation_policy IS DISTINCT FROM ${p}::text THEN NULL ELSE cancellation_free_days END`,
-        `cancellation_late_refund_percent = CASE WHEN cancellation_policy IS DISTINCT FROM ${p}::text THEN NULL ELSE cancellation_late_refund_percent END`,
-      );
-    }
-
-    // Закрепление наверху страницы оператора (1267). Повторное «закрепить»
-    // не сдвигает момент закрепления: порядок закреплённых — по тому, кого
-    // закрепили раньше, и сохранение формы целиком его не перемешивает.
-    const pinnedInput = (input as Record<string, unknown>).pinned;
-    if (typeof pinnedInput === 'boolean') {
-      fields.push(`pinned_at = CASE WHEN $${idx++}::boolean THEN COALESCE(pinned_at, NOW()) ELSE NULL END`);
-      values.push(pinnedInput);
-    }
-
-    // Главное место тура (1286, аудит 15.10 TOUR-PLACE). Форма шлёт поле
-    // целиком при каждом сохранении, поэтому пишем только ПЕРЕМЕНУ: иначе
-    // связь, поставленная миграцией по координатам, при любой правке цены
-    // выдавала бы себя за выбор оператора, а место, скрытое позже, не давало
-    // бы сохранить тур вовсе. Новое место проверяется в транзакции ниже:
-    // только существующее, видимое и не слитое.
-    const mainPlaceInput = (input as Record<string, unknown>).main_place_id as string | null | undefined;
-    const currentMainPlace = ((tour as Record<string, unknown>).main_place_id as string | null | undefined) ?? null;
-    const mainPlaceChange = mainPlaceInput !== undefined && mainPlaceInput !== currentMainPlace;
-    if (mainPlaceChange) {
-      fields.push(`main_place_id = $${idx++}::text`);
-      values.push(mainPlaceInput);
-      fields.push(`main_place_source = $${idx++}::text`);
-      values.push(mainPlaceInput === null ? null : 'operator');
-    }
-
-    if (fields.length === 0) {
+    // Запись — единая дверь владельца (lib/tours/tour-change): содержание
+    // идёт на проверку, остальное — сразу; администратор пишет напрямую.
+    // Тем же путём тур гида правится из его кабинета и из чата. Владение
+    // проверено выше и ещё раз — в самой записи. Теги — в той же транзакции.
+    const saved = await transaction(async (client) => {
+      const w = await saveTourChange(client, {
+        tourId,
+        ownerId: isAdmin ? null : operator_id,
+        userId: authOrResponse.userId,
+        input,
+        current: tour as Record<string, unknown>,
+      });
+      // «Фото: <автор>» снимкам тура без подписи — в карту владельца тура
+      // (у администратора тоже: снимки принадлежат партнёру, не правящему).
+      // Подпись пишется и когда снимки ушли на проверку: она про снимок, а не про витрину.
+      if ((w.outcome === 'written' || w.outcome === 'pending') && photoCredit && input.photos?.length && typeof tour.operator_id === 'string') {
+        await writePhotoCredits(client, tour.operator_id, photoCredit, input.photos);
+      }
+      return w;
+    });
+    if (saved.outcome === 'empty') {
       return NextResponse.json({ error: 'No fields to update' }, { status: 400 });
     }
+    if (saved.outcome === 'not_found') {
+      return NextResponse.json({ error: 'Tour not found' }, { status: 404 });
+    }
 
-    values.push(tourId);
+    // Сохранили форму без единой правки — успех, а не ошибка.
+    if (saved.outcome === 'unchanged') {
+      return NextResponse.json({ success: true, data: { id: String(tourId) }, pending: null, unchanged: true });
+    }
 
-    // UPDATE и перезапись тегов — в ОДНОЙ транзакции. Раньше это были два
-    // независимых запроса: обрыв соединения между DELETE и циклом INSERT
-    // оставлял теги частично потерянными, а клиенту уходил 500 — оператор
-    // считал, что не сохранилось НИЧЕГО, хотя цена/название уже применились
-    // (аудит кабинета оператора).
-    const updatedRow = await transaction(async (client) => {
-      if (mainPlaceChange && mainPlaceInput !== null) {
-        const place = await client.query(
-          `SELECT id FROM places
-            WHERE id = $1 AND is_visible = TRUE AND merged_into_id IS NULL
-            FOR SHARE`,
-          [mainPlaceInput],
-        );
-        if (place.rows.length === 0) throw new MainPlaceRejected();
-      }
+    // Поисковикам сообщаем только о том, что изменилось на витрине.
+    if (saved.row) pingTourChanged(tourId);
 
-      const result = await client.query(
-        `UPDATE operator_tours SET ${fields.join(', ')}, updated_at = NOW()
-         WHERE id = $${idx} AND deleted_at IS NULL
-         RETURNING id, title, updated_at`,
-        values
-      );
-
-      if (input.tags !== undefined) {
-        await client.query(`DELETE FROM operator_tour_tags WHERE tour_id = $1`, [tourId]);
-        for (const tag of input.tags) {
-          await client.query(
-            `INSERT INTO operator_tour_tags (tour_id, tag) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-            [tourId, tag.trim().toLowerCase()]
-          );
-        }
-      }
-
-      return result.rows[0];
+    return NextResponse.json({
+      success: true,
+      data: saved.row ?? { id: String(tourId) },
+      pending: saved.pending
+        ? { fields: saved.pending.fields, wantsPublish: saved.pending.wantsPublish, notice: saved.pending.notice }
+        : null,
     });
-
-    pingTourChanged(tourId);
-
-    return NextResponse.json({ success: true, data: updatedRow });
   } catch (error) {
     if (error instanceof MainPlaceRejected) {
       return NextResponse.json({ error: error.message }, { status: 400 });

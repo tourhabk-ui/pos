@@ -29,9 +29,9 @@ export const FETCH_TEXT_MAX = 12_000;
 const RESULT_ITEM_SCHEMA = {
   type: 'object',
   properties: {
-    id: { type: 'string', description: 'Идентификатор документа для fetch: tour:<id>, place:<slug>, stay:<uuid>, route:<slug>' },
-    title: { type: 'string', description: 'Название для человека' },
-    url: { type: 'string', description: 'Каноническая страница на vedarai.ru — для цитаты' },
+    id: { type: 'string', description: 'Document id for fetch: tour:<id>, place:<slug>, stay:<uuid>, route:<slug>' },
+    title: { type: 'string', description: 'Title for the person' },
+    url: { type: 'string', description: 'Canonical vedarai.ru page, for citation' },
   },
   required: ['id', 'title', 'url'],
 } as const;
@@ -41,7 +41,10 @@ export const SEARCH_TOOL = {
   description:
     'Поиск по витрине Ведара для коннекторов ChatGPT: туры операторов Камчатки, места, жильё и маршруты '
     + `по словам запроса (русский или английский). Отдаёт до ${SEARCH_RESULTS_MAX} результатов с id для fetch, названием и `
-    + 'адресом страницы. Для живой занятости тура и обстановки есть get_tour_availability и safety_status.',
+    + 'адресом страницы. Для живой занятости тура и обстановки есть get_tour_availability и safety_status. '
+    // План по дням search не строит (#3199, раздел 4): на «план на 7 дней»
+    // он находил туры со словом «дней» и выдавал это за ответ.
+    + 'План поездки по дням search не строит — его собирает make_trip_plan или страница планировщика vedarai.ru/planner.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -61,6 +64,9 @@ export const FETCH_TOOL = {
   description:
     'Полный текст одной записи витрины Ведара по id из search (tour:<id>, place:<slug>, stay:<uuid>, '
     + 'route:<slug>): описание, цена и состав тура, факты о месте и его опасностях, жильё, маршрут. '
+    + 'У места отдаёт все предложения туров к нему с компанией у каждого; порядок — правило платформы, названное в ответе. '
+    + 'У маршрута — оценка на день сборки документа (идти / осторожно / не сегодня) с причиной и датой; позже этой даты её спрашивают заново. '
+    + 'Там же — условия посещения охраняемой территории маршрута (разрешение парка), как они записаны в базе. '
     + 'Только опубликованное; записи, которой нет на витрине, — отказ с объяснением.',
   inputSchema: {
     type: 'object',
@@ -74,9 +80,9 @@ export const FETCH_TOOL = {
     properties: {
       id: { type: 'string' },
       title: { type: 'string' },
-      text: { type: 'string', description: 'Полный текст записи' },
-      url: { type: 'string', description: 'Каноническая страница на vedarai.ru' },
-      metadata: { type: 'object', description: 'Род записи и факты: kind, price, duration, season…' },
+      text: { type: 'string', description: 'Full record text' },
+      url: { type: 'string', description: 'Canonical vedarai.ru page' },
+      metadata: { type: 'object', description: 'Record kind and facts: kind, price, duration, season…' },
     },
     required: ['id', 'title', 'text', 'url'],
   },

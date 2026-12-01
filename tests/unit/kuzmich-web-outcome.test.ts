@@ -44,7 +44,8 @@ vi.mock('@/lib/ai/user-memory', () => ({
   addViewedTour: vi.fn(),
 }));
 const detectTourIntentMock = vi.fn(() => ({ detected: false, activityType: null as string | null, rawWords: [] as string[] }));
-vi.mock('@/lib/ai/booking-intent', () => ({
+vi.mock('@/lib/ai/booking-intent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/ai/booking-intent')>()),
   detectTourIntent: () => detectTourIntentMock(),
   findRelevantTours: vi.fn().mockResolvedValue([]),
 }));
@@ -61,7 +62,9 @@ vi.mock('@/lib/agents/sdk/operator-tools', () => ({ getOperatorTools: vi.fn() })
 vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() }));
 
 const aiChatAgentLoopMock = vi.fn();
-vi.mock('@/lib/kuzmich/core', () => ({
+vi.mock('@/lib/kuzmich/core', async () => ({
+  // Сборка данных хода — заглушкой: настоящую держит kuzmich-same-facts-all-surfaces.
+  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA'),
   aiChatAgentLoop: (...a: unknown[]) => aiChatAgentLoopMock(...a),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
   isAIErrorResponse: (text: string) => text.startsWith('Извините, сервис временно недоступен'),
@@ -140,26 +143,27 @@ describe('веб-чат отдаёт исход ответа грейдеру', 
     expect(opts).toMatchObject({ surface: 'web', answerPath: null, provider: null, toolRuns: [] });
   });
 
-  it('не турист (гид) — грейдер не зовётся: рубрика про ответы туристу', async () => {
+  it('не турист (гид по входу) — грейдер не зовётся: рубрика про ответы туристу', async () => {
+    getUserFromRequestMock.mockResolvedValue({ userId: 'guide-1', role: 'guide' });
     await POST(postReq({ message: 'Где маршрут на вулкан?', role: 'guide' }));
     expect(gradeMock).not.toHaveBeenCalled();
   });
 });
 
-describe('агент брони на сайте — та же граница ПД', () => {
-  it('в модель уходит вопрос без телефона; журнала у агента нет — заземление «не проверено»', async () => {
+describe('вошедший турист с намерением тура — тот же цикл Кузьмича (аудит 07.11, K5)', () => {
+  it('агента брони нет: отвечает цикл с журналом инструментов, грейдер видит заземление', async () => {
     getUserFromRequestMock.mockResolvedValue({ userId: 'u-1', role: 'tourist' });
     detectTourIntentMock.mockReturnValue({ detected: true, activityType: 'volcano', rawWords: ['тур'] });
-    runSDKAgentMock.mockResolvedValue({ response: 'Нашёл тур на Авачинский: 9000 ₽, 15 июля.' });
 
-    await POST(postReq({ message: 'Хочу тур на вулкан 15 июля, мой телефон +7 914 123-45-67' }));
+    // Намерение тура есть (детектор подменён), а витрина такой вопрос не берёт:
+    // раньше он уходил агенту брони прямо в OpenRouter (гео-блок с прода).
+    await POST(postReq({ message: 'Когда лучше идти на Авачинский вулкан? Мой телефон +7 914 123-45-67' }));
 
-    expect(runSDKAgentMock).toHaveBeenCalledTimes(1);
-    const { userMessage } = runSDKAgentMock.mock.calls[0]![0] as { userMessage: string };
-    expect(userMessage).toContain('[телефон]');
-    expect(userMessage.replace(/\D/g, '')).not.toContain('9141234567');
-
+    expect(runSDKAgentMock).not.toHaveBeenCalled();
+    // Граница ПД — у цикла (redactUserTurns в lib/kuzmich/core), как у анонима.
+    expect(aiChatAgentLoopMock).toHaveBeenCalledTimes(1);
     const opts = gradeMock.mock.calls[0]![3] as Record<string, unknown>;
-    expect(opts.toolRuns).toBeUndefined();
+    expect(opts).toMatchObject({ answerPath: 'tools' });
+    expect((opts.toolRuns as Array<{ name: string }>).map((r) => r.name)).toEqual(['get_guardian_context']);
   });
 });

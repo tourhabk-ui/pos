@@ -6,7 +6,10 @@ import { Phone, MessageSquare, Clock, ChevronDown, ChevronUp, Copy, Check, Refre
 import { MANUAL_LEAD_STATUSES, type LeadStatus } from '@/lib/types/statuses';
 import { Sensitive } from '@/components/admin/shared/Sensitive';
 import { LeadsKanban } from './_LeadsKanban';
+import { LeadConversation } from './_LeadConversation';
 import { asPlanForLead, planLeadLines } from '@/lib/planner/plan-for-lead';
+import { tripFactsOf, tripPartyWords, wishesWords } from '@/lib/planner/trip-request-lines';
+import { LeadOriginLine, type LeadOriginView } from '@/components/leads/LeadOriginLine';
 
 type View = 'list' | 'kanban';
 const VIEW_STORAGE_KEY = 'leads-view';
@@ -28,6 +31,8 @@ interface LeadSourceData {
   escalated_to_admin?: boolean;
   /** План поездки целиком — из /planner и MCP по plan_id (#2304, шаг 2). */
   plan?: unknown;
+  /** Слова туриста, по которым Кузьмич собрал план (после redactPII). */
+  plan_wishes?: unknown;
 }
 
 export interface Lead {
@@ -38,6 +43,12 @@ export interface Lead {
   route_title: string | null;
   source_url: string | null;
   source_data: LeadSourceData | null;
+  /** Откуда заявка — подпись сервера (lib/leads/origin); нет поля — строки нет. */
+  origin?: LeadOriginView | null;
+  /** Адресат заявки (партнёр); null — заявку ведёт менеджер Ведара. */
+  operator_id?: string | null;
+  /** Кабинет оператора (14.11): заявка без адресата им не взята — имени и контактов в ответе нет. */
+  contact_hidden?: boolean;
   status: LeadStatus;
   notes: string | null;
   ai_score: number | null;
@@ -77,19 +88,14 @@ export const STATUS_META: Record<LeadStatus, { label: string; color: string }> =
   ai_qualified:    { label: 'AI-квалифицирован',  color: 'bg-[var(--accent)]/10 text-[var(--accent)]' },
   proposal_sent:   { label: 'КП отправлено',      color: 'bg-[var(--warning)]/10 text-[var(--warning)]' },
   awaiting_confirm:{ label: 'Ждёт подтверждения', color: 'bg-[var(--warning)]/10 text-[var(--warning)]' },
+  // 1427: отменил сам клиент; вручную этот статус не ставят и не снимают.
+  cancelled:       { label: 'Отменена клиентом',  color: 'bg-[var(--bg-hover)] text-[var(--text-muted)]' },
 };
 
 // На случай статуса, которого нет в карте (новые значения в БД) — не крашимся.
 const STATUS_FALLBACK = { label: 'Без статуса', color: 'bg-[var(--bg-hover)] text-[var(--text-muted)]' };
 
 
-
-const SOURCE_LABELS: Record<string, string> = {
-  telegram_bot:  'Телеграм-бот',
-  trip_planner:  'TripPlanner',
-  saved_trip:    'Сохранённая поездка',
-  website:       'Сайт',
-};
 
 const INTEREST_LABELS: Record<string, string> = {
   volcano:      'Вулкан',
@@ -159,7 +165,7 @@ function DeleteConfirmModal({ name, onConfirm, onCancel }: { name: string; onCon
           </button>
           <button
             onClick={onConfirm}
-            className="px-4 py-2 text-sm bg-[var(--danger)] text-white rounded-lg hover:opacity-90 transition-opacity"
+            className="px-4 py-2 text-sm bg-[var(--danger)] text-[var(--on-danger)] rounded-lg hover:opacity-90 transition-opacity"
           >
             Удалить
           </button>
@@ -175,16 +181,17 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
   const dateTo    = sd.date_to   ?? sd.departure;
   const hasUtm    = sd.utm_source || sd.utm_medium || sd.utm_campaign;
   const plan      = asPlanForLead(sd.plan);
+  // Состав без плана и пожелания из анкеты (07.11) — теми же словами, что в уведомлении.
+  const facts     = tripFactsOf(sd);
+  const wishes    = wishesWords(facts.wishes);
+  // Слова туриста к плану Кузьмича (слово владельца 15.11): то, что не легло
+  // в ключи занятий, — «с детьми», «без долгих переходов».
+  const planWishes = typeof sd.plan_wishes === 'string' && sd.plan_wishes.trim() ? sd.plan_wishes.trim() : null;
 
   return (
     <div className="space-y-2 text-sm">
-      {/* Badges: source / followup / escalation */}
+      {/* Badges: followup / escalation. Откуда заявка — строкой в шапке карточки (LeadOriginLine). */}
       <div className="flex flex-wrap gap-1.5">
-        {sd.source && (
-          <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--bg-hover)] text-[var(--text-secondary)]">
-            {SOURCE_LABELS[sd.source] ?? sd.source}
-          </span>
-        )}
         {(sd.followup_count ?? 0) > 0 && (
           <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--warning)]/10 text-[var(--warning)]">
             {sd.followup_count} уведомл.
@@ -220,6 +227,13 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
         </div>
       )}
 
+      {(wishes || (!plan && facts.party)) && (
+        <div className="space-y-0.5" data-testid="lead-wishes">
+          {!plan && facts.party && <p className="text-xs text-[var(--text-secondary)]">Группа: {tripPartyWords(facts.party)}</p>}
+          {wishes && <p className="text-xs text-[var(--text-secondary)]">Пожелания из анкеты: {wishes}</p>}
+        </div>
+      )}
+
       {/* План поездки: состав, смета и туры по дням — теми же словами, что в
           уведомлении (lib/planner/plan-for-lead), чтобы не переспрашивать. */}
       {plan && (
@@ -228,6 +242,11 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
             <p key={line} className="text-xs text-[var(--text-secondary)]">{line}</p>
           ))}
         </div>
+      )}
+      {planWishes && (
+        <p className="text-xs text-[var(--text-secondary)]" data-testid="lead-plan-wishes">
+          Слова туриста к плану: «{planWishes}»
+        </p>
       )}
 
       {/* UTM */}
@@ -291,9 +310,6 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
 
   const sm        = STATUS_META[localStatus] ?? STATUS_FALLBACK;
   const interests = lead.source_data?.interests ?? [];
-  const sourceLabel = lead.source_data?.source
-    ? (SOURCE_LABELS[lead.source_data.source] ?? lead.source_data.source)
-    : null;
 
   return (
     <div className="ds-card rounded-lg overflow-hidden">
@@ -304,9 +320,7 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
             <Sensitive as="span" className="font-semibold text-[var(--text-primary)]">{lead.name}</Sensitive>
             <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${sm.color}`}>{sm.label}</span>
             <ScoreBadge score={lead.ai_score} />
-            {sourceLabel && (
-              <span className="text-xs text-[var(--text-muted)]">{sourceLabel}</span>
-            )}
+            <LeadOriginLine origin={lead.origin} className="text-xs text-[var(--text-muted)]" />
           </div>
 
           <div className="flex items-center gap-1 mt-1 text-sm text-[var(--text-secondary)]">
@@ -384,6 +398,9 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
             </div>
           )}
 
+          {/* Переписка адресата и клиента (1350) — у лида, адресованного партнёру. */}
+          {lead.operator_id && <LeadConversation leadId={lead.id} />}
+
           {/* ID */}
           <div className="flex items-center gap-1 text-xs text-[var(--text-muted)] font-mono">
             ID: {lead.id} <CopyButton text={lead.id} />
@@ -456,7 +473,8 @@ export function LeadsClient() {
   const [total, setTotal]           = useState(0);
   const [loading, setLoading]       = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [counts, setCounts]         = useState<Record<string, number>>({});
+  // null — счёт по статусу не прочитался: это «не знаем», а не ноль заявок.
+  const [counts, setCounts]         = useState<Record<string, number | null>>({});
   const [search, setSearch]         = useState('');
   const [loadError, setLoadError]   = useState<string | null>(null);
   // Migration button removed — use `npm run migrate` on the server instead
@@ -498,20 +516,19 @@ export function LeadsClient() {
 
   const loadCounts = useCallback(async () => {
     const statuses: LeadStatus[] = ['new', 'contacted', 'qualified', 'converted', 'lost'];
-    try {
-      const results = await Promise.all(
-        statuses.map(s =>
-          fetch(`/api/leads?status=${s}&limit=1`)
-            .then(r => r.ok ? r.json() as Promise<{ total: number }> : Promise.resolve({ total: 0 }))
-            .catch(() => ({ total: 0 }))
-        )
-      );
-      const c: Record<string, number> = {};
-      statuses.forEach((s, i) => { c[s] = results[i].total; });
-      setCounts(c);
-    } catch {
-      // counts are not critical
-    }
+    // Отказ счёта по статусу — null («?» на вкладке), а не 0: до 16.11 сбой
+    // показывал «новых заявок нет».
+    const results = await Promise.all(
+      statuses.map(s =>
+        fetch(`/api/leads?status=${s}&limit=1`)
+          .then(r => (r.ok ? (r.json() as Promise<{ total?: unknown }>) : null))
+          .then(d => (d && typeof d.total === 'number' ? d.total : null))
+          .catch(() => null)
+      )
+    );
+    const c: Record<string, number | null> = {};
+    statuses.forEach((s, i) => { c[s] = results[i]; });
+    setCounts(c);
   }, []);
 
   // Migration endpoint removed — see AGENTS.md for the new process
@@ -548,6 +565,7 @@ export function LeadsClient() {
     : leads;
 
   const newCount = counts['new'] ?? 0;
+  const newCountUnknown = counts['new'] === null;
 
   return (
     <div className={`p-6 mx-auto ${view === 'kanban' ? 'max-w-full' : 'max-w-3xl'}`}>
@@ -555,6 +573,9 @@ export function LeadsClient() {
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <div>
           <h1 className="ds-h1">CRM — Лиды</h1>
+          {newCountUnknown && (
+            <p className="text-sm text-[var(--warning)] mt-1">Сколько новых заявок — не загрузилось</p>
+          )}
           {newCount > 0 && (
             <p className="text-sm text-[var(--accent)] font-medium mt-1">{newCount} новых заявок</p>
           )}
@@ -640,7 +661,9 @@ export function LeadsClient() {
           {/* Tabs */}
           <div className="flex flex-wrap gap-1 mb-4">
             {TABS.map(t => {
-              const cnt = t.key !== 'all' ? (counts[t.key] ?? 0) : total;
+              const raw = t.key !== 'all' ? counts[t.key] : total;
+              const cnt = raw ?? 0;
+              const unknown = raw === null;
               return (
                 <button
                   key={t.key}
@@ -652,9 +675,12 @@ export function LeadsClient() {
                   }`}
                 >
                   {t.label}
-                  {cnt > 0 && (
-                    <span className={`ml-1.5 text-xs ${tab === t.key ? 'opacity-80' : 'text-[var(--text-muted)]'}`}>
-                      {cnt}
+                  {(cnt > 0 || unknown) && (
+                    <span
+                      className={`ml-1.5 text-xs ${tab === t.key ? 'opacity-80' : 'text-[var(--text-muted)]'}`}
+                      title={unknown ? 'Счёт не загрузился' : undefined}
+                    >
+                      {unknown ? '?' : cnt}
                     </span>
                   )}
                 </button>

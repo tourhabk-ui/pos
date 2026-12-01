@@ -30,11 +30,13 @@
 import { pool } from '@/lib/db-pool';
 import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { roomNightsSql } from '@/lib/stay/availability';
+import { hasActiveRoomsSql, objectBusyNightsSql } from '@/lib/stay/busy-flow';
 import { loadCharterCarriers, describeFleet } from '@/lib/transfers/charter';
 import { loadRentalCompanies, minRentalPrice } from '@/lib/rental/rental';
+import { RENTAL_SITE_PAUSE, rentalOnSite } from '@/lib/rental/site-pause';
 import { sqlState } from '@/lib/guides/db-failure';
 import {
-  LODGING_OPTIONS_PER_STAY, stayPriceForGroup, type LodgingStay, type StayPrice,
+  LODGING_OPTIONS_PER_STAY, stayPriceForGroup, cheapestFirst, type LodgingStay, type LodgingOrder, type StayPrice,
 } from '@/lib/planner/trip-extras';
 import type { ZoneId } from '@/lib/planner/constants';
 
@@ -101,7 +103,8 @@ function logExtrasFailure(check: string, err: unknown): void {
  * на самую занятую ночь и суммой цен ночей. Экспортируется ради сторожа и
  * проверки на базе.
  */
-export const LODGING_FOR_STAY_SQL = `
+function lodgingForStaySql(orderBy: string): string {
+  return `
   SELECT a.id, a.name, a.type,
          a.price_per_night_from::text AS price_from,
          a.rating::text AS rating,
@@ -126,8 +129,96 @@ export const LODGING_FOR_STAY_SQL = `
    WHERE ${publicAccommodationSql('a')}
      AND a.planner_zone = $1::varchar
      AND jsonb_array_length(fit.rooms) > 0
-   ORDER BY a.is_verified DESC, a.rating DESC NULLS LAST, a.price_per_night_from ASC NULLS LAST, a.name
+   ORDER BY ${orderBy}
    LIMIT $4`;
+}
+
+export const LODGING_FOR_STAY_SQL = lodgingForStaySql(
+  'a.is_verified DESC, a.rating DESC NULLS LAST, a.price_per_night_from ASC NULLS LAST, a.name',
+);
+
+/**
+ * Кандидаты для порядка «дешевле на группу» (`cheapest`, уровень «эконом»):
+ * тот же отбор, но цену на группу считает stayPriceForGroup уже в коде,
+ * поэтому кандидатов берётся с запасом (`LODGING_CHEAPEST_POOL`) по цене
+ * за ночь «от». Упёрлись в запас — это пишется в лог: дальше порядок мог
+ * пропустить более дешёвый на группу объект.
+ */
+export const LODGING_CHEAPEST_CANDIDATES_SQL = lodgingForStaySql(
+  'a.price_per_night_from ASC NULLS LAST, a.is_verified DESC, a.name',
+);
+
+/** Запас кандидатов для порядка `cheapest`; объектов в одной зоне меньше. */
+export const LODGING_CHEAPEST_POOL = 60;
+
+/**
+ * Жильё по заявке хозяину на одну стоянку (вопрос владельца 08.11: «тур
+ * многодневный — мы не предложили проживание»). Подбор выше берёт только
+ * объекты с номерами на платформе; гостевой дом, который сдаётся целиком по
+ * заявке («Кутха»), в план не попадал никогда, даже для двоих.
+ *
+ * Объект годится, если он на витрине, в зоне ночёвки, без живых номеров
+ * (тогда занятость считают номера, и он — в подборе выше) и хозяин не
+ * закрыл ни одной ночи стоянки (busy-flow, 721). Свободным это его не
+ * делает: даты и цену подтверждает хозяин, и строка так и говорит.
+ * $1 — зона, $2 — заезд, $3 — выезд, $4 — сколько вариантов.
+ */
+function requestLodgingForStaySql(orderBy: string): string {
+  return `
+  SELECT a.id, a.name, a.type,
+         a.price_per_night_from::text AS price_from,
+         COALESCE(a.is_verified, false) AS is_verified
+    FROM accommodations a
+   WHERE ${publicAccommodationSql('a')}
+     AND a.planner_zone = $1::varchar
+     AND NOT ${hasActiveRoomsSql('a.id')}
+     AND NOT EXISTS (${objectBusyNightsSql('a.id', '$2::date', '$3::date')})
+   ORDER BY ${orderBy}
+   LIMIT $4`;
+}
+
+export const REQUEST_LODGING_FOR_STAY_SQL = requestLodgingForStaySql(
+  'COALESCE(a.is_verified, false) DESC, a.price_per_night_from ASC NULLS LAST, a.name',
+);
+
+/** Тот же отбор по заявке хозяину для уровня «эконом»: цена за ночь — первым ключом. */
+export const REQUEST_LODGING_CHEAPEST_SQL = requestLodgingForStaySql(
+  'a.price_per_night_from ASC NULLS LAST, COALESCE(a.is_verified, false) DESC, a.name',
+);
+
+/** Объект по заявке хозяину: цены стоянки на группу нет — её называет хозяин. */
+export interface RequestLodgingOption {
+  id: string;
+  name: string;
+  type: string;
+  /** Цена за ночь «от», как записана у объекта; null — не названа. */
+  priceFrom: number | null;
+  isVerified: boolean;
+}
+
+export async function findRequestLodgingForStay(
+  stay: LodgingStay,
+  order: LodgingOrder = 'default',
+): Promise<CheckOutcome<RequestLodgingOption>> {
+  try {
+    const { rows } = await pool.query<{ id: string; name: string; type: string; price_from: string | null; is_verified: boolean }>(
+      order === 'cheapest' ? REQUEST_LODGING_CHEAPEST_SQL : REQUEST_LODGING_FOR_STAY_SQL,
+      [stay.zone satisfies ZoneId, stay.checkIn, stay.checkOut, LODGING_OPTIONS_PER_STAY],
+    );
+    if (rows.length === 0) return { state: 'empty' };
+    return {
+      state: 'ok',
+      items: rows.map((r) => ({
+        id: r.id, name: r.name, type: r.type,
+        priceFrom: r.price_from === null ? null : Number(r.price_from),
+        isVerified: r.is_verified,
+      })),
+    };
+  } catch (err) {
+    logExtrasFailure('подбор жилья по заявке хозяину', err);
+    return { state: 'unavailable' };
+  }
+}
 
 /** Объекты витрины без разметки зоны — их планер не предлагает. */
 export const UNZONED_PUBLIC_COUNT_SQL = `
@@ -147,32 +238,39 @@ interface LodgingRow {
   rooms: Array<{ room_id: string; name: string; max_guests: number; min_free: number; stay_sum: number | string }>;
 }
 
-export async function findLodgingForStay(stay: LodgingStay, people: number): Promise<CheckOutcome<LodgingOption>> {
+export async function findLodgingForStay(
+  stay: LodgingStay,
+  people: number,
+  order: LodgingOrder = 'default',
+): Promise<CheckOutcome<LodgingOption>> {
   try {
-    const { rows } = await pool.query<LodgingRow>(LODGING_FOR_STAY_SQL, [
-      stay.zone satisfies ZoneId, stay.checkIn, stay.checkOut, LODGING_OPTIONS_PER_STAY,
+    const cheapest = order === 'cheapest';
+    const { rows } = await pool.query<LodgingRow>(cheapest ? LODGING_CHEAPEST_CANDIDATES_SQL : LODGING_FOR_STAY_SQL, [
+      stay.zone satisfies ZoneId, stay.checkIn, stay.checkOut, cheapest ? LODGING_CHEAPEST_POOL : LODGING_OPTIONS_PER_STAY,
     ]);
     if (rows.length === 0) return { state: 'empty' };
-    return {
-      state: 'ok',
-      items: rows.map((r) => ({
-        id: r.id,
-        name: r.name,
-        type: r.type,
-        priceFrom: r.price_from === null ? null : Number(r.price_from),
-        // Оценка без отзывов — не оценка (DEFAULT 0 в старых строках).
-        rating: r.rating === null || Number(r.review_count) === 0 ? null : Number(r.rating),
-        reviewCount: Number(r.review_count),
-        isVerified: r.is_verified,
-        stay: stayPriceForGroup(
-          (r.rooms ?? []).map((m) => ({
-            roomId: m.room_id, name: m.name, maxGuests: Number(m.max_guests),
-            minFree: Number(m.min_free), staySum: Number(m.stay_sum),
-          })),
-          people,
-        ),
-      })),
-    };
+    if (cheapest && rows.length >= LODGING_CHEAPEST_POOL) {
+      // Не молча: порядок «дешевле на группу» видел только часть кандидатов.
+      console.warn(`[planner/trip-extras] порядок «дешевле на группу»: кандидатов не меньше запаса ${LODGING_CHEAPEST_POOL} — дальше не смотрели`);
+    }
+    const items: LodgingOption[] = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      type: r.type,
+      priceFrom: r.price_from === null ? null : Number(r.price_from),
+      // Оценка без отзывов — не оценка (DEFAULT 0 в старых строках).
+      rating: r.rating === null || Number(r.review_count) === 0 ? null : Number(r.rating),
+      reviewCount: Number(r.review_count),
+      isVerified: r.is_verified,
+      stay: stayPriceForGroup(
+        (r.rooms ?? []).map((m) => ({
+          roomId: m.room_id, name: m.name, maxGuests: Number(m.max_guests),
+          minFree: Number(m.min_free), staySum: Number(m.stay_sum),
+        })),
+        people,
+      ),
+    }));
+    return { state: 'ok', items: cheapest ? cheapestFirst(items).slice(0, LODGING_OPTIONS_PER_STAY) : items };
   } catch (err) {
     logExtrasFailure('подбор жилья на стоянку', err);
     return { state: 'unavailable' };
@@ -237,11 +335,23 @@ export interface RentalOfferSummary {
 /**
  * Машина напрокат к плану — прокатчики с живым прайсом. От дат плана не
  * зависит: прайс за сутки один, а даты арендатор пишет в заявке прокатчику.
+ * Планер — экран сайта: прокатчик под паузой (lib/rental/site-pause) в нём
+ * не показывается. Пустой из-за паузы список — `paused`, а не `empty`:
+ * прокатчик есть, и экран говорит, когда он вернётся, а не «проката нет».
+ *
+ * `agents` — ответ агенту по MCP (make_trip_plan, lib/kuzmich/plan-offers):
+ * ему прокатчик под паузой виден, как в search_car_rental (владелец 23.10:
+ * «прячем … но оставляем его для mcp и A2A»).
  */
-export async function findCarRentalOffers(): Promise<CheckOutcome<RentalOfferSummary>> {
+export async function findCarRentalOffers(
+  opts: { agents?: boolean } = {},
+): Promise<CheckOutcome<RentalOfferSummary> | { state: 'paused'; returnsOn: string }> {
   try {
-    const companies = await loadRentalCompanies();
-    if (companies.length === 0) return { state: 'empty' };
+    const all = await loadRentalCompanies();
+    const { shown: companies, hidden } = opts.agents ? { shown: all, hidden: 0 } : rentalOnSite(all);
+    if (companies.length === 0) {
+      return hidden > 0 ? { state: 'paused', returnsOn: RENTAL_SITE_PAUSE.returnsOn } : { state: 'empty' };
+    }
     return {
       state: 'ok',
       items: companies.map((c) => ({

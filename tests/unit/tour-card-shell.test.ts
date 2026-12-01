@@ -78,7 +78,7 @@ describe('липкая колонка брони (десктоп)', () => {
   // выше щита и формы; только lg (на телефоне — карточка решения).
   it('на lg под ценой есть переход к форме — выше щита и календаря', () => {
     const aside = CARD.slice(CARD.indexOf('<aside'), CARD.indexOf('</aside>'));
-    const price = aside.indexOf('formatPrice(price)');
+    const price = aside.indexOf('{priceText}');
     const cta = aside.search(/<a href="#booking" data-testid="aside-cta" className="hidden lg:flex ds-btn ds-btn-primary/);
     const shield = aside.indexOf('Оплата — только после того');
     const form = aside.indexOf('<BookingFormClient');
@@ -106,15 +106,15 @@ describe('липкая колонка брони (десктоп)', () => {
 
   it('цены — с выровненными цифрами', () => {
     expect(CARD).toMatch(/fontVariantNumeric: 'lining-nums tabular-nums'/);
-    expect(CARD.match(/formatPrice\(price\)/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
-    expect(CARD.match(/\.\.\.NUMS \}\}>\{formatPrice\(price\)\}/g)?.length ?? 0).toBe(3);
+    expect(CARD.match(/\{priceText\}/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
+    expect(CARD.match(/\.\.\.NUMS \}\}>\{priceText\}/g)?.length ?? 0).toBe(3);
   });
 });
 
 describe('каркас: шапка, крошки, футер', () => {
   it('общая шапка поверх фото, футер на md+', () => {
     expect(CARD).toMatch(/<Header overPhoto \/>/);
-    expect(CARD).toMatch(/<div className="hidden md:block">\s*<Footer \/>/);
+    expect(CARD).toMatch(/<div className="hidden md:block">\s*<Footer newsChannel=\{newsChannel\} \/>/);
   });
 
   it('цвет и зона 44px — на каждой ссылке крошек, а не на <nav>', () => {

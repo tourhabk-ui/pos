@@ -29,6 +29,7 @@ import {
 } from '@/lib/agents/kernel/adapters/initiative-tasks';
 import { reapExpiredLeases } from '@/lib/agents/kernel/kernel';
 import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
+import { withSpendAgent } from '@/lib/ai/usage-context';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -36,6 +37,7 @@ export const maxDuration = 120;
 const BATCH_LIMIT = 10;
 
 export async function GET(request: NextRequest) {
+  return withSpendAgent('kernel_worker', async () => {
   const secret = getCronSecret(request);
 
   const cronSecret = process.env.CRON_SECRET;
@@ -75,6 +77,9 @@ export async function GET(request: NextRequest) {
         swept: sweep.scanned,
         enqueued: sweep.outcomes.filter((o) => o.outcome === 'enqueued').length,
         rejected: sweep.outcomes.filter((o) => o.outcome === 'rejected').length,
+        // Отложено суточным стопом LLM (PR 1b): строки остались assigned, это
+        // не отказ — статус прогона от них не краснеет.
+        deferred_budget: sweep.outcomes.filter((o) => o.outcome === 'deferred_budget').length,
         // Прибранные задачи видны в истории: их число — мера того, как часто
         // контейнер умирает посреди работы. Ноль здесь тоже факт.
         reaped: reaped.length,
@@ -109,4 +114,5 @@ export async function GET(request: NextRequest) {
       { status: 500 },
     );
   }
+  });
 }

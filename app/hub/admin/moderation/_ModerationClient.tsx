@@ -2,7 +2,11 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { Protected } from '@/components/auth/Protected';
-import { Shield, Check, X, Loader2, Star, Flag, MessageSquare, AlertCircle } from 'lucide-react';
+import { RentalEditQueue, type RentalEditCard } from '@/components/admin/RentalEditQueue';
+import { CharterPriceEditQueue, type CharterPriceEditCard } from '@/components/admin/CharterPriceEditQueue';
+import { TourEditQueue, type TourEditCard } from '@/components/admin/TourEditQueue';
+import { PricingRuleQueue, type PricingRuleCard } from '@/components/admin/PricingRuleQueue';
+import { Shield, Check, X, Loader2, Star, MessageSquare, AlertCircle } from 'lucide-react';
 
 interface PendingReview {
   id: string; touristName: string; subjectName: string;
@@ -14,6 +18,29 @@ export default function ModerationClient() {
   const [error, setError]       = useState('');
   const [reviews, setReviews]   = useState<PendingReview[]>([]);
   const [acting, setActing]     = useState<string | null>(null);
+  const [edits, setEdits] = useState<RentalEditCard[]>([]);
+  const [editsLoading, setEditsLoading] = useState(true);
+  const [editsError, setEditsError] = useState('');
+  const [actingEdit, setActingEdit] = useState<string | null>(null);
+  const [editActionError, setEditActionError] = useState('');
+  // Прайс перевозчиков (1355, #2862 этап C): своя очередь, тот же порядок решения.
+  const [priceEdits, setPriceEdits] = useState<CharterPriceEditCard[]>([]);
+  const [priceEditsLoading, setPriceEditsLoading] = useState(true);
+  const [priceEditsError, setPriceEditsError] = useState('');
+  const [actingPriceEdit, setActingPriceEdit] = useState<string | null>(null);
+  const [priceEditActionError, setPriceEditActionError] = useState('');
+  // Туры и правки туров (1507, план готовности 23.11, этап 4): своя очередь, тот же порядок решения.
+  const [tourEdits, setTourEdits] = useState<TourEditCard[]>([]);
+  const [tourEditsLoading, setTourEditsLoading] = useState(true);
+  const [tourEditsError, setTourEditsError] = useState('');
+  const [actingTourEdit, setActingTourEdit] = useState<string | null>(null);
+  const [tourEditActionError, setTourEditActionError] = useState('');
+  // Скидки и наценки туров (1514): правило меняет цену только после одобрения.
+  const [pricingRules, setPricingRules] = useState<PricingRuleCard[]>([]);
+  const [pricingRulesLoading, setPricingRulesLoading] = useState(true);
+  const [pricingRulesError, setPricingRulesError] = useState('');
+  const [actingPricingRule, setActingPricingRule] = useState<string | null>(null);
+  const [pricingRuleActionError, setPricingRuleActionError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -45,7 +72,178 @@ export default function ModerationClient() {
     }
   }, []);
 
+  const loadEdits = useCallback(async () => {
+    setEditsLoading(true);
+    setEditsError('');
+    try {
+      const res = await fetch('/api/admin/moderation/rental-edits');
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { edits?: RentalEditCard[] } } | null;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setEdits(Array.isArray(json.data?.edits) ? json.data.edits : []);
+    } catch (e) {
+      setEditsError(e instanceof Error ? e.message : 'Не смог загрузить правки прайса');
+    } finally {
+      setEditsLoading(false);
+    }
+  }, []);
+
+  const loadPriceEdits = useCallback(async () => {
+    setPriceEditsLoading(true);
+    setPriceEditsError('');
+    try {
+      const res = await fetch('/api/admin/moderation/charter-price-edits');
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { edits?: CharterPriceEditCard[] } } | null;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setPriceEdits(Array.isArray(json.data?.edits) ? json.data.edits : []);
+    } catch (e) {
+      setPriceEditsError(e instanceof Error ? e.message : 'Не смог загрузить правки прайса перевозчиков');
+    } finally {
+      setPriceEditsLoading(false);
+    }
+  }, []);
+
+  const loadTourEdits = useCallback(async () => {
+    setTourEditsLoading(true);
+    setTourEditsError('');
+    try {
+      const res = await fetch('/api/admin/moderation/tour-edits');
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { edits?: TourEditCard[] } } | null;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setTourEdits(Array.isArray(json.data?.edits) ? json.data.edits : []);
+    } catch (e) {
+      setTourEditsError(e instanceof Error ? e.message : 'Не смог загрузить правки туров');
+    } finally {
+      setTourEditsLoading(false);
+    }
+  }, []);
+
+  const loadPricingRules = useCallback(async () => {
+    setPricingRulesLoading(true);
+    setPricingRulesError('');
+    try {
+      const res = await fetch('/api/admin/moderation/pricing-rules');
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { rules?: PricingRuleCard[] } } | null;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setPricingRules(Array.isArray(json.data?.rules) ? json.data.rules : []);
+    } catch (e) {
+      setPricingRulesError(e instanceof Error ? e.message : 'Не смог загрузить скидки и наценки');
+    } finally {
+      setPricingRulesLoading(false);
+    }
+  }, []);
+
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadTourEdits(); }, [loadTourEdits]);
+  useEffect(() => { loadPricingRules(); }, [loadPricingRules]);
+  useEffect(() => { loadEdits(); }, [loadEdits]);
+  useEffect(() => { loadPriceEdits(); }, [loadPriceEdits]);
+
+  async function decideTourEdit(id: string, action: 'approve' | 'reject', reason?: string) {
+    // Одобряется то, что видно в карточке: её отпечаток едет с решением, и
+    // сервер не применит правку, дописанную после показа.
+    const shown = tourEdits.find((row) => row.id === id);
+    if (action === 'approve' && !shown) return;
+    setActingTourEdit(id);
+    setTourEditActionError('');
+    let stale = false;
+    try {
+      const res = await fetch(`/api/admin/moderation/tour-edits/${id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(action === 'reject' ? { action, reason } : { action, seen: shown?.seen }),
+      });
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      stale = res.status === 409 || res.status === 404;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setTourEdits((prev) => prev.filter((row) => row.id !== id));
+    } catch (e) {
+      setTourEditActionError(e instanceof Error ? e.message : 'Не смог записать решение');
+    } finally {
+      setActingTourEdit(null);
+    }
+    // Правка изменилась, решение уже есть или тур удалён — карточка устарела, показать свежую.
+    if (stale) await loadTourEdits();
+  }
+
+  async function decidePricingRule(id: string, action: 'approve' | 'reject', reason?: string) {
+    // Одобряется то, что видно в карточке: её отпечаток едет с решением.
+    const shown = pricingRules.find((row) => row.id === id);
+    if (action === 'approve' && !shown) return;
+    setActingPricingRule(id);
+    setPricingRuleActionError('');
+    let stale = false;
+    try {
+      const res = await fetch(`/api/admin/moderation/pricing-rules/${id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(action === 'reject' ? { action, reason } : { action, seen: shown?.seen }),
+      });
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      stale = res.status === 409 || res.status === 404;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setPricingRules((prev) => prev.filter((row) => row.id !== id));
+    } catch (e) {
+      setPricingRuleActionError(e instanceof Error ? e.message : 'Не смог записать решение');
+    } finally {
+      setActingPricingRule(null);
+    }
+    // Правило изменилось, решение уже есть или тур удалён — карточка устарела, показать свежую.
+    if (stale) await loadPricingRules();
+  }
+
+  async function decidePriceEdit(id: string, action: 'approve' | 'reject', reason?: string) {
+    // Одобряется то, что видно в карточке: все поля черновика едут с решением.
+    const shown = priceEdits.find((row) => row.id === id);
+    if (action === 'approve' && !shown) return;
+    setActingPriceEdit(id);
+    setPriceEditActionError('');
+    let stale = false;
+    try {
+      const res = await fetch(`/api/admin/moderation/charter-price-edits/${id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(action === 'reject' ? { action, reason } : { action, seen: shown?.draft }),
+      });
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      stale = res.status === 409;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setPriceEdits((prev) => prev.filter((row) => row.id !== id));
+    } catch (e) {
+      setPriceEditActionError(e instanceof Error ? e.message : 'Не смог записать решение');
+    } finally {
+      setActingPriceEdit(null);
+    }
+    if (stale) await loadPriceEdits();
+  }
+
+  async function decideEdit(id: string, action: 'approve' | 'reject', reason?: string) {
+    // Одобряется то, что видно в карточке: цена и описание едут вместе с
+    // решением, и сервер не применит черновик, переписанный после показа.
+    const shown = edits.find((row) => row.id === id);
+    if (action === 'approve' && !shown) return;
+    setActingEdit(id);
+    setEditActionError('');
+    let stale = false;
+    try {
+      const res = await fetch(`/api/admin/moderation/rental-edits/${id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(action === 'reject'
+          ? { action, reason }
+          : { action, seenPrice: shown?.draftPrice ?? null, seenConditions: shown?.draftConditions ?? null }),
+      });
+      const json = await res.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      stale = res.status === 409;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setEdits((prev) => prev.filter((row) => row.id !== id));
+    } catch (e) {
+      setEditActionError(e instanceof Error ? e.message : 'Не смог записать решение');
+    } finally {
+      setActingEdit(null);
+    }
+    // Черновик изменился или решение уже есть — карточка устарела, показать свежую.
+    if (stale) await loadEdits();
+  }
 
   async function moderate(id: string, action: 'approve' | 'delete') {
     setActing(id);
@@ -78,6 +276,50 @@ export default function ModerationClient() {
             </span>
           )}
         </div>
+
+        <TourEditQueue
+          loading={tourEditsLoading}
+          error={tourEditsError}
+          edits={tourEdits}
+          actingId={actingTourEdit}
+          actionError={tourEditActionError}
+          onRetry={loadTourEdits}
+          onApprove={(id) => decideTourEdit(id, 'approve')}
+          onReject={(id, reason) => decideTourEdit(id, 'reject', reason)}
+        />
+
+        <PricingRuleQueue
+          loading={pricingRulesLoading}
+          error={pricingRulesError}
+          rules={pricingRules}
+          actingId={actingPricingRule}
+          actionError={pricingRuleActionError}
+          onRetry={loadPricingRules}
+          onApprove={(id) => decidePricingRule(id, 'approve')}
+          onReject={(id, reason) => decidePricingRule(id, 'reject', reason)}
+        />
+
+        <RentalEditQueue
+          loading={editsLoading}
+          error={editsError}
+          edits={edits}
+          actingId={actingEdit}
+          actionError={editActionError}
+          onRetry={loadEdits}
+          onApprove={(id) => decideEdit(id, 'approve')}
+          onReject={(id, reason) => decideEdit(id, 'reject', reason)}
+        />
+
+        <CharterPriceEditQueue
+          loading={priceEditsLoading}
+          error={priceEditsError}
+          edits={priceEdits}
+          actingId={actingPriceEdit}
+          actionError={priceEditActionError}
+          onRetry={loadPriceEdits}
+          onApprove={(id) => decidePriceEdit(id, 'approve')}
+          onReject={(id, reason) => decidePriceEdit(id, 'reject', reason)}
+        />
 
         {loading ? (
           <div className="flex justify-center py-16">

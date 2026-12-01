@@ -230,7 +230,9 @@ function extractMagnitude(title: string): number | undefined {
 
 /**
  * Глубина очага из текста сводки («глубина 127,8 км»), если она там названа.
- * Отдельной колонки у external_alerts нет — глубина живёт только в тексте.
+ * С 1517 (28.11, #3904) у external_alerts есть колонка depth_km, и окраска
+ * мест берёт глубину из неё; здесь глубина по-прежнему читается из текста —
+ * для расчёта риска зоны.
  */
 export function extractDepthKm(text: string): number | null {
   const m = text.match(/глубин\w*[^0-9]{0,10}(\d+[.,]?\d*)\s*км/i);
@@ -299,9 +301,9 @@ export function seismicEventPoints(magnitude: number | undefined, km: number | n
   // Глубина, когда источник её назвал: трясёт по гипоцентральному
   // расстоянию, а не по эпицентральному. 18.10.2026 ML 6.5 в 161 км от
   // Петропавловска на глубине 128 км посчитался как мелкий близкий толчок
-  // (55 баллов) именно потому, что глубину игнорировали.
-  const r = depth_km != null && depth_km > 0 ? Math.hypot(km, depth_km) : km;
-  const i = shakingIntensity(mag, r);
+  // (55 баллов) именно потому, что глубину игнорировали. Правило глубины —
+  // общее с окраской мест (shaking.ts, 28.11): вне (0; 700] км — «не знаем».
+  const i = shakingIntensity(mag, km, depth_km);
   if (i >= 8) return 70; // разрушения
   if (i >= 7) return 55; // повреждения, обвалы на склонах
   if (i >= 6) return 45; // испуг, лёгкие повреждения, камнепады возможны
@@ -638,13 +640,18 @@ export async function runDangerAnalysis(): Promise<{
  */
 export type ZoneRisk = Pick<
   ZoneAssessment,
-  'zone' | 'risk_score' | 'risk_level' | 'threat_types' | 'tourists_at_risk' | 'active_tours_count' | 'confidence' | 'similar_event'
+  'zone' | 'risk_score' | 'risk_level' | 'threat_types' | 'tourists_at_risk' | 'active_tours_count' | 'confidence'
 >;
 
 /** Текущая оценка одной зоны. `null` — оценки нет; это не «спокойно». */
 export async function getZoneAssessment(zone: Zone): Promise<ZoneRisk | null> {
   const result = await query<ZoneRisk>(
-    `SELECT zone, risk_score, risk_level, threat_types, tourists_at_risk, active_tours_count, confidence, similar_event FROM v_current_danger WHERE zone = $1 LIMIT 1`,
+    // Без similar_event (05.11): колонка есть в таблице danger_assessments, но
+    // представление v_current_danger (069) её не отдаёт — запрос отвечал 42703
+    // на каждый вызов с 22.08, и тревога zone_danger не доходила ни разу.
+    // Значение никто не производит (оценка пишет null), вернуть его в вьюху —
+    // отдельное решение вместе с производителем.
+    `SELECT zone, risk_score, risk_level, threat_types, tourists_at_risk, active_tours_count, confidence FROM v_current_danger WHERE zone = $1 LIMIT 1`,
     [zone]
   );
   return result.rows[0] ?? null;

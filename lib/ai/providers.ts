@@ -6,7 +6,8 @@
  *   XIAOMI_API_KEY          — Xiaomi MiMo ($1/1M tokens, 1M context)
  *   OPENROUTER_API_KEY      — OpenRouter multi-model (GPT-4o-mini → DeepSeek → Claude Haiku)
  *   DEEPSEEK_API_KEY        — DeepSeek direct API
- *   GEMINI_API_KEY          — Google Gemini 2.0 Flash direct
+ *   GEMINI_API_KEY          — Google Gemini (модель — по /models); с прода гео-отказ Google
+ *   GEMINI_BASE_URL         — Gemini через шлюз Cloudflare AI Gateway (lib/ai/gemini-endpoint.ts)
  *   XAI_API_KEY             — xAI Grok-4 (geo-blocked RU)
  *   ANTHROPIC_API_KEY       — Claude Haiku direct (geo-blocked RU)
  *   MINIMAX_API_KEY         — Minimax (резерв)
@@ -44,14 +45,21 @@ import type { ChatMessage } from '@/lib/ai/prompts';
 import { recordAiLegFailure, httpFailureReason, errorFailureReason, describeEmptyCompletion, reasoningAteTheAnswer } from '@/lib/ai/failure-trace';
 import { refusalNote } from '@/lib/ai/refusal-notes';
 import { getOpenRouterKey, getOpenRouterKeySource, describeOpenRouterKey, getMiMoKey, getDeepSeekKey, getAnthropicKey, getXaiKey, getGeminiKey, getYandexKey, getMiniMaxKey, getGLMKey, getMuseSparkKey, getNvidiaKey, getFuguKey, getGroqKey, getCerebrasKey, getMistralKey, getMoonshotKey, getTimewebAgents, type TimewebAgent } from '@/lib/ai/provider-config';
+import { geminiUrl, geminiHeaders, geminiModelIds, pickGeminiModel } from '@/lib/ai/gemini-endpoint';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { pool } from '@/lib/db-pool';
 import { addUsage, currentAgentId } from '@/lib/ai/usage-context';
 import { usageSinkEnabled, sendUsageToProd } from '@/lib/ai/usage-sink';
+import { parseProviderUsage, TOOLS_LOOP_AGENT_ID, type ParsedUsage } from '@/lib/ai/provider-usage';
+import { inputEquivalentTokens, isDirectDeepSeekLogKey } from '@/lib/ai/cache-pricing';
 import { pickBestModel, pickBestFlagship, classifyModels } from '@/lib/ai/model-resolver';
 import { runPlace, keyReport, type RunPlace, type KeyReport } from '@/lib/ai/key-identity';
 import { openRouterAttribution } from '@/lib/ai/attribution';
 import { isFreeQuotaExhausted, markFreeQuotaExhausted, isMarkedExhausted, exhaustedModels, freeQuotaSiblings, firstUnexhausted } from '@/lib/ai/qwen-free-quota';
 import { isQwenRetired } from '@/lib/ai/qwen-retired';
+import { assertBackgroundLlmBudget, assertDailyLlmBudget, isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
+import { llmBudgetKernelEnabled } from '@/lib/ai/daily-budget';
+import { stripImageMetadata } from '@/lib/images/strip-metadata';
 
 // ── Региональный релей (обход гео-блокировок RU) ──────────────────────────
 // Timeweb-хостинг в РФ: openrouter.ai и api.anthropic.com гео-блокируют РФ-IP,
@@ -76,7 +84,27 @@ interface ProviderUsage { prompt_tokens?: number; completion_tokens?: number }
 const COST_PER_1K: Record<string, number> = {
   'deepseek-chat':                             0.00050,
   'deepseek/deepseek-chat-v3-0324':            0.00050,
+  // DeepSeek V4 (03.11.2026), цены ТОЛЬКО с официальной страницы
+  // https://api-docs.deepseek.com/quick_start/pricing — за 1М токенов, ПИКОВЫЕ
+  // (01-04 и 06-10 UTC пн-пт; вне пика вдвое дешевле). Пик берём сознательно:
+  // запас — оценка сверху для бюджета, а не занижение.
+  //   deepseek-v4-pro: вход cache miss $1.32, cache hit $0.044, выход $3.96;
+  //   deepseek-flash (он же deepseek-v4-flash): miss $0.30, hit $0.006, выход $1.20.
+  // Таблица блендовая, как выше: 0.875·вход(miss) + 0.125·выход.
+  // Pro: 0.875·1.32 + 0.125·3.96 = 1.65 за млн; Flash: 0.875·0.30 + 0.125·1.20 = 0.4125.
+  'deepseek-v4-pro':                           0.00165,
+  'deepseek/deepseek-v4-pro':                  0.00165,
+  'deepseek-flash':                            0.0004125,
+  'deepseek-v4-flash':                         0.0004125,
+  'deepseek/deepseek-v4-flash':                0.0004125,
   'anthropic/claude-fable-5':                  0.01500,
+  // Fable 5.2 — $8/$40 за млн (страница цен Anthropic, сверено 13.11.2026).
+  // Тот же бленд: 0.875·8 + 0.125·40 = 12 за млн. На этой модели с 13.11 идёт
+  // аудит платформы (scripts/os-audit-runner.ts) — самый дорогой разовый
+  // вызов; без строки его расход лёг бы в книги без цены, если каталог ещё не
+  // знает модель. Слаг каталога — с точкой, прямой путь пишет
+  // `claude-fable-5-2`, до него доводит `priceLookupIds`.
+  'anthropic/claude-fable-5.2':                0.01200,
   // Opus 5 — ВДВОЕ дешевле Fable 5: $5/$25 за млн против $10/$50
   // (анонс Anthropic 25.07.2026). До анонса цена стояла как у Opus 4.8, то
   // есть равной Fable 5, — это была догадка, и она завышала расход вдвое.
@@ -90,8 +118,18 @@ const COST_PER_1K: Record<string, number> = {
   'anthropic/claude-opus-5.5':                 0.00600,
   // 4.8 оставлена: по ней считается стоимость исторических строк llm_usage_log.
   'anthropic/claude-opus-4-8':                 0.01500,
-  'anthropic/claude-haiku-4-5-20251001':       0.00025,
-  'anthropic/claude-haiku-4-5':                0.00025,
+  // Sonnet 5.5 и Sonnet 5 — $2/$10 за млн, Haiku 5.5 — $0.10/$0.50 (подсказка
+  // до 100 тыс. токенов; длиннее — $0.50/$2.50), Haiku 4.5 — $1/$5. Источник —
+  // таблица моделей API Anthropic. Бленд тот же: Sonnet 0.875·2 + 0.125·10 = 3
+  // за млн, Haiku 5.5 — 0.15, Haiku 4.5 — 1.5. Строка Haiku 4.5 стояла здесь
+  // ценой 0.00025 — это ставки Haiku 3 ($0.25/$1.25), вшестеро ниже правды.
+  // Руки (claude-code-action) с 03.11 зовут Haiku 5.5 и Sonnet 5.5, а их строк
+  // не знал ни каталог, ни запас (перепись 06.11, prod-check 181).
+  'anthropic/claude-sonnet-5.5':               0.00300,
+  'anthropic/claude-sonnet-5':                 0.00300,
+  'anthropic/claude-haiku-5.5':                0.00015,
+  'anthropic/claude-haiku-4-5-20251001':       0.00150,
+  'anthropic/claude-haiku-4-5':                0.00150,
   'openai/gpt-4o-mini':                        0.00040,
   'meta-llama/llama-3.3-70b-instruct':         0.00020,
   'gemini-2.0-flash':                          0.00010,
@@ -130,7 +168,11 @@ function answeredModel(requested: string, data: unknown): string {
  * пересчитываем («пересчёт задним числом — тоже вид выдумывания») — строки
  * до миграции 961 помечены отдельным значением самой миграцией, не этим кодом.
  */
-type CostBasis = 'model_catalog' | 'cost_table_fallback' | 'provider_reported' | 'unknown';
+type CostBasis =
+  | 'model_catalog' | 'cost_table_fallback' | 'provider_reported' | 'unknown'
+  // Кэш прочитан у вендора, чей множитель чтения книги не знают: прочитанное
+  // посчитано по полной цене входа — ВЕРХНЯЯ граница цены, а не цена (ревью 29.10).
+  | 'model_catalog_cache_upper_bound' | 'cost_table_fallback_cache_upper_bound';
 
 /**
  * Достижим ли каталог отсюда.
@@ -161,6 +203,13 @@ function priceCatalogReachable(): boolean {
  * не умолчание $0.0005: догадка — ровно то, из-за чего заведён #1862
  * (умолчание втрое завышало DeepSeek Flash и втрое с половиной занижало
  * GLM 5.3 — обе живые модели, ни одной из которых в старой таблице не было).
+ *
+ * Исключение — вызов у самого DeepSeek (06.11): цена его официальной страницы
+ * из запасной таблицы, а не каталога. В каталоге OpenRouter та же модель у
+ * другого продавца и по другой цене (05.11: deepseek/deepseek-v4-pro — $1.60
+ * вход / $3.20 выход, у DeepSeek — $1.32 / $3.96 и кэш по своей доле).
+ * Модели DeepSeek, которой в таблице нет, остаётся каталог: цена перепродавца
+ * для бюджета лучше «не знаем».
  */
 export async function resolveCostUsd(
   model: string,
@@ -169,6 +218,7 @@ export async function resolveCostUsd(
 ): Promise<{ cost: number | null; basis: CostBasis }> {
   const candidates = priceLookupIds(model);
   if (!priceCatalogReachable()) return fromCostTable(candidates);
+  if (isDirectDeepSeekLogKey(model) && candidates.some((id) => id in COST_PER_1K)) return fromCostTable(candidates);
   try {
     for (const id of candidates) {
       const { rows } = await pool.query<{ usd_per_mtok_in: string | null; usd_per_mtok_out: string | null }>(
@@ -237,6 +287,28 @@ export function priceLookupIds(loggedModel: string): string[] {
   if (sep > 0) {
     const vendor = loggedModel.slice(0, sep);
     const rest = loggedModel.slice(sep + 1);
+    // Шлюз Timeweb продаёт модели по цене их производителя: каталог Cloud AI
+    // 06.11 даёт рубли за токен, ровно ×135 к долларовой цене на каждой строке
+    // (Opus 5.5 — 0,00054 ₽ = $4 за млн, Haiku 5.5 — 1,35e-05 ₽ = $0,10,
+    // DeepSeek V4 Pro — 1,782e-04 ₽ = $1,32). Хвост ключа — слаг производителя,
+    // и цена его строки — цена вызова.
+    if (vendor === 'timeweb-gateway' && /^[\w.-]+\/[\w.-]+$/.test(rest)) {
+      ids.push(rest);
+      const [owner, name] = rest.split('/');
+      const dotted = owner === 'anthropic' ? anthropicCatalogSlug(name) : null;
+      if (dotted && dotted !== rest) ids.push(dotted);
+      return ids;
+    }
+    // Руки (scripts/hands-usage.mjs) приклеивают `anthropic:` к имени модели из
+    // сводки экшена, а с 03.11 экшен сам называет модель слагом каталога —
+    // `anthropic/claude-opus-5`. Ключ `anthropic:anthropic/claude-opus-5` не
+    // знал никто, и Opus рук ложился в книги без цены (перепись 06.11). Хвост
+    // после двоеточия уже И ЕСТЬ слаг того же вендора — он и кандидат.
+    if (rest.startsWith(`${vendor}/`) && !rest.includes(':')) {
+      ids.push(rest);
+      const dotted = vendor === 'anthropic' ? anthropicCatalogSlug(rest.slice(vendor.length + 1)) : null;
+      if (dotted && dotted !== rest) ids.push(dotted);
+    }
     // Слаг вендора не содержит двоеточий и косых: `timeweb:<agent_id>` так и
     // останется неизвестным — у агента шлюза нет цены ни в одном каталоге, и
     // притворяться, что есть, значило бы выдумать её.
@@ -244,6 +316,12 @@ export function priceLookupIds(loggedModel: string): string[] {
       ids.push(`${vendor}/${rest}`);
       const dotted = vendor === 'anthropic' ? anthropicCatalogSlug(rest) : null;
       if (dotted) ids.push(dotted);
+      // Нога инструментов DeepSeek пишет `deepseek:<модель>`, а текстовый путь
+      // callDeepSeek ту же модель того же провайдера — голым именем, и запас
+      // `COST_PER_1K` знает её голой (ревью 29.10: строки цикла Кузьмича
+      // теряли цену, которую текстовый путь находил). Тоже механика: тот же
+      // провайдер, та же модель, без префикса.
+      if (vendor === 'deepseek') ids.push(rest);
     }
   }
   return ids;
@@ -381,45 +459,134 @@ export function resetAnthropicDirectBudget(): void {
   anthropicDirectUnpricedCalls = 0;
 }
 
-async function logLLMUsage(model: string, usage: ProviderUsage | undefined): Promise<void> {
+/** Что знает о вызове сверх входа и выхода тот, кто пишет строку. */
+interface UsageExtra {
+  /** Прочитано из кэша. null/нет — источник не сообщил (это не ноль, миграция 1285). */
+  cacheReadTokens?: number | null;
+  /**
+   * Чей расход, если вызов идёт вне `runWithUsageTracking`. Учёт агента
+   * старше: эвал Кузьмича внутри своего трекинга — расход эвала, не Кузьмича.
+   */
+  fallbackAgentId?: string;
+}
+
+/** SQLSTATE отказа — в лог рядом с именем проверки (§4.0): «не записали» ≠ «не тратили». */
+function sqlState(e: unknown): string {
+  const code = e !== null && typeof e === 'object' ? (e as { code?: unknown }).code : undefined;
+  return typeof code === 'string' ? code : 'нет кода';
+}
+
+/**
+ * Цена строки с кэшем — во входо-эквиваленте (lib/ai/cache-pricing): множители
+ * известны у Anthropic и, с 06.11, у самого DeepSeek для моделей, чьи цены
+ * записаны с его страницы (V4 Pro, Flash).
+ *
+ * У прочих вендоров и моделей при прочитанном (и только прочитанном) кэше — ВЕРХНЯЯ
+ * граница: прочитанное по полной цене входа, с пометкой `*_cache_upper_bound`.
+ * Чтение кэша не бывает дороже обычного входа, так что граница честная. Прежде
+ * здесь стояла цена NULL, и это закрывало от дневного бюджета главный путь:
+ * DeepSeek кэширует длинный неизменный префикс Кузьмича сам, попадание есть
+ * почти на каждом ходу, а `SUM(estimated_cost_usd)` в llm-budget-check NULL
+ * пропускает (ревью 29.10). Запись в кэш у чужого вендора может стоить дороже
+ * входа — там границы нет, и цена остаётся «не знаем».
+ */
+export async function resolveCostWithCache(
+  model: string, prompt: number, completion: number,
+  cache: { creation: number | null; read: number | null },
+): Promise<{ cost: number | null; basis: CostBasis }> {
+  const promptEquivalent = inputEquivalentTokens(model, prompt, cache);
+  if (promptEquivalent !== null) return resolveCostUsd(model, promptEquivalent, completion);
+  if ((cache.creation ?? 0) > 0) return { cost: null, basis: 'unknown' };
+  const bound = await resolveCostUsd(model, prompt + (cache.read ?? 0), completion);
+  if (bound.cost === null) return bound;
+  return {
+    cost: bound.cost,
+    basis: bound.basis === 'model_catalog' ? 'model_catalog_cache_upper_bound' : 'cost_table_fallback_cache_upper_bound',
+  };
+}
+
+async function costWithCache(
+  model: string, prompt: number, completion: number, cacheRead: number | null,
+): Promise<{ cost: number | null; basis: CostBasis }> {
+  return resolveCostWithCache(model, prompt, completion, { creation: null, read: cacheRead });
+}
+
+/**
+ * Строка расхода в книги. Атрибуция вызывающему агенту (Roitman §18.7.4) —
+ * `currentAgentId()` внутри runWithUsageTracking; вне его — `fallbackAgentId`
+ * (цикл инструментов: 'kuzmich') или NULL. Неизвестная цена в аккумулятор идёт
+ * нулём: он копит ОЦЕНКУ одного прогона для человека, а бухгалтерия — в
+ * llm_usage_log.estimated_cost_usd, где NULL остаётся NULL.
+ *
+ * Раннер GitHub в БД не достаёт (файрвол Timeweb): там расход уходит на прод
+ * роутом, который считает цену сам (lib/ai/usage-sink.ts), и функция на этом
+ * кончается. На проде `GITHUB_ACTIONS` не задан — прямой INSERT, и прод не
+ * звонит сам себе. Отказ INSERT не глушится (§4.0): «не записали» не должно
+ * выглядеть как «не тратили» — модель и SQLSTATE в лог.
+ */
+async function logLLMUsage(model: string, usage: ProviderUsage | undefined, extra: UsageExtra = {}): Promise<void> {
   if (!usage) return;
   const prompt = usage.prompt_tokens ?? 0;
   const completion = usage.completion_tokens ?? 0;
   const total = prompt + completion;
-  if (total === 0) return;
-  const { cost, basis } = await resolveCostUsd(model, prompt, completion);
-  // Атрибуция вызывающему агенту (Roitman §18.7.4) — no-op вне
-  // runWithUsageTracking (обычные HTTP-запросы Кузьмича), agent_id тогда NULL.
-  // Неизвестная цена в аккумулятор идёт нулём: он копит ОЦЕНКУ одного прогона
-  // для человека, а бухгалтерия — в llm_usage_log.estimated_cost_usd, где
-  // NULL остаётся NULL, а не нулём (SUM(...) в /api/admin/llm-usage считает
-  // известное отдельно от количества строк с неизвестной ценой).
+  const cacheRead = extra.cacheReadTokens ?? null;
+  // Строка из одного чтения кэша — тоже трата: чтение оплачивается.
+  if (total === 0 && !(cacheRead && cacheRead > 0)) return;
+  const { cost, basis } = await costWithCache(model, prompt, completion, cacheRead);
+  const agentId = currentAgentId() ?? extra.fallbackAgentId ?? null;
   addUsage(prompt, completion, cost ?? 0);
 
-  // Раннер GitHub в БД не достаёт (файрвол Timeweb), и прямой INSERT там падал
-  // ВСЕГДА — а на раннере считают судья эволюции и AI-ревью, два самых дорогих
-  // потребителя. Их расход не попадал в книги ни одной строкой, и дневной
-  // бюджет (/api/cron/llm-budget-check) не мог по нему сработать. Там расход
-  // уходит на прод роутом, который считает цену сам (lib/ai/usage-sink.ts).
-  //
-  // На проде `GITHUB_ACTIONS` не задан — прямой INSERT остаётся прежним, и
-  // прод не звонит сам себе.
   if (usageSinkEnabled()) {
     void sendUsageToProd([{
-      model, prompt_tokens: prompt, completion_tokens: completion, agent_id: currentAgentId(),
+      model, prompt_tokens: prompt, completion_tokens: completion, agent_id: agentId,
+      ...(cacheRead !== null ? { cache_read_tokens: cacheRead } : {}),
     }]);
     return;
   }
 
   pool.query(
     `INSERT INTO llm_usage_log
-       (id, route, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, cost_basis, agent_id, created_at)
-     VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, NOW())`,
-    [model, prompt, completion, total, cost, basis, currentAgentId()],
+       (id, route, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, cost_basis, agent_id,
+        cache_read_tokens, created_at)
+     VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+    [model, prompt, completion, total, cost, basis, agentId, cacheRead],
   ).catch((e) => {
-    // Отказ не глушится (§4.0): «не записали» не должно выглядеть как «не тратили».
-    console.error('[llm-usage] строка не записана:', model, e instanceof Error ? e.message : e);
+    console.error('[llm-usage] строка не записана:', model, `SQLSTATE ${sqlState(e)}`, e instanceof Error ? e.message : e);
   });
+}
+
+/**
+ * Куда водопад инструментов собирает расход ВСЕХ ответов ног одного хода —
+ * не только ответившей. Вне `callToolsWaterfall(..., turnUsage)` хранилища нет,
+ * и нога пишет только в книги.
+ */
+const turnUsageStore = new AsyncLocalStorage<Array<ParsedUsage | null>>();
+
+/**
+ * Расход ноги цикла инструментов (шаг 0 разбора 29.10): разобрать `usage`,
+ * записать в книги от имени Кузьмича и вернуть числа ходу — цикл складывает
+ * их в замер ответа (lib/kuzmich/answer-timing). Учёт не задерживает ответ
+ * человеку и не роняет его: запись — без ожидания, отказ — в лог с именем ноги.
+ * `usage` нет — «не знаю», сказанное в лог, а не строка с нулями.
+ */
+function logToolsLegUsage(leg: string, model: string, rawUsage: unknown): ParsedUsage | null {
+  const usage = parseProviderUsage(rawUsage);
+  // Каждый оплаченный ответ ноги — в счёт хода, и тот, что потом отвергнут
+  // (пустой, обрезанный, лёгкая модель xAI перед сильной): книги его уже видят,
+  // и замер ответа не должен его терять (ревью 29.10).
+  turnUsageStore.getStore()?.push(usage);
+  if (!usage) {
+    console.warn(`[llm-usage] ${leg}: провайдер не отдал usage (${model}) — расход хода не учтён`);
+    return null;
+  }
+  logLLMUsage(
+    model,
+    { prompt_tokens: usage.promptTokens, completion_tokens: usage.completionTokens },
+    { cacheReadTokens: usage.cacheReadTokens, fallbackAgentId: TOOLS_LOOP_AGENT_ID },
+  ).catch((e) => {
+    console.error(`[llm-usage] ${leg}: учёт хода не записан (${model})`, `SQLSTATE ${sqlState(e)}`, e instanceof Error ? e.message : e);
+  });
+  return usage;
 }
 
 /**
@@ -964,6 +1131,11 @@ export interface ToolsCallResult {
    * «не записано», а не «никто».
    */
   provider?: string;
+  /**
+   * Расход этого хода (шаг 0 разбора 29.10). null — провайдер `usage` не
+   * отдал; undefined — результат пришёл не из ноги (подложенный в тестах).
+   */
+  usage?: ParsedUsage | null;
 }
 
 type ToolMsg =
@@ -993,7 +1165,7 @@ export async function callOpenRouterWithTools(
         model: modelId,
         temperature: 0.3,
         max_tokens: 1000,
-        messages,
+        messages: withoutCacheBreak(messages),
         tools,
         tool_choice: 'auto',
       }),
@@ -1011,7 +1183,11 @@ export async function callOpenRouterWithTools(
         finish_reason?: string;
         message?: { content?: string | null; tool_calls?: ToolCall[] };
       }>;
+      usage?: unknown;
     };
+    // Расход — до проверки текста: пустой ответ тоже оплачен.
+    // Слаг OpenRouter (`vendor/model`) — ключ, под которым его знает каталог цен.
+    const usage = logToolsLegUsage('openrouter:tools', answeredModel(modelId, data), data?.usage);
 
     const msg = data?.choices?.[0]?.message;
     if (!msg) { recordAiLegFailure('openrouter:tools', `empty (${modelId}): ${describeEmptyCompletion(data)}`); return null; }
@@ -1019,6 +1195,7 @@ export async function callOpenRouterWithTools(
     return {
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
+      usage,
     };
   } catch (e) {
     recordAiLegFailure('openrouter:tools', errorFailureReason(e));
@@ -1051,7 +1228,7 @@ export async function callDeepSeekWithTools(
         model,
         temperature: 0.3,
         max_tokens: 1000,
-        messages,
+        messages: withoutCacheBreak(messages),
         tools,
         tool_choice: 'auto',
         ...deepseekThinking(),
@@ -1067,16 +1244,131 @@ export async function callDeepSeekWithTools(
       choices?: Array<{
         message?: { content?: string | null; tool_calls?: ToolCall[] };
       }>;
+      usage?: unknown;
     };
+    // Вендор двоеточием (как `qwen:`, `anthropic:`): по нему перепись делит
+    // расход Кузьмича по провайдерам, а цена ищется и под слагом `deepseek/…`.
+    const usage = logToolsLegUsage('deepseek:tools', `deepseek:${answeredModel(model, data)}`, data?.usage);
     const msg = data?.choices?.[0]?.message;
     if (!msg) { recordAiLegFailure('deepseek:tools', `empty (${model}): ${describeEmptyCompletion(data)}`); return null; }
 
     return {
       content: msg.content ?? null,
       tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
+      usage,
     };
   } catch (e) {
     recordAiLegFailure('deepseek:tools', errorFailureReason(e));
+    return null;
+  }
+}
+
+/**
+ * Шлюз Timeweb AI Gateway — вторая нога цикла инструментов Кузьмича (владелец
+ * 06.11: «ок 2 варик», ключ — `TIMEWEB_AI_GATEWAY_KEY` в переменных Timeweb).
+ *
+ * Зачем. Замер 06.11 (ai-debug run 14–17): с прода из четырёх ног жила одна,
+ * DeepSeek. Qwen — исчерпана бесплатная квота, xAI и OpenRouter — гео-блок,
+ * YandexGPT на вопрос об обстановке безопасности отвечает заглушкой
+ * модерации. Шлюз Timeweb — OpenAI-совместимый адрес `api.timeweb.ai/v1` с
+ * одним ключом на весь каталог Cloud AI (194 модели 06.11): модель — поле
+ * запроса, вызов функций поддерживается (спецификация API Timeweb, probe-url
+ * 1019), путь российский — гео-блока нет.
+ *
+ * Модель из конфига, без резолва — по той же причине, что у Qwen: это живой
+ * путь, ответа ждёт человек в поле. По умолчанию Claude Haiku 5.5 — дешёвая
+ * и быстрая модель с вызовом инструментов (каталог Timeweb: 1,35e-05 ₽ за
+ * токен входа, $0,10 за млн); сменить — `TIMEWEB_GATEWAY_TOOLS_MODEL`.
+ *
+ * Адрес зашит, а не из env: ключ уходит ровно на один известный хост.
+ */
+export const TIMEWEB_AI_GATEWAY_BASE = 'https://api.timeweb.ai/v1';
+export const TIMEWEB_GATEWAY_TOOLS_MODEL_DEFAULT = 'anthropic/claude-haiku-5-5';
+
+export function timewebGatewayToolsModel(): string {
+  return process.env.TIMEWEB_GATEWAY_TOOLS_MODEL?.trim() || TIMEWEB_GATEWAY_TOOLS_MODEL_DEFAULT;
+}
+
+/**
+ * Лимит ответа и температура для модели шлюза — по производителю.
+ *
+ * Модели OpenAI шлюз отвергает с `max_tokens`. ai-debug run 18 (06.11, прод),
+ * GPT-6 Luna вернула HTTP 400: «Unsupported parameter: 'max_tokens' is not
+ * supported with this model. Use 'max_completion_tokens' instead».
+ *
+ * Размышление выключено (`reasoning_effort: 'none'`). ai-debug run 19
+ * (06.11, прод): с `max_completion_tokens` Luna вернула HTTP 400 «Function tools
+ * with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions.
+ * To use function tools, use /v1/responses or set reasoning_effort to 'none'».
+ * Шлюз отдаёт только chat/completions, поэтому остаётся 'none'.
+ *
+ * Температура им не передаётся. Рассуждающие модели OpenAI принимают только
+ * значение по умолчанию. Это знание о вендоре, а не замер шлюза; без этого поля
+ * запрос верен при любом ответе на вопрос о температуре.
+ *
+ * Без этой развилки смена `TIMEWEB_GATEWAY_TOOLS_MODEL` на модель OpenAI
+ * выключала бы ногу: каждый вызов — 400, причина видна только в
+ * failure-trace.
+ */
+export function timewebGatewaySampling(
+  model: string,
+  maxTokens: number,
+  temperature: number,
+): Record<string, number | string> {
+  return model.startsWith('openai/')
+    ? { max_completion_tokens: maxTokens, reasoning_effort: 'none' }
+    : { temperature, max_tokens: maxTokens };
+}
+
+export async function callTimewebGatewayWithTools(
+  messages: ToolMsg[],
+  tools: ToolDefinition[],
+  timeoutMs = 25_000,
+): Promise<ToolsCallResult | null> {
+  const apiKey = process.env.TIMEWEB_AI_GATEWAY_KEY?.trim();
+  if (!apiKey) { recordAiLegFailure('timeweb-gateway:tools', 'no_key'); return null; }
+  const model = timewebGatewayToolsModel();
+
+  try {
+    const res = await fetchWithRetry(`${TIMEWEB_AI_GATEWAY_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        ...timewebGatewaySampling(model, 1000, 0.3),
+        messages: withoutCacheBreak(messages),
+        tools,
+        tool_choice: 'auto',
+      }),
+    }, { timeoutMs, label: `timeweb-gateway-tools:${model}` });
+
+    if (!res.ok) {
+      recordAiLegFailure('timeweb-gateway:tools', httpFailureReason(res.status, await res.text().catch(() => '')));
+      return null;
+    }
+
+    const data = await res.json() as {
+      choices?: Array<{
+        message?: { content?: string | null; tool_calls?: ToolCall[] };
+      }>;
+      usage?: unknown;
+    };
+    // Ключ `timeweb-gateway:<слаг производителя>`: перепись видит путь, а цена
+    // ищется по слагу (шлюз продаёт по цене производителя, priceLookupIds).
+    const usage = logToolsLegUsage('timeweb-gateway:tools', `timeweb-gateway:${answeredModel(model, data)}`, data?.usage);
+    const msg = data?.choices?.[0]?.message;
+    if (!msg) { recordAiLegFailure('timeweb-gateway:tools', `empty (${model}): ${describeEmptyCompletion(data)}`); return null; }
+
+    return {
+      content: msg.content ?? null,
+      tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
+      usage,
+    };
+  } catch (e) {
+    recordAiLegFailure('timeweb-gateway:tools', errorFailureReason(e));
     return null;
   }
 }
@@ -1113,6 +1405,7 @@ export async function callQwenWithTools(
   // Квота кончается по моделям (25.09, lib/ai/qwen-free-quota): исчерпанная
   // модель помечается, и тот же вызов идёт на её снимок. Три попытки — потолок
   // задержки для человека в поле; дальше ответит следующая ступень.
+  const sent = withoutCacheBreak(messages);
   for (let attempt = 0; attempt < 3; attempt++) {
     const model = await nextQwenToolsModel(configured);
     if (!model) break;
@@ -1127,7 +1420,7 @@ export async function callQwenWithTools(
           model,
           temperature: 0.3,
           max_tokens: 1000,
-          messages,
+          messages: sent,
           tools,
           tool_choice: 'auto',
         }),
@@ -1144,13 +1437,16 @@ export async function callQwenWithTools(
         choices?: Array<{
           message?: { content?: string | null; tool_calls?: ToolCall[] };
         }>;
+        usage?: unknown;
       };
+      const usage = logToolsLegUsage('qwen:tools', `qwen:${answeredModel(model, data)}`, data?.usage);
       const msg = data?.choices?.[0]?.message;
       if (!msg) { recordAiLegFailure('qwen:tools', `empty (${model}): ${describeEmptyCompletion(data)}`); return null; }
 
       return {
         content: msg.content ?? null,
         tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
+        usage,
       };
     } catch (e) {
       recordAiLegFailure('qwen:tools', errorFailureReason(e));
@@ -1212,16 +1508,25 @@ export async function firstNonNullToolLabelled(
 // Урок 08.09 остаётся в силе: нога, которая отвечает отказом всегда, впереди
 // живой — это секунды ожидания, купленные ни за что. Поэтому отказ Qwen теперь
 // пишется с причиной (failure-trace), а health будит, когда ключ не принят.
+//
+// `turnUsage` — куда сложить расход КАЖДОГО ответа ног этого хода (null —
+// ответ без usage), и того, что нога потом отвергла: книги видят его строкой,
+// и замер ответа (lib/kuzmich/answer-ceiling) не должен расходиться с книгами.
+// Массив наполняется и тогда, когда водопад вернул null.
 export async function callToolsWaterfall(
   messages: ToolMsg[],
   tools: ToolDefinition[],
+  turnUsage?: Array<ParsedUsage | null>,
 ): Promise<ToolsCallResult | null> {
-  return firstNonNullToolLabelled([
+  await assertDailyLlmBudget();
+  const run = () => firstNonNullToolLabelled([
     { provider: 'deepseek',   run: () => callDeepSeekWithTools(messages, tools) },   // первичный: доступен из РФ
+    { provider: 'timeweb-gateway', run: () => callTimewebGatewayWithTools(messages, tools) }, // 06.11: шлюз Timeweb, путь российский
     { provider: 'qwen',       run: () => callQwenWithTools(messages, tools) },       // возвращён 24.09: из РФ напрямую, быстрее xAI
     { provider: 'xai',        run: () => callXaiWithTools(messages, tools) },        // вторая ЖИВАЯ нога (19.09)
     { provider: 'openrouter', run: () => callOpenRouterWithTools(messages, tools) }, // последний шанс (авто-восстановление если разблокируют)
   ]);
+  return turnUsage ? turnUsageStore.run(turnUsage, run) : run();
 }
 
 // Call AI with a preferred model. Falls back to full waterfall if preferred model fails.
@@ -1230,6 +1535,7 @@ export async function callAIWithModel(
   preferredModel?: string | null,
   opts?: OpenRouterModelOptions,
 ): Promise<{ text: string; model_used: string }> {
+  await assertDailyLlmBudget();
   if (preferredModel) {
     const result = await callOpenRouterModel(messages, preferredModel, opts ?? 15_000);
     if (result) return result;
@@ -1474,6 +1780,7 @@ export async function callXaiWithTools(
   if (!apiKey) { recordAiLegFailure('xai:tools', 'no_key'); return null; }
 
   let httpRefused = false;
+  const sent = withoutCacheBreak(messages);
   for (const purpose of ['fast', 'strong'] as const) {
     // Сильная идёт только после ОТКАЗА СЕРВЕРА на лёгкой. Таймаут, пустой
     // ответ и «модель не разрешена» второй попытки не заслуживают: первое —
@@ -1498,7 +1805,7 @@ export async function callXaiWithTools(
           model,
           temperature: 0.3,
           max_tokens: 1000,
-          messages,
+          messages: sent,
           tools,
           tool_choice: 'auto',
         }),
@@ -1515,13 +1822,17 @@ export async function callXaiWithTools(
         choices?: Array<{
           message?: { content?: string | null; tool_calls?: ToolCall[] };
         }>;
+        usage?: unknown;
       };
+      // `x-ai:` — вендор, как его пишет каталог цен OpenRouter (`x-ai/…`).
+      const usage = logToolsLegUsage('xai:tools', `x-ai:${answeredModel(model, data)}`, data?.usage);
       const msg = data?.choices?.[0]?.message;
       if (!msg) { recordAiLegFailure('xai:tools', `empty (${model}): ${describeEmptyCompletion(data)}`); return null; }
 
       return {
         content: msg.content ?? null,
         tool_calls: msg.tool_calls?.length ? msg.tool_calls : null,
+        usage,
       };
     } catch (e) {
       recordAiLegFailure('xai:tools', `${purpose}/${model}: ${errorFailureReason(e)}`);
@@ -1551,6 +1862,24 @@ function buildSystemBlocks(systemContent: string): Array<{ type: 'text'; text: s
   if (cached) blocks.push({ type: 'text', text: cached, cache_control: { type: 'ephemeral' } });
   if (dynamic) blocks.push({ type: 'text', text: dynamic });
   return blocks;
+}
+
+/**
+ * Сообщения для OpenAI-совместимой ноги: без маркера кэша в тексте.
+ *
+ * Маркер — служебная строка для Anthropic (buildSystemBlocks режет по нему
+ * подсказку на кэшируемую и живую части). Остальные провайдеры получали его
+ * буквально, посреди правил Кузьмича: лишние токены и непонятная модели строка
+ * на каждом ходу (разбор 29.10). Разделитель заменяется абзацем, отдельно
+ * стоящий маркер — убирается. Только системные сообщения: в репликах человека
+ * текст не трогаем — что он написал, то и ушло.
+ */
+export function withoutCacheBreak<T extends { role: string; content: string | null }>(messages: T[]): T[] {
+  const sep = `\n\n${CACHE_BREAK_MARKER}\n\n`;
+  return messages.map((m) => {
+    if (m.role !== 'system' || typeof m.content !== 'string' || !m.content.includes(CACHE_BREAK_MARKER)) return m;
+    return { ...m, content: m.content.split(sep).join('\n\n').split(CACHE_BREAK_MARKER).join('') };
+  });
 }
 
 export async function callAnthropic(messages: ChatMessage[]): Promise<string | null> {
@@ -1841,7 +2170,7 @@ export async function callDeepSeek(
   if (!apiKey) { recordAiLegFailure('deepseek', 'no_key'); return null; }
 
   try {
-    const model = await resolveDeepSeekModel();
+    const model = opts?.deepseekModel ?? await resolveDeepSeekModel();
     const payload = messages.map(({ role, content }) => ({ role, content }));
     const res = await fetchWithRetry('https://api.deepseek.com/v1/chat/completions', {
       method: 'POST',
@@ -2472,6 +2801,41 @@ async function resolveBestModel(
   return picked;
 }
 
+/**
+ * Лёгкая модель DeepSeek (flash-класс) — для судьи эвала (03.11).
+ * Судья — структурная задача (JSON с баллом), а v4-pro стоит в разы дороже:
+ * 03.11 эвалы на v4-pro дали $69 за день. Id не хардкодим (§8):
+ * DEEPSEEK_FAST_MODEL → /models, первая с flash/lite/mini в имени → null
+ * (тогда вызывающий идёт прежним путём).
+ */
+export async function resolveDeepSeekFastModel(): Promise<string | null> {
+  const override = process.env.DEEPSEEK_FAST_MODEL?.trim();
+  if (override) return override;
+  const cached = PURPOSE_MODEL_CACHE.get('fast:deepseek');
+  if (cached && Date.now() - cached.at < DECISION_MODEL_TTL_MS && !isMarkedExhausted(cached.id)) return cached.id;
+  const ids = (await getProviderModelIds('deepseek')).filter((id) => !isMarkedExhausted(id));
+  const picked = ids.find((id) => /flash|lite|mini/i.test(id)) ?? null;
+  if (picked) PURPOSE_MODEL_CACHE.set('fast:deepseek', { id: picked, at: Date.now() });
+  return picked;
+}
+
+/**
+ * Один дешёвый вызов лёгкой модели DeepSeek — для судьи эвала (03.11).
+ * Не гонка: одна нога, одна оплата. null — лёгкой нет в каталоге, ключа нет
+ * или ответа нет; вызывающий идёт своим прежним путём (callAIFast/водопад).
+ */
+export async function callAICheap(
+  messages: ChatMessage[],
+  opts?: Omit<FastCallOptions, 'deepseekModel'>,
+): Promise<string | null> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
+  const model = await resolveDeepSeekFastModel();
+  if (!model) return null;
+  return callDeepSeek(messages, { ...opts, deepseekModel: model });
+}
+
 export async function resolveDecisionModel(provider: 'deepseek' | 'qwen'): Promise<string> {
   return resolveBestModel(provider, 'decision', provider === 'deepseek'
     ? process.env.EVO_DECISION_MODEL
@@ -2767,6 +3131,9 @@ export async function callAIDecision(messages: ChatMessage[]): Promise<string | 
  * вместе с ответом и штампуется в находку.
  */
 export async function callAIDecisionDetailed(messages: ChatMessage[]): Promise<DecisionResult> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const payload = messages.map(({ role, content }) => ({ role, content }));
   // Причины отказа по ступеням — едут в DecisionResult.error при полной немоте.
   const why: string[] = [];
@@ -3450,6 +3817,29 @@ export function isAcceptedAnthropicFromProd(probe: {
 }
 
 /**
+ * Qwen с прода: кончилась бесплатная квота текстовой модели — принятое
+ * положение, а не новость.
+ *
+ * Владелец 07.11 на предупреждение «Qwen (текст, qwen-plus-…) не отвечает:
+ * ключ принят на intl, но у модели нет квоты… снять «Free tier only»»:
+ * «убери этот сторож, я знаю про qwen». Работать на бесплатной квоте —
+ * его решение 25.09; цикл инструментов Qwen при этом пропускает, отвечают
+ * следующие ступени.
+ *
+ * Принимается только отказ квоты при ПРИНЯТОМ ключе (qwenRefusalKind →
+ * 'quota'). Отвергнутый ключ — это уже зрение Кузьмича, которому замены с
+ * прода нет; долг по оплате, сеть, 5xx и несобранная диагностика — новость
+ * и будят по-прежнему.
+ */
+export function isAcceptedQwenQuota(probe: {
+  http_status: number | null;
+  detail: string;
+} | null): boolean {
+  if (!probe) return false;
+  return qwenRefusalKind(probe.http_status, probe.detail) === 'quota';
+}
+
+/**
  * Диагностика ответила успехом — провайдер ЖИВ, чем бы ни кончилась быстрая
  * проба здоровья.
  *
@@ -3857,23 +4247,18 @@ export function geminiResolveProblem(): string | null { return geminiListProblem
 
 async function listGeminiModels(apiKey: string): Promise<string[]> {
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
+    const res = await fetch(geminiUrl('models'), {
+      headers: geminiHeaders(apiKey, undefined, false),
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
       geminiListProblem = httpFailureReason(res.status, await res.text().catch(() => ''));
       return [];
     }
-    const data = await res.json() as {
-      models?: Array<{ name?: unknown; supportedGenerationMethods?: unknown }>;
-    };
-    const ids = (data.models ?? [])
-      .filter((m) => Array.isArray(m.supportedGenerationMethods)
-        && (m.supportedGenerationMethods as unknown[]).includes('generateContent'))
-      .map((m) => (typeof m.name === 'string' ? m.name.replace(/^models\//, '') : ''))
-      .filter((id) => id.length > 0);
+    const data = await res.json() as { models?: unknown[] };
+    const ids = geminiModelIds(data);
     geminiListProblem = ids.length === 0
-      ? `список пуст: ${(data.models ?? []).length} моделей, ни одной с generateContent`
+      ? `список пуст: ${Array.isArray(data.models) ? data.models.length : 0} моделей, ни одной с generateContent`
       : null;
     return ids;
   } catch (e) { geminiListProblem = errorFailureReason(e); return []; }
@@ -3894,9 +4279,9 @@ export async function resolveGeminiModel(): Promise<string | null> {
   if (ids.length === 0) return null;
 
   // Для быстрой ноги гонки нужен flash-класс; общий отбор (без reasoner/vision/
-  // embed) делает тот же pickBestModel, что и у остальных провайдеров.
-  const flash = ids.filter((id) => /flash/i.test(id));
-  const picked = pickBestModel(flash.length > 0 ? flash : ids);
+  // embed) делает тот же pickBestModel, что и у остальных провайдеров. Правило
+  // одно с пробой пути (pickGeminiModel).
+  const picked = pickGeminiModel(ids);
   if (!picked) return null;
 
   geminiModelCache = { id: picked, at: Date.now() };
@@ -3936,10 +4321,10 @@ export async function callGeminiDirect(
     }
 
     const res = await fetchWithRetry(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      geminiUrl(`models/${model}:generateContent`),
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: geminiHeaders(apiKey),
         body: JSON.stringify(body),
       },
       { timeoutMs: opts?.timeoutMs ?? 20_000, label: `gemini-direct:${model}` },
@@ -4063,12 +4448,29 @@ function visionChatBody(model: string, imageBase64: string, mimeType: string, pr
  * возврат — на первом непустом ответе.
  */
 export async function callVisionDetailed(
-  imageBase64: string,
-  mimeType: string,
+  rawImageBase64: string,
+  /** Тип, который назвал вызывающий; в модель идёт тип по байтам снимка. */
+  _claimedMimeType: string,
   prompt: string,
   opts: VisionOptions = {},
 ): Promise<VisionResult> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const legs: VisionLeg[] = [];
+  // Метаданные места съёмки (EXIF, XMP, IPTC) снимаются ДО любой ступени:
+  // все модели зрения зарубежные, а GPS снимка из похода — точное место
+  // человека (152-ФЗ; проверка безопасности ИИ-части 26.11). Формат, который
+  // очистить нечем, в модель не уходит — отказ с причиной, а не снимок как есть.
+  // Тип берётся по байтам: клиент мог назвать PNG «image/jpeg».
+  const clean = stripImageMetadata(rawImageBase64);
+  if (!clean.ok) {
+    legs.push({ provider: 'metadata_strip', model: null, outcome: 'refused', detail: clean.reason, ms: 0 });
+    recordAiLegFailure('vision_metadata_strip', clean.reason);
+    return { text: null, legs };
+  }
+  const imageBase64 = clean.base64;
+  const mimeType = `image/${clean.format}`;
   const add = (
     provider: string,
     model: string | null,
@@ -4095,10 +4497,10 @@ export async function callVisionDetailed(
       } else {
         try {
           const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${visionModel}:generateContent?key=${geminiKey}`,
+            geminiUrl(`models/${visionModel}:generateContent`),
             {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: geminiHeaders(geminiKey),
               body: JSON.stringify({
                 system_instruction: { parts: [{ text: VISION_SYSTEM_HINT }] },
                 contents: [{
@@ -4332,6 +4734,9 @@ export async function callGeminiTranscribe(
   audioBase64: string,
   mimeType: string = 'audio/ogg',
 ): Promise<TranscribeOutcome> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const failures: string[] = [];
   const note = (leg: string, reason: string): void => {
     failures.push(`${leg}: ${reason}`);
@@ -4349,10 +4754,10 @@ export async function callGeminiTranscribe(
   else {
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
+        geminiUrl(`models/${model}:generateContent`),
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: geminiHeaders(geminiKey),
           body: JSON.stringify({
             contents: [{
               parts: [
@@ -4419,6 +4824,90 @@ export async function callGeminiTranscribe(
   return { ok: false, reason: 'unavailable', detail: failures.join('; ') || 'ступеней не осталось' };
 }
 
+/**
+ * Расход нативного Gemini (`usageMetadata`) в числа книг (#3961).
+ *
+ * Размышления (`thoughtsTokenCount`) Gemini отдаёт рядом с выходом, а
+ * оплачиваются они как выход — складываются в выход. Прочитанное из кэша
+ * (`cachedContentTokenCount`) входит в `promptTokenCount` и лежит в книгах
+ * своей колонкой. Нет входа — null («не знаю», §4.0). Вход есть, а выход не
+ * назван (ответ заблокирован или пуст) — строка с входом: вход оплачен, и
+ * терять его из дневного итога хуже, чем записать нижнюю границу; вызывающий
+ * говорит об этом в лог (`outputNamed: false`).
+ */
+export function geminiUsage(meta: unknown): (ParsedUsage & { outputNamed: boolean }) | null {
+  const m = (meta ?? null) as Record<string, unknown> | null;
+  const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+  const prompt = n(m?.promptTokenCount);
+  if (prompt === null) return null;
+  const candidates = n(m?.candidatesTokenCount);
+  const thoughts = n(m?.thoughtsTokenCount) ?? 0;
+  let cacheRead = n(m?.cachedContentTokenCount);
+  if (cacheRead !== null && cacheRead > prompt) cacheRead = null;
+  return {
+    promptTokens: prompt - (cacheRead ?? 0),
+    completionTokens: (candidates ?? 0) + thoughts,
+    cacheReadTokens: cacheRead,
+    outputNamed: candidates !== null,
+  };
+}
+
+/**
+ * Расход разбора PDF — в книги (#3961). Провайдер не назвал токены — «не
+ * знаю» в лог с именем пути, а не строка с нулями (§4.0).
+ */
+function logPdfUsage(model: string, usage: (ParsedUsage & { outputNamed?: boolean }) | null): void {
+  if (usage === null) {
+    console.warn(`[llm-usage] разбор PDF: провайдер не отдал usage (${model}) — расход не учтён`);
+    return;
+  }
+  if (usage.outputNamed === false) {
+    console.warn(`[llm-usage] разбор PDF: выход не назван (${model}) — записан вход, строка — нижняя граница`);
+  }
+  logLLMUsage(
+    model,
+    { prompt_tokens: usage.promptTokens, completion_tokens: usage.completionTokens },
+    { cacheReadTokens: usage.cacheReadTokens },
+  ).catch((e) => {
+    console.error('[llm-usage] разбор PDF: учёт не записан', model, e instanceof Error ? e.message : e);
+  });
+}
+
+/**
+ * Ворота прямого вызова провайдера мимо водопада (#3961): теги фото
+ * (lib/ai/image-tagger) зовут Anthropic сами, и стоп их не видел. Те же
+ * ворота, что у разбора PDF: в фоне — фоновый стоп с его освобождёнными
+ * агентами, вне фона (кабинет оператора, админка) — общий дневной стоп.
+ * Решение о стопе остаётся в daily-spend-gate; здесь только вход к нему.
+ */
+export async function assertDirectProviderBudget(): Promise<void> {
+  await assertBackgroundLlmBudget();
+  await assertDailyBudgetOutsideBackground();
+}
+
+/**
+ * Вне фона — общий дневной стоп, как у трёх входов водопада (#3961): фоновые
+ * ворота вне фонового контекста ничего не делают. Одно правило на два прямых
+ * пути — разбор PDF и теги фото.
+ */
+async function assertDailyBudgetOutsideBackground(): Promise<void> {
+  if (currentAgentId() === null) await assertDailyLlmBudget();
+}
+
+/**
+ * Расход зрения (теги фото тура, lib/ai/image-tagger) — в книги (#3961).
+ * Anthropic отдаёт `usage.input_tokens` / `usage.output_tokens`. false —
+ * провайдер usage не отдал, и вызывающий говорит это вслух.
+ */
+export async function logVisionUsage(model: string, usage: unknown): Promise<boolean> {
+  const u = (usage ?? null) as { input_tokens?: unknown; output_tokens?: unknown } | null;
+  const prompt = typeof u?.input_tokens === 'number' ? u.input_tokens : 0;
+  const completion = typeof u?.output_tokens === 'number' ? u.output_tokens : 0;
+  if (prompt + completion === 0) return false;
+  await logLLMUsage(`anthropic:${model}`, { prompt_tokens: prompt, completion_tokens: completion });
+  return true;
+}
+
 // ── Gemini PDF Extraction via OpenRouter ──────────────────────
 // Принимает PDF как base64, возвращает текст с извлечёнными данными.
 // Используется для импорта туров из PDF-документов операторов.
@@ -4426,6 +4915,12 @@ export async function callGeminiPDF(
   pdfBase64: string,
   prompt: string,
 ): Promise<string | null> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
+  // Вне фона — общий дневной стоп (#3961): разбор PDF из кабинета оператора
+  // и админки шёл мимо стопа. Правило одно с тегами фото.
+  await assertDailyBudgetOutsideBackground();
   // Приоритет 1: нативный Google Gemini API (стабилен с сервера, нативно читает PDF).
   // Модель — по /models: хардкод gemini-2.0-flash снят с эксплуатации (404, 04.09).
   const geminiKey = getGeminiKey();
@@ -4433,10 +4928,10 @@ export async function callGeminiPDF(
   if (geminiKey && pdfModel) {
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${pdfModel}:generateContent?key=${geminiKey}`,
+        geminiUrl(`models/${pdfModel}:generateContent`),
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: geminiHeaders(geminiKey),
           body: JSON.stringify({
             contents: [{
               parts: [
@@ -4450,6 +4945,9 @@ export async function callGeminiPDF(
       );
       if (res.ok) {
         const data = await res.json();
+        // Расход — в книги (#3961): до 01.12 разбор PDF в llm_usage_log не
+        // попадал, и дневной итог его не видел.
+        logPdfUsage(`google/${pdfModel}`, geminiUsage(data?.usageMetadata));
         const text: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text?.trim()) return text.trim();
       }
@@ -4487,6 +4985,7 @@ export async function callGeminiPDF(
     });
     if (!res.ok) return null;
     const data = await res.json();
+    logPdfUsage('google/gemini-2.0-flash-001', parseProviderUsage(data?.usage));
     const text: string | undefined = data?.choices?.[0]?.message?.content;
     return text?.trim() || null;
   } catch { return null; }
@@ -4877,10 +5376,10 @@ export async function preflightProviders(): Promise<{
     if (!model) return { ok: false, error: `модель не разрешена: ${geminiResolveProblem() ?? 'список моделей недоступен'}` };
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        geminiUrl(`models/${model}:generateContent`),
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: geminiHeaders(apiKey),
           body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ok' }] }] }),
           signal: AbortSignal.timeout(5000),
         },
@@ -5029,7 +5528,7 @@ export async function callFugu(messages: ChatMessage[]): Promise<string | null> 
 
 // ── Waterfall: race tiers for speed ─────────────────────────
 // Tier 1: OpenRouter + DeepSeek + Gemini + MiMo + MuseSpark — race (кто быстрее)
-// Tier 2: Yandex + MiniMax — fallback
+// Tier 2: MiniMax + xAI — fallback (YandexGPT убран 01.12.2026, см. ниже)
 // Tier 3: Anthropic — sequential fallback
 //
 // Fugu Ultra сюда сознательно НЕ включена: raceProviders() не отменяет
@@ -5071,7 +5570,12 @@ export async function callAIWaterfall(messages: ChatMessage[]): Promise<string> 
  * создания брони (08.09), и разница была бы не видна до дня, когда она
  * дорого стоит.
  */
-export async function callAIWaterfallDetailed(messages: ChatMessage[]): Promise<WaterfallOutcome> {
+export async function callAIWaterfallDetailed(input: ChatMessage[]): Promise<WaterfallOutcome> {
+  await assertDailyLlmBudget();
+  // Маркер кэша — служебная строка Anthropic (buildSystemBlocks режет по нему
+  // сама). Остальным ногам он уходил буквально, посреди правил Кузьмича, на
+  // каждый ответ запасным путём и сразу нескольким провайдерам (ревью 29.10).
+  const messages = withoutCacheBreak(input);
   // Tier 1: race all primary providers simultaneously.
   // MiMo (прямой api.xiaomimimo.com) отключён 04.07.2026 — эндпоинт не отвечал
   // (health WARN), а в гонке он лишь тратил соединение и шумел в мониторинге.
@@ -5097,15 +5601,19 @@ export async function callAIWaterfallDetailed(messages: ChatMessage[]): Promise<
   // числился мёртвым. Здесь берётся быстрая модель каталога (13 с по замеру),
   // а не флагман (43 с): во втором эшелоне ждёт человек, которому первый
   // эшелон уже не ответил.
+  //
+  // YandexGPT убран 01.12.2026: аккаунт Yandex Cloud заблокирован за долг,
+  // YandexGPT Pro дорог как запасной. Функция callYandexGPT остаётся — её
+  // зовут пробы видимости. Вернуть в гонку одной строкой:
+  //   { provider: 'yandex',  call: callYandexGPT(messages) },
   const tier2 = await raceProvidersLabelled([
-    { provider: 'yandex',  call: callYandexGPT(messages) },
     { provider: 'minimax', call: callMiniMax(messages) },
     { provider: 'xai',     call: callXai(messages, { purpose: 'fast' }) },
   ]);
   if (tier2) return { text: tier2.text, provider: tier2.provider, tier: 2, failed: false };
 
   // Tier 3: sequential fallback (rarely reached)
-  const anthropic = await callAnthropic(messages);
+  const anthropic = await callAnthropic(input);
   if (anthropic) return { text: anthropic, provider: 'anthropic', tier: 3, failed: false };
 
   // All providers failed — log for Timeweb server diagnostics
@@ -5163,6 +5671,9 @@ export async function callAIQuality(
   messages: ChatMessage[],
   opts: { maxTokens?: number; temperature?: number; json?: boolean; deepThinking?: boolean } = {},
 ): Promise<string> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   // `deepThinking` (по умолчанию true — прежнее поведение для прозы) даёт
   // структурированным вызывающим отказаться от размышления.
   //
@@ -5290,13 +5801,24 @@ export async function callAIQuality(
   return callAIWaterfall(messages);
 }
 
-/** Как callAIQuality, но отказ виден как null, а не строкой-заглушкой. */
+/**
+ * Как callAIQuality, но отказ виден как null, а не строкой-заглушкой.
+ * Суточный стоп в фоне — тоже null (PR 1c): этого контракта ждут вызывающие
+ * (lib/zh/translate.ts, lib/agents/editor.ts, lib/agents/scout-digest.ts).
+ * Вне фонового контекста и при выключенном ядре (LLM_BUDGET_KERNEL=off)
+ * DailyBudgetStopped пробрасывается, как раньше из водопада.
+ */
 export async function callAIQualityOrNull(
   messages: ChatMessage[],
   opts: { maxTokens?: number; temperature?: number; json?: boolean; deepThinking?: boolean } = {},
 ): Promise<string | null> {
-  const text = await callAIQuality(messages, opts);
-  return isWaterfallErrorResponse(text) ? null : text;
+  try {
+    const text = await callAIQuality(messages, opts);
+    return isWaterfallErrorResponse(text) ? null : text;
+  } catch (err) {
+    if (isDailyBudgetStopped(err) && llmBudgetKernelEnabled() && currentAgentId() !== null) return null;
+    throw err;
+  }
 }
 
 /**
@@ -5358,6 +5880,11 @@ export interface FastCallOptions {
    * вернул «не ответил никто». Разница между ними — только предел ожидания.
    */
   timeoutMs?: number;
+  /**
+   * Явная модель DeepSeek для callDeepSeek (03.11, судья эвала на flash).
+   * Не задана — прежний резолв сильнейшей (resolveDeepSeekModel).
+   */
+  deepseekModel?: string;
 }
 
 /**
@@ -5369,14 +5896,25 @@ export async function callAIFastOrNull(
   messages: ChatMessage[],
   opts?: FastCallOptions,
 ): Promise<string | null> {
-  const text = await callAIFast(messages, opts);
-  return text === AI_FAST_UNAVAILABLE ? null : text;
+  try {
+    const text = await callAIFast(messages, opts);
+    return text === AI_FAST_UNAVAILABLE ? null : text;
+  } catch (err) {
+    // Суточный стоп в фоне — null, как «не ответил никто» (PR 1c): этого ждёт
+    // lib/notifications/cover-image.ts. Вне фона, при выключенном ядре и
+    // любые другие ошибки — как раньше.
+    if (isDailyBudgetStopped(err) && llmBudgetKernelEnabled() && currentAgentId() !== null) return null;
+    throw err;
+  }
 }
 
 export async function callAIFast(
   messages: ChatMessage[],
   opts?: FastCallOptions,
 ): Promise<string> {
+  // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
+  // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
+  await assertBackgroundLlmBudget();
   const apiKey = getOpenRouterKey();
 
   // MiMo убран 04.07.2026 — прямой api.xiaomimimo.com не отвечал (см. callAIWaterfall).
@@ -5458,6 +5996,177 @@ export interface WaterfallDebugResult {
    * `error`: заметка добавляется, а не заменяет.
    */
   note?: string;
+}
+
+/**
+ * Проба: зовёт ли YandexGPT инструмент через адрес, совместимый с OpenAI
+ * (`llm.api.cloud.yandex.net/v1/chat/completions`, модель
+ * `gpt://<каталог>/yandexgpt/latest`). Документация Яндекса показывает пример с
+ * `tools`, но в перечне поддерживаемых параметров режима совместимости их не
+ * называет — значит, ответ даёт только вызов.
+ *
+ * Только диагностика: в живой путь нога не входит, пока проба не скажет «зовёт».
+ * Один вызов, один безобидный инструмент без аргументов, ПД нет.
+ */
+export const YANDEX_TOOLS_PROBE_TOOL = {
+  type: 'function' as const,
+  function: {
+    name: 'get_safety_status',
+    description: 'Текущая обстановка безопасности в Камчатском крае: вулканы, сейсмика, предупреждения МЧС.',
+    parameters: { type: 'object', properties: {}, required: [] as string[] },
+  },
+};
+
+/**
+ * Ответ пробы ноги цикла инструментов → строка диагностики. Чистая функция:
+ * три исхода плюс отказ (§4.0). Одна на всех провайдеров (YandexGPT, Qwen,
+ * шлюз Timeweb), чтобы ответы сравнивались одним правилом.
+ */
+export function classifyToolsProbeReply(
+  provider: string, model: string, httpStatus: number, body: unknown, latencyMs: number,
+): WaterfallDebugResult {
+  const base = { provider, model, latency_ms: latencyMs };
+  if (httpStatus < 200 || httpStatus >= 300) {
+    const text = typeof body === 'string' ? body : JSON.stringify(body ?? null);
+    return { ...base, status: 'http_error', http_status: httpStatus, error: text.slice(0, 200) };
+  }
+  const msg = (body as { choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ function?: { name?: string } }> } }> } | null)
+    ?.choices?.[0]?.message;
+  const called = msg?.tool_calls?.map((c) => c.function?.name).filter((n): n is string => typeof n === 'string') ?? [];
+  if (called.length > 0) {
+    return { ...base, status: 'success', answer_preview: `инструмент позван: ${called.join(', ')}` };
+  }
+  if (typeof msg?.content === 'string' && msg.content.trim()) {
+    return {
+      ...base, status: 'empty_response', answer_preview: msg.content.slice(0, 100),
+      error: 'ответил текстом, инструмент не позвал — запасной ногой цикла инструментов не годится',
+    };
+  }
+  return { ...base, status: 'empty_response', error: `ни текста, ни вызова инструмента: ${JSON.stringify(body ?? null).slice(0, 160)}` };
+}
+
+/** Ответ пробы YandexGPT — то же правило, что у всех ног. */
+export function classifyYandexToolsReply(
+  httpStatus: number, body: unknown, latencyMs: number, model: YandexToolsProbeModel = 'yandexgpt/latest',
+): WaterfallDebugResult {
+  return classifyToolsProbeReply('yandex:tools', model, httpStatus, body, latencyMs);
+}
+
+/** Вопрос пробы — один на всех: ответы разных ног сравниваются как есть. */
+const TOOLS_PROBE_MESSAGES = [
+  { role: 'system', content: 'Ты помощник туриста на Камчатке. Факты об обстановке бери только из инструментов.' },
+  { role: 'user', content: 'Какая сейчас обстановка безопасности в крае?' },
+];
+
+/**
+ * Один вызов OpenAI-совместимого `chat/completions` с инструментом пробы.
+ * Тело не JSON — уходит в классификатор строкой, дословно.
+ */
+async function probeToolsCall(opts: {
+  provider: string; model: string; url: string; headers: Record<string, string>; bodyModel: string;
+  /** Лимит и температура, если поля у адреса свои (шлюз: `timewebGatewaySampling`). */
+  sampling?: Record<string, number | string>;
+}): Promise<WaterfallDebugResult> {
+  const start = Date.now();
+  try {
+    const res = await fetch(opts.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...opts.headers },
+      body: JSON.stringify({
+        model: opts.bodyModel,
+        ...(opts.sampling ?? { temperature: 0.1, max_tokens: 200 }),
+        messages: TOOLS_PROBE_MESSAGES,
+        tools: [YANDEX_TOOLS_PROBE_TOOL],
+        tool_choice: 'auto',
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    const ms = Date.now() - start;
+    const raw = await res.text().catch(() => '');
+    let body: unknown = raw;
+    try { body = JSON.parse(raw); } catch { body = raw; }
+    return classifyToolsProbeReply(opts.provider, opts.model, res.status, body, ms);
+  } catch (e) {
+    return { provider: opts.provider, model: opts.model, status: 'exception', error: String(e).slice(0, 200), latency_ms: Date.now() - start };
+  }
+}
+
+/**
+ * Замер варианта «Qwen платно» (владелец 06.11: «замерь 1 и 2»). Спрашиваются
+ * модель ноги цикла инструментов (`QWEN_MODEL`) и её первая замена с отдельной
+ * бесплатной квотой (`freeQuotaSiblings`, тот же выбор, что у живой ноги).
+ * Отказ квоты у основной — тот самый замок, который снимает оплата; ответ
+ * замены — та же модель под другим id: зовёт ли она инструмент, не отказывает
+ * ли фильтр на вопрос о безопасности и сколько отвечает.
+ */
+export async function probeQwenTools(): Promise<WaterfallDebugResult[]> {
+  const { apiKey, base, model } = getQwenConfig();
+  if (!apiKey) return [{ provider: 'qwen:tools', model, status: 'no_key', latency_ms: 0 }];
+  const sibling = freeQuotaSiblings(model, await getProviderModelIds('qwen'))[0];
+  const out: WaterfallDebugResult[] = [];
+  for (const m of sibling ? [model, sibling] : [model]) {
+    out.push(await probeToolsCall({
+      provider: 'qwen:tools', model: m, url: `${base}/chat/completions`,
+      headers: { Authorization: `Bearer ${apiKey}` }, bodyModel: m,
+    }));
+  }
+  if (!sibling) out[0].note = 'замены с отдельной квотой в каталоге DashScope нет (или каталог не прочитан)';
+  return out;
+}
+
+/**
+ * Замер ноги шлюза Timeweb AI Gateway (владелец 06.11: «ок 2 варик»). Тот же
+ * вопрос с инструментом, что у остальных ног: модель ноги и, для сравнения,
+ * GPT-6 Luna — равная по цене модель другого производителя. Ключа нет — так и
+ * сказано: переменная не задана или прод не перезапущен после правки.
+ */
+export const TIMEWEB_GATEWAY_PROBE_ALT_MODEL = 'openai/gpt-6-luna';
+
+export async function probeTimewebGatewayTools(): Promise<WaterfallDebugResult[]> {
+  const apiKey = process.env.TIMEWEB_AI_GATEWAY_KEY?.trim();
+  const model = timewebGatewayToolsModel();
+  if (!apiKey) {
+    return [{
+      provider: 'timeweb-gateway:tools', model, status: 'no_key', latency_ms: 0,
+      note: 'TIMEWEB_AI_GATEWAY_KEY не задан — или прод не перезапущен после правки переменных',
+    }];
+  }
+  const models = model === TIMEWEB_GATEWAY_PROBE_ALT_MODEL ? [model] : [model, TIMEWEB_GATEWAY_PROBE_ALT_MODEL];
+  const out: WaterfallDebugResult[] = [];
+  for (const m of models) {
+    // Лимит тот же, что у живой ноги: рассуждающей модели OpenAI 200 токенов
+    // могут уйти на размышление раньше вызова инструмента.
+    out.push(await probeToolsCall({
+      provider: 'timeweb-gateway:tools', model: m, url: `${TIMEWEB_AI_GATEWAY_BASE}/chat/completions`,
+      headers: { Authorization: `Bearer ${apiKey}` }, bodyModel: m,
+      sampling: timewebGatewaySampling(m, 1000, 0.1),
+    }));
+  }
+  return out;
+}
+
+/**
+ * Модели пробы. ai-debug run 15 (06.11): `yandexgpt/latest` на вопрос об
+ * обстановке безопасности ответил заглушкой модерации «Я не могу обсуждать эту
+ * тему» и инструмент не позвал. Текстовая нога водопада живёт на
+ * `yandexgpt-5.1/latest` — прежде чем назвать YandexGPT негодным, спрашиваем
+ * и её: отказ старшей модели и отказ той, что работает, — разные выводы.
+ * Run 16: обе ответили той же заглушкой — запасной ногой не годится.
+ */
+export const YANDEX_TOOLS_PROBE_MODELS = ['yandexgpt-5.1/latest', 'yandexgpt/latest'] as const;
+export type YandexToolsProbeModel = typeof YANDEX_TOOLS_PROBE_MODELS[number];
+
+export async function probeYandexTools(model: YandexToolsProbeModel = 'yandexgpt/latest'): Promise<WaterfallDebugResult> {
+  const apiKey = process.env.YANDEX_API_KEY;
+  const folderId = process.env.YANDEX_FOLDER_ID;
+  if (!apiKey || !folderId) {
+    return { provider: 'yandex:tools', model, status: 'no_key', latency_ms: 0 };
+  }
+  return probeToolsCall({
+    provider: 'yandex:tools', model, url: 'https://llm.api.cloud.yandex.net/v1/chat/completions',
+    headers: { Authorization: `Api-Key ${apiKey}`, 'OpenAI-Project': folderId, 'x-folder-id': folderId },
+    bodyModel: `gpt://${folderId}/${model}`,
+  });
 }
 
 export async function callAIWaterfallDebug(messages: ChatMessage[]): Promise<WaterfallDebugResult[]> {
@@ -5574,6 +6283,14 @@ export async function callAIWaterfallDebug(messages: ChatMessage[]): Promise<Wat
     }
   }
 
+  // 3а. YandexGPT с инструментами (06.11, владелец «Делай»): годится ли он
+  //     запасной ногой цикла инструментов Кузьмича. С прода живая только
+  //     DeepSeek (ai-debug run 14: Qwen — квота, xAI — гео, OpenRouter — гео).
+  for (const model of YANDEX_TOOLS_PROBE_MODELS) results.push(await probeYandexTools(model));
+  // 3б. Запасная нога Кузьмичу — замер двух вариантов (владелец 06.11).
+  results.push(...await probeQwenTools());
+  results.push(...await probeTimewebGatewayTools());
+
   // 4. DeepSeek direct — пригодные модели из /models и три формы запроса.
   //    run 6 (04.09): deepseek-v4-pro отдал finish_reason=length, content пуст,
   //    reasoning_content 676 знаков — модель ДУМАЕТ, и на 200 токенов бюджета
@@ -5650,8 +6367,8 @@ export async function callAIWaterfallDebug(messages: ChatMessage[]): Promise<Wat
         const reqBody: Record<string, unknown> = { contents };
         if (systemMsg) reqBody.systemInstruction = { parts: [{ text: systemMsg.content }] };
 
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${apiKey}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(reqBody), signal: AbortSignal.timeout(15_000),
+        const res = await fetch(geminiUrl(`models/${gModel}:generateContent`), {
+          method: 'POST', headers: geminiHeaders(apiKey), body: JSON.stringify(reqBody), signal: AbortSignal.timeout(15_000),
         });
         const ms = Date.now() - start;
         if (!res.ok) {

@@ -95,7 +95,8 @@ describe('слияние сохраняет имя', () => {
 
 describe('публичные чтения знают про слияние', () => {
   const CASES: Array<[string, string]> = [
-    ['поиск Ctrl+K', 'app/api/search/route.ts'],
+    // Поиск в шапке с 05.11 собирает SQL в lib/search/geo-query (по словам).
+    ['поиск Ctrl+K', 'lib/search/geo-query.ts'],
     ['автокомплит мест', 'app/api/places/route.ts'],
     ['карточка места (API)', 'lib/places/place-detail.ts'],
   ];
@@ -132,8 +133,11 @@ describe('публичные чтения знают про слияние', () 
 
   it('маршруты на карточке места — тоже без слитых', () => {
     // Слитый маршрут в блоке «Маршруты» — такая же мёртвая ссылка.
-    const api = strip(read('lib/places/place-detail.ts'));
-    expect(api).toMatch(/kr\.merged_into_id IS NULL/);
+    // Отбор маршрутов карточки — lib/places/place-routes (общий с Кузьмичом);
+    // туры места по маршрутам — lib/places/place-tours (29.10).
+    expect(strip(read('lib/places/place-detail.ts'))).toContain('PLACE_ROUTES_SQL');
+    expect(strip(read('lib/places/place-routes.ts'))).toMatch(/kr\.merged_into_id IS NULL/);
+    expect(strip(read('lib/places/place-tours.ts'))).toMatch(/kr\.merged_into_id IS NULL/);
   });
 });
 
@@ -142,7 +146,7 @@ describe('поиск по псевдонимам действительно по
     // Своя копия условия — это четвёртое правило об одном и том же; в этом
     // репозитории так уже разъехались стиль линии, сравнение секретов и адрес
     // формы МЧС.
-    expect(read('app/api/search/route.ts')).toMatch(/MATCHES_NAME_OR_ALIAS\('p', '\$1'\)/);
+    expect(read('lib/search/geo-query.ts')).toMatch(/MATCHES_NAME_OR_ALIAS\('p',/);
     expect(read('app/api/places/route.ts')).toMatch(/MATCHES_NAME_OR_ALIAS\('p',/);
   });
 });

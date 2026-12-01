@@ -100,7 +100,7 @@ describe('static-checks: факт по синтаксису вместо дог�
   it('публичный по замыслу роут (вебхук/платежи) — не находка', () => {
     const naked = `export async function POST() { return Response.json({}); }`;
     expect(checkRouteAuthGate('app/api/payments/callback/route.ts', naked)).toEqual([]);
-    expect(checkRouteAuthGate('app/api/webhook/route.ts', naked)).toEqual([]);
+    expect(checkRouteAuthGate('app/api/telegram/webhook/route.ts', naked)).toEqual([]);
   });
 
   it('устаревшие таблицы и дефолтный импорт pool — находки', () => {
@@ -163,6 +163,39 @@ describe('precision: цена ошибки', () => {
     expect(out.map((f) => f.category)).toEqual(['security', 'ux', 'bug']);
     // Пробник — самая тяжёлая догадка, а не первая попавшаяся.
     expect(out.at(-1)?.severity).toBe('critical');
+  });
+
+  it('код и разведка под своими тормозами получают по пробнику', () => {
+    const held = decidePublish({ accepted: 2, rejected: 8 });
+    const findings = [
+      { category: 'bug', severity: 'medium' },
+      { category: 'bug', severity: 'critical' },
+      { category: 'intel', severity: 'medium' },
+      { category: 'intel', severity: 'high' },
+      { category: 'security', severity: 'low' },
+    ];
+    const out = applyPublishDecision(findings, held, held);
+    expect(out.map((f) => `${f.category}:${f.severity}`)).toEqual([
+      'bug:critical',
+      'intel:high',
+      'security:low',
+    ]);
+  });
+
+  it('малая выборка кода пускает код-находки, даже если разведка под тормозом', () => {
+    const code = decidePublish({ accepted: 3, rejected: 2 });
+    const intel = decidePublish({ accepted: 2, rejected: 10 });
+    expect(code.allowGuesses).toBe(true);
+    expect(intel.allowGuesses).toBe(false);
+    const findings = [
+      { category: 'bug', severity: 'medium' },
+      { category: 'bug', severity: 'low' },
+      { category: 'intel', severity: 'high' },
+      { category: 'intel', severity: 'medium' },
+    ];
+    const out = applyPublishDecision(findings, code, intel);
+    expect(out.filter((f) => f.category === 'bug')).toHaveLength(2);
+    expect(out.filter((f) => f.category === 'intel')).toHaveLength(1);
   });
 
   it('пробник ровно один — плохая модель не зальёт трекер', () => {
@@ -433,8 +466,9 @@ export async function POST(req: NextRequest) {
 
   it('публичный на Edge и совсем без рубежа — находка', () => {
     const naked = `export async function POST() { return NextResponse.json({}); }`;
-    // /api/planner/validate объявлен публичным — значит рубеж обязан быть в файле
-    const found = checkRouteAuthGate('app/api/planner/validate/route.ts', naked);
+    // /api/planner/companion объявлен публичным — значит рубеж обязан быть в
+    // файле (validate с 14.11 закрыт Edge: планер только после входа)
+    const found = checkRouteAuthGate('app/api/planner/companion/route.ts', naked);
     expect(found).toHaveLength(1);
     expect(found[0].severity).toBe('critical');
   });

@@ -56,6 +56,8 @@ export interface PlaceDayInput {
   updatedAt: string | null;
   /** Место вне сводок края — Северные Курилы (lib/safety/kuril-north.ts). */
   outsideKraiSources?: boolean;
+  /** `location_real_time_status.status_reason` (1461): причина цвета от пересчёта. */
+  reason?: string | null;
 }
 
 export interface PlaceDay {
@@ -67,7 +69,24 @@ export interface PlaceDay {
    * значило бы «камчатских сводок о нём нет». Цвет не показываем (16.10).
    */
   outsideSources?: boolean;
+  /**
+   * Жёлтый дало межсезонное закрытие троп парка, и ничто другое (#3487,
+   * 19.11): «тропы закрыты», а не «опасно». Только при жёлтом и свежем.
+   */
+  parkSeason?: boolean;
 }
+
+/**
+ * Межсезонное закрытие троп парка — слова одни на карточку, чат, MCP и строку
+ * места в ответе о туре (слово владельца 19.11 «go», #3487).
+ *
+ * Самостоятельно по тропам закрытого парка не ходят — это правда закрытия.
+ * Выезд оператора в его сезон закрытием не отменяется, но и не разрешается:
+ * согласован ли он с дирекцией парка, знает оператор, а не Ведар.
+ */
+export const PARK_SEASON_ANSWER = 'Тропы парка закрыты на межсезонье';
+export const PARK_SEASON_NOTE =
+  'Самостоятельно по маршрутам парка сейчас не ходят. Выезды операторов идут по их календарю: согласован ли выезд с дирекцией парка, спросите у оператора.';
 
 export function placeDayStatus(rt: PlaceDayInput, now: number = Date.now()): PlaceDay {
   // Закрытие ставит человек, и оно не протухает вместе с пересчётом сводок.
@@ -81,10 +100,58 @@ export function placeDayStatus(rt: PlaceDayInput, now: number = Date.now()): Pla
   if (rt.status === 'green' && rt.outsideKraiSources) {
     return { level: 'unknown', stale: false, outsideSources: true };
   }
+  if (rt.status === 'yellow' && rt.reason === 'park_season') {
+    return { level: 'yellow', stale: false, parkSeason: true };
+  }
   if (rt.status === 'red' || rt.status === 'yellow' || rt.status === 'green') {
     return { level: rt.status, stale: false };
   }
   return { level: 'unknown', stale: false };
+}
+
+/** Слово цвета — одно у чата, MCP и строки места в ответе о туре. */
+export const PLACE_COLOR_WORD: Record<'red' | 'yellow' | 'green', string> = {
+  green: 'ЗЕЛЁНЫЙ',
+  yellow: 'ЖЁЛТЫЙ',
+  red: 'КРАСНЫЙ',
+};
+
+/**
+ * Статус места полями — для машиночитаемого ответа MCP и A2A (ревью MCP 08.11:
+ * «ЗЕЛЁНЫЙ» в скобках приходилось вынимать из текста, а «закрыто» у места с
+ * устаревшим цветом не печаталось вовсе).
+ *
+ * `level` — то же правило, что у карточки; `color` — цвет пересчёта, даже
+ * когда место закрыто (закрытие и цвет — разные вопросы: закрыл человек,
+ * цвет посчитан по сводкам). Цвета нет — null, а не зелёный.
+ */
+export interface PlaceStatusFields {
+  level: PlaceDayLevel;
+  color: 'red' | 'yellow' | 'green' | null;
+  closed: boolean;
+  stale: boolean;
+  outside_sources: boolean;
+  /**
+   * Почему цвет такой, если пересчёт это записал: `park_season` — жёлтый от
+   * межсезонного закрытия троп парка (#3487). null — причина не записана.
+   */
+  reason: 'park_season' | null;
+  status_updated_at: string | null;
+}
+
+export function placeStatusFields(rt: PlaceDayInput, now: number = Date.now()): PlaceStatusFields {
+  const day = placeDayStatus(rt, now);
+  const colour = rt.isOpen === false ? placeDayStatus({ ...rt, isOpen: null }, now) : day;
+  const color = colour.level === 'red' || colour.level === 'yellow' || colour.level === 'green' ? colour.level : null;
+  return {
+    level: day.level,
+    color,
+    closed: rt.isOpen === false,
+    stale: colour.stale,
+    outside_sources: colour.outsideSources === true,
+    reason: colour.parkSeason ? 'park_season' : null,
+    status_updated_at: rt.updatedAt,
+  };
 }
 
 /** Пересчёт был, и он старше порога свежести: цвет уже может быть не про сегодня. */

@@ -22,6 +22,7 @@
  *     на успехе, отказ на отказе, ни одной при пропуске по аренде окна.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextRequest } from 'next/server';
@@ -49,7 +50,11 @@ vi.mock('@/lib/services/operators/lead-processor.service', () => ({
 }));
 
 const aiFast = vi.fn(async () => 'Завтра тур. Возьмите тёплую одежду.');
-vi.mock('@/lib/ai/providers', () => ({ callAIFast: () => aiFast() }));
+vi.mock('@/lib/ai/providers', () => ({
+  callAIFast: () => aiFast(),
+  // tour-reminder сверяет ответ с заглушкой водопада (29.11); здесь ответ настоящий.
+  isWaterfallErrorResponse: () => false,
+}));
 
 const maxFetch = vi.fn();
 vi.mock('@/lib/max/max-fetch', () => ({
@@ -70,35 +75,19 @@ const WF_DIR = join(ROOT, '.github', 'workflows');
 
 // ── 1. Данные реестра ─────────────────────────────────────────────────────
 
-const NOT_YET = 'отметку прогона роут не пишет — подключение не сделано (аудит 15.10, P4-07: следующими партиями после первых четырёх)';
-
 /**
  * Записи реестра без отметки прогона и почему. Только сокращать: подключил
  * отметку — проставь agentId и убери строку; тест заставит.
+ *
+ * 23.11 пятнадцать кронов пишут recordCronRun. Двое без отметки — судья и
+ * ревью эволюции: модель работает на раннере, прод только отдаёт список.
+ * Строка «успех» на выдаче списка считалась бы их работой.
  */
 const KNOWN_NO_RUN_RECORD: Record<string, string> = {
-  'client-errors-census': `суточная перепись ошибок браузера и дайджест серверных: ${NOT_YET}`,
-  'booking-auto-complete': `завершение подтверждённых броней после тура: ${NOT_YET}`,
-  'tour-review-request': `просьба об отзыве по завершённым броням: ${NOT_YET}`,
-  'trip-reminders': `напоминание туристу о поездке за 2 дня: ${NOT_YET}`,
-  'ssr-sentinel': `недельный сторож SSR публичных листингов: ${NOT_YET}`,
-  'kb-gap': `суточный разбор пробелов в знаниях Кузьмича: ${NOT_YET}`,
-  'engagement': `напоминания туристам, смотревшим тур и не забронировавшим: ${NOT_YET}`,
-  'smart-notify': `сопоставление новых туров с предпочтениями: ${NOT_YET}`,
-  'enrich-routes': `писатель описаний мест партией 20: ${NOT_YET}`,
-  'routes-cache': `обновление кэша описаний маршрутов: ${NOT_YET}`,
-  'kuzmich-places': `рецензии Кузьмича для мест партией 20: ${NOT_YET}`,
-  'import-routes': `импорт паспортов маршрутов и статей: ${NOT_YET}`,
   'evo-judge':
-    'судья эволюции считает на раннере GitHub и в прод ходит только читать находки (evo-issues): ' +
-    'отметку на проде писать некому; живость судьи — прогоны самого workflow',
+    'Разбор находок идёт на раннере: модель из России закрыта, прод только отдаёт список. Строка «успех» на выдаче списка считалась бы работой судьи, а модель в неё не входит. Расход виден в книгах по ключу реестра.',
   'evo-review':
-    'AI-ревью идёт на раннере GitHub; прод отдаёт список файлов (evo-review-job) и принимает находки ' +
-    `(evo-findings), но приём отметку прогона не пишет — ${NOT_YET}`,
-  'kuzmich-route': 'одна ручка /api/cron/kuzmich на три поста (?type=route|tip|tour): отметка обязана различать пост, ' +
-    'иначе живость одного читалась бы по прогонам другого — не сделано (аудит 15.10, P4-07)',
-  'kuzmich-tip': 'та же ручка /api/cron/kuzmich, пост-совет (?type=tip): отметка обязана различать пост — не сделано (аудит 15.10, P4-07)',
-  'kuzmich-tour': 'та же ручка /api/cron/kuzmich, пост о туре (?type=tour): отметка обязана различать пост — не сделано (аудит 15.10, P4-07)',
+    'Ревью кода идёт на раннере по той же причине. Прод отдаёт список файлов и принимает находки, модель не зовёт. Журнал выдачи списка выглядел бы прогоном ревью. Расход виден в книгах по ключу реестра.',
 };
 
 /** Эндпоинты записи: своё поле или адреса её workflow вне комментариев. */
@@ -217,6 +206,38 @@ describe('leads-process — отметка под ключом реестра le
     expect(runRows()).toEqual([{ agentId: agentOf('leads'), status: 'failed' }]);
   });
 
+  it('вся выборка отменена клиентами (1427) — разбирать было нечего: прогон не отказ, отменённые названы числом', async () => {
+    const { LeadCancelledByClientError } = await import('@/lib/leads/client-cancelled');
+    answer = (sql) => (/FROM leads/.test(sql) ? [{ id: 'l1' }, { id: 'l2' }] : []);
+    leadProcess.mockRejectedValue(new LeadCancelledByClientError());
+    const res = await call();
+    expect(await res.json()).toMatchObject({ ok: true, processed: 0, failed: 0, cancelled_by_client: 2, results: [] });
+    expect(runRows()).toEqual([{ agentId: agentOf('leads'), status: 'success' }]);
+  });
+
+  it('отменённая клиентом рядом с упавшей: отменённая в «не обработано» не идёт, упавшая — идёт, и прогон красный', async () => {
+    const { LeadCancelledByClientError } = await import('@/lib/leads/client-cancelled');
+    answer = (sql) => (/FROM leads/.test(sql) ? [{ id: 'l1' }, { id: 'l2' }] : []);
+    leadProcess.mockRejectedValueOnce(new LeadCancelledByClientError()).mockRejectedValueOnce(new Error('model down'));
+    const res = await call();
+    expect(await res.json()).toMatchObject({ processed: 0, failed: 1, cancelled_by_client: 1, results: [{ id: 'l2', ok: false, error: 'model down' }] });
+    expect(runRows()).toEqual([{ agentId: agentOf('leads'), status: 'failed' }]);
+  });
+
+  it('ответ крона печатает workflow в лог публичного репозитория — имени туриста в нём нет, и из базы оно не читается', async () => {
+    let selected = '';
+    answer = (sql) => {
+      if (!/FROM leads/.test(sql)) return [];
+      selected = sql;
+      return [{ id: 'l1', name: 'Анна Туристова' }, { id: 'l2', name: 'Пётр Гостев' }];
+    };
+    leadProcess.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('model down'));
+    const body = JSON.stringify(await (await call()).json());
+    expect(body).toContain('"l1"');
+    expect(body).not.toMatch(/Анна|Туристова|Пётр|Гостев|"name"/);
+    expect(selected).toMatch(/SELECT id FROM leads/);
+  });
+
   it('база упала на выборке — failed и 500, а не немой отказ', async () => {
     answer = (sql) => (/FROM leads/.test(sql) ? dbDown() : []);
     const res = await call();
@@ -265,7 +286,11 @@ describe('max-webhook — отметка под ключом реестра max-
   const call = async () => (await import('@/app/api/cron/max-webhook/route')).GET(new Request('https://vedarai.ru/api/cron/max-webhook', { headers: { authorization: 'Bearer cron-test' } }));
 
   it('подписка на месте — success', async () => {
-    maxFetch.mockResolvedValue(new Response(JSON.stringify({ subscriptions: [{ url: 'https://vedarai.ru/api/max/kuzmich' }] }), { status: 200 }));
+    // Свой ответ на каждый вызов: крон зовёт MAX дважды (команды бота, затем
+    // подписки), а тело одного Response читается один раз.
+    maxFetch.mockImplementation(async () => new Response(JSON.stringify({
+      subscriptions: [{ url: 'https://vedarai.ru/api/max/kuzmich', update_types: [...MAX_BOT_UPDATE_TYPES] }],
+    }), { status: 200 }));
     const res = await call();
     expect(res.status).toBe(200);
     expect(runRows()).toEqual([{ agentId: agentOf('max-webhook'), status: 'success' }]);

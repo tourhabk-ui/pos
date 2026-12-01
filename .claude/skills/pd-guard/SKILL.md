@@ -18,6 +18,11 @@ description: >
 - **агентам** отдавались заявки туристов платформы — роль агента выдаётся
   самостоятельной регистрацией, то есть любому (закрыто 26.09,
   `agent-leads-closed`);
+- **операторам** отдавались заявки без адресата (планер, главная, подбор
+  тура) с именем и телефоном — роль оператора и карточку партнёра тоже даёт
+  самостоятельная регистрация; теперь их видит только кабинет, который
+  администратор поставил на витрину (закрыто 14.11, `leads-unowned-pool`), и
+  без имени и контактов, пока он заявку не взял (`leads-unclaimed-contact`);
 - **публичная карточка жилья** отдавала email каждого автора отзыва
   (закрыто 26.09, `stay-review-no-pd`);
 - **инструмент AI** возвращал строку брони целиком — имя, почта и пожелания
@@ -81,6 +86,9 @@ description: >
 
 - Форма, собирающая контакты человека без аккаунта, — с `PdConsentCheckbox`,
   и согласие доходит до базы (`pd-consent-registry`).
+- Текст согласия называет настоящего получателя. Заявка без адресата может
+  дойти до нескольких туроператоров: у её формы `purpose="operators"` и поле
+  `pd_consent_purpose` в запросе (`unaddressed-lead-consent`).
 - Бронь агентом за клиента: агент не может дать согласие за клиента —
   записывается NULL («не записано»), а не выдуманное «да».
 
@@ -92,7 +100,7 @@ description: >
 ## 8. Сторожа
 
 ```
-npx vitest run tests/unit/agent-leads-closed.test.ts tests/unit/stay-review-no-pd.test.ts \
+npx vitest run tests/unit/agent-leads-closed.test.ts tests/unit/leads-unowned-pool.test.tsx tests/unit/stay-review-no-pd.test.ts \
   tests/unit/sdk-tool-pii.test.ts tests/unit/compliance-pii-flow.test.ts \
   tests/unit/pd-consent-registry.test.ts tests/unit/lead-pd-consent.test.ts \
   tests/unit/group-monitor-pii.test.ts tests/unit/pii-redact.test.ts

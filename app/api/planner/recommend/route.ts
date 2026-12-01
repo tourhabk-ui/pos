@@ -4,16 +4,35 @@
  * Optionally loads saved preferences from AgentMemory for authenticated users.
  */
 
+import { serverTiming } from '@/lib/planner/server-timing';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { INTERESTS_MAX, describeRecommendError } from '@/lib/planner/recommend-errors';
 import { recommendTrip } from '@/lib/planner/engine';
-import { verifyAuth } from '@/lib/auth';
+import { plannerSession } from '@/lib/planner/require-session';
 import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import { MAX_REST_DAYS } from '@/lib/planner/travel-style';
+import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { tripDatesProblem } from '@/lib/planner/calendar-days';
+import { MAX_ADULTS } from '@/lib/planner/party-limits';
 
 /** Потолок заметки о здоровье: коротко, «колено, астма», а не история болезни. */
 const HEALTH_NOTES_MAX = 300;
+
+/**
+ * Предел частоты (#3199, (а)-1). Роут публичный, а сборка плана может звать
+ * флагманскую модель — без предела любой цикл со стороны платил бы ею без
+ * счёта. Общий лимит Edge есть только при Upstash, которого нет. Потолок
+ * строже чата планера (20/мин): здесь каждый запрос — целый план; и с запасом
+ * для людей за одним адресом. Ключ — доверенный адрес (x-real-ip первым):
+ * подмена X-Forwarded-For лимит не обходит, ЕСЛИ x-real-ip ставит прокси.
+ * Ставит ли его прокси Timeweb, пока не подтверждено (проба
+ * client-ip-headers-probe, lib/security/client-ip-headers.ts); если нет —
+ * предел обходится сменой заголовка, и это общий долг 58 роутов, а не этого.
+ */
+export const RECOMMEND_LIMIT_PER_MIN = 10;
+const recommendLimiter = createRateLimiter({ windowMs: 60_000, max: RECOMMEND_LIMIT_PER_MIN });
 
 
 interface SavedPrefs {
@@ -31,12 +50,11 @@ const RecommendSchema = z.object({
   departureDate: z.string().date().optional(),
   flightArrivalTime: z.string().max(5).optional(),
   flightDepartureTime: z.string().max(5).optional(),
-  adults: z.number().int().min(1).max(20).default(2),
+  adults: z.number().int().min(1).max(MAX_ADULTS).default(2),
   children: z.array(z.number().int().min(0).max(17)).max(10).default([]),
   fitnessLevel: z.enum(['beginner', 'moderate', 'active']).default('moderate'),
   budgetTier: z.enum(['economy', 'comfort', 'premium']).default('comfort'),
   seasickness: z.boolean().default(false),
-  riskMode: z.enum(['safe_only', 'adventure', 'available']).default('safe_only'),
   // Здоровье — особая категория ПД. Приходит ТОЛЬКО сюда, в наш движок: в
   // модель (зарубежную, §8) не уходит, в память предпочтений не пишется, в
   // лог не попадает. Сторож: tests/unit/planner-health-stays-local.test.ts.
@@ -51,17 +69,27 @@ const RecommendSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  // Optional auth — recommendation works without login
-  let userId: string | null = null;
-  try {
-    const auth = await verifyAuth(req);
-    userId = auth.userId ?? null;
-  } catch {
-    // Non-blocking — continue without auth
+  if (!recommendLimiter.check(getTrustedClientIp(req.headers))) {
+    return NextResponse.json(
+      { success: false, error: 'Слишком много запросов. Попробуйте через минуту.' },
+      { status: 429 },
+    );
+  }
+
+  // Только после входа (слово владельца 14.11 «6-3»: без входа планер не
+  // работает). До 14.11 вход был необязателен и читался для сохранённых
+  // предпочтений. lib/planner/require-session.
+  const session = await plannerSession(req);
+  if (session instanceof NextResponse) return session;
+  const userId = session.userId;
+
+  // Битый JSON — ошибка запроса, а не сбой сборки (разбор 14.11, экран-15).
+  let rawBody: unknown;
+  try { rawBody = await req.json(); } catch {
+    return NextResponse.json({ success: false, error: 'Некорректный JSON' }, { status: 400 });
   }
 
   try {
-    const rawBody = await req.json() as unknown;
 
     // If authenticated, merge saved preferences (request body wins)
     let mergedBody: unknown = rawBody;
@@ -79,8 +107,9 @@ export async function POST(req: NextRequest) {
             ...bodyObj,
           };
         }
-      } catch {
-        // Non-critical — proceed with original body
+      } catch (err) {
+        // Без сохранённых предпочтений план собирается по телу запроса.
+        logSwallowedFailure('planner-recommend', 'чтение предпочтений', err);
       }
     }
 
@@ -97,8 +126,23 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    // Те же границы, что у анкеты (разбор планера 14.11, экран-7): начало не в
+    // прошлом по Камчатке и не длиннее MAX_TRIP_DAYS. Правило одно —
+    // tripDatesProblem. Один день — только у жителя края: у приезжего план
+    // из одного «Прилёта» без вылета (разбор 14.11, движок-16), как и в анкете.
+    if (parsed.arrivalDate && parsed.departureDate) {
+      const problem = tripDatesProblem(parsed.arrivalDate, parsed.departureDate, parsed.tripOrigin === 'local');
+      if (problem) return NextResponse.json({ success: false, error: problem }, { status: 400 });
+    }
 
-    const recommendation = await recommendTrip(parsed);
+    // План — сразу, без ожидания модели (фича 7, слово владельца 23.11):
+    // «Подробная программа» — по кнопке, /api/planner/itinerary.
+    // Замер этапов (фича 7, 23.11): только имена этапов и миллисекунды —
+    // в заголовок Server-Timing (видно во вкладке Network) и строкой в лог.
+    const stages: Array<[string, number]> = [];
+    const t0 = performance.now();
+    const recommendation = await recommendTrip(parsed, { itinerary: 'plain', onStage: (stage, ms) => { stages.push([stage, ms]); } });
+    const totalMs = Math.round(performance.now() - t0);
 
     // Fire-and-forget: persist preferences for authenticated users
     if (userId) {
@@ -115,10 +159,13 @@ export async function POST(req: NextRequest) {
         },
         confidence: 1.0,
         source:     'recommend_request',
-      }).catch(() => {});
+      }).catch((err) => logSwallowedFailure('planner-recommend', 'запись предпочтений', err));
     }
 
-    return NextResponse.json({ success: true, data: recommendation });
+    console.info(`[planner/recommend] этапы, мс: ${stages.map(([n, ms]) => `${n}=${ms}`).join(' ')} total=${totalMs} days=${recommendation.days.length}`);
+    return NextResponse.json({ success: true, data: recommendation }, {
+      headers: { 'Server-Timing': serverTiming(stages, totalMs) },
+    });
   } catch (err) {
     if (err instanceof z.ZodError) {
       return NextResponse.json(
@@ -126,7 +173,12 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-    const msg = err instanceof Error ? err.message : 'Ошибка при генерации рекомендации';
-    return NextResponse.json({ success: false, error: msg }, { status: 500 });
+    // Текст исключения наружу не уходит: у PostgreSQL и провайдеров модели он
+    // называет таблицы, колонки и адреса. Планер показывает поле человеку.
+    logSwallowedFailure('planner-recommend', 'сборка плана', err);
+    return NextResponse.json(
+      { success: false, error: 'План не собрался — попробуйте ещё раз через минуту' },
+      { status: 500 },
+    );
   }
 }

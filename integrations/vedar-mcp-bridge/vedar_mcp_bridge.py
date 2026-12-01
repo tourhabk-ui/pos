@@ -32,6 +32,7 @@
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -96,27 +97,133 @@ WRITE_TOOLS = {
     "create_booking_request",
     "create_stay_request",
     "request_charter",
+    "create_car_rental_request",
+    "create_trip_request",
 }
 
-SYSTEM_PROMPT = """Ты помощник по Камчатке. Отвечай на том языке, на котором задан вопрос.
+# Отмена и перенос заявки по её ключу (12.11). Не заявка: согласия на данные
+# не просит, поэтому ворота WRITE_TOOLS его не держат. Но отмену не вернуть, а
+# сервер помечает инструмент «может необратимо изменить» — такой вызов хост
+# обязан подтвердить у человека. Хост здесь — сам мост: вопрос у терминала,
+# а где спросить некого (HTTP, одиночный вопрос) — вызова нет.
+CHANGE_TOOLS = {
+    "change_request",
+}
 
-Данные бери ТОЛЬКО из инструментов. Чего в базе нет — не выдумывай,
-не называй точных дат и мест по памяти: говори, что данных нет.
+
+def confirm_change_at_terminal(args):
+    """Вопрос человеку у терминала перед отменой или переносом заявки."""
+    if args.get("action") == "cancel":
+        what = "ОТМЕНИТЬ заявку (вернуть её будет нельзя)"
+    else:
+        what = f"ПЕРЕНЕСТИ заявку на {args.get('date')}"
+    try:
+        answer = input(f"Модель хочет {what}. Выполнить? [да/нет] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer in ("да", "д", "yes", "y")
+
+
+def change_gate(fn, args, confirm):
+    """Отказ словами, если вызов меняет заявку, а человек его не подтвердил; иначе None.
+
+    confirm — функция, спрашивающая человека (у терминала), или None, когда
+    спросить некого.
+    """
+    if fn not in CHANGE_TOOLS:
+        return None
+    if confirm is None:
+        return (
+            "Отмена и перенос заявки через мост идут только с подтверждением человека "
+            "у терминала (интерактивный режим). Здесь спросить некого — заявка не изменена. "
+            "Скажи это пользователю."
+        )
+    if not confirm(args):
+        return "Человек не подтвердил — заявка не изменена. Скажи это пользователю."
+    return None
+
+
+# Аргументы, которые мост модели не показывает и не передаёт (29.10).
+# notify_url — адрес приёмника уведомлений об изменении заявки: своего
+# приёмника у моста нет, а модель могла бы выдумать адрес — и снимки чужих
+# заявок ушли бы третьей стороне. Состояние мост узнаёт get_request_status.
+# test — пробный прогон заявки для проверки интеграции (08.11): мост говорит
+# с живым человеком, и заявка «принята, но никуда не ушла» ему не нужна.
+BRIDGE_HIDDEN_ARGS = {"notify_url", "test"}
+
+
+def bridge_args(args):
+    """Аргументы вызова без скрытых полей: модель их не задаёт."""
+    return {k: v for k, v in args.items() if k not in BRIDGE_HIDDEN_ARGS}
+
+
+BRIDGE_DESCRIPTION_MAX = 1024
+
+
+def bridge_description(text):
+    """Описание без предложений о скрытых полях, не длиннее 1024 знаков.
+
+    Поле модели не показано, значит и фраза о нём ей не нужна: иначе модель
+    читает про notify_url, которого в схеме нет, а на длинных описаниях
+    (create_booking_request) обрезка в 1024 знака резала фразу посередине.
+
+    Не поместилось и без них — отбрасываются целые предложения с конца
+    (12.11): описание заявки на прокат кончалось обрывом «Никогда не с», а
+    оборванное правило модель дочитывает сама, как ей удобно.
+    """
+    text = (text or "").strip()
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    # Целым словом: «test» не должен вырезать предложение с «latest».
+    kept = [s for s in sentences if not any(re.search(r"\b" + re.escape(h) + r"\b", s) for h in BRIDGE_HIDDEN_ARGS)]
+    if len(kept) != len(sentences):
+        text = " ".join(kept)
+    if len(text) <= BRIDGE_DESCRIPTION_MAX:
+        return text
+    while len(kept) > 1 and len(" ".join(kept)) > BRIDGE_DESCRIPTION_MAX:
+        kept.pop()
+    clipped = " ".join(kept)
+    # Одно предложение длиннее предела — резать больше негде.
+    return clipped[:BRIDGE_DESCRIPTION_MAX]
+
+# Системный промпт моста = правила самого моста + инструкция сервера из
+# ответа initialize (поле instructions, 30.10). До этого мост держал свою
+# копию правил платформы, и она расходилась с сервером: строка о прямой оплате
+# стояла безусловно, а у сервера оплата тура — по выключателю
+# (lib/payments/accepting.ts). Правила платформы говорит сервер; здесь —
+# только то, что про сам мост: язык ответа, порядок вызовов и ворота согласия,
+# которые мост ставит сам (WRITE_TOOLS).
+BRIDGE_PROMPT = """Ты помощник по Камчатке. Отвечай на том языке, на котором задан вопрос.
 
 Инструменты с безопасностью (safety_status, get_guardian_context,
 get_volcano_status, get_weather) вызывай ДО того, как советовать поездку,
 и всегда упоминай предупреждения, если они есть.
 
 Писательные инструменты (create_lead, create_booking_request,
-create_stay_request, request_charter) вызывай ТОЛЬКО если пользователь
+create_stay_request, request_charter, create_car_rental_request, create_trip_request) вызывай ТОЛЬКО если пользователь
 в этом же диалоге явно сказал, что он согласен на обработку данных,
 и только с теми данными, которые он назвал сам. Никогда не подставляй
 свой телефон, имя или согласие от себя.
 
-Заявка — это не бронь: мест она не закрепляет, оплата идёт напрямую.
-Говори об этом пользователю.
+change_request (отмена и перенос заявки на тур) вызывай ТОЛЬКО если пользователь
+в этом же диалоге сам попросил отменить или перенести заявку, и только с ключом,
+который вернул create_booking_request в этом диалоге. Перед вызовом мост спросит
+человека сам. Вызов заявку не меняет: дай человеку ссылку confirm_url из ответа —
+отменяет или переносит заявку только его нажатие на странице Ведара."""
+
+# Только когда сервер инструкции не прислал (старая версия, сбой): самое
+# общее, без утверждений об оплате и бронях — их знает только сервер.
+FALLBACK_RULES = """Данные бери ТОЛЬКО из инструментов. Чего в базе нет — не выдумывай,
+не называй точных дат и мест по памяти: говори, что данных нет.
 
 Экстренный вызов на Камчатке — 112."""
+
+
+def build_system_prompt(server_instructions=None):
+    """Системный промпт: правила моста и инструкция сервера из initialize."""
+    text = server_instructions.strip() if isinstance(server_instructions, str) else ""
+    if not text:
+        return f"{BRIDGE_PROMPT}\n\n{FALLBACK_RULES}"
+    return f"{BRIDGE_PROMPT}\n\nИнструкция сервера Ведара (правила платформы):\n{text}"
 
 
 # ---------------------------------------------------------------- конфиг
@@ -183,6 +290,7 @@ class VedarMCP:
         }
         self._id = 0
         self.server_info = None
+        self.instructions = None
 
     def _rpc(self, method, params=None, timeout=TIMEOUT):
         self._id += 1
@@ -208,6 +316,7 @@ class VedarMCP:
             },
         )
         self.server_info = res.get("serverInfo")
+        self.instructions = res.get("instructions")
         return res
 
     def list_tools(self):
@@ -229,15 +338,19 @@ class VedarMCP:
 def to_openai_tools(tools):
     out = []
     for t in tools:
-        schema = t.get("inputSchema") or {"type": "object", "properties": {}}
+        schema = json.loads(json.dumps(t.get("inputSchema") or {"type": "object", "properties": {}}))
         if schema.get("type") != "object":
             schema = {"type": "object", "properties": schema}
         schema.setdefault("properties", {})
+        for hidden in BRIDGE_HIDDEN_ARGS:
+            schema["properties"].pop(hidden, None)
+        if "required" in schema:
+            schema["required"] = [r for r in schema["required"] if r not in BRIDGE_HIDDEN_ARGS]
         out.append({
             "type": "function",
             "function": {
                 "name": t["name"],
-                "description": (t.get("description") or "").strip()[:1024],
+                "description": bridge_description(t.get("description")),
                 "parameters": schema,
             },
         })
@@ -276,11 +389,15 @@ class Agent:
     def __init__(self, cfg):
         self.cfg = cfg
         self.mcp = VedarMCP(name=client_name(cfg["provider"]))
-        info = self.mcp.initialize().get("serverInfo", {})
+        init = self.mcp.initialize()
+        info = init.get("serverInfo", {})
         self.tools = to_openai_tools(self.mcp.list_tools())
         self.title = info.get("title") or info.get("name")
         self.version = info.get("version", "?")
-        self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.system_prompt = build_system_prompt(init.get("instructions"))
+        self.history = [{"role": "system", "content": self.system_prompt}]
+        # Кто подтверждает отмену и перенос заявки; None — спросить некого.
+        self.confirm_change = None
 
     def say(self, text):
         info = f"[{self.title} v{self.version} | тулов: {len(self.tools)} | "
@@ -304,16 +421,19 @@ class Agent:
             for call in calls:
                 fn = call["function"]["name"]
                 try:
-                    args = json.loads(call["function"].get("arguments") or "{}")
+                    args = bridge_args(json.loads(call["function"].get("arguments") or "{}"))
                 except json.JSONDecodeError:
                     args = {}
 
+                refusal = change_gate(fn, args, self.confirm_change)
                 if fn in WRITE_TOOLS and not args.get("consent"):
                     args.pop("consent", None)
                     result = (
                         "Согласие пользователя на обработку данных не подтверждено. "
                         "Спроси его явно и передай ответ сюда — до этого заявку не отправляем."
                     )
+                elif refusal is not None:
+                    result = refusal
                 else:
                     print(
                         f"  -> {fn} {json.dumps(args, ensure_ascii=False)[:180]}",
@@ -333,6 +453,8 @@ class Agent:
 # ---------------------------------------------------------------- режимы
 
 def interactive(agent):
+    # Только здесь есть человек у терминала — он и подтверждает отмену и перенос.
+    agent.confirm_change = confirm_change_at_terminal
     print(agent.say("Интерактив. /tools — список, /clear — сброс диалога, Ctrl-C — выход.\n"))
     while True:
         try:
@@ -401,6 +523,10 @@ def doctor(cfg):
     tools = mcp.list_tools()
     print(f"MCP      {MCP_URL}")
     print(f"          {info.get('title')} v{info.get('version')}, тулов: {len(tools)}")
+    if isinstance(mcp.instructions, str) and mcp.instructions.strip():
+        print(f"          инструкция сервера: {len(mcp.instructions.strip())} знаков, идёт в системный промпт")
+    else:
+        print("          инструкции сервер не прислал — в промпте общие правила моста")
     print(f"Провайдер {cfg['provider']}")
     print(f"base_url  {cfg['base_url'] or '— НЕ ЗАДАН —'}")
     print(f"модель    {cfg['model'] or '— НЕ ЗАДАНА —'}")

@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useModalDialog } from '@/hooks/use-modal-dialog';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AutoConfirmToggle } from '@/components/operator/AutoConfirmToggle';
 import { formatDateOnly } from '@/lib/dates/date-only';
+import { CLAIM_FIRST_TEXT } from '@/lib/leads/unclaimed-contact';
 import {
   Plus, X, Check, AlertTriangle, Phone, Mail,
   RefreshCw, ChevronLeft, ChevronRight, Users, ExternalLink,
@@ -106,10 +108,18 @@ export default function BookingsManagementClient() {
     fetch(`/api/leads/${leadId}`)
       .then(async (r) => {
         const d = await r.json().catch(() => null) as {
-          lead?: { id: string; name: string; phone: string | null; email: string | null; group_size: number | null };
+          lead?: { id: string; name: string; phone: string | null; email: string | null; group_size: number | null; contact_hidden?: boolean };
         } | null;
         if (!r.ok || !d?.lead) {
           setSaveError('Лид не найден — бронь можно завести и без него.');
+          setShowAdd(true);
+          return;
+        }
+        // Заявка без адресата, которую кабинет ещё не взял (14.11): имени и
+        // телефона в ответе нет — подставлять в бронь нечего, и подпись
+        // «Имя — после взятия заявки» не должна стать именем туриста.
+        if (d.lead.contact_hidden) {
+          setSaveError(CLAIM_FIRST_TEXT);
           setShowAdd(true);
           return;
         }
@@ -136,6 +146,11 @@ export default function BookingsManagementClient() {
   const [busyId, setBusyId]           = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   const [confirmAction, setConfirmAction] = useState<{ booking: Booking; status: 'cancelled' | 'no_show' } | null>(null);
+  // Окно подтверждения — общим правилом слоёв (hooks/use-modal-dialog):
+  // фокус внутрь, Escape закрывает, Tab не уходит под затемнение, фокус
+  // возвращается на кнопку; пока идёт запрос, окно не закрывается.
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useModalDialog(confirmRef, () => setConfirmAction(null), () => busyId === null, confirmAction !== null);
 
   // ── Fetch bookings ──────────────────────────────────────────────────────────
   const load = useCallback(async () => {
@@ -285,7 +300,7 @@ export default function BookingsManagementClient() {
       */}
       {confirmAction && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4"
-          role="dialog" aria-modal="true" aria-labelledby="booking-confirm-title">
+          ref={confirmRef} role="dialog" aria-modal="true" aria-labelledby="booking-confirm-title">
           <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-5 space-y-4">
             <div className="flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 mt-0.5 shrink-0 text-[var(--danger)]" />
@@ -315,7 +330,7 @@ export default function BookingsManagementClient() {
                   setConfirmAction(null);
                   void updateStatus(booking.id, status);
                 }}
-                className="flex-1 min-h-[44px] rounded-lg text-sm font-semibold text-white bg-[var(--danger)] hover:opacity-90 transition-opacity disabled:opacity-50">
+                className="flex-1 min-h-[44px] rounded-lg text-sm font-semibold text-[var(--on-danger)] bg-[var(--danger)] hover:opacity-90 transition-opacity disabled:opacity-50">
                 {confirmAction.status === 'cancelled' ? 'Отменить бронь' : 'Отметить'}
               </button>
             </div>
@@ -338,7 +353,7 @@ export default function BookingsManagementClient() {
       {/* Header */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="text-2xl font-bold text-[var(--text-primary)]">Бронирования</h1>
+          <h1 className="text-2xl font-semibold text-[var(--text-primary)]">Бронирования</h1>
           <p className="text-sm text-[var(--text-muted)] mt-0.5">
             Всего: {total}
           </p>
@@ -417,8 +432,8 @@ export default function BookingsManagementClient() {
           <div className="flex items-center gap-3 flex-wrap">
             <span className="text-xs text-[var(--text-muted)]">Источник:</span>
             {(['direct_contact', 'website', 'api'] as const).map(v => (
-              <label key={v} className="flex items-center gap-1.5 text-sm cursor-pointer">
-                <input type="radio" name="via" value={v} checked={form.created_via === v} onChange={() => setForm(f => ({ ...f, created_via: v }))} className="accent-[var(--accent)]" />
+              <label key={v} className="flex items-center gap-2 min-h-[44px] text-sm cursor-pointer">
+                <input type="radio" name="via" value={v} checked={form.created_via === v} onChange={() => setForm(f => ({ ...f, created_via: v }))} className="w-5 h-5 accent-[var(--accent)]" />
                 <span className="text-[var(--text-secondary)]">
                   {v === 'direct_contact' ? 'Звонок/мессенджер' : v === 'website' ? 'Сайт' : 'API'}
                 </span>
@@ -473,7 +488,7 @@ export default function BookingsManagementClient() {
           ].map(s => (
             <div key={s.label} className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg p-3">
               <p className="text-xs text-[var(--text-muted)]">{s.label}</p>
-              <p className="text-2xl font-bold mt-0.5" style={{ color: `${s.color}` }}>{s.value}</p>
+              <p className="text-2xl font-semibold mt-0.5" style={{ color: `${s.color}` }}>{s.value}</p>
             </div>
           ))}
         </div>
@@ -497,7 +512,7 @@ export default function BookingsManagementClient() {
       ) : (
         <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg overflow-hidden">
           {/* Table header */}
-          <div className="hidden md:grid grid-cols-[1fr_2fr_1.5fr_auto_auto_auto] gap-3 px-4 py-2 text-[10px] uppercase tracking-widest text-[var(--text-muted)] border-b border-[var(--border)]">
+          <div className="hidden md:grid grid-cols-[1fr_2fr_1.5fr_auto_auto_auto] gap-3 px-4 py-2 text-xs text-[var(--text-muted)] border-b border-[var(--border)]">
             <span>Дата / Тур</span><span>Клиент</span><span>Статус</span><span className="text-right">Сумма</span><span className="text-right">Оплата</span><span></span>
           </div>
 
@@ -515,7 +530,7 @@ export default function BookingsManagementClient() {
                   </p>
                   <p className="text-xs text-[var(--text-muted)] truncate max-w-[160px]">{b.tour_title}</p>
                   {b.weather_alert_triggered && (
-                    <span className="text-[9px] text-[var(--warning)] flex items-center gap-0.5">
+                    <span className="text-xs text-[var(--warning)] flex items-center gap-0.5">
                       <AlertTriangle className="w-2.5 h-2.5" />Погодный алерт
                     </span>
                   )}
@@ -616,7 +631,7 @@ export default function BookingsManagementClient() {
             <div className="flex items-start justify-between">
               <div>
                 <p className="text-xs text-[var(--text-muted)]">Бронь #{detail.id}</p>
-                <h3 className="font-bold text-[var(--text-primary)]">{detail.tour_title}</h3>
+                <h3 className="font-semibold text-[var(--text-primary)]">{detail.tour_title}</h3>
               </div>
               <button onClick={() => setDetail(null)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                 <X className="w-5 h-5" />

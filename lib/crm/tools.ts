@@ -34,6 +34,7 @@
  * по умолчанию) пишущих инструментов не видит, а на их вызов отвечает
  * отказом словами и в базу не ходит.
  */
+import { REPORT_PERIODS, loadPeriodReport, type ReportPeriod } from '@/lib/crm/report-period';
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
 import type { PartnerCategory } from '@/lib/crm/partner-context';
@@ -42,7 +43,8 @@ import { addContactTouch } from '@/lib/crm/events';
 import { ACTOR_KIND_LABELS, EVENT_KIND_LABELS, TITLE_MAX, TOUCH_KINDS } from '@/lib/crm/event-kinds';
 import { createTask, completeTask, listTasks } from '@/lib/crm/tasks';
 import { loadInbox } from '@/lib/crm/inbox';
-import { INBOX_ACTION, INBOX_KIND_LABELS } from '@/lib/crm/inbox-kinds';
+import { countRentalRequestsWaiting } from '@/lib/rental/requests-waiting';
+import { INBOX_KIND_LABELS, inboxActionFor } from '@/lib/crm/inbox-kinds';
 import { SOURCE_KIND_LABELS, statusLabel } from '@/lib/crm/labels';
 import { publicReviewerName } from '@/lib/reviews/public-name';
 import { hasPII, redactPII } from '@/lib/security/pii-redact';
@@ -209,7 +211,18 @@ const crmInbox = tool(
   z.object({}).passthrough(),
   false,
   async (_args, ctx, db) => {
-    const inbox = await loadInbox(ctx.partnerId, ctx.category, ctx.userId, { db, nowMs: ctx.nowMs });
+    const [inbox, rental] = await Promise.all([
+      loadInbox(ctx.partnerId, ctx.category, ctx.userId, { db, nowMs: ctx.nowMs }),
+      countRentalRequestsWaiting(ctx.partnerId, db),
+    ]);
+    // Заявки проката «Беру / Не могу» живут в кнопке «Заявки», не во
+    // «Входящих» роли: без этой строки прокатчик слышал «ничего не ждёт» и
+    // «отвечать здесь не нужно» (проверка каналов 25.10).
+    const rentalNote = rental.outcome === 'db_error'
+      ? ['Заявки на прокат машин не прочитались — не говори, что их нет.']
+      : rental.n > 0
+        ? [`Заявки на прокат машин ждут ответа «Беру» или «Не могу»: ${rental.n}. Ответить — кнопкой «Заявки» в этом чате.`]
+        : [];
     return {
       ok: true,
       data: {
@@ -222,7 +235,7 @@ const crmInbox = tool(
           people: i.people,
           client: client(i.contact_id, i.contact_name),
           waiting_minutes: i.waiting_minutes,
-          where_to_answer: INBOX_ACTION[i.kind].hint,
+          where_to_answer: inboxActionFor(ctx.category, i.kind).hint,
         })),
         // Не прочитался вид — так и сказать, а не «всё отвечено» (§4.0).
         not_read: inbox.failed.map((k) => INBOX_KIND_LABELS[k]),
@@ -234,7 +247,8 @@ const crmInbox = tool(
           complete: inbox.response.complete,
         },
         platform_chat_unread: inbox.chat.state === 'ok' ? inbox.chat.unread : inbox.chat.state === 'failed' ? 'не посчитано' : null,
-        not_in_inbox: inbox.not_here,
+        not_in_inbox: [...rentalNote, ...inbox.not_here],
+        ...(rental.outcome === 'ok' && rental.n > 0 ? { car_rental_waiting: rental.n } : {}),
       },
     };
   },
@@ -379,7 +393,8 @@ const crmAddTouch = tool(
 const crmAddTask = tool(
   'crm_add_task',
   'Завести задачу партнёру («перезвонить завтра», «уточнить состав группы»). Срок — дата по Камчатке, '
-    + 'ГГГГ-ММ-ДД или ГГГГ-ММ-ДДTЧЧ:ММ; без времени — 10:00. К сроку придёт напоминание.',
+    + 'ГГГГ-ММ-ДД или ГГГГ-ММ-ДДTЧЧ:ММ; без времени — 10:00. К сроку в будущем придёт напоминание; '
+    + 'если срок уже прошёл (reminder: false), задача заведена без напоминания — так и скажи партнёру.',
   {
     type: 'object',
     properties: {
@@ -409,7 +424,17 @@ const crmAddTask = tool(
       origin: ctx.actor,
     }, db);
     if (r.outcome === 'contact_not_found') return { ok: false, error: 'Клиент не найден среди клиентов партнёра' };
-    return { ok: true, data: { created: true, task_id: r.task.id, due_at: r.task.due_at } };
+    // Напоминание уходит только по сроку позже создания (DUE_TASKS_SQL:
+    // due_at > created_at). «Сегодня» после 10:00 — срок уже прошёл, и
+    // обещать напоминание нельзя (проверка каналов 25.10).
+    const reminder = due.at.getTime() > (ctx.nowMs ?? Date.now());
+    return {
+      ok: true,
+      data: {
+        created: true, task_id: r.task.id, due_at: r.task.due_at, reminder,
+        ...(reminder ? {} : { note: 'Срок уже прошёл — напоминания не будет. Нужно напоминание — уточни время.' }),
+      },
+    };
   },
 );
 
@@ -426,8 +451,24 @@ const crmCompleteTask = tool(
   },
 );
 
+const crmReport = tool(
+  'crm_report',
+  'Отчёт туроператора по броням за период: сколько броней по дате оформления и по дате поездки, по статусам и турам, '
+    + 'сколько оплачено (только оплаченные), сколько новых заявок. Только чтение, без имён. Зови на «как мои брони за неделю/месяц». '
+    + 'Числа повторяй как есть, не округляй и не досчитывай.',
+  { type: 'object', properties: { period: { type: 'string', enum: [...REPORT_PERIODS], description: 'this_week | last_week | this_month | last_month (неделя пн–вс, Камчатка)' } }, required: ['period'] },
+  z.object({ period: z.enum(REPORT_PERIODS as unknown as [ReportPeriod, ...ReportPeriod[]]) }),
+  false,
+  async (args, ctx, db) => {
+    if (ctx.category !== 'operator') return { ok: false, error: 'Отчёт по броням есть только у туроператора' };
+    const r = await loadPeriodReport(ctx.partnerId, args.period, ctx.nowMs ?? Date.now(), db);
+    if (!r) return { ok: false, error: 'Брони не прочитались — не называй цифры' };
+    return { ok: true, data: { from: r.from, to: r.to, new_requests: r.leads, by_booking_created: r.byCreated, by_trip_date: r.byTrip, money_note: 'paidRub — только оплаченные, рубли без округления' } };
+  },
+);
+
 const SPECS: Readonly<Record<string, CrmToolSpec<z.ZodTypeAny>>> = Object.fromEntries(
-  [crmInbox, crmFindContact, crmContactCard, crmTasks, crmAddTouch, crmAddTask, crmCompleteTask]
+  [crmInbox, crmFindContact, crmContactCard, crmTasks, crmAddTouch, crmAddTask, crmCompleteTask, crmReport]
     .map((s) => [s.definition.function.name, s]),
 );
 

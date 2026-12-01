@@ -20,6 +20,7 @@
  * Сторож: tests/unit/zh-entry.test.ts.
  */
 
+import { pageContainer, READING_MEASURE } from '@/lib/layout/page-width';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { headers } from 'next/headers';
@@ -33,6 +34,8 @@ import {
 } from '@/lib/mcp/zh-layer';
 import { MCP_CONNECT_OPTIONS } from '@/lib/mcp/connect';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { publicExternalHref } from '@/lib/seo/public-external-href';
+import { loadCnyRate } from '@/lib/currency/cbr-rate';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,7 +56,7 @@ export const metadata: Metadata = {
     images: defaultOgImages(),
     locale: 'zh_CN',
     type: 'website',
-    siteName: 'Vedar',
+    siteName: 'Vedar 堪察加',
   },
   robots: { index: true, follow: true },
 };
@@ -64,7 +67,7 @@ export default async function ZhEntryPage() {
   // ответить было нечем. Считается семейство по заголовку, люди не считаются
   // (lib/analytics/agent-entry-hits); запись не ждётся и ответ не роняет.
   recordZhEntryHit('/zh', (await headers()).get('user-agent'));
-  const tours = await loadZhTours();
+  const [tours, cny] = await Promise.all([loadZhTours(), loadCnyRate()]);
   const qwen = MCP_CONNECT_OPTIONS.find((o) => o.id === 'qwen_code')?.value ?? null;
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -73,7 +76,7 @@ export default async function ZhEntryPage() {
     description: ZH_PAGE.description,
     inLanguage: 'zh-CN',
     url: `${SITE}/zh`,
-    isPartOf: { '@type': 'WebSite', name: 'Ведар', url: SITE, inLanguage: 'ru' },
+    isPartOf: { '@type': 'WebSite', name: 'Ведар Камчатка', url: SITE, inLanguage: 'ru' },
     about: { '@type': 'Place', name: '堪察加半岛（Камчатка）' },
   };
 
@@ -82,8 +85,8 @@ export default async function ZhEntryPage() {
       <JsonLd data={jsonLd} />
       <Header />
       <main className="ds-page" lang="zh-CN">
-        <div className="max-w-3xl mx-auto px-4 py-8 space-y-8">
-          <header className="space-y-3">
+        <div className={`${pageContainer('showcase')} py-8 space-y-8`}>
+          <header className={`space-y-3 ${READING_MEASURE}`}>
             <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>
               {ZH_PAGE.h1}
             </h1>
@@ -93,21 +96,21 @@ export default async function ZhEntryPage() {
             </div>
           </header>
 
-          <section className="space-y-3">
+          <section className={`space-y-3 ${READING_MEASURE}`}>
             <h2 className="ds-h2">平台能做什么</h2>
             <ul className="ds-card p-4 space-y-1 text-sm list-disc list-inside" style={{ color: 'var(--text-primary)' }}>
               {ZH_PAGE.capabilities.map((c) => <li key={c}>{c}</li>)}
             </ul>
           </section>
 
-          <ZhTourList tours={tours} />
+          <ZhTourList tours={tours} cny={cny} layout="grid" />
 
-          <section className="space-y-3">
+          <section className={`space-y-3 ${READING_MEASURE}`}>
             <h2 className="ds-h2">如何预订</h2>
             <p className="ds-card p-4 text-sm" style={{ color: 'var(--text-primary)' }}>{ZH_PAGE.booking}</p>
           </section>
 
-          <section className="space-y-3">
+          <section className={`space-y-3 ${READING_MEASURE}`}>
             <h2 className="ds-h2">AI 代理接口</h2>
             <div className="ds-card p-4 space-y-2 text-sm" style={{ color: 'var(--text-primary)' }}>
               <p>{ZH_PAGE.agents}</p>
@@ -130,8 +133,8 @@ export default async function ZhEntryPage() {
               не было, поэтому у каждого — источник, дата и пометка «界面可能不同». */}
           <section className="space-y-3" id="connect">
             <h2 className="ds-h2">{ZH_CONNECT.heading}</h2>
-            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{ZH_CONNECT.intro}</p>
-            <ul className="space-y-3">
+            <p className={`text-sm ${READING_MEASURE}`} style={{ color: 'var(--text-secondary)' }}>{ZH_CONNECT.intro}</p>
+            <ul className="grid gap-3 lg:grid-cols-2">
               {ZH_CLIENT_GUIDES.map((g) => (
                 <li key={g.id} className="ds-card p-4 space-y-2 text-sm" style={{ color: 'var(--text-primary)' }} data-zh-client={g.id}>
                   <h3 className="font-semibold">{g.client}</h3>
@@ -156,13 +159,18 @@ export default async function ZhEntryPage() {
                   {g.caveat && <p style={{ color: 'var(--text-secondary)' }}>{g.caveat}</p>}
                   <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                     {ZH_GUIDE_BASIS_NOTE[g.basis]}。{ZH_CONNECT.sourceLabel}：
-                    {g.sources.map((src, i) => (
+                    {g.sources.map((src, i) => {
+                      const href = publicExternalHref(src.url);
+                      return (
                       <span key={src.url}>
                         {i > 0 && '、'}
-                        <a className="underline break-all" style={{ color: 'var(--ocean)' }} href={src.url} rel="nofollow noopener noreferrer">{src.url}</a>
+                        {href ? (
+                          <a className="underline break-all" style={{ color: 'var(--ocean)' }} href={href} rel="nofollow noopener noreferrer">{src.url}</a>
+                        ) : null}
                         {src.published && `（${src.published}）`}
                       </span>
-                    ))}
+                      );
+                    })}
                     （{g.checkedOn} {ZH_CONNECT.checkedLabel}）
                   </p>
                 </li>
@@ -171,8 +179,12 @@ export default async function ZhEntryPage() {
           </section>
 
           <footer className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            <Link className="underline" href="/zh/booking">堪察加旅游预订</Link>
+            <Link className="underline" href="/zh/catalog">堪察加团队游目录</Link>
+            {' · '}<Link className="underline" href="/zh/harbin">从哈尔滨飞往堪察加</Link>
+            {' · '}<Link className="underline" href="/zh/booking">堪察加旅游预订</Link>
             {' · '}<Link className="underline" href="/zh/volcano-tours">堪察加火山旅游</Link>
+            {' · '}<Link className="underline" href="/zh/kamchatka-zimoj">冬季的堪察加</Link>
+            {' · '}<Link className="underline" href="/zh/safety">去堪察加安全吗</Link>
             {' · '}<Link className="underline" href="/">俄文首页</Link>
             {' · '}<Link className="underline" href="/catalog">俄文目录</Link>
             {' · '}<Link className="underline" href="/mcp">MCP 页面（俄文）</Link>

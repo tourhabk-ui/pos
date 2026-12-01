@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ChevronRight, Rss } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
-import { Footer } from '@/components/layout/Footer';
 import { pool } from '@/lib/db-pool';
 import { stripTags } from '@/lib/html/text';
 import { BLOG_DIGEST_SCOPE_SQL } from '@/lib/blog/digest-scope';
@@ -23,7 +22,7 @@ export const metadata: Metadata = {
     'блог камчатка',
     'путешествия камчатка',
     'маршруты камчатка новости',
-    'туризм камчатка 2026',
+    'туризм камчатка',
   ],
   alternates: { canonical: `${SITE}/blog` },
   openGraph: {
@@ -328,7 +327,6 @@ export default async function BlogPage() {
         </section>
 
       </main>
-      <Footer />
     </>
   );
 }

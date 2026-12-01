@@ -23,6 +23,11 @@
  * фото, загруженное оператором в рантайме (S3 или /tmp), в манифест не попадёт
  * и поедет оригиналом.
  *
+ * Два входа: public/images (оформление сайта) и media/s3/photos (снимки в
+ * хранилище, с 08.11 — и снимки партнёров). Копии второго входа заливаются
+ * маркером media-to-s3 вместе с исходником; сторож
+ * tests/unit/media-to-s3.test.ts не пропустит копию без строки маркера.
+ *
  * sharp — devDependency: скрипт гоняется на машине разработчика и в CI-тесте
  * покрытия, в прод-бандл sharp не попадает (standalone трассирует только
  * прод-импорты).
@@ -37,6 +42,15 @@ import sharp from 'sharp';
 
 const ROOT = process.cwd();
 const IMAGES_DIR = path.join(ROOT, 'public', 'images');
+/**
+ * Снимки, лежащие в хранилище (08.11, переезд снимков партнёров из папки
+ * сайта): копии нарезаются рядом с исходником в media/s3/photos и уходят в
+ * бакет тем же маркером media-to-s3, а в манифест попадают адресом раздачи
+ * /api/images/s3/photos/… Пока станок знал одну папку сайта, у снимка в
+ * хранилище копий не было, и снимки партнёров клали в public/images.
+ */
+const S3_DIR = path.join(ROOT, 'media', 's3');
+const S3_PHOTOS_DIR = path.join(S3_DIR, 'photos');
 const MANIFEST = path.join(ROOT, 'lib', 'images', 'photo-variants.json');
 
 /** Легче этого — не трогаем: иконки и плейсхолдеры и так быстрые. */
@@ -44,7 +58,7 @@ const MIN_BYTES = 50 * 1024;
 // 320 — для плиток 80–100 px (филмстрип тура, миниатюры): 640 туда шёл
 // в 7 раз больше нужного (аудит 02.10).
 const WIDTHS = [320, 640, 1280];
-const QUALITY = { 320: 70, 640: 72, 1280: 74 };
+const QUALITY = { 320: 70, 640: 72, 768: 73, 1280: 74 };
 
 /**
  * Фото-элементы LCP: кроме 320/640 — WebP в родную ширину исходника, когда
@@ -53,8 +67,12 @@ const QUALITY = { 320: 70, 640: 72, 1280: 74 };
  * 720 px) варианта 640 мало, а следующего не было, и LCP грузился 2 с. Только
  * по списку: родная ширина у всех 150 таких исходников — это сотни файлов и
  * другая цена картинки на десятке поверхностей, отдельное решение.
+ *
+ * 23.11: между 640 и 1024 добавлена ширина 768 — как раз под 721 px
+ * (412 × 1,75). Без неё телефон брал 1024 (84 КБ) вместо ~46 КБ.
  */
 const NATIVE_WIDTH_FOR = new Set(['/images/hero/hero-light.jpeg', '/images/hero/hero-dark.jpeg']);
+const HERO_MID_WIDTH = 768;
 
 /** Наши же сгенерированные варианты — не входы. */
 const VARIANT_RE = /\.(320|640|1280)\.webp$/;
@@ -69,13 +87,21 @@ async function* walk(dir) {
 }
 
 function webPath(abs) {
+  if (abs.startsWith(S3_DIR + path.sep)) {
+    return '/api/images/s3/' + path.relative(S3_DIR, abs).split(path.sep).join('/');
+  }
   return '/' + path.relative(path.join(ROOT, 'public'), abs).split(path.sep).join('/');
+}
+
+async function* sources() {
+  yield* walk(IMAGES_DIR);
+  if (existsSync(S3_PHOTOS_DIR)) yield* walk(S3_PHOTOS_DIR);
 }
 
 const manifest = [];
 let made = 0, kept = 0, skipped = 0;
 
-for await (const file of walk(IMAGES_DIR)) {
+for await (const file of sources()) {
   if (VARIANT_RE.test(file) || !SOURCE_RE.test(file)) continue;
   const st = await stat(file);
   if (st.size < MIN_BYTES) { skipped++; continue; }
@@ -99,6 +125,19 @@ for await (const file of walk(IMAGES_DIR)) {
 
   const native = meta.width ?? 0;
   if (NATIVE_WIDTH_FOR.has(entry.src) && native > 640 && !entry.widths.includes(1280)) {
+    if (native > HERO_MID_WIDTH && !entry.widths.includes(HERO_MID_WIDTH)) {
+      const mid = file.replace(SOURCE_RE, `.${HERO_MID_WIDTH}.webp`);
+      entry.widths.push(HERO_MID_WIDTH);
+      if (existsSync(mid) && statSync(mid).mtimeMs >= st.mtimeMs) kept++;
+      else {
+        await sharp(file)
+          .rotate()
+          .resize({ width: HERO_MID_WIDTH, withoutEnlargement: true })
+          .webp({ quality: QUALITY[HERO_MID_WIDTH] })
+          .toFile(mid);
+        made++;
+      }
+    }
     const out = file.replace(SOURCE_RE, `.${native}.webp`);
     entry.widths.push(native);
     if (existsSync(out) && statSync(out).mtimeMs >= st.mtimeMs) kept++;

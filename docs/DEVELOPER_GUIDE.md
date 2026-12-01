@@ -341,6 +341,11 @@ GitHub Deployment `vedarai.ru`, которую `deploy.yml` пишет посл�
   и чьим ключом — CLAUDE.md §8 «Два ключа».
 - Решатель эволюции (судья находок) — `callAIDecision`, флагман через
   OpenRouter (вендор задаётся в workflow, не id).
+- Судья эвала Кузьмича (`judgeWithFallback`, `lib/agents/eval/editor-judge.ts`)
+  с 03.11 идёт так: один вызов лёгкой DeepSeek (`callAICheap`: `DEEPSEEK_FAST_MODEL`
+  или первая flash/lite/mini из `/models`, без размышления) → при отказе или
+  ответе без балла — прежняя гонка `callAIFast` → водопад. Раньше первой шла
+  гонка четырёх провайдеров с DeepSeek v4-pro: каждый балл оплачивался 3–4 раза.
 
 ### 4.7 Деплой
 
@@ -360,6 +365,44 @@ start.js: прокси на $PORT (health 200 сразу) → migrate-standalone
 CI (`ci.yml`): `ci` (tsc + vitest), `lint`, `kernel-pg` (pg-тесты на сервисе
 PostgreSQL) — только при изменении `*.ts/tsx/js/mjs`. Маркер-онли PR получает
 лишь `gate` + `check`. После мержа `post-merge.yml` обновляет цифры README.
+
+### 4.7а WebMCP — инструменты Ведара на странице
+
+Агент, встроенный в Chrome, видит инструменты страницы через
+`document.modelContext` (черновик W3C CG; пробный запуск Chrome 149–156,
+продлён до 162 на компьютере; версия выхода в обычный Chrome не названа —
+Chrome Status, запись от 11.11.2026).
+`components/shared/WebMcpTools.tsx` в корневом макете регистрирует шесть
+инструментов чтения (`WEBMCP_TOOL_NAMES`, `lib/webmcp/page-tools.ts`): описание
+и схема — из `tools/list` нашего `/api/mcp`, вызов — его же `tools/call`.
+Своих правил у страницы нет. Заявок среди них нет: форма заявки на тур — только
+декларативный инструмент без `toolautosubmit` (`lib/webmcp/form-attrs.ts`):
+агент заполняет, галочку согласия и отправку делает человек. Нет API — нет ни
+запроса, ни ошибки; на сайте партнёра инструментов и ключа нет. Ключ пробного
+запуска — переменная `WEBMCP_ORIGIN_TRIAL_TOKEN` (пусто — тега нет). Сторожа:
+`tests/unit/webmcp-page-tools.test.ts`, `tests/unit/webmcp-form-attrs.test.tsx`.
+Тег ключа на проде (проверено 20.11.2026 запросом страниц): `/`, `/catalog`,
+карточка тура, `/contact`, `/mcp`, карточки мест и маршрутов.
+
+Живая проверка в Chrome 156 (Linux, отдельный профиль без входа, 28.11.2026,
+#3563). С флагом `--enable-features=WebMCPTesting` `document.modelContext`
+есть. На `/`, `/contact`, `/mcp` `getTools()` отдаёт шесть инструментов чтения.
+На `/catalog` к ним добавляется `vedar_catalog_search`, на карточке тура —
+`vedar_tour_request`. `get_weather` и `safety_status` через `executeTool`
+отвечают; формы при проверке не отправлялись. Ошибок WebMCP в консоли нет.
+Без флага API тогда не было: первый ключ пробного запуска был выпущен как
+сторонний (`isThirdParty`), а такой ключ Chrome из тега `<meta>` не принимает
+(CDP: `ValidTokenNotProvided`, у ключа `WrongOrigin`). В тот же день ключ
+заменён собственным: `https://vedarai.ru` с поддоменами, срок до 30.03.2027.
+Повторная проверка на проде 28.11.2026: на `/` один тег `origin-trial`, в
+Chrome 156 без флагов WebMCP включён (`isThirdParty` — false),
+`document.modelContext` есть, `getTools()` отдаёт шесть инструментов.
+
+Как выпускать ключ в Chrome Origin Trials: регистрировать без галочки «Третья
+сторона» (Third-party matching), иначе Chrome отвечает `WrongOrigin`. Кнопка
+«Обновить» у существующей регистрации этот флаг сохраняет, поэтому сторонний
+ключ продлением не исправить — нужна новая регистрация. Новый ключ кладётся в
+`WEBMCP_ORIGIN_TRIAL_TOKEN` в Timeweb.
 
 ### 4.8 Сторожа — как читать падение
 

@@ -118,7 +118,7 @@ describe('миграция 1185: прайс дословно по слову в�
 });
 
 describe('23 снимка перевозчика', () => {
-  const dir = join(ROOT, 'public/images/shatun');
+  const dir = join(ROOT, 'media/s3/photos/shatun');
   const jpgs = readdirSync(dir).filter((f) => /^shatun-\d{2}\.jpg$/.test(f)).sort();
 
   it('ровно 23, все лежат в репозитории и сжаты, оригиналов (raw) нет', () => {
@@ -299,7 +299,8 @@ describe('связка: производитель, читатель и экра
 
   it('загрузчик только читает, и только публичное и живое', () => {
     expect(loader).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
-    expect(loader).toMatch(/p\.is_public = TRUE/);
+    // Витрина — одно условие (publicPartnerSql): опубликована и не тестовая.
+    expect(loader).toMatch(/\$\{publicPartnerSql\('p'\)\}/);
     expect(loader).toMatch(/is_active/);
     expect(loader).not.toMatch(/db-pool/);
     // ролик без обложки экран не показывает, даже если база пропустила

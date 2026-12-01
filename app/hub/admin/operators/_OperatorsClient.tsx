@@ -8,15 +8,18 @@ import {
   Send, Pencil, Check, Globe, Copy, Database, RefreshCw, Play,
   UserPlus, KeyRound, AlertTriangle,
 } from 'lucide-react';
-import { PARTNER_CATEGORIES, PARTNER_CATEGORY_LABELS } from '@/lib/partners/categories';
+import { PARTNER_CATEGORIES, PARTNER_CATEGORY_LABELS, receivesRequests } from '@/lib/partners/categories';
 import { PARTNER_GROUP_LABELS, PARTNER_GROUP_HINTS } from '@/lib/partners/partner-groups';
 import type { PartnerGroup } from '@/lib/partners/partner-groups';
 import type { PartnerCategory } from '@/lib/partners/categories';
 import TildaPanel from '@/components/admin/TildaPanel';
 import { Sensitive } from '@/components/admin/shared/Sensitive';
 import { LeadDeliveryLine, type LeadDeliveryView } from '@/components/admin/LeadDeliveryLine';
+import ChannelLinkPanel from '@/components/admin/ChannelLinkPanel';
 import { WidgetEmbedCodes } from '@/components/widget/WidgetEmbedCodes';
 import { AdminWidgetReport } from '@/components/admin/AdminWidgetReport';
+import { TestProfileToggle } from '@/components/admin/TestProfileToggle';
+import { PartnerQueuesReport } from '@/components/admin/PartnerQueuesReport';
 
 /** 'none' — карточка без заявки (заведена миграцией или импортом); с LEFT JOIN users они видны. */
 type ProfileStatus = 'none' | 'pending' | 'approved' | 'rejected';
@@ -30,6 +33,8 @@ interface OperatorRow {
   applied_at: string | null;
   is_verified: boolean;
   is_public: boolean;
+  /** Тестовый профиль (1495): не на витрине. Ставит только администратор. */
+  is_test?: boolean;
   profile_review_comment: string | null;
   /** NULL у карточки без аккаунта (заведена миграцией, user_id пуст). */
   email: string | null;
@@ -87,6 +92,11 @@ const CATEGORY_LABELS: Record<string, string> = {
   hotel:    'Отель',
   rent:     'Аренда',
   fishing:  'Рыбалка',
+  // Роли из lib/partners/categories, которых здесь не было (29.10): у
+  // гостевого дома «Кутха» (category 'stay', миграция 1206) карточка писала
+  // слаг «stay» вместо слова, и владелец прочёл это как «нет роли жильё».
+  stay:     'Жильё',
+  gear:     'Прокат снаряжения',
 };
 
 function RejectModal({
@@ -113,108 +123,12 @@ function RejectModal({
           </button>
           <button
             onClick={() => onConfirm(comment)}
-            className="px-4 py-2 text-sm bg-[var(--danger)] text-white rounded-lg hover:bg-[var(--danger)]/90 transition-colors"
+            className="px-4 py-2 text-sm bg-[var(--danger)] text-[var(--on-danger)] rounded-lg hover:bg-[var(--danger)]/90 transition-colors"
           >
             Отклонить
           </button>
         </div>
       </div>
-    </div>
-  );
-}
-
-function ChannelLinkPanel({ op }: { op: OperatorRow }) {
-  const [state, setState] = useState<
-    | { kind: 'idle' }
-    | { kind: 'loading' }
-    | { kind: 'ready'; message: string; expiresAt: string; bound: { telegram: boolean; max: boolean } }
-    | { kind: 'error'; error: string }
-  >({ kind: 'idle' });
-  const [copied, setCopied] = useState(false);
-  // Отдельно от state: сбой буфера обмена не должен стирать выданную ссылку
-  // ровно тогда, когда просят выделить её вручную (обзор 29.09).
-  const [copyError, setCopyError] = useState<string | null>(null);
-
-  const bound = state.kind === 'ready' ? state.bound : { telegram: op.has_telegram, max: op.has_max };
-
-  async function issue() {
-    setState({ kind: 'loading' });
-    try {
-      const res = await fetch(`/api/admin/operators/${op.id}/channel-link`, { method: 'POST' });
-      const body = await res.json().catch(() => null) as
-        | { success: true; data: { message: string; expires_at: string; bound: { telegram: boolean; max: boolean } } }
-        | { success: false; error?: string }
-        | null;
-      if (!res.ok || !body || !body.success) {
-        setState({ kind: 'error', error: (body && !body.success && body.error) || `Сервер ответил ${res.status}` });
-        return;
-      }
-      setState({ kind: 'ready', message: body.data.message, expiresAt: body.data.expires_at, bound: body.data.bound });
-    } catch {
-      setState({ kind: 'error', error: 'Нет связи с сервером' });
-    }
-  }
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyError(null);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopyError('Не удалось скопировать — выделите текст в поле выше вручную.');
-    }
-  }
-
-  const badge = (on: boolean, label: string) => (
-    <span className={`text-xs px-2 py-0.5 rounded ${on
-      ? 'bg-[var(--success)]/15 text-[var(--success)]'
-      : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'}`}>
-      {label}: {on ? 'подключён' : 'нет'}
-    </span>
-  );
-
-  return (
-    <div className="mt-3 space-y-2 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <Send className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-        {badge(bound.max, 'MAX')}
-        {badge(bound.telegram, 'Telegram')}
-        <button
-          onClick={issue}
-          disabled={state.kind === 'loading'}
-          className="ds-btn ds-btn-secondary text-xs px-2 py-1"
-        >
-          {state.kind === 'loading' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Ссылка для подключения'}
-        </button>
-      </div>
-      <LeadDeliveryLine delivery={op.last_delivery} />
-      {!bound.max && !bound.telegram && state.kind === 'idle' && (
-        <p className="text-xs text-[var(--warning)]">
-          Заявки этому оператору сейчас не доходят: ни MAX, ни Telegram не подключены.
-        </p>
-      )}
-      {state.kind === 'error' && <p className="text-xs text-[var(--danger)]">{state.error}</p>}
-      {state.kind === 'ready' && (
-        <div className="space-y-1.5">
-          <p className="text-xs text-[var(--text-secondary)]">
-            Перешлите оператору любым способом (WhatsApp, почта, SMS). Действует до{' '}
-            {new Date(state.expiresAt).toLocaleString('ru-RU', { timeZone: 'Asia/Kamchatka' })} по Камчатке.
-          </p>
-          <textarea
-            readOnly
-            value={state.message}
-            rows={5}
-            className="ds-input w-full text-xs font-mono"
-            onFocus={e => e.currentTarget.select()}
-          />
-          <button onClick={() => copy(state.message)} className="ds-btn ds-btn-secondary text-xs px-2 py-1 inline-flex items-center gap-1">
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'Скопировано' : 'Скопировать текст'}
-          </button>
-          {copyError && <p className="text-xs text-[var(--danger)]" role="alert">{copyError}</p>}
-        </div>
-      )}
     </div>
   );
 }
@@ -235,6 +149,7 @@ function AccountPanel({ op, onAccountCreated }: { op: OperatorRow; onAccountCrea
     | { kind: 'loading' }
     | { kind: 'created'; email: string; password: string }
     | { kind: 'link'; message: string; expiresAt: string }
+    | { kind: 'messenger'; message: string }
     | { kind: 'error'; error: string; needEmail?: boolean }
   >({ kind: 'idle' });
   const [copied, setCopied] = useState(false);
@@ -281,6 +196,26 @@ function AccountPanel({ op, onAccountCreated }: { op: OperatorRow; onAccountCrea
     }
   }
 
+  /** Вход на сайт через MAX или Telegram тому, кто открыл ссылку подключения карточки (1336). */
+  async function callMessenger() {
+    setState({ kind: 'loading' });
+    try {
+      const res = await fetch(`/api/admin/operators/${op.id}/messenger-login`, { method: 'POST' });
+      const json = await res.json().catch(() => null) as
+        | { success: true; message?: string }
+        | { success: false; error?: string }
+        | null;
+      if (!res.ok || !json || !json.success) {
+        setState({ kind: 'error', error: (json && !json.success && json.error) || `Сервер ответил ${res.status}` });
+        return;
+      }
+      onAccountCreated(op.id, '');
+      setState({ kind: 'messenger', message: json.message ?? 'Готово.' });
+    } catch {
+      setState({ kind: 'error', error: 'Нет связи с сервером' });
+    }
+  }
+
   const needEmail = state.kind === 'error' && state.needEmail;
 
   return (
@@ -304,7 +239,18 @@ function AccountPanel({ op, onAccountCreated }: { op: OperatorRow; onAccountCrea
           ) : (
             <span className="text-xs text-[var(--text-muted)]">{creatable.why}</span>
           )
-        ) : (
+        ) : null}
+        {!hasAccount && (
+          <button
+            onClick={callMessenger}
+            disabled={state.kind === 'loading'}
+            className="ds-btn ds-btn-secondary text-xs px-2 py-1"
+            title="Для того, кто открыл ссылку подключения карточки в MAX или Telegram"
+          >
+            Вход через MAX / Telegram
+          </button>
+        )}
+        {hasAccount && state.kind !== 'messenger' && (
           <button
             onClick={() => call('reset-link')}
             disabled={state.kind === 'loading'}
@@ -314,6 +260,9 @@ function AccountPanel({ op, onAccountCreated }: { op: OperatorRow; onAccountCrea
           </button>
         )}
       </div>
+      {state.kind === 'messenger' && (
+        <p className="text-xs text-[var(--success)]" role="status">{state.message}</p>
+      )}
       {needEmail && (
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -406,14 +355,24 @@ export function OperatorCard({
   onReject,
   onAccountCreated,
   acting,
+  actionError = null,
 }: {
   op: OperatorRow;
   onApprove: (id: string) => void;
   onReject: (id: string, name: string) => void;
   onAccountCreated: (id: string, email: string) => void;
   acting: string | null;
+  /** Почему одобрение не прошло — словами двери (например, не подключён канал уведомлений). */
+  actionError?: string | null;
 }) {
   const [expanded, setExpanded] = useState(op.profile_status === 'pending');
+  const [isTest, setIsTest] = useState(op.is_test === true);
+  // Канала нет — заявка туриста до партнёра не дойдёт (lib/partners/storefront-gate).
+  // Пометка только там, где заявки приходят: агенту канал не нужен.
+  // Роль с заявками — или любая карточка на витрине: форма заявки есть на
+  // странице каждой, и без канала заявка до партнёра не дойдёт.
+  const noChannel = (receivesRequests(op.category) || op.is_public === true)
+    && op.has_telegram === false && op.has_max === false;
 
   const [widgetEnabled, setWidgetEnabled] = useState(op.widget_enabled ?? false);
   const [widgetDomains, setWidgetDomains] = useState((op.widget_domains ?? []).join('\n'));
@@ -469,6 +428,19 @@ export function OperatorCard({
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {isTest && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-medium text-[var(--warning)] border border-[var(--warning)]">
+              Тест
+            </span>
+          )}
+          {noChannel && (
+            <span
+              className="text-[10px] px-2 py-0.5 rounded-full font-medium text-[var(--danger)] border border-[var(--danger)]"
+              title="Не подключён ни MAX, ни Telegram: заявки до партнёра не дойдут"
+            >
+              Нет канала
+            </span>
+          )}
           <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${STATUS_CLS[op.profile_status] ?? STATUS_CLS.none}`}>
             {TAB_LABELS[op.profile_status] ?? op.profile_status}
           </span>
@@ -508,6 +480,8 @@ export function OperatorCard({
             <p className="mt-3 text-sm text-[var(--text-secondary)] line-clamp-3">{op.description}</p>
           )}
 
+          <TestProfileToggle partnerId={op.id} initial={isTest} onChange={setIsTest} />
+
           {op.profile_review_comment && (
             <div className="mt-3 px-3 py-2 bg-[var(--danger)]/5 border border-[var(--danger)]/15 rounded-lg">
               <p className="text-xs text-[var(--danger)]"><b>Причина отказа:</b> {op.profile_review_comment}</p>
@@ -523,7 +497,7 @@ export function OperatorCard({
               показывается один раз. Ссылка сброса — когда письмо не вариант. */}
           <AccountPanel op={op} onAccountCreated={onAccountCreated} />
 
-          <ChannelLinkPanel op={op} />
+          <ChannelLinkPanel partnerId={op.id} initialBound={{ telegram: op.has_telegram, max: op.has_max }} lastDelivery={op.last_delivery} />
 
           {/* Widget management */}
           {op.slug && (
@@ -648,6 +622,11 @@ export function OperatorCard({
               </button>
             </div>
           )}
+          {/* Отказ двери одобрения — словами. До 23.11 неудача была немой:
+              кнопка отпускалась, карточка оставалась в очереди без объяснения. */}
+          {actionError && (
+            <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{actionError}</p>
+          )}
         </div>
       )}
     </div>
@@ -763,7 +742,7 @@ function CreatePartnerPanel({ onCreated }: { onCreated: () => void }) {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [description, setDescription] = useState('');
-  const [businessType, setBusinessType] = useState<'individual' | 'ip' | 'ooo' | 'other'>('individual');
+  const [businessType, setBusinessType] = useState<'individual' | 'self_employed' | 'ip' | 'ooo' | 'other'>('individual');
   const [cats, setCats] = useState<PartnerCategory[]>(['operator']);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -871,6 +850,7 @@ function CreatePartnerPanel({ onCreated }: { onCreated: () => void }) {
             <select className="ds-input" value={businessType}
                     onChange={e => setBusinessType(e.target.value as typeof businessType)}>
               <option value="individual">Физическое лицо</option>
+              <option value="self_employed">Самозанятый</option>
               <option value="ip">ИП</option>
               <option value="ooo">ООО</option>
               <option value="other">Другое</option>
@@ -1503,6 +1483,7 @@ export default function OperatorsClient() {
   const [search, setSearch]       = useState('');
   const [acting, setActing]       = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<{ id: string; name: string } | null>(null);
+  const [approveError, setApproveError] = useState<{ id: string; text: string } | null>(null);
   const [counts, setCounts]       = useState<Record<string, number>>({});
   /** Сколько партнёров подходит под группу, вкладку и поиск — по ответу сервера; null — не знаем. */
   const [total, setTotal]         = useState<number | null>(null);
@@ -1585,6 +1566,7 @@ export default function OperatorsClient() {
 
   async function approve(id: string) {
     setActing(id);
+    setApproveError(null);
     try {
       const res = await fetch(`/api/admin/operators/${id}`, {
         method: 'PATCH',
@@ -1596,7 +1578,12 @@ export default function OperatorsClient() {
         setOperators(prev => prev.filter(o => o.id !== id));
         setTotal(prev => (prev === null ? prev : Math.max(0, prev - 1)));
         setCounts(prev => ({ ...prev, pending: (prev.pending ?? 1) - 1, approved: (prev.approved ?? 0) + 1 }));
+      } else {
+        const said = typeof j === 'object' && j !== null && 'error' in j ? (j as { error?: unknown }).error : null;
+        setApproveError({ id, text: typeof said === 'string' && said ? said : 'Одобрить не удалось — карточка не изменена.' });
       }
+    } catch {
+      setApproveError({ id, text: 'Сервер не ответил — карточка не изменена.' });
     } finally {
       setActing(null);
     }
@@ -1645,6 +1632,9 @@ export default function OperatorsClient() {
             </span>
           )}
         </div>
+
+        {/* Очереди этапов 3–5 плана готовности одним блоком: только числа. */}
+        <PartnerQueuesReport />
 
         <p className="text-sm text-[var(--text-secondary)] mb-4">
           Объекты владельцев жилья проверяются отдельно:{' '}
@@ -1757,6 +1747,7 @@ export default function OperatorsClient() {
                 onAccountCreated={(id, email) =>
                   setOperators(prev => prev.map(o => (o.id === id ? { ...o, has_account: true, email } : o)))}
                 acting={acting}
+                actionError={approveError?.id === op.id ? approveError.text : null}
               />
             ))}
             {/* Обрезка названа словами: «вот все» и «вот первые сто» — разные ответы. */}

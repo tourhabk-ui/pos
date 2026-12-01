@@ -17,12 +17,20 @@
  * - Кузьмич — ответы (`ai_actions_log`, `kuzmich_answer`, по строке на ответ
  *   на любой поверхности, пишется с 15.10). Метки «свой» у ответа нет: ответы
  *   владельцу в числе — так и подписано на экране.
+ * - заявки — шаги воронки (`funnel_events`, #3951): брони тура
+ *   (booking_submitted) и записанные заявки остальных видов
+ *   (request_submitted). Бронь, заведённая ответом оператора на запрос мест
+ *   (source 'seat_request'), не считается второй раз: запрос уже в числе.
+ *   Свои и тестовые — отдельным числом, не в общем.
+ * - черновики агентов — шаги agent_draft_*, без своих.
  */
+
 import { pool } from '@/lib/db-pool';
 import { kamchatkaDate, kamchatkaDayStart, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { PROBE_PARAMS, probeCallSql } from '@/lib/mcp/probe-clients';
 import { A2A_EXTERNAL_PARAMS, a2aExternalSql } from '@/lib/a2a/agent-kind';
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
+import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
 
 export type { Metric, DaySummary } from '@/lib/analytics/day-summary-types';
 import type { Metric, DaySummary } from '@/lib/analytics/day-summary-types';
@@ -36,6 +44,36 @@ export function dayWindows(now: Date): { today: string; yesterday: string; from:
 
 type Day = 'today' | 'yesterday';
 const DAY_OF = (col: string, splitParam: string) => `CASE WHEN ${col} >= ${splitParam}::timestamptz THEN 'today' ELSE 'yesterday' END`;
+
+/** Двери ИИ-агентов в `source` заявки («вид:дверь») и у брони тура. */
+export const AGENT_DOORS = ['mcp', 'a2a'] as const;
+export const AGENT_BOOKING_SOURCE = 'agent';
+
+/**
+ * Заявки за двое суток по виду, двери и метке «свой». $1 — начало вчера,
+ * $2 — начало сегодня, $3 — сейчас, $4 — источник брони из запроса мест.
+ */
+export const REQUESTS_DAY_SQL = `SELECT ${DAY_OF('created_at', '$2')} AS d,
+                CASE WHEN step = 'booking_submitted' THEN 'tour' ELSE split_part(source, ':', 1) END AS kind,
+                CASE WHEN step = 'booking_submitted' THEN COALESCE(source, '') ELSE split_part(source, ':', 2) END AS door,
+                is_self, COUNT(*)::int AS n
+           FROM funnel_events
+          WHERE created_at >= $1::timestamptz AND created_at <= $3::timestamptz
+            AND (step = 'request_submitted'
+                 OR (step = 'booking_submitted' AND COALESCE(source, '') <> $4::text))
+          GROUP BY 1, 2, 3, 4`;
+
+/** Первый записанный шаг «заявка записана» — с него идёт учёт (#3951). */
+export const REQUESTS_SINCE_SQL = `SELECT MIN(created_at) AS first_at FROM funnel_events WHERE step = 'request_submitted'`;
+
+/** Шаги черновиков за двое суток без своих. $1..$3 — как у заявок. */
+export const DRAFTS_DAY_SQL = `SELECT ${DAY_OF('created_at', '$2')} AS d,
+                step, COUNT(*)::int AS n
+           FROM funnel_events
+          WHERE created_at >= $1::timestamptz AND created_at <= $3::timestamptz
+            AND step IN ('agent_draft_created', 'agent_draft_opened', 'agent_draft_sent', 'agent_draft_expired')
+            AND is_self = FALSE
+          GROUP BY 1, 2`;
 
 async function settle<T>(name: string, run: () => Promise<{ today: T; yesterday: T }>): Promise<Metric<T>> {
   try {
@@ -56,7 +94,7 @@ function pick<R extends { d: Day }, T>(rows: R[], empty: T, map: (r: R) => T): {
 
 export async function readDaySummary(now: Date = new Date()): Promise<DaySummary> {
   const w = dayWindows(now);
-  const [people, mcp, a2a, kuzmich] = await Promise.all([
+  const [people, mcp, a2a, kuzmich, requests, drafts] = await Promise.all([
     settle('люди', async () => {
       const { rows } = await pool.query<{ d: Day; visitors: number; views: number; bot_views: number }>(
         `SELECT ${DAY_OF('created_at', '$2')} AS d,
@@ -84,11 +122,11 @@ export async function readDaySummary(now: Date = new Date()): Promise<DaySummary
     }),
     settle('A2A', async () => {
       const { rows } = await pool.query<{ d: Day; requests: number; callers: number }>(
-        `SELECT ${DAY_OF('r.created_at', '$4')} AS d,
+        `SELECT ${DAY_OF('r.created_at', '$5')} AS d,
                 COUNT(*)::int AS requests, COUNT(DISTINCT r.caller_hash)::int AS callers
            FROM a2a_requests r
-          WHERE r.created_at >= $3::timestamptz AND r.created_at <= $5::timestamptz
-            AND r.op <> 'card' AND ${a2aExternalSql('r', '$1', '$2')}
+          WHERE r.created_at >= $4::timestamptz AND r.created_at <= $6::timestamptz
+            AND r.op <> 'card' AND ${a2aExternalSql('r', '$1', '$2', '$3')}
           GROUP BY 1`,
         [...A2A_EXTERNAL_PARAMS, w.from, w.split, w.to],
       );
@@ -111,6 +149,44 @@ export async function readDaySummary(now: Date = new Date()): Promise<DaySummary
       };
       return { today: day('today'), yesterday: day('yesterday') };
     }),
+    settle('заявки', async () => {
+      const [{ rows }, { rows: [first] }] = await Promise.all([
+        pool.query<{ d: Day; kind: string; door: string; is_self: boolean; n: number }>(
+          REQUESTS_DAY_SQL, [w.from, w.split, w.to, SEAT_ANSWER_BOOKING_SOURCE]),
+        pool.query<{ first_at: Date | string | null }>(REQUESTS_SINCE_SQL),
+      ]);
+      const since = first?.first_at ? kamchatkaDate(new Date(first.first_at)) : null;
+      return { today: requestsDay(rows, 'today', since), yesterday: requestsDay(rows, 'yesterday', since) };
+    }),
+    settle('черновики агентов', async () => {
+      const { rows } = await pool.query<{ d: Day; step: string; n: number }>(DRAFTS_DAY_SQL, [w.from, w.split, w.to]);
+      const day = (d: Day) => {
+        const n = (step: string) => rows.find((r) => r.d === d && r.step === step)?.n ?? 0;
+        return { created: n('agent_draft_created'), opened: n('agent_draft_opened'), sent: n('agent_draft_sent'), expired: n('agent_draft_expired') };
+      };
+      return { today: day('today'), yesterday: day('yesterday') };
+    }),
   ]);
-  return { today: w.today, yesterday: w.yesterday, people, mcp, a2a, kuzmich };
+  return { today: w.today, yesterday: w.yesterday, people, mcp, a2a, kuzmich, requests, drafts };
+}
+
+/** Строки запроса заявок → число суток: общее без своих, свои отдельно, виды, агенты. */
+export function requestsDay(
+  rows: Array<{ d: Day; kind: string; door: string; is_self: boolean; n: number }>,
+  d: Day,
+  since: string | null,
+): { total: number; own: number; by_kind: Record<string, number>; by_agents: number; since: string | null } {
+  let total = 0;
+  let own = 0;
+  let byAgents = 0;
+  const byKind: Record<string, number> = {};
+  for (const r of rows) {
+    if (r.d !== d) continue;
+    if (r.is_self) { own += r.n; continue; }
+    total += r.n;
+    const kind = r.kind || 'не записан';
+    byKind[kind] = (byKind[kind] ?? 0) + r.n;
+    if ((AGENT_DOORS as readonly string[]).includes(r.door) || r.door === AGENT_BOOKING_SOURCE) byAgents += r.n;
+  }
+  return { total, own, by_kind: byKind, by_agents: byAgents, since };
 }

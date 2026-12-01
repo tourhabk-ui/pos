@@ -34,16 +34,27 @@ function walk(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
+/** Снимки в хранилище (08.11): исходник и копии лежат в media/s3/, в манифесте — адрес раздачи. */
+const S3 = join(ROOT, 'media', 's3');
+const S3_WEB = '/api/images/s3/';
+
+/** Где на диске лежит файл манифеста: папка сайта или media/s3. */
+function onDisk(web: string): string {
+  return web.startsWith(S3_WEB) ? join(S3, web.slice(S3_WEB.length)) : join(ROOT, 'public', web);
+}
+
 const entries = manifest as Array<{ src: string; widths: number[] }>;
 const inManifest = new Set(entries.map((e) => e.src));
 
 describe('нарезка покрывает все тяжёлые фото', () => {
   it('каждый jpg/png тяжелее порога есть в манифесте', () => {
     const missing: string[] = [];
-    for (const file of walk(IMAGES)) {
+    for (const file of [...walk(IMAGES), ...walk(join(S3, 'photos'))]) {
       if (!/\.(jpe?g|png)$/i.test(file) || /\.(640|1280)\.webp$/.test(file)) continue;
       if (statSync(file).size < MIN_BYTES) continue;
-      const web = '/' + file.slice(join(ROOT, 'public').length + 1).split('\\').join('/');
+      const web = file.startsWith(S3)
+        ? S3_WEB + file.slice(S3.length + 1).split('\\').join('/')
+        : '/' + file.slice(join(ROOT, 'public').length + 1).split('\\').join('/');
       if (!inManifest.has(web)) missing.push(web);
     }
     expect(
@@ -57,7 +68,7 @@ describe('нарезка покрывает все тяжёлые фото', () 
     for (const e of entries) {
       for (const w of e.widths) {
         const variant = e.src.replace(/\.(jpe?g|png)$/i, `.${w}.webp`);
-        if (!existsSync(join(ROOT, 'public', variant))) broken.push(variant);
+        if (!existsSync(onDisk(variant))) broken.push(variant);
       }
     }
     expect(broken, broken.join('\n')).toEqual([]);
@@ -68,11 +79,11 @@ describe('нарезка покрывает все тяжёлые фото', () 
     // «оптимизация» превратится в замедление — молча.
     let orig = 0, cut = 0;
     for (const e of entries) {
-      const src = join(ROOT, 'public', e.src);
+      const src = onDisk(e.src);
       if (!existsSync(src)) continue;
       orig += statSync(src).size;
       const w = Math.min(...e.widths);
-      cut += statSync(join(ROOT, 'public', e.src.replace(/\.(jpe?g|png)$/i, `.${w}.webp`))).size;
+      cut += statSync(onDisk(e.src.replace(/\.(jpe?g|png)$/i, `.${w}.webp`))).size;
     }
     expect(cut).toBeLessThan(orig * 0.6);
   });
@@ -109,8 +120,11 @@ describe('хелпер подменяет путь только по маниф�
 describe('поверхности с жалобы владельца подключены', () => {
   it('главная: карточка и плитки идут через photoSrc', () => {
     const src = readFileSync(join(ROOT, 'app/_home/_HomeV8Client.tsx'), 'utf-8');
-    const calls = src.match(/photoSrc\(/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(2);
+    // Плитки с 13.11 рисует components/media/PlatePhoto (копия 640, запасной
+    // исходник): судится рендером в tests/unit/home-plate-photo-fallback.test.tsx.
+    const plate = readFileSync(join(ROOT, 'components/media/PlatePhoto.tsx'), 'utf-8');
+    expect(src.match(/photoSrc\(/g)?.length ?? 0).toBeGreaterThanOrEqual(1);
+    expect(plate).toMatch(/photoSrc\(src, 640\)/);
     // Оригинал в background-image напрямую — снова та же жалоба.
     expect(src).not.toMatch(/backgroundImage: `url\('\$\{plates\[0\]\.imageUrl\}'\)`/);
     expect(src).not.toMatch(/backgroundImage: `url\('\$\{p\.imageUrl\}'\)`/);
@@ -141,6 +155,7 @@ describe('поверхности с жалобы владельца подклю
   it('статика фото кэшируется — повторный визит не платит второй раз', () => {
     const cfg = readFileSync(join(ROOT, 'next.config.js'), 'utf-8');
     expect(cfg).toMatch(/source: '\/images\/:path\*'/);
-    expect(cfg).toMatch(/max-age=604800/);
+    // Год и immutable (#3564): снимок под тем же именем не меняется.
+    expect(cfg).toMatch(/source: '\/images\/:path\*',\s*headers: \[\s*\{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' \}/);
   });
 });

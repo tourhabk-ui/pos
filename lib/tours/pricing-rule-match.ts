@@ -83,6 +83,11 @@ export function isWeekendDate(tourDate: string): boolean {
   return [5, 6, 0].includes(new Date(tourDate).getDay());
 }
 
+/** Суббота или воскресенье — те же выражения, что у `isWeekendDate` (процесс в UTC). */
+export function isSatSunDate(tourDate: string): boolean {
+  return [6, 0].includes(new Date(tourDate).getDay());
+}
+
 function monthDay(d: Date): number {
   return d.getMonth() * 100 + d.getDate();
 }
@@ -121,6 +126,9 @@ export function ruleApplies(rule: PricingRule, ctx: RuleContext): boolean {
       return rule.guests_min !== null && ctx.guests >= rule.guests_min;
     case 'weekend':
       return isWeekendDate(ctx.tourDate);
+    case 'weekend_sat_sun':
+      // Наценка оператора (K.ai B1): только сб и вс — не путать с `weekend` (пт–вс) админа.
+      return isSatSunDate(ctx.tourDate);
     default:
       // Незнакомый род НЕ применяется и цену не меняет. Молча применить его
       // как «ничего» и молча применить как «скидку» — разные вещи; первое
@@ -145,15 +153,20 @@ export function matchPricingRules(rules: PricingRule[], ctx: RuleContext): RuleM
   return { multiplier: Math.round(multiplier * 1000) / 1000, appliedRules };
 }
 
-/** Округление цены до 100 ₽ — как было и раньше. */
+/**
+ * Цена после сработавших правил — точно, до рубля (решение владельца 03.11:
+ * «без округления»). Раньше округлялось до 100 ₽: 12 950 +10% в субботу
+ * показывалось 14 200 вместо 14 245. До рубля — только чтобы убрать хвост
+ * плавающей точки (12950 × 1.1 = 14245.000000000002), копеек у тура нет.
+ */
 export function roundedPrice(basePrice: number, multiplier: number): number {
-  return Math.round((basePrice * multiplier) / 100) * 100;
+  return Math.round(basePrice * multiplier);
 }
 
 /**
  * Цена за единицу после правил.
  *
- * Множитель ровно 1 — цена НЕ ТРОГАЕТСЯ, даже округлением. Это не
+ * Множитель ровно 1 — цена НЕ ТРОГАЕТСЯ, даже округлением до рубля. Это не
  * педантизм: округление до сотни применялось безусловно, и тур за 12 950 ₽,
  * у которого есть правило вне своего окна, показывался за 13 000 — цена
  * менялась там, где не сработало ни одно правило. «Скидок нет» обязано

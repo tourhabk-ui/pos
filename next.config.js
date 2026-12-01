@@ -6,6 +6,30 @@
 // не ослабляется ни на символ.
 const DEV_EVAL = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : '';
 
+// Мост мини-приложения MAX (lib/miniapp/bridge.ts, MAX_BRIDGE_SRC): только для
+// `/map/compact` — слово владельца 27.11 «1 да» (план CHAT_MINIAPPS_PLAN §6.1:
+// «скрипты подключаются только при признаке оболочки»). CSP узкого входа —
+// тот же заголовок страниц плюс один адрес в script-src: собирается в
+// headers() из общего блока, а не копией строки.
+const MAX_BRIDGE_ORIGIN = 'https://st.max.ru';
+const withMaxBridge = (csp) => csp.replace(/script-src ([^;]*);/, (_m, src) => `script-src ${src} ${MAX_BRIDGE_ORIGIN};`);
+
+// Permissions-Policy (аудит 16.11, #3463): что странице и встроенным в неё
+// фреймам позволено просить у устройства. Своему сайту — только то, чем он
+// пользуется: камера (сканер QR на SOS, снимок наблюдения), микрофон (голосовой
+// ввод ИИ-помощника — черновик аудита `microphone=()` его бы сломал),
+// геолокация (карта, SOS, «на маршруте»), датчики ориентации (компас на
+// /planning: deviceorientation в Chrome закрыт accelerometer/gyroscope/
+// magnetometer). Чужим фреймам (вход Telegram, карты) — ничего из этого.
+// Железо, которым сайт не пользуется, закрыто всем. Оплату (payment) не
+// трогаем: приём выключен, а возврат виджета оплаты не должен упереться в
+// забытый запрет. Сторож: tests/unit/permissions-policy.test.ts.
+const PERMISSIONS_POLICY = [
+  'camera=(self)', 'microphone=(self)', 'geolocation=(self)',
+  'accelerometer=(self)', 'gyroscope=(self)', 'magnetometer=(self)',
+  'usb=()', 'serial=()', 'bluetooth=()', 'hid=()', 'midi=()',
+].join(', ');
+
 /**
  * Штампа сборки здесь НЕТ — и это результат замера, а не забывчивость.
  *
@@ -83,10 +107,50 @@ function partnerSiteRedirects() {
   ]);
 }
 
+/**
+ * Снимки партнёров переехали из папки сайта в хранилище (08.11, владелец:
+ * «да и разберись почему грузяться не сразу в s3»; миграция 1406 переписала
+ * адреса в базе). Старый адрес /images/<папка>/… переадресуется на
+ * хранилище: строка, которую миграция не знала, ссылка в старом посте,
+ * фиде или кэше поисковика не останется без снимка. Список — те же папки,
+ * что в 1406 и в tests/unit/partner-photos-in-s3.test.ts.
+ */
+const PARTNER_PHOTO_DIRS = [
+  'fishingkam', 'kutha', 'laguna-prokat', 'mestechko', 'partners', 'shatun',
+  'tours/bystraya-rafting', 'volcanoesland', 'zaporozhets', 'zheltukhin',
+];
+
+function partnerPhotoRedirects() {
+  return PARTNER_PHOTO_DIRS.map((dir) => ({
+    source: `/images/${dir}/:path*`,
+    destination: `/api/images/s3/photos/${dir}/:path*`,
+    permanent: true,
+  }));
+}
+
 const nextConfig = {
   output: 'standalone',
   reactStrictMode: true,
   poweredByHeader: false,
+
+  // Пакеты анимации — через ту же сборку, что код приложения (21.11, экран в
+  // машине). Next понижает до своей цели (Chrome 64, browserslist в проекте
+  // нет) только наш код, а node_modules кладёт в куски как есть. framer-motion
+  // 13 написан с `??`, `?.` и статическими блоками классов, и старый Chrome на
+  // Android куски главной не разбирал: ловушка ошибок поймала ChunkLoadError
+  // «(missing: …/chunks/54449-….js)», человек видел «Страница не догрузилась».
+  // Сборка с этими пакетами тоже даёт куски Chrome 64.
+  //
+  // maplibre-gl сюда не входит намеренно. MapLibre 6 поднимает воркер модулем
+  // (`new Worker(blob, { type: 'module' })`) из public/vendor
+  // (lib/map/maplibre-worker.ts) — старый браузер его не поднимет, сколько ни
+  // понижай главный кусок. Не разобрался кусок — VedarMap ловит отказ импорта
+  // и говорит «Карта не загрузилась.» (components/shared/VedarMap.tsx), экран
+  // при этом живёт. Куски карты грузятся только там, где карта есть.
+  //
+  // Сторож — scripts/check-chunk-syntax.mjs шагом CI после сборки и
+  // tests/unit/chunk-syntax-check.test.ts.
+  transpilePackages: ['framer-motion', 'motion-dom', 'motion-utils'],
 
   // Метаданные — в <head> и для Googlebot. Next 15.5 отдаёт title/canonical/
   // robots стримингом в <body> всем, кроме списка htmlLimitedBots, а в
@@ -95,9 +159,20 @@ const nextConfig = {
   // около 790 из 880 адресов были для него без действующего canonical.
   // Строка ниже — список Next по умолчанию (next/dist/shared/lib/router/utils/
   // html-bots.js) плюс Googlebot, плюс китайские обходчики Bytespider, PetalBot,
-  // YisouSpider и 360Spider (12.10; baiduspider и sogou в списке Next уже были).
+  // YisouSpider и 360Spider (12.10; baiduspider и sogou в списке Next уже были),
+  // плюс ИИ-боты, которых robots.txt приглашает поимённо (аудит 09.11: GPTBot,
+  // ClaudeBot, PerplexityBot и ещё 12 получали title и canonical в <body> на
+  // 40 страницах из 94). Каждый поимённый бот robots.txt обязан быть в этом
+  // списке — сторож tests/unit/robots-public-api.test.ts.
   // Цена — блокирующий рендер для этих ботов.
-  htmlLimitedBots: /Googlebot|[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|Bytespider|PetalBot|YisouSpider|360Spider|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight/i,
+  // 21.11 (Сыщик): обходчики вне списка (seomator, аудиторы, новые ИИ-боты) и
+  // обычный браузер получали title/canonical после </head> на /prepare,
+  // /routes, /weather, планах, летописи и посадочных — общий список ботов
+  // всего не покроет. Теперь метаданные блокирующие для любого UA: <head>
+  // всегда целиком. Цена — head уходит после generateMetadata (у страниц это
+  // один запрос к базе или ноль). Прежний поимённый список — lib/seo/known-bots
+  // (KNOWN_BOTS), его сверяет сторож robots-public-api.
+  htmlLimitedBots: /.*/,
   compress: true,
 
   // Здесь стоял experimental.serverActions.bodySizeLimit = '60mb'. Убрано
@@ -110,6 +185,22 @@ const nextConfig = {
   // и решение об этом принял бы не он, а строка, забытая год назад.
   // Понадобится большой приём — ставить осознанно, вместе с ограничением
   // частоты и проверкой типа, а не заранее «на всякий случай».
+
+  // Тело запроса к /api/* — до 21 МБ: снимок с телефона до 20 МБ
+  // (UPLOAD_PHOTO_MAX_MB, lib/images/upload-limits.ts) и запас на обёртку
+  // формы. Middleware стоит на /api/*, и Next держит копию тела для него —
+  // по умолчанию 10 МБ, а всё сверх них роут молча не получает: форма
+  // обрывается, и снимок 15 МБ получал «Неверный формат запроса» (замер
+  // 07.11 на Next 15.5.27). Прокси Timeweb тело в 60 МБ пропустил (замер с
+  // прода 07.11), так что резал именно Next. Тип проверяется в роутах по
+  // байтам до разбора (lib/images/upload-photo.ts). Общего ограничения
+  // частоты на проде нет: 130 запросов за 11 с с одного адреса прошли без
+  // единого 429 (замер 07.11; лимит middleware живёт только при Upstash).
+  // Число связано с пределом снимка исполнением:
+  // tests/unit/upload-body-limit.test.ts гоняет копирование тела самого Next.
+  experimental: {
+    middlewareClientMaxBodySize: 21 * 1024 * 1024,
+  },
 
   // outputFileTracingRoot removed — may prevent standalone output
 
@@ -130,6 +221,10 @@ const nextConfig = {
     '/api/**': [
       './node_modules/pdfkit/js/data/**',
       './node_modules/pdfkit/js/standard-fonts/**',
+      // Корень НУЦ для /api/cron/gigachat-check. Сам клиент берёт PEM из
+      // lib/gigachat/ca.ts (standalone не теряет строку), файл — сверка
+      // и запасной путь, если его всё же прочитали с диска.
+      './certs/russian_trusted_root_ca_pem.crt',
     ],
   },
 
@@ -173,6 +268,16 @@ const nextConfig = {
     return [
       // Домен партнёра — первым: его адреса не должны дойти до общих правил.
       ...partnerSiteRedirects(),
+      ...partnerPhotoRedirects(),
+      // vedarai.ru/?ask=вопрос → чат Кузьмича с этим вопросом (query
+      // переносится сам). Короткая ссылка для постов и ИИ-ответов: турист
+      // ничего не подключает (путь без MCP, 31.10). Не постоянный — 307.
+      { source: '/', has: [{ type: 'query', key: 'ask' }], destination: '/kuzmich', permanent: false },
+      // Черновые адреса хабов Сыщика (21.11): тексты выложены на существующих
+      // страницах — «какие туры выбрать» блоком на /catalog, гид рыбалки над
+      // витриной /rybalka-na-kamchatke-tury. Дубля страниц нет, адрес не 404.
+      { source: '/kakie-tury-vybrat-na-kamchatke', destination: '/catalog', permanent: true },
+      { source: '/rybalka-na-kamchatke-gde-i-kogda-lovit', destination: '/rybalka-na-kamchatke-tury', permanent: true },
       // ── Канон домена ────────────────────────────────────────────────────
       // tourhab.ru и vedarai.ru отдавали один и тот же сайт. Для поисковика и
       // для ИИ-агента это два разных сайта с одинаковым содержимым: ссылки,
@@ -250,16 +355,72 @@ const nextConfig = {
       },
       { source: '/emergency.html',      destination: '/emergency',                       permanent: true },
       { source: '/fishingkam',          destination: '/operators/kamchatskaya-rybalka',  permanent: true },
+      // Опечатка в имени места: «Нальчева» вместо «Налычева» (#3487, миграция
+      // 1459 сменила имя и адрес по имени). Старый адрес уже в индексе.
+      { source: '/places/termalnye-istochniki-nalcheva', destination: '/places/termalnye-istochniki-nalycheva', permanent: true },
+      // Места с адресом /places/paratunka нет и не было (есть маршрут /routes/paratunka),
+      // а адрес в выдаче Google отдавал 404 (#3566 п.4). Термальная зона Паратунки —
+      // место «Паратунская зона отдыха».
+      { source: '/places/paratunka', destination: '/places/paratunskaya-zona-otdyha', permanent: true },
+      // Пустая карточка «Под Козельский вулкан» скрыта (миграция 1494, #3566 п.1):
+      // её адрес в выдаче ведёт на карточку места — оттуда видны маршруты и туры.
+      { source: '/routes/pod-kozelskij-vulkan-marshrut', destination: '/places/kozelskij', permanent: true },
+      // Журнал просмотров 19–21.11.2026: /vulkan-mutnovskij-zakryt отдавал 404.
+      // Текст «Мутновский закрыт» — апгрейд карточки /places/vulkan-mutnovskij
+      // (slug посадочной не является публичным адресом).
+      { source: '/vulkan-mutnovskij-zakryt', destination: '/places/vulkan-mutnovskij', permanent: true },
+      // Та же выгрузка: /places/vulkan-avachinskiy — 404, канон с «j» на конце.
+      { source: '/places/vulkan-avachinskiy', destination: '/places/vulkan-avachinskij', permanent: true },
+      // Угаданные адреса июня и сентября (аудит 24.11) отдавали 404. Живые
+      // страницы — /plans/…; остальные месяцы уже лежат в корне (/kamchatka-v-oktyabre и т.д.).
+      { source: '/kamchatka-v-iyune', destination: '/plans/kamchatka-v-iyune', permanent: true },
+      { source: '/kamchatka-v-sentyabre', destination: '/plans/kamchatka-v-sentyabre', permanent: true },
+      // Русской страницы /kamchatka-zimoj нет и не было: живой гид —
+      // /zh/kamchatka-zimoj, без языковой пары. Обходчики иногда отбрасывают
+      // префикс /zh/. Постоянный редирект на существующую статью «Зима на Камчатке».
+      { source: '/kamchatka-zimoj', destination: '/articles/zima', permanent: true },
       // Листинг операторов канонический на /operators: после SSR (шаг 3, #460)
       // дубли отдавали идентичный контент и каннибалили бы друг друга в индексе.
       // marketplace-вариант — до общего :path*-правила, чтобы редирект был одним хопом.
       { source: '/marketplace/operators', destination: '/operators',                    permanent: true },
       { source: '/catalog/operators',  destination: '/operators',                      permanent: true },
+      // Список туров живёт на /catalog; /catalog/tours без id — 404. Ссылка
+      // vedarai.ru/marketplace/tours ушла в соцсети 30.10 — один хоп сразу в каталог.
+      { source: '/marketplace/tours',  destination: '/catalog',                        permanent: true },
+      { source: '/catalog/tours',      destination: '/catalog',                        permanent: true },
+      { source: '/tury-na-kamchatku',  destination: '/catalog',                        permanent: true },
       { source: '/marketplace/:path*', destination: '/catalog/:path*',                 permanent: true },
       { source: '/marketplace',        destination: '/catalog',                        permanent: true },
       { source: '/tours',              destination: '/catalog',                        permanent: true },
+      // 30.11: четыре тура «Камчатской рыбалки» сняты с витрины. Точные
+      // правила — выше общего /tours/:slug, иначе короткий адрес уйдёт на
+      // /catalog/tours/<slug> и там останется 404. Семейные — на посадочную
+      // «с детьми», рыболовные — на хаб рыбалки (живого 1:1 нет).
+      { source: '/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/catalog/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/catalog/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/catalog/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/catalog/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
       // ЧПУ туров (30.09): /tours/{адрес или число} — короткая форма карточки.
       { source: '/tours/:slug',        destination: '/catalog/tours/:slug',            permanent: true },
+      // Страниц отдельных сторонних приложений больше нет (07.11, миграция 1396):
+      // пять коротких записей живут одним списком «Приложения в дорогу». Список
+      // переехал с /ai-tools на /prilozheniya (28.11): страница без ИИ, старое
+      // имя осталось от каталога «AI-арсенал». Оба старых адреса ведут на новый
+      // список одним хопом, карточка — не через промежуточный /ai-tools.
+      { source: '/ai-tools',           destination: '/prilozheniya',                   permanent: true },
+      { source: '/ai-tools/:slug',     destination: '/prilozheniya',                   permanent: true },
       { source: '/terms',              destination: '/legal/terms',                    permanent: true },
       { source: '/auth/register',      destination: '/operators/join',                 permanent: false },
       // Перепись страниц 01.10: девять папок в app/ держали по одной строке
@@ -329,7 +490,17 @@ const nextConfig = {
   // короткий адрес по-прежнему afterFiles.
   async rewrites() {
     return {
-      beforeFiles: partnerSiteRewrites(),
+      // Карточка тура с ?date=/?guests= — на динамический двойник
+      // /catalog/tours/:id/request: форма приходит в HTML уже заполненной
+      // (агент без JS видит значения), а голая карточка остаётся в ISR-кэше.
+      beforeFiles: [
+        ...partnerSiteRewrites(),
+        ...['date', 'guests', 'people', 'participants', 'adults'].map((key) => ({
+          source: '/catalog/tours/:id',
+          has: [{ type: 'query', key }],
+          destination: '/catalog/tours/:id/request',
+        })),
+      ],
       afterFiles: [
         { source: '/:slug([a-z0-9][a-z0-9-]+)', destination: '/operators/:slug' },
       ],
@@ -337,7 +508,7 @@ const nextConfig = {
   },
 
   async headers() {
-    return [
+    const rules = [
       // HTML-страницы не должны кэшироваться на CDN/прокси —
       // «статус дня» и персональные данные не должны отдаваться из edge-кэша.
       //
@@ -352,8 +523,18 @@ const nextConfig = {
       // роутах и тоже исключены: иначе прод отвечал бы no-store, а код обещал
       // кэш (та же болезнь, что у sitemap 29.09). Личных данных в них нет.
       // Сторож: tests/unit/openapi-agents.test.ts.
+      //
+      // Навык Ведара для агентов (#3408) — SKILL.md и список навыков в
+      // /.well-known/skills/index.json — тоже ставят «час кэша» сами.
+      // Документ Poppy 1.0 для личных агентов (#3459) — /.well-known/poppy.json,
+      // час кэша в роуте.
+      //
+      // Публичный список туров /api/tours (аудит 16.11, #3463 п. 3): минута
+      // кэша в роуте при успехе, no-store при отказе базы. Ни статуса дня, ни
+      // личных данных в нём нет. Обстановка и вулканы под правилом остаются:
+      // устаревшая тревога хуже лишнего запроса.
       {
-        source: '/((?!_next/static|_next/image|icons|images|favicon|sitemap\\.xml$|robots\\.txt$|llms(?:-zh)?\\.txt$|api/channels/(?:avito|yandex)/feed$|openapi\\.json$|\\.well-known/(?:mcp\\.json|agent-card\\.json|agent\\.json|ai-catalog\\.json|api-catalog)$|api/mcp/server-card$).*)',
+        source: '/((?!_next/static|_next/image|icons|images|favicon|sitemap\\.xml$|robots\\.txt$|llms(?:-zh)?\\.txt$|api/channels/(?:avito|yandex)/feed$|api/tours$|openapi\\.json$|\\.well-known/(?:mcp\\.json|mcp/server-card\\.json|agent-card\\.json|agent\\.json|ai-catalog\\.json|ard\\.json|api-catalog|poppy\\.json|skills/index\\.json)$|api/mcp/server-card$|skills/vedar-kamchatka/SKILL\\.md$).*)',
         headers: [
           { key: 'Cache-Control', value: 'no-store, no-cache, must-revalidate, proxy-revalidate' },
           { key: 'Surrogate-Control', value: 'no-store' },
@@ -365,7 +546,22 @@ const nextConfig = {
       // разрешается относительно запроса. Сторож: tests/unit/openapi-agents.test.ts.
       {
         source: '/',
-        headers: [{ key: 'Link', value: '</.well-known/api-catalog>; rel="api-catalog"' }],
+        headers: [{
+          key: 'Link',
+          value: [
+            '</.well-known/api-catalog>; rel="api-catalog"',
+            '</llms.txt>; rel="describedby"; type="text/plain"',
+            '</llms.txt>; rel="llms"; type="text/plain"',
+            '</openapi.json>; rel="service-desc"; type="application/json"',
+            '</.well-known/mcp.json>; rel="mcp"; type="application/json"',
+          ].join(', '),
+        }],
+      },
+      // llms.txt — заголовком Link на всех страницах, не только на главной
+      // (спецификация разметки Сыщика 21.11, §4.10); у главной он в списке выше.
+      {
+        source: '/:path+',
+        headers: [{ key: 'Link', value: '</llms.txt>; rel="llms"; type="text/plain"' }],
       },
       // Китайский раздел (аудит 15.10, CN-quick): корневой <html lang="ru">
       // общий для всех страниц и не трогается (читать язык из запроса в корне
@@ -391,6 +587,7 @@ const nextConfig = {
         headers: [
           { key: 'X-Frame-Options', value: 'ALLOWALL' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Permissions-Policy', value: PERMISSIONS_POLICY },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Content-Security-Policy', value: `default-src 'self'; script-src 'self' 'unsafe-inline'${DEV_EVAL}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://*.yandex.ru; font-src 'self' data:; frame-ancestors *;` },
         ],
@@ -400,6 +597,7 @@ const nextConfig = {
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Permissions-Policy', value: PERMISSIONS_POLICY },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           // ЗАФИКСИРОВАННЫЙ КОМПРОМИСС (аудит 11.07, P2): 'unsafe-inline' в
           // script-src/style-src оставлен сознательно. Next.js App Router
@@ -408,7 +606,11 @@ const nextConfig = {
           // Честный апгрейд — nonce через middleware (next docs: CSP with nonces),
           // но middleware у нас Edge JWT + rate-limit (§7 CLAUDE.md, не трогать
           // без отдельного решения). Ужесточать только вместе с этим решением.
-          { key: 'Content-Security-Policy', value: `default-src 'self'; script-src 'self' 'unsafe-inline'${DEV_EVAL} https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://unpkg.com https://telegram.org; style-src 'self' 'unsafe-inline' https://*.yandex.ru https://unpkg.com; frame-src 'self' https://oauth.telegram.org; img-src 'self' data: https: blob:; connect-src 'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.md wss://mc.yandex.ru https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile.opentopomap.org https://s3.twcstorage.ru; font-src 'self' data: https://*.yandex.ru; worker-src 'self' blob:; child-src 'self' blob:; media-src 'self' https://s3.twcstorage.ru;` },
+          // Метрика / Вебвизор (офиц. CSP: https://yandex.ru/support/metrica/ru/code/install-counter-csp):
+          // к уже стоявшему mc.yandex.ru добавлены yastatic.net, mc.yandex.com,
+          // mc.webvisor.com / mc.webvisor.org и blob: во frame-src/child-src.
+          // Региональные зоны не добавляем. img-src https: уже покрывает /watch/.
+          { key: 'Content-Security-Policy', value: `default-src 'self'; script-src 'self' 'unsafe-inline'${DEV_EVAL} https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net https://telegram.org; style-src 'self' 'unsafe-inline' https://*.yandex.ru; frame-src 'self' blob: https://oauth.telegram.org https://web.telegram.org https://t.me https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org; img-src 'self' data: https: blob:; connect-src 'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.opentopomap.org https://*.tile.opentopomap.org https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org; font-src 'self' data: https://*.yandex.ru; worker-src 'self' blob:; child-src 'self' blob: https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org; media-src 'self' https://s3.twcstorage.ru;` },
           // worker-src (01.09): MapLibre GL поднимает воркеры из blob:-URL
           // собственного бандла. Без явного worker-src браузер берёт
           // default-src 'self' и запрещает blob: — воркера нет, тайлы не
@@ -421,17 +623,25 @@ const nextConfig = {
           // (lib/media/video-manifest). Без явного media-src браузер берёт
           // default-src 'self' и не играет ролик с чужого хоста — тихо,
           // чёрным кадром. Обложки — картинки, им хватает img-src https:.
-          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+          // Без «preload» (#3463, слово владельца 19.11 «убрать слово»): домен в
+          // список предзагрузки браузеров не подан, и заголовок не должен
+          // обещать того, чего нет. Подать — отдельное решение: выход из
+          // списка занимает месяцы.
+          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
         ],
       },
       // Контентные фото меняются только новым файлом (нарезка — коммитом),
       // поэтому кэшируем надолго: повторный визит с поля не должен тянуть
       // те же мегабайты. По умолчанию Next отдаёт public/ вообще без
       // Cache-Control — каждый заход платил полную цену.
+      // С 20.11 (#3564, PageSpeed) — год и immutable: в истории репозитория
+      // ни один файл public/images не менялся на месте, только добавлялся.
+      // Другой кадр — новое имя файла; заменить снимок под старым именем
+      // нельзя: у вернувшегося посетителя год стоял бы прежний.
       {
         source: '/images/:path*',
         headers: [
-          { key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' },
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
         ],
       },
       // Кабинет закрыт от индекса целиком, кроме посадочной «Рыбалка»
@@ -455,15 +665,26 @@ const nextConfig = {
         ],
       },
       // Публичный MCP (/api/mcp и его server-card) — витрина для ИИ-каталогов
-      // и поисковиков, noindex с него снят. Остальное /api, включая
+      // и поисковиков, noindex с него снят. Фото (/api/images/…, /api/photos/…) — без
+      // noindex (аудит 09.11): это og:image и снимки страниц, а noindex на
+      // картинке убирает её из поиска по картинкам. Остальное /api, включая
       // /api/mcp/partner, по-прежнему закрыто.
       {
-        source: '/api/:path((?!mcp(?:/server-card)?$).*)',
+        source: '/api/:path((?!mcp(?:/server-card)?$|images/|photos/).*)',
         headers: [
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         ],
       },
     ];
+    // Узкий вход карты для мини-приложения MAX: CSP страниц плюс мост MAX в
+    // script-src. Правило стоит ПОСЛЕ общего: из двух совпавших правил с
+    // одним заголовком Next берёт последнее.
+    const pageCsp = rules
+      .find((r) => r.source === '/:path((?!widget/).*)')
+      ?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
+    if (!pageCsp) throw new Error('next.config.js: CSP страниц не найдена — узкому входу карты не из чего собрать свою');
+    rules.push({ source: '/map/compact', headers: [{ key: 'Content-Security-Policy', value: withMaxBridge(pageCsp) }] });
+    return rules;
   },
 }
 

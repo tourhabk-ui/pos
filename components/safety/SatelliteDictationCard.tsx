@@ -106,12 +106,14 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px', gap: '8px' }}>
           {/* Тип ситуации */}
           <div>
-            <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <label htmlFor="sos-situation" style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               Ситуация
             </label>
             <select
+              id="sos-situation"
               value={situation}
               onChange={e => setSituation(e.target.value)}
+              className="text-[13px]"
               style={{
                 width: '100%',
                 padding: '7px 10px',
@@ -119,7 +121,6 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
                 border: '1px solid rgba(255,255,255,0.12)',
                 background: 'rgba(255,255,255,0.06)',
                 color: '#fff',
-                fontSize: '13px',
                 outline: 'none',
               }}
             >
@@ -131,16 +132,18 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
 
           {/* Кол-во людей */}
           <div>
-            <label style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <label htmlFor="sos-count" style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', display: 'block', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               Чел.
             </label>
             <input
+              id="sos-count"
               type="number"
               min={1}
               max={99}
               value={count}
               onChange={e => setCount(e.target.value)}
               placeholder="4"
+              className="text-[13px]"
               style={{
                 width: '100%',
                 padding: '7px 10px',
@@ -148,7 +151,6 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
                 border: '1px solid rgba(255,255,255,0.12)',
                 background: 'rgba(255,255,255,0.06)',
                 color: '#fff',
-                fontSize: '13px',
                 outline: 'none',
               }}
             />
@@ -165,6 +167,7 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
             value={condition}
             onChange={e => setCondition(e.target.value)}
             placeholder="Переломаны лыжи, спуститься не можем"
+            className="text-[13px]"
             style={{
               width: '100%',
               padding: '7px 10px',
@@ -172,7 +175,6 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
               border: '1px solid rgba(255,255,255,0.12)',
               background: 'rgba(255,255,255,0.06)',
               color: '#fff',
-              fontSize: '13px',
               outline: 'none',
             }}
           />
@@ -188,6 +190,7 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
             value={phone}
             onChange={e => setPhone(e.target.value)}
             placeholder="+7..."
+            className="text-[13px]"
             style={{
               width: '100%',
               padding: '7px 10px',
@@ -195,7 +198,6 @@ export function SatelliteDictationCard({ coords, touristName, touristPhone }: Pr
               border: '1px solid rgba(255,255,255,0.12)',
               background: 'rgba(255,255,255,0.06)',
               color: '#fff',
-              fontSize: '13px',
               outline: 'none',
             }}
           />

@@ -12,11 +12,15 @@
  *
  * ПД (контактное лицо, телефон) уходят только в MAX через sendPdAlert;
  * в Telegram — заглушка без ПД.
+ *
+ * 01.12: страница /partner — для знакомых партнёров по ссылке владельца
+ * (noindex, без sitemap). Edge пускает анонима только на POST
+ * (lib/auth/public-api-routes). Сторож: tests/unit/partner-apply-page.test.tsx.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { query } from '@/lib/database';
-import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
+import { createRateLimiter, getTrustedClientIp, getTrustedClientIpOrNull } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -25,7 +29,6 @@ import { BUSINESS_TYPES, BUSINESS_TYPE_KEYS } from '@/lib/partners/application';
 export const dynamic = 'force-dynamic';
 
 const limiter = createRateLimiter({ windowMs: 10 * 60_000, max: 3 });
-
 
 const Schema = z.object({
   company: z.string().trim().min(2, 'Укажите название').max(200),
@@ -69,7 +72,8 @@ export async function POST(req: NextRequest) {
     wants: d.wants ?? null,
     utm,
     test: isTest,
-    pd_consent: buildConsentRecord(true, ip, 'partner-form', 'partner-apply'),
+    // Для записи согласия — настоящий адрес или «неизвестен», не запасной ключ лимита.
+    pd_consent: buildConsentRecord(true, getTrustedClientIpOrNull(req.headers), 'partner-form', 'partner-apply'),
   };
 
   let id: string;

@@ -17,7 +17,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { publicTourSql } from '@/lib/tours/public-visibility';
+import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { parseTourParam } from '@/lib/tours/tour-url';
 import { tourClips, type TourClip } from '@/lib/tours/tour-clips';
 import { publicReviewerName } from '@/lib/reviews/public-name';
@@ -26,6 +26,8 @@ import { publicReviewerName } from '@/lib/reviews/public-name';
  *  если миграция 809 ещё не применилась — карточка это переживает. */
 export interface TourCardRow {
   id: number;
+  /** Последняя правка записи (operator_tours.updated_at); null — даты нет. */
+  updated_at?: string | Date | null;
   /** Адрес карточки (ЧПУ, миграция 1114). NULL — только по числу. */
   slug: string | null;
   title: string;
@@ -52,6 +54,8 @@ export interface TourCardRow {
   photos: string[] | null;
   max_participants: number;
   min_participants: number | null;
+  /** Группа тура не ограничена (1342). Не прочитано (старая схема) — нет поля, читается как FALSE. */
+  group_size_unlimited?: boolean | null;
   duration_hours: string | null;
   duration_type: string | null;
   multi_day_count: number | null;
@@ -98,6 +102,8 @@ export interface TourCardRow {
    */
   operator_slug: string | null;
   operator_public: boolean | null;
+  /** `partners.gallery_credits` — адрес снимка → автор; подпись на карточке (lib/tours/photo-credits). */
+  operator_photo_credits?: unknown;
   /**
    * Кто продавец по закону — `partners.legal_info` (companyName, inn, ogrn)
    * (02.10, ЗоЗПП ст. 12 п. 2.1: владелец агрегатора обязан
@@ -114,6 +120,12 @@ export interface TourCardRow {
    * платформы: без маршрута контуру не на что опереться.
    */
   route_id: string | null;
+  /**
+   * Главное место тура — `operator_tours.main_place_id` (1286, 1344). По нему
+   * карточка говорит «к месту ещё N предложений» (слово владельца 29.10).
+   * NULL — связь не записана, и строки нет.
+   */
+  main_place_id?: string | null;
 }
 
 /**
@@ -159,7 +171,7 @@ export interface TourCardReview {
 }
 
 /** Колонки, добавленные миграциями 809 и 1194 — их может не быть, если миграция отстала. */
-const OPTIONAL_COLUMNS = 'ot.program, ot.safety_notes, ot.video_clips,';
+const OPTIONAL_COLUMNS = 'ot.program, ot.safety_notes, ot.video_clips, ot.group_size_unlimited,';
 
 function buildSql(withOptional: boolean): string {
   return `
@@ -182,12 +194,18 @@ function buildSql(withOptional: boolean): string {
       ot.weather_dependent,
       ot.rating, ot.review_count,
       ot.route_id,
+      ot.main_place_id,
+      -- Последняя правка записи тура — dateModified и видимая дата (аудит 20.11).
+      ot.updated_at,
       ${withOptional ? OPTIONAL_COLUMNS : ''}
       p.name AS operator_name, p.id AS operator_id,
       p.logo_image AS operator_logo,
       p.contacts AS operator_contacts,
       p.is_verified AS operator_verified,
       p.slug AS operator_slug, p.is_public AS operator_public,
+      -- Подписи снимков (адрес → автор) — та же карта, что у страниц
+      -- перевозчика и прокатчика (1319); тур берёт подпись по адресу кадра.
+      p.gallery_credits AS operator_photo_credits,
       -- Наименование юрлица — только legal_info.companyName (форма регистрации
       -- партнёра). partners.company_name НЕ подходит: триггер 052 держит его
       -- равным витринному name, и «исполнителем» стала бы вывеска, а не юрлицо.
@@ -205,7 +223,7 @@ function buildSql(withOptional: boolean): string {
       -- партнёры, несезонные окна), is_active при этом часто остаётся true.
       -- Условие жило здесь копией, а три публичных роута /api/tours его не
       -- знали вовсе — теперь оно одно (lib/tours/public-visibility.ts).
-      AND ${publicTourSql('ot')}
+      AND ${tourOpenByLinkSql('ot')}
   `;
 }
 
@@ -224,7 +242,7 @@ function isUndefinedColumn(e: unknown): boolean {
 export async function getTourIdBySlug(slug: string): Promise<number | null> {
   try {
     const { rows } = await pool.query<{ id: number }>(
-      `SELECT id FROM operator_tours WHERE slug = $1 AND ${publicTourSql('')} LIMIT 1`,
+      `SELECT id FROM operator_tours WHERE slug = $1 AND ${tourOpenByLinkSql('')} LIMIT 1`,
       [slug],
     );
     return rows[0] ? Number(rows[0].id) : null;

@@ -14,29 +14,58 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { KUZMICH_ANSWER_ACTION, KUZMICH_ANSWER_CEILING_MS } from '@/lib/kuzmich/answer-ceiling';
+import { KUZMICH_ANSWER_ACTION, KUZMICH_ANSWER_CEILING_MS, type LoopTokens } from '@/lib/kuzmich/answer-ceiling';
+import { stallMetadata, type LoopStall } from '@/lib/kuzmich/loop-stall';
 
 /** Где прозвучал ответ. */
 export type AnswerSurface = 'web' | 'web-stream' | 'telegram' | 'max' | 'widget' | 'a2a' | 'other';
 
 /**
  * Каким путём произведён ответ: цикл инструментов, запасной водопад после
- * него, агент брони веб-чата, одиночный вызов модели (виджет, запасной путь
- * веб-чата).
+ * него, одиночный вызов модели (виджет, запасной путь веб-чата).
+ *
+ * Пути `sdk` (агент брони веб-чата) с 07.11 нет: ветка снята (аудит
+ * планировщика, K5). Старые строки журнала с ним перепись
+ * (kuzmich-load-census) читает строкой и показывает как есть.
  */
-export type AnswerPath = 'tools' | 'waterfall' | 'sdk' | 'single';
+export type AnswerPath = 'tools' | 'waterfall' | 'single';
 
 export interface KuzmichAnswerRecord {
   surface: AnswerSurface;
   /** От входа в цикл (или в вызов модели там, где цикла нет) до готового ответа, мс. */
   elapsedMs: number;
-  /** Ходы модели. null — путь их не считает (агент брони), «не записано» ≠ 0. */
+  /** Ходы модели. null — путь их не считает, «не записано» ≠ 0. */
   turns: number | null;
   /** Раунды инструментов. null — как у `turns`. */
   toolRounds: number | null;
   path: AnswerPath | null;
   provider: string | null;
   ceilingHit: boolean;
+  /**
+   * Расход ходов цикла (шаг 0 разбора 29.10). null/нет — цикл модели не звал
+   * или путь его не считает: ключей в замере нет, и перепись не примет это
+   * за ноль.
+   */
+  tokens?: LoopTokens | null;
+  /**
+   * Признаки застревания цикла (lib/kuzmich/loop-stall). null/нет — цикл не
+   * ходил: ключей в замере нет, линза застреваний такой ответ не считает.
+   */
+  stall?: LoopStall | null;
+}
+
+/** Числа расхода для metadata замера — только числа, без слов реплик (pd-guard). */
+function tokenMetadata(t: LoopTokens | null | undefined): Record<string, number | null> {
+  if (!t) return {};
+  return {
+    input_tokens: t.inputTokens,
+    max_call_input_tokens: t.maxCallInputTokens,
+    completion_tokens: t.completionTokens,
+    // Ни один ход кэш не назвал — «не знаю», а не «кэша не было».
+    cache_read_tokens: t.cacheReportedCalls > 0 ? t.cacheReadTokens : null,
+    usage_calls: t.reportedCalls,
+    usage_unreported_calls: t.unreportedCalls,
+  };
 }
 
 export const RECORD_KUZMICH_ANSWER_SQL =
@@ -60,6 +89,8 @@ export async function recordKuzmichAnswer(rec: KuzmichAnswerRecord): Promise<voi
         path: rec.path,
         ceiling_hit: rec.ceilingHit,
         ceiling_ms: KUZMICH_ANSWER_CEILING_MS,
+        ...tokenMetadata(rec.tokens),
+        ...stallMetadata(rec.stall),
       }),
     ]);
   } catch (err) {

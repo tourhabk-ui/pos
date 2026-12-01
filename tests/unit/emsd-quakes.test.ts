@@ -304,7 +304,7 @@ describe('сверка — во ВСЕХ путях записи землетр�
     const route = readFileSync(join(process.cwd(), 'app/api/cron/safety-ingest/route.ts'), 'utf-8');
     const fetchAt = route.indexOf('fetchEmsdPage(EMSD_QUAKES_URL)');
     const ingestAt = route.indexOf('ingestEmsdQuakes(');
-    const allAt = route.indexOf('ingestAll(),');
+    const allAt = route.indexOf('ingestAll()),'); // обёрнут в tracked() (03.11)
     expect(fetchAt).toBeGreaterThan(0);
     expect(allAt).toBeGreaterThan(0);
     expect(ingestAt, 'запись emsd стоит внутри того же Promise.all, что и USGS').toBeGreaterThan(fetchAt);
@@ -347,6 +347,44 @@ describe('saveQuakeOnce', () => {
     });
     expect(await saveQuakeOnce(quake)).toBe('same_quake');
     expect(inserts).toBe(0);
+  });
+
+  // 01.12: «сверить не смогли» читалось как «тот же толчок» — 'unknown' тоже
+  // строка, и событие без координат (или при отказе БД на сверке) не писалось.
+  it('толчок без координат — сверить нельзя, и он записывается', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/INSERT INTO external_alerts/.test(sql)) { inserts++; return { rows: [{ id: 1 }], rowCount: 1 }; }
+      return { rows: [], rowCount: 0 };
+    });
+    // Глубина есть (бюллетень EQKam без строки «Координаты:», но с «Глубина (КМ):»):
+    // иначе проверка ниже не может покраснеть.
+    expect(await saveQuakeOnce({ ...quake, lat: undefined, lng: undefined, depth_km: 120 })).toBe('inserted');
+    expect(inserts).toBe(1);
+    const depthUpdates = queryMock.mock.calls.filter((c) => String(c[0]).includes('SET depth_km'));
+    expect(depthUpdates, 'глубину дописывали несуществующей записи').toEqual([]);
+  });
+
+  it('толчок без магнитуды — сверить нельзя, и он записывается', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/INSERT INTO external_alerts/.test(sql)) { inserts++; return { rows: [{ id: 1 }], rowCount: 1 }; }
+      return { rows: [], rowCount: 0 };
+    });
+    expect(await saveQuakeOnce({ ...quake, magnitude: undefined })).toBe('inserted');
+    expect(inserts).toBe(1);
+  });
+
+  it('сверка упала на базе — толчок всё равно записывается', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/lat::float8 AS lat/.test(sql)) throw new Error('connection refused');
+      if (/INSERT INTO external_alerts/.test(sql)) { inserts++; return { rows: [{ id: 1 }], rowCount: 1 }; }
+      return { rows: [], rowCount: 0 };
+    });
+    expect(await saveQuakeOnce(quake)).toBe('inserted');
+    expect(inserts).toBe(1);
+    // Отказ сверки не глохнет: имя проверки в журнале.
+    expect(err.mock.calls.some((c) => String(c[0]).includes('findSameQuake'))).toBe(true);
+    err.mockRestore();
   });
 
   it('не землетрясение — физическая сверка не спрашивается', async () => {

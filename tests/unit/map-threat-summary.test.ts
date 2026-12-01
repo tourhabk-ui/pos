@@ -52,14 +52,13 @@ describe('плашка на карте', () => {
   const map = read('app/map/_MapPageClient.tsx');
 
   it('подключена на /map и берёт общий источник', () => {
-    expect(map).toMatch(/<MapThreatChip \/>/);
+    expect(map).toMatch(/<MapThreatChip defaultOpen=\{openSafety\} \/>/);
     expect(chip).toMatch(/fetch\('\/api\/public\/safety-status'\)/);
     expect(chip).toMatch(/mapThreatSummary\(/);
   });
 
-  it('недоступный источник не затирает известный ответ в кеше', () => {
-    expect(chip).toMatch(/if \(j\.data\.unavailable !== true\) writeCache\(j\.data\)/);
-  });
+  // «Недоступный источник не затирает известный ответ в кеше» — с 10.11
+  // рендером, а не строкой исходника: tests/unit/map-threat-panel.test.tsx.
 
   it('стекло по §2: тёмное, тревога — кромкой предупреждения', () => {
     // Плотное — с 14.10 (текст над светлой картой, Lighthouse прогон 14);

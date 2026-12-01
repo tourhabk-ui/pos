@@ -39,6 +39,11 @@ export interface StayRequestMessage {
   /** Цена за сутки от и до — как записана у объекта; null — не названа. */
   priceFrom: number | null;
   priceTo: number | null;
+  /**
+   * Строки машинного перевода комментария гостя (lib/requests/foreign-text,
+   * 13.11) — когда он не по-русски. Только в текст с ПД, как сам комментарий.
+   */
+  translation?: readonly string[];
 }
 
 /** 'YYYY-MM-DD' → 'DD.MM.YYYY'. */
@@ -88,8 +93,12 @@ export function stayRequestTexts(m: StayRequestMessage): { text: string; ownerSt
     `Гость: ${escapeHtml(m.guestName)}`,
     `Телефон: ${escapeHtml(m.guestPhone)}`,
     m.comment ? `Комментарий: ${escapeHtml(m.comment)}` : null,
+    ...(m.translation ?? []).map((l) => escapeHtml(l)),
   ].filter(Boolean) as string[];
-  const tail = 'Свяжитесь с гостем напрямую: даты и цену подтверждаете вы. Платформа оплату не принимает.';
+  // Под этим сообщением в MAX — три кнопки ответа (lib/stay/owner-answer,
+  // 30.10) и «Ответить гостю» (1349). Слова — для хозяина, который с
+  // мессенджером на «вы»: одно нажатие, и больше ничего.
+  const tail = 'Нажмите одну кнопку ниже: «Свободно, беру», «Занято» или «Позвоню сам» — гость сразу получит ваш ответ. Можно и написать гостю кнопкой «Ответить гостю» или позвонить: даты и цену подтверждаете вы. Платформа оплату не принимает.';
   return {
     text: [...common, ...contacts, '', tail].join('\n'),
     ownerStub: [

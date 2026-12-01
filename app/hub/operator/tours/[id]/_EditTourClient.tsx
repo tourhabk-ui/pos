@@ -1,5 +1,6 @@
 'use client';
 
+import { isImeKeyEvent } from '@/lib/ui/ime';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { formatDateOnly } from '@/lib/dates/date-only';
@@ -9,8 +10,16 @@ import {
   CalendarDays,
 } from 'lucide-react';
 import { readApiResponse } from '@/lib/http/api-response';
-import MainPlacePicker, { type MainPlaceValue, type MainPlaceSource } from '@/components/operator/Tours/MainPlacePicker';
+import { TourModerationStatus, type TourModerationView } from '@/components/tours/TourModerationStatus';
+import MainPlacePicker, { asMainPlaceSource, type MainPlaceValue } from '@/components/operator/Tours/MainPlacePicker';
 import TourDateAdd from '@/components/operator/Tours/TourDateAdd';
+import TourScheduleKind, { type ScheduleKindValue } from '@/components/operator/Tours/TourScheduleKind';
+import TourClosedDays from '@/components/operator/Tours/TourClosedDays';
+import { scheduleKindOf } from '@/lib/tours/schedule-kind';
+import {
+  TourProgramSection, TourSafetySection, TourVideosSection, PhotoCreditField, TouristViewLink,
+  operatorExtrasOf, operatorExtrasBody, operatorExtrasGaps, photoCaption, type OperatorTourExtras,
+} from '@/components/operator/Tours/TourExtras';
 
 // ─── Типы ───────────────────────────────────────────────────────────────────
 
@@ -35,6 +44,7 @@ interface TourData {
   season_start: string | null;
   season_end: string | null;
   seasonal_only: boolean;
+  schedule_kind?: string | null;
   difficulty: string | null;
   weather_dependent: boolean;
   is_active: boolean;
@@ -53,7 +63,19 @@ interface TourData {
   main_place_id?: string | null;
   main_place_name?: string | null;
   main_place_source?: string | null;
+  /** Программа дня, правила, клипы (с адресами превью) — как у формы гида (08.11). */
+  program?: unknown;
+  safety_notes?: unknown;
+  video_clips?: unknown;
+  /** Подписи снимков из карты партнёра (адрес → автор). */
+  photo_credits?: { [url: string]: string };
+  /** Видит ли тур турист — ответ шлюза каталога. */
+  on_storefront?: boolean | null;
+  /** Проверка администратором: статус и что ждёт (этап 4 плана готовности, 23.11). */
+  moderation?: TourModerationView & { direct?: boolean };
 }
+
+const NO_EXTRAS: OperatorTourExtras = { program: [], safety_notes: '', video_clips: [], photo_credit: '' };
 
 // ─── Константы ──────────────────────────────────────────────────────────────
 
@@ -84,6 +106,16 @@ export default function EditTourClient() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // Таймер, гасящий «Сохранено». Снимается при закрытии формы: иначе он
+  // срабатывает в уже закрытой форме (и в тестах — после снятия окружения).
+  const successTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (successTimer.current) clearTimeout(successTimer.current);
+  }, []);
+  // Что сказать после сохранения, когда правка ушла на проверку, а не на сайт.
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [statusBusy, setStatusBusy] = useState(false);
 
   // Форм-стейт
   const [form, setForm] = useState({
@@ -106,6 +138,7 @@ export default function EditTourClient() {
     season_start: '',
     season_end: '',
     seasonal_only: false,
+    schedule_kind: '' as ScheduleKindValue,
     difficulty: '',
     weather_dependent: true,
     is_active: true,
@@ -121,6 +154,10 @@ export default function EditTourClient() {
   // Главное место тура — выбор из справочника (аудит 15.10, TOUR-PLACE).
   const [mainPlace, setMainPlace] = useState<MainPlaceValue | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
+  // Программа, правила, видео, подпись снимков: что загружено и что сейчас.
+  // В правку уходит только изменённое (components/operator/Tours/TourExtras).
+  const [extras, setExtras] = useState<OperatorTourExtras>(NO_EXTRAS);
+  const [extrasLoaded, setExtrasLoaded] = useState<OperatorTourExtras>(NO_EXTRAS);
   const [newPhotoUrl, setNewPhotoUrl] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -128,15 +165,25 @@ export default function EditTourClient() {
   // Availability
   interface AvailSlot { id: string; date: string; available_slots: number; booked_slots: number; base_price_override: number | null }
   const [avail, setAvail] = useState<AvailSlot[]>([]);
+  // Закрытые оператором дни; null — не прочитались (§4.0).
+  const [closedDays, setClosedDays] = useState<string[] | null>([]);
   const [availLoading, setAvailLoading] = useState(false);
 
   const loadAvail = useCallback(async () => {
     setAvailLoading(true);
     try {
       const res = await fetch(`/api/hub/operator/tours/${tourId}/availability?from=${new Date().toISOString().slice(0,10)}&to=${new Date(Date.now()+365*86400000).toISOString().slice(0,10)}`);
-      const json = await res.json() as { success: boolean; data: AvailSlot[] };
-      if (json.success) setAvail(json.data);
-    } catch { /* ignore */ }
+      const json = await res.json() as { success: boolean; data: AvailSlot[]; closed_days?: string[] | null };
+      if (json.success) {
+        setAvail(json.data);
+        setClosedDays(Array.isArray(json.closed_days) ? json.closed_days : null);
+      } else {
+        setClosedDays(null);
+      }
+    } catch (e) {
+      console.error('[operator/tour-edit] расписание не загрузилось:', e instanceof Error ? e.message : String(e));
+      setClosedDays(null);
+    }
     finally { setAvailLoading(false); }
   }, [tourId]);
 
@@ -175,6 +222,9 @@ export default function EditTourClient() {
         const t: TourData = json.data;
         setTour(t);
         setPhotos(t.photos || []);
+        const x = operatorExtrasOf(t);
+        setExtras(x);
+        setExtrasLoaded(x);
         setMainPlace(t.main_place_id ? { id: t.main_place_id, name: t.main_place_name ?? t.main_place_id } : null);
         setForm({
           title: t.title,
@@ -191,11 +241,14 @@ export default function EditTourClient() {
           max_participants: t.max_participants.toString(),
           min_participants: t.min_participants?.toString() || '',
           duration_hours: t.duration_hours?.toString() || '',
-          duration_type: t.duration_type || 'day',
+          // Не записано — так и показываем: подставленный «Однодневный» ушёл бы
+          // при сохранении правкой, которой владелец не делал.
+          duration_type: t.duration_type ?? '',
           multi_day_count: t.multi_day_count?.toString() || '',
           season_start: t.season_start?.slice(0, 10) || '',
           season_end: t.season_end?.slice(0, 10) || '',
           seasonal_only: t.seasonal_only,
+          schedule_kind: scheduleKindOf(t.schedule_kind) ?? '',
           difficulty: t.difficulty || '',
           weather_dependent: t.weather_dependent,
           is_active: t.is_active,
@@ -215,7 +268,7 @@ export default function EditTourClient() {
       }
     }
     load();
-  }, [tourId]);
+  }, [tourId, reloadKey]);
 
   // Экран «Чего не хватает» ведёт на #якорь секции (lib/operator/blocker-targets).
   // Форма рисуется после загрузки тура, а браузер прокручивает по хэшу в
@@ -236,10 +289,61 @@ export default function EditTourClient() {
     return s.split('\n').map(l => l.trim()).filter(Boolean);
   }
 
-  async function handleSave() {
+  // Администратор ставит и снимает публикацию сам; владелец — через проверку.
+  const publishesDirectly = tour?.moderation?.direct === true;
+
+  /** Снять с публикации — сразу, отдельным запросом: форма публикацию не шлёт. */
+  async function handleUnpublish() {
+    if (!confirm('Снять тур с публикации? Туристы перестанут его видеть сразу. Вернуть на сайт можно будет только через проверку.')) return;
+    setStatusBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/hub/operator/tours/${tourId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_published: false }),
+      });
+      const { data, error: apiError } = await readApiResponse<{ success?: boolean; error?: string }>(res);
+      if (apiError) throw new Error(apiError);
+      if (!data?.success) throw new Error(data?.error || 'Не удалось снять с публикации');
+      setReloadKey((k) => k + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось снять с публикации');
+    } finally {
+      setStatusBusy(false);
+    }
+  }
+
+  /** Отозвать правку или просьбу о публикации, пока её не решили. */
+  async function handleWithdraw() {
+    if (!confirm('Отозвать с проверки? Правка, которая ждёт администратора, будет удалена: в форме останется то, что сейчас на сайте.')) return;
+    setStatusBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/hub/operator/tours/${tourId}/edit`, { method: 'DELETE' });
+      const { data, error: apiError } = await readApiResponse<{ success?: boolean; error?: string }>(res);
+      if (apiError) throw new Error(apiError);
+      if (!data?.success) throw new Error(data?.error || 'Не удалось отозвать');
+      setPendingNotice(null);
+      setReloadKey((k) => k + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось отозвать');
+    } finally {
+      setStatusBusy(false);
+    }
+  }
+
+  async function handleSave(opts: { askPublish?: boolean } = {}) {
+    // Чего не хватает программе, правилам и видео — словами, до отправки.
+    const gaps = operatorExtrasGaps(extras, photos);
+    if (gaps.length > 0) {
+      setError(`Чтобы сохранить, не хватает: ${gaps.join(', ')}.`);
+      return;
+    }
     setSaving(true);
     setError(null);
     setSuccess(false);
+    setPendingNotice(null);
     try {
       const payload: Record<string, unknown> = {
         title: form.title,
@@ -259,10 +363,14 @@ export default function EditTourClient() {
         season_start: form.season_start || null,
         season_end: form.season_end || null,
         seasonal_only: form.seasonal_only,
+        schedule_kind: form.schedule_kind || null,
         difficulty: form.difficulty || null,
         weather_dependent: form.weather_dependent,
         is_active: form.is_active,
-        is_published: form.is_published,
+        // Публикацию форма владельца не шлёт: её ставит одобрение, а снятие —
+        // отдельная кнопка. Иначе форма, открытая до одобрения, при сохранении
+        // сняла бы только что одобренный тур с сайта.
+        ...(publishesDirectly ? { is_published: form.is_published } : opts.askPublish ? { is_published: true } : {}),
         pinned: form.pinned,
         included: parseLines(form.included),
         not_included: parseLines(form.not_included),
@@ -276,6 +384,9 @@ export default function EditTourClient() {
         photos,
         // Роут пишет только перемену и проверяет, что место живое.
         main_place_id: mainPlace?.id ?? null,
+        // Программа, правила, видео — только изменённое; подпись снимков —
+        // когда автор назван.
+        ...operatorExtrasBody(extrasLoaded, extras, photos),
       };
 
       // Незаполненный тип не отправляется вовсе: PATCH частичный, и «поле не
@@ -291,9 +402,11 @@ export default function EditTourClient() {
       });
       // Через общий разбор: пустое тело пятисотки раньше превращалось в
       // «Unexpected end of JSON input» вместо причины отказа.
-      const { data, error: apiError } = await readApiResponse<{ success?: boolean; error?: string }>(res);
+      const { data, error: apiError } = await readApiResponse<{ success?: boolean; error?: string; pending?: { notice?: string } | null }>(res);
       if (apiError) throw new Error(apiError);
       if (!data?.success) throw new Error(data?.error || 'Ошибка сохранения');
+      // Содержание ушло на проверку: «сохранено» без оговорки читалось бы как «на сайте».
+      setPendingNotice(typeof data.pending?.notice === 'string' ? data.pending.notice : null);
       // Сохранённая связь теперь — выбор оператора (или снята): подпись
       // «связано по координатам» больше к ней не относится.
       setTour(prev => prev && ({
@@ -304,8 +417,21 @@ export default function EditTourClient() {
           ? (mainPlace.id === prev.main_place_id ? prev.main_place_source : 'operator')
           : null,
       }));
+      setExtrasLoaded(extras);
       setSuccess(true);
-      setTimeout(() => setSuccess(false), 3000);
+      if (successTimer.current) clearTimeout(successTimer.current);
+      successTimer.current = setTimeout(() => setSuccess(false), 3000);
+      // Подписи снимков и «видит ли турист» после записи — с сервера: их
+      // решает не форма (карта партнёра, шлюз каталога).
+      try {
+        const fresh = await fetch(`/api/hub/operator/tours/${tourId}`);
+        const fj = await fresh.json() as { success?: boolean; data?: TourData };
+        if (!fresh.ok || !fj.success || !fj.data) throw new Error(`HTTP ${fresh.status}`);
+        const d = fj.data;
+        setTour(prev => prev && ({ ...prev, photo_credits: d.photo_credits, on_storefront: d.on_storefront, moderation: d.moderation }));
+      } catch {
+        setError('Сохранено, но подписи фото и видимость для туристов не обновились — обновите страницу');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Ошибка');
     } finally {
@@ -351,13 +477,14 @@ export default function EditTourClient() {
           </button>
           <h1 className="text-lg font-semibold text-[var(--text-primary)]">Редактирование тура</h1>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">#{tour.id} · {tour.title}</p>
+          <div className="mt-1"><TouristViewLink tourId={tour.id} onStorefront={tour.on_storefront} /></div>
         </div>
         <div className="flex gap-2 shrink-0">
           <button onClick={() => router.push('/hub/operator/tours')}
             className="px-4 py-2 text-xs border border-[var(--border)] rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors">
             Отмена
           </button>
-          <button onClick={handleSave} disabled={saving}
+          <button onClick={() => handleSave()} disabled={saving}
             className="flex items-center gap-1.5 px-4 py-2 text-xs bg-[var(--accent)] hover:bg-[var(--accent)]/90 text-white rounded-lg font-medium transition-colors disabled:opacity-50">
             <Save className="w-3.5 h-3.5" />
             {saving ? 'Сохранение...' : 'Сохранить'}
@@ -366,9 +493,14 @@ export default function EditTourClient() {
       </div>
 
       {/* Статус сохранения */}
-      {success && (
+      {success && !pendingNotice && (
         <div className="px-4 py-2 bg-[var(--success)]/10 border border-[var(--success)]/30 rounded-lg text-xs text-[var(--success)]">
           Изменения сохранены
+        </div>
+      )}
+      {pendingNotice && (
+        <div role="status" className="px-4 py-2 bg-[var(--warning)]/10 border border-[var(--warning)]/30 rounded-lg text-xs text-[var(--text-primary)]">
+          {pendingNotice}
         </div>
       )}
       {error && (
@@ -386,11 +518,13 @@ export default function EditTourClient() {
               className="w-4 h-4 accent-[var(--accent)]" />
             <span className="text-sm text-[var(--text-primary)]">Активен</span>
           </label>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={form.is_published} onChange={e => setF('is_published', e.target.checked)}
-              className="w-4 h-4 accent-[var(--accent)]" />
-            <span className="text-sm text-[var(--text-primary)]">Опубликован</span>
-          </label>
+          {publishesDirectly && (
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={form.is_published} onChange={e => setF('is_published', e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]" />
+              <span className="text-sm text-[var(--text-primary)]">Опубликован</span>
+            </label>
+          )}
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={form.pinned} onChange={e => setF('pinned', e.target.checked)}
               className="w-4 h-4 accent-[var(--accent)]" />
@@ -400,6 +534,20 @@ export default function EditTourClient() {
         <p className="text-xs text-[var(--text-muted)]">
           Закреплённые туры идут первыми на вашей странице на Ведаре, в порядке закрепления. Остальные — по началу сезона.
         </p>
+        {tour.moderation && !publishesDirectly && (
+          <TourModerationStatus
+            moderation={tour.moderation}
+            busy={saving || statusBusy}
+            onAskPublish={() => handleSave({ askPublish: true })}
+            onUnpublish={handleUnpublish}
+            onWithdraw={handleWithdraw}
+          />
+        )}
+        {tour.moderation?.direct && tour.moderation.pending && (
+          <p className="text-xs text-[var(--text-muted)]">
+            У владельца тура есть правка на проверке — она в очереди модерации. В этой форме — то, что сейчас на сайте.
+          </p>
+        )}
       </section>
 
       {/* Основное */}
@@ -425,34 +573,37 @@ export default function EditTourClient() {
         {photos.length > 0 ? (
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mb-3">
             {photos.map((photo, idx) => (
-              <div key={idx} className="relative group">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={photo}
-                  alt={`Фото ${idx + 1}`}
-                  className="w-full h-24 object-cover rounded-lg border border-[var(--border)]"
-                  onError={e => { (e.target as HTMLImageElement).style.opacity = '0.3'; }}
-                />
-                <div className="absolute inset-0 bg-black/50 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center gap-1.5">
-                  <button type="button"
-                    onClick={() => setPhotos(p => p.filter((_, i) => i !== idx))}
-                    className="p-1.5 bg-[var(--danger)] rounded-lg text-white hover:bg-[var(--danger)]/80">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                  {idx > 0 && (
+              <div key={idx}>
+                <div className="relative group">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={photo}
+                    alt={`Фото ${idx + 1}`}
+                    className="w-full h-24 object-cover rounded-lg border border-[var(--border)]"
+                    onError={e => { (e.target as HTMLImageElement).style.opacity = '0.3'; }}
+                  />
+                  <div className="absolute inset-0 bg-black/50 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center gap-1.5">
                     <button type="button"
-                      onClick={() => setPhotos(p => { const a=[...p]; [a[idx-1],a[idx]]=[a[idx],a[idx-1]]; return a; })}
-                      className="p-1.5 bg-[var(--bg-card)] rounded-lg text-[var(--text-primary)] text-xs font-bold hover:bg-[var(--bg-hover)]">←</button>
-                  )}
-                  {idx < photos.length - 1 && (
-                    <button type="button"
-                      onClick={() => setPhotos(p => { const a=[...p]; [a[idx],a[idx+1]]=[a[idx+1],a[idx]]; return a; })}
-                      className="p-1.5 bg-[var(--bg-card)] rounded-lg text-[var(--text-primary)] text-xs font-bold hover:bg-[var(--bg-hover)]">→</button>
+                      onClick={() => setPhotos(p => p.filter((_, i) => i !== idx))}
+                      className="p-1.5 bg-[var(--danger)] rounded-lg text-[var(--on-danger)] hover:bg-[var(--danger)]/80">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    {idx > 0 && (
+                      <button type="button"
+                        onClick={() => setPhotos(p => { const a=[...p]; [a[idx-1],a[idx]]=[a[idx],a[idx-1]]; return a; })}
+                        className="p-1.5 bg-[var(--bg-card)] rounded-lg text-[var(--text-primary)] text-xs font-bold hover:bg-[var(--bg-hover)]">←</button>
+                    )}
+                    {idx < photos.length - 1 && (
+                      <button type="button"
+                        onClick={() => setPhotos(p => { const a=[...p]; [a[idx],a[idx+1]]=[a[idx+1],a[idx]]; return a; })}
+                        className="p-1.5 bg-[var(--bg-card)] rounded-lg text-[var(--text-primary)] text-xs font-bold hover:bg-[var(--bg-hover)]">→</button>
+                    )}
+                  </div>
+                  {idx === 0 && (
+                    <span className="absolute top-1 left-1 text-[9px] bg-[var(--accent)] text-white px-1.5 py-0.5 rounded font-medium">Главное</span>
                   )}
                 </div>
-                {idx === 0 && (
-                  <span className="absolute top-1 left-1 text-[9px] bg-[var(--accent)] text-white px-1.5 py-0.5 rounded font-medium">Главное</span>
-                )}
+                <p className="text-[10px] text-[var(--text-muted)] mt-1 truncate">{photoCaption(photo, tour.photo_credits ?? {})}</p>
               </div>
             ))}
           </div>
@@ -489,7 +640,7 @@ export default function EditTourClient() {
             onChange={e => setNewPhotoUrl(e.target.value)}
             placeholder="https://... или /images/tours/photo.jpg"
             onKeyDown={e => {
-              if (e.key === 'Enter' && newPhotoUrl.trim()) {
+              if (!isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && newPhotoUrl.trim()) {
                 e.preventDefault();
                 setPhotos(p => [...p, newPhotoUrl.trim()]);
                 setNewPhotoUrl('');
@@ -508,7 +659,10 @@ export default function EditTourClient() {
           </button>
         </div>
         <p className="text-[10px] text-[var(--text-muted)]">Первое фото — главное на карточке. Hover → удалить или поменять порядок.</p>
+        <PhotoCreditField photos={photos} credits={tour.photo_credits ?? {}} value={extras} onChange={setExtras} />
       </section>
+
+      <TourVideosSection value={extras} onChange={setExtras} />
 
       {/* Категории */}
       <section id="location" className="scroll-mt-20 bg-[var(--bg-card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
@@ -542,7 +696,7 @@ export default function EditTourClient() {
         <MainPlacePicker
           value={mainPlace}
           savedId={tour.main_place_id ?? null}
-          savedSource={(tour.main_place_source === 'coords_equal' || tour.main_place_source === 'operator') ? tour.main_place_source as MainPlaceSource : null}
+          savedSource={asMainPlaceSource(tour.main_place_source)}
           onChange={setMainPlace}
         />
         <div className="grid grid-cols-2 gap-4">
@@ -611,6 +765,7 @@ export default function EditTourClient() {
           <div>
             <label className={lbl}>Тип</label>
             <select className={inp} value={form.duration_type} onChange={e => setF('duration_type', e.target.value)}>
+              <option value="">— не указано —</option>
               <option value="day">Однодневный</option>
               <option value="multi_day">Многодневный</option>
             </select>
@@ -647,6 +802,8 @@ export default function EditTourClient() {
           </div>
         </div>
       </section>
+
+      <TourProgramSection value={extras} onChange={setExtras} />
 
       {/* Состав тура */}
       <section className="bg-[var(--bg-card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
@@ -699,6 +856,8 @@ export default function EditTourClient() {
         </div>
       </section>
 
+      <TourSafetySection value={extras} onChange={setExtras} />
+
       {/* Расписание / доступность */}
       <section id="schedule" className="scroll-mt-20 bg-[var(--bg-card)] border border-[var(--border)] rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
@@ -712,8 +871,19 @@ export default function EditTourClient() {
           </button>
         </div>
 
+        {/* Как тур выезжает (#3476): сохраняется общей кнопкой карточки */}
+        <TourScheduleKind
+          value={form.schedule_kind}
+          onChange={(v) => setF('schedule_kind', v)}
+          seasonStart={form.season_start}
+          seasonEnd={form.season_end}
+        />
+
         {/* Добавить дату — исход «записано, но туристам не видно» назван (TourDateAdd) */}
         <TourDateAdd tourId={String(tourId)} onAdded={loadAvail} onError={setError} />
+
+        {/* Закрыть день — исключение календаря (#3476 шаг 4) */}
+        <TourClosedDays tourId={String(tourId)} closed={closedDays} onChanged={loadAvail} onError={setError} />
 
         {/* Existing slots */}
         {availLoading ? (
@@ -766,7 +936,7 @@ export default function EditTourClient() {
           className="px-5 py-2.5 text-sm border border-[var(--border)] rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors">
           Отмена
         </button>
-        <button onClick={handleSave} disabled={saving}
+        <button onClick={() => handleSave()} disabled={saving}
           className="flex items-center gap-2 px-5 py-2.5 text-sm bg-[var(--accent)] hover:bg-[var(--accent)]/90 text-white rounded-lg font-medium transition-colors disabled:opacity-50">
           <Save className="w-4 h-4" />
           {saving ? 'Сохранение...' : 'Сохранить изменения'}

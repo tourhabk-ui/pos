@@ -13,8 +13,14 @@
  *   - на фразу про даты из незаверенного апдейта, из группы и из чата, чей
  *     партнёр не проверен (в туристский поток она не уходит); из группы —
  *     ответ «даты — в личном диалоге», а не молчание (четвёртый ревью);
- *   - гид, перевозчик, владелец жилья: фраза с «открой» и датой — помощнику
- *     кабинета, как до этапа C, а не готовый отказ (четвёртый ревью);
+ *   - гид команды без своих туров, перевозчик, владелец жилья: фраза с
+ *     «открой» и датой — помощнику кабинета, как до этапа C, а не готовый
+ *     отказ (четвёртый ревью);
+ *   - гид со своими турами (29.10, шаг 8 плана «гид в мессенджере»): тот же
+ *     поток, что у туроператора — фраза доходит до потока, а не до
+ *     помощника; поправка снимает его предложение; нажатие `od:` ищет
+ *     предложение его карточки; каждая ссылка ответа — раздел «Свои туры», а
+ *     не кабинет оператора;
  *   - поправка текстом (отказ, вопрос) и «отмена» снимают действующее
  *     предложение чата: старая кнопка «Открыть» больше не пишет; поправка,
  *     ушедшая помощнику («нет, 4 места», «4», «не тот тур»), — тоже, со
@@ -49,13 +55,58 @@ const m = vi.hoisted(() => ({
 vi.mock('@/lib/max/max-fetch', () => ({
   maxBot: () => ({ api: { sendMessageToChat: m.maxSend, sendMessageToUser: m.maxSendUser, answerOnCallback: m.answerCb } }),
 }));
+// Учёт входящих (#3433) — своя таблица, проверен в chat-inbound-seen.test.ts;
+// здесь считаются только записи действий, поэтому повтор решает память процесса.
+vi.mock('@/lib/chat/inbound-seen', () => ({
+  isRepeatedInbound: async (_source: string, _key: string, memoryRepeat: () => boolean) => memoryRepeat(),
+  admitInbound: async (_source: string, _key: string, memoryRepeat: () => boolean) => (memoryRepeat() ? 'repeat' : 'unknown'),
+  markInboundDone: async () => undefined,
+}));
 vi.mock('@/lib/db-pool', () => ({
   pool: {
     query: m.pool,
     connect: async () => ({ query: m.client, release: () => undefined }),
   },
 }));
+// Переписка по заявке (1349, 1350) смотрит базу на каждый текст личного
+// диалога; здесь судятся обращения к базе потока дат, поэтому она подменена:
+// чат ничего не ждёт по заявке. Её путь — tests/integration/request-chat.pg.test.ts.
+vi.mock('@/lib/requests/request-chat-service', () => ({
+  captureChatText: async () => null,
+  armChatWait: async () => ({ text: '', buttons: [] }),
+  bindGuestChat: async () => [],
+}));
+// Ответ туристу в чате Ведара (lib/chat/conversation-reply) — так же: чат ничего не ждёт.
+vi.mock('@/lib/chat/conversation-reply', () => ({
+  captureConvText: async () => null,
+  isConvPayload: (p: string) => p.startsWith('cv:'),
+  pressConv: async () => ({ text: '', buttons: [] }),
+}));
+// Поиск клиента кабинета в чате (30.10) тоже смотрит базу на каждый текст
+// личного диалога партнёра — по той же причине подменён: чат поиск не ждёт.
+// Его путь — tests/unit/chat-cabinet-service.test.ts и chat-cabinet.pg.test.ts.
+vi.mock('@/lib/chat-cabinet/service', async (orig) => ({
+  ...(await orig<typeof import('@/lib/chat-cabinet/service')>()),
+  captureCabinetSearch: async () => null,
+}));
+// Ответ гида на отзыв (этап 2 роли гида, 30.10): ждёт ли чат текст ответа —
+// тоже запрос на каждый текст личного диалога гида. Подменён по той же
+// причине: чат ответа не ждёт. Его путь — tests/unit/guide-chat-role.test.ts
+// и chat-cabinet.pg.test.ts.
+vi.mock('@/lib/guides/chat-role/flow', async (orig) => ({
+  ...(await orig<typeof import('@/lib/guides/chat-role/flow')>()),
+  captureGuideRoleText: async () => null,
+}));
+// Причину отказа брони с 30.10 ждут и у туроператора («Да, как у гида»):
+// проверка ожидания — тоже запрос на каждый текст. Её путь —
+// tests/unit/guide-chat-booking-action.test.ts.
+vi.mock('@/lib/bookings/chat-owner-action', async (orig) => ({
+  ...(await orig<typeof import('@/lib/bookings/chat-owner-action')>()),
+  captureOwnerReason: async () => null,
+}));
 vi.mock('@/lib/kuzmich/core', () => ({
+  // Живого черновика заявки нет: развилка чата судится без него.
+  hasLiveBookingFlow: vi.fn(async () => false),
   processMessage: m.processMessage, cleanupPending: vi.fn(), saveMsg: m.saveMsg, getHistory: vi.fn(async () => []),
 }));
 vi.mock('@/lib/kuzmich/operator-chat', () => ({
@@ -68,11 +119,19 @@ vi.mock('@/lib/tours/availability-open', async (orig) => ({
   openTourDatesTx: m.openTx,
   previewTourDates: m.preview,
 }));
+// Администратор в MAX (23.10) узнаётся раньше чата партнёра; здесь пишет
+// партнёр, не администратор, — база администраторов не участвует.
+vi.mock('@/lib/max/admin-link', () => ({
+  findMaxAdmin: async () => ({ outcome: 'none' }),
+  handleAdminStart: async () => false,
+}));
 vi.mock('@/lib/operators/chat-dates/switch', () => ({
   get CHAT_OPEN_DATES_ENABLED() { return m.switchOn.value; },
 }));
 
 const max = await import('@/app/api/max/kuzmich/route');
+// Тесты шлют одни и те же mid: повтор сообщения отсекается (25.10), память — заново на тест.
+const { clearMaxMessageDedup } = await import('@/lib/max/update-dedup');
 
 const KEY = 'test-webhook-key-chat-dates';
 const CHAT = 4_401;
@@ -82,35 +141,51 @@ const UNVERIFIED = ['http://localhost/api/max/kuzmich', 'http://localhost/api/ma
 const OD_PAYLOADS = [`od:o:${PROPOSAL}`, `od:x:${PROPOSAL}`, `od:t:${PROPOSAL}:1`];
 
 const operator = { partnerId: 'p-op', partnerName: 'Оператор', category: 'operator', crmCategory: 'operator', userId: 'u-op' };
+/** Гид со своими турами (1338): признак `sellsTours` приносит `findPartnerByChat`. */
+const guideSeller = { ...operator, partnerId: 'p-gd', partnerName: 'Гид', category: 'guide', crmCategory: 'guide', userId: 'u-gd', sellsTours: true };
+/** Гид из команды оператора — своих туров нет. */
+const teamGuide = { ...operator, partnerId: 'p-tg', partnerName: 'Гид команды', category: 'guide', crmCategory: 'guide', userId: 'u-tg', sellsTours: false };
+/** Ни одной ссылки в кабинет оператора: гида он не пустит. */
+const expectGuideLinks = (texts: string[]): void => {
+  for (const t of texts) expect(t).not.toMatch(/\/hub\/operator/);
+  expect(texts.some((t) => /https?:\/\/\S+\/hub\/guide\/own/.test(t))).toBe(true);
+};
 
 const post = (url: string, body: unknown) => max.POST(new NextRequest(url, { method: 'POST', body: JSON.stringify(body) }));
 const keyless = (): void => { vi.stubEnv('MAX_WEBHOOK_SECRET', ''); };
 
+/** У каждого нажатия MAX свой callback_id; повтор того же номера отсекается (#3433). */
+let callbackSeq = 0;
 const press = (payload: string, opts: { chatId?: number | null; chatType?: string } = {}) => ({
   update_type: 'message_callback',
   timestamp: 1,
-  callback: { timestamp: 1, callback_id: 'cb-1', payload, user: { user_id: CHAT, name: 'Оператор' } },
+  callback: { timestamp: 1, callback_id: `cb-${++callbackSeq}`, payload, user: { user_id: CHAT, name: 'Оператор' } },
   ...(opts.chatId === null ? {} : {
     message: { recipient: { chat_id: opts.chatId ?? CHAT, chat_type: opts.chatType ?? 'dialog' }, body: { mid: 'm', seq: 1, text: null } },
   }),
 });
+/** Каждое сообщение — своё: одинаковый mid отсёкся бы как повтор доставки. */
+let midSeq = 0;
 const message = (text: string, chatType = 'dialog') => ({
   update_type: 'message_created',
   timestamp: 1,
   message: {
     sender: { user_id: CHAT, name: 'Оператор' },
     recipient: { chat_id: CHAT, chat_type: chatType },
-    body: { mid: 'mid-1', seq: 1, text },
+    body: { mid: `mid-${++midSeq}`, seq: 1, text },
   },
 });
 
 const repliesTo = (chatId: number) => m.maxSend.mock.calls.filter((c) => c[0] === chatId).map((c) => String(c[1]));
 
 /** Ни записи в базу (пулом или клиентом транзакции), ни вызова записи дат. */
+/** Счётчик пользования (chat_cabinet_usage, разбор 02.11) — не запись данных: ни дат, ни заявки. */
+const USAGE = /INSERT INTO chat_cabinet_usage/;
+
 function expectNothingWritten(): void {
   // «FOR UPDATE» — блокировка чтения, не запись.
   const writes = [...m.pool.mock.calls, ...m.client.mock.calls]
-    .filter((c) => /\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i.test(String(c[0])));
+    .filter((c) => /\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i.test(String(c[0])) && !USAGE.test(String(c[0])));
   expect(writes).toEqual([]);
   expect(m.openTx).not.toHaveBeenCalled();
 }
@@ -123,7 +198,7 @@ function retires(): Array<[string, string]> {
 /** Ни записи дат и предложений; снятие прежнего предложения поправкой — можно, это не запись дат. */
 function expectNoDatesWritten(): void {
   const writes = [...m.pool.mock.calls, ...m.client.mock.calls]
-    .filter((c) => /\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i.test(String(c[0])) && !RETIRE.test(String(c[0])));
+    .filter((c) => /\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i.test(String(c[0])) && !RETIRE.test(String(c[0])) && !USAGE.test(String(c[0])));
   expect(writes).toEqual([]);
   expect(m.openTx).not.toHaveBeenCalled();
 }
@@ -131,6 +206,7 @@ function expectNoDatesWritten(): void {
 let errorLog: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
+  clearMaxMessageDedup();
   for (const f of [m.maxSend, m.maxSendUser, m.answerCb, m.pool, m.client, m.processMessage, m.saveMsg, m.findPartner, m.partnerMessage, m.openTx, m.preview]) f.mockReset();
   m.switchOn.value = true;
   m.maxSend.mockResolvedValue({});
@@ -156,13 +232,14 @@ describe('нажатие od: — только заверенное, из диа�
       expect(m.maxSend).not.toHaveBeenCalled();
     });
 
-    it(`${name}: ключа нет — не засчитано, и бот это говорит; партнёр даже не ищется`, async () => {
+    it(`${name}: ключа нет — fail-closed (21.11): ни ответа, партнёр даже не ищется`, async () => {
       keyless();
       for (const url of [...UNVERIFIED, VERIFIED]) {
         m.maxSend.mockClear();
         await post(url, press(payload));
-        expect(repliesTo(CHAT)).toEqual([UNVERIFIED_PRESS_REPLY.dates]);
+        expect(repliesTo(CHAT)).toEqual([]);
       }
+      expect(UNVERIFIED_PRESS_REPLY.dates).toBeTruthy();
       expectNothingWritten();
       expect(m.findPartner).not.toHaveBeenCalled();
     });
@@ -187,6 +264,8 @@ describe('нажатие od: — только заверенное, из диа�
       [{ outcome: 'unavailable' }, /^Не смог проверить нажатие — ничего не изменено/],
       [{ outcome: 'none' }, /^Эта кнопка работает только в чате кабинета оператора/],
       [{ outcome: 'found', partner: { ...operator, category: 'transfer' } }, /^Эта кнопка работает только в чате кабинета оператора/],
+      // Гид команды без своих туров — не продавец: кнопка дат не его.
+      [{ outcome: 'found', partner: teamGuide }, /^Эта кнопка работает только в чате кабинета оператора или гида со своими турами/],
       [{ outcome: 'found', partner: { ...operator, userId: null } }, /только компания с кабинетом/],
     ];
     for (const [lookup, reply] of cases) {
@@ -226,7 +305,9 @@ describe('фраза про даты в чате партнёра', () => {
   it('ключа нет — помощник кабинета и поток дат не запускаются, предложения нет', async () => {
     keyless();
     await post(UNVERIFIED[0]!, message(PHRASE));
-    expect(repliesTo(CHAT)).toEqual([UNVERIFIED_CHAT_REPLY.partner]);
+    // С 21.11 без ключа подписки вебхук fail-closed: ни ответа, ни хода модели.
+    expect(UNVERIFIED_CHAT_REPLY.partner).toBeTruthy();
+    expect(repliesTo(CHAT)).toEqual([]);
     expectNothingWritten();
     expect(m.partnerMessage).not.toHaveBeenCalled();
     expect(m.processMessage).not.toHaveBeenCalled();
@@ -270,11 +351,9 @@ describe('фраза про даты в чате партнёра', () => {
 
   it('вид чата из тела в лог — только узнаваемой формой: перевод строки и чужая запись не проходят (ревью 22.10)', async () => {
     const forged = 'chat\n[max/kuzmich] FAKE: оператор +7 900 000-00-00 подтвердил оплату' + 'x'.repeat(5000);
-    // Без ключа фраза доходит до проверки группы раньше, чем до проверки заверенности.
-    keyless();
-    await post(UNVERIFIED[0]!, message(PHRASE, forged));
-    // С ключом — нажатие кнопки дат из «группы» с тем же видом чата.
-    vi.stubEnv('MAX_WEBHOOK_SECRET', KEY);
+    // Заверенная фраза и нажатие кнопки дат из «группы» с тем же видом чата
+    // (с 21.11 без ключа вебхук fail-closed и до проверки группы не доходит).
+    await post(VERIFIED, message(PHRASE, forged));
     await post(VERIFIED, press(`od:o:${PROPOSAL}`, { chatType: forged }));
     const logged = errorLog.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
     expect(logged).toContain('фраза про даты не из личного диалога (вид чата не узнан)');
@@ -302,13 +381,20 @@ describe('фраза про даты в чате партнёра', () => {
     expect(m.partnerMessage).not.toHaveBeenCalled();
   });
 
-  it('гид, перевозчик, владелец жилья: фраза про даты — помощнику кабинета, как до этапа C, а не отказ «это для туроператора»', async () => {
+  it('гид команды без своих туров, перевозчик, владелец жилья: фраза про даты — помощнику кабинета, как до этапа C, а не отказ «это для туроператора»', async () => {
     const phrases = [PHRASE, 'открой 3 августа, 8 мест', 'открой весь июль без выходных', 'отмена', '8'];
-    for (const category of ['guide', 'transfer', 'stay']) {
+    const partners = [
+      teamGuide,
+      // Старый вызов без признака — не продавец, как до 29.10.
+      { ...operator, category: 'guide', crmCategory: 'guide' },
+      { ...operator, category: 'transfer', crmCategory: 'transfer' },
+      { ...operator, category: 'stay', crmCategory: 'stay' },
+    ];
+    for (const partner of partners) {
       m.partnerMessage.mockClear();
-      m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...operator, category, crmCategory: category } });
+      m.findPartner.mockResolvedValue({ outcome: 'found', partner });
       for (const text of phrases) await post(VERIFIED, message(text));
-      expect(m.partnerMessage.mock.calls.map((c) => (c[0] as { text: string }).text), category).toEqual(phrases);
+      expect(m.partnerMessage.mock.calls.map((c) => (c[0] as { text: string }).text), partner.category).toEqual(phrases);
     }
     expect(m.maxSend).not.toHaveBeenCalled();
     expect(m.pool).not.toHaveBeenCalled();
@@ -328,6 +414,80 @@ describe('фраза про даты в чате партнёра', () => {
     expect(retires()).toEqual([['superseded', String(CHAT)]]);
     expectNoDatesWritten();
     expect(errorLog.mock.calls.some((c) => c.map(String).join(' ').includes('SQLSTATE 57014'))).toBe(true);
+  });
+});
+
+describe('гид со своими турами (29.10): даты словами — тот же поток, ссылки — «Свои туры»', () => {
+  const PHRASE = 'открой субботы июля, 8 мест';
+  /** Запросы к турам партнёра (поток дат читает их перед разбором). */
+  const tourReads = () => m.pool.mock.calls.filter((c) => /FROM operator_tours/.test(String(c[0])));
+  beforeEach(() => { m.findPartner.mockResolvedValue({ outcome: 'found', partner: guideSeller }); });
+
+  it('фраза доходит до потока, а не до помощника: туры читаются по его карточке; нет активных — ответ со ссылкой в «Свои туры»', async () => {
+    await post(VERIFIED, message(PHRASE));
+    expect(m.partnerMessage).not.toHaveBeenCalled();
+    expect(m.processMessage).not.toHaveBeenCalled();
+    expect(tourReads().map((c) => (c[1] as unknown[])[0])).toEqual(['p-gd']);
+    const said = repliesTo(CHAT);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^У вас нет активных туров — открывать даты некуда\. Скрытый тур включает менеджер Ведара\. Ваши туры: /);
+    expectGuideLinks(said);
+    expectNoDatesWritten();
+  });
+
+  it('отказ и вопрос разбора — ссылка в «Свои туры», прежнее предложение снято', async () => {
+    for (const text of ['закрой субботы июля', 'открой июль, 8 мест']) await post(VERIFIED, message(text));
+    const said = repliesTo(CHAT);
+    expect(said).toHaveLength(2);
+    expect(said[0]).toMatch(/^Закрыть даты из чата пока нельзя\. В кабинете: https?:\/\/\S+\/hub\/guide\/own$/);
+    expect(said[1]).toMatch(/^Весь июль/);
+    for (const t of said) expectGuideLinks([t]);
+    expect(retires()).toEqual([['superseded', String(CHAT)], ['superseded', String(CHAT)]]);
+    expect(m.partnerMessage).not.toHaveBeenCalled();
+    expectNoDatesWritten();
+  });
+
+  it('карточка без кабинета — отказ словами гида; туры не читаются, записи нет', async () => {
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...guideSeller, userId: null } });
+    await post(VERIFIED, message(PHRASE));
+    const said = repliesTo(CHAT);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/^Открывать даты из чата может только гид с кабинетом на Ведаре/);
+    expectGuideLinks(said);
+    expect(tourReads()).toEqual([]);
+    expect(m.partnerMessage).not.toHaveBeenCalled();
+    expectNothingWritten();
+  });
+
+  it('из группы — «в личном диалоге», предложения нет', async () => {
+    await post(VERIFIED, message(PHRASE, 'chat'));
+    expect(repliesTo(CHAT)).toEqual([expect.stringMatching(/^Открывать даты словами можно только в личном диалоге со мной/)]);
+    expect(m.partnerMessage).not.toHaveBeenCalled();
+    expectNothingWritten();
+  });
+
+  it('нажатие od: — предложение ищется по карточке гида и его чату; чужое — «не найдено», записи нет', async () => {
+    await post(VERIFIED, press(`od:o:${PROPOSAL}`));
+    expect(repliesTo(CHAT)).toEqual(['Это предложение не найдено в этом чате — ничего не изменено.']);
+    const params = m.client.mock.calls.find((c) => /FOR UPDATE/.test(String(c[0])))?.[1];
+    expect(params).toEqual([PROPOSAL, String(CHAT), 'p-gd']);
+    expectNothingWritten();
+  });
+
+  it('нажатие гида без кабинета — отказ словами гида; выключатель — ссылка в «Свои туры»', async () => {
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...guideSeller, userId: null } });
+    await post(VERIFIED, press(`od:o:${PROPOSAL}`));
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: guideSeller });
+    m.switchOn.value = false;
+    await post(VERIFIED, message(PHRASE));
+    await post(VERIFIED, press(`od:o:${PROPOSAL}`));
+    const said = repliesTo(CHAT);
+    expect(said).toHaveLength(3);
+    expect(said[0]).toMatch(/^Открывать даты из чата может только гид с кабинетом/);
+    expect(said[1]).toMatch(/^Открывать даты из чата сейчас нельзя\. В кабинете: https?:\/\/\S+\/hub\/guide\/own$/);
+    expect(said[2]).toBe(said[1]);
+    for (const t of said) expectGuideLinks([t]);
+    expectNothingWritten();
   });
 });
 
@@ -383,13 +543,27 @@ describe('пятый ревью 22.10: поправка, ушедшая помо
   ];
   /** Ни новой строки предложения, ни записи дат: черновик без мест «4» не заполнил (строк 0), снятие — можно. */
   const expectNoInsertNoOpen = (): void => {
-    const inserts = [...m.pool.mock.calls, ...m.client.mock.calls].filter((c) => /\b(?:INSERT\s+INTO|DELETE\s+FROM)\b/i.test(String(c[0])));
+    const inserts = [...m.pool.mock.calls, ...m.client.mock.calls].filter((c) => /\b(?:INSERT\s+INTO|DELETE\s+FROM)\b/i.test(String(c[0])) && !USAGE.test(String(c[0])));
     expect(inserts).toEqual([]);
     expect(m.openTx).not.toHaveBeenCalled();
   };
   const active = (): void => {
     m.pool.mockImplementation(async (sql: string) => (RETIRE.test(String(sql)) ? { rows: [], rowCount: 1 } : { rows: [], rowCount: 0 }));
   };
+
+  it('план поездки с числом — Кузьмичу туриста, действующее предложение дат снято', async () => {
+    active();
+    await post(VERIFIED, message('спланируй поездку на 5 дней'));
+    expect(retires()).toEqual([['superseded', String(CHAT)]]);
+    expect(repliesTo(CHAT)).toEqual([
+      'Прежнее предложение дат снято — по нему ничего не открыто. Если хотели его поправить, напишите фразу целиком: даты, тур и места.',
+    ]);
+    expect(m.partnerMessage).not.toHaveBeenCalled();
+    expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({
+      text: 'спланируй поездку на 5 дней', mode: 'max',
+    }));
+    expectNoInsertNoOpen();
+  });
 
   it.each(CORRECTIONS)('«%s» при действующем предложении — снято со строкой «напишите фразу целиком», текст — помощнику', async (text) => {
     active();
@@ -438,14 +612,26 @@ describe('пятый ревью 22.10: поправка, ушедшая помо
     expect(m.partnerMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('гид и перевозчик — предложений дат у них нет, снимать нечего', async () => {
+  it('гид команды без своих туров и перевозчик — предложений дат у них нет, снимать нечего', async () => {
     active();
-    for (const category of ['guide', 'transfer']) {
-      m.findPartner.mockResolvedValue({ outcome: 'found', partner: { ...operator, category, crmCategory: category } });
+    for (const partner of [teamGuide, { ...operator, category: 'transfer', crmCategory: 'transfer' }]) {
+      m.findPartner.mockResolvedValue({ outcome: 'found', partner });
       await post(VERIFIED, message('нет, 4 места'));
     }
     expect(retires()).toEqual([]);
     expect(m.maxSend).not.toHaveBeenCalled();
+  });
+
+  it('гид со своими турами — поправка снимает его предложение, как у туроператора; текст — помощнику', async () => {
+    active();
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner: guideSeller });
+    await post(VERIFIED, message('нет, 4 места'));
+    expect(retires()).toEqual([['superseded', String(CHAT)]]);
+    expect(repliesTo(CHAT)).toEqual([
+      'Прежнее предложение дат снято — по нему ничего не открыто. Если хотели его поправить, напишите фразу целиком: даты, тур и места.',
+    ]);
+    expect(m.partnerMessage).toHaveBeenCalledTimes(1);
+    expectNoInsertNoOpen();
   });
 
   it('из группы — не трогается: предложение живёт в личном диалоге', async () => {
@@ -463,7 +649,8 @@ describe('выключатель', () => {
     const said = repliesTo(CHAT);
     expect(said).toHaveLength(2);
     for (const s of said) expect(s).toMatch(/^Открывать даты из чата сейчас нельзя\. В кабинете: https?:\/\/\S+\/hub\/operator\/calendar$/);
-    expect(m.pool).not.toHaveBeenCalled();
+    // Только счётчик пользования (разбор 02.11) — без данных.
+    expect(m.pool.mock.calls.filter((c) => !USAGE.test(String(c[0])))).toEqual([]);
     expect(m.client).not.toHaveBeenCalled();
     expectNothingWritten();
   });
@@ -500,9 +687,10 @@ describe('ревью 22.10: дела помощника кабинета пот�
     // Третий ревью 22.10: клиент в CRM, а не 5 августа на 2 места.
     'Добавь Иванова на 5 августа, 2 места',
   ];
-  const roles: Array<[string, typeof operator]> = [
+  const roles: Array<[string, typeof operator & { sellsTours?: boolean }]> = [
     ['туроператор', operator],
-    ['гид', { ...operator, category: 'guide', crmCategory: 'guide' }],
+    ['гид команды', teamGuide],
+    ['гид со своими турами', guideSeller],
     ['перевозчик', { ...operator, category: 'transfer', crmCategory: 'transfer' }],
   ];
   for (const [role, partner] of roles) {
@@ -516,9 +704,9 @@ describe('ревью 22.10: дела помощника кабинета пот�
       // У туроператора фраза с датой или числом снимает действующее
       // предложение (пятый ревью); новых предложений нет ни у кого.
       const proposalSql = [...m.pool.mock.calls, ...m.client.mock.calls]
-        .filter((c) => /operator_chat_date_proposals/.test(String(c[0])) && !RETIRE.test(String(c[0])));
+        .filter((c) => /operator_chat_date_proposals/.test(String(c[0])) && !RETIRE.test(String(c[0])) && !USAGE.test(String(c[0])));
       expect(proposalSql).toEqual([]);
-      if (partner.category !== 'operator') expect(retires()).toEqual([]);
+      if (partner.category !== 'operator' && partner.sellsTours !== true) expect(retires()).toEqual([]);
       expectNoDatesWritten();
     });
   }

@@ -16,6 +16,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { planDayTourHref } from '@/lib/planner/day-tour-link';
 
 const ROOT = process.cwd();
 const PLANNER = readFileSync(join(ROOT, 'app/planner/_PlannerClient.tsx'), 'utf-8');
@@ -23,8 +24,14 @@ const SHARE_API = readFileSync(join(ROOT, 'app/api/trips/share/[token]/route.ts'
 const SHARE_UI = readFileSync(join(ROOT, 'app/trip/[token]/_TripShareClient.tsx'), 'utf-8');
 
 describe('план ведёт к брони', () => {
-  it('тур дня в планере — ссылка на карточку тура, не на страницу оператора', () => {
-    expect(PLANNER).toMatch(/href=\{tourPath\(topTour\)\}/);
+  it('тур дня в планере — ссылка на карточку тура с формой, не на страницу оператора', () => {
+    // С 07.11 ссылку строит planDayTourHref: карточка тура, #booking, дата
+    // этого дня и вся группа (путь человека: форма открывалась с одним
+    // участником и без даты).
+    expect(PLANNER).toMatch(/planDayTourHref\(topTour,/);
+    expect(planDayTourHref({ id: 5, slug: 'gorely' }, '2027-07-10', 0, 2))
+      .toBe('/catalog/tours/gorely?date=2027-07-10&guests=2#booking');
+    expect(planDayTourHref({ id: '98d0607d-8547-40a3-8b71-e981b59a31df', slug: null }, '2027-07-10', 0, 2)).toBeNull();
     expect(PLANNER).not.toMatch(/href=\{`\/operators\/\$\{topTour\.operator_slug\}`\}/);
   });
 
@@ -36,7 +43,10 @@ describe('план ведёт к брони', () => {
   it('общий резолвер туров: только живые туры, сбой не роняет план', () => {
     const RESOLVER = readFileSync(join(ROOT, 'lib/tours/top-tour-by-activity.ts'), 'utf-8');
     expect(RESOLVER).toMatch(/FROM operator_tours ot/);
-    expect(RESOLVER).toMatch(/ot\.is_active = true AND ot\.is_published = true AND ot\.deleted_at IS NULL/);
+    // Оба отбора (по виду и по номеру) — через шлюз витрины: тур тестового
+    // профиля на страницу плана не попадает (ревью #3703). Поведение —
+    // tests/integration/partner-test-profile.pg.test.ts.
+    expect(RESOLVER.match(/AND \$\{publicTourSql\('ot'\)\}/g)?.length).toBe(2);
     // Сбой подбора не роняет план, но и не глушится: причина — в лог (§4.0).
     expect(RESOLVER).toMatch(/catch \(e\) \{[\s\S]*?console\.error\('\[top-tour-by-activity\]/);
   });

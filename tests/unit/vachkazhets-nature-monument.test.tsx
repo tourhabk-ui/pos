@@ -142,7 +142,7 @@ describe('карточка маршрута: за разрешением не з
   });
 
   it('блок МЧС не называет памятник «природным парком»', () => {
-    render(<MchsRegistrationBlock parkName="Вачкажец" parkSlug="vachkazhets" onOpenForm={() => {}} />);
+    render(<MchsRegistrationBlock parkName="Вачкажец" parkSlug="vachkazhets" formHref="/register?name=%D0%92%D0%B0%D1%87%D0%BA%D0%B0%D0%B6%D0%B5%D1%86" />);
     expect(document.body.textContent).toMatch(/Охраняемая территория:\s*Вачкажец/);
     expect(document.body.textContent).not.toMatch(/Природный парк:/);
   });
@@ -227,7 +227,8 @@ describe('статья «Вачкажец»', () => {
 
   it('страница: главный кадр с автором и лицензией, лента дат, переходы', async () => {
     render(await ChronicleArticlePage({ params: Promise.resolve({ slug: SLUG }) }));
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Вачкажец');
+    // H1 летописи объекта с парком — с хвостом (Сыщик 21.11, T4).
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Вачкажец: история и летопись');
     const img = screen.getByRole('img', { name: article.hero!.alt });
     expect(img.getAttribute('src')).toContain('/api/images/s3/photos/vachkazhets/gora-vachkazhets-zimoj.jpg');
     const figure = img.closest('figure')!;

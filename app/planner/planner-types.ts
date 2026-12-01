@@ -2,8 +2,10 @@
  * Planner types — shared between PlannerClient and extracted components.
  */
 
-import type { StayPrice } from '@/lib/planner/trip-extras';
+import type { StayPrice, LodgingOrder } from '@/lib/planner/trip-extras';
 import type { PlannerRoute } from '@/lib/planner/bg-routes';
+import type { PriceBreakdown } from '@/lib/planner/estimate';
+import type { TourCalendar } from '@/lib/planner/item-status';
 
 export type TransportType = 'walking' | 'jeep' | 'helicopter' | 'boat';
 export type DayType = 'arrival' | 'activity' | 'travel' | 'rest' | 'buffer' | 'departure';
@@ -20,7 +22,7 @@ export interface SelectItem {
 export interface DayPlan {
   day: number;
   type: DayType;
-  zone: 'avachinsky' | 'western' | 'eastern' | 'northern';
+  zone: 'avachinsky' | 'western' | 'eastern' | 'northern' | 'southern';
   title: string;
   description: string;
   activityType: string;
@@ -37,12 +39,20 @@ export interface DayPlan {
    * поездки (lib/trips/trip-schema) это поле не хранит.
    */
   zoneShown?: string | null;
+  /**
+   * День с карты, у маршрута которого вид занятия не записан: сложность,
+   * возраст и цена-ориентир неизвестны, и экран так и говорит (разбор
+   * планера 14.11, экран-3). Только на экране планировщика.
+   */
+  detailsUnknown?: true;
   defaultTransport: TransportType;
   allowedTransports: TransportType[];
   difficulty: 'easy' | 'moderate' | 'hard';
   childFriendly: boolean;
   minChildAge: number;
   dayWarnings: string[];
+  /** Что взять по прогнозу — строка движка (lib/planner/weather-kit, #3394 п.6). */
+  weatherKit?: string;
   /** Род активного дня — производит движок (lib/planner/day-mode). */
   activityMode?: 'operator' | 'self' | 'open';
   /**
@@ -60,6 +70,14 @@ export interface DayPlan {
     durationDays?: number;
     /** Почему цена отличается от заголовочной: «−15%, последние места». */
     priceLabel?: string;
+    /** Ведёт ли тур расписание (движок; lib/planner/item-status). */
+    calendar?: TourCalendar;
+    /** Адрес оператора, нижняя граница группы, зависит ли тур от погоды — от движка. */
+    operatorSlug?: string;
+    /** Адрес карточки тура. Нет — ссылка по числовому id; UUID без адреса не публикуется. */
+    slug?: string | null;
+    minParticipants?: number;
+    weatherDependent?: boolean;
   };
   /** Цена тура за единицу по правилу брони — у первого дня тура (смета, #2304). */
   realPrice?: number;
@@ -67,6 +85,22 @@ export interface DayPlan {
   priceMissing?: string;
   /** Ближайшая свободная дата тура в окне поездки (от движка). */
   availableDate?: string;
+  /**
+   * Места тура на дату дня, время их проверки и «на группу не хватает» — от
+   * движка и перечитки (lib/planner/tour-day-apply); по ним метка пункта
+   * (lib/planner/item-status). Схема сохранённой поездки их не хранит: места
+   * — данные момента.
+   */
+  availability?: 'open' | 'none' | 'unread';
+  availabilityCheckedAt?: string;
+  capacityWarning?: string;
+  slotsRemaining?: number;
+  /**
+   * Ключ карточки на экране планировщика — постоянный, в отличие от номера
+   * дня, который после перестановки меняется (lib/planner/calendar-days).
+   * Схема сохранённой поездки его не хранит.
+   */
+  uiKey?: string;
 }
 
 export interface TripWarning {
@@ -75,12 +109,13 @@ export interface TripWarning {
   message: string;
 }
 
-export interface PriceBreakdown {
-  activities: [number, number];
-  accommodation: [number, number];
-  transport: [number, number];
-  perPersonTotal: [number, number];
-}
+/**
+ * Разбивка цены плана, как её отдаёт движок: сумма цен туров на человека и из
+ * чего она сложена. Ночей, переездов и трансфера в ней нет — их цену называет
+ * исполнитель (слово владельца 14.11 «5 -1»). Экран смету считает сам
+ * (lib/planner/estimate, `estimateGroup`).
+ */
+export type { PriceBreakdown };
 
 export interface Recommendation {
   zones: Array<{ zone: string; score: number; reason: string; crowdScore?: number | null }>;
@@ -127,6 +162,8 @@ export interface TourPreview {
   base_price: string;
   price_unit: string | null;
   operator_slug: string;
+  /** Тур не из зоны дня: в зоне подходящего нет (разбор планера 14.11). */
+  other_zone?: boolean;
 }
 
 export interface ValidationResult {
@@ -185,7 +222,11 @@ export interface CharterOfferView {
 export interface TripExtrasData {
   lodging?:
     | { state: 'no_dates' }
-    | { state: 'checked'; stays: LodgingStayView[]; nightsInTours: number; unzonedCount: number | null };
+    | {
+      state: 'checked'; stays: LodgingStayView[]; nightsInTours: number; unzonedCount: number | null;
+      /** Порядок вариантов (#3394 п.1). Нет поля — ответ сервера старше экрана: прежний порядок. */
+      order?: LodgingOrder;
+    };
   transfer?: ExtrasOutcome<CharterOfferView>;
   car?:
     | { state: 'ok'; items: RentalOfferSummaryView[] }

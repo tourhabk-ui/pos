@@ -22,8 +22,10 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import React from 'react';
 
+const pathState = vi.hoisted(() => ({ pathname: '/catalog' }));
+
 vi.mock('next/navigation', () => ({
-  usePathname: () => '/catalog',
+  usePathname: () => pathState.pathname,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
 }));
 
@@ -35,6 +37,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  pathState.pathname = '/catalog';
 });
 
 function parts(overPhoto?: boolean) {
@@ -63,22 +66,24 @@ describe('цвет шапки', () => {
 
   // Приёмка П6 (24.09): SOS карточки тура переехала из героя в шапку и поверх
   // фото стала красным текстом на 8%-подкраске — §2 требует непрозрачную SOS.
-  it('поверх фото SOS — сплошная --danger с белым текстом', () => {
+  it('поверх фото SOS — сплошная --danger с текстом --on-danger', () => {
+    // Текст на красном — токен (аудит 09.11, п. 9в): белый в светлой теме,
+    // тёмный в тёмной, где белый на светлом красном давал 3.35:1.
     const { header } = parts(true);
     const sos = header.querySelector('[data-emergency-action]') as HTMLElement;
     expect(sos.style.background, 'SOS поверх фото полупрозрачная').toBe('var(--danger)');
-    expect(sos.style.color).toMatch(/^(#fff|rgb\(255,\s*255,\s*255\))$/);
+    expect(sos.style.color).toBe('var(--on-danger)');
   });
 
   it('без фото SOS тоже сплошная: контурная красная на синей шапке не читается', () => {
     const { header } = parts();
     const sos = header.querySelector('[data-emergency-action]') as HTMLElement;
     expect(sos.style.background).toBe('var(--danger)');
-    expect(sos.style.color).toMatch(/^(#fff|rgb\(255,\s*255,\s*255\))$/);
+    expect(sos.style.color).toBe('var(--on-danger)');
   });
 
   it('поверх фото логотип белый, без фото — токеном', () => {
-    const logo = (o?: boolean) => (parts(o).header.querySelector('a[aria-label="Ведар"]') as HTMLElement).style.color;
+    const logo = (o?: boolean) => (parts(o).header.querySelector('a[aria-label="Ведар Камчатка"]') as HTMLElement).style.color;
     expect(logo(true), 'тёмный знак на тёмном небе героя сливается').toMatch(/255,\s*255,\s*255/);
     cleanup();
     expect(logo()).toBe('var(--on-header)');
@@ -88,6 +93,35 @@ describe('цвет шапки', () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync('app/places/[id]/_PlaceDetailClient.tsx', 'utf-8');
     expect(src, 'PlaceHero лежит под шапкой — без overPhoto её иконки потемнеют на фото').toContain('<Header overPhoto />');
+  });
+});
+
+describe('бренд в шапке', () => {
+  it('по-русски — «Ведар» и «Камчатка» двумя строками, без вылезания за ссылку', () => {
+    const { header } = parts();
+    const link = header.querySelector('a[aria-label="Ведар Камчатка"]') as HTMLElement;
+    const block = [...link.querySelectorAll('span')].find((el) => el.className.includes('flex-col')) as HTMLElement;
+    const words = [...block.children].map((el) => el.textContent);
+    expect(words).toEqual(['Ведар', 'Камчатка']);
+    expect((block.children[1] as HTMLElement).className).toMatch(/text-\[11px\]/);
+    expect(block.className).toMatch(/md:flex-row/);
+    expect(link.style.overflow).toBe('hidden');
+    expect(block.className).toMatch(/overflow-hidden/);
+    for (const word of block.children) {
+      expect((word as HTMLElement).className).toMatch(/truncate/);
+    }
+  });
+
+  it('английская и китайская страницы называют бренд на своём языке', () => {
+    pathState.pathname = '/en/tours';
+    const en = parts().header.querySelector('a[href="/"]') as HTMLElement;
+    expect(en.getAttribute('aria-label')).toBe('Vedar Kamchatka');
+    expect(en.textContent).toBe('VedarKamchatka');
+    cleanup();
+    pathState.pathname = '/zh';
+    const zh = parts().header.querySelector('a[href="/"]') as HTMLElement;
+    expect(zh.getAttribute('aria-label')).toBe('Vedar 堪察加');
+    expect(zh.textContent).toBe('Vedar堪察加');
   });
 });
 

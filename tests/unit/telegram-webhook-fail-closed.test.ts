@@ -50,7 +50,14 @@ vi.mock('@/lib/operators/member-channel', () => ({ handleMemberStart: m.memberSt
 vi.mock('@/lib/partners/bind-channel', () => ({
   handlePartnerStart: m.partnerStart, bindPartnerChannel: vi.fn(), bindReplyText: vi.fn(() => ''), badLinkReplyText: vi.fn(() => ''),
 }));
-vi.mock('@/lib/partners/channel-link', () => ({ partnerTokenFromStart: () => null, verifyPartnerLinkToken: vi.fn() }));
+vi.mock('@/lib/partners/channel-link', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/partners/channel-link')>();
+  return {
+    partnerTokenFromStart: () => null,
+    verifyPartnerLinkToken: vi.fn(),
+    partnerLinkArgFromText: real.partnerLinkArgFromText,
+  };
+});
 vi.mock('@/lib/seat-requests/core', () => ({
   statusTokenFromStart: () => null, touristBindReplyText: () => '', parseAnswerPayload: () => null, operatorReplyText: () => '',
 }));
@@ -58,6 +65,8 @@ vi.mock('@/lib/seat-requests/service', () => ({
   bindTouristChat: vi.fn(), answerSeatRequest: vi.fn(), requestBelongsToMaxChat: vi.fn(),
 }));
 vi.mock('@/lib/kuzmich/core', () => ({
+  // Живого черновика заявки нет: развилка чата судится без него.
+  hasLiveBookingFlow: vi.fn(async () => false),
   KUZMICH_SYSTEM: '', buildTourContext: vi.fn(), searchPlaceKnowledge: vi.fn(),
   processMessage: m.processMessage, cleanupPending: vi.fn(), isBookingTrigger: () => false,
 }));
@@ -96,7 +105,6 @@ vi.mock('@/lib/config', () => ({ isTechnicalHost: () => false }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: vi.fn() }));
 
 const webhook = await import('@/app/api/telegram/webhook/route');
-const kuzmich = await import('@/app/api/telegram/kuzmich/route');
 const admin = await import('@/app/api/telegram/admin/route');
 const { checkAndRestoreWebhook } = await import('@/lib/telegram/operator-availability');
 
@@ -128,11 +136,6 @@ const ROUTES: RouteCase[] = [
     // Главный: админ-ветка верит from.id из тела, /diag отдаёт начала ключей.
     name: 'telegram/webhook', env: 'TELEGRAM_WEBHOOK_SECRET', post: (r) => webhook.POST(r),
     forbidden: 403, text: '/diag', processed: sentToTelegram,
-  },
-  {
-    // Публичный бот: ссылка менеджера от обычного человека в личке.
-    name: 'telegram/kuzmich', env: 'TELEGRAM_KUZMICH_WEBHOOK_SECRET', post: (r) => kuzmich.POST(r),
-    forbidden: 401, text: '/start om_tok', processed: () => m.memberStart.mock.calls.length > 0, from: 4242,
   },
   {
     name: 'telegram/admin', env: 'TELEGRAM_ADMIN_WEBHOOK_SECRET', post: (r) => admin.POST(r),

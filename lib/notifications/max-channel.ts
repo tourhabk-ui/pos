@@ -137,17 +137,49 @@ export async function maxSendDm(
 }
 
 /**
- * Утилита: найти все чаты бота (для определения channel_id).
- * Вызывать вручную из /api/max/setup для поиска канала.
+ * Личное сообщение пользователю MAX по user_id (users.max_user_id), а не по
+ * chat_id — так пишет напоминание о неотправленной заявке.
  */
-export async function maxListChats(): Promise<{ ok: boolean; chats?: unknown[]; error?: string }> {
+export async function maxSendToUser(
+  userId: number | string,
+  text: string,
+  opts?: { buttons?: Array<{ text: string; url: string }> },
+): Promise<{ ok: boolean; error?: string }> {
   const api = getApi();
   if (!api) return { ok: false, error: 'MAX_BOT_TOKEN not set' };
-
+  const id = typeof userId === 'string' ? parseInt(userId, 10) : userId;
+  if (isNaN(id)) return { ok: false, error: 'invalid user_id' };
   try {
-    const res = await api.getAllChats();
-    return { ok: true, chats: (res as unknown as { chats: unknown[] }).chats ?? [] };
+    if (opts?.buttons?.length) {
+      const { Keyboard } = await import('@maxhub/max-bot-api');
+      const keyboard = Keyboard.inlineKeyboard(opts.buttons.map((b) => [Keyboard.button.link(b.text, b.url)]));
+      await api.sendMessageToUser(id, text, { attachments: [keyboard] });
+    } else {
+      await api.sendMessageToUser(id, text);
+    }
+    return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'MAX API error' };
+  }
+}
+
+/**
+ * Чаты, которые бот уже видел или которые записаны в окружении.
+ * GET /chats снят, живой MAX здесь не вызывается. Названия нет, пока
+ * не приходило chat_title_changed: тогда title — null, это не пустое имя.
+ */
+export async function maxListChats(): Promise<{ ok: boolean; chats?: unknown[]; error?: string }> {
+  if (!process.env.MAX_BOT_TOKEN) return { ok: false, error: 'MAX_BOT_TOKEN not set' };
+  try {
+    // Динамический импорт: модуль чатов тянет пул, а пул читает config при
+    // загрузке. Статический импорт отсюда ронял тесты, которые подменяют
+    // config не целиком (уведомление гостю жилья).
+    const { listRememberedMaxChats } = await import('@/lib/max/bot-chats');
+    const chats = await listRememberedMaxChats();
+    return { ok: true, chats };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : 'не прочитал чаты бота';
+    console.error(`[max/bot-chats] список не прочитан: ${message}`);
+    return { ok: false, error: message };
   }
 }

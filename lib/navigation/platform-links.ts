@@ -14,13 +14,15 @@
  * что каждая публичная страница из sitemap достижима с телефона за два
  * касания: таб-бар, шапка или этот реестр.
  *
- * Подписи — по заголовкам самих страниц, не по желаемому: «Планирование
- * поездки» ведёт на /partners, потому что так называется та страница
- * (авиабилеты, отели, трансферы), а конструктор маршрута — /planner.
+ * Подписи — по заголовкам самих страниц (lib/navigation/tool-names, 22.11):
+ * /planner — «План с Кузьмичом», /planning — «Подготовка к походу», /plans —
+ * «Готовые маршруты», /partners — «Билеты и отели». Слова «планирование» в
+ * меню нет: им звались сразу две страницы, и пункт вёл не туда.
  */
+import { PLANNER_MENU, PLANNING_MENU, PLANS_MENU, PARTNERS_MENU, PREPARE_MENU } from '@/lib/navigation/tool-names';
 import type { LucideIcon } from 'lucide-react';
 import {
-  Shield, Radio, Siren, WifiOff, ClipboardCheck, Leaf, Ticket, CalendarDays, Flame, Layers, ListChecks, Route, BedDouble, Plane, Fish, Award, Bus, MapPin, Waypoints, Map, Newspaper, BookOpen, Info, CircleHelp, LifeBuoy, Briefcase, Handshake, UserPlus, Bot, MessageSquare, Sparkles, ShieldAlert, FileText, ScrollText, Receipt, Backpack, CloudSun, Heart, Languages, Car,
+  Shield, Radio, Siren, WifiOff, Phone, ClipboardCheck, Leaf, Ticket, CalendarDays, Flame, Layers, ListChecks, Route, BedDouble, Plane, Fish, Award, Bus, MapPin, Waypoints, Map, Newspaper, BookOpen, Info, CircleHelp, LifeBuoy, Briefcase, Handshake, UserPlus, Bot, MessageSquare, Smartphone, ShieldAlert, FileText, ScrollText, Receipt, Backpack, CloudSun, Heart, Languages, Car, PlaneTakeoff, Trees,
 } from 'lucide-react';
 
 export interface PlatformLink {
@@ -42,10 +44,14 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
     links: [
       { label: 'Безопасность',        href: '/safety',               icon: Shield },
       { label: 'Погода на Камчатке',  href: '/weather',              icon: CloudSun },
-      { label: 'Подготовка к поездке', href: '/prepare',              icon: Backpack },
+      { label: PREPARE_MENU,              href: '/prepare',              icon: Backpack },
       { label: 'Связь на маршруте',   href: '/safety/communication', icon: Radio },
       { label: 'Инциденты и алерты',  href: '/safety/incidents',     icon: Siren },
       { label: 'Офлайн-инструкции',   href: '/safety/offline',       icon: WifiOff },
+      // Статический спасшлюз /emergency (без React, офлайн): в реестре, чтобы
+      // дорога не была только через «Связь на маршруте» (третье касание).
+      // В sitemap не входит — канон у /sos (аудит 24.11).
+      { label: 'Экстренные номера',   href: '/emergency',            icon: Phone },
       { label: 'Регистрация в МЧС',   href: '/register',             icon: ClipboardCheck },
       { label: 'Экотуризм',           href: '/eco',                  icon: Leaf },
     ],
@@ -57,20 +63,38 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Туры',                    href: '/catalog',        icon: Ticket },
       { label: 'Как забронировать тур',   href: '/bronirovanie-turov-kamchatka', icon: Ticket },
       { label: 'Туры к медведям',         href: '/tury-medvedi-kamchatka', icon: Ticket },
+      { label: 'Восхождение на Авачинский', href: '/voshozhdenie-na-avachinskij-vulkan', icon: Ticket },
+      { label: 'Экскурсия в Долину гейзеров', href: '/dolina-gejzerov-ekskursiya', icon: Ticket },
+      { label: 'Рыболовные туры',         href: '/rybalka-na-kamchatke-tury', icon: Ticket },
+      { label: 'Туры на Курильское озеро', href: '/kurilskoe-ozero-tury', icon: Ticket },
+      { label: 'Туры к Мутновскому вулкану', href: '/vulkan-mutnovskij-tury', icon: Ticket },
+      { label: 'Экскурсии на Халактырский пляж', href: '/halaktyrskij-plyazh-ekskursiya', icon: Ticket },
+      { label: 'Туры к Толбачику',         href: '/tolbachik-tur', icon: Ticket },
+      { label: 'Вертолётные экскурсии',    href: '/vertoletnye-ekskursii-kamchatka', icon: Ticket },
+      { label: 'Снегоходные туры',         href: '/snegohodnye-tury-kamchatka', icon: Ticket },
+      { label: 'Трансфер из аэропорта Елизово', href: '/transfer-aeroport-elizovo', icon: Bus },
       { label: 'Kamchatka tours (English)', href: '/en/kamchatka-tours', icon: Languages },
       { label: 'Bear watching (English)', href: '/en/bear-watching', icon: Languages },
       { label: 'Календарь туров',         href: '/calendar',       icon: CalendarDays },
       { label: 'Популярное',              href: '/trending',       icon: Flame },
       { label: 'Подборки маршрутов',      href: '/collections',    icon: Layers },
-      { label: 'Готовые планы поездок',   href: '/plans',          icon: ListChecks },
-      { label: 'Конструктор маршрута',    href: '/planner',        icon: Route },
+      { label: PLANS_MENU,                href: '/plans',          icon: ListChecks },
+      // Посчитаны из базы (разбор видимости в ответах ИИ, 19.11).
+      { label: 'Сколько стоит поездка',   href: '/skolko-stoit-poezdka-na-kamchatku', icon: Ticket },
+      { label: 'Когда ехать на Камчатку', href: '/kogda-ehat-na-kamchatku', icon: CalendarDays },
+      // Справка о разрешениях на охраняемые территории (#3566 п.5).
+      { label: 'Нужно ли разрешение',     href: '/razreshenie-na-poseshchenie', icon: Ticket },
+      { label: PLANNER_MENU,              href: '/planner',        icon: Route },
+      { label: PLANNING_MENU,             href: '/planning',       icon: Backpack },
       { label: 'Жильё',                   href: '/accommodations', icon: BedDouble },
       { label: 'Избранное',               href: '/wishlist',       icon: Heart },
       // Трансфер — машина целиком под заказ (владелец 13.10), не места в ней.
       { label: 'Трансфер: машина под заказ', href: '/transfers', icon: Bus },
       // Прокат — машина без водителя, цена за сутки (23.10, 1317); водитель у перевозчика выше.
       { label: 'Аренда автомобилей',         href: '/car-rental', icon: Car },
-      { label: 'Планирование поездки',    href: '/partners',       icon: Plane },
+      // Табло Елизово (29.10, #2788) — задержки и отмены по табло аэропорта.
+      { label: 'Табло аэропорта Елизово',    href: '/flights',    icon: PlaneTakeoff },
+      { label: PARTNERS_MENU,             href: '/partners',       icon: Plane },
       { label: 'Камчатская рыбалка',      href: '/hub/fishing',    icon: Fish },
       { label: 'Сертифицированные гиды',  href: '/guides',         icon: Award },
     ],
@@ -86,9 +110,13 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Статьи о Камчатке',   href: '/articles',       icon: Newspaper },
       { label: 'Рыбы Камчатки',       href: '/fish',           icon: Fish },
       { label: 'Летопись Камчатки',   href: '/letopis',        icon: ScrollText },
+      // Список охраняемых территорий (аудит 20.11: адрес /park был 404).
+      { label: 'Парки и заповедники', href: '/park',           icon: Trees },
       { label: 'Блог',                href: '/blog',           icon: BookOpen },
-      { label: 'AI-арсенал',          href: '/ai-tools',       icon: Sparkles },
+      { label: 'Приложения в дорогу', href: '/prilozheniya',   icon: Smartphone },
       { label: 'О платформе',         href: '/about',          icon: Info },
+      // Текст о Кузьмиче уехал с чата на свою страницу (слово владельца 28.11).
+      { label: 'Что умеет Кузьмич',   href: '/o-kuzmiche',     icon: Bot },
       { label: 'Вопросы и ответы',    href: '/faq',            icon: CircleHelp },
       { label: 'Центр помощи',        href: '/help',           icon: LifeBuoy },
       { label: 'Помощь туристам',     href: '/help/tourists',  icon: LifeBuoy },
@@ -108,6 +136,9 @@ export const PLATFORM_SECTIONS: PlatformSection[] = [
       { label: 'Пользовательское соглашение',  href: '/legal/terms',           icon: FileText },
       { label: 'Политика конфиденциальности',  href: '/legal/privacy',         icon: ScrollText },
       { label: 'Публичная оферта',             href: '/legal/offer',           icon: Receipt },
+      // Переводы для иностранных туристов и ревьюеров каталогов ИИ (17.11); оригинал — русский.
+      { label: 'Terms of Use (English)',       href: '/en/legal/terms',        icon: FileText },
+      { label: 'Privacy Policy (English)',     href: '/en/legal/privacy',      icon: ScrollText },
     ],
   },
 ];

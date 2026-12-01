@@ -1,5 +1,8 @@
 'use client';
 
+import { isImeKeyEvent } from '@/lib/ui/ime';
+import { TOUR_DESCRIPTION_MAX } from '@/lib/tours/text-limits';
+import { PHOTO_UPLOAD_HINT, PHOTO_TOO_LARGE, UPLOAD_PHOTO_MAX_MB, photoTooLarge } from '@/lib/images/upload-limits';
 import React, { useState, useEffect, useRef } from 'react';
 import { X, AlertCircle, Upload, Loader2 } from 'lucide-react';
 import { TourFormData } from '@/types/operator';
@@ -51,6 +54,7 @@ function validate(data: TourFormData): FieldErrors {
 export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: TourFormProps) {
   const [loading, setLoading]       = useState(false);
   const [routes, setRoutes]         = useState<KamchatkaRoute[]>([]);
+  const [routeQuery, setRouteQuery] = useState('');
   const [errors, setErrors]         = useState<FieldErrors>({});
   const [submitError, setSubmitError] = useState('');
   const [uploading, setUploading]   = useState(false);
@@ -115,6 +119,11 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (photoTooLarge(file.size)) {
+      setUploadError(PHOTO_TOO_LARGE);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     setUploading(true);
     setUploadError('');
     const fd = new FormData();
@@ -155,11 +164,20 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
     }
   }
 
+  const routeQ = routeQuery.trim().toLowerCase();
+  const routeMatches = routes.filter((r) => routeQ.length === 0 || r.title.toLowerCase().includes(routeQ));
+  // Выбранный маршрут остаётся в списке при любом поиске: без своего option
+  // select показал бы «без привязки», а сохранился бы прежний маршрут.
+  const selectedRoute = routes.find((r) => r.id === formData.routeId);
+  const routeOptions = selectedRoute && !routeMatches.includes(selectedRoute)
+    ? [selectedRoute, ...routeMatches]
+    : routeMatches;
+
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-6">
+    <form onSubmit={handleSubmit} noValidate className="space-y-6 min-w-0">
 
       {/* Основная информация */}
-      <section className="ds-card p-6 space-y-5">
+      <section className="ds-card p-4 sm:p-6 min-w-0 space-y-5">
         <h2 className="ds-h2">Основная информация</h2>
 
         {/* Название */}
@@ -195,7 +213,7 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
               ? <p className="text-xs text-[var(--danger)] flex items-center gap-1"><AlertCircle size={12} />{errors.description}</p>
               : <span />}
             <span className={`text-xs ${formData.description.length < 20 ? 'text-[var(--text-muted)]' : 'text-[var(--success)]'}`}>
-              {formData.description.length} / 2000
+              {formData.description.length} / {TOUR_DESCRIPTION_MAX}
             </span>
           </div>
         </div>
@@ -250,19 +268,30 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
             Базовый маршрут
             <span className="ml-2 text-[var(--text-muted)] text-xs font-normal">(необязательно)</span>
           </label>
+          <input
+            type="search"
+            value={routeQuery}
+            onChange={e => setRouteQuery(e.target.value)}
+            placeholder="Найти маршрут по названию"
+            aria-label="Найти маршрут"
+            className="ds-input w-full min-w-0 mb-2"
+          />
           <select
             id="tour-route"
             value={formData.routeId ?? ''}
             onChange={e => handleChange('routeId', e.target.value || undefined)}
-            className="ds-input w-full"
+            className="ds-input w-full min-w-0"
           >
             <option value="">— без привязки к маршруту —</option>
-            {routes.map(r => (
+            {routeOptions.map(r => (
               <option key={r.id} value={r.id}>
-                {r.title}{r.sourceName ? ` (${r.sourceName})` : ''}
+                {r.title}
               </option>
             ))}
           </select>
+          {routeQ && routeMatches.length === 0 && (
+            <p className="text-xs text-[var(--text-muted)] mt-1">Такого маршрута нет</p>
+          )}
           {routes.length === 0 && (
             <p className="text-xs text-[var(--text-muted)] mt-1">Нет маршрутов для этой категории</p>
           )}
@@ -270,10 +299,10 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
       </section>
 
       {/* Параметры */}
-      <section className="ds-card p-6 space-y-5">
+      <section className="ds-card p-4 sm:p-6 min-w-0 space-y-5">
         <h2 className="ds-h2">Параметры</h2>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-4 gap-4 min-w-0">
           {/* Длительность */}
           <div id="field-duration">
             <label htmlFor="tour-duration" className="ds-label mb-1">
@@ -352,7 +381,7 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
       </section>
 
       {/* Главное фото */}
-      <section className="ds-card p-6 space-y-3">
+      <section className="ds-card p-4 sm:p-6 min-w-0 space-y-3">
         <h2 className="ds-h2">Главное фото</h2>
 
         {formData.tourImage ? (
@@ -386,7 +415,7 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
               <>
                 <Upload className="w-8 h-8 text-[var(--text-muted)] mb-2" />
                 <span className="text-sm text-[var(--text-primary)] font-medium">Нажми чтобы загрузить фото</span>
-                <span className="text-xs text-[var(--text-muted)] mt-1">JPEG, PNG, WebP — до 5 MB</span>
+                <span className="text-xs text-[var(--text-muted)] mt-1">JPEG, PNG, WebP — до {UPLOAD_PHOTO_MAX_MB} МБ. {PHOTO_UPLOAD_HINT}</span>
               </>
             )}
           </label>
@@ -400,18 +429,18 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
       </section>
 
       {/* Включено */}
-      <section className="ds-card p-6 space-y-4">
+      <section className="ds-card p-4 sm:p-6 space-y-4 min-w-0">
         <h2 className="ds-h2">Включено в стоимость</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-col min-[480px]:flex-row gap-2 min-w-0">
           <input
             type="text"
             value={newInclude}
             onChange={e => setNewInclude(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addInclude())}
+            onKeyDown={e => !isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && (e.preventDefault(), addInclude())}
             placeholder="Транспорт от места сбора, снаряжение..."
-            className="ds-input flex-1 text-sm"
+            className="ds-input w-full min-w-0 flex-1 text-sm"
           />
-          <button type="button" onClick={addInclude} className="ds-btn ds-btn-secondary text-sm px-4">
+          <button type="button" onClick={addInclude} className="ds-btn ds-btn-secondary text-sm px-4 shrink-0 min-h-[44px]">
             Добавить
           </button>
         </div>
@@ -430,18 +459,18 @@ export function TourForm({ initialData, onSubmit, onCancel, isEdit = false }: To
       </section>
 
       {/* Не включено */}
-      <section className="ds-card p-6 space-y-4">
+      <section className="ds-card p-4 sm:p-6 min-w-0 space-y-4">
         <h2 className="ds-h2">Не включено в стоимость</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-col min-[480px]:flex-row gap-2 min-w-0">
           <input
             type="text"
             value={newExclude}
             onChange={e => setNewExclude(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addExclude())}
+            onKeyDown={e => !isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && (e.preventDefault(), addExclude())}
             placeholder="Личное снаряжение, питание в пути..."
-            className="ds-input flex-1 text-sm"
+            className="ds-input w-full min-w-0 flex-1 text-sm"
           />
-          <button type="button" onClick={addExclude} className="ds-btn ds-btn-secondary text-sm px-4">
+          <button type="button" onClick={addExclude} className="ds-btn ds-btn-secondary text-sm px-4 shrink-0 min-h-[44px]">
             Добавить
           </button>
         </div>

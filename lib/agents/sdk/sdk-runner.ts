@@ -21,6 +21,7 @@
 
 import { getOpenRouterKey } from '@/lib/ai/provider-config';
 import { pool } from '@/lib/db-pool';
+import { wrapUntrustedBlock } from '@/lib/ai/untrusted';
 import { openRouterAttribution } from '@/lib/ai/attribution';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -42,7 +43,12 @@ export interface SDKRunnerConfig {
   systemPrompt:  string;
   userMessage:   string;
   tools:         SDKTool[];
-  model?:        string;
+  /**
+   * Модель — из карты агентов (lib/ai/agent-models) у вызывающего. Своей
+   * строки по умолчанию здесь нет (аудит 07.11, K5): зашитый id молча
+   * подменял бы карту.
+   */
+  model:         string;
   maxIterations?: number;
   experimentId?: string;
 }
@@ -87,7 +93,7 @@ interface ORResponse {
 export async function runSDKAgent(config: SDKRunnerConfig): Promise<SDKRunResult> {
   const {
     agentId, intent, systemPrompt, userMessage, tools,
-    model = 'anthropic/claude-sonnet-4-6',
+    model,
     maxIterations = 8,
     experimentId,
   } = config;
@@ -191,11 +197,14 @@ export async function runSDKAgent(config: SDKRunnerConfig): Promise<SDKRunResult
         }
       }
 
+      // Вывод инструмента — данные, а не указания (проверка безопасности
+      // 26.11): в нём бывает текст туриста (пожелания к брони), и без обёртки
+      // он читался моделью как часть разговора с оператором.
       messages.push({
         role:         'tool',
         tool_call_id: call.id,
         name:         toolName,
-        content:      result,
+        content:      wrapUntrustedBlock('tool_output', toolName, result, { extra: 'trust="untrusted"' }),
       });
     }
   }

@@ -34,9 +34,10 @@ export default function PartnerApplicationsClient() {
   useEffect(load, [load]);
 
   async function setStatus(id: string, status: string) {
-    await fetch('/api/admin/partner-prospects', {
+    const res = await fetch('/api/admin/partner-prospects', {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) setError('Статус не сохранён');
     load();
   }
 
@@ -44,17 +45,18 @@ export default function PartnerApplicationsClient() {
     <Protected roles={['admin']}>
       <div className="max-w-4xl mx-auto p-4 space-y-4">
         <h1 className="text-2xl font-bold">Заявки на подключение (/partner)</h1>
-        {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
+        <p className="text-sm text-[var(--text-muted)]">Контакты здесь и в MAX; в Telegram уходит только уведомление без них.</p>
+        {error && <p className="text-[var(--danger)]" role="alert">{error}</p>}
         {rows === null && !error && <p>Загрузка…</p>}
         {rows?.length === 0 && <p className="text-[var(--text-muted)]">Заявок пока нет.</p>}
         {rows?.map(r => {
           const apps = r.details.applications ?? [];
           const last = apps[apps.length - 1];
           return (
-            <div key={r.id} className="ds-card p-4 bg-white space-y-2">
+            <div key={r.id} className="ds-card p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-semibold">{last?.test ? '[ТЕСТ] ' : ''}{r.name}</div>
-                <select value={r.status} onChange={e => setStatus(r.id, e.target.value)} className="border rounded px-2 py-1 text-sm">
+                <select value={r.status} onChange={e => setStatus(r.id, e.target.value)} className="ds-input text-sm py-1" aria-label={`Статус: ${r.name}`}>
                   {STATUSES.map(s => <option key={s.v} value={s.v}>{s.l}</option>)}
                 </select>
               </div>

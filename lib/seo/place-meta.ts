@@ -19,7 +19,10 @@
  */
 import { TITLE_LIMIT, BRAND_SUFFIX } from '@/lib/seo/title-fit';
 import { metaDescription, META_DESCRIPTION_MAX } from '@/lib/seo/meta-description';
-import { placeZoneLabel, ROUTE_SEASON_RU } from '@/lib/places/zone-labels';
+import { placeZoneLabel, routeSeasonLabel } from '@/lib/places/zone-labels';
+import { PK, bearingDeg, directionWord } from '@/lib/places/access-text';
+import { cityKmRounded } from '@/lib/places/distance-to-city';
+import { distanceKm } from '@/lib/geo/kamchatka';
 
 export interface PlaceMetaFacts {
   name: string;
@@ -43,6 +46,12 @@ export interface PlaceMetaFacts {
   /** Координаты места (у места они обязательны) — последний запас фактов. */
   lat?: number | null;
   lng?: number | null;
+  /**
+   * Сколько туров витрины идут к месту (главное место или точка пути —
+   * lib/places/place-tours, тот же отбор, что блок «Туры к этому месту»).
+   * null / не передано — не прочитано: слова «туры» в заголовке нет (§4.0).
+   */
+  toursCount?: number | null;
 }
 
 /**
@@ -62,8 +71,11 @@ function nearbyDistance(km: number): string {
 export const PLACE_TITLE_FALLBACK = ' — место на Камчатке';
 
 /** Из каких ответов складывается хвост заголовка места. */
-export function placeTitleTopics(f: Pick<PlaceMetaFacts, 'bestSeason' | 'hazardsRecorded' | 'registrationRequired'>): string[] {
-  const topics = ['как добраться'];
+export function placeTitleTopics(f: Pick<PlaceMetaFacts, 'bestSeason' | 'hazardsRecorded' | 'registrationRequired' | 'toursCount'>): string[] {
+  // «туры» — первым: этим словом люди ищут место (план продвижения 10.11:
+  // «Авачинский тур», «Курильское озеро экскурсия»), а блок туров на карточке
+  // есть. Только когда туры к месту на витрине действительно есть.
+  const topics = (f.toursCount ?? 0) > 0 ? ['туры', 'как добраться'] : ['как добраться'];
   if (f.bestSeason) topics.push('сезон');
   if (f.hazardsRecorded || f.registrationRequired) topics.push('опасности');
   return topics;
@@ -76,9 +88,12 @@ export function placeTitleTopics(f: Pick<PlaceMetaFacts, 'bestSeason' | 'hazards
  */
 export function placeTitle(f: PlaceMetaFacts, limit: number = TITLE_LIMIT): string {
   const topics = placeTitleTopics(f);
+  const withTours = topics[0] === 'туры';
+  const rest = withTours ? topics.slice(1) : topics;
   const tails = [
     `: ${topics.join(', ')}`,
-    ...(topics.length > 1 ? [': как добраться и что знать'] : []),
+    ...(withTours ? [': туры и как добраться', ': туры'] : []),
+    ...(rest.length > 1 ? [': как добраться и что знать'] : []),
     ': как добраться',
     PLACE_TITLE_FALLBACK,
   ];
@@ -93,14 +108,35 @@ function sentence(s: string): string {
 }
 
 /**
+ * «, N км по прямой к <стороне> от Петропавловска» — из координат карточки; та
+ * же точка отсчёта, округление и румбы, что в composeAccessText. Нет координат
+ * или они не числа — ''.
+ */
+export function placeWhere(lat: number | null | undefined, lng: number | null | undefined): string {
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return '';
+  const raw = distanceKm(PK, { lat, lng });
+  if (!Number.isFinite(raw)) return '';
+  const km = cityKmRounded(raw);
+  // Ближе километра — без подписи («0 км» читается как сбой). Ближе 15 км —
+  // число без стороны света: на такой дистанции румб ничего не говорит.
+  if (km < 1) return '';
+  if (km < 15) return `, ${km} км по прямой от Петропавловска`;
+  return `, ${km} км по прямой к ${directionWord(bearingDeg(PK, { lat, lng }))} от Петропавловска`;
+}
+
+/**
  * Описание: сначала факты, потом очерк — пока помещается. Режется тем же
  * правилом, что и прежде (по предложению или слову, не посреди слова).
  */
 export function placeDescription(f: PlaceMetaFacts, max: number = META_DESCRIPTION_MAX): string {
   const type = f.typeLabel && f.typeLabel !== 'место' ? f.typeLabel : null;
-  // Код зоны — подписью или никак (04.10, Кайныран: «…на Камчатке, avachinsky.»).
-  const zoneLabel = placeZoneLabel(f.zone);
-  const where = zoneLabel ? `, ${zoneLabel}` : '';
+  // Подпись зоны (places.zone) из сниппета убрана (28.11): это адрес рассылки
+  // тревог, а не район — «avachinsky» ловит всё южнее 55,5°N, и Ксудач (153 км),
+  // Кроноцкий вулкан (230 км) читались как «…на Камчатке, Авачинский». Вместо неё —
+  // то, что считается из координат карточки, тем же способом и с тем же
+  // округлением, что абзац «Как добраться» (composeAccessText): «N км по прямой
+  // к <стороне> от Петропавловска». Нет координат — нет подписи.
+  const where = placeWhere(f.lat, f.lng);
   const facts: string[] = [
     type ? `${f.name} — ${type} на Камчатке${where}.` : `${f.name} — место на Камчатке${where}.`,
   ];
@@ -144,6 +180,8 @@ export interface RouteMetaFacts {
   title: string;
   zone: string | null;
   distanceKm: number | null;
+  /** Как в паспорте: «в одну сторону» / «в обе стороны». Нет — только число. */
+  distanceNote?: string | null;
   durationHours: number | null;
   durationDays: number | null;
   elevationGainM: number | null;
@@ -152,13 +190,22 @@ export interface RouteMetaFacts {
   season: string | null;
   mchsRequired: boolean;
   description: string | null;
+  /** Охраняемая территория маршрута (kamchatka_routes.park_name), как на карточке. */
+  parkName?: string | null;
+  /** Высшая точка трека, м (kamchatka_routes.elevation_max_m). */
+  elevationMaxM?: number | null;
 }
+
+/**
+ * Сниппет короче этого — «короткий» (замечание Сыщика 21.11): его добирают
+ * поля записи — территория и высшая точка трека. Только поля, ничего от себя.
+ */
+export const ROUTE_DESCRIPTION_SHORT = 120;
 
 const DIFFICULTY_RU: Record<string, string> = {
   easy: 'лёгкая', medium: 'средняя', hard: 'сложная', extreme: 'экстремальная',
 };
 
-const SEASON_RU = ROUTE_SEASON_RU;
 
 function fmtNum(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1).replace('.', ',');
@@ -167,27 +214,80 @@ function fmtNum(n: number): string {
 /** Факты маршрута одной строкой: «12 км · набор 700 м · 6 ч · сложность средняя · сезон лето». */
 export function routeFactsLine(f: RouteMetaFacts): string {
   const parts: string[] = [];
-  if (f.distanceKm != null && f.distanceKm > 0) parts.push(`${fmtNum(f.distanceKm)} км`);
+  if (f.distanceKm != null && f.distanceKm > 0) {
+    const note = (f.distanceNote ?? '').trim();
+    parts.push(note ? `${fmtNum(f.distanceKm)} км ${note}` : `${fmtNum(f.distanceKm)} км`);
+  }
   if (f.elevationGainM != null && f.elevationGainM > 0) parts.push(`набор ${Math.round(f.elevationGainM)} м`);
   if (f.durationDays != null && f.durationDays > 1) parts.push(`${f.durationDays} дн.`);
   else if (f.durationHours != null && f.durationHours > 0) parts.push(`${fmtNum(f.durationHours)} ч`);
   if (f.difficulty) parts.push(`сложность ${DIFFICULTY_RU[f.difficulty] ?? f.difficulty.toLowerCase()}`);
   // Сезон бывает списком («summer, autumn» — payloadText склеивает массив): переводится каждый.
-  if (f.season) parts.push(`сезон ${f.season.split(/\s*,\s*/).map((x) => SEASON_RU[x] ?? x.toLowerCase()).join(', ')}`);
+  // Код без перевода (`all` импорта, #3568) не печатается: «сезон all» — не сезон.
+  const season = routeSeasonLabel(f.season);
+  if (season) parts.push(`сезон ${season.toLowerCase()}`);
   return parts.join(' · ');
+}
+
+/**
+ * Начало сниппета — с названия маршрута (SEO-аудит 20.11.2026). Прежде все
+ * маршруты начинались одинаково: «Маршрут на Камчатке: 19,6 км · набор 901 м
+ * · сложность средняя.» — у 188 страниц, у 162 из них этим сниппет и
+ * кончался (описания нет). Для поисковика это шаблон, для человека — ни
+ * слова о том, куда маршрут. Название — поле записи, не сочинительство.
+ *
+ * «Озеро Зелёное — маршрут, Авачинский: …»; без района — «… — маршрут на
+ * Камчатке: …». Название уже начинается со слова «маршрут» — район в
+ * скобках, без повтора: «Маршрут на вулкан Дыгерен (Западная Камчатка): …».
+ */
+export function routeDescriptionHead(title: string | null | undefined, zoneLabel: string | null, facts: string): string {
+  const name = (title ?? '').replace(/\s+/g, ' ').trim().replace(/[.:;,\s]+$/, '');
+  const tail = facts ? `: ${facts}.` : '.';
+  if (!name) return `Маршрут на Камчатке${zoneLabel ? `, ${zoneLabel}` : ''}${tail}`;
+  if (/^маршрут/i.test(name)) return `${name}${zoneLabel ? ` (${zoneLabel})` : ''}${tail}`;
+  return `${name} — маршрут${zoneLabel ? `, ${zoneLabel}` : ' на Камчатке'}${tail}`;
 }
 
 export function routeDescription(f: RouteMetaFacts, max: number = META_DESCRIPTION_MAX): string {
   // Код зоны — подписью или никак (04.10, Кайныран: «…на Камчатке, avachinsky.»).
   const zoneLabel = placeZoneLabel(f.zone);
-  const where = zoneLabel ? `, ${zoneLabel}` : '';
-  const facts = routeFactsLine(f);
-  const head = facts
-    ? `Маршрут на Камчатке${where}: ${facts}.`
-    : `Маршрут на Камчатке${where}.`;
   const mchs = f.mchsRequired ? ' Регистрация в МЧС обязательна.' : '';
-  const factsText = `${head}${mchs}`;
-  const rest = f.description ? metaDescription(f.description, Math.max(0, max - factsText.length - 1)) : '';
-  const withRest = rest.length >= 30 ? `${factsText} ${rest}` : factsText;
-  return metaDescription(withRest, max);
+  const compose = (facts: string): { text: string; rest: string } => {
+    const factsText = `${routeDescriptionHead(f.title, zoneLabel, facts)}${mchs}`;
+    const rest = f.description ? metaDescription(f.description, Math.max(0, max - factsText.length - 1)) : '';
+    return { text: rest.length >= 30 ? `${factsText} ${rest}` : factsText, rest };
+  };
+  let out = compose(routeFactsLine(f));
+  // С названием впереди полная строка фактов может съесть место под начало
+  // описания. Описание есть, а не влезло — факты короче: длина и сложность
+  // (аудит 20.11: «название, район, длина, сложность, начало описания»).
+  if (f.description && out.rest.length < 30) {
+    const compact = compose(routeFactsLine({ ...f, elevationGainM: null, durationHours: null, durationDays: null, season: null }));
+    if (compact.rest.length >= 30) out = compact;
+  }
+  return metaDescription(withRouteRecordFacts(out.text, out.rest, f, max), max);
+}
+
+/**
+ * Короткий сниппет (описания нет или от него остался обрывок) добирается
+ * живыми полями записи маршрута — территорией и высшей точкой трека, если они
+ * записаны. Поля нет — ничего не добавляется; название территории, уже
+ * стоящее в названии маршрута, не повторяется. Каждая добавка — целиком или
+ * никак: обрубок «Территория: Природный па…» хуже короткой строки.
+ */
+function withRouteRecordFacts(text: string, rest: string, f: RouteMetaFacts, max: number): string {
+  if (rest.length >= 30 || text.length >= ROUTE_DESCRIPTION_SHORT) return text;
+  const extras: string[] = [];
+  const park = (f.parkName ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  if (park && !(f.title ?? '').toLowerCase().includes(park.toLowerCase())) {
+    extras.push(`Территория: ${park}.`);
+  }
+  if (f.elevationMaxM != null && Number.isFinite(f.elevationMaxM) && f.elevationMaxM > 0) {
+    extras.push(`Высшая точка: ${Math.round(f.elevationMaxM)} м.`);
+  }
+  let out = text;
+  for (const e of extras) {
+    if (out.length + 1 + e.length <= max) out = `${out} ${e}`;
+  }
+  return out;
 }

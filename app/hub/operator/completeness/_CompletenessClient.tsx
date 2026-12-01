@@ -27,7 +27,8 @@
  * Три исхода запроса: список, пустой список, «не смог проверить» (§4.0).
  */
 
-import React, { useState, useEffect } from 'react';
+import { useModalDialog } from '@/hooks/use-modal-dialog';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   CheckCircle2, AlertCircle, RefreshCw, Zap, AlertTriangle, ChevronDown, X, Pencil, ArrowRight,
 } from 'lucide-react';
@@ -133,13 +134,18 @@ function BlockerAction({ field, tourId, tourTitle, onQuick }: {
  * выдумывать причину нельзя (§4.0).
  */
 function offStorefrontHint(tour: TourCompletion): string {
-  const marks = missingStorefrontMarks(tour).map((m) => `«${m}»`);
+  const marks = missingStorefrontMarks(tour);
   if (marks.length === 0) {
-    return 'Туристы его не видят: отметки «Активен» и «Опубликован» стоят, а каталог тур не показывает — напишите в поддержку.';
+    return 'Туристы его не видят: тур опубликован и не скрыт, а каталог его не показывает — напишите в поддержку.';
   }
-  const where = marks.length > 1 ? `в редакторе не отмечены ${marks.join(' и ')}` : `в редакторе не отмечено ${marks[0]}`;
-  const eye = tour.is_active !== true ? ' «Активен» включает и глаз в списке туров.' : '';
-  return `Туристы его не видят: ${where}.${eye}`;
+  const parts: string[] = [];
+  if (marks.includes('Активен')) parts.push('в редакторе не отмечено «Активен» (его включает и глаз в списке туров)');
+  // Публикацию ставит проверка администратора (план готовности 23.11, этап 4):
+  // «отметьте „Опубликован“» звало бы к галочке, которой у владельца больше нет.
+  if (marks.includes('Опубликован')) {
+    parts.push('тур не опубликован — отправьте его на проверку в редакторе, на сайт он выйдет после одобрения администратором');
+  }
+  return `Туристы его не видят: ${parts.join('; ')}.`;
 }
 
 /**
@@ -270,6 +276,11 @@ export default function CompletenessClient() {
   const [error, setError] = useState<string | null>(null);
   const [expandedTour, setExpandedTour] = useState<string | null>(null);
   const [quickFill, setQuickFill] = useState<QuickFillModal>({ open: false, value: '' });
+  // Окно подтверждения — общим правилом слоёв (hooks/use-modal-dialog):
+  // фокус внутрь, Escape закрывает, Tab не уходит под затемнение, фокус
+  // возвращается на кнопку; пока идёт запрос, окно не закрывается.
+  const quickFillRef = useRef<HTMLDivElement>(null);
+  useModalDialog(quickFillRef, () => setQuickFill({ open: false, value: '' }), () => !quickFill.saving, quickFill.open);
 
   const fetchData = async () => {
     try {
@@ -309,7 +320,8 @@ export default function CompletenessClient() {
       });
       const result = await res.json();
       if (!result.success) throw new Error(result.error);
-      toast.success(`${FIELD_LABELS[quickFill.field] ?? quickFill.field} обновлено`);
+      // Содержание опубликованного тура уходит на проверку — «обновлено» было бы неправдой.
+      toast.success(typeof result.pending === 'string' ? result.pending : `${FIELD_LABELS[quickFill.field] ?? quickFill.field} обновлено`);
       setQuickFill({ open: false, value: '' });
       await fetchData();
     } catch (err) {
@@ -332,7 +344,9 @@ export default function CompletenessClient() {
       const filled = result.data.filled;
       toast.dismiss(loadingToast);
       if (filled > 0) {
-        toast.success(`AI заполнил полей: ${filled}`);
+        toast.success(typeof result.data.pending === 'string'
+          ? `AI заполнил полей: ${filled}. ${result.data.pending}`
+          : `AI заполнил полей: ${filled}`);
         await fetchData();
       } else {
         toast.error('Нечего заполнять');
@@ -417,24 +431,24 @@ export default function CompletenessClient() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="ds-card p-4">
-          <p className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-2">На витрине Ведара</p>
-          <p className="text-3xl font-bold text-[var(--success)]">{onVedar}</p>
+          <p className="text-xs text-[var(--text-secondary)] mb-2">На витрине Ведара</p>
+          <p className="text-3xl font-semibold text-[var(--success)]">{onVedar}</p>
           <p className="text-xs text-[var(--text-secondary)] mt-1">из {tours.length} {plural(tours.length, 'тура', 'туров', 'туров')} — их видят туристы</p>
         </div>
         <div className="ds-card p-4">
-          <p className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-2">Готовы к Авито и Яндексу</p>
-          <p className="text-3xl font-bold text-[var(--success)]">{readyTours.length}</p>
+          <p className="text-xs text-[var(--text-secondary)] mb-2">Готовы к Авито и Яндексу</p>
+          <p className="text-3xl font-semibold text-[var(--success)]">{readyTours.length}</p>
           <p className="text-xs text-[var(--text-secondary)] mt-1">на витрине Ведара, поля для лент заполнены</p>
         </div>
         <div className="ds-card p-4">
-          <p className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-2">Не хватает данных</p>
-          <p className="text-3xl font-bold text-[var(--warning)]">{lacking}</p>
+          <p className="text-xs text-[var(--text-secondary)] mb-2">Не хватает данных</p>
+          <p className="text-3xl font-semibold text-[var(--warning)]">{lacking}</p>
           <p className="text-xs text-[var(--text-secondary)] mt-1">{lacking === 0 ? 'поля для лент заполнены у всех' : 'для лент — список ниже'}</p>
         </div>
         <div className="ds-card p-4">
-          <p className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-2">Не опубликованы</p>
-          <p className="text-3xl font-bold text-[var(--text-primary)]">{unpublished}</p>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">туристы не видят — в редакторе нужна отметка «Опубликован»</p>
+          <p className="text-xs text-[var(--text-secondary)] mb-2">Не опубликованы</p>
+          <p className="text-3xl font-semibold text-[var(--text-primary)]">{unpublished}</p>
+          <p className="text-xs text-[var(--text-secondary)] mt-1">туристы не видят — тур выходит на сайт после проверки администратором</p>
         </div>
       </div>
 
@@ -465,7 +479,7 @@ export default function CompletenessClient() {
         <>
           {notReady.length > 0 && (
             <section className="space-y-2" aria-label="Туры, которые не уйдут на Авито и Яндекс">
-              <p className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">Не уйдут на Авито и Яндекс ({notReady.length})</p>
+              <p className="text-xs text-[var(--text-secondary)]">Не уйдут на Авито и Яндекс ({notReady.length})</p>
               {notReady.map((tour) => (
                 <TourCard
                   key={tour.tour_id}
@@ -480,7 +494,7 @@ export default function CompletenessClient() {
           )}
           {readyTours.length > 0 && (
             <section className="space-y-2" aria-label="Готовы к Авито и Яндексу">
-              <p className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">Готовы к Авито и Яндексу ({readyTours.length})</p>
+              <p className="text-xs text-[var(--text-secondary)]">Готовы к Авито и Яндексу ({readyTours.length})</p>
               {readyTours.map((tour) => (
                 <TourCard
                   key={tour.tour_id}
@@ -498,7 +512,7 @@ export default function CompletenessClient() {
 
       {/* Быстрое поле — непрозрачный диалог (подтверждение, §2). */}
       {quickFill.open && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-label="Заполнить поле">
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" ref={quickFillRef} role="dialog" aria-modal="true" aria-label="Заполнить поле">
           <div className="ds-card max-w-md w-full p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -510,7 +524,7 @@ export default function CompletenessClient() {
               </button>
             </div>
             <div className="rounded-lg bg-[var(--bg-hover)] p-3">
-              <p className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-1">Поле</p>
+              <p className="text-xs text-[var(--text-secondary)] mb-1">Поле</p>
               <p className="text-sm font-medium text-[var(--text-primary)]">{FIELD_LABELS[quickFill.field!] || quickFill.field}</p>
             </div>
             <div>

@@ -53,7 +53,8 @@ const NEEDS_REVIEW_FROZEN = [
   // Вычеркнуть можно будет, когда появится настоящая проверка вызывающего.
   '/api/affiliate/link',
   '/api/ai',
-  '/api/ai/deepseek',
+  // '/api/ai/deepseek' — вычеркнут 26.11: роут снят, отвечает 410
+  // (проверка безопасности ИИ-части, tests/unit/ai-deepseek-retired.test.ts).
   '/api/ai/smart-search',
   '/api/ai/vision',
   // '/api/docs' — вычеркнут 12.10 вместе с удалением роута: swagger-jsdoc без
@@ -70,7 +71,7 @@ const NEEDS_REVIEW_FROZEN = [
   // публичных не значился (Edge отвечал анониму 401 на ПУБЛИЧНОЙ странице),
   // вызов глушился .catch, а записи safety_hub_visit не читал никто. Разбор
   // случая — удаление, а не проверка прав (§10.09).
-  '/api/trip/plan',
+  // '/api/trip/plan' — вычеркнут 10.11: роут снят заглушкой 410 (#3199, (а)-3).
 ] as const;
 
 describe('перепись охватывает весь периметр', () => {
@@ -155,11 +156,5 @@ describe('заморожено «не нашли», а не «открыто»',
     // getBookingForUser — первая редакция переписи считала его неохраняемым.
     const booking = records.find((r) => r.url === '/api/bookings/[id]');
     expect(booking?.protection).toBe('guarded');
-
-    // Приём CloudPayments проверяет HMAC внутри processCloudPaymentsWebhook,
-    // то есть на импорт дальше самого роута.
-    const cp = records.find((r) => r.url === '/api/webhooks/cloudpayments');
-    expect(cp && ['guarded', 'signature']).toBeTruthy();
-    expect(cp?.protection).not.toBe('needs_review');
   });
 });

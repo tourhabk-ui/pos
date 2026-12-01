@@ -50,3 +50,32 @@ describe('каталог и карточка тура', () => {
     expect(TOUR).toMatch(/text-xs uppercase tracking-\[0\.06em\]/);
   });
 });
+
+describe('общие публичные подписи и парк (аудит 23.11)', () => {
+  it('подвал, гид и карточки маршрутов парка — не мельче 12px', () => {
+    // «Камчатка» в шапке намеренно 11px на узком экране (header-over-photo,
+    // 360–430px): иначе второе слово не помещается в ссылку логотипа.
+    const footer = read('components/layout/Footer.tsx');
+    const guide = read('components/landings/KamchatkaGuide.tsx');
+    const park = read('app/park/[slug]/_ParkClient.tsx');
+    expect(footer).not.toMatch(/text-\[1[01]px\]/);
+    expect(guide).not.toMatch(/text-\[1[01]px\]/);
+    expect(park).not.toMatch(/fontSize:\s*1[01]\b/);
+  });
+});
+
+describe('остаток мельче 12px на публичных страницах (аудит 24.11)', () => {
+  it('надпись SOS в шапке — 12px, не 11px', () => {
+    const src = read('components/shared/EmergencyAction.tsx');
+    const header = src.split("variant === 'header'")[1]?.split("variant === 'field'")[0] ?? '';
+    expect(header).toContain("fontSize: '12px'");
+    expect(header).not.toContain("fontSize: '11px'");
+  });
+
+  it('подзаголовок оператора в H1 карточки тура не падает ниже 12px', () => {
+    const src = read('app/catalog/tours/[id]/_TourDetailClient.tsx');
+    expect(src).toMatch(/data-h1-operator[^>]*fontSize:\s*'max\(12px, 0\.42em\)'/);
+    expect(src).not.toMatch(/data-h1-operator[^>]*fontSize:\s*'0\.42em'/);
+  });
+});
+

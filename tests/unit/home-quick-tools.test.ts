@@ -54,12 +54,15 @@ describe('плитки на главной', () => {
     // Полноширинной карточки по-прежнему нет.
     expect(HOME).toMatch(/\.v7 \.qtools\{[^}]*grid-template-columns:repeat\(12,minmax\(0,1fr\)\)/);
     expect(HOME).toMatch(/\.v7 \.qtools > \.qt\{grid-column:span 6\}/);
-    expect(HOME).not.toMatch(/grid-column:1 ?\/ ?-1|grid-column:span 12/);
+    // Во всю ширину сетки — только виджет погоды (владелец 23.10: «длинный
+    // стильный виджет с погодой» между рядами); других полноширинных плиток нет.
+    const fullWidth = [...HOME.matchAll(/(?:^|\n)([^{\n]*)\{[^}]*grid-column:(?:1 ?\/ ?-1|span 12)/g)].map((m) => m[1].trim());
+    expect(fullWidth).toEqual(['.v7 nav.qt-top > .hw']);
     expect(HOME).not.toMatch(/className="planline"|<section className="live">/);
   });
 
-  it('планировщик ведёт в /planner, радар — прямо на радар /safety#radar (владелец 26.09, вечер)', () => {
-    expect(tools).toMatch(/href="\/planner" className="qt qt-plan"/);
+  it('«Своя поездка» — через PlanEntryLink (гость → план в чате, вошедший → /planner, 21.11), радар — прямо на радар /safety#radar', () => {
+    expect(tools).toMatch(/PlanEntryLink className="qt qt-plan"/);
     // Утром 26.09 плитка раскрывала сводку (вариант 1), вечером владелец:
     // «по кнопке радар должен открываться наш радар» и «сводка и
     // безопасность дублируется?». Плитка — ссылка, раскрывашки и сводки нет.
@@ -90,9 +93,10 @@ describe('радар зелёный, но цвет не выдаёт себя з
   });
 
   it('состояние по-прежнему несёт точка свежести, а не зелень плитки', () => {
-    expect(HOME).toContain('freshnessDot(fresh.state)');
-    // «нет данных» — контур без заливки, а не зелёная точка.
-    expect(HOME).toMatch(/: \{ border: '1px solid var\(--text-muted\)', background: 'var\(--bg-card\)' \}/);
+    // Точка — общий компонент (12.11, пульс только у свежих). Её цвет и
+    // «нет данных» контуром без заливки судит рендер в live-animations.test.tsx.
+    expect(HOME).toMatch(/import \{ LiveFreshnessDot \} from '@\/components\/ui\/LiveFreshnessDot'/);
+    expect(HOME).toMatch(/state=\{fresh\.state\}/);
   });
 });
 

@@ -9,7 +9,9 @@
  *   · адрес — только партнёра (`to`), без отката на рабочий чат платформы;
  *   · ПД заказчика — только в тексте для MAX; заглушка для Telegram без ПД и
  *     без слов про кабинет (у перевозчика и прокатчика кабинета заявок нет);
- *   · кнопок нет: действие в личном чате бот не принимает, ссылки некуда;
+ *   · «Беру» / «Не могу» (payload, без url: в заглушку Telegram такие кнопки
+ *     не попадают) — у заявки на машину каждому перевозчику (#2862, 30.10),
+ *     у проката — пилоту; без uuid заявки кнопок нет;
  *   · исходов четыре: доставлено / заглушка / нет канала / адрес не прочитался;
  *   · факты для партнёра — без его телефона и без заметок менеджеру;
  *   · оба сервиса записи зовут доставку после createLead, пишут исход в журнал
@@ -25,12 +27,13 @@ vi.mock('@/lib/partners/reach', () => ({ reachForPartner: reachMock }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: pdMock }));
 vi.mock('@/lib/leads/create', () => ({
   createLead: (...a: unknown[]) => createLeadMock(...a),
+  createLeadDetailed: async (...a: unknown[]) => { const id = await createLeadMock(...a); return id ? { id, created: true } : null; },
   findRecentLeadByCommentPrefix: (...a: unknown[]) => recentLeadMock(...a),
 }));
 vi.mock('@/lib/leads/delivery-outcome', () => ({ recordPartnerDelivery: (...a: unknown[]) => recordMock(...a) }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
-import { notifyPartnerRequestPersonally, partnerRequestTexts, type PartnerRequestNotice } from '@/lib/notifications/partner-request-notify';
+import { notifyPartnerRequestPersonally, partnerRequestButtons, partnerRequestTexts, type PartnerRequestNotice } from '@/lib/notifications/partner-request-notify';
 import { charterRequestLines, planCharterRequest, type CharterRequestFacts } from '@/lib/transfers/charter-request';
 import { rentalRequestLines, type RentalRequestFacts } from '@/lib/rental/rental-request';
 import { saveCharterLead } from '@/lib/transfers/charter-request-service';
@@ -134,6 +137,59 @@ describe('доставка: адрес партнёра, четыре исход
     quiet.mockRestore();
   });
 
+  it('прокат пилота — кнопки «Беру» и «Не могу» без ссылок; перевозчик, чужой slug и пустой список — без кнопок', async () => {
+    const leadId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const rental: PartnerRequestNotice = {
+      ...NOTICE, kind: 'car_rental', leadId, companySlug: 'laguna-prokat',
+      lines: ['Машина: Suzuki Jimny — 7 000 ₽/сутки, без водителя'],
+    };
+    vi.stubEnv('RENTAL_OPERATOR_PILOT_SLUGS', 'laguna-prokat');
+    const buttons = partnerRequestButtons(rental);
+    // «Ответить клиенту» (переписка, 1350) — первой, у пилота следом «Беру» / «Не могу».
+    expect(buttons).toEqual([
+      { text: 'Ответить клиенту', payload: `lq:o:${leadId}` },
+      { text: 'Беру', payload: `rr:y:${leadId}` },
+      { text: 'Не могу', payload: `rr:n:${leadId}` },
+    ]);
+    expect(buttons?.every((b) => !('url' in b))).toBe(true);
+    expect(partnerRequestTexts(rental).text).toContain('«Беру» отмечает эти дни занятыми');
+    expect(partnerRequestTexts(rental).stub).not.toContain('Беру');
+    expect(partnerRequestTexts(rental).stub).not.toContain('+79001234567');
+
+    reachMock.mockResolvedValue(BOUND);
+    expect(await notifyPartnerRequestPersonally(rental)).toEqual({ state: 'delivered', channel: 'max' });
+    expect(lastPd().buttons).toEqual(buttons);
+    expect(lastPd().stub).not.toContain('Анна');
+
+    // Не пилот проката — только переписка; id не uuid — ни одной кнопки-действия.
+    const replyOnly = [{ text: 'Ответить клиенту', payload: `lq:o:${leadId}` }];
+    expect(partnerRequestButtons({ ...rental, companySlug: 'fishing' })).toEqual(replyOnly);
+    // Заявка на машину (#2862): «Беру» / «Не могу» у любого перевозчика, пилот не при чём;
+    // текст объясняет, что «Беру» — не бронь; заглушка зовёт во «Входящие» чата, не на сайт.
+    const charter: PartnerRequestNotice = { ...rental, kind: 'charter', companySlug: 'shatun' };
+    expect(partnerRequestButtons(charter)).toEqual(buttons);
+    expect(partnerRequestTexts(charter).text).toContain('Машина заявкой не закрепляется');
+    // «Не могу» (этап 2б-2): заказчик получает сообщение Ведара; обещания «заявка остаётся у менеджера» нет.
+    expect(partnerRequestTexts(charter).text).toContain('«Не могу» — заказчику уйдёт сообщение об этом');
+    expect(partnerRequestTexts(rental).text).toContain('«Не могу» дни не занимает; заказчику уйдёт сообщение об отказе');
+    // Доставка не обещана безусловно: исход партнёр узнаёт после ответа.
+    for (const n of [charter, rental]) expect(partnerRequestTexts(n).text).toContain('дошло ли, скажу после ответа');
+    for (const n of [charter, rental]) expect(partnerRequestTexts(n).text).not.toMatch(/остаётся у менеджера/);
+    expect(partnerRequestTexts(charter).text).not.toContain('Менеджер Ведара согласует заказ');
+    expect(partnerRequestTexts(charter).text).not.toContain('отмечает эти дни занятыми');
+    expect(partnerRequestTexts(charter).stub).toContain('во «Входящих»');
+    expect(partnerRequestTexts(charter).stub).not.toContain('+79001234567');
+    expect(partnerRequestTexts(charter).stub).not.toMatch(/кабинет на сайте/i);
+    expect(partnerRequestButtons({ ...charter, leadId: 'lead-7' })).toBeUndefined();
+    expect(partnerRequestTexts({ ...charter, leadId: 'lead-7' }).text).toContain('Менеджер Ведара согласует заказ');
+    expect(partnerRequestButtons({ ...rental, leadId: 'lead-7' })).toBeUndefined();
+    expect(partnerRequestTexts({ ...rental, companySlug: 'fishing' }).text).not.toContain('«Беру»');
+    expect(partnerRequestTexts({ ...rental, companySlug: 'fishing' }).text).toContain('«Ответить клиенту»');
+    vi.stubEnv('RENTAL_OPERATOR_PILOT_SLUGS', '');
+    expect(partnerRequestButtons(rental)).toEqual(replyOnly);
+    vi.unstubAllEnvs();
+  });
+
   it('заглушка и отказ — не доставка', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     reachMock.mockResolvedValue(BOUND);
@@ -214,8 +270,24 @@ describe('сервисы записи зовут доставку после cre
     await flush();
     expect(lastPd().text).toContain('Новая заявка на прокат с Ведара');
     expect(lastPd().text).toContain('Машина: Suzuki Jimny');
+    expect(lastPd().buttons).toBeUndefined();
     expect(recordMock).toHaveBeenCalledWith('lead-7', 'p-lp', { state: 'delivered', channel: 'max' });
 
+    vi.stubEnv('RENTAL_OPERATOR_PILOT_SLUGS', 'laguna-prokat');
+    createLeadMock.mockResolvedValue('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    await saveRentalLead({
+      facts: rentalFacts(), lead: { comment: '[Заявка на прокат] …', sourceData: { kind: 'car_rental' } },
+      name: 'Анна Петрова', phone: '+79001234567', consent: null, isSelf: false, sourceUrl: 'https://vedarai.ru/car-rental/laguna-prokat',
+    });
+    await flush();
+    expect(lastPd().buttons).toEqual([
+      { text: 'Ответить клиенту', payload: 'lq:o:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+      { text: 'Беру', payload: 'rr:y:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+      { text: 'Не могу', payload: 'rr:n:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+    ]);
+    vi.unstubAllEnvs();
+
+    createLeadMock.mockResolvedValue('lead-7');
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     reachMock.mockRejectedValue(new Error('сеть упала, телефон +79001234567 не при чём'));
     const again = await saveRentalLead({

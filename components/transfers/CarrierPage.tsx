@@ -19,11 +19,11 @@
  * герой (просмотрщик фото), лента фото и форма заявки.
  */
 
+import { CARRIER_HEADING_TAIL } from '@/lib/seo/h1-templates';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Car, ChevronRight, ShieldCheck, Phone, Send, MessageCircle } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
-import { Footer } from '@/components/layout/Footer';
 import { LazyClip } from '@/components/media/LazyClip';
 import { HazardBadgeStrip } from '@/components/shared/HazardBadgeStrip';
 import { CharterPhotos } from '@/components/transfers/CharterPhotos';
@@ -40,7 +40,7 @@ import {
   orderDestinationFromQuery, rateKey, rateOnScreenOf,
 } from '@/lib/transfers/charter-format';
 import { photoSrc } from '@/lib/images/variant';
-import { carrierInstrument, includedUnknowns, minCharterPrice } from '@/lib/transfers/carrier-view';
+import { carrierInstrument, includedUnknowns, minCharterPrice, vehicleTerms } from '@/lib/transfers/carrier-view';
 import { rentalPagePath } from '@/lib/rental/rental-format';
 import { materialsConsentLine } from '@/lib/legal/partner-materials-consent';
 import type { CarrierPageData } from '@/lib/transfers/carrier-page';
@@ -64,6 +64,7 @@ export function CarrierPage({ data, orderTo }: { data: CarrierPageData; orderTo?
   const minPrice = minCharterPrice(c);
   const phoneLabel = formatContactPhone(c.phone);
   const linked = c.destinations.filter((d) => d.place);
+  const terms = vehicleTerms(c);
   const fleet = describeFleet(c.vehicles, c.seatClasses);
   const destinations = c.destinations.map((d) => d.to);
   const preselected = orderDestinationFromQuery(destinations, orderTo);
@@ -80,7 +81,13 @@ export function CarrierPage({ data, orderTo }: { data: CarrierPageData; orderTo?
         </nav>
         <PartnerLogo src={c.logo} name={c.name} size="hero" className="mb-3" />
         <p className="text-[12px] font-semibold uppercase tracking-[0.2em] text-white mb-2">Перевозчик · под заказ</p>
-        <h1 className="font-playfair text-white font-bold leading-tight" style={{ fontSize: 'clamp(30px,5vw,52px)' }}>{c.name}</h1>
+        <h1 className="font-playfair text-white font-bold leading-tight" style={{ fontSize: 'clamp(30px,5vw,52px)' }}>
+          {c.name}
+          {/* Тип услуги в H1 (Сыщик 21.11, T7): прокатчик и перевозчик с одним
+              именем давали одинаковый заголовок. На экране — второй строкой. */}
+          <span className="sr-only"> — </span>
+          <span data-h1-kind="" className="block mt-1 font-medium" style={{ fontSize: '0.42em', opacity: 0.85 }}>{CARRIER_HEADING_TAIL.replace(/^ — /, '')}</span>
+        </h1>
         {c.shortDescription && (
           <p className="mt-3 max-w-[56ch] text-[15px] leading-relaxed text-white/90">{c.shortDescription}</p>
         )}
@@ -140,10 +147,27 @@ export function CarrierPage({ data, orderTo }: { data: CarrierPageData; orderTo?
 
             <section aria-labelledby="carrier-included">
               <H2 id="carrier-included">Что входит в цену</H2>
-              <p className="text-sm text-[var(--text-secondary)]">
-                Перевозчик этого не записал: {includedUnknowns(c)} — уточняется у перевозчика при заказе. Оплата —
-                напрямую ему: через Ведар машина не оплачивается.
-              </p>
+              {terms.some((t) => t.recorded) ? (
+                <>
+                  <ul className="space-y-2 text-sm text-[var(--text-secondary)]" aria-label="Условия по машинам">
+                    {terms.map((t) => (
+                      <li key={t.label}>
+                        <span className="font-medium text-[var(--text-primary)]">{t.label}:</span>{' '}
+                        {t.recorded ? `${t.recorded}.` : 'о том, что входит в цену, не записано.'}
+                        {t.unknown.length > 0 && <> Не записано: {t.unknown.join(', ')} — уточняется у перевозчика при заказе.</>}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                    Оплата — напрямую перевозчику: через Ведар машина не оплачивается.
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Перевозчик этого не записал: {includedUnknowns(c)} — уточняется у перевозчика при заказе. Оплата —
+                  напрямую ему: через Ведар машина не оплачивается.
+                </p>
+              )}
             </section>
 
             <section aria-labelledby="carrier-safety">
@@ -314,7 +338,6 @@ export function CarrierPage({ data, orderTo }: { data: CarrierPageData; orderTo?
           </aside>
         </div>
       </div>
-      <Footer />
     </div>
   );
 }

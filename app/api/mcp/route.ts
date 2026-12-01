@@ -14,61 +14,105 @@
  * требует личности пользователя, здесь нет by construction — у Кузьмича
  * такие поверхности живут вне tool-реестра.
  *
- * Записи четыре: create_lead (заявка на подбор тура), create_booking_request
- * (заявка на бронь тура на дату) и request_charter (заявка на вахтовку целой
- * машиной у перевозчика «под заказ»): не бронь и не оплата, идут в общий
- * createLead() со скорингом и дедупом; create_stay_request (заявка хозяину
- * жилья на даты) — тем же путём, что форма на карточке объекта
- * (lib/stay/stay-request-service). Бронирование анонимному внешнему
+ * Заявок шесть (шестая — create_trip_request, поездка целиком теми же
+ * исполнителями); у всех — test: true, пробный прогон без записи
+ * (lib/mcp/test-run, 08.11). Пять исполнителей: create_lead (заявка на подбор тура), create_booking_request
+ * (заявка на бронь тура на дату), request_charter (заявка на вахтовку целой
+ * машиной у перевозчика «под заказ») и create_car_rental_request (заявка
+ * прокатчику): не бронь и не оплата, идут в общий createLead() со скорингом и
+ * дедупом; create_stay_request (заявка хозяину жилья на даты) — тем же путём,
+ * что форма на карточке объекта (lib/stay/stay-request-service). У первых
+ * четырёх — необязательный notify_url: подписка на уведомление об изменении
+ * заявки (lib/mcp/request-notify, 29.10). Бронирование анонимному внешнему
  * агенту не отдаём сознательно. Единственное исключение по форме — тур без
  * расписания: вместо ложного «нет мест» уходит запрос мест оператору
  * (lib/seat-requests). Бронь и там заводит не агент, а оператор своим
  * нажатием «Есть места» в мессенджере.
  */
 
-import { localizeToolArgs, langNote } from '@/lib/mcp/query-lang';
+import { localizeToolArgs, toolLangNote } from '@/lib/mcp/query-lang';
+import { zhPlaceNamesNote } from '@/lib/zh/place-names';
+import { wantsYuan, withYuan } from '@/lib/mcp/yuan-hint';
+import { loadCnyRate } from '@/lib/currency/cbr-rate';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { validateToolArgs } from '@/lib/kuzmich/tool-schemas';
-import { PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, WRITE_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, REQUEST_CHARTER_TOOL, STAY_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
-import { negotiateProtocolVersion, isSupportedProtocolVersion, SUPPORTED_PROTOCOL_VERSIONS } from '@/lib/mcp/protocol-version';
+import { PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, WRITE_TOOL_NAMES, KEY_ARG_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, REQUEST_CHARTER_TOOL, STAY_REQUEST_TOOL, CAR_RENTAL_REQUEST_TOOL, TRIP_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
+import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
+import { requestConfirmNote, operatorReachLine, type OperatorReach } from '@/lib/mcp/request-confirm-note';
+import { reachForPartner } from '@/lib/partners/reach';
+import { negotiateProtocolVersion, isSupportedProtocolVersion, isModernProtocolVersion, SUPPORTED_PROTOCOL_VERSIONS, LEGACY_PROTOCOL_VERSIONS } from '@/lib/mcp/protocol-version';
+import { hasModernMeta, checkModernRequest, META_SERVER_INFO } from '@/lib/mcp/modern-request';
+import { SEND_ELICITATION_TOOLS, answerSendRetry, clientTakesUrlElicitation, sendInputRequired } from '@/lib/mcp/send-elicitation';
 import { classifyMessage, jsonrpcSuccess, jsonrpcError, McpUserError, MCP_INTERNAL_ERROR_TEXT, type JsonRpcId } from '@/lib/mcp/jsonrpc';
 import { MAX_BODY_BYTES, readBodyLimited } from '@/lib/mcp/read-body';
 import { executeKuzmichTool } from '@/lib/kuzmich/core';
 import { TOOL_EXECUTION_FAILED } from '@/lib/kuzmich/tool-failure';
 import { logText } from '@/lib/log/log-text';
-import { createLead, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
+import { createLead, createLeadDetailed, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
 import { notifyPartnerNewLeadPersonally } from '@/lib/notifications/lead-notify';
 import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { isVehicleOrder } from '@/lib/leads/vehicle-order';
-import { planFromDraft, planSourceFields, planAttachNote } from '@/lib/leads/plan-from-draft';
+import { planFromDraft, planSourceFields, planAttachNote, planPeople, planWindowNote, type PlanAttach } from '@/lib/leads/plan-from-draft';
 import { computeQuickScore, LOW_QUALITY_SCORE } from '@/lib/leads/scoring';
-import { checkMcpWrite, CLIENT_WINDOW_MINUTES, CLIENT_MAX_PER_WINDOW } from '@/lib/mcp/write-guard';
-import { buildConsentRecord, type PdConsentPurpose } from '@/lib/legal/pd-consent';
+import { checkMcpWrite, releaseWriteSlot, CLIENT_WINDOW_MINUTES, CLIENT_MAX_PER_WINDOW, NO_CONSENT_MESSAGE } from '@/lib/mcp/write-guard';
+import { buildConsentRecord, type ChatConsentFrom, type PdConsentPurpose } from '@/lib/legal/pd-consent';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { isSelfMcpCaller } from '@/lib/analytics/self-visit';
 import { primaryArg, classifyExecutionError } from '@/lib/mcp/call-reason';
+import { normalizeToolHeadcount } from '@/lib/agent/headcount';
+import { runTripRequest, type TripManagerPart } from '@/lib/agent/trip-request';
+import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 import { readToolArguments, argsRefusal, type ReadArguments } from '@/lib/mcp/tool-arguments';
-import { unknownToolResponse } from '@/lib/mcp/unknown-tool';
-import { normalizePhone } from '@/lib/mcp/normalize-phone';
+import { resolveToolAliasDetailed, unknownToolResponse, type ToolAliasKind } from '@/lib/mcp/unknown-tool';
+import { normalizePhone, implausiblePhone } from '@/lib/mcp/normalize-phone';
+import {
+  CONSENT_ALSO_NOTE, argsRefusalEn, consentProblem, inputRefusalText, phoneProblem, problemsFromIssues, unknownFields,
+  type InputProblem, type PhoneCase, type SchemaIssue,
+} from '@/lib/mcp/input-refusal';
+import { issueTestKey, testRunText, writeStructured, type IssuedWrite } from '@/lib/mcp/test-run';
+import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
+import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
+import { PLATFORM_CLOSED_LEAD_NOTE, otherCompaniesInTime, otherCompaniesNote, platformClosedAccepted, platformClosedTrial } from '@/lib/mcp/booking-closed-date';
+import { isClosedByPlatform } from '@/lib/tours/date-closure';
+import { tourRequestPrefix } from '@/lib/requests/tour-date-question';
+import { loadTourPlaceStatus, tourPlaceRequestNote, TOUR_PLACE_NOT_READ_NOTE } from '@/lib/safety/tour-place-status';
+import type { RequestKind, ConsentPurpose } from '@/lib/mcp/request-status-schema';
 import { logMcpToolCall, logMcpClient } from '@/lib/mcp/call-log';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { CONNECTOR_TOOL_NAMES, runConnectorTool } from '@/lib/mcp/connector-tools';
-import { REQUEST_STATUS_TOOL_NAME, runRequestStatusTool, issueRequestKey, keyLine } from '@/lib/mcp/request-status';
+import { REQUEST_STATUS_TOOL_NAME, runRequestStatusTool, issueRequestKey, keyLine, requestStatusPageUrl, HUMAN_CONSENT_SOURCE } from '@/lib/mcp/request-status';
+import { CHANGE_REQUEST_TOOL_NAME, runChangeRequestTool } from '@/lib/mcp/change-request';
+import { issueKeyWithNotify, STAY_NOTIFY_REFUSAL, type SubscribeOutcome } from '@/lib/mcp/request-notify';
+import { notifyUrlField } from '@/lib/mcp/request-notify-schema';
 import { randomUUID } from 'node:crypto';
 import { issueMcpHandoff } from '@/lib/mcp/handoff';
 import { SEAT_REQUEST_FAILURE, kamchatkaToday, isRealDate, seatRequestPaymentNote } from '@/lib/seat-requests/core';
 import { createSeatRequest, statusUrl, tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { requestWindow, dateInWindow, outOfSeasonText } from '@/lib/tours/request-window';
+import { bookingParkNote } from '@/lib/mcp/booking-park-note';
+import { currentLeadEntry, leadEntryOf, withLeadEntry } from '@/lib/leads/entry-context';
+import { leadOrigin } from '@/lib/leads/origin';
 import { checkStayDates, submitStayRequest, resolveStayForRequest } from '@/lib/stay/stay-request-service';
+import { busyWithin, guestBusyText } from '@/lib/stay/busy-dates';
 import { loadCharterCarriers } from '@/lib/transfers/charter';
 import { charterAcceptedText, pickCarrier, planCharterRequest } from '@/lib/transfers/charter-request';
-import { buildCharterLead, checkCharterDates, saveCharterLead } from '@/lib/transfers/charter-request-service';
+import { buildCharterLead, checkCharterDates, saveCharterLeadDetailed } from '@/lib/transfers/charter-request-service';
+import { loadRentalCompanies } from '@/lib/rental/rental';
+import { rentalPagePath, type RentalCompany, type RentalOffer } from '@/lib/rental/rental-format';
+import { rentalDays } from '@/lib/rental/rental-request';
+import { askHumanToSend, draftText } from '@/lib/mcp/human-confirmation';
+import { SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
+import { createPendingRequest, confirmPageUrl, PENDING_REQUEST_TTL_MIN } from '@/lib/mcp/pending-request';
+import { buildRentalLead, checkRentalDates, saveRentalLeadDetailed } from '@/lib/rental/rental-request-service';
+import { matchOffers } from '@/lib/kuzmich/car-rental-search';
+import { recordSourceEventQuietly } from '@/lib/crm/events';
 import { getPublicBaseUrl } from '@/lib/config';
 // Handoff-цели инструментов (v2, задача #60) — lib/mcp/handoff-targets.ts:
 // пути строит только серверный код по белому списку, сущности резолвятся
 // теми же функциями, какими их находят сами инструменты.
 import { handoffTargetForTool } from '@/lib/mcp/handoff-targets';
+import { handleSkillMethod, serverCapabilities } from '@/lib/mcp/skills/registry';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,9 +124,19 @@ const readLimiter = createRateLimiter({ windowMs: 60_000, max: MCP_READ_PER_MINU
 // Окно — то же, что у стража в базе (lib/mcp/write-guard, решение владельца
 // 01.10: 5 заявок в час); этот счётчик — первый, дешёвый рубеж до базы.
 const writeLimiter = createRateLimiter({ windowMs: CLIENT_WINDOW_MINUTES * 60_000, max: CLIENT_MAX_PER_WINDOW });
+// Черновик заявки агента (#3399, п. 4) ничего не пишет адресату, но кладёт
+// строку с именем и телефоном в отложенные (lib/mcp/pending-request): свой
+// лимит в час, щедрее записи — человек может передумать и пересобрать
+// заявку, — но не чтения в минуту (ревью безопасности #3418).
+const DRAFTS_PER_HOUR = 30;
+const draftLimiter = createRateLimiter({ windowMs: 60 * 60_000, max: DRAFTS_PER_HOUR });
 // Какие инструменты пишущие, знает аннотация (`readOnlyHint: false`) — один
 // источник и для лимита, и для подсказки хосту. Свой список здесь разошёлся бы.
 const WRITE_TOOLS = WRITE_TOOL_NAMES;
+const CONFIRM_UNAVAILABLE_TEXT = 'Заявку не удалось передать на подтверждение человеку — она не создана. Повторите через несколько минут.';
+// Инструменты, где согласие нужно с первого вызова: все шесть заявок. Прокат
+// до 17.11 шёл кодом подтверждения, и `consent: false` был у него черновиком.
+const CONSENT_UPFRONT_TOOLS = WRITE_TOOL_NAMES;
 
 // IP — из заголовка, который ставит прокси (x-real-ip), а не из первого
 // элемента X-Forwarded-For: тот пишет сам клиент. От этого адреса зависят
@@ -109,14 +163,176 @@ interface McpCallContext {
   userAgent: string;
   /** Метка владельца в адресе коннектора: свой лид, вне счёта спроса (1145). */
   self: boolean;
+  /**
+   * Согласие дано человеком в чате Кузьмича, а не заявлено агентом (06.11):
+   * канал и адрес для записи согласия. `ip` выше остаётся ключом лимита.
+   */
+  consentFrom?: ChatConsentFrom;
+  /** Пробный прогон (`test: true`, 08.11): проверки — как у заявки, запись и доставка не вызываются (lib/mcp/test-run). */
+  test?: boolean;
+  /** Заявки, выданные вызовом, — structuredContent пишущего инструмента (lib/mcp/test-run). */
+  issued?: IssuedWrite[];
+  /** Главное место тура и его статус у заявок на тур — поле place_status итога (08.11). */
+  places?: TourPlaceEntry[];
+  /** structuredContent читающего инструмента (статус мест у get_guardian_context, 08.11). */
+  structured?: Record<string, unknown>;
+  /** Заявка на группу сверх мест — запросом оператору (lib/mcp/booking-capacity, 08.11). */
+  group?: GroupOverSeats;
+  /**
+   * Первый шаг заявки внешнего агента (#3399, п. 4, lib/mcp/human-confirmation):
+   * проверки — как у заявки, вместо записи — черновик для человека.
+   */
+  draft?: boolean;
+  /** Исполнитель дошёл до записи, то есть черновик есть — заявка откладывается до человека. */
+  draftReached?: boolean;
+  /**
+   * Кому уйдут ПД по черновику — тем же проходом исполнителя, что запишет
+   * заявку (ревью #3418): страница показывает ровно те тексты согласия,
+   * которые запишутся, а не догадку по аргументам.
+   */
+  draftPurposes?: PdConsentPurpose[];
+  /** Заявку отправил человек на /confirm: согласие — его, с адресом страницы. */
+  sentByHuman?: { ip: string | null };
 }
 
 /**
- * Допуск к записи — одна дверь на оба заявочных инструмента.
+ * Статус главного места тура для заявки (ревью MCP 08.11): закрытое, красное
+ * или жёлтое место называется строкой ответа, а полем place_status — любое.
+ * Заявку статус не останавливает: он на сегодня, а тур — на свою дату.
+ * Отказ чтения — словами, не молчанием (§4.0).
+ */
+async function tourPlaceForRequest(ctx: McpCallContext, tool: string, tourId: number): Promise<string> {
+  try {
+    const place = await loadTourPlaceStatus(tourId);
+    ctx.places?.push({ tool, tour_id: tourId, read: place ? 'ok' : 'no_place', place });
+    return tourPlaceRequestNote(place);
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    console.error('[mcp] статус места тура не прочитан:', typeof code === 'string' ? code : '', logText(err instanceof Error ? err.message : err, 200));
+    ctx.places?.push({ tool, tour_id: tourId, read: 'failed', place: null });
+    return TOUR_PLACE_NOT_READ_NOTE;
+  }
+}
+
+/** Что не так с телефоном; null — номер годен. */
+function phoneCase(raw: string): PhoneCase | null {
+  const phone = normalizePhone(raw);
+  if (!phone) return 'bad';
+  return implausiblePhone(phone) ? 'implausible' : null;
+}
+
+/**
+ * Телефон заявки: формат и правдоподобие (ревью MCP 08.11: +70000000000 ушёл
+ * менеджеру). Отказ называет всё разом (13.11): если при негодном номере нет
+ * ещё и согласия, агент слышит про оба — иначе он исправит номер и получит
+ * второй отказ. `consent` — как прислано.
+ */
+function phoneOrRefuse(raw: string, consent?: unknown): string {
+  const kind = phoneCase(raw);
+  if (kind) {
+    const problems: InputProblem[] = [phoneProblem(kind)];
+    if (consent === false) problems.push(consentProblem('refused'));
+    const text = inputRefusalText(problems);
+    if (kind === 'bad') throw new McpUserError(text, 'bad_phone');
+    throw new McpUserError(text, 'implausible_phone');
+  }
+  return normalizePhone(raw) as string;
+}
+
+/**
+ * Отказ по входу — все неверные поля разом, с именами, на двух языках (13.11,
+ * lib/mcp/input-refusal). До этого дня агент получал первую ошибку схемы без
+ * имени поля («Invalid input: expected string, received undefined») и чинил
+ * запрос вслепую, по одному полю за вызов.
  *
- * Возвращает готовую запись согласия, если пускать можно, и бросает с
- * человеческим объяснением, если нет. Бросок, а не тихий возврат: заявка,
- * не созданная молча, для агента неотличима от созданной.
+ * Кроме ошибок схемы сюда входят телефон и согласие, которые схема не судит:
+ * негодный номер и `consent: false` видны уже по сырому запросу.
+ */
+function refuseInput(
+  schema: { shape: Record<string, unknown> },
+  rawArgs: Record<string, unknown>,
+  issues: ReadonlyArray<SchemaIssue>,
+): never {
+  const problems = problemsFromIssues(issues, rawArgs);
+  const has = (field: string) => problems.some((x) => x.field === field);
+  if (!has('phone') && typeof rawArgs.phone === 'string') {
+    const kind = phoneCase(rawArgs.phone);
+    if (kind) problems.push(phoneProblem(kind));
+  }
+  if (!has('consent') && rawArgs.consent === false) problems.push(consentProblem('refused'));
+  // Лишние поля называются рядом с пропавшим обязательным: скорее всего это
+  // оно же под другим именем (tour_id вместо tour).
+  const missing = issues.some((x) => x.code === 'invalid_type' && rawArgs[String(x.path[0] ?? '')] === undefined);
+  const unknown = missing ? unknownFields(rawArgs, Object.keys(schema.shape)) : [];
+  throw new McpUserError(
+    problems.length > 0 ? inputRefusalText(problems, unknown) : 'Некорректные данные заявки',
+    `invalid_args:${String(problems[0]?.field ?? '').slice(0, 20)}`,
+  );
+}
+
+/** Ключ, выданный заявке, — в структурный итог вызова. */
+function collectIssued(ctx: McpCallContext, tool: string): (r: { key: string | null; notify: SubscribeOutcome | null }) => void {
+  return ({ key, notify }) => {
+    ctx.issued?.push({
+      tool,
+      outcome: 'accepted',
+      status_key: key,
+      status_page: key ? requestStatusPageUrl(key) : null,
+      notify: notify === null ? null
+        : notify.ok ? { active: true, ref: notify.ref, signing_secret: notify.signingKey }
+          : { active: false, reason: notify.reason },
+    });
+  };
+}
+
+/** Ключ заявки на жильё — подписки у неё нет (STAY_NOTIFY_REFUSAL); ключ — в структурный итог. */
+async function issueStayKey(ctx: McpCallContext, stayRequestId: string): Promise<string | null> {
+  const key = await issueRequestKey({ stayRequestId }, STAY_REQUEST_TOOL.name, { opensChat: true });
+  collectIssued(ctx, STAY_REQUEST_TOOL.name)({ key, notify: null });
+  return key;
+}
+
+/**
+ * Проба останавливается здесь — перед допуском к записи, в каждом из
+ * исполнителей (lib/mcp/test-run). Согласие требуется так же, как у
+ * настоящей заявки; `would` — что ушло бы, без имени и телефона.
+ */
+function stopForTest(
+  ctx: McpCallContext, tool: string, kind: RequestKind, purpose: ConsentPurpose,
+  consent: boolean | undefined, would: string, recipient: string | null,
+  // Чей текст согласия запишет допуск к записи этого исполнителя (admitWrite);
+  // у заявки на подбор он свой — 'operators', ключ статуса при этом 'operator'.
+  pdPurpose: PdConsentPurpose = purpose,
+): string | null {
+  if (!ctx.test) return null;
+  // Черновик первого шага: согласия ещё нет — его даст человек, увидев черновик.
+  if (ctx.draft) {
+    ctx.draftReached = true;
+    if (!ctx.draftPurposes) ctx.draftPurposes = [];
+    if (!ctx.draftPurposes.includes(pdPurpose)) ctx.draftPurposes.push(pdPurpose);
+    return draftText(would, recipient);
+  }
+  if (consent !== true) throw new McpUserError(NO_CONSENT_MESSAGE, 'no_consent');
+  const key = issueTestKey(kind, purpose);
+  ctx.issued?.push({ tool, outcome: 'test', status_key: key, status_page: null, notify: null });
+  return testRunText(would, recipient, key);
+}
+
+/**
+ * Допуск к записи — одна дверь на все заявочные инструменты.
+ *
+ * Возвращает готовую запись согласия и строку допуска, если пускать можно,
+ * и бросает с человеческим объяснением, если нет. Бросок, а не тихий
+ * возврат: заявка, не созданная молча, для агента неотличима от созданной.
+ *
+ * `subject` — предмет заявки (тур и дата, перевозчик и дата, прокатчик и
+ * дата): повтор того же предмета не упирается в порог номера, а разные
+ * предметы одного плана — разные заявки (аудит планировщика 07.11, M5).
+ * Ключ тот же, по которому сохранение узнаёт повтор, — иначе сторож и
+ * сохранение разошлись бы в том, что считать повтором.
+ *
+ * Не сохранилось после допуска — `releaseWriteSlot(admitted.slot)`: сбой
+ * не сжигает суточный слот номера (M6).
  */
 async function admitWrite(
   ctx: McpCallContext,
@@ -126,6 +342,7 @@ async function admitWrite(
   // Кому уходят ПД: оператору тура (по умолчанию) или владельцу жилья —
   // версия текста согласия должна называть настоящего получателя.
   purpose: PdConsentPurpose = 'operator',
+  subject: string | null = null,
 ) {
   const verdict = await checkMcpWrite({
     ip: ctx.ip,
@@ -133,14 +350,47 @@ async function admitWrite(
     tool,
     phone,
     consent: consent === true,
+    subject,
   });
   // «Не смог проверить» здесь читается как отказ, и это решение вызывающего,
   // а не сторожа: анонимный приём ПД — не то место, где непроверенное
   // пропускают. Потери нет: счёт живёт в той же базе, что и лид.
   if (verdict.decision !== 'allow') {
+    // Причина в журнале — своя у согласия (13.11): под общим write_guard отказ
+    // «человек не согласился» был неотличим от «лимит заявок с адреса».
+    if (verdict.decision === 'deny' && verdict.outcome === 'no_consent') throw new McpUserError(verdict.message, 'no_consent');
     throw new McpUserError(verdict.message, 'write_guard');
   }
-  return buildConsentRecord(true, ctx.ip, 'mcp', purpose);
+  const record = ctx.consentFrom
+    ? buildConsentRecord(true, ctx.consentFrom.ip, ctx.consentFrom.source, purpose)
+    : ctx.sentByHuman
+      ? buildConsentRecord(true, ctx.sentByHuman.ip, HUMAN_CONSENT_SOURCE, purpose)
+      : buildConsentRecord(true, ctx.ip, 'mcp', purpose);
+  return { consent: record, slot: verdict.attemptId };
+}
+
+/** Предмет заявки на тур: тур и дата — тот же ключ, что у повтора заявки. */
+const bookingSubject = (tourId: number | string, date: string) => `${tourId}|${date}`;
+
+/** Номер плана из make_trip_plan — одна форма у всех шести записей. */
+const planIdField = z.string().trim().max(64, 'ID плана длиннее 64 символов').optional();
+
+/**
+ * Что сказать агенту о плане заявки (аудит планировщика 07.11, M7): план не
+ * приложился; число людей взято из плана или расходится с ним; названные
+ * даты выходят за даты плана. Дата, взятая из плана, внутри него по
+ * построению — её не сверяют (`from`/`to` — только названные агентом).
+ */
+function planNotes(a: PlanAttach, peopleNote: string, from: string | null, to: string | null): string {
+  const named = from ?? to;
+  return planAttachNote(a) + peopleNote + (named ? planWindowNote(a, from ?? named, to) : '');
+}
+
+/** Строка о плане в комментарий партнёру: номер, даты и состав плана. */
+function planCommentLine(a: PlanAttach): string {
+  if (a.kind !== 'attached') return '';
+  const f = a.facts;
+  return `[План поездки ${a.planId}: ${f.arrivalDate} — ${f.departureDate}, ${f.people} чел.]`;
 }
 
 /**
@@ -179,8 +429,14 @@ const createLeadArgsSchema = z.object({
   phone: z.string().trim().min(5, 'Телефон обязателен — иначе менеджеру не с кем связаться').max(50, 'Телефон длиннее 50 символов'),
   comment: z.string().trim().min(10, 'Опишите запрос хотя бы в 10 символах').max(2000, 'Комментарий длиннее 2000 символов'),
   interest: z.string().trim().max(200, 'Интерес длиннее 200 символов').optional(),
+  // Число людей (02.11): пишется в source_data, его видит get_request_status до брони.
+  participants: z.coerce.number().int().min(1).max(30).optional().catch(undefined),
   // ID плана из make_trip_plan (#2304, шаг 2): заявка уходит с планом целиком.
   plan_id: z.string().trim().max(64, 'ID плана длиннее 64 символов').optional(),
+  // Адрес приёмника уведомлений (29.10): неверный по форме — заявка не
+  // создаётся, отказ называет поле (повторить заявку агент не сможет: 1 в
+  // сутки на телефон). Проверка формы — до записи, DNS — при каждой отправке.
+  notify_url: notifyUrlField,
   // Обязателен и здесь, а не только в JSON Schema инструмента. Два источника
   // правды путают ОСНОВАНИЕ отказа: агент, смотрящий схему, видит поле
   // обязательным, а парсер роута пропускал бы его отсутствие дальше — и
@@ -208,6 +464,7 @@ const bookingRequestArgsSchema = z.object({
   phone: z.string().trim().min(5, 'Телефон обязателен — заявку подтверждают по нему').max(50, 'Телефон длиннее 50 символов'),
   comment: z.string().trim().max(2000, 'Комментарий длиннее 2000 символов').optional(),
   plan_id: z.string().trim().max(64, 'ID плана длиннее 64 символов').optional(),
+  notify_url: notifyUrlField,
   // См. пояснение у createLeadArgsSchema: обязателен в обоих источниках.
   consent: consentField,
 });
@@ -222,9 +479,17 @@ const bookingRequestArgsSchema = z.object({
  */
 async function requestSeatsFromOperator(a: {
   ctx: McpCallContext; tourId: number; tourTitle: string; date: string; participants: number;
-  name: string; phone: string; hasComment: boolean; consent: boolean | undefined;
+  name: string; phone: string; hasComment: boolean; consent: boolean | undefined; notifyUrl: string | undefined;
+  /** Закрытие парка тура на эту дату — строкой (lib/mcp/booking-park-note), пусто — тревог нет. */
+  parkNote: string;
 }): Promise<string> {
-  const pd_consent = await admitWrite(a.ctx, BOOKING_REQUEST_TOOL.name, a.phone, a.consent);
+  const trial = stopForTest(a.ctx, BOOKING_REQUEST_TOOL.name, 'seat_request', 'operator', a.consent,
+    `запрос мест оператору в мессенджер: тур "${a.tourTitle}", ${a.date}, ${a.participants} чел. (расписания у тура в системе нет — места уточняет оператор).`,
+    'оператору тура');
+  // Проба говорит о парке и месте тура то же, что настоящий запрос.
+  if (trial) return trial + a.parkNote;
+  const admitted = await admitWrite(a.ctx, BOOKING_REQUEST_TOOL.name, a.phone, a.consent, 'operator', bookingSubject(a.tourId, a.date));
+  const pd_consent = admitted.consent;
   if (!pd_consent) throw new McpUserError('Согласие на обработку персональных данных не получено — запрос не отправлен.', 'no_consent');
   const result = await createSeatRequest({
     tourId: a.tourId,
@@ -235,12 +500,15 @@ async function requestSeatsFromOperator(a: {
     replyChannel: 'phone',
     pdConsent: pd_consent,
     source: 'mcp',
+    isSelf: a.ctx.self,
   });
   if (!result.ok) {
     // «Запрос уже отправлен» и «у вас уже есть подтверждённая бронь» — одним
     // текстом: второй говорил бы анониму, знающему номер, где его владелец
     // будет в этот день (проверка MCP 29.09).
     const reason = result.reason === 'already_confirmed' ? 'duplicate' : result.reason;
+    // Запрос не создан — слот номера не сгорает (M6). Повтор — запрос есть.
+    if (reason !== 'duplicate') await releaseWriteSlot(admitted.slot);
     // Сбой проверки или доставки — не деловой исход, а отказ: isError и
     // ok=false в журнале (до 29.09 журнал считал его успехом).
     if (reason === 'check_failed' || reason === 'delivery_failed') {
@@ -248,18 +516,19 @@ async function requestSeatsFromOperator(a: {
       throw new McpUserError(`${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead.`, `seats_${reason}`);
     }
     const failure = reason === 'duplicate'
-      ? { error: 'По этому телефону запрос на этот тур и дату уже есть — повторно не отправляю; ответ придёт по ссылке, выданной в первый раз.' }
+      ? { error: SEAT_REQUEST_DUPLICATE_TEXT }
       : SEAT_REQUEST_FAILURE[reason] ?? SEAT_REQUEST_FAILURE.check_failed!;
     return `${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead — менеджер свяжется с оператором сам.`;
   }
   const deadline = result.deadlineAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kamchatka' });
-  const statusKey = await issueRequestKey({ seatRequestId: result.requestId }, BOOKING_REQUEST_TOOL.name);
+  const keyTail = await issueKeyWithNotify({ seatRequestId: result.requestId }, BOOKING_REQUEST_TOOL.name, a.notifyUrl, 'request', { onIssued: collectIssued(a.ctx, BOOKING_REQUEST_TOOL.name) });
   return `У тура "${a.tourTitle}" нет расписания в системе, поэтому места на ${a.date} (${a.participants} чел.) уточняются у оператора: запрос отправлен ему в мессенджер, ответ будет до ${deadline} по Камчатке. `
     + `Места этим запросом НЕ закреплены, и это не оплата: если оператор ответит «Есть места», заявка подтвердится, ${seatRequestPaymentNote()}. `
     + `Передайте человеку эту ссылку (в ней ключ доступа, храните её только у него): ${statusUrl(result.statusToken)} `
     + (a.hasComment ? 'Комментарий оператору не передан — в запросе мест только тур, дата и число человек. ' : '')
     + 'Если оператор не ответит за 2 часа, это не значит, что мест нет — можно оставить заявку через create_lead.'
-    + keyLine(statusKey);
+    + a.parkNote
+    + keyTail;
 }
 
 /**
@@ -275,18 +544,48 @@ async function requestSeatsFromOperator(a: {
  * Повтор за 24 ч и свой заход владельца оператора не будят: заявка уже
  * доставлена первым вызовом, а self-лид — проверка, не спрос.
  */
+/**
+ * Есть ли у оператора тура свой мессенджер (MAX или Telegram). Нет оператора
+ * у тура — заявка ложится менеджеру, «оператор свяжется» не обещается.
+ * Адреса не прочитались — третий исход, а не «есть» (§4.0).
+ */
+async function operatorReachOf(operatorId: string | null): Promise<OperatorReach> {
+  if (!operatorId) return 'none';
+  const reach = await reachForPartner(operatorId);
+  if (reach === null) return 'unknown';
+  return reach.maxChatId || reach.telegramChatId ? 'channel' : 'none';
+}
+
 function notifyPartnerPersonallyAboutMcpLead(params: {
   operatorId: string;
   leadId: string;
   name: string;
   phone: string;
   comment?: string;
+  /** Слова самого клиента без служебной части — для перевода оператору, если они не по-русски. */
+  clientText?: string;
   routeTitle?: string;
+  /** Тур, дата, люди — для черновика оператору (живые места из базы). */
+  draft?: { tourId: number; date: string; participants: number };
 }): void {
   void (async () => {
+    const { draft, ...rest } = params;
+    let predraft: string[] = [];
+    if (draft) {
+      try {
+        const { operatorPredraft } = await import('@/lib/requests/operator-predraft');
+        predraft = await operatorPredraft(draft.tourId, draft.date, draft.participants);
+      } catch (e) { console.error('[mcp] черновик оператору не собран', e instanceof Error ? e.message : e); }
+    }
+    // Откуда заявка — по входу вызова (08.11): до этого заявка из чата
+    // Кузьмича тоже уходила партнёру как «через ИИ-ассистента (MCP)».
+    const entry = currentLeadEntry();
     const outcome = await notifyPartnerNewLeadPersonally({
-      ...params,
-      origin: 'заявка через ИИ-ассистента (MCP)',
+      ...rest,
+      predraft,
+      origin: entry
+        ? leadOrigin({ source_data: { source: 'mcp', entry: entry.entry, tool: entry.tool } }).label
+        : 'заявка через инструменты Ведара (вход не записан)',
     });
     await recordPartnerDelivery(params.leadId, params.operatorId, outcome);
   })().catch((e: unknown) => {
@@ -296,27 +595,45 @@ function notifyPartnerPersonallyAboutMcpLead(params: {
 
 async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = bookingRequestArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    throw new McpUserError(parsed.error.issues[0]?.message ?? 'Некорректные данные заявки', `invalid_args:${String(parsed.error.issues[0]?.path?.[0] ?? '').slice(0, 20)}`);
-  }
+  if (!parsed.success) refuseInput(bookingRequestArgsSchema, rawArgs, parsed.error.issues);
   const { tour: tourQuery, date, participants, name, comment } = parsed.data;
 
   // Аудит 08.08, замечание 2: телефон нормализуется, мусор не проходит —
   // заявка без дозвонного номера бесполезна менеджеру.
-  const phone = normalizePhone(parsed.data.phone);
-  if (!phone) {
-    throw new McpUserError('Телефон не похож на номер (нужно 10–15 цифр, например +79001234567) — заявка не создана.', 'bad_phone');
-  }
+  const phone = phoneOrRefuse(parsed.data.phone, parsed.data.consent);
 
-  const { resolveTourByQuery } = await import('@/lib/kuzmich/tour-availability-tool');
+  const { resolveTourChoice, candidateLines, choiceListLines, choiceListReason } = await import('@/lib/kuzmich/tour-availability-tool');
   // Отказ базы — не «тур не найден»: заявка не создаётся, агент знает, что
   // это сбой, а не отсутствие тура (проверка MCP 29.09).
-  const tour = await resolveTourByQuery(tourQuery).catch(() => {
+  const choice = await resolveTourChoice(tourQuery).catch(() => {
     throw new McpUserError('Не удалось проверить тур — заявка не создана, повторите позже.', 'tour_lookup_failed');
   });
-  if (!tour) {
+  if (choice.kind === 'none') {
     return `Тур по запросу "${tourQuery}" не найден среди активных — заявка не создана. Уточните тур через get_tours или get_tour_availability.`;
   }
+  // Туры нескольких компаний (слово владельца 29.10, «1в 2б 3 да»): пишущий
+  // инструмент продавца не выбирает. До 29.10 заявка уходила той компании,
+  // чьё название короче, — телефон человека получал продавец, которого он не
+  // называл. Теперь заявки нет, пока агент не передаст номер тура.
+  if (choice.kind === 'ambiguous') {
+    return [
+      `По запросу «${tourQuery}» подходят туры разных компаний — заявка не создана. Повторите create_booking_request с номером тура (поле tour):`,
+      ...candidateLines(choice.candidates),
+      'Порядок списка — правило платформы, а не рекомендация. Спросите человека, какой тур и какая компания ему нужны.',
+    ].join('\n');
+  }
+  // Имя продавца вместо тура или совпала только часть слов (ловушка MCP
+  // 29.10, name-search): заявки нет ни при каком числе компаний. До 29.10
+  // имя компании из двух слов находило по одному общему слову туры ДРУГОЙ
+  // компании, и будь она одна — заявка с телефоном человека уходила ей.
+  if (choice.kind === 'seller' || choice.kind === 'weak') {
+    return [
+      `По запросу «${tourQuery}» ${choiceListReason(choice)} — заявка не создана. Повторите create_booking_request с номером тура (поле tour).`,
+      ...choiceListLines(tourQuery, choice),
+      'Спросите человека, какой тур ему нужен; не выбирайте тур и компанию за него.',
+    ].join('\n');
+  }
+  const tour = choice.tour;
 
   // Несуществующая дата (2027-02-30) проходила регулярку и падала в базе
   // с 22008 — общим «внутренняя ошибка» вместо внятного отказа (29.09).
@@ -330,11 +647,31 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   if (date < today) {
     return `Дата ${date} уже прошла — заявка не создана. Свободные даты: get_tour_availability.`;
   }
+  // Закрыт ли парк тура на эту дату (08.11): заявку закрытие не отменяет —
+  // её подтверждает оператор, — но агент и человек узнают о нём до звонка.
+  // Тем же правилом, что день плана; строка не зависит от телефона.
+  const parkNote = await bookingParkNote(tour.id, date, today);
+
+  const placeNote = await tourPlaceForRequest(ctx, BOOKING_REQUEST_TOOL.name, Number(tour.id));
 
   const { createPlannerCache, fetchAvailabilityForTour } = await import('@/lib/planner');
   const cache = createPlannerCache();
   const slots = await fetchAvailabilityForTour(String(tour.id), date, date, cache);
   const remaining = slots[0]?.remaining ?? 0;
+  // Группа больше, чем тур берёт на выезд (слово владельца 08.11), — заявка
+  // уходит оператору запросом на всю группу, а не отказом (lib/mcp/booking-capacity).
+  let group: GroupOverSeats | null = null;
+  /** Вид тура — по нему добивка ищет других операторов после отказа адресата. */
+  let groupActivity: string | null = null;
+  /** Дату закрыл Ведар по оценке (1421), а не оператор: заявка идёт оператору вопросом (этап 6). */
+  let platformClosed = false;
+  /** Другие компании к месту тура на эту дату — строками; пусто, если назвать некого. */
+  const othersOnDate = async (): Promise<string> => {
+    const { loadOtherOffers } = await import('@/lib/requests/other-offers');
+    return otherCompaniesNote(
+      await otherCompaniesInTime(() => loadOtherOffers({ tourId: tour.id, date, people: participants })), date, participants,
+    );
+  };
   if (remaining < participants) {
     // Расписание есть, а мест на дату нет — честный отказ ниже. Расписания
     // нет вовсе (оператор берёт туристов без календаря) — «нет мест» было бы
@@ -354,27 +691,63 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       if (window.kind === 'season' && !dateInWindow(window, date)) {
         return `${outOfSeasonText(window, date)} Заявка не создана — предложите дату внутри сезона.`;
       }
-      return requestSeatsFromOperator({ ctx, tourId: Number(tour.id), tourTitle: tour.title, date, participants, name, phone, hasComment: Boolean(comment), consent: parsed.data.consent });
     }
-    // Честный отказ с альтернативами вместо фантомной заявки на несуществующие места.
-    const horizon = new Date(Date.parse(date) + 30 * 86400000).toISOString().slice(0, 10);
-    const nearest = (await fetchAvailabilityForTour(String(tour.id), today, horizon, cache))
-      .filter((s) => s.remaining >= participants)
-      .slice(0, 5)
-      .map((s) => `${s.date} (${s.remaining} мест)`);
-    return `На ${date} у тура "${tour.title}" ${remaining === 0 ? 'нет свободных мест' : `только ${remaining} мест, а нужно ${participants}`} — заявка не создана. ` +
-      (nearest.length > 0 ? `Ближайшие даты с местами: ${nearest.join(', ')}.` : 'В ближайшие 30 дней подходящих дат нет — предложите другой тур.');
+    const facts = await loadTourGroupFacts(Number(tour.id));
+    group = groupOverSeats(facts, { tourId: Number(tour.id), participants, remaining, hasSchedule: keepsSchedule });
+    if (group) {
+      ctx.group = group;
+      groupActivity = facts?.activityType ?? null;
+    } else if (!keepsSchedule) {
+      // Строки о парке (#3156) и о главном месте тура (08.11) — до ссылки статуса.
+      return requestSeatsFromOperator({ ctx, tourId: Number(tour.id), tourTitle: tour.title, date, participants, name, phone, hasComment: Boolean(comment), consent: parsed.data.consent, notifyUrl: parsed.data.notify_url, parkNote: parkNote + placeNote });
+    } else if (remaining === 0 && (await isClosedByPlatform(tour.id, date)) === true) {
+      // Мест на дате никто не занимал: её закрыл Ведар по описанию тура, оператора
+      // не спрашивали. «Нет мест» было бы неправдой — заявка идёт оператору вопросом.
+      platformClosed = true;
+    } else {
+      // Честный отказ с альтернативами вместо фантомной заявки на несуществующие места.
+      const horizon = new Date(Date.parse(date) + 30 * 86400000).toISOString().slice(0, 10);
+      const nearest = (await fetchAvailabilityForTour(String(tour.id), today, horizon, cache))
+        .filter((s) => s.remaining >= participants)
+        .slice(0, 5)
+        .map((s) => `${s.date} (${s.remaining} мест)`);
+      // Вместо «предложите другой тур» — компании, чьи туры идут к тому же месту
+      // и по календарю могут принять на эту дату (этап 6). Нет таких — прежние слова.
+      const others = await othersOnDate();
+      return `На ${date} у тура "${tour.title}" ${remaining === 0 ? 'нет свободных мест' : `только ${remaining} мест, а нужно ${participants}`} — заявка не создана. ` +
+        (nearest.length > 0 ? `Ближайшие даты с местами: ${nearest.join(', ')}.`
+          : others ? 'В ближайшие 30 дней подходящих дат у этого тура нет.' : 'В ближайшие 30 дней подходящих дат нет — предложите другой тур.')
+        + others;
+    }
   }
 
-  const leadComment = `[Заявка на бронь] Тур "${tour.title}" (ID${tour.id}), дата ${date}, участников ${participants}.`
+  const leadComment = `${tourRequestPrefix(tour.title, tour.id, date)} участников ${participants}.`
+    + (group ? ` Группа больше мест: ${groupOverSeatsLine(group)} Возьмёте ли всю группу (ещё машины, несколько выездов)?` : '')
+    + (platformClosed ? PLATFORM_CLOSED_LEAD_NOTE : '')
     + (comment ? ` ${comment}` : '');
   // План, частью которого стоит тур (#2304, шаг 2): оператор видит поездку
   // целиком. Не приложился — заявка всё равно идёт, и агент это слышит.
   const planAttach = await planFromDraft(parsed.data.plan_id);
-  const leadSource = { source: 'mcp', tool: 'create_booking_request', tour_id: tour.id, date, participants, ...planSourceFields(planAttach) };
+  const leadSource = {
+    source: 'mcp', tool: 'create_booking_request', tour_id: tour.id, date, participants, ...planSourceFields(planAttach),
+    // Отказ адресата — и заявку видят другие операторы того же вида (followup-scope).
+    ...(group ? { group_over_seats: true, seats_on_date: group.seats_on_date, interests: groupActivity ? [groupActivity] : [] } : {}),
+    // Дату закрыл Ведар, не оператор: заявка — вопрос «ходите ли в этот день».
+    ...(platformClosed ? { date_closed_by: 'platform' } : {}),
+  };
   refuseSilentLead(name, phone, leadComment, leadSource);
 
-  const pd_consent = await admitWrite(ctx, BOOKING_REQUEST_TOOL.name, phone, parsed.data.consent);
+  const trial = stopForTest(ctx, BOOKING_REQUEST_TOOL.name, 'lead', 'operator', parsed.data.consent,
+    group
+      ? `запрос оператору на всю группу: тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants} — ${groupOverSeatsLine(group)}`
+      : platformClosed ? platformClosedTrial({ title: tour.title, id: tour.id, date, participants })
+      : `заявка оператору на тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants}; сейчас на эту дату свободно ${remaining} мест.`,
+    'оператору тура');
+  // Проба говорит о парке и месте тура то же, что настоящая заявка.
+  if (trial) return trial + parkNote + placeNote + planAttachNote(planAttach);
+
+  const admitted = await admitWrite(ctx, BOOKING_REQUEST_TOOL.name, phone, parsed.data.consent, 'operator', bookingSubject(tour.id, date));
+  const pd_consent = admitted.consent;
 
   // Аудит 08.08, замечание 3 — явная идемпотентность по (телефон, тур, дата):
   // общий дедуп createLead требует ТОЧНОГО совпадения комментария, а агент при
@@ -392,16 +765,33 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // оператор позвонит. Номер заявки человеку ни для чего не нужен — звонят ему.
   // Состав группы в ответе не повторяется: на дубле он взят бы из НОВОГО
   // вызова, а в заявке остался прежний (скептик проверки 29.09).
-  const accepted = `Заявка оператору принята: "${tour.title}", ${date}. Сейчас на эту дату свободно ${remaining} мест. `
-    + `Оператор перезвонит по телефону ${phone}, подтвердит заявку и состав группы — если число людей или пожелания изменились, `
-    + 'человеку стоит сказать об этом при звонке. Это заявка, не оплата.'
-    + planAttachNote(planAttach);
-  const bookingPrefix = `[Заявка на бронь] Тур "${tour.title}" (ID${tour.id}), дата ${date},`;
+  // Дойдёт ли заявка до оператора его мессенджером (разбор промпта 15.11,
+  // п. 3): от этого зависит, обещать ли «оператор свяжется». Исход зависит
+  // только от тура, не от телефона — ответ повтора и новой заявки одинаков.
+  const operatorReach = await operatorReachOf(tour.operator_id ?? null);
+  const accepted = (group
+    ? `Заявка оператору отправлена запросом на всю группу: "${tour.title}", ${date} — ${groupOverSeatsLine(group)} `
+      + 'Места не закреплены: оператор скажет, возьмёт ли всю группу (ещё машины, несколько выездов). '
+      + `Он перезвонит по телефону ${phone}. Если он откажет, заявку на группу увидят другие операторы того же вида туров. `
+      + 'Это заявка, не оплата.'
+    : platformClosed ? platformClosedAccepted({ title: tour.title, date, phone })
+    : `Заявка оператору принята: "${tour.title}", ${date}. Сейчас на эту дату свободно ${remaining} мест. `
+      + `Оператор перезвонит по телефону ${phone}, подтвердит заявку и состав группы — если число людей или пожелания изменились, `
+      + 'человеку стоит сказать об этом при звонке. Это заявка, не оплата.')
+    + parkNote
+    + placeNote
+    + planAttachNote(planAttach)
+    + (operatorReach === 'channel' ? '' : ` ${operatorReachLine(operatorReach)}`)
+    + requestConfirmNote(undefined, operatorReach);
+  // Префикс один у MCP и у формы сайта (вопрос о дате, закрытой Ведаром): повтор узнаётся между дверями.
+  const bookingPrefix = tourRequestPrefix(tour.title, tour.id, date);
   const existing = await findRecentLeadByCommentPrefix(phone, bookingPrefix);
   // Повтор (тот же телефон, тур и дата за 24 ч) идёт тем же выходом, что и
   // новая заявка: текст тот же, второго лида нет, а ключ статуса — свой на
-  // каждый вызов (случайный, новую от прежней он не отличает).
-  const leadId = existing ?? await createLead({
+  // каждый вызов (случайный, новую от прежней он не отличает). Повтор
+  // узнаётся и внутренним дублем createLead (тот же телефон и комментарий за
+  // сутки) — когда проверка по префиксу не выполнилась.
+  const saved = existing ? { id: existing, created: false } : await createLeadDetailed({
     name,
     phone,
     comment: leadComment,
@@ -415,21 +805,32 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     pd_consent,
     is_self: ctx.self,
   });
-  if (!leadId) {
+  if (!saved) {
+    await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
   }
+  const leadId = saved.id;
   // Оператор тура известен, и заявка — ему: лично, как с формы на сайте.
-  if (!existing && !ctx.self && tour.operator_id) {
+  if (saved.created && !ctx.self && tour.operator_id) {
     notifyPartnerPersonallyAboutMcpLead({
       operatorId: tour.operator_id,
       leadId,
       name,
       phone,
       comment: leadComment,
+      clientText: comment,
       routeTitle: tour.title,
+      draft: { tourId: Number(tour.id), date, participants },
     });
   }
-  return accepted + keyLine(await issueRequestKey({ leadId }, BOOKING_REQUEST_TOOL.name));
+  // Переписку с оператором (1350) открывает только ключ новой заявки: ключ
+  // повтора получил бы любой, кто знает чужой телефон, тур и дату. Текст
+  // ответа у повтора тот же (анти-оракул 29.09): что ключ только статусный,
+  // видно лишь по самой ссылке.
+  const offersChat = !ctx.self && Boolean(tour.operator_id);
+  const keyTail = await issueKeyWithNotify({ leadId }, BOOKING_REQUEST_TOOL.name, parsed.data.notify_url, 'request', { opensChat: saved.created && offersChat, offersChat, onIssued: collectIssued(ctx, BOOKING_REQUEST_TOOL.name) });
+  // Оператор может и не ходить в закрытую Ведаром дату: другие компании к месту — последним блоком, после ссылки статуса.
+  return accepted + keyTail + (platformClosed ? await othersOnDate() : '');
 }
 
 // ── request_charter (решение владельца 10.10) ─────────────────
@@ -442,30 +843,36 @@ const charterRequestArgsSchema = z.object({
   destination: z.string().trim().min(2, 'Укажите, куда ехать').max(200, 'Направление длиннее 200 символов'),
   date_from: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата выезда в формате YYYY-MM-DD'),
   date_to: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возвращения в формате YYYY-MM-DD').optional(),
+  // Не названо — из плана (plan_id, аудит 07.11, M7); без плана — обязательно.
   passengers: z.coerce.number({ error: 'Число человек — целое число, например 8' })
     .int('Число человек — целое число')
     .min(1, 'Человек не меньше одного')
-    .max(60, 'Не больше 60 человек в одной заявке'),
+    .max(60, 'Не больше 60 человек в одной заявке')
+    .optional(),
   name: personName,
   phone: z.string().trim().min(5, 'Телефон обязателен — заявку подтверждают по нему').max(50, 'Телефон длиннее 50 символов'),
   carrier: z.string().trim().max(120, 'Название перевозчика длиннее 120 символов').optional(),
   comment: z.string().trim().max(2000, 'Комментарий длиннее 2000 символов').optional(),
+  plan_id: planIdField,
+  notify_url: notifyUrlField,
   consent: consentField,
 });
 
 async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = charterRequestArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    throw new McpUserError(parsed.error.issues[0]?.message ?? 'Некорректные данные заявки', `invalid_args:${String(parsed.error.issues[0]?.path?.[0] ?? '').slice(0, 20)}`);
-  }
-  const { destination, date_from: dateFrom, passengers, name } = parsed.data;
+  if (!parsed.success) refuseInput(charterRequestArgsSchema, rawArgs, parsed.error.issues);
+  const { destination, date_from: dateFrom, name } = parsed.data;
   const dateTo = parsed.data.date_to ?? null;
+  // План (аудит 07.11, M7): число людей, которого агент не назвал, — из плана.
+  const planAttach = await planFromDraft(parsed.data.plan_id);
+  const people = planPeople(planAttach, parsed.data.passengers);
+  const passengers = people.value;
+  if (passengers === undefined) {
+    throw new McpUserError('Число человек — целое число, например 8 (или plan_id плана, из которого его взять) — заявка не создана.', 'invalid_args:passengers');
+  }
   const comment = parsed.data.comment || null;
 
-  const phone = normalizePhone(parsed.data.phone);
-  if (!phone) {
-    throw new McpUserError('Телефон не похож на номер (нужно 10–15 цифр, например +79001234567) — заявка не создана.', 'bad_phone');
-  }
+  const phone = phoneOrRefuse(parsed.data.phone, parsed.data.consent);
 
   // Даты — по Камчатке, как у заявки на бронь: по UTC с 12:00 до 24:00 прошедший
   // там день принимался бы как сегодняшний. Правило — общее с формой на
@@ -512,41 +919,212 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
   const facts = { carrier, plan, destination, dateFrom, dateTo, passengers, comment };
 
   const lead = buildCharterLead(facts, 'mcp');
+  Object.assign(lead.sourceData, planSourceFields(planAttach));
   refuseSilentLead(name, phone, lead.comment, lead.sourceData);
 
   // Телефон уходит перевозчику — согласие записывается текстом, который его и
   // называет (purpose 'carrier', 13.10; до этого — версия «туроператору»).
-  const pd_consent = await admitWrite(ctx, REQUEST_CHARTER_TOOL.name, phone, parsed.data.consent, 'carrier');
+  // Предмет — перевозчик и дата выезда: по ним сохранение узнаёт повтор (charterDedupPrefix).
+  const trial = stopForTest(ctx, REQUEST_CHARTER_TOOL.name, 'lead', 'carrier', parsed.data.consent,
+    `заявка на машину целиком перевозчику «${carrier.name}»: ${destination}, выезд ${dateFrom}${dateTo ? `, возвращение ${dateTo}` : ''}, ${passengers} чел.`,
+    'перевозчику');
+  if (trial) return trial + planNotes(planAttach, people.note, dateFrom, dateTo);
+
+  const admitted = await admitWrite(ctx, REQUEST_CHARTER_TOOL.name, phone, parsed.data.consent, 'carrier', `${carrier.partnerId}|${dateFrom}`);
+  const pd_consent = admitted.consent;
 
   // Ответ на повтор совпадает с ответом на новую заявку (оракул «этот телефон
   // уже просил эту машину»): см. charterAcceptedText и заявку на бронь.
   // Повтор и запись — общим путём с формой на странице перевозчика.
   const accepted = charterAcceptedText(facts, phone, getPublicBaseUrl());
-  const leadId = await saveCharterLead({
+  const saved = await saveCharterLeadDetailed({
     facts, lead, name, phone, consent: pd_consent, isSelf: ctx.self, sourceUrl: 'mcp://vedar/charter',
   });
-  if (!leadId) {
+  if (!saved) {
+    await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
   }
-  return accepted + keyLine(await issueRequestKey({ leadId }, REQUEST_CHARTER_TOOL.name));
+  // Переписку с перевозчиком (1350) открывает только ключ новой заявки; текст
+  // ответа у повтора тот же (анти-оракул), как у заявки на бронь.
+  const offersChat = !ctx.self;
+  return accepted + planNotes(planAttach, people.note, dateFrom, dateTo)
+    + await issueKeyWithNotify({ leadId: saved.id }, REQUEST_CHARTER_TOOL.name, parsed.data.notify_url, 'request', { opensChat: saved.created && offersChat, offersChat, onIssued: collectIssued(ctx, REQUEST_CHARTER_TOOL.name) })
+    + requestConfirmNote();
 }
 
-async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
+// ── create_car_rental_request (владелец 23.10) ─────────────────
+// Заявка прокатчику на машину без водителя — тем же путём, что форма на
+// странице прокатчика (lib/rental/rental-request-service): даты, лид, повтор,
+// личная доставка прокатчику (в Telegram — без ПД, заглушкой). Машина — строка
+// прайса этого прокатчика: чужой текст машиной не становится. test: true —
+// пробный прогон, как у остальных пяти заявок (lib/mcp/test-run, 08.11):
+// заявка не записывается и никому не уходит. Вызов агента — черновик и ссылка
+// на /confirm, как у остальных (17.11); до этого был код подтверждения,
+// который гасил тот же агент.
+const carRentalRequestArgsSchema = z.object({
+  company: z.string().trim().max(100, 'Название прокатчика длиннее 100 символов').optional(),
+  car: z.string().trim().min(1, 'Укажите машину из прайса search_car_rental').max(120, 'Название машины длиннее 120 символов'),
+  // Не названы — из плана (plan_id, аудит 07.11, M7); без плана — обязательны.
+  date_from: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата начала аренды в формате YYYY-MM-DD').optional(),
+  date_to: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата возврата в формате YYYY-MM-DD').optional(),
+  pickup: z.string().trim().max(200, 'Место получения длиннее 200 символов').optional(),
+  name: personName,
+  phone: z.string().trim().min(5, 'Телефон обязателен — заявку подтверждают по нему').max(50, 'Телефон длиннее 50 символов'),
+  comment: z.string().trim().max(1000, 'Комментарий длиннее 1000 символов').optional(),
+  plan_id: planIdField,
+  // Проверяется уже в черновике: ошибка видна сразу. Подписка — когда человек
+  // отправил заявку на /confirm, вместе с ключом.
+  notify_url: notifyUrlField,
+  consent: consentField,
+});
+
+const lc = (v: string) => v.toLowerCase().replace(/ё/g, 'е').trim();
+
+/** Прокатчик по названию или slug; один на платформе — он и есть. */
+function pickRentalCompany(companies: RentalCompany[], want: string | undefined):
+  | { kind: 'ok'; company: RentalCompany } | { kind: 'none' } | { kind: 'ambiguous' | 'unknown'; names: string[] } {
+  if (companies.length === 0) return { kind: 'none' };
+  const names = companies.map((c) => c.name);
+  if (!want) return companies.length === 1 ? { kind: 'ok', company: companies[0] } : { kind: 'ambiguous', names };
+  const w = lc(want);
+  const hit = companies.find((c) => lc(c.slug) === w || lc(c.name) === w)
+    ?? companies.find((c) => lc(c.name).includes(w) || w.includes(lc(c.name)));
+  return hit ? { kind: 'ok', company: hit } : { kind: 'unknown', names };
+}
+
+/** Машина прайса: точное название, без регистра, или единственная по словам. */
+function pickRentalOffer(offers: RentalOffer[], want: string): RentalOffer | RentalOffer[] {
+  const exact = offers.find((o) => o.title === want) ?? offers.find((o) => lc(o.title) === lc(want));
+  if (exact) return exact;
+  const hits = matchOffers(offers, want);
+  return hits.length === 1 ? hits[0] : hits;
+}
+
+async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
+  const parsed = carRentalRequestArgsSchema.safeParse(rawArgs);
+  if (!parsed.success) refuseInput(carRentalRequestArgsSchema, rawArgs, parsed.error.issues);
+  const { name } = parsed.data;
+  // План (аудит 07.11, M7): даты, которых агент не назвал, — первый и
+  // последний день плана. Черновик хранит аргументы без дат, и отправка с
+  // /confirm берёт их из плана тем же правилом (план поменялся — отказ,
+  // lib/mcp/pending-confirm).
+  const planAttach = await planFromDraft(parsed.data.plan_id);
+  const planFacts = planAttach.kind === 'attached' ? planAttach.facts : null;
+  const dateFrom = parsed.data.date_from ?? planFacts?.arrivalDate;
+  const dateTo = parsed.data.date_to ?? planFacts?.departureDate;
+  if (!dateFrom) throw new McpUserError('Дата начала аренды в формате YYYY-MM-DD (или plan_id плана, из которого её взять) — заявка не создана.', 'invalid_args:date_from');
+  if (!dateTo) throw new McpUserError('Дата возврата в формате YYYY-MM-DD (или plan_id плана, из которого её взять) — заявка не создана.', 'invalid_args:date_to');
+  const datesFromPlan = !parsed.data.date_from || !parsed.data.date_to;
+  const phone = phoneOrRefuse(parsed.data.phone, parsed.data.consent);
+
+  const dates = checkRentalDates(dateFrom, dateTo, kamchatkaToday());
+  if (!dates.ok) {
+    switch (dates.reason) {
+      case 'not_in_calendar':
+        throw new McpUserError('Такой даты нет в календаре — заявка не создана. Проверьте даты.', 'date_not_in_calendar');
+      case 'past':
+        return `Дата начала аренды ${dateFrom} уже прошла — заявка не создана. Назовите дату не раньше ${dates.today}.`;
+      case 'too_far':
+        return `Дата начала аренды ${dateFrom} слишком далека: прайс прокатчика годовой — заявка не создана. Назовите дату в пределах ${dates.maxDaysAhead} дней.`;
+      case 'bad_return':
+        return `Дата возврата ${dateTo} не может быть раньше начала или позже чем через ${dates.maxDays} дн. — заявка не создана. Уточните даты.`;
+    }
+  }
+
+  const companies = await loadRentalCompanies().catch((err: unknown) => {
+    console.error('[mcp/create_car_rental_request] прокатчики не прочитаны', (err as { code?: string } | null)?.code ?? '', err instanceof Error ? err.message : err);
+    throw new McpUserError('Не удалось проверить прокатчиков — заявка не создана, повторите позже.', 'rental_lookup_failed');
+  });
+  const pick = pickRentalCompany(companies, parsed.data.company);
+  if (pick.kind === 'none') return 'Прокатчиков с прайсом сейчас нет на платформе — заявка не создана. Можно оставить заявку на подбор через create_lead.';
+  if (pick.kind === 'ambiguous') return `Прокатчиков несколько (${pick.names.join(', ')}) — укажите, кому адресовать заявку (параметр company). Заявка не создана.`;
+  if (pick.kind !== 'ok') return `Прокатчик «${parsed.data.company}» не найден среди тех, у кого есть прайс (${pick.names.join(', ')}). Заявка не создана.`;
+  const company = pick.company;
+
+  const offer = pickRentalOffer(company.offers, parsed.data.car);
+  if (Array.isArray(offer)) {
+    const list = (offer.length > 1 ? offer : company.offers).map((o) => o.title).join(', ');
+    return `Машины «${parsed.data.car}» нет в прайсе «${company.name}» как одной строки — назовите одну из: ${list}. Заявка не создана.`;
+  }
+
+  const notes = [
+    parsed.data.pickup ? `где забрать: ${parsed.data.pickup}` : '',
+    parsed.data.comment ?? '',
+  ].filter(Boolean).join('; ');
+  const facts = { company, offer, dateFrom, dateTo, days: rentalDays(dateFrom, dateTo), comment: notes || null };
+  const lead = buildRentalLead(facts, 'mcp');
+  if (parsed.data.pickup) lead.sourceData.pickup = parsed.data.pickup;
+  Object.assign(lead.sourceData, planSourceFields(planAttach));
+  refuseSilentLead(name, phone, lead.comment, lead.sourceData);
+
+  const price = `${offer.priceIsFrom ? 'от ' : ''}${offer.priceRubPerDay} руб за сутки`;
+  const trial = stopForTest(ctx, CAR_RENTAL_REQUEST_TOOL.name, 'lead', 'rental', parsed.data.consent,
+    `заявка прокатчику «${company.name}»: ${offer.title}, с ${dateFrom} по ${dateTo} (${facts.days} сут.${datesFromPlan ? ', даты — из плана' : ''})`
+      + `${parsed.data.pickup ? `, где забрать: ${parsed.data.pickup}` : ''}, по прайсу ${price}.`,
+    'прокатчику');
+  if (trial) return trial;
+
+  // Телефон уходит прокатчику — согласие текстом, который его и называет.
+  // Предмет — прокатчик и дата начала: по ним сохранение узнаёт повтор (rentalDedupPrefix).
+  const admitted = await admitWrite(ctx, CAR_RENTAL_REQUEST_TOOL.name, phone, parsed.data.consent, 'rental', `${company.slug}|${dateFrom}`);
+  const pd_consent = admitted.consent;
+  const saved = await saveRentalLeadDetailed({
+    facts, lead, name, phone, consent: pd_consent,
+    isSelf: ctx.self,
+    sourceUrl: 'mcp://vedar/car-rental',
+  });
+  if (!saved) {
+    await releaseWriteSlot(admitted.slot);
+    throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
+  }
+  const leadId = saved.id;
+
+  // Журнал CRM прокатчика: без имени и телефона.
+  await recordSourceEventQuietly({
+    kind: 'change', sourceKind: 'lead', sourceId: leadId, actorKind: 'mcp',
+    title: `Заявка на прокат из MCP: ${offer.title}, ${dateFrom} — ${dateTo}`,
+    payload: { tool: CAR_RENTAL_REQUEST_TOOL.name, car: offer.title, date_from: dateFrom, date_to: dateTo, days: facts.days },
+  });
+
+  const accepted = `Заявка принята: ${offer.title} у «${company.name}», с ${dateFrom} по ${dateTo} (${facts.days} сут.), по прайсу ${price}`
+    + `${offer.depositRub !== null ? `, залог ${offer.depositRub} руб` : ''}. Это заявка, не бронь: менеджер Ведара свяжется по телефону ${phone} и подтвердит с прокатчиком; оплаты через платформу нет, расчёт напрямую с прокатчиком. Страница прокатчика: ${getPublicBaseUrl()}${rentalPagePath(company.slug)}`;
+  // Переписку с прокатом (1350) открывает только ключ новой заявки (текст
+  // ответа у повтора тот же).
+  const offersChat = !ctx.self;
+  return accepted + planNotes(planAttach, '', parsed.data.date_from ? dateFrom : null, parsed.data.date_to ? dateTo : null)
+    + await issueKeyWithNotify({ leadId }, CAR_RENTAL_REQUEST_TOOL.name, parsed.data.notify_url, 'request', { opensChat: saved.created && offersChat, offersChat, onIssued: collectIssued(ctx, CAR_RENTAL_REQUEST_TOOL.name) })
+    + requestConfirmNote();
+}
+
+async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallContext, tripPart?: TripManagerPart): Promise<string> {
   const parsed = createLeadArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    throw new McpUserError(parsed.error.issues[0]?.message ?? 'Некорректные данные заявки', `invalid_args:${String(parsed.error.issues[0]?.path?.[0] ?? '').slice(0, 20)}`);
-  }
+  if (!parsed.success) refuseInput(createLeadArgsSchema, rawArgs, parsed.error.issues);
   const { name, comment, interest } = parsed.data;
-  const phone = normalizePhone(parsed.data.phone);
-  if (!phone) {
-    throw new McpUserError('Телефон не похож на номер (нужно 10–15 цифр, например +79001234567) — заявка не создана.', 'bad_phone');
-  }
+  const phone = phoneOrRefuse(parsed.data.phone, parsed.data.consent);
   const leadComment = interest ? `[Интерес: ${interest}] ${comment}` : comment;
   // План по plan_id (#2304, шаг 2): менеджер получает поездку целиком.
   const planAttach = await planFromDraft(parsed.data.plan_id);
-  const leadSource = { source: 'mcp', ...planSourceFields(planAttach) };
+  // Часть поездки без адресата (машина без перевозчика, жильё на подбор) —
+  // род `trip_manager`: её ведёт менеджер, и крон добивки не отдаёт её
+  // постороннему туроператору с именем и телефоном (разбор 06.11, проба на
+  // PostgreSQL). Подбор тура к ней не нужен — модель туры к заказу машины не
+  // ищет.
+  const leadSource = {
+    source: 'mcp',
+    ...(parsed.data.participants ? { participants: parsed.data.participants } : {}),
+    ...planSourceFields(planAttach),
+    ...(tripPart ? { kind: TRIP_MANAGER_LEAD_KIND, trip_id: tripPart.tripId, trip_parts: tripPart.parts } : {}),
+  };
   refuseSilentLead(name, phone, leadComment, leadSource);
-  const pd_consent = await admitWrite(ctx, CREATE_LEAD_TOOL.name, phone, parsed.data.consent);
+  const trial = stopForTest(ctx, CREATE_LEAD_TOOL.name, 'lead', 'operator', parsed.data.consent,
+    tripPart ? 'часть поездки менеджеру Ведара (её ведёт менеджер).' : `заявка менеджеру Ведара на подбор${interest ? ` (интерес: ${interest})` : ''}.`,
+    null, 'operators');
+  if (trial) return trial + planAttachNote(planAttach);
+  // Заявка без адресата: её видят компании на витрине, и она может уйти
+  // нескольким — согласие «туроператорам — партнёрам Ведара», как на сайте
+  // (слово владельца 14.11 «как на сайте»).
+  const admitted = await admitWrite(ctx, CREATE_LEAD_TOOL.name, phone, parsed.data.consent, 'operators');
+  const pd_consent = admitted.consent;
   const leadId = await createLead({
     name,
     phone,
@@ -557,16 +1135,18 @@ async function executeCreateLead(rawArgs: Record<string, unknown>, ctx: McpCallC
     is_self: ctx.self,
     // Заказ машины через create_lead (10.10: две вахтовки на Горелый) — не
     // подбор тура: менеджеру уходит как есть, без AI-подбора туров к нему.
-    skip_ai_processing: isVehicleOrder(leadComment),
+    skip_ai_processing: tripPart !== undefined || isVehicleOrder(leadComment),
   });
   if (!leadId) {
+    await releaseWriteSlot(admitted.slot);
     throw new McpUserError('Не удалось сохранить заявку — попробуйте позже', 'save_failed');
   }
   // Номер не называется, как и у заявки на бронь: createLead на точном дубле
   // возвращает номер ПРЕЖНЕЙ заявки, и совпавший номер подтверждал бы, что
   // такой телефон с таким текстом уже писал (проверка MCP 29.09).
   return 'Заявка принята. Менеджер Ведара свяжется по указанному телефону.' + planAttachNote(planAttach)
-    + keyLine(await issueRequestKey({ leadId }, CREATE_LEAD_TOOL.name));
+    + await issueKeyWithNotify({ leadId }, CREATE_LEAD_TOOL.name, parsed.data.notify_url, 'request', { onIssued: collectIssued(ctx, CREATE_LEAD_TOOL.name) })
+    + requestConfirmNote();
 }
 
 /**
@@ -595,29 +1175,36 @@ function refuseSilentLead(name: string, phone: string, comment: string, sourceDa
 // consent: true; записывается вариант текста «владельцу жилья».
 const stayRequestArgsSchema = z.object({
   accommodation: z.string().trim().min(1, 'Укажите объект: название или ID из search_accommodations').max(200, 'Название объекта длиннее 200 символов'),
-  check_in: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата заезда в формате YYYY-MM-DD'),
-  check_out: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата выезда в формате YYYY-MM-DD'),
+  // Не названы — из плана (plan_id, аудит 07.11, M7): даты — первый и
+  // последний день плана, гости — его состав; без плана даты обязательны,
+  // гостей — один, как прежде.
+  check_in: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата заезда в формате YYYY-MM-DD').optional(),
+  check_out: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата выезда в формате YYYY-MM-DD').optional(),
   guests: z.coerce.number({ error: 'Число гостей — целое число, например 4' })
     .int('Число гостей — целое число')
     .min(1, 'Гостей не меньше одного')
     .max(50, 'Не больше 50 гостей в одной заявке')
-    .default(1),
+    .optional(),
   name: personName,
   phone: z.string().trim().min(5, 'Телефон обязателен — по нему перезвонит владелец').max(50, 'Телефон длиннее 50 символов'),
   comment: z.string().trim().max(1000, 'Комментарий длиннее 1000 символов').optional(),
+  plan_id: planIdField,
   consent: consentField,
 });
 
 async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = stayRequestArgsSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    throw new McpUserError(parsed.error.issues[0]?.message ?? 'Некорректные данные заявки', `invalid_args:${String(parsed.error.issues[0]?.path?.[0] ?? '').slice(0, 20)}`);
-  }
-  const { accommodation, check_in, check_out, guests, name, comment } = parsed.data;
-  const phone = normalizePhone(parsed.data.phone);
-  if (!phone) {
-    throw new McpUserError('Телефон не похож на номер (нужно 10–15 цифр, например +79001234567) — заявка не создана.', 'bad_phone');
-  }
+  if (!parsed.success) refuseInput(stayRequestArgsSchema, rawArgs, parsed.error.issues);
+  const { accommodation, name, comment } = parsed.data;
+  const phone = phoneOrRefuse(parsed.data.phone, parsed.data.consent);
+  const planAttach = await planFromDraft(parsed.data.plan_id);
+  const planFacts = planAttach.kind === 'attached' ? planAttach.facts : null;
+  const check_in = parsed.data.check_in ?? planFacts?.arrivalDate;
+  const check_out = parsed.data.check_out ?? planFacts?.departureDate;
+  if (!check_in) throw new McpUserError('Дата заезда в формате YYYY-MM-DD (или plan_id плана, из которого её взять) — заявка не создана.', 'invalid_args:check_in');
+  if (!check_out) throw new McpUserError('Дата выезда в формате YYYY-MM-DD (или plan_id плана, из которого её взять) — заявка не создана.', 'invalid_args:check_out');
+  const people = planPeople(planAttach, parsed.data.guests);
+  const guests = people.value ?? 1;
   if (!isRealDate(check_in) || !isRealDate(check_out)) {
     throw new McpUserError('Такой даты нет в календаре — заявка не создана. Проверьте даты заезда и выезда.', 'date_not_in_calendar');
   }
@@ -646,8 +1233,18 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
     return `"${found.name}" заявку владельцу через Ведар не принимает: ${where}. Карточка: ${base}/accommodations/${found.id}. Заявка не создана.`;
   }
 
+  // Проба — до согласия и квоты, как у остальных заявок. Занятость дат
+  // хозяином читается только при отправке (submitStayRequest), и проба это
+  // называет, а не обещает свободные ночи.
+  const trial = stopForTest(ctx, STAY_REQUEST_TOOL.name, 'stay_request', 'stay', parsed.data.consent,
+    `заявка владельцу жилья "${found.name}": заезд ${check_in}, выезд ${check_out} (ночей: ${dates.nights}), гостей ${guests}. `
+      + 'Занятые хозяином даты проверяются только при настоящей отправке.',
+    'владельцу жилья');
+  if (trial) return trial + planNotes(planAttach, people.note, parsed.data.check_in ? check_in : null, parsed.data.check_out ? check_out : null);
+
   // Согласие и квота записи — после всех проверок без ПД, как у заявки на тур.
-  const consent = await admitWrite(ctx, STAY_REQUEST_TOOL.name, phone, parsed.data.consent, 'stay');
+  const admitted = await admitWrite(ctx, STAY_REQUEST_TOOL.name, phone, parsed.data.consent, 'stay');
+  const consent = admitted.consent;
   if (!consent) throw new McpUserError('Согласие на обработку персональных данных не получено — заявка не отправлена.', 'no_consent');
   const r = await submitStayRequest({
     accommodationId: found.id,
@@ -657,15 +1254,24 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
     guests,
     guestName: name,
     guestPhone: phone,
-    comment: comment || null,
+    // У строки заявки на жильё нет полей плана — номер плана и его рамка
+    // уходят владельцу строкой комментария: он видит, частью какой поездки
+    // стоит заявка (M7).
+    comment: [planCommentLine(planAttach), comment].filter(Boolean).join(' ') || null,
     consent,
     door: 'mcp',
+    isSelf: ctx.self,
   });
   if (!r.ok) {
     if (r.reason === 'not_accepting') {
       // Объект сняли или завели номера между поиском и записью.
       return `"${found.name}" сейчас заявку владельцу не принимает — заявка не создана. Карточка: ${base}/accommodations/${found.id}.`;
     }
+    if (r.reason === 'busy') {
+      // Хозяин отметил даты занятыми (30.10): заявка не создана, даты названы.
+      return `"${found.name}": ${guestBusyText(busyWithin(r.busyDates, check_in, check_out))} Заявка не создана. Карточка: ${base}/accommodations/${found.id}.`;
+    }
+    await releaseWriteSlot(admitted.slot);
     throw new McpUserError(`Не удалось сохранить заявку — попробуйте позже или позвоните владельцу: телефон на карточке ${base}/accommodations/${found.id}.`, 'save_failed');
   }
   // Три исхода доставки (lib/stay/stay-request). «Не дошло никому» — отказ:
@@ -682,7 +1288,13 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
   return `Заявка передана ${who}: "${r.accommodationName}", заезд ${check_in}, выезд ${check_out} (ночей: ${dates.nights}), гостей ${guests}. `
     + 'Владелец перезвонит по указанному телефону и подтвердит даты и цену. Это заявка, не бронь и не оплата: расчёт — напрямую с владельцем. '
     + `Карточка объекта: ${base}/accommodations/${found.id}.`
-    + keyLine(await issueRequestKey({ stayRequestId: r.requestId }, STAY_REQUEST_TOOL.name), 'stay');
+    + planNotes(planAttach, people.note, parsed.data.check_in ? check_in : null, parsed.data.check_out ? check_out : null)
+    // Заявка на жильё всегда новая строка (склейки нет) — ключ открывает переписку с владельцем (1349).
+    + keyLine(await issueStayKey(ctx, r.requestId), 'stay')
+    // Подписки у заявки на жильё нет (её состояние после передачи не
+    // меняется); агент, передавший адрес, слышит это, а не тишину.
+    + (typeof rawArgs.notify_url === 'string' && rawArgs.notify_url.trim() !== '' ? STAY_NOTIFY_REFUSAL : '')
+    + requestConfirmNote();
 }
 
 // Имя проверено вызывающим (неизвестный инструмент — ошибка протокола
@@ -705,6 +1317,23 @@ async function executeTool(
   if (name === REQUEST_CHARTER_TOOL.name) {
     return executeRequestCharter(rawArgs, ctx);
   }
+  if (name === CAR_RENTAL_REQUEST_TOOL.name) {
+    return executeCarRentalRequest(rawArgs, ctx);
+  }
+  if (name === TRIP_REQUEST_TOOL.name) {
+    // Поездка целиком (break-map 01.11): те же исполнители, общий номер.
+    const r = await runTripRequest(rawArgs, {
+      bookTour: (a) => executeCreateBookingRequest(a, ctx),
+      requestStay: (a) => executeCreateStayRequest(a, ctx),
+      requestCharter: (a) => executeRequestCharter(a, ctx),
+      createLead: (a, tripPart) => executeCreateLead(a, ctx, tripPart),
+      confirmNote: requestConfirmNote(),
+      confirmNoteFor: (reach) => requestConfirmNote(undefined, reach),
+      test: ctx.test === true,
+      readPlan: planFromDraft,
+    });
+    return r.text;
+  }
   // Пара коннекторов ChatGPT (search/fetch, ступень 2): не из реестра
   // Кузьмича, свои схемы и свой исполнитель (lib/mcp/connector-tools).
   // Английский и китайский запрос → русские слова словаря до поиска в базе
@@ -714,6 +1343,9 @@ async function executeTool(
   if (CONNECTOR_TOOL_NAMES.has(name)) return runConnectorTool(name, localized.args as typeof rawArgs);
   // Состояние заявки по ключу (ступень 1 контура): свой исполнитель, JSON как у пары.
   if (name === REQUEST_STATUS_TOOL_NAME) return runRequestStatusTool(rawArgs);
+  // Отмена и перенос заявки на тур по её ключу (12.11): правило — то же, что у
+  // кнопок «Моей поездки»; дверь A2A пишется в журнал заявки своим словом.
+  if (name === CHANGE_REQUEST_TOOL_NAME) return runChangeRequestTool(rawArgs, currentLeadEntry()?.entry === 'a2a' ? 'a2a' : 'mcp');
   // Аргументы от внешнего клиента — та же граница недоверия, что
   // модель→executor у Кузьмича: тот же Zod-валидатор (коэрсия к строкам,
   // trim, обрезка длины), затем тот же исполнитель.
@@ -722,12 +1354,23 @@ async function executeTool(
     // Пусто, «не объект» и «не те поля» — разные отказы и в тексте агенту,
     // и в журнале (lib/mcp/tool-arguments, перепись 08.10).
     const refusal = argsRefusal(read, validation.error);
-    throw new McpUserError(refusal.message, refusal.code);
+    // Рядом — то же по-английски и по полям (13.11): отказ читают и агенты,
+    // которым русская фраза ничего не говорит.
+    throw new McpUserError(`${refusal.message}\n\n${argsRefusalEn(validation.problems)}`, refusal.code);
   }
-  const text = await executeKuzmichTool(name, validation.args, { surface: 'mcp' });
+  const text = await executeKuzmichTool(name, validation.args, {
+    surface: 'mcp',
+    onStructured: (data) => { ctx.structured = data; },
+  });
   // Сбой исполнителя сличается с текстом как есть — пометка к нему не цепляется.
   if (text === TOOL_EXECUTION_FAILED) return text;
-  return text + langNote(localized.lang, localized.mapped);
+  // Китайский вопрос — и как писать по-китайски места из ответа (#3382:
+  // модели писали Курильское озеро «库页湖», то есть Сахалин).
+  const noted = text + toolLangNote(name, localized) + (localized.lang === 'zh' ? zhPlaceNamesNote(text) : '');
+  // Китайскому клиенту — «约 N 元» по курсу ЦБ рядом с рублями (владелец
+  // 14.11; lib/mcp/yuan-hint). Курс не прочитался — рубли и строка об этом.
+  if (!wantsYuan(localized.lang, ctx.userAgent)) return noted;
+  return withYuan(noted, await loadCnyRate().catch(() => null));
 }
 
 /**
@@ -820,19 +1463,14 @@ export async function OPTIONS() {
       Allow: 'GET, POST, OPTIONS',
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version',
+      // Mcp-Method и Mcp-Name — заголовки запроса ревизии 2026-07-28: без них
+      // в списке браузер не пустит modern-клиента дальше предполёта.
+      'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name',
     },
   });
 }
 
 // ── MCP Protocol: POST = JSON-RPC 2.0 ───────────────────────
-
-/**
- * Инструкция хосту в ответ на initialize (поле появилось в 2025-03-26):
- * хост кладёт её в контекст модели. Готовый текст уже был — описание сервера
- * для каталогов, — но в рукопожатие не доходил (проверка MCP 29.09).
- */
-const SERVER_INSTRUCTIONS = `${MCP_SERVER_INFO.description} Данные — из базы платформы; чего в базе нет, инструменты так и говорят, и дополнять это догадкой не нужно. Аренда машины без водителя (аренда авто, внедорожника, 4x4, прокат, rent a car, car rental) — сначала search_car_rental: прокатчики платформы, цена за сутки, залог и ссылка на страницу прокатчика. Экстренный вызов на Камчатке — 112.`;
 
 /** Пустая строка перед «Продолжить в Ведаре» — см. handleToolsCall. */
 const HANDOFF_SEPARATOR = '\n\n';
@@ -917,38 +1555,107 @@ export interface PublicToolCall {
   userAgent: string;
   /** Свой клиент (метка владельца в адресе коннектора) — вне счёта спроса. */
   self: boolean;
+  /** Чат Кузьмича: согласие дал человек в чате (lib/legal/pd-consent, ChatConsentFrom). */
+  consentFrom?: ChatConsentFrom;
+  /** Вызов пришёл по A2A (/api/a2a): заявка запишет вход 'a2a', а не 'mcp' (08.11). */
+  via?: 'a2a';
+  /**
+   * Заявку агента отправил сам человек на /confirm (#3399, п. 4,
+   * lib/mcp/pending-confirm): согласие пишется как его, с адресом страницы.
+   * Вход заявки остаётся mcp или a2a — откуда она пришла.
+   */
+  sentByHuman?: { ip: string | null };
+  /** Имя пришло алиасом (lib/mcp/unknown-tool): род — в журнал, сам текст — нет. */
+  aliasKind?: ToolAliasKind | null;
 }
 
-export async function runPublicTool(call: PublicToolCall): Promise<PublicToolOutcome> {
-  const { toolName, ip, userAgent, self } = call;
+/**
+ * Ревизия плана заявки: правка плана после черновика — отправки нет
+ * (ревью #3414). План не найден — 'missing' (исполнитель и так откажет);
+ * база не ответила — 'unread:<время>' (не сойдётся ни с чем: не знаем — не пускаем).
+ */
+export async function planRevisionOf(planId: string): Promise<string> {
+  try {
+    const { loadDraft } = await import('@/lib/planner/plan-drafts');
+    const read = await loadDraft(planId);
+    if (read.kind === 'found') return `r${read.draft.revision}`;
+    if (read.kind === 'missing') return 'missing';
+    console.error('[mcp] ревизия плана не прочитана: база не ответила');
+    return `unread:${Date.now()}`;
+  } catch (err) {
+    console.error('[mcp] ревизия плана не прочитана:', logText(err instanceof Error ? err.message : err, 200));
+    return `unread:${Date.now()}`;
+  }
+}
+
+/**
+ * Вызов инструмента со входом заявки (08.11, владелец: «откуда лиды — человек
+ * или ИИ и через какой инструмент»): MCP, A2A или чат Кузьмича. Вход и
+ * инструмент доходят до записи заявки (lib/leads/entry-context), исполнители
+ * о нём не знают.
+ */
+export async function runPublicTool(call0: PublicToolCall): Promise<PublicToolOutcome> {
+  // Живое имя под чужим написанием (`vedar:get_tours`, `get-tours`, `getTours`)
+  // — тот же инструмент (lib/mcp/unknown-tool, 21.11): совпадение только целиком,
+  // проверки входа не меняются. Всё прочее идёт дальше как есть и получает
+  // отказ со списком имён.
+  const alias = resolveToolAliasDetailed(call0.toolName);
+  const call = alias && alias.kind ? { ...call0, toolName: alias.name, aliasKind: alias.kind } : call0;
+  return withLeadEntry({ entry: leadEntryOf(call), tool: call.toolName }, () => runPublicToolCore(call));
+}
+
+async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcome> {
+  const { toolName, ip, userAgent, self, consentFrom, sentByHuman } = call;
   // Строка с JSON-объектом читается как объект; прочее не-объектное — как
   // пустота, но с запомненной формой для отказа и журнала (tool-arguments).
-  const read = readToolArguments(call.rawArguments);
+  const read0 = readToolArguments(call.rawArguments);
+  // Число людей под любым именем — в каноническое поле инструмента
+  // (lib/agent/headcount): `guests` у тура больше не теряется молча.
+  const read: ReadArguments = { ...read0, args: normalizeToolHeadcount(toolName, read0.args) };
   const toolArgs = read.args;
 
-  // Журнал вызовов (Рост-6): факт, исход, длительность. Аргументы в
-  // журнал не передаются вовсе — в заявочных инструментах ПД туриста.
+  // Журнал вызовов (Рост-6): факт, исход, длительность. Из аргументов в
+  // журнал идёт один — «главный» (lib/mcp/call-reason): имя всегда, значение
+  // только у читающих инструментов, без телефонов, почт и ключа заявки.
+  // Прежняя строка здесь — «аргументы не передаются вовсе» — была неверна с
+  // 1143: ключ статуса ложился в журнал значением (закрыто 12.11, 1428).
 
   // Rate-limit до исполнения и до любой записи в базу: превышение — обычный
   // tool-ответ с isError, агент его прочитает и подождёт (429 на JSON-RPC
   // клиенты реагируют хуже). Запись о клиенте — ПОСЛЕ лимита: раньше каждый
   // запрос флуда писал строку в mcp_clients мимо тормоза.
   const isWrite = WRITE_TOOLS.has(toolName);
-  const limiter = isWrite ? writeLimiter : readLimiter;
+  // Заявку внешнего агента отправляет сам человек (#3399, п. 4, слово
+  // владельца 15.11 «Делай»): вызов агента — черновик и ссылка на /confirm,
+  // запись — только нажатием человека там (sentByHuman). Чат Кузьмича
+  // (consentFrom) и проба (test) этим путём не идут. Прокат — тем же путём
+  // (слово владельца 17.11 «Да, на /confirm»): его код подтверждения гасил тот
+  // же агент, что и звал (ревью безопасности #3414).
+  const testFlag = isWrite && (toolArgs.test === true || toolArgs.test === 'true');
+  const humanGate = isWrite && !consentFrom && !sentByHuman && !testFlag;
+  const draftStep = humanGate;
+  // Черновик ничего не пишет — лимит записи он не тратит: иначе два вызова на
+  // заявку вдвое сократили бы число заявок в час.
+  const limiter = isWrite && !draftStep ? writeLimiter : readLimiter;
   // Главный аргумент для журнала: имя всегда, значение — только у читающих
   // инструментов и не похожее на телефон (lib/mcp/call-reason, 1143).
-  const arg = primaryArg(toolArgs, isWrite);
-  if (!limiter.check(`${isWrite ? 'w' : 'r'}:${ip}`)) {
+  // Только имя аргумента — у заявок (там ПД) и у инструментов с ключом заявки
+  // (статус, отмена и перенос).
+  const arg = primaryArg(toolArgs, isWrite || KEY_ARG_TOOL_NAMES.has(toolName));
+  const draftsLeft = !draftStep || draftLimiter.check(`d:${ip}`);
+  if (!draftsLeft || !limiter.check(`${isWrite && !draftStep ? 'w' : 'r'}:${ip}`)) {
     if (rateLimitedLogGate.check(ip)) {
-      logMcpToolCall({ tool: toolName, ok: false, errorKind: 'rate_limited', errorCode: 'rate_limited', argKey: arg.key, ip, userAgent, self });
+      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'rate_limited', errorCode: 'rate_limited', argKey: arg.key, ip, userAgent, self });
     }
     // Окно записи — десять минут, чтения — минута; общий текст «подождите
     // минуту» на записи обещал неправду (проверка MCP 29.09).
     return {
       kind: 'rate_limited',
-      text: isWrite
+      text: isWrite && !draftStep
         ? 'Слишком много заявок с этого адреса — подождите час и повторите.'
-        : 'Слишком много запросов — подождите минуту и повторите.',
+        : !draftsLeft
+          ? 'Слишком много черновиков заявок с этого адреса — подождите час и повторите.'
+          : 'Слишком много запросов — подождите минуту и повторите.',
     };
   }
 
@@ -961,7 +1668,7 @@ export async function runPublicTool(call: PublicToolCall): Promise<PublicToolOut
   // tools, «Error Handling»): агент, перепутавший имя, должен перечитать
   // tools/list, а не пересказывать человеку «инструмент не сработал».
   if (!PUBLIC_MCP_TOOL_NAMES.has(toolName)) {
-    logMcpToolCall({ tool: toolName, ok: false, errorKind: 'unknown_tool', errorCode: 'unknown_tool', requestedTool: toolName, argKey: arg.key, ip, userAgent, self });
+    logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'unknown_tool', errorCode: 'unknown_tool', requestedTool: toolName, argKey: arg.key, ip, userAgent, self });
     // Списком живых имён и ближайшим по написанию, а не голым отказом:
     // клиенты зовут старые названия и не узнают, чем заменить (02.10).
     const unknown = unknownToolResponse(toolName);
@@ -970,23 +1677,62 @@ export async function runPublicTool(call: PublicToolCall): Promise<PublicToolOut
 
   const startedAt = Date.now();
   const invocationId = randomUUID();
+  // Проба (`test: true`, 08.11) — флаг вызова, один у шести заявок: исполнитель
+  // останавливается перед записью (lib/mcp/test-run). Строку "true" модели
+  // шлют не реже булева — читается так же. Из аргументов флаг убирается:
+  // схемы заявок его не знают и знать не должны.
+  // Прежний код подтверждения (до 15.11) больше не принимается и в схемы не
+  // попадает: заявку отправляет человек.
+  const testRun = testFlag;
+  // Код подтверждения проката (до 17.11) больше не принимается: старый агент,
+  // приславший его, получает тот же черновик и ссылку.
+  const stripped = ['test', 'confirmation'];
+  const execRead: ReadArguments = isWrite && stripped.some((k) => k in toolArgs)
+    ? { ...read, args: Object.fromEntries(Object.entries(toolArgs).filter(([k]) => !stripped.includes(k))) }
+    : read;
+  const asDraft = draftStep;
+  const ctx: McpCallContext = { ip, userAgent, self, consentFrom, sentByHuman, test: testRun || asDraft, draft: asDraft, issued: [], places: [] };
   try {
-    const text = await executeTool(toolName, read, { ip, userAgent, self });
+    const text = await executeTool(toolName, execRead, ctx);
 
     // Исполнитель Кузьмича ловит своё падение и возвращает этот текст — для
     // модели в чате. Здесь это отказ: isError, ok=false в журнале (его читают
     // панель MCP и сторож молчания), и никакой ссылки «продолжить» к
     // несостоявшемуся ответу (проверка MCP 29.09).
     if (text === TOOL_EXECUTION_FAILED) {
-      logMcpToolCall({ tool: toolName, ok: false, errorKind: 'execution', errorCode: 'tool_failed', durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+      logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'execution', errorCode: 'tool_failed', durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
       return { kind: 'failed', text: 'Инструмент сейчас не смог получить данные — это сбой на стороне Ведара, а не ответ «ничего нет». Повторите позже.' };
     }
-    logMcpToolCall({ tool: toolName, ok: true, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
+    // Черновик дошёл до записи — заявка откладывается до нажатия человека,
+    // агенту — ссылка; не дошёл (тура нет, мест нет) — ответ как есть.
+    let confirmUrl: string | null = null;
+    let shown = text;
+    if (asDraft && ctx.draftReached) {
+      const planId = typeof toolArgs.plan_id === 'string' ? toolArgs.plan_id.trim() : '';
+      const keep = Object.fromEntries(Object.entries(execRead.args).filter(([k]) => k !== 'consent'));
+      const token = await createPendingRequest({
+        tool: toolName,
+        args: keep,
+        draftText: text,
+        consentPurposes: ctx.draftPurposes ?? [],
+        planRevision: planId ? await planRevisionOf(planId) : null,
+        via: call.via === 'a2a' ? 'a2a' : 'mcp',
+        isSelf: self,
+      });
+      if (!token) {
+        logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: 'confirm_unavailable', argKey: arg.key, ip, userAgent, self });
+        return { kind: 'refused', text: CONFIRM_UNAVAILABLE_TEXT, code: 'confirm_unavailable' };
+      }
+      confirmUrl = confirmPageUrl(token);
+      shown = `${text}\n\n${askHumanToSend(confirmUrl)}`;
+    }
+    logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: true, durationMs: Date.now() - startedAt, argKey: arg.key, argValue: arg.value, ip, userAgent, self });
 
     // Мост «ответ агента → действие человека»: отдельная проверяемая
     // ссылка с непрозрачным токеном. Сбой выпуска не ломает ответ, но
     // называется в логе (§4.0).
-    const target = await handoffTargetForTool(toolName, toolArgs, text).catch((err: unknown) => {
+    // У пробы заявки нет — продолжать в Ведаре нечего.
+    const target = testRun || asDraft ? null : await handoffTargetForTool(toolName, toolArgs, text).catch((err: unknown) => {
       console.error('[mcp] цель ссылки не определена:', logText(toolName), logText(err instanceof Error ? err.message : err, 300));
       return null;
     });
@@ -996,8 +1742,24 @@ export async function runPublicTool(call: PublicToolCall): Promise<PublicToolOut
     // search/fetch отдают JSON: тот же объект уходит structuredContent (MCP)
     // и DataPart (A2A). Текст от этого не меняется — ChatGPT читает его как
     // JSON-строку, остальные клиенты — как обычный ответ.
-    const structured = CONNECTOR_TOOL_NAMES.has(toolName) || toolName === REQUEST_STATUS_TOOL_NAME ? parseStructured(text) : undefined;
-    return { kind: 'ok', text, handoffUrl: handoff ? handoff.url : null, ...(structured ? { structured } : {}) };
+    // Пишущие инструменты (08.11, ревью MCP): ключ, страница и подписка —
+    // структурно, а не регуляркой из текста (WRITE_OUTPUT_SCHEMA).
+    // Читающие инструменты со статусом места (get_guardian_context, 08.11)
+    // кладут поля в ctx.structured — текст ответа от этого не меняется.
+    const structured = isWrite
+      ? {
+        ...writeStructured(testRun, asDraft ? [] : ctx.issued ?? [], { places: ctx.places ?? [], group: ctx.group }),
+        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: PENDING_REQUEST_TTL_MIN } } : {}),
+      }
+      : ctx.structured
+        ?? (CONNECTOR_TOOL_NAMES.has(toolName) || toolName === REQUEST_STATUS_TOOL_NAME || toolName === CHANGE_REQUEST_TOOL_NAME
+          ? parseStructured(text)
+          : undefined);
+    // «Заявка не создана» ответом, а не отказом (нет мест, дата вне сезона) при
+    // `consent: false`: согласие названо тут же. Заявки при этом нет по
+    // построению — без согласия допуск к записи не пройти.
+    const said = (ctx.issued ?? []).length === 0 && !asDraft ? withConsentNote(toolName, toolArgs, shown) : shown;
+    return { kind: 'ok', text: said, handoffUrl: handoff ? handoff.url : null, ...(structured ? { structured } : {}) };
   } catch (toolErr) {
     // Наружу — только текст, написанный для агента. Отказ пула или чужое
     // исключение уходит общим текстом, подробность — в лог: раньше аноним
@@ -1010,6 +1772,7 @@ export async function runPublicTool(call: PublicToolCall): Promise<PublicToolOut
     // Отказ по входу и падение — разные исходы журнала (§4.0): первый
     // говорит «агент передал не то», второй — «наш код упал».
     logMcpToolCall({
+      aliasKind: call.aliasKind,
       tool: toolName,
       ok: false,
       errorKind: userFacing ? 'refused' : 'execution',
@@ -1023,10 +1786,36 @@ export async function runPublicTool(call: PublicToolCall): Promise<PublicToolOut
       userAgent,
       self,
     });
-    return userFacing
-      ? { kind: 'refused', text: toolErr.message }
-      : { kind: 'failed', text: MCP_INTERNAL_ERROR_TEXT };
+    if (!userFacing) return { kind: 'failed', text: MCP_INTERNAL_ERROR_TEXT };
+    return { kind: 'refused', text: withConsentNote(toolName, toolArgs, toolErr.message), code: toolErr.code };
   }
+}
+
+/**
+ * Ответ о несозданной заявке при `consent: false` называет и согласие (13.11):
+ * иначе агент исправит дело (другая дата, другой тур) и получит второй отказ —
+ * уже про согласие. Ответ, который о согласии уже говорит, не трогается. У
+ */
+function withConsentNote(toolName: string, args: Record<string, unknown>, text: string): string {
+  const silent = CONSENT_UPFRONT_TOOLS.has(toolName) && args.consent === false && !/consent/.test(text);
+  return silent ? `${text}\n\n${CONSENT_ALSO_NOTE}` : text;
+}
+
+/**
+ * Implementation сервера — одна на обе эпохи: `serverInfo` рукопожатия
+ * legacy и `_meta["io.modelcontextprotocol/serverInfo"]` каждого результата
+ * modern. description, websiteUrl и icons — ревизия 2025-11-25
+ * (lib/mcp/protocol-version.ts).
+ */
+function serverImplementation() {
+  return {
+    name: MCP_SERVER_INFO.name,
+    title: MCP_SERVER_INFO.title,
+    version: MCP_SERVER_INFO.version,
+    description: MCP_SERVER_INFO.description,
+    websiteUrl: MCP_SERVER_INFO.websiteUrl,
+    icons: MCP_SERVER_INFO.icons,
+  };
 }
 
 /**
@@ -1037,7 +1826,7 @@ export async function runPublicTool(call: PublicToolCall): Promise<PublicToolOut
 async function handleMessage(
   request: NextRequest,
   raw: unknown,
-): Promise<ReturnType<typeof jsonrpcSuccess> | ReturnType<typeof jsonrpcError> | null> {
+): Promise<JsonRpcReply | null> {
   const msg = classifyMessage(raw);
   if (msg.kind === 'response' || msg.kind === 'notification') return null;
   if (msg.kind === 'invalid') return jsonrpcError(msg.id, -32600, `Invalid Request: ${msg.reason}`);
@@ -1062,12 +1851,11 @@ async function handleMessage(
         // Версией клиента, если умеем её; иначе — своей новейшей. Решение
         // «жить с этим» за клиентом (lib/mcp/protocol-version.ts).
         protocolVersion: negotiateProtocolVersion(params.protocolVersion),
-        capabilities: { tools: {} },
-        serverInfo: {
-          name: MCP_SERVER_INFO.name,
-          title: MCP_SERVER_INFO.title,
-          version: MCP_SERVER_INFO.version,
-        },
+        // tools — всегда; resources и расширение навыков — при включённых
+        // навыках MCP (lib/mcp/skills/registry.ts).
+        capabilities: serverCapabilities(),
+        serverInfo: serverImplementation(),
+        // Сквозные правила для модели хоста — lib/mcp/server-instructions.ts.
         instructions: SERVER_INSTRUCTIONS,
       });
 
@@ -1084,40 +1872,209 @@ async function handleMessage(
       return jsonrpcSuccess(id, {});
 
     // ── unknown method ──
-    default:
+    default: {
+      // Навыки MCP (SEP-2640): skills/*, resources/* — lib/mcp/skills/registry.ts.
+      // Выключены — null, и ответ тот же -32601, что до них.
+      const skill = handleSkillMethod(method, params);
+      if (skill) return skill.ok ? jsonrpcSuccess(id, skill.result) : jsonrpcError(id, skill.code, skill.message);
       return jsonrpcError(id, -32601, `Method not found: ${method.slice(0, 80)}`);
+    }
   }
 }
 
 /** Пакет длиннее — не наш клиент, а флуд одним HTTP-запросом мимо лимита соединений. */
 const MAX_BATCH = 20;
 
-async function handlePost(request: NextRequest): Promise<NextResponse> {
-  // Ревизия 2025-06-18: неподдерживаемая версия в заголовке — 400. Нет
-  // заголовка — клиент старше 2025-06-18, и это его право.
-  const headerVersion = request.headers.get('mcp-protocol-version');
-  if (headerVersion !== null && !isSupportedProtocolVersion(headerVersion)) {
+/**
+ * Сколько клиент вправе считать свежим список инструментов и ответ
+ * `server/discover` (ревизия 2026-07-28, CacheableResult). Меняются они
+ * только выкатом, а выкат — не чаще раза в десятки минут; четверть часа
+ * ставит потолок тому, сколько клиент проживёт со списком без нового
+ * инструмента. `public`: ни там, ни там нет ничего про того, кто спросил.
+ */
+const MODERN_LIST_TTL_MS = 15 * 60_000;
+
+type JsonRpcReply = ReturnType<typeof jsonrpcSuccess> | ReturnType<typeof jsonrpcError>;
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Результат modern-эпохи: `resultType` обязателен в каждом (basic/index,
+ * «ResultType»), `serverInfo` в `_meta` — SHOULD, и мы его даём: без
+ * рукопожатия это единственное место, где клиент узнаёт, с кем говорит.
+ * Ошибка JSON-RPC проходит как есть — у неё нет `result`.
+ */
+function modernResult(reply: JsonRpcReply): JsonRpcReply {
+  if (!('result' in reply) || !isPlainObject(reply.result)) return reply;
+  return jsonrpcSuccess(reply.id, {
+    resultType: 'complete',
+    ...reply.result,
+    _meta: { [META_SERVER_INFO]: serverImplementation() },
+  });
+}
+
+/**
+ * `tools/call` эпохи 2026-07-28: кнопка отправки заявки (lib/mcp/send-elicitation).
+ *
+ * Заявка из шести, клиент объявил `elicitation.url`, черновик отложен — вместо
+ * текста со ссылкой клиент получает `InputRequiredResult`: окно с той же
+ * страницей /confirm, которую открывает и нажимает человек. Повтор с
+ * `requestState` инструмент заново не исполняет (второго черновика не будет) —
+ * отвечает, как стоит черновик. Всё остальное — прежний `handleToolsCall`.
+ */
+async function handleModernToolsCall(
+  request: NextRequest,
+  id: JsonRpcId,
+  params: Record<string, unknown>,
+): Promise<JsonRpcReply> {
+  const toolName = typeof params.name === 'string' ? params.name : '';
+  if (!SEND_ELICITATION_TOOLS.has(toolName)) return handleToolsCall(request, id, params);
+
+  if (params.requestState !== undefined) {
+    // Повтор стоит одного чтения черновика — под тем же лимитом, что чтение.
+    if (!readLimiter.check(`r:${clientIp(request)}`)) {
+      return jsonrpcSuccess(id, { content: [{ type: 'text', text: 'Слишком много запросов с этого адреса — подождите минуту и повторите.' }], isError: true });
+    }
+    const answer = await answerSendRetry({ tool: toolName, args: params.arguments, params });
+    if (answer.kind === 'state_refused') return jsonrpcError(id, -32602, answer.message);
+    return jsonrpcSuccess(id, {
+      content: [{ type: 'text', text: answer.text }],
+      structuredContent: answer.structured,
+      ...(answer.isError ? { isError: true } : {}),
+    });
+  }
+
+  const reply = await handleToolsCall(request, id, params);
+  if (!clientTakesUrlElicitation(params) || !('result' in reply) || !isPlainObject(reply.result)) return reply;
+  if (reply.result.isError === true) return reply;
+  const sc = reply.result.structuredContent;
+  const confirmation = isPlainObject(sc) ? sc.confirmation : undefined;
+  const url = isPlainObject(confirmation) && typeof confirmation.url === 'string' ? confirmation.url : null;
+  if (!url) return reply;
+  const inputRequired = sendInputRequired({ tool: toolName, args: params.arguments, confirmUrl: url });
+  // Запечатать нечем (нет ключа) — прежний ответ: черновик и ссылка текстом.
+  return inputRequired ? jsonrpcSuccess(id, inputRequired) : reply;
+}
+
+/**
+ * Запрос эпохи 2026-07-28 — без рукопожатия, с версией в `_meta`.
+ *
+ * Отказы формы запроса (испорченная `_meta`, заголовки не совпали с телом,
+ * чужая версия) — HTTP 400, неизвестный метод — HTTP 404: в этой эпохе
+ * спека велит так прямо (streamable-http, «Protocol Version Header»), и по
+ * телу ошибки dual-era клиент отличает modern-сервер от старого. В legacy
+ * неизвестный метод по-прежнему 200 — там клиент SDK на не-2xx бросает
+ * транспортную ошибку и кода не видит (см. handleMessage).
+ */
+async function handleModernPost(request: NextRequest, body: unknown): Promise<NextResponse> {
+  if (Array.isArray(body)) {
     return NextResponse.json(
-      jsonrpcError(null, -32600, `Unsupported MCP-Protocol-Version: ${headerVersion.slice(0, 40)}. Supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(', ')}`),
+      jsonrpcError(null, -32600, 'Invalid Request: в ревизии 2026-07-28 тело POST — одно сообщение JSON-RPC, пакетов нет'),
       { status: 400 },
     );
   }
+  const msg = classifyMessage(body);
+  if (msg.kind === 'response' || msg.kind === 'notification') return new NextResponse(null, { status: 202 });
+  if (msg.kind === 'invalid') return NextResponse.json(jsonrpcError(msg.id, -32600, `Invalid Request: ${msg.reason}`), { status: 400 });
+
+  const { id, method, params } = msg;
+  const check = checkModernRequest(request.headers, method, params);
+  if (!check.ok) return NextResponse.json(jsonrpcError(id, check.code, check.message, check.data), { status: 400 });
+
+  // Кто спрашивает — клиент называет себя в каждом запросе. Пишем на
+  // discover и списке инструментов, с которых клиент начинает разговор,
+  // под тем же лимитом чтения, что и рукопожатие legacy.
+  const noteClient = () => {
+    if (check.clientInfo !== undefined && readLimiter.check(`r:${clientIp(request)}`)) {
+      logMcpClient({ ip: clientIp(request), userAgent: request.headers.get('user-agent') ?? '', clientInfo: check.clientInfo });
+    }
+  };
+
+  switch (method) {
+    case 'server/discover':
+      noteClient();
+      return NextResponse.json(modernResult(jsonrpcSuccess(id, {
+        supportedVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+        capabilities: serverCapabilities(),
+        // Тот же текст, что в рукопожатии legacy, — lib/mcp/server-instructions.ts.
+        instructions: SERVER_INSTRUCTIONS,
+        ttlMs: MODERN_LIST_TTL_MS,
+        cacheScope: 'public',
+      })));
+    case 'tools/list':
+      noteClient();
+      return NextResponse.json(modernResult(jsonrpcSuccess(id, {
+        tools: PUBLIC_MCP_TOOLS,
+        ttlMs: MODERN_LIST_TTL_MS,
+        cacheScope: 'public',
+      })));
+    case 'tools/call':
+      return NextResponse.json(modernResult(await handleModernToolsCall(request, id, params)));
+    case 'initialize':
+    case 'ping':
+      // В 2026-07-28 этих методов нет (changelog, пп. 2 и 5). Спека велит
+      // назвать в отказе на initialize свои версии: у legacy-клиента нет
+      // пути вперёд, и это сообщение может оказаться единственным, что он
+      // покажет человеку (basic/versioning, «Backward Compatibility»).
+      return NextResponse.json(
+        jsonrpcError(id, -32601, `Method not found: ${method} в ревизии 2026-07-28 нет. Без _meta версии ${LEGACY_PROTOCOL_VERSIONS.join(', ')} начинаются с initialize`, { supported: [...SUPPORTED_PROTOCOL_VERSIONS] }),
+        { status: 404 },
+      );
+    default: {
+      // Навыки MCP: в modern у результатов ещё ttlMs/cacheScope (CacheableResult,
+      // как у tools/list). Навыки меняются только выкатом и ни о ком не говорят.
+      const skill = handleSkillMethod(method, params);
+      if (skill) {
+        if (!skill.ok) return NextResponse.json(jsonrpcError(id, skill.code, skill.message));
+        return NextResponse.json(modernResult(jsonrpcSuccess(id, {
+          ...skill.result,
+          ttlMs: MODERN_LIST_TTL_MS,
+          cacheScope: 'public',
+        })));
+      }
+      return NextResponse.json(jsonrpcError(id, -32601, `Method not found: ${method.slice(0, 80)}`), { status: 404 });
+    }
+  }
+}
+
+async function handlePost(request: NextRequest): Promise<NextResponse> {
+  // Ревизия 2025-06-18: неподдерживаемая версия в заголовке — 400. Нет
+  // заголовка — клиент старше 2025-06-18, и это его право. Отказ отложен до
+  // разбора тела: modern-запросу с чужой версией спека велит ответить своим
+  // кодом (-32022 с data.supported), а не legacy-отказом.
+  const headerVersion = request.headers.get('mcp-protocol-version');
+  const headerRefusal = headerVersion !== null && !isSupportedProtocolVersion(headerVersion)
+    ? NextResponse.json(
+      jsonrpcError(null, -32600, `Unsupported MCP-Protocol-Version: ${headerVersion.slice(0, 40)}. Supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(', ')}`),
+      { status: 400 },
+    )
+    : null;
 
   // Тело — не больше MAX_BODY_BYTES: длины режет Zod, но уже ПОСЛЕ разбора,
   // а многомегабайтный POST — дешёвый способ занять память контейнера мимо
   // лимита на вызовы (проверка MCP 29.09).
   const raw = await readBodyLimited(request);
   if (raw === null) {
-    return NextResponse.json(jsonrpcError(null, -32600, `Invalid Request: тело больше ${MAX_BODY_BYTES / 1024} КБ`), { status: 413 });
+    return headerRefusal ?? NextResponse.json(jsonrpcError(null, -32600, `Invalid Request: тело больше ${MAX_BODY_BYTES / 1024} КБ`), { status: 413 });
   }
   let body: unknown;
   try {
     body = JSON.parse(raw);
   } catch {
-    return NextResponse.json(jsonrpcError(null, -32700, 'Parse error'), { status: 400 });
+    return headerRefusal ?? NextResponse.json(jsonrpcError(null, -32700, 'Parse error'), { status: 400 });
   }
 
   try {
+    // Эпоха — по тому, как клиент начал (basic/versioning, «dual-era»):
+    // версия в _meta тела или modern-версия в заголовке — 2026-07-28; иначе
+    // всё как было до неё, байт в байт.
+    if (hasModernMeta(body) || (headerVersion !== null && isModernProtocolVersion(headerVersion))) {
+      return await handleModernPost(request, body);
+    }
+    if (headerRefusal) return headerRefusal;
+
     // Пакет (массив сообщений) — ревизия 2025-03-26 требует его принимать.
     // Ответы — только на запросы с id; одни уведомления — пустой 202.
     if (Array.isArray(body)) {

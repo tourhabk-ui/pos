@@ -286,8 +286,9 @@ describe('xAI: живой провайдер, а не украшение', () =>
   it('водопад его наконец зовёт', () => {
     // Срезы берём по КОДУ: PROVIDERS очищен от комментариев, и якорь-комментарий
     // молча даёт indexOf -1, то есть тест проверяет не тот кусок (или весь файл).
-    const tier2 = PROVIDERS.slice(PROVIDERS.indexOf('callYandexGPT(messages)'), PROVIDERS.indexOf('const anthropic = await callAnthropic'));
+    const tier2 = PROVIDERS.slice(PROVIDERS.indexOf('callMiniMax(messages)'), PROVIDERS.indexOf('const anthropic = await callAnthropic'));
     expect(tier2, 'xAI снова не подключён ни к одному живому пути').toMatch(/callXai\(/);
+    expect(tier2, 'YandexGPT убран из второго эшелона 01.12.2026').not.toMatch(/callYandexGPT\(/);
   });
 
   it('отказ xAI называется, а не глотается', () => {
@@ -340,7 +341,7 @@ describe('решатель: ступень xAI', () => {
   it('правила проекта описывают ту же лестницу, что и код', () => {
     // Расхождение правил с кодом уже стоило трёх недель: §8 обещал «DeepSeek
     // первичный → Qwen на подхвате», когда судья считал на Opus.
-    const rules = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf-8');
+    const rules = readFileSync(join(ROOT, '.claude/skills/vedar-ai-agents/SKILL.md'), 'utf-8'); // §8 CLAUDE.md
     expect(rules).toMatch(/Anthropic напрямую → xAI Grok/);
     expect(rules).toMatch(/сильная модель/);
   });
@@ -354,7 +355,7 @@ describe('решатель: ступень xAI', () => {
   });
 
   it('правила проекта описывают ту же лестницу, что и код', () => {
-    const rules = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf-8');
+    const rules = readFileSync(join(ROOT, '.claude/skills/vedar-ai-agents/SKILL.md'), 'utf-8'); // §8 CLAUDE.md
     expect(rules).toMatch(/Anthropic напрямую → xAI Grok/);
     expect(rules).toMatch(/добавь\s*\n?\s*4\.6, сильная модель/);
   });

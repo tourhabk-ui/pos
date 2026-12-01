@@ -1,5 +1,11 @@
 'use client';
 
+import { ClosureNotice } from '@/components/routes/ClosureNotice';
+import type { RouteClosure } from '@/lib/routes/closures';
+import type { PlaceSearchMeta } from '@/lib/seo/place-search-meta';
+import { pageContainer } from '@/lib/layout/page-width';
+import { placeHeading } from '@/lib/seo/h1-templates';
+import { RecordModified } from '@/components/seo/RecordModified';
 import { useState, useEffect } from 'react';
 import { ownPermitOf, permitNotRequired } from '@/lib/places/own-permit';
 import dynamic from 'next/dynamic';
@@ -13,8 +19,7 @@ import { OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnRoute';
 // безопасности; слова и уровни у обоих видов общие.
 import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
-import { buildPlaceAdvisory } from '@/lib/kuzmich/place-advisory';
-import { placeDayStatus } from '@/lib/safety/place-day-status';
+import { advisoryForPlace } from '@/lib/kuzmich/place-advisory';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
 import PlaceHazardsUnknown from '@/components/places/PlaceHazardsUnknown';
 import { distanceToCity } from '@/lib/places/distance-to-city';
@@ -22,6 +27,12 @@ import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
 import PhotoCredit, { creditFor } from '@/components/places/PhotoCredit';
+import { PlaceMapNote } from '@/components/places/PlaceMapNote';
+import { offerOrderDay } from '@/lib/tours/offer-order';
+import { placeFaq } from '@/lib/places/place-faq';
+import { officialTermsForPlace } from '@/lib/places/official-terms';
+import FaqSection from '@/components/faq/FaqSection';
+import { trailLinkForPlace } from '@/lib/on-route/destination';
 
 // Герой, описание, факты и ссылки на маршруты/туры/соседей рендерятся на
 // сервере (initialPlace): это то, что читает поисковик. До 29.09 вся карточка
@@ -48,13 +59,15 @@ const PlaceNearby           = dynamic(() => import('@/components/places/PlaceNea
 const PlaceEco              = dynamic(() => import('@/components/places/PlaceEco'),              { ssr: false });
 const PlaceLNT              = dynamic(() => import('@/components/places/PlaceLNT'),              { ssr: false });
 const PlaceIndigenous       = dynamic(() => import('@/components/places/PlaceIndigenous'),       { ssr: false });
-const PlaceFooter           = dynamic(() => import('@/components/places/PlaceFooter'),           { ssr: false });
+// Подвал карточки (источник, дата правки) — в серверном HTML (Сыщик 21.11).
+const PlaceFooter           = dynamic(() => import('@/components/places/PlaceFooter'));
 const PlaceFieldReports     = dynamic(() => import('@/components/places/PlaceFieldReports'),     { ssr: false });
 const PhotoUpload           = dynamic(() => import('@/components/places/PhotoUpload').then(m => ({ default: m.PhotoUpload })), { ssr: false });
 const PlaceUserPhotos       = dynamic(() => import('@/components/places/PlaceUserPhotos'),       { ssr: false });
 const PlaceActionBar        = dynamic(() => import('@/components/places/PlaceActionBar').then(m => ({ default: m.PlaceActionBar })), { ssr: false });
 const PlaceOwnRoute         = dynamic(() => import('@/components/places/PlaceOwnRoute').then(m => ({ default: m.PlaceOwnRoute })), { ssr: false });
-const Header                = dynamic(() => import('@/components/layout/Header').then(m => ({ default: m.Header })), { ssr: false });
+// Шапка с меню — в серверном HTML, как на парке и посадочных (Сыщик 21.11, §4.11).
+const Header                = dynamic(() => import('@/components/layout/Header').then(m => ({ default: m.Header })));
 
 function Skeleton() {
   return (
@@ -183,7 +196,12 @@ function isHeroPhoto(src: string): boolean {
   return src.startsWith('/api/images/route/');
 }
 
-export default function PlaceDetailClient({ id, initialPlace = null }: { id: string; initialPlace?: PlaceData | null }) {
+/**
+ * `landingHeading` — у места с посадочной (lib/landings, апгрейд) видимый H1 —
+ * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
+ * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
+ */
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null }: { id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   const backHref = useCatalogReturnHref('/places');
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
@@ -299,7 +317,8 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
     || place.safety.registrationRequired
     || Boolean(place.volcanoStatus)
     || (place.locationType === 'volcano' && hasVolcanoCamera(place.name));
-  const hasAbout = Boolean(place.essence || place.description || place.descriptionWithdrawn)
+  const hideWithdrawnBanner = Boolean(landingHeading);
+  const hasAbout = Boolean(place.essence || place.description || (place.descriptionWithdrawn && !hideWithdrawnBanner))
     || Boolean(place.indigenous)
     || place.safety.hazardTypes.length > 0
     || place.safety.altitudeM != null
@@ -311,7 +330,20 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
   // лимит — держало раздел у мест без записанного режима только случайной
   // связью с eco_zone = 'none' 170-й, а у 98 мест с пустым режимом кнопки 112
   // в теле карточки не было вовсе (перепись place-eco-census).
-  const hasNext = place.routes.length > 0 || place.tours.length > 0 || place.nearby.length > 0;
+  // Туры: «не загрузились» — тоже повод для раздела (§4.0): строка сбоя
+  // стоит там, где были бы туры, а не пропадает вместе с ними.
+  const toursState = place.toursState ?? (place.tours.length > 0 ? 'ok' : 'empty');
+  const showTours = toursState === 'failed' || place.tours.length > 0;
+  const hasNext = place.routes.length > 0 || showTours || place.nearby.length > 0;
+  // Вопросы и ответы (слово владельца 17.11 «2 да но аккуратно») — словами
+  // разделов этой же карточки, без туров и обстановки дня (lib/places/place-faq).
+  const faqItems = landingHeading ? [] : placeFaq({
+    ...place,
+    mapNote: mapNote
+      ? `${mapNote.text} Источник: ${mapNote.source.title}, ${mapNote.source.url}`
+      : null,
+    officialTerms: officialTermsForPlace(slug),
+  });
 
   return (
     <>
@@ -322,6 +354,7 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
       <PlaceHero
         placeId={place.id}
         name={place.name}
+        heading={landingHeading ?? placeHeading(place.name, place.chronicle.some((c) => c.ooptMain))}
         locationType={place.locationType}
         lat={place.lat}
         lng={place.lng}
@@ -331,6 +364,31 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
         facts={heroFacts}
         onCurrentChange={setCurrentPhoto}
       />
+
+      {/* Прямой ответ на вопрос из выдачи — первым абзацем под героем, с
+          источником (lib/seo/place-search-meta, Сыщик 21.11, GSC). */}
+      {leadAnswer && (
+        <div className={`${pageContainer('reading')} pt-4`}>
+          <p className="text-lg leading-relaxed text-[var(--text-primary)]" data-lead-answer>
+            {leadAnswer.text}{' '}
+            <a
+              href={leadAnswer.source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm text-[var(--text-muted)] underline hover:text-[var(--accent)]"
+            >
+              Источник: {leadAnswer.source.title}
+            </a>
+          </p>
+        </div>
+      )}
+
+      {/* Статус вулкана (lib/routes/closures, Сыщик 21.11) — сразу под героем. */}
+      {closure && (
+        <div className={`${pageContainer('reading')} pt-4`}>
+          <ClosureNotice closure={closure} />
+        </div>
+      )}
 
       {/* Атрибуция фото. Автор и лицензия — что записано, без умолчаний.
           До 14.09 здесь стояло `author || 'Wikimedia Commons'`: у снимка без
@@ -420,7 +478,7 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
               одного слова о самом месте. Элемент один и тот же — вторая копия
               ради второго вида расходится поведением (#887). */}
           <Link
-            href={`/planning?mode=trail&q=${encodeURIComponent(place.name)}&auto=1`}
+            href={trailLinkForPlace(place)}
             className="flex items-center gap-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)] lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--bg-card)] lg:px-4 lg:py-2.5 lg:text-[var(--text-primary)] lg:hover:border-[var(--accent)]"
           >
             <Navigation className="h-4 w-4 text-[var(--accent)]" aria-hidden />
@@ -475,7 +533,7 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
                   называется словами: §4.0, третий исход. */}
               {/* 15.10: и для любого источника профиля — пустой список у
                   записи «не установлено» читался бы так же, «опасностей нет». */}
-              <PlaceHazardsUnknown hazards={place.safety.hazardTypes} source={place.safety.source} />
+              <PlaceHazardsUnknown hazards={place.safety.hazardTypes} source={place.safety.source} hasEssay={Boolean(place.essence || place.description)} />
 
               {/* Авиационный цветовой код вулкана (KVERT) */}
               {place.volcanoStatus && <VolcanoAccBadge status={place.volcanoStatus} />}
@@ -509,6 +567,7 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
                 description={place.description}
                 descriptionSource={place.descriptionSource}
                 descriptionWithdrawn={place.descriptionWithdrawn}
+                hideWithdrawnBanner={hideWithdrawnBanner}
                 byModel={place.descriptionByModel}
                 impression={place.descriptionImpression}
                 placeId={place.id}
@@ -599,6 +658,11 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
                 toursCount: place.tours.length,
               }).join(' ')}
             </p>
+            {/* Блок «на карте» — только у мест из lib/seo/place-search-meta с
+                полем mapNote (Сыщик 28.11, GSC «кроноцкое озеро на карте»). */}
+            {mapNote && mapRef && (
+              <PlaceMapNote name={place.name} lat={place.lat} lng={place.lng} mapRef={mapRef} note={mapNote} />
+            )}
             <PlaceAccess
               placeId={place.id}
               name={place.name}
@@ -613,8 +677,24 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
           {hasNext && (
             <Section title="Дальше">
               {place.routes.length > 0 && <PlaceRoutes routes={place.routes} placeId={place.id} />}
-              {place.tours.length > 0 && <PlaceTours tours={place.tours} />}
+              {showTours && (
+                <PlaceTours
+                  tours={place.tours}
+                  state={toursState}
+                  day={place.toursDay ?? offerOrderDay()}
+                  placeName={place.name}
+                />
+              )}
               {place.nearby.length > 0 && <PlaceNearby nearby={place.nearby} placeId={place.id} />}
+            </Section>
+          )}
+
+          {/* ВОПРОСЫ И ОТВЕТЫ — для ИИ-поиска: те же факты, что выше, ответом на
+              вопрос. Рисуется на сервере (не dynamic): блок обязан быть в
+              первом HTML вместе с разметкой FAQPage. */}
+          {faqItems.length > 0 && (
+            <Section title="Вопросы и ответы">
+              <FaqSection items={faqItems} heading={null} />
             </Section>
           )}
 
@@ -626,17 +706,9 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
               placeId={place.id}
               placeName={place.name}
               kuzmichReview={place.kuzmichReview}
-              advisory={buildPlaceAdvisory({
-                volcano: place.volcanoStatus
-                  ? { colorCode: place.volcanoStatus.colorCode, observedAt: place.volcanoStatus.observedAt }
-                  : null,
-                // Тот же уровень дня, что у полосы «Сейчас» выше: одна оценка
-                // на экране, а не две (lib/safety/place-day-status).
-                realtime: place.realtime
-                  ? { ...placeDayStatus(place.realtime), activeAlerts: place.realtime.activeAlerts }
-                  : null,
-                hazardTypes: place.safety.hazardTypes,
-              })}
+              // Тот же уровень дня, что у полосы «Сейчас» выше: одна оценка на
+              // экране, а не две. Сборка общая с «Анализатором безопасности».
+              advisory={advisoryForPlace(place)}
             />
           </div>
 
@@ -675,10 +747,14 @@ export default function PlaceDetailClient({ id, initialPlace = null }: { id: str
 
           {/* Footer */}
           <div className="pt-4 mb-24 md:mb-12">
+            {/* Дата правки — в серверном HTML (аудит 20.11): подвал грузится
+                только в браузере (ssr: false), и поисковик даты не видел.
+                Подвал её больше не печатает — иначе строка вдвоём. */}
+            <RecordModified value={place.updatedAt} className="text-xs text-[var(--text-muted)] mb-2" />
             <PlaceFooter
               sourceUrl={place.sourceUrl}
               sourceName={place.sourceName}
-              updatedAt={place.updatedAt}
+              updatedAt={null}
             />
           </div>
 

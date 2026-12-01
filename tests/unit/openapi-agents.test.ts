@@ -41,6 +41,7 @@ import {
   OPENAPI_PATH, API_CATALOG_PATH, OPENAPI_VERSION, OPENAPI_MEDIA_TYPE, LINKSET_MEDIA_TYPE,
 } from '@/lib/api/openapi';
 import { PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
+import { REQUEST_NOTIFICATION_SCHEMA, NOTIFY_TOOL_NAMES, NOTIFY_RESPONSE_RULES, NOTIFY_RESPONSE_RULES_EN } from '@/lib/mcp/request-notify-schema';
 import { isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { AGENT_ENTRY_PATHS } from '@/lib/analytics/agent-entry-paths';
 import { CatalogQuerySchema } from '@/lib/routes/catalog-query';
@@ -68,6 +69,7 @@ type OpenApiDoc = {
   servers: { url: string }[];
   paths: Record<string, Record<string, unknown>>;
   components: { schemas: Record<string, Json> };
+  webhooks?: Record<string, { post: Operation & { description: string } }>;
 };
 type Target = { href: string; type: string };
 type Context = { anchor: string } & Record<string, Target[] | string>;
@@ -274,6 +276,45 @@ describe('документ OpenAPI 3.1', () => {
   });
 });
 
+describe('уведомление об изменении заявки (notify_url, 29.10)', () => {
+  it('webhooks.requestUpdated: тело — та же схема, что у отправителя; три заголовка Standard Webhooks; 2xx и 410', () => {
+    const hook = doc.webhooks?.requestUpdated?.post;
+    expect(hook).toBeDefined();
+    expect(doc.components.schemas.RequestNotification).toEqual(JSON.parse(JSON.stringify(REQUEST_NOTIFICATION_SCHEMA)));
+    expect(hook!.requestBody).toEqual({ required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/RequestNotification' } } } });
+    expect(hook!.parameters!.map((p) => [p.name, p.in, p.required])).toEqual([
+      ['webhook-id', 'header', true], ['webhook-timestamp', 'header', true], ['webhook-signature', 'header', true],
+    ]);
+    expect(Object.keys(hook!.responses).sort()).toEqual(['200', '410', '4XX']);
+  });
+
+  // Ревью 29.10: описание обещало «410 — больше не слать; прочее — повтор», а
+  // отправитель отключает подписку на первом 401/404. Описание — то же правило,
+  // что у ответа инструмента; его сверка с поведением — request-notify.test.ts.
+  it('описание называет правило ответа целиком на обоих языках: любой 4xx, кроме 408/425/429, отключает сразу', () => {
+    const d = doc.webhooks!.requestUpdated!.post.description;
+    expect(d).toContain(NOTIFY_RESPONSE_RULES);
+    expect(d).toContain(NOTIFY_RESPONSE_RULES_EN);
+    expect(d).not.toMatch(/прочее — повтор|Reply 410 to stop/);
+    expect(doc.webhooks!.requestUpdated!.post.responses['4XX']!.description).toMatch(/408\/425\/429/);
+  });
+
+  it('описание учит защите от повтора: метка старше 5 минут — отвергнуть, повтор id — отсечь, верить позднему observed_at', () => {
+    const d = doc.webhooks!.requestUpdated!.post.description;
+    expect(d).toMatch(/старше 5 минут/);
+    expect(d).toMatch(/older than 5 minutes/);
+    expect(d).toMatch(/webhook-id/);
+    expect(d).toMatch(/observed_at/);
+  });
+
+  it('поле notify_url — ровно у инструментов уведомлений; у заявки на жильё его нет', () => {
+    for (const t of PUBLIC_MCP_TOOLS) {
+      const args = (doc.components.schemas[`ToolCall_${t.name}`] as { properties: { arguments: { properties?: Record<string, unknown> } } }).properties.arguments;
+      expect(Boolean(args.properties?.notify_url), t.name).toBe((NOTIFY_TOOL_NAMES as readonly string[]).includes(t.name));
+    }
+  });
+});
+
 describe('роуты /openapi.json и /.well-known/api-catalog', () => {
   it('OpenAPI: application/json по умолчанию, зарегистрированный медиатип по Accept, час кэша, ETag и 304, CORS, счётчик', async () => {
     const { GET, OPTIONS } = await import('@/app/openapi.json/route');
@@ -314,21 +355,33 @@ describe('роуты /openapi.json и /.well-known/api-catalog', () => {
   });
 
   it('общий no-store из next.config не перебивает документы для агентов; HTML и похожие адреса — по-прежнему no-store', async () => {
-    const agentDocs = [OPENAPI_PATH, API_CATALOG_PATH, '/.well-known/mcp.json', AGENT_CARD_PATH, LEGACY_AGENT_CARD_PATH, AI_CATALOG_PATH, SERVER_CARD_PATH];
+    const agentDocs = [OPENAPI_PATH, API_CATALOG_PATH, '/.well-known/mcp.json', AGENT_CARD_PATH, LEGACY_AGENT_CARD_PATH, AI_CATALOG_PATH, '/.well-known/ard.json', SERVER_CARD_PATH];
     for (const p of agentDocs) {
       expect(await effective(p, 'Cache-Control'), p).toBeNull();
-      // Исключение заслужено: роут ставит час кэша сам.
+      // Исключение заслужено: роут ставит час кэша сам. Каталог домена
+      // (ai-catalog.json и ard.json, 20.11) отдаёт один общий ответ из
+      // lib/mcp/ai-catalog-response — заголовок стоит там.
       const file = routeFor(p);
       expect(file, p).not.toBeNull();
-      expect(readFileSync(file!, 'utf-8'), p).toMatch(/'Cache-Control': 'public, max-age=3600'/);
+      const src = readFileSync(file!, 'utf-8');
+      const text = src.includes("from '@/lib/mcp/ai-catalog-response'")
+        ? src + readFileSync(join(process.cwd(), 'lib/mcp/ai-catalog-response.ts'), 'utf-8')
+        : src;
+      expect(text, p).toMatch(/'Cache-Control': 'public, max-age=3600'/);
     }
-    for (const p of ['/', '/mcp', '/openapi.json.bak', '/.well-known/api-catalogue', '/.well-known/openai-apps-challenge', '/api/mcp', `${A2A_REST_PATH}/message:send`, '/api/tours']) {
+    for (const p of ['/', '/mcp', '/openapi.json.bak', '/.well-known/api-catalogue', '/.well-known/openai-apps-challenge', '/api/mcp', `${A2A_REST_PATH}/message:send`, '/api/tours/123', '/api/toursx']) {
       expect(await effective(p, 'Cache-Control'), p).toMatch(/no-store/);
     }
+    // Список туров кэш ставит сам (аудит 16.11, #3463 п. 3): общий no-store его не перебивает.
+    expect(await effective('/api/tours', 'Cache-Control')).toBeNull();
   });
 
   it('главная несёт Link rel="api-catalog" на каталог (RFC 9727)', async () => {
-    expect(await effective('/', 'Link')).toBe(`<${API_CATALOG_PATH}>; rel="api-catalog"`);
+    const link = await effective('/', 'Link');
+    expect(link).toContain(`<${API_CATALOG_PATH}>; rel="api-catalog"`);
+    expect(link).toContain('</llms.txt>; rel="describedby"');
+    expect(link).toContain('</openapi.json>; rel="service-desc"');
+    expect(link).toContain('</.well-known/mcp.json>; rel="mcp"');
     expect(API_CATALOG_PATH).toBe('/.well-known/api-catalog');
   });
 });
@@ -409,5 +462,13 @@ describe('поверхности и зависимости', () => {
     // Роуты зовут счётчик константами пути — не второй строкой.
     expect(read('app/openapi.json/route.ts')).toContain('recordAgentEntryHit(OPENAPI_PATH');
     expect(read('app/.well-known/api-catalog/route.ts')).toContain('recordAgentEntryHit(API_CATALOG_PATH');
+  });
+});
+
+describe('алиас /.well-known/mcp/server-card.json', () => {
+  it('отдаёт ту же карточку, что /api/mcp/server-card', async () => {
+    const alias = await import('@/app/.well-known/mcp/server-card.json/route');
+    const orig = await import('@/app/api/mcp/server-card/route');
+    expect(alias.GET).toBe(orig.GET);
   });
 });

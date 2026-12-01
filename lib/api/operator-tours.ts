@@ -3,11 +3,18 @@
  * Business logic for tour management
  */
 
+import { TOUR_DESCRIPTION_MAX } from '@/lib/tours/text-limits';
 import { z } from 'zod';
-import { query } from '@/lib/database';
+import { PHOTO_ADDRESS_TEXT, openablePhotoAddress, photoAddressHasForeignScheme } from '@/lib/tours/photo-address';
+import { SCHEDULE_KINDS } from '@/lib/tours/schedule-kind';
+import { query, transaction } from '@/lib/database';
+import { assertLiveMainPlace } from '@/lib/tours/main-place';
 import { getColumnTypes, valueForColumn } from '@/lib/db/column-types';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { openTourDates, type OpenDatesResult } from '@/lib/tours/availability-open';
+import {
+  TourProgramEditSchema, TourSafetyNotesEditSchema, TourClipsEditSchema, PhotoCreditEditSchema,
+} from '@/lib/guides/own-tour-edit';
 
 // ============================================================================
 // SCHEMAS
@@ -22,12 +29,45 @@ import { openTourDates, type OpenDatesResult } from '@/lib/tours/availability-op
  * «за человека» на «за тур» (группа из восьми платила бы цену одного) и
  * сбрасывали погодные пороги. Умолчания живут только в CreateTourSchema.
  */
+/**
+ * Виды места и активности, которые принимает СОЗДАНИЕ тура и СМЕНА вида в
+ * правке. Туры, заведённые миграциями, несут и другие значения (jeep_safari,
+ * snowmobile, sightseeing, coast, sea, city, cultural, horseback…): правка
+ * такого тура не обязана их менять — сохранённое значение проходит как было
+ * (`kindChangeRejected`), а новое выбирается только из этих списков.
+ */
+export const CREATE_LOCATION_TYPES = ['volcano', 'hot_spring', 'bay', 'lake', 'mountain', 'river', 'geyser', 'other'] as const;
+export const CREATE_ACTIVITY_TYPES = ['trekking', 'thermal', 'boat_trip', 'rafting', 'fishing', 'bears', 'helicopter', 'jeep', 'other'] as const;
+
+/**
+ * Значение вида в правке: любое слово схемы (сохранённое у тура может быть
+ * из миграции), но перемену роут сверяет со списками создания.
+ */
+const KIND_VALUE = z.string().regex(/^[a-z_]{2,40}$/, 'Недопустимое значение вида');
+
+/**
+ * Адрес снимка НОВОГО тура: только снимок — путь раздачи картинок сайта
+ * (загруженное здесь) или `https://` (lib/tours/photo-address). Путь вроде
+ * `/api/admin/…` снимком не является: браузер проверяющего запросил бы его
+ * сам, со своей кукой (перепроверка 23.11).
+ */
+const NewPhotoAddress = z.string().max(500).refine((u) => openablePhotoAddress(u) !== null, PHOTO_ADDRESS_TEXT);
+
+/**
+ * Адрес снимка в ПРАВКЕ тура. Форма шлёт снимки целиком, и среди них могут
+ * быть старые записи тура, которые новому правилу не отвечают: схема пускает
+ * их, если нет чужой схемы (`javascript:`, `data:` …), а роут правки
+ * (`PATCH /api/hub/operator/tours/[id]`) требует настоящего снимка от каждого
+ * адреса, которого у тура ещё нет.
+ */
+const PhotoAddress = z.string().max(500).refine((u) => !photoAddressHasForeignScheme(u), PHOTO_ADDRESS_TEXT);
+
 const TourFieldsSchema = z.object({
   title: z.string().min(5).max(255),
-  description: z.string().max(2000).nullable().optional(),
+  description: z.string().max(TOUR_DESCRIPTION_MAX).nullable().optional(),
   short_description: z.string().max(500).nullable().optional(),
-  location_type: z.enum(['volcano', 'hot_spring', 'bay', 'lake', 'mountain', 'river', 'geyser', 'other']),
-  activity_type: z.enum(['trekking', 'thermal', 'boat_trip', 'rafting', 'fishing', 'bears', 'helicopter', 'jeep', 'other']),
+  location_type: z.enum(CREATE_LOCATION_TYPES),
+  activity_type: z.enum(CREATE_ACTIVITY_TYPES),
   location_name: z.string().min(3).max(255),
   // Координаты необязательны (§4.0): форма и импорт до 25.09 подставляли
   // 53.0/158.7 — «Петропавловск» у тура в Долине гейзеров. Нет — значит NULL.
@@ -47,8 +87,8 @@ const TourFieldsSchema = z.object({
   included: z.array(z.string().max(200)).max(30).optional(),
   not_included: z.array(z.string().max(200)).max(30).optional(),
   what_to_bring: z.array(z.string().max(200)).max(30).optional(),
-  photos: z.array(z.string().max(500)).max(20).optional(),
-  tour_image: z.string().max(500).optional(),
+  photos: z.array(NewPhotoAddress).max(20).optional(),
+  tour_image: NewPhotoAddress.optional(),
   agent_route_id: z.string().uuid().optional(),
   /** Маршрут тура (kamchatka_routes.id) — по нему карточка тура находит трек и точки. */
   route_id: z.string().uuid().optional(),
@@ -68,6 +108,12 @@ export const CreateTourSchema = TourFieldsSchema.extend({
   min_visibility_m: z.number().positive().default(1000),
   max_wind_kmh: z.number().positive().default(30),
   max_precipitation_mm: z.number().nonnegative().default(2),
+  /**
+   * Главное место тура (places.id) — выбрано в кабинете при создании; пишется
+   * с источником `operator`. Что место живое, проверяет createTour в той же
+   * транзакции, что запись тура. Импорт CSV поле не шлёт: оно необязательно.
+   */
+  main_place_id: z.string().trim().min(1).max(64).nullable().optional(),
 });
 
 // Частичная правка: без умолчаний (см. TourFieldsSchema) + поля, которые
@@ -75,7 +121,12 @@ export const CreateTourSchema = TourFieldsSchema.extend({
 // и Zod их молча выбрасывал: «Изменения сохранены» — а условия отмены,
 // подвоз и публикация не менялись никогда.
 export const UpdateTourSchema = TourFieldsSchema.partial().extend({
-  description:       z.string().max(2000).nullable().optional(),
+  // Вид — словом схемы, а не перечнем создания: тур из миграции с
+  // jeep_safari отвечал 400 на любую правку, и вместе с полем терялся выбор
+  // главного места. Перемену вида роут сверяет со списками создания.
+  location_type:     KIND_VALUE.optional(),
+  activity_type:     KIND_VALUE.optional(),
+  description:       z.string().max(TOUR_DESCRIPTION_MAX).nullable().optional(),
   short_description: z.string().max(500).nullable().optional(),
   price_old:         z.number().positive().nullable().optional(),
   min_participants:  z.number().positive().nullable().optional(),
@@ -85,7 +136,9 @@ export const UpdateTourSchema = TourFieldsSchema.partial().extend({
   season_start:      z.string().date().nullable().optional(),
   season_end:        z.string().date().nullable().optional(),
   difficulty:          z.enum(['easy', 'medium', 'hard', 'expert']).nullable().optional(),
-  tour_image:          z.string().max(500).nullable().optional(),
+  // Снимки правки: нижняя граница здесь, настоящая проверка — в роуте (см. PhotoAddress).
+  photos:              z.array(PhotoAddress).max(20).optional(),
+  tour_image:          PhotoAddress.nullable().optional(),
   agent_route_id:      z.string().uuid().nullable().optional(),
   latitude:            z.number().min(-90).max(90).nullable().optional(),
   longitude:           z.number().min(-180).max(180).nullable().optional(),
@@ -97,6 +150,14 @@ export const UpdateTourSchema = TourFieldsSchema.partial().extend({
   cancellation_policy: z.string().trim().max(2000).nullable().optional(),
   pickup_type:         z.enum(['hotel_pickup', 'meeting_point', 'self_drive']).nullable().optional(),
   pickup_details:      z.string().trim().max(1000).nullable().optional(),
+  // Прежнее поле точки сбора (до 932). Форма владельца его не шлёт; пишет
+  // ручной крон tour-pickup — дверью правки, через очередь проверки.
+  meeting_point:       z.string().trim().max(500).nullable().optional(),
+  // Примечание к цене (690): пишет импорт с сайта оператора — тоже дверью.
+  price_note:          z.string().trim().max(500).nullable().optional(),
+  // Как тур выезжает (#3476, миграция 1457): только в даты календаря, в любой
+  // день сезона или не указано (NULL — «даты по запросу», как до 16.11).
+  schedule_kind:       z.enum(SCHEDULE_KINDS).nullable().optional(),
   /** Закрепить наверху страницы оператора (1267): true — закрепить, false — снять. */
   pinned:              z.boolean().optional(),
   /**
@@ -105,7 +166,41 @@ export const UpdateTourSchema = TourFieldsSchema.partial().extend({
    * что это живое место, проверяет роут запросом к places.
    */
   main_place_id:       z.string().trim().min(1).max(100).nullable().optional(),
+  /**
+   * Программа дня, правила безопасности, клипы и подпись снимков (08.11) —
+   * те же поля и пределы, что у формы гида (lib/guides/own-tour-edit). До
+   * этого дня оператор правил их только миграцией или чатом: Zod молча
+   * выбрасывал поля, и карточка тура (§11, блоки 6 и 9) у оператора без
+   * программы оставалась без неё. null — снять.
+   */
+  program:             TourProgramEditSchema.optional(),
+  safety_notes:        TourSafetyNotesEditSchema.optional(),
+  video_clips:         TourClipsEditSchema.optional(),
+  /** Не колонка тура: роут пишет её в карту авторов партнёра (gallery_credits). */
+  photo_credit:        PhotoCreditEditSchema.optional(),
 });
+
+/**
+ * Перемена вида в правке тура: новое значение обязано быть из списка
+ * создания; сохранённое у тура (в том числе из миграции) проходит как было.
+ * Возвращает текст отказа или null.
+ */
+export function kindChangeRejected(
+  input: { location_type?: string; activity_type?: string },
+  stored: { location_type?: unknown; activity_type?: unknown },
+): string | null {
+  const loc = input.location_type;
+  if (loc !== undefined && loc !== stored.location_type
+      && !(CREATE_LOCATION_TYPES as readonly string[]).includes(loc)) {
+    return `Тип места «${loc}» не из списка — выберите тип из списка формы`;
+  }
+  const act = input.activity_type;
+  if (act !== undefined && act !== stored.activity_type
+      && !(CREATE_ACTIVITY_TYPES as readonly string[]).includes(act)) {
+    return `Вид активности «${act}» не из списка — выберите вид из списка формы`;
+  }
+  return null;
+}
 
 export const AddAvailabilitySchema = z.object({
   dates: z.array(
@@ -193,13 +288,18 @@ export async function getToursByOperator(
 export async function getTourById(tourId: bigint) {
   // Имя главного места (1286) — чтобы форма правки показала выбранное
   // словами, а не голым id; NULL — связи нет или место удалено.
+  // Видит ли тур турист — ответ шлюза каталога, а не копия условия: по нему
+  // форма решает, вести ли «Как видит турист» на карточку (08.11). Подписи
+  // снимков — карта партнёра-владельца, как у формы гида.
   const result = await query(
     `SELECT t.*,
       COALESCE(
         (SELECT json_agg(tag ORDER BY tag) FROM operator_tour_tags WHERE tour_id = t.id),
         '[]'::json
       ) as tags,
-      (SELECT pl.name FROM places pl WHERE pl.id = t.main_place_id) AS main_place_name
+      (SELECT pl.name FROM places pl WHERE pl.id = t.main_place_id) AS main_place_name,
+      ${publicTourSql('t')} AS on_storefront,
+      (SELECT p.gallery_credits FROM partners p WHERE p.id = t.operator_id) AS photo_credits
     FROM operator_tours t
     WHERE t.id = $1 AND t.deleted_at IS NULL LIMIT 1`,
     [tourId]
@@ -220,69 +320,85 @@ export async function createTour(
   const arrayField = (value: string[] | undefined, column: string) =>
     valueForColumn(value ?? [], column, columnTypes);
 
-  const tourResult = await query(
-    `INSERT INTO operator_tours (
-      operator_id, title, description, short_description,
-      location_type, activity_type, location_name, latitude, longitude,
-      base_price, price_old, price_unit,
-      max_participants, min_participants,
-      duration_hours, duration_type, multi_day_count,
-      season_start, season_end, difficulty,
-      included, not_included, what_to_bring,
-      photos, tour_image, agent_route_id,
-      weather_dependent, min_visibility_m, max_wind_kmh, max_precipitation_mm,
-      created_by, route_id
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)
-    RETURNING id, title, base_price, location_type, created_at`,
-    [
-      operatorId,
-      input.title,
-      input.description || null,
-      input.short_description || null,
-      input.location_type,
-      input.activity_type,
-      input.location_name,
-      input.latitude ?? null,
-      input.longitude ?? null,
-      input.base_price,
-      input.price_old || null,
-      input.price_unit,
-      input.max_participants,
-      input.min_participants || 1,
-      input.duration_hours || null,
-      input.duration_type || null,
-      input.multi_day_count || null,
-      input.season_start || null,
-      input.season_end || null,
-      input.difficulty || null,
-      arrayField(input.included, 'included'),
-      arrayField(input.not_included, 'not_included'),
-      arrayField(input.what_to_bring, 'what_to_bring'),
-      arrayField(input.photos, 'photos'),
-      input.tour_image || null,
-      input.agent_route_id || null,
-      input.weather_dependent,
-      input.min_visibility_m,
-      input.max_wind_kmh,
-      input.max_precipitation_mm,
-      userId,
-      input.route_id || null,
-    ]
-  );
+  const mainPlace = input.main_place_id ?? null;
+  type Exec = (sql: string, params: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
+  const insert = async (exec: Exec) => {
+    const tourResult = await exec(
+      `INSERT INTO operator_tours (
+        operator_id, title, description, short_description,
+        location_type, activity_type, location_name, latitude, longitude,
+        base_price, price_old, price_unit,
+        max_participants, min_participants,
+        duration_hours, duration_type, multi_day_count,
+        season_start, season_end, difficulty,
+        included, not_included, what_to_bring,
+        photos, tour_image, agent_route_id,
+        weather_dependent, min_visibility_m, max_wind_kmh, max_precipitation_mm,
+        created_by, route_id, main_place_id, main_place_source
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,
+                $33::text, CASE WHEN $33::text IS NULL THEN NULL ELSE 'operator' END)
+      RETURNING id, title, base_price, location_type, created_at`,
+      [
+        operatorId,
+        input.title,
+        input.description || null,
+        input.short_description || null,
+        input.location_type,
+        input.activity_type,
+        input.location_name,
+        input.latitude ?? null,
+        input.longitude ?? null,
+        input.base_price,
+        input.price_old || null,
+        input.price_unit,
+        input.max_participants,
+        input.min_participants || 1,
+        input.duration_hours || null,
+        input.duration_type || null,
+        input.multi_day_count || null,
+        input.season_start || null,
+        input.season_end || null,
+        input.difficulty || null,
+        arrayField(input.included, 'included'),
+        arrayField(input.not_included, 'not_included'),
+        arrayField(input.what_to_bring, 'what_to_bring'),
+        arrayField(input.photos, 'photos'),
+        input.tour_image || null,
+        input.agent_route_id || null,
+        input.weather_dependent,
+        input.min_visibility_m,
+        input.max_wind_kmh,
+        input.max_precipitation_mm,
+        userId,
+        input.route_id || null,
+        mainPlace,
+      ]
+    );
 
-  const tour = tourResult.rows[0];
+    const tour = tourResult.rows[0];
 
-  // Insert tags if provided
-  if (input.tags && input.tags.length > 0) {
-    for (const tag of input.tags) {
-      await query(
-        `INSERT INTO operator_tour_tags (tour_id, tag) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-        [tour.id, tag.trim().toLowerCase()]
-      );
+    // Insert tags if provided
+    if (input.tags && input.tags.length > 0) {
+      for (const tag of input.tags) {
+        await exec(
+          `INSERT INTO operator_tour_tags (tour_id, tag) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [tour.id, tag.trim().toLowerCase()]
+        );
+      }
     }
-  }
 
-  return tour;
+    return tour;
+  };
+
+  // Главное место выбрано — проверка места и запись тура в ОДНОЙ транзакции
+  // (lib/tours/main-place): скрытое или слитое место — 400, тур не создаётся.
+  if (mainPlace !== null) {
+    return transaction(async (client) => {
+      await assertLiveMainPlace(client, mainPlace);
+      return insert((sql, params) => client.query(sql, params));
+    });
+  }
+  return insert((sql, params) => query(sql, params));
 }
 
 /**

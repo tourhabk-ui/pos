@@ -1,5 +1,6 @@
 'use client';
 
+import { pageContainer } from '@/lib/layout/page-width';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -10,6 +11,7 @@ import {
   Gem, Droplet, Navigation, Umbrella, Sailboat, Landmark, ScrollText, Tent,
 } from 'lucide-react';
 import RouteCard, { type RouteItem } from '@/components/routes/RouteCard';
+import { ROUTE_FALLBACK_HEADING, ROUTE_FALLBACK_LIMIT, showRouteFallback } from '@/lib/search/place-route-fallback';
 import ParksStrip from '@/components/routes/ParksStrip';
 import type { ParkLite } from '@/lib/parks/list';
 import CategoriesStrip from '@/components/routes/CategoriesStrip';
@@ -20,6 +22,8 @@ import dynamic from 'next/dynamic';
 import { Header } from '@/components/layout/Header';
 import { MarkerType } from '@/components/shared/leaflet-types';
 import { geolocationOnce } from '@/lib/geo/current-position';
+import { ROUTE_PRICE_NOTE_RU } from '@/lib/routes/route-tour-price';
+import { ROUTES_VOLCANO_LEAD, ROUTES_VOLCANO_MORE, ROUTES_VOLCANO_SOURCES } from '@/lib/seo/routes-volcano-lead';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -91,10 +95,14 @@ const LOCATION_COLORS: Record<string, string> = {
 const SORT_OPTIONS = [
   { value: 'recommended', label: 'Рекомендуемые' },
   { value: 'title',       label: 'А — Я' },
-  { value: 'price_asc',   label: 'Цена: дешёвые' },
-  { value: 'price_desc',  label: 'Цена: дорогие' },
+  { value: 'price_asc',   label: 'Цена тура: дешевле' },
+  { value: 'price_desc',  label: 'Цена тура: дороже' },
   { value: 'recent',      label: 'Новые' },
 ];
+// Цена маршрута — самая низкая цена его тура за человека (слово владельца
+// 18.11 «1», lib/routes/route-tour-price). До 17.11 и сортировка, и фильтр
+// брали число со статьи-источника без тура за ним. Цена — только кнопка
+// туриста с подписью (правило 1в): подпись — ROUTE_PRICE_NOTE_RU.
 
 const NEAR_PK = { lat: 53.0195, lng: 158.6505 };
 const NEAR_OPTIONS = [
@@ -143,7 +151,7 @@ type KindValue      = 'place' | 'route';
 // сразу: заголовок не говорил, что на странице, и совпадал у двух разделов
 // (аудит SEO 29.09, вечер).
 const KIND_TABS: { value: KindValue; label: string; desc: string; heading: string }[] = [
-  { value: 'route', label: 'Маршруты', desc: 'пеших и автомобильных маршрутов', heading: 'Маршруты по Камчатке' },
+  { value: 'route', label: 'Маршруты', desc: 'пеших и автомобильных маршрутов', heading: 'Маршруты к вулканам, источникам и озёрам Камчатки' },
   { value: 'place', label: 'Места',    desc: 'природных мест и достопримечательностей', heading: 'Места Камчатки' },
 ];
 
@@ -175,9 +183,11 @@ interface RoutesPageClientProps {
    * адреса (lib/routes/catalog-return, clampPage).
    */
   initialPage?: number;
+  /** Вкладка «Места», мест по запросу нет: маршруты по тому же запросу с сервера. */
+  initialRouteFallback?: RouteItem[];
 }
 
-export default function RoutesPageClient({ initialItems, initialMeta, initialError, initialKey, lockedKind, toursSlot, initialParks = null, initialCategories = null, initialPage }: RoutesPageClientProps) {
+export default function RoutesPageClient({ initialItems, initialMeta, initialError, initialKey, lockedKind, toursSlot, initialParks = null, initialCategories = null, initialPage, initialRouteFallback = [] }: RoutesPageClientProps) {
   const router       = useRouter();
   const searchParams = useSearchParams();
 
@@ -232,6 +242,10 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   const [meta,      setMeta]      = useState(initialMeta);
   const [loading,   setLoading]   = useState(false);
   const [dbError,   setDbError]   = useState(initialError);
+  // Вкладка «Места» без мест по запросу — маршруты по тому же запросу
+  // (владелец 21.11). Первый экран — с сервера, дальше — запросом при смене q.
+  const [routeFallback, setRouteFallback] = useState<RouteItem[]>(initialRouteFallback);
+  const routeFallbackQ = useRef<string>(initialRouteFallback.length > 0 ? (searchParams.get('q') ?? '') : '');
   const [mapRoutes, setMapRoutes] = useState<MapRoute[]>([]);
   const [mapLoading, setMapLoading] = useState(false);
 
@@ -313,6 +327,23 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     }
     setLoading(false);
   }, []);
+
+  // ── Маршруты, когда мест по запросу нет ─────────────────────
+  const fallbackOn = showRouteFallback({ kind, query, placesCount: routes.length, loading, error: dbError });
+  useEffect(() => {
+    if (!fallbackOn) return;
+    const q = query.trim();
+    if (routeFallbackQ.current === q) return;
+    routeFallbackQ.current = q;
+    setRouteFallback([]);
+    let cancelled = false;
+    const params = new URLSearchParams({ page: '1', limit: String(ROUTE_FALLBACK_LIMIT), sort: 'recommended', kind: 'route', q });
+    fetch(`/api/routes?${params}`)
+      .then((r) => r.json() as Promise<RoutesResponse>)
+      .then((json) => { if (!cancelled) setRouteFallback(json.success ? json.data : []); })
+      .catch(() => { if (!cancelled) setRouteFallback([]); });
+    return () => { cancelled = true; };
+  }, [fallbackOn, query]);
 
   // ── Fetch map pins ───────────────────────────────────────────
   const fetchMapRoutes = useCallback(async () => {
@@ -485,26 +516,79 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         `max-w-*` — правка в утилите удвоила бы поля там и сломала
         полноширинные экраны.
       */}
-      <div className="ds-page pt-20 pb-10 px-4 md:px-6">
+      <main className="ds-page pt-20 pb-10">
+      {/* Витрина (lib/layout/page-width, 14.11): до этого каталог мест и
+          маршрутов шёл во всю ширину монитора. */}
+      <div className={pageContainer('showcase')}>
+
+        {/* ── Вкладки «Места» / «Маршруты» — вверху каталога ── */}
+        <nav aria-label="Раздел каталога" className="flex gap-1 mb-4 border-b border-[var(--border)]">
+          {[...KIND_TABS].sort((x, y) => (x.value === 'place' ? -1 : 0) - (y.value === 'place' ? -1 : 0)).map(tab => {
+            const active = kind === tab.value;
+            const cls = `px-4 py-2.5 text-sm font-semibold transition-all duration-150 border-b-2 -mb-px ${
+              active
+                ? 'border-[var(--accent)] text-[var(--accent)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`;
+            return lockedKind ? (
+              <Link key={tab.value} href={tab.value === 'place' ? '/places' : '/routes'} aria-current={active ? 'page' : undefined} className={cls}>
+                {tab.label}
+              </Link>
+            ) : (
+              <button key={tab.value} type="button" onClick={() => handleKindChange(tab.value)} aria-pressed={active} className={cls}>
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* ── Hero ──────────────────────────────────────────── */}
-        <div className="mb-6">
-          <h1 className="ds-h1 mb-1">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
+        <div className="mb-3">
+          {/* На телефоне заголовок в две строки, а не в четыре (22.11). */}
+          <h1 className="ds-h1 mb-1 text-[1.75rem] leading-tight sm:text-[2.5rem]">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
           <p className="text-[var(--text-secondary)] text-sm md:text-base">
             {meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === kind)?.desc}
           </p>
+          {kind === 'route' && (
+            <div className="mt-3 max-w-3xl" data-lead-answer>
+              <p className="text-[var(--text-primary)] text-sm md:text-base leading-relaxed">
+                {ROUTES_VOLCANO_LEAD}{' '}
+                <Link href={ROUTES_VOLCANO_MORE.href} className="underline hover:text-[var(--accent)]">
+                  {ROUTES_VOLCANO_MORE.label}
+                </Link>
+                .
+              </p>
+              <p className="text-xs text-[var(--text-muted)] mt-2">
+                Источники:{' '}
+                {ROUTES_VOLCANO_SOURCES.map((s, i) => (
+                  <span key={s.href ?? s.label}>
+                    {i > 0 ? '; ' : ''}
+                    {s.href ? (
+                      <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--accent)]">
+                        {s.label}
+                      </a>
+                    ) : s.label}
+                  </span>
+                ))}
+                .
+              </p>
+            </div>
+          )}
         </div>
 
         {/* ── Search + controls ─────────────────────────────── */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-4">
-          <div className="relative flex-1">
+        {/* 02.11: на телефоне поиск — своей строкой во всю ширину (плейсхолдер
+            виден), под ним сорт без обрезки «Рекоменд…», фильтры и вид.
+            Парки и Виды остаются на виду ниже (решение владельца 02.11). */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 mb-3" data-testid="routes-toolbar">
+          <div className="relative basis-full sm:basis-auto flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
             <input
               type="search"
               value={query}
               onChange={e => { setQuery(e.target.value); setPage(1); }}
               placeholder={searchPlaceholder}
-              className="ds-input w-full pl-9 pr-9"
+              className="ds-input w-full h-9 py-1.5 pl-9 pr-9 text-sm"
             />
             {query && (
               <button
@@ -520,7 +604,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             aria-label="Сортировка маршрутов"
             value={sort}
             onChange={e => { setSort(e.target.value as SortValue); setPage(1); }}
-            className="ds-input w-auto pr-8 text-sm"
+            className="ds-input flex-1 sm:flex-none w-auto min-w-0 sm:min-w-[12rem] h-9 py-1.5 pr-7 text-sm"
           >
             {SORT_OPTIONS
               .filter(o => kind === 'place' ? !o.value.startsWith('price') : true)
@@ -529,29 +613,31 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
 
           <button
             onClick={() => setShowFilters(v => !v)}
-            className={`relative ds-btn ds-btn-secondary flex items-center gap-2 text-sm ${showFilters ? 'border-[var(--accent)] text-[var(--accent)]' : ''}`}
+            aria-label="Фильтры"
+            aria-expanded={showFilters}
+            className={`relative ds-btn ds-btn-secondary h-9 px-2.5 sm:px-3 flex flex-shrink-0 items-center gap-1.5 text-sm ${showFilters ? 'border-[var(--accent)] text-[var(--accent)]' : ''}`}
           >
             <SlidersHorizontal className="w-4 h-4" />
-            Фильтры
+            <span className="sr-only sm:not-sr-only">Фильтры</span>{activeFiltersCount > 0 ? <span className="sm:hidden tabular-nums">{activeFiltersCount}</span> : null}
             {activeFiltersCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[var(--accent)] text-white text-[10px] flex items-center justify-center font-bold">
+              <span className="hidden sm:flex absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[var(--accent)] text-white text-[10px] items-center justify-center font-bold">
                 {activeFiltersCount}
               </span>
             )}
-            <ChevronDown className={`w-3 h-3 transition-transform ${showFilters ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`hidden sm:block w-3 h-3 transition-transform ${showFilters ? 'rotate-180' : ''}`} />
           </button>
 
-          <div className="flex border border-[var(--border)] rounded-lg overflow-hidden">
+          <div className="flex h-9 flex-shrink-0 border border-[var(--border)] rounded-lg overflow-hidden">
             <button
               onClick={() => setView('grid')}
-              className={`px-3 py-2 transition-colors duration-150 ${view === 'grid' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}`}
+              className={`px-2.5 transition-colors duration-150 ${view === 'grid' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}`}
               title="Сеткой"
             >
               <LayoutGrid className="w-4 h-4" />
             </button>
             <button
               onClick={() => setView('map')}
-              className={`px-3 py-2 transition-colors duration-150 ${view === 'map' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}`}
+              className={`px-2.5 transition-colors duration-150 ${view === 'map' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}`}
               title="На карте"
             >
               <Map className="w-4 h-4" />
@@ -565,7 +651,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             {/* Цена — только для маршрутов */}
             {kind === 'route' && (
               <div>
-                <p className="ds-label mb-2">Цена</p>
+                <p className="ds-label mb-2">Цена тура за человека</p>
                 <div className="flex flex-wrap gap-2">
                   {PRICE_RANGES.map(r => (
                     <button
@@ -640,36 +726,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
 
         {toursSlot}
 
-        {/* ── Kind tabs (скрыты в заблокированном разделе /places|/routes) ── */}
-        {!lockedKind && (
-        <div className="flex gap-1 mb-5 border-b border-[var(--border)]">
-          {KIND_TABS.map(tab => (
-            <button
-              key={tab.value}
-              onClick={() => handleKindChange(tab.value)}
-              className={`px-4 py-2.5 text-sm font-semibold transition-all duration-150 border-b-2 -mb-px ${
-                kind === tab.value
-                  ? 'border-[var(--accent)] text-[var(--accent)]'
-                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-        )}
-
-        {/* ── Природные парки и категории — пока не ищут ────── */}
-        {!searching && (
-          <>
-            <ParksStrip initialParks={initialParks} />
-            <CategoriesStrip categories={initialCategories} />
-          </>
-        )}
-
         {/* ── Location type pills (места) ───────────────────── */}
         {kind === 'place' && !searching && (
-          <div className="flex gap-2 overflow-x-auto pb-2 mb-6 scrollbar-hide">
+          <div className="flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
             {PLACE_TYPES.map(({ value, label, Icon }) => (
               <button
                 key={value}
@@ -689,7 +748,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
 
         {/* ── Activity pills (маршруты) ─────────────────────── */}
         {kind === 'route' && !searching && (
-          <div className="flex gap-2 overflow-x-auto pb-2 mb-6 scrollbar-hide">
+          <div className="flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
             {ACTIVITIES.map(act => (
               <button
                 key={act.value}
@@ -732,9 +791,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {view === 'grid' && (
           <>
             {loading ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {Array.from({ length: LIMIT }).map((_, i) => (
-                  <div key={i} className="ds-skeleton rounded-lg" style={{ aspectRatio: kind === 'place' ? '4/3' : undefined, height: kind === 'route' ? '5.5rem' : undefined }} />
+                  <div key={i} className="ds-skeleton rounded-lg" style={{ aspectRatio: kind === 'place' ? '4/5' : '16/14' }} />
                 ))}
               </div>
             ) : dbError ? (
@@ -751,6 +810,18 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                  найдено» уезжало ЗА нижний край, и пустой поиск выглядел как
                  сломанная страница. Сообщение об отсутствии результата обязано
                  попадать в тот же экран, что и поле поиска. */
+              fallbackOn && routeFallback.length > 0 && routeFallbackQ.current === query.trim() ? (
+                <section aria-labelledby="place-route-fallback" data-testid="place-route-fallback" className="py-4">
+                  <h2 id="place-route-fallback" className="text-sm font-semibold text-[var(--text-secondary)] mb-3">
+                    {ROUTE_FALLBACK_HEADING}
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" onClickCapture={rememberBeforeCard}>
+                    {routeFallback.map(route => (
+                      <RouteCard key={route.id} route={route} />
+                    ))}
+                  </div>
+                </section>
+              ) :
               <div className="py-10 text-center">
                 <SlidersHorizontal className="w-10 h-10 mx-auto mb-3 text-[var(--text-muted)]" />
                 <p className="text-[var(--text-secondary)]">Ничего не найдено</p>
@@ -762,11 +833,20 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" onClickCapture={rememberBeforeCard}>
-                {routes.map(route => (
-                  <RouteCard key={route.id} route={route} />
-                ))}
-              </div>
+              <>
+                {kind === 'route' && (priceRange || sort === 'price_asc' || sort === 'price_desc') && (
+                  <p className="text-xs text-[var(--text-muted)] mb-3" data-testid="route-price-note">
+                    {ROUTE_PRICE_NOTE_RU}
+                  </p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" onClickCapture={rememberBeforeCard}>
+                  {/* Первая строка сетки — в первом экране, её снимки и есть LCP:
+                      без ленивой загрузки (21.11). Остальные — лениво. */}
+                  {routes.map((route, i) => (
+                    <RouteCard key={route.id} route={route} eager={i < 2} />
+                  ))}
+                </div>
+              </>
             )}
 
             {/* ── Pagination (ссылки, не кнопки — SEO-обход) ── */}
@@ -833,7 +913,21 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           </>
         )}
 
+        {/* ── Природные парки и подборки — под результатами (22.11) ──
+            «По стандартам индустрии» (слово владельца 22.11, пересматривает
+            02.11 «Парки и Виды остаются на виду»): между поиском и первой
+            карточкой — только вид места или занятия. Парки и подборки —
+            ссылками ниже: обход и переходы остаются, человек сначала видит
+            сами места. Пока ищут — не показываются, как и раньше. */}
+        {!searching && (
+          <div className="mt-10 space-y-2 border-t border-[var(--border)] pt-6" data-testid="catalog-more-links">
+            <ParksStrip initialParks={initialParks} />
+            <CategoriesStrip categories={initialCategories} />
+          </div>
+        )}
+
       </div>
+      </main>
     </>
   );
 }

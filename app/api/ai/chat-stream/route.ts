@@ -23,6 +23,7 @@ import { z } from 'zod';
 import { safeMsg } from '@/lib/errors/sanitize';
 import { query } from '@/lib/database';
 import { getSystemPrompt, buildMessageHistory, type ChatMessage, type ChatRole } from '@/lib/ai/prompts';
+import { effectiveChatRole, logRoleDowngrade } from '@/lib/ai/chat-role';
 import { buildRAGContext, buildGeoContext } from '@/lib/ai/rag-context';
 import { getOpenRouterKey } from '@/lib/ai/provider-config';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
@@ -39,11 +40,18 @@ import {
   upsertUserMemory,
   synthesizeUserNotes,
 } from '@/lib/ai/user-memory';
-import { aiChatAgentLoop, KUZMICH_SYSTEM } from '@/lib/kuzmich/core';
-import { finishKuzmichAnswer, correctShownAnswer } from '@/lib/kuzmich/answer-guards';
+import { aiChatAgentLoop, KUZMICH_SYSTEM, kuzmichTurnFacts, kuzmichSystemContent } from '@/lib/kuzmich/core';
+import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
+import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
+import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
+import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
+import { createUntrustedMark, runWithUntrustedMark } from '@/lib/ai/untrusted';
+import { isDailyLlmBudgetStopped, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { trimHistory } from '@/lib/ai/anon-chat-guard';
 import { recordKuzmichAnswer } from '@/lib/kuzmich/answer-timing';
 import { saveChatSession } from '@/lib/kuzmich/chat-session-save';
-import { newLoopTiming } from '@/lib/kuzmich/answer-ceiling';
+import { newLoopTiming, answerTokens } from '@/lib/kuzmich/answer-ceiling';
+import { answerStall } from '@/lib/kuzmich/loop-stall';
 import { gradeKuzmichResponse, fingerprintPrompt } from '@/lib/agents/managed/kuzmich-outcomes';
 import { KUZMICH_TOOLS } from '@/lib/kuzmich/tool-schemas';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
@@ -58,10 +66,20 @@ const FREE_MESSAGE_LIMIT = 3;
 
 const streamLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 
+// Потолок одной реплики истории, которую присылает клиент (проверка
+// безопасности 26.11): до этого дня длина не ограничивалась, и десять реплик
+// по сорок тысяч знаков уходили в модель на каждом из четырёх ходов. В модель
+// история идёт ещё и через trimHistory — те же потолки, что у гостя.
+const CLIENT_HISTORY_ITEM_MAX = 20_000;
 const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
-  content: z.string(),
+  content: z.string().max(CLIENT_HISTORY_ITEM_MAX),
 });
+
+/** История для модели: только реплики человека и Кузьмича, под потолками гостя. */
+function historyForModel(history: ChatMessage[]): ChatMessage[] {
+  return trimHistory(history.filter((m): m is ChatMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant'));
+}
 
 const Schema = z.object({
   message: z.string().min(1).max(1000),
@@ -170,10 +188,12 @@ export async function POST(request: NextRequest) {
     }
 
     const { message, sessionId, role = 'tourist', history: clientHistory, userLocation } = parsed.data;
-    const validRoles: ChatRole[] = ['tourist', 'operator', 'guide', 'admin', 'agent', 'transfer'];
-    const safeRole: ChatRole = validRoles.includes(role as ChatRole) ? (role as ChatRole) : 'tourist';
     const user = await getUserFromRequest(request);
     const isAuthenticated = !!user;
+    // Роль — из входа, не из тела (lib/ai/chat-role), как в /api/ai/chat.
+    const roleDecision = effectiveChatRole(role, user?.role ?? null);
+    if (roleDecision.downgraded) logRoleDowngrade('ai-chat-stream', role, user?.role ?? null);
+    const safeRole: ChatRole = roleDecision.role;
 
     const loaded = sessionId ? await loadSession(sessionId) : null;
     // Чужую сессию не читаем и не перезаписываем (см. isForeignSession).
@@ -185,6 +205,13 @@ export async function POST(request: NextRequest) {
       ?? [];
     const currentCount = session?.user_message_count ?? 0;
     const isNewSession = !session;
+
+    if (await isDailyLlmBudgetStopped()) {
+      return NextResponse.json({
+        success: true,
+        data: { answer: KUZMICH_DAILY_REST_TEXT, dailyStop: true, role: safeRole, isAuthenticated },
+      });
+    }
 
     if (!isAuthenticated && currentCount >= FREE_MESSAGE_LIMIT) {
       return NextResponse.json(
@@ -221,17 +248,30 @@ export async function POST(request: NextRequest) {
       ? { lat: userLocation.lat, lng: userLocation.lng, accuracy: userLocation.accuracy ?? 0, timestamp: userLocation.timestamp ?? Date.now() }
       : undefined;
 
-    const geoContext = geo ? await buildGeoContext(geo).catch(() => '') : '';
+    const geoContext = geo ? await buildGeoContext(geo).catch((err: unknown) => {
+      logSwallowedFailure('ai-chat-stream', 'контекст места человека', err);
+      return '';
+    }) : '';
 
-    const [ragContext, agentInsights] = await Promise.all([
-      buildRAGContext(message.trim(), safeRole, geo),
+    // Туристу — те же данные хода, что Кузьмичу на сайте, в Telegram и MAX
+    // (kuzmichTurnFacts, слово владельца 15.11 «на сайте и в тг разные
+    // ответы»). Свой поиск маршрутов остался ролям без цикла Кузьмича.
+    const [ragContext, agentInsights, turnFacts] = await Promise.all([
+      safeRole === 'tourist' ? Promise.resolve('') : buildRAGContext(message.trim(), safeRole, geo),
       safeRole === 'tourist' ? buildAgentInsightsForTourist() : Promise.resolve(''),
+      safeRole === 'tourist' ? kuzmichTurnFacts(message.trim()) : Promise.resolve(null),
     ]);
-    const systemPrompt = basePrompt + geoContext + ragContext + memContext + agentInsights;
-    const messagesForAI = buildMessageHistory(systemPrompt, history, 10);
+    const mchsBlock = turnFacts?.mchsBlock ?? '';
+    const systemPrompt = [basePrompt, turnFacts?.modules ?? '', mchsBlock, turnFacts?.facts ?? '', geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n');
+    const messagesForAI = buildMessageHistory(systemPrompt, historyForModel(history), 10);
     // Мозг Кузьмича для туристов — та же связка, что в /api/ai/chat:
-    // KUZMICH_SYSTEM (обязательный get_guardian_context) + живые контексты
-    const kuzmichSystem = KUZMICH_SYSTEM + geoContext + ragContext + memContext + agentInsights;
+    // KUZMICH_SYSTEM (обязательный get_guardian_context) + данные хода; место
+    // человека, память и предупреждения агентов — своё у этой поверхности.
+    const untrustedMark = createUntrustedMark();
+    const kuzmichParts = runWithUntrustedMark(untrustedMark, () => (
+      turnFacts ? kuzmichSystemContent(turnFacts, { tail: [geoContext, memContext, agentInsights] }) : null
+    ));
+    const kuzmichSystem = kuzmichParts?.system ?? '';
 
     // Серверная SOS-страховка (как в /api/ai/chat): признаки ЧП известны из
     // вопроса ДО генерации — блок 112/МЧС уходит первыми токенами стрима,
@@ -242,6 +282,7 @@ export async function POST(request: NextRequest) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
+        await runWithUntrustedMark(untrustedMark, async () => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'start' })}\n\n`));
 
         let fullAnswer = '';
@@ -297,20 +338,42 @@ export async function POST(request: NextRequest) {
           const streamToolRuns: ToolRun[] = [];
           const streamProvenance: { provider?: string } = {};
           const streamTiming = newLoopTiming();
-          if (safeRole === 'tourist') {
+          let commercialHit = false;
+          if (safeRole === 'tourist' && !sosDetection.detected) {
+            const historyText = history
+              .filter((item) => item.role === 'assistant')
+              .map((item) => item.content)
+              .join('\n\n');
             try {
-              fullAnswer = (await aiChatAgentLoop(message.trim(), kuzmichSystem, history.slice(-10), [], streamToolRuns, streamProvenance, streamTiming)) ?? '';
+              const turn = await resolveCommercialTurn(message.trim(), { history: historyText, surface: 'web' });
+              if (turn) {
+                fullAnswer = turn.visible;
+                commercialHit = true;
+              }
             } catch (err) {
+              logSwallowedFailure('ai-chat-stream', 'коммерческий ответ', err);
+            }
+          }
+          let loopAnswered = false;
+          if (safeRole === 'tourist' && !commercialHit) {
+            try {
+              fullAnswer = (await aiChatAgentLoop(message.trim(), kuzmichSystem, historyForModel(history), [], streamToolRuns, streamProvenance, streamTiming)) ?? '';
+              loopAnswered = Boolean(fullAnswer.trim());
+            } catch (err) {
+              if (isDailyBudgetStopped(err)) throw err;
               // Фолбэк на прежний стрим ниже; отказ цикла — в лог, не молча (§4.0).
               logSwallowedFailure('ai-chat-stream', 'цикл инструментов Кузьмича', err);
               fullAnswer = '';
             }
           }
-          const loopAnswered = fullAnswer !== '';
+          if (loopAnswered) {
+            fullAnswer = checkAnswerPrices(fullAnswer, streamToolRuns);
+          }
           // Ответ модели до сторожей — его оценивает грейдер, как на сайте.
           let modelAnswer = fullAnswer;
           // Данные хода, которыми обосновывается километраж.
-          const turnContext = geoContext + ragContext + memContext + agentInsights;
+          const turnContext = kuzmichParts?.guardContext
+            ?? [mchsBlock, geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n');
 
           if (fullAnswer) {
             // Один выход ответа (аудит 15.10, 1.14) ДО отправки по словам:
@@ -320,7 +383,7 @@ export async function POST(request: NextRequest) {
               surface: 'web-stream',
               answer: fullAnswer,
               question: message.trim(),
-              toolRuns: streamToolRuns,
+              toolRuns: commercialHit ? catalogToolRuns(fullAnswer) : streamToolRuns,
               context: turnContext,
               sos: false,
             });
@@ -328,63 +391,52 @@ export async function POST(request: NextRequest) {
             flushWords(fullAnswer);
           } else {
             // OpenRouter-стрим открываем ЛЕНИВО — только когда мозг не ответил,
-            // иначе платили бы за две генерации на каждый запрос
+            // иначе платили бы за две генерации на каждый запрос.
+            //
+            // Токены запасного стрима человеку по одному НЕ уходят (#3412, п. 4):
+            // текст собирается целиком, проходит тот же выход ответа
+            // (finishKuzmichAnswer — километраж, «безопасно», «дошло»), и только
+            // потом идёт по словам. До этого запасная ветка показывала
+            // непроверенное и могла лишь дописать поправку хвостом.
             const orStreamResponse = await streamViaOpenRouter(messagesForAI);
             if (orStreamResponse?.body) {
-            const reader = orStreamResponse.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-
-              buffer += decoder.decode(value, { stream: true });
-              const events = buffer.split('\n\n');
-              buffer = events.pop() ?? '';
-
-              for (const evt of events) {
-                const line = evt
-                  .split('\n')
-                  .find((l) => l.startsWith('data: '));
-                if (!line) continue;
-                const payload = line.slice(6).trim();
-                if (!payload || payload === '[DONE]') continue;
-
-                try {
-                  const parsedChunk = JSON.parse(payload) as {
-                    choices?: Array<{ delta?: { content?: string } }>;
-                  };
-                  const token = parsedChunk.choices?.[0]?.delta?.content ?? '';
-                  if (!token) continue;
-
-                  fullAnswer += token;
-                  controller.enqueue(encoder.encode(
-                    `data: ${JSON.stringify({ type: 'token', content: token })}\n\n`,
-                  ));
-                } catch {
-                  // Skip malformed chunk and continue streaming
+              const reader = orStreamResponse.body.getReader();
+              const decoder = new TextDecoder();
+              let buffer = '';
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const events = buffer.split('\n\n');
+                buffer = events.pop() ?? '';
+                for (const evt of events) {
+                  const line = evt.split('\n').find((l) => l.startsWith('data: '));
+                  if (!line) continue;
+                  const payload = line.slice(6).trim();
+                  if (!payload || payload === '[DONE]') continue;
+                  try {
+                    const parsedChunk = JSON.parse(payload) as { choices?: Array<{ delta?: { content?: string } }> };
+                    fullAnswer += parsedChunk.choices?.[0]?.delta?.content ?? '';
+                  } catch (err) {
+                    logSwallowedFailure('ai-chat-stream', 'кусок запасного стрима', err);
+                  }
                 }
               }
-            }
             } else {
               fullAnswer = await callAIWithModelDirect(messagesForAI, getModelForAgent('kuzmich'));
-              flushWords(fullAnswer);
             }
             modelAnswer = fullAnswer;
-            // Запасной стрим шёл без инструментов, и текст уже у человека:
-            // вырезать нечем, поправки (километраж, «безопасно», «дошло»)
-            // уходят хвостом в том же порядке (аудит 15.10, 1.14).
-            const correction = correctShownAnswer({
-              surface: 'web-stream',
-              answer: fullAnswer,
-              question: message.trim(),
-              toolRuns: null,
-              context: turnContext,
-            });
-            if (correction.tail) {
-              flushWords(correction.tail);
-              fullAnswer += correction.tail;
+            if (fullAnswer) {
+              const finished = finishKuzmichAnswer({
+                surface: 'web-stream',
+                answer: fullAnswer,
+                question: message.trim(),
+                toolRuns: null,
+                context: turnContext,
+                sos: false,
+              });
+              fullAnswer = finished.text;
+              flushWords(fullAnswer);
             }
           }
 
@@ -392,15 +444,20 @@ export async function POST(request: NextRequest) {
             void recordKuzmichAnswer({
               surface: 'web-stream',
               elapsedMs: Date.now() - answerStartedAt,
-              turns: loopAnswered ? streamTiming.turns : null,
-              toolRounds: loopAnswered ? streamTiming.toolRounds : null,
-              path: loopAnswered ? 'tools' : 'single',
+              turns: commercialHit ? 0 : (loopAnswered ? streamTiming.turns : null),
+              toolRounds: commercialHit ? 0 : (loopAnswered ? streamTiming.toolRounds : null),
+              path: commercialHit ? 'single' : (loopAnswered ? 'tools' : 'single'),
               provider: loopAnswered ? (streamProvenance.provider ?? null) : null,
               ceilingHit: streamTiming.ceilingHit,
+              tokens: commercialHit ? null : answerTokens(streamTiming, { answeredOutsideLoop: !loopAnswered }),
+              stall: commercialHit ? null : answerStall(streamTiming),
             });
+          }
+          if (safeRole === 'tourist' && !commercialHit) {
             // Исход ответа в стриме — грейдеру, как с сайта (аудит 15.10, 1.14):
             // ключ сессии грейдер хэширует сам, ПД чистит сам, потолок в сутки
             // общий. У запасного стрима инструментов не было — журнал пуст ([]).
+            // Сборщик витрины модель не звал — оценивать его текст как ответ модели нельзя.
             void gradeKuzmichResponse(message.trim(), modelAnswer, storableSessionId, {
               surface: 'web-stream',
               toolRuns: loopAnswered ? streamToolRuns : [],
@@ -416,7 +473,15 @@ export async function POST(request: NextRequest) {
             `data: ${JSON.stringify({ type: 'end', finalResponse: sosHead + fullAnswer, ...(sosDetection.detected ? { emergency: true } : {}) })}\n\n`,
           ));
           controller.close();
-        } catch {
+        } catch (err) {
+          if (isDailyBudgetStopped(err)) {
+            flushWords(KUZMICH_DAILY_REST_TEXT);
+            controller.enqueue(encoder.encode(
+              `data: ${JSON.stringify({ type: 'end', finalResponse: sosHead + KUZMICH_DAILY_REST_TEXT })}\n\n`,
+            ));
+            controller.close();
+            return;
+          }
           // Даже при полном отказе генерации человек в ЧП уже получил
           // SOS-блок первыми токенами — теряется только ответ модели
           controller.enqueue(encoder.encode(
@@ -424,6 +489,7 @@ export async function POST(request: NextRequest) {
           ));
           controller.close();
         }
+        });
       },
     });
 
@@ -436,6 +502,9 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (error) {
+    if (isDailyBudgetStopped(error)) {
+      return NextResponse.json({ success: true, data: { answer: KUZMICH_DAILY_REST_TEXT, dailyStop: true } });
+    }
     const msg = safeMsg(error);
     return NextResponse.json({ error: 'Ошибка сервера', details: msg }, { status: 500 });
   }

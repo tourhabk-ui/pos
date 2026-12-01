@@ -1,4 +1,12 @@
 import type { Metadata } from 'next';
+import { PLACE_CANONICAL_PARENT, PLACE_NOINDEX } from '@/lib/seo/h1-templates';
+import { landingByPath } from '@/lib/landings/landings';
+import { placeSearchMeta } from '@/lib/seo/place-search-meta';
+import { placeClosure } from '@/lib/routes/closures';
+import { loadToursFor } from '@/lib/landings/tours';
+import { LandingContent } from '@/components/landings/LandingContent';
+import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
+import { pageContainer } from '@/lib/layout/page-width';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { query } from '@/lib/database';
 import PlaceDetailClient from './_PlaceDetailClient';
@@ -6,6 +14,7 @@ import PlaceSOS from '@/components/places/PlaceSOS';
 import { isUuid } from '@/lib/text/slugify';
 import { resolveMergedTarget } from '@/lib/places/aliases';
 import { JsonLd, BreadcrumbJsonLd } from '@/components/seo/JsonLd';
+import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
 import { stripTags } from '@/lib/html/text';
 // Словарь разделов — общий с контекстом Хранителя (lib/places/type-label.ts).
 import { PLACE_TYPE_LABEL } from '@/lib/places/type-label';
@@ -20,6 +29,7 @@ import { asProfileSource, mayStateAsFact } from '@/lib/safety/profile-source';
 import { NEARBY_PLACES_SQL } from '@/lib/places/nearby';
 import { ownPlacePhoto } from '@/lib/images/own-image-url';
 import { zhPlaceAlternatePath } from '@/lib/zh/content';
+import { loadPlaceTours, goesToPlace } from '@/lib/places/place-tours';
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -73,11 +83,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       lng: r.lng != null ? Number(r.lng) : null,
       // Без очерка описание добирается блоком «Рядом» — тем же запросом.
       nearby: hasEssenceText(r) ? [] : await nearbyForMeta(r),
+      // «туры» в заголовке — только если блок «Туры к этому месту» их покажет.
+      toursCount: await toursToPlaceCount(String(r.place_pk)),
     };
     const desc = placeDescription(facts) || 'Место на Камчатке';
     // Canonical — ЧПУ места. До 29.09 его не было у всех 379 карточек (Н4):
     // место открывается по ark_id, id и slug, и без canonical это три адреса.
-    const canonical = `/places/${(r.slug as string | null) ?? (r.ark_id as string)}`;
+    const ownPath = `/places/${(r.slug as string | null) ?? (r.ark_id as string)}`;
+    // Тонкие смотровые (Сыщик 21.11): каноникал на однозначного родителя из
+    // sitemap; без родителя — noindex. Список — lib/seo/h1-templates.
+    const parentSlug = r.slug ? PLACE_CANONICAL_PARENT[r.slug as string] : undefined;
+    const canonical = parentSlug ? `/places/${parentSlug}` : ownPath;
+    const noindex = r.slug ? PLACE_NOINDEX.has(r.slug as string) : false;
     // Превью ссылки — только наш снимок и первым свой (14.10, «Только используй
     // наши фотографии»): до этого чужая ссылка импорта стояла впереди своего.
     const imgUrl = ownPlacePhoto((r.real_photo as string | null) ?? null, r.photo_url, r.images);
@@ -93,19 +110,27 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     return {
       // Хвост — из ответов карточки, и только если помещается в выдачу
       // (lib/seo/place-meta поверх lib/seo/title-fit).
-      title: brandedTitle(placeTitle(facts)),
-      description: desc,
+      // Текст места — посадочная Сыщика (lib/landings, 20.11): её заголовок и описание.
+      // Под запросы Google — lib/seo/place-search-meta (Сыщик 21.11, GSC).
+      title: brandedTitle(landingByPath(ownPath)?.title ?? placeSearchMeta(r.slug as string | null)?.title ?? placeTitle(facts)),
+      description: landingByPath(ownPath)?.description ?? placeSearchMeta(r.slug as string | null)?.description ?? desc,
       alternates: {
         canonical,
-        ...(zh ? { languages: { ru: `${BASE}${canonical}`, 'zh-CN': `${BASE}${zh}` } } : {}),
+        ...(zh && !parentSlug ? { languages: { ru: `${BASE}${canonical}`, 'zh-CN': `${BASE}${zh}`, 'x-default': `${BASE}${canonical}` } } : {}),
       },
+      ...(noindex ? { robots: { index: false, follow: true } } : {}),
       openGraph: {
-        url: canonical,
+        url: ownPath,
         title: r.name as string,
         description: desc,
+        // og:type/locale/site_name — как у парка и посадочных (Сыщик 21.11, §4.9);
+        // article — где на странице есть Article посадочной.
+        type: landingByPath(ownPath) ? 'article' : 'website',
+        locale: 'ru_RU',
+        siteName: 'Ведар',
         // Нет снимка места — картинка сайта, а не голая ссылка: openGraph
         // страницы заменяет картинку layout целиком (аудит 01.10).
-        images: imgUrl ? [{ url: imgUrl }] : defaultOgImages(),
+        images: imgUrl ? [{ url: imgUrl, alt: r.name as string }] : defaultOgImages(),
       },
     };
   } catch (e) {
@@ -115,6 +140,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     console.error('[places/page] метаданные места не прочитаны:', id, `sqlstate=${err?.code ?? 'нет'}`, err?.message ?? String(e));
     return { title: 'Место на Камчатке' };
   }
+}
+
+/**
+ * Сколько туров витрины идут к месту — тем же отбором, что блок карточки
+ * (lib/places/place-tours, связь «к этому месту»). Не прочиталось — null:
+ * слова «туры» в заголовке нет, причина уже в логе загрузчика (§4.0).
+ */
+async function toursToPlaceCount(placePk: string): Promise<number | null> {
+  const r = await loadPlaceTours(placePk);
+  if (r.state === 'failed') return null;
+  if (r.state === 'empty') return 0;
+  return r.offers.filter(goesToPlace).length;
 }
 
 /** Очерк есть — «Рядом» в описание не идёт, и лишний запрос не нужен. */
@@ -208,6 +245,13 @@ export default async function PlaceDetailPage({ params }: Props) {
     permanentRedirect(`/places/${slug}`);
   }
   const canonicalId = slug ?? id;
+  // Посадочная Сыщика на месте убранного описания (Паратунка, 20.11).
+  const landing = landingByPath(`/places/${canonicalId}`);
+  const landingTours = landing ? await loadToursFor(landing) : null;
+  // Прямой ответ на вопрос из выдачи (lib/seo/place-search-meta); у посадочной — её текст.
+  const leadAnswer = landing ? null : (placeSearchMeta(canonicalId)?.leadAnswer ?? null);
+  // Блок «на карте» в «Как добраться» — тоже из списка, у посадочной его нет.
+  const mapNote = landing ? null : (placeSearchMeta(canonicalId)?.mapNote ?? null);
 
   // Данные карточки — сразу в HTML: поисковик и человек без JS видят имя,
   // описание, факты и ссылки на маршруты (Н1). Браузер потом обновит их сам.
@@ -224,10 +268,11 @@ export default async function PlaceDetailPage({ params }: Props) {
   // JSON-LD для поисковых систем
   let jsonLd: Record<string, unknown> | null = null;
   let breadcrumbItems: Array<{ name: string; url: string }> | null = null;
+  let pageLd: Record<string, unknown> | null = null;
   try {
     const result = await query(
       `SELECT p.name, p.description, p.essence, p.location_type, p.lat, p.lng,
-              p.photo_url, p.images, p.ark_id,
+              p.photo_url, p.images, p.ark_id, p.updated_at,
               EXISTS(SELECT 1 FROM ai_route_images ai
                       WHERE ai.route_id = p.ark_id
                         AND ${shownPhotoSql('ai.model')}) AS has_real_photo,
@@ -292,9 +337,20 @@ export default async function PlaceDetailPage({ params }: Props) {
       // Хлебные крошки — отдельным узлом, а не свойством TouristAttraction:
       // у этого типа такого свойства нет, и поисковик их не читал (аудит 02.10:
       // BreadcrumbList был у 389 маршрутов и у 0 из 382 мест).
+      // Дата последней правки записи — узлом WebPage: у TouristAttraction
+      // свойства dateModified нет (lib/seo/record-modified, аудит 20.11).
+      pageLd = webPageModifiedJsonLd({
+        url: `${BASE}/places/${canonicalId}`,
+        name: r.name as string,
+        // У места с посадочной текст — её: дата ревизии та же, что у Article и
+        // lastmod в sitemap (Сыщик 21.11, Паратунка стояла с датой записи).
+        dateModified: landing ? landing.date : (r.updated_at as string | Date | null),
+        mainEntityId: `${BASE}/places/${canonicalId}`,
+      });
       breadcrumbItems = [
         { name: 'Главная', url: BASE },
-        { name: 'Карта мест', url: `${BASE}/map` },
+        // Второй шаг — каталог мест, не карта (Сыщик 21.11, §4.7).
+        { name: 'Места', url: `${BASE}/places` },
         { name: r.name as string, url: `${BASE}/places/${canonicalId}` },
       ];
     }
@@ -310,8 +366,15 @@ export default async function PlaceDetailPage({ params }: Props) {
       {jsonLd && (
         <JsonLd data={jsonLd} />
       )}
+      {pageLd && <JsonLd data={pageLd} />}
       {breadcrumbItems && <BreadcrumbJsonLd items={breadcrumbItems} />}
-      <PlaceDetailClient id={arkId} initialPlace={initialPlace} />
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} />
+      {landing && (
+        <div className={`${pageContainer('reading')} pb-10`}>
+          <LandingContent landing={landing} tours={landingTours} showH1={false} />
+        </div>
+      )}
+      <LandingCrossLink path={`/places/${canonicalId}`} />
       <PlaceSOS />
     </>
   );

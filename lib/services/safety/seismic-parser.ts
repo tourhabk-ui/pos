@@ -8,7 +8,7 @@
  *   affected_zones: ['avachinsky','northern','eastern','western']
  */
 
-import { detectParkClosure, parkClosureHours } from '@/lib/safety/park-closure';
+import { detectParkClosure, detectParkReopening, parkClosureHours, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
 import { query } from '@/lib/database';
 import { textFromEscapedHtml } from '@/lib/services/safety/kvert-vona';
 import { zonesForEpicenter, distanceKm, PETROPAVLOVSK } from '@/lib/services/safety/seismic-zones';
@@ -17,7 +17,7 @@ import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { appendSafetyEvent, hashPayload } from '@/lib/safety/ledger';
 import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
-import { datedWarningHours, DATED_WARNING_TYPES } from '@/lib/safety/dated-warning';
+import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningMatch } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
 import { KRAI_SOUTH_ZONE, namesKraiSouth } from '@/lib/safety/krai-south';
@@ -25,6 +25,8 @@ import { KRAI_COMMANDER_ZONE, KRAI_FAR_ZONES, KRAI_KORYAK_ZONE } from '@/lib/saf
 import { KRAI_WIDE_ZONES } from '@/lib/safety/alert-zones';
 import { KURIL_NORTH_ZONE } from '@/lib/safety/kuril-north';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { MAX_HYPOCENTER_DEPTH_KM } from '@/lib/services/safety/shaking';
+import { citeBulletin, parseBulletinPeriod, roadBannerTitle } from '@/lib/safety/mchs-bulletin';
 
 // ── Типы ─────────────────────────────────────────────────────────────────
 
@@ -32,12 +34,22 @@ export interface SeismicEvent {
   source_id: string;        // t.me/kbgsras/6680
   source_url: string;
   published_at: Date;
-  alert_type: 'volcanic_eruption' | 'earthquake' | 'seismic_bulletin' | 'ash_cloud' | 'info' | 'tsunami_warning' | 'flood' | 'fire_danger' | 'road_closure' | 'weather' | 'avalanche' | 'landslide' | 'bear' | 'park_closure' | 'warning_test';
+  /**
+   * Дата публикации не пришла с постом и подставлена временем чтения (MAX,
+   * ingestMaxItems). Такая дата не подтверждает сводку: повтор не сдвигает
+   * last_published_at, и «сообщение от» не называет днём поста день нашего
+   * чтения (ревью 06.11).
+   */
+  published_at_inferred?: boolean;
+  alert_type: 'volcanic_eruption' | 'earthquake' | 'seismic_bulletin' | 'ash_cloud' | 'info' | 'tsunami_warning' | 'flood' | 'fire_danger' | 'road_closure' | 'weather' | 'avalanche' | 'landslide' | 'bear' | 'park_closure' | 'park_reopening' | 'warning_test';
   severity: 0 | 1 | 2 | 3;
   title: string;
   description: string;
   affected_zones: string[];
-  /** Слаги закрытых парков (parks.slug) — только у park_closure (#2133). */
+  /**
+   * Слаги парков (parks.slug): закрытых — у park_closure (#2133), открытых —
+   * у park_reopening (06.11).
+   */
   affected_parks?: string[];
   // Для землетрясений
   magnitude?: number;
@@ -47,9 +59,27 @@ export interface SeismicEvent {
   lng?: number;
   // Для вулканов
   volcano_name?: string;
+  /**
+   * Охват вулканической тревоги (`external_alerts.volcano_scope`, 1301):
+   * `named` — запрет подходить, красит сам вулкан и места, привязанные к нему
+   * поимённо; нет поля — `ring`, кольцо 25 км у извержения.
+   */
+  volcano_scope?: 'ring' | 'named';
   ash_height_m?: number;
   ash_direction?: string;
   expires_hours: number;
+}
+
+/**
+ * Глубина очага, которую можно записать в external_alerts.depth_km (28.11,
+ * #3904): конечное число в (0; MAX_HYPOCENTER_DEPTH_KM]. Всё прочее — null,
+ * «не знаем»: у USGS бывают 0, отрицательные и очень большие значения, и
+ * глубиной они не являются. Единственное место, решающее, что записать.
+ */
+export function depthKmForStorage(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  if (v <= 0 || v > MAX_HYPOCENTER_DEPTH_KM) return null;
+  return v;
 }
 
 export interface ParseResult {
@@ -192,14 +222,104 @@ function extractMessages(html: string): Array<{ id: string; text: string; dateti
 // «дорогой» стоит предмет ограничения, а слова «проезд»/«движение» в строке нет
 // вовсе. Проверено на живой сводке — до правки detectRoadRestriction отдавал null.
 
+//
+// «Проезд по дороге Усть-Большерецк – Октябрьский (участок 115–128 км)
+// разрешён только дорожной технике, автомобилям с продуктами…» (сводка Минтура
+// 12.11): для туриста дорога закрыта, но ни «закрыт», ни «ограничен» в строке
+// нет — пункт отбрасывался. Альтернатива «проезд … разрешён только».
 const ROAD_RESTRICTION_RE =
-  /закрыт[а-яё]*\s+(?:проезд|дорог|движени)|(?:проезд|движени|дорог|доступ)[а-яё]*[\s\S]{0,120}?(?:закрыт|ограничен|перекрыт)|проезд[а-яё]*[\s\S]{0,120}?по\s+пропуск|пропускн[а-яё]+\s+режим|перекрыт[а-яё]*\s+(?:дорог|проезд|движени)|(?:ограничен|закрыт|перекрыт)[а-яё]*\s+(?:проезд|движени)|ограничени[а-яё]*[\s\S]{0,80}?(?:автодорог|дорог|проезд|движени)|(?:закрыт|перекрыт)[а-яё]*[\s\S]{0,40}?маршрут|маршрут[а-яё]*[\s\S]{0,60}?(?:закрыт|перекрыт)|перекрыти[а-яё]*[\s\S]{0,40}?маршрут/i;
+  /(?:проезд|движени|въезд)[а-яё]*[\s\S]{0,160}?разреш[её]н[а-яё]*\s+только|закрыт[а-яё]*\s+(?:проезд|дорог|движени)|(?:проезд|движени|дорог|доступ)[а-яё]*[\s\S]{0,120}?(?:закрыт|ограничен|перекрыт)|проезд[а-яё]*[\s\S]{0,120}?по\s+пропуск|пропускн[а-яё]+\s+режим|перекрыт[а-яё]*\s+(?:дорог|проезд|движени)|(?:ограничен|закрыт|перекрыт)[а-яё]*\s+(?:проезд|движени)|ограничени[а-яё]*[\s\S]{0,80}?(?:автодорог|дорог|проезд|движени)|(?:закрыт|перекрыт)[а-яё]*[\s\S]{0,40}?маршрут|маршрут[а-яё]*[\s\S]{0,60}?(?:закрыт|перекрыт)|перекрыти[а-яё]*[\s\S]{0,40}?маршрут/i;
+
+/**
+ * Дорога повреждена, но формально не закрыта: «размыв дороги, образовался
+ * овраг — передвижение осложнено и небезопасно» (Авачинский перевал),
+ * «зафиксирован подмыв у моста» (Палана — аэропорт). Сводка Минтура 29.10
+ * называла три дороги, и две из трёх прежнее правило не брало: в строке нет
+ * ни «закрыт», ни «ограничен». Жёлтый уровень, как у пропускного режима.
+ * Починенное — не повреждение: «движение восстановлено», «размыв устранён».
+ */
+const ROAD_DAMAGE_RE = /размы[вт][а-яё]*\s+(?:дорог|дорожн|полотн|участк)|подмы[вт][а-яё]*\s+(?:у\s+)?(?:мост|дорог|опор|полотн)|передвижени[а-яё]*\s+(?:по\s+[а-яё]+\s+)?осложнен/i;
+const ROAD_REPAIRED_RE = /восстановлен[а-яё]*\s+(?:движени|проезд)|(?:движени|проезд)[а-яё]*\s+(?:полностью\s+)?восстановлен|устранен|ликвидирован[а-яё]*\s+(?:размыв|подмыв)/i;
+
+/**
+ * Закрытие в прошлом — не закрытие сегодня: «открыли часть закрытого ранее
+ * автозимника», «ранее перекрытая дорога» (лента 26.11, #3858). Такие обороты
+ * вырезаются перед выбором уровня. Сама строка остаётся дорожной тревогой:
+ * она говорит об ограничении, но не о закрытии.
+ */
+const PAST_CLOSURE_RE = /(?:закрыт|перекрыт)[а-яё]*\s+ранее|ранее\s+(?:был[аои]?\s+)?(?:закрыт|перекрыт)[а-яё]*/gi;
 
 export function detectRoadRestriction(text: string): { severity: 1 | 2 } | null {
-  if (!ROAD_RESTRICTION_RE.test(text)) return null;
+  if (!ROAD_RESTRICTION_RE.test(text)) {
+    if (ROAD_DAMAGE_RE.test(text) && !ROAD_REPAIRED_RE.test(text)) return { severity: 1 };
+    return null;
+  }
   // Полное закрытие — красный уровень, ограничение/пропуска — жёлтый
-  const severity: 1 | 2 = /закрыт|перекрыт/i.test(text) ? 2 : 1;
+  // «Разрешён только дорожной технике / служебным» — для туриста та же
+  // закрытая дорога, а не пропускной режим, в который можно вписаться.
+  // Закрытие «ранее» уровня не поднимает; закрытие сегодня в том же тексте
+  // («остальная часть по-прежнему закрыта») — поднимает, как раньше.
+  const now = text.replace(PAST_CLOSURE_RE, ' ');
+  const severity: 1 | 2 = /закрыт|перекрыт|разреш[её]н[а-яё]*\s+только/i.test(now) ? 2 : 1;
   return { severity };
+}
+
+/**
+ * Закрытие дороги только в прошедшем времени (#3933, 01.12).
+ *
+ * Лента 29.11: «Движение было закрыто в связи с ограниченной видимостью,
+ * снежными осадками, сильным ветром и метелью» стояло активным дорожным
+ * предупреждением до 5 декабря — рядом с «На Камчатке возобновлено движение
+ * на закрытом ранее участке дороги „Анавгай — Палана“» за тот же день. Строка
+ * — пояснение внутри новости об открытии, а не закрытие сегодня. Неделю она
+ * держала маршрут «Зимник Анавгай — Тигиль» на «Не сегодня».
+ *
+ * Прошедшим считается текст, где закрытие названо только в прошлом —
+ * «было закрыто», «было временно ограничено», «закрытый ранее», — а после
+ * вырезания этих оборотов (и «ограниченной видимостью»: это о погоде, не о
+ * дороге) ограничения не остаётся. И текст — о дороге: «Доступ к вулкану
+ * Шивелуч был ограничен» под правило не попадает. Любой знак сегодняшнего или ещё не
+ * кончившегося закрытия делает текст НЕ прошедшим: «по-прежнему», «до сих
+ * пор», «остаётся», «сегодня», «на неопределённый срок», «проезд запрещён»,
+ * «об открытии сообщим», «будет открыто после расчистки» и любое «до …»
+ * («до утра», «до десяти утра», «до улучшения погоды»). «До» ловится и в
+ * «дороге до Паратунки» — тогда срок прежний, неделя: ошибка в эту сторону —
+ * лишнее предупреждение, в обратную — снятое настоящее закрытие.
+ *
+ * Важность прошедшее время не понижает: «движение было закрыто в 14:00»
+ * бывает и сегодняшним закрытием, а при сомнении — запрет. Понижается только
+ * срок: сутки, а не неделя (`PAST_ROAD_CLOSURE_HOURS`, как у дорожного канала
+ * без срока в тексте — lib/services/safety/road-channel). Строка остаётся
+ * предупреждением и в посте об открытии: какая из двух новостей сегодня верна,
+ * по тексту не понять, и вердикт маршрута при обеих говорит «статус дороги не
+ * подтверждён» (`roadBanUnconfirmedReason`, lib/routes/go-verdict.ts).
+ */
+const PAST_TENSE_CLOSURE_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/i;
+const PAST_TENSE_CLOSURE_ALL_RE = /был[аио]?\s+(?:временно\s+)?(?:закрыт|ограничен|перекрыт)[а-яё]*/gi;
+const PAST_CLOSURE_ONE_RE = new RegExp(PAST_CLOSURE_RE.source, 'i');
+const LIMITED_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-яё]*/gi;
+const CLOSURE_STILL_HOLDS_RE = /по-прежнему|до\s+сих\s+пор|оста[её]тся|сохраня[её]тся|продолжа[её]т|пока\s+не|сегодня|сейчас|в\s+настоящее\s+время|на\s+данный\s+момент|неопредел[её]нн|запрещ|сообщ|будет\s+(?:открыт|возобновл|снят)|после\s+(?:расчистк|улучшени|стабилизаци|нормализаци)|(?:^|[^а-яё])до\s/i;
+const STILL_CLOSED_WORD_RE = /закрыт|перекрыт|ограничен|разреш[её]н[а-яё]*\s+только|пропуск/i;
+/** Текст о дороге: правило прошедшего закрытия — только для дорог. */
+const PAST_CLOSURE_ROAD_WORD_RE = /дорог|трасс|зимник|движени|проезд|участ|перевал|мост|переправ/i;
+
+/** Срок дорожного предупреждения, где закрытие названо только в прошлом. */
+export const PAST_ROAD_CLOSURE_HOURS = 24;
+
+export function isPastOnlyRoadClosure(text: string): boolean {
+  if (!PAST_CLOSURE_ROAD_WORD_RE.test(text)) return false;
+  if (!PAST_TENSE_CLOSURE_RE.test(text) && !PAST_CLOSURE_ONE_RE.test(text)) return false;
+  if (CLOSURE_STILL_HOLDS_RE.test(text)) return false;
+  const rest = text
+    .replace(PAST_TENSE_CLOSURE_ALL_RE, ' ')
+    .replace(PAST_CLOSURE_RE, ' ')
+    .replace(LIMITED_VISIBILITY_RE, ' ');
+  return !ROAD_RESTRICTION_RE.test(rest) && !STILL_CLOSED_WORD_RE.test(rest);
+}
+
+/** Срок дорожного предупреждения: неделя, а закрытие только в прошлом — сутки. */
+export function roadClosureHours(text: string): number {
+  return isPastOnlyRoadClosure(text) ? PAST_ROAD_CLOSURE_HOURS : 24 * 7;
 }
 
 // ── Классификатор событий ─────────────────────────────────────────────────
@@ -348,7 +468,7 @@ export function classifyMessage(id: string, text: string, datetime: string): Sei
       title: text.split('\n')[0].slice(0, 200) || 'Ограничение проезда',
       description: text.slice(0, 800),
       affected_zones: mchs_zones(text),
-      expires_hours: 24 * 7,
+      expires_hours: roadClosureHours(text),
     };
   }
 
@@ -397,7 +517,14 @@ export function tsunamiAlertZones(textZones: readonly string[]): string[] {
   return textZones.length > 0 ? [...textZones] : [...TSUNAMI_WIDE_ZONES];
 }
 
-const NEG_VERB = 'не\\s+(?:ожида|прогноз|угрожа|зарегистр|зафиксир|предвид|возник|объявл|будет)';
+// «Не поступало» и «не было» (29.10): обычная приписка МЧС к посту о
+// неощущаемых толчках — «информации об угрозе цунами не поступало», «угрозы
+// цунами не было». Без них такой пост становился тревогой цунами важности 3
+// для всего края и уходил пушем «Уходите вверх» (пост ВК МЧС 28.10 22:17 UTC,
+// «…о трёх неощущаемых сейсмособытиях»). «Не была снята» и «не поступало
+// сведений об отмене» по-прежнему тревога: вето на понижение проверяется
+// раньше этого правила.
+const NEG_VERB = 'не\\s+(?:ожида|прогноз|угрожа|зарегистр|зафиксир|предвид|возник|объявл|будет|поступ|был)';
 
 /** «Угрозы нет»: отрицание рядом со словом «цунами». */
 const TSUNAMI_NO_THREAT = new RegExp(
@@ -406,6 +533,12 @@ const TSUNAMI_NO_THREAT = new RegExp(
   '|(?:угроз[аыу]?|опасност[иь])\\s+(?:возникновения\\s+)?цунами\\s+(?:для\\s+[^.]{0,40}?)?(?:нет|отсутств)' +
   '|без\\s+угрозы\\s+(?:возникновения\\s+)?цунами' +
   '|цунами\\s+нет' +
+  // «Данное явление … не является цунами» — так МЧС пишет в посте о нагоне
+  // (20.11, «на 21 ноября 2026 г. (сгонно - нагонные явления)»): рядом стоит
+  // «не несет угрозу», и без этой формы предложение читалось тревогой.
+  // Только вплотную: «не является учебной тревогой, угроза цунами!» сюда не
+  // попадает.
+  '|не\\s+являет[а-я]*\\s+цунами|(?:это|явление)\\s+не\\s+цунами' +
   // «Цунамигенного эффекта нет» — формулировка сейсмологов о том же.
   '|цунамиген[а-я]*[^.]{0,30}?(?:нет(?![а-я])|отсутств)',
 );
@@ -497,6 +630,45 @@ const TSUNAMI_THREAT_CUE = /угроз|опасн|оповещ|предупре�
  * пропущенное цунами (решение владельца 20.10).
  */
 const TSUNAMI_REAL_ALARM = /объявлен[аоы]?\s+(?:угроз[аы]?|опасност[ьи])\s+цунами|угроз[аы]\s+цунами\s+объявл|оповещени[ея]\s+о\s+(?:угрозе\s+)?цунами|предупреждени[ея]\s+о\s+цунами|это\s+не\s+учени|не\s+учебн/;
+
+/**
+ * Сгонно-нагонные явления — не цунами (19.11, слово владельца «да исправь»).
+ *
+ * МЧС назвало явление в заголовке: «Экстренное предупреждение на 21 ноября
+ * 2026 г. (сгонно - нагонные явления)» — подъём и спад воды у берега от ветра
+ * и давления. Текст такого поста говорит о береге и воде и может назвать
+ * цунами рядом со словом опасности (например, «цунамиопасная зона»), а общее
+ * правило цунами (`tsunamiStatus`) нарочно широкое: лишний пуш дешевле
+ * пропущенного цунами. Так 19.11 два поста о нагоне — прошлогодний и
+ * сегодняшний — ушли уведомлением «УГРОЗА ЦУНАМИ» высшего уровня.
+ *
+ * Узко намеренно: только когда явление названо в ЗАГОЛОВКЕ и сам заголовок
+ * цунами не называет. И даже тогда текст судит то же широкое правило цунами
+ * (`tsunamiStatus`): из него убраны только слова, которые угрозой цунами не
+ * являются по построению, — название зоны («цунамиопасная зона») и условная
+ * оговорка памятки («в случае угрозы цунами», «при цунами»). Любое другое
+ * упоминание цунами с признаком угрозы — «УГРОЗА ЦУНАМИ!», «ожидается
+ * цунами», «возможна угроза цунами», волна цунами — оставляет тревогу цунами.
+ * Первая редакция (19.11) отпускала всё, кроме явного «объявлена угроза
+ * цунами», и ревью безопасности показало пропуск «УГРОЗА ЦУНАМИ!» в посте о
+ * нагоне: пропущенное цунами дороже ложного.
+ *
+ * Когда правило сработало — это морское погодное предупреждение (`weather`),
+ * и правило морских тревог (lib/safety/marine-alert.ts) не вешает его на
+ * горные места.
+ */
+const STORM_SURGE_HEADING = /сгонно\s*[-–—]?\s*нагонн|нагонн[а-я]*\s+явлени/;
+const SURGE_TSUNAMI_NOT_THREAT =
+  /цунамиопасн[а-я]*|(?:в\s+случае|при)\s+(?:(?:угроз|возникновени|объявлени)[а-я]*\s+)?(?:угроз[а-я]*\s+)?цунами/g;
+
+export function isStormSurgeNotTsunami(heading: string, text: string): boolean {
+  const h = String(heading || '').toLowerCase().replace(/ё/g, 'е');
+  if (!STORM_SURGE_HEADING.test(h) || /цунами|tsunami/.test(h)) return false;
+  // Справка после «Для справки:» объясняет явление вообще, а не объявляет
+  // его: в посте 20.11 под ней стояло определение сгонно-нагонных явлений.
+  const t = String(text || '').toLowerCase().replace(/ё/g, 'е').split(/для\s+справки/)[0];
+  return tsunamiStatus(t.replace(SURGE_TSUNAMI_NOT_THREAT, ' ')) !== 'warning';
+}
 
 /**
  * Важность землетрясения по магнитуде. ОДНО правило на все источники.
@@ -661,6 +833,29 @@ export function classifyEqkam(id: string, text: string, datetime: string): Seism
 // `source_observed` в safety-ingest, одна строка на источник на прогон
 // (route.ts:54). Живость конвейера видна там, где ей место, и стоит
 // двухсотой доли прежнего объёма.
+/**
+ * Запрет подходить к вулкану — «Вулкан X: не приближаться» (#3275, 12.11).
+ * Суточная сводка МЧС повторяет его каждый день, и каждый день другими
+ * словами вокруг. Контент-дедуп сверял заголовок И описание, поэтому сводка
+ * 10.11 и сводка 11.11 давали две действующие строки на каждый вулкан
+ * (prod-check 177: Шивелуч, Ключевской, Безымянный, Крашенинникова — пары из
+ * vk_mchs с разными днями и разными описаниями). Для такого запрета повтор —
+ * тот же вулкан и тот же заголовок: описание не сверяется, повтор продлевает
+ * срок живой строки. Пеплопад, извержение и прочие события вулкана с другим
+ * заголовком сверяются по-прежнему целиком.
+ */
+export function isVolcanoApproachBan(event: Pick<SeismicEvent, 'alert_type' | 'volcano_name' | 'title'>): boolean {
+  return event.alert_type === 'volcanic_eruption'
+    && typeof event.volcano_name === 'string' && event.volcano_name.trim() !== ''
+    && APPROACH_TITLE_RE.test(event.title.trim());
+}
+
+/**
+ * Заголовок запрета подходить: «Вулкан X: не приближаться» и граница у
+ * вершины «Вулкан X: не ближе 10 км к вершине» (20.11, summitRadiusTitle).
+ */
+export const APPROACH_TITLE_RE = /: (?:не приближаться|не ближе \d+(?:,\d+)? км к вершине)$/u;
+
 export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skipped'> {
   const payloadHash = hashPayload({
     alert_type: event.alert_type,
@@ -735,10 +930,39 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
     // трогается. Общее «всегда перезаписывать зоны» здесь нельзя по той же
     // причине, что и понижение разряда: сломанный регэксп сузил бы зону
     // молча, в сторону тишины.
+    //
+    // Дата последней публикации (06.11, миграция 1394). Повтор — это новое
+    // подтверждение, и «сообщение от» в ленте, отсчёт прохода открытий и
+    // вывод «не знаю» считаются от НЕГО, а не от первого поста: иначе сводка,
+    // повторённая вчера, читалась бы трёхнедельной. Только вверх, как срок.
+    // Дата, подставленная временем чтения (пост MAX без даты), уходит NULL:
+    // GREATEST её не берёт, и повтор такого поста ничего не подтверждает.
+    //
+    // Парки закрытия — ОБЪЕДИНЯЮТСЯ с парками повтора, но только если повтор
+    // опубликован ПОЗЖЕ прежней последней публикации. Сводка об открытии могла
+    // снять с закрытия Налычево (applyParkReopenings), и новая сводка «все
+    // парки закрыты» обязана его вернуть. Тот же пост, перечитанный через
+    // пять минут, — не новая сводка: без условия он возвращал бы парк каждым
+    // прогоном, а проход снимал бы снова. Порядок прежних парков не трогается.
+    //
+    // Условие «ещё жива и не снята» — и на самой строке, а не только в `prev`:
+    // при параллельном прогоне (GET и POST) снятая между снимком и записью
+    // строка перепроверяется по новой версии и не воскресает.
     const dup = await query(
       `UPDATE external_alerts
        SET expires_at = GREATEST(external_alerts.expires_at, $4),
            severity = GREATEST(external_alerts.severity, $5),
+           last_published_at = GREATEST(COALESCE(external_alerts.last_published_at, external_alerts.created_at), $8::timestamp),
+           affected_parks = CASE
+             WHEN external_alerts.alert_type = 'park_closure'
+              AND cardinality(COALESCE($9::text[], '{}')) > 0
+              AND $8::timestamp > COALESCE(external_alerts.last_published_at, external_alerts.created_at)
+              AND NOT ($9::text[] <@ COALESCE(external_alerts.affected_parks, '{}'))
+             THEN COALESCE(external_alerts.affected_parks, '{}'::text[])
+                  || ARRAY(SELECT p FROM unnest($9::text[]) AS p
+                            WHERE NOT (p = ANY(COALESCE(external_alerts.affected_parks, '{}'::text[]))))
+             ELSE external_alerts.affected_parks
+           END,
            affected_zones = CASE
              WHEN (external_alerts.affected_zones = ARRAY['avachinsky']::text[]
                    -- Пустые зоны — «не установлено»: сегодняшний разбор,
@@ -755,22 +979,42 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
               AND external_alerts.affected_zones IS DISTINCT FROM $6::text[]
              THEN $6::text[]
              ELSE external_alerts.affected_zones
+           END,
+           -- Охват запрета подходить (20.11): строка, записанная разбором до
+           -- правки кольцом, при повторе того же запрета получает named
+           -- (решение владельца 16.10, 1301). Иначе недельная сводка
+           -- продлевала бы кольцевую строку по заголовку из недели в неделю.
+           volcano_scope = CASE
+             WHEN $10::boolean AND $11::text = 'named' THEN 'named'
+             ELSE external_alerts.volcano_scope
            END
        FROM (
-         SELECT id, expires_at, severity, affected_zones
+         SELECT id, expires_at, severity, affected_zones, affected_parks, last_published_at, created_at, volcano_scope
            FROM external_alerts
           WHERE alert_type = $1
             AND regexp_replace(lower(trim(title)), '\\s+', ' ', 'g') = regexp_replace(lower(trim($2)), '\\s+', ' ', 'g')
-            AND regexp_replace(lower(trim(COALESCE(description, ''))), '\\s+', ' ', 'g') = regexp_replace(lower(trim(COALESCE($3, ''))), '\\s+', ' ', 'g')
+            AND ($10::boolean
+                 OR regexp_replace(lower(trim(COALESCE(description, ''))), '\\s+', ' ', 'g') = regexp_replace(lower(trim(COALESCE($3, ''))), '\\s+', ' ', 'g'))
             AND expires_at > ${UTC_WALL_NOW_SQL}
+            AND ended_by IS NULL
        ) prev
        WHERE external_alerts.id = prev.id
+         AND external_alerts.expires_at > ${UTC_WALL_NOW_SQL}
+         AND external_alerts.ended_by IS NULL
        RETURNING external_alerts.id,
                  (external_alerts.expires_at IS DISTINCT FROM prev.expires_at) AS extended,
                  (external_alerts.severity IS DISTINCT FROM prev.severity) AS regraded,
                  (external_alerts.affected_zones IS DISTINCT FROM prev.affected_zones) AS rezoned,
-                 prev.affected_zones AS prev_zones`,
-      [event.alert_type, event.title, event.description, expiresAt, event.severity, event.affected_zones, [...KRAI_FAR_ZONES]]
+                 (external_alerts.affected_parks IS DISTINCT FROM prev.affected_parks) AS reparked,
+                 (external_alerts.last_published_at IS DISTINCT FROM COALESCE(prev.last_published_at, prev.created_at)) AS republished,
+                 (external_alerts.volcano_scope IS DISTINCT FROM prev.volcano_scope) AS rescoped,
+                 prev.affected_zones AS prev_zones,
+                 prev.affected_parks AS prev_parks`,
+      [event.alert_type, event.title, event.description, expiresAt, event.severity, event.affected_zones, [...KRAI_FAR_ZONES],
+        event.published_at_inferred ? null : event.published_at,
+        event.affected_parks && event.affected_parks.length > 0 ? event.affected_parks : null,
+        isVolcanoApproachBan(event),
+        event.volcano_scope ?? null]
     );
     if ((dup.rowCount ?? 0) > 0) {
       // Запись только если срок ДЕЙСТВИТЕЛЬНО сдвинулся. Лента отдаёт один и
@@ -785,14 +1029,26 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
       // (или начинает) красить места. В журнале обязано остаться, откуда и
       // куда: без этого «почему сопка позеленела» не находится никогда.
       const rezoned = dup.rows[0]?.rezoned === true;
-      if (dup.rows[0]?.extended || regraded || rezoned) {
+      // Возврат парков — тоже событие: места парка снова красные, и в журнале
+      // обязано остаться, какой сводкой. Более поздняя публикация без других
+      // перемен — подтверждение, от которого считаются проходы парков.
+      const reparked = dup.rows[0]?.reparked === true;
+      const republished = dup.rows[0]?.republished === true;
+      // Охват сузился до вулкана и его поимённых мест — места кольца
+      // перестают краснеть от этой строки, и в журнале остаётся, почему.
+      const rescoped = dup.rows[0]?.rescoped === true;
+      if (dup.rows[0]?.extended || regraded || rezoned || reparked || republished || rescoped) {
         await appendSafetyEvent({
           entityId: dup.rows[0]?.id != null ? String(dup.rows[0].id) : null,
           eventType: 'dedup_skipped',
           actorType: 'system',
           actorId: 'seismic-parser.saveEvent',
           payloadHash,
-          decisionReason: rezoned
+          decisionReason: rescoped
+            ? 'тот же запрет подходить к вулкану — охват сужен до вулкана и мест, привязанных к нему поимённо'
+            : reparked
+            ? 'контент совпал с активным закрытием парка — парки более поздней сводки возвращены в закрытие'
+            : rezoned
             ? 'контент совпал с активным алертом — зоны заменены текущей оценкой классификатора'
             : regraded
               ? 'контент совпал с активным алертом — разряд опасности поднят до текущей оценки классификатора'
@@ -804,6 +1060,9 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
             // не только строки старого дефолта, но и разобранные до меток
             // дальних округов.
             ...(rezoned ? { rezoned_from: dup.rows[0]?.prev_zones ?? null, rezoned_to: event.affected_zones } : {}),
+            ...(reparked ? { reparked_from: dup.rows[0]?.prev_parks ?? null, reparked_with: event.affected_parks ?? null } : {}),
+            ...(republished ? { last_published_at: event.published_at.toISOString() } : {}),
+            ...(rescoped ? { volcano_scope: 'named' } : {}),
           },
         });
       }
@@ -869,8 +1128,9 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
         alert_type, severity, title, description,
         affected_zones, created_at, expires_at,
         source_url, external_id,
-        magnitude, lat, lng, volcano_name, affected_parks
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+        magnitude, lat, lng, volcano_name, affected_parks, last_published_at,
+        volcano_scope, depth_km
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$6,$15,$16)
       ON CONFLICT (external_id) DO NOTHING
       RETURNING id`,
       [
@@ -888,6 +1148,12 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
         event.lng ?? null,
         event.volcano_name ?? null,
         event.affected_parks && event.affected_parks.length > 0 ? event.affected_parks : null,
+        // Охват (1301): колонка NOT NULL с умолчанием ring, поэтому «нет
+        // поля» пишется явным ring, а не NULL.
+        event.volcano_scope ?? 'ring',
+        // Глубина очага (1517, #3904): параметр в конце, чтобы номера прежних
+        // не сдвинулись. Вне (0; 700] км — NULL, «не знаем».
+        depthKmForStorage(event.depth_km),
       ]
     );
 
@@ -999,7 +1265,7 @@ export async function ingestUsgs(): Promise<ParseResult> {
       const mag = f.properties.mag;
       if (!mag || mag < 1) continue;
       const place = f.properties.place ?? 'Камчатка';
-      const [lng, lat] = f.geometry.coordinates;
+      const [lng, lat, usgsDepth] = f.geometry.coordinates;
       const publishedAt = new Date(f.properties.time);
       const severity: 0 | 1 | 2 | 3 = severityForMagnitude(mag);
 
@@ -1019,6 +1285,9 @@ export async function ingestUsgs(): Promise<ParseResult> {
         description: `M${mag.toFixed(1)}, ${place}. Источник: USGS.`,
         affected_zones: zones,
         magnitude: mag,
+        // Глубина — третья координата GeoJSON USGS; 0, отрицательная и
+        // глубже 700 км — «не знаем» (depthKmForStorage).
+        depth_km: depthKmForStorage(usgsDepth) ?? undefined,
         epicenter: place,
         lat,
         lng,
@@ -1136,9 +1405,37 @@ export async function findSameQuake(event: SeismicEvent): Promise<string | null 
 export async function saveQuakeOnce(event: SeismicEvent): Promise<'inserted' | 'skipped' | 'same_quake'> {
   if (event.alert_type === 'earthquake') {
     const same = await findSameQuake(event);
-    if (typeof same === 'string') return 'same_quake';
+    // 'unknown' — тоже строка. До 01.12 здесь стояло `typeof same === 'string'`,
+    // и «сверить не смогли» (толчок без координат или магнитуды, отказ БД)
+    // читалось как «тот же толчок уже записан»: событие не писалось вовсе, а
+    // глубина дописывалась записи с external_id 'unknown', которой нет. Шапка
+    // findSameQuake обещает обратное — на 'unknown' пишем (§4.0).
+    if (same !== null && same !== 'unknown') {
+      await fillSameQuakeDepth(same, event);
+      return 'same_quake';
+    }
   }
   return saveEvent(event);
+}
+
+/**
+ * Тот же толчок уже записан другим источником, но, возможно, без глубины
+ * (28.11, #3904): emsd.ru и EQKam её называют, USGS — не всегда. Дописываем
+ * глубину пришедшего вторым, только если у записанной её нет: условие держит
+ * база (depth_km IS NULL), а не чтение здесь. Больше у чужой записи ничего не
+ * меняется. Сбой не роняет приём: в лог с именем проверки.
+ */
+async function fillSameQuakeDepth(externalId: string, event: SeismicEvent): Promise<void> {
+  const depth = depthKmForStorage(event.depth_km);
+  if (depth === null) return;
+  try {
+    await query(
+      `UPDATE external_alerts SET depth_km = $1 WHERE external_id = $2 AND depth_km IS NULL`,
+      [depth, externalId],
+    );
+  } catch (e) {
+    console.error('[seismic-parser] saveQuakeOnce: глубина того же толчка не дописана:', (e as Error).message);
+  }
 }
 
 // ── КФ ФИЦ ЕГС РАН: таблица землетрясений с главной emsd.ru (24.09) ────────
@@ -1234,6 +1531,13 @@ export async function ingestEmsdQuakes(html: string, nowMs: number = Date.now())
 
 // ── МЧС Камчатка ─────────────────────────────────────────────────────────────
 
+/**
+ * Город — место действия новости, а не охват угрозы (#3487, пункт 25).
+ * Отдельной константой, чтобы правило «назван только город» узнавало именно
+ * эту строку карты округов, а не сравнивало текст выражений.
+ */
+const PETROPAVLOVSK_RE = /петропавловск/i;
+
 const MCHS_DISTRICT_ZONES: Array<[RegExp, string[]]> = [
   // Вачкажец/Сокоч/Начики — трасса на западное побережье, задевает обе зоны
   [/вачкажец|сокоч|начикинск/i, ['western', 'avachinsky']],
@@ -1246,7 +1550,7 @@ const MCHS_DISTRICT_ZONES: Array<[RegExp, string[]]> = [
   // сводки о названных объектах востока (Кроноцкий, Узон, Карымский) зону
   // «eastern» и так получают картой вулканов выше.
   [/елизов/i,       ['avachinsky']],
-  [/петропавловск/i,['avachinsky']],
+  [PETROPAVLOVSK_RE, ['avachinsky']],
   [/быстринск/i,    ['western']],
   // Дальние округа — по координатам места, а не зоной (решение владельца
   // 09.10, #2293, lib/safety/krai-far.ts): Пенжинский был `northern`,
@@ -1273,6 +1577,12 @@ const MCHS_DISTRICT_ZONES: Array<[RegExp, string[]]> = [
   // округе»: без строки округ уходил в дефолт `avachinsky`, то есть ограничение
   // на западном берегу вешалось на маршруты Авачинской группы.
   [/усть-большерецк/i,['western']],
+  // Мыс Левашова — та же дорога Усть-Большерецкого округа (сводка 29.07
+  // назвала её вместе с округом). Поздняя сводка может назвать мыс, не
+  // повторив округ: без этой строки зона пустая и ограничение не доходит
+  // до западных маршрутов. Голое «Октябрьский» сюда не ставим — такое
+  // имя в крае не одно.
+  [/левашов/i, ['western']],
   // Октябрьская коса — между Охотским морем и устьем Большой, у посёлка
   // Октябрьский (Усть-Большерецкий округ). Канал «Право на Руль» пишет о ней
   // без округа: «Октябрьскую косу закрыли для проезда» (10.10). Только «коса»:
@@ -1327,6 +1637,164 @@ const VOLCANO_MATCHERS: Array<[RegExp, string[]]> = Object.entries(VOLCANO_ZONES
   return [new RegExp(src, 'i'), z];
 });
 
+const APPROACH_BAN = /не приближ|не подход|воздержаться от|не рекоменду/i;
+
+/**
+ * Эти ключи совпадают с обычной географией, не только с вулканом:
+ * Авачинская бухта, Корякский округ, горелый лес, камень, Кроноцкий заповедник.
+ * Без слова «вулкан» или «сопка» запрет к ним не выдумывается.
+ */
+const AMBIGUOUS_VOLCANO_KEYS = new Set(['камень', 'горелый', 'авачинский', 'корякский', 'кроноцкий']);
+
+function textNamesAVolcano(text: string): boolean {
+  return /вулкан|сопк/i.test(text);
+}
+
+function volcanoLabel(key: string): string {
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+/** Вулканы, названные в тексте. Пустой список — источник никого не назвал. */
+export function volcanoesNamedIn(text: string): Array<{ key: string; zones: string[] }> {
+  const lower = text.toLowerCase();
+  const out: Array<{ key: string; zones: string[] }> = [];
+  for (const [name, zones] of Object.entries(VOLCANO_ZONES)) {
+    const adj = name.match(/^(.+?)(ий|ый|ой)$/);
+    const src = adj
+      ? `${adj[1]}(?:ий|ый|ой|ого|ому|им|ым|ом|ем|ая|ую|ие|ых|их)`
+      : name;
+    if (new RegExp(src, 'i').test(lower)) out.push({ key: name, zones });
+  }
+  return out;
+}
+
+/**
+ * Граница у вершины: число километров стоит при словах о подходе, а не где-то
+ * в той же фразе (ревью безопасности #3558: «пеплопад в радиусе 30 км, не
+ * рекомендуется приближаться» — радиус пеплопада и запрет, а не граница).
+ *   «не приближаться к вершине ближе 10 км» — «ближе N км» при слове о подходе;
+ *   «разрешено приближение радиусе не более, чем на 10 км» — радиус сразу за
+ *     словом о подходе;
+ *   «подходить не более чем на 5 км от вершины» — «N км от вершины» после него;
+ *   «ближе 10 км к вершине не подходить» — то же, слово о подходе после.
+ */
+const SUMMIT_RADIUS_RES: readonly RegExp[] = [
+  /(?:приближ|подход)[а-яё]*[^.!?\d]{0,40}?ближе\s+(\d+(?:[.,]\d+)?)\s*км/iu,
+  /ближе\s+(\d+(?:[.,]\d+)?)\s*км[^.!?\d]{0,25}?(?:приближ|подход)/iu,
+  /(?:приближ|подход)[а-яё]*\s+(?:в\s+)?радиус[а-яё]*[^.!?\d]{0,30}?(\d+(?:[.,]\d+)?)\s*км/iu,
+  /(?:приближ|подход)[а-яё]*[^.!?\d]{0,40}?(\d+(?:[.,]\d+)?)\s*км\s+(?:от|до)\s+вершин/iu,
+];
+
+/** Граница у вершины в километрах, как её написал источник; null — фраза её не называет. */
+export function summitRadiusKm(sentence: string): string | null {
+  for (const re of SUMMIT_RADIUS_RES) {
+    const km = re.exec(sentence)?.[1];
+    if (km) return km.replace('.', ',');
+  }
+  return null;
+}
+
+/**
+ * Заголовок границы у вершины. Тот же, что у сводки 16.10 (миграция 1298):
+ * «Шивелуч — разрешено приближение радиусе не более, чем на 10 км от
+ * вершины» — это разрешение с границей, а не запрет подходить.
+ */
+export function summitRadiusTitle(volcano: string, km: string): string {
+  return `Вулкан ${volcano}: не ближе ${km} км к вершине`;
+}
+
+/**
+ * Строка «активные вулканы … не приближаться», которую однотемный
+ * классификатор отбрасывал. По одному событию на названный вулкан.
+ * Запрета нет или вулкан не назван — пусто, вулкан не выдумывается.
+ *
+ * Фраза с границей у вершины (20.11) — своё событие у своего вулкана.
+ * Сводка Минтура пишет одной строкой «Не рекомендуется приближаться к
+ * вулканам Мутновский, Безымянный, Ключевской, Крашенинникова. Шивелуч —
+ * разрешено приближение радиусе не более, чем на 10 км от вершины», и запрет
+ * первой фразы уходил всем пяти: в ленте стояло «Вулкан Шивелуч: не
+ * приближаться». Теперь у Шивелуча — «не ближе 10 км к вершине», уровень 1,
+ * описание — его фраза. Уровень и охват — как у той же записи сводки 16.10
+ * (1298, 1301): граница — разрешение, а не запрет; оранжевый KVERT красит
+ * карточку вулкана и без неё. Фраза границы без имени вулкана берёт вулкан
+ * предыдущей фразы («Шивелуч: выброс пепла. Туристам не приближаться к
+ * вершине ближе 10 км»); не нашлось и там — работает прежнее правило запрета.
+ *
+ * Охват всех этих событий — `named` (решение владельца 16.10, миграция 1301):
+ * запрет подходить красит сам вулкан и места, привязанные к нему поимённо, а
+ * не кольцо 25 км. До 20.11 разбор писал их с охватом по умолчанию — кольцом.
+ */
+export function approachVolcanoEvents(
+  id: string,
+  item: string,
+  pubDate: string,
+  link: string,
+  sourcePrefix: string,
+): SeismicEvent[] {
+  const named = (text: string) => volcanoesNamedIn(text).filter((hit) => (
+    !AMBIGUOUS_VOLCANO_KEYS.has(hit.key) || textNamesAVolcano(item)
+  ));
+
+  // Фразы с границей у вершины и их вулканы. Граница — только у фразы об
+  // одном вулкане (своём или предыдущей фразы): «Шивелуч и Ключевской — …»
+  // одной границей двоим не раздаётся, там работает прежнее правило запрета.
+  const radius = new Map<string, { km: string; text: string[] }>();
+  const radiusSentences = new Set<number>();
+  const sentences = sentencesOf(item);
+  sentences.forEach((sentence, i) => {
+    const km = summitRadiusKm(sentence);
+    if (!km) return;
+    let hits = named(sentence);
+    let text = [sentence];
+    if (hits.length === 0 && i > 0) {
+      hits = named(sentences[i - 1]);
+      text = [sentences[i - 1], sentence];
+    }
+    if (hits.length !== 1) return;
+    radiusSentences.add(i);
+    if (!radius.has(hits[0].key)) radius.set(hits[0].key, { km, text });
+  });
+
+  // Запрет — по фразам без границы: «не приближаться … ближе 10 км» сам по
+  // себе не запрет всем вулканам строки.
+  const banSentences = sentences.filter((s, i) => !radiusSentences.has(i) && APPROACH_BAN.test(s));
+  const ban = banSentences.length > 0;
+  // Строже — запрет: вулкан, названный во фразе-запрете, получает запрет, даже
+  // если другая фраза дала ему границу. Фраза-запрет без имени («не
+  // рекомендуется приближаться к вулканам») касается всех вулканов строки.
+  const bannedByName = new Set(banSentences.flatMap((s) => {
+    const inBan = named(s);
+    return (inBan.length > 0 ? inBan : named(item)).map(({ key }) => key);
+  }));
+  for (const key of [...radius.keys()]) if (bannedByName.has(key)) radius.delete(key);
+  // Порядок — как у вулканов в строке до 20.11 (volcanoesNamedIn).
+  const hits = named(item).filter(({ key }) => radius.has(key) || ban);
+  if (hits.length === 0) return [];
+
+  const publishedAt = new Date(pubDate);
+  if (Number.isNaN(publishedAt.getTime())) return [];
+  const day = publishedAt.toISOString().slice(0, 10);
+  const sourceUrl = link || 'https://41.mchs.gov.ru';
+  return hits.map(({ key, zones }) => {
+    const bound = radius.get(key);
+    return {
+      source_id: `${sourcePrefix}/${day}/v${titleFingerprint(key)}`,
+      source_url: sourceUrl,
+      published_at: publishedAt,
+      alert_type: 'volcanic_eruption' as const,
+      severity: bound ? 1 as const : 2 as const,
+      title: bound ? summitRadiusTitle(volcanoLabel(key), bound.km) : `Вулкан ${volcanoLabel(key)}: не приближаться`,
+      // У запрета — строка без чужих фраз границы: «Шивелуч — разрешено …»
+      // в описании запрета Мутновского читалось бы как условие Мутновского.
+      description: (bound ? bound.text.join(' ') : radius.size > 0 ? sentences.filter((_, i) => !radiusSentences.has(i)).join(' ') : item).slice(0, 800),
+      affected_zones: zones,
+      volcano_name: volcanoLabel(key),
+      volcano_scope: 'named' as const,
+      expires_hours: 48,
+    };
+  });
+}
+
 export function mchs_zones(text: string): string[] {
   // Название вулкана в тексте — точнее административного района (переиспользуем
   // ту же карту, что и для КБГС РАН, а не только 9 паттернов по районам).
@@ -1364,6 +1832,51 @@ export function mchs_zones(text: string): string[] {
   return [];
 }
 
+/**
+ * Текст называет из всей географии края только Петропавловск: ни вулкана, ни
+ * округа, ни «по краю», ни юга края.
+ */
+function namesOnlyTheCity(text: string): boolean {
+  if (!PETROPAVLOVSK_RE.test(text)) return false;
+  const lower = text.toLowerCase();
+  for (const [re] of VOLCANO_MATCHERS) if (re.test(lower)) return false;
+  for (const [re] of MCHS_DISTRICT_ZONES) if (re !== PETROPAVLOVSK_RE && re.test(text)) return false;
+  return !namesKraiSouth(text) && !KRAI_WIDE_RE.test(text);
+}
+
+/**
+ * Слова, которыми говорит предупреждение, а не новость: прогноз, режим,
+ * запрет, совет, сила явления, выход зверя, сход, подтопление. Список нарочно
+ * широкий: правило ниже срабатывает только там, где ни одного из них нет.
+ */
+const CITY_WARNING_RE = /предупрежд|ожида|прогноз|режим|опасн|угроз|сохраня|закрыт|перекрыт|ограничен|приостанов|отмен|осторожн|рекоменд|воздерж|избега|не\s+выход|эвакуа|эвакуир|порыв|м\/с|балл|вышел|вышла|вышли|выход|замечен|сход|подтоп|затоп|пропал/;
+
+/**
+ * Городская новость без предупреждения — не тревога зоны (#3487, пункт 25).
+ *
+ * «Петропавловск» в карте округов даёт зону `avachinsky`, а в неё входят и
+ * Налычево, и Мутновский, и Южно-Камчатский заказник. Для сводки погоды по
+ * городу это допустимо: явление погоды на город не кончается. Но новость, у
+ * которой город — место действия, а предупреждения нет («В
+ * Петропавловске-Камчатском кинологи показали, как собаки ищут людей в
+ * лавине»), расходилась по той же зоне на 168 карточек. Такое событие
+ * сохраняется без зоны: оно остаётся в общекраевой ленте и в журнале как
+ * geo_unmatched, но места не красит — тот же исход «не установлено», что у
+ * текста без всякой географии (§4.0).
+ *
+ * Правило узкое намеренно. Назван округ, вулкан или «по краю» — правило
+ * молчит. Есть хоть одно слово предупреждения (CITY_WARNING_RE), прямой
+ * запрет туристам или разряд опасного явления — правило молчит. Точку города
+ * с малым радиусом здесь не заводим: радиусных родов у зонального правила нет
+ * (alert-place-scope.ts), а придуманный радиус — та же выдумка.
+ */
+export function isCityNewsWithoutWarning(text: string): boolean {
+  if (!namesOnlyTheCity(text)) return false;
+  const lower = text.toLowerCase();
+  if (CITY_WARNING_RE.test(lower)) return false;
+  return !addressesTouristsWithBan(lower) && !declaresHazardGrade(lower);
+}
+
 /** Стабильный отпечаток заголовка (djb2 по нормализованному тексту). */
 export function titleFingerprint(title: string): string {
   const norm = title.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, ' ').trim();
@@ -1387,12 +1900,18 @@ export function titleFingerprint(title: string): string {
  * get_guardian_context заголовком «…до 40 сантиметров в сутки, на» и не
  * читался как предупреждение — обрыв на полуслове выглядит как сбой, а не
  * как сокращение. Полный текст остаётся в описании.
+ *
+ * Первая фраза — по sentencesOf, а не до первой точки (20.11): сводка Минтура
+ * легла в ленту заголовком «Автодорога «Палана — аэропорт»: подмыв у моста
+ * через р» — фраза кончалась на сокращении «р.». Фраза короче 10 знаков
+ * («Внимание!») заголовком не служит, как и прежде: тогда берётся весь текст.
  */
 export function titleFromText(text: string): string {
   const raw = cleanPostText(text);
   const noGreeting = stripGreeting(raw).trim();
   const clean = noGreeting.length >= 10 ? noGreeting : raw;
-  const first = (/^[^.!?]{10,}/.exec(clean)?.[0] ?? clean).trim();
+  const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
+  const first = headingLine(text) ?? (sentence.length >= 10 ? sentence : clean);
   if (first.length <= ALERT_TITLE_MAX) return first;
   // Место под многоточие; последнее слово, не влезшее целиком, и висящая
   // пунктуация перед ним уходят.
@@ -1400,6 +1919,59 @@ export function titleFromText(text: string): string {
   const space = room.lastIndexOf(' ');
   const head = (space > ALERT_TITLE_MAX / 2 ? room.slice(0, space) : room).replace(/[\s,;:—–-]+$/u, '');
   return `${head}…`;
+}
+
+/**
+ * Первая строка поста, если она сама заголовок (#3216).
+ *
+ * cleanPostText схлопывает переносы строк, и первая фраза бралась до первой
+ * точки. У поста, который открывается строкой-заголовком без точки, в
+ * заголовок уезжало и следующее предложение: 10.11 пост ГИМС про осенний лёд
+ * лёг в ленту строкой «…об опасности осеннего льда То и дело можно заметить
+ * жителей…», и на карточке каждого места стоял рядом с собой короче.
+ *
+ * Строка считается заголовком, только когда это видно по самому тексту: в ней
+ * нет конца фразы (. ! ?), она не кончается двоеточием (не вводит список) и
+ * следующая непустая строка начинается с заглавной буквы или цифры — то есть
+ * это не перенос посреди фразы. Иначе — null, и работает прежнее правило.
+ *
+ * Двоеточие ВНУТРИ строки заголовку не мешает (Bugbot к #3217): «Штормовое
+ * предупреждение: усиление ветра до 30 м/с» — заголовок целиком, и прежнее
+ * правило первой фразы, на точке не останавливаясь у двоеточия, приклеило бы
+ * к нему следующее предложение.
+ *
+ * Приветствие снимается построчно, а не со всего текста (Bugbot к #3217):
+ * GREETING_RE кончается и переводом строки, и на тексте с переносами съедал
+ * всю первую строку «Друзья, внимание: сход лавин на перевале», хотя
+ * предупреждение — она. Строка выбрасывается, только если в ней нет ничего,
+ * кроме приветствия и обращения (greetingOnlyLine).
+ */
+function headingLine(text: string): string | null {
+  const lines = text.split(/\r?\n/).map((l) => cleanPostText(stripGreeting(cleanPostText(l)))).filter((l) => l !== '');
+  // Строки-приветствия перед заголовком («Доброе утро!», «Уважаемые жители и гости края»).
+  let skip = 0;
+  while (skip < 3 && skip < lines.length && greetingOnlyLine(lines[skip])) skip++;
+  if (lines.length - skip < 2) return null;
+  const head = lines[skip];
+  const next = lines[skip + 1];
+  if (head.length < 10 || /[.!?…]/.test(head) || /:$/.test(head)) return null;
+  if (!/^[\p{Lu}\p{N}]/u.test(next)) return null;
+  return head;
+}
+
+/** Слово приветствия в начале строки — то же перечисление, что у GREETING_RE. */
+const GREETING_HEAD_RE = /^(?:доброе\s+утро|добрый\s+(?:день|вечер)|друзья|здравствуйте|привет[а-яё]*|уважаемые\s+[а-яё]+(?:\s+и\s+[а-яё]+)*)/iu;
+
+/**
+ * В строке только приветствие и обращение: после слова приветствия — не
+ * больше трёх слов («Доброе утро, Камчатка», «Уважаемые жители и гости
+ * полуострова»). Строка длиннее — уже сообщение, и её не выбрасывают.
+ */
+function greetingOnlyLine(line: string): boolean {
+  const m = GREETING_HEAD_RE.exec(line);
+  if (!m) return false;
+  const rest = line.slice(m[0].length).replace(/[\s\p{P}\p{S}]+/gu, ' ').trim();
+  return rest === '' || rest.split(' ').length <= 3;
 }
 
 /**
@@ -1419,6 +1991,52 @@ export function titleKeyFromText(text: string): string {
 
 /** Потолок заголовка алерта (`external_alerts.title`). */
 const ALERT_TITLE_MAX = 200;
+
+/**
+ * Сокращения перед названием: точка после них фразу не кончает — «р. Палана»,
+ * «п. Термальный», «оз. Курильское», «ул. Ленинская». Однобуквенные («с.»,
+ * «о.», «м.», «т. е.») — все, кроме «г.» после числа (ниже).
+ */
+const NAME_ABBREVIATIONS = new Set(['оз', 'пос', 'пгт', 'им', 'ул', 'ст', 'мкр', 'обл', 'руч', 'пер', 'просп', 'кв', 'вдхр']);
+
+/**
+ * Кончает ли точка фразу. Не кончает:
+ *  - после сокращения перед названием и после одной буквы («р. Палана»);
+ *  - перед строчной буквой — это сокращение, которого нет в списке.
+ * «г.» после числа — «год»: фраза кончается, если дальше заглавная
+ * («до 25 ноября 2026 г. Ожидается…»), а «г. Петропавловск» — город.
+ */
+function dotEndsSentence(text: string, dotIndex: number, after: number): boolean {
+  const before = text.slice(0, dotIndex);
+  const next = /^\s*(\S)/u.exec(text.slice(after))?.[1] ?? '';
+  if (/\p{Ll}/u.test(next)) return false;
+  const token = /(?:^|[^\p{L}])(\p{L}+)$/u.exec(before)?.[1]?.toLowerCase();
+  if (!token) return true;
+  if (token === 'г' && /\d\s*г$/iu.test(before)) return next === '' || /\p{Lu}/u.test(next);
+  return !(token.length === 1 || NAME_ABBREVIATIONS.has(token));
+}
+
+/**
+ * Фразы текста по порядку. Граница — «.», «!» или «?» с пробелом или концом
+ * строки после: «5.2» и «07:00.» внутри строки фразу не рвут, сокращение —
+ * тоже (dotEndsSentence). Знак конца остаётся при фразе.
+ */
+export function sentencesOf(text: string): string[] {
+  const out: string[] = [];
+  const re = /[.!?]+(?=\s|$)/gu;
+  let start = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const end = m.index + m[0].length;
+    if (m[0] === '.' && !dotEndsSentence(text, m.index, end)) continue;
+    const sentence = text.slice(start, end).trim();
+    if (sentence) out.push(sentence);
+    start = end;
+  }
+  const tail = text.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
 
 function cleanPostText(text: string): string {
   // Ведущие не-буквы снимаем: в постах МЧС строка начинается с булавки или
@@ -1449,6 +2067,144 @@ export function splitSummaryItems(text: string): string[] {
     .filter((l) => l.length >= 25);
 }
 
+/** Вводные слова продолжения: строка с них может быть частью верхнего пункта. */
+const CONTINUATION_START_RE = /^(?:так|также|кроме\s+того|помимо\s+этого|при\s+этом)(?:,|\s)/iu;
+
+/**
+ * Склейка продолжений одного пункта (#3933, 01.12).
+ *
+ * Пост МЧС о ветре в Олюторском районе 29.11 лёг в ленту обрывками: строка
+ * «Также, по данным УГМС, 30 ноября утром … на побережье Олюторского района
+ * прогнозируется штормовой ветер» стала своим предупреждением с этим
+ * заголовком рядом с первой строкой поста о том же ветре.
+ *
+ * Но «Также», «Кроме того», «При этом» в суточной сводке так же часто
+ * открывают НОВУЮ тему: «Также закрыт проезд по автодороге Ключи —
+ * Козыревск», «При этом в селе Соболево замечен медведь». Склеить такую
+ * строку — потерять закрытие дороги или медведя: у склеенного пункта один
+ * тип и один заголовок. Поэтому строка с вводного слова приклеивается, только
+ * когда склейка ничего не теряет (`gluingKeeps`): строка не называет вулкан
+ * (у вулкана своё правило подхода); её собственное событие, если оно есть, —
+ * того же рода, что у верхнего пункта (иначе медведь лёг бы в ленту под
+ * заголовком о ветре); склеенный пункт сохраняет род, важность и зоны обеих
+ * частей. Иначе строка остаётся своим пунктом, как до этой правки.
+ *
+ * Заголовок склеенного пункта — первая фраза верхней строки: строке MAX без
+ * точки в конце точка дописывается, иначе заголовок и отпечаток поста
+ * (`titleKeyFromText`) вобрали бы «Так, в районе …», и уже записанный пост
+ * лёг бы второй строкой.
+ */
+function glueContinuations(lines: string[], classify: (text: string) => SeismicEvent | null): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    const prev = out[out.length - 1];
+    if (prev !== undefined && CONTINUATION_START_RE.test(line) && volcanoesNamedIn(line).length === 0) {
+      const glued = `${prev}${/[.!?…]$/u.test(prev) ? '' : '.'} ${line}`;
+      if (gluingKeeps(classify(prev), classify(line), classify(glued))) {
+        out[out.length - 1] = glued;
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * Роды, у которых событие — названный объект, а не зона: дорога (тема — по
+ * заголовку), парк (тема — по паркам). Своё событие строки такого рода о
+ * ДРУГОМ объекте — новая тема, а не продолжение (ревью Bugbot 01.12): «Также
+ * закрыт автозимник Анавгай — Тигиль» после закрытия другой дороги, склеенный
+ * с ней, получил бы чужой заголовок, а маршрут «Зимник Анавгай — Тигиль»
+ * узнаёт закрытие своей дороги только по заголовку тревоги
+ * (`roadAlertNamesRoute`) — и стоял бы «Идти» при закрытом зимнике. Погода и
+ * паводок — по зонам: их продолжения склеиваются, как просил #3933.
+ */
+const OBJECT_KEYED_TYPES: ReadonlySet<string> = new Set(['road_closure', 'park_closure', 'park_reopening']);
+
+/** Склеенный пункт сохраняет род, важность и зоны обеих частей. */
+function gluingKeeps(top: SeismicEvent | null, line: SeismicEvent | null, glued: SeismicEvent | null): boolean {
+  if (line !== null && (top === null || top.alert_type !== line.alert_type)) return false;
+  if (line !== null && top !== null && OBJECT_KEYED_TYPES.has(line.alert_type) && topicKey(line) !== topicKey(top)) return false;
+  for (const part of [top, line]) {
+    if (part === null) continue;
+    if (glued === null || glued.alert_type !== part.alert_type || glued.severity < part.severity) return false;
+    if (!part.affected_zones.every((z) => glued.affected_zones.includes(z))) return false;
+  }
+  return true;
+}
+
+/**
+ * Пункты сводки Минтура с учётом раздела (12.11). Сводка о доступности делит
+ * пункты разделами: «Природные парки:», «Транспортная доступность:». Под
+ * «Природными парками» строка называет парк без слова «парк»: «„Налычево“ и
+ * „Южно-Камчатский“, „Быстринский“ — маршруты закрыты», «„Вилючинский“ —
+ * маршруты открыты для посещения». Поодиночке такая строка не узнавалась как
+ * парк: закрытие трёх парков уходило «закрытой дорогой», открытие терялось.
+ * Здесь строке раздела парков возвращается слово из её заголовка — «Природный
+ * парк …»; дальше её судят те же правила закрытия и открытия, что и любую.
+ * Раздел кончается на следующем заголовке (короткая строка с двоеточием).
+ *
+ * Слово «парк» возвращается только строке, которая начинается названием в
+ * кавычках (20.11). Строка вулканов «Не рекомендуется приближаться к вулканам
+ * …» стоит в разделе парков без своего заголовка, и в ленту она уходила с
+ * описанием «Природный парк Не рекомендуется…».
+ *
+ * Строка без маркера между двумя пунктами с одним и тем же маркером —
+ * продолжение верхнего пункта (20.11): синий кружок и «Проезд „п. Термальный —
+ * Вилючинский перевал“: строго по пропускам.», ниже «График работы КПП:
+ * 07:00–08:00, …», ниже снова кружок и «Автодорога …». Поодиночке график не узнавался ни
+ * как дорога, ни как что-то ещё и терялся. Только между одинаковыми
+ * маркерами: сводка 21.10 чередует пункты с маркером и без, и там строка без
+ * маркера — свой пункт («Природный парк „Ключевской“ – маршруты закрыты» под
+ * восклицательным знаком «Все маршруты „Налычево“ закрыты…»). Пустая строка и заголовок раздела
+ * продолжение обрывают.
+ */
+export function minturSummaryItems(text: string): string[] {
+  const lines = text.split('\n').map((raw) => ({
+    marker: /^[^\p{L}\p{N}«„"\s]+/u.exec(raw.trimStart())?.[0] ?? '',
+    // Кавычку перед названием оставляем: «„Налычево“ и …» без неё читается обрывком.
+    line: raw.replace(/^[^\p{L}\p{N}«„"]+/u, '').trim(),
+  }));
+  const isHeader = (line: string) => /^[^.!?]{3,40}:$/.test(line);
+  const plain = (i: number) => i < lines.length && lines[i].line !== '' && lines[i].marker === '' && !isHeader(lines[i].line);
+  const continued = new Set<number>();
+  for (let i = 1; i < lines.length; i++) {
+    const above = lines[i - 1];
+    if (!plain(i) || above.marker === '' || above.line === '' || isHeader(above.line)) continue;
+    let j = i;
+    while (plain(j)) j++;
+    if (j < lines.length && lines[j].marker === above.marker) {
+      for (let k = i; k < j; k++) continued.add(k);
+    }
+    i = j - 1;
+  }
+
+  const out: string[] = [];
+  let parks = false;
+  // Пункт, к которому идёт продолжение: только что записанный.
+  let openItem = false;
+  lines.forEach(({ line }, i) => {
+    if (!line) {
+      openItem = false;
+      return;
+    }
+    if (isHeader(line)) {
+      parks = /^природн[а-яё]*\s+парк/i.test(line);
+      openItem = false;
+      return;
+    }
+    if (continued.has(i) && openItem) {
+      out[out.length - 1] = `${out[out.length - 1]} ${line}`;
+      return;
+    }
+    const item = parks && /^[«„"]/u.test(line) && !/парк|заповедник/i.test(line) ? `Природный парк ${line}` : line;
+    openItem = item.length >= 25;
+    if (openItem) out.push(item);
+  });
+  return out;
+}
+
 /**
  * Классификация поста целиком: одна тема — одно событие, сводка — несколько.
  *
@@ -1458,11 +2214,150 @@ export function splitSummaryItems(text: string): string[] {
  * «одно предупреждение — один item» верно, и дробить его — значит вернуть ту
  * самую шестикратную россыпь одного предупреждения, от которой уходили.
  */
-/** Сводка Минтура о доступности туристических объектов (kamgov.ru/mintur). */
+/**
+ * Сводка Минтура о доступности туристических объектов (kamgov.ru/mintur).
+ * С 21.10 выпуск называется «Еженедельная сводка о доступности туристических
+ * объектов» — без слова «оперативная» (посты t.me/visitkamchatka41 29.10 и
+ * 21.10); прежнее правило такую сводку не узнавало и отдало бы её одним
+ * событием целиком.
+ */
 export function isMinturBulletin(text: string): boolean {
-  return /оперативн[а-я]* сводк/i.test(text) && /доступност[а-я]* туристическ/i.test(text);
+  return /(?:оперативн|еженедельн)[а-я]* сводк/i.test(text) && /доступност[а-я]* туристическ/i.test(text);
 }
 
+/**
+ * Источники, у которых пост — недельная сводка Минтура, а не оперативное
+ * сообщение: запрет из неё живёт до следующего выпуска (168 ч), а не 48
+ * (issue #1985: Мутновский зелёный при живой рекомендации). kamgov — сам
+ * раздел Минтура, kamtoday — его пересказ (#2064), visitkamchatka — турпортал
+ * края и его Telegram-канал, где сводка публикуется слово в слово (29.10).
+ */
+export const WEEKLY_BULLETIN_PREFIXES: readonly string[] = ['kamgov', 'kamtoday', 'visitkamchatka'];
+export function isWeeklyBulletinSource(sourcePrefix: string): boolean {
+  return WEEKLY_BULLETIN_PREFIXES.includes(sourcePrefix);
+}
+
+function topicKey(ev: SeismicEvent): string {
+  // Один вулкан — одна тема: иначе Безымянный, Шивелуч и Ключевской
+  // схлопываются в «север» и в баннере остаётся только первый.
+  if (ev.volcano_name) return `${ev.alert_type}|v:${ev.volcano_name.toLowerCase()}`;
+  if (ev.alert_type === 'road_closure') return `${ev.alert_type}|${titleFingerprint(ev.title)}`;
+  // Закрытие парка привязано парком, а зон у него нет (#2133): два пункта
+  // сводки о разных парках («Налычево закрыто до 24 октября», «Ключевской —
+  // на зимний сезон», 21.10) по пустым зонам сходились в одну тему, и второй
+  // парк терялся.
+  // Открытие — тем же ключом: «Ключевской открыт», «Быстринский открыт» — два события.
+  if (ev.alert_type === 'park_closure' || ev.alert_type === 'park_reopening') return `${ev.alert_type}|p:${[...(ev.affected_parks ?? [])].sort().join(',')}`;
+  return `${ev.alert_type}|${[...ev.affected_zones].sort().join(',')}`;
+}
+
+function citeEvents(
+  events: SeismicEvent[],
+  description: string,
+  link: string,
+  kept: ReadonlyMap<SeismicEvent, string> = new Map(),
+): SeismicEvent[] {
+  // Период дописывается только если сводка его назвала. Без периода ссылка
+  // остаётся в source_url и в описание не подставляется «на всякий случай».
+  const period = parseBulletinPeriod(description)?.label ?? null;
+  if (!period) return events;
+  const source = link.trim();
+  for (const ev of events) ev.description = citeBulletin(ev.description, source || null, period, kept.get(ev) ?? null);
+  return events;
+}
+
+function coarseMultiVolcano(raw: SeismicEvent | null, approaches: readonly SeismicEvent[]): boolean {
+  if (!raw || raw.alert_type !== 'volcanic_eruption' || raw.volcano_name) return false;
+  if (approaches.length < 2) return false;
+  // Заголовок — первая фраза. «Оперативная информация…» вулканов не называет,
+  // список стоит во второй фразе того же поста. Одна названная в заголовке
+  // гора — пеплопад, его общей фразой не подменяем.
+  const inTitle = volcanoesNamedIn(raw.title);
+  if (inTitle.length === 1) return false;
+  return volcanoesNamedIn(`${raw.title} ${raw.description}`).length > 1;
+}
+
+/**
+ * Строка, которую обычный классификатор не разложил по вулканам.
+ * Одно «не рекомендуется посещать вулканы A, B, C» классификатор берёт
+ * целиком и без имени. Тогда здесь остаются события по каждому названному
+ * вулкану, иначе короткий пост MAX теряет запрет.
+ */
+function approachIfUnclassified(
+  id: string,
+  item: string,
+  pubDate: string,
+  link: string,
+  sourcePrefix: string,
+): SeismicEvent[] {
+  const raw = classifyMchsItem(id, '', item, pubDate, link, sourcePrefix);
+  const approaches = approachVolcanoEvents(id, item, pubDate, link, sourcePrefix);
+  if (coarseMultiVolcano(raw, approaches) && raw) {
+    for (const ev of approaches) ev.expires_hours = raw.expires_hours;
+    return approaches;
+  }
+  if (raw) return [];
+  return approaches;
+}
+
+function withoutCoarseVolcanoBan(whole: SeismicEvent | null, extras: SeismicEvent[]): SeismicEvent[] {
+  if (!whole) return extras;
+  const named = extras.filter((ev) => ev.volcano_name);
+  if (coarseMultiVolcano(whole, named)) return extras;
+  return [whole, ...extras];
+}
+
+/**
+ * Срок, названный словами в посте («до вечера 1 декабря», «по 2 декабря» —
+ * lib/safety/dated-warning, 01.12). Фразы о дорогах из поиска убраны:
+ * «движение закрыто с 30 ноября по 4 декабря» — срок ремонта, а не явления.
+ */
+function postUntil(postText: string, publishedAt: Date): { end: Date; phrase: string } | null {
+  const warningText = postText
+    .split(/\n|(?<=[.!?])\s+/)
+    .filter((s) => !detectRoadRestriction(s))
+    .join('\n');
+  return untilWarningMatch(warningText, publishedAt);
+}
+
+/** Предел описания события — тот же, что у классификатора. */
+const EVENT_DESCRIPTION_MAX = 800;
+
+/**
+ * Продлить событие до срока из поста. Только больше, никогда меньше.
+ *
+ * Строка в базе должна нести тот же срок: пятиминутный проход сроков
+ * (dated-warning-cap) читает заголовок и записанное описание, а описание —
+ * это одна строка поста, обрезанная до 800 знаков. Если в нём срока нет,
+ * проход срезал бы продлённое обратно до «на N» из заголовка (независимая
+ * проверка 01.12). Поэтому срок дописывается в описание: «Срок по сообщению
+ * МЧС: до середины дня 2 декабря.» — слова самого МЧС, не догадка.
+ *
+ * Срок встаёт В НАЧАЛО описания и дописывается ДО хвостов разбора (ревью
+ * Bugbot 01.12): запрет сплава (`attachRiverBan`) и период сводки
+ * (`citeBulletin`) кладут свой текст в конец и ради него режут начало, а
+ * дописка в конец резала бы их хвост — оператор сплава терял бы запрет.
+ * При таком порядке оба шага режут середину, и выживают и срок, и запрет.
+ *
+ * Потолка запрета (48 ч) здесь нет: срок назвал автор предупреждения.
+ */
+function extendToPostUntil(ev: SeismicEvent, until: { end: Date; phrase: string }, publishedAt: Date): void {
+  const hours = Math.ceil((until.end.getTime() - publishedAt.getTime()) / 3_600_000);
+  if (hours <= ev.expires_hours) return;
+  ev.expires_hours = hours;
+  const own = untilWarningMatch(`${ev.title}\n${ev.description}`, publishedAt);
+  if (own && own.end.getTime() >= until.end.getTime()) return;
+  const note = `Срок по сообщению МЧС: ${until.phrase}.`;
+  ev.description = `${note} ${ev.description}`.slice(0, EVENT_DESCRIPTION_MAX).trimEnd();
+}
+
+/**
+ * Посты МЧС → события. Срок, названный словами где-то в посте, судится по
+ * всему посту, а не по строке: шторм 29.11 назвал «до вечера 1 декабря» в
+ * четвёртом абзаце, а в ленту шла первая строка (01.12). Продлеваются только
+ * погодные и паводковые события поста (DATED_WARNING_TYPES), уровни и виды
+ * не меняются.
+ */
 export function classifyMchsItems(
   id: string,
   title: string,
@@ -1471,7 +2366,42 @@ export function classifyMchsItems(
   link: string,
   sourcePrefix: string = MCHS_FEED_PREFIX,
 ): SeismicEvent[] {
+  const publishedAt = new Date(pubDate);
+  const until = Number.isNaN(publishedAt.getTime()) ? null : postUntil(`${title}\n${description}`, publishedAt);
+  const extend = (events: SeismicEvent[]): SeismicEvent[] => {
+    if (!until) return events;
+    for (const ev of events) {
+      if ((DATED_WARNING_TYPES as readonly string[]).includes(ev.alert_type)) extendToPostUntil(ev, until, publishedAt);
+    }
+    return events;
+  };
+  return classifyMchsItemsByLine(id, title, description, pubDate, link, sourcePrefix, extend);
+}
+
+/**
+ * Разбор поста по пунктам. `extend` — продление сроком из всего поста; оно
+ * зовётся ДО хвостов разбора (запрет сплава, период сводки) на каждом пути
+ * выхода, чтобы хвосты не срезали срок, а срок — хвосты (см. extendToPostUntil).
+ */
+function classifyMchsItemsByLine(
+  id: string,
+  title: string,
+  description: string,
+  pubDate: string,
+  link: string,
+  sourcePrefix: string,
+  extend: (events: SeismicEvent[]) => SeismicEvent[],
+): SeismicEvent[] {
   const whole = classifyMchsItem(id, title, description, pubDate, link, sourcePrefix);
+
+  // Пост о встрече службы с людьми (#3487) — один жанр целиком: его абзацы
+  // поодиночке не судятся. Иначе абзац «собаки ищут людей под лавинами» из
+  // рассказа о кинологах ушёл бы отдельной лавинной тревогой. Судят заголовок
+  // (или первая фраза поста без заголовка) и весь текст вместе: сводка, где
+  // встречи не становится. Пост, который классификатор принял целиком
+  // (объявление о проверке сирен), этим правилом не трогается.
+  const headline = title.trim() !== '' ? title : titleFromText(description);
+  if (whole === null && isPublicOutreachPost(headline) && isPublicOutreachPost(`${title} ${description}`)) return [];
 
   // Сводка Минтура — многотемный документ С ЗАГОЛОВКОМ: до 06.08 она целиком
   // схлопывалась в одно info-событие severity 0, и «закрыты два маршрута»,
@@ -1479,30 +2409,99 @@ export function classifyMchsItems(
   // не доходили вовсе (плоское сохранение стояло с пометкой «построчный разбор
   // — следующий шаг, когда накопятся образцы»; второй образец принёс владелец).
   const mintur = isMinturBulletin(`${title} ${description}`);
-  if (title.trim() !== '' && !mintur) return whole ? [whole] : [];
+  if (title.trim() !== '' && !mintur) return citeEvents(extend(whole ? [whole] : []), description, link);
 
-  const items = splitSummaryItems(description);
-  if (items.length < (mintur ? 2 : 3)) return whole ? [whole] : [];
+  const lines = mintur ? minturSummaryItems(description) : splitSummaryItems(description);
+  // Короче трёх пунктов — не суточная сводка. Но одна строка «не приближаться
+  // к названным вулканам» (так MAX отдаёт пост построчно) всё равно событие:
+  // иначе запрет теряется, потому что не набрал порог «три темы».
+  if (lines.length < (mintur ? 2 : 3)) {
+    const extras = lines.flatMap((item) => approachIfUnclassified(id, item, pubDate, link, sourcePrefix));
+    return citeEvents(extend(withoutCoarseVolcanoBan(whole, extras)), description, link);
+  }
+
+  // Порог «три темы» считан по строкам ДО склейки: склейка продолжений не
+  // переводит сводку в разбор поста целиком.
+  const items = mintur
+    ? lines
+    : glueContinuations(lines, (text) => classifyMchsItem(id, '', text, pubDate, link, sourcePrefix));
 
   // Тема = тип + зоны. Совпали — оставляем строгую: пеплопад с рекомендацией
   // «не приближаться» не должен теряться за нейтральным упоминанием той же горы.
   const byTopic = new Map<string, SeismicEvent>();
   const routineSummary = title.trim() === '' && isRoutineDailySummary(description);
+  const absorb = (raw: SeismicEvent, item: string) => {
+    const ev = routineSummary ? demoteRoutine(raw, item) : raw;
+    const key = topicKey(ev);
+    const prev = byTopic.get(key);
+    if (!prev) {
+      byTopic.set(key, ev);
+      return;
+    }
+    // Общее «не приближаться» не подменяет пеплопад или оползень той же
+    // горы: заголовок остаётся у более конкретной строки, важность — у
+    // более строгой.
+    const generic = (title: string) => APPROACH_TITLE_RE.test(title);
+    const severity = Math.max(prev.severity, ev.severity) as SeismicEvent['severity'];
+    if (generic(prev.title) && !generic(ev.title)) {
+      ev.severity = severity;
+      byTopic.set(key, ev);
+      return;
+    }
+    if (!generic(prev.title) && generic(ev.title)) {
+      prev.severity = severity;
+      return;
+    }
+    if (ev.severity > prev.severity) byTopic.set(key, ev);
+  };
+  const mentionsVolcano = (ev: SeismicEvent, name: string): boolean => {
+    const stem = name.toLowerCase().replace(/ё/g, 'е').slice(0, 6);
+    if (stem.length < 5) return false;
+    const own = (ev.volcano_name ?? '').toLowerCase().replace(/ё/g, 'е');
+    if (own.includes(stem)) return true;
+    // Заголовок фразы на несколько гор — не карточка одного вулкана:
+    // иначе все горы строки схлопнутся в первую.
+    const named = volcanoesNamedIn(ev.title);
+    if (named.length !== 1) return false;
+    const key = named[0].key.toLowerCase().replace(/ё/g, 'е');
+    return key.startsWith(stem) || stem.startsWith(key.slice(0, 6));
+  };
   for (const item of items) {
     const raw = classifyMchsItem(id, '', item, pubDate, link, sourcePrefix);
-    if (!raw) continue;
-    const ev = routineSummary ? demoteRoutine(raw, item) : raw;
-    const key = `${ev.alert_type}|${[...ev.affected_zones].sort().join(',')}`;
-    const prev = byTopic.get(key);
-    if (!prev || ev.severity > prev.severity) byTopic.set(key, ev);
+    const approaches = approachVolcanoEvents(id, item, pubDate, link, sourcePrefix);
+    const coarseMulti = coarseMultiVolcano(raw, approaches);
+    if (raw && !coarseMulti) absorb(raw, item);
+    // Разбиение одной фразы на вулканы не укорачивает срок: недельная сводка
+    // Минтура живёт 168 часов, а не 48, как оперативный пост.
+    if (coarseMulti && raw) {
+      for (const ev of approaches) ev.expires_hours = raw.expires_hours;
+    }
+    for (const ev of approaches) {
+      const name = ev.volcano_name ?? '';
+      const prev = [...byTopic.values()].find((p) => p.alert_type === 'volcanic_eruption' && mentionsVolcano(p, name));
+      if (prev) {
+        if (ev.severity > prev.severity) prev.severity = ev.severity;
+        if (!prev.volcano_name && ev.volcano_name) prev.volcano_name = ev.volcano_name;
+      }
+      // Правило подходить — своей строкой и тогда, когда о вулкане уже есть
+      // другая (пепловый выброс): её заголовок правила не несёт, а Кузьмич и
+      // план пересказывают ленту словами строки (20.11). Сводка МЧС 19–20.11:
+      // «выброс из вулкана Шивелуч» и «рекомендуют не приближаться» к нему же —
+      // до этой правки второе терялось. Повтор того же правила сливается по
+      // теме вулкана в `absorb`.
+      absorb(ev, item);
+    }
   }
 
   // У сводки Минтура и ОДНА распознанная угроза ценнее плоского info: пункты
   // «открыто» законно не классифицируются, порог «≥2 темы» здесь не о том.
-  if (byTopic.size < (mintur ? 1 : 2)) return whole ? [whole] : [];
-  const out = [...byTopic.values()];
-  if (mintur) attachRiverBan(items, out);
-  return out;
+  if (byTopic.size < (mintur ? 1 : 2)) {
+    const extras = items.flatMap((item) => approachIfUnclassified(id, item, pubDate, link, sourcePrefix));
+    return citeEvents(extend(withoutCoarseVolcanoBan(whole, extras)), description, link);
+  }
+  const out = extend([...byTopic.values()]);
+  const bans = mintur ? attachRiverBan(items, out) : new Map<SeismicEvent, string>();
+  return citeEvents(out, description, link, bans);
 }
 
 /** Запрет сплава по рекам: «сплавы на рафтах … необходимо исключить». */
@@ -1525,13 +2524,17 @@ const RIVER_BAN = /сплав|рафт/;
  *
  * Паводка в сводке нет — запрету не к чему прикладываться, и события не
  * меняются: выдумывать ему реку нельзя.
+ *
+ * Возвращает события, получившие запрет, и его текст: следующий шаг (период
+ * сводки) режет место перед запретом, а не сам запрет.
  */
-function attachRiverBan(items: string[], events: SeismicEvent[]): void {
+function attachRiverBan(items: string[], events: SeismicEvent[]): Map<SeismicEvent, string> {
+  const kept = new Map<SeismicEvent, string>();
   const ban = items.find((it) => {
     const t = it.toLowerCase();
     return RIVER_BAN.test(t) && addressesTouristsWithBan(t);
   });
-  if (!ban) return;
+  if (!ban) return kept;
   const floods = events.filter((ev) => ev.alert_type === 'flood');
   const zoned = floods.filter((ev) => ev.affected_zones.length > 0);
   for (const ev of zoned.length > 0 ? zoned : floods) {
@@ -1540,7 +2543,9 @@ function attachRiverBan(items: string[], events: SeismicEvent[]): void {
       // Обрезается описание, а не запрет: без него весь смысл приложения пропал бы.
       ev.description = `${ev.description.slice(0, Math.max(0, 799 - ban.length))} ${ban}`.trim();
     }
+    if (ev.description.endsWith(ban)) kept.set(ev, ban);
   }
+  return kept;
 }
 
 /**
@@ -1886,6 +2891,72 @@ export function isServiceDuties(text: string): boolean {
   return SERVICE_DUTIES_RE.test(lower) && !RETRO_FORWARD_RE.test(lower);
 }
 
+/**
+ * Встреча службы с людьми, награда, итоги — не тревога (#3487, пункт 25).
+ *
+ * 17.11 пост МЧС «В Петропавловске-Камчатском второклассники познакомились с
+ * работой кинологов» стоял в блоке «Есть предупреждение» на 168 карточках мест,
+ * вплоть до Южно-Камчатского заказника за 224 км, а на части из них давал
+ * «Сегодня там опасно». Рассказ о том, как служебные собаки ищут людей, несёт
+ * слова угрозы, и ветка категории их находила; фильтр учений («учени»,
+ * «тренировк») такой пост не узнаёт.
+ *
+ * Жанр, а не тема — как у годовщины и описания профессии. Признак — само
+ * событие: знакомство с работой службы, экскурсия, день открытых дверей,
+ * урок безопасности, конкурс, выставка, награждение, итоги работы,
+ * соревнования. Одно слово о детях или школе жанром не считается: «занятия в
+ * школах отменены из-за циклона» и «ребёнок провалился под лёд» — тревоги.
+ *
+ * Обратный ход тот же, что у соседних жанров, и шире их: взгляд вперёд,
+ * прямой запрет туристам, объявленный разряд опасности, а ещё отмена,
+ * закрытие, ограничение, эвакуация и пропавший человек оставляют текст
+ * тревогой. «Экскурсии к вулкану приостановлены из-за выброса пепла» — не
+ * экскурсия, а закрытие. Слова об открытии («маршруты открыты для
+ * посещения», «движение возобновлено») тоже оставляют текст на суд веток:
+ * сводку о доступности жанр встречи не съедает.
+ */
+const OUTREACH_EVENT_RE = new RegExp([
+  'познаком',
+  'знакомств[а-яё]*\\s+с\\s+(?:работ|професси|деятельност|техник)',
+  // Экскурсия — только к службе или для детей: «вертолётные экскурсии в
+  // Долину гейзеров» — туристический продукт, и пост о нём может быть
+  // сводкой о доступности.
+  '(?:провели|проведена|организовали|совершили)\\s+экскурси',
+  'экскурси[яиюе]\\s+(?:в|на|по|для)\\s+(?:пожарн|спасательн|част|отряд|центр|цукс|музе|детей|школьник|ребят|учащ|студент|воспитанник)',
+  'открытых\\s+дверей',
+  'урок[аиеу]?\\s+(?:безопасност|обж|мужеств)',
+  'открыт[а-яё]*\\s+урок',
+  'классн[а-яё]*\\s+час',
+  'конкурс',
+  'викторин',
+  'олимпиад',
+  'мастер-класс',
+  'выставк',
+  'профилактическ[а-яё]*\\s+(?:бесед|заняти|мероприяти|акци)',
+  'в\\s+гостях\\s+у',
+  'побывали\\s+(?:в|на)\\s',
+  '(?:рассказали|показали|провели\\s+(?:занятие|беседу|урок|встречу)\\s+для)\\s+(?:детям|детей|школьник|ребят|ученик|учащ|студент|воспитанник|дошкольник|первоклассник|второклассник|кадет)',
+  'награжд',
+  'наградил',
+  'вручил[аио]?\\s+(?:медал|грамот|наград|знак|благодарност)',
+  'благодарственн',
+  'подвели\\s+итоги',
+  'итоги\\s+(?:года|работы|сезона|месяца|недели|квартала|полугодия)',
+  'соревновани',
+  'спартакиад',
+  'приняли\\s+присягу',
+].join('|'));
+
+/** Признаки действующей тревоги, при которых жанр встречи не решает. */
+const OUTREACH_STILL_ALERT_RE = /возобнов|открыт[аоы]?\s+(?:для|маршрут|проезд|движени)|отмен|закрыт|перекрыт|приостанов|ограничен|эвакуир|эвакуац|пропал[аи]?(?![а-яё])|разыскива|режим\s+(?:чс|повышенной|чрезвычайн)|объявлен[аоы]?\s+(?:угроз|предупрежд|режим)/;
+
+export function isPublicOutreachPost(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (!OUTREACH_EVENT_RE.test(lower)) return false;
+  if (RETRO_FORWARD_RE.test(lower) || OUTREACH_STILL_ALERT_RE.test(lower)) return false;
+  return !addressesTouristsWithBan(lower) && !declaresHazardGrade(lower);
+}
+
 export function isServiceStatistics(text: string): boolean {
   const lower = text.toLowerCase();
 
@@ -2062,10 +3133,21 @@ export function classifyMchsItem(
   if (isDailyBulletin(text) || isRescueOperationReport(text) || isServiceStatistics(text) || isAnniversaryPost(text) || isServiceDuties(text)) {
     return null;
   }
+  // Встреча службы с детьми, экскурсия, награда, итоги (#3487): рассказ о
+  // поисковых собаках несёт слова угрозы, но угрозой не является. Объявление
+  // о проверке сирен этим жанром не судится — у него своя ветка выше.
+  if (!warningTest && isPublicOutreachPost(text)) return null;
   // Очерк о прошлом событии и предупреждение, объявившее о своём окончании
   // (04.10, #2195): оба стояли на главной действующими тревогами.
   if (isRetrospectivePost(text, new Date(pubDate))) return null;
   if (isWarningEnded(title || description.slice(0, 300)) || isPastForecast(title || description.slice(0, 300), description)) {
+    return null;
+  }
+  // Предупреждение, чей названный день кончился до публикации, — перепубликация
+  // старого, а не действующая угроза (19.11: «Экстренное предупреждение на
+  // 5 декабря 2025 г.» пришло в ленту 19.11.2026 и ушло уведомлением «угроза
+  // цунами»). Проверка стоит до определения типа — и до правила цунами.
+  if (namedDayEnded(title || description.slice(0, 200), new Date(pubDate))) {
     return null;
   }
 
@@ -2077,8 +3159,25 @@ export function classifyMchsItem(
   // тревога»: иначе «угрозы цунами нет» становилось тревогой цунами. «Угрозы
   // нет» проходит дальше по веткам — у такого поста обычно нет другой
   // категории, и он отбрасывается как неинтересный.
-  const tsunami = tsunamiStatus(text);
+  //
+  // Пост о сгонно-нагонных явлениях правилом цунами не судится вовсе
+  // (isStormSurgeNotTsunami, 19.11): у него своя ветка ниже.
+  const stormSurge = isStormSurgeNotTsunami(title || description.slice(0, 200), text);
+  const tsunami = stormSurge ? null : tsunamiStatus(text);
   const parkClosure = detectParkClosure(text);
+  // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
+  // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
+  // предложением: склеенный с первой фразой, он отдал бы ей свой парк.
+  //
+  // И только из сводок о доступности (турпортал, Минтур — те же источники,
+  // что держат закрытие неделю, isWeeklyBulletinSource). Ленты МЧС пишут
+  // «возобновлено движение», «возобновлена работа», а посты MAX приходят без
+  // даты (ingestMaxItems подставляет «сейчас»): открытие оттуда погасило бы
+  // более позднее закрытие датой нашего чтения (ревью 06.11). Пропущенное
+  // открытие держит место красным, ложное — делает зелёным.
+  const parkReopening = parkClosure || !isWeeklyBulletinSource(sourcePrefix)
+    ? null
+    : detectParkReopening(`${title}\n${description}`, new Date(pubDate));
   if (warningTest === 'planned') {
     // Не опасность: severity 0 — без пуша, статуса края и вердикта маршрута,
     // но в ленте и у агентов. Срок — до конца названного дня проверки.
@@ -2099,6 +3198,23 @@ export function classifyMchsItem(
     // красного статуса. Срок — до названной даты включительно.
     alert_type = 'park_closure'; severity = 2;
     expires_hours = parkClosureHours(text, new Date(pubDate));
+    // Срок без названной даты — двое суток для оперативного поста. Недельная
+    // сводка Минтура («закрыты маршруты парков …», 29.10) переиздаётся раз в
+    // неделю: с 48 ч парк зеленел бы посреди недели при живом закрытии.
+    // Названная дата («до 24 октября включительно», 22.10) остаётся как есть,
+    // сезонное закрытие без даты держится 21 сутки от публикации, повтор
+    // сводки продлевает (решение владельца 06.11, park-closure-terms.ts);
+    // сводка об открытии его гасит раньше (ветка park_reopening ниже и
+    // проход applyParkReopenings), а без неё после предела место —
+    // «статус не известен» (park-reopening.ts).
+    if (expires_hours === PARK_CLOSURE_DEFAULT_HOURS && isWeeklyBulletinSource(sourcePrefix)) expires_hours = 168;
+  } else if (stormSurge) {
+    // Сгонно-нагонные явления (19.11): морское погодное предупреждение, а не
+    // цунами и не речной паводок, — до ветки ветра и паводка, которые иначе
+    // забрали бы его по словам «шторм» или «уровень воды». Уровень — как у
+    // предупреждений Росгидромета (1); прямой запрет тургруппам поднимет его
+    // общим порогом ниже. Срок — до конца названного дня (dated-warning).
+    alert_type = 'weather'; severity = 1; expires_hours = 24;
   } else if (/лавин/.test(text)) {
     // Лавины — ДО погодной ветки, а не после: лавинное предупреждение МЧС
     // почти всегда идёт вместе с метелью и сильным ветром, и ветка «ураган |
@@ -2160,7 +3276,7 @@ export function classifyMchsItem(
     // к туристическим местам (пропущенный кейс: Вилючинский перевал/Вачкажец)
     alert_type = 'road_closure';
     severity = detectRoadRestriction(text)!.severity;
-    expires_hours = 24 * 7;
+    expires_hours = roadClosureHours(text);
   } else if (/медвед/.test(text) && /выход|вышел|вышли|замечен|населённ|населен|повышенн[а-яё]* готовност/.test(text)) {
     // Медведи у людей — камчатская опасность номер один. До 10.09 ветка
     // отдавала `info` со severity 1: сводка Минтура 06.08 («в с. Соболево
@@ -2207,7 +3323,7 @@ export function classifyMchsItem(
     // переиздаются чаще — там короткое окно 48ч остаётся прежним.
     // Недельная сводка Минтура — неделя жизни, откуда бы ни пришла: с kamgov
     // или пересказом kamtoday (#2064).
-    expires_hours = severity >= 2 ? (sourcePrefix === 'kamgov' || sourcePrefix === 'kamtoday' ? 168 : 48) : 24;
+    expires_hours = severity >= 2 ? (isWeeklyBulletinSource(sourcePrefix) ? 168 : 48) : 24;
   } else if (
     // Сход грунта БЕЗ вулкана: сель, оползень, камнепад, обвал породы. Ветка
     // стоит ПОСЛЕ вулканической намеренно — «оползни и обвалы с вулкана
@@ -2224,6 +3340,19 @@ export function classifyMchsItem(
     alert_type = 'landslide';
     severity = 1;
     expires_hours = 72;
+  } else if (parkReopening) {
+    // Открытие парка (06.11) — не тревога, а улика для прохода приёма
+    // applyParkReopenings: тот снимает открытые парки с более раннего
+    // закрытия. Ветка ПОСЛЕДНЯЯ: текст, который взяла другая ветка, остаётся
+    // ей — «доступны летние маршруты „Налычево“, но с перекрытием двух
+    // маршрутов» — это перекрытие маршрутов (сводка 06.08), и открытием,
+    // снимающим закрытие, его не читаем: смешанное — в пользу закрытия.
+    //
+    // Строка рождается ИСТЁКШЕЙ (срок 0 ч): живой уровень 0 протёк бы туда,
+    // где тип не фильтруют, — в общий счёт тревог края, в тревоги региона у
+    // Кузьмича, в «остальные» MCP. Проход читает её по дате публикации, а не
+    // по сроку.
+    alert_type = 'park_reopening'; severity = 0; expires_hours = 0;
   } else {
     return null; // не интересно
   }
@@ -2237,7 +3366,10 @@ export function classifyMchsItem(
   // Вместе с порогом — потолок срока: запрет живёт часами, а не неделей.
   // Пожарная ветка держит алерт 168 часов, и без потолка «туристам воздержаться
   // от посещения леса» висело бы красным всю неделю после того, как выгорело.
-  if (alert_type !== 'warning_test' && severity < 2 && addressesTouristsWithBan(text)) {
+  // Открытие парка порогам не подлежит: оно не тревога, и уровень 2 с живым
+  // сроком сделал бы из сводки «маршруты открыты» красный статус и пуш.
+  const notAlert = alert_type === 'warning_test' || alert_type === 'park_reopening';
+  if (!notAlert && severity < 2 && addressesTouristsWithBan(text)) {
     severity = 2;
     expires_hours = Math.min(expires_hours, 48);
   }
@@ -2248,7 +3380,7 @@ export function classifyMchsItem(
   // часами — его снимают отдельным сообщением; ОЯ живёт столько, сколько живёт
   // само явление, и паводковые 120 часов поставлены именно под него. Обрезав
   // их до 48, мы сняли бы красный статус с ещё не спавшей воды.
-  if (alert_type !== 'warning_test' && severity < 2 && declaresHazardGrade(text)) {
+  if (!notAlert && severity < 2 && declaresHazardGrade(text)) {
     severity = 2;
   }
 
@@ -2274,6 +3406,8 @@ export function classifyMchsItem(
     const dated = datedWarningHours(title || description.slice(0, 200), publishedAt);
     // Потолок запрета (48 ч) остаётся в силе и для датированного поста.
     if (dated !== null) expires_hours = addressesTouristsWithBan(text) ? Math.min(dated, 48) : dated;
+    // Срок словами во всём тексте поста («до вечера 1 декабря») ставит
+    // обёртка classifyMchsItems — по всему посту, а не по строке (01.12).
   }
 
   // У постов ВК и МАХ заголовка нет — весь текст приходит в description. Пустой
@@ -2290,7 +3424,10 @@ export function classifyMchsItem(
   const genuine = addressesTouristsWithBan(text) || declaresHazardGrade(text);
   if (routine && !genuine && ROUTINE_DEMOTED.includes(alert_type)) severity = Math.min(severity, 1) as typeof severity;
   const routineTitle = routine && alert_type === 'road_closure' ? roadSentenceOf(description) : null;
-  const effectiveTitle = hadTitle ? title : routineTitle ? titleFromText(routineTitle) : titleFromText(description);
+  // Место в заголовке — только из слов самой строки. Отпечаток id считается
+  // по тексту пункта ниже и от этой подписи не зависит.
+  const roadTitle = !hadTitle && alert_type === 'road_closure' ? roadBannerTitle(description) : null;
+  const effectiveTitle = roadTitle ?? (hadTitle ? title : routineTitle ? titleFromText(routineTitle) : titleFromText(description));
   // Отпечаток поста без заголовка — по прежнему ключу, а не по заголовку:
   // см. titleKeyFromText (смена обрезки не должна менять external_id).
   const fingerprint = titleFingerprint(hadTitle ? effectiveTitle : titleKeyFromText(description));
@@ -2308,9 +3445,15 @@ export function classifyMchsItem(
     // с новыми id, и «Экстренное предупреждение на 16-20 июля» вставлялось
     // шестью строками (скрины владельца 2026-07-17). Одинаковый нормализованный
     // заголовок → одинаковый external_id → ON CONFLICT DO NOTHING.
-    source_id:     hadTitle
-      ? `${sourcePrefix}/t${fingerprint}`
-      : `${sourcePrefix}/${day}/t${fingerprint}`,
+    // Открытие — своим id, с днём даже у поста с заголовком: с id закрытия
+    // из того же пункта одно из двух молча ушло бы в «уже есть» (проверка
+    // external_id в saveEvent), а заголовок без дня («Еженедельная сводка…»,
+    // «Открытие зимних маршрутов») дал бы одно открытие на всю жизнь ленты.
+    source_id:     alert_type === 'park_reopening'
+      ? `${sourcePrefix}/${day}/o${fingerprint}`
+      : hadTitle
+        ? `${sourcePrefix}/t${fingerprint}`
+        : `${sourcePrefix}/${day}/t${fingerprint}`,
     source_url:    link || 'https://41.mchs.gov.ru',
     published_at:  publishedAt,
     alert_type,
@@ -2321,12 +3464,17 @@ export function classifyMchsItem(
     // «avachinsky» — это и Налычево, и город. Пустые зоны совпадают ни с кем.
     // Угроза цунами и её отбой — по названному округу, а без него весь край
     // (tsunamiAlertZones).
-    affected_zones: parkClosure && alert_type === 'park_closure'
+    affected_zones: (parkClosure && alert_type === 'park_closure') || alert_type === 'park_reopening'
       ? []
       : alert_type === 'tsunami_warning' || (alert_type === 'info' && tsunami === 'all_clear')
         ? tsunamiAlertZones(mchs_zones(`${title} ${description}`))
-        : mchs_zones(`${title} ${description}`),
+        // Городская новость без предупреждения — без зоны (#3487). Проверку
+        // сирен правило не трогает: её объявление о городе — для города.
+        : alert_type !== 'warning_test' && isCityNewsWithoutWarning(`${title} ${description}`)
+          ? []
+          : mchs_zones(`${title} ${description}`),
     ...(parkClosure && alert_type === 'park_closure' ? { affected_parks: parkClosure.parks } : {}),
+    ...(parkReopening && alert_type === 'park_reopening' ? { affected_parks: parkReopening.parks } : {}),
     expires_hours,
   };
 }
@@ -2495,29 +3643,29 @@ const NEWS_FEED_SOURCES: Array<{ prefix: string; candidates: string[]; optional?
       'https://www.kamgov.ru/mintur/news/rss',
     ],
   },
-  // WordPress-фиды турпортала; из среды разработки сеть к нему закрыта,
-  // работоспособность не проверена — источник optional: недоступность
-  // не считается ошибкой конвейера, fetchOneMchsFeed отбрасывает не-RSS.
-  {
-    prefix: 'visitkamchatka',
-    optional: true,
-    candidates: [
-      'https://visitkamchatka.ru/security/feed/',
-      'https://visitkamchatka.ru/feed/',
-    ],
-  },
+  // Турпортала здесь больше нет (29.10): его «WordPress-фиды» /feed/ и
+  // /security/feed/ стояли optional с пометкой «работоспособность не
+  // проверена», а проба 1016 с раннера показала, что сайт на Bitrix и RSS у
+  // него нет вовсе — оба пути отдают HTML страницы поиска. Источник молчал по
+  // построению и назывался «необязательным». Сводка Минтура теперь приходит
+  // его Telegram-каналом через раннер — lib/services/safety/visitkamchatka-channel.
 ];
+
+/** Префикс `external_id` турпортала края (visitkamchatka.ru и t.me/visitkamchatka41). */
+export const VISITKAMCHATKA_PREFIX = 'visitkamchatka';
 
 /**
  * Все префиксы `external_id`, которые новостные ленты пишут через
- * classifyMchsItem: РСС МЧС и каждый источник из NEWS_FEED_SOURCES. Перепись
- * для alert-origin.test.ts — новая лента здесь без правила происхождения
+ * classifyMchsItem: РСС МЧС, каждый источник из NEWS_FEED_SOURCES и турпортал
+ * (его посты приносит раннер, не этот список). Перепись для
+ * alert-origin.test.ts — новая лента здесь без правила происхождения
  * в lib/safety/alert-origin.ts делает тот тест красным (случай 18.09:
  * visitkamchatka писал тревоги, а статус подписывал их «источник не записан»).
  */
 export const NEWS_FEED_PREFIXES: readonly string[] = [
   MCHS_FEED_PREFIX,
   ...NEWS_FEED_SOURCES.map((s) => s.prefix),
+  VISITKAMCHATKA_PREFIX,
 ];
 
 /**
@@ -2689,14 +3837,16 @@ export async function ingestMaxItems(
     const text = (item.text ?? '').trim();
     if (!text) continue;
     const id = item.id || `max/${titleFingerprint(text)}`;
-    const pubDate = item.date && !isNaN(new Date(item.date).getTime())
-      ? new Date(item.date).toISOString()
+    const dated = Boolean(item.date && !isNaN(new Date(item.date).getTime()));
+    const pubDate = dated
+      ? new Date(item.date as string).toISOString()
       : new Date().toISOString();
     const link = item.link || 'https://max.ru/id4101120929_gos';
     // title пустой — у MAX-постов нет заголовка, весь текст в description.
     // classifyMchsItems вернёт пустой массив для мусора — это и есть сортировка,
     // и она же разбирает суточную сводку на самостоятельные темы.
     for (const event of classifyMchsItems(id, '', text, pubDate, link, MAX_MCHS_PREFIX)) {
+      if (!dated) event.published_at_inferred = true;
       result.events.push(event);
       try {
         const status = await saveEvent(event);

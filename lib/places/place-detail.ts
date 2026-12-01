@@ -10,10 +10,9 @@
 
 import { query } from '@/lib/database';
 import { chronicleForPlace } from '@/lib/chronicle/articles';
-import { PLACE_ROUTES_SQL } from '@/lib/places/place-routes';
+import { PLACE_ROUTES_SQL, toPlaceRouteRow, type PlaceRouteLineFields, type PlaceRouteRow } from '@/lib/places/place-routes';
 import { NEARBY_PLACES_SQL } from '@/lib/places/nearby';
 import { pool } from '@/lib/db-pool';
-import { stripSourceAttribution } from '@/lib/text/source-attribution';
 import { describeDescriptionSource } from '@/lib/text/description-source';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { isOwnImageUrl, ownImageUrls } from '@/lib/images/own-image-url';
@@ -23,9 +22,16 @@ import { asCoordSource } from '@/lib/places/coord-source';
 import { descriptionWrittenByModel, type LastDescriptionWrite } from '@/lib/places/description-by-model';
 import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
 import { publicReviewerName } from '@/lib/reviews/public-name';
-import { publicTourSql } from '@/lib/tours/public-visibility';
+import { loadPlaceTours, type PlaceTourOffer } from '@/lib/places/place-tours';
+import { offerOrderDay } from '@/lib/tours/offer-order';
 import { descriptionVoice } from '@/lib/places/description-voice';
-import type { PlacePhotoAttribution, PlacePhotoRights } from '@/components/places/types';
+import { galleryShownSql } from '@/lib/places/gallery-shown';
+import { loadPlaceTourPhotos } from '@/lib/places/tour-photos';
+import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
+import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
+import { operatorPagePath } from '@/lib/operators/page-link';
+import type { PlacePhotoAttribution, PlacePhotoRights, PlaceTour } from '@/components/places/types';
+import { publicSourceUrl, stripSourceAttribution } from '@/lib/text/source-attribution';
 
 export interface PlaceDetailResult {
   status: number;
@@ -48,6 +54,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
       `SELECT
          p.id AS place_pk,
          p.ark_id,
+         p.slug AS place_slug,
          p.name,
          p.description,
          -- Описание-дневник, снятое с карточки (миграция 1247): текст лежит в
@@ -115,6 +122,9 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
          -- Вердикт пересчёта сводок — тот же, что печатает Кузьмич в чате
          -- (lib/safety/place-day-status.ts, 15.10).
          rs.recommender_status,
+         -- Причина цвета от пересчёта (1461): park_season — тропы парка
+         -- закрыты на межсезонье (#3487).
+         rs.status_reason,
          -- Колонка без пояса, NOW() пишет в неё стенное время пояса сессии
          -- (+03 на проде): без перевода «пересчитано» уезжало на три часа, и
          -- свежесть судить было бы не по чему.
@@ -149,23 +159,30 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
                    ORDER BY g.position
                  ), '[]'::json)
             FROM place_gallery_photos g
-           -- Спрятанный кадр (hidden_reason, 1263) не показывается: например,
-           -- снимок партнёра без согласия на карточки мест.
-           WHERE g.ark_id = p.ark_id AND g.hidden_reason IS NULL) AS gallery_urls,
+           -- Спрятанный кадр (hidden_reason, 1263) и снимок партнёра без
+           -- согласия на карточки мест (1431) не показываются: galleryShownSql.
+           WHERE g.ark_id = p.ark_id AND ${galleryShownSql('g')}) AS gallery_urls,
          -- Автор каждого кадра галереи, тем же порядком, что gallery_urls:
          -- подпись под фото называет автора ТОГО кадра, что на экране (04.10).
-         (SELECT COALESCE(json_agg(NULLIF(btrim(g.author), '') ORDER BY g.position), '[]'::json)
+         -- У снимка партнёра (1431) автор — имя партнёра из его карточки, а
+         -- не строка, записанная при загрузке (владелец 12.11: «и ссылка на
+         -- партнёра — так будет честнее»).
+         (SELECT COALESCE(json_agg(COALESCE(NULLIF(btrim(pa.name), ''), NULLIF(btrim(g.author), '')) ORDER BY g.position), '[]'::json)
             FROM place_gallery_photos g
-           WHERE g.ark_id = p.ark_id AND g.hidden_reason IS NULL) AS gallery_authors,
+            LEFT JOIN partners pa ON pa.id = g.partner_id
+           WHERE g.ark_id = p.ark_id AND ${galleryShownSql('g')}) AS gallery_authors,
          -- Лицензия и страница файла каждого кадра галереи, тем же порядком
          -- (15.10): снимку Commons в галерее одного имени автора мало.
          (SELECT COALESCE(json_agg(json_build_object(
                    'license', NULLIF(btrim(g.license), ''),
                    'license_url', NULLIF(btrim(g.license_url), ''),
-                   'source_url', NULLIF(btrim(g.source_url), '')
+                   'source_url', NULLIF(btrim(g.source_url), ''),
+                   'partner_slug', pa.slug,
+                   'partner_public', pa.is_public
                  ) ORDER BY g.position), '[]'::json)
             FROM place_gallery_photos g
-           WHERE g.ark_id = p.ark_id AND g.hidden_reason IS NULL) AS gallery_rights,
+            LEFT JOIN partners pa ON pa.id = g.partner_id
+           WHERE g.ark_id = p.ark_id AND ${galleryShownSql('g')}) AS gallery_rights,
          ai.model      AS photo_model,
          ai.author     AS photo_author,
          ai.license    AS photo_license,
@@ -278,47 +295,11 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     // Отбор — общий с Кузьмичом (lib/places/place-routes): одна копия фильтра.
     const routesResult = await query(PLACE_ROUTES_SQL, [r.place_pk]);
 
-    // Туры сюда — по ЛЮБОЙ из двух явных связей (аудит 15.10, TOUR-PLACE):
-    //   - маршрут тура проходит через место (route_waypoints → kamchatka_routes
-    //     → operator_tours.route_id), род связи не «рядом»;
-    //   - место названо главным местом тура (operator_tours.main_place_id,
-    //     миграция 1286: точное совпадение координат или выбор оператора).
-    // У туров, заведённых миграциями, route_id пуст, и первая цепочка одна
-    // давала на проде ноль туров на всех карточках мест.
-    const toursResult = await query(
-      `SELECT DISTINCT ON (ot.id)
-         ot.id, ot.slug, ot.title, ot.base_price, ot.multi_day_count AS duration_days,
-         p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
-         link.link_kind
-       FROM (
-         SELECT ot_r.id AS tour_id, COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') AS link_kind
-           FROM route_waypoints rw
-           JOIN kamchatka_routes kr ON kr.id = rw.route_id
-           JOIN operator_tours ot_r ON ot_r.route_id = kr.id
-          WHERE rw.place_id = $1
-            AND kr.merged_into_id IS NULL
-            -- «Туры сюда» — только по маршрутам, которые сюда ИДУТ (03.10):
-            -- связь «рядом» (§4.1, миграция 167) приводила на карточку тур к
-            -- месту в 15 км от центра своего маршрута.
-            AND COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') <> 'nearby'
-         UNION ALL
-         SELECT ot_m.id, 'main_place'
-           FROM operator_tours ot_m
-          WHERE ot_m.main_place_id = $1
-       ) link
-       JOIN operator_tours ot ON ot.id = link.tour_id
-       JOIN partners p ON p.id = ot.operator_id
-       -- Шлюз витрины, а не копия флагов (15.10): копия не смотрела
-       -- deleted_at, и удалённый тур оставался в списке.
-       WHERE ${publicTourSql('ot')}
-       -- Род связи — до экрана (15.10, §0): «к этому месту» вправе сказать
-       -- главное место тура или размеченная точка пути; если тур связан с
-       -- местом несколькими строками, побеждает самая сильная.
-       ORDER BY ot.id,
-         CASE link.link_kind WHEN 'main_place' THEN 0 WHEN 'waypoint' THEN 1 ELSE 2 END
-       LIMIT 5`,
-      [r.place_pk]
-    );
+    // Туры сюда — все предложения к месту, в порядке правила 1в (слово
+    // владельца 29.10): lib/places/place-tours. Загрузчик сам ловит отказ и
+    // отвечает «не смог» (§4.0) — сбой туров не роняет карточку места в 500,
+    // а становится строкой «туры не загрузились» в её блоке.
+    const toursResult = await loadPlaceTours(String(r.place_pk));
 
     // Шаблон 070/0645 выдумал опасности, лимит, сложность и рельеф по
     // location_type. Доказанный шаблон не произносится как факт — правило одно
@@ -337,10 +318,19 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     const hazardTypes = templated.hazardTypes;
     const requiredGear = Array.isArray(r.required_gear) ? (r.required_gear as string[]) : [];
 
+    // Своего фото у места нет ни одного — снимки туров с записанной связью
+    // (21.11, lib/places/tour-photos): подпись автора со ссылкой на партнёра.
+    const tourShots = hasNoOwnPhoto(r)
+      ? await loadPlaceTourPhotos(String(r.place_pk), { feedSlugs: await loadFeedAuthorSlugs() })
+      : [];
+
     return { status: 200, body: {
       success: true,
       data: {
         id: r.ark_id as string,
+        // Короткий адрес карточки (/places/<slug>): ссылка в PDF плана не
+        // рвётся UUID-ом посреди строки (PDF владельца 23.11). Нет — null.
+        slug: (r.place_slug as string | null) ?? null,
         name: r.name as string,
         description: (() => {
           const cleaned = stripSourceAttribution(r.description as string | null);
@@ -408,7 +398,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           const firstGallery = ((r.gallery_urls as unknown[] | null) ?? []).find((u): u is string => typeof u === 'string');
           if (firstGallery) return firstGallery;
           if (isOwnImageUrl(r.photo_url)) return r.photo_url;
-          return ownImageUrls(r.images)[0] ?? null;
+          return ownImageUrls(r.images)[0] ?? tourShots[0]?.url ?? null;
         })(),
         // Галерея героя. PlaceHero включает свайп при images.length > 1;
         // до 14.09 кормить его было нечем, кроме legacy-списка ССЫЛОК в
@@ -432,12 +422,13 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           // герой первым. До 14.10 список отдавался сырым: две чужие ссылки в
           // нём вытесняли наш снимок (PlaceHero при двух кадрах и больше
           // берёт только этот список).
+          if (tourShots.length > 0) return tourShots.map((t) => t.url);
           return [...hero, ...ownImageUrls(r.images)];
         })(),
         // Сколько снимков у места ВСЕГО — герой плюс галерея. Раньше число
         // означало «есть ли настоящее фото» и дальше единицы не росло;
         // счётчик «3/7» в PlaceHero по нему судить не мог.
-        photoCount: Number(r.photo_count) + ((r.gallery_urls as unknown[] | null)?.length ?? 0),
+        photoCount: Number(r.photo_count) + ((r.gallery_urls as unknown[] | null)?.length ?? 0) + tourShots.length,
         // Атрибуция фото — обязательна для CC-BY/CC-BY-SA (model=wikimedia).
         // Подпись идёт за ДАННЫМИ, а не за именем модели. Прежде условие
         // требовало `photo_model === 'wikimedia'`, и снимок ручной загрузки
@@ -446,12 +437,12 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         // «возьму фотки у вулканологов»), это прямое нарушение условий:
         // лицензия почти всегда требует видимого указания автора.
         photoAttribution: photoAttributionOf(r),
-        photoCredits: photoCreditsOf(r),
-        photoRights: photoRightsOf(r),
+        photoCredits: { ...photoCreditsOf(r), ...tourPhotoCreditsOf(tourShots) },
+        photoRights: { ...photoRightsOf(r), ...tourPhotoRightsOf(tourShots) },
         bestSeason: r.best_season as string | null,
         seasonalNotes: r.seasonal_notes as Record<string, string> | null,
         accessInfo: r.access_info as string | null,
-        sourceUrl: r.source_url as string | null,
+        sourceUrl: publicSourceUrl(r.source_url as string | null, r.source_name as string | null),
         sourceName: r.source_name as string | null,
         updatedAt: r.updated_at as string | null,
         kuzmichReview: (r.kuzmich_review as string | null) ?? null,
@@ -459,7 +450,13 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         // встречаются как «id места», а карточка знает ark_id.
         chronicle: [...new Map(
           [...chronicleForPlace(String(r.place_pk)), ...chronicleForPlace(String(r.ark_id))]
-            .map((a) => [a.slug, { slug: a.slug, title: a.title }]),
+            .map((a) => [a.slug, {
+              slug: a.slug,
+              title: a.title,
+              // Статья об ООПТ с парком, и место в ней первое — главный объект.
+              ooptMain: (a.parkSlugs?.length ?? 0) > 0
+                && (a.placeIds[0] === String(r.place_pk) || a.placeIds[0] === String(r.ark_id)),
+            }]),
         ).values()],
 
         coordSource: asCoordSource(r.coord_source as string | null),
@@ -533,35 +530,38 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           touristsToday: r.tourists_today != null ? Number(r.tourists_today) : null,
           touristsHour: r.tourists_hour != null ? Number(r.tourists_hour) : null,
           status: (r.recommender_status as string | null) ?? null,
+          reason: (r.status_reason as string | null) ?? null,
           linkedVolcanoes: (r.linked_volcanoes as string | null) ?? null,
           updatedAt: r.realtime_updated_at as string | null,
           outsideKraiSources: isOutsideKraiSources(r.zone as string | null),
         } : null,
 
-        routes: routesResult.rows.map(rt => ({
-          id: rt.id as string,
-          slug: (rt.slug as string | null) ?? null,
-          title: rt.title as string,
-          activityType: rt.activity_type as string | null,
-          difficulty: rt.difficulty as string | null,
-          distanceKm: rt.distance_km != null ? Number(rt.distance_km) : null,
-          durationHours: rt.duration_hours != null ? Number(rt.duration_hours) : null,
-          // Род связи — до экрана (03.10): без него «рядом, в 15 км от центра
-          // маршрута» печаталось как «через место проходят 3 маршрута».
-          linkKind: (rt.link_kind as 'waypoint' | 'nearby' | 'unknown' | null) ?? null,
-        })),
+        routes: routesResult.rows.map(raw => {
+          // Сырые поля линии — только судье подъезда; наружу не уходят (#3487).
+          const rt = toPlaceRouteRow(raw as unknown as PlaceRouteRow & PlaceRouteLineFields);
+          return {
+            id: rt.id,
+            slug: (rt.slug as string | null) ?? null,
+            title: rt.title,
+            activityType: rt.activity_type ?? null,
+            difficulty: rt.difficulty ?? null,
+            distanceKm: rt.distance_km != null ? Number(rt.distance_km) : null,
+            // Длина линии, в которую влит подъезд, — не длина маршрута: экран
+            // говорит «вместе с подъездом», а не «длина» (#3487).
+            distanceWithApproachKm: rt.distance_with_approach_km ?? null,
+            durationHours: rt.duration_hours != null ? Number(rt.duration_hours) : null,
+            // Род связи — до экрана (03.10): без него «рядом, в 15 км от центра
+            // маршрута» печаталось как «через место проходят 3 маршрута».
+            linkKind: (rt.link_kind as 'waypoint' | 'nearby' | 'unknown' | null) ?? null,
+          };
+        }),
 
-        tours: toursResult.rows.map(t => ({
-          id: t.id as string,
-          slug: (t.slug as string | null) ?? null,
-          title: t.title as string,
-          basePrice: Number(t.base_price),
-          durationDays: t.duration_days != null ? Number(t.duration_days) : null,
-          operatorName: t.operator_name as string,
-          operatorSlug: t.operator_slug as string | null,
-          operatorPublic: (t.operator_public as boolean | null) ?? null,
-          linkKind: t.link_kind === 'waypoint' || t.link_kind === 'main_place' ? t.link_kind : 'unknown',
-        })),
+        tours: toursResult.state === 'ok' ? toursResult.offers.map(toPlaceTour) : [],
+        // Три исхода чтения туров (§4.0): «туров нет» и «не загрузились» —
+        // разные слова на карточке. День правила — тот же, по которому
+        // загрузчик расставил туры: группировка на экране берёт его же.
+        toursState: toursResult.state,
+        toursDay: toursResult.state === 'failed' ? offerOrderDay() : toursResult.day,
 
         reviewsSummary: {
           total: Number(reviewsSummaryResult.rows[0]?.total ?? reviewsResult.rows.length),
@@ -601,6 +601,31 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     });
     return { status: 500, body: { success: false, error: 'Не удалось загрузить место. Мы записали отказ.' } };
   }
+}
+
+/** Предложение загрузчика → строка карточки места (одна форма для роута и страницы). */
+export function toPlaceTour(t: PlaceTourOffer): PlaceTour {
+  return {
+    id: t.id,
+    slug: t.slug,
+    title: t.title,
+    basePrice: t.basePrice,
+    priceUnit: t.priceUnit,
+    durationType: t.durationType,
+    multiDayCount: t.multiDayCount,
+    durationHours: t.durationHours,
+    seasonStart: t.seasonStart,
+    seasonEnd: t.seasonEnd,
+    nearestFreeDate: t.nearestFreeDate,
+    anyDayOpen: t.anyDayOpen,
+    keepsSchedule: t.keepsSchedule,
+    partnerId: t.partnerId,
+    operatorName: t.partnerName,
+    operatorSlug: t.partnerSlug,
+    operatorPublic: t.partnerPublic,
+    partnerVerified: t.partnerVerified,
+    linkKind: t.linkKind,
+  };
 }
 
 /**
@@ -665,12 +690,39 @@ export function photoRightsOf(r: Record<string, unknown>): Record<string, PlaceP
     if (typeof u !== 'string') return;
     const g = rows[i] as Record<string, unknown> | null | undefined;
     if (!g || typeof g !== 'object') return;
+    // Снимок партнёра (1431): имя в подписи ведёт на его страницу на Ведаре
+    // (владелец 12.11). Страницы нет — ссылка на источник, как у остальных.
+    const partnerPage = typeof g.partner_slug === 'string'
+      ? operatorPagePath({ slug: g.partner_slug, is_public: g.partner_public === true })
+      : null;
     const one: PlacePhotoRights = {
       license: str(g.license),
       licenseUrl: str(g.license_url),
-      sourceUrl: str(g.source_url),
+      sourceUrl: partnerPage ?? str(g.source_url),
     };
     if (one.license || one.licenseUrl || one.sourceUrl) rights[u] = one;
   });
   return rights;
+}
+
+/**
+ * У места нет ни одного своего кадра: ни показываемого главного, ни кадра
+ * галереи, ни своего адреса в прежних полях. Только тогда — снимки туров.
+ */
+export function hasNoOwnPhoto(r: Record<string, unknown>): boolean {
+  const gallery = Array.isArray(r.gallery_urls) ? r.gallery_urls : [];
+  return !(Number(r.photo_count) > 0)
+    && gallery.length === 0
+    && !isOwnImageUrl(r.photo_url)
+    && ownImageUrls(r.images).length === 0;
+}
+
+/** Автор снимка тура по адресу кадра — подпись «Фото: <автор>». */
+export function tourPhotoCreditsOf(shots: readonly RouteTourPhoto[]): Record<string, string | null> {
+  return Object.fromEntries(shots.map((t) => [t.url, t.credit.name]));
+}
+
+/** Ссылка подписи снимка тура: страница партнёра или фотолента автора; лицензии нет. */
+export function tourPhotoRightsOf(shots: readonly RouteTourPhoto[]): Record<string, PlacePhotoRights> {
+  return Object.fromEntries(shots.map((t) => [t.url, { license: null, licenseUrl: null, sourceUrl: t.credit.href }]));
 }

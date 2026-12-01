@@ -9,6 +9,7 @@ import {
   ChevronRight, BarChart2, Filter, RefreshCw, List, Columns3,
 } from 'lucide-react';
 import { LeadsKanban, OPERATOR_COLUMNS } from '@/app/hub/admin/leads/_LeadsKanban';
+import { LeadOriginLine, type LeadOriginView } from '@/components/leads/LeadOriginLine';
 
 type View = 'list' | 'board';
 const VIEW_STORAGE_KEY = 'operator-leads-view';
@@ -29,6 +30,10 @@ interface Lead {
   budget_rub: number | null;
   desired_dates: string | null;
   proposal_id: string | null;
+  /** Откуда заявка — подпись сервера (lib/leads/origin); нет поля — строки нет. */
+  origin?: LeadOriginView | null;
+  /** Заявка без адресата, кабинетом не взята (14.11): имени и контактов в ответе нет. */
+  contact_hidden?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -36,7 +41,17 @@ interface Lead {
 interface LeadsResponse {
   leads: Lead[];
   total: number;
+  /** Открыт ли кабинету общий список заявок без адресата (GET /api/leads). */
+  unowned_pool?: 'open' | 'closed';
 }
+
+/**
+ * Что кабинет говорит, когда общий список заявок без адресата ему закрыт
+ * (14.11): такие заявки видят компании, которых Ведар допустил на витрину.
+ */
+export const UNOWNED_POOL_CLOSED_NOTE =
+  'Здесь только заявки, адресованные вашей компании. Заявки без адресата (подбор тура, планер) видят только компании, '
+  + 'которые Ведар показывает на витрине: в таких заявках имя и телефон человека. На витрину компанию ставит администратор Ведара.';
 
 // ── Хелперы ───────────────────────────────────────────────────────────────────
 
@@ -52,6 +67,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   qualified:        { label: 'Квалифицирован',   color: 'text-[var(--success)] bg-[var(--success)]/10' },
   converted:        { label: 'Конвертирован',    color: 'text-[var(--success)] bg-[var(--success)]/10' },
   lost:             { label: 'Потерян',          color: 'text-[var(--text-muted)] bg-[var(--bg-hover)]' },
+  cancelled:        { label: 'Отменена клиентом', color: 'text-[var(--text-muted)] bg-[var(--bg-hover)]' },
 };
 
 const FILTER_OPTIONS = [
@@ -99,8 +115,9 @@ function LeadRow({ lead, onProcess, processing }: LeadRowProps) {
     day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   });
 
-  const canProcess = ['new', 'contacted', 'qualified'].includes(lead.status);
-  const hasProposal = !!lead.proposal_id;
+  // Не взятую заявку без адресата разбирают и шлют предложение после взятия (14.11).
+  const canProcess = !lead.contact_hidden && ['new', 'contacted', 'qualified'].includes(lead.status);
+  const hasProposal = !lead.contact_hidden && !!lead.proposal_id;
 
   // Карточка — НЕ ссылка целиком: внутри неё живут кнопка AI-обработки и
   // ссылка на PDF, а <a> внутри <a> роняет гидратацию React и ведёт себя
@@ -120,10 +137,14 @@ function LeadRow({ lead, onProcess, processing }: LeadRowProps) {
         </div>
 
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--text-muted)]">
+          {lead.contact_hidden ? (
+            <span data-contact-hidden>Контакты — после взятия заявки</span>
+          ) : (
           <span className="flex items-center gap-1">
             <Phone className="w-3 h-3" />
             {lead.phone}
           </span>
+          )}
           {lead.route_title && (
             <span className="flex items-center gap-1">
               <ChevronRight className="w-3 h-3" />
@@ -140,6 +161,7 @@ function LeadRow({ lead, onProcess, processing }: LeadRowProps) {
             <Clock className="w-3 h-3" />
             {date}
           </span>
+          <LeadOriginLine origin={lead.origin} />
         </div>
 
         {lead.ai_summary && (
@@ -222,6 +244,11 @@ export default function LeadsClient() {
     { refreshInterval: 30000 }
   );
 
+  // Открыт ли кабинету общий список заявок без адресата. Спрашивается отдельно
+  // от списка: доска грузит колонки сама, а строка нужна в обоих видах.
+  const { data: poolState } = useSWR<LeadsResponse>('/api/leads?status=new&limit=1', fetcher);
+  const poolClosed = (data ?? poolState)?.unowned_pool === 'closed';
+
   const handleProcess = useCallback(async (leadId: string) => {
     setProcessingId(leadId);
     setNotification(null);
@@ -279,7 +306,7 @@ export default function LeadsClient() {
                 type="button"
                 onClick={() => setViewPersist('list')}
                 aria-pressed={view === 'list'}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 transition-colors ${
                   view === 'list' ? 'bg-[var(--accent)] text-[var(--bg-card)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
@@ -290,7 +317,7 @@ export default function LeadsClient() {
                 type="button"
                 onClick={() => setViewPersist('board')}
                 aria-pressed={view === 'board'}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 transition-colors ${
+                className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 transition-colors ${
                   view === 'board' ? 'bg-[var(--accent)] text-[var(--bg-card)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
@@ -308,6 +335,12 @@ export default function LeadsClient() {
             </button>
           </div>
         </div>
+
+        {poolClosed && (
+          <p data-unowned-pool-closed className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-3 text-sm leading-relaxed text-[var(--text-secondary)]">
+            {UNOWNED_POOL_CLOSED_NOTE}
+          </p>
+        )}
 
         {/* Доска: перетащите карточку — статус лида меняется (CRM фаза 2). */}
         {view === 'board' && (
@@ -358,7 +391,7 @@ export default function LeadsClient() {
             <button
               key={opt.value}
               onClick={() => setStatusFilter(opt.value)}
-              className={`px-3 py-1 rounded-full text-sm transition-colors ${
+              className={`min-h-[44px] px-3 rounded-full text-sm transition-colors inline-flex items-center ${
                 statusFilter === opt.value
                   ? 'bg-[var(--accent)] text-white'
                   : 'ds-btn text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

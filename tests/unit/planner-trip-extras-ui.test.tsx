@@ -116,6 +116,13 @@ function build() {
 const need = (key: string) => document.querySelector(`[data-need="${key}"]`) as HTMLButtonElement;
 
 describe('шаг 3: «Что ещё нужно»', () => {
+  it('уровень — подписан как жильё, не как бюджет: туры от него не зависят (#3199, раздел 4)', () => {
+    toStep3();
+    expect(screen.getByRole('radiogroup', { name: 'Уровень жилья' })).toBeTruthy();
+    expect(screen.queryByRole('radiogroup', { name: 'Бюджет' })).toBeNull();
+    expect(screen.queryByText('Бюджет')).toBeNull();
+  });
+
   it('три переключателя, трансфер — один на всю анкету', () => {
     render(<PlannerClient />);
     // На первом шаге галочки трансфера больше нет — она переехала на шаг 3.
@@ -168,7 +175,9 @@ describe('результат: настоящее, пустое, непровер
     expect(body.adults).toBe(2);
     expect(body.days).toEqual([
       { day: 1, type: 'arrival', zone: 'avachinsky', lodgingIncluded: null },
-      { day: 2, type: 'activity', zone: 'western', lodgingIncluded: true },
+      // Однодневный тур с проживанием: ночь после его единственного (и
+      // последнего) дня тур не покрывает — жильё на неё подбирается (Б32).
+      { day: 2, type: 'activity', zone: 'western', lodgingIncluded: false },
       { day: 3, type: 'departure', zone: 'avachinsky', lodgingIncluded: null },
     ]);
     expect(JSON.stringify(body)).not.toContain('астма');
@@ -205,16 +214,17 @@ describe('результат: настоящее, пустое, непровер
     expect(within(car).getByText('Все прокатчики').closest('a')?.getAttribute('href')).toBe('/car-rental');
     expect(car.textContent).not.toMatch(/за место|за человека|пока нет/);
 
-    // Смета на группу (#2304): ориентир подписан ориентиром у каждой строки и
-    // под итогом. Ночь прилёта в Авачинской зоне считается, ночь тура с
-    // включённым проживанием — нет; трансферы аэропорта — у прилетающего.
+    // Смета на группу (#2304): ночь прилёта в Авачинской зоне стоит; ночь
+    // после однодневного тура с проживанием — тоже (тур её не покрывает, Б32);
+    // трансферы аэропорта — у прилетающего. Цены у них нет: её называют хозяин
+    // жилья и перевозчик (14.11, «5 -1»); «ориентира по средним ценам» нет.
     const estimate = screen.getByTestId('price-estimate');
     expect(within(estimate).getByText(/Смета на группу · 2 чел\./)).toBeTruthy();
     expect(within(estimate).getByText('Проживание в Авачинской зоне')).toBeTruthy();
-    expect(within(estimate).getByText(/1 ночь × 2 чел\. · ориентир/)).toBeTruthy();
+    expect(within(estimate).getByText('Проживание в Западной зоне')).toBeTruthy();
+    expect(within(estimate).getAllByText(/^1 ночь — цену называет хозяин жилья$/)).toHaveLength(2);
     expect(within(estimate).getByText('Трансферы аэропорта')).toBeTruthy();
-    expect(within(estimate).queryByText(/Западной зоне/)).toBeNull();
-    expect(estimate.textContent).toMatch(/ориентир по средним ценам/);
+    expect(estimate.textContent).not.toMatch(/ориентир/i);
   });
 
   it('машина напрокат: никого с прайсом — честное «пока нет» без ссылок; не смогли проверить — словами', async () => {
@@ -228,6 +238,9 @@ describe('результат: настоящее, пустое, непровер
     expect(car.textContent).toMatch(/Доехать можно трансфером перевозчика/);
     expect(car.querySelector('a')).toBeNull();
     cleanup();
+    // Второй показ — как с нового устройства: черновик анкеты (lib/planner/form-draft)
+    // вернул бы «машину» отмеченной, и щелчок ниже её снял бы.
+    localStorage.clear();
 
     extrasReply = { ok: true, json: { success: true, data: { car: CAR_UNAVAILABLE } } };
     toStep3();
@@ -245,7 +258,8 @@ describe('результат: настоящее, пустое, непровер
     fireEvent.click(need('lodging'));
     build();
     const section = await screen.findByTestId('trip-extras');
-    await waitFor(() => expect(section.textContent).toMatch(/Не смогли проверить жильё и трансферы/));
+    // Что отмечено, секция не знает — «отмеченное», а не «жильё и трансферы» (14.11).
+    await waitFor(() => expect(section.textContent).toMatch(/Не смогли проверить отмеченное/));
     expect(section.textContent).not.toMatch(/на платформе нет/);
   });
 });

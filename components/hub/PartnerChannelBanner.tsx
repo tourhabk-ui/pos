@@ -19,6 +19,7 @@
  */
 import { useEffect, useState } from 'react';
 import { BellOff, ExternalLink, MessageCircle, X } from 'lucide-react';
+import { isPlaqueDismissed, rememberPlaqueDismissed, type ChannelPlaque } from '@/lib/hub/plaque-dismiss';
 
 interface Channel {
   reachable: boolean;
@@ -52,11 +53,15 @@ function readLinks(json: unknown): Links | null {
 const LINK_CLASS =
   'shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg text-xs font-medium transition-colors duration-200';
 
+// Скрытие помнит состояние плашки (lib/hub/plaque-dismiss): закрытая мягкая
+// подсказка не прячет предупреждение «не дойдут», а оно само — лишь до конца сессии.
+const DISMISS_KEY = 'vedar.partner-channel-banner.dismissed';
+
 export function PartnerChannelBanner() {
   const [channel, setChannel] = useState<Channel | null>(null);
   const [links, setLinks] = useState<Links | null>(null);
   const [linksFailed, setLinksFailed] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [hidden, setHidden] = useState<ChannelPlaque | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -77,54 +82,70 @@ export function PartnerChannelBanner() {
     return () => ctrl.abort();
   }, []);
 
+  const plaque: ChannelPlaque | null = channel && !channel.max ? (!channel.reachable ? 'none' : 'telegram') : null;
+  const dismissed = plaque !== null && (hidden === plaque || isPlaqueDismissed(DISMISS_KEY, plaque));
   if (!channel || channel.max || dismissed) return null;
-  const none = !channel.reachable;
+  const none = plaque === 'none';
+  // Сбой ссылки не заслоняет недоставку: без канала о ней сказано всегда.
+  const sentence = linksFailed
+    ? none
+      ? 'Не подключён ни MAX, ни Telegram — новые заявки и напоминания о задачах до вас не дойдут. Ссылка для подключения сейчас не выдаётся — попробуйте позже.'
+      : 'Ссылка для подключения сейчас не выдаётся — попробуйте позже.'
+    : none
+      ? 'Не подключён ни MAX, ни Telegram — новые заявки и напоминания о задачах до вас не дойдут. Ссылка действует 72 часа.'
+      : 'Заявки и напоминания приходят в Telegram без имён и телефонов клиентов: их платформа отправляет только в MAX. Откроется бот Ведара — нажмите «Старт». Ссылка действует 72 часа.';
+
+  function hide() {
+    if (!plaque) return;
+    setHidden(plaque);
+    rememberPlaqueDismissed(DISMISS_KEY, plaque, 'partner-channel-banner');
+  }
 
   return (
     <div
       role="status"
-      className={`mx-5 mt-5 flex items-start gap-3 flex-wrap sm:flex-nowrap rounded-lg border bg-[var(--bg-card)] px-4 py-3 ${none ? 'border-[var(--warning)]' : 'border-[var(--border)]'}`}
+      className={`mx-3 mt-3 min-w-0 max-w-full rounded-lg border bg-[var(--bg-card)] px-2 py-1 ${none ? 'border-[var(--warning)]' : 'border-[var(--border)]'}`}
     >
-      {none
-        ? <BellOff className="w-4 h-4 mt-0.5 text-[var(--warning)] shrink-0" />
-        : <MessageCircle className="w-4 h-4 mt-0.5 text-[var(--ocean)] shrink-0" />}
-      <div className="flex-1 min-w-[200px] space-y-1">
-        <p className="text-sm text-[var(--text-primary)]">
-          {none
-            ? 'Не подключён ни MAX, ни Telegram — новые заявки и напоминания о задачах до вас не дойдут.'
-            : 'Заявки и напоминания приходят в Telegram без имён и телефонов клиентов: их платформа отправляет только в MAX.'}
+      <div className="flex items-center gap-2 min-h-[44px] min-w-0">
+        {none
+          ? <BellOff className="w-4 h-4 text-[var(--warning)] shrink-0" />
+          : <MessageCircle className="w-4 h-4 text-[var(--ocean)] shrink-0" />}
+        {/* Предупреждение не режется в одну строку: на 390px последствие и
+            «нажмите Старт» оставались только в title, а наведения на телефоне нет. */}
+        <p
+          className={`flex-1 min-w-0 text-sm text-[var(--text-primary)] ${none ? 'break-words py-2' : 'truncate'}`}
+          title={none ? undefined : sentence}
+        >
+          {sentence}
         </p>
-        <p className="text-xs text-[var(--text-muted)]">
-          {linksFailed
-            ? 'Ссылка для подключения сейчас не выдаётся — попробуйте позже.'
-            : 'Откроется бот Ведара — нажмите «Старт», и чат подключится к карточке вашей компании. Ссылка действует 72 часа.'}
-        </p>
+        <button
+          type="button"
+          onClick={hide}
+          aria-label="Скрыть подсказку"
+          className="shrink-0 inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-lg text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] transition-colors duration-200"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
       {links && (
-        <a href={links.max} target="_blank" rel="noopener noreferrer" className={`${LINK_CLASS} ds-btn-primary`}>
-          Подключить MAX
-          <ExternalLink className="w-3 h-3" />
-        </a>
+        <div className="flex flex-wrap gap-2 min-w-0 pb-1">
+          <a href={links.max} target="_blank" rel="noopener noreferrer" className={`${LINK_CLASS} max-w-full ds-btn-primary`}>
+            Подключить MAX
+            <ExternalLink className="w-3 h-3" />
+          </a>
+          {!channel.telegram && (
+            <a
+              href={links.telegram}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${LINK_CLASS} max-w-full text-[var(--ocean)] hover:bg-[var(--bg-hover)]`}
+            >
+              Подключить Telegram
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
       )}
-      {links && !channel.telegram && (
-        <a
-          href={links.telegram}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`${LINK_CLASS} text-[var(--ocean)] hover:bg-[var(--bg-hover)]`}
-        >
-          Подключить Telegram
-          <ExternalLink className="w-3 h-3" />
-        </a>
-      )}
-      <button
-        type="button"
-        onClick={() => setDismissed(true)}
-        aria-label="Скрыть подсказку"
-        className="shrink-0 inline-flex items-center justify-center w-11 h-11 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] transition-colors duration-200"
-      >
-        <X className="w-4 h-4" />
-      </button>
     </div>
   );
 }

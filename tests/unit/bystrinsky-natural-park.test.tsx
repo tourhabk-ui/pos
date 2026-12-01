@@ -195,7 +195,9 @@ describe('справочник парков', () => {
     expect(document.body.textContent).toMatch(/Офис: село Эссо, улица Ленина, 8 — туристский информационный центр парка/);
     expect(document.body.textContent).toMatch(/ежедневно 9:00–18:00, перерыв 13:00–14:00/);
     expect(screen.getByRole('link', { name: 'visit@park-vulcany.ru' }).getAttribute('href')).toBe('mailto:visit@park-vulcany.ru');
-    expect(screen.getByRole('link', { name: /Госуслуги 41/ }).getAttribute('href')).toBe('https://gosuslugi41.ru/pgu/volcano_info.htm');
+    expect(screen.getByText(/Госуслуги 41/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Госуслуги 41/ })).toBeNull();
+    expect(document.body.innerHTML).not.toContain('volcano_info.htm');
     expect(descriptionVoice(park.description ?? '').voice).toBe('plain');
   });
 });
@@ -259,7 +261,8 @@ describe('статья «Природный парк „Быстринский�
 
   it('страница: главный кадр с автором и лицензией, лента дат, переходы', async () => {
     render(await ChronicleArticlePage({ params: Promise.resolve({ slug: SLUG }) }));
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Природный парк «Быстринский»');
+    // H1 летописи объекта с парком — с хвостом (Сыщик 21.11, T4).
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Природный парк «Быстринский»: история и летопись');
     const img = screen.getByRole('img', { name: article.hero!.alt });
     expect(img.getAttribute('src')).toContain('/api/images/s3/photos/bystrinsky/oleni.jpg');
     const figure = img.closest('figure')!;

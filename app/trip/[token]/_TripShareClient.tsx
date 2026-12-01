@@ -12,7 +12,18 @@ import { useMyReferralCode } from '@/hooks/useMyReferralCode';
 import { withReferral } from '@/lib/referral/link';
 import { tourPath } from '@/lib/tours/tour-url';
 import { dayPriceLine } from '@/lib/planner/day-price';
+import { ruCalendarDate } from '@/lib/trips/trip-dates';
 import { OfflineSave } from './_OfflineSave';
+import { maxShareUrl, telegramShareUrl } from '@/lib/trips/share-links';
+import { PlanKindOffers, PlanTourRule } from '@/components/plans/PlanKindOffers';
+import { dayAvailabilityLine, type TripDayAvailability } from '@/lib/trips/day-availability';
+// Подпись зоны — общим словарём (#3199): свой давал «Мильковская» западной
+// зоне и «Тигильская» северной — округа, которые база относит к другим зонам.
+import { zoneName } from '@/lib/planner/zone-style';
+import { dayCardWarning, runLabel, safetyBlock, shortWeatherLine, tourRuns } from '@/lib/planner/day-card-view';
+import { planHeaderStatus } from '@/lib/safety/place-zones';
+import { SafetyBlock } from '@/components/planner/SafetyBlock';
+import { TripToday } from '@/components/planner/TripToday';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -28,7 +39,15 @@ interface DayPlan {
   /** Тур дня от движка — цена с единицей (lib/planner/day-price, #2304). */
   realPrice?: number;
   priceMissing?: string;
-  realTour?: { priceUnit?: string; priceLabel?: string };
+  realTour?: { tourId?: string; priceUnit?: string; priceLabel?: string };
+  /** Самостоятельный день из БД мест — ссылка на карточку места (21.11). */
+  placeHref?: string;
+  /**
+   * Предупреждения дня от движка: закрытие парка, «только с гидом», МЧС,
+   * лимит парка. До пруфа с прода 06.11 страница их не показывала вовсе, и
+   * то, что агент знал и говорил, человек на странице плана не видел.
+   */
+  dayWarnings?: string[];
 }
 
 /** Тур к дню — прикладывает share-API (top_tours по activityType). */
@@ -41,11 +60,15 @@ interface ShareTour {
   /** partners.slug / partners.is_public — страница оператора; закрыта или без адреса — имя текстом (13.10). */
   operator_slug?: string | null;
   operator_public?: boolean | null;
+  /** Сколько туров вида всего (подбор по виду, правило 1в); у тура черновика нет. */
+  offers_of_kind?: number;
 }
 
 export interface Trip {
   /** trip — опубликованная поездка из /planner; draft — черновик плана Кузьмича или MCP (#2225). */
   source?: 'trip' | 'draft';
+  /** Откуда черновик: чат, MCP, группа или личный кабинет (замена дня, #3394). */
+  draft_surface?: 'chat' | 'mcp' | 'group' | 'cabinet';
   /** Только у черновика: до какого момента ссылка открывается онлайн (ISO). */
   expires_at?: string;
   id: string;
@@ -59,49 +82,39 @@ export interface Trip {
   top_tours?: Record<string, ShareTour>;
   /** Только у черновика: тур, который поставил в день сам план (номер дня → тур). */
   day_tours?: Record<string, ShareTour>;
-  /** Доступность на дату дня: day → {date, remaining} (share-API, B-4). */
-  availability?: Record<string, { date: string; remaining: number }>;
+  /** Места тура на дату дня: четыре исхода (lib/trips/day-availability, share-API). */
+  availability?: Record<string, TripDayAvailability>;
   /** Прогноз на дату дня (Open-Meteo, горизонт 16 суток; B-5). */
   weather?: Record<string, { date: string; tempMin: number; tempMax: number; windKmh: number; precipMm: number; description: string; bad: boolean }>;
-  /** Запасные туры дня при непогоде (contingency_rules операторов; B-5). */
-  plan_b?: Record<string, Array<{ tour_id: string; slug?: string | null; title: string }>>;
+  /** Запасные туры дня при непогоде (contingency_rules операторов; B-5). Город — place_href, без тура. */
+  plan_b?: Record<string, Array<{ tour_id?: string | null; slug?: string | null; title: string; place_href?: string | null }>>;
+  /** Сводка МЧС и прочие строки блока «Безопасность и разрешения», не про форму плана. */
+  safety_notes?: Array<{ type: string; severity: string; message: string }>;
 }
 
-/** «12.08» из YYYY-MM-DD — для строки доступности. */
-function shortDate(iso: string): string {
-  const [, m, d] = iso.split('-');
-  return `${d}.${m}`;
-}
 
 /** Статус дня из safety-слоя платформы (fail-soft: нет данных — блока нет). */
-function useDayStatus(): { title: string | null; hasAlert: boolean } | null {
+function useDayStatus(planZones: readonly string[]): { title: string | null; hasAlert: boolean } | null {
   const [status, setStatus] = useState<{ title: string | null; hasAlert: boolean } | null>(null);
+  const zonesKey = planZones.join(',');
   useEffect(() => {
     const ctrl = new AbortController();
     fetch('/api/public/safety-status', { signal: ctrl.signal })
       .then(r => (r.ok ? r.json() : null))
       .then((d: unknown) => {
-        const data = (d as { data?: { topTitle?: unknown; hasAlert?: unknown; unavailable?: unknown } } | null)?.data;
-        if (!data) return;
-        // Источник недоступен — статуса дня нет (fail-soft), а не «спокойно».
-        if (data.unavailable === true) return;
-        setStatus({
-          title: typeof data.topTitle === 'string' ? data.topTitle : null,
-          hasAlert: data.hasAlert === true,
-        });
+        // Сводка — только о зонах плана (слово владельца 22.11), по районам,
+        // которые записала лента; тревога в крае без совпадения остаётся
+        // тревогой, а не зелёной галочкой (ревью #3690). Источник
+        // недоступен — статуса дня нет (fail-soft), а не «спокойно».
+        const next = planHeaderStatus(d, zonesKey ? zonesKey.split(',') : []);
+        if (next) setStatus(next);
       })
       .catch(() => { /* нет данных — нет блока */ });
     return () => ctrl.abort();
-  }, []);
+  }, [zonesKey]);
   return status;
 }
 
-const ZONE_LABELS: Record<string, string> = {
-  avachinsky: 'Авачинская',
-  western: 'Мильковская',
-  eastern: 'Карагинская',
-  northern: 'Тигильская',
-};
 
 const ZONE_COLORS: Record<string, string> = {
   avachinsky: 'var(--accent)',
@@ -119,7 +132,7 @@ const TRANSPORT_LABELS: Record<string, string> = {
 
 export function TripShareClient({ trip, token }: { trip: Trip; token: string }) {
   const [copied, setCopied] = useState(false);
-  const dayStatus = useDayStatus();
+  const dayStatus = useDayStatus([...new Set(trip.days.map((d) => d.zone).filter((z): z is string => typeof z === 'string' && z.length > 0))].sort());
 
   // Регистрация МЧС из плана (C-7): маршрут и даты уже в плане — несём их в
   // /register предзаполнением. В query только название, дни и даты; ПД (имена,
@@ -152,6 +165,7 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
   const myCode = useMyReferralCode();
   const shareUrl = withReferral(rawShareUrl, myCode);
   const shareText = `${trip.title} — маршрут по Камчатке на ${trip.days.length} дней`;
+  const runs = tourRuns(trip.days);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(shareUrl);
@@ -159,9 +173,11 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`;
+  const tgUrl = telegramShareUrl(shareUrl, shareText);
+  const maxUrl = maxShareUrl(shareUrl, shareText);
+  // Календарные дни без перевода в пояс браузера (lib/trips/trip-dates, 07.11).
   const dateRange = trip.arrival_date && trip.departure_date
-    ? `${trip.arrival_date} – ${trip.departure_date}` : null;
+    ? `${ruCalendarDate(trip.arrival_date)} – ${ruCalendarDate(trip.departure_date)}` : null;
   const isDraft = trip.source === 'draft';
   const expiresLabel = (() => {
     if (!trip.expires_at) return null;
@@ -199,10 +215,16 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
           {/* Черновик из чата (#2225): откуда план, сколько живёт ссылка и где
               его менять — словами, чтобы ссылка через неделю не стала сюрпризом. */}
           {isDraft && (
-            <p className="mt-3 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              План собран в чате с Кузьмичом или ассистентом.
+            <p className="mt-3 text-sm" style={{ color: 'var(--text-secondary)' }} data-testid="draft-origin">
+              {trip.draft_surface === 'cabinet'
+                // Замена дня из личного кабинета (#3394): про чат здесь неправда —
+                // черновик собран кнопкой на странице сохранённой поездки.
+                ? 'Черновик собран из вашей сохранённой поездки: один день заменён. Сама поездка в «Моих маршрутах» не изменилась.'
+                : 'План собран в чате с Кузьмичом или ассистентом.'}
               {expiresLabel ? ` Ссылка открывается до ${expiresLabel}.` : ' Ссылка открывается 7 дней.'}
-              {' '}Изменить план — попросите в том же чате; страница покажет свежую версию.
+              {trip.draft_surface === 'cabinet'
+                ? ' Это не бронь: места в турах подтверждает оператор.'
+                : ' Изменить план — попросите в том же чате; страница покажет свежую версию.'}
             </p>
           )}
           {dayStatus && (
@@ -211,10 +233,20 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
               {dayStatus.hasAlert
                 ? <ShieldAlert className="w-4 h-4 flex-none" />
                 : <ShieldCheck className="w-4 h-4 flex-none" />}
-              <span>{dayStatus.hasAlert && dayStatus.title ? dayStatus.title : 'На Камчатке спокойно — данные safety-мониторинга платформы'}</span>
+              <span>{dayStatus.title ?? 'На Камчатке спокойно — данные safety-мониторинга платформы'}</span>
             </div>
           )}
         </div>
+
+        {/* В поездке (фича 4): сегодня/завтра — прогноз и запасные туры из share-API, предупреждения дня. */}
+        <TripToday arrival={trip.arrival_date} zoneLabel={zoneName} days={trip.days.map((d) => {
+          const w = trip.weather?.[String(d.day)];
+          return {
+            day: d.day, title: d.title, zone: d.zone, dayWarnings: d.dayWarnings,
+            weather: w ? { tempMin: w.tempMin, tempMax: w.tempMax, description: w.description, windKmh: w.windKmh, precipMm: w.precipMm, bad: w.bad } : null,
+            planB: (trip.plan_b?.[String(d.day)] ?? []).map((t) => t.title),
+          };
+        })} />
 
         {mapMarkers.length > 0 && (
           <div id="trip-map" className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)', scrollMarginTop: 72 }}>
@@ -307,7 +339,7 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
               onClick={() => funnelBeacon('plan_sent_to_telegram', token)}>
               <ExternalLink className="w-4 h-4" />Telegram
             </a>
-            <a href="https://max.ru/id4101147649_bot" target="_blank" rel="noopener noreferrer"
+            <a href={maxUrl} target="_blank" rel="noopener noreferrer"
               className="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium"
               style={{ background: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 25%, transparent)' }}>
               <ExternalLink className="w-4 h-4" />MAX
@@ -316,7 +348,13 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
         </div>
 
         <div className="space-y-3">
+          {/* Туры, подобранные по виду, выбраны правилом 1в — оно названо (§0). */}
+          {Object.keys(trip.top_tours ?? {}).length > 0 && <PlanTourRule />}
           {trip.days.map((day) => {
+            // Многодневный тур — одним блоком «Дни 1–5» (21.11).
+            const run = runs.get(day.day);
+            if (run && run.first !== day.day) return null;
+            const cardWarning = dayCardWarning(day);
             const transport = trip.transport_by_day?.[String(day.day)] || day.defaultTransport;
             const zoneColor = ZONE_COLORS[day.zone] || 'var(--text-secondary)';
             // Цена — с единицей, как в каталоге: тур «за группу» не читается
@@ -336,12 +374,15 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
                     </div>
                     <div>
                       <div className="font-medium text-sm mb-1" style={{ color: 'var(--text-primary)' }}>
-                        {day.title}
+                        {run && <span className="mr-1.5 text-xs font-semibold" style={{ color: 'var(--accent)' }}>{runLabel(run)}:</span>}
+                        {day.placeHref && /^(https:\/\/[^/]+)?\/places\//.test(day.placeHref)
+                          ? <a href={day.placeHref} className="underline" style={{ color: 'var(--ocean)' }} data-trip-place-link>{day.title}</a>
+                          : day.title}
                       </div>
                       <div className="flex flex-wrap gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
                         <span className="px-2 py-0.5 rounded-full"
                           style={{ background: `${zoneColor}20`, color: zoneColor }}>
-                          {ZONE_LABELS[day.zone] || day.zone}
+                          {zoneName(day.zone)}
                         </span>
                         {transport && (
                           <span className="px-2 py-0.5 rounded-full" style={{ background: 'var(--bg-hover)' }}>
@@ -378,33 +419,52 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
                     которые «plan brilliantly; do not book». Дата дня уходит
                     в ?date= — форма брони подхватит её сама (B-3), а строка
                     мест — честная занятость на эту дату (B-4). */}
+                {/* Предупреждения дня — первыми под заголовком: закрытие парка,
+                    «только с гидом», МЧС (пруф с прода 06.11). */}
+                {/* С 21.11: на дне — одна строка и только о месте его программы;
+                    всё остальное — в блоке «Безопасность и разрешения» ниже. */}
+                {cardWarning && (
+                  <p className="mt-3 flex items-start gap-1.5 text-xs" style={{ color: 'var(--text-primary)' }} aria-label={`Важно в день ${day.day}`}>
+                    <ShieldAlert className="w-3.5 h-3.5 flex-none mt-0.5" style={{ color: 'var(--warning)' }} aria-hidden="true" />
+                    <span>{cardWarning}</span>
+                  </p>
+                )}
                 {tour && (() => {
                   const avail = trip.availability?.[String(day.day)];
-                  const href = avail
-                    ? `${tourPath(tour)}?date=${avail.date}`
+                  const view = avail ? dayAvailabilityLine(avail) : null;
+                  const href = view?.ctaDate
+                    ? `${tourPath(tour)}?date=${view.ctaDate}`
                     : tourPath(tour);
+                  const toneColor = view?.tone === 'ok' ? 'var(--success)' : view?.tone === 'warn' ? 'var(--warning)' : 'var(--text-muted)';
                   return (
                     <div className="relative mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-md transition-colors"
                       style={{ background: 'var(--bg-hover)', border: '1px solid var(--border)' }}>
                       {/* Ссылка на тур — слоем, имя оператора — своей ссылкой поверх (13.10). */}
-                      <Link href={href} className="absolute inset-0 z-[1] rounded-md" aria-label={`${tour.title}: оставить заявку`} />
+                      <Link href={href} className="absolute inset-0 z-[1] rounded-md" aria-label={`${tour.title}: ${view?.cta ?? 'оставить заявку'}`} />
                       <div className="relative z-[2] pointer-events-none min-w-0">
                         <div className="text-xs font-medium truncate" style={{ color: 'var(--text-primary)' }}>{tour.title}</div>
                         <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                           <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto" />
-                          {avail && (
-                            <span style={{ color: 'var(--success)' }}>
-                              {' '}· на {shortDate(avail.date)} — {avail.remaining} {avail.remaining === 1 ? 'место' : avail.remaining < 5 ? 'места' : 'мест'}
+                          {view && (
+                            <span style={{ color: toneColor }}>
+                              {' '}· {view.text}
                             </span>
                           )}
                         </div>
                       </div>
                       <span className="relative z-[2] pointer-events-none text-xs font-semibold whitespace-nowrap flex-none" style={{ color: 'var(--accent)' }}>
-                        от {Number(tour.base_price).toLocaleString('ru-RU')} ₽ · оставить заявку
+                        от {Number(tour.base_price).toLocaleString('ru-RU')} ₽ · {view?.cta ?? 'оставить заявку'}
                       </span>
                     </div>
                   );
                 })()}
+                {/* Тур по виду выбран правилом 1в из нескольких продавцов —
+                    строка «ещё N» ведёт в каталог (ревью 29.10). */}
+                {tour && !trip.day_tours?.[String(day.day)] && (
+                  <div className="mt-2">
+                    <PlanKindOffers activityType={day.activityType} offers={tour.offers_of_kind} />
+                  </div>
+                )}
                 {/* Погода на дату дня (B-5): прогноз Open-Meteo по координатам
                     дня; плохая (ветер/осадки) подсвечивается warning-цветом. */}
                 {(() => {
@@ -414,16 +474,19 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
                   return (
                     <div className="mt-2 space-y-1.5">
                       <div className="text-xs" style={{ color: w.bad ? 'var(--warning)' : 'var(--text-muted)' }}>
-                        Прогноз на {shortDate(w.date)}: {w.tempMin}…{w.tempMax} °C · ветер {w.windKmh} км/ч
-                        {w.precipMm > 0 ? ` · осадки ${w.precipMm} мм` : ''} · {w.description}
+                        {/* Коротко, как в тексте плана (слово владельца 22.11). */}
+                        {shortWeatherLine(w.tempMin, w.tempMax, w.description) ?? ''}
                       </div>
                       {alts && alts.length > 0 && (
                         <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                           План Б при непогоде:{' '}
                           {alts.map((a, i) => (
-                            <span key={a.tour_id}>
+                            <span key={a.place_href ?? a.tour_id ?? String(i)}>
                               {i > 0 && ' · '}
-                              <Link href={tourPath({ id: a.tour_id, slug: a.slug })} style={{ color: 'var(--ocean)' }}>
+                              <Link
+                                href={a.place_href || (a.tour_id ? tourPath({ id: a.tour_id, slug: a.slug }) : '/places')}
+                                style={{ color: 'var(--ocean)' }}
+                              >
                                 {a.title}
                               </Link>
                             </span>
@@ -436,6 +499,7 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
               </div>
             );
           })}
+          <SafetyBlock items={safetyBlock(trip.days, trip.safety_notes ?? [])} />
         </div>
 
         <div className="rounded-lg p-6 text-center space-y-3"

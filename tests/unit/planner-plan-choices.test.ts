@@ -20,6 +20,9 @@
  * 13.10 с местами, карточка лида по-прежнему читает.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// Планер — только после входа (14.11, «6-3»): здесь проверяется сам роут,
+// вход держит tests/unit/planner-login-gate.test.tsx.
+vi.mock('@/lib/planner/require-session', () => ({ plannerSession: vi.fn(async () => ({ userId: 'u-planner' })) }));
 import type { NextRequest } from 'next/server';
 
 const poolQueryMock = vi.fn();
@@ -86,19 +89,20 @@ describe('цена стоянки на группу — правилом бро�
   });
 });
 
-describe('ночь дома у местного — жильё не подбирается (то же правило, что у сметы)', () => {
+describe('ночь дома у местного — жильё предлагается, смета его не считает', () => {
+  // День в Восточной зоне — ночь вне дома. Не день переезда: его ночь с
+  // 07.11 считается в зоне следующего дня (nightZoneOf, E11).
   const plan: ExtrasDay[] = [
     { day: 1, type: 'arrival', zone: 'avachinsky' },
-    { day: 2, type: 'travel', zone: 'eastern' },
+    { day: 2, type: 'activity', zone: 'eastern' },
     { day: 3, type: 'activity', zone: 'avachinsky' },
     { day: 4, type: 'departure', zone: 'avachinsky' },
   ];
 
-  it('приезжему — все ночи; местному — только вне дома', () => {
-    expect(lodgingStays(plan, '2030-08-03', '2030-08-06').stays.map((s) => s.zone)).toEqual(['avachinsky', 'eastern', 'avachinsky']);
-    expect(lodgingStays(plan, '2030-08-03', '2030-08-06', 'local').stays).toEqual([
-      { zone: 'eastern', checkIn: '2030-08-04', checkOut: '2030-08-05', nights: 1 },
-    ]);
+  it('приезжему и местному — все ночи поездки, включая Авачинскую зону', () => {
+    const zones = ['avachinsky', 'eastern', 'avachinsky'];
+    expect(lodgingStays(plan, '2030-08-03', '2030-08-06').stays.map((s) => s.zone)).toEqual(zones);
+    expect(lodgingStays(plan, '2030-08-03', '2030-08-06', 'local').stays.map((s) => s.zone)).toEqual(zones);
   });
 
   it('роут передаёт «откуда едут» и состав группы', async () => {
@@ -118,7 +122,7 @@ describe('ночь дома у местного — жильё не подбир
       return (await res.json() as { data: { lodging: { stays: unknown[] } } }).data.lodging.stays.length;
     };
     expect(await call()).toBe(3);
-    expect(await call('local')).toBe(1);
+    expect(await call('local')).toBe(3);
   });
 });
 
@@ -140,27 +144,39 @@ const line = (e: ReturnType<typeof estimateGroup>, label: RegExp) => {
   return l && { ...l, basis: l.basis.replace(/\s/g, ' ') };
 };
 
-describe('смета: выбранное — пунктом плана вместо ориентира', () => {
-  it('ночи выбранной стоянки выходят из ориентира, стоянка — строкой с ценой предложения', () => {
+describe('смета: выбранное — пунктом плана с ценой предложения', () => {
+  it('ночи выбранной стоянки выходят из строки проживания, стоянка — строкой с ценой предложения', () => {
     const before = estimateGroup(DAYS, PROFILE);
-    // comfort, Авачинская: 7 000 ₽ ×0.8…×1.2 на человека за ночь; 3 ночи × 2 чел.
-    expect(line(before, /Проживание в Авачинской/)?.total).toEqual([33600, 50400]);
+    // Цены ночи по зоне нет (14.11, «5 -1»): строка называет ночи и кто назовёт цену.
+    expect(line(before, /Проживание в Авачинской/)).toMatchObject({ basis: '3 ночи — цену называет хозяин жилья', total: null });
 
     const e = estimateGroup(DAYS, PROFILE, choices({ stays: [STAY] }));
-    expect(line(e, /Проживание в Авачинской/)).toMatchObject({ basis: '1 ночь × 2 чел.', total: [11200, 16800] });
+    expect(line(e, /Проживание в Авачинской/)).toMatchObject({ basis: '1 ночь — цену называет хозяин жилья', total: null });
     expect(line(e, /Жильё «Гостиница»/)).toMatchObject({
       label: 'Жильё «Гостиница», 03.08–05.08', basis: '2 ночи × 1 номер «Стандарт»', total: [20000, 20000], source: 'offer',
     });
     expect(e.fromOffers).toEqual([20000, 20000]);
-    expect([e.fromTours[0] + e.fromOffers[0] + e.fromEstimates[0], e.fromTours[1] + e.fromOffers[1] + e.fromEstimates[1]]).toEqual(e.total);
+    // Итог — только цены с источником: туров здесь нет, стоянка — 20 000 ₽.
+    expect([e.fromTours[0] + e.fromOffers[0], e.fromTours[1] + e.fromOffers[1]]).toEqual(e.total);
+    expect(e.total).toEqual([20000, 20000]);
+  });
+
+  it('местный: авачинские ночи сами в сумму не входят, выбранный вариант входит', () => {
+    const local: EstimateProfile = { ...PROFILE, tripOrigin: 'local' };
+    const plain = estimateGroup(DAYS, local);
+    expect(plain.lines.filter((l) => l.kind === 'lodging')).toEqual([]);
+    expect(plain.total).toEqual([0, 0]);
+    const chosen = estimateGroup(DAYS, local, choices({ stays: [STAY] }));
+    expect(line(chosen, /Жильё «Гостиница»/)).toMatchObject({ total: [20000, 20000], source: 'offer' });
+    expect(chosen.total).toEqual([20000, 20000]);
   });
 
   it('стоянка в другой зоне чужих ночей не вынимает; без даты прилёта выбранное не ставится вовсе', () => {
     const western = estimateGroup(DAYS, PROFILE, choices({ stays: [{ ...STAY, zone: 'western' }] }));
-    expect(line(western, /Проживание в Авачинской/)?.total).toEqual([33600, 50400]);
+    expect(line(western, /Проживание в Авачинской/)?.basis).toBe('3 ночи — цену называет хозяин жилья');
     const noDate = estimateGroup(DAYS, { ...PROFILE, arrivalDate: null }, choices({ stays: [STAY] }));
     expect(line(noDate, /Жильё/)).toBeUndefined();
-    expect(line(noDate, /Проживание в Авачинской/)?.total).toEqual([33600, 50400]);
+    expect(line(noDate, /Проживание в Авачинской/)?.basis).toBe('3 ночи — цену называет хозяин жилья');
   });
 
   it('группа не помещается или цены нет — строка без суммы, в итог не входит, причина названа', () => {
@@ -171,12 +187,12 @@ describe('смета: выбранное — пунктом плана вмес�
     expect(line(unknown, /Жильё/)?.note).toMatch(/не посчитали/);
   });
 
-  it('трансфер — ориентир аэропорта на группу; мест «× цена места» в смете нет', () => {
+  it('трансфер аэропорта — строкой без суммы; мест «× цена места» в смете нет', () => {
     // Снимок, сохранённый до 13.10, ещё несёт поездку с местами: смета её не
     // читает — машину заказывают целиком, и цены до заявки нет.
     const legacy = { stays: [], transfers: [{ tripId: 't1', date: '2030-08-03', from: 'Аэропорт Елизово', to: 'Паратунка', seats: 2, pricePerSeat: 1500, carrier: 'Перевозчик' }] } as unknown as PlanChoices;
     for (const e of [estimateGroup(DAYS, PROFILE), estimateGroup(DAYS, PROFILE, legacy)]) {
-      expect(line(e, /Трансферы аэропорта/)).toMatchObject({ basis: '2 500–5 000 ₽ × 2 чел.', total: [5000, 10000], source: 'estimate' });
+      expect(line(e, /Трансферы аэропорта/)).toMatchObject({ basis: 'цену называет перевозчик', total: null, source: 'open' });
       expect(e.lines.some((l) => /\d мест|за место/.test(l.basis) || l.source === 'offer')).toBe(false);
     }
     expect(estimateGroup(DAYS, PROFILE, legacy).total).toEqual(estimateGroup(DAYS, PROFILE).total);

@@ -13,14 +13,22 @@
  * Ответ называет, кому заявка дошла: хозяину, оператору платформы или никому
  * (lib/stay/stay-request — три исхода). Запись и доставка — общий путь с
  * MCP-инструментом create_stay_request (lib/stay/stay-request-service).
+ *
+ * Принятая заявка получает ключ статуса (1238, дверь `stay-request-form`):
+ * в ответе — страница заявки, где идёт переписка с хозяином, и ссылка
+ * подключить MAX, чтобы ответы хозяина приходили туда (1349). Ключ — только
+ * в ответе этому браузеру; на отказе ключ не выдаётся.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { checkStayDates, submitStayRequest } from '@/lib/stay/stay-request-service';
+import { busyWithin, guestBusyText } from '@/lib/stay/busy-dates';
+import { issueRequestKey, requestPageLinks, STAY_FORM_KEY_NAME } from '@/lib/mcp/request-status';
 
 export const dynamic = 'force-dynamic';
 
@@ -79,8 +87,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     comment: d.comment || null,
     consent,
     door: 'form',
+    isSelf: isSelfVisit(req.headers.get('cookie')),
   });
   if (!r.ok) {
+    if (r.reason === 'busy') {
+      // 409: даты закрыты словом хозяина — форма показывает их и просит другие.
+      return NextResponse.json({
+        success: false,
+        error: guestBusyText(busyWithin(r.busyDates, d.check_in, d.check_out)),
+        field: 'check_in',
+        data: { busyDates: r.busyDates },
+      }, { status: 409 });
+    }
     return r.reason === 'not_accepting'
       ? fail('У этого объекта заявка через форму не принимается', 404)
       : fail('Не удалось принять заявку. Позвоните владельцу по телефону на карточке.', 503);
@@ -93,5 +111,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       data: { delivered },
     }, { status: 502 });
   }
-  return NextResponse.json({ success: true, data: { delivered } });
+  // Страница заявки с перепиской и ссылка подключить MAX (1349). Ключ — только
+  // этому ответу: в базе его хеш. Не выдался — заявка всё равно принята, и
+  // форма говорит, что переписки на сайте не будет (§4.0).
+  // Каждая отправка формы — новая заявка (склейки у жилья нет): ключ открывает переписку.
+  const key = await issueRequestKey({ stayRequestId: r.requestId }, STAY_FORM_KEY_NAME, { opensChat: true });
+  return NextResponse.json({ success: true, data: { delivered, ...requestPageLinks(key) } });
 }

@@ -12,6 +12,8 @@
  * запросы (q) кэш обходят — неограниченное множество ключей загрязняло бы кэш.
  */
 
+import { searchTerms } from '@/lib/search/query-words';
+import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
 import { unstable_cache } from 'next/cache';
 import { z } from 'zod';
 import { query } from '@/lib/database';
@@ -23,10 +25,40 @@ import { shownPhotoSql } from '@/lib/images/origin';
 // что перепись рассказывала владельцу про градиент.
 import { cardImage } from '@/lib/routes/card-image';
 import { placeOnLiveRouteSql } from '@/lib/places/on-route';
+import { loadPlaceTourCounts } from '@/lib/places/place-tours';
+import { loadRouteCardTourPhotos } from '@/lib/routes/tour-photos';
+import { loadPlaceCardTourPhotos } from '@/lib/places/tour-photos';
+import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
+import type { PhotoCredit } from '@/lib/media/author-credit';
 import { stripFillerLead } from '@/lib/text/filler-lead';
 import { arkUrlSlugSql } from '@/lib/routes/url-slug';
 import { PLACE_TYPE_PARAM } from '@/lib/routes/place-type-param';
+import { publicSourceUrl } from '@/lib/text/source-attribution';
+import {
+  routeTourPriceFromSql,
+  routeTourPriceLateralSql,
+  routeTourPriceOf,
+  type RouteTourPrice,
+} from '@/lib/routes/route-tour-price';
+import { difficultyCode, DIFFICULTY_FILTER_SPELLINGS } from '@/lib/routes/difficulty-scale';
 
+/**
+ * Сложность записи каталога одним выражением — для выборки и для фильтра
+ * (22.11). Сначала колонка маршрута (её правят миграции: 1493 — Ключевская
+ * «экстремальный»), затем payload. Скаляром, а не соединением: то же условие
+ * стоит в запросе счёта, где маршрут не присоединён.
+ */
+export function routeDifficultySql(a: string): string {
+  return `COALESCE((SELECT NULLIF(btrim(kd.difficulty), '') FROM kamchatka_routes kd
+                     WHERE ${a}.kind = 'route' AND (kd.id = ${a}.id OR kd.ark_id = ${a}.id) LIMIT 1),
+                   ${a}.payload->>'difficulty')`;
+}
+
+/** Число из базы — только положительное: 0 и мусор у дистанции — «не записано», а не «0 км». */
+function positiveOrNull(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
 /** Определение опасностей на основе данных точки/маршрута. */
 function resolveHazards(row: Record<string, unknown>): string[] {
@@ -115,6 +147,12 @@ export const CatalogQuerySchema = z.object({
   // (снятый трек → набросок → линия не проверена → линии нет), и лишь внутри
   // рода — полнота карточки. Заведена 19.09 по жалобе владельца, см.
   // LINE_RANK в lib/map/line-standard.ts.
+  //
+  // Цена маршрута — самая низкая цена его тура за человека (слово владельца
+  // 18.11 «1», lib/routes/route-tour-price). До 17.11 сортировка и фильтр
+  // брали payload.price_from — число со статьи-источника без тура за ним.
+  // Маршрут без тура с ценой в сортировке по цене — в конце, фильтр по цене
+  // его не пропускает. У места цены нет вовсе (§9).
   sort:          z.enum(['title', 'recent', 'price_asc', 'price_desc', 'recommended', 'navigable']).default('title'),
   difficulty:    z.enum(['easy', 'medium', 'hard']).optional(),
   price_min:     z.coerce.number().min(0).optional(),
@@ -136,8 +174,30 @@ export const CatalogQuerySchema = z.object({
 
 export type CatalogFilters = z.infer<typeof CatalogQuerySchema>;
 
+/**
+ * Отбор, которого нет в публичной схеме запроса (`CatalogQuerySchema`): его
+ * не задать параметром адреса каталога, только вызовом из кода.
+ *
+ * `placeIds` — только эти места, по `places.id`, и в том же порядке, в каком
+ * они названы. Сравнение не с id VIEW: у места он равен `places.ark_id`, а
+ * миграции и карточки места знают его по `places.id`. Видимость и слитость —
+ * те же, что у всего каталога: скрытое или слитое место не вернётся.
+ * Первый потребитель — ленты «Исследовать» на главной (lib/home/explore-pinned).
+ */
+export interface CatalogInternal {
+  placeIds?: readonly string[];
+}
+
 export interface CatalogItem {
   imageUrl?: string;
+  /**
+   * Подпись автора обложки, когда обложка — снимок тура по этому маршруту
+   * (21.11, lib/routes/tour-photos): имя и ссылка на страницу партнёра или
+   * фотоленту. Нет — обложка своя, точки пути или её нет.
+   */
+  photoCredit?: PhotoCredit | null;
+  /** alt обложки-снимка тура — место, к которому идёт тур. */
+  photoAlt?: string | null;
   id: string;
   /** Ключ дедупликации (route_dedupe_key), НЕ адрес — адрес в urlSlug. */
   slug: string;
@@ -153,10 +213,29 @@ export interface CatalogItem {
   lng: number | null;
   sourceUrl: string | null;
   sourceName: string | null;
-  priceFrom: number | null;
+  /**
+   * Цена маршрута — самая низкая цена его тура за человека и число таких
+   * туров (lib/routes/route-tour-price). null — тура с такой ценой нет или
+   * это место.
+   */
+  tourPrice: RouteTourPrice | null;
+  /**
+   * Сколько туров витрины идут к месту — тем же отбором, что блок «Туры к
+   * этому месту» на его странице (lib/places/place-tours). 0 — туров нет;
+   * null — не место или число не прочиталось (плитка тогда молчит о турах).
+   */
+  placeTours: number | null;
   season: string | null;
   difficulty: string | null;
   durationDays: number | null;
+  /**
+   * Цифры маршрута для карточки каталога (22.11) — из kamchatka_routes, как
+   * на карточке маршрута. null — не записано: карточка цифру не выдумывает.
+   */
+  distanceKm: number | null;
+  distanceNote: string | null;
+  elevationGainM: number | null;
+  durationHours: number | null;
   bestMonths: number[] | null;
   /**
    * Линия/полигон из payload — только ФОРМА (type + coordinates). Стиль
@@ -213,7 +292,7 @@ function stripGeometryStyle(v: unknown): CatalogItem['geometry'] {
   return { type: g.type, coordinates: g.coordinates as [number, number][] };
 }
 
-export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResult> {
+export async function queryCatalog(filters: CatalogFilters, internal: CatalogInternal = {}): Promise<CatalogResult> {
   const { q, kind, category, location_type, activity_type, page, limit, hasCoords, sort, difficulty, price_min, price_max, near_lat, near_lng, radius_km, has_waypoints, place_type } = filters;
   const offset = (page - 1) * limit;
 
@@ -221,10 +300,30 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
   const params: unknown[] = [];
   let idx = 1;
 
+  // Порядок названных мест — номер места в списке; null — отбора по местам нет.
+  let pinnedOrder: string | null = null;
+  if (internal.placeIds) {
+    // `ark.kind = 'place'`: id VIEW у маршрута может совпасть с ark_id места
+    // (сцена «place-twin» в catalog-place-type.pg.test.ts), а маршрут —
+    // не место. Типы: places.id — text, places.ark_id и id VIEW — uuid.
+    conditions.push(`ark.kind = 'place' AND EXISTS (
+       SELECT 1 FROM places ppid
+        WHERE ppid.ark_id = ark.id AND ppid.id = ANY($${idx}::text[]))`);
+    pinnedOrder = `(SELECT MIN(array_position($${idx}::text[], ppo.id))
+                      FROM places ppo WHERE ppo.ark_id = ark.id) ASC, ark.title ASC`;
+    params.push([...internal.placeIds]);
+    idx++;
+  }
+
   if (q) {
-    conditions.push(`(ark.title ILIKE $${idx} OR ark.description ILIKE $${idx + 1})`);
-    params.push(`%${q}%`, `%${q}%`);
-    idx += 2;
+    // Строка целиком — в названии или описании, как раньше; плюс нечётко по
+    // словам в названии (lib/search/fuzzy, 21.11): «дигерен» находит
+    // «Дыгерен-Оленгендэ». Нечёткая ветка требует ВСЕ слова запроса.
+    const norms = searchTerms(q).map(normRu);
+    const fuzzy = norms.map((_, i) => fuzzyMatchSql('ark.title', `$${idx + 2 + i}`)).join(' AND ');
+    conditions.push(`(ark.title ILIKE $${idx} OR ark.description ILIKE $${idx + 1}${norms.length ? ` OR (${fuzzy})` : ''})`);
+    params.push(`%${q}%`, `%${q}%`, ...norms);
+    idx += 2 + norms.length;
   }
   if (kind) {
     conditions.push(`ark.kind = $${idx}`);
@@ -250,17 +349,22 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
     conditions.push(`ark.lat IS NOT NULL AND ark.lng IS NOT NULL`);
   }
   if (difficulty) {
-    conditions.push(`ark.payload->>'difficulty' = $${idx}`);
-    params.push(difficulty);
+    // Та же сложность, что на карточке: колонка маршрута, затем payload (22.11).
+    conditions.push(`lower(${routeDifficultySql('ark')}) = ANY($${idx}::text[])`);
+    params.push(DIFFICULTY_FILTER_SPELLINGS[difficulty]);
     idx++;
   }
+  // Фильтр по цене — по цене туров маршрута (lib/routes/route-tour-price).
+  // Скалярным выражением: то же условие стоит в запросе счёта, где соединений
+  // нет. Маршрут без тура с ценой за человека и место дают NULL — фильтр их
+  // не пропускает: «не знаем» не «до 5 000 ₽».
   if (price_min != null) {
-    conditions.push(`(ark.payload->>'price_from')::numeric >= $${idx}`);
+    conditions.push(`${routeTourPriceFromSql('ark')} >= $${idx}`);
     params.push(price_min);
     idx++;
   }
   if (price_max != null) {
-    conditions.push(`(ark.payload->>'price_from')::numeric <= $${idx}`);
+    conditions.push(`${routeTourPriceFromSql('ark')} <= $${idx}`);
     params.push(price_max);
     idx++;
   }
@@ -338,17 +442,22 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
    */
   // Полнота карточки: тот же счёт, что в `recommended`. Вынесен, потому что
   // `navigable` использует его как ВТОРОЙ ключ — после рода линии.
+  // Скачанная цена (payload.price_from) в полноту не входит (17.11): числа нет
+  // на карточке, и ставить выше запись за то, что её статья-источник назвала
+  // цену, — порядок по чужому тексту, а не по данным карточки.
   const cardRichness = `(
-      CASE WHEN ark.payload->>'price_from'    IS NOT NULL THEN 1 ELSE 0 END +
       CASE WHEN ark.payload->>'difficulty'    IS NOT NULL THEN 1 ELSE 0 END +
       CASE WHEN ark.payload->>'duration_days' IS NOT NULL THEN 1 ELSE 0 END +
       CASE WHEN ark.payload->>'best_months'   IS NOT NULL THEN 1 ELSE 0 END
     ) DESC`;
 
+  // Цена — только кнопка туриста с подписью (правило 1в): в `recommended` и
+  // `navigable` она не входит. Цены нет — в конце при любом направлении.
   const orderBy =
+    pinnedOrder !== null   ? pinnedOrder :
     sort === 'recent'      ? 'ark.created_at DESC' :
-    sort === 'price_asc'   ? 'COALESCE((ark.payload->>\'price_from\')::numeric, 999999999) ASC, ark.title ASC' :
-    sort === 'price_desc'  ? 'COALESCE((ark.payload->>\'price_from\')::numeric, 0) DESC, ark.title ASC' :
+    sort === 'price_asc'   ? 'tp.price_from ASC NULLS LAST, ark.title ASC' :
+    sort === 'price_desc'  ? 'tp.price_from DESC NULLS LAST, ark.title ASC' :
     sort === 'recommended' ? `
     -- МЕСТО БЕЗ СНИМКА — В САМЫЙ КОНЕЦ (решение владельца 20.09).
     --
@@ -374,7 +483,6 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
               AND NOT (ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')})
          THEN 1 ELSE 0 END ASC,
     (
-      CASE WHEN ark.payload->>'price_from'    IS NOT NULL THEN 1 ELSE 0 END +
       CASE WHEN ark.payload->>'difficulty'    IS NOT NULL THEN 1 ELSE 0 END +
       CASE WHEN ark.payload->>'duration_days' IS NOT NULL THEN 1 ELSE 0 END +
       CASE WHEN ark.payload->>'best_months'   IS NOT NULL THEN 1 ELSE 0 END
@@ -429,9 +537,11 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
          ark.source_url,
          ark.source_name,
          ark.payload,
-         ark.payload->'price_from'      AS price_from,
-         ark.payload->'season'          AS season,
-         ark.payload->'difficulty'      AS difficulty,
+         -- Цена маршрута — из его туров (lib/routes/route-tour-price).
+         tp.price_from                  AS tour_price_from,
+         tp.tours                       AS priced_tours,
+         COALESCE(ark.payload->'season', to_jsonb(krl.season)) AS season,
+         ${routeDifficultySql('ark')} AS difficulty,
          ark.payload->'duration_days'   AS duration_days,
          ark.payload->'best_months'     AS best_months,
          ark.payload->'geometry'        AS geometry,
@@ -447,6 +557,10 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
          -- Строка маршрута ищется по обоим id: id VIEW = COALESCE(ark_id, id).
          (krl.geometry IS NOT NULL)  AS has_line,
          krl.geometry->>'source'     AS geometry_source,
+         krl.distance_km             AS route_distance_km,
+         krl.distance_note           AS route_distance_note,
+         krl.elevation_gain_m        AS route_elevation_gain_m,
+         krl.duration_hours          AS route_duration_hours,
          (krl.id IS NOT NULL AND EXISTS (
             SELECT 1 FROM route_waypoints rww WHERE rww.route_id = krl.id
          )) AS has_route_waypoints,
@@ -480,6 +594,7 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
           ORDER BY similarity(ark.title, p.name) DESC, rw.position DESC
           LIMIT 1
        ) wp ON TRUE
+       ${routeTourPriceLateralSql('ark', 'tp')}
        ${where}
        ORDER BY ${orderBy}
        LIMIT $${idx} OFFSET $${idx + 1}`,
@@ -522,12 +637,17 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
       description:  stripFillerLead(r.description as string | null),
       lat:          r.lat != null ? parseFloat(r.lat as string) : null,
       lng:          r.lng != null ? parseFloat(r.lng as string) : null,
-      sourceUrl:    (r.source_url as string | null) ?? null,
+      sourceUrl:    publicSourceUrl(r.source_url as string | null, r.source_name as string | null),
       sourceName:   (r.source_name as string | null) ?? null,
-      priceFrom:    r.price_from != null ? Number(r.price_from) : null,
-      season:       (r.season as string | null) ?? null,
-      difficulty:   (r.difficulty as string | null) ?? null,
+      tourPrice:    routeTourPriceOf(r.tour_price_from, r.priced_tours),
+      placeTours:   null,
+      season:      (r.season as string | null) ?? null,
+      difficulty:   difficultyCode(r.difficulty),
       durationDays: r.duration_days != null ? Number(r.duration_days) : null,
+      distanceKm:     positiveOrNull(r.route_distance_km),
+      distanceNote:   (r.route_distance_note as string | null) ?? null,
+      elevationGainM: positiveOrNull(r.route_elevation_gain_m),
+      durationHours:  positiveOrNull(r.route_duration_hours),
       bestMonths:   (r.best_months as number[] | null) ?? null,
       // Стиль (color/weight) из payload намеренно НЕ пробрасывается: вид линии
       // назначает стандарт §12 (lib/map/line-standard) на экране, а не данные.
@@ -549,6 +669,50 @@ export async function queryCatalog(filters: CatalogFilters): Promise<CatalogResu
       zone:    typeof r.zone === 'string' && r.zone.trim() !== '' ? r.zone.trim() : null,
     };
   });
+
+  // Маршрут без своего кадра и без кадра точки пути — обложка из снимка тура
+  // по этому пути с подписью автора (21.11). Отдельным запросом: сбой не
+  // роняет каталог, карточка остаётся без фото, причина в логе загрузчика.
+  const bareRoutes = items.filter((it) => it.kind === 'route' && !it.imageUrl).map((it) => it.id);
+  if (bareRoutes.length > 0) {
+    const shots = await loadRouteCardTourPhotos(bareRoutes, { feedSlugs: await loadFeedAuthorSlugs() });
+    if (shots.state === 'ok') {
+      for (const it of items) {
+        const shot = it.kind === 'route' && !it.imageUrl ? shots.photos.get(it.id) : undefined;
+        if (!shot) continue;
+        it.imageUrl = shot.url;
+        it.photoCredit = shot.credit;
+        it.photoAlt = shot.placeName ?? it.title;
+      }
+    }
+  }
+
+  // Место без главного кадра — обложка из своей галереи (в т.ч. кадр партнёра,
+  // 1431/1436), а без неё — из снимка тура с записанной связью (21.11,
+  // lib/places/tour-photos). Сбой — без фото.
+  const barePlaces = items.filter((it) => it.kind === 'place' && !it.imageUrl).map((it) => it.id);
+  if (barePlaces.length > 0) {
+    const shots = await loadPlaceCardTourPhotos(barePlaces, { feedSlugs: await loadFeedAuthorSlugs() });
+    for (const it of items) {
+      const shot = it.kind === 'place' && !it.imageUrl ? shots.get(it.id) : undefined;
+      if (!shot) continue;
+      it.imageUrl = shot.url;
+      it.photoCredit = shot.credit.name ? shot.credit : null;
+      it.photoAlt = it.title;
+    }
+  }
+
+  // Туры к местам страницы — отдельным запросом (слово владельца 20.11):
+  // сбой счёта не роняет каталог, а только оставляет плитки без строки о
+  // турах (null, причина в логе загрузчика).
+  const placeIds = items.filter((it) => it.kind === 'place').map((it) => it.id);
+  if (placeIds.length > 0) {
+    const counts = await loadPlaceTourCounts(placeIds);
+    for (const it of items) {
+      if (it.kind !== 'place') continue;
+      it.placeTours = counts.state === 'ok' ? (counts.counts.get(it.id) ?? 0) : null;
+    }
+  }
 
   return {
     items,

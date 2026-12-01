@@ -58,6 +58,7 @@ import { POST } from '@/app/api/widget/chat/route';
 import { DELIVERY_HONEST_LINE } from '@/lib/kuzmich/delivery-claim-guard';
 import { CONTRADICTED_ALL_CLEAR_NOTE, UNCHECKED_ALL_CLEAR_NOTE } from '@/lib/kuzmich/safety-claim-guard';
 import { WIDGET_TEXTS } from '@/lib/embed/widget-i18n';
+import { widgetChatGuard, WIDGET_PER_IP_DAILY, ANON_DOORS_BUDGET_SHARE } from '@/lib/ai/anon-chat-guard';
 import { buildSosBlock, detectEmergency } from '@/lib/safety/sos-detector';
 import {
   WIDGET_HISTORY_MAX_ITEMS,
@@ -80,16 +81,18 @@ let partnersFail = false;
 
 function routeDb() {
   dbQuery.mockImplementation(async (sql: string, params: unknown[] = []) => {
+    // Туры — первыми: шлюз витрины несёт подзапрос «FROM partners test_gate»
+    // (тестовый профиль, 1495), и проверка партнёров первой забрала бы его.
+    if (/FROM operator_tours/.test(sql)) {
+      if (toursFail) throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+      // «База» отдаёт по параметру оператора — фильтр решает тот, кто его передал.
+      return { rows: TOURS.filter((t) => t.operator === params[0]).map((t) => t.row) };
+    }
     if (/FROM partners/.test(sql)) {
       if (partnersFail) throw Object.assign(new Error('relation "partners" does not exist'), { code: '42P01' });
       return params[0] === 'mestechko'
         ? { rows: [{ id: PARTNER_ID, name: 'Местечко Камчатка', category: 'operator', description: null, widget_domains: ['mestechkokam.ru'] }] }
         : { rows: [] };
-    }
-    if (/FROM operator_tours/.test(sql)) {
-      if (toursFail) throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
-      // «База» отдаёт по параметру оператора — фильтр решает тот, кто его передал.
-      return { rows: TOURS.filter((t) => t.operator === params[0]).map((t) => t.row) };
     }
     return { rows: [] };
   });
@@ -114,6 +117,7 @@ let errSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  widgetChatGuard.reset();
   toursFail = false;
   partnersFail = false;
   routeDb();
@@ -141,6 +145,66 @@ describe('лид чат не создаёт', () => {
     const system = sentToModel()[0].content;
     expect(system).toContain('«Оставить заявку»');
     expect(system).toContain('Телефон в чате не проси');
+  });
+});
+
+// Проверка безопасности ИИ-части 26.11: у окна на чужом сайте был только
+// предел 15 вопросов в минуту, дневного не было (lib/ai/anon-chat-guard).
+describe('пределы окна: сутки на адрес и своя доля бюджета', () => {
+  const IP = '203.0.113.7'; // адрес, который отдаёт подменённый getClientIp
+
+  it(`после ${WIDGET_PER_IP_DAILY} вопросов с адреса — ответ без модели, на языке окна`, async () => {
+    for (let i = 0; i < WIDGET_PER_IP_DAILY; i++) widgetChatGuard.takeIpSlot(IP);
+    const res = await call({ partnerId: 'mestechko', sessionId: 's9', message: 'Какие туры есть?', lang: 'en' });
+    const body = await res.json() as { data: { answer: string; limitReached?: boolean } };
+    expect(body.data.limitReached).toBe(true);
+    expect(body.data.answer).toBe(WIDGET_TEXTS.en.ipDailyLimit);
+    expect(waterfall).not.toHaveBeenCalled();
+  });
+
+  // Ревью безопасности PR #3837: «sos» пишет сам посетитель и пределы не снимает.
+  it('«sos» в вопросе предел адреса не снимает: модель не зовётся', async () => {
+    for (let i = 0; i < WIDGET_PER_IP_DAILY; i++) widgetChatGuard.takeIpSlot(IP);
+    const res = await call({ partnerId: 'mestechko', sessionId: 's9', message: 'sos какие туры есть?' });
+    const body = await res.json() as { data: { limitReached?: boolean } };
+    expect(body.data.limitReached).toBe(true);
+    expect(waterfall).not.toHaveBeenCalled();
+  });
+
+  it('вопрос о беде сверх предела — блок 112 на языке окна, без модели', async () => {
+    for (let i = 0; i < WIDGET_PER_IP_DAILY; i++) widgetChatGuard.takeIpSlot(IP);
+    const res = await call({ partnerId: 'mestechko', sessionId: 's9', message: 'We are lost near Avachinsky, my friend broke a leg', lang: 'en' });
+    const body = await res.json() as { data: { emergency?: boolean; answer: string; limitReached?: boolean } };
+    expect(body.data.emergency).toBe(true);
+    expect(body.data.limitReached).toBe(true);
+    expect(body.data.answer).toContain('IF THIS IS AN EMERGENCY');
+    expect(body.data.answer).toContain(WIDGET_TEXTS.en.ipDailyLimit);
+    expect(waterfall).not.toHaveBeenCalled();
+  });
+
+  it('траты сайта дошли до доли бюджета — окно отдыхает, модель не зовётся', async () => {
+    vi.stubEnv('AI_DAILY_BUDGET_USD', '5');
+    dbQuery.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (/FROM llm_usage_log/.test(sql)) return { rows: [{ spent: String(5 * ANON_DOORS_BUDGET_SHARE) }] };
+      if (/FROM partners/.test(sql)) {
+        return params[0] === 'mestechko'
+          ? { rows: [{ id: PARTNER_ID, name: 'Местечко Камчатка', category: 'operator', description: null, widget_domains: [] }] }
+          : { rows: [] };
+      }
+      return { rows: [] };
+    });
+    try {
+      const res = await call({ partnerId: 'mestechko', sessionId: 's9', message: 'Какие туры есть?' });
+      const body = await res.json() as { data: { dailyStop?: boolean } };
+      expect(body.data.dailyStop).toBe(true);
+      expect(waterfall).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('текст предела есть на каждом языке окна и называет 112', () => {
+    for (const t of Object.values(WIDGET_TEXTS)) expect(t.ipDailyLimit).toMatch(/112/);
   });
 });
 
@@ -182,9 +246,11 @@ describe('туры — только этого партнёра', () => {
     // Параметр партнёра — именно в условии на оператора тура. Сам отбор на
     // настоящей базе — tests/integration/public-tour-gate.pg.test.ts (loadPartnerTours).
     expect(String(toursCall?.[0])).toMatch(/ot\.operator_id(::text)?\s*=\s*\$1\b/);
-    // Шлюз витрины — тот же, что у каталога: снятый с витрины тур не идёт.
-    const { publicTourSql } = await import('@/lib/tours/public-visibility');
-    expect(String(toursCall?.[0])).toContain(publicTourSql('ot'));
+    // Шлюз — флаги каталога без паузы оператора: виджет — витрина самого
+    // партнёра (lib/tours/public-visibility, tourOpenByLinkSql). Черновик и
+    // снятый тур не идут.
+    const { tourOpenByLinkSql } = await import('@/lib/tours/public-visibility');
+    expect(String(toursCall?.[0])).toContain(tourOpenByLinkSql('ot'));
 
     const system = sentToModel()[0].content;
     expect(system).toContain('Курильское озеро (вертолёт)');
@@ -199,8 +265,8 @@ describe('туры — только этого партнёра', () => {
 
   it('туров у партнёра нет — модели так и сказано, заявка вместо чужих туров', async () => {
     dbQuery.mockImplementation(async (sql: string, params: unknown[] = []) => {
-      if (/FROM partners/.test(sql)) return { rows: [{ id: RIVAL_ID.replace('2', '3'), name: 'Пустой партнёр', category: 'operator', description: null, widget_domains: [] }] };
       if (/FROM operator_tours/.test(sql)) return { rows: TOURS.filter((t) => t.operator === params[0]).map((t) => t.row) };
+      if (/FROM partners/.test(sql)) return { rows: [{ id: RIVAL_ID.replace('2', '3'), name: 'Пустой партнёр', category: 'operator', description: null, widget_domains: [] }] };
       return { rows: [] };
     });
     await call({ partnerId: 'empty', sessionId: 's3', message: 'Какие есть туры?' });

@@ -12,6 +12,7 @@
  * 500 недопустим.
  */
 
+import { pageContainer } from '@/lib/layout/page-width';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
@@ -19,13 +20,22 @@ import { notFound } from 'next/navigation';
 import { unstable_cache } from 'next/cache';
 import { Header } from '@/components/layout/Header';
 import { JsonLd } from '@/components/seo/JsonLd';
-import { recommendTrip, ACTIVITY_CONSTRAINTS, type DayPlan } from '@/lib/planner';
-import { topToursByActivity, type TopTour } from '@/lib/tours/top-tour-by-activity';
+import { recommendTrip, type DayPlan } from '@/lib/planner';
+import { topToursByActivity, toursByIds, type TopTour } from '@/lib/tours/top-tour-by-activity';
+import { presetPlanDates, planFillNote, presetCalendarDays, presetDayTour, tourSeasonNote } from '@/lib/plans/preset-plan';
+import { tripLengthWords } from '@/lib/planner/calendar-days';
 import { tourPath } from '@/lib/tours/tour-url';
 import { findPlanPreset, planLastModified } from '@/lib/plans/presets';
 import { OtherPlans } from '@/components/plans/OtherPlans';
+import { PlanKindOffers, PlanTourRule } from '@/components/plans/PlanKindOffers';
+import { offerOrderDay } from '@/lib/tours/offer-order';
 import { brandedTitle, fitTitle, PLAN_TITLE_TAILS } from '@/lib/seo/title-fit';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { landingByPath } from '@/lib/landings/landings';
+import { landingWithLiveText } from '@/lib/landings/live-text';
+import { landingWithActiveTourLinks } from '@/lib/landings/inactive-tour-links';
+import { loadPublicTours } from '@/lib/landings/tours';
+import { LandingContent } from '@/components/landings/LandingContent';
 
 export const revalidate = 86400;
 export const dynamicParams = true;
@@ -45,6 +55,16 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const preset = findPlanPreset(slug);
   if (!preset) return { title: 'План поездки' };
+  // Текст июня и сентября — посадочные Сыщика (lib/landings, 20.11).
+  const landing = landingByPath(`/plans/${preset.slug}`);
+  if (landing) {
+    return {
+      title: brandedTitle(landing.title),
+      description: landing.description,
+      alternates: { canonical: `${SITE}/plans/${preset.slug}` },
+      openGraph: { title: landing.title, description: landing.description, url: `${SITE}/plans/${preset.slug}`, images: defaultOgImages() },
+    };
+  }
   return {
     // Хвост — по длине: целиком в выдачу, а не с многоточием (аудит 01.10:
     // заголовки планов были по 86–91 знаку при видимых ~60).
@@ -60,38 +80,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   };
 }
 
-/**
- * Даты плана: ближайший старт В СЕЗОНЕ обещанных интересов.
- *
- * Было «через 30 дней», и это ломало страницу тихо. Страница обещает
- * «Камчатка за 7 дней: вулканы», а пересборка ISR случается в любой месяц:
- * в октябре вулканы уже вне сезонного окна движка, и план собирался без
- * единого вулканического дня. Раньше подмену скрывали копии одного и того же
- * дня — движок так больше не делает (19.09), и читатель увидел бы обещание
- * рядом с его невыполнением.
- *
- * Сезон берётся по ПЕРВОМУ интересу пресета: он же главный в заголовке.
- * Окна нет — остаётся прежнее «через месяц».
- */
-function planDates(days: number, interests: string[]): { arrival: string; departure: string } {
-  const soon = Date.now() + 30 * 86400000;
-  const months = ACTIVITY_CONSTRAINTS[interests[0] ?? '']?.months ?? [];
-
-  let arrival = new Date(soon);
-  if (months.length > 0) {
-    const from = new Date(soon);
-    for (let i = 0; i < 24; i++) {
-      const candidate = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + i, 10));
-      if (months.includes(candidate.getUTCMonth() + 1)) { arrival = candidate; break; }
-    }
-  }
-
-  const departure = new Date(arrival.getTime() + days * 86400000);
-  return {
-    arrival: arrival.toISOString().slice(0, 10),
-    departure: departure.toISOString().slice(0, 10),
-  };
-}
+// Даты плана — ближайший старт в сезоне главного интереса, N дней — N
+// календарных дней (lib/plans/preset-plan, аудит 07.11, H16).
 
 function formatPrice(from: number, to: number): string | null {
   if (!from && !to) return null;
@@ -108,7 +98,11 @@ function formatPrice(from: number, to: number): string | null {
  * недоступной БД не должна жить сутки.
  */
 const loadPresetPlan = unstable_cache(
-  async (slug: string, arrival: string, departure: string): Promise<{ days: DayPlan[]; tours: Record<string, TopTour> }> => {
+  // `day` — день жребия правила 1в (дата Камчатки): аргумент входит в ключ
+  // кэша, и после полуночи по Камчатке тур дня пересчитывается.
+  async (slug: string, arrival: string, departure: string, day: string): Promise<{
+    days: DayPlan[]; engineTours: Record<string, TopTour>; kindTours: Record<string, TopTour>; fillNote: string | null;
+  }> => {
     const preset = findPlanPreset(slug);
     if (!preset) throw new Error(`нет пресета ${slug}`);
     const rec = await recommendTrip({
@@ -119,14 +113,26 @@ const loadPresetPlan = unstable_cache(
       children: [],
       fitnessLevel: 'moderate',
       budgetTier: 'comfort',
-      riskMode: 'safe_only',
-    });
+      // Без подробной программы от модели: страница её не показывает, а
+      // каждый промах кэша платил флагманской модели за выброшенный текст
+      // (#3199, (в)-5).
+    }, { itinerary: 'plain' });
     if (rec.days.length === 0) throw new Error('движок вернул пустой план');
-    const tours = await topToursByActivity(rec.days.map((d) => d.activityType));
-    return { days: rec.days, tours };
+    // Тур дня — тот, что поставил движок (H16); подбор по виду — только дням
+    // без него. Строка тура для страницы — из витрины по id.
+    const engineTours = await toursByIds(rec.days.flatMap((d) => (d.realTour?.tourId ? [String(d.realTour.tourId)] : [])));
+    const unplanned = rec.days.filter((d) => d.type === 'activity' && !(d.realTour?.tourId && engineTours[String(d.realTour.tourId)]));
+    const kindTours = unplanned.length > 0 ? await topToursByActivity(unplanned.map((d) => d.activityType), { day }) : {};
+    return { days: rec.days, engineTours, kindTours, fillNote: planFillNote(rec.warnings) };
   },
   // v2 (13.10): в строке тура плана появились slug и is_public оператора.
-  ['plan-preset-v2'],
+  // v3 (29.10): тур дня — по правилу 1в, а не по рейтингу и цене; в строке
+  // появилось offers_of_kind.
+  // v4 (07.11, H16): даты — N календарных дней; тур дня — движка; строка
+  // недобора.
+  // v5 (20.11): даты сезонного пресета — в его месяцах (preset.months).
+  // v7 (21.11): в строке тура — сезон (оговорка «тур идёт только с … по …»).
+  ['plan-preset-v7'],
   { revalidate: 86400 },
 );
 
@@ -137,16 +143,27 @@ export default async function PlanPresetPage({ params }: PageProps) {
 
   // Движок может быть недоступен (БД, таймаут) — страница обязана открыться.
   let days: DayPlan[] = [];
-  let tours: Record<string, TopTour> = {};
-  const { arrival, departure } = planDates(preset.days, preset.interests);
+  let engineTours: Record<string, TopTour> = {};
+  let kindTours: Record<string, TopTour> = {};
+  let fillNote: string | null = null;
+  const landing = landingByPath(`/plans/${preset.slug}`);
+  const publicTours = await loadPublicTours();
+  const landingText = landing
+    ? landingWithActiveTourLinks(landingWithLiveText(landing, publicTours), publicTours)
+    : null;
+  const { arrival, departure } = presetPlanDates(preset.days, preset.interests, new Date(), preset.months);
   try {
-    ({ days, tours } = await loadPresetPlan(slug, arrival, departure));
+    ({ days, engineTours, kindTours, fillNote } = await loadPresetPlan(slug, arrival, departure, offerOrderDay()));
   } catch (e) {
     // План живёт на интро и CTA, но отказ движка — в лог (§4.0).
     console.error('[plans/[slug]] план не рассчитан', { slug, message: e instanceof Error ? e.message : String(e) });
   }
 
   const priceFrom = days.reduce((s, d) => s + (d.priceFrom || 0), 0);
+  // Дни страницы — подряд по календарю: пропуск — свободный день (H16).
+  const calendar = days.length > 0 ? presetCalendarDays(days, preset.days) : [];
+  const dayTours = calendar.map((d) => (d.type === 'activity' ? presetDayTour(d as DayPlan, engineTours, kindTours) : null));
+  const anyKindTour = dayTours.some((t) => t?.source === 'kind');
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -178,32 +195,106 @@ export default async function PlanPresetPage({ params }: PageProps) {
     url: `${SITE}/plans/${preset.slug}`,
   };
 
+  // «План по дням» — на месте блока туров посадочной, если у страницы есть её текст.
+  const planSection = (
+    calendar.length > 0 ? (
+      <section className="space-y-3">
+        <h2 className="ds-h2">План по дням</h2>
+        {/* Недобор — словами движка, а не молчанием (H16). */}
+        {fillNote && (
+          <p className="text-sm" data-testid="plan-fill-note" style={{ color: 'var(--warning)' }}>{fillNote}</p>
+        )}
+        {/* Туры, подобранные по виду, выбраны правилом 1в — оно названо (§0). */}
+        {anyKindTour && <PlanTourRule />}
+        {calendar.map((day, i) => {
+          const picked = dayTours[i];
+          const tour = picked?.tour;
+          const price = formatPrice(day.priceFrom, day.priceTo);
+          return (
+            <article key={day.day} className="ds-card p-4 space-y-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                  День {day.day}. {day.title}
+                </h3>
+                {price && <span className="text-xs flex-none" style={{ color: 'var(--text-secondary)' }}>{price}</span>}
+              </div>
+              {/* У дня без тура движка описание — справка вида (seasonNote); тур,
+                  подобранный страницей по виду (source 'kind'), — другой: под
+                  ним справка подписывала чужой тур (июнь: тур на Горелый под
+                  «Восхождение на Авачинский…», Сыщик 20.11; #3598 закрыл только
+                  тур движка). */}
+              {day.description && !(tour && picked?.source === 'kind') && (
+                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{day.description}</p>
+              )}
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {ZONE_LABELS[day.zone] ?? day.zone}
+              </div>
+              {tour && (
+                <div className="relative flex items-center justify-between gap-2 px-3 py-2 rounded-md"
+                  style={{ background: 'var(--bg-hover)', border: '1px solid var(--border)' }}>
+                  {/* Ссылка на тур — слоем под содержимым, имя оператора — своей
+                      ссылкой поверх (владелец 13.10): <a> в <a> недопустим. */}
+                  <Link
+                    // Дата дня — в форму брони (B-3): availableDate движка
+                    // (реальный слот), иначе расчётная дата дня плана.
+                    href={`${tourPath(tour)}?date=${('availableDate' in day ? day.availableDate : undefined) ?? new Date(new Date(arrival).getTime() + (day.day - 1) * 86400000).toISOString().slice(0, 10)}`}
+                    className="absolute inset-0 z-[1] rounded-md"
+                    aria-label={`${tour.title}: оставить заявку`} />
+                  <span className="relative z-[2] pointer-events-none text-xs min-w-0 truncate" style={{ color: 'var(--text-primary)' }}>
+                    {tour.title} · <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto" />
+                  </span>
+                  <span className="relative z-[2] pointer-events-none text-xs font-semibold whitespace-nowrap flex-none" style={{ color: 'var(--accent)' }}>
+                    от {Number(tour.base_price).toLocaleString('ru-RU')} ₽ · оставить заявку
+                  </span>
+                </div>
+              )}
+              {tour && tourSeasonNote(tour.season_start, tour.season_end) && (
+                <p className="text-xs" data-testid="plan-tour-season" style={{ color: 'var(--warning)' }}>
+                  {tourSeasonNote(tour.season_start, tour.season_end)}
+                </p>
+              )}
+              {tour && picked?.source === 'kind' && <PlanKindOffers activityType={day.activityType} offers={tour.offers_of_kind} />}
+            </article>
+          );
+        })}
+      </section>
+    ) : (
+      <section className="ds-card p-5">
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+          Живой план по дням соберётся в планировщике — под ваши даты, состав группы и темп.
+        </p>
+      </section>
+    )
+  );
+
   return (
     <>
       <JsonLd data={jsonLd} />
       <Header />
       <main className="ds-page">
-        <div className="max-w-3xl mx-auto px-4 py-8 space-y-8">
+        <div className={`${pageContainer('reading')} py-8 space-y-8`}>
           <nav className="text-sm" style={{ color: 'var(--text-muted)' }}>
             <Link href="/">Главная</Link> · <Link href="/plans">Готовые планы</Link>
           </nav>
 
           <header className="space-y-3">
             <h1 className="font-playfair text-3xl sm:text-4xl font-bold" style={{ color: 'var(--text-primary)' }}>
-              {preset.title}
+              {landing ? landing.h1 : preset.title}
             </h1>
-            <p className="text-base leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              {preset.intro}
-            </p>
+            {!landing && (
+              <p className="text-base leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {preset.intro}
+              </p>
+            )}
             <div className="flex flex-wrap gap-3 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              <span>{preset.days} {preset.days < 5 ? 'дня' : 'дней'}</span>
+              <span>{tripLengthWords(preset.days)}</span>
               {priceFrom > 0 && <span>· активности от {priceFrom.toLocaleString('ru-RU')} ₽ на человека</span>}
             </div>
             {/* Посадочный кластер называет дату ревизии и источник условий
                 (стратегия 14.08): в safety-first продукте страница без даты
                 неотличима от устаревшей, а устаревшая вредит сильнее
                 отсутствующей. */}
-            {preset.cluster && (
+            {preset.cluster && !landing && (
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 Обновлено {preset.cluster.updated} · {preset.cluster.sourceNote}
               </p>
@@ -226,61 +317,14 @@ export default async function PlanPresetPage({ params }: PageProps) {
             </section>
           )}
 
-          {days.length > 0 ? (
-            <section className="space-y-3">
-              <h2 className="ds-h2">План по дням</h2>
-              {days.map((day) => {
-                const tour = tours[day.activityType];
-                const price = formatPrice(day.priceFrom, day.priceTo);
-                return (
-                  <article key={day.day} className="ds-card p-4 space-y-2">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <h3 className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                        День {day.day}. {day.title}
-                      </h3>
-                      {price && <span className="text-xs flex-none" style={{ color: 'var(--text-secondary)' }}>{price}</span>}
-                    </div>
-                    <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{day.description}</p>
-                    <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {ZONE_LABELS[day.zone] ?? day.zone}
-                    </div>
-                    {tour && (
-                      <div className="relative flex items-center justify-between gap-2 px-3 py-2 rounded-md"
-                        style={{ background: 'var(--bg-hover)', border: '1px solid var(--border)' }}>
-                        {/* Ссылка на тур — слоем под содержимым, имя оператора — своей
-                            ссылкой поверх (владелец 13.10): <a> в <a> недопустим. */}
-                        <Link
-                          // Дата дня — в форму брони (B-3): availableDate движка
-                          // (реальный слот), иначе расчётная дата дня плана.
-                          href={`${tourPath(tour)}?date=${day.availableDate ?? new Date(new Date(arrival).getTime() + (day.day - 1) * 86400000).toISOString().slice(0, 10)}`}
-                          className="absolute inset-0 z-[1] rounded-md"
-                          aria-label={`${tour.title}: оставить заявку`} />
-                        <span className="relative z-[2] pointer-events-none text-xs min-w-0 truncate" style={{ color: 'var(--text-primary)' }}>
-                          {tour.title} · <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto" />
-                        </span>
-                        <span className="relative z-[2] pointer-events-none text-xs font-semibold whitespace-nowrap flex-none" style={{ color: 'var(--accent)' }}>
-                          от {Number(tour.base_price).toLocaleString('ru-RU')} ₽ · оставить заявку
-                        </span>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </section>
-          ) : (
-            <section className="ds-card p-5">
-              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                Живой план по дням соберётся в планировщике — под ваши даты, состав группы и темп.
-              </p>
-            </section>
-          )}
+          {landingText ? <LandingContent landing={landingText} tours={null} showH1={false} middle={planSection} /> : planSection}
 
           <section className="ds-card p-6 text-center space-y-3">
             <h2 className="font-playfair text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
               Этот план — отправная точка
             </h2>
             <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-              Планировщик пересоберёт его под ваши даты, детей, бюджет и погоду — и покажет живые места в турах.
+              Планировщик пересоберёт его под ваши даты, детей и бюджет — и покажет живые места в турах.
             </p>
             <Link href="/planner" className="ds-btn ds-btn-primary inline-flex px-6 py-3">
               Собрать свой план

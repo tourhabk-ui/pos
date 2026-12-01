@@ -38,15 +38,29 @@ import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from '
 import { join, relative, resolve, sep } from 'node:path';
 import { salvageTruncatedArray } from '../lib/ai/json-salvage';
 import { openRouterAttribution } from '../lib/ai/attribution';
+import { reportUsageNow, usageRowFromAnthropic, usageRowFromResponse } from '../lib/ai/usage-sink';
 
 const OPENROUTER = 'https://openrouter.ai/api/v1/chat/completions';
 const RUB_PER_USD = 135; // §8
+/**
+ * Подпись расхода в книгах llm_usage_log. До 08.11 аудит в книги не писал
+ * вовсе: прогон 7 стоил $16.72 мимо дневного бюджета (§5.1). Строка каждого
+ * ответа уходит на прод сразу (`reportUsageNow`): раннер выходит через
+ * process.exit на любом шаге после траты, и отложенные строки терялись бы.
+ */
+const AGENT_ID = 'os-audit';
 /** Потолок набора: миллионный контекст велик, но платим за каждый токен. */
 const BUNDLE_LIMIT_BYTES = 1_800_000;
 
 /** Что читаем по умолчанию: правила, исполнение, сторожа этих же агентов. */
 const DEFAULT_TARGETS = [
   'CLAUDE.md',
+  // С 25.11 корневой CLAUDE.md — ядро; разделы о коде и агентах (§4, §7, §8)
+  // лежат дословно в скиллах проекта, и аудит агентов читает их тоже.
+  '.claude/skills/vedar-code-rules/SKILL.md',
+  '.claude/skills/vedar-protected-zones/SKILL.md',
+  '.claude/skills/vedar-ai-agents/SKILL.md',
+  '.claude/skills/vedar-agent-messages/SKILL.md',
   'AGENTS.md',
   'lib/agents',
   'lib/ai/providers.ts',
@@ -329,6 +343,7 @@ async function verifyFinding(
       };
     }
     const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
+    await reportUsageNow(usageRowFromResponse(data, model, AGENT_ID), 'проверка находки');
     const text = data.choices?.[0]?.message?.content ?? '';
     const at = text.indexOf('{');
     const to = text.lastIndexOf('}');
@@ -385,6 +400,16 @@ interface ModelProfile {
 const MODEL_PROFILES: Record<string, ModelProfile> = {
   // Anthropic напрямую — голое имя модели. Сэмплирование у этого поколения
   // снято (400), поэтому sampling: false.
+  //
+  // Fable 5.2 — модель аудита по слову владельца 13.11. Тариф $8 / $40 за
+  // миллион — страница цен Anthropic, сверено 13.11.2026 (5.1 стоит $10 / $50).
+  // Форма запроса у прохода та же: руководство Anthropic по переходу называет
+  // переход «mostly drop-in», а четыре ломающих изменения касаются повторной
+  // отправки рассуждений, инструментов и советника — у прохода одного запроса
+  // их нет. Без этой строки смета вернула бы «не знаю», и отказ по бюджету до
+  // траты молча не сработал бы.
+  'claude-fable-5-2': { usdPerMTokIn: 8, usdPerMTokOut: 40, sampling: false },
+  // 5.1 оставлена: по ней считается цена прежних прогонов и проверка их находок.
   'claude-fable-5-1': { usdPerMTokIn: 10, usdPerMTokOut: 50, sampling: false },
   // Тариф из каталога поставщика; через OpenRouter возможна своя наценка,
   // поэтому число названо ОЦЕНКОЙ и здесь, и в выводе.
@@ -642,6 +667,15 @@ async function handleAnswer(
 // прогоне 5.
 const ANTHROPIC_MAX_OUTPUT = 96000;
 
+// Потолок выхода пробы формы. Было 64 — и этого хватало, пока модель на
+// простом вопросе не рассуждала. У Fable 5.2 рассуждение считается в тот же
+// потолок, и руководство по переходу прямо называет исход: при малом
+// `max_tokens` ответ кончается на блоке рассуждения, до текста. Проба без
+// текста — отказ начинать проход, то есть аудит не запустился бы вовсе.
+// Платим за сгенерированное, а не за потолок: худший случай пробы — около
+// четырёх центов.
+export const PROBE_MAX_OUTPUT = 1024;
+
 interface PassResult {
   text: string | null;
   inTok: number | null;
@@ -653,7 +687,8 @@ function isAnthropicDirect(model: string): boolean {
   return !model.includes('/');
 }
 
-function usdOf(model: string, inTok: number, outTok: number): number | null {
+/** Экспортирована для сторожа: цена прохода судится вызовом, а не чтением таблицы. */
+export function usdOf(model: string, inTok: number, outTok: number): number | null {
   const p = modelProfile(model);
   if (p.usdPerMTokIn === null || p.usdPerMTokOut === null) return null;
   return (inTok * p.usdPerMTokIn + outTok * p.usdPerMTokOut) / 1e6;
@@ -702,10 +737,11 @@ async function runAnthropicPass(model: string, payload: string): Promise<PassRes
   try {
     const probe = await client.messages.create({
       model,
-      max_tokens: 64,
+      max_tokens: PROBE_MAX_OUTPUT,
       output_config: { effort: 'low' },
       messages: [{ role: 'user', content: 'Ответь одним словом: готов' }],
     });
+    await reportUsageNow(usageRowFromAnthropic(probe.usage, model, AGENT_ID), 'проба формы');
     const probeText = probe.content.find((b) => b.type === 'text');
     if (!probeText) {
       console.error(
@@ -731,6 +767,8 @@ async function runAnthropicPass(model: string, payload: string): Promise<PassRes
     messages,
   });
   const msg = await stream.finalMessage();
+  const booked = await reportUsageNow(usageRowFromAnthropic(msg.usage, model, AGENT_ID), 'проход');
+  console.log(`расход прохода в книги: ${booked ? 'прод принял' : 'прод НЕ принял (причина выше)'}`);
 
   const inTok = msg.usage.input_tokens;
   const outTok = msg.usage.output_tokens;
@@ -828,6 +866,8 @@ async function main(): Promise<void> {
     choices?: Array<{ message?: { content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
+  const booked = await reportUsageNow(usageRowFromResponse(data, model, AGENT_ID), 'проход');
+  console.log(`расход прохода в книги: ${booked ? 'прод принял' : 'прод НЕ принял (причина выше)'}`);
   const text = data.choices?.[0]?.message?.content ?? null;
   const inTok = data.usage?.prompt_tokens ?? null;
   const outTok = data.usage?.completion_tokens ?? null;

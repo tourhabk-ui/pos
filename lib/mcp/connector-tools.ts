@@ -47,11 +47,16 @@
 
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
+import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { offerOrderDay, orderOffersBy } from '@/lib/tours/offer-order';
+import { loadPlaceTours, offerLinesForAgent } from '@/lib/places/place-tours';
 import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { NOT_MERGED } from '@/lib/places/aliases';
 import { tourPath } from '@/lib/tours/tour-url';
 import { getPublicBaseUrl } from '@/lib/config';
 import { containsPattern } from '@/lib/db/like';
+import { PRICE_UNIT_LABELS } from '@/lib/tours/labels';
 import { searchTerms } from '@/lib/mcp/search-terms';
 import { logText } from '@/lib/log/log-text';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
@@ -59,7 +64,15 @@ import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source
 import { HAZARDS } from '@/lib/safety/hazard-labels';
 import { describeForAgent } from '@/lib/places/description-voice';
 import { garbageSignature } from '@/lib/agents/evo/content-sanitizer';
+import { routeToday, routeTodayLines } from '@/lib/routes/route-today';
+import { routePermitCaseFor, routePermitLines } from '@/lib/parks/route-permit';
+import { approvedRouteCaseByParkName, approvedRouteLines } from '@/lib/parks/approved-routes';
+import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { placeZoneLabel, routeDifficultyLabel, routeSeasonLabel, routeTypeLabel } from '@/lib/places/zone-labels';
+import { groupSentenceIfUnlimited } from '@/lib/tours/group-size';
+import { cardDuration } from '@/lib/tours/card-facts';
+import { routeDistanceWords } from '@/lib/routes/distance-words';
+import { registryPassportAgentLine } from '@/lib/routes/registry-passport';
 import {
   SEARCH_TOOL_NAME, FETCH_TOOL_NAME, CONNECTOR_TOOL_NAMES,
   SEARCH_RESULTS_MAX, QUERY_MIN_CHARS, QUERY_MAX_CHARS, FETCH_TEXT_MAX,
@@ -118,6 +131,10 @@ interface HitRow {
   score: number | null;
   /** Сколько слов запроса нашлось в записи (название или описание). */
   hits: number | string | null;
+  /** Только у туров: ближайшая свободная дата (правило 1в). */
+  nearest_free_date?: string | null;
+  /** Только у туров: тур «в любой день сезона» открыт сейчас (правило 1в). */
+  any_day_open?: boolean | null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -164,12 +181,17 @@ export function searchSql(terms: number): Record<DocKind, string> {
   const stay = termSql(['a.name', "COALESCE(a.description, '')", "COALESCE(a.location_zone, '')"], terms);
   const route = termSql(['r.title', "COALESCE(r.description, '')"], terms);
   return {
-    tour: `SELECT ot.id::text AS key, ot.title, similarity(ot.title, $1) AS score, ${tour.hits} AS hits
+    // Туры: ORDER BY только по hits — это релевантность запросу, а не порядок
+    // витрины. Внутри одинакового числа совпавших слов порядок задаёт правило
+    // 1в (orderTourHits, слово владельца 29.10): похожесть и длина названия
+    // между турами разных компаний не решают, кто выше. LIMIT нет — срез
+    // по неизвестному порядку отрезал бы туры до правила.
+    tour: `SELECT ot.id::text AS key, ot.title, similarity(ot.title, $1) AS score, ${tour.hits} AS hits,
+              ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open
        FROM operator_tours ot
       WHERE ${publicTourSql('ot')}
         AND (${tour.where})
-      ORDER BY hits DESC, similarity(ot.title, $1) DESC, char_length(ot.title) ASC, ot.id ASC
-      LIMIT ${SEARCH_RESULTS_MAX}`,
+      ORDER BY hits DESC`,
     place: `SELECT COALESCE(p.slug, p.ark_id::text) AS key, p.name AS title, similarity(p.name, $1) AS score, ${place.hits} AS hits
        FROM places p
       WHERE p.is_visible = TRUE AND ${NOT_MERGED('p')}
@@ -197,9 +219,43 @@ export function searchParams(query: string): string[] {
 }
 
 /**
+ * Туры поиска: больше совпавших слов — выше (релевантность), внутри равного
+ * числа — правило 1в (lib/tours/offer-order). Похожесть названия у тура в
+ * слиянии с другими родами — лучшая в его группе: группа идёт в общий список
+ * целиком, и порядок внутри неё правило не теряет.
+ */
+export function orderTourHits<T extends HitRow>(rows: readonly T[], day: string): T[] {
+  const groups = new Map<number, T[]>();
+  for (const r of rows) {
+    const h = Number(r.hits ?? 0);
+    const g = groups.get(h);
+    if (g) g.push(r);
+    else groups.set(h, [r]);
+  }
+  return [...groups.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .flatMap(([, g]) => {
+      const best = Math.max(...g.map((r) => Number(r.score ?? 0)));
+      return orderOffersBy(g, (r) => ({ id: r.key, nearestFreeDate: r.nearest_free_date ?? null, anyDayOpen: r.any_day_open ?? null }), { day })
+        .map((r) => ({ ...r, score: best }));
+    });
+}
+
+type KindHit = HitRow & { kind: DocKind };
+
+/** Порядок слияния родов — как до 29.10: совпавшие слова, похожесть, короче имя. */
+function compareKindHits(a: KindHit, b: KindHit): number {
+  return (Number(b.hits ?? 0) - Number(a.hits ?? 0))
+    || (Number(b.score ?? 0) - Number(a.score ?? 0))
+    || a.title.length - b.title.length
+    || a.title.localeCompare(b.title, 'ru');
+}
+
+/**
  * Поиск по четырём источникам разом. Каждый источник — свой запрос под своим
  * гейтом; слияние — по числу совпавших слов, затем по similarity названия,
- * при равенстве — короткое имя первым.
+ * при равенстве — короткое имя первым. Туры входят в слияние уже в порядке
+ * orderTourHits, и слияние его не переставляет.
  */
 export async function searchDocuments(rawQuery: unknown, base: string = getPublicBaseUrl()): Promise<SearchResult> {
   const q = readQuery(rawQuery);
@@ -212,17 +268,22 @@ export async function searchDocuments(rawQuery: unknown, base: string = getPubli
   const routes = pool.query<HitRow>(sql.route, params).catch((err: unknown) => { throw sqlFailure('routes', err); });
 
   const [t, p, s, r] = await Promise.all([tours, places, stays, routes]);
-  const hits: Array<HitRow & { kind: DocKind }> = [
-    ...t.rows.map((x) => ({ ...x, kind: 'tour' as const })),
+  const tourHits: KindHit[] = orderTourHits(t.rows, offerOrderDay()).map((x) => ({ ...x, kind: 'tour' as const }));
+  const others: KindHit[] = [
     ...p.rows.map((x) => ({ ...x, kind: 'place' as const })),
     ...s.rows.map((x) => ({ ...x, kind: 'stay' as const })),
     ...r.rows.map((x) => ({ ...x, kind: 'route' as const })),
-  ];
-  hits.sort((a, b) =>
-    (Number(b.hits ?? 0) - Number(a.hits ?? 0))
-    || (Number(b.score ?? 0) - Number(a.score ?? 0))
-    || a.title.length - b.title.length
-    || a.title.localeCompare(b.title, 'ru'));
+  ].sort(compareKindHits);
+  // Слияние двух упорядоченных списков: сравниваются только головы, поэтому
+  // туры остаются в порядке правила, а место каждого тура среди мест, жилья и
+  // маршрутов — как раньше.
+  const hits: KindHit[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < tourHits.length || j < others.length) {
+    if (j >= others.length || (i < tourHits.length && compareKindHits(tourHits[i], others[j]) <= 0)) hits.push(tourHits[i++]);
+    else hits.push(others[j++]);
+  }
   return {
     results: hits.slice(0, SEARCH_RESULTS_MAX).map((h) => ({
       id: docId(h.kind, h.key),
@@ -262,6 +323,7 @@ interface TourRow {
   season_start: string | null; season_end: string | null; location_name: string | null;
   included: string[] | null; not_included: string[] | null; what_to_bring: string[] | null; safety_notes: string[] | null;
   program: Array<{ title?: string; text?: string }> | null; price_note: string | null; cancellation_policy: string | null;
+  max_participants: number | null; group_size_unlimited: boolean | null;
   operator_name: string | null;
 }
 
@@ -274,7 +336,7 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
             ot.duration_type, ot.multi_day_count, ot.difficulty,
             ot.season_start::text AS season_start, ot.season_end::text AS season_end, ot.location_name,
             ot.included, ot.not_included, ot.what_to_bring, ot.safety_notes, ot.program, ot.price_note,
-            ot.cancellation_policy, p.name AS operator_name
+            ot.cancellation_policy, ot.max_participants, ot.group_size_unlimited, p.name AS operator_name
        FROM operator_tours ot
        LEFT JOIN partners p ON p.id::text = ot.operator_id::text
       WHERE ot.id = $1::bigint AND ${publicTourSql('ot')}
@@ -285,14 +347,25 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
   const program = Array.isArray(t.program)
     ? t.program.map((s, i) => `${i + 1}. ${[s.title, s.text].filter(Boolean).join(' — ')}`).join('\n')
     : null;
-  const price = t.base_price ? `${Math.round(Number(t.base_price))} ${t.currency ?? 'RUB'}${t.price_unit === 'per_person' ? ' за человека' : ''}` : null;
-  const duration = t.duration_type === 'multi_day' && t.multi_day_count ? `${t.multi_day_count} дн.` : (t.duration_hours ? `${Number(t.duration_hours)} ч` : null);
+  // Единица цены словами — всегда (#3199): прежде её называли только у «за
+  // человека», и цену за группу агент читал как цену с человека, а цену «в
+  // день» — как цену всего тура. Незаписанная единица так и названа.
+  const price = t.base_price
+    ? `${Math.round(Number(t.base_price))} ${t.currency ?? 'RUB'} ${(t.price_unit && PRICE_UNIT_LABELS[t.price_unit]) || '— за что назначена цена, не записано'}`
+    : null;
+  // Длительность — правилом карточки и get_tours (cardDuration): дни
+  // считает правило брони при любом типе тура (20.11). Своя формула здесь
+  // называла тур «на день» с пятью днями часами или не называла вовсе.
+  const duration = cardDuration(t);
   const text = joinLines([
     `Тур «${t.title}»${t.operator_name ? ` — оператор ${t.operator_name}` : ''}.`,
     line('Место', t.location_name),
     line('Цена', price),
     line('Длительность', duration),
     line('Сложность', t.difficulty),
+    // Группа — только у тура без предела (1342): прочим fetch, как и прежде,
+    // числа не называет — max_participants бывает заглушкой (1176), §4.0.
+    groupSentenceIfUnlimited(t),
     t.season_start && t.season_end ? `Сезон: ${t.season_start} — ${t.season_end}` : null,
     t.short_description,
     t.description,
@@ -310,12 +383,12 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
     title: t.title,
     text,
     url: `${base.replace(/\/$/, '')}${tourPath({ id: t.id, slug: t.slug })}`,
-    metadata: { kind: 'tour', price: t.base_price ? Number(t.base_price) : null, currency: t.currency, duration, season_start: t.season_start, season_end: t.season_end, operator: t.operator_name },
+    metadata: { kind: 'tour', price: t.base_price ? Number(t.base_price) : null, currency: t.currency, price_unit: t.price_unit, duration, season_start: t.season_start, season_end: t.season_end, operator: t.operator_name },
   };
 }
 
 interface PlaceRow {
-  key: string; name: string; description: string | null; essence: string | null; location_type: string | null;
+  key: string; id?: string | null; name: string; description: string | null; essence: string | null; location_type: string | null;
   category: string | null; district: string | null; lat: string | null; lng: string | null; best_season: string | null;
   access_info: string | null; eco_permit_required: boolean | null;
   hazard_types: string[] | null; profile_source: string | null; nearest_medical_km: string | null;
@@ -341,7 +414,7 @@ const FETCH_DESCRIPTION_MAX = 20_000;
 async function fetchPlace(key: string, base: string): Promise<FetchResult> {
   const id = docId('place', key);
   const { rows: [p] } = await pool.query<PlaceRow>(
-    `SELECT COALESCE(p.slug, p.ark_id::text) AS key, p.name, p.description, p.essence, p.location_type, p.category,
+    `SELECT COALESCE(p.slug, p.ark_id::text) AS key, p.id::text AS id, p.name, p.description, p.essence, p.location_type, p.category,
             p.district, p.lat::text AS lat, p.lng::text AS lng, p.best_season, p.access_info, p.eco_permit_required,
             lsp.hazard_types, lsp.profile_source, lsp.nearest_medical_km::text AS nearest_medical_km
        FROM places p
@@ -354,6 +427,10 @@ async function fetchPlace(key: string, base: string): Promise<FetchResult> {
   );
   if (!p) throw notFound(id);
   const hazards = honestHazards(p);
+  // Все предложения туров к месту, с компанией у каждого, в порядке правила
+  // 1в (слово владельца 29.10). Ставятся после безопасности: срез длины
+  // текста не должен съесть 112. Отказ чтения — строка «не загрузились».
+  const offers = p.id ? offerLinesForAgent(p.name, await loadPlaceTours(p.id), base.replace(/\/$/, '')) : [];
   const text = joinLines([
     `${p.name}${p.location_type ? ` (${p.location_type})` : ''}${p.district ? `, ${p.district}` : ''}.`,
     p.lat && p.lng ? `Координаты: ${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}` : null,
@@ -370,6 +447,7 @@ async function fetchPlace(key: string, base: string): Promise<FetchResult> {
     line('Опасности', hazards),
     p.nearest_medical_km ? `До медпомощи: ${Number(p.nearest_medical_km)} км` : null,
     'Экстренный вызов на Камчатке — 112. Обстановка сейчас: инструмент get_guardian_context.',
+    ...offers,
   ]);
   return {
     id: docId('place', p.key),
@@ -422,7 +500,11 @@ async function fetchStay(key: string, base: string): Promise<FetchResult> {
 }
 
 interface RouteRow {
-  key: string; title: string; description: string | null; difficulty: string | null; distance_km: string | null;
+  /** `kamchatka_routes.id` — им считается оценка на сегодня (lib/routes/route-today). */
+  db_id: string;
+  key: string; title: string; description: string | null; difficulty: string | null; distance_km: string | null; distance_note: string | null;
+  /** Паспорт реестра, к маршруту не привязанный (1478): колонка как есть. */
+  registry_passports: unknown;
   duration_hours: string | null; duration_days: number | null; elevation_gain_m: number | null; season: string | null;
   route_type: string | null; hazards: string[] | null; equipment: string[] | null; mchs_registration_required: boolean | null;
   park_name: string | null; zone: string | null;
@@ -431,8 +513,13 @@ interface RouteRow {
 async function fetchRoute(key: string, base: string): Promise<FetchResult> {
   const id = docId('route', key);
   const { rows: [r] } = await pool.query<RouteRow>(
-    `SELECT COALESCE(r.slug, r.ark_id::text, r.id::text) AS key, r.title, r.description, r.difficulty,
-            r.distance_km::text AS distance_km, r.duration_hours::text AS duration_hours, r.duration_days,
+    `SELECT r.id::text AS db_id, COALESCE(r.slug, r.ark_id::text, r.id::text) AS key, r.title, r.description, r.difficulty,
+            r.distance_km::text AS distance_km,
+            -- Пометка паспорта к длине (1472): в представлении её нет, читается из таблицы.
+            (SELECT k.distance_note FROM kamchatka_routes k WHERE k.id = r.id) AS distance_note,
+            -- Паспорт реестра (1478) — тоже только в таблице.
+            (SELECT k.registry_passports FROM kamchatka_routes k WHERE k.id = r.id) AS registry_passports,
+            r.duration_hours::text AS duration_hours, r.duration_days,
             r.elevation_gain_m, r.season, r.route_type, r.hazards, r.equipment, r.mchs_registration_required,
             r.park_name, r.zone
        FROM v_kamchatka_routes_api r
@@ -443,6 +530,18 @@ async function fetchRoute(key: string, base: string): Promise<FetchResult> {
     [key],
   );
   if (!r) throw notFound(id);
+  // Оценка маршрута на сегодня (#3302) — та же, что на его карточке и в
+  // get_guardian_context. Коннекторы, которые зовут только search и fetch,
+  // другого пути к ней не имеют: без неё текст маршрута молчал о закрытом
+  // парке. Документ могут прочитать позже, чем он собран, — поэтому дата
+  // названа числом, а строки стоят раньше описания: срез длины текста не
+  // должен съесть запрет.
+  // Условия посещения территории (разрешение парка) — рядом с её названием:
+  // строки те же, что в get_guardian_context (lib/parks/route-permit).
+  const [today, permit, approved] = await Promise.all([
+    routeToday(r.db_id), routePermitCaseFor(r), approvedRouteCaseByParkName(r.db_id, r.park_name ?? null),
+  ]);
+  const [, mm, dd] = kamchatkaToday().split('-');
   const text = joinLines([
     // Район, вид, сложность и сезон — словами: код из данных агенту не
     // печатается («avachinsky», «radial», «medium», «summer»), молчание лучше
@@ -450,10 +549,15 @@ async function fetchRoute(key: string, base: string): Promise<FetchResult> {
     `Маршрут «${r.title}»${placeZoneLabel(r.zone) ? `, ${placeZoneLabel(r.zone)}` : ''}.`,
     line('Тип', routeTypeLabel(r.route_type)),
     line('Сложность', routeDifficultyLabel(r.difficulty)),
-    r.distance_km ? `Дистанция: ${Number(r.distance_km)} км` : null,
+    line('Дистанция', routeDistanceWords(r.distance_km, r.distance_note)),
+    // Паспорт реестра, где нитка может быть другой (#3568, слово владельца
+    // 20.11 «1 да»): те же слова, что у Кузьмича, сразу после длины.
+    registryPassportAgentLine(r.registry_passports),
     r.duration_days ? `Длительность: ${r.duration_days} дн.` : (r.duration_hours ? `Длительность: ${Number(r.duration_hours)} ч` : null),
     r.elevation_gain_m ? `Набор высоты: ${r.elevation_gain_m} м` : null,
     line('Сезон', routeSeasonLabel(r.season)),
+    `Обстановка по маршруту на ${dd}.${mm} (по Камчатке; позже этой даты — спросите заново, инструмент get_guardian_context):`,
+    ...routeTodayLines(today),
     // Сырая выдача модели (VS-JSON) вместо описания — не текст о маршруте
     // (14.10: «Восхождение на Корякскую сопку» отдавалось JSON с «probability»).
     r.description && !garbageSignature(r.description) ? r.description : null,
@@ -462,6 +566,9 @@ async function fetchRoute(key: string, base: string): Promise<FetchResult> {
     r.mchs_registration_required ? 'Требуется регистрация в МЧС перед выходом.' : null,
     // Род не утверждается (14.10): park_name — и памятник природы, и национальный парк.
     line('Охраняемая территория', r.park_name),
+    ...routePermitLines(permit),
+    // Утверждённый маршрут парка (20.11) — те же слова, что на карточке.
+    ...approvedRouteLines(approved),
     'Экстренный вызов на Камчатке — 112.',
   ]);
   return {
@@ -470,6 +577,8 @@ async function fetchRoute(key: string, base: string): Promise<FetchResult> {
     text,
     url: docUrl('route', r.key, base),
     metadata: { kind: 'route', difficulty: r.difficulty, distance_km: r.distance_km ? Number(r.distance_km) : null, season: r.season,
+      // Оценка на день сборки документа: go / caution / no и код причины.
+      today: today.verdict.status, today_code: today.verdict.code, today_date: kamchatkaToday(),
       // Только true — утверждение: false у колонки дефолтный и «не требуется»
       // не значит (миграция 933); агенту он отдаётся как null — «не записано».
       mchs_registration_required: r.mchs_registration_required === true ? true : null },

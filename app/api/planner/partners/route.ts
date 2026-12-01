@@ -2,14 +2,19 @@
  * GET /api/planner/partners?activity_type=fishing
  * Returns operators relevant for a given day's activity type.
  * Prioritises operators with published tours for that activity_type,
- * falls back to all public operators ordered by rating.
+ * затем — по названию компании (правило списка компаний /operators,
+ * lib/operators/list-query): рейтинг компании в порядок не входит (правило
+ * 1в, слово владельца 29.10, CLAUDE.md §0 — место в списке не продаётся).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { plannerSession } from '@/lib/planner/require-session';
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { rawTypesFor } from '@/lib/planner/constants';
+import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,6 +43,9 @@ interface PartnerRow {
 }
 
 export async function GET(req: NextRequest) {
+  // Только после входа (слово владельца 14.11 «6-3»): lib/planner/require-session.
+  const session = await plannerSession(req);
+  if (session instanceof NextResponse) return session;
   try {
     const { searchParams } = new URL(req.url);
     const parsed = QuerySchema.safeParse({ activity_type: searchParams.get('activity_type') ?? undefined });
@@ -69,17 +77,17 @@ export async function GET(req: NextRequest) {
         COALESCE(p.short_description, p.description, '') AS short_description,
         p.contacts,
         COALESCE(tm.activity_types, '{}') AS activity_types,
-        ($1 = ANY(COALESCE(tm.activity_types, '{}'))) AS has_matching_tours
+        (COALESCE(tm.activity_types, '{}')::text[] && $1::text[]) AS has_matching_tours
       FROM partners p
       LEFT JOIN tour_match tm ON tm.operator_id = p.id
-      WHERE p.is_public = TRUE
+      WHERE ${publicPartnerSql('p')}
         AND p.status = 'active'
         AND p.category = 'operator'
       ORDER BY
-        ($1 = ANY(COALESCE(tm.activity_types, '{}'))) DESC,
-        COALESCE(p.rating, 0) DESC
+        (COALESCE(tm.activity_types, '{}')::text[] && $1::text[]) DESC,
+        lower(p.name), p.id
       LIMIT 6
-    `, [activityType]);
+    `, [rawTypesFor(activityType)]);
 
     return NextResponse.json({ success: true, data: rows });
   } catch (err) {

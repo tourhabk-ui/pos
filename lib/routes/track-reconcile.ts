@@ -155,13 +155,38 @@ export { isNamesakeOfRoute as titlesAgree } from '@/lib/routes/broken-links';
  * выдавать право вести. Поэтому у сохранённой улики есть возраст, а у права —
  * условие свежести.
  *
- * Девяносто дней — предварительное значение, и оно названо предварительным
- * намеренно: настоящий интервал станет известен, когда перепись измерит, как
- * часто источник переписывает страницы (план, Ф6). Выдумывать «правильный»
- * срок до измерения — то же самое, что выдумывать курс обмена между
- * просмотром и бронью.
+ * ── Срок — год, и это решение владельца, а не измерение (13.11.2026) ──────
+ *
+ * Сначала стояло девяносто дней как предварительное значение: настоящий
+ * интервал должна была назвать перепись, измерив, как часто источник
+ * переписывает страницы (план, Ф6). Измерять стало нечем: сверку с чужим
+ * сайтом владелец снял 07.09 вместе со скрейперами, и новых строк в
+ * `route_source_checks` с того дня появиться не может
+ * (SOURCE_RECHECK_AVAILABLE ниже).
+ *
+ * Все сохранённые сверки сделаны одним прогоном 19.08.2026 (перепись на
+ * проде 13.11: 272 строки, с 00:06 до 00:14 UTC). При девяноста днях они
+ * устаревали разом 17.11.2026: право вести по трём уликам пропадало у 203
+ * маршрутов из 210 пригодных, и еженедельная перепись краснела бы каждый
+ * понедельник — не от поломки, а от календаря. Владельцу были названы три
+ * пути; его слово 13.11 — «продлить»: срок — год, до 19.08.2027.
+ *
+ * Чего продление НЕ делает: сверка от него не становится свежее. Она
+ * по-прежнему говорит «наша копия совпадала со страницей 19.08.2026», и
+ * перепись называет эту дату и то, что повторить сверку нечем. Экраны право
+ * по трём уликам не применяют (решение A до карточек не дошло), поэтому
+ * туристу продление ничего не обещает.
  */
-export const CHECK_FRESH_DAYS = 90;
+export const CHECK_FRESH_DAYS = 365;
+
+/**
+ * Повторить сверку нечем: её роут снят 07.09.2026 вместе со скрейперами
+ * чужого сайта (CLAUDE.md §4, #1690). Это записано, а не подразумевается:
+ * перепись говорит об этом рядом с датой, когда сверки устареют. Появится
+ * новый писатель `route_source_checks` — константу меняют в том же PR, иначе
+ * сторож `source-check-dates` краснеет.
+ */
+export const SOURCE_RECHECK_AVAILABLE = false;
 
 export type CheckFreshness = 'current' | 'review_due' | 'unknown';
 
@@ -184,8 +209,83 @@ export function checkFreshness(
   }
   const at = check.checkedAt instanceof Date ? check.checkedAt : new Date(check.checkedAt);
   if (Number.isNaN(at.getTime())) return 'unknown';
-  const ageDays = (now.getTime() - at.getTime()) / 86_400_000;
-  return ageDays <= CHECK_FRESH_DAYS ? 'current' : 'review_due';
+  return isPastTerm(at.getTime(), now) ? 'review_due' : 'current';
+}
+
+const DAY_MS = 86_400_000;
+
+/** Сверка старше срока годности. Одно правило на свежесть и на счёт просроченных. */
+function isPastTerm(checkedAtMs: number, now: Date): boolean {
+  return (now.getTime() - checkedAtMs) / DAY_MS > CHECK_FRESH_DAYS;
+}
+
+/**
+ * Когда сделаны сохранённые сверки и когда они устареют.
+ *
+ * 13.11.2026 этого нельзя было узнать ниоткуда. Перепись печатала «свежих
+ * 231», но не дату, после которой свежих станет ноль. А сверки сделаны одним
+ * прогоном и устаревают разом: право вести по трём уликам пропадает у двухсот
+ * маршрутов в один день, и порог переписи краснеет. В `census-verdict`
+ * записано «видеть это надо ДО того» — видеть было нечем.
+ *
+ * `readable: false` — таблица не прочиталась. Это «не смог», а не «сверок
+ * нет» (§4.0): все числа тогда нулевые и ни о чём не говорят.
+ */
+export interface SourceCheckDates {
+  readable: boolean;
+  /** Строк сверок всего. */
+  total: number;
+  /** Из них без разбираемой даты. */
+  undated: number;
+  oldest_checked_at: string | null;
+  newest_checked_at: string | null;
+  /** Сколько сверок сделано в каждый день (UTC). */
+  by_day: Record<string, number>;
+  /** Срок годности сверки, дней. */
+  fresh_days: number;
+  /** Когда устареет самая ранняя и самая поздняя сверка. */
+  first_expires_at: string | null;
+  last_expires_at: string | null;
+  /** Уже за сроком на момент переписи. */
+  expired: number;
+  /** Можно ли сверку повторить. false — нечем: после срока улика пропадает насовсем. */
+  recheck_available: boolean;
+}
+
+export function sourceCheckDates(
+  checkedAts: ReadonlyArray<string | Date | null | undefined>,
+  now: Date,
+  readable = true,
+): SourceCheckDates {
+  const out: SourceCheckDates = {
+    readable, total: 0, undated: 0,
+    oldest_checked_at: null, newest_checked_at: null,
+    by_day: {}, fresh_days: CHECK_FRESH_DAYS,
+    first_expires_at: null, last_expires_at: null, expired: 0,
+    recheck_available: SOURCE_RECHECK_AVAILABLE,
+  };
+  if (!readable) return out;
+
+  out.total = checkedAts.length;
+  let oldest = Number.POSITIVE_INFINITY;
+  let newest = Number.NEGATIVE_INFINITY;
+  for (const raw of checkedAts) {
+    const ms = raw instanceof Date ? raw.getTime() : raw ? new Date(raw).getTime() : Number.NaN;
+    if (Number.isNaN(ms)) { out.undated += 1; continue; }
+    oldest = Math.min(oldest, ms);
+    newest = Math.max(newest, ms);
+    const day = new Date(ms).toISOString().slice(0, 10);
+    out.by_day[day] = (out.by_day[day] ?? 0) + 1;
+    if (isPastTerm(ms, now)) out.expired += 1;
+  }
+  if (Number.isFinite(oldest)) {
+    const termMs = CHECK_FRESH_DAYS * DAY_MS;
+    out.oldest_checked_at = new Date(oldest).toISOString();
+    out.newest_checked_at = new Date(newest).toISOString();
+    out.first_expires_at = new Date(oldest + termMs).toISOString();
+    out.last_expires_at = new Date(newest + termMs).toISOString();
+  }
+  return out;
 }
 
 /**

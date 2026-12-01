@@ -3,11 +3,12 @@
  * Сторож: Яндекс.Метрика — один источник номера и опций, загрузка по
  * согласию и не везде, Вебвизор без содержимого полей с ПД.
  *
- * Счётчик 113581440 — вставка владельца 09.10. До этого номер жил в двух
- * местах с разными умолчаниями (загрузчик — `env ?? '103522218'`, цели
- * воронки — только env), и при незаданной переменной просмотры считались,
- * а цели — нет. Теперь номер один (`lib/analytics/metrika.ts`), и тест
- * держит связку: загрузчик, цели, пути-исключения, тишина полей, CSP.
+ * Счётчик 114292233 — создан 2026-11-17 через API после удаления 113581440.
+ * До этого номер жил в двух местах с разными умолчаниями (загрузчик —
+ * `env ?? '103522218'`, цели воронки — только env), и при незаданной
+ * переменной просмотры считались, а цели — нет. Теперь номер один
+ * (`lib/analytics/metrika.ts`), и тест держит связку: загрузчик, цели,
+ * пути-исключения, тишина полей, CSP.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -32,9 +33,11 @@ function walk(dir: string): string[] {
 const SOURCES = ['app', 'lib', 'components'].flatMap((d) => walk(join(ROOT, d)))
   .map((abs) => ({ rel: relative(ROOT, abs), src: readFileSync(abs, 'utf8') }));
 
+import { carrierReviewInviteUrl } from '@/lib/transfers/carrier-review-rules';
+
 describe('номер счётчика — один', () => {
-  it('константа равна счётчику владельца 09.10', () => {
-    expect(METRIKA_ID).toBe(113581440);
+  it('константа равна действующему счётчику 114292233', () => {
+    expect(METRIKA_ID).toBe(114292233);
   });
 
   it('переменная окружения и прежний номер больше нигде не читаются', () => {
@@ -70,7 +73,7 @@ describe('инициализация — сниппет владельца', () 
   it('dataLayer заводится до init, тег грузится с mc.yandex.ru', () => {
     expect(script.indexOf('window.dataLayer=window.dataLayer||[]')).toBeGreaterThanOrEqual(0);
     expect(script.indexOf('window.dataLayer')).toBeLessThan(script.indexOf('"init"'));
-    expect(METRIKA_TAG_URL).toBe('https://mc.yandex.ru/metrika/tag.js');
+    expect(METRIKA_TAG_URL).toBe(`https://mc.yandex.ru/metrika/tag.js?id=${METRIKA_ID}`);
     expect(script).toContain(METRIKA_TAG_URL);
   });
 });
@@ -109,8 +112,24 @@ describe('загрузчик — по согласию, не везде, с хи
 describe('где счётчика нет', () => {
   it('кабинеты, вход, брони, контроль выхода, офлайн-контур — исключены', () => {
     for (const p of ['/hub', '/hub/operator/clients', '/hub/admin', '/auth/login', '/register', '/profile',
-      '/booking-success/12', '/watch/abc', '/checkin-ok', '/sos', '/emergency', '/offline', '/field-check']) {
+      '/booking-success/12', '/watch/abc', '/checkin-ok', '/sos', '/emergency', '/offline', '/field-check',
+      '/request-status', '/confirm', '/vote/AbCdEfGhIjKlMnOpQrStUvWxYz012345']) {
       expect(shouldTrackPath(p), `${p} должен быть без счётчика`).toBe(false);
+    }
+  });
+
+  it('адреса с ключами — без счётчика: ответ на запрос мест и отзыв о перевозчике (23.11)', () => {
+    // Загрузчик шлёт location.href целиком — с `?k=` и с фрагментом `#ключ`.
+    for (const p of ['/seat-request/answer/42', '/seat-request', '/transfers/shatun/review', '/transfers/shatun/review/']) {
+      expect(shouldTrackPath(p), `${p} должен быть без счётчика`).toBe(false);
+    }
+    // Ссылки строятся теми же функциями, что шлют их людям.
+    expect(shouldTrackPath(new URL(carrierReviewInviteUrl('https://vedarai.ru', 'shatun', 'k3y')).pathname)).toBe(false);
+  });
+
+  it('страница перевозчика и витрина трансферов остаются со счётчиком', () => {
+    for (const p of ['/transfers', '/transfers/shatun', '/transfers/review', '/transfers/shatun/reviews-archive']) {
+      expect(shouldTrackPath(p), `${p} должен считаться`).toBe(true);
     }
   });
 
@@ -142,10 +161,10 @@ describe('Вебвизор — поля с ПД не записываются', 
 });
 
 describe('CSP пропускает Метрику', () => {
-  it('middleware и next.config разрешают mc.yandex.ru в script-src и connect-src', () => {
+  it('middleware и next.config разрешают хосты Метрики и Вебвизора', () => {
     // В middleware директивы собраны из констант (`const scriptSrc = "…"`),
     // в next.config — записаны в строке заголовка; читаются обе формы.
-    const directive = (src: string, name: 'script' | 'connect'): string => {
+    const directive = (src: string, name: 'script' | 'connect' | 'frame' | 'child'): string => {
       const asConst = src.match(new RegExp(`${name}Src\\s*=\\s*"([^"]*)"`, 'g')) ?? [];
       const inline = src.match(new RegExp(`${name}-src ([^;"\`]*)`, 'g')) ?? [];
       return [...asConst, ...inline].join(' ');
@@ -153,7 +172,13 @@ describe('CSP пропускает Метрику', () => {
     for (const f of ['middleware.ts', 'next.config.js']) {
       const src = read(f);
       expect(directive(src, 'script'), `${f}: script-src без mc.yandex.ru`).toMatch(/https:\/\/mc\.yandex\.ru/);
+      expect(directive(src, 'script'), `${f}: script-src без yastatic.net`).toMatch(/https:\/\/yastatic\.net/);
+      expect(directive(src, 'script'), `${f}: script-src без mc.yandex.com`).toMatch(/https:\/\/mc\.yandex\.com/);
       expect(directive(src, 'connect'), `${f}: connect-src без mc.yandex.ru`).toMatch(/https:\/\/mc\.yandex\.ru/);
+      expect(directive(src, 'connect'), `${f}: connect-src без mc.yandex.com`).toMatch(/https:\/\/mc\.yandex\.com/);
+      expect(directive(src, 'frame'), `${f}: frame-src без mc.yandex.ru`).toMatch(/https:\/\/mc\.yandex\.ru/);
+      expect(directive(src, 'frame'), `${f}: frame-src без blob:`).toMatch(/blob:/);
+      expect(directive(src, 'child'), `${f}: child-src без mc.yandex.ru`).toMatch(/https:\/\/mc\.yandex\.ru/);
     }
   });
 });

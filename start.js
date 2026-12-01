@@ -27,6 +27,34 @@ function shouldGzip(method, status, headers, acceptEncoding) {
   return true;
 }
 // </shouldGzip>
+// ── Адрес клиента: только то, что поставил прокси ───────────────────────
+// Замер на проде 21.11 (проба client-ip-headers-probe, с подделкой и без):
+// Caddy перед контейнером ПЕРЕЗАПИСЫВАЕТ X-Forwarded-For одним элементом —
+// настоящим адресом клиента, а X-Real-IP и CF-Connecting-IP пропускает от
+// клиента как есть (документационные адреса пробы дошли до Next). Приложение
+// доверяло x-real-ip первым — любой лимит по IP (вход, MFA, чат Кузьмича)
+// обходился одним заголовком.
+// Здесь: присланные клиентом заголовки адреса стираются, а X-Real-IP и
+// X-Forwarded-For ставятся одним значением — ПРАВЫМ элементом XFF (его
+// дописывает ближайший прокси) или адресом сокета, если XFF нет.
+// Сторож: tests/unit/client-ip-trusted-proxy.test.ts.
+// <clientAddress>
+const SPOOFABLE_ADDR_HEADERS = ['x-real-ip', 'cf-connecting-ip', 'true-client-ip', 'x-client-ip', 'forwarded', 'x-forwarded-for'];
+function trustedClientAddress(xff, remoteAddress) {
+  const raw = Array.isArray(xff) ? xff.join(',') : String(xff || '');
+  const items = raw.split(',').map(s => s.trim()).filter(Boolean);
+  const last = items.length > 0 ? items[items.length - 1] : '';
+  return last || remoteAddress || '127.0.0.1';
+}
+function clientAddressHeaders(headers, remoteAddress) {
+  const out = { ...headers };
+  const ip = trustedClientAddress(headers['x-forwarded-for'], remoteAddress);
+  for (const h of SPOOFABLE_ADDR_HEADERS) delete out[h];
+  out['x-forwarded-for'] = ip;
+  out['x-real-ip'] = ip;
+  return out;
+}
+// </clientAddress>
 // ── Надзор за Next ────────────────────────────────────────────────────────
 // До 14.10 Next запускался голым spawn без обработчика выхода, а /api/health
 // прокси отвечал 200 безусловно. Умри Next (убит по памяти, упёрся в предел
@@ -149,12 +177,12 @@ const proxy = http.createServer((req, res) => {
   }
   // Next.js 15.5.16 DNS-rebinding check compares incoming Host header against HOSTNAME.
   // Override host to match the internal bind address; preserve real host via x-forwarded-host.
+  // Адрес клиента — только доверенный (clientAddressHeaders ниже).
   const forwardedHeaders = {
-    ...req.headers,
+    ...clientAddressHeaders(req.headers, req.socket.remoteAddress),
     'host':               '127.0.0.1:3001',
     'x-forwarded-host':  req.headers['x-forwarded-host']  || req.headers['host'] || '',
     'x-forwarded-proto': req.headers['x-forwarded-proto'] || 'https',
-    'x-forwarded-for':   req.headers['x-forwarded-for']   || req.socket.remoteAddress || '127.0.0.1',
   };
   const p = http.request({ hostname:'127.0.0.1', port:3001, path:req.url, method:req.method, headers:forwardedHeaders },
     r => {
@@ -431,6 +459,9 @@ const SAFETY_JOBS = [
   // Сводка вулканов КФ ЕГС для радара (24.09, «показывай обе шкалы»).
   // Суточная сводка — раз в час хватает; аренда окна 60 мин в роуте.
   { path: '/api/cron/emsd-vmon-sync',            everyMin: 60, timeoutMs: 60000,  startAfterMs: 360000 },
+  // Прогноз Камчатского УГМС (29.10, владелец: «есть же камчатский гидромет»).
+  // Две страницы kammeteo.ru раз в час; аренда окна 60 мин — в роуте.
+  { path: '/api/cron/ugms-forecast',             everyMin: 60, timeoutMs: 60000,  startAfterMs: 375000 },
   // Проверка дневного бюджета AI (29.09, слово владельца «добавь для бюджета»).
   // Watchdog трижды за день ловил молчание часовых кронов у планировщика GitHub;
   // этот только читает llm_usage_log и шлёт алерт о превышении, денег не трогает,
@@ -448,6 +479,29 @@ const SAFETY_JOBS = [
   // не меньше --max-time workflow.
   { path: '/api/cron/kvert-acc',                 everyMin: 360, timeoutMs: 60000, startAfterMs: 450000 },
   { path: '/api/cron/safety-check',              everyMin: 360, timeoutMs: 60000, startAfterMs: 480000 },
+  // Сверка с PTWC (29.10): видит ли тихоокеанский центр угрозу цунами точкам
+  // края, пока в ленте нет официальной тревоги. Только читает и будит
+  // дежурного; tsunami_warning не пишет. Аренда окна 30 мин — в роуте.
+  // Таймаут — два похода к tsunami.gov по 8 с плюс Telegram: 30 с впритык.
+  { path: '/api/cron/ptwc-check',                everyMin: 30,  timeoutMs: 60000, startAfterMs: 510000 },
+  // Напоминания партнёрам (05.11): о сроке задачи, о входящем без ответа
+  // 2 часа (жильё, заявка на машину) и ежедневная сводка кабинета в окно,
+  // выбранное партнёром. Шаг GitHub шёл 3–4 раза в сутки вместо 48 — окно
+  // сводки пропускалось целиком, «2 часа без ответа» становились восемью.
+  // Аренда окна 30 мин — в роуте. Таймаут — как у шага workflow (60 с).
+  { path: '/api/cron/crm-reminders',             everyMin: 30,  timeoutMs: 60000, startAfterMs: 540000 },
+  // Добивка сообщений после ответа оператора (11.11, план «после отказа», 2б):
+  // обрыв отправки и письмо менеджеру о недоставленном. Шаг GitHub ходит 3–4
+  // раза в сутки — без второй ноги «менеджер узнаёт сразу» после сбоя MAX
+  // стало бы «через шесть часов». Аренда окна 30 мин — в роуте.
+  { path: '/api/cron/answer-notices',            everyMin: 30,  timeoutMs: 180000, startAfterMs: 570000 },
+  // Память «Пульса Ведара» (01.12, этап 2.1 плана самоулучшения): раз в
+  // камчатские сутки одна строка журнала с числами блока. Не safety, но шаг
+  // суточного cron-client-errors.yml ходит раз в сутки и не всегда: без этой
+  // ноги пропуск GitHub стоил бы дня памяти, а колонка «7 дней назад» —
+  // «не смог проверить» на неделю вперёд. Раз в час; второй за сутки прогон
+  // ничего не читает и не пишет (already_today). Аренда окна 60 мин — в роуте.
+  { path: '/api/cron/vedar-pulse-snapshot',      everyMin: 60,  timeoutMs: 60000,  startAfterMs: 630000 },
 ];
 
 function triggerCron(job) {

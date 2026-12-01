@@ -18,7 +18,10 @@ const GATED = [
   'lib/telegram/booking-notify.ts',
   'app/hub/operator/finance/_FinancePageClient.tsx',
   'app/hub/operator/help/_OperatorHelpClient.tsx',
-  'app/hub/operator/_OperatorDashboardClient.tsx',
+  // Главная оператора из списка ушла 23.11: фраза о реквизитах для выплат жила
+  // в панели «Первые шаги», а панель заменена общим чек-листом готовности
+  // (lib/partners/readiness), где слов об оплате нет вовсе — это держит
+  // tests/unit/partner-readiness.test.tsx.
   'app/hub/operator/reports/_ReportsPageClient.tsx',
   'components/operator/AutoConfirmToggle.tsx',
   'lib/telegram/welcome.ts',
@@ -26,7 +29,10 @@ const GATED = [
   'app/hub/agent/commissions/_AgentCommissionsPageClient.tsx',
   'app/hub/agent/profile/_AgentProfileClient.tsx',
   'app/hub/carrier/_CarrierClient.tsx',
-  'app/api/partners/register/route.ts',
+  // Регистрация партнёра из списка ушла 24.11 (слово владельца «До апреля
+  // 2027 комиссии нет»): согласия с комиссией роут не требует ни при каком
+  // положении флага, и фразы об оплате в нём не осталось — это держит
+  // tests/unit/partners-register.test.ts.
   // 07.10, «убери оплаты, мы пока не туроператоры»:
   'app/hub/operator/onboarding/_OnboardingClient.tsx',
   'app/hub/agent/layout.tsx',
@@ -35,6 +41,16 @@ const GATED = [
   'app/hub/guide/_GuideDashboardClient.tsx',
   'components/booking/TourPaymentModal.tsx',
   'lib/pdf/contract-generator.ts',
+  // 11.11, роль агента заморожена до включения оплаты (#3212): эти файлы
+  // спрашивают agentRoleOpen() — правило, выведенное из того же флага.
+  'components/agent/AgentFrozenNote.tsx',
+  'components/agent/Dashboard/AgentMetricsGrid.tsx',
+  'components/agent/Dashboard/UpcomingBookingsTable.tsx',
+  'app/hub/agent/find/_FindToursClient.tsx',
+  'app/hub/agent/stats/_StatsClient.tsx',
+  'app/auth/login/_AuthPageClient.tsx',
+  'app/api/auth/register/route.ts',
+  'app/api/auth/register-operator/route.ts',
 ];
 
 describe('тексты при выключенной оплате', () => {
@@ -42,11 +58,20 @@ describe('тексты при выключенной оплате', () => {
     expect(PLATFORM_ACCEPTS_PAYMENTS).toBe(false);
   });
 
+  // agentRoleOpen() — правило роли агента, выведенное из флага
+  // (lib/auth/agent-role, #3212); что оно и есть флаг, держит рендер-сторож
+  // tests/unit/agent-role-frozen.test.tsx.
   for (const f of GATED) {
     it(`${f} спрашивает флаг`, () => {
-      expect(readFileSync(f, 'utf8')).toMatch(/platformAcceptsPayments\(\)/);
+      expect(readFileSync(f, 'utf8')).toMatch(/platformAcceptsPayments\(\)|agentRoleOpen\(\)/);
     });
   }
+
+  it('регистрация партнёра не называет ставку комиссии и не спрашивает согласия с ней', () => {
+    const src = readFileSync('app/api/partners/register/route.ts', 'utf8');
+    expect(src).not.toMatch(/комиссии 10%|rate:\s*10|z\.literal\(true[^)]*комисси/);
+    expect(src).not.toMatch(/platformAcceptsPayments/);
+  });
 
   it('справка не обещает удержание денег, выплаты и комиссию', () => {
     const text = JSON.stringify(HELP_ARTICLES);

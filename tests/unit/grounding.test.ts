@@ -125,3 +125,90 @@ describe('исход инструмента судит один реестр (co
     expect(toolOutputHasData('ID12: Восхождение на Авачинский, 25000 руб')).toBe(true);
   });
 });
+
+// Ревью 29.10: compare_tours завели без записи в список инструментов данных, и
+// честный ответ с ценами из сравнения судился «незаземлённым». Сторож держит
+// связку: каждый инструмент реестра Кузьмича либо заземляет ответ, либо
+// записан здесь с причиной. Запись самоустаревает: инструмент начал
+// заземлять — запись обязана уйти (как KNOWN_UNPRODUCED).
+describe('каждый инструмент реестра Кузьмича назван: заземляет или нет и почему', () => {
+  const NOT_GROUNDING: Record<string, string> = {
+    get_weather: 'погода: ни цен, ни телефонов, ни мест — сигналов метрики в ответе нет',
+    get_volcano_status: 'состояние вулканов: сигналов метрики (цена, телефон, места) не несёт',
+    get_flight_board: 'табло рейсов: время и статус, сигналов метрики не несёт',
+    safety_status: 'обстановка в крае: телефоны в ней экстренные, их источник — код (EMERGENCY_PHONES_RE)',
+  };
+
+  it('нет инструмента без решения; запись о незаземляющем уходит, когда он начал заземлять', async () => {
+    const { KUZMICH_TOOLS } = await import('@/lib/kuzmich/tool-schemas');
+    // Вывод с ценой: план и справка о месте заземляют, только когда несут цены
+    // (PRICE_BEARING_TOOLS в grounding.ts, разбор 11.11, #3179).
+    const grounds = (name: string) => ranDataTool([{ name, producedData: true, output: 'Итого на группу: 45 000 ₽' }]);
+    for (const t of KUZMICH_TOOLS) {
+      const name = t.function.name;
+      if (grounds(name)) {
+        expect(NOT_GROUNDING[name], `${name} заземляет — уберите запись из NOT_GROUNDING`).toBeUndefined();
+      } else {
+        expect(NOT_GROUNDING[name], `${name}: ни в списке инструментов данных (grounding.ts), ни здесь с причиной`).toBeTruthy();
+      }
+    }
+    const names = new Set(KUZMICH_TOOLS.map((t) => t.function.name));
+    for (const k of Object.keys(NOT_GROUNDING)) expect(names.has(k), `${k} — нет в реестре, запись устарела`).toBe(true);
+    expect(grounds('compare_tours')).toBe(true);
+  });
+});
+
+import { pricesIn, pricesMatchCatalog, assessGrounding as assessG } from '@/lib/agents/eval/grounding';
+
+describe('цены из каталога базы в промпте (свод плохих оценок 03.11)', () => {
+  const catalog = '• Курильское озеро — 45 000 ₽ за человека\n• Вулкан Авачинский — 12000 руб.';
+  it('читает цены ответа, «тыс.» как тысячи', () => {
+    expect(pricesIn('от 45 000 ₽ и 12 тыс. руб')).toEqual([45000, 12000]);
+  });
+  it('все цены в каталоге — заземлено каталогом', () => {
+    const g = assessG('Курильское озеро — 45 000 ₽, Авачинский — 12 000 ₽.', [], { catalogText: catalog });
+    expect(g.verdict).toBe('grounded');
+    expect(g.reason).toMatch(/каталогом/);
+  });
+  it('пересчитанная или выдуманная цена — по-прежнему незаземлена', () => {
+    expect(pricesMatchCatalog('на двоих 90 000 ₽', catalog)).toBe(false);
+    expect(assessG('Озеро — 45 000 ₽, а вертолёт 99 000 ₽', [], { catalogText: catalog }).verdict).toBe('ungrounded');
+  });
+  it('цена другого тура каталога — незаземлена (разбор 03.11, п.5)', () => {
+    expect(pricesMatchCatalog('Курильское озеро — 12 000 ₽', catalog)).toBe(false);
+    expect(pricesMatchCatalog('Есть тур за 45 000 ₽', catalog)).toBe(false);
+    expect(pricesMatchCatalog('Курильское озеро — 45 000 ₽', catalog)).toBe(true);
+  });
+  it('строка настоящего каталога: ID, название в кавычках, «р/чел»', () => {
+    const real = 'ID7: "Восхождение на Авачинский вулкан" — Авачинский  тип:trekking 1 дн. от 12 000 р/чел | Оп: Шатун | Мест: 6\nID9: "Халактырский пляж" тип:walk от 3 500 р/чел';
+    expect(pricesMatchCatalog('Восхождение на Авачинский — 12 000 ₽ с человека.', real)).toBe(true);
+    expect(pricesMatchCatalog('Халактырский пляж — 12 000 ₽.', real)).toBe(false);
+    // «Мест: 6» после «|» — не цена.
+    expect(pricesMatchCatalog('Авачинский — 6 ₽', real)).toBe(false);
+  });
+  it('наличие мест каталогом не заземляется', () => {
+    expect(assessG('45 000 ₽, есть места на завтра', [], { catalogText: catalog }).verdict).toBe('ungrounded');
+  });
+});
+
+describe('план и справка о месте заземляют цены, только когда их несут (разбор 11.11, #3179)', () => {
+  const PLAN = 'День 1. Прилёт.\nДень 2. Восхождение на Авачинский — 12 000 ₽ с человека.\nИтого на группу: 24 000 ₽';
+  it('план со сметой заземляет цену ответа', () => {
+    const g = assessG('Восхождение — 12 000 ₽, итого 24 000 ₽ на двоих.', [{ name: 'make_trip_plan', producedData: true, output: PLAN }]);
+    expect(g.verdict).toBe('grounded');
+  });
+  it('правка плана со сметой — тоже', () => {
+    expect(ranDataTool([{ name: 'edit_trip_plan', producedData: true, output: PLAN }])).toBe(true);
+  });
+  it('план без сметы (отказ словами) цену не заземляет', () => {
+    const g = assessG('Тур стоит 12 000 ₽.', [{ name: 'make_trip_plan', producedData: true, output: 'План не собран: число взрослых «сто» не разобрал.' }]);
+    expect(g.verdict).toBe('ungrounded');
+  });
+  it('справка о месте с турами и ценами заземляет, без туров — нет', () => {
+    expect(ranDataTool([{ name: 'get_place_info', producedData: true, output: 'Туры к месту: Курильское озеро — 45 000 ₽' }])).toBe(true);
+    expect(ranDataTool([{ name: 'get_place_info', producedData: true, output: 'Вулкан Горелый. Опасности: газы.' }])).toBe(false);
+  });
+  it('план без вывода в журнале — не заземляет: проверить нечем', () => {
+    expect(ranDataTool([{ name: 'make_trip_plan', producedData: true }])).toBe(false);
+  });
+});

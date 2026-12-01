@@ -55,8 +55,9 @@ describe('разбор клипов тура', () => {
     expect(parseTourClips([clip('videos/a.mp4', undefined, '  ')], BASE)[0]?.label).toBe('Видео тура');
   });
 
-  it('не больше шести', () => {
-    const many = Array.from({ length: 9 }, (_, i) => clip(`videos/c${i}.mp4`));
+  it('не больше восьми (владелец 07.11: «подними до 8»)', () => {
+    expect(MAX_TOUR_CLIPS).toBe(8);
+    const many = Array.from({ length: 11 }, (_, i) => clip(`videos/c${i}.mp4`));
     expect(parseTourClips(many, BASE)).toHaveLength(MAX_TOUR_CLIPS);
   });
 });
@@ -64,18 +65,24 @@ describe('разбор клипов тура', () => {
 describe('файлы и заливка', () => {
   const marker = JSON.parse(read(MARKER)) as { upload: boolean; items: Array<{ file: string; key: string }> };
 
+  // Срок задан явно: строк маркера 1898 на 235 МБ (после переезда снимков партнёров, 08.11),
+  // и каждую проверка читает с диска. Под нагрузкой полного прогона это заняло 12 с
+  // при сроке по умолчанию 5 с (12.11) — красный без единого дефекта.
   it('каждая строка маркера проходит проверку заливки', () => {
     expect(marker.items.length).toBeGreaterThan(0);
     for (const it of marker.items) expect(typeof checkItem(it, ROOT), it.file).toBe('object');
-  });
+  }, 60_000);
 
+  // Срок задан явно по той же причине: проверка читает каждый MP4 маркера
+  // целиком — на 15.11 их 56 на 69,6 МБ. Под нагрузкой полного прогона
+  // 6,4 с при сроке по умолчанию 5 с — красный без единого дефекта.
   it('клипы без звука: в MP4 есть дорожка видео и нет дорожки звука', () => {
     for (const it of marker.items.filter((i) => i.file.endsWith('.mp4'))) {
       const bytes = readFileSync(join(ROOT, it.file)).toString('latin1');
       expect(bytes, it.file).toMatch(/hdlr\0{8}vide/);
       expect(bytes, it.file).not.toMatch(/hdlr\0{8}soun/);
     }
-  });
+  }, 60_000);
 
   it('проверка заливки отказывает вне media/s3/ и вне videos/', () => {
     expect(checkItem({ file: 'public/video/shatun/clip-ferry-rope.mp4', key: 'videos/x.mp4' }, ROOT)).toMatch(/только из media\/s3/);
@@ -125,6 +132,199 @@ describe('миграция 1194', () => {
     expect(winter).toMatch(/clip-ice-catch/);
     expect(winter).not.toMatch(/clip-fish-/);
     expect(sql.match(/AND ot\.video_clips = '\[\]'::jsonb/g)).toHaveLength(2);
+  });
+});
+
+describe('миграция 1340 (клипы Курильского у туров гида)', () => {
+  const sql = read('migrations/1340_guide_kurile_lake_clips.sql');
+
+  it('ключи — только из маркера заливки и лежат в media/s3; вертолёта во внедорожном туре нет', () => {
+    const marker = JSON.parse(read(MARKER)) as { items: Array<{ key: string; file: string }> };
+    const uploaded = new Set(marker.items.map((i) => i.key));
+    const keys = [...sql.matchAll(/'(videos\/[^']+)'/g)].map((m) => m[1]);
+    expect(keys).toHaveLength(12);
+    for (const k of keys) {
+      expect(uploaded.has(k), k).toBe(true);
+      expect(existsSync(join(ROOT, 'media/s3', k)), k).toBe(true);
+    }
+    expect(sql).not.toMatch(/vertolet|helicopter/);
+  });
+
+  it('только два тура Курильского и только пустой список', () => {
+    expect(sql).toMatch(/WHERE ot\.slug IN \('zaporozhets-kurilskoe-ozero-3-dnya', 'zaporozhets-kurilskoe-ozero-4-dnya'\)/);
+    expect(sql).toMatch(/AND ot\.video_clips = '\[\]'::jsonb;/);
+  });
+});
+
+describe('миграция 1398 (клипы Вачкажца у тура гида)', () => {
+  const sql = read('migrations/1398_guide_vachkazhets_clips.sql');
+
+  it('ключи — только из маркера заливки и лежат в media/s3; каждый клип — H.264 без звука', () => {
+    const marker = JSON.parse(read(MARKER)) as { items: Array<{ key: string; file: string }> };
+    const uploaded = new Set(marker.items.map((i) => i.key));
+    const keys = [...sql.matchAll(/'(videos\/[^']+)'/g)].map((m) => m[1]!);
+    expect(keys).toHaveLength(6);
+    for (const k of keys) {
+      expect(uploaded.has(k), k).toBe(true);
+      expect(existsSync(join(ROOT, 'media/s3', k)), k).toBe(true);
+    }
+    for (const k of keys.filter((x) => x.endsWith('.mp4'))) {
+      const meta = readFileSync(join(ROOT, 'media/s3', k)).toString('latin1');
+      expect(meta, k).toContain('avc1');
+      expect(meta, k).not.toMatch(/hdlr\0{8}soun/);
+    }
+  });
+
+  it('только тур «Вачкажец + озёрки»; клипы дописываются к своим, без повтора и не больше восьми', () => {
+    expect(sql).toMatch(/WHERE t\.slug = 'zaporozhets-vachkazhets-ozerki'/);
+    expect(sql).toMatch(/SET video_clips = ot\.video_clips \|\| a\.items/);
+    expect(sql).toMatch(/NOT EXISTS \([\s\S]*e->>'key' = cl\.c->>'key'/);
+    expect(sql).toMatch(/WHERE k <= 8 - have/);
+  });
+});
+
+describe('миграция 1404 (клипы «Местечка Камчатка» — с его сайта и из его канала)', () => {
+  const sql = read('migrations/1404_mestechko_tour_clips.sql');
+  const code = sql.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
+  const pairs = [...code.matchAll(/\('(mestechko-[a-z-]+)', (\d+),\s*jsonb_build_object\('key', '(videos\/[^']+)'/g)]
+    .map((m) => ({ slug: m[1]!, n: Number(m[2]), key: m[3]! }));
+
+  it('ключи — только из маркера заливки и лежат в media/s3; каждый клип — H.264 без звука', () => {
+    const marker = JSON.parse(read(MARKER)) as { items: Array<{ key: string; file: string }> };
+    const uploaded = new Set(marker.items.map((i) => i.key));
+    const keys = [...code.matchAll(/'(videos\/[^']+)'/g)].map((m) => m[1]!);
+    expect(keys).toHaveLength(32);
+    for (const k of keys) {
+      expect(k.startsWith('videos/mestechko/'), k).toBe(true);
+      expect(uploaded.has(k), k).toBe(true);
+      expect(existsSync(join(ROOT, 'media/s3', k)), k).toBe(true);
+    }
+    for (const k of keys.filter((x) => x.endsWith('.mp4'))) {
+      const meta = readFileSync(join(ROOT, 'media/s3', k)).toString('latin1');
+      expect(meta, k).toContain('avc1');
+      expect(meta, k).not.toMatch(/hdlr\0{8}soun/);
+    }
+  });
+
+  it('только туры «Местечка»; у тура свой порядок; чужой кадр туру не ставится', () => {
+    expect(pairs).toHaveLength(16);
+    expect(new Set(pairs.map((p) => p.key)).size).toBe(16);
+    expect(code).toMatch(/p\.slug = 'mestechko'/);
+    // Порядок внутри тура — 1, 2, 3…: клип сайта первым, клипы канала за ним.
+    const bySlug = new Map<string, number[]>();
+    for (const p of pairs) bySlug.set(p.slug, [...(bySlug.get(p.slug) ?? []), p.n]);
+    for (const [slug, ns] of bySlug) expect(ns, slug).toEqual(ns.map((_, i) => i + 1));
+    expect(bySlug.get('mestechko-kurilskoe-ozero')).toHaveLength(4);
+    // Ролик Толмачёва сайт показывает и у пляжа, и у Толбачика — у нас он только у Толмачёва.
+    expect(pairs.filter((p) => p.key.includes('tolmachevo')).map((p) => p.slug)).toEqual(['mestechko-ozero-tolmachevo']);
+    for (const s of ['mestechko-halaktyrskiy-plyazh', 'mestechko-tolbachik-standard', 'mestechko-avachinskiy-pereval']) {
+      expect(bySlug.has(s), s).toBe(false);
+    }
+  });
+
+  it('клипы дописываются к своим по порядку, без повтора и не больше восьми', () => {
+    expect(code).toMatch(/SET video_clips = ot\.video_clips \|\| a\.items/);
+    expect(code).toMatch(/jsonb_agg\(c ORDER BY n\)/);
+    expect(code).toMatch(/NOT EXISTS \([\s\S]*e->>'key' = cl\.c->>'key'/);
+    expect(code).toMatch(/WHERE k <= 8 - have/);
+  });
+});
+
+describe('миграция 1405 (клипы «Лагуны Экспедиции» — из роликов её сайта и её канала)', () => {
+  const sql = read('migrations/1405_laguna_expedition_tour_clips.sql');
+  const code = sql.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
+  const pairs = [...code.matchAll(/\('(lagexp-[a-z0-9-]+)', (\d+),\s*jsonb_build_object\('key', '(videos\/[^']+)'/g)]
+    .map((m) => ({ slug: m[1]!, n: Number(m[2]), key: m[3]! }));
+  const tourSlugs = new Set(
+    [...read('migrations/1339_laguna_expedition_tours.sql').matchAll(/'(lagexp-[a-z0-9-]+)'::text/g)].map((m) => m[1]!),
+  );
+
+  it('ключи — только из маркера заливки и лежат в media/s3; каждый клип — H.264 без звука, вертикаль', () => {
+    const marker = JSON.parse(read(MARKER)) as { items: Array<{ key: string; file: string }> };
+    const uploaded = new Set(marker.items.map((i) => i.key));
+    const keys = new Set([...code.matchAll(/'(videos\/[^']+)'/g)].map((m) => m[1]!));
+    expect(keys.size).toBe(26);
+    for (const k of keys) {
+      expect(k.startsWith('videos/lagexp/'), k).toBe(true);
+      expect(uploaded.has(k), k).toBe(true);
+      expect(existsSync(join(ROOT, 'media/s3', k)), k).toBe(true);
+    }
+    for (const k of [...keys].filter((x) => x.endsWith('.mp4'))) {
+      const meta = readFileSync(join(ROOT, 'media/s3', k)).toString('latin1');
+      expect(meta, k).toContain('avc1');
+      expect(meta, k).not.toMatch(/hdlr\0{8}soun/);
+    }
+  });
+
+  it('только туры «Лагуны Экспедиции» из 1339; у тура свой порядок; чужое место туру не ставится', () => {
+    expect(pairs).toHaveLength(28);
+    expect(code).toMatch(/p\.slug = 'laguna-expedition'/);
+    for (const p of pairs) expect(tourSlugs.has(p.slug), p.slug).toBe(true);
+    const bySlug = new Map<string, number[]>();
+    for (const p of pairs) bySlug.set(p.slug, [...(bySlug.get(p.slug) ?? []), p.n]);
+    for (const [slug, ns] of bySlug) expect(ns, slug).toEqual(ns.map((_, i) => i + 1));
+    const toursOf = (clip: string) => pairs.filter((p) => p.key === `videos/lagexp/${clip}.mp4`).map((p) => p.slug).sort();
+    // Осенний мыс Маячный — не зимнему снегоходному туру туда же.
+    expect(toursOf('clip-mayak')).toEqual(['lagexp-mys-mayachnyj-khalaktyrskij-plyazh', 'lagexp-na-kraj-sveta-mys-mayachnyj']);
+    expect(bySlug.has('lagexp-mys-mayachnyj')).toBe(false);
+    // Зимний Халактыр — туда, где он днём программы, а не заменой по погоде.
+    expect(toursOf('clip-khalaktyr-zima')).toEqual([
+      'lagexp-novogodnie-vulkany-kamchatki-laguna-4',
+      'lagexp-novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki',
+      'lagexp-siti-tur-tuda-gde-vstaet-solntse',
+    ]);
+    expect(bySlug.has('lagexp-novyj-god-na-kamchatke')).toBe(false);
+    // Озеро — только туру с днём на Толмачёва; снегоход с нартой — только туру в нарте.
+    expect(toursOf('clip-ozero-tolmacheva')).toEqual(['lagexp-kamchatka-na-maksimum-osennij-marshrut']);
+    expect(toursOf('clip-dva-vulkana')).toEqual(['lagexp-dva-vulkana-avachinskij-pereval']);
+    // Чьё стойбище и какой источник в «Днях 1 и 3» — неизвестно: этих туров клипы не касаются.
+    for (const s of ['lagexp-pogruzhenie-v-kulturu-severa', 'lagexp-pitomnik-ezdovykh-sobak-snezhnye-psy', 'lagexp-karymshinskie-termalnye-istochniki', 'lagexp-malkinskie-dikie-goryachie-mineralnye-istochniki']) {
+      expect(bySlug.has(s), s).toBe(false);
+    }
+  });
+
+  it('клипы дописываются к своим по порядку, без повтора и не больше восьми', () => {
+    expect(code).toMatch(/SET video_clips = ot\.video_clips \|\| a\.items/);
+    expect(code).toMatch(/jsonb_agg\(c ORDER BY n\)/);
+    expect(code).toMatch(/NOT EXISTS \([\s\S]*e->>'key' = cl\.c->>'key'/);
+    expect(code).toMatch(/WHERE k <= 8 - have/);
+    expect(code).toMatch(/t\.deleted_at IS NULL/);
+  });
+});
+
+describe('миграция 1399 (курильские туры гида: пар вместо «Двух медведей», ещё медведь и лошади)', () => {
+  const sql = read('migrations/1399_guide_kurile_lake_clips_more.sql');
+  const code = sql.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
+
+  it('ключи — только из маркера заливки и лежат в media/s3; новые клипы — H.264 без звука', () => {
+    const marker = JSON.parse(read(MARKER)) as { items: Array<{ key: string; file: string }> };
+    const uploaded = new Set(marker.items.map((i) => i.key));
+    const keys = new Set([...code.matchAll(/'(videos\/[^']+)'/g)].map((m) => m[1]!));
+    expect([...keys].filter((k) => k.includes('clip-kurile-'))).toHaveLength(6);
+    expect(keys.has('videos/zaporozhets/clip-two-bears.mp4')).toBe(true);
+    for (const k of keys) {
+      expect(uploaded.has(k), k).toBe(true);
+      expect(existsSync(join(ROOT, 'media/s3', k)), k).toBe(true);
+    }
+    for (const k of [...keys].filter((x) => x.includes('clip-kurile-') && x.endsWith('.mp4'))) {
+      const meta = readFileSync(join(ROOT, 'media/s3', k)).toString('latin1');
+      expect(meta, k).toContain('avc1');
+      expect(meta, k).not.toMatch(/hdlr\0{8}soun/);
+    }
+  });
+
+  it('оба тура Курильского; «Два медведя» → пар на том же месте, дописка без повтора, до восьми, повтор ничего не меняет', () => {
+    expect(code).toMatch(/t\.slug IN \('zaporozhets-kurilskoe-ozero-3-dnya', 'zaporozhets-kurilskoe-ozero-4-dnya'\)/);
+    // Замена: клип «Двух медведей» становится первым из новых (пар) в той же позиции.
+    expect(code).toMatch(/WHEN x\.e->>'key' = 'videos\/zaporozhets\/clip-two-bears\.mp4'\s+THEN \(SELECT f\.c FROM fresh f WHERE f\.n = 1\)/);
+    expect(code).toMatch(/'key', 'videos\/zaporozhets\/clip-kurile-steam\.mp4'[\s\S]{0,200}'label', 'Пар над склоном'\)/);
+    expect(code).toMatch(/ORDER BY x\.i/);
+    // Пар уже стоит — «Два медведя» просто убираются, второго пара нет.
+    expect(code).toMatch(/NOT \(x\.e->>'key' = 'videos\/zaporozhets\/clip-two-bears\.mp4' AND t\.has_steam\)/);
+    expect(code).toMatch(/NOT EXISTS \([\s\S]*e->>'key' = f\.c->>'key'/);
+    expect(code).toMatch(/m\.k <= 8 - m\.have/);
+    expect(code).toMatch(/ot\.video_clips IS DISTINCT FROM tg\.clips/);
+    expect(code).toMatch(/t\.deleted_at IS NULL/);
   });
 });
 

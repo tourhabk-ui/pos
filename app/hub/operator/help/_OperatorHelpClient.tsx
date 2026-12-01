@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { OWNER_DECISIONS } from '@/lib/legal/offer';
+import { SUPPORT } from '@/lib/help/content';
 import {
   Package, Calendar, DollarSign, BarChart3, Globe, Bell,
   TrendingUp, Users, ExternalLink, CheckCircle, AlertTriangle,
@@ -86,7 +88,8 @@ export default function OperatorHelpClient() {
         'Уведомление в Telegram приходит автоматически после создания заявки',
         'Подтвердите или отклоните в течение 24 часов',
         'В карточке — контакт туриста для связи',
-        'Статус «Выполнено» запускает выплату',
+        // Выплат нет, пока платформа платежи не принимает (23.11).
+        ...(platformAcceptsPayments() ? ['Статус «Выполнено» запускает выплату'] : []),
       ],
     },
     {
@@ -94,7 +97,7 @@ export default function OperatorHelpClient() {
       icon: DollarSign,
       color: 'var(--warning)',
       title: 'Финансы',
-      desc: 'Выплаты, реквизиты и история транзакций',
+      desc: platformAcceptsPayments() ? 'Выплаты, реквизиты и история транзакций' : 'Операции до 05.10 — платежи платформа не принимает',
       tips: platformAcceptsPayments() ? [
         'Укажите реквизиты СБП или расчётный счёт',
         'Деньги удерживаются: конец тура + 36 часов',
@@ -102,6 +105,7 @@ export default function OperatorHelpClient() {
         'Выплата после разблокировки — 3 рабочих дня',
       ] : [
         'Ведар сейчас платежи не принимает и комиссию не берёт',
+        OWNER_DECISIONS.noCommission,
         'Турист платит вам напрямую — реквизиты сообщаете ему вы',
       ],
     },
@@ -124,7 +128,7 @@ export default function OperatorHelpClient() {
       title: 'Уведомления',
       desc: 'Настройка Telegram и email-оповещений',
       tips: [
-        'Telegram: Профиль компании → «Подключить Telegram» — бот откроется по личной ссылке (/start link_…, действует 30 минут)',
+        'Telegram и MAX: Профиль компании → «Получить код». Код из шести знаков, /start и код, действует 30 минут. Код привязывает кабинет туроператора',
         'Email: уведомления о бронировании и отмене',
         'Погодные предупреждения: автоматически за 48 часов',
       ],
@@ -162,7 +166,7 @@ export default function OperatorHelpClient() {
       <div className="mb-8">
         <div className="flex items-center gap-3 mb-2">
           <BookOpen size={22} className="text-[var(--accent)]" />
-          <h1 className="text-2xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-playfair)' }}>
+          <h1 className="text-2xl font-semibold text-[var(--text-primary)]">
             Справочник оператора
           </h1>
         </div>
@@ -184,7 +188,7 @@ export default function OperatorHelpClient() {
             <ul className="space-y-1 text-[var(--text-secondary)]">
               <li>Подтверждайте бронирования в течение 24 часов — иначе автоотмена</li>
               <li>Подключите Кузьмича в Telegram или MAX — уведомления приходят автоматически</li>
-              <li>Заполните реквизиты в разделе Финансы до первой выплаты</li>
+              {platformAcceptsPayments() && <li>Заполните реквизиты в разделе Финансы до первой выплаты</li>}
             </ul>
           </div>
         </div>
@@ -200,7 +204,7 @@ export default function OperatorHelpClient() {
           {[
             'Заполните описание компании в разделе Профиль',
             'Загрузите фото (обложка + галерея) в Профиле',
-            'Укажите реквизиты для выплат в разделе Финансы',
+            ...(platformAcceptsPayments() ? ['Укажите реквизиты для выплат в разделе Финансы'] : []),
             'Создайте первый тур в разделе Туры',
             'Откройте даты в Календаре',
             'Подключите MAX: кнопка «Подключить MAX» вверху кабинета',
@@ -227,7 +231,7 @@ export default function OperatorHelpClient() {
         <div className="space-y-4">
           {/* Шаг 1 */}
           <div className="flex gap-3">
-            <div className="w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent)] text-xs font-bold flex items-center justify-center flex-shrink-0 mt-0.5">1</div>
+            <div className="w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent)] text-xs font-medium flex items-center justify-center flex-shrink-0 mt-0.5">1</div>
             <div>
               <p className="text-sm font-medium text-[var(--text-primary)] mb-1">Откройте бот в Telegram или MAX</p>
               <div className="flex flex-wrap gap-2">
@@ -246,7 +250,7 @@ export default function OperatorHelpClient() {
 
           {/* Шаг 2 */}
           <div className="flex gap-3">
-            <div className="w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent)] text-xs font-bold flex items-center justify-center flex-shrink-0 mt-0.5">2</div>
+            <div className="w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent)] text-xs font-medium flex items-center justify-center flex-shrink-0 mt-0.5">2</div>
             <div>
               <p className="text-sm font-medium text-[var(--text-primary)] mb-1">Подключите чат к кабинету</p>
               <p className="text-sm text-[var(--text-secondary)] mb-2">
@@ -264,7 +268,7 @@ export default function OperatorHelpClient() {
 
           {/* Шаг 3 */}
           <div className="flex gap-3">
-            <div className="w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)] text-xs font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
+            <div className="w-6 h-6 rounded-full bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)] text-xs font-medium flex items-center justify-center flex-shrink-0 mt-0.5">
               <CheckCircle size={14} />
             </div>
             <div>
@@ -305,7 +309,8 @@ export default function OperatorHelpClient() {
               info@vedarai.ru
             </a>
             {' · '}
-            Telegram: <span className="text-[var(--ocean)]">@kamchatourhub</span>
+            Telegram:{' '}
+            <a href={`https://t.me/${SUPPORT.telegram}`} target="_blank" rel="noopener noreferrer" className="text-[var(--ocean)] hover:underline">@{SUPPORT.telegram}</a>
             {' · '}
             Ответ в течение 4 часов в рабочее время (UTC+12)
           </p>

@@ -4,10 +4,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperatorOwner, requireOperatorTeam } from '@/lib/operators/team-access';
+import { requireOperatorOwner, requireOperatorTeam, type OperatorTeamContext } from '@/lib/operators/team-access';
+import { requireOperator } from '@/lib/auth/middleware';
+import { ensurePartnerForRole } from '@/lib/auth/partner-profile';
 import { query } from '@/lib/database';
-import { reachForPartner } from '@/lib/partners/reach';
+import { reachForPartner, requestsChannelStatus } from '@/lib/partners/reach';
 import { isCleared, mergeClearable } from '@/lib/operator/profile-patch';
+import { RESUBMIT_RACE_TEXT, RESUBMITTED_TEXT, resubmitRefusal } from '@/lib/operator/profile-status';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -18,7 +21,13 @@ export const dynamic = 'force-dynamic';
 // них — оператор мог править профиль своей же гидовской записи.
 
 /**
- * Статус уведомлений о бронях в Telegram — по РЕАЛЬНОМУ источнику.
+ * Статус уведомлений о заявках — по РЕАЛЬНОМУ источнику.
+ *
+ * «Подключены» — когда заявка дойдёт: привязан MAX ИЛИ Telegram (то же
+ * правило достижимости, что у доставки и у двери «на витрину»,
+ * lib/partners/reach). До 23.11 статус считался по одному Telegram: оператор
+ * с одним MAX видел «Не подключены» в блоке «Заявки в Telegram и MAX» — при
+ * том что справка просит добиться там «Подключены».
  *
  * Уведомления читают `partners.telegram_chat_id` или `users.telegram_id`
  * (lib/partners/reach.ts), а поле «Telegram» профиля пишет
@@ -31,18 +40,45 @@ async function telegramNotifications(partnerId: string): Promise<{
   source: 'partner' | 'user' | null;
 }> {
   const reach = await reachForPartner(partnerId);
-  if (!reach) return { status: 'unknown', source: null };
-  return {
-    status: reach.telegramChatId ? 'connected' : 'not_connected',
-    source: reach.telegramSource,
-  };
+  return { status: requestsChannelStatus(reach), source: reach?.telegramSource ?? null };
 }
 
-export async function GET(request: NextRequest) {
-  // Профиль читает и менеджер команды (CRM 2г), но без денег: способ и
-  // проверка выплат, ставка комиссии ему не показываются.
-  const ctx = await requireOperatorTeam(request, { noProfileStatus: 404 });
-  if (ctx instanceof NextResponse) return ctx;
+const ADMIN_NO_COMPANY = {
+  success: false as const,
+  code: 'admin_no_company' as const,
+  error: 'У этой учётной записи нет кабинета туроператора. Откройте его через «Войти как → Туроператор».',
+};
+
+/**
+ * Черновик профиля — только роли operator.
+ *
+ * «Войти как → Туроператор» зовёт ensurePartnerForRole и глотает отказ,
+ * поэтому кабинет открывался без строки partners. Админу строку не заводим:
+ * до 25.09 так в каталог попадали сотрудники платформы.
+ */
+async function healOperatorDraft(request: NextRequest): Promise<OperatorTeamContext | NextResponse> {
+  const auth = await requireOperator(request);
+  if (auth instanceof NextResponse) return auth;
+  if (auth.role === 'admin') {
+    return NextResponse.json(ADMIN_NO_COMPANY, { status: 404 });
+  }
+  if (auth.role !== 'operator') {
+    return NextResponse.json({ success: false, error: 'Профиль оператора не найден' }, { status: 404 });
+  }
+  try {
+    await ensurePartnerForRole(auth.userId, 'operator');
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code ?? 'нет SQLSTATE';
+    console.error('[hub/operator/profile] черновик профиля не создан, SQLSTATE', code);
+    return NextResponse.json(
+      { success: false, error: 'Не удалось открыть кабинет — попробуйте позже' },
+      { status: 503 },
+    );
+  }
+  return requireOperatorTeam(request, { noProfileStatus: 404 });
+}
+
+async function readProfile(ctx: OperatorTeamContext) {
   const partnerId = ctx.partnerId;
 
   const r = await query(`
@@ -66,10 +102,30 @@ export async function GET(request: NextRequest) {
   const visible = ctx.access.kind === 'owner'
     ? row
     : { ...row, payout_method: null, payout_verified: null, commission_current: null };
+  // Кто читает: ворота кабинета уводят на настройку только владельца.
+  // Менеджер компании с незавершённым профилем иначе застревает на форме,
+  // которую ему не дать сохранить.
   return NextResponse.json({
     success: true,
-    data: { ...visible, telegram_notifications: await telegramNotifications(partnerId) },
+    data: {
+      ...visible,
+      viewer: ctx.access.kind,
+      telegram_notifications: await telegramNotifications(partnerId),
+    },
   });
+}
+
+export async function GET(request: NextRequest) {
+  // Профиль читает и менеджер команды (CRM 2г), но без денег: способ и
+  // проверка выплат, ставка комиссии ему не показываются.
+  const ctx = await requireOperatorTeam(request, { noProfileStatus: 404 });
+  if (ctx instanceof NextResponse) {
+    if (ctx.status !== 404) return ctx;
+    const healed = await healOperatorDraft(request);
+    if (healed instanceof NextResponse) return healed;
+    return readProfile(healed);
+  }
+  return readProfile(ctx);
 }
 
 /**
@@ -93,7 +149,15 @@ const PatchSchema = z.object({
     city:    clearable(100),
   }).optional(),
   complete_onboarding: z.boolean().optional(),
-  telegram_chat_id:    z.number().int().nullable().optional(),
+  // Повторная подача после отказа (слово владельца 23.11: «отклонённый
+  // оператор видит причину отказа и может подать заявку снова, как у гида»).
+  submit_for_review:   z.boolean().optional(),
+  // Поля `telegram_chat_id` здесь нет намеренно (ревью 23.11). Оно стояло в
+  // схеме и писалось как есть: оператор мог вписать любой id — выдуманный
+  // или чужой, — а шлюз «канал до витрины» (lib/partners/storefront-gate) и
+  // доставка заявок читали его как подключённый Telegram. Форма профиля это
+  // поле не слала никогда. Канал привязывает только бот: ссылка, код или
+  // вход через Telegram (lib/partners/bind-channel, bind-code).
 });
 
 export async function PATCH(request: NextRequest) {
@@ -117,12 +181,19 @@ export async function PATCH(request: NextRequest) {
     description, short_description,
     website, phone, telegram,
     services, features, location,
-    complete_onboarding, telegram_chat_id,
+    complete_onboarding, submit_for_review,
   } = parsed.data;
 
   const existingRes = await query(
-    `SELECT contacts, location FROM partners WHERE id = $1`, [partnerId]
+    `SELECT contacts, location, profile_status FROM partners WHERE id = $1`, [partnerId]
   );
+  // Подать снова можно только отклонённую заявку. Остальным состояниям
+  // отвечаем словами, а не молчаливым «сохранено»: до 23.11 повторное
+  // завершение настройки возвращало 200, а заявка оставалась отклонённой.
+  if (submit_for_review === true) {
+    const refusal = resubmitRefusal(existingRes.rows[0]?.profile_status);
+    if (refusal) return NextResponse.json({ success: false, error: refusal }, { status: 409 });
+  }
   const currentContacts = (existingRes.rows[0]?.contacts as Record<string, unknown> | null) ?? {};
   const currentLocation = (existingRes.rows[0]?.location as Record<string, unknown> | null) ?? {};
   const newContacts = mergeClearable(currentContacts, { phone, telegram, website });
@@ -153,14 +224,38 @@ export async function PATCH(request: NextRequest) {
     setClauses.push(`applied_at = CASE WHEN profile_status = 'none' THEN NOW() ELSE applied_at END`);
     setClauses.push(`profile_status = CASE WHEN profile_status = 'none' THEN 'pending' ELSE profile_status END`);
   }
-  if (telegram_chat_id !== undefined)  p('telegram_chat_id', telegram_chat_id);
+  if (submit_for_review === true) {
+    // Только из «отклонена» — и в самом UPDATE тоже: администратор мог
+    // решить заявку между чтением и записью. Причина прошлого отказа
+    // остаётся в карточке до следующего решения, как у гида.
+    setClauses.push(`applied_at = CASE WHEN profile_status = 'rejected' THEN NOW() ELSE applied_at END`);
+    setClauses.push(`profile_status = CASE WHEN profile_status = 'rejected' THEN 'pending' ELSE profile_status END`);
+  }
   p('contacts', JSON.stringify(newContacts));
 
   params.push(partnerId);
-  await query(
-    `UPDATE partners SET ${setClauses.join(', ')} WHERE id = $${params.length}`,
+  // Итоговый статус нужен только повторной подаче: по нему видно, ушла ли заявка.
+  const returning = submit_for_review === true ? ' RETURNING profile_status' : '';
+  const written = await query<{ profile_status: string }>(
+    `UPDATE partners SET ${setClauses.join(', ')} WHERE id = $${params.length}${returning}`,
     params
   );
+
+  if (submit_for_review === true) {
+    // Заявка ушла в очередь, только если статус стал «на проверке».
+    if (written.rows[0]?.profile_status !== 'pending') {
+      return NextResponse.json({ success: false, error: RESUBMIT_RACE_TEXT }, { status: 409 });
+    }
+    // Журнал заявок (052) считает очередь в сводке администратора: заявка
+    // снова ждёт. Отказ журнала заявку не отменяет — она уже в очереди.
+    await query(
+      `UPDATE operator_applications SET status = 'pending' WHERE partner_id = $1 AND status = 'rejected'`,
+      [partnerId],
+    ).catch((err: unknown) => {
+      console.error('[hub/operator/profile] журнал заявок не обновлён, SQLSTATE', (err as { code?: string })?.code ?? 'нет');
+    });
+    return NextResponse.json({ success: true, message: RESUBMITTED_TEXT, profile_status: 'pending' });
+  }
 
   return NextResponse.json({ success: true, message: 'Профиль сохранён' });
 }

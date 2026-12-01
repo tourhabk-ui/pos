@@ -23,6 +23,7 @@ const tourMock = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 
 vi.mock('@/lib/leads/create', () => ({
   createLead: (...a: unknown[]) => createLeadMock(...(a as [])),
+  createLeadDetailed: async (...a: unknown[]) => { const id = await createLeadMock(...(a as [])); return id ? { id, created: true } : null; },
   findRecentLeadByCommentPrefix: async () => null,
 }));
 vi.mock('@/lib/kuzmich/tool-schemas', () => ({
@@ -30,8 +31,13 @@ vi.mock('@/lib/kuzmich/tool-schemas', () => ({
   validateToolArgs: () => ({ ok: true, args: {} }),
 }));
 vi.mock('@/lib/kuzmich/core', () => ({ executeKuzmichTool: async () => 'ok' }));
+// Резолвер с 29.10 отдаёт исход (один тур / туры разных компаний / нет);
+// здесь тур всегда один — неоднозначность судит tests/unit/tour-choice.test.ts.
 vi.mock('@/lib/kuzmich/tour-availability-tool', () => ({
-  resolveTourByQuery: async () => tourMock.value,
+  resolveTourChoice: async () => ({ kind: 'one', tour: tourMock.value }),
+  candidateLines: () => [],
+  choiceListLines: () => [],
+  choiceListReason: () => '',
 }));
 vi.mock('@/lib/planner', () => ({
   createPlannerCache: () => ({}),
@@ -48,9 +54,13 @@ vi.mock('@/lib/db-pool', () => {
   return { pool: { query: q, connect: async () => ({ query: q, release: () => {} }) } };
 });
 
+// Отложенные заявки агента — в памяти: отправку «нажимает» тест за человека.
+vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/mcp-two-step')).memoryPendingModule(await orig()));
+
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { POST } from '@/app/api/mcp/route';
+import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 
 function call(args: Record<string, unknown>) {
   return new Request('http://localhost/api/mcp', {
@@ -65,6 +75,30 @@ const text = async (r: Response) => {
   const j = await r.json();
   return { isError: Boolean(j.result?.isError), text: String(j.result?.content?.[0]?.text ?? j.error?.message ?? '') };
 };
+
+let sendIp = 0;
+/** «Отправить» человеком на странице: исход в форме ответа агенту. */
+async function humanSends(draftText: string) {
+  sendIp += 1;
+  const out = await sendAsHuman(draftText, `10.0.3.${sendIp}`);
+  return { isError: out.kind !== 'ok', text: out.kind === 'unknown_tool' ? out.message : out.text };
+}
+/**
+ * Заявку внешнего агента отправляет человек на /confirm (lib/mcp/pending-request,
+ * pending-confirm). Вызов агента дошёл до записи — черновик: ни запроса мест,
+ * ни лида; тогда «нажимает» человек, и возвращается исход его отправки. Ответ
+ * до записи (вне сезона, нет мест, не смог проверить) ссылки не несёт и
+ * возвращается как есть.
+ */
+async function send(a: Record<string, unknown>) {
+  const written = () => [createLeadMock.mock.calls.length, createSeatMock.mock.calls.length];
+  const before = written();
+  const first = await text(await POST(call(a)));
+  if (!isDraft(first.text)) return first;
+  expect(first.isError).toBe(false);
+  expect(written()).toEqual(before);
+  return humanSends(first.text);
+}
 
 beforeEach(() => {
   process.env.MCP_HASH_SALT = 'соль-для-теста';
@@ -84,7 +118,7 @@ describe('тур без расписания — только по сезону 
     tourMock.value = SEASONAL;
     keepsScheduleMock.mockResolvedValue(false);
     // 8-дневный тур должен закончиться к 1 октября: последний выезд — 24.09.
-    const r = await text(await POST(call({ ...args, date: '2099-09-25' })));
+    const r = await send({ ...args, date: '2099-09-25' });
     expect(r.isError).toBe(false);
     expect(r.text).toContain('только по сезону');
     expect(r.text).toContain('выезд с 1 мая 2099 по 24 сентября 2099');
@@ -97,7 +131,7 @@ describe('тур без расписания — только по сезону 
     tourMock.value = SEASONAL;
     keepsScheduleMock.mockResolvedValue(false);
     createSeatMock.mockResolvedValue({ ok: true, requestId: 'r1', statusToken: 'TOK', deadlineAt: new Date('2099-01-01T05:00:00Z'), operatorDelivery: 'max' });
-    await POST(call({ ...args, date: '2099-09-24' }));
+    await send({ ...args, date: '2099-09-24' });
     expect(createSeatMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -106,13 +140,15 @@ describe('тур без расписания', () => {
   it('вместо «нет мест» — запрос оператору и ссылка на статус; лид менеджеру не создаётся', async () => {
     keepsScheduleMock.mockResolvedValue(false);
     createSeatMock.mockResolvedValue({ ok: true, requestId: 'r1', statusToken: 'TOK', deadlineAt: new Date('2099-01-01T05:00:00Z'), operatorDelivery: 'max' });
-    const r = await text(await POST(call({ ...args, comment: 'нужен трансфер' })));
+    const r = await send({ ...args, comment: 'нужен трансфер' });
     expect(r.isError).toBe(false);
     expect(createSeatMock).toHaveBeenCalledTimes(1);
     expect(createSeatMock.mock.calls[0]![0]).toMatchObject({
       tourId: 7, date: '2099-07-10', participants: 2, touristName: 'Иван', touristPhone: '+79001234567',
       replyChannel: 'phone', source: 'mcp',
-      pdConsent: { source: 'mcp' },
+      // Вход — mcp (откуда пришла заявка), согласие — человека на странице
+      // отправки (#3399, п. 4), а не заявление агента.
+      pdConsent: { source: 'request-page', ip: `10.0.3.${sendIp}` },
     });
     expect(createLeadMock).not.toHaveBeenCalled();
     // Агенту сказано: не бронь, ссылка человеку, «не ответил» не значит «мест нет».
@@ -128,7 +164,7 @@ describe('тур без расписания', () => {
     keepsScheduleMock.mockResolvedValue(false);
     for (const reason of ['duplicate', 'operator_unreachable', 'too_many']) {
       createSeatMock.mockResolvedValueOnce({ ok: false, reason });
-      const r = await text(await POST(call(args)));
+      const r = await send(args);
       expect(r.isError, reason).toBe(false);
       expect(r.text, reason).toMatch(/не отправлен/);
       expect(r.text, reason).toMatch(/create_lead/);
@@ -141,7 +177,7 @@ describe('тур без расписания', () => {
     keepsScheduleMock.mockResolvedValue(false);
     for (const reason of ['check_failed', 'delivery_failed']) {
       createSeatMock.mockResolvedValueOnce({ ok: false, reason });
-      const r = await text(await POST(call(args)));
+      const r = await send(args);
       expect(r.isError, reason).toBe(true);
       expect(r.text, reason).toMatch(/не отправлен/);
       expect(r.text, reason).toMatch(/create_lead/);
@@ -153,25 +189,33 @@ describe('тур без расписания', () => {
   it('«уже есть бронь» звучит так же, как «запрос уже отправлен»', async () => {
     keepsScheduleMock.mockResolvedValue(false);
     createSeatMock.mockResolvedValueOnce({ ok: false, reason: 'duplicate' });
-    const dup = await text(await POST(call(args)));
+    const dup = await send(args);
     createSeatMock.mockResolvedValueOnce({ ok: false, reason: 'already_confirmed' });
-    const confirmed = await text(await POST(call(args)));
+    const confirmed = await send(args);
     expect(confirmed.text).toBe(dup.text);
     expect(confirmed.text).not.toMatch(/подтверждённая бронь/);
   });
 
-  it('без согласия на ПД запрос не отправляется', async () => {
+  it('consent: false у агента — запрос не отправляется: черновик, согласие даёт человек на странице', async () => {
     keepsScheduleMock.mockResolvedValue(false);
+    createSeatMock.mockResolvedValue({ ok: true, requestId: 'r1', statusToken: 'TOK', deadlineAt: new Date('2099-01-01T05:00:00Z'), operatorDelivery: 'max' });
     const r = await text(await POST(call({ ...args, consent: false })));
-    expect(r.isError).toBe(true);
+    expect(r.isError).toBe(false);
+    expect(isDraft(r.text)).toBe(true);
     expect(createSeatMock).not.toHaveBeenCalled();
+    expect(createLeadMock).not.toHaveBeenCalled();
+    // Оператору запрос уходит только нажатием человека — с его согласием.
+    const sent = await humanSends(r.text);
+    expect(sent.isError, sent.text).toBe(false);
+    expect(createSeatMock).toHaveBeenCalledTimes(1);
+    expect(createSeatMock.mock.calls[0]![0]).toMatchObject({ pdConsent: { source: 'request-page' } });
   });
 });
 
 describe('расписание есть или не проверено', () => {
   it('расписание есть, мест на дату нет — прежний честный отказ; оператору не пишем', async () => {
     keepsScheduleMock.mockResolvedValue(true);
-    const r = await text(await POST(call(args)));
+    const r = await send(args);
     expect(r.text).toMatch(/нет свободных мест/);
     expect(r.text).toMatch(/заявка не создана/);
     expect(createSeatMock).not.toHaveBeenCalled();
@@ -180,7 +224,7 @@ describe('расписание есть или не проверено', () => {
 
   it('расписание не удалось проверить — ошибка «не смог», а не «нет мест» и не запрос', async () => {
     keepsScheduleMock.mockResolvedValue(null);
-    const r = await text(await POST(call(args)));
+    const r = await send(args);
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/Не удалось проверить расписание/);
     expect(createSeatMock).not.toHaveBeenCalled();
@@ -188,7 +232,7 @@ describe('расписание есть или не проверено', () => {
 
   it('места есть — обычная заявка менеджеру, расписание не спрашивается', async () => {
     slotsMock.mockResolvedValue([{ date: '2099-07-10', remaining: 5 }]);
-    const r = await text(await POST(call(args)));
+    const r = await send(args);
     expect(r.text).toMatch(/Заявка оператору принята/);
     expect(keepsScheduleMock).not.toHaveBeenCalled();
     expect(createSeatMock).not.toHaveBeenCalled();

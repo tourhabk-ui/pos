@@ -26,14 +26,20 @@
  * (то же решение, что у lib/kuzmich/place-advisory).
  */
 import { pool } from '@/lib/db-pool';
-import { placeNameOrAliasSearchSql } from '@/lib/places/name-match';
-import { gradeNameMatch, placePageUrl, routesLinesForKuzmich } from '@/lib/kuzmich/guardian-context';
+import { exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql } from '@/lib/places/name-match';
+import {
+  gradeNameMatch, namedRouteFactsLine, namedRouteUrl, placePageUrl, routesLinesForKuzmich, routesNamedBy, routesSimilarTo,
+  type RouteFactsSource,
+} from '@/lib/kuzmich/guardian-context';
 import { placeTypeLabel } from '@/lib/places/type-label';
 import { HAZARDS } from '@/lib/safety/hazard-labels';
 import { describeForAgent } from '@/lib/places/description-voice';
 import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source';
 import { containsPattern } from '@/lib/db/like';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
+import { loadPlaceTours, offerLinesForAgent } from '@/lib/places/place-tours';
+import { getPublicBaseUrl } from '@/lib/config';
+import { permitLinesForRoutes, routePermitCasesFor } from '@/lib/parks/route-permit';
 
 export interface PlaceRow {
   /** id места — для ссылки на карточку (только в чате, см. pageLinks). */
@@ -109,6 +115,58 @@ export interface PlaceInfoOptions {
   pageLinks?: boolean;
   /** Строки маршрутов этого места (routesLinesForKuzmich) — внутрь карточки. */
   routeLines?: string[];
+  /**
+   * Предложения туров к месту (lib/places/place-tours, offerLinesForAgent) —
+   * на обеих поверхностях, чат и MCP: все туры с компанией у каждого, в
+   * порядке правила 1в, который назван строкой (слово владельца 29.10).
+   */
+  offerLines?: string[];
+  /**
+   * Маршруты каталога, названные запросом (#3302), — читаются, только когда
+   * места с таким названием нет: «Вилючинский водопад» — маршрут, и «места
+   * нет, ничего нет» о нём было неправдой.
+   */
+  namedRoutes?: RouteFactsSource[];
+  /**
+   * Условия посещения территории по каждому из `namedRoutes` (тот же порядок):
+   * разрешение парка — справочный факт о маршруте, и справка его называет.
+   */
+  namedRoutePermitLines?: string[][];
+  /**
+   * Названия маршрутов, ПОХОЖИЕ на запрос (другое число или падеж), — когда
+   * нет ни места, ни маршрута по точным словам. Только подсказка: данные по
+   * похожему названию справка не прикладывает.
+   */
+  similarRouteTitles?: string[];
+}
+
+/** Указатель с карточки-справки на оценку дня: справка о сегодняшнем дне не говорит. */
+export const ROUTE_TODAY_POINTER =
+  'Оценка маршрута на сегодня и действующие предупреждения — инструмент get_guardian_context с названием маршрута.';
+
+/** Маршруты каталога вместо места: факты из базы, ссылка (в чате) и куда идти за оценкой дня. */
+export function namedRoutesInfoLines(
+  routes: readonly RouteFactsSource[],
+  opts: { pageLinks?: boolean; permitLines?: readonly (readonly string[])[] } = {},
+): string[] {
+  if (routes.length === 0) return [];
+  const lines = ['В каталоге Ведара есть маршрут с этими словами в названии — данные из базы:'];
+  if (routes.length > 1) lines[0] = `В каталоге Ведара есть маршруты с этими словами в названии (${routes.length}) — данные из базы:`;
+  routes.forEach((r, i) => {
+    lines.push(namedRouteFactsLine(r));
+    const permit = opts.permitLines?.[i];
+    if (permit?.length) lines.push(...permit);
+    if (opts.pageLinks) lines.push(`Страница маршрута на сайте: ${namedRouteUrl(r)}`);
+  });
+  lines.push(ROUTE_TODAY_POINTER);
+  return lines;
+}
+
+/** Подсказка похожих названий: назвать, пометить неточность, сказать, что делать дальше. */
+export function similarRoutesInfoLine(titles: readonly string[]): string {
+  const list = titles.map((t) => `«${t}»`).join(', ');
+  return `Похожие названия маршрутов в каталоге Ведара: ${list} — совпадение с запросом неточное, данные этих `
+    + `маршрутов не приложены. Уточни у пользователя, о каком маршруте речь, и спроси по точному названию. ${ROUTE_TODAY_POINTER}`;
 }
 
 export function composePlaceInfo(query: string, places: PlaceRow[], notes: NoteRow[], opts: PlaceInfoOptions = {}): string | null {
@@ -120,13 +178,29 @@ export function composePlaceInfo(query: string, places: PlaceRow[], notes: NoteR
   // может знать скрытое место.
   const others = rest.filter((p) => p.is_visible !== false);
   const own = notes.filter((n) => gradeNameMatch(query, n.title) === 'high');
-  if (!primary && own.length === 0) return null;
+  // Маршрут вместо места — только когда места нет (условие ниже): у
+  // найденного места маршруты идут своей строкой (routeLines).
+  const routes = opts.namedRoutes ?? [];
+  // Похожие названия печатают только ветки «места нет и маршрут не назван»
+  // ниже: у найденного места и рядом с названным маршрутом подсказки нет.
+  const similar = opts.similarRouteTitles ?? [];
+  if (!primary && own.length === 0 && routes.length === 0 && similar.length === 0) return null;
 
   const parts: string[] = [];
   // Места нет, заметка есть (issue #2063): «Ключевской» отдавал одну
   // легенду, и ответ выглядел полным. Отсутствие фактов называется словами.
-  if (!primary) {
+  // Места нет, а маршрут каталога есть (#3302): «уточните название» было бы
+  // неправдой — название точное, это маршрут.
+  if (!primary && routes.length > 0) {
+    parts.push(`Места «${query}» в справочнике не нашлось — тип, координаты и опасности места по этому названию неизвестны.`);
+    parts.push(namedRoutesInfoLines(routes, { pageLinks: opts.pageLinks, permitLines: opts.namedRoutePermitLines }).join('\n'));
+  } else if (!primary && own.length === 0) {
+    // Ни места, ни маршрута по точным словам, ни заметки — только похожее название.
+    parts.push(`Ни места, ни маршрута с названием «${query}» в справочнике не нашлось — тип, координаты и опасности по этому названию неизвестны.`);
+    parts.push(similarRoutesInfoLine(similar));
+  } else if (!primary) {
     parts.push(`Места «${query}» в справочнике не нашлось — тип, координаты и опасности по этому названию неизвестны. Ниже только заметка Кузьмича; уточните точное название места.`);
+    if (similar.length > 0) parts.push(similarRoutesInfoLine(similar));
   }
   if (primary) {
     const cat = primary.category ? ` [${primary.category}]` : '';
@@ -142,6 +216,7 @@ export function composePlaceInfo(query: string, places: PlaceRow[], notes: NoteR
       card.push(`Страница места на сайте: ${placePageUrl(primary.id)}`);
       card.push(...(opts.routeLines ?? []));
     }
+    if (primary.is_visible !== false) card.push(...(opts.offerLines ?? []));
     const descLine = describeForAgent(primary.description, PLACE_DESCRIPTION_MAX);
     if (descLine) card.push(descLine);
     parts.push(card.join('\n'));
@@ -160,6 +235,7 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
   // И псевдонимы (issue #2063): «Ключевской вулкан» — записанное имя
   // «Вулкан Ключевская сопка», а не подстрока его названия.
   const placeMatch = placeNameOrAliasSearchSql('p', placeName, 1);
+  const exactParam = placeMatch.params.length + 1;
   const [pr, kr] = await Promise.all([
     pool.query<PlaceRow>(
       // Слитые дубли отсекаются — то же правило, что у getGuardianContext и
@@ -173,9 +249,12 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
          FROM places p
          LEFT JOIN location_safety_profile lsp ON lsp.agent_route_id = p.ark_id
         WHERE p.merged_into_id IS NULL AND (${placeMatch.clause})
-        ORDER BY char_length(p.name) ASC
+        -- Точное имя или псевдоним — первым (аудит 09.11: «Курильское озеро»
+        -- отдавало кальдеру), потом вулкан (#2888: «Ключевской» — и парк, и
+        -- вулкан), потом кратчайшее имя — lib/places/name-match.
+        ORDER BY ${placeRankOrderSql('p', exactParam)}
         LIMIT 3`,
-      placeMatch.params,
+      [...placeMatch.params, exactNameKey(placeName)],
     ),
     pool.query<NoteRow>(
       // Только по заголовку: упоминание места в чужой заметке — не заметка о
@@ -191,8 +270,29 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
   // Маршруты — у той же записи, что в карточке, и только там, где дана ссылка:
   // скрытое место ссылки и маршрутов не получает.
   const primary = pr.rows[0];
-  const routeLines = opts.pageLinks && primary?.id && primary.is_visible !== false
-    ? await routesLinesForKuzmich(primary.id)
+  const visible = Boolean(primary?.id) && primary?.is_visible !== false;
+  const [routeLines, offers] = await Promise.all([
+    opts.pageLinks && visible ? routesLinesForKuzmich(primary.id as string) : Promise.resolve(undefined),
+    // Туры к месту — только у видимого места: у скрытого нет страницы, куда
+    // вела бы ссылка «все предложения». Отказ чтения — строка «не
+    // загрузились» внутри ответа, а не пустота (§4.0).
+    visible ? loadPlaceTours(primary.id as string) : Promise.resolve(null),
+  ]);
+  const offerLines = offers && primary ? offerLinesForAgent(primary.name, offers, getPublicBaseUrl()) : undefined;
+  // Места нет — спросить каталог маршрутов тем же правилом, что страж
+  // (routesNamedBy). Отказ базы уже записан в лог там; здесь он не выдаётся ни
+  // за «маршрутов нет», ни за ответ: справка скажет только то, что знает.
+  const named = primary ? undefined : await routesNamedBy(placeName);
+  const namedRoutes = named ?? undefined;
+  const namedRoutePermitLines = namedRoutes?.length
+    ? permitLinesForRoutes(namedRoutes, await routePermitCasesFor(namedRoutes))
     : undefined;
-  return composePlaceInfo(placeName, pr.rows, kr.rows, { ...opts, routeLines });
+  // Каталог прочитался и по точным словам пуст — спросить похожие названия
+  // (другое число или падеж). Каталог не прочитался — второй раз не спрашиваем.
+  const similarRouteTitles = !primary && named !== null && named !== undefined && named.length === 0
+    ? ((await routesSimilarTo(placeName)) ?? []).map((r) => r.title)
+    : undefined;
+  return composePlaceInfo(placeName, pr.rows, kr.rows, {
+    ...opts, routeLines, offerLines, namedRoutes, namedRoutePermitLines, similarRouteTitles,
+  });
 }

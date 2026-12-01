@@ -65,12 +65,14 @@ export type Acc = 'green' | 'yellow' | 'orange' | 'red' | 'unassigned';
 export type VerdictReasonCode =
   | 'alert_ban'          // прямой запрет МЧС (severity >= 2)
   | 'point_closed'       // точка пути закрыта (location_real_time_status.is_open)
+  | 'park_closed_hazard' // парк закрыл маршрут, и на нём названная опасность (красный)
   | 'volcano_red'        // красный код KVERT на коридоре
   | 'weather_severe'     // опасная погода на окно выхода
   | 'signals_unknown'    // не знаем того, что способно скрыть запрет
+  | 'park_closed'        // парк отмечает маршрут закрытым (оранжевый)
   | 'volcano_orange'     // оранжевый код на коридоре
   | 'alert_warning'      // предупреждение важности 1
-  | 'out_of_season'      // маршрут вне своего сезона
+  | 'out_of_season'      // маршрут вне своего сезона (с 22.11 — «Не сегодня»)
   | 'clear';             // препятствий на сегодня не найдено
 
 /**
@@ -109,7 +111,18 @@ export interface RouteSignals {
    * зелёный: закрытие способно скрыть запрет.
    */
   closures: Array<{ place: string; reason: string | null }> | null;
+  /**
+   * Статус утверждённого маршрута парка по странице парка (20.11, слово
+   * владельца «Статус открыт/закрыт»). Поля нет (`undefined`) — маршрут не
+   * связан с утверждённым маршрутом парка, сигнала нет. `null` — связан, но
+   * статус не прочитан, устарел или чтение отказало: это запрещает зелёный,
+   * закрытие парком способно скрыть запрет.
+   */
+  park?: { status: 'open' | 'closed'; title: string; readOn: string } | null;
 }
+
+/** Цвет статуса маршрута в парке — шкала KVERT (слово владельца 20.11). */
+export type ParkColor = 'green' | 'yellow' | 'orange' | 'red';
 
 export interface Verdict {
   status: VerdictStatus;
@@ -137,6 +150,7 @@ function missingCritical(s: RouteSignals): string[] {
   if (s.alerts === null) gaps.push('предупреждения');
   if (s.volcanoes === null) gaps.push('вулканы на маршруте');
   if (s.closures === null) gaps.push('закрытые точки');
+  if (s.park === null) gaps.push('статус маршрута в парке');
   return gaps;
 }
 
@@ -184,6 +198,82 @@ function mostSpecific<T extends { severity: number; type?: string | null }>(
   return fit.find((a) => a.type != null && NAMED_HAZARD_TYPES.has(a.type)) ?? fit[0];
 }
 
+/**
+ * Предупреждения, которые вердикт ниже судит как «Осторожно»: важность от
+ * единицы, зональная единица не в счёт (#3334). Одно правило на вердикт и цвет.
+ */
+function warningsOf(alerts: NonNullable<RouteSignals['alerts']>) {
+  return alerts.filter((a) => a.severity >= 1 && (a.severity >= 2 || a.zonal !== true));
+}
+
+/**
+ * Опасность, названная предупреждением: категория из NAMED_HAZARD_TYPES,
+ * кроме самого закрытия парка — оно не причина закрытия, а оно же.
+ */
+function hazardOf(alerts: NonNullable<RouteSignals['alerts']>) {
+  return warningsOf(alerts).find((a) => a.type != null && a.type !== 'park_closure' && NAMED_HAZARD_TYPES.has(a.type));
+}
+
+/**
+ * Цвет маршрута в парке по шкале KVERT:
+ *   зелёный — парк отмечает открытым, предупреждений на маршруте нет;
+ *   жёлтый — открыт, но предупреждение действует;
+ *   оранжевый — парк отмечает закрытым, опасность не названа (межсезонье);
+ *   красный — закрыт, и предупреждение называет опасность.
+ * Статуса нет — цвета нет («не проверено»). Открыт, а предупреждения не
+ * прочитались — тоже нет: незнание зелёного не даёт.
+ */
+export function parkRouteColor(
+  status: 'open' | 'closed' | null, alerts: RouteSignals['alerts'],
+): ParkColor | null {
+  if (status === null) return null;
+  if (status === 'closed') return alerts && hazardOf(alerts) ? 'red' : 'orange';
+  if (alerts === null) return null;
+  return warningsOf(alerts).length > 0 ? 'yellow' : 'green';
+}
+
+/** Причина «Идти», когда к маршруту не пришло ни одного предупреждения. */
+export const CLEAR_REASON = 'Предупреждений и опасных кодов на маршруте нет';
+/** Причина «Идти», когда предупреждения пришли, но оценку не меняют (#3858). */
+export const CLEAR_WITH_ALERTS_REASON =
+  'Запретов и опасных кодов на маршруте нет; предупреждения из списка оценку не меняют';
+
+/**
+ * Заголовок дорожного алерта, который сообщает ОТКРЫТИЕ, а не закрытие (#3931).
+ *
+ * МЧС пишет об открытии участка в одном посте с ограничением на соседнем:
+ * «На Камчатке открыли часть закрытого ранее автозимника «Анавгай — Палана»»
+ * (27.11), а в тексте — «участок 321–435 км закрыт для легковых». Текст
+ * законно получает важность 2, но заголовок у него — новость об открытии.
+ * Вердикт печатал его причиной запрета: «Не сегодня — МЧС: открыли часть
+ * автозимника». Ответ спорил сам с собой.
+ */
+const ROAD_REOPENING_TITLE_RE =
+  /открыл[аио]?(?![а-яё])|открыт[аоы]?\s+(?:для|участ|движени|проезд)|возобнов|восстановлен[а-яё]*\s+(?:движени|проезд)|(?:движени|проезд)[а-яё]*\s+(?:полностью\s+)?восстановлен|снят[аоы]?\s+ограничени|ограничени[а-яё]*\s+снят/i;
+
+function isRoadReopening(a: { title: string; type?: string | null }): boolean {
+  return a.type === 'road_closure' && ROAD_REOPENING_TITLE_RE.test(a.title);
+}
+
+/**
+ * Дорожный запрет при новости об открытии той же дороги (#3931).
+ *
+ * Какая из двух новостей сегодня верна, по заголовкам не понять: открыли
+ * один участок и закрыт другой, или закрытие уже снято. Запрет остаётся —
+ * при сомнении «Не сегодня», а не «Идти»; другие запреты не трогаются.
+ * Меняется только причина: вместо новости об открытии — честное «статус не
+ * подтверждён, уточните у источника».
+ */
+function roadBanUnconfirmedReason(
+  alerts: NonNullable<RouteSignals['alerts']>, reopening: { title: string },
+): string {
+  const closure = alerts.find((a) => a.type === 'road_closure' && a.severity >= 2 && !a.zonal && !isRoadReopening(a));
+  const sides = closure
+    ? `МЧС сообщало и об ограничении («${closure.title}»), и об открытии («${reopening.title}»)`
+    : `в сообщении МЧС «${reopening.title}» есть и открытие, и ограничение участка`;
+  return `Статус дороги не подтверждён: ${sides}. Уточните у МЧС или Камчатуправтодора перед выездом`;
+}
+
 export function goVerdict(s: RouteSignals): Verdict {
   const unknown = missingCritical(s);
 
@@ -196,7 +286,21 @@ export function goVerdict(s: RouteSignals): Verdict {
   // Зональная тройка (цунами) и прямой запрет туристам (zonal=false по
   // построению, TOURIST_BAN_SQL) — по-прежнему запрет. То же правило, что у
   // статуса места в safety-ingest.
-  const ban = mostSpecific((s.alerts ?? []).filter((a) => a.severity >= 3 || !a.zonal), 2);
+  const bans = (s.alerts ?? []).filter((a) => a.severity >= 3 || !a.zonal);
+  // Новость об открытии дороги причиной запрета не печатается (#3931): при
+  // ней дорожный запрет — «статус не подтверждён», а запрет другого рода
+  // (погода, вулкан, цунами) называется сам, как раньше.
+  const reopening = (s.alerts ?? []).find(isRoadReopening);
+  if (reopening) {
+    const other = mostSpecific(bans.filter((a) => a.type !== 'road_closure'), 2);
+    if (other) {
+      return { status: 'no', code: 'alert_ban', reason: `МЧС: ${other.title}`, unknown };
+    }
+    if (bans.some((a) => a.severity >= 2 && a.type === 'road_closure')) {
+      return { status: 'no', code: 'alert_ban', reason: roadBanUnconfirmedReason(s.alerts ?? [], reopening), unknown };
+    }
+  }
+  const ban = mostSpecific(bans, 2);
   if (ban) {
     return { status: 'no', code: 'alert_ban', reason: `МЧС: ${ban.title}`, unknown };
   }
@@ -208,6 +312,17 @@ export function goVerdict(s: RouteSignals): Verdict {
     return {
       status: 'no', code: 'point_closed',
       reason: `Закрыто: ${closed.place}${closed.reason ? ` — ${closed.reason}` : ''}`, unknown,
+    };
+  }
+
+  // Красный по шкале парка: парк закрыл маршрут, и предупреждение называет
+  // опасность. Само предупреждение могло быть зональной двойкой или единицей
+  // и запретом не стать — вместе с закрытием это «Не сегодня».
+  if (s.park && parkRouteColor(s.park.status, s.alerts) === 'red') {
+    const hazard = hazardOf(s.alerts ?? [])!;
+    return {
+      status: 'no', code: 'park_closed_hazard',
+      reason: `Парк закрыл маршрут «${s.park.title}»: ${hazard.title}`, unknown,
     };
   }
 
@@ -226,6 +341,17 @@ export function goVerdict(s: RouteSignals): Verdict {
     };
   }
 
+  // Вне своего сезона — «Не сегодня», а не «Осторожно» (22.11, слово
+  // владельца: «если закрыт значит закрыт не хрен судьбу испытывать»).
+  // Сезон записан по паспорту маршрута или ООПТ: вне него маршрут не
+  // обслуживается, и «осторожно» читалось бы как «можно».
+  if (s.inSeason === false) {
+    return {
+      status: 'no', code: 'out_of_season',
+      reason: 'Маршрут вне своего сезона', unknown,
+    };
+  }
+
   // ── Сомнения ────────────────────────────────────────────────────────────
   // Незнание идёт первым: это самая частая причина «Осторожно», и называть её
   // надо прямо, а не прятать за общим словом.
@@ -233,6 +359,16 @@ export function goVerdict(s: RouteSignals): Verdict {
     return {
       status: 'caution', code: 'signals_unknown',
       reason: `Данных мало: не знаем ${unknown.join(', ')}`, unknown,
+    };
+  }
+
+  // Оранжевый по шкале парка: закрыт без названной опасности — межсезонье
+  // или причина не указана. Ходить по закрытому маршруту парк не разрешает,
+  // но опасности дня это не называет.
+  if (s.park?.status === 'closed') {
+    return {
+      status: 'caution', code: 'park_closed',
+      reason: `Парк отмечает маршрут «${s.park.title}» закрытым`, unknown,
     };
   }
 
@@ -244,20 +380,22 @@ export function goVerdict(s: RouteSignals): Verdict {
     };
   }
 
-  const warn = mostSpecific(s.alerts ?? [], 1);
+  // Единица, пришедшая к маршруту только по зоне края, вердикт не поднимает
+  // (#3334, слово владельца 13.11 «не менять оценку»): пост ГИМС о льде на
+  // водоёмах края стоял «Осторожно» у маршрута к Вилючинскому водопаду.
+  // Предупреждение остаётся в списке маршрута; зональная двойка — по-прежнему
+  // «Осторожно» (#2195), признак не пришёл — судится как свой, строже.
+  const warn = mostSpecific(warningsOf(s.alerts ?? []), 1);
   if (warn) {
     return { status: 'caution', code: 'alert_warning', reason: warn.title, unknown };
   }
 
-  if (s.inSeason === false) {
-    return {
-      status: 'caution', code: 'out_of_season',
-      reason: 'Маршрут вне своего сезона', unknown,
-    };
-  }
-
+  // Предупреждения, которые оценку не меняют (зональная единица, нулевая
+  // важность), стоят в списке маршрута рядом с причиной. «Предупреждений нет»
+  // рядом с ними — противоречие в одном ответе (#3858): причина говорит
+  // только то, что верно при любом списке.
   return {
     status: 'go', code: 'clear',
-    reason: 'Предупреждений и опасных кодов на маршруте нет', unknown,
+    reason: (s.alerts ?? []).length > 0 ? CLEAR_WITH_ALERTS_REASON : CLEAR_REASON, unknown,
   };
 }

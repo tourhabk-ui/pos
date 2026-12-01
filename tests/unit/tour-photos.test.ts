@@ -11,7 +11,19 @@ import { isLocalImagePath, MAX_PHOTOS_PER_CALL } from '@/app/api/cron/tour-photo
 
 describe('чужой картинке на карточке не место', () => {
   it('наши пути принимаются', () => {
-    expect(isLocalImagePath('/images/fishingkam/2026-08-23_autumn-1.jpg')).toBe(true);
+    expect(isLocalImagePath('/images/hero/hero-light.jpeg')).toBe(true);
+  });
+
+  it('снимок в хранилище по адресу раздачи — да (08.11: снимки партнёров переехали туда)', () => {
+    expect(isLocalImagePath('/api/images/s3/photos/fishingkam/2026-08-23_autumn-1.jpg')).toBe(true);
+    expect(isLocalImagePath('/api/images/s3/photos/mestechko/tolbachik-01.jpg')).toBe(true);
+  });
+
+  it('адрес раздачи, который она не откроет, — нет', () => {
+    expect(isLocalImagePath('/api/images/s3/places/7190e0a4/a.jpg')).toBe(false);
+    expect(isLocalImagePath('/api/images/s3/videos/fishingkam/clip.mp4')).toBe(false);
+    expect(isLocalImagePath('/api/images/s3/photos/a.svg')).toBe(false);
+    expect(isLocalImagePath('/api/images/s3/photos/../maps/a.jpg')).toBe(false);
   });
 
   it('чужой хост — нет', () => {
@@ -44,11 +56,15 @@ describe('правила ручки', () => {
   });
 
   it('прежний массив возвращается — это откат', () => {
-    expect(SRC).toContain('was,');
+    expect(SRC).toContain('was: r.was');
   });
 
-  it('дубли не добавляются: повтор прогона не размножает фото', () => {
-    expect(SRC).toContain('!was.includes(p)');
+  it('своей записи в тур у ручки нет: снимки уходят дверью правки', () => {
+    // С 23.11 (слово владельца: автоматы — только через очередь проверки).
+    // Что дубли не добавляются и повтор прогона ничего не меняет, судит дверь
+    // на настоящем PostgreSQL — tests/integration/tour-automaton.pg.test.ts.
+    expect(SRC, 'крон снимков снова пишет тур своим запросом').not.toMatch(/UPDATE\s+operator_tours/i);
+    expect(SRC).toMatch(/proposeTourPhotos\(/);
     expect(SRC).toContain('already_present');
   });
 
@@ -97,7 +113,9 @@ describe('все поверхности с фото туров держат го
       // Пейзажи — герой каталога и фото мест/маршрутов — не портреты туров.
       const imgs = coverImages(src).filter((t) => !/hero-marketplace\.jpg|HERO_SRC|route\.imageUrl/.test(t));
       expect(imgs.length, `${f}: не нашёл ни одного фото — сторож смотрит не туда`).toBeGreaterThan(0);
-      for (const t of imgs) expect(t, `${f}: фото без точки кадрирования`).toMatch(/objectPosition:\s*TOUR_PHOTO_POSITION/);
+      // Точка кадра — у снимка (12.11, tests/unit/tour-photo-focus.test.tsx);
+      // по умолчанию верх кадра.
+      for (const t of imgs) expect(t, `${f}: фото без точки кадрирования`).toMatch(/objectPosition:\s*tourPhotoPosition\(/);
       expect(src).toMatch(/from '@\/lib\/tours\/photo-focus'/);
     });
   }

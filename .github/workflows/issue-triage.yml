@@ -25,6 +25,13 @@ concurrency:
   group: issue-triage
   cancel-in-progress: false
 
+# Провайдер рук (решение владельца 03.11 «агентов переключи пока на
+# оупенррут»): Anthropic отвечает 403 verification_required (проверка
+# организации). По умолчанию руки идут через OpenRouter (его
+# Anthropic-совместимый /api/v1/messages, ключ OPENROUTER_API_KEY, модель
+# anthropic/claude-opus-5.5). Вернуть Anthropic без правки кода:
+# переменная репозитория AGENTS_PROVIDER=anthropic.
+# Сторож: tests/unit/issue-hand-model-pinned.test.ts.
 jobs:
   # Маркер в main запустить руку НАПРЯМУЮ не может: claude-code-action знает
   # issue/PR/comment, schedule, workflow_dispatch, repository_dispatch и
@@ -65,6 +72,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 1
 
       - name: Ensure labels exist
@@ -90,16 +98,54 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          COUNT=$(gh issue list --state open --search '-label:triaged' --limit 100 --json number --jq 'length')
+          mkdir -p .agent-out
+          if [ -d .git/info ]; then echo '.agent-out/' >> .git/info/exclude; fi
+          gh issue list --state open --search '-label:triaged' --limit 100 --json number,title,body,author > .agent-out/issues.json
+          COUNT=$(jq 'length' .agent-out/issues.json)
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
           echo "Непроразмеченных issues: $COUNT"
+
+      # Claude Code (с 2.1.288) с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 требует
+      # bubblewrap («bubblewrap is required for subprocess env scrubbing»).
+      # Экшен ставит его сам только при allowed_non_write_users — ставим здесь.
+      - name: bubblewrap для изоляции подпроцессов
+        if: steps.pending.outputs.count != '0'
+        run: |
+          # Вне раннера GitHub (симуляция шагов в tests/unit) — не ставим ничего.
+          [ "${GITHUB_ACTIONS:-}" = "true" ] || exit 0
+          # Оба, а не один bwrap: с 15.11 образ раннера несёт bwrap без socat, и
+          # песочница Claude Code не стартовала («socat not installed»), а установка
+          # пропускалась по одному bwrap.
+          if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat
+          fi
+          for t in bwrap socat; do command -v "$t" >/dev/null || { echo "::error::Нет $t после установки — песочница Claude Code не стартует."; exit 1; }; done
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - name: Run Claude triage
         id: hand
         if: steps.pending.outputs.count != '0'
-        uses: anthropics/claude-code-action@ed670b4cf9de2a5a570d130d2f6197b9e543cd64 # v1
+        uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
+        # Токена GitHub у агента нет (аудит агентов 02.11, разрыв №1): ни
+        # GH_TOKEN в env, ни учётки git в .git/config (persist-credentials:
+        # false), а SUBPROCESS_ENV_SCRUB вычищает из окружения Bash и токен,
+        # который экшен выпускает себе сам. Данные агент получает файлами из
+        # шагов ДО, запись делает шаг ПОСЛЕ по его выводу в .agent-out/.
+        # Сторож: tests/unit/loop-agents-no-token.test.ts.
         env:
-          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER != 'anthropic' && 'anthropic/claude-haiku-5.5' || '' }}
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+          # Предел ответа модели за один ход (слово владельца 19.11 «go»).
+          # Разбор пишет короткий JSON, а без предела Claude Code просит
+          # 128 000 токенов на ход. OpenRouter заранее сверяет этот запрос с
+          # остатком на счёте и при нехватке отказывает 402 ещё до работы:
+          # 18.11 и 19.11 разбор упал так, хотя ему хватило бы 59 тыс.
+          # Предел не заменяет пополнения: деньги кончатся и при нём.
+          # Сторож: tests/unit/triage-output-cap.test.ts.
+          CLAUDE_CODE_MAX_OUTPUT_TOKENS: '16000'
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
           # «я пополню лучше баланс», после того как выпуск токена подписки
@@ -116,7 +162,7 @@ jobs:
           # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
           # отказ должен читаться как «ключ», а не «какой из двух».
           # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}
           # Прогон, рождённый переводчиком, инициирует github-actions — бот,
           # и рука по умолчанию таких не пускает («Workflow initiated by
           # non-human actor», прогон 61). Разрешён ИМЕННО он, а не '*':
@@ -124,8 +170,8 @@ jobs:
           # репозиторий, а нам нужен один известный инициатор.
           allowed_bots: github-actions
           claude_args: |
-            --model claude-opus-5
-            --allowedTools "Bash,Read,Glob,Grep"
+            --model ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'claude-opus-5-5' || 'anthropic/claude-opus-5.5' }}
+            --allowedTools "Read,Write,Glob,Grep"
             --max-turns 60
           show_full_output: true
           prompt: |
@@ -133,11 +179,13 @@ jobs:
             safety-платформа Камчатки; Next.js 15, TypeScript, PostgreSQL).
             Кода ты НЕ меняешь — только читаешь и размечаешь тикеты.
 
-            Прочитай CLAUDE.md (корень репозитория) — особенно §7 «НЕ ТРОГАТЬ»,
-            чтобы понимать, что относится к safety и деньгам.
+            CLAUDE.md уже у тебя в контексте (Claude Code кладёт его сам) — не
+            перечитывай его целиком. Опирайся на §7 «НЕ ТРОГАТЬ», чтобы понимать,
+            что относится к safety и деньгам.
 
-            Получи список неразмеченных тикетов:
-            gh issue list --state open --search '-label:triaged' --limit 100 --json number,title,body,author
+            Список неразмеченных тикетов уже лежит в .agent-out/issues.json
+            (number, title, body, author). Доступа к GitHub у тебя нет —
+            разметку применяет следующий шаг по твоему выводу.
 
             Для КАЖДОГО тикета:
             1. Тип — один лейбл: type-bug / type-feature / type-content /
@@ -158,11 +206,39 @@ jobs:
                решения владельца.
             5. ВСЕГДА в конце добавь лейбл triaged — идемпотентность петли.
 
-            Команды: gh issue edit N --add-label "...", gh issue comment N --body "..."
+            Итог запиши в .agent-out/triage.json — массив:
+            [{"number": N, "labels": ["type-…", "size-…", "needs-owner"|"agent-proposal", "triaged"], "comment": "…"}]
+            Лейблы вне перечисленных выше шаг после тебя отбросит.
 
             Если тикет непонятен настолько, что тип не определить — лейблы
             triaged + needs-owner и комментарий с уточняющим вопросом.
             Не закрывай тикеты и не меняй их заголовки/тексты.
+
+      # ── Запись — отдельным шагом ПОСЛЕ агента (аудит агентов 02.11) ──────
+      # Токен только здесь. Номер — из собранного списка, лейблы — из белого
+      # списка, triaged ставится всегда; комментарий — строкой, до 1500 знаков.
+      - name: Разметка — применить вывод триажа
+        if: steps.hand.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out=.agent-out/triage.json
+          if [ ! -f "$out" ]; then echo "::warning::Агент не оставил $out"; exit 0; fi
+          allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged"]'
+          jq -c --argjson ok "$allowed" --slurpfile known .agent-out/issues.json '
+            ($known[0] | map(.number)) as $nums
+            | if type == "array" then .[] else empty end
+            | select((.number | type) == "number" and (.number as $n | $nums | index($n)))
+            | {number, labels: ((.labels // []) | map(select(type == "string" and ($ok | index(.)))) + ["triaged"] | unique),
+               comment: ((.comment // "") | tostring | .[0:1500])}' "$out" |
+          while read -r row; do
+            n=$(jq -r .number <<<"$row")
+            labels=$(jq -r '.labels | join(",")' <<<"$row")
+            comment=$(jq -r .comment <<<"$row")
+            gh issue edit "$n" --add-label "$labels"
+            [ -z "$comment" ] || gh issue comment "$n" --body "$comment"
+          done
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
@@ -256,7 +332,7 @@ jobs:
       # HAND_EXECUTION_FILE, а не этот шаг.
       - name: Счётчики расхода руки — из работы руки
         continue-on-error: true
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: hand-usage
           path: ${{ runner.temp }}/hand

@@ -20,11 +20,12 @@
  * «Payment» в нём теперь историческое.
  */
 
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import Link from 'next/link';
 import { X, AlertTriangle } from 'lucide-react';
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { useModalDialog } from '@/hooks/use-modal-dialog';
 
 interface TourPaymentModalProps {
   open: boolean;
@@ -38,6 +39,11 @@ interface TourPaymentModalProps {
   /** Для «за человека в день»: без неё сумма считалась бы как за один день. */
   duration?: { multi_day_count: number | null; duration_hours: number | null };
   maxGroupSize: number | null;
+  /**
+   * Группа тура не ограничена (1342): форма под счётчиком говорит, как
+   * заявить группу больше. Потолок заявки прежний.
+   */
+  groupSizeUnlimited?: boolean;
   /** Дата, выбранная снаружи (день календаря, ближайший выезд) — стартовое значение формы. */
   nextDeparture: string | null;
 }
@@ -52,14 +58,12 @@ export default function TourPaymentModal({
   priceUnit,
   duration,
   maxGroupSize,
+  groupSizeUnlimited = false,
   nextDeparture,
 }: TourPaymentModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [open, onClose]);
+  // Escape, ловушка фокуса, возврат фокуса — общим правилом слоёв.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog(dialogRef, onClose, () => true, open);
 
   if (!open) return null;
 
@@ -70,6 +74,7 @@ export default function TourPaymentModal({
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div
+        ref={dialogRef}
         className="relative w-full max-w-md bg-[var(--bg-card)] border border-[var(--border)] rounded-lg shadow-xl max-h-[90vh] overflow-y-auto"
         role="dialog"
         aria-modal="true"
@@ -104,6 +109,7 @@ export default function TourPaymentModal({
               priceUnit={priceUnit}
               duration={duration}
               maxParticipants={maxGroupSize ?? 10}
+              groupSizeUnlimited={groupSizeUnlimited}
               initialDate={nextDeparture ? nextDeparture.slice(0, 10) : null}
             />
           ) : (

@@ -4,6 +4,7 @@ import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { pool } from '@/lib/db-pool';
 import { callGeminiPDF } from '@/lib/ai/providers';
 import { fetchViaBrightData } from '@/lib/scraping/brightdata';
+import { withSpendAgent } from '@/lib/ai/usage-context';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,6 +77,7 @@ function parseExtracted(raw: string): ExtractedData | null {
 }
 
 export async function GET(request: NextRequest) {
+  return withSpendAgent('import-route-passports', async () => {
   const secret = getCronSecret(request);
   if (!timingSafeCompare(secret, process.env.CRON_SECRET ?? '')) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -129,12 +131,18 @@ export async function GET(request: NextRequest) {
     await pool.query(
       `UPDATE kamchatka_routes SET
          description           = COALESCE(NULLIF($2,''), description),
-         distance_km           = COALESCE($3::numeric,  distance_km),
+         -- Длину, сверенную по паспорту (distance_note или passport_verified_at),
+         -- извлечение из PDF не перетирает (миграция 1472).
+         distance_km           = CASE WHEN distance_note IS NOT NULL OR passport_verified_at IS NOT NULL
+                                      THEN distance_km ELSE COALESCE($3::numeric, distance_km) END,
          elevation_gain_m      = COALESCE($4::int,      elevation_gain_m),
          duration_hours        = COALESCE($5::numeric,  duration_hours),
          duration_days         = COALESCE($6::int,      duration_days),
          difficulty            = COALESCE(NULLIF($7,''), difficulty),
-         season                = COALESCE(NULLIF($8,''), season),
+         -- Сезон, сверенный по источнику миграцией (русский текст, не enum),
+         -- извлечение из PDF не перетирает (миграция 1378+, Долина гейзеров).
+         season                = CASE WHEN season IS NULL OR season IN ('summer','winter','all')
+                                      THEN COALESCE(NULLIF($8,''), season) ELSE season END,
          route_type            = COALESCE(NULLIF($9,''), route_type),
          hazards               = CASE WHEN $10::text[] IS NOT NULL AND array_length($10::text[],1)>0
                                       THEN $10::text[] ELSE hazards END,
@@ -172,5 +180,6 @@ export async function GET(request: NextRequest) {
     remaining: remaining - enriched,
     next_offset: offset + batch,
     results,
+  });
   });
 }

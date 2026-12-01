@@ -14,7 +14,11 @@
  *   <текст>    — Кузьмич: общий мозг lib/kuzmich/core (aiChat) с историей,
  *                инструментами, блоком 112 и чисткой телефонов и почт
  *
- * Admin (только TELEGRAM_CHAT_ID):
+ * Admin:
+ *   TELEGRAM_CHAT_ID — консоль (/stats, /post, статус заявки), если этот чат
+ *   не забрала привязка администратора.
+ *   Привязка из админки (adt_, lib/telegram/admin-link) — кабинет чтения
+ *   с теми же кнопками, что в MAX. Контакты туристов сюда не отдаются.
  *   /stats              — статистика платформы
  *   /leads              — последние 5 заявок
  *   /digest             — AI дайджест платформы (лиды, брони, рекомендации)
@@ -27,23 +31,37 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { repairTelegramHtml, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
+import { adminChatYieldsToPartner } from '@/lib/roles/admin-partner-chat';
+import { repairTelegramHtml, splitTelegramHtmlReport, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { z } from 'zod';
-import { pool } from '@/lib/db-pool';
 import { telegramService } from '@/lib/notifications/telegram';
+import {
+  WIZARD_BUTTON, WIZARD_START, decodeWizard, isWizardPayload, wizardScreen, wizardStale,
+  type WizardButton, type WizardScreen,
+} from '@/lib/chat/trip-wizard';
+import { TG_PHONE_REFUSAL_BUTTONS, TG_PHONE_REFUSAL_TEXT, hasPhone, maskPhones } from '@/lib/telegram/phone-guard';
 import { verifyWebhookSecret, refuseUnconfiguredWebhook } from '@/lib/telegram/webhook-secret';
 import { isRepeatedTelegramUpdate } from '@/lib/telegram/update-dedup';
+import { admitInbound, markInboundDone, claimStaleTelegram } from '@/lib/chat/inbound-seen';
+import { verifyCronSecret } from '@/lib/auth/cron';
+import { enqueueTelegramChat, telegramChatKey, webhookAwaitsHandler } from '@/lib/telegram/update-lane';
+import { emphasizeTripDays, sanitizeForTelegram } from '@/lib/telegram/kuzmich-format';
+import { matchTouristButton, touristReplyMarkup, touristRentalText, TOURIST_ASK_TEXT, type TouristButton } from '@/lib/telegram/tourist-keyboard';
+import { chatHasRequests } from '@/lib/requests/chat-links';
+import { isMyTripAsk, myTripMessage } from '@/lib/requests/my-trip';
+import { isMyTripCancelPayload, isMyTripDatePayload } from '@/lib/requests/my-trip-ask';
+import { MCHS_CHAT_BUTTON, mchsTouristLinks, mchsTouristText } from '@/lib/safety/mchs-chat';
+import { catalogFacts, loadShowcaseTours } from '@/lib/telegram/tourist-tours';
+import { touristOperatorsList } from '@/lib/telegram/operators-list';
 import { telegramWatchRedirect } from '@/lib/kuzmich/watch-flow';
 import { query } from '@/lib/database';
 import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
-import { type ChatMessage } from '@/lib/ai/prompts';
+import { collapseRepeatedReply, requestButton, telegramOfferLinks } from '@/lib/kuzmich/answer-quality';
 import { KUZMICH_SYSTEM, aiChat, getHistory, type ReplyFn } from '@/lib/kuzmich/core';
 import { detectEmergency, withSosBlock } from '@/lib/safety/sos-detector';
-import { sanitizeForTelegram } from '@/lib/telegram/kuzmich-format';
 import { stripTags } from '@/lib/html/text';
-import { logSwallowedFailure } from '@/lib/observability/swallowed';
-import { parseInterestsFromText, findRoutesByInterests } from '@/lib/planner/interests';
+import { logSwallowedFailure, logUndelivered } from '@/lib/observability/swallowed';
 import {
   postRouteToChannel,
   postOperatorToChannel,
@@ -54,8 +72,29 @@ import { PlatformAgent } from '@/lib/agents/platform-agent';
 import { classifyIntentByKeywords } from '@/lib/agents/intent-classifier';
 import { verifyConnectToken } from '@/lib/telegram/connect-token';
 import { PARTNER_ROLES } from '@/lib/auth/role-routes';
-import { partnerTokenFromStart, verifyPartnerLinkToken } from '@/lib/partners/channel-link';
-import { bindPartnerChannel, bindReplyText, badLinkReplyText } from '@/lib/partners/bind-channel';
+import { partnerLinkArgFromText, partnerTokenFromStart, verifyPartnerLinkToken } from '@/lib/partners/channel-link';
+import { PARTNER_EMAIL_BIND_CLOSED } from '@/lib/kuzmich/operator-chat';
+import { bindPartnerChannel, badLinkReplyText, boundMenuExtras, boundMenuRow, channelBoundText } from '@/lib/partners/bind-channel';
+import { bindCodeMissedText, bindCodeRenewUrl, consumeBindCode, normalizeBindCode } from '@/lib/partners/bind-code';
+import { parseRentalCabinetPress, telegramCabinetMarkup, type CabinetButton } from '@/lib/rental/cabinet-bar';
+import { isRentalPilotSlug } from '@/lib/rental/operator-pilot';
+import { tryRentalCabinetTelegramMessage, tryRentalCabinetTelegramPress } from '@/lib/rental/cabinet-telegram';
+import { menuRows, type MenuButton } from '@/lib/roles/chat-menu';
+import { adminMenu, parseRoleMenuPress } from '@/lib/roles/role-menu';
+import { roleMenuScreen } from '@/lib/roles/role-screen';
+import { tryRoleMenuTelegramMessage, tryRoleMenuTelegramPress } from '@/lib/roles/role-telegram';
+import { cabinetPressEdits, isCabinetPayload } from '@/lib/chat-cabinet/payload';
+import { telegramCabinetKeyboard } from '@/lib/chat-cabinet/render';
+import type { CabinetScreen } from '@/lib/chat-cabinet/screens';
+import { operatorReplyMarkup } from '@/lib/telegram/operator-desk';
+import { GUIDE_INPUT_PLACEHOLDER, guideReplyMarkup, type ReplyKeyboardMarkup } from '@/lib/telegram/guide-desk';
+import { isOperatorDeskPayload, operatorDeskPress } from '@/lib/telegram/operator-desk-press';
+import { pressRefusalText, unwrapPress } from '@/lib/chat-cabinet/signed-payload';
+import { armChatWait, captureChatText, pressDraft, type ChatReply } from '@/lib/requests/request-chat-service';
+import { isChatPressPayload, parseChatPress, parseDraftPress } from '@/lib/requests/request-chat';
+import { captureConvText, isConvPayload, pressConv } from '@/lib/chat/conversation-reply';
+import { isOwnerPressPayload } from '@/lib/bookings/chat-owner-press';
+import { roleChatCommands, setOperatorChatCommands, setRoleChatCommands } from '@/lib/telegram/role-commands';
 import { handleMemberStart } from '@/lib/operators/member-channel';
 import { resolveTelegramBotUsername } from '@/lib/telegram/bot-username';
 import { statusTokenFromStart, touristBindReplyText } from '@/lib/seat-requests/core';
@@ -66,9 +105,14 @@ import { categorizeSupport, CATEGORY_LABELS, RESIDENT_INTRO } from '@/lib/suppor
 import { leadProcessor } from '@/lib/services/operators/lead-processor.service';
 import { groupMonitor } from '@/lib/telegram/group-monitor';
 import { createLead } from '@/lib/leads/create';
-import { isTechnicalHost } from '@/lib/config';
-import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { getPublicBaseUrl, isTechnicalHost } from '@/lib/config';
 import { applyLeadStatus, LEAD_STATUS_ACTIONS } from '@/lib/leads/status-action';
+import {
+  handleTelegramAdminTurn,
+  TELEGRAM_ADMIN_DENY,
+  TELEGRAM_ADMIN_UNCHECKED,
+  telegramAdminCallbackGate,
+} from '@/lib/telegram/admin-chat';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,11 +151,13 @@ const TelegramUpdateSchema = z.object({
     from: TelegramUserSchema.optional(),
     chat: TelegramChatSchema.optional(),
     text: z.string().optional(),
+    caption: z.string().optional(),
   }).optional(),
   callback_query: z.object({
     id: z.string(),
     from: TelegramUserSchema,
-    message: z.object({ chat: TelegramChatSchema.optional() }).optional(),
+    // message_id — чтобы кабинет в чате правил сообщение с кнопкой, а не слал новое.
+    message: z.object({ message_id: z.number().optional(), chat: TelegramChatSchema.optional() }).optional(),
     data: z.string().optional(),
   }).optional(),
 });
@@ -123,17 +169,17 @@ interface TelegramUpdate {
     from: { id: number; username?: string; first_name?: string };
     chat: { id: number; type: string };
     text?: string;
+    caption?: string;
   };
   callback_query?: {
     id: string;
     from: { id: number; username?: string };
-    message?: { chat: { id: number } };
+    message?: { message_id?: number; chat: { id: number; type?: string } };
     data?: string;
   };
 }
 
 interface RouteRow { id: string; title: string; category: string; description: string | null }
-interface OperatorRow { name: string; slug: string }
 /** Список заявок для Telegram: ПД не читаются — их здесь не показывают. */
 interface LeadRow { id: string; route_title: string | null; created_at: string; status: string }
 interface StatsRow {
@@ -155,8 +201,191 @@ function isAdmin(userId: number): boolean {
   return !!adminId && adminId === String(userId);
 }
 
+/** Ответ переписки по заявке: действия — кнопками, ссылки отбрасываются (их тут нет). */
+async function sendChatReplyTg(chatId: string, reply: ChatReply): Promise<void> {
+  const rows = reply.buttons
+    .filter((b): b is { text: string; payload: string } => 'payload' in b)
+    .map((b) => [{ text: b.text, payload: b.payload }]);
+  if (rows.length) await sendRoleRows(chatId, reply.text, rows);
+  else await sendHTML(chatId, reply.text);
+}
+
 async function sendHTML(chatId: string, text: string): Promise<void> {
   await telegramService.sendMessage({ chatId, text, parseMode: 'HTML' });
+}
+
+/**
+ * Клавиатура туриста этого чата: «Моя поездка» — после первой заявки
+ * (#2970, слово владельца 10.11). Отказ чтения — клавиатура без кнопки.
+ */
+async function touristMarkupFor(chatId: string | number): Promise<ReturnType<typeof touristReplyMarkup>> {
+  return touristReplyMarkup((await chatHasRequests('telegram', chatId)) === true);
+}
+
+/** Личка туриста: та же HTML-отправка и постоянная клавиатура. Кабинету её не ставим. */
+async function sendTourist(chatId: string, text: string): Promise<void> {
+  await telegramService.sendMessage({
+    chatId,
+    text: repairTelegramHtml(text),
+    parseMode: 'HTML',
+    replyMarkup: await touristMarkupFor(chatId),
+  });
+}
+
+/**
+ * Ответ кабинета проката: та же строка кнопок под текстом.
+ *
+ * Свободная реплика кабинета — ответ модели, и в нём бывает голый `<`.
+ * Прежняя отправка слала текст как есть и не смотрела на ответ Bot API:
+ * 400 «can't parse entities» глотался, прокатчик не получал ничего.
+ * Тот же разбор, что у ответа туриста: сначала HTML, который Bot API
+ * примет; не принял — второй раз без тегов. Кнопки остаются на обеих
+ * попытках. Не принят и второй — отказ в лог (§4.0).
+ */
+async function sendHtmlKeyboard(
+  chatId: string,
+  text: string,
+  replyMarkup: { inline_keyboard: Array<Array<{ text: string; callback_data: string } | { text: string; url: string }>> },
+  logLabel: string,
+): Promise<void> {
+  const clean = sanitizeForTelegram(text);
+  const html = await telegramService.sendMessage({
+    chatId, text: repairTelegramHtml(clean), parseMode: 'HTML', replyMarkup,
+  });
+  if (html.success) return;
+  const plain = await telegramService.sendMessage({
+    chatId, text: repairTelegramHtml(esc(stripTags(clean))), parseMode: 'HTML', replyMarkup,
+  });
+  if (!plain.success) {
+    console.error(`[telegram/webhook] ${logLabel} не доставлен`, { html: html.error, plain: plain.error });
+  }
+}
+
+async function sendRentalCabinet(chatId: string, text: string, buttons: CabinetButton[][] = []): Promise<void> {
+  await sendHtmlKeyboard(chatId, text, telegramCabinetMarkup(buttons), 'ответ кабинета');
+}
+
+/**
+ * Экран кабинета в чате (lib/chat-cabinet). Кнопка самого экрана (`cb:`)
+ * правит это же сообщение; вкладка строки меню, слово и команда — новое
+ * (строка меню стоит и под уведомлениями, их не правят). Правка не принята —
+ * новым сообщением. Имён и телефонов на экранах Telegram нет — замок в
+ * сервисе кабинета.
+ */
+async function sendCabinetTelegram(chatId: string, screen: CabinetScreen, editMessageId: number | null = null): Promise<void> {
+  const replyMarkup = telegramCabinetKeyboard(screen.rows);
+  const text = repairTelegramHtml(sanitizeForTelegram(screen.text));
+  if (editMessageId !== null) {
+    const edited = await telegramService.editMessageText({ chatId, messageId: editMessageId, text, parseMode: 'HTML', replyMarkup });
+    if (edited.success) return;
+    console.error('[telegram/webhook] правка экрана кабинета не принята — отправляю новым сообщением', edited.error);
+  }
+  const html = await telegramService.sendMessage({ chatId, text, parseMode: 'HTML', replyMarkup });
+  if (html.success) return;
+  const plain = await telegramService.sendMessage({
+    chatId, text: repairTelegramHtml(esc(stripTags(sanitizeForTelegram(screen.text)))), parseMode: 'HTML', replyMarkup,
+  });
+  if (!plain.success) {
+    console.error('[telegram/webhook] экран кабинета не доставлен', { html: html.error, plain: plain.error });
+  }
+}
+
+function roleKeyboard(buttons: MenuButton[][]): { inline_keyboard: Array<Array<{ text: string; callback_data: string } | { text: string; url: string }>> } {
+  return { inline_keyboard: buttons.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: b.payload }))) };
+}
+
+async function sendRoleRows(chatId: string, text: string, buttons: MenuButton[][]): Promise<void> {
+  await sendHtmlKeyboard(chatId, text, roleKeyboard(buttons), 'ответ меню роли');
+}
+
+/** Кнопки мастера «Спланировать поездку» → строки меню (ссылка или нажатие). */
+function wizardRows(buttons: WizardButton[][]): MenuButton[][] {
+  return buttons.map((row) => row.map((b) => ({ text: b.text, payload: b.payload ?? '', ...(b.url ? { url: b.url } : {}) })));
+}
+
+/**
+ * Экран мастера: правкой нажатого сообщения (шаги не копятся в чате), не
+ * принята — новым сообщением.
+ */
+async function sendWizardTg(chatId: string, screen: WizardScreen, editMessageId: number | null): Promise<void> {
+  const replyMarkup = roleKeyboard(wizardRows(screen.buttons));
+  if (editMessageId !== null) {
+    try {
+      const edited = await telegramService.editMessageText({ chatId, messageId: editMessageId, text: screen.text, parseMode: 'HTML', replyMarkup });
+      if (edited.success) return;
+    } catch (err) {
+      logSwallowedFailure('telegram/webhook', 'правка шага «Спланировать поездку»', err);
+    }
+  }
+  await sendHtmlKeyboard(chatId, screen.text, replyMarkup, 'шаг «Спланировать поездку»');
+}
+
+/**
+ * Постоянные кнопки телефона: туроператора (по умолчанию) или гида
+ * (lib/telegram/guide-desk). Пустой inline их не заменяет.
+ */
+async function sendOperatorKeyboard(chatId: string, text: string, markup: ReplyKeyboardMarkup = operatorReplyMarkup()): Promise<void> {
+  const clean = sanitizeForTelegram(text);
+  const html = await telegramService.sendMessage({
+    chatId,
+    text: repairTelegramHtml(clean),
+    parseMode: 'HTML',
+    replyMarkup: markup,
+  });
+  if (html.success) return;
+  const plain = await telegramService.sendMessage({
+    chatId,
+    text: repairTelegramHtml(esc(stripTags(clean))),
+    parseMode: 'HTML',
+    replyMarkup: markup,
+  });
+  if (!plain.success) {
+    console.error('[telegram/webhook] постоянная клавиатура не доставлена', { html: html.error, plain: plain.error });
+  }
+}
+
+/** Ряды подписей → постоянная клавиатура (гид); нет рядов — клавиатура туроператора. */
+function persistentMarkup(rows?: string[][]): ReplyKeyboardMarkup {
+  if (!rows) return operatorReplyMarkup();
+  return { ...operatorReplyMarkup(), keyboard: rows.map((row) => row.map((text) => ({ text }))), input_field_placeholder: GUIDE_INPUT_PLACEHOLDER };
+}
+
+async function sendRenewCode(chatId: string, text: string): Promise<void> {
+  await telegramService.sendMessage({
+    chatId,
+    text: repairTelegramHtml(sanitizeForTelegram(text)),
+    parseMode: 'HTML',
+    replyMarkup: { inline_keyboard: [[{ text: 'Получить новый', url: bindCodeRenewUrl() }]] },
+  });
+}
+
+async function replyOperatorBound(
+  chatId: string,
+  numericChatId: number,
+  bound: Awaited<ReturnType<typeof bindPartnerChannel>>,
+): Promise<void> {
+  const text = channelBoundText('telegram', bound);
+  if (bound.ok && isRentalPilotSlug(bound.slug)) {
+    await sendRentalCabinet(chatId, text);
+    return;
+  }
+  if (bound.ok && bound.category === 'operator') {
+    await sendOperatorKeyboard(chatId, text);
+    void setOperatorChatCommands(numericChatId);
+    return;
+  }
+  // Гид — постоянная клавиатура кабинета (lib/telegram/guide-desk) и те же
+  // команды чата. Нет строки (кабинет в этом чате у другой карточки) — без
+  // кнопок: они не сработали бы.
+  const row = boundMenuRow(bound);
+  if (row && bound.ok) {
+    await sendOperatorKeyboard(chatId, text, guideReplyMarkup({
+      partnerId: bound.partnerId, category: 'guide', slug: bound.slug, sellsTours: bound.sellsTours === true,
+    }));
+    void setRoleChatCommands(numericChatId, roleChatCommands([...row, ...boundMenuExtras(bound)]));
+    return;
+  }
+  await sendHTML(chatId, text);
 }
 
 // ── Поиск пользователя по Telegram ID ────────────────────────────────────────
@@ -189,6 +418,10 @@ const SUPPORT_TRIGGERS = [
 ];
 
 function isSupportRequest(text: string): boolean {
+  // Точные подписи кнопок кабинета тикет не создают. «Помощь» — справка;
+  // обращение пишет только кнопка «Написать в поддержку».
+  const exact = text.trim().toLowerCase().replace(/ё/g, 'е').replace(/[.!?…]+$/g, '').replace(/\s+/g, ' ');
+  if (exact === 'помощь' || exact === 'справка') return false;
   const lower = text.toLowerCase();
   return SUPPORT_TRIGGERS.some(trigger => lower.includes(trigger));
 }
@@ -229,17 +462,33 @@ const KUZMICH_TG_MODE = 'tourist';
  * получал ничего, а отказ не попадал никуда. Не принят HTML — второй раз
  * простым текстом; не принят и он — отказ в лог (§4.0).
  */
-async function sendKuzmichReply(chatId: number, text: string): Promise<void> {
-  const clean = sanitizeForTelegram(text);
-  const html = await telegramService.sendMessage({
-    chatId: String(chatId), text: repairTelegramHtml(clean), parseMode: 'HTML',
-  });
-  if (html.success) return;
-  const plain = await telegramService.sendMessage({
-    chatId: String(chatId), text: repairTelegramHtml(esc(stripTags(clean))), parseMode: 'HTML',
-  });
-  if (!plain.success) {
-    console.error('[telegram/webhook] ответ Кузьмича не доставлен', { html: html.error, plain: plain.error });
+async function sendKuzmichReply(
+  chatId: number,
+  text: string,
+  replyMarkup?: { inline_keyboard: Array<Array<{ text: string; url: string }>> } | ReturnType<typeof touristReplyMarkup>,
+): Promise<void> {
+  const clean = emphasizeTripDays(sanitizeForTelegram(text.replace(/TourHab/g, 'Ведар')));
+  // Длинный ответ — частями (#3199, K8). Прежде он резался до 4096 знаков с
+  // «…», и пропадал именно хвост: поправка к «всё спокойно», предупреждения
+  // МЧС, строка про регистрацию и 112, смета и ID плана.
+  const { parts, droppedChars } = splitTelegramHtmlReport(clean);
+  if (droppedChars > 0) {
+    console.error('[telegram/webhook] ответ Кузьмича длиннее пяти сообщений — хвост не отправлен', { droppedChars });
+  }
+  for (let i = 0; i < parts.length; i++) {
+    // Клавиатура — под последней частью: кнопки остаются под концом ответа.
+    const markup = i === parts.length - 1 ? replyMarkup : undefined;
+    const part = parts[i]!;
+    const html = await telegramService.sendMessage({ chatId: String(chatId), text: part, parseMode: 'HTML', replyMarkup: markup });
+    if (html.success) continue;
+    // Теги не приняты — та же часть без тегов; сущности (&lt;, &amp;) остаются верными.
+    const plain = await telegramService.sendMessage({
+      chatId: String(chatId), text: repairTelegramHtml(stripTags(part)), parseMode: 'HTML', replyMarkup: markup,
+    });
+    if (!plain.success) {
+      console.error('[telegram/webhook] ответ Кузьмича не доставлен', { part: i + 1, of: parts.length, html: html.error, plain: plain.error });
+      return;
+    }
   }
 }
 
@@ -260,8 +509,26 @@ async function answerByKuzmich(opts: {
   chatId: number;
   text: string;
   userId: number | null;
+  /** Личка туриста: клавиатура. Кабинет и группа — без неё. */
+  tourist?: boolean;
 }): Promise<void> {
-  const reply: ReplyFn = (id, answer) => sendKuzmichReply(id, withSosBlock(answer, opts.text).text);
+  const touristMarkup = opts.tourist ? await touristMarkupFor(opts.chatId) : undefined;
+  // Один ответ на сообщение. Список туров, пауза проката и цена прошлого
+  // варианта собираются в aiChat (resolveCommercialTurn) и сюда не дописываются
+  // второй раз: раньше пауза ставилась и текстом, и просьбой модели сказать то же.
+  const reply: ReplyFn = (id, answer) => {
+    // Текст одного сообщения: повтор паузы и цена без ссылки сюда не доходят.
+    // Кабинет проката идёт другим отправителем и эту функцию не зовёт.
+    const shown = telegramOfferLinks(collapseRepeatedReply(answer));
+    const body = withSosBlock(shown, opts.text).text;
+    const offer = requestButton(body);
+    // Кнопка ведёт на форму, которая создаёт заявку. Клавиатуру туриста
+    // на этом сообщении не заменяем второй ссылкой: пауза проката кнопки не получает.
+    const markup = offer
+      ? { inline_keyboard: [[{ text: offer.text, url: offer.url }]] }
+      : touristMarkup;
+    return sendKuzmichReply(id, body, markup);
+  };
   try {
     await aiChat({
       chatId: opts.chatId, text: opts.text, mode: KUZMICH_TG_MODE, reply,
@@ -272,6 +539,53 @@ async function answerByKuzmich(opts: {
   } catch (err) {
     logSwallowedFailure('telegram/webhook', 'ответ Кузьмича', err);
     await reply(opts.chatId, KUZMICH_FAILED_TEXT);
+  }
+}
+
+async function answerTouristButton(chatId: string, button: TouristButton): Promise<void> {
+  if (button === WIZARD_BUTTON) {
+    await sendWizardTg(chatId, wizardScreen(WIZARD_START, Date.now()), null);
+    return;
+  }
+  if (button === 'Погода') {
+    await sendTourist(chatId, await getWeather());
+    return;
+  }
+  if (button === 'Операторы') {
+    await sendTourist(chatId, await touristOperatorsList());
+    return;
+  }
+  if (button === 'Аренда авто') {
+    await sendTourist(chatId, touristRentalText());
+    return;
+  }
+  if (button === 'Задать вопрос') {
+    await sendTourist(chatId, TOURIST_ASK_TEXT);
+    return;
+  }
+  if (button === MCHS_CHAT_BUTTON) {
+    // Правило, срок и ссылки — готовым текстом, без модели и без вопросов
+    // человеку (lib/safety/mchs-chat). Клавиатура туриста стоит постоянно и
+    // от ссылок под сообщением не пропадает.
+    const sent = await telegramService.sendMessage({
+      chatId,
+      text: repairTelegramHtml(mchsTouristText()),
+      parseMode: 'HTML',
+      replyMarkup: { inline_keyboard: [mchsTouristLinks(getPublicBaseUrl())] },
+    });
+    if (!sent.success) console.error('[telegram/webhook] ответ «Регистрация в МЧС» не доставлен:', sent.error);
+    return;
+  }
+  const facts = catalogFacts('подобрать тур', await loadShowcaseTours('подобрать тур'));
+  if (facts.html) await sendTourist(chatId, facts.html);
+  else await sendTourist(chatId, 'В каталоге Ведара сейчас нет живого тура. Название и цену я не выдумываю.');
+  if (facts.inline) {
+    await telegramService.sendMessage({
+      chatId,
+      text: 'Карточки — по кнопкам. Цена на кнопке из каталога.',
+      parseMode: 'HTML',
+      replyMarkup: facts.inline,
+    });
   }
 }
 
@@ -321,25 +635,6 @@ async function getWeather(): Promise<string> {
     ].filter(Boolean).join('\n');
   } catch {
     return 'Погода временно недоступна. Зайди позже.';
-  }
-}
-
-// ── Список операторов ─────────────────────────────────────────────────────────
-
-async function getOperatorsList(): Promise<string> {
-  try {
-    const res = await query<OperatorRow>(
-      `SELECT name, slug FROM partners WHERE is_public = TRUE ORDER BY name LIMIT 10`
-    );
-    if (!res.rows.length) return 'Список операторов пока пуст.';
-    const lines = ['<b>Операторы на TourHab:</b>', ''];
-    res.rows.forEach(p => {
-      lines.push(`🏔 <a href="https://vedarai.ru/operators/${p.slug}">${esc(p.name)}</a>`);
-    });
-    lines.push('', '<a href="https://vedarai.ru/operators">Все операторы →</a>');
-    return lines.join('\n');
-  } catch {
-    return 'Не удалось загрузить список операторов.';
   }
 }
 
@@ -426,140 +721,14 @@ async function getLastLeads(): Promise<string> {
 
 // ── Lead creation from bot ───────────────────────────────────────────────────
 
-interface ExtractedInterests {
-  interests?: string[];
-  dateFrom?: string;
-  dateTo?: string;
-}
-
-function extractLastInterestsFromHistory(history: ChatMessage[]): ExtractedInterests {
-  for (let i = history.length - 1; i >= Math.max(0, history.length - 10); i--) {
-    if (history[i]?.role === 'user') {
-      const parsed = parseInterestsFromText(history[i].content);
-      if (parsed.interests.length > 0) return parsed;
-    }
-  }
-  return {};
-}
-
-interface OperatorRow2 {
-  name: string;
-  slug: string;
-  /** Адрес оператора в MAX — туда идут ПД. NULL: ПД ему не уходят. */
-  max_chat_id: string | null;
-  telegram_chat_id: string | null;
-}
-
-async function createLeadFromBot(
-  chatId: string,
-  phoneText: string,
-  interests: ExtractedInterests
-): Promise<void> {
-  try {
-    const phone = phoneText;
-    const interestList = interests.interests ?? [];
-    const comment = interestList.length > 0
-      ? `Интересы: ${interestList.join(', ')}${interests.dateFrom ? ` · Даты: ${interests.dateFrom} - ${interests.dateTo}` : ''}`
-      : 'Заявка с Telegram бота';
-
-    const leadId = await createLead({
-      name: 'Турист',
-      phone,
-      comment,
-      source_url: 'https://t.me/kuzmichai_bot',
-      source_data: {
-        source: 'telegram_bot',
-        interests: interestList,
-        date_from: interests.dateFrom,
-        date_to: interests.dateTo,
-        chat_id: chatId,
-        timestamp: new Date().toISOString(),
-      },
-      telegram_chat_id: chatId,
-    });
-
-    // ── 1. Автоответ туристу ───────────────────────────────────────────────
-    const routes = interestList.length > 0
-      ? await findRoutesByInterests(interestList, 2)
-      : [];
-
-    const touristLines = [
-      '✅ <b>Заявка принята!</b>',
-      '',
-      'Оператор свяжется с вами в течение <b>1–2 часов</b> по номеру',
-      `<b>${esc(phone)}</b>`,
-    ];
-
-    if (routes.length > 0) {
-      touristLines.push('', '<b>Пока посмотрите подходящие маршруты:</b>');
-      routes.forEach((r, i) => {
-        const price = r.priceFrom ? ` — от ${Math.round(r.priceFrom / 1000)}к₽` : '';
-        touristLines.push(`${i + 1}. <a href="https://vedarai.ru/routes/${r.id}">${esc(r.title)}</a>${price}`);
-      });
-    }
-
-    touristLines.push('', 'Если вопросы — пишите прямо здесь, помогу 🙌');
-
-    await telegramService.sendMessage({
-      chatId,
-      text: touristLines.join('\n'),
-      parseMode: 'HTML',
-    }).catch(() => {});
-
-    // ── 2. Уведомление нужному оператору ──────────────────────────────────
-    if (interestList.length > 0) {
-      const opRes = await pool.query<OperatorRow2>(
-        `SELECT p.name, p.slug, p.max_chat_id::text AS max_chat_id,
-                p.contacts->>'telegram_chat_id' AS telegram_chat_id
-         FROM partners p
-         JOIN operator_tours ot ON ot.operator_id = p.id
-         JOIN agent_route_knowledge ark ON ark.id = ot.route_id
-         WHERE ark.activity_type = ANY($1)
-           AND p.is_public = TRUE
-           AND (p.max_chat_id IS NOT NULL OR (p.contacts->>'telegram_chat_id') IS NOT NULL)
-         GROUP BY p.name, p.slug, p.max_chat_id, p.contacts->>'telegram_chat_id'
-         LIMIT 3`,
-        [interestList]
-      );
-
-      const facts = [
-        `<b>Интересы:</b> ${interestList.join(', ')}`,
-        interests.dateFrom ? `<b>Даты:</b> ${interests.dateFrom} — ${interests.dateTo}` : '',
-      ].filter(s => s !== '');
-
-      for (const op of opRes.rows) {
-        // Телефон туриста — ПД: идёт в MAX оператора. Если MAX у него не
-        // привязан, в Telegram уходит заглушка без телефона.
-        const res = await sendPdAlert({
-          text: [
-            '<b>Горячий лид</b>',
-            '',
-            `<b>Телефон:</b> ${esc(phone)}`,
-            ...facts,
-            '',
-            'Свяжитесь в течение 1-2 часов — турист ждёт.',
-          ].join('\n'),
-          stub: [
-            '<b>Горячий лид</b>',
-            '',
-            ...facts,
-            '',
-            'Телефон — в MAX и в кабинете. Свяжитесь в течение 1-2 часов.',
-          ].join('\n'),
-          buttons: [{ text: 'Открыть в CRM', url: 'https://vedarai.ru/hub/operator/bookings' }],
-          to: { maxChatId: op.max_chat_id, telegramChatId: op.telegram_chat_id },
-        });
-        if (!res.delivered) {
-          console.error(`[telegram/webhook] горячий лид ${op.slug}: ПД не доставлены (${res.channel}) — ${res.reason}`);
-        }
-      }
-    }
-
-    // Уведомление админу отправлено автоматически через createLead()
-
-  } catch (err) {
-  }
-}
+/**
+ * Заявка не записалась — турист слышит это, а не «оператор свяжется» (§4.0).
+ * До 16.11 отказ записи глотался пустым catch, и бот всё равно отвечал
+ * «Спасибо! Оператор свяжется с вами в ближайшее время»: человек ждал звонка
+ * по заявке, которой нет.
+ */
+const LEAD_NOT_SAVED_TEXT =
+  'Заявку записать не удалось — сбой на нашей стороне. Напишите сюда ещё раз через несколько минут или оставьте заявку на сайте: https://vedarai.ru/contact';
 
 // ── Создание лида из Telegram /start lead flow ────────────────────────────────
 async function createLeadFromTelegramFlow(
@@ -568,9 +737,12 @@ async function createLeadFromTelegramFlow(
   telegramUserId: number,
   telegramUsername: string | null,
   message: string,
+  /** Блок 112 к ответу, если сообщение — о беде (тот же, что у Кузьмича). */
+  withSos: (reply: string) => string,
 ): Promise<void> {
+  let leadId: string | null;
   try {
-    const leadId = await createLead({
+    leadId = await createLead({
       name: firstName,
       phone: telegramUsername ? `@${telegramUsername}` : `tg:${telegramUserId}`,
       comment: message,
@@ -583,36 +755,52 @@ async function createLeadFromTelegramFlow(
       },
       telegram_chat_id: chatId,
     });
-    if (!leadId) return;
+  } catch (err) {
+    logSwallowedFailure('telegram/webhook', 'запись заявки после /start lead', err);
+    leadId = null;
+  }
+  // «Заявка принята» — только по записанной. До 16.11 это сообщение уходило
+  // до записи, а отказ записи глотался: человек ждал подборку «через 1–2
+  // минуты», которой не было, и заявки тоже.
+  if (!leadId) {
+    await sendHTML(chatId, withSos(LEAD_NOT_SAVED_TEXT));
+    return;
+  }
+  await sendHTML(chatId, withSos([
+    '✅ <b>Заявка принята!</b>',
+    '',
+    'Анализирую запрос, подбираю туры.',
+    'Пришлю предложение прямо сюда через 1–2 минуты.',
+  ].join('\n')));
 
-    // AI обработка — после завершения отвечаем туристу в ТГ
-    try {
-      const proposal = await leadProcessor.process(leadId);
-      const lines = [
-        `<b>${esc(proposal.headline)}</b>`,
-        '',
-        proposal.intent.activity_types.length > 0
-          ? `Направление: ${proposal.intent.activity_types.join(', ')}`
-          : '',
-        (proposal.intent.group_size ?? 0) > 1 ? `Группа: ${proposal.intent.group_size} чел.` : '',
-        proposal.intent.budget_rub ? `Бюджет: ~${(proposal.intent.budget_rub / 1000).toFixed(0)}к руб` : '',
-        proposal.intent.desired_dates ? `Даты: ${esc(proposal.intent.desired_dates)}` : '',
-        '',
-        proposal.primary_tour
-          ? `<b>Рекомендую:</b> ${esc(proposal.primary_tour.title)} — от ${proposal.primary_tour.price.toLocaleString('ru-RU')} руб/чел`
-          : '',
-        '',
-        `<i>${esc(proposal.intent.qualification_notes)}</i>`,
-        '',
-        'Менеджер свяжется с вами в ближайшее время для уточнения деталей.',
-      ].filter(Boolean).join('\n');
+  // AI обработка — после завершения отвечаем туристу в ТГ
+  try {
+    const proposal = await leadProcessor.process(leadId);
+    const lines = [
+      `<b>${esc(proposal.headline)}</b>`,
+      '',
+      proposal.intent.activity_types.length > 0
+        ? `Направление: ${proposal.intent.activity_types.join(', ')}`
+        : '',
+      (proposal.intent.group_size ?? 0) > 1 ? `Группа: ${proposal.intent.group_size} чел.` : '',
+      proposal.intent.budget_rub ? `Бюджет: ~${(proposal.intent.budget_rub / 1000).toFixed(0)}к руб` : '',
+      proposal.intent.desired_dates ? `Даты: ${esc(proposal.intent.desired_dates)}` : '',
+      '',
+      proposal.primary_tour
+        ? `<b>Рекомендую:</b> ${esc(proposal.primary_tour.title)} — от ${proposal.primary_tour.price.toLocaleString('ru-RU')} руб/чел`
+        : '',
+      '',
+      `<i>${esc(proposal.intent.qualification_notes)}</i>`,
+      '',
+      'Менеджер свяжется с вами в ближайшее время для уточнения деталей.',
+    ].filter(Boolean).join('\n');
 
-      await sendHTML(chatId, lines);
-    } catch {
-      // AI не отработал — уже отправили "принято", достаточно
-    }
-  } catch {
-    // Тихая ошибка
+    await logUndelivered('telegram/webhook', `подборка туристу по заявке ${leadId}`, telegramService.sendMessage({ chatId, text: lines, parseMode: 'HTML' }));
+  } catch (err) {
+    // Подборку обещали «через 1–2 минуты» — молчание читалось бы как
+    // «ещё жду». Заявка при этом записана, и админ о ней уже знает.
+    logSwallowedFailure('telegram/webhook', `подборка по заявке ${leadId}`, err);
+    await sendHTML(chatId, 'Подборку собрать не удалось. Заявка записана — её видит менеджер Ведара.');
   }
 }
 
@@ -647,17 +835,119 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ ok: false }, { status: 400 });
   }
+  // Фото с подписью отвечается по подписи (проверка качества 24.10): схема
+  // подписи не знала, и «помогите, мы заблудились» под снимком оставалось
+  // без ответа вовсе. Сам снимок здесь не разбирается — только его подпись.
+  // Подпись-команда («/post …» под снимком) командой не становится.
+  if (update.message && !update.message.text && update.message.caption?.trim()
+    && !update.message.caption.trim().startsWith('/')) {
+    update.message.text = update.message.caption;
+  }
 
   // Повтор того же апдейта (Bot API не дождался ответа) — не отвечать дважды.
-  if (isRepeatedTelegramUpdate(update.update_id)) {
+  // Память процесса, затем база: повтор после перезапуска тоже узнаётся (#3433).
+  // Сообщение лежит в строке до конца обработки: упадёт процесс — новый запуск
+  // подберёт его сам (GET ниже). Нажатия не хранятся: заново не исполняются.
+  const updateKey = String(update.update_id);
+  const admitted = await admitInbound('telegram', updateKey, () => isRepeatedTelegramUpdate(update.update_id),
+    update.message ? { payload: recoverablePayload(update) } : {});
+  if (admitted === 'repeat') {
     return NextResponse.json({ ok: true });
+  }
+
+  // 200 сразу, ход — в очереди чата. Иначе Bot API присылает следующий
+  // апдейт, пока модель ещё отвечает на предыдущий.
+  const work = enqueueTelegramChat(telegramChatKey(update), () => deliverAndMark(update, updateKey, admitted === 'new'));
+  if (webhookAwaitsHandler()) await work;
+  return NextResponse.json({ ok: true });
+}
+
+/**
+ * Что лежит в строке до конца обработки: номер, чат, отправитель по id и текст.
+ * Имени и ника нет — подобранное после перезапуска сообщение отвечается без
+ * обращения по имени, но имя туриста в базе не хранится (как и в истории).
+ */
+function recoverablePayload(update: TelegramUpdate): TelegramUpdate {
+  // Схема допускает сообщение без from и chat (служебные апдейты) — тип строже схемы.
+  const msg = update.message as Partial<NonNullable<TelegramUpdate['message']>>;
+  return {
+    update_id: update.update_id,
+    message: {
+      message_id: msg.message_id,
+      ...(msg.from ? { from: { id: msg.from.id } } : {}),
+      ...(msg.chat ? { chat: { id: msg.chat.id, type: msg.chat.type } } : {}),
+      // Номер телефона в строку восстановления не кладём (pd-guard, 22.11).
+      ...(msg.text !== undefined ? { text: maskPhones(msg.text) } : {}),
+    } as NonNullable<TelegramUpdate['message']>,
+  };
+}
+
+/**
+ * Обработать апдейт и отметить «обработано» — успехом или ошибкой: заново не
+ * исполняется то, что могло исполниться наполовину (#3433).
+ */
+async function deliverAndMark(update: TelegramUpdate, updateKey: string, takenHere: boolean): Promise<void> {
+  try {
+    await deliverTelegramUpdate(update);
+  } catch (err) {
+    console.error('[telegram/webhook] апдейт не обработан', err instanceof Error ? err.message : err);
+  } finally {
+    if (takenHere) await markInboundDone('telegram', updateKey);
+  }
+}
+
+/**
+ * GET (CRON_SECRET): подобрать сообщения, брошенные прежним запуском (#3433).
+ * Telegram получил 200 до обработки и сам не повторит; упал процесс — без
+ * этого подбора человек остался бы без ответа. Зовёт instrumentation при
+ * старте (lib/chat/recover-on-start). Берётся только старше двух минут (при
+ * выкате старый процесс ещё отвечает на своё), не старше 15 и один раз; три исхода: подобрано N / нечего / база не ответила (503).
+ */
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  if (!verifyCronSecret(request)) {
+    return NextResponse.json({ ok: false }, { status: 403 });
+  }
+  const claim = await claimStaleTelegram();
+  if (!claim.ok) {
+    return NextResponse.json({ ok: false, error: 'Не смог прочитать брошенные сообщения' }, { status: 503 });
+  }
+  let recovered = 0;
+  for (const item of claim.items) {
+    const parsed = TelegramUpdateSchema.safeParse(item.payload);
+    if (!parsed.success) {
+      console.error('[telegram/webhook] брошенное сообщение не той формы — снято без ответа');
+      await markInboundDone('telegram', item.key);
+      continue;
+    }
+    const update = parsed.data as TelegramUpdate;
+    recovered += 1;
+    const work = enqueueTelegramChat(telegramChatKey(update), () => deliverAndMark(update, item.key, true));
+    if (webhookAwaitsHandler()) await work;
+  }
+  if (recovered > 0) console.error(`[telegram/webhook] подобрано сообщений после перезапуска: ${recovered}`);
+  return NextResponse.json({ ok: true, recovered });
+}
+
+/**
+ * Голос, геопозиция, стикер или снимок без подписи в личке: разобрать их
+ * здесь нечем, но и молчать нельзя — в них может быть беда (проверка
+ * качества 24.10: голосовое SOS не получало никакого ответа).
+ */
+const NON_TEXT_REPLY =
+  'Здесь я читаю только текст — напишите словами. В беде — звоните 112: '
+  + 'работает без SIM-карты и баланса. Кнопка SOS с координатами: vedarai.ru/sos';
+
+async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
+  if (update.message && !update.message.text?.trim() && update.message.chat?.type === 'private') {
+    await sendHTML(String(update.message.chat.id), NON_TEXT_REPLY);
+    return;
   }
 
   // ── Текстовые сообщения ───────────────────────────────────────────────────
   if (update.message?.text && update.message.chat) {
     const chatId  = String(update.message.chat.id);
     const fromId  = update.message.from?.id ?? 0;
-    const text    = update.message.text.trim();
+    let text      = update.message.text.trim();
     const admin   = isAdmin(fromId);
 
     // ── Группы и супергруппы: тихий мониторинг ─────────────────────────────
@@ -673,7 +963,8 @@ export async function POST(request: NextRequest) {
       const botUser = (await resolveTelegramBotUsername()).name;
       const mentioned = text.toLowerCase().includes(`@${botUser.toLowerCase()}`);
       if (mentioned) {
-        const cleanQ = text.replace(new RegExp(`@${botUser}`, 'gi'), '').trim();
+        // Номер в группе не уходит ни в модель, ни в историю (pd-guard, 22.11).
+        const cleanQ = maskPhones(text.replace(new RegExp(`@${botUser}`, 'gi'), '').trim());
         // Тот же мозг, что в личке (TG-BRAIN): «@бот мы заблудились» в
         // группе — такое же сообщение о беде. aiChat, а не processMessage:
         // бронь в чате спросила бы имя и телефон на виду у всей группы.
@@ -684,12 +975,87 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      return NextResponse.json({ ok: true });
+      return;
     }
 
-    // /start [link_{token}] — привязка аккаунта или приветствие
-    if (text.startsWith('/start')) {
-      const arg = text.slice('/start'.length).trim();
+    // Ответ клиенту по заявке (30.10): чат ждёт текст после «Ответить
+    // клиенту» — текст становится черновиком с предпросмотром. Не ждёт — null,
+    // и сообщение идёт дальше обычным путём.
+    if (chatType === 'private') {
+      const drafted = await captureChatText(update.message.chat.id, text, 'telegram');
+      if (drafted) {
+        await sendChatReplyTg(chatId, drafted);
+        return;
+      }
+      // Ответ туристу в чате Ведара — тот же черновик с маской ПД.
+      const convDraft = await captureConvText(update.message.chat.id, text, 'telegram');
+      if (convDraft) {
+        await sendChatReplyTg(chatId, convDraft);
+        return;
+      }
+    }
+
+    // Администратор по привязке из админки (adt_, миграция 1330). Личный чат:
+    // группы уже вышли выше и таблицу привязки не спрашивают. Чужой /start
+    // (op_, link_, lead) ход не забирает. Владелец консоли TELEGRAM_CHAT_ID
+    // остаётся на ней и с привязкой: /leads, /post, /digest у кабинета чтения
+    // нет, и после «Старт» по adt_ они отвечали «Не понял команду» (проверка
+    // каналов 25.10). Сама ссылка adt_ доходит и до него — так её гасят.
+    if (chatType === 'private' && fromId > 0 && (!admin || /^\/start\s+\S/.test(text))) {
+      const turn = await handleTelegramAdminTurn({
+        text,
+        fromId,
+        nowMs: Date.now(),
+        yieldToPartner: (t) => adminChatYieldsToPartner('telegram', update.message!.chat.id, t),
+        reply: async (body, buttons) => {
+          if (buttons?.length) await sendRoleRows(chatId, body, buttons);
+          else await sendHTML(chatId, body);
+        },
+      });
+      if (turn === 'handled') return;
+      if (turn === 'tourist') {
+        await answerByKuzmich({
+          chatId: update.message.chat.id,
+          text,
+          userId: update.message.from?.id ?? null,
+          tourist: true,
+        });
+        return;
+      }
+    }
+
+    // /start [link_{token}] — привязка аккаунта или приветствие.
+    // Голое «op_…» в личке — тот же код, что аргумент /start: клиент мог
+    // отдать его обычным сообщением. В группе (уже вышла выше) чат не пишем.
+    const typedLink = chatType === 'private' ? partnerLinkArgFromText(text) : null;
+    if (text.startsWith('/start') || typedLink !== null) {
+      const arg = typedLink ?? text.slice('/start'.length).trim();
+      // Личный чат: кто открыл ссылку — для входа на сайт через Telegram (1336).
+      // В личном чате id чата равен id человека; иначе владелец не пишется.
+      const linkOpener = chatType === 'private' && fromId > 0 && update.message.chat.id === fromId ? fromId : null;
+
+      // /start ABC123 — код из кабинета туроператора. Пишет чат в карточку
+      // партнёра, не в users.telegram_id: администратор в «Войти как»
+      // не получает командный центр.
+      if (normalizeBindCode(arg)) {
+        const consumed = await consumeBindCode(arg, 'telegram', update.message.chat.id);
+        if (!consumed.ok) {
+          console.error(`[telegram-webhook] код привязки не подошёл: ${consumed.reason}`);
+          const missed = consumed.reason === 'db_error'
+            ? 'Не удалось проверить код — база не ответила. Попробуйте через несколько минут.'
+            : bindCodeMissedText();
+          await sendRenewCode(chatId, missed);
+          return;
+        }
+        const byCode = await bindPartnerChannel(consumed.partnerId, 'telegram', update.message.chat.id, linkOpener);
+        if (!byCode.ok) {
+          console.error(`[telegram-webhook] код принят, карточка не записана: ${byCode.reason}`);
+          await sendRenewCode(chatId, 'Не удалось сохранить привязку. Нажмите «Получить новый».');
+          return;
+        }
+        await replyOperatorBound(chatId, update.message.chat.id, byCode);
+        return;
+      }
 
       // /start op_{token} — оператор подключает этот чат к получению заявок
       // (ссылку выдал администратор, lib/partners/channel-link). Пишется в
@@ -701,18 +1067,18 @@ export async function POST(request: NextRequest) {
         if (!check.ok) {
           console.error(`[telegram-webhook] ссылка привязки оператора отклонена: ${check.reason}`);
           await sendHTML(chatId, badLinkReplyText(check.reason));
-          return NextResponse.json({ ok: true });
+          return;
         }
-        const bound = await bindPartnerChannel(check.partnerId, 'telegram', update.message.chat.id);
-        await sendHTML(chatId, bindReplyText('telegram', bound));
-        return NextResponse.json({ ok: true });
+        const bound = await bindPartnerChannel(check.partnerId, 'telegram', update.message.chat.id, linkOpener);
+        await replyOperatorBound(chatId, update.message.chat.id, bound);
+        return;
       }
 
       // /start om_{token} — менеджер команды оператора подключает этот чат к
       // уведомлениям кабинета (CRM 2г-4). Пишется в ЕГО строку команды, а не в
       // карточку партнёра: чат кабинета остаётся за владельцем.
       if (await handleMemberStart(arg, 'telegram', update.message.chat.id, (t) => sendHTML(chatId, t))) {
-        return NextResponse.json({ ok: true });
+        return;
       }
 
       // /start sr_{ключ статуса} — турист хочет получить ответ оператора на
@@ -721,7 +1087,7 @@ export async function POST(request: NextRequest) {
       if (seatToken !== null) {
         const bound = await bindTouristChat(seatToken, 'telegram', update.message.chat.id);
         await sendHTML(chatId, touristBindReplyText(bound));
-        return NextResponse.json({ ok: true });
+        return;
       }
 
       // /start link_{token} — привязка email-аккаунта к Telegram
@@ -735,7 +1101,7 @@ export async function POST(request: NextRequest) {
             '',
             'Получи новую в личном кабинете: Профиль → Подключить Telegram.',
           ].join('\n'));
-          return NextResponse.json({ ok: true });
+          return;
         }
 
         // Связываем telegram_id с аккаунтом
@@ -748,7 +1114,7 @@ export async function POST(request: NextRequest) {
 
         if (!linkRes.rows[0]) {
           await sendHTML(chatId, 'Аккаунт уже привязан к другому Telegram. Обратись в поддержку.');
-          return NextResponse.json({ ok: true });
+          return;
         }
 
         const { name, role } = linkRes.rows[0];
@@ -776,7 +1142,7 @@ export async function POST(request: NextRequest) {
           isNewUser: false,
         });
 
-        return NextResponse.json({ ok: true });
+        return;
       }
 
       // /start lead — турист хочет оставить заявку
@@ -795,7 +1161,28 @@ export async function POST(request: NextRequest) {
           '',
           '<i>Пришлю персональное предложение прямо сюда через 1–2 минуты.</i>',
         ].join('\n'));
-        return NextResponse.json({ ok: true });
+        return;
+      }
+
+      // /start без параметра — у привязанного прокатчика это кабинет, не меню туриста.
+      if (!admin && await tryRentalCabinetTelegramMessage({
+        chatId: update.message.chat.id,
+        text: '/start',
+        fromName: update.message.from?.first_name ?? null,
+        send: (body, buttons) => sendRentalCabinet(chatId, body, buttons),
+      })) {
+        return;
+      }
+      if (!admin && await tryRoleMenuTelegramMessage({
+        chatId: update.message.chat.id,
+        text: '/start',
+        fromName: update.message.from?.first_name ?? null,
+        chatType,
+        send: (body, buttons) => sendRoleRows(chatId, body, buttons),
+        sendPersistent: (body, rows) => sendOperatorKeyboard(chatId, body, persistentMarkup(rows)),
+        sendCabinet: (screen) => sendCabinetTelegram(chatId, screen),
+      })) {
+        return;
       }
 
       // /start без параметра — проверяем знаем ли мы этого пользователя
@@ -810,40 +1197,38 @@ export async function POST(request: NextRequest) {
           agent: 'Кабинет агента',
           admin: 'Командный центр',
         };
-        await sendHTML(chatId, [
-          `<b>${roleLabel[linkedUser.role] ?? 'Привет'}, ${firstName}!</b>`,
+        const greeting = [
+          `<b>${roleLabel[linkedUser.role] ?? 'Привет'}, ${esc(firstName)}!</b>`,
           '',
-          'Твой личный канал активен. Команды:',
+          'Твой личный канал на Ведаре активен. Команды:',
           '/help — всё что я умею',
           '/route — случайный маршрут',
           '/weather — погода сейчас',
           '',
           'Или просто спроси — отвечу.',
-        ].join('\n'));
+        ].join('\n');
+        if (!admin && linkedUser.role === 'tourist') await sendTourist(chatId, greeting);
+        else await sendHTML(chatId, greeting);
       } else {
-        await sendHTML(chatId, [
+        const greeting = [
           '<b>Привет! Я — Кузьмич.</b>',
           '',
-          'Камчадал в третьем поколении, прошёл больше 300 маршрутов.',
-          'Знаю Камчатку как свои пять пальцев — вулканы, медведи, рыбалка, термалки.',
+          'Помогаю спланировать поездку по Камчатке на Ведаре: маршрут, сезон, погода и туры из каталога.',
           '',
-          '<b>Что умею:</b>',
-          '/route — случайный маршрут',
-          '/weather — погода сейчас',
-          '/tip — совет путешественнику',
-          '/operators — список партнёров',
-          '/sezon — что актуально прямо сейчас',
-          '/help — полный список',
+          'Кнопки внизу: подобрать тур, погода, аренда авто, операторы. Или пишите своими словами.',
           '',
-          'Или просто спроси — отвечу честно.',
-          '',
-          'Уже зарегистрирован на <a href="https://vedarai.ru">vedarai.ru</a>? Привяжи аккаунт в профиле — и я буду знать о твоих поездках.',
-        ].join('\n'));
+          'Уже есть аккаунт на <a href="https://vedarai.ru">vedarai.ru</a>? Привяжите Telegram в профиле.',
+        ].join('\n');
+        if (admin) await sendHTML(chatId, greeting);
+        else await sendTourist(chatId, greeting);
       }
-      return NextResponse.json({ ok: true });
+      return;
     }
 
-    // /login — magic link для входа на сайт (только для привязанных admin/operator/guide)
+    // /login — одноразовая ссылка входа на сайт (5 минут) для привязанной
+    // учётной записи: туриста, оператора, гида. Роли admin и учётным записям
+    // с двухфакторной проверкой не выдаётся — им обычный вход
+    // (lib/auth/magic-link.ts). Группы сюда не доходят: выше ранний выход.
     if (text.startsWith('/login')) {
       const linkedUser = await getUserByTelegramId(fromId);
       if (!linkedUser) {
@@ -853,16 +1238,19 @@ export async function POST(request: NextRequest) {
           'Зарегистрируйся на <a href="https://vedarai.ru">vedarai.ru</a>',
           'и привяжи Telegram в разделе Профиль.',
         ].join('\n'));
-        return NextResponse.json({ ok: true });
+        return;
       }
 
-      // Генерируем magic token (15 минут)
-      const { SignJWT } = await import('jose');
-      const secret = new TextEncoder().encode('magic:' + (process.env.JWT_SECRET ?? ''));
-      const magicToken = await new SignJWT({ userId: linkedUser.id })
-        .setProtectedHeader({ alg: 'HS256' })
-        .setExpirationTime('15m')
-        .sign(secret);
+      const { magicLinkAllowed, signMagicToken, MAGIC_LINK_REFUSED_TEXT } = await import('@/lib/auth/magic-link');
+      // Не прочиталось — ссылку не выдаём: решение «можно» без данных было бы угадыванием.
+      const gate = await query<{ mfa_enabled: boolean | null; preferences: unknown }>(
+        'SELECT mfa_enabled, preferences FROM users WHERE id = $1', [linkedUser.id],
+      ).then((r) => r.rows[0] ?? null).catch(() => null);
+      if (!gate || !magicLinkAllowed({ role: linkedUser.role, mfa_enabled: gate.mfa_enabled, preferences: gate.preferences })) {
+        await sendHTML(chatId, esc(MAGIC_LINK_REFUSED_TEXT));
+        return;
+      }
+      const magicToken = await signMagicToken(linkedUser.id);
 
       const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
       const link = `${siteUrl}/api/auth/magic?token=${magicToken}`;
@@ -871,11 +1259,28 @@ export async function POST(request: NextRequest) {
         `<b>Привет, ${linkedUser.name.split(' ')[0]}!</b>`,
         '',
         'Нажми кнопку ниже — войдёшь без пароля.',
-        '<i>Ссылка действует 15 минут.</i>',
+        '<i>Ссылка действует 5 минут и срабатывает один раз.</i>',
         '',
         `<a href="${link}">Войти в систему →</a>`,
       ].join('\n'));
-      return NextResponse.json({ ok: true });
+      return;
+    }
+
+    // Команды кабинета туроператора и гида (/bookings) — раньше туристской справки.
+    const deskHead = text.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    if (!admin && (deskHead === '/help' || deskHead === '/requests' || deskHead === '/tours' || deskHead === '/seats'
+      || deskHead === '/bookings' || deskHead === '/tasks' || deskHead === '/today' || deskHead === '/clients')) {
+      if (await tryRoleMenuTelegramMessage({
+        chatId: update.message.chat.id,
+        text,
+        fromName: update.message.from?.first_name ?? null,
+        chatType,
+        send: (body, buttons) => sendRoleRows(chatId, body, buttons),
+        sendPersistent: (body, rows) => sendOperatorKeyboard(chatId, body, persistentMarkup(rows)),
+        sendCabinet: (screen) => sendCabinetTelegram(chatId, screen),
+      })) {
+        return;
+      }
     }
 
     // /help
@@ -883,7 +1288,7 @@ export async function POST(request: NextRequest) {
       const adminBlock = admin
         ? '\n<b>Админ:</b>\n/stats — статистика\n/leads — последние заявки\n/groups — мониторинг групп\n/digest — AI дайджест\n/agent &lt;текст&gt; — PlatformAgent\n/post operator &lt;slug&gt;\n/post route &lt;uuid&gt;\n/post sezon — AI-пост в канал'
         : '';
-      await sendHTML(chatId, [
+      const helpText = [
         '<b>Команды Кузьмича:</b>',
         '',
         '/route — случайный маршрут из каталога',
@@ -896,15 +1301,17 @@ export async function POST(request: NextRequest) {
         'Или просто напиши вопрос — отвечу как местный.',
         '',
         '<a href="https://vedarai.ru/routes">Все маршруты →</a>',
-      ].filter(s => s !== '').join('\n'));
-      return NextResponse.json({ ok: true });
+      ].filter(s => s !== '').join('\n');
+      if (admin) await sendRoleRows(chatId, helpText, menuRows(adminMenu()));
+      else await sendHTML(chatId, helpText);
+      return;
     }
 
     // /weather
     if (text.startsWith('/weather')) {
       const weather = await getWeather();
       await sendHTML(chatId, weather);
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /tip
@@ -914,14 +1321,14 @@ export async function POST(request: NextRequest) {
         { role: 'user', content: 'Дай один конкретный практический совет туристу, который едет на Камчатку первый раз. Не общие слова — что-то реально полезное из личного опыта.' },
       ], getModelForAgent('kuzmich'));
       await sendHTML(chatId, tip);
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /operators
     if (text.startsWith('/operators')) {
-      const list = await getOperatorsList();
+      const list = await touristOperatorsList();
       await sendHTML(chatId, list);
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /route
@@ -936,10 +1343,10 @@ export async function POST(request: NextRequest) {
           '',
           desc,
           '',
-          `<a href="https://vedarai.ru/routes/${route.id}">Подробнее на TourHab →</a>`,
+          `<a href="https://vedarai.ru/routes/${route.id}">Подробнее на Ведаре →</a>`,
         ].filter(Boolean).join('\n'));
       }
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /sezon
@@ -952,7 +1359,7 @@ export async function POST(request: NextRequest) {
         text: `Сейчас ${month}. Один конкретный совет: что стоит делать туристу на Камчатке прямо сейчас?`,
         userId: update.message.from?.id ?? null,
       });
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // ── Admin-команды ─────────────────────────────────────────────────────────
@@ -961,34 +1368,34 @@ export async function POST(request: NextRequest) {
     if (text.startsWith('/stats')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const stats = await getStats();
       await sendHTML(chatId, stats);
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /leads
     if (text.startsWith('/leads')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const leads = await getLastLeads();
       await sendHTML(chatId, leads);
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /groups — мониторинг Telegram-групп (только admin)
     if (text.startsWith('/groups')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const groups = await groupMonitor.getMonitoredGroups();
       if (!groups.length) {
         await sendHTML(chatId, 'Группы ещё не добавлены.\n\nДобавь бота в туристическую группу в Telegram — он начнёт собирать разведку автоматически.\n\n<i>Не забудь отключить privacy mode в BotFather: /setprivacy → Disabled</i>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const lines = ['<b>Мониторируемые группы:</b>', ''];
       for (const g of groups) {
@@ -1014,14 +1421,14 @@ export async function POST(request: NextRequest) {
         }
       }
       await sendHTML(chatId, lines.join('\n'));
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /digest — AI дайджест платформы (только admin)
     if (text.startsWith('/digest')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       await sendHTML(chatId, 'Формирую дайджест...');
       try {
@@ -1031,19 +1438,19 @@ export async function POST(request: NextRequest) {
         const msg = err instanceof Error ? err.message : String(err);
         await sendHTML(chatId, `Ошибка дайджеста: <code>${esc(msg)}</code>`);
       }
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /agent <text> — прямой вызов PlatformAgent (только admin)
     if (text.startsWith('/agent')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const agentMsg = text.slice('/agent'.length).trim();
       if (!agentMsg) {
         await sendHTML(chatId, 'Использование: <code>/agent &lt;запрос&gt;</code>\nПример: <code>/agent мои туры</code>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       await sendHTML(chatId, 'Обрабатываю...');
       try {
@@ -1054,14 +1461,14 @@ export async function POST(request: NextRequest) {
         const msg = err instanceof Error ? err.message : String(err);
         await sendHTML(chatId, `Ошибка агента: <code>${esc(msg)}</code>`);
       }
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /migrate — применить миграцию (только admin)
     if (text.startsWith('/migrate')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       try {
         await query(`
@@ -1077,14 +1484,14 @@ export async function POST(request: NextRequest) {
         const msg = err instanceof Error ? err.message : String(err);
         await sendHTML(chatId, `❌ Migration error: <code>${esc(msg)}</code>`);
       }
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /diag — диагностика env vars (только admin)
     if (text.startsWith('/diag')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b>');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const vars = [
         ['TELEGRAM_BOT_TOKEN',      process.env.TELEGRAM_BOT_TOKEN],
@@ -1101,14 +1508,14 @@ export async function POST(request: NextRequest) {
         lines.push(`${ok ? '✅' : '❌'} <code>${name}</code>${preview}`);
       }
       await sendHTML(chatId, lines.join('\n'));
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // /post
     if (text.startsWith('/post')) {
       if (!admin) {
         await sendHTML(chatId, '<b>Нет прав.</b> Команда только для администратора.');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const parts = text.split(/\s+/);
       const kind = parts[1];
@@ -1119,19 +1526,19 @@ export async function POST(request: NextRequest) {
         await sendHTML(chatId, 'Генерирую сезонный пост…');
         const result = await postSezonToChannel();
         await sendHTML(chatId, result.ok ? 'Сезонный пост опубликован.' : `Ошибка: ${result.error}`);
-        return NextResponse.json({ ok: true });
+        return;
       }
 
       // /post friend <slug>
       if (kind === 'friend') {
         if (!arg) {
           await sendHTML(chatId, 'Используй: <code>/post friend soulful</code>');
-          return NextResponse.json({ ok: true });
+          return;
         }
         await sendHTML(chatId, `Генерирую пост про друзей (${arg})…`);
         const result = await postFriendToChannel(arg);
         await sendHTML(chatId, result.ok ? 'Пост опубликован.' : `Ошибка: ${result.error ?? 'неизвестная'}`);
-        return NextResponse.json({ ok: true });
+        return;
       }
 
       // /post agents — диаграмма + пост про агентную оркестрацию в @ai_hub_money
@@ -1141,7 +1548,7 @@ export async function POST(request: NextRequest) {
         const channel = process.env.TELEGRAM_AI_CHANNEL_ID?.trim();
         if (!token || !channel) {
           await sendHTML(chatId, 'TELEGRAM_BOT_TOKEN или TELEGRAM_AI_CHANNEL_ID не задан');
-          return NextResponse.json({ ok: true });
+          return;
         }
         const base = (process.env.NEXT_PUBLIC_SITE_URL
           // Предикат общий (lib/config): регулярка без якоря считала внутренним
@@ -1189,7 +1596,7 @@ export async function POST(request: NextRequest) {
         } catch (e) {
           await sendHTML(chatId, `Сбой: ${e instanceof Error ? e.message : 'fetch error'}`);
         }
-        return NextResponse.json({ ok: true });
+        return;
       }
 
       if (!kind || !arg) {
@@ -1202,7 +1609,7 @@ export async function POST(request: NextRequest) {
           '<code>/post friend soulful</code>  — пост про друзей',
           '<code>/post agents</code>  — пост про агентную оркестрацию (AI-канал)',
         ].join('\n'));
-        return NextResponse.json({ ok: true });
+        return;
       }
 
       let result: { ok: boolean; error?: string };
@@ -1212,10 +1619,10 @@ export async function POST(request: NextRequest) {
         result = await postRouteToChannel(arg);
       } else {
         await sendHTML(chatId, 'Используй: <code>operator</code>, <code>route</code>, <code>sezon</code> или <code>friend</code>.');
-        return NextResponse.json({ ok: true });
+        return;
       }
       await sendHTML(chatId, result.ok ? '✅ Пост опубликован.' : `❌ Ошибка: ${result.error ?? 'неизвестная'}`);
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // Контроль выхода в Telegram не ставится: он собирает телефоны, а
@@ -1225,7 +1632,36 @@ export async function POST(request: NextRequest) {
     const watchRedirect = telegramWatchRedirect(text);
     if (watchRedirect) {
       await sendHTML(chatId, watchRedirect);
-      return NextResponse.json({ ok: true });
+      return;
+    }
+
+    // «/partner почта» — привязка по почте закрыта (09.10). Второй вход и MAX
+    // отвечают, как подключиться; живой вход молчал: текст с «/» дальше не
+    // идёт никуда (проверка каналов 25.10).
+    if (chatType === 'private' && /^\/partner(\s|@|$)/i.test(text)) {
+      await sendHTML(chatId, PARTNER_EMAIL_BIND_CLOSED);
+      return;
+    }
+
+    // Кабинет прокатчика — до мозга туриста. Просьба туриста в этом чате
+    // остаётся Кузьмичу (boundChatLane внутри). Админский чат не перехватываем.
+    if (!admin && !text.startsWith('/') && await tryRentalCabinetTelegramMessage({
+      chatId: update.message.chat.id,
+      text,
+      fromName: update.message.from?.first_name ?? null,
+      send: (body, buttons) => sendRentalCabinet(chatId, body, buttons),
+    })) {
+      return;
+    }
+    if (!admin && !text.startsWith('/') && await tryRoleMenuTelegramMessage({
+      chatId: update.message.chat.id,
+      text,
+      fromName: update.message.from?.first_name ?? null,
+      chatType,
+      send: (body, buttons) => sendRoleRows(chatId, body, buttons),
+      sendCabinet: (screen) => sendCabinetTelegram(chatId, screen),
+    })) {
+      return;
     }
 
     // Любой обычный текст → проверяю телефон или AI Кузьмич
@@ -1236,43 +1672,47 @@ export async function POST(request: NextRequest) {
       // слова о 112. Шаблоны ниже не меняются — блок встаёт впереди и только
       // при признаках беды (lib/safety/sos-detector).
       const emergency = detectEmergency(text).detected;
+      // Телефон в Telegram не принимается (решение владельца 22.11, pd-guard):
+      // номер не сохраняется и дальше не идёт — ни в заявку, ни в историю, ни
+      // в модель. Сообщение о беде идёт Кузьмичу с номером под маской.
+      if (!admin && hasPhone(text)) {
+        if (!emergency) {
+          await sendHtmlKeyboard(chatId, esc(TG_PHONE_REFUSAL_TEXT), { inline_keyboard: TG_PHONE_REFUSAL_BUTTONS }, 'отказ: телефон в Telegram');
+          return;
+        }
+        text = maskPhones(text);
+      }
       const withSos = (reply: string): string => withSosBlock(reply, text).text;
+
+      // Кнопка клавиатуры — не текст заявки. Клавиатура остаётся на экране
+      // после /start lead (ссылка сайта ?start=lead), и «Подобрать тур»
+      // иначе записывался описанием поездки.
+      // «Моя поездка» (#2970): заявки ЭТОГО чата по связи 1416, без поиска
+      // по телефону и имени. Беда в тексте сюда не доходит: фраза — целиком.
+      // Под списком — «Изменить дату» у заявок на тур (шаг 3): инлайн-кнопки
+      // встают под этим сообщением, постоянная клавиатура туриста остаётся.
+      if (!admin && isMyTripAsk(text)) {
+        const trip = await myTripMessage('telegram', chatId);
+        if (trip.buttons.length) await sendRoleRows(String(chatId), esc(trip.text), trip.buttons.map((b) => [b]));
+        else await sendTourist(chatId, esc(trip.text));
+        return;
+      }
+      const button = !admin ? matchTouristButton(text) : null;
+      if (button) {
+        await answerTouristButton(chatId, button);
+        return;
+      }
 
       // Пользователь в процессе оформления заявки через /start lead
       const pendingLead = pendingLeadFlow.get(chatId);
       if (pendingLead) {
         pendingLeadFlow.delete(chatId);
-        await sendHTML(chatId, withSos([
-          '✅ <b>Заявка принята!</b>',
-          '',
-          'Анализирую запрос, подбираю туры.',
-          'Пришлю предложение прямо сюда через 1–2 минуты.',
-        ].join('\n')));
+        // «Заявка принята» отправляет сама запись — только по записанной.
         void createLeadFromTelegramFlow(
           chatId, pendingLead.firstName, fromId,
-          update.message?.from?.username ?? null, text
-        ).catch((err) => console.error('[tg webhook] createLeadFromTelegramFlow failed:', err));
-        return NextResponse.json({ ok: true });
-      }
-
-      // Check if text looks like phone number
-      const phoneMatch = text.match(/[\d+\-() ]{7,}/);
-      // Сообщение о беде с номером — не ответ на подборку туров (TG-BRAIN):
-      // «мы заблудились, телефон …» после разговора о рыбалке становилось
-      // «горячим лидом» операторам, а турист получал «оператор свяжется в
-      // течение 1–2 часов» вместо 112. Такое сообщение идёт Кузьмичу.
-      if (phoneMatch && !emergency) {
-        const phoneText = phoneMatch[0].trim();
-        // Интересы — из той же истории, что ведёт Кузьмич (tg_conversations)
-        const history = await getHistory(update.message.chat.id, KUZMICH_TG_MODE);
-        const lastIntests = extractLastInterestsFromHistory(history);
-
-        if (lastIntests.interests && lastIntests.interests.length > 0) {
-          // User responded with phone after seeing tours
-          await createLeadFromBot(chatId, phoneText, lastIntests);
-          await sendHTML(chatId, '✅ Спасибо! Оператор свяжется с вами в ближайшее время.');
-          return NextResponse.json({ ok: true });
-        }
+          update.message?.from?.username ?? null, text, withSos,
+        ).catch((err) => logSwallowedFailure('telegram/webhook', 'заявка после /start lead', err));
+        return;
       }
 
       // Поддержка: обращение в тикет-систему
@@ -1316,14 +1756,14 @@ export async function POST(request: NextRequest) {
               'Продолжай писать здесь — я передам ответ.',
             ].join('\n')));
           }
-          return NextResponse.json({ ok: true });
+          return;
         } else if (!emergency) {
           // Незарегистрированный пользователь — направляем к регистрации.
           // В беде — не направляем: «зарегистрируйтесь» первым сообщением
           // человеку, который заблудился, только отодвигает ответ Кузьмича с
           // блоком 112 ниже (TG-BRAIN).
           await sendHTML(chatId, [
-            'Для обращения в поддержку нужен аккаунт на TourHab.',
+            'Для обращения в поддержку нужен аккаунт на Ведаре.',
             '',
             'Зарегистрируйся на <a href="https://vedarai.ru/auth/register">vedarai.ru</a> и привяжи Telegram в профиле.',
             'Или опиши проблему — помогу решить здесь.',
@@ -1339,7 +1779,7 @@ export async function POST(request: NextRequest) {
           try {
             const agentResult = await PlatformAgent.dispatch({ message: text, role: 'admin' });
             await sendHTML(chatId, withSos(agentResult.response));
-            return NextResponse.json({ ok: true });
+            return;
           } catch (err) {
             // На ошибке агента отвечает Кузьмич; отказ агента — в лог.
             logSwallowedFailure('telegram/webhook', 'PlatformAgent по свободному тексту админа', err);
@@ -1352,8 +1792,9 @@ export async function POST(request: NextRequest) {
         chatId: update.message.chat.id,
         text,
         userId: update.message.from?.id ?? null,
+        tourist: !admin,
       });
-      return NextResponse.json({ ok: true });
+      return;
     }
   }
 
@@ -1362,7 +1803,234 @@ export async function POST(request: NextRequest) {
     const cq             = update.callback_query;
     const senderChatId   = cq.from.id;
     const callbackChatId = String(cq.message?.chat?.id ?? senderChatId);
-    const data           = cq.data ?? '';
+    // Подпись и срок кнопок-записей (lib/chat-cabinet/signed-payload): хвост
+    // снимается до разбора, устаревшая или подделанная кнопка ничего не пишет.
+    const press          = unwrapPress(cq.data ?? '');
+    if (!press.ok) {
+      await telegramService.answerCallback(cq.id);
+      await sendHTML(callbackChatId, pressRefusalText(press.reason));
+      return;
+    }
+    const data           = press.payload;
+
+    // «Спланировать поездку» (22.11): шаги кнопками и сборка плана без модели
+    // (lib/chat/trip-wizard). Только личный чат; в данных кнопки — коды, без ПД.
+    if (isWizardPayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat || pressChat.type !== 'private') return;
+      const wizChat = String(pressChat.id);
+      const mid = typeof cq.message?.message_id === 'number' ? cq.message.message_id : null;
+      const now = Date.now();
+      const state = decodeWizard(data);
+      if (!state || wizardStale(state, now)) {
+        await sendWizardTg(wizChat, { text: 'Эта кнопка устарела — начнём заново.', buttons: wizardScreen(WIZARD_START, now).buttons }, mid);
+        return;
+      }
+      if (state.step < 5) {
+        await sendWizardTg(wizChat, wizardScreen(state, now), mid);
+        return;
+      }
+      const { runWizardPlan, wizardBuildAllowed, WIZARD_BUSY_TEXT } = await import('@/lib/chat/trip-wizard-run');
+      if (!wizardBuildAllowed('telegram', pressChat.id, now)) {
+        await sendHTML(wizChat, WIZARD_BUSY_TEXT);
+        return;
+      }
+      if (mid !== null) {
+        await Promise.resolve(telegramService.editMessageText({ chatId: wizChat, messageId: mid, text: 'Собираю план по дням…', parseMode: 'HTML', replyMarkup: { inline_keyboard: [] } }))
+          .catch((err) => logSwallowedFailure('telegram/webhook', 'правка «Собираю план»', err));
+      }
+      // План встаёт на место «Собираю план…» (сбой правки — новым сообщением).
+      await sendWizardTg(wizChat, await runWizardPlan(state), mid);
+      return;
+    }
+
+    // Ответ клиенту по заявке из Telegram адресата (30.10, с маской ПД):
+    // «Ответить клиенту» → текст → предпросмотр → «Отправить». Только личный
+    // чат из сообщения с кнопкой; право чата на заявку и черновик проверяет
+    // lib/requests/request-chat-service. Клиентская сторона из Telegram не пишет.
+    if (isConvPayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat || pressChat.type !== 'private') {
+        await sendHTML(callbackChatId, 'Ответ туристу идёт в личном диалоге с ботом. Здесь ничего не отправлено.');
+        return;
+      }
+      await sendChatReplyTg(String(pressChat.id), await pressConv(data, pressChat.id, 'telegram'));
+      return;
+    }
+
+    if (isChatPressPayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat || pressChat.type !== 'private') {
+        await sendHTML(callbackChatId, 'Переписка по заявке идёт в личном диалоге с ботом. Здесь ничего не отправлено.');
+        return;
+      }
+      const reply = parseDraftPress(data)
+        ? await pressDraft(data, pressChat.id, 'telegram')
+        : await (async () => {
+          const p = parseChatPress(data);
+          if (!p || p.side !== 'owner') return { text: 'Кнопка не распознана — ничего не отправлено.', buttons: [] };
+          return armChatWait('owner', p.target, pressChat.id, 'telegram');
+        })();
+      await sendChatReplyTg(String(pressChat.id), reply);
+      return;
+    }
+
+    // «Изменить дату» под «Моей поездкой» (#2970, шаг 3): свободные даты тура
+    // кнопками и выбор даты. Только личный чат; право — связь этого чата с
+    // заявкой ключом новой заявки (lib/requests/my-trip-date).
+    if (isMyTripDatePayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat || pressChat.type !== 'private') {
+        await sendHTML(callbackChatId, 'Дату заявки меняют в личном диалоге с ботом. Здесь ничего не изменено.');
+        return;
+      }
+      const { pressMyTripDate } = await import('@/lib/requests/my-trip-date');
+      await sendChatReplyTg(String(pressChat.id), await pressMyTripDate(data, 'telegram', pressChat.id));
+      return;
+    }
+
+    // «Отменить заявку» под «Моей поездкой» (1427): вопрос и «Да». Только личный
+    // чат; право — связь этого чата с заявкой ключом новой заявки
+    // (lib/requests/my-trip-cancel).
+    if (isMyTripCancelPayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat || pressChat.type !== 'private') {
+        await sendHTML(callbackChatId, 'Заявку отменяют в личном диалоге с ботом. Здесь ничего не изменено.');
+        return;
+      }
+      const { pressMyTripCancel } = await import('@/lib/requests/my-trip-cancel');
+      await sendChatReplyTg(String(pressChat.id), await pressMyTripCancel(data, 'telegram', pressChat.id));
+      return;
+    }
+
+    if (isOperatorDeskPayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const privateDesk = (cq.message?.chat?.type ?? 'private') === 'private';
+      if (!privateDesk) {
+        await sendHTML(callbackChatId, 'Кнопки кабинета работают в личном диалоге.');
+        return;
+      }
+      const desk = await operatorDeskPress({
+        channel: 'telegram',
+        chatId: cq.message?.chat?.id ?? senderChatId,
+        payload: data,
+        dialog: true, // выше уже отсеяно: только личный диалог
+      });
+      if (desk) await sendRoleRows(callbackChatId, desk.text, desk.buttons);
+      return;
+    }
+
+    // Бронь и заявка своего тура кнопкой (гид, 29.10): вопрос `bk:` / `ld:`,
+    // затем «Да» / «Не надо» `oc:`. Чат — только из сообщения с кнопкой, и
+    // только личный: без сообщения право не проверить. Остальное проверяет
+    // lib/bookings/chat-owner-action (карточка чата, аккаунт, человек
+    // привязки, владение бронью и заявкой). Вебхук заверен секретом (webhook-secret).
+    if (isOwnerPressPayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat) {
+        console.error('[telegram/webhook] кнопка брони без сообщения — не применена');
+        await sendHTML(String(senderChatId), 'Это нажатие не засчитано: сообщение с кнопкой не найдено. Бронь и заявка не изменены — откройте «Брони» или «Входящие» ещё раз.');
+        return;
+      }
+      const { handleOwnerPress } = await import('@/lib/bookings/chat-owner-action');
+      const reply = await handleOwnerPress({
+        channel: 'telegram',
+        chatId: pressChat.id,
+        privateChat: pressChat.type === 'private',
+        presserId: senderChatId,
+        payload: data,
+      });
+      await sendRoleRows(String(pressChat.id), reply.text, reply.buttons);
+      return;
+    }
+
+    // Кабинет в чате (30.10): экран правит сообщение с кнопкой. Чат — только
+    // из сообщения с кнопкой; личный чат, карточку и владение задачей и
+    // клиентом проверяет lib/chat-cabinet. Вебхук заверен секретом.
+    if (isCabinetPayload(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat) {
+        console.error('[telegram/webhook] кнопка кабинета без сообщения — не выполнена');
+        await sendHTML(String(senderChatId), 'Это нажатие не засчитано: сообщение с кнопкой не найдено. Ничего не открыто и не записано — нажмите «Входящие» под любым сообщением бота.');
+        return;
+      }
+      const { handleCabinetPress } = await import('@/lib/chat-cabinet/service');
+      const screen = await handleCabinetPress({
+        channel: 'telegram', chatId: pressChat.id, privateChat: pressChat.type === 'private', payload: data,
+      });
+      const editId = cabinetPressEdits(data) && typeof cq.message?.message_id === 'number' ? cq.message.message_id : null;
+      await sendCabinetTelegram(String(pressChat.id), screen, editId);
+      return;
+    }
+
+    // Ответ хозяина жилья на заявку одной кнопкой (`sa:`, lib/stay/owner-answer,
+    // 30.10) из карточки кабинета в чате: тот же разбор, что в MAX; чат
+    // партнёра — из привязки. Без ПД: в ответе ни имени, ни телефона гостя.
+    if (data.startsWith('sa:')) {
+      await telegramService.answerCallback(cq.id);
+      const { handleStayAnswerPress } = await import('@/lib/stay/owner-answer-flow');
+      const { findPartnerByChat } = await import('@/lib/kuzmich/operator-chat');
+      const lookup = await findPartnerByChat('telegram', cq.message?.chat?.id ?? senderChatId);
+      await handleStayAnswerPress({
+        lookup, payload: data, editMid: null, originalText: null, via: 'telegram',
+        send: async (body) => { await sendHTML(callbackChatId, body); },
+      });
+      return;
+    }
+
+    if (parseRentalCabinetPress(data) || data.startsWith('rr:') || data.startsWith('rc:')) {
+      await telegramService.answerCallback(cq.id);
+      await tryRentalCabinetTelegramPress({
+        chatId: cq.message?.chat?.id ?? senderChatId,
+        payload: data,
+        send: (body, buttons) => sendRentalCabinet(callbackChatId, body, buttons),
+        // Перевозчик (не пилот проката) — ответ без строки кабинета проката.
+        sendBare: (body) => sendHTML(callbackChatId, body),
+      });
+      return;
+    }
+
+    const rolePress = parseRoleMenuPress(data);
+    if (rolePress) {
+      await telegramService.answerCallback(cq.id);
+      const privateChat = (cq.message?.chat?.type ?? 'private') === 'private';
+      if (!privateChat) {
+        await sendHTML(callbackChatId, 'Кнопки кабинета работают в личном диалоге.');
+        return;
+      }
+      if (rolePress.role === 'admin') {
+        const gate = await telegramAdminCallbackGate(senderChatId, isAdmin(senderChatId));
+        if (gate === 'unchecked') {
+          await sendHTML(callbackChatId, TELEGRAM_ADMIN_UNCHECKED);
+          return;
+        }
+        if (gate === 'deny') {
+          await sendHTML(callbackChatId, TELEGRAM_ADMIN_DENY);
+          return;
+        }
+        const screen = await roleMenuScreen({
+          role: 'admin', action: rolePress.action, channel: 'telegram', partner: null, nowMs: Date.now(),
+        });
+        await sendRoleRows(callbackChatId, screen.text, menuRows(adminMenu()));
+        return;
+      }
+      await tryRoleMenuTelegramPress({
+        chatId: cq.message?.chat?.id ?? senderChatId,
+        payload: data,
+        send: (body, buttons) => sendRoleRows(callbackChatId, body, buttons),
+        sendCabinet: (screen) => sendCabinetTelegram(callbackChatId, screen),
+        // Вид чата проверен выше; кнопки брони — только из сообщения в личном чате.
+        privateChat: cq.message?.chat?.type === 'private',
+      });
+      return;
+    }
 
     // ── Admin quick-action кнопки (из дайджеста) ──────────────────────────
     if (data.startsWith('admin:') && isAdmin(senderChatId)) {
@@ -1419,7 +2087,7 @@ export async function POST(request: NextRequest) {
           'Примеры: "покажи лиды за сегодня", "сколько пользователей"',
         ].join('\n'));
       }
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // ── Кнопки статуса лида (только admin) ────────────────────────────────
@@ -1429,7 +2097,7 @@ export async function POST(request: NextRequest) {
     if (leadPrefix) {
       if (!isAdmin(senderChatId)) {
         await telegramService.answerCallback(cq.id, 'Нет прав');
-        return NextResponse.json({ ok: true });
+        return;
       }
       const leadId = data.slice(leadPrefix.length + 1);
       const res = await applyLeadStatus(leadPrefix, leadId);
@@ -1439,11 +2107,14 @@ export async function POST(request: NextRequest) {
         await sendHTML(callbackChatId, `Заявка <code>${leadId}</code> — статус: <b>${res.label}</b>`);
       } else if (res.outcome === 'not_found') {
         await telegramService.answerCallback(cq.id, 'Лид не найден');
+      } else if (res.outcome === 'cancelled_by_client') {
+        await telegramService.answerCallback(cq.id, 'Заявку отменил клиент');
+        await sendHTML(callbackChatId, `Заявку <code>${leadId}</code> отменил клиент — статус не изменён.`);
       } else {
         await telegramService.answerCallback(cq.id, 'Не удалось изменить статус');
         await sendHTML(callbackChatId, `Статус заявки <code>${leadId}</code> не изменён: ${res.reason}`);
       }
-      return NextResponse.json({ ok: true });
+      return;
     }
 
     // Кнопок confirm_/cancel_ не шлёт никто (заявка оператору уходит со
@@ -1452,8 +2123,8 @@ export async function POST(request: NextRequest) {
     // обработчик без производителя). Подтверждение — кабинет оператора.
     await telegramService.answerCallback(cq.id);
 
-    return NextResponse.json({ ok: true });
+    return;
   }
 
-  return NextResponse.json({ ok: true });
+  return;
 }

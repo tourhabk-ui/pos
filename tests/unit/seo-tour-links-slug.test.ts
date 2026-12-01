@@ -92,9 +92,13 @@ describe('ItemList каталога', () => {
 
   it('@id и url предложения — адрес по имени; картинка — абсолютным URL', () => {
     const ld = buildToursItemListJsonLd([row({})], 'https://vedarai.ru', '/catalog') as {
-      itemListElement: Array<{ item: { '@id': string; image?: string; offers: { url: string } } }>;
+      itemListElement: Array<{ position: number; name: string; url: string; item: { '@id': string; image?: string; offers: { url: string } } }>;
     };
-    const item = ld.itemListElement[0].item;
+    const li = ld.itemListElement[0];
+    expect(li.position).toBe(1);
+    expect(li.name).toBe('Сплав');
+    expect(li.url).toBe('https://vedarai.ru/catalog/tours/splav-po-bystroy');
+    const item = li.item;
     expect(item['@id']).toBe('https://vedarai.ru/catalog/tours/splav-po-bystroy');
     expect(item.offers.url).toBe('https://vedarai.ru/catalog/tours/splav-po-bystroy');
     expect(item.image).toBe('https://vedarai.ru/images/tours/rafting.jpg');
@@ -112,7 +116,7 @@ describe('мелочи метаданных (аудит 29.09, Н14)', () => {
   it('у планера H1 — что за страница, название шага — H2', () => {
     const c = read('app/planner/_PlannerClient.tsx');
     const header = c.slice(c.indexOf('const stepHeader = ('), c.indexOf('{PLANNER_STEPS[step - 1].lead}'));
-    expect(header).toMatch(/<h1[^>]*>\s*Конструктор маршрута по Камчатке/);
+    expect(header).toMatch(/<h1[^>]*>\s*\{PLANNER_NAME\} · /);
     expect(header).toMatch(/<h2[^>]*>\s*\{PLANNER_STEPS\[step - 1\]\.title\}\s*<\/h2>/);
     expect(header.match(/<h1/g)).toHaveLength(1);
   });

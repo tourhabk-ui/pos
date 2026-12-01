@@ -23,6 +23,7 @@ import { readWidgetOriginParams } from '@/lib/embed/widget-origin';
 import { widgetFormIntro, widgetTexts } from '@/lib/embed/widget-i18n';
 import { useWidgetLang } from '@/hooks/use-widget-lang';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 
 interface PartnerConfig {
   name: string;
@@ -44,6 +45,8 @@ export default function LeadFormPage() {
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  // Страница заявки с перепиской и MAX (1350) — если ключ выдался.
+  const [chatLinks, setChatLinks] = useState<{ page: string | null; maxLink: string | null }>({ page: null, maxLink: null });
   const [error, setError]     = useState('');
   const [pdConsent, setPdConsent] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -128,6 +131,11 @@ export default function LeadFormPage() {
       });
       const data: unknown = await res.json();
       if (res.ok && (data as { success?: boolean }).success) {
+        const d = data as { page?: unknown; max_link?: unknown };
+        setChatLinks({
+          page: typeof d.page === 'string' ? d.page : null,
+          maxLink: typeof d.max_link === 'string' ? d.max_link : null,
+        });
         setSuccess(true);
         if (typeof window !== 'undefined') {
           window.parent.postMessage('th:success', '*');
@@ -179,6 +187,12 @@ export default function LeadFormPage() {
         <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
           {t.successText}
         </p>
+        {/* Страница заявки — по-русски, поэтому ссылки на переписку — в русском окне. */}
+        {lang === 'ru' && (
+          <div style={{ marginTop: 16, width: '100%', maxWidth: 320 }}>
+            <RequestChatLinks page={chatLinks.page} maxLink={chatLinks.maxLink} newTab />
+          </div>
+        )}
         <button
           onClick={() => window.parent.postMessage('th:close', '*')}
           style={{
@@ -253,6 +267,7 @@ export default function LeadFormPage() {
           required
           minLength={2}
           maxLength={120}
+          className="text-[14px]"
           style={inputStyle}
         />
 
@@ -267,6 +282,7 @@ export default function LeadFormPage() {
           required
           minLength={7}
           maxLength={30}
+          className="text-[14px]"
           style={inputStyle}
         />
 
@@ -279,6 +295,7 @@ export default function LeadFormPage() {
           placeholder={t.commentPlaceholder}
           maxLength={500}
           rows={3}
+          className="text-[14px]"
           style={{ ...inputStyle, resize: 'none' }}
         />
 
@@ -335,7 +352,6 @@ const inputStyle: React.CSSProperties = {
   padding: '10px 14px',
   border: '1px solid var(--border)',
   borderRadius: 8,
-  fontSize: 14,
   fontFamily: "'Outfit', system-ui, sans-serif",
   color: 'var(--text-primary)',
   background: 'var(--bg-card)',

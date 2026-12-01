@@ -84,7 +84,7 @@ const A_MAX_CHAT = '7000001';
 
 withPg('крон добивки лидов на настоящем PostgreSQL', () => {
   let pool: import('pg').Pool;
-  const ids = { l1: '', l2: '', l3: '', l4: '', l5: '', l6: '', l7: '', l8: '' };
+  const ids = { l1: '', l2: '', l3: '', l4: '', l5: '', l6: '', l7: '', l8: '', l9: '' };
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -137,6 +137,12 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     ids.l7 = await lead('Арендатор машины', e, '3 hours', { kind: 'car_rental' }, PD_CONSENT_RENTAL_VERSION);
     ids.l8 = await lead('Прокат удалённого', f, '3 hours', { kind: 'car_rental' }, PD_CONSENT_RENTAL_VERSION);
     await pool.query(`DELETE FROM partners WHERE id = $1`, [f]);
+    // Часть поездки, которую ведёт менеджер (create_trip_request: машина без
+    // перевозчика, жильё на подбор), — без адресата и с согласием версии
+    // «туроператору», как её пишет executeCreateLead. До разбора 06.11 крон
+    // отдавал её имя и телефон первому туроператору.
+    ids.l9 = await lead('Поездка менеджеру', null, '3 hours',
+      { source: 'mcp', kind: 'trip_manager', trip_id: 'TRIP-abc123', trip_parts: ['transfer', 'stay'] }, '2026-10-08');
     // Так его писал чат виджета до 15.10: createLead без телефона и согласия.
     const pseudo = await pool.query<{ id: string }>(
       `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, source_channel, created_at)
@@ -192,16 +198,17 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     expect(params.text).not.toContain('Арендатор машины');
     expect(params.text).not.toContain('Прокат удалённого');
     expect(params.text).not.toContain('Widget: mestechko');
+    expect(params.text).not.toContain('Поездка менеджеру');
 
     const state = await pool.query<{ id: string; status: string; notified: unknown; last_followup: string | null }>(
       `SELECT id::text AS id, status, source_data->'notified_operators' AS notified,
               source_data->>'last_followup' AS last_followup
          FROM leads WHERE id = ANY($1::uuid[]) ORDER BY name`,
-      [[ids.l1, ids.l2, ids.l3, ids.l5, ids.l6, ids.l7, ids.l8]],
+      [[ids.l1, ids.l2, ids.l3, ids.l5, ids.l6, ids.l7, ids.l8, ids.l9]],
     );
     const byId = new Map(state.rows.map((r) => [r.id, r]));
     expect(byId.get(ids.l1)?.notified).toEqual(['op-a']);
-    for (const addressed of [ids.l2, ids.l3, ids.l5, ids.l6, ids.l7, ids.l8]) {
+    for (const addressed of [ids.l2, ids.l3, ids.l5, ids.l6, ids.l7, ids.l8, ids.l9]) {
       expect(byId.get(addressed)?.status).toBe('new');
       expect(byId.get(addressed)?.notified).toBeNull();
       expect(byId.get(addressed)?.last_followup).toBeNull();
@@ -252,6 +259,29 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     expect(alert?.count).toBe(all.rows[0].n - 1);
     // Проверка выполнилась, а не упала: «не смог» здесь — не «хорошо».
     expect(result.checks.failed.map((f) => f.check)).not.toContain('checkUnprocessedLeads');
+  }, 120_000);
+
+  it('сторож «лиды >2ч»: ответ партнёра клиенту в переписке по заявке — реакция (1350)', async () => {
+    const { runWatchdog } = await import('@/lib/agents/watchdog');
+    const lead = await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, created_at)
+       VALUES ('Клиент переписки', '+79990004455', 'вахтовка на перевал', 'new', NOW() - INTERVAL '3 hours') RETURNING id::text AS id`,
+    );
+    const count = async () => (await runWatchdog()).alerts.find((a) => a.type === 'unprocessed_lead')?.count ?? 0;
+    const before = await count();
+    await pool.query(
+      `INSERT INTO request_messages (lead_id, author, door, body) VALUES ($1::uuid, 'owner', 'max', 'Подача в 7:00')`,
+      [lead.rows[0].id],
+    );
+    expect(await count()).toBe(before - 1);
+    // Сообщение клиента — не реакция партнёра.
+    await pool.query(`DELETE FROM request_messages WHERE lead_id = $1::uuid`, [lead.rows[0].id]);
+    await pool.query(
+      `INSERT INTO request_messages (lead_id, author, door, body) VALUES ($1::uuid, 'guest', 'page', 'Есть новости?')`,
+      [lead.rows[0].id],
+    );
+    expect(await count()).toBe(before);
+    await pool.query(`DELETE FROM leads WHERE id = $1::uuid`, [lead.rows[0].id]);
   }, 120_000);
 
   // Аудит 15.10, W3-pseudo. Строки добавляются ПОСЛЕ тестов выше: отбор
@@ -333,19 +363,23 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       });
       const prevToken = process.env.TELEGRAM_BOT_TOKEN;
       const prevOwner = process.env.TELEGRAM_OWNER_ID;
+      const prevCron = process.env.CRON_SECRET;
       process.env.TELEGRAM_BOT_TOKEN = 'test-token';
       process.env.TELEGRAM_OWNER_ID = '1';
+      // GET админ-бота — только с CRON_SECRET (25.10: анонимный GET публиковал в каналы).
+      process.env.CRON_SECRET = 'cron-secret-for-pg-test';
       try {
         const { NextRequest } = await import('next/server');
         const { GET } = await import('@/app/api/telegram/admin/route');
         const res = await GET(new NextRequest('http://localhost/api/telegram/admin?command=health', {
-          headers: { 'x-forwarded-for': '10.0.0.7' },
+          headers: { 'x-forwarded-for': '10.0.0.7', authorization: 'Bearer cron-secret-for-pg-test' },
         }));
         expect(res.status).toBe(200);
       } finally {
         fetchSpy.mockRestore();
         if (prevToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = prevToken;
         if (prevOwner === undefined) delete process.env.TELEGRAM_OWNER_ID; else process.env.TELEGRAM_OWNER_ID = prevOwner;
+        if (prevCron === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = prevCron;
       }
       const report = sent.find((t) => t.includes('БД:'));
       expect(report).toBeDefined();
@@ -461,5 +495,313 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       for (const c of realComments) expect(prompt).toContain(c);
       for (const c of pseudoComments) expect(prompt).not.toContain(c);
     });
+  });
+  it('заявка на большую группу после отказа адресата — другим операторам того же вида, не ему (слово владельца 08.11)', async () => {
+    // Свои операторы и свой вид туров: крон берёт первого подходящего, и чужие
+    // фикстуры файла не должны решать, кому уйдёт заявка.
+    const partnerOf = async (name: string, slug: string, maxChat: string | null) => (await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, max_chat_id)
+       VALUES ($1, 'operator', '{"phone":"+79001112233"}', TRUE, TRUE, $2, $3::bigint) RETURNING id`, [name, slug, maxChat],
+    )).rows[0]!.id;
+    const opA = await partnerOf('Группы А', 'group-op-a', '7000077');
+    const opB = await partnerOf('Группы Б', 'group-op-b', '7000078');
+    for (const op of [opA, opB]) {
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours)
+         VALUES ($1, 'Тур для группы', 15000, 4, TRUE, TRUE, 'big_group_probe', 'easy', 8)`, [op],
+      );
+    }
+    const ins = async (name: string, status: string, sd: object) => (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at)
+       VALUES ($1, '+79990003344', 'тест', $2, $3, $4::jsonb, NOW() - INTERVAL '3 hours') RETURNING id::text AS id`,
+      [name, status, opB, JSON.stringify(sd)],
+    )).rows[0].id;
+    const group = { source: 'mcp', tool: 'create_booking_request', group_over_seats: true, interests: ['big_group_probe'], participants: 24, date: '2099-07-15' };
+    const declined = await ins('Группа 24 отказ', 'lost', group);
+    const silent = await ins('Группа 24 тишина', 'new', group);
+    const plainDeclined = await ins('Обычная с отказом', 'lost', { source: 'mcp', interests: ['big_group_probe'] });
+    const otherAnswered = await ins('Группа 24 ответил не адресат', 'lost', group);
+    // 1422: «Нет мест» на прежнюю дату — человек сам выбрал другую, о новой
+    // адресат ещё не ответил; отказ по погоде — группу не передают.
+    // «Нет мест» на текущую дату (decline_reason NULL) — передаётся, как и отказ.
+    const noSeats = await ins('Группа 24 нет мест', 'new', group);
+    const movedOn = await ins('Группа 24 перенесла дату', 'new', { ...group, date: '2099-07-20' });
+    const weather = await ins('Группа 24 погода', 'lost', group);
+    // Ревью 2б: конвейер разбора за полчаса переводит заявку в ai_qualified, а
+    // человеку после «Нет мест» обещано «увидят другие операторы» — добивка её
+    // берёт. Посреди разбора (ai_processing) — нет: конвейер затёр бы сброс адресата.
+    const qualified = await ins('Группа 24 разобрана ИИ', 'ai_qualified', group);
+    const processing = await ins('Группа 24 разбор идёт', 'ai_processing', group);
+    // Дата ответа — та, что в заявке на момент ответа (как пишет recordChatAnswer).
+    const answer = (partner: string, leadId: string, ans: string, reason: string | null = ans === 'decline' ? 'group' : null, date: string | null = '2099-07-15') => pool.query(
+      `INSERT INTO partner_incoming_answers (partner_id, subject_kind, subject_id, answer, decline_reason, subject_date)
+       VALUES ($1, 'lead', $2, $3, $4, $5)`, [partner, leadId, ans, reason, date],
+    );
+    await answer(opB, declined, 'decline');
+    await answer(opB, plainDeclined, 'no_seats', null, null);
+    await answer(opA, otherAnswered, 'no_seats');
+    await answer(opB, noSeats, 'no_seats');
+    await answer(opB, movedOn, 'no_seats');
+    await answer(opB, weather, 'decline', 'weather');
+    await answer(opB, qualified, 'no_seats');
+    await answer(opB, processing, 'no_seats');
+
+    const mine = [declined, silent, plainDeclined, otherAnswered, noSeats, movedOn, weather, qualified, processing];
+    const { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS } = await import('@/lib/leads/followup-scope');
+    const { rows } = await pool.query<{ id: string; addressee_slug: string | null }>(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS]);
+    const picked = rows.filter((r) => mine.includes(r.id));
+    expect(picked.map((r) => r.id).sort()).toEqual([declined, noSeats, qualified].sort());
+    expect(picked.every((r) => r.addressee_slug === 'group-op-b')).toBe(true);
+
+    // Крон отдаёт её оператору A — не отказавшемуся B; чей тур и чей отказ — не называет.
+    const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+    const send = vi.mocked(sendPdAlert);
+    send.mockClear();
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/cron/leads-followup/route');
+    const res = await GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+    expect(res.status).toBe(200);
+    const sentGroup = send.mock.calls.map((c) => c[0]).filter((p) => p.text.includes('Группа 24 отказ'));
+    expect(sentGroup).toHaveLength(1);
+    expect(sentGroup[0]!.to?.maxChatId).toBe('7000077');
+    const sentNoSeats = send.mock.calls.map((c) => c[0]).filter((p) => p.text.includes('Группа 24 нет мест'));
+    expect(sentNoSeats.map((p) => p.to?.maxChatId)).toEqual(['7000077']);
+    const sentQualified = send.mock.calls.map((c) => c[0]).filter((p) => p.text.includes('Группа 24 разобрана ИИ'));
+    expect(sentQualified.map((p) => p.to?.maxChatId)).toEqual(['7000077']);
+    expect(send.mock.calls.some((c) => c[0].text.includes('Группа 24 разбор идёт'))).toBe(false);
+    expect(sentGroup[0]!.text).toContain('24 чел., 2099-07-15 — исполнитель выбранного тура не смог взять всю группу');
+    expect(send.mock.calls.some((c) => ['Группа 24 тишина', 'Обычная с отказом', 'Группа 24 перенесла дату', 'Группа 24 погода']
+      .some((name) => c[0].text.includes(name)))).toBe(false);
+    // Заявка стала ничейной: кабинет оператора A её откроет, отказавшийся B — в списке уведомлённых.
+    const st = await pool.query<{ status: string; operator_id: string | null; notified: string[]; declined_by: string | null }>(
+      `SELECT status, operator_id::text AS operator_id, source_data->'notified_operators' AS notified,
+              source_data->>'declined_by' AS declined_by FROM leads WHERE id = $1`, [declined],
+    );
+    expect(st.rows[0]).toEqual({ status: 'new', operator_id: null, notified: ['group-op-b', 'group-op-a'], declined_by: 'group-op-b' });
+    // Молчащий адресат заявку держит: она по-прежнему его.
+    const kept = await pool.query<{ operator_id: string | null }>(`SELECT operator_id::text AS operator_id FROM leads WHERE id = $1`, [silent]);
+    expect(kept.rows[0]!.operator_id).toBe(opB);
+
+    await pool.query(`DELETE FROM partner_incoming_answers WHERE subject_id = ANY($1)`, [mine]);
+    await pool.query(`DELETE FROM leads WHERE id = ANY($1::uuid[])`, [mine]);
+  });
+
+  it('следующий оператор — победитель жребия дня компании, а не первая строка базы (слово владельца 12.11)', async () => {
+    // До 12.11 оба запроса кандидатов кончались LIMIT 1 без ORDER BY: лид
+    // получал тот, чью строку база вернула первой. Свои операторы и свой вид
+    // туров, как в сцене выше: чужие фикстуры файла исход не решают.
+    const { pickNextOperator } = await import('@/lib/leads/next-operator');
+    const { offerOrderDay } = await import('@/lib/tours/offer-order');
+    const made: Array<{ id: string; slug: string; chat: string }> = [];
+    for (let i = 0; i < 6; i++) {
+      const slug = `lot-op-${i + 1}`;
+      const chat = String(7100001 + i);
+      // Сначала скрытые: кандидатами они станут ниже, в выбранном порядке.
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, max_chat_id)
+         VALUES ($1, 'operator', '{"phone":"+79001112244"}', TRUE, FALSE, $2, $3::bigint) RETURNING id::text AS id`,
+        [`Жребий ${i + 1}`, slug, chat],
+      );
+      made.push({ id: rows[0]!.id, slug, chat });
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours)
+         VALUES ($1, 'Тур жребия', 15000, 4, TRUE, TRUE, 'lot_probe', 'easy', 8)`, [rows[0]!.id],
+      );
+    }
+    const dayBefore = offerOrderDay();
+    const winner = pickNextOperator(made, dayBefore)!;
+    // Победителя открываем ПОСЛЕДНИМ: его строка ложится в таблицу после
+    // остальных, и «первая строка базы» им не окажется. Сам исход от этого
+    // порядка не зависит — на нём краснеет только прежний код.
+    for (const op of [...made.filter((o) => o.id !== winner.id), winner]) {
+      await pool.query(`UPDATE partners SET is_public = TRUE WHERE id = $1`, [op.id]);
+    }
+    const lead = (await pool.query<{ id: string }>(
+      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at)
+       VALUES ('Лид жребия', '+79990005566', 'тест', 'new', NULL, $1::jsonb, NOW() - INTERVAL '3 hours') RETURNING id::text AS id`,
+      [JSON.stringify({ source: 'mcp', interests: ['lot_probe'] })],
+    )).rows[0]!.id;
+
+    const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+    const send = vi.mocked(sendPdAlert);
+    send.mockClear();
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/cron/leads-followup/route');
+    const res = await GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+    expect(res.status).toBe(200);
+
+    // Прогон мог перейти полночь по Камчатке: победитель — по дню до или после.
+    const winners = new Set([winner.chat, pickNextOperator(made, offerOrderDay())!.chat]);
+    const sent = send.mock.calls.map((c) => c[0]).filter((x) => x.text.includes('Лид жребия'));
+    expect(sent).toHaveLength(1);
+    expect(winners.has(String(sent[0]!.to?.maxChatId))).toBe(true);
+    const st = await pool.query<{ notified: string[] }>(`SELECT source_data->'notified_operators' AS notified FROM leads WHERE id = $1`, [lead]);
+    expect(st.rows[0]!.notified).toHaveLength(1);
+    expect(made.find((o) => o.slug === st.rows[0]!.notified[0])?.chat).toBe(String(sent[0]!.to?.maxChatId));
+
+    // Второй шаг добивки: уже получивший лид в жребии не участвует, следующий
+    // — победитель среди остальных.
+    await pool.query(`UPDATE leads SET source_data = source_data - 'last_followup' WHERE id = $1`, [lead]);
+    send.mockClear();
+    const rest = made.filter((o) => o.slug !== st.rows[0]!.notified[0]);
+    const res2 = await GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+    expect(res2.status).toBe(200);
+    const second = send.mock.calls.map((c) => c[0]).filter((x) => x.text.includes('Лид жребия'));
+    expect(second).toHaveLength(1);
+    const seconds = new Set([pickNextOperator(rest, dayBefore)!.chat, pickNextOperator(rest, offerOrderDay())!.chat]);
+    expect(seconds.has(String(second[0]!.to?.maxChatId))).toBe(true);
+    expect(String(second[0]!.to?.maxChatId)).not.toBe(String(sent[0]!.to?.maxChatId));
+
+    await pool.query(`DELETE FROM leads WHERE id = $1`, [lead]);
+    await pool.query(`UPDATE partners SET is_public = FALSE WHERE slug LIKE 'lot-op-%'`);
+  });
+
+  it('миграция 1411: «Кутха» в Авачинской зоне планера — объект встаёт в подбор ночёвок', async () => {
+    const { rows } = await pool.query<{ planner_zone: string | null }>(
+      `SELECT planner_zone FROM accommodations WHERE LOWER(name) = 'кутха'`,
+    );
+    if (rows.length === 0) return; // база без «Кутхи» (1179) — проверять нечего, и это не «зелёный»
+    expect(rows.map((r) => r.planner_zone)).toEqual(['avachinsky']);
+  });
+
+  it('миграция 1410: у туров гида andrey-zaporozhets группа не ограничена, слова «не больше четырёх» сняты, бухта Русская — своим числом', async () => {
+    const { rows } = await pool.query<{ slug: string; unlimited: boolean; max: number; old_words: boolean }>(
+      `SELECT t.slug, t.group_size_unlimited AS unlimited, t.max_participants AS max,
+              (position('не больше четыр' IN coalesce(t.description, '') || coalesce(t.price_note, '')) > 0
+               OR position('до 4 человек' IN coalesce(t.short_description, '') || coalesce(t.price_note, '')) > 0) AS old_words
+         FROM operator_tours t JOIN partners p ON p.id = t.operator_id
+        WHERE p.slug = 'andrey-zaporozhets' AND t.deleted_at IS NULL`,
+    );
+    if (rows.length === 0) return; // база без туров гида (1338) — проверять нечего, и это не «зелёный»
+    expect(rows.every((r) => r.unlimited), JSON.stringify(rows.filter((r) => !r.unlimited))).toBe(true);
+    expect(rows.filter((r) => r.old_words)).toEqual([]);
+    expect(rows.find((r) => r.slug === 'zaporozhets-bukhta-russkaya')?.max).toBe(10);
+    expect(rows.filter((r) => r.slug !== 'zaporozhets-bukhta-russkaya').every((r) => r.max === 12)).toBe(true);
+  });
+});
+
+// ── Перепись пользы агентов (05.11): журнал прогонов кронов на схеме прода ──
+//
+// Крон добивки лидов — один из агентов, которых эта перепись судит; файл уже
+// поднимает схему прода из шаблона, а бюджет pg-файлов CI исчерпан
+// (pg-tests-run-in-ci), поэтому проверка живёт здесь, в своей базе.
+// AGENT_RUNS_SQL (lib/agents/agents-value-census) исполняется на baseline +
+// миграциях: make_interval с параметром, FILTER и агрегаты по колонкам 143 и
+// 705 статикой не судятся. Посев — полезный, холостой (меряли — ноль), без
+// меры (числа не названы) и старый прогон за окном.
+withPg('перепись пользы агентов на схеме прода', () => {
+  let pool: import('pg').Pool;
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, 'agents_value_census_test');
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    await pool.query(
+      `INSERT INTO agent_run_history (agent_id, status, started_at, ended_at, items_processed, items_created, llm_calls, estimated_cost_usd) VALUES
+         ('probe-useful', 'success', NOW() - interval '1 day', NOW() - interval '1 day', 5, 1, 2, 0.25),
+         ('probe-useful', 'failed',  NOW() - interval '2 day', NOW() - interval '2 day', NULL, NULL, NULL, NULL),
+         ('probe-idle',   'success', NOW() - interval '1 day', NOW() - interval '1 day', 0, 0, NULL, NULL),
+         ('probe-blind',  'success', NOW() - interval '1 day', NOW() - interval '1 day', NULL, NULL, NULL, NULL),
+         ('probe-old',    'success', NOW() - interval '60 day', NOW() - interval '60 day', 9, 0, NULL, NULL)`,
+    );
+  }, 300_000);
+
+  afterAll(async () => {
+    await pool?.end().catch(() => undefined);
+  });
+
+  it('исполняется и раскладывает полезного, холостого и без меры; старое за окном не считается', async () => {
+    // Импорт внутри теста: модуль тянет пул приложения, и статический импорт
+    // поднял бы его раньше, чем крон добивки выше задаёт DATABASE_URL.
+    const { AGENT_RUNS_SQL, toStats, classifyAgentValue } = await import('@/lib/agents/agents-value-census');
+    const { rows } = await pool.query(AGENT_RUNS_SQL, [30]);
+    const by = new Map(rows.map((r) => [r.agent_id as string, toStats(r)]));
+    const useful = by.get('probe-useful')!;
+    expect(useful).toMatchObject({ runs: 2, ok: 1, failed: 1, productive_runs: 1, items_processed: 5, items_created: 1, llm_calls: 2, cost_usd: 0.25 });
+    expect(useful.last_productive).not.toBeNull();
+    expect(classifyAgentValue('probe-useful', useful)).toBe('productive');
+    expect(classifyAgentValue('probe-idle', by.get('probe-idle')!)).toBe('idle');
+    expect(classifyAgentValue('probe-blind', by.get('probe-blind')!)).toBe('unmeasured');
+    expect(by.has('probe-old')).toBe(false);
+  });
+
+  it('книги расхода: сумма по агенту, строки без цены и без агента названы, старое за окном не считается', async () => {
+    await pool.query(
+      `INSERT INTO llm_usage_log (route, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, agent_id, created_at) VALUES
+         ('m', 10, 5, 15, 1.5,  'evo-judge', NOW() - interval '1 day'),
+         ('m', 10, 5, 15, 1.25, 'evo-judge', NOW() - interval '2 day'),
+         ('m', 10, 5, 15, NULL, 'evo-judge', NOW() - interval '2 day'),
+         ('m', 10, 5, 15, 0.5,  NULL,        NOW() - interval '1 day'),
+         ('m', 10, 5, 15, NULL, 'probe-unpriced', NOW() - interval '1 day'),
+         ('m', 10, 5, 15, 9,    'evo-judge', NOW() - interval '60 day')`,
+    );
+    const { LLM_SPEND_SQL, toSpend } = await import('@/lib/agents/agents-value-census');
+    const { rows } = await pool.query(LLM_SPEND_SQL, [30]);
+    const by = new Map(rows.map((r) => [r.agent_id as string | null, toSpend(r)]));
+    expect(by.get('evo-judge')).toEqual({ calls: 3, cost_usd: 2.75, unpriced_calls: 1 });
+    expect(by.get(null)).toEqual({ calls: 1, cost_usd: 0.5, unpriced_calls: 0 });
+    expect(by.get('probe-unpriced')).toEqual({ calls: 1, cost_usd: null, unpriced_calls: 1 });
+  });
+
+  it('книги по агенту и модели: модель — из route, дни — календарные, частые первыми, старое за окном не считается', async () => {
+    const { LLM_SPEND_BY_MODEL_SQL, toModelSpend } = await import('@/lib/agents/agents-value-census');
+    const { rows } = await pool.query(LLM_SPEND_BY_MODEL_SQL, [30]);
+    const list = rows.map(toModelSpend);
+    expect(list[0]).toMatchObject({ agent_id: 'evo-judge', model: 'm', calls: 3, cost_usd: 2.75, unpriced_calls: 1, days_active: 2 });
+    expect(list.find((r) => r.agent_id === null)).toMatchObject({ model: 'm', calls: 1, days_active: 1 });
+    expect(list.reduce((n, r) => n + r.calls, 0)).toBe(5);
+    // Токены пары и верхняя граница (v4): кэш не сообщён — null, не ноль.
+    expect(list[0]).toMatchObject({ prompt_tokens: 30, completion_tokens: 15, cache_read_tokens: null, upper_bound_calls: 0 });
+
+    await pool.query(
+      `INSERT INTO llm_usage_log (route, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, cost_basis,
+                                  agent_id, cache_read_tokens, created_at) VALUES
+         ('deepseek:deepseek-v4-pro', 400, 50, 450, 0.2, 'model_catalog_cache_upper_bound', 'eval-x', 9000, NOW() - interval '1 day'),
+         ('deepseek:deepseek-v4-pro', 600, 70, 670, 0.1, 'cost_table_fallback',             'eval-x', NULL, NOW() - interval '1 day')`,
+    );
+    const again = (await pool.query(LLM_SPEND_BY_MODEL_SQL, [30])).rows.map(toModelSpend);
+    expect(again.find((r) => r.agent_id === 'eval-x')).toMatchObject({
+      model: 'deepseek:deepseek-v4-pro', calls: 2,
+      prompt_tokens: 1000, completion_tokens: 120, cache_read_tokens: 9000, upper_bound_calls: 1,
+    });
+  });
+
+  // Вкладка «Деньги» страницы «Расходы AI» (07.11): окна 1/7/30 по агенту,
+  // «дороже — выше, без цены — в конце», и сутки той же границей, что у крона
+  // тревоги о бюджете (`created_at >= DATE_TRUNC('day', NOW())`). Строки
+  // «сегодня» стоят на NOW() и на самой границе; строка за секунду до
+  // полуночи в сутки не входит. Строки соседних тестов — сутки назад и
+  // раньше, в «сегодня» не попадают никогда.
+  it('книги для вкладки «Деньги»: окна по агенту, порядок по цене и граница суток', async () => {
+    await pool.query(
+      `INSERT INTO llm_usage_log (route, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, agent_id, created_at) VALUES
+         ('m', 10, 5, 15, 0.5,  'money-probe',    NOW()),
+         ('m', 10, 5, 15, NULL, 'money-probe',    NOW()),
+         ('m', 10, 5, 15, 1.0,  'money-probe',    NOW() - interval '3 day'),
+         ('m', 10, 5, 15, 2.0,  'money-probe',    NOW() - interval '20 day'),
+         ('m', 10, 5, 15, 9,    'money-probe',    NOW() - interval '40 day'),
+         ('m', 1, 1, 2,   0.25, 'money-edge',     DATE_TRUNC('day', NOW())),
+         ('m', 1, 1, 2,   NULL, 'money-edge',     DATE_TRUNC('day', NOW())),
+         ('m', 1, 1, 2,   0.01, 'money-edge',     DATE_TRUNC('day', NOW()) - interval '1 second'),
+         ('m', 1, 1, 2,   NULL, 'money-unpriced', NOW() - interval '2 day')`,
+    );
+    const { AGENT_SPEND_SQL, toAgentSpend, SPEND_TODAY_SQL, toSpendToday } = await import('@/lib/ai/model-spend');
+
+    const list = (await pool.query(AGENT_SPEND_SQL)).rows.map(toAgentSpend);
+    expect(list[0]).toEqual({
+      agent_id: 'money-probe', label: 'money-probe',
+      d1: { calls: 2, tokens: 30, cost_usd: 0.5, unknown_cost_calls: 1 },
+      d7: { calls: 3, tokens: 45, cost_usd: 1.5, unknown_cost_calls: 1 },
+      d30: { calls: 4, tokens: 60, cost_usd: 3.5, unknown_cost_calls: 1 },
+    });
+    // Без единой цены — в конце, и цена у них «не посчитана», а не ноль.
+    const firstUnpriced = list.findIndex((a) => a.d30.cost_usd === null);
+    expect(list[firstUnpriced]).toBeDefined();
+    expect(list.slice(firstUnpriced).every((a) => a.d30.cost_usd === null)).toBe(true);
+    expect(list.find((a) => a.agent_id === 'money-unpriced')?.d30).toEqual({ calls: 1, tokens: 2, cost_usd: null, unknown_cost_calls: 1 });
+
+    const today = toSpendToday((await pool.query(SPEND_TODAY_SQL)).rows[0]);
+    const { rows: [{ d }] } = await pool.query(`SELECT DATE_TRUNC('day', NOW()) AS d`);
+    expect(today).toEqual({ since: (d as Date).toISOString(), calls: 4, cost_usd: 0.75, unpriced_calls: 2 });
   });
 });

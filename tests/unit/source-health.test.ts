@@ -4,6 +4,7 @@ import {
   evaluateDeadSources,
   dueForAlert,
   formatDeadSourceAlert,
+  SAFETY_SOURCE_EXPECTATIONS,
   type SourceExpectation,
   type SourceHealthRow,
 } from '@/lib/services/safety/source-health';
@@ -120,6 +121,23 @@ describe('formatDeadSourceAlert', () => {
     expect(msg).toContain('Сводка: выпуска не было');
     expect(msg).not.toContain('парс сломан');
     expect(msg).toContain('Лента: молчит 50 ч — проверь RSS');
+  });
+});
+
+describe('PTWC: сутки тишины — подсказка не выдумывает причину (01.12)', () => {
+  it('называет обе причины и где смотреть отказ, а не одну «не отдаёт индекс»', () => {
+    const now = Date.parse('2026-12-01T04:25:00Z');
+    const row: SourceHealthRow = {
+      source_key: 'ptwc', label: null, last_status: 'error',
+      last_run_at: '2026-12-01T04:20:00Z', last_nonempty_at: '2026-11-30T03:00:00Z',
+      last_alerted_at: null, first_seen_at: '2026-10-29T00:00:00Z', raw_items: 0, inserted: 0,
+    };
+    const ptwc = SAFETY_SOURCE_EXPECTATIONS.filter((e) => e.key === 'ptwc');
+    const msg = formatDeadSourceAlert(evaluateDeadSources([row], ptwc, now));
+    expect(msg).toMatch(/PTWC/);
+    expect(msg).toMatch(/не отвечает проду или бюллетень не разбирается/);
+    expect(msg).toMatch(/Watchdog/);
+    expect(msg).not.toMatch(/не отдаёт индекс/);
   });
 });
 

@@ -41,6 +41,7 @@
  * адреса платформа не знает, и занизить счёт на догадке молча нельзя (§4.0).
  */
 import { describe, it, expect } from 'vitest';
+import { returnLegMissingMessage } from '@/lib/planner/plan-edit-warnings';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -48,6 +49,7 @@ import {
   arrivalDayText, departureDayText, nightIsAtHome, paysAirportTransfers,
   LOCAL_HOME_ZONE, HOME_NIGHTS_ASSUMPTION,
 } from '@/lib/planner/trip-origin';
+import { estimateGroup } from '@/lib/planner/estimate';
 
 const ROOT = process.cwd();
 const ENGINE = readFileSync(join(ROOT, 'lib/planner/engine.ts'), 'utf-8');
@@ -165,7 +167,16 @@ describe('движок спрашивает правило, а не пишет �
   });
 
   it('трансфер аэропорта в счёте спрашивает правило', () => {
-    expect(ESTIMATE_CODE.match(/paysAirportTransfers\(origin\)/g)?.length).toBe(2);
+    // Поведением: строка трансфера в смете — приезжему есть, местному нет.
+    // Суммы у неё нет ни у кого (14.11, «5 -1»): цену называет перевозчик.
+    const days = [
+      { day: 1, type: 'arrival' as const, zone: 'avachinsky' as const, title: 'Прилёт', priceFrom: 0, priceTo: 0 },
+      { day: 2, type: 'departure' as const, zone: 'avachinsky' as const, title: 'Вылет', priceFrom: 0, priceTo: 0 },
+    ];
+    const transfer = (tripOrigin: 'visitor' | 'local') => estimateGroup(days, { adults: 1, children: [], budgetTier: 'comfort', tripOrigin })
+      .lines.find((l) => l.label === 'Трансферы аэропорта');
+    expect(transfer('visitor')).toMatchObject({ basis: 'цену называет перевозчик', total: null });
+    expect(transfer('local')).toBeUndefined();
     expect(ESTIMATE_CODE, 'безусловный трансфер вернулся в счёт').not.toMatch(/priceFrom, 0\) \+ 2500/);
   });
 
@@ -197,9 +208,10 @@ describe('про самолёт не говорится тому, кто не л
   });
 
   it('невозможное возвращение объясняется без вылета, если человек местный', () => {
-    const idx = CODE.indexOf('вылет из города в тот же день невозможен');
-    expect(idx).toBeGreaterThan(0);
-    expect(CODE.slice(idx - 500, idx)).toMatch(/=== 'local'/);
+    // Слова — общие у движка и у ответа правки (#3199, M10): судится вызов.
+    expect(returnLegMissingMessage('western', 'local')).not.toMatch(/вылет/);
+    expect(returnLegMissingMessage('western', 'local')).toMatch(/вернуться в город в тот же день не выйдет/);
+    expect(returnLegMissingMessage('western', 'visitor')).toMatch(/вылет из города в тот же день невозможен/);
   });
 });
 

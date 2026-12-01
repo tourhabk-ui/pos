@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { LANDING_CANONICAL } from '@/lib/landings/landings';
+import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { cache } from 'react';
 import { notFound, permanentRedirect } from 'next/navigation';
 import RouteDetailClient, { type RouteDetail } from './_RouteDetailClient';
@@ -8,16 +10,22 @@ import { MAP_PACK_BASE_URL_ENV } from '@/lib/map/pack-source';
 import { CATEGORY_PAGES } from '@/lib/routes/category-meta';
 import CategoryPage from '@/components/routes/CategoryPage';
 import { query } from '@/lib/database';
-import { stripSourceAttribution } from '@/lib/text/source-attribution';
 import { stripFillerLead } from '@/lib/text/filler-lead';
 import { isUuid } from '@/lib/text/slugify';
+import { resolveToId, resolveMergedRoute } from '@/lib/routes/resolve-route-ref';
+import { routeClosure } from '@/lib/routes/closures';
 import { JsonLd } from '@/components/seo/JsonLd';
+import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
+import { routeAggregateOffer } from '@/lib/seo/route-offers';
 import { stripTags } from '@/lib/html/text';
 import { routeDescription } from '@/lib/seo/place-meta';
+import { routeSearchMeta } from '@/lib/seo/route-search-meta';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { brandedTitle, fitTitleRequired, ROUTE_TITLE_TAILS } from '@/lib/seo/title-fit';
+import { routeTitleFactsTail, ROUTE_NOINDEX } from '@/lib/seo/h1-templates';
 import { payloadText, payloadStrings } from '@/lib/routes/payload-text';
+import { publicSourceUrl, stripSourceAttribution } from '@/lib/text/source-attribution';
 
 // ISR: реvalidate každый час для свежести контента в Google
 export const revalidate = 3600;
@@ -26,43 +34,6 @@ interface Props {
   params: Promise<{ id: string }>;
 }
 
-/**
- * Резолвит slug ИЛИ uuid → uuid. slug живёт на мастер-таблицах (places/
- * kamchatka_routes), а VIEW agent_route_knowledge его не содержит — поэтому
- * сначала находим id по slug, дальше карточка работает как раньше по id.
- */
-async function resolveToId(idOrSlug: string): Promise<{ id: string; kind: 'route' | 'place' } | null> {
-  try {
-    // VIEW agent_route_knowledge ключуется по ark_id для мест и COALESCE(ark_id,id)
-    // для маршрутов (миграция 677) — резолвим slug именно в этот id.
-    //
-    // Маршрут — первым: /routes/ — адрес маршрутов, и если slug совпал у
-    // маршрута и места, это разные сущности, а показывать надо маршрут. Род
-    // (kind) нужен странице: место под /routes/ — двойник карточки места.
-    if (isUuid(idOrSlug)) {
-      const r = await query(
-        `SELECT 'route' AS kind FROM kamchatka_routes WHERE COALESCE(ark_id, id)::text = $1
-         UNION ALL SELECT 'place' AS kind FROM places WHERE ark_id::text = $1
-         LIMIT 1`,
-        [idOrSlug]
-      );
-      return { id: idOrSlug, kind: (r.rows[0]?.kind as 'route' | 'place' | undefined) ?? 'route' };
-    }
-    const r = await query(
-      `SELECT * FROM (
-         SELECT COALESCE(ark_id, id)::text AS id, 'route' AS kind, 0 AS ord FROM kamchatka_routes WHERE slug = $1
-         UNION ALL SELECT ark_id::text AS id, 'place' AS kind, 1 AS ord FROM places WHERE slug = $1
-       ) x ORDER BY ord LIMIT 1`,
-      [idOrSlug]
-    );
-    const row = r.rows[0];
-    return row ? { id: row.id as string, kind: row.kind as 'route' | 'place' } : null;
-  } catch (error) {
-    const e = error as Error & { code?: string };
-    console.error('[routes/[id]] резолв адреса упал', { idOrSlug, sqlstate: e?.code, message: e?.message });
-    return null;
-  }
-}
 
 /**
  * Slug видимого места-тёзки маршрута, если оно есть. Отказ БД — null с
@@ -149,7 +120,7 @@ async function getRouteRaw(idOrSlug: string) {
   const realId = resolved.id;
   try {
     const result = await query(
-      `SELECT k.id, k.category, k.title, k.description, k.lat, k.lng, k.source_url, k.payload,
+      `SELECT k.id, k.category, k.title, k.description, k.lat, k.lng, k.source_url, k.source_name, k.payload,
               k.location_type, k.activity_type,
               -- Есть ли настоящий снимок (не нарисованный моделью) — для
               -- превью ссылки; правило показа то же, что у карточки места.
@@ -158,9 +129,12 @@ async function getRouteRaw(idOrSlug: string) {
                          AND ${shownPhotoSql('ai.model')}) AS has_real_photo,
               -- Факты маршрута для сниппета (lib/seo/place-meta): во VIEW их
               -- нет (payload — это metadata), берём из мастер-таблицы.
-              kr.zone AS kr_zone, kr.distance_km, kr.duration_hours, kr.duration_days AS kr_duration_days,
+              kr.zone AS kr_zone, kr.distance_km, kr.distance_note, kr.duration_hours, kr.duration_days AS kr_duration_days,
               kr.elevation_gain_m, kr.difficulty AS kr_difficulty, kr.season AS kr_season,
-              kr.mchs_registration_required
+              kr.mchs_registration_required, kr.park_name AS kr_park_name, kr.elevation_max_m,
+              -- Последняя правка записи маршрута — для dateModified и видимой
+              -- даты (аудит 20.11); та же колонка, что lastmod в sitemap.
+              kr.updated_at AS kr_updated_at
        FROM agent_route_knowledge k
        LEFT JOIN kamchatka_routes kr ON COALESCE(kr.ark_id, kr.id) = k.id
        WHERE k.id = $1 AND k.is_visible = TRUE`,
@@ -192,8 +166,7 @@ async function getRouteRaw(idOrSlug: string) {
       description: stripFillerLead(stripSourceAttribution((r.description as string | null) ?? '')),
       lat: r.lat != null ? parseFloat(r.lat as string) : null,
       lng: r.lng != null ? parseFloat(r.lng as string) : null,
-      sourceUrl: (r.source_url as string | null) ?? null,
-      priceFrom: payload.price_from != null ? Number(payload.price_from) : null,
+      sourceUrl: publicSourceUrl(r.source_url as string | null, r.source_name as string | null),
       durationDays: payload.duration_days != null ? Number(payload.duration_days)
         : r.kr_duration_days != null ? Number(r.kr_duration_days) : null,
       // Тип проверяется, а не обещается: у двух маршрутов season — массив, и
@@ -202,9 +175,13 @@ async function getRouteRaw(idOrSlug: string) {
       difficulty: payloadText(payload.difficulty) ?? payloadText(r.kr_difficulty),
       zone: (r.kr_zone as string | null) ?? null,
       distanceKm: r.distance_km != null ? Number(r.distance_km) : null,
+      distanceNote: (r.distance_note as string | null) ?? null,
       durationHours: r.duration_hours != null ? Number(r.duration_hours) : null,
       elevationGainM: r.elevation_gain_m != null ? Number(r.elevation_gain_m) : null,
       mchsRequired: r.mchs_registration_required === true,
+      recordUpdatedAt: (r.kr_updated_at as string | Date | null) ?? null,
+      parkName: (r.kr_park_name as string | null) ?? null,
+      elevationMaxM: r.elevation_max_m != null ? Number(r.elevation_max_m) : null,
       bestMonths: payloadStrings(payload.best_months),
       // Не строка в og:image — тот же 500: Next склеивает адрес path.join'ом.
       photos: payloadStrings(payload.photos),
@@ -268,16 +245,22 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // Канонический URL — всегда по slug (если он есть), даже если пришли по UUID
   const canonicalId = route.slug ?? id;
 
+  // Точечный сниппет под запрос Search Console сильнее автохвоста.
+  const search = routeSearchMeta(route.slug) ?? routeSearchMeta(canonicalId) ?? routeSearchMeta(id);
   // Хвост обязателен: маршрут к источнику часто носит имя самого места, и без
   // хвоста заголовки страницы маршрута и места совпадали (аудит 01.10).
-  const title = fitTitleRequired(route.title, ROUTE_TITLE_TAILS);
+  // С 21.11 первым пробуется хвост с фактами записи (Сыщик: «{name}: маршрут
+  // 14 км, набор…»); не влез или фактов нет — прежние хвосты.
+  const factsTail = routeTitleFactsTail(route);
+  const title = search?.title ?? fitTitleRequired(route.title, factsTail ? [factsTail, ...ROUTE_TITLE_TAILS] : ROUTE_TITLE_TAILS);
   // Сниппет: сначала факты (км, набор, время, сложность, сезон, МЧС), потом
   // описание — пока помещается (lib/seo/place-meta, срез 02.10). Для места,
   // открытого по адресу маршрута, фактов маршрута нет — остаётся описание.
-  const desc = routeDescription({
+  const desc = search?.description ?? (routeDescription({
     title: route.title,
     zone: route.zone,
     distanceKm: route.distanceKm,
+    distanceNote: route.distanceNote,
     durationHours: route.durationHours,
     durationDays: route.durationDays,
     elevationGainM: route.elevationGainM,
@@ -285,7 +268,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     season: route.season,
     mchsRequired: route.mchsRequired,
     description: route.description,
-  }) || `Туристический маршрут на Камчатке: ${route.title}. Категория: ${route.category}.`;
+    parkName: route.parkName,
+    elevationMaxM: route.elevationMaxM,
+  }) || `Туристический маршрут на Камчатке: ${route.title}. Категория: ${route.category}.`);
 
   // SEO keywords: города + типы активностей + регион
   const baseKeywords = [
@@ -331,7 +316,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: brandedTitle(title),
     description: desc,
     keywords,
-    alternates: { canonical: `https://vedarai.ru/routes/${canonicalId}` },
+    // Каннибализация (Сыщик, 20.11): маршрут, чью тему ведёт посадочная,
+    // объявляет канонической её (lib/landings, LANDING_CANONICAL).
+    alternates: { canonical: `https://vedarai.ru${LANDING_CANONICAL[`/routes/${canonicalId}`] ?? `/routes/${canonicalId}`}` },
+    // Описание не подтверждается источниками (lib/seo/h1-templates, ROUTE_NOINDEX).
+    ...(ROUTE_NOINDEX.has(canonicalId) ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title,
       description: desc,
@@ -377,7 +366,19 @@ export default async function RouteOrCategoryPage({ params }: Props) {
   if (!id) notFound();
 
   const route = await getRoute(decodeSlug(id));
-  if (!route) notFound();
+  if (!route) {
+    // Слитый маршрут уходит из витрины, а его адрес остаётся в выдаче — 308 на
+    // выжившую запись, как у мест (#3566 п.1). Отказ базы — лог и 404, как было.
+    let mergedTo: string | null = null;
+    try {
+      mergedTo = await resolveMergedRoute(decodeSlug(id));
+    } catch (err) {
+      const e = err as { code?: string; message?: string };
+      console.error('[routes/[id]] проверка слияния маршрута не удалась', { id, sqlstate: e?.code, message: e?.message });
+    }
+    if (mergedTo) permanentRedirect(`/routes/${mergedTo}`);
+    notFound();
+  }
 
   // Двойник карточки места: место, открытое под адресом маршрута, или
   // маршрут с тем же slug, что у видимого места (скрейп «как добраться» носил
@@ -509,19 +510,9 @@ export default async function RouteOrCategoryPage({ params }: Props) {
         },
       },
     } : {}),
-    // Pricing
-    ...(route.priceFrom != null ? {
-      offers: {
-        '@type': 'Offer',
-        price: route.priceFrom,
-        priceCurrency: 'RUB',
-        // availability не объявляется: цена «от» маршрута — не предложение с
-        // датами; честный ответ по датам — на карточке тура (аудит 01.10).
-        url: `https://vedarai.ru/routes/${id}`,
-        // Продавца нет (15.10, §0): Ведар маршрут не продаёт, туры по нему
-        // продают операторы — их имена на карточках туров.
-      },
-    } : {}),
+    // Цена — не здесь: AggregateOffer из туров карточки собирается ниже,
+    // когда туры прочитаны (lib/seo/route-offers, 17.11). Прежде здесь стояла
+    // цена из записи маршрута: числа нет на странице, источник не записан.
     // Difficulty level
     ...(route.difficulty ? {
       accessibilityFeature: route.difficulty === 'easy'
@@ -567,6 +558,11 @@ export default async function RouteOrCategoryPage({ params }: Props) {
     logQueryFailure('route_detail_ssr', err, route.id);
   }
 
+  // Цена маршрута в разметке — из туров, которые карточка показывает (17.11).
+  // Туры не прочитались — цены в разметке нет: «не знаем» не равно «от 0».
+  const aggregateOffer = initialRoute ? routeAggregateOffer(initialRoute.offers ?? [], 'https://vedarai.ru') : null;
+  const tripLd = aggregateOffer ? { ...jsonLd, offers: aggregateOffer } : jsonLd;
+
   // «Похожие маршруты» — с сервера, соседи по кольцу (lib/routes/related):
   // до 13.10 блок собирался в браузере, и карточки маршрутов в первом HTML
   // не ссылались друг на друга вовсе. Не собрались — блок спросит браузер,
@@ -580,21 +576,34 @@ export default async function RouteOrCategoryPage({ params }: Props) {
     }
   }
 
+  // Дата правки — узлом WebPage: у TouristTrip нет dateModified
+  // (lib/seo/record-modified, аудит 20.11). Поля нет — узла нет.
+  const pageLd = webPageModifiedJsonLd({
+    url: `https://vedarai.ru/routes/${route.slug ?? id}`,
+    name: route.title,
+    dateModified: route.recordUpdatedAt,
+    mainEntityId: `https://vedarai.ru/routes/${id}`,
+  });
+
   return (
     <>
-      <JsonLd data={jsonLd} />
+      <JsonLd data={tripLd} />
+      {pageLd && <JsonLd data={pageLd} />}
       <JsonLd data={breadcrumbLd} />
       <RouteDetailClient
+        recordUpdatedAt={route.recordUpdatedAt ? new Date(route.recordUpdatedAt).toISOString() : null}
         id={route.id}
         initialRoute={initialRoute}
         initialRelated={initialRelated}
         mapPackBaseUrl={process.env[MAP_PACK_BASE_URL_ENV] || null}
+        closure={routeClosure(route.slug)}
         summary={{
           title: route.title,
           description: route.description ? stripTags(route.description).trim() || null : null,
           waypoints: waypoints.map((w) => ({ name: w.name, slug: w.slug })),
         }}
       />
+      <LandingCrossLink path={`/routes/${route.slug ?? id}`} />
     </>
   );
 }

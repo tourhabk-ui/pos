@@ -4,7 +4,7 @@
  *
  * ── Откуда ────────────────────────────────────────────────────────────────
  *
- * 18.09, после публикации в реестре и Smithery, владелец назвал приоритет:
+ * 18.09, после публикации в реестре MCP, владелец назвал приоритет:
  * «чтобы агент, которому сказали „Камчатка“, имел шанс тебя найти и счесть
  * надёжным источником». Найти — каталоги; счесть надёжным — подтверждение
  * у первоисточника: манифест, llms.txt, страница /mcp и README обязаны
@@ -14,8 +14,7 @@
  * ── Что держится ──────────────────────────────────────────────────────────
  *
  * · имя реестра и английское описание — из server.json, не второй копией;
- * · имя Smithery равно имени в маркере публикации (маркер — то, чем запись
- *   заводится; константа — то, что о ней говорят; разойдутся — сторож красный);
+ * · в живом списке нет Smithery: каталог закрыл публикации 31.10.2026;
  * · glama.json — по схеме Glama, с владельцем репозитория из server.json;
  * · манифест, llms.txt, /mcp и README читают список, а не держат свой.
  */
@@ -23,10 +22,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  MCP_CATALOGS, SMITHERY_SERVER_NAME, MCP_TITLE_EN, MCP_DESCRIPTION_EN, GLAMA_CLAIM, GLAMA_CONNECTOR_SCHEMA,
+  MCP_CATALOGS, MCP_TITLE_EN, MCP_DESCRIPTION_EN, GLAMA_CLAIM, GLAMA_CONNECTOR_SCHEMA,
 } from '@/lib/mcp/catalogs';
 import { GET as manifestGet } from '@/app/.well-known/mcp.json/route';
 import { GET as glamaClaimGet } from '@/app/.well-known/glama.json/route';
+import { GET as appsideGet } from '@/app/.well-known/appside-mcp.txt/route';
+import { GET as agentCardGet } from '@/app/.well-known/agent-card.json/route';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
@@ -34,7 +35,6 @@ const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
 const SERVER_JSON = JSON.parse(read('server.json')) as {
   name: string; title: string; description: string; repository: { url: string };
 };
-const SMITHERY_MARKER = JSON.parse(read('.github/triggers/smithery-publish.json')) as { name: string };
 const GLAMA = JSON.parse(read('glama.json')) as { $schema: string; maintainers: string[] };
 
 describe('список каталогов — один, и он совпадает с тем, чем записи заводятся', () => {
@@ -52,13 +52,24 @@ describe('список каталогов — один, и он совпадае
     expect(MCP_DESCRIPTION_EN).not.toMatch(/[А-Яа-я]/);
   });
 
-  it('Smithery: имя равно имени в маркере публикации, команда подключения — по нему', () => {
-    const smithery = MCP_CATALOGS.find((c) => c.catalog === 'Smithery');
-    expect(smithery).toBeDefined();
-    expect(smithery!.name).toBe(SMITHERY_SERVER_NAME);
-    expect(SMITHERY_SERVER_NAME).toBe(SMITHERY_MARKER.name);
-    expect(smithery!.install).toBe(`npx -y smithery mcp add ${SMITHERY_SERVER_NAME}`);
-    expect(smithery!.url).toContain(SMITHERY_SERVER_NAME);
+  it('описание для каталогов не обещает бронь: заявка — не бронь (13.11)', () => {
+    // В реестре и в Glama стояло «…safety, booking requests» — рядом с именем
+    // инструмента create_booking_request это читалось как «Ведар бронирует».
+    // Заявку подтверждает человек; мгновенной брони нет. Запрет — регуляркой:
+    // этих слов в описании быть не должно.
+    expect(MCP_DESCRIPTION_EN).not.toMatch(/\bbooking requests?\b/i);
+    expect(MCP_DESCRIPTION_EN).not.toMatch(/\b(?:instant|online|direct)\s+booking/i);
+    expect(MCP_DESCRIPTION_EN).not.toMatch(/\bbook(?:s|ing)?\s+(?:tours?|hotels?|stays?|transfers?)\b/i);
+    // И сказано прямо, чем заявка не является.
+    expect(MCP_DESCRIPTION_EN).toMatch(/requests, not bookings/i);
+  });
+
+  it('в живом списке нет Smithery: каталог закрыл публикации 31.10.2026', () => {
+    expect(MCP_CATALOGS.find((c) => c.catalog === 'Smithery')).toBeUndefined();
+    for (const c of MCP_CATALOGS) {
+      expect(c.url).not.toMatch(/smithery\.ai/i);
+      expect(c.install ?? '').not.toMatch(/smithery/i);
+    }
   });
 
   it('у каждой записи есть каталог, имя и адрес; имён не два одинаковых', () => {
@@ -85,6 +96,21 @@ describe('/.well-known/glama.json — HTTP challenge владения конне
     expect(body).toEqual({ $schema: GLAMA_CONNECTOR_SCHEMA, claim: GLAMA_CLAIM });
     expect(GLAMA_CONNECTOR_SCHEMA).toBe('https://glama.ai/mcp/schemas/connector.json');
     expect(GLAMA_CLAIM).toMatch(/^glama_claim_[A-Za-z0-9_-]{20,}$/);
+  });
+});
+
+describe('/.well-known/appside-mcp.txt — владение доменом для Appside (#3423)', () => {
+  it('200, text/plain, ровно одна строка токена из задачи', async () => {
+    const res = await appsideGet();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(await res.text()).toBe('appside-mcp=c6e48c2f9b81644430352e601af213f5e54d42e3753560425b9712d7af3dc494');
+  });
+
+  it('визитка A2A рядом отвечает как раньше', async () => {
+    const res = await agentCardGet(new Request('https://vedarai.ru/.well-known/agent-card.json') as never);
+    expect(res.status).toBe(200);
+    expect((await res.json()).name).toBeTruthy();
   });
 });
 

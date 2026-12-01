@@ -35,12 +35,11 @@ describe('normalizePhone: мягкая E.164, не строго-РФ', () => {
   });
 });
 
-describe('все пишущие инструменты нормализуют телефон до создания лида', () => {
-  it('create_lead, create_booking_request, request_charter и create_stay_request зовут normalizePhone', () => {
-    expect(ROUTE.match(/normalizePhone\(parsed\.data\.phone\)/g)?.length).toBe(4);
-    expect(ROUTE).toMatch(/Телефон не похож на номер/);
-  });
-});
+// «Все пишущие инструменты проверяют телефон до создания лида» с 13.11 держит
+// вызов роута: tests/unit/mcp-input-refusal.test.ts шлёт телефон-мусор и номер,
+// которого не бывает, каждому из пяти инструментов и читает отказ. Прежняя
+// проверка здесь считала в исходнике вызовы `phoneOrRefuse(parsed.data.phone)`
+// — и покраснела, когда вызов получил второй аргумент, хотя правило не менялось.
 
 describe('идемпотентность заявки на бронь: (телефон, тур, дата)', () => {
   const LEADS = readFileSync(join(ROOT, 'lib/leads/create.ts'), 'utf-8');
@@ -74,10 +73,20 @@ describe('идемпотентность заявки на бронь: (теле
     // «уже есть» с другим текстом нет. Ключ статуса в хвосте (ступень 1
     // контура, 12.10) случайный на каждый вызов и новую от прежней не отличает.
     expect(fn).toContain('findRecentLeadByCommentPrefix(phone, bookingPrefix)');
-    expect(fn).toMatch(/const leadId = existing \?\? await createLead\(/);
+    expect(fn).toMatch(/const saved = existing \? \{ id: existing, created: false \} : await createLeadDetailed\(/);
     expect(fn).not.toMatch(/if \(existing\)/);
     expect((fn.match(/return accepted/g) ?? []).length).toBe(1);
-    expect(fn.trimEnd()).toMatch(/return accepted \+ keyLine\(await issueRequestKey\(\{ leadId \}, BOOKING_REQUEST_TOOL\.name\)\);\s*\}$/);
+    // С 29.10 ключ и подписка на уведомления (notify_url) — одной функцией;
+    // её хвост от повтора тоже не зависит.
+    expect(fn).toMatch(/const keyTail = await issueKeyWithNotify\(\{ leadId \}, BOOKING_REQUEST_TOOL\.name, parsed\.data\.notify_url, 'request', \{ opensChat: saved\.created && offersChat, offersChat, onIssued: collectIssued\(ctx, BOOKING_REQUEST_TOOL\.name\) \}\);/);
+    // С 12.11 после ключа — другие компании на дату, закрытую Ведаром (этап 6):
+    // хвост зависит от тура и даты, а не от того, новая ли заявка.
+    expect(fn.trimEnd()).toMatch(/return accepted \+ keyTail \+ \(platformClosed \? await othersOnDate\(\) : ''\);\s*\}$/);
+    // Хвост о переписке (1350) зависит от адресата заявки, а не от того, новая
+    // ли она: иначе текст выдал бы повтор. Новизна решает лишь, откроет ли
+    // переписку сам ключ.
+    const offers = /const offersChat = ([^;]+);/.exec(fn)?.[1] ?? '';
+    expect(offers).toBe('!ctx.self && Boolean(tour.operator_id)');
     expect(fn).not.toMatch(/номер \$\{leadId\}/);
   });
 

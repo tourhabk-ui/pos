@@ -1,3 +1,4 @@
+import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 /**
  * POST /api/hub/bookings/create
  * Create new booking + уведомление оператору в Telegram
@@ -5,18 +6,21 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { reserveBooking, ReserveError } from '@/lib/bookings/reserve';
+import { loadTourCard } from '@/lib/tours/tour-detail-query';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { sendTouristMail } from '@/lib/notifications/tourist-mail';
 import { getUserFromRequest } from '@/lib/auth/jwt';
 import { getPublicBaseUrl } from '@/lib/config';
-import { buildConsentRecord } from '@/lib/legal/pd-consent';
+import { bookingConsentSource, buildConsentRecord } from '@/lib/legal/pd-consent';
 import { notifyTouristBookingCreated } from '@/lib/telegram/booking-notify';
 import { GUEST_EMAIL_REQUIRED_MESSAGE } from '@/lib/bookings/guest-contact';
 import { autoConfirmIfAllowed } from '@/lib/bookings/auto-confirm';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { recordFunnelEvent, visitorFromHeaders } from '@/lib/funnel/record';
+import type { BookingRejectReason } from '@/lib/funnel/steps';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +37,9 @@ const DATE_PAST_MESSAGE = 'Выбранная дата уже прошла. Ук
 const BookingSchema = z.object({
   // coerce: id тура — bigint, и pg отдаёт его строкой; форма шлёт то, что
   // получила (#1769: 400 «expected number, received string» у всех заявок).
-  tour_id:            z.coerce.number().int().positive({ message: 'Укажите тур' }),
+  tour_id:            z.coerce.number().int().positive({ message: 'Укажите тур' }).optional(),
+  /** Адрес тура (slug из /catalog/tours/<slug>) — внешним агентам числовой id знать не обязательно. */
+  tour_slug:          z.string().regex(/^[a-z0-9][a-z0-9-]{1,120}$/, 'Неверный адрес тура').optional(),
   tourist_name:       z.string().min(2, 'Имя: минимум 2 символа').max(255),
   tourist_email:      z.string().email('Неверный формат email').optional(),
   tourist_phone:      z.string().min(10, 'Телефон слишком короткий').max(20),
@@ -41,15 +47,14 @@ const BookingSchema = z.object({
   booking_date:       z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Формат даты: YYYY-MM-DD'),
   special_requests:   z.string().max(2000).optional(),
   /**
-   * Согласие на обработку ПД — ОПЦИОНАЛЬНО, и это не послабление.
+   * Согласие на обработку ПД. В схеме — необязательное, потому что вошедшему
+   * его не задают (ниже); у анонима без `true` бронь не создаётся вовсе —
+   * на любой поверхности (06.11).
    *
-   * У эндпоинта пять клиентов: форма тура, корзина, Кузьмич, виджет Кузьмича
-   * и `/p/[code]`. Форма с галочкой есть ровно у первого; жёсткое
-   * `z.literal(true)`, как на `/api/leads`, сломало бы четырёх разом.
-   *
-   * Отсутствие согласия записывается как NULL — «не спрашивали», а не
-   * «отказано» (§4.0). Различить их в базе можно запросом, а выдать молчание
-   * бота за согласие человека нельзя.
+   * У эндпоинта пять клиентов: форма тура, корзина, страница Кузьмича, виджет
+   * Кузьмича и подборка `/p/[code]`; галочка есть у всех пяти. Отсутствие
+   * согласия у вошедшего записывается как NULL — «не спрашивали», а не
+   * «отказано» (§4.0).
    */
   pd_consent:         z.boolean().optional(),
   /**
@@ -64,34 +69,65 @@ export async function POST(req: NextRequest) {
   const ip = getTrustedClientIp(req.headers);
   if (!bookingCreateLimiter.check(ip)) {
     return NextResponse.json(
-      { error: 'Слишком много запросов. Попробуйте через минуту.' },
+      { created: false, error: 'Слишком много запросов. Попробуйте через минуту.' },
       { status: 429 },
     );
   }
 
   let body: unknown;
   try { body = await req.json(); } catch {
-    return NextResponse.json({ error: 'Невалидный JSON' }, { status: 400 });
+    return NextResponse.json({ created: false, error: 'Невалидный JSON' }, { status: 400 });
   }
+  // Число людей под любым именем (guests, participants, passengers …) —
+  // в participants_count; строка-число — в число (break-map 01.11).
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const nb = normalizeToolHeadcount('rest_booking_create', body as Record<string, unknown>);
+    if (typeof nb.participants_count === 'string' && /^\d+$/.test(nb.participants_count.trim())) {
+      nb.participants_count = Number(nb.participants_count.trim());
+    }
+    body = nb;
+  }
+
+  // Воронка брони (#2882): отказы двери сайта до общего модуля — дата в
+  // прошлом, гость без e-mail, форма не прошла проверку — тоже след, иначе
+  // «0 броней» неотличимо от «все, кто дошёл до формы, получили отказ».
+  // Отказы по существу (нет мест, дата закрыта …) и саму заявку пишет
+  // reserveBooking. Без ПД: id тура, код и суточный хэш.
+  const visitor = visitorFromHeaders(req.headers, ip);
+  const rejected = (reason: BookingRejectReason, tourId: unknown) => recordFunnelEvent({
+    step: 'booking_rejected', reason, source: 'website', visitor,
+    entityId: typeof tourId === 'number' || typeof tourId === 'string' ? String(tourId) : null,
+  });
 
   const parsed = BookingSchema.safeParse(body);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
+    await rejected('INVALID_FORM', (body as { tour_id?: unknown } | null)?.tour_id);
     // Свои сообщения — русские; у ошибок типа Zod пишет по-английски, и
     // турист видел «Invalid input: expected number…» (§4: понятные сообщения).
     const message = first && first.code === 'invalid_type'
       ? `Поле «${String(first.path?.[0] ?? '')}» заполнено неверно`
       : first?.message ?? 'Неверные данные формы';
     return NextResponse.json(
-      { error: message, field: first?.path?.[0] },
+      { created: false, error: message, field: first?.path?.[0] },
       { status: 400 },
     );
   }
 
   const data = parsed.data;
+  let tourId = data.tour_id ?? null;
+  if (tourId === null && data.tour_slug) {
+    const card = await loadTourCard(data.tour_slug).catch(() => null);
+    tourId = card ? Number(card.tour.id) : null;
+  }
+  if (tourId === null) {
+    await rejected('INVALID_FORM', data.tour_slug ?? null);
+    return NextResponse.json({ created: false, error: 'Укажите тур: tour_id или tour_slug', field: 'tour_id' }, { status: 400 });
+  }
 
   if (new Date(data.booking_date) < new Date(new Date().toISOString().slice(0, 10))) {
-    return NextResponse.json({ error: DATE_PAST_MESSAGE }, { status: 422 });
+    await rejected('DATE_PAST', tourId);
+    return NextResponse.json({ created: false, error: DATE_PAST_MESSAGE }, { status: 422 });
   }
 
   // Гостевой чек-аут остаётся рабочим — авторизация опциональна (fail-open).
@@ -102,9 +138,24 @@ export async function POST(req: NextRequest) {
   const authedUser = await getUserFromRequest(req);
   const userId = authedUser?.userId ?? null;
 
-  if (userId === null && !data.tourist_email) {
+  // Аноним без согласия на ПД брони не заводит — ни через API, ни с формы
+  // Ведара (152-ФЗ). До 06.11 своя поверхность пропускалась по заголовку
+  // X-Vedar-Client: подборка /p/[code] слала имя и телефон без галочки, и
+  // так же написан виджет Кузьмича (на сайте он сейчас не рисуется);
+  // подделать заголовок мог любой. Теперь заголовок — только заявленный
+  // клиентом канал согласия (bookingConsentSource), а не пропуск.
+  if (userId === null && data.pd_consent !== true) {
+    await rejected('INVALID_FORM', tourId);
     return NextResponse.json(
-      { error: GUEST_EMAIL_REQUIRED_MESSAGE, field: 'tourist_email' },
+      { created: false, error: 'Нужно согласие на обработку персональных данных: pd_consent: true (https://vedarai.ru/legal/privacy).', field: 'pd_consent' },
+      { status: 400 },
+    );
+  }
+
+  if (userId === null && !data.tourist_email) {
+    await rejected('GUEST_EMAIL_REQUIRED', tourId);
+    return NextResponse.json(
+      { created: false, error: GUEST_EMAIL_REQUIRED_MESSAGE, field: 'tourist_email' },
       { status: 400 },
     );
   }
@@ -116,7 +167,7 @@ export async function POST(req: NextRequest) {
     // (миграция 943) отдаётся ОДИН раз — тому, кто бронь создал; номер брони
     // больше не открывает ни подтверждение, ни PDF.
     const result = await reserveBooking({
-      tourId:          data.tour_id,
+      tourId:          tourId,
       touristName:     data.tourist_name,
       touristPhone:    data.tourist_phone,
       touristEmail:    data.tourist_email ?? null,
@@ -124,11 +175,12 @@ export async function POST(req: NextRequest) {
       date:            data.booking_date,
       specialRequests: data.special_requests ?? '',
       createdVia:      'website',
+      visitor,
       userId,
       // Обстоятельства согласия, а не булево: время, адрес, канал и версия
-      // формулировки. buildConsentRecord вернёт null, когда галочки не было —
-      // у Кузьмича и виджета её нет вовсе, и это честное «не спрашивали».
-      pdConsent:       buildConsentRecord(data.pd_consent, ip, 'web-form'),
+      // формулировки. Канал — форма, на которой поставили галочку. null —
+      // только у вошедшего без галочки: честное «не спрашивали».
+      pdConsent:       buildConsentRecord(data.pd_consent, ip, bookingConsentSource(req.headers.get('x-vedar-client'))),
       referralCode:    data.referral_code ?? null,
     });
 
@@ -136,7 +188,7 @@ export async function POST(req: NextRequest) {
     // из его расписания, места есть, настройка включена — бронь сразу
     // 'confirmed', и оплата открывается на странице брони. Иначе — 'new',
     // как раньше (lib/bookings/auto-confirm).
-    const bookingStatus = await autoConfirmIfAllowed(result.bookingId, data.tour_id, data.booking_date);
+    const bookingStatus = await autoConfirmIfAllowed(result.bookingId, tourId, data.booking_date);
     const autoConfirmed = bookingStatus === 'confirmed';
 
     // Турист узнаёт, что заявка дошла. Раньше уведомление шло только
@@ -173,6 +225,7 @@ export async function POST(req: NextRequest) {
       touristEmail:    data.tourist_email,
       specialRequests: data.special_requests,
       via:             autoConfirmed ? 'website_auto_confirmed' : 'website',
+      bookingStatus,
     });
 
     // Email туристу — не блокирует ответ. Отказ не глушится: sendEmail не
@@ -213,6 +266,9 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({
+      // Явный признак для агента (#2968): заявка записана. Ответ без него
+      // или с false — заявки нет, что бы ни говорил текст.
+      created:      true,
       id:           result.bookingId,
       booking_id:   result.bookingId,
       access_token: result.accessToken,
@@ -231,18 +287,24 @@ export async function POST(req: NextRequest) {
     // Отказ по существу: тур снят, дата закрыта, мест нет. Текст приходит из
     // общего модуля — тот же самый, что услышит турист в чате у Кузьмича.
     if (err instanceof ReserveError) {
+      // Код отказа — рядом со словами: по нему форма узнаёт дату, закрытую
+      // Ведаром, и предлагает спросить оператора (этап 6б). Слова по-прежнему
+      // главные: код их не заменяет.
+      // Повторная бронь того же аккаунта — 409: заявка уже есть, и это её
+      // состояние, а не ошибка ввода.
       return NextResponse.json(
-        { error: err.message },
-        { status: err.code === 'NOT_FOUND' ? 404 : 422 },
+        { created: false, error: err.message, code: err.code },
+        { status: err.code === 'NOT_FOUND' ? 404 : err.code === 'DUPLICATE' ? 409 : 422 },
       );
     }
     console.error(
       '[bookings/create] бронь не заведена, тур',
-      String(data.tour_id),
+      String(tourId),
       err instanceof Error ? err.message : err,
     );
+    await rejected('SERVER_ERROR', tourId);
     return NextResponse.json(
-      { error: 'Не удалось отправить заявку. Попробуйте позже или свяжитесь с оператором напрямую.' },
+      { created: false, error: 'Не удалось отправить заявку. Попробуйте позже или свяжитесь с оператором напрямую.' },
       { status: 500 },
     );
   }

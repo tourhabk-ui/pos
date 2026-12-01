@@ -9,6 +9,9 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import { query } from '@/lib/database';
 import { z } from 'zod';
 import { emailService } from '@/lib/notifications/email-service';
+import { storefrontChannelGate, NO_CHANNEL_TEXT, CHANNEL_UNKNOWN_TEXT } from '@/lib/partners/storefront-gate';
+import { approvalEmailHtml, approvalEmailSubject } from '@/lib/operator/approval-email';
+import { rejectionEmailHtml } from '@/lib/operator/rejection-email';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +45,7 @@ export async function PATCH(
   // Получаем данные партнёра + пользователя
   const partnerRes = await query(`
     SELECT p.id, p.name AS company_name, p.profile_status, p.category,
+           p.is_public, p.is_test,
            u.id AS user_id, u.email, u.name AS contact_name
     FROM partners p
     JOIN users u ON u.id = p.user_id
@@ -54,6 +58,7 @@ export async function PATCH(
 
   const partner = partnerRes.rows[0] as {
     id: string; company_name: string; profile_status: string; category: string;
+    is_public: boolean | null; is_test: boolean | null;
     user_id: string; email: string; contact_name: string;
   };
 
@@ -71,11 +76,29 @@ export async function PATCH(
   };
 
   if (action === 'approve') {
+    // Канал уведомлений до витрины (23.11, этап 3b): одобрение ставит
+    // карточку на витрину, а заявка туриста уходит партнёру в MAX или
+    // Telegram. Без привязанного чата она до него не дойдёт. Правило — только
+    // для тех, кого это одобрение ВПЕРВЫЕ ставит на витрину: агента и
+    // тестовый профиль оно туда не ставит, а уже стоящих не запирает.
+    const publishesNow = !isAgent && partner.is_test !== true && partner.is_public !== true;
+    if (publishesNow) {
+      const gate = await storefrontChannelGate(id);
+      if (gate.outcome === 'no_channel') {
+        return NextResponse.json({ success: false, error: NO_CHANNEL_TEXT, code: 'no_channel' }, { status: 409 });
+      }
+      if (gate.outcome === 'unknown') {
+        return NextResponse.json({ success: false, error: CHANNEL_UNKNOWN_TEXT, code: 'channel_unknown' }, { status: 503 });
+      }
+    }
+
     await query(`
       UPDATE partners
       SET profile_status = 'approved',
           is_verified    = TRUE,
-          is_public      = CASE WHEN category = 'agent' THEN is_public ELSE TRUE END,
+          -- Тестовый профиль (1495) одобрение на витрину не ставит: CHECK
+          -- partners_test_not_public отверг бы и всё одобрение целиком.
+          is_public      = CASE WHEN category = 'agent' OR is_test IS TRUE THEN is_public ELSE TRUE END,
           verified_at    = NOW(),
           verified_by    = $2,
           updated_at     = NOW()
@@ -94,19 +117,12 @@ export async function PATCH(
     // Email оператору
     emailService.sendEmail({
       to: partner.email,
-      subject: isAgent ? 'Кабинет агента открыт — Ведар'
-        : isGuide ? 'Профиль гида одобрен — Ведар' : 'Ваша заявка одобрена — TourHub',
-      html: isAgent
-        ? `<p>Здравствуйте, <b>${partner.contact_name}</b>!</p>
-             <p>Профиль агента <b>${partner.company_name}</b> проверен и одобрен. Теперь вы можете оформлять брони для клиентов, делиться реферальными ссылками и запрашивать выплату вознаграждения.</p>
-             <p><a href="https://vedarai.ru/hub/agent">Перейти в кабинет агента →</a></p>`
-        : isGuide
-        ? `<p>Здравствуйте, <b>${partner.contact_name}</b>!</p>
-             <p>Профиль гида <b>${partner.company_name}</b> проверен и одобрен. Теперь он виден туристам в реестре гидов.</p>
-             <p><a href="https://vedarai.ru/guides/${partner.id}">Открыть профиль на сайте →</a></p>`
-        : `<p>Здравствуйте, <b>${partner.contact_name}</b>!</p>
-             <p>Заявка компании <b>${partner.company_name}</b> одобрена. Теперь вы можете публиковать туры.</p>
-             <p><a href="https://vedarai.ru/hub/operator">Перейти в кабинет →</a></p>`,
+      subject: approvalEmailSubject(partner.category),
+      // Имя и название компании — текст людей: в письмо только экранированными.
+      html: approvalEmailHtml({
+        contactName: partner.contact_name, companyName: partner.company_name,
+        category: partner.category, partnerId: partner.id,
+      }),
     }).catch(logSendFailure('email'));
 
     // Telegram уведомление оператору если есть chat_id
@@ -156,12 +172,10 @@ export async function PATCH(
     emailService.sendEmail({
       to: partner.email,
       subject: 'Статус заявки — TourHub',
-      html: `<p>Здравствуйте, <b>${partner.contact_name}</b>!</p>
-             <p>К сожалению, ${isAgent ? 'профиль агента' : isGuide ? 'профиль гида' : 'заявка компании'} <b>${partner.company_name}</b> не прошла проверку.</p>
-             ${isGuide ? '<p>Исправьте профиль в кабинете гида и отправьте его на проверку снова.</p>' : ''}
-             ${isAgent ? '<p>Исправьте профиль в кабинете агента (раздел «Профиль») и отправьте его на проверку снова.</p>' : ''}
-             ${comment ? `<p><b>Комментарий:</b> ${comment}</p>` : ''}
-             <p>По вопросам: <a href="mailto:info@vedarai.ru">info@vedarai.ru</a></p>`,
+      html: rejectionEmailHtml({
+        contactName: partner.contact_name, companyName: partner.company_name,
+        category: partner.category, comment: comment ?? null,
+      }),
     }).catch(logSendFailure('email'));
 
     return NextResponse.json({ success: true, message: 'Заявка отклонена' });

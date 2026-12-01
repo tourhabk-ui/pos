@@ -1,48 +1,70 @@
-name: Security Review — AI-ревью диффа (Claude)
+name: Security Review — AI-ревью диффа (deepseek-flash)
 
-# Дополняет CodeQL (статические квери) семантическим ревью: официальный экшен
-# Anthropic claude-code-security-review читает дифф PR и ищет логические/
-# контекстные уязвимости, которые статика не ловит (утечки авторизации, SSRF,
-# небезопасные потоки данных, инъекции в system-промпт AI-стека). Находка evo
-# #795.
+# Дополняет CodeQL (статические квери) семантическим ревью: модель читает дифф
+# PR и ищет логические и контекстные уязвимости, которые статика не ловит
+# (утечки авторизации, SSRF, небезопасные потоки данных, ПД в промпте
+# зарубежной модели). Находка evo #795.
+#
+# С 07.11 ревьюер — deepseek-flash через Claude Code (слово владельца «да» по
+# пробе reviewer-model-probe run 2, Actions 42325775154). Три наших диффа с
+# известным итогом, одна и та же связка (Claude Code 2.1.319, встроенная
+# команда /security-review):
+# - утечку имени и телефона туриста (откат #2506) deepseek-flash назвал
+#   находкой Medium 9/10, Opus 5.5 — отбросил («152-ФЗ, не безопасность»);
+# - обе дыры первой версии #3087 deepseek-flash увидел, Opus — нет;
+# - на чистом диффе (#3089) ложных находок не было ни у кого;
+# - цена за три ревью — $0.18 против $1.57 у Opus (по книгам).
+# Прежний экшен anthropics/claude-code-security-review ставил Claude Code из
+# npm без версии (2.1.197) и задать её было нечем; здесь версия та же, что у
+# пробы, — сравнение по ней и сделано.
 #
 # ВАЖНО:
 # - Триггер обычного pull_request (без -target варианта): форки не получают
-#   секрет — на недоверенных PR ревью просто не запускается (экшен не защищён
-#   от prompt-injection, гонять только на доверенных диффах — реком. Anthropic).
-# - Ключ — секрет ANTHROPIC_API_KEY, тот же, что у рук Claude (claude.yml,
-#   ci-sweeper, issue-triage, weekly-chronicle). Решение владельца 16.10
-#   «перевести ревью на основной ключ»: прежний отдельный CLAUDE_API_KEY
-#   отвечал 401 «Invalid API key» (PR #2537, run 38855757474), а проверка
-#   оставалась зелёной. Цена решения названа владельцу: каждое ревью тратит
-#   купленный баланс API (промокредиты запрос Claude Code не берёт, #2396).
-#   Нет ключа — шаг мягко пропускается, workflow НЕ краснеет.
-# - Ключ есть, а ревью не состоялось (отказ API, пустой итог) — КРАСНЫЙ
-#   (§4.0: «не смог проверить» не равно «находок нет»). Экшен сам на отказ
-#   API отвечает зелёным и пишет {"error": …} в claudecode-results.json.
-# - Ревью совещательное: постит комментарии на PR, не является required-чеком.
+#   секрет — на недоверенных PR ревью просто не запускается.
+# - Ключ — секрет DEEPSEEK_API_KEY, уходит только на api.deepseek.com
+#   (Anthropic-совместимый адрес DeepSeek). Нет ключа — шаг мягко
+#   пропускается, workflow НЕ краснеет.
+# - Ключ есть, а ревью не состоялось (нет итога, ошибка API, пустой итог) —
+#   КРАСНЫЙ (§4.0: «не смог проверить» не равно «находок нет»).
+# - Ревью совещательное: итог — комментарием в PR, не required-чек.
+# - Ревьюер читает недоверенный дифф: только чтение и git diff/log/show/status
+#   без `--output` и `--no-index`, без чтения /proc; окружение подпроцессов
+#   вычищено (bubblewrap), GH-токена у шага нет. Запись в файлы команд раннера
+#   (GITHUB_ENV и др.) ловит растяжка после ревью: обнуляет и краснеет.
+#   Правила репозитория (.github/security-review-rules.md) — из базы PR, а не
+#   из самого PR: PR не ослабит ревью самого себя.
+# - Ревьюер читает копию репозитория без телефонов и почт (шаг «Копия для
+#   ревьюера», scripts/review-pii-scrub.mjs; находка ревью PR #3298, 12.11):
+#   модель зарубежная, а читает она весь репозиторий и git log, не один дифф.
+# - У ревью свой срок — REVIEW_DEADLINE_S (40 мин). Первое настоящее ревью
+#   (PR #3101, дифф ~950 строк) за 20 минут не кончилось и было снято
+#   timeout-minutes, унаследованным от прежнего экшена: на малых диффах пробы
+#   deepseek-flash шёл 2–2,7 мин, но большой дифф — другое дело. Теперь по
+#   сроку останавливается сама модель, итог называет срыв срока («не
+#   уложилось» — красный, а не серое «отменено»), а расход доезжает до книг.
+#   Ход ревью (инструменты и токены, без текста модели) печатается в лог по
+#   мере работы — чтобы долгое ревью было видно, а не угадывалось.
 
 # Триггер сужен по разбору расходов 06.09.
 #
 # Замер за сутки: 37 прогонов ревью, из них 22 — на ОДНОЙ ветке. Действие
-# `synchronize` срабатывает на каждый push в PR, а экшен читает дифф PR
-# ЦЕЛИКОМ — то есть один и тот же дифф оплачивался по двадцать с лишним раз,
-# и каждый следующий прогон отличался от предыдущего на один коммит.
-# `cancel-in-progress` тут не спасает: он снимает только перекрытые прогоны,
-# а это были последовательные пуши.
+# `synchronize` срабатывает на каждый push в PR, а ревью читает дифф PR
+# ЦЕЛИКОМ — то есть один и тот же дифф оплачивался по двадцать с лишним раз.
 #
-# Теперь ревью идёт там, где его читают: при открытии PR, при выводе из
-# черновика и по метке `security-review` — её можно повесить перед мержем,
-# когда дифф дособран, и получить свежее ревью одним кликом.
+# Теперь ревью идёт там, где его читают: при открытии PR и по метке
+# `security-review` — её можно повесить перед мержем, когда дифф дособран, и
+# получить свежее ревью одним кликом. Вывода из черновика
+# (`ready_for_review`) в списке нет с 07.11: одно ревью при открытии, второе —
+# по метке, то есть по решению человека.
 #
 # ЧЕСТНО О ЦЕНЕ РЕШЕНИЯ: PR, открытый пустым и дополненный коммитами, будет
 # отревьюен по первому состоянию, если не повесить метку. Статику на каждый
 # push по-прежнему гоняет CodeQL (security-extended) — она бесплатна и от
-# этой правки не зависит; выпадает семантическая половина. Вернуть прежнее
-# поведение — добавить `synchronize` в types обратно, одна строка.
+# этой правки не зависит. Вернуть прежнее поведение — добавить `synchronize`
+# в types обратно, одна строка.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, labeled]
+    types: [opened, reopened, labeled]
     branches: [main]
     paths:
       - '**/*.ts'
@@ -58,6 +80,7 @@ concurrency:
   group: security-review-${{ github.ref }}
   cancel-in-progress: true
 
+# Сторож: tests/unit/security-review-workflow.test.ts.
 jobs:
   review:
     # `labeled` приходит на ЛЮБУЮ метку — без этого условия каждый ярлык
@@ -67,50 +90,592 @@ jobs:
       github.event.action != 'labeled' ||
       github.event.label.name == 'security-review'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Срок самого ревью — REVIEW_DEADLINE_S ниже; здесь — он и запас на
+    # установку, проверку итога и учёт (сторож держит запас не меньше 5 мин).
+    timeout-minutes: 50
+    outputs:
+      # Ревью шло: нужно было и счёт не пуст. Пустой счёт — модель не звали,
+      # и учёту записывать нечего.
+      ran: ${{ steps.scope.outputs.run == 'true' && steps.balance.outputs.empty != 'true' }}
+      # Непусто — счётчики выжаты и уехали к учёту; не доехали — учёт краснеет.
+      usage_file: ${{ steps.usage.outputs.file }}
     env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      # Срок ревью, с: на нём шаг «Ревью» останавливает модель, «Ревью
+      # состоялось» называет срыв срока.
+      REVIEW_DEADLINE_S: '2400'
     steps:
       - name: Checkout (с базой для диффа)
-        if: ${{ env.ANTHROPIC_API_KEY != '' }}
+        if: ${{ env.DEEPSEEK_KEY != '' }}
         uses: actions/checkout@v7
         with:
           fetch-depth: 2
+          persist-credentials: false
 
-      - name: Claude security review
-        if: ${{ env.ANTHROPIC_API_KEY != '' }}
-        uses: anthropics/claude-code-security-review@0c6a49f1fa56a1d472575da86a94dbc1edb78eda # ветка main на 23.08.2026
-        with:
-          claude-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
-          comment-pr: true
-          claudecode-timeout: '15'
-          # Шум вне нашего кода — не гоняем ревью по зависимостям и билд-артефактам.
-          exclude-directories: 'node_modules,.next,public,migrations'
-
-      # Экшен на отказ API завершается зелёным, оставляя в рабочем каталоге
-      # claudecode-results.json вида {"error": "…"} — так 16.10 ревью PR #2537
-      # «прошло» с ответом 401. Здесь «не смог» становится красным, а не
-      # «находок нет». Текст ошибки — одной строкой: перевод строки в нём
-      # начал бы новую команду workflow.
-      - name: Ревью состоялось
-        if: ${{ env.ANTHROPIC_API_KEY != '' }}
+      # Платное ревью — только там, где ошибка стоит денег, входа или
+      # персональных данных (владелец 07.11: «быстро» — баланс таял на ревью
+      # каждого PR). PR, где меняются только интерфейс, тесты, документы или
+      # прочий код, модель не зовут; нужно — метка `security-review`.
+      # Бесплатный CodeQL (security-extended) смотрит каждый PR, как и прежде.
+      # Фильтр `paths` вверху так не умеет: он отсекает и запуск по метке.
+      # Список файлов не прочитан — ревью идёт: «не смог проверить» не равно
+      # «можно не проверять» (§4.0).
+      - name: Нужно ли ревью
+        id: scope
+        if: ${{ env.DEEPSEEK_KEY != '' }}
+        env:
+          LABELED: ${{ github.event.action == 'labeled' }}
+          # Обработчики запросов где угодно под app/ (не только app/api:
+          # .well-known с OAuth, video с путём от человека), вход и роли,
+          # оплата, MCP, данные людей (лиды, брони, CRM, админка,
+          # уведомления, шифрование), сторожа 152-ФЗ, workflow.
+          # 12.11: PR #3297 читал контакт человека в lib/requests и слал его
+          # менеджеру, а ревью не запускалось: каталога в списке не было.
+          # Перепись того же дня: за списком стояли ещё вход через мессенджеры
+          # (lib/telegram, lib/partners, lib/alice, lib/meta), чаты и память
+          # Кузьмича, кабинеты ролей, прокат, трансфер, безопасность (SOS,
+          # контроль выхода), письма, выгрузки. Замер: одно ревью — $0.033 по
+          # книгам, расход не довод держать список узким.
+          # Каталог lib/, которого нет ни здесь, ни в списке «вне ревью»
+          # сторожа (tests/unit/security-review-workflow.test.ts), — красный:
+          # новый каталог не проходит мимо ревью молча.
+          SENSITIVE: '^(app/api/|app/.*route\.(ts|js)$|(.*/)?middleware\.ts$|lib/(a2a|account|admin|agent|agent-cabinet|agents|ai|alice|analytics|api|auth|booking|bookings|channels|chat|chat-cabinet|client-errors|crm|eco|embed|gigachat|guides|integrations|kuzmich|leads|legal|loyalty|manager-queue|max|mcp|mesh|meta|miniapp|notifications|octo|offline|operator|operators|partners|payments|pdf|referral|rental|requests|reviews|roles|safety|sales|seat-requests|security|services|stay|storage|support|telegram|tourist|transfers|trips)/|lib/(auth|compute-fund|email|encryption|rate-limit)\.ts$|\.github/workflows/)'
         run: |
-          F=claudecode-results.json
-          if [ ! -s "$F" ]; then
-            echo "::error::Ревью безопасности не оставило итога ($F пуст или его нет) — проверка не состоялась, это не «находок нет»."
+          if [ "$LABELED" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Ревью по метке security-review."
+            exit 0
+          fi
+          # quotePath=false: иначе git берёт путь с кириллицей в кавычки с
+          # восьмеричными кодами, и якорь ^ не срабатывает (lib/auth/вход.ts
+          # прошёл бы как «не чувствительный»).
+          if ! CHANGED=$(git -c core.quotePath=false diff --name-only HEAD^1 HEAD); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Список файлов PR не прочитан — ревью идёт."
+            exit 0
+          fi
+          if printf '%s\n' "$CHANGED" | grep -qE "$SENSITIVE"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "PR трогает чувствительные пути — ревью идёт."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Ревью безопасности не запускалось: PR не трогает обработчики запросов, вход, оплату, MCP, данные людей и workflow. Нужно — повесьте метку security-review."
+          fi
+
+      # Баланс DeepSeek — до установки и до модели (26.11). В тот день счёт
+      # кончился, и ревью краснело на каждом PR через минуту строкой
+      # «API Error: 402 Insufficient Balance» — без слова о том, что делать.
+      # Пустой счёт — красный с причиной словами и комментарием в PR, модель не
+      # зовётся. Ниже порога — предупреждение, ревью идёт. Баланс не прочитан —
+      # предупреждение, ревью идёт: «не смог проверить» не равно «пусто»
+      # (§4.0). Остаток в лог не печатается: репозиторий публичный. Порог и
+      # разбор ответа — scripts/deepseek-balance.sh; тот же скрипт раз в 6
+      # часов зовёт .github/workflows/deepseek-balance.yml и ведёт issue.
+      - name: Баланс DeepSeek
+        id: balance
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        env:
+          DEEPSEEK_BALANCE_MIN_USD: ${{ vars.DEEPSEEK_BALANCE_MIN_USD }}
+          DEEPSEEK_BALANCE_MIN_CNY: ${{ vars.DEEPSEEK_BALANCE_MIN_CNY }}
+        run: |
+          set -uo pipefail
+          RES=$(bash scripts/deepseek-balance.sh) || RES="state=unknown"
+          field() { printf '%s\n' "$RES" | sed -n "s/^$1=//p" | head -n 1 | tr -cd 'A-Za-z0-9._-'; }
+          STATE=$(field state); MIN=$(field threshold); CUR=$(field currency); HTTP=$(field http)
+          case "$STATE" in
+            empty)
+              echo "empty=true" >> "$GITHUB_OUTPUT"
+              echo "::error::Баланс DeepSeek пуст — ревью безопасности не запускалось. Пополните счёт на platform.deepseek.com и повесьте на PR метку security-review."
+              {
+                echo "### Ревью безопасности — не запускалось: баланс DeepSeek пуст"
+                echo "- API DeepSeek ответил, что на счёте нет денег. Модель этот PR не читала — это не «находок нет»."
+                echo "- Пополните счёт на platform.deepseek.com и повесьте на PR метку \`security-review\`."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+              ;;
+            low)
+              echo "::warning::Баланс DeepSeek ниже порога ($MIN $CUR) — ревью идёт, но скоро встанет. Пополните счёт на platform.deepseek.com."
+              ;;
+            ok)
+              echo "Баланс DeepSeek выше порога ($MIN $CUR)."
+              ;;
+            *)
+              echo "::warning::Баланс DeepSeek не прочитан (HTTP ${HTTP:-нет ответа}) — ревью идёт: «не смог проверить» не равно «пусто»."
+              ;;
+          esac
+
+      - uses: actions/setup-node@v7
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        with:
+          node-version: 22
+
+      # Та же версия, что у пробы ревьюера и у рук (2.1.319): сравнение
+      # моделей сделано на ней.
+      - name: Claude Code
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.319 > /dev/null
+          claude --version
+
+      # Claude Code с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 (шаг «Ревью») без
+      # bubblewrap не стартует вовсе (проба 07.11, run 1). Шаг тот же, что у рук.
+      - name: bubblewrap для изоляции подпроцессов
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        run: |
+          # Вне раннера GitHub (симуляция шагов в tests/unit) — не ставим ничего.
+          [ "${GITHUB_ACTIONS:-}" = "true" ] || exit 0
+          # Оба, а не один bwrap: с 15.11 образ раннера несёт bwrap без socat, и
+          # песочница Claude Code не стартовала («socat not installed»), а установка
+          # пропускалась по одному bwrap.
+          if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat
+          fi
+          for t in bwrap socat; do command -v "$t" >/dev/null || { echo "::error::Нет $t после установки — песочница Claude Code не стартует."; exit 1; }; done
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # Ревьюер — зарубежная модель, и читает он не один дифф: Read, Grep и
+      # git show видят весь репозиторий, git log — почты авторов коммитов. В
+      # коде лежат телефоны живых людей (контактные лица партнёров), и правило
+      # 2 ревьюера само называет такое трансграничной передачей ПД (находка
+      # ревью PR #3298, 12.11). Поэтому ревьюер работает в копии: два коммита —
+      # база PR и его голова, телефоны и почты в файлах и в тексте коммитов
+      # заменены на [телефон] и [email], автор коммитов — без почты человека.
+      # Исходный клон удаляется: в копии нет ни его объектов, ни истории.
+      # Скрипт чистки — из базы PR, как и правила: PR не ослабит чистку своего
+      # же ревью. В базе его нет (PR, который его заводит) — из самого PR.
+      # Почистить не удалось — красный: модели без чистки не уходит ничего.
+      - name: Копия для ревьюера — без телефонов и почт
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          T="$RUNNER_TEMP/review-copy"
+          SCRUB="$RUNNER_TEMP/review-pii-scrub.mjs"
+          rm -rf "$T" && mkdir -p "$T/base" "$T/head"
+          if git show HEAD^1:scripts/review-pii-scrub.mjs > "$SCRUB" 2>/dev/null && [ -s "$SCRUB" ]; then
+            echo "Скрипт чистки — из базы PR."
+          elif [ -s scripts/review-pii-scrub.mjs ]; then
+            cp scripts/review-pii-scrub.mjs "$SCRUB"
+            echo "::notice::В базе PR нет scripts/review-pii-scrub.mjs — скрипт чистки взят из PR."
+          else
+            echo "::error::Скрипта чистки нет ни в базе, ни в PR — ревью без чистки ПД не идёт."
             exit 1
           fi
-          if jq -e 'type == "object" and has("error")' "$F" >/dev/null 2>&1; then
-            MSG=$(jq -r '.error | tostring' "$F" | tr '\r\n' '  ' | head -c 400)
-            echo "::error::Ревью безопасности не состоялось: $MSG"
+          git log --format='%s%n%n%b' HEAD^1..HEAD > "$T/message"
+          # Не git archive: он слушает export-ignore из .gitattributes PR, и PR
+          # спрятал бы от ревьюера свой же файл (ревью #3304). Дерево — через
+          # отдельный индекс, и число файлов сверяется с деревом коммита.
+          for side in base head; do
+            ref=HEAD; [ "$side" = base ] && ref=HEAD^1
+            GIT_INDEX_FILE="$T/index-$side" git read-tree "$ref"
+            GIT_INDEX_FILE="$T/index-$side" git checkout-index -a -f --prefix="$T/$side/"
+            want=$(git ls-tree -r "$ref" | grep -cv '^160000 ' || true)
+            got=$(find "$T/$side" -type f -o -type l | wc -l | tr -d ' ')
+            if [ "$want" != "$got" ]; then
+              echo "::error::Копия для ревьюера неполная ($side): в коммите файлов $want, в копии $got — ревью не идёт."
+              exit 1
+            fi
+            rm -f "$T/index-$side"
+          done
+          node "$SCRUB" "$T/base" "$T/head" "$T/message"
+          [ -n "$(tr -d '[:space:]' < "$T/message")" ] || echo "PR" > "$T/message"
+          # Рабочий каталог — заново: только копия, без исходного клона.
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          export GIT_AUTHOR_NAME=review GIT_AUTHOR_EMAIL=review@invalid GIT_COMMITTER_NAME=review GIT_COMMITTER_EMAIL=review@invalid
+          git init -q -b review
+          cp -a "$T/base/." .
+          git add -A -f && git -c commit.gpgsign=false commit -q --allow-empty -m "База PR"
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "$T/head/." .
+          git add -A -f && git -c commit.gpgsign=false commit -q --allow-empty -F "$T/message"
+          rm -rf "$T" "$SCRUB"
+
+      # /security-review сравнивает рабочую ветку с origin/HEAD — им становится
+      # база PR (первый родитель merge-коммита). Правила ревьюера — из базы:
+      # правка правил в PR действует со следующего PR. Ревьюеру не достаются
+      # ни CLAUDE.md (220 КБ истории, которые Claude Code перечитывает на каждом
+      # ходу), ни настройки, навыки и агенты проекта: в .claude/settings.json
+      # разрешены curl, npm и git для разработчика, а ревьюер читает
+      # недоверенный дифф. skip-worktree — чтобы удалённое не попало в
+      # git status подсказки. Удаляется только из рабочей копии раннера.
+      - name: База диффа и правила — ревьюеру, настройки проекта — нет
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        env:
+          RULES_OUT: ${{ runner.temp }}/review-rules.md
+        run: |
+          set -euo pipefail
+          git update-ref refs/remotes/origin/review-base HEAD^1
+          git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/review-base
+          if git show HEAD^1:.github/security-review-rules.md > "$RULES_OUT" 2>/dev/null && [ -s "$RULES_OUT" ]; then
+            echo "Правила ревьюера — из базы PR."
+          else
+            : > "$RULES_OUT"
+            echo "::notice::В базе PR нет .github/security-review-rules.md — ревью идёт без правил репозитория."
+          fi
+          git ls-files -z -- CLAUDE.md .claude | xargs -0 -r git update-index --skip-worktree --
+          rm -rf CLAUDE.md .claude
+          echo "Дифф ревью:"
+          git diff --stat origin/HEAD...
+
+      - name: Ревью
+        id: review
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        env:
+          RULES_FILE: ${{ runner.temp }}/review-rules.md
+          TRANSCRIPT: ${{ runner.temp }}/transcript.jsonl
+        run: |
+          # +e: отказ claude не обрывает шаг — итог судит следующий шаг.
+          set +e -uo pipefail
+          MODEL=deepseek-flash
+          # Ключ — только на хост DeepSeek; других ключей в шаге нет.
+          export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
+          export ANTHROPIC_AUTH_TOKEN="$DEEPSEEK_KEY"
+          unset DEEPSEEK_KEY
+          # Подсказка, подзадачи и лёгкие вызовы — одна модель.
+          export ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL"
+          export ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL" CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
+          export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 API_TIMEOUT_MS=600000
+          EXTRA=()
+          if [ -s "$RULES_FILE" ]; then EXTRA=(--append-system-prompt "$(cat "$RULES_FILE")"); fi
+          # Ход ревью — в лог по мере работы: на каждый ответ модели строка
+          # «[секунды] ход: инструменты; контекст: токены». Выходных токенов
+          # здесь нет: событие приходит раньше, чем их число известно, и ноль
+          # в строке был бы неправдой — их считают книги. Текста модели и
+          # аргументов инструментов здесь нет: имя инструмента — только из букв
+          # и цифр, иначе «?», строка начинается с «[» — ни дифф, ни модель не
+          # подадут раннеру команду «::». Чужая строка (не JSON) пропускается.
+          progress() {
+            jq -R --unbuffered -r --argjson t0 "$START" '
+              def safe: if type == "string" and test("^[A-Za-z][A-Za-z0-9_]{0,39}$") then . else "?" end;
+              def num: if type == "number" then . else 0 end;
+              def at: "[\((now - $t0) | floor) с]";
+              fromjson? | objects |
+              if .type == "assistant" and (.message | type) == "object" then
+                (if (.message.usage | type) == "object" then .message.usage else {} end) as $u
+                | ((.message.content // []) | if type == "array" then [.[] | objects | if .type == "tool_use" then (.name | safe) else (.type | safe) end] else [] end) as $parts
+                | "\(at) ход\(if .parent_tool_use_id then " подзадачи" else "" end): \(if ($parts | length) > 0 then ($parts | join(", ")) else "—" end); контекст: \(($u.input_tokens | num) + ($u.cache_read_input_tokens | num) + ($u.cache_creation_input_tokens | num)) токенов"
+              elif .type == "result" then
+                "\(at) итог: ходов \(.num_turns | num), ошибка: \(if .is_error == true then "да" else "нет" end)"
+              else empty end'
+          }
+          # Попытки делят один срок. timeout останавливает claude вместе с его
+          # подпроцессами; не ушёл за 30 с — KILL. tee -p пишет файл выполнения
+          # и тогда, когда печать хода оборвалась.
+          #
+          # Запреты сверх Write/Edit — по находке ревью этого же PR (07.11,
+          # deepseek-flash), проверены на этом бинарнике с заглушкой API:
+          # - `--output` у git diff/log/show пишет файл в любом месте строки, а
+          #   правило `Bash(git diff *)` и команда /security-review это
+          #   пропускают; по инъекции из диффа модель записала бы, например,
+          #   BASH_ENV в GITHUB_ENV — и код в следующих шагах;
+          # - `--no-index` читает любой файл в обход запрета на /proc;
+          # - /proc: Grep по /proc/self/environ отдаёт ключ из окружения
+          #   claude (Read этот путь сам не читает, Grep — читает).
+          # Перенаправление `>`, `| tee`, `git -c`, `git -C` и VAR=… перед git
+          # Claude Code не пропускает и без этих запретов.
+          review() {
+            local left=$(( DEADLINE_AT - $(date +%s) ))
+            [ "$left" -gt 0 ] || return 124
+            timeout --kill-after=30 "$left" claude -p "/security-review" --model "$MODEL" --max-turns "$MAX_TURNS" \
+              ${EXTRA[@]+"${EXTRA[@]}"} \
+              --allowedTools "Read,Glob,Grep,LS,Agent,Task,Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git status *)" \
+              --disallowedTools "Write,Edit,NotebookEdit,WebFetch,WebSearch,Bash(git *--output*),Bash(git *--no-index*),Read(//proc/**)" \
+              --output-format stream-json --verbose < /dev/null | tee -p "$TRANSCRIPT" | progress
+            local rc=("${PIPESTATUS[@]}")
+            return "${rc[0]}"
+          }
+          # Предел ходов: 40 не хватило на дифф в 3500 строк (PR #3104, 07.11:
+          # два прогона подряд упёрлись в него за 4 и 12 минут при сроке 40).
+          # Время держит срок, деньги — книги; 80 ходов deepseek-flash — центы.
+          MAX_TURNS=80
+          START=$(date +%s)
+          DEADLINE_AT=$(( START + REVIEW_DEADLINE_S ))
+          review
+          RC=$?
+          ATTEMPT=1
+          # Claude Code шлёт любой модели адаптивное мышление. Отверг ли API сам
+          # первый запрос (400, ни одного ответа модели — токены не потрачены),
+          # вторая и последняя попытка — без мышления. Отказ посреди работы не
+          # повторяется: расход первой попытки ушёл бы мимо книг.
+          if [ "$(jq -s '[.[] | select(.type == "assistant")] | length' "$TRANSCRIPT" 2>/dev/null)" = "0" ] \
+            && jq -e 'select(.type == "result" and .is_error == true) | .result | tostring | test("API Error: 400")' "$TRANSCRIPT" > /dev/null 2>&1; then
+            echo "::warning::API отверг первый запрос — повтор без мышления: $(jq -r 'select(.type == "result") | .result | tostring' "$TRANSCRIPT" | tr '\r\n' '  ' | head -c 300)"
+            export CLAUDE_CODE_DISABLE_THINKING=1
+            ATTEMPT=2
+            review
+            RC=$?
+          fi
+          # 124 — срок вышел, 137 — claude не ушёл и после KILL.
+          TIMED_OUT=false
+          case "$RC" in 124|137) TIMED_OUT=true; echo "::warning::Ревью не уложилось в $(( REVIEW_DEADLINE_S / 60 )) мин — claude остановлен по сроку." ;; esac
+          # Растяжка. Пока claude работал, шаг в файлы команд раннера не писал
+          # ничего, так что непустой файл — запись из ревьюера (через GITHUB_ENV
+          # следующим шагам подкладывается BASH_ENV). Записанное обнуляется до
+          # конца шага — раннер его не применит, — а итог ревью краснеет, и
+          # комментария не будет. Выходы шага пишутся после обнуления.
+          TAMPERED=false
+          for f in "${GITHUB_ENV:-}" "${GITHUB_PATH:-}" "${GITHUB_OUTPUT:-}" "${GITHUB_STEP_SUMMARY:-}"; do
+            if [ -n "$f" ] && [ -s "$f" ]; then TAMPERED=true; : > "$f"; fi
+          done
+          [ "$TAMPERED" = "true" ] && echo "::error::Ревьюер записал в файлы команд раннера — записанное обнулено, ревью не засчитывается."
+          {
+            echo "model=$MODEL"
+            echo "attempt=$ATTEMPT"
+            echo "rc=$RC"
+            echo "timed_out=$TIMED_OUT"
+            echo "tampered=$TAMPERED"
+            echo "seconds=$(( $(date +%s) - START ))"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Ревью состоялось
+        id: verdict
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' }}
+        env:
+          MODEL: ${{ steps.review.outputs.model }}
+          SECONDS_SPENT: ${{ steps.review.outputs.seconds }}
+          ATTEMPT: ${{ steps.review.outputs.attempt }}
+          TIMED_OUT: ${{ steps.review.outputs.timed_out }}
+          TAMPERED: ${{ steps.review.outputs.tampered }}
+          RC: ${{ steps.review.outputs.rc }}
+          TRANSCRIPT: ${{ runner.temp }}/transcript.jsonl
+          OUT: ${{ runner.temp }}/review-out
+        run: |
+          set -uo pipefail
+          mkdir -p "$OUT"
+          HOW=""
+          [ "${ATTEMPT:-1}" = "2" ] && HOW=" Вторая попытка — без мышления: первый запрос API отверг."
+          # Ревьюер писал в файлы команд раннера — его итогу верить нельзя.
+          if [ "${TAMPERED:-false}" = "true" ]; then
+            echo "::error::Ревью безопасности не засчитано: ревьюер записал в файлы команд раннера (GITHUB_ENV, GITHUB_PATH, выходы или сводку шага). Записанное обнулено; разберите лог шага «Ревью»."
+            echo "### Ревью безопасности ($MODEL) — не засчитано: ревьюер писал в файлы команд раннера." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          if ! jq -e 'type == "object"' "$F" >/dev/null 2>&1; then
-            echo "::error::Итог ревью ($F) не разобран как JSON-объект — проверка не состоялась."
+          # Прогон снят по сроку — красный, что бы ни лежало в файле выполнения:
+          # итог после обрыва бывает ответом на уведомление фоновой подзадачи,
+          # а не отчётом (пятнадцатое ревью PR #3104). Цена ложного красного —
+          # один перезапуск, ложного зелёного — непроверенный PR.
+          RESULT=""
+          RESULTS=0
+          if [ -s "$TRANSCRIPT" ]; then
+            # Итогов бывает несколько: после отчёта ревьюер отвечает на
+            # уведомления своих фоновых подзадач, и каждый ответ — ещё один
+            # итог. 07.11 на PR #3130 последним стала фраза «Остановил
+            # оставшиеся фоновые таймеры… отчёт остаётся прежним» — и в PR
+            # ушла она, а не отчёт. Публикуется самый полный итог; сколько их
+            # было — в сводке.
+            RESULTS=$(jq -R -c 'fromjson? | objects | select(.type == "result")' "$TRANSCRIPT" 2>/dev/null | wc -l | tr -d ' ') || RESULTS=0
+            RESULT=$(jq -R -c 'fromjson? | objects | select(.type == "result")' "$TRANSCRIPT" 2>/dev/null \
+              | jq -s -c 'if length == 0 then empty else max_by(.result // "" | tostring | length) end') || RESULT=""
+            # Прогон оборвался, если хоть один его итог — ошибка (предел ходов,
+            # отказ API). Итоги после неё — ответы на уведомления фоновых
+            # подзадач, а не отчёт: 07.11 на PR #3104 ревью упёрлось в предел
+            # ходов, а последним итогом стала фраза «Таймер остановлен…» —
+            # и сошла за ревью без находок. Судится первый такой итог.
+            FAILED=$(jq -R -c 'fromjson? | objects | select(.type == "result" and .is_error == true)' "$TRANSCRIPT" 2>/dev/null | head -n 1) || FAILED=""
+            if [ -n "$FAILED" ]; then RESULT="$FAILED"; fi
+          fi
+          if [ "${TIMED_OUT:-false}" = "true" ]; then
+            if [ -z "$RESULT" ]; then WHAT="итога нет"; else WHAT="прогон снят по сроку, итог не засчитан: после обрыва он мог быть ответом подзадачи"; fi
+            echo "::error::Ревью безопасности не уложилось в $(( REVIEW_DEADLINE_S / 60 )) мин: $WHAT — это не «находок нет». Ход ревью — в логе шага «Ревью»."
+            {
+              echo "### Ревью безопасности ($MODEL)"
+              echo "- Не уложилось в $(( REVIEW_DEADLINE_S / 60 )) мин: $WHAT. Ход ревью — в логе шага «Ревью»; расход — в книгах (работа учёта ниже)."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "Ревью состоялось, находок: $(jq '.findings // [] | length' "$F")"
+          if [ ! -s "$TRANSCRIPT" ]; then
+            echo "::error::Ревью безопасности: Claude Code не оставил ни строки — ревью не состоялось."
+            exit 1
+          fi
+          if [ -z "$RESULT" ]; then
+            echo "::error::Ревью безопасности: итога прогона нет (обрыв) — ревью не состоялось."
+            exit 1
+          fi
+          printf '%s' "$RESULT" | jq -r '.result // ""' > "$OUT/report.md"
+          case "$RESULTS" in
+            ''|*[!0-9]*|0|1) ;;
+            *) HOW="$HOW Итогов в прогоне $RESULTS (ответы на уведомления подзадач) — опубликован самый полный." ;;
+          esac
+          IS_ERROR=$(printf '%s' "$RESULT" | jq -r '.is_error // false')
+          TURNS=$(printf '%s' "$RESULT" | jq -r '.num_turns // "не сообщено"')
+          if [ "$IS_ERROR" = "true" ]; then
+            MSG=$(tr '\r\n' '  ' < "$OUT/report.md" | head -c 300)
+            # Счёт кончился посреди дня (проверка баланса перед ревью его ещё
+            # видела) — та же причина словами и тот же комментарий в PR.
+            if printf '%s' "$MSG" | grep -qiE 'API Error: 402|Insufficient Balance'; then
+              echo "no_balance=true" >> "$GITHUB_OUTPUT"
+              echo "::error::Ревью безопасности не состоялось: баланс DeepSeek пуст (API 402 Insufficient Balance). Пополните счёт на platform.deepseek.com и повесьте на PR метку security-review."
+              echo "### Ревью безопасности ($MODEL) — не состоялось: баланс DeepSeek пуст. Это не «находок нет»." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            # У обрыва по пределу ходов текста нет — причину называют подтип и число ходов.
+            WHY=$(printf '%s' "$RESULT" | jq -r '[(.subtype // empty | tostring | select(test("^[a-z_]{1,40}$"))), (.num_turns | numbers | "ходов \(.)")] | join(", ")')
+            echo "::error::Ревью безопасности не состоялось: ${MSG:-итог без текста}${WHY:+ ($WHY)}"
+            echo "### Ревью безопасности ($MODEL) — не состоялось${WHY:+: $WHY}. Это не «находок нет»." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          # Ноль ходов — ревьюер не прочитал ни строки диффа. Так с 15.11 по 16.11
+          # песочница не стартовала («socat not installed»), а текст ошибки уходил
+          # в PR итогом ревью с is_error=false и зелёной проверкой.
+          if [ "$TURNS" = "0" ]; then
+            MSG=$(tr '\r\n' '  ' < "$OUT/report.md" | head -c 300)
+            echo "::error::Ревью безопасности не состоялось: ревьюер не сделал ни одного хода${MSG:+ ($MSG)}"
+            echo "### Ревью безопасности ($MODEL) — не состоялось: ни одного хода. Это не «находок нет»." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          # claude не завершился сам (упал, снят сигналом) — итогу верить нельзя,
+          # даже если он не ошибка: красный с кодом выхода.
+          case "${RC:-0}" in
+            0) ;;
+            *)
+              echo "::error::Ревью безопасности не засчитано: claude завершился с кодом $(printf '%s' "$RC" | tr -cd '0-9' | head -c 4) — это не «находок нет»."
+              echo "### Ревью безопасности ($MODEL) — не засчитано: claude завершился не сам. Это не «находок нет»." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+              ;;
+          esac
+          # Пустой итог jq пишет одним переводом строки — судится содержимое,
+          # а не размер файла.
+          if [ -z "$(tr -d '[:space:]' < "$OUT/report.md")" ]; then
+            echo "::error::Ревью безопасности: итог пуст — ревью не состоялось, это не «находок нет»."
+            exit 1
+          fi
+          {
+            echo "### Ревью безопасности ($MODEL)"
+            echo "- Время: ${SECONDS_SPENT:-?} с; ходов: $TURNS. Цену считают книги (работа учёта ниже).$HOW"
+            echo
+            cat "$OUT/report.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Ревью состоялось: ходов $TURNS.$HOW"
+
+      # Итог — одним комментарием в PR. Токен GitHub есть только у этого шага:
+      # у ревьюера, читавшего недоверенный дифф, его не было.
+      - name: Итог ревью — комментарием в PR
+        if: ${{ env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' && steps.verdict.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          MODEL: ${{ steps.review.outputs.model }}
+          OUT: ${{ runner.temp }}/review-out
+        run: |
+          set -euo pipefail
+          {
+            echo "### Ревью безопасности ($MODEL)"
+            echo
+            cat "$OUT/report.md"
+            echo
+            echo "---"
+            echo "_Совещательное ревью диффа: CodeQL идёт на каждом PR; правила ревьюера — \`.github/security-review-rules.md\` из базы PR._"
+          } > "$OUT/comment.md"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$OUT/comment.md"
+
+      # Пустой счёт — одним комментарием в PR, текст постоянный: ни слова
+      # модели в нём нет. Без него автор видит только красный крестик.
+      - name: Баланс DeepSeek пуст — комментарием в PR
+        if: ${{ failure() && env.DEEPSEEK_KEY != '' && (steps.balance.outputs.empty == 'true' || steps.verdict.outputs.no_balance == 'true') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          BODY="$RUNNER_TEMP/no-balance.md"
+          {
+            echo "### Ревью безопасности не состоялось: баланс DeepSeek пуст"
+            echo
+            echo "API DeepSeek ответил, что на счёте нет денег, поэтому модель этот PR не читала. Это не «находок нет»."
+            echo
+            echo "Пополните счёт на platform.deepseek.com и повесьте на PR метку \`security-review\` — ревью пройдёт заново."
+            echo
+            echo "---"
+            echo "_Остаток счёта проверяется и по расписанию: \`.github/workflows/deepseek-balance.yml\` заводит issue, когда он ниже порога._"
+          } > "$BODY"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$BODY"
+
+      - name: Выжимка расхода — одни счётчики
+        id: usage
+        if: ${{ always() && env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' && steps.balance.outputs.empty != 'true' }}
+        continue-on-error: true
+        env:
+          TRANSCRIPT: ${{ runner.temp }}/transcript.jsonl
+        run: |
+          dst="$RUNNER_TEMP/hand-usage/hand-usage.json"
+          mkdir -p "$RUNNER_TEMP/hand-usage"
+          rm -f "$dst" "$dst.tmp"
+          if [ ! -s "$TRANSCRIPT" ]; then
+            echo "Файла выполнения нет — выжимать нечего; что это значит, скажет учёт"
+            exit 0
+          fi
+          # Построчно и мимо битых строк: claude, остановленный по сроку, может
+          # оборвать последнюю строку, а расход до неё — настоящий и в книги
+          # обязан доехать.
+          if ! jq -R -s -c '
+            def n: if type == "number" then . else null end;
+            def ident: if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]{0,127}$") then . else null end;
+            def model_usage: if type == "object" then {inputTokens: (.inputTokens | n), outputTokens: (.outputTokens | n), cacheCreationInputTokens: (.cacheCreationInputTokens | n), cacheReadInputTokens: (.cacheReadInputTokens | n)} else null end;
+            def msg_usage: if type == "object" then {input_tokens: (.input_tokens | n), output_tokens: (.output_tokens | n), cache_creation_input_tokens: (.cache_creation_input_tokens | n), cache_read_input_tokens: (.cache_read_input_tokens | n)} else null end;
+            [ split("\n")[] | fromjson? | objects |
+              if .type == "result" then
+                {type: "result", total_cost_usd: (.total_cost_usd | n),
+                 modelUsage: (if (.modelUsage | type) == "object" then (.modelUsage | with_entries({key: (.key | ident // ""), value: (.value | model_usage)})) else null end)}
+              elif .type == "assistant" and (.message | type) == "object" then
+                {type: "assistant", message: {id: (.message.id | ident), model: (.message.model | ident), usage: (.message.usage | msg_usage)}}
+              else empty end
+            ]
+          ' "$TRANSCRIPT" > "$dst.tmp"; then
+            echo "::warning::Файл выполнения не выжат: jq его не прочёл — учёт назовёт расход неразобранным"
+            echo '{"hands_usage":"unreadable"}' > "$dst.tmp"
+          fi
+          mv "$dst.tmp" "$dst"
+          echo "file=$dst" >> "$GITHUB_OUTPUT"
+
+      - name: Счётчики расхода — к учёту
+        if: ${{ always() && env.DEEPSEEK_KEY != '' && steps.scope.outputs.run == 'true' && steps.balance.outputs.empty != 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: hand-usage-security-review
+          path: ${{ runner.temp }}/hand-usage/hand-usage.json
+          if-no-files-found: warn
+          retention-days: 1
 
       - name: Ключ не задан — пропуск
-        if: ${{ env.ANTHROPIC_API_KEY == '' }}
-        run: echo "ANTHROPIC_API_KEY не задан в секретах — AI-ревью безопасности пропущено (не ошибка). Добавьте секрет, чтобы включить."
+        if: ${{ env.DEEPSEEK_KEY == '' }}
+        run: echo "DEEPSEEK_API_KEY не задан в секретах — AI-ревью безопасности пропущено (не ошибка). Добавьте секрет, чтобы включить."
+
+  # ── Расход ревью — в книги llm_usage_log ────────────────────────────────
+  # Отдельной работой на чистом раннере, скрипт учёта — из main, как у рук и
+  # пробы: CRON_SECRET открывает /api/admin/* на проде и не должен жить рядом
+  # с ревьюером и кодом PR. Ревью не шло (PR без чувствительных путей, нет
+  # ключа) — и учёта нет.
+  usage-books:
+    needs: review
+    if: ${{ always() && needs.review.outputs.ran == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Скрипт учёта из main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/hands-usage.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Счётчики расхода — из работы ревью
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: hand-usage-security-review
+          path: ${{ runner.temp }}/hand
+
+      - name: Расход ревью — в книги
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          AGENT_ID: security-review
+          HAND_VENDOR: deepseek
+          EXECUTION_FILE: ${{ runner.temp }}/hand/hand-usage.json
+          HAND_EXECUTION_FILE: ${{ needs.review.outputs.usage_file }}
+        run: node scripts/hands-usage.mjs --run

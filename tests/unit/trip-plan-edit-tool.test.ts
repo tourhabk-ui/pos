@@ -66,6 +66,19 @@ describe('черновик: ПД и три исхода', () => {
     expect(await loadDraft(ID)).toEqual({ kind: 'failed' });
   });
 
+  it('чтение несёт поверхность черновика; незнакомая — не выдумывается (#3394, срез 2)', async () => {
+    const row = (surface: string | null) => ({
+      id: ID, params: PARAMS, days: DAYS, revision: 1, expires_at: '2026-11-26T10:00:00.000Z', wishes: null, surface,
+    });
+    poolReply = () => ({ rows: [row('cabinet')] });
+    const cab = await loadDraft(ID);
+    expect(cab.kind === 'found' && cab.draft.surface).toBe('cabinet');
+    expect(queries.at(-1)?.sql).toMatch(/SELECT id::text, params, days, revision, expires_at, wishes, surface/);
+    poolReply = () => ({ rows: [row('telegram-bot')] });
+    const odd = await loadDraft(ID);
+    expect(odd.kind === 'found' && 'surface' in odd.draft).toBe(false);
+  });
+
   it('запись правки сверяет ревизию: устаревшая — conflict, не молчаливая перезапись', async () => {
     const r = await updateDraft({ id: ID, revision: 3, params: PARAMS as never, days: DAYS }, { params: PARAMS as never, days: DAYS });
     expect(r).toEqual({ kind: 'conflict' });
@@ -117,9 +130,11 @@ describe('edit_trip_plan снаружи', () => {
     expect(text).not.toMatch(/Медведи/);
     expect(text).toMatch(/День 3\. Отдых/);
     expect(text).toContain(`ID плана: ${ID} (правка 1)`);
-    expect(text).toMatch(/Ориентир на человека/);
-    // Итог на группу пересчитан по плану после правки (#2304).
-    expect(text).toMatch(new RegExp(`Итого на группу из ${PARAMS.adults + PARAMS.children.length} чел\\.`));
+    // Цена плана пересчитана после правки (#2304): туров нет — цен нет, а дней
+    // занятий без тура остался один (было два). Вилки из констант нет (14.11).
+    expect(text).toContain('Цен туров за человека в плане нет.');
+    expect(text).toContain('Дней занятий без тура: 1 — цену называет исполнитель, в сумму они не вошли.');
+    expect(text).not.toMatch(/Ориентир на человека|Итого на группу/);
   });
 
   it('невозможная правка — отказ с причиной, план прежний и ID тот же', async () => {

@@ -14,6 +14,9 @@
  * Здесь же — разбор стиля и дней отдыха из слов (без модели).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// Планер — только после входа (14.11, «6-3»): здесь проверяется сам роут,
+// вход держит tests/unit/planner-login-gate.test.tsx.
+vi.mock('@/lib/planner/require-session', () => ({ plannerSession: vi.fn(async () => ({ userId: 'u-planner' })) }));
 import { NextRequest } from 'next/server';
 
 const recommendTrip = vi.fn();
@@ -27,8 +30,12 @@ vi.mock('@/lib/agents/memory/agent-memory', () => ({
 import { POST } from '@/app/api/planner/recommend/route';
 import { parseTravelPreferences } from '@/lib/planner/travel-style-words';
 
+// У роута предел частоты по адресу (#3199, (а)-1): каждому запросу — свой
+// адрес, иначе десятый вызов файла упёрся бы в предел, а не в проверку.
+let ipSeq = 0;
 const post = (body: unknown) => POST(new NextRequest('http://localhost/api/planner/recommend', {
-  method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
+  method: 'POST', body: JSON.stringify(body),
+  headers: { 'content-type': 'application/json', 'x-real-ip': `10.9.0.${++ipSeq}` },
 }));
 
 const VALID = {
@@ -52,6 +59,17 @@ describe('/api/planner/recommend принимает новые поля', () => 
     expect(profile.mobilityLevel).toBe('limited');
     expect(profile.travelStyle).toBe('self');
     expect(profile.restDays).toBe(2);
+  });
+
+  it('прежнее поле riskMode от страницы из кэша принимается и до движка не доходит (Б12)', async () => {
+    // Блок «Режим маршрутов» убран 10.11. PWA ещё может отдать старую страницу,
+    // и она шлёт режим: отказ «Некорректные параметры» оставил бы человека без плана.
+    for (const riskMode of ['safe_only', 'adventure', 'available', 'иное']) {
+      recommendTrip.mockClear();
+      const res = await post({ ...VALID, riskMode });
+      expect(res.status, riskMode).toBe(200);
+      expect(recommendTrip.mock.calls[0][0], riskMode).not.toHaveProperty('riskMode');
+    }
   });
 
   it('проверка длины и значений', async () => {

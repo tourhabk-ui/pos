@@ -47,6 +47,8 @@ const m = vi.hoisted(() => ({
   loginReject: vi.fn(),
   partnerStart: vi.fn(),
   memberStart: vi.fn(),
+  adminStart: vi.fn(),
+  findAdmin: vi.fn(),
   bindTourist: vi.fn(),
   seatMine: vi.fn(),
   seatAnswer: vi.fn(),
@@ -54,13 +56,22 @@ const m = vi.hoisted(() => ({
   leadProcess: vi.fn(),
   notifyProposal: vi.fn(),
   sendProposal: vi.fn(),
+  ownerPress: vi.fn(),
+  taskPress: vi.fn(),
 }));
 
 vi.mock('@/lib/max/max-fetch', () => ({
   maxBot: () => ({ api: { sendMessageToChat: m.maxSend, sendMessageToUser: m.maxSendUser, answerOnCallback: m.answerCb } }),
 }));
+// Учёт входящих (#3433) — своя таблица, проверен в chat-inbound-seen.test.ts;
+// здесь считаются только записи действий, поэтому повтор решает память процесса.
+vi.mock('@/lib/chat/inbound-seen', () => ({
+  isRepeatedInbound: async (_source: string, _key: string, memoryRepeat: () => boolean) => memoryRepeat(),
+  admitInbound: async (_source: string, _key: string, memoryRepeat: () => boolean) => (memoryRepeat() ? 'repeat' : 'unknown'),
+  markInboundDone: async () => undefined,
+}));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: m.pool } }));
-vi.mock('@/lib/kuzmich/core', () => ({ processMessage: m.processMessage, cleanupPending: vi.fn() }));
+vi.mock('@/lib/kuzmich/core', () => ({ hasLiveBookingFlow: vi.fn(async () => false), processMessage: m.processMessage, cleanupPending: vi.fn() }));
 vi.mock('@/lib/kuzmich/operator-chat', () => ({
   PARTNER_EMAIL_BIND_CLOSED: 'привязка по почте закрыта',
   findPartnerByChat: m.findPartner,
@@ -76,6 +87,8 @@ vi.mock('@/lib/auth/max-login', () => ({
 }));
 vi.mock('@/lib/partners/bind-channel', () => ({ handlePartnerStart: m.partnerStart }));
 vi.mock('@/lib/operators/member-channel', () => ({ handleMemberStart: m.memberStart }));
+// MAX администратора (23.10): ссылка `adm_` и опознание на каждом сообщении.
+vi.mock('@/lib/max/admin-link', () => ({ handleAdminStart: m.adminStart, findMaxAdmin: m.findAdmin }));
 vi.mock('@/lib/seat-requests/service', () => ({
   bindTouristChat: m.bindTourist, requestBelongsToMaxChat: m.seatMine, answerSeatRequest: m.seatAnswer,
 }));
@@ -86,8 +99,18 @@ vi.mock('@/lib/leads/status-action', async (importOriginal) => ({
 vi.mock('@/lib/services/operators/lead-processor.service', () => ({ leadProcessor: { process: m.leadProcess } }));
 vi.mock('@/lib/notifications/lead-notify', () => ({ notifyOperatorProposal: m.notifyProposal }));
 vi.mock('@/lib/leads/proposal-delivery', () => ({ sendProposalToClient: m.sendProposal }));
+// Бронь своего тура кнопкой (гид, 29.10): вопрос `bk:` и «Да» / «Не надо» `oc:`.
+vi.mock('@/lib/bookings/chat-owner-action', () => ({
+  handleOwnerPress: m.ownerPress,
+  captureOwnerReason: vi.fn(async () => null),
+  awaitsOwnerReason: vi.fn(async () => false),
+}));
+// «Выполнено» под напоминанием о задаче (29.10): `tk:d:`.
+vi.mock('@/lib/crm/chat-task-action', () => ({ handleTaskPress: m.taskPress }));
 
 const max = await import('@/app/api/max/kuzmich/route');
+// Тесты шлют одни и те же mid: повтор сообщения отсекается (25.10), память — заново на тест.
+const { clearMaxMessageDedup } = await import('@/lib/max/update-dedup');
 
 const KEY = 'test-webhook-key-22-10';
 const OPERATOR_CHAT = 555;
@@ -105,10 +128,12 @@ const post = (url: string, body: unknown, headers?: Record<string, string>) =>
 /** Ключа подписки нет: заверенным не бывает ничего, вопросы — из любого источника. */
 const keyless = (): void => { vi.stubEnv('MAX_WEBHOOK_SECRET', ''); };
 
+/** У каждого нажатия MAX свой callback_id; повтор того же номера отсекается (#3433). */
+let callbackSeq = 0;
 const press = (payload: string, chatId: number | null = OPERATOR_CHAT, userId = OPERATOR_CHAT) => ({
   update_type: 'message_callback',
   timestamp: 1,
-  callback: { timestamp: 1, callback_id: 'cb-1', payload, user: { user_id: userId, name: 'Оператор' } },
+  callback: { timestamp: 1, callback_id: `cb-${++callbackSeq}`, payload, user: { user_id: userId, name: 'Оператор' } },
   ...(chatId === null ? {} : { message: { recipient: { chat_id: chatId, chat_type: 'chat' }, body: { mid: 'm', seq: 1, text: 'x' } } }),
 });
 
@@ -116,13 +141,15 @@ const started = (payload: string) => ({
   update_type: 'bot_started', timestamp: 1, chat_id: 77, payload, user: { user_id: 77, name: 'Анна' },
 });
 
+/** Каждое сообщение — своё: одинаковый mid отсёкся бы как повтор доставки. */
+let midSeq = 0;
 const message = (text: string, attachments: unknown[] = []) => ({
   update_type: 'message_created',
   timestamp: 1,
   message: {
     sender: { user_id: 77, name: 'Анна' },
     recipient: { chat_id: 77, chat_type: 'dialog' },
-    body: { mid: 'm', seq: 1, text, attachments },
+    body: { mid: `m-${++midSeq}`, seq: 1, text, attachments },
   },
 });
 
@@ -132,9 +159,9 @@ const repliesTo = (chatId: number) =>
 
 /** Обработчики действий — ни один не должен быть вызван на незаверенном. */
 const ACTION_HANDLERS = [
-  m.seatMine, m.seatAnswer, m.applyLead, m.leadProcess, m.notifyProposal, m.sendProposal,
+  m.seatMine, m.seatAnswer, m.applyLead, m.leadProcess, m.notifyProposal, m.sendProposal, m.ownerPress, m.taskPress,
   m.login, m.loginConfirm, m.loginReject,
-  m.partnerStart, m.memberStart, m.bindTourist, m.createLead, m.partnerMessage,
+  m.partnerStart, m.memberStart, m.adminStart, m.findAdmin, m.bindTourist, m.createLead, m.partnerMessage,
 ];
 
 function expectNothingChanged(): void {
@@ -145,7 +172,23 @@ function expectNothingChanged(): void {
 
 let errorLog: ReturnType<typeof vi.spyOn>;
 
+/**
+ * С 21.11 (проверка по посту Reddit) без MAX_WEBHOOK_SECRET вебхук — fail-closed:
+ * ни ответа, ни записи, ни хода модели, только строка в логе, что задать.
+ * Прежде бот без ключа отвечал на вопросы из любого источника.
+ */
+function expectFailClosed(): void {
+  expectNothingChanged();
+  expect(m.maxSend).not.toHaveBeenCalled();
+  expect(m.maxSendUser).not.toHaveBeenCalled();
+  expect(m.answerCb).not.toHaveBeenCalled();
+  expect(m.processMessage).not.toHaveBeenCalled();
+  expect(errorLog.mock.calls.some((c) => String(c[0]).includes('MAX_WEBHOOK_SECRET не задан'))).toBe(true);
+}
+
+
 beforeEach(() => {
+  clearMaxMessageDedup();
   for (const f of Object.values(m)) f.mockReset();
   m.maxSend.mockResolvedValue({});
   m.answerCb.mockResolvedValue({});
@@ -161,8 +204,12 @@ beforeEach(() => {
   m.loginReject.mockResolvedValue(true);
   m.partnerStart.mockResolvedValue(true);
   m.memberStart.mockResolvedValue(true);
+  m.adminStart.mockImplementation(async (arg: string) => arg.startsWith('adm_'));
+  m.findAdmin.mockResolvedValue({ outcome: 'none' });
   m.bindTourist.mockResolvedValue({ ok: true, notified: false });
   m.createLead.mockResolvedValue('lead-id-1');
+  m.ownerPress.mockResolvedValue({ text: 'Подтвердить бронь №7001?', buttons: [] });
+  m.taskPress.mockResolvedValue('Задача «Перезвонить» отмечена выполненной.');
   vi.stubEnv('MAX_BOT_TOKEN', 'test-token');
   vi.stubEnv('MAX_WEBHOOK_SECRET', KEY);
   vi.stubEnv('MAX_OPERATOR_CHAT_ID', String(OPERATOR_CHAT));
@@ -172,7 +219,24 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 // ── Кнопки-действия ─────────────────────────────────────────────────────────
 
-const PRESSES: Array<{ payload: string; kind: 'seat' | 'lead' | 'login'; applied: () => unknown }> = [
+const OWNER_ACTION = '00000000-0000-4000-8000-000000000001';
+const PRESSES: Array<{ payload: string; kind: 'seat' | 'lead' | 'login' | 'owner' | 'task'; applied: () => unknown }> = [
+  // Бронь своего тура кнопкой: право (личный диалог, карточка, человек
+  // привязки, владение) решает lib/bookings/chat-owner-action; здесь — что
+  // туда доходит только заверенное нажатие, с чатом сообщения и нажавшим.
+  // Заявка своего тура кнопкой (`ld:`, шаг 7) — тот же вид нажатия.
+  ...[`bk:c:7001`, `bk:x:7001`, `ld:k:${LEAD}`, `ld:l:${LEAD}`, `oc:y:${OWNER_ACTION}`, `oc:x:${OWNER_ACTION}`].map((payload) => ({
+    payload, kind: 'owner' as const,
+    applied: () => expect(m.ownerPress).toHaveBeenCalledWith({
+      channel: 'max', chatId: OPERATOR_CHAT, privateChat: false, presserId: OPERATOR_CHAT, payload,
+    }),
+  })),
+  // «Выполнено» под напоминанием о задаче: личный диалог и партнёра чата
+  // проверяет lib/crm/chat-task-action; сюда доходит чат сообщения.
+  {
+    payload: `tk:d:${OWNER_ACTION}`, kind: 'task',
+    applied: () => expect(m.taskPress).toHaveBeenCalledWith({ chatId: OPERATOR_CHAT, privateChat: false, payload: `tk:d:${OWNER_ACTION}` }),
+  },
   { payload: `sr:y:${SEAT}`, kind: 'seat', applied: () => expect(m.seatAnswer).toHaveBeenCalledWith(SEAT, { kind: 'yes' }, 'max') },
   { payload: `sr:n:${SEAT}`, kind: 'seat', applied: () => expect(m.seatAnswer).toHaveBeenCalledWith(SEAT, { kind: 'no' }, 'max') },
   ...['lead_contacted', 'lead_qualified', 'lead_converted', 'lead_lost'].map((p) => ({
@@ -203,19 +267,13 @@ describe('кнопки-действия: только из заверенног�
       expect(m.answerCb).not.toHaveBeenCalled();
     });
 
-    it(`${name}: ключа нет — нажатие не засчитано, и бот это говорит, не утверждая исхода`, async () => {
+    it(`fail-closed без ключа (21.11), было: ${name}: ключа нет — нажатие не засчитано, и бот это говорит, не утверждая исхода`, async () => {
       keyless();
       for (const url of [...UNVERIFIED, VERIFIED]) {
-        m.maxSend.mockClear();
         const res = await post(url, press(payload));
         expect(await res.json()).toEqual({ ok: true });
-        expectNothingChanged();
-        expect(repliesTo(OPERATOR_CHAT)).toEqual([UNVERIFIED_PRESS_REPLY[kind]]);
       }
-      // «Не принят» — неправда, если настоящая копия того же нажатия прошла:
-      // текст говорит про это нажатие и где сделать то же самое.
-      expect(UNVERIFIED_PRESS_REPLY[kind]).toMatch(/^Это нажатие не засчитано/);
-      expect(UNVERIFIED_PRESS_REPLY[kind]).not.toMatch(/не принят|ничего не изменено|пришло от MAX/);
+      expectFailClosed();
     });
 
     it(`${name}: заверенное нажатие из чата сообщения применяется`, async () => {
@@ -249,6 +307,12 @@ describe('кнопки-действия: только из заверенног�
     expect(repliesTo(9_000)).toEqual(['Действие по лиду доступно только в рабочем чате.']);
   });
 
+  it('лид: заявку отменил клиент — рабочему чату сказано именно это, а не «сбой» и не «не найден» (1427)', async () => {
+    m.applyLead.mockResolvedValue({ outcome: 'cancelled_by_client' });
+    await post(VERIFIED, press(`lead_contacted:${LEAD}`));
+    expect(repliesTo(OPERATOR_CHAT)).toEqual([`Заявку отменил клиент — статус не изменён.\n<code>${LEAD}</code>`]);
+  });
+
   it('места: заверенное нажатие из чужого чата не применяется', async () => {
     m.seatMine.mockResolvedValue(false);
     await post(VERIFIED, press(`sr:y:${SEAT}`, 9_000));
@@ -256,15 +320,36 @@ describe('кнопки-действия: только из заверенног�
     expect(m.seatAnswer).not.toHaveBeenCalled();
   });
 
-  it('без ключа в окружении не заверено ничего, даже адрес с ?s=', async () => {
+  it('fail-closed без ключа (21.11), было: без ключа в окружении не заверено ничего, даже адрес с ?s=', async () => {
     keyless();
-    await post(VERIFIED, press(`lead_lost:${LEAD}`));
-    expectNothingChanged();
-    expect(repliesTo(OPERATOR_CHAT)).toEqual([UNVERIFIED_PRESS_REPLY.lead]);
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, press(`lead_lost:${LEAD}`));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 });
 
 // ── Запрос без ключа при заданном ключе ─────────────────────────────────────
+
+describe('повтор нажатия (#3433): тот же callback_id исполняется один раз', () => {
+  const PAYLOAD = `oc:y:${OWNER_ACTION}`;
+  const same = (body: ReturnType<typeof press>) => ({ ...body, callback: { ...body.callback, callback_id: 'cb-repeat' } });
+
+  it('заверенное нажатие, доставленное дважды, — одно действие', async () => {
+    await post(VERIFIED, same(press(PAYLOAD)));
+    await post(VERIFIED, same(press(PAYLOAD)));
+    expect(m.ownerPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('незаверенный запрос с тем же callback_id не отсекает настоящее нажатие', async () => {
+    keyless();
+    await post(UNVERIFIED[0], { ...press(PAYLOAD), callback: { ...press(PAYLOAD).callback, callback_id: 'cb-forged' } });
+    vi.stubEnv('MAX_WEBHOOK_SECRET', KEY);
+    await post(VERIFIED, { ...press(PAYLOAD), callback: { ...press(PAYLOAD).callback, callback_id: 'cb-forged' } });
+    expect(m.ownerPress).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('ключ задан: запрос без него не обрабатывается вовсе', () => {
   const ALL_KINDS: Array<[string, unknown]> = [
@@ -323,23 +408,25 @@ describe('ключ задан: запрос без него не обрабат�
 
 // ── Ссылки старта ───────────────────────────────────────────────────────────
 
-const STARTS: Array<{ payload: string; kind: 'login' | 'link'; applied: () => unknown }> = [
+const STARTS: Array<{ payload: string; kind: 'login' | 'link' | 'admin'; applied: () => unknown }> = [
   { payload: 'login-abcdefgh12345678', kind: 'login', applied: () => expect(m.login).toHaveBeenCalledTimes(1) },
   { payload: `sr_${'a'.repeat(32)}`, kind: 'link', applied: () => expect(m.bindTourist).toHaveBeenCalledWith('a'.repeat(32), 'max', 77) },
-  { payload: 'op_signed-token', kind: 'link', applied: () => expect(m.partnerStart).toHaveBeenCalledWith('op_signed-token', 'max', 77, expect.any(Function)) },
+  { payload: 'op_signed-token', kind: 'link', applied: () => expect(m.partnerStart).toHaveBeenCalledWith('op_signed-token', 'max', 77, expect.any(Function), 77) },
   { payload: 'om_signed-token', kind: 'link', applied: () => expect(m.memberStart).toHaveBeenCalledWith('om_signed-token', 'max', 77, expect.any(Function)) },
+  { payload: `adm_${'b'.repeat(32)}`, kind: 'admin', applied: () => expect(m.adminStart).toHaveBeenCalledWith(`adm_${'b'.repeat(32)}`, 77, expect.any(Function)) },
 ];
 
 describe('ссылки старта: вход и подключение чата — только из заверенного апдейта', () => {
   for (const { payload, kind, applied } of STARTS) {
     const name = payload.slice(0, 3);
 
-    it(`${name}: ключа нет — ссылка ничего не подключает и называет это, а не здоровается`, async () => {
+    it(`fail-closed без ключа (21.11), было: ${name}: ключа нет — ссылка ничего не подключает и называет это, а не здоровается`, async () => {
       keyless();
-      await post(UNVERIFIED[0]!, started(payload));
-      expectNothingChanged();
-      expect(m.processMessage).not.toHaveBeenCalled();
-      expect(repliesTo(77)).toEqual([UNVERIFIED_START_REPLY[kind]]);
+      for (const url of [...UNVERIFIED, VERIFIED]) {
+        const res = await post(url, started(payload));
+        expect(await res.json()).toEqual({ ok: true });
+      }
+      expectFailClosed();
     });
 
     it(`${name}: заверенная ссылка применяется`, async () => {
@@ -350,10 +437,46 @@ describe('ссылки старта: вход и подключение чата
     });
   }
 
-  it('ключа нет — обычный /start без ссылки здоровается из любого источника', async () => {
+  it('заверенное сообщение «/start op_» и голое «op_» привязывают тот же чат, что payload', async () => {
+    for (const text of ['/start op_signed-token', 'op_signed-token']) {
+      m.partnerStart.mockClear();
+      m.processMessage.mockClear();
+      m.maxSend.mockClear();
+      await post(VERIFIED, message(text));
+      expect(m.partnerStart).toHaveBeenCalledWith('op_signed-token', 'max', 77, expect.any(Function), 77);
+      expect(m.processMessage).not.toHaveBeenCalled();
+      const reply = m.partnerStart.mock.calls[0]?.[3] as (t: string) => Promise<void>;
+      await reply('Вы подключены как туроператор.');
+      expect(repliesTo(77).join('\n')).toContain('Вы подключены как туроператор.');
+    }
+  });
+
+  it('fail-closed без ключа (21.11), было: незаверенное сообщение op_ чат не назначает и не здоровается', async () => {
     keyless();
-    await post(UNVERIFIED[0]!, started(''));
-    expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({ text: '/start', verifiedOrigin: false }));
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, message('op_signed-token'));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
+  });
+
+  it('op_ внутри фразы и код в группе привязку не начинают', async () => {
+    await post(VERIFIED, message('хочу на тур, код op_signed-token'));
+    expect(m.partnerStart).not.toHaveBeenCalled();
+    m.partnerStart.mockClear();
+    const grouped = message('op_signed-token');
+    grouped.message.recipient.chat_type = 'chat';
+    await post(VERIFIED, grouped);
+    expect(m.partnerStart).not.toHaveBeenCalled();
+  });
+
+  it('fail-closed без ключа (21.11), было: ключа нет — обычный /start без ссылки здоровается из любого источника', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, started(''));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 });
 
@@ -362,11 +485,13 @@ describe('ссылки старта: вход и подключение чата
 const CONTACT = { type: 'contact', payload: { vcf_info: 'BEGIN:VCARD\nTEL:+79140000000\nEND:VCARD', tam_info: { user_id: 77, name: 'Анна' } } };
 
 describe('присланный номер: заявка — только из заверенного апдейта', () => {
-  it('ключа нет — заявки из номера нет, бот говорит, что номер не засчитан', async () => {
+  it('fail-closed без ключа (21.11), было: ключа нет — заявки из номера нет, бот говорит, что номер не засчитан', async () => {
     keyless();
-    await post(UNVERIFIED[0]!, message('', [CONTACT]));
-    expectNothingChanged();
-    expect(repliesTo(77)).toEqual([UNVERIFIED_CHAT_REPLY.contact]);
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, message('', [CONTACT]));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 
   it('заверенный номер — заявка создана, человеку «номер получен»', async () => {
@@ -397,13 +522,14 @@ describe('присланный номер: заявка — только из з
 describe('чат партнёра: помощник кабинета — только из заверенного апдейта', () => {
   const partner = { partnerId: 'p1', partnerName: 'Оператор', category: 'operator', crmCategory: 'operator', userId: 'u1' };
 
-  it('ключа нет — помощник кабинета не запущен, бот говорит, что сообщение не передано', async () => {
+  it('fail-closed без ключа (21.11), было: ключа нет — помощник кабинета не запущен, бот говорит, что сообщение не передано', async () => {
     keyless();
     m.findPartner.mockResolvedValue({ outcome: 'found', partner });
-    await post(UNVERIFIED[0]!, message('запиши касание с Иваном'));
-    expectNothingChanged();
-    expect(m.processMessage).not.toHaveBeenCalled();
-    expect(repliesTo(77)).toEqual([UNVERIFIED_CHAT_REPLY.partner]);
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, message('запиши касание с Иваном'));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 
   it('заверенное — помощник кабинета запущен', async () => {
@@ -411,33 +537,73 @@ describe('чат партнёра: помощник кабинета — тол�
     await post(VERIFIED, message('запиши касание с Иваном'));
     expect(m.partnerMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: 77, partner }));
   });
-});
 
-describe('ключа нет: вопросы Кузьмичу и кнопки тем — из любого источника, по одному', () => {
-  beforeEach(keyless);
-
-  it('вопрос туриста доходит до Кузьмича с флагом «не заверено»', async () => {
-    await post(UNVERIFIED[0]!, message('Когда идти на Авачинский?'));
+  it('просьба туриста в привязанном чате идёт Кузьмичу туриста, не помощнику CRM', async () => {
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner });
+    await post(VERIFIED, message('найди мне в аренду автомобиль'));
+    expect(m.partnerMessage).not.toHaveBeenCalled();
     expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({
-      chatId: 77, text: 'Когда идти на Авачинский?', verifiedOrigin: false,
+      chatId: 77, text: 'найди мне в аренду автомобиль', mode: 'max', verifiedOrigin: true,
     }));
   });
 
-  it('один апдейт массивом — обработан', async () => {
-    await post(UNVERIFIED[0]!, [message('Когда идти на Авачинский?')]);
-    expect(m.processMessage).toHaveBeenCalledTimes(1);
+  it('fail-closed без ключа (21.11), было: незаверенная просьба туриста в привязанном чате — Кузьмич, без помощника CRM', async () => {
+    keyless();
+    m.findPartner.mockResolvedValue({ outcome: 'found', partner });
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, message('найди мне в аренду автомобиль'));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
+  });
+});
+
+describe('ключа нет (с 21.11 fail-closed): ни вопросов Кузьмичу, ни кнопок тем', () => {
+  beforeEach(keyless);
+
+  it('fail-closed без ключа (21.11), было: вопрос туриста доходит до Кузьмича с флагом «не заверено»', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, message('Когда идти на Авачинский?'));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 
-  it('пачка из нескольких апдейтов — не обработана ни одна, в логе число', async () => {
-    await post(UNVERIFIED[0]!, Array.from({ length: 50 }, () => message('Какие туры?')));
-    expect(m.processMessage).not.toHaveBeenCalled();
-    expect(m.maxSend).not.toHaveBeenCalled();
-    expect(errorLog.mock.calls.some((c) => String(c[0]).includes('пачка из 50 апдейтов'))).toBe(true);
+  it('fail-closed без ключа (21.11), было: один апдейт массивом — обработан', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, [message('Когда идти на Авачинский?')]);
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 
-  it('кнопка темы отвечает в чат сообщения', async () => {
-    await post(UNVERIFIED[0]!, press('topic_volcanoes', 77, 77));
-    expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: 77, text: 'Вулканы Камчатки', verifiedOrigin: false }));
+  it('fail-closed без ключа (21.11), было: пачка из нескольких апдейтов — не обработана ни одна, в логе число', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, Array.from({ length: 50 }, () => message('Какие туры?')));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
+  });
+
+  it('fail-closed без ключа (21.11), было: кнопка темы отвечает в чат сообщения', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, press('topic_volcanoes', 77, 77));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
+  });
+
+  it('fail-closed без ключа (21.11), было: «Регистрация в МЧС» (10.11) — готовый текст со сроком и ссылками, модель не зовётся', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, press('mchs_info', 77, 77));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 
   it('кнопка темы без сообщения — адресат только чат сообщения, user_id вторым полем не служит', async () => {
@@ -448,20 +614,26 @@ describe('ключа нет: вопросы Кузьмичу и кнопки т�
     expect(m.maxSend).not.toHaveBeenCalled();
   });
 
-  it('ответ Кузьмича про тур — без кнопки «Оформить заявку»: номер и бронь в чате закрыты', async () => {
-    m.processMessage.mockImplementation(async (o: { chatId: number; reply: (id: number, t: string) => Promise<void> }) => {
-      await o.reply(o.chatId, 'Есть тур на Авачинский вулкан, программа на день.');
-    });
-    await post(UNVERIFIED[0]!, message('Какие туры на вулкан?'));
-    await post(UNVERIFIED[0]!, press('topic_tour', 77, 77));
-    const said = repliesTo(77);
-    expect(said.filter((t) => t.includes('Авачинский'))).toHaveLength(2);
-    expect(said).not.toContain('Хотите оформить заявку?');
+  it('fail-closed без ключа (21.11), было: ответ Кузьмича про тур — без кнопки «Оформить заявку»: номер и бронь в чате закрыты', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, message('Какие туры на вулкан?'));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, press('topic_tour', 77, 77));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 
-  it('«Оформить заявку» со старой клавиатуры — сразу «не оформляю, на сайте», номер не просим', async () => {
-    await post(UNVERIFIED[0]!, press('book_now', 77, 77));
-    expect(repliesTo(77)).toEqual([UNVERIFIED_CHAT_REPLY.booking]);
+  it('fail-closed без ключа (21.11), было: «Оформить заявку» со старой клавиатуры — сразу «не оформляю, на сайте», номер не просим', async () => {
+    keyless();
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, press('book_now', 77, 77));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 
   it('кнопка темы из группы (отрицательный чат) — мимо, как сообщения', async () => {
@@ -470,8 +642,8 @@ describe('ключа нет: вопросы Кузьмичу и кнопки т�
   });
 });
 
-describe('заверенное — «Оформить заявку» предлагается и ведёт к номеру', () => {
-  it('ответ про тур — кнопка есть; book_now — просьба номера', async () => {
+describe('заверенное — «Оформить заявку» предлагается и ведёт в заявку в чате', () => {
+  it('ответ про тур — кнопка есть; book_now — заявка в чате, как на сайте', async () => {
     m.processMessage.mockImplementation(async (o: { chatId: number; reply: (id: number, t: string) => Promise<void> }) => {
       await o.reply(o.chatId, 'Есть тур на Авачинский вулкан, программа на день.');
     });
@@ -479,7 +651,8 @@ describe('заверенное — «Оформить заявку» предл�
     expect(repliesTo(77)).toContain('Хотите оформить заявку?');
     m.maxSend.mockClear();
     await post(VERIFIED, press('book_now', 77, 77));
-    expect(repliesTo(77).join('\n')).toContain('Поделитесь номером');
+    expect(m.processMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'Хочу оформить заявку на тур', verifiedOrigin: true }));
+    expect(repliesTo(77).join('\n')).not.toContain('Поделитесь номером');
   });
 });
 
@@ -496,12 +669,13 @@ describe('тексты отказа без ключа: не зовут повт�
     });
   }
 
-  it('ссылка входа без ключа — ответ говорит, что вход через MAX недоступен, и куда идти', async () => {
+  it('fail-closed без ключа (21.11), было: ссылка входа без ключа — ответ говорит, что вход через MAX недоступен, и куда идти', async () => {
     keyless();
-    await post(UNVERIFIED[0]!, started('login-abcdefgh12345678'));
-    const [said] = repliesTo(77);
-    expect(said).toContain('Вход через MAX сейчас недоступен');
-    expect(said).toContain('другим способом');
+    for (const url of [...UNVERIFIED, VERIFIED]) {
+      const res = await post(url, started('login-abcdefgh12345678'));
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    expectFailClosed();
   });
 });
 

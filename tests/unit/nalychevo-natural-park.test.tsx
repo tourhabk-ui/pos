@@ -304,7 +304,9 @@ describe('справочник парков', () => {
     expect(document.body.textContent).toMatch(/Офис: город Елизово, улица Завойко, 33/);
     expect(document.body.textContent).toMatch(/пн–сб 9:00–18:00, вс 9:00–16:00, перерыв 13:00–14:00/);
     expect(screen.getByRole('link', { name: 'visit@park-vulcany.ru' }).getAttribute('href')).toBe('mailto:visit@park-vulcany.ru');
-    expect(screen.getByRole('link', { name: /Госуслуги 41/ }).getAttribute('href')).toBe('https://gosuslugi41.ru/pgu/volcano_info.htm');
+    expect(screen.getByText(/Госуслуги 41/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Госуслуги 41/ })).toBeNull();
+    expect(document.body.innerHTML).not.toContain('volcano_info.htm');
     expect(document.body.textContent).toMatch(/территория Авачинского перевала — зона свободного посещения/);
     expect(descriptionVoice(park.description ?? '').voice).toBe('plain');
   });
@@ -350,7 +352,7 @@ describe('снимки 1248 — свои и партнёрские', () => {
       const src = origin[k];
       expect(tourPhotos, src).toContain(`/images/mestechko/${src}`);
       const a = readFileSync(join(ROOT, uploaded.get(k)!));
-      const b = readFileSync(join(ROOT, 'public/images/mestechko', src));
+      const b = readFileSync(join(ROOT, 'media/s3/photos/mestechko', src));
       expect(a.equals(b), k).toBe(true);
     }
   });
@@ -423,7 +425,8 @@ describe('статья «Природный парк „Налычево“»', 
 
   it('страница: заголовок, лента дат, переходы', async () => {
     render(await ChronicleArticlePage({ params: Promise.resolve({ slug: SLUG }) }));
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Природный парк «Налычево»');
+    // H1 летописи объекта с парком — с хвостом (Сыщик 21.11, T4).
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Природный парк «Налычево»: история и летопись');
     const img = screen.getByRole('img', { name: article.hero!.alt });
     expect(img.getAttribute('src')).toContain('/api/images/s3/photos/nalychevo/vladelec-koryakskaya-sopka-vecherom.jpg');
     const figure = img.closest('figure')!;

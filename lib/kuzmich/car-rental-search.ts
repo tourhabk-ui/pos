@@ -12,10 +12,12 @@
  * сказано, это факт витрины; не смог прочитать — «не смог проверить», без
  * «проката нет».
  *
- * Чего на платформе не записано — минимальный срок, что входит в цену,
- * требования к водителю, цена водителя «по желанию» — не выдумывается:
- * ответ говорит «уточняется у прокатчика». Телефон прокатчика в ответ НЕ
- * кладётся (pd-guard: модели зарубежные) — только ссылка на его страницу.
+ * Чего на платформе не записано — минимальный срок и что входит в цену —
+ * не выдумывается: ответ говорит «уточняется у прокатчика». Водитель в
+ * прайсе записан у каждой машины («без водителя» или «по желанию, цена
+ * отдельно»); второй фразой «не сказано» его не оспаривают. Телефон
+ * прокатчика в ответ НЕ кладётся (pd-guard: модели зарубежные) — только
+ * ссылка на его страницу.
  *
  * Инструмента заявки на прокат у агента нет: заявка — формой на странице
  * прокатчика, подтверждает менеджер Ведара. Обещать request_* здесь значило
@@ -29,6 +31,7 @@ import {
 } from '@/lib/rental/rental-format';
 import { getPublicBaseUrl } from '@/lib/config';
 import { RENTAL_MAX_DAYS, rentalDays } from '@/lib/rental/rental-request';
+import { RENTAL_SITE_PAUSE, rentalOnSite, rentalPauseForTourist } from '@/lib/rental/site-pause';
 
 export interface CarRentalSearchArgs {
   /** Слово о машине из вопроса: вид, модель или «с водителем». */
@@ -78,6 +81,13 @@ export function searchDays(from?: string, to?: string): number | null {
 
 export interface CarRentalSearchOpts {
   surface?: 'chat' | 'mcp';
+  /**
+   * Спрашивает внешний агент по A2A свободным текстом. Его ответ — как у MCP:
+   * пауза проката на сайте (lib/rental/site-pause) агентов не касается.
+   */
+  agent?: boolean;
+  /** Момент для паузы; по умолчанию — сейчас. */
+  now?: Date;
 }
 
 /** Деньги в тексте для модели — «7000 руб», как в search_transfers; без неразрывных пробелов. */
@@ -141,8 +151,11 @@ function latinOf(word: string): string {
   return BRAND_SPELLINGS[word] ?? cyrillicToLatin(word);
 }
 
-/** Строка машины: «Suzuki Jimny — внедорожник, 4 места, автомат, 4WD, 105 л.с.: 7000 руб за сутки, залог 15000 руб, без водителя». */
-function offerLine(o: RentalOffer, days: number | null = null): string {
+/**
+ * Строка машины. Цена — за сутки, как в прайсе.
+ * Сумму «за N суток» не считаем: произведение суток на цену — оценка, не строка прайса.
+ */
+function offerLine(o: RentalOffer): string {
   const facts = [bodyKindWord(o.bodyKind)];
   if (o.seats !== null) facts.push(seatsWords(o.seats));
   if (o.transmission) facts.push(transmissionWord(o.transmission));
@@ -151,7 +164,6 @@ function offerLine(o: RentalOffer, days: number | null = null): string {
   const price = `${o.priceIsFrom ? 'от ' : ''}${rub(o.priceRubPerDay)} за сутки`;
   const money = [price];
   if (o.depositRub !== null) money.push(`залог ${rub(o.depositRub)}`);
-  if (days !== null) money.push(`за ${days} сут. по прайсу ${o.priceIsFrom ? 'от ' : ''}${rub(o.priceRubPerDay * days)}`);
   money.push(o.driver === 'optional' ? 'водитель по желанию, цена отдельно' : 'без водителя');
   return `${o.title} — ${facts.join(', ')}: ${money.join(', ')}`;
 }
@@ -182,7 +194,7 @@ export function rentalAnswer(
     const shown = hit.length > 0 ? hit : c.offers;
     const label = needle || (filters.type ? bodyKindWord(filters.type) : '');
     const miss = filtered && hit.length === 0 ? `По запросу «${label}» в прайсе ничего нет; весь прайс: ` : '';
-    const lines = shown.map((o) => offerLine(o, days)).join('; ');
+    const lines = shown.map((o) => offerLine(o)).join('; ');
     return `${c.name}. ${miss}${lines}. Условия проката, заявка и связь — на странице прокатчика: ${base}${rentalPagePath(c.slug)}`;
   });
   // Инструмента заявки на прокат нет ни у Кузьмича, ни у внешнего агента:
@@ -190,14 +202,29 @@ export function rentalAnswer(
   // агенту это сказано словами, чтобы он не искал request_* по аналогии с
   // трансфером.
   const noRequestTool = opts.surface === 'mcp'
-    ? ' Инструмента заявки на прокат в MCP нет: заявка — формой на странице прокатчика, подтверждает менеджер Ведара, расчёт — напрямую с прокатчиком.'
+    ? ' Заявка на машину — create_car_rental_request (машина как в прайсе, даты, согласие человека) или формой на странице прокатчика; подтверждает менеджер Ведара, расчёт — напрямую с прокатчиком.'
     : ' Заявка — формой на странице прокатчика; инструмента заявки на прокат у агента нет.';
   const dates = days !== null
-    ? ` Даты ${filters.date_from} — ${filters.date_to}: ${days} сут.; занятость машин на эти даты платформа не ведёт — подтверждает прокатчик.`
+    ? ` Даты ${filters.date_from} — ${filters.date_to}: ${days} сут., календарные даты включительно (с первого дня по последний). Время подачи и возврата называет прокатчик. Занятость машин на эти даты платформа не ведёт — подтверждает прокатчик.`
     : '';
-  return `Прокат — машина без водителя, цена за сутки за машину; направление и дни задаёт арендатор.${dates} Что входит в цену, минимальный срок и требования к водителю на платформе не записаны — уточняются у прокатчика; расчёт напрямую с ним, через платформу не оплачивается.${noRequestTool}\n${blocks.join('\n')}`;
+  return `Прокат — машина без водителя, цена за сутки за машину; направление и дни задаёт арендатор.${dates} Что входит в цену и минимальный срок на платформе не записаны — уточняются у прокатчика; расчёт напрямую с ним, через платформу не оплачивается.${noRequestTool}\n${blocks.join('\n')}`;
 }
 
+/**
+ * Прокат на сайте на паузе (слово владельца 23.10), и показать в чате некого.
+ * Не «проката нет»: прокатчик есть, сайт его прячет до названного дня.
+ */
+export function rentalPausedAnswer(base: string, returnsOn: string = RENTAL_SITE_PAUSE.returnsOn): string {
+  return `${rentalPauseForTourist(returnsOn)} `
+    + 'Не спрашивай тип машины и даты, будто витрина открыта. Прокатчиков, машин и цен не называй и не говори, что проката нет. '
+    + `Машину с водителем целиком можно заказать у перевозчиков — search_transfers, витрина ${base}/transfers.`;
+}
+
+/**
+ * Чат Кузьмича (сайт, виджет, Telegram, MAX) — люди на сайте: прокатчик под
+ * паузой (lib/rental/site-pause) им не показывается. MCP и агент по A2A
+ * получают прайс целиком — так решил владелец 23.10.
+ */
 export async function searchCarRentalForKuzmich(args: CarRentalSearchArgs, opts: CarRentalSearchOpts = {}): Promise<string> {
   const base = getPublicBaseUrl();
   let companies: RentalCompany[] | null;
@@ -207,6 +234,12 @@ export async function searchCarRentalForKuzmich(args: CarRentalSearchArgs, opts:
     // Имя проверки и SQLSTATE — в лог; ПД здесь нет (прайс, не люди).
     console.error('[car-rental-search] прайс не прочитан', (err as { code?: string } | null)?.code ?? '', err instanceof Error ? err.message : err);
     companies = null;
+  }
+  const forAgents = opts.surface === 'mcp' || opts.agent === true;
+  if (companies !== null && !forAgents) {
+    const { shown, hidden } = rentalOnSite(companies, opts.now);
+    if (shown.length === 0 && hidden > 0) return rentalPausedAnswer(base);
+    companies = shown;
   }
   return rentalAnswer(companies, args.query, base, opts, { type: args.type, date_from: args.date_from, date_to: args.date_to });
 }

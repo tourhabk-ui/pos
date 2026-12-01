@@ -1,5 +1,6 @@
 // Kamchatour Hub Service Worker -- cache-first для офлайн-доступа
-// Кэш: статика + карточки мест /places/[id] + туры + API /api/places/[id]
+// Кэш: статика + карточки мест /places/[id], туров /catalog/tours/[id] и
+// маршрутов /routes/[id] + API /api/places/[id]
 // + тайлы OpenStreetMap — ТОЛЬКО те, что реально просмотрены онлайн
 // (массовая предзакачка региона/зумов отключена 28.08 — политика OSM
 // запрещает bulk download, см. комментарий у TILE_HOST ниже).
@@ -10,10 +11,11 @@
 // за всю историю. Деплой идёт на каждый пуш в main, с 02.09 их прошло 1301 —
 // столько наборов чанков успело осесть. Впредь копиться не даст эвикция статики
 // (evictOldStaticAssets ниже), а этот бамп разбирает уже накопленное.
-const CACHE_NAME = 'kamchatour-v32';
+const CACHE_NAME = 'kamchatour-v33';
 const MAX_PLACE_PAGES = 30; // последние 30 карточек мест — туристы просматривают маршрут заранее
 const MAX_TOUR_PAGES = 30;  // столько же карточек туров — иначе evictOldTourPages сравнивал с undefined и не чистил ничего
 const MAX_TRIP_PAGES = 10;  // планы поездок /trip/[token] — свой план + пара чужих по ссылкам
+const MAX_ROUTE_PAGES = 30; // карточки маршрутов — их смотрят дома и открывают на тропе
 const API_CACHE_NAME = 'kh-api-v1'; // отдельный кэш для API-ответов
 
 // ─── Tile cache constants ──────────────────────────────────────────────────
@@ -98,7 +100,8 @@ const CRITICAL_URLS = [
 const OPTIONAL_URLS = [
   // `/` переехал в FIELD_URLS (01.10): он снова стартовый экран.
   '/map',
-  '/offline',
+  // `/offline` переехал в FIELD_URLS (10.11): это запасной экран для ЛЮБОЙ
+  // страницы без копии, его промах — пустой ответ вместо 112 и номеров МЧС.
   '/offline/manage',
   // `/planning` переехал в FIELD_URLS выше (13.09): он стал стартовым экраном
   // приложения, а здесь лежал без повторов — сеть моргнула при установке, и
@@ -134,7 +137,63 @@ const FIELD_URLS = [
   // здесь стоит всего входа офлайн. Полевые адреса выше остаются — у кого
   // приложение стоит с прежним start_url, иконка просит их.
   '/',
+  // Запасной экран «Связи нет» (10.11): его отдают офлайн вместо любой
+  // страницы без копии. Без повторов он однажды не лёг — и вместо 112 и
+  // номеров МЧС человек получал пустой ответ браузера.
+  '/offline',
 ];
+
+// ─── Фоновые закачки — не больше трёх разом (19.11) ──────────────────────────
+//
+// Жалоба владельца 19.11: «на планшете не догружает главную и открывает только
+// SOS без связи». Перепись ошибок браузера за трое суток — восемь «Loading
+// chunk … failed (timeout)», все не с телефона и в одну минуту: файлы самой
+// страницы не дождались сети.
+//
+// Причина — прекэш. После каждой выкатки, через 4 с после загрузки, воркер
+// перекладывал ~15 страниц вместе с их файлами, и всё это — разом: страницы
+// через Promise.all, файлы каждой — тоже, и общий чанк качался столько раз,
+// сколько страниц на него ссылаются (проверка «уже лежит» шла до того, как
+// хоть одна закачка кончалась). Сотни запросов занимали соединения, а чанки
+// открытой страницы стояли за ними в очереди до таймаута webpack.
+//
+// Теперь фоновая закачка берёт место в очереди (не больше трёх разом), идёт с
+// низким приоритетом, а один адрес качается один раз — второй желающий ждёт
+// первого и берёт копию из памяти. Запросы самой страницы через эту очередь
+// не идут никогда.
+const BACKGROUND_FETCH_LIMIT = 3;
+let backgroundActive = 0;
+const backgroundWaiting = [];
+
+function backgroundAcquire() {
+  if (backgroundActive < BACKGROUND_FETCH_LIMIT) {
+    backgroundActive += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => backgroundWaiting.push(resolve));
+}
+
+function backgroundRelease() {
+  const next = backgroundWaiting.shift();
+  // Место передаётся следующему из рук в руки: счётчик не опускается, и
+  // новый желающий не проскочит мимо очереди.
+  if (next) next(); else backgroundActive -= 1;
+}
+
+/** Фоновая работа с сетью в очереди; место освобождается и при отказе. */
+async function inBackgroundSlot(work) {
+  await backgroundAcquire();
+  try {
+    return await work();
+  } finally {
+    backgroundRelease();
+  }
+}
+
+/** Фоновый запрос: свежая копия, не из HTTP-кэша, и уступает странице. */
+function backgroundFetch(url) {
+  return fetch(url, { cache: 'reload', priority: 'low' });
+}
 
 // Кэширует один URL, не бросая наверх. Для критичных — с повторами.
 // Причина переписывания (07.2026, фидбэк с Халактырского пляжа): раньше был
@@ -144,11 +203,159 @@ const FIELD_URLS = [
 async function cacheOne(cache, url, retries) {
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      // cache: 'reload' — не брать из HTTP-кэша, чтобы положить свежую версию
-      const res = await fetch(url, { cache: 'reload' });
-      if (res && res.ok) {
+      // Запрос и запись тела — в одном месте очереди: тело качается, пока
+      // идёт cache.put, и освобождать место до него — снова лавина.
+      const ok = await inBackgroundSlot(async () => {
+        const res = await backgroundFetch(url);
+        if (!res || !res.ok) return false;
         await cache.put(url, res.clone());
         return true;
+      });
+      if (ok) return true;
+    } catch { /* сеть моргнула — повторим */ }
+    if (attempt < retries) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+  }
+  return false;
+}
+
+/**
+ * Один файл — одна закачка. Файл, который уже качается для другой страницы,
+ * не запрашивается второй раз: дождавшись первой закачки, его копируют из
+ * памяти. Проверка и запись «качается» идут без единого await между ними —
+ * иначе два желающих успели бы разойтись по сети, как было.
+ */
+const assetsInFlight = new Map();
+
+function cacheAsset(cache, u, retries) {
+  const pending = assetsInFlight.get(u);
+  if (pending) {
+    return pending.then(async () => {
+      if (await cache.match(u)) return true;
+      const landed = await caches.match(u);
+      if (landed) { await cache.put(u, landed); return true; }
+      return false;
+    });
+  }
+  const job = (async () => {
+    if (await cache.match(u)) return true;
+    const elsewhere = await caches.match(u);
+    if (elsewhere) { await cache.put(u, elsewhere); return true; }
+    return cacheOne(cache, u, retries);
+  })().finally(() => assetsInFlight.delete(u));
+  assetsInFlight.set(u, job);
+  return job;
+}
+
+// Установка: критичные страницы (с ретраем) + опциональные (best-effort) +
+// тайлы (фоном). Установка НЕ падает целиком из-за одного ресурса.
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    // Страницы — вместе с их файлами (10.11, «ломается без сети»): см.
+    // cacheShellPage ниже. Прежде здесь клался один HTML.
+    await precacheShell();
+    await self.skipWaiting();
+  })());
+});
+
+// ─── Страница офлайн — это HTML И его файлы ─────────────────────────────────
+//
+// Жалоба владельца 10.11: «PWA ломается без сети». Прекэш клал в память только
+// HTML страниц (`/`, `/sos`, `/offline`, `/safety/offline`…), а их стили и
+// скрипты (`/_next/static/css|chunks/<хеш>`) — нет. Файлы попадали в кэш лишь
+// тогда, когда человек сам открывал страницу онлайн, и только той сборки,
+// которая была в тот момент. Сборка меняется на каждом пуше в main, а прекэш
+// обновлялся только при смене sw.js. Итог без сети: HTML есть, его файлов нет —
+// страница без стилей, кнопки не работают, роутер Next падает на ChunkLoadError
+// в «Application error» на белом фоне. Ровно на SOS и на экране «Связи нет».
+//
+// Поэтому:
+//   1. документ кладётся вместе с файлами, на которые он ссылается
+//      (pageAssetUrls) — в отдельный кэш SHELL_CACHE_NAME, который не трогает
+//      LRU статики: без него SOS зависел бы от того, сколько чанков человек
+//      успел пролистать;
+//   2. страница, открытая онлайн, дотягивает свои ленивые файлы (карта,
+//      просмотр фото), которые браузер ещё не просил (cacheIfOk);
+//   3. после выкатки новой сборки открытая страница просит воркер обновить
+//      прекэш (сообщение REFRESH_SHELL, components/PWA/ServiceWorkerRegistrar):
+//      свежий HTML и его файлы, старые файлы прекэша убираются.
+const SHELL_CACHE_NAME = 'kh-shell-v1';
+
+/** Документы прекэша: всё из трёх списков, что не файл с расширением. */
+function shellPagePaths() {
+  return [...CRITICAL_URLS, ...FIELD_URLS, ...OPTIONAL_URLS]
+    .filter((u) => !/\.[a-z0-9]+$/i.test(new URL(u, self.location.origin).pathname));
+}
+
+function isShellPage(url) {
+  const u = new URL(url);
+  const pathAndQuery = u.pathname + u.search;
+  return shellPagePaths().includes(pathAndQuery);
+}
+
+/**
+ * Файлы сборки, на которые ссылается HTML страницы: теги <script>/<link> и
+ * пути чанков в данных RSC (`static/chunks/...js` без префикса — их грузит
+ * роутер при гидратации клиентских компонентов). Потолок — страховка от
+ * мусорной разметки, а не норма: страница Next ссылается на 20–50 файлов.
+ */
+const PAGE_ASSET_RE = /(?:\/_next\/)?static\/(?:chunks|css|media)\/[A-Za-z0-9_\-.~%\[\]@/]+?\.(?:js|css|woff2?)(?![A-Za-z0-9])/g;
+const MAX_PAGE_ASSETS = 120;
+
+function pageAssetUrls(html) {
+  const found = new Set();
+  for (const m of String(html).matchAll(PAGE_ASSET_RE)) {
+    const path = m[0].startsWith('/_next/') ? m[0] : `/_next/${m[0]}`;
+    found.add(path);
+    if (found.size >= MAX_PAGE_ASSETS) break;
+  }
+  return [...found];
+}
+
+function isHtml(response) {
+  return (response.headers.get('Content-Type') || '').includes('text/html');
+}
+
+/**
+ * Кладёт файлы страницы в `cache`. Уже лежащие где угодно не качаются заново.
+ * Возвращает число файлов, которые не легли: страница без них офлайн не
+ * поднимется, и вызывающий решает, считать ли это провалом.
+ */
+async function cachePageAssets(cache, html, retries) {
+  const urls = pageAssetUrls(html);
+  const results = await Promise.allSettled(urls.map((u) => cacheAsset(cache, u, retries)));
+  return results.filter((r) => r.status !== 'fulfilled' || r.value !== true).length;
+}
+
+/**
+ * Документ прекэша вместе с файлами. HTML ложится в CACHE_NAME (там его ищут
+ * ветки навигации), файлы — в SHELL_CACHE_NAME. Документ кладётся ПОСЛЕ
+ * файлов: иначе обрыв посередине оставил бы новый HTML со старыми файлами —
+ * ту самую поломку, которую мы чиним. true — легло всё.
+ */
+async function cacheShellPage(url, retries) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      // Документ — в очереди фоновых закачек; его файлы ниже встают в неё
+      // каждый сам, уже после того, как место документа освободилось.
+      const got = await inBackgroundSlot(async () => {
+        const r = await backgroundFetch(url);
+        if (!r || !r.ok) return null;
+        return { res: r, html: isHtml(r) ? await r.clone().text() : null };
+      });
+      if (got) {
+        const { res, html } = got;
+        const [main, shell] = await Promise.all([caches.open(CACHE_NAME), caches.open(SHELL_CACHE_NAME)]);
+        if (html === null) {
+          await main.put(url, res.clone());
+          return true;
+        }
+        const missed = await cachePageAssets(shell, html, retries);
+        if (missed > 0) {
+          // Есть прежняя копия — оставляем её: она хотя бы целая.
+          if (await main.match(url)) return false;
+        }
+        await main.put(url, res.clone());
+        return missed === 0;
       }
     } catch { /* сеть моргнула — повторим */ }
     if (attempt < retries) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
@@ -156,21 +363,145 @@ async function cacheOne(cache, url, retries) {
   return false;
 }
 
-// Установка: критичные страницы (с ретраем) + опциональные (best-effort) +
-// тайлы (фоном). Установка НЕ падает целиком из-за одного ресурса.
-self.addEventListener('install', (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    // Критичные — 2 повтора каждый, независимо друг от друга
-    await Promise.allSettled(CRITICAL_URLS.map((u) => cacheOne(cache, u, 2)));
-    // Опциональные — без повторов, тихо
-    await Promise.allSettled(FIELD_URLS.map((u) => cacheOne(cache, u, 2)));
-    await Promise.allSettled(OPTIONAL_URLS.map((u) => cacheOne(cache, u, 0)));
-    await self.skipWaiting();
-  })());
-});
+/**
+ * Весь прекэш: критичные и полевые — с повторами, опциональные — одной
+ * попыткой. Возвращает, сколько адресов не легло целиком.
+ */
+async function precacheShell() {
+  const results = await Promise.all([
+    ...CRITICAL_URLS.map((u) => cacheShellPage(u, 2)),
+    ...FIELD_URLS.map((u) => cacheShellPage(u, 2)),
+    ...OPTIONAL_URLS.map((u) => cacheShellPage(u, 0)),
+  ]);
+  return results.filter((ok) => !ok).length;
+}
+
+/**
+ * Убирает из SHELL_CACHE_NAME файлы прошлых сборок: держим только то, на что
+ * ссылаются документы прекэша, лежащие сейчас в CACHE_NAME.
+ */
+async function pruneShellAssets() {
+  const [main, shell] = await Promise.all([caches.open(CACHE_NAME), caches.open(SHELL_CACHE_NAME)]);
+  const keep = new Set();
+  for (const path of shellPagePaths()) {
+    const doc = await main.match(path);
+    if (!doc || !isHtml(doc)) continue;
+    for (const u of pageAssetUrls(await doc.text())) keep.add(new URL(u, self.location.origin).href);
+  }
+  const keys = await shell.keys();
+  await Promise.all(keys
+    .filter((req) => !keep.has(new URL(req.url, self.location.origin).href))
+    .map((req) => shell.delete(req)));
+}
+
+/**
+ * Обновление прекэша после выкатки. Метка сборки приходит от страницы (адрес
+ * её webpack-рантайма: хеш меняется с каждой сборкой). Та же метка —
+ * ничего не делаем; новая — перекладываем прекэш и запоминаем метку только
+ * если легло всё, иначе следующий заход попробует снова.
+ */
+const SHELL_MARK_KEY = '/__kh-shell-build';
+let shellRefresh = null;
+
+function refreshShell(mark) {
+  if (!mark || typeof mark !== 'string') return Promise.resolve('no-mark');
+  if (shellRefresh) return shellRefresh;
+  shellRefresh = (async () => {
+    const shell = await caches.open(SHELL_CACHE_NAME);
+    const prev = await shell.match(SHELL_MARK_KEY);
+    if (prev && (await prev.text()) === mark) return 'same';
+    const missed = await precacheShell();
+    if (missed > 0) return 'partial';
+    await pruneShellAssets();
+    await shell.put(SHELL_MARK_KEY, new Response(mark, { headers: { 'Content-Type': 'text/plain' } }));
+    return 'refreshed';
+  })().finally(() => { shellRefresh = null; });
+  return shellRefresh;
+}
 
 // Активация: удаляем старые кэши кроме тайлового и API кэшей
+// ─── Снимки открытых карточек ────────────────────────────────────────────────
+//
+// Аудит 10.11: карточка места офлайн открывалась без единого снимка. Ветка
+// «остальные API — не кэшируем» отпускала /api/images/* в сеть, а снимки
+// приходят ровно оттуда (байтами или переадресацией на хранилище). Теперь
+// снимок, который браузер уже показал онлайн, кладётся в отдельный кэш.
+//
+// Лимиты — числом и сроком: телефону не нужна вся галерея края, нужны снимки
+// того, что человек смотрел перед выходом. Переадресация на хранилище даёт
+// непрозрачный ответ (type 'opaque'): его тело не читается, но картинкой
+// показывается, поэтому он тоже кладётся. Chrome считает такой ответ в квоте
+// с запасом, отсюда и потолок числом, а не только сроком.
+const PHOTO_CACHE_NAME = 'kh-photos-v1';
+const MAX_PHOTOS = 80;
+const MAX_PHOTO_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const PHOTO_META_KEY = '/__kh-photo-meta';
+
+function isPhotoRequest(request, url) {
+  if (url.origin !== self.location.origin || !url.pathname.startsWith('/api/images/')) return false;
+  return request.destination === 'image' || /\.(?:jpe?g|png|webp)$/i.test(url.pathname);
+}
+
+let photoMeta = null;
+let photoMetaWrite = Promise.resolve();
+
+async function readPhotoMeta(cache) {
+  if (photoMeta) return photoMeta;
+  try {
+    const res = await cache.match(PHOTO_META_KEY);
+    const parsed = res ? await res.json() : {};
+    photoMeta = parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (err) {
+    console.error('[SW] список снимков не прочитан, начинаю заново', err);
+    photoMeta = {};
+  }
+  return photoMeta;
+}
+
+/** Убирает просроченные и лишние снимки (старейшие первыми) и пишет список. */
+function prunePhotos(cache) {
+  photoMetaWrite = photoMetaWrite.then(async () => {
+    const meta = await readPhotoMeta(cache);
+    const now = Date.now();
+    const order = Object.entries(meta).sort((a, b) => a[1] - b[1]);
+    const drop = order.filter(([, t]) => now - t > MAX_PHOTO_AGE_MS).map(([u]) => u);
+    const alive = order.filter(([u]) => !drop.includes(u));
+    if (alive.length > MAX_PHOTOS) drop.push(...alive.slice(0, alive.length - MAX_PHOTOS).map(([u]) => u));
+    for (const u of drop) { delete meta[u]; await cache.delete(u); }
+    await cache.put(PHOTO_META_KEY, new Response(JSON.stringify(meta), {
+      headers: { 'Content-Type': 'application/json' },
+    }));
+  }).catch((err) => console.error('[SW] уборка снимков не удалась', err));
+  return photoMetaWrite;
+}
+
+/**
+ * Свежая копия (моложе срока) — сразу из кэша; иначе сеть, а при отказе —
+ * последняя копия, какой бы старой она ни была: без сети старый снимок лучше
+ * пустой рамки.
+ */
+async function handlePhoto(request, event) {
+  const cache = await caches.open(PHOTO_CACHE_NAME);
+  const meta = await readPhotoMeta(cache);
+  const cached = await cache.match(request);
+  const savedAt = meta[request.url];
+  if (cached && typeof savedAt === 'number' && Date.now() - savedAt < MAX_PHOTO_AGE_MS) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok || response.type === 'opaque') {
+      const store = cache.put(request, response.clone()).then(() => {
+        meta[request.url] = Date.now();
+        return prunePhotos(cache);
+      }).catch((err) => console.error('[SW] снимок не сохранён', err));
+      if (event && typeof event.waitUntil === 'function') event.waitUntil(store);
+    }
+    return response;
+  } catch (err) {
+    if (cached) return cached;
+    throw err;
+  }
+}
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
@@ -183,24 +514,52 @@ self.addEventListener('activate', (event) => {
             // без этой строки первая же выкатка стирала бы её молча.
             && key !== PACK_CACHE_NAME
             // То же для планов, сохранённых человеком для поля (#2225).
-            && key !== SAVED_TRIPS_CACHE_NAME)
+            && key !== SAVED_TRIPS_CACHE_NAME
+            // Файлы прекэша: SOS и «Связи нет» без них не поднимаются.
+            && key !== SHELL_CACHE_NAME
+            // Снимки открытых карточек: у них свой лимит, выкатка их не стирает.
+            && key !== PHOTO_CACHE_NAME)
           .map((key) => caches.delete(key))
       );
     }).then(() => self.clients.claim())
   );
 });
 
-// Проверка: URL страницы тура (/tours/[uuid])
+// ─── Какие страницы сохраняются для поля ─────────────────────────────────────
+//
+// Жалоба владельца 08.11: «PWA не работает при плохой связи». Причина была не в
+// таймаутах, а в адресах. Шаблоны ниже писались, когда карточки жили по uuid
+// (`/places/<hex>`, `/tours/<hex>`), а сайт с тех пор перешёл на слаги:
+// `/places/kurilskoe-ozero`, `/catalog/tours/lagexp-…`. Перепись sitemap
+// 08.11: из 385 карточек мест шаблон узнавал 3, из 75 карточек туров — ни
+// одной, карточки маршрутов (373) своей ветки не имели вовсе. Неузнанная
+// страница уходила в общую ветку, а та сохраняет только главную. Итог:
+// открытая дома карточка в память телефона не попадала, и на слабой связи
+// показать было нечего — ждали сеть, которой нет.
+//
+// Поэтому шаблон — ФОРМА адреса (один сегмент после раздела), а не алфавит
+// идентификатора: слаг, номер и uuid узнаются одинаково. Вложенные адреса
+// (`/places/<id>/review`, `/catalog/tours/<id>/request`) — формы и
+// служебные экраны, их не сохраняем.
+
+/** Карточка тура: /catalog/tours/<id|слаг>; короткая /tours/<слаг> — редирект туда же. */
 function isTourPage(url) {
-  return /^\/tours\/[a-f0-9-]+$/i.test(new URL(url).pathname);
+  return /^\/(catalog\/)?tours\/[^/]+$/.test(new URL(url).pathname);
 }
 
+/** Карточка места: /places/<слаг|id>. */
 function isPlacePage(url) {
-  return /^\/places\/[a-f0-9-]+$/i.test(new URL(url).pathname);
+  return /^\/places\/[^/]+$/.test(new URL(url).pathname);
 }
 
+/** Карточка маршрута: /routes/<слаг|id> и её зона /routes/<слаг>/<зона>. */
+function isRoutePage(url) {
+  return /^\/routes\/[^/]+(\/[^/]+)?$/.test(new URL(url).pathname);
+}
+
+/** Данные карточки места, которые клиент дозапрашивает: /api/places/<слаг|id>. */
 function isPlaceApiRequest(url) {
-  return /^\/api\/places\/[a-f0-9-]+$/i.test(new URL(url).pathname);
+  return /^\/api\/places\/[^/]+$/.test(new URL(url).pathname);
 }
 
 // План поездки /trip/[token] и его данные (C-6): план смотрят дома по Wi-Fi,
@@ -279,6 +638,16 @@ async function evictOldTourPages(cache) {
   const tourKeys = keys.filter((req) => isTourPage(req.url));
   if (tourKeys.length > MAX_TOUR_PAGES) {
     const toDelete = tourKeys.slice(0, tourKeys.length - MAX_TOUR_PAGES);
+    await Promise.all(toDelete.map((key) => cache.delete(key)));
+  }
+}
+
+// LRU-эвикция: старые карточки маршрутов, оставляем MAX_ROUTE_PAGES
+async function evictOldRoutePages(cache) {
+  const keys = await cache.keys();
+  const routeKeys = keys.filter((req) => isRoutePage(req.url));
+  if (routeKeys.length > MAX_ROUTE_PAGES) {
+    const toDelete = routeKeys.slice(0, routeKeys.length - MAX_ROUTE_PAGES);
     await Promise.all(toDelete.map((key) => cache.delete(key)));
   }
 }
@@ -412,6 +781,19 @@ self.addEventListener('message', (event) => {
   // детерминированы. Считает их клиент (lib/offline/tile-ownership.ts) —
   // он же знает, какие адреса держит кто-то ещё, — а сюда приходит готовый
   // список к удалению.
+  // Обновить прекэш под новую сборку (10.11): страница шлёт адрес своего
+  // webpack-рантайма как метку сборки. Ответ — чтобы страница могла сказать
+  // словами, готов ли офлайн.
+  if (event.data.type === 'REFRESH_SHELL') {
+    const work = refreshShell(event.data.build).then((status) => {
+      if (event.source) event.source.postMessage({ type: 'SHELL_REFRESHED', status });
+    }, (err) => {
+      if (event.source) event.source.postMessage({ type: 'SHELL_REFRESHED', status: 'failed', error: String(err) });
+    });
+    if (typeof event.waitUntil === 'function') event.waitUntil(work);
+    return;
+  }
+
   if (event.data.type === 'CLEAR_TILES') {
     const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
     deleteTiles(urls, event.data.reason, event.source);
@@ -497,7 +879,17 @@ const RSC_TIMEOUT_MS = 8000;
 function cacheIfOk(request, response, afterCache) {
   if (!response || !response.ok) return;
   const clone = response.clone();
+  const forAssets = isHtml(response) ? response.clone() : null;
   caches.open(CACHE_NAME).then(async (cache) => {
+    // Сначала файлы, потом документ (10.11): сохранённая страница должна
+    // подниматься офлайн целиком. Браузер уже тянет большую часть файлов сам,
+    // здесь дотягиваются ленивые — карта, просмотр фото, — которые он
+    // попросит только по нажатию, когда сети уже не будет.
+    if (forAssets) {
+      const target = isShellPage(request.url) ? await caches.open(SHELL_CACHE_NAME) : cache;
+      await cachePageAssets(target, await forAssets.text(), 0);
+      if (target === cache) await evictOldStaticAssets(cache);
+    }
     await cache.put(request, clone);
     if (afterCache) await afterCache(cache);
   }).catch(() => {});
@@ -507,22 +899,81 @@ function cacheIfOk(request, response, afterCache) {
  * Навигация с таймаутом. По таймауту отдаём кэш, если он есть; иначе ждём сеть
  * дальше. `shouldCache` — сохранять ли удачный ответ (у разных веток свои
  * правила: whitelist кэширует всё, общая ветка — только главную и /tours).
+ * Отказ без копии страницы отдаёт cachedOrOffline — всегда Response.
  */
+/**
+ * Адреса, чей RSC-переход только что сдался по таймауту, а копия документа
+ * есть (08.11). Роутер Next следом просит тот же адрес документом — и ждать
+ * сеть второй раз незачем: она висела секунду назад. Такой документ отдаётся
+ * из копии сразу, сеть идёт следом и обновляет копию. Память живёт, пока жив
+ * воркер; забыл — переход просто подождёт NAV_TIMEOUT_MS, как обычно.
+ */
+const STALLED_TTL_MS = 20000;
+const stalledPaths = new Map();
+
+function markStalled(pathname) {
+  stalledPaths.set(pathname, Date.now());
+}
+
+function recentlyStalled(pathname) {
+  const at = stalledPaths.get(pathname);
+  if (at === undefined) return false;
+  stalledPaths.delete(pathname);
+  return Date.now() - at < STALLED_TTL_MS;
+}
+
 function navigateWithTimeout(request, shouldCache, afterCache) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (value) => { if (!settled) { settled = true; resolve(value); } };
 
+    if (recentlyStalled(new URL(request.url).pathname)) {
+      cachedCopy(request).then((cached) => { if (cached) done(cached); }).catch(() => {});
+    }
+
     fetch(request).then((response) => {
       if (shouldCache) cacheIfOk(request, response, afterCache);
       done(response);
     }).catch(() => {
-      done(caches.match(request).then((cached) => cached || caches.match('/offline')));
+      done(cachedOrOffline(request));
     });
 
     setTimeout(() => {
       if (settled) return;
-      caches.match(request).then((cached) => { if (cached) done(cached); }).catch(() => {});
+      cachedCopy(request).then((cached) => { if (cached) done(cached); }).catch(() => {});
+    }, NAV_TIMEOUT_MS);
+  });
+}
+
+/**
+ * Данные карточки (API) — тот же контракт, что у документа: сеть первой,
+ * копия — при отказе сети и по таймауту, без копии сеть ждут дальше. До 08.11
+ * здесь был голый fetch: при висящей сети копия, ради которой ветка и
+ * заведена, не отдавалась никогда. Копия ищется во всех кэшах — GPX плана,
+ * сохранённого для поля, лежит в SAVED_TRIPS_CACHE_NAME (#2225).
+ */
+function apiWithTimeout(request, offlineError) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => { if (!settled) { settled = true; resolve(value); } };
+    const copy = () => caches.match(request).catch(() => undefined);
+
+    fetch(request).then((response) => {
+      if (response && response.ok) {
+        const clone = response.clone();
+        caches.open(API_CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+      }
+      done(response);
+    }).catch(() => {
+      copy().then((cached) => done(cached || new Response(
+        JSON.stringify({ success: false, error: offlineError }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } },
+      )));
+    });
+
+    setTimeout(() => {
+      if (settled) return;
+      copy().then((cached) => { if (cached) done(cached); });
     }, NAV_TIMEOUT_MS);
   });
 }
@@ -572,6 +1023,12 @@ self.addEventListener('fetch', (event) => {
   // роутер ждёт ответ молча, старый экран остаётся на месте. Отдав 503, мы
   // заставляем роутер деградировать в обычный переход документом, а документ
   // ниже уже умеет отдаться из кэша.
+  //
+  // Срок отказа зависит от того, есть ли у страницы копия документа (08.11).
+  // Есть — сдаёмся за NAV_TIMEOUT_MS: переход документом тут же отдаст копию,
+  // и турист на слабой связи видит сохранённую карточку через секунды, а не
+  // после восьми секунд немого экрана. Копии нет — ждём сеть дольше: переход
+  // документом всё равно упрётся в ту же сеть.
   if (url.searchParams.has('_rsc') || request.headers.get('RSC') === '1') {
     event.respondWith(
       new Promise((resolve) => {
@@ -579,7 +1036,15 @@ self.addEventListener('fetch', (event) => {
         const offline = () => new Response('', { status: 503, statusText: 'Offline' });
         const done = (value) => { if (!settled) { settled = true; resolve(value); } };
         fetch(request).then(done).catch(() => done(offline()));
-        setTimeout(() => done(offline()), RSC_TIMEOUT_MS);
+        const doc = new URL(url.href);
+        doc.searchParams.delete('_rsc');
+        caches.match(doc.href).then((copy) => Boolean(copy), () => false).then((hasCopy) => {
+          setTimeout(() => {
+            if (settled) return;
+            if (hasCopy) markStalled(url.pathname);
+            done(offline());
+          }, hasCopy ? NAV_TIMEOUT_MS : RSC_TIMEOUT_MS);
+        });
       })
     );
     return;
@@ -587,51 +1052,20 @@ self.addEventListener('fetch', (event) => {
 
   // /api/places/[id] — кэшируем отдельно: это критичные данные для офлайна
   if (isPlaceApiRequest(url.href)) {
-    event.respondWith(
-      caches.open(API_CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(request);
-        try {
-          const response = await fetch(request);
-          if (response.ok) {
-            cache.put(request, response.clone());
-          }
-          return response;
-        } catch {
-          // Нет сети — отдаём кэш: турист уже открывал эту карточку
-          if (cached) return cached;
-          return new Response(JSON.stringify({ success: false, error: 'Нет подключения. Откройте карточку онлайн заранее.' }), {
-            status: 503,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-      })
-    );
+    event.respondWith(apiWithTimeout(request, 'Нет подключения. Откройте карточку онлайн заранее.'));
     return;
   }
 
   // /api/trips/share/[token] (+ /gpx) — данные и GPX плана поездки (C-6):
   // network-first, офлайн — из кэша. Тот же контракт, что у /api/places.
   if (isTripApiRequest(url.href)) {
-    event.respondWith(
-      caches.open(API_CACHE_NAME).then(async (cache) => {
-        // Глобальный match: GPX плана, сохранённого для поля, лежит в своём
-        // кэше (SAVED_TRIPS_CACHE_NAME), а не в API-кэше (#2225).
-        const cached = await caches.match(request);
-        try {
-          const response = await fetch(request);
-          if (response.ok) {
-            cache.put(request, response.clone());
-          }
-          return response;
-        } catch {
-          if (cached) return cached;
-          return new Response(JSON.stringify({ success: false, error: 'Нет подключения. Откройте план онлайн заранее.' }), {
-            status: 503,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-      })
-    );
+    event.respondWith(apiWithTimeout(request, 'Нет подключения. Откройте план онлайн заранее.'));
+    return;
+  }
+
+  // Снимки (/api/images/*) — в свой кэш с лимитом, см. handlePhoto.
+  if (isPhotoRequest(request, url)) {
+    event.respondWith(handlePhoto(request, event));
     return;
   }
 
@@ -664,26 +1098,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Карточки мест /places/[id]: network-first + кэш офлайн + LRU 30 страниц
-  // Критично для Камчатки: турист смотрит карточки дома, идёт без связи
+  // Карточки мест /places/[id]: network-first + кэш офлайн + LRU 30 страниц.
+  // Критично для Камчатки: турист смотрит карточки дома, идёт без связи. С
+  // таймаутом (08.11): на слабой связи копия отдаётся через NAV_TIMEOUT_MS,
+  // а не после того, как сеть сдастся сама — она не сдаётся, она висит.
   if (isPlacePage(request.url)) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then(async (cache) => {
-              await cache.put(request, clone);
-              await evictOldPlacePages(cache);
-            });
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          return cached || caches.match('/offline');
-        })
-    );
+    event.respondWith(navigateWithTimeout(request, true, evictOldPlacePages));
     return;
   }
 
@@ -695,25 +1115,17 @@ self.addEventListener('fetch', (event) => {
   // Next их удалял → 404 → белый экран и павшая гидратация. Именно это читалось
   // как «PWA плохо работает» и «иконки пропали, нужен хард-рефреш» (07.08).
   // Network-first отдаёт свежее сразу, а офлайн по-прежнему берётся из кэша —
-  // тот же контракт, что у карточек мест.
+  // тот же контракт, что у карточек мест, и тот же таймаут (08.11).
   if (isTourPage(request.url)) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then(async (cache) => {
-              await cache.put(request, clone);
-              await evictOldTourPages(cache);
-            });
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          return cached || caches.match('/offline');
-        })
-    );
+    event.respondWith(navigateWithTimeout(request, true, evictOldTourPages));
+    return;
+  }
+
+  // Карточки маршрутов /routes/[id] (08.11): своей ветки не было, и они шли в
+  // общую, которая сохраняет только главную. Маршрут — то, по чему идут без
+  // связи (§ offline-first: карта, SOS, маршруты), — в память не попадал.
+  if (isRoutePage(request.url)) {
+    event.respondWith(navigateWithTimeout(request, true, evictOldRoutePages));
     return;
   }
 
@@ -744,6 +1156,39 @@ self.addEventListener('fetch', (event) => {
     navigateWithTimeout(request, url.pathname === '/' || url.pathname === '/tours')
   );
 });
+
+/** Пустой кэш — всё равно Response: иначе respondWith падает TypeError. */
+function emptyOffline() {
+  return new Response('', {
+    status: 503,
+    statusText: 'Offline',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
+
+function offlineDocument() {
+  return caches.match('/offline').then((page) => page || emptyOffline(), () => emptyOffline());
+}
+
+function cachedOrOffline(request) {
+  return cachedCopy(request).then((cached) => cached || offlineDocument(), () => offlineDocument());
+}
+
+/**
+ * Экран SOS без своей копии — простой экран SOS, а не «Связи нет» (экран в
+ * машине, 21.11: «и сос не та страница»). /emergency — HTML без React и без
+ * сети, лежит в CRITICAL_URLS; «Связи нет» звонок 112 даёт, но координат и
+ * протоколов на нём нет. Обычные страницы ищут только свою копию.
+ */
+const SOS_FALLBACK = { '/sos': '/emergency' };
+
+function cachedCopy(request) {
+  const alt = SOS_FALLBACK[new URL(request.url).pathname];
+  return caches.match(request).then((hit) => {
+    if (hit || !alt) return hit;
+    return caches.match(alt);
+  });
+}
 
 // ── Web Push ──────────────────────────────────────────────────────────────────
 

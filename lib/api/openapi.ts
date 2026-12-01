@@ -35,6 +35,9 @@ import {
 } from '@/lib/a2a/agent-card';
 import { SERVER_CARD_PATH, AI_CATALOG_PATH, SERVER_CARD_MEDIA_TYPE, AI_CATALOG_MEDIA_TYPE, A2A_CARD_MEDIA_TYPE } from '@/lib/mcp/server-card';
 import { PLACE_TYPE_PARAM } from '@/lib/routes/place-type-param';
+import {
+  REQUEST_NOTIFICATION_SCHEMA, NOTIFY_HOW_TO_VERIFY, NOTIFY_RESPONSE_RULES, NOTIFY_RESPONSE_RULES_EN, NOTIFY_RETRY_4XX,
+} from '@/lib/mcp/request-notify-schema';
 
 export const OPENAPI_PATH = '/openapi.json';
 export const API_CATALOG_PATH = '/.well-known/api-catalog';
@@ -93,6 +96,9 @@ export function buildOpenApiDocument(base: string): Json {
   const toolCalls = toolCallSchemas();
 
   const schemas: Record<string, Json> = {
+    // Тело уведомления об изменении заявки (notify_url, 29.10) — та же схема,
+    // что держит сторож тела (lib/mcp/request-notify-schema).
+    RequestNotification: clone(REQUEST_NOTIFICATION_SCHEMA) as Json,
     ErrorEnvelope: {
       type: 'object',
       required: ['success', 'error'],
@@ -168,8 +174,8 @@ export function buildOpenApiDocument(base: string): Json {
         requirements: { type: 'array', items: { type: 'string' } },
         included: { type: 'array', items: { type: 'string' } },
         notIncluded: { type: 'array', items: { type: 'string' } },
-        maxGroupSize: { type: 'integer' },
-        minGroupSize: { type: 'integer' },
+        maxGroupSize: nullable('integer', { description: 'operator_tours.max_participants; не записано — null' }),
+        minGroupSize: nullable('integer', { description: 'operator_tours.min_participants; не записано — null' }),
         rating: nullable('number'),
         reviewCount: { type: 'integer' },
         isActive: { type: 'boolean' },
@@ -204,7 +210,7 @@ export function buildOpenApiDocument(base: string): Json {
     },
     TourDetail: {
       type: 'object',
-      description: 'Карточка тура. Поля category, duration, season, coordinates, requirements, maxGroupSize и minGroupSize здесь константы (колонок нет): adventure, 0, [], [], [], 20, 1. Программа, что взять и правила безопасности — через инструмент get_tour_details (A2A/MCP) или fetch(tour:<id>).',
+      description: 'Карточка тура. Поля category, duration, coordinates и requirements здесь константы (колонок нет): adventure, 0, [], []. Размер группы — из max_participants/min_participants (не записано — null), сезон — парой дат. Цена, длительность, сезон и условия отмены словами (priceText, durationText, seasonText, cancellationText) — те же строки, что на карточке тура и в get_tour_details. Программа, что взять и правила безопасности — через инструмент get_tour_details (A2A/MCP) или fetch(tour:<id>).',
       required: ['id', 'name', 'description', 'price', 'currency', 'images'],
       properties: {
         id: { type: 'string' },
@@ -216,13 +222,19 @@ export function buildOpenApiDocument(base: string): Json {
         duration: { const: 0 },
         price: { type: 'number' },
         currency: { type: 'string' },
-        season: { type: 'array', maxItems: 0 },
+        priceUnit: nullable('string', { description: 'per_person, per_tour, per_day …; не записано — null' }),
+        priceText: nullable('string', { description: 'Цена с единицей словами, без «от»: «97 000 ₽ за человека». Цены нет — null' }),
+        durationText: nullable('string', { description: '«3 ч», «1 день», «5 дней»; не записано — null' }),
+        season: { type: 'array', items: { type: 'string', format: 'date' }, maxItems: 2, description: 'От нуля до двух дат: начало и конец сезона' },
+        seasonText: { type: 'string', description: 'Сезон словами; не записан — «не записан …» с датами календаря оператора или без них' },
+        cancellationText: nullable('string', { description: 'Условия отмены словами оператора (текст условий или фразы из правил безопасности); ничего не записано — null' }),
         coordinates: { type: 'array', maxItems: 0 },
         requirements: { type: 'array', maxItems: 0 },
         included: { type: 'array', items: { type: 'string' } },
         notIncluded: { type: 'array', items: { type: 'string' } },
-        maxGroupSize: { const: 20 },
-        minGroupSize: { const: 1 },
+        maxGroupSize: nullable('integer', { description: 'operator_tours.max_participants; не записано — null' }),
+        minGroupSize: nullable('integer', { description: 'operator_tours.min_participants; не записано — null' }),
+        groupSizeUnlimited: { type: 'boolean', description: 'operator_tours.group_size_unlimited' },
         rating: nullable('number'),
         reviewCount: { type: 'integer' },
         isActive: { type: 'boolean' },
@@ -338,6 +350,8 @@ export function buildOpenApiDocument(base: string): Json {
                 feedCount: nullable('integer'),
                 feedTitles: nullable('array', { items: { type: 'string' } }),
                 feedBasis: nullable('array', { items: nullable('object', { properties: { title: { type: 'string' }, url: nullable('string'), recognized: { type: 'boolean' } } }) }),
+                // Районы пунктов ленты, как их назвала сводка; пустой массив — район не указан (#2930).
+                feedZones: nullable('array', { items: { type: 'array', items: { type: 'string' } } }),
               },
             },
             {
@@ -519,7 +533,7 @@ export function buildOpenApiDocument(base: string): Json {
       properties: { kind: { const: 'data' }, data: ref('ToolCallData') },
     },
     ToolCallData: {
-      description: 'Один из публичных инструментов с его аргументами. Записывающие (create_lead, create_booking_request, create_stay_request, request_charter) — заявки, которые подтверждает человек; им нужен consent: true.',
+      description: 'Один из публичных инструментов с его аргументами. Записывающие (create_lead, create_booking_request, create_stay_request, request_charter, create_car_rental_request) — заявки, которые подтверждает человек; вызов даёт черновик и ссылку, отправляет человек на странице Ведара.',
       oneOf: toolNames.map((n) => ref(`ToolCall_${n}`)),
     },
     ...toolCalls,
@@ -708,7 +722,7 @@ export function buildOpenApiDocument(base: string): Json {
         parameters: [a2aVersionHeader],
         requestBody: { required: true, content: { [JSON_CT]: { schema: ref('A2ASendMessageRequest') } } },
         responses: {
-          '200': { description: 'Задача', content: { 'application/a2a+json': { schema: ref('A2ASendMessageResponse') } } },
+          '200': { description: 'Задача', content: { [JSON_CT]: { schema: ref('A2ASendMessageResponse') } } },
           ...a2aErrors,
         },
       },
@@ -724,7 +738,7 @@ export function buildOpenApiDocument(base: string): Json {
           a2aVersionHeader,
         ],
         responses: {
-          '200': { description: 'Задача', content: { 'application/a2a+json': { schema: ref('A2ASendMessageResponse') } } },
+          '200': { description: 'Задача', content: { [JSON_CT]: { schema: ref('A2ASendMessageResponse') } } },
           '400': a2aErrors['400'],
           '404': a2aErrors['404'],
         },
@@ -769,13 +783,14 @@ export function buildOpenApiDocument(base: string): Json {
       post: {
         tags: ['mcp'],
         operationId: 'mcpJsonRpc',
-        summary: 'MCP-сервер: JSON-RPC 2.0 по Streamable HTTP (initialize, tools/list, tools/call, ping)',
-        description: `Анонимно, без сессий. Версии протокола: ${[...SUPPORTED_PROTOCOL_VERSIONS].join(', ')} (заголовок MCP-Protocol-Version проверяется, если есть). Лимиты по адресу на вызов инструмента: чтение 30 в минуту, заявки 5 в час. Пакет — до 20 сообщений, тело — до 64 КиБ. Отказ инструмента — result с isError: true и HTTP 200; неизвестный инструмент — error -32602 с data.available.`,
+        summary: 'MCP-сервер: JSON-RPC 2.0 по Streamable HTTP (initialize, tools/list, tools/call, ping; в 2026-07-28 — server/discover, tools/list, tools/call)',
+        description: `Анонимно, без сессий. Версии протокола: ${[...SUPPORTED_PROTOCOL_VERSIONS].join(', ')} (заголовок MCP-Protocol-Version проверяется, если есть). Ревизия 2026-07-28 — без initialize: версия и clientCapabilities в params._meta каждого запроса, заголовки MCP-Protocol-Version, Mcp-Method и Mcp-Name (у tools/call) сверяются с телом (-32020), чужая версия — -32022 с data.supported, неизвестный метод — HTTP 404 и -32601, пакетов нет. Лимиты по адресу на вызов инструмента: чтение 30 в минуту, заявки 5 в час. Пакет — до 20 сообщений, тело — до 64 КиБ. Отказ инструмента — result с isError: true и HTTP 200; неизвестный инструмент — error -32602 с data.available.`,
         requestBody: { required: true, content: { [JSON_CT]: { schema: { oneOf: [ref('JsonRpcRequest'), { type: 'array', items: ref('JsonRpcRequest'), maxItems: 20 }] } } } },
         responses: {
           '200': jsonResponse('Ответ JSON-RPC (или массив для пакета)', { oneOf: [ref('JsonRpcResponse'), { type: 'array', items: ref('JsonRpcResponse') }] }),
           '202': { description: 'Уведомление или пакет из одних уведомлений' },
-          '400': jsonResponse('Невалидный JSON, пустой пакет, неподдерживаемая версия', ref('JsonRpcResponse')),
+          '400': jsonResponse('Невалидный JSON, пустой пакет, неподдерживаемая версия; в 2026-07-28 — заголовки не совпали с телом, нет обязательных полей _meta', ref('JsonRpcResponse')),
+          '404': jsonResponse('Ревизия 2026-07-28: метода нет на сервере (-32601)', ref('JsonRpcResponse')),
           '413': { description: 'Тело больше 64 КиБ' },
         },
       },
@@ -813,8 +828,10 @@ export function buildOpenApiDocument(base: string): Json {
           query('hasCoords', { type: 'string', enum: ['true', 'false'] }, 'Только с координатами (действует только true)'),
           query('sort', { type: 'string', enum: ['title', 'recent', 'price_asc', 'price_desc', 'recommended', 'navigable'], default: 'title' }, 'Порядок'),
           query('difficulty', { type: 'string', enum: ['easy', 'medium', 'hard'] }, 'Сложность'),
-          query('price_min', { type: 'number', minimum: 0 }, 'Цена от'),
-          query('price_max', { type: 'number', minimum: 0 }, 'Цена до'),
+          // Цена маршрута — самая низкая цена его тура за человека (18.11),
+          // не число записи маршрута. Без такого тура фильтр не пропускает.
+          query('price_min', { type: 'number', minimum: 0 }, 'Цена тура маршрута за человека, от (₽)'),
+          query('price_max', { type: 'number', minimum: 0 }, 'Цена тура маршрута за человека, до (₽)'),
           query('near_lat', { type: 'number', minimum: -90, maximum: 90 }, 'Центр радиуса'),
           query('near_lng', { type: 'number', minimum: -180, maximum: 180 }, 'Центр радиуса'),
           query('radius_km', { type: 'number', minimum: 1, maximum: 1000 }, 'Радиус'),
@@ -831,6 +848,51 @@ export function buildOpenApiDocument(base: string): Json {
           '200': jsonResponse('Страница каталога', ref('CatalogResponse')),
           '400': jsonResponse('Неверные параметры запроса', ERROR_ENVELOPE),
           '503': jsonResponse('Каталог не прочитался', ERROR_ENVELOPE),
+        },
+      },
+    },
+
+    '/api/routes/search': {
+      get: {
+        tags: ['catalog'],
+        operationId: 'searchRoutes',
+        summary: 'Поиск маршрутов по названию маршрута или места на пути',
+        description: 'Подстрока q сравнивается с названием маршрута и названиями его путевых точек; до 15 маршрутов. Пустой или слишком длинный q — пустой список, не ошибка. При сбое базы — тоже пустой список.',
+        parameters: [query('q', { type: 'string', minLength: 1, maxLength: 100 }, 'Слова запроса', true)],
+        responses: {
+          '200': jsonResponse('Маршруты', {
+            type: 'object',
+            required: ['routes', 'semantic'],
+            properties: {
+              routes: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['id', 'title'],
+                  properties: {
+                    id: { type: 'string' },
+                    title: { type: 'string' },
+                    distance_km: nullable('number'),
+                    difficulty_level: nullable('string'),
+                    elevation_gain_m: nullable('number'),
+                    zone: nullable('string'),
+                    waypoint_names: { type: ['array', 'null'], items: { type: 'string' } },
+                    waypoint_ids: { type: ['array', 'null'], items: { type: 'string' } },
+                    waypoint_lats: { type: ['array', 'null'], items: { type: 'number' } },
+                    waypoint_lngs: { type: ['array', 'null'], items: { type: 'number' } },
+                    has_line: { type: 'boolean', description: 'Есть ли у маршрута линия на карте' },
+                    geometry_source: nullable('string', { description: 'Откуда линия (стандарт карты, CLAUDE.md §12)' }),
+                    line_grade: nullable('string', { description: 'Род линии: снятый трек, набросок или импорт' }),
+                    similarity: { type: 'number' },
+                  },
+                  additionalProperties: true,
+                },
+              },
+              semantic: { type: 'boolean', description: 'Работал ли смысловой поиск' },
+              semantic_search: { type: 'string', enum: ['disabled'] },
+              cache_hit: { type: 'boolean' },
+            },
+          }),
         },
       },
     },
@@ -878,6 +940,46 @@ export function buildOpenApiDocument(base: string): Json {
       },
     },
 
+    '/api/tours/{id}/price': {
+      get: {
+        tags: ['tours'],
+        operationId: 'getTourPrice',
+        summary: 'Цена тура на дату для числа гостей: цена единицы и итог брони',
+        description: 'Итог — ровно та сумма, что запишет заявка на тур. Если размер группы вне ступеней цены оператора, суммы нет: 422 с code price_unknown, а не базовая цена. Оплату Ведар сейчас не принимает.',
+        parameters: [
+          { name: 'id', in: 'path', required: true, description: 'Числовой id тура (operator_tours.id)', schema: { type: 'string', pattern: '^\\d+$' } },
+          query('date', { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, 'Дата тура, YYYY-MM-DD', true),
+          query('guests', { type: 'integer', minimum: 1, maximum: 50, default: 1 }, 'Число гостей'),
+        ],
+        responses: {
+          '200': jsonResponse('Цена', {
+            type: 'object',
+            required: ['success', 'tourId', 'date', 'guests', 'total'],
+            properties: {
+              success: { const: true },
+              tourId: { type: 'string' },
+              tourTitle: { type: 'string' },
+              date: { type: 'string' },
+              guests: { type: 'integer' },
+              basePrice: { type: 'number', description: 'Цена единицы без правил' },
+              finalPrice: { type: 'number', description: 'Цена единицы на эту дату' },
+              discount: { type: 'number' },
+              multiplier: { type: 'number' },
+              appliedRules: { type: 'array', items: {} },
+              baseTotal: { type: 'number', description: 'Итог брони без правил' },
+              total: { type: 'number', description: 'Итог брони на эту дату' },
+              changePercent: nullable('number'),
+              label: nullable('string', { description: 'Подпись для человека' }),
+            },
+            additionalProperties: true,
+          }),
+          '400': jsonResponse('Неверная дата или число гостей', ERROR_ENVELOPE),
+          '404': jsonResponse('Тура нет или он не на витрине', ERROR_ENVELOPE),
+          '422': jsonResponse('Размер группы вне ступеней цены: суммы нет', { type: 'object', required: ['success', 'code', 'error'], properties: { success: { const: false }, code: { const: 'price_unknown' }, error: { type: 'string' } } }),
+        },
+      },
+    },
+
     '/api/places/{id}': {
       get: {
         tags: ['places'],
@@ -886,6 +988,42 @@ export function buildOpenApiDocument(base: string): Json {
         parameters: [{ name: 'id', in: 'path', required: true, description: 'places.ark_id (UUID) — он же id у kind=place в каталоге', schema: { type: 'string', minLength: 10 } }],
         responses: {
           '200': jsonResponse('Место', ref('PlaceDetailResponse')),
+          '400': jsonResponse('Некорректный id', ERROR_ENVELOPE),
+          '404': jsonResponse('Места нет', ERROR_ENVELOPE),
+          '500': jsonResponse('Сбой', ERROR_ENVELOPE),
+        },
+      },
+    },
+
+    '/api/places/{id}/reviews': {
+      get: {
+        tags: ['places'],
+        operationId: 'getPlaceReviews',
+        summary: 'Отзывы туристов о месте (до 50 последних)',
+        description: 'Нет отзывов — пустой список; рейтинга без отзывов нет.',
+        parameters: [{ name: 'id', in: 'path', required: true, description: 'places.ark_id (UUID) или id места', schema: { type: 'string', minLength: 10 } }],
+        responses: {
+          '200': jsonResponse('Отзывы', {
+            type: 'object',
+            required: ['success', 'data'],
+            properties: {
+              success: { const: true },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['id', 'rating'],
+                  properties: {
+                    id: { type: ['string', 'number'] },
+                    rating: { type: 'number', minimum: 1, maximum: 5 },
+                    comment: nullable('string'),
+                    authorName: nullable('string', { description: 'Подпись автора, как он её оставил' }),
+                    createdAt: { type: 'string' },
+                  },
+                },
+              },
+            },
+          }),
           '400': jsonResponse('Некорректный id', ERROR_ENVELOPE),
           '404': jsonResponse('Места нет', ERROR_ENVELOPE),
           '500': jsonResponse('Сбой', ERROR_ENVELOPE),
@@ -953,6 +1091,41 @@ export function buildOpenApiDocument(base: string): Json {
       },
     },
 
+    '/api/weather/zones': {
+      get: {
+        tags: ['weather'],
+        operationId: 'weatherZones',
+        summary: 'Погода шести погодных зон Камчатки одним запросом',
+        description: 'Источник — Open-Meteo, кэш 30 минут. Зона без ответа источника в списке отсутствует, а не заполняется.',
+        responses: {
+          '200': jsonResponse('Зоны', {
+            type: 'object',
+            required: ['success', 'zones'],
+            properties: {
+              success: { const: true },
+              zones: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['key', 'lat', 'lon'],
+                  properties: {
+                    key: { type: 'string' },
+                    lat: { type: 'number' },
+                    lon: { type: 'number' },
+                    tempC: nullable('number'),
+                    windKmh: nullable('number'),
+                    gustKmh: nullable('number'),
+                    elevationM: nullable('number'),
+                    descRu: nullable('string'),
+                  },
+                },
+              },
+            },
+          }),
+        },
+      },
+    },
+
     '/.well-known/mcp.json': { get: { tags: ['discovery'], operationId: 'mcpManifest', summary: 'Манифест MCP: эндпоинт, каталоги, варианты подключения, A2A, инструменты', responses: { '200': jsonResponse('Манифест', { type: 'object', additionalProperties: true }) } } },
     [AGENT_CARD_PATH]: { get: { tags: ['discovery'], operationId: 'agentCard', summary: 'Визитка A2A 1.0', responses: { '200': jsonResponse('Agent Card', ref('AgentCard')) } } },
     [LEGACY_AGENT_CARD_PATH]: { get: { tags: ['discovery'], operationId: 'agentCardLegacy', summary: 'Визитка A2A 0.3', responses: { '200': jsonResponse('Agent Card 0.3', ref('AgentCard')) } } },
@@ -969,12 +1142,13 @@ export function buildOpenApiDocument(base: string): Json {
       version: manifest.version,
       summary: manifest.description,
       description:
-        'Публичный API платформы Ведар (Камчатка) для агентов, которым недоступны MCP и A2A-клиенты. '
-        + 'Всё без авторизации. Запись — только заявки через инструменты create_lead, create_booking_request, '
-        + 'create_stay_request, request_charter (A2A DataPart или MCP tools/call), их подтверждает человек; '
+        'Публичный API информационного портала «Ведар Камчатка». Ведар не турагентство и не туроператор. Для программ, которым недоступны MCP и A2A-клиенты. '
+        + 'Всё без авторизации. Запись — заявки через инструменты create_trip_request, create_lead, create_booking_request, '
+        + 'create_stay_request, request_charter, create_car_rental_request (A2A DataPart или MCP tools/call), их подтверждает человек; '
+        + 'отмена и перенос заявки на тур — change_request по её ключу: пока оператор не ответил — сразу, после — просьбой ему; '
         + 'мгновенной брони и оплаты нет. Данные на русском. Экстренный вызов на Камчатке — 112. '
-        + 'Public Vedar API for Kamchatka travel agents without MCP or A2A clients: read endpoints, A2A REST binding, MCP endpoint. '
-        + 'Requests are human-confirmed; no instant booking or payment.'
+        + 'Public API of Vedar Kamchatka, a Kamchatka travel information portal and AI guide, not a travel agency and not a tour operator. For clients without MCP or A2A: read endpoints, A2A REST binding, MCP endpoint. '
+        + 'Requests are human-confirmed; change_request cancels or reschedules a tour request by its status key; no instant booking or payment.'
         + ' ' + OPENAPI_DESCRIPTION_ZH,
       termsOfService: `${b}/legal/terms`,
       contact: { name: 'Ведар', url: `${b}/contact` },
@@ -992,6 +1166,39 @@ export function buildOpenApiDocument(base: string): Json {
       { name: 'discovery', description: 'Манифесты, визитки и каталоги' },
     ],
     paths,
+    // Уведомление агенту об изменении заявки (29.10): адрес — notify_url в
+    // аргументах пишущего инструмента, тело — RequestNotification, подпись —
+    // Standard Webhooks. Сервер шлёт POST сам; это не путь, который зовёт клиент.
+    webhooks: {
+      requestUpdated: {
+        post: {
+          operationId: 'requestUpdated',
+          summary: 'Заявка изменилась / Request changed',
+          description:
+            'Приходит на notify_url, переданный при создании заявки (create_lead, create_booking_request, request_charter, create_car_rental_request), '
+            + 'когда меняются состояние, дата, предложенная оператором дата, тур или число человек. Сверка идёт по расписанию примерно раз в 30 минут, срок не гарантирован. '
+            + NOTIFY_HOW_TO_VERIFY + ' '
+            + NOTIFY_RESPONSE_RULES + ' '
+            + 'Sent to the notify_url given when the request was created, when its state, date, offered date, tour or group size changes; signed per Standard Webhooks '
+            + '(webhook-id, webhook-timestamp, webhook-signature v1 = base64 HMAC-SHA256 of "id.timestamp.body", key = base64 after whsec_). '
+            + 'Reject timestamps older than 5 minutes, drop repeated webhook-id, prefer the later observed_at. '
+            + NOTIFY_RESPONSE_RULES_EN,
+          parameters: [
+            { name: 'webhook-id', in: 'header', required: true, schema: { type: 'string', pattern: '^evt_[0-9a-f]{32}$' }, description: 'Один и тот же у повторов одного уведомления / same for retries of one delivery' },
+            { name: 'webhook-timestamp', in: 'header', required: true, schema: { type: 'string', pattern: '^[0-9]+$' }, description: 'Секунды Unix в момент попытки / Unix seconds of the attempt' },
+            { name: 'webhook-signature', in: 'header', required: true, schema: { type: 'string', pattern: '^v1,' }, description: 'v1,<base64 HMAC-SHA256>' },
+          ],
+          requestBody: { required: true, content: { [JSON_CT]: { schema: ref('RequestNotification') } } },
+          responses: {
+            '200': { description: 'Принято / accepted (any 2xx)' },
+            '410': { description: 'Подписку отключить / disable the subscription' },
+            // Любой другой 4xx отключает так же, с первого ответа (outcomeOfStatus);
+            // повторяются только перечисленные — их слово в описании ответа.
+            '4XX': { description: `Подписка отключается с первого ответа, кроме ${NOTIFY_RETRY_4XX.join('/')} — их повторяют / disables the subscription on the first reply, except ${NOTIFY_RETRY_4XX.join('/')}, which are retried` },
+          },
+        },
+      },
+    },
     components: { schemas },
   };
 }

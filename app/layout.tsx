@@ -1,49 +1,24 @@
+import { FEED_PATH, FEED_TITLE } from '@/lib/seo/rss-meta';
 import { Metadata, Viewport } from 'next';
-import { Inter, Playfair_Display, JetBrains_Mono } from 'next/font/google';
+// Шрифты — с нашего сервера из пакетов Fontsource (05.11), не next/font/google:
+// тот скачивал их с Google при КАЖДОЙ сборке, и сбой сети Google ронял сборку
+// CI (05.11, #3046) и мог уронить выкат на Timeweb. Посетитель и раньше брал
+// шрифты с нашего сервера; теперь и сборка в Google не ходит. Подмножества
+// (latin, cyrillic …) с unicode-range — браузер качает только нужные.
+// Переменные --font-playfair / --font-outfit / --font-jetbrains — в globals.css.
+import '@fontsource-variable/playfair-display/wght.css';
+import '@fontsource-variable/playfair-display/wght-italic.css';
+import '@fontsource-variable/inter/wght.css';
+import '@fontsource-variable/jetbrains-mono/wght.css';
 import { defaultOgImages } from '@/lib/seo/og-image';
-import { REQUISITES } from '@/lib/legal/requisites';
+import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
+import { ORGANIZATION_PROFILES, ORGANIZATION_SAME_AS } from '@/lib/seo/organization-profiles';
 import { siteVerification } from '@/lib/seo/site-verification';
 import { headers } from 'next/headers';
 import { htmlLangForPath, ROOT_LANG_HEADER } from '@/lib/i18n/root-lang';
 import { partnerSiteOfRequest } from '@/lib/partner-sites/request';
-
-const playfairDisplay = Playfair_Display({
-  subsets: ['latin', 'cyrillic'],
-  weight: ['400', '500', '600', '700'],
-  style: ['normal', 'italic'],
-  display: 'swap',
-  variable: '--font-playfair',
-});
-
-/*
- * Шрифты — по §2: Playfair Display (заголовки) и Inter под переменной
- * --font-outfit (текст). JetBrains Mono — метки и цифры на главной и в
- * карточке тура (--font-jetbrains).
- *
- * Unbounded и Manrope (редизайны v7/v8) сняты 01.10: переменные
- * --font-unbounded и --font-manrope не читал ни один стиль, а preload
- * скачивал четыре их файла на КАЖДОЙ странице — из 12 предзагрузок треть
- * была мёртвым весом (аудит vedarai.ru 01.10). Сторож:
- * tests/unit/fonts-have-consumers.test.ts.
- *
- * Preload только у шрифтов, которые читает каждая страница. JetBrains Mono
- * нужен двум экранам — без preload браузер скачает его там, где он
- * встретился в стилях, и нигде больше (display: swap — текст не ждёт).
- */
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin', 'cyrillic'],
-  weight: ['300', '400', '500'],
-  display: 'swap',
-  preload: false,
-  variable: '--font-jetbrains',
-});
-
-const inter = Inter({
-  subsets: ['latin', 'cyrillic'],
-  weight: ['300', '400', '500', '600', '700'],
-  display: 'swap',
-  variable: '--font-outfit', // переменная сохранена для обратной совместимости
-});
+import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { ARD_PATH, ARD_MEDIA_TYPE } from '@/lib/mcp/server-card';
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -66,10 +41,10 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
   title: {
-    default: 'Ведар — помощник и планировщик путешествия по Камчатке',
+    default: 'Ведар Камчатка — информационный портал о Камчатке',
     template: '%s | Ведар',
   },
-  description: 'Ведар помогает честно и безопасно спланировать поездку по Камчатке: маршруты, карта, AI-помощник Кузьмич, поддержка и туры операторов.',
+  description: 'Ведар Камчатка — информационный портал о Камчатке, не турагентство и не туроператор: маршруты, карта, AI-помощник Кузьмич и туры местных операторов.',
   keywords: [
     'туры на Камчатку',
     'рыбалка Камчатка',
@@ -98,9 +73,9 @@ export const metadata: Metadata = {
     'Kamchatka volcano tour',
     'Kamchatka travel',
   ],
-  authors: [{ name: 'Ведар' }],
-  creator: 'Ведар',
-  publisher: 'Ведар',
+  authors: [{ name: 'Ведар Камчатка' }],
+  creator: 'Ведар Камчатка',
+  publisher: 'Ведар Камчатка',
   formatDetection: {
     email: false,
     address: false,
@@ -112,17 +87,17 @@ export const metadata: Metadata = {
     // Без url: его наследовала каждая страница без своего openGraph, и 22
     // адреса sitemap (/planner, /safety, /register…) говорили соцсетям и
     // поиску «я — главная» (аудит SEO 29.09, Н14). og:url ставит сама страница.
-    siteName: 'Ведар',
-    title: 'Ведар — помощник по Камчатке',
-    description: 'Помощник, планировщик и безопасный проводник к реальным турам по Камчатке.',
+    siteName: 'Ведар Камчатка',
+    title: 'Ведар Камчатка — информационный портал',
+    description: 'Информационный портал о Камчатке: маршруты, безопасность и туры местных операторов. Не турагентство.',
     // Та же картинка, что подставляют страницы со своим openGraph: Next
     // заменяет openGraph страницы целиком, и наследования отсюда у них нет.
     images: defaultOgImages(),
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Ведар — помощник по Камчатке',
-    description: 'Помогаем спланировать маршрут и выйти на реальный тур без обманов и серых схем.',
+    title: 'Ведар Камчатка — информационный портал',
+    description: 'Информационный портал о Камчатке: маршруты, безопасность и туры местных операторов.',
     images: defaultOgImages().map((i) => i.url),
   },
   // index/follow по умолчанию и так разрешены — явное «index, follow» здесь
@@ -138,11 +113,11 @@ export const metadata: Metadata = {
     },
   },
   manifest: '/manifest.json',
-  applicationName: 'Ведар',
+  applicationName: 'Ведар Камчатка',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Ведар',
+    title: 'Ведар Камчатка',
   },
   // Google, Яндекс и Bing (тег владельца 15.10) — одним блоком из
   // lib/seo/site-verification: убранный тег стоит подтверждения в вебмастере.
@@ -156,7 +131,7 @@ import { Providers } from '@/components/Providers'
 // состав и право на загрузку решает lib/legal/third-party-registry, а данные
 // не уходят раньше согласия посетителя (разбор права 11.09, docs/LEGAL.md).
 import ThirdPartyScripts from '@/components/legal/ThirdPartyScripts'
-import KuzmichWidget from '@/components/kuzmich/KuzmichWidget'
+import HubKuzmich from '@/components/kuzmich/HubKuzmich'
 import { InstallPrompt } from '@/components/PWA/InstallPrompt'
 import { themeBootScript } from '@/lib/theme'
 import { InstallTracker } from '@/components/PWA/InstallTracker'
@@ -165,6 +140,11 @@ import { OfflineBanner } from '@/components/PWA/OfflineBanner'
 import { GlobalSearchModal } from '@/components/search/GlobalSearchModal'
 import { LastPositionTracker } from '@/components/tracking/LastPositionTracker'
 import { ReferralCapture } from '@/components/shared/ReferralCapture'
+import { WebMcpTools } from '@/components/shared/WebMcpTools'
+import { Footer } from '@/components/layout/Footer'
+import { SiteFooter } from '@/components/layout/SiteFooter'
+import { newsChannelForRequest } from '@/lib/seo/news-channel'
+import { webmcpOriginTrialToken } from '@/lib/webmcp/origin-trial'
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // Язык документа — по первому сегменту пути (lib/i18n/root-lang): /en/* —
@@ -182,6 +162,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // организация, сайт vedarai.ru» на чужом домене приписала бы сайт партнёра
   // Ведару. Свою разметку организации ставит сама страница партнёра.
   const onPartnerSite = partnerSiteOfRequest(requestHeaders) !== null;
+  // Новостной канал в подвале: в РФ — MAX, иначе Telegram (lib/seo/news-channel).
+  const newsChannel = newsChannelForRequest(requestHeaders);
+  // WebMCP (lib/webmcp): ключ пробного запуска Chrome — из переменной
+  // окружения, пустая — тега нет. На домене партнёра нет ни ключа, ни
+  // инструментов: там его витрина (§0), а инструменты Ведара показали бы
+  // туры всех компаний.
+  const originTrialToken = onPartnerSite ? null : webmcpOriginTrialToken();
   return (
     <html lang={lang} suppressHydrationWarning>
       <head>
@@ -201,26 +188,46 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png" />
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
         <link rel="shortcut icon" href="/favicon.ico" />
+        {/* Лента статей и посадочных (Сыщик 21.11). На домене партнёра её нет:
+            в ней тексты Ведара. */}
+        {!onPartnerSite && <link rel="alternate" type="application/rss+xml" title={FEED_TITLE} href={FEED_PATH} />}
+        {/* llms.txt для ИИ-ассистентов (Сыщик 21.11, §4.10). */}
+        {!onPartnerSite && <link rel="llms" href="/llms.txt" type="text/plain" />}
+        {/* Манифест ARD (20.11): ссылка rel="ard" — второй путь, которым
+            агент и «Агентный просмотр» Lighthouse находят каталог домена
+            (спецификация ARD v0.91, §5.1: потребитель обязан её учесть).
+            На домене партнёра её нет: каталог называет агентов Ведара, и
+            ссылка приписала бы их сайту партнёра. */}
+        {!onPartnerSite && <link rel="ard" href={ARD_PATH} type={ARD_MEDIA_TYPE} />}
+        {originTrialToken && <meta httpEquiv="origin-trial" content={originTrialToken} />}
       </head>
-      <body className={`min-h-screen transition-colors duration-300 ${inter.className} ${playfairDisplay.variable} ${inter.variable} ${jetbrainsMono.variable}`}>
+      <body className="min-h-screen transition-colors duration-300">
         <Providers>
           <OfflineBanner />
           {children}
+          {/* Подвал — в серверном HTML на всех страницах сайта (Сыщик 21.11);
+              исключения — lib/navigation/site-footer-paths. На домене партнёра
+              меню Ведара не ставится (§0). */}
+          {!onPartnerSite && <SiteFooter><Footer newsChannel={newsChannel} /></SiteFooter>}
           <GlobalSearchModal />
           <LastPositionTracker />
           {/* Приглашение приземляется на любую страницу, не только на главную. */}
           <ReferralCapture />
+          {!onPartnerSite && <WebMcpTools />}
         </Providers>
         {!onPartnerSite && <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify([
+            __html: jsonLdHtml([
               {
                 "@context": "https://schema.org",
                 "@type": "WebSite",
-                "name": "Ведар — помощник по Камчатке",
+                // @id — чтобы страницы ссылались на сайт и организацию одним
+                // узлом, а не копией (seomator 20.11).
+                "@id": `${BASE_URL}/#website`,
+                "name": "Ведар Камчатка",
                 "url": BASE_URL,
-                "description": "Сервис планирования путешествий по Камчатке: маршруты, карта, безопасность, AI-помощник и туры операторов.",
+                "description": "Информационный портал о Камчатке: маршруты, карта, безопасность, AI-помощник и туры местных операторов. Не турагентство и не туроператор.",
                 "inLanguage": "ru",
                 "publisher": { "@id": `${BASE_URL}/#organization` },
                 "potentialAction": {
@@ -243,26 +250,43 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 "@context": "https://schema.org",
                 "@type": "Organization",
                 "@id": `${BASE_URL}/#organization`,
-                "name": "Ведар",
-                // Те же написания, что в MCP, A2A и на /zh (lib/mcp/zh-layer):
-                // поисковик и сборщик обучающих данных связывают «Vedar» и
-                // «维达尔» с этим сайтом, а не с тёзками (владелец 14.10: «нужно,
-                // чтоб модели узнали»).
-                "alternateName": ["Vedar", "维达尔"],
+                "name": "Ведар Камчатка",
+                // Официальное name — «Ведар Камчатка». alternateName «Vedar» —
+                // по замечанию Сыщика 22.11; полные формы (Vedar Kamchatka,
+                // Vedar 堪察加) и транслитерация 维达尔 остаются, чтобы уже
+                // известные написания вели сюда (владелец 14.10).
+                "alternateName": ["Vedar", "Vedar Kamchatka", "Vedar 堪察加", "维达尔"],
                 // Реквизиты — из единого источника lib/legal/requisites.
                 "legalName": REQUISITES.shortName,
                 "taxID": REQUISITES.inn,
-                "description": "Туристическая платформа Камчатки: места и маршруты, офлайн-карта, сводка обстановки, помощник Кузьмич и туры местных операторов.",
+                "description": "Информационный портал о Камчатке: места и маршруты, офлайн-карта, сводка обстановки, помощник Кузьмич и туры местных операторов. Не турагентство и не туроператор.",
                 "url": BASE_URL,
                 "logo": `${BASE_URL}/icons/icon-512.png`,
                 "email": REQUISITES.emailSupport,
                 "telephone": REQUISITES.phone,
+                // Контакт поддержки — те же телефон и почта из реквизитов
+                // (seomator 20.11: contactPoint не было).
+                "contactPoint": [{
+                  "@type": "ContactPoint",
+                  "contactType": "customer support",
+                  "telephone": REQUISITES.phone,
+                  "email": REQUISITES.emailSupport,
+                  "areaServed": "RU",
+                  "availableLanguage": ["ru"]
+                }, {
+                  "@type": "ContactPoint",
+                  "contactType": "customer support",
+                  "name": "@kuzmichai_bot",
+                  "url": ORGANIZATION_PROFILES.telegramSupport,
+                  "areaServed": "RU",
+                  "availableLanguage": ["ru"]
+                }],
                 "address": {
                   "@type": "PostalAddress",
                   "addressCountry": "RU",
-                  "addressRegion": "Камчатский край",
-                  "addressLocality": "Петропавловск-Камчатский",
-                  "postalCode": "683024"
+                  "addressRegion": PUBLIC_NAP.addressRegion,
+                  "addressLocality": PUBLIC_NAP.addressLocality,
+                  "postalCode": PUBLIC_NAP.postalCode
                 },
                 "areaServed": "Камчатский край",
                 "knowsAbout": [
@@ -276,18 +300,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   "Халактырский пляж",
                   "экотуризм Камчатки"
                 ],
-                "sameAs": [
-                  "https://t.me/kamchatka_real",
-                  "https://github.com/tourhabk-ui/pos",
-                  "https://registry.modelcontextprotocol.io/v0.1/servers?search=ru.vedarai%2Fmcp",
-                  "https://smithery.ai/servers/tourhabk/vedar"
-                ]
+                // Каналы, реестр и боты — из lib/seo/organization-profiles,
+                // те же ссылки, что в подвале (NAP), плюс канал Дзена в sameAs.
+                "sameAs": ORGANIZATION_SAME_AS
               }
             ])
           }}
         />}
         <ThirdPartyScripts />
-        <KuzmichWidget />
+        <HubKuzmich />
         <InstallPrompt />
         <InstallTracker />
         <ServiceWorkerRegistrar />

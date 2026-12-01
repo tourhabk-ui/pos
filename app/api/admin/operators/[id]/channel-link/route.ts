@@ -21,10 +21,36 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { buildPartnerChannelLinks } from '@/lib/partners/channel-link';
 import { resolveTelegramBotUsername } from '@/lib/telegram/bot-username';
+import { partnerChannelStatus } from '@/lib/partners/channel-status';
 
 export const dynamic = 'force-dynamic';
 
 const IdSchema = z.string().uuid();
+
+/**
+ * GET — только состояние: MAX/Telegram подключён или нет и названия других
+ * карточек на том же чате. Без chat id и телефонов (форма партнёра, 02.11).
+ */
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) return auth;
+  const parsedId = IdSchema.safeParse((await params).id);
+  if (!parsedId.success) {
+    return NextResponse.json({ success: false, error: 'Неверный идентификатор партнёра' }, { status: 400 });
+  }
+  try {
+    const status = await partnerChannelStatus(parsedId.data);
+    if (!status) return NextResponse.json({ success: false, error: 'Партнёр не найден' }, { status: 404 });
+    return NextResponse.json({ success: true, data: status });
+  } catch (err) {
+    const e = err as { code?: string };
+    console.error(`[channel-link] состояние каналов не прочитано, SQLSTATE=${e?.code ?? 'нет'}`);
+    return NextResponse.json({ success: false, error: 'База не ответила, попробуйте позже' }, { status: 500 });
+  }
+}
 
 export async function POST(
   request: NextRequest,
@@ -81,10 +107,13 @@ export async function POST(
       // Откуда имя бота в ссылке: getMe (проверено у Telegram) или запас.
       bot: { username: bot.name, source: bot.source, env_mismatch: bot.env_mismatch },
       // Готовый текст для пересылки оператору — без ПД, только ссылки.
+      // Код тот же, что в ?start=: веб-клиент MAX его из ссылки не передаёт,
+      // и оператор вставляет его в чат бота сообщением.
       message: [
         `Здравствуйте! Чтобы заявки туристов с Ведара приходили вам в мессенджер, откройте ссылку и нажмите «Старт»:`,
         `MAX (заявки с именем и телефоном туриста): ${links.max}`,
         `Telegram (номер заявки и ссылка в кабинет): ${links.telegram}`,
+        `Если ссылка не открылась — отправьте боту код: ${new URL(links.max).searchParams.get('start')}`,
         `Ссылки действуют 72 часа.`,
       ].join('\n'),
     },

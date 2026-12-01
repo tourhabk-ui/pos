@@ -12,13 +12,15 @@
 
 import { NextResponse } from 'next/server';
 import { PUBLIC_MCP_TOOLS, MCP_SERVER_INFO } from '@/lib/mcp/public-tools';
+import { MCP_SKILLS_ENABLED, publicSkillCards, serverCapabilities } from '@/lib/mcp/skills/registry';
 import { MCP_CATALOGS, MCP_TITLE_EN, MCP_DESCRIPTION_EN } from '@/lib/mcp/catalogs';
 import { MCP_TITLE_ZH, MCP_DESCRIPTION_ZH } from '@/lib/mcp/zh-layer';
 import { recordAgentEntryHit } from '@/lib/analytics/agent-entry-hits';
 import { MCP_CONNECT_OPTIONS, MCP_SYSTEM_PROMPT_LINE_EN } from '@/lib/mcp/connect';
+import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
 import { getPublicBaseUrl } from '@/lib/config';
 import { AGENT_CARD_PATH, LEGACY_AGENT_CARD_PATH, A2A_JSONRPC_PATH, A2A_REST_PATH } from '@/lib/a2a/agent-card';
-import { A2A_CATALOGS } from '@/lib/a2a/catalogs';
+import { A2A_CATALOGS, publicCatalogEntry } from '@/lib/a2a/catalogs';
 import { SERVER_CARD_PATH, AI_CATALOG_PATH } from '@/lib/mcp/server-card';
 import { OPENAPI_PATH, API_CATALOG_PATH } from '@/lib/api/openapi';
 
@@ -33,7 +35,7 @@ export async function GET(request?: Request) {
     {
       ...MCP_SERVER_INFO,
       // Английские заголовок и описание — из server.json, того же текста, что
-      // в реестре и Smithery: агент, пришедший из каталога, узнаёт запись.
+      // в официальном реестре MCP: агент, пришедший из каталога, узнаёт запись.
       title: MCP_TITLE_EN,
       descriptionEn: MCP_DESCRIPTION_EN,
       // Китайский слой (12.10) — для чатов и поисковиков КНР, текст в lib/mcp/zh-layer.
@@ -45,6 +47,9 @@ export async function GET(request?: Request) {
       // нас внутри набора: агент, читающий манифест, может отдать это host'у.
       connect: Object.fromEntries(MCP_CONNECT_OPTIONS.map((o) => [o.id, o.value])),
       systemPromptHint: MCP_SYSTEM_PROMPT_LINE_EN,
+      // Тот же текст, что сервер отдаёт в рукопожатии (поле instructions):
+      // агент видит правила до подключения, а не только после.
+      instructions: SERVER_INSTRUCTIONS,
       // Streamable HTTP: один URL, JSON-RPC 2.0 поверх POST.
       transport: 'streamable-http',
       endpoint: `${base}/api/mcp`,
@@ -64,16 +69,23 @@ export async function GET(request?: Request) {
         legacyAgentCard: `${base}${LEGACY_AGENT_CARD_PATH}`,
         jsonrpc: `${base}${A2A_JSONRPC_PATH}`,
         rest: `${base}${A2A_REST_PATH}`,
-        // Где визитка числится — проверяется, а не гадается.
-        // Запись a2aregistry ещё на проверке (страница 404) — ссылку не отдаём.
-        catalogs: A2A_CATALOGS.map(({ url: _url, ...c }) => ({ ...c, listing: 'pending_review' })),
+        // Где визитка числится — проверяется, а не гадается: ссылка только у
+        // записи, прочитанной открытой (слово владельца 14.11 «только где проверена»).
+        catalogs: A2A_CATALOGS.map(publicCatalogEntry),
       },
       // Человекочитаемый первоисточник — для людей и поисковых AI-ответов.
       homepage: `${base}/mcp`,
-      // Данные публичные, ключей не требуем — но и писать наружу нечего,
-      // кроме заявки на подбор тура.
+      // Данные публичные, ключей не требуем — а писать наружу можно только
+      // заявки, и каждую подтверждает человек (WRITE_TOOL_NAMES); свою заявку
+      // на тур по её ключу можно отменить или перенести (CHANGE_TOOL_NAMES).
       authentication: 'none',
-      capabilities: { tools: {} },
+      // Те же capabilities, что в initialize / server/discover
+      // (lib/mcp/skills/registry.ts): не расходиться с живым сервером.
+      capabilities: serverCapabilities(),
+      // Навыки MCP (Skills over MCP, SEP-2640) — только при включённом флаге,
+      // как в рукопожатии. Состав — из реестра (publicSkillCards), не копия.
+      // Это не скачиваемый /skills/vedar-kamchatka.
+      ...(MCP_SKILLS_ENABLED ? { skills: publicSkillCards() } : {}),
       tools: PUBLIC_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
       contact: `${base}/contact`,
     },

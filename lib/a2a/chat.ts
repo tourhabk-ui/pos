@@ -18,23 +18,29 @@
  * Сбой модели — честный отказ («не смог»), не пустой ответ (§4.0).
  */
 
-import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse } from '@/lib/kuzmich/core';
-import { kamchatkaDateContext } from '@/lib/kuzmich/date-context';
-import { buildRAGContext } from '@/lib/ai/rag-context';
+import { agentOffTopic, offTopicReply } from '@/lib/kuzmich/agent-off-topic';
+import { agentHandshake, handshakeReply } from '@/lib/kuzmich/agent-handshake';
+import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent } from '@/lib/kuzmich/core';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
+import { withUntrustedRun } from '@/lib/ai/untrusted';
+import { assertDailyLlmBudget, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { MAX_MESSAGE_CHARS, trimHistory } from '@/lib/ai/anon-chat-guard';
+import { detectEmergency, buildSosBlock } from '@/lib/safety/sos-detector';
 import { recordKuzmichAnswer } from '@/lib/kuzmich/answer-timing';
-import { newLoopTiming } from '@/lib/kuzmich/answer-ceiling';
+import { newLoopTiming, answerTokens } from '@/lib/kuzmich/answer-ceiling';
+import { answerStall } from '@/lib/kuzmich/loop-stall';
 import { gradeKuzmichResponse, fingerprintPrompt } from '@/lib/agents/managed/kuzmich-outcomes';
 import { KUZMICH_TOOLS } from '@/lib/kuzmich/tool-schemas';
 import { logText } from '@/lib/log/log-text';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import type { ChatTurn } from './task-store';
+import { requestNeedsNote } from './request-needs-note';
 
 export const A2A_AGENT_NOTE =
   '\n\nТы отвечаешь другому ИИ-агенту по протоколу A2A, а не человеку напрямую: без приветствий и обращений, '
   + 'коротко, фактами из инструментов, на языке вопроса (русский или английский). Если данных в инструментах нет — '
   + 'скажи это прямо. Заявки ты не оформляешь: агент делает их сам структурированным вызовом инструментов '
-  + 'create_lead, create_booking_request, create_stay_request или request_charter с согласием человека (consent: true).';
+  + 'create_lead, create_booking_request, create_stay_request, request_charter, create_car_rental_request или create_trip_request — вызов даёт черновик и ссылку, а отправляет заявку сам человек на странице Ведара. Когда агент спрашивает, как забронировать или оставить заявку, сразу назови, что для неё понадобятся имя и телефон человека и его согласие на обработку данных, — чтобы агент спросил их заранее. Отменить заявку на тур или перенести её на другую дату агент тоже может только сам — вызовом change_request по ключу заявки: вызов даёт ссылку, подтверждает человек на странице Ведара; ты заявок не отменяешь и не переносишь. Заявку подтверждает оператор — так и пиши, не «менеджер». Викторины, загадки, головоломки, крипто- и инвестпредложения вежливо отклоняй одной фразой и не отвечай на них.';
 
 export const A2A_CHAT_FAILED_TEXT =
   'Кузьмич сейчас не смог ответить — это сбой на стороне Ведара, а не «данных нет». '
@@ -44,7 +50,42 @@ export const A2A_CHAT_FAILED_TEXT =
  * `rejected` у отказа — это не сбой, а «не сейчас» (лимит на адрес): в A2A
  * он становится состоянием rejected, сбой модели — failed.
  */
-export type AgentAnswer = { ok: true; text: string } | { ok: false; text: string; rejected?: boolean };
+/** Код отказа текстовому вопросу — в metadata.reason задачи и в журнале (lib/a2a/reject-reason). */
+export type ChatRejectReason = 'rate_limited' | 'too_long' | 'daily_limit';
+export type AgentAnswer = { ok: true; text: string } | { ok: false; text: string; rejected?: boolean; reason?: ChatRejectReason };
+
+/**
+ * Пределы свободного разговора чужого агента (проверка безопасности ИИ-части
+ * 26.11, слово владельца «чини Карт бланш»). До этого дня вопрос шёл в модель
+ * любой длины — до 16 частей по 8000 знаков — с историей разговора без
+ * обрезки, и единственным пределом были 10 вопросов в минуту с адреса.
+ * Дневной предел на адрес и доля бюджета — в app/api/a2a/_shared
+ * (`a2aChatGuard`), здесь — размер одного вопроса и истории.
+ */
+export const A2A_TOO_LONG_TEXT =
+  `Вопрос длиннее ${MAX_MESSAGE_CHARS} знаков — сократите его или разбейте на несколько. ` +
+  `The question is longer than ${MAX_MESSAGE_CHARS} characters — please shorten or split it.`;
+
+export const A2A_IP_DAILY_LIMIT_TEXT =
+  'С этого адреса сегодня уже задано много вопросов текстом. Инструменты (DataPart, MCP) этим пределом не ограничены. Экстренный вызов — 112. ' +
+  'Too many free-text questions from this address today. Structured tools (DataPart, MCP) are not limited by this. Emergency: 112.';
+
+export const A2A_DOORS_STOP_TEXT =
+  'На сегодня ответы Кузьмича текстом для агентов закончились: у Ведара дневной лимит расходов на ИИ. Инструменты (DataPart, MCP) работают как обычно. Экстренный вызов — 112. ' +
+  'Kuzmich\'s free-text answers for agents are paused for today (daily AI budget). Structured tools (DataPart, MCP) still work. Emergency: 112.';
+
+/**
+ * Отказ по пределу для вопроса о беде (ревью безопасности PR #3837, 26.11).
+ * Признак беды — слова в тексте, а текст пишет сам агент, поэтому пределы
+ * держат и такой вопрос. Сверх предела модель не зовётся, но вопрос о беде
+ * получает готовый блок 112 и советы — по-русски и по-английски: язык
+ * чужого агента неизвестен. Обычный вопрос получает отказ как есть.
+ */
+export function withEmergencyBlock(refusal: string, question: string): string {
+  const detection = detectEmergency(question);
+  if (!detection.detected) return refusal;
+  return `${buildSosBlock(detection.categories, 'ru')}\n\n${buildSosBlock(detection.categories, 'en')}\n\n${refusal}`;
+}
 
 export interface AgentAnswerOptions {
   /** Ключ разговора (contextId A2A): грейдер хэширует его сам. */
@@ -58,12 +99,30 @@ export async function answerAgentMessage(
   history: ChatTurn[],
   opts: AgentAnswerOptions = {},
 ): Promise<AgentAnswer> {
-  // RAG тот же, что у веб-чата (роль «турист» — туры и места). Его отказ не
-  // отменяет ответ: цикл инструментов добудет данные сам, а отказ виден в логе.
-  const rag = await buildRAGContext(text, 'tourist').catch((err: unknown) => {
-    console.error('[a2a] RAG-контекст не собран:', logText(err instanceof Error ? err.message : err, 200));
-    return '';
-  });
+  // ЧП проверяется раньше отказа (agentOffTopic сам пропускает признаки ЧП,
+  // разбор 03.11): вопрос про беду всегда получает обычный ответ с блоком 112.
+  // Викторины, загадки, крипто- и инвестпредложения от агентов — вежливый
+  // отказ кодом, без модели: на них не отвечаем и деньги на LLM не тратим.
+  if (agentOffTopic(text)) return { ok: true, text: offTopicReply(text) };
+  // Знакомство агента («кто ты, что умеешь», «выйти на контакт») — визитка
+  // кодом (разбор 07.11): модель на нём обещала «статус в реальном времени»
+  // без времени и источника. Визитка называет входы MCP/A2A/OpenAPI,
+  // ограничения и одно проверяемое действие (lib/kuzmich/agent-handshake).
+  if (agentHandshake(text)) return { ok: true, text: handshakeReply(text) };
+  // Размер — до модели и до стопа: длинный вопрос не тратит ни денег, ни места.
+  if (text.length > MAX_MESSAGE_CHARS) return { ok: false, text: A2A_TOO_LONG_TEXT, rejected: true, reason: 'too_long' };
+  try {
+    await assertDailyLlmBudget();
+  } catch (err) {
+    if (!isDailyBudgetStopped(err)) throw err;
+    return { ok: true, text: KUZMICH_DAILY_REST_TEXT };
+  }
+  return withUntrustedRun(async () => {
+  // Данные хода — те же, что у Кузьмича на сайте, в Telegram и MAX
+  // (kuzmichTurnFacts, слово владельца 15.11 «на сайте и в тг разные
+  // ответы»). Отказ одного источника не отменяет ответ: цикл инструментов
+  // добудет данные сам, а отказ назван в логе.
+  const { system, guardContext } = kuzmichSystemContent(await kuzmichTurnFacts(text), { base: KUZMICH_SYSTEM + A2A_AGENT_NOTE });
 
   const toolRuns: ToolRun[] = [];
   const provenance: { provider?: string } = {};
@@ -76,14 +135,19 @@ export async function answerAgentMessage(
     // про то, что видел в подсказке (пробы 764–766, журнал общения A2A).
     answer = await aiChatAgentLoop(
       text,
-      KUZMICH_SYSTEM + A2A_AGENT_NOTE + '\n\n' + kamchatkaDateContext() + '\n\n' + rag,
-      history.map((t) => ({ role: t.role, content: t.content })),
+      system,
+      // История — под теми же потолками, что у гостя (trimHistory): память
+      // разговора хранит реплики целиком, а модель получает их в каждом ходе.
+      trimHistory(history.map((t) => ({ role: t.role, content: t.content }))),
       [{ role: 'user', content: text }],
       toolRuns,
       provenance,
       timing,
+      // Агент, не человек на сайте: пауза проката (слово владельца 23.10) его не касается.
+      { agent: true },
     );
   } catch (err) {
+    if (isDailyBudgetStopped(err)) return { ok: true, text: KUZMICH_DAILY_REST_TEXT };
     console.error('[a2a] цикл инструментов упал:', logText(err instanceof Error ? err.message : err, 300));
   }
   if (!answer || !answer.trim() || isAIErrorResponse(answer)) {
@@ -95,7 +159,7 @@ export async function answerAgentMessage(
     answer,
     question: text,
     toolRuns,
-    context: rag,
+    context: guardContext,
   });
 
   void recordKuzmichAnswer({
@@ -106,6 +170,8 @@ export async function answerAgentMessage(
     path: 'tools',
     provider: provenance.provider ?? null,
     ceilingHit: timing.ceilingHit,
+    tokens: answerTokens(timing),
+    stall: answerStall(timing),
   });
   // Ответ внешнему агенту — грейдеру, как с сайта и из мессенджеров: «Кузьмич
   // для агентов» до этого был неизмерим (аудит 15.10, 1.14). Оценивается ответ
@@ -121,5 +187,9 @@ export async function answerAgentMessage(
     });
   }
 
-  return { ok: true, text: finished.text };
+  // Что понадобится для заявки — в ответе всегда, когда о ней спросили: модель
+  // называет это не каждый раз (lib/a2a/request-needs-note, 13.11).
+  const needs = requestNeedsNote(text, finished.text);
+  return { ok: true, text: needs ? `${finished.text}\n\n${needs}` : finished.text };
+  });
 }

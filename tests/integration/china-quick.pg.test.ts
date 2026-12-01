@@ -7,8 +7,9 @@
  *
  *   - /zh берёт ВСЕ живые туры под шлюзом витрины (publicTourSql) — больше
  *     прежнего среза в 40, — с вывеской, адресом и открытостью карточки
- *     компании; удалённый и снятый тур в список не входят; порядок — по
- *     названию компании, затем тура, а не по дате правки;
+ *     компании; удалённый и снятый тур в список не входят; порядок — правило
+ *     1в (слово владельца 29.10): тур со свободной датой первым, остальные —
+ *     жребий дня, а не дата правки и не алфавит компаний;
  *   - счётчик пишет /zh, /zh/* и /sitemap.xml в agent_entry_hits по
  *     семейству и не пишет человека;
  *   - перепись A2A выполняется на схеме прода: окно отсекает старое, регион и
@@ -116,6 +117,23 @@ withPg('китайский контур на схеме прода (CN-quick)', 
         );
       }
     }
+    // Вызовы инструментов через A2A (перепись 12.11): внешний читает и оставляет заявку,
+    // своя проверка зовёт тоже — в счёт внешних она не идёт; одна строка вне окна.
+    const toolCall = async (agent: string, tool: string | null, state: string, count = 1, ago = '1 hour') => {
+      for (let i = 0; i < count; i++) {
+        await pool.query(
+          `INSERT INTO a2a_requests (created_at, binding, op, version, ok, input, tool, state, agent, ua_family, caller_hash)
+           VALUES (NOW() - $1::interval, 'jsonrpc', 'SendMessage', '1.0', TRUE, 'tool', $2, $3, $4, 'other', $5)`,
+          [ago, tool, state, agent, `hash-${agent}`],
+        );
+      }
+    };
+    await toolCall('Qwen-Agent', 'get_tours', 'completed', 2);
+    await toolCall('Qwen-Agent', 'create_lead', 'rejected');
+    await toolCall('GigaChat', null, 'failed');
+    await toolCall('vedar-eval', 'get_tours', 'completed', 3);
+    await toolCall('vedar-research', 'safety_status', 'completed');
+    await toolCall('Qwen-Agent', 'get_weather', 'completed', 1, '40 days');
 
     // Китайские конспекты: маршрут живого тура и маршрут снятого тура, четыре
     // места с разной связью и видимостью, имена места из двух источников.
@@ -161,18 +179,35 @@ withPg('китайский контур на схеме прода (CN-quick)', 
     await (appPool as unknown as { end?: () => Promise<void> }).end?.();
   });
 
-  it('/zh: все живые туры без среза, с компанией; порядок по названию компании, затем тура', async () => {
+  it('/zh: все живые туры без среза, с компанией; порядок — правило 1в (29.10)', async () => {
+    // Один тур «Ясного» (последнего по алфавиту) ведёт календарь со свободной
+    // датой: по алфавиту он стоял бы в хвосте, по правилу 1в — первым.
+    const dated = await pool.query<{ id: string }>(
+      `SELECT id::text AS id FROM operator_tours WHERE operator_id = $1 AND slug LIKE 'test-zh-tour-%' ORDER BY id DESC LIMIT 1`,
+      [OPS.ya.id],
+    );
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled)
+       VALUES ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 20, 6, FALSE)`,
+      [dated.rows[0].id],
+    );
     const { loadZhTours } = await import('@/lib/zh/entry');
+    const { offerOrderDay, tourLot } = await import('@/lib/tours/offer-order');
     const tours = await loadZhTours();
+    const day = offerOrderDay();
     expect(tours).not.toBeNull();
     const mine = (tours ?? []).filter((t) => t.slug?.startsWith('test-zh-'));
     expect(mine).toHaveLength(LIVE_PER_OPERATOR * 2);
     expect(mine.map((t) => t.slug)).not.toContain('test-zh-deleted');
     expect(mine.map((t) => t.slug)).not.toContain('test-zh-inactive');
-    // Альфа раньше Ясного, хотя Ясный правил туры последним.
-    expect(mine[0].operator_name).toBe('Альфа Тест');
-    expect(mine[mine.length - 1].operator_name).toBe('Ясный Тест');
-    expect(mine.slice(0, 3).map((t) => t.title)).toEqual(['Тур 00', 'Тур 01', 'Тур 02']);
+    // Тур со свободной датой — первым, дата пришла из базы.
+    expect(mine[0].id).toBe(dated.rows[0].id);
+    expect(mine[0].operator_name).toBe('Ясный Тест');
+    expect(mine[0].nearest_free_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // Остальные — жребий дня (FNV-1a с fmix32 от даты по Камчатке и id), не алфавит и не дата правки.
+    const rest = mine.slice(1);
+    expect(rest.every((t) => t.nearest_free_date == null)).toBe(true);
+    expect(rest.map((t) => t.id)).toEqual([...rest].sort((a, b) => tourLot(day, a.id) - tourLot(day, b.id)).map((t) => t.id));
     // Адрес и открытость карточки компании приходят из базы — ссылкой станет только открытая.
     expect(mine.find((t) => t.operator_name === 'Ясный Тест')).toMatchObject({ operator_slug: 'test-zh-ya', operator_public: true });
     expect(mine.find((t) => t.operator_name === 'Альфа Тест')).toMatchObject({ operator_public: false });
@@ -208,16 +243,37 @@ withPg('китайский контур на схеме прода (CN-quick)', 
       window_total: number; journal_total_all_time: number;
       china: { external: { agents: number; requests: number }; own_and_probes: { agents: number; requests: number } };
       ru: { external: { requests: number } };
-      by_kind: { registry: { requests: number } };
+      by_kind: { registry: { requests: number }; probe: { agents: number; requests: number } };
       by_agent: Array<{ agent: string }>;
+      external: Record<string, number>;
+      external_tools: { tools: Array<Record<string, unknown>>; total_sends: number; write_sends: number; write_completed: number };
+      named_like_ours: { names: string[]; agents: number; sends: number };
+      external_without_named_like_ours: { agents: number; sends: number };
     };
-    expect(body.window_total).toBe(10);
-    expect(body.journal_total_all_time).toBe(15);
+    expect(body.window_total).toBe(18);
+    expect(body.journal_total_all_time).toBe(24);
     expect(body.by_agent.map((a) => a.agent)).not.toContain('Kimi-Old');
-    expect(body.china.external).toEqual({ agents: 1, requests: 3 });
+    expect(body.china.external).toEqual({ agents: 1, requests: 6 });
     expect(body.china.own_and_probes).toEqual({ agents: 1, requests: 2 });
-    expect(body.ru.external.requests).toBe(1);
+    expect(body.ru.external.requests).toBe(2);
     expect(body.by_kind.registry.requests).toBe(4);
+    // Своя проверка по имени (vedar-eval) — среди проб, не среди внешних.
+    expect(body.by_kind.probe).toEqual({ agents: 2, requests: 5 });
+    expect(body.external).toEqual({
+      agents: 3, requests: 9, card_reads: 0, protocol_errors: 0,
+      sends: 9, text_sends: 4, tool_sends: 5, completed: 7, rejected: 1, failed: 1,
+    });
+    // Инструменты — только внешних и только в окне; пишущий отмечен; сумма сходится со сводкой.
+    expect(body.external_tools.tools).toEqual([
+      { tool: 'get_tours', write: false, sends: 2, completed: 2, rejected: 0, failed: 0, agents: 1, agent_names: ['Qwen-Agent'] },
+      { tool: 'create_lead', write: true, sends: 1, completed: 0, rejected: 1, failed: 0, agents: 1, agent_names: ['Qwen-Agent'] },
+      { tool: 'safety_status', write: false, sends: 1, completed: 1, rejected: 0, failed: 0, agents: 1, agent_names: ['vedar-research'] },
+      { tool: null, write: false, sends: 1, completed: 0, rejected: 0, failed: 1, agents: 1, agent_names: ['GigaChat'] },
+    ]);
+    expect(body.external_tools).toMatchObject({ total_sends: body.external.tool_sends, write_sends: 1, write_completed: 0 });
+    // Имя «как у наших» вне списка проверок: названо, род не подменён.
+    expect(body.named_like_ours).toMatchObject({ names: ['vedar-research (1, сообщений 1)'], agents: 1, sends: 1 });
+    expect(body.external_without_named_like_ours).toMatchObject({ agents: 2, sends: 8 });
     const after = (await pool.query(`SELECT COUNT(*)::int AS n FROM a2a_requests`)).rows[0].n;
     expect(after).toBe(before);
   });
@@ -282,9 +338,19 @@ withPg('китайский контур на схеме прода (CN-quick)', 
 
     const placeRow = { id: ZH.placeOn, slug: 'test-zh-place-on', description: 'Место у тропы, 2 км от стоянки.' };
     expect(await zhPlaceAlternatePath(placeRow)).toBe('/zh/places/test-zh-place-on');
-    const detail = (await loadZhDetailEntries()).map((d) => d.path);
+    const entries = await loadZhDetailEntries();
+    const detail = entries.map((d) => d.path);
+    // У каждого китайского тура есть дата для lastmod — и у непереведённого
+    // (аудит 16.11, #3463): дата правки или создания тура из базы.
+    const zhTourDates = entries.filter((d) => d.path.startsWith('/zh/tours/')).map((d) => d.lastModified);
+    expect(zhTourDates.length).toBeGreaterThan(0);
+    expect(zhTourDates.every((d) => d instanceof Date && !Number.isNaN(d.getTime()))).toBe(true);
     expect(detail).toContain('/zh/places/test-zh-place-on');
-    expect(detail.filter((x) => x.startsWith('/zh/tours/'))).toHaveLength(2);
+    // Крон перевёл только limit=2, а в sitemap — все живые: страница фактов
+    // не ждёт прозы. Удалённый и снятый не входят.
+    expect(detail.filter((x) => x.startsWith('/zh/tours/'))).toHaveLength(LIVE_PER_OPERATOR * Object.keys(OPS).length);
+    expect(detail).not.toContain('/zh/tours/test-zh-deleted');
+    expect(detail).not.toContain('/zh/tours/test-zh-inactive');
 
     // Исходник правят — перевод устарел: пары и sitemap нет, крон видит stale.
     await pool.query(`UPDATE places SET description = 'Новое описание.' WHERE id = $1`, [ZH.placeOn]);

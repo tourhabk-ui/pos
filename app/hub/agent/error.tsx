@@ -1,6 +1,9 @@
 'use client';
 
 import Link from 'next/link';
+import { useBoundaryError } from '@/hooks/use-boundary-error';
+import { ChunkLoadNotice } from '@/components/shared/ChunkLoadNotice';
+import { ErrorEmergencyLinks } from '@/components/shared/ErrorEmergencyLinks';
 
 export default function AgentHubError({
   error,
@@ -9,6 +12,8 @@ export default function AgentHubError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const { chunk, decision } = useBoundaryError(error);
+  if (chunk) return <ChunkLoadNotice decision={decision} />;
   return (
     <div
       className="min-h-[60vh] flex items-center justify-center p-6"
@@ -43,6 +48,7 @@ export default function AgentHubError({
             Назад
           </Link>
         </div>
+        <ErrorEmergencyLinks />
       </div>
     </div>
   );

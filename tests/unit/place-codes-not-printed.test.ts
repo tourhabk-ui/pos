@@ -63,7 +63,8 @@ describe('сниппет для поиска — тоже словами', () =>
       bestSeason: null, altitudeM: null, hazardsRecorded: false, registrationRequired: false,
       isOpen: null, essence: null,
     });
-    expect(d).toContain('на Камчатке, Авачинский.');
+    // 28.11: подпись зоны убрана из сниппета места вовсе (см. place-meta-distance-2811).
+    expect(d).not.toContain('Авачинский');
     expect(d).not.toContain('avachinsky');
     const r = routeDescription({
       title: 'X', zone: 'zzz_code', distanceKm: 5, durationHours: null, durationDays: null,
@@ -85,6 +86,9 @@ describe('коды из данных за пределами карточки �
     expect(routeSeasonLabel('summer, autumn')).toBe('лето, осень');
     expect(routeSeasonLabel('лето')).toBe('лето');
     expect(routeSeasonLabel('xx')).toBeNull();
+    // Запятая внутри оговорки не режет русскую запись (22.11, Долина гейзеров).
+    expect(routeSeasonLabel('конец мая – конец сентября (в мае–июне ограничения, kronoki.ru)'))
+      .toBe('конец мая – конец сентября (в мае–июне ограничения, kronoki.ru)');
     expect(routeTypeLabel('radial')).toBe('радиальный');
     expect(routeTypeLabel('zigzag')).toBeNull();
     expect(routeDifficultyLabel('средняя')).toBe('средняя');

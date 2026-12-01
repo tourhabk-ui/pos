@@ -76,18 +76,38 @@ const SUPPORTED_EVENTS = [
  * в тот же день; записано так, чтобы через месяц не спорить, какое из двух
  * было последним.
  */
-const PINNED = 'claude-opus-5';
+const PINNED = 'claude-opus-5-5';
+/**
+ * 07.11: Opus 5 → Opus 5.5 по разбору расхода (карт-бланш владельца на
+ * удешевление агентов). Opus 5.5 новее и на 20% дешевле: $4/$20 за млн против
+ * $5/$25 (lib/ai/providers.ts). Слаг OpenRouter пишется с точкой, прямой путь
+ * Anthropic — с дефисом, поэтому имён два.
+ */
+const PINNED_OPENROUTER = 'anthropic/claude-opus-5.5';
 
 describe('модель руки задана явно', () => {
   for (const wf of HANDS) {
     const src = readFileSync(join(process.cwd(), wf), 'utf-8');
 
     it(`${wf} — модель в claude_args, а не по умолчанию action`, () => {
-      expect(src).toContain(`--model ${PINNED}`);
+      // С 03.11 модель выбирается переключателем провайдера (AGENTS_PROVIDER):
+      // Anthropic — `claude-opus-5-5`, OpenRouter (по умолчанию) — та же голова
+      // `anthropic/claude-opus-5.5`. Строка замороженная целиком.
+      expect(src).toContain(
+        `--model \${{ vars.AGENTS_PROVIDER == 'anthropic' && '${PINNED}' || '${PINNED_OPENROUTER}' }}`,
+      );
     });
 
     it(`${wf} — считает ключом Console из секрета раннера, не переменной прода`, () => {
-      expect(src).toMatch(/^\s*anthropic_api_key: \$\{\{ secrets\.ANTHROPIC_API_KEY \}\}/m);
+      // Ключ — секрет раннера: Console при AGENTS_PROVIDER=anthropic, иначе
+      // OPENROUTER_API_KEY (решение владельца 03.11, Anthropic отвечал 403
+      // verification_required). Адрес API переключается тем же условием.
+      expect(src).toContain(
+        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}",
+      );
+      expect(src).toContain(
+        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}",
+      );
     });
 
     it(`${wf} — токен подписки рядом с ключом не задан`, () => {
@@ -103,6 +123,24 @@ describe('модель руки задана явно', () => {
       expect(code.match(/--model /g) ?? []).toHaveLength(1);
     });
   }
+});
+
+/**
+ * Версию Claude Code руке ставит сам экшен — свою для каждого пина
+ * (`src/entrypoints/run.ts`): пин от 02.10 ставил 2.1.288, от 06.11 — 2.1.319.
+ * Рука, отставшая пином, тихо работала бы на старом клиенте: без новых правок
+ * расхода, а модель новее клиента отвечает 400 «Claude Code … does not
+ * support this model» (так у ревьюера на 2.1.197, PR #3083).
+ */
+describe('экшен рук — один пин на всех', () => {
+  it('все руки на одном sha claude-code-action, закреплённом полностью', () => {
+    const pins = HANDS.map((wf) => {
+      const src = readFileSync(join(process.cwd(), wf), 'utf-8');
+      return [...src.matchAll(/uses: anthropics\/claude-code-action@([0-9a-f]{40})\b/g)].map((m) => m[1]);
+    });
+    for (const p of pins) expect(p).toHaveLength(1);
+    expect(new Set(pins.flat()).size).toBe(1);
+  });
 });
 
 /**

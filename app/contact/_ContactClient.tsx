@@ -1,5 +1,6 @@
 'use client';
 
+import { pageContainer } from '@/lib/layout/page-width';
 import { useState } from 'react';
 import Link from 'next/link';
 import { Phone, User, MessageSquare, Calendar, Users, Send, CheckCircle } from 'lucide-react';
@@ -61,6 +62,7 @@ export default function ContactClient() {
           source_url: typeof window !== 'undefined' ? window.location.href : undefined,
           source_data,
           pd_consent: true,
+          pd_consent_purpose: 'operators',
         }),
       });
 
@@ -106,7 +108,7 @@ export default function ContactClient() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-primary)]">
-      <div className="max-w-lg mx-auto px-4 pt-20 pb-12">
+      <div className={`${pageContainer('reading')} pt-20 pb-12`}>
         {/* Header */}
         <div className="mb-8">
           <Link href="/" className="text-sm text-[var(--ocean)] hover:underline mb-4 inline-block">
@@ -228,7 +230,7 @@ export default function ContactClient() {
             <p className="text-sm text-[var(--danger)]">{error}</p>
           )}
 
-          <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-contact" />
+          <PdConsentCheckbox checked={pdConsent} onChange={setPdConsent} id="pd-consent-contact" purpose="operators" />
 
           <button
             type="submit"

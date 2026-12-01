@@ -48,7 +48,9 @@ vi.mock('@/lib/ai/user-memory', () => ({
 }));
 
 const aiChatAgentLoopMock = vi.fn();
-vi.mock('@/lib/kuzmich/core', () => ({
+vi.mock('@/lib/kuzmich/core', async () => ({
+  // Сборка данных хода — заглушкой: настоящую держит kuzmich-same-facts-all-surfaces.
+  ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA'),
   aiChatAgentLoop: (...a: unknown[]) => aiChatAgentLoopMock(...a),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
 }));
@@ -80,6 +82,32 @@ beforeEach(() => {
   getUserMock.mockResolvedValue(null);
   queryMock.mockResolvedValue({ rows: [] });
   callAIWithModelDirectMock.mockResolvedValue('LEGACY_ANSWER');
+});
+
+// Проверка безопасности ИИ-части 26.11: длина реплик присланной истории не
+// ограничивалась, и десять реплик по сорок тысяч знаков шли в модель на
+// каждом ходе цикла. Теперь у реплики потолок, а в модель история идёт
+// через trimHistory — те же потолки, что у гостя.
+describe('POST /api/ai/chat-stream — история под потолками', () => {
+  it('длинная история клиента доходит до цикла обрезанной, вопрос — последним', async () => {
+    aiChatAgentLoopMock.mockResolvedValue('Ответ');
+    const history = Array.from({ length: 20 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      content: `реплика ${i} ` + 'х'.repeat(15_000),
+    }));
+    const res = await POST(postReq({ message: 'А погода?', history }));
+    await readSSE(res);
+    const [, , sent] = aiChatAgentLoopMock.mock.calls[0] as [string, string, Array<{ role: string; content: string }>];
+    expect(sent.length).toBeLessThanOrEqual(10);
+    expect(sent.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(12_000);
+    expect(sent[sent.length - 1]).toMatchObject({ role: 'user', content: 'А погода?' });
+  });
+
+  it('реплика истории длиннее 20 000 знаков — запрос отклоняется до модели', async () => {
+    const res = await POST(postReq({ message: 'Привет', history: [{ role: 'user', content: 'х'.repeat(20_001) }] }));
+    expect(res.status).toBe(400);
+    expect(aiChatAgentLoopMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /api/ai/chat-stream — мозг Кузьмича', () => {
@@ -115,7 +143,8 @@ describe('POST /api/ai/chat-stream — мозг Кузьмича', () => {
     expect(callAIWithModelDirectMock).toHaveBeenCalledTimes(1);
   });
 
-  it('не-tourist роль (operator) → loop не вызывается, legacy как раньше', async () => {
+  it('не-tourist роль (operator), подтверждённая входом → loop не вызывается, legacy как раньше', async () => {
+    getUserMock.mockResolvedValue({ userId: 'op-1', role: 'operator' });
     const res = await POST(postReq({ message: 'Привет', role: 'operator' }));
     const events = await readSSE(res);
 

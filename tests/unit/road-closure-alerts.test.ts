@@ -22,6 +22,11 @@ vi.mock('@/lib/database', () => ({
   query: (...args: unknown[]) => queryMock(...args),
 }));
 
+const ledgerMock = vi.fn(async () => ({ ok: true, id: 1 }));
+vi.mock('@/lib/safety/ledger', () => ({
+  appendSafetyEvent: (...args: unknown[]) => ledgerMock(...(args as [])),
+}));
+
 const requireAdminMock = vi.fn();
 vi.mock('@/lib/auth/middleware', () => ({
   requireAdmin: (...args: unknown[]) => requireAdminMock(...args),
@@ -69,6 +74,28 @@ describe('классификатор road_closure', () => {
     );
     expect(road).not.toBeNull();
     expect(road!.severity).toBe(1);
+  });
+
+  // Лента 26.11 (#3858): новость об открытии стояла закрытием второго уровня и
+  // становилась причиной «Не сегодня» у маршрута-зимника вместо самого закрытия.
+  it('«открыли часть закрытого ранее» — ограничение, не закрытие', () => {
+    const event = classifyMchsItem(
+      'news-reopen',
+      'На Камчатке открыли часть закрытого ранее автозимника «Анавгай — Палана»',
+      'Движение для легкового транспорта на участке до Тигиля возобновлено, дальше движение ограничено.',
+      new Date().toISOString(),
+      'https://visitkamchatka.ru/news/1',
+    );
+    expect(event?.alert_type).toBe('road_closure');
+    expect(event?.severity).toBe(1);
+  });
+
+  it('закрытие сегодня рядом с закрытием «ранее» — по-прежнему второй уровень', () => {
+    expect(detectRoadRestriction('Открыли часть закрытого ранее автозимника, остальная часть движения закрыта')?.severity).toBe(2);
+    expect(detectRoadRestriction('Ранее перекрытая дорога открыта, проезд по пропускам')?.severity).toBe(1);
+    expect(detectRoadRestriction('Ранее была закрыта дорога на Мутновку, теперь движение ограничено')?.severity).toBe(1);
+    // Обычное закрытие не тронуто.
+    expect(detectRoadRestriction('Временно закрыт проезд для легкового транспорта на участке автозимника')?.severity).toBe(2);
   });
 
   it('нейтральная новость не классифицируется как road_closure', () => {
@@ -129,9 +156,69 @@ describe('POST /api/admin/external-alerts', () => {
   });
 });
 
+describe('POST /api/admin/external-alerts — закрытие парка руками (29.10)', () => {
+  const PARK_BODY = {
+    title: 'Закрыты маршруты парков «Налычево» и «Ключевской»',
+    description: 'Сводка Минтура 29.10',
+    alertType: 'park_closure',
+    severity: 2,
+    affectedParks: ['nalychevo', 'klyuchevskoy'],
+    expiresAt: '2027-01-01T00:00:00+00:00',
+  };
+
+  it('парки сверяются со справочником, зоны пустые, affected_parks уходит в строку', async () => {
+    queryMock.mockImplementation((sql: string) =>
+      Promise.resolve(/FROM parks/.test(sql)
+        ? { rows: [{ slug: 'nalychevo' }, { slug: 'klyuchevskoy' }] }
+        : { rows: [{ id: 7 }] }));
+
+    const res = await postAlert(jsonReq('http://localhost/api/admin/external-alerts', 'POST', PARK_BODY));
+    expect(res.status).toBe(201);
+    const insert = queryMock.mock.calls.find(([sql]) => /INSERT INTO external_alerts/.test(String(sql)))!;
+    const params = insert[1] as unknown[];
+    expect(String(insert[0])).toContain('affected_parks');
+    expect(params[0]).toBe('park_closure');
+    expect(params[4]).toEqual([]);
+    expect(params[10]).toEqual(['nalychevo', 'klyuchevskoy']);
+  });
+
+  it('парка нет в справочнике → 400 с именем парка, вставки нет', async () => {
+    queryMock.mockImplementation((sql: string) =>
+      Promise.resolve(/FROM parks/.test(sql) ? { rows: [{ slug: 'nalychevo' }] } : { rows: [{ id: 7 }] }));
+
+    const res = await postAlert(jsonReq('http://localhost/api/admin/external-alerts', 'POST', {
+      ...PARK_BODY, affectedParks: ['nalychevo', 'narnia'],
+    }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/narnia/);
+    expect(queryMock.mock.calls.some(([sql]) => /INSERT INTO external_alerts/.test(String(sql)))).toBe(false);
+  });
+
+  it('закрытие парка без парков → 400; парки у дорожной тревоги → 400; дорожная без зон → 400', async () => {
+    for (const body of [
+      { ...PARK_BODY, affectedParks: [] },
+      { ...VALID_BODY_ROAD, affectedParks: ['nalychevo'] },
+      { ...VALID_BODY_ROAD, affectedZones: [] },
+    ]) {
+      const res = await postAlert(jsonReq('http://localhost/api/admin/external-alerts', 'POST', body));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(queryMock.mock.calls.some(([sql]) => /INSERT INTO external_alerts/.test(String(sql)))).toBe(false);
+  });
+});
+
+const VALID_BODY_ROAD = {
+  title: 'Вилючинский перевал: проезд по пропускам',
+  alertType: 'road_closure',
+  severity: 1,
+  affectedZones: ['avachinsky'],
+  expiresAt: '2027-01-01T00:00:00+00:00',
+};
+
 describe('DELETE /api/admin/external-alerts/[id]', () => {
   it('гасит алерт (срок = «сейчас»), не удаляет строку', async () => {
-    queryMock.mockResolvedValue({ rows: [{ id: 42 }] });
+    // Первый запрос — отклонение сводки об открытии: строка не она.
+    queryMock.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ id: 42 }] });
 
     const res = await deleteAlert(
       jsonReq('http://localhost/api/admin/external-alerts/42', 'DELETE'),
@@ -139,9 +226,46 @@ describe('DELETE /api/admin/external-alerts/[id]', () => {
     );
     expect(res.status).toBe(200);
 
-    const [sql] = queryMock.mock.calls[0];
+    const [sql] = queryMock.mock.calls[1];
     expect(String(sql)).toContain(`SET expires_at = ${UTC_WALL_NOW_SQL}`);
     expect(String(sql)).not.toContain('DELETE FROM');
+    // Снято человеком — помечено (миграция 1394): истёкшее само закрытие парка
+    // становится «статус не известен», а снятое админом — нет.
+    expect(String(sql)).toMatch(/ended_by = 'admin'/);
+  });
+
+  it('сводку об открытии парка (рождается истёкшей) DELETE отклоняет, а не ищет живой', async () => {
+    // Ревью 06.11: ложное открытие гасило закрытие, а DELETE брал только
+    // живые строки. Возврат закрытий по журналу — на настоящем PostgreSQL
+    // (tests/integration/alert-place-scope.pg.test.ts).
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: '77', parks: ['nalychevo'] }] })
+      .mockResolvedValueOnce({ rows: [] });
+    const res = await deleteAlert(
+      jsonReq('http://localhost/api/admin/external-alerts/77', 'DELETE'),
+      { params: Promise.resolve({ id: '77' }) }
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json() as { message: string };
+    expect(body.message).toMatch(/^Сводка об открытии отклонена/);
+    const [sql, params] = queryMock.mock.calls[0];
+    expect(String(sql)).toMatch(/SET ended_by = 'admin'/);
+    expect(String(sql)).toMatch(/alert_type = 'park_reopening'/);
+    expect(params).toEqual(['77']);
+    // Живую строку с этим id второй путь не искал.
+    expect(queryMock.mock.calls.some(([s]) => /expires_at > /.test(String(s)) && /RETURNING id$/m.test(String(s)))).toBe(false);
+  });
+
+  it('отказ базы не глушится: 500 и SQLSTATE в логе', async () => {
+    queryMock.mockRejectedValue(Object.assign(new Error('column "ended_by" does not exist'), { code: '42703' }));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await deleteAlert(
+      jsonReq('http://localhost/api/admin/external-alerts/42', 'DELETE'),
+      { params: Promise.resolve({ id: '42' }) }
+    );
+    expect(res.status).toBe(500);
+    expect(err.mock.calls.some((c) => c.includes('42703'))).toBe(true);
+    err.mockRestore();
   });
 
   it('уже погашенный/несуществующий -> 404', async () => {

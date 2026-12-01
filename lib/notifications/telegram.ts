@@ -3,6 +3,8 @@
 // Kamchatour Hub - Telegram Notification Service
 // =============================================
 
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+
 interface TelegramMessage {
   chatId: string;
   text: string;
@@ -10,8 +12,14 @@ interface TelegramMessage {
   replyMarkup?: {
     inline_keyboard?: Array<Array<{
       text: string;
-      callback_data: string;
+      callback_data?: string;
+      url?: string;
     }>>;
+    keyboard?: Array<Array<{ text: string }>>;
+    resize_keyboard?: boolean;
+    is_persistent?: boolean;
+    /** Подсказка в поле ввода, пока клавиатура стоит (до 64 знаков). */
+    input_field_placeholder?: string;
   };
 }
 
@@ -45,6 +53,40 @@ export class TelegramNotificationService {
   }
 
   // Отправка сообщения в Telegram
+  /**
+   * Правка своего сообщения с кнопками — кабинет в чате (lib/chat-cabinet)
+   * листается в том же сообщении. «message is not modified» — не отказ: на
+   * экране уже то, что нужно (повтор нажатия). Отказ — вызывающий шлёт новое.
+   */
+  async editMessageText(message: TelegramMessage & { messageId: number }): Promise<TelegramResponse> {
+    if (!this.botToken) {
+      return { success: false, error: 'Telegram bot not configured' };
+    }
+    try {
+      const response = await fetch(`${this.baseUrl}/editMessageText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: message.chatId,
+          message_id: message.messageId,
+          text: message.text,
+          parse_mode: message.parseMode || 'HTML',
+          reply_markup: message.replyMarkup,
+          disable_web_page_preview: true,
+          link_preview_options: { is_disabled: true },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const data = await response.json() as { ok?: boolean; description?: string };
+      if (data.ok || /message is not modified/i.test(data.description ?? '')) {
+        return { success: true, messageId: message.messageId };
+      }
+      return { success: false, error: data.description || 'Unknown error' };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  }
+
   async sendMessage(message: TelegramMessage): Promise<TelegramResponse> {
     if (!this.botToken) {
       return {
@@ -63,7 +105,10 @@ export class TelegramNotificationService {
           chat_id: message.chatId,
           text: message.text,
           parse_mode: message.parseMode || 'HTML',
-          reply_markup: message.replyMarkup
+          reply_markup: message.replyMarkup,
+          // Большая карточка ссылки закрывает ответ. У туров ссылка и так кнопкой.
+          disable_web_page_preview: true,
+          link_preview_options: { is_disabled: true },
         }),
         // Без предела зависший Telegram держал бы вызывающего до конца его
         // собственного таймаута — у сторожа невозвращения это вся очередь.
@@ -278,7 +323,7 @@ ${trip.feedback ? `  <b>Отзыв:</b> ${trip.feedback}` : ''}
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ callback_query_id: callbackQueryId, text: text ?? '' }),
-    }).catch(() => { /* не прерываем при ошибке */ });
+    }).catch((err: unknown) => logSwallowedFailure('notify/telegram', 'ответ на нажатие кнопки', err));
   }
 
   // Получение информации о боте

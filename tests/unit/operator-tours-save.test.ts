@@ -93,7 +93,7 @@ describe('создание тура', () => {
 
   it('маршрут тура — route_id, и createTour его пишет', () => {
     expect(CreateTourSchema.parse({ ...base, route_id: '00000000-0000-4000-8000-000000000000' }).route_id).toBeDefined();
-    expect(read('lib/api/operator-tours.ts')).toMatch(/created_by, route_id\n/);
+    expect(read('lib/api/operator-tours.ts')).toMatch(/created_by, route_id, main_place_id, main_place_source\n/);
     expect(read('app/hub/operator/tours/new/_NewTourClient.tsx')).toMatch(/route_id:\s+formData\.routeId/);
   });
 
@@ -145,11 +145,17 @@ describe('расписание', () => {
 
 describe('прочее', () => {
   it('главное фото каталога — первое фото галереи', () => {
-    expect(read('app/api/hub/operator/tours/[id]/route.ts')).toMatch(/fields\.push\(`tour_image = \$\$\{idx\+\+\}`\)/);
+    // Запись тура вынесена в общую функцию сайта и чата гида (30.10).
+    expect(read('lib/tours/tour-write.ts')).toMatch(/fields\.push\(`tour_image = \$\$\{idx\+\+\}`\)/);
   });
 
-  it('публикация ставит is_published', () => {
-    expect(read('app/api/operator/tours/[id]/publish/route.ts')).toMatch(/SET is_active = true, is_published = true/);
+  it('дверь публикации сама is_published не ставит — это делает одобрение администратора', () => {
+    // Этап 4 плана готовности (23.11): публикация — просьба через единую
+    // дверь владельца. Что просьба не выводит тур на витрину, проверяет
+    // PostgreSQL: tests/integration/tour-moderation.pg.test.ts.
+    const src = read('app/api/operator/tours/[id]/publish/route.ts');
+    expect(src).not.toMatch(/UPDATE\s+operator_tours/i);
+    expect(src).not.toMatch(/is_published\s*=\s*true/i);
   });
 
   it('AI-автозаполнение пишет только в пустое и без координат', () => {

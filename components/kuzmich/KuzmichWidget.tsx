@@ -1,16 +1,25 @@
 'use client';
 
+import { TURN_STOPPED_TEXT, isAbortError } from '@/lib/kuzmich/turn-control';
+import { StopTurnButton, RetryTurnButton, TurnSteps } from '@/components/kuzmich/TurnControls';
+import { readChatAnswer } from '@/lib/kuzmich/turn-steps';
+import AnswerSources from '@/components/kuzmich/AnswerSources';
+import type { AnswerSource } from '@/lib/kuzmich/answer-sources';
+import { isImeKeyEvent } from '@/lib/ui/ime';
 import ChatText from '@/components/kuzmich/ChatText';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { usePathname } from 'next/navigation';
 import { isForeignSurface } from '@/lib/embed/widget-frame';
 import { Sparkles, Send, Loader2, X, MessageCircle, Camera, ExternalLink, Fish, Mountain, Droplets, Waves, CheckCircle, Minus, Plus } from 'lucide-react';
+import { ThinkingText } from '@/components/ui/ThinkingText';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useGeo } from '@/contexts/GeoContext';
 import SpeakButton from '@/components/kuzmich/SpeakButton';
 import { tourPath } from '@/lib/tours/tour-url';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 
 // Страницы где виджет не нужен
 const HIDDEN_PATHS = ['/', '/kuzmich', '/hub/admin', '/hub/operator', '/planning', '/ai-assistant', '/sos', '/register', '/safety/offline'];
@@ -30,10 +39,14 @@ interface Message {
   tours?: { id: number; slug?: string | null; title: string; base_price: number; tour_image: string | null; operator_name: string }[];
   bookingForm?: BookingFormData;
   bookingConfirmed?: { id: number };
+  sources?: AnswerSource[];     // источники ответа (#3412, п. 1)
 }
 
 // ── Компактная форма бронирования для виджета ──────────────────────────────────
-function BookingWidget({ data, onDone }: { data: BookingFormData; onDone: (id: number) => void }) {
+// Экспорт — для теста рендером: весь виджет сейчас не рисуется ни на одной
+// странице (HIDDEN_PATHS содержит '/', проверка startsWith), а форма брони
+// внутри него — проверяемый кусок сама по себе.
+export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone: (id: number) => void }) {
   const [name,  setName]  = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -43,6 +56,11 @@ function BookingWidget({ data, onDone }: { data: BookingFormData; onDone: (id: n
   const [err,   setErr]   = useState('');
   const [done,  setDone]  = useState(false);
   const [bookingId, setBookingId] = useState<number | null>(null);
+  // Согласие на ПД (06.11): без галочки сервер брони анониму отказывает.
+  // id — свой у каждой карточки: в одном чате их может быть несколько.
+  const [pdConsent, setPdConsent] = useState(false);
+  const cardId = useId();
+  const consentId = `pd-consent-kuzmich-widget-${cardId}`;
   /** Ключ брони: номер её больше не открывает (миграция 943). */
   const [accessToken, setAccessToken] = useState('');
 
@@ -55,11 +73,12 @@ function BookingWidget({ data, onDone }: { data: BookingFormData; onDone: (id: n
     // Почта обязательна (владелец 04.10): ссылка на оплату после подтверждения
     // доходит до гостя только письмом.
     if (!name.trim() || !phone.trim() || !email.trim() || !date) { setErr('Заполните все поля'); return; }
+    if (!pdConsent) { setErr('Отметьте согласие на обработку персональных данных'); return; }
     setBusy(true); setErr('');
     try {
       const res = await fetch('/api/hub/bookings/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'kuzmich-widget' },
         body: JSON.stringify({
           tour_id: data.tourId,
           tourist_name: name.trim(),
@@ -67,11 +86,13 @@ function BookingWidget({ data, onDone }: { data: BookingFormData; onDone: (id: n
           tourist_email: email.trim() || undefined,
           participants_count: qty,
           booking_date: date,
+          pd_consent: pdConsent,
         }),
       });
       const json = await res.json() as { id?: number; access_token?: string; error?: string };
       if (!res.ok) throw new Error(json.error ?? 'Ошибка сервера');
       const id = json.id!;
+      trackLeadSuccess('kuzmich_widget', data.tourId);
       setDone(true);
       setBookingId(id);
       setAccessToken(json.access_token ?? '');
@@ -150,7 +171,8 @@ function BookingWidget({ data, onDone }: { data: BookingFormData; onDone: (id: n
           </button>
         </div>
       </div>
-      {err && <p className="text-xs text-[var(--danger)]">{err}</p>}
+      <PdConsentCheckbox id={consentId} checked={pdConsent} onChange={setPdConsent} />
+      {err && <p role="alert" className="text-xs text-[var(--danger)]">{err}</p>}
       <button type="submit" disabled={busy}
         className="w-full py-2 rounded-lg bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50 hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5">
         {busy ? <><Loader2 size={11} className="animate-spin" /> Отправляем...</> : 'Отправить заявку'}
@@ -206,6 +228,11 @@ export default function KuzmichWidget() {
   const [historyLoaded, setHistoryLoaded] = useState(false);
 
   const endRef = useRef<HTMLDivElement>(null);
+  // «Остановить» (#3412, п. 3): обрывает ожидание ответа этого хода.
+  const abortRef = useRef<AbortController | null>(null);
+  const [asking, setAsking] = useState('');
+  // Шаги хода (#3412, п. 4): вызовы инструментов словами, по мере работы.
+  const [steps, setSteps] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -276,6 +303,10 @@ export default function KuzmichWidget() {
     setInput('');
     clearImage();
     setLoading(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setAsking(text.trim());
+    setSteps([]);
 
     // Only send location if permission granted AND user is on-site (on Kamchatka)
     const geoPayload = (permissionState === 'granted' && location && mode === 'on-site')
@@ -285,7 +316,8 @@ export default function KuzmichWidget() {
     try {
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify({
           message: text.trim() || 'Что на этом фото?',
           sessionId,
@@ -296,10 +328,11 @@ export default function KuzmichWidget() {
           ...utmRef.current,
         }),
       });
-      const data = await res.json() as {
+      const data = (await readChatAnswer(res, (label) => setSteps((prev) => [...prev, label]))).body as {
         data?: {
           answer?: string;
           tours?: Message['tours'];
+          sources?: AnswerSource[];
           limitReached?: boolean;
           bookingForm?: BookingFormData;
         }
@@ -318,10 +351,13 @@ export default function KuzmichWidget() {
         content: data.data?.answer ?? 'Попробуйте ещё раз.',
         ...(data.data?.tours?.length ? { tours: data.data.tours } : {}),
         ...(data.data?.bookingForm ? { bookingForm: data.data.bookingForm } : {}),
+        ...(data.data?.sources?.length ? { sources: data.data.sources } : {}),
       }]);
-    } catch {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Нет связи. Попробуйте позже.' }]);
+    } catch (err) {
+      // Остановил сам человек — не «нет связи».
+      setMessages(prev => [...prev, { role: 'assistant', content: isAbortError(err) ? TURN_STOPPED_TEXT : 'Нет связи. Попробуйте позже.' }]);
     } finally {
+      abortRef.current = null;
       setLoading(false);
       setTimeout(() => inputRef.current?.focus(), 50);
     }
@@ -345,7 +381,8 @@ export default function KuzmichWidget() {
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5_000_000) return;
+    // Потолок сервера — 3 МБ (/api/ai/chat, 21.11).
+    if (file.size > 3_000_000) { alert('Фото больше 3 МБ — пришлите снимок поменьше или скриншот.'); return; }
     setImageFile(file);
     const reader = new FileReader();
     reader.onload = ev => setImagePreview(ev.target?.result as string);
@@ -461,6 +498,7 @@ export default function KuzmichWidget() {
                       {msg.role === 'assistant' ? <ChatText text={msg.content} /> : msg.content}
                     </div>
                   )}
+                  {msg.role === 'assistant' && <AnswerSources compact sources={msg.sources} />}
                   {msg.role === 'assistant' && msg.content && <SpeakButton text={msg.content} />}
                   {/* Форма бронирования */}
                   {msg.bookingForm && !msg.bookingConfirmed && (
@@ -504,9 +542,18 @@ export default function KuzmichWidget() {
                 <div className="w-6 h-6 rounded-md bg-[var(--accent)]/10 flex items-center justify-center shrink-0">
                   <Sparkles className="w-3 h-3 text-[var(--accent)]" />
                 </div>
-                <div className="bg-[var(--bg-hover)] rounded-xl rounded-bl-sm px-3 py-2 text-xs text-[var(--text-muted)] flex items-center gap-1.5">
-                  <Loader2 size={11} className="animate-spin" /> думаю...
+                <div className="flex flex-col gap-0.5">
+                  <div className="bg-[var(--bg-hover)] rounded-xl rounded-bl-sm px-3 py-2 text-xs text-[var(--text-muted)] flex items-center gap-1.5">
+                    <ThinkingText />
+                  </div>
+                  <TurnSteps compact steps={steps} />
+                  <StopTurnButton compact question={asking} onStop={() => abortRef.current?.abort()} />
                 </div>
+              </div>
+            )}
+            {!loading && (
+              <div className="pl-8">
+                <RetryTurnButton compact messages={messages} onRetry={(q) => void send(q)} />
               </div>
             )}
             <div ref={endRef} />
@@ -539,7 +586,7 @@ export default function KuzmichWidget() {
               type="text"
               value={input}
               onChange={e => setInput(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && !e.shiftKey && send(input)}
+              onKeyDown={e => !isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !e.shiftKey && send(input)}
               placeholder="Спросите про туры..."
               className="flex-1 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
             />

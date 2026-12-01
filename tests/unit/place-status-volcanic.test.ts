@@ -44,18 +44,17 @@ describe('recommender_status поднимается вулканическими
   });
 
   it('устаревшая шкала не голосует — пороги из тех же констант, что у остальной платформы', () => {
-    expect(FN).toMatch(/\[VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS \+ 1\]/);
+    expect(FN).toMatch(/\[VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS \+ 1(?:, [\w.]+)*\]/);
     expect(FN).toMatch(/vs\.observed_at > NOW\(\) - INTERVAL '1 day' \* \$1::int/);
     expect(FN).toMatch(/NOW\(\) - INTERVAL '1 day' \* \$2::int/);
   });
 });
 
-describe('дата наблюдения KVERT у Кузьмича — по Камчатке, как в get_volcano_status', () => {
-  it('guardian-context печатает дату с timeZone Asia/Kamchatka', () => {
-    const g = read('lib/kuzmich/guardian-context.ts');
-    expect(g).toMatch(/volcano_observed_at\)\.toLocaleDateString\('ru-RU', \{ timeZone: 'Asia\/Kamchatka' \}\)/);
-  });
-});
+// Дата наблюдения KVERT у Кузьмича — по Камчатке, как в get_volcano_status и
+// на карточке места. До 17.11 здесь сверялся текст исходника guardian-context;
+// с #3487 день считает один хелпер (volcanoObservationDate), а поведение —
+// вывод guardian, get_volcano_status и рендер бейджа на дате около полуночи —
+// держит tests/unit/volcano-observation-day.test.tsx.
 
 /**
  * Места у вулкана — поимённая привязка (миграция 1029, «да» владельца 26.09).

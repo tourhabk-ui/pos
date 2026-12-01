@@ -15,17 +15,27 @@
  * Здоровье сюда не приходит и приходить не должно: текст уходит в
  * зарубежную модель (§8). Поля здоровья формы идут только в
  * /api/planner/recommend — сторож planner-health-stays-local.
+ *
+ * Телефон и почта, вписанные человеком в свободный текст, перед моделью
+ * вырезаются (redactPII) — сторож planner-chat-pii. Узнаётся номер в обычной
+ * записи: слитно, с пробелами, скобками и дефисами; через точки или косую
+ * черту — нет (границы названы в lib/security/pii-redact.ts).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { plannerSession } from '@/lib/planner/require-session';
 import { z } from 'zod';
 import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { parseInterestsFromText } from '@/lib/planner/interests';
+import { futureTripDates } from '@/lib/planner/future-trip-dates';
+import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { parseTravelPreferences } from '@/lib/planner/travel-style-words';
 import { recordTouristDemand } from '@/lib/ai/tourist-demand-aggregator';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
+import { redactPII } from '@/lib/security/pii-redact';
+import { parseInterestWords, withoutInterestWords } from '@/lib/planner/interest-words';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,7 +76,7 @@ const SYSTEM_PROMPT = `Ты -- парсер запросов для планир
 - "гейзеры" или "долина гейзеров" = places: ["geyser"], activities: ["helicopter"]
 - "рыбалка" = activities: ["fishing"]
 - "на неделю" = duration_days: 7
-- Если год не указан, используй 2026.
+- Если год не указан, ставь ближайшие даты, которые ещё не прошли. Сегодня {TODAY}.
 
 Ответь СТРОГО валидным JSON без markdown-блока и пояснений:
 {"places":[],"activities":[],"arrival":null,"departure":null,"duration_days":null}`;
@@ -85,24 +95,37 @@ function parseDuration(text: string): number | null {
   return null;
 }
 
-function addDays(dateStr: string, n: number): string {
-  const d = new Date(dateStr);
-  d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+/**
+ * Последний день поездки из N дней, считая день прилёта (разбор планера 14.11,
+ * экран-9): «7 дней» давало прилёт + 7, то есть 8 дней по счёту движка.
+ * Арифметика — в UTC от строки даты: местное время сервера сдвигало сутки.
+ */
+function lastDayOf(arrival: string, days: number): string {
+  const t = Date.parse(`${arrival.slice(0, 10)}T00:00:00Z`);
+  return new Date(t + (Math.max(1, Math.round(days)) - 1) * 86_400_000).toISOString().slice(0, 10);
 }
 
 function defaultDates(durationDays: number): { arrival: string; departure: string } {
   const d = new Date();
-  d.setMonth(d.getMonth() + 1);
-  d.setDate(1);
-  const arrival   = d.toISOString().slice(0, 10);
-  const departure = addDays(arrival, durationDays);
-  return { arrival, departure };
+  const arrival = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  return { arrival, departure: lastDayOf(arrival, durationDays) };
 }
 
-/** Keyword-based fallback parsing */
+/** Дата модели — только ISO: «10.07.2027» дальше не идёт (экран-9). */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+function isoOrNull(v: string | null): string | null {
+  return v && ISO_DATE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? v : null;
+}
+
+/**
+ * Запасной разбор по словам. Сначала — словарь планера (тот же, что у
+ * Кузьмича и экрана), и только непонятое им — словарю подбора маршрутов:
+ * тот читает «вулкан» как треккинг и добавлял его к «посмотреть вулканы»
+ * (#3199, Б23).
+ */
 function keywordParse(message: string) {
-  const { interests, dateFrom, dateTo } = parseInterestsFromText(message);
+  const { interests: rest, dateFrom, dateTo } = parseInterestsFromText(withoutInterestWords(message));
+  const interests = [...new Set([...parseInterestWords(message), ...rest])];
 
   const places: string[]     = [];
   const activities: string[] = [];
@@ -123,7 +146,7 @@ function keywordParse(message: string) {
     const duration = parseDuration(message);
     if (duration) {
       if (arrival) {
-        departure = addDays(arrival, duration);
+        departure = lastDayOf(arrival, duration);
       } else {
         const d = defaultDates(duration);
         arrival   = d.arrival;
@@ -136,6 +159,9 @@ function keywordParse(message: string) {
 }
 
 export async function POST(req: NextRequest) {
+  // Только после входа (слово владельца 14.11 «6-3»): lib/planner/require-session.
+  const session = await plannerSession(req);
+  if (session instanceof NextResponse) return session;
   const ip = getClientIp(req.headers);
   if (!chatLimiter.check(ip)) {
     return NextResponse.json({ success: false, error: 'Слишком много запросов. Попробуйте через минуту.' }, { status: 429 });
@@ -160,9 +186,14 @@ export async function POST(req: NextRequest) {
 
   // 1. Try LLM parsing
   try {
+    // Граница ПД перед зарубежной моделью (аудит планировщика 07.11, Б29) — та
+    // же, что у Кузьмича: телефон и почта, вписанные человеком в «опиши
+    // поездку», до модели не доходят. Запасной разбор по словам и
+    // parseTravelPreferences ниже читают сырой `message`: они в сеть не ходят,
+    // а номер, записанный с пробелами, чистка вырезает вместе с числами рядом.
     const messages: ChatMessage[] = [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: message },
+      { role: 'system', content: SYSTEM_PROMPT.replace('{TODAY}', kamchatkaToday()) },
+      { role: 'user', content: redactPII(message) },
     ];
 
     const aiResponse = await callAIWithModelDirect(messages, getModelForAgent('planner'));
@@ -177,13 +208,13 @@ export async function POST(req: NextRequest) {
         // Filter to only valid values
         places = ai.places.filter(p => PLANNER_PLACES.includes(p));
         activities = ai.activities.filter(a => PLANNER_ACTIVITIES.includes(a));
-        arrival = ai.arrival;
-        departure = ai.departure;
+        arrival = isoOrNull(ai.arrival);
+        departure = isoOrNull(ai.departure);
 
         // If AI gave duration but not dates, compute them
         if ((!arrival || !departure) && ai.duration_days) {
           if (arrival) {
-            departure = addDays(arrival, ai.duration_days);
+            departure = lastDayOf(arrival, ai.duration_days);
           } else {
             const d = defaultDates(ai.duration_days);
             arrival = d.arrival;
@@ -192,8 +223,11 @@ export async function POST(req: NextRequest) {
         }
       }
     }
-  } catch {
-    // AI failed — fall through to keyword fallback
+  } catch (err) {
+    // Модель не ответила или ответила не JSON — дальше запасной разбор по
+    // словам. Отказ — в лог (без текста человека): молча он выглядел бы как
+    // «модель разобрала и ничего не нашла» (§4.0).
+    console.error('[planner/chat] разбор моделью не выполнился:', err instanceof Error ? err.message : String(err));
   }
 
   // 2. Fallback to keyword parsing if AI yielded nothing
@@ -204,6 +238,10 @@ export async function POST(req: NextRequest) {
     if (!arrival) arrival = fallback.arrival;
     if (!departure) departure = fallback.departure;
   }
+
+  // Даты без года — ближайшие будущие: и у модели, и у запасного разбора
+  // (lib/planner/future-trip-dates, независимая проверка 07.11, Б3).
+  ({ arrival, departure } = futureTripDates(arrival, departure, kamchatkaToday()));
 
   // 3. Build human-readable summary
   const parts: string[] = [];

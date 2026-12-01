@@ -1,5 +1,8 @@
 'use client';
 
+import type { RouteClosure } from '@/lib/routes/closures';
+import { ClosureNotice } from '@/components/routes/ClosureNotice';
+import { seasonLabel } from '@/lib/routes/season-label';
 import { createElement, useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -8,10 +11,11 @@ import { operatorPagePath } from '@/lib/operators/page-link';
 import { linkKindLabel } from '@/lib/routes/link-kind';
 import { activityIcon } from '@/lib/tours/activity-icons';
 import Image from 'next/image';
+import { HeroPhoto } from '@/components/media/HeroPhoto';
 import {
   ArrowLeft, MapPin, Clock, Calendar, AlertTriangle, Users, Send,
   Star, CheckCircle, Phone, ChevronLeft, ChevronRight,
-  TrendingUp, MessageSquare,
+  MessageSquare,
   Download, Navigation, ShieldAlert, ExternalLink, FileText,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -21,14 +25,29 @@ import { SURFACE_TYPES as SURFACE_LABELS } from '@/lib/import/elevation-profile'
 import LeadModal from '@/components/routes/LeadModal';
 import TourPaymentModal from '@/components/booking/TourPaymentModal';
 import AvailabilityCalendar from '@/components/routes/AvailabilityCalendar';
+import { RouteOfferSortBar } from '@/components/routes/RouteOfferSortBar';
+import { sortRouteOffers, type RouteOfferSort } from '@/lib/routes/route-offer-sort';
 import ParkPermitAction from '@/components/safety/ParkPermitAction';
+import { ParkApprovedRoute } from '@/components/routes/ParkApprovedRoute';
+import type { ApprovedRouteCase } from '@/lib/parks/approved-routes-words';
+import type { RoutePermitCardCase } from '@/lib/parks/route-permit-card';
 import ReliefChart from '@/components/routes/ReliefChart';
+import RegistryPassportNote from '@/components/routes/RegistryPassportNote';
+import type { RegistryPassportRef } from '@/lib/routes/registry-passport';
 import MchsRegistrationBlock from '@/components/safety/MchsRegistrationBlock';
+import { registerFormHref } from '@/lib/safety/register-submit';
 import { type RouteItem } from '@/components/routes/RouteCard';
 import { RelatedRoutes } from '@/components/routes/RelatedRoutes';
+import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
+import type { PhotoCredit } from '@/lib/media/author-credit';
+import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
+import { RecordModified } from '@/components/seo/RecordModified';
 import { useSourceTracker } from '@/hooks/useSourceTracker';
 import { planRouteMap, saveRouteMap, type RouteMapProgress } from '@/lib/offline/route-map-save';
 import { parseSavedMap, savedMapKey } from '@/lib/offline/saved-map';
+import { probeCoverage } from '@/lib/offline/coverage';
+import { routeMapReadiness } from '@/lib/offline/route-map-readiness';
+import { checkRouteMapFreshness } from '@/lib/offline/map-freshness';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { trackLine } from '@/lib/map/line-standard';
 // Сложность — из ЕДИНОГО словаря (lib/tours/labels). Здесь лежали свои
@@ -36,7 +55,9 @@ import { trackLine } from '@/lib/map/line-standard';
 // маршрута с `extreme` бейдж выходил пустым, а `moderate` печатался
 // по-английски.
 import { difficultyLabel, difficultyColor } from '@/lib/tours/labels';
+import { routeHeading } from '@/lib/seo/h1-templates';
 import { lineOwnership } from '@/lib/routes/line-ownership';
+import { approachCaption as approachCaptionText, reliefPassportNote } from '@/lib/routes/approach-caption';
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarker } from '@/components/shared/leaflet-types';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
@@ -46,7 +67,6 @@ import SafetyWarnings from '@/components/safety/SafetyWarnings';
 import RouteVerdict, { useRouteVerdict } from '@/components/routes/RouteVerdict';
 import RouteDescriptionNotice from '@/components/routes/RouteDescriptionNotice';
 import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentation';
-import { MchsRegistrationModal } from '@/components/safety/MchsRegistrationModal';
 import { RouteGradientPlaceholder } from '@/components/routes/RouteGradientPlaceholder';
 import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
 // Типы мест — один список на платформу (lib/places/location-types).
@@ -56,6 +76,9 @@ import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } f
 import { locationTypeLabel } from '@/lib/places/location-types';
 import BottomNav from '@/components/shared/BottomNav';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
+import { KUZMICH_MAX_URL } from '@/components/shared/KuzmichActions';
+import { groupRangeShort } from '@/lib/tours/group-size';
+import { offerShownPrice } from '@/lib/routes/route-tour-price';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 // Подъезд к старту — своим рассчитанным автопутём (владелец 08.09: «на
@@ -78,19 +101,19 @@ const ACTIVITY_TYPE_LABELS: Record<string, string> = {
 };
 
 const LOCATION_TYPE_IMAGES: Record<string, string> = {
-  volcano:    '/images/partners/kamchatintour/avacha-winter.jpg',
-  geyser:     '/images/partners/kamchatintour/seo4.jpg',
-  hot_spring: '/images/partners/kamchatintour/laguna-winter.jpg',
-  bay:        '/images/partners/kamchatintour/seo5.jpg',
-  snowmobile: '/images/partners/kamchatintour/snowmobile.jpg',
-  helicopter: '/images/partners/kamchatintour/helicopter.jpg',
-  mountain:   '/images/partners/kamchatintour/winter-adventures.jpg',
-  forest:     '/images/partners/kamchatintour/seo1.jpg',
+  volcano:    '/api/images/s3/photos/partners/kamchatintour/avacha-winter.jpg',
+  geyser:     '/api/images/s3/photos/partners/kamchatintour/seo4.jpg',
+  hot_spring: '/api/images/s3/photos/partners/kamchatintour/laguna-winter.jpg',
+  bay:        '/api/images/s3/photos/partners/kamchatintour/seo5.jpg',
+  snowmobile: '/api/images/s3/photos/partners/kamchatintour/snowmobile.jpg',
+  helicopter: '/api/images/s3/photos/partners/kamchatintour/helicopter.jpg',
+  mountain:   '/api/images/s3/photos/partners/kamchatintour/winter-adventures.jpg',
+  forest:     '/api/images/s3/photos/partners/kamchatintour/seo1.jpg',
   beach:      '/images/bento/khalaktyr.jpg',
   lake:       '/images/gallery/bay-sunset.jpg',
   river:      '/images/activities/fishing.jpg',
-  viewpoint:  '/images/partners/kamchatintour/seo3.jpg',
-  museum:     '/images/partners/kamchatintour/about1.jpg',
+  viewpoint:  '/api/images/s3/photos/partners/kamchatintour/seo3.jpg',
+  museum:     '/api/images/s3/photos/partners/kamchatintour/about1.jpg',
   historical: '/images/gallery/stela.jpg',
   other:      '/images/hero/hero-dark.jpg',
 };
@@ -137,18 +160,22 @@ function priceUnitLabel(unit: string | null): string {
 }
 
 interface Offer {
-  tourId: number; tourName: string; shortDesc: string | null;
+  tourId: number; tourSlug?: string | null; tourName: string; shortDesc: string | null;
   priceBase: number | null; priceOld: number | null; priceUnit: string | null;
-  effectivePrice: number | null;
   durationHours: number | null; durationType: string | null; multiDayCount: number | null;
   difficulty: string | null;
   maxGroupSize: number | null; minGroupSize: number | null;
+  /** Группа тура не ограничена (1342); нет поля — FALSE. */
+  groupSizeUnlimited?: boolean;
   rating: number | null; reviewCount: number | null;
   included: string[];
   seasonStart: string | null; seasonEnd: string | null;
   operator: { id: string; name: string; slug: string | null; isPublic: boolean | null; rating: number | null; reviewCount: number | null; verified: boolean; };
   tourImage: string | null; operatorHeroImage: string | null;
+  /** Ближайшая свободная дата и места на неё — из того же батча, что порядок (правило 1в). */
   nextDeparture: string | null; nextSlots: number | null;
+  /** 'failed' — даты не прочитались: «не загрузились», а не «дат нет» (§4.0). */
+  datesState?: 'ok' | 'failed';
 }
 
 interface RouteWaypoint {
@@ -202,7 +229,7 @@ export interface RouteDetail {
   descriptionWithdrawn?: boolean;
   lat: number | null; lng: number | null;
   sourceUrl: string | null; sourceName: string | null;
-  priceFrom: number | null; season: string | null; difficulty: string | null;
+  season: string | null; difficulty: string | null;
   durationDays: number | null; bestMonths: number[] | null;
   altitude: number | null; groupSizeMax: number | null; dangerLevel: string | null;
   equipment: string[] | null; kuzmichReview: string | null;
@@ -213,14 +240,27 @@ export interface RouteDetail {
    * Кадры точек пути, когда своих у маршрута нет (04.10, lib/routes/
    * waypoint-photos). Автор и место — у каждого кадра свои, тем же порядком.
    */
-  waypointPhotos?: { urls: string[]; authors: Array<string | null>; placeNames: string[] } | null;
+  waypointPhotos?: { urls: string[]; authors: Array<string | null>; placeNames: string[]; credits?: Array<PhotoCredit | null> } | null;
+  /**
+   * Снимки туров, записанных на маршрут или его точку пути, — когда нет ни
+   * своих кадров, ни кадров точек (21.11, lib/routes/tour-photos). У каждого
+   * подпись автора со ссылкой.
+   */
+  tourPhotos?: RouteTourPhoto[] | null;
   mchsRequired: boolean;
   mchsPhone: string | null;
   parkName: string | null;
   parkSlug: string | null;
   parkApprovalUrl: string | null;
+  /** Условия посещения территории — случай с сервера; у старой офлайн-копии поля нет. */
+  permit?: RoutePermitCardCase | null;
+  /** Утверждённый маршрут парка (lib/parks/approved-routes); у старой офлайн-копии поля нет. */
+  approvedRoute?: ApprovedRouteCase | null;
   hazards: string[] | null;
   distanceKm: number | null;
+  distanceNote?: string | null;
+  /** Паспорт реестра, к карточке не привязанный: «маршрут в паспорте может отличаться» (1478, #3568). */
+  registryPassports?: RegistryPassportRef[];
   elevationGainM: number | null;
   elevationLossM: number | null;
   elevationMinM: number | null;
@@ -299,7 +339,10 @@ function OperatorProfileLink({ offers }: { offers: Offer[] }) {
 function OfferCard({ offer, activityType, onBook }: {
   offer: Offer; activityType: string | null; onBook: () => void;
 }) {
-  const price = offer.effectivePrice ?? offer.priceBase;
+  // Цена тура — та, что на его карточке (§11): base_price. До 18.11 здесь
+  // стояла effective_price вьюхи — COALESCE(price_old, base_price), то есть
+  // зачёркнутая старая цена выдавалась за действующую.
+  const price = offerShownPrice(offer);
   const nextDate = offer.nextDeparture
     ? new Date(offer.nextDeparture).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
     : null;
@@ -310,6 +353,12 @@ function OfferCard({ offer, activityType, onBook }: {
   const isLowSlots = offer.nextSlots != null && offer.nextSlots > 0 && offer.nextSlots <= 3;
   const cardImage = offer.tourImage || offer.operatorHeroImage;
   const seasonStr = formatSeasonDates(offer.seasonStart, offer.seasonEnd);
+  // Группа — общим правилом с карточкой тура (lib/tours/group-size, 1342):
+  // у тура без предела «не ограничена», а не «1–12».
+  const groupLabel = groupRangeShort({
+    min_participants: offer.minGroupSize, max_participants: offer.maxGroupSize,
+    group_size_unlimited: offer.groupSizeUnlimited === true,
+  });
 
   return (
     <div
@@ -398,12 +447,10 @@ function OfferCard({ offer, activityType, onBook }: {
               {duration}
             </span>
           )}
-          {(offer.minGroupSize || offer.maxGroupSize) && (
+          {groupLabel && (
             <span className="flex items-center gap-1">
               <Users className="w-3.5 h-3.5" style={{ color: accentColor }} />
-              {offer.minGroupSize && offer.maxGroupSize
-                ? `${offer.minGroupSize}–${offer.maxGroupSize}`
-                : `до ${offer.maxGroupSize}`}
+              {groupLabel}
             </span>
           )}
           {seasonStr && (
@@ -460,6 +507,9 @@ function OfferCard({ offer, activityType, onBook }: {
                 }{isLowSlots ? `${offer.nextSlots} мест · ` : ''}{nextDate}
               </p>
             )}
+            {offer.datesState === 'failed' && (
+              <p className="text-[11px] mt-1 text-[var(--text-muted)]">даты не загрузились</p>
+            )}
           </div>
           <button
             type="button"
@@ -474,8 +524,15 @@ function OfferCard({ offer, activityType, onBook }: {
   );
 }
 
-export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, initialRoute = null, initialRelated = null }: {
+export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, initialRoute = null, initialRelated = null, recordUpdatedAt = null, closure = null }: {
   id: string;
+  /** Маршрут закрыт (lib/routes/closures, 21.11) — плашка под заголовком. */
+  closure?: RouteClosure | null;
+  /**
+   * Последняя правка записи маршрута (kamchatka_routes.updated_at, ISO) —
+   * видимая дата в первом HTML (аудит 20.11). null — даты нет, строки нет.
+   */
+  recordUpdatedAt?: string | null;
   mapPackBaseUrl: string | null;
   summary?: RouteSummary | null;
   /**
@@ -503,13 +560,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const [galleryIdx, setGalleryIdx] = useState(0);
   const [showAllOffers, setShowAllOffers] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
-  const [sortBy, setSortBy] = useState<'price' | 'rating' | 'date' | 'slots'>('price');
+  // 'order' — порядок сервера (правило 1в); цену, дату и места включает турист.
+  const [sortBy, setSortBy] = useState<RouteOfferSort>('order');
   const [calendarDate, setCalendarDate] = useState<string | null>(null);
   const [priceRange, setPriceRange] = useState<[number, number]>([0, 1000000]);
   const [filterDifficulty, setFilterDifficulty] = useState<string | null>(null);
   const [filterDurationType, setFilterDurationType] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
-  const [showMchsModal, setShowMchsModal] = useState(false);
   const [dlState, setDlState] = useState<'idle'|'loading'|'downloading'|'done'|'error'>('idle');
   const [dlProgress, setDlProgress] = useState<RouteMapProgress>({ done: 0, total: 0, unit: 'МБ' });
   /** Итог закачки словами: причина отказа, недокачанное или вес сохранённого. */
@@ -518,12 +575,35 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const regionPacks = useMemo(() => builtRegionPacks(mapPackBaseUrl), [mapPackBaseUrl]);
 
   // Карта уже в телефоне (с этой кнопки или с полевого экрана — запись одна).
+  // Запись — заявление закачки; на месте ли карта сейчас, говорит проба
+  // Cache Storage (#2558, #2789): неполная или вычищенная — «Повторить».
   useEffect(() => {
+    let rec: ReturnType<typeof parseSavedMap> = null;
     try {
-      const rec = parseSavedMap(localStorage.getItem(savedMapKey(id)));
-      if (rec) { setDlState('done'); setDlNote(`Карта маршрута в телефоне: ${rec.mb} МБ`); }
+      rec = parseSavedMap(localStorage.getItem(savedMapKey(id)));
     } catch { /* хранилище закрыто — значит, записи нет */ }
-  }, [id]);
+    if (!rec) return;
+    const saved = rec;
+    let alive = true;
+    const show = (coverage: Awaited<ReturnType<typeof probeCoverage>> | null) => {
+      if (!alive) return;
+      const r = routeMapReadiness(saved, coverage);
+      setDlState(r.state === 'redo' ? 'error' : 'done');
+      setDlNote(r.note);
+    };
+    show(null);
+    void probeCoverage(saved.sampleUrls).then(show, () => show(null)).then(async () => {
+      // Проба записи говорит, на месте ли СКАЧАННОЕ. Отстаёт ли оно от того,
+      // что карта запросит сегодня (сменилась версия слоя мест, добавилась
+      // клетка), видно только со связью — по сегодняшнему плану (#2808,
+      // lib/offline/map-freshness). Без связи строка выше остаётся как есть.
+      const fresh = await checkRouteMapFreshness(id, regionPacks).catch(() => null);
+      if (!alive || !fresh || fresh.state !== 'behind') return;
+      setDlState('error');
+      setDlNote(fresh.note);
+    });
+    return () => { alive = false; };
+  }, [id, regionPacks]);
 
   /**
    * «Скачать для похода» — свои пакеты карты тем же правилом, что полевой
@@ -687,9 +767,8 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           coords: trackCoords.map(([lat, lng]) => [lng, lat]),
         })
       : null;
-    const approachCaption = ownership?.verdict === 'own_with_approach' && ownership.tailKm !== null
-      ? `Линия включает подъезд: её дальний конец в ${Math.round(ownership.tailKm)} км от места. ` +
-        'Длина считается по всей линии, вместе с дорогой.'
+    const approachCaption = ownership?.verdict === 'own_with_approach'
+      ? approachCaptionText(ownership.tailKm, route.distanceNote)
       : null;
     /**
      * Линия есть, но она не сходится с местом — не рисуем (решение
@@ -800,41 +879,29 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
 
   // Фильтрация и сортировка туров
   const allOffers = route.offers ?? [];
-  const filteredOffers = allOffers
+  const filteredOffers = sortRouteOffers(allOffers
     .filter(o => {
-      const price = o.effectivePrice ?? o.priceBase ?? 0;
+      const price = offerShownPrice(o) ?? 0;
       if (price < priceRange[0] || price > priceRange[1]) return false;
       if (filterDifficulty && o.difficulty !== filterDifficulty) return false;
       if (filterDurationType && o.durationType !== filterDurationType) return false;
       return true;
-    })
-    .sort((a, b) => {
-      const priceA = a.effectivePrice ?? a.priceBase ?? 0;
-      const priceB = b.effectivePrice ?? b.priceBase ?? 0;
-      const ratingA = a.rating ?? 0;
-      const ratingB = b.rating ?? 0;
-      const dateA = a.nextDeparture ? new Date(a.nextDeparture).getTime() : Infinity;
-      const dateB = b.nextDeparture ? new Date(b.nextDeparture).getTime() : Infinity;
-
-      switch (sortBy) {
-        case 'price': return priceA - priceB;
-        case 'rating': return ratingB - ratingA;
-        case 'date': return dateA - dateB;
-        case 'slots': return (b.nextSlots ?? 0) - (a.nextSlots ?? 0);
-        default: return 0;
-      }
-    });
+    }), sortBy);
 
   const offers = filteredOffers;
   const maxPrice = allOffers.length > 0
-    ? Math.max(...allOffers.map(o => o.effectivePrice ?? o.priceBase ?? 0).filter(p => p > 0))
+    ? Math.max(...allOffers.map(o => offerShownPrice(o) ?? 0).filter(p => p > 0))
     : 500000;
   // Hero: реальные фото → реальное фото из хранилища (wikimedia) → честный
   // градиент по типу места. AI-картинки чужих пейзажей больше не показываем.
   const ownPhotos = [...new Set(route.photos ?? [])];
   // Своих кадров нет — кадры точек пути (§10: «без своего — фото точки»).
   const wpPhotos = ownPhotos.length === 0 && !route.hasRealImage ? route.waypointPhotos ?? null : null;
-  const photos = wpPhotos ? wpPhotos.urls : ownPhotos;
+  // Нет и кадров точек — снимки туров по этому пути (21.11).
+  const tourShots = ownPhotos.length === 0 && !route.hasRealImage && !wpPhotos?.urls.length
+    ? (route.tourPhotos ?? []).filter((t) => t.url && t.credit?.name)
+    : [];
+  const photos = wpPhotos ? wpPhotos.urls : tourShots.length > 0 ? tourShots.map((t) => t.url) : ownPhotos;
   const storedImageUrl = `/api/images/route/${route.id}`;
   const heroImage = photos[galleryIdx] ?? photos[0] ?? (route.hasRealImage ? storedImageUrl : null);
   const useGradient = heroImage == null;
@@ -845,7 +912,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   // («Рыболовная база» показывала «от 18 000 ₽» без единого оффера —
   // скрин владельца 2026-07-18).
   const minPrice = allOffers.length > 0
-    ? Math.min(...allOffers.map(o => o.effectivePrice ?? o.priceBase ?? 0).filter(p => p > 0))
+    ? Math.min(...allOffers.map(o => offerShownPrice(o) ?? 0).filter(p => p > 0))
     : 0;
   const uniqueOperators = new Set(allOffers.map(o => o.operator.id)).size;
   const descParagraphs = route.description?.split('\n').filter(p => p.trim()) ?? [];
@@ -856,7 +923,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       <Header />
 
       {/* ── HERO ─────────────────────────────────────────────────────────────── */}
-      <div className="relative w-full overflow-hidden" style={{ height: '52vh', minHeight: 320, maxHeight: 520 }}>
+      {/* Без фото (02.11) — герой 120px цвета вида под шапкой, а не 320px+
+          заглушки: вердикт «Идти / Предупреждения» встаёт в первый экран. */}
+      <div className="relative w-full overflow-hidden" data-testid="route-hero" style={useGradient ? { height: 184 } : { height: '52vh', minHeight: 320, maxHeight: 520 }}>
         <div className="absolute inset-0 pt-16">
           {useGradient ? (
             <RouteGradientPlaceholder
@@ -867,7 +936,14 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               showLabel={false}
             />
           ) : (
-            <Image src={heroImage!} alt={route.title} fill className="object-contain" priority sizes="100vw" />
+            // Герой — LCP: без ленивой загрузки (priority). alt — название места:
+            // у кадра точки — сама точка, у кадра тура — точка, к которой он идёт.
+            <HeroPhoto
+              src={heroImage!}
+              alt={heroAlt(route.title, photos.indexOf(heroImage!), wpPhotos, tourShots)}
+              objectPosition="50% 50%"
+              fitMobile="contain"
+            />
           )}
         </div>
 
@@ -904,9 +980,23 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
         const i = Math.max(0, photos.indexOf(heroImage));
         const place = wpPhotos.placeNames[i];
         const author = wpPhotos.authors[i];
+        const credit = wpPhotos.credits?.[i] ?? null;
         return (
-          <div className="mx-auto w-full max-w-5xl px-4 md:px-8 pt-1.5 text-right text-[11px] text-[var(--text-muted)]">
-            {place ? `Фото места «${place}»` : 'Фото места на маршруте'}{author ? `: ${author}` : ''}
+          <div className="mx-auto w-full max-w-5xl px-4 md:px-8 pt-1.5 text-right text-[11px] text-[var(--text-muted)]" data-testid="route-photo-credit">
+            {place ? `Фото места «${place}»` : 'Фото места на маршруте'}
+            {credit ? <>: <PhotoCreditLink credit={credit} /></> : author ? `: ${author}` : ''}
+          </div>
+        );
+      })()}
+      {/* Кадр взят у тура по этому пути (21.11): чей тур и чей снимок — под
+          тем кадром, что на экране; имя ведёт на страницу партнёра или на
+          фотоленту автора. */}
+      {!wpPhotos && tourShots.length > 0 && heroImage && (() => {
+        const shot = tourShots[Math.max(0, photos.indexOf(heroImage))] ?? tourShots[0];
+        return (
+          <div className="mx-auto w-full max-w-5xl px-4 md:px-8 pt-1.5 text-right text-[11px] text-[var(--text-muted)]" data-testid="route-photo-credit">
+            {`Снимок с тура «${shot.tourTitle}»${shot.placeName ? ` к месту «${shot.placeName}»` : ''} · Фото: `}
+            <PhotoCreditLink credit={shot.credit} />
           </div>
         );
       })()}
@@ -932,29 +1022,51 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
             className="text-3xl sm:text-4xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight max-w-4xl"
             style={{ fontFamily: 'var(--font-playfair)' }}
           >
-            {route.title}
+            {/* Типизированный H1 из полей записи (Сыщик 21.11): голое имя
+                совпадало с H1 места-тёзки. */}
+            {routeHeading(route)}
           </h1>
         </div>
       </div>
 
+      {closure && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-4">
+          <ClosureNotice closure={closure} />
+        </div>
+      )}
+
       {/* ── БЫСТРЫЕ ФАКТЫ ────────────────────────────────────────────────────── */}
-      <div className="bg-[var(--bg-card)] border-b border-[var(--border)] sticky top-16 z-20">
+      <div className="bg-[var(--bg-card)] border-b border-[var(--border)] sm:sticky top-16 z-20">
         <div className="max-w-6xl mx-auto px-4 md:px-8 overflow-x-auto">
-          <div className="flex items-stretch gap-0 divide-x divide-[var(--border)]">
+          {/* flex-wrap на телефоне (02.11): «Сезон» уходил за край ленты обрезанным.
+              max-w-full (20.11): плитка не сжимается и брала ширину своего текста —
+              сезон паспорта «апрель - сентябрь; с 1 мая по 1 июля гнездовые участки
+              закрыты» становился шире экрана и уезжал в прокрутку вбок. С пределом
+              в ширину ленты текст переносится внутри плитки. */}
+          <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-0 sm:divide-x divide-[var(--border)]" data-testid="route-facts">
             {minPrice > 0 && (
-              <div className="flex-shrink-0 px-4 py-3">
+              <div className="flex-shrink-0 max-w-full px-4 py-3">
                 <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Цена</p>
                 <p className="text-sm font-bold text-[var(--accent)]">от {minPrice.toLocaleString('ru-RU')} ₽</p>
               </div>
             )}
+            {route.distanceKm != null && route.distanceKm > 0 && (
+              <div className="flex-shrink-0 max-w-full px-4 py-3">
+                <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Длина</p>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {route.distanceKm.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} км
+                  {route.distanceNote ? ` ${route.distanceNote}` : ''}
+                </p>
+              </div>
+            )}
             {route.durationDays != null && (
-              <div className="flex-shrink-0 px-4 py-3">
+              <div className="flex-shrink-0 max-w-full px-4 py-3">
                 <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Длительность</p>
                 <p className="text-sm font-semibold text-[var(--text-primary)]">{formatDuration(0, 'multi_day', route.durationDays)}</p>
               </div>
             )}
             {route.difficulty && (
-              <div className="flex-shrink-0 px-4 py-3">
+              <div className="flex-shrink-0 max-w-full px-4 py-3">
                 <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Сложность</p>
                 <p className="text-sm font-semibold" style={{ color: difficultyColor(route.difficulty) }}>
                   {difficultyLabel(route.difficulty, true)}
@@ -962,25 +1074,25 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               </div>
             )}
             {route.altitude != null && route.altitude > 0 && (
-              <div className="flex-shrink-0 px-4 py-3">
+              <div className="flex-shrink-0 max-w-full px-4 py-3">
                 <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Высота</p>
                 <p className="text-sm font-semibold text-[var(--text-primary)]">{route.altitude.toLocaleString('ru-RU')} м</p>
               </div>
             )}
             {route.groupSizeMax != null && (
-              <div className="flex-shrink-0 px-4 py-3">
+              <div className="flex-shrink-0 max-w-full px-4 py-3">
                 <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Группа</p>
                 <p className="text-sm font-semibold text-[var(--text-primary)]">до {route.groupSizeMax} чел.</p>
               </div>
             )}
-            {route.season && (
-              <div className="flex-shrink-0 px-4 py-3">
+            {seasonLabel(route.season) && (
+              <div className="flex-shrink-0 max-w-full px-4 py-3">
                 <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Сезон</p>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">{route.season}</p>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">{seasonLabel(route.season)}</p>
               </div>
             )}
             {offers.length > 0 && (
-              <div className="flex-shrink-0 px-4 py-3 ml-auto">
+              <div className="flex-shrink-0 max-w-full px-4 py-3 ml-auto">
                 <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">Туров</p>
                 <p className="text-sm font-semibold text-[var(--success)]">
                   {offers.length} {uniqueOperators > 1 ? `· ${uniqueOperators} операторов` : ''}
@@ -996,6 +1108,16 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           вопросом, и ответ на него не должен лежать под пятью секциями.
           Блок не исчезает при отказе сети — молчание читалось бы как
           «всё спокойно». */}
+      {/* ── ПАСПОРТ РЕЕСТРА, К КАРТОЧКЕ НЕ ПРИВЯЗАННЫЙ (#3568, слово владельца
+          20.11 «2 дописать»): тот ли это маршрут, по карточке не понять, и
+          паспортную длину мы на неё не переносим. Строка стоит у фактов, где
+          человек сравнивает длину, а не внизу у ссылок. */}
+      {(route.registryPassports?.length ?? 0) > 0 && (
+        <div className="max-w-6xl mx-auto px-4 md:px-8 pt-4">
+          <RegistryPassportNote refs={route.registryPassports ?? []} />
+        </div>
+      )}
+
       <div className="max-w-6xl mx-auto px-4 md:px-8 pt-6">
         <RouteVerdict routeId={route.id} data={verdictData} />
       </div>
@@ -1072,6 +1194,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                       minM={route.relief?.minM ?? null}
                       maxM={route.relief?.maxM ?? null}
                       source={route.relief?.elevationSource ?? null}
+                      note={reliefPassportNote(route.distanceNote)}
                     />
                   </div>
                 )}
@@ -1288,28 +1411,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
             {/* Фильтры и сортировка туров */}
             {allOffers.length > 1 && (
               <section className="space-y-3">
-                <div className="flex gap-2 overflow-x-auto pb-2">
-                  {/* Сортировка */}
-                  <label className="flex-shrink-0 text-xs font-semibold text-[var(--text-muted)] pt-2">
-                    Сортировка:
-                  </label>
-                  {(['price', 'rating', 'date', 'slots'] as const).map(option => (
-                    <button
-                      key={option}
-                      onClick={() => setSortBy(option)}
-                      className={`flex-shrink-0 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                        sortBy === option
-                          ? 'bg-[var(--accent)] text-[var(--bg-primary)]'
-                          : 'bg-[var(--bg-hover)] text-[var(--text-primary)] hover:bg-[var(--border)]'
-                      }`}
-                    >
-                      {option === 'price' && <><TrendingUp className="w-3 h-3 inline mr-1" />Цена</>}
-                      {option === 'rating' && <><Star className="w-3 h-3 inline mr-1" />Рейтинг</>}
-                      {option === 'date' && <><Calendar className="w-3 h-3 inline mr-1" />Дата</>}
-                      {option === 'slots' && <><Users className="w-3 h-3 inline mr-1" />Места</>}
-                    </button>
-                  ))}
-                </div>
+                {/* Порядок туров: по умолчанию правило 1в с подписью; цену, дату
+                    и места включает сам турист (слово владельца 29.10). */}
+                <RouteOfferSortBar sortBy={sortBy} onChange={setSortBy} />
 
                 <div className="flex gap-2 flex-wrap">
                   {/* Сложность */}
@@ -1689,7 +1793,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                     <MessageSquare className="w-3.5 h-3.5" /> Telegram
                   </a>
                   <a
-                    href="https://max.ru/id4101147649_bot"
+                    href={KUZMICH_MAX_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90"
@@ -1797,7 +1901,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               mchsPhone={route.mchsPhone}
               parkName={route.parkName}
               parkSlug={route.parkSlug}
-              onOpenForm={() => setShowMchsModal(true)}
+              formHref={registerFormHref(route.title)}
             />
           </div>
         )}
@@ -1806,14 +1910,27 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
             Решение владельца 19.09: где нужна регистрация — там же и «Зелёная
             кнопка». Блок отдельный от МЧС намеренно: это разные обязанности
             перед разными ведомствами, и выполнивший одну не освобождён от
-            второй. Факты — из lib/safety/park-permit (страница парка). */}
+            второй. Факты — из lib/safety/park-permit (страница парка).
+            Что блок УТВЕРЖДАЕТ, решает случай территории с сервера
+            (route.permit, #3302): парк не записан — способы названы с
+            условием, а не словами «нужны оба». */}
         {(route.mchsRequired || route.parkName || route.parkApprovalUrl) && (
           <div className="mt-10 pt-8 border-t border-[var(--border)]">
             <ParkPermitAction
               title={route.title}
               parkName={route.parkName}
               parkApprovalUrl={route.parkApprovalUrl}
+              permit={route.permit ?? null}
             />
+          </div>
+        )}
+
+        {/* ── Утверждённый маршрут парка (20.11) ─────────────────────────────
+            Список парка «Туристические маршруты»: есть в нём — сезоны, способ
+            передвижения, паспорт и трек парка; не нашли — так и сказано. */}
+        {route.approvedRoute && (
+          <div className="mt-10 pt-8 border-t border-[var(--border)]">
+            <ParkApprovedRoute approved={route.approvedRoute} />
           </div>
         )}
 
@@ -1907,6 +2024,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
 
         {/* ── Похожие: соседи по кольцу с сервера (lib/routes/related) ───── */}
         <RelatedRoutes routes={relatedRoutes} activityType={route.activityType ?? null} />
+
+        {/* Дата правки записи (lib/seo/record-modified, аудит 20.11). */}
+        <RecordModified value={recordUpdatedAt} className="mt-6 text-xs text-[var(--text-muted)]" />
       </div>
 
       {/*
@@ -1945,16 +2065,28 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           priceUnit={bookingOffer.priceUnit}
           duration={{ multi_day_count: bookingOffer.multiDayCount, duration_hours: bookingOffer.durationHours }}
           maxGroupSize={bookingOffer.maxGroupSize}
+          groupSizeUnlimited={bookingOffer.groupSizeUnlimited === true}
           nextDeparture={calendarDate ?? bookingOffer.nextDeparture}
         />
       )}
       <AssistantButton pageContext={{ type: 'route', title: route.title, category: locLabel }} />
-      {showMchsModal && (
-        <MchsRegistrationModal
-          route={{ routeName: route.title, mchsPhone: route.mchsPhone ?? null }}
-          onClose={() => setShowMchsModal(false)}
-        />
-      )}
     </>
   );
+}
+
+
+/**
+ * alt героя — название места на снимке (21.11): у кадра точки пути — точка,
+ * у кадра тура — точка, к которой тур идёт; иначе — название маршрута.
+ */
+function heroAlt(
+  title: string,
+  i: number,
+  wp: { placeNames: string[] } | null,
+  tours: readonly RouteTourPhoto[],
+): string {
+  const at = Math.max(0, i);
+  if (wp) return wp.placeNames[at] || title;
+  const t = tours[at];
+  return t?.placeName || title;
 }

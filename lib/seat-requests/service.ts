@@ -26,6 +26,7 @@
  * возвращает её вызывающему.
  */
 
+import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
 import { pool } from '@/lib/db-pool';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -34,6 +35,8 @@ import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { telegramService } from '@/lib/notifications/telegram';
 import { maxSendDm } from '@/lib/notifications/max-channel';
 import { reserveBooking, ReserveError } from '@/lib/bookings/reserve';
+import { recordFunnelEvent } from '@/lib/funnel/record';
+import { requestDoor } from '@/lib/funnel/request-door';
 import { loadPriceTiers } from '@/lib/tours/honest-price';
 import { pickPriceTier } from '@/lib/tours/price-tiers';
 import { requestWindow, dateInWindow, type WindowInput } from '@/lib/tours/request-window';
@@ -53,6 +56,8 @@ import {
 } from '@/lib/seat-requests/core';
 import { notifyTeam } from '@/lib/operators/team-notify';
 import { recordJournalEventQuietly, type ActorKind, type EventKind } from '@/lib/crm/events';
+import { tourDurationDays } from '@/lib/bookings/duration';
+import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
 
 const SEAT_STATUS_WORD: Record<SeatRequestStatus, string> = {
   pending: 'ждёт ответа', confirmed: 'места есть', declined: 'мест нет',
@@ -154,12 +159,14 @@ export interface CreateSeatRequestInput {
   pdConsent: PdConsentRecord;
   referralCode?: string | null;
   source?: string;
+  /** Запрос владельца (кука «свой», ?self= в MCP) — в учёт воронки отдельной строкой (#3951). */
+  isSelf?: boolean;
 }
 
 export type CreateSeatRequestFailure =
   | 'date_past' | 'bad_date' | 'bad_phone' | 'tour_not_found' | 'operator_unreachable'
   | 'duplicate' | 'already_confirmed' | 'too_many' | 'check_failed' | 'delivery_failed' | 'price_unknown'
-  | 'out_of_season';
+  | 'out_of_season' | 'group_too_large' | 'day_closed';
 
 // Ключ страницы статуса при отказе НЕ возвращается никогда: телефон — не
 // секрет, и «дубль → ссылка на чужой запрос» отдавало бы страницу статуса, а с
@@ -199,18 +206,30 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
   );
   if (phone === null) return { ok: false, reason: 'bad_phone' };
 
-  type TourRow = { operator_id: string; title: string; price_unit: string | null } & WindowInput;
+  type TourRow = { operator_id: string; title: string; price_unit: string | null; max_participants?: number | null } & WindowInput;
   let tour: TourRow | undefined;
   try {
     ({ rows: [tour] } = await pool.query<TourRow>(
-      `SELECT operator_id, title, price_unit, season_start::text, season_end::text,
+      `SELECT operator_id, title, price_unit, max_participants, season_start::text, season_end::text,
               duration_type, multi_day_count, duration_hours
          FROM operator_tours
-        WHERE id = $1 AND is_active = true AND is_published = true AND deleted_at IS NULL`,
-      [input.tourId],
+        WHERE id = $1 AND is_active = true AND deleted_at IS NULL
+          AND (is_published = true OR operator_id = ANY($2::uuid[]))`,
+      [input.tourId, TEST_STAND_PARTNER_IDS],
     ));
   } catch (err) { logFail('тур не прочитан', err); return { ok: false, reason: 'check_failed' }; }
   if (!tour) return { ok: false, reason: 'tour_not_found' };
+
+  // Группа больше потолка тура (ревью 1342): «Есть места» оператора идёт в
+  // reserveBooking, а у дня без строки календаря потолок брони — именно
+  // max_participants (assertDaysOpen). Запрос на 15 человек к туру «до 10»
+  // дошёл бы до оператора, его согласие кончилось бы MAX_EXCEEDED и отказом
+  // туристу. Слова «группа не ограничена» (1342) такой запрос подталкивают —
+  // поэтому отказ до отправки, с внятной причиной.
+  const maxPeople = Number(tour.max_participants);
+  if (Number.isInteger(maxPeople) && maxPeople > 0 && input.participants > maxPeople) {
+    return { ok: false, reason: 'group_too_large' };
+  }
 
   // Только по сезону (#2244, #2245): запрос мест идёт по туру без календаря,
   // и дату ограничивает записанный сезон — тем же правилом, что бронь
@@ -219,6 +238,20 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
   if (!dateInWindow(requestWindow(tour, kamchatkaToday()), input.date)) {
     return { ok: false, reason: 'out_of_season' };
   }
+
+  // День, который оператор закрыл в календаре (#3476 шаг 3), до него не
+  // доходит: бронь после его «Есть места» всё равно упёрлась бы в
+  // DATE_BLOCKED. Многодневная поездка не должна задевать закрытый день.
+  // Длина поездки — правилом брони (lib/bookings/duration), а не каталога:
+  // иначе запрос и бронь разошлись бы на туре с multi_day_count без типа
+  // «многодневный» (ревью #3484).
+  const tripDays = tourDurationDays({
+    multi_day_count: tour.multi_day_count == null ? null : Number(tour.multi_day_count),
+    duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours),
+  });
+  const closed = await loadClosedDays(input.tourId, input.date, tripEnd(input.date, tripDays));
+  if (closed === null) return { ok: false, reason: 'check_failed' };
+  if (tripHitsClosed(input.date, tripDays, closed)) return { ok: false, reason: 'day_closed' };
 
   // Цена по размеру группы (#2246): если ступени есть, а группа в них не
   // входит, запрос до оператора не доходит. Иначе он ответил бы «есть места», а
@@ -311,6 +344,16 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
     logFail('запрос не записан', err);
     return { ok: false, reason: 'check_failed' };
   }
+
+  // Шаг воронки «заявка записана» (#3951): вид, дверь и тур — без туриста.
+  // Запрос к тестовому стенду — свой: в общую цифру не идёт.
+  await recordFunnelEvent({
+    step: 'request_submitted',
+    kind: 'seat',
+    door: requestDoor(input.source ?? 'planner'),
+    entityId: String(input.tourId),
+    isSelf: input.isSelf === true || TEST_STAND_PARTNER_IDS.includes(tour.operator_id),
+  });
 
   await seatStatusEvent(requestId, tour.operator_id, null, 'pending', input.source === 'mcp' ? 'mcp' : 'tourist', {
     tour_date: input.date, participants: input.participants, source: input.source ?? 'planner',

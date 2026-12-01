@@ -22,6 +22,7 @@ import { planForLead, planLeadLines, asPlanForLead, type PlanLeadInputDay } from
 import { estimateGroup } from '@/lib/planner/estimate';
 import { planFromDraft, planSourceFields, planAttachNote } from '@/lib/leads/plan-from-draft';
 import { notifyAdminNewLead } from '@/lib/notifications/telegram-channel';
+import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 
 const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf-8');
 const plain = (s: string) => s.replace(/ /g, ' ');
@@ -75,11 +76,44 @@ describe('сводка плана для заявки', () => {
 
   it('словами: состав, смета и туры по дням', () => {
     const lines = planLeadLines(plan).map(plain);
-    expect(lines[0]).toBe('Группа: 2 взр., ребёнок 6 лет · уровень «комфорт»');
-    expect(lines[1]).toMatch(/^Смета: [\d ]+ ₽–[\d ]+ ₽ на группу \([\d ]+ ₽–[\d ]+ ₽ на человека\) · без цены: 1$/);
+    expect(lines[0]).toBe('Группа: 2 взр., ребёнок 6 лет · 02.08–06.08 · уровень «комфорт»');
+    // Только цены туров (14.11, «5 -1»): тур за группу 196 000 ₽; тур без
+    // цены, ночи и трансфер — без цены.
+    expect(lines[1]).toMatch(/^Цены туров в плане: 196 000 ₽ на группу · без цены: \d+$/);
+    expect(Number(/без цены: (\d+)$/.exec(lines[1]!)?.[1])).toBe(plan.estimate.unpriced.length);
     expect(lines).toContain('День 2 (03.08): «Недельный рыболовный тур» (ID11), Камчатская рыбалка, 196 000 ₽/группа, свободно с 03.08');
     expect(lines).toContain('День 4 (05.08): «Вулкан Плоский Толбачик» (ID41), Край Вулканов, цену называет оператор');
     expect(lines.some((l) => l.includes('день 2 из 7'))).toBe(false);
+  });
+
+  // Разбор планера 14.11 (Кузьмич/MCP-7): план без туров доходил до
+  // менеджера и в Телеграм одной сметой — без дат поездки и без дней; строка
+  // «мест нет в ваши даты» терялась.
+  it('даты поездки, дни без тура и «в этот день мест нет» — словами', () => {
+    const noTours = planForLead([
+      day(1, 'arrival', { zone: 'avachinsky', title: 'Прилёт' }),
+      day(2, 'activity', { zone: 'avachinsky', title: 'Вулканы — Авачинская зона', priceFrom: 5000, priceTo: 15000 }),
+      day(3, 'rest', { zone: 'avachinsky', title: 'День отдыха' }),
+      day(4, 'activity', {
+        zone: 'avachinsky', title: 'Горелый', realPrice: 15000, availability: 'none', availableDate: '2027-07-15',
+        realTour: { tourId: '12', priceUnit: 'per_person', lodgingIncluded: false },
+      }),
+      day(5, 'activity', {
+        zone: 'avachinsky', title: 'Мутновский', realPrice: 9000, availability: 'none',
+        realTour: { tourId: '13', priceUnit: 'per_person', lodgingIncluded: false },
+      }),
+      day(7, 'departure', { zone: 'avachinsky', title: 'Вылет' }),
+    ], { ...PROFILE, arrivalDate: '2027-07-10', departureDate: '2027-07-16' });
+    const lines = planLeadLines(noTours).map(plain);
+    expect(lines[0]).toBe('Группа: 2 взр., ребёнок 6 лет · 10.07–16.07 · уровень «комфорт»');
+    expect(lines).toContain('День 2 (11.07): «Вулканы — Авачинская зона» — без тура');
+    expect(lines.some((l) => l.startsWith('День 3'))).toBe(false);
+    expect(lines.find((l) => l.startsWith('День 4'))).toMatch(/в этот день мест нет, ближайшая свободная — 15\.07$/);
+    expect(lines.find((l) => l.startsWith('День 5'))).toMatch(/в этот день мест нет$/);
+  });
+
+  it('отъезд не назван — последний день плана', () => {
+    expect(plan.departure).toBe('2027-08-06');
   });
 
   it('чужую форму не принимает за план', () => {
@@ -105,6 +139,36 @@ describe('MCP: план по plan_id', () => {
     expect(fields.plan.party).toEqual({ adults: 3, children: [] });
     expect(fields.plan.budget_tier).toBe('economy');
     expect(planAttachNote(a)).toBe('');
+  });
+
+  // Аудит планировщика 07.11 (M7): факты плана — умолчания для заявок на
+  // жильё, машину, прокат и поездку целиком. Дата тура — его ПЕРВЫЙ день:
+  // недельный рыболовный тур со дня 2 стоит и на дне 3, заявка — на день 2.
+  it('факты плана: даты поездки, люди со взрослыми и детьми, первый день каждого тура', async () => {
+    DRAFT = { kind: 'found', draft: { id: ID, revision: 1, days: DAYS, params: {
+      interests: ['fishing'], arrivalDate: '2027-08-02', departureDate: '2027-08-06', adults: 2, children: [6], budgetTier: 'comfort',
+    } } };
+    const a = await planFromDraft(ID);
+    expect(a.kind === 'attached' && a.facts).toEqual({
+      arrivalDate: '2027-08-02', departureDate: '2027-08-06', people: 3,
+      tourDates: { '11': '2027-08-03', '41': '2027-08-05' },
+      tourDateNotes: {}, tourNoFree: {},
+    });
+  });
+
+  // Разбор планера 14.11 (Кузьмич/MCP-1): дата заявки — не день плана, где у
+  // тура мест нет, а его ближайшая свободная дата; нет её — дата не берётся.
+  it('факты плана: в день плана мест нет — ближайшая свободная дата или ничего', async () => {
+    const days = DAYS.map((d) => d.realTour?.tourId === '11' ? { ...d, availability: 'none' as const, availableDate: '2027-08-04' }
+      : d.realTour?.tourId === '41' ? { ...d, availability: 'none' as const } : d);
+    DRAFT = { kind: 'found', draft: { id: ID, revision: 1, days, params: {
+      interests: ['fishing'], arrivalDate: '2027-08-02', departureDate: '2027-08-06', adults: 2, children: [6], budgetTier: 'comfort',
+    } } };
+    const a = await planFromDraft(ID);
+    if (a.kind !== 'attached') throw new Error(a.kind);
+    expect(a.facts.tourDates).toEqual({ '11': '2027-08-04' });
+    expect(a.facts.tourDateNotes['11']).toBe('дата тура — 2027-08-04: в день плана 2027-08-03 мест нет, взята ближайшая свободная');
+    expect(a.facts.tourNoFree).toEqual({ '41': '2027-08-05' });
   });
 
   it('плана нет — заявка без плана, и агент это слышит', async () => {
@@ -153,7 +217,7 @@ describe('уведомление в Телеграм несёт план', () =>
     });
     const body = plain(fetchMock.mock.calls.map((c) => String((c[1] as RequestInit | undefined)?.body ?? '')).join('\n'));
     expect(body).toContain('Группа: 2 взр., ребёнок 6 лет');
-    expect(body).toMatch(/Смета: [\d ]+ ₽/);
+    expect(body).toMatch(/Цены туров в плане: [\d ]+ ₽ на группу/);
     expect(body).toContain('цену называет оператор');
     expect(body).not.toContain('<b>опасный</b>');
   });
@@ -161,9 +225,10 @@ describe('уведомление в Телеграм несёт план', () =>
 
 describe('связка: производители и потребители сводки', () => {
   it('/planner шлёт план целиком вместо названий дней', () => {
+    // Что план уходит целиком, с выбранным и с тем, что ещё нужно, — рендером:
+    // tests/unit/planner-save-share.test.tsx (дни, просьбы) и
+    // tests/unit/planner-plan-choices-ui.test.tsx (жильё). Здесь — запрет.
     const c = read('app/planner/_PlannerClient.tsx');
-    // С выбранными жильём и трансфером (#2304, шаг 3) — та же смета, что на экране.
-    expect(c).toMatch(/plan: planForLead\(days, \{ \.\.\.planProfile, arrivalDate: arrival \|\| null \}, planChoices\)/);
     expect(c).not.toMatch(/day_plan:/);
   });
 
@@ -173,12 +238,35 @@ describe('связка: производители и потребители с�
     expect(c).toMatch(/planLeadLines\(plan\)/);
   });
 
-  it('MCP: обе заявки принимают plan_id и говорят, если план не приложился', () => {
-    const route = read('app/api/mcp/route.ts');
-    expect(route.match(/planFromDraft\(parsed\.data\.plan_id\)/g)).toHaveLength(2);
-    expect(route.match(/planAttachNote\(planAttach\)/g)).toHaveLength(2);
-    expect(route.match(/plan_id: z\.string\(\)/g)).toHaveLength(2);
-    const tools = read('lib/mcp/public-tools.ts');
-    expect(tools.match(/plan_id: \{ type: 'string'/g)).toHaveLength(2);
+  // С аудита планировщика 07.11 (M7) план принимают все шесть записей, а
+  // не две: жильё, машина, прокат и поездка целиком — тоже. Поведение каждой
+  // держат mcp-plan-id-writes (через POST) и agent-trip-request; здесь —
+  // объявление в схеме, которую видит агент.
+  it('MCP: все шесть записей объявляют plan_id', () => {
+    for (const name of WRITE_TOOL_NAMES) {
+      const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === name);
+      expect((tool?.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties, name).toHaveProperty('plan_id');
+    }
+    expect(WRITE_TOOL_NAMES.size).toBe(6);
+  });
+});
+
+describe('заявка, сохранённая до 14.11 (слово владельца «5 -1»)', () => {
+  it('итог с прежними вилками не показывается: только цены туров', () => {
+    // Сводка того времени: итог 260 000 — 360 000 ₽ складывал тур 196 000 ₽
+    // с ночами, трансфером и днями «по средним ценам» из кода.
+    const old = {
+      v: 1 as const, party: { adults: 2, children: [] }, budget_tier: 'comfort' as const, trip_origin: 'visitor' as const,
+      arrival: '2027-08-02', days: [],
+      estimate: { people: 2, total: [260000, 360000] as [number, number], per_person: [130000, 180000] as [number, number], from_tours: [196000, 196000] as [number, number], lines: [], unpriced: [] },
+    };
+    const lines = planLeadLines(old).map(plain);
+    expect(lines[1]).toBe('Цены туров в плане: 196 000 ₽ на группу');
+    expect(lines.join('\n')).not.toMatch(/260 000|360 000|130 000/);
+  });
+
+  it('без строк и итога туров — «цен туров нет», а не сбой', () => {
+    const bare = { v: 1, party: { adults: 2, children: [] }, budget_tier: 'comfort', days: [], estimate: { total: [1, 2], per_person: [1, 1], unpriced: [] } };
+    expect(planLeadLines(bare as unknown as Parameters<typeof planLeadLines>[0]).map(plain)[1]).toBe('Цен туров в плане нет');
   });
 });

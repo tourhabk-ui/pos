@@ -45,6 +45,27 @@ describe('заголовок места — из ответов карточки
     expect(placeTitleTopics({ bestSeason: null, hazardsRecorded: false, registrationRequired: true })).toContain('опасности');
   });
 
+  it('к месту есть туры — «туры» первым словом хвоста (план продвижения 10.11)', () => {
+    const withTours = { ...geysers, toursCount: 3 };
+    expect(placeTitleTopics(withTours)).toEqual(['туры', 'как добраться', 'сезон', 'опасности']);
+    expect(placeTitle(withTours)).toBe('Долина гейзеров: туры, как добраться, сезон, опасности');
+    expect(placeTitle({ ...withTours, bestSeason: null, hazardsRecorded: false, registrationRequired: false }))
+      .toBe('Долина гейзеров: туры, как добраться');
+  });
+
+  it('туров нет или не прочитаны — слова «туры» нет', () => {
+    expect(placeTitle({ ...geysers, toursCount: 0 })).not.toContain('туры');
+    expect(placeTitle({ ...geysers, toursCount: null })).not.toContain('туры');
+    expect(placeTitle(geysers)).not.toContain('туры');
+  });
+
+  it('с турами и длинным именем — «туры» сохраняется, пока помещается', () => {
+    const name = 'Кальдера Узон и Долина гейзеров Кроноцкий';
+    const t = placeTitle({ ...geysers, name, toursCount: 2 });
+    expect(t.startsWith(`${name}: туры`)).toBe(true);
+    expect(t.length + BRAND_SUFFIX.length).toBeLessThanOrEqual(TITLE_LIMIT);
+  });
+
   it('длинное имя — хвост короче, в предел выдачи укладывается', () => {
     const long = { ...geysers, name: 'Тимоновские термальные источники на реке Средняя Авача' };
     const t = placeTitle(long);
@@ -54,9 +75,9 @@ describe('заголовок места — из ответов карточки
 });
 
 describe('сниппет места — факты впереди, очерк следом', () => {
-  it('тип, район, высота, сезон, МЧС — и только потом очерк', () => {
+  it('тип, высота, сезон, МЧС — и только потом очерк (зона в сниппет не идёт)', () => {
     const d = placeDescription(geysers);
-    expect(d.startsWith('Долина гейзеров — гейзер на Камчатке, Кроноцкий заповедник. Высота 450 м. Сезон: июль – сентябрь. Нужна регистрация в МЧС.')).toBe(true);
+    expect(d.startsWith('Долина гейзеров — гейзер на Камчатке. Высота 450 м. Сезон: июль – сентябрь. Нужна регистрация в МЧС.')).toBe(true);
     expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
     expect(d).not.toMatch(/\s$/);
   });
@@ -97,7 +118,7 @@ describe('сниппет места без очерка — «Рядом» и к
 
   it('«Рядом» — первыми тремя местами блока, с теми же километрами; сниппет не короче порога', () => {
     const d = placeDescription(morzh);
-    expect(d).toBe('Моржовый — мыс на Камчатке. Рядом: Бухта Моржовая — 2 км, Мыс Вертикальный — меньше километра, Вилючинский — 18 км.');
+    expect(d).toBe('Моржовый — мыс на Камчатке, 8 км по прямой от Петропавловска. Рядом: Бухта Моржовая — 2 км, Мыс Вертикальный — меньше километра, Вилючинский — 18 км.');
     expect(d.length).toBeGreaterThanOrEqual(PLACE_DESCRIPTION_MIN);
     expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
   });
@@ -114,7 +135,7 @@ describe('сниппет места без очерка — «Рядом» и к
   });
 
   it('рядом никого и сниппет короче порога — координаты места; есть «Рядом» длиннее порога — без них', () => {
-    expect(placeDescription({ ...morzh, nearby: [] })).toBe('Моржовый — мыс на Камчатке. Координаты: 52.9513, 158.7125.');
+    expect(placeDescription({ ...morzh, nearby: [] })).toBe('Моржовый — мыс на Камчатке, 8 км по прямой от Петропавловска. Координаты: 52.9513, 158.7125.');
     expect(placeDescription(morzh)).not.toContain('Координаты');
   });
 
@@ -135,14 +156,18 @@ describe('сниппет маршрута — факты впереди', () => 
   it('строка фактов и регистрация в МЧС', () => {
     expect(routeFactsLine(r)).toBe('12 км · набор 700 м · 6,5 ч · сложность средняя · сезон лето');
     const d = routeDescription(r);
-    expect(d.startsWith('Маршрут на Камчатке, Мутновский район: 12 км · набор 700 м · 6,5 ч · сложность средняя · сезон лето. Регистрация в МЧС обязательна.')).toBe(true);
+    expect(d.startsWith('Вулкан Горелый — маршрут, Мутновский район: 12 км')).toBe(true);
+    expect(d).toContain('сложность средняя');
+    expect(d).toContain('Регистрация в МЧС обязательна.');
     expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
   });
   it('многодневный — дни вместо часов; без фактов — только описание', () => {
     expect(routeFactsLine({ ...r, durationDays: 3 })).toContain('3 дн.');
     expect(routeFactsLine({ ...r, durationDays: 3 })).not.toContain('6,5 ч');
+    expect(routeFactsLine({ ...r, distanceKm: 60, distanceNote: 'в одну сторону' })).toContain('60 км в одну сторону');
+    expect(routeFactsLine({ ...r, distanceKm: 7.3, distanceNote: 'в обе стороны' })).toContain('7,3 км в обе стороны');
     const none = { ...r, zone: null, distanceKm: null, durationHours: null, elevationGainM: null, difficulty: null, season: null, mchsRequired: false };
-    expect(routeDescription(none)).toBe('Маршрут на Камчатке. Подъём по северному склону к кратерным озёрам. Тропа маркирована, воды по пути нет.');
+    expect(routeDescription(none)).toBe('Вулкан Горелый — маршрут на Камчатке. Подъём по северному склону к кратерным озёрам. Тропа маркирована, воды по пути нет.');
   });
 });
 
@@ -162,7 +187,8 @@ describe('связка со страницами', () => {
   it('карточка маршрута берёт факты из kamchatka_routes и строит сниппет из них', () => {
     const src = read('app/routes/[id]/page.tsx');
     expect(src).toContain('LEFT JOIN kamchatka_routes kr ON COALESCE(kr.ark_id, kr.id) = k.id');
-    expect(src).toContain('const desc = routeDescription({');
+    expect(src).toContain('routeDescription({');
+    expect(src).toMatch(/search\?\.description \?\? \(routeDescription\(/);
     expect(src).not.toContain('const desc = metaDescription(route.description)');
   });
 
@@ -184,10 +210,10 @@ describe('связка со страницами', () => {
     expect(articles).toContain('href="/blog"');
   });
 
-  it('/safety: заголовок — вопрос, на который страница отвечает живыми данными', () => {
-    expect(read('app/safety/page.tsx')).toMatch(/title: 'Безопасно ли сейчас на Камчатке/);
-    // Проверяется текст H1, а не его классы: размер на телефоне меняли
-    // отдельно (03.10, заголовок занимал треть первого экрана).
-    expect(read('app/safety/_SafetyClient.tsx')).toMatch(/<h1 className="ds-h1[^"]*"[^>]*>Безопасно ли сейчас на Камчатке<\/h1>/);
+  it('/safety: заголовок — вопрос, прямой ответ в серверном HTML, не в клиенте', () => {
+    expect(read('app/safety/page.tsx')).toMatch(/title: SAFETY_PAGE_TITLE/);
+    expect(read('app/safety/page.tsx')).toMatch(/SafetyIntro/);
+    expect(read('app/safety/SafetyAbout.tsx')).toMatch(/SAFETY_PAGE_H1/);
+    expect(read('app/safety/_SafetyClient.tsx')).not.toMatch(/<h1\b/);
   });
 });

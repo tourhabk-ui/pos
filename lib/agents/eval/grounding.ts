@@ -13,8 +13,14 @@
  * Чистый модуль без сети/БД — детектор вызывается из outcomes-грейдера.
  */
 
-/** Имена инструментов Кузьмича, дающие заземление фактам (данные из БД). */
-const DATA_TOOL_PREFIXES = ['search_', 'get_guardian_context', 'get_tour', 'check_'];
+/**
+ * Имена инструментов Кузьмича, дающие заземление фактам (данные из БД).
+ * compare_tours — цены, итог за группу и даты туров из базы (29.10): без него
+ * честный ответ по сравнению судился «незаземлённым». Каждый инструмент
+ * реестра обязан быть здесь или в списке причин сторожа
+ * (tests/unit/grounding.test.ts, NOT_GROUNDING).
+ */
+const DATA_TOOL_PREFIXES = ['search_', 'get_guardian_context', 'get_tour', 'check_', 'compare_tours'];
 
 export type GroundingSignal = 'price' | 'phone' | 'availability';
 
@@ -69,6 +75,12 @@ export interface ToolRun {
    * — вызывающие, которым содержимое не нужно, его не заполняют.
    */
   output?: string;
+  /**
+   * Источник под ответом (#3412, п. 1, lib/kuzmich/answer-sources): что
+   * проверено и главная страница Ведара из СЫРОГО вывода — до обрезки
+   * журнала, иначе ссылка в хвосте терялась бы. Заземление его не читает.
+   */
+  source?: { title: string; href: string | null } | null;
 }
 
 /** Какие сигналы «конкретных фактов» есть в ответе. Экспортирован для тестов. */
@@ -86,11 +98,26 @@ export function detectFactSignals(answer: string): GroundingSignal[] {
   return signals;
 }
 
+/**
+ * Инструменты, чей ответ несёт цены туров не всегда (разбор плохих оценок
+ * 11.11, #3179): план поездки — смету и цены туров, если план собрался;
+ * справка о месте — туры к месту с ценами, если они есть. План без дней —
+ * отказ словами, место без туров — справка без цен: такой вызов цену в ответе
+ * не заземляет. До этого все три стояли «ПРОБЕЛОМ», и честный план с ценами
+ * из сметы судился «незаземлённым» — три из шести плохих оценок недели.
+ */
+const PRICE_BEARING_TOOLS: ReadonlySet<string> = new Set(['make_trip_plan', 'edit_trip_plan', 'get_place_info']);
+
+/** Принёс ли вызов данные, которыми заземляется конкретика ответа. */
+export function groundsFacts(r: ToolRun): boolean {
+  if (!r.producedData) return false;
+  if (DATA_TOOL_PREFIXES.some((p) => r.name.startsWith(p))) return true;
+  return PRICE_BEARING_TOOLS.has(r.name) && typeof r.output === 'string' && pricesIn(r.output).length > 0;
+}
+
 /** Принёс ли данные хотя бы один инструмент «данных». */
 export function ranDataTool(runs: readonly ToolRun[]): boolean {
-  return runs.some(
-    (r) => r.producedData && DATA_TOOL_PREFIXES.some((p) => r.name.startsWith(p)),
-  );
+  return runs.some(groundsFacts);
 }
 
 /**
@@ -100,9 +127,97 @@ export function ranDataTool(runs: readonly ToolRun[]): boolean {
  * `runs === undefined` — телеметрии нет. Тогда исход `unknown`: судить не о
  * чем, и молча записывать «заземлено» нельзя.
  */
+/** Все числа текста, «15 000» и «15\u00a0000» — как 15000. */
+function numbersOf(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of text.matchAll(/\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+/g)) {
+    out.add(Number(m[0].replace(/[ \u00a0\u202f]/g, '')));
+  }
+  return out;
+}
+
+/**
+ * Цены ответа — суммы рядом с «₽/руб/тыс». «15 тыс.» читается как 15000.
+ * Экспортирован для тестов.
+ */
+export function pricesIn(answer: string): number[] {
+  const out: number[] = [];
+  const re = /(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)\s*(тыс\.?|тысяч\w*|к\b)?\s*(₽|руб|р\.)/gi;
+  for (const m of answer.matchAll(re)) {
+    const n = Number(m[1]!.replace(/[ \u00a0\u202f]/g, ''));
+    out.push(m[2] ? n * 1000 : n);
+  }
+  return out;
+}
+
+/** Служебные слова названий: по ним тур не узнаётся («тур», «вулкан»). */
+const TITLE_GENERIC = new Set(['тур', 'туры', 'тура', 'вулкан', 'вулкана', 'вулканы', 'озеро', 'озера', 'поездка', 'экскурсия',
+  'восхождение', 'путешествие', 'программа', 'камчатка', 'камчатки', 'камчатке', 'однодневный', 'дневный', 'группа',
+  'индивидуальный', 'групповой', 'день', 'дней', 'дня', 'ночь', 'ночей']);
+
+function stemsOf(title: string): string[] {
+  return [...new Set(title.toLowerCase().replace(/ё/g, 'е').match(/[\p{L}]+/gu) ?? [])]
+    .filter((w) => w.length >= 5 && !TITLE_GENERIC.has(w))
+    .map((w) => w.slice(0, Math.max(5, w.length - 2)));
+}
+
+interface CatalogPrice { stems: string[]; prices: Set<number> }
+
+/** Строки каталога «ID12: "Название" … от 45 000 р/чел …» — название и числа строки после него. */
+function catalogTours(catalogText: string): CatalogPrice[] {
+  const out: CatalogPrice[] = [];
+  for (const line of catalogText.split('\n')) {
+    const m = line.match(/^\s*(?:[•\-*]\s*)?(?:ID\d+:\s*)?"([^"]+)"(.*)$/) ?? line.match(/^\s*[•\-*]\s*([^—–:]+?)\s*[—–:]\s*(.*)$/);
+    if (!m) continue;
+    const stems = stemsOf(m[1]!);
+    // Цена — до первого «|»: дальше оператор, места и даты.
+    if (stems.length) out.push({ stems, prices: numbersOf(m[2]!.split('|')[0]!) });
+  }
+  return out;
+}
+
+/** Фраза ответа, где стоит цена: до точки, перевода строки или «;». */
+function clauseAround(answer: string, at: number): string {
+  const before = answer.slice(0, at);
+  const from = Math.max(before.lastIndexOf('\n'), before.search(/[.!?;][^.!?;]*$/)) + 1;
+  const rest = answer.slice(at);
+  const to = rest.search(/[\n;!?]|\.(?!\d)\s/);
+  return answer.slice(from, to < 0 ? answer.length : at + to).toLowerCase().replace(/ё/g, 'е');
+}
+
+/**
+ * Каждая цена ответа — цена НАЗВАННОГО рядом тура из каталога базы.
+ *
+ * Свод плохих оценок 03.11: 20 из 24 «незаземлённых» — цена без вызова
+ * инструмента, хотя каталог туров С ЦЕНАМИ уже лежит в промпте. Разбор
+ * 03.11 (п.5): совпадения числа с каким-нибудь числом каталога мало —
+ * «Курильское — 12 000 ₽», когда 12 000 стоит Авачинский, тоже совпало бы.
+ * Теперь цена заземлена, только если в той же фразе назван тур и это его
+ * цена. Тур не назван — не заземлено.
+ */
+export function pricesMatchCatalog(answer: string, catalogText: string): boolean {
+  if (!catalogText) return false;
+  const tours = catalogTours(catalogText);
+  const re = /(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)\s*(тыс\.?|тысяч\w*|к\b)?\s*(₽|руб|р\.)/gi;
+  let any = false;
+  for (const m of answer.matchAll(re)) {
+    any = true;
+    const n = Number(m[1]!.replace(/[ \u00a0\u202f]/g, ''));
+    const price = m[2] ? n * 1000 : n;
+    const clause = clauseAround(answer, m.index!);
+    const named = tours.filter((t) => {
+      const hit = t.stems.filter((st) => clause.includes(st)).length;
+      return hit > 0 && hit * 2 >= t.stems.length;
+    });
+    if (!named.some((t) => t.prices.has(price))) return false;
+  }
+  return any;
+}
+
 export function assessGrounding(
   answer: string,
   runs: readonly ToolRun[] | undefined,
+  opts: { catalogText?: string } = {},
 ): GroundingAssessment {
   const signals = detectFactSignals(answer);
   if (signals.length === 0) {
@@ -117,6 +232,11 @@ export function assessGrounding(
   }
   if (ranDataTool(runs)) {
     return { verdict: 'grounded', signals, reason: 'инструмент данных отработал и вернул результат' };
+  }
+  // Только цены и все — из каталога базы в промпте: заземлено каталогом.
+  // Телефоны и наличие мест каталогом не заземляются — им нужен инструмент.
+  if (opts.catalogText && signals.every((s) => s === 'price') && pricesMatchCatalog(answer, opts.catalogText)) {
+    return { verdict: 'grounded', signals, reason: 'цены совпадают с каталогом туров из базы (подсказка промпта)' };
   }
   const tried = runs.length === 0
     ? 'инструменты не вызывались'

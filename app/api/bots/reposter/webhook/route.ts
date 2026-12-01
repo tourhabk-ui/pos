@@ -11,6 +11,9 @@
  *   photo         — фото + подпись → MAX фото + подпись
  *   video/document — только подпись (текст)
  *
+ * Пост, который платформа сама уже отправила в MAX, не пересылается:
+ * пара (chat.id, message_id) лежит в tg_channel_own_posts.
+ *
  * Env: REPOSTER_TG_BOT_TOKEN, REPOSTER_WEBHOOK_SECRET,
  *      MAX_BOT_TOKEN, MAX_CHANNEL_ID
  */
@@ -18,6 +21,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max-channel';
+import { ownChannelPostRecorded } from '@/lib/notifications/own-channel-posts';
+import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
 
 export const dynamic = 'force-dynamic';
 
@@ -95,12 +100,14 @@ async function getTelegramFileUrl(fileId: string): Promise<string | null> {
 }
 
 /**
- * Конвертировать Telegram HTML-entities в MAX-совместимый HTML.
- * TG и MAX поддерживают одинаковые базовые теги (<b>, <i>, <a>, <code>),
- * поэтому конвертация — это просто passthrough.
+ * Текст поста Telegram для канала MAX. TG и MAX поддерживают одинаковые
+ * базовые теги (<b>, <i>, <a>, <code>), разметка не меняется. Меняется корень
+ * новостного канала: в MAX ссылка ведёт на канал MAX, а не на t.me (слово
+ * владельца 28.11). Ссылки на посты не трогаются. Скрытые ссылки Telegram
+ * (`entities` типа `text_link`) в `text` не видны и остаются как были.
  */
 function tgTextToMaxHtml(text: string): string {
-  return text;
+  return adaptNewsChannelLinks(text, 'max');
 }
 
 // ── Main handler ──────────────────────────────────────────────────────────────
@@ -149,6 +156,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!post) {
     // Другие типы апдейтов (inline, callback и т.д.) — игнорируем
     return NextResponse.json({ ok: true });
+  }
+
+  // Свой пост платформа уже отправила в MAX (postToAllChannels, ручной с toMax).
+  // Пара записана до той отправки. Не проверялось — не подтверждаем приём:
+  // Telegram повторит вебхук, и тогда либо пропустим, либо перешлём.
+  const own = await ownChannelPostRecorded(post.chat?.id, post.message_id);
+  if (own === null) {
+    return NextResponse.json(
+      { ok: false, error: 'не смог проверить, свой ли это пост' },
+      { status: 503 },
+    );
+  }
+  if (own) {
+    return NextResponse.json({ ok: true, skipped: true });
   }
 
   // 3. Определяем целевой MAX-канал по источнику и тип поста

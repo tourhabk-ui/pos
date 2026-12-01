@@ -45,6 +45,12 @@ export interface CronEntry {
    * `cron-registry-honesty.test.ts` выводит эндпоинт из workflow сам.
    */
   endpoint?: string;
+  /**
+   * Единственный запуск — расписание GitHub, второй ноги нет.
+   * Порог «молчит» тогда считается от фактической доставки Actions
+   * (lib/agents/cron-liveness.ts, GITHUB_CRON_FLOOR_MIN), а не от строки cron.
+   */
+  githubOnly?: boolean;
 }
 
 const DAY = 1440;
@@ -76,7 +82,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   {
     key: 'watchdog', label: 'Watchdog',
     description: 'Единственный сторож: SOS-таймаут, брони без подтверждения, лиды, мёртвый сейсмо-крон.',
-    workflow: 'cron-watchdog.yml', cron: '*/30 * * * *', schedule: 'каждые 30 мин',
+    workflow: 'cron-watchdog.yml', cron: '27 * * * *', schedule: 'каждые 30 мин (прод); GitHub — запасной раз в час',
     everyMin: 30, tier: 'safety', agentId: 'watchdog', triggerable: true,
     // Свой эндпоинт назван явно. Заведено 21.09, когда `cron-watchdog.yml`
     // звал ТРИ адреса (ещё проверку вебхука Telegram и бюджета AI) и «чей это
@@ -119,6 +125,16 @@ export const CRON_REGISTRY: CronEntry[] = [
     everyMin: 360, tier: 'safety', agentId: 'safety-check', triggerable: false,
   },
   {
+    // Второй свидетель цунами (29.10): PTWC видит угрозу точкам края, а в
+    // ленте официальной тревоги нет — дежурный разбужен. tsunami_warning
+    // этот крон не пишет и не снимает; туристу PTWC не показывается.
+    key: 'ptwc-check', label: 'PTWC — сверка цунами',
+    description: 'Последний бюллетень PTWC (tsunami.gov): угроза точкам края без официальной тревоги в ленте → дежурному. Только чтение.',
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
+    everyMin: 30, tier: 'safety', agentId: 'ptwc-check', triggerable: false,
+    endpoint: 'ptwc-check',
+  },
+  {
     key: 'rescue', label: 'Rescue',
     description: 'Погодные угрозы ближайшим турам + отток операторов. SOS/брони — у Watchdog.',
     workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
@@ -137,10 +153,20 @@ export const CRON_REGISTRY: CronEntry[] = [
     endpoint: 'emsd-vmon-sync',
   },
   {
+    // Суточный прогноз Камчатского УГМС по районам (29.10, владелец: «есть же
+    // камчатский гидромет») — дословно на /weather и у Кузьмича рядом с моделью.
+    key: 'ugms-forecast', label: 'Прогноз Камчатского УГМС',
+    description: 'kammeteo.ru: прогноз на сутки и на 2–3 суток по районам → ugms_forecasts; /weather и Кузьмич показывают его дословно.',
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждый час (аренда окна)',
+    everyMin: 60, tier: 'ops', agentId: 'ugms-forecast', triggerable: false,
+    endpoint: 'ugms-forecast',
+  },
+  {
     key: 'volcano-merge-gate', label: 'Volcano OS Merge Gate',
     description: 'Единственный human gate: readiness agent-PR, карточка решения, label needs-owner-merge, Telegram владельцу.',
     workflow: 'volcano-merge-gate.yml', cron: '23,53 * * * *', schedule: 'каждые 30 мин + события PR',
     everyMin: 30, tier: 'ops', agentId: 'merge_gate', triggerable: false,
+    githubOnly: true,
   },
   {
     key: 'kernel-worker', label: 'Volcano OS Worker',
@@ -194,7 +220,16 @@ export const CRON_REGISTRY: CronEntry[] = [
     // /api/cron/prod-errors — дайджест серверных ошибок владельцу.
     endpoint: 'client-errors-census',
     workflow: 'cron-client-errors.yml', cron: '17 19 * * *', schedule: 'раз в сутки, 19:17 UTC (07:17 по Камчатке)',
-    everyMin: DAY, tier: 'ops', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'ops', agentId: 'client-errors-census', triggerable: false,
+  },
+  {
+    key: 'vedar-pulse-snapshot', label: 'Пульс: память чисел',
+    description: 'Раз в камчатские сутки — одна строка журнала прогонов с числами блока «Пульс Ведара»; колонка «7 дней назад» сравнивает с ней живые числа (этап 2.1 плана самоулучшения). Без модели.',
+    // Две ноги: супервизор start.js раз в час и четвёртый шаг суточного
+    // cron-client-errors.yml. Адрес явно: workflow общий.
+    endpoint: 'vedar-pulse-snapshot',
+    workflow: 'cron-client-errors.yml', cron: '17 19 * * *', schedule: 'раз в сутки (супервизор — каждый час, пишет первый за сутки)',
+    everyMin: DAY, tier: 'quality', agentId: 'vedar-pulse', triggerable: false,
   },
   {
     key: 'payments', label: 'Abandoned Booking Recovery',
@@ -214,7 +249,23 @@ export const CRON_REGISTRY: CronEntry[] = [
     description: 'Запросы мест без ответа оператора за 2 часа → «оператор не ответил», сообщение туристу.',
     workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
     everyMin: 30, tier: 'ops', agentId: 'seat-requests-expire', triggerable: false,
+    githubOnly: true,
     endpoint: 'seat-requests-expire',
+  },
+  {
+    key: 'answer-notices', label: 'Answer Notices',
+    description: 'Сообщение человеку после ответа туроператора кнопкой: обрыв отправки, письмо менеджеру о недоставленном, «звонить не нужно».',
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
+    everyMin: 30, tier: 'ops', agentId: 'answer-notices', triggerable: false,
+    endpoint: 'answer-notices',
+  },
+  {
+    key: 'agent-request-notify', label: 'Agent Request Notify',
+    description: 'Подписки агентов на изменения заявок (notify_url, 1348): сверка вида заявки и подписанный POST с разницей.',
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
+    everyMin: 30, tier: 'ops', agentId: 'agent-request-notify', triggerable: false,
+    githubOnly: true,
+    endpoint: 'agent-request-notify',
   },
   {
     key: 'crm-reminders', label: 'CRM Task Reminders',
@@ -224,10 +275,16 @@ export const CRON_REGISTRY: CronEntry[] = [
     endpoint: 'crm-reminders',
   },
   {
+    // Вторая нога у этого крона не завелась: в супервизоре start.js его нет,
+    // в cronjob-jobs.json тоже. GitHub доставляет «каждые 2 ч» раз в 5,5–12 ч,
+    // и от порога everyMin 120 (мёртв через 495 мин) панель показывала живой
+    // крон мёртвым (29.11.2026: 11 из 19 разрывов длиннее 495 мин, все
+    // прогоны HTTP 200). Порог — от доставки GitHub, как у трёх соседей.
     key: 'support-escalate', label: 'Support Escalate',
     description: 'Эскалация зависших тикетов поддержки (>24ч).',
     workflow: 'cron-support-escalate.yml', cron: '0 */2 * * *', schedule: 'каждые 2 ч',
     everyMin: 120, tier: 'ops', agentId: 'support-escalate', triggerable: false,
+    githubOnly: true,
   },
   {
     key: 'document-expiry', label: 'Document Expiry',
@@ -248,20 +305,21 @@ export const CRON_REGISTRY: CronEntry[] = [
     // Общий workflow с просьбой об отзыве: первым шагом завершает, вторым — просит.
     endpoint: 'booking-auto-complete',
     workflow: 'cron-tour-review-request.yml', cron: '0 8 * * *', schedule: 'ежедневно · 08:00 UTC',
-    everyMin: DAY, tier: 'ops', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'ops', agentId: 'booking-auto-complete', triggerable: false,
   },
   {
     key: 'tour-review-request', label: 'Tour Review Request',
     description: 'Просьба оставить отзыв по завершённым (completed) броням.',
     endpoint: 'tour-review-request',
     workflow: 'cron-tour-review-request.yml', cron: '0 8 * * *', schedule: 'ежедневно · 08:00 UTC',
-    everyMin: DAY, tier: 'ops', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'ops', agentId: 'tour-review-request', triggerable: false,
   },
   {
-    key: 'trip-reminders', label: 'Trip Reminders',
-    description: 'Напоминание туристам за 2 дня.',
+    key: 'trip-reminders', label: 'Trip Situation',
+    description: 'Обстановка на день выезда (завтра и послезавтра): запись для «Сегодня» оператора, туристу и оператору — только при риске (#2969).',
     workflow: 'cron-trip-reminders.yml', cron: '0 5 * * *', schedule: 'ежедневно · 05:00 UTC',
-    everyMin: DAY, tier: 'ops', agentId: null, triggerable: false,
+    // agentId с 03.11 (#2969): роут пишет recordCronRun под этим ключом.
+    everyMin: DAY, tier: 'ops', agentId: 'trip-reminders', triggerable: false,
   },
   {
     key: 'booking-stall', label: 'Booking Stall Alert',
@@ -279,7 +337,7 @@ export const CRON_REGISTRY: CronEntry[] = [
     key: 'ssr-sentinel', label: 'SSR-сторож листингов',
     description: 'Проверка SSR листингов /routes, /operators (SEO).',
     workflow: 'cron-ssr-sentinel.yml', cron: '0 5 * * 1', schedule: 'пн · 05:00 UTC',
-    everyMin: WEEK, tier: 'ops', agentId: null, triggerable: false,
+    everyMin: WEEK, tier: 'ops', agentId: 'ssr-sentinel', triggerable: false,
   },
 
   {
@@ -288,7 +346,7 @@ export const CRON_REGISTRY: CronEntry[] = [
     // дней не запускался — звать его было нечем. Уборщик закрывает класс:
     // что бы в базу ни легло, к следующему прогону оно уедет.
     key: 'images-to-s3', label: 'Снимки мест в хранилище',
-    description: 'Перенос снимков мест из байтов в базе в S3: заливка, чтение обратно, сверка размера, и только потом обнуление байтов.',
+    description: 'Перенос снимков мест из байтов в базе в S3: заливка, чтение обратно, сверка размера, и только потом обнуление байтов. Тем же прогоном — копии 480 px под карточку каталога (с 22.11).',
     workflow: 'cron-images-to-s3.yml', cron: '41 18 * * *', schedule: 'ежедневно · 18:41 UTC',
     everyMin: DAY, tier: 'ops', agentId: 'images-to-s3', triggerable: true,
   },
@@ -333,7 +391,8 @@ export const CRON_REGISTRY: CronEntry[] = [
   },
   {
     // Сверено с кодом 24.07: cron-kuzmich-eval.yml дёргает /api/cron/kuzmich-eval,
-    // который пишет agent_id 'kuzmich-eval' (и 'kuzmich-eval-live' при source=live).
+    // который пишет agent_id 'kuzmich-eval' (и 'kuzmich-eval-live' при source=live,
+    // 'kuzmich-eval-commercial' при set=commercial — вопросы о турах, 29.10).
     // До этого здесь стоял agentId 'kuzmich-redteam' — телеметрия ДРУГОЙ джобы
     // (ежемесячный red-team), из-за чего панель могла показывать недельный eval
     // зелёным по чужим прогонам. Реестр сам запрещает врать зелёным — исправлено.
@@ -341,6 +400,15 @@ export const CRON_REGISTRY: CronEntry[] = [
     description: 'Faithfulness-регрессия ответов Кузьмича + живые вопросы.',
     workflow: 'cron-kuzmich-eval.yml', cron: '0 5 * * 1', schedule: 'пн · 05:00 UTC',
     everyMin: WEEK, tier: 'quality', agentId: 'kuzmich-eval', triggerable: false,
+  },
+  {
+    // Аудит агентов 02.11, пробел #5: плохие оценки грейдера — в одно Issue
+    // раз в неделю. Эндпоинт только читает и пишет строку прогона.
+    key: 'kuzmich-bad-outcomes', label: 'Кузьмич: плохие оценки (свод)',
+    description: 'Еженедельный свод плохих оценок Кузьмича по типам в Issue, без ПД.',
+    workflow: 'kuzmich-bad-outcomes-digest.yml', cron: '0 6 * * 1', schedule: 'пн · 06:00 UTC',
+    everyMin: WEEK, tier: 'quality', agentId: 'kuzmich-bad-outcomes', triggerable: false,
+    endpoint: 'kuzmich-bad-outcomes',
   },
   {
     // Отдельная джоба: redteam-kuzmich.yml → /api/cron/kuzmich-redteam
@@ -354,28 +422,29 @@ export const CRON_REGISTRY: CronEntry[] = [
   {
     // Разбор находок эволюции идёт НА РАННЕРЕ: api.anthropic.com закрыт по
     // гео из России, где стоит прод, а раннер вне РФ — релей не нужен.
-    // В прод ходит только за находками (evo-issues), сам ничего не пишет.
+    // Прод только отдаёт список находок. Строка журнала на этой выдаче
+    // считалась бы прогоном судьи, хотя модель в неё не входит. Расход
+    // виден в книгах по ключу реестра. agentId нет намеренно.
     key: 'evo-judge', label: 'Evo Judge',
     description: 'Разбор находок эволюции сильной моделью на раннере.',
     workflow: 'evo-judge.yml', cron: '20 10 * * *', schedule: 'ежедневно · 10:20 UTC',
+    endpoint: 'evo-issues',
     everyMin: DAY, tier: 'quality', agentId: null, triggerable: false,
   },
   {
     // AI-ревью кода Growth Scan идёт НА РАННЕРЕ той же причиной, что у
     // evo-judge: гео-блок Cloudflare касается только прода в РФ. Прод отдаёт
-    // список файлов (evo-review-job) и принимает готовые находки
-    // (evo-findings) — сам модель не зовёт, telemetry по agentId не пишет.
+    // список файлов и принимает готовые находки — сам модель не зовёт.
+    // Журнал выдачи списка выглядел бы прогоном ревью. Расход — в книгах
+    // по ключу реестра. agentId нет намеренно.
     key: 'evo-review', label: 'Evo Review',
     description: 'AI-ревью кода Growth Scan на раннере (без гео-блока) + запись находок.',
-    workflow: 'evo-review.yml', cron: '11 19 * * *', schedule: 'ежедневно · 19:11 UTC (07:11 по Камчатке)',
-    everyMin: DAY, tier: 'growth', agentId: null, triggerable: false,
+    workflow: 'evo-review.yml', cron: '11 19 * * 1,4', schedule: 'пн и чт · 19:11 UTC (07:11 по Камчатке)',
+    endpoint: 'evo-review-job',
+    everyMin: 4 * DAY, tier: 'growth', agentId: null, triggerable: false,
   },
-  {
-    key: 'kb-gap', label: 'KB Gap',
-    description: 'Анализ пробелов в знаниях Кузьмича.',
-    workflow: 'cron-kb-gap.yml', cron: '0 4 * * *', schedule: 'ежедневно · 04:00 UTC',
-    everyMin: DAY, tier: 'quality', agentId: null, triggerable: false,
-  },
+  // kb-gap снят с расписания 2026-11-29 (аудит пользы агентов): auto_gap
+  // Кузьмич не читает — cron-kb-gap.yml только ручной.
 
   // ── Рост ─────────────────────────────────────────────────────────────────
   {
@@ -390,10 +459,14 @@ export const CRON_REGISTRY: CronEntry[] = [
     workflow: 'cron-intelligence.yml', cron: '3 4,10,16,22 * * *', schedule: 'каждые 6 ч · 4/10/16/22 UTC',
     everyMin: 360, tier: 'growth', agentId: 'intelligence', triggerable: true,
   },
-  // Scout-Innovator снят отсюда 29.08 (решение владельца): стадия переехала
-  // внутрь runEvoOrchestrator (см. 'evo' выше) — у cron-scout.yml нет
-  // schedule:, только workflow_dispatch. Своих agent_run_history записей у
-  // него нет, телеметрия — под agentId 'evo' и в /hub/admin/volcano.
+  // Scout-Innovator снят отсюда как отдельный cron 29.08 (решение владельца):
+  // стадия runScoutInnovator() живёт внутри runEvoOrchestrator (ключ 'evo'
+  // выше, cron-evo.yml, 3× в сутки). У cron-scout.yml по-прежнему нет
+  // schedule: — это только ручной повтор той же стадии. Отдельный cron
+  // Innovator снова не заводим: он задвоил бы evo. Своих записей
+  // agent_run_history у стадии нет, телеметрия — под agentId 'evo'.
+  // «0 прогонов за 14 дней» по списку workflow cron-scout.yml — ложная
+  // тревога: смотреть scoutInnovator в отчёте evo, а не отдельные runs.
   //
   // Scout Digest тем же решением уехал туда же, а 05.09 вернулся в свой крон:
   // замер прогона 389 — дайджест 321 с при бюджете evo.run в 300 с, три
@@ -402,7 +475,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   // здесь честный, а не вечно стареющий.
   {
     key: 'scout-digest', label: 'Scout Digest',
-    description: '16 источников + safety-слой → AI-синтез → дайджест и пост в ИИ-канал.',
+    description: 'RSS/Telegram из RSS_SOURCES, лента X и safety-слой → AI-синтез → дайджест и пост в ИИ-канал.',
     workflow: 'cron-scout-digest.yml', cron: '3 5,17 * * *', schedule: '2× в сутки · 05/17 UTC',
     everyMin: 720, tier: 'growth', agentId: 'scout-digest', triggerable: true,
   },
@@ -410,13 +483,13 @@ export const CRON_REGISTRY: CronEntry[] = [
     key: 'engagement', label: 'Engagement',
     description: 'Реэнгейджмент туристов Кузьмичом.',
     workflow: 'cron-engagement.yml', cron: '0 10 * * *', schedule: 'ежедневно · 10:00 UTC',
-    everyMin: DAY, tier: 'growth', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'growth', agentId: 'engagement', triggerable: false,
   },
   {
     key: 'smart-notify', label: 'Smart Notify',
     description: 'Матч туров под предпочтения пользователя.',
     workflow: 'cron-smart-notify.yml', cron: '0 11 * * *', schedule: 'ежедневно · 11:00 UTC',
-    everyMin: DAY, tier: 'growth', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'growth', agentId: 'smart-notify', triggerable: false,
   },
   {
     key: 'osm-traces-scout', label: 'OSM Traces Scout',
@@ -460,19 +533,17 @@ export const CRON_REGISTRY: CronEntry[] = [
     // в свидетели CRON_SECRET (см. lib/agents/cron-blame.ts).
     everyMin: DAY, tier: 'content', agentId: 'editor-runner', triggerable: false,
   },
+  // enrich-routes (на паузе с 22.10) и routes-cache (кэш, который не показывает
+  // ни одна страница) сняты с расписания 2026-11-29 — аудит пользы агентов.
+  // Оба запускаются только руками; шаг статуса парков в cron-routes-cache.yml
+  // идёт по расписанию дальше (запись park-route-status ниже).
   {
-    key: 'enrich-routes', label: 'Enrich Routes',
-    // С 15.10 пишет только местам и только по названию; с 22.10 выключен —
-    // слово владельца (lib/places/model-place-text.ts), отвечает paused.
-    description: 'Описания мест моделью по названию. Выключено словом владельца 22.10.',
-    workflow: 'cron-enrich-routes.yml', cron: '0 23 * * *', schedule: 'ежедневно · 23:00 UTC (off-peak)',
-    everyMin: DAY, tier: 'content', agentId: null, triggerable: false,
-  },
-  {
-    key: 'routes-cache', label: 'Routes Cache Refresh',
-    description: 'Обновление кэша описаний маршрутов.',
-    workflow: 'cron-routes-cache.yml', cron: '0 13 * * *', schedule: 'ежедневно · 13:00 UTC',
-    everyMin: DAY, tier: 'content', agentId: null, triggerable: false,
+    // 20.11, слово владельца «Статус открыт/закрыт»: колонка «Статус» страницы
+    // парка → park_approved_routes.status (1469) → оценка дня маршрута.
+    key: 'park-route-status', label: 'Park Route Status',
+    description: 'Статус «открыт / закрыт» утверждённых маршрутов природных парков со страницы парка.',
+    workflow: 'cron-routes-cache.yml', endpoint: 'park-route-status', cron: '0 13 * * *', schedule: 'ежедневно · 13:00 UTC',
+    everyMin: DAY, tier: 'quality', agentId: 'park-route-status', triggerable: false,
   },
   {
     key: 'kuzmich-places', label: 'Kuzmich Place Reviews',
@@ -480,25 +551,21 @@ export const CRON_REGISTRY: CronEntry[] = [
     // перепроверка стоящих идёт дальше и снимает сказанное сверх данных места.
     description: 'Перепроверка заметок Кузьмича о местах. Новых не пишет (слово владельца 22.10).',
     workflow: 'cron-kuzmich-places.yml', cron: '33 0 * * *', schedule: 'ежедневно · 00:33 UTC',
-    everyMin: DAY, tier: 'content', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'content', agentId: 'kuzmich-places', triggerable: false,
   },
-  {
-    key: 'import-routes', label: 'Import Route Passports',
-    description: 'Паспорта маршрутов visitkamchatka.ru.',
-    workflow: 'cron-import-routes.yml', cron: '0 0 * * *', schedule: 'ежедневно · 00:00 UTC',
-    everyMin: DAY, tier: 'content', agentId: null, triggerable: false,
-  },
+  // import-routes снят с расписания 2026-11-29 (слово владельца: без новых
+  // скрейпов visitkamchatka.ru) — cron-import-routes.yml только ручной.
   {
     key: 'kuzmich-route', label: 'Kuzmich Route Post',
     description: 'Пост о маршруте в канал (TG + MAX).',
     workflow: 'cron-kuzmich-route.yml', cron: '0 9 * * *', schedule: 'ежедневно · 09:00 UTC',
-    everyMin: DAY, tier: 'content', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'content', agentId: 'kuzmich-route', triggerable: false,
   },
   {
     key: 'kuzmich-tip', label: 'Kuzmich Tip Post',
     description: 'Совет туристу в канал.',
     workflow: 'cron-kuzmich-tip.yml', cron: '0 14 * * 1,3,5', schedule: 'пн/ср/пт · 14:00 UTC',
-    everyMin: 4320, tier: 'content', agentId: null, triggerable: false,
+    everyMin: 4320, tier: 'content', agentId: 'kuzmich-tip', triggerable: false,
   },
   {
     // 05.09: был kuzmich-sezon (вт/сб). Решение владельца — вместо сезонных
@@ -506,7 +573,7 @@ export const CRON_REGISTRY: CronEntry[] = [
     key: 'kuzmich-tour', label: 'Kuzmich Tour Post',
     description: 'Живой тур оператора в канал — текст из карточки, фото оператора.',
     workflow: 'cron-kuzmich-tour.yml', cron: '23 7 * * *', schedule: 'ежедневно · 07:23 UTC',
-    everyMin: DAY, tier: 'content', agentId: null, triggerable: false,
+    everyMin: DAY, tier: 'content', agentId: 'kuzmich-tour', triggerable: false,
   },
   // place-images удалён из реестра 29.07: генерация AI-обложек остановлена
   // решением владельца (issue #878). Запись нельзя было просто оставить с
@@ -568,7 +635,13 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // ноль записанных — не «спокойно», а «не прочитали». Отказ похода и так
   // пишется 'failed'; сюда попадает пройденный прогон, не записавший ничего.
   'emsd-vmon-sync': 'broken',
+  // Страницы прогноза УГМС непусты всегда: ноль записанных — разметка
+  // изменилась или сайт не дошёл, а не «прогноза нет».
+  'ugms-forecast': 'broken',
   'safety-check': 'unknown',
+  // Счётчик — точки края в таблице прихода волны: ноль значит «угрозы краю
+  // нет», и так почти всегда. Непрочитанный PTWC краснеет сам (502, failed).
+  'ptwc-check': 'normal',
 
   // ── Операции ────────────────────────────────────────────────────────────
   // Пустая очередь ядра — норма: инициативы появляются нерегулярно.
@@ -582,6 +655,9 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // приёмник вообще). Отказ самой переписи — HTTP не 200 или ok=false, и он
   // красит прогон на месте.
   'client-errors-census': 'normal',
+  // Успех без чисел не пишется: ноль значений — прогон `failed` с кодом. Успех
+  // с нулём созданного значит, что запись пропала, — это поломка.
+  'vedar-pulse-snapshot': 'broken',
   'eco-expire': 'normal',
   // Ноль напоминаний = ни у кого из туристов документ не кончается в ближайшие
   // 30 дней. При нынешнем числе загруженных документов это обычное дело, а не
@@ -600,9 +676,16 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // Ноль просроченных запросов мест — норма: операторы ответили вовремя или
   // запросов не было. Поломка видна иначе — HTTP не 200 валит шаг сразу.
   'seat-requests-expire': 'normal',
+  // Ноль строк — норма: нажатие довело все сообщения само. Поломка видна иначе:
+  // отказ базы отдаёт 500, а недоставленное без менеджера называет Watchdog.
+  'answer-notices': 'normal',
   // Ноль напоминаний — норма: сроки не подошли или тихие часы. Поломка видна
   // иначе — отказ базы отдаёт 500, ни одной доставки при должниках — 502.
   'crm-reminders': 'normal',
+  // Ноль доставок — норма: подписок нет или ни одна заявка не изменилась.
+  // Поломка видна иначе — отказ базы отдаёт 500, нет ENCRYPTION_KEY при живых
+  // подписках — 502; отказы приёмников — числами в ответе, не провалом.
+  'agent-request-notify': 'normal',
   'support-escalate': 'unknown',
   // Ноль напоминаний — норма: туров на завтра нет или у туристов нет канала.
   // Отказ при непустой выборке пишется 'failed', а не нулём.
@@ -610,7 +693,8 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   'tour-review-request': 'unknown',
   // Ноль подходящих броней — норма: туров с прошедшей датой может не быть.
   'booking-auto-complete': 'unknown',
-  'trip-reminders': 'unknown',
+  // Ноль выездов на завтра и послезавтра — норма; отказ чтения отдаёт 500 и 'failed'.
+  'trip-reminders': 'normal',
   'booking-stall': 'unknown',
   'ssr-sentinel': 'unknown',
 
@@ -627,6 +711,7 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // что очередь не набралась (запрос, колонка сайта) — обрыв, не тишина.
   'partner-site-watch': 'broken',
   'kuzmich-eval': 'unknown',
+  'kuzmich-bad-outcomes': 'unknown',
   'kuzmich-redteam': 'unknown',
   // Ноль разобранных находок означает, что сканеру нечего было предъявить —
   // это штатно и желательно. Отказ самого разбора нулём не выглядит: скрипт
@@ -636,7 +721,6 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // отказ. Отказ решателя (нет ключа/никто не ответил) виден отдельно —
   // workflow сам краснеет на пустом model (см. evo-review.yml).
   'evo-review': 'normal',
-  'kb-gap': 'unknown',
 
   // ── Рост ────────────────────────────────────────────────────────────────
   // items = сырые сигналы из RSS: ноль означает, что фиды не достались.
@@ -665,10 +749,10 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // (скрипт выходит с отказом). Значит ноль, доехавший сюда, — это пустая
   // очередь, то есть законное «писать нечего».
   'editor-runner': 'normal',
-  'enrich-routes': 'unknown',
-  'routes-cache': 'unknown',
+  // Ноль записанных вариантов — поломка: роут тогда отвечает 502 (страница не
+  // прочиталась или разметка изменилась), и успешный ноль сюда не доезжает.
+  'park-route-status': 'broken',
   'kuzmich-places': 'unknown',
-  'import-routes': 'unknown',
   'kuzmich-route': 'unknown',
   'kuzmich-tip': 'unknown',
   // Как route/tip: счётчика работы роут не пишет, судить по нулю нечем.

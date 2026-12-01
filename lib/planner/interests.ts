@@ -3,6 +3,9 @@
  * Поддерживает: сезонность, расширенный словарь активностей
  */
 
+import { futureTripDates } from '@/lib/planner/future-trip-dates';
+import { kamchatkaToday } from '@/lib/seat-requests/core';
+
 // ── Словарь: ключевые слова → activity_type ───────────────────────────────────
 
 const INTEREST_KEYWORDS: Record<string, string[]> = {
@@ -161,7 +164,6 @@ export interface RouteResult {
   activityType?: string;
   description?: string;
   durationDays?: number;
-  priceFrom?: number;
   sourceUrl?: string;
 }
 
@@ -194,9 +196,12 @@ export function parseInterestsFromText(text: string): ParsedInterests {
       const dayTo = m[2] ? parseInt(m[2]) : dayFrom + 7;
       const monthNum = getMonthNumber(m[m[2] ? 3 : 2]);
       if (monthNum) {
+        // Год — ближайший, где даты ещё впереди (Б3, 07.11): текущий год
+        // в ноябре делал «с 10 по 14 июля» прошедшими датами.
         const year = new Date().getFullYear();
-        dateFrom = formatDate(year, monthNum, dayFrom);
-        dateTo = formatDate(year, monthNum, dayTo);
+        const next = futureTripDates(formatDate(year, monthNum, dayFrom), formatDate(year, monthNum, dayTo), kamchatkaToday());
+        dateFrom = next.arrival ?? undefined;
+        dateTo = next.departure ?? undefined;
       }
       break;
     }
@@ -252,7 +257,6 @@ export async function findRoutesByInterests(
         activityType?: string;
         description?: string;
         durationDays?: number;
-        priceFrom?: number;
         sourceUrl?: string;
       }>;
     };
@@ -274,14 +278,13 @@ export function formatRoutesForTelegram(routes: RouteResult[]): string {
 
   routes.forEach((route, idx) => {
     const duration = route.durationDays ? ` — ${route.durationDays}д` : '';
-    const price = route.priceFrom ? ` | ~${Math.round(route.priceFrom / 1000)}к₽` : '';
     const url = `https://vedarai.ru/routes/${route.id}`;
 
     lines.push(`${idx + 1}️⃣ <b>${escapeHtml(route.title)}</b>${duration}`);
     if (route.description) {
       lines.push(`   ${escapeHtml(route.description.slice(0, 60))}...`);
     }
-    lines.push(`   <a href="${url}">Подробнее →</a>${price}`);
+    lines.push(`   <a href="${url}">Подробнее →</a>`);
     lines.push('');
   });
 

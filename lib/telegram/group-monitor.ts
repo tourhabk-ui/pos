@@ -16,6 +16,7 @@ import { agentMemory } from '@/lib/agents/memory/agent-memory';
 import { callAIFast } from '@/lib/ai/providers';
 import { redactPII } from '@/lib/security/pii-redact';
 import type { ChatMessage } from '@/lib/ai/prompts';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 // ── Типы ──────────────────────────────────────────────────────────────────────
 
@@ -54,6 +55,40 @@ interface MonitoredGroup {
 }
 
 // ── Константы ─────────────────────────────────────────────────────────────────
+
+/**
+ * Контекст «горячего сигнала» для agent_memory: последние пять сообщений
+ * группы без телефонов и почт — в подписи и в тексте (#3433, 16.11). Прежде
+ * запись хранила их как есть, хотя образцы рядом уже чистились.
+ */
+/**
+ * Переписка группы для промпта модели: авторы — «Участник 1», «Участник 2»…
+ * в порядке первого появления, текст — через redactPII.
+ *
+ * Имя автора в Telegram (`first_name`) уходило в зарубежную модель как есть
+ * (проверка безопасности ИИ-части 26.11, слово владельца «чини Карт бланш»).
+ * Для разбора безопасности и рынка имя не нужно, нужно лишь различать
+ * собеседников — поэтому псевдоним, а не пропуск автора вовсе.
+ */
+export function groupPromptText(messages: readonly Pick<GroupMessage, 'from' | 'text'>[], maxChars = 4000): string {
+  const alias = new Map<string, string>();
+  return messages
+    .map((m) => {
+      const key = (m.from ?? '').trim() || '—';
+      let who = alias.get(key);
+      if (!who) {
+        who = `Участник ${alias.size + 1}`;
+        alias.set(key, who);
+      }
+      return `[${who}]: ${redactPII(m.text)}`;
+    })
+    .join('\n')
+    .slice(0, maxChars);
+}
+
+export function hotSignalContext(messages: readonly Pick<GroupMessage, 'from' | 'text'>[]): string {
+  return messages.slice(-5).map((m) => `${redactPII(m.from)}: ${redactPII(m.text)}`).join('\n');
+}
 
 const BATCH_SIZE      = 20;    // сообщений до анализа
 const BATCH_INTERVAL  = 15 * 60 * 1000; // 15 минут
@@ -192,7 +227,9 @@ class GroupMonitorService {
             source:      'telegram_group_hot',
             group_title: chatTitle,
             signals:     intel.hot_signals,
-            context:     messages.slice(-5).map(m => `${m.from}: ${m.text}`).join('\n'),
+            // Подписи и текст — как у образцов выше: запись видит админская
+            // лента разведки, телефонам и именам людей в ней не место (#3433).
+            context:     hotSignalContext(messages),
             timestamp:   new Date().toISOString(),
           },
           confidence: 0.95,
@@ -210,7 +247,8 @@ class GroupMonitorService {
       await this.updateGroupStats(chatId, chatTitle, messages.length);
 
     } catch (err) {
-      // Тихая ошибка — мониторинг не должен ронять webhook
+      // Мониторинг не должен ронять webhook, но отказ назван (§4.0).
+      logSwallowedFailure('telegram/group-monitor', 'разбор сообщений группы', err);
     }
   }
 
@@ -226,12 +264,10 @@ class GroupMonitorService {
     // лежит внутри текста, поля нет. Поэтому чистка стоит здесь, у самой
     // границы, а не полагается на статический разбор.
     //
-    // Имя рядом с телефоном остаётся: отличить его от обычного слова
+    // Имя рядом с телефоном в тексте остаётся: отличить его от обычного слова
     // детерминированно нельзя, а гадать в чистилке ПД — хуже, чем пропустить.
-    const rawText = messages
-      .map(m => `[${redactPII(m.from)}]: ${redactPII(m.text)}`)
-      .join('\n')
-      .slice(0, 4000);
+    // Имя автора уходит псевдонимом (groupPromptText, 26.11).
+    const rawText = groupPromptText(messages);
 
     const prompt: ChatMessage[] = [
       {
@@ -325,12 +361,14 @@ class GroupMonitorService {
               routes:        intel.routes_mentioned,
               conditions:    intel.conditions,
               tips:          intel.traveler_tips,
-              sample:        messages.slice(-3).map(m => `${m.from}: ${m.text.slice(0, 100)}`),
+              // Образца сообщений здесь больше нет (#3433, ревью #3460): он
+              // хранил подписи и телефоны людей из группы как есть, а читателя
+              // у metadata.sample не было. Уже записанные сняла миграция 1454.
               collected_at:  new Date().toISOString(),
             }),
           ]
         );
-      } catch { /* конфликт или ошибка схемы — продолжаем */ }
+      } catch (err) { logSwallowedFailure('telegram/group-monitor', 'запись знаний группы', err); }
     }
   }
 
@@ -356,7 +394,7 @@ class GroupMonitorService {
           expires_at:  new Date(Date.now() + 365 * 24 * 60 * 60 * 1000), // 1 год
         });
       }
-    } catch { /* тихая ошибка */ }
+    } catch (err) { logSwallowedFailure('telegram/group-monitor', 'реестр групп', err); }
   }
 
   private async updateGroupStats(chatId: string, chatTitle: string, newMessages: number): Promise<void> {
@@ -377,7 +415,7 @@ class GroupMonitorService {
           expires_at:  new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
         });
       }
-    } catch { /* тихая ошибка */ }
+    } catch (err) { logSwallowedFailure('telegram/group-monitor', 'счётчик группы', err); }
   }
 
   private flushStale(): void {

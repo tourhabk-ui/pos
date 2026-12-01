@@ -1,18 +1,22 @@
 import type { Metadata } from 'next';
+import { OfficialSeasonNote } from '@/components/fish/OfficialSeasonNote';
+import { FISH_TEXT_REVISION, SALMON_FISH_IDS } from '@/lib/fish/fish-sources';
+import { BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import {
-  Fish, Calendar, Trophy, MapPin, Target, Sparkles, ArrowLeft, ChevronRight,
+  Fish, Calendar, Trophy, MapPin, Target, Sparkles, ArrowLeft,
 } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
+import { FishingToursBlock } from '@/components/fish/FishingToursBlock';
+import { getFishingTours } from '@/lib/fish/fishing-tours';
 import { FISH_SPECIES, FISH_BY_ID, formatSeasonMonths } from '@/lib/fish-species';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
-import { query } from '@/lib/database';
-import { publicTourSql } from '@/lib/tours/public-visibility';
-import { tourPath } from '@/lib/tours/tour-url';
-import { defaultOgImages } from '@/lib/seo/og-image';
-import { fishMetaDescription } from '@/lib/seo/fish-description';
+import { FishGuide } from '@/components/fish/FishGuide';
+import { FishAbout } from '@/components/fish/FishAbout';
+import { DEFAULT_OG_IMAGE, defaultOgImages } from '@/lib/seo/og-image';
+import { fishMetaDescription, fishSearchMeta } from '@/lib/seo/fish-description';
+import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 
 // Рендер на запросе. Прежде generateStaticParams + revalidate = 3600: двенадцать
 // карточек собирались на сборке Docker без базы, и блок туров на рыбалку
@@ -33,9 +37,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const species = FISH_BY_ID[id];
   if (!species) return { title: 'Вид не найден' };
 
-  const title = `${species.name} на Камчатке — ${species.nameLatin}`;
-  // Сезон — первым и в пределах выдачи (аудит vedarai.ru 01.10).
-  const desc = fishMetaDescription(species);
+  const search = fishSearchMeta(id);
+  const title = search?.title ?? `${species.name} на Камчатке — ${species.nameLatin}`;
+  // Сезон — первым и в пределах выдачи (аудит vedarai.ru 01.10), если нет
+  // точечного сниппета под запрос Search Console.
+  const desc = search?.description ?? fishMetaDescription(species);
 
   return {
     title,
@@ -57,41 +63,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-interface FishingTour {
-  id: number;
-  /** Адрес карточки (ЧПУ, миграция 1114); null — ссылка по числу. */
-  slug: string | null;
-  title: string;
-  base_price: number;
-  operator_name: string;
-  /** partners.slug / partners.is_public — страница оператора; закрыта или без адреса — имя текстом (13.10). */
-  operator_slug: string | null;
-  operator_public: boolean | null;
-  duration_hours: number;
-}
-
-async function getFishingTours(): Promise<FishingTour[]> {
-  try {
-    const result = await query<FishingTour>(`
-      SELECT ot.id::int, ot.slug, ot.title, ot.base_price::float,
-             ot.duration_hours::float,
-             p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public
-      FROM operator_tours ot
-      JOIN partners p ON p.id = ot.operator_id
-      WHERE ot.activity_type = 'fishing'
-        AND ${publicTourSql('ot')}
-      ORDER BY ot.base_price ASC
-      LIMIT 6
-    `);
-    return result.rows;
-  } catch (e) {
-    // Без блока туров, а не с выдуманным, — но отказ виден (§4.0).
-    const err = e as { code?: string; message?: string };
-    console.error('[fish] туры на рыбалку не прочитаны:', `sqlstate=${err?.code ?? 'нет'}`, err?.message ?? String(e));
-    return [];
-  }
-}
-
 export default async function FishDetailPage({ params }: Props) {
   const { id } = await params;
   const species = FISH_BY_ID[id];
@@ -107,7 +78,14 @@ export default async function FishDetailPage({ params }: Props) {
     url: `https://vedarai.ru/fish/${id}`,
     inLanguage: 'ru',
     about: { '@type': 'Thing', name: species.name, alternateName: species.nameLatin },
-    publisher: { '@type': 'Organization', name: 'Ведар', url: 'https://vedarai.ru' },
+    // Обязательные поля Article (Сыщик 21.11, §4.6): дата — ревизия текста
+    // справочника, как lastmod в sitemap; картинка — своя, иначе og:image.
+    '@id': `https://vedarai.ru/fish/${id}#article`,
+    datePublished: FISH_TEXT_REVISION,
+    dateModified: FISH_TEXT_REVISION,
+    author: { '@id': 'https://vedarai.ru/#organization' },
+    publisher: { '@id': 'https://vedarai.ru/#organization' },
+    image: `https://vedarai.ru${species.image?.src ?? DEFAULT_OG_IMAGE}`,
   };
 
   // Other species (exclude current)
@@ -115,7 +93,12 @@ export default async function FishDetailPage({ params }: Props) {
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
+      <BreadcrumbJsonLd items={[
+        { name: 'Главная', url: 'https://vedarai.ru' },
+        { name: 'Рыбы Камчатки', url: 'https://vedarai.ru/fish' },
+        { name: species.name, url: `https://vedarai.ru/fish/${id}` },
+      ]} />
       <Header />
       <main className="pt-16 pb-16">
 
@@ -151,6 +134,34 @@ export default async function FishDetailPage({ params }: Props) {
               </div>
             </div>
 
+            {/* Прямой ответ на вопрос из выдачи — первым абзацем, с источником (Сыщик 21.11, GSC). */}
+            {species.leadAnswer && (
+              <p className="mt-6 max-w-2xl text-lg text-[var(--text-primary)] leading-relaxed" data-lead-answer>
+                {species.leadAnswer.text}{' '}
+                <a
+                  href={species.leadAnswer.source.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm text-[var(--text-muted)] underline hover:text-[var(--accent)]"
+                >
+                  Источник: {species.leadAnswer.source.title}
+                </a>
+                {species.leadAnswer.moreSources?.map((s) => (
+                  <span key={s.url}>
+                    {'; '}
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-[var(--text-muted)] underline hover:text-[var(--accent)]"
+                    >
+                      {s.title}
+                    </a>
+                  </span>
+                ))}
+              </p>
+            )}
+
             {/* Season bar */}
             <div className="mt-8">
               <p className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-2">
@@ -185,6 +196,7 @@ export default async function FishDetailPage({ params }: Props) {
                   ? 'доступна круглый год'
                   : `активный сезон: ${formatSeasonMonths(species.seasonMonths)}`}
               </p>
+              {SALMON_FISH_IDS.has(species.id) && <OfficialSeasonNote />}
             </div>
           </div>
         </div>
@@ -256,6 +268,12 @@ export default async function FishDetailPage({ params }: Props) {
             </div>
           </section>
 
+          {/* Подробный разбор вида — если записан (12.11, кета). */}
+          <FishGuide species={species} />
+
+          {/* Очерк о виде по источникам — если записан (21.11). */}
+          <FishAbout species={species} />
+
           {/* Интересный факт */}
           <section
             className="rounded-xl p-5 flex gap-3"
@@ -275,52 +293,7 @@ export default async function FishDetailPage({ params }: Props) {
             </div>
           </section>
 
-          {/* Туры на рыбалку */}
-          {tours.length > 0 && (
-            <section>
-              <h2 className="text-2xl font-bold text-[var(--text-primary)] mb-4"
-                style={{ fontFamily: 'var(--font-playfair)' }}>
-                Туры на рыбалку
-              </h2>
-              <div className="space-y-3">
-                {tours.map(tour => (
-                  <div
-                    key={tour.id}
-                    className="ds-card relative flex items-center justify-between gap-4 hover:shadow-md transition-all duration-200 group"
-                  >
-                    {/* Ссылка на тур — слоем, имя оператора — своей ссылкой поверх (13.10). */}
-                    <Link href={tourPath(tour)} className="absolute inset-0 z-[1] rounded-lg" aria-label={tour.title} />
-                    <div className="relative z-[2] pointer-events-none flex-1 min-w-0">
-                      <p className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors truncate">
-                        {tour.title}
-                      </p>
-                      <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto" />
-                        {tour.duration_hours > 0 && (
-                          <> · {tour.duration_hours >= 24
-                            ? `${Math.round(tour.duration_hours / 24)} дн`
-                            : `${tour.duration_hours} ч`}
-                          </>
-                        )}
-                      </p>
-                    </div>
-                    <div className="relative z-[2] pointer-events-none flex items-center gap-3 flex-shrink-0">
-                      <span className="font-bold text-[var(--text-primary)]">
-                        {tour.base_price.toLocaleString('ru-RU')} ₽
-                      </span>
-                      <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <Link
-                href="/routes?activity_type=fishing"
-                className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)] hover:underline"
-              >
-                Все рыболовные туры <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </section>
-          )}
+          <FishingToursBlock tours={tours} />
 
           {/* Другие виды */}
           <section>

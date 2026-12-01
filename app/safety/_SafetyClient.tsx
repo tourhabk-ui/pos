@@ -5,10 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Activity, Flame, Thermometer, RefreshCw, ChevronDown, ChevronUp, Phone, ShieldCheck, BookOpen, CheckCircle2 } from 'lucide-react';
 import { EMERGENCY_NUMBERS } from '@/lib/safety/emergency-numbers';
-import BottomNav from '@/components/shared/BottomNav';
-import { Header } from '@/components/layout/Header';
-import { SectionSwipeBar, SAFETY_SECTION_ITEMS } from '@/components/layout/SectionSwipeBar';
 import { zoneName } from '@/lib/safety/zone-names';
+import { ZONE_RISK_LABELS } from '@/lib/safety/severity-words';
 import { actionLabel } from '@/lib/safety/action-label';
 import { plural } from '@/lib/home/data-freshness';
 import {
@@ -24,6 +22,7 @@ import {
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
 import RescueChat from '@/components/safety/RescueChat';
 import { ACC_META, type AccColor, volcanoObservationAgeDays, isVolcanoObservationStale, formatObservationAge } from '@/lib/services/safety/kvert-vona';
+import { parseBulletinPeriod } from '@/lib/safety/mchs-bulletin';
 
 // ── Типы ──────────────────────────────────────────────────────────
 
@@ -95,12 +94,8 @@ const RISK_COLORS: Record<string, string> = {
   critical: 'var(--danger)',
 };
 
-const RISK_LABELS: Record<string, string> = {
-  low:      'Норма',
-  moderate: 'Повышенная',
-  high:     'Высокая',
-  critical: 'Критическая',
-};
+/** Слова оценки — одни с панелью районов на карте (lib/safety/severity-words). */
+const RISK_LABELS = ZONE_RISK_LABELS;
 
 /**
  * Что сказать в баннере обстановки.
@@ -215,6 +210,35 @@ function compactPlaces(places: string[]): string | null {
   return `${uniq.slice(0, 2).join(', ')} и ещё ${uniq.length - 2}`;
 }
 
+type BannerAlert = {
+  severity: number;
+  title?: string | null;
+  location?: string | null;
+  place?: string | null;
+  description?: string | null;
+  /** Когда запись появилась (ISO). Дата баннера, если сводка не назвала период. */
+  at?: string | null;
+};
+
+/** Дата баннера: период из текста сводки, иначе день публикации по Камчатке. */
+function alertWhen(alert: BannerAlert): string | null {
+  const period = parseBulletinPeriod(alert.description ?? '');
+  if (period) return period.label;
+  if (!alert.at) return null;
+  const d = new Date(alert.at);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'Asia/Kamchatka', day: '2-digit', month: '2-digit',
+  }).format(d);
+}
+
+function bannerWhen(alerts: BannerAlert[]): string | null {
+  const labels = [...new Set(alerts.map(alertWhen).filter((x): x is string => Boolean(x)))];
+  if (labels.length === 0) return null;
+  if (labels.length <= 2) return labels.join(', ');
+  return `${labels.slice(0, 2).join(', ')} и ещё ${labels.length - 2}`;
+}
+
 export function zoneBanner(
   known: boolean,
   levels: string[],
@@ -241,19 +265,22 @@ export function zoneBanner(
    * места предупреждений — из их заголовков, зоны — из её имени. Без места
    * в заголовке честный запасной вариант — «по предупреждениям ниже».
    */
-  alerts: Array<{ severity: number; title?: string | null; location?: string | null; place?: string | null }> = [],
+  alerts: BannerAlert[] = [],
   /** Имена зон, параллельные `levels` (та же выборка, `zone_name`). */
   zoneNames: string[] = [],
 ): { state: 'unknown' | 'calm' | 'alarm'; level: string | null; scope: string | null } {
   const worstAlert = alerts.reduce((max, a) => Math.max(max, a.severity ?? 0), 0);
   const alertLevel = alerts.length > 0 ? severityToLevel(worstAlert) : null;
-  const alertScope = alertLevel && alertLevel !== 'low'
-    ? compactPlaces(
-        alerts
-          .filter((a) => severityToLevel(a.severity ?? 0) === alertLevel)
-          .map((a) => alertPlace(a))
-          .filter((x): x is string => Boolean(x)),
-      ) ?? 'по предупреждениям ниже'
+  const atWorst = alertLevel && alertLevel !== 'low'
+    ? alerts.filter((a) => severityToLevel(a.severity ?? 0) === alertLevel)
+    : [];
+  const placeScope = atWorst.length > 0
+    ? compactPlaces(atWorst.map((a) => alertPlace(a)).filter((x): x is string => Boolean(x)))
+      ?? 'по предупреждениям ниже'
+    : null;
+  const when = atWorst.length > 0 ? bannerWhen(atWorst) : null;
+  const alertScope = placeScope
+    ? (when ? `${placeScope} · ${when}` : placeScope)
     : null;
 
   // Про зоны не знаем ничего — но про тревоги знаем: молчать нельзя.
@@ -326,6 +353,13 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
   const [volcanic, setVolcanic] = useState<VolcanicEvent[]>([]);
   const [volcanoCodes, setVolcanoCodes] = useState<VolcanoStatusRow[]>([]);
   const [weather, setWeather] = useState<WeatherData | null>(null);
+  // Как у зон: «событий нет» и «источник не ответил» — разные сообщения. До
+  // 16.11 отказ сейсмики и вулканов глотался пустым catch, и экран
+  // безопасности писал «Нет событий» и «Предупреждений нет» — сбой читался
+  // как «всё спокойно» (§4.0).
+  const [seismicKnown, setSeismicKnown] = useState(true);
+  const [volcanicKnown, setVolcanicKnown] = useState(true);
+  const [weatherKnown, setWeatherKnown] = useState(true);
   const [loading, setLoading] = useState(true);
 
   const [seismicOpen, setSeismicOpen] = useState(false);
@@ -369,6 +403,12 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
     const q = fresh ? '1' : '0';
     let any = false;
     const ok = <T,>(p: Promise<T>) => p.then((v) => { any = true; return v; });
+    // Ответ не 2xx — отказ, а не пустой список: тело ошибки без `events`
+    // иначе превращалось в «событий нет».
+    const body = (r: Response) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    };
     await Promise.all([
       ok(fetch(`/api/public/danger-summary?fresh=${q}`).then(r => r.json()))
         .then((d: { ok?: boolean; zones?: ZoneData[] }) => {
@@ -377,26 +417,36 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
           setZonesKnown(d.ok !== false);
         })
         .catch(() => setZonesKnown(false)),
-      ok(fetch(`/api/safety/seismic?fresh=${q}`).then(r => r.json()))
+      ok(fetch(`/api/safety/seismic?fresh=${q}`).then(body))
         .then((d: { events?: SeismicEvent[]; source?: string; checkedAt?: string | null }) => {
           setSeismic(d.events ?? []);
           setSeismicSource(d.source ?? '');
+          setSeismicKnown(Array.isArray(d.events));
           if (d.checkedAt) setCheckedAt((prev) => Math.max(prev ?? 0, new Date(d.checkedAt as string).getTime()));
-        }).catch(() => {}),
-      ok(fetch(`/api/safety/volcanic?fresh=${q}`).then(r => r.json()))
-        .then((d: { events?: VolcanicEvent[]; statuses?: { elevated?: VolcanoStatusRow[] } }) => {
-          setVolcanic(d.events ?? []);
+        }).catch(() => setSeismicKnown(false)),
+      ok(fetch(`/api/safety/volcanic?fresh=${q}`).then(body))
+        .then((d: { events?: VolcanicEvent[]; error?: string; statuses?: { elevated?: VolcanoStatusRow[]; total?: number | null } }) => {
+          // Роут отвечает 200 и при отказе, чтобы отказ одной ленты не гасил
+          // вторую: новости МЧС не прочитались — `error` и пустой `events`,
+          // коды KVERT не прочитались — `statuses.total: null`. Пустой список
+          // тогда значит «не знаем», а не «тихо»: прежний не затираем, и
+          // «предупреждений нет» не пишем (ревью #3461).
+          const newsOk = Array.isArray(d.events) && !d.error;
+          const codesOk = typeof d.statuses?.total === 'number';
+          if (newsOk) setVolcanic(d.events ?? []);
           // КВЕРТ отдельно от новостей МЧС (см. комментарий у VolcanoStatusRow) —
           // без этого секция ниже видела только новости и звала оранжевый код
           // «предупреждений нет».
-          setVolcanoCodes(d.statuses?.elevated ?? []);
-        }).catch(() => {}),
+          if (codesOk) setVolcanoCodes(d.statuses?.elevated ?? []);
+          setVolcanicKnown(newsOk && codesOk);
+        }).catch(() => setVolcanicKnown(false)),
       // Прогноз, а не опрос источника: кнопка «обновить» к Open-Meteo не ходит,
       // у прогноза свой кэш на три часа (lib/weather/safety-widget).
-      ok(fetch('/api/safety/weather').then(r => r.json()))
+      ok(fetch('/api/safety/weather').then(body))
         .then((d: Partial<WeatherData>) => {
           setWeather(d.today ? d as WeatherData : null);
-        }).catch(() => {}),
+          setWeatherKnown(Boolean(d.today));
+        }).catch(() => setWeatherKnown(false)),
     ]);
     return any;
   }, []);
@@ -605,37 +655,18 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
       : `Опасность: ${RISK_LABELS[banner.level ?? 'low']}${banner.scope ? ` — ${banner.scope}` : ''}`;
 
   return (
-    // paddingBottom — под фиксированный таб-бар: без него последняя карточка
-    // (контакты) пряталась за панелью. Сам таб-бар — ЕДИНЫЙ BottomNav
-    // платформы: с /safety не было пути домой (полевой скриншот 01.08).
+    // H1, шапка и прямой ответ — в серверном HTML страницы, выше этого
+    // блока (Сыщик, 22.11). Здесь остаётся живая обстановка. paddingBottom
+    // страницы — под фиксированный таб-бар: без него последняя карточка
+    // пряталась за панелью. Таб-бар — ЕДИНЫЙ BottomNav платформы, его рисует page.tsx.
     <>
-    {/* Общая шапка платформы: логотип, тема, ЛК и SOS (EmergencyAction
-        внутри Header, сторож sos-always-reachable). До 03.10 /safety рисовала
-        свою SOS-пилюлю рядом с заголовком, а шапки не было вовсе: сверху
-        оставались пустые 64px отступа под хедер без логотипа (скрин владельца). */}
-    <Header />
-    <div className="ds-page px-4" style={{ maxWidth: 680, margin: '0 auto', paddingBottom: 96 }}>
-      <SectionSwipeBar items={SAFETY_SECTION_ITEMS} label="Разделы безопасности" className="-mx-4" />
-      {/* Заголовок. На телефоне — 1.6rem: в 2.25rem он занимал три строки и
-          треть первого экрана, выталкивая радар вниз (скрин владельца 03.10). */}
-      <div style={{ marginBottom: 16 }}>
-        <p style={{ color: 'var(--text-secondary)', fontSize: 12, marginBottom: 4 }}>Камчатка · обновляется автоматически</p>
-        <h1 className="ds-h1 !text-[1.6rem] sm:!text-[2.25rem]" style={{ marginBottom: 4 }}>Безопасно ли сейчас на Камчатке</h1>
-      </div>
-
-      {/* Промпт подписки на push. Прежде кнопка жила только в
-          /hub/tourist/notifications (за логином, глубоко в кабинете) — и
-          подписок было 0, а опасные алерты уходили в пустоту (config-check
-          02.08). /safety — публичная и ровно про безопасность: здесь опт-ин
-          честен и уместен. Кнопка сама скрывается, если push не поддержан или
-          уже включён/заблокирован. */}
-      <PushSafetyOffer className="mb-6" />
-
-      {/* Живая обстановка (P0-3b): радар + лента + пульс переехали с главной.
-          id="radar" — цель плитки-ссылки /safety#radar. live=null (сбой
-          сервера) — секции честно нет, остальная страница работает. */}
+      {/* Живая обстановка сразу под лидом: на телефоне радар должен быть
+          на первом экране (Сыщик, 22.11, слово владельца после #3720).
+          Якорь /safety#radar стоит на серверном H2 над этим блоком.
+          live=null (сбой сервера) — секции честно нет, остальная страница работает.
+          Карточка подписки — ниже радара, не над ним. */}
       {live && (
-        <section id="radar" className="kh-live" style={{ marginBottom: 24 }}>
+        <section className="kh-live" style={{ marginBottom: 24 }}>
           <style dangerouslySetInnerHTML={{ __html: LIVE_STATUS_CSS }} />
           <RadarScope
             hazards={live.radar.hazards}
@@ -646,6 +677,13 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
           <p role="status" aria-live="polite" style={{ margin: '8px 4px 0', fontSize: 11, textAlign: 'right', color: refreshState === 'failed' ? 'var(--warning)' : 'var(--text-muted)' }}>
             {refreshStatus}
           </p>
+          {/* Промпт подписки на push. Прежде кнопка жила только в
+              /hub/tourist/notifications (за логином, глубоко в кабинете) — и
+              подписок было 0, а опасные алерты уходили в пустоту (config-check
+              02.08). /safety — публичная и ровно про безопасность: здесь опт-ин
+              честен и уместен. Кнопка сама скрывается, если push не поддержан или
+              уже включён/заблокирован. */}
+          <PushSafetyOffer className="mt-4 mb-2" />
           {(live.safety.alerts.length > 0 || live.seismic.events.length > 0
             || live.volcanoes.items.length > 0 || live.volcanoes.degraded) && (
             <div className="safety">
@@ -695,6 +733,10 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
             </div>
           )}
         </section>
+      )}
+
+      {!live && (
+        <PushSafetyOffer className="mb-6" />
       )}
 
       {/* Баннер статуса */}
@@ -826,13 +868,21 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
                 {seismic.length} {plural(seismic.length, 'событие', 'события', 'событий')} ({seismicSource === 'kbgsras' ? 'КБГС РАН' : 'USGS'})
               </span>
             )}
+            {!seismicKnown && <span style={{ fontSize: 11, color: 'var(--warning)' }}>не загрузилась</span>}
           </div>
           {seismicOpen ? <ChevronUp size={15} color="var(--text-secondary)" /> : <ChevronDown size={15} color="var(--text-secondary)" />}
         </button>
         {seismicOpen && (
           <div style={{ borderTop: '1px solid var(--border)' }}>
+            {!seismicKnown && (
+              <p style={{ padding: '12px 16px', margin: 0, color: 'var(--warning)', fontSize: 13 }}>
+                {seismic.length === 0
+                  ? 'Сейсмика не загрузилась. Это не значит, что толчков не было — обновите позже.'
+                  : 'Обновить сейсмику не удалось — ниже прежний список.'}
+              </p>
+            )}
             {seismic.length === 0 ? (
-              <p style={{ padding: '12px 16px', color: 'var(--text-secondary)', fontSize: 13 }}>Нет событий M2.5+ за последние сутки.</p>
+              seismicKnown && <p style={{ padding: '12px 16px', color: 'var(--text-secondary)', fontSize: 13 }}>Нет событий M2.5+ за последние сутки.</p>
             ) : (
               seismic.map(ev => (
                 <div key={ev.id} style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -863,13 +913,21 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
             {volcanicActive > 0 && (
               <span style={{ fontSize: 11, background: 'color-mix(in srgb, var(--accent) 15%, transparent)', color: 'var(--accent)', padding: '2px 6px', borderRadius: 10 }}>{volcanicActive}</span>
             )}
+            {!volcanicKnown && <span style={{ fontSize: 11, color: 'var(--warning)' }}>не загрузились</span>}
           </div>
           {volcanicOpen ? <ChevronUp size={15} color="var(--text-secondary)" /> : <ChevronDown size={15} color="var(--text-secondary)" />}
         </button>
         {volcanicOpen && (
           <div style={{ borderTop: '1px solid var(--border)' }}>
+            {!volcanicKnown && (
+              <p style={{ padding: '12px 16px', margin: 0, color: 'var(--warning)', fontSize: 13 }}>
+                {volcanic.length === 0 && volcanoCodes.length === 0
+                  ? 'Данные о вулканах не загрузились. Это не значит, что предупреждений нет — обновите позже.'
+                  : 'Часть данных о вулканах не загрузилась — список ниже может быть неполным или прежним.'}
+              </p>
+            )}
             {volcanic.length === 0 && volcanoCodes.length === 0 ? (
-              <p style={{ padding: '12px 16px', color: 'var(--text-secondary)', fontSize: 13 }}>Активных вулканических предупреждений нет.</p>
+              volcanicKnown && <p style={{ padding: '12px 16px', color: 'var(--text-secondary)', fontSize: 13 }}>Активных вулканических предупреждений нет.</p>
             ) : (
               <>
                 {/* Коды KVERT — «сейчас», выше новостей МЧС («что случилось»):
@@ -928,6 +986,13 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
 
       {/* Погода — тот же прогноз, что у Кузьмича и на /weather (08.10). «Сейчас»
           — прогноз текущей части дня, так и подписано: это не замер. */}
+      {!weather && !weatherKnown && !loading && (
+        <div className="ds-card" style={{ padding: '14px 16px', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Thermometer size={16} color="var(--ocean)" />
+          <span style={{ color: 'var(--warning)', fontSize: 13 }}>Прогноз погоды не загрузился.</span>
+          <Link href="/weather" style={{ fontSize: 12, fontWeight: 600, color: 'var(--ocean)' }}>Открыть прогноз →</Link>
+        </div>
+      )}
       {weather && (
         <div className="ds-card" style={{ padding: '14px 16px', marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -973,8 +1038,6 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
       {/* AI Спасатель — общий с /sos (components/safety/RescueChat, 04.10). */}
       <RescueChat style={{ marginBottom: 32 }} />
 
-      <BottomNav activePath="/safety" />
-    </div>
     </>
   );
 }

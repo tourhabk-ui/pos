@@ -8,7 +8,8 @@
  *
  *  - KVERT — авиационный цветовой код (пепел для самолётов), таблица
  *    `volcano_status`, синк раз в 6 часов (`lib/agents/kvert-sync`);
- *  - КФ ЕГС РАН — дневная сводка сейсмичности вулканов, таблица
+ *  - КФ ЕГС РАН — дневная сводка о вулканах (цвет — по сейсмичности, газу,
+ *    термоаномалиям и пеплу, легенда в самой сводке), таблица
  *    `volcano_bulletin_kfegs` (`lib/services/safety/emsd-vmon-sync`).
  *
  * Шкалы разные, победителя нет (случай 22.09: Мутновский и Горелый жёлтые по
@@ -20,7 +21,7 @@
  * — разные ответы. «Все спокойны» говорится только когда обе шкалы свежие.
  */
 import { pool } from '@/lib/db-pool';
-import { ACC_META, isVolcanoObservationStale, VOLCANO_STALE_DAYS, type AccColor } from '@/lib/services/safety/kvert-vona';
+import { ACC_META, isVolcanoObservationStale, volcanoObservationDate, VOLCANO_STALE_DAYS, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { kfegsIsFresh, kfegsPhrase, type KfegsReading, type ScaleColor } from '@/lib/services/safety/volcano-scales';
 import { volcanoStem } from '@/lib/services/safety/volcano-match';
 import { normalizeVolcanoName } from '@/lib/services/safety/kvert-vona';
@@ -79,9 +80,9 @@ function accColor(acc: string): AccColor {
   return acc === 'green' || acc === 'yellow' || acc === 'orange' || acc === 'red' ? acc : 'unassigned';
 }
 
+/** День наблюдения по Камчатке — то же правило, что у карточки места (#3487). */
 function ruDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('ru-RU', { timeZone: 'Asia/Kamchatka' });
+  return volcanoObservationDate(iso) ?? iso;
 }
 
 /** ДД.ММ ЧЧ:ММ по Камчатке — момент опроса, а не сутки. */
@@ -228,6 +229,14 @@ function sourcesLine(input: VolcanoInput, nowMs: number): { text: string; comple
 
 const FOOTER = 'Цветовые коды — об активности вулкана, а не разрешение на выход: закрытые зоны и регистрация в МЧС — отдельно.';
 
+/**
+ * Указатель на статус МЕСТА у названного вулкана (ревью MCP 08.11): ответ о
+ * шкалах вулкана читался как ответ «можно ли туда идти», а статус места для
+ * выхода (закрыто, цвет с предупреждениями сводок) считает другой инструмент.
+ */
+export const VOLCANO_PLACE_STATUS_POINTER = 'Статус места для выхода (закрыто; зелёный, жёлтый или красный с предупреждениями сводок) — '
+  + 'другая шкала: её даёт get_guardian_context с названием места.';
+
 /** Повышенные хотя бы по одной шкале, опаснейшие первыми — один порядок для Кузьмича и сводки. */
 function sortElevated(all: MergedVolcano[]): MergedVolcano[] {
   return all.filter(isElevated).sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name, 'ru'));
@@ -293,7 +302,7 @@ export function composeVolcanoReport(input: VolcanoInput, query: string | undefi
           + 'Для безопасности конкретного места есть get_guardian_context.',
       ].join('\n');
     }
-    return [src.text, ...found.slice(0, 5).map((m) => volcanoLine(m, nowMs, fresh)), FOOTER].join('\n');
+    return [src.text, ...found.slice(0, 5).map((m) => volcanoLine(m, nowMs, fresh)), FOOTER, VOLCANO_PLACE_STATUS_POINTER].join('\n');
   }
 
   const elevated = sortElevated(all);

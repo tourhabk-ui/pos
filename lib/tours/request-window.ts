@@ -92,6 +92,30 @@ export function windowLabel(w: Extract<RequestWindow, { kind: 'season' }>): stri
     : `${season}, выезд с ${longDay(w.from)} по ${longDay(w.to)}`;
 }
 
+const MONTHS_NOMINATIVE = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+
+/** «июль — октябрь 2027», «июль 2027», «декабрь 2026 — март 2027». */
+export function monthSpan(fromDay: string, toDay: string): string {
+  const [fy, fm] = [Number(fromDay.slice(0, 4)), Number(fromDay.slice(5, 7)) - 1];
+  const [ty, tm] = [Number(toDay.slice(0, 4)), Number(toDay.slice(5, 7)) - 1];
+  if (fy === ty && fm === tm) return `${MONTHS_NOMINATIVE[fm]} ${fy}`;
+  if (fy === ty) return `${MONTHS_NOMINATIVE[fm]} — ${MONTHS_NOMINATIVE[tm]} ${fy}`;
+  return `${MONTHS_NOMINATIVE[fm]} ${fy} — ${MONTHS_NOMINATIVE[tm]} ${ty}`;
+}
+
+/**
+ * Одна строка о датах у тура без календаря (#3473, слово владельца 16.11:
+ * «Сезон июль — октябрь 2027, даты — по запросу у оператора»). До этого
+ * каталог писал «Даты по запросу», а карточка — сезон, и это читалось как
+ * две разные версии. Сезон записан и ещё не прошёл — строка называет его;
+ * иначе — прежнее «Даты по запросу».
+ */
+export function onRequestLine(t: WindowInput, today: string): string {
+  const w = requestWindow(t, today);
+  if (w.kind !== 'season') return 'Даты по запросу';
+  return `Сезон ${monthSpan(w.seasonStart, w.seasonEnd)}, даты — по запросу у оператора`;
+}
+
 /** Отказ словами: дата вне окна. Одна формулировка на все двери. */
 export function outOfSeasonText(w: Extract<RequestWindow, { kind: 'season' }>, date: string): string {
   return `Тур принимает заявки только по сезону (${windowLabel(w)}). Дата ${longDay(date)} вне сезона.`;
@@ -106,4 +130,59 @@ export interface SeasonWindowView {
 
 export function seasonWindowView(w: RequestWindow): SeasonWindowView | null {
   return w.kind === 'season' ? { from: w.from, to: w.to, label: windowLabel(w) } : null;
+}
+
+/**
+ * Строка человеку: записанный сезон тура кончился, а следующего в данных нет
+ * (#3347, 14.11).
+ *
+ * По правилу 08.10 такой тур без календаря принимает заявку на любую дату —
+ * в ноябре это и зима у летнего тура. Запрещать дату нельзя: сезон следующего
+ * года знает только оператор, и придумывать его здесь нечем (§4.0). Но и
+ * молчать нельзя: человек выбирает дату и не знает, что о ней в данных нет ни
+ * слова. Строка говорит, что известно (когда кончился записанный сезон) и чего
+ * нет (следующего сезона), и кто ответит.
+ *
+ * Сезон идёт, записан вперёд или не записан вовсе — строки нет: в первых двух
+ * случаях действует окно, в третьем сказать о сезоне нечего.
+ */
+export function pastSeasonNote(t: WindowInput, today: string): string | null {
+  const w = requestWindow(t, today);
+  if (w.kind !== 'unbounded' || w.why !== 'past') return null;
+  const end = isoDay(t.season_end);
+  if (!end) return null;
+  // Сезон может ещё идти, а многодневный тур в него уже не помещается.
+  const head = end < today
+    ? `Записанный сезон этого тура закончился ${longDay(end)}.`
+    : `До конца записанного сезона этого тура (${longDay(end)}) поездка уже не успевает.`;
+  return `${head} Сезон следующего года оператор не объявил — возьмёт ли он на вашу дату, скажет он сам.`;
+}
+
+/**
+ * Те же факты для агента (MCP get_tours и get_tour_availability, #3487,
+ * сверка 24.11): у тура ID4, 7, 10, 11 сезон 2026 кончился, а ответ агенту
+ * звучал «все даты свободны для заявки». Внешний агент пересказывал это
+ * человеку как свободные даты, хотя о них в данных нет ни слова. Заявка на
+ * дату по-прежнему возможна (решение 08.10 в силе), но строка говорит, что
+ * сезон кончился и следующего нет. Без точки на конце: её вставляют в фразу.
+ */
+export function pastSeasonAgentWords(t: WindowInput, today: string): string | null {
+  const w = requestWindow(t, today);
+  if (w.kind !== 'unbounded' || w.why !== 'past') return null;
+  const end = isoDay(t.season_end);
+  if (!end) return null;
+  const head = end < today
+    ? `записанный сезон тура закончился ${longDay(end)}`
+    : `до конца записанного сезона тура (${longDay(end)}) поездка уже не успевает`;
+  return `${head}, сезон следующего года оператор не объявил`;
+}
+
+/**
+ * Та же строка для формы на карточке тура. `datesRecorded` — сколько будущих
+ * дат записано в календаре тура: больше нуля — даты называет календарь, и
+ * строка о сезоне не нужна; `null` (счёт не прочитался) — не знаем, ведёт ли
+ * тур календарь, и про сезон молчим, а не гадаем.
+ */
+export function formSeasonNote(t: WindowInput, datesRecorded: number | null, today: string): string | null {
+  return datesRecorded === 0 ? pastSeasonNote(t, today) : null;
 }

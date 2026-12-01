@@ -145,7 +145,7 @@ describe('китайские краулеры: robots и метаданные в
 
   it('пять явных групп с общим DISALLOW; Bytespider был раньше', () => {
     for (const ua of ['Baiduspider', 'PetalBot', 'YisouSpider', 'Sogou web spider', '360Spider', 'Bytespider']) {
-      expect(robots, ua).toMatch(new RegExp(`userAgent: '${ua}',\\n\\s+allow: \\['/', \\.\\.\\.PUBLIC_HUBS, \\.\\.\\.AGENT_ENTRYPOINTS\\],\\n\\s+disallow: DISALLOW,`));
+      expect(robots, ua).toMatch(new RegExp(`userAgent: '${ua}',\\n\\s+allow: \\['/', \\.\\.\\.PUBLIC_HUBS, \\.\\.\\.AGENT_ENTRYPOINTS, \\.\\.\\.PUBLIC_API\\],\\n\\s+disallow: DISALLOW,`));
     }
     // Один список запретов на все группы: новая группа «забыть» его не может.
     const groups = robots.match(/userAgent:/g)?.length ?? 0;
@@ -153,8 +153,8 @@ describe('китайские краулеры: robots и метаданные в
   });
 
   it('htmlLimitedBots знает китайских обходчиков', () => {
-    const cfg = read('next.config.js');
-    const line = cfg.split('\n').find((l) => l.includes('htmlLimitedBots:')) ?? '';
+    const cfg = read('lib/seo/known-bots.ts');
+    const line = cfg.split('\n').find((l) => l.includes('KNOWN_BOTS =')) ?? '';
     for (const bot of ['baiduspider', 'sogou', 'Bytespider', 'PetalBot', 'YisouSpider', '360Spider']) {
       expect(line, bot).toContain(`|${bot}|`);
     }
@@ -293,8 +293,12 @@ describe('перепись входов для агентов', () => {
       '/llms-zh.txt', '/llms-en.txt',
       '/.well-known/mcp.json', '/.well-known/agent-card.json', '/.well-known/agent.json',
       '/api/mcp/server-card', '/.well-known/ai-catalog.json',
+      // 20.11: манифест ARD — преемник ai-catalog.json, тот же документ.
+      '/.well-known/ard.json',
       // Ступень 3 (12.10): OpenAPI для агентов без MCP и A2A и каталог API RFC 9727.
       '/openapi.json', '/.well-known/api-catalog',
+      // 16.11 (#3459): документ обнаружения Poppy 1.0 для личных агентов.
+      '/.well-known/poppy.json',
       // Аудит 15.10 (CN-quick): карта сайта, китайский вход и метка его раздела.
       '/sitemap.xml', '/zh', '/zh/*',
     ]);
@@ -337,9 +341,12 @@ describe('перепись входов для агентов', () => {
       // Карточка и каталог зовут счётчик константой пути (lib/mcp/server-card).
       '/api/mcp/server-card': ['app/api/mcp/server-card/route.ts', 'recordAgentEntryHit(SERVER_CARD_PATH'],
       '/.well-known/ai-catalog.json': ['app/.well-known/ai-catalog.json/route.ts', 'recordAgentEntryHit(AI_CATALOG_PATH'],
+      '/.well-known/ard.json': ['app/.well-known/ard.json/route.ts', 'recordAgentEntryHit(ARD_PATH'],
       // OpenAPI и каталог API зовут счётчик константами из lib/api/openapi.
       '/openapi.json': ['app/openapi.json/route.ts', 'recordAgentEntryHit(OPENAPI_PATH'],
       '/.well-known/api-catalog': ['app/.well-known/api-catalog/route.ts', 'recordAgentEntryHit(API_CATALOG_PATH'],
+      // Poppy (#3459): поведение — вызовом в poppy-discovery.test.ts.
+      '/.well-known/poppy.json': ['app/.well-known/poppy.json/route.ts', 'recordAgentEntryHit(POPPY_PATH'],
       // Аудит 15.10 (CN-quick): поведение этих двух — вызовом и рендером в
       // china-quick.test.ts и zh-quick.test.tsx; здесь — что вход назван.
       '/sitemap.xml': ['app/sitemap.xml/route.ts', "recordAgentEntryHit('/sitemap.xml'"],

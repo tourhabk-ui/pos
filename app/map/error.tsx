@@ -2,8 +2,13 @@
 
 import Link from 'next/link';
 import { MapPin, RefreshCw } from 'lucide-react';
+import { useBoundaryError } from '@/hooks/use-boundary-error';
+import { ChunkLoadNotice } from '@/components/shared/ChunkLoadNotice';
+import { ErrorEmergencyLinks } from '@/components/shared/ErrorEmergencyLinks';
 
-export default function MapError({ reset }: { error: Error; reset: () => void }) {
+export default function MapError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  const { chunk, decision } = useBoundaryError(error);
+  if (chunk) return <ChunkLoadNotice decision={decision} />;
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--bg-primary)] p-6">
       <div className="text-center max-w-sm">
@@ -28,6 +33,7 @@ export default function MapError({ reset }: { error: Error; reset: () => void })
             На главную
           </Link>
         </div>
+        <ErrorEmergencyLinks />
       </div>
     </div>
   );

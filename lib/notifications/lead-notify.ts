@@ -13,14 +13,35 @@
  *   адресована (lead.operator_id: форма на его странице vedarai.ru/<slug>,
  *   виджет на его сайте). До 13.10 такой лид ложился в его кабинет, а
  *   уведомление уходило только в рабочий чат платформы — оператор узнавал о
- *   заявке, когда заходил в кабинет сам.
+ *   заявке, когда заходил в кабинет сам. Гиду со своими турами (29.10) — ещё
+ *   кнопки ответа «Связался», «Договорились», «Отказ» (только MAX).
  */
 
+import { chatAnswerButtons } from '@/lib/requests/chat-answer-buttons';
 import type { LeadProposalData } from '@/lib/services/operators/lead-processor.service';
 import { getPublicBaseUrl } from '@/lib/config';
 import { sendPdAlert, type PdAlertChannel, type PdAlertResult } from '@/lib/notifications/pd-alert';
 import { reachForPartner } from '@/lib/partners/reach';
+import { ownerLeadUrl } from '@/lib/partners/cabinet-links';
 import { notifyTeam } from '@/lib/operators/team-notify';
+import { leadAnswerButtons, leadChatActionsEnabledFor } from '@/lib/bookings/chat-owner-press';
+import { isChatTargetId, ownerReplyButton } from '@/lib/requests/request-chat';
+import { clientTranslationLines } from '@/lib/requests/foreign-text';
+
+/**
+ * Кнопки ответа на заявку в личном сообщении владельцу тура — одно правило на
+ * уведомление о новой заявке и на «турист перенёс дату» (lib/requests/
+ * my-trip-date): гиду со своими турами — «Связался / Договорились / Отказ»,
+ * туроператору — «Подтвердить / Другая дата / …». Нажатие проверяет, что
+ * заявка во входящих этого партнёра, и только тогда пишет.
+ */
+export function ownerLeadAnswerButtons(
+  reach: { category?: string | null; sellsTours?: boolean } | null,
+  leadId: string,
+): Array<{ text: string; payload: string }> {
+  if (reach && leadChatActionsEnabledFor({ category: reach.category, sellsTours: reach.sellsTours })) return leadAnswerButtons(leadId);
+  return reach?.category === 'operator' && isChatTargetId(leadId) ? chatAnswerButtons(null, 'lead', leadId) : [];
+}
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -164,9 +185,13 @@ function personalDeliveryLine(fp: { name: string; outcome: PersonalLeadOutcome |
  *
  * Адрес — только его: `reachForPartner` → `sendPdAlert({ to })`, строго, без
  * отката на рабочий чат платформы (прецедент notifyNewBooking: ПД туриста в
- * чужой чат — не доставка). Кнопка одна, и это ссылка: действие (payload) бот
- * принимает только из рабочего чата (max/kuzmich, telegram/kuzmich), в личном
- * чате оператора оно было бы мёртвым.
+ * чужой чат — не доставка). Туроператору кнопка одна, и это ссылка: кнопки
+ * лида рабочего чата (`lead_*`) бот принимает только оттуда. Гиду со своими
+ * турами над ссылкой — «Связался», «Договорились», «Отказ» (`ld:`): их бот
+ * принимает в его личном чате кабинета, вопросом и «Да»
+ * (lib/bookings/chat-owner-action). Только в MAX — из заглушки Telegram
+ * действия убирает sendPdAlert. Копия команде — со ссылкой: кнопки нажимает
+ * человек, подключивший чат кабинета, а не менеджер.
  *
  * Отказ не глушится: каждый исход, кроме доставки, назван в логе и
  * возвращается вызывающему — тот показывает его рабочему чату.
@@ -177,25 +202,45 @@ export async function notifyPartnerNewLeadPersonally(params: {
   name: string;
   phone: string;
   comment?: string;
+  /**
+   * Слова самого клиента, без служебной части комментария («тур …, участников
+   * …»). Не по-русски — оператору рядом идёт машинный перевод
+   * (lib/requests/foreign-text, 13.11). Не задано — судится `comment`.
+   */
+  clientText?: string;
   routeTitle?: string;
   /** Откуда заявка — словами для оператора («форма на вашей странице на Ведаре»). */
   origin?: string;
   sourceUrl?: string;
+  /**
+   * Кнопка «Ответить клиенту» — переписка по заявке (1350). false — у заявки
+   * переписки нет: своя проба (is_self, 1145) — партнёру некому отвечать.
+   */
+  chat?: boolean;
+  /** Черновик оператору (lib/requests/operator-predraft): строки без ПД. */
+  predraft?: string[];
 }): Promise<PersonalLeadOutcome> {
-  const baseUrl = getPublicBaseUrl();
   // Общая часть — без ПД: её видно в обоих каналах.
   const common = [
     '<b>Новая заявка вам</b>',
     params.origin ? `Откуда: ${esc(params.origin)}` : '',
     params.sourceUrl ? `Страница: ${esc(params.sourceUrl)}` : '',
     params.routeTitle ? `<b>Интерес:</b> ${esc(params.routeTitle)}` : '',
-  ].filter(Boolean);
+    ...(params.predraft?.length ? ['', ...params.predraft] : []),
+  ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== ''));
+  // Слова клиента не по-русски — с переводом рядом. Только в сообщение с ПД:
+  // в заглушку Telegram слова клиента не уходят, и перевод тоже.
+  const translation = await clientTranslationLines(
+    [{ what: 'комментарий', text: params.clientText ?? params.comment }],
+    `заявка ${params.leadId}`,
+  );
   const text = [
     ...common,
     '',
     `<b>Имя:</b> ${esc(params.name)}`,
     `<b>Телефон:</b> ${esc(params.phone)}`,
     params.comment ? `<b>Комментарий:</b> ${esc(params.comment.slice(0, 200))}` : '',
+    ...translation.map((l) => esc(l)),
   ].filter(Boolean).join('\n');
   const stub = [
     ...common,
@@ -204,13 +249,19 @@ export async function notifyPartnerNewLeadPersonally(params: {
     'Имя и телефон — в кабинете: в Telegram они не передаются.',
   ].filter(Boolean).join('\n');
 
-  const buttons = [{ text: 'Открыть заявку', url: `${baseUrl}/hub/operator/leads/${params.leadId}` }];
+  // Адрес и категория — одним запросом. Гид со своими турами работает в
+  // кабинете гида: кабинет оператора его не пустит (lib/partners/cabinet-links).
+  const reach = await reachForPartner(params.operatorId);
+  const buttons = [{ text: 'Открыть заявку', url: ownerLeadUrl(reach?.category, params.leadId) }];
+  // Гиду со своими турами — «Связался / Договорились / Отказ»; туроператору —
+  // «Подтвердить / Другая дата / …» (lib/requests/chat-answer): нажатие
+  // проверяет, что заявка во входящих этого оператора, и только тогда пишет.
+  const answer = ownerLeadAnswerButtons(reach, params.leadId);
 
   // Менеджеры команды кабинета (CRM 2г-4) — до проверки адреса кабинета: у
   // команды свои адреса, и заявка доходит до неё, даже если у кабинета канала нет.
   await notifyTeam(params.operatorId, { text, stub, buttons }, `заявка ${params.leadId}`);
 
-  const reach = await reachForPartner(params.operatorId);
   if (reach === null) {
     console.error(`[lead-notify] адрес оператора ${params.operatorId} не прочитался — о заявке ${params.leadId} лично не сообщено`);
     return { state: 'unknown' };
@@ -220,10 +271,14 @@ export async function notifyPartnerNewLeadPersonally(params: {
     return { state: 'no_channel' };
   }
 
+  // «Ответить клиенту» — переписка с клиентом в этом же чате (1350). Ответ
+  // уходит клиенту в MAX и на страницу заявки; кнопка-действие — только в MAX.
+  const reply = params.chat !== false && isChatTargetId(params.leadId) ? [ownerReplyButton({ kind: 'lead', id: params.leadId })] : [];
   const res = await sendPdAlert({
-    text,
+    // Подсказка про кнопку — только в личное сообщение: у копии команде кнопки нет.
+    text: reply.length > 0 ? `${text}\n\nНаписать клиенту в этом чате — кнопка «Ответить клиенту».` : text,
     stub,
-    buttons,
+    buttons: [...reply, ...answer, ...buttons],
     to: { maxChatId: reach.maxChatId, telegramChatId: reach.telegramChatId },
   });
   if (res.channel === 'max' && res.delivered) return { state: 'delivered', channel: 'max' };

@@ -1,20 +1,28 @@
 'use client';
 
+import { parseRequestPrefill } from '@/lib/booking/request-prefill';
 import { GUEST_EMAIL_REQUIRED_MESSAGE } from '@/lib/bookings/guest-contact';
 import { useEffect, useRef, useState } from 'react';
 import { bookingTotal, normalizePriceUnit } from '@/lib/tours/booking-total';
 import { tourDurationDays } from '@/lib/bookings/duration';
 import { useRouter } from 'next/navigation';
-import { Calendar, Users, Phone, Mail, User, ChevronRight, AlertCircle, Loader2, MessageSquare } from 'lucide-react';
-import TourDateField from '@/components/marketplace/TourDateField';
+import { Calendar, Users, Phone, Mail, User, ChevronRight, AlertCircle, MessageSquare } from 'lucide-react';
+import { SubmitButton } from '@/components/ui/SubmitButton';
+import { waitDoneBeat } from '@/lib/ui/motion-pref';
+import TourDateField, { type DateFieldState } from '@/components/marketplace/TourDateField';
 import type { SeasonWindowView } from '@/lib/tours/request-window';
 import { SeatRequestForm } from '@/components/planner/SeatRequestForm';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
 import { funnelBeacon } from '@/lib/funnel/beacon';
+import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { agentReferralForBooking } from '@/lib/referral/agent-link';
-import { cancellationTermsLine, type TourRefundTerms } from '@/lib/payments/tour-refund';
+import { type TourRefundTerms } from '@/lib/payments/tour-refund';
+import { cancellationLineForForm, type CancellationFacts } from '@/lib/tours/cancellation-words';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { BOOKING_FORM_MAX_PARTICIPANTS, bookingRequestCeiling } from '@/lib/tours/group-size';
+import { TOUR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
+import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 
 interface BookingFormProps {
   tourId: number;
@@ -24,6 +32,11 @@ interface BookingFormProps {
   /** Длительность — нужна для «за человека в день». */
   duration?: { multi_day_count: number | null; duration_hours: number | null };
   maxParticipants?: number;
+  /**
+   * Группа тура не ограничена (1342): потолок одной заявки остаётся, а под
+   * счётчиком участников сказано, как привести группу больше.
+   */
+  groupSizeUnlimited?: boolean;
   tourTitle?: string;
   /**
    * Дата, уже выбранная снаружи (день в /calendar, «ближайший выезд» на
@@ -31,12 +44,20 @@ interface BookingFormProps {
    * значение.
    */
   initialDate?: string | null;
+  /** ?guests= с сервера (динамический двойник карточки) — форма приходит в HTML заполненной. */
+  initialGuests?: number | null;
   /**
    * Условия отмены тура (1012). Не переданы — строки нет: форма стоит и там,
    * где тура с условиями под рукой нет (модалка). Переданы с NULL — это
    * «не записаны», и строка честно говорит о полном возврате.
    */
   cancellationTerms?: TourRefundTerms | null;
+  /**
+   * Текст условий и правила безопасности тура (#3487): пока оплату Ведар не
+   * принимает и числа условий не записаны, строка говорит словами оператора,
+   * а не «оператор не записал» (lib/tours/cancellation-words).
+   */
+  cancellationFacts?: CancellationFacts | null;
   /**
    * У тура нет расписания, а у оператора есть мессенджер (решает страница
    * тура, 04.10). Тогда первый путь — спросить места: оператор отвечает
@@ -51,6 +72,11 @@ interface BookingFormProps {
    * дату вне него сервер отвергнет, поэтому форма её и не предлагает.
    */
   seasonWindow?: SeasonWindowView | null;
+  /**
+   * Записанный сезон тура кончился, следующего в данных нет (#3347,
+   * `formSeasonNote`): дата принимается любая, и форма это называет.
+   */
+  seasonNote?: string | null;
 }
 
 /** Неразрывный пробел перед ₽: «52 000 / ₽» на двух строках — аудит 24.09. */
@@ -74,15 +100,40 @@ interface FormError {
   message: string;
   field: FormField | null;
   kind: 'validation' | 'send';
+  /**
+   * Отказ «дату в календаре закрыл Ведар, а не оператор» (код
+   * DATE_CLOSED_BY_PLATFORM): под словами отказа — кнопка «Спросить
+   * оператора». Живёт в самом отказе: любая правка формы снимает отказ, а с
+   * ним и кнопку — вопрос не уйдёт про дату, которой на экране уже нет.
+   */
+  askOperator?: boolean;
 }
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants = 10, tourTitle, priceUnit, duration, initialDate, cancellationTerms, askSeatsFirst = false, seasonWindow = null }: BookingFormProps) {
+/** Код отказа брони, при котором форма предлагает спросить оператора (lib/bookings/reserve). */
+const DATE_CLOSED_BY_PLATFORM = 'DATE_CLOSED_BY_PLATFORM';
+
+/** Вопрос оператору отправлен: слова сервера и ссылки на страницу заявки и MAX (могут не выдаться). */
+interface AskedState { message: string; page: string | null; maxLink: string | null }
+
+/** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
+const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
+
+export default function BookingFormClient({ tourId, basePrice, maxParticipants = 10, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null }: BookingFormProps) {
   const router = useRouter();
-  const [plainBooking, setPlainBooking] = useState(!askSeatsFirst);
+  // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
+  // без предела — потолок одной заявки (lib/tours/group-size, #3487).
+  const formCeiling = bookingRequestCeiling(maxParticipants, groupSizeUnlimited) ?? BOOKING_FORM_MAX_PARTICIPANTS;
+  const [plainBooking, setPlainBooking] = useState(!askSeatsFirst || Boolean(initialDate || initialGuests));
   const [seatsOpen, setSeatsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Сервер записал заявку: кнопка показывает галочку до перехода на страницу брони.
+  const [sentOk, setSentOk] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
+  // Вопрос оператору о дате, закрытой Ведаром (этап 6б): идёт отправка / отправлен.
+  const [asking, setAsking] = useState(false);
+  const [asked, setAsked] = useState<AskedState | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   // Сообщение об ошибке обязано оказаться на экране: кнопка внизу длинной
   // формы, над ней липкая панель, и отказ, выведенный вне видимой зоны,
   // для человека не существует. `center` оставляет его выше нижней панели.
@@ -96,13 +147,28 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
   // план уже знает. Читаем на клиенте через window.location — серверный
   // searchParams выбил бы карточку тура из ISR-кэша. Мусор отбрасывается,
   // уже введённую руками дату не перетираем.
+  // 01.11: плюс ?guests= (people/participants/adults) — готовая форма для
+  // браузерного ИИ-агента без MCP (lib/booking/request-prefill.ts). Если
+  // адрес что-то предзаполнил, показываем сразу форму заявки (а не шаг
+  // «спросить места») и прокручиваем к ней.
   useEffect(() => {
     try {
-      const d = new URLSearchParams(window.location.search).get('date');
-      if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      const pre = parseRequestPrefill(window.location.search, formCeiling);
+      if (pre.date) {
+        const d = pre.date;
         setFormData(prev => (prev.booking_date ? prev : { ...prev, booking_date: d }));
       }
+      if (pre.guests) {
+        const g = String(pre.guests);
+        setFormData(prev => (prev.participants_count !== '1' ? prev : { ...prev, participants_count: g }));
+      }
+      if (pre.date || pre.guests) {
+        setPlainBooking(true);
+        const el = document.getElementById('booking');
+        if (el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block: 'start' }), 50);
+      }
     } catch { /* предвыбор необязателен */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Маяк воронки: первое касание формы — событие booking_start, один раз за
@@ -117,7 +183,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
     tourist_name: '',
     tourist_email: '',
     tourist_phone: '',
-    participants_count: '1',
+    participants_count: initialGuests && initialGuests > 0 ? String(Math.min(initialGuests, formCeiling)) : '1',
     booking_date: initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : '',
     special_requests: '',
   });
@@ -129,6 +195,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
    * аккаунта, и права на это у неё не было записано нигде.
    */
   const [pdConsent, setPdConsent] = useState(false);
+  // Что сейчас с полем даты (#3990): пока календарь грузит даты, подпись у
+  // выключенной кнопки говорит «загружаем», а не «выберите в календаре выше» —
+  // календаря на экране ещё нет. После сбоя или при ручном вводе дата
+  // указывается в поле, а не в календаре.
+  const [dateFieldState, setDateFieldState] = useState<DateFieldState>('loading');
 
   const participants = parseInt(formData.participants_count) || 1;
   const unit = normalizePriceUnit(priceUnit);
@@ -202,9 +273,17 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
     setFormData(prev => ({ ...prev, [name]: value }));
     setError(null);
   };
+  // WebMCP (lib/webmcp/form-attrs): агент в браузере заполняет поля, но не
+  // отправляет форму. Что он вписал, перечитывается в состояние.
+  useWebMcpFormSync(formRef, WEBMCP_FIELDS, (values) => {
+    setFormData(prev => ({ ...prev, ...values }));
+    setError(null);
+  });
   const setDate = (date: string) => {
     setFormData(prev => ({ ...prev, booking_date: date }));
     setError(null);
+    // «Вопрос отправлен» — про прежнюю дату: с новой датой его на экране нет.
+    setAsked(null);
   };
   const setConsent = (v: boolean) => {
     setPdConsent(v);
@@ -251,6 +330,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
     setError(null);
     // Поле, которое назвал сервер, — чтобы подсветить именно его.
     let serverField: FormField | null = null;
+    // Код отказа: дату закрыл Ведар — под отказом будет «Спросить оператора».
+    let serverCode = '';
 
     // Код агентской ссылки: сперва адресная строка, потом память (30 дней,
     // ReferralCapture). До 26.09 эта форма — главная дверь брони — кода не
@@ -261,7 +342,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
     try {
       const res = await fetch('/api/hub/bookings/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Vedar-Client': 'tour-form' },
         body: JSON.stringify({
           // id тура приходит из базы строкой (bigint); сервер тоже приводит,
           // но форма обязана слать число сама (issue #1769).
@@ -289,11 +370,19 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
           : '';
         // Туристу — только русский текст. Служебные сообщения валидатора
         // (английские) заменяем на понятное, а причину оставляем консоли.
-        const msg = /[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить заявку. Проверьте поля и попробуйте ещё раз.';
+        const said = /[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить заявку. Проверьте поля и попробуйте ещё раз.';
+        // Сервер прямо сказал «не записана» (`created: false`, #2968) — так и
+        // пишем первым словом: человек и агент-браузер читают исход, а не
+        // гадают по тексту отказа, есть ли заявка.
+        const notCreated = typeof data === 'object' && data !== null && (data as Record<string, unknown>).created === false;
+        const msg = notCreated && !/^Заявка не создана/.test(said) ? `Заявка не создана: ${said}` : said;
         if (!/[А-Яа-яЁё]/.test(raw)) console.error('[BookingForm] отказ сервера', res.status, raw);
         serverField = typeof data === 'object' && data !== null && 'field' in data
           ? asFormField((data as Record<string, unknown>).field)
           : null;
+        serverCode = typeof data === 'object' && data !== null && typeof (data as Record<string, unknown>).code === 'string'
+          ? String((data as Record<string, unknown>).code)
+          : '';
         throw new Error(msg);
       }
 
@@ -306,6 +395,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
       const token = typeof data === 'object' && data !== null && 'access_token' in data
         ? String((data as Record<string, unknown>).access_token)
         : '';
+      setSentOk(true);
+      trackLeadSuccess('booking_form', tourId);
+      await waitDoneBeat();
       router.push(`/booking-success/${id}?t=${encodeURIComponent(token)}`);
     } catch (err) {
       // Отказ не глушится (§4.0): сообщение — человеку, причина сети — в консоль.
@@ -315,13 +407,73 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
         ? (err as Error).message
         : 'Не удалось отправить заявку. Проверьте связь и попробуйте ещё раз.';
       // Поле назвал сервер — это отказ по вводу, повтор тут не поможет.
-      setError({ message, field: serverField, kind: serverField ? 'validation' : 'send' });
+      // Дату закрыл Ведар — повтор тоже не поможет: это отказ по существу, и
+      // под ним предлагается спросить оператора.
+      const askOperator = serverCode === DATE_CLOSED_BY_PLATFORM;
+      setError({ message, field: serverField, kind: serverField || askOperator ? 'validation' : 'send', askOperator });
     } finally {
       setLoading(false);
     }
   };
 
-  const maxOpts = Math.min(maxParticipants, 12);
+  /**
+   * Вопрос оператору: ходит ли он в дату, которую в календаре закрыл Ведар.
+   * Уходит заявкой (не бронью) с теми же именем, телефоном и согласием, что
+   * человек уже ввёл для брони; что дата закрыта Ведаром, проверяет сервер.
+   */
+  const askOperatorAboutDate = async () => {
+    if (asking || !pdConsent || !formData.booking_date) return;
+    const phone = normalizePhone(formData.tourist_phone);
+    if (!phone) {
+      setError({ message: 'Проверьте телефон: нужен номер из 10–15 цифр, например +7 900 000 00 00', field: 'tourist_phone', kind: 'validation' });
+      return;
+    }
+    setAsking(true);
+    try {
+      const res = await fetch('/api/leads/tour-date-question', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tour_id: Number(tourId),
+          date: formData.booking_date,
+          participants,
+          name: formData.tourist_name,
+          phone,
+          comment: formData.special_requests.trim() || undefined,
+          // Состояние той же галочки, что у брони: адресат тот же — оператор тура.
+          pd_consent: pdConsent,
+        }),
+      });
+      const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown; data?: { message?: unknown; page?: unknown; max_link?: unknown } } | null;
+      if (!res.ok || data?.success !== true) {
+        const raw = typeof data?.error === 'string' ? data.error : '';
+        const said = /[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить вопрос. Попробуйте позже или свяжитесь с оператором напрямую.';
+        // 409 — дату Ведар не закрывал (или её уже открыли): спрашивать этой дверью нечего.
+        setError({ message: said, field: null, kind: res.status === 409 ? 'validation' : 'send', askOperator: res.status !== 409 && res.status !== 404 });
+        return;
+      }
+      const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+      setError(null);
+      setAsked({
+        message: str(data.data?.message) ?? 'Вопрос отправлен оператору. Это не бронь — места не закреплены.',
+        page: str(data.data?.page),
+        maxLink: str(data.data?.max_link),
+      });
+    } catch (err) {
+      console.error('[BookingForm] вопрос оператору не отправлен', err);
+      setError({ message: 'Не удалось отправить вопрос. Проверьте связь и попробуйте ещё раз.', field: null, kind: 'send', askOperator: true });
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  const maxOpts = formCeiling;
+  // Подсказка о большой группе связана со счётчиком: скринридер читает её при
+  // фокусе на нём, а не только при чтении страницы подряд. Отказ по полю
+  // добавляет свой id, а не заменяет подсказку.
+  const participantsHintId = groupSizeUnlimited && maxOpts > 0 ? 'booking-participants-more' : null;
+  const participantsDescribedBy = [participantsHintId, invalid('participants_count') ? 'booking-error' : null]
+    .filter((id): id is string => id !== null).join(' ') || undefined;
 
   if (!plainBooking) {
     return (
@@ -342,6 +494,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             Предварительная бронь только по сезону: {seasonWindow.label}.
           </p>
         )}
+        {seasonNote && (
+          <p data-season-note className="text-sm text-[var(--text-primary)] leading-relaxed border-l-2 border-[var(--warning)] pl-3">
+            {seasonNote}
+          </p>
+        )}
         <button type="button" className="ds-btn ds-btn-primary w-full" onClick={() => { markFunnelStart(); setSeatsOpen(true); }}>
           Спросить места у оператора
         </button>
@@ -353,6 +510,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             tour={{ id: String(tourId), title: tourTitle ?? 'Тур' }}
             defaultDate={initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : ''}
             defaultParticipants={1}
+            maxParticipants={maxParticipants}
+            groupSizeUnlimited={groupSizeUnlimited}
             seasonWindow={seasonWindow}
             onClose={() => setSeatsOpen(false)}
             source="tour_card"
@@ -366,7 +525,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
     // Без ds-card: форма стоит внутри карточки aside (_TourDetailClient), и
     // вторая рамка с p-6 съедала 48px ширины — итог рвался на «52 000 / ₽»,
     // кнопка на две строки, ячейки календаря 32px (аудит 24.09, П2).
-    <form onSubmit={handleSubmit} onFocusCapture={markFunnelStart} className="space-y-5">
+    <form ref={formRef} onSubmit={handleSubmit} onFocusCapture={markFunnelStart} className="space-y-5" {...TOUR_REQUEST_FORM_TOOL}>
       <div>
         <h2 className="ds-h2 mb-0.5">Оставить заявку на тур</h2>
         {tourTitle && <p className="text-sm text-[var(--text-secondary)]">{tourTitle}</p>}
@@ -378,6 +537,13 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
           <Calendar className="w-3.5 h-3.5" />
           Дата заезда *
         </label>
+        {/* Дата из ?date= — в серверном HTML. Календарь TourDateField
+            появляется только после JS; агент без JS (curl) видит значение
+            здесь (01.11, PR после #2908). */}
+        <input type="hidden" id="booking-date-value" name="booking_date_value" value={formData.booking_date} data-testid="booking-date-value" />
+        {formData.booking_date && (
+          <p className="mb-1 text-sm text-gray-700" data-booking-date={formData.booking_date}>Выбрана дата: {formData.booking_date}</p>
+        )}
         <TourDateField
           tourId={tourId}
           tourTitle={tourTitle}
@@ -386,7 +552,13 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
           inputId="booking-date"
           invalid={invalid('booking_date')}
           seasonWindow={seasonWindow}
+          onCalendarState={setDateFieldState}
         />
+        {seasonNote && (
+          <p data-season-note className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed border-l-2 border-[var(--warning)] pl-3">
+            {seasonNote}
+          </p>
+        )}
       </div>
 
       {/* Участники */}
@@ -398,15 +570,22 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
         <select
           id="booking-participants"
           name="participants_count"
+          {...toolParam('Сколько человек едет')}
           value={formData.participants_count}
           onChange={handleChange}
           className="ds-input w-full"
           {...invalidProps('participants_count')}
+          aria-describedby={participantsDescribedBy}
         >
           {Array.from({ length: maxOpts }, (_, i) => i + 1).map(n => (
             <option key={n} value={n}>{n} {n === 1 ? 'человек' : n < 5 ? 'человека' : 'человек'}</option>
           ))}
         </select>
+        {participantsHintId && (
+          <p id={participantsHintId} className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+            Группа не ограничена. Больше {maxOpts} человек — напишите в пожеланиях, оператор соберёт группу.
+          </p>
+        )}
       </div>
 
       {/* Контакты */}
@@ -420,6 +599,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             id="booking-name"
             type="text"
             name="tourist_name"
+            {...toolParam('Имя человека, оставляющего заявку')}
             autoComplete="name"
             value={formData.tourist_name}
             onChange={handleChange}
@@ -439,6 +619,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             type="tel"
             inputMode="tel"
             name="tourist_phone"
+            {...toolParam('Телефон для связи с оператором, например +7 900 000 00 00')}
             autoComplete="tel"
             value={formData.tourist_phone}
             onChange={handleChange}
@@ -460,6 +641,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             id="booking-email"
             type="email"
             name="tourist_email"
+            {...toolParam('Почта: сюда придёт ссылка на заявку и ответ оператора')}
             autoComplete="email"
             required
             value={formData.tourist_email}
@@ -485,6 +667,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
         <textarea
           id="booking-requests"
           name="special_requests"
+          {...toolParam('Пожелания и вопросы оператору, необязательно')}
           value={formData.special_requests}
           onChange={handleChange}
           className="ds-input w-full resize-none"
@@ -523,6 +706,52 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             {error.kind === 'send' && (
               <p className="text-xs">
                 Подождите минуту и попробуйте снова, а не нажимайте несколько раз подряд.
+              </p>
+            )}
+            {/* Дату закрыл Ведар, а не оператор: вместо тупика — вопрос ему.
+                Кнопка сплошная и своего цвета: это действие, а не часть отказа. */}
+            {error.askOperator && (
+              <div className="space-y-1.5 pt-1" data-ask-operator>
+                <button
+                  type="button"
+                  onClick={askOperatorAboutDate}
+                  disabled={asking || !pdConsent}
+                  className="ds-btn ds-btn-secondary w-full sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
+                >
+                  {asking ? 'Отправляем вопрос…' : 'Спросить оператора про эту дату'}
+                </button>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Оператор получит ваши имя и телефон и вопрос, ходит ли он в этот день. Это не бронь: места не закрепляются.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Вопрос ушёл оператору: что отправлено и где появится ответ. */}
+      {asked && (
+        <div
+          role="status"
+          data-asked-operator
+          className="flex items-start gap-2 rounded-lg border p-3 text-sm text-[var(--text-primary)]"
+          style={{
+            background: 'color-mix(in srgb, var(--success) 10%, transparent)',
+            borderColor: 'color-mix(in srgb, var(--success) 40%, transparent)',
+          }}
+        >
+          <MessageSquare className="w-4 h-4 shrink-0 mt-0.5 text-[var(--success)]" aria-hidden="true" />
+          <div className="space-y-1.5">
+            <p>{asked.message}</p>
+            {asked.page && (
+              <p>
+                <a href={asked.page} className="font-medium text-[var(--ocean)] underline underline-offset-2">Открыть страницу заявки</a>
+              </p>
+            )}
+            {asked.maxLink && (
+              <p className="text-xs text-[var(--text-secondary)]">
+                Чтобы ответ оператора пришёл в мессенджер —{' '}
+                <a href={asked.maxLink} className="text-[var(--ocean)] underline underline-offset-2">подключите MAX</a>.
               </p>
             )}
           </div>
@@ -571,10 +800,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             </p>
           )}
           {/* Условия отмены до отправки — как у тарифа в модуле отеля. Тем же
-              правилом, что и настоящий возврат (computeTourRefund). */}
+              правилом, что и настоящий возврат (computeTourRefund). Пока
+              оплату платформа не принимает, возврата она не обещает (#3347). */}
           {cancellationTerms && (
             <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-snug" data-cancellation-terms>
-              {cancellationTermsLine(cancellationTerms, formData.booking_date || null)}
+              {cancellationLineForForm(cancellationTerms, cancellationFacts, formData.booking_date || null, platformAcceptsPayments())}
             </p>
           )}
         </div>
@@ -583,25 +813,14 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             (issue #1780), человек жал и не понимал, что не так.
             При отправке текст остаётся рядом со спиннером — ширина кнопки
             не прыгает, и видно, что происходит. */}
-        <button
-          type="submit"
-          disabled={loading || !formData.booking_date || !pdConsent}
+        <SubmitButton
+          phase={sentOk ? 'done' : loading ? 'sending' : 'idle'}
+          disabled={!formData.booking_date || !pdConsent}
           aria-describedby={!formData.booking_date || !pdConsent ? 'booking-submit-hint' : undefined}
-          aria-busy={loading || undefined}
-          className="ds-btn ds-btn-primary w-full inline-flex items-center justify-center gap-2 whitespace-nowrap px-6 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
-        >
-          {loading ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-              Отправляем…
-            </>
-          ) : (
-            <>
-              Оставить заявку
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            </>
-          )}
-        </button>
+          className="ds-btn ds-btn-primary w-full whitespace-nowrap px-6 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
+          idleLabel={<>Оставить заявку<ChevronRight className="w-4 h-4" aria-hidden="true" /></>}
+          doneLabel="Заявка записана"
+        />
         {/* Причина, по которой кнопка выключена, называется КОНКРЕТНАЯ. Одно
             «заполните форму» на два разных препятствия заставляет искать
             глазами, чего не хватает (урок #1780). Текст — основным цветом,
@@ -609,7 +828,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
         {!formData.booking_date ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--warning)]" aria-hidden="true" />
-            Сначала выберите дату заезда в календаре выше.
+            {dateFieldState === 'loading'
+              ? 'Загружаем свободные даты…'
+              : dateFieldState === 'ready'
+                ? 'Сначала выберите дату заезда в календаре выше.'
+                : 'Сначала укажите дату заезда выше.'}
           </p>
         ) : !pdConsent ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">
