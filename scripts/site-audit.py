@@ -1102,6 +1102,153 @@ def _lh_lcp_phases(details) -> list[tuple[str, float]]:
 LH_PHASES = {'TTFB': 'ответ сервера', 'Load Delay': 'задержка загрузки', 'Load Time': 'загрузка',
              'Render Delay': 'задержка отрисовки'}
 
+# Адреса картинки в разметке узла LCP: src и кандидаты srcset.
+_LH_SRC = re.compile(r'\bsrc="([^"]+)"')
+_LH_SRCSET = re.compile(r'\bsrcset="([^"]+)"')
+
+
+def _lh_lcp_item(node: dict | None, audits: dict, page: str) -> dict | None:
+    """Запрос картинки LCP в `network-requests`: по адресу из разметки узла
+    (src или кандидат srcset — браузер мог взять не src). Узел не картинка
+    или запроса с таким адресом нет — None."""
+    if not isinstance(node, dict):
+        return None
+    snippet = html.unescape(str(node.get('snippet') or ''))
+    wanted: list[str] = []
+    m = _LH_SRC.search(snippet)
+    if m:
+        wanted.append(m.group(1))
+    m = _LH_SRCSET.search(snippet)
+    if m:
+        wanted.extend(part.strip().split(' ')[0] for part in m.group(1).split(',') if part.strip())
+    if not wanted:
+        return None
+    absolute = {urllib.parse.urljoin(page, w).split('#')[0] for w in wanted}
+    reqs = (((audits.get('network-requests') or {}).get('details') or {}).get('items')) or []
+    return next((r for r in reqs if isinstance(r, dict) and str(r.get('url', '')).split('#')[0] in absolute), None)
+
+
+def _num(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def trace_request_timings(trace) -> dict[str, dict]:
+    """Времена запросов по трассе: адрес → когда начат (с от начала), соединение,
+    ожидание ответа сервера и передача, мс.
+
+    Отчёт Lighthouse 12.8 конца заголовков не даёт (проверено 01.12 на
+    настоящем прогоне: в `network-requests` нет `responseHeadersEndTime`),
+    а трасса даёт: `ResourceReceiveResponse.timing` — отметки от `requestTime`
+    (−1 — отметки нет), `ResourceFinish.finishTime` — конец, в секундах.
+    Запрос без ответа в трассе пропускается; чего нет — того нет и в записи."""
+    urls: dict[str, str] = {}
+    resp: dict[str, dict] = {}
+    fin: dict[str, float] = {}
+    for e in _trace_events(trace):
+        if not isinstance(e, dict) or not isinstance(e.get('args'), dict):
+            continue
+        d = e['args'].get('data')
+        if not isinstance(d, dict) or not isinstance(d.get('requestId'), str):
+            continue
+        rid, name = d['requestId'], e.get('name')
+        if name == 'ResourceSendRequest' and isinstance(d.get('url'), str):
+            urls.setdefault(rid, d['url'].split('#')[0])
+        elif name == 'ResourceReceiveResponse' and isinstance(d.get('timing'), dict):
+            resp.setdefault(rid, d['timing'])
+        elif name == 'ResourceFinish' and _num(d.get('finishTime')) is not None:
+            fin.setdefault(rid, float(d['finishTime']))
+    out: dict[str, dict] = {}
+    for rid, t in resp.items():
+        url, req = urls.get(rid), _num(t.get('requestTime'))
+        if not url or req is None or url in out:
+            continue
+
+        def mark(k: str) -> float | None:
+            v = _num(t.get(k))
+            return v if v is not None and v >= 0 else None
+
+        rec: dict = {'start': req}
+        cs, ce, ds = mark('connectStart'), mark('connectEnd'), mark('dnsStart')
+        if cs is not None and ce is not None and ce >= cs:
+            rec['connect'] = ce - (ds if ds is not None and ds <= cs else cs)
+        send = mark('sendEnd')
+        head = mark('receiveHeadersStart')
+        head = head if head is not None else mark('receiveHeadersEnd')
+        if send is not None and head is not None and head >= send:
+            rec['wait'] = head - send
+        hend = mark('receiveHeadersEnd')
+        if rid in fin and hend is not None:
+            rec['transfer'] = max(0.0, fin[rid] * 1000 - (req * 1000 + hend))
+        out[url] = rec
+    return out
+
+
+def _lh_lcp_request(node: dict | None, audits: dict, page: str, trace=None) -> list[str]:
+    """Сам запрос картинки LCP: адрес, вес, когда начат, ответ сервера, передача.
+
+    Прогон 20 (01.12): фаза «загрузка» у фото первой карточки /catalog —
+    1,8 с при весе 46 КБ, а у героя главной (51 КБ) — 0,95 с. Вес ни при чём,
+    а чьи это секунды — ожидание ответа сервера или сама передача, — фазы не
+    говорят. Здесь — запрос, найденный по адресу из разметки узла, и его
+    времена по трассе. Рядом — медиана ожидания у статических файлов той же
+    страницы (`/_next/static/`): их сервер отдаёт с диска, и разница с ними —
+    цена пути, которым отдаётся картинка. Времена — как их увидел раннер, без
+    замедления Lighthouse: сравнивать их между собой, а не с фазами выше.
+    Трассы нет — только то, что есть в отчёте; запроса не нашлось — строк нет.
+    """
+    req = _lh_lcp_item(node, audits, page)
+    if req is None:
+        return []
+    head = [_lh_kb(req.get('transferSize')) if _num(req.get('transferSize')) is not None else None]
+    if req.get('statusCode') is not None:
+        head.append(f"код {req.get('statusCode')}")
+    if req.get('priority'):
+        head.append(f"приоритет {req.get('priority')}")
+    if req.get('isLinkPreload') is True:
+        head.append('предзагрузка ссылкой')
+    line = f"- запрос LCP: {_lh_short(str(req.get('url', '')), page)}"
+    parts = [p for p in head if p]
+    if parts:
+        line += ' — ' + ', '.join(parts)
+    lines = [line]
+
+    timings = trace_request_timings(trace) if trace is not None else {}
+    rec = timings.get(str(req.get('url', '')).split('#')[0])
+    if rec:
+        first = min(r['start'] for r in timings.values())
+        times = [f"начат через {_lh_ms((rec['start'] - first) * 1000)} от первого запроса"]
+        if rec.get('connect', 0) >= 0.5:
+            times.append(f"соединение {_lh_ms(rec['connect'])}")
+        if 'wait' in rec:
+            times.append(f"ожидание ответа сервера {_lh_ms(rec['wait'])}")
+        if 'transfer' in rec:
+            times.append(f"передача {_lh_ms(rec['transfer'])}")
+        origin = urllib.parse.urlsplit(page).netloc
+        static = sorted(r['wait'] for u, r in timings.items() if 'wait' in r
+                        and urllib.parse.urlsplit(u).netloc == origin
+                        and urllib.parse.urlsplit(u).path.startswith('/_next/static/'))
+        if static:
+            times.append(f"у статических файлов страницы ожидание {_lh_ms(static[(len(static) - 1) // 2])} "
+                         f"(медиана {len(static)})")
+        lines.append('  - по трассе: ' + ', '.join(times) + ' (без замедления, как увидел раннер)')
+    else:
+        start, end = _num(req.get('networkRequestTime')), _num(req.get('networkEndTime'))
+        if start is not None and end is not None:
+            lines.append(f"  - по отчёту: начат через {_lh_ms(start)} от первого запроса, запрос целиком "
+                         f"{_lh_ms(end - start)} (без замедления, как увидел раннер; ожидание и передачу "
+                         f"разделяет только трасса)")
+
+    disc = (((audits.get('lcp-discovery-insight') or {}).get('details') or {}).get('items')) or []
+    checks = next((i.get('items') for i in disc if isinstance(i, dict) and i.get('type') == 'checklist'), None)
+    if isinstance(checks, dict):
+        words = (('priorityHinted', 'fetchpriority=high применён'), ('requestDiscoverable', 'адрес есть в исходной разметке'),
+                 ('eagerlyLoaded', 'без ленивой загрузки'))
+        said = [f"{w} — {'да' if checks[k].get('value') else 'нет'}" for k, w in words
+                if isinstance(checks.get(k), dict) and isinstance(checks[k].get('value'), bool)]
+        if said:
+            lines.append('  - как браузер нашёл картинку: ' + '; '.join(said))
+    return lines
+
 # Баллы без названия пункта. Прогон 12 (14.10): SEO 92 у /catalog и /map,
 # доступность 92–95, а какой пункт не прошёл — отчёт молчал, и чинить было не
 # по чему. Здесь — пункты с весом в категории, которые Lighthouse не засчитал,
@@ -1165,7 +1312,7 @@ def _lh_failed(c: dict, a: dict) -> list[str]:
     return out
 
 
-def lighthouse_summary(url: str, lh: dict) -> tuple[str, list[str]]:
+def lighthouse_summary(url: str, lh: dict, trace=None) -> tuple[str, list[str]]:
     """Строка таблицы итогов и расшифровка «что тормозит» по отчёту Lighthouse.
 
     Баллы без расшифровки звать на правку не могут: прогон 8 (14.10) показал
@@ -1201,6 +1348,7 @@ def lighthouse_summary(url: str, lh: dict) -> tuple[str, list[str]]:
     phases = _lh_lcp_phases((a.get('largest-contentful-paint-element') or {}).get('details'))
     if phases:
         det.append('- фазы LCP: ' + ', '.join(f"{LH_PHASES.get(n, n)} {_lh_ms(t)}" for n, t in phases))
+    det.extend(_lh_lcp_request(node, a, url, trace))
     # Сдвиги вёрстки: в Lighthouse 12 — `layout-shifts` (с причиной), в 10–11 —
     # `layout-shift-elements`. Прогон 9 (14.10): CLS /map 0,171 при пороге 0,1,
     # а что сдвигается — не сказано, и чинить было не по чему.
@@ -1530,7 +1678,15 @@ def lighthouse_cli(argv: list[str], spread: str = '') -> int:
     except (OSError, ValueError) as e:
         print(f"| {url} | не измерено: отчёт Lighthouse не прочитан ({str(e)[:80]}) | | | | | | |")
         return 0
-    row, det = lighthouse_summary(url, lh)
+    # Трасса читается до расшифровки: по ней разбирается и запрос картинки LCP.
+    trace = None
+    trace_error = ''
+    if trace_path:
+        try:
+            trace = json.load(open(trace_path, encoding='utf-8'))
+        except (OSError, ValueError) as e:
+            trace_error = str(e)[:80]
+    row, det = lighthouse_summary(url, lh, trace)
     if spread:
         # Разброс — сразу под заголовком страницы: читается раньше цифр прогона.
         if det:
@@ -1539,7 +1695,8 @@ def lighthouse_cli(argv: list[str], spread: str = '') -> int:
             det = [f"**{url}**", spread, '']
     if trace_path:
         try:
-            trace = json.load(open(trace_path, encoding='utf-8'))
+            if trace is None:
+                raise ValueError(trace_error)
             hot = hot_functions_lines(url, trace, _fetch_own_script) + trace_shift_lines(trace)
         except (OSError, ValueError) as e:
             hot = [f"- горячие функции: трасса не прочитана ({str(e)[:80]})"]
