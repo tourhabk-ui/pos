@@ -166,6 +166,7 @@ export interface CreateSeatRequestInput {
 export type CreateSeatRequestFailure =
   | 'date_past' | 'bad_date' | 'bad_phone' | 'tour_not_found' | 'operator_unreachable'
   | 'duplicate' | 'already_confirmed' | 'too_many' | 'check_failed' | 'delivery_failed' | 'price_unknown'
+  | 'tour_price_unknown'
   | 'out_of_season' | 'group_too_large' | 'day_closed';
 
 // Ключ страницы статуса при отказе НЕ возвращается никогда: телефон — не
@@ -206,11 +207,14 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
   );
   if (phone === null) return { ok: false, reason: 'bad_phone' };
 
-  type TourRow = { operator_id: string; title: string; price_unit: string | null; max_participants?: number | null } & WindowInput;
+  type TourRow = {
+    operator_id: string; title: string; price_unit: string | null; max_participants?: number | null;
+    base_price?: string | number | null;
+  } & WindowInput;
   let tour: TourRow | undefined;
   try {
     ({ rows: [tour] } = await pool.query<TourRow>(
-      `SELECT operator_id, title, price_unit, max_participants, season_start::text, season_end::text,
+      `SELECT operator_id, title, price_unit, max_participants, base_price, season_start::text, season_end::text,
               duration_type, multi_day_count, duration_hours
          FROM operator_tours
         WHERE id = $1 AND is_active = true AND deleted_at IS NULL
@@ -258,10 +262,17 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
   // бронь после его ответа не завелась бы — суммы для такой группы нет, и
   // турист увидел бы «учёт платформы» вместо внятного отказа. Не удалось
   // прочитать ступени — это «не смог проверить», а не «ступеней нет».
+  // Тот же довод для тура без цены вовсе (#3955): ступеней нет, а
+  // `base_price` пуст или 0 — бронь после «есть места» откажет PRICE_UNKNOWN
+  // (lib/bookings/reserve), поэтому и запрос до оператора не доходит.
   try {
     const tiers = await loadPriceTiers(input.tourId);
-    if (pickPriceTier(tiers, input.participants, tour.price_unit).kind === 'miss') {
+    const pick = pickPriceTier(tiers, input.participants, tour.price_unit);
+    if (pick.kind === 'miss') {
       return { ok: false, reason: 'price_unknown' };
+    }
+    if (pick.kind === 'none' && !(Number(tour.base_price) > 0)) {
+      return { ok: false, reason: 'tour_price_unknown' };
     }
   } catch (err) { logFail('ступени цены не прочитаны', err); return { ok: false, reason: 'check_failed' }; }
 
