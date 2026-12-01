@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import { RentalEditQueue, type RentalEditCard } from '@/components/admin/RentalEditQueue';
 import { CharterPriceEditQueue, type CharterPriceEditCard } from '@/components/admin/CharterPriceEditQueue';
-import { TourEditQueue, type TourEditCard } from '@/components/admin/TourEditQueue';
+import { TOUR_BATCH_ACTING, TourEditQueue, type TourEditCard } from '@/components/admin/TourEditQueue';
 import { PricingRuleQueue, type PricingRuleCard } from '@/components/admin/PricingRuleQueue';
 import { Shield, Check, X, Loader2, Star, MessageSquare, AlertCircle } from 'lucide-react';
 
@@ -137,6 +137,42 @@ export default function ModerationClient() {
   useEffect(() => { loadPricingRules(); }, [loadPricingRules]);
   useEffect(() => { loadEdits(); }, [loadEdits]);
   useEffect(() => { loadPriceEdits(); }, [loadPriceEdits]);
+
+  /**
+   * Пакет новых туров одной компании (#3959): каждый тур несёт отпечаток своей
+   * карточки; ответ называет исход каждого, неопубликованные — словами.
+   */
+  async function decideTourEditBatch(partnerId: string, ids: string[]) {
+    const items = ids
+      .map((id) => ({ id, seen: tourEdits.find((row) => row.id === id)?.seen }))
+      .filter((i): i is { id: string; seen: string } => typeof i.seen === 'string');
+    if (items.length === 0) return;
+    setActingTourEdit(TOUR_BATCH_ACTING);
+    setTourEditActionError('');
+    try {
+      const res = await fetch('/api/admin/moderation/tour-edits/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ partnerId, items }),
+      });
+      const json = await res.json().catch(() => null) as {
+        success?: boolean; error?: string; message?: string;
+        data?: { results?: Array<{ id: string; outcome: string; error?: string }> };
+      } | null;
+      if (!res.ok || !json?.success) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      const failed = (json.data?.results ?? []).filter((r) => r.outcome !== 'approved');
+      if (failed.length > 0) {
+        const titleOf = (id: string) => tourEdits.find((row) => row.id === id)?.tourTitle ?? id;
+        setTourEditActionError([json.message ?? '', ...failed.map((f) => `«${titleOf(f.id)}»: ${f.error ?? 'не опубликован'}.`)].join(' ').trim());
+      }
+    } catch (e) {
+      setTourEditActionError(e instanceof Error ? e.message : 'Не смог записать решение');
+    } finally {
+      setActingTourEdit(null);
+    }
+    // Опубликованные уходят из очереди, остальные — свежими карточками.
+    await loadTourEdits();
+  }
 
   async function decideTourEdit(id: string, action: 'approve' | 'reject', reason?: string) {
     // Одобряется то, что видно в карточке: её отпечаток едет с решением, и
@@ -286,6 +322,7 @@ export default function ModerationClient() {
           onRetry={loadTourEdits}
           onApprove={(id) => decideTourEdit(id, 'approve')}
           onReject={(id, reason) => decideTourEdit(id, 'reject', reason)}
+          onApproveBatch={(partnerId, ids) => decideTourEditBatch(partnerId, ids)}
         />
 
         <PricingRuleQueue

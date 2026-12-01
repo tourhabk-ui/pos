@@ -105,6 +105,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       error: `Тур не опубликован. ${decided.blockers.map((b) => b.label).join(' ')}`,
     }, { status: 409 });
   }
+  if (decided.outcome === 'not_in_batch') {
+    // Одиночное решение пакета не задаёт; исход — только у двери пакета (#3959).
+    return NextResponse.json({ success: false, error: 'Правка не входит в пакет' }, { status: 409 });
+  }
   if (decided.outcome === 'already') {
     return NextResponse.json({ success: false, error: 'По этой правке решение уже записано' }, { status: 409 });
   }

@@ -1345,6 +1345,106 @@ withPg('модерация правок тура', () => {
     });
   });
 
+  describe('#3959, второй PR: похожие туры одним запросом и пакет новых туров одной компании', () => {
+    const batchPost = async (body: unknown) => {
+      const { POST } = await import('@/app/api/admin/moderation/tour-edits/batch/route');
+      const res = await POST(new NextRequest('http://localhost/api/admin/moderation/tour-edits/batch', { method: 'POST', body: JSON.stringify(body) }));
+      return { status: res.status, body: await res.json() };
+    };
+    const ROUTE = '7d1f3c52-0b4e-4c1a-9f6e-3a2b1c0d9e81';
+
+    it('похожие туры: то же место и маршрут, похожее название, цена в пределах 20%; свои и чужие; не больше трёх; далёкая цена и удалённый — нет', async () => {
+      await pool.query(
+        `INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+         VALUES ('sim-place', gen_random_uuid(), 'Ключевская сопка', 'sim-place', 56.06, 160.64, TRUE, 'volcano')`,
+      );
+      await pool.query(
+        `INSERT INTO kamchatka_routes (id, category, title, zone, is_visible) VALUES ($1::uuid, 'trekking', 'Маршрут к Ключевской (тест)', 'northern', TRUE)`,
+        [ROUTE],
+      );
+      const target = await addTour(OP, 'Восхождение на Ключевскую сопку', { season: true, price: 10000 });
+      const ownDup = await addTour(OP, 'Восхождение на Ключевскую сопку', { price: 10000 });
+      const otherLive = await addTour(OTHER, 'Восхождение на Ключевскую сопку за один день', { published: true, price: 11000 });
+      const placeRoute = await addTour(OTHER, 'Долина гейзеров и Узон', { published: true, price: 10500 });
+      const routeOnly = await addTour(OTHER, 'Озеро Кроноцкое', { published: true, price: 9500 });
+      const farPrice = await addTour(OTHER, 'Восхождение на Ключевскую сопку', { published: true, price: 30000 });
+      const deleted = await addTour(OTHER, 'Восхождение на Ключевскую сопку', { price: 10000 });
+      await pool.query(`UPDATE operator_tours SET main_place_id = 'sim-place', route_id = $2::uuid WHERE id = ANY($1::bigint[])`, [[target, placeRoute], ROUTE]);
+      await pool.query(`UPDATE operator_tours SET route_id = $2::uuid WHERE id = $1::bigint`, [routeOnly, ROUTE]);
+      await pool.query(`UPDATE operator_tours SET deleted_at = NOW() WHERE id = $1::bigint`, [deleted]);
+
+      const card = await (async () => { await change(target, OP, { is_published: true }); return (await queue()).find((e) => e.tourId === target)!; })();
+      expect(card.similar).toEqual([
+        { id: placeRoute, title: 'Долина гейзеров и Узон', basePrice: 10500, partnerName: 'Другой оператор', sameOwner: false, onSite: true, reasons: ['same_place', 'same_route', 'near_price'] },
+        { id: ownDup, title: 'Восхождение на Ключевскую сопку', basePrice: 10000, partnerName: 'Оператор', sameOwner: true, onSite: false, reasons: ['close_title', 'near_price'] },
+        { id: otherLive, title: 'Восхождение на Ключевскую сопку за один день', basePrice: 11000, partnerName: 'Другой оператор', sameOwner: false, onSite: true, reasons: ['close_title', 'near_price'] },
+      ]);
+      // Четвёртый похожий (только маршрут) за пределом трёх; далёкая цена и удалённый — не похожие.
+      expect(card.similar!.map((t) => t.id)).not.toContain(routeOnly);
+      expect(card.similar!.map((t) => t.id)).not.toContain(farPrice);
+      expect(card.similar!.map((t) => t.id)).not.toContain(deleted);
+      await decide(card.id, 'reject', null, 'Похожие туры: сцена');
+
+      // Кандидатов меньше трёх — решает цена: то же название дороже на 50% не похоже, дешевле на 15% — похоже.
+      const raft = await addTour(OP, 'Сплав по реке Жупанова: проверка цены', { season: true, price: 20000 });
+      const near = await addTour(OTHER, 'Сплав по реке Жупанова: проверка цены', { published: true, price: 17000 });
+      await addTour(OTHER, 'Сплав по реке Жупанова: проверка цены', { published: true, price: 30000 });
+      await change(raft, OP, { is_published: true });
+      const raftCard = (await queue()).find((e) => e.tourId === raft)!;
+      expect(raftCard.similar!.map((t) => [t.id, t.reasons])).toEqual([[near, ['close_title', 'near_price']]]);
+      await decide(raftCard.id, 'reject', null, 'Похожие туры: сцена цены');
+    });
+
+    it('пакет: два новых тура опубликованы, без сезона — запрет, другая компания и правка тура на сайте — не в пакете; владельцу одно сообщение', async () => {
+      const a = await addTour(OP, 'Пакет: тур А', { season: true });
+      const b = await addTour(OP, 'Пакет: тур Б <b>', { season: true });
+      const noSeason = await addTour(OP, 'Пакет: тур без сезона');
+      const foreign = await addTour(OTHER, 'Пакет: тур другой компании', { season: true });
+      const live = await addTour(OP, 'Пакет: тур на сайте', { published: true, season: true, price: 10000 });
+      for (const [t, owner] of [[a, OP], [b, OP], [noSeason, OP], [foreign, OTHER]] as const) {
+        expect((await change(t, owner, { is_published: true })).outcome).toBe('pending');
+      }
+      expect((await change(live, OP, { base_price: 12345 })).outcome).toBe('pending');
+      const cards = await queue();
+      const of = (t: string) => cards.find((e) => e.tourId === t)!;
+      await pool.query(`UPDATE partners SET max_chat_id = 555002 WHERE id = $1`, [OP]);
+      sent.alerts.length = 0;
+      pings.tours.length = 0;
+      const r = await batchPost({ partnerId: OP, items: [a, b, noSeason, foreign, live].map((t) => ({ id: of(t).id, seen: of(t).seen })) });
+      await pool.query(`UPDATE partners SET max_chat_id = NULL WHERE id = $1`, [OP]);
+
+      expect(r.status).toBe(200);
+      expect(r.body.message).toBe('Опубликовано туров: 2 из 5');
+      expect((r.body.data.results as Array<{ outcome: string }>).map((x) => x.outcome)).toEqual(['approved', 'approved', 'blocked', 'not_in_batch', 'not_in_batch']);
+      expect(r.body.data.results[2].error).toContain('Новый тур без дат в календаре публикуется только с датами сезона');
+      expect(await onStorefront(a)).toBe(true);
+      expect(await onStorefront(b)).toBe(true);
+      expect(await onStorefront(noSeason)).toBe(false);
+      expect(await onStorefront(foreign)).toBe(false);
+      // Правка тура на сайте пакетом не применяется: цена прежняя, правка ждёт.
+      expect((await liveOf(live)).base_price).toBe(10000);
+      expect(await pendingCount(live)).toBe(1);
+      expect(pings.tours.sort()).toEqual([a, b].sort());
+      expect(sent.alerts).toHaveLength(1);
+      expect(sent.alerts[0].text).toBe('<b>Туры одобрены</b>\nПроверка пройдена, опубликовано туров: 2.\n«Пакет: тур А»\n«Пакет: тур Б &lt;b&gt;»');
+      for (const t of [noSeason, foreign, live]) await decide(of(t).id, 'reject', null, 'Пакет: сцена');
+    });
+
+    it('пакет: владелец дописал тур после показа — «изменил правку», тур не опубликован; пустой пакет и двойная отметка — 400', async () => {
+      const t = await addTour(OP, 'Пакет: устаревшая карточка', { season: true });
+      await change(t, OP, { is_published: true });
+      const shown = (await queue()).find((e) => e.tourId === t)!;
+      await change(t, OP, { base_price: 15000 });
+      const r = await batchPost({ partnerId: OP, items: [{ id: shown.id, seen: shown.seen }] });
+      expect(r.body.data.results).toEqual([{ id: shown.id, outcome: 'changed', error: 'владелец изменил правку, пока карточка была открыта — проверьте её отдельно' }]);
+      expect(await onStorefront(t)).toBe(false);
+      expect((await batchPost({ partnerId: OP, items: [] })).status).toBe(400);
+      expect((await batchPost({ partnerId: OP, items: [{ id: shown.id, seen: shown.seen }, { id: shown.id, seen: shown.seen }] })).body)
+        .toMatchObject({ success: false, error: 'Тур отмечен в пакете дважды' });
+      await decide(shown.id, 'reject', null, 'Пакет: сцена');
+    });
+  });
+
   describe('края', () => {
     it('одобренный тур тестового профиля на витрину не выходит', async () => {
       const tour = await addTour(STAND, 'Тур стенда', { season: true });

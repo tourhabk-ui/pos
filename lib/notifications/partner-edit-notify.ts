@@ -52,6 +52,11 @@ export interface EditDecisionNotice {
    */
   ruleWords?: string;
   ruleKind?: 'new' | 'removal';
+  /**
+   * Только у тура: пакетное одобрение первой публикации (#3959) — названия
+   * всех опубликованных туров одним сообщением, а не сообщение на каждый.
+   */
+  batchLabels?: string[];
 }
 
 const CABINET_PATH: Record<EditSubject, string> = {
@@ -77,6 +82,14 @@ function tourDecisionText(n: EditDecisionNotice): string {
   const platform = n.platformFieldsWords ? escapeHtml(n.platformFieldsWords) : '';
   const fromPlatform = platform && !n.platformOnly ? [`Из этого предложила платформа: ${platform}.`] : [];
   if (n.outcome === 'approved') {
+    if (n.firstPublication && n.batchLabels && n.batchLabels.length > 1) {
+      return [
+        '<b>Туры одобрены</b>',
+        `Проверка пройдена, опубликовано туров: ${n.batchLabels.length}.`,
+        ...n.batchLabels.map((l) => `«${escapeHtml(l)}»`),
+        ...(platform ? [`Из этого предложила платформа: ${platform}.`] : []),
+      ].join('\n');
+    }
     if (n.firstPublication) return ['<b>Тур одобрен</b>', `${title}: проверка пройдена, тур опубликован.`, ...fromPlatform].join('\n');
     // Вся правка — предложение платформы: владелец её не отправлял и узнаёт о ней отсюда.
     if (n.platformOnly && platform) {

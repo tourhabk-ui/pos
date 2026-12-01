@@ -35,6 +35,7 @@ import { cleanProposedBy, proposedByWords, splitByAuthor } from '@/lib/tours/aut
 import { LIVE_CONTENT_COLUMNS } from '@/lib/tours/moderation-store';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { tourModerationGate, type TourGap } from '@/lib/tours/moderation-gate';
+import { loadSimilarTours } from '@/lib/tours/similar-tours';
 
 function sqlState(err: unknown): string {
   return (err as { code?: string })?.code ?? 'нет';
@@ -63,6 +64,7 @@ interface PendingListRow extends LiveRow {
   partner_profile_status: string | null;
   partner_has_contact: boolean;
   has_schedule: boolean;
+  route_id: string | null;
 }
 
 /**
@@ -100,6 +102,7 @@ export async function listPendingTourEdits(): Promise<{ outcome: 'ok'; edits: Pe
               p.profile_status AS partner_profile_status,
               ${PARTNER_HAS_CONTACT_SQL} AS partner_has_contact,
               ${keepsScheduleSql('ot.id')} AS has_schedule,
+              ot.route_id::text AS route_id,
               ot.is_published, ${LIVE_CONTENT_COLUMNS}
          FROM operator_tour_edits e
          JOIN operator_tours ot ON ot.id = e.tour_id AND ot.deleted_at IS NULL
@@ -112,6 +115,20 @@ export async function listPendingTourEdits(): Promise<{ outcome: 'ok'; edits: Pe
     // прочиталось — карточки говорят «название не прочитано», очередь цела.
     const placeNames = await loadPlaceNames(mainPlaceIdsOf(...rows.flatMap((row) => [row, cleanPatch(row.e_patch)])));
     const ctx: TourValueContext = { placeNames };
+    // Похожие туры — одним запросом на всю очередь (#3959): название, цена и
+    // главное место — какими они станут после одобрения. Не прочитались —
+    // карточки говорят «не прочитано», очередь цела.
+    const similar = await loadSimilarTours(rows.map((row) => {
+      const content = effectiveContent(row, cleanPatch(row.e_patch));
+      const price = Number(content.base_price);
+      return {
+        editId: row.e_id, tourId: row.e_tour_id, partnerId: row.e_partner_id,
+        title: typeof content.title === 'string' ? content.title : null,
+        price: Number.isFinite(price) && price > 0 ? price : null,
+        mainPlaceId: typeof content.main_place_id === 'string' && content.main_place_id ? content.main_place_id : null,
+        routeId: row.route_id,
+      };
+    }));
     const edits = rows.map((row): PendingTourEdit => {
       const patch = cleanPatch(row.e_patch);
       const wantsPublish = row.e_wants_publish === true && row.is_published !== true;
@@ -139,6 +156,7 @@ export async function listPendingTourEdits(): Promise<{ outcome: 'ok'; edits: Pe
         gaps: gate.gaps,
         blockers: gate.blockers,
         profileStatus: gate.profileStatus,
+        similar: similar === null ? null : (similar.get(row.e_id) ?? []),
       };
     });
     return { outcome: 'ok', edits };
@@ -177,6 +195,11 @@ export type DecideTourEdit =
    * профиль владельца не одобрен. Тур не изменён, правка ждёт.
    */
   | { outcome: 'blocked'; blockers: TourGap[] }
+  /**
+   * Пакет (#3959): правка другой компании или не первая публикация — в пакет
+   * не входит, ничего не применено.
+   */
+  | { outcome: 'not_in_batch' }
   | { outcome: 'not_found' }
   | { outcome: 'db_error' };
 
@@ -240,6 +263,11 @@ export async function decideTourEdit(opts: {
   moderatedBy: string | null;
   /** Отпечаток из списка. Одобрение без него или при расхождении не применяется. */
   seen: string | null;
+  /**
+   * Пакетное одобрение туров одной компании на первичной загрузке (#3959):
+   * правка обязана быть этой компании и просить первую публикацию.
+   */
+  batchOf?: string;
 }): Promise<DecideTourEdit> {
   const next = opts.action === 'approve' ? 'approved' : 'rejected';
   if (opts.action === 'approve' && !draftMayApply(next)) return { outcome: 'db_error' };
@@ -271,6 +299,10 @@ export async function decideTourEdit(opts: {
     const patch = cleanPatch(edit.patch);
     const fields = fieldsOf(patch);
     const wantsPublish = edit.wants_publish === true && live.is_published !== true;
+    if (opts.batchOf !== undefined && (edit.partner_id !== opts.batchOf || !wantsPublish)) {
+      await client.query('ROLLBACK');
+      return { outcome: 'not_in_batch' };
+    }
     const title = String((patch.title as string | undefined) ?? live.title ?? '');
     const base = {
       partnerId: edit.partner_id, tourId: edit.tour_id, fields,
