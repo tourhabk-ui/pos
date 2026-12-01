@@ -143,6 +143,142 @@ describe('lighthouse_summary: строка таблицы и «что тормо
     expect(details ?? '').toContain('элемент LCP: `Карта края` — `<canvas>`');
   });
 
+  // Прогон 20 (01.12): у фото первой карточки /catalog фаза «загрузка» 1,8 с
+  // при весе 46 КБ, у героя главной (51 КБ) — 0,95 с. Чьи это секунды —
+  // ожидание ответа сервера или передача, — фазы не говорили. Lighthouse 12.8
+  // конца заголовков в отчёте не даёт (проверено настоящим прогоном), поэтому
+  // разбиение — по трассе, форма событий взята из настоящей трассы того же
+  // прогона: ResourceSendRequest → ResourceReceiveResponse.timing → ResourceFinish.
+  describe('запрос картинки LCP', () => {
+    const IMG = 'https://vedarai.ru/api/images/s3/photos/a/cover.640.webp';
+    const NODE = { selector: 'div.grid > img', snippet: '<img alt="Тур" src="/api/images/s3/photos/a/cover.640.webp" fetchpriority="high">' };
+    const withRequests = (node: unknown, requests: unknown[], extra: Record<string, unknown> = {}) => ({ ...LH12, audits: { ...LH12.audits,
+      'largest-contentful-paint-element': { details: { type: 'list', items: [{ type: 'table', items: [{ node }] }] } },
+      'network-requests': { details: { items: requests } }, ...extra } });
+    const block = (d: string | null) => {
+      const lines = (d ?? '').split('\n');
+      const i = lines.findIndex((l) => l.startsWith('- запрос LCP'));
+      if (i < 0) return null;
+      const out = [lines[i]];
+      for (let j = i + 1; j < lines.length && lines[j].startsWith('  - '); j++) out.push(lines[j]);
+      return out;
+    };
+    /** Запрос в трассе: секунды requestTime и finishTime, отметки timing — мс от requestTime. */
+    const req = (id: string, url: string, requestTime: number, t: Record<string, number>, finishTime?: number) => [
+      { name: 'ResourceSendRequest', args: { data: { requestId: id, url } } },
+      { name: 'ResourceReceiveResponse', args: { data: { requestId: id, timing: {
+        requestTime, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sendStart: 0.5, sendEnd: 1, ...t } } } },
+      ...(finishTime === undefined ? [] : [{ name: 'ResourceFinish', args: { data: { requestId: id, finishTime } } }]),
+    ];
+    const TRACE = { traceEvents: [
+      ...req('1', 'https://vedarai.ru/map', 100.0, { dnsStart: 0.5, dnsEnd: 2, connectStart: 2, connectEnd: 60, receiveHeadersStart: 700, receiveHeadersEnd: 701 }, 100.9),
+      ...req('2', 'https://vedarai.ru/_next/static/chunks/a.js', 100.95, { receiveHeadersStart: 41, receiveHeadersEnd: 42 }, 101.1),
+      ...req('3', 'https://vedarai.ru/_next/static/chunks/b.js', 100.96, { receiveHeadersStart: 31, receiveHeadersEnd: 32 }, 101.1),
+      ...req('4', 'https://vedarai.ru/_next/static/css/c.css', 100.97, { receiveHeadersStart: 81, receiveHeadersEnd: 82 }, 101.1),
+      ...req('5', IMG, 100.812, { receiveHeadersStart: 840, receiveHeadersEnd: 841 }, 101.704),
+      // Чужой хост со своим /_next/static/ в медиану статики не входит.
+      ...req('6', 'https://cdn.example.com/_next/static/x.js', 100.99, { receiveHeadersStart: 901, receiveHeadersEnd: 902 }, 102),
+    ] };
+
+    function runTraced(report: unknown, trace: unknown, name: string): string | null {
+      const json = join(dir, `${name}.json`);
+      const md = join(dir, `${name}.md`);
+      const tr = join(dir, `${name}.trace.json`);
+      writeFileSync(json, JSON.stringify(report));
+      writeFileSync(tr, JSON.stringify(trace));
+      execFileSync('python3', [SCRIPT, 'lighthouse', PAGE, json, md, tr], { encoding: 'utf-8' });
+      return existsSync(md) ? readFileSync(md, 'utf-8') : null;
+    }
+
+    it('по трассе: когда начат, ожидание ответа сервера и передача — и рядом статика той же страницы', () => {
+      const d = runTraced(withRequests(NODE, [
+        { url: 'https://vedarai.ru/map', transferSize: 90000, networkRequestTime: 0, networkEndTime: 900 },
+        { url: IMG, transferSize: 47104, statusCode: 200, priority: 'High', isLinkPreload: true, networkRequestTime: 812, networkEndTime: 1704 },
+      ]), TRACE, 'lcp-trace');
+      expect(block(d)).toEqual([
+        '- запрос LCP: /api/images/s3/photos/a/cover.640.webp — 46 КБ, код 200, приоритет High, предзагрузка ссылкой',
+        '  - по трассе: начат через 812 мс от первого запроса, ожидание ответа сервера 839 мс, передача 51 мс, '
+          + 'у статических файлов страницы ожидание 40 мс (медиана 3) (без замедления, как увидел раннер)',
+      ]);
+    });
+
+    it('соединение называется, когда оно было у самого запроса', () => {
+      const fresh = { traceEvents: req('9', IMG, 5, { dnsStart: 1, dnsEnd: 3, connectStart: 3, connectEnd: 121, sendEnd: 122, receiveHeadersStart: 300, receiveHeadersEnd: 301 }, 5.4) };
+      const d = runTraced(withRequests(NODE, [{ url: IMG, transferSize: 1024 }]), fresh, 'lcp-connect');
+      expect(block(d)?.[1]).toBe('  - по трассе: начат через 0 мс от первого запроса, соединение 120 мс, ожидание ответа сервера 178 мс, '
+        + 'передача 99 мс (без замедления, как увидел раннер)');
+    });
+
+    it('без трассы — время запроса целиком из отчёта и прямо сказано, что разбиения нет', () => {
+      const { details } = run(withRequests(NODE, [{ url: IMG, networkRequestTime: 100, networkEndTime: 1100 }]), 'lcp-report');
+      expect(block(details)).toEqual([
+        '- запрос LCP: /api/images/s3/photos/a/cover.640.webp',
+        '  - по отчёту: начат через 100 мс от первого запроса, запрос целиком 1 000 мс (без замедления, как увидел раннер; '
+          + 'ожидание и передачу разделяет только трасса)',
+      ]);
+    });
+
+    it('найден по кандидату srcset, когда браузер взял не src', () => {
+      const hero = { selector: 'header > img', snippet: '<img src="https://vedarai.ru/images/hero/h.768.webp" srcset="/images/hero/h.320.webp 320w, /images/hero/h.1024.webp 1024w">' };
+      const { details } = run(withRequests(hero, [{ url: 'https://vedarai.ru/images/hero/h.1024.webp', transferSize: 88064 }]), 'lcp-srcset');
+      expect(block(details)).toEqual(['- запрос LCP: /images/hero/h.1024.webp — 86 КБ']);
+    });
+
+    it('как браузер нашёл картинку — по проверкам Lighthouse, да и нет словами', () => {
+      const insight = { 'lcp-discovery-insight': { details: { type: 'list', items: [{ type: 'checklist', items: {
+        priorityHinted: { label: 'fetchpriority=high should be applied', value: true },
+        requestDiscoverable: { label: 'Request is discoverable in initial document', value: false },
+        eagerlyLoaded: { label: 'lazy load not applied', value: true },
+      } }] } } };
+      const { details } = run(withRequests(NODE, [{ url: IMG }], insight), 'lcp-disc');
+      expect(block(details)).toEqual(['- запрос LCP: /api/images/s3/photos/a/cover.640.webp',
+        '  - как браузер нашёл картинку: fetchpriority=high применён — да; адрес есть в исходной разметке — нет; без ленивой загрузки — да']);
+    });
+
+    it('запроса с адресом узла нет или узел не картинка — строк нет', () => {
+      const other = run(withRequests(NODE, [{ url: 'https://vedarai.ru/api/images/s3/photos/b/other.640.webp', networkRequestTime: 1 }]), 'lcp-miss');
+      expect(block(other.details)).toBeNull();
+      const text = run(withRequests({ selector: 'h1', snippet: '<h1 class="ds-h1">' }, [{ url: 'https://vedarai.ru/map', networkRequestTime: 0 }]), 'lcp-text');
+      expect(block(text.details)).toBeNull();
+    });
+
+    // Ревью #4040: пять мест, где разбор врал или падал.
+    it('перенаправление: запрос находится по последнему адресу, число шагов названо', () => {
+      const moved = { traceEvents: [
+        { name: 'ResourceSendRequest', args: { data: { requestId: '7', url: 'https://vedarai.ru/old/cover.webp' } } },
+        ...req('7', IMG, 3, { receiveHeadersStart: 101, receiveHeadersEnd: 102 }, 3.2),
+      ] };
+      const d = runTraced(withRequests(NODE, [{ url: IMG }]), moved, 'lcp-redirect');
+      expect(block(d)?.[1]).toBe('  - по трассе: начат через 0 мс от первого запроса, перенаправлений перед ним 1, времена — последнего шага, '
+        + 'ожидание ответа сервера 100 мс, передача 98 мс (без замедления, как увидел раннер)');
+    });
+
+    it('конец 0 (ответ из кэша) — передачи нет, а не «передача 0 мс»', () => {
+      const cached = { traceEvents: req('8', IMG, 3, { receiveHeadersStart: 11, receiveHeadersEnd: 12 }, 0) };
+      const d = runTraced(withRequests(NODE, [{ url: IMG }]), cached, 'lcp-cache');
+      expect(block(d)?.[1]).toBe('  - по трассе: начат через 0 мс от первого запроса, ожидание ответа сервера 10 мс (без замедления, как увидел раннер)');
+    });
+
+    it('data-src — не src: берётся адрес, который браузер грузит', () => {
+      const lazy = { selector: 'img', snippet: '<img data-src="/api/images/s3/photos/b/other.640.webp" src="/api/images/s3/photos/a/cover.640.webp">' };
+      const { details } = run(withRequests(lazy, [{ url: 'https://vedarai.ru/api/images/s3/photos/b/other.640.webp', transferSize: 2048 }, { url: IMG, transferSize: 1024 }]), 'lcp-datasrc');
+      expect(block(details)?.[0]).toBe('- запрос LCP: /api/images/s3/photos/a/cover.640.webp — 1 КБ');
+    });
+
+    it('битый адрес в разметке — строка «не разобран», таблица и остальная расшифровка на месте', () => {
+      const broken = { selector: 'img', snippet: '<img src="http://[x/cover.webp">' };
+      const { row, details } = run(withRequests(broken, [{ url: IMG }]), 'lcp-broken');
+      expect(row).toBe(`| ${PAGE} | 33 | 92 | 92 | 96 | 6.2 s | 0.153 | 11,720 ms |`);
+      expect(details ?? '').toMatch(/^- запрос LCP: не разобран \(ValueError: /m);
+      expect(details ?? '').toContain('- вес страницы: 3 072 КБ');
+    });
+
+    it('трасса — JSON null: «трасса не прочитана» с причиной, а не пустые скобки', () => {
+      const d = runTraced(withRequests(NODE, [{ url: IMG }]), null, 'lcp-null');
+      expect(d ?? '').toContain('- горячие функции: трасса не прочитана (трасса пуста)');
+    });
+  });
+
   it('аудитов нет — расшифровки нет: молчание не печатается как «хорошо»', () => {
     const { row, details } = run({ categories: { performance: { score: 0.9 } }, audits: {} }, 'empty');
     expect(row).toBe(`| ${PAGE} | 90 | — | — | — | — | — | — |`);
@@ -513,5 +649,32 @@ describe('lighthouse-runs: медиана прогонов и разброс', (
     const r = report(0.5, 4000, 300, 0.01);
     const { details } = runRuns([r, r, r], 'medsame');
     expect(details ?? '').toContain('- 3 прогона: производительность 50 (в таблице 50), LCP 4.0 с, TBT 300 мс, CLS 0.010');
+  });
+
+  // Ревью #4040: ожидание сервера плавает от прогона к прогону, по одной цифре
+  // медианного прогона «сервер медленный» не решить.
+  it('запрос LCP — ожидание и передача в каждом прогоне по порядку, «—» у не разобранного', () => {
+    const img = 'https://vedarai.ru/api/images/s3/photos/a/cover.640.webp';
+    const withImg = (perf: number) => ({ ...report(perf, 4000, 300, 0), audits: { ...report(perf, 4000, 300, 0).audits,
+      'largest-contentful-paint-element': { details: { type: 'list', items: [{ type: 'table', items: [
+        { node: { selector: 'img', snippet: '<img src="/api/images/s3/photos/a/cover.640.webp">' } }] }] } },
+      'network-requests': { details: { items: [{ url: img }] } } } });
+    const traceFor = (wait: number, transfer: number) => ({ traceEvents: [
+      { name: 'ResourceSendRequest', args: { data: { requestId: '1', url: img } } },
+      { name: 'ResourceReceiveResponse', args: { data: { requestId: '1', timing: { requestTime: 10, sendEnd: 1, receiveHeadersStart: 1 + wait, receiveHeadersEnd: 1 + wait } } } },
+      { name: 'ResourceFinish', args: { data: { requestId: '1', finishTime: 10 + (1 + wait + transfer) / 1000 } } },
+    ] });
+    const md = join(dir, 'across.md');
+    const runs: Array<[number, unknown]> = [[0.7, traceFor(812, 51)], [0.5, traceFor(1490, 60)], [0.6, { traceEvents: [] }]];
+    const paths = runs.map(([perf, trace], i) => {
+      const p = join(dir, `across-${i + 1}.json`);
+      writeFileSync(p, JSON.stringify(withImg(perf)));
+      writeFileSync(join(dir, `across-${i + 1}-0.trace.json`), JSON.stringify(trace));
+      return p;
+    });
+    execFileSync('python3', [SCRIPT, 'lighthouse-runs', PAGE, md, ...paths], { encoding: 'utf-8' });
+    const lines = readFileSync(md, 'utf-8').split('\n');
+    expect(lines[2]).toBe('- запрос LCP по прогонам (3): ожидание ответа сервера 812, 1 490, — мс; передача 51, 60, — мс '
+      + '(по трассе каждого прогона, «—» — не разобрано)');
   });
 });
