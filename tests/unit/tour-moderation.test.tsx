@@ -1246,10 +1246,7 @@ describe('запреты', () => {
     for (const reader of ['lib/tours/moderation-read.ts', 'lib/admin/partner-queues.ts', 'lib/agents/pulse/pulse.ts']) {
       expect(read(reader), reader).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\b/);
     }
-    // Сигнал пишет только свою отметку: ни содержания, ни статуса правки.
-    const signal = read('lib/tours/edit-signal.ts');
-    expect(signal).not.toMatch(/\b(INSERT INTO|DELETE FROM)\b/);
-    expect([...signal.matchAll(/\bSET\s+(\w+)/g)].map((m) => m[1])).toEqual(['admin_signalled_at', 'admin_signalled_at']);
+    // Что сигнал пишет только свою отметку, держит tests/unit/tour-edit-signal.test.ts.
   });
 
   it('склад черновиков и единую дверь подключают только кабинеты владельца и админка', () => {

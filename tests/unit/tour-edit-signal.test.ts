@@ -7,7 +7,51 @@
  * (tests/integration/tour-moderation.pg.test.ts).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { SIGNAL_TITLES_MAX, tourEditSignalText } from '@/lib/tours/edit-signal';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  EDIT_SIGNAL_CLAIM_SQL, EDIT_SIGNAL_RELEASE_SQL, SIGNAL_TITLES_MAX, tourEditSignalText,
+} from '@/lib/tours/edit-signal';
+
+/** Колонки, которым запрос присваивает значения: всё между SET и WHERE, по запятым верхнего уровня. */
+function assignedColumns(sql: string): string[] {
+  const set = /\bset\b([\s\S]*?)\bwhere\b/i.exec(sql)?.[1];
+  if (set === undefined) return [];
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of set) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  parts.push(cur);
+  return parts.map((a) => a.split('=')[0].trim().replace(/^"?\w+"?\./, '').replace(/"/g, '').toLowerCase());
+}
+
+/** Исходник без комментариев: слово «UPDATE» в шапке модуля — не запись. */
+function codeOf(rel: string): string {
+  return readFileSync(join(process.cwd(), rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+}
+
+describe('сигнал пишет только свою отметку: ни содержания, ни статуса правки (ревью безопасности #4033)', () => {
+  it('каждый его запрос присваивает только admin_signalled_at — все колонки после SET, в любом регистре', () => {
+    for (const sql of [EDIT_SIGNAL_CLAIM_SQL, EDIT_SIGNAL_RELEASE_SQL]) expect(assignedColumns(sql), sql).toEqual(['admin_signalled_at']);
+  });
+
+  it('в коде модуля ровно два UPDATE — это два запроса выше; других глаголов записи нет, в любом регистре и с любыми пробелами', () => {
+    const code = codeOf('lib/tours/edit-signal.ts');
+    expect(code.match(/\bupdate\b/gi) ?? []).toHaveLength(2);
+    expect(code.match(/\b(insert|delete|truncate|alter|copy|merge|drop|create)\b/gi) ?? []).toEqual([]);
+  });
+
+  it('разбор присваиваний ловит то, что проходило мимо прежней проверки', () => {
+    expect(assignedColumns('UPDATE t SET admin_signalled_at = NULL, patch = $2::jsonb WHERE id = $1')).toEqual(['admin_signalled_at', 'patch']);
+    expect(assignedColumns("update t set moderation_status = 'approved' where id = $1")).toEqual(['moderation_status']);
+    expect(assignedColumns('UPDATE t e SET e.admin_signalled_at = COALESCE(e.updated_at, now()), "status" = 1 WHERE TRUE')).toEqual(['admin_signalled_at', 'status']);
+  });
+});
 
 describe('текст сообщения о правках одного оператора', () => {
   it('новые туры и правки — числом, названия — в кавычках, разметка из названий экранирована', () => {
