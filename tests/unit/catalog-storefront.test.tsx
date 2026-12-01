@@ -34,7 +34,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { wishlistFailureText } from '@/lib/wishlist/contract';
 import { activityLabel } from '@/lib/tours/labels';
 import { activityIcon } from '@/lib/tours/activity-icons';
-import { OFFER_ORDER_NOTE, SORT_CHOICE_NOTE_RU, orderOffers } from '@/lib/tours/offer-order';
+import { OFFER_ORDER_NOTE_TURNS, SORT_CHOICE_NOTE_RU, orderOffers, orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 
 vi.mock('next/image', () => ({
   default: (p: { src: string; alt: string }) => React.createElement('img', { src: p.src, alt: p.alt }),
@@ -481,25 +481,28 @@ describe('каркас страниц каталога', () => {
 
 // ─── Правило 1в (слово владельца 29.10) ─────────────────────────────────────
 
-describe('порядок каталога — правило 1в, названное на странице', () => {
-  type Row = { id: number; base_price: number | null; nearest_free_date: string | null; title: string };
+describe('порядок каталога — правило 1в кругом компаний, названное на странице', () => {
+  type Row = { id: number; base_price: number | null; nearest_free_date: string | null; title: string; operator_id: string };
   const rows: Row[] = [
-    { id: 11, base_price: 9000, nearest_free_date: null, title: 'Без даты А' },
-    { id: 12, base_price: 30000, nearest_free_date: '2026-11-20', title: 'Дата позже' },
-    { id: 13, base_price: 9000, nearest_free_date: null, title: 'Без даты Б' },
-    { id: 14, base_price: 50000, nearest_free_date: '2026-11-03', title: 'Дата раньше' },
-    { id: 15, base_price: null, nearest_free_date: null, title: 'Цена не записана' },
-    ...Array.from({ length: 20 }, (_, i) => ({ id: 100 + i, base_price: 9000, nearest_free_date: null, title: `Ничья ${i}` })),
+    { id: 11, base_price: 9000, nearest_free_date: null, title: 'Без даты А', operator_id: 'p11' },
+    { id: 12, base_price: 30000, nearest_free_date: '2026-11-20', title: 'Дата позже', operator_id: 'p12' },
+    { id: 13, base_price: 9000, nearest_free_date: null, title: 'Без даты Б', operator_id: 'p13' },
+    { id: 14, base_price: 50000, nearest_free_date: '2026-11-03', title: 'Дата раньше', operator_id: 'p14' },
+    { id: 15, base_price: null, nearest_free_date: null, title: 'Цена не записана', operator_id: 'p15' },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: 100 + i, base_price: 9000, nearest_free_date: null, title: `Ничья ${i}`, operator_id: `n${i % 4}` })),
   ];
   const DAY_UTC = new Date('2026-10-29T03:00:00Z'); // 29.10 по Камчатке
-  const rule = (list: Row[]) => orderOffers(list.map((r) => ({ ...r, nearestFreeDate: r.nearest_free_date }))).map((r) => r.id);
+  /** Порядок по умолчанию (#3988): правило 1в кругом компаний, как get_tours. */
+  const rule = (list: Row[]) => orderOffersByCompanyTurns(list, (r) => ({ id: r.id, nearestFreeDate: r.nearest_free_date, anyDayOpen: null, partnerId: r.operator_id })).map((r) => r.id);
+  /** Правило 1в тур за туром — им идут равные цены при сортировке по цене, как до #3988. */
+  const rule1v = (list: Row[]) => orderOffers(list.map((r) => ({ ...r, nearestFreeDate: r.nearest_free_date, anyDayOpen: null }))).map((r) => r.id);
   async function listing(params: Record<string, unknown>) {
     poolQuery.mockReset();
     poolQuery.mockResolvedValue({ rows: rows.map((r) => ({ ...r })), rowCount: rows.length });
     return queryMarketplaceTours(MarketplaceToursQuerySchema.parse(params));
   }
 
-  it('по умолчанию — ровно orderOffers: сначала даты по ближайшей, остальные жребием дня; в SQL нет ORDER BY и LIMIT', async () => {
+  it('по умолчанию — ровно orderOffersByCompanyTurns: сначала даты по ближайшей, остальные жребием дня, компании по кругу; в SQL нет ORDER BY и LIMIT', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(DAY_UTC);
     try {
@@ -542,7 +545,7 @@ describe('порядок каталога — правило 1в, названн
     try {
       const asc = (await listing({ sort: 'price_asc', limit: 100 })).tours;
       const cheap = rows.filter((r) => r.base_price === 9000);
-      expect(asc.slice(0, cheap.length).map((t) => t.id)).toEqual(rule(cheap));
+      expect(asc.slice(0, cheap.length).map((t) => t.id)).toEqual(rule1v(cheap));
       expect(asc[asc.length - 1]!.id).toBe(15);
       const desc = (await listing({ sort: 'price_desc', limit: 100 })).tours;
       expect(desc.slice(0, 2).map((t) => t.id)).toEqual([14, 12]);
@@ -583,9 +586,10 @@ describe('порядок каталога — правило 1в, названн
 describe('витрина называет правило и показывает, сколько из скольких (рендер)', () => {
   const many = Array.from({ length: 50 }, (_, i) => tour({ id: i + 1, slug: `t${i + 1}`, title: `Тур ${i + 1}` }));
 
-  it('подпись правила кончается «Место в списке не продаётся.», под ней — что цену включает сам турист', () => {
+  it('подпись правила называет круг компаний и кончается «Место в списке не продаётся.», под ней — что цену включает сам турист', () => {
     storefront();
-    const note = screen.getByText(OFFER_ORDER_NOTE.ru);
+    const note = screen.getByText(OFFER_ORDER_NOTE_TURNS.ru);
+    expect(note.textContent).toMatch(/компании идут по кругу, по одному туру за круг/);
     expect(note.textContent).toMatch(/Место в списке не продаётся\.$/);
     const sortNote = screen.getByText(SORT_CHOICE_NOTE_RU);
     expect(note.compareDocumentPosition(sortNote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -618,23 +622,36 @@ describe('витрина называет правило и показывает
     } finally { window.history.replaceState({}, '', '/catalog'); }
   });
 
-  it('«Показано 50 из 75» и «Показать ещё» дозапрашивает с offset=50 и дописывает список', async () => {
+  // #3989: карточками — по CATALOG_FULL_CARDS (24); пока загруженного хватает,
+  // «Показать ещё» запроса не шлёт; не хватило — дозапрос с offset = загружено.
+  it('«Показать ещё» сначала разворачивает загруженное, потом дозапрашивает с offset=50 и дописывает список', async () => {
     const more = Array.from({ length: 25 }, (_, i) => tour({ id: 51 + i, slug: `m${i}`, title: `Ещё тур ${i + 1}` }));
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ tours: more, total: 75 }), { status: 200 }),
     );
     render(<MarketplaceClient initialTours={many} initialTotal={75} initialKey={KEY} summary={SUMMARY} />);
-    expect(screen.getByText(/Показано 50 из 75 туров/)).toBeInTheDocument();
-    const btn = screen.getByRole('button', { name: /Показать ещё/ });
+    expect(screen.getByText(/Показано 24 из 75 туров, ещё 26 — списком ниже/)).toBeInTheDocument();
+    const btn = screen.getByRole('button', { name: 'Показать ещё 24' });
     expect(btn.className).toMatch(/min-h-\[44px\]/);
     fireEvent.click(btn);
+    await flush();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByText(/Показано 48 из 75 туров, ещё 2 — списком ниже/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё 24' }));
     await flush();
     const url = String(fetchSpy.mock.calls.at(-1)![0]);
     expect(url).toMatch(/^\/api\/hub\/marketplace\/tours\?/);
     expect(new URL(url, 'https://x').searchParams.get('offset')).toBe('50');
-    expect(screen.getByText(/Показано 75 из 75 туров/)).toBeInTheDocument();
+    expect(screen.getByText(/Показано 72 из 75 туров, ещё 3 — списком ниже/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Ещё тур 25' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать ещё 3' }));
+    await flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Показано 75 из 75 туров$/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Показать ещё/ })).toBeNull();
+    expect(screen.queryByRole('list', { name: /в этой выдаче/ })).toBeNull();
   });
 
   it('отказ «Показать ещё» — слова у кнопки, показанное остаётся', async () => {
@@ -642,9 +659,10 @@ describe('витрина называет правило и показывает
     vi.spyOn(console, 'error').mockImplementation(() => {});
     render(<MarketplaceClient initialTours={many} initialTotal={75} initialKey={KEY} summary={SUMMARY} />);
     fireEvent.click(screen.getByRole('button', { name: /Показать ещё/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Показать ещё/ }));
     await flush();
     expect(screen.getByRole('alert')).toHaveTextContent('Следующие туры не загрузились');
-    expect(screen.getByText(/Показано 50 из 75 туров/)).toBeInTheDocument();
+    expect(screen.getByText(/Показано 48 из 75 туров, ещё 2 — списком ниже/)).toBeInTheDocument();
   });
 
   // Ревью 29.10: страница 2 считалась по свежему дню и свежим датам, а
@@ -666,15 +684,24 @@ describe('витрина называет правило и показывает
         return new Response(JSON.stringify({ tours: all.slice(off, off + lim), total: all.length, day }), { status: 200 });
       });
     }
-    const ids = () => screen.getAllByRole('link', { name: /^Пачка \d+$/ }).map((a) => a.getAttribute('href'));
+    /** Карточки — по фото (у карточки фото с названием тура, у строки списка фото нет). */
+    const ids = () => screen.getAllByRole('img', { name: /^Пачка \d+$/ }).map((img) => img.getAttribute('alt'));
+    /** Жмёт «Показать ещё», пока кнопка есть (не больше 10 раз). */
+    async function openAll() {
+      for (let i = 0; i < 10; i++) {
+        const btn = screen.queryByRole('button', { name: /Показать ещё/ });
+        if (!btn) return;
+        fireEvent.click(btn);
+        await flush();
+      }
+    }
 
     it('полночь между страницами: день первой страницы уходит с запросом, показаны все 75 без потерь', async () => {
       const D = '2026-10-29';
       const first = orderMarketplaceTours(rows, 'recommended', D).slice(0, 50);
       const fetchSpy = server('2026-10-30', rows);
       render(<MarketplaceClient initialTours={first} initialTotal={75} initialDay={D} initialKey={KEY} summary={SUMMARY} />);
-      fireEvent.click(screen.getByRole('button', { name: /Показать ещё/ }));
-      await flush();
+      await openAll();
       expect(new URL(String(fetchSpy.mock.calls.at(-1)![0]), 'https://x').searchParams.get('day')).toBe(D);
       expect(screen.getByText(/Показано 75 из 75 туров/)).toBeInTheDocument();
       expect(new Set(ids()).size).toBe(75);
@@ -688,13 +715,10 @@ describe('витрина называет правило и показывает
       const now = rows.map((r) => (r.id === moved ? { ...r, nearest_free_date: '2026-11-05' } : r));
       server(D, now);
       render(<MarketplaceClient initialTours={before.slice(0, 50)} initialTotal={75} initialDay={D} initialKey={KEY} summary={SUMMARY} />);
-      fireEvent.click(screen.getByRole('button', { name: /Показать ещё/ }));
-      await flush();
-      fireEvent.click(screen.getByRole('button', { name: /Показать ещё/ }));
-      await flush();
+      await openAll();
       expect(screen.getByText(/Показано 75 из 75 туров/)).toBeInTheDocument();
       expect(new Set(ids()).size).toBe(75);
-      expect(screen.getByRole('link', { name: `Пачка ${moved}` })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: `Пачка ${moved}` })).toBeInTheDocument();
     });
   });
 

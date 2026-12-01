@@ -13,6 +13,10 @@
  * четырёх исходов (`verdict.ts`). Какие строки судятся и по какому правилу —
  * `PULSE_JUDGE` ниже.
  *
+ * Этап 2.3 — живость петли и очередь владельца: три строки, которые не
+ * судятся (это тормоз петли, а не мерило). Две читаются из GitHub
+ * (`pulse-github.ts`, кэш 30 минут), одна — правки туров на проверке.
+ *
  * Только числа. Ни текстов туристов, ни сообщений ошибок, ни адресов, ни
  * названий туров и компаний, ни имён и хэшей посетителей — ни в ответе, ни в
  * логах, ни в кэше. Ключи агентов реестра (`scout-digest` и т. п.) — не ПД.
@@ -47,7 +51,10 @@ export type PulseKey =
   | 'park_status'
   | 'tour_seasons'
   | 'traffic'
-  | 'fruitless_agents';
+  | 'fruitless_agents'
+  | 'hands'
+  | 'owner_github'
+  | 'owner_tour_edits';
 
 export interface PulseValue {
   /** Главное число строки; у traffic — просмотры людей за 7 дней. */
@@ -111,8 +118,11 @@ export interface PulseSourceSpec {
   window: string;
   source_table: string;
   writer_agent: string | null;
-  /** `season` — перепись сезонов туров: запрос и разбор живут в pulse-read. */
-  kind: 'sql' | 'season';
+  /**
+   * `season` — перепись сезонов туров: запрос и разбор живут в pulse-read.
+   * `github` — строка из GitHub (`pulse-github.ts`), не из базы.
+   */
+  kind: 'sql' | 'season' | 'github';
   sql: string | null;
   /** Значения запроса — вторым аргументом, текст запроса из кода. */
   params: () => unknown[];
@@ -214,6 +224,20 @@ SELECT h.agent_id, h.status, h.ended_at::text AS ended_at, h.skip_reason
   ) h
  WHERE h.rn <= $2::int`;
 
+/**
+ * 10. Правки туров на проверке у администратора. Условие то же, что у очереди
+ * в админке (`tourEdits` в lib/admin/partner-queues.ts): согласие двух чисел
+ * держит проверка на настоящем PostgreSQL. Возраст — от `created_at`:
+ * дополнение черновика меняет только `updated_at`.
+ */
+export const OWNER_TOUR_EDITS_SQL = `
+SELECT COUNT(*)::int AS pending,
+       COUNT(*) FILTER (WHERE e.wants_publish AND ot.is_published IS NOT TRUE)::int AS new_tours,
+       FLOOR(EXTRACT(EPOCH FROM (NOW() - MIN(e.created_at))) / 86400)::int AS oldest_days
+  FROM operator_tour_edits e
+  JOIN operator_tours ot ON ot.id = e.tour_id
+ WHERE e.moderation_status = 'pending' AND ot.deleted_at IS NULL`;
+
 /** Ключи agent_id реестра — без записей, которые не пишут в журнал. */
 export function registryAgentIds(): string[] {
   return CRON_REGISTRY.map((e) => e.agentId).filter((id): id is string => id !== null);
@@ -291,6 +315,36 @@ export const PULSE_SOURCES: readonly PulseSourceSpec[] = Object.freeze([
     sql: FRUITLESS_SQL,
     params: () => [registryAgentIds(), FRUITLESS_HISTORY_PER_AGENT],
   },
+  {
+    key: 'hands',
+    label: 'Рука и ночной разбор: дней без успешного запуска',
+    window: 'сейчас; отказы — за 7 дней; запуски по push не в счёт',
+    source_table: 'GitHub Actions: claude.yml, issue-triage.yml',
+    writer_agent: null,
+    kind: 'github',
+    sql: null,
+    params: () => [],
+  },
+  {
+    key: 'owner_github',
+    label: 'Ждёт владельца: PR и задачи',
+    window: 'сейчас (открытые в GitHub)',
+    source_table: 'GitHub: pulls, issues',
+    writer_agent: null,
+    kind: 'github',
+    sql: null,
+    params: () => [],
+  },
+  {
+    key: 'owner_tour_edits',
+    label: 'Ждёт владельца: правки туров на проверке',
+    window: 'сейчас',
+    source_table: 'operator_tour_edits',
+    writer_agent: null,
+    kind: 'sql',
+    sql: OWNER_TOUR_EDITS_SQL,
+    params: () => [],
+  },
 ]);
 
 /** Ключи сигналов-проблем: у traffic «проблемы» нет, порог не придумывается. */
@@ -331,7 +385,7 @@ export function changeOf(cur: number, prev: number): { prev: number; pct: number
  */
 export type PulseParser = (rows: readonly unknown[], nowMs: number) => PulseValue | null;
 
-export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons'>, PulseParser>> = Object.freeze({
+export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons' | 'hands' | 'owner_github'>, PulseParser>> = Object.freeze({
   kuzmich: (rows) => {
     const r = onlyRow(rows);
     const primary = count(r, 'refusals_7') + count(r, 'ungrounded_7');
@@ -420,6 +474,17 @@ export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons'>, P
       guard: failing,
     };
   },
+  owner_tour_edits: (rows) => {
+    const r = onlyRow(rows);
+    const pending = count(r, 'pending');
+    const parts = [{ label: 'новых туров', value: count(r, 'new_tours') }];
+    // Пустая очередь — 0 и без возраста; правки есть, а возраста нет — не разобралось.
+    if (pending > 0) {
+      if (r.oldest_days === null || r.oldest_days === undefined) throw new Error('возраст старшей правки не посчитан');
+      parts.push({ label: 'старшей, дней', value: count(r, 'oldest_days') });
+    }
+    return { primary: pending, parts };
+  },
 });
 
 /**
@@ -456,6 +521,9 @@ export const PULSE_JUDGE: Readonly<Record<PulseKey, PulseJudgeSpec>> = Object.fr
   fruitless_agents: {
     judged: true, rule: { measure: 'census', guard: 'not_more' }, kLabel: 'без дела', guardLabel: 'падают подряд',
   },
+  hands: { judged: false, reason: 'живость петли — тормоз, а не мерило' },
+  owner_github: { judged: false, reason: 'очередь владельца — тормоз петли, а не мерило' },
+  owner_tour_edits: { judged: false, reason: 'очередь владельца — тормоз петли, а не мерило' },
 });
 
 /**
@@ -569,6 +637,14 @@ export function failureWords(code: string): string {
   if (code === '57014') return `не ответил за ${PULSE_STATEMENT_TIMEOUT_MS / 1000} с`;
   if (code === 'no_rows') return 'перепись без входа — судить не о чем';
   if (code === 'compute_error') return 'строки не разобрались';
+  if (code === 'github_timeout') return 'GitHub не ответил за 5 с';
+  if (code === 'github_network') return 'GitHub недоступен по сети';
+  if (code === 'github_bad_json') return 'ответ GitHub не разобрался';
+  if (code === 'page_full') return 'не уместилось в одну страницу ответа — число было бы ниже правды';
+  if (code === 'no_success_in_history') return 'успешных запусков в истории GitHub нет';
+  if (code === 'switched_off') return 'выключено (VEDAR_PULSE_GITHUB=off)';
+  const http = /^github_http_(\d{3})$/.exec(code);
+  if (http) return `GitHub отказал (${http[1]})`;
   return `не прочитан (${code})`;
 }
 

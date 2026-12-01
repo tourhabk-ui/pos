@@ -113,7 +113,9 @@ export function parseSnapshot(raw: unknown): PulseSnapshot | null {
   if (typeof o.signals !== 'object' || o.signals === null) return null;
   const signals: Partial<Record<PulseKey, SnapshotEntry>> = {};
   for (const [key, entry] of Object.entries(o.signals as Record<string, unknown>)) {
-    if (!(key in PULSE_JUDGE)) continue; // ключ, которого больше нет, не мешает остальным
+    // Ключ, которого больше нет, не мешает остальным. Только свои ключи
+    // словаря: `in` пропустил бы и `__proto__`, `toString` и прочее унаследованное.
+    if (!Object.prototype.hasOwnProperty.call(PULSE_JUDGE, key)) continue;
     if (typeof entry !== 'object' || entry === null) return null;
     const e = entry as Record<string, unknown>;
     if ('code' in e) {

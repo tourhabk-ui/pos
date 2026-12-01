@@ -27,3 +27,21 @@ export function sellerRequisitesLine(t: SellerRequisites): string | null {
   if (ogrn) parts.push(`ОГРН ${ogrn}`);
   return parts.length > 0 ? parts.join(', ') : null;
 }
+
+/**
+ * Наименование юрлица исполнителя — только legal_info.companyName.
+ * Пустое или одни пробелы — null; витринное имя и ИНН не подставляются.
+ */
+export function sellerLegalName(t: Pick<SellerRequisites, 'operator_legal_name'>): string | null {
+  const name = t.operator_legal_name?.trim();
+  return name ? name : null;
+}
+
+/**
+ * Короткая подпись продавца для списков (get_tours, fetch коннектора):
+ * только юрлицо, без ИНН и ОГРН. Нет имени — null, строку не печатают.
+ */
+export function sellerListLabel(t: Pick<SellerRequisites, 'operator_legal_name'>): string | null {
+  const name = sellerLegalName(t);
+  return name ? `Продавец: ${name}` : null;
+}

@@ -386,11 +386,12 @@ withPg('витрина туров: снятый тур не в плане и н�
     }
   }, 30_000);
 
-  it('каталог сайта (queryMarketplaceTours): порядок — правило 1в на тех же строках, цена — ничья правилом, ?sort=recent — как по умолчанию (29.10)', async () => {
+  it('каталог сайта (queryMarketplaceTours): порядок — правило 1в кругом компаний на тех же строках (#3988), цена — ничья правилом, ?sort=recent — как по умолчанию (29.10)', async () => {
     const { queryMarketplaceTours, MarketplaceToursQuerySchema } = await import('@/lib/search/tour-search');
     const { publicTourSql } = await import('@/lib/tours/public-visibility');
     const { nearestFreeDateSql } = await import('@/lib/tours/nearest-free-date');
-    const { orderOffersBy, compareTourOffers, offerOrderDay } = await import('@/lib/tours/offer-order');
+    const { anyDayOpenSql } = await import('@/lib/tours/schedule-kind');
+    const { orderOffersByCompanyTurns, compareTourOffers, offerOrderDay } = await import('@/lib/tours/offer-order');
     // Одному из туров без даты — свободная дата: по правилу он встаёт впереди.
     const dated = (await pool.query<{ id: string }>(`SELECT id::text AS id FROM operator_tours WHERE slug = 'w2pt-expensive-7'`)).rows[0].id;
     await pool.query(
@@ -398,8 +399,9 @@ withPg('витрина туров: снятый тур не в плане и н�
        VALUES ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 2, 6, FALSE)`, [dated],
     );
     try {
-      const storefront = (await pool.query<{ id: string; d: string | null; price: string | null }>(
-        `SELECT ot.id::text AS id, ${nearestFreeDateSql('ot')} AS d, ot.base_price::text AS price
+      const storefront = (await pool.query<{ id: string; d: string | null; price: string | null; a: boolean | null; op: string }>(
+        `SELECT ot.id::text AS id, ${nearestFreeDateSql('ot')} AS d, ot.base_price::text AS price,
+                ${anyDayOpenSql('ot')} AS a, p.id::text AS op
            FROM operator_tours ot JOIN partners p ON ot.operator_id = p.id
           WHERE ${publicTourSql('ot')}`,
       )).rows;
@@ -418,7 +420,7 @@ withPg('витрина туров: снятый тур не в плане и н�
 
       const rec = await listAll('recommended');
       expect(rec.total).toBe(storefront.length);
-      expect(rec.out).toEqual(orderOffersBy(storefront, (r) => ({ id: r.id, nearestFreeDate: r.d }), { day }).map((r) => r.id));
+      expect(rec.out).toEqual(orderOffersByCompanyTurns(storefront, (r) => ({ id: r.id, nearestFreeDate: r.d, anyDayOpen: r.a, partnerId: r.op }), { day }).map((r) => r.id));
       expect(rec.out.indexOf(dated)).toBeLessThan(rec.out.indexOf(storefront.find((r) => r.d == null)!.id));
 
       expect((await listAll('recent')).out).toEqual(rec.out);
@@ -429,7 +431,7 @@ withPg('витрина туров: снятый тур не в плане и н�
         const pb = b.price == null ? null : Number(b.price);
         if ((pa === null) !== (pb === null)) return pa === null ? 1 : -1;
         if (pa !== null && pb !== null && pa !== pb) return pa - pb;
-        return rule({ id: a.id, nearestFreeDate: a.d }, { id: b.id, nearestFreeDate: b.d });
+        return rule({ id: a.id, nearestFreeDate: a.d, anyDayOpen: a.a }, { id: b.id, nearestFreeDate: b.d, anyDayOpen: b.a });
       }).map((r) => r.id);
       expect((await listAll('price_asc')).out).toEqual(byPrice);
     } finally {

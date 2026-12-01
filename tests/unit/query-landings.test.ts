@@ -7,7 +7,7 @@ import { QUERY_LANDINGS, landingAlternates, landingByKey } from '@/lib/seo/query
 import { landingMetadata } from '@/lib/seo/query-landing-meta';
 import { landingToursSql, loadLandingTours, matchesTopic, type LandingTourRow } from '@/lib/seo/query-landings-data';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
-import { orderOffersBy } from '@/lib/tours/offer-order';
+import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 import { pool } from '@/lib/db-pool';
@@ -109,18 +109,36 @@ describe('данные', () => {
     expect(sql).not.toMatch(/CURRENT_DATE/);
     expect(sql.replace(nearestFreeDateSql('ot'), '')).not.toMatch(/\bORDER BY\b|\bLIMIT\b/);
   });
-  it('порядок — правило 1в: с датой по ближайшему выезду, остальные — жребий дня; не по компании', async () => {
+  it('порядок — правило 1в: с датой по ближайшему выезду, остальные — жребий дня; не по названию компании', async () => {
     const rows: LandingTourRow[] = [
-      row({ id: '11', operator_name: 'Аэротур', next_open_date: null, activity_type: 'bears' }),
-      row({ id: '12', operator_name: 'Шатун', next_open_date: '2027-07-01', activity_type: 'bears' }),
-      row({ id: '13', operator_name: 'Бета', next_open_date: null, activity_type: 'bears' }),
-      row({ id: '14', operator_name: 'Яхонт', next_open_date: '2026-11-20', activity_type: 'bears' }),
-      row({ id: '15', operator_name: 'Гамма', next_open_date: null, activity_type: 'bears' }),
+      row({ id: '11', operator_id: 'p11', operator_name: 'Аэротур', next_open_date: null, activity_type: 'bears' }),
+      row({ id: '12', operator_id: 'p12', operator_name: 'Шатун', next_open_date: '2027-07-01', activity_type: 'bears' }),
+      row({ id: '13', operator_id: 'p13', operator_name: 'Бета', next_open_date: null, activity_type: 'bears' }),
+      row({ id: '14', operator_id: 'p14', operator_name: 'Яхонт', next_open_date: '2026-11-20', activity_type: 'bears' }),
+      row({ id: '15', operator_id: 'p15', operator_name: 'Гамма', next_open_date: null, activity_type: 'bears' }),
     ];
     vi.mocked(pool.query).mockResolvedValueOnce({ rows } as never);
     const got = await loadLandingTours('bears', false);
     expect(got?.slice(0, 2).map((t) => t.id)).toEqual(['14', '12']);
-    expect(got?.map((t) => t.id)).toEqual(orderOffersBy(rows, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date })).map((t) => t.id));
+    expect(got?.map((t) => t.id)).toEqual(orderOffersByCompanyTurns(rows, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date, anyDayOpen: null, partnerId: r.operator_id })).map((t) => t.id));
+  });
+  // #3988: у одной компании много туров с местами на ближайший день — она не
+  // занимает верх подряд; по одному туру от компании за круг, ступени не смешаны.
+  it('круг компаний: три тура одной компании на ближайший день не идут подряд, пока у других есть туры этой ступени', async () => {
+    const rows: LandingTourRow[] = [
+      row({ id: '21', operator_id: 'lag', next_open_date: '2026-12-02', activity_type: 'bears' }),
+      row({ id: '22', operator_id: 'lag', next_open_date: '2026-12-02', activity_type: 'bears' }),
+      row({ id: '23', operator_id: 'lag', next_open_date: '2026-12-02', activity_type: 'bears' }),
+      row({ id: '24', operator_id: 'sha', next_open_date: '2026-12-10', activity_type: 'bears' }),
+      row({ id: '25', operator_id: 'yah', next_open_date: '2026-12-20', activity_type: 'bears' }),
+      row({ id: '26', operator_id: 'gam', next_open_date: null, activity_type: 'bears' }),
+    ];
+    vi.mocked(pool.query).mockResolvedValueOnce({ rows } as never);
+    const got = (await loadLandingTours('bears', false)) ?? [];
+    const firm = (id: string) => rows.find((r) => r.id === id)?.operator_id;
+    expect(got.slice(0, 3).map((t) => firm(t.id))).toEqual(['lag', 'sha', 'yah']);
+    expect(got.slice(3, 5).map((t) => firm(t.id))).toEqual(['lag', 'lag']);
+    expect(got.at(-1)?.id).toBe('26');
   });
   const t = (title: string, activity_type: string | null = 'jeep_safari', location_name: string | null = null) => ({ title, activity_type, location_name });
   it('медведи: тип и слово целиком; «Медвежья чаша» и сплав — нет', () => {

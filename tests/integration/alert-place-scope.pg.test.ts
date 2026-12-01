@@ -38,6 +38,7 @@ import { KRAI_COMMANDER_ZONE, KRAI_KORYAK_ZONE } from '@/lib/safety/krai-far';
 import { KURIL_NORTH_ZONE } from '@/lib/safety/kuril-north';
 import { MARINE_ALERT_SQL, isMarineAlert } from '@/lib/safety/marine-alert';
 import { inlandPointSql, isInlandPoint } from '@/lib/safety/marine-inland';
+import { isOnshoreEpicentre, onshoreEpicentreSql } from '@/lib/safety/quake-onshore';
 import { classifyMchsItem, classifyMessage, mchs_zones } from '@/lib/services/safety/seismic-parser';
 import { meteoalertEvents } from '@/lib/services/safety/meteoalert';
 import { ZONE_CENSUS_SQL, summarizeZoneCensus, zoneProbes, type ZoneCensusRow } from '@/lib/places/zone-census';
@@ -388,7 +389,8 @@ withPg('кого накрывает предупреждение', () => {
 
   // Окно — решение владельца 28.11 по #3908: «3 ч при ML<6.5, 6 ч при 6.5–7,
   // 12 ч при ML≥7»; в зональной ветке earthquake — то же. Каждая ступень — за
-  // час до края окна и через час после.
+  // час до края окна и через час после. Толчок — в Авачинском заливе (NEAR_20,
+  // море): с 01.12 эпицентр на суше держит три часа при любой магнитуде.
   const WINDOWS = [
     { magnitude: 6.2, inside: 2, outside: 4 },
     { magnitude: 6.5, inside: 5, outside: 7 },
@@ -396,15 +398,15 @@ withPg('кого накрывает предупреждение', () => {
   ] as const;
 
   for (const w of WINDOWS) {
-    it(`окно у толчка с координатой: ML ${w.magnitude} — ${w.inside} ч назад красит, ${w.outside} ч — никого`, async () => {
+    it(`окно у толчка с координатой в море: ML ${w.magnitude} — ${w.inside} ч назад красит, ${w.outside} ч — никого`, async () => {
       const fresh = await insertAlert({
         type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.inside} ч назад (тест окна)`, zones: ['avachinsky'],
-        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.inside,
+        ...NEAR_20, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.inside,
       });
       expect(await coveredBy(fresh)).toContain(CITY.id);
       const old = await insertAlert({
         type: 'earthquake', title: `Землетрясение ML ${w.magnitude} — ${w.outside} ч назад (тест окна)`, zones: ['avachinsky'],
-        ...NORTH_60, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.outside,
+        ...NEAR_20, magnitude: w.magnitude, depthKm: 10, createdAgoHours: w.outside,
       });
       expect(await coveredBy(old)).toEqual([]);
     });
@@ -427,6 +429,77 @@ withPg('кого накрывает предупреждение', () => {
       expect(await coveredBy(old)).toEqual([]);
     });
   }
+
+  // ── Эпицентр на суше без тревоги цунами — три часа (слово владельца 01.12) ──
+  // «Землетресение согласен 3 часа»: толчок не в океане и без угрозы цунами
+  // долго места не красит (#3904). NORTH_60 — на суше, в 55 км от берега.
+  it('на суше без тревоги цунами: ML 6.8 и ML 7.1 — 2 ч назад красят, 4 ч — никого', async () => {
+    expect(isOnshoreEpicentre(NORTH_60.lat, NORTH_60.lng)).toBe(true);
+    for (const magnitude of [6.8, 7.1]) {
+      const fresh = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${magnitude} на суше — 2 ч назад (тест)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude, depthKm: 10, createdAgoHours: 2,
+      });
+      expect(await coveredBy(fresh), String(magnitude)).toContain(CITY.id);
+      const old = await insertAlert({
+        type: 'earthquake', title: `Землетрясение ML ${magnitude} на суше — 4 ч назад (тест)`, zones: ['avachinsky'],
+        ...NORTH_60, magnitude, depthKm: 10, createdAgoHours: 4,
+      });
+      expect(await coveredBy(old), String(magnitude)).toEqual([]);
+    }
+  });
+
+  it('тот же толчок в море держит лестницу: ML 6.8 — 4 ч назад красит', async () => {
+    expect(isOnshoreEpicentre(NEAR_20.lat, NEAR_20.lng)).toBe(false);
+    const id = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.8 в заливе — 4 ч назад (тест)', zones: ['avachinsky'],
+      ...NEAR_20, magnitude: 6.8, depthKm: 10, createdAgoHours: 4,
+    });
+    expect(await coveredBy(id)).toContain(CITY.id);
+  });
+
+  it('на суше, но в ленте действует тревога цунами — лестница: ML 6.8 — 4 ч назад красит; срок тревоги вышел — снова три часа', async () => {
+    const quake = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.8 на суше при тревоге цунами — 4 ч назад (тест)', zones: ['avachinsky'],
+      ...NORTH_60, magnitude: 6.8, depthKm: 10, createdAgoHours: 4,
+    });
+    expect(await coveredBy(quake)).toEqual([]);
+    const tsunami = await insertAlert({ type: 'tsunami_warning', title: 'Угроза цунами (тест окна на суше)', zones: ['avachinsky'] });
+    try {
+      expect(await coveredBy(quake)).toContain(CITY.id);
+      // Срок не записан — тревога считается действующей.
+      await pool.query(`UPDATE external_alerts SET expires_at = NULL WHERE id::text = $1`, [tsunami]);
+      expect(await coveredBy(quake)).toContain(CITY.id);
+      await pool.query(`UPDATE external_alerts SET expires_at = (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 minute' WHERE id::text = $1`, [tsunami]);
+      expect(await coveredBy(quake)).toEqual([]);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = $1`, [tsunami]);
+    }
+  });
+
+  it('у самого берега — «не знаем», лестница: ML 6.8 в городе на набережной — 4 ч назад красит', async () => {
+    expect(isOnshoreEpicentre(CITY.lat, CITY.lng)).toBe(false);
+    const id = await insertAlert({
+      type: 'earthquake', title: 'Землетрясение ML 6.8 у берега — 4 ч назад (тест)', zones: ['avachinsky'],
+      lat: CITY.lat, lng: CITY.lng, magnitude: 6.8, depthKm: 10, createdAgoHours: 4,
+    });
+    expect(await coveredBy(id)).toContain(CITY.id);
+  });
+
+  it('сервер судит «эпицентр на суше» так же, как isOnshoreEpicentre', async () => {
+    const pts: Array<[number | null, number | null]> = [
+      [NORTH_60.lat, NORTH_60.lng], [NEAR_20.lat, NEAR_20.lng], [CITY.lat, CITY.lng], [53.905, 158.07],
+      [52.5, 160.5], [54.3, 161.0], [56.06, 160.64], [null, null], [53.9, null],
+      // Края клеток: целые пятые доли градуса.
+      [53.8, 158.0], [54.0, 158.2], [56.2, 160.4],
+    ];
+    for (const [lat, lng] of pts) {
+      const { rows } = await pool.query<{ v: boolean }>(
+        `SELECT ${onshoreEpicentreSql('$1::numeric(10,7)', '$2::numeric(11,7)')} AS v`, [lat, lng],
+      );
+      expect(rows[0].v, `${lat},${lng}`).toBe(isOnshoreEpicentre(lat, lng));
+    }
+  });
 
   it('толчок с координатой за окном не падает в зональную ветку', async () => {
     const id = await insertAlert({
