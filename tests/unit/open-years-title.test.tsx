@@ -14,6 +14,9 @@
  *  - дат нет или база не ответила — заголовок без года, а не с прошлым
  *    (§4.0), отказ — в лог с SQLSTATE;
  *  - запрет: год числом в `export const metadata` страниц и шаблонов app/.
+ * С 30.11 (Сыщик, план 6 запросов) годы ушли из title и description каталога и
+ * /hub/fishing (правило «не ставить 2027 в title», без цен) и остались только в
+ * словах поиска — тесты ниже держат это.
  * Сам SQL судится на настоящем PostgreSQL —
  * tests/integration/public-tour-gate.pg.test.ts (сцена «годы свободных дат»).
  */
@@ -61,12 +64,20 @@ describe('годы словами', () => {
   });
 });
 
-describe('каталог /catalog: год в заголовке — из свободных дат', () => {
-  it('даты в 2026 и 2027 — «Туры на Камчатку 2026–2027» в заголовке, описании, соцсетях и словах поиска', async () => {
+const CATALOG_TITLE = 'Туры на Камчатку от местных операторов: даты и заявка';
+const FISHING_TITLE = 'Рыболовные туры на Камчатке: сезоны и программы';
+/** С 30.11 (план 6 запросов): годы и цены — не в title и description, только в словах поиска. */
+const NO_YEAR_OR_PRICE = /\b20\d\d\b|₽|руб|цены/;
+
+describe('каталог /catalog: годы свободных дат — только в словах поиска', () => {
+  it('даты в 2026 и 2027 — title и description без годов, годы в словах поиска', async () => {
     yearsAnswer([{ y: 2026 }, { y: 2027 }]);
     const m = await catalogMeta();
-    expect(m.title).toBe('Туры на Камчатку 2026–2027 — цены и даты от местных операторов');
-    expect(m.description).toMatch(/^Туры на Камчатку 2026–2027:/);
+    expect(m.title).toBe(CATALOG_TITLE);
+    expect(String(m.title).length + ' | Ведар'.length).toBeLessThanOrEqual(61);
+    expect(m.description).toMatch(/^Туры на Камчатку от местных операторов:/);
+    expect(String(m.description).length).toBeLessThanOrEqual(160);
+    expect(`${m.title}\n${m.description}`).not.toMatch(NO_YEAR_OR_PRICE);
     expect((m.openGraph as { title?: string }).title).toBe(m.title);
     expect((m.twitter as { title?: string }).title).toBe(m.title);
     expect(m.keywords).toEqual(expect.arrayContaining(['туры Камчатка 2026', 'туры Камчатка 2027']));
@@ -74,46 +85,48 @@ describe('каталог /catalog: год в заголовке — из сво�
     expect(poolQuery.mock.calls[0]?.[1]).toEqual([null, null]);
   });
 
-  it('свободные даты только в 2027 — «2027», без 2026', async () => {
+  it('свободные даты только в 2027 — «2026» нигде нет', async () => {
     yearsAnswer([{ y: 2027 }]);
     const m = await catalogMeta();
-    expect(m.title).toBe('Туры на Камчатку 2027 — цены и даты от местных операторов');
+    expect(m.title).toBe(CATALOG_TITLE);
     expect(JSON.stringify(m)).not.toContain('2026');
   });
 
-  it('свободных дат нет — заголовок без года', async () => {
+  it('свободных дат нет — года нет и в словах поиска', async () => {
     yearsAnswer([]);
     const m = await catalogMeta();
-    expect(m.title).toBe('Туры на Камчатку — цены и даты от местных операторов');
+    expect(m.title).toBe(CATALOG_TITLE);
     expect(JSON.stringify([m.title, m.description, m.keywords])).not.toMatch(/\b20\d\d\b/);
   });
 
-  it('база не ответила — заголовок без года, отказ в логе с SQLSTATE', async () => {
+  it('база не ответила — тот же title, отказ в логе с SQLSTATE', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     yearsAnswer(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
     const m = await catalogMeta();
-    expect(m.title).toBe('Туры на Камчатку — цены и даты от местных операторов');
+    expect(m.title).toBe(CATALOG_TITLE);
     expect(console.error).toHaveBeenCalledWith(
       '[nearest-free-date] годы свободных дат не прочитаны:', 'SQLSTATE=57014', 'canceling statement due to statement timeout',
     );
   });
 });
 
-describe('рыбалка /hub/fishing: годы — свободных дат рыбалки', () => {
-  it('спрашивает только рыбалку; годы — в заголовке и описании', async () => {
+describe('рыбалка /hub/fishing: годы — свободных дат рыбалки, только в словах поиска', () => {
+  it('спрашивает только рыбалку; title и description без годов и цен', async () => {
     yearsAnswer([{ y: 2026 }, { y: 2027 }]);
     const m = await fishingMeta();
     expect(poolQuery.mock.calls[0]?.[1]).toEqual(['fishing', null]);
-    expect(m.title).toBe('Рыбалка на Камчатке 2026–2027 — туры, цены, сезоны');
-    expect(m.description).toMatch(/^Рыболовные туры на Камчатке 2026–2027:/);
+    expect(m.title).toBe(FISHING_TITLE);
+    expect(m.description).toMatch(/^Рыболовные туры на Камчатке: /);
+    expect(`${m.title}\n${m.description}`).not.toMatch(NO_YEAR_OR_PRICE);
+    expect(m.keywords).toEqual(expect.arrayContaining(['рыбалка на Камчатке 2027']));
     expect((m.openGraph as { title?: string }).title).toBe(m.title);
     expect(m.robots).toEqual({ index: true, follow: true });
   });
 
-  it('дат нет — без года', async () => {
+  it('дат нет — тот же title', async () => {
     yearsAnswer([]);
     const m = await fishingMeta();
-    expect(m.title).toBe('Рыбалка на Камчатке — туры, цены, сезоны');
+    expect(m.title).toBe(FISHING_TITLE);
     expect(m.description).toMatch(/^Рыболовные туры на Камчатке: /);
   });
 });

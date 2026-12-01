@@ -21,6 +21,12 @@ const DATA = {
   mcp: { ok: true, today: { calls: 116, callers: 46 }, yesterday: { calls: 103, callers: 16 } },
   a2a: { ok: true, today: { requests: 5, callers: 2 }, yesterday: { requests: 0, callers: 0 } },
   kuzmich: { ok: true, today: { answers: 9, by_surface: { web: 4, 'web-stream': 1, telegram: 3, a2a: 1 } }, yesterday: { answers: 3, by_surface: { a2a: 2, telegram: 1 } } },
+  requests: {
+    ok: true,
+    today: { total: 4, own: 2, by_kind: { stay: 1, tour: 2, lead: 1 }, by_agents: 3, since: '2026-10-20' },
+    yesterday: { total: 1, own: 0, by_kind: { seat: 1 }, by_agents: 0, since: '2026-10-20' },
+  },
+  drafts: { ok: true, today: { created: 5, opened: 3, sent: 2, expired: 1 }, yesterday: { created: 0, opened: 0, sent: 0, expired: 0 } },
 };
 
 async function show() {
@@ -65,5 +71,42 @@ describe('обзор админки — числа суток', () => {
     render(React.createElement(Strip));
     expect(await screen.findByText('Нет доступа')).toBeTruthy();
     expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('заявки (#3951): число, виды, агенты и свои отдельно; черновики по шагам', async () => {
+    stub({ success: true, data: DATA });
+    const region = within(await show());
+    const req = within(region.getByRole('link', { name: /^Заявки/ }));
+    expect(req.getByText('4')).toBeTruthy();
+    expect(req.getByText('вчера 1')).toBeTruthy();
+    expect(req.getByText('тур 2 · жильё 1 · подбор 1')).toBeTruthy();
+    expect(req.getByText('через агентов 3 · свои и тестовые 2')).toBeTruthy();
+    expect(req.getByText('другие виды заявок в учёте с 20.10')).toBeTruthy();
+    const drafts = within(region.getByRole('link', { name: /^Черновики агентов/ }));
+    expect(drafts.getByText('5')).toBeTruthy();
+    expect(drafts.getByText('собрано · открыто 3 · отправлено 2 · истекло 1')).toBeTruthy();
+  });
+
+  it('ноль заявок — ноль и «заявок нет», а не «не загрузилось»', async () => {
+    const zero = { total: 0, own: 0, by_kind: {}, by_agents: 0, since: null };
+    stub({ success: true, data: { ...DATA, requests: { ok: true, today: zero, yesterday: zero } } });
+    const req = within(within(await show()).getByRole('link', { name: /^Заявки/ }));
+    expect(req.getByText('0')).toBeTruthy();
+    expect(req.getByText('заявок нет')).toBeTruthy();
+    expect(req.getByText('другие виды заявок в учёте ещё не появлялись')).toBeTruthy();
+    expect(req.queryByText('не загрузилось')).toBeNull();
+  });
+
+  it('заявки не прочитались или сервер их не прислал — «не загрузилось», не ноль', async () => {
+    stub({ success: true, data: { ...DATA, requests: { ok: false, error: 'не загрузилось' } } });
+    let region = within(await show());
+    const req = within(region.getByRole('link', { name: /^Заявки/ }));
+    expect(req.getByText('не загрузилось')).toBeTruthy();
+    expect(req.queryByText('0')).toBeNull();
+    cleanup();
+    const { drafts: _d, ...withoutDrafts } = DATA;
+    stub({ success: true, data: withoutDrafts });
+    region = within(await show());
+    expect(within(region.getByRole('link', { name: /^Черновики агентов/ })).getByText('не загрузилось')).toBeTruthy();
   });
 });

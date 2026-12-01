@@ -5,6 +5,8 @@
  * как раньше. 29.11: «мыс маячный и маяк идут один за одним маяк убери с
  * главной там фото размытое лучше урочище аквариум или чертов мост» — маяк
  * снят, вместо него Урочище Аквариум, между двумя морскими местами.
+ * 01.12: «добавь лавувую впадь на главный экран, места» — четвёртой
+ * карточкой стоит «Лавовая падь» (место из 1525).
  *
  * Здесь — вызов самой сборки ленты (`fetchExplore`) с подменённым каталогом
  * и рендер колоды, которую из этой ленты рисует главная. Что отбор по номеру
@@ -36,7 +38,8 @@ const item = (id: string, title: string, locationType: string): Item =>
 const TRI_BRATA = item('ark-tri', 'Скалы Три Брата', 'rock');
 const AKVARIUM = item('ark-akvarium', 'Урочище Аквариум', 'river');
 const MYS = item('ark-mys', 'Мыс Маячный', 'cape');
-const OWNERS = [TRI_BRATA, AKVARIUM, MYS];
+const LAVOVAYA = item('ark-lavovaya', 'Лавовая падь', 'valley');
+const OWNERS = [TRI_BRATA, AKVARIUM, MYS, LAVOVAYA];
 const N = OWNERS.length;
 // Каталог: десять мест разных типов, и «Три Брата» среди них — повтора быть не должно.
 const POOL = [
@@ -65,11 +68,12 @@ afterEach(() => {
 });
 
 describe('места владельца в ленте «Исследовать»', () => {
-  it('список — Скалы Три Брата, Урочище Аквариум и Мыс Маячный по номерам мест, в этом порядке; маяка нет', () => {
+  it('список — Скалы Три Брата, Урочище Аквариум, Мыс Маячный и Лавовая падь по номерам мест, в этом порядке; маяка нет', () => {
     expect(EXPLORE_PINNED_PLACES).toEqual([
       { placeId: 'e265d0f0-8187-4d7a-b0e4-fe9be5a2d9e0', name: 'Скалы Три Брата' },
       { placeId: 'fe3e16a9-bf51-4df9-aed1-27e6b15bf4cf', name: 'Урочище Аквариум' },
       { placeId: '3268583a-05e0-4f59-8d2c-a87a69be14a6', name: 'Мыс Маячный' },
+      { placeId: '3f09be81-f2f9-4a9e-86b2-5f140d85635b', name: 'Лавовая падь' },
     ]);
     expect(EXPLORE_PINNED_PLACES.map((p) => p.placeId)).not.toContain('0aa97c3c-c4d7-496d-a879-7fa065d7f8de');
   });
@@ -77,7 +81,7 @@ describe('места владельца в ленте «Исследовать»
   it('первыми — места владельца, за ними восемь мест каталога без повтора', async () => {
     catalog(async () => ({ items: POOL }), async () => ({ items: OWNERS }));
     const lenta = await fetchExplore();
-    expect(lenta.map((p) => p.title).slice(0, N)).toEqual(['Скалы Три Брата', 'Урочище Аквариум', 'Мыс Маячный']);
+    expect(lenta.map((p) => p.title).slice(0, N)).toEqual(['Скалы Три Брата', 'Урочище Аквариум', 'Мыс Маячный', 'Лавовая падь']);
     expect(lenta).toHaveLength(N + EXPLORE_LIMIT);
     expect(lenta.filter((p) => p.title === 'Скалы Три Брата')).toHaveLength(1);
     expect(lenta[0]).toMatchObject({ id: 'ark-tri', typeLabel: expect.any(String), urlSlug: 'ark-tri' });
@@ -102,7 +106,7 @@ describe('места владельца в ленте «Исследовать»
     expect(lenta.slice(0, 2).map((p) => p.title)).toEqual(['Урочище Аквариум', 'Мыс Маячный']);
     expect(lenta).toHaveLength(2 + EXPLORE_LIMIT);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('не все места владельца'), {
-      expected: ['Скалы Три Брата', 'Урочище Аквариум', 'Мыс Маячный'],
+      expected: ['Скалы Три Брата', 'Урочище Аквариум', 'Мыс Маячный', 'Лавовая падь'],
       got: ['Урочище Аквариум', 'Мыс Маячный'],
     });
   });
@@ -117,7 +121,7 @@ describe('места владельца в ленте «Исследовать»
   it('каталог не прочитался — места владельца всё равно в ленте, отказ в логе', async () => {
     catalog(() => Promise.reject(Object.assign(new Error('down'), { code: '08006' })), async () => ({ items: OWNERS }));
     const lenta = await fetchExplore();
-    expect(lenta.map((p) => p.title)).toEqual(['Скалы Три Брата', 'Урочище Аквариум', 'Мыс Маячный']);
+    expect(lenta.map((p) => p.title)).toEqual(['Скалы Три Брата', 'Урочище Аквариум', 'Мыс Маячный', 'Лавовая падь']);
     expect(err).toHaveBeenCalledWith(expect.stringContaining('места каталога не прочитаны'), { sqlstate: '08006', message: 'down' });
   });
 
@@ -135,15 +139,18 @@ describe('места владельца в ленте «Исследовать»
     expect(out.map((p) => p.id)).toEqual(['ark-tri', 'v1', 'l1', 'h1']);
   });
 
-  it('колода главной открывается «Тремя Братьями», Аквариум и мыс — следующими краями', async () => {
+  it('колода главной открывается «Тремя Братьями», Аквариум и мыс — следующими краями; счётчик — 12', async () => {
     catalog(async () => ({ items: POOL }), async () => ({ items: OWNERS }));
     render(<PlaceSwipeDeck places={await fetchExplore()} />);
     const deck = screen.getByRole('group', { name: 'Места: листайте карточки' });
     expect(deck.querySelector('a:not([aria-hidden])')).toHaveAttribute('href', '/places/ark-tri');
-    expect(screen.getByText(`1 из ${N + EXPLORE_LIMIT}`)).toBeInTheDocument();
+    expect(screen.getByText('1 из 12')).toBeInTheDocument();
+    expect(N + EXPLORE_LIMIT).toBe(12);
     const peeks = Array.from(deck.querySelectorAll('[data-deck-peek]')).map((el) => el.textContent);
+    // С края видны только две следующие карточки (PlaceSwipeDeck: behind = [1, 2]).
     expect(peeks).toEqual(expect.arrayContaining([
       expect.stringContaining('Урочище Аквариум'), expect.stringContaining('Мыс Маячный'),
     ]));
+    expect(peeks.join(' ')).not.toContain('Лавовая падь');
   });
 });

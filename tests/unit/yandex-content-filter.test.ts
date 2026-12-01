@@ -5,14 +5,17 @@
  * ответил за 0,6 с — заготовкой «Я не могу обсуждать эту тему. Давайте
  * поговорим о чём-нибудь ещё.» со статусом ALTERNATIVE_STATUS_CONTENT_FILTER.
  * Обёртка отдала её как текст, и проба записала «не знает» (§4.0: отказ — не
- * «не знаю»). Хуже другое: во втором эшелоне водопада гонку выигрывает любой
- * непустой текст, а YandexGPT там самый быстрый, — заготовка ушла бы туристу
- * ответом Кузьмича.
+ * «не знаю»). Хуже другое: пока YandexGPT стоял во втором эшелоне водопада,
+ * гонку выигрывал любой непустой текст, а он там был самым быстрым, —
+ * заготовка ушла бы туристу ответом Кузьмича.
  *
- * Сторож — вызов обёртки и водопада на ответе Яндекса той формы, что пришла
- * с прода.
+ * 01.12.2026 YandexGPT убран из эшелона (аккаунт YC заблокирован, Pro дорог
+ * как запасной). Сторож обёртки остаётся: проба знания по-прежнему её зовёт.
+ * Сторож водопада проверяет, что ответ Яндекса больше не выходит туристу.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { callYandexGPT, callAIWaterfallDetailed } from '@/lib/ai/providers';
 import { recentAiFailures } from '@/lib/ai/failure-trace';
 
@@ -77,9 +80,40 @@ describe('водопад: заготовка фильтра не станови�
     expect(out.failed).toBe(true);
   }, 20_000);
 
-  it('тот же YandexGPT с обычным ответом водопад вытягивает вторым эшелоном', async () => {
+  it('обычный ответ YandexGPT больше не выходит вторым эшелоном', async () => {
     stubFetch('ALTERNATIVE_STATUS_FINAL', 'Обстановку смотрите в сводке МЧС.');
     const out = await callAIWaterfallDetailed([{ role: 'user', content: 'Безопасно ли сейчас на Авачинском?' }]);
-    expect(out).toMatchObject({ provider: 'yandex', tier: 2, failed: false });
+    expect(out.provider).not.toBe('yandex');
+    expect(out).toMatchObject({ provider: null, failed: true });
+    expect(out.text).not.toContain('Обстановку смотрите в сводке МЧС.');
   }, 20_000);
+});
+
+/**
+ * Контракт 01.12.2026: у Кузьмича YandexGPT выключен, проба видимости — нет.
+ * Срезы по коду, комментарии не считаются: вернуть в эшелон можно одной
+ * строкой, и тогда этот тест покраснеет.
+ */
+const stripSrc = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+describe('YandexGPT: живые пути после отключения у Кузьмича', () => {
+  const providers = stripSrc(readFileSync(join(process.cwd(), 'lib/ai/providers.ts'), 'utf-8'));
+  const probe = stripSrc(readFileSync(join(process.cwd(), 'app/api/cron/model-knowledge-probe/route.ts'), 'utf-8'));
+
+  it('во втором эшелоне водопада нет yandex', () => {
+    const start = providers.indexOf('const tier2 = await raceProvidersLabelled([');
+    const end = providers.indexOf('const anthropic = await callAnthropic');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const tier2 = providers.slice(start, end);
+    expect(tier2).not.toMatch(/provider: 'yandex'/);
+    expect(tier2).not.toMatch(/callYandexGPT\(/);
+    expect(tier2).toMatch(/callMiniMax\(/);
+    expect(tier2).toMatch(/callXai\(/);
+  });
+
+  it('проба знания по-прежнему зовёт callYandexGPT', () => {
+    expect(probe).toMatch(/callYandexGPT/);
+    expect(probe).toMatch(/call: \(m\) => callYandexGPT\(m\)/);
+  });
 });

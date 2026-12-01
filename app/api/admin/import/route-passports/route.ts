@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { callGeminiPDF } from '@/lib/ai/providers';
+import { isDailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { fetchViaBrightData } from '@/lib/scraping/brightdata';
 import { pingRoutesChanged } from '@/lib/seo/indexnow';
 import { z } from 'zod';
@@ -137,6 +138,10 @@ export async function POST(req: NextRequest) {
   }
 
   const results: Array<{ id: number; title: string; status: string; fields?: string[] }> = [];
+  // Дневной стоп расхода на ИИ закрылся посреди партии (#3961): разбор PDF
+  // вне фона стоит под ним. Уже записанные маршруты остаются в ответе и уходят
+  // в IndexNow; остальные называются необработанными, а не теряются в 500.
+  let stoppedAt: number | null = null;
 
   for (const route of routes) {
     if (dry_run) {
@@ -150,7 +155,14 @@ export async function POST(req: NextRequest) {
       continue;
     }
 
-    const raw = await callGeminiPDF(pdfBase64, EXTRACT_PROMPT);
+    let raw: string | null;
+    try {
+      raw = await callGeminiPDF(pdfBase64, EXTRACT_PROMPT);
+    } catch (e) {
+      if (!isDailyBudgetStopped(e)) throw e;
+      stoppedAt = results.length;
+      break;
+    }
     if (!raw) {
       results.push({ id: route.id, title: route.title, status: 'gemini_failed' });
       continue;
@@ -232,6 +244,7 @@ export async function POST(req: NextRequest) {
   const okIds = new Set(results.filter(r => r.status === 'ok').map(r => r.id));
   pingRoutesChanged(routes.filter(r => okIds.has(r.id)).map(r => r.slug ?? r.view_id));
 
+  const notProcessed = stoppedAt === null ? 0 : routes.length - stoppedAt;
   return NextResponse.json({
     ok: true,
     processed: results.length,
@@ -239,6 +252,10 @@ export async function POST(req: NextRequest) {
     failed: fails,
     dry_run,
     results,
+    ...(stoppedAt === null ? {} : {
+      not_processed: notProcessed,
+      message: `Лимит ИИ на сегодня исчерпан: не обработано маршрутов — ${notProcessed}. Повторите завтра.`,
+    }),
   });
 }
 

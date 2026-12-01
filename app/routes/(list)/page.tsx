@@ -19,6 +19,7 @@ import { withCardExcerpts } from '@/lib/routes/card-excerpt';
 import { listActiveParks, type ParkLite } from '@/lib/parks/list';
 import { listLiveCategories, type CategoryLink } from '@/lib/routes/live-categories';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { catalogHref } from '@/lib/routes/url-slug';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 const LIMIT = 24;
@@ -31,10 +32,11 @@ const TOURS_LIMIT = 9;
 // Сторож: tests/unit/seo-audit-2909-evening.test.ts.
 // GSC 18–20.11: «лучшие маршруты к вулканам» — 38 показов в топ-10, 0 кликов.
 // Вулканы — первыми в title; в описании — что есть в карточках, без рейтинга «лучшие».
+// 30.11 (план 6 запросов): «лучше» — только с критерием «новичку» (лид страницы).
 const BASE_METADATA: Metadata = {
-  title: 'Маршруты к вулканам Камчатки: какие выбрать',
+  title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
   description:
-    'Для первой поездки к вулканам обычно выбирают Авачинский или Горелый: оба близко к городу. Сезон — июль–сентябрь. В каталоге — маршруты к источникам и озёрам.',
+    'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
   keywords: [
     'маршруты по Камчатке',
     'треккинг Камчатка',
@@ -45,9 +47,9 @@ const BASE_METADATA: Metadata = {
   alternates: { canonical: `${SITE}/routes` },
   openGraph: {
     images: defaultOgImages(),
-    title: 'Маршруты к вулканам Камчатки: какие выбрать',
+    title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
     description:
-      'Для первой поездки к вулканам обычно выбирают Авачинский или Горелый: оба близко к городу. Сезон — июль–сентябрь. В каталоге — маршруты к источникам и озёрам.',
+      'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
     url: `${SITE}/routes`,
     siteName: 'Ведар',
     locale: 'ru_RU',
@@ -55,9 +57,9 @@ const BASE_METADATA: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Маршруты к вулканам Камчатки: какие выбрать',
+    title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
     description:
-      'Для первой поездки к вулканам обычно выбирают Авачинский или Горелый: оба близко к городу. Сезон — июль–сентябрь. В каталоге — маршруты к источникам и озёрам.',
+      'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
   },
 };
 
@@ -216,7 +218,10 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           '@type': 'ListItem',
           position: (page - 1) * LIMIT + i + 1,
           name: it.title,
-          url: `${SITE}${it.kind === 'place' ? '/places/' : '/routes/'}${it.id}`,
+          // Адрес — ЧПУ карточки, как у /places (lib/routes/url-slug): по id
+          // карточка отвечает 308, и Google брал UUID-копию главной вместо ЧПУ
+          // из sitemap (GSC 01.12: /places/kurilskoe-ozero, visitkamchatka-kuril-lake).
+          url: `${SITE}${catalogHref(it, '/routes')}`,
         })),
       }
     : null;

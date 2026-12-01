@@ -4,7 +4,7 @@ import { ApiResponse } from '@/types';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
-import { orderOffersBy } from '@/lib/tours/offer-order';
+import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 import { publicRating } from '@/lib/reviews/public-rating';
 import { BEAR_FALLBACK } from '@/lib/media/wildlife-photos';
 import { groupSizeOf } from '@/lib/tours/card-facts';
@@ -158,6 +158,7 @@ export async function GET(request: NextRequest) {
         t.photos AS images,
         t.created_at,
         t.updated_at,
+        t.operator_id::text AS operator_id,
         p.name as operator_name,
         p.hero_image as partner_hero_image,
         ${nearestFreeDateSql('t')} AS nearest_free_date, ${anyDayOpenSql('t')} AS any_day_open
@@ -169,11 +170,14 @@ export async function GET(request: NextRequest) {
     // Порядок — правило 1в (слово владельца 29.10), а не новизна: до 29.10
     // здесь стояло `created_at DESC`. Порядок считается после SQL, страница
     // (offset/limit) режется после порядка, total — все прошедшие фильтры.
+    // С #3988 внутри ступени — круг компаний, как get_tours и каталог: список
+    // читают страницами сверху вниз, и одна компания не занимает первую.
     const result = await query(selectSql, queryParams);
-    const ordered = orderOffersBy(result.rows, (r) => ({
+    const ordered = orderOffersByCompanyTurns(result.rows, (r) => ({
       id: String(r.id),
       nearestFreeDate: typeof r.nearest_free_date === 'string' ? r.nearest_free_date : null,
       anyDayOpen: typeof r.any_day_open === 'boolean' ? r.any_day_open : null,
+      partnerId: typeof r.operator_id === 'string' ? r.operator_id : null,
     }));
     const total = ordered.length;
 
