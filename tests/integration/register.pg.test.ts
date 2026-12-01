@@ -390,6 +390,29 @@ withPg('регистрация на настоящем PostgreSQL', () => {
       expect(await restoreLog(owner.id)).toHaveLength(1);
     });
 
+    // После выката 1530: «не меняет все равно турист». Снятие утром 01.12 по
+    // Камчатке — это 30.11 по UTC, вне окна 1530; 1535 ищет с 01.11.
+    it('миграция 1535 возвращает того, кто снял админа с себя утром 01.12 по Камчатке (30.11 по UTC); 1530 его не видит', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { join } = await import('node:path');
+      const m1530 = readFileSync(join(process.cwd(), 'migrations/1530_restore_self_demoted_admin.sql'), 'utf-8');
+      const m1535 = readFileSync(join(process.cwd(), 'migrations/1535_restore_self_demoted_admin_wide.sql'), 'utf-8');
+      // Самоснятия из сцен выше снимаем с журнала: правило — «ровно один».
+      await pool.query(`DELETE FROM audit_log WHERE action = 'role_change' AND data->>'from' = 'admin' AND data->>'changedBy' = entity_id::text`);
+      const morning = await seedUser('kamchatka.morning@example.com', 'tourist', ['tourist']);
+      await audit(morning.id, 'role_change', { role: 'tourist', from: 'admin', changedBy: morning.id, sessions_revoked: 2 }, '2026-11-30T21:30:00Z');
+      await pool.query(m1530);
+      expect((await pool.query<{ role: string }>('SELECT role FROM users WHERE id = $1', [morning.id])).rows[0]?.role).toBe('tourist');
+      await pool.query(m1535);
+      const row = await pool.query<{ role: string; preferences: { roles: string[] } }>('SELECT role, preferences FROM users WHERE id = $1', [morning.id]);
+      expect(row.rows[0]).toMatchObject({ role: 'admin', preferences: { roles: ['admin', 'tourist'] } });
+      const log = await pool.query<{ data: Record<string, unknown> }>(
+        `SELECT data FROM audit_log WHERE entity_id = $1 AND data->>'changedBy' = 'migration 1535'`, [morning.id]);
+      expect(log.rows).toHaveLength(1);
+      await pool.query(m1535);
+      expect((await pool.query(`SELECT 1 FROM audit_log WHERE entity_id = $1 AND data->>'changedBy' = 'migration 1535'`, [morning.id])).rows).toHaveLength(1);
+    });
+
     it('миграция 1530: двое сняли админа с себя в окне — не возвращает никому', async () => {
       const { readFileSync } = await import('node:fs');
       const { join } = await import('node:path');
