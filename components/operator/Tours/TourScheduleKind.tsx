@@ -23,7 +23,9 @@ export type ScheduleKindValue = ScheduleKind | '';
 const OPTIONS: ReadonlyArray<{ value: ScheduleKindValue; title: string; hint: string }> = [
   { value: 'departures', title: 'Только в мои даты', hint: 'Туристы видят и выбирают только даты из расписания ниже.' },
   { value: 'any_day', title: 'В любой день сезона', hint: 'Туристы могут оставить заявку на любой день сезона. Даты ниже — исключения: закрыть день, ограничить места.' },
-  { value: '', title: 'Не указано', hint: 'Туристы видят «даты по запросу».' },
+  // Что видит турист у тура без расписания — правило acceptsAnyDate
+  // (lib/tours/request-window, слово владельца 02.12 «1»).
+  { value: '', title: 'Не указано', hint: 'Без расписания туристы оставляют заявку на дату внутри сезона, а если сезон не записан или прошёл — на любую дату. Места подтверждаете вы.' },
 ];
 
 export default function TourScheduleKind({ value, onChange, seasonStart, seasonEnd }: {
