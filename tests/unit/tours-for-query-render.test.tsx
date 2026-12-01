@@ -64,6 +64,8 @@ describe('ToursForQuery', () => {
     expect(container.textContent).toContain('Показано 9 из 20 туров — остальные в каталоге.');
     expect(getByText(TOURS_FOR_QUERY_ORDER_NOTE).textContent).toMatch(/Место в списке не продаётся\.$/);
     expect(TOURS_FOR_QUERY_ORDER_NOTE).toMatch(/совпавшие названием/);
+    // #3988: выдача каталога внутри ступени идёт кругом компаний.
+    expect(TOURS_FOR_QUERY_ORDER_NOTE).toMatch(/компании идут по очереди, по одному туру/);
     // Подпись — до списка туров, а не после.
     const note = container.querySelector('[data-tours-for-query-note]')!;
     const list = container.querySelector('ul')!;

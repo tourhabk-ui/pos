@@ -13,7 +13,7 @@ import {
   X, ChevronDown, Mountain, ArrowRight, Send,
 } from 'lucide-react';
 import type { CatalogSummary } from '@/lib/search/tour-search';
-import { OFFER_ORDER_NOTE, SORT_CHOICE_NOTE_RU } from '@/lib/tours/offer-order';
+import { OFFER_ORDER_NOTE_TURNS, SORT_CHOICE_NOTE_RU } from '@/lib/tours/offer-order';
 import { activityIcon, iconSpeaksInRow } from '@/lib/tours/activity-icons';
 import {
   catalogAvailability, isInSeason, AVAILABILITY_LABEL, type CatalogAvailability,
@@ -1073,7 +1073,8 @@ export default function MarketplaceClient({
               Как устроен порядок <span aria-hidden>ⓘ</span>
             </summary>
             <div className="mt-1 space-y-1">
-              <p>{OFFER_ORDER_NOTE.ru}</p>
+              {/* Каталог идёт кругом компаний (#3988) — подпись называет круг. */}
+              <p>{OFFER_ORDER_NOTE_TURNS.ru}</p>
               <p>{SORT_CHOICE_NOTE_RU}</p>
             </div>
           </details>
