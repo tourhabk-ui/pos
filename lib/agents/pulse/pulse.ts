@@ -4,7 +4,14 @@
  *
  * Это первый шаг петли самоулучшения, её «глаза»: Ведар сам собирает уже
  * существующие сигналы в одну таблицу из семи строк. Ничего не меняет на сайте,
- * не зовёт модель, не пишет в базу и никому ничего не отправляет.
+ * не зовёт модель и никому ничего не отправляет. Чтение блока в базу не пишет.
+ *
+ * Этап 2.1 — память и приговор: раз в камчатские сутки отдельный роут
+ * (`/api/cron/vedar-pulse-snapshot`) пишет одну строку журнала прогонов
+ * с числами строк (`pulse-memory.ts`, `pulse-write.ts`). Блок сравнивает живое
+ * число со снимком за семь дней до сегодня и выносит приговор одного из
+ * четырёх исходов (`verdict.ts`). Какие строки судятся и по какому правилу —
+ * `PULSE_JUDGE` ниже.
  *
  * Только числа. Ни текстов туристов, ни сообщений ошибок, ни адресов, ни
  * названий туров и компаний, ни имён и хэшей посетителей — ни в ответе, ни в
@@ -22,6 +29,8 @@
 
 import { CRON_REGISTRY } from '@/lib/agents/cron-registry';
 import { findFruitlessCrons, FRUITLESS_RUNS_THRESHOLD, type CronOutcomeRow } from '@/lib/agents/cron-fruitless';
+import { findFailingCrons } from '@/lib/agents/cron-failing';
+import type { AbsentWhy, VerdictOutcome, VerdictReason, VerdictRule } from '@/lib/agents/pulse/verdict';
 import { SKIP_REASON_LABELS } from '@/lib/agents/scout-skip-reasons';
 import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
 
@@ -49,7 +58,33 @@ export interface PulseValue {
   change?: { prev: number; pct: number | null };
   /** Только fruitless_agents: ключ реестра и причина подписью. */
   keys?: Array<{ key: string; reason: string }>;
+  /**
+   * Парное число-сторож для приговора (`PULSE_JUDGE`): у kuzmich — исходов,
+   * у client_errors — просмотров людей (из строки traffic), у park_status —
+   * вариантов всего, у tour_seasons — туров на витрине, у fruitless_agents —
+   * агентов с серией отказов. Нет поля — строка не судится; null — пара не
+   * прочитана (это не ноль).
+   */
+  guard?: number | null;
 }
+
+/** Число строки семь дней назад и приговор переходу. */
+export interface PulsePast {
+  /** День снимка, YYYY-MM-DD по Камчатке (сегодня минус 7). */
+  date: string;
+  /** Числа из снимка; null — записи нет (`missing` называет почему). */
+  value: { primary: number; guard: number | null } | null;
+  missing: AbsentWhy | null;
+  /** Код отказа источника в тот раз (SQLSTATE, `no_rows`, `compute_error`). */
+  code: string | null;
+  /** null — строка не судится (`PULSE_JUDGE`), причина — там же. */
+  verdict: { outcome: VerdictOutcome; reason: VerdictReason; events: number | null } | null;
+}
+
+/** Состояние памяти «Пульса» под таблицей. */
+export type PulseMemoryInfo =
+  | { state: 'read'; past_date: string; first_date: string | null; last_snapshot_at: string | null }
+  | { state: 'failed'; past_date: string; code: string };
 
 export interface PulseSignal {
   key: PulseKey;
@@ -60,6 +95,8 @@ export interface PulseSignal {
   writer_agent: string | null;
   /** null — «нет данных»: источник не прочитан или перепись без входа. */
   value: PulseValue | null;
+  /** Колонка «7 дней назад»; нет поля — память ещё не приложена. */
+  past?: PulsePast;
 }
 
 /** Отказ источника: SQLSTATE, `no_rows` или `compute_error`. Текста ошибки нет. */
@@ -308,16 +345,20 @@ export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons'>, P
         { label: 'оценка ниже 6', value: count(r, 'low_7') },
       ],
       change: changeOf(primary, prev),
+      guard: count(r, 'outcomes_7'),
     };
   },
   client_errors: (rows) => {
     const r = onlyRow(rows);
+    // Пара — просмотры людей из строки traffic: её подставляет чтение после
+    // всех источников (`withTrafficGuard`). Здесь — «пока не прочитана».
     return {
       primary: count(r, 'new_fingerprints_7'),
       parts: [
         { label: 'событий', value: count(r, 'events_7') },
         { label: 'разных отпечатков', value: count(r, 'fingerprints_7') },
       ],
+      guard: null,
     };
   },
   partner_sites: (rows) => {
@@ -345,6 +386,7 @@ export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons'>, P
         { label: 'вариантов всего', value: total },
         { label: 'закрыт среди свежих', value: count(r, 'closed_fresh') },
       ],
+      guard: total,
     };
   },
   traffic: (rows) => {
@@ -367,10 +409,15 @@ export const PULSE_PARSERS: Readonly<Record<Exclude<PulseKey, 'tour_seasons'>, P
       return { agent_id: r.agent_id, status: r.status, ended_at: r.ended_at, skip_reason: skip ?? null };
     });
     const found = findFruitlessCrons(CRON_REGISTRY, history, nowMs);
+    // Пара: агенты, у которых все последние прогоны — отказ. Сторож бесплодных
+    // серии из одних отказов пропускает (cron-fruitless), и без пары агент,
+    // перешедший из «без дела» в «падает», выглядел бы улучшением.
+    const failing = findFailingCrons(CRON_REGISTRY, history).length;
     return {
       primary: found.length,
-      parts: [],
+      parts: [{ label: 'падают подряд', value: failing }],
       keys: found.map((c) => ({ key: c.key, reason: skipReasonLabel(c.dominantReason) })),
+      guard: failing,
     };
   },
 });
@@ -387,7 +434,38 @@ export function seasonValue(census: { tours_total: number; accepts_any_date_tota
     throw new Error('перепись сезонов вернула не числа');
   }
   if (total === 0) return null;
-  return { primary: anyDate, parts: [{ label: 'туров на витрине', value: total }] };
+  return { primary: anyDate, parts: [{ label: 'туров на витрине', value: total }], guard: total };
+}
+
+/** Как судится строка. Тип `Record` не даст завести новый ключ без решения о приговоре. */
+export type PulseJudgeSpec =
+  | { judged: true; rule: VerdictRule; kLabel: string; guardLabel: string }
+  | { judged: false; reason: string };
+
+export const PULSE_JUDGE: Readonly<Record<PulseKey, PulseJudgeSpec>> = Object.freeze({
+  kuzmich: { judged: true, rule: { measure: 'events' }, kLabel: 'отказов и без опоры', guardLabel: 'исходов' },
+  client_errors: { judged: true, rule: { measure: 'events' }, kLabel: 'новых ошибок', guardLabel: 'просмотров людей' },
+  partner_sites: { judged: false, reason: '«изменился» — не беда и не успех' },
+  park_status: {
+    judged: true, rule: { measure: 'census', guard: 'not_less' }, kLabel: 'не проверено', guardLabel: 'вариантов всего',
+  },
+  tour_seasons: {
+    judged: true, rule: { measure: 'census', guard: 'not_less' }, kLabel: 'на любую дату', guardLabel: 'туров на витрине',
+  },
+  traffic: { judged: false, reason: 'служит парой; рост в сезон — не польза правки' },
+  fruitless_agents: {
+    judged: true, rule: { measure: 'census', guard: 'not_more' }, kLabel: 'без дела', guardLabel: 'падают подряд',
+  },
+});
+
+/**
+ * Пара строки client_errors — просмотры людей из строки traffic. Строка traffic
+ * не прочитана — пара null («не прочитана»), а не ноль.
+ */
+export function withTrafficGuard(signals: readonly PulseSignal[]): PulseSignal[] {
+  const views = signals.find((s) => s.key === 'traffic')?.value?.primary ?? null;
+  return signals.map((s) =>
+    s.key === 'client_errors' && s.value ? { ...s, value: { ...s.value, guard: views } } : s);
 }
 
 /** Причина пропуска подписью; нет подписи — сам код; null — не записана. */
@@ -434,6 +512,24 @@ export function sortPulseSignals(signals: readonly PulseSignal[]): PulseSignal[]
 // ── Форматтеры (клиент) ────────────────────────────────────────────────────
 
 export const NO_DATA = 'нет данных';
+
+/** Числа за тот день нет в памяти — отдельное слово: это не «источник не прочитан». */
+export const NO_RECORD = 'записи нет';
+
+/** Почему у прошлой стороны нет числа — словами. */
+export function pastMissingWords(why: AbsentWhy, code: string | null): string {
+  if (why === 'memory_young') return 'памяти меньше недели';
+  if (why === 'row_new') return 'строки тогда ещё не было';
+  if (why === 'no_snapshot') return 'снимка за тот день нет';
+  if (why === 'memory_unread') return 'память не прочитана';
+  return code ? `тогда ${failureWords(code)}` : 'тогда не прочитан';
+}
+
+/** «ДД.ММ» из YYYY-MM-DD; не дата — как есть. */
+export function shortDate(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  return m ? `${m[3]}.${m[2]}` : date;
+}
 
 /** Главное число или честное «нет данных» — ноль не подменяет отсутствие источника. */
 export function formatPulseValue(value: PulseValue | null): string {
@@ -488,13 +584,37 @@ export interface PulseResponseBody {
   code?: string;
   unavailable?: PulseFailure[];
   signals?: PulseSignal[];
+  memory?: unknown;
 }
 
 /** Что рисует блок по ответу роута. */
 export type PulseView =
   | { kind: 'loading' }
-  | { kind: 'down'; code: string | null; signals: PulseSignal[]; unavailable: PulseFailure[]; measured_at: string | null }
-  | { kind: 'ok'; signals: PulseSignal[]; unavailable: PulseFailure[]; measured_at: string | null };
+  | {
+      kind: 'down'; code: string | null; signals: PulseSignal[]; unavailable: PulseFailure[];
+      measured_at: string | null; memory: PulseMemoryInfo | null;
+    }
+  | {
+      kind: 'ok'; signals: PulseSignal[]; unavailable: PulseFailure[];
+      measured_at: string | null; memory: PulseMemoryInfo | null;
+    };
+
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** Память из ответа роута — проверками типов; не разобралась — null (подписи нет). */
+export function memoryOf(raw: unknown): PulseMemoryInfo | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const m = raw as Record<string, unknown>;
+  if (!isDate(m.past_date)) return null;
+  if (m.state === 'failed' && typeof m.code === 'string') {
+    return { state: 'failed', past_date: m.past_date, code: m.code };
+  }
+  if (m.state !== 'read') return null;
+  const first = m.first_date === null || isDate(m.first_date) ? m.first_date : undefined;
+  const last = m.last_snapshot_at === null || typeof m.last_snapshot_at === 'string' ? m.last_snapshot_at : undefined;
+  if (first === undefined || last === undefined) return null;
+  return { state: 'read', past_date: m.past_date, first_date: first, last_snapshot_at: last };
+}
 
 /**
  * «Пульс недоступен» — и при ответе не-200 (нет соединения, транзакции), и при
@@ -504,11 +624,15 @@ export function pulseViewOf(status: number, body: PulseResponseBody | null): Pul
   const signals = Array.isArray(body?.signals) ? body!.signals : [];
   const unavailable = Array.isArray(body?.unavailable) ? body!.unavailable : [];
   const measured_at = typeof body?.measured_at === 'string' ? body!.measured_at : null;
+  const memory = memoryOf(body?.memory);
   if (status !== 200 || body?.success !== true || signals.length === 0) {
-    return { kind: 'down', code: typeof body?.code === 'string' ? body!.code : `HTTP ${status}`, signals, unavailable, measured_at };
+    return {
+      kind: 'down', code: typeof body?.code === 'string' ? body!.code : `HTTP ${status}`,
+      signals, unavailable, measured_at, memory,
+    };
   }
   if (signals.every((s) => s.value === null)) {
-    return { kind: 'down', code: null, signals, unavailable, measured_at };
+    return { kind: 'down', code: null, signals, unavailable, measured_at, memory };
   }
-  return { kind: 'ok', signals, unavailable, measured_at };
+  return { kind: 'ok', signals, unavailable, measured_at, memory };
 }

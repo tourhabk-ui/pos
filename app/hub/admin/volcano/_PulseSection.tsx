@@ -8,27 +8,47 @@
  * панели (refreshToken), на сервере — кэш 10 минут. «Нет данных» выглядит
  * иначе, чем 0. Не прочитался пульс целиком — красная строка «Пульс
  * недоступен», а не тишина.
+ *
+ * Колонка «7 дней назад» (этап 2.1): число из суточного снимка и приговор
+ * одного из четырёх исходов. «Записи нет» — своё слово, не «нет данных» и
+ * не ноль.
  */
 
 import { useEffect, useState } from 'react';
 import { HeartPulse } from 'lucide-react';
 import {
   NO_DATA,
+  NO_RECORD,
+  PULSE_JUDGE,
   failureWords,
   formatChange,
   formatParts,
   formatPulseValue,
   formatSource,
+  pastMissingWords,
   pulseUrl,
   pulseViewOf,
+  shortDate,
   type PulseFailure,
+  type PulseMemoryInfo,
+  type PulsePast,
   type PulseResponseBody,
   type PulseSignal,
   type PulseView,
 } from '@/lib/agents/pulse/pulse';
+import { REASON_WORDS, VERDICT_WORDS, type VerdictOutcome } from '@/lib/agents/pulse/verdict';
 
 const SUBTITLE =
   'Только чтение: сигналы из существующих таблиц. Числа, без текстов и персональных данных. «Нет данных» — источник не прочитан, это не ноль.';
+const VERDICT_RULE =
+  '«Лучше» — только если число упало больше, чем даёт случай, и парное число не ухудшилось.';
+
+const VERDICT_CLASS: Record<VerdictOutcome, string> = {
+  better: 'border border-[var(--success)] text-[var(--success)]',
+  not_better: 'border border-[var(--border)] text-[var(--text-primary)]',
+  too_early: 'border border-dashed border-[var(--border)] text-[var(--text-muted)]',
+  cannot_check: 'border border-dashed border-[var(--border)] text-[var(--text-muted)]',
+};
 
 function measuredLabel(iso: string | null): string | null {
   if (!iso) return null;
@@ -69,12 +89,59 @@ function ValueCell({ signal, failure }: { signal: PulseSignal; failure: PulseFai
   );
 }
 
+/** Колонка «7 дней назад»: прошлое число, приговор, пара и причина. */
+function PastCell({ signal, past }: { signal: PulseSignal; past: PulsePast | undefined }) {
+  if (!past) return <div className="text-xs text-[var(--text-muted)]">—</div>;
+  const spec = PULSE_JUDGE[signal.key];
+  const nowGuard = signal.value?.guard;
+  return (
+    <div>
+      <span className="text-xs text-[var(--text-muted)] sm:hidden">7 дней назад: </span>
+      {past.value ? (
+        <span className="text-base text-[var(--text-primary)]">{past.value.primary}</span>
+      ) : (
+        <span className="inline-block rounded border border-dashed border-[var(--border)] px-2 py-0.5 text-sm text-[var(--text-muted)]">
+          {NO_RECORD}
+        </span>
+      )}
+      {!past.value && past.missing && (
+        <div className="mt-1 text-xs text-[var(--text-muted)]">{pastMissingWords(past.missing, past.code)}</div>
+      )}
+      {spec.judged && past.verdict ? (
+        <div className="mt-1 space-y-0.5">
+          <span className={`ds-badge inline-block ${VERDICT_CLASS[past.verdict.outcome]}`}>
+            {VERDICT_WORDS[past.verdict.outcome]}
+          </span>
+          {past.value && past.value.guard !== null && typeof nowGuard === 'number' && (
+            <div className="text-xs text-[var(--text-secondary)]">
+              {spec.guardLabel}: было {past.value.guard} · сейчас {nowGuard}
+            </div>
+          )}
+          <div className="text-xs text-[var(--text-muted)]">{REASON_WORDS[past.verdict.reason]}</div>
+        </div>
+      ) : (
+        !spec.judged && <div className="mt-1 text-xs text-[var(--text-muted)]">без приговора: {spec.reason}</div>
+      )}
+    </div>
+  );
+}
+
+/** Подпись памяти под таблицей. */
+function memoryLine(memory: PulseMemoryInfo): string {
+  if (memory.state === 'failed') return `Память не прочитана (${memory.code}).`;
+  if (!memory.first_date) return 'Память пуста: снимков ещё нет.';
+  const last = measuredLabel(memory.last_snapshot_at);
+  return `Память с ${shortDate(memory.first_date)}${last ? ` · последний снимок ${last} (Камчатка)` : ''}.`;
+}
+
 /** Отрисовка по готовому состоянию — без запросов (её судит тест рендером). */
 export function PulseBlock({ view }: { view: PulseView }) {
   const signals = view.kind === 'loading' ? [] : view.signals;
   const unavailable = view.kind === 'loading' ? [] : view.unavailable;
   const failureOf = new Map(unavailable.map((u) => [u.source, u]));
   const measured = view.kind === 'loading' ? null : measuredLabel(view.measured_at);
+  const memory = view.kind === 'loading' ? null : view.memory;
+  const pastDate = memory?.past_date ?? signals.find((s) => s.past)?.past?.date ?? null;
 
   return (
     <section className="ds-card p-4 sm:p-5" aria-label="Пульс Ведара">
@@ -84,7 +151,7 @@ export function PulseBlock({ view }: { view: PulseView }) {
         </span>
         <div className="min-w-0">
           <h2 className="ds-h2 text-[var(--text-primary)]">Пульс Ведара</h2>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">{SUBTITLE}</p>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">{SUBTITLE} {VERDICT_RULE}</p>
           {measured && <p className="ds-label mt-1">Замер: {measured} (Камчатка)</p>}
         </div>
       </div>
@@ -94,23 +161,25 @@ export function PulseBlock({ view }: { view: PulseView }) {
       {view.kind === 'down' && (
         <p className="mb-3 text-sm text-[var(--danger)]" role="alert">
           {view.signals.length > 0
-            ? 'Пульс недоступен: ни один из семи источников не прочитан.'
+            ? `Пульс недоступен: ни один из источников (${view.signals.length}) не прочитан.`
             : `Пульс недоступен${view.code ? ` (${view.code})` : ''}.`}
         </p>
       )}
 
       {signals.length > 0 && (
         <div className="divide-y divide-[var(--border)] text-sm">
-          <div className="hidden gap-x-4 pb-2 text-xs text-[var(--text-muted)] sm:grid sm:grid-cols-[2fr_1.6fr_1.2fr_1.2fr]">
+          <div className="hidden gap-x-4 pb-2 text-xs text-[var(--text-muted)] sm:grid sm:grid-cols-[1.8fr_1.4fr_1.4fr_1.1fr_1.1fr]">
             <span>Сигнал</span>
             <span>Число</span>
+            <span>7 дней назад{pastDate ? ` (снимок за ${shortDate(pastDate)})` : ''}</span>
             <span>Окно</span>
             <span>Источник</span>
           </div>
           {signals.map((s) => (
-            <div key={s.key} className="grid grid-cols-1 gap-x-4 gap-y-1 py-3 sm:grid-cols-[2fr_1.6fr_1.2fr_1.2fr]">
+            <div key={s.key} className="grid grid-cols-1 gap-x-4 gap-y-1 py-3 sm:grid-cols-[1.8fr_1.4fr_1.4fr_1.1fr_1.1fr]">
               <div className="break-words text-[var(--text-primary)]">{s.label}</div>
               <ValueCell signal={s} failure={failureOf.get(s.key)} />
+              <PastCell signal={s} past={s.past} />
               <div className="break-words text-xs text-[var(--text-secondary)]">
                 <span className="sm:hidden">Окно: </span>{s.window}
               </div>
@@ -121,6 +190,8 @@ export function PulseBlock({ view }: { view: PulseView }) {
           ))}
         </div>
       )}
+
+      {memory && signals.length > 0 && <p className="ds-label mt-3">{memoryLine(memory)}</p>}
     </section>
   );
 }
@@ -145,6 +216,7 @@ export default function PulseSection({ refreshToken }: { refreshToken: number })
             signals: [],
             unavailable: [],
             measured_at: null,
+            memory: null,
           });
         }
       }

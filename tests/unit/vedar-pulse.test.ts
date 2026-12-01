@@ -11,6 +11,13 @@
  * fresh не чаще минуты; роут только админу, без текста ошибок БД; клиент не
  * тянет базу в бандл; порядок строк; блок рисует «Пульс недоступен».
  *
+ * Этап 2.1 (01.12): память и приговор. Восьмой запрос — снимок за «сегодня
+ * минус 7» по Камчатке; колонка «7 дней назад» с четырьмя исходами; «записи
+ * нет» — не «нет данных»; отказ памяти не трогает числа строк; круг
+ * «писатель → читатель» сохраняет числа. Сама функция приговора —
+ * tests/unit/pulse-verdict.test.ts, писатель и роут —
+ * tests/unit/vedar-pulse-snapshot.test.ts.
+ *
  * Поведение судится вызовом с подменённым клиентом пула и рендером блока.
  * Текст SQL и импорты читаются только там, где предмет проверки — сам текст
  * запроса и импорты (п. 7 и 11 задания).
@@ -48,6 +55,8 @@ import {
   KUZMICH_SQL,
   PARK_STATUS_SQL,
   PARTNER_SITES_SQL,
+  NO_RECORD,
+  PULSE_JUDGE,
   PULSE_PARSERS,
   PULSE_SOURCES,
   PULSE_STATEMENT_TIMEOUT_MS,
@@ -70,6 +79,8 @@ import {
   readVedarPulseCached,
   resetVedarPulseCache,
 } from '@/lib/agents/pulse/pulse-read';
+import { PULSE_MEMORY_SQL, pastSideOf, snapshotOf, withPast } from '@/lib/agents/pulse/pulse-memory';
+import { REASON_WORDS, VERDICT_WORDS, type AbsentWhy } from '@/lib/agents/pulse/verdict';
 import PulseSection, { PulseBlock } from '@/app/hub/admin/volcano/_PulseSection';
 import AgentsClient from '@/app/hub/admin/volcano/_AgentsClient';
 
@@ -131,15 +142,30 @@ const ROWS: Record<Exclude<PulseKey, 'tour_seasons'>, unknown[]> = {
   fruitless_agents: HISTORY,
 };
 
-type Override = Partial<Record<PulseKey, () => Promise<{ rows: unknown }>>>;
+type Override = Partial<Record<PulseKey | 'memory', () => Promise<{ rows: unknown }>>>;
 
-/** Подменённый Postgres: каждый запрос пульса — свой ответ; служебные команды проходят. */
+/** День снимка для NOW: 30.11 по Камчатке минус 7 — 23.11. */
+const PAST_DATE = '2026-11-23';
+/** Пустой журнал: агрегат без строк — одна строка из NULL. */
+const EMPTY_MEMORY = [{ first_date: null, last_at: null, past: null }];
+
+/**
+ * Подменённый Postgres: каждый запрос пульса — свой ответ; служебные команды
+ * проходят. Память отвечает только на ключ агента и день «тогда» по Камчатке:
+ * D−6, D−8 или дата по UTC — исключение, и тест это увидит.
+ */
 function fakeDb(over: Override = {}) {
-  queryImpl = async (sql: string) => {
+  queryImpl = async (sql: string, params?: unknown[]) => {
     for (const [key, text] of Object.entries(SQL_BY_KEY) as Array<[keyof typeof SQL_BY_KEY, string]>) {
       if (sql === text) return over[key] ? over[key]!() : { rows: ROWS[key] };
     }
     if (sql === TOUR_SEASON_CENSUS_SQL) return over.tour_seasons ? over.tour_seasons() : { rows: CENSUS_ROWS };
+    if (sql === PULSE_MEMORY_SQL) {
+      if (JSON.stringify(params) !== JSON.stringify(['vedar-pulse', PAST_DATE])) {
+        throw new Error(`память спрошена не о том дне: ${JSON.stringify(params)}`);
+      }
+      return over.memory ? over.memory() : { rows: EMPTY_MEMORY };
+    }
     return { rows: [] };
   };
 }
@@ -174,21 +200,26 @@ describe('все источники прочитаны', () => {
         { label: 'без опоры', value: 5 }, { label: 'оценка ниже 6', value: 6 },
       ],
       change: { prev: 4, pct: 100 },
+      guard: 40,
     });
+    // Пара ошибок браузера — просмотры людей из строки traffic, а не события ошибок.
     expect(s.client_errors.value).toEqual({
-      primary: 4, parts: [{ label: 'событий', value: 31 }, { label: 'разных отпечатков', value: 9 }],
+      primary: 4, parts: [{ label: 'событий', value: 31 }, { label: 'разных отпечатков', value: 9 }], guard: 112,
     });
     expect(s.partner_sites.value?.primary).toBe(6);
     expect(s.partner_sites.value?.parts.map((p) => p.value)).toEqual([2, 1, 3]);
     expect(s.park_status.value).toEqual({
-      primary: 7, parts: [{ label: 'вариантов всего', value: 40 }, { label: 'закрыт среди свежих', value: 12 }],
+      primary: 7, parts: [{ label: 'вариантов всего', value: 40 }, { label: 'закрыт среди свежих', value: 12 }], guard: 40,
     });
     // Перепись сезонов — та же, что у переписи-крона, на тех же строках.
     const census = buildSeasonCensus(CENSUS_ROWS, '2026-11-30');
     expect(census.accepts_any_date_total).toBe(2);
-    expect(s.tour_seasons.value).toEqual({ primary: 2, parts: [{ label: 'туров на витрине', value: 4 }] });
+    expect(s.tour_seasons.value).toEqual({ primary: 2, parts: [{ label: 'туров на витрине', value: 4 }], guard: 4 });
     expect(s.traffic.value).toEqual({ primary: 112, parts: [], change: { prev: 100, pct: 12 } });
     expect(s.fruitless_agents.value?.primary).toBe(1);
+    // Ни у одного агента все последние прогоны не отказ: серия STUCK — partial.
+    expect(s.fruitless_agents.value?.parts).toEqual([{ label: 'падают подряд', value: 0 }]);
+    expect(s.fruitless_agents.value?.guard).toBe(0);
 
     expect(Object.fromEntries(r.signals.map((x) => [x.key, x.writer_agent]))).toEqual({
       kuzmich: null, client_errors: null, partner_sites: 'partner-site-watch', park_status: 'park-route-status',
@@ -348,7 +379,9 @@ describe('транзакция', () => {
     expect(PULSE_STATEMENT_TIMEOUT_MS).toBe(3_000);
     const firstSource = calls.findIndex((c) => Object.values(SQL_BY_KEY).includes(c) || c === TOUR_SEASON_CENSUS_SQL);
     expect(firstSource).toBeGreaterThan(1);
-    expect(calls.filter((c) => c === 'SAVEPOINT vedar_pulse_source')).toHaveLength(7);
+    // Семь источников и память — восемь точек сохранения; память — последней, до COMMIT.
+    expect(calls.filter((c) => c === 'SAVEPOINT vedar_pulse_source')).toHaveLength(PULSE_SOURCES.length + 1);
+    expect(calls.indexOf(PULSE_MEMORY_SQL)).toBeLessThan(calls.indexOf('COMMIT'));
     expect(calls.at(-1)).toBe('COMMIT');
     expect(release).toHaveBeenCalledTimes(1);
     expect(poolQuery).not.toHaveBeenCalled();
@@ -523,8 +556,8 @@ describe('SQL: только агрегаты, никакой записи и т�
     expect(FRUITLESS_SQL).not.toMatch(/\bdetail\b|empty_reasons|SELECT\s+\*/i);
   });
 
-  it('ни один SQL пульса, включая перепись сезонов, ничего не пишет', () => {
-    for (const sql of [...Object.values(SQL_BY_KEY), TOUR_SEASON_CENSUS_SQL]) {
+  it('ни один SQL пульса, включая перепись сезонов и память, ничего не пишет', () => {
+    for (const sql of [...Object.values(SQL_BY_KEY), TOUR_SEASON_CENSUS_SQL, PULSE_MEMORY_SQL]) {
       expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|TRUNCATE)\b/i);
     }
   });
@@ -532,9 +565,15 @@ describe('SQL: только агрегаты, никакой записи и т�
   it('в ответе нет туров, названий и ПД: только разрешённые строковые поля', async () => {
     requireAdmin.mockResolvedValue({ userId: 'admin-1', role: 'admin' } as never);
     const { GET } = await import('@/app/api/admin/agents/pulse/route');
-    const json = await (await GET(new NextRequest('http://x/api/admin/agents/pulse'))).json() as {
-      signals: PulseSignal[];
-    };
+    // Роут читает «сейчас» сам: часы ставятся на NOW, чтобы память спросили о 23.11.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    let json: { signals: PulseSignal[] };
+    try {
+      json = await (await GET(new NextRequest('http://x/api/admin/agents/pulse'))).json() as { signals: PulseSignal[] };
+    } finally {
+      vi.useRealTimers();
+    }
     const FORBIDDEN_KEYS = new Set(['title', 'partner', 'partner_name', 'accepts_any_date', 'duration_label_changed', 'url', 'text', 'detail']);
     const strings: string[] = [];
     const walk = (v: unknown, path: string) => {
@@ -550,18 +589,39 @@ describe('SQL: только агрегаты, никакой записи и т�
     };
     const tourSignal = json.signals.find((s) => s.key === 'tour_seasons')!;
     walk(tourSignal, 's');
-    expect([...new Set(strings)].sort()).toEqual(['s.key', 's.label', 's.source_table', 's.value.parts[].label', 's.window']);
+    // Колонка «7 дней назад»: только дата, коды причин и слова-исходы из словарей.
+    const PAST = ['s.past.date', 's.past.missing', 's.past.verdict.outcome', 's.past.verdict.reason'];
+    expect([...new Set(strings)].sort()).toEqual(
+      ['s.key', 's.label', 's.source_table', 's.value.parts[].label', 's.window', ...PAST].sort());
     expect(tourSignal.writer_agent).toBeNull();
     expect(JSON.stringify(json)).not.toMatch(/Тур [ABCD]|Компания B/);
 
     strings.length = 0;
     walk(json.signals.find((s) => s.key === 'fruitless_agents'), 's');
-    expect([...new Set(strings)].sort()).toEqual(['s.key', 's.label', 's.source_table', 's.value.keys[].key', 's.value.keys[].reason', 's.window']);
+    expect([...new Set(strings)].sort()).toEqual(
+      ['s.key', 's.label', 's.source_table', 's.value.keys[].key', 's.value.keys[].reason', 's.value.parts[].label', 's.window', ...PAST].sort());
 
     strings.length = 0;
     for (const s of json.signals) walk(s, 's');
-    const ALLOWED = ['s.key', 's.label', 's.window', 's.source_table', 's.writer_agent', 's.value.parts[].label', 's.value.keys[].key', 's.value.keys[].reason'];
+    const ALLOWED = [
+      's.key', 's.label', 's.window', 's.source_table', 's.writer_agent', 's.value.parts[].label', 's.value.keys[].key',
+      's.value.keys[].reason', 's.past.date', 's.past.missing', 's.past.code', 's.past.verdict.outcome', 's.past.verdict.reason',
+    ];
     expect([...new Set(strings)].filter((p) => !ALLOWED.includes(p))).toEqual([]);
+    // Строки колонки — значения из объединений типов, а не свободный текст.
+    const MISSING: AbsentWhy[] = ['memory_young', 'row_new', 'no_snapshot', 'not_read', 'memory_unread'];
+    for (const s of json.signals) {
+      expect(s.past?.date).toBe(PAST_DATE);
+      if (s.past?.missing) expect(MISSING).toContain(s.past.missing);
+      if (s.past?.verdict) {
+        expect(Object.keys(VERDICT_WORDS)).toContain(s.past.verdict.outcome);
+        expect(Object.keys(REASON_WORDS)).toContain(s.past.verdict.reason);
+      }
+    }
+    // Память: состояние, даты и время — больше ничего.
+    strings.length = 0;
+    walk((json as unknown as { memory: unknown }).memory, 'm');
+    expect([...new Set(strings)].filter((p) => !['m.state', 'm.past_date', 'm.first_date', 'm.last_snapshot_at', 'm.code'].includes(p))).toEqual([]);
   });
 });
 
@@ -573,6 +633,18 @@ describe('агенты, которые идут и не доводят дело'
     expect(v.keys).toEqual([{ key: STUCK.key, reason: SKIP_REASON_LABELS.no_rss_items }]);
     expect(v.keys?.map((k) => k.key)).not.toContain(RECOVERED.key);
     expect(v.primary).toBe(1);
+  });
+
+  it('пара строки — агенты, у которых все последние прогоны отказ: «падают подряд»', () => {
+    const failingAgent = AGENTS.find((e) => e.agentId !== STUCK.agentId && e.agentId !== RECOVERED.agentId)!;
+    const v = PULSE_PARSERS.fruitless_agents([
+      ...HISTORY,
+      ...[0, 1, 2].map((i) => ({ agent_id: failingAgent.agentId, status: 'failed', ended_at: at(i), skip_reason: null })),
+    ], NOW) as PulseValue;
+    // Серия из одних отказов сторожу бесплодных не видна — её видит пара.
+    expect(v.primary).toBe(1);
+    expect(v.parts).toEqual([{ label: 'падают подряд', value: 1 }]);
+    expect(v.guard).toBe(1);
   });
 
   it('причина без подписи — сам код; не записана — «причина не записана»', () => {
@@ -609,7 +681,7 @@ describe('GET /api/admin/agents/pulse', () => {
     expect(res.status).toBe(200);
     expect(json.success).toBe(true);
     expect(json.cached).toBe(false);
-    expect(json.signals).toHaveLength(7);
+    expect(json.signals).toHaveLength(PULSE_SOURCES.length);
     expect(typeof json.measured_at).toBe('string');
     expect(json.signals).toEqual(sortPulseSignals(json.signals));
   });
@@ -673,14 +745,19 @@ describe('клиент не тянет базу', () => {
   const runtimeImports = (file: string) =>
     [...SRC(file).matchAll(/^\s*(?:import|export)\s+(?!type\b)[^;]*?from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)|\brequire\(\s*['"]([^'"]+)['"]\s*\)/gm)]
       .map((m) => resolveImport(file, m[1] ?? m[2] ?? m[3] ?? m[4]));
-  const BANNED = ['lib/db-pool', 'lib/database', 'lib/agents/pulse/pulse-read', 'lib/tours/season-census', 'lib/seat-requests/core'];
+  const BANNED = [
+    'lib/db-pool', 'lib/database', 'lib/agents/pulse/pulse-read', 'lib/tours/season-census', 'lib/seat-requests/core',
+    'lib/agents/pulse/pulse-write', 'lib/agents/pulse/pulse-memory',
+  ];
 
-  it('блок и чистый модуль не импортируют пул, чтение и серверные переписи (кроме import type)', () => {
+  it('блок, чистый модуль и приговор не импортируют пул, чтение, память и серверные переписи (кроме import type)', () => {
     for (const file of ['app/hub/admin/volcano/_PulseSection.tsx', 'lib/agents/pulse/pulse.ts']) {
       const imports = runtimeImports(file);
       expect(imports.length, file).toBeGreaterThan(0);
       for (const banned of BANNED) expect(imports, `${file} → ${banned}`).not.toContain(banned);
     }
+    // Приговор без импортов вовсе: его позовёт и этап 5, на любом слое.
+    expect(runtimeImports('lib/agents/pulse/verdict.ts')).toEqual([]);
     expect(SRC('app/hub/admin/volcano/_PulseSection.tsx').startsWith("'use client'")).toBe(true);
   });
 
@@ -797,6 +874,167 @@ describe('блок «Пульс Ведара»', () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('Пульс недоступен');
     expect(html.match(/нет данных/g)?.length).toBe(7);
+  });
+});
+
+// ── Этап 2.1: память и приговор ───────────────────────────────────────────
+
+describe('PULSE_JUDGE: какие строки судятся', () => {
+  it('ровно пять судимых строк; у несудимых названа причина', () => {
+    const judged = KEYS.filter((k) => PULSE_JUDGE[k].judged);
+    expect(judged.sort()).toEqual(['client_errors', 'fruitless_agents', 'kuzmich', 'park_status', 'tour_seasons']);
+    for (const k of KEYS) {
+      const spec = PULSE_JUDGE[k];
+      if (!spec.judged) expect(spec.reason.trim().length, k).toBeGreaterThan(0);
+      else expect(spec.guardLabel.trim().length, k).toBeGreaterThan(0);
+    }
+  });
+
+  it('у каждой судимой строки пара — число на тех же строках, что читает Пульс', async () => {
+    const s = byKey((await readVedarPulse(NOW)).signals);
+    for (const k of KEYS.filter((x) => PULSE_JUDGE[x].judged)) {
+      expect(typeof s[k].value?.guard, k).toBe('number');
+    }
+  });
+});
+
+/** Снимок за 23.11 в форме журнала: строки tour_seasons в нём ещё не было. */
+const SNAPSHOT_23 = {
+  v: 1,
+  pulse_date: PAST_DATE,
+  measured_at: '2026-11-22T13:05:00.000Z',
+  signals: {
+    kuzmich: { primary: 20, guard: 40 },
+    client_errors: { primary: 9, guard: 100 },
+    partner_sites: { primary: 3, guard: null },
+    park_status: { primary: 9, guard: 41 },
+    traffic: { primary: 90, guard: null },
+    fruitless_agents: { code: '57014' },
+  },
+};
+const memoryRows = (over: Partial<{ first_date: string | null; last_at: unknown; past: unknown }> = {}) =>
+  async () => ({ rows: [{ first_date: '2026-11-20', last_at: new Date('2026-11-29T13:05:00Z'), past: SNAPSHOT_23, ...over }] });
+
+describe('колонка «7 дней назад»: живое число против снимка за 23.11', () => {
+  const render = (body: unknown) =>
+    renderToStaticMarkup(createElement(PulseBlock, { view: pulseViewOf(200, body as never) }));
+
+  it('четыре исхода на одном чтении; пара client_errors — просмотры, а не события ошибок', async () => {
+    fakeDb({ memory: memoryRows() });
+    const r = await readVedarPulse(NOW);
+    const s = byKey(r.signals);
+    const v = (k: PulseKey) => s[k].past?.verdict;
+    // 20 из 40 → 8 из 40: падение больше случая (P = 0,018).
+    expect(v('kuzmich')).toEqual({ outcome: 'better', reason: 'down_not_chance', events: 28 });
+    // 9 при 100 просмотрах → 4 при 112: в пределах случая (P = 0,094). С парой из
+    // событий ошибок (31 < 100) вышло бы «не лучше».
+    expect(v('client_errors')).toEqual({ outcome: 'too_early', reason: 'within_chance', events: 13 });
+    // Непроверенных меньше, но и вариантов меньше: 41 → 40.
+    expect(v('park_status')).toMatchObject({ outcome: 'not_better', reason: 'guard_worse' });
+    expect(v('tour_seasons')).toMatchObject({ outcome: 'too_early', reason: 'row_new' });
+    expect(v('fruitless_agents')).toMatchObject({ outcome: 'cannot_check', reason: 'then_unread' });
+    expect(s.fruitless_agents.past).toMatchObject({ value: null, missing: 'not_read', code: '57014' });
+    // Несудимые строки: прошлое число есть, приговора нет.
+    expect(s.partner_sites.past).toMatchObject({ value: { primary: 3, guard: null }, verdict: null });
+    expect(s.traffic.past).toMatchObject({ value: { primary: 90, guard: null }, verdict: null });
+    expect(r.memory).toEqual({
+      state: 'read', past_date: PAST_DATE, first_date: '2026-11-20', last_snapshot_at: '2026-11-29T13:05:00.000Z',
+    });
+
+    const html = render({ success: true, ...r });
+    expect(html).toContain('7 дней назад (снимок за 23.11)');
+    expect(html).toMatch(/>20</);
+    for (const word of ['лучше', 'не лучше', 'судить рано', 'не смог проверить']) expect(html).toContain(`>${word}<`);
+    expect(html).toContain('исходов: было 40 · сейчас 40');
+    expect(html).toContain('просмотров людей: было 100 · сейчас 112');
+    expect(html).toContain(REASON_WORDS.guard_worse);
+    expect(html).toContain('без приговора: «изменился» — не беда и не успех');
+    expect(html).toContain('Память с 20.11 · последний снимок');
+    expect(html).toContain('«Лучше» — только если число упало больше, чем даёт случай, и парное число не ухудшилось.');
+  });
+
+  it('память моложе недели и пустая — «судить рано»; старше недели без снимка — «не смог проверить»', async () => {
+    const judgedVerdicts = (r: Awaited<ReturnType<typeof readVedarPulse>>) =>
+      r.signals.filter((x) => PULSE_JUDGE[x.key].judged).map((x) => x.past?.verdict);
+    fakeDb({ memory: memoryRows({ first_date: '2026-11-25', past: null }) });
+    for (const v of judgedVerdicts(await readVedarPulse(NOW))) expect(v).toMatchObject({ outcome: 'too_early', reason: 'memory_young' });
+    fakeDb({ memory: async () => ({ rows: EMPTY_MEMORY }) });
+    const empty = await readVedarPulse(NOW);
+    for (const v of judgedVerdicts(empty)) expect(v).toMatchObject({ outcome: 'too_early', reason: 'memory_young' });
+    expect(render({ success: true, ...empty })).toContain('Память пуста: снимков ещё нет.');
+    fakeDb({ memory: memoryRows({ first_date: '2026-11-01', past: null }) });
+    for (const v of judgedVerdicts(await readVedarPulse(NOW))) expect(v).toMatchObject({ outcome: 'cannot_check', reason: 'no_snapshot' });
+  });
+
+  it('первый снимок ровно в день «тогда» — память не «моложе недели»', async () => {
+    fakeDb({ memory: memoryRows({ first_date: PAST_DATE }) });
+    expect(byKey((await readVedarPulse(NOW)).signals).kuzmich.past?.verdict?.outcome).toBe('better');
+  });
+
+  it('отказ памяти (42P01): числа строк те же, unavailable не изменился, подпись под таблицей', async () => {
+    const plain = await readVedarPulse(NOW);
+    clientQuery.mockClear();
+    fakeDb({ memory: async () => { throw pgError('42P01'); } });
+    const r = await readVedarPulse(NOW);
+    expect(r.signals.map((x) => [x.key, x.value])).toEqual(plain.signals.map((x) => [x.key, x.value]));
+    expect(r.unavailable).toEqual(plain.unavailable);
+    const calls = sqlCalls();
+    expect(calls[calls.indexOf(PULSE_MEMORY_SQL) + 1]).toBe('ROLLBACK TO SAVEPOINT vedar_pulse_source');
+    expect(calls.at(-1)).toBe('COMMIT');
+    expect(r.memory).toEqual({ state: 'failed', past_date: PAST_DATE, code: '42P01' });
+    for (const x of r.signals.filter((y) => PULSE_JUDGE[y.key].judged)) {
+      expect(x.past?.verdict).toMatchObject({ outcome: 'cannot_check', reason: 'memory_unread' });
+    }
+    const html = render({ success: true, ...r });
+    expect(html).toContain('Память не прочитана (42P01).');
+    expect(html).not.toContain('role="alert"');
+  });
+
+  for (const [name, past] of [
+    ['версия 2', { ...SNAPSHOT_23, v: 2 }],
+    ['число строкой', { ...SNAPSHOT_23, signals: { ...SNAPSHOT_23.signals, kuzmich: { primary: '5', guard: 40 } } }],
+    ['отрицательное число', { ...SNAPSHOT_23, signals: { ...SNAPSHOT_23.signals, park_status: { primary: -1, guard: 41 } } }],
+  ] as const) {
+    it(`снимок не той формы (${name}) — «не смог проверить», а не ноль`, async () => {
+      fakeDb({ memory: memoryRows({ past }) });
+      const r = await readVedarPulse(NOW);
+      for (const x of r.signals.filter((y) => PULSE_JUDGE[y.key].judged)) {
+        expect(x.past).toMatchObject({ value: null, missing: 'not_read', code: 'compute_error' });
+        expect(x.past?.verdict).toMatchObject({ outcome: 'cannot_check', reason: 'then_unread' });
+      }
+    });
+  }
+
+  it('«нет данных» — по числу непрочитанных сейчас; «записи нет» — отдельно, по числу пустых прошлых', async () => {
+    fakeDb({ memory: memoryRows(), traffic: async () => { throw pgError('57014'); } });
+    const r = await readVedarPulse(NOW);
+    const html = render({ success: true, ...r });
+    expect(html.match(/нет данных/g)?.length).toBe(r.unavailable.length);
+    expect(r.unavailable).toHaveLength(1);
+    const emptyPast = r.signals.filter((x) => x.past && x.past.value === null).length;
+    expect(emptyPast).toBe(2);
+    expect(html.split(`>${NO_RECORD}<`).length - 1).toBe(emptyPast);
+    // Пара ошибок браузера не прочитана — «не смог проверить», а не ноль просмотров.
+    expect(byKey(r.signals).client_errors.past?.verdict).toMatchObject({ outcome: 'cannot_check', reason: 'guard_unread' });
+  });
+
+  it('круг «писатель → читатель»: снимок из чтения отдаёт те же числа каждой строки', async () => {
+    fakeDb({ park_status: async () => { throw pgError('57014'); } });
+    const read = await readVedarPulse(NOW);
+    const snap = JSON.parse(JSON.stringify(snapshotOf(read, PAST_DATE))) as unknown;
+    const memory = { state: 'read' as const, first_date: PAST_DATE, last_at: null, past: snap };
+    for (const x of read.signals) {
+      const back = pastSideOf(x.key, memory, PAST_DATE);
+      if (x.value) expect(back.value, x.key).toEqual({ primary: x.value.primary, guard: x.value.guard ?? null });
+      else expect(back.side, x.key).toMatchObject({ kind: 'absent', why: 'not_read', code: '57014' });
+    }
+    // В снимке — только числа и коды: ни подписей, ни частей, ни ключей агентов.
+    const text = JSON.stringify(snap);
+    for (const s of PULSE_SOURCES) expect(text).not.toContain(s.label);
+    expect(text).not.toContain(STUCK.key);
+    // withPast с тем же снимком: сравнение сам с собой — «не лучше» (не убыло) у переписей.
+    const self = withPast(read.signals, memory, NOW + 7 * 86_400_000);
+    expect(byKey(self).tour_seasons.past?.verdict).toMatchObject({ outcome: 'not_better', reason: 'not_down' });
   });
 });
 

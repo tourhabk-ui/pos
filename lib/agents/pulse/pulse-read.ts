@@ -12,6 +12,11 @@
  *  - результат кэшируется на сервере на 10 минут; «обновить» с fresh=1
  *    читает заново не чаще раза в минуту.
  *
+ * Восьмой запрос — память (этап 2.1, `pulse-memory.ts`): снимок за день
+ * «сегодня минус 7» из журнала прогонов, под той же точкой сохранения. Отказ
+ * памяти — подпись «Память не прочитана (код)» под таблицей и «не смог
+ * проверить» в колонке; числа строк те же, 500 нет.
+ *
  * Перепись сезонов туров читает названия туров и компаний с витрины. В сигнал
  * идут только два числа: строки переписи живут в одной функции и в кэш не
  * попадают.
@@ -27,20 +32,33 @@ import {
   seasonValue,
   signalOf,
   sortPulseSignals,
+  withTrafficGuard,
   type PulseFailure,
+  type PulseMemoryInfo,
   type PulseSignal,
   type PulseSourceSpec,
   type PulseValue,
 } from '@/lib/agents/pulse/pulse';
+import {
+  PULSE_AGENT_ID,
+  PULSE_MEMORY_SQL,
+  memoryInfoOf,
+  memoryReadOf,
+  pastDateOf,
+  withPast,
+  type PulseMemoryRead,
+} from '@/lib/agents/pulse/pulse-memory';
 
 export const PULSE_CACHE_TTL_MS = 10 * 60_000;
 export const PULSE_FRESH_MIN_MS = 60_000;
 
 export interface PulseReadResult {
-  /** Семь строк, уже в порядке показа. */
+  /** Семь строк, уже в порядке показа, с колонкой «7 дней назад». */
   signals: PulseSignal[];
   unavailable: PulseFailure[];
   measured_at: string;
+  /** Память: прочитана (с какого дня, последний снимок) или код отказа. */
+  memory: PulseMemoryInfo;
 }
 
 const SAVEPOINT = 'vedar_pulse_source';
@@ -89,6 +107,18 @@ async function readSeasons(client: PoolClient, nowMs: number): Promise<SourceOut
   return value === null ? { code: 'no_rows' } : { value };
 }
 
+/** Память под своей точкой сохранения: отказ — код, остальные строки целы. */
+async function readMemory(client: PoolClient, pastDate: string): Promise<PulseMemoryRead> {
+  const r = await isolated(client, PULSE_MEMORY_SQL, [PULSE_AGENT_ID, pastDate]);
+  if ('code' in r) return { state: 'failed', code: r.code };
+  try {
+    return memoryReadOf(r.rows);
+  } catch (err) {
+    console.error('[vedar-pulse] память не разобрана', err instanceof Error ? err.name : 'ошибка');
+    return { state: 'failed', code: 'compute_error' };
+  }
+}
+
 async function readSource(client: PoolClient, spec: PulseSourceSpec, nowMs: number): Promise<SourceOutcome> {
   if (spec.kind === 'season') return readSeasons(client, nowMs);
   const parse = PULSE_PARSERS[spec.key as keyof typeof PULSE_PARSERS];
@@ -123,12 +153,21 @@ export async function readVedarPulse(nowMs: number = Date.now()): Promise<PulseR
         unavailable.push({ source: spec.key, code: outcome.code });
       }
     }
+    const pastDate = pastDateOf(nowMs);
+    const memory = await readMemory(client, pastDate);
     await client.query('COMMIT');
 
     if (unavailable.length > 0) {
       console.error('[vedar-pulse] источники не прочитаны', unavailable.map((u) => `${u.source}:${u.code}`).join(', '));
     }
-    return { signals: sortPulseSignals(signals), unavailable, measured_at: new Date(nowMs).toISOString() };
+    if (memory.state === 'failed') console.error('[vedar-pulse] память не прочитана', memory.code);
+    const judged = withPast(withTrafficGuard(signals), memory, nowMs);
+    return {
+      signals: sortPulseSignals(judged),
+      unavailable,
+      measured_at: new Date(nowMs).toISOString(),
+      memory: memoryInfoOf(memory, pastDate),
+    };
   } catch (err) {
     fatal = err instanceof Error ? err : new Error(String(err));
     try {
