@@ -16,13 +16,11 @@ import { resolveMergedTarget } from '@/lib/places/aliases';
 import { JsonLd, BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
 import { stripTags } from '@/lib/html/text';
-// Словарь разделов — общий с контекстом Хранителя (lib/places/type-label.ts).
-import { PLACE_TYPE_LABEL } from '@/lib/places/type-label';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { loadPlaceDetail } from '@/lib/places/place-detail';
 import type { PlaceData } from '@/components/places/types';
-import { placeTitle, placeDescription } from '@/lib/seo/place-meta';
+import { placeTitle, placeDescription, placeEntityDescription, isPlaceServiceSnippet } from '@/lib/seo/place-meta';
 import { brandedTitle } from '@/lib/seo/title-fit';
 import { locationTypeLabelLower } from '@/lib/places/location-types';
 import { asProfileSource, mayStateAsFact } from '@/lib/safety/profile-source';
@@ -78,7 +76,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       hazardsRecorded: hazards.length > 0 && mayStateAsFact(asProfileSource(r.profile_source)),
       registrationRequired: r.registration_required === true,
       isOpen: typeof r.is_open === 'boolean' ? r.is_open : null,
-      essence: ((r.essence as string | null) || (r.description as string | null)) ?? null,
+      essence: placeTextForMeta(((r.essence as string | null) || (r.description as string | null)) ?? null),
       lat: r.lat != null ? Number(r.lat) : null,
       lng: r.lng != null ? Number(r.lng) : null,
       // Без очерка описание добирается блоком «Рядом» — тем же запросом.
@@ -156,8 +154,14 @@ async function toursToPlaceCount(placePk: string): Promise<number | null> {
 
 /** Очерк есть — «Рядом» в описание не идёт, и лишний запрос не нужен. */
 function hasEssenceText(r: Record<string, unknown>): boolean {
-  const text = ((r.essence as string | null) || (r.description as string | null)) ?? '';
-  return stripTags(text).trim().length >= 30;
+  return (placeTextForMeta(((r.essence as string | null) || (r.description as string | null)) ?? null)?.length ?? 0) >= 30;
+}
+
+/** Свой текст места для сниппета: пустой, снятый или служебный UI — не текст. */
+function placeTextForMeta(text: string | null): string | null {
+  const t = stripTags(text ?? '').replace(/\s+/g, ' ').trim();
+  if (!t || isPlaceServiceSnippet(t)) return null;
+  return t;
 }
 
 /**
@@ -272,7 +276,7 @@ export default async function PlaceDetailPage({ params }: Props) {
   try {
     const result = await query(
       `SELECT p.name, p.description, p.essence, p.location_type, p.lat, p.lng,
-              p.photo_url, p.images, p.ark_id, p.updated_at,
+              p.zone, p.best_season, p.photo_url, p.images, p.ark_id, p.updated_at,
               EXISTS(SELECT 1 FROM ai_route_images ai
                       WHERE ai.route_id = p.ark_id
                         AND ${shownPhotoSql('ai.model')}) AS has_real_photo,
@@ -300,8 +304,27 @@ export default async function PlaceDetailPage({ params }: Props) {
       // ссылки в никуда.
       const fullImgUrl = absoluteImage(ownPlacePhoto(
         r.has_real_photo ? `/api/images/route/${r.ark_id}` : null, r.photo_url, r.images));
-      const typeLabel = PLACE_TYPE_LABEL[r.location_type as string] ?? 'Место';
-      const desc = stripTags(((r.essence || r.description) as string | null) ?? '').slice(0, 300) || `${typeLabel} на Камчатке`;
+      // Описание в разметке — свой текст места, иначе тот же сниппет, что в
+      // meta: не «Тип на Камчатке» и не служебные фразы карточки (координата,
+      // предупреждения). Иначе поисковик берёт первые строки страницы.
+      const placeText = placeTextForMeta(((r.essence as string | null) || (r.description as string | null)) ?? null);
+      const desc = placeEntityDescription({
+        name: r.name as string,
+        typeLabel: locationTypeLabelLower(r.location_type as string | null),
+        zone: (r.zone as string | null) ?? null,
+        bestSeason: (r.best_season as string | null) ?? null,
+        altitudeM: r.altitude_m != null ? Number(r.altitude_m) : null,
+        hazardsRecorded: false,
+        registrationRequired: false,
+        isOpen: null,
+        essence: placeText,
+        lat: r.lat != null ? Number(r.lat) : null,
+        lng: r.lng != null ? Number(r.lng) : null,
+        nearby: placeText && placeText.length >= 30 ? [] : await nearbyForMeta(r),
+      }, {
+        landing: landing?.description ?? null,
+        search: placeSearchMeta(canonicalId)?.description ?? null,
+      });
 
       jsonLd = {
         '@context': 'https://schema.org',
