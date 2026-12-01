@@ -4,7 +4,7 @@ import RequestClient from './_RequestClient';
 
 export const metadata: Metadata = {
   title: 'Оставить заявку на тур',
-  description: 'Персональный подбор туров на Камчатку. AI-помощник Кузьмич обработает заявку за 15 секунд и подберёт 3 лучших тура.',
+  description: 'Подбор туров на Камчатку по заявке: её увидят администратор Ведара и компании на витрине, ИИ подберёт до трёх туров из каталога.',
   robots: 'index, follow',
   alternates: { canonical: '/request' },
 };

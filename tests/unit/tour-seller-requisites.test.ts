@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
+import { sellerLegalName, sellerListLabel, sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { PLATFORM_ACCEPTS_PAYMENTS } from '@/lib/payments/accepting';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
@@ -72,4 +72,19 @@ describe('статус платформы в документах', () => {
     expect(PDF).not.toMatch(/акцептован Заказчиком в электронной форме на платформе/);
   });
 
+});
+
+describe('продавец в списке туров (get_tours)', () => {
+  it('есть юрлицо — короткая строка только с наименованием, без ИНН', () => {
+    expect(sellerLegalName({ operator_legal_name: 'ООО «Экспедиция»' })).toBe('ООО «Экспедиция»');
+    expect(sellerListLabel({ operator_legal_name: '  ООО «Экспедиция»  ' })).toBe('Продавец: ООО «Экспедиция»');
+    expect(sellerListLabel({ operator_legal_name: 'ООО «Экспедиция»' })).not.toMatch(/ИНН|ОГРН/);
+  });
+  it('юрлица нет — строку не выдумываем и не пишем «уточняется»', () => {
+    expect(sellerLegalName({})).toBeNull();
+    expect(sellerLegalName({ operator_legal_name: '  ' })).toBeNull();
+    expect(sellerLegalName({ operator_legal_name: null })).toBeNull();
+    expect(sellerListLabel({})).toBeNull();
+    expect(sellerListLabel({ operator_legal_name: '' })).toBeNull();
+  });
 });

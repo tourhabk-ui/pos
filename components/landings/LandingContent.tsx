@@ -23,6 +23,7 @@ import { tourBlockHeading, tourBlockNote, type LandingBlockTour } from '@/lib/la
 import { landingDesign, landingOgImagePath, reviewedTourCover } from '@/lib/landings/design';
 import { landingDates, landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
 import { tourPath } from '@/lib/tours/tour-url';
+import { OFFER_ORDER_NOTE_TURNS } from '@/lib/tours/offer-order';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 import { slugify } from '@/lib/text/slugify';
 import { operatorPausedOnTourBlocks } from '@/lib/operators/site-pause';
@@ -137,6 +138,8 @@ export function LandingTours({ landing, tours }: { landing: Landing; tours: Land
       ) : (
         <>
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{tourBlockNote(landing.tours)}</p>
+          {/* Правило порядка — словами на странице (CLAUDE.md §0): блок идёт кругом компаний (#3988). */}
+          <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-landing-order-note>{OFFER_ORDER_NOTE_TURNS.ru}</p>
           <ul className="landing-tours">
             {tours.map((t) => { const cover = tourCover(t); return (
               <li key={t.id} className="landing-tour-card text-sm" data-landing-tour={t.id}>

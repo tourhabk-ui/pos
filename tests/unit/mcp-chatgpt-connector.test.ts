@@ -159,7 +159,7 @@ describe('fetch', () => {
       base_price: '15000.00', currency: 'RUB', price_unit: 'per_person', duration_hours: '9.00', duration_type: 'day', multi_day_count: null,
       difficulty: 'medium', season_start: null, season_end: null, location_name: 'Вулкан Горелый',
       included: ['обед'], not_included: null, what_to_bring: ['очки'], safety_notes: ['погода меняется'],
-      program: [{ title: 'Выезд', text: 'в 7:00' }], price_note: 'детям скидка', cancellation_policy: null, operator_name: 'Местечко Камчатка',
+      program: [{ title: 'Выезд', text: 'в 7:00' }], price_note: 'детям скидка', cancellation_policy: null, operator_name: 'Местечко Камчатка', operator_legal_name: 'ООО «Местечко Камчатка»',
     }] });
     const doc = await fetchDocument('tour:12', BASE);
     expect(query.mock.calls[0][0]).toMatch(/ot\.is_active = true AND ot\.is_published = true AND ot\.deleted_at IS NULL/);
@@ -168,11 +168,27 @@ describe('fetch', () => {
     expect(doc.id).toBe('tour:12');
     expect(doc.url).toBe('https://vedarai.ru/catalog/tours/mestechko-vulkan-gorelyy');
     expect(doc.text).toContain('Цена: 15000 RUB за человека');
+    expect(doc.text).toContain('Продавец: ООО «Местечко Камчатка»');
+    expect(doc.text).not.toMatch(/ИНН|ОГРН/);
+    expect(query.mock.calls[0][0]).toMatch(/legal_info->>'companyName'/);
     expect(doc.text).toContain('1. Выезд — в 7:00');
     expect(doc.text).toContain('Включено: обед');
     expect(doc.text).toMatch(/подтверждается оператором/);
     expect(doc.metadata).toMatchObject({ kind: 'tour', price: 15000, operator: 'Местечко Камчатка' });
     expect(doc.text).not.toMatch(/\+7|@/);
+  });
+
+  it('тур без юрлица: строка «Продавец» не появляется', async () => {
+    query.mockResolvedValueOnce({ rows: [{
+      id: '12', title: 'Вулкан Горелый', slug: 'mestechko-vulkan-gorelyy', short_description: null, description: null,
+      base_price: '15000.00', currency: 'RUB', price_unit: 'per_person', duration_hours: '9.00', duration_type: 'day', multi_day_count: null,
+      difficulty: null, season_start: null, season_end: null, location_name: null,
+      included: null, not_included: null, what_to_bring: null, safety_notes: null,
+      program: null, price_note: null, cancellation_policy: null, operator_name: 'Местечко Камчатка', operator_legal_name: null,
+    }] });
+    const doc = await fetchDocument('tour:12', BASE);
+    expect(doc.text).toContain('оператор Местечко Камчатка');
+    expect(doc.text).not.toMatch(/Продавец/);
   });
 
   it('тур: единица цены названа всегда — за группу, за день, не записана (#3199)', async () => {

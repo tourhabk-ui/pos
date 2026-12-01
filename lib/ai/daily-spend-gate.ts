@@ -25,6 +25,14 @@ export const SPEND_CACHE_MS = 15_000;
 export const KUZMICH_DAILY_REST_TEXT =
   'Кузьмич на сегодня отдыхает. Заявку можно оставить на сайте — оператор свяжется. Если вы в опасности — звоните 112.';
 
+/**
+ * Отказ ИИ в кабинете партнёра при закрытом стопе (#3961): заполнение тура,
+ * разбор PDF и теги фото отвечают этими словами, а не «Failed to auto-fill
+ * tour» с кодом 500. Это не сбой: лимит расхода на модели за сутки исчерпан.
+ */
+export const OPERATOR_AI_DAILY_LIMIT_TEXT =
+  'Лимит ИИ на сегодня исчерпан. Заполните поля вручную или попробуйте завтра.';
+
 export class DailyBudgetStopped extends Error {
   readonly code = 'DAILY_LLM_BUDGET_STOPPED' as const;
   constructor() {

@@ -14,6 +14,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { runAutoFillAI } from '@/app/api/operator/tours/auto-fill-ai/route';
+import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
 import type { AgentContext } from '../context-hub';
 import { managerMay, operatorAccess, type ManagerPermission } from '@/lib/operators/team-access';
 import {
@@ -309,6 +310,8 @@ export class OperatorAgency {
       const outcome = await runAutoFillAI(String(partnerId), tourId);
       const body = outcome.body as { success?: boolean; error?: string; data?: { filled?: number; pending?: string | null } };
 
+      // Предел ИИ компании (#3961) — не ошибка, а лимит: его слова как есть.
+      if (outcome.status === 429 && body.error) return { response: body.error };
       if (outcome.status >= 400 || !body.success) {
         return { response: `Ошибка AI-заполнения: ${body.error ?? outcome.status}` };
       }
@@ -326,6 +329,9 @@ export class OperatorAgency {
         data:     { tourId },
       };
     } catch (err) {
+      // Стоп расхода на ИИ за сутки — те же слова, что у кабинета (#3961), а
+      // не текст Кузьмича для туриста.
+      if (isDailyBudgetStopped(err)) return { response: OPERATOR_AI_DAILY_LIMIT_TEXT };
       const msg = err instanceof Error ? err.message : String(err);
       return { response: `Не удалось запустить AI-заполнение: ${msg}` };
     }

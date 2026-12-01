@@ -59,10 +59,12 @@ export async function POST(
       } as ApiResponse<null>, { status: 400 });
     }
 
-    // Деактивируем тур
+    // Деактивируем тур. Компания — и в самой записи, а не только в проверке
+    // выше (#3961): запись чужой строки не держится на одном сравнении в коде.
     await query(
-      `UPDATE operator_tours SET is_active = false, updated_at = NOW() WHERE id = $1`,
-      [id]
+      `UPDATE operator_tours SET is_active = false, updated_at = NOW()
+        WHERE id = $1 AND operator_id = $2 AND deleted_at IS NULL`,
+      [id, operatorId]
     );
 
     return NextResponse.json({

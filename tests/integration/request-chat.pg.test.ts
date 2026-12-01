@@ -1086,7 +1086,9 @@ withPg('переписка по заявке на настоящем PostgreSQL'
     it('ИИ-агенту слова адресата идут с маской и без перевода: перевод — для человека', async () => {
       const v = await status.readRequestStatus(key, { reader: 'agent' });
       expect(v.partner_messages?.items.map((m) => m.text)).toEqual(['Да, начнём в 9:00. Мой телефон [телефон]']);
-      expect(JSON.stringify(v)).not.toMatch(/914|Yes, we start/);
+      // Фрагменты телефона, которых не бывает в метке времени: голое «914»
+      // совпадало с миллисекундами `…18.914Z` в partner_last_reply_at.
+      expect(JSON.stringify(v)).not.toMatch(/914 123|123-45-67|Yes, we start/);
     });
 
     it('модель не ответила — адресату и клиенту сказано «перевод не получен», в строке перевода нет', async () => {

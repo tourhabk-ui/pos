@@ -64,13 +64,19 @@ function halfDiagonalKm(latCenter: number): number {
   return Math.hypot(h, w) / 2;
 }
 
-function buildCells(): number[] {
+/**
+ * Номера клеток, ЦЕЛИКОМ лежащих на суше не ближе `minKm` к берегу: центр на
+ * суше и от него до контура не меньше `minKm` плюс полудиагональ клетки.
+ * С `minKm = 0` — клетки, целиком лежащие на суше (эпицентр на суше,
+ * lib/safety/quake-onshore.ts).
+ */
+export function cellsFarFromCoast(minKm: number): number[] {
   const [w, s, e, n] = COASTLINE.bbox;
   const keys: number[] = [];
   for (let i = Math.floor(s * CELLS_PER_DEG); i < Math.ceil(n * CELLS_PER_DEG); i++) {
     const lat = (i + 0.5) / CELLS_PER_DEG;
     if (lat < s || lat > n) continue;
-    const need = MARINE_INLAND_MIN_KM + halfDiagonalKm(lat);
+    const need = minKm + halfDiagonalKm(lat);
     for (let j = Math.floor(w * CELLS_PER_DEG); j < Math.ceil(e * CELLS_PER_DEG); j++) {
       const lng = (j + 0.5) / CELLS_PER_DEG;
       if (lng < w || lng > e) continue;
@@ -83,7 +89,7 @@ function buildCells(): number[] {
 }
 
 /** Номера клеток, целиком лежащих далеко от моря. */
-export const INLAND_CELLS: readonly number[] = buildCells();
+export const INLAND_CELLS: readonly number[] = cellsFarFromCoast(MARINE_INLAND_MIN_KM);
 const INLAND_SET = new Set(INLAND_CELLS);
 
 /** Точка далеко от моря. Нет координаты — «не знаем»: false. */
@@ -105,10 +111,18 @@ export function isInlandRoute(points: ReadonlyArray<{ lat: number; lng: number }
  * дают false, а не NULL: внутри NOT(...) NULL выбросил бы тревогу совсем.
  */
 export function inlandPointSql(latCol: string, lngCol: string): string {
+  return cellInListSql(latCol, lngCol, INLAND_CELLS);
+}
+
+/**
+ * Точка в одной из клеток списка — SQL-двойник inlandCellKey. Имена колонок —
+ * только из кода (§4); NULL координаты дают false.
+ */
+export function cellInListSql(latCol: string, lngCol: string, cells: readonly number[]): string {
   return `COALESCE((
     floor((${latCol})::float8 * ${CELLS_PER_DEG})::int * 10000
     + floor((${lngCol})::float8 * ${CELLS_PER_DEG})::int
-  ) = ANY('{${INLAND_CELLS.join(',')}}'::int[]), false)`;
+  ) = ANY('{${cells.join(',')}}'::int[]), false)`;
 }
 
 /**

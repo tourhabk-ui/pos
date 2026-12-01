@@ -22,6 +22,12 @@
 import { isoUtcSql, utcWallIsoSql, UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { query } from '@/lib/database';
 import { alertOrigin, SAFETY_FEEDS, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
+import {
+  ALERT_LINE_WITH_QUAKE_DEPTH_SQL, knownQuakeDepthKm, quakeDepthPhrase, quakeTextNamesDepth, QUAKE_ALERT_TYPE,
+} from '@/lib/safety/quake-depth';
+import { PLACE_STATUS_FRESH_MS } from '@/lib/safety/place-day-status';
+import { quakePlaceWindowHoursSql } from '@/lib/services/safety/shaking';
+import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
 import { basisLine, basisOf, type AlertBasis } from '@/lib/safety/alert-basis';
 import { RESOLUTION_SQL_PATTERN } from '@/lib/safety/resolution-notice';
 import { alertDayLabel } from '@/lib/safety/alert-dates';
@@ -83,6 +89,26 @@ export interface CurrentSafetyStatus {
    */
   topZones?: string[] | null;
   /**
+   * Глубина очага верхней тревоги, км (#3904): число — у землетрясения с
+   * записанной глубиной; `null` — глубины нет ни в колонке, ни в тексте
+   * записи, либо верхняя тревога не землетрясение. Не задано — о глубине
+   * ответ молчит: поле не знают старые места, либо глубина названа в тексте
+   * самой записи (пост без разобранной глубины), а колонкой не записана —
+   * «не записана» спорило бы с заголовком рядом.
+   */
+  topDepthKm?: number | null;
+  /**
+   * Сколько действующих записей о землетрясениях сейчас стоит в
+   * предупреждениях хотя бы одного места (#3904) — по строкам
+   * `active_alerts`, как их записал последний пересчёт, и только в окне
+   * окраски (вне окна запись у мест не стоит по правилу). Такое
+   * землетрясение строка «вне ленты туриста» не называет: место по нему уже
+   * предупреждено. `null` — проверить не удалось: запрос отказал, пересчёт
+   * мест устарел или ещё не видел самый новый толчок; это не ноль.
+   * Optional: не задано — значит не проверяли, читается как `null`.
+   */
+  quakesOnPlaces?: number | null;
+  /**
    * Что входит в общее число, но не в ленту туриста (#2495): типы вне ленты
    * со счётом и повторы одной темы (лента — одна строка на заголовок).
    * Ответ называл «7 активных, меняют решение 5» и пять строк — две записи
@@ -135,6 +161,20 @@ export const AGENT_FEED_TITLES_LIMIT = 8;
 /** Перечень лент одной строкой — для ответа без верхней тревоги. */
 export const SAFETY_FEEDS_TEXT = SAFETY_FEEDS.join('; ');
 
+/**
+ * Глубина очага верхней тревоги — три исхода (#3904): число из колонки;
+ * `null` — глубины нет нигде в записи; поле не задано — глубина названа
+ * словами в самой записи, а колонкой не записана (о глубине ответ молчит).
+ */
+function topDepthField(
+  top: { title: string | null; alert_type: string | null; depth_km: string | number | null; description: string | null } | null,
+): { topDepthKm?: number | null } {
+  if (!top || top.alert_type !== QUAKE_ALERT_TYPE) return { topDepthKm: null };
+  const known = knownQuakeDepthKm(top.depth_km);
+  if (known === null && quakeTextNamesDepth(top.title, top.description)) return {};
+  return { topDepthKm: known };
+}
+
 /** `null` — данные недоступны. Не путать с «тревог нет». */
 export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | null> {
   try {
@@ -156,8 +196,12 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       // и тай-брейк `created_at DESC` отдавал строку «Наиболее значимое»
       // именно ему (issue #1984). Строка не выбрасывается — отбой остаётся
       // кандидатом, если ничего другого нет.
-      query<{ title: string | null; alert_type: string | null; external_id: string | null; source_url: string | null; affected_zones: string[] | null }>(`
-        SELECT title, alert_type, external_id, source_url, affected_zones
+      //
+      // depth_km и description (#3904): глубина очага — колонкой, а у постов,
+      // разобранных из свободного текста, колонка пуста и глубину называет
+      // сам текст записи.
+      query<{ title: string | null; alert_type: string | null; external_id: string | null; source_url: string | null; affected_zones: string[] | null; depth_km: string | number | null; description: string | null }>(`
+        SELECT title, alert_type, external_id, source_url, affected_zones, depth_km, description
         FROM external_alerts
         WHERE expires_at > ${UTC_WALL_NOW_SQL}
         ORDER BY (title ~* $1) ASC, severity DESC, created_at DESC
@@ -251,6 +295,50 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       console.error('[current-status] остаток вне ленты не посчитан:', err instanceof Error ? err.message : err);
     }
 
+    // Землетрясения, которые сейчас стоят в предупреждениях мест (#3904) —
+    // своим отказом: не проверили — так и скажет строка остатка, а счёт и
+    // лента всё равно верны. Читается записанное пересчётом состояние мест,
+    // а не повтор его правила: вопрос — «предупреждено ли место», и ответ на
+    // него лежит в строке места.
+    //
+    // Запись сверяется со СВОЕЙ строкой — той, что пересчёт пишет именно ей
+    // (заголовок с глубиной): заголовки землетрясений не уникальны, и два
+    // толчка «ML 5.0 — Камчатка» иначе считались бы оба по строке одного.
+    // Окно — то же, что у пересчёта: вне окна запись у мест не стоит.
+    let quakesOnPlaces: number | null = null;
+    try {
+      const onPlaces = await query<{ n: number; in_window: number; newest_iso: string | null }>(`
+        SELECT COUNT(*) FILTER (WHERE EXISTS (
+                 SELECT 1
+                   FROM location_real_time_status lrs, unnest(lrs.active_alerts) AS line
+                  WHERE line = ${ALERT_LINE_WITH_QUAKE_DEPTH_SQL}
+               ))::int AS n,
+               COUNT(*)::int AS in_window,
+               ${utcWallIsoSql('MAX(ea.created_at)')} AS newest_iso
+          FROM external_alerts ea
+         WHERE ea.expires_at > ${UTC_WALL_NOW_SQL}
+           AND ea.alert_type = $1
+           AND ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude', onshoreWithoutTsunamiSql('ea.lat', 'ea.lng'))}
+      `, [QUAKE_ALERT_TYPE]);
+      const row = onPlaces.rows[0];
+      const n = row?.n;
+      if (typeof n === 'number' && Number.isFinite(n)) {
+        // Толчков в окне нет — у мест их нет по правилу, давность пересчёта
+        // не важна. Есть — счёту можно верить, только если пересчёт свежий
+        // (тот же порог, после которого место само не показывает цвет) и
+        // прошёл после самого нового толчка.
+        const recomputedMs = Date.parse(ingestResult.rows[0]?.last_update ?? '');
+        const newestMs = Date.parse(row?.newest_iso ?? '');
+        const seen = Number.isFinite(recomputedMs)
+          && Date.now() - recomputedMs <= PLACE_STATUS_FRESH_MS
+          && (!Number.isFinite(newestMs) || newestMs <= recomputedMs);
+        if (row?.in_window === 0 || seen) quakesOnPlaces = n;
+        else console.error('[current-status] землетрясения в предупреждениях мест: пересчёт мест устарел или не видел новый толчок — счёт не выдан');
+      }
+    } catch (err) {
+      console.error('[current-status] землетрясения в предупреждениях мест не посчитаны:', err instanceof Error ? err.message : err);
+    }
+
     const agg = aggResult.rows[0];
     const top = topResult.rows[0] ?? null;
     const activeCount = parseInt(agg?.active_count ?? '0');
@@ -262,6 +350,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       topTitle: top?.title ?? null,
       topType: top?.alert_type ?? null,
       topZones: top ? (Array.isArray(top.affected_zones) ? top.affected_zones : []) : null,
+      ...topDepthField(top),
       dataUpdatedAt: ingestResult.rows[0]?.last_update ?? null,
       source: top
         ? (alertOrigin(top.external_id, top.source_url)?.label ?? UNKNOWN_ORIGIN_TEXT)
@@ -272,6 +361,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
       feedWhen,
       feedZones,
       outsideFeed,
+      quakesOnPlaces,
     };
   } catch (err) {
     // null — честное «не знаю» для вызывающего, но отказ чтения виден в логе (§4.0).
@@ -306,17 +396,75 @@ export function feedWhenLine(when: FeedWhen | null | undefined, nowMs: number = 
 }
 
 /**
- * «Остальные N — вне ленты туриста: …» (#2495). Общее число и лента
- * считаются по-разному, и разница обязана быть названа: иначе две записи из
- * семи выглядят обрезанными, а не отобранными.
+ * Остаток вне ленты, разложенный на две части (#3904): землетрясения, которые
+ * сейчас стоят в предупреждениях мест, и всё прочее. `onPlaces` — `null`,
+ * когда проверить не удалось или не проверяли.
  */
-export function outsideFeedLine(status: CurrentSafetyStatus): string | null {
+function outsideFeedSplit(status: CurrentSafetyStatus): {
+  rest: number;
+  onPlaces: number | null;
+  quakes: number | null;
+} | null {
   if (status.feedCount === null) return null;
   const rest = status.activeCount - status.feedCount;
   if (rest <= 0) return null;
+  const quakes = status.outsideFeed
+    ? status.outsideFeed.byType.filter((t) => t.type === QUAKE_ALERT_TYPE).reduce((s, t) => s + t.count, 0)
+    : null;
+  const raw = status.quakesOnPlaces;
+  // Счёт по типам и счёт по местам читают базу в разные мгновения: на местах
+  // не может стоять больше землетрясений, чем их в остатке.
+  const onPlaces = typeof raw === 'number' && Number.isFinite(raw)
+    ? Math.max(0, Math.min(raw, rest, quakes ?? rest))
+    : null;
+  return { rest, onPlaces, quakes };
+}
+
+/**
+ * «Землетрясений в предупреждениях мест сейчас: N…» (#3904). 28.11 сводка
+ * назвала «вне ленты туриста» толчок, который в ту же минуту красил перевал
+ * и парк красным. Такое землетрясение называется своей строкой: в ленту края
+ * оно не входит, но место по нему предупреждено.
+ */
+export function quakesOnPlacesLine(status: CurrentSafetyStatus): string | null {
+  const split = outsideFeedSplit(status);
+  if (!split || split.onPlaces === null || split.onPlaces <= 0) return null;
+  return `Землетрясений в предупреждениях мест сейчас: ${split.onPlaces}. В ленту края они не входят; что с конкретным местом — get_guardian_context.`;
+}
+
+/**
+ * «Остальные N — вне ленты туриста: …» (#2495). Общее число и лента
+ * считаются по-разному, и разница обязана быть названа: иначе две записи из
+ * семи выглядят обрезанными, а не отобранными. Землетрясение, которое сейчас
+ * стоит в предупреждениях мест, сюда не входит (`quakesOnPlacesLine`); не
+ * смогли проверить — так и сказано рядом со счётом землетрясений (#3904).
+ */
+export function outsideFeedLine(status: CurrentSafetyStatus): string | null {
+  const split = outsideFeedSplit(status);
+  if (!split) return null;
+  const rest = split.rest - (split.onPlaces ?? 0);
+  if (rest <= 0) return null;
   const o = status.outsideFeed;
-  if (!o) return `Остальные ${rest} — вне ленты туриста; разбивку по типам посчитать не удалось.`;
-  const parts = o.byType.map((t) => `${outsideFeedWord(t.type)} — ${t.count}`);
+  if (!o) {
+    // Не знаем ни типов, ни того, стоят ли землетрясения у мест, — названо и то, и другое.
+    return split.onPlaces === null
+      ? `Остальные ${rest} — вне ленты туриста; разбивку по типам посчитать не удалось, и стоят ли среди них землетрясения в предупреждениях мест — тоже.`
+      : `Остальные ${rest} — вне ленты туриста; разбивку по типам посчитать не удалось.`;
+  }
+  const parts: string[] = [];
+  for (const t of o.byType) {
+    if (t.type !== QUAKE_ALERT_TYPE) {
+      parts.push(`${outsideFeedWord(t.type)} — ${t.count}`);
+      continue;
+    }
+    const count = t.count - (split.onPlaces ?? 0);
+    if (count <= 0) continue;
+    parts.push(
+      split.onPlaces === null
+        ? `${outsideFeedWord(t.type)} — ${count} (стоят ли они сейчас в предупреждениях мест, проверить не удалось)`
+        : `${outsideFeedWord(t.type)} — ${count}`,
+    );
+  }
   if (o.repeats > 0) parts.push(`повторы уже названной темы — ${o.repeats}`);
   return `Остальные ${rest} — вне ленты туриста${parts.length > 0 ? `: ${parts.join(', ')}` : ''}.`;
 }
@@ -328,6 +476,17 @@ function volcanoBlock(volcanoes: string[] | null | undefined): string[] {
     return ['Вулканы: сводки KVERT и КФ ЕГС прочитать не удалось — это не «спокойно»; по вулканам спросите get_volcano_status.'];
   }
   return volcanoes;
+}
+
+/**
+ * Глубина очага у верхней тревоги (#3904): заголовок землетрясения называет
+ * расстояние до эпицентра, а как трясло у поверхности, решает глубина.
+ * Не записана — так и сказано; поле не задано или тревога не землетрясение —
+ * пусто.
+ */
+function topDepthClause(status: CurrentSafetyStatus): string {
+  if (status.topType !== QUAKE_ALERT_TYPE || status.topDepthKm === undefined) return '';
+  return `, ${quakeDepthPhrase(status.topDepthKm) ?? 'глубина очага не записана'}`;
 }
 
 /**
@@ -362,11 +521,13 @@ export function formatSafetyStatusForAgent(
   // лентой сайта, где их пять (сверка каналов 29.09).
   if (status.feedCount !== null) {
     lines.push(`Из них меняют решение туриста сегодня (закрытия, вулканы, стихии, погода, медведи): ${status.feedCount}.`);
+    const onPlaces = quakesOnPlacesLine(status);
+    if (onPlaces) lines.push(onPlaces);
     const rest = outsideFeedLine(status);
     if (rest) lines.push(rest);
   }
   if (status.topTitle) {
-    lines.push(`Наиболее значимое: ${status.topTitle}${status.topType ? ` (${status.topType})` : ''}.`);
+    lines.push(`Наиболее значимое: ${status.topTitle}${status.topType ? ` (${status.topType})` : ''}${topDepthClause(status)}.`);
     // Источник — у верхней тревоги, а не у ответа: разные тревоги приходят
     // из разных лент, и подпись обязана принадлежать той, что названа.
     lines.push(`Источник этого предупреждения: ${status.source}.`);

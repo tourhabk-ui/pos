@@ -578,6 +578,35 @@ describe('редактор тура оператора', () => {
     expect(patches[0].is_active).toBe(true);
   });
 
+  /**
+   * «Сохранено» гаснет через 3 с. Таймер, переживший форму, срабатывал в уже
+   * закрытой форме — в CI после снятия окружения это валило прогон
+   * («window is not defined», #4010). Судится поведение: каждый поставленный
+   * трёхсекундный таймер снят, когда форму закрыли.
+   */
+  it('таймер «Сохранено» снимается, когда форму закрыли', async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const long: unknown[] = [];
+    const cleared = new Set<unknown>();
+    vi.stubGlobal('setTimeout', ((fn: () => void, ms?: number) => {
+      const id = realSet(fn, ms);
+      if (ms === 3000) long.push(id);
+      return id;
+    }) as unknown as typeof setTimeout);
+    vi.stubGlobal('clearTimeout', ((id: ReturnType<typeof setTimeout>) => {
+      cleared.add(id);
+      realClear(id);
+    }) as unknown as typeof clearTimeout);
+    serve({ ...TOUR, is_published: true, moderation: { ...LIVE, direct: false } });
+    render(<EditTourClient />);
+    await screen.findByTestId('tour-moderation');
+    fireEvent.click(screen.getAllByText('Сохранить')[0]);
+    await waitFor(() => expect(long.length).toBeGreaterThan(0));
+    cleanup();
+    for (const id of long) expect(cleared.has(id)).toBe(true);
+  });
+
   it('вид длительности не записан: форма не подставляет «Однодневный» и шлёт «не записано»', async () => {
     serve({ ...TOUR, duration_type: null, is_published: true, moderation: { ...LIVE, direct: false } });
     render(<EditTourClient />);
@@ -1074,6 +1103,7 @@ describe('запреты', () => {
     expect(readers).toEqual([
       'lib/account/erase.ts',            // удаление аккаунта: таблица названа в ERASE_KEEP с причиной, SQL к ней нет
       'lib/admin/partner-queues.ts',     // отчёт очередей администратора: счёт ждущих, только чтение (этап 6)
+      'lib/agents/pulse/pulse.ts',       // «Пульс», этап 2.3: счёт правок на проверке и возраст старшей, только чтение; согласие с очередью админки — tour-moderation.pg
       'lib/guides/tour-edit/store.ts',   // «тур идёт через проверку» — слова чата гида перед сохранением
       'lib/partners/readiness-store.ts', // счёт «на проверке» в чек-листе готовности
       'lib/tours/moderation-read.ts',    // правки владельца для его кабинета — только чтение
@@ -1082,7 +1112,7 @@ describe('запреты', () => {
       'lib/tours/moderation.ts',         // упоминание в шапке правила
     ]);
     // Читающие модули не пишут: ни INSERT, ни UPDATE, ни DELETE.
-    for (const reader of ['lib/tours/moderation-read.ts', 'lib/admin/partner-queues.ts']) {
+    for (const reader of ['lib/tours/moderation-read.ts', 'lib/admin/partner-queues.ts', 'lib/agents/pulse/pulse.ts']) {
       expect(read(reader), reader).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\b/);
     }
   });

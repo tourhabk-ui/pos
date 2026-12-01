@@ -67,3 +67,22 @@ describe('/api/tours: кэш на минуту, отказ не кэширует
     }
   });
 });
+
+// #3988: публичный список туров читают страницами сверху вниз, как get_tours, —
+// внутри ступени правила 1в компании идут по кругу, по одному туру за круг.
+describe('/api/tours: порядок — правило 1в кругом компаний', () => {
+  it('туры одной компании на ближайший день не идут подряд, пока у других есть туры этой ступени', async () => {
+    const tour = (id: number, operator_id: string, nearest_free_date: string | null) => ({
+      id: String(id), name: `Тур ${id}`, operator_id, nearest_free_date, any_day_open: null, price: '10000', is_active: true,
+    });
+    const rows = [
+      tour(1, 'laguna', '2026-12-02'), tour(2, 'laguna', '2026-12-02'), tour(3, 'laguna', '2026-12-02'),
+      tour(4, 'shatun', '2026-12-05'), tour(5, 'yahont', '2026-12-09'), tour(6, 'gamma', null),
+    ];
+    h.query.mockImplementation(async (sql: string) => (/COUNT\(\*\)/i.test(sql) ? { rows: [{ total: String(rows.length) }] } : { rows }));
+    const res = await GET(new NextRequest('http://localhost/api/tours?limit=10'));
+    const firm = (id: string) => rows.find((r) => r.id === id)?.operator_id;
+    const firms = ((await res.json()).data.tours as Array<{ id: string }>).map((t) => firm(t.id));
+    expect(firms).toEqual(['laguna', 'shatun', 'yahont', 'laguna', 'laguna', 'gamma']);
+  });
+});

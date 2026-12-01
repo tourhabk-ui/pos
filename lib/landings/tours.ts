@@ -2,7 +2,8 @@
  * Туры блока посадочной (lib/landings/landings) — из базы на запросе.
  * Витрина тура — тот же предикат, что каталог (publicTourSql), плюс отбор
  * оператора: из блока уходят туры на паузе и со статусом suspended/rejected
- * (lib/operators/site-pause). Порядок — правило 1в (lib/tours/offer-order).
+ * (lib/operators/site-pause). Порядок — правило 1в кругом компаний
+ * (lib/tours/offer-order, orderOffersByCompanyTurns; #3988).
  * Отказ базы — null и причина в лог: страница говорит «не загрузилось»,
  * а не показывает пустой список (§4.0).
  */
@@ -13,7 +14,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { operatorShownInTourBlocksSql } from '@/lib/operators/site-pause';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
-import { orderOffersBy } from '@/lib/tours/offer-order';
+import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 import { logText } from '@/lib/log/log-text';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { isOwnImageUrl } from '@/lib/images/own-image-url';
@@ -72,7 +73,7 @@ export const LANDING_PUBLIC_TOURS_SQL = `SELECT ot.id::text AS id, ot.slug, ot.t
             ot.duration_hours::text AS duration_hours, ot.difficulty,
             ot.season_start::text AS season_start, ot.season_end::text AS season_end,
             ot.activity_type, ot.location_name, ${tourHeroImageSql('ot')} AS cover,
-            p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
+            p.id::text AS operator_id, p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
             ${nearestFreeDateSql('ot')} AS next_open_date, ${anyDayOpenSql('ot')} AS any_day_open
        FROM operator_tours ot
        JOIN partners p ON ot.operator_id = p.id
@@ -102,7 +103,9 @@ export const loadLandingTours = cache(async (slug: string, spec: LandingTourSpec
     const rows = await loadPublicTours();
     if (rows === null) throw new Error('туры не прочитаны');
     const picked = rows.filter((r) => tourMatchesSpec(r, spec));
-    return orderOffersBy(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null })).slice(0, LANDING_TOURS_MAX);
+    // Кругом компаний (#3988): в блоке восемь мест, и без круга их все могла
+    // занять одна компания с местами на сегодня. Подпись — OFFER_ORDER_NOTE_TURNS.
+    return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, LANDING_TOURS_MAX);
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
     console.error('[landing] туры не прочитаны:', slug, typeof code === 'string' ? `SQLSTATE=${logText(code, 10)}` : '', logText(err instanceof Error ? err.message : err, 200));
