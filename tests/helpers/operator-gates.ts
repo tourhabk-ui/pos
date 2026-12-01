@@ -102,12 +102,11 @@ export const GATES: Record<string, Gate> = {
   'app/api/hub/crm/tasks/[id]/route.ts': { seat: 'team' },
 
   // ── Данные самого аккаунта: кабинет не ищется ──
-  'app/api/hub/operator/upload/route.ts': {
-    seat: 'user', why: 'фото тура в хранилище под ключом аккаунта; в тур его кладёт роут тура со своим гейтом',
-  },
-  'app/api/upload/tour-photo/route.ts': {
-    seat: 'user', why: 'то же для формы тура: только загрузка, тур не меняется',
-  },
+  // #3961 шаг 4: загрузка снимка засчитывается компании (предел за сутки) —
+  // кабинет находит общий резолвер в воротах загрузки. Тур по-прежнему не
+  // меняется; администратор и гид — вне квоты кабинета.
+  'app/api/hub/operator/upload/route.ts': { seat: 'team', resolvedIn: 'lib/operators/cabinet-quotas.ts' },
+  'app/api/upload/tour-photo/route.ts': { seat: 'team', resolvedIn: 'lib/operators/cabinet-quotas.ts' },
   // #3961 шаг 3: разбор PDF зовёт модель, и её вызов засчитывается компании
   // (дневной предел ИИ) — кабинет ищется общим резолвером. Тур по-прежнему
   // создаёт роут с правом can_edit_prices; сам разбор ничего не пишет.

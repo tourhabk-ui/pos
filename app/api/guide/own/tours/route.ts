@@ -15,6 +15,7 @@ import { requireRole } from '@/lib/auth/middleware';
 import { getGuidePartnerId } from '@/lib/auth/guide-helpers';
 import { transaction } from '@/lib/database';
 import { createOwnTourDraft, OwnTourDraftSchema } from '@/lib/guides/own-tour-create';
+import { TourQuotaReached } from '@/lib/operators/cabinet-quotas';
 import { readPublishGate } from '@/lib/guides/own-tour-publish';
 import { zodErrorMessage } from '@/lib/api/zod-errors';
 
@@ -58,6 +59,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ success: false, error: zodErrorMessage(error) }, { status: 400 });
+    }
+    // Предел туров до одобрения профиля (#3961) — не сбой, а предел.
+    if (error instanceof TourQuotaReached) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 429 });
     }
     const e = error as { code?: string };
     console.error('[guide/own/tours] создание тура — отказ:', `sqlstate=${e?.code ?? 'нет'}`);
