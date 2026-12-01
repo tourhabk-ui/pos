@@ -104,7 +104,8 @@ export async function POST(req: NextRequest) {
       `Контакт: ${esc(d.contact_name)}, ${esc(d.contact)}`,
       d.wants ? `Что подключить: ${esc(d.wants)}` : '',
     ].filter(Boolean).join('\n'),
-    stub: `<b>${isTest ? '[ТЕСТ] ' : ''}Заявка на подключение</b>\n${type}${src}\nКонтакты — в MAX и в админке.`,
+    // utm_source задаёт сам заявитель — в заглушку Telegram не идёт: только в базу и в MAX.
+    stub: `<b>${isTest ? '[ТЕСТ] ' : ''}Заявка на подключение</b>\n${type}\nКонтакты — в MAX и в админке.`,
     buttons: [{ text: 'Открыть заявки', url: admin }],
   }).catch((e: unknown) => console.error('[partner-applications] уведомление:', e instanceof Error ? e.message : e));
 

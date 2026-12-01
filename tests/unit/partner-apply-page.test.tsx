@@ -121,6 +121,30 @@ describe('POST /api/partner-applications (база и уведомление п�
     expect(alert.stub).not.toContain('Тестовая база');
   });
 
+  it('utm_source только в базе и в MAX, в заглушку Telegram не попадает', async () => {
+    const res = await POST(req({ ...good, utm: { utm_source: 'metka-ot-zayavitelya' } }, '203.0.113.4'));
+    expect(res.status).toBe(201);
+    const app = JSON.parse((query.mock.calls[0] as [string, unknown[]])[1][1] as string);
+    expect(app.utm.utm_source).toBe('metka-ot-zayavitelya');
+    const alert = sendPdAlert.mock.calls[0][0] as { text: string; stub: string };
+    expect(alert.text).toContain('metka-ot-zayavitelya');
+    expect(alert.stub).not.toContain('metka-ot-zayavitelya');
+  });
+
+  it('совпадение по названию: уникальность LOWER(name) в 816 есть — заявка только дописывается в applications, имя, источник, статус и заметки старой записи не трогает', async () => {
+    // Новую запись «возможный дубль» без миграции не создать: индекс
+    // idx_partner_prospects_name ON partner_prospects(LOWER(name)) уникальный.
+    expect(read('migrations/816_partner_prospects.sql')).toMatch(/CREATE UNIQUE INDEX[^;]*partner_prospects\(LOWER\(name\)\)/);
+    await POST(req(good, '203.0.113.5'));
+    const [sql] = query.mock.calls[0] as [string, unknown[]];
+    const update = sql.slice(sql.indexOf('DO UPDATE'));
+    expect(update).toMatch(/SET details = jsonb_set\(partner_prospects\.details, '\{applications\}'/);
+    const setPart = update.slice(update.indexOf('SET'), update.indexOf('RETURNING'));
+    for (const col of ['name', 'source', 'status', 'notes', 'website']) {
+      expect(setPart, col).not.toMatch(new RegExp(`\\b${col}\\s*=`));
+    }
+  });
+
   it('частота: четвёртая заявка с одного IP за 10 минут — 429', async () => {
     const ip = '203.0.113.9';
     for (let i = 0; i < 3; i++) expect((await POST(req(good, ip))).status).toBe(201);
