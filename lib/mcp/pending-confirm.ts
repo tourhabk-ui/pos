@@ -9,7 +9,7 @@
  * тем же правилом, что в чате Кузьмича (chatToolReply): «создана» — только
  * по признаку успеха исполнителя.
  */
-import { claimPendingRequest, releasePendingRequest } from '@/lib/mcp/pending-request';
+import { claimPendingRequest, releasePendingRequest, recordPendingSent } from '@/lib/mcp/pending-request';
 import { runPublicTool, planRevisionOf } from '@/app/api/mcp/route';
 import { chatToolReply, chatRequestUnconfirmed } from '@/lib/kuzmich/chat-request';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
@@ -50,7 +50,9 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
       rawArguments: { ...claim.args, consent: true },
       ip: from.ip,
       userAgent: from.userAgent.slice(0, 200),
-      self: false,
+      // Черновик владельца (?self=) и после отправки — свой: не спрос и не
+      // будит партнёра (#3951; до этого отправка теряла метку).
+      self: claim.isSelf,
       sentByHuman: { ip: from.consentIp },
       ...(claim.via === 'a2a' ? { via: 'a2a' as const } : {}),
     });
@@ -62,6 +64,9 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
       if (back) return { kind: 'retry', text: PENDING_RATE_LIMITED_TEXT };
     }
     const reply = chatToolReply(out);
+    // Шаг воронки «черновик отправлен» (#3951) — только когда заявка записана:
+    // отказ исполнителя (тура нет, мест нет) отправкой не считается.
+    if (reply.created) await recordPendingSent(claim);
     return { kind: 'sent', created: reply.created, text: reply.text };
   } catch (err) {
     // Исключение после того, как заявка забрана: дошла ли запись, неизвестно —

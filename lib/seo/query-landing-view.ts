@@ -134,6 +134,8 @@ export interface LandingSummary {
   nearest: string | null;
   /** Годы свободных дат туров страницы словами («2026–2027»); дат нет или не прочитались — ''. */
   years: string;
+  /** Сколько туров в списке без даты ближайшего выезда. */
+  onRequest: number;
 }
 
 function cheapestOf(tours: readonly LandingTourRow[], unit: LandingCheapest['unit']): LandingCheapest | null {
@@ -165,7 +167,28 @@ export function landingSummary(tours: readonly LandingTourRow[] | null, openYear
     cheapest: cheapestOf(tours, 'per_person') ?? cheapestOf(tours, 'per_tour'),
     nearest: dates[0] ?? null,
     years: openYearsLabel(openYears),
+    onRequest: tours.length - dates.length,
   };
+}
+
+/**
+ * Строка календаря только для /rybalka-na-kamchatke-tury.
+ * Дата и N — из сводки (база на рендере); свободные места не указываются.
+ */
+export function fishingCalendarLine(s: LandingSummary): string {
+  const date = s.nearest ? s.nearest.split('-').reverse().join('.') : null;
+  if (!date) return 'даты по запросу';
+  const n = s.onRequest;
+  if (n === 0) return `Ближайший выезд в календаре — ${date}`;
+  return `Ближайший выезд в календаре — ${date}; у ${n} ${plural(n, 'тура', 'туров', 'туров')} даты по запросу`;
+}
+
+/** Лид рыболовной посадочной: число туров и компаний, без цены и без даты. */
+export function fishingLead(l: QueryLanding, s: LandingSummary | null): string | null {
+  if (!s) return null;
+  const tours = `${s.count} ${plural(s.count, 'тур', 'тура', 'туров')}`;
+  const ops = `${s.operators} ${plural(s.operators, 'компании', 'компаний', 'компаний')}`;
+  return `Сейчас на Ведаре ${tours} ${l.subject ?? l.h1} от ${ops}.`;
 }
 
 function rub(n: number, lang: 'ru' | 'en'): string {

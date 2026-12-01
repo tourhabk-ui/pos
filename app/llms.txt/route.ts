@@ -171,12 +171,11 @@ export async function GET(request?: Request) {
     .join('\n\n');
 
   const tourLines = tours
-    .map((t) => `- [${t.title}](${BASE}${tourPath(t)}) — от ${Number(t.base_price).toLocaleString('ru-RU')} ₽${t.activity_type ? ` (${activityLabel(t.activity_type)})` : ''}${t.operator_name ? ` · оператор: ${t.operator_name}${t.operator_verified === true ? ' (проверен платформой)' : ''}` : ''}`)
+    .map((t) => `- [${t.title}](${BASE}${tourPath(t)})${t.activity_type ? ` (${activityLabel(t.activity_type)})` : ''}${t.operator_name ? ` · оператор: ${t.operator_name}${t.operator_verified === true ? ' (проверен платформой)' : ''}` : ''}`)
     .join('\n');
   const stayLines = stays
     .map((a) => {
-      const from = a.price_per_night_from != null && Number(a.price_per_night_from) > 0 ? ` — от ${Number(a.price_per_night_from).toLocaleString('ru-RU')} ₽/ночь` : '';
-      return `- [${a.name}](${BASE}/accommodations/${a.id})${a.type ? ` (${a.type})` : ''}${a.location_zone ? `, ${a.location_zone}` : ''}${from}`;
+      return `- [${a.name}](${BASE}/accommodations/${a.id})${a.type ? ` (${a.type})` : ''}${a.location_zone ? `, ${a.location_zone}` : ''}`;
     })
     .join('\n');
   const carrierLines = carriers
@@ -194,11 +193,10 @@ export async function GET(request?: Request) {
   // включённой оплате. Машина, прокат и жильё — не через платформу всегда.
   const acceptsPayments = platformAcceptsPayments();
 
-  // Короткие ответы туристу (разбор видимости в ответах ИИ, 19.11): на
-  // «сколько стоит» и «когда ехать» ответы ИИ называют числа, а llms.txt
-  // давал только ссылки и непосчитанное «лучший сезон — июнь–сентябрь».
-  // Числа — из тех же туров витрины, тем же правилом, что FAQ посадочных;
-  // правила заповедника и МЧС — те же формулировки с источником.
+  // Короткие ответы туристу (разбор видимости в ответах ИИ, 19.11; правка 01.12):
+  // «когда ехать» — числа из тех же туров витрины, тем же правилом, что FAQ
+  // посадочных; «сколько стоит» — без сумм в ₽, с отсылкой к карточкам.
+  // Правила заповедника и МЧС — те же формулировки с источником.
   const touristAnswers = touristAnswersRu(tours, BASE);
   const content = `# Ведар Камчатка — информационный портал о Камчатке
 
@@ -251,7 +249,7 @@ ${touristAnswers}
 - [Планировщик](${BASE}/planner) — конструктор маршрута по дням (зоны, живая занятость); открывается после входа, план хранится в личном кабинете
 - [Готовые планы поездок](${BASE}/plans) — планы по дням с заявкой оператору на туры
 - [Туры от операторов](${BASE}/catalog) — реальные коммерческие предложения операторов
-- [Рыбалка на Камчатке](${BASE}/hub/fishing) — рыболовные туры операторов: цены, сезоны по видам лосося, как оставить заявку
+- [Рыбалка на Камчатке](${BASE}/fish) — рыболовные туры операторов: цены, сезоны по видам лосося, как оставить заявку
 - [Операторы](${BASE}/operators) — верифицированные туроператоры и гиды
 - [Жильё](${BASE}/accommodations) — размещение
 - [Прокат снаряжения](${BASE}/gear) — аренда экипировки
@@ -312,7 +310,7 @@ Content-Type: application/json
 - ${placeLink('Долина смерти', 'dolina-smerti')} — токсичная зона рядом с Долиной гейзеров
 - ${placeLink('Халактырский пляж', 'halaktyrskij-plyazh')} — чёрный магнитный песок Тихого океана
 
-${tourLines ? `## Актуальные туры операторов (живой каталог, цены из БД)
+${tourLines ? `## Актуальные туры операторов (живой каталог)
 
 Каждый тур — предложение оператора; проверен ли оператор платформой, сказано
 в строке тура. Цены и свободные даты меняются: для актуальных данных
@@ -322,7 +320,7 @@ ${OFFER_ORDER_NOTE.ru}
 
 ${tourLines}` : ''}
 
-${stayLines ? `## Жильё на витрине (живые данные, цены из БД)
+${stayLines ? `## Жильё на витрине (живые данные)
 
 Цену и даты подтверждает владелец; заявка на даты — MCP create_stay_request.
 
