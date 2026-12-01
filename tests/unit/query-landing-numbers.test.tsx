@@ -31,7 +31,7 @@ const sp = (v: unknown): string => String(v).replace(/[\u00a0\u202f]/g, ' ');
 describe('числа посадочной', () => {
   it('сводка: число туров и компаний, цена «от» за человека, ближайшая дата, годы из базы', () => {
     const s = landingSummary(tours, [2026, 2027]);
-    expect(s).toEqual({ count: 3, operators: 2, cheapest: { price: 45000, unit: 'per_person' }, nearest: '2026-12-05', years: '2026–2027' });
+    expect(s).toEqual({ count: 3, operators: 2, cheapest: { price: 45000, unit: 'per_person' }, nearest: '2026-12-05', years: '2026–2027', onRequest: 1 });
   });
   it('цена за группу не считается дешевле цены за человека; только за группу — так и сказано', () => {
     expect(landingSummary(tours, null)!.cheapest).toEqual({ price: 45000, unit: 'per_person' });

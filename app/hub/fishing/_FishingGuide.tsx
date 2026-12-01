@@ -45,7 +45,7 @@ export function FishingGuide() {
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-xs">Сроки хода зависят от года и реки — точные даты заездов задаёт оператор в карточке тура. Где и когда ловить по видам и рекам — в справочнике <Link className="underline" href="/fish">«Рыбалка на Камчатке»</Link>.</p>
+        <p className="mt-3 text-xs">Сроки хода зависят от года и реки — точные даты заездов задаёт оператор в карточке тура. Где и когда ловить по видам и рекам — в справочнике <Link className="underline" href="/fish">виды рыбы, сезоны и правила</Link>. Подборка по запросу «туры на рыбалку» — на странице <Link className="underline" href="/rybalka-na-kamchatke-tury">подборка туров на рыбалку</Link>.</p>
       </section>
 
       <section>
@@ -68,6 +68,14 @@ export function FishingGuide() {
             <div key={q}><h3 className="font-semibold text-[var(--text-primary)] mb-1">{q}</h3><p className="text-sm leading-relaxed">{a}</p></div>
           ))}
         </div>
+      </section>
+
+      <section>
+        <h2 className="ds-h2 mb-4">Смотрите также</h2>
+        <ul className="list-disc pl-5 space-y-1 text-sm">
+          <li><Link className="underline" href="/fish">Виды рыбы, сезоны и правила</Link></li>
+          <li><Link className="underline" href="/rybalka-na-kamchatke-tury">Подборка туров на рыбалку</Link></li>
+        </ul>
       </section>
     </div>
   );
