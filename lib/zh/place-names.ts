@@ -59,6 +59,30 @@ export const ZH_PLACE_NAMES: readonly ZhPlaceName[] = [
   { ru: 'Эссо', zh: '埃索', re: /Эссо(?!\p{L})/u },
 ];
 
+/**
+ * Китайское имя для заголовка и H1 конспекта места (/zh/places/[slug]), когда
+ * в place_aliases нет OSM name:zh. Закрытый список: точное русское название из
+ * данных, китайское имя и его источник — источник показывается на странице
+ * рядом с именем («中文名来源»). Нет записи — страница по-прежнему пишет русское
+ * имя с пометкой «（俄文名）». Русское название в данных не меняется.
+ *
+ * Курильское озеро: «库里尔湖» — употребительное имя в китайских туристических
+ * текстах и уже в словаре выше; атлас «俄罗斯地图册» (中国地图出版社, 2020, с. 97;
+ * на него ссылается zh.wikipedia «庫里爾斯科耶湖») даёт полную кальку
+ * «库里尔斯科耶湖». «库页湖» — ошибка (库页岛 — Сахалин), см. ZH_WRONG_NAMES.
+ */
+export const ZH_PLACE_TITLES: readonly { ru: string; zh: string; source: string }[] = [
+  { ru: 'Курильское озеро', zh: '库里尔湖', source: '常用译名；《俄罗斯地图册》（中国地图出版社，2020）作「库里尔斯科耶湖」' },
+  { ru: 'Вулкан Ключевская сопка', zh: '克柳切夫火山', source: '中文维基百科「克柳切夫火山」' },
+];
+
+/** Китайское имя места из ZH_PLACE_TITLES по точному русскому названию; нет — null. */
+export function zhPlaceTitleName(ruName: string | null | undefined): { name: string; source: string } | null {
+  const key = (ruName ?? '').trim();
+  const hit = ZH_PLACE_TITLES.find((t) => t.ru === key);
+  return hit ? { name: hit.zh, source: hit.source } : null;
+}
+
 export interface ZhWrongName {
   wrong: string;
   right: string;
