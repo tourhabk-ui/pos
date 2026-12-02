@@ -22,7 +22,10 @@
  *  - Новый пароль и отзыв остальных сессий — одной транзакцией
  *    (lib/auth/mfa-sessions): текущая сессия остаётся, остальные выходят; не
  *    вышел отзыв — пароль не меняется, человек повторяет.
- *  - Флаг «сменить пароль» снимается той же записью.
+ *  - Флаг «сменить пароль» снимается той же записью — удалением одного ключа
+ *    в SQL, как при сбросе пароля. Прежняя редакция переписывала настройки
+ *    целиком снимком, прочитанным до сверки пароля, и правка других ключей
+ *    (в том числе ролей), сделанная за это время, терялась (ревью Bugbot #4067).
  *  - Сбой базы бросается: дверь пишет его в лог и отвечает словами.
  *
  * Сторожа: tests/unit/password-change-doors.test.ts,
@@ -57,8 +60,8 @@ export async function changeSessionPassword(
   currentPassword: string,
   newPassword: string,
 ): Promise<PasswordChangeOutcome> {
-  const { rows: [user] } = await query<{ password_hash: string | null; preferences: Record<string, unknown> | null }>(
-    `SELECT password_hash, preferences FROM users WHERE id = $1`,
+  const { rows: [user] } = await query<{ password_hash: string | null }>(
+    `SELECT password_hash FROM users WHERE id = $1`,
     [userId],
   );
   if (!user) return { ok: false, status: 404, error: PASSWORD_USER_MISSING_TEXT };
@@ -76,13 +79,15 @@ export async function changeSessionPassword(
   }
 
   const newHash = await hashPassword(newPassword);
-  const preferences = { ...(user.preferences ?? {}) };
-  delete preferences.force_password_change;
 
   const sessionsRevoked = await transaction(async (db) => {
     await db.query(
-      `UPDATE users SET password_hash = $1, preferences = $2::jsonb, updated_at = NOW() WHERE id = $3`,
-      [newHash, JSON.stringify(preferences), userId],
+      `UPDATE users
+          SET password_hash = $1,
+              preferences = COALESCE(preferences, '{}'::jsonb) - 'force_password_change',
+              updated_at = NOW()
+        WHERE id = $2`,
+      [newHash, userId],
     );
     return revokeOtherSessions(db, userId, keepToken);
   });

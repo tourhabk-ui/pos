@@ -82,11 +82,11 @@ const DOORS: Door[] = [
 ];
 
 /** Аккаунт в подменной базе: хэш пароля (или его нет) и настройки. */
-function account(userId: string, passwordHash: string | null, preferences: Record<string, unknown> | null = null) {
+function account(userId: string, passwordHash: string | null) {
   mocks.requireAuth.mockResolvedValue({ userId, role: 'tourist', email: 'x@example.test' });
   mocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
-    if (/SELECT password_hash, preferences FROM users WHERE id = \$1/.test(sql) && params[0] === userId) {
-      return { rows: [{ password_hash: passwordHash, preferences }], rowCount: 1 };
+    if (/SELECT password_hash FROM users WHERE id = \$1/.test(sql) && params[0] === userId) {
+      return { rows: [{ password_hash: passwordHash }], rowCount: 1 };
     }
     throw new Error(`нежданный запрос вне транзакции: ${sql}`);
   });
@@ -123,17 +123,9 @@ describe.each(DOORS)('смена пароля: $name', (door) => {
     expect(update).toMatch(/^UPDATE users SET password_hash = \$1/);
     const updateParams = mocks.txQuery.mock.calls[0]![1] as unknown[];
     expect(updateParams[0]).toBe(HASH_OF(NEW_PASSWORD));
-    expect(updateParams[2]).toBe(id);
+    expect(updateParams[1]).toBe(id);
     expect(revoke).toMatch(/^DELETE FROM user_sessions/);
     expect(mocks.txQuery.mock.calls[1]![1]).toEqual([id, CURRENT_SESSION]);
-  });
-
-  it('флаг «сменить пароль» снимается той же записью, остальные настройки целы', async () => {
-    const id = freshUser();
-    account(id, HASH_OF(OLD_PASSWORD), { force_password_change: true, lang: 'ru' });
-    expect((await door.call(OLD_PASSWORD, NEW_PASSWORD)).status).toBe(200);
-    const updateParams = mocks.txQuery.mock.calls[0]![1] as unknown[];
-    expect(JSON.parse(String(updateParams[1]))).toEqual({ lang: 'ru' });
   });
 
   it('неверный текущий пароль — отказ словами, в базу ничего не пишется', async () => {

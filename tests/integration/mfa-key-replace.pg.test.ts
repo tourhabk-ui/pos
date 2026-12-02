@@ -62,7 +62,7 @@ vi.mock('@/lib/database', async (importOriginal) => {
     ...real,
     query: async (sql: string, params?: unknown[]) => {
       const out = await real.query(sql, params as never);
-      if (/^\s*SELECT mfa_enabled, mfa_secret, password_hash/i.test(sql) && state.afterRead) {
+      if (/^\s*SELECT (?:mfa_enabled, mfa_secret, password_hash|password_hash FROM users)/i.test(sql) && state.afterRead) {
         const act = state.afterRead;
         state.afterRead = null;
         await act();
@@ -428,6 +428,26 @@ withPg('ключ второго фактора на настоящем PostgreSQ
       expect(prefs).toEqual({ lang: 'ru' });
       expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
       expect(await sessionsOf(neighbour)).toEqual([`neighbour-${neighbour}`]);
+    });
+
+    it('настройки поменялись между чтением и записью — новые ключи целы, снят только флаг «сменить пароль»', async () => {
+      const id = await account(null);
+      await pool.query(`UPDATE users SET preferences = '{"force_password_change": true}'::jsonb WHERE id = $1`, [id]);
+      // Пока шла сверка пароля, аккаунту добавили роль (соседний запрос, админка).
+      state.afterRead = async () => {
+        await pool.query(`UPDATE users SET preferences = preferences || '{"roles": ["tourist", "operator"]}'::jsonb WHERE id = $1`, [id]);
+      };
+      expect((await change(ACCOUNT_PASSWORD)).status).toBe(200);
+      const prefs = (await pool.query<{ preferences: Record<string, unknown> }>('SELECT preferences FROM users WHERE id = $1', [id])).rows[0]!.preferences;
+      expect(prefs).toEqual({ roles: ['tourist', 'operator'] });
+    });
+
+    it('настроек нет (NULL) — смена проходит, настройки становятся пустыми', async () => {
+      const id = await account(null);
+      await pool.query('UPDATE users SET preferences = NULL WHERE id = $1', [id]);
+      expect((await change(ACCOUNT_PASSWORD)).status).toBe(200);
+      const prefs = (await pool.query<{ preferences: unknown }>('SELECT preferences FROM users WHERE id = $1', [id])).rows[0]!.preferences;
+      expect(prefs).toEqual({});
     });
 
     it('отзыв остальных сессий упал — пароль прежний, сессии целы; повтор меняет и отзывает', async () => {
