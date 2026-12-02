@@ -100,13 +100,23 @@ function isSourceFile(name: string): boolean {
  * безопасности #4058).
  */
 const SKIP_DIRS: Record<string, string> = {
-  node_modules: 'чужие пакеты, не код проекта',
   '.git': 'служебные данные git',
   '.next': 'вывод сборки: собран из исходников, которые перепись уже читает',
   tests: 'тесты — не исходник',
   test: 'тесты — не исходник',
   'test-results': 'вывод прогона тестов',
   _archive: 'архив: исключён из сборки (tsconfig exclude) и не запускается',
+  public: 'статика для браузера и чужие сборки (MapLibre, Leaflet, jsQR): ключей моделей в браузере нет, к модели он ходит только через роуты, а роуты перепись читает',
+};
+
+/**
+ * Каталоги, пропускаемые на любой глубине: чужие пакеты и кэш. Остальные
+ * пропуски — только в корне, по полному пути: папка `test` внутри `app` —
+ * это роуты (app/api/admin/channels/test), и пропуск по имени прятал бы их
+ * (находка ревью Bugbot #4058).
+ */
+const SKIP_ANYWHERE: Record<string, string> = {
+  node_modules: 'чужие пакеты, не код проекта',
   __pycache__: 'кэш Python',
 };
 
@@ -114,7 +124,7 @@ const SKIP_DIRS: Record<string, string> = {
 function sourceFiles(dir = ''): string[] {
   return readdirSync(join(ROOT, dir)).flatMap((name) => {
     const p = dir ? `${dir}/${name}` : name;
-    if (statSync(join(ROOT, p)).isDirectory()) return name in SKIP_DIRS ? [] : sourceFiles(p);
+    if (statSync(join(ROOT, p)).isDirectory()) return p in SKIP_DIRS || name in SKIP_ANYWHERE ? [] : sourceFiles(p);
     return isSourceFile(name) ? [p] : [];
   });
 }
@@ -409,7 +419,11 @@ describe('как перепись читает исходник', () => {
       expect(all.some((f) => f.startsWith(dir)), dir).toBe(true);
     }
     for (const dir of Object.keys(SKIP_DIRS)) expect(all.some((f) => f.startsWith(`${dir}/`)), dir).toBe(false);
-    for (const [dir, why] of Object.entries(SKIP_DIRS)) expect(why.length, dir).toBeGreaterThan(8);
+    expect(all.some((f) => f.includes('/node_modules/')), 'node_modules на глубине').toBe(false);
+    for (const [dir, why] of Object.entries({ ...SKIP_DIRS, ...SKIP_ANYWHERE })) expect(why.length, dir).toBeGreaterThan(8);
+    // Пропуск корневого каталога не прячет одноимённую папку глубже: там роуты.
+    for (const f of ['app/api/admin/channels/test/route.ts', 'app/api/admin/telegram/test/route.ts']) expect(all, f).toContain(f);
+    expect(all.some((f) => f.startsWith('app/api/public/')), 'app/api/public').toBe(true);
   });
 
   it('разбор читает файл по его роду: разметку — как разметку, модуль — как модуль', () => {
