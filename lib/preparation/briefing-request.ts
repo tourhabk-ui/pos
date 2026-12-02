@@ -10,13 +10,16 @@
  * Время возврата: пустое поле — ссылка без времени (страница скажет «уточните
  * у участника»); поле заполнено, но не читается как время — ссылка НЕ
  * создаётся, человеку сказано почему. Молча отправить брифинг без главного
- * числа, когда человек его вводил, нельзя. Так же — время, которое уже
- * прошло или стоит дальше срока жизни ссылки (returnTimeRefusal): сервер
- * откажет тем же словом, экран говорит его сразу.
+ * числа, когда человек его вводил, нельзя.
+ *
+ * Прошло ли время и не дальше ли оно срока ссылки, судит СЕРВЕР по своим
+ * часам (returnTimeRefusal), а экран показывает его слова. Часы телефона
+ * бывают сбиты: спешащий телефон назвал бы прошедшим верное время и не
+ * пустил бы его на сервер (находка читателя диффа, 02.12).
  */
 import type { PackAssetState } from '@/lib/offline/field-pack';
 import { passportGradeLabel, type RoutePassport } from '@/lib/routes/passport';
-import { buildBriefingSnapshot, returnInputToIso, returnTimeRefusal, type BriefingSnapshot } from './briefing';
+import { buildBriefingSnapshot, returnInputToIso, type BriefingSnapshot } from './briefing';
 import type { PrepAnswers, PrepDomainSummary } from './types';
 
 export const RETURN_TIME_UNREADABLE_TEXT =
@@ -50,8 +53,6 @@ export function buildShareRequest(i: ShareRequestInput): ShareRequest {
   if (i.returnInput.trim() !== '' && returnBy === null) {
     return { ok: false, error: RETURN_TIME_UNREADABLE_TEXT };
   }
-  const refusal = returnTimeRefusal(returnBy, i.now);
-  if (refusal) return { ok: false, error: refusal };
   const routeVersion = i.passport?.version ?? 1;
   const snapshot = buildBriefingSnapshot({
     routeTitle: i.title ?? 'Маршрут',

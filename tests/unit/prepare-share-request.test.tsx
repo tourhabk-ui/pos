@@ -223,19 +223,31 @@ describe('экран подготовки → запрос на создание
     expect(posted[0]!.snapshot.returnBy).toBeNull();
   });
 
-  it('время возврата уже прошло — запрос не уходит, человеку сказано почему; исправил — ссылка создана', async () => {
-    const posted = network();
+  it('прошедшее по часам телефона время экран не судит сам: запрос уходит, отказ сервера назван его словами; исправил — ссылка создана', async () => {
+    const posted: Posted[] = [];
+    let refuse = true;
+    networkWhereShare(async () => {
+      if (refuse) return new Response(JSON.stringify({ success: false, error: RETURN_TIME_PAST_TEXT }), { status: 400 });
+      return new Response(JSON.stringify({ success: true, data: { path: LINK_PATH, expiresAt: '2026-09-16T06:00:00.000Z' } }), { status: 200 });
+    });
+    const fetchMock = vi.mocked(fetch);
     const { button, input } = await openScreen();
-    // На Камчатке сейчас 08:00 14 сентября: 07:00 уже прошло.
+    // На Камчатке сейчас 08:00 14 сентября: по часам телефона 07:00 уже прошло.
     fireEvent.change(input, { target: { value: '2026-09-14T07:00' } });
     fireEvent.click(button);
     await waitFor(() => expect(document.body.textContent).toContain(RETURN_TIME_PAST_TEXT));
-    expect(posted).toHaveLength(0);
+    for (const call of fetchMock.mock.calls) {
+      if (String(call[0]) === '/api/preparation/share') posted.push(JSON.parse(String(call[1]?.body)) as Posted);
+    }
+    // Запрос ушёл: судил сервер, а не часы телефона.
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.returnBy).toBe('2026-09-13T19:00:00.000Z');
     expect(document.body.textContent).not.toContain('Ссылка готова');
+    expect(screen.getByRole('button', { name: 'Создать ссылку' })).not.toBeNull();
 
+    refuse = false;
     fireEvent.change(input, { target: { value: '2026-09-14T18:00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Создать ссылку' }));
-    await waitFor(() => expect(posted).toHaveLength(1));
     await waitFor(() => expect(document.body.textContent).toContain('Ссылка готова — отправьте её контакту'));
     expect(document.body.textContent).not.toContain(RETURN_TIME_PAST_TEXT);
   });
@@ -285,12 +297,28 @@ describe('экран подготовки: ссылка переживает п�
     expect(document.body.textContent).toContain('Один день');
   });
 
-  it('срок ссылки вышел — после перезагрузки её на экране нет: она открыла бы контакту «срок действия истёк»', async () => {
+  it('срок ссылки вышел — после перезагрузки её на экране нет, а пункт снова предлагает создать ссылку: не «готово» без ссылки', async () => {
     await createLink();
     vi.setSystemTime(new Date('2026-09-16T06:00:00.000Z'));
-    await reload();
+    cleanup();
+    network();
+    render(<PrepareClient routeId={ROUTE_ID} />);
+    // Просроченная ссылка открыла бы контакту «срок действия истёк».
+    const button = await screen.findByRole('button', { name: 'Создать ссылку' });
     expect(document.body.textContent).not.toContain(LINK_PATH);
     expect(document.body.textContent).not.toContain('отправьте её контакту');
+    // И новую создать можно.
+    fireEvent.click(button);
+    await waitFor(() => expect(document.body.textContent).toContain('Ссылка готова — отправьте её контакту'));
+  });
+
+  it('план записан, когда ссылку ещё не хранили: «готово» без ссылки снимается, пункт снова предлагает её создать', async () => {
+    localStorage.setItem(`trip_prep_${ROUTE_ID}`, JSON.stringify({
+      routeId: ROUTE_ID, routeVersion: 3, answers: {}, userStates: { return_plan: 'ready' }, updatedAt: NOW.getTime(),
+    }));
+    network();
+    render(<PrepareClient routeId={ROUTE_ID} />);
+    expect(await screen.findByRole('button', { name: 'Создать ссылку' })).not.toBeNull();
   });
 
   it('часы телефона спешат на неделю — только что созданная ссылка всё равно на экране: её срок по часам телефона не судится', async () => {

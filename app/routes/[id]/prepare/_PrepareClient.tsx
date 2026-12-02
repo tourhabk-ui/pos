@@ -129,8 +129,16 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
     const plan = loadPreparationPlan(routeId);
     if (plan) {
       setAnswers(plan.answers);
-      setUserStates(plan.userStates);
-      setShareLink(plan.briefing ?? null);
+      // «Брифинг отправлен» отмечается только созданной ссылкой. Ссылки нет —
+      // её срок вышел или план записан до того, как ссылку стали хранить, —
+      // значит, и отметки нет: пункт снова предлагает создать ссылку. Иначе
+      // человек видел бы «готово» без ссылки и без кнопки, которой её создать
+      // (находка читателя диффа, 02.12).
+      const link = plan.briefing ?? null;
+      const states: Record<string, PrepState> = { ...plan.userStates };
+      if (!link) delete states.return_plan;
+      setUserStates(states);
+      setShareLink(link);
     } else {
       // Первый заход — вопросы открыты: четыре уточнения, не анкета.
       setShowQuestions(true);

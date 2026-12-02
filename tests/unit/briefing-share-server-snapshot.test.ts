@@ -666,11 +666,21 @@ describe('запрос экрана подготовки — тот, котор�
     expect(screen('2028-02-29T10:00').ok).toBe(true);
   });
 
-  it('время уже прошло или стоит дальше срока ссылки — экран говорит это сам, тем же словом, что сервер', () => {
+  it('прошло ли время, экран по часам телефона не судит: запрос уходит, решает сервер по своим часам', async () => {
     // Сейчас 13 сентября, 20:00 UTC — на Камчатке 08:00 14 сентября.
-    expect(screen('2026-09-14T07:59')).toEqual({ ok: false, error: RETURN_TIME_PAST_TEXT });
-    expect(screen('2026-09-14T08:01').ok).toBe(true);
-    expect(screen('2026-10-12T08:01')).toEqual({ ok: false, error: RETURN_TIME_TOO_FAR_TEXT });
-    expect(screen('2026-10-12T08:00').ok).toBe(true);
+    // Спешащий телефон назвал бы 07:59 «прошедшим»: экран запрос всё равно собирает.
+    for (const input of ['2026-09-14T07:59', '2026-10-12T08:01']) {
+      const request = screen(input);
+      expect(request.ok, input).toBe(true);
+    }
+    database();
+    const past = screen('2026-09-14T07:59');
+    const far = screen('2026-10-12T08:01');
+    if (!past.ok || !far.ok) return;
+    expect(await share(past.body)).toMatchObject({ status: 400, body: { error: RETURN_TIME_PAST_TEXT } });
+    expect(await share(far.body)).toMatchObject({ status: 400, body: { error: RETURN_TIME_TOO_FAR_TEXT } });
+    const fine = screen('2026-09-14T08:01');
+    if (!fine.ok) return;
+    expect((await share(fine.body)).status).toBe(200);
   });
 });
