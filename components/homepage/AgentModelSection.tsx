@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Handshake, Shield, Clock, TrendingUp, FileText, ArrowRight } from 'lucide-react';
 import { plural } from '@/lib/home/data-freshness';
+import { directPaymentShort } from '@/lib/legal/operator-terms';
 
 /** Числа каталога с сервера (`getPlatformCounts`); null — посчитать не удалось. */
 export interface CatalogCounts {
@@ -31,7 +32,8 @@ function statTiles(catalog: CatalogCounts | null | undefined): { value: string; 
   }
   tiles.push(
     { value: '3', label: 'канала входа: сайт, Telegram, MAX' },
-    { value: '0%', label: 'удержаний из оплаты туриста' },
+    // «0% удержаний» верно, только пока платформа оплату не принимает (#3962, модуль условий).
+    ...(directPaymentShort() ? [{ value: '0%', label: 'удержаний из оплаты туриста' }] : []),
   );
   return tiles;
 }
@@ -61,7 +63,7 @@ export function AgentModelSection({ catalog = null }: { catalog?: CatalogCounts 
             { step: '01', title: 'Подключение', desc: 'Регистрация, загрузка туров, настройка расписания и принятие оферты', icon: FileText },
             { step: '02', title: 'Приём обращения', desc: 'Кузьмич принимает первый диалог 24/7 через сайт, Telegram и MAX и собирает контекст лида', icon: TrendingUp },
             { step: '03', title: 'Операторский контур', desc: 'Система квалифицирует заявку, подбирает туры и готовит материалы для менеджера', icon: Clock },
-            { step: '04', title: 'Подтверждение', desc: 'Вы утверждаете бронь, связываетесь с туристом и проводите тур. Оплату турист вносит вам напрямую', icon: Handshake },
+            { step: '04', title: 'Подтверждение', desc: `Вы утверждаете бронь, связываетесь с туристом и проводите тур.${directPaymentShort() ? ` ${directPaymentShort()}.` : ''}`, icon: Handshake },
           ].map(({ step, title, desc, icon: Icon }) => (
             <div key={step} className="relative p-6 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)]">
               <span className="text-4xl font-bold text-[var(--accent)]/20 absolute top-4 right-4">{step}</span>
@@ -105,7 +107,8 @@ export function AgentModelSection({ catalog = null }: { catalog?: CatalogCounts 
                 'Кузьмич отвечает 24/7 и не теряет первый контакт',
                 '3 канала входа: сайт + Telegram + MAX',
                 'Менеджер получает квалифицированный лид и готовые материалы',
-                'Оплату получаете вы напрямую — Ведар платежи не принимает',
+                // Условие об оплате — из модуля условий оператора (#3962); оплату включат — строки нет.
+                ...(directPaymentShort() ? [`${directPaymentShort()} — Ведар платежи не принимает`] : []),
                 'Есть дашборд по лидам, выручке и качеству обработки',
               ].map((item, i) => (
                 <li key={i} className="flex items-start gap-3 text-sm text-[var(--text-secondary)]">

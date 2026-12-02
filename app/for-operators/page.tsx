@@ -5,16 +5,20 @@ import { AgentModelSection, type CatalogCounts } from '@/components/homepage/Age
 import { getPlatformCounts } from '@/lib/stats/platform-counts'
 import { RoleEntryLinks } from '@/components/partners/RoleJoinPage'
 import { JOIN_PAGES } from '@/lib/partners/join-pages'
+import { directPaymentShort } from '@/lib/legal/operator-terms'
 
 // Рендер на каждый запрос: сборка Docker идёт без базы, и собранная там
 // страница отдавала бы запечённое «чисел нет» до следующей сборки.
 // Сторож: tests/unit/no-build-time-db.test.ts.
 export const dynamic = 'force-dynamic'
 
+const PAYMENT_PERK = directPaymentShort()
+
 export const metadata: Metadata = {
   alternates: { canonical: '/for-operators' },
   title: 'Для туроператоров Камчатки — партнёрская программа',
-  description: 'Кузьмич для туроператоров Камчатки: приём обращений, квалификация лидов, подбор туров и PDF-предложения. Оплату туристы вносят вам напрямую.',
+  // Условие об оплате — из модуля условий оператора (#3962); оплату включат — фразы нет.
+  description: `Кузьмич для туроператоров Камчатки: приём обращений, квалификация лидов, подбор туров и PDF-предложения.${PAYMENT_PERK ? ` ${PAYMENT_PERK}.` : ''}`,
 }
 
 export default async function ForOperatorsPage() {

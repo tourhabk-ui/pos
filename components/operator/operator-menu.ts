@@ -87,7 +87,7 @@ const ALL_OPERATOR_MENU: OperatorMenuItem[] = [
   { href: '/hub/operator/profile', label: 'Профиль', icon: User, section: 'Кабинет', access: 'owner' },
 ];
 
-/** Финансы — вместе с оплатами, не раньше 03.2027. */
+/** Финансы — вместе с оплатами (дата — lib/payments/launch). */
 export const OPERATOR_MENU: OperatorMenuItem[] = ALL_OPERATOR_MENU.filter(
   (i) => paymentsOpen() || i.href !== '/hub/operator/finance',
 );
