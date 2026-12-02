@@ -99,4 +99,17 @@ export interface PreparationPlan {
   /** Состояния, выставленные человеком (code → state). */
   userStates: Record<string, PrepState>;
   updatedAt: number;
+  /**
+   * Созданная ссылка-брифинг: путь на сайте и срок, который назвал сервер.
+   * Хранится на устройстве, чтобы ссылка не пропадала с экрана после
+   * перезагрузки: пункт уже отмечен готовым, и создать её заново там негде.
+   */
+  briefing?: BriefingLink | null;
+}
+
+export interface BriefingLink {
+  /** `/briefing/<токен>` — без адреса сайта: он берётся у страницы. */
+  path: string;
+  /** Когда ссылка перестанет открываться (ISO). */
+  expiresAt: string;
 }
