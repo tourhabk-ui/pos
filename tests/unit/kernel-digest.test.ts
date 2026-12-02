@@ -212,6 +212,15 @@ describe('стоп LLM', () => {
     expect(t).toContain('раннер вне лимита $0.00.');
   });
 
+  it('сумма дошла до лимита, а записи стопа не прочитались — «не прочитаны», а не «не записан»', () => {
+    const data = quietData({ read_failures: ['стоп LLM'] });
+    data.llm!.stops_read = false;
+    data.llm!.prev = day({ spent: 5.5 });
+    const t = buildKernelDigest(data, NOW).text;
+    expect(t).toContain('стоп по сумме закрыт, записи стопа не прочитаны');
+    expect(t).not.toContain('момент не записан');
+  });
+
   it('записи стопа не прочитались — так и сказано, а не «не срабатывал»', () => {
     const data = quietData({ read_failures: ['стоп LLM'] });
     data.llm!.stops_read = false;

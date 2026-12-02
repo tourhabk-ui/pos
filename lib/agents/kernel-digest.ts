@@ -426,7 +426,10 @@ const stopped = (day: DigestLlmDay, limit: number): boolean => day.stop_at !== n
 
 function stopWords(day: DigestLlmDay, llm: DigestLlm): string {
   if (day.stop_at !== null) return `стоп в ${kmch(day.stop_at).time} КМЧ, упёрлось агентов: ${day.agents_denied}`;
-  if (day.spent >= llm.limit) return 'стоп по сумме закрыт, момент не записан';
+  // Записи стопа не прочитались — момент не известен, а не «не записан» (§4.0, находка Bugbot #3949).
+  if (day.spent >= llm.limit) {
+    return llm.stops_read ? 'стоп по сумме закрыт, момент не записан' : 'стоп по сумме закрыт, записи стопа не прочитаны';
+  }
   return llm.stops_read ? 'стоп не срабатывал' : 'записи стопа не прочитаны';
 }
 
