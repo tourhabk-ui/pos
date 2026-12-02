@@ -62,7 +62,7 @@ function fmtRub(v: number) {
   return `${new Intl.NumberFormat('ru-RU').format(v)} ₽`;
 }
 
-// До марта 2027 Ведар — информационный портал, оплат нет: денежная сумма
+// До старта оплат (lib/payments/launch, апрель 2027) Ведар — информационный портал, оплат нет: денежная сумма
 // «Потрачено» у туриста не растёт никогда. Вместо неё — дата регистрации.
 function fmtSince(iso: string | null | undefined): string {
   if (!iso) return '—';

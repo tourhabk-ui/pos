@@ -138,7 +138,9 @@ describe('POST /api/auth/register — партнёрские профили по
     expect(partnerInsertCalls()).toHaveLength(0);
   });
 
-  it('operator: сохраняется расширенная вставка с commission_rate и slug', async () => {
+  // Ставку регистрация не пишет (#3962): её назначает владелец (§7); значение
+  // колонки — её умолчание, его судит tests/integration/register.pg.test.ts.
+  it('operator: сохраняется расширенная вставка со slug, без ставки комиссии', async () => {
     const res = await POST(registerReq({
       email: 'op@x.ru', password: 'Secret123', name: 'Оператор', role: 'operator',
     }));
@@ -146,7 +148,7 @@ describe('POST /api/auth/register — партнёрские профили по
 
     const inserts = partnerInsertCalls();
     expect(inserts).toHaveLength(1);
-    expect(String(inserts[0][0])).toContain('commission_rate');
+    expect(String(inserts[0][0])).not.toMatch(/commission/);
     expect(String(inserts[0][0])).toContain('slug');
   });
 
