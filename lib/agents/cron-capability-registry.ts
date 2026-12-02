@@ -230,6 +230,10 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // чистит их redactPII до дедупа в модели, веб-поиска и записи (проверка
   // MCP). С ПД он работал и раньше — признак стал видимым вместе с чисткой.
   'kb-gap': ['db_read', 'db_write', 'net_out', 'ai', 'pd_direct'],
+  // 30.11: утренняя сводка ядра владельцу (шаг 5 серии «ядро») — читает журнал
+  // прогонов, события ядра и книги расхода, пишет отметку прогона, шлёт одно
+  // сообщение в Telegram. Модель не зовёт: `ai` здесь быть не должно.
+  'kernel-digest': ['db_read', 'db_write', 'net_out', 'telegram'],
   'kernel-worker': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'kml-inbox': ['db_read', 'db_write'],
   'kuzmich': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
