@@ -412,6 +412,16 @@ const nextConfig = {
       { source: '/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
       { source: '/zh/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
       { source: '/zh/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      // 02.12: «Погружение в культуру Севера» (Лагуна) снято с витрины —
+      // у оператора тур в архиве (1535). Живой 1:1 — «Дух Камчатки»: та же
+      // программа (корякское стойбище, песни и танцы, костюмы, яранга,
+      // питомник ездовых собак) и та же краткая подпись. Точные правила —
+      // выше общего /tours/:slug. Китайский адрес — на живую /zh/tours/…
+      // той же карточки, не через /zh/catalog/tours (там 404 даже у живых).
+      { source: '/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/catalog/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/catalog/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/zh/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/zh/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/zh/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/zh/tours/lagexp-dukh-kamchatki', permanent: true },
       // ЧПУ туров (30.09): /tours/{адрес или число} — короткая форма карточки.
       { source: '/tours/:slug',        destination: '/catalog/tours/:slug',            permanent: true },
       // Страниц отдельных сторонних приложений больше нет (07.11, миграция 1396):
