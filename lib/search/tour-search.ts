@@ -13,6 +13,7 @@ import { searchTerms } from '@/lib/search/query-words';
 import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { compareTourOffers, offerOrderDay, orderOffersByCompanyTurns, pinnedOfferDay } from '@/lib/tours/offer-order';
 import { z } from 'zod';
 import { unstable_cache } from 'next/cache';
@@ -83,6 +84,8 @@ export interface MarketplaceTourRow {
   nearest_free_date: string | null;
   /** Тур «в любой день сезона» открыт сейчас (`anyDayOpenSql`). Ключ правила 1в. */
   any_day_open: boolean | null;
+  /** Тур ведёт календарь (`keepsScheduleSql`): строка о датах на карточке, не порядок. */
+  keeps_schedule: boolean | null;
 }
 
 export interface MarketplaceToursResult {
@@ -152,7 +155,10 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
       COUNT(ob.id)::INT as bookings_count,
       -- Ключ порядка (правило 1в) и «есть даты» — одно условие,
       -- lib/tours/nearest-free-date: has_availability выводится из него в TS.
-      ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open`;
+      ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open,
+      -- Ведёт ли тур календарь: без него и без окна сезона карточка пишет
+      -- «Любая дата — места подтвердит оператор» (слово владельца 02.12 «1»).
+      ${keepsScheduleSql('ot.id')} AS keeps_schedule`;
 
   const from = `
     FROM operator_tours ot
@@ -292,7 +298,9 @@ export async function queryMarketplaceToursForPage(filters: MarketplaceToursFilt
     // v5 — строка несёт any_day_open (#3476, тур «в любой день сезона»).
     // v6 — порядок по умолчанию идёт кругом компаний (#3988): иначе до 10
     // минут после выката отдавался бы прежний порядок под новой подписью.
-    ['marketplace-tours-query-v6', offerOrderDay(), JSON.stringify(filters)],
+    // v7 — строка несёт keeps_schedule (02.12): без поля карточка не знала
+    // бы, что тур принимает любую дату, и до 10 минут писала прежнее.
+    ['marketplace-tours-query-v7', offerOrderDay(), JSON.stringify(filters)],
     { revalidate: 600 }
   )();
 }

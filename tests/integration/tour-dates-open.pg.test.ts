@@ -994,4 +994,70 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect(census.tours_total).toBe(census.with_calendar + census.without_calendar);
     expect(census.accepts_any_date_total).toBe(census.accepts_any_date.length);
   });
+
+  // Слово владельца 02.12 «1»: у тура без календаря и без окна сезона карточка
+  // каталога пишет «Любая дата — места подтвердит оператор». «Пульс» считает
+  // эти туры переписью сезонов («Туры: заявка на любую дату»). Строка и
+  // перепись обязаны называть одни и те же туры: иначе число в админке и
+  // витрина разойдутся.
+  it('каталог: строка «Любая дата» — ровно у туров, которые перепись сезонов называет «заявка на любую дату»', async () => {
+    const { runTourSeasonCensus } = await import('@/lib/tours/season-census');
+    const { kamchatkaToday } = await import('@/lib/seat-requests/core');
+    const { queryMarketplaceTours, MarketplaceToursQuerySchema } = await import('@/lib/search/tour-search');
+    const { acceptsAnyDate } = await import('@/lib/tours/request-window');
+    // Со снимком: главная показывает только туры со снимком (fetchPlates).
+    const shot = { photos: ['/images/test/any-date.jpg'] };
+    const noSeason = await addTour(operatorA, 'Любая дата: сезон не записан', { season_start: null, season_end: null, ...shot });
+    const fullCalendar = await addTour(operatorA, 'Любая дата: календарь, мест нет', { season_start: '2020-06-01', season_end: '2020-09-15', ...shot });
+    const { rows: [{ d: fullDay }] } = await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 20)::text AS d`,
+    );
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled)
+       VALUES ($1, $2::date, 2, FALSE)`,
+      [fullCalendar, fullDay],
+    );
+    await book(fullCalendar, fullDay!, null, 2, 'confirmed');
+
+    const today = kamchatkaToday();
+    const census = await runTourSeasonCensus(today);
+    const counted = new Set(census.accepts_any_date.map((t) => t.id));
+    const { tours: rows } = await queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ limit: 100 }));
+    const lined = new Set(rows
+      .filter((r) => !r.has_availability && r.any_day_open !== true && acceptsAnyDate({ ...r, keeps_schedule: r.keeps_schedule }, today))
+      .map((r) => String(r.id)));
+
+    expect(rows.length).toBeGreaterThan(0);
+    // Поле приходит из SQL настоящим boolean, не null: иначе строка не ставилась бы никогда.
+    for (const r of rows) expect(typeof r.keeps_schedule, String(r.id)).toBe('boolean');
+    expect(lined.has(noSeason)).toBe(true);
+    // Календарь есть, места кончились — любую дату тур не принимает: строки нет.
+    const full = rows.find((r) => String(r.id) === fullCalendar);
+    expect(full).toMatchObject({ has_availability: false, keeps_schedule: true });
+    expect(lined.has(fullCalendar)).toBe(false);
+    // Каталог показывает не больше 100 строк: сверяются туры, которые в нём есть.
+    const shown = new Set(rows.map((r) => String(r.id)));
+    expect([...lined].sort()).toEqual([...counted].filter((id) => shown.has(id)).sort());
+
+    // Главная — та же строка по тому же правилу (app/_home/data.ts). Главная
+    // показывает не больше 8 туров со снимком, и какие из них — решает жребий
+    // дня: на время проверки снимки остаются только у двух туров сцены, потом
+    // возвращаются всем.
+    const mine = [noSeason, fullCalendar];
+    const { rows: saved } = await pool.query<{ id: string; photos: string[] | null; tour_image: string | null }>(
+      `SELECT id::text, photos, tour_image FROM operator_tours WHERE id::text <> ALL($1::text[])`, [mine],
+    );
+    await pool.query(`UPDATE operator_tours SET photos = NULL, tour_image = NULL WHERE id::text <> ALL($1::text[])`, [mine]);
+    try {
+      const { fetchPlates } = await import('@/app/_home/data');
+      const plates = await fetchPlates();
+      expect(plates.map((p) => p.id).sort()).toEqual([...mine].sort());
+      expect(plates.find((p) => p.id === noSeason)?.acceptsAnyDate).toBe(true);
+      expect(plates.find((p) => p.id === fullCalendar)?.acceptsAnyDate).toBe(false);
+    } finally {
+      for (const r of saved) {
+        await pool.query(`UPDATE operator_tours SET photos = $2, tour_image = $3 WHERE id::text = $1`, [r.id, r.photos, r.tour_image]);
+      }
+    }
+  });
 });
