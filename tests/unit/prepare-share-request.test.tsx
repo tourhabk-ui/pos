@@ -329,6 +329,37 @@ describe('экран подготовки: ссылка переживает п�
     expect(screen.queryByRole('button', { name: 'Создать ссылку' })).toBeNull();
   });
 
+  it('экран сменил маршрут без перемонтажа — ссылка прежнего маршрута не показывается и не пишется в план нового', async () => {
+    const OTHER = '99999999-8888-4777-8666-555555555555';
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const path = String(input);
+      if (path === '/api/preparation/share') {
+        return new Response(JSON.stringify({ success: true, data: { path: LINK_PATH, expiresAt: '2026-09-16T06:00:00.000Z' } }), { status: 200 });
+      }
+      if (path === `/api/routes/${ROUTE_ID}` || path === `/api/routes/${OTHER}`) return routeAnswer();
+      throw new Error(`тест не ждал запроса: ${path}`);
+    }));
+    const view = render(<PrepareClient routeId={ROUTE_ID} />);
+    const create = await screen.findByRole('button', { name: 'Создать ссылку' });
+    // Ответ на прежнем маршруте: «Группа».
+    fireEvent.click(screen.getByRole('button', { name: 'Группа' }));
+    fireEvent.click(create);
+    await waitFor(() => expect(document.body.textContent).toContain('Ссылка готова — отправьте её контакту'));
+
+    view.rerender(<PrepareClient routeId={OTHER} />);
+    await screen.findByRole('button', { name: 'Создать ссылку' });
+    expect(document.body.textContent).not.toContain(LINK_PATH);
+    // Ответ на вопрос пишет план нового маршрута — без чужой ссылки.
+    fireEvent.click(screen.getByRole('button', { name: 'Один день' }));
+    const saved = JSON.parse(localStorage.getItem(`trip_prep_${OTHER}`) ?? '{}') as { briefing?: unknown; answers?: Record<string, string> };
+    expect(saved.briefing ?? null).toBeNull();
+    // И ответы прежнего маршрута в план нового не переехали.
+    expect(saved.answers).toEqual({ duration: 'day' });
+    // План прежнего маршрута свою ссылку сохранил.
+    const first = JSON.parse(localStorage.getItem(`trip_prep_${ROUTE_ID}`) ?? '{}') as { briefing?: { path?: string } };
+    expect(first.briefing?.path).toBe(LINK_PATH);
+  });
+
   it('в хранилище устройства вместо ссылки что-то другое — блока нет: адрес на экран идёт только своего вида', async () => {
     const plan = (briefing: unknown) => localStorage.setItem(`trip_prep_${ROUTE_ID}`, JSON.stringify({
       routeId: ROUTE_ID, routeVersion: 3, answers: {}, userStates: { return_plan: 'ready' }, updatedAt: NOW.getTime(), briefing,

@@ -140,7 +140,13 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
       setUserStates(states);
       setShareLink(link);
     } else {
-      // Первый заход — вопросы открыты: четыре уточнения, не анкета.
+      // Первый заход — вопросы открыты: четыре уточнения, не анкета. Всё, что
+      // осталось от другого маршрута (экран мог смениться без перемонтажа), —
+      // сброшено: его ссылка не показывается и не пишется в план этого
+      // (ревью Bugbot, 02.12).
+      setAnswers({});
+      setUserStates({});
+      setShareLink(null);
       setShowQuestions(true);
     }
     setLoaded(true);

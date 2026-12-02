@@ -54,6 +54,18 @@ describe('момент из поля времени', () => {
     }
   });
 
+  it('поле отдаёт время до минут — разборщику даты уходит запись с секундами: не каждый браузер разбирает минуты с поясом', () => {
+    const parse = vi.spyOn(Date, 'parse');
+    expect(briefingInstant('2026-09-14T18:00')).toBe(RETURN_UTC);
+    expect(parse).toHaveBeenCalledWith('2026-09-14T18:00:00+12:00');
+    expect(parse.mock.calls.every(([arg]) => !/T\d{2}:\d{2}[+-]/.test(String(arg)))).toBe(true);
+    // Время с секундами не меняется.
+    parse.mockClear();
+    expect(briefingInstant('2026-09-14T18:00:30')).toBe(RETURN_UTC + 30_000);
+    expect(parse).toHaveBeenCalledWith('2026-09-14T18:00:30+12:00');
+    parse.mockRestore();
+  });
+
   it('время с поясом читается как записано', () => {
     expect(briefingInstant('2026-09-14T06:00:00.000Z')).toBe(RETURN_UTC);
     expect(briefingInstant('2026-09-14T09:00:00+03:00')).toBe(RETURN_UTC);

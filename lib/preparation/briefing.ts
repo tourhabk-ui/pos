@@ -51,6 +51,16 @@ const WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\
 const KAMCHATKA_OFFSET = `+${String(KAMCHATKA_UTC_OFFSET_HOURS).padStart(2, '0')}:00`;
 
 /**
+ * Поле ввода отдаёт время до минут («2026-09-14T18:00»). Стандарт разбора дат
+ * такую запись с поясом допускает, но секунды дописываются явно — тем же
+ * правилом, что срок задачи в CRM (lib/crm/task-time): строка, которую
+ * разбирает браузер, не зависит от того, насколько он строг (ревью Bugbot, 02.12).
+ */
+function withSeconds(value: string): string {
+  return value.length === 16 ? `${value}:00` : value;
+}
+
+/**
  * Момент из поля времени брифинга; null — времени нет или оно не читается.
  *
  * ── Время возврата — момент, а не цифры без пояса (02.12) ──────────────────
@@ -74,7 +84,7 @@ const KAMCHATKA_OFFSET = `+${String(KAMCHATKA_UTC_OFFSET_HOURS).padStart(2, '0')
  */
 export function briefingInstant(value: string | null | undefined): number | null {
   if (!value) return null;
-  const iso = NO_ZONE.test(value) ? `${value}${KAMCHATKA_OFFSET}` : WITH_ZONE.test(value) ? value : null;
+  const iso = NO_ZONE.test(value) ? `${withSeconds(value)}${KAMCHATKA_OFFSET}` : WITH_ZONE.test(value) ? value : null;
   if (iso === null) return null;
   if (!isRealDate(iso.slice(0, 10))) return null;
   const ts = Date.parse(iso);
