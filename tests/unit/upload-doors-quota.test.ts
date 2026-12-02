@@ -100,9 +100,9 @@ describe('перепись дверей: роут, который вошедши
     'app/api/ai/knowledge-base/route.ts': 'только администратор',
     'app/api/cron/images-to-s3/route.ts': 'крон по секрету, не вошедший человек',
     'app/api/cron/place-photos-commons/route.ts': 'крон по секрету, не вошедший человек',
-    'app/api/field-check/photo/route.ts': 'полевая проверка по ссылке-ключу без входа; не кабинет и не аккаунт — отдельное решение',
-    'app/api/field-check/track/route.ts': 'полевая проверка по ссылке-ключу без входа; не кабинет и не аккаунт — отдельное решение',
-    'app/api/safety/reports/photo/route.ts': 'снимок к отчёту о безопасности: предел здесь мог бы помешать сообщить об опасности',
+    'app/api/field-check/photo/route.ts': 'полевая проверка без входа: квоты аккаунта нет, потому что нет аккаунта; свои пределы — на запись и на адрес (lib/field/evidence-photo, 02.12)',
+    'app/api/field-check/track/route.ts': 'трек с поля без входа: квоты аккаунта нет, потому что нет аккаунта; частоту с адреса держит сам роут',
+    'app/api/safety/reports/photo/route.ts': 'снимок к наблюдению без входа: квота аккаунта помешала бы сообщить об опасности; свои пределы стоят выше честного максимума — на запись и на адрес (lib/field/evidence-photo, 02.12)',
   };
   const walk = (d: string): string[] => readdirSync(join(process.cwd(), d)).flatMap((e) => {
     const p = `${d}/${e}`;
