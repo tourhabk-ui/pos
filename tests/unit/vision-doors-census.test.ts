@@ -16,7 +16,13 @@
  *
  * Чего перепись не видит, и чем это закрыто (находка читателя диффа, 02.12):
  *  - зрение мимо callVision — файл сам собирает сообщение модели со снимком.
- *    Такие файлы записаны отдельно (DIRECT_IMAGE_SENDERS), новый — краснит;
+ *    Такие файлы записаны отдельно (DIRECT_IMAGE_SENDERS), новый — краснит.
+ *    Блок снимка ищется разбором исходника, а не регуляркой по одной записи:
+ *    порядок полей, сокращённая запись (`{ type: 'image', source }`), ключи в
+ *    кавычках, `as const`, `inlineData` и JSON, собранный строкой, — одно и то
+ *    же (ревью безопасности #4058: регулярка видела только длинную запись).
+ *    Не видит перепись типа блока из переменной (`type: IMAGE`) и полей,
+ *    пришедших расширением (`{ ...base, source }`);
  *  - импорт всего модуля (`import * as`), `require` и переэкспорт — считаются
  *    вызывающими: что из них зовут, по тексту не узнать;
  *  - обёртку с другим именем вокруг правила фото Кузьмича перепись найдёт по
@@ -32,6 +38,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import ts from 'typescript';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
@@ -132,11 +139,66 @@ const takesVisionSource = (src: string, file = 'app/x/route.ts'): boolean =>
 
 const takesVision = (file: string): boolean => takesVisionSource(read(file), file);
 
-/** Собирает ли исходник сообщение модели со снимком: блок снимка в формате Anthropic, OpenAI или Gemini. */
-function sendsImageSource(src: string): boolean {
-  return /type:\s*['"]image_url['"]/.test(src)
-    || /type:\s*['"]image['"]\s*,\s*source\s*:/.test(src)
-    || /inline_data\s*:/.test(src);
+/** Тип блока, который у провайдеров означает снимок всегда: OpenAI Chat и Responses. */
+const IMAGE_ONLY_TYPES = new Set(['image_url', 'input_image']);
+/** Ключи, под которыми снимок лежит рядом с `type: 'image'`: Anthropic (`source`), AI SDK (`image`). */
+const IMAGE_PAYLOAD_KEYS = new Set(['source', 'image', 'image_url']);
+/** Ключ блока данных Gemini — в обоих написаниях. */
+const INLINE_DATA_KEYS = new Set(['inline_data', 'inlineData']);
+/**
+ * Без этих букв в тексте блока снимка нет ни в одной записи: каждая из них
+ * называет `image` или блок данных Gemini. Разбирается только такой файл —
+ * разбор всех файлов `app` и `lib` не укладывался в срок теста.
+ */
+const MAY_HOLD_IMAGE = /image|inline_?[dD]ata/;
+/** Тот же блок, написанный строкой JSON. */
+const IMAGE_JSON = /"type"\s*:\s*"(?:image|image_url|input_image)"|"inline_?[dD]ata"\s*:/;
+
+/** Имя свойства объекта: `type`, `'type'`, `"type"`; вычисляемое имя — null. */
+function propertyName(p: ts.ObjectLiteralElementLike): string | null {
+  if (ts.isShorthandPropertyAssignment(p)) return p.name.text;
+  if (!ts.isPropertyAssignment(p) && !ts.isMethodDeclaration(p)) return null;
+  const name = p.name;
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name) ? name.text : null;
+}
+
+/** Строковое значение выражения — сквозь скобки, `as const` и `satisfies`; не строка — null. */
+function stringValue(e: ts.Expression): string | null {
+  let x = e;
+  while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x) || ts.isTypeAssertionExpression(x)) x = x.expression;
+  return ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) ? x.text : null;
+}
+
+/** Объект — блок снимка в сообщении модели (Anthropic, OpenAI, AI SDK, Gemini)? */
+function isImageBlock(o: ts.ObjectLiteralExpression): boolean {
+  const names = o.properties.map(propertyName);
+  if (names.some((n) => n !== null && INLINE_DATA_KEYS.has(n))) return true;
+  const typed = o.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && propertyName(p) === 'type');
+  const kind = typed ? stringValue(typed.initializer) : null;
+  if (kind === null) return false;
+  if (IMAGE_ONLY_TYPES.has(kind)) return true;
+  return kind === 'image' && names.some((n) => n !== null && IMAGE_PAYLOAD_KEYS.has(n));
+}
+
+/**
+ * Собирает ли исходник сообщение модели со снимком. Судит разбор исходника:
+ * объект с блоком снимка в любом порядке полей и записи, либо тот же блок
+ * строкой JSON. Комментарий — не отправка. Вложение мессенджера
+ * (`{ type: 'image', payload }`) и колонка базы `image_url` — не блок модели.
+ */
+function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
+  if (!MAY_HOLD_IMAGE.test(src)) return false;
+  const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, false, fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isObjectLiteralExpression(node) && isImageBlock(node)) { found = true; return; }
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node)
+      || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) && IMAGE_JSON.test(node.text)) { found = true; return; }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 /** Берёт ли файл общее правило фото Кузьмича. */
@@ -204,13 +266,46 @@ describe('как перепись читает исходник', () => {
     ]) expect(takesKuzmichPhotoSource(src), src).toBe(false);
   });
 
-  it('снимок модели мимо callVision: блок снимка Anthropic, OpenAI и Gemini', () => {
-    expect(sendsImageSource("{ type: 'image', source: { type: 'base64', data } }")).toBe(true);
-    expect(sendsImageSource("{ type: 'image_url', image_url: { url } }")).toBe(true);
-    expect(sendsImageSource('{ inline_data: { mime_type, data } }')).toBe(true);
-    // Колонка базы и вложение мессенджера — не сообщение модели.
-    expect(sendsImageSource('SELECT image_url FROM places')).toBe(false);
-    expect(sendsImageSource("attachments.find(a => a.type === 'image')")).toBe(false);
+  it('снимок модели мимо callVision: блок снимка Anthropic, OpenAI и Gemini — в любой записи', () => {
+    for (const src of [
+      // Anthropic: длинная запись, сокращённая, обратный порядок полей, ключи в кавычках, `as const`.
+      "const body = { content: [{ type: 'image', source: { type: 'base64', data } }] };",
+      "const source = { type: 'base64', media_type: 'image/jpeg', data: b64 };\nconst body = { content: [{ type: 'image', source }] };",
+      "const body = { content: [{ source: { type: 'base64', media_type, data }, type: 'image' }] };",
+      'const body = { content: [{ "type": "image", "source": { "type": "url", url } }] };',
+      "const body = { content: [{ type: 'image' as const, source }] };",
+      "const body = { content: [{ type: `image`, source }] };",
+      // OpenAI Chat и Responses: блок узнаётся по типу.
+      "const body = { content: [{ type: 'image_url', image_url: { url } }] };",
+      "const body = { input: [{ content: [{ type: 'input_image', image_url: url }] }] };",
+      // AI SDK: снимок под ключом image.
+      "await generateText({ messages: [{ role: 'user', content: [{ type: 'image', image: b64 }] }] });",
+      // Gemini: оба написания.
+      'const part = { inline_data: { mime_type, data } };',
+      'const part = { inlineData: { mimeType, data } };',
+      // Тот же блок строкой JSON.
+      'const raw = \'{"messages":[{"content":[{"type":"image_url","image_url":{"url":"x"}}]}]}\';',
+      'const raw = `{"contents":[{"parts":[{"inline_data":{"data":"${b64}"}}]}]}`;',
+    ]) expect(sendsImageSource(src), src).toBe(true);
+  });
+
+  it('не блок снимка модели: колонка базы, вложение мессенджера, сравнение, комментарий, тип без снимка', () => {
+    for (const src of [
+      "await pool.query('SELECT image_url FROM places');",
+      "const pic = attachments.find((a) => a.type === 'image');",
+      "attachments.push({ type: 'image', payload: { url: photoUrl } });",
+      "// раньше здесь было { type: 'image', source: { data } }",
+      "const kind = { type: 'image' };",
+      "const item = { kind: 'image', source: 'upload' };",
+      "const row = { image_url: url, title };",
+    ]) expect(sendsImageSource(src), src).toBe(false);
+  });
+
+  it('разбор читает файл по его роду: разметку — как разметку, модуль — как модуль', () => {
+    // Блок в атрибуте разметки: разбор без tsx прочёл бы его мусором.
+    expect(sendsImageSource("const el = <Send block={{ type: 'image', source }} />;", 'x.tsx')).toBe(true);
+    // Обобщённая стрелка в модуле: разбор как разметки прочёл бы `<T>` тегом.
+    expect(sendsImageSource("const wrap = <T>(x: T) => ({ type: 'image', source: x });", 'x.ts')).toBe(true);
   });
 });
 
@@ -254,12 +349,14 @@ describe('двери к платному зрению', () => {
   });
 
   it('снимок модели мимо callVision шлют только записанные файлы — с причиной', () => {
-    const senders = files.filter((f) => f !== 'lib/ai/providers.ts' && sendsImageSource(read(f))).sort();
+    const senders = files.filter((f) => f !== 'lib/ai/providers.ts' && sendsImageSource(read(f), f)).sort();
     expect(
       senders.filter((f) => !(f in DIRECT_IMAGE_SENDERS)),
       'новый файл шлёт снимок модели сам: вести через callVision и суточный счёт, либо записать в DIRECT_IMAGE_SENDERS с причиной',
     ).toEqual([]);
     expect(Object.keys(DIRECT_IMAGE_SENDERS).filter((f) => !senders.includes(f)), 'устаревшая запись: файл больше не шлёт снимок модели').toEqual([]);
     for (const [file, why] of Object.entries(DIRECT_IMAGE_SENDERS)) expect(why.length, file).toBeGreaterThan(20);
-  });
+  // Разбор трёх сотен файлов: в одиночку около секунды, в общем прогоне —
+  // в несколько раз дольше пяти секунд по умолчанию.
+  }, 30_000);
 });
