@@ -16,6 +16,12 @@ import { pool } from '@/lib/db-pool';
 import { callAIFast } from '@/lib/ai/providers';
 import { redactPII } from '@/lib/security/pii-redact';
 import { sourceDataForModel } from '@/lib/leads/source-for-model';
+import {
+  wrapUntrusted,
+  untrustedField,
+  untrustedMarkInstructions,
+  withUntrustedRun,
+} from '@/lib/ai/untrusted';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 import { tourDays } from '@/lib/tours/catalog-availability';
 import { groundIntentNumbers } from '@/lib/leads/intent-grounding';
@@ -226,6 +232,38 @@ export function safeJSON<T>(text: string, fallback: T, label: string): T {
   }
 }
 
+
+/**
+ * Чужой текст заявки (комментарий, пожелания) в промпт — блок данных, не
+ * инструкции. Сначала redactPII (152-ФЗ), потом штатный wrapUntrusted.
+ * Пустое поле остаётся подписью без пустого блока: модели нечего читать.
+ */
+export function wrapLeadField(source: string, value: string | null | undefined, empty: string): string {
+  const text = redactPII(value);
+  if (!text) return empty;
+  return wrapUntrusted(source, text);
+}
+
+/**
+ * Короткое поле заявки внутри строки промпта (маршрут, даты): как в каталоге
+ * Кузьмича, untrustedField снимает признаки отдельной реплики, текст остаётся.
+ */
+export function leadFieldValue(value: string | null | undefined, empty: string, maxLen = 200): string {
+  const text = redactPII(value);
+  if (!text) return empty;
+  return untrustedField(text, maxLen);
+}
+
+function systemWithUntrustedMark(mark: string, body: string): string {
+  return `${untrustedMarkInstructions(mark)}\n${body}`;
+}
+
+function sourceDataBlock(data: Record<string, unknown> | null | undefined): string {
+  const extra = sourceDataForModel(data);
+  if (Object.keys(extra).length === 0) return 'нет';
+  return wrapUntrusted('lead-source-data', JSON.stringify(extra));
+}
+
 // ── Основной класс ────────────────────────────────────────────────────────────
 
 export class LeadProcessorService {
@@ -377,6 +415,7 @@ export class LeadProcessorService {
   }
 
   private async qualifyLead(lead: LeadRow): Promise<LeadIntent> {
+    return withUntrustedRun(async (mark) => {
     const prompt = `Ты — AI-квалификатор входящих заявок туристической платформы по Камчатке.
 Задача — извлечь СТРУКТУРИРОВАННОЕ намерение из текста заявки. Ты НЕ продаёшь и НЕ советуешь.
 
@@ -399,12 +438,12 @@ export class LeadProcessorService {
 - "low": общий интерес без конкретики.
 
 Заявка (152-ФЗ: имя/телефон туриста в модель не передаём):
-- Комментарий: ${redactPII(lead.comment) || 'не указан'}
-- Интересующий маршрут: ${redactPII(lead.route_title) || 'не указан'}
+- Комментарий: ${wrapLeadField('lead-comment', lead.comment, 'не указан')}
+- Интересующий маршрут: ${leadFieldValue(lead.route_title, 'не указан')}
 - Размер группы: ${lead.group_size ?? 'не указан'}
 - Бюджет (руб): ${lead.budget_rub ?? 'не указан'}
-- Желаемые даты: ${redactPII(lead.desired_dates) || 'не указаны'}
-- Доп. данные: ${JSON.stringify(sourceDataForModel(lead.source_data))}
+- Желаемые даты: ${leadFieldValue(lead.desired_dates, 'не указаны')}
+- Доп. данные: ${sourceDataBlock(lead.source_data)}
 
 Верни ТОЛЬКО валидный JSON без markdown и комментариев:
 {
@@ -419,7 +458,7 @@ export class LeadProcessorService {
 }`;
 
     const raw = await callAIFast([
-      { role: 'system', content: 'Ты строгий парсер. Возвращай ОДИН валидный JSON-объект и ничего кроме него: без markdown-ограждений, без пояснений. Не выдумывай факты, которых нет во входных данных — используй null.' },
+      { role: 'system', content: systemWithUntrustedMark(mark, 'Ты строгий парсер. Возвращай ОДИН валидный JSON-объект и ничего кроме него: без markdown-ограждений, без пояснений. Не выдумывай факты, которых нет во входных данных — используй null.') },
       { role: 'user', content: prompt },
     ]);
 
@@ -448,6 +487,7 @@ export class LeadProcessorService {
       interests: Array.isArray(parsed.interests) ? parsed.interests : [],
       ...grounded,
     };
+    });
   }
 
   /**
@@ -570,11 +610,12 @@ export class LeadProcessorService {
     intent: LeadIntent,
     tours: MatchedTour[]
   ): Promise<AdversarialVerdict> {
+    return withUntrustedRun(async (mark) => {
     const context = `
-Лид: ${redactPII(lead.comment) || 'нет комментария'}
+Лид: ${wrapLeadField('lead-comment', lead.comment, 'нет комментария')}
 Группа: ${intent.group_size ? `${intent.group_size} чел.` : 'не названа'} | Бюджет клиента: ${intent.budget_rub ? intent.budget_rub.toLocaleString('ru-RU') + ' ₽' : 'не назван'}
 Активности: ${intent.activity_types.join(', ') || 'не указаны'}
-Даты: ${intent.desired_dates ?? 'не указаны'}
+Даты: ${leadFieldValue(intent.desired_dates, 'не указаны')}
 Туры: ${tours.map(t => `"${t.title}" ${t.price.toLocaleString('ru-RU')} ₽`).join(', ') || 'нет подходящих'}
     `.trim();
 
@@ -601,11 +642,11 @@ ${context}
 
     const [bullRaw, bearRaw] = await Promise.all([
       callAIFast([
-        { role: 'system', content: 'Отвечай только валидным JSON.' },
+        { role: 'system', content: systemWithUntrustedMark(mark, 'Отвечай только валидным JSON.') },
         { role: 'user', content: bullPrompt },
       ]).catch(() => '{"signals":[]}'),
       callAIFast([
-        { role: 'system', content: 'Отвечай только валидным JSON.' },
+        { role: 'system', content: systemWithUntrustedMark(mark, 'Отвечай только валидным JSON.') },
         { role: 'user', content: bearPrompt },
       ]).catch(() => '{"risks":[]}'),
     ]);
@@ -646,7 +687,7 @@ urgency: "hot" если call_immediately; "warm" если send_proposal; "cold" 
 }`;
 
     const arbiterRaw = await callAIFast([
-      { role: 'system', content: 'Отвечай только валидным JSON.' },
+      { role: 'system', content: systemWithUntrustedMark(mark, 'Отвечай только валидным JSON.') },
       { role: 'user', content: arbiterPrompt },
     ]).catch(() => '{}');
 
@@ -678,6 +719,7 @@ urgency: "hot" если call_immediately; "warm" если send_proposal; "cold" 
                             ? arbiter.urgency as AdversarialVerdict['urgency']
                             : 'warm',
     };
+    });
   }
 
   private async generateProposal(
@@ -686,6 +728,7 @@ urgency: "hot" если call_immediately; "warm" если send_proposal; "cold" 
     tours: MatchedTour[],
     verdict: AdversarialVerdict
   ): Promise<{ headline: string; summary: string; highlights: string[] }> {
+    return withUntrustedRun(async (mark) => {
     const toursText = tours.length > 0
       ? tours.map((t, i) =>
           `${i + 1}. "${t.title}" — ${t.price.toLocaleString('ru-RU')} ₽/чел, ${t.duration_days} дн. (${t.activity_type})`
@@ -708,12 +751,12 @@ urgency: "hot" если call_immediately; "warm" если send_proposal; "cold" 
 
 ПРИВЕТСТВИЕ: используй РОВНО плейсхолдер {name} (имя подставим сами, тебе оно не передаётся) — не выдумывай имя.
 
-Запрос: ${redactPII(lead.comment) || intent.qualification_notes}
+Запрос: ${wrapLeadField('lead-comment', lead.comment || intent.qualification_notes, 'не указан')}
 Группа: ${intent.group_size ? `${intent.group_size} чел.` : 'не названа'}
 Активности: ${intent.activity_types.join(', ') || 'любые'}
 Интересы: ${intent.interests.join(', ') || 'не указаны'}
 Бюджет клиента: ${intent.budget_rub ? intent.budget_rub.toLocaleString('ru-RU') + ' ₽' : 'не назван (не выводи его из цен в запросе)'}
-Даты: ${intent.desired_dates ?? 'гибкие'}
+Даты: ${leadFieldValue(intent.desired_dates, 'гибкие')}
 ${bearContext}
 
 Подобранные туры (используй ТОЛЬКО их названия, цены и длительность):
@@ -729,7 +772,7 @@ ${toursText}
 }`;
 
     const raw = await callAIFast([
-      { role: 'system', content: 'Ты строгий генератор. Возвращай ОДИН валидный JSON-объект, без markdown и пояснений. Не выдумывай цен, скидок и обещаний, которых нет во входных данных.' },
+      { role: 'system', content: systemWithUntrustedMark(mark, 'Ты строгий генератор. Возвращай ОДИН валидный JSON-объект, без markdown и пояснений. Не выдумывай цен, скидок и обещаний, которых нет во входных данных.') },
       { role: 'user', content: prompt },
     ]);
 
@@ -751,6 +794,7 @@ ${toursText}
       summary: withName(parsed.summary),
       highlights: Array.isArray(parsed.highlights) ? parsed.highlights.map(withName) : [],
     };
+    });
   }
 
   /**
