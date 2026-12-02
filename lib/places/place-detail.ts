@@ -73,9 +73,12 @@ async function loadPlaceStaticExtrasUncached(
     query(REVIEWS_SUMMARY_SQL, [arkId]),
     query(PLACE_ROUTES_SQL, [placePk]),
   ]);
-  const feedSlugs = await loadFeedAuthorSlugs();
+  const feedSlugList = [...await loadFeedAuthorSlugs()];
+  const feedSlugs = new Set(feedSlugList);
   const tourShots = hasOwnPhoto ? [] : await loadPlaceTourPhotos(placePk, { feedSlugs });
-  return { nearbyResult, reviewsResult, reviewsSummaryResult, routesResult, feedSlugs, tourShots };
+  // В кэш — массив, не Set: после JSON-круга Set становится {}, и
+  // attributionWithFeed / rightsWithFeed падают на .has.
+  return { nearbyResult, reviewsResult, reviewsSummaryResult, routesResult, feedSlugList, tourShots };
 }
 
 export function loadPlaceStaticExtras(
@@ -87,7 +90,7 @@ export function loadPlaceStaticExtras(
 ) {
   return cacheStaticExtras(
     loadPlaceStaticExtrasUncached,
-    ['place-static-extras-v1'],
+    ['place-static-extras-v2'],
     PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS,
   )(placePk, arkId, lat, lng, hasOwnPhoto);
 }
@@ -319,7 +322,8 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         !hasNoOwnPhoto(r),
       ),
     ]);
-    const { nearbyResult, reviewsResult, reviewsSummaryResult, routesResult, tourShots, feedSlugs } = extras;
+    const { nearbyResult, reviewsResult, reviewsSummaryResult, routesResult, tourShots, feedSlugList } = extras;
+    const feedSlugs = new Set(feedSlugList);
 
     // Шаблон 070/0645 выдумал опасности, лимит, сложность и рельеф по
     // location_type. Доказанный шаблон не произносится как факт — правило одно

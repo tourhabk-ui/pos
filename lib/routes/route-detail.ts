@@ -11,8 +11,9 @@
  * `countView` (счётчик просмотров — только запрос из браузера, не рендер для
  * поисковика). Отказ базы бросается: «не смог» решает вызывающий (§4.0).
  *
- * Предложения со свободными датами и оперативные ограничения точек читаются
- * на каждый запрос. Точки пути, отзывы, условия парка и запасные снимки —
+ * Предложения со свободными датами, оперативные ограничения точек и статус
+ * утверждённого маршрута парка (открыт/закрыт) читаются на каждый запрос.
+ * Точки пути, отзывы, условия пропуска (permit) и запасные снимки —
  * статичные дополнения, кэш 10 минут (см. loadRouteStaticExtras).
  */
 import { cacheStaticExtras } from '@/lib/cache/static-extras';
@@ -263,13 +264,10 @@ async function loadRouteStaticExtrasUncached(
   ownPhotos: boolean,
   title: string | null,
   parkName: string | null,
-  parkSlug: string | null,
-  parkDisplayName: string | null,
   reviewKey: string,
 ) {
-  const [permitRaw, approvedRoute, waypointsResult, reviewsResult] = await Promise.all([
+  const [permitRaw, waypointsResult, reviewsResult] = await Promise.all([
     routePermitCaseFor({ title, park_name: parkName }),
-    approvedRouteCaseFor(routeDbId, parkSlug, parkDisplayName),
     query(ROUTE_WAYPOINTS_SQL, [routeDbId]).catch((err: unknown) => {
       logQueryFailure('waypoints_failure', err, id);
       throw err;
@@ -287,7 +285,9 @@ async function loadRouteStaticExtrasUncached(
   const tourPhotos: RouteTourPhoto[] = ownPhotos || (waypointPhotos?.urls.length ?? 0) > 0 ? [] : await query(ROUTE_TOUR_PHOTOS_SQL, [routeDbId])
     .then(res => toRouteTourPhotos(res.rows as unknown as TourPhotoRow[], { feedSlugs }))
     .catch((err: unknown) => { logQueryFailure('route_tour_photos', err, id); return []; });
-  return { permitCase, approvedRoute, waypointsResult, waypointPhotos, tourPhotos, reviewsResult };
+  // feedSlugs в кэш не кладём: они нужны только чтобы проставить ссылки
+  // на ленту в снимках до записи в кэш.
+  return { permitCase, waypointsResult, waypointPhotos, tourPhotos, reviewsResult };
 }
 
 export function loadRouteStaticExtras(
@@ -296,15 +296,13 @@ export function loadRouteStaticExtras(
   ownPhotos: boolean,
   title: string | null,
   parkName: string | null,
-  parkSlug: string | null,
-  parkDisplayName: string | null,
   reviewKey: string,
 ) {
   return cacheStaticExtras(
     loadRouteStaticExtrasUncached,
-    ['route-static-extras-v1'],
+    ['route-static-extras-v2'],
     ROUTE_STATIC_EXTRAS_REVALIDATE_SECONDS,
-  )(routeDbId, id, ownPhotos, title, parkName, parkSlug, parkDisplayName, reviewKey);
+  )(routeDbId, id, ownPhotos, title, parkName, reviewKey);
 }
 
 export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
@@ -388,15 +386,16 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
   // а route_waypoints / operator_tours / view_count живут на kr.id.
   const routeDbId = (r.kr_id as string | null) ?? id;
 
-  // Счётчик — не в кэше. Дальше три независимых ветки параллельно:
-  // туры со свободными датами (без кэша), живой статус точек (без кэша),
-  // статичные дополнения (точки пути, отзывы, условия парка, снимки) на 10 минут.
+  // Счётчик — не в кэше. Дальше живые ветки параллельно со статикой:
+  // туры со свободными датами, живой статус точек, статус утверждённого
+  // маршрута парка (открыт/закрыт) — каждый запрос; точки пути, отзывы,
+  // условия пропуска и снимки — кэш 10 минут.
   if (opts.countView) {
     pool.query('UPDATE kamchatka_routes SET view_count = view_count + 1 WHERE id = $1', [routeDbId]).catch(() => {});
   }
 
   const ownPhotos = (Array.isArray(payload.photos) && payload.photos.length > 0) || Boolean(r.has_real_image);
-  const [offers, operational, extras] = await Promise.all([
+  const [offers, operational, extras, approvedRoute] = await Promise.all([
     loadRouteOffers(id),
     loadRouteOperational(routeDbId, id),
     loadRouteStaticExtras(
@@ -405,13 +404,16 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       ownPhotos,
       (r.title as string | null) ?? null,
       (r.park_name as string | null) ?? null,
+      (r.kr_ark_id as string | null) ?? id,
+    ),
+    approvedRouteCaseFor(
+      routeDbId,
       (r.park_slug as string | null) ?? null,
       (r.park_display_name as string | null) ?? null,
-      (r.kr_ark_id as string | null) ?? id,
     ),
   ]);
   const { operationalResult, operationalUnavailable } = operational;
-  const { permitCase, approvedRoute, waypointsResult, waypointPhotos, tourPhotos, reviewsResult } = extras;
+  const { permitCase, waypointsResult, waypointPhotos, tourPhotos, reviewsResult } = extras;
 
   /**
    * Линия маршрута — считается ОДИН раз: её просят и черта, и вычисленные

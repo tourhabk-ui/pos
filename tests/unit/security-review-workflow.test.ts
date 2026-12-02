@@ -812,7 +812,7 @@ describe('платное ревью — только где ошибка сто�
       'partner-sites', 'seo', 'facts', 'text', 'ui', 'utils', 'zh', 'share.ts', 'text-links.ts', 'theme.ts',
     ],
     'снимки и видео': ['images', 'media'],
-    'кэш публичных статичных дополнений карточек (без ПД, входа и оплаты)': ['cache'],
+    'кэш статичных дополнений карточек (в кэш попадает публичное имя автора отзыва — users.name из ROUTE_REVIEWS_SQL, то же, что и на странице; без входа и оплаты)': ['cache/static-extras.ts'],
     'журналы, переписи, качество кода': [
       'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'server-errors', 'stats',
     ],
@@ -823,17 +823,40 @@ describe('платное ревью — только где ошибка сто�
 
   it('каждый каталог и файл lib/ либо под ревью, либо назван вне ревью с причиной', () => {
     const sensitive = new RegExp(scopeEnv.SENSITIVE ?? 'нет SENSITIVE');
-    const pathOf = (name: string) => (/\.[a-z]+$/.test(name) ? `lib/${name}` : `lib/${name}/x.ts`);
+    const pathOf = (name: string) => (name.includes('/') || /\.[a-z]+$/.test(name) ? `lib/${name}` : `lib/${name}/x.ts`);
+    const existsInLib = (name: string) => existsSync(join('lib', name));
+    const tsFilesIn = (rel: string): string[] => {
+      const dir = join('lib', rel);
+      return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const next = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) return tsFilesIn(next);
+        return /\.(ts|tsx|js|mjs)$/.test(e.name) ? [next] : [];
+      });
+    };
     const outside = Object.values(OUTSIDE_REVIEW).flat();
     const top = readdirSync('lib', { withFileTypes: true })
       .filter((e) => e.isDirectory() || /\.(ts|tsx|js|mjs)$/.test(e.name))
       .map((e) => e.name);
     expect(top.length).toBeGreaterThan(100);
 
-    // Не решено: ни под ревью, ни в списке.
-    expect(top.filter((n) => !sensitive.test(pathOf(n)) && !outside.includes(n))).toEqual([]);
+    // Каталог можно перечислить целиком или по файлам (cache/static-extras.ts):
+    // новый файл в таком каталоге обязан попасть в список или под ревью.
+    const undecided: string[] = [];
+    for (const n of top) {
+      if (sensitive.test(pathOf(n)) || outside.includes(n)) continue;
+      const dir = join('lib', n);
+      const isDir = existsSync(dir) && !/\.[a-z]+$/.test(n);
+      if (!isDir) {
+        undecided.push(n);
+        continue;
+      }
+      for (const f of tsFilesIn(n)) {
+        if (!sensitive.test(pathOf(f)) && !outside.includes(f)) undecided.push(f);
+      }
+    }
+    expect(undecided).toEqual([]);
     // Список не врёт: записи нет на диске или она уже под ревью — убрать.
-    expect(outside.filter((n) => !top.includes(n))).toEqual([]);
+    expect(outside.filter((n) => !existsInLib(n) && !top.includes(n))).toEqual([]);
     expect(outside.filter((n) => sensitive.test(pathOf(n)))).toEqual([]);
     expect(new Set(outside).size).toBe(outside.length);
   });
