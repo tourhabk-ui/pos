@@ -7,13 +7,17 @@
  * «прогноз». Нет ответа сети — нет числа. Стекло и blur не используем.
  * Предупреждение — только закрыто / опасно / есть предупреждение;
  * «всё спокойно» одной строкой не обещаем.
+ *
+ * PR 3: предупреждение — отдельная одна строка «⚠ … · подробнее» со ссылкой на
+ * раздел «Безопасность и связь», где полный текст и причины остаются как были.
+ * Слова «закрыто» и «опасно» не смягчаем до «предупреждение».
  */
 import { useEffect, useState } from 'react';
 import { CloudSun } from 'lucide-react';
 import { parseWeatherNow, type WeatherNow } from '@/lib/weather/now-temperature';
 import { placeDayStatus, type PlaceDayLevel } from '@/lib/safety/place-day-status';
 import type { PlaceRealtime } from './types';
-import { nowLineWarning } from './place-now-line';
+import { nowLineWarning, PLACE_SAFETY_ANCHOR } from './place-now-line';
 
 const WARNING_TONE: Record<Exclude<PlaceDayLevel, 'green' | 'unknown'>, string> = {
   closed: 'text-[var(--danger)]',
@@ -59,7 +63,7 @@ export default function PlaceNowLine({
     : '';
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--text-primary)]">
+    <div className="flex flex-col gap-1.5 text-sm text-[var(--text-primary)]">
       {now && (
         <span title={title} className="inline-flex items-center gap-1">
           <CloudSun className="h-4 w-4 text-[var(--ocean)]" aria-hidden />
@@ -67,8 +71,18 @@ export default function PlaceNowLine({
           <span className="text-xs text-[var(--text-muted)]">прогноз</span>
         </span>
       )}
-      {now && warning && <span className="text-[var(--text-muted)]" aria-hidden>·</span>}
-      {warning && <span className={tone}>{warning}</span>}
+      {warning && (
+        <a
+          href={`#${PLACE_SAFETY_ANCHOR}`}
+          data-now-warning
+          className={`inline-flex min-h-11 w-fit items-center gap-1.5 font-semibold ${tone}`}
+        >
+          <span aria-hidden>⚠</span>
+          <span>{warning}</span>
+          <span aria-hidden>·</span>
+          <span className="underline underline-offset-2">подробнее</span>
+        </a>
+      )}
     </div>
   );
 }
