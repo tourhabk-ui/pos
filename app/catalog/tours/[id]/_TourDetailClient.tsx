@@ -378,7 +378,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, newsChannel }: { prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, newsChannel }: { prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const dayStatus = useDayStatus();
   const [wishlisted, setWishlisted] = useState(false);
@@ -1328,6 +1328,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                     askSeatsFirst={askSeatsFirst}
                     seasonWindow={seasonWindow}
                     seasonNote={seasonNote}
+                    anyDate={anyDate}
                     cancellationTerms={{
                       freeDays: tour.cancellation_free_days ?? null,
                       lateRefundPercent: tour.cancellation_late_refund_percent ?? null,

@@ -38,7 +38,10 @@ describe('карточка места несёт деплинк на пеший 
     // дорогу считает свой граф — PlaceOwnRoute. Соседство осталось тем же по
     // смыслу: сперва дорога, следом тропа.
     const carAt = PLACE.indexOf('<PlaceOwnRoute lat={place.lat}');
-    const linkAt = PLACE.indexOf('trailLinkForPlace(place)');
+    // Текстовая ссылка столбца «как добраться» (на телефоне компас — в шапке
+    // действий, trailHref, выше по файлу). Соседство в том же разделе
+    // держит именно href в этом столбце.
+    const linkAt = PLACE.indexOf('href={trailLinkForPlace(place)}');
     expect(carAt).toBeGreaterThan(0);
     expect(linkAt).toBeGreaterThan(carAt);
   });

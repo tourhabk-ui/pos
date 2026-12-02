@@ -493,3 +493,32 @@ describe('две сборки подряд: на экране — последн
     expect(calls).toBe(2);
   });
 });
+
+describe('экран закрыли — таймеры подписей кнопок сняты', () => {
+  // После сохранения подпись «Сохранено» возвращается через 3 с. Таймер, не
+  // снятый при закрытии экрана, срабатывал после разбора jsdom — уже без
+  // window, и прогон ci падал необработанной ошибкой (ci на #4045).
+  it('после сохранения и закрытия экрана не остаётся таймера «вернуть подпись»', async () => {
+    const pending = new Set<ReturnType<typeof setTimeout>>();
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      const id: ReturnType<typeof setTimeout> = realSet(() => { pending.delete(id); fn(); }, ms);
+      if (ms === 3000) pending.add(id);
+      return id;
+    }) as typeof setTimeout);
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((id?: ReturnType<typeof setTimeout>) => {
+      if (id !== undefined) pending.delete(id);
+      realClear(id);
+    }) as typeof clearTimeout);
+    try {
+      await buildPlan('2030-08-06');
+      await saveEdits();
+      expect(pending.size).toBeGreaterThan(0);
+      cleanup();
+      expect(pending.size).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});

@@ -1528,6 +1528,18 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   // TripBuilder v2: AI route validation after DnD
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const validationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Таймеры «вернуть подпись кнопки» (сохранено, ссылка, скопировано) снимаются,
+  // когда экран закрывается: иначе они срабатывают после размонтирования, а в
+  // тестах — уже без window (ci на #4045, planner-calendar-days-ui).
+  const statusTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const resetLater = useCallback((reset: () => void, ms: number) => {
+    const timer = setTimeout(() => { statusTimersRef.current.delete(timer); reset(); }, ms);
+    statusTimersRef.current.add(timer);
+  }, []);
+  useEffect(() => {
+    const timers = statusTimersRef.current;
+    return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); };
+  }, []);
   /** Номер последнего запроса проверки: ответ прежнего не затирает новый. */
   const validationSeqRef = useRef(0);
   // Последний порядок дней, который видел onReorder: перетаскивание кончается
@@ -1833,14 +1845,14 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       setSaveStatus('saved');
       // Сохранённый план — первое действие исполнения «активированной поездки».
       funnelBeacon('plan_saved', savedId ?? undefined);
-      setTimeout(() => setSaveStatus('idle'), 3000);
+      resetLater(() => setSaveStatus('idle'), 3000);
       return savedId ?? null;
     } catch {
       setSaveStatus('error');
-      setTimeout(() => setSaveStatus('idle'), 3000);
+      resetLater(() => setSaveStatus('idle'), 3000);
       return null;
     }
-  }, [router, initialUserId, days, arrival, departure, places, activities, transportByDay, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime, needsAirportTransfer, needsLodging, needsCar, recommendation, tripId, planProfile, planChoices]);
+  }, [router, initialUserId, days, arrival, departure, places, activities, transportByDay, flightArrival, flightDeparture, flightArrivalTime, flightDepartureTime, needsAirportTransfer, needsLodging, needsCar, recommendation, tripId, planProfile, planChoices, resetLater]);
 
   // План хранится в личном кабинете (слово владельца 14.11: «6 хранить в
   // лк»): собранный план сохраняется сам, сразу после сборки. Правки дней
@@ -1866,7 +1878,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
     const savedId = await saveTrip();
     if (!savedId) {
       setShareStatus('error');
-      setTimeout(() => setShareStatus('idle'), 3000);
+      resetLater(() => setShareStatus('idle'), 3000);
       return;
     }
     try {
@@ -1877,9 +1889,9 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       setShareStatus('done');
     } catch {
       setShareStatus('error');
-      setTimeout(() => setShareStatus('idle'), 3000);
+      resetLater(() => setShareStatus('idle'), 3000);
     }
-  }, [router, initialUserId, saveTrip]);
+  }, [router, initialUserId, saveTrip, resetLater]);
 
   // Отказ буфера обмена — не молчание (разбор 14.11, экран-15): человек
   // нажимал «Копировать», ничего не происходило, а в консоли висело
@@ -1893,8 +1905,8 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
       console.error('[planner] ссылка не скопировалась:', err instanceof Error ? err.message : String(err));
       setShareCopied('failed');
     }
-    setTimeout(() => setShareCopied(false), 4000);
-  }, [shareUrl]);
+    resetLater(() => setShareCopied(false), 4000);
+  }, [shareUrl, resetLater]);
 
   // Карта: фоновые точки цветом своей зоны, дни плана — кружками с номером,
   // линия между зонами — построение. Правило — lib/planner/map-markers.
