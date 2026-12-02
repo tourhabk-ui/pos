@@ -42,6 +42,8 @@ import { maxBot } from '@/lib/max/max-fetch';
 import { applyChatMemory } from '@/lib/max/bot-chats';
 import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
 import { type PendingBooking, cleanupPending, hasLiveBookingFlow, processMessage } from '@/lib/kuzmich/core';
+import { admitMessengerVoice, isMessengerRefusal, messengerRestText, MESSENGER_DAY_LIMIT_TEXT } from '@/lib/kuzmich/messenger-chat-guard';
+import { isDailyLlmBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { boundChatContext, boundChatLaneFor } from '@/lib/kuzmich/bound-chat-route';
 import { detectEmergency, withSosBlock } from '@/lib/safety/sos-detector';
 import { PARTNER_EMAIL_BIND_CLOSED, findPartnerByChat } from '@/lib/kuzmich/operator-chat';
@@ -629,6 +631,8 @@ function offersBooking(verified: boolean, reply: string, question: string): bool
   // После блока 112 кнопок брони нет: совет при пропаже группы называет
   // «маршрут», и «Хотите оформить заявку?» вставало прямо под тревогой.
   if (detectEmergency(question).detected) return false;
+  // Отказ по пределу чата или стопу расходов — не рекомендация тура.
+  if (isMessengerRefusal(reply)) return false;
   return verified && reply !== '' && hasTourRecommendation(reply);
 }
 
@@ -1539,6 +1543,21 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
     // Голос / аудио → Gemini Transcribe
     const audioAtt = attachments.find(a => a.type === 'audio');
     if (audioAtt?.payload?.url) {
+      // Стоп расходов — до «Слушаю...» и до расшифровки: та же проверка, что
+      // в aiChat (isDailyLlmBudgetStopped), тот же текст (messengerRestText).
+      // Логику daily-spend-gate не меняем, только читаем состояние.
+      if (await isDailyLlmBudgetStopped()) {
+        await maxReply(chatId, messengerRestText(''));
+        return;
+      }
+      // Допуск синхронно занимает место (минута + день или минута + потолок
+      // беды) до любого следующего await, чтобы параллельные голосовые не
+      // прошли в один слот. Неудачная расшифровка тоже уже посчитана.
+      const voiceSlot = admitMessengerVoice('max', chatId, opts?.verifiedOrigin === true);
+      if (!voiceSlot.allowed) {
+        await maxReply(chatId, voiceSlot.text);
+        return;
+      }
       await maxReply(chatId, 'Слушаю...');
       // Те же два отказа и те же две фразы, что в Telegram (см. там же).
       let transcription: string | undefined;
@@ -1558,8 +1577,16 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
 
       if (!transcription) {
         await maxReply(chatId, voiceFailure === 'unintelligible'
-          ? 'Не разобрал голосовое. Напишите текстом?'
-          : 'Распознавание речи сейчас недоступно — напишите, пожалуйста, текстом.');
+          ? 'Не разобрал голосовое. Напишите текстом? Если вы в опасности — звоните 112. Кнопка SOS с координатами: vedarai.ru/sos'
+          : 'Распознавание речи сейчас недоступно — напишите, пожалуйста, текстом. Если вы в опасности — звоните 112. Кнопка SOS с координатами: vedarai.ru/sos');
+        return;
+      }
+
+      // Над обычным суточным пределом слот уже в потолке беды. Не беда —
+      // отказ с 112 и SOS, без модели. Беда идёт в processMessage, второй
+      // слот не берётся (messengerSlotTaken).
+      if (voiceSlot.reservedDistress && !detectEmergency(transcription).detected) {
+        await maxReply(chatId, MESSENGER_DAY_LIMIT_TEXT);
         return;
       }
 
@@ -1569,6 +1596,8 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
         mode: 'max', createdVia: 'max_voice', pending, reply: maxReply,
         platform: 'max',
         verifiedOrigin: opts?.verifiedOrigin === true,
+        // Слот уже занят допуском (и в пределах дня, и над ним через потолок беды).
+        messengerSlotTaken: true,
       });
       return;
     }
