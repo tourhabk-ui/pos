@@ -233,7 +233,7 @@ async function loadRouteOperational(routeDbId: string, id: string): Promise<{
   operationalUnavailable: boolean;
 }> {
   let operationalUnavailable = false;
-  const operationalResult = await query(
+  const operationalResult = await query<RouteOperationalRow>(
     `SELECT p.name AS place_name, p.ark_id AS place_id,
             rs.is_open, rs.alert_message, rs.active_alerts, rs.alert_severity
      FROM route_waypoints rw
