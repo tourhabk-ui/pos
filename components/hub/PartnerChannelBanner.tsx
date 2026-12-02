@@ -20,6 +20,7 @@
 import { useEffect, useState } from 'react';
 import { BellOff, ExternalLink, MessageCircle, X } from 'lucide-react';
 import { isPlaqueDismissed, rememberPlaqueDismissed, type ChannelPlaque } from '@/lib/hub/plaque-dismiss';
+import { CONNECT_MAX_BUTTON, CONNECT_TELEGRAM_BUTTON } from '@/lib/partners/channel-howto';
 
 interface Channel {
   reachable: boolean;
@@ -130,7 +131,7 @@ export function PartnerChannelBanner() {
       {links && (
         <div className="flex flex-wrap gap-2 min-w-0 pb-1">
           <a href={links.max} target="_blank" rel="noopener noreferrer" className={`${LINK_CLASS} max-w-full ds-btn-primary`}>
-            Подключить MAX
+            {CONNECT_MAX_BUTTON}
             <ExternalLink className="w-3 h-3" />
           </a>
           {!channel.telegram && (
@@ -140,7 +141,7 @@ export function PartnerChannelBanner() {
               rel="noopener noreferrer"
               className={`${LINK_CLASS} max-w-full text-[var(--ocean)] hover:bg-[var(--bg-hover)]`}
             >
-              Подключить Telegram
+              {CONNECT_TELEGRAM_BUTTON}
               <ExternalLink className="w-3 h-3" />
             </a>
           )}

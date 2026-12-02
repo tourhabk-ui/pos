@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pickMoneyPathFindings, type MoneyPathFacts } from '@/lib/agents/evo/growth-agent';
+import { OPERATOR_CHANNEL_HOWTO } from '@/lib/partners/channel-howto';
 import { OUTWARD_CATEGORIES, isAutoRunnable } from '@/lib/agents/evo/issue-reporter';
 
 const GROWTH = readFileSync(join(process.cwd(), 'lib/agents/evo/growth-agent.ts'), 'utf-8');
@@ -38,7 +39,9 @@ describe('pickMoneyPathFindings', () => {
     expect(f.description).toContain('2 из 2');
     expect(f.description).toContain('«Камчатская рыбалка» (11)');
     expect(f.description).toContain('12 живых туров');
-    expect(f.suggestion).toMatch(/боту Кузьмича в MAX/);
+    // Привязки по почте боту нет с 09.10 — совет тот же, что в сообщении о брони без канала (#3960).
+    expect(f.suggestion).toBe(OPERATOR_CHANNEL_HOWTO);
+    expect(f.suggestion).not.toMatch(/«партнер»|почт/);
   });
 
   it('нечем платить — вторая находка, независимая от первой', () => {
