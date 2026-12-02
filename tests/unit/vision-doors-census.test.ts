@@ -21,12 +21,17 @@
  *    вызывающими: что из них зовут, по тексту не узнать;
  *  - обёртку с другим именем вокруг правила фото Кузьмича перепись найдёт по
  *    импорту describeKuzmichPhoto: вызывающих ровно три канала.
+ * Оба модуля — провайдеры и правило фото — читаются ОДНИМ разбором импортов
+ * (`takesFromModule`), и путь модуля сверяется после разрешения: `@/lib/…` и
+ * относительный `./photo-vision` — одно и то же. Первая редакция знала все
+ * формы импорта только для провайдеров, а правило фото искала одной — и
+ * `import * as` его проходил мимо (ревью безопасности #4058).
  * Род отправителя (`user:`, `max:`, `wa:`, `ip:`) держит не перепись, а тип
  * VisionSender: выдуманный род не собирается.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
@@ -71,34 +76,61 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+/** Путь модуля, на который указывает импорт из файла; null — пакет, а не файл проекта. */
+function resolveSpecifier(file: string, spec: string): string | null {
+  let path: string;
+  if (spec.startsWith('@/')) path = spec.slice(2);
+  else if (spec.startsWith('.')) path = posix.normalize(posix.join(posix.dirname(file), spec));
+  else return null;
+  return path.replace(/\.(?:tsx?|jsx?|mjs)$/, '').replace(/\/index$/, '');
+}
+
+const SPEC = `['"]([^'"]+)['"]`;
+/** Формы, где имена названы списком: импорт по имени, деструктуризация динамического импорта, переэкспорт по имени. */
+const NAMED_FORMS = [
+  new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*${SPEC}`, 'g'),
+  new RegExp(`\\{([^}]*)\\}\\s*=\\s*await\\s+import\\(\\s*${SPEC}\\s*\\)`, 'g'),
+  new RegExp(`export\\s*\\{([^}]*)\\}\\s*from\\s*${SPEC}`, 'g'),
+];
+/** Формы, где модуль берётся целиком: что из него позовут дальше, по тексту не узнать. */
+const WHOLE_FORMS = [
+  new RegExp(`import\\s*\\*\\s*as\\s+\\w+\\s*from\\s*${SPEC}`, 'g'),
+  new RegExp(`require\\(\\s*${SPEC}\\s*\\)`, 'g'),
+  // Динамический импорт без деструктуризации: `const p = await import(...)`, `import(...).then(...)`.
+  new RegExp(`(?<!\\}\\s*=\\s*await\\s+)import\\(\\s*${SPEC}\\s*\\)`, 'g'),
+  new RegExp(`export\\s*\\*(?:\\s*as\\s+\\w+)?\\s*from\\s*${SPEC}`, 'g'),
+];
+
 /**
- * Берёт ли исходник САМ вызов зрения из lib/ai/providers: именованным импортом
- * (в том числе многострочным) или деструктуризацией динамического import.
- * Импорт одного типа и упоминание в комментарии — не вызов. Импорт всего
- * модуля, require и переэкспорт считаются вызовом: что из них возьмут дальше,
- * по тексту не узнать.
+ * Берёт ли файл названные имена из модуля — в любой форме импорта.
+ * Импорт одного типа и упоминание в комментарии — не взятие. Модуль целиком
+ * (пространством имён, require, динамическим импортом, переэкспортом звёздочкой)
+ * считается взятием: что из него возьмут дальше, по тексту не узнать.
+ * `target` — путь модуля от корня без расширения: 'lib/ai/providers'.
  */
-function takesVisionSource(src: string): boolean {
-  const named = /import\s*\{([^}]*)\}\s*from\s*['"]@\/lib\/ai\/providers['"]/g;
-  for (const m of src.matchAll(named)) {
-    if (/(?:^|[\s,])callVision(?:Detailed)?(?=[\s,]|$)/.test(m[1] ?? '')) return true;
+function takesFromModule(file: string, src: string, target: string, names: RegExp): boolean {
+  for (const form of NAMED_FORMS) {
+    for (const m of src.matchAll(form)) {
+      if (resolveSpecifier(file, m[2] ?? '') === target && names.test(m[1] ?? '')) return true;
+    }
   }
-  const dynamic = /\{([^}]*)\}\s*=\s*await\s+import\(\s*['"]@\/lib\/ai\/providers['"]\s*\)/g;
-  for (const m of src.matchAll(dynamic)) {
-    if (/\bcallVision(?:Detailed)?\b/.test(m[1] ?? '')) return true;
-  }
-  if (/import\s*\*\s*as\s+\w+\s*from\s*['"]@\/lib\/ai\/providers['"]/.test(src)) return true;
-  if (/require\(\s*['"]@\/lib\/ai\/providers['"]\s*\)/.test(src)) return true;
-  // Динамический импорт без деструктуризации: `const p = await import(...)`.
-  if (/(?<!\}\s*=\s*await\s+)import\(\s*['"]@\/lib\/ai\/providers['"]\s*\)/.test(src)) return true;
-  const reexport = /export\s*(\*|\{([^}]*)\})\s*from\s*['"]@\/lib\/ai\/providers['"]/g;
-  for (const m of src.matchAll(reexport)) {
-    if (m[1] === '*' || /\bcallVision(?:Detailed)?\b/.test(m[2] ?? '')) return true;
+  for (const form of WHOLE_FORMS) {
+    for (const m of src.matchAll(form)) {
+      if (resolveSpecifier(file, m[1] ?? '') === target) return true;
+    }
   }
   return false;
 }
 
-const takesVision = (file: string): boolean => takesVisionSource(read(file));
+// После имени — пробел, запятая, конец списка или двоеточие переименования (`{ callVision: eyes }`).
+const VISION_CALLS = /(?:^|[\s,])callVision(?:Detailed)?(?=[\s,:]|$)/;
+const KUZMICH_PHOTO_CALL = /(?:^|[\s,])describeKuzmichPhoto(?=[\s,:]|$)/;
+
+/** Берёт ли файл сам вызов зрения из lib/ai/providers. */
+const takesVisionSource = (src: string, file = 'app/x/route.ts'): boolean =>
+  takesFromModule(file, src, 'lib/ai/providers', VISION_CALLS);
+
+const takesVision = (file: string): boolean => takesVisionSource(read(file), file);
 
 /** Собирает ли исходник сообщение модели со снимком: блок снимка в формате Anthropic, OpenAI или Gemini. */
 function sendsImageSource(src: string): boolean {
@@ -107,33 +139,69 @@ function sendsImageSource(src: string): boolean {
     || /inline_data\s*:/.test(src);
 }
 
-/** Берёт ли исходник общее правило фото Кузьмича. */
-function takesKuzmichPhotoSource(src: string): boolean {
-  return /\{[^}]*\bdescribeKuzmichPhoto\b[^}]*\}\s*(?:from\s*['"]@\/lib\/kuzmich\/photo-vision['"]|=\s*await\s+import\(\s*['"]@\/lib\/kuzmich\/photo-vision['"]\s*\))/.test(src);
+/** Берёт ли файл общее правило фото Кузьмича. */
+const takesKuzmichPhotoSource = (src: string, file = 'app/x/route.ts'): boolean =>
+  takesFromModule(file, src, 'lib/kuzmich/photo-vision', KUZMICH_PHOTO_CALL);
+
+/** Все формы взятия имени из модуля — одним списком на оба модуля. */
+function takingForms(name: string, spec: string): string[] {
+  return [
+    `import { ${name} } from '${spec}';`,
+    `import {\n  other,\n  ${name},\n} from '${spec}';`,
+    `import { other, ${name} as renamed } from "${spec}";`,
+    `const { ${name} } = await import('${spec}');`,
+    `const { other, ${name}: renamed } = await import('${spec}');`,
+    `import * as mod from '${spec}';`,
+    `const mod = require('${spec}');`,
+    `const mod = await import('${spec}');`,
+    `import('${spec}').then((mod) => mod.${name}());`,
+    `export { ${name} } from '${spec}';`,
+    `export * from '${spec}';`,
+    `export * as mod from '${spec}';`,
+  ];
 }
 
 describe('как перепись читает исходник', () => {
-  it('вызов зрения: импорт по имени, динамический, всем модулем, require и переэкспорт', () => {
-    for (const src of [
-      "import { callVision } from '@/lib/ai/providers';",
-      "import {\n  callAIFast,\n  callVisionDetailed,\n} from '@/lib/ai/providers';",
-      "const { callVision } = await import('@/lib/ai/providers');",
-      "import * as providers from '@/lib/ai/providers';",
-      "const providers = require('@/lib/ai/providers');",
-      "const providers = await import('@/lib/ai/providers');",
-      "export { callVision } from '@/lib/ai/providers';",
-      "export * from '@/lib/ai/providers';",
-    ]) expect(takesVisionSource(src), src).toBe(true);
+  it('вызов зрения: каждая форма импорта из провайдеров', () => {
+    for (const name of ['callVision', 'callVisionDetailed']) {
+      for (const src of takingForms(name, '@/lib/ai/providers')) expect(takesVisionSource(src), src).toBe(true);
+    }
   });
 
-  it('не вызов: тип, другой вызов, слово в комментарии', () => {
+  it('правило фото Кузьмича: те же формы — ни одна не проходит мимо', () => {
+    for (const src of takingForms('describeKuzmichPhoto', '@/lib/kuzmich/photo-vision')) {
+      expect(takesKuzmichPhotoSource(src), src).toBe(true);
+    }
+  });
+
+  it('относительный путь — тот же модуль, что через @/', () => {
+    expect(takesKuzmichPhotoSource("import * as pv from './photo-vision';", 'lib/kuzmich/wrapper.ts')).toBe(true);
+    expect(takesKuzmichPhotoSource("import { describeKuzmichPhoto } from '../../../lib/kuzmich/photo-vision';", 'app/api/x/route.ts')).toBe(true);
+    expect(takesKuzmichPhotoSource("import { describeKuzmichPhoto } from '../kuzmich/photo-vision.ts';", 'lib/telegram/photo.ts')).toBe(true);
+    expect(takesVisionSource("import { callVision } from './providers';", 'lib/ai/eyes.ts')).toBe(true);
+    expect(takesVisionSource("const p = await import('../ai/providers');", 'lib/kuzmich/eyes.ts')).toBe(true);
+    // Тёзка в другой папке — другой модуль.
+    expect(takesVisionSource("import { callVision } from './providers';", 'lib/payments/x.ts')).toBe(false);
+    expect(takesKuzmichPhotoSource("import * as pv from './photo-vision';", 'lib/places/x.ts')).toBe(false);
+  });
+
+  it('не взятие: тип, другое имя, слово в комментарии, пакет с похожим именем', () => {
     for (const src of [
       "import type { VisionResult } from '@/lib/ai/providers';",
       "import { callAIFast } from '@/lib/ai/providers';",
+      "import { callVisionProbe, xcallVision } from '@/lib/ai/providers';",
       "const { callAIFast } = await import('@/lib/ai/providers');",
       "// раньше здесь стоял callVision из '@/lib/ai/providers'",
       "export { callAIFast } from '@/lib/ai/providers';",
+      "import { callVision } from 'providers';",
+      "import { callVision } from '@/lib/ai/providers-old';",
     ]) expect(takesVisionSource(src), src).toBe(false);
+    for (const src of [
+      "import { parsePhotoReading } from '@/lib/kuzmich/photo-vision';",
+      "import type { PhotoReading } from '@/lib/kuzmich/photo-vision';",
+      "export { PHOTO_ANSWER_RULE } from '@/lib/kuzmich/photo-vision';",
+      "// describeKuzmichPhoto живёт в '@/lib/kuzmich/photo-vision'",
+    ]) expect(takesKuzmichPhotoSource(src), src).toBe(false);
   });
 
   it('снимок модели мимо callVision: блок снимка Anthropic, OpenAI и Gemini', () => {
@@ -143,12 +211,6 @@ describe('как перепись читает исходник', () => {
     // Колонка базы и вложение мессенджера — не сообщение модели.
     expect(sendsImageSource('SELECT image_url FROM places')).toBe(false);
     expect(sendsImageSource("attachments.find(a => a.type === 'image')")).toBe(false);
-  });
-
-  it('правило фото Кузьмича: импорт по имени и динамический', () => {
-    expect(takesKuzmichPhotoSource("import { describeKuzmichPhoto } from '@/lib/kuzmich/photo-vision';")).toBe(true);
-    expect(takesKuzmichPhotoSource("const { describeKuzmichPhoto } = await import('@/lib/kuzmich/photo-vision');")).toBe(true);
-    expect(takesKuzmichPhotoSource("import { parsePhotoReading } from '@/lib/kuzmich/photo-vision';")).toBe(false);
   });
 });
 
@@ -187,7 +249,7 @@ describe('двери к платному зрению', () => {
   });
 
   it('правило фото Кузьмича зовут только записанные каналы: обёртка с другим именем мимо переписи не пройдёт', () => {
-    const takers = files.filter((f) => f !== 'lib/kuzmich/photo-vision.ts' && takesKuzmichPhotoSource(read(f))).sort();
+    const takers = files.filter((f) => f !== 'lib/kuzmich/photo-vision.ts' && takesKuzmichPhotoSource(read(f), f)).sort();
     expect(takers, 'новый канал с фото: записать в KUZMICH_PHOTO_CHANNELS и передать отправителя с родом').toEqual([...KUZMICH_PHOTO_CHANNELS].sort());
   });
 
