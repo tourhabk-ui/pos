@@ -46,7 +46,8 @@ export async function POST(request: NextRequest) {
   }
 
   const { productId, optionId, localDateStart, localDateEnd } = parsed.data;
-  const result = await checkAvailability(productId, optionId, localDateStart, localDateEnd);
+  // Тот же отбор, что у /availability: тур открыт на витрине и свой для ключа.
+  const result = await checkAvailability(productId, optionId, localDateStart, localDateEnd, authResult.operatorId);
 
   if (result.mode === 'empty') {
     const response = NextResponse.json([]);
@@ -66,14 +67,7 @@ export async function POST(request: NextRequest) {
     return applyOctoRateLimitHeaders(response, authResult);
   }
 
-  // FREESALE — generate one entry per day in the requested range
-  const days: string[] = [];
-  const start = new Date(localDateStart);
-  const end = new Date(localDateEnd);
-  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-    days.push(d.toISOString().slice(0, 10));
-  }
-
-  const response = NextResponse.json(days.map(mapFreesaleCalendarDay));
+  // FREESALE — дни считает сервис: от сегодняшнего и в окне сезона.
+  const response = NextResponse.json(result.days.map(mapFreesaleCalendarDay));
   return applyOctoRateLimitHeaders(response, authResult);
 }

@@ -5,6 +5,8 @@
  * Timezone: Asia/Kamchatka (UTC+12)
  */
 
+import { availabilityIdOf } from '@/lib/octo/availability-input';
+
 const TIMEZONE = 'Asia/Kamchatka';
 const CURRENCY = 'RUB';
 
@@ -223,7 +225,7 @@ export function mapAvailability(
   }
 
   return {
-    id: `${productId}-${optionId}-${formatLocalDate(row.date)}`,
+    id: availabilityIdOf(productId, optionId, formatLocalDate(row.date)),
     localDate: formatLocalDate(row.date),
     status,
     vacancies: remaining,
@@ -249,7 +251,7 @@ export function mapFreesaleAvailability(
   dynamicPrice?: number | null
 ) {
   return {
-    id: `${productId}-${optionId}-${date}`,
+    id: availabilityIdOf(productId, optionId, date),
     localDate: date,
     status: 'FREESALE',
     vacancies: null,
@@ -315,7 +317,7 @@ export function mapBooking(row: BookingRow) {
     status: mapBookingStatus(row.booking_status, row.hold_expires_at),
     productId: String(row.operator_tour_id),
     optionId: row.option_id ? String(row.option_id) : 'default',
-    availabilityId: `${row.operator_tour_id}-${row.option_id ?? 'default'}-${formatLocalDate(row.booking_date)}`,
+    availabilityId: availabilityIdOf(row.operator_tour_id, row.option_id ?? 'default', formatLocalDate(row.booking_date)),
     contact: {
       fullName: row.tourist_name,
       emailAddress: row.tourist_email,
