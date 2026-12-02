@@ -43,6 +43,16 @@ vi.mock('@/lib/notifications/pd-alert', () => ({
     return { channel: 'max', delivered: true };
   }),
 }));
+// Сообщение администратору о новых правках (#3959) — в память теста; исход
+// доставки задаёт сцена.
+const adminTg = vi.hoisted(() => ({ texts: [] as string[], fail: null as null | ((text: string) => boolean) }));
+vi.mock('@/lib/telegram/admin-notify', async (orig) => ({
+  ...(await orig<typeof import('@/lib/telegram/admin-notify')>()),
+  notifyAdminTourEdits: vi.fn(async (text: string) => {
+    adminTg.texts.push(text);
+    return adminTg.fail?.(text) ? { ok: false as const, reason: 'http_403' } : { ok: true as const };
+  }),
+}));
 // Поисковикам из теста не пишем; что пинг уходит только после одобрения — считаем вызовы.
 const pings = vi.hoisted(() => ({ tours: [] as string[] }));
 vi.mock('@/lib/seo/indexnow', async (orig) => ({
@@ -87,13 +97,16 @@ const sp = (s: string | undefined) => (s ?? '').replace(/[\u00a0\u202f]/g, ' ');
 withPg('модерация правок тура', () => {
   let pool: import('pg').Pool;
 
-  const addTour = async (owner: string, title: string, o: { published?: boolean; price?: number } = {}) => (await pool.query<{ id: string }>(
+  // `season` — записанный сезон: без него и без календаря новый тур не
+  // публикуется (#3959), а сцены первой публикации судят другое.
+  const addTour = async (owner: string, title: string, o: { published?: boolean; price?: number; season?: boolean } = {}) => (await pool.query<{ id: string }>(
     `INSERT INTO operator_tours (operator_id, title, description, base_price, price_unit, max_participants, is_active, is_published,
-                                 activity_type, duration_hours, photos, tour_image, included)
+                                 activity_type, duration_hours, photos, tour_image, included, season_start, season_end)
      VALUES ($1, $2, 'Описание тура для проверки модерации правок.', $3, 'person', 8, TRUE, $4, 'hiking', 6,
-             ARRAY['/a.jpg'], '/a.jpg', ARRAY['Гид'])
+             ARRAY['/a.jpg'], '/a.jpg', ARRAY['Гид'],
+             CASE WHEN $5::boolean THEN DATE '2027-06-01' END, CASE WHEN $5::boolean THEN DATE '2027-09-30' END)
      RETURNING id::text AS id`,
-    [owner, title, o.price ?? 10000, o.published === true],
+    [owner, title, o.price ?? 10000, o.published === true, o.season === true],
   )).rows[0].id;
 
   const liveOf = async (id: string) => (await pool.query(
@@ -291,7 +304,7 @@ withPg('модерация правок тура', () => {
 
   describe('первый выклад', () => {
     let tour = '';
-    beforeAll(async () => { tour = await addTour(OP, 'Черновик сплава'); });
+    beforeAll(async () => { tour = await addTour(OP, 'Черновик сплава', { season: true }); });
 
     it('тур не на витрине правится свободно: проверять нечего', async () => {
       const r = await change(tour, OP, { base_price: 9000, title: 'Сплав по реке Быстрая' });
@@ -985,7 +998,7 @@ withPg('модерация правок тура', () => {
     });
 
     it('новый тур: одобрение ставит публикацию, владельцу — «тур одобрен»', async () => {
-      const tour = await addTour(OP, 'Дверь админа: новый тур');
+      const tour = await addTour(OP, 'Дверь админа: новый тур', { season: true });
       await change(tour, OP, { is_published: true });
       await pool.query(`UPDATE partners SET max_chat_id = 555001 WHERE id = $1`, [OP]);
       const card = (await adminGet()).data.edits.find((e) => e.tourId === tour)!;
@@ -1211,9 +1224,332 @@ withPg('модерация правок тура', () => {
     });
   });
 
+  describe('#3959: публикацию запирают только сезон и профиль; пробелы видны все', () => {
+    const PENDING_OP = 'c4000000-0000-4000-8000-000000000104';
+    const adminPost = async (id: string, body: unknown) => {
+      const { POST } = await import('@/app/api/admin/moderation/tour-edits/[id]/route');
+      const res = await POST(
+        new NextRequest(`http://localhost/api/admin/moderation/tour-edits/${id}`, { method: 'POST', body: JSON.stringify(body) }),
+        { params: Promise.resolve({ id }) },
+      );
+      return { status: res.status, body: await res.json() };
+    };
+    const ask = async (tour: string, owner: string, input: Record<string, unknown> = {}) => {
+      const r = await change(tour, owner, { is_published: true, ...input });
+      expect(r.outcome).toBe('pending');
+      return (await queue()).find((e) => e.tourId === tour)!;
+    };
+    const codes = (list: Array<{ code: string }>) => list.map((g) => g.code);
+    const futureDay = async () => (await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 20)::text AS d`,
+    )).rows[0].d;
+
+    beforeAll(async () => {
+      await pool.query(
+        `INSERT INTO partners (id, name, category, contact, profile_status, is_public, is_test)
+         VALUES ($1, 'Оператор на проверке', 'operator', '{}'::jsonb, 'pending', TRUE, FALSE)`,
+        [PENDING_OP],
+      );
+    });
+
+    it('без календаря и без сезона: в карточке пробел и запрет; одобрение не публикует; сезон в правке — публикует', async () => {
+      const tour = await addTour(OP, '3959: без сезона');
+      const card = await ask(tour, OP);
+      expect(card.kind).toBe('publish');
+      expect(card.profileStatus).toBe('approved');
+      expect(codes(card.gaps)).toContain('season');
+      expect(codes(card.blockers)).toEqual(['season']);
+
+      const r = await decide(card.id, 'approve', card.seen);
+      expect(r.outcome).toBe('blocked');
+      expect(r.outcome === 'blocked' && codes(r.blockers)).toEqual(['season']);
+      expect((await liveOf(tour)).is_published).toBe(false);
+      expect(await onStorefront(tour)).toBe(false);
+      expect(await pendingCount(tour)).toBe(1);
+
+      // Конец сезона раньше начала — не сезон (правило seasonDates): запрет остаётся.
+      expect((await change(tour, OP, { season_start: '2027-11-01', season_end: '2027-02-28' })).outcome).toBe('pending');
+      const reversed = (await queue()).find((e) => e.tourId === tour)!;
+      expect(codes(reversed.blockers)).toEqual(['season']);
+      expect((await decide(reversed.id, 'approve', reversed.seen)).outcome).toBe('blocked');
+
+      // Владелец дописал сезон в ту же просьбу — запрета нет, публикация проходит.
+      expect((await change(tour, OP, { season_start: '2027-06-01', season_end: '2027-09-30' })).outcome).toBe('pending');
+      const fixed = (await queue()).find((e) => e.tourId === tour)!;
+      expect(codes(fixed.gaps)).not.toContain('season');
+      expect(fixed.blockers).toEqual([]);
+      expect(await decide(fixed.id, 'approve', fixed.seen)).toMatchObject({ outcome: 'approved', published: true });
+      expect(await onStorefront(tour)).toBe(true);
+    });
+
+    it('будущая дата в календаре вместо сезона — публикуется; тур «в любой день сезона» с той же датой — нет', async () => {
+      const day = await futureDay();
+      const dated = await addTour(OP, '3959: с календарём');
+      await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1::bigint, $2::date, 8)`, [dated, day]);
+      const card = await ask(dated, OP);
+      expect(codes(card.gaps)).not.toContain('season');
+      expect(card.blockers).toEqual([]);
+      expect((await decide(card.id, 'approve', card.seen)).outcome).toBe('approved');
+      expect(await onStorefront(dated)).toBe(true);
+
+      // Строка календаря у тура «в любой день сезона» — исключение, а не дата
+      // выезда (lib/tours/schedule): сезон ему нужен по определению.
+      const anyDay = await addTour(OP, '3959: любой день без сезона');
+      await pool.query(`UPDATE operator_tours SET schedule_kind = 'any_day' WHERE id = $1::bigint`, [anyDay]);
+      await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1::bigint, $2::date, 8)`, [anyDay, day]);
+      const anyCard = await ask(anyDay, OP);
+      expect(codes(anyCard.blockers)).toEqual(['season']);
+      expect((await decide(anyCard.id, 'approve', anyCard.seen)).outcome).toBe('blocked');
+      expect(await onStorefront(anyDay)).toBe(false);
+    });
+
+    it('профиль не одобрен: публикация закрыта, дверь отвечает 409 словами; тур не на витрине', async () => {
+      const tour = await addTour(PENDING_OP, '3959: профиль на проверке', { season: true });
+      const card = await ask(tour, PENDING_OP);
+      expect(card.profileStatus).toBe('pending');
+      expect(codes(card.blockers)).toEqual(['profile']);
+      const r = await adminPost(card.id, { action: 'approve', seen: card.seen });
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('blocked');
+      expect(r.body.error).toBe('Тур не опубликован. Профиль владельца на проверке. Новый тур публикуется только после одобрения профиля.');
+      expect((await liveOf(tour)).is_published).toBe(false);
+      expect(await pendingCount(tour)).toBe(1);
+      // Отклонить можно: запрет только на одобрение.
+      expect((await decide(card.id, 'reject', null, 'Сначала одобрим профиль')).outcome).toBe('rejected');
+    });
+
+    it('профиль не одобрен: живой тур остаётся на витрине, правку к нему одобрить можно', async () => {
+      const tour = await addTour(PENDING_OP, '3959: живой тур компании на проверке', { published: true });
+      expect(await onStorefront(tour)).toBe(true);
+      expect((await change(tour, PENDING_OP, { base_price: 12500 })).outcome).toBe('pending');
+      const card = (await queue()).find((e) => e.tourId === tour)!;
+      expect(card.kind).toBe('edit');
+      // Сезона нет и календаря нет — пробел виден, но правку тура на сайте он не запирает.
+      expect(codes(card.gaps)).toContain('season');
+      expect(card.blockers).toEqual([]);
+      expect((await decide(card.id, 'approve', card.seen)).outcome).toBe('approved');
+      expect((await liveOf(tour)).base_price).toBe(12500);
+      expect(await onStorefront(tour)).toBe(true);
+    });
+
+    it('«Чего не хватает» — правило готовности целиком: без фото, условий отмены и контакта в профиле', async () => {
+      const tour = await addTour(OP, '3959: пробелы', { season: true });
+      await pool.query(`UPDATE operator_tours SET photos = NULL, tour_image = NULL WHERE id = $1::bigint`, [tour]);
+      const card = await ask(tour, OP);
+      // Правило готовности (lib/tours/readiness) — то же, что держит ленты витрин.
+      expect(codes(card.gaps)).toEqual(['description', 'photos', 'pickup', 'cancellation_policy', 'coordinates', 'operator_contact']);
+      expect(card.gaps.find((g) => g.code === 'photos')?.label).toBe('Нет ни одной фотографии');
+      // Эти пробелы одобрение не запирают — решает администратор.
+      expect(card.blockers).toEqual([]);
+      // У профиля OP контактов нет: колонка с умолчанием '[]'. Пустой массив и
+      // пустая строка — не контакт; записанный телефон — контакт.
+      expect((await pool.query(`SELECT contacts::text AS c FROM partners WHERE id = $1`, [OP])).rows[0].c).toBe('[]');
+      const gapsWith = async (contacts: string) => {
+        await pool.query(`UPDATE partners SET contacts = $2::jsonb WHERE id = $1`, [OP, contacts]);
+        return codes((await queue()).find((e) => e.tourId === tour)!.gaps);
+      };
+      expect(await gapsWith('{"phone":"  ","email":null}')).toContain('operator_contact');
+      expect(await gapsWith('{"phone":"+70000000000"}')).not.toContain('operator_contact');
+      await pool.query(`UPDATE partners SET contacts = '[]'::jsonb WHERE id = $1`, [OP]);
+      await decide(card.id, 'reject', null, 'Пробелы в карточке тура');
+    });
+  });
+
+  describe('#3959, второй PR: похожие туры одним запросом и пакет новых туров одной компании', () => {
+    const batchPost = async (body: unknown) => {
+      const { POST } = await import('@/app/api/admin/moderation/tour-edits/batch/route');
+      const res = await POST(new NextRequest('http://localhost/api/admin/moderation/tour-edits/batch', { method: 'POST', body: JSON.stringify(body) }));
+      return { status: res.status, body: await res.json() };
+    };
+    const ROUTE = '7d1f3c52-0b4e-4c1a-9f6e-3a2b1c0d9e81';
+
+    it('похожие туры: то же место и маршрут, похожее название, цена в пределах 20%; свои и чужие; не больше трёх; далёкая цена и удалённый — нет', async () => {
+      await pool.query(
+        `INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+         VALUES ('sim-place', gen_random_uuid(), 'Ключевская сопка', 'sim-place', 56.06, 160.64, TRUE, 'volcano')`,
+      );
+      await pool.query(
+        `INSERT INTO kamchatka_routes (id, category, title, zone, is_visible) VALUES ($1::uuid, 'trekking', 'Маршрут к Ключевской (тест)', 'northern', TRUE)`,
+        [ROUTE],
+      );
+      const target = await addTour(OP, 'Восхождение на Ключевскую сопку', { season: true, price: 10000 });
+      const ownDup = await addTour(OP, 'Восхождение на Ключевскую сопку', { price: 10000 });
+      const otherLive = await addTour(OTHER, 'Восхождение на Ключевскую сопку за один день', { published: true, price: 11000 });
+      const placeRoute = await addTour(OTHER, 'Долина гейзеров и Узон', { published: true, price: 10500 });
+      const routeOnly = await addTour(OTHER, 'Озеро Кроноцкое', { published: true, price: 9500 });
+      const farPrice = await addTour(OTHER, 'Восхождение на Ключевскую сопку', { published: true, price: 30000 });
+      const deleted = await addTour(OTHER, 'Восхождение на Ключевскую сопку', { price: 10000 });
+      await pool.query(`UPDATE operator_tours SET main_place_id = 'sim-place', route_id = $2::uuid WHERE id = ANY($1::bigint[])`, [[target, placeRoute], ROUTE]);
+      await pool.query(`UPDATE operator_tours SET route_id = $2::uuid WHERE id = $1::bigint`, [routeOnly, ROUTE]);
+      await pool.query(`UPDATE operator_tours SET deleted_at = NOW() WHERE id = $1::bigint`, [deleted]);
+
+      const card = await (async () => { await change(target, OP, { is_published: true }); return (await queue()).find((e) => e.tourId === target)!; })();
+      expect(card.similar).toEqual([
+        { id: placeRoute, title: 'Долина гейзеров и Узон', basePrice: 10500, partnerName: 'Другой оператор', sameOwner: false, onSite: true, reasons: ['same_place', 'same_route', 'near_price'] },
+        { id: ownDup, title: 'Восхождение на Ключевскую сопку', basePrice: 10000, partnerName: 'Оператор', sameOwner: true, onSite: false, reasons: ['close_title', 'near_price'] },
+        { id: otherLive, title: 'Восхождение на Ключевскую сопку за один день', basePrice: 11000, partnerName: 'Другой оператор', sameOwner: false, onSite: true, reasons: ['close_title', 'near_price'] },
+      ]);
+      // Четвёртый похожий (только маршрут) за пределом трёх; далёкая цена и удалённый — не похожие.
+      expect(card.similar!.map((t) => t.id)).not.toContain(routeOnly);
+      expect(card.similar!.map((t) => t.id)).not.toContain(farPrice);
+      expect(card.similar!.map((t) => t.id)).not.toContain(deleted);
+      await decide(card.id, 'reject', null, 'Похожие туры: сцена');
+
+      // Кандидатов меньше трёх — решает цена: то же название дороже на 50% не похоже, дешевле на 15% — похоже.
+      const raft = await addTour(OP, 'Сплав по реке Жупанова: проверка цены', { season: true, price: 20000 });
+      const near = await addTour(OTHER, 'Сплав по реке Жупанова: проверка цены', { published: true, price: 17000 });
+      await addTour(OTHER, 'Сплав по реке Жупанова: проверка цены', { published: true, price: 30000 });
+      await change(raft, OP, { is_published: true });
+      const raftCard = (await queue()).find((e) => e.tourId === raft)!;
+      expect(raftCard.similar!.map((t) => [t.id, t.reasons])).toEqual([[near, ['close_title', 'near_price']]]);
+      await decide(raftCard.id, 'reject', null, 'Похожие туры: сцена цены');
+    });
+
+    it('пакет: два новых тура опубликованы, без сезона — запрет, другая компания и правка тура на сайте — не в пакете; владельцу одно сообщение', async () => {
+      const a = await addTour(OP, 'Пакет: тур А', { season: true });
+      const b = await addTour(OP, 'Пакет: тур Б <b>', { season: true });
+      const noSeason = await addTour(OP, 'Пакет: тур без сезона');
+      const foreign = await addTour(OTHER, 'Пакет: тур другой компании', { season: true });
+      const live = await addTour(OP, 'Пакет: тур на сайте', { published: true, season: true, price: 10000 });
+      for (const [t, owner] of [[a, OP], [b, OP], [noSeason, OP], [foreign, OTHER]] as const) {
+        expect((await change(t, owner, { is_published: true })).outcome).toBe('pending');
+      }
+      expect((await change(live, OP, { base_price: 12345 })).outcome).toBe('pending');
+      const cards = await queue();
+      const of = (t: string) => cards.find((e) => e.tourId === t)!;
+      await pool.query(`UPDATE partners SET max_chat_id = 555002 WHERE id = $1`, [OP]);
+      sent.alerts.length = 0;
+      pings.tours.length = 0;
+      const r = await batchPost({ partnerId: OP, items: [a, b, noSeason, foreign, live].map((t) => ({ id: of(t).id, seen: of(t).seen })) });
+      await pool.query(`UPDATE partners SET max_chat_id = NULL WHERE id = $1`, [OP]);
+
+      expect(r.status).toBe(200);
+      expect(r.body.message).toBe('Опубликовано туров: 2 из 5');
+      expect((r.body.data.results as Array<{ outcome: string }>).map((x) => x.outcome)).toEqual(['approved', 'approved', 'blocked', 'not_in_batch', 'not_in_batch']);
+      expect(r.body.data.results[2].error).toContain('Новый тур без дат в календаре публикуется только с датами сезона');
+      expect(await onStorefront(a)).toBe(true);
+      expect(await onStorefront(b)).toBe(true);
+      expect(await onStorefront(noSeason)).toBe(false);
+      expect(await onStorefront(foreign)).toBe(false);
+      // Правка тура на сайте пакетом не применяется: цена прежняя, правка ждёт.
+      expect((await liveOf(live)).base_price).toBe(10000);
+      expect(await pendingCount(live)).toBe(1);
+      expect(pings.tours.sort()).toEqual([a, b].sort());
+      expect(sent.alerts).toHaveLength(1);
+      expect(sent.alerts[0].text).toBe('<b>Туры одобрены</b>\nПроверка пройдена, опубликовано туров: 2.\n«Пакет: тур А»\n«Пакет: тур Б &lt;b&gt;»');
+      for (const t of [noSeason, foreign, live]) await decide(of(t).id, 'reject', null, 'Пакет: сцена');
+    });
+
+    it('пакет: владелец дописал тур после показа — «изменил правку», тур не опубликован; пустой пакет и двойная отметка — 400', async () => {
+      const t = await addTour(OP, 'Пакет: устаревшая карточка', { season: true });
+      await change(t, OP, { is_published: true });
+      const shown = (await queue()).find((e) => e.tourId === t)!;
+      await change(t, OP, { base_price: 15000 });
+      const r = await batchPost({ partnerId: OP, items: [{ id: shown.id, seen: shown.seen }] });
+      expect(r.body.data.results).toEqual([{ id: shown.id, outcome: 'changed', error: 'владелец изменил правку, пока карточка была открыта — проверьте её отдельно' }]);
+      expect(await onStorefront(t)).toBe(false);
+      expect((await batchPost({ partnerId: OP, items: [] })).status).toBe(400);
+      expect((await batchPost({ partnerId: OP, items: [{ id: shown.id, seen: shown.seen }, { id: shown.id, seen: shown.seen }] })).body)
+        .toMatchObject({ success: false, error: 'Тур отмечен в пакете дважды' });
+      await decide(shown.id, 'reject', null, 'Пакет: сцена');
+    });
+  });
+
+  describe('#3959, третий PR: раз в час на оператора — одно сообщение о новых правках', () => {
+    const run = async () => {
+      const { runTourEditSignal } = await import('@/lib/tours/edit-signal');
+      return runTourEditSignal();
+    };
+    beforeAll(async () => {
+      // Как миграция 1534: правки, ждущие на день выката, уже названы.
+      await pool.query(`UPDATE operator_tour_edits SET admin_signalled_at = updated_at WHERE moderation_status = 'pending'`);
+      await pool.query(`UPDATE partners SET name = 'Другой <оператор>' WHERE id = $1`, [OTHER]);
+    });
+    afterAll(async () => {
+      await pool.query(`UPDATE partners SET name = 'Другой оператор' WHERE id = $1`, [OTHER]);
+    });
+
+    it('правки, ждавшие до выката, не повторяются: прогон без новых правок — ноль сообщений', async () => {
+      adminTg.texts.length = 0;
+      expect(await run()).toEqual({ status: 'ok', claimed: 0, partners: 0, delivered: 0, failed: 0, reasons: [] });
+      expect(adminTg.texts).toEqual([]);
+    });
+
+    it('новые правки: одно сообщение на оператора со счётом и названиями; второй прогон молчит; дописанная правка — снова', async () => {
+      const fresh = await addTour(OP, 'Сигнал: новый тур', { season: true });
+      const live = await addTour(OP, 'Сигнал: тур на сайте', { published: true, price: 10000 });
+      const foreign = await addTour(OTHER, 'Сигнал: тур другой компании', { published: true, price: 10000 });
+      const gone = await addTour(OP, 'Сигнал: удалят', { published: true, price: 10000 });
+      await change(fresh, OP, { is_published: true });
+      await change(live, OP, { base_price: 11000, title: 'Сигнал: тур на сайте, новое название' });
+      await change(foreign, OTHER, { base_price: 12000 });
+      await change(gone, OP, { base_price: 13000 });
+      await pool.query(`UPDATE operator_tours SET deleted_at = NOW() WHERE id = $1::bigint`, [gone]);
+
+      adminTg.texts.length = 0;
+      expect(await run()).toEqual({ status: 'ok', claimed: 3, partners: 2, delivered: 2, failed: 0, reasons: [] });
+      expect([...adminTg.texts].sort()).toEqual([
+        '<b>Туры ждут проверки</b>\nКомпания: Другой &lt;оператор&gt;\nПравок туров на сайте: 1.\n«Сигнал: тур другой компании»',
+        '<b>Туры ждут проверки</b>\nКомпания: Оператор\nНовых туров на публикацию: 1, правок туров на сайте: 1.\n«Сигнал: новый тур»\n«Сигнал: тур на сайте, новое название»',
+      ]);
+
+      adminTg.texts.length = 0;
+      expect((await run()).claimed).toBe(0);
+      expect(adminTg.texts).toEqual([]);
+
+      // Владелец дописал правку после сообщения — она уйдёт в следующий прогон.
+      await change(live, OP, { base_price: 11500 });
+      expect(await run()).toMatchObject({ claimed: 1, partners: 1, delivered: 1 });
+      expect(adminTg.texts).toEqual(['<b>Туры ждут проверки</b>\nКомпания: Оператор\nПравок туров на сайте: 1.\n«Сигнал: тур на сайте, новое название»']);
+      for (const t of [fresh, live, foreign]) {
+        const edit = (await queue()).find((e) => e.tourId === t)!;
+        await decide(edit.id, 'reject', null, 'Сигнал: сцена');
+      }
+    });
+
+    it('сообщение не доставлено — захват снят, правка уходит в следующий прогон; доставленное другого оператора не повторяется', async () => {
+      const a = await addTour(OP, 'Сигнал: недоставка', { published: true, price: 10000 });
+      const b = await addTour(OTHER, 'Сигнал: доставка', { published: true, price: 10000 });
+      await change(a, OP, { base_price: 14000 });
+      await change(b, OTHER, { base_price: 15000 });
+      adminTg.texts.length = 0;
+      adminTg.fail = (text) => text.includes('Компания: Оператор');
+      expect(await run()).toEqual({ status: 'ok', claimed: 2, partners: 2, delivered: 1, failed: 1, reasons: ['http_403'] });
+      adminTg.fail = null;
+      adminTg.texts.length = 0;
+      expect(await run()).toMatchObject({ claimed: 1, partners: 1, delivered: 1, failed: 0 });
+      expect(adminTg.texts).toEqual(['<b>Туры ждут проверки</b>\nКомпания: Оператор\nПравок туров на сайте: 1.\n«Сигнал: недоставка»']);
+      for (const t of [a, b]) {
+        const edit = (await queue()).find((e) => e.tourId === t)!;
+        await decide(edit.id, 'reject', null, 'Сигнал: сцена');
+      }
+    });
+
+    it('дверь крона: без секрета — 401; с секретом — прогон; второй вызов в том же часе — пропуск по аренде окна', async () => {
+      const { GET } = await import('@/app/api/cron/tour-edit-signal/route');
+      process.env.CRON_SECRET = 'test-cron-secret';
+      const call = (auth?: string) => GET(new Request('http://localhost/api/cron/tour-edit-signal', auth ? { headers: { Authorization: `Bearer ${auth}` } } : {}));
+      expect((await call()).status).toBe(401);
+      expect((await call('wrong')).status).toBe(401);
+      const t = await addTour(OP, 'Сигнал: через дверь крона', { published: true, price: 10000 });
+      await change(t, OP, { base_price: 16000 });
+      adminTg.texts.length = 0;
+      const first = await call('test-cron-secret');
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ success: true, claimed: 1, delivered: 1 });
+      await change(t, OP, { base_price: 17000 });
+      const second = await call('test-cron-secret');
+      expect(second.status).toBe(200);
+      expect(await second.json()).not.toHaveProperty('claimed');
+      expect(adminTg.texts).toHaveLength(1);
+      const edit = (await queue()).find((e) => e.tourId === t)!;
+      await decide(edit.id, 'reject', null, 'Сигнал: сцена');
+    });
+  });
+
   describe('края', () => {
     it('одобренный тур тестового профиля на витрину не выходит', async () => {
-      const tour = await addTour(STAND, 'Тур стенда');
+      const tour = await addTour(STAND, 'Тур стенда', { season: true });
       await change(tour, STAND, { is_published: true });
       const shown = (await queue()).find((e) => e.tourId === tour)!;
       expect((await decide(shown.id, 'approve', shown.seen)).outcome).toBe('approved');

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Navigation, Bookmark, Share2 } from 'lucide-react';
+import Link from 'next/link';
+import { Navigation, Bookmark, Share2, Compass } from 'lucide-react';
 import WeatherNowChip from '@/components/shared/WeatherNowChip';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
@@ -12,9 +13,12 @@ interface Props {
   lng: number;
   placeId: string;
   name: string;
+  /** Пеший путь с компасом: на телефоне — квадрат рядом с «Проложить путь»,
+   *  на широком экране ссылка живёт в столбце «как добраться» (lg:hidden). */
+  trailHref?: string;
 }
 
-export function PlaceActionBar({ lat, lng, placeId, name }: Props) {
+export function PlaceActionBar({ lat, lng, placeId, name, trailHref }: Props) {
   // Раньше отметка жила только в localStorage этого устройства: в личный
   // кабинет она не попадала и на втором устройстве исчезала — снаружи это
   // «избранное не работает» (владелец 09.08). Теперь тот же контракт, что у
@@ -52,18 +56,30 @@ export function PlaceActionBar({ lat, lng, placeId, name }: Props) {
         <button
           type="button"
           onClick={askOwnRoute}
-          className="flex-1 flex items-center justify-center gap-2 text-sm font-semibold py-2.5 rounded-xl text-white transition-opacity hover:opacity-90"
+          aria-label="Проложить путь"
+          className="flex min-w-0 flex-1 flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap text-sm font-semibold py-2.5 px-2.5 rounded-xl text-white transition-opacity hover:opacity-90"
           style={{ background: 'var(--accent)' }}
         >
-          <Navigation className="w-4 h-4" />
-          Проложить путь
+          <Navigation className="w-4 h-4 shrink-0" aria-hidden />
+          <span className="sm:hidden">Маршрут</span>
+          <span className="hidden sm:inline">Проложить путь</span>
         </button>
+
+        {trailHref && (
+          <Link
+            href={trailHref}
+            aria-label="Пройти сюда с компасом и GPS"
+            className="lg:hidden shrink-0 p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--accent)] transition-colors hover:bg-[var(--bg-card)]"
+          >
+            <Compass className="w-4 h-4" aria-hidden />
+          </Link>
+        )}
 
         <button
           onClick={fav.toggle}
           aria-label={wishlistLabel(fav)}
           title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
-          className="p-2.5 rounded-xl border transition-colors"
+          className="shrink-0 p-2 rounded-xl border transition-colors"
           style={{
             background: fav.on ? 'color-mix(in srgb, var(--accent) 12%, var(--bg-card))' : 'var(--bg-hover)',
             borderColor: fav.on ? 'color-mix(in srgb, var(--accent) 30%, transparent)' : 'var(--border)',
@@ -76,7 +92,7 @@ export function PlaceActionBar({ lat, lng, placeId, name }: Props) {
         <button
           onClick={handleShare}
           aria-label="Поделиться"
-          className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-card)]"
+          className="shrink-0 p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-card)]"
         >
           {tempText
             ? <span className="text-[10px] font-bold text-[var(--success)] px-0.5">{tempText}</span>

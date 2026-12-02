@@ -18,6 +18,7 @@ import {
 import { getOperatorPartnerId } from '@/lib/auth/operator-helpers';
 import { requireTeamPermission } from '@/lib/operators/team-access';
 import { MainPlaceRejected } from '@/lib/tours/main-place';
+import { TourQuotaReached } from '@/lib/operators/cabinet-quotas';
 import { zodErrorMessage } from '@/lib/api/zod-errors';
 
 export async function GET(request: NextRequest) {
@@ -96,6 +97,10 @@ export async function POST(request: NextRequest) {
     // не создан (проверка и запись в одной транзакции, lib/tours/main-place).
     if (error instanceof MainPlaceRejected) {
       return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    // Предел туров до одобрения профиля (#3961) — не сбой, а предел.
+    if (error instanceof TourQuotaReached) {
+      return NextResponse.json({ error: error.message }, { status: 429 });
     }
     if (error instanceof SyntaxError) {
       return NextResponse.json({ error: 'Не удалось прочитать запрос: тело не является корректным JSON' }, { status: 400 });

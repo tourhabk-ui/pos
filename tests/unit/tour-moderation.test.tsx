@@ -64,7 +64,9 @@ import { LIVE_CONTENT_COLUMNS } from '@/lib/tours/moderation-store';
 import { loadPlaceNames } from '@/lib/tours/moderation-read';
 import { TOUR_PATCH_COLUMNS } from '@/lib/tours/tour-write';
 import { repoCodeFiles } from '../helpers/repo-code';
-import { TourEditQueue, type TourEditCard } from '@/components/admin/TourEditQueue';
+import { TOUR_BATCH_ACTING, TourEditQueue, type TourEditCard } from '@/components/admin/TourEditQueue';
+import type { SimilarTour } from '@/lib/tours/similar-words';
+import { SEASON_BLOCKER_LABEL, SEASON_GAP, SEASON_GAP_LABEL, profileBlockerLabel } from '@/lib/tours/moderation-gate';
 import { TourModerationStatus, type TourModerationView } from '@/components/tours/TourModerationStatus';
 import { OwnTourCard, OwnTourForm } from '@/components/guide/OwnToursManager';
 import { ownTourReviewWords } from '@/lib/guides/own-tour-words';
@@ -323,6 +325,7 @@ const EDIT: TourEditCard = {
     { base_price: 12000, photos: ['/images/tours/b.jpg', '/images/tours/c.jpg'] },
   ),
   content: [], seen: 'a'.repeat(64), since: '2026-11-23T10:00:00.000Z',
+  gaps: [], blockers: [], profileStatus: 'approved', similar: [],
 };
 const NEW_TOUR: TourEditCard = {
   id: 'e1000000-0000-4000-8000-000000000002', tourId: '52', tourTitle: 'Новый сплав',
@@ -334,16 +337,143 @@ const NEW_TOUR: TourEditCard = {
     { field: 'photos', label: 'Фото', text: 'снимков: 1', photos: ['/images/tours/n.jpg'] },
   ],
   seen: 'b'.repeat(64), since: '2026-11-23T11:00:00.000Z',
+  gaps: [], blockers: [], profileStatus: 'approved', similar: [],
 };
 
 function queue(over: Partial<React.ComponentProps<typeof TourEditQueue>> = {}) {
   const props = {
     loading: false, error: '', edits: [EDIT, NEW_TOUR], actingId: null, actionError: '',
-    onRetry: vi.fn(), onApprove: vi.fn(), onReject: vi.fn(), ...over,
+    onRetry: vi.fn(), onApprove: vi.fn(), onReject: vi.fn(), onApproveBatch: vi.fn(), ...over,
   };
   render(<TourEditQueue {...props} />);
   return props;
 }
+
+describe('очередь администратора: чего не хватает и что запирает публикацию (#3959)', () => {
+  const NO_SEASON: TourEditCard = {
+    ...NEW_TOUR,
+    gaps: [{ code: 'photos', label: 'Нет ни одной фотографии' }, { code: SEASON_GAP, label: SEASON_GAP_LABEL }],
+    blockers: [{ code: SEASON_GAP, label: SEASON_BLOCKER_LABEL }],
+  };
+
+  it('новый тур без сезона: кнопка «Опубликовать» закрыта, причина написана рядом и связана с кнопкой', () => {
+    const props = queue({ edits: [NO_SEASON] });
+    const card = within(screen.getByRole('article', { name: 'Новый тур: Новый сплав' }));
+    const publish = card.getByRole('button', { name: 'Опубликовать' });
+    expect(publish).toHaveProperty('disabled', true);
+    const reason = document.getElementById(publish.getAttribute('aria-describedby') ?? '');
+    expect(reason?.textContent).toContain('Опубликовать нельзя');
+    expect(reason?.textContent).toContain(SEASON_BLOCKER_LABEL);
+    fireEvent.click(publish);
+    expect(props.onApprove).not.toHaveBeenCalled();
+    // Отклонить с причиной можно: запрет только на одобрение.
+    fireEvent.change(card.getByLabelText('Причина отказа'), { target: { value: 'Укажите сезон тура' } });
+    fireEvent.click(card.getByRole('button', { name: 'Отклонить' }));
+    expect(props.onReject).toHaveBeenCalledWith(NEW_TOUR.id, 'Укажите сезон тура');
+  });
+
+  it('«Чего не хватает» перечисляет все пробелы; статус профиля виден', () => {
+    queue({ edits: [NO_SEASON] });
+    const card = within(screen.getByRole('article', { name: 'Новый тур: Новый сплав' }));
+    const gaps = within(card.getByRole('region', { name: 'Чего не хватает' }));
+    expect(gaps.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Нет ни одной фотографии', SEASON_GAP_LABEL]);
+    expect(card.getByText('Профиль: одобрен')).toBeTruthy();
+  });
+
+  it('профиль не одобрен: публикация закрыта со словами о профиле', () => {
+    const label = profileBlockerLabel('pending');
+    queue({ edits: [{ ...NEW_TOUR, profileStatus: 'pending', blockers: [{ code: 'profile', label }] }] });
+    const card = within(screen.getByRole('article', { name: 'Новый тур: Новый сплав' }));
+    expect(card.getByText('Профиль: на проверке')).toBeTruthy();
+    expect(card.getByRole('button', { name: 'Опубликовать' })).toHaveProperty('disabled', true);
+    expect(card.getByText(label)).toBeTruthy();
+  });
+
+  it('правка тура на сайте с пробелами одобряется: пробелы видны, кнопка открыта', () => {
+    const props = queue({ edits: [{ ...EDIT, profileStatus: 'pending', gaps: [{ code: SEASON_GAP, label: SEASON_GAP_LABEL }] }] });
+    const card = within(screen.getByRole('article', { name: 'Правка тура: Вулкан Горелый' }));
+    expect(within(card.getByRole('region', { name: 'Чего не хватает' })).getByText(SEASON_GAP_LABEL)).toBeTruthy();
+    const approve = card.getByRole('button', { name: 'Одобрить' });
+    expect(approve).toHaveProperty('disabled', false);
+    expect(approve.getAttribute('aria-describedby')).toBeNull();
+    fireEvent.click(approve);
+    expect(props.onApprove).toHaveBeenCalledWith(EDIT.id);
+  });
+
+  it('пробелов нет — сказано словами', () => {
+    queue({ edits: [EDIT] });
+    const card = within(screen.getByRole('article', { name: 'Правка тура: Вулкан Горелый' }));
+    expect(card.getByText('Пробелов по правилу готовности нет.')).toBeTruthy();
+  });
+});
+
+describe('очередь администратора: похожие туры и пакет новых туров (#3959, второй PR)', () => {
+  const SIM_A: SimilarTour = {
+    id: '77', title: 'Вулкан Мутновский', basePrice: 11000, partnerName: 'Другая компания',
+    sameOwner: false, onSite: true, reasons: ['close_title', 'near_price'],
+  };
+  const SIM_B: SimilarTour = {
+    id: '78', title: 'Новый сплав', basePrice: null, partnerName: 'Гид Тест',
+    sameOwner: true, onSite: false, reasons: ['same_place'],
+  };
+  const NEW_A: TourEditCard = { ...NEW_TOUR, id: 'e1000000-0000-4000-8000-0000000000a1', tourId: '61', tourTitle: 'Тур А', partnerId: 'p2' };
+  const NEW_B: TourEditCard = { ...NEW_TOUR, id: 'e1000000-0000-4000-8000-0000000000b2', tourId: '62', tourTitle: 'Тур Б', partnerId: 'p2' };
+  const NEW_C: TourEditCard = { ...NEW_TOUR, id: 'e1000000-0000-4000-8000-0000000000c3', tourId: '63', tourTitle: 'Тур В', partnerId: 'p3', partnerName: 'Третья компания' };
+  const NEW_BLOCKED: TourEditCard = {
+    ...NEW_TOUR, id: 'e1000000-0000-4000-8000-0000000000d4', tourId: '64', tourTitle: 'Тур без сезона', partnerId: 'p2',
+    blockers: [{ code: SEASON_GAP, label: SEASON_BLOCKER_LABEL }],
+  };
+  const card = (title: string, isNew = true) => within(screen.getByRole('article', { name: `${isNew ? 'Новый тур' : 'Правка тура'}: ${title}` }));
+
+  it('похожие туры: название (на сайте — ссылкой), владелец, цена, на сайте ли и почему похож', () => {
+    queue({ edits: [{ ...NEW_TOUR, similar: [SIM_A, SIM_B] }] });
+    const box = within(card('Новый сплав').getByRole('region', { name: 'Похожие туры' }));
+    const items = box.getAllByRole('listitem').map((li) => (li.textContent ?? '').replace(/[\u00a0\u202f]/g, ' '));
+    expect(items).toEqual([
+      'Вулкан Мутновский — Другая компания, 11 000 ₽, на сайте. похожее название, цена в пределах 20%',
+      'Новый сплав — тот же владелец — возможен повтор, цена не записана, не на сайте. то же место',
+    ]);
+    expect(box.getByRole('link', { name: 'Вулкан Мутновский' }).getAttribute('href')).toBe('/catalog/tours/77');
+    expect(box.queryByRole('link', { name: 'Новый сплав' })).toBeNull();
+  });
+
+  it('похожих нет и «не прочитано» — разные слова', () => {
+    queue({ edits: [{ ...NEW_TOUR, similar: [] }, { ...EDIT, similar: null }] });
+    expect(within(card('Новый сплав').getByRole('region', { name: 'Похожие туры' })).getByText('Похожих туров нет.')).toBeTruthy();
+    expect(within(card('Вулкан Горелый', false).getByRole('region', { name: 'Похожие туры' })).getByText('Похожие туры не прочитаны.')).toBeTruthy();
+  });
+
+  it('пакет: отметка только у нового тура без запретов; у правки и у запертого тура её нет; кнопки «все» нет', () => {
+    queue({ edits: [NEW_A, NEW_BLOCKED, EDIT] });
+    expect(card('Тур А').getByRole('checkbox', { name: 'В пакет компании' })).toBeTruthy();
+    expect(card('Тур без сезона').queryByRole('checkbox')).toBeNull();
+    expect(card('Вулкан Горелый', false).queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /(отметить|выбрать|опубликовать) все/i })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /все/i })).toBeNull();
+    expect(screen.queryByTestId('tour-edit-batch')).toBeNull();
+  });
+
+  it('пакет: отмеченные туры одной компании — одна кнопка со счётом; другая компания — своя; уходят только отмеченные', () => {
+    const props = queue({ edits: [NEW_A, NEW_B, NEW_C] });
+    fireEvent.click(card('Тур А').getByRole('checkbox', { name: 'В пакет компании' }));
+    fireEvent.click(card('Тур Б').getByRole('checkbox', { name: 'В пакет компании' }));
+    fireEvent.click(card('Тур В').getByRole('checkbox', { name: 'В пакет компании' }));
+    const bars = screen.getAllByTestId('tour-edit-batch');
+    expect(bars.map((b) => within(b).getByText(/^Отмечено/).textContent)).toEqual([
+      'Отмечено новых туров «Гид Тест»: 2', 'Отмечено новых туров «Третья компания»: 1',
+    ]);
+    // Сняли отметку — тур из пакета ушёл.
+    fireEvent.click(card('Тур Б').getByRole('checkbox', { name: 'В пакет компании' }));
+    fireEvent.click(within(screen.getAllByTestId('tour-edit-batch')[0]).getByRole('button', { name: 'Опубликовать отмеченные' }));
+    expect(props.onApproveBatch).toHaveBeenCalledWith('p2', [NEW_A.id]);
+  });
+
+  it('пока идёт пакет, кнопки карточек и пакета закрыты', () => {
+    queue({ edits: [NEW_A, NEW_B], actingId: TOUR_BATCH_ACTING });
+    expect(card('Тур А').getByRole('button', { name: 'Опубликовать' })).toHaveProperty('disabled', true);
+    expect(card('Тур А').getByRole('checkbox', { name: 'В пакет компании' })).toHaveProperty('disabled', true);
+  });
+});
 
 describe('очередь администратора: что видно', () => {
   it('правка тура на сайте — было и стало по полям, снимки превью, ссылка на живую карточку', () => {
@@ -1106,6 +1236,7 @@ describe('запреты', () => {
       'lib/agents/pulse/pulse.ts',       // «Пульс», этап 2.3: счёт правок на проверке и возраст старшей, только чтение; согласие с очередью админки — tour-moderation.pg
       'lib/guides/tour-edit/store.ts',   // «тур идёт через проверку» — слова чата гида перед сохранением
       'lib/partners/readiness-store.ts', // счёт «на проверке» в чек-листе готовности
+      'lib/tours/edit-signal.ts',        // сигнал администратору о новых правках (#3959): пишет только отметку admin_signalled_at
       'lib/tours/moderation-read.ts',    // правки владельца для его кабинета — только чтение
       'lib/tours/moderation-review.ts',  // очередь администратора и решение
       'lib/tours/moderation-store.ts',   // черновик: положить и отозвать
@@ -1115,6 +1246,7 @@ describe('запреты', () => {
     for (const reader of ['lib/tours/moderation-read.ts', 'lib/admin/partner-queues.ts', 'lib/agents/pulse/pulse.ts']) {
       expect(read(reader), reader).not.toMatch(/\b(INSERT INTO|UPDATE|DELETE FROM)\b/);
     }
+    // Что сигнал пишет только свою отметку, держит tests/unit/tour-edit-signal.test.ts.
   });
 
   it('склад черновиков и единую дверь подключают только кабинеты владельца и админка', () => {
@@ -1139,6 +1271,8 @@ describe('запреты', () => {
     const deciders = SOURCES.filter((f) => /from '@\/lib\/tours\/moderation-review'/.test(read(f))).sort();
     expect(deciders).toEqual([
       'app/api/admin/moderation/tour-edits/[id]/route.ts',
+      // Пакет новых туров одной компании (#3959) — дверь администратора.
+      'app/api/admin/moderation/tour-edits/batch/route.ts',
       'app/api/admin/moderation/tour-edits/route.ts',
     ]);
     // Витрина судит тур одним шлюзом и о черновиках не знает.

@@ -87,6 +87,12 @@ import {
   NO_RECORD,
   PULSE_JUDGE,
   OWNER_TOUR_EDITS_SQL,
+  REFUSALS_SQL,
+  REFUSAL_REPLACED_SQL,
+  REQUESTS_UNANSWERED_SQL,
+  REQUEST_FATE_DAYS,
+  SEAT_REQUESTS_SQL,
+  UNANSWERED_HOURS,
   PULSE_PARSERS,
   PULSE_SOURCES,
   PULSE_STATEMENT_TIMEOUT_MS,
@@ -128,6 +134,7 @@ const NOW = Date.parse('2026-11-29T13:00:00Z');
 const KEYS: PulseKey[] = [
   'kuzmich', 'client_errors', 'partner_sites', 'park_status', 'tour_seasons', 'traffic', 'fruitless_agents',
   'hands', 'owner_github', 'owner_tour_edits',
+  'requests_unanswered', 'seat_requests', 'refusals', 'refusal_replaced',
 ];
 /** Строки из базы (без двух строк GitHub) — столько точек сохранения, плюс память. */
 const DB_SOURCES = PULSE_SOURCES.filter((s) => s.kind !== 'github').length;
@@ -140,6 +147,10 @@ const SQL_BY_KEY: Record<Exclude<PulseKey, 'tour_seasons' | 'hands' | 'owner_git
   traffic: TRAFFIC_SQL,
   fruitless_agents: FRUITLESS_SQL,
   owner_tour_edits: OWNER_TOUR_EDITS_SQL,
+  requests_unanswered: REQUESTS_UNANSWERED_SQL,
+  seat_requests: SEAT_REQUESTS_SQL,
+  refusals: REFUSALS_SQL,
+  refusal_replaced: REFUSAL_REPLACED_SQL,
 };
 
 // Синтетические туры: «Тур A» с календарём, «Тур B» без сезона, «Тур C» с
@@ -182,6 +193,12 @@ const ROWS: Record<Exclude<PulseKey, 'tour_seasons' | 'hands' | 'owner_github'>,
   traffic: [{ views_7: '112', views_prev: '100' }],
   fruitless_agents: HISTORY,
   owner_tour_edits: [{ pending: 3, new_tours: 1, oldest_days: 12 }],
+  requests_unanswered: [{
+    bookings_total: 10, bookings_unanswered: 2, leads_total: 20, leads_unanswered: 3, stays_total: 5, stays_unanswered: 1,
+  }],
+  seat_requests: [{ total: 12, overdue: 4, answered: 7 }],
+  refusals: [{ reason: 'seats', n: 5 }, { reason: 'weather', n: 2 }, { reason: null, n: 1 }],
+  refusal_replaced: [{ asked: 6, taken: 2, told: 1 }],
 };
 
 type Override = Partial<Record<PulseKey | 'memory', () => Promise<{ rows: unknown }>>>;
@@ -278,17 +295,43 @@ describe('все источники прочитаны', () => {
       ],
     });
     expect(s.owner_github.value?.primary).toBe(2);
-    expect(PULSE_SOURCES).toHaveLength(10);
+    // Этап 2.2: судьба заявки.
+    expect(s.requests_unanswered.value).toEqual({
+      primary: 6,
+      parts: [
+        { label: 'брони туров', value: 2 }, { label: 'заявки', value: 3 }, { label: 'жильё', value: 1 },
+        { label: 'заявок за окно', value: 35 },
+      ],
+      guard: 35,
+    });
+    expect(s.requests_unanswered.window).toBe(`созданные за ${REQUEST_FATE_DAYS} дней, без ответа сейчас`);
+    expect(s.seat_requests.value).toEqual({
+      primary: 4, parts: [{ label: 'запросов', value: 12 }, { label: 'ответили', value: 7 }], guard: 12,
+    });
+    expect(s.refusals.value).toEqual({
+      primary: 8,
+      parts: [
+        { label: 'Нет мест', value: 5 }, { label: 'Погода, безопасность', value: 2 }, { label: 'Даты не подходят', value: 0 },
+        { label: 'Не подходит группа', value: 0 }, { label: 'Другое', value: 0 }, { label: 'причина не записана', value: 1 },
+      ],
+    });
+    expect(s.refusal_replaced.value).toEqual({
+      primary: 2, parts: [{ label: 'заявок спросили', value: 6 }, { label: 'человеку сообщили', value: 1 }],
+    });
+    expect(PULSE_SOURCES).toHaveLength(14);
 
     expect(Object.fromEntries(r.signals.map((x) => [x.key, x.writer_agent]))).toEqual({
       kuzmich: null, client_errors: null, partner_sites: 'partner-site-watch', park_status: 'park-route-status',
       tour_seasons: null, traffic: null, fruitless_agents: null, hands: null, owner_github: null, owner_tour_edits: null,
+      requests_unanswered: null, seat_requests: null, refusals: null, refusal_replaced: null,
     });
     expect(Object.fromEntries(r.signals.map((x) => [x.key, x.source_table]))).toEqual({
       kuzmich: 'agent_knowledge', client_errors: 'client_errors', partner_sites: 'partner_page_snapshots',
       park_status: 'park_approved_routes', tour_seasons: 'operator_tours', traffic: 'page_views',
       fruitless_agents: 'agent_run_history', hands: 'GitHub Actions: claude.yml, issue-triage.yml',
       owner_github: 'GitHub: pulls, issues', owner_tour_edits: 'operator_tour_edits',
+      requests_unanswered: 'operator_bookings, leads, stay_requests', seat_requests: 'tour_seat_requests',
+      refusals: 'answer_notices', refusal_replaced: 'other_offer_asks',
     });
     expect(s.park_status.window).toBe(`сейчас (свежесть ${PARK_STATUS_FRESH_HOURS} ч)`);
     expect(s.fruitless_agents.window).toBe('последние 24 прогона каждого агента');
@@ -441,7 +484,7 @@ describe('транзакция', () => {
     expect(firstSource).toBeGreaterThan(1);
     // Источники из базы и память — по точке сохранения; GitHub в транзакцию не входит.
     expect(calls.filter((c) => c === 'SAVEPOINT vedar_pulse_source')).toHaveLength(DB_SOURCES + 1);
-    expect(DB_SOURCES).toBe(8);
+    expect(DB_SOURCES).toBe(12);
     expect(calls.indexOf(PULSE_MEMORY_SQL)).toBeLessThan(calls.indexOf('COMMIT'));
     expect(calls.at(-1)).toBe('COMMIT');
     expect(release).toHaveBeenCalledTimes(1);
@@ -773,6 +816,7 @@ describe('GET /api/admin/agents/pulse', () => {
     fakeDb({
       kuzmich: fail, client_errors: fail, partner_sites: fail, park_status: fail,
       tour_seasons: fail, traffic: fail, fruitless_agents: fail, owner_tour_edits: fail,
+      requests_unanswered: fail, seat_requests: fail, refusals: fail, refusal_replaced: fail,
     });
     ghFetch.mockImplementation(async () => ghJson({ message: 'rate limit' }, 403));
     const res = await call();
@@ -954,9 +998,12 @@ describe('блок «Пульс Ведара»', () => {
 // ── Этап 2.1: память и приговор ───────────────────────────────────────────
 
 describe('PULSE_JUDGE: какие строки судятся', () => {
-  it('ровно пять судимых строк; у несудимых названа причина', () => {
+  it('ровно семь судимых строк; у несудимых названа причина', () => {
     const judged = KEYS.filter((k) => PULSE_JUDGE[k].judged);
-    expect(judged.sort()).toEqual(['client_errors', 'fruitless_agents', 'kuzmich', 'park_status', 'tour_seasons']);
+    // Этап 2.2 добавил две: «без ответа 48 часов» (перепись) и «запросы мест» (события).
+    expect(judged.sort()).toEqual([
+      'client_errors', 'fruitless_agents', 'kuzmich', 'park_status', 'requests_unanswered', 'seat_requests', 'tour_seasons',
+    ]);
     for (const k of KEYS) {
       const spec = PULSE_JUDGE[k];
       if (!spec.judged) expect(spec.reason.trim().length, k).toBeGreaterThan(0);
@@ -1023,9 +1070,11 @@ describe('колонка «7 дней назад»: живое число про
     expect(html).toContain('просмотров людей: было 100 · сейчас 112');
     expect(html).toContain(REASON_WORDS.guard_worse);
     // Причина у строки без записи сказана один раз: под «записи нет», не ещё и под плашкой.
-    // Строк, которых в снимке 23.11 не было, четыре: туры и три строки этапа 2.3.
+    // Строк, которых в снимке 23.11 не было, восемь: туры, три строки этапа 2.3 и четыре — этапа 2.2.
     const rowNew = r.signals.filter((x) => x.past?.missing === 'row_new').map((x) => x.key).sort();
-    expect(rowNew).toEqual(['hands', 'owner_github', 'owner_tour_edits', 'tour_seasons']);
+    expect(rowNew).toEqual([
+      'hands', 'owner_github', 'owner_tour_edits', 'refusal_replaced', 'refusals', 'requests_unanswered', 'seat_requests', 'tour_seasons',
+    ]);
     expect(html.split(REASON_WORDS.row_new).length - 1).toBe(rowNew.length);
     expect(html).toContain('тогда не ответил за 3 с');
     expect(html).not.toContain(REASON_WORDS.then_unread);
@@ -1093,8 +1142,8 @@ describe('колонка «7 дней назад»: живое число про
     expect(html.match(/нет данных/g)?.length).toBe(r.unavailable.length);
     expect(r.unavailable).toHaveLength(1);
     const emptyPast = r.signals.filter((x) => x.past && x.past.value === null).length;
-    // Туры и агенты — как прежде; три строки этапа 2.3 в снимке 23.11 ещё не было.
-    expect(emptyPast).toBe(5);
+    // Туры и агенты — как прежде; трёх строк этапа 2.3 и четырёх этапа 2.2 в снимке 23.11 ещё не было.
+    expect(emptyPast).toBe(9);
     expect(html.split(`>${NO_RECORD}<`).length - 1).toBe(emptyPast);
     // Пара ошибок браузера не прочитана — «не смог проверить», а не ноль просмотров.
     expect(byKey(r.signals).client_errors.past?.verdict).toMatchObject({ outcome: 'cannot_check', reason: 'guard_unread' });

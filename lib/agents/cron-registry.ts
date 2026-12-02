@@ -260,6 +260,15 @@ export const CRON_REGISTRY: CronEntry[] = [
     endpoint: 'answer-notices',
   },
   {
+    key: 'tour-edit-signal', label: 'Tour Edit Signal',
+    description: 'Раз в час на оператора — одно сообщение администратору о новых правках туров на проверку (#3959). Без модели.',
+    // Две ноги: супервизор start.js раз в час и шаг общего получасового
+    // файла; аренда окна 60 мин держит «раз в час».
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'раз в час (шаг каждые 30 мин, аренда окна 60 мин)',
+    everyMin: 60, tier: 'ops', agentId: 'tour-edit-signal', triggerable: false,
+    endpoint: 'tour-edit-signal',
+  },
+  {
     key: 'agent-request-notify', label: 'Agent Request Notify',
     description: 'Подписки агентов на изменения заявок (notify_url, 1348): сверка вида заявки и подписанный POST с разницей.',
     workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
@@ -686,6 +695,9 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // Ноль строк — норма: нажатие довело все сообщения само. Поломка видна иначе:
   // отказ базы отдаёт 500, а недоставленное без менеджера называет Watchdog.
   'answer-notices': 'normal',
+  // Ноль сообщений — норма: новых правок туров за час не было. Поломка видна
+  // иначе — отказ базы отдаёт 500, недоставленное сообщение — 502.
+  'tour-edit-signal': 'normal',
   // Ноль напоминаний — норма: сроки не подошли или тихие часы. Поломка видна
   // иначе — отказ базы отдаёт 500, ни одной доставки при должниках — 502.
   'crm-reminders': 'normal',

@@ -49,6 +49,33 @@ const commentsOnly = (path: string): File => ({ path, commentOnly: true });
 const bodyWith = (...lines: string[]) =>
   ['## Что изменено', '', 'Правка.', '', '## Слово владельца', '', ...lines, '', '## Риски', '', 'Нет.'].join('\n');
 
+describe('зона «ограничители» (план самоулучшения, этап 3.1; слово владельца 01.12 «3.1 да»)', () => {
+  const LIMITERS = [
+    'lib/agents/kernel/policy.ts', 'lib/agents/kernel/guardrails.ts',
+    'lib/ai/daily-budget.ts', 'lib/ai/daily-spend-gate.ts',
+    'lib/tours/offer-order.ts', 'lib/agents/editor-truth-gate.ts',
+    'lib/agents/pulse/pulse.ts', 'lib/agents/pulse/verdict.ts', 'lib/agents/pulse/pulse-memory.ts',
+  ];
+
+  it('политика ядра, предел расхода, порядок витрины, сторож правды и мерило «Пульса» — в зоне', () => {
+    for (const f of LIMITERS) expect(zonesOfFile(f).map((z) => z.id), f).toEqual(['limiters']);
+  });
+
+  it('зона узкая: соседние файлы ядра, Editor и «Пульса» вне зон', () => {
+    for (const f of [
+      'lib/agents/kernel/kernel.ts', 'lib/agents/kernel/effects.ts', 'lib/agents/editor.ts',
+      'lib/ai/providers.ts', 'lib/tours/tour-write.ts', 'app/hub/admin/volcano/_PulseSection.tsx',
+    ]) expect(zonesOfFile(f), f).toEqual([]);
+  });
+
+  it('правка мерила «Пульса» без слова владельца — красный; с цитатой и датой — зелёный', () => {
+    const files = [code('lib/agents/pulse/verdict.ts')];
+    expect(judgeZones({ files, body: '## Что изменено\n\nПриговор мягче.' }).outcome).toBe('fail');
+    const ok = judgeZones({ files, body: '## Слово владельца\n\n- limiters (`lib/agents/pulse/verdict.ts`): «да, меняй» — 01.12' });
+    expect(ok.outcome).not.toBe('fail');
+  });
+});
+
 describe('решение по PR: граничные случаи', () => {
   it('PR без зоны — зелёный', () => {
     const v = judgeZones({ files: [code('lib/places/aliases.ts'), code('lib/auth/role-routes.ts')], body: '' });

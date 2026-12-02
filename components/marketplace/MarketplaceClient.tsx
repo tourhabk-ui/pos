@@ -61,6 +61,12 @@ interface Tour {
    * #3476). Не пришло — не знаем, строка прежняя.
    */
   any_day_open?: boolean | null;
+  /**
+   * Тур ведёт календарь (`keepsScheduleSql`). false — календаря нет, и без
+   * окна сезона тур принимает заявку на любую дату (`acceptsAnyDate`). Не
+   * пришло — не знаем, строка прежняя.
+   */
+  keeps_schedule?: boolean | null;
 }
 
 /* ─── Constants ─── */
@@ -86,7 +92,7 @@ import { plural } from '@/lib/home/data-freshness';
 import { detectFishSpecies } from '@/lib/fish-species';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
-import { onRequestLine } from '@/lib/tours/request-window';
+import { ANY_DATE_LINE, acceptsAnyDate, onRequestLine } from '@/lib/tours/request-window';
 import { anyDayCatalogLine } from '@/lib/tours/schedule-kind';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { cardDuration, cardPrice } from '@/lib/tours/card-facts';
@@ -362,10 +368,14 @@ function TourCard({
   const anyDay = availability !== 'dates' && tour.any_day_open === true
     ? anyDayCatalogLine(tour, kamchatkaDate(new Date()))
     : null;
+  // Календаря и окна сезона нет — заявка на любую дату, места подтвердит
+  // оператор (слово владельца 02.12 «1»). Мест строка не обещает.
+  const anyDate = availability !== 'dates' && anyDay == null && acceptsAnyDate(tour, kamchatkaDate(new Date()));
   const availabilityText = anyDay
-    ?? (availability === 'on_request'
-      ? onRequestLine(tour, kamchatkaDate(new Date()))
-      : AVAILABILITY_LABEL[availability]);
+    ?? (anyDate ? ANY_DATE_LINE
+      : availability === 'on_request'
+        ? onRequestLine(tour, kamchatkaDate(new Date()))
+        : AVAILABILITY_LABEL[availability]);
   const priceOld = tour.price_old ? Number(tour.price_old) : null;
   const basePrice = cardPrice(tour);
   const features = deriveFeatures(tour);
@@ -453,7 +463,7 @@ function TourCard({
           <span className="px-2 py-0.5 rounded-full border" style={chipStyle}>{activity}</span>
           {diffBadge && <span className="px-2 py-0.5 rounded-full border" style={chipStyle}>{diffBadge.label}</span>}
           <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: AVAILABILITY_DOT[availability] }} />
+            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: AVAILABILITY_DOT[anyDate ? 'on_request' : availability] }} />
             <span className={availability === 'dates' ? '' : 'font-medium'}>{availabilityText}</span>
           </span>
           {showSeason && (

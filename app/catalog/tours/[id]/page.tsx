@@ -13,7 +13,8 @@ import TourDetailClient from './_TourDetailClient';
 import { buildTourStructuredData } from '@/lib/seo/tour-structured-data';
 import { tourHeroImage } from '@/lib/tours/hero-image';
 import { countTourDates, offerAvailability } from '@/lib/tours/open-dates';
-import { formSeasonNote, requestWindow, seasonWindowView } from '@/lib/tours/request-window';
+import { acceptsAnyDate, formSeasonNote, requestWindow, seasonWindowView } from '@/lib/tours/request-window';
+import { tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { calendarRangeOf } from '@/lib/tours/season-words';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { zhTourAlternatePath } from '@/lib/zh/content';
@@ -107,10 +108,14 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
   // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
   // бронирования по Камчатке; не прочиталась — блока нет, отказ в логе.
-  const [reviews, dates, reach, placeOffers, promoRead] = await Promise.all([
+  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule] = await Promise.all([
     getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id),
     loadPlaceOffersForTour({ id: tour.id, main_place_id: tour.main_place_id }),
     loadActiveTourPromotions(tour.id),
+    // Ведёт ли тур календарь — для строки «Любая дата» тем же правилом, что
+    // каталог и перепись сезонов (слово владельца 02.12 «1»). null — не смог
+    // проверить: строки нет.
+    tourKeepsSchedule(Number(tour.id)),
   ]);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
@@ -129,6 +134,9 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // Записанный сезон кончился, календаря нет (#3347): дата принимается любая,
   // и форма говорит, что о следующем сезоне в данных нет ни слова.
   const seasonNote = formSeasonNote(seasonInput, dates === null ? null : dates.recorded, kamchatkaToday());
+  // Календаря и окна сезона нет — заявка на любую дату, места подтвердит
+  // оператор: та же строка, что на карточке каталога.
+  const anyDate = acceptsAnyDate({ ...seasonInput, keeps_schedule: keepsSchedule }, kamchatkaToday());
 
   const structuredData = buildTourStructuredData(tour, reviews, {
     canonicalUrl: `${SITE}${tourPath(tour)}`,
@@ -175,7 +183,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient newsChannel={newsChannel} prefill={prefill} tour={tour} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
+      <TourDetailClient newsChannel={newsChannel} prefill={prefill} tour={tour} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
     </>
   );
 }

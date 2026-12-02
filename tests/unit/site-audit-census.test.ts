@@ -365,3 +365,30 @@ describe('canonical_elsewhere: canonical на другой адрес — выз
     expect(call(final, canonical)).toBe(want ? 'True' : 'False');
   });
 });
+
+// 01.12, слово владельца «PSI»: замер каталога после #4016 (24 карточки вместо
+// 77). Lighthouse сам берёт главную и две самые ссылаемые страницы; маркер
+// lhPages добавляет названные пути того же сайта — и только их.
+describe('Lighthouse: страницы из маркера (lhPages) — вызовом функции скрипта', () => {
+  const call = (pages: string[], extra: string) => execFileSync('python3', ['-c',
+    'import importlib.util,sys,json; s=importlib.util.spec_from_file_location("sa", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m);\n'
+    + 'try:\n print(json.dumps(m.lighthouse_pages_with_extra(json.loads(sys.argv[2]), "vedarai.ru", "https", sys.argv[3])))\n'
+    + 'except SystemExit as e:\n print(json.dumps({"error": str(e)}))',
+    SCRIPT, JSON.stringify(pages), extra], { encoding: 'utf-8' }).trim();
+  const base = ['https://vedarai.ru/', 'https://vedarai.ru/map'];
+
+  it('путь того же сайта добавляется после выбранных, повтор не добавляется', () => {
+    expect(JSON.parse(call(base, '/catalog, /map,/routes?kind=route'))).toEqual([
+      ...base, 'https://vedarai.ru/catalog', 'https://vedarai.ru/routes?kind=route',
+    ]);
+    expect(JSON.parse(call(base, ''))).toEqual(base);
+  });
+
+  it.each([['https://evil.example/x'], ['//evil.example/x'], ['catalog'], ['/a b']])('«%s» — отказ, а не тихий пропуск', (raw) => {
+    expect(JSON.parse(call(base, raw)).error).toMatch(/lhPages/);
+  });
+
+  it('больше трёх страниц из маркера — отказ: прогон не уложится в предел задачи', () => {
+    expect(JSON.parse(call(base, '/a,/b,/c,/d')).error).toMatch(/больше 3 страниц/);
+  });
+});

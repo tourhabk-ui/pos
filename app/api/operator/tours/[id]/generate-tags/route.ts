@@ -9,6 +9,7 @@ import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/dai
 import { query } from '@/lib/database';
 import { requireOperator } from '@/lib/auth/middleware';
 import { getOperatorPartnerId } from '@/lib/auth/operator-helpers';
+import { aiQuotaRefusal, takeOperatorAiCall } from '@/lib/operators/ai-quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,6 +83,13 @@ export async function POST(
         { success: false, error: 'У тура нет фотографий для анализа' },
         { status: 422 }
       );
+    }
+
+    // Дневной предел ИИ компании (#3961): после владения и снимков, до модели.
+    const quota = await takeOperatorAiCall(operatorId, 'photo_tags');
+    if (!quota.ok) {
+      const refusal = aiQuotaRefusal(quota);
+      return NextResponse.json({ success: false, error: refusal.error }, { status: refusal.status });
     }
 
     // Генерируем теги

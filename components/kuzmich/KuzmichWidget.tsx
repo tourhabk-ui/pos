@@ -17,6 +17,7 @@ import Image from 'next/image';
 import { useGeo } from '@/contexts/GeoContext';
 import SpeakButton from '@/components/kuzmich/SpeakButton';
 import { tourPath } from '@/lib/tours/tour-url';
+import { PRICE_AT_OPERATOR, priceWithUnitWordsOrSay } from '@/lib/tours/price-label';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
@@ -27,16 +28,22 @@ const HIDDEN_PATHS = ['/', '/kuzmich', '/hub/admin', '/hub/operator', '/planning
 interface BookingFormData {
   tourId: number;
   tourTitle: string;
-  tourPrice: number;
+  /** Число от сервера (`POST /api/ai/chat`); цены нет — null (#3955). */
+  tourPrice: number | null;
+  /** За что назначена цена; не пришла — так и сказано словами. */
+  priceUnit?: string | null;
   tourImage: string | null;
   operatorName: string;
 }
+
+/** Мини-карточка тура в ответе виджета. Цена — числом от сервера или null. */
+interface WidgetTour { id: number; slug?: string | null; title: string; base_price: number | null; price_unit?: string | null; tour_image: string | null; operator_name: string }
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
   imagePreview?: string;
-  tours?: { id: number; slug?: string | null; title: string; base_price: number; tour_image: string | null; operator_name: string }[];
+  tours?: WidgetTour[];
   bookingForm?: BookingFormData;
   bookingConfirmed?: { id: number };
   sources?: AnswerSource[];     // источники ответа (#3412, п. 1)
@@ -143,7 +150,7 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
       className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-3 flex flex-col gap-2">
       <div className="flex flex-col gap-0.5">
         <p className="text-xs font-semibold text-[var(--text-primary)] leading-tight">{data.tourTitle}</p>
-        <p className="text-xs text-[var(--accent)]">от {data.tourPrice.toLocaleString('ru-RU')} ₽/чел</p>
+        <p className="text-xs text-[var(--accent)]">{priceWithUnitWordsOrSay(data.tourPrice, data.priceUnit, PRICE_AT_OPERATOR)}</p>
       </div>
       <input required value={name} onChange={e => setName(e.target.value)}
         placeholder="Ваше имя"
@@ -178,6 +185,25 @@ export function BookingWidget({ data, onDone }: { data: BookingFormData; onDone:
         {busy ? <><Loader2 size={11} className="animate-spin" /> Отправляем...</> : 'Отправить заявку'}
       </button>
     </form>
+  );
+}
+
+// Экспорт — для теста рендером: цена приходит числом или null (#3955).
+export function WidgetTourCard({ t }: { t: WidgetTour }) {
+  return (
+    <Link href={tourPath(t)} target="_blank"
+      className="flex items-center gap-2 p-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition-all group">
+      {t.tour_image
+        ? <div className="relative w-10 h-8 rounded overflow-hidden shrink-0">
+            <Image src={t.tour_image} alt={t.title} fill className="object-contain" />
+          </div>
+        : <div className="w-10 h-8 rounded bg-[var(--accent)]/10 shrink-0" />
+      }
+      <div className="flex-1 min-w-0">
+        <p className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent)]">{t.title}</p>
+        <p className="text-xs text-[var(--accent)]">{priceWithUnitWordsOrSay(t.base_price, t.price_unit, PRICE_AT_OPERATOR)}</p>
+      </div>
+    </Link>
   );
 }
 
@@ -518,21 +544,7 @@ export default function KuzmichWidget() {
                     </div>
                   )}
                   {/* Мини-карточки туров */}
-                  {msg.tours?.map(t => (
-                    <Link key={t.id} href={tourPath(t)} target="_blank"
-                      className="flex items-center gap-2 p-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition-all group">
-                      {t.tour_image
-                        ? <div className="relative w-10 h-8 rounded overflow-hidden shrink-0">
-                            <Image src={t.tour_image} alt={t.title} fill className="object-contain" />
-                          </div>
-                        : <div className="w-10 h-8 rounded bg-[var(--accent)]/10 shrink-0" />
-                      }
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent)]">{t.title}</p>
-                        <p className="text-xs text-[var(--accent)]">от {t.base_price.toLocaleString('ru-RU')} ₽</p>
-                      </div>
-                    </Link>
-                  ))}
+                  {msg.tours?.map(t => <WidgetTourCard key={t.id} t={t} />)}
                 </div>
               </div>
             ))}

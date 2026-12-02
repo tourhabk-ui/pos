@@ -420,6 +420,9 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // запись лежит глубже обхода переписи. Писать крон не перестал: у тура на
   // сайте он кладёт правку на проверку (`writes: true` в cron-schedulers).
   'tour-describe': ['db_read'],
+  // Сигнал администратору о новых правках туров (#3959): пишет только отметку
+  // «сообщено» у правки, сообщение — в личку владельца в Telegram.
+  'tour-edit-signal': ['db_read', 'db_write', 'telegram'],
   // 'db_write' снят 23.11 у обоих кронов ниже по той же причине, что у
   // tour-describe: снимки и точка сбора уходят дверью автомата
   // (lib/tours/photos-door → lib/tours/tour-change), своей записи в тур у

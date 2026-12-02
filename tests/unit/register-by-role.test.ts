@@ -27,7 +27,8 @@ vi.mock('@/lib/database', () => ({
   },
 }));
 
-// Вторая дверь регистрации партнёра (register-operator) берёт пул отсюда.
+// Пул приложения — подмена: вторая дверь регистрации (register-operator) снята
+// 01.12 (#3958) и отвечает 410 — её проверка в tests/unit/retired-register-doors.test.ts.
 vi.mock('@/lib/db-pool', () => ({
   pool: {
     connect: () => Promise.resolve({
@@ -62,7 +63,6 @@ vi.mock('@/lib/payments/accepting', () => ({
 process.env.JWT_SECRET = 'test-secret-for-register-by-role';
 
 import { POST, registrationRoles } from '@/app/api/auth/register/route';
-import { POST as POST_OPERATOR_FORM } from '@/app/api/auth/register-operator/route';
 import { OFFER_REQUIRED_TEXT, OFFER_VERSION } from '@/lib/legal/offer';
 
 function registerReq(body: Record<string, unknown>): NextRequest {
@@ -182,49 +182,6 @@ describe('POST /api/auth/register — роль агента заморожена
     expect(res.status).toBe(201);
   });
 
-  it('вторая дверь — форма партнёра (register-operator) с категорией агента: тот же отказ, в базу ничего', async () => {
-    const res = await POST_OPERATOR_FORM(new Request('http://localhost/api/auth/register-operator', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        companyName: 'Тест', category: 'agent', contactName: 'Иван', phone: '+79000000000',
-        email: 'ag2@x.ru', password: 'Secret123', pd_consent: true,
-      }),
-    }) as unknown as NextRequest);
-    expect(res.status).toBe(403);
-    const json = await res.json() as { success: boolean; error: string };
-    expect(json.error).toMatch(/^Регистрация агентом закрыта: роль заморожена, пока Ведар не принимает оплату\./);
-    expect(clientQueryMock).not.toHaveBeenCalled();
-  });
-
-  it('форма партнёра: гида заморозка не касается — запрос идёт в базу', async () => {
-    const res = await POST_OPERATOR_FORM(new Request('http://localhost/api/auth/register-operator', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        companyName: 'Тест', category: 'guide', contactName: 'Иван', phone: '+79000000000',
-        // Гид — сторона оферты: без отметки вторая дверь его не заводит (этап 5).
-        email: 'g2@x.ru', password: 'Secret123', pd_consent: true, offer_accepted: true,
-      }),
-    }) as unknown as NextRequest);
-    expect(res.status).not.toBe(403);
-    expect(clientQueryMock).toHaveBeenCalled();
-  });
-
-  it('оплату открыли — форма партнёра пропускает агента дальше, в базу', async () => {
-    payments.accepts = true;
-    const res = await POST_OPERATOR_FORM(new Request('http://localhost/api/auth/register-operator', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        companyName: 'Тест', category: 'agent', contactName: 'Иван', phone: '+79000000000',
-        email: 'ag3@x.ru', password: 'Secret123', pd_consent: true,
-      }),
-    }) as unknown as NextRequest);
-    expect(res.status).not.toBe(403);
-    expect(clientQueryMock).toHaveBeenCalled();
-  });
-
   it('оплату открыли — агент регистрируется без правок кода роли', async () => {
     payments.accepts = true;
     const res = await POST(registerReq({ email: 'ag@x.ru', password: 'Secret123', name: 'Агент', role: 'agent' }));
@@ -300,23 +257,6 @@ describe('оферта: двери регистрации партнёра', () 
     clientQueryMock.mockImplementation((sql: string, ...rest: unknown[]) => (
       sql.includes('INSERT INTO partner_offer_acceptances') ? Promise.resolve({ rows: [], rowCount: 0 }) : base(sql, ...rest)
     ));
-  };
-  const secondDoor = (body: Record<string, unknown>) => POST_OPERATOR_FORM(new Request('http://localhost/api/auth/register-operator', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      companyName: 'Тест', category: 'guide', contactName: 'Тест', phone: '+70000000000',
-      email: 'g@x.ru', password: 'Secret123', pd_consent: true, ...body,
-    }),
-  }) as unknown as NextRequest);
-  /** Вторая дверь читает id карточки и пишет заявку оператора — этого в общем mockDb нет. */
-  const secondDoorDb = () => {
-    const base = clientQueryMock.getMockImplementation()!;
-    clientQueryMock.mockImplementation((sql: string, ...rest: unknown[]) => {
-      if (sql.includes('INSERT INTO partners')) return Promise.resolve({ rows: [{ id: 'partner-1', slug: 'test' }] });
-      if (sql.includes('INSERT INTO operator_applications')) return Promise.resolve({ rows: [] });
-      return base(sql, ...rest);
-    });
   };
 
   it.each(['operator', 'guide', 'transfer', 'stay', 'gear', 'cars'])('главная дверь, роль %s без отметки — 400 словами, база не тронута', async (role) => {
@@ -404,43 +344,4 @@ describe('оферта: двери регистрации партнёра', () 
     expect(sqls()).not.toContain('COMMIT');
   });
 
-  it('вторая дверь, гид без отметки — 400 словами, база не тронута', async () => {
-    for (const mark of [undefined, false]) {
-      const res = await secondDoor(mark === undefined ? {} : { offer_accepted: mark });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ success: false, error: OFFER_REQUIRED_TEXT, code: 'offer_required' });
-    }
-    expect(clientQueryMock).not.toHaveBeenCalled();
-  });
-
-  it('вторая дверь: отметка — только настоящее true; строка, число, null и объект — не акцепт', async () => {
-    for (const mark of ['true', 'on', 'yes', 1, null, {}, [], ['true']]) {
-      const res = await secondDoor({ offer_accepted: mark });
-      expect(res.status, JSON.stringify(mark)).toBe(400);
-    }
-    expect(clientQueryMock).not.toHaveBeenCalled();
-    expect(acceptCalls()).toHaveLength(0);
-  });
-
-  it('вторая дверь, отметка стоит: акцепт — в транзакции, после карточки, с версией оферты', async () => {
-    secondDoorDb();
-    const res = await secondDoor({ offer_accepted: true });
-    expect(res.status).toBe(201);
-    expect(acceptCalls()).toHaveLength(1);
-    const params = acceptCalls()[0][1] as unknown[];
-    expect(params[1]).toBe(OFFER_VERSION);
-    expect(params[3]).toBe('registration');
-    expect(sqls().indexOf('BEGIN')).toBeLessThan(at('INSERT INTO partners'));
-    expect(at('INSERT INTO partners')).toBeLessThan(at('INSERT INTO partner_offer_acceptances'));
-    expect(at('INSERT INTO partner_offer_acceptances')).toBeLessThan(sqls().indexOf('COMMIT'));
-  });
-
-  it('вторая дверь: журнал не записал ни строки — откат, а не партнёр без акцепта', async () => {
-    secondDoorDb();
-    journalWritesNothing();
-    const res = await secondDoor({ offer_accepted: true });
-    expect(res.status).toBe(500);
-    expect(sqls()).toContain('ROLLBACK');
-    expect(sqls()).not.toContain('COMMIT');
-  });
 });

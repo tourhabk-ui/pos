@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAuth } from '@/lib/auth/middleware';
+import { uploadGate } from '@/lib/operators/cabinet-quotas';
 import { getUserFromRequest } from '@/lib/auth/jwt';
 import { pool } from '@/lib/db-pool';
 import { uploadToS3, isS3Configured } from '@/lib/storage/s3';
@@ -155,6 +156,10 @@ export async function POST(
     // отпечатка» не равно «не повтор».
     console.error('[places/photos] отпечаток не посчитан:', err instanceof Error ? err.message : err);
   }
+  // Предел загрузок за сутки (#3961): после проверки снимка, до хранилища.
+  const quotaDenied = await uploadGate(auth);
+  if (quotaDenied) return quotaDenied;
+
   const uid = crypto.randomUUID();
   const key = `user-photos/${placeId}/${uid}.jpg`;
 

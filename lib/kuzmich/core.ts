@@ -12,7 +12,7 @@ import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
-import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
+import { sellerLegalName, sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { loadActiveTourPromotions, promotionsForAgent } from '@/lib/tours/tour-promotion';
 import { pool } from '@/lib/db-pool';
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
@@ -303,6 +303,11 @@ interface TourContextRow {
   activity_type: string | null;
   location_name: string | null;
   operator_name: string | null;
+  /**
+   * Наименование юрлица исполнителя — только legal_info.companyName, не вывеска.
+   * В строку каталога идёт как «Продавец: …», без ИНН; нет имени — поля нет.
+   */
+  operator_legal_name?: string | null;
   /** Компания тура — ключ круга по компаниям (orderOffersByCompanyTurns). */
   operator_id?: string | null;
   available_slots: number | null;
@@ -684,6 +689,9 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
                (ot.description IS NOT NULL OR ot.meeting_point IS NOT NULL
                 OR ot.included IS NOT NULL OR ot.what_to_bring IS NOT NULL) AS has_details,
                p.name AS operator_name,
+               -- Юрлицо исполнителя — тот же источник, что get_tour_details
+               -- (legal_info.companyName). Вывеска p.name за юрлицо не выдаётся.
+               NULLIF(btrim(p.legal_info->>'companyName'), '') AS operator_legal_name,
                ot.operator_id::text AS operator_id,
                -- Указатель фильтра get_tours (ловушка MCP 29.10): полное
                -- описание, программа и главное место. В строку не печатаются.
@@ -775,6 +783,10 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       // них — признаки отдельной реплики: untrustedField их снимает.
       const loc   = r.location_name ? ` — ${untrustedField(r.location_name)}` : '';
       const op    = r.operator_name ? ` | Оп: ${untrustedField(r.operator_name)}` : '';
+      // Продавец в списке — только юрлицо, без ИНН (ИНН остаётся в get_tour_details).
+      // Нет companyName — строку не печатаем и не выдумываем «уточняется».
+      const legal = sellerLegalName(r);
+      const seller = legal ? ` | Продавец: ${untrustedField(legal)}` : '';
       // Только по сезону (#2244, #2245): у тура без календаря с записанным
       // сезоном «все даты свободны» было бы неправдой — свободны даты сезона.
       const window = r.has_schedule === false
@@ -809,7 +821,7 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
         : '';
       const brief = r.short_description ? ` — ${untrustedField(r.short_description, SHORT_DESCRIPTION_MAX)}` : '';
       const details = r.has_details ? ' [есть детали: вызови get_tour_details]' : '';
-      const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${slots}${nextDate}${brief}${details}`;
+      const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${seller}${slots}${nextDate}${brief}${details}`;
       // Указатель — из полей той же строки базы, не из напечатанной строки:
       // в ней имя компании и служебный текст (lib/search/tour-match).
       entries.set(String(r.id), { line, ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null });

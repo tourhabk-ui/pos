@@ -210,6 +210,17 @@ export const SHAPES: ShapeEntry[] = [
              updated_at = NOW()
          WHERE id = $2 RETURNING *`,
   },
+  {
+    // #3958 (01.12): заявка оператора «на проверку» — одна ждущая строка
+    // журнала на компанию. Якоря типов у каждого употребления параметра.
+    name: 'журнал заявок оператора',
+    source: 'lib/operators/application.ts',
+    sql: `INSERT INTO operator_applications (partner_id, user_id, status, company_name)
+   SELECT $1::uuid, $2::uuid, 'pending', $3::text
+    WHERE NOT EXISTS (
+      SELECT 1 FROM operator_applications WHERE partner_id = $1::uuid AND status = 'pending'
+    )`,
+  },
 ];
 
 export interface ShapeResult {

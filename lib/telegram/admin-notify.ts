@@ -13,6 +13,7 @@ import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tgSend, type TgSendOutcome } from '@/lib/notifications/tg-send';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { operatorPendingAdminText } from '@/lib/operators/application';
 
 const CATEGORY_LABELS: Record<string, string> = {
   billing:  'Оплата',
@@ -31,9 +32,9 @@ const CATEGORY_LABELS: Record<string, string> = {
  * отвечал `status: 'alert_sent'` при любом исходе — бюджет «срабатывал» только
  * в JSON. Теперь исход доставки возвращается.
  */
-function sendAdminMessage(scope: string, text: string): Promise<TgSendOutcome> {
+function sendAdminMessage(scope: string, text: string, button?: { label: string; url: string }): Promise<TgSendOutcome> {
   const ownerId = process.env.TELEGRAM_OWNER_ID ?? '171286547';
-  return tgSend(scope, text, { chatId: ownerId });
+  return tgSend(scope, text, button ? { chatId: ownerId, button } : { chatId: ownerId });
 }
 
 /**
@@ -151,4 +152,24 @@ export function notifyAdminEscalated(ticket: SupportTicket, reason: string): voi
       ].join('\n'));
     } catch (err) { logSwallowedFailure('telegram/admin-notify', 'сообщение админу об эскалации обращения', err); }
   })();
+}
+
+/**
+ * Заявка оператора ушла «на проверку» (#3958): одно сообщение владельцу —
+ * название компании и ссылка на очередь, без контактов. Исход доставки
+ * возвращается: вызывающий пишет недоставку в лог с именем шага.
+ */
+/**
+ * Новые правки туров одного оператора ждут проверки (#3959): одно сообщение
+ * на оператора в час, текст — lib/tours/edit-signal. Без контактов.
+ */
+export function notifyAdminTourEdits(text: string): Promise<TgSendOutcome> {
+  return sendAdminMessage('tour-edit-signal', text,
+    { label: 'Открыть очередь', url: `${getPublicBaseUrl()}/hub/admin/moderation` });
+}
+
+export function notifyAdminOperatorPending(opts: { companyName: string | null; resubmitted: boolean }): Promise<TgSendOutcome> {
+  const site = getPublicBaseUrl();
+  return sendAdminMessage('operator-pending', operatorPendingAdminText({ ...opts, site }),
+    { label: 'Открыть очередь', url: `${site}/hub/admin/operators` });
 }

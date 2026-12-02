@@ -13,6 +13,8 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { transaction } from '@/lib/database';
+import { assertTourQuota } from '@/lib/operators/cabinet-quotas';
 import { runAutoFillAI } from '@/app/api/operator/tours/auto-fill-ai/route';
 import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
 import type { AgentContext } from '../context-hub';
@@ -266,15 +268,19 @@ export class OperatorAgency {
       principal: { type: 'operator', id: String(partnerId) },
       capability: 'tour.create_draft',
       inputHash: hashInput({ partnerId, title, price }),
-      execute: async () => {
-        const { rows } = await pool.query<{ id: number; title: string }>(
+      // Предел туров до одобрения профиля (#3961) — та же проверка, что у
+      // формы тура, в одной транзакции с записью: исчерпан — эффект провален
+      // со словами предела, черновик не создан.
+      execute: () => transaction(async (client) => {
+        await assertTourQuota(client, String(partnerId));
+        const { rows } = await client.query<{ id: number; title: string }>(
           `INSERT INTO operator_tours (operator_id, title, base_price, is_published, created_via)
            VALUES ($1, $2, $3, false, 'agent')
            RETURNING id, title`,
           [partnerId, title, price ?? 0]
         );
-        return rows[0];
-      },
+        return rows[0]!;
+      }),
       summarize: (t) => `черновик тура ${t.id}: "${t.title}"`,
     });
 
@@ -310,6 +316,8 @@ export class OperatorAgency {
       const outcome = await runAutoFillAI(String(partnerId), tourId);
       const body = outcome.body as { success?: boolean; error?: string; data?: { filled?: number; pending?: string | null } };
 
+      // Предел ИИ компании (#3961) — не ошибка, а лимит: его слова как есть.
+      if (outcome.status === 429 && body.error) return { response: body.error };
       if (outcome.status >= 400 || !body.success) {
         return { response: `Ошибка AI-заполнения: ${body.error ?? outcome.status}` };
       }

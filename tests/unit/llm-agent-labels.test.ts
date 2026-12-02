@@ -279,6 +279,9 @@ const DECISION_NAMES = [
  * принимает только daily-spend-gate; остальные — его вход или чтение суммы
  * для своего ответа. PR 2c добавил два прямых пути за воротами:
  * картинки DashScope (cover-image) и первую ступень разведчика (scout-innovator).
+ * #3961, шаг 3 (01.12): предел ИИ кабинета оператора (ai-quota) спрашивает
+ * общий стоп до счёта вызова компании — закрыт, место не списывается
+ * (замечание Bugbot #4026). Это вход: решение остаётся в daily-spend-gate.
  */
 const DECISION_IMPORTERS: readonly string[] = [
   'app/api/ai/chat-stream/route.ts',
@@ -300,6 +303,7 @@ const DECISION_IMPORTERS: readonly string[] = [
   'lib/kuzmich/core.ts',
   'lib/kuzmich/operator-chat.ts',
   'lib/notifications/cover-image.ts',
+  'lib/operators/ai-quota.ts',
 ];
 
 function sourceFiles(dir: string): string[] {

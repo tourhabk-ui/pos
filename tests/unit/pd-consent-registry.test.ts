@@ -221,7 +221,6 @@ describe('проводка согласия в формах', () => {
 const CONSENT_ENDPOINTS = [
   'app/api/leads/route.ts',
   'app/api/auth/register/route.ts',
-  'app/api/auth/register-operator/route.ts',
   'app/api/hub/bookings/create/route.ts',
   'app/api/seat-requests/route.ts',
   'app/api/trip-groups/[id]/members/route.ts',
