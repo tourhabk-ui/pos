@@ -404,7 +404,9 @@ function isImageBlock(o: ts.ObjectLiteralExpression, consts: Consts, objs: Objec
   const props = ownAndSpreadProps(o, objs);
   const names = props.map((p) => propertyName(p, consts));
   if (names.some((n) => n !== null && INLINE_DATA_KEYS.has(n))) return true;
-  const typed = props.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyName(p, consts) === 'type');
+  // Поле объекта — последнее из одноимённых: `{ ...base, type: 'image_url' }` берёт свой тип,
+  // а не тип расширения (ревью Bugbot #4058).
+  const typed = [...props].reverse().find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyName(p, consts) === 'type');
   // Сокращённая запись `{ type, source }` берёт значение постоянной `type` (ревью безопасности #4058).
   const kind = !typed ? null
     : ts.isShorthandPropertyAssignment(typed) ? consts.get(typed.name.text) ?? null
@@ -584,6 +586,8 @@ describe('как перепись читает исходник', () => {
       // Тип пришёл расширением постоянной — и цепочкой постоянных.
       "const meta = { type: 'image' };\nconst body = { content: [{ ...meta, source: { type: 'base64', data } }] };",
       "const base = { type: 'image_url' as const };\nconst meta = { ...base };\nconst part = { ...meta, image_url: { url } };",
+      // Свой тип после расширения постоянной с другим типом — побеждает свой.
+      "const base = { type: 'text' };\nconst part = { ...base, type: 'image_url', image_url: { url } };",
       // Сокращённая запись `type` с постоянной.
       "const type = 'image';\nconst body = { content: [{ type, source: { type: 'base64', data } }] };",
       // Блок файла OpenAI и OpenRouter, Gemini fileData; строкой JSON.
@@ -607,6 +611,8 @@ describe('как перепись читает исходник', () => {
       "let T = 'image';\nT = 'text';\nconst body = { content: [{ type: T, source }] };",
       // Расширение без типа снимка.
       "const item = { type: 'text', ...rest };",
+      // Расширение постоянной с типом снимка, но свой тип после него — не снимок.
+      "const meta = { type: 'image' };\nconst part = { ...meta, type: 'text', text: 'привет' };",
       // Расширение постоянной без типа снимка.
       "const meta = { type: 'text' };\nconst body = { content: [{ ...meta, source }] };",
       // Сокращённая запись с постоянной другого значения.
