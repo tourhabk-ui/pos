@@ -6,8 +6,21 @@
  * появляется смысл: планом делятся с контактом вне маршрута.
  *
  * Отдаём ссылку, а не отправляем сообщение: контактных данных получателя мы
- * не собираем (см. миграцию 870). Координат в снимке нет — брифинг про план
- * и время возврата, не про положение.
+ * не собираем (см. миграцию 870). Положения в снимке нет — брифинг про план
+ * и время возврата, а не про то, где человек.
+ *
+ * ── Текст на странице пишет платформа (проверка пишущих маршрутов 02.12) ───
+ *
+ * Ссылка публичная и создаётся без входа. До этого дня снимок целиком
+ * присылало устройство, и сервер писал его в базу как есть: название
+ * маршрута, список «не закрыто» и пять строк без предела длины. На странице
+ * Ведара с кнопкой 112 можно было показать любой текст. Теперь снимок
+ * собирает сервер (lib/preparation/briefing-compose): название — из записи
+ * маршрута, слова — из словарей платформы, время — из проверенных полей
+ * запроса и с часов сервера. От устройства берутся только числа и состояние
+ * полевого пакета. Тело больше предела не читается вовсе.
+ *
+ * Сторож: tests/unit/briefing-share-server-snapshot.test.ts.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -15,6 +28,10 @@ import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { briefingExpiry } from '@/lib/preparation/briefing';
+import { composeBriefingSnapshot } from '@/lib/preparation/briefing-compose';
+import { readBodyLimited } from '@/lib/mcp/read-body';
+import { isRealDate } from '@/lib/analytics/kamchatka-day';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,12 +39,15 @@ export const dynamic = 'force-dynamic';
 // а массовую генерацию токенов анонимом это останавливает.
 const limiter = createRateLimiter({ windowMs: 3_600_000, max: 10 });
 
+/** Тело запроса — полтора десятка коротких полей. Больше — не читается вовсе. */
+const SHARE_BODY_MAX_BYTES = 32 * 1024;
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const BodySchema = z.object({
   routeId: z.string().uuid(),
   routeVersion: z.number().int().min(1).max(100_000).optional(),
-  departureAt: z.string().regex(ISO_DATE).nullable().optional(),
+  departureAt: z.string().regex(ISO_DATE).refine(isRealDate, 'Такой даты нет').nullable().optional(),
   returnBy: z.string().datetime().nullable().optional(),
   answers: z.object({
     duration: z.enum(['under_4h', 'day', 'overnight', 'multi_day']).optional(),
@@ -36,22 +56,27 @@ const BodySchema = z.object({
     ownership: z.enum(['own_all', 'partial_rent', 'need_advice']).optional(),
   }).default({}),
   // Снимок собирается на клиенте (состояние пакета известно только ему) и
-  // здесь проверяется по форме: лишние поля отсекаются, координаты не
-  // предусмотрены схемой вовсе — их нельзя передать даже намеренно.
+  // здесь проверяется по форме: лишние поля отсекаются, положение человека
+  // схемой не предусмотрено вовсе — его нельзя передать даже намеренно.
   snapshot: z.object({
-    routeTitle: z.string().min(1).max(200),
-    routeVersion: z.number().int().min(1),
+    // То, что знает только устройство. Слова отсюда идут на страницу лишь
+    // через словари платформы.
     routeGrade: z.string().max(40),
     waypointsCount: z.number().int().min(0).max(10_000),
-    departureAt: z.string().nullable(),
-    returnBy: z.string().nullable(),
-    duration: z.string().nullable(),
-    party: z.string().nullable(),
     packReadiness: z.enum(['ready', 'partial', 'not_ready', 'unknown']),
     preparedDomains: z.number().int().min(0).max(50),
     totalDomains: z.number().int().min(0).max(50),
     openActions: z.array(z.string().max(200)).max(20),
-    takenAt: z.string(),
+    // Эти поля присылает и прежний клиент. Они принимаются по форме, чтобы
+    // его запрос не отвергался, и НЕ используются: то же самое сервер берёт
+    // из записи маршрута, из проверенных полей запроса и со своих часов.
+    routeTitle: z.string().max(200).optional(),
+    routeVersion: z.number().int().min(1).max(100_000).optional(),
+    departureAt: z.string().max(40).nullable().optional(),
+    returnBy: z.string().max(40).nullable().optional(),
+    duration: z.string().max(40).nullable().optional(),
+    party: z.string().max(40).nullable().optional(),
+    takenAt: z.string().max(40).optional(),
   }).strict(),
 });
 
@@ -63,8 +88,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const raw = await readBodyLimited(request, SHARE_BODY_MAX_BYTES);
+  if (raw === null) {
+    return NextResponse.json({ success: false, error: 'Запрос слишком большой' }, { status: 413 });
+  }
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = JSON.parse(raw); } catch {
     return NextResponse.json({ success: false, error: 'Неверный JSON' }, { status: 400 });
   }
 
@@ -82,8 +111,8 @@ export async function POST(request: NextRequest) {
     // id из клиента — в пространстве VIEW (COALESCE(ark_id, id)), а FK плана
     // смотрит на kamchatka_routes.id. Резолвим по обоим, иначе маршрут с
     // заполненным ark_id не сохранится (тот же разрыв, что чинил этап 1).
-    const routeRes = await pool.query<{ id: string; route_version: number }>(
-      `SELECT id, COALESCE(route_version, 1) AS route_version
+    const routeRes = await pool.query<{ id: string; title: string; park_name: string | null; route_version: number }>(
+      `SELECT id, title, park_name, COALESCE(route_version, 1) AS route_version
          FROM kamchatka_routes
         WHERE (id = $1 OR ark_id = $1) AND is_visible = TRUE
         LIMIT 1`,
@@ -92,6 +121,24 @@ export async function POST(request: NextRequest) {
     const route = routeRes.rows[0];
     if (!route) {
       return NextResponse.json({ success: false, error: 'Маршрут не найден' }, { status: 404 });
+    }
+
+    const composed = composeBriefingSnapshot(
+      {
+        routeGrade: snapshot.routeGrade,
+        waypointsCount: snapshot.waypointsCount,
+        packReadiness: snapshot.packReadiness,
+        preparedDomains: snapshot.preparedDomains,
+        totalDomains: snapshot.totalDomains,
+        openActions: snapshot.openActions,
+      },
+      { title: route.title, version: route.route_version, parkName: route.park_name },
+      { departureAt: departureAt ?? null, returnBy: returnBy ?? null, answers },
+    );
+    if (composed.droppedActions > 0) {
+      // Заголовки, которых движок не пишет: устаревший клиент либо чужой
+      // текст. Сам текст в лог не идёт — только число.
+      console.warn(`[preparation/share] в «не закрыто» отброшено заголовков не из движка: ${composed.droppedActions}`);
     }
 
     const planRes = await pool.query<{ id: string }>(
@@ -117,14 +164,17 @@ export async function POST(request: NextRequest) {
       `INSERT INTO trip_preparation_shares (plan_id, snapshot, scope, expires_at)
        VALUES ($1, $2::jsonb, 'briefing', $3)
        RETURNING token, expires_at`,
-      [planId, JSON.stringify(snapshot), expiresAt.toISOString()],
+      [planId, JSON.stringify(composed.snapshot), expiresAt.toISOString()],
     );
 
     await pool.query(
       `INSERT INTO trip_preparation_events (plan_id, event_type, actor, metadata)
        VALUES ($1, 'briefing_shared', 'user', $2::jsonb)`,
       [planId, JSON.stringify({ scope: 'briefing' })],
-    ).catch(() => { /* журнал не критичен для выдачи ссылки */ });
+    ).catch((err: unknown) => {
+      // Журнал не критичен для выдачи ссылки, но отказ назван (§4.0).
+      logSwallowedFailure('preparation/share', 'журнал события «брифинг создан»', err);
+    });
 
     return NextResponse.json({
       success: true,
@@ -134,7 +184,8 @@ export async function POST(request: NextRequest) {
         path: `/briefing/${shareRes.rows[0].token}`,
       },
     });
-  } catch {
+  } catch (err) {
+    logSwallowedFailure('preparation/share', 'создание ссылки на брифинг', err);
     return NextResponse.json({ success: false, error: 'Не удалось создать ссылку' }, { status: 500 });
   }
 }

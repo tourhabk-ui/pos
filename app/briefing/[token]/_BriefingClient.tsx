@@ -11,11 +11,19 @@
  * Страница честна в трёх местах: возраст снимка виден; «время возврата
  * прошло» говорится словами вместе с инструкцией; просроченная и отозванная
  * ссылки различаются, а не сваливаются в общий 404.
+ *
+ * Время здесь — момент, и пояс назван словами (02.12): поход идёт на
+ * Камчатке, а контакт может сидеть в Москве. Раньше страница читала время
+ * возврата в поясе того, кто смотрит, и «время возврата прошло» загоралось у
+ * него на девять часов позже. Теперь число показано по Камчатке, а тому, у
+ * кого часы идут иначе, рядом названо то же время по его устройству.
  */
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Clock, Info, MapPin, Phone, Users } from 'lucide-react';
-import { overdueGuidance, type BriefingSnapshot } from '@/lib/preparation/briefing';
+import {
+  briefingInstant, formatBriefingMoment, overdueGuidance, type BriefingSnapshot,
+} from '@/lib/preparation/briefing';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
 
 const DURATION_LABEL: Record<string, string> = {
@@ -31,20 +39,27 @@ const PACK_LABEL: Record<BriefingSnapshot['packReadiness'], string> = {
   unknown: 'о полевом пакете данных нет',
 };
 
+/** Момент по времени Камчатки; null — времени нет или оно не читается. */
 function fmtDateTime(iso: string | null): string | null {
-  if (!iso) return null;
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return null;
+  const ts = briefingInstant(iso);
+  return ts === null ? null : formatBriefingMoment(ts);
+}
+
+/** Тот же момент по часам устройства того, кто смотрит. */
+function fmtDeviceDateTime(iso: string | null): string | null {
+  const ts = briefingInstant(iso);
+  if (ts === null) return null;
   return new Date(ts).toLocaleString('ru-RU', {
     day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
   });
 }
 
-function fmtDate(iso: string | null): string | null {
-  if (!iso) return null;
-  const ts = Date.parse(iso);
+/** Голая дата — календарный день: пояса у неё нет, и по поясу устройства она не сдвигается. */
+function fmtDate(isoDate: string | null): string | null {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const ts = Date.parse(`${isoDate}T00:00:00Z`);
   if (!Number.isFinite(ts)) return null;
-  return new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+  return new Date(ts).toLocaleDateString('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'long' });
 }
 
 export default function BriefingClient({ token }: { token: string }) {
@@ -103,6 +118,8 @@ export default function BriefingClient({ token }: { token: string }) {
 
   const overdue = overdueGuidance(snapshot.returnBy);
   const returnAt = fmtDateTime(snapshot.returnBy);
+  // У кого часы идут не по Камчатке, тому то же время названо и по его устройству.
+  const returnAtDevice = fmtDeviceDateTime(snapshot.returnBy);
   const departure = fmtDate(snapshot.departureAt);
   const takenAt = fmtDateTime(snapshot.takenAt);
 
@@ -125,7 +142,13 @@ export default function BriefingClient({ token }: { token: string }) {
           <p className="ds-label" style={{ margin: 0 }}>Ждать обратно</p>
         </div>
         {returnAt ? (
-          <p className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{returnAt}</p>
+          <>
+            <p className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{returnAt}</p>
+            <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+              по времени Камчатки
+              {returnAtDevice && returnAtDevice !== returnAt && ` · по времени вашего устройства — ${returnAtDevice}`}
+            </p>
+          </>
         ) : (
           <p className="text-sm" style={{ color: 'var(--warning)' }}>
             Время возврата не указано — уточните у участника
@@ -170,8 +193,8 @@ export default function BriefingClient({ token }: { token: string }) {
       <div className="ds-card p-4 mb-4">
         <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
           Это <strong>снимок плана</strong>, а не слежение: положение участника здесь не
-          показывается и платформе неизвестно. Данные на {takenAt ?? 'момент отправки'} и
-          с тех пор не менялись.
+          показывается и платформе неизвестно. Данные
+          на {takenAt ? `${takenAt} по времени Камчатки` : 'момент отправки'} и с тех пор не менялись.
         </p>
       </div>
 
@@ -183,7 +206,7 @@ export default function BriefingClient({ token }: { token: string }) {
       </p>
       {meta && (
         <p className="text-xs mt-4" style={{ color: 'var(--text-muted)' }}>
-          Ссылка действует до {fmtDateTime(meta.expiresAt)}
+          Ссылка действует до {fmtDateTime(meta.expiresAt)} по времени Камчатки
         </p>
       )}
     </div>

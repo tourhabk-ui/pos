@@ -32,7 +32,7 @@ import {
 } from '@/lib/preparation/types';
 import { loadPreparationPlan, savePreparationPlan } from '@/lib/preparation/storage';
 import { loadFieldPack, verifyFieldPack, type PackAssetState } from '@/lib/offline/field-pack';
-import { buildBriefingSnapshot } from '@/lib/preparation/briefing';
+import { buildBriefingSnapshot, returnInputToIso } from '@/lib/preparation/briefing';
 import { passportGradeLabel, type RoutePassport } from '@/lib/routes/passport';
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
 
@@ -198,13 +198,17 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
     setSharing(true);
     setShareError(null);
     try {
+      // Время возврата — момент. Поле ввода отдаёт его без пояса, и читается
+      // оно как камчатское, а не по поясу устройства: поход идёт на Камчатке,
+      // и подпись у поля говорит это человеку (lib/preparation/briefing).
+      const returnIso = returnInputToIso(returnBy);
       const snapshot = buildBriefingSnapshot({
         routeTitle: title ?? 'Маршрут',
         routeVersion: passport?.version ?? 1,
         routeGrade: passportGradeLabel(passport?.grade ?? 'unknown'),
         waypointsCount: passport?.waypointsCount ?? 0,
         departureAt: null,
-        returnBy: returnBy || null,
+        returnBy: returnIso,
         answers,
         packStates,
         domains,
@@ -216,7 +220,7 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
         body: JSON.stringify({
           routeId,
           routeVersion: passport?.version ?? 1,
-          returnBy: returnBy ? new Date(returnBy).toISOString() : null,
+          returnBy: returnIso,
           answers,
           snapshot,
         }),
@@ -389,7 +393,7 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
                   {item.action?.kind === 'share_briefing' && (
                     <div className="mt-3">
                       <label className="text-xs block mb-1" style={{ color: 'rgba(240,246,252,0.7)' }}>
-                        Когда ждать обратно
+                        Когда ждать обратно — по времени Камчатки
                       </label>
                       <input type="datetime-local" value={returnBy}
                         onChange={e => setReturnBy(e.target.value)}

@@ -86,7 +86,6 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'app/api/cron/voice-probe/route.ts': 1,
   'app/api/mcp/route.ts': 1,
   'app/api/p/[code]/event/route.ts': 1,
-  'app/api/preparation/share/route.ts': 1,
   'app/api/reviews/tour/[tourId]/route.ts': 1,
   'app/api/telegram/setup-webhook/route.ts': 1,
   'app/api/tours/route.ts': 1,

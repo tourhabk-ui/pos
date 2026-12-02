@@ -14,6 +14,7 @@
 
 import type { PackAssetState } from '@/lib/offline/field-pack';
 import { fieldPackReadiness } from '@/lib/offline/field-pack';
+import { KAMCHATKA_TIMEZONE_LABEL, KAMCHATKA_UTC_OFFSET_HOURS } from '@/lib/analytics/kamchatka-day';
 import type { PrepAnswers, PrepDomainSummary } from './types';
 
 /** Снимок брифинга. Всё, что увидит получатель, — только эти поля. */
@@ -25,7 +26,11 @@ export interface BriefingSnapshot {
   waypointsCount: number;
   /** Когда выходят (ISO-дата) — если человек указал. */
   departureAt: string | null;
-  /** К какому времени ждать обратно (ISO) — главное число брифинга. */
+  /**
+   * К какому времени ждать обратно — главное число брифинга. Момент с поясом
+   * (ISO, UTC). В снимках до 02.12 — время без пояса, как его ввели на экране
+   * подготовки; читается как камчатское (briefingInstant).
+   */
   returnBy: string | null;
   duration: PrepAnswers['duration'] | null;
   party: PrepAnswers['party'] | null;
@@ -39,6 +44,49 @@ export interface BriefingSnapshot {
   takenAt: string;
 }
 
+/** Время без пояса: «2026-09-14T18:00», как его отдаёт поле ввода даты и времени. */
+const NO_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/;
+const KAMCHATKA_OFFSET = `+${String(KAMCHATKA_UTC_OFFSET_HOURS).padStart(2, '0')}:00`;
+
+/**
+ * Момент из поля времени брифинга; null — времени нет или оно не читается.
+ *
+ * ── Время возврата — момент, а не цифры без пояса (02.12) ──────────────────
+ *
+ * Экран подготовки спрашивает «когда ждать обратно» полем без пояса, и снимок
+ * хранил ввод как есть. Страница брифинга читала его в поясе ТОГО, КТО
+ * СМОТРИТ: человек на Камчатке вводил 18:00, а у контакта в Москве «время
+ * возврата прошло» загоралось в 18:00 по Москве — на девять часов позже.
+ * Теперь время без пояса читается как камчатское (поход идёт на Камчатке —
+ * тем же правилом, что срок задачи в CRM, lib/crm/task-time), а время с
+ * поясом — как записано.
+ */
+export function briefingInstant(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ts = Date.parse(NO_ZONE.test(value) ? `${value}${KAMCHATKA_OFFSET}` : value);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * Ввод поля «когда ждать обратно» → момент ISO для сервера. Пусто или не
+ * время — null: подставленное время соврало бы о договорённости.
+ */
+export function returnInputToIso(input: string): string | null {
+  const ts = briefingInstant(input.trim() || null);
+  return ts === null ? null : new Date(ts).toISOString();
+}
+
+/**
+ * «14 сентября в 18:00» — момент по времени Камчатки, в каком бы поясе ни
+ * стояло устройство того, кто смотрит. Рядом с числом страница пишет пояс
+ * словами: число без пояса контакт в другом городе прочтёт по своим часам.
+ */
+export function formatBriefingMoment(ts: number): string {
+  return new Date(ts).toLocaleString('ru-RU', {
+    timeZone: KAMCHATKA_TIMEZONE_LABEL, day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+  });
+}
+
 export const BRIEFING_MAX_DAYS = 30;
 export const BRIEFING_DEFAULT_DAYS = 14;
 
@@ -50,9 +98,8 @@ export const BRIEFING_DEFAULT_DAYS = 14;
 export function briefingExpiry(returnBy: string | null, now: number = Date.now()): Date {
   const dflt = now + BRIEFING_DEFAULT_DAYS * 86_400_000;
   const max = now + BRIEFING_MAX_DAYS * 86_400_000;
-  if (!returnBy) return new Date(dflt);
-  const ts = Date.parse(returnBy);
-  if (!Number.isFinite(ts)) return new Date(dflt);
+  const ts = briefingInstant(returnBy);
+  if (ts === null) return new Date(dflt);
   return new Date(Math.min(Math.max(ts + 2 * 86_400_000, now + 86_400_000), max));
 }
 
@@ -94,9 +141,8 @@ export function buildBriefingSnapshot(i: BuildBriefingInput): BriefingSnapshot {
  * что знаем. Это инструкция человеку у телефона.
  */
 export function overdueGuidance(returnBy: string | null, now: number = Date.now()): string | null {
-  if (!returnBy) return null;
-  const ts = Date.parse(returnBy);
-  if (!Number.isFinite(ts) || now <= ts) return null;
+  const ts = briefingInstant(returnBy);
+  if (ts === null || now <= ts) return null;
   return 'Время возврата прошло. Свяжитесь с участником. Если связи нет — звоните 112 '
     + 'и передайте название маршрута, дату выхода и планового возврата с этой страницы.';
 }
