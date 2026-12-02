@@ -24,7 +24,9 @@ import { fetchViaBrightData } from '@/lib/scraping/brightdata';
 import { GEOCODE_ENVELOPE } from '@/lib/geo/krai-envelope';
 
 const HEADERS = {
-  'User-Agent': 'VedarBot/1.0 (+https://vedarai.ru; туристическая платформа Камчатки)',
+  // Только ASCII: иначе fetch/undici бросает TypeError ByteString,
+  // и прямой запрос к OSM падает ещё до сети (cron пуст 14 дней, 12.2026).
+  'User-Agent': 'VedarBot/1.0 (+https://vedarai.ru; Kamchatka tourism platform)',
 };
 
 const RSS_FEEDS = [
