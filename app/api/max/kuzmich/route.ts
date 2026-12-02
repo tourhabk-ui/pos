@@ -1519,7 +1519,7 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
         if (mediaData) {
           // Что видно и факты места из базы — одно правило на все каналы.
           const { describeKuzmichPhoto } = await import('@/lib/kuzmich/photo-vision');
-          visionDescription = await describeKuzmichPhoto(mediaData.base64, mediaData.mimeType) ?? undefined;
+          visionDescription = await describeKuzmichPhoto(mediaData.base64, mediaData.mimeType, `max:${userId ?? chatId}`) ?? undefined;
         }
       } catch (err) {
         // Ответ без фото лучше, чем никакой; но отказ виден в логе.
