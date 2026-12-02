@@ -37,6 +37,7 @@ import {
   type PulseView,
 } from '@/lib/agents/pulse/pulse';
 import { REASON_WORDS, VERDICT_WORDS, type VerdictOutcome } from '@/lib/agents/pulse/verdict';
+import { PULSE_ANCHOR } from './pulse-anchor';
 
 const SUBTITLE =
   'Только чтение: сигналы из существующих таблиц и GitHub. Числа, без текстов и персональных данных. «Нет данных» — источник не прочитан, это не ноль.';
@@ -148,7 +149,9 @@ export function PulseBlock({ view }: { view: PulseView }) {
   const pastDate = memory?.past_date ?? signals.find((s) => s.past)?.past?.date ?? null;
 
   return (
-    <section className="ds-card p-4 sm:p-5" aria-label="Пульс Ведара">
+    // scroll-mt-24: шапка кабинета липкая (около 69 px), отступ ниже неё — иначе
+    // кнопка с панели прокручивает заголовок блока под шапку (находка Bugbot #4045).
+    <section id={PULSE_ANCHOR} className="ds-card scroll-mt-24 p-4 sm:p-5" aria-label="Пульс Ведара">
       <div className="mb-4 flex items-start gap-3">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--ocean)]/10">
           <HeartPulse className="h-[22px] w-[22px] text-[var(--ocean)]" strokeWidth={1.75} />
@@ -203,6 +206,15 @@ export function PulseBlock({ view }: { view: PulseView }) {
 /** Блок с чтением: при монтировании — без fresh, по кнопке «Обновить» — с fresh. */
 export default function PulseSection({ refreshToken }: { refreshToken: number }) {
   const [view, setView] = useState<PulseView>({ kind: 'loading' });
+
+  // Кнопка «Пульс Ведара» на панели управления ведёт сюда с якорем. Блок
+  // появляется после загрузки страницы, когда браузер якорь уже не ищет, —
+  // поэтому прокрутка своя, один раз при появлении блока.
+  useEffect(() => {
+    if (window.location.hash === `#${PULSE_ANCHOR}`) {
+      document.getElementById(PULSE_ANCHOR)?.scrollIntoView({ block: 'start' });
+    }
+  }, []);
 
   useEffect(() => {
     let alive = true;
