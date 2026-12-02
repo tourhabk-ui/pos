@@ -13,14 +13,26 @@
  *
  * Публичный: логина в поле нет. Защита — форма Zod, ограничение длины,
  * и то, что запись попадает в очередь, а не в витрину.
+ *
+ * С 02.12 (проверка пишущих маршрутов) — ещё и частота с адреса,
+ * CHECKS_PER_HOUR: до этого дня очередь владельца можно было засыпать
+ * записями без счёта. Предел выше честного максимума: день проверок без
+ * связи уходит одной пачкой, когда связь появилась, и 429 для очереди
+ * телефона значит «позже», а не «не принято» (lib/offline/outbox). Текст
+ * ошибки базы клиенту больше не уходит: в нём имена таблиц и ограничений.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
+import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
+
+/** Проверок в час с одного адреса: пачка за день без связи проходит целиком. */
+export const CHECKS_PER_HOUR = 60;
+const limiter = createRateLimiter({ windowMs: 60 * 60_000, max: CHECKS_PER_HOUR });
 
 const BodySchema = z.object({
   /**
@@ -67,6 +79,13 @@ function targetMismatch(d: { target_kind: string; target_id?: string | null }): 
 }
 
 export async function POST(request: NextRequest) {
+  if (!limiter.check(getClientIp(request.headers))) {
+    return NextResponse.json(
+      { success: false, error: 'Слишком много проверок с этого адреса — остальные уйдут позже' },
+      { status: 429 },
+    );
+  }
+
   let data: z.infer<typeof BodySchema>;
   try {
     data = BodySchema.parse(await request.json());
@@ -142,7 +161,12 @@ export async function POST(request: NextRequest) {
     );
     return NextResponse.json({ success: true, id: rows[0]?.id ?? null });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Ошибка записи проверки';
-    return NextResponse.json({ success: false, error: message }, { status: 502 });
+    // Текст ошибки базы — в лог, не клиенту: в нём имена таблиц и ограничений.
+    const e = err as { code?: string; message?: string };
+    console.error('[field-check/report] проверка не записана:', e?.message ?? String(err), `SQLSTATE=${e?.code ?? 'нет'}`);
+    return NextResponse.json(
+      { success: false, error: 'Не удалось записать проверку — она уйдёт позже' },
+      { status: 502 },
+    );
   }
 }
