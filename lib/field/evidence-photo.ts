@@ -86,6 +86,11 @@ export interface EvidenceContour {
   /** Имя для лога и замка. */
   scope: 'field-check' | 'trail-report';
   roomSql: string;
+  /**
+   * Замок записи. Ключ — из номера, приведённого к uuid: клиент пишет один и
+   * тот же номер и строчными, и заглавными, и замок из строки «как прислали»
+   * давал два замка на одну запись.
+   */
   lockSql: string;
   countSql: string;
   insertSql: string;
@@ -95,7 +100,7 @@ export const FIELD_CHECK_PHOTOS: EvidenceContour = {
   scope: 'field-check',
   roomSql: `SELECT EXISTS (SELECT 1 FROM route_field_checks WHERE id = $1::uuid) AS found,
                    (SELECT COUNT(*)::int FROM route_field_check_photos WHERE check_id = $1::uuid) AS n`,
-  lockSql: `SELECT pg_advisory_xact_lock(hashtextextended('field_check_photos:' || $1::text, 0))`,
+  lockSql: `SELECT pg_advisory_xact_lock(hashtextextended('field_check_photos:' || $1::uuid::text, 0))`,
   countSql: `SELECT COUNT(*)::int AS n FROM route_field_check_photos WHERE check_id = $1::uuid`,
   insertSql: `INSERT INTO route_field_check_photos (check_id, mime, bytes, byte_size, s3_url, s3_key)
               VALUES ($1::uuid, $2, $3, $4, $5, $6)
@@ -106,7 +111,7 @@ export const TRAIL_REPORT_PHOTOS: EvidenceContour = {
   scope: 'trail-report',
   roomSql: `SELECT EXISTS (SELECT 1 FROM trail_reports WHERE id = $1::uuid) AS found,
                    (SELECT COUNT(*)::int FROM trail_report_photos WHERE report_id = $1::uuid) AS n`,
-  lockSql: `SELECT pg_advisory_xact_lock(hashtextextended('trail_report_photos:' || $1::text, 0))`,
+  lockSql: `SELECT pg_advisory_xact_lock(hashtextextended('trail_report_photos:' || $1::uuid::text, 0))`,
   countSql: `SELECT COUNT(*)::int AS n FROM trail_report_photos WHERE report_id = $1::uuid`,
   insertSql: `INSERT INTO trail_report_photos (report_id, mime, bytes, byte_size, s3_url, s3_key)
               VALUES ($1::uuid, $2, $3, $4, $5, $6)

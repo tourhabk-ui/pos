@@ -85,6 +85,29 @@ withPg('снимок-улика без входа на настоящем Postgr
       expect(await stored(id)).toBe(lib.EVIDENCE_PHOTOS_PER_RECORD);
     });
 
+    it(`${name}: замок один на запись, как бы ни был написан её номер`, async () => {
+      // Номер приходит от клиента строкой, и один и тот же uuid пишется и
+      // строчными, и заглавными. Замок из строки «как прислали» давал два
+      // замка на одну запись: гонка двух написаний проходила мимо счёта
+      // (находка читателя диффа, 02.12).
+      const id = await record();
+      const holder = await pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query(contour().lockSql, [id.toLowerCase()]);
+        let done = false;
+        const saving = lib.saveEvidencePhoto(contour(), photoRow(id.toUpperCase())).then((r) => { done = true; return r; });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(done, 'вставка прошла мимо замка записи').toBe(false);
+        await holder.query('COMMIT');
+        expect((await saving).state).toBe('saved');
+        expect(await stored(id)).toBe(1);
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        holder.release();
+      }
+    });
+
     it(`${name}: место считается на запись — полная запись не мешает соседней`, async () => {
       const full = await record();
       const free = await record();
