@@ -143,6 +143,28 @@ withPg('регистрация на настоящем PostgreSQL', () => {
       expect(rows[0].ip).toMatch(/^10\.0\.0\.\d+$/);
     });
 
+    it('оператор: регистрация ставку не пишет — в карточке умолчания колонок, ставка денег прежняя (#3962)', async () => {
+      const email = 'rate.none.operator@example.com';
+      // На время сцены умолчание колонки другое: пиши регистрация своё 0.15, это было бы видно.
+      await pool.query(`ALTER TABLE partners ALTER COLUMN commission_rate SET DEFAULT 0.2`);
+      try {
+        const res = await POST(req({ ...base, name: 'Тест ставки', email, role: 'operator', roles: ['operator'], offer_accepted: true }));
+        expect(res.status).toBe(201);
+        const { rows: [p] } = await pool.query<{ rate: string; current: string | null }>(
+          `SELECT p.commission_rate::text AS rate, p.commission_current::text AS current
+             FROM partners p JOIN users u ON u.id = p.user_id
+            WHERE u.email = $1 AND p.category = 'operator'`, [email],
+        );
+        expect(Number(p!.rate)).toBe(0.2);
+        // Ставка денег — commission_current, её умолчание 10 (миграция 811); деньги читают только её.
+        expect(Number(p!.current)).toBe(10);
+        const { effectiveCommissionPercent } = await import('@/lib/payments/commission');
+        expect(effectiveCommissionPercent(p!.current)).toBe(10);
+      } finally {
+        await pool.query(`ALTER TABLE partners ALTER COLUMN commission_rate SET DEFAULT 0.15`);
+      }
+    });
+
     it('несколько ролей — по строке на каждую карточку-сторону оферты', async () => {
       const email = 'offer.multi@example.com';
       const res = await POST(req({ ...base, name: 'Тест', email, role: 'gear', roles: ['gear', 'transfer'], offer_accepted: true }));

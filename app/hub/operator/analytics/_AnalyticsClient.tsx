@@ -40,7 +40,7 @@ const MetricCard = ({ icon: Icon, label, value, subtext }: { icon: React.Element
 );
 
 export default function AnalyticsClient() {
-  // До старта оплат (не раньше 03.2027) выручку и ₽ не показываем.
+  // До старта оплат (дата — lib/payments/launch) выручку и ₽ не показываем.
   const showMoney = paymentsOpen();
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);

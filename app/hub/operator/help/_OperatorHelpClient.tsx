@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
-import { OWNER_DECISIONS } from '@/lib/legal/offer';
 import { SUPPORT } from '@/lib/help/content';
 import { bookingAnswerLadder, bookingDeadlineTip } from '@/lib/bookings/answer-ladder';
+import { OPERATOR_TERMS, operatorTermsLines } from '@/lib/legal/operator-terms';
 import {
   Package, Calendar, DollarSign, BarChart3, Globe, Bell,
   TrendingUp, Users, ExternalLink, CheckCircle, AlertTriangle,
@@ -102,13 +102,9 @@ export default function OperatorHelpClient() {
       tips: platformAcceptsPayments() ? [
         'Укажите реквизиты СБП или расчётный счёт',
         'Деньги удерживаются: конец тура + 36 часов',
-        'Ставку комиссии назначает платформа, автоматически она не меняется',
+        OPERATOR_TERMS.rateByOwner,
         'Выплата после разблокировки — 3 рабочих дня',
-      ] : [
-        'Ведар сейчас платежи не принимает и комиссию не берёт',
-        OWNER_DECISIONS.noCommission,
-        'Турист платит вам напрямую — реквизиты сообщаете ему вы',
-      ],
+      ] : operatorTermsLines(),
     },
     {
       href: '/hub/operator/analytics',

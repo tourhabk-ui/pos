@@ -169,7 +169,10 @@ export async function POST(request: NextRequest) {
       if (!PARTNER_ROLE_SET.has(partnerRole)) continue;
 
       if (partnerRole === 'operator') {
-        // Оператор — расширенный профиль под онбординг и комиссию
+        // Оператор — расширенный профиль под онбординг. Ставку комиссии
+        // регистрация не пишет (#3962): её назначает владелец (§7), а прежняя
+        // запись commission_rate = 0.15 совпадала с умолчанием колонки и
+        // деньгами не читалась — ставку денег читает lib/payments/commission.
         const slug = name.toLowerCase()
           .replace(/[^a-zа-я0-9]/gi, '-')
           .replace(/-+/g, '-')
@@ -178,9 +181,9 @@ export async function POST(request: NextRequest) {
         // и туда же пишет PATCH /api/hub/operator/profile.
         await client.query(
           `INSERT INTO partners
-             (user_id, name, category, contact, contacts, commission_rate,
+             (user_id, name, category, contact, contacts,
               profile_status, onboarding_completed, is_public, slug, created_at, updated_at)
-           VALUES ($1, $2, 'operator', '{}'::jsonb, $4::jsonb, 0.15, 'none', false, false, $3, NOW(), NOW())
+           VALUES ($1, $2, 'operator', '{}'::jsonb, $4::jsonb, 'none', false, false, $3, NOW(), NOW())
            ON CONFLICT DO NOTHING`,
           [user.id, name, slug, JSON.stringify(contacts)]
         );
