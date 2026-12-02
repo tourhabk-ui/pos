@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-01 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1534_tour_edit_admin_signal.sql`.
+> Снято 2026-12-02 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1537_mcp_write_attempts_consent_proof.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 346 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4412 |
+| Колонок | 4413 |
 | Внешних ключей | 410 |
 | Таблиц без единого FK в обе стороны | 95 |
 
@@ -1185,9 +1185,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id bigint!=` `tool varchar!` `ok boolean!` `error_kind varchar` `duration_ms integer` `caller_hash varchar` `created_at timestamptz!=` `requested_tool varchar` `is_self boolean!=` `error_code varchar` `arg_key varchar` `arg_value varchar`
 
-**mcp_write_attempts** · 7 кол. · PK id · индексов 5
+**mcp_write_attempts** · 8 кол. · PK id · индексов 5
 
-`id bigint!=` `client_key character!` `tool varchar!` `phone_hash character` `outcome varchar!` `created_at timestamptz!=` `subject_hash character`
+`id bigint!=` `client_key character!` `tool varchar!` `phone_hash character` `outcome varchar!` `created_at timestamptz!=` `subject_hash character` `consent_proof varchar`
 
 **message_templates** · 11 кол. · PK id · user_id → users.id · индексов 3 · триггеры: update_message_templates_updated_at
 
