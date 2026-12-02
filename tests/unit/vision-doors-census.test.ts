@@ -35,7 +35,11 @@
  *    (`lib/ai/providers`). Импорт всего модуля, `require` без деструктуризации
  *    и переэкспорт звёздочкой — вызывающие: что из них зовут, по тексту не
  *    узнать. Имена зрения берутся из самого модуля провайдеров: его функция,
- *    которая зовёт зрение, — тоже дверь, под каким бы именем её ни выгрузили;
+ *    которая зовёт зрение или сама собирает блок снимка, — тоже дверь, под
+ *    каким бы именем её ни выгрузили; функции с блоком данных не снимка
+ *    (PDF, голос) записаны поимённо с причиной. Модуль, который заново
+ *    выгружает зрение (`export { callVision } from …`, `export *`), — тоже
+ *    цель переписи, по цепочке: дверь за посредником не прячется;
  *  - держит ли дверь человека отказ счёта, судит не перепись, а вызов:
  *    tests/unit/ai-vision-daily-caps.test.ts зовёт каждую дверь общего списка
  *    (tests/helpers/vision-people-doors.ts) при каждом отказе и требует, чтобы
@@ -173,8 +177,16 @@ function resolveSpecifier(file: string, spec: string): string | null {
   return posix.normalize(path).replace(SOURCE_EXT, '').replace(/\/index$/, '');
 }
 
-/** Что файл берёт из модуля: названные имена или модуль целиком. */
-type ModuleRef = { spec: string; names: readonly string[] | 'all' };
+/**
+ * Что файл берёт из модуля: названные имена или модуль целиком. У переэкспорта
+ * ещё и под какими именами модуль отдаёт их дальше: пары «своё имя — внешнее»,
+ * `'all'` у `export *`, имя пространства у `export * as ns`.
+ */
+type ModuleRef = {
+  spec: string;
+  names: readonly string[] | 'all';
+  reexport?: ReadonlyArray<readonly [string, string]> | 'all' | { namespace: string };
+};
 
 /** Текст спецификатора: строка или шаблон без подстановок; иное — null. */
 function literalText(e: ts.Expression | undefined): string | null {
@@ -229,12 +241,12 @@ function moduleRefs(src: string, fileName: string): ModuleRef[] {
       const spec = literalText(node.moduleSpecifier);
       const clause = node.exportClause;
       if (spec !== null && !node.isTypeOnly) {
-        refs.push({
-          spec,
-          names: clause && ts.isNamedExports(clause)
-            ? clause.elements.filter((el) => !el.isTypeOnly).map((el) => (el.propertyName ?? el.name).text)
-            : 'all',
-        });
+        if (clause && ts.isNamedExports(clause)) {
+          const pairs = clause.elements.filter((el) => !el.isTypeOnly).map((el) => [(el.propertyName ?? el.name).text, el.name.text] as const);
+          refs.push({ spec, names: pairs.map(([inner]) => inner), reexport: pairs });
+        } else {
+          refs.push({ spec, names: 'all', reexport: clause && ts.isNamespaceExport(clause) ? { namespace: clause.name.text } : 'all' });
+        }
       }
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       const spec = literalText(node.moduleReference.expression);
@@ -265,13 +277,36 @@ function takesFromModule(file: string, src: string, target: string, names: Reado
 }
 
 /**
- * Имена, через которые модуль провайдеров отдаёт зрение: сами вызовы и любая
- * его выгружаемая функция, которая их зовёт, — прямо или через свою
- * помощницу. Обёртка в самом модуле под другим именем иначе выводила бы
+ * Функции провайдеров, у которых блок данных — не снимок. Каждая запись
+ * обязана быть найдена разбором как блок данных (иначе запись устарела) —
+ * сцена «исключения зрения» ниже.
+ */
+const NOT_VISION: Record<string, string> = {
+  callGeminiPDF: 'PDF паспорта маршрута и программы тура: тип вложения в запросе задан самой функцией — application/pdf',
+  callGeminiTranscribe: 'голосовое сообщение на расшифровку: зовёт только ветка вложений MAX рода audio',
+};
+
+/** Функции провайдеров, которые сами собирают блок данных, — по разбору. */
+function blockSenders(src: string): Set<string> {
+  const file = ts.createSourceFile('lib/ai/providers.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const { consts, objs } = fileConsts(file);
+  const out = new Set<string>();
+  for (const st of file.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name && st.body && holdsImageBlock(st.body, consts, objs)) out.add(st.name.text);
+  }
+  return out;
+}
+
+/**
+ * Имена, через которые модуль провайдеров отдаёт зрение: сами вызовы, любая
+ * его функция, которая сама собирает блок снимка, и любая выгружаемая
+ * функция, которая их зовёт, — прямо или через помощницу. Обёртка под
+ * другим именем и новая функция со своим блоком снимка иначе выводили бы
  * вызывающих из переписи (ревью безопасности #4058).
  */
-function visionExports(src: string): Set<string> {
+function visionExports(src: string, notVision: Readonly<Record<string, string>> = NOT_VISION): Set<string> {
   const file = ts.createSourceFile('lib/ai/providers.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const { consts, objs } = fileConsts(file);
   const bodies = new Map<string, ts.Node>();
   /** Локальное имя — под какими именами модуль его выгружает. */
   const exported = new Map<string, string[]>();
@@ -303,6 +338,7 @@ function visionExports(src: string): Set<string> {
     return hit;
   };
   const vision = new Set(['callVision', 'callVisionDetailed']);
+  for (const [name, body] of bodies) if (!ownKey(notVision, name) && holdsImageBlock(body, consts, objs)) vision.add(name);
   for (let grew = true; grew;) {
     grew = false;
     for (const [name, body] of bodies) {
@@ -312,12 +348,48 @@ function visionExports(src: string): Set<string> {
   return new Set([...vision].flatMap((n) => exported.get(n) ?? []));
 }
 
-const VISION_NAMES = visionExports(read('lib/ai/providers.ts'));
-const KUZMICH_PHOTO_NAMES = new Set(['describeKuzmichPhoto']);
 
 /** Берёт ли файл вызов зрения из lib/ai/providers. */
 const takesVisionSource = (src: string, file = 'app/x/route.ts'): boolean =>
   takesFromModule(file, src, 'lib/ai/providers', VISION_NAMES);
+
+/** Путь модуля файла: без расширения и без `/index`. */
+const moduleOf = (file: string): string => file.replace(SOURCE_EXT, '').replace(/\/index$/, '');
+
+/**
+ * Цели переписи: модуль и всякий модуль, который заново выгружает его имена
+ * (`export { callVision } from './providers'`, `export *`, `export * as ns`),
+ * — по цепочке, с именами, под которыми он их отдаёт. Дверь, которая берёт
+ * зрение у посредника, иначе выпадала бы из переписи (ревью безопасности #4058).
+ */
+function reexportTargets(
+  files: readonly string[], source: (f: string) => string, root: string, rootNames: ReadonlySet<string>,
+): Map<string, Set<string>> {
+  const targets = new Map<string, Set<string>>([[root, new Set(rootNames)]]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const f of files) {
+      const src = source(f);
+      if (![...targets.keys()].some((t) => src.includes(t.slice(t.lastIndexOf('/') + 1)))) continue;
+      for (const r of moduleRefs(src, f)) {
+        const from = r.reexport ? targets.get(resolveSpecifier(f, r.spec) ?? '') : undefined;
+        if (!r.reexport || !from) continue;
+        const given = r.reexport === 'all' ? [...from]
+          : Array.isArray(r.reexport) ? r.reexport.filter(([inner]) => from.has(inner)).map(([, outer]) => outer)
+          : [(r.reexport as { namespace: string }).namespace];
+        const mine = targets.get(moduleOf(f)) ?? new Set<string>();
+        for (const n of given) if (!mine.has(n)) { mine.add(n); grew = true; }
+        if (mine.size > 0) targets.set(moduleOf(f), mine);
+      }
+    }
+  }
+  return targets;
+}
+
+/** Берёт ли файл зрение у модуля провайдеров или у любого его посредника. */
+function takesVisionFrom(file: string, src: string, targets: ReadonlyMap<string, ReadonlySet<string>>): boolean {
+  return [...targets].some(([t, names]) => t !== moduleOf(file) && takesFromModule(file, src, t, names));
+}
 
 const takesVision = (file: string): boolean => takesVisionSource(read(file), file);
 
@@ -436,6 +508,11 @@ function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
   if (!MAY_HOLD_IMAGE.test(src)) return false;
   const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, false, scriptKind(fileName));
   const { consts, objs } = fileConsts(file);
+  return holdsImageBlock(file, consts, objs);
+}
+
+/** Есть ли под узлом блок снимка — объектом или строкой JSON. */
+function holdsImageBlock(root: ts.Node, consts: Consts, objs: Objects): boolean {
   let found = false;
   const visit = (node: ts.Node): void => {
     if (found) return;
@@ -444,9 +521,13 @@ function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
       || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) && IMAGE_JSON.test(node.text)) { found = true; return; }
     ts.forEachChild(node, visit);
   };
-  visit(file);
+  visit(root);
   return found;
 }
+
+// Считаются после правил блока снимка: они нужны разбору модуля провайдеров.
+const VISION_NAMES = visionExports(read('lib/ai/providers.ts'));
+const KUZMICH_PHOTO_NAMES = new Set(['describeKuzmichPhoto']);
 
 /** Берёт ли файл общее правило фото Кузьмича. */
 const takesKuzmichPhotoSource = (src: string, file = 'app/x/route.ts'): boolean =>
@@ -504,6 +585,48 @@ describe('как перепись читает исходник', () => {
     expect(resolveSpecifier('app/x.ts', '@/lib/ai/providers/../providers')).toBe('lib/ai/providers');
     expect(resolveSpecifier('app/x.ts', 'lib/ai/./providers')).toBe('lib/ai/providers');
     expect(takesVisionSource("import { callVision } from '@/lib/ai/providers/../providers';")).toBe(true);
+  });
+
+  it('исключения зрения: каждая запись — функция провайдеров с блоком данных, у каждой причина', () => {
+    const senders = blockSenders(read('lib/ai/providers.ts'));
+    for (const [name, why] of Object.entries(NOT_VISION)) {
+      expect(senders.has(name), `устаревшая запись: ${name} блока данных не собирает`).toBe(true);
+      expect(VISION_NAMES.has(name), name).toBe(false);
+      expect(why.length, name).toBeGreaterThan(20);
+    }
+  });
+
+  it('новая функция провайдеров со своим блоком снимка — зрение, даже если callVision не зовёт', () => {
+    const names = visionExports([
+      'export async function callVisionDetailed() { return fetchVision(); }',
+      "export async function callYandexVision(b64) { return post({ parts: [{ inline_data: { mime_type: 'image/jpeg', data: b64 } }] }); }",
+      "export async function callGeminiPDF(b64) { return post({ parts: [{ inline_data: { mime_type: 'application/pdf', data: b64 } }] }); }",
+    ].join('\n'));
+    expect(names.has('callYandexVision')).toBe(true);
+    // Записанное исключение — не зрение.
+    expect(names.has('callGeminiPDF')).toBe(false);
+  });
+
+  it('дверь за посредником: модуль, заново выгружающий зрение, — тоже цель переписи, по цепочке и под своими именами', () => {
+    const virtual: Record<string, string> = {
+      // Посредник посредника стоит первым: цепочка находится не за один проход.
+      'lib/ai/eyes.ts': "export * from './vision';",
+      'lib/ai/vision.ts': "export { callVision } from '@/lib/ai/providers';",
+      'lib/ai/look.ts': "export { callVision as look } from './providers';",
+      'lib/ai/ns.ts': "export * as pv from './providers';",
+      'lib/ai/other.ts': "export { callAIFast } from './providers';",
+    };
+    const targets = reexportTargets(Object.keys(virtual), (f) => virtual[f] ?? '', 'lib/ai/providers', new Set(['callVision']));
+    expect([...(targets.get('lib/ai/vision') ?? [])]).toEqual(['callVision']);
+    expect([...(targets.get('lib/ai/eyes') ?? [])]).toEqual(['callVision']);
+    expect([...(targets.get('lib/ai/look') ?? [])]).toEqual(['look']);
+    expect([...(targets.get('lib/ai/ns') ?? [])]).toEqual(['pv']);
+    expect(targets.has('lib/ai/other')).toBe(false);
+    // Дверь, берущая зрение у посредника, — вызывающий.
+    expect(takesVisionFrom('app/api/photo/route.ts', "import { callVision } from '@/lib/ai/vision';", targets)).toBe(true);
+    expect(takesVisionFrom('app/api/photo/route.ts', "import { look } from '@/lib/ai/look';", targets)).toBe(true);
+    expect(takesVisionFrom('app/api/photo/route.ts', "import { pv } from '@/lib/ai/ns';", targets)).toBe(true);
+    expect(takesVisionFrom('app/api/photo/route.ts', "import { callAIFast } from '@/lib/ai/other';", targets)).toBe(false);
   });
 
   it('имена зрения берутся из самого модуля провайдеров: обёртка под другим именем — тоже вызов', () => {
@@ -664,7 +787,8 @@ describe('как перепись читает исходник', () => {
 
 describe('двери к платному зрению', () => {
   const files = sourceFiles();
-  const callers = files.filter(takesVision).filter((f) => f !== 'lib/ai/providers.ts').sort();
+  const targets = reexportTargets(files, read, 'lib/ai/providers', VISION_NAMES);
+  const callers = files.filter((f) => takesVisionFrom(f, read(f), targets)).filter((f) => f !== 'lib/ai/providers.ts').sort();
 
   it('каждый вызывающий записан: дверь человека или вызывающий с причиной', () => {
     const known = new Set<string>([...PEOPLE_DOORS, ...Object.keys(OTHER_CALLERS)]);
