@@ -1,5 +1,5 @@
 /**
- * Попытки ввода кода второго фактора — счёт на АККАУНТ, а не на адрес.
+ * Неверные попытки ввода кода второго фактора — счёт на АККАУНТ, а не на адрес.
  *
  * ── Повод (проверка пишущих маршрутов 02.12) ───────────────────────────────
  *
@@ -11,36 +11,77 @@
  *
  * ── Правило ────────────────────────────────────────────────────────────────
  *
- * На аккаунт — MFA_ATTEMPTS_PER_ACCOUNT попыток за MFA_ATTEMPTS_WINDOW_MS,
- * с какого бы адреса они ни шли. Счёт идёт по каждой попытке, верной и
- * неверной: человеку пяти хватает, а перебору — нет. Счётчик живёт в памяти
- * процесса (как остальные пределы частоты, lib/rate-limit).
+ * На аккаунт — MFA_ATTEMPTS_PER_ACCOUNT НЕВЕРНЫХ попыток за
+ * MFA_ATTEMPTS_WINDOW_MS, с какого бы адреса они ни шли. Дальше код не
+ * сверяется вовсе, пока окно не пройдёт. Верный ввод счёт обнуляет: считаются
+ * ошибки, а не входы — человек с пятью устройствами сам себя не запрёт.
  *
- * У каждой двери свой счётчик: исчерпанный вход не запирает смену ключа и
- * наоборот.
+ * Счёт живёт в памяти процесса и обнуляется при перезапуске (как остальные
+ * пределы частоты, lib/rate-limit). У каждой двери свой счётчик: исчерпанный
+ * вход не запирает смену ключа и наоборот.
  *
  * Сторож: tests/unit/mfa-second-factor-guards.test.ts.
  */
-import { createRateLimiter, type RateLimiter } from '@/lib/rate-limit';
 
-/** Попыток ввода кода на аккаунт за окно. */
+/** Неверных попыток на аккаунт за окно. */
 export const MFA_ATTEMPTS_PER_ACCOUNT = 5;
 /** Окно счёта попыток: четверть часа. */
 export const MFA_ATTEMPTS_WINDOW_MS = 15 * 60_000;
 
 export const MFA_TOO_MANY_ATTEMPTS_TEXT =
-  'Слишком много попыток ввода кода для этого аккаунта. Подождите 15 минут и попробуйте снова.';
+  'Слишком много неверных попыток для этого аккаунта. Подождите 15 минут и попробуйте снова.';
 
-/** Новый счётчик попыток на аккаунт — по одному на дверь. */
-export function createMfaAttemptLimiter(): RateLimiter {
-  return createRateLimiter({ windowMs: MFA_ATTEMPTS_WINDOW_MS, max: MFA_ATTEMPTS_PER_ACCOUNT });
+export interface MfaAttemptCounter {
+  /** true — неверных попыток уже предел: новую не сверяем. */
+  blocked(accountId: string): boolean;
+  /** Неверная попытка. Окно отсчитывается от первой. */
+  fail(accountId: string): void;
+  /** Верный ввод — счёт аккаунта с нуля. */
+  clear(accountId: string): void;
+}
+
+/** Новый счётчик неверных попыток — по одному на дверь. */
+export function createMfaAttemptCounter(): MfaAttemptCounter {
+  const store = new Map<string, { failures: number; resetAt: number }>();
+
+  /** Живая запись аккаунта; заодно выметает истёкшие, чтобы хранилище не росло. */
+  function live(accountId: string): { failures: number; resetAt: number } | null {
+    const now = Date.now();
+    for (const [key, entry] of store) {
+      if (entry.resetAt <= now) store.delete(key);
+    }
+    return store.get(accountId) ?? null;
+  }
+
+  return {
+    blocked(accountId) {
+      const entry = live(accountId);
+      return entry !== null && entry.failures >= MFA_ATTEMPTS_PER_ACCOUNT;
+    },
+    fail(accountId) {
+      const entry = live(accountId);
+      if (entry) entry.failures += 1;
+      else store.set(accountId, { failures: 1, resetAt: Date.now() + MFA_ATTEMPTS_WINDOW_MS });
+    },
+    clear(accountId) {
+      store.delete(accountId);
+    },
+  };
+}
+
+/**
+ * Ключ TOTP в том виде, в каком его хранят и сверяют: без пробелов и дефисов
+ * (приложения показывают ключ группами по четыре знака), заглавными.
+ */
+export function normalizeTotpSecret(value: string): string {
+  return value.replace(/[\s-]/g, '').toUpperCase();
 }
 
 /**
  * Ключ TOTP — base32 (буквы A–Z и цифры 2–7), не короче 16 знаков: это 80
  * бит, меньше RFC 4226 не допускает. До 02.12 принималась любая непустая
- * строка, в том числе из одного знака.
+ * строка, в том числе из одного знака. Судится нормализованный ключ.
  */
 export function isTotpSecret(value: string): boolean {
-  return /^[A-Z2-7]{16,128}=*$/i.test(value);
+  return /^[A-Z2-7]{16,128}=*$/.test(normalizeTotpSecret(value));
 }

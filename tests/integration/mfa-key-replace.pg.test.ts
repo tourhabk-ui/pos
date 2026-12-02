@@ -1,0 +1,238 @@
+/**
+ * Ключ второго фактора на настоящем PostgreSQL (проверка пишущих маршрутов
+ * 02.12, app/api/auth/mfa/enable).
+ *
+ * Запись ключа идёт с условием на то состояние, которое было прочитано:
+ * «второй фактор не включён» у первой настройки, «включён и ключ прежний» у
+ * смены. Подменная база в юнит-тесте это условие исполняет сама, своим кодом,
+ * — и снятое из SQL условие не заметила бы. Здесь его исполняет сервер:
+ *  - выполняются ли запросы вообще (типы параметров, NULL в mfa_enabled);
+ *  - две смены ключа разом — проходит одна;
+ *  - состояние изменилось между чтением и записью — запись не проходит.
+ *
+ * Правило вызовом роутов на подменной базе —
+ * tests/unit/mfa-second-factor-guards.test.ts.
+ */
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { createTestDatabase } from '../helpers/pg-schema';
+
+const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
+const withPg = PG_URL ? describe : describe.skip;
+if (!PG_URL) {
+  console.warn('[mfa-key-replace.pg] KERNEL_PG_TEST_URL не задан — интеграционные тесты пропущены (не прогнаны, а не зелёные)');
+}
+
+const TEST_DB = 'mfa_key_replace_test';
+const ACCOUNT_PASSWORD = 'test-password-1';
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+const state = vi.hoisted(() => ({
+  userId: '',
+  /** Что сделать сразу после того, как роут прочитал состояние аккаунта. */
+  afterRead: null as null | (() => Promise<void>),
+}));
+
+vi.mock('@/lib/auth', () => ({
+  verifyAuth: async () => ({ isAuthenticated: true, userId: state.userId, role: 'tourist', email: 'x@example.test' }),
+}));
+// Настоящая база; обёртка только даёт вставить чужое действие между чтением
+// состояния и записью — иначе гонку пришлось бы ловить на удачу.
+vi.mock('@/lib/database', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/database')>();
+  return {
+    ...real,
+    query: async (sql: string, params?: unknown[]) => {
+      const out = await real.query(sql, params as never);
+      if (/^\s*SELECT mfa_enabled, mfa_secret, password_hash/i.test(sql) && state.afterRead) {
+        const act = state.afterRead;
+        state.afterRead = null;
+        await act();
+      }
+      return out;
+    },
+  };
+});
+
+function base32(text: string): string {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of Buffer.from(text, 'utf8')) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function totpNow(seed: string): string {
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of seed) {
+    value = (value << 5) | ALPHABET.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000 / 30)));
+  const hmac = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
+  const offset = hmac[hmac.length - 1]! & 0x0f;
+  const code = ((hmac[offset]! & 0x7f) << 24) | (hmac[offset + 1]! << 16) | (hmac[offset + 2]! << 8) | hmac[offset + 3]!;
+  return String(code % 1_000_000).padStart(6, '0');
+}
+
+const FIRST = base32('first totp seed for pg test');
+const SECOND = base32('second totp seed for pg test');
+const THIRD = base32('third totp seed for pg test!');
+
+withPg('ключ второго фактора на настоящем PostgreSQL', () => {
+  let pool: import('pg').Pool;
+  let NextRequest: typeof import('next/server').NextRequest;
+  let enableRoute: (req: import('next/server').NextRequest) => Promise<Response>;
+  let verifyRoute: (req: import('next/server').NextRequest) => Promise<Response>;
+  let crypto: typeof import('@/lib/auth/mfa-crypto');
+  let passwordHash = '';
+  let seq = 0;
+
+  const post = (path: string, body: unknown) => new NextRequest(`http://localhost${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-real-ip': `10.3.0.${(seq++ % 250) + 1}` },
+    body: JSON.stringify(body),
+  });
+  const enable = (body: unknown) => enableRoute(post('/api/auth/mfa/enable', body));
+
+  /** Новый аккаунт; `enabledWith` — ключ, с которым второй фактор уже включён. */
+  async function account(enabledWith: string | null, enabledFlag: boolean | null = enabledWith ? true : false): Promise<string> {
+    const { rows } = await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role, mfa_enabled, mfa_secret)
+       VALUES ($1, 'Турист', $2, 'tourist', $3, $4) RETURNING id::text AS id`,
+      [`mfa-${Date.now()}-${seq++}@example.test`, passwordHash, enabledFlag, enabledWith ? crypto.encryptMfaSecret(enabledWith) : null],
+    );
+    state.userId = rows[0]!.id;
+    return state.userId;
+  }
+
+  async function stored(id: string): Promise<{ enabled: boolean | null; seed: string | null }> {
+    const { rows } = await pool.query<{ mfa_enabled: boolean | null; mfa_secret: string | null }>(
+      'SELECT mfa_enabled, mfa_secret FROM users WHERE id = $1', [id],
+    );
+    const row = rows[0]!;
+    return { enabled: row.mfa_enabled, seed: row.mfa_secret ? crypto.decryptMfaSecret(row.mfa_secret) : null };
+  }
+
+  beforeAll(async () => {
+    const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
+    process.env.DATABASE_URL = dbUrl;
+    process.env.DATABASE_SSL = 'false';
+    process.env.MFA_ENCRYPTION_KEY = process.env.MFA_ENCRYPTION_KEY || 'test-key-for-mfa-encryption';
+    const { Pool } = await import('pg');
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    ({ NextRequest } = await import('next/server'));
+    crypto = await import('@/lib/auth/mfa-crypto');
+    passwordHash = await (await import('@/lib/auth/password')).hashPassword(ACCOUNT_PASSWORD);
+    ({ POST: enableRoute } = await import('@/app/api/auth/mfa/enable/route'));
+    ({ POST: verifyRoute } = await import('@/app/api/auth/mfa/verify/route'));
+  }, 300_000);
+
+  afterEach(() => { state.afterRead = null; });
+
+  afterAll(async () => {
+    const { pool: appPool } = await import('@/lib/db-pool');
+    await Promise.resolve(appPool.end()).catch(() => undefined);
+    await pool?.end().catch(() => undefined);
+  });
+
+  it('первая настройка: пароль настоящий — ключ записан выключенным; первый код включает защиту', async () => {
+    const id = await account(null);
+    const res = await enable({ secret: FIRST, password: ACCOUNT_PASSWORD });
+    expect(res.status).toBe(200);
+    expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
+    // В базе лежит не сам ключ.
+    const raw = (await pool.query<{ mfa_secret: string }>('SELECT mfa_secret FROM users WHERE id = $1', [id])).rows[0]!.mfa_secret;
+    expect(raw).not.toContain(FIRST);
+
+    expect((await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }))).status).toBe(200);
+    expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
+  });
+
+  it('первая настройка: неверный пароль — в базе ничего не изменилось', async () => {
+    const id = await account(null);
+    expect((await enable({ secret: FIRST, password: 'test-wrong-password' })).status).toBe(403);
+    expect(await stored(id)).toEqual({ enabled: false, seed: null });
+  });
+
+  it('mfa_enabled пуст (NULL) — это «не включён»: первая настройка проходит', async () => {
+    const id = await account(null, null);
+    expect((await enable({ secret: FIRST, password: ACCOUNT_PASSWORD })).status).toBe(200);
+    expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
+  });
+
+  it('смена ключа: текущий код и код по новому — ключ сменён, защита осталась включённой', async () => {
+    const id = await account(FIRST);
+    const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+    expect(res.status).toBe(200);
+    expect(await stored(id)).toEqual({ enabled: true, seed: SECOND });
+  });
+
+  it('смена ключа с одним паролем, без кодов — в базе ничего не изменилось', async () => {
+    const id = await account(FIRST);
+    expect((await enable({ secret: SECOND, password: ACCOUNT_PASSWORD })).status).toBe(403);
+    expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
+  });
+
+  it('две смены ключа разом по одному текущему коду — проходит одна, вторая получает отказ', async () => {
+    const id = await account(FIRST);
+    const code = totpNow(FIRST);
+    const [a, b] = await Promise.all([
+      enable({ secret: SECOND, currentCode: code, newCode: totpNow(SECOND) }),
+      enable({ secret: THIRD, currentCode: code, newCode: totpNow(THIRD) }),
+    ]);
+    // Отказ второму — 409 (прочитал прежний ключ, а записать уже не смог) или
+    // 403 (прочитал уже новый, и код по прежнему не подошёл): как лягут
+    // запросы, решает сервер. Точный случай 409 — сценой ниже.
+    expect([a.status, b.status].filter((code2) => code2 === 200)).toHaveLength(1);
+    expect([403, 409]).toContain(a.status === 200 ? b.status : a.status);
+    const after = await stored(id);
+    expect(after.enabled).toBe(true);
+    expect(after.seed).toBe(a.status === 200 ? SECOND : THIRD);
+  });
+
+  it('ключ сменили между чтением и записью — поверх чужой записи не пишем: 409', async () => {
+    const id = await account(FIRST);
+    state.afterRead = async () => {
+      await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(THIRD), id]);
+    };
+    const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+    expect(res.status).toBe(409);
+    expect(await stored(id)).toEqual({ enabled: true, seed: THIRD });
+  });
+
+  it('смена ключа: защиту сняли между чтением и записью (сброс администратором) — смена её обратно не включает: 409', async () => {
+    const id = await account(FIRST);
+    state.afterRead = async () => {
+      await pool.query('UPDATE users SET mfa_enabled = false WHERE id = $1', [id]);
+    };
+    const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+    expect(res.status).toBe(409);
+    expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
+  });
+
+  it('защиту включили между чтением и записью первой настройки — поверх включённой не пишем: 409', async () => {
+    const id = await account(null);
+    state.afterRead = async () => {
+      await pool.query('UPDATE users SET mfa_secret = $1, mfa_enabled = true WHERE id = $2', [crypto.encryptMfaSecret(THIRD), id]);
+    };
+    const res = await enable({ secret: SECOND, password: ACCOUNT_PASSWORD });
+    expect(res.status).toBe(409);
+    expect(await stored(id)).toEqual({ enabled: true, seed: THIRD });
+  });
+});

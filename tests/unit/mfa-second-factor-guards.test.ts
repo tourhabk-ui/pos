@@ -1,9 +1,10 @@
 // @vitest-environment node
 /**
- * Второй фактор входа: смена ключа только с текущим кодом и счёт попыток на
- * аккаунт (проверка пишущих маршрутов 02.12, lib/auth/mfa-attempts).
+ * Второй фактор входа: первая настройка — с паролем, смена ключа — одним
+ * действием с двумя кодами, неверные попытки считаются на аккаунт (проверка
+ * пишущих маршрутов 02.12, lib/auth/mfa-attempts).
  *
- * До этого дня /api/auth/mfa/enable писал новый ключ и выключал второй фактор
+ * До этого дня /api/auth/mfa/enable писал новый ключ и ВЫКЛЮЧАЛ второй фактор
  * любому вошедшему: украденной сессии хватало, чтобы снять защиту и включить
  * её со своим ключом. А попытки ввода кода при входе считались только на
  * адрес: знающий пароль подбирал шесть цифр, меняя адреса.
@@ -30,22 +31,47 @@ vi.mock('@/lib/auth/jwt', () => ({
   verifyMfaPendingToken: mocks.verifyMfaPendingToken,
   createToken: mocks.createToken,
 }));
+// Сверка пароля — bcrypt; здесь судится, что роут её спрашивает и слушается.
+const HASH_OF = (plain: string) => `hash-of:${plain}`;
+vi.mock('@/lib/auth/password', () => ({
+  verifyPassword: async (plain: string, hash: string) => hash === HASH_OF(plain),
+}));
 
 import { decryptMfaSecret, encryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import {
-  MFA_ATTEMPTS_PER_ACCOUNT, MFA_ATTEMPTS_WINDOW_MS, MFA_TOO_MANY_ATTEMPTS_TEXT, isTotpSecret,
+  MFA_ATTEMPTS_PER_ACCOUNT, MFA_ATTEMPTS_WINDOW_MS, MFA_TOO_MANY_ATTEMPTS_TEXT,
+  createMfaAttemptCounter, isTotpSecret, normalizeTotpSecret,
 } from '@/lib/auth/mfa-attempts';
 
-const OLD_SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
-const NEW_SECRET = 'KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU';
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
+/** base32 от слов: ключи для теста собираются на ходу, строкой в файле их нет. */
+function base32(text: string): string {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of Buffer.from(text, 'utf8')) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+const PREVIOUS = base32('previous totp seed for tests');
+const FRESH = base32('fresh totp seed for tests!!');
+const ACCOUNT_PASSWORD = 'test-password-1';
+
 /** RFC 6238 своей рукой: код на текущий шаг по ключу в base32. */
-function totpNow(secret: string, stepShift = 0): string {
+function totpNow(seed: string, stepShift = 0): string {
   let bits = 0;
   let value = 0;
   const bytes: number[] = [];
-  for (const ch of secret.toUpperCase().replace(/=+$/, '')) {
+  for (const ch of seed.toUpperCase().replace(/=+$/, '')) {
     value = (value << 5) | ALPHABET.indexOf(ch);
     bits += 5;
     if (bits >= 8) {
@@ -62,8 +88,8 @@ function totpNow(secret: string, stepShift = 0): string {
 }
 
 /** Заведомо неверный код: не совпадает ни с одним из трёх принимаемых шагов. */
-function wrongCode(secret: string): string {
-  const valid = new Set([-1, 0, 1].map((d) => totpNow(secret, d)));
+function wrongCode(seed: string): string {
+  const valid = new Set([-1, 0, 1].map((d) => totpNow(seed, d)));
   for (let n = 0; n < 1_000_000; n++) {
     const code = String(n).padStart(6, '0');
     if (!valid.has(code)) return code;
@@ -88,7 +114,7 @@ function post(path: string, body: unknown): NextRequest {
 }
 
 beforeEach(() => {
-  vi.stubEnv('MFA_ENCRYPTION_KEY', 'test-key-for-mfa-secret-encryption');
+  vi.stubEnv('MFA_ENCRYPTION_KEY', 'test-key-for-mfa-encryption');
   for (const m of Object.values(mocks)) m.mockReset();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -101,108 +127,272 @@ afterEach(() => {
 
 describe('ключ второго фактора', () => {
   it('base32 не короче 16 знаков — ключ; короткое, пустое и не base32 — нет', () => {
-    for (const ok of [OLD_SECRET, 'JBSWY3DPEHPK3PXP', 'jbswy3dpehpk3pxp', 'JBSWY3DPEHPK3PXP====']) expect(isTotpSecret(ok), ok).toBe(true);
-    for (const bad of ['', 'A', 'JBSWY3DPEHPK3PX', 'JBSWY3DPEHPK3PX1', 'JBSWY3DP EHPK3PXP', 'ключ-ключ-ключ-ключ']) {
+    const sixteen = PREVIOUS.slice(0, 16);
+    for (const ok of [PREVIOUS, sixteen, sixteen.toLowerCase(), `${sixteen}====`]) expect(isTotpSecret(ok), ok).toBe(true);
+    for (const bad of ['', 'A', PREVIOUS.slice(0, 15), `${PREVIOUS.slice(0, 15)}1`, 'ключ-ключ-ключ-ключ']) {
       expect(isTotpSecret(bad), bad).toBe(false);
+    }
+  });
+
+  it('ключ группами по четыре знака, как его показывает приложение, принимается и хранится слитно', () => {
+    const grouped = PREVIOUS.match(/.{1,4}/g)!.join(' ');
+    const dashed = PREVIOUS.toLowerCase().match(/.{1,4}/g)!.join('-');
+    for (const shown of [grouped, dashed]) {
+      expect(isTotpSecret(shown), shown).toBe(true);
+      expect(normalizeTotpSecret(shown)).toBe(PREVIOUS);
     }
   });
 });
 
-describe('/api/auth/mfa/enable — смена ключа', () => {
-  interface Stored { mfa_enabled: boolean | null; mfa_secret: string | null }
+describe('счёт неверных попыток на аккаунт', () => {
+  it('считаются ошибки, а не входы: верный ввод счёт обнуляет', () => {
+    const counter = createMfaAttemptCounter();
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.fail('a');
+    expect(counter.blocked('a')).toBe(false);
+    counter.clear('a');
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.fail('a');
+    expect(counter.blocked('a')).toBe(false);
+    counter.fail('a');
+    expect(counter.blocked('a')).toBe(true);
+    expect(counter.blocked('b')).toBe(false);
+  });
 
-  /** Аккаунт в «базе» и запись того, что роут в неё пишет. */
+  it('окно отсчитывается от первой ошибки и проходит', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2031-07-10T10:00:00Z'));
+    const counter = createMfaAttemptCounter();
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) counter.fail('a');
+    expect(counter.blocked('a')).toBe(true);
+    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS - 1000));
+    expect(counter.blocked('a')).toBe(true);
+    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS + 1000));
+    expect(counter.blocked('a')).toBe(false);
+  });
+
+  it('предел: пять неверных попыток за четверть часа', () => {
+    expect(MFA_ATTEMPTS_PER_ACCOUNT).toBe(5);
+    expect(MFA_ATTEMPTS_WINDOW_MS).toBe(15 * 60_000);
+  });
+});
+
+describe('/api/auth/mfa/enable', () => {
+  interface Stored { mfa_enabled: boolean | null; mfa_secret: string | null; password_hash: string | null }
+  interface Write { sql: string; params: unknown[] }
+
+  /**
+   * Аккаунт в «базе». UPDATE исполняется по своему условию WHERE, как это
+   * сделал бы сервер: условие на прочитанное состояние — часть правила.
+   */
   function account(userId: string, stored: Stored | null) {
-    const updates: unknown[][] = [];
+    const writes: Write[] = [];
     mocks.verifyAuth.mockResolvedValue({ isAuthenticated: true, userId, role: 'tourist', email: 'x@example.test' });
     mocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
-      if (/^\s*SELECT/i.test(sql)) return { rows: stored ? [stored] : [] };
-      if (/^\s*UPDATE users/i.test(sql)) { updates.push(params); return { rows: [], rowCount: 1 }; }
+      if (/^\s*SELECT/i.test(sql)) return { rows: stored ? [{ ...stored }] : [] };
+      if (/^\s*UPDATE users/i.test(sql)) {
+        if (!stored) return { rows: [], rowCount: 0 };
+        const replacing = /mfa_enabled = true\s+WHERE/i.test(sql);
+        const fits = replacing
+          ? stored.mfa_enabled === true && stored.mfa_secret === params[2]
+          : stored.mfa_enabled !== true;
+        if (!fits) return { rows: [], rowCount: 0 };
+        stored.mfa_secret = params[0] as string;
+        stored.mfa_enabled = replacing;
+        writes.push({ sql, params });
+        return { rows: [], rowCount: 1 };
+      }
       throw new Error(`тест не ждал запроса: ${sql}`);
     });
-    return updates;
+    return { writes, stored };
   }
+
+  const off = (): Stored => ({ mfa_enabled: false, mfa_secret: null, password_hash: HASH_OF(ACCOUNT_PASSWORD) });
+  const on = (): Stored => ({ mfa_enabled: true, mfa_secret: encryptMfaSecret(PREVIOUS), password_hash: HASH_OF(ACCOUNT_PASSWORD) });
 
   async function enable(body: unknown) {
     const { POST } = await import('@/app/api/auth/mfa/enable/route');
     const res = await POST(post('/api/auth/mfa/enable', body));
-    return { status: res.status, body: await res.json() as { success?: boolean; error?: string; currentCodeRequired?: boolean } };
+    return {
+      status: res.status,
+      body: await res.json() as {
+        success?: boolean; enabled?: boolean; error?: string;
+        passwordRequired?: boolean; currentCodeRequired?: boolean; newCodeRequired?: boolean;
+      },
+    };
   }
 
-  it('второй фактор выключен — ключ записывается выключенным и зашифрованным', async () => {
-    const userId = freshUser();
-    const updates = account(userId, { mfa_enabled: false, mfa_secret: null });
-    expect(await enable({ secret: NEW_SECRET })).toEqual({ status: 200, body: { success: true } });
-    expect(updates).toHaveLength(1);
-    const [stored, who] = updates[0] as [string, string];
-    expect(who).toBe(userId);
-    expect(stored).not.toContain(NEW_SECRET);
-    expect(decryptMfaSecret(stored)).toBe(NEW_SECRET);
+  describe('первая настройка (второй фактор ещё не включён)', () => {
+    it('с верным паролем ключ записывается выключенным и зашифрованным', async () => {
+      const userId = freshUser();
+      const { writes, stored } = account(userId, off());
+      expect(await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).toEqual({ status: 200, body: { success: true, enabled: false } });
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!.params[1]).toBe(userId);
+      expect(String(writes[0]!.params[0])).not.toContain(FRESH);
+      expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(FRESH);
+      expect(stored!.mfa_enabled).toBe(false);
+    });
+
+    it('без пароля — 403: одной сессии мало, чтобы запереть аккаунт чужим ключом', async () => {
+      const { writes } = account(freshUser(), off());
+      const res = await enable({ secret: FRESH });
+      expect(res.status).toBe(403);
+      expect(res.body.passwordRequired).toBe(true);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('с неверным паролем — 403, ключ не записан', async () => {
+      const { writes } = account(freshUser(), off());
+      expect((await enable({ secret: FRESH, password: 'test-wrong-password' })).status).toBe(403);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('у аккаунта нет пароля (вход через мессенджер) — сверить не с чем: 403, а не «принято»', async () => {
+      const { writes } = account(freshUser(), { ...off(), password_hash: null });
+      expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status).toBe(403);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('перебор пароля: после предела неверных — 429 даже на верный пароль', async () => {
+      const { writes } = account(freshUser(), off());
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) {
+        expect((await enable({ secret: FRESH, password: `test-guess-${i}` })).status, `попытка ${i + 1}`).toBe(403);
+      }
+      const stopped = await enable({ secret: FRESH, password: ACCOUNT_PASSWORD });
+      expect(stopped.status).toBe(429);
+      expect(stopped.body.error).toBe(MFA_TOO_MANY_ATTEMPTS_TEXT);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('защиту включили, пока шёл запрос, — поверх включённой ключ не пишется: 409', async () => {
+      const { writes, stored } = account(freshUser(), off());
+      const realImpl = mocks.query.getMockImplementation()!;
+      mocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
+        const out = await realImpl(sql, params);
+        // Между чтением состояния и записью хозяин подтвердил свой ключ.
+        if (/^\s*SELECT/i.test(sql)) { stored!.mfa_enabled = true; stored!.mfa_secret = encryptMfaSecret(PREVIOUS); }
+        return out;
+      });
+      const res = await enable({ secret: FRESH, password: ACCOUNT_PASSWORD });
+      expect(res.status).toBe(409);
+      expect(writes).toHaveLength(0);
+      expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(PREVIOUS);
+      expect(stored!.mfa_enabled).toBe(true);
+    });
   });
 
-  it('второй фактор включён, кода нет — 403, ключ не тронут', async () => {
-    const updates = account(freshUser(), { mfa_enabled: true, mfa_secret: encryptMfaSecret(OLD_SECRET) });
-    const res = await enable({ secret: NEW_SECRET });
-    expect(res.status).toBe(403);
-    expect(res.body.currentCodeRequired).toBe(true);
-    expect(res.body.error).toMatch(/текущий код/);
-    expect(updates).toHaveLength(0);
-  });
+  describe('смена ключа (второй фактор включён)', () => {
+    it('текущий код и первый код по новому ключу — ключ сменён, защита не выключалась', async () => {
+      const userId = freshUser();
+      const { writes, stored } = account(userId, on());
+      const res = await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) });
+      expect(res).toEqual({ status: 200, body: { success: true, enabled: true } });
+      expect(writes).toHaveLength(1);
+      // В базу идёт не сам ключ, а его шифр.
+      expect(String(writes[0]!.params[0])).not.toContain(FRESH);
+      expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(FRESH);
+      // Главное: между «прежний снят» и «новый подтверждён» окна нет.
+      expect(stored!.mfa_enabled).toBe(true);
+    });
 
-  it('второй фактор включён, код неверный — 403, ключ не тронут', async () => {
-    const updates = account(freshUser(), { mfa_enabled: true, mfa_secret: encryptMfaSecret(OLD_SECRET) });
-    const res = await enable({ secret: NEW_SECRET, currentCode: wrongCode(OLD_SECRET) });
-    expect(res.status).toBe(403);
-    expect(updates).toHaveLength(0);
-  });
+    it('пароля для смены мало: без кодов — 403, ключ не тронут', async () => {
+      const { writes, stored } = account(freshUser(), on());
+      const res = await enable({ secret: FRESH, password: ACCOUNT_PASSWORD });
+      expect(res.status).toBe(403);
+      expect(res.body.currentCodeRequired).toBe(true);
+      expect(res.body.newCodeRequired).toBe(true);
+      expect(writes).toHaveLength(0);
+      expect(stored!.mfa_enabled).toBe(true);
+    });
 
-  it('код по НОВОМУ ключу вместо прежнего — 403: подтверждать смену должен прежний', async () => {
-    const updates = account(freshUser(), { mfa_enabled: true, mfa_secret: encryptMfaSecret(OLD_SECRET) });
-    const res = await enable({ secret: NEW_SECRET, currentCode: totpNow(NEW_SECRET) });
-    expect(res.status).toBe(403);
-    expect(updates).toHaveLength(0);
-  });
+    it('только текущий код, без кода по новому ключу — 403: менять вслепую нельзя', async () => {
+      const { writes } = account(freshUser(), on());
+      expect((await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS) })).status).toBe(403);
+      expect(writes).toHaveLength(0);
+    });
 
-  it('второй фактор включён, код по прежнему ключу верный — ключ сменён', async () => {
-    const userId = freshUser();
-    const updates = account(userId, { mfa_enabled: true, mfa_secret: encryptMfaSecret(OLD_SECRET) });
-    expect(await enable({ secret: NEW_SECRET, currentCode: totpNow(OLD_SECRET) })).toEqual({ status: 200, body: { success: true } });
-    expect(updates).toHaveLength(1);
-    expect(decryptMfaSecret((updates[0] as [string])[0])).toBe(NEW_SECRET);
-  });
+    it('неверный текущий код — 403, ключ не тронут', async () => {
+      const { writes, stored } = account(freshUser(), on());
+      const res = await enable({ secret: FRESH, currentCode: wrongCode(PREVIOUS), newCode: totpNow(FRESH) });
+      expect(res.status).toBe(403);
+      expect(writes).toHaveLength(0);
+      expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(PREVIOUS);
+    });
 
-  it('включён, а прежнего ключа в записи нет — сверить не с чем: 403, а не «принято»', async () => {
-    const updates = account(freshUser(), { mfa_enabled: true, mfa_secret: null });
-    const res = await enable({ secret: NEW_SECRET, currentCode: '123456' });
-    expect(res.status).toBe(403);
-    expect(updates).toHaveLength(0);
-  });
+    it('код по НОВОМУ ключу вместо текущего — 403: подтверждать смену должен прежний ключ', async () => {
+      const { writes } = account(freshUser(), on());
+      const res = await enable({ secret: FRESH, currentCode: totpNow(FRESH), newCode: totpNow(FRESH) });
+      expect(res.status).toBe(403);
+      expect(writes).toHaveLength(0);
+    });
 
-  it('перебор текущего кода: после предела попыток на аккаунт — 429, даже с верным кодом и с новых адресов', async () => {
-    const updates = account(freshUser(), { mfa_enabled: true, mfa_secret: encryptMfaSecret(OLD_SECRET) });
-    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) {
-      expect((await enable({ secret: NEW_SECRET, currentCode: wrongCode(OLD_SECRET) })).status, `попытка ${i + 1}`).toBe(403);
-    }
-    const stopped = await enable({ secret: NEW_SECRET, currentCode: totpNow(OLD_SECRET) });
-    expect(stopped.status).toBe(429);
-    expect(stopped.body.error).toBe(MFA_TOO_MANY_ATTEMPTS_TEXT);
-    expect(updates).toHaveLength(0);
+    it('код по новому ключу не подошёл — 400, ключ не тронут, в счёт подбора не идёт', async () => {
+      const { writes, stored } = account(freshUser(), on());
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 2; i++) {
+        const res = await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: wrongCode(FRESH) });
+        expect(res.status, `попытка ${i + 1}`).toBe(400);
+      }
+      expect(writes).toHaveLength(0);
+      expect(stored!.mfa_enabled).toBe(true);
+      // Счёт не исчерпан: верная пара проходит.
+      expect((await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) })).status).toBe(200);
+    });
+
+    it('перебор текущего кода: после предела неверных — 429, даже с верным кодом и с новых адресов', async () => {
+      const { writes } = account(freshUser(), on());
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) {
+        const res = await enable({ secret: FRESH, currentCode: wrongCode(PREVIOUS), newCode: totpNow(FRESH) });
+        expect(res.status, `попытка ${i + 1}`).toBe(403);
+      }
+      const stopped = await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) });
+      expect(stopped.status).toBe(429);
+      expect(stopped.body.error).toBe(MFA_TOO_MANY_ATTEMPTS_TEXT);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('включён, а прежнего ключа в записи нет — сверить не с чем: 403, а не «принято»', async () => {
+      const { writes } = account(freshUser(), { ...on(), mfa_secret: null });
+      const res = await enable({ secret: FRESH, currentCode: '123456', newCode: totpNow(FRESH) });
+      expect(res.status).toBe(403);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('ключ сменили, пока шёл запрос, — поверх чужой записи не пишем: 409', async () => {
+      const { writes, stored } = account(freshUser(), on());
+      const other = encryptMfaSecret(base32('someone else changed it meanwhile'));
+      const realImpl = mocks.query.getMockImplementation()!;
+      mocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
+        const out = await realImpl(sql, params);
+        if (/^\s*SELECT/i.test(sql)) stored!.mfa_secret = other;
+        return out;
+      });
+      const res = await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) });
+      expect(res.status).toBe(409);
+      expect(writes).toHaveLength(0);
+      expect(stored!.mfa_secret).toBe(other);
+    });
   });
 
   it('ключ из одного знака и не base32 — 400, в базу ничего не пишется и не читается', async () => {
-    const updates = account(freshUser(), { mfa_enabled: false, mfa_secret: null });
-    for (const secret of ['A', '', 'короткий', 'JBSWY3DPEHPK3PX1']) {
-      const res = await enable({ secret });
+    const { writes } = account(freshUser(), off());
+    for (const secret of ['A', '', 'короткий', `${PREVIOUS.slice(0, 15)}1`]) {
+      const res = await enable({ secret, password: ACCOUNT_PASSWORD });
       expect(res.status, secret).toBe(400);
     }
-    expect(updates).toHaveLength(0);
+    expect(writes).toHaveLength(0);
     expect(mocks.query).not.toHaveBeenCalled();
   });
 
-  it('состояние второго фактора не прочиталось — 500, ключ не тронут («не смог проверить» не равно «защиты нет»)', async () => {
+  it('ключ, присланный группами по четыре, хранится слитно — код по нему сходится', async () => {
+    const { stored } = account(freshUser(), off());
+    const grouped = FRESH.toLowerCase().match(/.{1,4}/g)!.join(' ');
+    expect((await enable({ secret: grouped, password: ACCOUNT_PASSWORD })).status).toBe(200);
+    expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(FRESH);
+  });
+
+  it('состояние не прочиталось — 500 без текста базы, ключ не тронут («не смог проверить» не равно «защиты нет»)', async () => {
     mocks.verifyAuth.mockResolvedValue({ isAuthenticated: true, userId: freshUser() });
     mocks.query.mockRejectedValue(new Error('connection terminated'));
-    const res = await enable({ secret: NEW_SECRET });
+    const res = await enable({ secret: FRESH, password: ACCOUNT_PASSWORD });
     expect(res.status).toBe(500);
     expect(res.body.error).not.toContain('connection');
     expect(mocks.query).toHaveBeenCalledTimes(1);
@@ -210,25 +400,25 @@ describe('/api/auth/mfa/enable — смена ключа', () => {
 
   it('без входа — 401; аккаунта в базе нет — 401', async () => {
     mocks.verifyAuth.mockResolvedValue({ isAuthenticated: false, userId: null });
-    expect((await enable({ secret: NEW_SECRET })).status).toBe(401);
+    expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status).toBe(401);
     expect(mocks.query).not.toHaveBeenCalled();
 
-    const updates = account(freshUser(), null);
-    expect((await enable({ secret: NEW_SECRET })).status).toBe(401);
-    expect(updates).toHaveLength(0);
+    const { writes } = account(freshUser(), null);
+    expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status).toBe(401);
+    expect(writes).toHaveLength(0);
   });
 });
 
-describe('/api/auth/mfa/login-verify — попытки на аккаунт', () => {
+describe('/api/auth/mfa/login-verify — неверные коды считаются на аккаунт', () => {
   function account(userId: string) {
     mocks.verifyMfaPendingToken.mockResolvedValue(userId);
-    mocks.createToken.mockResolvedValue('session-token');
+    mocks.createToken.mockResolvedValue('session-value');
     const sessions: unknown[][] = [];
     mocks.poolQuery.mockImplementation(async (sql: string, params: unknown[]) => {
       if (/^\s*SELECT/i.test(sql)) {
         return { rows: [{
           id: userId, email: 'x@example.test', name: 'Турист', role: 'tourist', preferences: {},
-          created_at: '2026-01-01', updated_at: '2026-01-01', mfa_enabled: true, mfa_secret: encryptMfaSecret(OLD_SECRET),
+          created_at: '2026-01-01', updated_at: '2026-01-01', mfa_enabled: true, mfa_secret: encryptMfaSecret(PREVIOUS),
         }] };
       }
       if (/INSERT INTO user_sessions/i.test(sql)) { sessions.push(params); return { rows: [] }; }
@@ -245,20 +435,20 @@ describe('/api/auth/mfa/login-verify — попытки на аккаунт', ()
 
   it('верный код — сессия выдана', async () => {
     const sessions = account(freshUser());
-    const res = await loginVerify(totpNow(OLD_SECRET));
+    const res = await loginVerify(totpNow(PREVIOUS));
     expect(res.status).toBe(200);
-    expect(res.cookie).toContain('auth_token=session-token');
+    expect(res.cookie).toContain('auth_token=session-value');
     expect(sessions).toHaveLength(1);
   });
 
-  it('подбор с разных адресов: после предела попыток на аккаунт — 429 даже на верный код, сессии нет', async () => {
+  it('подбор с разных адресов: после предела неверных — 429 даже на верный код, сессии нет', async () => {
     const sessions = account(freshUser());
     for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) {
       // Каждая попытка — со своего адреса: предел с адреса тут не срабатывает.
-      expect((await loginVerify(wrongCode(OLD_SECRET))).status, `попытка ${i + 1}`).toBe(400);
+      expect((await loginVerify(wrongCode(PREVIOUS))).status, `попытка ${i + 1}`).toBe(400);
     }
     mocks.poolQuery.mockClear();
-    const stopped = await loginVerify(totpNow(OLD_SECRET));
+    const stopped = await loginVerify(totpNow(PREVIOUS));
     expect(stopped.status).toBe(429);
     expect(stopped.body.error).toBe(MFA_TOO_MANY_ATTEMPTS_TEXT);
     expect(stopped.cookie).toBeNull();
@@ -267,11 +457,28 @@ describe('/api/auth/mfa/login-verify — попытки на аккаунт', ()
     expect(mocks.poolQuery).not.toHaveBeenCalled();
   });
 
+  it('обычные входы счёт не тратят: десять верных кодов подряд — десять сессий', async () => {
+    const sessions = account(freshUser());
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT * 2; i++) {
+      expect((await loginVerify(totpNow(PREVIOUS))).status, `вход ${i + 1}`).toBe(200);
+    }
+    expect(sessions).toHaveLength(MFA_ATTEMPTS_PER_ACCOUNT * 2);
+  });
+
+  it('верный код обнуляет счёт ошибок: четыре промаха, вход, ещё четыре промаха — не заперт', async () => {
+    const sessions = account(freshUser());
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) await loginVerify(wrongCode(PREVIOUS));
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) await loginVerify(wrongCode(PREVIOUS));
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
+    expect(sessions).toHaveLength(2);
+  });
+
   it('счёт — на аккаунт: исчерпанные попытки одного не запирают другого', async () => {
     account(freshUser());
-    for (let i = 0; i <= MFA_ATTEMPTS_PER_ACCOUNT; i++) await loginVerify(wrongCode(OLD_SECRET));
+    for (let i = 0; i <= MFA_ATTEMPTS_PER_ACCOUNT; i++) await loginVerify(wrongCode(PREVIOUS));
     const sessions = account(freshUser());
-    expect((await loginVerify(totpNow(OLD_SECRET))).status).toBe(200);
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
     expect(sessions).toHaveLength(1);
   });
 
@@ -279,11 +486,11 @@ describe('/api/auth/mfa/login-verify — попытки на аккаунт', ()
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2031-07-10T10:00:00Z'));
     const sessions = account(freshUser());
-    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) await loginVerify(wrongCode(OLD_SECRET));
-    expect((await loginVerify(totpNow(OLD_SECRET))).status).toBe(429);
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) await loginVerify(wrongCode(PREVIOUS));
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(429);
 
     vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS + 1000));
-    expect((await loginVerify(totpNow(OLD_SECRET))).status).toBe(200);
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
     expect(sessions).toHaveLength(1);
   });
 
@@ -291,12 +498,7 @@ describe('/api/auth/mfa/login-verify — попытки на аккаунт', ()
     mocks.verifyMfaPendingToken.mockResolvedValue(null);
     for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 3; i++) expect((await loginVerify('000000')).status).toBe(401);
     const sessions = account(freshUser());
-    expect((await loginVerify(totpNow(OLD_SECRET))).status).toBe(200);
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
     expect(sessions).toHaveLength(1);
-  });
-
-  it('предел: пять попыток за четверть часа', () => {
-    expect(MFA_ATTEMPTS_PER_ACCOUNT).toBe(5);
-    expect(MFA_ATTEMPTS_WINDOW_MS).toBe(15 * 60_000);
   });
 });
