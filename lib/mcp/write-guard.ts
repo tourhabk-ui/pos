@@ -171,6 +171,13 @@ export interface WriteGuardInput {
    * В журнал не попадает — только отпечаток.
    */
   subject?: string | null;
+  /**
+   * Чем подтверждено, что заявку отправил человек на странице (lib/mcp/pending-request,
+   * ConsentProof): `browser` или `origin`; null — заявка не со страницы
+   * подтверждения (прямой вызов, чат Кузьмича). Пишется в журнал попыток, чтобы
+   * слабое основание было видно сторожу, а не выглядело доказательством.
+   */
+  consentProof?: 'browser' | 'origin' | null;
 }
 
 export interface Counts {
@@ -298,10 +305,10 @@ export async function checkMcpWrite(input: WriteGuardInput): Promise<WriteDecisi
     // что и счёт: иначе поток отказов не занимает слот и обходит лимит
     // повторением того, что уже отвергли.
     const inserted = await client.query<{ id: string }>(
-      `INSERT INTO mcp_write_attempts (client_key, tool, phone_hash, outcome, subject_hash)
-       VALUES ($1::char(64), $2::varchar(64), $3::char(64), $4::varchar(16), $5::char(64))
+      `INSERT INTO mcp_write_attempts (client_key, tool, phone_hash, outcome, subject_hash, consent_proof)
+       VALUES ($1::char(64), $2::varchar(64), $3::char(64), $4::varchar(16), $5::char(64), $6::varchar(16))
        RETURNING id::text AS id`,
-      [clientKey, input.tool, phoneHash, verdict.outcome, subjectHash],
+      [clientKey, input.tool, phoneHash, verdict.outcome, subjectHash, input.consentProof ?? null],
     );
     await client.query('COMMIT');
     await sweepOld();

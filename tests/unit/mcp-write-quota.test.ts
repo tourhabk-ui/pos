@@ -94,6 +94,32 @@ describe('пороги владельца', () => {
   });
 });
 
+describe('основание «отправил человек» — в журнале попыток (PR-1 разведки PT 02.12)', () => {
+  it('сила доказательства — шестым параметром записи; без неё — NULL; ПД в записи нет', async () => {
+    stubCounts(0, 0, 0);
+    await checkMcpWrite({ ...base, consentProof: 'origin' });
+    expect(lastAttempt()[5]).toBe('origin');
+    stubCounts(0, 0, 0);
+    await checkMcpWrite({ ...base, consentProof: 'browser' });
+    expect(lastAttempt()[5]).toBe('browser');
+    stubCounts(0, 0, 0);
+    await checkMcpWrite(base);
+    expect(lastAttempt()[5]).toBeNull();
+    expect(lastAttempt()).toHaveLength(6);
+    // Первые пять — как были: ключ клиента, инструмент, отпечаток телефона, исход, отпечаток предмета.
+    expect(lastAttempt()[1]).toBe('create_lead');
+    expect(JSON.stringify(lastAttempt())).not.toContain('9001112233');
+  });
+
+  it('миграция 1537: необязательная колонка, идемпотентна, откат назван, ПД не заводит', () => {
+    const sql = readFileSync(join(process.cwd(), 'migrations/1537_mcp_write_attempts_consent_proof.sql'), 'utf-8');
+    const stmts = sql.split('\n').filter((l) => !l.trim().startsWith('--') && l.trim() !== '').join(' ');
+    expect(stmts).toBe('ALTER TABLE mcp_write_attempts ADD COLUMN IF NOT EXISTS consent_proof VARCHAR(16);');
+    expect(sql).toContain('ALTER TABLE mcp_write_attempts DROP COLUMN IF EXISTS consent_proof;');
+    expect(stmts).not.toMatch(/NOT NULL|DEFAULT/);
+  });
+});
+
 describe('всплеск — оператору, один раз', () => {
   it('первый отказ по окну — сигнал; следующий — тишина', () => {
     const c = (a: number, b = a) => ({ by_client_window: a, by_client_day: b, by_phone_day: 0, phone_quarantined_recent: 0 });

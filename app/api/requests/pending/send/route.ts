@@ -9,12 +9,16 @@
  * AUTH: публичный (префикс /api/requests в реестре); доступ — по токену и
  * с Origin сайта (fromVedarPage, ревью #3418) — барьер, не доказательство.
  * Третий исход (§4.0): база не ответила — 503 и «заявка ещё ждёт».
+ *
+ * Отправка принимается, только если страницу открывали (`/api/requests/pending`
+ * отметил `opened_at`) не меньше PENDING_MIN_OPEN_SECONDS назад: иначе 425 или
+ * 409 без изменения заявки. Это замедление, а не доказательство человека.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp, getTrustedClientIpOrNull } from '@/lib/rate-limit';
-import { fromVedarPage } from '@/lib/mcp/pending-request';
-import { sendPendingRequest, PENDING_GONE_TEXT, PENDING_PLAN_CHANGED_TEXT, PENDING_FAILED_TEXT } from '@/lib/mcp/pending-confirm';
+import { fromVedarPage, consentProof } from '@/lib/mcp/pending-request';
+import { sendPendingRequest, PENDING_GONE_TEXT, PENDING_PLAN_CHANGED_TEXT, PENDING_FAILED_TEXT, PENDING_TOO_EARLY_TEXT, PENDING_NOT_OPENED_TEXT } from '@/lib/mcp/pending-confirm';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,9 +48,16 @@ export async function POST(req: NextRequest) {
   if (parsed.data.pd_consent !== true) {
     return NextResponse.json({ success: false, error: 'Нужно согласие на обработку и передачу персональных данных' }, { status: 400 });
   }
-  const out = await sendPendingRequest(parsed.data.token, { ip, consentIp: getTrustedClientIpOrNull(req.headers), userAgent: req.headers.get('user-agent') ?? '' });
+  const out = await sendPendingRequest(parsed.data.token, { ip, consentIp: getTrustedClientIpOrNull(req.headers), userAgent: req.headers.get('user-agent') ?? '', proof: consentProof(req.headers) });
   if (out.kind === 'failed') return NextResponse.json({ success: false, error: PENDING_FAILED_TEXT }, { status: 503 });
   if (out.kind === 'gone') return NextResponse.json({ success: false, error: PENDING_GONE_TEXT }, { status: 410 });
+  // Рано (PR-1 разведки PT 02.12): 425 — заявка цела, повтор через пару секунд
+  // сработает; 409 — страницу не открывали, нужна ссылка заново.
+  if (out.kind === 'not_ready') {
+    return out.reason === 'too_early'
+      ? NextResponse.json({ success: false, error: PENDING_TOO_EARLY_TEXT }, { status: 425 })
+      : NextResponse.json({ success: false, error: PENDING_NOT_OPENED_TEXT }, { status: 409 });
+  }
   if (out.kind === 'plan_changed') return NextResponse.json({ success: false, error: PENDING_PLAN_CHANGED_TEXT }, { status: 409 });
   if (out.kind === 'retry') return NextResponse.json({ success: false, error: out.text }, { status: 503 });
   return NextResponse.json({ success: true, data: { created: out.created, text: out.text } });

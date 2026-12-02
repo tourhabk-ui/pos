@@ -101,6 +101,7 @@ export function ConfirmClient() {
       const j = await r.json().catch(() => null) as { success?: boolean; error?: string; data?: { created?: boolean; text?: string } } | null;
       if (r.ok && j?.success && j.data?.text) setResult({ ok: j.data.created === true, text: j.data.text });
       else if (r.status === 503) setSendError(j?.error ?? 'Не удалось отправить заявку — она ещё ждёт. Нажмите «Отправить» через минуту.');
+      else if (r.status === 425 || r.status === 409) setSendError(j?.error ?? 'Заявка ещё не отправлена. Подождите пару секунд и нажмите «Отправить» ещё раз.');
       else setResult({ ok: false, text: j?.error ?? 'Не удалось отправить заявку, попробуйте через минуту.' });
     } catch {
       setSendError('Нет связи с Ведаром — заявка не отправлена. Проверьте интернет и нажмите ещё раз.');

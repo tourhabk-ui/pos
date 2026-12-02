@@ -22,7 +22,7 @@ vi.mock('@/app/api/mcp/route', () => ({
   planRevisionOf: (...a: unknown[]) => h.planRevisionOf(...a),
 }));
 
-import { createPendingRequest, readPendingRequest, claimPendingRequest, maskedPhone, confirmPageUrl, fromVedarPage } from '@/lib/mcp/pending-request';
+import { createPendingRequest, readPendingRequest, claimPendingRequest, maskedPhone, confirmPageUrl, fromVedarPage, consentProof, PENDING_MIN_OPEN_SECONDS } from '@/lib/mcp/pending-request';
 import { sendPendingRequest, consentPurposesForTool } from '@/lib/mcp/pending-confirm';
 import { POST as readRoute } from '@/app/api/requests/pending/route';
 import { POST as sendRoute } from '@/app/api/requests/pending/send/route';
@@ -72,8 +72,39 @@ describe('хранилище отложенных заявок', () => {
     const sql = String(h.query.mock.calls[0]![0]);
     expect(sql).toMatch(/SET sent_at = NOW\(\), args = '\{\}'::jsonb/);
     expect(sql).toMatch(/sent_at IS NULL AND expires_at > NOW\(\)/);
-    h.query.mockResolvedValueOnce({ rows: [] });
+    // Нет строки: вторая выборка отличает «нет/отправлена/просрочена» от «рано».
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
     expect(await claimPendingRequest(TOKEN)).toEqual({ kind: 'gone' });
+  });
+
+  it('забрать заявку можно только открытую и не раньше PENDING_MIN_OPEN_SECONDS (PR-1 разведки PT 02.12)', async () => {
+    expect(PENDING_MIN_OPEN_SECONDS).toBe(3);
+    h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_lead', args: {}, plan_revision: null, via: 'mcp' }] });
+    await claimPendingRequest(TOKEN);
+    const [sql, params] = h.query.mock.calls[0]! as [string, unknown[]];
+    // Условие — в самом забирающем запросе (атомарно, гонки «проверил — забрал» нет);
+    // NULL opened_at (не открывали) условие не проходит. Дверь изменения его обходит.
+    expect(sql).toMatch(/AND \(\$2::boolean OR opened_at <= NOW\(\) - \(\$4::int \* INTERVAL '1 second'\)\)/);
+    expect(params).toEqual([createHash('sha256').update(TOKEN).digest('hex'), false, 'change_request', 3]);
+  });
+
+  it('не забрана: не открывали — not_opened, открыли только что — too_early; ничего не стёрто', async () => {
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened: false, early: false }] });
+    expect(await claimPendingRequest(TOKEN)).toEqual({ kind: 'not_ready', reason: 'not_opened' });
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened: true, early: true }] });
+    expect(await claimPendingRequest(TOKEN)).toEqual({ kind: 'not_ready', reason: 'too_early' });
+    // Вторая выборка только читает.
+    expect(h.query.mock.calls.every((c) => !/UPDATE|DELETE/.test(String(c[0])) || /WITH old AS/.test(String(c[0])))).toBe(true);
+    // Сбой второй выборки — «не смог», не «рано» и не «нет».
+    h.query.mockResolvedValueOnce({ rows: [] }).mockRejectedValueOnce(new Error('down'));
+    expect(await claimPendingRequest(TOKEN)).toEqual({ kind: 'failed' });
+  });
+
+  it('дверь изменения заявки открытия не требует и второй выборки не делает', async () => {
+    h.query.mockResolvedValueOnce({ rows: [] });
+    expect(await claimPendingRequest(TOKEN, 'change')).toEqual({ kind: 'gone' });
+    expect(h.query).toHaveBeenCalledTimes(1);
+    expect(h.query.mock.calls[0]![1]).toEqual([createHash('sha256').update(TOKEN).digest('hex'), true, 'change_request', 3]);
   });
 
   it('прочитать: отправленная — без данных, просроченная — «истекла», сбой — «не прочиталась»', async () => {
@@ -98,12 +129,12 @@ describe('отправка человеком', () => {
   it('уходит тем же исполнителем с согласием человека, не агента; вход заявки — откуда пришла', async () => {
     claimed({ tour: '36', date: '2099-11-09', participants: 2, name: 'Тест', phone: '+70000000000' }, null, 'a2a');
     h.runPublicTool.mockResolvedValue({ kind: 'ok', text: BOOKED, handoffUrl: null });
-    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: 'Mozilla' });
+    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: 'Mozilla', proof: 'browser' as const });
     expect(out).toMatchObject({ kind: 'sent', created: true });
     expect(h.runPublicTool).toHaveBeenCalledWith(expect.objectContaining({
       toolName: 'create_booking_request',
       rawArguments: expect.objectContaining({ consent: true, tour: '36' }),
-      sentByHuman: { ip: '10.1.1.1' },
+      sentByHuman: { ip: '10.1.1.1', proof: 'browser' },
       via: 'a2a',
     }));
   });
@@ -111,7 +142,7 @@ describe('отправка человеком', () => {
   it('план поправили после черновика — отправки нет', async () => {
     claimed({ tour: '36', plan_id: 'p-1', name: 'Тест', phone: '+70000000000' }, 'r1');
     h.planRevisionOf.mockResolvedValue('r2');
-    expect(await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' })).toEqual({ kind: 'plan_changed' });
+    expect(await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const })).toEqual({ kind: 'plan_changed' });
     expect(h.runPublicTool).not.toHaveBeenCalled();
   });
 
@@ -119,7 +150,7 @@ describe('отправка человеком', () => {
     claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
     h.runPublicTool.mockResolvedValue({ kind: 'rate_limited', text: 'Слишком много заявок' });
     h.query.mockResolvedValueOnce({ rowCount: 1, rows: [] });
-    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' });
+    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
     expect(out).toMatchObject({ kind: 'retry' });
     const release = h.query.mock.calls.at(-1)!;
     expect(String(release[0])).toMatch(/SET sent_at = NULL, args = \$2::jsonb/);
@@ -132,13 +163,13 @@ describe('отправка человеком', () => {
     );
     claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
     h.runPublicTool.mockResolvedValue({ kind: 'refused', text: 'Тура с таким номером нет в каталоге.' });
-    const refused = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' });
+    const refused = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
     expect(refused).toMatchObject({ kind: 'sent', created: false });
     expect(sentSteps()).toHaveLength(0);
 
     claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
     h.runPublicTool.mockResolvedValue({ kind: 'ok', text: BOOKED, handoffUrl: null });
-    const ok = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' });
+    const ok = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
     expect(ok).toMatchObject({ kind: 'sent', created: true });
     expect(sentSteps()).toHaveLength(1);
   });
@@ -146,7 +177,7 @@ describe('отправка человеком', () => {
   it('сбой исполнителя — заявка в ожидание НЕ возвращается: дошла ли запись, неизвестно', async () => {
     claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
     h.runPublicTool.mockResolvedValue({ kind: 'failed', text: 'Инструмент сейчас не смог получить данные' });
-    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' });
+    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
     expect(out).toMatchObject({ kind: 'sent', created: false });
     expect(h.query.mock.calls.some((c) => /SET sent_at = NULL/.test(String(c[0])))).toBe(false);
   });
@@ -154,14 +185,14 @@ describe('отправка человеком', () => {
   it('адрес согласия — какой прислал прокси; не прислал — null, без выдуманного 127.0.0.1', async () => {
     claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
     h.runPublicTool.mockResolvedValue({ kind: 'ok', text: BOOKED, handoffUrl: null });
-    await sendPendingRequest(TOKEN, { ip: '127.0.0.1', consentIp: null, userAgent: '' });
-    expect(h.runPublicTool).toHaveBeenCalledWith(expect.objectContaining({ sentByHuman: { ip: null } }));
+    await sendPendingRequest(TOKEN, { ip: '127.0.0.1', consentIp: null, userAgent: '', proof: 'browser' as const });
+    expect(h.runPublicTool).toHaveBeenCalledWith(expect.objectContaining({ sentByHuman: { ip: null, proof: 'browser' } }));
   });
 
   it('исполнитель упал после того, как заявка забрана, — «не могу подтвердить», а не «отправлено»', async () => {
     claimed({ tour: '36', name: 'Тест', phone: '+70000000000' });
     h.runPublicTool.mockRejectedValue(new Error('pool'));
-    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '' });
+    const out = await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' as const });
     expect(out).toMatchObject({ kind: 'sent', created: false });
     expect(out.kind === 'sent' && out.text).toMatch(/Не могу подтвердить/);
   });
@@ -233,10 +264,68 @@ describe('роуты страницы', () => {
   });
 
   it('отправить: второй раз — 410; сбой базы — 503', async () => {
-    h.query.mockResolvedValueOnce({ rows: [] });
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
     expect((await sendRoute(post({ token: TOKEN, pd_consent: true }))).status).toBe(410);
     h.query.mockRejectedValueOnce(new Error('down'));
     expect((await sendRoute(post({ token: TOKEN, pd_consent: true }))).status).toBe(503);
+  });
+});
+
+describe('отправка раньше времени (PR-1 разведки PT 02.12, дыра 1)', () => {
+  const notReady = (opened: boolean, early: boolean) =>
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened, early }] });
+
+  it('страницу открыли только что — 425, исполнитель не вызван, текст зовёт подождать', async () => {
+    notReady(true, true);
+    const res = await sendRoute(post({ token: TOKEN, pd_consent: true }));
+    expect(res.status).toBe(425);
+    expect((await res.json()).error).toMatch(/подождите 3 секунды/);
+    expect(h.runPublicTool).not.toHaveBeenCalled();
+  });
+
+  it('страницу не открывали — 409, исполнитель не вызван, текст зовёт открыть ссылку заново', async () => {
+    notReady(false, false);
+    const res = await sendRoute(post({ token: TOKEN, pd_consent: true }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/Откройте ссылку/);
+    expect(h.runPublicTool).not.toHaveBeenCalled();
+  });
+
+  it('рано — заявка не отпускается и не стирается: ни одного UPDATE/DELETE помимо отказавшего забора', async () => {
+    notReady(true, true);
+    await sendRoute(post({ token: TOKEN, pd_consent: true }));
+    const writes = h.query.mock.calls.filter((c) => /UPDATE mcp_pending_requests|DELETE FROM mcp_pending_requests/.test(String(c[0])));
+    expect(writes).toHaveLength(1);
+    expect(String(writes[0]![0])).toMatch(/WITH old AS/);
+  });
+
+  it('исход not_ready не доходит до записи: sendPendingRequest возвращает причину', async () => {
+    notReady(true, true);
+    expect(await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' }))
+      .toEqual({ kind: 'not_ready', reason: 'too_early' });
+    expect(h.runPublicTool).not.toHaveBeenCalled();
+  });
+
+  it('сила доказательства: browser — только same-origin и обычный режим; одного Origin — origin', () => {
+    const hd = (o: Record<string, string>) => new Headers(o);
+    expect(consentProof(hd({ origin: 'https://vedarai.ru', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' }))).toBe('browser');
+    expect(consentProof(hd({ origin: 'https://vedarai.ru', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'same-origin' }))).toBe('browser');
+    // Подставлен один заголовок Origin (скрипт) или старый браузер без Fetch Metadata.
+    expect(consentProof(hd({ origin: 'https://vedarai.ru' }))).toBe('origin');
+    expect(consentProof(hd({ origin: 'https://vedarai.ru', 'sec-fetch-site': 'same-origin' }))).toBe('origin');
+    expect(consentProof(hd({ origin: 'https://vedarai.ru', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate' }))).toBe('origin');
+    expect(consentProof(hd({}))).toBe('origin');
+  });
+
+  it('роут передаёт исполнителю силу доказательства из заголовков запроса', async () => {
+    const claimedRow = { rows: [{ tool: 'create_booking_request', args: { tour: '36', date: '2099-11-09', participants: 2, name: 'Тест', phone: '+70000000000' }, plan_revision: null, via: 'mcp' }] };
+    h.runPublicTool.mockResolvedValue({ kind: 'ok', text: BOOKED, handoffUrl: null });
+    h.query.mockResolvedValueOnce(claimedRow);
+    await sendRoute(post({ token: TOKEN, pd_consent: true }, { ...PAGE, 'sec-fetch-mode': 'cors' }));
+    expect(h.runPublicTool).toHaveBeenLastCalledWith(expect.objectContaining({ sentByHuman: expect.objectContaining({ proof: 'browser' }) }));
+    h.query.mockResolvedValueOnce(claimedRow);
+    await sendRoute(post({ token: TOKEN, pd_consent: true }, { origin: 'https://vedarai.ru' }));
+    expect(h.runPublicTool).toHaveBeenLastCalledWith(expect.objectContaining({ sentByHuman: expect.objectContaining({ proof: 'origin' }) }));
   });
 });
 
@@ -282,6 +371,34 @@ describe('страница /confirm', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /Отправить/ }));
     await screen.findByText(/ещё ждёт/);
+    expect(screen.queryByText('Заявка не отправлена')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Отправить/ }));
+    await waitFor(() => expect(screen.getByText('Заявка отправлена')).toBeTruthy());
+    vi.unstubAllGlobals();
+  });
+
+  it('«рано» (425) и «не открывали» (409) — не итог: форма остаётся, повторить можно', async () => {
+    window.location.hash = `#${TOKEN}`;
+    const answers = [
+      new Response(JSON.stringify({ success: false, error: 'Заявка ещё не отправлена: страница открылась только что.' }), { status: 425 }),
+      new Response(JSON.stringify({ success: false, error: 'Откройте ссылку из сообщения помощника заново' }), { status: 409 }),
+      new Response(JSON.stringify({ success: true, data: { created: true, text: 'Заявка создана.' } })),
+    ];
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/requests/pending') {
+        return new Response(JSON.stringify({ success: true, data: { state: 'pending', draft: 'Черновик', name: 'Тест', phone: '+7 *** ***-45-67', consent_purposes: ['operator'], expires_at: new Date().toISOString() } }));
+      }
+      return answers.shift()!;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ConfirmClient />);
+    await screen.findByText('Черновик');
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Отправить/ }));
+    await screen.findByText(/страница открылась только что/);
+    expect(screen.queryByText('Заявка не отправлена')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Отправить/ }));
+    await screen.findByText(/Откройте ссылку/);
     expect(screen.queryByText('Заявка не отправлена')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Отправить/ }));
     await waitFor(() => expect(screen.getByText('Заявка отправлена')).toBeTruthy());
