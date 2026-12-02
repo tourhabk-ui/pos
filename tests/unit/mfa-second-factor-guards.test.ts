@@ -130,8 +130,16 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
-/** Дать запросам дойти до ворот: у роута до них несколько ожиданий. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
+/**
+ * Залп встал у ворот: дождаться, пока до них дойдут ровно столько запросов,
+ * сколько мест, и дать время лишним — если счёт их пропускает, они успеют
+ * дойти, и сцена их увидит. Ожидание по условию, а не по часам: на медленной
+ * машине запросы доходят до ворот дольше.
+ */
+async function volleyAtGate(reached: () => number): Promise<void> {
+  await vi.waitFor(() => expect(reached()).toBeGreaterThanOrEqual(MFA_ATTEMPTS_PER_ACCOUNT), { timeout: 5000, interval: 5 });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+}
 
 /** Запросов в залпе — заведомо больше предела. */
 const VOLLEY = MFA_ATTEMPTS_PER_ACCOUNT * 3;
@@ -372,7 +380,7 @@ describe('/api/auth/mfa/enable', () => {
       const held = gate();
       mocks.passwordGate.mockImplementation(() => held.wait);
       const volley = Array.from({ length: VOLLEY }, (_, i) => enable({ secret: FRESH, password: `test-guess-${i}` }));
-      await settle();
+      await volleyAtGate(() => mocks.passwordGate.mock.calls.length);
       // Ни одна сверка ещё не кончилась, а мест уже нет.
       expect(mocks.passwordGate).toHaveBeenCalledTimes(MFA_ATTEMPTS_PER_ACCOUNT);
       held.open();
@@ -765,7 +773,7 @@ describe('/api/auth/mfa/login-verify — неверные коды считаю�
       return realImpl(sql, params);
     });
     const volley = Array.from({ length: VOLLEY }, () => loginVerify(wrongCode(PREVIOUS)));
-    await settle();
+    await volleyAtGate(() => reads);
     // Ни один ключ ещё не прочитан, ни одна ошибка не записана — а мест уже нет.
     expect(reads).toBe(MFA_ATTEMPTS_PER_ACCOUNT);
     held.open();

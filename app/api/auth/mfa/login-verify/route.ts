@@ -12,10 +12,9 @@ import { UsersRow } from '@/lib/types/db-rows';
 export const dynamic = 'force-dynamic';
 
 // 5 попыток в минуту на IP — тот же бюджет, что у /api/auth/mfa/verify.
+// Счёт неверных кодов на аккаунт — mfaLoginAttempts (lib/auth/mfa-attempts):
+// адреса перебирающий меняет, аккаунт — нет.
 const mfaLoginLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
-// И счёт неверных кодов на аккаунт: адреса перебирающий меняет, аккаунт —
-// нет (lib/auth/mfa-attempts, проверка пишущих маршрутов 02.12). У входа
-// счёт свой: вор сессии, перебирая код в смене ключа, вход хозяину не запрёт.
 
 const BodySchema = z.object({
   mfaPendingToken: z.string().min(1, 'Токен подтверждения отсутствует'),
