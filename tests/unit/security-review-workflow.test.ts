@@ -812,6 +812,7 @@ describe('платное ревью — только где ошибка сто�
       'partner-sites', 'seo', 'facts', 'text', 'ui', 'utils', 'zh', 'share.ts', 'text-links.ts', 'theme.ts',
     ],
     'снимки и видео': ['images', 'media'],
+    'кэш публичных статичных дополнений карточек (без ПД, входа и оплаты)': ['cache'],
     'журналы, переписи, качество кода': [
       'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'server-errors', 'stats',
     ],
