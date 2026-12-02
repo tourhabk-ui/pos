@@ -109,7 +109,9 @@ describe('подпись следует за данными, а не за име
   it('условие атрибуции не упоминает wikimedia', () => {
     // С 04.10 условие живёт в photoAttributionOf; авторы кадров галереи —
     // отдельно, по кадру (photoCreditsOf).
-    expect(API).toContain('photoAttribution: photoAttributionOf(r)');
+    // С 02.12 к подписи главного кадра добавляется ссылка на ленту автора
+    // (lib/places/photo-feed-links); условие подписи — по-прежнему photoAttributionOf.
+    expect(API).toContain('photoAttribution: attributionWithFeed(photoAttributionOf(r), feedSlugs)');
     const at = API.indexOf('export function photoAttributionOf');
     expect(at).toBeGreaterThan(-1);
     const fn = API.slice(at, API.indexOf('\n}\n', at));
