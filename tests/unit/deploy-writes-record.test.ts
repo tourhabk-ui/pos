@@ -420,6 +420,46 @@ describe('сверка читает исход самой сборки, а не 
     expect(r.out).not.toMatch(/::error::За \d+с прод ни разу/);
   });
 
+  // Ревью Bugbot #4053: чаще всего при упавшей сборке сайт отдаёт образ
+  // ПРЕДЫДУЩЕГО коммита, собранный после нашего пуша, — ветка «не смогли
+  // подтвердить», зелёная. Исход сборки перечитывается и там.
+  it('сайт отдаёт образ предыдущего коммита (ветка «не смогли подтвердить»), а сборка упала за время ожидания — красный, причина названа', () => {
+    const r = runStep(verify, env(NEED + 1800), {
+      'app.json': app(C1), 'served.json': served('unknown', NEED + 1500),
+      'deploys.seq': 'deploys-building\ndeploys-failure\n',
+      'deploys-building.json': list(['building', 'dep-7', C1]),
+      'deploys-failure.json': list(['failure', 'dep-7', C1]),
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`::error::Сборка ${C1.slice(0, 7)} на Timeweb упала (выкат dep-7, статус failure)`);
+    expect(r.out).not.toMatch(/::warning::НЕ СМОГЛИ ПОДТВЕРДИТЬ/);
+    expect(r.outputs.deployed_sha).toBeUndefined();
+  });
+
+  it('сайт уже отдаёт наш код — последнее слово за ним, даже если в списке позже значится упавшая сборка', () => {
+    // Наш коммит на проде (сайт назвал потомка) — выкат состоялся. Упавшая
+    // запись в списке (повторный заказ того же коммита) этого не отменяет.
+    const r = runStep(verify, env(NEED + 900), {
+      'app.json': app(C1), 'served.json': served(C2.slice(0, 12), NEED + 1000),
+      'deploys.seq': 'deploys-building\ndeploys-failure\n',
+      'deploys-building.json': list(['building', 'dep-8', C1]),
+      'deploys-failure.json': list(['failure', 'dep-8', C1]),
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).not.toMatch(/на Timeweb упала/);
+    expect(r.outputs.deployed_sha).toBe(C2);
+  });
+
+  it('та же ветка, сборка ещё идёт — как раньше: «не смогли подтвердить», зелёный, записи нет', () => {
+    const r = runStep(verify, env(NEED + 1800), {
+      'app.json': app(C1), 'served.json': served('unknown', NEED + 1500),
+      'deploys.json': list(['building', 'dep-7', C1]),
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/::warning::НЕ СМОГЛИ ПОДТВЕРДИТЬ/);
+    expect(r.outputs.deployed_sha).toBe('');
+  });
+
   it('список выкатов не прочитан — «не прочитан», судит сайт, как раньше', () => {
     const r = runStep(verify, env(NEED + 900), {
       'app.json': app(C1), 'served.json': served(C2.slice(0, 12), NEED + 1000),
