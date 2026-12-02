@@ -237,6 +237,8 @@ export function safeJSON<T>(text: string, fallback: T, label: string): T {
  * Чужой текст заявки (комментарий, пожелания) в промпт — блок данных, не
  * инструкции. Сначала redactPII (152-ФЗ), потом штатный wrapUntrusted.
  * Пустое поле остаётся подписью без пустого блока: модели нечего читать.
+ * Имя, телефон и почта сюда не входят: в модель они не передаются, имя
+ * подставляется локально в `{name}` после ответа.
  */
 export function wrapLeadField(source: string, value: string | null | undefined, empty: string): string {
   const text = redactPII(value);
