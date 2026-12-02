@@ -18,7 +18,7 @@
  * План живёт локально (anonymous-first): подготовка не требует регистрации.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft, Check, Compass, Info,
@@ -30,7 +30,7 @@ import {
 import {
   PREP_DOMAINS, type BriefingLink, type PrepAnswers, type PrepItem, type PrepState,
 } from '@/lib/preparation/types';
-import { loadPreparationPlan, parseBriefingLink, savePreparationPlan } from '@/lib/preparation/storage';
+import { keepLinkInPlan, loadPreparationPlan, parseBriefingLink, savePreparationPlan } from '@/lib/preparation/storage';
 import { loadFieldPack, verifyFieldPack, type PackAssetState } from '@/lib/offline/field-pack';
 import { buildShareRequest } from '@/lib/preparation/briefing-request';
 import { formatBriefingMoment } from '@/lib/preparation/briefing';
@@ -123,9 +123,22 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
   const [shareLink, setShareLink] = useState<BriefingLink | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  /** Маршрут, который экран показывает сейчас: ответ сервера сверяется с ним. */
+  const currentRoute = useRef(routeId);
+  useEffect(() => { currentRoute.current = routeId; }, [routeId]);
+  /** Номер последнего запроса ссылки: «создаём…» снимает только он. */
+  const shareSeq = useRef(0);
 
   // План — из локального хранилища: подготовка переживает перезагрузку.
   useEffect(() => {
+    // Строка ссылки, ошибка и введённое время — от прежнего маршрута, если
+    // экран сменился без перемонтажа: здесь им не место.
+    setCopied(false);
+    setShareError(null);
+    setReturnBy('');
+    // Запрос прежнего маршрута, если он ещё идёт, кнопку этого не держит.
+    shareSeq.current += 1;
+    setSharing(false);
     const plan = loadPreparationPlan(routeId);
     if (plan) {
       setAnswers(plan.answers);
@@ -227,6 +240,7 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
    */
   const shareBriefing = useCallback(async () => {
     if (sharing) return;
+    const seq = ++shareSeq.current;
     setSharing(true);
     setShareError(null);
     try {
@@ -277,6 +291,13 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
         setShareError(unreadable);
         return;
       }
+      if (currentRoute.current !== routeId) {
+        // Пока шёл запрос, экран сменил маршрут. Ссылка принадлежит прежнему:
+        // она пишется в его план и там будет видна, а этот экран её не
+        // показывает (ревью Bugbot, 02.12).
+        keepLinkInPlan(routeId, link);
+        return;
+      }
       setShareLink(link);
       // Отметка «сделано» ставится по факту созданной ссылки, а не по клику.
       // Ссылка пишется в план тем же действием: после перезагрузки пункт уже
@@ -294,7 +315,7 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
       console.error('[prepare] создание ссылки-брифинга упало:', err);
       setShareError('Не получилось создать ссылку — попробуйте ещё раз');
     } finally {
-      setSharing(false);
+      if (shareSeq.current === seq) setSharing(false);
     }
   }, [sharing, title, passport, returnBy, answers, packStates, domains, actions, routeId, persist]);
 

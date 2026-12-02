@@ -59,6 +59,23 @@ export function loadPreparationPlan(routeId: string): PreparationPlan | null {
   }
 }
 
+/**
+ * Записать созданную ссылку в план маршрута, не трогая экран: «брифинг
+ * отправлен» отмечается вместе с ней. Нужна, когда ответ сервера пришёл уже
+ * после того, как экран ушёл к другому маршруту.
+ */
+export function keepLinkInPlan(routeId: string, link: BriefingLink): void {
+  const stored = loadPreparationPlan(routeId);
+  savePreparationPlan({
+    routeId,
+    routeVersion: stored?.routeVersion ?? 1,
+    answers: stored?.answers ?? {},
+    userStates: { ...(stored?.userStates ?? {}), return_plan: 'ready' },
+    updatedAt: Date.now(),
+    briefing: link,
+  });
+}
+
 export function savePreparationPlan(plan: PreparationPlan): void {
   try {
     localStorage.setItem(keyFor(plan.routeId), JSON.stringify(plan));

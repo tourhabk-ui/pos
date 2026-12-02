@@ -360,6 +360,94 @@ describe('экран подготовки: ссылка переживает п�
     expect(first.briefing?.path).toBe(LINK_PATH);
   });
 
+  it('смена маршрута без перемонтажа сбрасывает и строку «скопирована», и ошибку, и введённое время', async () => {
+    const OTHER = '99999999-8888-4777-8666-555555555555';
+    const OTHER_LINK = '/briefing/bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+    // У другого маршрута своя живая ссылка — её блок будет на экране.
+    localStorage.setItem(`trip_prep_${OTHER}`, JSON.stringify({
+      routeId: OTHER, routeVersion: 3, answers: {}, userStates: { return_plan: 'ready' }, updatedAt: NOW.getTime(),
+      briefing: { path: OTHER_LINK, expiresAt: '2026-09-20T06:00:00.000Z' },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const path = String(input);
+      if (path === '/api/preparation/share') {
+        return new Response(JSON.stringify({ success: true, data: { path: LINK_PATH, expiresAt: '2026-09-16T06:00:00.000Z' } }), { status: 200 });
+      }
+      if (path === `/api/routes/${ROUTE_ID}` || path === `/api/routes/${OTHER}`) return routeAnswer();
+      throw new Error(`тест не ждал запроса: ${path}`);
+    }));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => undefined) } });
+    const view = render(<PrepareClient routeId={ROUTE_ID} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать ссылку' }));
+    await waitFor(() => expect(document.body.textContent).toContain('Ссылка скопирована — отправьте её контакту'));
+
+    view.rerender(<PrepareClient routeId={OTHER} />);
+    await waitFor(() => expect(document.body.textContent).toContain(OTHER_LINK));
+    // Ссылку этого маршрута никто не копировал — «скопирована» про неё не говорится.
+    expect(document.body.textContent).toContain('Ссылка готова — отправьте её контакту');
+    expect(document.body.textContent).not.toContain('Ссылка скопирована');
+
+    // Ошибка и введённое время тоже остаются у своего маршрута.
+    view.rerender(<PrepareClient routeId={ROUTE_ID} />);
+    cleanup();
+    localStorage.removeItem(`trip_prep_${ROUTE_ID}`);
+    const second = render(<PrepareClient routeId={ROUTE_ID} />);
+    const input = await waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('input[type="datetime-local"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    input.type = 'text';
+    fireEvent.change(input, { target: { value: 'завтра' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Создать ссылку' }));
+    await waitFor(() => expect(document.body.textContent).toContain(RETURN_TIME_UNREADABLE_TEXT));
+    // Человек исправил время, но ещё не нажал кнопку — и ушёл к другому маршруту.
+    input.type = 'datetime-local';
+    fireEvent.change(input, { target: { value: '2026-09-14T18:00' } });
+    expect(input.value).toBe('2026-09-14T18:00');
+    localStorage.removeItem(`trip_prep_${OTHER}`);
+    second.rerender(<PrepareClient routeId={OTHER} />);
+    await waitFor(() => expect(document.body.textContent).not.toContain(RETURN_TIME_UNREADABLE_TEXT));
+    const field = await waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('input[type="text"], input[type="datetime-local"]');
+      expect(el, 'поле «когда ждать обратно» на экране нового маршрута').not.toBeNull();
+      return el!;
+    });
+    expect(field.value).toBe('');
+  });
+
+  it('ответ сервера пришёл, когда экран уже у другого маршрута: ссылка пишется в план прежнего, а на экране нового её нет', async () => {
+    const OTHER = '99999999-8888-4777-8666-555555555555';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const path = String(input);
+      if (path === '/api/preparation/share') {
+        await gate;
+        return new Response(JSON.stringify({ success: true, data: { path: LINK_PATH, expiresAt: '2026-09-16T06:00:00.000Z' } }), { status: 200 });
+      }
+      if (path === `/api/routes/${ROUTE_ID}` || path === `/api/routes/${OTHER}`) return routeAnswer();
+      throw new Error(`тест не ждал запроса: ${path}`);
+    }));
+    const view = render(<PrepareClient routeId={ROUTE_ID} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать ссылку' }));
+    view.rerender(<PrepareClient routeId={OTHER} />);
+    await screen.findByRole('button', { name: 'Создать ссылку' });
+    release();
+    // Запрос прежнего маршрута завершился: его ссылка — в его плане.
+    await waitFor(() => {
+      const first = JSON.parse(localStorage.getItem(`trip_prep_${ROUTE_ID}`) ?? '{}') as { briefing?: { path?: string }; userStates?: Record<string, string> };
+      expect(first.briefing?.path).toBe(LINK_PATH);
+      expect(first.userStates?.return_plan).toBe('ready');
+    });
+    // А экран нового маршрута её не показывает и в свой план не пишет.
+    expect(document.body.textContent).not.toContain(LINK_PATH);
+    expect(screen.getByRole('button', { name: 'Создать ссылку' })).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Один день' }));
+    const saved = JSON.parse(localStorage.getItem(`trip_prep_${OTHER}`) ?? '{}') as { briefing?: unknown };
+    expect(saved.briefing ?? null).toBeNull();
+  });
+
   it('в хранилище устройства вместо ссылки что-то другое — блока нет: адрес на экран идёт только своего вида', async () => {
     const plan = (briefing: unknown) => localStorage.setItem(`trip_prep_${ROUTE_ID}`, JSON.stringify({
       routeId: ROUTE_ID, routeVersion: 3, answers: {}, userStates: { return_plan: 'ready' }, updatedAt: NOW.getTime(), briefing,
