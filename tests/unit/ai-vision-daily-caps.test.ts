@@ -25,11 +25,18 @@ const mocks = vi.hoisted(() => ({
   callVision: vi.fn(),
   requireAuth: vi.fn(),
   stopped: vi.fn(),
+  /** Ответ счёта, навязанный сценой; null — отвечает настоящий счёт. */
+  forcedSlot: null as null | 'ok' | 'site' | 'share' | 'sender',
 }));
 
 vi.mock('@/lib/ai/providers', () => ({ callVision: mocks.callVision }));
 vi.mock('@/lib/kuzmich/place-info-tool', () => ({ placeInfoForKuzmich: async () => null }));
 vi.mock('@/lib/auth/middleware', () => ({ requireAuth: mocks.requireAuth }));
+// Счёт настоящий; сцена «каждая дверь держит каждый отказ» навязывает ему ответ.
+vi.mock('@/lib/ai/vision-daily-cap', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/ai/vision-daily-cap')>();
+  return { ...real, takeVisionSlot: (sender: Parameters<typeof real.takeVisionSlot>[0]) => mocks.forcedSlot ?? real.takeVisionSlot(sender) };
+});
 vi.mock('@/lib/ai/daily-spend-gate', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/ai/daily-spend-gate')>();
   return { ...real, isDailyLlmBudgetStopped: mocks.stopped };
@@ -44,6 +51,7 @@ import {
 import { PHOTO_NOT_SEEN_LIMIT_NOTE, describeKuzmichPhoto } from '@/lib/kuzmich/photo-vision';
 import { DailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { MAX_IMAGE_BASE64_CHARS } from '@/lib/ai/anon-chat-guard';
+import { VISION_PEOPLE_DOORS, type VisionPeopleDoor } from '../helpers/vision-people-doors';
 
 function pngChunk(type: string, data: Buffer): Buffer {
   const len = Buffer.alloc(4);
@@ -90,6 +98,7 @@ async function sendRaw(userId: string | null, raw: string, headers: Record<strin
 const send = (userId: string | null, body: unknown = { image: IMAGE }) => sendRaw(userId, JSON.stringify(body));
 
 beforeEach(() => {
+  mocks.forcedSlot = null;
   resetVisionDailyCounters();
   mocks.callVision.mockReset().mockResolvedValue('На снимке вулкан.');
   mocks.requireAuth.mockReset();
@@ -358,4 +367,36 @@ describe('фото в чате Кузьмича — тот же счёт, что
     expect(takeVisionSlot('max:42')).toBe('ok');
     expect(takeVisionSlot('wa:42')).toBe('ok');
   });
+});
+
+/**
+ * Один вызов каждой двери человека. true — дверь отказала своим словами
+ * (429 у роута, честная пометка модели у фото Кузьмича). Тип требует сцену
+ * на каждую дверь общего списка: новая дверь без сцены не собирается.
+ */
+const DOOR_SCENES: Record<VisionPeopleDoor, () => Promise<boolean>> = {
+  'app/api/ai/vision/route.ts': async () => (await send('user-door')).status === 429,
+  'lib/kuzmich/photo-vision.ts': async () => (await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'user:door')) === PHOTO_NOT_SEEN_LIMIT_NOTE,
+};
+
+describe('каждая дверь человека держит каждый отказ счёта — судится вызовом', () => {
+  it('сцены — ровно на двери общего списка', () => {
+    expect(Object.keys(DOOR_SCENES).sort()).toEqual([...VISION_PEOPLE_DOORS].sort());
+  });
+
+  for (const door of VISION_PEOPLE_DOORS) {
+    for (const refusal of ['site', 'share', 'sender'] as const) {
+      it(`${door}: счёт ответил «${refusal}» — отказ словами, платного вызова нет`, async () => {
+        mocks.forcedSlot = refusal;
+        expect(await DOOR_SCENES[door]()).toBe(true);
+        expect(mocks.callVision).not.toHaveBeenCalled();
+      });
+    }
+
+    it(`${door}: счёт ответил «ok» — снимок рассматривается (сцена отличает пускающую дверь)`, async () => {
+      mocks.forcedSlot = 'ok';
+      expect(await DOOR_SCENES[door]()).toBe(false);
+      expect(mocks.callVision).toHaveBeenCalledTimes(1);
+    });
+  }
 });

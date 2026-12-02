@@ -36,8 +36,11 @@
  *    и переэкспорт звёздочкой — вызывающие: что из них зовут, по тексту не
  *    узнать. Имена зрения берутся из самого модуля провайдеров: его функция,
  *    которая зовёт зрение, — тоже дверь, под каким бы именем её ни выгрузили;
- *  - дверь человека судится разбором: место в счёте взято до платного вызова
- *    в той же функции, результат проверен, и в проверке есть выход;
+ *  - держит ли дверь человека отказ счёта, судит не перепись, а вызов:
+ *    tests/unit/ai-vision-daily-caps.test.ts зовёт каждую дверь общего списка
+ *    (tests/helpers/vision-people-doors.ts) при каждом отказе и требует, чтобы
+ *    платного вызова не было. Проверка по устройству кода не судила условие
+ *    (ревью безопасности #4058); перепись держит только связку списка и суда;
  *  - не видит перепись подключения по пути из переменной (`import(name)`),
  *    `require` под другим именем и вызова через `eval`: это сокрытие, а не
  *    ошибка автора;
@@ -55,15 +58,13 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import ts from 'typescript';
+import { VISION_PEOPLE_DOORS } from '../helpers/vision-people-doors';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
 
 /** Двери, через которые снимок шлёт человек: берут место в общем суточном счёте. */
-const PEOPLE_DOORS = [
-  'app/api/ai/vision/route.ts',
-  'lib/kuzmich/photo-vision.ts',
-] as const;
+const PEOPLE_DOORS = VISION_PEOPLE_DOORS;
 
 /** Остальные вызывающие — с причиной, почему счёт людей к ним не относится. */
 const OTHER_CALLERS: Record<string, string> = {
@@ -102,11 +103,12 @@ const SOURCE_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
  * Исходник проекта — файл с расширением исходника. Первая редакция читала
  * только `.ts` и `.tsx`, и `route.js` с вызовом зрения проходил мимо
  * переписи; следующая не знала `.mts` и `.cts`, которые запускает tsx
- * (ревью безопасности #4058). Тесты и описания типов (`.d.ts`, `.d.mts`) —
- * не исходник.
+ * (ревью безопасности #4058). Описания типов (`.d.ts`, `.d.mts`) — не
+ * исходник. Тесты отсекаются каталогом (SKIP_DIRS), а не именем: модуль
+ * `lib/ai/eyes.spec.ts` сборка соберёт как любой другой (ревью #4058).
  */
 function isSourceFile(name: string): boolean {
-  return SOURCE_EXT.test(name) && !/\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/.test(name) && !/\.d\.[cm]?ts$/.test(name);
+  return SOURCE_EXT.test(name) && !/\.d\.[cm]?ts$/.test(name);
 }
 
 /**
@@ -163,10 +165,12 @@ const TOP_DIRS = new Set(readdirSync(ROOT).filter((n) => n !== 'node_modules' &&
 function resolveSpecifier(file: string, spec: string): string | null {
   let path: string;
   if (spec.startsWith('@/')) path = spec.slice(2);
-  else if (spec.startsWith('.')) path = posix.normalize(posix.join(posix.dirname(file), spec));
+  else if (spec.startsWith('.')) path = posix.join(posix.dirname(file), spec);
   else if (TOP_DIRS.has(spec.split('/')[0] ?? '')) path = spec;
   else return null;
-  return path.replace(SOURCE_EXT, '').replace(/\/index$/, '');
+  // `..` и `.` сводятся в любой записи: `@/lib/ai/providers/../providers` —
+  // тот же модуль (ревью безопасности #4058).
+  return posix.normalize(path).replace(SOURCE_EXT, '').replace(/\/index$/, '');
 }
 
 /** Что файл берёт из модуля: названные имена или модуль целиком. */
@@ -356,28 +360,51 @@ function propertyName(p: ts.ObjectLiteralElementLike, consts: Consts): string | 
   return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name) ? name.text : null;
 }
 
-/** Строковые постоянные файла (`const T = 'image'`), где бы они ни стояли. */
-function fileConsts(file: ts.SourceFile): Consts {
-  const out = new Map<string, string>();
+/** Постоянные файла (`const T = 'image'`, `const meta = { … }`), где бы они ни стояли. */
+function fileConsts(file: ts.SourceFile): { consts: Consts; objs: Objects } {
+  const consts = new Map<string, string>();
+  const objs = new Map<string, ts.ObjectLiteralExpression>();
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const)) {
       for (const d of node.declarations) {
         if (!ts.isIdentifier(d.name) || !d.initializer) continue;
-        const value = stringValue(d.initializer, out);
-        if (value !== null) out.set(d.name.text, value);
+        let init: ts.Expression = d.initializer;
+        while (ts.isParenthesizedExpression(init) || ts.isAsExpression(init) || ts.isSatisfiesExpression(init)) init = init.expression;
+        if (ts.isObjectLiteralExpression(init)) { objs.set(d.name.text, init); continue; }
+        const value = stringValue(d.initializer, consts);
+        if (value !== null) consts.set(d.name.text, value);
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return out;
+  return { consts, objs };
+}
+
+/** Объекты-постоянные файла: `const meta = { type: 'image' }` — имя и литерал. */
+type Objects = ReadonlyMap<string, ts.ObjectLiteralExpression>;
+
+/**
+ * Поля объекта вместе с полями, пришедшими расширением постоянной того же
+ * файла (`{ ...meta, source }` при `const meta = { type: 'image' }`) — ревью
+ * безопасности #4058. Расширение не постоянной остаётся как есть.
+ */
+function ownAndSpreadProps(o: ts.ObjectLiteralExpression, objs: Objects, depth = 0): ts.ObjectLiteralElementLike[] {
+  return o.properties.flatMap((p) => {
+    if (ts.isSpreadAssignment(p) && ts.isIdentifier(p.expression) && depth < 5) {
+      const source = objs.get(p.expression.text);
+      if (source) return ownAndSpreadProps(source, objs, depth + 1);
+    }
+    return [p];
+  });
 }
 
 /** Объект — блок снимка в сообщении модели (Anthropic, OpenAI, AI SDK, Gemini)? */
-function isImageBlock(o: ts.ObjectLiteralExpression, consts: Consts): boolean {
-  const names = o.properties.map((p) => propertyName(p, consts));
+function isImageBlock(o: ts.ObjectLiteralExpression, consts: Consts, objs: Objects = new Map()): boolean {
+  const props = ownAndSpreadProps(o, objs);
+  const names = props.map((p) => propertyName(p, consts));
   if (names.some((n) => n !== null && INLINE_DATA_KEYS.has(n))) return true;
-  const typed = o.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyName(p, consts) === 'type');
+  const typed = props.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyName(p, consts) === 'type');
   // Сокращённая запись `{ type, source }` берёт значение постоянной `type` (ревью безопасности #4058).
   const kind = !typed ? null
     : ts.isShorthandPropertyAssignment(typed) ? consts.get(typed.name.text) ?? null
@@ -386,7 +413,7 @@ function isImageBlock(o: ts.ObjectLiteralExpression, consts: Consts): boolean {
   if (IMAGE_ONLY_TYPES.has(kind)) return true;
   if (kind !== 'image') return false;
   // Снимок рядом под своим ключом — или пришёл расширением: что в нём, по тексту не узнать.
-  return names.some((n) => n !== null && IMAGE_PAYLOAD_KEYS.has(n)) || o.properties.some(ts.isSpreadAssignment);
+  return names.some((n) => n !== null && IMAGE_PAYLOAD_KEYS.has(n)) || props.some(ts.isSpreadAssignment);
 }
 
 /** Род файла для разбора: разметка — как разметка, JS — как JS, модуль TS — как модуль. */
@@ -406,11 +433,11 @@ function scriptKind(fileName: string): ts.ScriptKind {
 function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
   if (!MAY_HOLD_IMAGE.test(src)) return false;
   const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, false, scriptKind(fileName));
-  const consts = fileConsts(file);
+  const { consts, objs } = fileConsts(file);
   let found = false;
   const visit = (node: ts.Node): void => {
     if (found) return;
-    if (ts.isObjectLiteralExpression(node) && isImageBlock(node, consts)) { found = true; return; }
+    if (ts.isObjectLiteralExpression(node) && isImageBlock(node, consts, objs)) { found = true; return; }
     if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node)
       || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) && IMAGE_JSON.test(node.text)) { found = true; return; }
     ts.forEachChild(node, visit);
@@ -422,59 +449,6 @@ function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
 /** Берёт ли файл общее правило фото Кузьмича. */
 const takesKuzmichPhotoSource = (src: string, file = 'app/x/route.ts'): boolean =>
   takesFromModule(file, src, 'lib/kuzmich/photo-vision', KUZMICH_PHOTO_NAMES);
-
-/** Имя вызываемого: `f(...)` и `obj.f(...)`. */
-function calleeName(call: ts.CallExpression): string | null {
-  const e = call.expression;
-  if (ts.isIdentifier(e)) return e.text;
-  if (ts.isPropertyAccessExpression(e)) return e.name.text;
-  return null;
-}
-
-/** Ближайшая функция, внутри которой стоит узел. */
-function enclosingFunction(node: ts.Node): ts.Node | undefined {
-  for (let up = node.parent; up; up = up.parent) if (ts.isFunctionLike(up)) return up;
-  return undefined;
-}
-
-/** Есть ли в ветке выход: `return` или `throw` (вложенные функции — не в счёт). */
-function exits(node: ts.Node): boolean {
-  if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
-  if (ts.isFunctionLike(node)) return false;
-  return ts.forEachChild(node, (c) => exits(c) || undefined) ?? false;
-}
-
-/**
- * Берёт ли дверь место в счёте ДО платного вызова — судит разбор, а не
- * подстрока: каждому вызову зрения в той же функции предшествуют взятие места
- * (`const x = takeVisionSlot(...)`) и проверка `if (...x...)` с выходом.
- * Подстрока проходила и для комментария, и для взятия с отброшенным
- * результатом, и для взятия после вызова (ревью безопасности #4058).
- */
-function takesSlotBeforeVision(src: string, fileName: string): boolean {
-  const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, scriptKind(fileName));
-  const slots: { name: string; end: number; fn: ts.Node | undefined }[] = [];
-  const visionCalls: ts.CallExpression[] = [];
-  const guards: ts.IfStatement[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const name = calleeName(node);
-      if (name === 'takeVisionSlot' && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) {
-        slots.push({ name: node.parent.name.text, end: node.end, fn: enclosingFunction(node) });
-      }
-      if (name !== null && VISION_NAMES.has(name)) visionCalls.push(node);
-    }
-    if (ts.isIfStatement(node) && exits(node.thenStatement)) guards.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  if (visionCalls.length === 0) return false;
-  const mentions = (node: ts.Node, name: string): boolean =>
-    (ts.isIdentifier(node) && node.text === name) || (ts.forEachChild(node, (c) => mentions(c, name) || undefined) ?? false);
-  // Проверка стоит между взятием места и вызовом — значит, и место взято до вызова.
-  return visionCalls.every((call) => slots.some((slot) => slot.fn === enclosingFunction(call)
-    && guards.some((g) => enclosingFunction(g) === slot.fn && g.getStart() >= slot.end && g.end <= call.getStart() && mentions(g.expression, slot.name))));
-}
 
 /** Все формы взятия имени из модуля — одним списком на оба модуля. */
 function takingForms(name: string, spec: string): string[] {
@@ -524,6 +498,10 @@ describe('как перепись читает исходник', () => {
     expect(takesVisionSource("import { callVision } from 'some-pkg/lib/ai/providers';")).toBe(false);
     expect(resolveSpecifier('app/x.ts', 'lib/ai/providers.ts')).toBe('lib/ai/providers');
     expect(resolveSpecifier('app/x.ts', 'react')).toBe(null);
+    // Точечные сегменты сводятся в любой записи.
+    expect(resolveSpecifier('app/x.ts', '@/lib/ai/providers/../providers')).toBe('lib/ai/providers');
+    expect(resolveSpecifier('app/x.ts', 'lib/ai/./providers')).toBe('lib/ai/providers');
+    expect(takesVisionSource("import { callVision } from '@/lib/ai/providers/../providers';")).toBe(true);
   });
 
   it('имена зрения берутся из самого модуля провайдеров: обёртка под другим именем — тоже вызов', () => {
@@ -540,35 +518,6 @@ describe('как перепись читает исходник', () => {
     ].join('\n'));
     // `quiet` выгружен только как `hushed`: импортируют его под этим именем.
     expect([...names].sort()).toEqual(['callVision', 'callVisionDetailed', 'hushed', 'lookAt', 'seeImage'].sort());
-  });
-
-  it('дверь человека: место взято до платного вызова, проверено и с выходом — иначе нет', () => {
-    const door = (body: string) => `import { callVision } from '@/lib/ai/providers';\nimport { takeVisionSlot } from '@/lib/ai/vision-daily-cap';\nexport async function POST(req) {\n${body}\n}`;
-    expect(takesSlotBeforeVision(door(
-      "const slot = takeVisionSlot('user:1');\nif (slot !== 'ok') { return deny(); }\nreturn callVision(img, mime, q);",
-    ), 'app/api/x/route.ts')).toBe(true);
-    for (const body of [
-      // Место в комментарии.
-      "// const slot = takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
-      // Результат отброшен.
-      "takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
-      // Результат отброшен, а проверяется посторонняя переменная с тем же именем.
-      "takeVisionSlot('user:1');\nconst slot = 'ok';\nif (slot !== 'ok') { return deny(); }\nreturn callVision(img, mime, q);",
-      // Взято, но не проверено.
-      "const slot = takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
-      // Проверено, но без выхода.
-      "const slot = takeVisionSlot('user:1');\nif (slot !== 'ok') { log(slot); }\nreturn callVision(img, mime, q);",
-      // Взято после платного вызова.
-      "const r = await callVision(img, mime, q);\nconst slot = takeVisionSlot('user:1');\nif (slot !== 'ok') { return deny(); }\nreturn r;",
-      // Проверка стоит до взятия места.
-      "if (slot !== 'ok') { return deny(); }\nconst slot = takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
-      // Проверка другого значения.
-      "const slot = takeVisionSlot('user:1');\nif (other !== 'ok') { return deny(); }\nreturn callVision(img, mime, q);",
-    ]) expect(takesSlotBeforeVision(door(body), 'app/api/x/route.ts'), body).toBe(false);
-    // Место, взятое в другой функции, — не место этого вызова.
-    expect(takesSlotBeforeVision(door(
-      "const ok = () => { const slot = takeVisionSlot('user:1'); if (slot !== 'ok') { return false; } return true; };\nreturn callVision(img, mime, q);",
-    ), 'app/api/x/route.ts')).toBe(false);
   });
 
   it('относительный путь — тот же модуль, что через @/', () => {
@@ -632,6 +581,9 @@ describe('как перепись читает исходник', () => {
       "const TYPE = 'type';\nconst body = { content: [{ [TYPE]: 'input_image', image_url: url }] };",
       // Снимок пришёл расширением.
       "const body = { content: [{ type: 'image', ...payload }] };",
+      // Тип пришёл расширением постоянной — и цепочкой постоянных.
+      "const meta = { type: 'image' };\nconst body = { content: [{ ...meta, source: { type: 'base64', data } }] };",
+      "const base = { type: 'image_url' as const };\nconst meta = { ...base };\nconst part = { ...meta, image_url: { url } };",
       // Сокращённая запись `type` с постоянной.
       "const type = 'image';\nconst body = { content: [{ type, source: { type: 'base64', data } }] };",
       // Блок файла OpenAI и OpenRouter, Gemini fileData; строкой JSON.
@@ -655,16 +607,18 @@ describe('как перепись читает исходник', () => {
       "let T = 'image';\nT = 'text';\nconst body = { content: [{ type: T, source }] };",
       // Расширение без типа снимка.
       "const item = { type: 'text', ...rest };",
+      // Расширение постоянной без типа снимка.
+      "const meta = { type: 'text' };\nconst body = { content: [{ ...meta, source }] };",
       // Сокращённая запись с постоянной другого значения.
       "const type = 'text';\nconst body = { content: [{ type, source }] };",
     ]) expect(sendsImageSource(src), src).toBe(false);
   });
 
   it('исходник любого рода, который собирает Next и запускает Node, — в переписи; тесты и описания типов — нет', () => {
-    for (const name of ['route.ts', 'route.tsx', 'route.js', 'Card.jsx', 'probe.mjs', 'worker.cjs', 'run.mts', 'job.cts']) {
+    for (const name of ['route.ts', 'route.tsx', 'route.js', 'Card.jsx', 'probe.mjs', 'worker.cjs', 'run.mts', 'job.cts', 'eyes.spec.ts', 'route.test.ts']) {
       expect(isSourceFile(name), name).toBe(true);
     }
-    for (const name of ['route.test.ts', 'Card.test.tsx', 'x.spec.js', 'x.spec.mjs', 'x.test.mts', 'types.d.ts', 'page.d.mts', 'README.md', 'data.json', 'probe.py']) {
+    for (const name of ['types.d.ts', 'page.d.mts', 'README.md', 'data.json', 'probe.py']) {
       expect(isSourceFile(name), name).toBe(false);
     }
     expect(resolveSpecifier('app/x/route.js', './helper.cjs')).toBe('app/x/helper');
@@ -685,6 +639,8 @@ describe('как перепись читает исходник', () => {
     for (const f of ['app/api/admin/channels/test/route.ts', 'app/api/admin/telegram/test/route.ts']) expect(all, f).toContain(f);
     expect(all.some((f) => f.startsWith('app/api/public/')), 'app/api/public').toBe(true);
     expect(all, '.mts').toContain('scripts/run-wishlist-34.mts');
+    // Тест вне каталога тестов читается как исходник: имя файла его не прячет.
+    expect(all).toContain('lib/safety/geofence.test.ts');
     // Унаследованное имя — не запись списка: папка `constructor` не пропускается.
     expect(ownKey(SKIP_ANYWHERE, 'constructor')).toBe(false);
     expect(ownKey(SKIP_DIRS, 'toString')).toBe(false);
@@ -717,12 +673,11 @@ describe('двери к платному зрению', () => {
     for (const [file, why] of Object.entries(OTHER_CALLERS)) expect(why.length, file).toBeGreaterThan(20);
   });
 
-  it('двери человека берут место в общем суточном счёте — до платного вызова, с проверкой и выходом', () => {
-    for (const file of PEOPLE_DOORS) {
-      const src = read(file);
-      expect(takesFromModule(file, src, 'lib/ai/vision-daily-cap', new Set(['takeVisionSlot'])), file).toBe(true);
-      expect(takesSlotBeforeVision(src, file), file).toBe(true);
-    }
+  it('каждую дверь человека судит вызов: суд потолков подключает её модуль и общий список дверей', () => {
+    const judge = 'tests/unit/ai-vision-daily-caps.test.ts';
+    const judged = new Set(moduleRefs(read(judge), judge).map((r) => resolveSpecifier(judge, r.spec)));
+    expect(judged.has('tests/helpers/vision-people-doors'), 'суд не читает общий список дверей').toBe(true);
+    for (const file of PEOPLE_DOORS) expect(judged.has(file.replace(SOURCE_EXT, '')), file).toBe(true);
   });
 
   it('каналы Кузьмича зрение напрямую не зовут — только общим правилом фото с отправителем', () => {
