@@ -304,9 +304,9 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
           })}
           counter
           closeOnBack
-          // SOS-бар страницы (z-100) остаётся поверх просмотрщика — снимок и
-          // миниатюры не должны уходить под него.
-          bottomInset="calc(env(safe-area-inset-bottom) + 64px)"
+          // Панель SOS и плашка согласия скрыты, пока просмотрщик открыт
+          // (z-[200] + класс на body). Отступ — только безопасная зона.
+          bottomInset="env(safe-area-inset-bottom)"
         />
       )}
     </div>
