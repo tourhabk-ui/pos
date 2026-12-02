@@ -20,7 +20,10 @@
  *    идёт (слово владельца 19.11 «1»);
  *  - попытки оценки Кузьмича: место под оценку отдаёт номер строки, исход
  *    пишется в неё же, перепись считает попытки по камчатским дням с исходами,
- *    строки до 19.11 — «не записан» (#3179, слово владельца 19.11 «1 да»).
+ *    строки до 19.11 — «не записан» (#3179, слово владельца 19.11 «1 да»);
+ *  - утренняя сводка ядра (30.11): запреты и переходы за 24 часа, самая ранняя
+ *    из двух записей стопа с одним ключом, траты двух суток стопа на их
+ *    границе, отметка «отправлено» в журнале прогонов.
  *
  * Своя база `admin_day_counts_test`. Запуск ТРЕБУЕТ базы:
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
@@ -784,6 +787,186 @@ withPg('числа суток в админке', () => {
       const fresh = await pool.query<{ spent_where: string | null }>(
         `SELECT spent_where FROM llm_usage_log WHERE estimated_cost_usd = 0.25`);
       expect(fresh.rows).toEqual([{ spent_where: 'prod' }]);
+    });
+  });
+
+  // Шаг 5 серии «ядро» (30.11). Юнит-тесты сводки спрашивают подменённую базу,
+  // а она ответит на любой SQL. Здесь база сама решает: что попало в 24 часа,
+  // какая из двух записей стопа с одним ключом ранняя, по какую сторону границы
+  // суток стопа легла строка трат и видна ли отметка, которую пишет журнал.
+  describe('утренняя сводка ядра: чтение с настоящей базы (30.11)', () => {
+    const STOP = 'llm.budget_stop';
+    const DAY = "DATE_TRUNC('day', NOW())";
+    const LEAK = 'connect ECONNREFUSED пароль=hunter2';
+    let failingLabel = '';
+    let earlyStopAt = '';
+    let dayStart = '';
+    let seq = 0;
+
+    interface TaskRef { id: string; trace_id: string; created_at: Date }
+    const task = async (capability: string, state: string, createdAtSql: string, key: string | null = null): Promise<TaskRef> => {
+      const { rows } = await pool.query<TaskRef>(
+        `INSERT INTO agent_tasks (trace_id, principal, capability, risk, state, idempotency_key, created_at, updated_at)
+         VALUES (gen_random_uuid(), 'operator:77', $1, 'safe', $2, $3, ${createdAtSql}, NOW())
+         RETURNING id, trace_id, created_at`,
+        [capability, state, key]);
+      return rows[0]!;
+    };
+    const event = (t: TaskRef, type: string, atSql: string, extra: { to?: string; details?: Record<string, unknown> } = {}) =>
+      pool.query(
+        `INSERT INTO agent_events (task_id, trace_id, seq, event_type, to_state, actor, details, created_at)
+         VALUES ($1, $2, $3, $4, $5, 'kernel', $6::jsonb, ${atSql})`,
+        [t.id, t.trace_id, ++seq, type, extra.to ?? null, JSON.stringify(extra.details ?? {})]);
+    const spend = (cost: number | null, where: 'prod' | 'runner' | null, atSql: string) =>
+      pool.query(
+        `INSERT INTO llm_usage_log (route, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, spent_where, created_at)
+         VALUES ('deepseek-chat', 10, 10, 20, $1, $2, ${atSql})`,
+        [cost, where]);
+
+    beforeAll(async () => {
+      process.env.CRON_SECRET = 'cron-pg-test';
+      process.env.AI_DAILY_BUDGET_USD = '5';
+      // TRUNCATE построчный триггер журнала событий не вызывает.
+      await pool.query('TRUNCATE agent_effects, agent_events, agent_tasks CASCADE');
+      await pool.query('TRUNCATE agent_run_history, llm_usage_log');
+
+      const { rows: keys } = await pool.query<{ prev: string; day_start: Date }>(
+        `SELECT to_char(${DAY} - INTERVAL '1 day', 'YYYY-MM-DD') AS prev, ${DAY} AS day_start`);
+      const prevKey = `llm-budget-stop:${keys[0]!.prev}`;
+      dayStart = keys[0]!.day_start.toISOString();
+
+      // Стоп закрытых суток: две задачи с одним ключом — ранняя упала, поздняя
+      // исполнена. Вместе они живут: уникальность ключа держит только активные
+      // состояния и succeeded.
+      const early = await task(STOP, 'failed_terminal', `${DAY} - INTERVAL '20 hours'`, prevKey);
+      const late = await task(STOP, 'succeeded', `${DAY} - INTERVAL '10 hours'`, prevKey);
+      earlyStopAt = early.created_at.toISOString();
+      await task(STOP, 'succeeded', `${DAY} - INTERVAL '60 hours'`, 'llm-budget-stop:2000-01-01'); // чужие сутки
+      await event(early, 'policy_denied', "NOW() - INTERVAL '30 hours'", { details: { scope: 'site', reason: 'стоп закрыт' } });
+      await event(early, 'policy_denied', "NOW() - INTERVAL '30 hours'", { details: { scope: 'agent', agent_id: 'editor', reason: 'r' } });
+      await event(late, 'policy_denied', "NOW() - INTERVAL '30 hours'", { details: { scope: 'agent', agent_id: 'editor', reason: 'r' } });
+      await event(late, 'policy_denied', "NOW() - INTERVAL '30 hours'", { details: { scope: 'agent', agent_id: 'leads', reason: 'r' } });
+      await event(late, 'policy_denied', "NOW() - INTERVAL '1 hour'", { details: { scope: 'agent', agent_id: 'scout', reason: 'бюджет исчерпан' } });
+      await event(late, 'transition', "NOW() - INTERVAL '1 hour'", { to: 'succeeded' });       // запись о запрете — не дело
+      await event(early, 'transition', "NOW() - INTERVAL '30 hours'", { to: 'failed_terminal' }); // раньше суток
+
+      // Запреты за 24 часа: два в одной группе, причина — самая ранняя; третий старше.
+      const denied = await task('tour.set_published', 'rejected', "NOW() - INTERVAL '26 hours'");
+      await event(denied, 'policy_denied', "NOW() - INTERVAL '25 hours'", { details: { reason: 'вне окна' } });
+      await event(denied, 'policy_denied', "NOW() - INTERVAL '3 hours'", { details: { reason: 'тур 77 принадлежит другому оператору' } });
+      await event(denied, 'policy_denied', "NOW() - INTERVAL '2 hours'", { details: { reason: 'поздняя причина' } });
+
+      // Переходы: за сутки — один исполненный и один провал. У третьей задачи
+      // updated_at свежий (его сдвинула заметка), а переход был раньше суток.
+      const done = await task('tour.set_published', 'succeeded', "NOW() - INTERVAL '5 hours'");
+      await event(done, 'transition', "NOW() - INTERVAL '1 hour'", { to: 'succeeded' });
+      const old = await task('tour.set_published', 'succeeded', "NOW() - INTERVAL '40 hours'");
+      await event(old, 'transition', "NOW() - INTERVAL '30 hours'", { to: 'succeeded' });
+      await event(old, 'note', 'NOW()');
+      const broken = await task('code.merge', 'failed_terminal', "NOW() - INTERVAL '4 hours'");
+      await event(broken, 'transition', "NOW() - INTERVAL '2 hours'", { to: 'failed_terminal' });
+      await task('code.merge', 'awaiting_merge', "NOW() - INTERVAL '4 hours'");
+
+      await pool.query(
+        `INSERT INTO agent_effects (task_id, effect_key, status, created_at) VALUES
+           ($1, 'stuck', 'pending', NOW() - INTERVAL '20 minutes'),
+           ($1, 'fresh', 'pending', NOW() - INTERVAL '5 minutes'),
+           ($1, 'done', 'committed', NOW() - INTERVAL '50 minutes')`, [done.id]);
+
+      // Траты: строки стоят на самих границах суток стопа.
+      await spend(1.2, 'prod', `${DAY} - INTERVAL '1 day'`);                           // начало закрытых суток — входит
+      await spend(0.3, null, `${DAY} - INTERVAL '1 microsecond'`);                     // последний миг закрытых суток
+      await spend(7.02, 'runner', `${DAY} - INTERVAL '12 hours'`);
+      await spend(null, 'prod', `${DAY} - INTERVAL '5 hours'`);                        // вызов без цены
+      await spend(50, 'prod', `${DAY} - INTERVAL '1 day' - INTERVAL '1 microsecond'`); // позавчера — мимо
+      await spend(0.4, 'prod', DAY);                                                   // первый миг текущих суток
+      await spend(0.05, 'runner', DAY);
+
+      // Журнал прогонов пишет настоящий писатель.
+      const { logAgentRun } = await import('@/lib/agents/run-logger');
+      const { CRON_REGISTRY } = await import('@/lib/agents/cron-registry');
+      const { KERNEL_DIGEST_AGENT_ID } = await import('@/lib/agents/kernel-digest');
+      const [failing, working] = CRON_REGISTRY.filter((e) => e.agentId !== null && e.agentId !== KERNEL_DIGEST_AGENT_ID);
+      failingLabel = failing!.label;
+      const run = (agent_id: string, status: 'success' | 'failed', minAgo: number, extra: { items_created?: number; error_msg?: string } = {}) =>
+        logAgentRun({ agent_id, status, started_at: new Date(Date.now() - minAgo * 60_000), duration_ms: 1000, ...extra });
+      await run(failing!.agentId!, 'success', 100);
+      await run(failing!.agentId!, 'failed', 40, { error_msg: LEAK });
+      await run(failing!.agentId!, 'failed', 10, { error_msg: LEAK });
+      await run(working!.agentId!, 'success', 60, { items_created: 5 });
+      await run(working!.agentId!, 'success', 30, { items_created: 7 });
+      await run(working!.agentId!, 'success', 60 * 30, { items_created: 100 }); // раньше суток
+      await run(KERNEL_DIGEST_AGENT_ID, 'success', 30, { items_created: 1 });   // сама сводка в итог не входит
+    }, 60_000);
+
+    afterAll(async () => {
+      await pool.query('TRUNCATE agent_effects, agent_events, agent_tasks CASCADE');
+      await pool.query('TRUNCATE agent_run_history, llm_usage_log');
+    });
+
+    it('все выборки исполняются и отдают то, что лежит в базе', async () => {
+      const { readKernelDigestData, buildKernelDigest } = await import('@/lib/agents/kernel-digest');
+      const data = await readKernelDigestData(new Date());
+      expect(data.read_failures).toEqual([]);
+
+      expect(data.agents).toMatchObject({ runs: 5, agents: 2, ok: 3, partial: 0, failed: 2, items_created: 12 });
+      expect(data.agents!.top).toHaveLength(1);
+      expect(data.kernel).toEqual({ succeeded: 1, awaiting_merge: 1 });
+      expect(data.denied).toEqual([
+        { capability: 'tour.set_published', agent_id: null, n: 2, reason: 'тур 77 принадлежит другому оператору' },
+        { capability: STOP, agent_id: 'scout', n: 1, reason: 'бюджет исчерпан' },
+      ]);
+      expect(data.failing).toEqual([{ label: failingLabel }]);
+      expect(data.failed_terminal).toEqual([{ capability: 'code.merge', n: 1 }]);
+      expect(data.stuck_effects).toBe(1);
+
+      expect(data.llm).toEqual({
+        day_start: dayStart, limit: 5, stops_read: true,
+        // Время стопа — по самой ранней задаче ключа; упёршиеся агенты — по обеим.
+        prev: { spent: 1.5, runner: 7.02, unpriced: 1, stop_at: earlyStopAt, agents_denied: 3 },
+        today: { spent: 0.4, runner: 0.05, unpriced: 0, stop_at: null, agents_denied: 0 },
+      });
+
+      const { text, quiet } = buildKernelDigest(data, new Date());
+      expect(quiet).toBe(false);
+      expect(text).toContain('$1.50 из $5.00, стоп в ');
+      expect(text).toContain('упёрлось агентов: 3');
+      expect(text).toContain('тур #… принадлежит другому оператору');
+      expect(text).toContain(`• ${failingLabel}: падает подряд`);
+      expect(text).not.toMatch(/hunter2|ECONNREFUSED|operator:77|тур 77/);
+    });
+
+    it('отметка «отправлено»: видна после настоящей записи, только своя и только за свои сутки', async () => {
+      const { kernelDigestAlreadySent, KERNEL_DIGEST_AGENT_ID } = await import('@/lib/agents/kernel-digest');
+      const { logAgentRun } = await import('@/lib/agents/run-logger');
+      const mark = (agent_id: string, status: 'success' | 'failed', metadata: Record<string, unknown>) =>
+        logAgentRun({ agent_id, status, started_at: new Date(), duration_ms: 5, metadata });
+
+      expect(await kernelDigestAlreadySent('2026-12-01')).toBe(false);
+      await mark(KERNEL_DIGEST_AGENT_ID, 'failed', { digest_date: '2026-12-01', delivered: false });
+      await mark(KERNEL_DIGEST_AGENT_ID, 'success', { skip_reason: 'already_sent', digest_date: '2026-12-01' });
+      await mark('editor', 'success', { digest_date: '2026-12-01', delivered: true });
+      expect(await kernelDigestAlreadySent('2026-12-01')).toBe(false);
+
+      expect(await mark(KERNEL_DIGEST_AGENT_ID, 'success', { digest_date: '2026-12-01', delivered: true, quiet: false })).toBe(true);
+      expect(await kernelDigestAlreadySent('2026-12-01')).toBe(true);
+      expect(await kernelDigestAlreadySent('2026-12-02')).toBe(false);
+    });
+
+    it('пробный прогон роута: текст собран с базы, в журнал и в аренду ничего не записано', async () => {
+      const count = async () => (await pool.query<{ runs: string; leases: string }>(
+        `SELECT (SELECT COUNT(*) FROM agent_run_history)::text AS runs, (SELECT COUNT(*) FROM cron_leases)::text AS leases`)).rows[0];
+      const before = await count();
+      const { GET } = await import('@/app/api/cron/kernel-digest/route');
+      const res = await GET(new Request('http://localhost/api/cron/kernel-digest?dry=1', {
+        headers: { Authorization: 'Bearer cron-pg-test' },
+      }));
+      expect(res.status).toBe(200);
+      const body = await res.json() as { ok: boolean; dry: boolean; quiet: boolean; text: string };
+      expect(body).toMatchObject({ ok: true, dry: true, quiet: false });
+      expect(body.text).toContain('Запрещено ядром: 3');
+      expect(body.text).not.toContain('Не прочитано');
+      expect(await count()).toEqual(before);
     });
   });
 });

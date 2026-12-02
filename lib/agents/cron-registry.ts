@@ -277,6 +277,13 @@ export const CRON_REGISTRY: CronEntry[] = [
     endpoint: 'agent-request-notify',
   },
   {
+    key: 'kernel-digest', label: 'Volcano OS Digest',
+    description: 'Утренняя сводка ядра владельцу в Telegram: прогоны агентов, запреты ядра, поломки, траты LLM из лимита и стоп; раз в сутки 08:30–12:00 КМЧ, без модели.',
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин; сводка раз в сутки 08:30–12:00 КМЧ',
+    everyMin: 30, tier: 'ops', agentId: 'kernel-digest', triggerable: false,
+    endpoint: 'kernel-digest',
+  },
+  {
     key: 'crm-reminders', label: 'CRM Task Reminders',
     description: 'Подошёл срок задачи CRM → одно напоминание партнёру в MAX (заглушка в Telegram); тихие часы 22–08 по Камчатке.',
     workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
@@ -694,6 +701,10 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // Ноль напоминаний — норма: сроки не подошли или тихие часы. Поломка видна
   // иначе — отказ базы отдаёт 500, ни одной доставки при должниках — 502.
   'crm-reminders': 'normal',
+  // Ноль отправок — норма: сводка уходит раз в сутки, а вне окна 08:30–12:00
+  // по Камчатке и после отправки каждый получасовой прогон пуст. Поломка видна
+  // иначе — недоставка и отказ журнала отправок отдают 502 и пишут 'failed'.
+  'kernel-digest': 'normal',
   // Ноль доставок — норма: подписок нет или ни одна заявка не изменилась.
   // Поломка видна иначе — отказ базы отдаёт 500, нет ENCRYPTION_KEY при живых
   // подписках — 502; отказы приёмников — числами в ответе, не провалом.
