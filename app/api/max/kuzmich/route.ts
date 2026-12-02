@@ -42,6 +42,7 @@ import { maxBot } from '@/lib/max/max-fetch';
 import { applyChatMemory } from '@/lib/max/bot-chats';
 import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
 import { type PendingBooking, cleanupPending, hasLiveBookingFlow, processMessage } from '@/lib/kuzmich/core';
+import { peekMessengerSlot, isMessengerRefusal } from '@/lib/kuzmich/messenger-chat-guard';
 import { boundChatContext, boundChatLaneFor } from '@/lib/kuzmich/bound-chat-route';
 import { detectEmergency, withSosBlock } from '@/lib/safety/sos-detector';
 import { PARTNER_EMAIL_BIND_CLOSED, findPartnerByChat } from '@/lib/kuzmich/operator-chat';
@@ -629,6 +630,8 @@ function offersBooking(verified: boolean, reply: string, question: string): bool
   // После блока 112 кнопок брони нет: совет при пропаже группы называет
   // «маршрут», и «Хотите оформить заявку?» вставало прямо под тревогой.
   if (detectEmergency(question).detected) return false;
+  // Отказ по пределу чата или стопу расходов — не рекомендация тура.
+  if (isMessengerRefusal(reply)) return false;
   return verified && reply !== '' && hasTourRecommendation(reply);
 }
 
@@ -1539,6 +1542,13 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
     // Голос / аудио → Gemini Transcribe
     const audioAtt = attachments.find(a => a.type === 'audio');
     if (audioAtt?.payload?.url) {
+      // Расшифровка — платный вызов модели: предел чата смотрится ДО неё и до
+      // «Слушаю...» (PT-7). Место занимает потом aiChat по тексту расшифровки.
+      const voiceSlot = peekMessengerSlot('max', chatId, opts?.verifiedOrigin === true);
+      if (!voiceSlot.allowed) {
+        await maxReply(chatId, voiceSlot.text);
+        return;
+      }
       await maxReply(chatId, 'Слушаю...');
       // Те же два отказа и те же две фразы, что в Telegram (см. там же).
       let transcription: string | undefined;

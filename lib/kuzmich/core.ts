@@ -3779,8 +3779,10 @@ export async function aiChat(opts: {
   }
   } catch (err) {
     if (!isDailyBudgetStopped(err)) throw err;
-    await reply(chatId, KUZMICH_DAILY_REST_TEXT);
-    if (afterReply) await afterReply(chatId, KUZMICH_DAILY_REST_TEXT);
+    // Стоп закрылся посреди хода: тот же текст, что у стопа на входе.
+    const rest = messenger ? messengerRestText(text) : KUZMICH_DAILY_REST_TEXT;
+    await reply(chatId, rest);
+    if (afterReply) await afterReply(chatId, rest);
   }
   });
 }

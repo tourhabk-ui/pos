@@ -55,15 +55,19 @@ vi.mock('@/lib/agents/kernel/llm-budget', () => ({
 }));
 
 import { aiChat } from '@/lib/kuzmich/core';
-import { configureDailySpendGateForTests, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { configureDailySpendGateForTests, KUZMICH_DAILY_REST_TEXT, DailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import {
   takeMessengerSlot,
   messengerRestText,
   resetMessengerChatGuardForTests,
   MESSENGER_PER_MINUTE,
   MESSENGER_PER_DAY,
+  MESSENGER_DISTRESS_PER_DAY,
+  MESSENGER_VOICE_REFUSED_PREFIX,
+  isMessengerRefusal,
   MESSENGER_MINUTE_LIMIT_TEXT,
   MESSENGER_DAY_LIMIT_TEXT,
+  MESSENGER_REST_TEXT,
 } from '@/lib/kuzmich/messenger-chat-guard';
 
 const SOS_HEAD = 'ЕСЛИ ЭТО ЧРЕЗВЫЧАЙНАЯ СИТУАЦИЯ:';
@@ -150,9 +154,46 @@ describe('предел на чат: takeMessengerSlot', () => {
   });
 });
 
-describe('беда над пределом: обход, без модели и без задержки', () => {
-  it('сообщение с признаком беды над минутным пределом получает блок 112, советы и SOS, а не отказ', () => {
-    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) takeMessengerSlot('tg', 5005, CALM);
+/** Раз в 61 секунду по одному: минутное окно не мешает суточному счёту. */
+function spaced(n: number, fn: (i: number) => void): void {
+  for (let i = 0; i < n; i++) {
+    vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + (i * 61_000)));
+    fn(i);
+  }
+}
+
+describe('беда: свой суточный потолок, мгновенный блок только когда он исчерпан или на минутном пределе', () => {
+  it(`после ${MESSENGER_PER_DAY} обычных сообщений беда НЕ упирается в суточный предел и идёт в модель`, () => {
+    spaced(MESSENGER_PER_DAY, () => takeMessengerSlot('max', 5006, PLAIN));
+    // Окно всё ещё то же (60 минут с небольшим), обычное сообщение — отказ.
+    expect(takeMessengerSlot('max', 5006, PLAIN).allowed).toBe(false);
+    vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + 61 * 61_000));
+    expect(takeMessengerSlot('max', 5006, 'SOS, медведь рядом')).toEqual({ allowed: true });
+  });
+
+  it(`у беды потолок ${MESSENGER_DISTRESS_PER_DAY} в сутки на чат; он не делит счёт с обычными сообщениями`, () => {
+    spaced(MESSENGER_DISTRESS_PER_DAY, () => expect(takeMessengerSlot('tg', 5007, DISTRESS).allowed).toBe(true));
+    const over = takeMessengerSlot('tg', 5007, DISTRESS);
+    expect(over.allowed).toBe(false);
+    if (!over.allowed) {
+      // Не голый отказ: блок 112, советы и SOS стоят первыми.
+      expect(over.text.startsWith(SOS_HEAD)).toBe(true);
+      expect(over.text).toContain(SOS_LINK);
+      expect(over.text).toContain('Оставайтесь на месте');
+      expect(over.text).toContain(MESSENGER_DAY_LIMIT_TEXT);
+    }
+    // Обычные сообщения того же чата по-прежнему идут: потолок беды их счёт не тронул.
+    expect(takeMessengerSlot('tg', 5007, PLAIN).allowed).toBe(true);
+  });
+
+  it('и наоборот: обычные сообщения не съедают потолок беды', () => {
+    spaced(MESSENGER_PER_DAY, () => takeMessengerSlot('tg', 5008, PLAIN));
+    vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + 61 * 61_000));
+    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) expect(takeMessengerSlot('tg', 5008, DISTRESS).allowed).toBe(true);
+  });
+
+  it('над МИНУТНЫМ пределом беда получает мгновенный блок 112 + советы + SOS', () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) takeMessengerSlot('tg', 5005, PLAIN);
     const out = takeMessengerSlot('tg', 5005, DISTRESS);
     expect(out.allowed).toBe(false);
     if (!out.allowed) {
@@ -164,26 +205,27 @@ describe('беда над пределом: обход, без модели и �
     }
   });
 
-  it('то же над суточным пределом', () => {
-    for (let i = 0; i < MESSENGER_PER_DAY; i++) {
-      vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + i * 61_000 % (23 * 3_600_000)));
-      takeMessengerSlot('max', 5006, CALM);
-    }
-    vi.setSystemTime(new Date('2026-12-02T10:00:00Z').getTime() + 23 * 3_600_000 + 5_000);
-    const out = takeMessengerSlot('max', 5006, 'SOS, медведь рядом');
-    expect(out.allowed).toBe(false);
-    if (!out.allowed) {
-      expect(out.text.startsWith(SOS_HEAD)).toBe(true);
-      expect(out.text).toContain(SOS_LINK);
-      expect(out.text).toContain('Не бегите');
-    }
+  it('поток «sos» не обходит минутный предел: после десяти — блок без модели', () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) expect(takeMessengerSlot('max', 5009, 'sos').allowed).toBe(true);
+    expect(takeMessengerSlot('max', 5009, 'sos').allowed).toBe(false);
   });
 
   for (const platform of ['tg', 'max'] as const) {
-    it(`${platform}: aiChat над пределом отвечает на беду сразу, модель и база не зовутся`, async () => {
-      for (let i = 0; i < MESSENGER_PER_MINUTE; i++) takeMessengerSlot(platform, 6006, CALM);
+    it(`${platform}: aiChat — беда сверх обычных ${MESSENGER_PER_DAY} идёт в модель как обычно`, async () => {
+      spaced(MESSENGER_PER_DAY, () => takeMessengerSlot(platform, 6006, PLAIN));
+      vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + 61 * 61_000));
       const reply = vi.fn();
       await aiChat({ chatId: 6006, text: DISTRESS, mode: 'kuzmich', reply, platform });
+      expect(model()).toBeGreaterThan(0);
+      const text = reply.mock.calls.at(-1)![1] as string;
+      expect(text.startsWith(SOS_HEAD)).toBe(true);
+      expect(text).toContain('Ответ модели.');
+    });
+
+    it(`${platform}: aiChat — беда на минутном пределе получает блок сразу, модель и база не зовутся`, async () => {
+      for (let i = 0; i < MESSENGER_PER_MINUTE; i++) takeMessengerSlot(platform, 6007, CALM);
+      const reply = vi.fn();
+      await aiChat({ chatId: 6007, text: DISTRESS, mode: 'kuzmich', reply, platform });
       expect(reply).toHaveBeenCalledTimes(1);
       const text = reply.mock.calls[0]![1] as string;
       expect(text.startsWith(SOS_HEAD)).toBe(true);
@@ -191,7 +233,33 @@ describe('беда над пределом: обход, без модели и �
       expect(model()).toBe(0);
       expect(dbQuery).not.toHaveBeenCalled();
     });
+
+    it(`${platform}: aiChat — когда исчерпан и потолок беды, блок сразу и без модели`, async () => {
+      spaced(MESSENGER_DISTRESS_PER_DAY, () => takeMessengerSlot(platform, 6008, DISTRESS));
+      vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + 31 * 61_000));
+      const reply = vi.fn();
+      await aiChat({ chatId: 6008, text: DISTRESS, mode: 'kuzmich', reply, platform });
+      const text = reply.mock.calls[0]![1] as string;
+      expect(text.startsWith(SOS_HEAD)).toBe(true);
+      expect(text).toContain(SOS_LINK);
+      expect(model()).toBe(0);
+    });
   }
+});
+
+describe('тексты отказов', () => {
+  it('в отказах нет слов, по которым MAX дописывает «Хотите оформить заявку?»', () => {
+    for (const t of [MESSENGER_MINUTE_LIMIT_TEXT, MESSENGER_DAY_LIMIT_TEXT, MESSENGER_REST_TEXT, MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_MINUTE_LIMIT_TEXT]) {
+      expect(t.toLowerCase()).not.toMatch(/тур|маршрут|программа|экскурс/);
+    }
+  });
+
+  it('isMessengerRefusal узнаёт отказ, в том числе с блоком беды перед ним, и не узнаёт обычный ответ', () => {
+    expect(isMessengerRefusal(MESSENGER_DAY_LIMIT_TEXT)).toBe(true);
+    expect(isMessengerRefusal(MESSENGER_REST_TEXT)).toBe(true);
+    expect(isMessengerRefusal(messengerRestText(DISTRESS))).toBe(true);
+    expect(isMessengerRefusal('Есть тур на Авачинский вулкан.')).toBe(false);
+  });
 });
 
 describe('aiChat: предел чата до модели', () => {
@@ -265,5 +333,43 @@ describe('стоп расходов в мессенджерах: сразу 112 
     const reply = vi.fn();
     await aiChat({ chatId: 1102, text: CALM, mode: 'kuzmich', reply });
     expect(reply).toHaveBeenCalledWith(1102, KUZMICH_DAILY_REST_TEXT);
+  });
+});
+
+describe('стоп закрылся посреди хода: тот же текст, что на входе', () => {
+  // Вход проходит (сумма ниже порога), а вызов модели уже бросает DailyBudgetStopped.
+  beforeEach(() => {
+    const stop = () => { throw new DailyBudgetStopped(); };
+    toolsWaterfall.mockImplementation(stop);
+    textWaterfall.mockImplementation(stop);
+    directCall.mockImplementation(stop);
+  });
+
+  for (const platform of ['tg', 'max'] as const) {
+    it(`${platform}: обычный вопрос — строка стопа + SOS-ссылка, afterReply получает тот же текст`, async () => {
+      const reply = vi.fn();
+      const afterReply = vi.fn();
+      await aiChat({ chatId: 1200, text: PLAIN, mode: 'kuzmich', reply, platform, afterReply });
+      const text = reply.mock.calls.at(-1)![1] as string;
+      expect(text).toContain(KUZMICH_DAILY_REST_TEXT);
+      expect(text).toContain(SOS_LINK);
+      expect(afterReply).toHaveBeenLastCalledWith(1200, text);
+    });
+
+    it(`${platform}: беда — блок 112 с советами перед строкой стопа`, async () => {
+      const reply = vi.fn();
+      await aiChat({ chatId: 1201, text: DISTRESS, mode: 'kuzmich', reply, platform });
+      const text = reply.mock.calls.at(-1)![1] as string;
+      expect(text.startsWith(SOS_HEAD)).toBe(true);
+      expect(text).toContain('Оставайтесь на месте');
+      expect(text).toContain(SOS_LINK);
+      expect(text).toContain(KUZMICH_DAILY_REST_TEXT);
+    });
+  }
+
+  it('без platform — прежняя голая строка', async () => {
+    const reply = vi.fn();
+    await aiChat({ chatId: 1202, text: PLAIN, mode: 'kuzmich', reply });
+    expect(reply).toHaveBeenLastCalledWith(1202, KUZMICH_DAILY_REST_TEXT);
   });
 });
