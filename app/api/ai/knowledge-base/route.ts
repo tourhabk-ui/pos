@@ -342,7 +342,8 @@ async function uploadToS3(file: File, fileName: string): Promise<string> {
     ACL: 'public-read',
   }))
 
-  return `${s3Endpoint}/${s3Bucket}/knowledge-base/${fileName}`
+  // В имени остаются буквы любого алфавита — в адресе они кодируются.
+  return `${s3Endpoint}/${s3Bucket}/knowledge-base/${encodeURIComponent(fileName)}`
 }
 
 /**

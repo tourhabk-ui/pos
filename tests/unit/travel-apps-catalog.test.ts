@@ -226,6 +226,14 @@ describe('адреса и публичный API', () => {
       expect(updates()).toBe(30);
     });
 
+    it('выдуманные имена с одного адреса память не раздувают: засчитано не больше 30, дальше база не спрашивается', async () => {
+      query.mockResolvedValue({ rows: [], rowCount: 0 });
+      for (let i = 0; i < 30; i++) await send(`fake-${i}`, '192.0.2.50');
+      query.mockClear();
+      for (let i = 30; i < 300; i++) expect((await send(`fake-${i}`, '192.0.2.50')).counted).toBe(false);
+      expect(query).not.toHaveBeenCalled();
+    });
+
     it('приложения нет в каталоге — «не засчитан»; имя не того вида — база не спрашивается', async () => {
       query.mockResolvedValue({ rows: [], rowCount: 0 });
       expect(await send('no-such-app', '192.0.2.40')).toEqual({ ok: true, counted: false });

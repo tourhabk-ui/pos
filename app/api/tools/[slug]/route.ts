@@ -16,7 +16,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
-import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
+import { getTrustedClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,8 +31,29 @@ interface SimilarRow { slug: string; name: string; category: string; is_free: bo
 const CLICK_REPEAT_WINDOW_MS = 10 * 60_000;
 /** Засчитанных щелчков с одного адреса за окно — по всем приложениям вместе. */
 const CLICKS_PER_ADDRESS = 30;
-const sameApp = createRateLimiter({ windowMs: CLICK_REPEAT_WINDOW_MS, max: 1 });
-const perAddress = createRateLimiter({ windowMs: CLICK_REPEAT_WINDOW_MS, max: CLICKS_PER_ADDRESS });
+
+/**
+ * Какие приложения засчитаны с адреса в его окне. Один список на адрес и не
+ * длиннее CLICKS_PER_ADDRESS: выдуманные имена не раздувают память, сколько
+ * бы их ни слали (находка читателя диффа, 02.12 — два отдельных счётчика
+ * заводили запись на каждое имя ещё до проверки предела адреса). Повтор
+ * того же приложения предел адреса не тратит.
+ */
+const counted = new Map<string, { until: number; apps: Set<string> }>();
+
+function takeClick(ip: string, slug: string, now: number = Date.now()): boolean {
+  for (const [key, entry] of counted) {
+    if (entry.until <= now) counted.delete(key);
+  }
+  let entry = counted.get(ip);
+  if (!entry) {
+    entry = { until: now + CLICK_REPEAT_WINDOW_MS, apps: new Set() };
+    counted.set(ip, entry);
+  }
+  if (entry.apps.has(slug) || entry.apps.size >= CLICKS_PER_ADDRESS) return false;
+  entry.apps.add(slug);
+  return true;
+}
 /** Вид имени приложения в каталоге: строчные латинские буквы, цифры и дефис. */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,79}$/;
 
@@ -79,10 +100,7 @@ export async function POST(
   // предела не растёт от выдуманных имён.
   if (!SLUG.test(slug)) return NextResponse.json({ ok: true, counted: false });
   const ip = getTrustedClientIp(request.headers);
-  // Сначала — повтор того же приложения: он не тратит общий предел адреса.
-  if (!sameApp.check(`${ip}:${slug}`) || !perAddress.check(ip)) {
-    return NextResponse.json({ ok: true, counted: false });
-  }
+  if (!takeClick(ip, slug)) return NextResponse.json({ ok: true, counted: false });
   try {
     const res = await pool.query(
       `UPDATE external_tools SET click_count = click_count + 1 WHERE slug = $1 AND verified = TRUE`,
