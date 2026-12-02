@@ -369,6 +369,78 @@ describe('сверка отдаёт в выход то, что доказала,
   });
 });
 
+// 02.12 (тикет Timeweb 13221389): четыре сборки подряд упали на заливке образа
+// в реестр, а приложение отвечало status=active и commit_sha заказа — шаг
+// печатал «Итог: status=active», и это читалось как успех сборки. Исход
+// сборки — в списке выкатов (`GET .../deploys`).
+describe('сверка читает исход самой сборки, а не состояние приложения', { timeout: 60_000 }, () => {
+  const verify = stepByName(job, VERIFY);
+  const env = (orderedAt?: number) =>
+    stepEnv(verify, ctx(orderedAt ? { ask: { ordered_at: String(orderedAt) } } : {}));
+  const list = (...rows: Array<[string, string, string]>) =>
+    JSON.stringify({ deploys: rows.map(([status, id, commit_sha]) => ({ status, id, commit_sha })) });
+  const siteCalls = (r: Run) => r.curl.filter((l) => l.endsWith('/version.json')).length;
+
+  it('сборка нашего коммита упала — красный сразу, причина словами, сайт 15 минут не ждём', () => {
+    const r = runStep(verify, env(NEED + 900), {
+      'app.json': app(C1), 'served.json': served('unknown', NEED - 4000),
+      'deploys.json': list(['failure', 'dep-385a', C1], ['success', 'dep-ca61', C0]),
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`::error::Сборка ${C1.slice(0, 7)} на Timeweb упала (выкат dep-385a, статус failure). Прод остаётся на прежнем контейнере`);
+    expect(r.out).toContain('workflow «Логи сборки Timeweb по deploy_id»');
+    expect(siteCalls(r)).toBe(0);
+    expect(r.outputs.deployed_sha).toBeUndefined();
+  });
+
+  it('«Итог: status=active» больше не печатается: панель названа состоянием приложения и эхом заказа', () => {
+    const r = runStep(verify, env(NEED + 900), {
+      'app.json': app(C1), 'served.json': served(C2.slice(0, 12), NEED + 1000),
+      'deploys.json': list(['success', 'dep-1', C1]),
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).not.toMatch(/Итог: status=/);
+    expect(r.out).toContain(`Панель приложения: status=active, последний заказ ${C1.slice(0, 7)} (ожидался ${C1.slice(0, 7)}). Это состояние приложения и эхо заказа сборки, а не исход сборки.`);
+    expect(r.out).toContain(`Сборка Timeweb dep-1 по ${C1.slice(0, 7)}: статус success`);
+    // Успех сборки — не подтверждение выката: последнее слово по-прежнему за сайтом.
+    expect(r.outputs.confirmed_by).toBe('commit');
+  });
+
+  it('сборка ещё шла после фазы 2 и упала, пока ждали сайт, — причина названа в конце', () => {
+    const r = runStep(verify, env(NEED + 900), {
+      'app.json': app(C1), 'served.json': served('unknown', NEED - 4000),
+      'deploys.seq': 'deploys-building\ndeploys-failure\n',
+      'deploys-building.json': list(['building', 'dep-9', C1]),
+      'deploys-failure.json': list(['failure', 'dep-9', C1]),
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`Сборка Timeweb dep-9 по ${C1.slice(0, 7)}: статус building`);
+    expect(r.out).toContain(`::error::Сборка ${C1.slice(0, 7)} на Timeweb упала (выкат dep-9, статус failure)`);
+    expect(siteCalls(r)).toBeGreaterThan(0);
+    expect(r.out).not.toMatch(/::error::За \d+с прод ни разу/);
+  });
+
+  it('список выкатов не прочитан — «не прочитан», судит сайт, как раньше', () => {
+    const r = runStep(verify, env(NEED + 900), {
+      'app.json': app(C1), 'served.json': served(C2.slice(0, 12), NEED + 1000),
+      'deploys.code': '500', 'deploys.json': '{"error":"x"}',
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Исход сборки в списке выкатов Timeweb не прочитан или сборки с нашим коммитом там нет — судит проверка сайта ниже.');
+    expect(r.outputs.deployed_sha).toBe(C2);
+  });
+
+  it('упала чужая, старшая сборка — к нашему коммиту она не относится, судит сайт', () => {
+    const r = runStep(verify, env(NEED + 900), {
+      'app.json': app(C1), 'served.json': served(C2.slice(0, 12), NEED + 1000),
+      'deploys.json': list(['failure', 'dep-old', C0]),
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).not.toMatch(/на Timeweb упала/);
+    expect(r.outputs.deployed_sha).toBe(C2);
+  });
+});
+
 // Аудит 15.10, A08: start.js отказ наката миграций не роняет, но называет
 // его в /api/health. Выкат, у которого схема отстаёт от кода, «доехавшим» не
 // признаётся: записи нет, шаг красный. «Не узнали» — не провал.
