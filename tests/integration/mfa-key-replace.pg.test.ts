@@ -267,7 +267,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     expect(await stored(id)).toEqual({ enabled: true, seed: THIRD });
   });
 
-  it('смена ключа: защиту сняли между чтением и записью (сброс администратором) — смена её обратно не включает: 409', async () => {
+  it('смена ключа: защиту сняли между чтением и записью (стирание аккаунта, запись в базе) — смена её обратно не включает: 409', async () => {
     const id = await account(FIRST);
     state.afterRead = async () => {
       await pool.query('UPDATE users SET mfa_enabled = false WHERE id = $1', [id]);

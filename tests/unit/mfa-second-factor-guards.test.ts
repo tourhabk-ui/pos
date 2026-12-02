@@ -9,6 +9,10 @@
  * её со своим ключом. А попытки ввода кода при входе считались только на
  * адрес: знающий пароль подбирал шесть цифр, меняя адреса.
  *
+ * Место под попытку занимается до сверки: залп одновременных запросов не
+ * проходит счёт целиком. У входа счёт свой — вор сессии вход хозяину не запрёт
+ * (находки читателя диффа, 02.12).
+ *
  * Судится вызовом роутов. Код TOTP считается здесь своей реализацией RFC 6238
  * и сверяется настоящей verifyTOTP — подмены сверки нет.
  */
@@ -22,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   poolQuery: vi.fn(),
   verifyMfaPendingToken: vi.fn(),
   createToken: vi.fn(),
+  /** Задержка сверки пароля: сцена залпа держит здесь все запросы разом. */
+  passwordGate: vi.fn(),
 }));
 
 const CURRENT_SESSION = 'current-session-value';
@@ -35,13 +41,16 @@ vi.mock('@/lib/auth/jwt', () => ({
 // Сверка пароля — bcrypt; здесь судится, что роут её спрашивает и слушается.
 const HASH_OF = (plain: string) => `hash-of:${plain}`;
 vi.mock('@/lib/auth/password', () => ({
-  verifyPassword: async (plain: string, hash: string) => hash === HASH_OF(plain),
+  verifyPassword: async (plain: string, hash: string) => {
+    await mocks.passwordGate();
+    return hash === HASH_OF(plain);
+  },
 }));
 
 import { decryptMfaSecret, encryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import {
   MFA_ATTEMPTS_PER_ACCOUNT, MFA_ATTEMPTS_WINDOW_MS, MFA_TOO_MANY_ATTEMPTS_TEXT,
-  createMfaAttemptCounter, isTotpSecret, mfaCodeAttempts, normalizeTotpSecret,
+  createMfaAttemptCounter, isTotpSecret, normalizeTotpSecret,
 } from '@/lib/auth/mfa-attempts';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -114,6 +123,19 @@ function post(path: string, body: unknown): NextRequest {
   });
 }
 
+/** Ворота: всё, что их ждёт, стоит, пока сцена не откроет. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open: () => void = () => undefined;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { wait, open };
+}
+
+/** Дать запросам дойти до ворот: у роута до них несколько ожиданий. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
+
+/** Запросов в залпе — заведомо больше предела. */
+const VOLLEY = MFA_ATTEMPTS_PER_ACCOUNT * 3;
+
 beforeEach(() => {
   vi.stubEnv('MFA_ENCRYPTION_KEY', 'test-key-for-mfa-encryption');
   for (const m of Object.values(mocks)) m.mockReset();
@@ -146,28 +168,89 @@ describe('ключ второго фактора', () => {
 });
 
 describe('счёт неверных попыток на аккаунт', () => {
-  it('считаются ошибки, а не входы: верный ввод счёт обнуляет', () => {
+  it('место занимается до сверки: пять занятых — шестого нет, чужой аккаунт не задет', () => {
     const counter = createMfaAttemptCounter();
-    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.fail('a');
-    expect(counter.blocked('a')).toBe(false);
-    counter.clear('a');
-    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.fail('a');
-    expect(counter.blocked('a')).toBe(false);
-    counter.fail('a');
-    expect(counter.blocked('a')).toBe(true);
-    expect(counter.blocked('b')).toBe(false);
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) expect(counter.begin('a'), `место ${i + 1}`).not.toBeNull();
+    expect(counter.begin('a')).toBeNull();
+    expect(counter.begin('b')).not.toBeNull();
   });
 
-  it('окно отсчитывается от первой ошибки и проходит', () => {
+  it('считаются ошибки, а не входы: верный ввод счёт обнуляет', () => {
+    const counter = createMfaAttemptCounter();
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.begin('a');
+    counter.begin('a')!.right();
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) expect(counter.begin('a'), `место ${i + 1}`).not.toBeNull();
+    expect(counter.begin('a')).toBeNull();
+  });
+
+  it('сверки не было — место возвращается: попытка не считается', () => {
+    const counter = createMfaAttemptCounter();
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT * 3; i++) counter.begin('a')!.release();
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) expect(counter.begin('a'), `место ${i + 1}`).not.toBeNull();
+    expect(counter.begin('a')).toBeNull();
+  });
+
+  it('исход у места один: повторный возврат счёт не двигает', () => {
+    const counter = createMfaAttemptCounter();
+    const first = counter.begin('a')!;
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.begin('a');
+    first.release();
+    first.release();
+    first.release();
+    // Вернулось одно место, не три.
+    expect(counter.begin('a')).not.toBeNull();
+    expect(counter.begin('a')).toBeNull();
+  });
+
+  it('верный ввод после возврата счёт не обнуляет: исход уже сказан', () => {
+    const counter = createMfaAttemptCounter();
+    const first = counter.begin('a')!;
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.begin('a');
+    first.release();
+    first.right();
+    expect(counter.begin('a')).not.toBeNull();
+    expect(counter.begin('a')).toBeNull();
+  });
+
+  it('опоздавший возврат чужое окно не трогает', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2031-07-10T10:00:00Z'));
     const counter = createMfaAttemptCounter();
-    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) counter.fail('a');
-    expect(counter.blocked('a')).toBe(true);
-    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS - 1000));
-    expect(counter.blocked('a')).toBe(true);
+    // Сверка затянулась дольше окна.
+    const slow = counter.begin('a')!;
     vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS + 1000));
-    expect(counter.blocked('a')).toBe(false);
+    // Новое окно занято неверными попытками целиком.
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) expect(counter.begin('a')).not.toBeNull();
+    slow.release();
+    expect(counter.begin('a')).toBeNull();
+  });
+
+  it('окно не тянется от попытки, которой не было: возвращённое место окна не открывает', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2031-07-10T10:00:00Z'));
+    const counter = createMfaAttemptCounter();
+    counter.begin('a')!.release();
+    // Пять неверных попыток — почти через окно после возвращённой.
+    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS - 1000));
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) expect(counter.begin('a')).not.toBeNull();
+    // Окно идёт от первой из пяти, а не от той, которой не было.
+    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS + 1000));
+    expect(counter.begin('a')).toBeNull();
+  });
+
+  it('окно отсчитывается от первого занятого места и проходит', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2031-07-10T10:00:00Z'));
+    const counter = createMfaAttemptCounter();
+    counter.begin('a');
+    // Остальные места заняты под конец окна — окно от этого не сдвигается.
+    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS - 2000));
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) counter.begin('a');
+    expect(counter.begin('a')).toBeNull();
+    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS - 1000));
+    expect(counter.begin('a')).toBeNull();
+    vi.setSystemTime(new Date(Date.parse('2031-07-10T10:00:00Z') + MFA_ATTEMPTS_WINDOW_MS + 1000));
+    expect(counter.begin('a')).not.toBeNull();
   });
 
   it('предел: пять неверных попыток за четверть часа', () => {
@@ -226,7 +309,7 @@ describe('/api/auth/mfa/enable', () => {
       status: res.status,
       body: await res.json() as {
         success?: boolean; enabled?: boolean; error?: string; sessionsRevoked?: number | null;
-        passwordRequired?: boolean; currentCodeRequired?: boolean; newCodeRequired?: boolean;
+        passwordRequired?: boolean; passwordMissing?: boolean; currentCodeRequired?: boolean; newCodeRequired?: boolean;
       },
     };
   }
@@ -263,10 +346,51 @@ describe('/api/auth/mfa/enable', () => {
       expect(writes).toHaveLength(0);
     });
 
-    it('у аккаунта нет пароля (вход через мессенджер) — сверить не с чем: 403, а не «принято»', async () => {
+    it('у аккаунта нет пароля (вход через мессенджер) — отказ прямым словом, а не «неверный пароль»; попытки не тратятся', async () => {
       const { writes } = account(freshUser(), { ...off(), password_hash: null });
-      expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status).toBe(403);
+      // Больше предела: будь это попытками, последние получили бы 429.
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 2; i++) {
+        const res = await enable({ secret: FRESH, password: ACCOUNT_PASSWORD });
+        expect(res.status, `запрос ${i + 1}`).toBe(403);
+        expect(res.body.passwordMissing).toBe(true);
+        expect(res.body.error).toContain('нет пароля');
+        expect(res.body.error).not.toContain('Неверный пароль');
+      }
       expect(writes).toHaveLength(0);
+    });
+
+    it('верный пароль обнуляет счёт ошибок: четыре промаха, верный, ещё четыре промаха — не заперт', async () => {
+      account(freshUser(), off());
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) expect((await enable({ secret: FRESH, password: `test-guess-${i}` })).status).toBe(403);
+      expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status).toBe(200);
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) expect((await enable({ secret: FRESH, password: `test-guess-${i}` })).status).toBe(403);
+      expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status).toBe(200);
+    });
+
+    it('залп паролей: сверяются не больше пяти, остальным — 429, пока первые ещё идут', async () => {
+      const { writes } = account(freshUser(), off());
+      const held = gate();
+      mocks.passwordGate.mockImplementation(() => held.wait);
+      const volley = Array.from({ length: VOLLEY }, (_, i) => enable({ secret: FRESH, password: `test-guess-${i}` }));
+      await settle();
+      // Ни одна сверка ещё не кончилась, а мест уже нет.
+      expect(mocks.passwordGate).toHaveBeenCalledTimes(MFA_ATTEMPTS_PER_ACCOUNT);
+      held.open();
+      const statuses = (await Promise.all(volley)).map((r) => r.status).sort();
+      expect(statuses.filter((x) => x === 403)).toHaveLength(MFA_ATTEMPTS_PER_ACCOUNT);
+      expect(statuses.filter((x) => x === 429)).toHaveLength(VOLLEY - MFA_ATTEMPTS_PER_ACCOUNT);
+      expect(writes).toHaveLength(0);
+    });
+
+    it('сверка пароля упала — попытка не считается: после пяти сбоев верный пароль проходит', async () => {
+      const { writes } = account(freshUser(), off());
+      mocks.passwordGate.mockRejectedValue(new Error('bcrypt unavailable'));
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 1; i++) {
+        expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status, `сбой ${i + 1}`).toBe(500);
+      }
+      mocks.passwordGate.mockReset();
+      expect((await enable({ secret: FRESH, password: ACCOUNT_PASSWORD })).status).toBe(200);
+      expect(writes).toHaveLength(1);
     });
 
     it('перебор пароля: после предела неверных — 429 даже на верный пароль', async () => {
@@ -368,6 +492,28 @@ describe('/api/auth/mfa/enable', () => {
       expect(writes).toHaveLength(0);
     });
 
+    it('верный текущий код обнуляет счёт ошибок: четыре промаха, смена, ещё четыре промаха — не заперт', async () => {
+      const { stored } = account(freshUser(), on());
+      const miss = () => enable({ secret: FRESH, currentCode: wrongCode(decryptMfaSecret(stored!.mfa_secret!)), newCode: totpNow(FRESH) });
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) expect((await miss()).status).toBe(403);
+      expect((await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) })).status).toBe(200);
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) expect((await miss()).status).toBe(403);
+      expect((await enable({ secret: PREVIOUS, currentCode: totpNow(FRESH), newCode: totpNow(PREVIOUS) })).status).toBe(200);
+      expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(PREVIOUS);
+    });
+
+    it('прежний ключ не расшифровался — сверки не было, попытка не считается', async () => {
+      const { stored, writes } = account(freshUser(), { ...on(), mfa_secret: 'v1:AAAA:AAAA:AAAA' });
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 1; i++) {
+        const res = await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) });
+        expect(res.status, `сбой ${i + 1}`).toBe(500);
+      }
+      expect(writes).toHaveLength(0);
+      // Запись починили — верная пара проходит: счёт сбоями не потрачен.
+      stored!.mfa_secret = encryptMfaSecret(PREVIOUS);
+      expect((await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) })).status).toBe(200);
+    });
+
     it('включён, а прежнего ключа в записи нет — сверить не с чем: 403, а не «принято»', async () => {
       const { writes } = account(freshUser(), { ...on(), mfa_secret: null });
       const res = await enable({ secret: FRESH, currentCode: '123456', newCode: totpNow(FRESH) });
@@ -421,9 +567,11 @@ describe('/api/auth/mfa/enable', () => {
 
     it('включённый аккаунт: сколько ни слать сюда кодов, счёт подбора не тратится и подсказки нет', async () => {
       const userId = freshUser();
-      account(userId, on());
+      const { stored } = account(userId, on());
       for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT * 3; i++) expect((await confirm(wrongCode(PREVIOUS))).status).toBe(409);
-      expect(mfaCodeAttempts.blocked(userId)).toBe(false);
+      // Счёт у подтверждения общий со сменой ключа: будь он потрачен, смена получила бы 429.
+      expect((await enable({ secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) })).status).toBe(200);
+      expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(FRESH);
     });
 
     it('перебор кода первой настройки: после предела неверных — 429 даже на верный код', async () => {
@@ -433,6 +581,22 @@ describe('/api/auth/mfa/enable', () => {
       expect(stopped.status).toBe(429);
       expect(stopped.body.error).toBe(MFA_TOO_MANY_ATTEMPTS_TEXT);
       expect(stored!.mfa_enabled).toBe(false);
+    });
+
+    it('подтверждение верным кодом обнуляет счёт: смена ключа после него не заперта прежними промахами', async () => {
+      account(freshUser(), pending());
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT - 1; i++) expect((await confirm(wrongCode(FRESH))).status).toBe(400);
+      expect((await confirm(totpNow(FRESH))).status).toBe(200);
+      // Счёт у подтверждения и смены ключа общий: не обнулись он, этот промах был бы шестым местом — 429.
+      expect((await enable({ secret: PREVIOUS, currentCode: wrongCode(FRESH), newCode: totpNow(PREVIOUS) })).status).toBe(403);
+    });
+
+    it('записанный ключ не расшифровался — сверки не было, попытка не считается', async () => {
+      const { stored } = account(freshUser(), { ...pending(), mfa_secret: 'v1:AAAA:AAAA:AAAA' });
+      for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 1; i++) expect((await confirm(totpNow(FRESH))).status, `сбой ${i + 1}`).toBe(500);
+      stored!.mfa_secret = encryptMfaSecret(FRESH);
+      expect((await confirm(totpNow(FRESH))).status).toBe(200);
+      expect(stored!.mfa_enabled).toBe(true);
     });
 
     it('ключ сменили, пока шло подтверждение, — включается только сверенный ключ: 409', async () => {
@@ -591,40 +755,100 @@ describe('/api/auth/mfa/login-verify — неверные коды считаю�
     expect(sessions).toHaveLength(1);
   });
 
-  it('код один — счёт один: исчерпанные попытки входа запирают и смену ключа, обойти через соседнюю дверь нельзя', async () => {
-    const userId = freshUser();
-    account(userId);
-    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) await loginVerify(wrongCode(PREVIOUS));
+  it('залп одновременных запросов: сверяются не больше пяти кодов, остальные не доходят до базы', async () => {
+    const sessions = account(freshUser());
+    const realImpl = mocks.poolQuery.getMockImplementation()!;
+    const held = gate();
+    let reads = 0;
+    mocks.poolQuery.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (/^\s*SELECT/i.test(sql)) { reads += 1; await held.wait; }
+      return realImpl(sql, params);
+    });
+    const volley = Array.from({ length: VOLLEY }, () => loginVerify(wrongCode(PREVIOUS)));
+    await settle();
+    // Ни один ключ ещё не прочитан, ни одна ошибка не записана — а мест уже нет.
+    expect(reads).toBe(MFA_ATTEMPTS_PER_ACCOUNT);
+    held.open();
+    const statuses = (await Promise.all(volley)).map((r) => r.status);
+    expect(statuses.filter((x) => x === 400)).toHaveLength(MFA_ATTEMPTS_PER_ACCOUNT);
+    expect(statuses.filter((x) => x === 429)).toHaveLength(VOLLEY - MFA_ATTEMPTS_PER_ACCOUNT);
+    expect(reads).toBe(MFA_ATTEMPTS_PER_ACCOUNT);
+    expect(sessions).toHaveLength(0);
+  });
 
-    // Та же жертва, украденная сессия, верный код найден «удачей» — смена ключа всё равно не проходит.
+  it('ключ не прочитался — попытка не считается: после пяти сбоев верный код входит', async () => {
+    const sessions = account(freshUser());
+    const realImpl = mocks.poolQuery.getMockImplementation()!;
+    mocks.poolQuery.mockImplementation(async (sql: string) => {
+      if (/^\s*SELECT/i.test(sql)) throw Object.assign(new Error('connection terminated'), { code: '57P01' });
+      throw new Error(`тест не ждал запроса: ${sql}`);
+    });
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 1; i++) {
+      const res = await loginVerify(totpNow(PREVIOUS));
+      expect(res.status, `сбой ${i + 1}`).toBe(500);
+      expect(res.body.error).not.toContain('connection');
+    }
+    expect(vi.mocked(console.error).mock.calls.map((c) => c.join(' ')).join('\n')).toContain('SQLSTATE=57P01');
+    mocks.poolQuery.mockImplementation(realImpl);
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
+    expect(sessions).toHaveLength(1);
+  });
+
+  it('у аккаунта второй фактор не включён — сверять не с чем, попытка не считается', async () => {
+    const userId = freshUser();
+    const sessions = account(userId);
+    const realImpl = mocks.poolQuery.getMockImplementation()!;
+    mocks.poolQuery.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (/^\s*SELECT/i.test(sql)) return { rows: [{ id: userId, mfa_enabled: false, mfa_secret: null }] };
+      return realImpl(sql, params);
+    });
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT + 1; i++) expect((await loginVerify('000000')).status).toBe(400);
+    mocks.poolQuery.mockImplementation(realImpl);
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
+    expect(sessions).toHaveLength(1);
+  });
+
+  /** Та же жертва, но с сессией: дверь смены ключа. */
+  async function replaceKey(userId: string, currentCode: string) {
     mocks.verifyAuth.mockResolvedValue({ isAuthenticated: true, userId });
     const writes: unknown[][] = [];
     mocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
       if (/^\s*SELECT/i.test(sql)) return { rows: [{ mfa_enabled: true, mfa_secret: encryptMfaSecret(PREVIOUS), password_hash: null }] };
-      writes.push(params);
+      if (/^\s*UPDATE users/i.test(sql)) writes.push(params);
       return { rows: [], rowCount: 1 };
     });
     const { POST } = await import('@/app/api/auth/mfa/enable/route');
-    const res = await POST(post('/api/auth/mfa/enable', { secret: FRESH, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) }));
-    expect(res.status).toBe(429);
-    expect(writes).toHaveLength(0);
+    const res = await POST(post('/api/auth/mfa/enable', { secret: FRESH, currentCode, newCode: totpNow(FRESH) }));
+    return { status: res.status, writes };
+  }
+
+  it('украденная сессия вход не запирает: исчерпанные попытки смены ключа — хозяин входит по верному коду', async () => {
+    const userId = freshUser();
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) {
+      expect((await replaceKey(userId, wrongCode(PREVIOUS))).status, `попытка ${i + 1}`).toBe(403);
+    }
+    // У двери смены ключа мест больше нет — даже с верным кодом.
+    const stopped = await replaceKey(userId, totpNow(PREVIOUS));
+    expect(stopped.status).toBe(429);
+    expect(stopped.writes).toHaveLength(0);
+    // А вход по коду — другая дверь и другой счёт.
+    const sessions = account(userId);
+    expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(200);
+    expect(sessions).toHaveLength(1);
   });
 
-  it('и наоборот: исчерпанные попытки смены ключа запирают вход по коду', async () => {
+  it('исчерпанные попытки входа смену ключа не запирают — и не облегчают: без верного кода она не проходит', async () => {
     const userId = freshUser();
-    mocks.verifyAuth.mockResolvedValue({ isAuthenticated: true, userId });
-    mocks.query.mockImplementation(async (sql: string) => {
-      if (/^\s*SELECT/i.test(sql)) return { rows: [{ mfa_enabled: true, mfa_secret: encryptMfaSecret(PREVIOUS), password_hash: null }] };
-      throw new Error(`тест не ждал запроса: ${sql}`);
-    });
-    const { POST } = await import('@/app/api/auth/mfa/enable/route');
-    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) {
-      const res = await POST(post('/api/auth/mfa/enable', { secret: FRESH, currentCode: wrongCode(PREVIOUS), newCode: totpNow(FRESH) }));
-      expect(res.status).toBe(403);
-    }
-    const sessions = account(userId);
+    account(userId);
+    for (let i = 0; i < MFA_ATTEMPTS_PER_ACCOUNT; i++) await loginVerify(wrongCode(PREVIOUS));
     expect((await loginVerify(totpNow(PREVIOUS))).status).toBe(429);
-    expect(sessions).toHaveLength(0);
+
+    const wrong = await replaceKey(userId, wrongCode(PREVIOUS));
+    expect(wrong.status).toBe(403);
+    expect(wrong.writes).toHaveLength(0);
+    const right = await replaceKey(userId, totpNow(PREVIOUS));
+    expect(right.status).toBe(200);
+    expect(right.writes).toHaveLength(1);
   });
 
   it('недействительный pending-токен счёт ничьего аккаунта не тратит', async () => {

@@ -5,7 +5,7 @@ import { query } from '@/lib/database';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { decryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
-import { MFA_TOO_MANY_ATTEMPTS_TEXT, mfaCodeAttempts } from '@/lib/auth/mfa-attempts';
+import { MFA_TOO_MANY_ATTEMPTS_TEXT, mfaSessionAttempts } from '@/lib/auth/mfa-attempts';
 import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
 
 /**
@@ -19,8 +19,8 @@ import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
  * на адрес. Украденная сессия подбирала здесь действующий код и предъявляла
  * его в смене ключа. Теперь:
  *  - защита уже включена — отказ без сверки кода: подтверждать нечего;
- *  - неверные коды считаются на аккаунт общим счётчиком со входом и сменой
- *    ключа (lib/auth/mfa-attempts);
+ *  - неверные коды считаются на аккаунт тем же счётчиком, что у смены ключа
+ *    (lib/auth/mfa-attempts): место под попытку занимается до сверки;
  *  - включается ровно тот ключ, по которому сверен код: запись идёт с
  *    условием на прочитанное состояние;
  *  - после включения остальные сессии аккаунта отзываются
@@ -80,15 +80,24 @@ export async function POST(request: NextRequest) {
     if (user.mfa_enabled === true) {
       return NextResponse.json({ error: 'Двухфакторная защита уже включена' }, { status: 409 });
     }
-    if (mfaCodeAttempts.blocked(userId)) {
+    const attempt = mfaSessionAttempts.begin(userId);
+    if (!attempt) {
       return NextResponse.json({ error: MFA_TOO_MANY_ATTEMPTS_TEXT }, { status: 429 });
     }
 
-    const verified = verifyTOTP(decryptMfaSecret(user.mfa_secret), mfaToken);
+    let verified: boolean;
+    try {
+      verified = verifyTOTP(decryptMfaSecret(user.mfa_secret), mfaToken);
+    } catch (err) {
+      // Ключ не расшифровался — сверки не было, попытка не считается.
+      attempt.release();
+      throw err;
+    }
     if (!verified) {
-      mfaCodeAttempts.fail(userId);
+      // Место остаётся занятым: это и есть неверная попытка.
       return NextResponse.json({ success: false, error: 'Неверный код' }, { status: 400 });
     }
+    attempt.right();
 
     const enabled = await query(
       `UPDATE users SET mfa_enabled = true
@@ -98,7 +107,6 @@ export async function POST(request: NextRequest) {
     if ((enabled.rowCount ?? 0) === 0) {
       return NextResponse.json({ error: 'Ключ изменился, пока шло подтверждение. Повторите.' }, { status: 409 });
     }
-    mfaCodeAttempts.clear(userId);
     const sessionsRevoked = await revokeOtherSessions(userId, getTokenFromRequest(request));
     return NextResponse.json({ success: true, sessionsRevoked });
   } catch (err) {

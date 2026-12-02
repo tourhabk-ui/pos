@@ -7,7 +7,7 @@ import { decryptMfaSecret, encryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
 import { verifyPassword } from '@/lib/auth/password';
 import {
-  MFA_TOO_MANY_ATTEMPTS_TEXT, createMfaAttemptCounter, isTotpSecret, mfaCodeAttempts, normalizeTotpSecret,
+  MFA_TOO_MANY_ATTEMPTS_TEXT, createMfaAttemptCounter, isTotpSecret, mfaSessionAttempts, normalizeTotpSecret,
 } from '@/lib/auth/mfa-attempts';
 import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
 
@@ -37,16 +37,19 @@ import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
  * Запись идёт с условием на то состояние, которое было прочитано: если оно
  * изменилось, пока шёл запрос, — отказ, а не запись поверх.
  *
- * Неверные пароль и код считаются на аккаунт (lib/auth/mfa-attempts); счёт
- * кода — общий со входом и подтверждением, чтобы перебор не шёл через
- * соседнюю дверь. После смены ключа остальные сессии аккаунта отзываются
- * (lib/auth/mfa-sessions).
- * Потерян доступ к приложению с кодами — сбросить ключ отсюда нельзя: это
- * делает администратор.
+ * Неверные пароль и код считаются на аккаунт (lib/auth/mfa-attempts): место
+ * под попытку занимается до сверки, счёт кода — общий с подтверждением
+ * первой настройки и отдельный от входа. После смены ключа остальные сессии
+ * аккаунта отзываются (lib/auth/mfa-sessions).
+ *
+ * Чего здесь нет. У аккаунта без пароля (вход только через мессенджер)
+ * первая настройка невозможна: сверить не с чем, и роут говорит это прямо.
+ * Потерян доступ к приложению с кодами — сбросить ключ отсюда нельзя, и
+ * другого пути в продукте пока нет: ни у человека, ни в админке.
  */
 
 const mfaEnableLimiter = createRateLimiter({ windowMs: 60_000, max: 3 });
-/** Неверные пароли первой настройки. Код считается общим счётчиком mfaCodeAttempts. */
+/** Неверные пароли первой настройки. Код считается счётчиком mfaSessionAttempts. */
 const passwordAttempts = createMfaAttemptCounter();
 
 const Code = z.string().trim().regex(/^\d{6}$/, 'Код должен состоять из 6 цифр');
@@ -110,16 +113,25 @@ export async function POST(request: NextRequest) {
           { currentCodeRequired: true, newCodeRequired: true },
         );
       }
-      if (mfaCodeAttempts.blocked(userId)) {
+      const attempt = mfaSessionAttempts.begin(userId);
+      if (!attempt) {
         return refuse(429, MFA_TOO_MANY_ATTEMPTS_TEXT);
       }
       // Включён, а прежнего ключа в записи нет — сверить код не с чем, и это
       // не повод принять новый ключ без проверки.
-      const oldOk = user.mfa_secret ? verifyTOTP(decryptMfaSecret(user.mfa_secret), currentCode) : false;
+      let oldOk: boolean;
+      try {
+        oldOk = user.mfa_secret ? verifyTOTP(decryptMfaSecret(user.mfa_secret), currentCode) : false;
+      } catch (err) {
+        // Ключ не расшифровался — сверки не было, попытка не считается.
+        attempt.release();
+        throw err;
+      }
       if (!oldOk) {
-        mfaCodeAttempts.fail(userId);
+        // Место остаётся занятым: это и есть неверная попытка.
         return refuse(403, 'Неверный текущий код');
       }
+      attempt.right();
       if (!verifyTOTP(secret, newCode)) {
         // Не подбор чужого: новый ключ человек прислал сам. В счёт не идёт.
         return refuse(400, 'Код по новому ключу не подошёл. Проверьте, что приложение показывает код именно этого ключа.');
@@ -132,7 +144,6 @@ export async function POST(request: NextRequest) {
       if ((replaced.rowCount ?? 0) === 0) {
         return refuse(409, 'Ключ изменился, пока шла смена. Повторите с текущим кодом.');
       }
-      mfaCodeAttempts.clear(userId);
       const sessionsRevoked = await revokeOtherSessions(userId, getTokenFromRequest(request));
       return NextResponse.json({ success: true, enabled: true, sessionsRevoked });
     }
@@ -141,14 +152,32 @@ export async function POST(request: NextRequest) {
     if (!password) {
       return refuse(403, 'Чтобы настроить двухфакторную защиту, пришлите текущий пароль.', { passwordRequired: true });
     }
-    if (passwordAttempts.blocked(userId)) {
+    if (!user.password_hash) {
+      // Пароля у аккаунта нет — «неверный пароль» было бы неправдой, а
+      // попытки тратить не на что.
+      return refuse(403, 'У аккаунта нет пароля, поэтому включить двухфакторную защиту нельзя: она проверяется при входе по паролю.', {
+        passwordMissing: true,
+      });
+    }
+    // Место под попытку — до сверки: она идёт с ожиданием, и залп
+    // одновременных запросов иначе прошёл бы проверку счёта целиком.
+    const attempt = passwordAttempts.begin(userId);
+    if (!attempt) {
       return refuse(429, MFA_TOO_MANY_ATTEMPTS_TEXT);
     }
-    const passwordOk = user.password_hash ? await verifyPassword(password, user.password_hash) : false;
+    let passwordOk: boolean;
+    try {
+      passwordOk = await verifyPassword(password, user.password_hash);
+    } catch (err) {
+      // Сверка не состоялась — попытка не считается.
+      attempt.release();
+      throw err;
+    }
     if (!passwordOk) {
-      passwordAttempts.fail(userId);
+      // Место остаётся занятым: это и есть неверная попытка.
       return refuse(403, 'Неверный пароль');
     }
+    attempt.right();
     const stored = await query(
       `UPDATE users SET mfa_secret = $1, mfa_enabled = false
         WHERE id = $2 AND mfa_enabled IS NOT TRUE`,
@@ -160,7 +189,6 @@ export async function POST(request: NextRequest) {
         currentCodeRequired: true, newCodeRequired: true,
       });
     }
-    passwordAttempts.clear(userId);
     return NextResponse.json({ success: true, enabled: false });
   } catch (err) {
     console.error('[mfa/enable] сбой:', err instanceof Error ? err.message : err);

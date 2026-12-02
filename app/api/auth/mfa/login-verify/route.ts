@@ -5,7 +5,7 @@ import { createToken, verifyMfaPendingToken } from '@/lib/auth/jwt';
 import { decryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
-import { MFA_TOO_MANY_ATTEMPTS_TEXT, mfaCodeAttempts } from '@/lib/auth/mfa-attempts';
+import { MFA_TOO_MANY_ATTEMPTS_TEXT, mfaLoginAttempts } from '@/lib/auth/mfa-attempts';
 import { ApiResponse } from '@/types';
 import { UsersRow } from '@/lib/types/db-rows';
 
@@ -14,9 +14,8 @@ export const dynamic = 'force-dynamic';
 // 5 попыток в минуту на IP — тот же бюджет, что у /api/auth/mfa/verify.
 const mfaLoginLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
 // И счёт неверных кодов на аккаунт: адреса перебирающий меняет, аккаунт —
-// нет (lib/auth/mfa-attempts, проверка пишущих маршрутов 02.12). Счётчик
-// общий со сменой ключа и подтверждением настройки: код один — счёт один.
-const accountAttempts = mfaCodeAttempts;
+// нет (lib/auth/mfa-attempts, проверка пишущих маршрутов 02.12). У входа
+// счёт свой: вор сессии, перебирая код в смене ключа, вход хозяину не запрёт.
 
 const BodySchema = z.object({
   mfaPendingToken: z.string().min(1, 'Токен подтверждения отсутствует'),
@@ -34,6 +33,9 @@ const BodySchema = z.object({
  * аккаунт (5 НЕВЕРНЫХ за 15 минут с любых адресов; верный код счёт обнуляет).
  * Без счёта на аккаунт тот, кто знает пароль и меняет адреса, подбирал
  * шестизначный код без предела. Счёт — в памяти процесса.
+ *
+ * Место под попытку занимается ДО чтения базы: залп одновременных запросов
+ * не успевает пройти проверку счёта, пока первая ошибка ещё не записана.
  */
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request.headers);
@@ -69,32 +71,50 @@ export async function POST(request: NextRequest) {
     } as ApiResponse<null>, { status: 401 });
   }
 
-  // Неверных кодов на аккаунт уже предел — следующий не сверяется вовсе,
-  // каким бы он ни был и с какого бы адреса ни пришёл.
-  if (accountAttempts.blocked(userId)) {
+  // Место под попытку — сразу, до чтения базы. Мест в окне нет — код не
+  // сверяется вовсе, каким бы он ни был и с какого бы адреса ни пришёл.
+  const attempt = mfaLoginAttempts.begin(userId);
+  if (!attempt) {
     return NextResponse.json({
       success: false,
       error: MFA_TOO_MANY_ATTEMPTS_TEXT,
     } as ApiResponse<null>, { status: 429 });
   }
 
-  const userResult = await pool.query<UsersRow>(
-    `SELECT id, email, name, role, preferences, created_at, updated_at, mfa_enabled, mfa_secret
-     FROM users WHERE id = $1`,
-    [userId],
-  );
-  const user = userResult.rows[0];
+  let user: UsersRow | undefined;
+  let verified = false;
+  try {
+    const userResult = await pool.query<UsersRow>(
+      `SELECT id, email, name, role, preferences, created_at, updated_at, mfa_enabled, mfa_secret
+       FROM users WHERE id = $1`,
+      [userId],
+    );
+    user = userResult.rows[0];
+    if (user?.mfa_enabled && user.mfa_secret) {
+      verified = verifyTOTP(decryptMfaSecret(user.mfa_secret), code);
+    }
+  } catch (err) {
+    // Сверки не было: сбой чтения или расшифровки — не неверный код.
+    attempt.release();
+    const e = err as { code?: string; message?: string };
+    console.error('[mfa/login-verify] ключ не прочитан:', e?.message ?? String(err), `SQLSTATE=${e?.code ?? 'нет'}`);
+    return NextResponse.json({
+      success: false,
+      error: 'Не удалось проверить код. Попробуйте ещё раз.',
+    } as ApiResponse<null>, { status: 500 });
+  }
 
   if (!user || !user.mfa_enabled || !user.mfa_secret) {
+    // Сверять не с чем — это не попытка подбора.
+    attempt.release();
     return NextResponse.json({
       success: false,
       error: 'MFA для этого аккаунта не настроен',
     } as ApiResponse<null>, { status: 400 });
   }
 
-  const verified = verifyTOTP(decryptMfaSecret(user.mfa_secret), code);
   if (!verified) {
-    accountAttempts.fail(userId);
+    // Место остаётся занятым: это и есть неверная попытка.
     return NextResponse.json({
       success: false,
       error: 'Неверный код',
@@ -102,7 +122,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Верный код: считаются ошибки, а не входы.
-  accountAttempts.clear(userId);
+  attempt.right();
 
   const token = await createToken({ userId: user.id, email: user.email, role: user.role });
 
