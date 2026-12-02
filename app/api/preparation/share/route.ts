@@ -18,7 +18,9 @@
  * собирает сервер (lib/preparation/briefing-compose): название — из записи
  * маршрута, слова — из словарей платформы, время — из проверенных полей
  * запроса и с часов сервера. От устройства берутся только числа и состояние
- * полевого пакета. Тело больше предела не читается вовсе.
+ * полевого пакета. Тело больше предела не читается вовсе. Время возврата в
+ * прошлом или дальше срока жизни ссылки — отказ со словами
+ * (returnTimeRefusal): такая ссылка обманула бы контакта.
  *
  * Сторож: tests/unit/briefing-share-server-snapshot.test.ts.
  */
@@ -27,8 +29,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
-import { briefingExpiry } from '@/lib/preparation/briefing';
-import { composeBriefingSnapshot } from '@/lib/preparation/briefing-compose';
+import { briefingExpiry, returnTimeRefusal } from '@/lib/preparation/briefing';
+import { BRIEFING_MAX_WAYPOINTS, composeBriefingSnapshot } from '@/lib/preparation/briefing-compose';
 import { readBodyLimited } from '@/lib/mcp/read-body';
 import { isRealDate } from '@/lib/analytics/kamchatka-day';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
@@ -63,7 +65,7 @@ const BodySchema = z.object({
     // То, что знает только устройство. Слова отсюда идут на страницу лишь
     // через словари платформы.
     routeGrade: z.string().max(40),
-    waypointsCount: z.number().int().min(0).max(10_000),
+    waypointsCount: z.number().int().min(0).max(BRIEFING_MAX_WAYPOINTS),
     packReadiness: z.enum(['ready', 'partial', 'not_ready', 'unknown']),
     preparedDomains: z.number().int().min(0).max(50),
     totalDomains: z.number().int().min(0).max(50),
@@ -80,6 +82,18 @@ const BodySchema = z.object({
     takenAt: z.string().max(40).optional(),
   }).strict(),
 });
+
+/**
+ * Отказ по форме запроса — словами для человека, а не сообщением разборщика:
+ * оно на английском и называет устройство схемы. Что именно не так, человеку
+ * нужно знать у двух полей, которые он вводит сам.
+ */
+function refusalFor(field: unknown): string {
+  if (field === 'returnBy') return 'Время возврата не прочиталось — проверьте дату и время.';
+  if (field === 'departureAt') return 'Дата выхода не прочиталась — проверьте её.';
+  if (field === 'routeId') return 'Маршрут не указан или указан неверно.';
+  return 'Запрос собран неверно — обновите страницу и создайте ссылку снова.';
+}
 
 export async function POST(request: NextRequest) {
   if (!limiter.check(getClientIp(request.headers))) {
@@ -101,12 +115,19 @@ export async function POST(request: NextRequest) {
   const parsed = BodySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { success: false, error: parsed.error.issues[0]?.message ?? 'Неверные данные' },
+      { success: false, error: refusalFor(parsed.error.issues[0]?.path[0]) },
       { status: 400 },
     );
   }
 
   const { routeId, departureAt, returnBy, answers, snapshot } = parsed.data;
+
+  // Время возврата в прошлом или дальше срока жизни ссылки: ссылка соврала бы
+  // контакту с первой секунды либо умерла бы до возврата. Отказ со словами.
+  const refusal = returnTimeRefusal(returnBy ?? null);
+  if (refusal) {
+    return NextResponse.json({ success: false, error: refusal }, { status: 400 });
+  }
 
   try {
     // id из клиента — в пространстве VIEW (COALESCE(ark_id, id)), а FK плана

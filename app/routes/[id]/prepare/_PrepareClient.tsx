@@ -28,11 +28,12 @@ import {
   buildPreparationItems, summarizeDomains, nextActions,
 } from '@/lib/preparation/engine';
 import {
-  PREP_DOMAINS, type PrepAnswers, type PrepItem, type PrepState,
+  PREP_DOMAINS, type BriefingLink, type PrepAnswers, type PrepItem, type PrepState,
 } from '@/lib/preparation/types';
-import { loadPreparationPlan, savePreparationPlan } from '@/lib/preparation/storage';
+import { loadPreparationPlan, parseBriefingLink, savePreparationPlan } from '@/lib/preparation/storage';
 import { loadFieldPack, verifyFieldPack, type PackAssetState } from '@/lib/offline/field-pack';
 import { buildShareRequest } from '@/lib/preparation/briefing-request';
+import { formatBriefingMoment } from '@/lib/preparation/briefing';
 import type { RoutePassport } from '@/lib/routes/passport';
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
 
@@ -118,7 +119,8 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
   /** Плановое время возврата — главное число брифинга для контакта. */
   const [returnBy, setReturnBy] = useState('');
   const [sharing, setSharing] = useState(false);
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  /** Созданная ссылка: хранится в плане на устройстве и переживает перезагрузку. */
+  const [shareLink, setShareLink] = useState<BriefingLink | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -128,6 +130,7 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
     if (plan) {
       setAnswers(plan.answers);
       setUserStates(plan.userStates);
+      setShareLink(plan.briefing ?? null);
     } else {
       // Первый заход — вопросы открыты: четыре уточнения, не анкета.
       setShowQuestions(true);
@@ -159,15 +162,20 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
       .catch(() => { setPackStates(null); setConditionsAgeMs(null); });
   }, [routeId]);
 
-  const persist = useCallback((a: PrepAnswers, us: Record<string, PrepState>) => {
+  const persist = useCallback((
+    a: PrepAnswers,
+    us: Record<string, PrepState>,
+    link: BriefingLink | null = shareLink,
+  ) => {
     savePreparationPlan({
       routeId,
       routeVersion: passport?.version ?? 1,
       answers: a,
       userStates: us,
       updatedAt: Date.now(),
+      briefing: link,
     });
-  }, [routeId, passport]);
+  }, [routeId, passport, shareLink]);
 
   const setAnswer = useCallback((key: keyof PrepAnswers, value: string) => {
     setAnswers(prev => {
@@ -220,33 +228,64 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
         setShareError(request.error);
         return;
       }
-      const res = await fetch('/api/preparation/share', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request.body),
-      });
-      const json = await res.json() as { success?: boolean; data?: { path: string; expiresAt: string }; error?: string };
-      if (!res.ok || !json.success || !json.data) {
-        setShareError(json.error ?? 'Не удалось создать ссылку');
+      // Три разных отказа — три разных слова: связи нет, сервер ответил не
+      // по форме, сервер отказал. «Нет связи» на ответ сервера было бы неправдой.
+      let res: Response;
+      try {
+        res = await fetch('/api/preparation/share', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(request.body),
+        });
+      } catch {
+        setShareError('Нет связи — ссылку можно создать позже, когда появится интернет');
         return;
       }
-      const url = `${window.location.origin}${json.data.path}`;
-      setShareUrl(url);
+      const unreadable = `Сервер ответил непонятно (код ${res.status}) — ссылка не получена. Попробуйте ещё раз.`;
+      let json: { success?: unknown; data?: unknown; error?: unknown } | null;
+      try {
+        const parsed: unknown = await res.json();
+        json = typeof parsed === 'object' && parsed !== null ? parsed : null;
+      } catch {
+        json = null;
+      }
+      if (json === null) {
+        setShareError(unreadable);
+        return;
+      }
+      if (!res.ok || json.success !== true) {
+        setShareError(typeof json.error === 'string' && json.error ? json.error : `Не удалось создать ссылку (код ${res.status})`);
+        return;
+      }
+      // Форма, а не срок: срок только что созданной ссылки по часам телефона не судится.
+      const link = parseBriefingLink(json.data);
+      if (!link) {
+        setShareError(unreadable);
+        return;
+      }
+      setShareLink(link);
       // Отметка «сделано» ставится по факту созданной ссылки, а не по клику.
+      // Ссылка пишется в план тем же действием: после перезагрузки пункт уже
+      // готов, и создать её заново на экране негде.
       setUserStates(prev => {
         const next: Record<string, PrepState> = { ...prev, return_plan: 'ready' };
-        persist(answers, next);
+        persist(answers, next, link);
         return next;
       });
       // Буфер может и не сработать (нет разрешения, жест уже истёк): ссылка в
       // любом случае остаётся на экране отдельным блоком с кнопкой копирования.
-      setCopied(await toClipboard(url));
-    } catch {
-      setShareError('Нет связи — ссылку можно создать позже, пока есть интернет');
+      setCopied(await toClipboard(`${window.location.origin}${link.path}`));
+    } catch (err) {
+      // Сюда доходит только то, чего не ждали. Причина — в консоль, человеку — прямо.
+      console.error('[prepare] создание ссылки-брифинга упало:', err);
+      setShareError('Не получилось создать ссылку — попробуйте ещё раз');
     } finally {
       setSharing(false);
     }
   }, [sharing, title, passport, returnBy, answers, packStates, domains, actions, routeId, persist]);
+
+  /** Полный адрес ссылки. До загрузки плана ссылки нет — и на сервере `window` не трогается. */
+  const shareUrl = shareLink ? `${window.location.origin}${shareLink.path}` : null;
 
   const copyShareUrl = useCallback(async () => {
     if (shareUrl) setCopied(await toClipboard(shareUrl));
@@ -430,14 +469,18 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
             Создана ссылка — пункт уходит в «Уже готово», и карточка действия
             исчезает; ссылка, стоявшая в ней, исчезала вместе с ней. Человек
             не видел её вовсе, а при несработавшем буфере обмена оставался и
-            без ссылки, и с отметкой «готово» (02.12). */}
-        {shareUrl && (
+            без ссылки, и с отметкой «готово» (02.12). Ссылка лежит в плане на
+            устройстве: после перезагрузки блок на месте, пока её срок не вышел. */}
+        {shareUrl && shareLink && (
           <div className="fx-glass rounded-2xl p-4 mb-6" role="status"
             style={{ borderColor: 'color-mix(in srgb, var(--success) 35%, transparent)' }}>
             <p className="text-sm font-semibold" style={{ color: 'var(--success)' }}>
               {copied ? 'Ссылка скопирована — отправьте её контакту' : 'Ссылка готова — отправьте её контакту'}
             </p>
             <p className="text-xs break-all mt-1.5" style={{ color: 'var(--glass-fg-muted)' }}>{shareUrl}</p>
+            <p className="text-xs mt-1.5" style={{ color: 'var(--glass-fg-muted)' }}>
+              Открывается до {formatBriefingMoment(Date.parse(shareLink.expiresAt))} по времени Камчатки.
+            </p>
             <button onClick={() => void copyShareUrl()}
               className="text-xs font-bold px-3.5 py-2 rounded-lg mt-3"
               style={{ color: 'var(--success)', border: '1px solid var(--success)' }}>

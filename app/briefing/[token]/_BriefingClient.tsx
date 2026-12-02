@@ -101,6 +101,10 @@ export default function BriefingClient({ token }: { token: string }) {
           return;
         }
         const data = body.data as { snapshot: BriefingSnapshot; sharedAt: string; expiresAt: string };
+        // Часы перечитываются вместе с данными: страница могла грузиться
+        // долго, и «прошло ли время возврата» решается по часам на сейчас, а
+        // не на момент открытия вкладки.
+        setNow(Date.now());
         setSnapshot(data.snapshot);
         setMeta({ sharedAt: data.sharedAt, expiresAt: data.expiresAt });
       })

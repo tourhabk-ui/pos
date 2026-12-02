@@ -17,12 +17,17 @@
  * маршрута берётся из его записи, длительность, состав и дата выхода — из
  * записи плана (их сервер проверил при создании), время снимка — время
  * создания ссылки, «не закрыто» и род линии — только слова платформы.
+ *
+ * Время возврата у ссылок старой формы записано цифрами без пояса. Момент
+ * берётся из срока ссылки, когда он с цифрами сходится (legacyReturnInstant),
+ * иначе цифры читаются как камчатские.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { isUuid } from '@/lib/text/slugify';
 import { composeBriefingSnapshot, planAnswers, readStoredSnapshot } from '@/lib/preparation/briefing-compose';
+import { legacyReturnInstant } from '@/lib/preparation/briefing';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 export const dynamic = 'force-dynamic';
@@ -86,15 +91,22 @@ export async function GET(
       return NextResponse.json({ success: false, error: 'Брифинг не удалось прочитать' }, { status: 500 });
     }
 
+    // Ссылка старой формы хранит время цифрами без пояса. Настоящий момент у
+    // неё остался в сроке; не восстановился — цифры читаются как камчатские.
+    const createdAt = new Date(row.created_at).getTime();
+    const legacy = stored.returnBy === null
+      ? null
+      : legacyReturnInstant(stored.returnBy, createdAt, new Date(row.expires_at).getTime());
+
     const { snapshot } = composeBriefingSnapshot(
       stored.device,
       { title: row.route_title, version: row.route_version, parkName: row.park_name },
       {
         departureAt: row.departure_at,
-        returnBy: stored.returnBy,
+        returnBy: legacy === null ? stored.returnBy : new Date(legacy).toISOString(),
         answers: planAnswers(row.duration_type, row.party_size),
       },
-      new Date(row.created_at).getTime(),
+      createdAt,
     );
 
     return NextResponse.json({

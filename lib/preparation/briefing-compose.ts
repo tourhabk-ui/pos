@@ -34,6 +34,13 @@ import { briefingIso, type BriefingSnapshot } from './briefing';
 
 const GRADE_LABELS: ReadonlySet<string> = new Set(PASSPORT_GRADES.map(passportGradeLabel));
 
+/**
+ * Больше точек у маршрута не бывает. Предел один на запись и на чтение: в
+ * старых снимках число лежит без предела, и страница не должна печатать
+ * «1e+21 точек» (находка читателя диффа, 02.12).
+ */
+export const BRIEFING_MAX_WAYPOINTS = 10_000;
+
 /** То, что знает только устройство. Слова отсюда на страницу попадают лишь через словари платформы. */
 export interface DeviceBriefingFacts {
   routeGrade: string;
@@ -72,7 +79,7 @@ export function composeBriefingSnapshot(
       routeTitle: route.title,
       routeVersion: route.version,
       routeGrade: GRADE_LABELS.has(device.routeGrade) ? device.routeGrade : passportGradeLabel('unknown'),
-      waypointsCount: device.waypointsCount,
+      waypointsCount: Math.min(device.waypointsCount, BRIEFING_MAX_WAYPOINTS),
       departureAt: trip.departureAt,
       // Момент в одном виде: строка, которую прислали, в снимок не идёт.
       returnBy: briefingIso(trip.returnBy),

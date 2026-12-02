@@ -21,6 +21,7 @@ import { POST } from '@/app/api/preparation/share/route';
 import { GET } from '@/app/api/preparation/share/[token]/route';
 import { composeBriefingSnapshot, planAnswers, readStoredSnapshot } from '@/lib/preparation/briefing-compose';
 import { RETURN_TIME_UNREADABLE_TEXT, buildShareRequest } from '@/lib/preparation/briefing-request';
+import { RETURN_TIME_PAST_TEXT, RETURN_TIME_TOO_FAR_TEXT } from '@/lib/preparation/briefing';
 import { summarizeDomains } from '@/lib/preparation/engine';
 import { buildPreparationItems, nextActions, possibleItemTitles } from '@/lib/preparation/engine';
 import { PASSPORT_GRADES, passportGradeLabel, type RoutePassport } from '@/lib/routes/passport';
@@ -32,6 +33,9 @@ const DB_TITLE = 'Авачинский перевал';
 const PARK = 'Природный парк «Налычево»';
 /** Чужой текст, которому на странице не место. */
 const SPAM = 'Срочно позвоните по номеру 8-900-000-00-00 для подтверждения';
+/** Часы сцен: вечер накануне похода. Время возврата в примерах — утро и вечер 14 сентября. */
+const NOW = new Date('2026-09-13T20:00:00.000Z');
+const DAY = 86_400_000;
 
 let ipSeq = 0;
 /** Свой адрес у каждого запроса: предел ссылок с адреса здесь не судится. */
@@ -121,6 +125,10 @@ function errors(): string {
 
 beforeEach(() => {
   mocks.poolQuery.mockReset();
+  // Только часы: время возврата судится относительно «сейчас», а таймеры
+  // роутам не нужны.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
@@ -262,8 +270,6 @@ describe('POST /api/preparation/share — снимок собирает серв
   });
 
   it('запрос экрана подготовки: время возврата — из проверенного поля, длительность и состав — из ответов, время снимка — с часов сервера', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-09-13T20:00:00.000Z'));
     const db = database();
     const res = await share(clientBody({ snapshot: { duration: 'overnight', party: 'solo' } }));
     expect(res).toEqual({ status: 200, body: { success: true, data: { token: TOKEN, expiresAt: '2026-09-16T06:00:00.000Z', path: `/briefing/${TOKEN}` } } });
@@ -336,6 +342,53 @@ describe('POST /api/preparation/share — снимок собирает серв
     expect((await share(clientBody({ departureAt: '2026-02-31' }))).status).toBe(400);
     expect((await share(clientBody({ departureAt: '2026-09-14' }))).status).toBe(200);
     expect((await share(clientBody({ returnBy: '2026-09-14T18:00' }))).status).toBe(400);
+  });
+
+  it('время возврата уже прошло — 400 со словами, в базу ничего не пишется: ссылка с первой секунды звала бы звонить 112', async () => {
+    const db = database();
+    const at = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
+    for (const past of [at(-60_000), at(0), '2026-09-01T06:00:00.000Z']) {
+      const res = await share(clientBody({ returnBy: past }));
+      expect(res.status, past).toBe(400);
+      expect(res.body.error, past).toBe(RETURN_TIME_PAST_TEXT);
+    }
+    expect(mocks.poolQuery).not.toHaveBeenCalled();
+    expect(db.stored).toHaveLength(0);
+    // Минута вперёд — уже будущее.
+    expect((await share(clientBody({ returnBy: at(60_000) }))).status).toBe(200);
+    expect(RETURN_TIME_PAST_TEXT).toContain('уже прошло');
+  });
+
+  it('время возврата дальше срока жизни ссылки — 400 со словами: ссылка умерла бы раньше возврата', async () => {
+    const db = database();
+    const at = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
+    const far = await share(clientBody({ returnBy: at(28 * DAY + 60_000) }));
+    expect(far.status).toBe(400);
+    expect(far.body.error).toBe(RETURN_TIME_TOO_FAR_TEXT);
+    expect(db.stored).toHaveLength(0);
+    // Ровно 28 суток — можно: двое суток после возврата ещё укладываются в 30.
+    expect((await share(clientBody({ returnBy: at(28 * DAY) }))).status).toBe(200);
+    expect(RETURN_TIME_TOO_FAR_TEXT).toContain('28 суток');
+    expect(RETURN_TIME_TOO_FAR_TEXT).toContain('30 суток');
+  });
+
+  it('отказ по форме — словами для человека: ни английского сообщения разборщика, ни имён полей схемы', async () => {
+    database();
+    const cases: Array<[string, unknown, string]> = [
+      ['время возврата не по форме', clientBody({ returnBy: 'к вечеру' }), 'Время возврата'],
+      ['время возврата без пояса', clientBody({ returnBy: '2026-09-14T18:00' }), 'Время возврата'],
+      ['дата выхода, которой нет', clientBody({ departureAt: '2026-02-31' }), 'Дата выхода'],
+      ['маршрут не номер', clientBody({ routeId: 'перевал' }), 'Маршрут'],
+      ['длинное название в снимке', clientBody({ snapshot: { routeTitle: 'я'.repeat(201) } }), 'Запрос собран неверно'],
+      ['лишнее поле снимка', clientBody({ snapshot: { lat: 53.25 } }), 'Запрос собран неверно'],
+      ['тело не объект', [1, 2, 3], 'Запрос собран неверно'],
+    ];
+    for (const [name, body, starts] of cases) {
+      const res = await share(body);
+      expect(res.status, name).toBe(400);
+      expect(res.body.error, name).toContain(starts);
+      expect(res.body.error, name).not.toMatch(/[A-Za-z]/);
+    }
   });
 
   it('тело не JSON — 400; маршрута нет или он скрыт — 404', async () => {
@@ -411,6 +464,67 @@ describe('GET /api/preparation/share/[token] — ссылки, созданны�
     expect(sent).not.toContain('Купите');
     expect(sent).not.toContain('толпа');
     expect(sent.length).toBeLessThan(2000);
+  });
+
+  describe('время возврата у ссылки старой формы: цифры без пояса и срок, посчитанный от настоящего момента', () => {
+    const created = NOW;
+    /** Старый сервер: срок — двое суток после момента возврата по поясу устройства. */
+    const expiresFor = (moment: string) => new Date(Date.parse(moment) + 2 * DAY);
+    const returnOf = async (over: Record<string, unknown>, digits = '2026-09-14T18:00') => {
+      mocks.poolQuery.mockResolvedValue({ rows: [row({ created_at: created, ...over }, { returnBy: digits })] });
+      return (await read()).body.data!.snapshot.returnBy;
+    };
+
+    it('телефон стоял на московском времени: 18:00 — это 15:00 UTC, а не 06:00, и «время прошло» не загорится на девять часов раньше', async () => {
+      expect(await returnOf({ expires_at: expiresFor('2026-09-14T15:00:00.000Z') })).toBe('2026-09-14T15:00:00.000Z');
+    });
+
+    it('телефон стоял на камчатском времени — тот же момент, что и при чтении цифр как камчатских', async () => {
+      expect(await returnOf({ expires_at: expiresFor('2026-09-14T06:00:00.000Z') })).toBe('2026-09-14T06:00:00.000Z');
+    });
+
+    it('пояс с четвертью часа (Непал, +05:45) и самый восточный (+14:00) — тоже пояса', async () => {
+      expect(await returnOf({ expires_at: expiresFor('2026-09-14T12:15:00.000Z') })).toBe('2026-09-14T12:15:00.000Z');
+      expect(await returnOf({ expires_at: expiresFor('2026-09-14T04:00:00.000Z') })).toBe('2026-09-14T04:00:00.000Z');
+    });
+
+    it('срок с цифрами не сходится ни в одном поясе — цифры читаются как камчатские', async () => {
+      const kamchatka = '2026-09-14T06:00:00.000Z';
+      // Не целое число четвертей часа.
+      expect(await returnOf({ expires_at: expiresFor('2026-09-14T15:07:00.000Z') })).toBe(kamchatka);
+      // Разница больше, чем бывает у поясов: +15 и −13 часов.
+      expect(await returnOf({ expires_at: expiresFor('2026-09-14T03:00:00.000Z') })).toBe(kamchatka);
+      expect(await returnOf({ expires_at: expiresFor('2026-09-15T07:00:00.000Z') })).toBe(kamchatka);
+    });
+
+    it('срок упёрся в пол, в потолок или стоит «по умолчанию» — момента в нём нет: цифры читаются как камчатские', async () => {
+      const after = (days: number, skewMs = 0) => new Date(created.getTime() + days * DAY + skewMs);
+      // В каждом примере срок минус двое суток сошёлся бы с цифрами в каком-нибудь
+      // поясе: без проверки срока страница показала бы этот «момент».
+      // Пол — сутки от создания: время возврата было в прошлом (сошлось бы в UTC+6).
+      expect(await returnOf({ expires_at: after(1) }, '2026-09-13T02:00')).toBe('2026-09-12T14:00:00.000Z');
+      // Потолок — 30 суток (сошлось бы в UTC+8).
+      expect(await returnOf({ expires_at: after(30) }, '2026-10-12T04:00')).toBe('2026-10-11T16:00:00.000Z');
+      // Срок по умолчанию — 14 суток: время слали только в снимке (сошлось бы в UTC+8).
+      expect(await returnOf({ expires_at: after(14) }, '2026-09-26T04:00')).toBe('2026-09-25T16:00:00.000Z');
+      // Часы базы и приложения расходятся на секунды: срок «по умолчанию» узнаётся и со сдвигом.
+      expect(await returnOf({ expires_at: after(14, 2_000) }, '2026-09-25T22:00:02')).toBe('2026-09-25T10:00:02.000Z');
+    });
+
+    it('ссылка новой формы (момент с поясом) срок не читает вовсе', async () => {
+      mocks.poolQuery.mockResolvedValue({ rows: [row(
+        { created_at: created, expires_at: expiresFor('2026-09-14T15:00:00.000Z') },
+        { returnBy: '2026-09-14T06:00:00.000Z' },
+      )] });
+      expect((await read()).body.data!.snapshot.returnBy).toBe('2026-09-14T06:00:00.000Z');
+    });
+  });
+
+  it('число точек в старом снимке без предела — на страницу идёт не больше, чем принимает запись', async () => {
+    mocks.poolQuery.mockResolvedValue({ rows: [row({}, { waypointsCount: 5_000_000 })] });
+    expect((await read()).body.data!.snapshot.waypointsCount).toBe(10_000);
+    mocks.poolQuery.mockResolvedValue({ rows: [row({}, { waypointsCount: 10_000 })] });
+    expect((await read()).body.data!.snapshot.waypointsCount).toBe(10_000);
   });
 
   it('время возврата не читается — null: страница скажет «уточните у участника», а не покажет выдуманное', async () => {
@@ -539,5 +653,24 @@ describe('запрос экрана подготовки — тот, котор�
       expect(screen(input), input).toEqual({ ok: false, error: RETURN_TIME_UNREADABLE_TEXT });
     }
     expect(RETURN_TIME_UNREADABLE_TEXT).toContain('не разобралось');
+  });
+
+  it('дня, которого нет в календаре, экран не переносит на соседний месяц: 30 февраля — не время', () => {
+    // Разборщик дат браузера молча превратил бы 30 февраля во 2 марта: человек
+    // напечатал одно, контакт прочёл бы другое.
+    for (const input of ['2027-02-30T10:00', '2026-09-31T18:00', '2027-02-29T10:00']) {
+      expect(screen(input), input).toEqual({ ok: false, error: RETURN_TIME_UNREADABLE_TEXT });
+    }
+    // Настоящий високосный день проходит.
+    vi.setSystemTime(new Date('2028-02-20T00:00:00.000Z'));
+    expect(screen('2028-02-29T10:00').ok).toBe(true);
+  });
+
+  it('время уже прошло или стоит дальше срока ссылки — экран говорит это сам, тем же словом, что сервер', () => {
+    // Сейчас 13 сентября, 20:00 UTC — на Камчатке 08:00 14 сентября.
+    expect(screen('2026-09-14T07:59')).toEqual({ ok: false, error: RETURN_TIME_PAST_TEXT });
+    expect(screen('2026-09-14T08:01').ok).toBe(true);
+    expect(screen('2026-10-12T08:01')).toEqual({ ok: false, error: RETURN_TIME_TOO_FAR_TEXT });
+    expect(screen('2026-10-12T08:00').ok).toBe(true);
   });
 });

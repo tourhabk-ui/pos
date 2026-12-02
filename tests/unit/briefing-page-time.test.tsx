@@ -23,8 +23,9 @@ vi.mock('@/components/shared/EmergencyAction', () => ({
 
 import BriefingClient from '@/app/briefing/[token]/_BriefingClient';
 import {
-  briefingExpiry, briefingInstant, briefingIso, dispatcherFacts, formatBriefingMoment, msUntilOverdue,
-  overdueGuidance, returnInputToIso,
+  RETURN_TIME_PAST_TEXT, RETURN_TIME_TOO_FAR_TEXT,
+  briefingExpiry, briefingInstant, briefingIso, dispatcherFacts, formatBriefingMoment, legacyReturnInstant,
+  msUntilOverdue, overdueGuidance, returnInputToIso, returnTimeRefusal,
 } from '@/lib/preparation/briefing';
 
 /** 18:00 14 сентября по Камчатке (UTC+12) — это 06:00 UTC. */
@@ -66,6 +67,19 @@ describe('момент из поля времени', () => {
     for (const loose of ['2026-09-14', '2026', '14 Sep 2026 18:00', 'September 14, 2026', '2026-09-14 18:00', '1789365600000']) {
       expect(briefingInstant(loose), loose).toBeNull();
     }
+  });
+
+  it('дня, которого нет в календаре, — не момент: разборщик дат молча перенёс бы его на соседний месяц', () => {
+    // Проверка самого повода: движок принимает 30 февраля и отдаёт 2 марта.
+    expect(new Date(Date.parse('2026-02-30T10:00+12:00')).toISOString()).toBe('2026-03-01T22:00:00.000Z');
+    for (const ghost of ['2026-02-30T10:00', '2026-02-31T10:00:00+12:00', '2026-04-31T10:00:00.000Z', '2026-02-29T10:00', '2026-09-31T18:00']) {
+      expect(briefingInstant(ghost), ghost).toBeNull();
+      expect(briefingIso(ghost), ghost).toBeNull();
+      expect(returnInputToIso(ghost), ghost).toBeNull();
+    }
+    // Настоящий високосный день и последний день месяца — моменты.
+    expect(briefingIso('2028-02-29T10:00')).toBe('2028-02-28T22:00:00.000Z');
+    expect(briefingIso('2026-09-30T18:00')).toBe('2026-09-30T06:00:00.000Z');
   });
 
   it('ввод экрана подготовки уходит на сервер моментом по Камчатке, а не по поясу устройства', () => {
@@ -151,6 +165,78 @@ describe('«время возврата прошло» — по моменту, 
   });
 });
 
+describe('с каким временем возврата ссылку создавать нельзя', () => {
+  const NOW = RETURN_UTC - 10 * HOUR;
+  const DAY = 24 * HOUR;
+  const at = (ms: number) => new Date(NOW + ms).toISOString();
+
+  it('время в прошлом — отказ: страница с первой секунды писала бы «время возврата прошло, звоните 112»', () => {
+    expect(returnTimeRefusal(at(-1), NOW)).toBe(RETURN_TIME_PAST_TEXT);
+    expect(returnTimeRefusal(at(0), NOW)).toBe(RETURN_TIME_PAST_TEXT);
+    expect(returnTimeRefusal(at(1), NOW)).toBeNull();
+    // Сама подсказка о просрочке для отвергнутого времени и правда загорелась бы сразу.
+    expect(overdueGuidance(at(-1), NOW)).toContain('112');
+  });
+
+  it('время дальше 28 суток — отказ: ссылка живёт 30 суток и умерла бы раньше, чем человек вернётся', () => {
+    expect(returnTimeRefusal(at(28 * DAY), NOW)).toBeNull();
+    expect(returnTimeRefusal(at(28 * DAY + 1), NOW)).toBe(RETURN_TIME_TOO_FAR_TEXT);
+    expect(returnTimeRefusal(at(400 * DAY), NOW)).toBe(RETURN_TIME_TOO_FAR_TEXT);
+  });
+
+  it('у принятого времени срок ссылки — ровно двое суток после возврата: ни пол, ни потолок его не сдвигают', () => {
+    for (const ahead of [1, 60_000, DAY, 14 * DAY, 28 * DAY]) {
+      expect(returnTimeRefusal(at(ahead), NOW), String(ahead)).toBeNull();
+      expect(briefingExpiry(at(ahead), NOW).getTime(), String(ahead)).toBe(NOW + ahead + 2 * DAY);
+    }
+    // У отвергнутого времени срок упёрся бы: в сутки от создания либо в 30 суток.
+    expect(briefingExpiry(at(-5 * DAY), NOW).getTime()).toBe(NOW + DAY);
+    expect(briefingExpiry(at(29 * DAY), NOW).getTime()).toBe(NOW + 30 * DAY);
+  });
+
+  it('времени нет или оно не читается — это не отказ правила срока: о нечитаемом вводе говорит экран, времени нет — ссылка без времени', () => {
+    for (const none of [null, '', 'к вечеру', '2026-02-30T10:00']) {
+      expect(returnTimeRefusal(none, NOW), String(none)).toBeNull();
+    }
+  });
+
+  it('время без пояса судится как камчатское, в каком бы поясе ни стояло устройство', () => {
+    for (const tz of ['Europe/Moscow', 'Asia/Kamchatka', 'UTC']) {
+      zone(tz);
+      // 18:00 по Камчатке — это RETURN_UTC: за минуту до него время ещё впереди.
+      expect(returnTimeRefusal('2026-09-14T18:00', RETURN_UTC - 60_000), tz).toBeNull();
+      expect(returnTimeRefusal('2026-09-14T18:00', RETURN_UTC + 60_000), tz).toBe(RETURN_TIME_PAST_TEXT);
+    }
+  });
+});
+
+describe('момент возврата у ссылки старой формы — из срока ссылки', () => {
+  const CREATED = RETURN_UTC - 10 * HOUR;
+  const DAY = 24 * HOUR;
+
+  it('цифры без пояса и срок «двое суток после момента» — момент восстановлен', () => {
+    // Телефон на московском времени: 18:00 — это 15:00 UTC.
+    const moscow = Date.UTC(2026, 8, 14, 15, 0, 0);
+    expect(legacyReturnInstant('2026-09-14T18:00', CREATED, moscow + 2 * DAY)).toBe(moscow);
+    expect(legacyReturnInstant('2026-09-14T18:00', CREATED, RETURN_UTC + 2 * DAY)).toBe(RETURN_UTC);
+  });
+
+  it('не та форма, несуществующий день, нечитаемые времена создания и срока — null', () => {
+    const expires = RETURN_UTC + 2 * DAY;
+    for (const stored of ['2026-09-14T06:00:00.000Z', '2026-09-14T18:00+12:00', '2026-09-14', 'к вечеру', '', '2026-02-30T18:00']) {
+      expect(legacyReturnInstant(stored, CREATED, expires), stored).toBeNull();
+    }
+    expect(legacyReturnInstant('2026-09-14T18:00', Number.NaN, expires)).toBeNull();
+    expect(legacyReturnInstant('2026-09-14T18:00', CREATED, Number.NaN)).toBeNull();
+    // День, которого нет, не становится моментом и тогда, когда срок «сошёлся»
+    // бы с тем, во что его перенёс разборщик дат (30 февраля → 2 марта).
+    const ghostCreated = Date.UTC(2026, 1, 27, 0, 0, 0);
+    const shifted = Date.UTC(2026, 2, 2, 6, 0, 0);
+    expect(legacyReturnInstant('2026-03-02T18:00', ghostCreated, shifted + 2 * DAY)).toBe(shifted);
+    expect(legacyReturnInstant('2026-02-30T18:00', ghostCreated, shifted + 2 * DAY)).toBeNull();
+  });
+});
+
 describe('страница брифинга', () => {
   const SNAPSHOT = {
     routeTitle: 'Авачинский перевал', routeVersion: 3, routeGrade: 'Трек', waypointsCount: 7,
@@ -219,6 +305,27 @@ describe('страница брифинга', () => {
     const text = await open();
     expect(text).toMatch(/Ждать обратно\s*14 сентября в 18:00/);
     expect(text).toContain('Время возврата прошло');
+  });
+
+  it('страница грузилась долго, и время возврата прошло за это время — подсказка есть сразу, как пришли данные', async () => {
+    zone('Europe/Moscow');
+    vi.setSystemTime(new Date(RETURN_UTC - 60_000));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      await gate;
+      return new Response(JSON.stringify({
+        success: true,
+        data: { snapshot: SNAPSHOT, sharedAt: '2026-09-13T20:00:00.000Z', expiresAt: '2026-09-16T06:00:00.000Z' },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    render(<BriefingClient token="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" />);
+    // Пока шла загрузка, время возврата прошло.
+    vi.setSystemTime(new Date(RETURN_UTC + 5 * 60_000));
+    release();
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Авачинский перевал'));
+    // Часы открытия вкладки сказали бы «ещё рано», и подсказка ждала бы таймера.
+    expect(document.body.textContent).toContain('Время возврата прошло');
   });
 
   it('дата выхода — календарный день: по поясу устройства она не сдвигается', async () => {

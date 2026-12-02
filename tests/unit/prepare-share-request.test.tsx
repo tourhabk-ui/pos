@@ -15,6 +15,11 @@
  * карточке действия, а карточка исчезает, как только пункт отмечен готовым.
  * При несработавшем буфере обмена человек оставался и без ссылки, и с
  * отметкой «готово». Теперь ссылка стоит своим блоком — сцены ниже.
+ *
+ * Второй читатель диффа нашёл ещё три места. Ссылка жила только в памяти
+ * вкладки: перезагрузка — и её нет, а пункт уже готов, и создать её заново
+ * негде. Любой сбой назывался «нет связи», в том числе ответ сервера не по
+ * форме. И время в прошлом уходило на сервер как есть.
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -29,9 +34,36 @@ vi.mock('@/lib/offline/field-pack', async (importOriginal) => {
 
 import PrepareClient from '@/app/routes/[id]/prepare/_PrepareClient';
 import { RETURN_TIME_UNREADABLE_TEXT } from '@/lib/preparation/briefing-request';
+import { RETURN_TIME_PAST_TEXT } from '@/lib/preparation/briefing';
 
 const ROUTE_ID = '11111111-2222-4333-8444-555555555555';
 const ORIGINAL_TZ = process.env.TZ;
+const LINK_PATH = '/briefing/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+/** Часы сцен: вечер накануне похода (на Камчатке — 08:00 14 сентября). */
+const NOW = new Date('2026-09-13T20:00:00.000Z');
+
+function routeAnswer(): Response {
+  return new Response(JSON.stringify({
+    success: true,
+    data: {
+      title: 'Авачинский перевал',
+      passport: {
+        grade: 'surveyed', source: 'gpx', version: 3, waypointsCount: 7, verifiedAt: null, updatedAt: null,
+        access: { mchsRequired: false, mchsPhone: null, parkName: null, parkApprovalUrl: null }, officialPassportUrl: null,
+      },
+    },
+  }), { status: 200 });
+}
+
+/** Сеть, в которой создание ссылки отвечает тем, что дала сцена. */
+function networkWhereShare(answers: () => Promise<Response>): void {
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL) => {
+    const path = String(url);
+    if (path === '/api/preparation/share') return answers();
+    if (path === `/api/routes/${ROUTE_ID}`) return routeAnswer();
+    throw new Error(`тест не ждал запроса: ${path}`);
+  }));
+}
 
 interface Posted { routeId: string; routeVersion: number; returnBy: string | null; answers: unknown; snapshot: Record<string, unknown> }
 
@@ -41,29 +73,24 @@ function network(): Posted[] {
     const path = String(url);
     if (path === '/api/preparation/share') {
       posted.push(JSON.parse(String(init?.body)) as Posted);
-      return new Response(JSON.stringify({ success: true, data: { path: '/briefing/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', expiresAt: '2026-09-16T06:00:00.000Z' } }), { status: 200 });
+      return new Response(JSON.stringify({ success: true, data: { path: LINK_PATH, expiresAt: '2026-09-16T06:00:00.000Z' } }), { status: 200 });
     }
-    if (path === `/api/routes/${ROUTE_ID}`) {
-      return new Response(JSON.stringify({
-        success: true,
-        data: {
-          title: 'Авачинский перевал',
-          passport: {
-            grade: 'surveyed', source: 'gpx', version: 3, waypointsCount: 7, verifiedAt: null, updatedAt: null,
-            access: { mchsRequired: false, mchsPhone: null, parkName: null, parkApprovalUrl: null }, officialPassportUrl: null,
-          },
-        },
-      }), { status: 200 });
-    }
+    if (path === `/api/routes/${ROUTE_ID}`) return routeAnswer();
     throw new Error(`тест не ждал запроса: ${path}`);
   }));
   return posted;
 }
 
-beforeEach(() => { localStorage.clear(); });
+beforeEach(() => {
+  localStorage.clear();
+  // Только часы: время возврата и срок ссылки судятся относительно «сейчас».
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   if (ORIGINAL_TZ === undefined) delete process.env.TZ; else process.env.TZ = ORIGINAL_TZ;
 });
@@ -194,5 +221,162 @@ describe('экран подготовки → запрос на создание
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]!.returnBy).toBeNull();
     expect(posted[0]!.snapshot.returnBy).toBeNull();
+  });
+
+  it('время возврата уже прошло — запрос не уходит, человеку сказано почему; исправил — ссылка создана', async () => {
+    const posted = network();
+    const { button, input } = await openScreen();
+    // На Камчатке сейчас 08:00 14 сентября: 07:00 уже прошло.
+    fireEvent.change(input, { target: { value: '2026-09-14T07:00' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(document.body.textContent).toContain(RETURN_TIME_PAST_TEXT));
+    expect(posted).toHaveLength(0);
+    expect(document.body.textContent).not.toContain('Ссылка готова');
+
+    fireEvent.change(input, { target: { value: '2026-09-14T18:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Создать ссылку' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    await waitFor(() => expect(document.body.textContent).toContain('Ссылка готова — отправьте её контакту'));
+    expect(document.body.textContent).not.toContain(RETURN_TIME_PAST_TEXT);
+  });
+});
+
+describe('экран подготовки: ссылка переживает перезагрузку', () => {
+  const url = () => `${window.location.origin}${LINK_PATH}`;
+
+  async function createLink(): Promise<void> {
+    network();
+    const { button } = await openScreen();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.body.textContent).toContain('Ссылка готова — отправьте её контакту'));
+  }
+
+  /** Закрыть экран и открыть заново: состояние вкладки пропало, хранилище устройства осталось. */
+  async function reload(): Promise<void> {
+    cleanup();
+    render(<PrepareClient routeId={ROUTE_ID} />);
+    await waitFor(() => expect(document.body.textContent).toContain('Авачинский перевал'));
+    await waitFor(() => expect(document.body.textContent).toContain('Уже готово'));
+  }
+
+  it('после перезагрузки ссылка на месте со сроком, и её можно скопировать — хотя пункт готов и кнопки создания уже нет', async () => {
+    await createLink();
+    await reload();
+    expect(screen.queryByRole('button', { name: 'Создать ссылку' })).toBeNull();
+    expect(document.body.textContent).toContain(url());
+    expect(document.body.textContent).toContain('Ссылка готова — отправьте её контакту');
+    // Срок назван так, как его назвал сервер, по времени Камчатки.
+    expect(document.body.textContent).toMatch(/Открывается до 16 сентября в 18:00 по времени Камчатки/);
+
+    const writeText = vi.fn(async (_text: string) => undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    fireEvent.click(screen.getByRole('button', { name: 'Скопировать ссылку' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(url()));
+  });
+
+  it('ответ на вопрос плана после создания ссылки её не стирает', async () => {
+    await createLink();
+    // Любая правка плана пишет его в хранилище заново — ссылка обязана остаться в записи.
+    // Первый заход: уточнения открыты, ответ даётся одной кнопкой.
+    fireEvent.click(screen.getByRole('button', { name: 'Один день' }));
+    await reload();
+    expect(document.body.textContent).toContain(url());
+    // И сам ответ сохранён: строка под названием маршрута называет длительность.
+    expect(document.body.textContent).toContain('Один день');
+  });
+
+  it('срок ссылки вышел — после перезагрузки её на экране нет: она открыла бы контакту «срок действия истёк»', async () => {
+    await createLink();
+    vi.setSystemTime(new Date('2026-09-16T06:00:00.000Z'));
+    await reload();
+    expect(document.body.textContent).not.toContain(LINK_PATH);
+    expect(document.body.textContent).not.toContain('отправьте её контакту');
+  });
+
+  it('часы телефона спешат на неделю — только что созданная ссылка всё равно на экране: её срок по часам телефона не судится', async () => {
+    // По этим часам срок ссылки из ответа сервера (16 сентября) уже «вышел».
+    vi.setSystemTime(new Date('2026-09-20T20:00:00.000Z'));
+    await createLink();
+    expect(document.body.textContent).toContain(url());
+    expect(screen.queryByRole('button', { name: 'Создать ссылку' })).toBeNull();
+  });
+
+  it('в хранилище устройства вместо ссылки что-то другое — блока нет: адрес на экран идёт только своего вида', async () => {
+    const plan = (briefing: unknown) => localStorage.setItem(`trip_prep_${ROUTE_ID}`, JSON.stringify({
+      routeId: ROUTE_ID, routeVersion: 3, answers: {}, userStates: { return_plan: 'ready' }, updatedAt: NOW.getTime(), briefing,
+    }));
+    const live = '2026-09-16T06:00:00.000Z';
+    for (const bad of [
+      { path: '//чужой.сайт/briefing/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', expiresAt: live },
+      { path: `${LINK_PATH}/../../admin`, expiresAt: live },
+      { path: `${LINK_PATH}?next=//чужой.сайт`, expiresAt: live },
+      { path: LINK_PATH, expiresAt: 'когда-нибудь' },
+      { path: LINK_PATH },
+      { path: 42, expiresAt: live },
+      'строка', 7, [],
+    ]) {
+      network();
+      plan(bad);
+      await reload();
+      expect(document.body.textContent, JSON.stringify(bad)).not.toContain('отправьте её контакту');
+      expect(document.body.textContent, JSON.stringify(bad)).not.toContain('чужой.сайт');
+    }
+    // Ссылка своего вида с живым сроком — показана.
+    network();
+    plan({ path: LINK_PATH, expiresAt: live });
+    await reload();
+    expect(document.body.textContent).toContain(url());
+  });
+});
+
+describe('экран подготовки: три разных сбоя — три разных слова', () => {
+  async function press(): Promise<void> {
+    const { button } = await openScreen();
+    fireEvent.click(button);
+  }
+
+  function stillOpen(): void {
+    expect(document.body.textContent).not.toContain('отправьте её контакту');
+    // Пункт не отмечен готовым: кнопка на месте, можно повторить.
+    expect(screen.getByRole('button', { name: 'Создать ссылку' })).not.toBeNull();
+  }
+
+  it('связи нет — так и сказано', async () => {
+    networkWhereShare(async () => { throw new TypeError('Failed to fetch'); });
+    await press();
+    await waitFor(() => expect(document.body.textContent).toContain('Нет связи'));
+    stillOpen();
+  });
+
+  it('сервер ответил не по форме (страница ошибки прокси) — «нет связи» не говорится: названы код и то, что ссылка не получена', async () => {
+    networkWhereShare(async () => new Response('<html><body>502 Bad Gateway</body></html>', { status: 502 }));
+    await press();
+    await waitFor(() => expect(document.body.textContent).toContain('Сервер ответил непонятно (код 502) — ссылка не получена'));
+    expect(document.body.textContent).not.toContain('Нет связи');
+    stillOpen();
+  });
+
+  it('сервер ответил «успех», а ссылки в ответе нет или она не того вида — пункт готовым не отмечается', async () => {
+    for (const data of [
+      undefined, null, {},
+      { path: 'https://чужой.сайт/x', expiresAt: '2026-09-16T06:00:00.000Z' },
+      { path: LINK_PATH },
+      { path: LINK_PATH, expiresAt: 'когда-нибудь' },
+    ]) {
+      networkWhereShare(async () => new Response(JSON.stringify({ success: true, data }), { status: 200 }));
+      await press();
+      await waitFor(() => expect(document.body.textContent, JSON.stringify(data)).toContain('Сервер ответил непонятно (код 200)'));
+      stillOpen();
+      expect(document.body.textContent).not.toContain('чужой.сайт');
+      cleanup();
+    }
+  });
+
+  it('сервер отказал без слов — назван код, а не «нет связи»', async () => {
+    networkWhereShare(async () => new Response(JSON.stringify({ success: false }), { status: 500 }));
+    await press();
+    await waitFor(() => expect(document.body.textContent).toContain('Не удалось создать ссылку (код 500)'));
+    expect(document.body.textContent).not.toContain('Нет связи');
+    stillOpen();
   });
 });

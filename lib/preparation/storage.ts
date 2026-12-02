@@ -8,9 +8,37 @@
  * с шарингом группе — там оно впервые получает смысл.
  */
 
-import type { PrepAnswers, PrepState, PreparationPlan } from './types';
+import type { BriefingLink, PrepAnswers, PrepState, PreparationPlan } from './types';
 
 const keyFor = (routeId: string) => `trip_prep_${routeId}`;
+
+const BRIEFING_PATH = /^\/briefing\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Ссылка-брифинг той формы, в какой её отдаёт сервер; null — её нет или она
+ * не той формы. Адрес на экран идёт только своего вида: путь `/briefing/<номер>`
+ * на этом же сайте, без хвостов.
+ */
+export function parseBriefingLink(value: unknown): BriefingLink | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { path, expiresAt } = value as Record<string, unknown>;
+  if (typeof path !== 'string' || !BRIEFING_PATH.test(path)) return null;
+  if (typeof expiresAt !== 'string' || !Number.isFinite(Date.parse(expiresAt))) return null;
+  return { path, expiresAt };
+}
+
+/**
+ * Записанная на устройстве ссылка-брифинг, пока её срок не вышел; иначе null.
+ * Просроченную ссылку экран не показывает: она открыла бы контакту «срок
+ * действия истёк». Срок судится по часам устройства — только здесь, при
+ * чтении из хранилища. Ответ сервера на создание ссылки по часам устройства
+ * не судится (parseBriefingLink): на телефоне со сбитой датой только что
+ * созданная ссылка сошла бы за просроченную.
+ */
+export function readBriefingLink(value: unknown, now: number = Date.now()): BriefingLink | null {
+  const link = parseBriefingLink(value);
+  return link && Date.parse(link.expiresAt) > now ? link : null;
+}
 
 export function loadPreparationPlan(routeId: string): PreparationPlan | null {
   try {
@@ -24,6 +52,7 @@ export function loadPreparationPlan(routeId: string): PreparationPlan | null {
       answers: (p.answers ?? {}) as PrepAnswers,
       userStates: (p.userStates ?? {}) as Record<string, PrepState>,
       updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : 0,
+      briefing: readBriefingLink(p.briefing),
     };
   } catch {
     return null;

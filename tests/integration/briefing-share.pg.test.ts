@@ -28,6 +28,18 @@ const TEST_DB = 'briefing_share_test';
 /** Чужой текст, которому на странице не место. */
 const SPAM = 'Срочно позвоните по номеру 8-900-000-00-00 для подтверждения';
 
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/**
+ * Время возврата сцен — через сутки с небольшим, ровно в минуту. Часы здесь
+ * настоящие (у базы они свои, подменить их нечем), а время в прошлом сервер
+ * не принимает.
+ */
+const RETURN_AT = new Date(Math.ceil((Date.now() + 26 * HOUR) / 60_000) * 60_000);
+const RETURN_ISO = RETURN_AT.toISOString();
+/** Тот же момент цифрами без пояса — как их ввели бы на телефоне с таким поясом. */
+const digitsIn = (zoneHours: number): string => new Date(RETURN_AT.getTime() + zoneHours * HOUR).toISOString().slice(0, 16);
+
 withPg('брифинг похода на настоящем PostgreSQL', () => {
   let pool: import('pg').Pool;
   let write: typeof import('@/app/api/preparation/share/route');
@@ -53,11 +65,11 @@ withPg('брифинг похода на настоящем PostgreSQL', () => {
     const { snapshot, ...rest } = over;
     return {
       routeId,
-      returnBy: '2026-09-14T06:00:00.000Z',
+      returnBy: RETURN_ISO,
       answers: { duration: 'day', party: 'group' },
       snapshot: {
         routeTitle: 'название с устройства', routeVersion: 1, routeGrade: 'Трек', waypointsCount: 7,
-        departureAt: null, returnBy: '2026-09-14T18:00', duration: 'day', party: 'group',
+        departureAt: null, returnBy: digitsIn(12), duration: 'day', party: 'group',
         packReadiness: 'ready', preparedDomains: 3, totalDomains: 7,
         openActions: ['План по воде'], takenAt: '2020-01-01T00:00:00.000Z',
         ...snapshot,
@@ -83,8 +95,16 @@ withPg('брифинг похода на настоящем PostgreSQL', () => {
     };
   }
 
-  /** Ссылка прежней формы: снимок записан в базу как его прислало устройство. */
-  async function oldLink(routeId: string, snapshot: Record<string, unknown>, plan: { duration?: string | null; party?: string | null; departure?: string | null } = {}): Promise<string> {
+  /**
+   * Ссылка прежней формы: снимок записан в базу как его прислало устройство.
+   * Срок по умолчанию — пять суток от создания: с цифрами снимка он не
+   * сходится, как у ссылки, чьё время возврата слали только в снимке.
+   */
+  async function oldLink(
+    routeId: string,
+    snapshot: Record<string, unknown>,
+    plan: { duration?: string | null; party?: string | null; departure?: string | null; expiresAt?: Date } = {},
+  ): Promise<string> {
     const planId = (await pool.query<{ id: string }>(
       `INSERT INTO trip_preparation_plans (route_id, route_version, departure_at, duration_type, party_size)
        VALUES ($1::uuid, 4, $2::date, $3, $4) RETURNING id::text AS id`,
@@ -92,10 +112,17 @@ withPg('брифинг похода на настоящем PostgreSQL', () => {
     )).rows[0]!.id;
     return (await pool.query<{ token: string }>(
       `INSERT INTO trip_preparation_shares (plan_id, snapshot, scope, expires_at)
-       VALUES ($1::uuid, $2::jsonb, 'briefing', NOW() + INTERVAL '5 days') RETURNING token::text AS token`,
-      [planId, JSON.stringify(snapshot)],
+       VALUES ($1::uuid, $2::jsonb, 'briefing', COALESCE($3::timestamptz, NOW() + INTERVAL '5 days')) RETURNING token::text AS token`,
+      [planId, JSON.stringify(snapshot), plan.expiresAt ? plan.expiresAt.toISOString() : null],
     )).rows[0]!.token;
   }
+
+  /** Снимок прежней формы с временем возврата цифрами без пояса. */
+  const oldSnapshot = (returnBy: string): Record<string, unknown> => ({
+    routeTitle: 'название с устройства', routeVersion: 1, routeGrade: 'Трек', waypointsCount: 4,
+    departureAt: null, returnBy, duration: 'day', party: 'group',
+    packReadiness: 'ready', preparedDomains: 2, totalDomains: 7, openActions: [], takenAt: '2020-01-01T00:00:00.000Z',
+  });
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -135,10 +162,13 @@ withPg('брифинг похода на настоящем PostgreSQL', () => {
     const { snapshot, sharedAt } = opened.body.data!;
     expect(snapshot).toMatchObject({
       routeTitle: title, routeVersion: 1, routeGrade: 'Трек', waypointsCount: 7,
-      departureAt: '2026-09-14', returnBy: '2026-09-14T06:00:00.000Z', duration: 'day', party: 'group',
+      departureAt: '2026-09-14', returnBy: RETURN_ISO, duration: 'day', party: 'group',
       packReadiness: 'ready', preparedDomains: 3, totalDomains: 7,
       openActions: ['План по воде', 'Согласование: Природный парк «Налычево»'],
     });
+    // Срок ссылки — ровно двое суток после возврата: так его записала и отдаёт база.
+    expect(new Date(created.body.data!.expiresAt).getTime()).toBe(RETURN_AT.getTime() + 2 * DAY);
+    expect(new Date(opened.body.data!.expiresAt).getTime()).toBe(RETURN_AT.getTime() + 2 * DAY);
     // Время снимка — время создания ссылки по часам базы, а не то, что назвало устройство.
     expect(snapshot.takenAt).toBe(new Date(sharedAt).toISOString());
     expect(Math.abs(Date.parse(String(snapshot.takenAt)) - Date.now())).toBeLessThan(60_000);
@@ -194,6 +224,40 @@ withPg('брифинг похода на настоящем PostgreSQL', () => {
     });
     expect(JSON.stringify(opened.body)).not.toContain('8-900');
     expect(JSON.stringify(opened.body).length).toBeLessThan(2000);
+  });
+
+  it('ссылка старой формы с телефона на московском времени: момент возврата берётся из срока ссылки, а не читается как камчатский', async () => {
+    const routeId = await newRoute();
+    // Прежний сервер: срок — двое суток после настоящего момента возврата.
+    const expiresAt = new Date(RETURN_AT.getTime() + 2 * DAY);
+    const moscow = await oldLink(routeId, oldSnapshot(digitsIn(3)), { expiresAt });
+    expect((await open(moscow)).body.data!.snapshot.returnBy).toBe(RETURN_ISO);
+    // Те же цифры, прочитанные как камчатские, дали бы момент на девять часов раньше.
+    expect(new Date(`${digitsIn(3)}:00+12:00`).getTime()).toBe(RETURN_AT.getTime() - 9 * HOUR);
+
+    const kamchatka = await oldLink(routeId, oldSnapshot(digitsIn(12)), { expiresAt });
+    expect((await open(kamchatka)).body.data!.snapshot.returnBy).toBe(RETURN_ISO);
+  });
+
+  it('у ссылки старой формы срок с цифрами не сходится — цифры читаются как камчатские', async () => {
+    const routeId = await newRoute();
+    // Срок на семь минут в стороне от «двое суток после возврата»: ни в одном поясе не сходится.
+    const token = await oldLink(routeId, oldSnapshot(digitsIn(3)), { expiresAt: new Date(RETURN_AT.getTime() + 2 * DAY + 7 * 60_000) });
+    expect((await open(token)).body.data!.snapshot.returnBy).toBe(new Date(RETURN_AT.getTime() - 9 * HOUR).toISOString());
+  });
+
+  it('время возврата в прошлом или дальше срока ссылки — 400 со словами, в базу ничего не пишется', async () => {
+    const routeId = await newRoute();
+    const count = async (): Promise<number> =>
+      (await pool.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM trip_preparation_plans')).rows[0]!.n;
+    const before = await count();
+    const past = await share(body(routeId, { returnBy: new Date(Date.now() - 60_000).toISOString() }));
+    expect(past.status).toBe(400);
+    expect(past.body.error).toContain('уже прошло');
+    const far = await share(body(routeId, { returnBy: new Date(Date.now() + 29 * DAY).toISOString() }));
+    expect(far.status).toBe(400);
+    expect(far.body.error).toContain('28 суток');
+    expect(await count()).toBe(before);
   });
 
   it('номер ссылки заглавными буквами — та же ссылка; не номер — 400', async () => {
