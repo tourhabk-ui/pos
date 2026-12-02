@@ -29,8 +29,18 @@
  *    собранный во время работы (`'im' + 'age'`, постоянная из другого
  *    модуля), и сообщение, собранное разбором строки по частям: это уже не
  *    ошибка автора, а сокрытие, и его ловит ревью, а не перепись текста;
- *  - импорт всего модуля (`import * as`), `require` и переэкспорт — считаются
- *    вызывающими: что из них зовут, по тексту не узнать;
+ *  - подключение модуля читается разбором TypeScript в любой записи: импорт
+ *    и переэкспорт, `import()` и `require()` со строкой или шаблоном без
+ *    подстановок, `import x = require()`, путь от корня через baseUrl
+ *    (`lib/ai/providers`). Импорт всего модуля, `require` без деструктуризации
+ *    и переэкспорт звёздочкой — вызывающие: что из них зовут, по тексту не
+ *    узнать. Имена зрения берутся из самого модуля провайдеров: его функция,
+ *    которая зовёт зрение, — тоже дверь, под каким бы именем её ни выгрузили;
+ *  - дверь человека судится разбором: место в счёте взято до платного вызова
+ *    в той же функции, результат проверен, и в проверке есть выход;
+ *  - не видит перепись подключения по пути из переменной (`import(name)`),
+ *    `require` под другим именем и вызова через `eval`: это сокрытие, а не
+ *    ошибка автора;
  *  - обёртку с другим именем вокруг правила фото Кузьмича перепись найдёт по
  *    импорту describeKuzmichPhoto: вызывающих ровно три канала.
  * Оба модуля — провайдеры и правило фото — читаются ОДНИМ разбором импортов
@@ -82,14 +92,21 @@ const KUZMICH_PHOTO_CHANNELS = [
 ] as const;
 
 /**
- * Исходник проекта — в любом роде, который собирает Next и запускает Node:
- * `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs` (tsconfig: allowJs). Первая
- * редакция читала только `.ts` и `.tsx`, и `route.js` с вызовом зрения
- * проходил мимо переписи (ревью безопасности #4058). Тесты и описания типов —
+ * Расширение исходника в любом роде, который собирает Next и запускает Node
+ * или tsx: `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`, `.cjs` — то
+ * же правило, что у сторожа tests/unit/ai-direct-calls.test.ts.
+ */
+const SOURCE_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+
+/**
+ * Исходник проекта — файл с расширением исходника. Первая редакция читала
+ * только `.ts` и `.tsx`, и `route.js` с вызовом зрения проходил мимо
+ * переписи; следующая не знала `.mts` и `.cts`, которые запускает tsx
+ * (ревью безопасности #4058). Тесты и описания типов (`.d.ts`, `.d.mts`) —
  * не исходник.
  */
 function isSourceFile(name: string): boolean {
-  return /\.(?:tsx?|jsx?|mjs|cjs)$/.test(name) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name) && !/\.d\.ts$/.test(name);
+  return SOURCE_EXT.test(name) && !/\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/.test(name) && !/\.d\.[cm]?ts$/.test(name);
 }
 
 /**
@@ -120,68 +137,183 @@ const SKIP_ANYWHERE: Record<string, string> = {
   __pycache__: 'кэш Python',
 };
 
+/**
+ * Ключ записан в самом списке, а не унаследован: `'constructor' in {}` —
+ * истина, и папка с таким именем пропускалась бы (ревью безопасности #4058).
+ */
+const ownKey = (list: Record<string, string>, key: string): boolean => Object.prototype.hasOwnProperty.call(list, key);
+
 /** Исходники под каталогом `dir` ('' — корень репозитория), пути от корня. */
 function sourceFiles(dir = ''): string[] {
   return readdirSync(join(ROOT, dir)).flatMap((name) => {
     const p = dir ? `${dir}/${name}` : name;
-    if (statSync(join(ROOT, p)).isDirectory()) return p in SKIP_DIRS || name in SKIP_ANYWHERE ? [] : sourceFiles(p);
+    if (statSync(join(ROOT, p)).isDirectory()) return ownKey(SKIP_DIRS, p) || ownKey(SKIP_ANYWHERE, name) ? [] : sourceFiles(p);
     return isSourceFile(name) ? [p] : [];
   });
 }
+
+/**
+ * Каталоги корня репозитория. tsconfig задаёт `baseUrl: "."`, и путь без
+ * `@/` и без точки (`lib/ai/providers`) — тоже файл проекта, а не пакет
+ * (ревью безопасности #4058).
+ */
+const TOP_DIRS = new Set(readdirSync(ROOT).filter((n) => n !== 'node_modules' && statSync(join(ROOT, n)).isDirectory()));
 
 /** Путь модуля, на который указывает импорт из файла; null — пакет, а не файл проекта. */
 function resolveSpecifier(file: string, spec: string): string | null {
   let path: string;
   if (spec.startsWith('@/')) path = spec.slice(2);
   else if (spec.startsWith('.')) path = posix.normalize(posix.join(posix.dirname(file), spec));
+  else if (TOP_DIRS.has(spec.split('/')[0] ?? '')) path = spec;
   else return null;
-  return path.replace(/\.(?:tsx?|jsx?|mjs|cjs)$/, '').replace(/\/index$/, '');
+  return path.replace(SOURCE_EXT, '').replace(/\/index$/, '');
 }
 
-const SPEC = `['"]([^'"]+)['"]`;
-/** Формы, где имена названы списком: импорт по имени, деструктуризация динамического импорта, переэкспорт по имени. */
-const NAMED_FORMS = [
-  new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*${SPEC}`, 'g'),
-  new RegExp(`\\{([^}]*)\\}\\s*=\\s*await\\s+import\\(\\s*${SPEC}\\s*\\)`, 'g'),
-  new RegExp(`export\\s*\\{([^}]*)\\}\\s*from\\s*${SPEC}`, 'g'),
-];
-/** Формы, где модуль берётся целиком: что из него позовут дальше, по тексту не узнать. */
-const WHOLE_FORMS = [
-  new RegExp(`import\\s*\\*\\s*as\\s+\\w+\\s*from\\s*${SPEC}`, 'g'),
-  new RegExp(`require\\(\\s*${SPEC}\\s*\\)`, 'g'),
-  // Динамический импорт без деструктуризации: `const p = await import(...)`, `import(...).then(...)`.
-  new RegExp(`(?<!\\}\\s*=\\s*await\\s+)import\\(\\s*${SPEC}\\s*\\)`, 'g'),
-  new RegExp(`export\\s*\\*(?:\\s*as\\s+\\w+)?\\s*from\\s*${SPEC}`, 'g'),
-];
+/** Что файл берёт из модуля: названные имена или модуль целиком. */
+type ModuleRef = { spec: string; names: readonly string[] | 'all' };
+
+/** Текст спецификатора: строка или шаблон без подстановок; иное — null. */
+function literalText(e: ts.Expression | undefined): string | null {
+  return e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null;
+}
+
+/** Имена из деструктуризации: `{ a, b: c, 'd': e }`; остаток (`...rest`) или вычисляемый ключ — весь модуль. */
+function bindingNames(pattern: ts.ObjectBindingPattern): readonly string[] | 'all' {
+  const out: string[] = [];
+  for (const el of pattern.elements) {
+    if (el.dotDotDotToken) return 'all';
+    const key = el.propertyName ?? el.name;
+    if (ts.isIdentifier(key) || ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) out.push(key.text);
+    else return 'all';
+  }
+  return out;
+}
+
+/** Что берут из `import()` и `require()`: деструктуризацией — названные имена, иначе весь модуль. */
+function takenByCall(call: ts.CallExpression): readonly string[] | 'all' {
+  let up: ts.Node = call.parent;
+  while (ts.isParenthesizedExpression(up) || ts.isAwaitExpression(up)) up = up.parent;
+  return ts.isVariableDeclaration(up) && ts.isObjectBindingPattern(up.name) ? bindingNames(up.name) : 'all';
+}
 
 /**
- * Берёт ли файл названные имена из модуля — в любой форме импорта.
- * Импорт одного типа и упоминание в комментарии — не взятие. Модуль целиком
- * (пространством имён, require, динамическим импортом, переэкспортом звёздочкой)
- * считается взятием: что из него возьмут дальше, по тексту не узнать.
- * `target` — путь модуля от корня без расширения: 'lib/ai/providers'.
+ * Все подключения модулей в исходнике — разбором TypeScript, а не регуляркой:
+ * импорт и переэкспорт в любой записи (пробелы, комментарии, переносы),
+ * `import()` и `require()` со строкой или шаблоном без подстановок,
+ * `import x = require()`. Импорт одних типов — не подключение. Прежняя
+ * редакция искала формы регулярками, и пробел перед скобкой, комментарий
+ * между `from` и строкой или шаблон вместо кавычек проходили мимо (ревью
+ * безопасности #4058).
  */
-function takesFromModule(file: string, src: string, target: string, names: RegExp): boolean {
-  for (const form of NAMED_FORMS) {
-    for (const m of src.matchAll(form)) {
-      if (resolveSpecifier(file, m[2] ?? '') === target && names.test(m[1] ?? '')) return true;
+function moduleRefs(src: string, fileName: string): ModuleRef[] {
+  const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, scriptKind(fileName));
+  const refs: ModuleRef[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) {
+      const spec = literalText(node.moduleSpecifier);
+      const clause = node.importClause;
+      if (spec !== null && clause && !clause.isTypeOnly) {
+        const bindings = clause.namedBindings;
+        if (bindings && ts.isNamespaceImport(bindings)) refs.push({ spec, names: 'all' });
+        else {
+          const names = clause.name ? ['default'] : [];
+          if (bindings) for (const el of bindings.elements) if (!el.isTypeOnly) names.push((el.propertyName ?? el.name).text);
+          refs.push({ spec, names });
+        }
+      }
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+      const spec = literalText(node.moduleSpecifier);
+      const clause = node.exportClause;
+      if (spec !== null && !node.isTypeOnly) {
+        refs.push({
+          spec,
+          names: clause && ts.isNamedExports(clause)
+            ? clause.elements.filter((el) => !el.isTypeOnly).map((el) => (el.propertyName ?? el.name).text)
+            : 'all',
+        });
+      }
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      const spec = literalText(node.moduleReference.expression);
+      if (spec !== null && !node.isTypeOnly) refs.push({ spec, names: 'all' });
+    } else if (ts.isCallExpression(node)
+      && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+      const spec = literalText(node.arguments[0]);
+      if (spec !== null) refs.push({ spec, names: takenByCall(node) });
     }
-  }
-  for (const form of WHOLE_FORMS) {
-    for (const m of src.matchAll(form)) {
-      if (resolveSpecifier(file, m[1] ?? '') === target) return true;
-    }
-  }
-  return false;
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return refs;
 }
 
-// После имени — пробел, запятая, конец списка или двоеточие переименования (`{ callVision: eyes }`).
-const VISION_CALLS = /(?:^|[\s,])callVision(?:Detailed)?(?=[\s,:]|$)/;
-const KUZMICH_PHOTO_CALL = /(?:^|[\s,])describeKuzmichPhoto(?=[\s,:]|$)/;
+/**
+ * Берёт ли файл названные имена из модуля — в любой форме подключения.
+ * Модуль целиком (пространством имён, require, динамическим импортом без
+ * деструктуризации, переэкспортом звёздочкой) считается взятием: что из него
+ * возьмут дальше, по тексту не узнать. `target` — путь модуля от корня без
+ * расширения: 'lib/ai/providers'. Подключить модуль, не назвав его имени
+ * файла в строке, нельзя, поэтому разбирается только файл с этим именем.
+ */
+function takesFromModule(file: string, src: string, target: string, names: ReadonlySet<string>): boolean {
+  if (!src.includes(target.slice(target.lastIndexOf('/') + 1))) return false;
+  return moduleRefs(src, file).some((r) => resolveSpecifier(file, r.spec) === target
+    && (r.names === 'all' || r.names.some((n) => names.has(n))));
+}
 
-/** Берёт ли файл сам вызов зрения из lib/ai/providers. */
+/**
+ * Имена, через которые модуль провайдеров отдаёт зрение: сами вызовы и любая
+ * его выгружаемая функция, которая их зовёт, — прямо или через свою
+ * помощницу. Обёртка в самом модуле под другим именем иначе выводила бы
+ * вызывающих из переписи (ревью безопасности #4058).
+ */
+function visionExports(src: string): Set<string> {
+  const file = ts.createSourceFile('lib/ai/providers.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const bodies = new Map<string, ts.Node>();
+  /** Локальное имя — под какими именами модуль его выгружает. */
+  const exported = new Map<string, string[]>();
+  const exportAs = (local: string, outer: string): void => { exported.set(local, [...(exported.get(local) ?? []), outer]); };
+  for (const st of file.statements) {
+    const isExported = ts.canHaveModifiers(st) && (ts.getModifiers(st) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+    if (ts.isFunctionDeclaration(st) && st.name && st.body) {
+      bodies.set(st.name.text, st.body);
+      if (isExported) exportAs(st.name.text, st.name.text);
+    } else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        if (ts.isIdentifier(d.name) && d.initializer) {
+          bodies.set(d.name.text, d.initializer);
+          if (isExported) exportAs(d.name.text, d.name.text);
+        }
+      }
+    } else if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)) {
+      for (const el of st.exportClause.elements) exportAs((el.propertyName ?? el.name).text, el.name.text);
+    }
+  }
+  const calls = (body: ts.Node, names: Set<string>): boolean => {
+    let hit = false;
+    const visit = (n: ts.Node): void => {
+      if (hit) return;
+      if (ts.isIdentifier(n) && names.has(n.text)) { hit = true; return; }
+      ts.forEachChild(n, visit);
+    };
+    visit(body);
+    return hit;
+  };
+  const vision = new Set(['callVision', 'callVisionDetailed']);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [name, body] of bodies) {
+      if (!vision.has(name) && calls(body, vision)) { vision.add(name); grew = true; }
+    }
+  }
+  return new Set([...vision].flatMap((n) => exported.get(n) ?? []));
+}
+
+const VISION_NAMES = visionExports(read('lib/ai/providers.ts'));
+const KUZMICH_PHOTO_NAMES = new Set(['describeKuzmichPhoto']);
+
+/** Берёт ли файл вызов зрения из lib/ai/providers. */
 const takesVisionSource = (src: string, file = 'app/x/route.ts'): boolean =>
-  takesFromModule(file, src, 'lib/ai/providers', VISION_CALLS);
+  takesFromModule(file, src, 'lib/ai/providers', VISION_NAMES);
 
 const takesVision = (file: string): boolean => takesVisionSource(read(file), file);
 
@@ -245,8 +377,11 @@ function fileConsts(file: ts.SourceFile): Consts {
 function isImageBlock(o: ts.ObjectLiteralExpression, consts: Consts): boolean {
   const names = o.properties.map((p) => propertyName(p, consts));
   if (names.some((n) => n !== null && INLINE_DATA_KEYS.has(n))) return true;
-  const typed = o.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && propertyName(p, consts) === 'type');
-  const kind = typed ? stringValue(typed.initializer, consts) : null;
+  const typed = o.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyName(p, consts) === 'type');
+  // Сокращённая запись `{ type, source }` берёт значение постоянной `type` (ревью безопасности #4058).
+  const kind = !typed ? null
+    : ts.isShorthandPropertyAssignment(typed) ? consts.get(typed.name.text) ?? null
+    : ts.isPropertyAssignment(typed) ? stringValue(typed.initializer, consts) : null;
   if (kind === null) return false;
   if (IMAGE_ONLY_TYPES.has(kind)) return true;
   if (kind !== 'image') return false;
@@ -259,7 +394,7 @@ function scriptKind(fileName: string): ts.ScriptKind {
   if (/\.tsx$/.test(fileName)) return ts.ScriptKind.TSX;
   if (/\.jsx$/.test(fileName)) return ts.ScriptKind.JSX;
   if (/\.[cm]?js$/.test(fileName)) return ts.ScriptKind.JS;
-  return ts.ScriptKind.TS;
+  return ts.ScriptKind.TS; // .ts, .mts, .cts
 }
 
 /**
@@ -286,7 +421,60 @@ function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
 
 /** Берёт ли файл общее правило фото Кузьмича. */
 const takesKuzmichPhotoSource = (src: string, file = 'app/x/route.ts'): boolean =>
-  takesFromModule(file, src, 'lib/kuzmich/photo-vision', KUZMICH_PHOTO_CALL);
+  takesFromModule(file, src, 'lib/kuzmich/photo-vision', KUZMICH_PHOTO_NAMES);
+
+/** Имя вызываемого: `f(...)` и `obj.f(...)`. */
+function calleeName(call: ts.CallExpression): string | null {
+  const e = call.expression;
+  if (ts.isIdentifier(e)) return e.text;
+  if (ts.isPropertyAccessExpression(e)) return e.name.text;
+  return null;
+}
+
+/** Ближайшая функция, внутри которой стоит узел. */
+function enclosingFunction(node: ts.Node): ts.Node | undefined {
+  for (let up = node.parent; up; up = up.parent) if (ts.isFunctionLike(up)) return up;
+  return undefined;
+}
+
+/** Есть ли в ветке выход: `return` или `throw` (вложенные функции — не в счёт). */
+function exits(node: ts.Node): boolean {
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
+  if (ts.isFunctionLike(node)) return false;
+  return ts.forEachChild(node, (c) => exits(c) || undefined) ?? false;
+}
+
+/**
+ * Берёт ли дверь место в счёте ДО платного вызова — судит разбор, а не
+ * подстрока: каждому вызову зрения в той же функции предшествуют взятие места
+ * (`const x = takeVisionSlot(...)`) и проверка `if (...x...)` с выходом.
+ * Подстрока проходила и для комментария, и для взятия с отброшенным
+ * результатом, и для взятия после вызова (ревью безопасности #4058).
+ */
+function takesSlotBeforeVision(src: string, fileName: string): boolean {
+  const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, scriptKind(fileName));
+  const slots: { name: string; end: number; fn: ts.Node | undefined }[] = [];
+  const visionCalls: ts.CallExpression[] = [];
+  const guards: ts.IfStatement[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const name = calleeName(node);
+      if (name === 'takeVisionSlot' && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) {
+        slots.push({ name: node.parent.name.text, end: node.end, fn: enclosingFunction(node) });
+      }
+      if (name !== null && VISION_NAMES.has(name)) visionCalls.push(node);
+    }
+    if (ts.isIfStatement(node) && exits(node.thenStatement)) guards.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  if (visionCalls.length === 0) return false;
+  const mentions = (node: ts.Node, name: string): boolean =>
+    (ts.isIdentifier(node) && node.text === name) || (ts.forEachChild(node, (c) => mentions(c, name) || undefined) ?? false);
+  // Проверка стоит между взятием места и вызовом — значит, и место взято до вызова.
+  return visionCalls.every((call) => slots.some((slot) => slot.fn === enclosingFunction(call)
+    && guards.some((g) => enclosingFunction(g) === slot.fn && g.getStart() >= slot.end && g.end <= call.getStart() && mentions(g.expression, slot.name))));
+}
 
 /** Все формы взятия имени из модуля — одним списком на оба модуля. */
 function takingForms(name: string, spec: string): string[] {
@@ -319,6 +507,70 @@ describe('как перепись читает исходник', () => {
     }
   });
 
+  it('формы, которые регулярка не видела: пробел перед скобкой, шаблон, комментарий, ключ в кавычках, путь от корня, .mts, import = require', () => {
+    for (const src of [
+      "const m = await import(`@/lib/ai/providers`);",
+      "const { callVision } = await import ('@/lib/ai/providers');",
+      "const p = require ('@/lib/ai/providers');",
+      "import { callVision } from /* почему */ '@/lib/ai/providers';",
+      "const { 'callVision': cv } = await import('@/lib/ai/providers');",
+      "const { ...all } = await import('@/lib/ai/providers');",
+      "import { callVision } from 'lib/ai/providers';",
+      "import { callVision } from '../ai/providers.mts';",
+      "import providers = require('@/lib/ai/providers');",
+      "export { callVision as eyes } from '@/lib/ai/providers';",
+    ]) expect(takesVisionSource(src, 'lib/kuzmich/x.ts'), src).toBe(true);
+    // Путь от корня — только к каталогу репозитория; пакет с тем же хвостом — не файл проекта.
+    expect(takesVisionSource("import { callVision } from 'some-pkg/lib/ai/providers';")).toBe(false);
+    expect(resolveSpecifier('app/x.ts', 'lib/ai/providers.ts')).toBe('lib/ai/providers');
+    expect(resolveSpecifier('app/x.ts', 'react')).toBe(null);
+  });
+
+  it('имена зрения берутся из самого модуля провайдеров: обёртка под другим именем — тоже вызов', () => {
+    expect([...VISION_NAMES]).toEqual(expect.arrayContaining(['callVision', 'callVisionDetailed']));
+    const names = visionExports([
+      'export async function callVisionDetailed() { return fetchVision(); }',
+      'export async function callVision() { return (await callVisionDetailed()).text; }',
+      'async function helper() { return callVision(); }',
+      'export async function seeImage() { return helper(); }',
+      'export const lookAt = async () => callVisionDetailed();',
+      'export async function callAIFast() { return fetchText(); }',
+      'const quiet = () => callVision();',
+      'export { quiet as hushed };',
+    ].join('\n'));
+    // `quiet` выгружен только как `hushed`: импортируют его под этим именем.
+    expect([...names].sort()).toEqual(['callVision', 'callVisionDetailed', 'hushed', 'lookAt', 'seeImage'].sort());
+  });
+
+  it('дверь человека: место взято до платного вызова, проверено и с выходом — иначе нет', () => {
+    const door = (body: string) => `import { callVision } from '@/lib/ai/providers';\nimport { takeVisionSlot } from '@/lib/ai/vision-daily-cap';\nexport async function POST(req) {\n${body}\n}`;
+    expect(takesSlotBeforeVision(door(
+      "const slot = takeVisionSlot('user:1');\nif (slot !== 'ok') { return deny(); }\nreturn callVision(img, mime, q);",
+    ), 'app/api/x/route.ts')).toBe(true);
+    for (const body of [
+      // Место в комментарии.
+      "// const slot = takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
+      // Результат отброшен.
+      "takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
+      // Результат отброшен, а проверяется посторонняя переменная с тем же именем.
+      "takeVisionSlot('user:1');\nconst slot = 'ok';\nif (slot !== 'ok') { return deny(); }\nreturn callVision(img, mime, q);",
+      // Взято, но не проверено.
+      "const slot = takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
+      // Проверено, но без выхода.
+      "const slot = takeVisionSlot('user:1');\nif (slot !== 'ok') { log(slot); }\nreturn callVision(img, mime, q);",
+      // Взято после платного вызова.
+      "const r = await callVision(img, mime, q);\nconst slot = takeVisionSlot('user:1');\nif (slot !== 'ok') { return deny(); }\nreturn r;",
+      // Проверка стоит до взятия места.
+      "if (slot !== 'ok') { return deny(); }\nconst slot = takeVisionSlot('user:1');\nreturn callVision(img, mime, q);",
+      // Проверка другого значения.
+      "const slot = takeVisionSlot('user:1');\nif (other !== 'ok') { return deny(); }\nreturn callVision(img, mime, q);",
+    ]) expect(takesSlotBeforeVision(door(body), 'app/api/x/route.ts'), body).toBe(false);
+    // Место, взятое в другой функции, — не место этого вызова.
+    expect(takesSlotBeforeVision(door(
+      "const ok = () => { const slot = takeVisionSlot('user:1'); if (slot !== 'ok') { return false; } return true; };\nreturn callVision(img, mime, q);",
+    ), 'app/api/x/route.ts')).toBe(false);
+  });
+
   it('относительный путь — тот же модуль, что через @/', () => {
     expect(takesKuzmichPhotoSource("import * as pv from './photo-vision';", 'lib/kuzmich/wrapper.ts')).toBe(true);
     expect(takesKuzmichPhotoSource("import { describeKuzmichPhoto } from '../../../lib/kuzmich/photo-vision';", 'app/api/x/route.ts')).toBe(true);
@@ -333,6 +585,9 @@ describe('как перепись читает исходник', () => {
   it('не взятие: тип, другое имя, слово в комментарии, пакет с похожим именем', () => {
     for (const src of [
       "import type { VisionResult } from '@/lib/ai/providers';",
+      "import type { callVision } from '@/lib/ai/providers';",
+      "import { type callVision } from '@/lib/ai/providers';",
+      "export type { callVision } from '@/lib/ai/providers';",
       "import { callAIFast } from '@/lib/ai/providers';",
       "import { callVisionProbe, xcallVision } from '@/lib/ai/providers';",
       "const { callAIFast } = await import('@/lib/ai/providers');",
@@ -377,6 +632,8 @@ describe('как перепись читает исходник', () => {
       "const TYPE = 'type';\nconst body = { content: [{ [TYPE]: 'input_image', image_url: url }] };",
       // Снимок пришёл расширением.
       "const body = { content: [{ type: 'image', ...payload }] };",
+      // Сокращённая запись `type` с постоянной.
+      "const type = 'image';\nconst body = { content: [{ type, source: { type: 'base64', data } }] };",
       // Блок файла OpenAI и OpenRouter, Gemini fileData; строкой JSON.
       "const part = { type: 'file', file: { filename, file_data: `data:image/jpeg;base64,${b64}` } };",
       'const part = { fileData: { mimeType, fileUri } };',
@@ -398,17 +655,20 @@ describe('как перепись читает исходник', () => {
       "let T = 'image';\nT = 'text';\nconst body = { content: [{ type: T, source }] };",
       // Расширение без типа снимка.
       "const item = { type: 'text', ...rest };",
+      // Сокращённая запись с постоянной другого значения.
+      "const type = 'text';\nconst body = { content: [{ type, source }] };",
     ]) expect(sendsImageSource(src), src).toBe(false);
   });
 
   it('исходник любого рода, который собирает Next и запускает Node, — в переписи; тесты и описания типов — нет', () => {
-    for (const name of ['route.ts', 'route.tsx', 'route.js', 'Card.jsx', 'probe.mjs', 'worker.cjs']) {
+    for (const name of ['route.ts', 'route.tsx', 'route.js', 'Card.jsx', 'probe.mjs', 'worker.cjs', 'run.mts', 'job.cts']) {
       expect(isSourceFile(name), name).toBe(true);
     }
-    for (const name of ['route.test.ts', 'Card.test.tsx', 'x.spec.js', 'x.spec.mjs', 'types.d.ts', 'README.md', 'data.json', 'probe.py']) {
+    for (const name of ['route.test.ts', 'Card.test.tsx', 'x.spec.js', 'x.spec.mjs', 'x.test.mts', 'types.d.ts', 'page.d.mts', 'README.md', 'data.json', 'probe.py']) {
       expect(isSourceFile(name), name).toBe(false);
     }
     expect(resolveSpecifier('app/x/route.js', './helper.cjs')).toBe('app/x/helper');
+    expect(resolveSpecifier('scripts/run.mts', '../lib/ai/providers.mts')).toBe('lib/ai/providers');
     expect(resolveSpecifier('instrumentation.ts', './lib/ai/providers')).toBe('lib/ai/providers');
   });
 
@@ -424,6 +684,10 @@ describe('как перепись читает исходник', () => {
     // Пропуск корневого каталога не прячет одноимённую папку глубже: там роуты.
     for (const f of ['app/api/admin/channels/test/route.ts', 'app/api/admin/telegram/test/route.ts']) expect(all, f).toContain(f);
     expect(all.some((f) => f.startsWith('app/api/public/')), 'app/api/public').toBe(true);
+    expect(all, '.mts').toContain('scripts/run-wishlist-34.mts');
+    // Унаследованное имя — не запись списка: папка `constructor` не пропускается.
+    expect(ownKey(SKIP_ANYWHERE, 'constructor')).toBe(false);
+    expect(ownKey(SKIP_DIRS, 'toString')).toBe(false);
   });
 
   it('разбор читает файл по его роду: разметку — как разметку, модуль — как модуль', () => {
@@ -453,11 +717,11 @@ describe('двери к платному зрению', () => {
     for (const [file, why] of Object.entries(OTHER_CALLERS)) expect(why.length, file).toBeGreaterThan(20);
   });
 
-  it('двери человека берут место в общем суточном счёте', () => {
+  it('двери человека берут место в общем суточном счёте — до платного вызова, с проверкой и выходом', () => {
     for (const file of PEOPLE_DOORS) {
       const src = read(file);
-      expect(src, file).toMatch(/from '@\/lib\/ai\/vision-daily-cap'/);
-      expect(src, file).toMatch(/takeVisionSlot\(/);
+      expect(takesFromModule(file, src, 'lib/ai/vision-daily-cap', new Set(['takeVisionSlot'])), file).toBe(true);
+      expect(takesSlotBeforeVision(src, file), file).toBe(true);
     }
   });
 
