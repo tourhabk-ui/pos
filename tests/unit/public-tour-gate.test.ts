@@ -1160,10 +1160,12 @@ describe('отборы ревью #2642 — поведением: в отпра�
     await octo.getSuppliers();
     await octo.getProducts();
     await octo.getProductById('1');
-    await octo.checkAvailability('1', 'o1', '2099-07-01', '2099-07-02');
-    // Даты из календаря читаются по продукту, который реселлер получил из
-    // getProducts (шлюз там); запасной путь FREESALE читает тур сам — со шлюзом.
-    expectGated(sentPool().filter((s) => !/FROM tour_availability ta/.test(s)), 'OCTO чтение');
+    await octo.checkAvailability('1', 'o1', '2099-07-01', '2099-07-02', null);
+    // С 02.12 тур проходит шлюз ПЕРВЫМ запросом, и календарь читается только
+    // у тура, который его прошёл: здесь база ответила «тура нет» — и запроса
+    // к календарю нет вовсе (на настоящей базе — octo-key-binding.pg).
+    expect(sentPool().some((s) => /FROM tour_availability ta\b/.test(s) && /occ\.taken/.test(s))).toBe(false);
+    expectGated(sentPool(), 'OCTO чтение');
 
     clientQueryMock.mockResolvedValue(empty);
     const r = await octo.createBooking({

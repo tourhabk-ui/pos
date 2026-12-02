@@ -104,7 +104,7 @@ import { pool } from '@/lib/db-pool';
 import { linkContactQuietly } from '@/lib/crm/contacts';
 import { tourDurationDays, tourEndDate, type TourDurationSource } from '@/lib/bookings/duration';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
-import { requestWindow, dateInWindow, outOfSeasonText } from '@/lib/tours/request-window';
+import { requestWindow, dateInWindow, outOfSeasonText, type WindowInput } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 
@@ -353,6 +353,29 @@ export async function readTourDays(
     params,
   );
   return days.rows;
+}
+
+/**
+ * Дата выезда без строки календаря — только по сезону тура (#2244, #2245,
+ * lib/tours/request-window). Строка календаря — слово оператора и сильнее
+ * сезона: открытую им дату правило не трогает.
+ *
+ * Правило одно на все двери брони. До 02.12 оно стояло только внутри
+ * `reserveBooking`, и дверь реселлера (lib/octo/service) ставила холд на
+ * любую дату тура без календаря — вне сезона тоже.
+ */
+export function assertStartInSeason(
+  days: TourDay[],
+  tour: WindowInput,
+  date: string,
+  today: string = kamchatkaToday(),
+): void {
+  const startDay = days[0];
+  if (startDay && (startDay.available_slots != null || startDay.is_cancelled != null)) return;
+  const window = requestWindow(tour, today);
+  if (window.kind === 'season' && !dateInWindow(window, date)) {
+    throw new ReserveError('OUT_OF_SEASON', outOfSeasonText(window, date));
+  }
 }
 
 /**
@@ -617,16 +640,7 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
     // статусов).
     const days = await readTourDays(client, input.tourId, input.date, endDate);
 
-    // Дата выезда без строки календаря — только по сезону тура (#2244,
-    // #2245, lib/tours/request-window). Строка календаря — слово оператора и
-    // сильнее сезона: открытую им дату правило не трогает.
-    const startDay = days[0];
-    if (!startDay || (startDay.available_slots == null && startDay.is_cancelled == null)) {
-      const window = requestWindow(tour, kamchatkaToday());
-      if (window.kind === 'season' && !dateInWindow(window, input.date)) {
-        throw new ReserveError('OUT_OF_SEASON', outOfSeasonText(window, input.date));
-      }
-    }
+    assertStartInSeason(days, tour, input.date);
 
     assertDaysOpen(days, {
       participants: input.participants,

@@ -236,4 +236,282 @@ withPg('OCTO: бронь — только ключу, который её соз
     }
     expect(await statusOf(siteBookingUuid)).toBe('confirmed');
   });
+
+  /**
+   * Наличие мест и разбор номера наличия (проверка пишущих маршрутов 02.12,
+   * lib/octo/availability-input). До этого дня календарь читался по одному
+   * номеру тура — мимо шлюза витрины и привязки ключа к оператору; диапазон
+   * дат не был ограничен; дата брони бралась нарезкой строки по дефисам.
+   */
+  describe('наличие мест и номер наличия', () => {
+    // Сезон и даты календаря — через два года от прогона: окно сезона считается
+    // от сегодняшнего дня, и записанный литералом год однажды стал бы прошлым.
+    const Y = new Date().getUTCFullYear() + 2;
+    let tourCal = '';
+    let optionCal = '';
+    let tourHidden = '';
+    let tourSeason = '';
+    let optionSeason = '';
+
+    interface Slot { id?: string; localDate: string; status: string }
+
+    async function availability(key: string, body: Record<string, unknown>, calendar = false) {
+      const { POST } = calendar
+        ? await import('@/app/api/octo/availability/calendar/route')
+        : await import('@/app/api/octo/availability/route');
+      const url = calendar ? '/api/octo/availability/calendar' : '/api/octo/availability';
+      return POST(req(url, key, { method: 'POST', body }));
+    }
+
+    const slotsOf = async (res: Response): Promise<Slot[]> => (await res.json()) as Slot[];
+
+    async function hold(key: string, body: { productId: string; optionId: string; availabilityId: string }) {
+      const { POST } = await import('@/app/api/octo/bookings/route');
+      dayN += 1;
+      return POST(req('/api/octo/bookings', key, {
+        method: 'POST',
+        body: {
+          ...body,
+          unitItems: [{ unitId: 'ADULT' }],
+          contact: { fullName: 'Турист OCTO', emailAddress: TOURIST_EMAIL },
+          resellerReference: `ref-avail-${key}-${dayN}`,
+        },
+      }));
+    }
+
+    const bookingsOn = async (tourId: string, date: string): Promise<number> => (await pool.query<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM operator_bookings WHERE operator_tour_id = $1 AND booking_date = $2::date`,
+      [tourId, date],
+    )).rows[0]!.n;
+
+    beforeAll(async () => {
+      const tour = async (title: string, published: boolean, season: [string, string] | null): Promise<string> => (
+        await pool.query<{ id: string }>(
+          `INSERT INTO operator_tours (operator_id, title, description, base_price, max_participants, duration_hours,
+                                       location_type, activity_type, tour_image, is_active, is_published,
+                                       season_start, season_end)
+           VALUES ($1, $2, 'Описание тура для теста канала.', 10000, 8, 6, 'volcano', 'trekking',
+                   '/images/test.jpg', TRUE, $3, $4::date, $5::date)
+           RETURNING id::text`,
+          [OPERATOR_A, title, published, season?.[0] ?? null, season?.[1] ?? null],
+        )).rows[0]!.id;
+      const option = async (tourId: string): Promise<string> => (await pool.query<{ id: string }>(
+        `INSERT INTO tour_options (operator_tour_id, internal_name, is_active, price_adult)
+         VALUES ($1, 'Стандарт', TRUE, 10000) RETURNING id::text`, [tourId],
+      )).rows[0]!.id;
+      const openDay = (tourId: string, date: string) => pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2::date, 8)`,
+        [tourId, date],
+      );
+
+      tourCal = await tour('Тур с календарём (тест OCTO)', true, null);
+      optionCal = await option(tourCal);
+      await openDay(tourCal, `${Y}-07-10`);
+      await openDay(tourCal, `${Y}-07-11`);
+
+      tourHidden = await tour('Тур, снятый с витрины (тест OCTO)', false, null);
+      await openDay(tourHidden, `${Y}-07-10`);
+
+      tourSeason = await tour('Тур с сезоном без календаря (тест OCTO)', true, [`${Y}-06-01`, `${Y}-09-30`]);
+      optionSeason = await option(tourSeason);
+    });
+
+    const july = () => ({ localDateStart: `${Y}-07-01`, localDateEnd: `${Y}-07-31` });
+
+    it('календарь тура отдаётся ключу своего оператора и ключу на всех; чужому оператору — пусто', async () => {
+      for (const calendar of [false, true]) {
+        for (const key of [KEY_A, KEY_C]) {
+          const res = await availability(key, { productId: tourCal, optionId: optionCal, ...july() }, calendar);
+          expect(res.status, `ключ ${key}`).toBe(200);
+          const slots = await slotsOf(res);
+          expect(slots.map((s) => s.localDate)).toEqual([`${Y}-07-10`, `${Y}-07-11`]);
+          if (!calendar) expect(slots[0]!.id).toBe(`${tourCal}-${optionCal}-${Y}-07-10`);
+        }
+        const foreign = await availability(KEY_B, { productId: tourCal, optionId: optionCal, ...july() }, calendar);
+        expect(foreign.status).toBe(200);
+        expect(await slotsOf(foreign)).toEqual([]);
+      }
+    });
+
+    it('тур, снятый с витрины, наличия не отдаёт никому — хотя строки календаря у него есть', async () => {
+      for (const calendar of [false, true]) {
+        for (const key of [KEY_A, KEY_C]) {
+          const res = await availability(key, { productId: tourHidden, optionId: '1', ...july() }, calendar);
+          expect(res.status, `ключ ${key}`).toBe(200);
+          expect(await slotsOf(res), `ключ ${key}`).toEqual([]);
+        }
+      }
+    });
+
+    it('не дата, перевёрнутый диапазон и больше года — 400 словами, а не ошибка сервера', async () => {
+      const base = { productId: tourCal, optionId: optionCal };
+      for (const [dates, word] of [
+        [{ localDateStart: `${Y}-02-01`, localDateEnd: `${Y}-02-30` }, 'Not a calendar date'],
+        [{ localDateStart: `${Y}-07-31`, localDateEnd: `${Y}-07-01` }, 'must not be after'],
+        [{ localDateStart: `${Y}-01-01`, localDateEnd: `${Y + 1}-01-02` }, 'must not exceed 366 days'],
+        [{ localDateStart: '0001-01-01', localDateEnd: '9999-12-31' }, 'must not exceed 366 days'],
+      ] as const) {
+        for (const calendar of [false, true]) {
+          const res = await availability(KEY_A, { ...base, ...dates }, calendar);
+          expect(res.status, JSON.stringify(dates)).toBe(400);
+          const body = (await res.json()) as { error: string; errorMessage: string };
+          expect(body.error).toBe('BAD_REQUEST');
+          expect(body.errorMessage).toContain(word);
+        }
+      }
+      // Ровно год — принимается.
+      const year = await availability(KEY_A, { ...base, localDateStart: `${Y}-01-01`, localDateEnd: `${Y}-12-31` });
+      expect(year.status).toBe(200);
+    });
+
+    it('номер тура не из цифр — пустой ответ и 404, а не ошибка сервера', async () => {
+      for (const calendar of [false, true]) {
+        const res = await availability(KEY_A, { productId: 'abc', optionId: optionCal, ...july() }, calendar);
+        expect(res.status).toBe(200);
+        expect(await slotsOf(res)).toEqual([]);
+      }
+      const { GET } = await import('@/app/api/octo/products/[id]/route');
+      const product = (id: string, key: string) => GET(req(`/api/octo/products/${id}`, key), { params: Promise.resolve({ id }) });
+      expect((await product('abc', KEY_A)).status).toBe(404);
+      // Тур по номеру — только тому ключу, который видит его в списке.
+      expect((await product(tourCal, KEY_A)).status).toBe(200);
+      expect((await product(tourCal, KEY_C)).status).toBe(200);
+      expect((await product(tourCal, KEY_B)).status).toBe(404);
+    });
+
+    it('тур без календаря: свободны дни от сегодняшнего, прошедшие не называются', async () => {
+      const { kamchatkaToday } = await import('@/lib/seat-requests/core');
+      const today = kamchatkaToday();
+      const shift = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+      const past = await availability(KEY_A, { productId: tourA, optionId: optionA, localDateStart: '2020-01-01', localDateEnd: '2020-01-10' });
+      expect(await slotsOf(past)).toEqual([]);
+
+      for (const calendar of [false, true]) {
+        const around = await availability(KEY_A, {
+          productId: tourA, optionId: optionA, localDateStart: shift(-400), localDateEnd: shift(-400 + 365),
+        }, calendar);
+        expect(around.status).toBe(200);
+        expect(await slotsOf(around)).toEqual([]);
+      }
+      // Диапазон через сегодня: в ответе нет ни одного дня раньше сегодняшнего.
+      const across = await slotsOf(await availability(KEY_A, {
+        productId: tourCal, optionId: optionCal, localDateStart: shift(-3), localDateEnd: shift(2),
+      }));
+      expect(across.map((s) => s.localDate)).toEqual([shift(0), shift(1), shift(2)]);
+      expect(across.every((s) => s.status === 'FREESALE')).toBe(true);
+    });
+
+    it('прошедший день календаря не называется: холд на него дверь всё равно не поставит', async () => {
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, '2020-01-05', 8)`,
+        [tourCal],
+      );
+      for (const calendar of [false, true]) {
+        const res = await availability(KEY_A, {
+          productId: tourCal, optionId: optionCal, localDateStart: '2020-01-01', localDateEnd: '2020-01-10',
+        }, calendar);
+        expect(res.status).toBe(200);
+        expect(await slotsOf(res)).toEqual([]);
+      }
+    });
+
+    it('тур с сезоном без календаря: свободны только дни сезона', async () => {
+      for (const calendar of [false, true]) {
+        const edge = await slotsOf(await availability(KEY_A, {
+          productId: tourSeason, optionId: optionSeason, localDateStart: `${Y}-05-25`, localDateEnd: `${Y}-06-05`,
+        }, calendar));
+        expect(edge.map((s) => s.localDate)).toEqual([1, 2, 3, 4, 5].map((d) => `${Y}-06-0${d}`));
+
+        const winter = await slotsOf(await availability(KEY_A, {
+          productId: tourSeason, optionId: optionSeason, localDateStart: `${Y}-11-01`, localDateEnd: `${Y}-11-10`,
+        }, calendar));
+        expect(winter).toEqual([]);
+      }
+    });
+
+    it('холд: номер наличия — только выданный каналом для этого тура и опции', async () => {
+      const day = `${Y}-08-15`;
+      for (const availabilityId of [
+        'abc',
+        `x-${day}`,
+        `999999-${optionA}-${day}`,
+        `${tourA}-${optionCal}-${day}`,
+        `${tourA}-${optionA}-${Y}-02-30`,
+        `${tourA}-${optionA}-${day}-хвост`,
+      ]) {
+        const res = await hold(KEY_A, { productId: tourA, optionId: optionA, availabilityId });
+        expect(res.status, availabilityId).toBe(400);
+        expect(((await res.json()) as { error: string }).error, availabilityId).toBe('INVALID_AVAILABILITY_ID');
+      }
+      expect(await bookingsOn(tourA, day)).toBe(0);
+      // Тот же день с настоящим номером — холд ставится.
+      const ok = await hold(KEY_A, { productId: tourA, optionId: optionA, availabilityId: `${tourA}-${optionA}-${day}` });
+      expect(ok.status).toBe(201);
+      expect(await bookingsOn(tourA, day)).toBe(1);
+    });
+
+    it('холд на прошедший день — отказ, брони нет', async () => {
+      const res = await hold(KEY_A, { productId: tourA, optionId: optionA, availabilityId: `${tourA}-${optionA}-2020-01-05` });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string; errorMessage: string };
+      expect(body.error).toBe('INVALID_AVAILABILITY_ID');
+      expect(body.errorMessage).toContain('in the past');
+      expect(await bookingsOn(tourA, '2020-01-05')).toBe(0);
+    });
+
+    it('холд: номер тура или опции не из цифр — 404, а не ошибка сервера', async () => {
+      const day = `${Y}-08-16`;
+      const noTour = await hold(KEY_A, { productId: 'abc', optionId: optionA, availabilityId: `abc-${optionA}-${day}` });
+      expect(noTour.status).toBe(404);
+      expect(((await noTour.json()) as { error: string }).error).toBe('PRODUCT_NOT_FOUND');
+      const noOption = await hold(KEY_A, { productId: tourA, optionId: 'default', availabilityId: `${tourA}-default-${day}` });
+      expect(noOption.status).toBe(404);
+      expect(((await noOption.json()) as { error: string }).error).toBe('OPTION_NOT_FOUND');
+      expect(await bookingsOn(tourA, day)).toBe(0);
+    });
+
+    it('холд вне сезона у тура без календаря — отказ; день, открытый оператором в календаре, сезон не закрывает', async () => {
+      const id = (date: string) => ({ productId: tourSeason, optionId: optionSeason, availabilityId: `${tourSeason}-${optionSeason}-${date}` });
+
+      const winter = await hold(KEY_A, id(`${Y}-11-05`));
+      expect(winter.status).toBe(400);
+      const body = (await winter.json()) as { error: string; errorMessage: string };
+      expect(body.error).toBe('INVALID_AVAILABILITY_ID');
+      expect(body.errorMessage).toContain('outside the tour season');
+      expect(await bookingsOn(tourSeason, `${Y}-11-05`)).toBe(0);
+
+      expect((await hold(KEY_A, id(`${Y}-07-05`))).status).toBe(201);
+
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2::date, 8)`,
+        [tourSeason, `${Y}-11-06`],
+      );
+      expect((await hold(KEY_A, id(`${Y}-11-06`))).status).toBe(201);
+      expect(await bookingsOn(tourSeason, `${Y}-11-06`)).toBe(1);
+    });
+
+    it('то же правило сезона держит дверь сайта: правило одно на обе двери брони', async () => {
+      // Правило вынесено из reserveBooking в общую функцию (assertStartInSeason).
+      // Здесь — что дверь сайта его не потеряла: до 02.12 поведение этой двери
+      // держал только тест по тексту исходника.
+      const { reserveBooking, ReserveError } = await import('@/lib/bookings/reserve');
+      const base = {
+        tourId: Number(tourSeason), touristName: 'Турист с сайта', touristPhone: '+79990003344',
+        participants: 1, createdVia: 'website',
+      };
+      const refused = await reserveBooking({ ...base, date: `${Y}-11-07` }).then(() => null, (e: unknown) => e);
+      expect(refused).toBeInstanceOf(ReserveError);
+      expect((refused as InstanceType<typeof ReserveError>).code).toBe('OUT_OF_SEASON');
+      expect(await bookingsOn(tourSeason, `${Y}-11-07`)).toBe(0);
+
+      expect((await reserveBooking({ ...base, date: `${Y}-07-06` })).bookingId).toBeTruthy();
+
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2::date, 8)`,
+        [tourSeason, `${Y}-11-08`],
+      );
+      expect((await reserveBooking({ ...base, date: `${Y}-11-08` })).bookingId).toBeTruthy();
+    });
+  });
 });

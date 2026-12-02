@@ -316,11 +316,20 @@ withPg('общая вставка и гейт брони на настоящем
     const { createBooking } = await import('@/lib/octo/service');
     const base = { tourId, optionId, childCount: 0, apiKeyId: octoKeyId };
 
-    // 03.08 — третий день холда на двоих; вместимость 4, просят троих.
-    const refused = await createBooking({ ...base, availabilityId: 'avail-2026-08-03', bookingDate: '2026-08-03', adultCount: 3 });
-    expect(refused).toEqual({ error: 'AVAILABILITY_SOLD_OUT' });
+    // Даты сцены записаны литералами (август 2026), а дверь с 02.12 не ставит
+    // холд на прошедший день: «сегодня» на время вызовов — 1 июля 2026.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-07-01T00:00:00Z'));
+    let held: Awaited<ReturnType<typeof createBooking>>;
+    try {
+      // 03.08 — третий день холда на двоих; вместимость 4, просят троих.
+      const refused = await createBooking({ ...base, availabilityId: 'avail-2026-08-03', bookingDate: '2026-08-03', adultCount: 3 });
+      expect(refused).toEqual({ error: 'AVAILABILITY_SOLD_OUT' });
 
-    const held = await createBooking({ ...base, availabilityId: 'avail-2026-08-04', bookingDate: '2026-08-04', adultCount: 2 });
+      held = await createBooking({ ...base, availabilityId: 'avail-2026-08-04', bookingDate: '2026-08-04', adultCount: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
     expect('booking' in held && held.booking.octo_uuid).toBeTruthy();
     const back = await pool.query<{ end_date: string; duration_days: number; logs: string }>(
       `SELECT b.end_date::text AS end_date, b.duration_days,

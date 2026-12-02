@@ -7,8 +7,10 @@
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { tourDurationDays, tourEndDate } from '@/lib/bookings/duration';
 import {
-  assertDaysOpen, insertBookingRow, readTourDays, ReserveError, tourDurationOf,
+  assertDaysOpen, assertStartInSeason, insertBookingRow, readTourDays, ReserveError, tourDurationOf,
 } from '@/lib/bookings/reserve';
+import { freesaleDays, isRowId } from '@/lib/octo/availability-input';
+import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { notifyOctoWebhooks } from '@/lib/octo/webhooks';
@@ -111,7 +113,13 @@ export async function getProducts(operatorId?: string | null) {
   return rows;
 }
 
-export async function getProductById(productId: string) {
+/**
+ * Тур глазами ключа. Ключ, выданный под оператора, видит только его туры —
+ * и в списке (getProducts), и по номеру: чужой тур — как несуществующий.
+ * Номер не из цифр — тоже «нет такого», а не ошибка сервера.
+ */
+export async function getProductById(productId: string, operatorId: string | null = null) {
+  if (!isRowId(productId)) return null;
   const { rows } = await pool.query(
     `SELECT ot.id, ot.title, ot.description, ot.location_type, ot.activity_type,
             ot.base_price, ot.duration_hours, ot.season_start, ot.season_end,
@@ -120,6 +128,7 @@ export async function getProductById(productId: string) {
      FROM operator_tours ot
      LEFT JOIN partners p ON p.id = ot.operator_id
      WHERE ot.id = $1 AND ${publicTourSql('ot')}
+       AND ($2::uuid IS NULL OR ot.operator_id = $2::uuid)
        AND ot.operator_id IS NOT NULL
        AND ot.title IS NOT NULL AND ot.description IS NOT NULL
        AND ot.base_price > 0 AND ot.location_type IS NOT NULL
@@ -132,12 +141,13 @@ export async function getProductById(productId: string) {
            AND ta.is_cancelled = false
            AND ta.deleted_at IS NULL
        )`,
-    [productId]
+    [productId, operatorId]
   );
   return rows[0] ?? null;
 }
 
 export async function getProductOptions(productId: string) {
+  if (!isRowId(productId)) return [];
   const { rows } = await pool.query(
     `SELECT id, internal_name, is_default, price_adult, price_child, price_youth,
             max_units, min_units, restrictions
@@ -151,12 +161,40 @@ export async function getProductOptions(productId: string) {
 
 // --- Availability ---
 
+/**
+ * Наличие мест по туру глазами ключа.
+ *
+ * Тур сначала проходит шлюз витрины и привязку ключа к оператору — и только
+ * потом читается календарь. До 02.12 календарь читался по одному номеру тура:
+ * ключ оператора А получал занятость и цены по датам тура оператора Б и тура,
+ * снятого с витрины (скрыт, на паузе, компания снята), хотя в списке туров их
+ * не видел и холд на них поставить не мог.
+ *
+ * Прошедшие дни не называются ни по календарю, ни без него. У тура без
+ * календаря свободные дни — только в окне сезона
+ * (lib/octo/availability-input, freesaleDays).
+ */
 export async function checkAvailability(
   productId: string,
   optionId: string,
   dateStart: string,
-  dateEnd: string
+  dateEnd: string,
+  operatorId: string | null,
+  today: string = kamchatkaToday(),
 ) {
+  if (!isRowId(productId)) return { mode: 'empty' as const, slots: [] };
+
+  const { rows: tourRows } = await pool.query(
+    `SELECT base_price, season_start::text AS season_start, season_end::text AS season_end,
+            max_participants, duration_hours, duration_type, multi_day_count
+     FROM operator_tours
+     WHERE id = $1 AND ${publicTourSql('')}
+       AND ($2::uuid IS NULL OR operator_id = $2::uuid)`,
+    [productId, operatorId]
+  );
+  if (tourRows.length === 0) return { mode: 'empty' as const, slots: [] };
+  const tour = tourRows[0];
+
   // Get explicit calendar slots. Занятость (booked_slots для мапперов) —
   // из реальных броней, не из счётчика: счётчик пишет только payment-webhook
   // («оплаченные»), и OCTO-канал отдавал бы резселлерам завышенные остатки.
@@ -170,29 +208,23 @@ export async function checkAvailability(
      ) occ
      WHERE ta.operator_tour_id = $1
        AND ta.date BETWEEN $2 AND $3
+       -- Прошедший день не продаётся: холд на него дверь не поставит.
+       AND ta.date >= $4::date
        AND ta.is_cancelled = false
        AND (ta.deleted_at IS NULL)
      ORDER BY ta.date`,
-    [productId, dateStart, dateEnd]
+    [productId, dateStart, dateEnd, today]
   );
 
   if (slots.length > 0) {
     return { mode: 'calendar' as const, slots };
   }
 
-  // FREESALE: no calendar entries — return all dates in range as available
-  const { rows: tourRows } = await pool.query(
-    `SELECT base_price, season_start, season_end, max_participants, duration_hours
-     FROM operator_tours
-     WHERE id = $1 AND ${publicTourSql('')}`,
-    [productId]
-  );
-
-  if (tourRows.length === 0) return { mode: 'empty' as const, slots: [] };
-
-  const tour = tourRows[0];
+  // FREESALE: строк календаря в диапазоне нет. Свободными называются не все
+  // дни подряд, а только те, на которые тур принимает заявку без календаря.
   return {
     mode: 'freesale' as const,
+    days: freesaleDays(tour, dateStart, dateEnd, today),
     basePrice: tour.base_price,
     seasonStart: tour.season_start,
     seasonEnd: tour.season_end,
@@ -219,6 +251,11 @@ export async function createBooking(data: {
   operatorId: string | null;
   resellerReference?: string;
 }) {
+  // Номер тура — строка цифр. Иное в SQL дало бы ошибку сервера, а по смыслу
+  // это «нет такого тура». Номер опции проверяется ниже, после тура: порядок
+  // ответов прежний — сначала «нет тура», потом «нет опции».
+  if (!isRowId(data.tourId)) return { error: 'PRODUCT_NOT_FOUND' as const };
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -247,7 +284,8 @@ export async function createBooking(data: {
     // оператора А держал по 30 минут даты оператора Б: холд занимает места
     // наравне с бронью (аудит 22.10). Чужой тур — как несуществующий.
     const { rows: tourRows } = await client.query(
-      `SELECT id, base_price, title, max_participants, multi_day_count, duration_hours
+      `SELECT id, base_price, title, max_participants, multi_day_count, duration_hours,
+              duration_type, season_start::text AS season_start, season_end::text AS season_end
          FROM operator_tours
         WHERE id = $1 AND ${publicTourSql('')}
           AND ($2::uuid IS NULL OR operator_id = $2::uuid)
@@ -259,7 +297,18 @@ export async function createBooking(data: {
       return { error: 'PRODUCT_NOT_FOUND' };
     }
 
-    // Check option
+    // Прошедший день не бронируется. Проверка стоит после поиска уже
+    // созданной брони: повтор запроса по прежней брони отвечает ею же.
+    if (data.bookingDate < kamchatkaToday()) {
+      await client.query('ROLLBACK');
+      return { error: 'INVALID_AVAILABILITY_ID', errorMessage: 'Availability date is in the past' };
+    }
+
+    // Check option. Номер не из цифр — «нет такой опции», а не ошибка сервера.
+    if (!isRowId(data.optionId)) {
+      await client.query('ROLLBACK');
+      return { error: 'OPTION_NOT_FOUND' };
+    }
     const { rows: optionRows } = await client.query(
       `SELECT id, price_adult, price_child FROM tour_options
        WHERE id = $1 AND operator_tour_id = $2 AND is_active = true`,
@@ -290,7 +339,9 @@ export async function createBooking(data: {
      * `booked_slots`: его единственный писатель — payment-webhook
      * («оплаченные участники», #336), и холд его не трогает.
      *
-     * Ответ реселлеру прежний: любой отказ гейта — AVAILABILITY_SOLD_OUT.
+     * Ответ реселлеру: отказ по местам и закрытой дате —
+     * AVAILABILITY_SOLD_OUT, как было; дата вне сезона —
+     * INVALID_AVAILABILITY_ID: такого наличия канал не выдавал.
      */
     const duration = tourDurationOf(tourRows[0]);
     const durationDays = tourDurationDays(duration);
@@ -298,6 +349,9 @@ export async function createBooking(data: {
       client, data.tourId, data.bookingDate, tourEndDate(data.bookingDate, durationDays),
     );
     try {
+      // Дата без строки календаря — только по сезону тура: то же правило,
+      // что у брони на сайте (#2244). До 02.12 эта дверь его не спрашивала.
+      assertStartInSeason(days, tourRows[0], data.bookingDate);
       assertDaysOpen(days, {
         participants,
         maxParticipants: tourRows[0].max_participants == null ? null : Number(tourRows[0].max_participants),
@@ -306,6 +360,9 @@ export async function createBooking(data: {
     } catch (err) {
       if (!(err instanceof ReserveError)) throw err;
       await client.query('ROLLBACK');
+      if (err.code === 'OUT_OF_SEASON') {
+        return { error: 'INVALID_AVAILABILITY_ID', errorMessage: 'Availability date is outside the tour season' };
+      }
       return { error: 'AVAILABILITY_SOLD_OUT' };
     }
 

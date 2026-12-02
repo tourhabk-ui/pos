@@ -15,7 +15,7 @@
  * tests/unit/booking-doors-one-writer.test.ts.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const clientQueryMock = vi.fn();
 const poolQueryMock = vi.fn();
@@ -35,9 +35,11 @@ vi.mock('@/lib/octo/webhooks', () => ({
 
 import { createBooking, checkAvailability, cancelBooking } from '@/lib/octo/service';
 
+// Номер опции — строка цифр, как в базе (bigint): «opt-1» настоящий сервер не
+// принял бы, и с 02.12 дверь отвечает на такой «нет опции» до запроса.
 const BOOKING_DATA = {
   tourId: '7',
-  optionId: 'opt-1',
+  optionId: '11',
   availabilityId: 'avail-1',
   bookingDate: '2026-08-01',
   adultCount: 2,
@@ -47,7 +49,13 @@ const BOOKING_DATA = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Даты сцен записаны литералами (август 2026), а дверь с 02.12 не ставит
+  // холд на прошедший день: «сегодня» здесь — 1 июля 2026.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-07-01T00:00:00Z'));
 });
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('OCTO createBooking — счётчик не пишется', () => {
   function mockHappyPath(taken: number) {
@@ -57,7 +65,7 @@ describe('OCTO createBooking — счётчик не пишется', () => {
       }
       if (sql.includes('octo_uuid FROM operator_bookings')) return Promise.resolve({ rows: [] });
       if (sql.includes('FROM operator_tours')) return Promise.resolve({ rows: [{ id: '7', base_price: 5000, title: 'Тур' }] });
-      if (sql.includes('FROM tour_options')) return Promise.resolve({ rows: [{ id: 'opt-1', price_adult: 5000, price_child: 3500 }] });
+      if (sql.includes('FROM tour_options')) return Promise.resolve({ rows: [{ id: '11', price_adult: 5000, price_child: 3500 }] });
       if (sql.includes('generate_series')) {
         return Promise.resolve({ rows: [{ date: '2026-08-01', occupied: String(taken), available_slots: 10, is_cancelled: false }] });
       }
@@ -102,10 +110,11 @@ describe('OCTO checkAvailability — занятость из реальных б
       rows: [{ id: 'ta-1', date: '2026-08-01', available_slots: 10, booked_slots: 4, base_price_override: null, base_price: 5000 }],
     });
 
-    const result = await checkAvailability('7', 'opt-1', '2026-08-01', '2026-08-05');
+    const result = await checkAvailability('7', '11', '2026-08-01', '2026-08-05', null);
     expect(result.mode).toBe('calendar');
 
-    const [sql] = poolQueryMock.mock.calls[0] as [string];
+    // Первым запросом тур проходит шлюз витрины (02.12); календарь — вторым.
+    const [sql] = poolQueryMock.mock.calls.find(([q]) => String(q).includes('FROM tour_availability ta')) as [string];
     expect(sql).toContain('FROM operator_bookings');
     expect(sql).toContain("NOT IN ('cancelled', 'rejected')");
     expect(sql).not.toContain('ta.booked_slots');
