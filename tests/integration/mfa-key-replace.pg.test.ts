@@ -29,10 +29,12 @@ const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 const state = vi.hoisted(() => ({
   userId: '',
-  /** Что сделать сразу после того, как роут прочитал состояние аккаунта. */
+  /**
+   * Что сделать сразу после того, как роут прочитал состояние аккаунта. Запись
+   * ключа и подтверждение читают его одним и тем же запросом: сцена ставит
+   * действие перед вызовом того роута, который проверяет.
+   */
   afterRead: null as null | (() => Promise<void>),
-  /** То же — после чтения роутом подтверждения. */
-  afterVerifyRead: null as null | (() => Promise<void>),
 }));
 
 const CURRENT_SESSION = 'current-session-value';
@@ -51,11 +53,6 @@ vi.mock('@/lib/database', async (importOriginal) => {
       if (/^\s*SELECT mfa_enabled, mfa_secret, password_hash/i.test(sql) && state.afterRead) {
         const act = state.afterRead;
         state.afterRead = null;
-        await act();
-      }
-      if (/^\s*SELECT mfa_enabled, mfa_secret FROM users/i.test(sql) && state.afterVerifyRead) {
-        const act = state.afterVerifyRead;
-        state.afterVerifyRead = null;
         await act();
       }
       return out;
@@ -164,7 +161,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     ({ POST: verifyRoute } = await import('@/app/api/auth/mfa/verify/route'));
   }, 300_000);
 
-  afterEach(() => { state.afterRead = null; state.afterVerifyRead = null; });
+  afterEach(() => { state.afterRead = null; });
 
   afterAll(async () => {
     const { pool: appPool } = await import('@/lib/db-pool');
@@ -182,7 +179,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     expect(raw).not.toContain(FIRST);
 
     await twoSessions(id);
-    const confirmed = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }));
+    const confirmed = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST), password: ACCOUNT_PASSWORD }));
     expect(confirmed.status).toBe(200);
     expect(await confirmed.json()).toEqual({ success: true, sessionsRevoked: 1 });
     expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
@@ -194,7 +191,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     const id = await account(FIRST);
     await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
     await twoSessions(id);
-    const res = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }));
+    const res = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST), password: ACCOUNT_PASSWORD }));
     expect(res.status).toBe(409);
     expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
     expect((await sessionsOf(id))).toHaveLength(2);
@@ -203,12 +200,50 @@ withPg('ключ второго фактора на настоящем PostgreSQ
   it('ключ сменили между чтением и подтверждением — включается только сверенный ключ: 409', async () => {
     const id = await account(null);
     await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(FIRST), id]);
-    state.afterVerifyRead = async () => {
+    state.afterRead = async () => {
       await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(THIRD), id]);
     };
-    const res = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }));
+    const res = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST), password: ACCOUNT_PASSWORD }));
     expect(res.status).toBe(409);
     expect(await stored(id)).toEqual({ enabled: false, seed: THIRD });
+  });
+
+  it('два подтверждения разом: защита включена одним, второе получает 409 и чужих сессий не отзывает', async () => {
+    const id = await account(null);
+    await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(FIRST), id]);
+    await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+    await twoSessions(id);
+    // Между чтением состояния и записью соседнее подтверждение (с другого
+    // устройства) уже включило защиту и отозвало остальные сессии — в том числе эту.
+    state.afterRead = async () => {
+      await pool.query('UPDATE users SET mfa_enabled = true WHERE id = $1', [id]);
+      await pool.query('DELETE FROM user_sessions WHERE user_id = $1 AND token = $2', [id, CURRENT_SESSION]);
+    };
+    const res = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST), password: ACCOUNT_PASSWORD }));
+    expect(res.status).toBe(409);
+    expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
+    // Сессия победившего подтверждения жива: проигравшее её не тронуло.
+    // Без условия «защита ещё выключена» оно отозвало бы и её — и у аккаунта
+    // с включённой защитой не осталось бы ни одной живой сессии.
+    expect(await sessionsOf(id)).toEqual([`other-device-${id}`]);
+  });
+
+  it('подтверждение без пароля и с неверным паролем — защита не включена, сессии целы', async () => {
+    const id = await account(null);
+    await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(FIRST), id]);
+    await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+    await twoSessions(id);
+    expect((await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }))).status).toBe(403);
+    expect((await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST), password: 'test-wrong-password' }))).status).toBe(403);
+    expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
+    expect(await sessionsOf(id)).toHaveLength(2);
+  });
+
+  it('смена ключа без пароля — ключ прежний, даже с верными кодами', async () => {
+    const id = await account(FIRST);
+    const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+    expect(res.status).toBe(403);
+    expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
   });
 
   it('первая настройка: неверный пароль — в базе ничего не изменилось', async () => {
@@ -227,7 +262,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     const id = await account(FIRST);
     await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
     await twoSessions(id);
-    const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+    const res = await enable({ secret: SECOND, password: ACCOUNT_PASSWORD, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true, enabled: true, sessionsRevoked: 1 });
     expect(await stored(id)).toEqual({ enabled: true, seed: SECOND });
@@ -244,8 +279,8 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     const id = await account(FIRST);
     const code = totpNow(FIRST);
     const [a, b] = await Promise.all([
-      enable({ secret: SECOND, currentCode: code, newCode: totpNow(SECOND) }),
-      enable({ secret: THIRD, currentCode: code, newCode: totpNow(THIRD) }),
+      enable({ secret: SECOND, password: ACCOUNT_PASSWORD, currentCode: code, newCode: totpNow(SECOND) }),
+      enable({ secret: THIRD, password: ACCOUNT_PASSWORD, currentCode: code, newCode: totpNow(THIRD) }),
     ]);
     // Отказ второму — 409 (прочитал прежний ключ, а записать уже не смог) или
     // 403 (прочитал уже новый, и код по прежнему не подошёл): как лягут
@@ -262,7 +297,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     state.afterRead = async () => {
       await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(THIRD), id]);
     };
-    const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+    const res = await enable({ secret: SECOND, password: ACCOUNT_PASSWORD, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
     expect(res.status).toBe(409);
     expect(await stored(id)).toEqual({ enabled: true, seed: THIRD });
   });
@@ -272,7 +307,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     state.afterRead = async () => {
       await pool.query('UPDATE users SET mfa_enabled = false WHERE id = $1', [id]);
     };
-    const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+    const res = await enable({ secret: SECOND, password: ACCOUNT_PASSWORD, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
     expect(res.status).toBe(409);
     expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
   });

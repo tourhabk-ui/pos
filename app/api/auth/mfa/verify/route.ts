@@ -6,6 +6,7 @@ import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { decryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
 import { MFA_TOO_MANY_ATTEMPTS_TEXT, mfaSessionAttempts } from '@/lib/auth/mfa-attempts';
+import { proveMfaPassword } from '@/lib/auth/mfa-password';
 import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
 
 /**
@@ -19,10 +20,16 @@ import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
  * на адрес. Украденная сессия подбирала здесь действующий код и предъявляла
  * его в смене ключа. Теперь:
  *  - защита уже включена — отказ без сверки кода: подтверждать нечего;
+ *  - перед кодом — текущий пароль (lib/auth/mfa-password): одной сессии мало.
+ *    Вор сессии до сверки кода не доходит — не подбирает его и не тратит
+ *    хозяину попытки подтверждения (ревью Bugbot, 02.12);
  *  - неверные коды считаются на аккаунт тем же счётчиком, что у смены ключа
  *    (lib/auth/mfa-attempts): место под попытку занимается до сверки;
- *  - включается ровно тот ключ, по которому сверен код: запись идёт с
- *    условием на прочитанное состояние;
+ *  - включается ровно тот ключ, по которому сверен код, и только пока защита
+ *    выключена: запись идёт с условием на прочитанное состояние. Два
+ *    подтверждения разом — проходит одно; второе получает отказ и чужих
+ *    сессий не отзывает (без условия оба отзывали сессии друг друга, и
+ *    аккаунт оставался с включённой защитой и без единой живой сессии);
  *  - после включения остальные сессии аккаунта отзываются
  *    (lib/auth/mfa-sessions).
  */
@@ -32,6 +39,8 @@ const mfaVerifyLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
 // Та же форма кода, что у входа (login-verify): шесть цифр TOTP.
 const BodySchema = z.object({
   token: z.string().trim().regex(/^\d{6}$/, 'Код должен состоять из 6 цифр'),
+  /** Текущий пароль аккаунта: одной сессии мало, чтобы подтвердить ключ. */
+  password: z.string().min(1).max(200).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -66,8 +75,8 @@ export async function POST(request: NextRequest) {
     const mfaToken = parsed.data.token;
 
     // Получаем сохранённый MFA secret из БД
-    const result = await query<{ mfa_enabled: boolean | null; mfa_secret: string | null }>(
-      'SELECT mfa_enabled, mfa_secret FROM users WHERE id = $1',
+    const result = await query<{ mfa_enabled: boolean | null; mfa_secret: string | null; password_hash: string | null }>(
+      'SELECT mfa_enabled, mfa_secret, password_hash FROM users WHERE id = $1',
       [userId]
     );
 
@@ -79,6 +88,11 @@ export async function POST(request: NextRequest) {
     // был бы подсказкой подбирающему.
     if (user.mfa_enabled === true) {
       return NextResponse.json({ error: 'Двухфакторная защита уже включена' }, { status: 409 });
+    }
+    // Пароль — перед кодом: без него до сверки кода и до её счёта не дойти.
+    const proof = await proveMfaPassword(userId, parsed.data.password, user.password_hash);
+    if (!proof.ok) {
+      return NextResponse.json({ error: proof.error, ...proof.flags }, { status: proof.status });
     }
     const attempt = mfaSessionAttempts.begin(userId);
     if (!attempt) {
@@ -101,11 +115,14 @@ export async function POST(request: NextRequest) {
 
     const enabled = await query(
       `UPDATE users SET mfa_enabled = true
-        WHERE id = $1 AND mfa_secret = $2`,
+        WHERE id = $1 AND mfa_secret = $2 AND mfa_enabled IS NOT TRUE`,
       [userId, user.mfa_secret]
     );
     if ((enabled.rowCount ?? 0) === 0) {
-      return NextResponse.json({ error: 'Ключ изменился, пока шло подтверждение. Повторите.' }, { status: 409 });
+      return NextResponse.json(
+        { error: 'Защита уже включена или ключ изменился, пока шло подтверждение. Проверьте состояние защиты и при необходимости повторите.' },
+        { status: 409 },
+      );
     }
     const sessionsRevoked = await revokeOtherSessions(userId, getTokenFromRequest(request));
     return NextResponse.json({ success: true, sessionsRevoked });

@@ -5,10 +5,10 @@ import { query } from '@/lib/database';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { decryptMfaSecret, encryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
-import { verifyPassword } from '@/lib/auth/password';
 import {
-  MFA_TOO_MANY_ATTEMPTS_TEXT, createMfaAttemptCounter, isTotpSecret, mfaSessionAttempts, normalizeTotpSecret,
+  MFA_TOO_MANY_ATTEMPTS_TEXT, isTotpSecret, mfaSessionAttempts, normalizeTotpSecret,
 } from '@/lib/auth/mfa-attempts';
+import { proveMfaPassword } from '@/lib/auth/mfa-password';
 import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
 
 /**
@@ -22,17 +22,21 @@ import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
  *
  * ── Что теперь ─────────────────────────────────────────────────────────────
  *
- * Два случая, и ни в одном защита не выключается.
+ * Два случая, и ни в одном защита не выключается. В обоих нужен текущий
+ * пароль (как при смене пароля): одной сессии мало (lib/auth/mfa-password).
  *
- *  1. Второй фактор ещё не включён — первая настройка. Нужен текущий пароль
- *     (как при смене пароля): одной сессии мало, чтобы запереть аккаунт
- *     чужим ключом. Ключ записывается выключенным; включает его
- *     /api/auth/mfa/verify, когда человек введёт первый код из приложения.
- *  2. Второй фактор включён — смена ключа одним действием: действующий код по
- *     ПРЕЖНЕМУ ключу и первый код по НОВОМУ в одном запросе. Новый ключ
- *     записывается сразу включённым. Между «прежний снят» и «новый
- *     подтверждён» нет ни минуты: такое окно позволяло войти по одному
- *     паролю и перехватить ключ (находка читателя диффа, 02.12).
+ *  1. Второй фактор ещё не включён — первая настройка. Ключ записывается
+ *     выключенным; включает его /api/auth/mfa/verify, когда человек введёт
+ *     первый код из приложения.
+ *  2. Второй фактор включён — смена ключа одним действием: пароль,
+ *     действующий код по ПРЕЖНЕМУ ключу и первый код по НОВОМУ в одном
+ *     запросе. Новый ключ записывается сразу включённым. Между «прежний
+ *     снят» и «новый подтверждён» нет ни минуты: такое окно позволяло войти
+ *     по одному паролю и перехватить ключ (находка читателя диффа, 02.12).
+ *
+ * Пароль стоит ПЕРЕД сверкой кода. Вор сессии до кода не доходит: ни
+ * подбирать действующий код, чтобы заменить ключ своим, ни тратить хозяину
+ * попытки ему нечем (ревью Bugbot, 02.12).
  *
  * Запись идёт с условием на то состояние, которое было прочитано: если оно
  * изменилось, пока шёл запрос, — отказ, а не запись поверх.
@@ -49,14 +53,12 @@ import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
  */
 
 const mfaEnableLimiter = createRateLimiter({ windowMs: 60_000, max: 3 });
-/** Неверные пароли первой настройки. Код считается счётчиком mfaSessionAttempts. */
-const passwordAttempts = createMfaAttemptCounter();
 
 const Code = z.string().trim().regex(/^\d{6}$/, 'Код должен состоять из 6 цифр');
 
 const MfaEnableSchema = z.object({
   secret: z.string().refine(isTotpSecret, 'Ключ должен быть в base32, не короче 16 знаков').transform(normalizeTotpSecret),
-  /** Первая настройка: текущий пароль аккаунта. */
+  /** Текущий пароль аккаунта: нужен и первой настройке, и смене ключа. */
   password: z.string().min(1).max(200).optional(),
   /** Смена ключа: действующий код по прежнему ключу. */
   currentCode: Code.optional(),
@@ -105,13 +107,19 @@ export async function POST(request: NextRequest) {
     }
 
     if (user.mfa_enabled === true) {
-      // ── Смена ключа: прежний код и первый код по новому — одним действием.
+      // ── Смена ключа: пароль, прежний код и первый код по новому — одним действием.
+      // Чего не хватает, сказано разом и до любой сверки.
       if (!currentCode || !newCode) {
         return refuse(
           403,
-          'Двухфакторная защита уже включена. Чтобы сменить ключ, пришлите текущий код и первый код по новому ключу — защита при смене не выключается.',
-          { currentCodeRequired: true, newCodeRequired: true },
+          'Двухфакторная защита уже включена. Чтобы сменить ключ, пришлите пароль, текущий код и первый код по новому ключу — защита при смене не выключается.',
+          { currentCodeRequired: true, newCodeRequired: true, ...(password ? {} : { passwordRequired: true }) },
         );
+      }
+      // Пароль — перед кодом: без него до сверки кода и до её счёта не дойти.
+      const proof = await proveMfaPassword(userId, password, user.password_hash);
+      if (!proof.ok) {
+        return refuse(proof.status, proof.error, proof.flags);
       }
       const attempt = mfaSessionAttempts.begin(userId);
       if (!attempt) {
@@ -149,35 +157,10 @@ export async function POST(request: NextRequest) {
     }
 
     // ── Первая настройка: нужен пароль, одной сессии мало.
-    if (!password) {
-      return refuse(403, 'Чтобы настроить двухфакторную защиту, пришлите текущий пароль.', { passwordRequired: true });
+    const proof = await proveMfaPassword(userId, password, user.password_hash);
+    if (!proof.ok) {
+      return refuse(proof.status, proof.error, proof.flags);
     }
-    if (!user.password_hash) {
-      // Пароля у аккаунта нет — «неверный пароль» было бы неправдой, а
-      // попытки тратить не на что.
-      return refuse(403, 'У аккаунта нет пароля, поэтому включить двухфакторную защиту нельзя: она проверяется при входе по паролю.', {
-        passwordMissing: true,
-      });
-    }
-    // Место под попытку — до сверки: она идёт с ожиданием, и залп
-    // одновременных запросов иначе прошёл бы проверку счёта целиком.
-    const attempt = passwordAttempts.begin(userId);
-    if (!attempt) {
-      return refuse(429, MFA_TOO_MANY_ATTEMPTS_TEXT);
-    }
-    let passwordOk: boolean;
-    try {
-      passwordOk = await verifyPassword(password, user.password_hash);
-    } catch (err) {
-      // Сверка не состоялась — попытка не считается.
-      attempt.release();
-      throw err;
-    }
-    if (!passwordOk) {
-      // Место остаётся занятым: это и есть неверная попытка.
-      return refuse(403, 'Неверный пароль');
-    }
-    attempt.right();
     const stored = await query(
       `UPDATE users SET mfa_secret = $1, mfa_enabled = false
         WHERE id = $2 AND mfa_enabled IS NOT TRUE`,
@@ -185,7 +168,7 @@ export async function POST(request: NextRequest) {
     );
     if ((stored.rowCount ?? 0) === 0) {
       // Защиту включили, пока шёл этот запрос: поверх включённой не пишем.
-      return refuse(409, 'Двухфакторная защита уже включена. Чтобы сменить ключ, пришлите текущий код и первый код по новому ключу.', {
+      return refuse(409, 'Двухфакторная защита уже включена. Чтобы сменить ключ, пришлите пароль, текущий код и первый код по новому ключу.', {
         currentCodeRequired: true, newCodeRequired: true,
       });
     }
