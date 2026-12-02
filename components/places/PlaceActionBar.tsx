@@ -15,9 +15,11 @@ interface Props {
   /** Пеший путь с компасом: на телефоне — квадрат рядом с «Проложить путь»,
    *  на широком экране ссылка живёт в столбце «как добраться» (lg:hidden). */
   trailHref?: string;
+  /** Вкладки разделов (PR 3): висят под строкой, внутри этой же липкой шапки. */
+  children?: React.ReactNode;
 }
 
-export function PlaceActionBar({ placeId, name, trailHref }: Props) {
+export function PlaceActionBar({ placeId, name, trailHref, children }: Props) {
   // Раньше отметка жила только в localStorage этого устройства: в личный
   // кабинет она не попадала и на втором устройстве исчезала — снаружи это
   // «избранное не работает» (владелец 09.08). Теперь тот же контракт, что у
@@ -50,7 +52,11 @@ export function PlaceActionBar({ placeId, name, trailHref }: Props) {
   }
 
   return (
-    <div className="sticky z-30 bg-[var(--bg-card)] border-b border-[var(--border)]" style={{ top: '56px' }}>
+    // Липнет под шапкой сайта: её высота — `--header-h` (64px + safe-area).
+    // До PR 3 здесь стояло 56px: верхние 8px строки уходили под шапку, и
+    // «Маршрут» выглядел обрезанным, без своего фона. Фон — сплошной токен
+    // `--bg-card`: без прозрачности, blur и стекла.
+    <div className="sticky z-30 border-b border-[var(--border)] bg-[var(--bg-card)]" style={{ top: 'var(--header-h)' }}>
       <div className="max-w-3xl mx-auto px-4 py-2 flex items-center gap-2">
         <button
           type="button"
@@ -105,6 +111,7 @@ export function PlaceActionBar({ placeId, name, trailHref }: Props) {
           </span>
         )}
       </div>
+      {children}
     </div>
   );
 }

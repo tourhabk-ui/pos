@@ -46,6 +46,7 @@ const CLIENT = readFileSync(join(ROOT, 'app', 'places', '[id]', '_PlaceDetailCli
 const FULL_BLEED = new Set([
   'PlaceHero.tsx',          // фото на всю ширину окна
   'PlaceActionBar.tsx',     // липкий бар под шапкой
+  'PlaceSectionTabs.tsx',   // вкладки разделов — внутри этого же бара (PR 3)
   'PlaceRealtimeStatus.tsx', // баннер тревоги, прилипает к верху
 ]);
 
