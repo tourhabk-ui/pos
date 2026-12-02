@@ -5,6 +5,7 @@ import { createToken, verifyMfaPendingToken } from '@/lib/auth/jwt';
 import { decryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
+import { MFA_TOO_MANY_ATTEMPTS_TEXT, createMfaAttemptLimiter } from '@/lib/auth/mfa-attempts';
 import { ApiResponse } from '@/types';
 import { UsersRow } from '@/lib/types/db-rows';
 
@@ -12,6 +13,9 @@ export const dynamic = 'force-dynamic';
 
 // 5 попыток в минуту на IP — тот же бюджет, что у /api/auth/mfa/verify.
 const mfaLoginLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
+// И счёт на аккаунт: адреса перебирающий меняет, аккаунт — нет
+// (lib/auth/mfa-attempts, проверка пишущих маршрутов 02.12).
+const accountAttempts = createMfaAttemptLimiter();
 
 const BodySchema = z.object({
   mfaPendingToken: z.string().min(1, 'Токен подтверждения отсутствует'),
@@ -24,6 +28,10 @@ const BodySchema = z.object({
  * /api/auth/signin → полноценная сессия (JWT + cookie + строка user_sessions).
  * Публичный: pending-токен уже подтверждает, что пароль был верным, но сам
  * по себе не даёт доступа ни к чему — только к этому шагу (5 минут жизни).
+ *
+ * Попытки ввода кода считаются дважды: на адрес (5 в минуту) и на аккаунт
+ * (5 за 15 минут с любых адресов). Без счёта на аккаунт тот, кто знает пароль
+ * и меняет адреса, подбирал шестизначный код без предела.
  */
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request.headers);
@@ -57,6 +65,15 @@ export async function POST(request: NextRequest) {
       success: false,
       error: 'Токен подтверждения недействителен или истёк. Войдите заново.',
     } as ApiResponse<null>, { status: 401 });
+  }
+
+  // Попытка считается на аккаунт до сверки кода: шестой код за четверть
+  // часа не сверяется вовсе, каким бы он ни был и с какого бы адреса ни пришёл.
+  if (!accountAttempts.check(userId)) {
+    return NextResponse.json({
+      success: false,
+      error: MFA_TOO_MANY_ATTEMPTS_TEXT,
+    } as ApiResponse<null>, { status: 429 });
   }
 
   const userResult = await pool.query<UsersRow>(
