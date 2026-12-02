@@ -9,7 +9,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  placeTitle, placeTitleTopics, placeDescription, routeDescription, routeFactsLine,
+  placeTitle, placeTitleTopics, placeTitleName, placeDescription, placeEssenceDefinesName,
+  routeDescription, routeFactsLine,
   PLACE_TITLE_FALLBACK, PLACE_DESCRIPTION_MIN, type PlaceMetaFacts,
 } from '@/lib/seo/place-meta';
 import { TITLE_LIMIT, BRAND_SUFFIX } from '@/lib/seo/title-fit';
@@ -215,5 +216,72 @@ describe('связка со страницами', () => {
     expect(read('app/safety/page.tsx')).toMatch(/SafetyIntro/);
     expect(read('app/safety/SafetyAbout.tsx')).toMatch(/SAFETY_PAGE_H1/);
     expect(read('app/safety/_SafetyClient.tsx')).not.toMatch(/<h1\b/);
+  });
+});
+
+describe('сниппет места — очерк, который сам определяет место, ведёт описание (02.12)', () => {
+  const bridge: PlaceMetaFacts = {
+    name: 'Чёртов мост',
+    typeLabel: 'река',
+    zone: null,
+    bestSeason: null,
+    altitudeM: null,
+    hazardsRecorded: false,
+    registrationRequired: false,
+    isOpen: null,
+    essence:
+      'Чёртов мост — переход через узкий скальный каньон реки Правая Авача в Елизовском районе. Там, где река сжата отвесными каменными стенками, через щель переброшено несколько брёвен.',
+    lat: 53.4,
+    lng: 157.9,
+  };
+
+  it('описание начинается очерком, а не шаблонным типом «река на Камчатке»', () => {
+    const d = placeDescription(bridge);
+    expect(d.startsWith('Чёртов мост — переход через узкий скальный каньон реки Правая Авача')).toBe(true);
+    expect(d).not.toContain('река на Камчатке');
+    expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
+  });
+
+  it('путевая заметка «Я спускался…» по-прежнему не ведёт сниппет', () => {
+    expect(placeEssenceDefinesName(geysers.name, geysers.essence)).toBe('');
+    expect(placeDescription(geysers).startsWith('Я спускался')).toBe(false);
+  });
+});
+
+describe('заголовок места — заглавная и дальние места (02.12)', () => {
+  const bare: PlaceMetaFacts = {
+    name: 'вулкан Фусса',
+    typeLabel: 'вулкан',
+    zone: null,
+    bestSeason: null,
+    altitudeM: null,
+    hazardsRecorded: false,
+    registrationRequired: false,
+    isOpen: null,
+    essence: null,
+  };
+
+  it('имя с маленькой буквы в title становится с заглавной; H1-логика не в этой функции', () => {
+    expect(placeTitleName('вулкан Фусса')).toBe('Вулкан Фусса');
+    expect(placeTitle({ ...bare, lat: null, lng: null })).toBe('Вулкан Фусса: как добраться');
+  });
+
+  it('дальше 150 км от Петропавловска — без «как добраться»; имя уже содержит тип', () => {
+    // Севернее Петропавловска, заведомо дальше порога.
+    const t = placeTitle({ ...bare, lat: 56.2, lng: 158.7 });
+    expect(t).toBe('Вулкан Фусса');
+    expect(t).not.toContain('как добраться');
+  });
+
+  it('дальнее озеро без очерка — тип из карточки, не «как добраться»', () => {
+    const t = placeTitle({
+      ...bare,
+      name: 'Озеро Икар',
+      typeLabel: 'озеро',
+      lat: 56.2,
+      lng: 158.7,
+    });
+    expect(t).toBe('Озеро Икар');
+    expect(t).not.toContain('как добраться');
   });
 });
