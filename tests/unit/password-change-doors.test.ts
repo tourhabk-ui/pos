@@ -145,6 +145,15 @@ describe.each(DOORS)('смена пароля: $name', (door) => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
+  it('вход через мессенджер пишет пустой пароль, а не NULL — тот же прямой отказ', async () => {
+    // app/api/auth/telegram, app/api/auth/max/status, lib/partners/messenger-login кладут в password_hash ''.
+    account(freshUser(), '');
+    const res = await door.call(OLD_PASSWORD, NEW_PASSWORD);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: PASSWORD_NOT_SET_TEXT });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it('у аккаунта пароля нет — прямой отказ словами, не сбой; попытка не тратится', async () => {
     const id = freshUser();
     account(id, null);
