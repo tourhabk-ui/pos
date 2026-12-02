@@ -280,12 +280,30 @@ export const LEAD_INTERESTS = [
 
 export function allowedLeadValues(values: unknown, allowed: readonly string[]): string[] {
   if (!Array.isArray(values)) return [];
-  return values.filter((v): v is string => typeof v === 'string' && allowed.includes(v));
+  const canon = new Map(allowed.map((a) => [a.toLowerCase(), a]));
+  const out: string[] = [];
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    const hit = canon.get(v.trim().toLowerCase());
+    if (hit !== undefined) out.push(hit);
+  }
+  return out;
 }
 
-function leadListBlock(source: string, items: string[], empty: string): string {
-  if (items.length === 0) return empty;
-  return wrapUntrusted(source, items.map((item, i) => `${i + 1}. ${item}`).join('\n'));
+/**
+ * Список строк из ответа модели. Не массив не должен ронять ход:
+ * строка становится одним элементом, объекты и прочее пропускаются
+ * (без TypeError и без «[object Object]»).
+ */
+export function leadModelStringList(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : (typeof value === 'string' ? [value] : []);
+  return items.filter((x): x is string => typeof x === 'string');
+}
+
+function leadListBlock(source: string, items: unknown, empty: string): string {
+  const list = leadModelStringList(items);
+  if (list.length === 0) return empty;
+  return wrapUntrusted(source, list.map((item, i) => `${i + 1}. ${item}`).join('\n'));
 }
 
 // ── Основной класс ────────────────────────────────────────────────────────────
@@ -675,16 +693,18 @@ ${context}
       ]).catch(() => '{"risks":[]}'),
     ]);
 
-    const bull = safeJSON<{ signals: string[] }>(bullRaw, { signals: [] }, 'bull');
-    const bear = safeJSON<{ risks: string[] }>(bearRaw, { risks: [] }, 'bear');
+    const bull = safeJSON<{ signals: unknown }>(bullRaw, { signals: [] }, 'bull');
+    const bear = safeJSON<{ risks: unknown }>(bearRaw, { risks: [] }, 'bear');
+    const bullSignals = leadModelStringList(bull.signals).slice(0, 5);
+    const bearRisks = leadModelStringList(bear.risks).slice(0, 5);
 
     const arbiterPrompt = `Ты — Arbiter в adversarial-анализе лида. Bull привёл сигналы покупки, Bear — риски. Вынеси трезвый вердикт по их силе и фактам лида. Не подыгрывай ни одной стороне.
 
 Bull нашёл:
-${leadListBlock('lead-bull-signals', bull.signals.slice(0, 5), 'нет сигналов')}
+${leadListBlock('lead-bull-signals', bullSignals, 'нет сигналов')}
 
 Bear нашёл:
-${leadListBlock('lead-bear-risks', bear.risks.slice(0, 5), 'нет рисков')}
+${leadListBlock('lead-bear-risks', bearRisks, 'нет рисков')}
 
 ${context}
 
@@ -729,8 +749,8 @@ urgency: "hot" если call_immediately; "warm" если send_proposal; "cold" 
     }, 'arbiter');
 
     return {
-      bullSignals:        bull.signals.slice(0, 5),
-      bearRisks:          bear.risks.slice(0, 5),
+      bullSignals,
+      bearRisks,
       conversionProb:     typeof arbiter.conversion_prob === 'number' && Number.isFinite(arbiter.conversion_prob)
                             ? Math.round(Math.max(0, Math.min(100, arbiter.conversion_prob)))
                             : null,
