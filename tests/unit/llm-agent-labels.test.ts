@@ -285,6 +285,9 @@ const DECISION_NAMES = [
  * 02.12 (проверка пишущих маршрутов): распознавание снимков (/api/ai/vision)
  * спрашивает общий стоп до платного вызова зрения — так же, как чат. Это
  * вход: решение остаётся в daily-spend-gate.
+ * 03.12 (PR #4068, PT-7): голос в MAX спрашивает общий стоп до платной
+ * расшифровки (callGeminiTranscribe) — так же, как чат в core.ts.
+ * Решение остаётся в daily-spend-gate, логика стопа не менялась.
  */
 const DECISION_IMPORTERS: readonly string[] = [
   'app/api/ai/chat-stream/route.ts',
@@ -292,6 +295,8 @@ const DECISION_IMPORTERS: readonly string[] = [
   'app/api/ai/vision/route.ts',
   'app/api/cron/kuzmich-eval/route.ts',
   'app/api/cron/llm-budget-check/route.ts',
+  // Голос MAX: чтение стопа до расшифровки, без вызова модели при закрытом стопе.
+  'app/api/max/kuzmich/route.ts',
   'app/api/widget/chat/route.ts',
   'lib/a2a/chat.ts',
   'lib/agents/budget-stop-skip.ts',
