@@ -101,6 +101,7 @@ const ADMIN = 777;
 let nextUpdateId = 9001;
 
 import { ROUTE_SAFETY_LINE } from '@/lib/kuzmich/route-safety';
+import { resetMessengerChatGuardForTests } from '@/lib/kuzmich/messenger-chat-guard';
 
 function post(text: string, opts: { chat?: number; type?: string; from?: number; updateId?: number } = {}): Promise<Response> {
   const chat = opts.chat ?? TOURIST;
@@ -146,6 +147,8 @@ function withoutTurnMark(text: string): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Все тесты файла пишут из одного чата: предел чата (PT-7) у каждого свой.
+  resetMessengerChatGuardForTests();
   m.history = [];
   m.linkedUser = null;
   vi.spyOn(console, 'error').mockImplementation(() => undefined);

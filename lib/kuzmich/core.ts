@@ -99,6 +99,7 @@ import { logText } from '@/lib/log/log-text';
 import { redactPII, redactUserTurns, redactTurnPD } from '@/lib/security/pii-redact';
 import { wrapUntrusted, untrustedField, currentUntrustedMark, untrustedMarkInstructions, withUntrustedRun } from '@/lib/ai/untrusted';
 import { assertDailyLlmBudget, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { takeMessengerSlot, messengerRestText } from '@/lib/kuzmich/messenger-chat-guard';
 
 /** Потолки чужих полей в строке каталога: колонка short_description — VARCHAR(500). */
 const SHORT_DESCRIPTION_MAX = 500;
@@ -3522,13 +3523,28 @@ export async function aiChat(opts: {
 }): Promise<void> {
   const { chatId, text, mode, reply, userId, userName, visionDescription, platform, afterReply, contextNote, shownFacts } = opts;
   const persist = opts.persist !== false;
+  const messenger = platform === 'tg' || platform === 'max';
+
+  // Предел на один чат Telegram/MAX — до записи в историю и до модели
+  // (защита 02.12, PT-7). Беда над пределом получает готовый блок 112 сразу.
+  if (messenger) {
+    const slot = takeMessengerSlot(platform, chatId, text, persist);
+    if (!slot.allowed) {
+      await reply(chatId, slot.text);
+      if (afterReply) await afterReply(chatId, slot.text);
+      return;
+    }
+  }
 
   try {
     await assertDailyLlmBudget();
   } catch (err) {
     if (!isDailyBudgetStopped(err)) throw err;
-    await reply(chatId, KUZMICH_DAILY_REST_TEXT);
-    if (afterReply) await afterReply(chatId, KUZMICH_DAILY_REST_TEXT);
+    // Стоп расходов: модель не зовётся. В мессенджере — 112 и ссылка SOS,
+    // при беде ещё блок с советами (а не одна строка про «отдыхает»).
+    const rest = messenger ? messengerRestText(text) : KUZMICH_DAILY_REST_TEXT;
+    await reply(chatId, rest);
+    if (afterReply) await afterReply(chatId, rest);
     return;
   }
 
