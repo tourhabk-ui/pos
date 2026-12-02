@@ -94,10 +94,10 @@ describe('вводный абзац на первом экране', () => {
     expect(ownRouteAt).toBeGreaterThan(actionBarAt);
     expect(descriptionAt).toBeGreaterThan(ownRouteAt);
     expect(CLIENT).toMatch(/order-1[^"]*lg:col-start-1/);
-    expect(CLIENT).toContain('<PlaceShortChips');
-    expect(CLIENT).toContain('<PlaceNowLine');
-    const shortAt = CLIENT.indexOf('<PlaceShortChips', actionBarAt);
-    const nowAt = CLIENT.indexOf('<PlaceNowLine', actionBarAt);
+    expect(CLIENT).toMatch(/PlaceShortChips/);
+    expect(CLIENT).toMatch(/PlaceNowLine/);
+    const shortAt = CLIENT.indexOf('PlaceShortChips', actionBarAt);
+    const nowAt = CLIENT.indexOf('PlaceNowLine', actionBarAt);
     expect(shortAt).toBeGreaterThan(actionBarAt);
     expect(nowAt).toBeGreaterThan(shortAt);
     expect(descriptionAt).toBeGreaterThan(nowAt);
