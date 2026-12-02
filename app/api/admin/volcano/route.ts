@@ -139,9 +139,12 @@ export async function GET(request: NextRequest) {
          ORDER BY updated_at DESC
          LIMIT 30`,
       ),
+      // id в выборке отдаётся как id::text (EVENT_COLS). Голое ORDER BY id
+      // тогда сортирует алиас-строку, а не BIGSERIAL: после 999/9999 свежие
+      // события уходят вниз ленты, сверху остаются старые id вроде 999.
       pool.query<EventRow>(
         `SELECT ${EVENT_COLS} FROM agent_events
-         ORDER BY id DESC
+         ORDER BY agent_events.created_at DESC, agent_events.id DESC
          LIMIT 50`,
       ),
       // Зависшие эффекты (P3, 922): pending дольше DEFAULT_LEASE_SECONDS —
