@@ -67,6 +67,10 @@ const EXPEDITION_DACHNYE = join(process.cwd(), 'migrations', '1412_laguna_expedi
 /** Тур 40399 без дат и цены на сайте — снят по слову владельца 08.11 «снять» (1412). */
 const DACHNYE_VEZDEKHOD = 'lagexp-dachnye-goryachie-istochniki-na-vezdekhode-sever-truck';
 const EXPEDITION_NEW = join(process.cwd(), 'migrations', '1413_laguna_expedition_new_tours.sql');
+/** Сверка четырёх туров с сайтом 02.12 (отчёт наблюдения, переслан владельцем 02.12). */
+const EXPEDITION_0212 = join(process.cwd(), 'migrations', '1535_laguna_expedition_site_check_0212.sql');
+/** Тур, который оператор перенёс в архив к сверке 02.12 (1535). */
+const ARCHIVED_02_12 = 'lagexp-pogruzhenie-v-kulturu-severa';
 /** Новые туры с сайта, заведённые по слову владельца 08.11 «да» (1413): адрес, дней, цена, «страховка» в «не входит». */
 const NEW_1413: Array<{ slug: string; days: number; price: number; insuranceLine: boolean }> = [
   { slug: 'lagexp-vulkany-kamchatki-4-dnya', days: 4, price: 45000, insuranceLine: true },
@@ -412,7 +416,7 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       expect(r!.short_description).toBe('Правка администратора');
     });
 
-    it('туры с сайта (1339, 1408, 1412, 1413): 30 на витрине по цене за человека, «Халактырский пляж», 8 архивных у оператора и «Дачные на вездеходе» — черновики; у каждого адрес страницы', async () => {
+    it('туры с сайта (1339, 1408, 1412, 1413, 1535): 29 на витрине по цене за человека, «Халактырский пляж», 9 архивных у оператора и «Дачные на вездеходе» — черновики; у каждого адрес страницы', async () => {
       const { publicTourSql } = await import('@/lib/tours/public-visibility');
       const all = await pool.query<{ slug: string; pub: boolean; unit: string; src: string | null; photos: number }>(
         `SELECT t.slug, (${publicTourSql('t')}) AS pub, t.price_unit AS unit, t.source_url AS src,
@@ -422,7 +426,7 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       );
       expect(all.rows).toHaveLength(40);
       const drafts = all.rows.filter((r) => !r.pub).map((r) => r.slug).sort();
-      expect(drafts).toEqual(['lagexp-khalaktyrskij-plyazh', ...ARCHIVED_08_11, DACHNYE_VEZDEKHOD].sort());
+      expect(drafts).toEqual(['lagexp-khalaktyrskij-plyazh', ...ARCHIVED_08_11, ARCHIVED_02_12, DACHNYE_VEZDEKHOD].sort());
       expect(all.rows.filter((r) => r.pub).every((r) => r.unit === 'per_person')).toBe(true);
       expect(all.rows.every((r) => (r.src ?? '').startsWith('https://laguna-expedition.ru/tours/'))).toBe(true);
       // Шаблон базы несёт все миграции, и снимки туров кладёт уже 1343 (слово
@@ -440,8 +444,9 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       const res = await queryOperators(OperatorsQuerySchema.parse({ search: 'Лагуна', limit: 50 }));
       const item = res.items.find((i) => i.name === 'Лагуна Экспедиция');
       // 34 тура 1339: «Халактырский пляж» — черновик, 8 сняты 1408 (архив у оператора),
-      // «Дачные на вездеходе» — 1412; и 6 новых 1413.
-      expect(item?.tourFacts?.total).toBe(30);
+      // «Дачные на вездеходе» — 1412, «Погружение в культуру Севера» — 1535 (архив
+      // у оператора к 02.12); и 6 новых 1413.
+      expect(item?.tourFacts?.total).toBe(29);
       await pool.query(readFileSync(EXPEDITION_TOURS, 'utf8'));
       const { rows: [n] } = await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM operator_tours WHERE slug LIKE 'lagexp-%'`);
       expect(n!.n).toBe(40);
@@ -506,11 +511,12 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       }
       expect((await row()).pub).toBe(false);
       expect(notices.filter((m) => m.startsWith('[1412]'))).toEqual([]);
-      // Соседний тур на Tank-300 миграция не трогает (он снят 1408 по своей причине).
+      // Соседний тур на Tank-300 миграция не трогает (он снят 1408 по своей причине);
+      // на витрине 29 — «Погружение в культуру Севера» снято 1535.
       const { rows: [kept] } = await pool.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM operator_tours t WHERE t.slug LIKE 'lagexp-%' AND (${publicTourSql('t')})`,
       );
-      expect(kept!.n).toBe(30);
+      expect(kept!.n).toBe(29);
     });
 
     it('1413: шесть новых туров на витрине — многодневные, цена за человека, программа по дням без «Экипировки» и реквизитов; повтор ничего не плодит', async () => {
@@ -563,6 +569,95 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
       }
       expect(JSON.stringify(await rows())).toBe(before);
       expect(notices.filter((m) => m.startsWith('[1413]'))).toEqual([]);
+    });
+
+    it('1535: сверка 02.12 — цены 5 000 и 4 500 с подписью, описание «оленей» со страницы, «Погружение» не на витрине; повтор, правка оператора и правка на проверке', async () => {
+      const { publicTourSql } = await import('@/lib/tours/public-visibility');
+      interface Row { id: string; op: string; price: string; note: string; short: string; descr: string; pub: boolean; active: boolean; deleted: boolean }
+      const tour = async (slug: string): Promise<Row> => (await pool.query<Row>(
+        `SELECT t.id::text AS id, t.operator_id::text AS op, t.base_price::text AS price, t.price_note AS note,
+                t.short_description AS short, t.description AS descr,
+                (${publicTourSql('t')}) AS pub, t.is_active AS active, t.deleted_at IS NOT NULL AS deleted
+           FROM operator_tours t WHERE t.slug = $1`, [slug],
+      )).rows[0]!;
+      const run = async (): Promise<string[]> => {
+        const notices: string[] = [];
+        const client = await pool.connect();
+        try {
+          client.on('notice', (n) => notices.push(String(n.message)));
+          await client.query(readFileSync(EXPEDITION_0212, 'utf8'));
+        } finally {
+          client.release();
+        }
+        return notices.filter((m) => m.startsWith('[1535]'));
+      };
+      const WALK = 'lagexp-chasovaya-progulka';
+      const LAKES = 'lagexp-zelenovskie-ozerki';
+      const DEER = 'lagexp-pitomnik-ezdovykh-sobak-snezhnye-psy';
+      const WALK_NOTE_1339 = 'Цена от 4 500 ₽ за человека по сайту оператора на 26.10.2026: взрослый в сборной группе — 4 500 ₽, ребёнок 3–12 лет — 2 500 ₽. Сборная группа выезжает при наборе от 4 человек. Индивидуальная экскурсия — 15 000 ₽ за вездеход. Вместимость вездехода — 8 мест и гид-водитель.';
+
+      // Прогулка: цена и все три числа подписи — со страницы 02.12, остальное слово в слово.
+      const walk = await tour(WALK);
+      expect(Number(walk.price)).toBe(5000);
+      expect(walk.note).toBe('Цена от 5 000 ₽ за человека по сайту оператора на 02.12.2026: взрослый в сборной группе — 5 000 ₽, ребёнок 3–12 лет — 3 500 ₽. Сборная группа выезжает при наборе от 4 человек. Индивидуальная экскурсия — 20 000 ₽ за вездеход. Вместимость вездехода — 8 мест и гид-водитель.');
+      expect(walk.pub).toBe(true);
+
+      // Озерки: цена и билеты новые, предложение 1463 о «Раздолье» осталось.
+      const lakes = await tour(LAKES);
+      expect(Number(lakes.price)).toBe(4500);
+      expect(lakes.note.startsWith('Цена от 4 500 ₽ за человека по сайту оператора на 02.12.2026.')).toBe(true);
+      expect(lakes.note).toContain('Входные билеты в бассейны оплачиваются на месте: взрослые — 800 ₽, дети 7–12 лет — 250 ₽.');
+      expect(lakes.note).toContain('Куда именно везут');
+      expect(lakes.note).not.toMatch(/3 500|700 ₽|200 ₽|26\.10\.2026/);
+
+      // Олени: описание со страницы 02.12 — без снятого списка и без тарифа формы оператора;
+      // краткое описание в герое прежнее; тариф назван в подписи к цене.
+      const deer = await tour(DEER);
+      expect(deer.short).toBe('Погрузитесь в мир настоящей Камчатки - красивой и гостеприимной.');
+      expect(deer.descr.startsWith('Вас ждет уникальное путешествие в сердце северных традиций')).toBe(true);
+      expect(deer.descr).toContain('И, конечно, будет возможность покататься на упряжках за собаками!');
+      expect(deer.descr.endsWith('История, которой мы гордимся.')).toBe(true);
+      for (const gone of ['120 неутомимых хаски', 'за отдельную стоимость на месте', 'Тепло камчатских традиций', 'Выбирайте тариф', 'Продолжительность', 'Дети до 5', 'Погрузитесь в мир']) {
+        expect(deer.descr, gone).not.toContain(gone);
+      }
+      expect(deer.descr.split('\n')).toHaveLength(6);
+      expect(deer.note).toContain('Катание на упряжках на сайте оператора — отдельный тариф «с катанием»; его цену называет оператор.');
+      expect(deer.pub).toBe(true);
+
+      // Погружение: в архиве у оператора — не на витрине, но цел.
+      expect(await tour(ARCHIVED_02_12)).toMatchObject({ pub: false, active: true, deleted: false });
+
+      // Повтор: ничего не меняет, подпись не дописывается второй раз, молчит.
+      const snapshot = JSON.stringify(await Promise.all([WALK, LAKES, DEER, ARCHIVED_02_12].map(tour)));
+      expect(await run()).toEqual([]);
+      expect(JSON.stringify(await Promise.all([WALK, LAKES, DEER, ARCHIVED_02_12].map(tour)))).toBe(snapshot);
+
+      // Цену озерков оператор сменил сам — не трогается, и это названо.
+      await pool.query(`UPDATE operator_tours SET base_price = 3900 WHERE slug = $1`, [LAKES]);
+      expect(await run()).toEqual([expect.stringContaining('[1535] цена тура 43781 — 3900')]);
+      expect(Number((await tour(LAKES)).price)).toBe(3900);
+
+      // Прогулка с прежней ценой, но цена ждёт проверки у администратора — слово
+      // владельца тура сильнее сверки: цена и подпись прежние, исход назван.
+      await pool.query(`UPDATE operator_tours SET base_price = 4500, price_note = $2 WHERE slug = $1`, [WALK, WALK_NOTE_1339]);
+      const { rows: [edit] } = await pool.query<{ id: string }>(
+        `INSERT INTO operator_tour_edits (tour_id, partner_id, patch) VALUES ($1::bigint, $2::uuid, '{"base_price": 4800}'::jsonb) RETURNING id::text`,
+        [walk.id, walk.op],
+      );
+      expect((await run()).some((m) => m.includes('[1535] цена тура 38058 — 4500'))).toBe(true);
+      expect(await tour(WALK)).toMatchObject({ price: expect.stringMatching(/^4500(\.0+)?$/), note: WALK_NOTE_1339 });
+      // Правка решена — следующий прогон сверку применяет.
+      await pool.query(`UPDATE operator_tour_edits SET moderation_status = 'rejected' WHERE id = $1::uuid`, [edit!.id]);
+      await run();
+      expect(Number((await tour(WALK)).price)).toBe(5000);
+
+      // Описание оленей переписал сам оператор, подпись к цене — как до сверки:
+      // ни описание, ни подпись не трогаются, и это названо.
+      const noteBefore = deer.note.replace(' Катание на упряжках на сайте оператора — отдельный тариф «с катанием»; его цену называет оператор.', '');
+      expect(noteBefore).not.toContain('с катанием');
+      await pool.query(`UPDATE operator_tours SET description = 'Своё описание оператора: 120 неутомимых хаски.', price_note = $2 WHERE slug = $1`, [DEER, noteBefore]);
+      expect((await run()).some((m) => m.includes('[1535] описание тура 40935 не заменено'))).toBe(true);
+      expect(await tour(DEER)).toMatchObject({ descr: 'Своё описание оператора: 120 неутомимых хаски.', note: noteBefore });
     });
 
     // Последним: портит телефон «Лагуны Прокат» в базе этого файла.

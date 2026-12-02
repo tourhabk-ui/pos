@@ -48,6 +48,7 @@ import { sellsOwnTours } from '@/lib/partners/tour-seller';
 import { handlePriceChangePhrase } from '@/lib/kuzmich/price-change-phrase';
 import { GUIDE_OWN_PATH } from '@/lib/partners/cabinet-links';
 import { getPublicBaseUrl } from '@/lib/config';
+import { CONNECT_MAX_BUTTON, CONNECT_TELEGRAM_BUTTON } from '@/lib/partners/channel-howto';
 
 type ToolMsg = Parameters<typeof callToolsWaterfall>[0][number];
 
@@ -158,8 +159,8 @@ export async function findPartnerByChat(
 export const PARTNER_EMAIL_BIND_CLOSED =
   'Подключить чат по почте больше нельзя: так его мог подключить любой, кто знает адрес, ' +
   'и заявки туристов ушли бы ему.\n\n' +
-  'Войдите в кабинет на vedarai.ru: пока MAX не подключён, вверху будет кнопка «Подключить MAX» ' +
-  '(и «Подключить Telegram»). Нажмите её и «Старт» в боте — чат подключится к карточке вашей компании.';
+  `Войдите в кабинет на vedarai.ru: пока MAX не подключён, вверху будет кнопка «${CONNECT_MAX_BUTTON}» ` +
+  `(и «${CONNECT_TELEGRAM_BUTTON}»). Нажмите её и «Старт» в боте — чат подключится к карточке вашей компании.`;
 
 /** Приветствие на /start: что помощник умеет именно этому партнёру. */
 export function partnerGreeting(partner: PartnerChatContext): string {

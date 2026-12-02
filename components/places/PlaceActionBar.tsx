@@ -55,18 +55,20 @@ export function PlaceActionBar({ placeId, name, trailHref }: Props) {
         <button
           type="button"
           onClick={askOwnRoute}
-          className="flex-1 flex items-center justify-center gap-2 text-sm font-semibold py-2.5 rounded-xl text-white transition-opacity hover:opacity-90"
+          aria-label="Проложить путь"
+          className="flex min-w-0 flex-1 flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap text-sm font-semibold py-2.5 px-2.5 rounded-xl text-white transition-opacity hover:opacity-90"
           style={{ background: 'var(--accent)' }}
         >
-          <Navigation className="w-4 h-4" />
-          Проложить путь
+          <Navigation className="w-4 h-4 shrink-0" aria-hidden />
+          <span className="sm:hidden">Маршрут</span>
+          <span className="hidden sm:inline">Проложить путь</span>
         </button>
 
         {trailHref && (
           <Link
             href={trailHref}
             aria-label="Пройти сюда с компасом и GPS"
-            className="lg:hidden p-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--accent)] transition-colors hover:bg-[var(--bg-card)]"
+            className="lg:hidden shrink-0 p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--accent)] transition-colors hover:bg-[var(--bg-card)]"
           >
             <Compass className="w-4 h-4" aria-hidden />
           </Link>
@@ -76,7 +78,7 @@ export function PlaceActionBar({ placeId, name, trailHref }: Props) {
           onClick={fav.toggle}
           aria-label={wishlistLabel(fav)}
           title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
-          className="p-2.5 rounded-xl border transition-colors"
+          className="shrink-0 p-2 rounded-xl border transition-colors"
           style={{
             background: fav.on ? 'color-mix(in srgb, var(--accent) 12%, var(--bg-card))' : 'var(--bg-hover)',
             borderColor: fav.on ? 'color-mix(in srgb, var(--accent) 30%, transparent)' : 'var(--border)',
@@ -89,7 +91,7 @@ export function PlaceActionBar({ placeId, name, trailHref }: Props) {
         <button
           onClick={handleShare}
           aria-label="Поделиться"
-          className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-card)]"
+          className="shrink-0 p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-hover)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-card)]"
         >
           {tempText
             ? <span className="text-[10px] font-bold text-[var(--success)] px-0.5">{tempText}</span>
