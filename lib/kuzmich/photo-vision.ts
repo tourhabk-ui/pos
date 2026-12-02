@@ -30,6 +30,7 @@
 
 import { callVision } from '@/lib/ai/providers';
 import { placeInfoForKuzmich } from '@/lib/kuzmich/place-info-tool';
+import { takeVisionSlot } from '@/lib/ai/vision-daily-cap';
 
 export const KUZMICH_PHOTO_PROMPT = [
   'Опиши снимок для гида по Камчатке. Ответ — строго две строки:',
@@ -124,10 +125,29 @@ export function photoForModel(reading: PhotoReading, facts: PlaceFacts | null): 
 }
 
 /**
+ * Снимок НЕ рассмотрен: суточный потолок распознавания исчерпан
+ * (lib/ai/vision-daily-cap). Текст идёт модели чата на место описания снимка —
+ * чтобы Кузьмич сказал об этом человеку, а не отвечал так, будто видел кадр.
+ */
+export const PHOTO_NOT_SEEN_LIMIT_NOTE =
+  'Снимок НЕ рассмотрен: на сегодня распознавание снимков исчерпано. '
+  + 'Скажи человеку об этом прямо и попроси описать словами, что на снимке, или прислать его завтра. '
+  + 'О содержимом снимка ничего не утверждай: ты его не видел.';
+
+/**
  * Посмотреть фото и приготовить его для модели чата. null — зрение не
  * ответило (причина — в следе callVisionDetailed).
+ *
+ * `sender` — кто прислал снимок, с родом (`user:<id>`, `max:<id>`, `wa:<id>`,
+ * `ip:<адрес>`): по нему считается суточный потолок распознавания. Потолок
+ * исчерпан — зрение не зовётся, возвращается PHOTO_NOT_SEEN_LIMIT_NOTE.
  */
-export async function describeKuzmichPhoto(imageBase64: string, mimeType: string): Promise<string | null> {
+export async function describeKuzmichPhoto(imageBase64: string, mimeType: string, sender: string): Promise<string | null> {
+  const slot = takeVisionSlot(sender);
+  if (slot !== 'ok') {
+    console.error(`[kuzmich/photo] снимок не рассмотрен: суточный потолок распознавания исчерпан (${slot === 'site' ? 'процесс' : 'отправитель'})`);
+    return PHOTO_NOT_SEEN_LIMIT_NOTE;
+  }
   const raw = await callVision(imageBase64, mimeType, KUZMICH_PHOTO_PROMPT);
   if (!raw?.trim()) return null;
   const reading = parsePhotoReading(raw);

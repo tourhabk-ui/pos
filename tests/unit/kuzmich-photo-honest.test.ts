@@ -93,7 +93,7 @@ describe('describeKuzmichPhoto', () => {
   it('снимок 11.10: место сверено с базой, факты и правило в тексте', async () => {
     visionMock.mockResolvedValue('Место: Три Брата\nВидно: три базальтовые скалы в воде, за водой сопки противоположного берега.');
     placeInfoMock.mockResolvedValue('Три Брата [скалы]\nСтраница места на сайте: /places/tri-brata');
-    const text = await describeKuzmichPhoto('b64', 'image/jpeg');
+    const text = await describeKuzmichPhoto('b64', 'image/jpeg', 'user:test');
     expect(visionMock.mock.calls[0][2]).toBe(KUZMICH_PHOTO_PROMPT);
     expect(placeInfoMock).toHaveBeenCalledWith('Три Брата', { pageLinks: true });
     expect(text).toContain('Факты о нём из базы Ведара');
@@ -105,7 +105,7 @@ describe('describeKuzmichPhoto', () => {
     visionMock.mockResolvedValue('Место: Три Брата (Авачинская бухта)\nВидно: три скалы в воде.');
     // База отвечает только на вариант без пояснения — как поиск «все слова в названии».
     placeInfoMock.mockImplementation(async (name: string) => (name === 'Три Брата' ? 'Скалы Три Брата [скала]' : null));
-    const text = await describeKuzmichPhoto('b64', 'image/jpeg');
+    const text = await describeKuzmichPhoto('b64', 'image/jpeg', 'user:test');
     expect(placeInfoMock.mock.calls.map((c) => c[0])).toEqual(['Три Брата (Авачинская бухта)', 'Три Брата']);
     expect(text).toContain('Факты о нём из базы Ведара');
     expect(text).not.toMatch(/не нашлось/);
@@ -122,14 +122,14 @@ describe('describeKuzmichPhoto', () => {
   it('база не ответила — «не прочитались» и лог, а не «места нет»', async () => {
     visionMock.mockResolvedValue('Место: Три Брата\nВидно: скалы.');
     placeInfoMock.mockRejectedValue(Object.assign(new Error('timeout'), { code: '57014' }));
-    const text = await describeKuzmichPhoto('b64', 'image/jpeg');
+    const text = await describeKuzmichPhoto('b64', 'image/jpeg', 'user:test');
     expect(text).toMatch(/не прочитались/);
     expect(console.error).toHaveBeenCalled();
   });
 
   it('зрение не ответило — null', async () => {
     visionMock.mockResolvedValue(null);
-    expect(await describeKuzmichPhoto('b64', 'image/jpeg')).toBeNull();
+    expect(await describeKuzmichPhoto('b64', 'image/jpeg', 'user:test')).toBeNull();
     expect(placeInfoMock).not.toHaveBeenCalled();
   });
 });

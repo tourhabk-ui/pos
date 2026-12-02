@@ -175,7 +175,7 @@ export async function POST(req: NextRequest) {
             let imageDescription = '';
             if (media) {
               // Что видно и факты места из базы — одно правило на все каналы.
-              const desc = await describeKuzmichPhoto(media.base64, media.mimeType).catch(() => null);
+              const desc = await describeKuzmichPhoto(media.base64, media.mimeType, `wa:${chatId}`).catch(() => null);
               imageDescription = desc ? `[Фото: ${desc}]` : '[Пользователь прислал фото]';
             }
             await processMessage({
