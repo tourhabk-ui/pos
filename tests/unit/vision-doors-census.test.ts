@@ -21,8 +21,14 @@
  *    порядок полей, сокращённая запись (`{ type: 'image', source }`), ключи в
  *    кавычках, `as const`, `inlineData` и JSON, собранный строкой, — одно и то
  *    же (ревью безопасности #4058: регулярка видела только длинную запись).
- *    Не видит перепись типа блока из переменной (`type: IMAGE`) и полей,
- *    пришедших расширением (`{ ...base, source }`);
+ *    Тип из постоянной того же файла (`const T = 'image'`), имя поля в
+ *    квадратных скобках (`['type']`) и поля, пришедшие расширением
+ *    (`{ type: 'image', ...payload }`), — тоже блок; блок файла
+ *    (`file_data`, `fileData`) — тоже: снимок в нём лежит так же, как PDF
+ *    (ревью безопасности #4058, пятый круг). Не видит перепись тип,
+ *    собранный во время работы (`'im' + 'age'`, постоянная из другого
+ *    модуля), и сообщение, собранное разбором строки по частям: это уже не
+ *    ошибка автора, а сокрытие, и его ловит ревью, а не перепись текста;
  *  - импорт всего модуля (`import * as`), `require` и переэкспорт — считаются
  *    вызывающими: что из них зовут, по тексту не узнать;
  *  - обёртку с другим именем вокруг правила фото Кузьмича перепись найдёт по
@@ -86,21 +92,32 @@ function isSourceFile(name: string): boolean {
   return /\.(?:tsx?|jsx?|mjs|cjs)$/.test(name) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name) && !/\.d\.ts$/.test(name);
 }
 
-function sourceFiles(dir: string): string[] {
+/**
+ * Что перепись не читает — с причиной. Остальное в репозитории читается всё:
+ * файлы в корне (instrumentation.ts, middleware.ts, start.js), integrations,
+ * contexts, служебные каталоги с точкой и любой новый каталог. Прежняя
+ * редакция перечисляла каталоги, и всё вне перечня проходило мимо (ревью
+ * безопасности #4058).
+ */
+const SKIP_DIRS: Record<string, string> = {
+  node_modules: 'чужие пакеты, не код проекта',
+  '.git': 'служебные данные git',
+  '.next': 'вывод сборки: собран из исходников, которые перепись уже читает',
+  tests: 'тесты — не исходник',
+  test: 'тесты — не исходник',
+  'test-results': 'вывод прогона тестов',
+  _archive: 'архив: исключён из сборки (tsconfig exclude) и не запускается',
+  __pycache__: 'кэш Python',
+};
+
+/** Исходники под каталогом `dir` ('' — корень репозитория), пути от корня. */
+function sourceFiles(dir = ''): string[] {
   return readdirSync(join(ROOT, dir)).flatMap((name) => {
-    const p = `${dir}/${name}`;
-    if (name === 'node_modules' || name.startsWith('.') || name === '__pycache__') return [];
-    if (statSync(join(ROOT, p)).isDirectory()) return sourceFiles(p);
+    const p = dir ? `${dir}/${name}` : name;
+    if (statSync(join(ROOT, p)).isDirectory()) return name in SKIP_DIRS ? [] : sourceFiles(p);
     return isSourceFile(name) ? [p] : [];
   });
 }
-
-/**
- * Где искать: весь код проекта, который может позвать зрение, — роуты и
- * библиотека, компоненты и хуки, скрипты и обвязка вне приложения. Помощник
- * вне `app` и `lib` иначе прятал бы вызов от переписи.
- */
-const SCAN_ROOTS = ['app', 'lib', 'components', 'hooks', 'scripts', 'infra'] as const;
 
 /** Путь модуля, на который указывает импорт из файла; null — пакет, а не файл проекта. */
 function resolveSpecifier(file: string, spec: string): string | null {
@@ -162,41 +179,69 @@ const takesVision = (file: string): boolean => takesVisionSource(read(file), fil
 const IMAGE_ONLY_TYPES = new Set(['image_url', 'input_image']);
 /** Ключи, под которыми снимок лежит рядом с `type: 'image'`: Anthropic (`source`), AI SDK (`image`). */
 const IMAGE_PAYLOAD_KEYS = new Set(['source', 'image', 'image_url']);
-/** Ключ блока данных Gemini — в обоих написаниях. */
-const INLINE_DATA_KEYS = new Set(['inline_data', 'inlineData']);
+/**
+ * Ключи блока данных: Gemini (`inline_data`, `fileData` — в обоих написаниях)
+ * и блок файла OpenAI и OpenRouter (`file_data`). Снимок в блоке файла лежит
+ * так же, как PDF: что внутри, по тексту не узнать.
+ */
+const INLINE_DATA_KEYS = new Set(['inline_data', 'inlineData', 'file_data', 'fileData']);
 /**
  * Без этих букв в тексте блока снимка нет ни в одной записи: каждая из них
- * называет `image` или блок данных Gemini. Разбирается только такой файл —
- * разбор всех файлов `app` и `lib` не укладывался в срок теста.
+ * называет `image` или блок данных. Разбирается только такой файл — разбор
+ * всех файлов репозитория не укладывался в срок теста.
  */
-const MAY_HOLD_IMAGE = /image|inline_?[dD]ata/;
+const MAY_HOLD_IMAGE = /image|inline_?[dD]ata|file_?[dD]ata/;
 /** Тот же блок, написанный строкой JSON. */
-const IMAGE_JSON = /"type"\s*:\s*"(?:image|image_url|input_image)"|"inline_?[dD]ata"\s*:/;
+const IMAGE_JSON = /"type"\s*:\s*"(?:image|image_url|input_image)"|"(?:inline|file)_?[dD]ata"\s*:/;
 
-/** Имя свойства объекта: `type`, `'type'`, `"type"`; вычисляемое имя — null. */
-function propertyName(p: ts.ObjectLiteralElementLike): string | null {
+/** Строковые постоянные файла: `const T = 'image'` — имя и значение. */
+type Consts = ReadonlyMap<string, string>;
+
+/** Строковое значение выражения — сквозь скобки, `as const`, `satisfies` и постоянную файла; не строка — null. */
+function stringValue(e: ts.Expression, consts: Consts): string | null {
+  let x = e;
+  while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x) || ts.isTypeAssertionExpression(x)) x = x.expression;
+  if (ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x)) return x.text;
+  return ts.isIdentifier(x) ? consts.get(x.text) ?? null : null;
+}
+
+/** Имя свойства объекта: `type`, `'type'`, `"type"`, `['type']`, `[TYPE]` с постоянной; иное вычисляемое имя — null. */
+function propertyName(p: ts.ObjectLiteralElementLike, consts: Consts): string | null {
   if (ts.isShorthandPropertyAssignment(p)) return p.name.text;
   if (!ts.isPropertyAssignment(p) && !ts.isMethodDeclaration(p)) return null;
   const name = p.name;
+  if (ts.isComputedPropertyName(name)) return stringValue(name.expression, consts);
   return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name) ? name.text : null;
 }
 
-/** Строковое значение выражения — сквозь скобки, `as const` и `satisfies`; не строка — null. */
-function stringValue(e: ts.Expression): string | null {
-  let x = e;
-  while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x) || ts.isTypeAssertionExpression(x)) x = x.expression;
-  return ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) ? x.text : null;
+/** Строковые постоянные файла (`const T = 'image'`), где бы они ни стояли. */
+function fileConsts(file: ts.SourceFile): Consts {
+  const out = new Map<string, string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const)) {
+      for (const d of node.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+        const value = stringValue(d.initializer, out);
+        if (value !== null) out.set(d.name.text, value);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
 }
 
 /** Объект — блок снимка в сообщении модели (Anthropic, OpenAI, AI SDK, Gemini)? */
-function isImageBlock(o: ts.ObjectLiteralExpression): boolean {
-  const names = o.properties.map(propertyName);
+function isImageBlock(o: ts.ObjectLiteralExpression, consts: Consts): boolean {
+  const names = o.properties.map((p) => propertyName(p, consts));
   if (names.some((n) => n !== null && INLINE_DATA_KEYS.has(n))) return true;
-  const typed = o.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && propertyName(p) === 'type');
-  const kind = typed ? stringValue(typed.initializer) : null;
+  const typed = o.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && propertyName(p, consts) === 'type');
+  const kind = typed ? stringValue(typed.initializer, consts) : null;
   if (kind === null) return false;
   if (IMAGE_ONLY_TYPES.has(kind)) return true;
-  return kind === 'image' && names.some((n) => n !== null && IMAGE_PAYLOAD_KEYS.has(n));
+  if (kind !== 'image') return false;
+  // Снимок рядом под своим ключом — или пришёл расширением: что в нём, по тексту не узнать.
+  return names.some((n) => n !== null && IMAGE_PAYLOAD_KEYS.has(n)) || o.properties.some(ts.isSpreadAssignment);
 }
 
 /** Род файла для разбора: разметка — как разметка, JS — как JS, модуль TS — как модуль. */
@@ -216,10 +261,11 @@ function scriptKind(fileName: string): ts.ScriptKind {
 function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
   if (!MAY_HOLD_IMAGE.test(src)) return false;
   const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, false, scriptKind(fileName));
+  const consts = fileConsts(file);
   let found = false;
   const visit = (node: ts.Node): void => {
     if (found) return;
-    if (ts.isObjectLiteralExpression(node) && isImageBlock(node)) { found = true; return; }
+    if (ts.isObjectLiteralExpression(node) && isImageBlock(node, consts)) { found = true; return; }
     if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node)
       || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) && IMAGE_JSON.test(node.text)) { found = true; return; }
     ts.forEachChild(node, visit);
@@ -313,6 +359,18 @@ describe('как перепись читает исходник', () => {
       // Тот же блок строкой JSON.
       'const raw = \'{"messages":[{"content":[{"type":"image_url","image_url":{"url":"x"}}]}]}\';',
       'const raw = `{"contents":[{"parts":[{"inline_data":{"data":"${b64}"}}]}]}`;',
+      // Тип из постоянной того же файла — и цепочкой постоянных.
+      "const T = 'image';\nconst body = { content: [{ type: T, source }] };",
+      "const IMG = 'image_url';\nconst KIND = IMG;\nconst body = { content: [{ type: KIND, image_url: { url } }] };",
+      // Имя поля в квадратных скобках — строкой и постоянной.
+      "const body = { content: [{ ['type']: 'image', ['source']: src }] };",
+      "const TYPE = 'type';\nconst body = { content: [{ [TYPE]: 'input_image', image_url: url }] };",
+      // Снимок пришёл расширением.
+      "const body = { content: [{ type: 'image', ...payload }] };",
+      // Блок файла OpenAI и OpenRouter, Gemini fileData; строкой JSON.
+      "const part = { type: 'file', file: { filename, file_data: `data:image/jpeg;base64,${b64}` } };",
+      'const part = { fileData: { mimeType, fileUri } };',
+      'const raw = \'{"content":[{"type":"file","file":{"file_data":"x"}}]}\';',
     ]) expect(sendsImageSource(src), src).toBe(true);
   });
 
@@ -325,6 +383,11 @@ describe('как перепись читает исходник', () => {
       "const kind = { type: 'image' };",
       "const item = { kind: 'image', source: 'upload' };",
       "const row = { image_url: url, title };",
+      // Постоянная с другим значением — не тип снимка; переменная `let` не постоянная.
+      "const T = 'text';\nconst body = { content: [{ type: T, source }] };",
+      "let T = 'image';\nT = 'text';\nconst body = { content: [{ type: T, source }] };",
+      // Расширение без типа снимка.
+      "const item = { type: 'text', ...rest };",
     ]) expect(sendsImageSource(src), src).toBe(false);
   });
 
@@ -335,9 +398,18 @@ describe('как перепись читает исходник', () => {
     for (const name of ['route.test.ts', 'Card.test.tsx', 'x.spec.js', 'x.spec.mjs', 'types.d.ts', 'README.md', 'data.json', 'probe.py']) {
       expect(isSourceFile(name), name).toBe(false);
     }
-    // Помощник вне app и lib тоже читается: перепись обходит весь код проекта.
-    expect([...SCAN_ROOTS].sort()).toEqual(['app', 'components', 'hooks', 'infra', 'lib', 'scripts']);
     expect(resolveSpecifier('app/x/route.js', './helper.cjs')).toBe('app/x/helper');
+    expect(resolveSpecifier('instrumentation.ts', './lib/ai/providers')).toBe('lib/ai/providers');
+  });
+
+  it('перепись обходит весь репозиторий: корень, integrations, служебные каталоги; пропуск — только с причиной', () => {
+    const all = sourceFiles();
+    for (const f of ['instrumentation.ts', 'middleware.ts', 'start.js']) expect(all, f).toContain(f);
+    for (const dir of ['app/', 'lib/', 'components/', 'scripts/', 'integrations/', 'contexts/', '.claude/']) {
+      expect(all.some((f) => f.startsWith(dir)), dir).toBe(true);
+    }
+    for (const dir of Object.keys(SKIP_DIRS)) expect(all.some((f) => f.startsWith(`${dir}/`)), dir).toBe(false);
+    for (const [dir, why] of Object.entries(SKIP_DIRS)) expect(why.length, dir).toBeGreaterThan(8);
   });
 
   it('разбор читает файл по его роду: разметку — как разметку, модуль — как модуль', () => {
@@ -351,7 +423,7 @@ describe('как перепись читает исходник', () => {
 });
 
 describe('двери к платному зрению', () => {
-  const files = SCAN_ROOTS.flatMap(sourceFiles);
+  const files = sourceFiles();
   const callers = files.filter(takesVision).filter((f) => f !== 'lib/ai/providers.ts').sort();
 
   it('каждый вызывающий записан: дверь человека или вызывающий с причиной', () => {
