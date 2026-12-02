@@ -65,6 +65,7 @@ const OTHER_CALLERS: Record<string, string> = {
 const DIRECT_IMAGE_SENDERS: Record<string, string> = {
   'app/api/admin/photos/upload/route.ts': 'админка: разбор снимка, который загружает администратор; вход — requireAdmin, посторонний сюда не доходит',
   'lib/ai/image-tagger.ts': 'теги фото тура из кабинета оператора: вход — оператор своего тура, расход под дневным стопом и в книге трат (#4008)',
+  'scripts/qwen-key-probe.ts': 'проба ключа Qwen с раннера по маркеру: один встроенный красный квадрат, снимков людей нет и дверей к ней нет',
 };
 
 /** Кто зовёт общее правило фото Кузьмича: каналы, где снимок шлёт человек. */
@@ -74,14 +75,32 @@ const KUZMICH_PHOTO_CHANNELS = [
   'app/api/whatsapp/kuzmich/route.ts',
 ] as const;
 
+/**
+ * Исходник проекта — в любом роде, который собирает Next и запускает Node:
+ * `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs` (tsconfig: allowJs). Первая
+ * редакция читала только `.ts` и `.tsx`, и `route.js` с вызовом зрения
+ * проходил мимо переписи (ревью безопасности #4058). Тесты и описания типов —
+ * не исходник.
+ */
+function isSourceFile(name: string): boolean {
+  return /\.(?:tsx?|jsx?|mjs|cjs)$/.test(name) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name) && !/\.d\.ts$/.test(name);
+}
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(join(ROOT, dir)).flatMap((name) => {
     const p = `${dir}/${name}`;
-    if (name === 'node_modules' || name.startsWith('.')) return [];
+    if (name === 'node_modules' || name.startsWith('.') || name === '__pycache__') return [];
     if (statSync(join(ROOT, p)).isDirectory()) return sourceFiles(p);
-    return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [p] : [];
+    return isSourceFile(name) ? [p] : [];
   });
 }
+
+/**
+ * Где искать: весь код проекта, который может позвать зрение, — роуты и
+ * библиотека, компоненты и хуки, скрипты и обвязка вне приложения. Помощник
+ * вне `app` и `lib` иначе прятал бы вызов от переписи.
+ */
+const SCAN_ROOTS = ['app', 'lib', 'components', 'hooks', 'scripts', 'infra'] as const;
 
 /** Путь модуля, на который указывает импорт из файла; null — пакет, а не файл проекта. */
 function resolveSpecifier(file: string, spec: string): string | null {
@@ -89,7 +108,7 @@ function resolveSpecifier(file: string, spec: string): string | null {
   if (spec.startsWith('@/')) path = spec.slice(2);
   else if (spec.startsWith('.')) path = posix.normalize(posix.join(posix.dirname(file), spec));
   else return null;
-  return path.replace(/\.(?:tsx?|jsx?|mjs)$/, '').replace(/\/index$/, '');
+  return path.replace(/\.(?:tsx?|jsx?|mjs|cjs)$/, '').replace(/\/index$/, '');
 }
 
 const SPEC = `['"]([^'"]+)['"]`;
@@ -180,6 +199,14 @@ function isImageBlock(o: ts.ObjectLiteralExpression): boolean {
   return kind === 'image' && names.some((n) => n !== null && IMAGE_PAYLOAD_KEYS.has(n));
 }
 
+/** Род файла для разбора: разметка — как разметка, JS — как JS, модуль TS — как модуль. */
+function scriptKind(fileName: string): ts.ScriptKind {
+  if (/\.tsx$/.test(fileName)) return ts.ScriptKind.TSX;
+  if (/\.jsx$/.test(fileName)) return ts.ScriptKind.JSX;
+  if (/\.[cm]?js$/.test(fileName)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
 /**
  * Собирает ли исходник сообщение модели со снимком. Судит разбор исходника:
  * объект с блоком снимка в любом порядке полей и записи, либо тот же блок
@@ -188,7 +215,7 @@ function isImageBlock(o: ts.ObjectLiteralExpression): boolean {
  */
 function sendsImageSource(src: string, fileName = 'x.ts'): boolean {
   if (!MAY_HOLD_IMAGE.test(src)) return false;
-  const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, false, fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const file = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, false, scriptKind(fileName));
   let found = false;
   const visit = (node: ts.Node): void => {
     if (found) return;
@@ -301,16 +328,30 @@ describe('как перепись читает исходник', () => {
     ]) expect(sendsImageSource(src), src).toBe(false);
   });
 
+  it('исходник любого рода, который собирает Next и запускает Node, — в переписи; тесты и описания типов — нет', () => {
+    for (const name of ['route.ts', 'route.tsx', 'route.js', 'Card.jsx', 'probe.mjs', 'worker.cjs']) {
+      expect(isSourceFile(name), name).toBe(true);
+    }
+    for (const name of ['route.test.ts', 'Card.test.tsx', 'x.spec.js', 'x.spec.mjs', 'types.d.ts', 'README.md', 'data.json', 'probe.py']) {
+      expect(isSourceFile(name), name).toBe(false);
+    }
+    // Помощник вне app и lib тоже читается: перепись обходит весь код проекта.
+    expect([...SCAN_ROOTS].sort()).toEqual(['app', 'components', 'hooks', 'infra', 'lib', 'scripts']);
+    expect(resolveSpecifier('app/x/route.js', './helper.cjs')).toBe('app/x/helper');
+  });
+
   it('разбор читает файл по его роду: разметку — как разметку, модуль — как модуль', () => {
     // Блок в атрибуте разметки: разбор без tsx прочёл бы его мусором.
     expect(sendsImageSource("const el = <Send block={{ type: 'image', source }} />;", 'x.tsx')).toBe(true);
     // Обобщённая стрелка в модуле: разбор как разметки прочёл бы `<T>` тегом.
     expect(sendsImageSource("const wrap = <T>(x: T) => ({ type: 'image', source: x });", 'x.ts')).toBe(true);
+    // Разметка в JS-файле: `.jsx` читается как разметка.
+    expect(sendsImageSource("const el = <Send block={{ type: 'image', source }} />;", 'x.jsx')).toBe(true);
   });
 });
 
 describe('двери к платному зрению', () => {
-  const files = ['app', 'lib'].flatMap(sourceFiles);
+  const files = SCAN_ROOTS.flatMap(sourceFiles);
   const callers = files.filter(takesVision).filter((f) => f !== 'lib/ai/providers.ts').sort();
 
   it('каждый вызывающий записан: дверь человека или вызывающий с причиной', () => {
