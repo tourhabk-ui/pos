@@ -8,7 +8,10 @@
  * — и снятое из SQL условие не заметила бы. Здесь его исполняет сервер:
  *  - выполняются ли запросы вообще (типы параметров, NULL в mfa_enabled);
  *  - две смены ключа разом — проходит одна;
- *  - состояние изменилось между чтением и записью — запись не проходит.
+ *  - состояние изменилось между чтением и записью — запись не проходит;
+ *  - запись ключа и отзыв остальных сессий — одна транзакция: отказ отзыва
+ *    запись откатывает. Подменная база откат изображает своим кодом, здесь
+ *    его делает сервер.
  *
  * Правило вызовом роутов на подменной базе —
  * tests/unit/mfa-second-factor-guards.test.ts.
@@ -147,6 +150,24 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     'SELECT token FROM user_sessions WHERE user_id = $1 ORDER BY token', [id],
   )).rows.map((r) => r.token);
 
+  /**
+   * Пока идёт `work`, сервер отказывает на удалении любой строки сессий —
+   * так сцена ломает отзыв остальных сессий, не трогая код роута.
+   */
+  async function whileRevocationFails<T>(work: () => Promise<T>): Promise<T> {
+    await pool.query(`CREATE OR REPLACE FUNCTION mfa_test_refuse_revocation() RETURNS trigger LANGUAGE plpgsql AS $fn$
+      BEGIN RAISE EXCEPTION 'сцена запретила отзыв сессий'; END $fn$`);
+    await pool.query(`CREATE TRIGGER mfa_test_refuse_revocation BEFORE DELETE ON user_sessions
+      FOR EACH ROW EXECUTE FUNCTION mfa_test_refuse_revocation()`);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      return await work();
+    } finally {
+      quiet.mockRestore();
+      await pool.query('DROP TRIGGER IF EXISTS mfa_test_refuse_revocation ON user_sessions');
+    }
+  }
+
   beforeAll(async () => {
     const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
     process.env.DATABASE_URL = dbUrl;
@@ -228,6 +249,43 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     expect(await sessionsOf(id)).toEqual([`other-device-${id}`]);
   });
 
+  it('подтверждение: отзыв остальных сессий упал — защита не включена и сессии целы; повтор включает и отзывает', async () => {
+    const id = await account(null);
+    await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(FIRST), id]);
+    await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+    await twoSessions(id);
+    const confirm = () => verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST), password: ACCOUNT_PASSWORD }));
+
+    const failed = await whileRevocationFails(confirm);
+    expect(failed.status).toBe(500);
+    // Включённая защита при живой чужой сессии — то, чего быть не должно: запись откатилась.
+    expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
+    expect(await sessionsOf(id)).toHaveLength(2);
+
+    const again = await confirm();
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ success: true, sessionsRevoked: 1 });
+    expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
+    expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
+  });
+
+  it('смена ключа: отзыв остальных сессий упал — ключ прежний, защита включена, сессии целы', async () => {
+    const id = await account(FIRST);
+    await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+    await twoSessions(id);
+    const swap = () => enable({ secret: SECOND, password: ACCOUNT_PASSWORD, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
+
+    const failed = await whileRevocationFails(swap);
+    expect(failed.status).toBe(500);
+    expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
+    expect(await sessionsOf(id)).toHaveLength(2);
+
+    const again = await swap();
+    expect(again.status).toBe(200);
+    expect(await stored(id)).toEqual({ enabled: true, seed: SECOND });
+    expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
+  });
+
   it('подтверждение без пароля и с неверным паролем — защита не включена, сессии целы', async () => {
     const id = await account(null);
     await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(FIRST), id]);
@@ -258,7 +316,13 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
   });
 
-  it('смена ключа: текущий код и код по новому — ключ сменён, защита осталась включённой, чужие сессии отозваны', async () => {
+  it('смена ключа: текущий код и код по новому — ключ сменён, защита осталась включённой, остальные сессии аккаунта отозваны, чужой аккаунт не тронут', async () => {
+    // Сосед: другой аккаунт со своей сессией.
+    const neighbour = await account(null);
+    await pool.query(
+      `INSERT INTO user_sessions (user_id, token, expires_at) VALUES ($1, $2, NOW() + interval '7 days')`,
+      [neighbour, `neighbour-${neighbour}`],
+    );
     const id = await account(FIRST);
     await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
     await twoSessions(id);
@@ -267,6 +331,8 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     expect(await res.json()).toEqual({ success: true, enabled: true, sessionsRevoked: 1 });
     expect(await stored(id)).toEqual({ enabled: true, seed: SECOND });
     expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
+    // Отзыв — только по своему аккаунту.
+    expect(await sessionsOf(neighbour)).toEqual([`neighbour-${neighbour}`]);
   });
 
   it('смена ключа с одним паролем, без кодов — в базе ничего не изменилось', async () => {

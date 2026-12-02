@@ -7,26 +7,34 @@
  * меняется, все сессии аккаунта, кроме текущей, отзываются — так же, как при
  * сбросе пароля (lib/auth/password-reset) отзываются все.
  *
- * Отказ отзыва не отменяет уже сделанного (ключ записан) и не выдаётся за
- * успех: возвращается null, причина — в логе (§4.0).
+ * ── Одной транзакцией с записью ключа (находка читателя диффа, 02.12) ──────
+ *
+ * Первая редакция отзывала сессии отдельным запросом ПОСЛЕ записи и отказ
+ * отзыва отдавала полем `sessionsRevoked: null`: защита уже включена, а
+ * украденная сессия жива, и узнать об этом человеку неоткуда — экрана,
+ * который читал бы это поле, нет. Теперь отзыв идёт в той же транзакции, что
+ * запись: либо защита включена и чужих сессий нет, либо не изменилось
+ * ничего, и человек повторяет. Поэтому функция берёт соединение транзакции и
+ * отказ не ловит: он обязан её откатить.
+ *
+ * «Текущая» — та сессия, которой подписан этот запрос (её же проверил
+ * verifyAuth), а не та, что лежит в куке соседней вкладки.
  *
  * Сторожа: tests/unit/mfa-second-factor-guards.test.ts,
- * tests/integration/mfa-key-replace.pg.test.ts.
+ * tests/integration/mfa-key-replace.pg.test.ts (откат исполняет сервер).
  */
-import { query } from '@/lib/database';
+import type { PoolClient } from 'pg';
 
-/** Сколько сессий отозвано; null — отозвать не удалось. */
-export async function revokeOtherSessions(userId: string, keepToken: string | null): Promise<number | null> {
-  try {
-    const revoked = await query(
-      `DELETE FROM user_sessions
-        WHERE user_id = $1::uuid AND ($2::text IS NULL OR token <> $2::text)`,
-      [userId, keepToken]
-    );
-    return revoked.rowCount ?? 0;
-  } catch (err) {
-    const e = err as { code?: string; message?: string };
-    console.error('[mfa] остальные сессии не отозваны:', e?.message ?? String(err), `SQLSTATE=${e?.code ?? 'нет'}`);
-    return null;
-  }
+/** Сколько сессий отозвано. Отказ бросается — транзакция вызывающего откатывается. */
+export async function revokeOtherSessions(
+  db: Pick<PoolClient, 'query'>,
+  userId: string,
+  keepToken: string | null,
+): Promise<number> {
+  const revoked = await db.query(
+    `DELETE FROM user_sessions
+      WHERE user_id = $1::uuid AND ($2::text IS NULL OR token <> $2::text)`,
+    [userId, keepToken],
+  );
+  return revoked.rowCount ?? 0;
 }

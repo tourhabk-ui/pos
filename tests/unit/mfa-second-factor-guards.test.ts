@@ -23,6 +23,7 @@ import { createHmac } from 'node:crypto';
 const mocks = vi.hoisted(() => ({
   verifyAuth: vi.fn(),
   query: vi.fn(),
+  transaction: vi.fn(),
   poolQuery: vi.fn(),
   verifyMfaPendingToken: vi.fn(),
   createToken: vi.fn(),
@@ -32,7 +33,7 @@ const mocks = vi.hoisted(() => ({
 
 const CURRENT_SESSION = 'current-session-value';
 vi.mock('@/lib/auth', () => ({ verifyAuth: mocks.verifyAuth, getTokenFromRequest: () => CURRENT_SESSION }));
-vi.mock('@/lib/database', () => ({ query: mocks.query }));
+vi.mock('@/lib/database', () => ({ query: mocks.query, transaction: mocks.transaction }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: mocks.poolQuery } }));
 vi.mock('@/lib/auth/jwt', () => ({
   verifyMfaPendingToken: mocks.verifyMfaPendingToken,
@@ -279,11 +280,24 @@ describe('/api/auth/mfa/enable', () => {
     const writes: Write[] = [];
     /** Запросы на отзыв сессий: [аккаунт, сессия, которую оставить]. */
     const revocations: unknown[][] = [];
+    /** Сцена велит отзыву сессий упасть этой ошибкой. */
+    const failing: { revoke: Error | null } = { revoke: null };
     mocks.verifyAuth.mockResolvedValue({ isAuthenticated: true, userId, role: 'tourist', email: 'x@example.test' });
-    mocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
+    /**
+     * Запись, включающая защиту, и отзыв сессий исполняются только на
+     * соединении транзакции: вне её «база» такого запроса не ждёт.
+     */
+    const run = async (sql: string, params: unknown[], inTransaction: boolean) => {
       if (/^\s*SELECT/i.test(sql)) return { rows: stored ? [{ ...stored }] : [] };
-      if (/DELETE FROM user_sessions/i.test(sql)) { revocations.push(params); return { rows: [], rowCount: 2 }; }
+      const outside = (): never => { throw new Error(`тест не ждал этой записи вне транзакции: ${sql}`); };
+      if (/DELETE FROM user_sessions/i.test(sql)) {
+        if (!inTransaction) outside();
+        if (failing.revoke) throw failing.revoke;
+        revocations.push(params);
+        return { rows: [], rowCount: 2 };
+      }
       if (/^\s*UPDATE users SET mfa_enabled = true/i.test(sql)) {
+        if (!inTransaction) outside();
         // Подтверждение первой настройки: включается ровно прочитанный ключ, и только пока защита выключена.
         const guarded = /mfa_enabled IS NOT TRUE/i.test(sql);
         if (!stored || stored.mfa_secret !== params[1] || (guarded && stored.mfa_enabled === true)) return { rows: [], rowCount: 0 };
@@ -294,6 +308,7 @@ describe('/api/auth/mfa/enable', () => {
       if (/^\s*UPDATE users/i.test(sql)) {
         if (!stored) return { rows: [], rowCount: 0 };
         const replacing = /mfa_enabled = true\s+WHERE/i.test(sql);
+        if (replacing && !inTransaction) outside();
         const fits = replacing
           ? stored.mfa_enabled === true && stored.mfa_secret === params[2]
           : stored.mfa_enabled !== true;
@@ -304,8 +319,23 @@ describe('/api/auth/mfa/enable', () => {
         return { rows: [], rowCount: 1 };
       }
       throw new Error(`тест не ждал запроса: ${sql}`);
+    };
+    mocks.query.mockImplementation((sql: string, params: unknown[]) => run(sql, params, false));
+    // Транзакция «базы»: упал запрос внутри — записанное возвращается как было.
+    // Настоящий откат исполняет сервер: tests/integration/mfa-key-replace.pg.test.ts.
+    mocks.transaction.mockImplementation(async (work: (db: { query: (sql: string, params: unknown[]) => Promise<unknown> }) => Promise<unknown>) => {
+      const before = stored ? { ...stored } : null;
+      const marks = { writes: writes.length, revocations: revocations.length };
+      try {
+        return await work({ query: (sql, params) => run(sql, params, true) });
+      } catch (err) {
+        if (stored && before) Object.assign(stored, before);
+        writes.length = marks.writes;
+        revocations.length = marks.revocations;
+        throw err;
+      }
     });
-    return { writes, stored, revocations };
+    return { writes, stored, revocations, failing };
   }
 
   const off = (): Stored => ({ mfa_enabled: false, mfa_secret: null, password_hash: HASH_OF(ACCOUNT_PASSWORD) });
@@ -317,7 +347,7 @@ describe('/api/auth/mfa/enable', () => {
     return {
       status: res.status,
       body: await res.json() as {
-        success?: boolean; enabled?: boolean; error?: string; sessionsRevoked?: number | null;
+        success?: boolean; enabled?: boolean; error?: string; sessionsRevoked?: number;
         passwordRequired?: boolean; passwordMissing?: boolean; currentCodeRequired?: boolean; newCodeRequired?: boolean;
       },
     };
@@ -330,7 +360,7 @@ describe('/api/auth/mfa/enable', () => {
     return {
       status: res.status,
       body: await res.json() as {
-        success?: boolean; error?: string; sessionsRevoked?: number | null; passwordRequired?: boolean; passwordMissing?: boolean;
+        success?: boolean; error?: string; sessionsRevoked?: number; passwordRequired?: boolean; passwordMissing?: boolean;
       },
     };
   }
@@ -720,18 +750,38 @@ describe('/api/auth/mfa/enable', () => {
       expect((await confirm('123456')).status).toBe(401);
     });
 
-    it('сессии не отозвались — защита всё равно включена, а ответ говорит «не отозваны»', async () => {
-      const { stored } = account(freshUser(), pending());
-      const realImpl = mocks.query.getMockImplementation()!;
-      mocks.query.mockImplementation(async (sql: string, params: unknown[]) => {
-        if (/DELETE FROM user_sessions/i.test(sql)) throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
-        return realImpl(sql, params);
-      });
+    it('отзыв сессий упал — защита не включена: запись откатилась, ответ — отказ, а не «включено»; повтор проходит', async () => {
+      const { stored, revocations, failing } = account(freshUser(), pending());
+      failing.revoke = Object.assign(new Error('deadlock detected'), { code: '40P01' });
       const res = await confirm(totpNow(FRESH));
-      expect(res).toEqual({ status: 200, body: { success: true, sessionsRevoked: null } });
-      expect(stored!.mfa_enabled).toBe(true);
+      expect(res.status).toBe(500);
+      expect(res.body.success).toBeUndefined();
+      // Включённая защита при живых чужих сессиях — то, чего быть не должно.
+      expect(stored!.mfa_enabled).toBe(false);
+      expect(revocations).toHaveLength(0);
       expect(vi.mocked(console.error).mock.calls.map((c) => c.join(' ')).join('\n')).toContain('SQLSTATE=40P01');
+
+      // Отказ попыткой не считается, и код ещё действует: повтор включает защиту.
+      failing.revoke = null;
+      expect(await confirm(totpNow(FRESH))).toEqual({ status: 200, body: { success: true, sessionsRevoked: 2 } });
+      expect(stored!.mfa_enabled).toBe(true);
     });
+  });
+
+  it('смена ключа: отзыв сессий упал — ключ прежний и защита включена, ответ — отказ; повтор меняет ключ', async () => {
+    const { stored, revocations, failing } = account(freshUser(), on());
+    failing.revoke = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    const swap = () => enable({ secret: FRESH, password: ACCOUNT_PASSWORD, currentCode: totpNow(PREVIOUS), newCode: totpNow(FRESH) });
+    const res = await swap();
+    expect(res.status).toBe(500);
+    expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(PREVIOUS);
+    expect(stored!.mfa_enabled).toBe(true);
+    expect(revocations).toHaveLength(0);
+    expect(vi.mocked(console.error).mock.calls.map((c) => c.join(' ')).join('\n')).toContain('SQLSTATE=40P01');
+
+    failing.revoke = null;
+    expect(await swap()).toEqual({ status: 200, body: { success: true, enabled: true, sessionsRevoked: 2 } });
+    expect(decryptMfaSecret(stored!.mfa_secret!)).toBe(FRESH);
   });
 
   it('ключ из одного знака и не base32 — 400, в базу ничего не пишется и не читается', async () => {
@@ -920,6 +970,8 @@ describe('/api/auth/mfa/login-verify — неверные коды считаю�
       if (/^\s*UPDATE users/i.test(sql)) writes.push(params);
       return { rows: [], rowCount: 1 };
     });
+    // Смена ключа пишет в транзакции; здесь она исполняет запросы той же «базой».
+    mocks.transaction.mockImplementation(async (work: (db: { query: typeof mocks.query }) => Promise<unknown>) => work({ query: mocks.query }));
     const { POST } = await import('@/app/api/auth/mfa/enable/route');
     const body = { secret: FRESH, currentCode, newCode: totpNow(FRESH), ...(password === null ? {} : { password }) };
     const res = await POST(post('/api/auth/mfa/enable', body));

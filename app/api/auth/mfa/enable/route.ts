@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getTokenFromRequest, verifyAuth } from '@/lib/auth';
-import { query } from '@/lib/database';
+import { query, transaction } from '@/lib/database';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { decryptMfaSecret, encryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
@@ -43,8 +43,9 @@ import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
  *
  * Неверные пароль и код считаются на аккаунт (lib/auth/mfa-attempts): место
  * под попытку занимается до сверки, счёт кода — общий с подтверждением
- * первой настройки и отдельный от входа. После смены ключа остальные сессии
- * аккаунта отзываются (lib/auth/mfa-sessions).
+ * первой настройки и отдельный от входа. Остальные сессии аккаунта отзываются
+ * той же транзакцией, что меняет ключ (lib/auth/mfa-sessions): отказ отзыва
+ * смену откатывает.
  *
  * Чего здесь нет. У аккаунта без пароля (вход только через мессенджер)
  * первая настройка невозможна: сверить не с чем, и роут говорит это прямо.
@@ -144,15 +145,22 @@ export async function POST(request: NextRequest) {
         // Не подбор чужого: новый ключ человек прислал сам. В счёт не идёт.
         return refuse(400, 'Код по новому ключу не подошёл. Проверьте, что приложение показывает код именно этого ключа.');
       }
-      const replaced = await query(
-        `UPDATE users SET mfa_secret = $1, mfa_enabled = true
-          WHERE id = $2 AND mfa_enabled = true AND mfa_secret = $3`,
-        [encryptMfaSecret(secret), userId, user.mfa_secret]
-      );
-      if ((replaced.rowCount ?? 0) === 0) {
+      // Смена ключа и отзыв остальных сессий — одной транзакцией. null —
+      // запись не прошла: ключ изменился, пока шла смена.
+      const keepToken = getTokenFromRequest(request);
+      const sealed = encryptMfaSecret(secret);
+      const sessionsRevoked = await transaction(async (db) => {
+        const replaced = await db.query(
+          `UPDATE users SET mfa_secret = $1, mfa_enabled = true
+            WHERE id = $2 AND mfa_enabled = true AND mfa_secret = $3`,
+          [sealed, userId, user.mfa_secret]
+        );
+        if ((replaced.rowCount ?? 0) === 0) return null;
+        return revokeOtherSessions(db, userId, keepToken);
+      });
+      if (sessionsRevoked === null) {
         return refuse(409, 'Ключ изменился, пока шла смена. Повторите с текущим кодом.');
       }
-      const sessionsRevoked = await revokeOtherSessions(userId, getTokenFromRequest(request));
       return NextResponse.json({ success: true, enabled: true, sessionsRevoked });
     }
 
@@ -174,7 +182,8 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ success: true, enabled: false });
   } catch (err) {
-    console.error('[mfa/enable] сбой:', err instanceof Error ? err.message : err);
+    const e = err as { code?: string; message?: string };
+    console.error('[mfa/enable] сбой:', e?.message ?? String(err), `SQLSTATE=${e?.code ?? 'нет'}`);
     return refuse(500, 'Внутренняя ошибка, попробуйте позже');
   }
 }

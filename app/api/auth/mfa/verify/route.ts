@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getTokenFromRequest, verifyAuth } from '@/lib/auth';
-import { query } from '@/lib/database';
+import { query, transaction } from '@/lib/database';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { decryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
@@ -30,8 +30,9 @@ import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
  *    подтверждения разом — проходит одно; второе получает отказ и чужих
  *    сессий не отзывает (без условия оба отзывали сессии друг друга, и
  *    аккаунт оставался с включённой защитой и без единой живой сессии);
- *  - после включения остальные сессии аккаунта отзываются
- *    (lib/auth/mfa-sessions).
+ *  - остальные сессии аккаунта отзываются той же транзакцией, что включает
+ *    защиту (lib/auth/mfa-sessions): либо защита включена и чужих сессий нет,
+ *    либо не изменилось ничего — отказ отзыва включение откатывает.
  */
 
 const mfaVerifyLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
@@ -113,21 +114,28 @@ export async function POST(request: NextRequest) {
     }
     attempt.right();
 
-    const enabled = await query(
-      `UPDATE users SET mfa_enabled = true
-        WHERE id = $1 AND mfa_secret = $2 AND mfa_enabled IS NOT TRUE`,
-      [userId, user.mfa_secret]
-    );
-    if ((enabled.rowCount ?? 0) === 0) {
+    // Включение и отзыв остальных сессий — одной транзакцией. null — запись
+    // не прошла: состояние изменилось, пока шло подтверждение.
+    const keepToken = getTokenFromRequest(request);
+    const sessionsRevoked = await transaction(async (db) => {
+      const enabled = await db.query(
+        `UPDATE users SET mfa_enabled = true
+          WHERE id = $1 AND mfa_secret = $2 AND mfa_enabled IS NOT TRUE`,
+        [userId, user.mfa_secret]
+      );
+      if ((enabled.rowCount ?? 0) === 0) return null;
+      return revokeOtherSessions(db, userId, keepToken);
+    });
+    if (sessionsRevoked === null) {
       return NextResponse.json(
         { error: 'Защита уже включена или ключ изменился, пока шло подтверждение. Проверьте состояние защиты и при необходимости повторите.' },
         { status: 409 },
       );
     }
-    const sessionsRevoked = await revokeOtherSessions(userId, getTokenFromRequest(request));
     return NextResponse.json({ success: true, sessionsRevoked });
   } catch (err) {
-    console.error('[mfa/verify] сбой:', err instanceof Error ? err.message : err);
+    const e = err as { code?: string; message?: string };
+    console.error('[mfa/verify] сбой:', e?.message ?? String(err), `SQLSTATE=${e?.code ?? 'нет'}`);
     return NextResponse.json({ error: 'Внутренняя ошибка, попробуйте позже' }, { status: 500 });
   }
 }
