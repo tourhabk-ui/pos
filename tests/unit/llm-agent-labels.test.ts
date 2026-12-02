@@ -282,10 +282,14 @@ const DECISION_NAMES = [
  * #3961, шаг 3 (01.12): предел ИИ кабинета оператора (ai-quota) спрашивает
  * общий стоп до счёта вызова компании — закрыт, место не списывается
  * (замечание Bugbot #4026). Это вход: решение остаётся в daily-spend-gate.
+ * 02.12 (проверка пишущих маршрутов): распознавание снимков (/api/ai/vision)
+ * спрашивает общий стоп до платного вызова зрения — так же, как чат. Это
+ * вход: решение остаётся в daily-spend-gate.
  */
 const DECISION_IMPORTERS: readonly string[] = [
   'app/api/ai/chat-stream/route.ts',
   'app/api/ai/chat/route.ts',
+  'app/api/ai/vision/route.ts',
   'app/api/cron/kuzmich-eval/route.ts',
   'app/api/cron/llm-budget-check/route.ts',
   'app/api/widget/chat/route.ts',
