@@ -58,6 +58,7 @@ import { aiChat } from '@/lib/kuzmich/core';
 import { configureDailySpendGateForTests, KUZMICH_DAILY_REST_TEXT, DailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import {
   takeMessengerSlot,
+  admitMessengerVoice,
   messengerRestText,
   resetMessengerChatGuardForTests,
   MESSENGER_PER_MINUTE,
@@ -371,5 +372,48 @@ describe('стоп закрылся посреди хода: тот же тек�
     const reply = vi.fn();
     await aiChat({ chatId: 1202, text: PLAIN, mode: 'kuzmich', reply });
     expect(reply).toHaveBeenLastCalledWith(1202, KUZMICH_DAILY_REST_TEXT);
+  });
+});
+
+describe('admitMessengerVoice: голос над обычным днём идёт в потолок беды', () => {
+  it('в пределах обычного дня место не занимает', () => {
+    for (let i = 0; i < 5; i++) expect(admitMessengerVoice('max', 1300)).toEqual({ allowed: true, reservedDistress: false });
+    expect(takeMessengerSlot('max', 1300, PLAIN).allowed).toBe(true);
+  });
+
+  it('над обычным днём занимает потолок беды сразу; 31-й — отказ без расшифровки', () => {
+    spaced(MESSENGER_PER_DAY, () => takeMessengerSlot('tg', 1301, PLAIN));
+    vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + 61 * 61_000));
+    for (let i = 0; i < MESSENGER_DISTRESS_PER_DAY; i++) {
+      vi.setSystemTime(new Date(Date.now() + 61_000));
+      expect(admitMessengerVoice('tg', 1301)).toEqual({ allowed: true, reservedDistress: true });
+    }
+    expect(admitMessengerVoice('tg', 1301)).toEqual({
+      allowed: false,
+      text: MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_DAY_LIMIT_TEXT,
+    });
+  });
+
+  it('минутный предел закрывает голос, даже если потолок беды ещё жив', () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) takeMessengerSlot('max', 1302, PLAIN);
+    const out = admitMessengerVoice('max', 1302);
+    expect(out.allowed).toBe(false);
+    if (!out.allowed) expect(out.text).toBe(MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_MINUTE_LIMIT_TEXT);
+  });
+
+  it('aiChat со messengerSlotTaken не берёт второй слот: беда идёт в модель, потолок уменьшился только на допуск', async () => {
+    spaced(MESSENGER_PER_DAY, () => takeMessengerSlot('max', 1303, PLAIN));
+    vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + 61 * 61_000));
+    expect(admitMessengerVoice('max', 1303)).toEqual({ allowed: true, reservedDistress: true });
+    const reply = vi.fn();
+    await aiChat({ chatId: 1303, text: DISTRESS, mode: 'kuzmich', reply, platform: 'max', messengerSlotTaken: true });
+    expect(model()).toBeGreaterThan(0);
+    expect(String(reply.mock.calls.at(-1)?.[1])).toContain('Ответ модели.');
+    // Занят один слот допуска, ещё 29 мест.
+    for (let i = 0; i < MESSENGER_DISTRESS_PER_DAY - 1; i++) {
+      vi.setSystemTime(new Date(Date.now() + 61_000));
+      expect(admitMessengerVoice('max', 1303).allowed).toBe(true);
+    }
+    expect(admitMessengerVoice('max', 1303).allowed).toBe(false);
   });
 });

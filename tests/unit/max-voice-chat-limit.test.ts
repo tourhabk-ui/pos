@@ -1,9 +1,12 @@
 /**
  * Голос в MAX и предел чата (защита Ведара, PT-7): расшифровка —
- * платный вызов модели (callGeminiTranscribe), поэтому предел смотрится ДО неё.
- * Над пределом: не скачивать, не расшифровывать, не говорить «Слушаю...»,
- * ответить отказом с 112 и SOS. В пределах — как раньше, и место занимает
- * только aiChat по тексту (`peekMessengerSlot` его не занимает).
+ * платный вызов модели (callGeminiTranscribe), поэтому допуск смотрится ДО неё.
+ * Над минутным пределом и когда исчерпан потолок беды — не скачивать, не
+ * расшифровывать, не говорить «Слушаю...», отказ с 112 и SOS.
+ * Над обычным суточным пределом, пока жив потолок беды: расшифровать, засчитать
+ * в потолок беды; если текст — беда, идёт в модель (слот уже занят); если нет —
+ * отказ с 112 и SOS без модели. В пределах обычного дня — как раньше, место
+ * занимает только aiChat по тексту (`admitMessengerVoice` его не занимает).
  * Там же: под отказом (предел чата, стоп расходов) MAX не дописывает «Хотите
  * оформить заявку?». Вход — вызовом POST /api/max/kuzmich; подменены транспорт MAX, пул, модель
  * расшифровки и processMessage.
@@ -62,8 +65,9 @@ vi.mock('@/lib/ai/providers', async (orig) => ({
 const max = await import('@/app/api/max/kuzmich/route');
 const { clearMaxMessageDedup } = await import('@/lib/max/update-dedup');
 import {
-  takeMessengerSlot, peekMessengerSlot, resetMessengerChatGuardForTests, MESSENGER_DAY_LIMIT_TEXT, MESSENGER_REST_TEXT,
-  MESSENGER_PER_MINUTE, MESSENGER_VOICE_REFUSED_PREFIX, MESSENGER_MINUTE_LIMIT_TEXT,
+  takeMessengerSlot, admitMessengerVoice, resetMessengerChatGuardForTests, MESSENGER_DAY_LIMIT_TEXT, MESSENGER_REST_TEXT,
+  MESSENGER_PER_MINUTE, MESSENGER_PER_DAY, MESSENGER_DISTRESS_PER_DAY,
+  MESSENGER_VOICE_REFUSED_PREFIX, MESSENGER_MINUTE_LIMIT_TEXT,
 } from '@/lib/kuzmich/messenger-chat-guard';
 
 const KEY = 'test-webhook-key-voice-limit';
@@ -118,13 +122,17 @@ describe('голос в MAX: предел чата до расшифровки',
     await sendVoice();
     expect(m.transcribe).toHaveBeenCalledTimes(1);
     expect(replies()[0]).toBe('Слушаю...');
-    expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({ chatId: CHAT, text: 'какая погода завтра', platform: 'max' }));
+    expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: CHAT, text: 'какая погода завтра', platform: 'max', messengerSlotTaken: false,
+    }));
   });
 
-  it('проверка голоса место не занимает: десять голосовых подряд, а предел занят только aiChat', () => {
-    for (let i = 0; i < MESSENGER_PER_MINUTE * 3; i++) expect(peekMessengerSlot('max', CHAT).allowed).toBe(true);
+  it('допуск в пределах обычного дня место не занимает: много проверок подряд, предел занят только aiChat', () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE * 3; i++) {
+      expect(admitMessengerVoice('max', CHAT)).toEqual({ allowed: true, reservedDistress: false });
+    }
     for (let i = 0; i < MESSENGER_PER_MINUTE; i++) expect(takeMessengerSlot('max', CHAT, 'привет').allowed).toBe(true);
-    expect(peekMessengerSlot('max', CHAT).allowed).toBe(false);
+    expect(admitMessengerVoice('max', CHAT).allowed).toBe(false);
   });
 });
 
@@ -158,5 +166,86 @@ describe('MAX: под отказом нет «Хотите оформить за
   it('контроль: обычный ответ про тур кнопку брони по-прежнему получает', async () => {
     const out = await ask('Есть тур на Авачинский вулкан на субботу.');
     expect(out).toContain('Хотите оформить заявку');
+  });
+});
+
+/** Заполняет обычный суточный предел, не упираясь в минутный: по сообщению раз в 61 с. */
+function fillRegularDay(chatId: number = CHAT): void {
+  const start = Date.parse('2026-12-02T10:00:00Z');
+  for (let i = 0; i < MESSENGER_PER_DAY; i++) {
+    vi.setSystemTime(new Date(start + i * 61_000));
+    expect(takeMessengerSlot('max', chatId, 'привет').allowed).toBe(true);
+  }
+  vi.setSystemTime(new Date(start + MESSENGER_PER_DAY * 61_000));
+}
+
+describe('голос над обычным суточным пределом: пока жив потолок беды — расшифровать', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    fillRegularDay();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('расшифровка — беда: расшифровать, засчитать в потолок беды, отдать в processMessage со слотом уже занятым', async () => {
+    m.transcribe.mockResolvedValue({ ok: true, text: 'Мы заблудились у вулкана, помогите' });
+    await sendVoice();
+    expect(m.transcribe).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalled();
+    expect(replies()[0]).toBe('Слушаю...');
+    expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: CHAT,
+      text: 'Мы заблудились у вулкана, помогите',
+      platform: 'max',
+      messengerSlotTaken: true,
+    }));
+    // Второй слот не берётся: после этой одной расшифровки в потолке ещё есть место.
+    const next = admitMessengerVoice('max', CHAT);
+    expect(next).toEqual({ allowed: true, reservedDistress: true });
+  });
+
+  it('расшифровка — не беда: расшифровать, засчитать в потолок беды, отказ с 112 и SOS, без модели', async () => {
+    m.transcribe.mockResolvedValue({ ok: true, text: 'какая погода завтра' });
+    await sendVoice();
+    expect(m.transcribe).toHaveBeenCalledTimes(1);
+    expect(m.processMessage).not.toHaveBeenCalled();
+    const out = replies();
+    expect(out).toContain('Слушаю...');
+    expect(out).toContain(MESSENGER_DAY_LIMIT_TEXT);
+    expect(out.join('\n')).toMatch(/(?<!\d)112(?!\d)/);
+    expect(out.join('\n')).toContain('vedarai.ru/sos');
+    expect(out.join('\n')).not.toContain('Голосовое не расшифровано');
+    expect(out.join('\n')).not.toContain('Хотите оформить заявку');
+    // Засчитано: голос занял 1 место, ещё 29 заполняют потолок 30, 31-е — отказ без расшифровки.
+    for (let i = 0; i < MESSENGER_DISTRESS_PER_DAY - 1; i++) {
+      vi.setSystemTime(new Date(Date.now() + 61_000));
+      expect(admitMessengerVoice('max', CHAT)).toEqual({ allowed: true, reservedDistress: true });
+    }
+    vi.setSystemTime(new Date(Date.now() + 61_000));
+    const last = admitMessengerVoice('max', CHAT);
+    expect(last.allowed).toBe(false);
+    if (!last.allowed) {
+      expect(last.text).toBe(MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_DAY_LIMIT_TEXT);
+    }
+  });
+
+  it('когда исчерпан и потолок беды — без расшифровки, отказ с 112 и SOS', async () => {
+    const start = Date.now();
+    for (let i = 0; i < MESSENGER_DISTRESS_PER_DAY; i++) {
+      vi.setSystemTime(new Date(start + i * 61_000));
+      expect(takeMessengerSlot('max', CHAT, 'SOS, заблудились').allowed).toBe(true);
+    }
+    vi.setSystemTime(new Date(start + MESSENGER_DISTRESS_PER_DAY * 61_000));
+    await sendVoice();
+    expect(m.transcribe).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(m.processMessage).not.toHaveBeenCalled();
+    const out = replies();
+    expect(out).toHaveLength(1);
+    expect(out[0]).toBe(MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_DAY_LIMIT_TEXT);
+    expect(out[0]).toMatch(/(?<!\d)112(?!\d)/);
+    expect(out[0]).toContain('vedarai.ru/sos');
+    expect(out.join('\n')).not.toContain('Слушаю');
   });
 });

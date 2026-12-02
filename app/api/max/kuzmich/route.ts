@@ -42,7 +42,7 @@ import { maxBot } from '@/lib/max/max-fetch';
 import { applyChatMemory } from '@/lib/max/bot-chats';
 import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
 import { type PendingBooking, cleanupPending, hasLiveBookingFlow, processMessage } from '@/lib/kuzmich/core';
-import { peekMessengerSlot, isMessengerRefusal } from '@/lib/kuzmich/messenger-chat-guard';
+import { admitMessengerVoice, isMessengerRefusal, MESSENGER_DAY_LIMIT_TEXT } from '@/lib/kuzmich/messenger-chat-guard';
 import { boundChatContext, boundChatLaneFor } from '@/lib/kuzmich/bound-chat-route';
 import { detectEmergency, withSosBlock } from '@/lib/safety/sos-detector';
 import { PARTNER_EMAIL_BIND_CLOSED, findPartnerByChat } from '@/lib/kuzmich/operator-chat';
@@ -1542,9 +1542,11 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
     // Голос / аудио → Gemini Transcribe
     const audioAtt = attachments.find(a => a.type === 'audio');
     if (audioAtt?.payload?.url) {
-      // Расшифровка — платный вызов модели: предел чата смотрится ДО неё и до
-      // «Слушаю...» (PT-7). Место занимает потом aiChat по тексту расшифровки.
-      const voiceSlot = peekMessengerSlot('max', chatId, opts?.verifiedOrigin === true);
+      // Расшифровка — платный вызов модели: допуск смотрится ДО неё и до
+      // «Слушаю...» (PT-7). Над обычным суточным пределом, пока жив потолок
+      // беды, расшифровка всё же идёт и сразу занимает место в этом потолке
+      // (человек в беде часто шлёт голос). Минутный предел закрывает как раньше.
+      const voiceSlot = admitMessengerVoice('max', chatId, opts?.verifiedOrigin === true);
       if (!voiceSlot.allowed) {
         await maxReply(chatId, voiceSlot.text);
         return;
@@ -1573,12 +1575,21 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
         return;
       }
 
+      // Над обычным суточным пределом слот уже в потолке беды. Не беда —
+      // отказ с 112 и SOS, без модели. Беда идёт в processMessage, второй
+      // слот не берётся (messengerSlotTaken).
+      if (voiceSlot.reservedDistress && !detectEmergency(transcription).detected) {
+        await maxReply(chatId, MESSENGER_DAY_LIMIT_TEXT);
+        return;
+      }
+
       await maxReply(chatId, `<i>Вы сказали: ${transcription}</i>`);
       await processMessage({
         chatId, text: transcription, userName, userId,
         mode: 'max', createdVia: 'max_voice', pending, reply: maxReply,
         platform: 'max',
         verifiedOrigin: opts?.verifiedOrigin === true,
+        messengerSlotTaken: voiceSlot.reservedDistress,
       });
       return;
     }

@@ -121,32 +121,44 @@ export function takeMessengerSlot(
   return { allowed: false, text: refusalText(denied, userText) };
 }
 
+export type VoiceAdmitResult =
+  | { allowed: true; reservedDistress: boolean }
+  | { allowed: false; text: string };
+
 /**
- * Можно ли тратить деньги на этот чат прямо сейчас, НЕ занимая место: для
- * голосового, которое надо расшифровать (платный вызов) до того, как станет
- * известен текст, а значит и признак беды. Закрыто минутное или обычное
- * суточное окно — расшифровки нет, ответ готов (112 и SOS в нём есть).
- * Место занимает уже `aiChat` по расшифрованному тексту — второго счёта нет.
- * Следствие: над обычным суточным пределом голосовое не расшифровывается
- * даже у человека в беде — ему остаются текст (там потолок беды) и 112/SOS
- * в отказе.
+ * Можно ли расшифровать голосовое этого чата (платный вызов) до того, как
+ * станет известен текст, а значит и признак беды. Минутный предел общий и
+ * закрывает расшифровку. Над обычным суточным пределом расшифровка всё же
+ * идёт, пока не исчерпан потолок беды: человек в беде часто шлёт голос
+ * (решение ведущего 03.12, «безопасность важнее»). Каждая такая расшифровка
+ * сразу занимает место в потолке беды — до скачивания и вызова модели, чтобы
+ * два параллельных апдейта не прошли в одну оставшуюся квоту, и чтобы неудачная
+ * расшифровка тоже считалась (она уже стоила денег). Место обычного суточного
+ * и минутного окон здесь не занимается: в пределах обычного дня его займёт
+ * `aiChat` по тексту. Над обычным днём, если расшифровка — беда, слот уже
+ * занят (`reservedDistress`), и `aiChat` его второй раз не берёт.
  */
-export function peekMessengerSlot(
+export function admitMessengerVoice(
   platform: MessengerPlatform,
   chatId: number | string,
   verified = true,
-): MessengerGateResult {
-  let denied: 'minute' | 'day' | null = null;
+): VoiceAdmitResult {
   try {
     const key = messengerKey(platform, chatId, verified);
-    const { minute, day } = limiters();
-    if (minute.getStatus(key, MESSENGER_PER_MINUTE).remaining <= 0) denied = 'minute';
-    else if (day.getStatus(key, MESSENGER_PER_DAY).remaining <= 0) denied = 'day';
+    const { minute, day, distressDay } = limiters();
+    if (minute.getStatus(key, MESSENGER_PER_MINUTE).remaining <= 0) {
+      return { allowed: false, text: MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_MINUTE_LIMIT_TEXT };
+    }
+    if (day.getStatus(key, MESSENGER_PER_DAY).remaining > 0) {
+      return { allowed: true, reservedDistress: false };
+    }
+    if (!distressDay.check(key)) {
+      return { allowed: false, text: MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_DAY_LIMIT_TEXT };
+    }
+    return { allowed: true, reservedDistress: true };
   } catch {
-    return { allowed: true };
+    return { allowed: true, reservedDistress: false };
   }
-  if (!denied) return { allowed: true };
-  return { allowed: false, text: MESSENGER_VOICE_REFUSED_PREFIX + (denied === 'minute' ? MESSENGER_MINUTE_LIMIT_TEXT : MESSENGER_DAY_LIMIT_TEXT) };
 }
 
 function messengerKey(platform: MessengerPlatform, chatId: number | string, verified: boolean): string {

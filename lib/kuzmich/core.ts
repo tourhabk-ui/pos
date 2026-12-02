@@ -3520,6 +3520,11 @@ export async function aiChat(opts: {
    * памяти — нет: они вошли бы в каждый следующий ответ настоящему человеку.
    */
   persist?: boolean;
+  /**
+   * Слот чата уже занят (голос над обычным суточным пределом, счёт в потолок
+   * беды). Предел повторно не проверяется и место второй раз не берётся.
+   */
+  messengerSlotTaken?: boolean;
 }): Promise<void> {
   const { chatId, text, mode, reply, userId, userName, visionDescription, platform, afterReply, contextNote, shownFacts } = opts;
   const persist = opts.persist !== false;
@@ -3527,7 +3532,8 @@ export async function aiChat(opts: {
 
   // Предел на один чат Telegram/MAX — до записи в историю и до модели
   // (защита 02.12, PT-7). Беда над пределом получает готовый блок 112 сразу.
-  if (messenger) {
+  // messengerSlotTaken — слот уже занят голосовым допуском (потолок беды).
+  if (messenger && !opts.messengerSlotTaken) {
     const slot = takeMessengerSlot(platform, chatId, text, persist);
     if (!slot.allowed) {
       await reply(chatId, slot.text);
@@ -3879,8 +3885,14 @@ export async function processMessage(opts: {
    * и поддельное «вернулся» закрыло бы чужой контроль (разбор противником).
    */
   verifiedOrigin?: boolean;
+  /**
+   * Слот чата уже занят: голосовое над обычным суточным пределом пошло в
+   * потолок беды (admitMessengerVoice.reservedDistress). aiChat не берёт
+   * второе место.
+   */
+  messengerSlotTaken?: boolean;
 }): Promise<void> {
-  const { chatId, text, userName, userId, mode, createdVia, pending: pendingMap, reply: replyFn, visionDescription, platform, afterReply, verifiedOrigin } = opts;
+  const { chatId, text, userName, userId, mode, createdVia, pending: pendingMap, reply: replyFn, visionDescription, platform, afterReply, verifiedOrigin, messengerSlotTaken } = opts;
   const cmd = text.split(' ')[0]?.toLowerCase() ?? '';
   // Апдейт MAX без ключа подписки доходит сюда, только пока ключ не задан
   // (lib/max/verified-press): при заданном ключе вебхук его не обрабатывает.
@@ -4121,5 +4133,6 @@ export async function processMessage(opts: {
   await aiChat({
     chatId, text, mode, reply: replyFn, userId, userName, visionDescription, pending: pendingMap, platform, afterReply,
     persist: !maxUnverified,
+    messengerSlotTaken,
   });
 }
