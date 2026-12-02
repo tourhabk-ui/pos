@@ -21,6 +21,7 @@ import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
 import { advisoryForPlace } from '@/lib/kuzmich/place-advisory';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
+import PlaceShortChips from '@/components/places/PlaceShortChips';
 import PlaceHazardsUnknown from '@/components/places/PlaceHazardsUnknown';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
@@ -47,6 +48,7 @@ const OfflineGPSBanner      = dynamic(() => import('@/components/shared/OfflineG
 const PlaceRealtimeStatus   = dynamic(() => import('@/components/places/PlaceRealtimeStatus'));
 const VolcanoAccBadge       = dynamic(() => import('@/components/places/VolcanoAccBadge'));
 const PlaceDescription      = dynamic(() => import('@/components/places/PlaceDescription'));
+const PlaceNowLine          = dynamic(() => import('@/components/places/PlaceNowLine'));
 const PlaceFacts            = dynamic(() => import('@/components/places/PlaceFacts'));
 const PlaceSafety           = dynamic(() => import('@/components/places/PlaceSafety'),           { ssr: false });
 const PlaceAccess           = dynamic(() => import('@/components/places/PlaceAccess'),           { ssr: false });
@@ -518,17 +520,28 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
         {/* Вводный абзац — на телефоне сразу под шапкой действий, на первом
             экране. В исходнике ниже PlaceOwnRoute (сторож 07.09). */}
         <div className="order-1 min-w-0 pt-3 lg:order-none lg:col-start-1 lg:row-start-1">
-          <PlaceDescription
-            name={place.name}
-            essence={place.essence}
-            description={place.description}
-            descriptionSource={place.descriptionSource}
-            descriptionWithdrawn={place.descriptionWithdrawn}
-            hideWithdrawnBanner={hideWithdrawnBanner}
-            byModel={place.descriptionByModel}
-            impression={place.descriptionImpression}
-            placeId={place.id}
-          />
+          {/* Чипы «Коротко» и строка погоды/предупреждений — на первом
+              экране, над вводным абзацем (PR 2). */}
+          <div className="flex flex-col gap-3">
+            <PlaceShortChips
+              zone={place.zone}
+              safety={place.safety}
+              bestSeason={place.bestSeason}
+              shownInHero={heroFacts.slice(0, 3).map((f) => f.label)}
+            />
+            <PlaceNowLine lat={place.lat} lng={place.lng} realtime={place.realtime} />
+            <PlaceDescription
+              name={place.name}
+              essence={place.essence}
+              description={place.description}
+              descriptionSource={place.descriptionSource}
+              descriptionWithdrawn={place.descriptionWithdrawn}
+              hideWithdrawnBanner={hideWithdrawnBanner}
+              byModel={place.descriptionByModel}
+              impression={place.descriptionImpression}
+              placeId={place.id}
+            />
+          </div>
         </div>
 
         {/* Основной столбец */}

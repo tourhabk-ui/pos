@@ -3,14 +3,13 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Navigation, Bookmark, Share2, Compass } from 'lucide-react';
-import WeatherNowChip from '@/components/shared/WeatherNowChip';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { OWN_ROUTE_EVENT, OWN_ROUTE_ANCHOR } from '@/components/places/PlaceOwnRoute';
 
 interface Props {
-  lat: number;
-  lng: number;
+  lat?: number;
+  lng?: number;
   placeId: string;
   name: string;
   /** Пеший путь с компасом: на телефоне — квадрат рядом с «Проложить путь»,
@@ -18,7 +17,7 @@ interface Props {
   trailHref?: string;
 }
 
-export function PlaceActionBar({ lat, lng, placeId, name, trailHref }: Props) {
+export function PlaceActionBar({ placeId, name, trailHref }: Props) {
   // Раньше отметка жила только в localStorage этого устройства: в личный
   // кабинет она не попадала и на втором устройстве исчезала — снаружи это
   // «избранное не работает» (владелец 09.08). Теперь тот же контракт, что у
@@ -103,10 +102,6 @@ export function PlaceActionBar({ lat, lng, placeId, name, trailHref }: Props) {
             {WISHLIST_LOCAL_ONLY_HINT}
           </span>
         )}
-
-        {/* Прогноз для координат места, названный прогнозом (15.10): прежний
-            значок читал не то поле ответа и не появлялся никогда. */}
-        <WeatherNowChip lat={lat} lng={lng} whose="места" />
       </div>
     </div>
   );

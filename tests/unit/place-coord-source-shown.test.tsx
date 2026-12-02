@@ -11,6 +11,8 @@
  */
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, cleanup } from '@testing-library/react';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
 
@@ -30,8 +32,11 @@ describe('строка происхождения координаты', () => {
     expect(text('placeholder')).toContain('по этой точке не идите');
   });
 
-  it('не записано — так и сказано', () => {
-    expect(text('unknown')).toContain('у нас не записано');
+  it('не записано — без строки (как снятая и из справочника)', () => {
+    expect(text('unknown')).toBe('');
+    const src = readFileSync(join(process.cwd(), 'components/places/PlaceCoordSource.tsx'), 'utf-8');
+    expect(src).not.toMatch(/unknown:\s*\{/);
+    expect(src).not.toMatch(/text:\s*'Откуда координата — у нас не записано/);
   });
 
   it('снятая на месте и из справочника — без строки', () => {
