@@ -31,10 +31,14 @@ const state = vi.hoisted(() => ({
   userId: '',
   /** Что сделать сразу после того, как роут прочитал состояние аккаунта. */
   afterRead: null as null | (() => Promise<void>),
+  /** То же — после чтения роутом подтверждения. */
+  afterVerifyRead: null as null | (() => Promise<void>),
 }));
 
+const CURRENT_SESSION = 'current-session-value';
 vi.mock('@/lib/auth', () => ({
   verifyAuth: async () => ({ isAuthenticated: true, userId: state.userId, role: 'tourist', email: 'x@example.test' }),
+  getTokenFromRequest: () => CURRENT_SESSION,
 }));
 // Настоящая база; обёртка только даёт вставить чужое действие между чтением
 // состояния и записью — иначе гонку пришлось бы ловить на удачу.
@@ -47,6 +51,11 @@ vi.mock('@/lib/database', async (importOriginal) => {
       if (/^\s*SELECT mfa_enabled, mfa_secret, password_hash/i.test(sql) && state.afterRead) {
         const act = state.afterRead;
         state.afterRead = null;
+        await act();
+      }
+      if (/^\s*SELECT mfa_enabled, mfa_secret FROM users/i.test(sql) && state.afterVerifyRead) {
+        const act = state.afterVerifyRead;
+        state.afterVerifyRead = null;
         await act();
       }
       return out;
@@ -129,6 +138,18 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     return { enabled: row.mfa_enabled, seed: row.mfa_secret ? crypto.decryptMfaSecret(row.mfa_secret) : null };
   }
 
+  /** Две сессии аккаунта: текущая и «с другого устройства». */
+  async function twoSessions(id: string): Promise<void> {
+    await pool.query(
+      `INSERT INTO user_sessions (user_id, token, expires_at)
+       VALUES ($1, $2, NOW() + interval '7 days'), ($1, $3, NOW() + interval '7 days')`,
+      [id, CURRENT_SESSION, `other-device-${id}`],
+    );
+  }
+  const sessionsOf = async (id: string): Promise<string[]> => (await pool.query<{ token: string }>(
+    'SELECT token FROM user_sessions WHERE user_id = $1 ORDER BY token', [id],
+  )).rows.map((r) => r.token);
+
   beforeAll(async () => {
     const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
     process.env.DATABASE_URL = dbUrl;
@@ -143,7 +164,7 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     ({ POST: verifyRoute } = await import('@/app/api/auth/mfa/verify/route'));
   }, 300_000);
 
-  afterEach(() => { state.afterRead = null; });
+  afterEach(() => { state.afterRead = null; state.afterVerifyRead = null; });
 
   afterAll(async () => {
     const { pool: appPool } = await import('@/lib/db-pool');
@@ -160,8 +181,34 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     const raw = (await pool.query<{ mfa_secret: string }>('SELECT mfa_secret FROM users WHERE id = $1', [id])).rows[0]!.mfa_secret;
     expect(raw).not.toContain(FIRST);
 
-    expect((await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }))).status).toBe(200);
+    await twoSessions(id);
+    const confirmed = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }));
+    expect(confirmed.status).toBe(200);
+    expect(await confirmed.json()).toEqual({ success: true, sessionsRevoked: 1 });
     expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
+    // Сессия с другого устройства отозвана, текущая осталась.
+    expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
+  });
+
+  it('подтверждение у уже включённой защиты — 409 и ничего не меняет: ни ключа, ни сессий', async () => {
+    const id = await account(FIRST);
+    await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+    await twoSessions(id);
+    const res = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }));
+    expect(res.status).toBe(409);
+    expect(await stored(id)).toEqual({ enabled: true, seed: FIRST });
+    expect((await sessionsOf(id))).toHaveLength(2);
+  });
+
+  it('ключ сменили между чтением и подтверждением — включается только сверенный ключ: 409', async () => {
+    const id = await account(null);
+    await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(FIRST), id]);
+    state.afterVerifyRead = async () => {
+      await pool.query('UPDATE users SET mfa_secret = $1 WHERE id = $2', [crypto.encryptMfaSecret(THIRD), id]);
+    };
+    const res = await verifyRoute(post('/api/auth/mfa/verify', { token: totpNow(FIRST) }));
+    expect(res.status).toBe(409);
+    expect(await stored(id)).toEqual({ enabled: false, seed: THIRD });
   });
 
   it('первая настройка: неверный пароль — в базе ничего не изменилось', async () => {
@@ -176,11 +223,15 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     expect(await stored(id)).toEqual({ enabled: false, seed: FIRST });
   });
 
-  it('смена ключа: текущий код и код по новому — ключ сменён, защита осталась включённой', async () => {
+  it('смена ключа: текущий код и код по новому — ключ сменён, защита осталась включённой, чужие сессии отозваны', async () => {
     const id = await account(FIRST);
+    await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+    await twoSessions(id);
     const res = await enable({ secret: SECOND, currentCode: totpNow(FIRST), newCode: totpNow(SECOND) });
     expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, enabled: true, sessionsRevoked: 1 });
     expect(await stored(id)).toEqual({ enabled: true, seed: SECOND });
+    expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
   });
 
   it('смена ключа с одним паролем, без кодов — в базе ничего не изменилось', async () => {

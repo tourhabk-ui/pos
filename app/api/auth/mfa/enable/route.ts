@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyAuth } from '@/lib/auth';
+import { getTokenFromRequest, verifyAuth } from '@/lib/auth';
 import { query } from '@/lib/database';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { decryptMfaSecret, encryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
 import { verifyPassword } from '@/lib/auth/password';
 import {
-  MFA_TOO_MANY_ATTEMPTS_TEXT, createMfaAttemptCounter, isTotpSecret, normalizeTotpSecret,
+  MFA_TOO_MANY_ATTEMPTS_TEXT, createMfaAttemptCounter, isTotpSecret, mfaCodeAttempts, normalizeTotpSecret,
 } from '@/lib/auth/mfa-attempts';
+import { revokeOtherSessions } from '@/lib/auth/mfa-sessions';
 
 /**
  * POST /api/auth/mfa/enable — записать ключ второго фактора (TOTP).
@@ -36,13 +37,17 @@ import {
  * Запись идёт с условием на то состояние, которое было прочитано: если оно
  * изменилось, пока шёл запрос, — отказ, а не запись поверх.
  *
- * Неверные пароль и код считаются на аккаунт (lib/auth/mfa-attempts).
+ * Неверные пароль и код считаются на аккаунт (lib/auth/mfa-attempts); счёт
+ * кода — общий со входом и подтверждением, чтобы перебор не шёл через
+ * соседнюю дверь. После смены ключа остальные сессии аккаунта отзываются
+ * (lib/auth/mfa-sessions).
  * Потерян доступ к приложению с кодами — сбросить ключ отсюда нельзя: это
  * делает администратор.
  */
 
 const mfaEnableLimiter = createRateLimiter({ windowMs: 60_000, max: 3 });
-const attempts = createMfaAttemptCounter();
+/** Неверные пароли первой настройки. Код считается общим счётчиком mfaCodeAttempts. */
+const passwordAttempts = createMfaAttemptCounter();
 
 const Code = z.string().trim().regex(/^\d{6}$/, 'Код должен состоять из 6 цифр');
 
@@ -105,14 +110,14 @@ export async function POST(request: NextRequest) {
           { currentCodeRequired: true, newCodeRequired: true },
         );
       }
-      if (attempts.blocked(userId)) {
+      if (mfaCodeAttempts.blocked(userId)) {
         return refuse(429, MFA_TOO_MANY_ATTEMPTS_TEXT);
       }
       // Включён, а прежнего ключа в записи нет — сверить код не с чем, и это
       // не повод принять новый ключ без проверки.
       const oldOk = user.mfa_secret ? verifyTOTP(decryptMfaSecret(user.mfa_secret), currentCode) : false;
       if (!oldOk) {
-        attempts.fail(userId);
+        mfaCodeAttempts.fail(userId);
         return refuse(403, 'Неверный текущий код');
       }
       if (!verifyTOTP(secret, newCode)) {
@@ -127,20 +132,21 @@ export async function POST(request: NextRequest) {
       if ((replaced.rowCount ?? 0) === 0) {
         return refuse(409, 'Ключ изменился, пока шла смена. Повторите с текущим кодом.');
       }
-      attempts.clear(userId);
-      return NextResponse.json({ success: true, enabled: true });
+      mfaCodeAttempts.clear(userId);
+      const sessionsRevoked = await revokeOtherSessions(userId, getTokenFromRequest(request));
+      return NextResponse.json({ success: true, enabled: true, sessionsRevoked });
     }
 
     // ── Первая настройка: нужен пароль, одной сессии мало.
     if (!password) {
       return refuse(403, 'Чтобы настроить двухфакторную защиту, пришлите текущий пароль.', { passwordRequired: true });
     }
-    if (attempts.blocked(userId)) {
+    if (passwordAttempts.blocked(userId)) {
       return refuse(429, MFA_TOO_MANY_ATTEMPTS_TEXT);
     }
     const passwordOk = user.password_hash ? await verifyPassword(password, user.password_hash) : false;
     if (!passwordOk) {
-      attempts.fail(userId);
+      passwordAttempts.fail(userId);
       return refuse(403, 'Неверный пароль');
     }
     const stored = await query(
@@ -154,7 +160,7 @@ export async function POST(request: NextRequest) {
         currentCodeRequired: true, newCodeRequired: true,
       });
     }
-    attempts.clear(userId);
+    passwordAttempts.clear(userId);
     return NextResponse.json({ success: true, enabled: false });
   } catch (err) {
     console.error('[mfa/enable] сбой:', err instanceof Error ? err.message : err);

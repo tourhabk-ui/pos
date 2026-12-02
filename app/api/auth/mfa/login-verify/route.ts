@@ -5,7 +5,7 @@ import { createToken, verifyMfaPendingToken } from '@/lib/auth/jwt';
 import { decryptMfaSecret } from '@/lib/auth/mfa-crypto';
 import { verifyTOTP } from '@/lib/auth/totp';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
-import { MFA_TOO_MANY_ATTEMPTS_TEXT, createMfaAttemptCounter } from '@/lib/auth/mfa-attempts';
+import { MFA_TOO_MANY_ATTEMPTS_TEXT, mfaCodeAttempts } from '@/lib/auth/mfa-attempts';
 import { ApiResponse } from '@/types';
 import { UsersRow } from '@/lib/types/db-rows';
 
@@ -14,8 +14,9 @@ export const dynamic = 'force-dynamic';
 // 5 попыток в минуту на IP — тот же бюджет, что у /api/auth/mfa/verify.
 const mfaLoginLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
 // И счёт неверных кодов на аккаунт: адреса перебирающий меняет, аккаунт —
-// нет (lib/auth/mfa-attempts, проверка пишущих маршрутов 02.12).
-const accountAttempts = createMfaAttemptCounter();
+// нет (lib/auth/mfa-attempts, проверка пишущих маршрутов 02.12). Счётчик
+// общий со сменой ключа и подтверждением настройки: код один — счёт один.
+const accountAttempts = mfaCodeAttempts;
 
 const BodySchema = z.object({
   mfaPendingToken: z.string().min(1, 'Токен подтверждения отсутствует'),
