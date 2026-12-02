@@ -10,8 +10,13 @@
  * потолок только в /api/ai/vision — ревью безопасности показало, что тот же
  * вызов достижим фото в чате Кузьмича, мимо потолка. Теперь счёт общий.
  *
+ * Читатель диффа нашёл ещё два слабых места: общий потолок выбирали десять
+ * гостей или десять свежих аккаунтов — и зрение выключалось всем, в том числе
+ * в мессенджерах; а место тратил и снимок, который до модели не дойдёт. Теперь
+ * у гостей и у аккаунтов сайта свои доли, а нечитаемый снимок место не берёт.
+ *
  * Судится вызовом роута и правила фото Кузьмича с подменёнными зрением,
- * входом и стопом.
+ * входом и стопом. Снимки собраны по байтам: очистка метаданных настоящая.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
@@ -32,19 +37,43 @@ vi.mock('@/lib/ai/daily-spend-gate', async (importOriginal) => {
 
 import { POST } from '@/app/api/ai/vision/route';
 import {
-  VISION_DAILY_STOP_TEXT, VISION_PER_DAY, VISION_PER_SENDER_PER_DAY, VISION_SENDER_LIMIT_TEXT,
+  VISION_ACCOUNTS_PER_DAY, VISION_BODY_TOO_LARGE_TEXT, VISION_DAILY_STOP_TEXT, VISION_GUESTS_PER_DAY,
+  VISION_NOT_AN_IMAGE_TEXT, VISION_PER_DAY, VISION_PER_SENDER_PER_DAY, VISION_SENDER_LIMIT_TEXT,
   resetVisionDailyCounters, takeVisionSlot,
 } from '@/lib/ai/vision-daily-cap';
 import { PHOTO_NOT_SEEN_LIMIT_NOTE, describeKuzmichPhoto } from '@/lib/kuzmich/photo-vision';
 import { DailyBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { MAX_IMAGE_BASE64_CHARS } from '@/lib/ai/anon-chat-guard';
 
-const IMAGE = 'A'.repeat(400);
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  return Buffer.concat([len, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+}
+
+/** PNG по байтам с данными изображения заданной длины: очистка метаданных его принимает. */
+function png(dataBytes: number): string {
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', Buffer.alloc(13, 1)),
+    pngChunk('IDAT', Buffer.alloc(dataBytes, 7)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64');
+}
+
+/** Служебных байт у png() вокруг данных: подпись, IHDR, заголовки IDAT и IEND. */
+const PNG_OVERHEAD = 8 + (12 + 13) + 12 + 12;
+/** PNG, у которого base64 ровно такой длины (длина кратна четырём). */
+const pngOfBase64Length = (chars: number): string => png((chars / 4) * 3 - PNG_OVERHEAD);
+
+const IMAGE = png(256);
+/** Не снимок: base64 от текста. Такой до модели не дойдёт — очистка метаданных откажет. */
+const NOT_AN_IMAGE = Buffer.from('это не снимок, а просто длинный текст '.repeat(8), 'utf8').toString('base64');
 let ipSeq = 0;
 /** Свой адрес у каждого запроса: минутный предел с адреса здесь не судится. */
 const freshIp = (): string => `10.1.${(ipSeq >> 8) & 255}.${ipSeq++ & 255}`;
 
-async function send(userId: string | null, body: unknown = { image: IMAGE }) {
+async function sendRaw(userId: string | null, raw: string, headers: Record<string, string> = {}) {
   mocks.requireAuth.mockResolvedValueOnce(
     userId === null
       ? NextResponse.json({ success: false, error: 'Требуется аутентификация' }, { status: 401 })
@@ -52,11 +81,13 @@ async function send(userId: string | null, body: unknown = { image: IMAGE }) {
   );
   const res = await POST(new NextRequest('http://localhost/api/ai/vision', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-real-ip': freshIp() },
-    body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', 'x-real-ip': freshIp(), ...headers },
+    body: raw,
   }));
   return { status: res.status, body: await res.json() as { analysis?: string; error?: string; dailyStop?: boolean } };
 }
+
+const send = (userId: string | null, body: unknown = { image: IMAGE }) => sendRaw(userId, JSON.stringify(body));
 
 beforeEach(() => {
   resetVisionDailyCounters();
@@ -109,9 +140,9 @@ describe('/api/ai/vision — суточные потолки', () => {
     expect((await send('user-2')).status).toBe(200);
   });
 
-  it('потолок процесса держит, сколько бы аккаунтов ни было', async () => {
+  it('доля аккаунтов сайта держит, сколько бы аккаунтов ни завели: свежий аккаунт сверх доли получает отказ', async () => {
     // Каждый аккаунт шлёт по одному снимку: потолок аккаунта не задет ни у кого.
-    for (let i = 0; i < VISION_PER_DAY; i++) expect((await send(`bot-${i}`)).status, `аккаунт ${i + 1}`).toBe(200);
+    for (let i = 0; i < VISION_ACCOUNTS_PER_DAY; i++) expect((await send(`bot-${i}`)).status, `аккаунт ${i + 1}`).toBe(200);
     mocks.callVision.mockClear();
 
     const over = await send('bot-new');
@@ -120,9 +151,11 @@ describe('/api/ai/vision — суточные потолки', () => {
     expect(mocks.callVision).not.toHaveBeenCalled();
   });
 
-  it('потолок аккаунта ниже потолка процесса — иначе он ничего не держит', () => {
-    expect(VISION_PER_SENDER_PER_DAY).toBeLessThan(VISION_PER_DAY);
+  it('пределы вложены: отправитель меньше доли, доли вместе меньше общего потолка — мессенджерам всегда остаётся место', () => {
     expect(VISION_PER_SENDER_PER_DAY).toBeGreaterThan(0);
+    expect(VISION_PER_SENDER_PER_DAY).toBeLessThan(VISION_GUESTS_PER_DAY);
+    expect(VISION_PER_SENDER_PER_DAY).toBeLessThan(VISION_ACCOUNTS_PER_DAY);
+    expect(VISION_GUESTS_PER_DAY + VISION_ACCOUNTS_PER_DAY).toBeLessThan(VISION_PER_DAY);
   });
 
   it('новые камчатские сутки — счёт с нуля', async () => {
@@ -146,20 +179,49 @@ describe('/api/ai/vision — суточные потолки', () => {
       expect((await send('user-1', { image: 'короткий' })).status).toBe(400);
     }
     expect(mocks.callVision).not.toHaveBeenCalled();
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) expect((await send('user-1')).status, `снимок ${i + 1}`).toBe(200);
+  });
+
+  it('не снимок (до модели он не дойдёт) — 400 словами, модель не зовётся, место не тратится', async () => {
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY + 5; i++) {
+      const res = await send('user-1', { image: NOT_AN_IMAGE });
+      expect(res.status, `запрос ${i + 1}`).toBe(400);
+      expect(res.body.error).toBe(VISION_NOT_AN_IMAGE_TEXT);
+    }
+    expect(mocks.callVision).not.toHaveBeenCalled();
+    // Все двадцать мест аккаунта целы.
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) expect((await send('user-1')).status, `снимок ${i + 1}`).toBe(200);
+  });
+
+  it('снимок больше, чем принимает чат Кузьмича, — 400 до вызова модели; ровно предельный проходит', async () => {
+    const res = await send('user-1', { image: pngOfBase64Length(MAX_IMAGE_BASE64_CHARS + 4) });
+    expect(res.status).toBe(400);
+    expect(mocks.callVision).not.toHaveBeenCalled();
+    expect((await send('user-1', { image: pngOfBase64Length(MAX_IMAGE_BASE64_CHARS) })).status).toBe(200);
+  });
+
+  it('тело больше предела не читается вовсе: 413 словами — и по заголовку длины, и без него', async () => {
+    const huge = JSON.stringify({ image: 'A'.repeat(MAX_IMAGE_BASE64_CHARS + 64 * 1024) });
+    const declared = await sendRaw('user-1', huge);
+    expect(declared.status).toBe(413);
+    expect(declared.body.error).toBe(VISION_BODY_TOO_LARGE_TEXT);
+    // Заголовок длины занижен: тело обрывается на пределе при чтении.
+    const lied = await sendRaw('user-1', huge, { 'content-length': '10' });
+    expect(lied.status).toBe(413);
+    expect(mocks.callVision).not.toHaveBeenCalled();
     expect((await send('user-1')).status).toBe(200);
   });
 
-  it('снимок больше, чем принимает чат Кузьмича, — 400 до вызова модели', async () => {
-    const res = await send('user-1', { image: 'A'.repeat(MAX_IMAGE_BASE64_CHARS + 1) });
+  it('тело не JSON — 400, а не «ошибка 500»', async () => {
+    const res = await sendRaw('user-1', '{"image": ');
     expect(res.status).toBe(400);
     expect(mocks.callVision).not.toHaveBeenCalled();
-    expect((await send('user-1', { image: 'A'.repeat(MAX_IMAGE_BASE64_CHARS) })).status).toBe(200);
   });
 
-  it('общий счётчик процесса тоже обнуляется на новые сутки', async () => {
+  it('доля аккаунтов тоже обнуляется на новые сутки', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2031-07-10T03:00:00Z'));
-    for (let i = 0; i < VISION_PER_DAY; i++) await send(`bot-${i}`);
+    for (let i = 0; i < VISION_ACCOUNTS_PER_DAY; i++) await send(`bot-${i}`);
     expect((await send('bot-new')).status).toBe(429);
     vi.setSystemTime(new Date('2031-07-10T12:01:00Z'));
     expect((await send('bot-new')).status).toBe(200);
@@ -199,32 +261,32 @@ describe('фото в чате Кузьмича — тот же счёт, что
   beforeEach(() => { mocks.callVision.mockResolvedValue(VISION_ANSWER); });
 
   it('пока место есть, снимок рассматривается', async () => {
-    const text = await describeKuzmichPhoto('b64', 'image/jpeg', 'user:u-1');
+    const text = await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'user:u-1');
     expect(text).toContain('озеро в горах');
     expect(mocks.callVision).toHaveBeenCalledTimes(1);
   });
 
   it('потолок отправителя: двадцать первый снимок не рассматривается, зрение не зовётся, модели сказано об этом прямо', async () => {
-    for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) await describeKuzmichPhoto('b64', 'image/jpeg', 'max:777');
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'max:777');
     mocks.callVision.mockClear();
-    const text = await describeKuzmichPhoto('b64', 'image/jpeg', 'max:777');
+    const text = await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'max:777');
     expect(text).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
     expect(text).toMatch(/НЕ рассмотрен/);
     expect(text).toMatch(/ничего не утверждай/);
     expect(mocks.callVision).not.toHaveBeenCalled();
     // Другой человек — проходит.
-    expect(await describeKuzmichPhoto('b64', 'image/jpeg', 'max:778')).toContain('озеро в горах');
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'max:778')).toContain('озеро в горах');
   });
 
   it('обход закрыт: исчерпал потолок в /api/ai/vision — фото в чате под тем же аккаунтом тоже не рассматривается', async () => {
     for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) expect((await send('user-9')).status).toBe(200);
     mocks.callVision.mockClear();
-    expect(await describeKuzmichPhoto('b64', 'image/jpeg', 'user:user-9')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'user:user-9')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
     expect(mocks.callVision).not.toHaveBeenCalled();
   });
 
   it('и наоборот: исчерпал потолок фото в чате — /api/ai/vision отвечает 429', async () => {
-    for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) await describeKuzmichPhoto('b64', 'image/jpeg', 'user:user-10');
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'user:user-10');
     mocks.callVision.mockClear();
     const res = await send('user-10');
     expect(res.status).toBe(429);
@@ -232,14 +294,62 @@ describe('фото в чате Кузьмича — тот же счёт, что
     expect(mocks.callVision).not.toHaveBeenCalled();
   });
 
-  it('потолок процесса общий: много отправителей в чате исчерпали его — закрыты обе двери', async () => {
-    for (let i = 0; i < VISION_PER_DAY; i++) await describeKuzmichPhoto('b64', 'image/jpeg', `ip:10.9.${i >> 8}.${i & 255}`);
+  it('потолок процесса общий: много чатов мессенджера исчерпали его — закрыты все двери', async () => {
+    for (let i = 0; i < VISION_PER_DAY; i++) expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', `max:${1000 + i}`), `чат ${i + 1}`).toContain('озеро в горах');
     mocks.callVision.mockClear();
-    expect(await describeKuzmichPhoto('b64', 'image/jpeg', 'user:fresh')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'max:fresh')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'wa:fresh')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'user:fresh')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'ip:10.9.9.9')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
     const res = await send('fresh-account');
     expect(res.status).toBe(429);
     expect(res.body.error).toBe(VISION_DAILY_STOP_TEXT);
     expect(mocks.callVision).not.toHaveBeenCalled();
+  });
+
+  it('доля гостей сайта: сколько бы адресов ни было, сверх доли гость не рассматривается — а аккаунт и мессенджер проходят', async () => {
+    for (let i = 0; i < VISION_GUESTS_PER_DAY; i++) {
+      expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', `ip:10.9.${i >> 8}.${i & 255}`), `гость ${i + 1}`).toContain('озеро в горах');
+    }
+    mocks.callVision.mockClear();
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'ip:10.10.0.1')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
+    expect(mocks.callVision).not.toHaveBeenCalled();
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'user:u-1')).toContain('озеро в горах');
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'max:777')).toContain('озеро в горах');
+    expect((await send('u-2')).status).toBe(200);
+  });
+
+  it('гости и свежие аккаунты выбрали свои доли — мессенджеру остаётся его место, и ровно до общего потолка', () => {
+    for (let i = 0; i < VISION_GUESTS_PER_DAY; i++) expect(takeVisionSlot(`ip:10.9.0.${i}`)).toBe('ok');
+    for (let i = 0; i < VISION_ACCOUNTS_PER_DAY; i++) expect(takeVisionSlot(`user:bot-${i}`)).toBe('ok');
+    expect(takeVisionSlot('ip:10.9.1.1')).toBe('share');
+    expect(takeVisionSlot('user:bot-new')).toBe('share');
+    const left = VISION_PER_DAY - VISION_GUESTS_PER_DAY - VISION_ACCOUNTS_PER_DAY;
+    for (let i = 0; i < left; i++) expect(takeVisionSlot(`max:${i}`), `чат ${i + 1}`).toBe('ok');
+    expect(takeVisionSlot('max:new')).toBe('site');
+    expect(takeVisionSlot('wa:new')).toBe('site');
+  });
+
+  it('отказ по доле записи об отправителе не заводит: место своего потолка он не теряет', () => {
+    for (let i = 0; i < VISION_GUESTS_PER_DAY; i++) takeVisionSlot(`ip:10.9.0.${i}`);
+    // Сверх доли — сколько ни проси.
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY * 2; i++) expect(takeVisionSlot('ip:10.9.2.2')).toBe('share');
+    // Отказы в общий счёт не пошли: мессенджерам доступен весь остаток.
+    for (let i = 0; i < VISION_PER_DAY - VISION_GUESTS_PER_DAY; i++) expect(takeVisionSlot(`max:${i}`), `чат ${i + 1}`).toBe('ok');
+    expect(takeVisionSlot('max:new')).toBe('site');
+  });
+
+  it('снимок, который до модели не дойдёт, место не тратит: зрение не зовётся, причина — в логе', async () => {
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY + 5; i++) {
+      expect(await describeKuzmichPhoto(NOT_AN_IMAGE, 'image/jpeg', 'max:777'), `снимок ${i + 1}`).toBeNull();
+    }
+    expect(mocks.callVision).not.toHaveBeenCalled();
+    expect(vi.mocked(console.error).mock.calls.map((c) => c.join(' ')).join('\n')).toContain('формат снимка не JPEG');
+    // Все двадцать мест чата целы.
+    for (let i = 0; i < VISION_PER_SENDER_PER_DAY; i++) {
+      expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'max:777'), `снимок ${i + 1}`).toContain('озеро в горах');
+    }
+    expect(await describeKuzmichPhoto(IMAGE, 'image/jpeg', 'max:777')).toBe(PHOTO_NOT_SEEN_LIMIT_NOTE);
   });
 
   it('счёт — по отправителю с родом: аккаунт и чат мессенджера с одним номером — разные люди', () => {

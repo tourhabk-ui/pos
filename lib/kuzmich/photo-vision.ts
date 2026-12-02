@@ -30,7 +30,8 @@
 
 import { callVision } from '@/lib/ai/providers';
 import { placeInfoForKuzmich } from '@/lib/kuzmich/place-info-tool';
-import { takeVisionSlot } from '@/lib/ai/vision-daily-cap';
+import { takeVisionSlot, type VisionSender } from '@/lib/ai/vision-daily-cap';
+import { stripImageMetadata } from '@/lib/images/strip-metadata';
 
 export const KUZMICH_PHOTO_PROMPT = [
   'Опиши снимок для гида по Камчатке. Ответ — строго две строки:',
@@ -141,11 +142,21 @@ export const PHOTO_NOT_SEEN_LIMIT_NOTE =
  * `sender` — кто прислал снимок, с родом (`user:<id>`, `max:<id>`, `wa:<id>`,
  * `ip:<адрес>`): по нему считается суточный потолок распознавания. Потолок
  * исчерпан — зрение не зовётся, возвращается PHOTO_NOT_SEEN_LIMIT_NOTE.
+ *
+ * Снимок, с которого нечем снять место съёмки (HEIC, битый файл), в модель
+ * не уйдёт — callVision откажет ему до любой платной ступени. Здесь он
+ * отсекается раньше потолка: место под снимок, который никто не увидит, не
+ * тратится. Исход прежний — null.
  */
-export async function describeKuzmichPhoto(imageBase64: string, mimeType: string, sender: string): Promise<string | null> {
+export async function describeKuzmichPhoto(imageBase64: string, mimeType: string, sender: VisionSender): Promise<string | null> {
+  const readable = stripImageMetadata(imageBase64);
+  if (!readable.ok) {
+    console.error(`[kuzmich/photo] снимок не рассмотрен: ${readable.reason}`);
+    return null;
+  }
   const slot = takeVisionSlot(sender);
   if (slot !== 'ok') {
-    console.error(`[kuzmich/photo] снимок не рассмотрен: суточный потолок распознавания исчерпан (${slot === 'site' ? 'процесс' : 'отправитель'})`);
+    console.error(`[kuzmich/photo] снимок не рассмотрен: суточный потолок распознавания исчерпан (${slot})`);
     return PHOTO_NOT_SEEN_LIMIT_NOTE;
   }
   const raw = await callVision(imageBase64, mimeType, KUZMICH_PHOTO_PROMPT);
