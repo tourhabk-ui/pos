@@ -11,6 +11,7 @@
  * и гида — иначе баннер погас бы, а бронь жилья по-прежнему не доходила бы.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { CONNECT_MAX_BUTTON } from '@/lib/partners/channel-howto';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
@@ -131,7 +132,10 @@ describe('баннер в шести кабинетах', () => {
   it('кнопки — ссылки на свою карточку, выданные только когда MAX нет', () => {
     const banner = read('components/hub/PartnerChannelBanner.tsx');
     expect(banner).toMatch(/if \(ch\.max\) return;\s*\/\/[^\n]*\n\s*const lr = await fetch\('\/api\/hub\/crm\/channel\/link', \{ method: 'POST'/);
-    expect(banner).toMatch(/Подключить MAX/);
+    // Подпись — из общего модуля привязки (#3960): ею же говорит подсказка администратору.
+    // Кнопку с этой подписью рендером судит tests/unit/booking-answer-ladder.test.tsx.
+    expect(banner).toMatch(/\{CONNECT_MAX_BUTTON\}/);
+    expect(CONNECT_MAX_BUTTON).toBe('Подключить MAX');
     // Мимо карточки партнёра (users.telegram_id) баннер больше не подключает.
     expect(banner).not.toMatch(/\/api\/telegram\/connect/);
   });

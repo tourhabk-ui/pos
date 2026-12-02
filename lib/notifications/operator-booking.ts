@@ -16,6 +16,8 @@ import { notifyTeam } from '@/lib/operators/team-notify';
 import { getPublicBaseUrl } from '@/lib/config';
 import { ownerBookingsUrl } from '@/lib/partners/cabinet-links';
 import { bookingAnswerButtons, bookingChatActionsEnabledFor } from '@/lib/bookings/chat-owner-press';
+import { BOOKING_ANSWER_TELEGRAM_LINE } from '@/lib/bookings/answer-ladder';
+import { OPERATOR_CHANNEL_HOWTO } from '@/lib/partners/channel-howto';
 
 async function tgSend(chatId: string, text: string): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -169,9 +171,17 @@ export async function notifyNewBooking(payload: BookingNotifyPayload): Promise<O
       && bookingChatActionsEnabledFor({ category: payload.operator_category, sellsTours: true })
       ? bookingAnswerButtons(String(payload.booking_id))
       : [];
+    // Заглушка оператору в Telegram (#3960): MAX у него может и не быть, поэтому
+    // контакты — «в кабинете», а ответ — во «Входящих» чата, где у брони те же
+    // кнопки. Строка ответа — только когда бронь ждёт его ответа.
+    const opStub = [
+      ...common,
+      contacts.length > 0 ? 'Имя и телефон туриста — в кабинете.' : 'Контактов туриста в брони нет.',
+      answer.length > 0 ? BOOKING_ANSWER_TELEGRAM_LINE : null,
+    ].filter(Boolean).join('\n');
     const opRes = await sendPdAlert({
       text,
-      stub,
+      stub: opStub,
       buttons: [...answer, { text: link.text, url: ownerBookingsUrl(payload.operator_category, payload.booking_id) }],
       to: {
         maxChatId: payload.operator_max_chat_id,
@@ -205,8 +215,8 @@ export async function notifyNewBooking(payload: BookingNotifyPayload): Promise<O
       : 'Контактов оператора в профиле тоже нет — заявку донести нечем, нужен разбор.',
     ...opContacts,
     '',
-    'Чтобы это перестало повторяться: оператор пишет боту Кузьмича в MAX слово',
-    '«партнер» и почту из профиля — бот запишет его чат сам.',
+    // Привязки по почте нет с 09.10 — действующий путь, общий с Growth Scan (#3960).
+    OPERATOR_CHANNEL_HOWTO,
   ].join('\n');
   const handoffRes = await sendPdAlert({ text: handoff, stub: handoff, buttons: [link] });
   console.error(
