@@ -308,6 +308,19 @@ async function collectProjectDocuments(): Promise<KbCollection> {
   return { documents, sources }
 }
 
+/** Файл базы знаний — текст; больше этого не читается вовсе. */
+const KB_FILE_MAX_BYTES = 2 * 1024 * 1024
+
+/**
+ * Имя файла в ключе хранилища: буквы, цифры, «.», «_» и «-», до 100 знаков.
+ * Имя приходит из формы как есть, и «../» или «?» в нём становились частью
+ * ключа и адреса (проверка пишущих маршрутов 02.12). Пустое — «document».
+ */
+function kbFileName(raw: string): string {
+  const base = raw.replace(/\s+/g, '_').replace(/[^\p{L}\p{N}._-]/gu, '').replace(/\.{2,}/g, '.').replace(/^[.]+/, '')
+  return base.slice(0, 100) || 'document'
+}
+
 // Загрузить файл в S3 хранилище
 async function uploadToS3(file: File, fileName: string): Promise<string> {
   // Прежде тело было обёрнуто в `try { ... } catch (error) { throw error }` —
@@ -323,7 +336,9 @@ async function uploadToS3(file: File, fileName: string): Promise<string> {
     Bucket: s3Bucket,
     Key: `knowledge-base/${fileName}`,
     Body: buffer,
-    ContentType: file.type,
+    // Файл открыт всем по ссылке, и тип ему задаёт не форма: присланный как
+    // text/html, он отдавался бы с нашего хранилища страницей.
+    ContentType: 'text/plain; charset=utf-8',
     ACL: 'public-read',
   }))
 
@@ -468,17 +483,22 @@ export async function POST(request: NextRequest) {
 
     if (updateType === 'file' && formData.has('file')) {
       // Загрузка файла
-      const file = formData.get('file') as File
-      if (!file) {
+      const file = formData.get('file')
+      if (!(file instanceof File)) {
         return NextResponse.json({
           success: false,
-          error: 'No file provided'
+          error: 'Файл не передан'
         }, { status: 400 })
       }
-
+      if (file.size > KB_FILE_MAX_BYTES) {
+        return NextResponse.json({
+          success: false,
+          error: 'Файл больше 2 МБ — база знаний принимает текстовые документы до 2 МБ'
+        }, { status: 413 })
+      }
 
       // Загружаем файл в S3
-      const fileName = `${Date.now()}_${file.name}`
+      const fileName = `${Date.now()}_${kbFileName(file.name)}`
       const fileUrl = await uploadToS3(file, fileName)
 
       // Читаем содержимое файла
@@ -501,7 +521,7 @@ export async function POST(request: NextRequest) {
       if (!sourceUrl) {
         return NextResponse.json({
           success: false,
-          error: 'URL is required for type=url'
+          error: 'Для загрузки по ссылке нужен адрес (поле url)'
         }, { status: 400 })
       }
 

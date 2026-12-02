@@ -43,11 +43,9 @@ export const OCTO_AVAILABILITY_MAX_DAYS = 366;
  * ведущих нулей — ровно так, как его пишет канал. «007» база прочла бы как 7,
  * а номер наличия и поиск повтора брони сравнивают строки: один тур под
  * двумя написаниями дал бы два холда на один и тот же запрос (находка
- * читателя диффа, 02.12).
+ * читателя диффа, 02.12). Правило одно на платформу — lib/text/slugify.
  */
-export function isRowId(value: string): boolean {
-  return /^[1-9]\d{0,17}$/.test(value);
-}
+export { isRowId } from '@/lib/text/slugify';
 
 const DAY_MS = 86_400_000;
 

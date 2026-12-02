@@ -42,6 +42,11 @@ const APPS: ExternalTool[] = [
 
 const slugs = (xs: ExternalTool[]) => xs.map((x) => x.slug);
 
+/** Щелчок по ссылке на приложение с данного адреса. */
+const click = (slug: string, ip: string) => new NextRequest(`https://vedarai.ru/api/tools/${encodeURIComponent(slug)}`, {
+  method: 'POST', headers: { 'x-real-ip': ip },
+});
+
 beforeEach(() => { query.mockReset(); });
 
 describe('подбор под задачу', () => {
@@ -177,13 +182,58 @@ describe('адреса и публичный API', () => {
     expect(listSql).not.toMatch(/use_count|rating/);
   });
 
-  it('POST /api/tools/[slug]: отказ счётчика щелчков назван в логе, ответ прежний', async () => {
+  it('POST /api/tools/[slug]: отказ счётчика щелчков назван в логе, человеку ответ прежний — «не засчитан»', async () => {
     query.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: '57P01' }));
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { POST } = await import('@/app/api/tools/[slug]/route');
-    const res = await POST(new NextRequest('https://vedarai.ru/api/tools/wikiloc', { method: 'POST' }), { params: Promise.resolve({ slug: 'wikiloc' }) });
-    expect(await res.json()).toEqual({ ok: true });
+    const res = await POST(click('wikiloc', '192.0.2.10'), { params: Promise.resolve({ slug: 'wikiloc' }) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, counted: false });
     expect(err.mock.calls.some((c) => String(c[0]).includes('счётчик щелчков'))).toBe(true);
     err.mockRestore();
+  });
+
+  describe('POST /api/tools/[slug]: щелчок засчитывается человеку, а не запросу', () => {
+    async function send(slug: string, ip: string) {
+      const { POST } = await import('@/app/api/tools/[slug]/route');
+      const res = await POST(click(slug, ip), { params: Promise.resolve({ slug }) });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { ok: boolean; counted: boolean };
+    }
+    const updates = () => query.mock.calls.filter((c) => /UPDATE external_tools SET click_count/.test(String(c[0]))).length;
+
+    it('один адрес, одно приложение — засчитан один щелчок за десять минут; через окно — снова', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2031-05-01T10:00:00Z'));
+      query.mockResolvedValue({ rows: [], rowCount: 1 });
+      expect(await send('windy', '192.0.2.20')).toEqual({ ok: true, counted: true });
+      for (let i = 0; i < 5; i++) expect(await send('windy', '192.0.2.20')).toEqual({ ok: true, counted: false });
+      expect(updates()).toBe(1);
+      // Другой адрес — другой человек.
+      expect(await send('windy', '192.0.2.21')).toEqual({ ok: true, counted: true });
+      vi.setSystemTime(new Date('2031-05-01T10:10:01Z'));
+      expect(await send('windy', '192.0.2.20')).toEqual({ ok: true, counted: true });
+      expect(updates()).toBe(3);
+      vi.useRealTimers();
+    });
+
+    it('с одного адреса — не больше 30 засчитанных приложений за окно; повторы того же приложения предел не тратят', async () => {
+      query.mockResolvedValue({ rows: [], rowCount: 1 });
+      expect((await send('app-0', '192.0.2.30')).counted).toBe(true);
+      for (let i = 0; i < 5; i++) expect((await send('app-0', '192.0.2.30')).counted, `повтор ${i}`).toBe(false);
+      for (let i = 1; i < 30; i++) expect((await send(`app-${i}`, '192.0.2.30')).counted, `приложение ${i}`).toBe(true);
+      expect(await send('app-30', '192.0.2.30')).toEqual({ ok: true, counted: false });
+      expect(updates()).toBe(30);
+    });
+
+    it('приложения нет в каталоге — «не засчитан»; имя не того вида — база не спрашивается', async () => {
+      query.mockResolvedValue({ rows: [], rowCount: 0 });
+      expect(await send('no-such-app', '192.0.2.40')).toEqual({ ok: true, counted: false });
+      query.mockClear();
+      for (const bad of ['Windy', 'x'.repeat(81), "windy'--", '../admin', '']) {
+        expect(await send(bad, '192.0.2.41'), bad).toEqual({ ok: true, counted: false });
+      }
+      expect(query).not.toHaveBeenCalled();
+    });
   });
 });

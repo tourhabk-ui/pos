@@ -16,6 +16,19 @@
  * 01.12: страница /partner — для знакомых партнёров по ссылке владельца
  * (noindex, без sitemap). Edge пускает анонима только на POST
  * (lib/auth/public-api-routes). Сторож: tests/unit/partner-apply-page.test.tsx.
+ *
+ * ── Пределы (проверка пишущих маршрутов 02.12) ─────────────────────────────
+ *
+ * Предел был один — три заявки за десять минут с адреса. Сменой адресов
+ * аноним дописывал к одной компании заявку за заявкой без конца (каждая
+ * дописка переписывает всю строку) и слал владельцу в MAX сообщение на
+ * каждую. Теперь ещё два предела:
+ *  - к одной компании — не больше APPLICATIONS_PER_COMPANY заявок. Сверх —
+ *    заявка не пишется и уведомления нет, а человеку сказано это прямо;
+ *    условие стоит в самом запросе, поэтому одновременные заявки его не
+ *    обходят (tests/integration/register.pg.test.ts);
+ *  - на всю страницу — APPLICATIONS_PER_HOUR заявок в час. Страница открыта
+ *    по ссылке владельца, настоящих заявок в час единицы.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -29,6 +42,12 @@ import { BUSINESS_TYPES, BUSINESS_TYPE_KEYS } from '@/lib/partners/application';
 export const dynamic = 'force-dynamic';
 
 const limiter = createRateLimiter({ windowMs: 10 * 60_000, max: 3 });
+
+/** Заявок к одной компании: дальше новые не пишутся и уведомления не идут. */
+const APPLICATIONS_PER_COMPANY = 20;
+/** Заявок со страницы за час — со всех адресов вместе. */
+const APPLICATIONS_PER_HOUR = 30;
+const hourly = createRateLimiter({ windowMs: 3_600_000, max: APPLICATIONS_PER_HOUR });
 
 const Schema = z.object({
   company: z.string().trim().min(2, 'Укажите название').max(200),
@@ -58,6 +77,12 @@ export async function POST(req: NextRequest) {
   const d = parsed.data;
   // Бот заполнил скрытое поле — отвечаем «принято», ничего не пишем.
   if (d.website) return NextResponse.json({ success: true });
+  if (!hourly.check('all')) {
+    return NextResponse.json(
+      { success: false, error: 'Сейчас приходит слишком много заявок. Попробуйте через час или напишите тому, кто дал вам ссылку на эту страницу.' },
+      { status: 429 },
+    );
+  }
 
   const utm = Object.fromEntries(
     Object.entries(d.utm ?? {}).filter(([k]) => /^utm_(source|medium|campaign|content|term)$/.test(k)),
@@ -78,6 +103,8 @@ export async function POST(req: NextRequest) {
 
   let id: string;
   try {
+    // Сверх предела условие WHERE не даёт дописать, и запрос не возвращает
+    // строки: заявка не записана.
     const res = await query<{ id: string; repeat: boolean }>(
       `INSERT INTO partner_prospects (name, source, details, status)
        VALUES ($1, 'Форма /partner', jsonb_build_object('applications', jsonb_build_array($2::jsonb)), 'new')
@@ -85,10 +112,24 @@ export async function POST(req: NextRequest) {
          SET details = jsonb_set(partner_prospects.details, '{applications}',
                COALESCE(partner_prospects.details->'applications', '[]'::jsonb) || jsonb_build_array($2::jsonb)),
              updated_at = NOW()
+         WHERE CASE jsonb_typeof(partner_prospects.details->'applications')
+                 WHEN 'array' THEN jsonb_array_length(partner_prospects.details->'applications')
+                 ELSE 0
+               END < $3::int
        RETURNING id::text, (xmax <> 0) AS repeat`,
-      [d.company, JSON.stringify(application)],
+      [d.company, JSON.stringify(application), APPLICATIONS_PER_COMPANY],
     );
-    id = res.rows[0].id;
+    const row = res.rows[0];
+    if (!row) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Новая заявка не сохранена: от этой компании их уже много, и мы их видим. Если нужно что-то добавить, напишите тому, кто дал вам ссылку на эту страницу.',
+        },
+        { status: 409 },
+      );
+    }
+    id = row.id;
   } catch (e) {
     console.error('[partner-applications] запись не удалась:', (e as { code?: string })?.code ?? e);
     return NextResponse.json({ success: false, error: 'Ошибка сервера. Попробуйте позже.' }, { status: 500 });

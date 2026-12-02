@@ -14,7 +14,10 @@ const PromptSchema = z.object({
   input: z.preprocess(v => (v == null ? v : String(v).slice(0, 800)), z.string()).optional(),
 }).refine(v => !!(v.prompt?.trim() || v.input?.trim()), { message: 'EMPTY' })
 
-// AUTH: Public — AI assistant for visitors
+// Вход: Edge пускает сюда только вошедших — роута нет в реестре публичных API
+// (lib/auth/public-api-routes, зона §7); пометка «открыт гостю», стоявшая
+// здесь, была неверна (проверка пишущих маршрутов 02.12). Вызывающих в
+// репозитории нет.
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req.headers)
   if (!aiLimiter.check(ip)) {

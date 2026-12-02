@@ -6,11 +6,22 @@
  * поймает — здесь INSERT пользователя, партнёрского профиля и строки сессии
  * исполняются на схеме baseline прода + всех миграций.
  *
+ * Здесь же — заявка на подключение со страницы /partner (POST
+ * /api/partner-applications): вторая дверь, через которую партнёр приходит
+ * сам. Предел заявок к одной компании стоит условием в самом запросе, и
+ * держит ли он одновременные заявки, решает сервер.
+ *
  * Запуск ТРЕБУЕТ базы: KERNEL_PG_TEST_URL=postgresql://user:pass@host/db.
  * Без неё файл пропускается — «не прогнано», а не «прошло».
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createTestDatabase } from '../helpers/pg-schema';
+
+// Уведомление о заявке уходит в MAX; здесь судится только запись.
+const pdAlert = vi.hoisted(() => ({ sent: [] as unknown[] }));
+vi.mock('@/lib/notifications/pd-alert', () => ({
+  sendPdAlert: async (params: unknown) => { pdAlert.sent.push(params); return { channel: 'max', delivered: true, reason: '' }; },
+}));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -475,6 +486,73 @@ withPg('регистрация на настоящем PostgreSQL', () => {
 
       const denied = await GET(new NextRequest('http://localhost/api/cron/admin-owners-census'));
       expect(denied.status).toBe(401);
+    });
+  });
+
+  describe('заявка на подключение со страницы /partner: не больше 20 заявок к одной компании', () => {
+    let apply: (req: import('next/server').NextRequest) => Promise<Response>;
+    let applyIp = 0;
+    beforeAll(async () => {
+      ({ POST: apply } = await import('@/app/api/partner-applications/route'));
+    });
+
+    const send = (company: string) => {
+      applyIp += 1;
+      return apply(new NextRequest('http://localhost/api/partner-applications', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': `10.9.${applyIp >> 8}.${applyIp & 255}` },
+        body: JSON.stringify({
+          company, business_type: 'stay', contact_name: 'Тест Заявитель', contact: 'тестовый контакт', pd_consent: true,
+        }),
+      }));
+    };
+
+    /** Компания с уже записанными заявками — как будто их прислали раньше. */
+    async function seeded(company: string, applications: unknown): Promise<void> {
+      await pool.query(
+        `INSERT INTO partner_prospects (name, source, details, status)
+         VALUES ($1, 'Форма /partner', jsonb_build_object('applications', $2::jsonb), 'new')`,
+        [company, JSON.stringify(applications)],
+      );
+    }
+
+    const countOf = async (company: string): Promise<number> => (await pool.query<{ n: number }>(
+      `SELECT jsonb_array_length(details->'applications')::int AS n FROM partner_prospects WHERE LOWER(name) = LOWER($1)`,
+      [company],
+    )).rows[0]!.n;
+
+    it('новая компания — 201, запись с одной заявкой; повтор другим регистром дописывается к ней', async () => {
+      const res = await send('База «Тестовая Новая»');
+      expect(res.status).toBe(201);
+      expect((await send('база «тестовая новая»')).status).toBe(201);
+      expect(await countOf('База «Тестовая Новая»')).toBe(2);
+    });
+
+    it('у компании уже 20 заявок — 409 словами, ничего не дописано и уведомления нет', async () => {
+      const company = 'База «Тестовая Полная»';
+      await seeded(company, Array.from({ length: 20 }, (_, i) => ({ at: `seed-${i}` })));
+      const before = pdAlert.sent.length;
+      const res = await send(company);
+      expect(res.status).toBe(409);
+      const body = await res.json() as { success: boolean; error: string };
+      expect(body.success).toBe(false);
+      expect(body.error).toContain('не сохранена');
+      expect(await countOf(company)).toBe(20);
+      expect(pdAlert.sent.length).toBe(before);
+    });
+
+    it('шесть заявок разом к компании, где их 19, — записана ровно одна: предел держит сервер', async () => {
+      const company = 'База «Тестовая Почти»';
+      await seeded(company, Array.from({ length: 19 }, (_, i) => ({ at: `seed-${i}` })));
+      const statuses = (await Promise.all(Array.from({ length: 6 }, () => send(company)))).map((r) => r.status).sort();
+      expect(statuses).toEqual([201, 409, 409, 409, 409, 409]);
+      expect(await countOf(company)).toBe(20);
+    });
+
+    it('в записи вместо списка заявок что-то другое — заявка дописывается, а не 500', async () => {
+      const company = 'База «Тестовая Старая»';
+      await seeded(company, { note: 'записано руками' });
+      expect((await send(company)).status).toBe(201);
     });
   });
 });
