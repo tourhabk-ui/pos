@@ -66,18 +66,49 @@ describe('одна дата: конец срока без комиссии и с
     expect(t).toContain('не раньше апреля 2027');
   });
 
-  it('второй даты старта нет нигде в коде и в инструкции оператора', () => {
-    const SECOND_DATE = /(не раньше|до) марта 2027|03\.2027|2027-03-01T00:00:00\+12/;
-    const files: string[] = ['docs/OPERATOR_ONBOARDING.md'];
+  // Дата марта 2027 в любой записи — рядом со словами об оплате. Март 2027
+  // без них законен: требования к нагрудной карточке гида, сезон, вехи планов.
+  const MARCH_2027 = /2027-03-0?1\b|\b0?1[.\/-]03[.\/-]2027\b|(^|[^а-яё])март[аеу]?\s+2027\b|\b03\.2027\b/i;
+  const ABOUT_PAYMENTS = /оплат|платеж|платёж|финанс|выплат|комисси|payments\/launch|PAYMENTS_START|paymentsOpen/i;
+  const secondDateLines = (text: string): number[] => {
+    const lines = text.split('\n');
+    return lines.flatMap((line, i) => {
+      if (!MARCH_2027.test(line)) return [];
+      const near = lines.slice(Math.max(0, i - 1), i + 2).join('\n');
+      return ABOUT_PAYMENTS.test(near) ? [i + 1] : [];
+    });
+  };
+
+  it('сторож второй даты ловит любую запись рядом с оплатой и не трогает законный март', () => {
+    for (const bad of [
+      'Оплаты на платформе стартуют не раньше 1 марта 2027.',
+      'Раздел «Финансы» откроется в марте 2027.',
+      'суммы и выплаты скрыты до 01.03.2027',
+      '// старт оплат\nexport const START = new Date(\'2027-03-01\');',
+      'комиссии нет до марта 2027',
+    ]) expect(secondDateLines(bad), bad).not.toEqual([]);
+    for (const ok of [
+      'С 1 марта 2027 года действуют общие требования к нагрудной карточке гида',
+      'декабрь 2026 — март 2027',
+      'Пусть к 1 марта 2027 перепись каталогов зелёная',
+      'Раздел откроется вместе с оплатами — не раньше апреля 2027.',
+    ]) expect(secondDateLines(ok), ok).toEqual([]);
+  });
+
+  it('второй даты старта оплат нет нигде: код, скрипты, middleware и docs', () => {
+    const files: string[] = ['middleware.ts', 'instrumentation.ts'].filter((f) => existsSync(f));
     const walk = (dir: string) => {
+      if (!existsSync(dir)) return;
       for (const name of readdirSync(dir)) {
+        if (name === 'node_modules' || name.startsWith('.')) continue;
         const p = join(dir, name);
         if (statSync(p).isDirectory()) walk(p);
-        else if (/\.(ts|tsx)$/.test(name)) files.push(p);
+        else if (/\.(ts|tsx|js|jsx|mjs|md)$/.test(name)) files.push(p);
       }
     };
-    for (const dir of ['app', 'lib', 'components']) walk(dir);
-    const hits = files.filter((f) => SECOND_DATE.test(readFileSync(f, 'utf8')));
+    for (const dir of ['app', 'lib', 'components', 'hooks', 'contexts', 'integrations', 'content', 'scripts', 'docs']) walk(dir);
+    expect(files.length).toBeGreaterThan(1000);
+    const hits = files.flatMap((f) => secondDateLines(readFileSync(f, 'utf8')).map((n) => `${f}:${n}`));
     expect(hits).toEqual([]);
   });
 });
