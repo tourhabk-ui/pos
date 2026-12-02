@@ -13,6 +13,11 @@
  *    запись откатывает. Подменная база откат изображает своим кодом, здесь
  *    его делает сервер.
  *
+ * Здесь же — смена пароля из кабинета (lib/auth/password-change): новый
+ * пароль и отзыв остальных сессий тоже одной транзакцией, и откат при отказе
+ * отзыва тоже исполняет сервер. Правило смены вызовом обеих дверей —
+ * tests/unit/password-change-doors.test.ts.
+ *
  * Правило вызовом роутов на подменной базе —
  * tests/unit/mfa-second-factor-guards.test.ts.
  */
@@ -45,6 +50,10 @@ vi.mock('@/lib/auth', () => ({
   verifyAuth: async () => ({ isAuthenticated: true, userId: state.userId, role: 'tourist', email: 'x@example.test' }),
   getTokenFromRequest: () => CURRENT_SESSION,
 }));
+// Смена пароля спрашивает вход через requireAuth: тот же аккаунт сцены.
+vi.mock('@/lib/auth/middleware', () => ({
+  requireAuth: async () => ({ userId: state.userId, role: 'tourist', email: 'x@example.test' }),
+}));
 // Настоящая база; обёртка только даёт вставить чужое действие между чтением
 // состояния и записью — иначе гонку пришлось бы ловить на удачу.
 vi.mock('@/lib/database', async (importOriginal) => {
@@ -53,7 +62,7 @@ vi.mock('@/lib/database', async (importOriginal) => {
     ...real,
     query: async (sql: string, params?: unknown[]) => {
       const out = await real.query(sql, params as never);
-      if (/^\s*SELECT mfa_enabled, mfa_secret, password_hash/i.test(sql) && state.afterRead) {
+      if (/^\s*SELECT (?:mfa_enabled, mfa_secret, password_hash|password_hash FROM users)/i.test(sql) && state.afterRead) {
         const act = state.afterRead;
         state.afterRead = null;
         await act();
@@ -108,6 +117,8 @@ withPg('ключ второго фактора на настоящем PostgreSQ
   let NextRequest: typeof import('next/server').NextRequest;
   let enableRoute: (req: import('next/server').NextRequest) => Promise<Response>;
   let verifyRoute: (req: import('next/server').NextRequest) => Promise<Response>;
+  let changePasswordRoute: (req: import('next/server').NextRequest) => Promise<Response>;
+  let verifyPassword: typeof import('@/lib/auth/password').verifyPassword;
   let crypto: typeof import('@/lib/auth/mfa-crypto');
   let passwordHash = '';
   let seq = 0;
@@ -180,6 +191,8 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     passwordHash = await (await import('@/lib/auth/password')).hashPassword(ACCOUNT_PASSWORD);
     ({ POST: enableRoute } = await import('@/app/api/auth/mfa/enable/route'));
     ({ POST: verifyRoute } = await import('@/app/api/auth/mfa/verify/route'));
+    ({ POST: changePasswordRoute } = await import('@/app/api/auth/change-password/route'));
+    ({ verifyPassword } = await import('@/lib/auth/password'));
   }, 300_000);
 
   afterEach(() => { state.afterRead = null; });
@@ -386,5 +399,83 @@ withPg('ключ второго фактора на настоящем PostgreSQ
     const res = await enable({ secret: SECOND, password: ACCOUNT_PASSWORD });
     expect(res.status).toBe(409);
     expect(await stored(id)).toEqual({ enabled: true, seed: THIRD });
+  });
+
+  describe('смена пароля из кабинета', () => {
+    const NEW_PASSWORD = 'test-new-Pass2';
+    const change = (current: string) => changePasswordRoute(post('/api/auth/change-password', {
+      current_password: current, new_password: NEW_PASSWORD,
+    }));
+    const hashOf = async (id: string): Promise<string> =>
+      (await pool.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [id])).rows[0]!.password_hash;
+
+    it('верный пароль — новый записан, флаг «сменить пароль» снят, остальные сессии отозваны, чужой аккаунт не тронут', async () => {
+      const neighbour = await account(null);
+      await pool.query(
+        `INSERT INTO user_sessions (user_id, token, expires_at) VALUES ($1, $2, NOW() + interval '7 days')`,
+        [neighbour, `neighbour-${neighbour}`],
+      );
+      const id = await account(null);
+      await pool.query(`UPDATE users SET preferences = '{"force_password_change": true, "lang": "ru"}'::jsonb WHERE id = $1`, [id]);
+      await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+      await twoSessions(id);
+
+      const res = await change(ACCOUNT_PASSWORD);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true, sessionsRevoked: 1 });
+      expect(await verifyPassword(NEW_PASSWORD, await hashOf(id))).toBe(true);
+      const prefs = (await pool.query<{ preferences: Record<string, unknown> }>('SELECT preferences FROM users WHERE id = $1', [id])).rows[0]!.preferences;
+      expect(prefs).toEqual({ lang: 'ru' });
+      expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
+      expect(await sessionsOf(neighbour)).toEqual([`neighbour-${neighbour}`]);
+    });
+
+    it('настройки поменялись между чтением и записью — новые ключи целы, снят только флаг «сменить пароль»', async () => {
+      const id = await account(null);
+      await pool.query(`UPDATE users SET preferences = '{"force_password_change": true}'::jsonb WHERE id = $1`, [id]);
+      // Пока шла сверка пароля, аккаунту добавили роль (соседний запрос, админка).
+      state.afterRead = async () => {
+        await pool.query(`UPDATE users SET preferences = preferences || '{"roles": ["tourist", "operator"]}'::jsonb WHERE id = $1`, [id]);
+      };
+      expect((await change(ACCOUNT_PASSWORD)).status).toBe(200);
+      const prefs = (await pool.query<{ preferences: Record<string, unknown> }>('SELECT preferences FROM users WHERE id = $1', [id])).rows[0]!.preferences;
+      expect(prefs).toEqual({ roles: ['tourist', 'operator'] });
+    });
+
+    it('настроек нет (NULL) — смена проходит, настройки становятся пустыми', async () => {
+      const id = await account(null);
+      await pool.query('UPDATE users SET preferences = NULL WHERE id = $1', [id]);
+      expect((await change(ACCOUNT_PASSWORD)).status).toBe(200);
+      const prefs = (await pool.query<{ preferences: unknown }>('SELECT preferences FROM users WHERE id = $1', [id])).rows[0]!.preferences;
+      expect(prefs).toEqual({});
+    });
+
+    it('отзыв остальных сессий упал — пароль прежний, сессии целы; повтор меняет и отзывает', async () => {
+      const id = await account(null);
+      await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+      await twoSessions(id);
+      const before = await hashOf(id);
+
+      const failed = await whileRevocationFails(() => change(ACCOUNT_PASSWORD));
+      expect(failed.status).toBe(500);
+      // Новый пароль при живой чужой сессии — то, чего быть не должно: запись откатилась.
+      expect(await hashOf(id)).toBe(before);
+      expect(await sessionsOf(id)).toHaveLength(2);
+
+      const again = await change(ACCOUNT_PASSWORD);
+      expect(again.status).toBe(200);
+      expect(await verifyPassword(NEW_PASSWORD, await hashOf(id))).toBe(true);
+      expect(await sessionsOf(id)).toEqual([CURRENT_SESSION]);
+    });
+
+    it('неверный пароль — в базе ничего не изменилось', async () => {
+      const id = await account(null);
+      await pool.query('DELETE FROM user_sessions WHERE token = $1', [CURRENT_SESSION]);
+      await twoSessions(id);
+      const before = await hashOf(id);
+      expect((await change('test-wrong-password')).status).toBe(400);
+      expect(await hashOf(id)).toBe(before);
+      expect(await sessionsOf(id)).toHaveLength(2);
+    });
   });
 });
