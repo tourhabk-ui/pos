@@ -262,12 +262,13 @@ export async function claimPendingRequest(token: string, kind: 'request' | 'chan
  * Читает, не меняет: вызывается после того, как забор не нашёл строку.
  */
 async function whyNotClaimed(token: string): Promise<PendingClaim> {
-  const { rows } = await pool.query<{ opened: boolean; early: boolean }>(
-    `SELECT opened_at IS NOT NULL AS opened,
-            opened_at IS NOT NULL AND opened_at > NOW() - ($3::int * INTERVAL '1 second') AS early
+  // Строка жива, а забор её не взял: значит, либо opened_at пуст, либо он моложе
+  // паузы — других условий в заборе для двери заявки нет.
+  const { rows } = await pool.query<{ opened: boolean }>(
+    `SELECT opened_at IS NOT NULL AS opened
        FROM mcp_pending_requests
       WHERE token_hash = $1 AND sent_at IS NULL AND expires_at > NOW() AND tool <> $2`,
-    [hashToken(token), PENDING_CHANGE_TOOL, PENDING_MIN_OPEN_SECONDS],
+    [hashToken(token), PENDING_CHANGE_TOOL],
   );
   const r = rows[0];
   if (!r) return { kind: 'gone' };

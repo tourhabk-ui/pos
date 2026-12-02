@@ -181,6 +181,29 @@ withPg('учёт пути до заявки (#3951)', () => {
     expect(col.rows).toEqual([{ is_nullable: 'YES' }]);
   });
 
+  it('журнал попыток: основание пишется в consent_proof; колонки нет (миграция не выложена или откачена) — запись идёт без неё', async () => {
+    process.env.MCP_HASH_SALT = 'test-salt-funnel-requests';
+    const { checkMcpWrite } = await import('@/lib/mcp/write-guard');
+    await pool.query('TRUNCATE mcp_write_attempts');
+    const call = (phone: string, consentProof?: 'browser' | 'origin') =>
+      checkMcpWrite({ ip: '203.0.113.50', userAgent: 'agent', tool: 'create_lead', phone, consent: true, ...(consentProof ? { consentProof } : {}) });
+    expect((await call('+79990007701', 'browser')).decision).toBe('allow');
+    expect((await call('+79990007702', 'origin')).decision).toBe('allow');
+    expect((await call('+79990007703')).decision).toBe('allow');
+    expect((await pool.query<{ consent_proof: string | null }>('SELECT consent_proof FROM mcp_write_attempts ORDER BY id')).rows.map((r) => r.consent_proof))
+      .toEqual(['browser', 'origin', null]);
+    // Откат миграции 1537 раньше кода: заявка со страницы не получает отказ, попытка записана.
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await pool.query('ALTER TABLE mcp_write_attempts DROP COLUMN IF EXISTS consent_proof');
+    try {
+      expect((await call('+79990007704', 'browser')).decision).toBe('allow');
+      expect((await pool.query('SELECT 1 FROM mcp_write_attempts')).rowCount).toBe(4);
+    } finally {
+      await pool.query('ALTER TABLE mcp_write_attempts ADD COLUMN IF NOT EXISTS consent_proof VARCHAR(16)');
+      errSpy.mockRestore();
+    }
+  });
+
   it('сводка суток и воронка окна: виды, свои отдельно, бронь из запроса мест не дважды', async () => {
     await pool.query('TRUNCATE funnel_events');
     // 22.10 23:00 по Камчатке. Сегодня — с 21.10 12:00 UTC.

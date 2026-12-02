@@ -98,10 +98,12 @@ export function ConfirmClient() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, pd_consent: consent }),
       });
-      const j = await r.json().catch(() => null) as { success?: boolean; error?: string; data?: { created?: boolean; text?: string } } | null;
+      const j = await r.json().catch(() => null) as { success?: boolean; error?: string; reason?: string; data?: { created?: boolean; text?: string } } | null;
       if (r.ok && j?.success && j.data?.text) setResult({ ok: j.data.created === true, text: j.data.text });
       else if (r.status === 503) setSendError(j?.error ?? 'Не удалось отправить заявку — она ещё ждёт. Нажмите «Отправить» через минуту.');
-      else if (r.status === 425 || r.status === 409) setSendError(j?.error ?? 'Заявка ещё не отправлена. Подождите пару секунд и нажмите «Отправить» ещё раз.');
+      // Повторяемы только «рано» и «не открывали» — по признаку reason, не по коду: 409 отдаёт и plan_changed
+      // (заявка уже забрана, повтор — ложное «ссылка недействительна»), он остаётся итогом.
+      else if ((r.status === 425 || r.status === 409) && (j?.reason === 'too_early' || j?.reason === 'not_opened')) setSendError(j?.error ?? 'Заявка ещё не отправлена. Подождите пару секунд и нажмите «Отправить» ещё раз.');
       else setResult({ ok: false, text: j?.error ?? 'Не удалось отправить заявку, попробуйте через минуту.' });
     } catch {
       setSendError('Нет связи с Ведаром — заявка не отправлена. Проверьте интернет и нажмите ещё раз.');

@@ -52,11 +52,13 @@ export async function POST(req: NextRequest) {
   if (out.kind === 'failed') return NextResponse.json({ success: false, error: PENDING_FAILED_TEXT }, { status: 503 });
   if (out.kind === 'gone') return NextResponse.json({ success: false, error: PENDING_GONE_TEXT }, { status: 410 });
   // Рано (PR-1 разведки PT 02.12): 425 — заявка цела, повтор через пару секунд
-  // сработает; 409 — страницу не открывали, нужна ссылка заново.
+  // сработает; 409 — страницу не открывали, нужна ссылка заново. Причина — в
+  // `reason`: страница повторяет только по ней, а не по коду (409 отдаёт и
+  // plan_changed ниже — там заявка уже забрана, повтор дал бы ложное «410»).
   if (out.kind === 'not_ready') {
     return out.reason === 'too_early'
-      ? NextResponse.json({ success: false, error: PENDING_TOO_EARLY_TEXT }, { status: 425 })
-      : NextResponse.json({ success: false, error: PENDING_NOT_OPENED_TEXT }, { status: 409 });
+      ? NextResponse.json({ success: false, error: PENDING_TOO_EARLY_TEXT, reason: 'too_early' }, { status: 425 })
+      : NextResponse.json({ success: false, error: PENDING_NOT_OPENED_TEXT, reason: 'not_opened' }, { status: 409 });
   }
   if (out.kind === 'plan_changed') return NextResponse.json({ success: false, error: PENDING_PLAN_CHANGED_TEXT }, { status: 409 });
   if (out.kind === 'retry') return NextResponse.json({ success: false, error: out.text }, { status: 503 });

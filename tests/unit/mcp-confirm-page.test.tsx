@@ -23,7 +23,7 @@ vi.mock('@/app/api/mcp/route', () => ({
 }));
 
 import { createPendingRequest, readPendingRequest, claimPendingRequest, maskedPhone, confirmPageUrl, fromVedarPage, consentProof, PENDING_MIN_OPEN_SECONDS } from '@/lib/mcp/pending-request';
-import { sendPendingRequest, consentPurposesForTool } from '@/lib/mcp/pending-confirm';
+import { sendPendingRequest, consentPurposesForTool, PENDING_PLAN_CHANGED_TEXT } from '@/lib/mcp/pending-confirm';
 import { POST as readRoute } from '@/app/api/requests/pending/route';
 import { POST as sendRoute } from '@/app/api/requests/pending/send/route';
 import { ConfirmClient, expiresAtLabel } from '@/app/confirm/_ConfirmClient';
@@ -89,9 +89,9 @@ describe('хранилище отложенных заявок', () => {
   });
 
   it('не забрана: не открывали — not_opened, открыли только что — too_early; ничего не стёрто', async () => {
-    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened: false, early: false }] });
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened: false }] });
     expect(await claimPendingRequest(TOKEN)).toEqual({ kind: 'not_ready', reason: 'not_opened' });
-    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened: true, early: true }] });
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened: true }] });
     expect(await claimPendingRequest(TOKEN)).toEqual({ kind: 'not_ready', reason: 'too_early' });
     // Вторая выборка только читает.
     expect(h.query.mock.calls.every((c) => !/UPDATE|DELETE/.test(String(c[0])) || /WITH old AS/.test(String(c[0])))).toBe(true);
@@ -272,27 +272,39 @@ describe('роуты страницы', () => {
 });
 
 describe('отправка раньше времени (PR-1 разведки PT 02.12, дыра 1)', () => {
-  const notReady = (opened: boolean, early: boolean) =>
-    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened, early }] });
+  const notReady = (opened: boolean) =>
+    h.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ opened }] });
 
   it('страницу открыли только что — 425, исполнитель не вызван, текст зовёт подождать', async () => {
-    notReady(true, true);
+    notReady(true);
     const res = await sendRoute(post({ token: TOKEN, pd_consent: true }));
     expect(res.status).toBe(425);
-    expect((await res.json()).error).toMatch(/подождите 3 секунды/);
+    const j425 = await res.json();
+    expect(j425.error).toMatch(/подождите 3 секунды/);
+    expect(j425.reason).toBe('too_early');
     expect(h.runPublicTool).not.toHaveBeenCalled();
   });
 
   it('страницу не открывали — 409, исполнитель не вызван, текст зовёт открыть ссылку заново', async () => {
-    notReady(false, false);
+    notReady(false);
     const res = await sendRoute(post({ token: TOKEN, pd_consent: true }));
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/Откройте ссылку/);
+    const j409 = await res.json();
+    expect(j409.error).toMatch(/Откройте ссылку/);
+    expect(j409.reason).toBe('not_opened');
     expect(h.runPublicTool).not.toHaveBeenCalled();
   });
 
+  it('plan_changed — тоже 409, но без reason: заявка уже забрана, это не «рано»', async () => {
+    h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_booking_request', args: { tour: '36', plan_id: 'p-1' }, plan_revision: 'r1', via: 'mcp' }] });
+    h.planRevisionOf.mockResolvedValue('r2');
+    const res = await sendRoute(post({ token: TOKEN, pd_consent: true }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).reason).toBeUndefined();
+  });
+
   it('рано — заявка не отпускается и не стирается: ни одного UPDATE/DELETE помимо отказавшего забора', async () => {
-    notReady(true, true);
+    notReady(true);
     await sendRoute(post({ token: TOKEN, pd_consent: true }));
     const writes = h.query.mock.calls.filter((c) => /UPDATE mcp_pending_requests|DELETE FROM mcp_pending_requests/.test(String(c[0])));
     expect(writes).toHaveLength(1);
@@ -300,7 +312,7 @@ describe('отправка раньше времени (PR-1 разведки PT
   });
 
   it('исход not_ready не доходит до записи: sendPendingRequest возвращает причину', async () => {
-    notReady(true, true);
+    notReady(true);
     expect(await sendPendingRequest(TOKEN, { ip: '10.1.1.1', consentIp: '10.1.1.1', userAgent: '', proof: 'browser' }))
       .toEqual({ kind: 'not_ready', reason: 'too_early' });
     expect(h.runPublicTool).not.toHaveBeenCalled();
@@ -380,8 +392,8 @@ describe('страница /confirm', () => {
   it('«рано» (425) и «не открывали» (409) — не итог: форма остаётся, повторить можно', async () => {
     window.location.hash = `#${TOKEN}`;
     const answers = [
-      new Response(JSON.stringify({ success: false, error: 'Заявка ещё не отправлена: страница открылась только что.' }), { status: 425 }),
-      new Response(JSON.stringify({ success: false, error: 'Откройте ссылку из сообщения помощника заново' }), { status: 409 }),
+      new Response(JSON.stringify({ success: false, error: 'Заявка ещё не отправлена: страница открылась только что.', reason: 'too_early' }), { status: 425 }),
+      new Response(JSON.stringify({ success: false, error: 'Откройте ссылку из сообщения помощника заново', reason: 'not_opened' }), { status: 409 }),
       new Response(JSON.stringify({ success: true, data: { created: true, text: 'Заявка создана.' } })),
     ];
     const fetchMock = vi.fn(async (url: string) => {
@@ -402,6 +414,27 @@ describe('страница /confirm', () => {
     expect(screen.queryByText('Заявка не отправлена')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Отправить/ }));
     await waitFor(() => expect(screen.getByText('Заявка отправлена')).toBeTruthy());
+    vi.unstubAllGlobals();
+  });
+
+  it('409 plan_changed (без reason) — окончательный итог, а не повторяемая ошибка', async () => {
+    window.location.hash = `#${TOKEN}`;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/requests/pending') {
+        return new Response(JSON.stringify({ success: true, data: { state: 'pending', draft: 'Черновик', name: 'Тест', phone: '+7 *** ***-45-67', consent_purposes: ['operator'], expires_at: new Date().toISOString() } }));
+      }
+      return new Response(JSON.stringify({ success: false, error: PENDING_PLAN_CHANGED_TEXT }), { status: 409 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ConfirmClient />);
+    await screen.findByText('Черновик');
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Отправить/ }));
+    await screen.findByText('Заявка не отправлена');
+    expect(screen.getByText(/План поездки изменился/)).toBeTruthy();
+    // Повтора нет: форма ушла, кнопки «Отправить» больше нет, второго запроса не было.
+    expect(screen.queryByRole('button', { name: /Отправить/ })).toBeNull();
+    expect(fetchMock.mock.calls.filter((c) => c[0] === '/api/requests/pending/send')).toHaveLength(1);
     vi.unstubAllGlobals();
   });
 

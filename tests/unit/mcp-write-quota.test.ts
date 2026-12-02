@@ -95,20 +95,60 @@ describe('пороги владельца', () => {
 });
 
 describe('основание «отправил человек» — в журнале попыток (PR-1 разведки PT 02.12)', () => {
-  it('сила доказательства — шестым параметром записи; без неё — NULL; ПД в записи нет', async () => {
+  it('сила доказательства — шестым параметром записи; без неё колонка не трогается; ПД в записи нет', async () => {
     stubCounts(0, 0, 0);
     await checkMcpWrite({ ...base, consentProof: 'origin' });
     expect(lastAttempt()[5]).toBe('origin');
     stubCounts(0, 0, 0);
     await checkMcpWrite({ ...base, consentProof: 'browser' });
     expect(lastAttempt()[5]).toBe('browser');
+    // Прямой вызов и чат: прежний INSERT на пять параметров, без consent_proof.
     stubCounts(0, 0, 0);
     await checkMcpWrite(base);
-    expect(lastAttempt()[5]).toBeNull();
-    expect(lastAttempt()).toHaveLength(6);
+    expect(lastAttempt()).toHaveLength(5);
+    const plainSql = poolQueryMock.mock.calls.filter(([sql]) => /INSERT INTO mcp_write_attempts/.test(String(sql))).at(-1)![0] as string;
+    expect(plainSql).not.toContain('consent_proof');
     // Первые пять — как были: ключ клиента, инструмент, отпечаток телефона, исход, отпечаток предмета.
     expect(lastAttempt()[1]).toBe('create_lead');
     expect(JSON.stringify(lastAttempt())).not.toContain('9001112233');
+  });
+
+  it('колонки consent_proof ещё нет (42703): запись повторяется без неё, заявке не отказано', async () => {
+    const sqls: string[] = [];
+    poolQueryMock.mockImplementation((sql: string) => {
+      sqls.push(sql);
+      if (!txNoise(sql) && /COUNT\(\*\)/.test(sql)) return Promise.resolve({ rows: [{ a: '0', b: '0', c: '0', d: '0', e: '0' }] });
+      if (/INSERT INTO mcp_write_attempts[^)]*consent_proof/.test(sql)) return Promise.reject(Object.assign(new Error('column "consent_proof" does not exist'), { code: '42703' }));
+      if (/INSERT INTO mcp_write_attempts/.test(sql)) return Promise.resolve({ rows: [{ id: '43' }] });
+      return Promise.resolve({ rows: [] });
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const v = await checkMcpWrite({ ...base, consentProof: 'browser' });
+    expect(v.decision).toBe('allow');
+    // Порядок: SAVEPOINT → INSERT с колонкой (упал) → ROLLBACK TO SAVEPOINT → INSERT без неё → COMMIT.
+    const at = (re: RegExp) => sqls.findIndex((q) => re.test(q));
+    expect(at(/^SAVEPOINT/)).toBeGreaterThan(-1);
+    expect(at(/^SAVEPOINT/)).toBeLessThan(at(/consent_proof/));
+    expect(at(/consent_proof/)).toBeLessThan(at(/^ROLLBACK TO SAVEPOINT/));
+    expect(at(/^ROLLBACK TO SAVEPOINT/)).toBeLessThan(sqls.findIndex((q) => /INSERT INTO mcp_write_attempts/.test(q) && !/consent_proof/.test(q)));
+    expect(sqls.at(-1) === 'COMMIT' || sqls.includes('COMMIT')).toBe(true);
+    // Полный откат транзакции не нужен и не выполнялся.
+    expect(sqls.filter((q) => q.trim() === 'ROLLBACK')).toHaveLength(0);
+    errSpy.mockRestore();
+  });
+
+  it('другая ошибка записи с колонкой — по-прежнему «не смог проверить», без повтора', async () => {
+    const inserts: string[] = [];
+    poolQueryMock.mockImplementation((sql: string) => {
+      if (!txNoise(sql) && /COUNT\(\*\)/.test(sql)) return Promise.resolve({ rows: [{ a: '0', b: '0', c: '0', d: '0', e: '0' }] });
+      if (/INSERT INTO mcp_write_attempts/.test(sql)) { inserts.push(sql); return Promise.reject(Object.assign(new Error('boom'), { code: '08006' })); }
+      return Promise.resolve({ rows: [] });
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const v = await checkMcpWrite({ ...base, consentProof: 'origin' });
+    expect(v.decision).toBe('unknown');
+    expect(inserts).toHaveLength(1);
+    errSpy.mockRestore();
   });
 
   it('миграция 1537: необязательная колонка, идемпотентна, откат назван, ПД не заводит', () => {
