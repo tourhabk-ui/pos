@@ -32,9 +32,19 @@ import {
 } from '@/lib/preparation/types';
 import { loadPreparationPlan, savePreparationPlan } from '@/lib/preparation/storage';
 import { loadFieldPack, verifyFieldPack, type PackAssetState } from '@/lib/offline/field-pack';
-import { buildBriefingSnapshot, returnInputToIso } from '@/lib/preparation/briefing';
-import { passportGradeLabel, type RoutePassport } from '@/lib/routes/passport';
+import { buildShareRequest } from '@/lib/preparation/briefing-request';
+import type { RoutePassport } from '@/lib/routes/passport';
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
+
+/** Положить текст в буфер обмена. false — буфер недоступен: ссылка остаётся на экране, её копируют руками. */
+async function toClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Тонкие изолинии подложки — рельеф кодом, без внешних картинок. */
 function TopoBackground() {
@@ -200,30 +210,20 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
     try {
       // Время возврата — момент. Поле ввода отдаёт его без пояса, и читается
       // оно как камчатское, а не по поясу устройства: поход идёт на Камчатке,
-      // и подпись у поля говорит это человеку (lib/preparation/briefing).
-      const returnIso = returnInputToIso(returnBy);
-      const snapshot = buildBriefingSnapshot({
-        routeTitle: title ?? 'Маршрут',
-        routeVersion: passport?.version ?? 1,
-        routeGrade: passportGradeLabel(passport?.grade ?? 'unknown'),
-        waypointsCount: passport?.waypointsCount ?? 0,
-        departureAt: null,
-        returnBy: returnIso,
-        answers,
-        packStates,
-        domains,
+      // и подпись у поля говорит это человеку (lib/preparation/briefing-request).
+      const request = buildShareRequest({
+        routeId, title, passport, returnInput: returnBy, answers, packStates, domains,
         openActionTitles: actions.map(a => a.title),
       });
+      if (!request.ok) {
+        // Время вводили, а оно не разобралось: ссылку без него молча не создаём.
+        setShareError(request.error);
+        return;
+      }
       const res = await fetch('/api/preparation/share', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          routeId,
-          routeVersion: passport?.version ?? 1,
-          returnBy: returnIso,
-          answers,
-          snapshot,
-        }),
+        body: JSON.stringify(request.body),
       });
       const json = await res.json() as { success?: boolean; data?: { path: string; expiresAt: string }; error?: string };
       if (!res.ok || !json.success || !json.data) {
@@ -238,13 +238,19 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
         persist(answers, next);
         return next;
       });
-      try { await navigator.clipboard.writeText(url); setCopied(true); } catch { /* без буфера — ссылка на экране */ }
+      // Буфер может и не сработать (нет разрешения, жест уже истёк): ссылка в
+      // любом случае остаётся на экране отдельным блоком с кнопкой копирования.
+      setCopied(await toClipboard(url));
     } catch {
       setShareError('Нет связи — ссылку можно создать позже, пока есть интернет');
     } finally {
       setSharing(false);
     }
   }, [sharing, title, passport, returnBy, answers, packStates, domains, actions, routeId, persist]);
+
+  const copyShareUrl = useCallback(async () => {
+    if (shareUrl) setCopied(await toClipboard(shareUrl));
+  }, [shareUrl]);
 
   const metaLine = [
     answers.duration ? DURATION_LABEL[answers.duration] : null,
@@ -403,14 +409,6 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
                           border: '1px solid rgba(255,255,255,0.15)',
                           color: '#F0F6FC',
                         }} />
-                      {shareUrl && (
-                        <div className="mt-2 p-2.5 rounded-lg" style={{ background: 'rgba(255,255,255,0.06)' }}>
-                          <p className="text-[11px] mb-1" style={{ color: 'var(--success)' }}>
-                            {copied ? 'Ссылка скопирована — отправьте её контакту' : 'Ссылка готова — отправьте её контакту'}
-                          </p>
-                          <p className="text-[11px] break-all" style={{ color: 'rgba(240,246,252,0.75)' }}>{shareUrl}</p>
-                        </div>
-                      )}
                       {shareError && (
                         <p className="text-[11px] mt-1.5" style={{ color: 'var(--danger)' }}>{shareError}</p>
                       )}
@@ -426,6 +424,26 @@ export default function PrepareClient({ routeId }: { routeId: string }) {
               ))}
             </div>
           </>
+        )}
+
+        {/* Ссылка на брифинг — своим блоком, а не внутри карточки действия.
+            Создана ссылка — пункт уходит в «Уже готово», и карточка действия
+            исчезает; ссылка, стоявшая в ней, исчезала вместе с ней. Человек
+            не видел её вовсе, а при несработавшем буфере обмена оставался и
+            без ссылки, и с отметкой «готово» (02.12). */}
+        {shareUrl && (
+          <div className="fx-glass rounded-2xl p-4 mb-6" role="status"
+            style={{ borderColor: 'color-mix(in srgb, var(--success) 35%, transparent)' }}>
+            <p className="text-sm font-semibold" style={{ color: 'var(--success)' }}>
+              {copied ? 'Ссылка скопирована — отправьте её контакту' : 'Ссылка готова — отправьте её контакту'}
+            </p>
+            <p className="text-xs break-all mt-1.5" style={{ color: 'var(--glass-fg-muted)' }}>{shareUrl}</p>
+            <button onClick={() => void copyShareUrl()}
+              className="text-xs font-bold px-3.5 py-2 rounded-lg mt-3"
+              style={{ color: 'var(--success)', border: '1px solid var(--success)' }}>
+              Скопировать ссылку
+            </button>
+          </div>
         )}
 
         {/* Уже готово — лёгкое стекло с зелёной кромкой */}

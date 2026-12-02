@@ -30,7 +30,7 @@ import { z } from 'zod';
 import { PASSPORT_GRADES, passportGradeLabel } from '@/lib/routes/passport';
 import { possibleItemTitles } from './engine';
 import { PREP_DOMAINS, type PrepAnswers } from './types';
-import { briefingInstant, type BriefingSnapshot } from './briefing';
+import { briefingIso, type BriefingSnapshot } from './briefing';
 
 const GRADE_LABELS: ReadonlySet<string> = new Set(PASSPORT_GRADES.map(passportGradeLabel));
 
@@ -74,7 +74,8 @@ export function composeBriefingSnapshot(
       routeGrade: GRADE_LABELS.has(device.routeGrade) ? device.routeGrade : passportGradeLabel('unknown'),
       waypointsCount: device.waypointsCount,
       departureAt: trip.departureAt,
-      returnBy: trip.returnBy,
+      // Момент в одном виде: строка, которую прислали, в снимок не идёт.
+      returnBy: briefingIso(trip.returnBy),
       duration: trip.answers.duration ?? null,
       party: trip.answers.party ?? null,
       packReadiness: device.packReadiness,
@@ -105,14 +106,16 @@ const StoredDeviceSchema = z.object({
   returnBy: z.string().nullable().optional(),
 });
 
-/** Снимок из базы → факты устройства и время возврата; null — снимок не той формы. */
+/**
+ * Снимок из базы → факты устройства и время возврата как записано; null —
+ * снимок не той формы. К моменту время приводит сборщик: старое время без
+ * пояса он читает как камчатское, нечитаемое превращает в «не указано».
+ */
 export function readStoredSnapshot(stored: unknown): { device: DeviceBriefingFacts; returnBy: string | null } | null {
   const parsed = StoredDeviceSchema.safeParse(stored);
   if (!parsed.success) return null;
   const { returnBy, ...device } = parsed.data;
-  // Время возврата — момент: старое время без пояса читается как камчатское.
-  const ts = briefingInstant(returnBy ?? null);
-  return { device, returnBy: ts === null ? null : new Date(ts).toISOString() };
+  return { device, returnBy: returnBy ?? null };
 }
 
 const DURATIONS = ['under_4h', 'day', 'overnight', 'multi_day'] as const;

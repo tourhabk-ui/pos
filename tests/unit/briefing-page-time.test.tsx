@@ -13,7 +13,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, cleanup, screen, waitFor } from '@testing-library/react';
+import { render, cleanup, screen, waitFor, act } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -23,7 +23,8 @@ vi.mock('@/components/shared/EmergencyAction', () => ({
 
 import BriefingClient from '@/app/briefing/[token]/_BriefingClient';
 import {
-  briefingExpiry, briefingInstant, formatBriefingMoment, overdueGuidance, returnInputToIso,
+  briefingExpiry, briefingInstant, briefingIso, dispatcherFacts, formatBriefingMoment, msUntilOverdue,
+  overdueGuidance, returnInputToIso,
 } from '@/lib/preparation/briefing';
 
 /** 18:00 14 сентября по Камчатке (UTC+12) — это 06:00 UTC. */
@@ -61,6 +62,10 @@ describe('момент из поля времени', () => {
     for (const bad of [null, undefined, '', 'вчера', '2026-09-14T25:00', 'Срочно позвоните']) {
       expect(briefingInstant(bad), String(bad)).toBeNull();
     }
+    // Дата без времени и вольные записи, которые разборщик дат принял бы сам, — не момент.
+    for (const loose of ['2026-09-14', '2026', '14 Sep 2026 18:00', 'September 14, 2026', '2026-09-14 18:00', '1789365600000']) {
+      expect(briefingInstant(loose), loose).toBeNull();
+    }
   });
 
   it('ввод экрана подготовки уходит на сервер моментом по Камчатке, а не по поясу устройства', () => {
@@ -70,6 +75,15 @@ describe('момент из поля времени', () => {
     expect(returnInputToIso('2026-09-14T18:00')).toBe('2026-09-14T06:00:00.000Z');
     expect(returnInputToIso('')).toBeNull();
     expect(returnInputToIso('   ')).toBeNull();
+  });
+
+  it('момент в одном виде: длинная, старая и чужая форма записи дают одну короткую строку', () => {
+    const fat = `2026-09-14T06:00:00.${'0'.repeat(30_000)}Z`;
+    for (const given of [fat, '2026-09-14T18:00', '2026-09-14T09:00:00+03:00']) {
+      expect(briefingIso(given), given.slice(0, 40)).toBe('2026-09-14T06:00:00.000Z');
+    }
+    expect(briefingIso('не время')).toBeNull();
+    expect(briefingIso(null)).toBeNull();
   });
 
   it('число на странице — по Камчатке, в каком бы поясе ни смотрели', () => {
@@ -106,6 +120,27 @@ describe('«время возврата прошло» — по моменту, 
     expect(overdueGuidance('2026-09-14T06:00:00.000Z', RETURN_UTC - 60_000)).toBeNull();
     expect(overdueGuidance(null, RETURN_UTC)).toBeNull();
     expect(overdueGuidance('не время', RETURN_UTC)).toBeNull();
+  });
+
+  it('совет диспетчеру называет только то, что на странице есть', () => {
+    expect(dispatcherFacts({ departureAt: null, returnBy: '2026-09-14T06:00:00.000Z' })).toBe('название маршрута и время планового возврата');
+    expect(dispatcherFacts({ departureAt: '2026-09-14', returnBy: '2026-09-14T06:00:00.000Z' })).toBe('название маршрута, дату выхода и время планового возврата');
+    expect(dispatcherFacts({ departureAt: '2026-09-14', returnBy: null })).toBe('название маршрута и дату выхода');
+    expect(dispatcherFacts({ departureAt: null, returnBy: null })).toBe('название маршрута');
+    expect(dispatcherFacts({ departureAt: null, returnBy: 'не время' })).toBe('название маршрута');
+    // Подсказка о просрочке без даты выхода её и не обещает.
+    expect(overdueGuidance('2026-09-14T06:00:00.000Z', RETURN_UTC + 60_000)).not.toContain('дату выхода');
+    expect(overdueGuidance('2026-09-14T06:00:00.000Z', RETURN_UTC + 60_000, '2026-09-14')).toContain('дату выхода');
+  });
+
+  it('когда перечитать часы открытой страницы: к моменту возврата; времени нет или оно прошло — ждать нечего', () => {
+    expect(msUntilOverdue('2026-09-14T06:00:00.000Z', RETURN_UTC - HOUR)).toBe(HOUR + 1000);
+    expect(msUntilOverdue('2026-09-14T18:00', RETURN_UTC - HOUR)).toBe(HOUR + 1000);
+    expect(msUntilOverdue('2026-09-14T06:00:00.000Z', RETURN_UTC + 1)).toBeNull();
+    expect(msUntilOverdue(null, RETURN_UTC)).toBeNull();
+    expect(msUntilOverdue('не время', RETURN_UTC)).toBeNull();
+    // Дальний срок перечитывается по частям: таймер браузера дольше 2^31 мс не держит.
+    expect(msUntilOverdue('2027-09-14T06:00:00.000Z', RETURN_UTC)).toBe(2_000_000_000);
   });
 
   it('срок ссылки считается от того же момента: двое суток после возврата по Камчатке', () => {
@@ -170,6 +205,11 @@ describe('страница брифинга', () => {
     const text = await open();
     expect(text).toContain('Время возврата прошло');
     expect(text).toContain('112');
+    // Дата выхода на странице есть — подсказка называет и её.
+    expect(text).toContain('передайте название маршрута, дату выхода и время планового возврата с этой страницы');
+    cleanup();
+    serve({ ...SNAPSHOT, departureAt: null });
+    expect(await open()).toContain('передайте название маршрута и время планового возврата с этой страницы');
   });
 
   it('ссылка старой формы (время без пояса): то же число и та же подсказка — время читается как камчатское', async () => {
@@ -187,6 +227,53 @@ describe('страница брифинга', () => {
     expect(await open()).toContain('выход 14 сентября');
   });
 
+  it('вкладку открыли заранее и оставили: когда время возврата проходит, подсказка загорается сама, без обновления страницы', async () => {
+    zone('Europe/Moscow');
+    vi.useRealTimers();
+    // Таймер страницы подменён, поэтому страница открывается без waitFor:
+    // он сам ждёт на setTimeout и с подменённым таймером не вернулся бы.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date(RETURN_UTC - 10 * 60_000));
+    serve();
+    render(<BriefingClient token="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" />);
+    for (let i = 0; i < 200 && !document.querySelector('h1'); i++) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(document.querySelector('h1')?.textContent).toBe('Авачинский перевал');
+    expect(document.body.textContent).not.toContain('Время возврата прошло');
+    // Девять минут — ещё рано.
+    await act(async () => { vi.advanceTimersByTime(9 * 60_000); });
+    expect(document.body.textContent).not.toContain('Время возврата прошло');
+    // Время возврата прошло — страница перечитала часы сама.
+    await act(async () => { vi.advanceTimersByTime(61_000 + 1000); });
+    expect(document.body.textContent).toContain('Время возврата прошло');
+    expect(document.body.textContent).toContain('112');
+  });
+
+  it('к вкладке вернулись после времени возврата — подсказка появляется, даже если таймер браузер придержал', async () => {
+    zone('Europe/Moscow');
+    serve();
+    expect(await open()).not.toContain('Время возврата прошло');
+    // Часы ушли вперёд, а таймер фоновой вкладки не сработал.
+    vi.setSystemTime(new Date(RETURN_UTC + 30 * 60_000));
+    expect(document.body.textContent).not.toContain('Время возврата прошло');
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(document.body.textContent).toContain('Время возврата прошло');
+  });
+
+  it('совет у кнопки 112 не посылает за датой выхода, которой на странице нет', async () => {
+    zone('Europe/Moscow');
+    serve({ ...SNAPSHOT, departureAt: null });
+    const without = await open();
+    expect(without).toContain('Сообщите диспетчеру название маршрута и время планового возврата с этой страницы.');
+    expect(without).not.toContain('выход 14 сентября');
+    cleanup();
+    serve();
+    const withDate = await open();
+    expect(withDate).toContain('выход 14 сентября');
+    expect(withDate).toContain('Сообщите диспетчеру название маршрута, дату выхода и время планового возврата с этой страницы.');
+  });
+
   it('времени возврата нет — страница так и говорит и числа не выдумывает', async () => {
     zone('Europe/Moscow');
     serve({ ...SNAPSHOT, returnBy: null });
@@ -194,5 +281,6 @@ describe('страница брифинга', () => {
     expect(text).toContain('Время возврата не указано — уточните у участника');
     expect(text).not.toContain('вашего устройства');
     expect(text).not.toContain('Время возврата прошло');
+    expect(text).not.toContain('время планового возврата');
   });
 });

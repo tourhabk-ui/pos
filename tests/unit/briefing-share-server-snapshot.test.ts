@@ -20,6 +20,8 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: mocks.poolQuery } }));
 import { POST } from '@/app/api/preparation/share/route';
 import { GET } from '@/app/api/preparation/share/[token]/route';
 import { composeBriefingSnapshot, planAnswers, readStoredSnapshot } from '@/lib/preparation/briefing-compose';
+import { RETURN_TIME_UNREADABLE_TEXT, buildShareRequest } from '@/lib/preparation/briefing-request';
+import { summarizeDomains } from '@/lib/preparation/engine';
 import { buildPreparationItems, nextActions, possibleItemTitles } from '@/lib/preparation/engine';
 import { PASSPORT_GRADES, passportGradeLabel, type RoutePassport } from '@/lib/routes/passport';
 import type { PrepAnswers } from '@/lib/preparation/types';
@@ -43,7 +45,12 @@ function post(raw: string, headers: Record<string, string> = {}): NextRequest {
   });
 }
 
-/** Что шлёт экран подготовки: полный снимок прежней формы. */
+/**
+ * Что шлёт экран подготовки прежней версии: полный снимок. Телефон в примере
+ * стоит на московском времени: человек ввёл 09:00, в проверенное поле ушёл
+ * момент (06:00 UTC), а в снимок — ввод как есть, без пояса. Эти два времени
+ * нарочно разные моменты: сервер обязан взять проверенное поле.
+ */
 function clientBody(over: { snapshot?: Record<string, unknown> } & Record<string, unknown> = {}) {
   const { snapshot, ...rest } = over;
   return {
@@ -57,7 +64,7 @@ function clientBody(over: { snapshot?: Record<string, unknown> } & Record<string
       routeGrade: 'Трек',
       waypointsCount: 7,
       departureAt: null,
-      returnBy: '2026-09-14T18:00',
+      returnBy: '2026-09-14T09:00',
       duration: 'day',
       party: 'group',
       packReadiness: 'ready',
@@ -216,6 +223,15 @@ describe('сборщик снимка', () => {
     expect(composeBriefingSnapshot({ ...device, preparedDomains: 6, totalDomains: 4 }, route, trip, NOW).snapshot.preparedDomains).toBe(4);
   });
 
+  it('время возврата идёт в снимок в одном виде: какой бы строкой момент ни пришёл, записана короткая', () => {
+    const fat = `2026-09-14T06:00:00.${'0'.repeat(30_000)}Z`;
+    for (const given of [fat, '2026-09-14T18:00', '2026-09-14T09:00:00+03:00', '2026-09-14T06:00:00Z']) {
+      expect(composeBriefingSnapshot(device, route, { ...trip, returnBy: given }, NOW).snapshot.returnBy, given.slice(0, 40))
+        .toBe('2026-09-14T06:00:00.000Z');
+    }
+    expect(composeBriefingSnapshot(device, route, { ...trip, returnBy: 'не время' }, NOW).snapshot.returnBy).toBeNull();
+  });
+
   it('длительность и состав не указаны — null, а не выдуманное значение', () => {
     const { snapshot } = composeBriefingSnapshot(device, route, { ...trip, answers: {}, returnBy: null, departureAt: null }, NOW);
     expect(snapshot.duration).toBeNull();
@@ -284,6 +300,18 @@ describe('POST /api/preparation/share — снимок собирает серв
     expect((await share(clientBody({ snapshot: { openActions: Array.from({ length: 21 }, () => 'План по воде') } }))).status).toBe(400);
     expect(db.stored).toHaveLength(0);
     expect(mocks.poolQuery).not.toHaveBeenCalled();
+  });
+
+  it('время возврата с дробной частью в тысячи знаков — 400; допустимой длины — записано коротким', async () => {
+    const db = database();
+    // Форма времени допускает дробную часть секунды любой длины: без предела
+    // такая строка легла бы в базу целиком.
+    const fat = `2026-09-14T06:00:00.${'0'.repeat(20_000)}Z`;
+    expect((await share(clientBody({ returnBy: fat }))).status).toBe(400);
+    expect(db.stored).toHaveLength(0);
+    expect((await share(clientBody({ returnBy: '2026-09-14T06:00:00.000000000000000Z' }))).status).toBe(200);
+    expect(db.stored[0]!.returnBy).toBe('2026-09-14T06:00:00.000Z');
+    expect(JSON.stringify(db.stored[0]).length).toBeLessThan(1000);
   });
 
   it('тело больше предела не читается вовсе: 413 — и по заголовку длины, и без него', async () => {
@@ -453,5 +481,63 @@ describe('чтение записанного снимка и записи пл�
     expect(planAnswers('overnight', 'guided')).toEqual({ duration: 'overnight', party: 'guided' });
     expect(planAnswers(null, null)).toEqual({ duration: undefined, party: undefined });
     expect(planAnswers('constructor', 'toString')).toEqual({ duration: undefined, party: undefined });
+  });
+});
+
+describe('запрос экрана подготовки — тот, который принимает сервер', () => {
+  const ORIGINAL_TZ = process.env.TZ;
+  afterEach(() => {
+    if (ORIGINAL_TZ === undefined) delete process.env.TZ; else process.env.TZ = ORIGINAL_TZ;
+  });
+
+  const passport: RoutePassport = {
+    grade: 'surveyed', source: 'gpx', version: 3, waypointsCount: 7, verifiedAt: null, updatedAt: null,
+    access: { mchsRequired: true, mchsPhone: null, parkName: PARK, parkApprovalUrl: null }, officialPassportUrl: null,
+  };
+
+  /** То, что экран собирает сам: пункты движка, домены и «нужно решить до выхода». */
+  function screen(returnInput: string, answers: PrepAnswers = { duration: 'overnight', party: 'group' }) {
+    const items = buildPreparationItems({ passport, packStates: null, answers, conditionsAgeMs: null, userStates: {}, routeId: ROUTE_ID });
+    return buildShareRequest({
+      routeId: ROUTE_ID, title: DB_TITLE, passport, returnInput, answers, packStates: null,
+      domains: summarizeDomains(items), openActionTitles: nextActions(items).map((item) => item.title),
+    });
+  }
+
+  it('сервер принимает запрос экрана целиком; время, введённое без пояса, записано моментом по Камчатке — в каком бы поясе ни стоял телефон', async () => {
+    for (const tz of ['Europe/Moscow', 'Asia/Kamchatka', 'UTC']) {
+      process.env.TZ = tz;
+      const db = database();
+      const request = screen('2026-09-14T18:00');
+      expect(request.ok, tz).toBe(true);
+      if (!request.ok) return;
+      expect(request.body.returnBy, tz).toBe('2026-09-14T06:00:00.000Z');
+      const res = await share(request.body);
+      expect(res.status, tz).toBe(200);
+      expect(db.stored[0], tz).toMatchObject({
+        routeTitle: DB_TITLE, routeGrade: 'Трек', returnBy: '2026-09-14T06:00:00.000Z', duration: 'overnight', party: 'group',
+      });
+      // Всё, что экран назвал «нужно решить до выхода», дошло до брифинга: словарь сервера знает заголовки экрана.
+      expect(db.stored[0]!.openActions, tz).toEqual(request.body.snapshot.openActions);
+      expect((db.stored[0]!.openActions as string[]).length, tz).toBeGreaterThan(0);
+      expect(errors(), tz).not.toContain('отброшено заголовков');
+    }
+  });
+
+  it('поле времени пустое — ссылка создаётся без времени; страница скажет «уточните у участника»', async () => {
+    const db = database();
+    const request = screen('   ');
+    expect(request.ok).toBe(true);
+    if (!request.ok) return;
+    expect(request.body.returnBy).toBeNull();
+    expect((await share(request.body)).status).toBe(200);
+    expect(db.stored[0]!.returnBy).toBeNull();
+  });
+
+  it('время вводили, а оно не разобралось — запрос не собирается, человеку сказано почему', () => {
+    for (const input of ['12026-09-14T18:00', '2026-09-14T25:00', 'завтра к вечеру', '2026-09-14']) {
+      expect(screen(input), input).toEqual({ ok: false, error: RETURN_TIME_UNREADABLE_TEXT });
+    }
+    expect(RETURN_TIME_UNREADABLE_TEXT).toContain('не разобралось');
   });
 });

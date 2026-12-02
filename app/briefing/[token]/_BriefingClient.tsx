@@ -17,12 +17,16 @@
  * возврата в поясе того, кто смотрит, и «время возврата прошло» загоралось у
  * него на девять часов позже. Теперь число показано по Камчатке, а тому, у
  * кого часы идут иначе, рядом названо то же время по его устройству.
+ *
+ * Страницу открывают заранее и оставляют вкладкой. Поэтому она сама
+ * перечитывает часы к моменту возврата и когда к вкладке вернулись: подсказка
+ * «время возврата прошло» загорается без обновления страницы.
  */
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Clock, Info, MapPin, Phone, Users } from 'lucide-react';
 import {
-  briefingInstant, formatBriefingMoment, overdueGuidance, type BriefingSnapshot,
+  briefingInstant, dispatcherFacts, formatBriefingMoment, msUntilOverdue, overdueGuidance, type BriefingSnapshot,
 } from '@/lib/preparation/briefing';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
 
@@ -67,6 +71,23 @@ export default function BriefingClient({ token }: { token: string }) {
   const [meta, setMeta] = useState<{ sharedAt: string; expiresAt: string } | null>(null);
   const [error, setError] = useState<{ text: string; reason?: string } | null>(null);
   const [loading, setLoading] = useState(true);
+  /** Часы страницы: по ним решается, прошло ли время возврата. */
+  const [now, setNow] = useState(() => Date.now());
+
+  // Перечитать часы к моменту возврата и при возвращении к вкладке: фоновой
+  // вкладке браузер таймеры придерживает, а человек смотрит на неё именно
+  // тогда, когда начал волноваться.
+  const returnBy = snapshot?.returnBy ?? null;
+  useEffect(() => {
+    const wait = msUntilOverdue(returnBy, now);
+    const reread = () => setNow(Date.now());
+    document.addEventListener('visibilitychange', reread);
+    const timer = wait === null ? null : setTimeout(reread, wait);
+    return () => {
+      document.removeEventListener('visibilitychange', reread);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [returnBy, now]);
 
   useEffect(() => {
     fetch(`/api/preparation/share/${token}`)
@@ -116,7 +137,7 @@ export default function BriefingClient({ token }: { token: string }) {
     );
   }
 
-  const overdue = overdueGuidance(snapshot.returnBy);
+  const overdue = overdueGuidance(snapshot.returnBy, now, snapshot.departureAt);
   const returnAt = fmtDateTime(snapshot.returnBy);
   // У кого часы идут не по Камчатке, тому то же время названо и по его устройству.
   const returnAtDevice = fmtDeviceDateTime(snapshot.returnBy);
@@ -202,7 +223,7 @@ export default function BriefingClient({ token }: { token: string }) {
         <Phone className="w-4 h-4" /> 112 — экстренный вызов
       </EmergencyAction>
       <p className="text-xs mt-2" style={{ color: 'var(--text-muted)' }}>
-        Сообщите диспетчеру название маршрута, дату выхода и планового возврата с этой страницы.
+        Сообщите диспетчеру {dispatcherFacts(snapshot)} с этой страницы.
       </p>
       {meta && (
         <p className="text-xs mt-4" style={{ color: 'var(--text-muted)' }}>

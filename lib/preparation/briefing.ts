@@ -46,6 +46,8 @@ export interface BriefingSnapshot {
 
 /** Время без пояса: «2026-09-14T18:00», как его отдаёт поле ввода даты и времени. */
 const NO_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/;
+/** Время с поясом: «2026-09-14T06:00:00.000Z», «2026-09-14T09:00:00+03:00». */
+const WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const KAMCHATKA_OFFSET = `+${String(KAMCHATKA_UTC_OFFSET_HOURS).padStart(2, '0')}:00`;
 
 /**
@@ -60,11 +62,29 @@ const KAMCHATKA_OFFSET = `+${String(KAMCHATKA_UTC_OFFSET_HOURS).padStart(2, '0')
  * Теперь время без пояса читается как камчатское (поход идёт на Камчатке —
  * тем же правилом, что срок задачи в CRM, lib/crm/task-time), а время с
  * поясом — как записано.
+ *
+ * Моментом считается только дата СО временем в одной из двух форм. Голая
+ * дата («2026-09-14») и всё, что разборщик дат браузера принял бы по доброте
+ * («14 Sep 2026», «2026»), — не момент: полночь по UTC вместо времени,
+ * которого человек не называл, была бы выдумкой (§4.0).
  */
 export function briefingInstant(value: string | null | undefined): number | null {
   if (!value) return null;
-  const ts = Date.parse(NO_ZONE.test(value) ? `${value}${KAMCHATKA_OFFSET}` : value);
+  const iso = NO_ZONE.test(value) ? `${value}${KAMCHATKA_OFFSET}` : WITH_ZONE.test(value) ? value : null;
+  if (iso === null) return null;
+  const ts = Date.parse(iso);
   return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * Момент в одном виде — ISO, UTC, до миллисекунд; не читается — null. В базу
+ * и на страницу время идёт только в этом виде: строка времени, которую
+ * прислали, может быть и верной по форме, и длиной в тридцать тысяч знаков
+ * (дробная часть секунды любой длины — находка читателя диффа, 02.12).
+ */
+export function briefingIso(value: string | null | undefined): string | null {
+  const ts = briefingInstant(value);
+  return ts === null ? null : new Date(ts).toISOString();
 }
 
 /**
@@ -72,8 +92,7 @@ export function briefingInstant(value: string | null | undefined): number | null
  * время — null: подставленное время соврало бы о договорённости.
  */
 export function returnInputToIso(input: string): string | null {
-  const ts = briefingInstant(input.trim() || null);
-  return ts === null ? null : new Date(ts).toISOString();
+  return briefingIso(input.trim() || null);
 }
 
 /**
@@ -136,13 +155,43 @@ export function buildBriefingSnapshot(i: BuildBriefingInput): BriefingSnapshot {
 }
 
 /**
+ * Что назвать диспетчеру 112 — только то, что на странице есть. Дату выхода
+ * экран подготовки пока не спрашивает, и совет «передайте дату выхода с этой
+ * страницы» посылал человека за числом, которого на странице нет (находка
+ * читателя диффа, 02.12).
+ */
+export function dispatcherFacts(facts: Pick<BriefingSnapshot, 'departureAt' | 'returnBy'>): string {
+  const parts = ['название маршрута'];
+  if (facts.departureAt) parts.push('дату выхода');
+  if (briefingInstant(facts.returnBy) !== null) parts.push('время планового возврата');
+  if (parts.length === 1) return parts[0]!;
+  return `${parts.slice(0, -1).join(', ')} и ${parts[parts.length - 1]!}`;
+}
+
+/**
  * Что делать получателю, если время возврата прошло. Это не автоматика и
  * не тревога от платформы: мы не знаем, где человек, и не притворяемся,
  * что знаем. Это инструкция человеку у телефона.
  */
-export function overdueGuidance(returnBy: string | null, now: number = Date.now()): string | null {
+export function overdueGuidance(
+  returnBy: string | null,
+  now: number = Date.now(),
+  departureAt: string | null = null,
+): string | null {
   const ts = briefingInstant(returnBy);
   if (ts === null || now <= ts) return null;
   return 'Время возврата прошло. Свяжитесь с участником. Если связи нет — звоните 112 '
-    + 'и передайте название маршрута, дату выхода и планового возврата с этой страницы.';
+    + `и передайте ${dispatcherFacts({ departureAt, returnBy })} с этой страницы.`;
+}
+
+/**
+ * Через сколько миллисекунд страница должна перечитать часы, чтобы подсказка
+ * «время возврата прошло» загорелась на уже открытой вкладке. null — ждать
+ * нечего: времени возврата нет или оно уже прошло.
+ */
+export function msUntilOverdue(returnBy: string | null, now: number = Date.now()): number | null {
+  const ts = briefingInstant(returnBy);
+  if (ts === null || now > ts) return null;
+  // Таймер браузера держит не больше 2^31 мс; дальний срок перечитывается по частям.
+  return Math.min(ts - now + 1000, 2_000_000_000);
 }

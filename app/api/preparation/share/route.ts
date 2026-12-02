@@ -48,7 +48,8 @@ const BodySchema = z.object({
   routeId: z.string().uuid(),
   routeVersion: z.number().int().min(1).max(100_000).optional(),
   departureAt: z.string().regex(ISO_DATE).refine(isRealDate, 'Такой даты нет').nullable().optional(),
-  returnBy: z.string().datetime().nullable().optional(),
+  // Дробная часть секунды у формата любой длины — отсюда предел до формы.
+  returnBy: z.string().max(40).datetime().nullable().optional(),
   answers: z.object({
     duration: z.enum(['under_4h', 'day', 'overnight', 'multi_day']).optional(),
     party: z.enum(['solo', 'group', 'guided']).optional(),
