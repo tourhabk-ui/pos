@@ -3,14 +3,49 @@ import { pool } from '@/lib/db-pool';
 import { s3PublicUrl } from '@/lib/storage/s3';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
+import { CARD_SOURCE_MAX_BYTES, toCardWebp } from '@/lib/images/gallery-card';
 
 const CACHE_LONG = 'public, max-age=31536000, immutable';
+/** Копия не получилась — отдан оригинал: годовой кэш закрепил бы его навсегда. */
+const CACHE_ORIGINAL_FALLBACK = 'public, max-age=3600';
+
+/**
+ * `?size=card` — копия 480 px для сетки фотоленты (lib/images/gallery-card).
+ * Только для байтов, которые сервер вправе скачать (наш бакет, `image_data`);
+ * чужой адрес — как раньше, редиректом на оригинал. null — копии нет, отдаётся оригинал.
+ */
+async function cardCopy(req: Request, source: Uint8Array | { ourUrl: string }): Promise<Response | null> {
+  try {
+    let bytes: Uint8Array;
+    if ('ourUrl' in source) {
+      // Запрос без условных заголовков: 304 от хранилища к копии не относится.
+      const res = await serveStoredObject(source.ourUrl, new Request(req.url), { cache: CACHE_LONG, fallbackType: 'image/jpeg', logScope: 'gallery-card' });
+      if (!res.ok) return null;
+      if (Number(res.headers.get('content-length') ?? 0) > CARD_SOURCE_MAX_BYTES) return null;
+      bytes = new Uint8Array(await res.arrayBuffer());
+    } else {
+      bytes = source;
+    }
+    if (bytes.byteLength === 0 || bytes.byteLength > CARD_SOURCE_MAX_BYTES) return null;
+    const webp = await toCardWebp(bytes);
+    return new NextResponse(new Uint8Array(webp), {
+      headers: { 'Content-Type': 'image/webp', 'Cache-Control': CACHE_LONG, 'X-Source': 'card', 'X-Content-Type-Options': 'nosniff' },
+    });
+  } catch (err) {
+    console.error('[gallery] копия card не получилась, отдаю оригинал', { message: err instanceof Error ? err.message : String(err) });
+    return null;
+  }
+}
 
 /** Снимок галереи — с нашего домена, как герой места (11.11, lib/images/serve-stored). */
-async function sendStored(req: Request, url: string, source: string): Promise<Response> {
+async function sendStored(req: Request, url: string, source: string, forCard = false): Promise<Response> {
   const ours = ourStoredUrl(url);
   if (ours) {
-    return serveStoredObject(ours, req, { cache: CACHE_LONG, fallbackType: imageTypeByPath(url), logScope: 'gallery', source });
+    if (forCard) {
+      const card = await cardCopy(req, { ourUrl: ours });
+      if (card) return card;
+    }
+    return serveStoredObject(ours, req, { cache: forCard ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG, fallbackType: imageTypeByPath(url), logScope: 'gallery', source });
   }
   return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': CACHE_LONG, 'X-Source': source } });
 }
@@ -44,6 +79,7 @@ interface Props { params: Promise<{ arkId: string; position: string }> }
  */
 export async function GET(req: NextRequest, { params }: Props) {
   const { arkId, position } = await params;
+  const forCard = new URL(req.url).searchParams.get('size') === 'card';
 
   if (!/^[0-9a-f-]{36}$/.test(arkId)) {
     return new NextResponse('Not found', { status: 404 });
@@ -71,18 +107,22 @@ export async function GET(req: NextRequest, { params }: Props) {
 
     const row = rows[0];
 
-    if (row?.s3_url) return await sendStored(req, row.s3_url, 's3');
+    if (row?.s3_url) return await sendStored(req, row.s3_url, 's3', forCard);
 
     const keyUrl = row?.s3_key ? s3PublicUrl(row.s3_key) : null;
-    if (keyUrl) return await sendStored(req, keyUrl, 's3-key');
+    if (keyUrl) return await sendStored(req, keyUrl, 's3-key', forCard);
 
     if (row?.image_data) {
+      if (forCard) {
+        const card = await cardCopy(req, new Uint8Array(row.image_data));
+        if (card) return card;
+      }
       // Uint8Array, а не Buffer: с TS 5.9 Buffer<ArrayBufferLike> не проходит
       // в BodyInit. Та же причина, что у героя.
       return new NextResponse(new Uint8Array(row.image_data), {
         headers: {
           'Content-Type': row.mime_type,
-          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Cache-Control': forCard ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG,
           'X-Source': 'stored',
         },
       });

@@ -28,6 +28,7 @@ import { descriptionVoice } from '@/lib/places/description-voice';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
 import { loadPlaceTourPhotos } from '@/lib/places/tour-photos';
 import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
+import { attributionWithFeed, rightsWithFeed } from '@/lib/places/photo-feed-links';
 import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import type { PlacePhotoAttribution, PlacePhotoRights, PlaceTour } from '@/components/places/types';
@@ -320,9 +321,13 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
 
     // Своего фото у места нет ни одного — снимки туров с записанной связью
     // (21.11, lib/places/tour-photos): подпись автора со ссылкой на партнёра.
+    // Авторы с фотолентой — одним набором: и для снимков туров, и для ссылки
+    // «автор → /foto/<slug>» под кадрами (lib/places/photo-feed-links).
+    const feedSlugs = await loadFeedAuthorSlugs();
     const tourShots = hasNoOwnPhoto(r)
-      ? await loadPlaceTourPhotos(String(r.place_pk), { feedSlugs: await loadFeedAuthorSlugs() })
+      ? await loadPlaceTourPhotos(String(r.place_pk), { feedSlugs })
       : [];
+    const photoCredits = { ...photoCreditsOf(r), ...tourPhotoCreditsOf(tourShots) };
 
     return { status: 200, body: {
       success: true,
@@ -436,9 +441,9 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         // записаны. Для фото, взятого у правообладателя (владелец 14.09:
         // «возьму фотки у вулканологов»), это прямое нарушение условий:
         // лицензия почти всегда требует видимого указания автора.
-        photoAttribution: photoAttributionOf(r),
-        photoCredits: { ...photoCreditsOf(r), ...tourPhotoCreditsOf(tourShots) },
-        photoRights: { ...photoRightsOf(r), ...tourPhotoRightsOf(tourShots) },
+        photoAttribution: attributionWithFeed(photoAttributionOf(r), feedSlugs),
+        photoCredits,
+        photoRights: rightsWithFeed(photoCredits, { ...photoRightsOf(r), ...tourPhotoRightsOf(tourShots) }, feedSlugs),
         bestSeason: r.best_season as string | null,
         seasonalNotes: r.seasonal_notes as Record<string, string> | null,
         accessInfo: r.access_info as string | null,
