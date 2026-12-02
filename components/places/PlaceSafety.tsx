@@ -24,6 +24,13 @@ interface Props {
    * говорит «не требуется», а не зовёт в «Зелёную кнопку» (14.10, 1248).
    */
   permitFree?: boolean;
+  /**
+   * «Связь» (спутниковый мессенджер) и региональный номер МЧС выведены выше —
+   * в раздел «Безопасность и связь» (PR 3, PlaceSafetyContacts). Здесь их тогда
+   * не повторяем: у человека один ответ на «как связаться», а не два.
+   * Кнопка 112 и «Инструкции выживания» остаются здесь всегда.
+   */
+  contactsAbove?: boolean;
 }
 
 /**
@@ -47,13 +54,15 @@ interface Props {
  * Коробка осталась ровно у двух вещей, и обе — действия: кнопка 112
  * (непрозрачная, `--danger`, §5 языка) и ссылка на офлайн-инструкции.
  */
-export default function PlaceSafety({ safety, placeId: _, ownPermit = null, permitFree = false }: Props) {
+export default function PlaceSafety({ safety, placeId: _, ownPermit = null, permitFree = false, contactsAbove = false }: Props) {
   // Номер из данных места — только проверенный владельцем (16.10): колонку
   // не пишет ни один путь в коде, и что в ней лежит, никем не сверено.
-  const regional = verifiedRegionalNumber(safety.phoneRangerMches);
+  const regionalAll = verifiedRegionalNumber(safety.phoneRangerMches);
+  const regional = contactsAbove ? null : regionalAll;
+  const showSat = Boolean(safety.satCommunicatorRequired) && !contactsAbove;
   const hasAnyData =
     safety.requiredGear.length > 0 ||
-    safety.satCommunicatorRequired ||
+    showSat ||
     Boolean(safety.emergencyAccess) ||
     safety.registrationRequired ||
     Boolean(regional);
@@ -79,7 +88,7 @@ export default function PlaceSafety({ safety, placeId: _, ownPermit = null, perm
             </div>
           )}
 
-          {safety.satCommunicatorRequired && (
+          {showSat && (
             <div className="flex items-baseline justify-between gap-4 py-2.5">
               <dt className="flex shrink-0 items-center gap-1.5 text-sm text-[var(--text-secondary)]">
                 <Radio className="h-3.5 w-3.5" aria-hidden /> Связь
