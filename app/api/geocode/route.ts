@@ -20,7 +20,10 @@ interface GeocodeResult {
  * GET /api/geocode?address=Петропавловск-Камчатский,+проспект+Победы,+1
  * GET /api/geocode?coords=53.0444,158.6483 (обратное геокодирование)
  *
- * AUTH: Public — geocoding for maps/tours search
+ * Вход: Edge пускает сюда только вошедших — роута нет в реестре публичных API
+ * (lib/auth/public-api-routes, зона §7); пометка «открыт гостю», стоявшая
+ * здесь, была неверна (проверка пишущих маршрутов 02.12). Вызывающих в
+ * репозитории нет.
  */
 export async function GET(request: NextRequest) {
   try {

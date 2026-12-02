@@ -4,6 +4,8 @@ import { saveTourChange } from '@/lib/tours/tour-change';
 import { ApiResponse } from '@/types';
 import { requireOperator } from '@/lib/auth/middleware';
 import { getOperatorPartnerId } from '@/lib/auth/operator-helpers';
+import { isRowId } from '@/lib/text/slugify';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { OpTourPublishRow } from '@/lib/types/db-rows';
 
 /**
@@ -36,6 +38,11 @@ export async function POST(
     }
 
     const { id } = await params;
+    // Номер тура — число. Не число база не прочла бы вовсе (22P02), и отказ
+    // уходил наружу сырым текстом; для человека это тот же «тур не найден».
+    if (!isRowId(id)) {
+      return NextResponse.json({ success: false, error: 'Тур не найден' } as ApiResponse<null>, { status: 404 });
+    }
 
     // Проверяем что тур принадлежит оператору
     const tourResult = await query<OpTourPublishRow>(
@@ -115,10 +122,11 @@ export async function POST(
     });
 
   } catch (error) {
+    // Причина — в лог с кодом; человеку — слова, а не текст ошибки базы.
+    logSwallowedFailure('operator/tours/publish', 'показ тура', error);
     return NextResponse.json({
       success: false,
-      error: 'Failed to publish tour',
-      message: error instanceof Error ? error.message : 'Unknown error'
+      error: 'Не удалось показать тур. Попробуйте ещё раз.',
     } as ApiResponse<null>, { status: 500 });
   }
 }
