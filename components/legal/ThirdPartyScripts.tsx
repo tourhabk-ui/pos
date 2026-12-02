@@ -89,6 +89,7 @@ export default function ThirdPartyScripts() {
       {!asked && (
         <div
           role="dialog"
+          data-consent-banner
           aria-labelledby="consent-title"
           className={
             'pointer-events-none fixed inset-x-0 bottom-0 z-[60] p-3 sm:p-4 ' +
