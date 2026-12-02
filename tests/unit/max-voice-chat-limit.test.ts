@@ -6,7 +6,8 @@
  * Над обычным суточным пределом, пока жив потолок беды: расшифровать, засчитать
  * в потолок беды; если текст — беда, идёт в модель (слот уже занят); если нет —
  * отказ с 112 и SOS без модели. В пределах обычного дня — как раньше, место
- * занимает только aiChat по тексту (`admitMessengerVoice` его не занимает).
+ * место в минутном и дневном счёте занимает уже `admitMessengerVoice` (синхронно,
+ * до первого await); aiChat второй слот не берёт (`messengerSlotTaken`).
  * Там же: под отказом (предел чата, стоп расходов) MAX не дописывает «Хотите
  * оформить заявку?». Вход — вызовом POST /api/max/kuzmich; подменены транспорт MAX, пул, модель
  * расшифровки и processMessage.
@@ -67,8 +68,9 @@ const { clearMaxMessageDedup } = await import('@/lib/max/update-dedup');
 import {
   takeMessengerSlot, admitMessengerVoice, resetMessengerChatGuardForTests, MESSENGER_DAY_LIMIT_TEXT, MESSENGER_REST_TEXT,
   MESSENGER_PER_MINUTE, MESSENGER_PER_DAY, MESSENGER_DISTRESS_PER_DAY,
-  MESSENGER_VOICE_REFUSED_PREFIX, MESSENGER_MINUTE_LIMIT_TEXT,
+  MESSENGER_VOICE_REFUSED_PREFIX, MESSENGER_MINUTE_LIMIT_TEXT, messengerRestText,
 } from '@/lib/kuzmich/messenger-chat-guard';
+import { configureDailySpendGateForTests } from '@/lib/ai/daily-spend-gate';
 
 const KEY = 'test-webhook-key-voice-limit';
 const CHAT = 5_501;
@@ -123,16 +125,16 @@ describe('голос в MAX: предел чата до расшифровки',
     expect(m.transcribe).toHaveBeenCalledTimes(1);
     expect(replies()[0]).toBe('Слушаю...');
     expect(m.processMessage).toHaveBeenCalledWith(expect.objectContaining({
-      chatId: CHAT, text: 'какая погода завтра', platform: 'max', messengerSlotTaken: false,
+      chatId: CHAT, text: 'какая погода завтра', platform: 'max', messengerSlotTaken: true,
     }));
   });
 
-  it('допуск в пределах обычного дня место не занимает: много проверок подряд, предел занят только aiChat', () => {
-    for (let i = 0; i < MESSENGER_PER_MINUTE * 3; i++) {
+  it('допуск в пределах обычного дня сразу занимает минутное место: 10-й проходит, 11-й — отказ', () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) {
       expect(admitMessengerVoice('max', CHAT)).toEqual({ allowed: true, reservedDistress: false });
     }
-    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) expect(takeMessengerSlot('max', CHAT, 'привет').allowed).toBe(true);
     expect(admitMessengerVoice('max', CHAT).allowed).toBe(false);
+    expect(takeMessengerSlot('max', CHAT, 'привет').allowed).toBe(false);
   });
 });
 
@@ -244,6 +246,62 @@ describe('голос над обычным суточным пределом: п
     const out = replies();
     expect(out).toHaveLength(1);
     expect(out[0]).toBe(MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_DAY_LIMIT_TEXT);
+    expect(out[0]).toMatch(/(?<!\d)112(?!\d)/);
+    expect(out[0]).toContain('vedarai.ru/sos');
+    expect(out.join('\n')).not.toContain('Слушаю');
+  });
+});
+
+describe('голос в пределах обычного дня: слот до await, неудача тоже считается', () => {
+  it('неудачная расшифровка — отказ с 112 и SOS, слот уже занят, processMessage не зовётся', async () => {
+    m.transcribe.mockResolvedValue({ ok: false, reason: 'unintelligible' });
+    await sendVoice();
+    expect(m.transcribe).toHaveBeenCalledTimes(1);
+    expect(m.processMessage).not.toHaveBeenCalled();
+    const out = replies().join('\n');
+    expect(out).toContain('Слушаю...');
+    expect(out).toContain('Не разобрал голосовое');
+    expect(out).toMatch(/(?<!\d)112(?!\d)/);
+    expect(out).toContain('vedarai.ru/sos');
+    // Слот занят допуском: ещё 9 в эту минуту, 11-й — отказ без расшифровки.
+    for (let i = 0; i < MESSENGER_PER_MINUTE - 1; i++) {
+      expect(takeMessengerSlot('max', CHAT, 'привет').allowed).toBe(true);
+    }
+    m.transcribe.mockClear();
+    m.maxSend.mockClear();
+    await sendVoice();
+    expect(m.transcribe).not.toHaveBeenCalled();
+    expect(replies().join('\n')).toContain(MESSENGER_VOICE_REFUSED_PREFIX);
+  });
+
+  it('гонка: на последнем минутном месте из пяти параллельных голосовых расшифровывается одно', async () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE - 1; i++) takeMessengerSlot('max', CHAT, 'привет');
+    m.transcribe.mockResolvedValue({ ok: true, text: 'какая погода завтра' });
+    await Promise.all([sendVoice(), sendVoice(), sendVoice(), sendVoice(), sendVoice()]);
+    expect(m.transcribe).toHaveBeenCalledTimes(1);
+    const denied = replies().filter((t) => t.includes(MESSENGER_VOICE_REFUSED_PREFIX));
+    expect(denied).toHaveLength(4);
+  });
+});
+
+describe('голос на стопе расходов: без расшифровки, сразу messengerRestText', () => {
+  beforeEach(() => {
+    vi.stubEnv('LLM_BUDGET_KERNEL', 'off');
+    configureDailySpendGateForTests({ readSpendToday: async () => 5.01, budgetUsd: () => 5 });
+  });
+  afterEach(() => {
+    configureDailySpendGateForTests(null);
+  });
+
+  it('до «Слушаю...» и без callGeminiTranscribe — 112 и SOS', async () => {
+    await sendVoice();
+    expect(m.transcribe).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(m.processMessage).not.toHaveBeenCalled();
+    const out = replies();
+    expect(out).toHaveLength(1);
+    expect(out[0]).toBe(messengerRestText(''));
+    expect(out[0]).toContain(MESSENGER_REST_TEXT);
     expect(out[0]).toMatch(/(?<!\d)112(?!\d)/);
     expect(out[0]).toContain('vedarai.ru/sos');
     expect(out.join('\n')).not.toContain('Слушаю');

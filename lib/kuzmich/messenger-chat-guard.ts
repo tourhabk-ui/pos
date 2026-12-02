@@ -126,17 +126,19 @@ export type VoiceAdmitResult =
   | { allowed: false; text: string };
 
 /**
- * Можно ли расшифровать голосовое этого чата (платный вызов) до того, как
- * станет известен текст, а значит и признак беды. Минутный предел общий и
- * закрывает расшифровку. Над обычным суточным пределом расшифровка всё же
- * идёт, пока не исчерпан потолок беды: человек в беде часто шлёт голос
- * (решение ведущего 03.12, «безопасность важнее»). Каждая такая расшифровка
- * сразу занимает место в потолке беды — до скачивания и вызова модели, чтобы
- * два параллельных апдейта не прошли в одну оставшуюся квоту, и чтобы неудачная
- * расшифровка тоже считалась (она уже стоила денег). Место обычного суточного
- * и минутного окон здесь не занимается: в пределах обычного дня его займёт
- * `aiChat` по тексту. Над обычным днём, если расшифровка — беда, слот уже
- * занят (`reservedDistress`), и `aiChat` его второй раз не берёт.
+ * Допуск расшифровки голосового. Весь путь синхронный, без await: место
+ * занимается здесь, до скачивания и callGeminiTranscribe, чтобы N параллельных
+ * голосовых на последнем слоте не прошли все (ревью 03.12). Неудачная
+ * расшифровка и ответы processMessage без aiChat тоже уже посчитаны.
+ *
+ * В пределах обычного дня занимает минутное и дневное окна (`check`, не
+ * `getStatus`). Над обычным днём, пока жив потолок беды, занимает минутное
+ * и потолок беды (человек в беде часто шлёт голос). Дальше, если текст идёт
+ * в aiChat, второе место не берётся (`messengerSlotTaken`).
+ *
+ * Минутный предел закрывает расшифровку всегда. Когда исчерпаны и день, и
+ * потолок беды — отказ без расшифровки. Итог на чат: 60 обычных + 10/мин,
+ * и ещё до 30 расшифровок над днём через потолок беды.
  */
 export function admitMessengerVoice(
   platform: MessengerPlatform,
@@ -146,15 +148,23 @@ export function admitMessengerVoice(
   try {
     const key = messengerKey(platform, chatId, verified);
     const { minute, day, distressDay } = limiters();
-    if (minute.getStatus(key, MESSENGER_PER_MINUTE).remaining <= 0) {
+    // Сначала смотрим, есть ли куда сесть, потом занимаем. Всё синхронно:
+    // другой апдейт не вклинится, и отказ не сжигает минутный слот впустую.
+    const minuteOpen = minute.getStatus(key, MESSENGER_PER_MINUTE).remaining > 0;
+    const dayOpen = day.getStatus(key, MESSENGER_PER_DAY).remaining > 0;
+    const distressOpen = distressDay.getStatus(key, MESSENGER_DISTRESS_PER_DAY).remaining > 0;
+    if (!minuteOpen) {
       return { allowed: false, text: MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_MINUTE_LIMIT_TEXT };
     }
-    if (day.getStatus(key, MESSENGER_PER_DAY).remaining > 0) {
-      return { allowed: true, reservedDistress: false };
-    }
-    if (!distressDay.check(key)) {
+    if (!dayOpen && !distressOpen) {
       return { allowed: false, text: MESSENGER_VOICE_REFUSED_PREFIX + MESSENGER_DAY_LIMIT_TEXT };
     }
+    minute.check(key);
+    if (dayOpen) {
+      day.check(key);
+      return { allowed: true, reservedDistress: false };
+    }
+    distressDay.check(key);
     return { allowed: true, reservedDistress: true };
   } catch {
     return { allowed: true, reservedDistress: false };

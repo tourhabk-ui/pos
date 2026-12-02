@@ -376,9 +376,24 @@ describe('стоп закрылся посреди хода: тот же тек�
 });
 
 describe('admitMessengerVoice: голос над обычным днём идёт в потолок беды', () => {
-  it('в пределах обычного дня место не занимает', () => {
-    for (let i = 0; i < 5; i++) expect(admitMessengerVoice('max', 1300)).toEqual({ allowed: true, reservedDistress: false });
-    expect(takeMessengerSlot('max', 1300, PLAIN).allowed).toBe(true);
+  it('в пределах обычного дня сразу занимает минутное и дневное место', () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) {
+      expect(admitMessengerVoice('max', 1300)).toEqual({ allowed: true, reservedDistress: false });
+    }
+    expect(admitMessengerVoice('max', 1300).allowed).toBe(false);
+    expect(takeMessengerSlot('max', 1300, PLAIN).allowed).toBe(false);
+  });
+
+  it('гонка на последнем дневном месте: из пяти синхронных допусков один идёт в день, остальные — в потолок беды, не все пятеро в день', () => {
+    spaced(MESSENGER_PER_DAY - 1, () => takeMessengerSlot('tg', 1305, PLAIN));
+    vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00Z') + (MESSENGER_PER_DAY - 1) * 61_000));
+    const got = [0, 1, 2, 3, 4].map(() => admitMessengerVoice('tg', 1305));
+    expect(got.filter((g) => g.allowed && 'reservedDistress' in g && !g.reservedDistress)).toHaveLength(1);
+    expect(got.filter((g) => g.allowed && 'reservedDistress' in g && g.reservedDistress)).toHaveLength(4);
+    expect(got.every((g) => g.allowed)).toBe(true);
+    // День закрыт (59 + 1 допуск). Беда ещё проходит: потолок задет на 4, не на 30.
+    expect(takeMessengerSlot('tg', 1305, PLAIN).allowed).toBe(false);
+    expect(takeMessengerSlot('tg', 1305, DISTRESS).allowed).toBe(true);
   });
 
   it('над обычным днём занимает потолок беды сразу; 31-й — отказ без расшифровки', () => {
