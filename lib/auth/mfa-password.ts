@@ -6,14 +6,14 @@
  * кода ни в одной из дверей вошедшего — ни подбирать действующий код в смене
  * ключа, ни тратить хозяину попытки подтверждения (ревью Bugbot, 02.12).
  *
- * Неверные пароли считаются на аккаунт (lib/auth/mfa-attempts): место под
- * попытку занимается до сверки — она идёт с ожиданием, и залп одновременных
- * запросов иначе прошёл бы счёт целиком. Сбой сверки место возвращает.
+ * Сверка и счёт неверных паролей — общие со сменой пароля
+ * (lib/auth/session-password): пять неверных за четверть часа на аккаунт во
+ * всех дверях вошедшего вместе. Здесь — только слова отказов.
  *
  * Сторож: tests/unit/mfa-second-factor-guards.test.ts.
  */
-import { verifyPassword } from '@/lib/auth/password';
-import { MFA_TOO_MANY_ATTEMPTS_TEXT, mfaPasswordAttempts } from '@/lib/auth/mfa-attempts';
+import { MFA_TOO_MANY_ATTEMPTS_TEXT } from '@/lib/auth/mfa-attempts';
+import { checkSessionPassword } from '@/lib/auth/session-password';
 
 export const MFA_PASSWORD_REQUIRED_TEXT =
   'Чтобы настроить или изменить двухфакторную защиту, пришлите текущий пароль: одной сессии для этого мало.';
@@ -34,30 +34,18 @@ export async function proveMfaPassword(
   password: string | undefined,
   passwordHash: string | null,
 ): Promise<MfaPasswordProof> {
-  if (!password) {
-    return { ok: false, status: 403, error: MFA_PASSWORD_REQUIRED_TEXT, flags: { passwordRequired: true } };
+  switch (await checkSessionPassword(accountId, password, passwordHash)) {
+    case 'ok':
+      return { ok: true };
+    case 'not_sent':
+      return { ok: false, status: 403, error: MFA_PASSWORD_REQUIRED_TEXT, flags: { passwordRequired: true } };
+    case 'no_password':
+      // Пароля у аккаунта нет — «неверный пароль» было бы неправдой, а
+      // попытки тратить не на что.
+      return { ok: false, status: 403, error: MFA_PASSWORD_MISSING_TEXT, flags: { passwordMissing: true } };
+    case 'locked':
+      return { ok: false, status: 429, error: MFA_TOO_MANY_ATTEMPTS_TEXT, flags: {} };
+    case 'wrong':
+      return { ok: false, status: 403, error: 'Неверный пароль', flags: {} };
   }
-  if (!passwordHash) {
-    // Пароля у аккаунта нет — «неверный пароль» было бы неправдой, а
-    // попытки тратить не на что.
-    return { ok: false, status: 403, error: MFA_PASSWORD_MISSING_TEXT, flags: { passwordMissing: true } };
-  }
-  const attempt = mfaPasswordAttempts.begin(accountId);
-  if (!attempt) {
-    return { ok: false, status: 429, error: MFA_TOO_MANY_ATTEMPTS_TEXT, flags: {} };
-  }
-  let matches: boolean;
-  try {
-    matches = await verifyPassword(password, passwordHash);
-  } catch (err) {
-    // Сверка не состоялась — попытка не считается.
-    attempt.release();
-    throw err;
-  }
-  if (!matches) {
-    // Место остаётся занятым: это и есть неверная попытка.
-    return { ok: false, status: 403, error: 'Неверный пароль', flags: {} };
-  }
-  attempt.right();
-  return { ok: true };
 }
