@@ -312,6 +312,8 @@ export interface ReviewAdminRow {
   rating: string;
   comment: string | null;
   is_verified: boolean;
+  /** Скрыт, ждёт модератора (миграция 1536). */
+  is_hidden?: boolean;
   created_at: Date;
   user_name: string | null;
   /** Название маршрута или места, о котором отзыв. */

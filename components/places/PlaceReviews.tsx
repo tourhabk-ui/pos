@@ -59,26 +59,33 @@ export default function PlaceReviews({ placeId, reviews, summary }: Props) {
       {/* Ссылки «Все отзывы» нет намеренно: страницы /places/[id]/reviews не
           существует, а прежняя ссылка появлялась ровно при 10 отзывах (лимит
           выдачи API) и вела в 404. Появится страница — вернётся и ссылка. */}
-      {/* Кто пишет отзывы — сказано (15.10, §0): отзыв о месте оставляют без
-          входа и без проверки поездки, и публикуется он сразу. Звёзды без
-          этой строки читались бы как проверенная оценка. */}
-      {reviews.length > 0 && (
-        <p className="text-xs text-[var(--text-muted)]">
-          Отзывы о месте оставляют без входа и без проверки поездки — это мнения посетителей, а не проверенные факты.
-        </p>
-      )}
+      {/* Как публикуются отзывы — сказано прямо (§0 «честность»). Новые
+          отзывы выходят после завершённой поездки через Ведар или после
+          проверки модератором; более ранние публиковались сразу, без проверки
+          поездки, — это сказано отдельно и только когда такие отзывы есть. */}
+      <p className="text-xs text-[var(--text-muted)]">
+        Новые отзывы публикуются после завершённой поездки через Ведар или после проверки модератором.
+        {reviews.some(r => !r.isVerified) && (
+          <> Отзывы без отметки «Проверен» оставлены раньше, без проверки поездки, — это мнения посетителей, а не проверенные факты.</>
+        )}
+      </p>
 
       {reviews.length === 0 ? (
         <div className="ds-card p-6 text-center space-y-2">
           <p className="text-[var(--text-muted)] text-sm">Отзывов пока нет.</p>
-          <p className="text-[var(--text-muted)] text-xs">Вы были здесь? Поделитесь впечатлениями — это поможет другим туристам.</p>
+          <p className="text-[var(--text-muted)] text-xs">Вы были здесь? Напишите отзыв — он появится после проверки.</p>
         </div>
       ) : (
         <div className="space-y-3">
           {reviews.map(r => (
             <div key={r.id} className="ds-card p-4 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-[var(--text-primary)]">{r.authorName}</span>
+                <span className="text-sm font-medium text-[var(--text-primary)]">
+                  {r.authorName}
+                  {r.isVerified && (
+                    <span className="ml-2 text-xs font-normal text-[var(--text-muted)]">Проверен</span>
+                  )}
+                </span>
                 <div className="flex items-center gap-2">
                   <StarRating rating={r.rating} />
                   <span className="text-xs text-[var(--text-muted)]">

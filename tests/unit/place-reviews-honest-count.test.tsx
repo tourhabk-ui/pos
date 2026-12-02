@@ -27,9 +27,17 @@ describe('отзывы о месте', () => {
     expect(container.textContent).not.toContain('· 10');
   });
 
-  it('сказано, кто пишет: без входа и без проверки поездки', () => {
+  it('сказано, как публикуются отзывы, и что ранние оставлены без проверки поездки', () => {
     const { container } = render(<PlaceReviews placeId="p" reviews={ten} summary={{ total: 30, avg: 4.3 }} />);
-    expect(container.textContent).toContain('без входа и без проверки поездки');
+    expect(container.textContent).toContain('после завершённой поездки через Ведар или после проверки модератором');
+    expect(container.textContent).toContain('оставлены раньше, без проверки поездки');
+  });
+
+  it('все показанные отзывы проверены — оговорки о ранних нет, у каждого отметка', () => {
+    const verified = ten.map((r) => ({ ...r, isVerified: true }));
+    const { container } = render(<PlaceReviews placeId="p" reviews={verified} summary={{ total: 10, avg: 5 }} />);
+    expect(container.textContent).not.toContain('оставлены раньше');
+    expect(container.textContent).toContain('Проверен');
   });
 
   it('нет отзывов — нет и числа', () => {
@@ -37,5 +45,12 @@ describe('отзывы о месте', () => {
     expect(container.textContent).toContain('Отзывов пока нет');
     expect(container.textContent).not.toMatch(/\d · \d/);
     expect(container.textContent).not.toContain('без проверки поездки');
+  });
+
+  it('пустое состояние — «Отзывов пока нет», без звёзд и оценок', () => {
+    const { container } = render(<PlaceReviews placeId="p" reviews={[]} />);
+    expect(container.textContent).toContain('Отзывов пока нет');
+    expect(container.textContent).not.toContain('Проверен');
+    expect(container.querySelectorAll('svg.fill-\\[var\\(--warning\\)\\]').length).toBe(0);
   });
 });

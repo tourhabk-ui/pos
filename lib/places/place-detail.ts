@@ -33,6 +33,7 @@ import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import type { PlacePhotoAttribution, PlacePhotoRights, PlaceTour } from '@/components/places/types';
 import { publicSourceUrl, stripSourceAttribution } from '@/lib/text/source-attribution';
+import { placeReviewVisibleSql } from '@/lib/reviews/place-review-gate';
 
 export interface PlaceDetailResult {
   status: number;
@@ -251,7 +252,8 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     // Рядом: ближайшие по настоящему расстоянию (lib/places/nearby).
     const nearbyResult = await query(NEARBY_PLACES_SQL, [r.lat, r.lng, r.ark_id]);
 
-    // Reviews for this place
+    // Reviews for this place — только видимые: отзыв без завершённой брони
+    // ждёт модератора и на карточке не показывается (lib/reviews/place-review-gate).
     const reviewsResult = await query(
       // rv.author_name: форма отзыва места пишет имя в эту колонку
       // (миграция 165) БЕЗ user_id — прежний COALESCE только по users.name
@@ -259,9 +261,10 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
       // Имя аккаунта (users.name) не выбирается вовсе: карточка публичная, и
       // запасной u.name отдавал полное имя пользователя (аудит 15.10, Д4-3).
       // На экран имя идёт сокращённым — publicReviewerName ниже.
-      `SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.author_name
+      `SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.author_name, rv.is_verified
        FROM reviews rv
        WHERE rv.place_id = $1
+         AND ${placeReviewVisibleSql('rv')}
        ORDER BY rv.created_at DESC
        LIMIT 10`,
       [r.ark_id]
@@ -272,7 +275,8 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     const reviewsSummaryResult = await query(
       `SELECT count(*)::int AS total, round(avg(rv.rating)::numeric, 1)::float8 AS avg
          FROM reviews rv
-        WHERE rv.place_id = $1`,
+        WHERE rv.place_id = $1
+          AND ${placeReviewVisibleSql('rv')}`,
       [r.ark_id]
     );
 
@@ -578,6 +582,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           comment: rv.comment as string | null,
           authorName: publicReviewerName(rv.author_name as string | null),
           createdAt: rv.created_at as string,
+          isVerified: rv.is_verified === true,
         })),
 
         nearby: nearbyResult.rows.map(n => ({

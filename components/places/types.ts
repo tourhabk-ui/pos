@@ -105,6 +105,8 @@ export interface PlaceReview {
   comment: string | null;
   authorName: string;
   createdAt: string;
+  /** Отзыв после завершённой поездки через Ведар или одобренный модератором. */
+  isVerified?: boolean;
 }
 
 export interface PlaceTour {

@@ -94,7 +94,7 @@ export type PlaceToursResult =
  * на число туров в плитке каталога: две копии отбора разошлись бы, и плитка
  * назвала бы не то число, что блок на странице места.
  */
-function placeTourLinksSql(placeId: string): string {
+export function placeTourLinksSql(placeId: string): string {
   return `(
       SELECT ot_r.id AS tour_id, COALESCE(to_jsonb(rw)->>'link_kind', 'unknown') AS link_kind
         FROM route_waypoints rw
