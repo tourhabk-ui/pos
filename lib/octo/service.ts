@@ -17,6 +17,7 @@ import { notifyOctoWebhooks } from '@/lib/octo/webhooks';
 import { linkContactQuietly } from '@/lib/crm/contacts';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
+import { isUuid } from '@/lib/text/slugify';
 
 // isRealTour убрана 22.08.2026 (перепись).
 //
@@ -33,6 +34,9 @@ import { publicPartnerSql } from '@/lib/partners/test-profile';
 // --- Suppliers ---
 
 export async function getSuppliers(operatorId?: string | null) {
+  // Номер компании — uuid; иное в SQL дало бы ошибку сервера, а по смыслу
+  // это «нет такой компании».
+  if (operatorId && !isUuid(operatorId)) return [];
   const params: unknown[] = [];
   let extra = '';
   if (operatorId) {
@@ -66,12 +70,19 @@ export async function getSuppliers(operatorId?: string | null) {
   return rows;
 }
 
-export async function getSupplierById(supplierId: string) {
+/**
+ * Компания глазами ключа. Ключ, выданный под оператора, видит по номеру
+ * только свою компанию — как в списке (getSuppliers); чужая — как
+ * несуществующая. Номер не uuid — тоже «нет такой», а не ошибка сервера.
+ */
+export async function getSupplierById(supplierId: string, operatorId: string | null = null) {
+  if (!isUuid(supplierId)) return null;
   const { rows } = await pool.query(
     `SELECT p.id, p.company_name AS name, p.slug, p.description, p.contacts
      FROM partners p
-     WHERE p.id = $1 AND ${publicPartnerSql('p')}`,
-    [supplierId]
+     WHERE p.id = $1 AND ${publicPartnerSql('p')}
+       AND ($2::uuid IS NULL OR p.id = $2::uuid)`,
+    [supplierId, operatorId]
   );
   return rows[0] ?? null;
 }
@@ -79,6 +90,8 @@ export async function getSupplierById(supplierId: string) {
 // --- Products ---
 
 export async function getProducts(operatorId?: string | null) {
+  // Номер компании приходит и из запроса (?supplierId=): не uuid — пустой список.
+  if (operatorId && !isUuid(operatorId)) return [];
   const params: unknown[] = [];
   let extra = '';
   if (operatorId) {
@@ -165,7 +178,9 @@ export async function getProductOptions(productId: string) {
  * Наличие мест по туру глазами ключа.
  *
  * Тур сначала проходит шлюз витрины и привязку ключа к оператору — и только
- * потом читается календарь. До 02.12 календарь читался по одному номеру тура:
+ * потом читается календарь. Шлюз здесь тот же, что у холда (createBooking), и
+ * шире списка туров (getProducts): список требует ещё заполненной карточки и
+ * хотя бы одной открытой даты, а наличие и холд — только витрины и ключа. До 02.12 календарь читался по одному номеру тура:
  * ключ оператора А получал занятость и цены по датам тура оператора Б и тура,
  * снятого с витрины (скрыт, на паузе, компания снята), хотя в списке туров их
  * не видел и холд на них поставить не мог.
@@ -198,9 +213,11 @@ export async function checkAvailability(
   // Get explicit calendar slots. Занятость (booked_slots для мапперов) —
   // из реальных броней, не из счётчика: счётчик пишет только payment-webhook
   // («оплаченные»), и OCTO-канал отдавал бы резселлерам завышенные остатки.
-  const { rows: slots } = await pool.query(
+  // Строки читаются все, и закрытые тоже: открытые идут в ответ, а закрытые
+  // нужны, чтобы у тура без открытых дат не назвать закрытый день свободным.
+  const { rows: calendar } = await pool.query(
     `SELECT ta.id, ta.date::text AS date, ta.available_slots, occ.taken AS booked_slots,
-            ta.base_price_override, ot.base_price
+            ta.base_price_override, ot.base_price, ta.is_cancelled
      FROM tour_availability ta
      JOIN operator_tours ot ON ot.id = ta.operator_tour_id
      CROSS JOIN LATERAL (
@@ -210,11 +227,12 @@ export async function checkAvailability(
        AND ta.date BETWEEN $2 AND $3
        -- Прошедший день не продаётся: холд на него дверь не поставит.
        AND ta.date >= $4::date
-       AND ta.is_cancelled = false
        AND (ta.deleted_at IS NULL)
      ORDER BY ta.date`,
     [productId, dateStart, dateEnd, today]
   );
+  const slots = calendar.filter((row) => row.is_cancelled === false);
+  const closed = new Set<string>(calendar.filter((row) => row.is_cancelled === true).map((row) => String(row.date)));
 
   if (slots.length > 0) {
     return { mode: 'calendar' as const, slots };
@@ -224,7 +242,7 @@ export async function checkAvailability(
   // дни подряд, а только те, на которые тур принимает заявку без календаря.
   return {
     mode: 'freesale' as const,
-    days: freesaleDays(tour, dateStart, dateEnd, today),
+    days: freesaleDays(tour, dateStart, dateEnd, today, closed),
     basePrice: tour.base_price,
     seasonStart: tour.season_start,
     seasonEnd: tour.season_end,

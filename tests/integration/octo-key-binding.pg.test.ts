@@ -460,6 +460,61 @@ withPg('OCTO: бронь — только ключу, который её соз
       expect(await bookingsOn(tourA, '2020-01-05')).toBe(0);
     });
 
+    it('номер с ведущими нулями — не тот же тур под другим именем: ни наличия, ни второго холда', async () => {
+      // «007» база прочла бы как 7, а номер наличия и поиск повтора брони
+      // сравнивают строки: без отказа один запрос под двумя написаниями
+      // давал бы два холда (находка читателя диффа, 02.12).
+      const day = `${Y}-08-18`;
+      const padded = `00${tourA}`;
+      expect(await slotsOf(await availability(KEY_A, {
+        productId: padded, optionId: optionA, localDateStart: day, localDateEnd: day,
+      }))).toEqual([]);
+
+      const first = await hold(KEY_A, { productId: tourA, optionId: optionA, availabilityId: `${tourA}-${optionA}-${day}` });
+      expect(first.status).toBe(201);
+      const again = await hold(KEY_A, { productId: padded, optionId: optionA, availabilityId: `${padded}-${optionA}-${day}` });
+      expect(again.status).toBe(404);
+      const paddedOption = await hold(KEY_A, { productId: tourA, optionId: `0${optionA}`, availabilityId: `${tourA}-0${optionA}-${day}` });
+      expect(paddedOption.status).toBe(404);
+      expect(await bookingsOn(tourA, day)).toBe(1);
+    });
+
+    it('день, закрытый оператором в календаре, свободным не называется и у тура без открытых дат', async () => {
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, cancellation_reason)
+         VALUES ($1, $2::date, 0, TRUE, 'Шторм')`,
+        [tourA, `${Y}-08-21`],
+      );
+      for (const calendar of [false, true]) {
+        const days = await slotsOf(await availability(KEY_A, {
+          productId: tourA, optionId: optionA, localDateStart: `${Y}-08-20`, localDateEnd: `${Y}-08-22`,
+        }, calendar));
+        expect(days.map((s) => s.localDate)).toEqual([`${Y}-08-20`, `${Y}-08-22`]);
+      }
+      // И холд на закрытый день дверь не ставит — канал и дверь говорят одно.
+      const res = await hold(KEY_A, { productId: tourA, optionId: optionA, availabilityId: `${tourA}-${optionA}-${Y}-08-21` });
+      expect(res.status).toBe(400);
+      expect(await bookingsOn(tourA, `${Y}-08-21`)).toBe(0);
+    });
+
+    it('компания по номеру — только ключу, который видит её в списке; мусорный номер — 404 и пустой список', async () => {
+      const { GET } = await import('@/app/api/octo/suppliers/[id]/route');
+      const supplier = (id: string, key: string) => GET(req(`/api/octo/suppliers/${id}`, key), { params: Promise.resolve({ id }) });
+      expect((await supplier(OPERATOR_A, KEY_A)).status).toBe(200);
+      expect((await supplier(OPERATOR_A, KEY_C)).status).toBe(200);
+      const foreign = await supplier(OPERATOR_A, KEY_B);
+      expect(foreign.status).toBe(404);
+      expect(await foreign.text()).not.toContain('Оператор А');
+      expect((await supplier('abc', KEY_C)).status).toBe(404);
+
+      const { GET: listProducts } = await import('@/app/api/octo/products/route');
+      const garbage = await listProducts(req('/api/octo/products?supplierId=abc', KEY_C));
+      expect(garbage.status).toBe(200);
+      expect(await garbage.json()).toEqual([]);
+      const byA = (await (await listProducts(req(`/api/octo/products?supplierId=${OPERATOR_A}`, KEY_C))).json()) as Array<{ id: string }>;
+      expect(byA.map((p) => p.id)).toContain(tourCal);
+    });
+
     it('холд: номер тура или опции не из цифр — 404, а не ошибка сервера', async () => {
       const day = `${Y}-08-16`;
       const noTour = await hold(KEY_A, { productId: 'abc', optionId: optionA, availabilityId: `abc-${optionA}-${day}` });

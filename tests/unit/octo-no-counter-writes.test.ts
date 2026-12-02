@@ -107,7 +107,8 @@ describe('OCTO createBooking — счётчик не пишется', () => {
 describe('OCTO checkAvailability — занятость из реальных броней', () => {
   it('booked_slots в строках availability — из LATERAL по operator_bookings', async () => {
     poolQueryMock.mockResolvedValue({
-      rows: [{ id: 'ta-1', date: '2026-08-01', available_slots: 10, booked_slots: 4, base_price_override: null, base_price: 5000 }],
+      // is_cancelled — как отдаёт запрос календаря: открытые строки идут в ответ.
+      rows: [{ id: 'ta-1', date: '2026-08-01', available_slots: 10, booked_slots: 4, base_price_override: null, base_price: 5000, is_cancelled: false }],
     });
 
     const result = await checkAvailability('7', '11', '2026-08-01', '2026-08-05', null);

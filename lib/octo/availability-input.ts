@@ -26,7 +26,8 @@
  * выдал для этого тура и этой опции: строит и читает его одна пара функций.
  * У тура без календаря свободными называются только дни от сегодняшнего
  * (по Камчатке) и только в окне сезона — том же, что у брони на сайте
- * (lib/tours/request-window).
+ * (lib/tours/request-window). День, закрытый в календаре, свободным не
+ * называется.
  *
  * Сторожа: tests/unit/octo-availability-input.test.ts,
  * tests/integration/octo-key-binding.pg.test.ts.
@@ -37,9 +38,15 @@ import { requestWindow, type WindowInput } from '@/lib/tours/request-window';
 /** Дней в одном запросе наличия. Год с запасом: реселлеры спрашивают сезон вперёд. */
 export const OCTO_AVAILABILITY_MAX_DAYS = 366;
 
-/** Номер строки в базе (тур, опция): bigint, наружу отдаётся строкой цифр. */
+/**
+ * Номер строки в базе (тур, опция): bigint, наружу отдаётся строкой цифр без
+ * ведущих нулей — ровно так, как его пишет канал. «007» база прочла бы как 7,
+ * а номер наличия и поиск повтора брони сравнивают строки: один тур под
+ * двумя написаниями дал бы два холда на один и тот же запрос (находка
+ * читателя диффа, 02.12).
+ */
 export function isRowId(value: string): boolean {
-  return /^\d{1,18}$/.test(value);
+  return /^[1-9]\d{0,17}$/.test(value);
 }
 
 const DAY_MS = 86_400_000;
@@ -76,8 +83,17 @@ export function dateOfAvailabilityId(id: string, productId: string, optionId: st
  * `today` (по Камчатке), внутри запрошенного диапазона и внутри окна сезона,
  * если сезон записан и не прошёл. Сезон не записан или прошёл — окна нет
  * (как у брони на сайте: дату согласует оператор).
+ *
+ * `closed` — дни, которые в календаре закрыты (оператором или Ведаром): день
+ * со строкой календаря — слово оператора, и «закрыто» свободным не называется.
  */
-export function freesaleDays(tour: WindowInput, dateStart: string, dateEnd: string, today: string): string[] {
+export function freesaleDays(
+  tour: WindowInput,
+  dateStart: string,
+  dateEnd: string,
+  today: string,
+  closed: ReadonlySet<string> = new Set(),
+): string[] {
   if (!isRealDate(dateStart) || !isRealDate(dateEnd) || !isRealDate(today)) return [];
   let from = dateStart > today ? dateStart : today;
   let to = dateEnd;
@@ -89,8 +105,12 @@ export function freesaleDays(tour: WindowInput, dateStart: string, dateEnd: stri
   const days: string[] = [];
   // Предел стоит и здесь, а не только в схеме запроса: функцию может позвать
   // не роут, а список на каждый день диапазона — то, что и было дырой.
-  for (let ms = dayMs(from); ms <= dayMs(to) && days.length < OCTO_AVAILABILITY_MAX_DAYS; ms += DAY_MS) {
-    days.push(new Date(ms).toISOString().slice(0, 10));
+  // Счёт идёт по дням диапазона, закрытые в нём тоже считаются: предел — на
+  // работу цикла, а не на длину ответа.
+  let walked = 0;
+  for (let ms = dayMs(from); ms <= dayMs(to) && walked < OCTO_AVAILABILITY_MAX_DAYS; ms += DAY_MS, walked += 1) {
+    const day = new Date(ms).toISOString().slice(0, 10);
+    if (!closed.has(day)) days.push(day);
   }
   return days;
 }

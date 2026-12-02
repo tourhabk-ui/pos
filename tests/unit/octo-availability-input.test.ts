@@ -26,6 +26,13 @@ describe('номер тура и опции', () => {
       expect(isRowId(bad), bad).toBe(false);
     }
   });
+
+  it('ведущие нули — не номер: «007» база прочла бы как 7, а строки сравнились бы как разные', () => {
+    for (const bad of ['0', '07', '007', '00']) expect(isRowId(bad), bad).toBe(false);
+    // Арабско-индийские цифры — тоже не номер: в базу идут только ASCII-цифры.
+    expect(isRowId('٧')).toBe(false);
+    expect(isRowId('7\n')).toBe(false);
+  });
 });
 
 describe('номер наличия: строит и читает одна пара функций', () => {
@@ -139,6 +146,20 @@ describe('свободные дни тура без календаря', () => {
     const days = freesaleDays(NO_SEASON, '2031-01-01', '2099-12-31', '2031-01-01');
     expect(days).toHaveLength(OCTO_AVAILABILITY_MAX_DAYS);
     expect(days[0]).toBe('2031-01-01');
+  });
+
+  it('день, закрытый в календаре, свободным не называется', () => {
+    const closed = new Set(['2031-07-02', '2031-07-04']);
+    expect(freesaleDays(NO_SEASON, '2031-07-01', '2031-07-05', '2031-01-10', closed))
+      .toEqual(['2031-07-01', '2031-07-03', '2031-07-05']);
+    // Закрытые дни не дают обойти предел работы цикла.
+    const all = new Set<string>();
+    for (let ms = Date.parse('2031-01-01T00:00:00Z'), i = 0; i < 400; i++, ms += 86_400_000) {
+      all.add(new Date(ms).toISOString().slice(0, 10));
+    }
+    expect(freesaleDays(NO_SEASON, '2031-01-01', '2099-12-31', '2031-01-01', all).length)
+      .toBeLessThanOrEqual(OCTO_AVAILABILITY_MAX_DAYS);
+    expect(freesaleDays(NO_SEASON, '2031-01-01', '2099-12-31', '2031-01-01', all)).toEqual([]);
   });
 
   it('кривые даты на входе — пустой список, а не исключение', () => {

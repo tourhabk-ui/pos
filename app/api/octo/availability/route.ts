@@ -45,8 +45,8 @@ export async function POST(request: NextRequest) {
   }
 
   const { productId, optionId, localDateStart, localDateEnd } = parsed.data;
-  // Наличие — только по туру, который этот ключ видит в списке: открытому на
-  // витрине и своего оператора. Чужой или снятый тур — пустой ответ.
+  // Наличие — только по туру, открытому на витрине и своему для ключа (тот
+  // же отбор, что у холда). Чужой или снятый тур — пустой ответ.
   const result = await checkAvailability(productId, optionId, localDateStart, localDateEnd, authResult.operatorId);
 
   if (result.mode === 'empty') {
