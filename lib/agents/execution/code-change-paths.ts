@@ -10,6 +10,16 @@
  * PR агента не должен рождаться против замка, который он сам и снимает
  * (харнесс агента — класс PT-3).
  *
+ * Дизайн (второй круг, после ревью читателей 1 и 2): СПИСОК РАЗРЕШЁННОГО —
+ * первый слой, чёрный список и реестр зон — второй; путь обязан пройти оба.
+ * Чёрный список утекал: каждое ревью находило ещё один роут денег или входа.
+ * Теперь агент вправе трогать только ПУБЛИЧНУЮ ПРЕЗЕНТАЦИЮ — страницы и
+ * компоненты без серверной логики, css, тексты и картинки (ALLOWED_AREAS_DOC);
+ * всё остальное закрыто по умолчанию, в том числе любой route.ts/js, весь
+ * app/api, pages/ и src/pages/, middleware и instrumentation, файлы серверных
+ * действий, lib/** (кроме чисто текстовых файлов лендингов) и любой путь со
+ * словами про деньги, вход, секреты и безопасность людей.
+ *
  * Источник правды один, без копии зон:
  *  - зоны §7 берутся из PROTECTED_ZONES (scripts/protected-zones.mjs) — тот же
  *    реестр, что читает проверка «Зоны §7» в CI. Добавили зону в реестр —
@@ -18,11 +28,14 @@
  *    секреты, миграции, конфиг сборки и деплоя, ядро агентов и этот самый
  *    сторож, ограничители ИИ-входов. Правит этот список человек, не агент.
  *
- * Алиасы Next.js App Router: `app/(g)/api/safety/sos`, `app/api/(g)/payments`,
- * `app/@slot/…`, `(.)x`, `(..)x`, `(...)x` — один и тот же URL, но другой путь
- * файла. Поэтому сверяются все варианты пути (дословный, без групп и слотов,
- * без префиксов перехвата, с разрешёнными перехватами); отказ, если любой из
- * них задевает зону или закрытый путь.
+ * Алиасы Next.js: `app/(g)/api/safety/sos`, `app/api/(g)/payments`, `(.g)`,
+ * `(a)(b)`, `((g))`, `(.)`, `(..)(g)` — для Next любой сегмент `^\(.*\)$` есть
+ * группа и в URL не входит (normalizeAppPath); так же `@slot`, перехваты
+ * `(.)x`, `(..)x`, `(...)x`, а Pages Router (`pages/`, `src/pages/`) даёт тот же
+ * URL из другого каталога. Поэтому чёрный список и реестр сверяются по всем
+ * вариантам пути; отказ, если любой задевает зону или закрытый путь. Список
+ * разрешённого строже: допускает только простые группы `(name)`, слотов и
+ * перехватов для агента нет вовсе.
  *
  * Сверка по нормализованному пути: без `.`-сегментов, без `..` (отказ), без
  * процентного кодирования и обратных слэшей (отказ), в NFKC и в нижнем
@@ -120,6 +133,69 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   // Тесты, которые сторожат всё перечисленное.
   'tests/**',
   'test/**',
+  // Весь серверный слой маршрутов и Pages Router (и через src/).
+  'app/api/**',
+  'pages/**',
+  // Кабинеты, вход, личное и безопасность людей — страницы тоже (app/register,
+  // return, checkin-ok, watch — в реестре зон).
+  'app/hub/**',
+  'app/admin/**',
+  'app/auth/**',
+  'app/oauth/**',
+  'app/profile/**',
+  'app/partner/**',
+  'app/partners/**',
+  'app/partner-site/**',
+  'app/partner-consent/**',
+  'app/operators/**',
+  'app/request/**',
+  'app/request-resume/**',
+  'app/request-status/**',
+  'app/seat-request/**',
+  'app/trip-request/**',
+  'app/trip-group/**',
+  'app/booking-success/**',
+  'app/confirm/**',
+  'app/tp-verify/**',
+  'app/sos/**',
+  'app/safety/**',
+  'app/emergency/**',
+  'app/field-check/**',
+  // Деньги и вход вне lib/payments (список читателя 2): все файлы lib/** с
+  // этим закрыты и списком разрешённого, имена — явно для тестов и на будущее.
+  'lib/database/**',
+  'lib/database.ts',
+  'lib/bookings/direct-payments.ts',
+  'lib/operators/payout-details.ts',
+  'lib/operators/seat-holds.ts',
+  'lib/crm/**',
+  'lib/octo/auth.ts',
+  'lib/transfers/carrier-auth.ts',
+  'lib/sales/campaign-auth.ts',
+  'lib/planner/require-session.ts',
+  'lib/chat-cabinet/signed-payload.ts',
+  'lib/partners/messenger-login.ts',
+  'lib/telegram/connect-token.ts',
+  'lib/tourist/**',
+  // Компоненты кабинетов, входа, денег, меша и SOS.
+  'components/auth/**',
+  'components/admin/**',
+  'components/booking/**',
+  'components/bookings/**',
+  'components/hub/**',
+  'components/operator/**',
+  'components/operators/**',
+  'components/carrier/**',
+  'components/partner-site/**',
+  'components/partners/**',
+  'components/mesh/**',
+  'components/field/**',
+  'components/safety/**',
+  'components/crm/**',
+  'components/leads/**',
+  'components/requests/**',
+  'components/tracking/**',
+  'components/Providers.tsx',
 ]);
 
 /**
@@ -129,11 +205,43 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
  */
 const CONFIG_BASENAME = /^(middleware\.|next\.config\.|instrumentation|docker-compose|ecosystem\.config\.)/;
 
-/** Подсказка модели: что закрыто (в промптах исполнителя; список — выше). */
+/**
+ * Список РАЗРЕШЁННОГО (первый слой). Агент правит публичную презентацию:
+ * страницы и компоненты без серверной логики, css, тексты, картинки. Остальное
+ * закрыто по умолчанию. Каждое правило — по нормализованному пути в исходном
+ * регистре; сегменты — только простые имена, `[param]` и группы `(name)`.
+ */
+export const ALLOWED_AREAS_DOC: readonly string[] = Object.freeze([
+  'app/**/{page,layout,loading,not-found,error,template,default,opengraph-image,twitter-image}.tsx — страницы и служебные файлы вне app/api (корневой layout.tsx и global-error.tsx — нет)',
+  'app/**/_<Имя>Client.tsx — клиентская часть страницы',
+  'app/**/*.css — стили (вид сайта без слова владельца не меняют: человек смотрит PR)',
+  'components/<каталог из списка>/**/*.tsx и *.css — презентационные компоненты (без файлов actions)',
+  'content/**/*.md, *.mdx, *.txt — тексты',
+  'public/images/**/*.png, jpg, jpeg, webp, avif, gif — картинки (не svg и не js)',
+  'lib/landings/texts-batch<N>.ts — чисто текстовые данные лендингов',
+]);
+
+/** Каталоги components/, в которых агент может править презентацию. */
+export const ALLOWED_COMPONENT_DIRS: readonly string[] = Object.freeze([
+  'articles', 'faq', 'fish', 'flights', 'gear', 'geo', 'help', 'homepage', 'landings',
+  'layout', 'map', 'marketplace', 'media', 'places', 'planner', 'plans', 'rental',
+  'reviews', 'routes', 'search', 'seo', 'shared', 'stay', 'svodka', 'tools', 'tours',
+  'travel-apps', 'trending', 'trips', 'ui', 'weather', 'widget', 'zh',
+]);
+
+/** Подсказка модели: что разрешено. */
+export const AGENT_PROMPT_ALLOWED_HINT =
+  'ТОЛЬКО публичная презентация: app/**/page.tsx, layout.tsx (не корневой), loading.tsx, not-found.tsx, error.tsx, template.tsx, ' +
+  'opengraph-image.tsx, app/**/_<Имя>Client.tsx и *.css вне app/api; components/<каталог>/**/*.tsx и *.css ' +
+  `(каталоги: ${ALLOWED_COMPONENT_DIRS.join(', ')}); content/**/*.md|mdx|txt; public/images/**/*.png|jpg|webp|avif|gif; ` +
+  'lib/landings/texts-batch<N>.ts. Всё остальное закрыто';
+
+/** Подсказка модели: что закрыто (самое важное; полный список — в сторожe). */
 export const AGENT_PROMPT_FORBIDDEN_HINT =
-  '.github, .claude, migrations, scripts, tests, infra, конфиги сборки и деплоя (Dockerfile, package.json, next.config.*, middleware.*), ' +
-  'любые .env и файлы секретов, lib/auth, lib/security, lib/payments, lib/safety, lib/mesh, lib/agents/kernel, lib/agents/execution, ' +
-  'app/api/auth, app/api/admin/auth, app/api/admin/finance, app/api/payments, app/api/webhooks/payments, app/api/safety, app/api/mesh';
+  'любой route.ts/route.js и всё в app/api, pages/ и src/pages/, middleware и instrumentation, файлы серверных действий и "use server", ' +
+  'lib/** (кроме lib/landings/texts-batch<N>.ts), migrations, scripts, tests, .github, .claude, infra, конфиги сборки и деплоя (Dockerfile, package.json, next.config.*), ' +
+  'любые .env и файлы секретов, оплата, комиссия, удержание, выплаты, вход и пароли, кабинеты (app/hub, app/admin, app/operators, app/partner*), ' +
+  'SOS, безопасность, меш, контроль выхода (app/sos, app/safety, app/register, app/watch, app/return, app/checkin-ok)';
 
 export type CodeChangePathVerdict =
   | { ok: true; path: string }
@@ -146,29 +254,25 @@ const BAD_CHAR = /[%?#\\:*"<>|]/;
 /** Имя файла, похожее на секрет, на любой глубине. */
 const SECRET_NAME = /(^|[^a-z])(secrets?|credentials?)([^a-z]|$)|\.(pem|key|p12|pfx)$/;
 
-function forbidden(reason: string): CodeChangePathVerdict {
+function forbidden(reason: string): { ok: false; reason: string } {
   return { ok: false, reason };
 }
 
-/** Группа маршрутов `(x)`: в URL не входит. Не путать с перехватом `(.)x`. */
-const ROUTE_GROUP = /^\((?!\.)[^()]*\)$/;
+/**
+ * Группа маршрутов по правилу Next (normalizeAppPath): любой сегмент, который
+ * начинается на «(» и кончается на «)». В том числе `(.g)`, `(a)(b)`, `((g))`,
+ * `(.)`, `(..)(g)`. В URL не входит.
+ */
+const ROUTE_GROUP = /^\(.*\)$/;
 /** Параллельный слот `@x`: в URL не входит. */
 const PARALLEL_SLOT = /^@[^/]*$/;
-/** Перехват: `(.)x`, `(..)x`, `(..)(..)x`, `(...)x`. */
+/** Перехват с именем: `(.)x`, `(..)x`, `(..)(..)x`, `(...)x` (сегмент не группа). */
 const INTERCEPT = /^((?:\([.]{1,3}\))+)(.+)$/;
 
-/**
- * Все пути файла, которые Next.js превращает в один и тот же URL, что и
- * записанный: дословный; без групп `(x)` и слотов `@x`; то же без префиксов
- * перехвата; и с применёнными перехватами (`(.)` — тот же уровень, `(..)` — на
- * уровень выше, `(...)` — от корня; уровни считаются без групп и слотов).
- * Любой из вариантов может оказаться под запретом.
- */
-export function routeAliasVariants(folded: string): string[] {
-  const segs = folded.split('/');
-  const out = new Set<string>([folded]);
-
-  const plain = segs.filter((s) => !ROUTE_GROUP.test(s) && !PARALLEL_SLOT.test(s));
+/** Варианты одного пути по правилам App Router (группы, слоты, перехваты). */
+function appAliasVariants(path: string): string[] {
+  const out = new Set<string>([path]);
+  const plain = path.split('/').filter((s) => !ROUTE_GROUP.test(s) && !PARALLEL_SLOT.test(s));
   out.add(plain.join('/'));
 
   // Корень маршрутов — каталог app: «(...)» возвращает к нему, «(..)» выше него не идёт.
@@ -192,8 +296,57 @@ export function routeAliasVariants(folded: string): string[] {
   }
   out.add(stripped.join('/'));
   out.add(resolved.join('/'));
-  return [...out].filter((v) => v !== '');
+  return [...out];
 }
+
+/**
+ * Все пути файла, которые Next.js превращает в тот же URL (или тот же каталог),
+ * что и записанный:
+ *  - `src/…` — то же, что без `src/`;
+ *  - Pages Router: `pages/a/b.tsx` и `pages/a/b/index.tsx` дают URL /a/b, как
+ *    `app/a/b/page.tsx`; `pages/api/…` — как `app/api/…`;
+ *  - для каждого — варианты App Router: без групп и слотов, без префиксов
+ *    перехвата, с применёнными перехватами.
+ * Любой из вариантов может оказаться под запретом.
+ */
+export function routeAliasVariants(folded: string): string[] {
+  const bases = new Set<string>([folded]);
+  if (folded.startsWith('src/')) bases.add(folded.slice('src/'.length));
+  for (const b of [...bases]) {
+    if (!b.startsWith('pages/')) continue;
+    const rest = b.slice('pages/'.length);
+    const noIndex = rest.replace(/\.[a-z0-9]+$/, '').replace(/(^|\/)index$/, '');
+    bases.add(`app/${rest}`);
+    bases.add(noIndex === '' ? 'app/page.tsx' : `app/${noIndex}/page.tsx`);
+  }
+  const out = new Set<string>();
+  for (const b of bases) for (const v of appAliasVariants(b)) if (v !== '') out.add(v);
+  return [...out];
+}
+
+/**
+ * Слова в пути (camelCase и разделители), без хвостового «s»: PaymentForm →
+ * payment, form; seat-holds → seat, hold. Слова из этого набора закрывают путь
+ * при любом каталоге: деньги, вход, секреты, безопасность людей.
+ */
+const SENSITIVE_WORDS: ReadonlySet<string> = new Set([
+  'pay', 'payment', 'payout', 'checkout', 'commission', 'refund', 'invoice', 'billing', 'webhook',
+  'escrow', 'hold', 'auth', 'login', 'signin', 'password', 'token', 'jwt', 'otp', 'mfa', 'session',
+  'credential', 'secret', 'oauth', 'admin', 'cron', 'sos', 'safety', 'emergency', 'rescue', 'mchs',
+  'mesh', 'tracker',
+]);
+
+function pathWords(path: string): string[] {
+  return path
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
+}
+
+/** Файлы серверных действий и маршрутов по имени. */
+const SERVER_FILE = /(^|[-_.])(actions?|route|middleware|instrumentation)(\.|$)/i;
 
 /** Причина отказа для ОДНОГО варианта пути или null. */
 function refusalFor(folded: string): string | null {
@@ -205,6 +358,8 @@ function refusalFor(folded: string): string | null {
   const base = parts[parts.length - 1] ?? '';
   if (SECRET_NAME.test(base)) return 'имя файла похоже на секрет или ключ';
   if (CONFIG_BASENAME.test(base)) return 'конфиг сборки, окружения или Edge-гвард (по имени)';
+  if (SERVER_FILE.test(base)) return 'серверный файл по имени (route, actions, middleware, instrumentation)';
+  if (/^route\.[a-z]+$/.test(base)) return 'обработчик маршрута (route.*)';
   if (folded === '.git' || folded.startsWith('.git/') || folded.includes('/.git/')) {
     return 'служебный каталог .git';
   }
@@ -219,12 +374,64 @@ function refusalFor(folded: string): string | null {
   return null;
 }
 
+const SEG = /^[A-Za-z0-9_-]+$/;
+const GROUP_SEG = /^\([A-Za-z0-9_-]+\)$/;
+const DYN_SEG = /^\[{1,2}(?:\.\.\.)?[A-Za-z0-9_]+\]{1,2}$/;
+const APP_PAGE_FILE = /^(page|layout|loading|not-found|error|template|default|opengraph-image|twitter-image)\.tsx$/;
+const APP_CLIENT_FILE = /^_[A-Za-z0-9]+Client\.tsx$/;
+const CSS_FILE = /^[A-Za-z0-9_-]+(\.module)?\.css$/;
+const IMAGE_FILE = /^[A-Za-z0-9_-]+\.(png|jpe?g|webp|avif|gif)$/i;
+const TEXT_FILE = /^[A-Za-z0-9_-]+\.(md|mdx|txt)$/;
+const COMPONENT_FILE = /^[A-Za-z0-9_-]+(\.module)?\.(tsx|css)$/;
+
 /**
- * Решение по пути, который хочет изменить или создать агент.
- * ok:true — путь нормализован (его и надо отдавать в GitHub API);
- * ok:false — причина отказа для лога и errors исполнителя.
+ * Первый слой: путь обязан лежать в разрешённой области (ALLOWED_AREAS_DOC).
+ * null — разрешён; иначе причина. Сегменты — только простые имена, `[param]` и
+ * группы `(name)`: слотов, перехватов и экзотических групп для агента нет.
  */
-export function judgeCodeChangePath(input: unknown): CodeChangePathVerdict {
+function outsideAllowlist(path: string): string | null {
+  const parts = path.split('/');
+  const file = parts[parts.length - 1];
+  const dirs = parts.slice(0, -1);
+  const no = (why: string) => `вне списка разрешённого для агента: ${why}`;
+
+  if (/^lib\/landings\/texts-batch\d+\.ts$/.test(path)) return null;
+
+  const root = dirs[0];
+  const sub = dirs.slice(1);
+  if (root === 'app') {
+    if (!sub.every((d) => SEG.test(d) || GROUP_SEG.test(d) || DYN_SEG.test(d))) {
+      return no('в пути app/ нестандартный сегмент (слот, перехват или вложенная группа)');
+    }
+    if (sub.includes('api') || sub.some((d) => d.toLowerCase() === 'api')) return no('каталог api');
+    if (sub.length === 0) {
+      return file === 'page.tsx' || file === 'not-found.tsx' || file === 'error.tsx' || CSS_FILE.test(file)
+        ? null
+        : no('в корне app/ разрешены page.tsx, not-found.tsx, error.tsx и css (корневой layout.tsx — нет)');
+    }
+    return APP_PAGE_FILE.test(file) || APP_CLIENT_FILE.test(file) || CSS_FILE.test(file)
+      ? null
+      : no('в app/ разрешены page/layout/loading/not-found/error/template/default/opengraph-image/twitter-image.tsx, _<Имя>Client.tsx и css');
+  }
+  if (root === 'components') {
+    if (sub.length === 0) return no('файлы прямо в components/ (нужен каталог из списка)');
+    if (!ALLOWED_COMPONENT_DIRS.includes(sub[0])) return no(`components/${sub[0]} не в списке презентационных каталогов`);
+    if (!sub.every((d) => SEG.test(d))) return no('в пути components/ нестандартный сегмент');
+    return COMPONENT_FILE.test(file) ? null : no('в components/ разрешены .tsx и .css');
+  }
+  if (root === 'content') {
+    return sub.every((d) => SEG.test(d)) && TEXT_FILE.test(file) ? null : no('в content/ разрешены .md, .mdx, .txt');
+  }
+  if (root === 'public' && sub[0] === 'images') {
+    return sub.every((d) => SEG.test(d)) && IMAGE_FILE.test(file) ? null : no('в public/images/ разрешены png, jpg, webp, avif, gif');
+  }
+  return no(`каталог «${root ?? file}» не входит в разрешённые (app, components, content, public/images)`);
+}
+
+type Prepared = { ok: true; path: string; nfkc: string; folded: string } | { ok: false; reason: string };
+
+/** Проверка формы и нормализация: общая для обоих слоёв. */
+function prepare(input: unknown): Prepared {
   if (typeof input !== 'string') return forbidden('путь не строка');
   const trimmed = input.trim();
   if (trimmed === '') return forbidden('путь пустой');
@@ -236,23 +443,66 @@ export function judgeCodeChangePath(input: unknown): CodeChangePathVerdict {
     if (raw === '' || raw === '.') continue;
     if (raw === '..') return forbidden('выход из каталога (..) запрещён');
     // «lib /auth», «lib./auth»: на части файловых систем это тот же каталог.
-    if (raw !== raw.trim() || raw.endsWith('.') ) return forbidden('сегмент пути с пробелом или точкой на конце');
+    if (raw !== raw.trim() || raw.endsWith('.')) return forbidden('сегмент пути с пробелом или точкой на конце');
     segments.push(raw);
   }
   if (segments.length === 0) return forbidden('путь пустой после нормализации');
 
   const path = segments.join('/');
-  const folded = path.normalize('NFKC').toLowerCase();
+  const nfkc = path.normalize('NFKC');
+  const folded = nfkc.toLowerCase();
   // NFKC мог развернуть символ в «/», «..», «%», «\»: сверяем заново.
   if (folded.split('/').some((s) => s === '..' || s === '.') || BAD_CHAR.test(folded) || INVISIBLE.test(folded)) {
     return forbidden('путь после нормализации Юникода содержит запрещённое');
   }
+  return { ok: true, path, nfkc, folded };
+}
 
+/** Второй слой: чёрный список, реестр зон и алиасы маршрутов. null — не задет. */
+function denylistRefusal(folded: string, nfkc: string): string | null {
+  // Слова — по пути с сохранённым регистром (camelCase), вариантам алиасов они те же.
+  const hit = pathWords(nfkc).find((w) => SENSITIVE_WORDS.has(w));
+  if (hit) return `в пути слово «${hit}» (деньги, вход, секреты или безопасность людей)`;
   for (const candidate of routeAliasVariants(folded)) {
     const why = refusalFor(candidate);
-    if (why) {
-      return forbidden(candidate === folded ? why : `${why} (через алиас маршрута Next.js: ${candidate})`);
-    }
+    if (why) return candidate === folded ? why : `${why} (через алиас маршрута Next.js: ${candidate})`;
   }
-  return { ok: true, path };
+  return null;
+}
+
+/**
+ * Только второй слой (чёрный список + реестр зон + алиасы), без списка
+ * разрешённого. Нужен тестам: каждый обход должен ловиться вторым слоем сам по
+ * себе, а не только тем, что первый слой узкий.
+ */
+export function judgeDenylistOnly(input: unknown): CodeChangePathVerdict {
+  const p = prepare(input);
+  if (!p.ok) return p;
+  const why = denylistRefusal(p.folded, p.nfkc);
+  return why ? forbidden(why) : { ok: true, path: p.path };
+}
+
+/**
+ * Решение по пути, который хочет изменить или создать агент.
+ * Путь обязан пройти ОБА слоя: список разрешённого (первый) и чёрный список с
+ * реестром зон (второй).
+ * ok:true — путь нормализован (его и надо отдавать в GitHub API);
+ * ok:false — причина отказа для лога и errors исполнителя.
+ */
+export function judgeCodeChangePath(input: unknown): CodeChangePathVerdict {
+  const p = prepare(input);
+  if (!p.ok) return p;
+  const denied = denylistRefusal(p.folded, p.nfkc);
+  if (denied) return forbidden(denied);
+  const notAllowed = outsideAllowlist(p.path);
+  if (notAllowed) return forbidden(notAllowed);
+  return { ok: true, path: p.path };
+}
+
+/**
+ * Серверные директивы в содержимом: файл с «use server» (серверные действия)
+ * агент не читает как свой и не пишет. Проверяется и текущий файл, и новый.
+ */
+export function containsServerDirective(text: string): boolean {
+  return /['"]use server['"]/.test(text);
 }

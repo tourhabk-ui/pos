@@ -20,7 +20,7 @@ import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import type { ExecutionTask, ExecutionResult } from '../initiative-executor';
 import type { ChatMessage } from '@/lib/ai/prompts';
-import { AGENT_PROMPT_FORBIDDEN_HINT, judgeCodeChangePath } from '../code-change-paths';
+import { AGENT_PROMPT_ALLOWED_HINT, AGENT_PROMPT_FORBIDDEN_HINT, containsServerDirective, judgeCodeChangePath } from '../code-change-paths';
 
 // Запретные пути — один сторож: lib/agents/execution/code-change-paths.ts
 // (зоны §7 из scripts/protected-zones.mjs + закрытое для агента сверх них).
@@ -116,16 +116,12 @@ async function identifyTargetFile(description: string): Promise<string> {
       role: 'system',
       content: `Ты анализируешь задание на изменение кода в проекте KamchatourHub (TourHab) — Next.js 15 App Router / TypeScript strict. Платформа туризма Камчатки, главная цель — безопасность туристов.
 
-Структура репозитория:
-- app/        — страницы и API-роуты (App Router). page.tsx — server, _*Client.tsx — client-логика
-- components/ — атомарные компоненты (PascalCase)
-- hooks/      — React-хуки
-- lib/        — утилиты и сервисы; lib/services/ — доменные сервисы; lib/agents/agencies/ — агенты
+Агент правит ТОЛЬКО публичную презентацию. Разрешено: ${AGENT_PROMPT_ALLOWED_HINT}.
 
-Верни ТОЛЬКО путь к файлу относительно корня репозитория (например: lib/agents/agencies/eco-agency.ts).
+Верни ТОЛЬКО путь к файлу относительно корня репозитория (например: components/faq/FaqList.tsx).
 Без объяснений, без markdown, только путь.
 
-НИКОГДА не предлагай защищённые пути: ${AGENT_PROMPT_FORBIDDEN_HINT}. Если задание касается их — верни "UNKNOWN".
+НИКОГДА не предлагай закрытое: ${AGENT_PROMPT_FORBIDDEN_HINT}. Если задание требует хоть одного закрытого файла или файла вне разрешённого — верни "UNKNOWN".
 Если не можешь однозначно определить файл — верни "UNKNOWN" (лучше отказаться, чем угадать неверный файл).`,
     },
     {
@@ -229,6 +225,9 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
     );
 
     const currentContent = Buffer.from(fileData.content.replace(/\n/g, ''), 'base64').toString('utf-8');
+    if (containsServerDirective(currentContent)) {
+      throw new Error(`Файл с серверными действиями ("use server") агент не правит: ${filePath}`);
+    }
     changes.push(`Файл получен (${Math.round(currentContent.length / 1024)}KB, SHA: ${fileData.sha.substring(0, 7)})`);
 
     // ── Step 3: AI generates new file content ──────────────────────────────────
@@ -236,6 +235,10 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
 
     if (!newContent || newContent.length < 50) {
       throw new Error('AI вернул пустой или слишком короткий файл');
+    }
+
+    if (containsServerDirective(newContent)) {
+      throw new Error('AI добавил серверную директиву "use server": отклонено, серверные действия агент не пишет.');
     }
 
     // ── Guard: reject markdown contamination ──────────────────────────────────
@@ -394,7 +397,7 @@ async function suggestNewFilePath(description: string): Promise<string> {
 
 Верни ТОЛЬКО путь (например: app/tours/eco-camp/page.tsx).
 Без объяснений, без markdown, только путь.
-Не предлагай защищённые зоны: ${AGENT_PROMPT_FORBIDDEN_HINT}. Если уместного места нет — верни "UNKNOWN".`,
+Новая страница — только в разрешённом: ${AGENT_PROMPT_ALLOWED_HINT}. Не предлагай закрытое: ${AGENT_PROMPT_FORBIDDEN_HINT}. Если уместного места нет — верни "UNKNOWN".`,
     },
     {
       role: 'user',
@@ -490,6 +493,10 @@ export async function executeNewPageCreate(task: ExecutionTask): Promise<Executi
 
     if (!newContent || newContent.length < 50) {
       throw new Error('AI вернул пустой или слишком короткий компонент');
+    }
+
+    if (containsServerDirective(newContent)) {
+      throw new Error('AI добавил серверную директиву "use server": отклонено, серверные действия агент не пишет.');
     }
 
     changes.push(`Контент сгенерирован (${Math.round(newContent.length / 1024)}KB)`);
