@@ -21,7 +21,7 @@ import { getModelForAgent } from '@/lib/ai/agent-models';
 import type { ExecutionTask, ExecutionResult } from '../initiative-executor';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { AGENT_PROMPT_ALLOWED_HINT, AGENT_PROMPT_FORBIDDEN_HINT, judgeCodeChangePath } from '../code-change-paths';
-import { judgeAgentContent } from '../code-change-content';
+import { judgeAgentEdit, judgeEditableBase, judgeNewFilePath } from '../code-change-literal-edit';
 
 // Запретные пути — один сторож: lib/agents/execution/code-change-paths.ts
 // (зоны §7 из scripts/protected-zones.mjs + закрытое для агента сверх них).
@@ -148,28 +148,24 @@ async function generateNewFileContent(
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: `Ты senior TypeScript/Next.js 15 разработчик платформы KamchatourHub (TourHab) — туризм Камчатки, приоритет №1 — безопасность туристов.
-Тебе дан текущий файл и задание. Верни ПОЛНЫЙ обновлённый файл.
+      content: `Ты редактор текстов сайта KamchatourHub (TourHab) — туризм Камчатки, приоритет №1 — безопасность туристов.
+Тебе дан текущий файл и задание. Верни ПОЛНЫЙ файл, изменив ТОЛЬКО текст.
+
+Код ты не пишешь и не меняешь. Файл проверяется сравнением дерева разбора «до» и «после»: любое отличие, кроме текста, — отказ всей правки.
+
+МЕНЯТЬ МОЖНО ТОЛЬКО:
+- текст между тегами JSX;
+- значения строк: заголовки, описания, подписи, alt, title, placeholder, aria-label, className;
+- ссылки на странице сайта: начинаются с «/» или «#» (внешние — только https://, mailto:, tel:).
+
+НЕЛЬЗЯ (будет отказ): добавлять, удалять, переименовывать и переставлять теги, атрибуты, импорты, экспорты, переменные, функции, типы, ключи объектов, числа, условия; менять комментарии; менять type, rel, name, value, target, method, as, content; трогать «use client», аргументы вызовов (fetch, import, new URL), содержимое script/style/dangerouslySetInnerHTML; вставлять HTML-теги в строки, javascript:, data:, on…=.
 
 ФОРМАТ:
-- Только код, без markdown, без тройных кавычек-ограждений
-- Сохрани ДОСЛОВНО все существующие импорты, экспорты и публичные сигнатуры, не связанные с изменением
-- Минимальные точечные изменения — только то, что прямо требует задание; не рефактори лишнее
-- Стиль кода должен совпадать с существующим файлом
+- Только содержимое файла, без markdown и без тройных кавычек-ограждений
+- Всё, что не относится к заданию, оставь ДОСЛОВНО, включая пробелы, запятые и точки с запятой
+- Шаблонные строки с подстановкой \${…} не трогай; меняй только обычные строки
 
-ОБЯЗАТЕЛЬНЫЕ ПРАВИЛА ПРОЕКТА (CLAUDE.md):
-- TypeScript строгий: вместо any используй unknown + type guards
-- SQL только параметризованный ($1, $2 ...), никогда не склеивай строки запроса
-- Пул БД импортируй именованным импортом: import { pool } from '@/lib/db-pool' (не импорт по умолчанию)
-- Не обращайся к устаревшим таблицам bookings/tours напрямую — используй operator_bookings (колонка booking_status) и operator_tours; публичные маршруты — через v_kamchatka_routes_api
-- Не пиши новый код, обращающийся к agent_route_knowledge напрямую — работай с master-таблицами places / kamchatka_routes
-- AI-провайдеры вызывай только через callAIWaterfall() / callAIFast()
-- Никакого отладочного console-вывода в продакшн-коде; секреты только из окружения, не в коде
-- Для API-роутов: Zod-валидация входных данных и проверка JWT на защищённых маршрутах
-- Сообщения об ошибках — понятные, на русском; никаких эмодзи в коде, UI и логах
-- Схему БД не меняй: миграции агент не пишет (каталог migrations закрыт для агента); если задание требует правки схемы — верни файл без изменений
-
-САМОПРОВЕРКА: если изменение затрагивает авторизацию, платежи или SOS-функции безопасности — НЕ применяй его, верни файл без изменений.`,
+САМОПРОВЕРКА: если задание требует чего-то, кроме правки текста (логика, стили, новые элементы, авторизация, платежи, SOS), — верни файл без изменений.`,
     },
     {
       role: 'user',
@@ -221,16 +217,25 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
     changes.push(`Целевой файл: ${filePath}`);
 
     // ── Step 2: Fetch current file from GitHub ─────────────────────────────────
-    const fileData = await ghGet<{ content: string; sha: string; size: number }>(
-      `/contents/${filePath}`
+    // «До» для сравнения — всегда базовая ветка (ref=main), а не ввод агента. Ветка правки
+    // создаётся из того же main, а PUT идёт с sha этого файла: если main успел уйти вперёд,
+    // GitHub отвечает 409, а не молча перезаписывает.
+    const fileData = await ghGet<{ content?: string; sha: string; size: number; encoding?: string }>(
+      `/contents/${filePath}?ref=main`
     );
 
+    if (typeof fileData.content !== 'string' || fileData.content === '' || (fileData.encoding !== undefined && fileData.encoding !== 'base64')) {
+      throw new Error(`Исходник ${filePath} из базовой ветки не получен (файл больше 1 МБ или не текст) — правка невозможна`);
+    }
     const currentContent = Buffer.from(fileData.content.replace(/\n/g, ''), 'base64').toString('utf-8');
     // Файл, уже тянущий серверный слой (db, auth, payments, process.env, "use server"),
-    // — не презентация: агент его не правит (иначе вернул бы импорты в выводе).
-    const currentVerdict = judgeAgentContent(filePath, currentContent, 'текущий файл');
+    // — не презентация: агент его не правит.
+    const currentVerdict = judgeEditableBase(filePath, currentContent);
     if (!currentVerdict.ok) {
       throw new Error(`Файл с серверной логикой агент не правит (${filePath}): ${currentVerdict.reason}`);
+    }
+    if (currentContent.length > MAX_FILE_CHARS) {
+      throw new Error(`Файл ${filePath} длиннее ${MAX_FILE_CHARS} символов: модель получила бы обрезок, а сравнение «до/после» требует файл целиком — правка невозможна`);
     }
     changes.push(`Файл получен (${Math.round(currentContent.length / 1024)}KB, SHA: ${fileData.sha.substring(0, 7)})`);
 
@@ -241,7 +246,8 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
       throw new Error('AI вернул пустой или слишком короткий файл');
     }
 
-    const newVerdict = judgeAgentContent(filePath, newContent);
+    // Режим «только литералы»: структура файла та же, меняется лишь текст (code-change-literal-edit.ts).
+    const newVerdict = judgeAgentEdit({ path: filePath, base: currentContent, next: newContent });
     if (!newVerdict.ok) {
       throw new Error(`Правка отклонена сторожем содержимого: ${newVerdict.reason}`);
     }
@@ -491,6 +497,12 @@ export async function executeNewPageCreate(task: ExecutionTask): Promise<Executi
     }
     filePath = pathVerdict.path;
 
+    // Файлы кода агент не создаёт: до обращения к модели.
+    const newPathVerdict = judgeNewFilePath(filePath);
+    if (!newPathVerdict.ok) {
+      throw new Error(`Новый файл отклонён: ${filePath} — ${newPathVerdict.reason}`);
+    }
+
     changes.push(`Новый файл: ${filePath}`);
 
     // ── Step 2: AI generates page content ─────────────────────────────────
@@ -500,7 +512,7 @@ export async function executeNewPageCreate(task: ExecutionTask): Promise<Executi
       throw new Error('AI вернул пустой или слишком короткий компонент');
     }
 
-    const newPageVerdict = judgeAgentContent(filePath, newContent);
+    const newPageVerdict = judgeAgentEdit({ path: filePath, base: null, next: newContent });
     if (!newPageVerdict.ok) {
       throw new Error(`Новая страница отклонена сторожем содержимого: ${newPageVerdict.reason}`);
     }

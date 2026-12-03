@@ -186,8 +186,8 @@ describe('2b. исполнитель: сторож содержимого ост
     id: 'task-1', approval_id: 'abcdef1234567890', action_type: action, title: 't', description: 'd',
     agent: 'dev', context: { file_path }, created_at: new Date().toISOString(),
   } as never);
-  const OLD = 'export const A = 1;\n'.repeat(10);
-  const NEW = 'export const A = 2;\n'.repeat(10);
+  const OLD = '// страница\nexport default function P() {\n  return <p>Привет, Камчатка!</p>;\n}\n';
+  const NEW = '// страница\nexport default function P() {\n  return <p>Здравствуй, Камчатка!</p>;\n}\n';
 
   beforeEach(() => {
     callAI.mockReset();
@@ -246,17 +246,76 @@ describe('2b. исполнитель: сторож содержимого ост
   });
 
   it.each([
-    ["import { pool } from '@/lib/db-pool';\n" + NEW],
-    ["'use\\u0020server';\n" + NEW],
-    ['export const k = process.env.X;\n' + NEW],
-  ])('new_page_create: «%s» — отказ, PUT не уходит', async (bodyText) => {
+    ['app/new-thing/page.tsx'],
+    ['components/shared/NewThing.tsx'],
+    ['lib/landings/texts-batch9.ts'],
+  ])('new_page_create: новый файл кода «%s» — отказ до модели и до GitHub', async (p) => {
+    const calls = fakeGithub();
+    const { executeNewPageCreate } = await import('../../lib/agents/execution/handlers/code-change-executor');
+    const res = await executeNewPageCreate(task(p, 'new_page_create'));
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('Новый файл отклонён');
+    expect(callAI).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['<script>alert(1)</script>\n' + 'Текст про вулкан, достаточно длинный, чтобы пройти проверку размера.'],
+    ['[x](javascript:alert(1))\n' + 'Текст про вулкан, достаточно длинный, чтобы пройти проверку размера.'],
+  ])('new_page_create: новый .md с опасной разметкой — отказ, PUT не уходит', async (bodyText) => {
     const calls = fakeGithub();
     callAI.mockResolvedValueOnce(bodyText);
     const { executeNewPageCreate } = await import('../../lib/agents/execution/handlers/code-change-executor');
-    const res = await executeNewPageCreate(task('app/new-thing/page.tsx', 'new_page_create'));
+    const res = await executeNewPageCreate(task('content/places-update/new.md', 'new_page_create'));
     expect(res.success).toBe(false);
     expect(res.errors.join(' ')).toContain('сторожем содержимого');
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it.each([
+    ['import { x } from "y";\n' + NEW, 'структура'],
+    ['export const z = 1;\n' + NEW, 'структура'],
+    [NEW.replace('<p>', '<p onClick={() => {}}>'), 'структура'],
+    [NEW.replace('Здравствуй', 'Здравствуй <script>x</script>'), 'литерал'],
+  ])('code_change: правка не только текста «%s» — отказ режима литералов, PUT не уходит', async (bodyText) => {
+    const calls = fakeGithub();
+    callAI.mockResolvedValueOnce(bodyText);
+    const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
+    const res = await executeCodeChange(task('app/about/page.tsx'));
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('сторожем содержимого');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('code_change: исходник читается из базовой ветки (ref=main), а не из ввода агента', async () => {
+    const calls = fakeGithub();
+    callAI.mockResolvedValueOnce(NEW);
+    const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
+    await executeCodeChange(task('app/about/page.tsx'));
+    const get = calls.find((c) => c.method === 'GET' && c.url.includes('/contents/'));
+    expect(get?.url).toMatch(/\?ref=main$/);
+  });
+
+  it('code_change: исходник не получен (пустой, не base64) — отказ без обращения к модели', async () => {
+    for (const body of [{ content: '', sha: 'abc1234567', size: 0 }, { content: 'eA==', encoding: 'none', sha: 'abc1234567', size: 1 }, { sha: 'abc1234567', size: 1 }]) {
+      callAI.mockClear();
+      fetchMock.mockImplementation(async () => new Response(JSON.stringify(body), { status: 200 }));
+      const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
+      const res = await executeCodeChange(task('app/about/page.tsx'));
+      expect(res.success).toBe(false);
+      expect(res.errors.join(' ')).toContain('не получен');
+      expect(callAI).not.toHaveBeenCalled();
+    }
+  });
+
+  it('code_change: файл длиннее 40 000 символов — отказ без обращения к модели', async () => {
+    const big = '// x\nexport default function P() { return <p>Привет</p>; }\n' + '// '.padEnd(41_000, 'я') + '\n';
+    fakeGithub(big);
+    const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
+    const res = await executeCodeChange(task('app/about/page.tsx'));
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('длиннее');
+    expect(callAI).not.toHaveBeenCalled();
   });
 
   it('чистая правка проходит: PUT уходит', async () => {
@@ -450,8 +509,7 @@ describe('6. сторож не попадает в клиентский код',
       if (/^\s*['"]use client['"]/m.test(src)) throw new Error(`клиентский файл в lib/agents/execution: ${rel}`);
       if (/from '\.\.?\/(?:\.\.\/)?code-change-(?:paths|content)'/.test(src)) users.push(rel);
     }
-    expect(users).toEqual(['lib/agents/execution/code-change-content.ts', 'lib/agents/execution/handlers/code-change-executor.ts'].filter((u) => users.includes(u)));
-    expect(users).toContain('lib/agents/execution/handlers/code-change-executor.ts');
+    expect(users.sort()).toEqual(['lib/agents/execution/code-change-literal-edit.ts', 'lib/agents/execution/handlers/code-change-executor.ts']);
   });
 
   it('модуль содержимого: node:path и только тип typescript; сам парсер грузится лениво (PR-4c)', () => {

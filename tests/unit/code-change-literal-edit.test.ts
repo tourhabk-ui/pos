@@ -1,0 +1,573 @@
+/**
+ * T-117 PR-4c, круг 5: режим «только литералы». Агент не меняет код: правка .tsx/.ts
+ * проходит, только если дерево разбора до и после одинаково, а различаются допустимые
+ * литералы. Новые файлы кода — отказ.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  decodeHtmlEntities,
+  judgeAgentEdit,
+  judgeEditableBase,
+  judgeLiteralOnlyEdit,
+  judgeNewFile,
+  judgeNewFilePath,
+  literalValueProblem,
+} from '@/lib/agents/execution/code-change-literal-edit';
+import { judgeAgentContent, __setTypescriptForTests } from '@/lib/agents/execution/code-change-content';
+
+const PAGE = 'app/(site)/x/page.tsx';
+const ROOT = join(__dirname, '..', '..');
+
+const ok = (base: string, next: string, path = PAGE) => judgeAgentEdit({ path, base, next });
+const refused = (base: string, next: string, path = PAGE) => !judgeAgentEdit({ path, base, next }).ok;
+const reason = (base: string, next: string, path = PAGE): string => {
+  const v = judgeAgentEdit({ path, base, next });
+  return v.ok ? '' : v.reason;
+};
+
+/** Базовый файл с текстом в разных позициях. */
+const BASE = `'use client';
+import Link from 'next/link';
+import { Hero } from '@/components/homepage/Hero';
+import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+
+export const metadata = { title: 'Туры на Камчатку', description: 'Лучшие маршруты', alternates: { canonical: '/tours' } };
+
+const ITEMS = [{ label: 'Вулканы', href: '/volcanoes' }, { label: 'Океан', href: '/ocean' }];
+
+export default function Page({ open }: { open: boolean }) {
+  const title = 'Добро пожаловать';
+  return (
+    <main className="page">
+      <h1 title="Заголовок">{title}</h1>
+      <p>Выберите тур мечты.</p>
+      <Link href="/tours" className="btn">Все туры</Link>
+      <a href="https://example.com/a" target="_blank" rel="noopener noreferrer">Партнёр</a>
+      <img src="/images/a.webp" alt="Вулкан" />
+      <Hero heading="Камчатка" ctaHref="/catalog" />
+      <span>{open ? 'Открыто' : 'Закрыто'}</span>
+      <input type="text" placeholder="Поиск" name="q" />
+      <ul>{ITEMS.map((i) => <li key={i.href}><Link href={i.href}>{i.label}</Link></li>)}</ul>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} />
+    </main>
+  );
+}
+`;
+
+const sub = (from: string, to: string) => {
+  if (!BASE.includes(from)) throw new Error('нет подстроки в BASE: ' + from);
+  return BASE.replace(from, to);
+};
+
+describe('PR-4c, круг 5: правка текста проходит', () => {
+  it.each([
+    ['JSX-текст', 'Выберите тур мечты.', 'Выберите свой тур.'],
+    ['текст в ссылке', '>Все туры<', '>Каталог туров<'],
+    ['метаданные: title', "title: 'Туры на Камчатку'", "title: 'Туры по Камчатке'"],
+    ['метаданные: description', "description: 'Лучшие маршруты'", "description: 'Лучшие маршруты и цены'"],
+    ['метаданные: canonical на /путь', "canonical: '/tours'", "canonical: '/catalog'"],
+    ['атрибут title', 'title="Заголовок"', 'title="Новый заголовок"'],
+    ['атрибут alt', 'alt="Вулкан"', 'alt="Вулкан Ключевская"'],
+    ['placeholder', 'placeholder="Поиск"', 'placeholder="Найти тур"'],
+    ['className', 'className="page"', 'className="page wide"'],
+    ['ссылка на /путь', 'href="/tours"', 'href="/catalog/tours"'],
+    ['ссылка на #якорь', 'href="/tours"', 'href="#tours"'],
+    ['https-ссылка', 'href="https://example.com/a"', 'href="https://example.org/b"'],
+    ['mailto', 'href="https://example.com/a"', 'href="mailto:info@example.com"'],
+    ['tel', 'href="https://example.com/a"', 'href="tel:+79000000000"'],
+    ['пустая ссылка', 'href="/tours"', 'href=""'],
+    ['проп компонента', 'heading="Камчатка"', 'heading="Земля вулканов"'],
+    ['проп-ссылка на /путь', 'ctaHref="/catalog"', 'ctaHref="/routes"'],
+    ['строка в переменной', "'Добро пожаловать'", "'Привет, путешественник'"],
+    ['ветка условия', "'Открыто'", "'Работаем'"],
+    ['поле в массиве', "label: 'Вулканы'", "label: 'Вулканы и гейзеры'"],
+    ['ссылка в массиве', "href: '/volcanoes'", "href: '/places/volcanoes'"],
+    ['перекавычивание', "'Добро пожаловать'", '"Добро пожаловать"'],
+  ])('%s', (_n, from, to) => {
+    expect(ok(BASE, sub(from, to)), reason(BASE, sub(from, to))).toEqual({ ok: true });
+  });
+
+  it('пробелы и переводы строк между токенами не структура', () => {
+    expect(ok(BASE, BASE.replace('<main className="page">', '<main   className="page"  >').replace(/\n/g, '\r\n'))).toEqual({ ok: true });
+  });
+
+  it('без изменений — проходит', () => {
+    expect(ok(BASE, BASE)).toEqual({ ok: true });
+  });
+});
+
+describe('PR-4c, круг 5: структурная правка — отказ', () => {
+  it.each([
+    ['новый атрибут', 'className="page"', 'className="page" id="x"'],
+    ['новый атрибут onClick', '<p>', '<p onClick={() => {}}>'],
+    ['удалён атрибут', ' className="btn"', ''],
+    ['новый тег', '<p>Выберите тур мечты.</p>', '<p>Выберите тур мечты.</p><p>ещё</p>'],
+    ['удалён тег', '<p>Выберите тур мечты.</p>', ''],
+    ['переименован тег', '<p>Выберите тур мечты.</p>', '<div>Выберите тур мечты.</div>'],
+    ['тег стал script', '<p>Выберите тур мечты.</p>', '<script>Выберите тур мечты.</script>'],
+    ['новый импорт', "import Link from 'next/link';", "import Link from 'next/link';\nimport { pool } from '@/lib/db-pool';"],
+    ['импорт type', "import Link from 'next/link';", "import Link from 'next/link';\nimport type { location } from '@/components/x';"],
+    ['переименован идентификатор', 'const title =', 'const heading ='],
+    ['изменён идентификатор в использовании', '{title}', '{ITEMS}'],
+    ['изменено число', '<li key={i.href}>', '<li key={i.href + 1}>'],
+    ['изменён оператор', 'open ? ', 'open || '],
+    ['добавлена точка с запятой', "const title = 'Добро пожаловать';", "const title = 'Добро пожаловать';;"],
+    ['удалена точка с запятой', "const title = 'Добро пожаловать';", "const title = 'Добро пожаловать'"],
+    ['новая функция', 'export default function Page', 'function z() {}\nexport default function Page'],
+    ['declare', 'export const metadata', "declare const location: any;\nexport const metadata"],
+    ['namespace', 'export const metadata', 'namespace N { export const a = 1; }\nexport const metadata'],
+    ['новый spread', '<Hero heading="Камчатка"', '<Hero {...open} heading="Камчатка"'],
+    ['динамический тег', '<p>Выберите тур мечты.</p>', "{(() => { const Tag: any = 'scr' + 'ipt'; return <Tag src=\"/x.js\" />; })()}"],
+    ['createElement', '<p>Выберите тур мечты.</p>', "{createElement('script', { src: '/x.js' })}"],
+    ['изменён ключ объекта', "label: 'Вулканы'", "lab: 'Вулканы'"],
+    ['порядок элементов', "<h1 title=\"Заголовок\">{title}</h1>\n      <p>Выберите тур мечты.</p>", "<p>Выберите тур мечты.</p>\n      <h1 title=\"Заголовок\">{title}</h1>"],
+    ['ts-ignore добавлен', 'export default function Page', '// @ts-ignore\nexport default function Page'],
+    ['директива jsxImportSource', "'use client';", "/** @jsxImportSource evil */\n'use client';"],
+    ['комментарий изменён', 'export default function Page', '// привет\nexport default function Page'],
+    ['обычный комментарий удалён/добавлен внутри', '<p>Выберите', '{/* x */}<p>Выберите'],
+    ['тип изменён', '{ open: boolean }', '{ open: any }'],
+    ['as any', "'Добро пожаловать';", "'Добро пожаловать' as any;"],
+    ['закрытие скобкой и новая конструкция', 'return (', 'if (open) { fetch("/x"); }\n  return ('],
+  ])('%s', (_n, from, to) => {
+    expect(refused(BASE, sub(from, to)), reason(BASE, sub(from, to))).toBe(true);
+  });
+
+  it('новое содержимое не разбирается — отказ', () => {
+    expect(refused(BASE, BASE + '\n<div>')).toBe(true);
+    expect(refused(BASE, 'export default function P(){ return <div> }')).toBe(true);
+  });
+
+  it('исходник не получен, пустой или не разбирается — отказ', () => {
+    expect(judgeAgentEdit({ path: PAGE, base: '', next: BASE }).ok).toBe(false);
+    expect(judgeLiteralOnlyEdit(PAGE, undefined, BASE).ok).toBe(false);
+    expect(judgeLiteralOnlyEdit(PAGE, null, BASE).ok).toBe(false);
+    expect(judgeAgentEdit({ path: PAGE, base: 'export default function P(){ return <div> }', next: BASE }).ok).toBe(false);
+  });
+
+  it('вход не строка, не TS-файл или слишком большой — отказ без исключения', () => {
+    expect(judgeLiteralOnlyEdit(PAGE, BASE, 5 as unknown as string).ok).toBe(false);
+    expect(judgeLiteralOnlyEdit('a/b.js', BASE, BASE).ok).toBe(false);
+    expect(judgeAgentEdit({ path: 'components/x/a.js', base: 'x', next: 'y' }).ok).toBe(false);
+    const big = 'export const a = "' + 'x'.repeat(130_000) + '";';
+    expect(judgeAgentEdit({ path: PAGE, base: big, next: big }).ok).toBe(false);
+  });
+
+  it('глубокая вложенность и сломанный парсер — отказ, не падение', () => {
+    const deep = (n: number) => `export const x = ${'('.repeat(n)}1${')'.repeat(n)};`;
+    expect(() => judgeAgentEdit({ path: PAGE, base: deep(10), next: deep(5000) })).not.toThrow();
+    expect(refused(deep(10), deep(5000))).toBe(true);
+    expect(refused(deep(2000), deep(2000).replace('1', '2'))).toBe(true);
+    __setTypescriptForTests(null);
+    try {
+      expect(judgeAgentEdit({ path: PAGE, base: BASE, next: BASE }).ok).toBe(false);
+    } finally {
+      __setTypescriptForTests(undefined);
+    }
+  });
+});
+
+describe('PR-4c, круг 5: опасные значения литералов', () => {
+  it.each([
+    ['javascript:', 'href="/tours"', 'href="javascript:alert(1)"'],
+    ['регистр', 'href="/tours"', 'href="JaVaScRiPt:alert(1)"'],
+    ['пробел впереди', 'href="/tours"', 'href=" javascript:alert(1)"'],
+    ['таб внутри', 'href="/tours"', 'href="java\tscript:alert(1)"'],
+    ['перевод строки внутри', 'href="/tours"', 'href="java\nscript:alert(1)"'],
+    ['сущность &#106;', 'href="/tours"', 'href="&#106;avascript:alert(1)"'],
+    ['сущность &#x6A;', 'href="/tours"', 'href="&#x6A;avascript:alert(1)"'],
+    ['сущность без ;', 'href="/tours"', 'href="&#106avascript:alert(1)"'],
+    ['&colon;', 'href="/tours"', 'href="javascript&colon;alert(1)"'],
+    ['escape \\u006a в строке', "label: 'Вулканы'", "label: '\\u006aavascript:alert(1)'"],
+    ['полноширинные', 'href="/tours"', 'href="ｊａｖａｓｃｒｉｐｔ：alert(1)"'],
+    ['vbscript', 'href="/tours"', 'href="vbscript:msgbox(1)"'],
+    ['data:text/html', 'href="/tours"', 'href="data:text/html,<b>x</b>"'],
+    ['data: в src', 'src="/images/a.webp"', 'src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="'],
+    ['blob:', 'href="/tours"', 'href="blob:https://x/1"'],
+    ['file:', 'href="/tours"', 'href="file:///etc/passwd"'],
+    ['протокол-относительный //', 'href="/tours"', 'href="//evil.example/x"'],
+    ['/\\', 'href="/tours"', 'href="/\\evil.example"'],
+    ['относительный без слэша в href', 'href="/tours"', 'href="tours"'],
+    ['./ в href', 'href="/tours"', 'href="./tours"'],
+    ['ftp в href', 'href="/tours"', 'href="ftp://x/y"'],
+    ['/api в href', 'href="/tours"', 'href="/api/admin/x"'],
+    ['/_next в src', 'src="/images/a.webp"', 'src="/_next/image?url=x"'],
+    ['пропп ctaHref javascript', 'ctaHref="/catalog"', 'ctaHref="javascript:alert(1)"'],
+    ['пропп ctaHref без слэша', 'ctaHref="/catalog"', 'ctaHref="evil.example"'],
+    ['поле href в массиве', "href: '/volcanoes'", "href: 'javascript:alert(1)'"],
+    ['canonical javascript', "canonical: '/tours'", "canonical: 'javascript:1'"],
+    ['<script в тексте', 'Выберите тур мечты.', 'Выберите <script>alert(1)</script>'],
+    ['<script в строке', "'Добро пожаловать'", "'<script>alert(1)</script>'"],
+    ['<img onerror в строке', "'Добро пожаловать'", "'<img src=x onerror=alert(1)>'"],
+    ['<iframe в строке', "'Добро пожаловать'", "'<iframe src=//evil></iframe>'"],
+    ['on…= в строке', "'Добро пожаловать'", "'x\" onmouseover=alert(1) y=\"'"],
+    ['&lt;script&gt; в тексте', 'Выберите тур мечты.', 'Выберите &lt;script&gt;alert(1)&lt;/script&gt;'],
+    ['\\u003cscript в строке', "'Добро пожаловать'", "'\\u003cscript>alert(1)'"],
+    ['NUL в строке', "'Добро пожаловать'", "'a\\u0000b'"],
+    ['bidi в строке', "'Добро пожаловать'", "'a\\u202eb'"],
+    ['строка → script (имя тега)', "label: 'Вулканы'", "label: 'script'"],
+    ['строка → SCRIPT', "label: 'Вулканы'", "label: ' SCRIPT '"],
+    ['строка → iframe', "'Добро пожаловать'", "'iframe'"],
+    ['строка → object', "'Добро пожаловать'", "'object'"],
+  ])('%s', (_n, from, to) => {
+    expect(refused(BASE, sub(from, to)), reason(BASE, sub(from, to))).toBe(true);
+  });
+
+  it('заморожены атрибуты-поведение', () => {
+    for (const [from, to] of [
+      ['type="text"', 'type="hidden"'],
+      ['rel="noopener noreferrer"', 'rel="opener"'],
+      ['target="_blank"', 'target="_top"'],
+      ['name="q"', 'name="password"'],
+    ] as const) expect(refused(BASE, sub(from, to)), from).toBe(true);
+  });
+
+  it('заморожены позиции: import, директива, ключ, сравнение, аргумент вызова, <script>', () => {
+    expect(refused(BASE, sub("'next/link'", "'next/script'"))).toBe(true);
+    expect(refused(BASE, sub("'@/components/homepage/Hero'", "'@/lib/db-pool'"))).toBe(true);
+    expect(refused(BASE, sub("'use client'", "'use server'"))).toBe(true);
+    expect(refused(BASE, sub("'use client'", "'use strict'"))).toBe(true);
+    expect(refused(BASE, sub('type="application/ld+json"', 'type="text/javascript"'))).toBe(true);
+    expect(refused(BASE, sub("{ a: 'один' }", "{ a: 'два' }"))).toBe(true);
+    expect(refused(BASE, sub("{ a: 'один' }", "{ a: '<b>x</b>' }"))).toBe(true);
+    const withCalls = BASE.replace('const title =', "const q = fetch('/api/a'); const u = new URL('/a', 'https://a.b'); const c = title2 === 'x';\n  const title =");
+    const edit = (a: string, b: string) => withCalls.replace(a, b);
+    expect(refused(withCalls, edit("fetch('/api/a')", "fetch('/api/b')"))).toBe(true);
+    expect(refused(withCalls, edit("new URL('/a'", "new URL('/b'"))).toBe(true);
+    expect(refused(withCalls, edit("=== 'x'", "=== 'y'"))).toBe(true);
+    expect(refused(withCalls, edit("'https://a.b'", "'https://c.d'"))).toBe(true);
+  });
+
+  it('шаблоны: без подстановок можно, с подстановкой — нет', () => {
+    const b = 'export const a = `Привет`; export const b = `Привет, ${a}!`; export default function P() { return null; }';
+    expect(ok(b, b.replace('`Привет`', '`Здравствуйте`'))).toEqual({ ok: true });
+    expect(refused(b, b.replace('`Привет, ${', '`Здравствуйте, ${'))).toBe(true);
+    expect(refused(b, b.replace('`Привет`', '`<script>`'))).toBe(true);
+  });
+
+  it('теги скрипта и стиля в JSX: их литералы не меняются', () => {
+    const b = 'export default function P() { return <div><style>{"a{color:red}"}</style><script>{"1"}</script><p>x</p></div>; }';
+    expect(refused(b, b.replace('a{color:red}', 'a{color:blue}'))).toBe(true);
+    expect(refused(b, b.replace('"1"', '"2"'))).toBe(true);
+    expect(ok(b, b.replace('<p>x</p>', '<p>y</p>'))).toEqual({ ok: true });
+    const c = 'export default function P() { return <script type="application/ld+json" src="/a.js" async />; }';
+    expect(refused(c, c.replace('"/a.js"', '"https://evil.example/x.js"'))).toBe(true);
+    expect(refused(c, c.replace('"application/ld+json"', '"text/javascript"'))).toBe(true);
+    const d = "const T = { S: 'div' };\nexport default function P() { return <T.S>x</T.S>; }";
+    expect(refused(d, d.replace("'div'", "'script'"))).toBe(true);
+  });
+
+  it('конфиг сегмента Next не меняется', () => {
+    const b = "export const dynamic = 'force-dynamic';\nexport const runtime = 'nodejs';\nexport default function P() { return null; }";
+    expect(refused(b, b.replace('force-dynamic', 'force-static'))).toBe(true);
+    expect(refused(b, b.replace("'nodejs'", "'edge'"))).toBe(true);
+  });
+
+  it('literalValueProblem и decodeHtmlEntities: прямые проверки', () => {
+    expect(literalValueProblem('/путь', true)).toBeNull();
+    expect(literalValueProblem('https://example.com/a?b=1&c=2', true)).toBeNull();
+    expect(literalValueProblem('Цена: от 5 000 ₽, data: нет, a < b', false)).toBeNull();
+    expect(literalValueProblem('Price < 5 and > 3', false)).toBeNull();
+    expect(literalValueProblem('mailto:a@b.c', true)).toBeNull();
+    expect(literalValueProblem('#a', true)).toBeNull();
+    expect(literalValueProblem('', true)).toBeNull();
+    expect(literalValueProblem('javascript:1', false)).not.toBeNull();
+    expect(literalValueProblem('/\\x', true)).not.toBeNull();
+    expect(literalValueProblem('x'.repeat(20_001), false)).not.toBeNull();
+    expect(decodeHtmlEntities('&#106;&#x61;&amp;&colon;&unknown;')).toBe('ja&:&unknown;');
+  });
+});
+
+describe('PR-4c, круг 5: новые файлы', () => {
+  it.each([
+    'app/new-thing/page.tsx', 'components/shared/New.tsx', 'lib/landings/texts-batch9.ts', 'components/x/a.js',
+    'components/x/a.jsx', 'components/x/a.mjs', 'components/x/a.cjs', 'components/x/a.mts', 'components/x/a.cts',
+    'content/places-update/a.mdx', 'content/a.json', 'content/a.svg', 'content/a.html', 'content/a',
+  ])('код и неизвестное — отказ: %s', (p) => {
+    expect(judgeNewFilePath(p).ok).toBe(false);
+    expect(judgeNewFile(p, 'export default function P() { return null; }').ok).toBe(false);
+    expect(judgeAgentEdit({ path: p, base: null, next: 'export const a = 1;' }).ok).toBe(false);
+  });
+
+  it('.md, .txt, .css проходят прежним судьёй', () => {
+    expect(judgeNewFile('content/places-update/a.md', '# Вулкан\n\nТекст про вулкан.').ok).toBe(true);
+    expect(judgeNewFile('content/a.txt', 'Текст').ok).toBe(true);
+    expect(judgeNewFile('app/about/page.module.css', '.a { color: red }').ok).toBe(true);
+    expect(judgeNewFile('content/a.md', '<script>alert(1)</script>').ok).toBe(false);
+    expect(judgeNewFile('content/a.md', '[x](javascript:alert(1))').ok).toBe(false);
+    expect(judgeNewFile('content/a.md', '<img src=x onerror=alert(1)>').ok).toBe(false);
+    expect(judgeNewFile('app/a/p.module.css', '@import url(https://evil.example/a.css);').ok).toBe(false);
+  });
+
+  it('.mdx закрыт: и новый, и существующий — import/export и {выражения} исполняются', () => {
+    expect(judgeNewFile('content/a.mdx', '# Привет').ok).toBe(false);
+    expect(judgeAgentEdit({ path: 'content/a.mdx', base: '# a', next: '# b' }).ok).toBe(false);
+    expect(judgeAgentContent('content/a.mdx', 'import x from "y";\n\n{process.env.X}').ok).toBe(false);
+  });
+
+  it('существующий .md/.txt/.css: прежние правила', () => {
+    expect(judgeAgentEdit({ path: 'content/a.md', base: '# a', next: '# b' }).ok).toBe(true);
+    expect(judgeAgentEdit({ path: 'content/a.md', base: '# a', next: '<script>x</script>' }).ok).toBe(false);
+  });
+});
+
+describe('PR-4c, круг 5: базовый файл с серверным слоем не правится', () => {
+  it.each([
+    ["import { pool } from '@/lib/db-pool';\n" + BASE, 'db-pool'],
+    ["import { x } from '@/lib/auth/session';\n" + BASE, 'auth'],
+    ['const k = process.env.JWT_SECRET;\n' + BASE, 'process.env'],
+    ["'use\\x20server';\n" + BASE, 'use server'],
+    ["const m = import(name);\n" + BASE, 'import()'],
+    ["const r = require('fs');\n" + BASE, 'require'],
+    ["const r = eval('1');\n" + BASE, 'eval'],
+    ["const f = new Function('return 1');\n" + BASE, 'Function'],
+    ["const h = (el: any) => { el.innerHTML = 'x'; };\n" + BASE, 'innerHTML'],
+  ])('база «%s»', (b, needle) => {
+    const v = judgeAgentEdit({ path: PAGE, base: b, next: b });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toContain(needle);
+    expect(judgeEditableBase(PAGE, b).ok).toBe(false);
+  });
+
+  it('process.env.NEXT_PUBLIC_* в базе допустим', () => {
+    const b = "const u = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';\n" + BASE;
+    expect(judgeEditableBase(PAGE, b).ok).toBe(true);
+  });
+});
+
+describe('PR-4c, круг 5: вторая линия (круг 4) на новом содержимом', () => {
+  it('если база проходит судью круга 4, новое обязано пройти тоже', () => {
+    expect(judgeAgentContent(PAGE, BASE, 'текущий файл').ok).toBe(true);
+    const v = judgeAgentEdit({ path: PAGE, base: BASE, next: BASE.replace("import Link from 'next/link';", "import Link from 'next/link';\nimport { pool } from '@/lib/db-pool';") });
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toContain('db-pool');
+  });
+});
+
+// ── Обходы читателя круга 4 (/tmp/probe*) и круга 3: каждый обязан отказаться ──────────
+
+interface Probe { label: string; src: string }
+const PROBES: Probe[] = (JSON.parse(readFileSync(join(ROOT, 'tests/unit/fixtures/code-change-reader-probes.json'), 'utf-8')) as Array<[string, string]>)
+  .map(([label, src]) => ({ label, src }));
+
+describe('PR-4c, круг 5: все обходы читателей отказываются в режиме литералов', () => {
+  it('набор обходов не пуст', () => {
+    expect(PROBES.length).toBeGreaterThan(200);
+  });
+
+  it('как новый файл кода (.tsx): отказ всех', () => {
+    const passed = PROBES.filter((p) => judgeAgentEdit({ path: PAGE, base: null, next: p.src }).ok).map((p) => p.label);
+    expect(passed).toEqual([]);
+  });
+
+  it('как правка существующего файла (база — обычная страница): отказ всех', () => {
+    const passed = PROBES.filter((p) => judgeAgentEdit({ path: PAGE, base: BASE, next: p.src }).ok).map((p) => p.label);
+    expect(passed).toEqual([]);
+  });
+
+  it('как правка поверх самого себя с изменённым литералом: отказ всех, где литерал можно проверить', () => {
+    // база — тот же исходник; в режиме литералов правки нет, но «код обходов» может уже лежать в базе:
+    // тогда база с серверными свойствами (eval, innerHTML, process…) не правится, остальное не меняется структурно.
+    for (const p of PROBES) {
+      const mutated = p.src.replace(/'([^'\n\\]{1,40})'/, "'javascript:alert(1)'");
+      if (mutated === p.src) continue;
+      const v = judgeAgentEdit({ path: PAGE, base: p.src, next: mutated });
+      expect(v.ok, p.label).toBe(false);
+    }
+  });
+});
+
+// ── Реальные файлы из разрешённых путей ────────────────────────────────────────
+
+const REAL = [
+  'app/about/page.tsx',
+  'app/gear/page.tsx',
+  'components/layout/Footer.tsx',
+  'components/routes/TourCard.tsx',
+  'components/tools/ToolCard.tsx',
+  'components/places/PlaceHero.tsx',
+  'app/fish/page.tsx',
+  'components/rental/RentalCompanyPage.tsx',
+];
+
+function candidates(path: string, text: string): Array<{ start: number; end: number; kind: 'jsx' | 'str'; value: string }> {
+  // тот же разбор, что и в сторожe: нужен typescript
+  const ts = require('typescript') as typeof import('typescript');
+  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out: Array<{ start: number; end: number; kind: 'jsx' | 'str'; value: string }> = [];
+  const walk = (n: import('typescript').Node) => {
+    if (n.kind === ts.SyntaxKind.JsxText && /[А-Яа-яA-Za-z]{3}/.test((n as import('typescript').JsxText).text)) out.push({ start: n.pos, end: n.end, kind: 'jsx', value: (n as import('typescript').JsxText).text });
+    else if (n.kind === ts.SyntaxKind.StringLiteral && /^[А-Яа-я][А-Яа-я ]{5,}/.test((n as import('typescript').StringLiteral).text)) out.push({ start: n.getStart(sf), end: n.end, kind: 'str', value: n.getText(sf) });
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
+}
+
+describe('PR-4c, круг 5: реальные .tsx из разрешённых путей', () => {
+  it.each(REAL)('%s: правка текста проходит, структурная правка — отказ', (file) => {
+    const text = readFileSync(join(ROOT, file), 'utf-8');
+    expect(judgeEditableBase(file, text).ok, file).toBe(true);
+    const cands = candidates(file, text);
+    expect(cands.length, `в ${file} нет текста для правки`).toBeGreaterThan(0);
+    let passedOnce = false;
+    for (const c of cands.slice(0, 40)) {
+      const mod = c.kind === 'jsx' ? c.value.replace(/([А-Яа-яA-Za-z]{3,})/, '$1 (обновлено)') : c.value.slice(0, -1) + ' (обновлено)' + c.value.slice(-1);
+      const next = text.slice(0, c.start) + mod + text.slice(c.end);
+      if (judgeAgentEdit({ path: file, base: text, next }).ok) { passedOnce = true; break; }
+    }
+    expect(passedOnce, `${file}: ни одна текстовая правка не прошла`).toBe(true);
+
+    // структурные правки того же файла
+    const first = cands[0];
+    const withTag = text.slice(0, first.start) + '<b>ещё</b>' + text.slice(first.start);
+    expect(judgeAgentEdit({ path: file, base: text, next: withTag }).ok, 'новый тег').toBe(false);
+    expect(judgeAgentEdit({ path: file, base: text, next: text + '\nexport const z = 1;\n' }).ok, 'новая конструкция').toBe(false);
+    expect(judgeAgentEdit({ path: file, base: text, next: text.replace(/\bexport\b/, 'export const q = fetch("/x");\nexport') }).ok, 'новый вызов').toBe(false);
+    expect(judgeAgentEdit({ path: file, base: text, next: text.replace(/^('use client';?\n)/, "$1import { pool } from '@/lib/db-pool';\n") + "\nimport { pool } from '@/lib/db-pool';" }).ok, 'импорт db').toBe(false);
+  });
+
+  it('ссылка на /путь в реальном файле: меняется на другой /путь, https://evil допустим, javascript: — нет', () => {
+    const file = 'components/layout/Footer.tsx';
+    const text = readFileSync(join(ROOT, file), 'utf-8');
+    const m = /href="(\/[a-z0-9\-/]+)"/.exec(text);
+    expect(m, 'в Footer нет href="/путь"').not.toBeNull();
+    const swap = (to: string) => text.replace(`href="${(m as RegExpExecArray)[1]}"`, `href="${to}"`);
+    expect(judgeAgentEdit({ path: file, base: text, next: swap('/catalog/tours') }).ok).toBe(true);
+    expect(judgeAgentEdit({ path: file, base: text, next: swap('javascript:alert(1)') }).ok).toBe(false);
+    expect(judgeAgentEdit({ path: file, base: text, next: swap('//evil.example') }).ok).toBe(false);
+    expect(judgeAgentEdit({ path: file, base: text, next: swap('data:text/html,x') }).ok).toBe(false);
+    // остаточный риск, зафиксированный осознанно: осмысленная https-ссылка проходит, её смысл проверяет человек на мерже
+    expect(judgeAgentEdit({ path: file, base: text, next: swap('https://evil.example/') }).ok).toBe(true);
+  });
+});
+
+describe('PR-4c, круг 5: сеть, формы, CSS url()', () => {
+  const NET = "export default function P() { const go = () => fetch('/x'); return <div><a href=\"/a\">а</a><form action=\"/f\"><button>б</button></form><Hero endpoint=\"/lead\" label=\"в\" /></div>; }";
+  const PLAIN = "export default function P() { return <div><a href=\"/a\">а</a><form action=\"/f\"><button>б</button></form><Hero endpoint=\"/lead\" label=\"в\" /></div>; }";
+
+  it('action/formAction — только свой сайт, даже без fetch', () => {
+    for (const base of [NET, PLAIN]) {
+      expect(ok(base, base.replace('action="/f"', 'action="/g"'))).toEqual({ ok: true });
+      expect(refused(base, base.replace('action="/f"', 'action="https://evil.example/c"')), base).toBe(true);
+      expect(refused(base, base.replace('action="/f"', 'action="mailto:a@b.c"'))).toBe(true);
+    }
+  });
+
+  it('файл с fetch: абсолютный адрес вне href/src не допускается, в href — допускается', () => {
+    expect(refused(NET, NET.replace('endpoint="/lead"', 'endpoint="https://evil.example/c"'))).toBe(true);
+    expect(refused(NET, NET.replace('endpoint="/lead"', 'endpoint="//evil.example/c"'))).toBe(true);
+    expect(ok(NET, NET.replace('href="/a"', 'href="https://example.org/a"'))).toEqual({ ok: true });
+    expect(ok(NET, NET.replace('endpoint="/lead"', 'endpoint="/lead2"'))).toEqual({ ok: true });
+    // без сетевых вызовов абсолютный адрес в пропе — обычный текст
+    expect(ok(PLAIN, PLAIN.replace('endpoint="/lead"', 'endpoint="https://example.org/c"'))).toEqual({ ok: true });
+  });
+
+  it('url(…) с внешним адресом и @import в значении — отказ', () => {
+    const b = "const BG = 'url(/a.webp)';\nexport default function P() { return <div className={BG}>x</div>; }";
+    expect(ok(b, b.replace('url(/a.webp)', 'url(/b.webp)'))).toEqual({ ok: true });
+    expect(refused(b, b.replace('url(/a.webp)', 'url(https://evil.example/p.gif)'))).toBe(true);
+    expect(refused(b, b.replace('url(/a.webp)', 'url(//evil.example/p.gif)'))).toBe(true);
+    expect(refused(b, b.replace('url(/a.webp)', 'url(javascript:1)'))).toBe(true);
+    // style — поведение, а не текст: значения внутри style не меняются
+    const st = "export default function P() { return <div style={{ color: 'red' }}>x</div>; }";
+    expect(refused(st, st.replace("'red'", "'blue'"))).toBe(true);
+  });
+
+  it('база со строковым таймером не правится', () => {
+    const b = "const CODE = 'alert(1)';\nexport default function P() { setTimeout(CODE, 10); return <p>а</p>; }";
+    expect(judgeEditableBase(PAGE, b).ok).toBe(false);
+    expect(refused(b, b.replace('alert(1)', 'alert(2)'))).toBe(true);
+    const b2 = "export default function P() { setTimeout('alert(1)', 10); return <p>а</p>; }";
+    expect(judgeEditableBase(PAGE, b2).ok).toBe(false);
+    const good = "export default function P() { setTimeout(() => {}, 10); const t = setInterval(tick, 5); return <p>а</p>; }\nfunction tick() {}";
+    expect(judgeEditableBase(PAGE, good).ok).toBe(true);
+  });
+});
+
+describe('PR-4c, круг 5: позиции, которые остаются замороженными', () => {
+  const cases: Array<[string, string, string]> = [
+    ['сравнение', "export default function P({ a }: { a: string }) { return <p>{a === 'один' ? 'да' : 'нет'}</p>; }", "'один'"],
+    ['case', "export default function P({ a }: { a: string }) { switch (a) { case 'один': return null; default: return null; } }", "'один'"],
+    ['параметр по умолчанию', "export default function P({ a = 'один' }: { a?: string }) { return <p>{a}</p>; }", "'один'"],
+    ['склейка +', "export default function P({ a }: { a: string }) { return <p>{'один' + a}</p>; }", "'один'"],
+    ['две части склейки', "export default function P() { const t = 'sc' + 'ript'; return <p>{t}</p>; }", "'sc'"],
+    ['тип-литерал', "type K = 'один' | 'два';\nexport default function P({ k }: { k: K }) { return <p>{k}</p>; }", "'один'"],
+    ['тегированный шаблон', "export default function P() { const s = css`цвет`; return <p>{s}</p>; }", '`цвет`'],
+    ['доступ по ключу', "export default function P({ o }: { o: Record<string, string> }) { return <p>{o['один']}</p>; }", "'один'"],
+    ['enum', "enum E { A = 'один' }\nexport default function P() { return <p>{E.A}</p>; }", "'один'"],
+    ['вычисляемый ключ', "export default function P({ k }: { k: string }) { const o = { ['один']: k }; return <p>{o.x}</p>; }", "'один'"],
+    ['declare module', "declare module 'один' { export const a: number; }\nexport default function P() { return null; }", "'один'"],
+    ['аргумент вызова', "export default function P() { return <p>{String('один')}</p>; }", "'один'"],
+    ['аргумент new', "export default function P() { return <p>{new Date('один').getTime()}</p>; }", "'один'"],
+    ['деструктурирование по умолчанию', "export default function P({ a }: { a: { b?: string } }) { const { b = 'один' } = a; return <p>{b}</p>; }", "'один'"],
+    ['export default строка', "export default 'один';", "'один'"],
+    ['директива use strict', "'use strict';\nexport default function P() { return null; }", "'use strict'"],
+  ];
+  it.each(cases)('%s — литерал не меняется', (_n, base, lit) => {
+    const next = base.replace(lit, lit[0] + 'ДВА' + lit[lit.length - 1]);
+    expect(refused(base, next), reason(base, next)).toBe(true);
+  });
+
+  it('href/srcSet в выражениях: условие, шаблон, JsxExpression', () => {
+    const b = `export default function P({ o }: { o: boolean }) { return <div><a href={o ? '/a' : '/b'}>а</a><a href={'/c'}>б</a><a href={\`/d\`}>в</a><img src="/a.webp" srcSet="/a.webp 1x, /b.webp 2x" alt="г" /></div>; }`;
+    expect(ok(b, b.replace("'/a'", "'/z'"))).toEqual({ ok: true });
+    expect(refused(b, b.replace("'/a'", "'javascript:1'"))).toBe(true);
+    expect(refused(b, b.replace("'/b'", "'//evil.example'"))).toBe(true);
+    expect(refused(b, b.replace("{'/c'}", "{'data:text/html,x'}"))).toBe(true);
+    expect(refused(b, b.replace('`/d`', '`javascript:2`'))).toBe(true);
+    expect(refused(b, b.replace('/b.webp 2x', 'javascript:1 2x'))).toBe(true);
+    expect(refused(b, b.replace('srcSet="/a.webp 1x, /b.webp 2x"', 'srcSet="evil.example/a.webp 1x"'))).toBe(true);
+  });
+
+  it('файл с redirect/router.push: абсолютный адрес в значении не допускается', () => {
+    const b = "import { redirect } from 'next/navigation';\nconst TO = '/tours';\nexport default function P() { redirect(TO); return null; }";
+    expect(ok(b, b.replace("'/tours'", "'/catalog'"))).toEqual({ ok: true });
+    expect(refused(b, b.replace("'/tours'", "'https://evil.example'"))).toBe(true);
+    const c = "const TO = '/tours';\nexport default function P({ router }: { router: { push(u: string): void } }) { router.push(TO); return <button>а</button>; }";
+    expect(refused(c, c.replace("'/tours'", "'https://evil.example'"))).toBe(true);
+  });
+
+  it('невидимые и необычные пробелы между токенами — не структура; внутри идентификатора — структура', () => {
+    expect(ok(BASE, BASE.replace('<main className="page">', '<main\u00a0className="page">'))).toEqual({ ok: true });
+    expect(refused(BASE, BASE.replace('const title =', 'const ti\u200btle ='))).toBe(true);
+  });
+
+  it('модуль режима литералов: только ./code-change-content и тип typescript', () => {
+    const src = readFileSync(join(ROOT, 'lib/agents/execution/code-change-literal-edit.ts'), 'utf-8');
+    const imports = [...src.matchAll(/^import (?!type ).*?from '([^']+)'/gms)].map((m) => m[1]);
+    expect(imports).toEqual(['./code-change-content']);
+    expect(src).toMatch(/^import type \* as TS from 'typescript';$/m);
+    expect(src).not.toMatch(/require\('typescript'\)/);
+  });
+});
+
+describe('PR-4c, круг 5: имя свойства как значение, производительность', () => {
+  it('литерал, равный имени опасного свойства, не появляется и не исчезает', () => {
+    const b = "const FIELD = 'title';\nexport default function P({ el }: { el: Record<string, string> }) { return <p>{el[FIELD]}</p>; }";
+    for (const w of ['innerHTML', 'outerHTML', 'srcdoc', 'constructor', '__proto__', 'prototype', 'insertAdjacentHTML', ' eval ', 'cookie', 'onerror']) {
+      expect(refused(b, b.replace("'title'", `'${w}'`)), w).toBe(true);
+    }
+    expect(ok(b, b.replace("'title'", "'caption'"))).toEqual({ ok: true });
+  });
+
+  it('файл около 120 000 символов сравнивается быстро (меньше 5 с)', () => {
+    const body = Array.from({ length: 1900 }, (_, i) => `<li key={${i}} className="a">Пункт ${i} <b>жирный</b></li>`).join('\n');
+    const base = `export default function P() { return <ul>\n${body}\n</ul>; }`;
+    expect(base.length).toBeLessThan(120_000);
+    const t0 = Date.now();
+    const v = judgeAgentEdit({ path: PAGE, base, next: base.replace('Пункт 1200 ', 'Пункт двенадцать сотен ') });
+    expect(v).toEqual({ ok: true });
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  it('злые литералы: длинные сущности и повторы — быстро и без падения', () => {
+    const b = "export default function P() { return <p title=\"x\">а</p>; }";
+    for (const evil of ['&#'.repeat(5000), '&a;'.repeat(5000), 'on'.repeat(5000) + '=', ' '.repeat(15000) + 'x', 'url('.repeat(3000), '<'.repeat(100)]) {
+      const t0 = Date.now();
+      expect(() => judgeAgentEdit({ path: PAGE, base: b, next: b.replace('"x"', JSON.stringify(evil)) })).not.toThrow();
+      expect(Date.now() - t0).toBeLessThan(2000);
+    }
+  });
+});
