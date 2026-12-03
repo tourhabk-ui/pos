@@ -196,6 +196,20 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   'components/requests/**',
   'components/tracking/**',
   'components/Providers.tsx',
+  // PR-4b: файлы и каталоги, которые читатель 3 велел закрыть по имени. Все они
+  // и так не проходят список разрешённого или слова в пути; запись в чёрном
+  // списке — страховка от будущей правки списка разрешённого. Тест
+  // «закрытые поимённо файлы существуют» поймает переименование.
+  'components/marketplace/BookingFormClient.tsx', // форма бронирования и предоплаты
+  'app/kuzmich/_KuzmichClient.tsx', // заявка/бронь на главной воронке
+  'app/p/[code]/_SelectionClient.tsx', // выбор по коду подборки (заявка)
+  'components/shared/ReferralCapture.tsx', // запись реферальных кодов
+  'app/map/_MapPageClient.tsx', // карта с кнопкой SOS
+  'app/error.tsx', // корневая граница ошибок
+  'app/globals.css', // глобальные стили сайта
+  'components/shared/WebMcpTools.tsx', // инструменты WebMCP в браузере (вызовы API от имени человека)
+  'app/legal/**', // юридические тексты
+  'app/zh/booking/**', // бронирование (китайская версия)
 ]);
 
 /**
@@ -205,6 +219,11 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
  */
 const CONFIG_BASENAME = /^(middleware\.|next\.config\.|instrumentation|docker-compose|ecosystem\.config\.)/;
 
+/** Служебные файлы App Router, которые агент вправе править (одно место для regex, подсказки и докстроки). */
+export const APP_PAGE_BASENAMES: readonly string[] = Object.freeze([
+  'page', 'layout', 'loading', 'not-found', 'error', 'template', 'default', 'opengraph-image', 'twitter-image',
+]);
+
 /**
  * Список РАЗРЕШЁННОГО (первый слой). Агент правит публичную презентацию:
  * страницы и компоненты без серверной логики, css, тексты, картинки. Остальное
@@ -212,7 +231,7 @@ const CONFIG_BASENAME = /^(middleware\.|next\.config\.|instrumentation|docker-co
  * регистре; сегменты — только простые имена, `[param]` и группы `(name)`.
  */
 export const ALLOWED_AREAS_DOC: readonly string[] = Object.freeze([
-  'app/**/{page,layout,loading,not-found,error,template,default,opengraph-image,twitter-image}.tsx — страницы и служебные файлы вне app/api (корневой layout.tsx и global-error.tsx — нет)',
+  `app/**/{${APP_PAGE_BASENAMES.join(',')}}.tsx — страницы и служебные файлы вне app/api (в корне app/ только page.tsx и not-found.tsx; корневые layout, error, global-error и globals.css — нет)`,
   'app/**/_<Имя>Client.tsx — клиентская часть страницы',
   'app/**/*.css — стили (вид сайта без слова владельца не меняют: человек смотрит PR)',
   'components/<каталог из списка>/**/*.tsx и *.css — презентационные компоненты (без файлов actions)',
@@ -231,10 +250,12 @@ export const ALLOWED_COMPONENT_DIRS: readonly string[] = Object.freeze([
 
 /** Подсказка модели: что разрешено. */
 export const AGENT_PROMPT_ALLOWED_HINT =
-  'ТОЛЬКО публичная презентация: app/**/page.tsx, layout.tsx (не корневой), loading.tsx, not-found.tsx, error.tsx, template.tsx, ' +
-  'opengraph-image.tsx, app/**/_<Имя>Client.tsx и *.css вне app/api; components/<каталог>/**/*.tsx и *.css ' +
-  `(каталоги: ${ALLOWED_COMPONENT_DIRS.join(', ')}); content/**/*.md|mdx|txt; public/images/**/*.png|jpg|webp|avif|gif; ` +
-  'lib/landings/texts-batch<N>.ts. Всё остальное закрыто';
+  `ТОЛЬКО публичная презентация: app/page.tsx и app/not-found.tsx; в подкаталогах app/ (не app/api) файлы ${APP_PAGE_BASENAMES.map((b) => `${b}.tsx`).join(', ')}, ` +
+  'app/**/_<Имя>Client.tsx и *.css в подкаталогах app/ (app/globals.css закрыт); корневые layout.tsx, error.tsx, global-error.tsx — закрыты; ' +
+  `components/<каталог>/**/*.tsx и *.css (каталоги: ${ALLOWED_COMPONENT_DIRS.join(', ')}); content/**/*.md|mdx|txt; public/images/**/*.png|jpg|webp|avif|gif; ` +
+  'lib/landings/texts-batch<N>.ts. В коде НЕЛЬЗЯ импортировать lib/payments, lib/db-pool, lib/database, lib/auth*, lib/security, app/api, ' +
+  'модули Node (fs, child_process, pg), использовать process.env и писать "use server". Пути со словами про деньги, вход, бронь, аккаунт, SOS и безопасность закрыты. ' +
+  'Страницы-«ловушки» [...x] и [[...x]] закрыты. Всё остальное закрыто';
 
 /** Подсказка модели: что закрыто (самое важное; полный список — в сторожe). */
 export const AGENT_PROMPT_FORBIDDEN_HINT =
@@ -334,15 +355,42 @@ const SENSITIVE_WORDS: ReadonlySet<string> = new Set([
   'escrow', 'hold', 'auth', 'login', 'signin', 'password', 'token', 'jwt', 'otp', 'mfa', 'session',
   'credential', 'secret', 'oauth', 'admin', 'cron', 'sos', 'safety', 'emergency', 'rescue', 'mchs',
   'mesh', 'tracker',
+  // PR-4b: предоплата, вход, регистрация, кабинет, деньги клиента, рефералы.
+  'prepayment', 'signup', 'deposit', 'wallet', 'booking', 'referral', 'account', 'cabinet',
 ]);
 
 function pathWords(path: string): string[] {
   return path
+    // Аббревиатуры: SOSButton → SOS Button, OTPInput → OTP Input, JWTDecoder → JWT Decoder.
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
     .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
+}
+
+/**
+ * Слово из списка или склейка двух соседних слов: sign-in → signin, log_in →
+ * login, sign-up → signup (дефис и подчёркивание в имени не обходят список).
+ */
+function sensitiveWordHit(words: string[]): string | undefined {
+  for (let i = 0; i < words.length; i += 1) {
+    if (SENSITIVE_WORDS.has(words[i])) return words[i];
+    const joined = i + 1 < words.length ? words[i] + words[i + 1] : '';
+    if (joined && SENSITIVE_WORDS.has(joined)) return joined;
+  }
+  return undefined;
+}
+
+/** Короткие аббревиатуры внутри слитного ряда заглавных: CTAOTP, HTMLJWT, XSOSX. */
+const ACRONYMS = ['SOS', 'OTP', 'JWT', 'MFA'] as const;
+function acronymHit(nfkc: string): string | undefined {
+  for (const run of nfkc.match(/[A-Z]{3,}/g) ?? []) {
+    const hit = ACRONYMS.find((a) => run.includes(a));
+    if (hit) return hit.toLowerCase();
+  }
+  return undefined;
 }
 
 /** Файлы серверных действий и маршрутов по имени. */
@@ -376,8 +424,9 @@ function refusalFor(folded: string): string | null {
 
 const SEG = /^[A-Za-z0-9_-]+$/;
 const GROUP_SEG = /^\([A-Za-z0-9_-]+\)$/;
-const DYN_SEG = /^\[{1,2}(?:\.\.\.)?[A-Za-z0-9_]+\]{1,2}$/;
-const APP_PAGE_FILE = /^(page|layout|loading|not-found|error|template|default|opengraph-image|twitter-image)\.tsx$/;
+/** Динамический сегмент `[param]`; catch-all `[...x]` и `[[...x]]` агенту закрыты (новые «ловушки» URL). */
+const DYN_SEG = /^\[[A-Za-z0-9_]+\]$/;
+const APP_PAGE_FILE = new RegExp(`^(${APP_PAGE_BASENAMES.join('|')})\\.tsx$`);
 const APP_CLIENT_FILE = /^_[A-Za-z0-9]+Client\.tsx$/;
 const CSS_FILE = /^[A-Za-z0-9_-]+(\.module)?\.css$/;
 const IMAGE_FILE = /^[A-Za-z0-9_-]+\.(png|jpe?g|webp|avif|gif)$/i;
@@ -405,13 +454,13 @@ function outsideAllowlist(path: string): string | null {
     }
     if (sub.includes('api') || sub.some((d) => d.toLowerCase() === 'api')) return no('каталог api');
     if (sub.length === 0) {
-      return file === 'page.tsx' || file === 'not-found.tsx' || file === 'error.tsx' || CSS_FILE.test(file)
+      return file === 'page.tsx' || file === 'not-found.tsx'
         ? null
-        : no('в корне app/ разрешены page.tsx, not-found.tsx, error.tsx и css (корневой layout.tsx — нет)');
+        : no('в корне app/ разрешены только page.tsx и not-found.tsx (layout, error, global-error, globals.css и прочее — нет)');
     }
     return APP_PAGE_FILE.test(file) || APP_CLIENT_FILE.test(file) || CSS_FILE.test(file)
       ? null
-      : no('в app/ разрешены page/layout/loading/not-found/error/template/default/opengraph-image/twitter-image.tsx, _<Имя>Client.tsx и css');
+      : no(`в app/ разрешены ${APP_PAGE_BASENAMES.join('/')}.tsx, _<Имя>Client.tsx и css`);
   }
   if (root === 'components') {
     if (sub.length === 0) return no('файлы прямо в components/ (нужен каталог из списка)');
@@ -461,7 +510,7 @@ function prepare(input: unknown): Prepared {
 /** Второй слой: чёрный список, реестр зон и алиасы маршрутов. null — не задет. */
 function denylistRefusal(folded: string, nfkc: string): string | null {
   // Слова — по пути с сохранённым регистром (camelCase), вариантам алиасов они те же.
-  const hit = pathWords(nfkc).find((w) => SENSITIVE_WORDS.has(w));
+  const hit = sensitiveWordHit(pathWords(nfkc)) ?? acronymHit(nfkc);
   if (hit) return `в пути слово «${hit}» (деньги, вход, секреты или безопасность людей)`;
   for (const candidate of routeAliasVariants(folded)) {
     const why = refusalFor(candidate);
@@ -499,10 +548,3 @@ export function judgeCodeChangePath(input: unknown): CodeChangePathVerdict {
   return { ok: true, path: p.path };
 }
 
-/**
- * Серверные директивы в содержимом: файл с «use server» (серверные действия)
- * агент не читает как свой и не пишет. Проверяется и текущий файл, и новый.
- */
-export function containsServerDirective(text: string): boolean {
-  return /['"]use server['"]/.test(text);
-}
