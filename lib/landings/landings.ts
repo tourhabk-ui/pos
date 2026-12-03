@@ -201,16 +201,20 @@ export function guideLandings(): Landing[] {
 }
 
 /**
- * Короткая навигация гида (15–20 ссылок) для подвала и блока вне <main>.
- * Полный реестр guideLandings() остаётся для «Читайте также» и перелинковки.
- * Порядок — частые запросы туриста: когда ехать, дорога, самостоятельно,
- * дети, что посмотреть, вулканы, медведи, рыбалка, Паратунка.
+ * Короткая навигация гида (ориентир 15–20 ссылок, зимой 22) для подвала
+ * и блока вне <main>. Среза по числу карточек нет: в блок попадает весь
+ * список. Полный реестр guideLandings() остаётся для «Читайте также»
+ * и перелинковки. Порядок — частые запросы туриста: когда ехать, дорога,
+ * самостоятельно, дети, Новый год, горнолыжные базы, что посмотреть,
+ * вулканы, медведи, рыбалка, Паратунка. Месячные страницы сюда не входят.
  */
 export const FEATURED_GUIDE_PATHS = [
   '/kogda-ehat-na-kamchatku',
   '/kak-dobratsya-na-kamchatku',
   '/kamchatka-samostoyatelno',
   '/kamchatka-s-detmi',
+  '/novyj-god-na-kamchatke',
+  '/gornolyzhnye-bazy-kamchatki',
   '/stoit-li-ekhat-na-kamchatku',
   '/skolko-dnej-nuzhno-na-kamchatku',
   '/chto-posmotret-na-kamchatke',
