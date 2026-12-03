@@ -651,19 +651,17 @@ describe('исполнитель: запретный путь не доходи�
     return calls;
   }
 
-  it('безопасный путь: чтение и PUT идут в GitHub уже нормализованным путём', async () => {
+  it('безопасный путь: чтение идёт в GitHub уже нормализованным путём; правка кода — отказ, PUT нет (круг 11)', async () => {
     const calls = installFakeGithub();
     callAI.mockResolvedValueOnce(SAFE_NEW);
     const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
     const res = await executeCodeChange(task('/app/./about//page.tsx'));
-    expect(res.success).toBe(true);
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
     const get = calls.find((c) => c.method === 'GET' && c.url.includes('/contents/'));
     expect(get?.url).toMatch(/\/contents\/app\/about\/page\.tsx\?ref=main$/);
-    const put = calls.find((c) => c.method === 'PUT');
-    expect(put?.url).toMatch(/\/contents\/app\/about\/page\.tsx$/);
-    expect(put?.body).toMatchObject({ sha: 'abc1234567', branch: 'agent/code-abcdef12' });
-    expect(Buffer.from((put?.body as { content: string }).content, 'base64').toString('utf-8')).toBe(SAFE_NEW);
-    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/pulls'))).toBe(true);
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/pulls'))).toBe(false);
   });
 
   it('new_page_create: безопасный путь (.md) — PUT создаёт файл без sha, по нормализованному пути', async () => {
@@ -733,8 +731,11 @@ describe('исполнитель: запретный путь не доходи�
       const calls = installFakeGithub();
       callAI.mockResolvedValueOnce('"./app/(site)//about/page.tsx"').mockResolvedValueOnce(SAFE_NEW);
       const res = await executeCodeChange(noPath());
-      expect(res.success).toBe(true);
-      expect(calls.find((c) => c.method === 'PUT')?.url).toMatch(/\/contents\/app\/\(site\)\/about\/page\.tsx$/);
+      expect(res.success).toBe(false);
+      expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
+      const get = calls.find((c) => c.method === 'GET' && c.url.includes('/contents/'));
+      expect(get?.url).toMatch(/\/contents\/app\/\(site\)\/about\/page\.tsx\?ref=main$/);
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
     });
 
     it('промпты модели называют разрешённое и закрытое, не предлагают migrations/ и lib/', async () => {

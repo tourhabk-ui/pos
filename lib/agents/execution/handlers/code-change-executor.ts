@@ -246,7 +246,7 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
       throw new Error('AI вернул пустой или слишком короткий файл');
     }
 
-    // Режим «только литералы»: структура файла та же, меняется лишь текст (code-change-literal-edit.ts).
+    // Круг 11: правка кода агентом запрещена (code-change-literal-edit.ts). Identity проходит, иначе отказ.
     const newVerdict = judgeAgentEdit({ path: filePath, base: currentContent, next: newContent });
     if (!newVerdict.ok) {
       throw new Error(`Правка отклонена сторожем содержимого: ${newVerdict.reason}`);

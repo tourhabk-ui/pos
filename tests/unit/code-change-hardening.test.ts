@@ -318,13 +318,14 @@ describe('2b. исполнитель: сторож содержимого ост
     expect(callAI).not.toHaveBeenCalled();
   });
 
-  it('чистая правка проходит: PUT уходит', async () => {
+  it('чистая правка литерала в .tsx — отказ, PUT не уходит (круг 11)', async () => {
     const calls = fakeGithub();
     callAI.mockResolvedValueOnce(NEW);
     const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
     const res = await executeCodeChange(task('app/about/page.tsx'));
-    expect(res.success).toBe(true);
-    expect(calls.some((c) => c.method === 'PUT')).toBe(true);
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 });
 
