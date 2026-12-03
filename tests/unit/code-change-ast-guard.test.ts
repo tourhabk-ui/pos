@@ -306,7 +306,6 @@ describe('PR-4c. Ложные отказы: обычный текст, JSX, ти
     'const u = `${process.env.NEXT_PUBLIC_SITE_URL}/x`;' + tail,
     // JSON-LD
     "import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P() { return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: jsonLdHtml(data) }} />; }",
-    "export default function P() { return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, '\\\\u003c') }} />; }",
     // массивы и индексы
     'for (let i = 0; i < items.length; i++) { const v = items[i]; } const last = items[items.length - 1]; const c = COLORS[0];' + tail,
   ])('проходит: %s', (src) => {
@@ -362,8 +361,6 @@ describe('PR-4c. Самопроверка: обходы, найденные пр
     'const o = { [id]: true, [`k-${i}`]: 1 };',
     "const el = document.getElementById('x'); document.body.classList.add('a');",
     "const t = typeof document !== 'undefined';",
-    "const d = document.createElement('div');",
-    "const i = createElement(activityIcon(t), { className: 'w-12' }); const j = React.createElement(Icon, null);",
   ])('проходит: %s', (src) => {
     expect(verdict(src + tail), src).toEqual({ ok: true });
   });
@@ -539,8 +536,6 @@ describe('PR-4c, круг 3: ключи литерала объекта, Object.
     "const LABELS = { a: 'А', b: 'Б' };\nexport default function P({ k, items }: { k: string; items: { name: string }[] }) { const facts = [{ label: 'Тип', value: LABELS[k] ?? k }]; return <p>{facts[0].value}</p>; }",
     // Object.assign на свежий мешок и на чужой с проверенным литералом
     "export default function P({ a, b }: { a: object; b: object }) { const o = Object.assign({}, a, b); return <p>{Object.keys(o).length}</p>; }",
-    "export default function P({ el }: { el: HTMLElement }) { Object.assign(el, { className: 'x', id: 'y' }); return null; }",
-    "export default function P() { const o = { className: 'x' }; Object.assign(document.body, o); return null; }",
     "export default function P() { const o = Object.create(null); return <p>{String(o)}</p>; }",
     "export default function P() { const o = Object.fromEntries([['a', 1], ['b', 2]] as const); return <p>{o.a}</p>; }",
     // обычный JSX

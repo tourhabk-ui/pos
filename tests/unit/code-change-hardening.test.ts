@@ -548,7 +548,7 @@ describe('7. обходы читателя 4: комментарии, process, e
       "const retrieval = 1; const evaluate = (a: number) => a; const medieval = 'medieval';",
       "const label = 'Functionality';",
       "type Cb = (f: Function) => void;".replace('Function', 'Fn'),
-      "const f = () => globalThis.location;".replace('globalThis', 'window'),
+      "const f = () => window.location.pathname;",
       "const w = window['dataLayer'];",
       "const t = typeof window !== 'undefined';",
       "const g = global_settings;",

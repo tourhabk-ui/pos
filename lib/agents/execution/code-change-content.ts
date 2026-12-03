@@ -35,54 +35,65 @@
  *      Иначе значение (массив, spread, аргумент) и вычисляемый ключ — отказ.
  *   6. Запретные имена свойств (constructor, __proto__, prototype, getPrototypeOf,
  *      getOwnPropertyDescriptor(s), process, eval, Function, innerHTML, outerHTML,
- *      srcdoc, insertAdjacentHTML, document.write…) — отказ через точку, литеральный
- *      или свёрнутый ключ, деструктуризацию, строковый литерал-аргумент и каждое
- *      имя ключа литерала объекта (обычное, строковое, свёрнутое, шорткат).
- *      Исключение — санкционированный { __html: JSON.stringify(…) } / jsonLdHtml.
- *      Вычисляемый несворачиваемый ключ в литерале сам по себе не отказ
- *      (`{[k]: v}` в reduce). String.fromCharCode/fromCodePoint — отказ.
- *   7. obj[expr] (PR-4c, второй и третий круг): ключ — литерал, свёртка в известную
- *      незапретную строку или заведомое число (числовой литерал, счётчик
- *      `for (let i = <число>; …; i++)`, арифметика). Неизвестный ключ (atob,
- *      decodeURIComponent, split/reverse/join, параметр, свойство) может оказаться
- *      'constructor', '__proto__' или 'innerHTML', поэтому такое значение можно
- *      только прочитать в безвредное место: текст и атрибут встроенного элемента
- *      JSX, шаблонная строка без тега, сравнение, условие, String()/Number(),
- *      const-переменная с теми же ограничениями. Вызов, передача в функцию,
- *      return, массив — отказ. Запись `acc[k] = v` разрешена, только если acc —
- *      свежий `{}` или `Object.create(null)` этой же функции (или аккумулятор
- *      reduce с таким началом), а v не функция. Для таблицы-литерала файла
- *      (`const T = {…}`) можно ещё отдать значение компоненту, отрисовать как
- *      <Icon /> и положить в поле объекта (style, lookup-карта): из такой
- *      таблицы приходит либо её значение, либо член Object.prototype, но не
- *      Function. Санкционированный вид для вызова:
- *      `Object.hasOwn(T, k) ? T[k] : …` (T и k — простые имена).
- *      Object.assign на чужой объект — только если каждый источник есть литерал
- *      (или const на литерал) с проверенными ключами; иначе отказ. Object.assign({}, a, b)
- *      для данных можно: результат — новый объект, копирование его на чужой
- *      закрыто тем же правилом. Object.defineProperty / defineProperties /
- *      setPrototypeOf закрыты как запретные свойства; Reflect закрыт целиком;
- *      Object.fromEntries — только литерал пар с проверяемыми ключами.
- *      Свёртка и обход AST имеют явную глубину (MAX_FOLD_DEPTH / MAX_WALK_DEPTH):
- *      при превышении — отказ, а не переполнение стека.
+ *      srcdoc, insertAdjacentHTML, createElement, cloneElement, document.write…) —
+ *      отказ через точку, литеральный или свёрнутый ключ, деструктуризацию,
+ *      строковый литерал-аргумент и каждое имя ключа литерала объекта.
+ *   7. obj[expr] (круги 2–3): ключ — литерал, свёртка в известную незапретную
+ *      строку или заведомое число. Неизвестный ключ можно только прочитать в
+ *      безвредное место (текст и атрибут JSX, шаблон, сравнение, String()/Number());
+ *      вызов, передача, return, массив — отказ. Запись `acc[k] = v` — только на
+ *      свежий `{}` / Object.create(null) этой же функции или аккумулятор reduce.
+ *      Для таблицы-литерала файла можно отдать значение компоненту и положить в
+ *      поле объекта. Свёртка и обход AST имеют явную глубину (MAX_FOLD_DEPTH /
+ *      MAX_WALK_DEPTH): при превышении — отказ, а не переполнение стека.
  *   8. setTimeout / setInterval / setImmediate / execScript — первым аргументом
- *      только стрелка, function-выражение, функция этого файла или resolve из
- *      `new Promise(…)`; строка и любое неизвестное выражение — отказ. new Function
- *      закрыт как Function. with — отказ. Строка «javascript:» — отказ.
- *   9. <script> в JSX — только type="application/ld+json"; iframe/object/embed/base,
- *      next/script и createElement('script'…) — отказ; dangerouslySetInnerHTML —
- *      только {{ __html: JSON.stringify(…) }} (по желанию с .replace(…)) или
- *      {{ __html: jsonLdHtml(…) }} из @/lib/seo/json-ld-html.
+ *      только стрелка, function-выражение, функция файла или resolve из new Promise.
+ *      new Function закрыт как Function. with — отказ. Строка «javascript:» — отказ.
+ *   9. <script> в JSX — только type="application/ld+json"; iframe/object/embed/base
+ *      и next/script — отказ, в том числе когда имя тега берётся из переменной,
+ *      в значении которой есть такой тег (`const Tag = u ? 'div' : 'script'`).
+ *      dangerouslySetInnerHTML — ТОЛЬКО на <script type="application/ld+json">
+ *      с { __html: jsonLdHtml(…) } из @/lib/seo/json-ld-html (JSON.stringify не
+ *      экранирует «<»: на div это XSS, в script — выход через </script>).
+ *  10. КРУГ 4 — запрет СЕМЕЙСТВ возможностей целиком (а не отдельных приёмов):
+ *      a. Строковые декодеры как класс: atob, btoa, decodeURIComponent, decodeURI,
+ *         unescape, escape, String.fromCharCode/fromCodePoint, TextDecoder,
+ *         JSON.parse, structuredClone (в любой записи: window.atob, JSON['parse'],
+ *         псевдоним, деструктуризация, свёрнутый ключ). Разрешены JSON.stringify и
+ *         encodeURIComponent — они кодируют, но не превращают данные в имена.
+ *      b. JSX-spread — только объектный литерал со статическими проверенными
+ *         ключами (`{...{className: 'a'}}`); идентификатор, вызов, let/const,
+ *         параметр, вложенный spread — отказ.
+ *      c. createElement / React.createElement / cloneElement — отказ целиком.
+ *      d. Object.assign — только со свежим литералом первым аргументом прямо в
+ *         вызове (`Object.assign({}, a, b)`); цель-идентификатор/элемент — отказ.
+ *      e. setAttribute / setAttributeNS — только литеральное имя из белого списка:
+ *         class, id, role, title, alt, tabindex, aria-*, data-*; не вызовом
+ *         (псевдоним, деструктуризация) — отказ.
+ *      f. location (location, window.location, document.location, globalThis…):
+ *         только чтение полей (pathname, search, hash, origin…) и location.reload()
+ *         без аргументов. Присваивание, ++/compound, деструктуризация-запись,
+ *         assign/replace, псевдоним и передача значением — отказ.
+ *      g. URL.createObjectURL, Blob, DOMParser, document.createElement(NS),
+ *         document.write/writeln, execCommand, append/insertBefore/replaceWith и
+ *         подобные с узлом из createElement — отказ.
+ *      Разрешение имён Object / JSON / atob / location / document идёт по
+ *      лексической области (resolvesToGlobal): объявление параметра `Object`
+ *      или `location` где-то в файле больше НЕ отключает проверку в другом месте.
+ *
  * Обычный текст, JSX-текст, комментарии, имена атрибутов и типы отказов не дают.
  *
  * Тексты (.md, .txt) и стили (.css) не код: в них ищется только опасная
  * разметка (script, iframe, on*=, javascript:, expression(), внешний @import).
  * .mdx разобрать нечем — отказ.
  *
- * Чего сторож НЕ ловит (и не может, статически): отправку данных на чужой адрес
- * (fetch, <img src>); JSX-spread неизвестного объекта (`<div {...props} />` —
- * литерал с несворачиваемым ключом закрыт, идентификатор без известного литерала
- * нет); логику, которая вредна, но написана обычным кодом.
+ * Чего сторож НЕ ловит (и не может, статически): URL-приёмники —
+ * `<a href={location.hash.slice(1)}>` (javascript: по клику), window.open(x),
+ * router.push(x), `el.href = x`, формы action; отправку данных на чужой адрес
+ * (fetch, <img src>, <link>); данные из `.json()`; динамический тег из параметра
+ * (`<props.as>`); логику, которая вредна, но написана обычным кодом. Закрыть
+ * URL-приёмники правилом «значение начинается с литерала» сломало бы 139 из 380
+ * разрешённых .tsx-файлов, поэтому они остаются остаточным риском.
  * Последняя преграда — человек, который мержит PR агента.
  *
  * typescript в рабочей сборке — devDependency. Чтобы он доехал до образа,
@@ -306,7 +317,27 @@ const BANNED_IDENTIFIERS: ReadonlySet<string> = new Set([
   'eval', 'Function', 'require', 'module', 'exports', 'Reflect',
   '__non_webpack_require__', '__webpack_require__', '__webpack_modules__', '__dirname', '__filename',
   'importScripts', 'execScript', 'AsyncFunction', 'GeneratorFunction',
+  // Создание элементов: агент меняет JSX, а не строит DOM/React-элементы по данным.
+  'createElement', 'cloneElement', 'createElementNS',
 ]);
+
+/**
+ * Глобальные имена семейств «строковые декодеры» и «сборка DOM из данных». Упоминание
+ * значения, которое разрешается в глобальное имя (не в локальное объявление), — отказ.
+ * JSON и Object, location разбирает отдельная логика (допустимо только .stringify, .member
+ * и чтение полей).
+ */
+const FAMILY_GLOBALS: ReadonlySet<string> = new Set([
+  'atob', 'btoa', 'decodeURIComponent', 'decodeURI', 'unescape', 'escape', 'TextDecoder', 'structuredClone',
+  'Blob', 'DOMParser',
+]);
+
+/** Установщики атрибутов: только литеральное имя из короткого белого списка. */
+const ATTR_SETTERS: ReadonlySet<string> = new Set(['setAttribute', 'setAttributeNS']);
+const SAFE_ATTR_NAME = /^(?:class|id|role|title|alt|tabindex|aria-[a-z0-9-]+|data-[a-z0-9-]+)$/;
+
+/** Части location, которые можно читать (запись, вызов, передача значением — отказ). */
+const LOCATION_READ_PROPS: ReadonlySet<string> = new Set(['hash', 'search', 'pathname', 'host', 'hostname', 'origin', 'port', 'protocol', 'href']);
 
 /** Глобальный объект и его псевдонимы: только доступ к свойству по имени или литералу. */
 const GLOBAL_ALIASES: ReadonlySet<string> = new Set(['globalThis', 'global', 'window', 'self', 'top', 'parent', 'frames']);
@@ -330,6 +361,12 @@ const BANNED_PROPS: ReadonlySet<string> = new Set([
   'defaultView', 'contentWindow', 'contentDocument', 'opener', 'frames',
   'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'createContextualFragment',
   'fromCharCode', 'fromCodePoint', 'execScript', 'importScripts', 'dangerouslySetInnerHTML', '__html',
+  // Строковые декодеры: ключ или адрес, собранный из данных во время выполнения.
+  'atob', 'btoa', 'decodeURIComponent', 'decodeURI', 'unescape', 'TextDecoder', 'structuredClone',
+  // Создание узлов и документов, ссылки на Blob, разбор HTML в документ, execCommand.
+  'createElement', 'createElementNS', 'cloneElement', 'createObjectURL', 'Blob', 'DOMParser', 'parseFromString',
+  'importNode', 'adoptNode', 'createHTMLDocument', 'createDocument', 'execCommand', 'setHTMLUnsafe', 'parseHTMLUnsafe',
+  'setAttributeNode', 'setAttributeNodeNS', 'setNamedItem', 'setNamedItemNS', 'createAttribute', 'createAttributeNS',
 ]);
 
 /** Теги, которые нельзя создавать ни в JSX, ни через createElement. */
@@ -406,11 +443,11 @@ export function judgeCodeAst(path: string, text: string): string | null {
   const aliasVars = new Map<string, string>();
   // Функции файла, объявленные ровно один раз: function f() {} и const f = () => …
   const knownFunctions = new Set<string>();
+  // const Tag = cond ? 'div' : 'script' — имя, у которого в значении встречается опасный тег.
+  const dangerousTagVars = new Set<string>();
   // let/const acc = {} | Object.create(null) — «свежий мешок» той же функции.
   const freshBags = new Set<string>();
   const freshBagDecls = new Map<string, TS.Node>();
-  // const o = { … } — литерал объекта для безопасного источника Object.assign / spread.
-  const constObjectLiterals = new Map<string, TS.Expression>();
   const uniquelyDeclared = (name: string): boolean => (declCount.get(name) ?? 0) === 1;
 
   const refuse = (why: string): never => {
@@ -529,6 +566,113 @@ export function judgeCodeAst(path: string, text: string): string | null {
         ts.isInterfaceDeclaration(p) || ts.isTypeAliasDeclaration(p) || ts.isEnumDeclaration(p) || ts.isModuleDeclaration(p)) &&
         (p as { name?: TS.Node }).name === id)
     );
+  };
+
+  // ── Разрешение имени: глобальное или локальное объявление в видимой области ──
+  // Файловое declared.has(name) не годится: `function z(Object) {}` где-то в файле
+  // отключало бы проверку везде. Здесь имя считается локальным, только если оно
+  // объявлено в области, которая реально охватывает ссылку. Сомнение — глобальное.
+  const scopeNamesCache = new Map<TS.Node, Set<string>>();
+  const collectBindingNames = (b: TS.BindingName, out: Set<string>, depth = 0): void => {
+    if (depth > MAX_WALK_DEPTH) refuse(`образец деструктуризации глубже ${MAX_WALK_DEPTH} — отказ`);
+    if (ts.isIdentifier(b)) {
+      out.add(idName(b));
+      return;
+    }
+    for (const el of b.elements) if (ts.isBindingElement(el)) collectBindingNames(el.name, out, depth + 1);
+  };
+  const collectStatementNames = (stmts: readonly TS.Statement[], out: Set<string>): void => {
+    for (const st of stmts) {
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) collectBindingNames(d.name, out);
+      else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name) out.add(idName(st.name));
+      else if (ts.isModuleDeclaration(st) && ts.isIdentifier(st.name)) out.add(idName(st.name));
+      else if (ts.isImportEqualsDeclaration(st)) out.add(idName(st.name));
+      else if (ts.isImportDeclaration(st) && st.importClause) {
+        const c = st.importClause;
+        if (c.name) out.add(idName(c.name));
+        if (c.namedBindings) {
+          if (ts.isNamespaceImport(c.namedBindings)) out.add(idName(c.namedBindings.name));
+          else for (const el of c.namedBindings.elements) out.add(idName(el.name));
+        }
+      }
+    }
+  };
+  /** var-объявления поднимаются до функции/файла: ищем их, не заходя во вложенные функции. */
+  const collectVarNames = (n: TS.Node, out: Set<string>, depth = 0): void => {
+    if (depth > MAX_WALK_DEPTH) refuse(`обход var-объявлений глубже ${MAX_WALK_DEPTH} — отказ`);
+    if (ts.isVariableDeclarationList(n) && !(n.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) {
+      for (const d of n.declarations) collectBindingNames(d.name, out);
+    }
+    ts.forEachChild(n, (c) => {
+      if (ts.isFunctionLike(c) || ts.isClassLike(c)) return;
+      collectVarNames(c, out, depth + 1);
+    });
+  };
+  const namesOfScope = (scope: TS.Node): Set<string> | null => {
+    const cached = scopeNamesCache.get(scope);
+    if (cached) return cached;
+    let out: Set<string> | null = null;
+    if (ts.isSourceFile(scope)) {
+      out = new Set();
+      collectStatementNames(scope.statements, out);
+      collectVarNames(scope, out);
+    } else if (ts.isBlock(scope) || ts.isModuleBlock(scope)) {
+      out = new Set();
+      collectStatementNames(scope.statements, out);
+    } else if (ts.isCaseBlock(scope)) {
+      out = new Set();
+      for (const c of scope.clauses) collectStatementNames(c.statements, out);
+    } else if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
+      out = new Set();
+      const init = scope.initializer;
+      if (init && ts.isVariableDeclarationList(init)) for (const d of init.declarations) collectBindingNames(d.name, out);
+    } else if (ts.isCatchClause(scope)) {
+      out = new Set();
+      if (scope.variableDeclaration) collectBindingNames(scope.variableDeclaration.name, out);
+    } else if (ts.isFunctionLike(scope)) {
+      out = new Set();
+      for (const prm of scope.parameters) collectBindingNames(prm.name, out);
+      if ((ts.isFunctionExpression(scope)) && scope.name) out.add(idName(scope.name));
+      if ('body' in scope && scope.body) collectVarNames(scope.body as TS.Node, out);
+    } else if ((ts.isClassExpression(scope) || ts.isClassDeclaration(scope)) && scope.name) {
+      out = new Set([idName(scope.name)]);
+    }
+    if (out) scopeNamesCache.set(scope, out);
+    return out;
+  };
+  /** Ссылка `id` разрешается в глобальное имя (нет объявления в охватывающих областях). */
+  const resolvesToGlobal = (id: TS.Identifier): boolean => {
+    const name = idName(id);
+    for (let a: TS.Node | undefined = id.parent, i = 0; a && i < 2000; a = a.parent, i++) {
+      const names = namesOfScope(a);
+      if (names && names.has(name)) return false;
+    }
+    return true;
+  };
+  /** Выражение — глобальный объект/документ или псевдоним на него (основа для .location и т. п.). */
+  const isGlobalBase = (e: TS.Expression, depth = 0): boolean => {
+    if (depth > 10) return false;
+    const c = unwrapExprEarly(e);
+    if (ts.isIdentifier(c)) {
+      const nm = idName(c);
+      if (aliasVars.has(nm)) return true;
+      if (GLOBAL_ALIASES.has(nm)) return resolvesToGlobal(c) || !SOFT_ALIASES.has(nm);
+      return nm === 'document' && resolvesToGlobal(c);
+    }
+    if (ts.isPropertyAccessExpression(c)) {
+      const nm = idName(c.name);
+      return (GLOBAL_ALIASES.has(nm) || nm === 'document') && isGlobalBase(c.expression, depth + 1);
+    }
+    return false;
+  };
+  const unwrapExprEarly = (e: TS.Expression): TS.Expression => {
+    let cur = e;
+    for (let i = 0; i < MAX_WALK_DEPTH; i++) {
+      if (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isNonNullExpression(cur) ||
+        ts.isSatisfiesExpression(cur) || ts.isTypeAssertionExpression(cur)) cur = cur.expression;
+      else break;
+    }
+    return cur;
   };
 
   /**
@@ -662,9 +806,13 @@ export function judgeCodeAst(path: string, text: string): string | null {
     refuse('доступ к process.env (переменные окружения и секреты) в правке агента закрыт; можно только process.env.NEXT_PUBLIC_*');
   };
 
+  const MEMBER_WHERES: ReadonlySet<string> = new Set(['через точку', 'литеральный ключ', 'свёрнутый ключ']);
   const checkPropName = (name: string, where: string, objectNode?: TS.Node) => {
     const n = plain(name);
     if (BANNED_PROPS.has(n)) refuse(`свойство «${n}» (${where}) в правке агента закрыто`);
+    // setAttribute как значение, ключ литерала, деструктуризация — нельзя: только вызов
+    // с именем из белого списка (checkAttrSetter).
+    if (ATTR_SETTERS.has(n) && !MEMBER_WHERES.has(where)) refuse(`${n} (${where}) в правке агента закрыт`);
     const isDocObject = !!objectNode && ((ts.isIdentifier(objectNode) && idName(objectNode) === 'document') ||
       (ts.isPropertyAccessExpression(objectNode) && idName(objectNode.name) === 'document'));
     if (isDocObject && BANNED_DOCUMENT_PROPS.has(n)) {
@@ -855,7 +1003,7 @@ export function judgeCodeAst(path: string, text: string): string | null {
     if (ts.isObjectLiteralExpression(cur) && cur.properties.length === 0) return true;
     if (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression) &&
       ts.isIdentifier(cur.expression.expression) && idName(cur.expression.expression) === 'Object' &&
-      idName(cur.expression.name) === 'create' && !declared.has('Object') &&
+      idName(cur.expression.name) === 'create' && resolvesToGlobal(cur.expression.expression) &&
       cur.arguments.length === 1 && cur.arguments[0].kind === ts.SyntaxKind.NullKeyword) return true;
     return false;
   };
@@ -930,66 +1078,156 @@ export function judgeCodeAst(path: string, text: string): string | null {
   };
 
   /**
-   * Источник для копирования свойств: литерал объекта, все ключи сворачиваются
-   * (их проверил checkPropName), spread только такого же источника; или const,
-   * однократно привязанный к такому литералу, без записи по несворачиваемому ключу.
+   * Объектный литерал, у которого все ключи статические (литерал или сворачиваются
+   * в строку; их проверяет visit через checkPropName), а вложенный spread — тоже
+   * такой литерал. Идентификатор, вызов, параметр, let — не источник: объект мог
+   * быть изменён после объявления (Object.assign(bag, …), bag[k] = …).
    */
-  const isSafeObjectSource = (e: TS.Expression, depth = 0): boolean => {
+  const isStaticObjectLiteral = (e: TS.Expression, depth = 0): boolean => {
     if (depth > 20) return false;
     const cur = unwrapExpr(e);
-    if (ts.isObjectLiteralExpression(cur)) {
-      for (const prop of cur.properties) {
-        if (ts.isSpreadAssignment(prop)) {
-          if (!isSafeObjectSource(prop.expression, depth + 1)) return false;
-          continue;
-        }
-        if (ts.isShorthandPropertyAssignment(prop) || ts.isPropertyAssignment(prop) ||
-          ts.isMethodDeclaration(prop) || ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop)) {
-          if (!prop.name) return false;
-          if (ts.isComputedPropertyName(prop.name) && fold(prop.name.expression) === null) return false;
-          continue;
-        }
-        return false;
+    if (!ts.isObjectLiteralExpression(cur)) return false;
+    for (const prop of cur.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        if (!isStaticObjectLiteral(prop.expression, depth + 1)) return false;
+        continue;
       }
-      return true;
-    }
-    if (ts.isIdentifier(cur)) {
-      const name = idName(cur);
-      if (!uniquelyDeclared(name) || !constObjectLiterals.has(name)) return false;
-      if (isReassignedIn(name, sf)) return false;
-      for (const ref of refsByName.get(name) ?? []) {
-        const top = unwrapUp(ref);
-        const acc = top.parent;
-        if (!acc || !ts.isElementAccessExpression(acc) || acc.expression !== top) continue;
-        const arg = acc.argumentExpression;
-        const folded = strValue(arg) ?? fold(arg);
-        const numeric = ts.isNumericLiteral(unwrapExpr(arg)) || isNumericExpr(arg, null);
-        const accTop = unwrapUp(acc);
-        const pp = accTop.parent;
-        if (pp && ts.isBinaryExpression(pp) && pp.left === accTop &&
-          pp.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-          pp.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
-          if (folded === null && !numeric) return false;
-        }
+      if (ts.isShorthandPropertyAssignment(prop) || ts.isPropertyAssignment(prop) ||
+        ts.isMethodDeclaration(prop) || ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop)) {
+        if (!prop.name || objectKeyText(prop.name) === null) return false;
+        continue;
       }
-      return isSafeObjectSource(constObjectLiterals.get(name) as TS.Expression, depth + 1);
+      return false;
     }
+    return true;
+  };
+
+  /** Object.<method>: `Object` разрешается в глобальное имя (не локальное объявление). */
+  const isObjectMethodCall = (e: TS.Expression, method: string): boolean => {
+    const cur = unwrapExpr(e);
+    let obj: TS.Expression | null = null;
+    let key: string | null = null;
+    if (ts.isPropertyAccessExpression(cur)) {
+      obj = unwrapExpr(cur.expression);
+      key = idName(cur.name);
+    } else if (ts.isElementAccessExpression(cur)) {
+      obj = unwrapExpr(cur.expression);
+      key = strValue(cur.argumentExpression) ?? fold(cur.argumentExpression);
+    }
+    if (!obj || !ts.isIdentifier(obj) || idName(obj) !== 'Object' || key !== method) return false;
+    return resolvesToGlobal(obj);
+  };
+
+  /** Object.assign / fromEntries / create — только вызовом (не как значение). */
+  const checkObjectMemberValue = (access: TS.PropertyAccessExpression | TS.ElementAccessExpression) => {
+    for (const m of ['assign', 'fromEntries', 'create']) {
+      if (!isObjectMethodCall(access, m)) continue;
+      const top = unwrapUp(access);
+      const parent = top.parent;
+      if (!(parent && ts.isCallExpression(parent) && parent.expression === top)) refuse(`Object.${m} как значение в правке агента закрыт`);
+    }
+  };
+
+  /** Изменяется ли выражение: запись, ++/--, delete, вызов как функции, цель деструктуризации. */
+  const isWriteTarget = (top: TS.Node): boolean => {
+    const p = top.parent;
+    if (!p) return false;
+    if (ts.isBinaryExpression(p) && p.left === top && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && p.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return true;
+    if ((ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) && (p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken)) return true;
+    if (ts.isDeleteExpression(p)) return true;
+    if ((ts.isCallExpression(p) || ts.isNewExpression(p) || ts.isTaggedTemplateExpression(p)) && (p as { expression: TS.Node }).expression === top) return true;
+    if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.initializer === top) return true;
+    if (ts.isArrayLiteralExpression(p) && isAssignmentTarget(p)) return true;
+    if (ts.isSpreadElement(p) && p.parent && ts.isArrayLiteralExpression(p.parent) && isAssignmentTarget(p.parent)) return true;
+    if (ts.isPropertyAssignment(p) && p.initializer === top && ts.isObjectLiteralExpression(p.parent) && isAssignmentTarget(p.parent)) return true;
+    if (ts.isShorthandPropertyAssignment(p) && ts.isObjectLiteralExpression(p.parent) && isAssignmentTarget(p.parent)) return true;
     return false;
   };
 
-  const isObjectMethodCall = (e: TS.Expression, method: string): boolean => {
-    const cur = unwrapExpr(e);
-    if (declared.has('Object')) return false;
-    if (ts.isPropertyAccessExpression(cur) && ts.isIdentifier(cur.expression) &&
-      idName(cur.expression) === 'Object' && idName(cur.name) === method) return true;
-    if (ts.isElementAccessExpression(cur)) {
-      const obj = unwrapExpr(cur.expression);
-      if (ts.isIdentifier(obj) && idName(obj) === 'Object') {
-        const k = strValue(cur.argumentExpression) ?? fold(cur.argumentExpression);
-        return k === method;
-      }
+  /**
+   * location (глобальный, window.location, document.location, self/top/parent.location):
+   * только чтение hash, search, pathname, host, hostname, origin, port, protocol, href
+   * и `location.reload()` без аргументов. Запись, assign, replace, передача значением —
+   * отказ: так уходят на javascript:/data: адрес.
+   */
+  const checkLocationUse = (L: TS.Node) => {
+    const top = unwrapUp(L);
+    const p = top.parent;
+    if (!p) refuse('location как значение в правке агента закрыт');
+    if (ts.isTypeOfExpression(p)) return;
+    if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InKeyword && p.right === top) return;
+    let name: string | null = null;
+    let access: TS.Node | null = null;
+    if (ts.isPropertyAccessExpression(p) && p.expression === top) {
+      name = idName(p.name);
+      access = p;
+    } else if (ts.isElementAccessExpression(p) && p.expression === top) {
+      name = strValue(p.argumentExpression) ?? fold(p.argumentExpression);
+      access = p;
     }
-    return false;
+    if (name === null || access === null) refuse('location как значение (переменная, аргумент, запись, деструктуризация) в правке агента закрыт — только чтение полей');
+    const top2 = unwrapUp(access as TS.Node);
+    if (name === 'reload') {
+      const c = top2.parent;
+      if (c && ts.isCallExpression(c) && c.expression === top2 && c.arguments.length === 0) return;
+      refuse('location.reload — только вызов без аргументов');
+    }
+    if (!LOCATION_READ_PROPS.has(plain(name as string))) refuse(`location.${name} (навигация или значение) в правке агента закрыт`);
+    if (isWriteTarget(top2)) refuse(`запись или вызов location.${name} в правке агента закрыты`);
+  };
+
+  /** setAttribute(name, …) / setAttributeNS(null, name, …): только литеральное имя из белого списка. */
+  const checkAttrSetter = (access: TS.Node, name: string) => {
+    const top = unwrapUp(access);
+    const c = top.parent;
+    if (!c || !ts.isCallExpression(c) || c.expression !== top) refuse(`${name} не вызовом (как значение) в правке агента закрыт`);
+    const call = c as TS.CallExpression;
+    if (call.arguments.some((a) => ts.isSpreadElement(a))) refuse(`${name} со spread-аргументами в правке агента закрыт`);
+    let idx = 0;
+    if (name === 'setAttributeNS') {
+      idx = 1;
+      const ns = call.arguments[0];
+      if (!ns || unwrapExpr(ns).kind !== ts.SyntaxKind.NullKeyword) refuse('setAttributeNS — только с пространством null');
+    }
+    const a = call.arguments[idx];
+    const v = a ? fold(a) : null;
+    if (v === null) refuse(`${name} с именем, которое нельзя проверить до выполнения, в правке агента закрыт`);
+    const lv = plain(v as string);
+    if (!SAFE_ATTR_NAME.test(lv)) refuse(`${name}('${lv.slice(0, 40)}') в правке агента закрыт: можно class, id, role, title, alt, tabindex, aria-*, data-*`);
+  };
+
+  /** dangerouslySetInnerHTML — только на <script type="application/ld+json">. */
+  const isLdJsonScript = (el: TS.Node | undefined): boolean => {
+    if (!el || !(ts.isJsxOpeningElement(el) || ts.isJsxSelfClosingElement(el))) return false;
+    if (!ts.isIdentifier(el.tagName) || idName(el.tagName) !== 'script') return false;
+    if (el.attributes.properties.some((a) => ts.isJsxSpreadAttribute(a))) return false;
+    const t = el.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'type');
+    return !!t && ts.isJsxAttribute(t) && !!t.initializer && ts.isStringLiteral(t.initializer) && t.initializer.text === 'application/ld+json';
+  };
+
+  /**
+   * Единственный разрешённый { __html: … }: `{ __html: jsonLdHtml(…) }` (jsonLdHtml из
+   * @/lib/seo/json-ld-html, объявлен один раз) как значение dangerouslySetInnerHTML
+   * у <script type="application/ld+json">. Голый JSON.stringify не экранирует «<»:
+   * на <div> он даёт DOM-XSS, в script — выход через </script>.
+   */
+  const isSanctionedHtmlObject = (obj: TS.Node): boolean => {
+    if (!ts.isObjectLiteralExpression(obj) || obj.properties.length !== 1) return false;
+    const prop = obj.properties[0];
+    if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || idName(prop.name) !== '__html') return false;
+    const v = unwrapExpr(prop.initializer);
+    if (!ts.isCallExpression(v) || !ts.isIdentifier(v.expression)) return false;
+    const local = idName(v.expression);
+    const src = imported.get(local);
+    if (!src || !uniquelyDeclared(local) || !SAFE_HTML_HELPERS.some((h) => h.module === src.module && h.name === src.name)) return false;
+    let c: TS.Node = obj;
+    while (c.parent && ts.isParenthesizedExpression(c.parent)) c = c.parent;
+    const je = c.parent;
+    if (!je || !ts.isJsxExpression(je)) return false;
+    const attr = je.parent;
+    if (!attr || !ts.isJsxAttribute(attr) || attr.name.getText(sf) !== 'dangerouslySetInnerHTML' || attr.initializer !== je) return false;
+    const el = attr.parent && attr.parent.parent;
+    return isLdJsonScript(el);
   };
 
   const isSafeFromEntries = (e: TS.Expression): boolean => {
@@ -1014,15 +1252,28 @@ export function judgeCodeAst(path: string, text: string): string | null {
    * split/reverse/join, параметр, свойство), может оказаться 'constructor',
    * '__proto__' или 'innerHTML'.
    */
+  /** Особые члены, доступные и через точку, и через свёрнутый ключ. */
+  const memberHooks = (access: TS.ElementAccessExpression, key: string) => {
+    const k = plain(key);
+    if (ATTR_SETTERS.has(k)) checkAttrSetter(access, k);
+    if (k === 'location' && isGlobalBase(access.expression)) checkLocationUse(access);
+  };
+
   const checkElementKey = (n: TS.ElementAccessExpression) => {
     const arg = n.argumentExpression;
+    checkObjectMemberValue(n);
     const lit = strValue(arg);
-    if (lit !== null) return checkPropName(lit, 'литеральный ключ', n.expression);
+    if (lit !== null) {
+      checkPropName(lit, 'литеральный ключ', n.expression);
+      memberHooks(n, lit);
+      return;
+    }
     if (ts.isNumericLiteral(arg)) return;
     const folded = fold(arg);
     if (folded !== null) {
       checkPropName(folded, 'свёрнутый ключ', n.expression);
       checkStringValue(folded, 'свёрнутый ключ');
+      memberHooks(n, folded);
       return;
     }
     if (isNumericExpr(arg, null)) return;
@@ -1240,30 +1491,6 @@ export function judgeCodeAst(path: string, text: string): string | null {
     return `${ts.SyntaxKind[p.kind]}`;
   };
 
-  const isJsonStringifyHtml = (expr: TS.Expression): boolean => {
-    // {{ __html: JSON.stringify(x) }} или JSON.stringify(x).replace(…)…
-    let cur: TS.Expression = expr;
-    while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
-    if (!ts.isObjectLiteralExpression(cur) || cur.properties.length !== 1) return false;
-    const prop = cur.properties[0];
-    if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || idName(prop.name) !== '__html') return false;
-    let v: TS.Expression = prop.initializer;
-    for (let i = 0; i < 10; i++) {
-      while (ts.isParenthesizedExpression(v)) v = v.expression;
-      if (ts.isCallExpression(v) && ts.isIdentifier(v.expression)) {
-        const local = idName(v.expression);
-        const src = imported.get(local);
-        return !!src && SAFE_HTML_HELPERS.some((h) => h.module === src.module && h.name === src.name);
-      }
-      if (!ts.isCallExpression(v) || !ts.isPropertyAccessExpression(v.expression)) return false;
-      const m = idName(v.expression.name);
-      if (m === 'stringify' && ts.isIdentifier(v.expression.expression) && idName(v.expression.expression) === 'JSON' && !declared.has('JSON')) return true;
-      if (m !== 'replace' && m !== 'replaceAll') return false;
-      v = v.expression.expression;
-    }
-    return false;
-  };
-
   // Сбор const-строк (до обхода: объявление может стоять ниже использования в функции).
   // Первый проход: только счёт объявлений (нужен свёртке во втором).
   const collectDecls = (n: TS.Node, depth = 0): void => {
@@ -1312,7 +1539,16 @@ export function judgeCodeAst(path: string, text: string): string | null {
       if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) knownFunctions.add(idName(n.name));
       if (ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init)) literalTables.add(idName(n.name));
       if (ts.isIdentifier(init) && (GLOBAL_ALIASES.has(idName(init)) || idName(init) === 'document')) aliasVars.set(idName(n.name), idName(init));
-      if (ts.isObjectLiteralExpression(init)) constObjectLiterals.set(idName(n.name), n.initializer);
+    }
+    if ((ts.isVariableDeclaration(n) || ts.isBindingElement(n) || ts.isParameter(n)) && ts.isIdentifier(n.name) && n.initializer) {
+      const hasDangerousTag = (m: TS.Node, d = 0): boolean => {
+        if (d > 20) return true;
+        if (ts.isStringLiteral(m) || ts.isNoSubstitutionTemplateLiteral(m)) return DANGEROUS_TAGS.has(plain(m.text).trim().toLowerCase());
+        let found = false;
+        ts.forEachChild(m, (c) => { if (!found && hasDangerousTag(c, d + 1)) found = true; });
+        return found;
+      };
+      if (hasDangerousTag(n.initializer)) dangerousTagVars.add(idName(n.name));
     }
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isFreshEmptyObject(n.initializer)) {
       freshBags.add(idName(n.name));
@@ -1369,12 +1605,10 @@ export function judgeCodeAst(path: string, text: string): string | null {
         refuse(`${name}: первым аргументом — только функция или стрелка (строка или неизвестное выражение — то же, что eval)`);
       }
       if (isObjectMethodCall(n.expression, 'assign')) {
-        if (n.arguments.length < 2) refuse('Object.assign без источника в правке агента закрыт');
-        const targetFresh = isFreshBagRef(n.arguments[0]);
-        for (let i = 1; i < n.arguments.length; i++) {
-          if (!isSafeObjectSource(n.arguments[i]) && !targetFresh) {
-            refuse('Object.assign на чужой объект: источник не литерал с проверенными ключами (вычисляемый ключ, spread неизвестного или неизвестный объект) — так копируется innerHTML. Object.assign({}, a, b) для данных можно: результат — новый объект, копирование его на чужой тем же правилом закрыто');
-          }
+        // Мутация существующего объекта (Object.assign(el, …), Object.assign(bag, …)) закрыта:
+        // агент меняет JSX, а не объекты и DOM. Первый аргумент — свежий литерал прямо в вызове.
+        if (n.arguments.length === 0 || ts.isSpreadElement(n.arguments[0]) || !ts.isObjectLiteralExpression(unwrapExpr(n.arguments[0]))) {
+          refuse('Object.assign: первым аргументом только свежий литерал {…} прямо в вызове (Object.assign(el, …) и Object.assign(bag, …) мутируют существующий объект — закрыто)');
         }
       }
       if (isObjectMethodCall(n.expression, 'fromEntries')) {
@@ -1402,25 +1636,50 @@ export function judgeCodeAst(path: string, text: string): string | null {
           refuse(`${name} в правке агента закрыт (динамическое выполнение и обход запрета на process.env и импорты)`);
         } else if (aliasVars.has(name) && !isDeclarationName(n)) {
           checkAliasVarUse(n, name, aliasVars.get(name) as string);
-        } else if (GLOBAL_ALIASES.has(name) && !(SOFT_ALIASES.has(name) && declared.has(name))) {
+        } else if (GLOBAL_ALIASES.has(name) && !(SOFT_ALIASES.has(name) && !resolvesToGlobal(n))) {
           if (isDeclarationName(n)) refuse(`объявлять имя ${name} в правке агента нельзя`);
           checkGlobalAliasUse(n, name);
-        } else if (name === 'document' && !declared.has('document')) {
+        } else if (name === 'document' && resolvesToGlobal(n)) {
           checkDocumentUse(n, 'document');
+        }
+        // Семейства возможностей, закрытые целиком (круг 4). Имя должно разрешаться в
+        // глобальное (локальная переменная escape/location не мешает).
+        if (!isDeclarationName(n) && resolvesToGlobal(n)) {
+          if (FAMILY_GLOBALS.has(name)) {
+            refuse(`${name} в правке агента закрыт: строковые декодеры и сборка DOM из данных (atob, btoa, decodeURI*, unescape, escape, TextDecoder, structuredClone, Blob, DOMParser) агенту не нужны`);
+          }
+          if (name === 'JSON') {
+            const top = unwrapUp(n);
+            const jp = top.parent;
+            if (!(jp && ts.isPropertyAccessExpression(jp) && jp.expression === top && idName(jp.name) === 'stringify')) {
+              refuse('JSON в правке агента — только JSON.stringify (JSON.parse закрыт: разбор данных в объект даёт ключи, которых нет в тексте)');
+            }
+          }
+          if (name === 'Object') {
+            const top = unwrapUp(n);
+            const op = top.parent;
+            const okUse = !!op && (
+              ((ts.isPropertyAccessExpression(op) || ts.isElementAccessExpression(op)) && op.expression === top) ||
+              (ts.isBinaryExpression(op) && op.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && op.right === top) ||
+              ts.isTypeOfExpression(op));
+            if (!okUse) refuse('Object как значение (псевдоним, деструктуризация, аргумент, вызов) в правке агента закрыт — только Object.имя');
+          }
+          if (name === 'location') checkLocationUse(n);
         }
       }
     }
 
+    if (ts.isImportSpecifier(n) || ts.isExportSpecifier(n)) {
+      const imp = (n.propertyName ?? n.name);
+      const nm = ts.isIdentifier(imp) ? idName(imp) : imp.text;
+      if (nm === 'createElement' || nm === 'cloneElement' || nm === 'createElementNS') refuse(`импорт ${nm} в правке агента закрыт (создание элементов по данным)`);
+    }
+
     if (ts.isPropertyAccessExpression(n)) {
       checkPropName(idName(n.name), 'через точку', n.expression);
-      if (ts.isIdentifier(n.expression) && idName(n.expression) === 'Object' && !declared.has('Object') &&
-        (idName(n.name) === 'assign' || idName(n.name) === 'fromEntries' || idName(n.name) === 'create')) {
-        const top = unwrapUp(n);
-        const parent = top.parent;
-        if (!(parent && ts.isCallExpression(parent) && parent.expression === top)) {
-          refuse(`Object.${idName(n.name)} как значение в правке агента закрыт`);
-        }
-      }
+      checkObjectMemberValue(n);
+      if (ATTR_SETTERS.has(idName(n.name))) checkAttrSetter(n, idName(n.name));
+      if (idName(n.name) === 'location' && isGlobalBase(n.expression)) checkLocationUse(n);
       // x.document (кроме window.document, которое проверено выше) — как document.
       if (idName(n.name) === 'document' && !(ts.isIdentifier(n.expression) && (GLOBAL_ALIASES.has(idName(n.expression)) || aliasVars.has(idName(n.expression))))) {
         checkDocumentUse(n, `${n.expression.getText(sf).slice(0, 40)}.document`);
@@ -1450,9 +1709,11 @@ export function judgeCodeAst(path: string, text: string): string | null {
         // Каждый ключ литерала — как доступ через точку. Исключение: санкционированный
         // сырой HTML React ({ __html: JSON.stringify(…) } / jsonLdHtml).
         const k = plain(key);
-        const sanctionedHtml = k === '__html' && ts.isPropertyAssignment(n) && isJsonStringifyHtml(n.parent);
-        const sanctionedDsih = k === 'dangerouslySetInnerHTML' && ts.isPropertyAssignment(n) && isJsonStringifyHtml(n.initializer);
-        if (!sanctionedHtml && !sanctionedDsih) checkPropName(key, 'ключ литерала объекта');
+        if (k === '__html') {
+          if (!isSanctionedHtmlObject(n.parent)) refuse('{ __html: … } в правке агента — только { __html: jsonLdHtml(…) } у <script type="application/ld+json">');
+        } else {
+          checkPropName(key, 'ключ литерала объекта');
+        }
       }
       // Несворачиваемый вычисляемый ключ сам по себе не отказываем: иначе
       // reduce/группировка `{[k]: v}` даст ложный отказ. Такой объект нельзя
@@ -1483,6 +1744,9 @@ export function judgeCodeAst(path: string, text: string): string | null {
     if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
       const tag = n.tagName.getText(sf);
       const attrs = n.attributes.properties;
+      if (ts.isIdentifier(n.tagName) && dangerousTagVars.has(idName(n.tagName)) && !DANGEROUS_TAGS.has(tag.toLowerCase())) {
+        refuse(`<${tag}>: имя тега получает значение script/iframe/object/embed/base — в правке агента закрыто`);
+      }
       if (DANGEROUS_TAGS.has(tag.toLowerCase()) || tag === 'Script') {
         const typeAttr = attrs.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'type');
         const typeVal = typeAttr && ts.isJsxAttribute(typeAttr) && typeAttr.initializer && ts.isStringLiteral(typeAttr.initializer) ? typeAttr.initializer.text : null;
@@ -1492,8 +1756,9 @@ export function judgeCodeAst(path: string, text: string): string | null {
       for (const a of attrs) {
         if (ts.isJsxAttribute(a) && a.name.getText(sf) === 'dangerouslySetInnerHTML') {
           const init = a.initializer;
-          if (!init || !ts.isJsxExpression(init) || !init.expression || !isJsonStringifyHtml(init.expression)) {
-            refuse('dangerouslySetInnerHTML в правке агента — только {{ __html: JSON.stringify(…) }}');
+          const ex = init && ts.isJsxExpression(init) && init.expression ? unwrapExpr(init.expression) : null;
+          if (!ex || !isSanctionedHtmlObject(ex)) {
+            refuse('dangerouslySetInnerHTML в правке агента — только { __html: jsonLdHtml(…) } у <script type="application/ld+json">');
           }
         }
         if (ts.isJsxAttribute(a) && /^on[A-Z]/.test(a.name.getText(sf)) && a.initializer && ts.isStringLiteral(a.initializer)) {
@@ -1501,32 +1766,12 @@ export function judgeCodeAst(path: string, text: string): string | null {
         }
       }
     }
-    if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) ? idName(n.name)
-      : ts.isStringLiteral(n.name) ? n.name.text
-      : ts.isComputedPropertyName(n.name) ? fold(n.name.expression)
-      : null) === 'dangerouslySetInnerHTML') {
-      if (!isJsonStringifyHtml(n.initializer)) refuse('dangerouslySetInnerHTML в правке агента — только {{ __html: JSON.stringify(…) }}');
-    }
-
-    // Объект { __html: … } — единственный вход в сырой HTML React: где бы он ни
-    // создавался (переменная, spread в пропсы, createElement), только безопасный вид.
-    if ((ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) && n.parent && ts.isObjectLiteralExpression(n.parent)) {
-      const key = ts.isIdentifier(n.name) ? idName(n.name)
-        : ts.isStringLiteral(n.name) ? n.name.text
-        : ts.isComputedPropertyName(n.name) ? fold(n.name.expression)
-        : null;
-      if (key !== null && plain(key) === '__html' && !isJsonStringifyHtml(n.parent)) {
-        refuse('{ __html: … } в правке агента — только JSON.stringify(…) или jsonLdHtml(…)');
-      }
-    }
-
     if (ts.isJsxSpreadAttribute(n)) {
-      const cur = unwrapExpr(n.expression);
-      if (ts.isObjectLiteralExpression(cur) ||
-        (ts.isIdentifier(cur) && uniquelyDeclared(idName(cur)) && constObjectLiterals.has(idName(cur)))) {
-        if (!isSafeObjectSource(n.expression)) {
-          refuse('spread в JSX объекта с ключом, который нельзя проверить до выполнения, в правке агента закрыт');
-        }
+      // Spread в JSX — вход любого атрибута, в том числе dangerouslySetInnerHTML. Только
+      // литерал {…} со статическими проверенными ключами; идентификатор, вызов, параметр,
+      // let — отказ (объект мог собраться из JSON.parse, location.hash или мутации).
+      if (!isStaticObjectLiteral(n.expression)) {
+        refuse('spread в JSX ({...x}) в правке агента закрыт, кроме объектного литерала со статическими ключами');
       }
     }
 
@@ -1539,7 +1784,6 @@ export function judgeCodeAst(path: string, text: string): string | null {
     // Псевдоним действует, только если имя объявлено ровно один раз.
     for (const name of [...aliasVars.keys()]) if (!uniquelyDeclared(name)) aliasVars.delete(name);
     for (const name of [...freshBags]) if (!uniquelyDeclared(name)) { freshBags.delete(name); freshBagDecls.delete(name); }
-    for (const name of [...constObjectLiterals.keys()]) if (!uniquelyDeclared(name)) constObjectLiterals.delete(name);
     visit(sf);
   } catch (err) {
     if (err instanceof Refusal) return err.message;
