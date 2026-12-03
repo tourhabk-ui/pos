@@ -246,7 +246,18 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
       throw new Error('AI вернул пустой или слишком короткий файл');
     }
 
-    // Круг 11: правка кода агентом запрещена (code-change-literal-edit.ts). Identity проходит, иначе отказ.
+    // Побайтное равенство — не правка: без ветки, коммита и PR.
+    if (newContent === currentContent) {
+      return {
+        success:              true,
+        changes_made:         ['AI пришёл к выводу что изменения не нужны — файл уже корректен'],
+        errors:               [],
+        rollback_available:   false,
+        verification_passed:  true,
+      };
+    }
+
+    // Круг 12: любое отличие хотя бы в один байт — отказ, ветка не создаётся.
     const newVerdict = judgeAgentEdit({ path: filePath, base: currentContent, next: newContent });
     if (!newVerdict.ok) {
       throw new Error(`Правка отклонена сторожем содержимого: ${newVerdict.reason}`);
@@ -264,16 +275,6 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
       throw new Error(
         `AI удалил слишком много кода: было ${currentContent.length} символов, стало ${newContent.length} (${Math.round(newContent.length / currentContent.length * 100)}%). Отклонено как деструктивное изменение.`
       );
-    }
-
-    if (newContent.trim() === currentContent.trim()) {
-      return {
-        success:              true,
-        changes_made:         ['AI пришёл к выводу что изменения не нужны — файл уже корректен'],
-        errors:               [],
-        rollback_available:   false,
-        verification_passed:  true,
-      };
     }
 
     changes.push(`Новый контент сгенерирован (${Math.round(newContent.length / 1024)}KB)`);

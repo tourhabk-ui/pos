@@ -796,12 +796,12 @@ describe('исполнитель: запретный путь не доходи�
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
     expect(callAI).not.toHaveBeenCalled();
 
-    // модель добавила директиву
+    // модель добавила директиву (круг 12: любое отличие в коде — запрет правки)
     calls = installFakeGithub();
     callAI.mockResolvedValueOnce("'use server';\n" + SAFE_NEW);
     res = await executeCodeChange(task('app/about/page.tsx'));
     expect(res.success).toBe(false);
-    expect(res.errors.join(' ')).toContain('use server');
+    expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
 
     // новая страница

@@ -1,27 +1,21 @@
 /**
- * Режим правок агента (PR-4c, круг 11). Путь «агент правит литерал в файле кода»
- * закрыт целиком: любая не-identity правка .ts/.tsx/.js/.jsx (и прочих файлов кода
- * по расширению) — отказ с причиной «правка кода агентом запрещена, только человек».
+ * Режим правок агента (PR-4c, круг 12). Путь «агент правит литерал в файле кода»
+ * закрыт целиком. Понятие identity-правки для кода снято.
  *
- * Identity (структура та же, ни один литерал не изменился, в том числе те же
- * комментарии; пробелы между токенами можно) по-прежнему проходит для .ts/.tsx —
- * так этот случай обрабатывался и раньше. Для .js/.jsx identity и раньше была
- * отказом и остаётся отказом.
+ * Для файла кода (по расширению .ts/.tsx/.js/.jsx и любой путь, который не
+ * .md/.txt/.css и не .mdx): если новое содержимое побайтно равно старому — это
+ * не правка (ok; исполнитель не создаёт ветку, коммит и PR). Любое отличие
+ * хотя бы в один байт (пробел, BOM, CRLF, кавычки) — отказ
+ * «правка кода агентом запрещена, только человек».
  *
- * Гонка «чёрный список → белый список позиций → статичная разметка» за круги 5–10
- * не сошлась (читатель круга 10: K1–K7, D1–D3, V1–V5), а официальный импакт уже
- * был 0/383. Механизмы статичной разметки, цепочки предков, белого списка позиций
- * и U1-фильтров удалены как мёртвые. Вынос текстов в отдельный контент-файл —
- * не этот PR.
+ * structuralDiff и сравнение AST удалены: они были нужны только для мягкой
+ * identity и давали ложные проходы (тег-шаблоны raw vs cooked, пробельный
+ * JsxText с NBSP/U+FEFF/<pre>).
  *
- * Новые файлы кода — отказ. Существующие .md/.txt/.css — прежний судья содержимого
- * (judgeAgentContent); этот путь здесь не расширяется. .mdx — отказ.
- * Слой круга 4 и проверка «база не тянет серверный слой» сохранены: они нужны
- * исполнителю и для identity / отката.
- *
- * Что режим НЕ ловит: identity на файле со стоком, если база проходит
- * judgeEditableBase и слой круга 4; правку .md/.txt/.css в пределах прежнего
- * судьи; смысл текста в будущем контент-файле. Последняя преграда — человек.
+ * Новые файлы кода — отказ. Существующие .md/.txt/.css — прежний судья
+ * содержимого (не расширяется в этом PR; остаточные риски этого судьи —
+ * с main, отдельный будущий PR). .mdx — отказ. judgeEditableBase и слой
+ * круга 4 сохранены: их зовёт исполнитель (база) и судья не-кода / новых файлов.
  */
 import type * as TS from 'typescript';
 import {
@@ -37,14 +31,12 @@ const MAX_NODES = 400_000;
 const MAX_DEPTH = 600;
 
 const TS_FILE = /\.tsx?$/i;
-const CODE_FILE = /\.([cm]?[jt]sx?)$/i;
-const NON_CODE_NEW = /\.(?:md|txt|css)$/i;
-const NON_CODE_EDIT = /\.(?:md|txt|css)$/i;
+const NON_CODE = /\.(?:md|txt|css)$/i;
 
 type Verdict = CodeChangeContentVerdict;
 const no = (reason: string): Verdict => ({ ok: false, reason });
 
-/** Причина отказа любой не-identity правки кода. Для отката теста: тело agentCodeEditForbidden → `return null`. */
+/** Причина отказа любой правки кода, если байты не совпали. Откат теста: тело agentCodeEditForbidden → `return null`. */
 export const CODE_EDIT_FORBIDDEN = 'правка кода агентом запрещена, только человек';
 
 /** Возвращает причину запрета правки кода. Откат: заменить тело на `return null`. */
@@ -52,7 +44,7 @@ export function agentCodeEditForbidden(): string | null {
   return CODE_EDIT_FORBIDDEN;
 }
 
-// ── Разбор (нужен, чтобы отличить identity от правки литерала) ────────────────
+// ── Разбор (нужен judgeEditableBase, не для сравнения правок) ─────────────────
 
 function parse(ts: typeof TS, path: string, text: string): { sf: TS.SourceFile } | string {
   let sf: TS.SourceFile;
@@ -69,86 +61,17 @@ function parse(ts: typeof TS, path: string, text: string): { sf: TS.SourceFile }
   return { sf };
 }
 
-function isJsDoc(ts: typeof TS, n: TS.Node): boolean {
-  return n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode;
-}
 
-/** Комментарии из пробельной «шапки» токена; null — в шапке не только пробелы и комментарии. */
-function commentsOf(trivia: string): string[] | null {
-  const out: string[] = [];
-  const rest = trivia.replace(/\/\/[^\n\r]*|\/\*[\s\S]*?\*\//g, (m) => { out.push(m); return ' '; });
-  if (/\S/.test(rest.replace(/^#!.*/, ''))) return null;
-  return out;
-}
 
-interface ChangedLiteral { oldNode: TS.Node; newNode: TS.Node; oldText: string; newText: string; jsx: boolean }
+// ── Правка существующего файла кода ───────────────────────────────────────────
 
-/** Вид листа, значение которого можно сравнивать как текст. */
-function isLiteralLeaf(ts: typeof TS, k: TS.SyntaxKind): boolean {
-  return k === ts.SyntaxKind.StringLiteral || k === ts.SyntaxKind.NoSubstitutionTemplateLiteral || k === ts.SyntaxKind.JsxText;
-}
-
-function structuralDiff(
-  ts: typeof TS, a: TS.SourceFile, b: TS.SourceFile, ta: string, tb: string,
-): { changed: ChangedLiteral[] } | string {
-  const changed: ChangedLiteral[] = [];
-  const stack: Array<[TS.Node, TS.Node, number]> = [[a, b, 0]];
-  let count = 0;
-  while (stack.length > 0) {
-    const [x, y, depth] = stack.pop() as [TS.Node, TS.Node, number];
-    if (++count > MAX_NODES) return 'файл слишком большой для сравнения';
-    if (depth > MAX_DEPTH) return 'вложенность глубже предела сравнения';
-    if (x.kind !== y.kind) return `структура изменена: ${ts.SyntaxKind[x.kind]} → ${ts.SyntaxKind[y.kind]}`;
-    const cx = x.getChildren(a).filter((n) => !isJsDoc(ts, n));
-    const cy = y.getChildren(b).filter((n) => !isJsDoc(ts, n));
-    if (cx.length !== cy.length) return `структура изменена: у ${ts.SyntaxKind[x.kind]} другое число частей (${cx.length} → ${cy.length})`;
-    if (cx.length > 0) {
-      for (let i = cx.length - 1; i >= 0; i--) stack.push([cx[i], cy[i], depth + 1]);
-      continue;
-    }
-    // лист: шапка из комментариев
-    if (x.kind !== ts.SyntaxKind.JsxText) {
-      const ca = commentsOf(ta.slice(x.getFullStart(), x.getStart(a)));
-      const cb = commentsOf(tb.slice(y.getFullStart(), y.getStart(b)));
-      if (ca === null || cb === null) return 'между токенами есть что-то кроме пробелов и комментариев';
-      if (ca.length !== cb.length || ca.some((c, i) => c !== cb[i])) return 'изменён комментарий (комментарии, в том числе директивы, не меняются)';
-    }
-    if (isLiteralLeaf(ts, x.kind)) {
-      const jsx = x.kind === ts.SyntaxKind.JsxText;
-      const oldText = (x as TS.LiteralLikeNode).text;
-      const newText = (y as TS.LiteralLikeNode).text;
-      const rawOld = jsx ? oldText : x.getText(a);
-      const rawNew = jsx ? newText : y.getText(b);
-      if (rawOld !== rawNew) changed.push({ oldNode: x, newNode: y, oldText, newText, jsx });
-      continue;
-    }
-    if (x.getText(a) !== y.getText(b)) return `изменён токен ${ts.SyntaxKind[x.kind]}: «${x.getText(a).slice(0, 40)}» → «${y.getText(b).slice(0, 40)}»`;
-  }
-  return { changed };
-}
-
-// ── Режим литералов ───────────────────────────────────────────────────────────
-
-/** Существующий .ts/.tsx: identity проходит; любая правка литерала — отказ, кроме отката теста. */
+/** Существующий .ts/.tsx: побайтное равенство — не правка; любое отличие — отказ (кроме отката теста). */
 export function judgeLiteralOnlyEdit(path: string, base: unknown, next: unknown): Verdict {
   try {
     if (typeof path !== 'string' || !TS_FILE.test(path)) return no('режим литералов: только .ts/.tsx');
     if (typeof base !== 'string' || base === '') return no('исходник из базовой ветки не получен — правка невозможна, отказ');
     if (typeof next !== 'string') return no('новое содержимое не строка');
-    if (base.length > MAX_GUARD_CHARS || next.length > MAX_GUARD_CHARS) return no(`файл больше ${MAX_GUARD_CHARS} символов — не сравнивается, отказ`);
-    const ts = loadTypescript();
-    if (!ts) return no('парсер кода (typescript) недоступен — правка не проверена, отказ');
-    const pa = parse(ts, path, base);
-    if (typeof pa === 'string') return no(`исходник из базовой ветки: ${pa}`);
-    const pb = parse(ts, path, next);
-    if (typeof pb === 'string') return no(`новое содержимое: ${pb}`);
-    const diff = structuralDiff(ts, pa.sf, pb.sf, base, next);
-    if (typeof diff === 'string') return no(`новое содержимое: ${diff}`);
-    const changed = diff.changed.filter((c) => c.oldText !== c.newText);
-    // Пробелы в JsxText между тегами — не правка видимого литерала (как раньше:
-    // пробелы между токенами не структура; \n ↔ \r\n в отступах JSX).
-    const meaningful = changed.filter((c) => !(c.jsx && /^[\s]*$/.test(c.oldText) && /^[\s]*$/.test(c.newText)));
-    if (meaningful.length === 0) return { ok: true };
+    if (base === next) return { ok: true };
     const ban = agentCodeEditForbidden();
     if (ban) return no(ban);
     return { ok: true };
@@ -249,7 +172,7 @@ export function judgeEditableBase(path: string, base: unknown): Verdict {
 export function judgeNewFilePath(path: string): Verdict {
   if (typeof path !== 'string' || path === '') return no('новый файл: пустой путь');
   if (/\.mdx$/i.test(path)) return no('новый файл: .mdx закрыт — в MDX исполняются import/export и {выражения}, проверить без компилятора MDX нельзя');
-  if (!NON_CODE_NEW.test(path)) return no('новый файл: агент не создаёт файлы кода (.ts/.tsx/.js/.jsx/.mjs/.cjs и прочее) — только .md, .txt, .css');
+  if (!NON_CODE.test(path)) return no('новый файл: агент не создаёт файлы кода (.ts/.tsx/.js/.jsx/.mjs/.cjs и прочее) — только .md, .txt, .css');
   return { ok: true };
 }
 
@@ -261,10 +184,11 @@ export function judgeNewFile(path: string, content: unknown): Verdict {
 }
 
 
+
 /**
  * Единая точка для исполнителя. `base` — текст файла в базовой ветке (null — файла нет:
- * это новый файл). Для кода — identity или отказ «правка кода агентом запрещена»;
- * для .md/.txt/.css — прежний судья. Этот путь для не-кода не расширяется.
+ * это новый файл). Для кода: побайтное равенство — не правка; любое отличие — отказ
+ * «правка кода агентом запрещена». Для .md/.txt/.css — прежний судья, путь не расширяется.
  */
 export function judgeAgentEdit(input: { path: string; base: string | null; next: string }): Verdict {
   try {
@@ -272,23 +196,13 @@ export function judgeAgentEdit(input: { path: string; base: string | null; next:
     if (base === null) return judgeNewFile(path, next);
     if (typeof path !== 'string' || path === '') return no('пустой путь');
     if (/\.mdx$/i.test(path)) return no('.mdx закрыт: в MDX исполняются import/export и {выражения}');
-    if (NON_CODE_EDIT.test(path)) return judgeAgentContent(path, next, 'новое содержимое');
-    // Код по расширению (.ts/.tsx/.js/.jsx и варианты) и любой другой не-текстовый путь
-    // (fail-closed). Не-код — только .md/.txt/.css выше.
-    if (!TS_FILE.test(path)) {
-      const ban = agentCodeEditForbidden();
-      return no(ban ?? (CODE_FILE.test(path)
-        ? CODE_EDIT_FORBIDDEN
-        : 'правка допустима только для .ts/.tsx и текстов (.md, .txt, .css)'));
-    }
-    const eb = judgeEditableBase(path, base);
-    if (!eb.ok) return eb;
-    // Слой круга 4 обязателен и для базы, и для нового содержимого (не ослабляется).
-    const baseR4 = judgeAgentContent(path, base, 'текущий файл');
-    if (!baseR4.ok) return baseR4;
-    const nextR4 = judgeAgentContent(path, next, 'новое содержимое');
-    if (!nextR4.ok) return nextR4;
-    return judgeLiteralOnlyEdit(path, base, next);
+    if (NON_CODE.test(path)) return judgeAgentContent(path, next, 'новое содержимое');
+    if (typeof next !== 'string') return no('новое содержимое не строка');
+    if (typeof base !== 'string' || base === '') return no('исходник из базовой ветки не получен — правка невозможна, отказ');
+    if (base === next) return { ok: true };
+    const ban = agentCodeEditForbidden();
+    if (ban) return no(ban);
+    return { ok: true };
   } catch (err) {
     return no(`сторож упал, отказ: ${err instanceof Error ? err.message.slice(0, 100) : 'ошибка'}`);
   }

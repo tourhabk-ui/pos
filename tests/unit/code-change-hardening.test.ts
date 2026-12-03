@@ -221,14 +221,15 @@ describe('2b. исполнитель: сторож содержимого ост
     ["import { p } from '../../lib/payments/commission';\n" + NEW, 'payments'],
     ['const k = process.env.JWT_SECRET;\n' + NEW, 'process.env'],
     ["const m = import(name);\n" + NEW, 'import()'],
-  ])('code_change: модель вернула «%s» — отказ, PUT не уходит', async (bodyText, needle) => {
+  ])('code_change: модель вернула «%s» — отказ, PUT не уходит', async (bodyText, _needle) => {
     const calls = fakeGithub();
     callAI.mockResolvedValueOnce(bodyText);
     const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
     const res = await executeCodeChange(task('app/about/page.tsx'));
     expect(res.success).toBe(false);
-    expect(res.errors.join(' ')).toContain(needle);
+    expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('/git/refs'))).toBe(false);
   });
 
   it.each([
@@ -318,7 +319,7 @@ describe('2b. исполнитель: сторож содержимого ост
     expect(callAI).not.toHaveBeenCalled();
   });
 
-  it('чистая правка литерала в .tsx — отказ, PUT не уходит (круг 11)', async () => {
+  it('чистая правка литерала в .tsx — отказ, без ветки/коммита/PR (круг 12)', async () => {
     const calls = fakeGithub();
     callAI.mockResolvedValueOnce(NEW);
     const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
@@ -326,6 +327,35 @@ describe('2b. исполнитель: сторож содержимого ост
     expect(res.success).toBe(false);
     expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && (c.url.includes('/git/refs') || c.url.endsWith('/pulls')))).toBe(false);
+  });
+
+  it('побайтное равенство: исполнитель не создаёт ветку, коммит и PR', async () => {
+    const calls = fakeGithub();
+    callAI.mockResolvedValueOnce(OLD);
+    const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
+    const res = await executeCodeChange(task('app/about/page.tsx'));
+    expect(res.success).toBe(true);
+    expect(res.changes_made.join(' ')).toContain('изменения не нужны');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it.each([
+    ['A4', '\u00a0'],
+    ['A6', '\ufeff'],
+  ])('%s: лже-identity в JsxText — отказ, нет ветки/коммита/PR', async (_id, ch) => {
+    const aOld = '// страница\nexport default function P({ a, b }: { a: string; b: string }) {\n  return <p><b>{a}</b> <b>{b}</b> Привет, Камчатка!</p>;\n}\n';
+    const aNext = aOld.replace('</b> <b>', `</b>${ch}<b>`);
+    expect(aNext).not.toBe(aOld);
+    const calls = fakeGithub(aOld);
+    callAI.mockResolvedValueOnce(aNext);
+    const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
+    const res = await executeCodeChange(task('app/about/page.tsx'));
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && (c.url.includes('/git/refs') || c.url.endsWith('/pulls')))).toBe(false);
   });
 });
 
