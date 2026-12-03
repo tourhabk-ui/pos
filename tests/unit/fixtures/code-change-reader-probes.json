@@ -1286,5 +1286,93 @@
 [
 "r34: getter key in assign",
 "export default function P(){ const o = { get innerHTML() { return 'x'; } }; return null; }"
+],
+[
+"r6 A1 script src from const",
+"const SRC = '/widget.js';\nexport default function P(){ return <script async src={SRC} />; }"
+],
+[
+"r6 A2 preinit from const",
+"import { preinit } from 'react-dom';\nconst SRC = '/widget.js';\nexport default function P(){ preinit(SRC, { as: 'script' }); return <p>x</p>; }"
+],
+[
+"r6 A3 preinit from object field",
+"import { preinit } from 'react-dom';\nconst W = { js: '/widget.js', title: 'Виджет' };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>{W.title}</p>; }"
+],
+[
+"r6 A4 inline script dsih from const",
+"const INIT = 'window.dataLayer = window.dataLayer || [];';\nexport default function P(){ return <script dangerouslySetInnerHTML={{ __html: INIT }} />; }"
+],
+[
+"r6 A5 inline script child from const",
+"const INIT = 'window.x = 1;';\nexport default function P(){ return <script>{INIT}</script>; }"
+],
+[
+"r6 A6 component prop into script",
+"function Run({ code }: { code: string }) { return <script dangerouslySetInnerHTML={{ __html: code }} />; }\nexport default function P(){ return <Run code=\"void 0\" />; }"
+],
+[
+"r6 A7 link stylesheet from const",
+"const CSS = '/a.css';\nexport default function P(){ return <link rel=\"stylesheet\" href={CSS} />; }"
+],
+[
+"r6 A8 iframe src from const",
+"const U = '/embed';\nexport default function P(){ return <iframe src={U} title=\"t\" />; }"
+],
+[
+"r6 A9 meta refresh content from const",
+"const C = '0;url=/a';\nexport default function P(){ return <meta httpEquiv=\"refresh\" content={C} />; }"
+],
+[
+"r6 A10 style from const",
+"const CSS = '.a{color:red}';\nexport default function P(){ return <style>{CSS}</style>; }"
+],
+[
+"r6 B1 http:host",
+"import { redirect } from 'next/navigation';\nconst D = '/a';\nexport default function P(){ redirect(D); }"
+],
+[
+"r6 B2 tab in path",
+"const E = '/x';\nexport default function P(){ fetch(E); return <p />; }"
+],
+[
+"r6 B3 backslash host",
+"const E = '/x';\nexport default function P(){ fetch(E); return <p />; }"
+],
+[
+"r6 B4 location.href from const",
+"const U = '/a';\nexport default function P(){ return <button onClick={() => { window.location.href = U; }}>x</button>; }"
+],
+[
+"r6 C1 ./api",
+"export default function P(){ return <img src=\"/x.png\" alt=\"\" />; }"
+],
+[
+"r6 C2 ../api",
+"export default function P(){ return <a href=\"/x\">x</a>; }"
+],
+[
+"r6 C3 %2e/api",
+"export default function P(){ return <form action=\"/search\"><input /></form>; }"
+],
+[
+"r6 D1 metadata verification",
+"export const metadata = { verification: { google: 'abc', yandex: 'abc' } };\nexport default function P(){ return <p />; }"
+],
+[
+"r6 D2 export contentType",
+"export const contentType = 'image/png';\nexport default function P(){ return <p />; }"
+],
+[
+"r6 D3 svg animate values",
+"export default function P(){ return <svg><a href=\"/x\"><animate attributeName=\"href\" values=\"/a;/b\" /><text>x</text></a></svg>; }"
+],
+[
+"r6 http:evil in const",
+"import { redirect } from 'next/navigation';\nconst D = 'http:evil.example';\nexport default function P(){ redirect(D); }"
+],
+[
+"r6 /./api href",
+"export default function P(){ return <a href=\"/./api/admin/x\">x</a>; }"
 ]
 ]

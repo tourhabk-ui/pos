@@ -1,5 +1,5 @@
 /**
- * Режим «только литералы» (PR-4c, круг 5). Агент не пишет и не меняет КОД.
+ * Режим «только литералы» (PR-4c, круг 6). Агент не пишет и не меняет КОД.
  *
  * Правка существующего .tsx/.ts проходит, только если дерево разбора файла ДО и ПОСЛЕ
  * структурно одинаково, а различаются лишь значения строковых литералов, JSX-текста и
@@ -8,7 +8,7 @@
  * а не ввод агента. Нет исходника, не разобрался хоть один из двух текстов, структура
  * не совпала, что-то выбросило исключение — отказ (fail-closed).
  *
- * Почему так. Три круга подряд независимые читатели находили новый приёмник в
+ * Почему так. Четыре круга подряд независимые читатели находили новый приёмник в
  * «белом списке кода» (obj[k], Object.assign, spread, setAttribute, location, тег из
  * переменной, <script> с двумя type, preinit, ownerDocument…). Белый список
  * произвольного TSX статически не закрывается, поэтому код агенту больше не доступен.
@@ -33,8 +33,23 @@
  * setAttribute…), сравнения и case, ключи, типы, директивы «use client/server»,
  * спецификаторы import/export, параметры по умолчанию, склейка «+» и шаблоны с ${}.
  * Заморожены также атрибуты и поля type, as, rel, httpEquiv, name, value, method, target,
- * content, srcDoc, sandbox, on…, style, key, ref, dangerouslySetInnerHTML/__html и
- * конфиг сегмента Next (dynamic, runtime, revalidate…): они не текст, а поведение.
+ * content, srcDoc, sandbox, on…, style, key, ref, dangerouslySetInnerHTML/__html,
+ * metadata.verification / metadata.other, атрибуты values/from/to/by у animate/set,
+ * xlink:href, и конфиг сегмента Next (dynamic, runtime, revalidate, contentType, …):
+ * они не текст, а поведение.
+ *
+ * Анализ по месту использования (круг 6). Собираются идентификаторы и доступы к полям
+ * (включая параметры компонентов, объявленных в файле, и деструктуризацию props), которые
+ * встречаются внутри замороженной позиции: <script src>, preinit/preload (и preinitModule, preloadModule), содержимое
+ * <script>/<style>, <link href>, <meta content>/httpEquiv, <iframe src>,
+ * dangerouslySetInnerHTML, location.href/assign/replace, window.open, а также проп
+ * компонента этого файла, который туда попадает. Литералы в объявлении такого
+ * идентификатора (инициализатор const/let, поля объекта, литеральные пропсы, которые
+ * этому компоненту передают в том же файле) не меняются. Если поток нельзя проследить
+ * уверенно (spread, вызов неизвестной функции в замороженной позиции, переприсваивание,
+ * импорт из другого файла) — отказ всей правки файла. Исключение: jsonLdHtml из
+ * @/lib/seo/json-ld-html — экранирует «<» как \\u003c и U+2028/U+2029, закрыть </script>
+ * через её вывод нельзя; вызов в замороженной позиции файл не закрывает.
  *
  * Новое значение литерала проходит проверки (literalValueProblem), и сырое, и после
  * снятия экранирования JS и HTML-сущностей:
@@ -43,25 +58,29 @@
  *   - нет HTML-тегов «<x», on…=, NUL и bidi-управляющих;
  *   - значение, равное script/iframe/object/embed/base/style/link/meta (до или после),
  *     не меняется — иначе литерал мог бы стать именем тега;
- *   - в позиции href/src/action/formAction/srcSet/poster/data и полей …Href/…Url/…Src/
- *     …Link значение — пустое либо начинается с «/» (не «//», не «/\»), «#», https://,
- *     http://, mailto:, tel:; пути /api и /_next не меняются.
+ *   - адреса и пути разбираются через new URL(value, 'https://vedarai.ru') с
+ *     нормализацией pathname (decodeURIComponent один раз, без двойного кодирования;
+ *     «.» и «..»). Обратный слэш, табы и управляющие в адресе — отказ. После
+ *     нормализации пути /api и /_next — отказ. Если значение не начинается с разрешённой
+ *     схемы («/», «#», https://, http://, mailto:, tel:) и origin не https://vedarai.ru —
+ *     отказ. В позиции href/src/action/formAction/srcSet/poster/data и полей …Href/…Url/…Src/
+ *     …Link значение — пустое либо начинается с разрешённой схемы; action/formAction —
+ *     только свой сайт.
  *
  * Новые файлы кода (.ts/.tsx/.js/.jsx/.mjs/.cjs и любые не из списка) — отказ целиком;
  * новые .md/.txt/.css проходят прежним судьёй (judgeAgentContent); .mdx — отказ:
  * в MDX внутри текста исполняются import/export и {выражения}, надёжно проверить это
  * без компилятора MDX нельзя.
  *
- * Слой круга 4 (judgeAgentContent) остаётся второй линией: если базовый файл его
- * проходит, новый текст обязан пройти тоже. Базовый файл при этом проверяется только на
- * серверный слой (judgeEditableBase): импорт lib/auth, db-pool, payments…, process.env,
- * «use server», eval/Function — файл с такой логикой агент не правит, как и на main.
+ * Слой круга 4 (judgeAgentContent) не ослаблен: и базовый файл, и новое содержимое
+ * обязаны его пройти. Если база слой круга 4 не проходит, правка отказывается
+ * (мягкий только-серверный judgeEditableBase к базе больше не применяется как замена).
+ * judgeEditableBase остаётся дополнительной проверкой серверного слоя.
  *
- * Что режим НЕ ловит (остаточный риск): смысл текста. Фишинговая ссылка
- * https://evil.example в href, ложное обещание в заголовке, подмена телефона. Это видит
- * только человек, который мержит PR агента. Также: значение литерала, которое базовый код
- * сам превращает в действие (например, «const API = '/x'; fetch(API)» — путь /api/ и
- * /_next заблокированы, остальные собственные пути — нет).
+ * Что режим НЕ ловит (остаточный риск): смысл текста (фишинговая ссылка https://evil.example
+ * в href, ложное обещание в заголовке, подмена телефона) — это видит человек на мерже.
+ * Пропсы импортированного компонента, тело которого в этом файле не видно. Собственная
+ * обёртка, не входящая в список замороженных позиций (например, loadScript(url) из const).
  */
 import type * as TS from 'typescript';
 import {
@@ -113,6 +132,7 @@ const FROZEN_NAMES: ReadonlySet<string> = new Set([
   'formmethod', 'formtarget', 'formenctype', 'autocomplete', 'pattern', 'accept', 'inputmode',
   'dynamic', 'dynamicparams', 'runtime', 'revalidate', 'fetchcache', 'preferredregion', 'maxduration',
   'experimental_ppr', 'is', 'component', 'tag', 'tagname', 'element', 'elementtype', 'htmltag',
+  'verification', 'xlinkhref', 'xlink:href', 'contenttype',
 ]);
 
 /** Имена, значения которых — адрес (нижний регистр). */
@@ -193,17 +213,84 @@ export function literalValueProblem(value: string, ctx: boolean | LiteralContext
     if (/(?:^|[\s"'`/<>=;])on[a-z]{3,}\s*=/i.test(f)) return 'в значении обработчик on…=';
     if (/[\u0000\u202a-\u202e\u2066-\u2069]/.test(f)) return 'в значении управляющие символы (NUL, bidi)';
     if (/url\s*\(\s*['"]?\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(f) || /@import|expression\s*\(/i.test(f)) return 'в значении внешний url(…), @import или expression()';
-    if (c.noAbsoluteUrl && /^[\s\u0000-\u0020]*(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(f)) return 'файл ходит в сеть: абсолютный адрес в значении допустим только в href/src';
+    const addr = addressProblem(f, c);
+    if (addr) return addr;
   }
-  if (urlClass) {
-    for (const f of forms(value)) {
-      const t = f.replace(/^[\u0000-\u0020]+/, '').replace(/[\t\n\r]/g, '');
-      if (/&#|&[a-z]{2,10};/i.test(t)) return 'в адресе остались HTML-сущности';
-      if (t !== '' && !URL_OK.test(t)) {
-        return 'адрес должен быть пустым или начинаться с «/», «#», https://, http://, mailto: или tel:';
-      }
-      if (URL_RESERVED.test(t)) return 'адреса /api и /_next агент не задаёт';
-      if (c.sameOriginOnly && t !== '' && !/^(?:\/(?![/\\])|#)/.test(t)) return 'адрес action/formAction — только «/путь» или «#» своего сайта';
+  return null;
+}
+
+const SITE_ORIGIN = 'https://vedarai.ru';
+const CTRL_OR_BACKSLASH = /[\u0000-\u001f\u007f\\]/;
+
+function looksLikeAddress(s: string): boolean {
+  const t = s.replace(/^[\u0000-\u0020]+/, '');
+  return /^(?:[a-z][a-z0-9+.-]*:|[/\\]|#)/i.test(t);
+}
+
+/** Один decodeURIComponent + разбор «.»/«..». Двойное кодирование (%252e) — отказ. */
+function normalizePathname(pathname: string): string | null {
+  let p = pathname;
+  let decoded: string;
+  try { decoded = decodeURIComponent(p); } catch { return null; }
+  if (decoded !== p) {
+    let again: string;
+    try { again = decodeURIComponent(decoded); } catch { return null; }
+    if (again !== decoded) return null;
+    p = decoded;
+  }
+  if (CTRL_OR_BACKSLASH.test(p) || /\t/.test(p)) return null;
+  try {
+    const path = p.startsWith('/') ? p : `/${p}`;
+    return new URL(path, SITE_ORIGIN).pathname;
+  } catch {
+    return null;
+  }
+}
+
+function urlPieces(raw: string, urlClass: boolean): string[] {
+  const t = raw.replace(/^[\u0000-\u0020]+/, '');
+  if (!urlClass || t === '') return [t];
+  if (!/,/.test(t) && !/(?:\d+(?:\.\d+)?x|\d+w)\s*$/i.test(t)) return [t];
+  return t.split(',').map((part) => part.trim().split(/\s+/)[0] ?? '').filter((s) => s !== '');
+}
+
+function addressProblem(f: string, c: LiteralContext): string | null {
+  const urlClass = c.urlClass === true;
+  const inspect = urlClass || c.noAbsoluteUrl === true || looksLikeAddress(f);
+  if (!inspect) return null;
+  const pieces = urlClass ? urlPieces(f, true) : [f.replace(/^[\u0000-\u0020]+/, '')];
+  for (const piece of pieces) {
+    if (piece === '') {
+      if (urlClass) continue;
+      continue;
+    }
+    if (CTRL_OR_BACKSLASH.test(piece) || /\t/.test(piece)) {
+      return 'в адресе обратный слэш, табы или управляющие символы';
+    }
+    if (urlClass && /&#|&[a-z]{2,10};/i.test(piece)) return 'в адресе остались HTML-сущности';
+    let url: URL;
+    try {
+      url = new URL(piece, SITE_ORIGIN);
+    } catch {
+      if (urlClass) return 'адрес не разбирается';
+      if (c.noAbsoluteUrl && looksLikeAddress(piece)) return 'файл ходит в сеть: адрес не разбирается';
+      continue;
+    }
+    const path = normalizePathname(url.pathname);
+    if (path === null) return 'адрес не нормализуется (кодирование, «\\» или управляющие)';
+    if (URL_RESERVED.test(path)) return 'адреса /api и /_next агент не задаёт';
+    const startsAllowed = URL_OK.test(piece);
+    const webOrigin = url.protocol === 'http:' || url.protocol === 'https:';
+    const own = url.origin === SITE_ORIGIN;
+    if (!startsAllowed && webOrigin && !own) return 'абсолютный адрес ведёт на чужой сайт';
+    if (urlClass && !startsAllowed) {
+      return 'адрес должен быть пустым или начинаться с «/», «#», https://, http://, mailto: или tel:';
+    }
+    if (c.sameOriginOnly && !/^(?:\/(?![/\\])|#)/.test(piece)) {
+      return 'адрес action/formAction — только «/путь» или «#» своего сайта';
+    }
+    if (c.noAbsoluteUrl && webOrigin && !own) {
+      return 'файл ходит в сеть: абсолютный адрес в значении допустим только в href/src';
     }
   }
   return null;
@@ -391,6 +478,19 @@ function positionOf(ts: typeof TS, node: TS.Node, sf: TS.SourceFile): Position {
     }
     return frozen(NO_POSITION);
   }
+  if (isExportedRouteSegment(ts, node, sf)) {
+    return frozen('export const конфиг сегмента маршрута (contentType, dynamic, alt, size, …) не меняется');
+  }
+  const jsxTag = jsxTagOfAttr(ts, node, sf);
+  if (jsxTag && ANIMATE_TAGS.has(jsxTag) && attrTerminal !== null && ANIMATE_ATTRS.has(attrTerminal)) {
+    return frozen(`атрибут «${attrTerminal}» у <${jsxTag}> не меняется`);
+  }
+  if (names.some((n) => n.toLowerCase() === 'verification')) {
+    return frozen('поле metadata.verification (токен поисковика) не меняется');
+  }
+  if (names.some((n) => n.toLowerCase() === 'other') && names.some((n) => n.toLowerCase() === 'metadata')) {
+    return frozen('поле metadata.other не меняется');
+  }
   let urlClass = false;
   let sameOriginOnly = false;
   for (const n of names) {
@@ -402,20 +502,608 @@ function positionOf(ts: typeof TS, node: TS.Node, sf: TS.SourceFile): Position {
   return { problem: null, urlClass, sameOriginOnly, attrTerminal };
 }
 
-/** Файл сам ходит в сеть, уводит пользователя или открывает окна: fetch, XMLHttpRequest, WebSocket, EventSource, sendBeacon, Worker, redirect, router.push, window.open. */
+const ANIMATE_TAGS: ReadonlySet<string> = new Set(['animate', 'set', 'animatemotion', 'animatetransform']);
+const ANIMATE_ATTRS: ReadonlySet<string> = new Set(['values', 'from', 'to', 'by', 'href', 'xlink:href', 'xlinkhref']);
+const ROUTE_SEGMENT_EXPORTS: ReadonlySet<string> = new Set([
+  'dynamic', 'dynamicparams', 'runtime', 'revalidate', 'fetchcache', 'preferredregion', 'maxduration',
+  'experimental_ppr', 'contenttype', 'alt', 'size', 'metadatabase',
+]);
+
+function jsxTagOfAttr(ts: typeof TS, node: TS.Node, sf: TS.SourceFile): string | null {
+  for (let p: TS.Node | undefined = node; p; p = p.parent) {
+    if (ts.isJsxAttribute(p)) {
+      const host = p.parent?.parent;
+      if (host && (ts.isJsxOpeningElement(host) || ts.isJsxSelfClosingElement(host))) {
+        const t = host.tagName.getText(sf);
+        const last = (t.split(/[.:]/).pop() ?? t).toLowerCase();
+        return last;
+      }
+    }
+  }
+  return null;
+}
+
+function isExportedRouteSegment(ts: typeof TS, node: TS.Node, _sf: TS.SourceFile): boolean {
+  for (let p: TS.Node | undefined = node; p; p = p.parent) {
+    if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) && ROUTE_SEGMENT_EXPORTS.has(p.name.text.toLowerCase())) {
+      const list = p.parent;
+      if (list && ts.isVariableDeclarationList(list) && list.parent && ts.isVariableStatement(list.parent)) {
+        return list.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Файл сам ходит в сеть, уводит пользователя или открывает окна: fetch, preinit/preload (и preinitModule, preloadModule), <script>/<link>, location, redirect, router.push, window.open. */
 function hasNetworkSink(ts: typeof TS, sf: TS.SourceFile): boolean {
-  const NAMES = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon', 'Worker', 'SharedWorker', 'importScripts', 'redirect', 'permanentRedirect']);
+  const NAMES = new Set([
+    'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon',
+    'Worker', 'SharedWorker', 'importScripts', 'redirect', 'permanentRedirect',
+    'preinit', 'preinitModule', 'preload', 'preloadModule', 'preconnect', 'prefetchDNS', 'prefetch',
+  ]);
   let found = false;
   const walk = (n: TS.Node, d: number): void => {
     if (found || d > MAX_DEPTH) { found = true; return; }
     if (ts.isIdentifier(n) && NAMES.has(n.text) && n.parent && (ts.isCallExpression(n.parent) || ts.isNewExpression(n.parent) || ts.isPropertyAccessExpression(n.parent))) found = true;
+    else if (ts.isPropertyAccessExpression(n) && NAMES.has(n.name.text) && n.parent && (ts.isCallExpression(n.parent) || ts.isNewExpression(n.parent))) found = true;
     else if (ts.isPropertyAccessExpression(n) && /^(?:push|replace|prefetch)$/.test(n.name.text) && ts.isIdentifier(n.expression) && /^router$/i.test(n.expression.text)) found = true;
-    else if (ts.isPropertyAccessExpression(n) && n.name.text === 'open' && ts.isIdentifier(n.expression) && /^(?:window|globalThis|self)$/.test(n.expression.text)) found = true;
-    else ts.forEachChild(n, (c) => walk(c, d + 1));
+    else if (ts.isPropertyAccessExpression(n) && n.name.text === 'open' && isWindowLike(ts, n.expression, sf)) found = true;
+    else if (isLocationHrefOrNav(ts, n, sf)) found = true;
+    else {
+      const op = openingOf(ts, n);
+      if (op && isIntrinsicTag(op.tagName, sf, 'script')) {
+        if (!isSanctionedJsonLdOpening(ts, op, sf)) found = true;
+      } else if (op && isIntrinsicTag(op.tagName, sf, 'link')) found = true;
+      else ts.forEachChild(n, (c) => walk(c, d + 1));
+    }
   };
   walk(sf, 0);
   return found;
 }
+
+function isIntrinsicTag(tag: TS.JsxTagNameExpression, sf: TS.SourceFile, name: string): boolean {
+  const t = tag.getText(sf);
+  return t === name;
+}
+
+function isWindowLike(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): boolean {
+  const t = e.getText(sf);
+  return /^(?:window|globalThis|self|document)$/.test(t);
+}
+
+function isLocationObject(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): boolean {
+  if (ts.isIdentifier(e) && e.text === 'location') return true;
+  if (ts.isPropertyAccessExpression(e) && e.name.text === 'location') return true;
+  return /(?:^|[.])location$/.test(e.getText(sf));
+}
+
+function isLocationHrefOrNav(ts: typeof TS, n: TS.Node, sf: TS.SourceFile): boolean {
+  if (ts.isPropertyAccessExpression(n) && /^(?:href|assign|replace)$/.test(n.name.text) && isLocationObject(ts, n.expression, sf)) return true;
+  if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    if (ts.isIdentifier(n.left) && n.left.text === 'location') return true;
+    if (ts.isPropertyAccessExpression(n.left) && (n.left.name.text === 'location' || (n.left.name.text === 'href' && isLocationObject(ts, n.left.expression, sf)))) return true;
+  }
+  return false;
+}
+
+function attrOf(ts: typeof TS, el: TS.JsxOpeningLikeElement, sf: TS.SourceFile, name: string): TS.JsxAttribute | undefined {
+  return el.attributes.properties.find((p): p is TS.JsxAttribute => ts.isJsxAttribute(p) && attrName(ts, p, sf).toLowerCase() === name);
+}
+
+function staticAttrString(ts: typeof TS, attr: TS.JsxAttribute | undefined): string | null {
+  if (!attr || !attr.initializer) return null;
+  if (ts.isStringLiteralLike(attr.initializer)) return attr.initializer.text;
+  if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression && ts.isStringLiteralLike(attr.initializer.expression)) {
+    return attr.initializer.expression.text;
+  }
+  return null;
+}
+
+const JSON_LD_TYPE = 'application/ld+json';
+const JSON_LD_MODULE = '@/lib/seo/json-ld-html';
+
+function isSanctionedJsonLdOpening(ts: typeof TS, el: TS.JsxOpeningLikeElement, sf: TS.SourceFile): boolean {
+  if (!isIntrinsicTag(el.tagName, sf, 'script')) return false;
+  if (staticAttrString(ts, attrOf(ts, el, sf, 'type')) !== JSON_LD_TYPE) return false;
+  if (attrOf(ts, el, sf, 'src') || attrOf(ts, el, sf, 'href')) return false;
+  const dsih = attrOf(ts, el, sf, 'dangerouslysetinnerhtml');
+  if (!dsih || !dsih.initializer || !ts.isJsxExpression(dsih.initializer) || !dsih.initializer.expression) return false;
+  return isJsonLdHtmlValue(ts, dsih.initializer.expression, sf) !== false;
+}
+
+
+// ── Анализ по месту использования ─────────────────────────────────────────────
+
+const PREINIT_NAMES: ReadonlySet<string> = new Set([
+  'preinit', 'preinitModule', 'preload', 'preloadModule', 'preconnect', 'prefetchDNS', 'prefetch',
+]);
+const JSON_LD_NAME = 'jsonLdHtml';
+
+interface Binding {
+  kind: 'const' | 'let' | 'var' | 'param' | 'import' | 'function';
+  name: string;
+  module?: string;
+  importedName?: string;
+  init?: TS.Expression;
+  /** Для деструктуризации: откуда взято (выражение + путь полей). */
+  source?: TS.Expression;
+  path: string[];
+  ownerFn?: TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression | TS.MethodDeclaration;
+  reassigned: boolean;
+}
+
+interface Scope {
+  parent: Scope | null;
+  bindings: Map<string, Binding>;
+}
+
+interface TaintResult {
+  untraceable: string | null;
+  frozenStarts: Set<number>;
+}
+
+interface FnTaint {
+  fn: TS.Node;
+  props: Set<string>;
+}
+
+function analyzeUseSites(ts: typeof TS, sf: TS.SourceFile): TaintResult {
+  const frozenStarts = new Set<number>();
+  let untraceable: string | null = null;
+  const markBad = (why: string): void => { if (untraceable === null) untraceable = why; };
+  const freeze = (n: TS.Node): void => { frozenStarts.add(n.getStart(sf)); };
+
+  const jsonLdAliases = new Set<string>();
+  const jsonLdNamespaces = new Set<string>();
+
+  const root: Scope = { parent: null, bindings: new Map() };
+  const scopeOf = new Map<TS.Node, Scope>();
+  const fnOfNode = new Map<TS.Node, TS.Node>();
+  const reassigned = new Set<Binding>();
+
+  const declare = (scope: Scope, b: Binding): void => { scope.bindings.set(b.name, b); };
+  const lookup = (scope: Scope, name: string): Binding | undefined => {
+    for (let s: Scope | null = scope; s; s = s.parent) {
+      const b = s.bindings.get(name);
+      if (b) return b;
+    }
+    return undefined;
+  };
+
+  function addPattern(
+    scope: Scope, name: TS.BindingName, opts: Omit<Binding, 'name' | 'reassigned' | 'path'> & { path?: string[] },
+  ): void {
+    if (ts.isIdentifier(name)) {
+      declare(scope, { ...opts, name: name.text, path: opts.path ?? [], reassigned: false });
+      return;
+    }
+    if (ts.isObjectBindingPattern(name)) {
+      for (const el of name.elements) {
+        if (el.dotDotDotToken) {
+          // rest: если позже попадёт в сток — не проследим
+          addPattern(scope, el.name, { ...opts, kind: opts.kind === 'import' ? 'const' : opts.kind, path: [...(opts.path ?? []), '*'] });
+          continue;
+        }
+        const key = el.propertyName
+          ? (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName) || ts.isNumericLiteral(el.propertyName) ? el.propertyName.text : '*')
+          : (ts.isIdentifier(el.name) ? el.name.text : '*');
+        addPattern(scope, el.name, { ...opts, path: [...(opts.path ?? []), key] });
+      }
+      return;
+    }
+    if (ts.isArrayBindingPattern(name)) {
+      name.elements.forEach((el, i) => {
+        if (ts.isOmittedExpression(el)) return;
+        const key = el.dotDotDotToken ? '*' : String(i);
+        addPattern(scope, el.name, { ...opts, path: [...(opts.path ?? []), key] });
+      });
+    }
+  }
+
+  function addParams(scope: Scope, fn: TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression | TS.MethodDeclaration): void {
+    for (const p of fn.parameters) {
+      addPattern(scope, p.name, { kind: 'param', init: p.initializer, ownerFn: fn, source: undefined });
+    }
+  }
+
+  function recordImport(decl: TS.ImportDeclaration, scope: Scope): void {
+    if (!decl.importClause || !ts.isStringLiteralLike(decl.moduleSpecifier)) return;
+    const mod = decl.moduleSpecifier.text;
+    const ic = decl.importClause;
+    if (ic.name) declare(scope, { kind: 'import', name: ic.name.text, module: mod, importedName: 'default', path: [], reassigned: false });
+    const nb = ic.namedBindings;
+    if (!nb) return;
+    if (ts.isNamespaceImport(nb)) {
+      declare(scope, { kind: 'import', name: nb.name.text, module: mod, importedName: '*', path: [], reassigned: false });
+      if (mod === JSON_LD_MODULE) jsonLdNamespaces.add(nb.name.text);
+    } else {
+      for (const el of nb.elements) {
+        const imported = (el.propertyName ?? el.name).text;
+        declare(scope, { kind: 'import', name: el.name.text, module: mod, importedName: imported, path: [], reassigned: false });
+        if (mod === JSON_LD_MODULE && imported === JSON_LD_NAME) jsonLdAliases.add(el.name.text);
+      }
+    }
+  }
+
+  function isAssignTarget(n: TS.Node): boolean {
+    const p = n.parent;
+    if (!p) return false;
+    if (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) {
+      return p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken;
+    }
+    if (ts.isBinaryExpression(p) && p.left === n && (
+      p.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.AsteriskEqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.SlashEqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.PercentEqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.BarBarEqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken
+      || p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken
+    )) return true;
+    return false;
+  }
+
+  const build = (n: TS.Node, scope: Scope, fn: TS.Node | null, depth: number): void => {
+    if (depth > MAX_DEPTH) return;
+    scopeOf.set(n, scope);
+    if (fn) fnOfNode.set(n, fn);
+
+    if (ts.isImportDeclaration(n)) { recordImport(n, scope); ts.forEachChild(n, (c) => build(c, scope, fn, depth + 1)); return; }
+
+    const isFn = ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n);
+    if (isFn) {
+      if (ts.isFunctionDeclaration(n) && n.name) {
+        declare(scope, { kind: 'function', name: n.name.text, init: undefined, path: [], reassigned: false, ownerFn: n });
+      }
+      const inner: Scope = { parent: scope, bindings: new Map() };
+      const self = n;
+      addParams(inner, n as TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression | TS.MethodDeclaration);
+      ts.forEachChild(n, (c) => build(c, inner, self, depth + 1));
+      return;
+    }
+
+    if (ts.isBlock(n) || ts.isModuleBlock(n) || ts.isSourceFile(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
+      const inner = ts.isSourceFile(n) ? scope : { parent: scope, bindings: new Map() };
+      ts.forEachChild(n, (c) => build(c, inner, fn, depth + 1));
+      return;
+    }
+
+    if (ts.isVariableDeclaration(n)) {
+      const list = n.parent;
+      let kind: Binding['kind'] = 'const';
+      if (list && ts.isVariableDeclarationList(list)) {
+        if (list.flags & ts.NodeFlags.Let) kind = 'let';
+        else if (!(list.flags & ts.NodeFlags.Const)) kind = 'var';
+      }
+      addPattern(scope, n.name, { kind, init: n.initializer, source: n.initializer });
+      ts.forEachChild(n, (c) => build(c, scope, fn, depth + 1));
+      return;
+    }
+
+    if (ts.isIdentifier(n) && isAssignTarget(n)) {
+      const b = lookup(scope, n.text);
+      if (b) { b.reassigned = true; reassigned.add(b); }
+    }
+
+    ts.forEachChild(n, (c) => build(c, scope, fn, depth + 1));
+  };
+  build(sf, root, null, 0);
+
+  function isJsonLdHtmlCall(e: TS.Expression): boolean {
+    if (!ts.isCallExpression(e)) return false;
+    const cal = e.expression;
+    if (ts.isIdentifier(cal)) {
+      if (jsonLdAliases.has(cal.text)) return true;
+      const b = lookup(scopeOf.get(cal) ?? root, cal.text);
+      return !!b && b.kind === 'import' && b.module === JSON_LD_MODULE && b.importedName === JSON_LD_NAME;
+    }
+    if (ts.isPropertyAccessExpression(cal) && cal.name.text === JSON_LD_NAME) {
+      if (ts.isIdentifier(cal.expression) && jsonLdNamespaces.has(cal.expression.text)) return true;
+      const b = lookup(scopeOf.get(cal.expression) ?? root, ts.isIdentifier(cal.expression) ? cal.expression.text : '');
+      return !!b && b.kind === 'import' && b.module === JSON_LD_MODULE && b.importedName === '*';
+    }
+    return false;
+  }
+
+  const seen = new Set<string>();
+  const taintedParams = new Map<TS.Node, Set<string>>();
+
+  function pickProp(obj: TS.ObjectLiteralExpression, key: string): TS.Expression | 'untraceable' | undefined {
+    let found: TS.Expression | undefined;
+    let spreadAfter = false;
+    let sawSpread = false;
+    for (const p of obj.properties) {
+      if (ts.isSpreadAssignment(p)) {
+        sawSpread = true;
+        if (found) spreadAfter = true;
+        continue;
+      }
+      if (ts.isPropertyAssignment(p)) {
+        const nm = propertyNameText(ts, p.name, sf);
+        if (nm === key) { found = p.initializer; spreadAfter = false; }
+      }
+    }
+    if (spreadAfter) return 'untraceable';
+    if (!found && sawSpread) return 'untraceable';
+    return found;
+  }
+
+  function trace(e: TS.Expression, path: string[], depth: number): void {
+    if (untraceable && depth > 0) { /* still collect other sinks */ }
+    if (depth > 64) { markBad('цепочка использования слишком длинная'); return; }
+    const id = `${e.getStart(sf)}:${path.join('.')}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+
+    if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e)) {
+      trace(e.expression, path, depth + 1); return;
+    }
+    if (ts.isConditionalExpression(e)) { trace(e.whenTrue, path, depth + 1); trace(e.whenFalse, path, depth + 1); return; }
+    if (ts.isBinaryExpression(e)) {
+      const op = e.operatorToken.kind;
+      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken || (op === ts.SyntaxKind.AmpersandAmpersandToken)) {
+        if (op !== ts.SyntaxKind.AmpersandAmpersandToken) trace(e.left, path, depth + 1);
+        trace(e.right, path, depth + 1); return;
+      }
+      if (op === ts.SyntaxKind.PlusToken) { trace(e.left, path, depth + 1); trace(e.right, path, depth + 1); return; }
+      markBad('в замороженной позиции вычисляемое выражение'); return;
+    }
+    if (ts.isStringLiteralLike(e) || e.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) {
+      if (path.length === 0) freeze(e);
+      return;
+    }
+    if (ts.isTemplateExpression(e)) {
+      for (const s of e.templateSpans) trace(s.expression, path, depth + 1);
+      return;
+    }
+    if (ts.isArrayLiteralExpression(e)) {
+      if (e.elements.some((el) => ts.isSpreadElement(el))) { markBad('spread массива в замороженной позиции'); return; }
+      if (path.length > 0 && /^\d+$/.test(path[0] ?? '')) {
+        const i = Number(path[0]);
+        const el = e.elements[i];
+        if (el && !ts.isSpreadElement(el)) trace(el, path.slice(1), depth + 1);
+        return;
+      }
+      if (path.length === 0) {
+        for (const el of e.elements) { if (!ts.isOmittedExpression(el) && !ts.isSpreadElement(el)) trace(el, [], depth + 1); }
+      }
+      return;
+    }
+    if (ts.isObjectLiteralExpression(e)) {
+      if (e.properties.some((p) => ts.isSpreadAssignment(p))) {
+        if (path.length === 0) { markBad('spread объекта в замороженной позиции'); return; }
+        const key = path[0] ?? '';
+        const found = pickProp(e, key);
+        if (found === 'untraceable' || !found) { markBad('spread объекта: поле для замороженной позиции не прослеживается'); return; }
+        trace(found, path.slice(1), depth + 1); return;
+      }
+      if (path.length > 0) {
+        const found = pickProp(e, path[0] ?? '');
+        if (found === 'untraceable') { markBad('spread объекта: поле для замороженной позиции не прослеживается'); return; }
+        if (found) trace(found, path.slice(1), depth + 1);
+        return;
+      }
+      for (const p of e.properties) {
+        if (ts.isPropertyAssignment(p)) trace(p.initializer, [], depth + 1);
+        else if (ts.isShorthandPropertyAssignment(p)) {
+          const bScope = scopeOf.get(p) ?? root;
+          const b = lookup(bScope, p.name.text);
+          if (!b) { markBad(`сокращённое поле «${p.name.text}» не разрешается`); return; }
+          traceBinding(b, [], depth + 1);
+        } else {
+          markBad('непрослеживаемое поле объекта в замороженной позиции'); return;
+        }
+      }
+      return;
+    }
+    if (ts.isCallExpression(e)) {
+      if (isJsonLdHtmlCall(e)) return; // вывод экранирован, в сток безопасно
+      markBad('вызов неизвестной функции в замороженной позиции'); return;
+    }
+    if (ts.isNewExpression(e) || ts.isAwaitExpression(e) || ts.isYieldExpression(e)) {
+      markBad('вызов/await в замороженной позиции не прослеживается'); return;
+    }
+    if (ts.isPropertyAccessExpression(e)) {
+      trace(e.expression, [e.name.text, ...path], depth + 1); return;
+    }
+    if (ts.isElementAccessExpression(e)) {
+      const arg = e.argumentExpression;
+      if (arg && (ts.isStringLiteralLike(arg) || ts.isNumericLiteral(arg))) {
+        trace(e.expression, [arg.text, ...path], depth + 1); return;
+      }
+      markBad('вычисляемый доступ к полю в замороженной позиции'); return;
+    }
+    if (ts.isIdentifier(e)) {
+      const b = lookup(scopeOf.get(e) ?? root, e.text);
+      if (!b) { markBad(`идентификатор «${e.text}» в замороженной позиции не объявлен в файле`); return; }
+      traceBinding(b, path, depth + 1); return;
+    }
+    if (e.kind === ts.SyntaxKind.ThisKeyword || e.kind === ts.SyntaxKind.SuperKeyword) {
+      markBad('this/super в замороженной позиции не прослеживается'); return;
+    }
+    // литералы-не-строки, JSX и прочее, что не даёт строку из объявления файла
+    if (ts.isJsxElement(e) || ts.isJsxSelfClosingElement(e) || ts.isJsxFragment(e)) {
+      markBad('JSX в замороженной позиции не прослеживается'); return;
+    }
+    // identifier-less: skip primitives (true, null, numbers) — no string to edit
+  }
+
+  function traceBinding(b: Binding, path: string[], depth: number): void {
+    if (b.reassigned) { markBad(`«${b.name}» переприсваивается, поток в замороженную позицию не прослеживается`); return; }
+    if (b.kind === 'import') { markBad(`«${b.name}» импортирован из другого файла, поток не прослеживается`); return; }
+    if (b.path.includes('*')) { markBad(`«${b.name}» получен через rest/spread, поток не прослеживается`); return; }
+    const full = [...b.path, ...path];
+    if (b.kind === 'param') {
+      const prop = full[0];
+      if (!prop || !b.ownerFn) { markBad(`параметр «${b.name}» в замороженной позиции не прослеживается`); return; }
+      const set = taintedParams.get(b.ownerFn) ?? new Set();
+      set.add(prop);
+      taintedParams.set(b.ownerFn, set);
+      if (b.init) trace(b.init, full.slice(b.path.length === 0 ? 1 : full.length - path.length), depth + 1);
+      // default of destructured param: freeze initializer if present on the pattern — handled via b.init only for ident defaults
+      return;
+    }
+    if (b.kind === 'function') { markBad(`функция «${b.name}» в замороженной позиции не прослеживается`); return; }
+    if (b.init) { trace(b.init, full, depth + 1); return; }
+    if (b.source) { trace(b.source, full, depth + 1); return; }
+    markBad(`«${b.name}» без инициализатора в замороженной позиции`);
+  }
+
+  function calleeName(e: TS.Expression): string | null {
+    if (ts.isIdentifier(e)) return e.text;
+    if (ts.isPropertyAccessExpression(e)) return e.name.text;
+    return null;
+  }
+
+  function sinkExpr(e: TS.Expression | undefined): void {
+    if (!e) return;
+    trace(e, [], 0);
+  }
+
+  function walkSinks(n: TS.Node, depth: number): void {
+    if (depth > MAX_DEPTH) return;
+
+    if (ts.isCallExpression(n)) {
+      const name = calleeName(n.expression);
+      if (name && PREINIT_NAMES.has(name)) {
+        for (const a of n.arguments) sinkExpr(a);
+      }
+      if (ts.isPropertyAccessExpression(n.expression) && /^(?:assign|replace)$/.test(n.expression.name.text) && isLocationObject(ts, n.expression.expression, sf)) {
+        sinkExpr(n.arguments[0]);
+      }
+      if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'open' && isWindowLike(ts, n.expression.expression, sf)) {
+        sinkExpr(n.arguments[0]);
+      }
+    }
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'href' && isLocationObject(ts, n.left.expression, sf)) sinkExpr(n.right);
+      if (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'location') sinkExpr(n.right);
+      if (ts.isIdentifier(n.left) && n.left.text === 'location') sinkExpr(n.right);
+    }
+
+    const op = openingOf(ts, n);
+    if (op) {
+      const frozenTag = isFrozenTag(op.tagName, sf);
+      const dsih = hasDsih(ts, op, sf);
+      const tag = op.tagName.getText(sf);
+      const last = (tag.split(/[.:]/).pop() ?? tag).toLowerCase();
+      for (const p of op.attributes.properties) {
+        if (ts.isJsxSpreadAttribute(p)) {
+          if (frozenTag || dsih) markBad('spread атрибутов на замороженном теге');
+          continue;
+        }
+        if (!ts.isJsxAttribute(p) || !p.initializer) continue;
+        const an = attrName(ts, p, sf).toLowerCase();
+        const isAnim = ANIMATE_TAGS.has(last) && ANIMATE_ATTRS.has(an);
+        const isFrozenAttr = frozenTag || dsih || an === 'dangerouslysetinnerhtml' || an === '__html' || isAnim;
+        if (!isFrozenAttr) continue;
+        if (ts.isStringLiteralLike(p.initializer)) freeze(p.initializer);
+        else if (ts.isJsxExpression(p.initializer) && p.initializer.expression) sinkExpr(p.initializer.expression);
+      }
+      if ((frozenTag || dsih) && ts.isJsxElement(n)) {
+        for (const ch of n.children) {
+          if (ts.isJsxExpression(ch) && ch.expression) sinkExpr(ch.expression);
+        }
+      }
+    }
+
+    if (ts.isPropertyAssignment(n) && propertyNameText(ts, n.name, sf)?.toLowerCase() === '__html') sinkExpr(n.initializer);
+
+    ts.forEachChild(n, (c) => walkSinks(c, depth + 1));
+  }
+  walkSinks(sf, 0);
+
+  // Литеральные пропсы компонентов этого файла, чьи параметры попали в сток.
+  if (taintedParams.size > 0) {
+    const fnByName = new Map<string, TS.Node[]>();
+    const collectFns = (n: TS.Node): void => {
+      if (ts.isFunctionDeclaration(n) && n.name) {
+        const arr = fnByName.get(n.name.text) ?? [];
+        arr.push(n); fnByName.set(n.name.text, arr);
+      }
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) {
+        const arr = fnByName.get(n.name.text) ?? [];
+        arr.push(n.initializer); fnByName.set(n.name.text, arr);
+      }
+      ts.forEachChild(n, collectFns);
+    };
+    collectFns(sf);
+
+    const resolveTagFn = (tag: TS.JsxTagNameExpression): TS.Node | undefined => {
+      if (!ts.isIdentifier(tag)) return undefined;
+      const b = lookup(scopeOf.get(tag) ?? root, tag.text);
+      if (!b) return undefined;
+      if (b.kind === 'function' && b.ownerFn) return b.ownerFn;
+      if (b.init && (ts.isArrowFunction(b.init) || ts.isFunctionExpression(b.init))) return b.init;
+      const listed = fnByName.get(tag.text);
+      return listed && listed.length === 1 ? listed[0] : undefined;
+    };
+
+    const walkCalls = (n: TS.Node): void => {
+      const op = openingOf(ts, n);
+      if (op) {
+        const fn = resolveTagFn(op.tagName);
+        const props = fn ? taintedParams.get(fn) : undefined;
+        if (props && props.size > 0) {
+          let spread = false;
+          for (const p of op.attributes.properties) {
+            if (ts.isJsxSpreadAttribute(p)) { spread = true; continue; }
+            if (!ts.isJsxAttribute(p) || !p.initializer) continue;
+            if (!props.has(attrName(ts, p, sf))) continue;
+            if (ts.isStringLiteralLike(p.initializer)) freeze(p.initializer);
+            else if (ts.isJsxExpression(p.initializer) && p.initializer.expression) sinkExpr(p.initializer.expression);
+          }
+          if (spread) markBad(`spread пропсов в <${op.tagName.getText(sf)}>, параметр которого попадает в замороженную позицию`);
+        }
+      }
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+        const b = lookup(scopeOf.get(n.expression) ?? root, n.expression.text);
+        const fn = b?.ownerFn ?? (b?.init && (ts.isArrowFunction(b.init) || ts.isFunctionExpression(b.init)) ? b.init : undefined);
+        const props = fn ? taintedParams.get(fn) : undefined;
+        if (props && n.arguments[0] && ts.isObjectLiteralExpression(n.arguments[0])) {
+          if (n.arguments[0].properties.some((p) => ts.isSpreadAssignment(p))) {
+            markBad(`spread аргумента вызова «${n.expression.text}», параметр которого попадает в замороженную позицию`);
+          } else {
+            for (const p of n.arguments[0].properties) {
+              if (ts.isPropertyAssignment(p)) {
+                const nm = propertyNameText(ts, p.name, sf);
+                if (nm && props.has(nm)) sinkExpr(p.initializer);
+              }
+            }
+          }
+        } else if (props && n.arguments[0]) {
+          markBad(`аргумент вызова «${n.expression.text}» в замороженной позиции не прослеживается`);
+        }
+      }
+      ts.forEachChild(n, walkCalls);
+    };
+    walkCalls(sf);
+  }
+
+  return { untraceable, frozenStarts };
+}
+
+function isJsonLdHtmlValue(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): boolean {
+  // Узкая проверка для hasNetworkSink / sanctioned script (без полного scope).
+  if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isNonNullExpression(e)) {
+    return isJsonLdHtmlValue(ts, e.expression, sf);
+  }
+  if (ts.isObjectLiteralExpression(e)) {
+    const html = e.properties.find((p) => ts.isPropertyAssignment(p) && propertyNameText(ts, p.name, sf)?.toLowerCase() === '__html');
+    if (html && ts.isPropertyAssignment(html)) return isJsonLdHtmlValue(ts, html.initializer, sf);
+    return false;
+  }
+  if (ts.isCallExpression(e)) {
+    const cal = e.expression;
+    if (ts.isIdentifier(cal) && cal.text === JSON_LD_NAME) return true;
+    if (ts.isPropertyAccessExpression(cal) && cal.name.text === JSON_LD_NAME) return true;
+  }
+  return false;
+}
+
 
 // ── Режим литералов ───────────────────────────────────────────────────────────
 
@@ -436,8 +1124,16 @@ export function judgeLiteralOnlyEdit(path: string, base: unknown, next: unknown)
     if (typeof diff === 'string') return no(`новое содержимое: ${diff}`);
 
     const networkFile = hasNetworkSink(ts, pa.sf);
+    const taint = analyzeUseSites(ts, pa.sf);
+    const changed = diff.changed.filter((c) => c.oldText !== c.newText);
+    if (changed.length > 0 && taint.untraceable) {
+      return no(`поток данных в замороженную позицию не прослеживается: ${taint.untraceable} — правка файла отказана`);
+    }
     for (const c of diff.changed) {
       if (c.oldText === c.newText) continue; // перекавычивание того же значения
+      if (taint.frozenStarts.has(c.oldNode.getStart(pa.sf))) {
+        return no(`литерал ${JSON.stringify(c.newText.slice(0, 50))}: значение используется в замороженной позиции, не меняется`);
+      }
       const pos = positionOf(ts, c.oldNode, pa.sf);
       const posNew = positionOf(ts, c.newNode, pb.sf);
       const why = pos.problem ?? posNew.problem;
@@ -579,11 +1275,11 @@ export function judgeAgentEdit(input: { path: string; base: string | null; next:
     if (!TS_FILE.test(path)) return no('правка допустима только для .ts/.tsx и текстов (.md, .txt, .css)');
     const eb = judgeEditableBase(path, base);
     if (!eb.ok) return eb;
-    // Вторая линия (круг 4): если базовый файл её проходит, новый обязан пройти тоже.
-    if (judgeAgentContent(path, base, 'текущий файл').ok) {
-      const second = judgeAgentContent(path, next, 'новое содержимое');
-      if (!second.ok) return second;
-    }
+    // Слой круга 4 обязателен и для базы, и для нового содержимого (не ослабляется).
+    const baseR4 = judgeAgentContent(path, base, 'текущий файл');
+    if (!baseR4.ok) return baseR4;
+    const nextR4 = judgeAgentContent(path, next, 'новое содержимое');
+    if (!nextR4.ok) return nextR4;
     return judgeLiteralOnlyEdit(path, base, next);
   } catch (err) {
     return no(`сторож упал, отказ: ${err instanceof Error ? err.message.slice(0, 100) : 'ошибка'}`);
