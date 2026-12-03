@@ -64,7 +64,9 @@ const TOUR_SPECS: Record<string, LandingTourSpec> = {
   // Вторая партия (21.11): отбор по словам в названии и месте тура.
   'chto-privezti-s-kamchatki': { kind: 'text', pattern: /(гастроном|рыбалк|рыболов|икр)/i },
   'kamchatskaya-kukhnya-gde-poest': { kind: 'text', pattern: /(гастроном|кухн|рыбалк|рыболов)/i },
-  'gornolyzhnye-bazy-kamchatki': { kind: 'text', pattern: /(горнолыж|лыж|сноуборд|фрирайд|зимн)/i },
+  // Только признаки катания в названии или месте тура. Общее «зимн» ловило
+  // зимнюю рыбалку и «зимний маршрут». «лыж» — с границы слова.
+  'gornolyzhnye-bazy-kamchatki': { kind: 'text', pattern: /(^|[^а-яё])(горнолыж|сноуборд|фрирайд|лыж)/i },
   'heli-ski-kamchatka': { kind: 'text', pattern: /(хели|heli)/i },
   'novyj-god-na-kamchatke': { kind: 'text', pattern: /(новогод|нов(ый|ого|ом)\s+год)/i },
   'putevka-na-rybalku-gosuslugi41': { kind: 'topic', topic: 'fishing' },
