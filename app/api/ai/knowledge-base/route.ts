@@ -321,7 +321,16 @@ function kbFileName(raw: string): string {
   return base.slice(0, 100) || 'document'
 }
 
-// Загрузить файл в S3 хранилище
+/**
+ * Загрузить файл в S3 хранилище. Возвращает ключ объекта, а не ссылку.
+ *
+ * Слово владельца 03.12 («9 да»): файлы базы знаний закрыты. Прежде объект
+ * клался с ACL public-read и ссылкой, где стоит имя бакета, — любой, кто
+ * узнал ссылку, читал документ, а имя бакета уходило в выгрузку и ответ.
+ * Ссылка никому не нужна: текст документа уходит в выгрузку полем content.
+ * Поэтому объект закрыт (без ACL — по умолчанию бакета, приватный), а
+ * документ называет свой ключ в хранилище — без бакета и без адреса.
+ */
 async function uploadToS3(file: File, fileName: string): Promise<string> {
   // Прежде тело было обёрнуто в `try { ... } catch (error) { throw error }` —
   // конструкция, которая не делает ничего, но выглядит как обработка отказа.
@@ -336,14 +345,12 @@ async function uploadToS3(file: File, fileName: string): Promise<string> {
     Bucket: s3Bucket,
     Key: `knowledge-base/${fileName}`,
     Body: buffer,
-    // Файл открыт всем по ссылке, и тип ему задаёт не форма: присланный как
-    // text/html, он отдавался бы с нашего хранилища страницей.
+    // Тип задаёт не форма: присланный как text/html, файл не должен
+    // становиться страницей, даже если объект когда-нибудь откроют.
     ContentType: 'text/plain; charset=utf-8',
-    ACL: 'public-read',
   }))
 
-  // В имени остаются буквы любого алфавита — в адресе они кодируются.
-  return `${s3Endpoint}/${s3Bucket}/knowledge-base/${encodeURIComponent(fileName)}`
+  return `knowledge-base/${fileName}`
 }
 
 /**
@@ -438,8 +445,8 @@ export async function GET(request: NextRequest) {
       knowledgeBaseEnabled: timeweb.knowledgeBase.enabled,
       maxDocuments: timeweb.knowledgeBase.maxDocuments,
       chunkSize: timeweb.knowledgeBase.chunkSize,
-      s3Bucket: process.env.S3_BUCKET,
-      s3Endpoint: process.env.S3_ENDPOINT,
+      // Имя бакета — секрет: в ответ идёт только «хранилище настроено».
+      s3Configured: Boolean(s3Client && s3Bucket),
       lastUpdate: kbStats.rows[0]?.last_update ?? null,
       documentCount: kbStats.rows[0]?.count ?? 0,
     }
@@ -500,7 +507,7 @@ export async function POST(request: NextRequest) {
 
       // Загружаем файл в S3
       const fileName = `${Date.now()}_${kbFileName(file.name)}`
-      const fileUrl = await uploadToS3(file, fileName)
+      const storageKey = await uploadToS3(file, fileName)
 
       // Читаем содержимое файла
       const content = await file.text()
@@ -512,8 +519,8 @@ export async function POST(request: NextRequest) {
         content: content,
         category: 'uploaded_files',
         lastUpdated: new Date().toISOString(),
-        source: fileUrl,
-        url: fileUrl,
+        // Ключ в закрытом хранилище: ни бакета, ни открытой ссылки.
+        source: storageKey,
       })
 
     } else if (updateType === 'url') {

@@ -27,7 +27,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
   ListObjectsV2Command: class { constructor(public input: Record<string, unknown>) {} },
 }));
 
-import { POST } from '@/app/api/ai/knowledge-base/route';
+import { GET, POST } from '@/app/api/ai/knowledge-base/route';
 
 function upload(name: string, body: string | Uint8Array, type = 'text/plain') {
   const form = new FormData();
@@ -37,12 +37,12 @@ function upload(name: string, body: string | Uint8Array, type = 'text/plain') {
 }
 
 /** Тела запросов выгрузки в Timeweb. */
-const sent: Array<{ documents: Array<{ url: string }> }> = [];
+const sent: Array<{ documents: Array<{ url?: string; source: string }> }> = [];
 beforeEach(() => {
   mocks.put.length = 0;
   sent.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-    sent.push(JSON.parse(String(init?.body)) as { documents: Array<{ url: string }> });
+    sent.push(JSON.parse(String(init?.body)) as { documents: Array<{ url?: string; source: string }> });
     return new Response('{}', { status: 200 });
   }));
 });
@@ -57,16 +57,26 @@ describe('POST /api/ai/knowledge-base — файл', () => {
     expect(key).not.toMatch(/\.\.|\/\.|\?|#/);
   });
 
-  it('ссылка на файл в выгрузке закодирована: буквы любого алфавита в адресе не ломают его', async () => {
+  it('файл закрыт (слово владельца 03.12, «9 да»): объект без открытого доступа, в выгрузке — ключ, без ссылки и без имени бакета', async () => {
     await upload('Памятка по медведям.md', '# памятка');
     const key = String(mocks.put[0]!.Key);
-    const url = sent[0]!.documents[0]!.url;
-    expect(url).toMatch(/^https:\/\/[^ ]+\/test-bucket\/knowledge-base\/\d+_%D0%9F/);
-    expect(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1))).toBe(key.slice('knowledge-base/'.length));
-    expect(url).not.toMatch(/[^\x21-\x7e]/);
+    expect(mocks.put[0]!).not.toHaveProperty('ACL');
+    const doc = sent[0]!.documents[0]!;
+    expect(doc.source).toBe(key);
+    expect(doc.url).toBeUndefined();
+    expect(JSON.stringify(sent)).not.toContain('test-bucket');
+    // Текст документа уходит самим документом: ссылка ему не нужна.
+    expect(JSON.stringify(sent)).toContain('# памятка');
   });
 
-  it('объект открыт всем по ссылке — его тип всегда текст, а не то, что назвала форма', async () => {
+  it('статус не называет бакет: только «хранилище настроено»', async () => {
+    const res = await GET(new NextRequest('http://localhost/api/ai/knowledge-base'));
+    const body = await res.json() as { data: Record<string, unknown> };
+    expect(JSON.stringify(body)).not.toContain('test-bucket');
+    expect(body.data.s3Configured).toBe(true);
+  });
+
+  it('тип объекта всегда текст, а не то, что назвала форма', async () => {
     await upload('page.html', '<script>alert(1)</script>', 'text/html');
     expect(mocks.put[0]!.ContentType).toBe('text/plain; charset=utf-8');
   });
