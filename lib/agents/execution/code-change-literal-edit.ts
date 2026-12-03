@@ -1,5 +1,5 @@
 /**
- * Режим «только литералы» (PR-4c, круг 6). Агент не пишет и не меняет КОД.
+ * Режим «только литералы» (PR-4c, круг 7). Агент не пишет и не меняет КОД.
  *
  * Правка существующего .tsx/.ts проходит, только если дерево разбора файла ДО и ПОСЛЕ
  * структурно одинаково, а различаются лишь значения строковых литералов, JSX-текста и
@@ -38,18 +38,32 @@
  * xlink:href, и конфиг сегмента Next (dynamic, runtime, revalidate, contentType, …):
  * они не текст, а поведение.
  *
- * Анализ по месту использования (круг 6). Собираются идентификаторы и доступы к полям
- * (включая параметры компонентов, объявленных в файле, и деструктуризацию props), которые
- * встречаются внутри замороженной позиции: <script src>, preinit/preload (и preinitModule, preloadModule), содержимое
- * <script>/<style>, <link href>, <meta content>/httpEquiv, <iframe src>,
- * dangerouslySetInnerHTML, location.href/assign/replace, window.open, а также проп
- * компонента этого файла, который туда попадает. Литералы в объявлении такого
- * идентификатора (инициализатор const/let, поля объекта, литеральные пропсы, которые
- * этому компоненту передают в том же файле) не меняются. Если поток нельзя проследить
- * уверенно (spread, вызов неизвестной функции в замороженной позиции, переприсваивание,
- * импорт из другого файла) — отказ всей правки файла. Исключение: jsonLdHtml из
- * @/lib/seo/json-ld-html — экранирует «<» как \\u003c и U+2028/U+2029, закрыть </script>
- * через её вывод нельзя; вызов в замороженной позиции файл не закрывает.
+ * Круг 7. Анализ потока круга 6 оказался дырявым (сокращённые поля, геттеры, алиасы
+ * preinit, .map/forEach, var, деструктуризация, мутация полей, динамический тег).
+ * Полный data-flow в JS статически не закрыть, поэтому правило перевёрнуто: если в файле
+ * есть опасный сток с нелитеральным значением, файл целиком не редактируется.
+ *   - любой импорт из react-dom / react-dom/* / next/script / next/head (любая форма,
+ *     включая алиасы и namespace) — отказ файла; в разрешённых путях таких импортов
+ *     единицы (preload, next/script), отдельный allowlist безопасных хуков не нужен;
+ *   - интринсик-теги script, style, link, meta, iframe, object, embed, base, form (action),
+ *     animate/set/animateMotion/animateTransform, атрибут dangerouslySetInnerHTML,
+ *     обращения к location / window.open / document.* / eval / Function / setTimeout со
+ *     строкой: если хоть один атрибут, ребёнок или аргумент не прямой литерал
+ *     (идентификатор, доступ к полю, вызов, шаблон, spread) — отказ файла; прямые
+ *     литералы в стоке заморожены, как раньше;
+ *   - единственное исключение: <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(...) }} />,
+ *     где jsonLdHtml — непереименованная импортная привязка из @/lib/seo/json-ld-html
+ *     и в файле нет ни одного другого объявления, параметра или затенения этого имени;
+ *     атрибут type — литерал application/ld+json и заморожен;
+ *   - динамический тег: имя JSX-тега — идентификатор или доступ к полю, который не является
+ *     импортом или объявлением function / const-стрелки компонента в этом файле
+ *     (строка, T[k], тернарник) — отказ файла; createElement/jsx с нелитеральным первым
+ *     аргументом или с литералом-стоком — отказ файла;
+ *   - metadata / generateMetadata: заморозки verification / other / route config сохранены;
+ *     если объект собирается не прямым объектным литералом и содержит verification/other
+ *     или spread — отказ файла.
+ * Анализ потока круга 6 удалён: новое правило строго сильнее (нелитеральный сток закрывает
+ * весь файл, а не только связанные литералы), а поддерживаемый taint был источником дыр.
  *
  * Новое значение литерала проходит проверки (literalValueProblem), и сырое, и после
  * снятия экранирования JS и HTML-сущностей:
@@ -187,7 +201,7 @@ function forms(value: string): string[] {
 }
 
 const URL_OK = /^(?:\/(?![/\\])|#|https:\/\/|http:\/\/|mailto:|tel:)/i;
-const URL_RESERVED = /^\/(?:api|_next)(?:[/?#]|$)/i;
+const URL_RESERVED = /^\/(?:api|_next)(?:[/?#;]|$)/i;
 
 export interface LiteralContext {
   /** позиция адреса: href, src, …Url */
@@ -239,6 +253,8 @@ function normalizePathname(pathname: string): string | null {
     p = decoded;
   }
   if (CTRL_OR_BACKSLASH.test(p) || /\t/.test(p)) return null;
+  // После декодирования «/%2f…» становится «//…» — это не путь, а протокол-относительный адрес.
+  if (p.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(p)) return null;
   try {
     const path = p.startsWith('/') ? p : `/${p}`;
     return new URL(path, SITE_ORIGIN).pathname;
@@ -602,6 +618,7 @@ function staticAttrString(ts: typeof TS, attr: TS.JsxAttribute | undefined): str
 
 const JSON_LD_TYPE = 'application/ld+json';
 const JSON_LD_MODULE = '@/lib/seo/json-ld-html';
+const JSON_LD_NAME = 'jsonLdHtml';
 
 function isSanctionedJsonLdOpening(ts: typeof TS, el: TS.JsxOpeningLikeElement, sf: TS.SourceFile): boolean {
   if (!isIntrinsicTag(el.tagName, sf, 'script')) return false;
@@ -613,478 +630,386 @@ function isSanctionedJsonLdOpening(ts: typeof TS, el: TS.JsxOpeningLikeElement, 
 }
 
 
-// ── Анализ по месту использования ─────────────────────────────────────────────
+// ── Круг 7: сток с нелитеральным значением закрывает весь файл ────────────────
 
-const PREINIT_NAMES: ReadonlySet<string> = new Set([
-  'preinit', 'preinitModule', 'preload', 'preloadModule', 'preconnect', 'prefetchDNS', 'prefetch',
+const BANNED_SINK_MODULES: ReadonlySet<string> = new Set(['react-dom', 'next/script', 'next/head']);
+const SINK_TAGS: ReadonlySet<string> = new Set([
+  'script', 'style', 'link', 'meta', 'iframe', 'object', 'embed', 'base',
+  'form', 'animate', 'set', 'animatemotion', 'animatetransform',
 ]);
-const JSON_LD_NAME = 'jsonLdHtml';
+const ANIMATE_SINK_ATTRS: ReadonlySet<string> = ANIMATE_ATTRS;
+const CREATE_ELEMENT_NAMES: ReadonlySet<string> = new Set([
+  'createElement', 'createFactory', 'cloneElement', 'jsx', 'jsxs', 'jsxDEV', 'jsxsDEV',
+]);
 
-interface Binding {
-  kind: 'const' | 'let' | 'var' | 'param' | 'import' | 'function';
-  name: string;
-  module?: string;
-  importedName?: string;
-  init?: TS.Expression;
-  /** Для деструктуризации: откуда взято (выражение + путь полей). */
-  source?: TS.Expression;
-  path: string[];
-  ownerFn?: TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression | TS.MethodDeclaration;
-  reassigned: boolean;
+function isBannedSinkModule(spec: string): boolean {
+  const s = spec.replace(/\\/g, '/');
+  if (BANNED_SINK_MODULES.has(s)) return true;
+  return s.startsWith('react-dom/');
 }
 
-interface Scope {
-  parent: Scope | null;
-  bindings: Map<string, Binding>;
-}
-
-interface TaintResult {
-  untraceable: string | null;
-  frozenStarts: Set<number>;
-}
-
-interface FnTaint {
-  fn: TS.Node;
-  props: Set<string>;
-}
-
-function analyzeUseSites(ts: typeof TS, sf: TS.SourceFile): TaintResult {
-  const frozenStarts = new Set<number>();
-  let untraceable: string | null = null;
-  const markBad = (why: string): void => { if (untraceable === null) untraceable = why; };
-  const freeze = (n: TS.Node): void => { frozenStarts.add(n.getStart(sf)); };
-
-  const jsonLdAliases = new Set<string>();
-  const jsonLdNamespaces = new Set<string>();
-
-  const root: Scope = { parent: null, bindings: new Map() };
-  const scopeOf = new Map<TS.Node, Scope>();
-  const fnOfNode = new Map<TS.Node, TS.Node>();
-  const reassigned = new Set<Binding>();
-
-  const declare = (scope: Scope, b: Binding): void => { scope.bindings.set(b.name, b); };
-  const lookup = (scope: Scope, name: string): Binding | undefined => {
-    for (let s: Scope | null = scope; s; s = s.parent) {
-      const b = s.bindings.get(name);
-      if (b) return b;
+function unwrapExpr(ts: typeof TS, e: TS.Expression): TS.Expression {
+  let cur: TS.Expression = e;
+  for (let i = 0; i < 16; i++) {
+    if (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur) || ts.isNonNullExpression(cur) || ts.isTypeAssertionExpression(cur)) {
+      cur = cur.expression;
+      continue;
     }
-    return undefined;
+    break;
+  }
+  return cur;
+}
+
+function isDirectLiteralExpr(ts: typeof TS, e: TS.Expression | undefined): boolean {
+  if (!e) return false;
+  const x = unwrapExpr(ts, e);
+  return ts.isStringLiteralLike(x)
+    || x.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral
+    || ts.isNumericLiteral(x)
+    || x.kind === ts.SyntaxKind.TrueKeyword
+    || x.kind === ts.SyntaxKind.FalseKeyword
+    || x.kind === ts.SyntaxKind.NullKeyword;
+}
+
+function jsxAttrIsDirectLiteral(ts: typeof TS, init: TS.JsxAttribute['initializer']): boolean {
+  if (!init) return false;
+  if (ts.isStringLiteralLike(init)) return true;
+  if (ts.isJsxExpression(init)) return isDirectLiteralExpr(ts, init.expression ?? undefined);
+  return false;
+}
+
+function moduleOfImportSpecifier(ts: typeof TS, n: TS.ImportSpecifier): string | null {
+  let p: TS.Node | undefined = n.parent;
+  while (p && !ts.isImportDeclaration(p)) p = p.parent;
+  if (!p || !ts.isImportDeclaration(p) || !ts.isStringLiteralLike(p.moduleSpecifier)) return null;
+  return p.moduleSpecifier.text;
+}
+
+/** jsonLdHtml — ровно одна непереименованная импортная привязка из модуля и ни одного затенения. */
+function jsonLdHtmlIsUniqueImport(ts: typeof TS, sf: TS.SourceFile): boolean {
+  let imports = 0;
+  let shadows = 0;
+  const visit = (n: TS.Node): void => {
+    if (ts.isImportSpecifier(n) && n.name.text === JSON_LD_NAME) {
+      const renamed = n.propertyName !== undefined && n.propertyName.text !== JSON_LD_NAME;
+      const mod = moduleOfImportSpecifier(ts, n);
+      if (!renamed && mod === JSON_LD_MODULE && !n.isTypeOnly) imports += 1;
+      else shadows += 1;
+      ts.forEachChild(n, visit);
+      return;
+    }
+    const isValueName = (id: TS.Identifier): void => {
+      const p = id.parent;
+      if (!p) return;
+      if (ts.isImportSpecifier(p) && (p.name === id || p.propertyName === id)) return;
+      if (ts.isImportClause(p) && p.name === id) { shadows += 1; return; }
+      if (ts.isNamespaceImport(p) && p.name === id) { shadows += 1; return; }
+      if ((ts.isFunctionDeclaration(p) || ts.isFunctionExpression(p) || ts.isClassDeclaration(p) || ts.isClassExpression(p)) && p.name === id) { shadows += 1; return; }
+      if (ts.isVariableDeclaration(p) && p.name === id) { shadows += 1; return; }
+      if (ts.isParameter(p) && p.name === id) { shadows += 1; return; }
+      if (ts.isBindingElement(p) && p.name === id) { shadows += 1; return; }
+      if (ts.isTypeAliasDeclaration(p) || ts.isInterfaceDeclaration(p)) return;
+    };
+    if (ts.isIdentifier(n) && n.text === JSON_LD_NAME) isValueName(n);
+    ts.forEachChild(n, visit);
   };
+  visit(sf);
+  return imports === 1 && shadows === 0;
+}
 
-  function addPattern(
-    scope: Scope, name: TS.BindingName, opts: Omit<Binding, 'name' | 'reassigned' | 'path'> & { path?: string[] },
-  ): void {
-    if (ts.isIdentifier(name)) {
-      declare(scope, { ...opts, name: name.text, path: opts.path ?? [], reassigned: false });
-      return;
-    }
-    if (ts.isObjectBindingPattern(name)) {
-      for (const el of name.elements) {
-        if (el.dotDotDotToken) {
-          // rest: если позже попадёт в сток — не проследим
-          addPattern(scope, el.name, { ...opts, kind: opts.kind === 'import' ? 'const' : opts.kind, path: [...(opts.path ?? []), '*'] });
-          continue;
-        }
-        const key = el.propertyName
-          ? (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName) || ts.isNumericLiteral(el.propertyName) ? el.propertyName.text : '*')
-          : (ts.isIdentifier(el.name) ? el.name.text : '*');
-        addPattern(scope, el.name, { ...opts, path: [...(opts.path ?? []), key] });
-      }
-      return;
-    }
-    if (ts.isArrayBindingPattern(name)) {
-      name.elements.forEach((el, i) => {
-        if (ts.isOmittedExpression(el)) return;
-        const key = el.dotDotDotToken ? '*' : String(i);
-        addPattern(scope, el.name, { ...opts, path: [...(opts.path ?? []), key] });
-      });
-    }
+function isJsonLdHtmlCallUnique(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): boolean {
+  if (!jsonLdHtmlIsUniqueImport(ts, sf)) return false;
+  const x = unwrapExpr(ts, e);
+  if (ts.isObjectLiteralExpression(x)) {
+    const html = x.properties.find((p) => ts.isPropertyAssignment(p) && propertyNameText(ts, p.name, sf)?.toLowerCase() === '__html');
+    if (!html || !ts.isPropertyAssignment(html) || x.properties.some((p) => ts.isSpreadAssignment(p))) return false;
+    return isJsonLdHtmlCallUnique(ts, html.initializer, sf);
   }
+  if (!ts.isCallExpression(x)) return false;
+  const cal = x.expression;
+  return ts.isIdentifier(cal) && cal.text === JSON_LD_NAME;
+}
 
-  function addParams(scope: Scope, fn: TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression | TS.MethodDeclaration): void {
-    for (const p of fn.parameters) {
-      addPattern(scope, p.name, { kind: 'param', init: p.initializer, ownerFn: fn, source: undefined });
+function isSanctionedJsonLdSink(ts: typeof TS, el: TS.JsxOpeningLikeElement, sf: TS.SourceFile): boolean {
+  if (!isIntrinsicTag(el.tagName, sf, 'script')) return false;
+  if (staticAttrString(ts, attrOf(ts, el, sf, 'type')) !== JSON_LD_TYPE) return false;
+  if (attrOf(ts, el, sf, 'src') || attrOf(ts, el, sf, 'href')) return false;
+  const dsih = attrOf(ts, el, sf, 'dangerouslysetinnerhtml');
+  if (!dsih || !dsih.initializer || !ts.isJsxExpression(dsih.initializer) || !dsih.initializer.expression) return false;
+  return isJsonLdHtmlCallUnique(ts, dsih.initializer.expression, sf);
+}
+
+function collectValueNames(ts: typeof TS, sf: TS.SourceFile): { imports: Set<string>; components: Set<string> } {
+  const imports = new Set<string>();
+  const components = new Set<string>();
+  const visit = (n: TS.Node): void => {
+    if (ts.isImportClause(n) && n.name) imports.add(n.name.text);
+    if (ts.isNamespaceImport(n)) imports.add(n.name.text);
+    if (ts.isImportSpecifier(n)) imports.add(n.name.text);
+    if (ts.isFunctionDeclaration(n) && n.name) components.add(n.name.text);
+    if (ts.isClassDeclaration(n) && n.name) components.add(n.name.text);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      const init = unwrapExpr(ts, n.initializer);
+      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init) || ts.isClassExpression(init)) components.add(n.name.text);
     }
-  }
-
-  function recordImport(decl: TS.ImportDeclaration, scope: Scope): void {
-    if (!decl.importClause || !ts.isStringLiteralLike(decl.moduleSpecifier)) return;
-    const mod = decl.moduleSpecifier.text;
-    const ic = decl.importClause;
-    if (ic.name) declare(scope, { kind: 'import', name: ic.name.text, module: mod, importedName: 'default', path: [], reassigned: false });
-    const nb = ic.namedBindings;
-    if (!nb) return;
-    if (ts.isNamespaceImport(nb)) {
-      declare(scope, { kind: 'import', name: nb.name.text, module: mod, importedName: '*', path: [], reassigned: false });
-      if (mod === JSON_LD_MODULE) jsonLdNamespaces.add(nb.name.text);
-    } else {
-      for (const el of nb.elements) {
-        const imported = (el.propertyName ?? el.name).text;
-        declare(scope, { kind: 'import', name: el.name.text, module: mod, importedName: imported, path: [], reassigned: false });
-        if (mod === JSON_LD_MODULE && imported === JSON_LD_NAME) jsonLdAliases.add(el.name.text);
-      }
-    }
-  }
-
-  function isAssignTarget(n: TS.Node): boolean {
-    const p = n.parent;
-    if (!p) return false;
-    if (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) {
-      return p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken;
-    }
-    if (ts.isBinaryExpression(p) && p.left === n && (
-      p.operatorToken.kind === ts.SyntaxKind.EqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.AsteriskEqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.SlashEqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.PercentEqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.BarBarEqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken
-      || p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken
-    )) return true;
-    return false;
-  }
-
-  const build = (n: TS.Node, scope: Scope, fn: TS.Node | null, depth: number): void => {
-    if (depth > MAX_DEPTH) return;
-    scopeOf.set(n, scope);
-    if (fn) fnOfNode.set(n, fn);
-
-    if (ts.isImportDeclaration(n)) { recordImport(n, scope); ts.forEachChild(n, (c) => build(c, scope, fn, depth + 1)); return; }
-
-    const isFn = ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n);
-    if (isFn) {
-      if (ts.isFunctionDeclaration(n) && n.name) {
-        declare(scope, { kind: 'function', name: n.name.text, init: undefined, path: [], reassigned: false, ownerFn: n });
-      }
-      const inner: Scope = { parent: scope, bindings: new Map() };
-      const self = n;
-      addParams(inner, n as TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression | TS.MethodDeclaration);
-      ts.forEachChild(n, (c) => build(c, inner, self, depth + 1));
-      return;
-    }
-
-    if (ts.isBlock(n) || ts.isModuleBlock(n) || ts.isSourceFile(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
-      const inner = ts.isSourceFile(n) ? scope : { parent: scope, bindings: new Map() };
-      ts.forEachChild(n, (c) => build(c, inner, fn, depth + 1));
-      return;
-    }
-
-    if (ts.isVariableDeclaration(n)) {
-      const list = n.parent;
-      let kind: Binding['kind'] = 'const';
-      if (list && ts.isVariableDeclarationList(list)) {
-        if (list.flags & ts.NodeFlags.Let) kind = 'let';
-        else if (!(list.flags & ts.NodeFlags.Const)) kind = 'var';
-      }
-      addPattern(scope, n.name, { kind, init: n.initializer, source: n.initializer });
-      ts.forEachChild(n, (c) => build(c, scope, fn, depth + 1));
-      return;
-    }
-
-    if (ts.isIdentifier(n) && isAssignTarget(n)) {
-      const b = lookup(scope, n.text);
-      if (b) { b.reassigned = true; reassigned.add(b); }
-    }
-
-    ts.forEachChild(n, (c) => build(c, scope, fn, depth + 1));
+    ts.forEachChild(n, visit);
   };
-  build(sf, root, null, 0);
+  visit(sf);
+  return { imports, components };
+}
 
-  function isJsonLdHtmlCall(e: TS.Expression): boolean {
-    if (!ts.isCallExpression(e)) return false;
-    const cal = e.expression;
-    if (ts.isIdentifier(cal)) {
-      if (jsonLdAliases.has(cal.text)) return true;
-      const b = lookup(scopeOf.get(cal) ?? root, cal.text);
-      return !!b && b.kind === 'import' && b.module === JSON_LD_MODULE && b.importedName === JSON_LD_NAME;
-    }
-    if (ts.isPropertyAccessExpression(cal) && cal.name.text === JSON_LD_NAME) {
-      if (ts.isIdentifier(cal.expression) && jsonLdNamespaces.has(cal.expression.text)) return true;
-      const b = lookup(scopeOf.get(cal.expression) ?? root, ts.isIdentifier(cal.expression) ? cal.expression.text : '');
-      return !!b && b.kind === 'import' && b.module === JSON_LD_MODULE && b.importedName === '*';
+function isKnownComponentTag(ts: typeof TS, tag: TS.JsxTagNameExpression, sf: TS.SourceFile, names: { imports: Set<string>; components: Set<string> }): boolean {
+  const t = tag.getText(sf);
+  if (/^[a-z][A-Za-z0-9-]*$/.test(t)) return true; // интринсик, включая SVG camelCase (linearGradient, clipPath)
+  if (ts.isJsxNamespacedName?.(tag) || (tag as { kind?: number }).kind === (ts.SyntaxKind as unknown as { JsxNamespacedName?: number }).JsxNamespacedName) {
+    return /^[a-z]/.test(t); // svg:animate и т.п.
+  }
+  if (ts.isIdentifier(tag)) return names.imports.has(tag.text) || names.components.has(tag.text);
+  // <Icons.Star>: только если корень — импорт (не локальная таблица T.S)
+  let e: TS.Expression | TS.JsxTagNameExpression = tag;
+  while (ts.isPropertyAccessExpression(e)) e = e.expression;
+  if (ts.isIdentifier(e) && names.imports.has(e.text)) return true;
+  return false; // T.S, T[k], тернарник, as-проп — отказ файла
+}
+
+function attrIsSinkOnTag(tag: string, attr: string): boolean {
+  if (tag === 'form') return attr === 'action' || attr === 'formaction';
+  if (ANIMATE_TAGS.has(tag)) return ANIMATE_SINK_ATTRS.has(attr);
+  return SINK_TAGS.has(tag);
+}
+
+function objectHasVerificationOtherOrSpread(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): boolean {
+  const x = unwrapExpr(ts, e);
+  if (ts.isObjectLiteralExpression(x)) {
+    for (const p of x.properties) {
+      if (ts.isSpreadAssignment(p)) return true;
+      if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p)) {
+        const nm = ts.isShorthandPropertyAssignment(p) ? p.name.text : propertyNameText(ts, p.name, sf);
+        if (nm && /^(?:verification|other)$/i.test(nm)) return true;
+        if (ts.isPropertyAssignment(p) && objectHasVerificationOtherOrSpread(ts, p.initializer, sf)) return true;
+      }
     }
     return false;
   }
-
-  const seen = new Set<string>();
-  const taintedParams = new Map<TS.Node, Set<string>>();
-
-  function pickProp(obj: TS.ObjectLiteralExpression, key: string): TS.Expression | 'untraceable' | undefined {
-    let found: TS.Expression | undefined;
-    let spreadAfter = false;
-    let sawSpread = false;
-    for (const p of obj.properties) {
-      if (ts.isSpreadAssignment(p)) {
-        sawSpread = true;
-        if (found) spreadAfter = true;
-        continue;
-      }
-      if (ts.isPropertyAssignment(p)) {
-        const nm = propertyNameText(ts, p.name, sf);
-        if (nm === key) { found = p.initializer; spreadAfter = false; }
-      }
-    }
-    if (spreadAfter) return 'untraceable';
-    if (!found && sawSpread) return 'untraceable';
-    return found;
+  if (ts.isConditionalExpression(x)) {
+    return objectHasVerificationOtherOrSpread(ts, x.whenTrue, sf) || objectHasVerificationOtherOrSpread(ts, x.whenFalse, sf);
   }
+  if (ts.isCallExpression(x) || ts.isNewExpression(x)) {
+    return (x.arguments ?? []).some((a) => objectHasVerificationOtherOrSpread(ts, a, sf));
+  }
+  if (ts.isArrayLiteralExpression(x)) {
+    for (const el of x.elements) {
+      if (ts.isOmittedExpression(el)) continue;
+      if (ts.isSpreadElement(el) || objectHasVerificationOtherOrSpread(ts, el, sf)) return true;
+    }
+    return false;
+  }
+  return false;
+}
 
-  function trace(e: TS.Expression, path: string[], depth: number): void {
-    if (untraceable && depth > 0) { /* still collect other sinks */ }
-    if (depth > 64) { markBad('цепочка использования слишком длинная'); return; }
-    const id = `${e.getStart(sf)}:${path.join('.')}`;
-    if (seen.has(id)) return;
-    seen.add(id);
+function isDirectObjectLiteral(ts: typeof TS, e: TS.Expression): boolean {
+  const x = unwrapExpr(ts, e);
+  return ts.isObjectLiteralExpression(x) && !x.properties.some((p) => ts.isSpreadAssignment(p));
+}
 
-    if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e)) {
-      trace(e.expression, path, depth + 1); return;
-    }
-    if (ts.isConditionalExpression(e)) { trace(e.whenTrue, path, depth + 1); trace(e.whenFalse, path, depth + 1); return; }
-    if (ts.isBinaryExpression(e)) {
-      const op = e.operatorToken.kind;
-      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken || (op === ts.SyntaxKind.AmpersandAmpersandToken)) {
-        if (op !== ts.SyntaxKind.AmpersandAmpersandToken) trace(e.left, path, depth + 1);
-        trace(e.right, path, depth + 1); return;
-      }
-      if (op === ts.SyntaxKind.PlusToken) { trace(e.left, path, depth + 1); trace(e.right, path, depth + 1); return; }
-      markBad('в замороженной позиции вычисляемое выражение'); return;
-    }
-    if (ts.isStringLiteralLike(e) || e.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) {
-      if (path.length === 0) freeze(e);
-      return;
-    }
-    if (ts.isTemplateExpression(e)) {
-      for (const s of e.templateSpans) trace(s.expression, path, depth + 1);
-      return;
-    }
-    if (ts.isArrayLiteralExpression(e)) {
-      if (e.elements.some((el) => ts.isSpreadElement(el))) { markBad('spread массива в замороженной позиции'); return; }
-      if (path.length > 0 && /^\d+$/.test(path[0] ?? '')) {
-        const i = Number(path[0]);
-        const el = e.elements[i];
-        if (el && !ts.isSpreadElement(el)) trace(el, path.slice(1), depth + 1);
-        return;
-      }
-      if (path.length === 0) {
-        for (const el of e.elements) { if (!ts.isOmittedExpression(el) && !ts.isSpreadElement(el)) trace(el, [], depth + 1); }
-      }
-      return;
-    }
-    if (ts.isObjectLiteralExpression(e)) {
-      if (e.properties.some((p) => ts.isSpreadAssignment(p))) {
-        if (path.length === 0) { markBad('spread объекта в замороженной позиции'); return; }
-        const key = path[0] ?? '';
-        const found = pickProp(e, key);
-        if (found === 'untraceable' || !found) { markBad('spread объекта: поле для замороженной позиции не прослеживается'); return; }
-        trace(found, path.slice(1), depth + 1); return;
-      }
-      if (path.length > 0) {
-        const found = pickProp(e, path[0] ?? '');
-        if (found === 'untraceable') { markBad('spread объекта: поле для замороженной позиции не прослеживается'); return; }
-        if (found) trace(found, path.slice(1), depth + 1);
-        return;
-      }
-      for (const p of e.properties) {
-        if (ts.isPropertyAssignment(p)) trace(p.initializer, [], depth + 1);
-        else if (ts.isShorthandPropertyAssignment(p)) {
-          const bScope = scopeOf.get(p) ?? root;
-          const b = lookup(bScope, p.name.text);
-          if (!b) { markBad(`сокращённое поле «${p.name.text}» не разрешается`); return; }
-          traceBinding(b, [], depth + 1);
-        } else {
-          markBad('непрослеживаемое поле объекта в замороженной позиции'); return;
+function returnExprs(ts: typeof TS, fn: TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression, acc: TS.Expression[]): void {
+  const body = fn.body;
+  if (!body) return;
+  if (!ts.isBlock(body)) { acc.push(body); return; }
+  const walk = (n: TS.Node): void => {
+    if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n)) return;
+    if (ts.isReturnStatement(n) && n.expression) acc.push(n.expression);
+    ts.forEachChild(n, walk);
+  };
+  walk(body);
+}
+
+function calleeName(ts: typeof TS, e: TS.Expression): string | null {
+  if (ts.isIdentifier(e)) return e.text;
+  if (ts.isPropertyAccessExpression(e)) return e.name.text;
+  return null;
+}
+
+function refersToDocumentOrLocation(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): 'document' | 'location' | 'open' | 'eval' | null {
+  const t = e.getText(sf);
+  if (/(?:^|[.])location$/.test(t) || t === 'location') return 'location';
+  if (/(?:^|[.])document(?:\.|$)/.test(t) || t === 'document' || /\.document$/.test(t)) {
+    if (ts.isPropertyAccessExpression(e) && e.name.text !== 'document') return 'document';
+    if (ts.isIdentifier(e) && e.text === 'document') return 'document';
+  }
+  if (ts.isPropertyAccessExpression(e) && e.name.text === 'open' && isWindowLike(ts, e.expression, sf)) return 'open';
+  if (ts.isIdentifier(e) && (e.text === 'eval' || e.text === 'Function' || e.text === 'execScript')) return 'eval';
+  if (ts.isPropertyAccessExpression(e) && /^(?:eval|Function|execScript)$/.test(e.name.text)) return 'eval';
+  return null;
+}
+
+function isDocumentRoot(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): boolean {
+  const t = e.getText(sf);
+  return t === 'document' || /(?:^|[.])document$/.test(t);
+}
+
+/**
+ * Если в файле есть опасный сток с нелитеральным значением — причина отказа всего файла, иначе null.
+ */
+function fileLevelSinkProblem(ts: typeof TS, sf: TS.SourceFile): string | null {
+  const names = collectValueNames(ts, sf);
+  let reason: string | null = null;
+  const fail = (why: string): void => { if (reason === null) reason = why; };
+
+  const checkImportSpec = (spec: TS.Expression | undefined, kind: string): void => {
+    if (!spec || !ts.isStringLiteralLike(spec)) return;
+    if (isBannedSinkModule(spec.text)) fail(`импорт ${kind} «${spec.text}» закрывает правку файла (react-dom / next/script / next/head)`);
+  };
+
+  const visit = (n: TS.Node, depth: number): void => {
+    if (reason !== null || depth > MAX_DEPTH) return;
+    if (ts.isImportDeclaration(n)) checkImportSpec(n.moduleSpecifier, 'from');
+    else if (ts.isExportDeclaration(n) && n.moduleSpecifier) checkImportSpec(n.moduleSpecifier, 'export … from');
+    else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference)) checkImportSpec(n.moduleReference.expression, 'import = require()');
+    else if (ts.isCallExpression(n)) {
+      if (n.expression.kind === ts.SyntaxKind.ImportKeyword) checkImportSpec(n.arguments[0], 'import()');
+      else if (ts.isIdentifier(n.expression) && n.expression.text === 'require') checkImportSpec(n.arguments[0], 'require()');
+
+      const cn = calleeName(ts, n.expression);
+      if (cn && CREATE_ELEMENT_NAMES.has(cn)) {
+        const first = n.arguments[0];
+        if (!first) fail(`вызов ${cn}() без тега — отказ файла`);
+        else if (!isDirectLiteralExpr(ts, first)) fail(`вызов ${cn}(…) с нелитеральным тегом — отказ файла`);
+        else {
+          const lit = unwrapExpr(ts, first);
+          const text = ts.isStringLiteralLike(lit) || ts.isNumericLiteral(lit) ? String((lit as TS.LiteralLikeNode).text) : '';
+          if (SINK_TAGS.has(text.toLowerCase()) || DANGEROUS_TAG_VALUES.has(text.toLowerCase())) {
+            fail(`вызов ${cn}('${text}') с тегом-стоком — отказ файла`);
+          }
         }
       }
-      return;
-    }
-    if (ts.isCallExpression(e)) {
-      if (isJsonLdHtmlCall(e)) return; // вывод экранирован, в сток безопасно
-      markBad('вызов неизвестной функции в замороженной позиции'); return;
-    }
-    if (ts.isNewExpression(e) || ts.isAwaitExpression(e) || ts.isYieldExpression(e)) {
-      markBad('вызов/await в замороженной позиции не прослеживается'); return;
-    }
-    if (ts.isPropertyAccessExpression(e)) {
-      trace(e.expression, [e.name.text, ...path], depth + 1); return;
-    }
-    if (ts.isElementAccessExpression(e)) {
-      const arg = e.argumentExpression;
-      if (arg && (ts.isStringLiteralLike(arg) || ts.isNumericLiteral(arg))) {
-        trace(e.expression, [arg.text, ...path], depth + 1); return;
+
+      if (cn && (cn === 'eval' || cn === 'Function' || cn === 'execScript')) {
+        if (n.arguments.some((a) => !isDirectLiteralExpr(ts, a))) fail(`вызов ${cn}(…) с нелитеральным аргументом — отказ файла`);
       }
-      markBad('вычисляемый доступ к полю в замороженной позиции'); return;
-    }
-    if (ts.isIdentifier(e)) {
-      const b = lookup(scopeOf.get(e) ?? root, e.text);
-      if (!b) { markBad(`идентификатор «${e.text}» в замороженной позиции не объявлен в файле`); return; }
-      traceBinding(b, path, depth + 1); return;
-    }
-    if (e.kind === ts.SyntaxKind.ThisKeyword || e.kind === ts.SyntaxKind.SuperKeyword) {
-      markBad('this/super в замороженной позиции не прослеживается'); return;
-    }
-    // литералы-не-строки, JSX и прочее, что не даёт строку из объявления файла
-    if (ts.isJsxElement(e) || ts.isJsxSelfClosingElement(e) || ts.isJsxFragment(e)) {
-      markBad('JSX в замороженной позиции не прослеживается'); return;
-    }
-    // identifier-less: skip primitives (true, null, numbers) — no string to edit
-  }
-
-  function traceBinding(b: Binding, path: string[], depth: number): void {
-    if (b.reassigned) { markBad(`«${b.name}» переприсваивается, поток в замороженную позицию не прослеживается`); return; }
-    if (b.kind === 'import') { markBad(`«${b.name}» импортирован из другого файла, поток не прослеживается`); return; }
-    if (b.path.includes('*')) { markBad(`«${b.name}» получен через rest/spread, поток не прослеживается`); return; }
-    const full = [...b.path, ...path];
-    if (b.kind === 'param') {
-      const prop = full[0];
-      if (!prop || !b.ownerFn) { markBad(`параметр «${b.name}» в замороженной позиции не прослеживается`); return; }
-      const set = taintedParams.get(b.ownerFn) ?? new Set();
-      set.add(prop);
-      taintedParams.set(b.ownerFn, set);
-      if (b.init) trace(b.init, full.slice(b.path.length === 0 ? 1 : full.length - path.length), depth + 1);
-      // default of destructured param: freeze initializer if present on the pattern — handled via b.init only for ident defaults
-      return;
-    }
-    if (b.kind === 'function') { markBad(`функция «${b.name}» в замороженной позиции не прослеживается`); return; }
-    if (b.init) { trace(b.init, full, depth + 1); return; }
-    if (b.source) { trace(b.source, full, depth + 1); return; }
-    markBad(`«${b.name}» без инициализатора в замороженной позиции`);
-  }
-
-  function calleeName(e: TS.Expression): string | null {
-    if (ts.isIdentifier(e)) return e.text;
-    if (ts.isPropertyAccessExpression(e)) return e.name.text;
-    return null;
-  }
-
-  function sinkExpr(e: TS.Expression | undefined): void {
-    if (!e) return;
-    trace(e, [], 0);
-  }
-
-  function walkSinks(n: TS.Node, depth: number): void {
-    if (depth > MAX_DEPTH) return;
-
-    if (ts.isCallExpression(n)) {
-      const name = calleeName(n.expression);
-      if (name && PREINIT_NAMES.has(name)) {
-        for (const a of n.arguments) sinkExpr(a);
+      if (cn && (cn === 'setTimeout' || cn === 'setInterval' || cn === 'setImmediate') && n.arguments[0]) {
+        const first = unwrapExpr(ts, n.arguments[0]);
+        if (ts.isStringLiteralLike(first) || first.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) {
+          fail('таймер со строкой — отказ файла');
+        } else if (!ts.isArrowFunction(first) && !ts.isFunctionExpression(first)) {
+          fail('таймер с нелитеральным / не-функцией аргументом — отказ файла');
+        }
       }
-      if (ts.isPropertyAccessExpression(n.expression) && /^(?:assign|replace)$/.test(n.expression.name.text) && isLocationObject(ts, n.expression.expression, sf)) {
-        sinkExpr(n.arguments[0]);
+
+      if (ts.isPropertyAccessExpression(n.expression)) {
+        const acc = n.expression;
+        if (acc.name.text === 'open' && isWindowLike(ts, acc.expression, sf)) {
+          if (n.arguments[0] && !isDirectLiteralExpr(ts, n.arguments[0])) fail('window.open(…) с нелитеральным адресом — отказ файла');
+        }
+        if (isLocationObject(ts, acc.expression, sf) && /^(?:assign|replace)$/.test(acc.name.text)) {
+          if (n.arguments[0] && !isDirectLiteralExpr(ts, n.arguments[0])) fail(`location.${acc.name.text}(…) с нелитеральным адресом — отказ файла`);
+        }
+        if (isDocumentRoot(ts, acc.expression, sf)) {
+          if (n.arguments.some((a) => !isDirectLiteralExpr(ts, a))) fail(`document.${acc.name.text}(…) с нелитеральным аргументом — отказ файла`);
+        }
       }
-      if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'open' && isWindowLike(ts, n.expression.expression, sf)) {
-        sinkExpr(n.arguments[0]);
+    } else if (ts.isNewExpression(n)) {
+      const cn = calleeName(ts, n.expression);
+      if (cn === 'Function' && (n.arguments ?? []).some((a) => !isDirectLiteralExpr(ts, a))) fail('new Function(…) с нелитеральным аргументом — отказ файла');
+    } else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'href' && isLocationObject(ts, n.left.expression, sf) && !isDirectLiteralExpr(ts, n.right)) {
+        fail('присваивание location.href не литералом — отказ файла');
       }
-    }
-    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      if (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'href' && isLocationObject(ts, n.left.expression, sf)) sinkExpr(n.right);
-      if (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'location') sinkExpr(n.right);
-      if (ts.isIdentifier(n.left) && n.left.text === 'location') sinkExpr(n.right);
+      if (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'location' && !isDirectLiteralExpr(ts, n.right)) {
+        fail('присваивание location не литералом — отказ файла');
+      }
+      if (ts.isIdentifier(n.left) && n.left.text === 'location' && !isDirectLiteralExpr(ts, n.right)) {
+        fail('присваивание location не литералом — отказ файла');
+      }
+      if (ts.isPropertyAccessExpression(n.left) && isDocumentRoot(ts, n.left.expression, sf) && !isDirectLiteralExpr(ts, n.right)) {
+        fail(`присваивание document.${n.left.name.text} не литералом — отказ файла`);
+      }
     }
 
     const op = openingOf(ts, n);
     if (op) {
-      const frozenTag = isFrozenTag(op.tagName, sf);
-      const dsih = hasDsih(ts, op, sf);
-      const tag = op.tagName.getText(sf);
-      const last = (tag.split(/[.:]/).pop() ?? tag).toLowerCase();
-      for (const p of op.attributes.properties) {
-        if (ts.isJsxSpreadAttribute(p)) {
-          if (frozenTag || dsih) markBad('spread атрибутов на замороженном теге');
-          continue;
-        }
-        if (!ts.isJsxAttribute(p) || !p.initializer) continue;
-        const an = attrName(ts, p, sf).toLowerCase();
-        const isAnim = ANIMATE_TAGS.has(last) && ANIMATE_ATTRS.has(an);
-        const isFrozenAttr = frozenTag || dsih || an === 'dangerouslysetinnerhtml' || an === '__html' || isAnim;
-        if (!isFrozenAttr) continue;
-        if (ts.isStringLiteralLike(p.initializer)) freeze(p.initializer);
-        else if (ts.isJsxExpression(p.initializer) && p.initializer.expression) sinkExpr(p.initializer.expression);
+      if (!isKnownComponentTag(ts, op.tagName, sf, names)) {
+        fail(`динамический тег <${op.tagName.getText(sf)}> — отказ файла (не импорт и не компонент этого файла)`);
       }
-      if ((frozenTag || dsih) && ts.isJsxElement(n)) {
-        for (const ch of n.children) {
-          if (ts.isJsxExpression(ch) && ch.expression) sinkExpr(ch.expression);
+      const tagText = op.tagName.getText(sf);
+      // Только интринсик-теги (div, link, script…). Компонент Link из next/link — не <link>.
+      const intrinsic = /^[a-z][A-Za-z0-9-]*$/.test(tagText) || (/^[a-z][A-Za-z0-9-]*[.:]/.test(tagText) && /^[a-z]/.test((tagText.split(/[.:]/).pop() ?? tagText)));
+      const last = intrinsic ? (tagText.split(/[.:]/).pop() ?? tagText).toLowerCase() : '';
+      const sanctioned = isSanctionedJsonLdSink(ts, op, sf);
+      const wholeTagIsSink = SINK_TAGS.has(last) && last !== 'form' && last !== 'animate' && last !== 'set' && last !== 'animatemotion' && last !== 'animatetransform';
+      if (wholeTagIsSink || last === 'form' || ANIMATE_TAGS.has(last) || hasDsih(ts, op, sf)) {
+        for (const p of op.attributes.properties) {
+          if (ts.isJsxSpreadAttribute(p)) {
+            if (sanctioned) { fail('spread атрибутов на <script type="application/ld+json"> — отказ файла'); continue; }
+            if (wholeTagIsSink || (last === 'form') || ANIMATE_TAGS.has(last) || hasDsih(ts, op, sf)) {
+              fail(`spread атрибутов на <${tagText}> — отказ файла`);
+              continue;
+            }
+          }
+          if (!ts.isJsxAttribute(p)) continue;
+          const an = attrName(ts, p, sf).toLowerCase();
+          const thisIsSink = attrIsSinkOnTag(last, an) || an === 'dangerouslysetinnerhtml' || (wholeTagIsSink && an !== 'type' /* type тоже сток для script */);
+          const typeOnScript = last === 'script' && an === 'type';
+          if (!thisIsSink && !typeOnScript && !(wholeTagIsSink)) continue;
+          if (wholeTagIsSink || thisIsSink || typeOnScript) {
+            if (sanctioned && (an === 'dangerouslysetinnerhtml' || an === 'type')) continue; // type литерал уже проверен, dsih — jsonLdHtml
+            if (!p.initializer) continue;
+            if (!jsxAttrIsDirectLiteral(ts, p.initializer)) {
+              fail(`в <${tagText}> атрибут «${an}» не прямой литерал — отказ файла`);
+            }
+          }
+        }
+        if ((wholeTagIsSink || last === 'style' || last === 'script') && ts.isJsxElement(n) && !sanctioned) {
+          for (const ch of n.children) {
+            if (ts.isJsxText(ch)) continue;
+            if (ts.isJsxExpression(ch)) {
+              if (!ch.expression) continue;
+              if (!isDirectLiteralExpr(ts, ch.expression)) fail(`содержимое <${tagText}> не прямой литерал — отказ файла`);
+              continue;
+            }
+            fail(`содержимое <${tagText}> не прямой литерал — отказ файла`);
+          }
         }
       }
     }
 
-    if (ts.isPropertyAssignment(n) && propertyNameText(ts, n.name, sf)?.toLowerCase() === '__html') sinkExpr(n.initializer);
-
-    ts.forEachChild(n, (c) => walkSinks(c, depth + 1));
-  }
-  walkSinks(sf, 0);
-
-  // Литеральные пропсы компонентов этого файла, чьи параметры попали в сток.
-  if (taintedParams.size > 0) {
-    const fnByName = new Map<string, TS.Node[]>();
-    const collectFns = (n: TS.Node): void => {
-      if (ts.isFunctionDeclaration(n) && n.name) {
-        const arr = fnByName.get(n.name.text) ?? [];
-        arr.push(n); fnByName.set(n.name.text, arr);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'metadata' && n.initializer) {
+      const init = n.initializer;
+      if (!isDirectObjectLiteral(ts, init) && objectHasVerificationOtherOrSpread(ts, init, sf)) {
+        fail('metadata собрана не прямым объектным литералом и содержит verification/other или spread — отказ файла');
       }
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) {
-        const arr = fnByName.get(n.name.text) ?? [];
-        arr.push(n.initializer); fnByName.set(n.name.text, arr);
+      if (ts.isObjectLiteralExpression(unwrapExpr(ts, init)) && unwrapExpr(ts, init) && ts.isObjectLiteralExpression(unwrapExpr(ts, init)) && (unwrapExpr(ts, init) as TS.ObjectLiteralExpression).properties.some((p) => ts.isSpreadAssignment(p))) {
+        fail('metadata содержит spread — отказ файла');
       }
-      ts.forEachChild(n, collectFns);
-    };
-    collectFns(sf);
-
-    const resolveTagFn = (tag: TS.JsxTagNameExpression): TS.Node | undefined => {
-      if (!ts.isIdentifier(tag)) return undefined;
-      const b = lookup(scopeOf.get(tag) ?? root, tag.text);
-      if (!b) return undefined;
-      if (b.kind === 'function' && b.ownerFn) return b.ownerFn;
-      if (b.init && (ts.isArrowFunction(b.init) || ts.isFunctionExpression(b.init))) return b.init;
-      const listed = fnByName.get(tag.text);
-      return listed && listed.length === 1 ? listed[0] : undefined;
-    };
-
-    const walkCalls = (n: TS.Node): void => {
-      const op = openingOf(ts, n);
-      if (op) {
-        const fn = resolveTagFn(op.tagName);
-        const props = fn ? taintedParams.get(fn) : undefined;
-        if (props && props.size > 0) {
-          let spread = false;
-          for (const p of op.attributes.properties) {
-            if (ts.isJsxSpreadAttribute(p)) { spread = true; continue; }
-            if (!ts.isJsxAttribute(p) || !p.initializer) continue;
-            if (!props.has(attrName(ts, p, sf))) continue;
-            if (ts.isStringLiteralLike(p.initializer)) freeze(p.initializer);
-            else if (ts.isJsxExpression(p.initializer) && p.initializer.expression) sinkExpr(p.initializer.expression);
+    }
+    if ((ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n)) && (
+      (ts.isFunctionDeclaration(n) && n.name?.text === 'generateMetadata')
+      || (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'generateMetadata')
+    )) {
+      const fn: TS.FunctionLikeDeclaration | TS.ArrowFunction | TS.FunctionExpression | undefined = ts.isFunctionDeclaration(n)
+        ? n
+        : (n.initializer && (ts.isArrowFunction(unwrapExpr(ts, n.initializer)) || ts.isFunctionExpression(unwrapExpr(ts, n.initializer))) ? unwrapExpr(ts, n.initializer) as TS.ArrowFunction | TS.FunctionExpression : undefined);
+      if (fn) {
+        const rets: TS.Expression[] = [];
+        returnExprs(ts, fn, rets);
+        for (const r of rets) {
+          if (!isDirectObjectLiteral(ts, r) && objectHasVerificationOtherOrSpread(ts, r, sf)) {
+            fail('generateMetadata возвращает не прямой объектный литерал с verification/other или spread — отказ файла');
           }
-          if (spread) markBad(`spread пропсов в <${op.tagName.getText(sf)}>, параметр которого попадает в замороженную позицию`);
+          const u = unwrapExpr(ts, r);
+          if (ts.isObjectLiteralExpression(u) && u.properties.some((p) => ts.isSpreadAssignment(p))) {
+            fail('generateMetadata возвращает объект со spread — отказ файла');
+          }
         }
       }
-      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
-        const b = lookup(scopeOf.get(n.expression) ?? root, n.expression.text);
-        const fn = b?.ownerFn ?? (b?.init && (ts.isArrowFunction(b.init) || ts.isFunctionExpression(b.init)) ? b.init : undefined);
-        const props = fn ? taintedParams.get(fn) : undefined;
-        if (props && n.arguments[0] && ts.isObjectLiteralExpression(n.arguments[0])) {
-          if (n.arguments[0].properties.some((p) => ts.isSpreadAssignment(p))) {
-            markBad(`spread аргумента вызова «${n.expression.text}», параметр которого попадает в замороженную позицию`);
-          } else {
-            for (const p of n.arguments[0].properties) {
-              if (ts.isPropertyAssignment(p)) {
-                const nm = propertyNameText(ts, p.name, sf);
-                if (nm && props.has(nm)) sinkExpr(p.initializer);
-              }
-            }
-          }
-        } else if (props && n.arguments[0]) {
-          markBad(`аргумент вызова «${n.expression.text}» в замороженной позиции не прослеживается`);
-        }
-      }
-      ts.forEachChild(n, walkCalls);
-    };
-    walkCalls(sf);
-  }
+    }
 
-  return { untraceable, frozenStarts };
+    ts.forEachChild(n, (c) => visit(c, depth + 1));
+  };
+  visit(sf, 0);
+  return reason;
 }
+
 
 function isJsonLdHtmlValue(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): boolean {
   // Узкая проверка для hasNetworkSink / sanctioned script (без полного scope).
@@ -1124,16 +1049,15 @@ export function judgeLiteralOnlyEdit(path: string, base: unknown, next: unknown)
     if (typeof diff === 'string') return no(`новое содержимое: ${diff}`);
 
     const networkFile = hasNetworkSink(ts, pa.sf);
-    const taint = analyzeUseSites(ts, pa.sf);
+    const sinkBase = fileLevelSinkProblem(ts, pa.sf);
+    const sinkNext = fileLevelSinkProblem(ts, pb.sf);
+    const sinkWhy = sinkBase ?? sinkNext;
     const changed = diff.changed.filter((c) => c.oldText !== c.newText);
-    if (changed.length > 0 && taint.untraceable) {
-      return no(`поток данных в замороженную позицию не прослеживается: ${taint.untraceable} — правка файла отказана`);
+    if (changed.length > 0 && sinkWhy) {
+      return no(sinkWhy);
     }
     for (const c of diff.changed) {
       if (c.oldText === c.newText) continue; // перекавычивание того же значения
-      if (taint.frozenStarts.has(c.oldNode.getStart(pa.sf))) {
-        return no(`литерал ${JSON.stringify(c.newText.slice(0, 50))}: значение используется в замороженной позиции, не меняется`);
-      }
       const pos = positionOf(ts, c.oldNode, pa.sf);
       const posNew = positionOf(ts, c.newNode, pb.sf);
       const why = pos.problem ?? posNew.problem;

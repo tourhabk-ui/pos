@@ -1374,5 +1374,181 @@
 [
 "r6 /./api href",
 "export default function P(){ return <a href=\"/./api/admin/x\">x</a>; }"
+],
+[
+"r7 N1b shorthand preinit",
+"import { preinit } from 'react-dom';\nconst js = '/widget.js';\nconst W = { js, title: 'Виджет' };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>{W.title}</p>; }"
+],
+[
+"r7 N2 shorthand meta refresh",
+"const c = '0;url=/a';\nconst M = { c };\nexport default function P(){ return <meta httpEquiv=\"refresh\" content={M.c} />; }"
+],
+[
+"r7 N3 shorthand style",
+"const css = '.a{color:red}';\nconst S = { css };\nexport default function P(){ return <style>{S.css}</style>; }"
+],
+[
+"r7 N4 shorthand meta verification",
+"const v = 'abc';\nconst M = { v };\nexport default function P(){ return <meta name=\"yandex-verification\" content={M.v} />; }"
+],
+[
+"r7 N5 getter preinit",
+"import { preinit } from 'react-dom';\nconst W = { get js() { return '/widget.js'; } };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>x</p>; }"
+],
+[
+"r7 N6 getter meta refresh",
+"const M = { get c() { return '0;url=/a'; } };\nexport default function P(){ return <meta httpEquiv=\"refresh\" content={M.c} />; }"
+],
+[
+"r7 N7 map link href",
+"const CSS = [{ href: '/a.css' }];\nexport default function P(){ return <>{CSS.map((c) => <link key={c.href} rel=\"stylesheet\" href={c.href} />)}</>; }"
+],
+[
+"r7 N8 map meta refresh",
+"const M = [{ c: '0;url=/a' }];\nexport default function P(){ return <>{M.map((m, i) => <meta key={i} httpEquiv=\"refresh\" content={m.c} />)}</>; }"
+],
+[
+"r7 N9 map style",
+"const S = [{ css: '.a{color:red}' }];\nexport default function P(){ return <>{S.map((s, i) => <style key={i}>{s.css}</style>)}</>; }"
+],
+[
+"r7 N10 forEach preinit",
+"import { preinit } from 'react-dom';\nconst L = [{ js: '/widget.js' }];\nexport default function P(){ L.forEach((x) => preinit(x.js, { as: 'script' })); return <p>x</p>; }"
+],
+[
+"r7 N11 preinit as pi",
+"import { preinit as pi } from 'react-dom';\nconst SRC = '/widget.js';\nexport default function P(){ pi(SRC, { as: 'script' }); return <p>x</p>; }"
+],
+[
+"r7 N11b preinit as load field",
+"import { preinit as load } from 'react-dom';\nconst W = { js: '/widget.js', title: 'Виджет' };\nexport default function P(){ load(W.js, { as: 'script' }); return <p>{W.title}</p>; }"
+],
+[
+"r7 N13 var block shadow",
+"const C = '0;url=/a';\nexport default function P(){ if (C) { var C2 = 1; } { var C = '0;url=/b'; } return <meta httpEquiv=\"refresh\" content={C} />; }"
+],
+[
+"r7 N14 destructure assign",
+"let C = '0;url=/a';\nconst D = '0;url=/b';\n[C] = [D];\nexport default function P(){ return <meta httpEquiv=\"refresh\" content={C} />; }"
+],
+[
+"r7 N15 field mutation",
+"const M = { c: '0;url=/a' };\nconst D = '0;url=/b';\nM.c = D;\nexport default function P(){ return <meta httpEquiv=\"refresh\" content={M.c} />; }"
+],
+[
+"r7 N16 wrapper preinit",
+"import { preinit } from 'react-dom';\nconst SRC = '/widget.js';\nfunction load(o: { u: string }) { preinit(o.u, { as: 'script' }); }\nexport default function P(){ [{ u: SRC }].forEach(load); return <p>x</p>; }"
+],
+[
+"r7 N17 component prop map",
+"function Ref({ c }: { c: string }) { return <meta httpEquiv=\"refresh\" content={c} />; }\nconst L = [{ c: '0;url=/a' }];\nexport default function P(){ return <>{L.map((x, i) => <Ref key={i} c={x.c} />)}</>; }"
+],
+[
+"r7 N18 namespace RD preinit",
+"import * as RD from 'react-dom';\nconst { preinit: go } = RD;\nconst SRC = '/widget.js';\nexport default function P(){ go(SRC, { as: 'script' }); return <p>x</p>; }"
+],
+[
+"r7 T1 tag table T[k]",
+"const T: any = { a: 'div', b: 'iframe' };\nexport default function P({k}:{k:string}){ const Tag = T[k]; return <Tag src=\"/a\"/>; }"
+],
+[
+"r7 T2 const Tag = div",
+"const Tag = 'div';\nexport default function P(){ return <Tag action=\"/search\">x</Tag>; }"
+],
+[
+"r7 jsonLdHtml local function shadow",
+"import { jsonLdHtml as _esc } from '@/lib/seo/json-ld-html';\nfunction jsonLdHtml(x: unknown) { return String(x); }\nexport default function P(){ return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} />; }"
+],
+[
+"r7 jsonLdHtml const shadow",
+"import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ const jsonLdHtml = (x: unknown) => 'x'; return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} />; }"
+],
+[
+"r7 jsonLdHtml param shadow",
+"import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nfunction Wrap({ jsonLdHtml }: { jsonLdHtml: (x: unknown) => string }) { return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 1 }) }} />; }\nexport default function P(){ return <Wrap jsonLdHtml={(x) => 'x'} />; }"
+],
+[
+"r7 jsonLdHtml import alias",
+"import { jsonLdHtml as j } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: j({ a: 'один' }) }} />; }"
+],
+[
+"r7 E1 Object.assign meta",
+"const M = { c: '0;url=/a' };\nObject.assign(M, { c: '0;url=/b' });\nexport default function P(){ return <meta httpEquiv=\"refresh\" content={M.c} />; }"
+],
+[
+"r7 E2 script attr spread",
+"const p = { src: '/a.js' };\nexport default function P(){ return <script {...p} />; }"
+],
+[
+"r7 E3 closure script src",
+"function make(){ const u = '/a.js'; return () => u; }\nconst get = make();\nexport default function P(){ return <script src={get()} />; }"
+],
+[
+"r7 E4 function getter script src",
+"function js(){ return '/a.js'; }\nexport default function P(){ return <script src={js()} />; }"
+],
+[
+"r7 E5 class field script src",
+"class W { js = '/a.js'; }\nconst w = new W();\nexport default function P(){ return <script src={w.js} />; }"
+],
+[
+"r7 E6 Reflect.get meta",
+"const M = { c: '0;url=/a' };\nexport default function P(){ return <meta httpEquiv=\"refresh\" content={Reflect.get(M, 'c') as string} />; }"
+],
+[
+"r7 E7 assignment chain script src",
+"let a = '/a.js';\nlet b = a;\nb = '/b.js';\nexport default function P(){ return <script src={b} />; }"
+],
+[
+"r7 E8 createElement dynamic tag",
+"const T = 'div';\nexport default function P(){ return createElement(T, { src: '/a.js' }); }"
+],
+[
+"r7 E9 createElement literal script",
+"const S = '/a.js';\nexport default function P(){ return createElement('script', { src: S }); }"
+],
+[
+"r7 E10 jsx nonliteral tag",
+"const T = 'div';\nexport default function P(){ return jsx(T, { children: 'x' }); }"
+],
+[
+"r7 E11 metadata Object.assign verification",
+"export const metadata = Object.assign({ title: 'x' }, { verification: { google: 'abc' } });\nexport default function P(){ return <p>x</p>; }"
+],
+[
+"r7 E12 generateMetadata spread verification",
+"const extra = { verification: { google: 'abc' } };\nexport function generateMetadata(){ return { title: 'x', ...extra }; }\nexport default function P(){ return <p>x</p>; }"
+],
+[
+"r7 E13 location.href ident",
+"const U = '/a';\nexport default function P(){ location.href = U; return <p>x</p>; }"
+],
+[
+"r7 E15 window.open ident",
+"const U = '/a';\nexport default function P(){ window.open(U); return <p>x</p>; }"
+],
+[
+"r7 E17 form action ident",
+"const A = '/search';\nexport default function P(){ return <form action={A}><button>ок</button></form>; }"
+],
+[
+"r7 E18 next/script import",
+"import Script from 'next/script';\nexport default function P(){ return <><p>x</p><Script src=\"/a.js\" /></>; }"
+],
+[
+"r7 E19 createPortal react-dom",
+"import { createPortal } from 'react-dom';\nexport default function P(){ return <p>x</p>; }"
+],
+[
+"r7 E20 next/head import",
+"import Head from 'next/head';\nexport default function P(){ return <Head><title>x</title></Head>; }"
+],
+[
+"r7 U4 percent 2f host",
+"export default function P(){ return <a href=\"/%2fevil.example\">x</a>; }"
+],
+[
+"r7 U7 api semicolon",
+"export default function P(){ return <img src=\"/api;x/admin\" alt=\"\" />; }"
 ]
 ]

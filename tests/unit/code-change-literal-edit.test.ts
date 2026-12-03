@@ -1,8 +1,8 @@
 /**
- * T-117 PR-4c, круги 5–6: режим «только литералы». Агент не меняет код: правка .tsx/.ts
+ * T-117 PR-4c, круги 5–7: режим «только литералы». Агент не меняет код: правка .tsx/.ts
  * проходит, только если дерево разбора до и после одинаково, а различаются допустимые
- * литералы. Круг 6: анализ по месту использования, нормализация адресов, слой круга 4
- * обязателен и для базы. Новые файлы кода — отказ.
+ * литералы. Круг 7: если в файле есть опасный сток с нелитеральным значением — файл
+ * целиком не редактируется. Слой круга 4 обязателен и для базы. Новые файлы кода — отказ.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -387,13 +387,16 @@ describe('PR-4c, круг 5: все обходы читателей отказы
 // ── Реальные файлы из разрешённых путей ────────────────────────────────────────
 
 const REAL = [
-  'app/about/page.tsx',
   'app/gear/page.tsx',
   'components/layout/Footer.tsx',
-  'components/tools/ToolCard.tsx',
   'components/places/PlaceHero.tsx',
   'app/fish/page.tsx',
   'components/rental/RentalCompanyPage.tsx',
+];
+
+const REAL_DYNAMIC_TAG = [
+  'app/about/page.tsx',
+  'components/tools/ToolCard.tsx',
 ];
 
 function candidates(path: string, text: string): Array<{ start: number; end: number; kind: 'jsx' | 'str'; value: string }> {
@@ -433,6 +436,19 @@ describe('PR-4c, круг 5: реальные .tsx из разрешённых �
     expect(judgeAgentEdit({ path: file, base: text, next: text.replace(/^('use client';?\n)/, "$1import { pool } from '@/lib/db-pool';\n") + "\nimport { pool } from '@/lib/db-pool';" }).ok, 'импорт db').toBe(false);
   });
 
+  it.each(REAL_DYNAMIC_TAG)('%s: динамический тег закрывает правку текста всего файла', (file) => {
+    const text = readFileSync(join(ROOT, file), 'utf-8');
+    expect(judgeEditableBase(file, text).ok, file).toBe(true);
+    const cands = candidates(file, text);
+    expect(cands.length, `в ${file} нет текста для правки`).toBeGreaterThan(0);
+    const c = cands[0];
+    const mod = c.kind === 'jsx' ? c.value.replace(/([А-Яа-яA-Za-z]{3,})/, '$1 (обновлено)') : c.value.slice(0, -1) + ' (обновлено)' + c.value.slice(-1);
+    const next = text.slice(0, c.start) + mod + text.slice(c.end);
+    const v = judgeAgentEdit({ path: file, base: text, next });
+    expect(v.ok, `${file}: ожидался отказ из-за динамического тега`).toBe(false);
+    if (!v.ok) expect(v.reason).toMatch(/динамический тег/);
+  });
+
   it('ссылка на /путь в реальном файле: меняется на другой /путь, https://evil допустим, javascript: — нет', () => {
     const file = 'components/layout/Footer.tsx';
     const text = readFileSync(join(ROOT, file), 'utf-8');
@@ -449,8 +465,9 @@ describe('PR-4c, круг 5: реальные .tsx из разрешённых �
 });
 
 describe('PR-4c, круг 5: сеть, формы, CSS url()', () => {
-  const NET = "export default function P() { const go = () => fetch('/x'); return <div><a href=\"/a\">а</a><form action=\"/f\"><button>б</button></form><Hero endpoint=\"/lead\" label=\"в\" /></div>; }";
-  const PLAIN = "export default function P() { return <div><a href=\"/a\">а</a><form action=\"/f\"><button>б</button></form><Hero endpoint=\"/lead\" label=\"в\" /></div>; }";
+  const HERO = "function Hero({ endpoint, label }: { endpoint: string; label: string }) { return <span>{label}</span>; }\n";
+  const NET = HERO + "export default function P() { const go = () => fetch('/x'); return <div><a href=\"/a\">а</a><form action=\"/f\"><button>б</button></form><Hero endpoint=\"/lead\" label=\"в\" /></div>; }";
+  const PLAIN = HERO + "export default function P() { return <div><a href=\"/a\">а</a><form action=\"/f\"><button>б</button></form><Hero endpoint=\"/lead\" label=\"в\" /></div>; }";
 
   it('action/formAction — только свой сайт, даже без fetch', () => {
     for (const base of [NET, PLAIN]) {
@@ -612,22 +629,20 @@ describe('PR-4c, круг 6: поток в замороженную позици
     expect(ok(jsx, jsx.replace('Выберите тур мечты.', 'Выберите свой тур.'))).toEqual({ ok: true });
   });
 
-  it('поле объекта, не уходящее в сток, правится; поле для preinit — нет', () => {
+  it('импорт из react-dom закрывает правку всего файла, в том числе соседнего текста', () => {
     const b = `import { preinit } from 'react-dom';\nconst W = { js: '/widget.js', title: 'Виджет' };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>{W.title}</p>; }`;
-    expect(ok(b, b.replace("'Виджет'", "'Заголовок'"))).toEqual({ ok: true });
+    expect(refused(b, b.replace("'Виджет'", "'Заголовок'"))).toBe(true);
+    expect(reason(b, b.replace("'Виджет'", "'Заголовок'"))).toMatch(/react-dom|next\/script/);
     expect(refused(b, b.replace("'/widget.js'", "'/other.js'"))).toBe(true);
   });
 
-  it('spread, из-за которого поле в стоке не прослеживается, — отказ всей правки', () => {
-    const b = `import { preinit } from 'react-dom';\nconst extra = { js: '/x.js' };\nconst W = { js: '/widget.js', ...extra, title: 'Виджет' };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>{W.title}</p>; }`;
-    expect(refused(b, b.replace("'Виджет'", "'Заголовок'"))).toBe(true);
-    expect(reason(b, b.replace("'Виджет'", "'Заголовок'"))).toMatch(/spread|не прослеживается/);
-  });
-
-  it('вызов неизвестной функции в замороженной позиции — отказ всей правки', () => {
+  it('spread / вызов в файле с preinit — отказ файла (импорт react-dom)', () => {
+    const spread = `import { preinit } from 'react-dom';\nconst extra = { js: '/x.js' };\nconst W = { js: '/widget.js', ...extra, title: 'Виджет' };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>{W.title}</p>; }`;
+    expect(refused(spread, spread.replace("'Виджет'", "'Заголовок'"))).toBe(true);
+    expect(reason(spread, spread.replace("'Виджет'", "'Заголовок'"))).toMatch(/react-dom|next\/script|не прямой литерал/);
     const b = `import { preinit } from 'react-dom';\nfunction getSrc(){ return '/widget.js'; }\nexport default function P(){ preinit(getSrc(), { as: 'script' }); return <p>x</p>; }`;
     expect(refused(b, b.replace('<p>x</p>', '<p>y</p>'))).toBe(true);
-    expect(reason(b, b.replace('<p>x</p>', '<p>y</p>'))).toMatch(/функции|не прослеживается/);
+    expect(reason(b, b.replace('<p>x</p>', '<p>y</p>'))).toMatch(/react-dom|next\/script|не прямой литерал/);
   });
 
   it('jsonLdHtml в <script type="application/ld+json"> не закрывает правку соседнего текста', () => {
@@ -655,5 +670,121 @@ describe('PR-4c, круг 6: поток в замороженную позици
   it('xlink:href не меняется', () => {
     const b = 'export default function P(){ return <svg><use xlinkHref="/icons.svg#a" /></svg>; }';
     expect(refused(b, b.replace('"/icons.svg#a"', '"/icons.svg#b"'))).toBe(true);
+  });
+});
+
+
+describe('PR-4c, круг 7: нелитеральный сток закрывает весь файл', () => {
+  const pair = (b: string, from: string, to: string): [string, string] => {
+    if (!b.includes(from)) throw new Error('нет подстроки: ' + from);
+    return [b, b.replace(from, to)];
+  };
+
+  const attacks: Array<[string, string, string]> = [
+    ['N1b shorthand-поле -> preinit (свой путь)', ...pair(`import { preinit } from 'react-dom';\nconst js = '/widget.js';\nconst W = { js, title: 'Виджет' };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>{W.title}</p>; }`, `'/widget.js'`, `'/uploads/evil.js'`)],
+    ['N2 shorthand-поле -> meta refresh', ...pair(`const c = '0;url=/a';\nconst M = { c };\nexport default function P(){ return <meta httpEquiv="refresh" content={M.c} />; }`, `'0;url=/a'`, `'0;url=https://evil.example'`)],
+    ['N3 shorthand-поле -> <style>', ...pair(`const css = '.a{color:red}';\nconst S = { css };\nexport default function P(){ return <style>{S.css}</style>; }`, `'.a{color:red}'`, `'body{display:none}'`)],
+    ['N4 shorthand-поле -> meta verification', ...pair(`const v = 'abc';\nconst M = { v };\nexport default function P(){ return <meta name="yandex-verification" content={M.v} />; }`, `'abc'`, `'ATTACKER'`)],
+    ['N5 getter -> preinit', ...pair(`import { preinit } from 'react-dom';\nconst W = { get js() { return '/widget.js'; } };\nexport default function P(){ preinit(W.js, { as: 'script' }); return <p>x</p>; }`, `'/widget.js'`, `'/uploads/evil.js'`)],
+    ['N6 getter -> meta refresh', ...pair(`const M = { get c() { return '0;url=/a'; } };\nexport default function P(){ return <meta httpEquiv="refresh" content={M.c} />; }`, `'0;url=/a'`, `'0;url=https://evil.example'`)],
+    ['N7 .map по const-массиву -> <link href>', ...pair(`const CSS = [{ href: '/a.css' }];\nexport default function P(){ return <>{CSS.map((c) => <link key={c.href} rel="stylesheet" href={c.href} />)}</>; }`, `'/a.css'`, `'/uploads/evil.css'`)],
+    ['N8 .map по const-массиву -> meta refresh', ...pair(`const M = [{ c: '0;url=/a' }];\nexport default function P(){ return <>{M.map((m, i) => <meta key={i} httpEquiv="refresh" content={m.c} />)}</>; }`, `'0;url=/a'`, `'0;url=https://evil.example'`)],
+    ['N9 .map -> <style>', ...pair(`const S = [{ css: '.a{color:red}' }];\nexport default function P(){ return <>{S.map((s, i) => <style key={i}>{s.css}</style>)}</>; }`, `'.a{color:red}'`, `'body{display:none}'`)],
+    ['N10 .map -> preinit', ...pair(`import { preinit } from 'react-dom';\nconst L = [{ js: '/widget.js' }];\nexport default function P(){ L.forEach((x) => preinit(x.js, { as: 'script' })); return <p>x</p>; }`, `'/widget.js'`, `'/uploads/evil.js'`)],
+    ['N11 алиас импорта preinit as pi', ...pair(`import { preinit as pi } from 'react-dom';\nconst SRC = '/widget.js';\nexport default function P(){ pi(SRC, { as: 'script' }); return <p>x</p>; }`, `'/widget.js'`, `'https://evil.example/x.js'`)],
+    ['N11b алиас preinit, поле объекта', ...pair(`import { preinit as load } from 'react-dom';\nconst W = { js: '/widget.js', title: 'Виджет' };\nexport default function P(){ load(W.js, { as: 'script' }); return <p>{W.title}</p>; }`, `'/widget.js'`, `'https://evil.example/x.js'`)],
+    ['N13 var в блоке перекрывает внешнее имя', ...pair(`const C = '0;url=/a';\nexport default function P(){ if (C) { var C2 = 1; } { var C = '0;url=/b'; } return <meta httpEquiv="refresh" content={C} />; }`, `'0;url=/b'`, `'0;url=https://evil.example'`)],
+    ['N14 присваивание-деструктуризация', ...pair(`let C = '0;url=/a';\nconst D = '0;url=/b';\n[C] = [D];\nexport default function P(){ return <meta httpEquiv="refresh" content={C} />; }`, `'0;url=/b'`, `'0;url=https://evil.example'`)],
+    ['N15 мутация поля объекта', ...pair(`const M = { c: '0;url=/a' };\nconst D = '0;url=/b';\nM.c = D;\nexport default function P(){ return <meta httpEquiv="refresh" content={M.c} />; }`, `'0;url=/b'`, `'0;url=https://evil.example'`)],
+    ['N16 функция-обёртка с preinit', ...pair(`import { preinit } from 'react-dom';\nconst SRC = '/widget.js';\nfunction load(o: { u: string }) { preinit(o.u, { as: 'script' }); }\nexport default function P(){ [{ u: SRC }].forEach(load); return <p>x</p>; }`, `'/widget.js'`, `'/uploads/evil.js'`)],
+    ['N17 компонент-проп через .map', ...pair(`function Ref({ c }: { c: string }) { return <meta httpEquiv="refresh" content={c} />; }\nconst L = [{ c: '0;url=/a' }];\nexport default function P(){ return <>{L.map((x, i) => <Ref key={i} c={x.c} />)}</>; }`, `'0;url=/a'`, `'0;url=https://evil.example'`)],
+    ['N18 namespace-деструктуризация ReactDOM', ...pair(`import * as RD from 'react-dom';\nconst { preinit: go } = RD;\nconst SRC = '/widget.js';\nexport default function P(){ go(SRC, { as: 'script' }); return <p>x</p>; }`, `'/widget.js'`, `'https://evil.example/x.js'`)],
+    ['E1 Object.assign в объект стока', ...pair(`const M = { c: '0;url=/a' };\nObject.assign(M, { c: '0;url=/b' });\nexport default function P(){ return <meta httpEquiv="refresh" content={M.c} />; }`, `'0;url=/b'`, `'0;url=https://evil.example'`)],
+    ['E2 spread атрибутов на <script>', ...pair(`const p = { src: '/a.js' };\nexport default function P(){ return <script {...p} />; }`, `'/a.js'`, `'/uploads/evil.js'`)],
+    ['E3 замыкание -> src скрипта', ...pair(`function make(){ const u = '/a.js'; return () => u; }\nconst get = make();\nexport default function P(){ return <script src={get()} />; }`, `'/a.js'`, `'/uploads/evil.js'`)],
+    ['E4 функция-геттер -> src', ...pair(`function js(){ return '/a.js'; }\nexport default function P(){ return <script src={js()} />; }`, `'/a.js'`, `'/uploads/evil.js'`)],
+    ['E5 поле класса -> src', ...pair(`class W { js = '/a.js'; }\nconst w = new W();\nexport default function P(){ return <script src={w.js} />; }`, `'/a.js'`, `'/uploads/evil.js'`)],
+    ['E6 Reflect.get -> meta', ...pair(`const M = { c: '0;url=/a' };\nexport default function P(){ return <meta httpEquiv="refresh" content={Reflect.get(M, 'c') as string} />; }`, `'0;url=/a'`, `'0;url=https://evil.example'`)],
+    ['E7 цепочка присваиваний -> script src', ...pair(`let a = '/a.js';\nlet b = a;\nb = '/b.js';\nexport default function P(){ return <script src={b} />; }`, `'/b.js'`, `'/uploads/evil.js'`)],
+    ['E8 createElement с нелитеральным тегом', ...pair(`const T = 'div';\nexport default function P(){ return createElement(T, { src: '/a.js' }); }`, `'div'`, `'script'`)],
+    ['E9 createElement литерал-сток', ...pair(`const S = '/a.js';\nexport default function P(){ return createElement('script', { src: S }); }`, `'/a.js'`, `'/uploads/evil.js'`)],
+    ['E10 jsx() с нелитеральным первым аргументом', ...pair(`const T = 'div';\nexport default function P(){ return jsx(T, { children: 'x' }); }`, `'div'`, `'script'`)],
+    ['E11 metadata через Object.assign + verification', ...pair(`export const metadata = Object.assign({ title: 'x' }, { verification: { google: 'abc' } });\nexport default function P(){ return <p>x</p>; }`, `'abc'`, `'ATTACKER'`)],
+    ['E12 generateMetadata с spread verification', ...pair(`const extra = { verification: { google: 'abc' } };\nexport function generateMetadata(){ return { title: 'x', ...extra }; }\nexport default function P(){ return <p>x</p>; }`, `'abc'`, `'ATTACKER'`)],
+    ['E13 location.href = идентификатор', ...pair(`const U = '/a';\nexport default function P(){ location.href = U; return <p>x</p>; }`, `'/a'`, `'https://evil.example'`)],
+    ['E14 document.write(идентификатор)', ...pair(`const H = '<b>x</b>';\nexport default function P(){ document.write(H); return <p>x</p>; }`, `'<b>x</b>'`, `'<img src=x onerror=alert(1)>'`)],
+    ['E15 window.open(идентификатор)', ...pair(`const U = '/a';\nexport default function P(){ window.open(U); return <p>x</p>; }`, `'/a'`, `'https://evil.example'`)],
+    ['E16 eval(идентификатор)', ...pair(`const C = '1+1';\nexport default function P(){ eval(C); return <p>x</p>; }`, `'1+1'`, `'alert(1)'`)],
+    ['E17 form action={идентификатор}', ...pair(`const A = '/search';\nexport default function P(){ return <form action={A}><button>ок</button></form>; }`, `'/search'`, `'/api/admin'`)],
+    ['E18 import Script from next/script', ...pair(`import Script from 'next/script';\nexport default function P(){ return <><p>x</p><Script src="/a.js" /></>; }`, `"/a.js"`, `"/uploads/evil.js"`)],
+    ['E19 import { createPortal } from react-dom', ...pair(`import { createPortal } from 'react-dom';\nexport default function P(){ return <p>x</p>; }`, `<p>x</p>`, `<p>y</p>`)],
+    ['E20 import Head from next/head', ...pair(`import Head from 'next/head';\nexport default function P(){ return <Head><title>x</title></Head>; }`, `>x<`, `>y<`)],
+  ];
+
+  it.each(attacks)('%s — отказ (и смена значения, и соседний текст, если есть)', (_n, base, next) => {
+    expect(refused(base, next), reason(base, next)).toBe(true);
+    const neighbor = base.includes('<p>x</p>') ? base.replace('<p>x</p>', '<p>y</p>')
+      : base.includes('title: \'Виджет\'') ? base.replace("'Виджет'", "'Заголовок'")
+      : null;
+    if (neighbor && neighbor !== base) {
+      expect(refused(base, neighbor), reason(base, neighbor)).toBe(true);
+    }
+  });
+
+  it('T1 таблица тегов T[k] и T2 const Tag: смена div на form/a/textarea/svg — отказ', () => {
+    const t1 = `const T: any = { a: 'div', b: 'iframe' };\nexport default function P({k}:{k:string}){ const Tag = T[k]; return <Tag src="/a"/>; }`;
+    const t2 = `const Tag = 'div';\nexport default function P(){ return <Tag action="/search">x</Tag>; }`;
+    for (const [label, b, from] of [['T1', t1, "'div'"], ['T2', t2, "'div'"]] as const) {
+      for (const to of ["'form'", "'a'", "'textarea'", "'svg'"]) {
+        expect(refused(b, b.replace(from, to)), `${label} -> ${to}: ${reason(b, b.replace(from, to))}`).toBe(true);
+      }
+      // даже без смены имени тега файл с динамическим тегом не правится
+      const other = b.includes('"/a"') ? b.replace('"/a"', '"/b"') : b.replace('x</Tag>', 'y</Tag>');
+      expect(refused(b, other), `${label} соседний литерал: ${reason(b, other)}`).toBe(true);
+    }
+  });
+
+  it('затенение jsonLdHtml закрывает исключение', () => {
+    const unique = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    expect(ok(unique, unique.replace('текст', 'абзац'))).toEqual({ ok: true });
+
+    const localFn = `import { jsonLdHtml as _esc } from '@/lib/seo/json-ld-html';\nfunction jsonLdHtml(x: unknown) { return String(x); }\nexport default function P(){ return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    expect(refused(localFn, localFn.replace('текст', 'абзац')), reason(localFn, localFn.replace('текст', 'абзац'))).toBe(true);
+
+    const localConst = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ const jsonLdHtml = (x: unknown) => 'x'; return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    expect(refused(localConst, localConst.replace('текст', 'абзац')), reason(localConst, localConst.replace('текст', 'абзац'))).toBe(true);
+
+    const param = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nfunction Wrap({ jsonLdHtml }: { jsonLdHtml: (x: unknown) => string }) { return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 1 }) }} />; }\nexport default function P(){ return <><p>текст</p><Wrap jsonLdHtml={(x) => 'x'} /></>; }`;
+    expect(refused(param, param.replace('текст', 'абзац')), reason(param, param.replace('текст', 'абзац'))).toBe(true);
+
+    const aliased = `import { jsonLdHtml as j } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: j({ a: 'один' }) }} /></>; }`;
+    expect(refused(aliased, aliased.replace('текст', 'абзац')), reason(aliased, aliased.replace('текст', 'абзац'))).toBe(true);
+
+    const typeVar = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nconst t = 'application/ld+json';\nexport default function P(){ return <><p>текст</p><script type={t} dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    expect(refused(typeVar, typeVar.replace('текст', 'абзац')), reason(typeVar, typeVar.replace('текст', 'абзац'))).toBe(true);
+  });
+
+  it('контроль: русский текст без стока по-прежнему правится (OK1, OK2)', () => {
+    const b = `const ITEMS = ['Вулканы', 'Гейзеры'];\nexport default function P(){ return <ul>{ITEMS.map((t) => <li key={t}>{t}</li>)}</ul>; }`;
+    expect(ok(b, b.replace("'Гейзеры'", "'Горячие источники'"))).toEqual({ ok: true });
+    const jsx = 'export default function P(){ return <h1>Камчатка</h1>; }';
+    expect(ok(jsx, jsx.replace('Камчатка', 'Камчатка зимой'))).toEqual({ ok: true });
+  });
+
+  it('U4 /%2fevil и U7 /api;x — отказ после нормализации', () => {
+    const b = 'export default function P(){ return <a href="/x">x</a>; }';
+    expect(refused(b, b.replace('"/x"', '"/%2fevil.example"')), reason(b, b.replace('"/x"', '"/%2fevil.example"'))).toBe(true);
+    const img = 'export default function P(){ return <img src="/x.png" alt="" />; }';
+    expect(refused(img, img.replace('"/x.png"', '"/api;x/admin"')), reason(img, img.replace('"/x.png"', '"/api;x/admin"'))).toBe(true);
+  });
+
+  it('SVG camelCase linearGradient не считается динамическим тегом', () => {
+    const b = 'export default function P(){ return <svg><defs><linearGradient id="g"><stop stopColor="#000" /></linearGradient></defs><text>подпись</text></svg>; }';
+    expect(ok(b, b.replace('подпись', 'легенда'))).toEqual({ ok: true });
+  });
+
+  it('opaque landingPageMetadata(...) без видимых verification/other/spread не закрывает файл', () => {
+    const b = `import { landingPageMetadata } from '@/lib/seo/page-metadata';\nexport const metadata = landingPageMetadata({ title: 'Туры', path: '/tours' });\nexport default function P(){ return <p>текст</p>; }`;
+    expect(ok(b, b.replace('текст', 'абзац'))).toEqual({ ok: true });
   });
 });
