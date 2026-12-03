@@ -65,7 +65,6 @@ import { publicTourSql } from '@/lib/tours/public-visibility'
 import { convertUrlToMarkdown } from '@/lib/ai/markdown-new'
 import fs from 'fs'
 import path from 'path'
-import { S3Client, PutObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3'
 
 // Для Timeweb Cloud Apps можно использовать nodejs runtime
 export const runtime = 'nodejs'
@@ -139,24 +138,6 @@ async function collectExternalUrlDocuments(urls: string[]): Promise<KbCollection
 
   return { documents, sources };
 }
-
-// Настройка S3 клиента для Timeweb Cloud
-const s3AccessKey = process.env.S3_ACCESS_KEY
-const s3SecretKey = process.env.S3_SECRET_KEY
-const s3Endpoint = process.env.S3_ENDPOINT || 'https://s3.twcstorage.ru'
-const s3Bucket = process.env.S3_BUCKET
-
-const s3Client = s3AccessKey && s3SecretKey
-  ? new S3Client({
-      region: process.env.S3_REGION || 'ru-1',
-      endpoint: s3Endpoint,
-      credentials: {
-        accessKeyId: s3AccessKey,
-        secretAccessKey: s3SecretKey,
-      },
-      forcePathStyle: true,
-    })
-  : null
 
 // Получить все документы для базы знаний
 async function collectProjectDocuments(): Promise<KbCollection> {
@@ -312,46 +293,23 @@ async function collectProjectDocuments(): Promise<KbCollection> {
 const KB_FILE_MAX_BYTES = 2 * 1024 * 1024
 
 /**
- * Имя файла в ключе хранилища: буквы, цифры, «.», «_» и «-», до 100 знаков.
- * Имя приходит из формы как есть, и «../» или «?» в нём становились частью
- * ключа и адреса (проверка пишущих маршрутов 02.12). Пустое — «document».
+ * Имя загруженного файла в отметке источника: буквы, цифры, «.», «_» и «-»,
+ * до 100 знаков (проверка пишущих маршрутов 02.12). Пустое — «document».
  */
 function kbFileName(raw: string): string {
   const base = raw.replace(/\s+/g, '_').replace(/[^\p{L}\p{N}._-]/gu, '').replace(/\.{2,}/g, '.').replace(/^[.]+/, '')
   return base.slice(0, 100) || 'document'
 }
 
-/**
- * Загрузить файл в S3 хранилище. Возвращает ключ объекта, а не ссылку.
- *
- * Слово владельца 03.12 («9 да»): файлы базы знаний закрыты. Прежде объект
- * клался с ACL public-read и ссылкой, где стоит имя бакета, — любой, кто
- * узнал ссылку, читал документ, а имя бакета уходило в выгрузку и ответ.
- * Ссылка никому не нужна: текст документа уходит в выгрузку полем content.
- * Поэтому объект закрыт (без ACL — по умолчанию бакета, приватный), а
- * документ называет свой ключ в хранилище — без бакета и без адреса.
+/*
+ * Файл в хранилище больше не кладётся (слово владельца 03.12, «9 да»).
+ * Прежде он лежал в бакете с ACL public-read, а ссылка с именем бакета
+ * уходила в выгрузку. Снять ACL мало: бакет открыт на чтение целиком (его
+ * читает сервер снимков без ключа, lib/images/serve-stored), и закрытого
+ * объекта в нём не бывает (ревью безопасности #4079). А копия не нужна
+ * никому: текст документа уходит в выгрузку полем content, и прочитать
+ * копию не пытался ни один код. Поэтому копии нет вовсе.
  */
-async function uploadToS3(file: File, fileName: string): Promise<string> {
-  // Прежде тело было обёрнуто в `try { ... } catch (error) { throw error }` —
-  // конструкция, которая не делает ничего, но выглядит как обработка отказа.
-  // Читающий видел «ошибки предусмотрены», хотя предусмотрено не было ничего.
-  if (!s3Client || !s3Bucket) {
-    throw new Error('Хранилище S3 не настроено: нет ключей или имени бакета')
-  }
-
-  const buffer = Buffer.from(await file.arrayBuffer())
-
-  await s3Client.send(new PutObjectCommand({
-    Bucket: s3Bucket,
-    Key: `knowledge-base/${fileName}`,
-    Body: buffer,
-    // Тип задаёт не форма: присланный как text/html, файл не должен
-    // становиться страницей, даже если объект когда-нибудь откроют.
-    ContentType: 'text/plain; charset=utf-8',
-  }))
-
-  return `knowledge-base/${fileName}`
-}
 
 /**
  * Чем кончилась выгрузка. Раньше здесь было `boolean`, и `false` значил
@@ -445,8 +403,6 @@ export async function GET(request: NextRequest) {
       knowledgeBaseEnabled: timeweb.knowledgeBase.enabled,
       maxDocuments: timeweb.knowledgeBase.maxDocuments,
       chunkSize: timeweb.knowledgeBase.chunkSize,
-      // Имя бакета — секрет: в ответ идёт только «хранилище настроено».
-      s3Configured: Boolean(s3Client && s3Bucket),
       lastUpdate: kbStats.rows[0]?.last_update ?? null,
       documentCount: kbStats.rows[0]?.count ?? 0,
     }
@@ -505,9 +461,7 @@ export async function POST(request: NextRequest) {
         }, { status: 413 })
       }
 
-      // Загружаем файл в S3
       const fileName = `${Date.now()}_${kbFileName(file.name)}`
-      const storageKey = await uploadToS3(file, fileName)
 
       // Читаем содержимое файла
       const content = await file.text()
@@ -519,8 +473,8 @@ export async function POST(request: NextRequest) {
         content: content,
         category: 'uploaded_files',
         lastUpdated: new Date().toISOString(),
-        // Ключ в закрытом хранилище: ни бакета, ни открытой ссылки.
-        source: storageKey,
+        // Отметка загрузки: ни хранилища, ни ссылки — копии файла нет.
+        source: `upload:${fileName}`,
       })
 
     } else if (updateType === 'url') {

@@ -49,48 +49,40 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('POST /api/ai/knowledge-base — файл', () => {
-  it('имя с путём и знаками адреса — в ключе только буквы, цифры, «.», «_» и «-»', async () => {
-    await upload('../../секреты/план?v=1#x.md', '# план');
-    expect(mocks.put).toHaveLength(1);
-    const key = String(mocks.put[0]!.Key);
-    expect(key).toMatch(/^knowledge-base\/\d+_секретыпланv1x\.md$/);
-    expect(key).not.toMatch(/\.\.|\/\.|\?|#/);
-  });
+  /** Отметка источника загруженного документа в выгрузке. */
+  const sourceOf = () => String(sent[0]!.documents[0]!.source);
 
-  it('файл закрыт (слово владельца 03.12, «9 да»): объект без открытого доступа, в выгрузке — ключ, без ссылки и без имени бакета', async () => {
+  it('файла в хранилище нет вовсе (слово владельца 03.12, «9 да»): бакет открыт целиком, закрытой копии в нём не бывает', async () => {
     await upload('Памятка по медведям.md', '# памятка');
-    const key = String(mocks.put[0]!.Key);
-    expect(mocks.put[0]!).not.toHaveProperty('ACL');
+    expect(mocks.put).toHaveLength(0);
     const doc = sent[0]!.documents[0]!;
-    expect(doc.source).toBe(key);
     expect(doc.url).toBeUndefined();
+    expect(sourceOf()).toMatch(/^upload:\d+_Памятка_по_медведям\.md$/);
     expect(JSON.stringify(sent)).not.toContain('test-bucket');
-    // Текст документа уходит самим документом: ссылка ему не нужна.
+    // Текст документа уходит самим документом: копия ему не нужна.
     expect(JSON.stringify(sent)).toContain('# памятка');
   });
 
-  it('статус не называет бакет: только «хранилище настроено»', async () => {
-    const res = await GET(new NextRequest('http://localhost/api/ai/knowledge-base'));
-    const body = await res.json() as { data: Record<string, unknown> };
-    expect(JSON.stringify(body)).not.toContain('test-bucket');
-    expect(body.data.s3Configured).toBe(true);
-  });
-
-  it('тип объекта всегда текст, а не то, что назвала форма', async () => {
-    await upload('page.html', '<script>alert(1)</script>', 'text/html');
-    expect(mocks.put[0]!.ContentType).toBe('text/plain; charset=utf-8');
+  it('имя с путём и знаками адреса — в отметке только буквы, цифры, «.», «_» и «-»', async () => {
+    await upload('../../секреты/план?v=1#x.md', '# план');
+    expect(sourceOf()).toMatch(/^upload:\d+_секретыпланv1x\.md$/);
   });
 
   it('имя из одних запрещённых знаков — «document»', async () => {
     await upload('../..', 'текст');
-    expect(String(mocks.put[0]!.Key)).toMatch(/^knowledge-base\/\d+_document$/);
+    expect(sourceOf()).toMatch(/^upload:\d+_document$/);
+  });
+
+  it('статус не называет бакет и адрес хранилища', async () => {
+    const res = await GET(new NextRequest('http://localhost/api/ai/knowledge-base'));
+    expect(JSON.stringify(await res.json())).not.toContain('test-bucket');
   });
 
   it('файл больше 2 МБ — 413 словами, в хранилище не пишется', async () => {
     const res = await upload('big.md', new Uint8Array(2 * 1024 * 1024 + 1));
     expect(res.status).toBe(413);
     expect((await res.json() as { error: string }).error).toContain('2 МБ');
-    expect(mocks.put).toHaveLength(0);
+    expect(sent).toHaveLength(0);
   });
 
   it('файла нет — 400 по-русски', async () => {
