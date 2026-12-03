@@ -283,7 +283,7 @@ describe('PR-4c. Ложные отказы: обычный текст, JSX, ти
     // типы
     "type Cb = (f: Function) => void;" + tail,
     'interface S { process: string; eval?: number; constructor: string }' + tail,
-    'const o = { process: 1, eval: 2, Function: 3 };' + tail,
+    'const o = { processName: 1, evaluation: 2, functionName: 3 };' + tail,
     'class A { process() { return 1; } }' + tail,
     'const a = obj.processSteps; const b = item.evaluation;' + tail,
     // окно браузера по-честному
@@ -478,5 +478,82 @@ describe('PR-4c, круг 2: обходы второго читателя — н
     for (const route of ['/api/cron/kernel-worker', '/api/admin/execute-all']) {
       expect(cfg.outputFileTracingIncludes?.[route]).toContain('./node_modules/typescript/lib/typescript.js');
     }
+  });
+});
+
+describe('PR-4c, круг 3: ключи литерала объекта, Object.assign, глубина, группировка', () => {
+  const T = '\nexport default function P() { return null; }';
+  it.each([
+    // DOM-XSS через Object.assign и ключ литерала
+    "Object.assign(el, { innerHTML: '<b>x</b>' });",
+    "Object.assign(el, { outerHTML: '<b>x</b>' });",
+    "Object.assign(el, { srcdoc: '<b>x</b>' });",
+    "Object.assign(el, { insertAdjacentHTML: 'x' });",
+    "const o = { innerHTML: '<b>x</b>' }; Object.assign(el, o);",
+    "const o = { outerHTML: '<b>x</b>' }; Object.assign(el, o);",
+    "const o = { [atob('aW5uZXJIVE1M')]: '<b>' }; Object.assign(el, o);",
+    "Object.assign(el, { [atob('aW5uZXJIVE1M')]: '<b>' });",
+    "Object.assign(r.current, { innerHTML: location.hash });",
+    "useEffect(() => { Object.assign(r.current, { innerHTML: location.hash }); }, []);",
+    // шорткат и строковый ключ
+    "const innerHTML = '<b>'; const o = { innerHTML }; Object.assign(el, o);",
+    "const o = { 'innerHTML': '<b>' };",
+    "const o = { [`inner` + 'HTML']: '<b>' };",
+    // копирование неизвестного на чужой объект
+    "Object.assign(el, unknown);",
+    "Object.assign(el, { ...unknown });",
+    "const src = data; Object.assign(el, src);",
+    "const fn = Object.assign; fn(el, { className: 'x' });",
+    // fromEntries, defineProperty, Reflect, setPrototypeOf
+    "Object.fromEntries([[atob('aW5uZXJIVE1M'), '<b>']]);",
+    "Object.fromEntries(pairs);",
+    "Object.defineProperty(el, 'innerHTML', { value: '<b>' });",
+    "Object.defineProperties(el, { innerHTML: { value: '<b>' } });",
+    "Object.setPrototypeOf(o, proto);",
+    "Reflect.set(el, 'innerHTML', '<b>');",
+    "Reflect.defineProperty(el, 'innerHTML', { value: '<b>' });",
+    "Object.create({ innerHTML: '<b>' });",
+    // JSX spread литерала с несворачиваемым ключом
+    "const o = { [atob('aW5uZXJIVE1M')]: '<b>' }; export default function P() { return <div {...o} />; }",
+    "export default function P() { return <div {...{ [atob('aW5uZXJIVE1M')]: '<b>' }} />; }",
+    // запись в не-свежий объект
+    "obj[k] = '<b>';",
+    "window[k] = 1;",
+    "acc[k] = () => 0;",
+    "function tick() {}\nconst acc: Record<string, unknown> = {}; acc[k] = tick;",
+    // мешок не той функции / переприсвоен
+    "const acc: Record<string, number> = {}; function f() { acc[k] = 1; } export default function P() { return null; }",
+    "function f() { let acc: Record<string, number> = {}; acc = other; acc[k] = 1; } export default function P() { return null; }",
+  ])('отказ: %s', (src) => {
+    expect(bad(src.includes('export default') ? src : src + T), src).toBe(true);
+  });
+
+  it.each([
+    // reduce и группировка с {[k]: v}
+    "export default function P({ items }: { items: { cat: string; n: number }[] }) { const g = items.reduce((acc, it) => ({ ...acc, [it.cat]: it.n }), {} as Record<string, number>); return <p>{Object.keys(g).length}</p>; }",
+    "export default function P({ items }: { items: { cat: string }[] }) { const map: Record<string, number> = {}; for (const item of items) { if (item.cat) map[item.cat] = (map[item.cat] ?? 0) + 1; } return <p>{Object.keys(map).length}</p>; }",
+    "export default function P({ items }: { items: { cat: string }[] }) { const acc = Object.create(null) as Record<string, number>; for (const it of items) acc[it.cat] = 1; return <p>{acc.x}</p>; }",
+    "export default function P({ items }: { items: { cat: string }[] }) { return <p>{items.reduce((acc, it) => { acc[it.cat] = (acc[it.cat] ?? 0) + 1; return acc; }, {} as Record<string, number>).x}</p>; }",
+    // style-объект и lookup-карта
+    "const LEVEL_COLOR = { 1: '#0a0', 2: '#fa0', 3: '#c00' };\nexport default function P({ n }: { n: 1 | 2 | 3 }) { return <span style={{ backgroundColor: LEVEL_COLOR[n], color: 'var(--text)' }} />; }",
+    "const LABELS = { a: 'А', b: 'Б' };\nexport default function P({ k, items }: { k: string; items: { name: string }[] }) { const facts = [{ label: 'Тип', value: LABELS[k] ?? k }]; return <p>{facts[0].value}</p>; }",
+    // Object.assign на свежий мешок и на чужой с проверенным литералом
+    "export default function P({ a, b }: { a: object; b: object }) { const o = Object.assign({}, a, b); return <p>{Object.keys(o).length}</p>; }",
+    "export default function P({ el }: { el: HTMLElement }) { Object.assign(el, { className: 'x', id: 'y' }); return null; }",
+    "export default function P() { const o = { className: 'x' }; Object.assign(document.body, o); return null; }",
+    "export default function P() { const o = Object.create(null); return <p>{String(o)}</p>; }",
+    "export default function P() { const o = Object.fromEntries([['a', 1], ['b', 2]] as const); return <p>{o.a}</p>; }",
+    // обычный JSX
+    "export default function P({ items }: { items: { id: string }[] }) { return <ul>{items.map((it) => <li key={it.id} style={{ margin: 0 }}>{it.id}</li>)}</ul>; }",
+  ])('проходит: %s', (src) => {
+    expect(verdict(src), src).toEqual({ ok: true });
+  });
+
+  it('свёртка глубже предела — отказ, не падение стека', () => {
+    const deep = '(' + '('.repeat(60) + "'x'" + ')'.repeat(60) + ')';
+    const src = `const o = { [${deep}]: 1 };\nexport default function P() { return null; }`;
+    const v = verdict(src);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toMatch(/свёртка выражения глубже|отказ/);
   });
 });

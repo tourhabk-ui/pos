@@ -34,24 +34,37 @@
  *      `w.имя` можно, вызов метода, запись, delete, передача значением — отказ.
  *      Иначе значение (массив, spread, аргумент) и вычисляемый ключ — отказ.
  *   6. Запретные имена свойств (constructor, __proto__, prototype, getPrototypeOf,
- *      getOwnPropertyDescriptor(s), process, eval, Function, innerHTML,
- *      insertAdjacentHTML, document.write…) — отказ через точку, литеральный
- *      ключ, деструктуризацию и строковый литерал-аргумент. Строковые выражения,
- *      которые сворачиваются в такое имя ('constr' + 'uctor', шаблон, [..].join),
- *      — отказ. String.fromCharCode/fromCodePoint — отказ.
- *   7. obj[expr] (PR-4c, второй круг): ключ — литерал, свёртка в известную
+ *      getOwnPropertyDescriptor(s), process, eval, Function, innerHTML, outerHTML,
+ *      srcdoc, insertAdjacentHTML, document.write…) — отказ через точку, литеральный
+ *      или свёрнутый ключ, деструктуризацию, строковый литерал-аргумент и каждое
+ *      имя ключа литерала объекта (обычное, строковое, свёрнутое, шорткат).
+ *      Исключение — санкционированный { __html: JSON.stringify(…) } / jsonLdHtml.
+ *      Вычисляемый несворачиваемый ключ в литерале сам по себе не отказ
+ *      (`{[k]: v}` в reduce). String.fromCharCode/fromCodePoint — отказ.
+ *   7. obj[expr] (PR-4c, второй и третий круг): ключ — литерал, свёртка в известную
  *      незапретную строку или заведомое число (числовой литерал, счётчик
  *      `for (let i = <число>; …; i++)`, арифметика). Неизвестный ключ (atob,
  *      decodeURIComponent, split/reverse/join, параметр, свойство) может оказаться
  *      'constructor', '__proto__' или 'innerHTML', поэтому такое значение можно
  *      только прочитать в безвредное место: текст и атрибут встроенного элемента
  *      JSX, шаблонная строка без тега, сравнение, условие, String()/Number(),
- *      const-переменная с теми же ограничениями. Вызов, запись, передача в функцию,
- *      return, массив, объект — отказ. Для таблицы-литерала файла (`const T = {…}`)
- *      можно ещё отдать значение компоненту и отрисовать как <Icon />: из такой
+ *      const-переменная с теми же ограничениями. Вызов, передача в функцию,
+ *      return, массив — отказ. Запись `acc[k] = v` разрешена, только если acc —
+ *      свежий `{}` или `Object.create(null)` этой же функции (или аккумулятор
+ *      reduce с таким началом), а v не функция. Для таблицы-литерала файла
+ *      (`const T = {…}`) можно ещё отдать значение компоненту, отрисовать как
+ *      <Icon /> и положить в поле объекта (style, lookup-карта): из такой
  *      таблицы приходит либо её значение, либо член Object.prototype, но не
- *      Function. Санкционированный вид для остального:
+ *      Function. Санкционированный вид для вызова:
  *      `Object.hasOwn(T, k) ? T[k] : …` (T и k — простые имена).
+ *      Object.assign на чужой объект — только если каждый источник есть литерал
+ *      (или const на литерал) с проверенными ключами; иначе отказ. Object.assign({}, a, b)
+ *      для данных можно: результат — новый объект, копирование его на чужой
+ *      закрыто тем же правилом. Object.defineProperty / defineProperties /
+ *      setPrototypeOf закрыты как запретные свойства; Reflect закрыт целиком;
+ *      Object.fromEntries — только литерал пар с проверяемыми ключами.
+ *      Свёртка и обход AST имеют явную глубину (MAX_FOLD_DEPTH / MAX_WALK_DEPTH):
+ *      при превышении — отказ, а не переполнение стека.
  *   8. setTimeout / setInterval / setImmediate / execScript — первым аргументом
  *      только стрелка, function-выражение, функция этого файла или resolve из
  *      `new Promise(…)`; строка и любое неизвестное выражение — отказ. new Function
@@ -67,7 +80,9 @@
  * .mdx разобрать нечем — отказ.
  *
  * Чего сторож НЕ ловит (и не может, статически): отправку данных на чужой адрес
- * (fetch, <img src>) и логику, которая вредна, но написана обычным кодом.
+ * (fetch, <img src>); JSX-spread неизвестного объекта (`<div {...props} />` —
+ * литерал с несворачиваемым ключом закрыт, идентификатор без известного литерала
+ * нет); логику, которая вредна, но написана обычным кодом.
  * Последняя преграда — человек, который мержит PR агента.
  *
  * typescript в рабочей сборке — devDependency. Чтобы он доехал до образа,
@@ -88,6 +103,9 @@ export type CodeChangeContentVerdict = { ok: true } | { ok: false; reason: strin
 
 /** Предел входа сторожа (символов). Исполнитель режет AI-файлы на 40 000. */
 export const MAX_GUARD_CHARS = 120_000;
+/** Явная глубина свёртки и обхода AST: при превышении — отказ, не переполнение стека. */
+const MAX_FOLD_DEPTH = 50;
+const MAX_WALK_DEPTH = 200;
 
 /** Код, который разбирается парсером. */
 const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/i;
@@ -388,6 +406,11 @@ export function judgeCodeAst(path: string, text: string): string | null {
   const aliasVars = new Map<string, string>();
   // Функции файла, объявленные ровно один раз: function f() {} и const f = () => …
   const knownFunctions = new Set<string>();
+  // let/const acc = {} | Object.create(null) — «свежий мешок» той же функции.
+  const freshBags = new Set<string>();
+  const freshBagDecls = new Map<string, TS.Node>();
+  // const o = { … } — литерал объекта для безопасного источника Object.assign / spread.
+  const constObjectLiterals = new Map<string, TS.Expression>();
   const uniquelyDeclared = (name: string): boolean => (declCount.get(name) ?? 0) === 1;
 
   const refuse = (why: string): never => {
@@ -403,7 +426,7 @@ export function judgeCodeAst(path: string, text: string): string | null {
 
   /** Свёртка строкового выражения в константу или null (не сворачивается). */
   const fold = (n: TS.Node, depth = 0): string | null => {
-    if (depth > 50) return null;
+    if (depth > MAX_FOLD_DEPTH) refuse(`свёртка выражения глубже ${MAX_FOLD_DEPTH} — отказ`);
     if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isSatisfiesExpression(n) || ts.isTypeAssertionExpression(n)) {
       return fold(n.expression, depth + 1);
     }
@@ -460,13 +483,11 @@ export function judgeCodeAst(path: string, text: string): string | null {
   /** Обёртки, через которые псевдоним глобального объекта остаётся «тем же объектом». */
   const unwrapUp = (n: TS.Node): TS.Node => {
     let cur = n;
-    while (
-      cur.parent &&
-      (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isNonNullExpression(cur.parent) ||
-        ts.isSatisfiesExpression(cur.parent) || ts.isTypeAssertionExpression(cur.parent)) &&
-      cur.parent.expression === cur
-    ) {
-      cur = cur.parent;
+    for (let i = 0; i < MAX_WALK_DEPTH && cur.parent; i++) {
+      const p = cur.parent;
+      if (!((ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p) ||
+        ts.isSatisfiesExpression(p) || ts.isTypeAssertionExpression(p)) && p.expression === cur)) break;
+      cur = p;
     }
     return cur;
   };
@@ -815,6 +836,178 @@ export function judgeCodeAst(path: string, text: string): string | null {
     return false;
   };
 
+  const unwrapExpr = (e: TS.Expression): TS.Expression => {
+    let cur = e;
+    for (let i = 0; i < MAX_WALK_DEPTH; i++) {
+      if (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isNonNullExpression(cur) ||
+        ts.isSatisfiesExpression(cur) || ts.isTypeAssertionExpression(cur)) {
+        cur = cur.expression;
+        continue;
+      }
+      break;
+    }
+    return cur;
+  };
+
+  /** Свежий пустой объект: `{}` (через as/!) или `Object.create(null)`. */
+  const isFreshEmptyObject = (e: TS.Expression): boolean => {
+    const cur = unwrapExpr(e);
+    if (ts.isObjectLiteralExpression(cur) && cur.properties.length === 0) return true;
+    if (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression) &&
+      ts.isIdentifier(cur.expression.expression) && idName(cur.expression.expression) === 'Object' &&
+      idName(cur.expression.name) === 'create' && !declared.has('Object') &&
+      cur.arguments.length === 1 && cur.arguments[0].kind === ts.SyntaxKind.NullKeyword) return true;
+    return false;
+  };
+
+  const functionOf = (n: TS.Node): TS.Node | null => {
+    for (let p: TS.Node | undefined = n.parent, i = 0; p && i < MAX_WALK_DEPTH; p = p.parent, i++) {
+      if (ts.isFunctionDeclaration(p) || ts.isFunctionExpression(p) || ts.isArrowFunction(p) ||
+        ts.isMethodDeclaration(p) || ts.isConstructorDeclaration(p) || ts.isGetAccessorDeclaration(p) ||
+        ts.isSetAccessorDeclaration(p)) return p;
+    }
+    return null;
+  };
+
+  const isReassignedIn = (name: string, scope: TS.Node): boolean => {
+    for (const ref of refsByName.get(name) ?? []) {
+      if (!(ref.pos >= scope.pos && ref.end <= scope.end)) continue;
+      const top = unwrapUp(ref);
+      const p = top.parent;
+      if (!p) continue;
+      if (ts.isBinaryExpression(p) && p.left === top && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        p.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return true;
+      if ((ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) &&
+        (p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken)) return true;
+    }
+    return false;
+  };
+
+  /** Имя — первый параметр reduce/reduceRight, начальное значение — свежий `{}` / Object.create(null). */
+  const isReduceFreshAcc = (id: TS.Identifier): boolean => {
+    const name = idName(id);
+    const fn = functionOf(id);
+    if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return false;
+    const first = fn.parameters[0];
+    if (!first || !ts.isIdentifier(first.name) || idName(first.name) !== name) return false;
+    if (declaredInside(fn, name) !== 1) return false;
+    const top = unwrapUp(fn);
+    const call = top.parent;
+    if (!call || !ts.isCallExpression(call) || call.arguments[0] !== top) return false;
+    const method = calleeName(call.expression);
+    if (method !== 'reduce' && method !== 'reduceRight') return false;
+    if (call.arguments.length < 2 || !isFreshEmptyObject(call.arguments[1])) return false;
+    if (isReassignedIn(name, fn)) return false;
+    return true;
+  };
+
+  const isFreshBagRef = (e: TS.Expression): boolean => {
+    const cur = unwrapExpr(e);
+    if (isFreshEmptyObject(cur)) return true;
+    if (!ts.isIdentifier(cur)) return false;
+    const name = idName(cur);
+    if (isReduceFreshAcc(cur)) return true;
+    if (!freshBags.has(name) || !uniquelyDeclared(name)) return false;
+    const decl = freshBagDecls.get(name);
+    const fn = functionOf(cur);
+    if (!decl || !fn || functionOf(decl) !== fn) return false;
+    if (isReassignedIn(name, fn)) return false;
+    return true;
+  };
+
+  const isFunctionLikeExpr = (e: TS.Expression): boolean => {
+    const cur = unwrapExpr(e);
+    if (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur) || ts.isClassExpression(cur)) return true;
+    if (ts.isIdentifier(cur) && knownFunctions.has(idName(cur))) return true;
+    return false;
+  };
+
+  const objectKeyText = (name: TS.PropertyName): string | null => {
+    if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) return idName(name);
+    if (ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+    if (ts.isComputedPropertyName(name)) return fold(name.expression);
+    return null;
+  };
+
+  /**
+   * Источник для копирования свойств: литерал объекта, все ключи сворачиваются
+   * (их проверил checkPropName), spread только такого же источника; или const,
+   * однократно привязанный к такому литералу, без записи по несворачиваемому ключу.
+   */
+  const isSafeObjectSource = (e: TS.Expression, depth = 0): boolean => {
+    if (depth > 20) return false;
+    const cur = unwrapExpr(e);
+    if (ts.isObjectLiteralExpression(cur)) {
+      for (const prop of cur.properties) {
+        if (ts.isSpreadAssignment(prop)) {
+          if (!isSafeObjectSource(prop.expression, depth + 1)) return false;
+          continue;
+        }
+        if (ts.isShorthandPropertyAssignment(prop) || ts.isPropertyAssignment(prop) ||
+          ts.isMethodDeclaration(prop) || ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop)) {
+          if (!prop.name) return false;
+          if (ts.isComputedPropertyName(prop.name) && fold(prop.name.expression) === null) return false;
+          continue;
+        }
+        return false;
+      }
+      return true;
+    }
+    if (ts.isIdentifier(cur)) {
+      const name = idName(cur);
+      if (!uniquelyDeclared(name) || !constObjectLiterals.has(name)) return false;
+      if (isReassignedIn(name, sf)) return false;
+      for (const ref of refsByName.get(name) ?? []) {
+        const top = unwrapUp(ref);
+        const acc = top.parent;
+        if (!acc || !ts.isElementAccessExpression(acc) || acc.expression !== top) continue;
+        const arg = acc.argumentExpression;
+        const folded = strValue(arg) ?? fold(arg);
+        const numeric = ts.isNumericLiteral(unwrapExpr(arg)) || isNumericExpr(arg, null);
+        const accTop = unwrapUp(acc);
+        const pp = accTop.parent;
+        if (pp && ts.isBinaryExpression(pp) && pp.left === accTop &&
+          pp.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          pp.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+          if (folded === null && !numeric) return false;
+        }
+      }
+      return isSafeObjectSource(constObjectLiterals.get(name) as TS.Expression, depth + 1);
+    }
+    return false;
+  };
+
+  const isObjectMethodCall = (e: TS.Expression, method: string): boolean => {
+    const cur = unwrapExpr(e);
+    if (declared.has('Object')) return false;
+    if (ts.isPropertyAccessExpression(cur) && ts.isIdentifier(cur.expression) &&
+      idName(cur.expression) === 'Object' && idName(cur.name) === method) return true;
+    if (ts.isElementAccessExpression(cur)) {
+      const obj = unwrapExpr(cur.expression);
+      if (ts.isIdentifier(obj) && idName(obj) === 'Object') {
+        const k = strValue(cur.argumentExpression) ?? fold(cur.argumentExpression);
+        return k === method;
+      }
+    }
+    return false;
+  };
+
+  const isSafeFromEntries = (e: TS.Expression): boolean => {
+    const cur = unwrapExpr(e);
+    if (!ts.isArrayLiteralExpression(cur)) return false;
+    for (const el of cur.elements) {
+      if (ts.isSpreadElement(el)) return false;
+      const pair = unwrapExpr(el);
+      if (!ts.isArrayLiteralExpression(pair) || pair.elements.length < 1) return false;
+      const k = pair.elements[0];
+      if (ts.isSpreadElement(k)) return false;
+      const folded = strValue(k) ?? fold(k);
+      if (folded !== null) checkPropName(folded, 'ключ Object.fromEntries');
+      else if (!(ts.isNumericLiteral(unwrapExpr(k)) || isNumericExpr(k, null))) return false;
+    }
+    return true;
+  };
+
   /**
    * Ключ obj[expr]: литерал, свёртка в известную строку (не запретную) или число.
    * Всё прочее — отказ: ключ, собранный во время выполнения (atob, decodeURIComponent,
@@ -888,9 +1081,10 @@ export function judgeCodeAst(path: string, text: string): string | null {
   /** Сколько раз имя объявлено внутри узла (с вложенными областями). */
   const declaredInside = (scope: TS.Node, name: string): number => {
     let c = 0;
-    const walk = (m: TS.Node): void => {
+    const walk = (m: TS.Node, depth = 0): void => {
+      if (depth > MAX_WALK_DEPTH) refuse(`обход области глубже ${MAX_WALK_DEPTH} — отказ`);
       if (ts.isIdentifier(m) && idName(m) === name && isDeclarationName(m)) c++;
-      ts.forEachChild(m, walk);
+      ts.forEachChild(m, (ch) => walk(ch, depth + 1));
     };
     walk(scope);
     return c;
@@ -934,7 +1128,7 @@ export function judgeCodeAst(path: string, text: string): string | null {
   };
 
   const taintedUseProblem = (expr: TS.Node, depth: number, seen: Set<string>, table: boolean): string | null => {
-    if (depth > 30) return 'слишком длинная цепочка использования';
+    if (depth > 30) return `цепочка использования глубже 30 — отказ`;
     let cur: TS.Node = expr;
     for (;;) {
       const p = cur.parent;
@@ -964,16 +1158,41 @@ export function judgeCodeAst(path: string, text: string): string | null {
     }
     if (ts.isBinaryExpression(p)) {
       const k = p.operatorToken.kind;
-      if (k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment) return p.left === cur ? 'запись' : 'присваивание значения';
+      if (k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment) {
+        if (p.left === cur) {
+          // acc[k] = v безопасно, только если acc — свежий `{}` / Object.create(null)
+          // этой же функции (или аккумулятор reduce с таким началом), а v не функция.
+          let left: TS.Expression = p.left;
+          left = unwrapExpr(left);
+          if (ts.isElementAccessExpression(left) && isFreshBagRef(left.expression) && !isFunctionLikeExpr(p.right)) return null;
+          return 'запись';
+        }
+        return 'присваивание значения';
+      }
       if (COMPARE_OPS.includes(k)) return null;
       if (k === ts.SyntaxKind.InKeyword && p.left === cur) return null;
       return `операция ${ts.SyntaxKind[k]}`;
     }
     if (ts.isTypeOfExpression(p) || ts.isVoidExpression(p)) return null;
     if (ts.isPrefixUnaryExpression(p)) {
-      return p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken ? 'изменение' : null;
+      if (p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken) {
+        const op = unwrapExpr(p.operand);
+        if (ts.isElementAccessExpression(op) && isFreshBagRef(op.expression)) return null;
+        return 'изменение';
+      }
+      return null;
     }
-    if (ts.isPostfixUnaryExpression(p) || ts.isDeleteExpression(p)) return 'изменение';
+    if (ts.isPostfixUnaryExpression(p)) {
+      const op = unwrapExpr(p.operand);
+      if (ts.isElementAccessExpression(op) && isFreshBagRef(op.expression)) return null;
+      return 'изменение';
+    }
+    if (ts.isDeleteExpression(p)) return 'изменение';
+    // lookup-карта: значение из таблицы-литерала в поле объекта (style, группировка).
+    // Ключ поля проверяет checkPropName; Function из 'constructor' у литерала объекта
+    // не получается (T[k] даёт Object или значение таблицы, не Function).
+    if (table && ts.isPropertyAssignment(p) && p.initializer === cur) return null;
+    if (table && ts.isShorthandPropertyAssignment(p) && p.name === cur) return null;
     if ((ts.isIfStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p) || ts.isSwitchStatement(p) || ts.isCaseClause(p)) && p.expression === cur) return null;
     if (ts.isForStatement(p) && p.condition === cur) return null;
     if (ts.isExpressionStatement(p)) return null;
@@ -1047,7 +1266,8 @@ export function judgeCodeAst(path: string, text: string): string | null {
 
   // Сбор const-строк (до обхода: объявление может стоять ниже использования в функции).
   // Первый проход: только счёт объявлений (нужен свёртке во втором).
-  const collectDecls = (n: TS.Node): void => {
+  const collectDecls = (n: TS.Node, depth = 0): void => {
+    if (depth > MAX_WALK_DEPTH) refuse(`обход объявлений глубже ${MAX_WALK_DEPTH} — отказ`);
     if (ts.isIdentifier(n) && isDeclarationName(n)) bump(idName(n));
     if (ts.isImportDeclaration(n) && n.importClause) {
       if (n.importClause.name) bump(idName(n.importClause.name));
@@ -1055,10 +1275,11 @@ export function judgeCodeAst(path: string, text: string): string | null {
       if (nb && ts.isNamespaceImport(nb)) bump(idName(nb.name));
       if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) bump(idName(el.name));
     }
-    ts.forEachChild(n, collectDecls);
+    ts.forEachChild(n, (c) => collectDecls(c, depth + 1));
   };
   const bump = (name: string) => declCount.set(name, (declCount.get(name) ?? 0) + 1);
-  const collect = (n: TS.Node): void => {
+  const collect = (n: TS.Node, depth = 0): void => {
+    if (depth > MAX_WALK_DEPTH) refuse(`обход объявлений глубже ${MAX_WALK_DEPTH} — отказ`);
     if (ts.isIdentifier(n) && isDeclarationName(n)) declared.add(idName(n));
     if (ts.isFunctionDeclaration(n) && n.name) knownFunctions.add(idName(n.name));
     if (ts.isIdentifier(n) && !isDeclarationName(n) && !isNonValueName(n) && !inTypePosition(n)) {
@@ -1091,11 +1312,17 @@ export function judgeCodeAst(path: string, text: string): string | null {
       if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) knownFunctions.add(idName(n.name));
       if (ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init)) literalTables.add(idName(n.name));
       if (ts.isIdentifier(init) && (GLOBAL_ALIASES.has(idName(init)) || idName(init) === 'document')) aliasVars.set(idName(n.name), idName(init));
+      if (ts.isObjectLiteralExpression(init)) constObjectLiterals.set(idName(n.name), n.initializer);
     }
-    ts.forEachChild(n, collect);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isFreshEmptyObject(n.initializer)) {
+      freshBags.add(idName(n.name));
+      freshBagDecls.set(idName(n.name), n);
+    }
+    ts.forEachChild(n, (c) => collect(c, depth + 1));
   };
 
-  const visit = (n: TS.Node): void => {
+  const visit = (n: TS.Node, depth = 0): void => {
+    if (depth > MAX_WALK_DEPTH) refuse(`обход AST глубже ${MAX_WALK_DEPTH} — отказ`);
     switch (n.kind) {
       case ts.SyntaxKind.WithStatement:
         refuse('with в правке агента закрыт');
@@ -1141,6 +1368,24 @@ export function judgeCodeAst(path: string, text: string): string | null {
       if (name && TIMER_CALLS.has(name) && n.arguments.length > 0 && !isKnownFunction(n.arguments[0])) {
         refuse(`${name}: первым аргументом — только функция или стрелка (строка или неизвестное выражение — то же, что eval)`);
       }
+      if (isObjectMethodCall(n.expression, 'assign')) {
+        if (n.arguments.length < 2) refuse('Object.assign без источника в правке агента закрыт');
+        const targetFresh = isFreshBagRef(n.arguments[0]);
+        for (let i = 1; i < n.arguments.length; i++) {
+          if (!isSafeObjectSource(n.arguments[i]) && !targetFresh) {
+            refuse('Object.assign на чужой объект: источник не литерал с проверенными ключами (вычисляемый ключ, spread неизвестного или неизвестный объект) — так копируется innerHTML. Object.assign({}, a, b) для данных можно: результат — новый объект, копирование его на чужой тем же правилом закрыто');
+          }
+        }
+      }
+      if (isObjectMethodCall(n.expression, 'fromEntries')) {
+        if (n.arguments.length === 0 || !isSafeFromEntries(n.arguments[0])) {
+          refuse('Object.fromEntries: только литерал пар с проверяемыми ключами, иначе можно собрать innerHTML');
+        }
+      }
+      if (isObjectMethodCall(n.expression, 'create') &&
+        !(n.arguments.length === 1 && n.arguments[0].kind === ts.SyntaxKind.NullKeyword)) {
+        refuse('Object.create в правке агента — только Object.create(null)');
+      }
     }
     if (ts.isNewExpression(n)) {
       const name = calleeName(n.expression);
@@ -1168,6 +1413,14 @@ export function judgeCodeAst(path: string, text: string): string | null {
 
     if (ts.isPropertyAccessExpression(n)) {
       checkPropName(idName(n.name), 'через точку', n.expression);
+      if (ts.isIdentifier(n.expression) && idName(n.expression) === 'Object' && !declared.has('Object') &&
+        (idName(n.name) === 'assign' || idName(n.name) === 'fromEntries' || idName(n.name) === 'create')) {
+        const top = unwrapUp(n);
+        const parent = top.parent;
+        if (!(parent && ts.isCallExpression(parent) && parent.expression === top)) {
+          refuse(`Object.${idName(n.name)} как значение в правке агента закрыт`);
+        }
+      }
       // x.document (кроме window.document, которое проверено выше) — как document.
       if (idName(n.name) === 'document' && !(ts.isIdentifier(n.expression) && (GLOBAL_ALIASES.has(idName(n.expression)) || aliasVars.has(idName(n.expression))))) {
         checkDocumentUse(n, `${n.expression.getText(sf).slice(0, 40)}.document`);
@@ -1185,18 +1438,25 @@ export function judgeCodeAst(path: string, text: string): string | null {
       }
     } else if (ts.isBindingElement(n) && !n.propertyName && ts.isIdentifier(n.name) && n.parent && ts.isObjectBindingPattern(n.parent)) {
       checkPropName(idName(n.name), 'деструктуризация');
-    } else if ((ts.isShorthandPropertyAssignment(n) || ts.isPropertyAssignment(n)) && n.parent && ts.isObjectLiteralExpression(n.parent)) {
-      const key = ts.isIdentifier(n.name) ? idName(n.name)
-        : ts.isStringLiteral(n.name) ? n.name.text
-        : ts.isComputedPropertyName(n.name) ? fold(n.name.expression)
-        : null;
-      // { __proto__: x } в литерале объекта меняет прототип — закрыто всегда.
-      if (key !== null && plain(key) === '__proto__') refuse('__proto__ в литерале объекта в правке агента закрыт');
+    } else if ((ts.isShorthandPropertyAssignment(n) || ts.isPropertyAssignment(n) ||
+      ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) &&
+      n.parent && ts.isObjectLiteralExpression(n.parent) && n.name) {
+      const key = objectKeyText(n.name);
       // ({ constructor: F } = x) — присваивание-деструктуризация: то же, что F = x.constructor.
       if (isAssignmentTarget(n.parent)) {
         if (key === null) refuse('деструктуризация с вычисляемым ключом в правке агента закрыта');
         else checkPropName(key, 'деструктуризация');
+      } else if (key !== null) {
+        // Каждый ключ литерала — как доступ через точку. Исключение: санкционированный
+        // сырой HTML React ({ __html: JSON.stringify(…) } / jsonLdHtml).
+        const k = plain(key);
+        const sanctionedHtml = k === '__html' && ts.isPropertyAssignment(n) && isJsonStringifyHtml(n.parent);
+        const sanctionedDsih = k === 'dangerouslySetInnerHTML' && ts.isPropertyAssignment(n) && isJsonStringifyHtml(n.initializer);
+        if (!sanctionedHtml && !sanctionedDsih) checkPropName(key, 'ключ литерала объекта');
       }
+      // Несворачиваемый вычисляемый ключ сам по себе не отказываем: иначе
+      // reduce/группировка `{[k]: v}` даст ложный отказ. Такой объект нельзя
+      // копировать на чужой (Object.assign, spread в JSX) — isSafeObjectSource.
     }
 
     // Строки: литералы и свёртки. Значения атрибутов JSX (обычный текст) не трогаем.
@@ -1260,7 +1520,17 @@ export function judgeCodeAst(path: string, text: string): string | null {
       }
     }
 
-    ts.forEachChild(n, visit);
+    if (ts.isJsxSpreadAttribute(n)) {
+      const cur = unwrapExpr(n.expression);
+      if (ts.isObjectLiteralExpression(cur) ||
+        (ts.isIdentifier(cur) && uniquelyDeclared(idName(cur)) && constObjectLiterals.has(idName(cur)))) {
+        if (!isSafeObjectSource(n.expression)) {
+          refuse('spread в JSX объекта с ключом, который нельзя проверить до выполнения, в правке агента закрыт');
+        }
+      }
+    }
+
+    ts.forEachChild(n, (c) => visit(c, depth + 1));
   };
 
   try {
@@ -1268,6 +1538,8 @@ export function judgeCodeAst(path: string, text: string): string | null {
     collect(sf);
     // Псевдоним действует, только если имя объявлено ровно один раз.
     for (const name of [...aliasVars.keys()]) if (!uniquelyDeclared(name)) aliasVars.delete(name);
+    for (const name of [...freshBags]) if (!uniquelyDeclared(name)) { freshBags.delete(name); freshBagDecls.delete(name); }
+    for (const name of [...constObjectLiterals.keys()]) if (!uniquelyDeclared(name)) constObjectLiterals.delete(name);
     visit(sf);
   } catch (err) {
     if (err instanceof Refusal) return err.message;
