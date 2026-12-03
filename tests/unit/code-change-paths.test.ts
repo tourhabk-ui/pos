@@ -18,11 +18,11 @@ import {
   ALLOWED_AREAS_DOC,
   ALLOWED_COMPONENT_DIRS,
   LEGACY_SUBSTRINGS,
-  containsServerDirective,
   judgeCodeChangePath,
   judgeDenylistOnly,
   routeAliasVariants,
 } from '../../lib/agents/execution/code-change-paths';
+import { containsServerDirective } from '../../lib/agents/execution/code-change-content';
 
 const callAI = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 'x'.repeat(10)));
 vi.mock('@/lib/ai/providers', () => ({ callAIWithModelDirect: callAI }));
@@ -155,9 +155,6 @@ describe('список разрешённого: каждая найденная
     'app/(site)/(marketing)/about/page.tsx',
     'app/page.tsx',
     'app/not-found.tsx',
-    'app/error.tsx',
-    'app/globals.css',
-    'app/home-variables.css',
     'app/faq/faq.css',
     'components/homepage/Hero.tsx',
     'components/faq/FaqList.tsx',
@@ -184,6 +181,9 @@ describe('список разрешённого: каждая найденная
   it('вне списка: всё, чего агенту трогать не нужно', () => {
     for (const p of [
       'app/layout.tsx',               // корневой layout — на весь сайт
+      'app/error.tsx',                // PR-4b: корневая граница ошибок
+      'app/globals.css',              // PR-4b: глобальные стили
+      'app/home-variables.css',       // css прямо в корне app/ — нет
       'app/global-error.tsx',
       'components/Providers.tsx',
       'components/ui/Button.ts',      // не tsx
@@ -761,7 +761,7 @@ describe('исполнитель: запретный путь не доходи�
     }
     // «разрешено»: каждый каталог components/ и каждая область названы в подсказке
     for (const d of ALLOWED_COMPONENT_DIRS) expect(AGENT_PROMPT_ALLOWED_HINT, d).toContain(d);
-    for (const frag of ['page.tsx', 'layout.tsx', 'not-found.tsx', 'opengraph-image.tsx', 'Client.tsx', '*.css', 'content/', 'public/images/', 'lib/landings/texts-batch']) {
+    for (const frag of ['page.tsx', 'layout.tsx', 'not-found.tsx', 'opengraph-image.tsx', 'default.tsx', 'twitter-image.tsx', 'Client.tsx', '*.css', 'content/', 'public/images/', 'lib/landings/texts-batch']) {
       expect(AGENT_PROMPT_ALLOWED_HINT, frag).toContain(frag);
     }
     expect(ALLOWED_AREAS_DOC.length).toBe(7);
@@ -803,7 +803,9 @@ describe('исполнитель: запретный путь не доходи�
   it('исполнитель зовёт сторож и не держит своего списка', () => {
     const src = readFileSync(join(ROOT, 'lib/agents/execution/handlers/code-change-executor.ts'), 'utf-8');
     expect(src).toContain("from '../code-change-paths'");
+    expect(src).toContain("from '../code-change-content'");
     expect(src).not.toContain('FORBIDDEN_PATHS');
     expect((src.match(/judgeCodeChangePath\(/g) ?? []).length).toBe(2);
+    expect((src.match(/judgeAgentContent\(/g) ?? []).length).toBe(3);
   });
 });

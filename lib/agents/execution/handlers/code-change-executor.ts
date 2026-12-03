@@ -20,7 +20,8 @@ import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import type { ExecutionTask, ExecutionResult } from '../initiative-executor';
 import type { ChatMessage } from '@/lib/ai/prompts';
-import { AGENT_PROMPT_ALLOWED_HINT, AGENT_PROMPT_FORBIDDEN_HINT, containsServerDirective, judgeCodeChangePath } from '../code-change-paths';
+import { AGENT_PROMPT_ALLOWED_HINT, AGENT_PROMPT_FORBIDDEN_HINT, judgeCodeChangePath } from '../code-change-paths';
+import { judgeAgentContent } from '../code-change-content';
 
 // Запретные пути — один сторож: lib/agents/execution/code-change-paths.ts
 // (зоны §7 из scripts/protected-zones.mjs + закрытое для агента сверх них).
@@ -225,8 +226,11 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
     );
 
     const currentContent = Buffer.from(fileData.content.replace(/\n/g, ''), 'base64').toString('utf-8');
-    if (containsServerDirective(currentContent)) {
-      throw new Error(`Файл с серверными действиями ("use server") агент не правит: ${filePath}`);
+    // Файл, уже тянущий серверный слой (db, auth, payments, process.env, "use server"),
+    // — не презентация: агент его не правит (иначе вернул бы импорты в выводе).
+    const currentVerdict = judgeAgentContent(filePath, currentContent, 'текущий файл');
+    if (!currentVerdict.ok) {
+      throw new Error(`Файл с серверной логикой агент не правит (${filePath}): ${currentVerdict.reason}`);
     }
     changes.push(`Файл получен (${Math.round(currentContent.length / 1024)}KB, SHA: ${fileData.sha.substring(0, 7)})`);
 
@@ -237,8 +241,9 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
       throw new Error('AI вернул пустой или слишком короткий файл');
     }
 
-    if (containsServerDirective(newContent)) {
-      throw new Error('AI добавил серверную директиву "use server": отклонено, серверные действия агент не пишет.');
+    const newVerdict = judgeAgentContent(filePath, newContent);
+    if (!newVerdict.ok) {
+      throw new Error(`Правка отклонена сторожем содержимого: ${newVerdict.reason}`);
     }
 
     // ── Guard: reject markdown contamination ──────────────────────────────────
@@ -495,8 +500,9 @@ export async function executeNewPageCreate(task: ExecutionTask): Promise<Executi
       throw new Error('AI вернул пустой или слишком короткий компонент');
     }
 
-    if (containsServerDirective(newContent)) {
-      throw new Error('AI добавил серверную директиву "use server": отклонено, серверные действия агент не пишет.');
+    const newPageVerdict = judgeAgentContent(filePath, newContent);
+    if (!newPageVerdict.ok) {
+      throw new Error(`Новая страница отклонена сторожем содержимого: ${newPageVerdict.reason}`);
     }
 
     changes.push(`Контент сгенерирован (${Math.round(newContent.length / 1024)}KB)`);
