@@ -97,7 +97,6 @@ describe('перепись дверей: роут, который вошедши
     'app/api/admin/diagnostics/storage/route.ts': 'только администратор: проба хранилища',
     'app/api/admin/photos/upload/route.ts': 'только администратор',
     'app/api/admin/videos/upload/route.ts': 'только администратор',
-    'app/api/ai/knowledge-base/route.ts': 'только администратор',
     'app/api/cron/images-to-s3/route.ts': 'крон по секрету, не вошедший человек',
     'app/api/cron/place-photos-commons/route.ts': 'крон по секрету, не вошедший человек',
     'app/api/field-check/photo/route.ts': 'полевая проверка без входа: квоты аккаунта нет, потому что нет аккаунта; свои пределы — на запись и на адрес (lib/field/evidence-photo, 02.12)',
