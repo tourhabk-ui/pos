@@ -1,5 +1,6 @@
 /**
- * T-117 PR-4b: закрытие нефатальных рисков читателя 3.
+ * T-117 PR-4b: закрытие нефатальных рисков читателя 3 и обходов читателя 4
+ * (раздел 7: комментарии в импорте, process, eval/Function/globalThis, NEXT_PUBLIC_*).
  *  1. «use server» с экранированием; 2. импорты серверного слоя и process.env в
  *  правках агента; 3. файлы и каталоги поимённо; 4. слова-триггеры, аббревиатуры
  *  и catch-all; 5. подсказка не расходится со сторожем; 6. сторож не попадает
@@ -18,6 +19,7 @@ import {
 import {
   containsServerDirective,
   decodeEscapes,
+  stripComments,
   forbiddenImportReason,
   judgeAgentContent,
 } from '../../lib/agents/execution/code-change-content';
@@ -284,6 +286,13 @@ describe('3. файлы и каталоги, закрытые поимённо',
     'app/zh/booking/page.tsx',
     'app/zh/booking/[id]/page.tsx',
     'app/zh/booking/_BookingClient.tsx',
+    'app/park/[slug]/_ParkClient.tsx',
+    'app/offline/page.tsx',
+    'components/routes/LeadModal.tsx',
+    'components/stay/StayRequestForm.tsx',
+    'components/rental/RentalRequestForm.tsx',
+    'app/widget/lead-form/[slug]/page.tsx',
+    'app/catalog/tours/[id]/request/page.tsx',
   ];
 
   it.each(NAMED)('закрыт: %s', (p) => {
@@ -309,6 +318,9 @@ describe('3. файлы и каталоги, закрытые поимённо',
       'components/marketplace/BookingFormClient.tsx', 'app/kuzmich/_KuzmichClient.tsx', 'app/p/[code]/_SelectionClient.tsx',
       'components/shared/ReferralCapture.tsx', 'app/map/_MapPageClient.tsx', 'app/error.tsx', 'app/globals.css',
       'components/shared/WebMcpTools.tsx',
+      'app/park/[slug]/_ParkClient.tsx', 'app/offline/page.tsx', 'components/routes/LeadModal.tsx',
+      'components/stay/StayRequestForm.tsx', 'components/rental/RentalRequestForm.tsx',
+      'app/widget/lead-form/[slug]/page.tsx', 'app/catalog/tours/[id]/request/page.tsx',
     ]) {
       expect(exact, p).toContain(p);
       expect(existsSync(join(ROOT, p)), `файл ${p} исчез или переименован — обнови сторож`).toBe(true);
@@ -447,5 +459,157 @@ describe('6. сторож не попадает в клиентский код',
     const src = readFileSync(join(ROOT, 'lib/agents/execution/code-change-content.ts'), 'utf-8');
     const imports = [...src.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]);
     expect(imports).toEqual(['node:path']);
+  });
+});
+
+describe('7. обходы читателя 4: комментарии, process, eval/Function/globalThis, NEXT_PUBLIC_*', () => {
+  const tail = '\nexport default function P() { return null; }';
+
+  it.each([
+    "import { pool } from /* x */ '@/lib/db-pool';",
+    "import /* x */ '@/lib/db-pool';",
+    "import { pool } from // x\n '@/lib/db-pool';",
+    "import { pool } from /* a */ /* b */ '@/lib/db-pool';",
+    "import {\n pool, // тут\n} from '@/lib/db-pool';",
+    "export { pool } from /* x */ '@/lib/payments';",
+    "const m = await import(/* webpackChunkName: 'x' */ '@/lib/db-pool');",
+    "const m = require(/* x */ '@/lib/db-pool');",
+    "import { x } from /* x */ '../../lib/auth';",
+    "import { x } from /*\n многострочный\n */ '@/lib/security/x';",
+    "import { x } from '@/lib/db-pool' /* хвост */;",
+    // регулярное выражение с кавычкой сбивает разбор «с учётом строк»; нужен просто вырезающий
+    "const r = /\"/; import { pool } from /* x */ '@/lib/db-pool';",
+    "import { pool } from /* \\u0078 */ '@/lib\\u002fdb-pool';",
+  ])('комментарий не прячет импорт: %s', (src) => {
+    expect(bad(PAGE, src + tail), src).toBe(true);
+  });
+
+  it('комментарии в обычном коде не мешают; закомментированный запрещённый импорт по-прежнему отказ (консервативно)', () => {
+    expect(bad(PAGE, "// import { pool } from '@/lib/db-pool';\nimport Link from 'next/link';" + tail)).toBe(true);
+    expect(good(PAGE, "import Link from /* ok */ 'next/link';" + tail)).toBe(true);
+    expect(good(PAGE, "import { Hero } from /* hero */ '@/components/homepage/Hero';" + tail)).toBe(true);
+    expect(good(PAGE, "const url = 'https://vedarai.ru/x'; // ссылка\nconst t = '/* не комментарий */';" + tail)).toBe(true);
+  });
+
+  it('stripComments: строки с // и /* сохраняются в разборе с учётом строк, вырезаются в грубом', () => {
+    const [aware, noBlock, noAny] = stripComments("a /* b */ c // d\nconst u = 'http://x'; /* y");
+    expect(aware).toContain("'http://x'");
+    expect(aware).not.toContain('b */');
+    expect(aware).not.toContain('d');
+    expect(noBlock).toContain('// d');
+    expect(noBlock).not.toContain('/* y');
+    expect(noAny).not.toContain('//x');
+  });
+
+  it.each([
+    "import { env } from 'process';",
+    "import p from 'process';",
+    "import * as p from 'process';",
+    "const p = require('process');",
+    "const p = await import('process');",
+    "import { env } from 'PROCESS';",
+    "import p from 'node:process';",
+  ])('голый модуль process: %s', (src) => {
+    expect(bad(PAGE, src + tail), src).toBe(true);
+    expect(forbiddenImportReason('process', PAGE)).toMatch(/process/);
+  });
+
+  it('слово process в пути пакета, не равного process, не считается модулем', () => {
+    expect(good(PAGE, "import steps from '@/components/shared/process-steps';" + tail)).toBe(true);
+    expect(forbiddenImportReason('@/components/shared/process', PAGE)).toBeNull();
+  });
+
+  it.each([
+    "const x = eval('process.env.X');",
+    "const x = (0, eval)('1');",
+    "const f = eval;",
+    "const x = window.eval('1');",
+    "const f = new Function('return process')();",
+    "const f = Function('return process')();",
+    "const f = new  Function ('a', 'return a');",
+    "const F = Function.prototype;",
+    "const v = Reflect.get(globalThis, 'process');",
+    "const v = Reflect.get(globalThis, 'pro' + 'cess');",
+    "const v = Reflect.get( global , 'process');",
+    "const v = Reflect.get(window, 'process');",
+    "const v = Reflect?.get(self, 'process');",
+    "const v = globalThis['pro' + 'cess'];",
+    "const v = globalThis[['pro', 'cess'].join('')];",
+    "const v = globalThis?.['pro' + 'cess'];",
+    "const v = global['pro' + 'cess'];",
+    "const g = globalThis;\nconst v = g['pro' + 'cess'];",
+    "const g = global;",
+    "foo(globalThis);",
+    "const o = { g: globalThis };",
+  ])('динамическое выполнение и доступ к process в обход: %s', (src) => {
+    expect(bad(PAGE, src + tail), src).toBe(true);
+  });
+
+  it('eval/Function/globalThis в экранированной записи тоже отказ', () => {
+    expect(bad(PAGE, "const x = \\u0065val('1');" + tail)).toBe(true);
+    expect(bad(PAGE, "const x = \\u0046unction('return process')();" + tail)).toBe(true);
+  });
+
+  it('похожие слова и обычное использование проходят', () => {
+    for (const src of [
+      "const retrieval = 1; const evaluate = (a: number) => a; const medieval = 'medieval';",
+      "const label = 'Functionality';",
+      "type Cb = (f: Function) => void;".replace('Function', 'Fn'),
+      "const f = () => globalThis.location;".replace('globalThis', 'window'),
+      "const w = window['dataLayer'];",
+      "const t = typeof window !== 'undefined';",
+      "const g = global_settings;",
+      "const x = { globally: 1 };",
+    ]) {
+      expect(good(PAGE, src + tail), src).toBe(true);
+    }
+  });
+
+  it.each([
+    'const u = process.env.NEXT_PUBLIC_SITE_URL;',
+    'const u = process.env.NEXT_PUBLIC_SITE_URL ?? "https://vedarai.ru";',
+    'const u = `${process.env.NEXT_PUBLIC_SITE_URL}/x`;',
+    'const a = process.env.NEXT_PUBLIC_A, b = process.env.NEXT_PUBLIC_B_2;',
+    "const k = process.env.NEXT_PUBLIC_SITE_URL!.replace(/\\/$/, '');",
+    "const k = process.env.NEXT_PUBLIC_YM_ID || '';",
+  ])('NEXT_PUBLIC_* разрешён: %s', (src) => {
+    expect(good(PAGE, src + tail), src).toBe(true);
+    expect(good('app/faq/_FaqClient.tsx', src + tail), src).toBe(true);
+  });
+
+  it.each([
+    'const k = process.env.JWT_SECRET;',
+    'const k = process.env.DATABASE_URL;',
+    'const k = process.env.NEXT_SECRET;',
+    'const k = process.env.NEXT_PUBLICK;',
+    'const k = process.env.PUBLIC_NEXT_PUBLIC_X;',
+    'const k = process.env["NEXT_PUBLIC_SITE_URL"];',
+    "const k = process['env'].NEXT_PUBLIC_SITE_URL;",
+    'const k = process . env . NEXT_PUBLIC_SITE_URL;',
+    'const k = process?.env?.NEXT_PUBLIC_SITE_URL;',
+    'const k = process.env;',
+    'const k = process.env.NEXT_PUBLIC_A + process.env.JWT_SECRET;',
+    'const k = { ...process.env };',
+    'const k = Object.keys(process.env);',
+    'const { NEXT_PUBLIC_SITE_URL } = process.env;',
+    'const { JWT_SECRET } = process.env;',
+    'const k = globalThis.process.env.NEXT_PUBLIC_SITE_URL;',
+    'const k = window.process.env.NEXT_PUBLIC_SITE_URL;',
+    'const k = foo.process.env.NEXT_PUBLIC_SITE_URL;',
+    'const k = process.env.NEXT_PUBLIC_SITE_URL, s = process.env.SECRET_KEY;',
+    'const k = process.env./* x */JWT_SECRET;',
+    'const k = process.env./* x */NEXT_PUBLIC_SITE_URL;',
+    'const e = import.meta.env.NEXT_PUBLIC_SITE_URL;',
+    'const e = import.meta.env.VITE_X;',
+    'const e = import.meta.env;',
+  ])('остальное окружение закрыто: %s', (src) => {
+    expect(bad(PAGE, src + tail), src).toBe(true);
+  });
+
+  it('причина отказа по process.env называет окружение, по eval — eval', () => {
+    const r1 = judgeAgentContent(PAGE, 'const k = process.env.JWT_SECRET;');
+    expect(r1.ok === false && r1.reason).toMatch(/process\.env/);
+    const r2 = judgeAgentContent(PAGE, "eval('1');");
+    expect(r2.ok === false && r2.reason).toMatch(/eval/);
   });
 });
