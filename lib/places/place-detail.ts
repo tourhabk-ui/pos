@@ -12,7 +12,7 @@
  * статичные дополнения, кэш 10 минут (см. loadPlaceStaticExtras).
  */
 
-import { cacheStaticExtras } from '@/lib/cache/static-extras';
+import { cacheDateText, cacheStaticExtras } from '@/lib/cache/static-extras';
 import { query } from '@/lib/database';
 import { chronicleForPlace } from '@/lib/chronicle/articles';
 import { PLACE_ROUTES_SQL, toPlaceRouteRow, type PlaceRouteLineFields, type PlaceRouteRow } from '@/lib/places/place-routes';
@@ -60,7 +60,7 @@ const REVIEWS_SUMMARY_SQL = `
  * статуса и без свободных дат туров. Отказ БД бросает, чтобы unstable_cache
  * не запомнил ошибку как значение (как в lib/stats/platform-counts).
  */
-async function loadPlaceStaticExtrasUncached(
+export async function loadPlaceStaticExtrasUncached(
   placePk: string,
   arkId: string,
   lat: number,
@@ -74,11 +74,27 @@ async function loadPlaceStaticExtrasUncached(
     query(PLACE_ROUTES_SQL, [placePk]),
   ]);
   const feedSlugList = [...await loadFeedAuthorSlugs()];
-  const feedSlugs = new Set(feedSlugList);
-  const tourShots = hasOwnPhoto ? [] : await loadPlaceTourPhotos(placePk, { feedSlugs });
-  // В кэш — массив, не Set: после JSON-круга Set становится {}, и
-  // attributionWithFeed / rightsWithFeed падают на .has.
-  return { nearbyResult, reviewsResult, reviewsSummaryResult, routesResult, feedSlugList, tourShots };
+  const tourShots = hasOwnPhoto ? [] : await loadPlaceTourPhotos(placePk, { feedSlugs: feedSlugList });
+  const summaryRow = reviewsSummaryResult.rows[0] as { total?: unknown; avg?: unknown } | undefined;
+  // В кэш — только JSON-безопасное: rows, массив слагов, уже сокращённые
+  // имена авторов. Set для ленты собирается снаружи, после кэша.
+  return {
+    nearby: nearbyResult.rows,
+    reviews: reviewsResult.rows.map((rv) => ({
+      id: rv.id,
+      rating: rv.rating,
+      comment: rv.comment,
+      authorName: publicReviewerName(rv.author_name as string | null),
+      createdAt: cacheDateText(rv.created_at),
+    })),
+    reviewsSummary: {
+      total: Number(summaryRow?.total ?? reviewsResult.rows.length),
+      avg: summaryRow?.avg != null ? Number(summaryRow.avg) : null,
+    },
+    routes: routesResult.rows,
+    feedSlugList,
+    tourShots,
+  };
 }
 
 export function loadPlaceStaticExtras(
@@ -90,7 +106,7 @@ export function loadPlaceStaticExtras(
 ) {
   return cacheStaticExtras(
     loadPlaceStaticExtrasUncached,
-    ['place-static-extras-v2'],
+    ['place-static-extras-v3'],
     PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS,
   )(placePk, arkId, lat, lng, hasOwnPhoto);
 }
@@ -322,7 +338,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         !hasNoOwnPhoto(r),
       ),
     ]);
-    const { nearbyResult, reviewsResult, reviewsSummaryResult, routesResult, tourShots, feedSlugList } = extras;
+    const { nearby, reviews, reviewsSummary, routes, tourShots, feedSlugList } = extras;
     const feedSlugs = new Set(feedSlugList);
 
     // Шаблон 070/0645 выдумал опасности, лимит, сложность и рельеф по
@@ -558,7 +574,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           outsideKraiSources: isOutsideKraiSources(r.zone as string | null),
         } : null,
 
-        routes: routesResult.rows.map(raw => {
+        routes: routes.map(raw => {
           // Сырые поля линии — только судье подъезда; наружу не уходят (#3487).
           const rt = toPlaceRouteRow(raw as unknown as PlaceRouteRow & PlaceRouteLineFields);
           return {
@@ -585,19 +601,10 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         toursState: toursResult.state,
         toursDay: toursResult.state === 'failed' ? offerOrderDay() : toursResult.day,
 
-        reviewsSummary: {
-          total: Number(reviewsSummaryResult.rows[0]?.total ?? reviewsResult.rows.length),
-          avg: reviewsSummaryResult.rows[0]?.avg != null ? Number(reviewsSummaryResult.rows[0].avg) : null,
-        },
-        reviews: reviewsResult.rows.map(rv => ({
-          id: rv.id as string,
-          rating: Number(rv.rating),
-          comment: rv.comment as string | null,
-          authorName: publicReviewerName(rv.author_name as string | null),
-          createdAt: rv.created_at as string,
-        })),
+        reviewsSummary,
+        reviews,
 
-        nearby: nearbyResult.rows.map(n => ({
+        nearby: nearby.map(n => ({
           id: n.id as string,
           slug: (n.slug as string | null) ?? null,
           name: n.name as string,

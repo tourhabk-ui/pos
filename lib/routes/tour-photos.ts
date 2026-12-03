@@ -32,7 +32,7 @@
  */
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { operatorPausedOnTourBlocks, operatorShownInTourBlocksSql } from '@/lib/operators/site-pause';
-import { authorFeedSlug, photoCreditFor, type PhotoCredit } from '@/lib/media/author-credit';
+import { authorFeedSlug, photoCreditFor, type PhotoCredit, feedSlugSet, type FeedSlugInput } from '@/lib/media/author-credit';
 
 export const TOUR_PHOTOS_LIMIT = 6;
 
@@ -111,7 +111,7 @@ const s = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.
  * здесь, а не только в SQL: снимок без подписи на карточку не попадает.
  * Ссылка подписи — lib/media/author-credit; `feedSlugs` — авторы с лентой.
  */
-export function toRouteTourPhotos(rows: readonly TourPhotoRow[], opts: { feedSlugs?: ReadonlySet<string>; feedEnabled?: boolean } = {}): RouteTourPhoto[] {
+export function toRouteTourPhotos(rows: readonly TourPhotoRow[], opts: { feedSlugs?: FeedSlugInput; feedEnabled?: boolean } = {}): RouteTourPhoto[] {
   const out: RouteTourPhoto[] = [];
   for (const r of rows) {
     const url = s(r.url);
@@ -124,7 +124,7 @@ export function toRouteTourPhotos(rows: readonly TourPhotoRow[], opts: { feedSlu
       author,
       partner: { name: partnerName, slug: s(r.partner_slug), isPublic: r.partner_public === true },
       // Лента — только у автора, чьи снимки в неё прошли (lib/media/author-feed).
-      feedEligible: opts.feedSlugs?.has(authorFeedSlug(author) ?? '') ?? false,
+      feedEligible: feedSlugSet(opts.feedSlugs).has(authorFeedSlug(author) ?? ''),
       feedEnabled: opts.feedEnabled,
     });
     if (!credit) continue;
@@ -162,7 +162,7 @@ export type RouteCardTourPhotos =
 /** Снимки туров для карточек одним запросом. Сбой — `failed`, карточки остаются как были. */
 export async function loadRouteCardTourPhotos(
   routeViewIds: string[],
-  opts: { feedSlugs?: ReadonlySet<string>; feedEnabled?: boolean } = {},
+  opts: { feedSlugs?: FeedSlugInput; feedEnabled?: boolean } = {},
 ): Promise<RouteCardTourPhotos> {
   if (routeViewIds.length === 0) return { state: 'ok', photos: new Map() };
   try {

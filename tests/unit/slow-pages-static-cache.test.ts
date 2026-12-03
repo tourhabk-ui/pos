@@ -12,7 +12,6 @@ import { authorFeedSlug } from '@/lib/media/author-credit';
 import { asCachedJson } from '@/lib/cache/static-extras';
 import { approvedRouteLines, type ApprovedRouteCase } from '@/lib/parks/approved-routes-words';
 import { attributionWithFeed, rightsWithFeed } from '@/lib/places/photo-feed-links';
-import { publicReviewerName } from '@/lib/reviews/public-name';
 import { PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS } from '@/lib/places/place-detail';
 import { ROUTE_STATIC_EXTRAS_REVALIDATE_SECONDS } from '@/lib/routes/route-detail';
 
@@ -59,7 +58,7 @@ describe('кэш статичных частей медленных SEO-стра
   it('место: рядом/отзывы/маршруты в unstable_cache, туры и реалтайм — снаружи', () => {
     expect(placeSrc).toMatch(/cacheStaticExtras\(\s*loadPlaceStaticExtrasUncached/);
     expect(placeSrc).toContain('PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS');
-    expect(placeSrc).toContain('place-static-extras-v2');
+    expect(placeSrc).toContain('place-static-extras-v3');
 
     const extrasFn = placeSrc.slice(
       placeSrc.indexOf('async function loadPlaceStaticExtrasUncached'),
@@ -69,6 +68,8 @@ describe('кэш статичных частей медленных SEO-стра
     expect(extrasFn).toContain('PLACE_ROUTES_SQL');
     expect(extrasFn).toContain('loadPlaceTourPhotos');
     expect(extrasFn).toContain('feedSlugList');
+    expect(extrasFn).toContain('publicReviewerName');
+    expect(extrasFn).not.toMatch(/new\s+Set\s*[<(]/);
     expect(extrasFn).not.toContain('loadPlaceTours');
     expect(extrasFn).not.toContain('location_real_time_status');
     expect(extrasFn).not.toContain('volcano_status');
@@ -80,12 +81,14 @@ describe('кэш статичных частей медленных SEO-стра
     expect(placeSrc).toMatch(/loadPlaceTours\(String\(r\.place_pk\)\)/);
     expect(placeSrc).toMatch(/Promise\.all\(\[\s*loadPlaceTours/);
     expect(placeSrc).toContain('const feedSlugs = new Set(feedSlugList)');
+    const afterCacheFn = placeSrc.slice(placeSrc.indexOf('export function loadPlaceStaticExtras'));
+    expect(afterCacheFn).toContain('const feedSlugs = new Set(feedSlugList)');
   });
 
   it('маршрут: точки, отзывы и permit в кэше; даты, тревоги и статус парка — снаружи', () => {
     expect(routeSrc).toMatch(/cacheStaticExtras\(\s*loadRouteStaticExtrasUncached/);
     expect(routeSrc).toContain('ROUTE_STATIC_EXTRAS_REVALIDATE_SECONDS');
-    expect(routeSrc).toContain('route-static-extras-v2');
+    expect(routeSrc).toContain('route-static-extras-v3');
 
     const extrasFn = routeSrc.slice(
       routeSrc.indexOf('async function loadRouteStaticExtrasUncached'),
@@ -94,6 +97,8 @@ describe('кэш статичных частей медленных SEO-стра
     expect(extrasFn).toContain('ROUTE_WAYPOINTS_SQL');
     expect(extrasFn).toContain('ROUTE_REVIEWS_SQL');
     expect(extrasFn).toContain('routePermitCaseFor');
+    expect(extrasFn).toContain('publicReviewerName');
+    expect(extrasFn).not.toMatch(/new\s+Set\s*[<(]/);
     expect(extrasFn).not.toContain('loadNearestFreeDates');
     expect(extrasFn).not.toContain('location_real_time_status');
     expect(extrasFn).not.toContain('countView');
@@ -130,13 +135,13 @@ describe('JSON-круг кэшируемых дополнений — как п�
     const slug = authorFeedSlug(ALINA)!;
     const stored = asCachedJson({
       feedSlugList: [...new Set([slug])],
-      reviewsResult: { rows: [{ id: '1', rating: 5, comment: 'ok', created_at: new Date('2026-01-01T00:00:00Z'), author_name: 'Анна Борисова' }] },
+      reviews: [{ id: '1', rating: 5, comment: 'ok', createdAt: '2026-01-01T00:00:00.000Z', authorName: 'Анна Б.' }],
       tourShots: [{ url: '/img/a.jpg', author: ALINA }],
     });
     expect(jsonUnsafePaths({ feedSlugList: [...new Set([slug])] })).toEqual([]);
     expect(stored.feedSlugList).toEqual([slug]);
     expect(Array.isArray(stored.feedSlugList)).toBe(true);
-    expect(typeof stored.reviewsResult.rows[0].created_at).toBe('string');
+    expect(stored.reviews[0].authorName).toBe('Анна Б.');
 
     const feedSlugs = new Set(stored.feedSlugList);
     const hero = { author: ALINA, license: null, licenseUrl: null, sourceUrl: null };
@@ -144,7 +149,6 @@ describe('JSON-круг кэшируемых дополнений — как п�
     expect(attributionWithFeed(hero, feedSlugs)?.sourceUrl).toBe('/foto/alina-gusakova');
     expect(() => rightsWithFeed({ '/img/a.jpg': ALINA }, {}, feedSlugs)).not.toThrow();
     expect(rightsWithFeed({ '/img/a.jpg': ALINA }, {}, feedSlugs)['/img/a.jpg']?.sourceUrl).toBe('/foto/alina-gusakova');
-    expect(publicReviewerName(stored.reviewsResult.rows[0].author_name)).toBe('Анна Б.');
   });
 
   it('если в кэш положить Set, после круга это {} и .has падает — сторож формы', () => {
@@ -156,25 +160,25 @@ describe('JSON-круг кэшируемых дополнений — как п�
 
   it('кэшируемые значения места/маршрута (форма загрузчика) без Set/Map/классов', () => {
     const placeExtras = asCachedJson({
-      nearbyResult: { rows: [{ id: 'p', slug: 'x', name: 'Сопка', location_type: null, lat: '53.1', lng: '158.6', distance_km: 1.2, thumb_url: null, photo_url: null }] },
-      reviewsResult: { rows: [{ id: '1', rating: 5, comment: null, created_at: new Date('2026-01-02T00:00:00Z'), author_name: 'Иван Петров' }] },
-      reviewsSummaryResult: { rows: [{ total: 1, avg: 5 }] },
-      routesResult: { rows: [] },
+      nearby: [{ id: 'p', slug: 'x', name: 'Сопка', location_type: null, lat: '53.1', lng: '158.6', distance_km: 1.2, thumb_url: null, photo_url: null }],
+      reviews: [{ id: '1', rating: 5, comment: null, createdAt: '2026-01-02T00:00:00.000Z', authorName: 'Иван П.' }],
+      reviewsSummary: { total: 1, avg: 5 },
+      routes: [],
       feedSlugList: ['alina-gusakova'],
       tourShots: [],
     });
     const routeExtras = asCachedJson({
       permitCase: { kind: 'none' },
-      waypointsResult: { rows: [] },
+      waypoints: [],
       waypointPhotos: null,
       tourPhotos: [],
-      reviewsResult: { rows: [{ id: '2', rating: 4, comment: 'да', created_at: new Date('2026-01-03T00:00:00Z'), author_full_name: 'Мария Иванова', author_own_name: null }] },
+      reviews: [{ id: '2', rating: 4, comment: 'да', createdAt: '2026-01-03T00:00:00.000Z', authorName: 'Мария И.' }],
     });
     expect(jsonUnsafePaths(placeExtras)).toEqual([]);
     expect(jsonUnsafePaths(routeExtras)).toEqual([]);
     expect('approvedRoute' in routeExtras).toBe(false);
     expect(placeExtras.feedSlugList).toEqual(['alina-gusakova']);
-    expect(typeof placeExtras.reviewsResult.rows[0].created_at).toBe('string');
+    expect(placeExtras.reviews[0].authorName).toBe('Иван П.');
   });
 
   it('статус парка не из кэша: после круга без статуса строки не утверждают «закрыт»', () => {
@@ -186,7 +190,7 @@ describe('JSON-круг кэшируемых дополнений — как п�
         readOn: '2026-11-20', status: 'closed', statusReadOn: '2026-11-21',
       }],
     };
-    const cached = asCachedJson({ permitCase: { kind: 'none' }, waypointsResult: { rows: [] } });
+    const cached = asCachedJson({ permitCase: { kind: 'none' }, waypoints: [] });
     expect('status' in cached).toBe(false);
     const lines = approvedRouteLines(live);
     expect(lines.join(' ')).toMatch(/закрыт/);

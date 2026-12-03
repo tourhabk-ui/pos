@@ -76,3 +76,11 @@ export function photoCreditFor(input: CreditInput): PhotoCredit | null {
   const href = enabled && input.feedEligible ? authorFeedPath(name) : null;
   return { name, href, kind: href ? 'author_feed' : 'text' };
 }
+
+export type FeedSlugInput = ReadonlySet<string> | readonly string[];
+
+/** Набор слагов ленты из массива (так лежит в JSON-кэше) или уже готового Set. */
+export function feedSlugSet(feedSlugs?: FeedSlugInput | null): Set<string> {
+  if (!feedSlugs) return new Set();
+  return feedSlugs instanceof Set ? feedSlugs : new Set(feedSlugs);
+}

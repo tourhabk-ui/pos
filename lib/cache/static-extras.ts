@@ -20,6 +20,13 @@ export function asCachedJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/** Date из драйвера pg в ISO-строку, чтобы в кэш не попал экземпляр Date. */
+export function cacheDateText(value: unknown): string {
+  if (value instanceof Date) return value.toISOString();
+  if (value == null) return '';
+  return String(value);
+}
+
 export function cacheStaticExtras<A extends unknown[], R>(
   fn: (...args: A) => Promise<R>,
   keyParts: string[],

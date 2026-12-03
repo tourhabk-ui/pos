@@ -86,7 +86,7 @@ describe('карточка: вёрстка не менялась, ссылку �
     const src = read('lib/places/place-detail.ts');
     expect(src).toContain('rightsWithFeed(photoCredits');
     expect(src).toContain('attributionWithFeed(photoAttributionOf(r), feedSlugs)');
-    expect(src).toContain('loadPlaceTourPhotos(placePk, { feedSlugs })');
+    expect(src).toContain('loadPlaceTourPhotos(placePk, { feedSlugs: feedSlugList })');
     expect(src).toContain('String(r.place_pk)');
   });
 });

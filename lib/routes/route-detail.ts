@@ -16,7 +16,7 @@
  * Точки пути, отзывы, условия пропуска (permit) и запасные снимки —
  * статичные дополнения, кэш 10 минут (см. loadRouteStaticExtras).
  */
-import { cacheStaticExtras } from '@/lib/cache/static-extras';
+import { cacheDateText, cacheStaticExtras } from '@/lib/cache/static-extras';
 import { query } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
 import { extractTrackpoints, decimateTrackWithScale } from '@/lib/routes/track';
@@ -258,7 +258,7 @@ async function loadRouteOperational(routeDbId: string, id: string): Promise<{
   return { operationalResult, operationalUnavailable };
 }
 
-async function loadRouteStaticExtrasUncached(
+export async function loadRouteStaticExtrasUncached(
   routeDbId: string,
   id: string,
   ownPhotos: boolean,
@@ -278,16 +278,30 @@ async function loadRouteStaticExtrasUncached(
     }),
   ]);
   const permitCase = permitCardCase(permitRaw);
-  const feedSlugs = ownPhotos ? new Set<string>() : await loadFeedAuthorSlugs();
+  const feedSlugList = ownPhotos ? [] : [...await loadFeedAuthorSlugs()];
   const waypointPhotos: WaypointPhotos | null = ownPhotos ? null : await query(WAYPOINT_PHOTOS_SQL, [routeDbId])
-    .then(res => toWaypointPhotos(res.rows as Array<{ url: unknown; author: unknown; place_name: unknown }>, { feedSlugs }))
+    .then(res => toWaypointPhotos(res.rows as Array<{ url: unknown; author: unknown; place_name: unknown }>, { feedSlugs: feedSlugList }))
     .catch((err: unknown) => { logQueryFailure('waypoint_photos', err, id); return null; });
   const tourPhotos: RouteTourPhoto[] = ownPhotos || (waypointPhotos?.urls.length ?? 0) > 0 ? [] : await query(ROUTE_TOUR_PHOTOS_SQL, [routeDbId])
-    .then(res => toRouteTourPhotos(res.rows as unknown as TourPhotoRow[], { feedSlugs }))
+    .then(res => toRouteTourPhotos(res.rows as unknown as TourPhotoRow[], { feedSlugs: feedSlugList }))
     .catch((err: unknown) => { logQueryFailure('route_tour_photos', err, id); return []; });
-  // feedSlugs в кэш не кладём: они нужны только чтобы проставить ссылки
-  // на ленту в снимках до записи в кэш.
-  return { permitCase, waypointsResult, waypointPhotos, tourPhotos, reviewsResult };
+  // В кэш — только rows и уже сокращённое публичное имя автора. Полное
+  // users.name и Set слагов ленты сюда не попадают.
+  return {
+    permitCase,
+    waypoints: waypointsResult.rows,
+    waypointPhotos,
+    tourPhotos,
+    reviews: reviewsResult.rows.map((rv) => ({
+      id: String(rv.id),
+      rating: rv.rating != null ? Number(rv.rating) : null,
+      comment: (rv.comment as string | null) ?? null,
+      authorName: publicReviewerName(
+        (rv.author_own_name as string | null) ?? (rv.author_full_name as string | null),
+      ),
+      createdAt: cacheDateText(rv.created_at),
+    })),
+  };
 }
 
 export function loadRouteStaticExtras(
@@ -300,7 +314,7 @@ export function loadRouteStaticExtras(
 ) {
   return cacheStaticExtras(
     loadRouteStaticExtrasUncached,
-    ['route-static-extras-v2'],
+    ['route-static-extras-v3'],
     ROUTE_STATIC_EXTRAS_REVALIDATE_SECONDS,
   )(routeDbId, id, ownPhotos, title, parkName, reviewKey);
 }
@@ -413,7 +427,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
     ),
   ]);
   const { operationalResult, operationalUnavailable } = operational;
-  const { permitCase, waypointsResult, waypointPhotos, tourPhotos, reviewsResult } = extras;
+  const { permitCase, waypoints: waypointRows, waypointPhotos, tourPhotos, reviews } = extras;
 
   /**
    * Линия маршрута — считается ОДИН раз: её просят и черта, и вычисленные
@@ -432,7 +446,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
    * Тип на строке стоит затем, чтобы третьего раза не было: теперь чужое
    * имя колонки не компилируется.
    */
-  const wpRowsWithCoords = (waypointsResult.rows as unknown as WaypointRow[]).filter(hasCoords);
+  const wpRowsWithCoords = (waypointRows as unknown as WaypointRow[]).filter(hasCoords);
   const wpLinkKinds = wpRowsWithCoords.map(w => asLinkKind(w.link_kind ?? null));
 
   /**
@@ -509,7 +523,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
     derivedStages = deriveStages({
       track,
       places: (nearby.rows as Array<{ id: string; slug: string | null; name: string; lat: number; lng: number; locationType: string | null }>),
-      establishedPlaceIds: waypointsResult.rows.map(w => String(w.place_id)),
+      establishedPlaceIds: waypointRows.map(w => String(w.place_id)),
     });
   }
 
@@ -592,7 +606,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
           geometrySource: ((r.geometry as { source?: string } | null)?.source ?? null),
           // Точки ПУТИ, а не все связи: паспорт говорит о линии и о том,
           // чем её поверяют, а «рядом» её не поверяет ничем (миграция 874).
-          waypointsCount: waypointsResult.rows.filter(
+          waypointsCount: waypointRows.filter(
             w => isPathPoint(asLinkKind(w.link_kind as string | null)),
           ).length,
           routeVersion: r.route_version != null ? Number(r.route_version) : null,
@@ -692,20 +706,9 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
           points: relief.points,
         };
       })(),
-      reviews: reviewsResult.rows.map(rv => ({
-        id:         String(rv.id),
-        rating:     rv.rating != null ? Number(rv.rating) : null,
-        comment:    (rv.comment as string | null) ?? null,
-        // Полное имя аккаунта на публичную страницу не уходит: имя
-        // сокращается тем же правилом, что у отзывов о жилье
-        // (lib/reviews/public-name.ts). Было `COALESCE(u.name, 'Турист')`.
-        authorName: publicReviewerName(
-          (rv.author_own_name as string | null) ?? (rv.author_full_name as string | null),
-        ),
-        createdAt:  rv.created_at as string,
-      })),
+      reviews,
       createdAt:   r.created_at as string,
-      waypoints: waypointsResult.rows.map(w => ({
+      waypoints: waypointRows.map(w => ({
         position:     Number(w.position),
         isStart:      w.is_start as boolean,
         isEnd:        w.is_end as boolean,

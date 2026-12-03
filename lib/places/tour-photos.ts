@@ -26,7 +26,7 @@
  */
 import { shownPhotoSql } from '@/lib/images/origin';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
-import { authorFeedSlug, photoCreditFor } from '@/lib/media/author-credit';
+import { authorFeedSlug, photoCreditFor, feedSlugSet, type FeedSlugInput } from '@/lib/media/author-credit';
 import { operatorPausedOnTourBlocks } from '@/lib/operators/site-pause';
 import {
   CREDITED_FIRST, TOUR_PHOTO_AUTHOR_SQL, TOUR_PHOTOS_LIMIT, tourPhotoAllowedSql, toRouteTourPhotos,
@@ -113,7 +113,7 @@ export const PLACE_CARD_GALLERY_PHOTOS_SQL = `
    WHERE NOT EXISTS (SELECT 1 FROM ai_route_images ai WHERE ai.route_id = p.ark_id AND ${shownPhotoSql('ai.model')})
    ORDER BY c.aid, g.position`;
 
-type FeedOpts = { feedSlugs?: ReadonlySet<string>; feedEnabled?: boolean };
+type FeedOpts = { feedSlugs?: FeedSlugInput; feedEnabled?: boolean };
 
 function logFail(what: string, n: number, err: unknown): void {
   const code = (err as { code?: unknown })?.code;
@@ -147,7 +147,7 @@ export function toGalleryCardPhoto(r: TourPhotoRow, opts: FeedOpts = {}): RouteT
   const credit = photoCreditFor({
     author,
     partner: partnerName ? { name: partnerName, slug: str(r.partner_slug), isPublic: r.partner_public === true } : null,
-    feedEligible: author ? opts.feedSlugs?.has(authorFeedSlug(author) ?? '') ?? false : false,
+    feedEligible: author ? feedSlugSet(opts.feedSlugs).has(authorFeedSlug(author) ?? '') : false,
     feedEnabled: opts.feedEnabled,
   });
   return { url, credit: credit ?? { name: '', href: null, kind: 'text' }, tourTitle: '', tourSlug: null, placeName: str(r.place_name) };
