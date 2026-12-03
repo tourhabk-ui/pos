@@ -19,7 +19,6 @@ import {
 import {
   containsServerDirective,
   decodeEscapes,
-  stripComments,
   forbiddenImportReason,
   judgeAgentContent,
 } from '../../lib/agents/execution/code-change-content';
@@ -455,10 +454,12 @@ describe('6. сторож не попадает в клиентский код',
     expect(users).toContain('lib/agents/execution/handlers/code-change-executor.ts');
   });
 
-  it('модуль содержимого без зависимостей, кроме node:path (typescript в рабочей сборке — devDependency)', () => {
+  it('модуль содержимого: node:path и только тип typescript; сам парсер грузится лениво (PR-4c)', () => {
     const src = readFileSync(join(ROOT, 'lib/agents/execution/code-change-content.ts'), 'utf-8');
-    const imports = [...src.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]);
+    const imports = [...src.matchAll(/^import (?!type ).* from '([^']+)'/gm)].map((m) => m[1]);
     expect(imports).toEqual(['node:path']);
+    expect(src).toMatch(/^import type \* as TS from 'typescript';$/m);
+    expect(src).toMatch(/require\('typescript'\)/);
   });
 });
 
@@ -484,22 +485,14 @@ describe('7. обходы читателя 4: комментарии, process, e
     expect(bad(PAGE, src + tail), src).toBe(true);
   });
 
-  it('комментарии в обычном коде не мешают; закомментированный запрещённый импорт по-прежнему отказ (консервативно)', () => {
-    expect(bad(PAGE, "// import { pool } from '@/lib/db-pool';\nimport Link from 'next/link';" + tail)).toBe(true);
+  it('комментарии в обычном коде не мешают; закомментированный импорт — не код (PR-4c: разбор, не текст)', () => {
+    expect(good(PAGE, "// import { pool } from '@/lib/db-pool';\nimport Link from 'next/link';" + tail)).toBe(true);
+    expect(good(PAGE, "/* const k = process.env.JWT_SECRET; eval('1') */\nimport Link from 'next/link';" + tail)).toBe(true);
     expect(good(PAGE, "import Link from /* ok */ 'next/link';" + tail)).toBe(true);
     expect(good(PAGE, "import { Hero } from /* hero */ '@/components/homepage/Hero';" + tail)).toBe(true);
     expect(good(PAGE, "const url = 'https://vedarai.ru/x'; // ссылка\nconst t = '/* не комментарий */';" + tail)).toBe(true);
   });
 
-  it('stripComments: строки с // и /* сохраняются в разборе с учётом строк, вырезаются в грубом', () => {
-    const [aware, noBlock, noAny] = stripComments("a /* b */ c // d\nconst u = 'http://x'; /* y");
-    expect(aware).toContain("'http://x'");
-    expect(aware).not.toContain('b */');
-    expect(aware).not.toContain('d');
-    expect(noBlock).toContain('// d');
-    expect(noBlock).not.toContain('/* y');
-    expect(noAny).not.toContain('//x');
-  });
 
   it.each([
     "import { env } from 'process';",
