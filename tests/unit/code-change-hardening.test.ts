@@ -531,7 +531,7 @@ describe('7. обходы читателя 4: комментарии, process, e
     "const v = globalThis?.['pro' + 'cess'];",
     "const v = global['pro' + 'cess'];",
     "const g = globalThis;\nconst v = g['pro' + 'cess'];",
-    "const g = global;",
+    "const g = global; const v = g[k];",
     "foo(globalThis);",
     "const o = { g: globalThis };",
   ])('динамическое выполнение и доступ к process в обход: %s', (src) => {

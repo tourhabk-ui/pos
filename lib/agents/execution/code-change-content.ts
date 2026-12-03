@@ -28,19 +28,35 @@
  *      (через точку, без ?. и скобок). import.meta — отказ целиком.
  *   4. eval, Function, require, module, exports, Reflect, __webpack_require__ и
  *      подобные — отказ при любом упоминании как значения (в типах — можно).
- *   5. globalThis / global / window / self / top / parent / frames — только
- *      `X.имя`, `X['литерал']`, `typeof X`, `'k' in X` (через скобки, as, !).
- *      Значение (в переменную, массив, spread, аргумент, as any без доступа к
- *      свойству) и вычисляемый ключ — отказ.
- *   6. Запретные имена свойств (constructor, __proto__, getPrototypeOf,
+ *   5. globalThis / global / window / self / top / parent / frames и document —
+ *      только `X.имя`, `X['литерал']`, `typeof X`, `'k' in X` (через скобки, as, !).
+ *      `const w = window` (имя объявлено один раз) — псевдоним только для чтения:
+ *      `w.имя` можно, вызов метода, запись, delete, передача значением — отказ.
+ *      Иначе значение (массив, spread, аргумент) и вычисляемый ключ — отказ.
+ *   6. Запретные имена свойств (constructor, __proto__, prototype, getPrototypeOf,
  *      getOwnPropertyDescriptor(s), process, eval, Function, innerHTML,
  *      insertAdjacentHTML, document.write…) — отказ через точку, литеральный
  *      ключ, деструктуризацию и строковый литерал-аргумент. Строковые выражения,
  *      которые сворачиваются в такое имя ('constr' + 'uctor', шаблон, [..].join),
  *      — отказ. String.fromCharCode/fromCodePoint — отказ.
- *   7. setTimeout / setInterval / setImmediate / execScript со строкой —
- *      отказ. with — отказ. Строка «javascript:» — отказ.
- *   8. <script> в JSX — только type="application/ld+json"; iframe/object/embed/base,
+ *   7. obj[expr] (PR-4c, второй круг): ключ — литерал, свёртка в известную
+ *      незапретную строку или заведомое число (числовой литерал, счётчик
+ *      `for (let i = <число>; …; i++)`, арифметика). Неизвестный ключ (atob,
+ *      decodeURIComponent, split/reverse/join, параметр, свойство) может оказаться
+ *      'constructor', '__proto__' или 'innerHTML', поэтому такое значение можно
+ *      только прочитать в безвредное место: текст и атрибут встроенного элемента
+ *      JSX, шаблонная строка без тега, сравнение, условие, String()/Number(),
+ *      const-переменная с теми же ограничениями. Вызов, запись, передача в функцию,
+ *      return, массив, объект — отказ. Для таблицы-литерала файла (`const T = {…}`)
+ *      можно ещё отдать значение компоненту и отрисовать как <Icon />: из такой
+ *      таблицы приходит либо её значение, либо член Object.prototype, но не
+ *      Function. Санкционированный вид для остального:
+ *      `Object.hasOwn(T, k) ? T[k] : …` (T и k — простые имена).
+ *   8. setTimeout / setInterval / setImmediate / execScript — первым аргументом
+ *      только стрелка, function-выражение, функция этого файла или resolve из
+ *      `new Promise(…)`; строка и любое неизвестное выражение — отказ. new Function
+ *      закрыт как Function. with — отказ. Строка «javascript:» — отказ.
+ *   9. <script> в JSX — только type="application/ld+json"; iframe/object/embed/base,
  *      next/script и createElement('script'…) — отказ; dangerouslySetInnerHTML —
  *      только {{ __html: JSON.stringify(…) }} (по желанию с .replace(…)) или
  *      {{ __html: jsonLdHtml(…) }} из @/lib/seo/json-ld-html.
@@ -50,15 +66,16 @@
  * разметка (script, iframe, on*=, javascript:, expression(), внешний @import).
  * .mdx разобрать нечем — отказ.
  *
- * Чего сторож НЕ ловит (и не может, статически): ключ, собранный во время
- * выполнения несворачиваемым преобразованием (decodeURIComponent, split/reverse)
- * и применённый к обычному объекту; отправку данных на чужой адрес fetch'ем.
+ * Чего сторож НЕ ловит (и не может, статически): отправку данных на чужой адрес
+ * (fetch, <img src>) и логику, которая вредна, но написана обычным кодом.
  * Последняя преграда — человек, который мержит PR агента.
  *
- * typescript в рабочей сборке — devDependency, но Next держит его во внешних
- * серверных пакетах (server-external-packages) и трассирует в standalone.
- * Загружается лениво: если модуля нет, сторож отказывает, а не роняет
- * исполнитель и очередь ядра.
+ * typescript в рабочей сборке — devDependency. Чтобы он доехал до образа,
+ * next.config.js явно держит его во внешних серверных пакетах
+ * (serverExternalPackages) и добавляет lib/typescript.js в трассировку
+ * (outputFileTracingIncludes) маршрутов, которые зовут исполнитель агента.
+ * Загружается лениво: если модуля всё же нет, сторож отказывает на любую правку
+ * (агент перестаёт править, но не роняет исполнитель и очередь ядра).
  *
  * Файл лежит в lib/agents/execution/** — агенту закрыт.
  * Импортируется только серверным обработчиком; клиентским компонентам нельзя
@@ -290,7 +307,7 @@ const SAFE_HTML_HELPERS: readonly { module: string; name: string }[] = [{ module
 const BANNED_PROPS: ReadonlySet<string> = new Set([
   'constructor', '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__',
   'getPrototypeOf', 'setPrototypeOf', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors',
-  'getOwnPropertyNames', 'defineProperty', 'defineProperties', 'caller', 'callee',
+  'getOwnPropertyNames', 'defineProperty', 'defineProperties', 'caller', 'callee', 'prototype',
   'process', 'eval', 'Function', 'require', 'globalThis', 'global', 'mainModule', 'binding', 'dlopen',
   'defaultView', 'contentWindow', 'contentDocument', 'opener', 'frames',
   'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'createContextualFragment',
@@ -358,7 +375,20 @@ export function judgeCodeAst(path: string, text: string): string | null {
   const constStrings = new Map<string, string>();
   // Имена, объявленные в файле, и источник импортированных имён.
   const declared = new Set<string>();
+  // Сколько раз имя объявлено в файле (в любой области). Сворачивать и считать
+  // псевдонимом можно только имя, объявленное ровно один раз: иначе тень
+  // (`const k = 'a'` снаружи, `const k = atob(…)` внутри) подменит значение.
+  const declCount = new Map<string, number>();
   const imported = new Map<string, { module: string; name: string }>();
+  // Использования имён как значений (для проверки переменной с непроверяемым значением).
+  const refsByName = new Map<string, TS.Identifier[]>();
+  // const T = { … } / [ … ] — таблицы-литералы файла.
+  const literalTables = new Set<string>();
+  // const w = window / globalThis / document — псевдоним только для чтения свойств.
+  const aliasVars = new Map<string, string>();
+  // Функции файла, объявленные ровно один раз: function f() {} и const f = () => …
+  const knownFunctions = new Set<string>();
+  const uniquelyDeclared = (name: string): boolean => (declCount.get(name) ?? 0) === 1;
 
   const refuse = (why: string): never => {
     throw new Refusal(why);
@@ -380,7 +410,7 @@ export function judgeCodeAst(path: string, text: string): string | null {
     const s = strValue(n);
     if (s !== null) return s;
     if (ts.isNumericLiteral(n)) return n.text;
-    if (ts.isIdentifier(n)) return constStrings.get(idName(n)) ?? null;
+    if (ts.isIdentifier(n)) return uniquelyDeclared(idName(n)) ? constStrings.get(idName(n)) ?? null : null;
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       const l = fold(n.left, depth + 1);
       const r = fold(n.right, depth + 1);
@@ -480,6 +510,67 @@ export function judgeCodeAst(path: string, text: string): string | null {
     );
   };
 
+  /**
+   * `const w = window` (можно через as/!/скобки): имя объявлено в файле ровно один
+   * раз и дальше используется только для чтения свойств (checkAliasVarUse).
+   */
+  const isReadOnlyAliasDeclaration = (top: TS.Node): boolean => {
+    const d = top.parent;
+    if (!d || !ts.isVariableDeclaration(d) || d.initializer !== top || !ts.isIdentifier(d.name)) return false;
+    if (!d.parent || !ts.isVariableDeclarationList(d.parent) || !(d.parent.flags & ts.NodeFlags.Const)) return false;
+    return aliasVars.has(idName(d.name));
+  };
+
+  /**
+   * Использование псевдонима глобального объекта: только чтение свойства по имени
+   * или литералу (не из запретных), typeof и `in`. Вызов метода через псевдоним,
+   * присваивание, delete, ++/-- на любом звене цепочки (w.a.b() и w.a.b = … тоже),
+   * передача значением, вычисляемый ключ — отказ.
+   * Так псевдоним не умеет ничего сверх прямого `window.имя`, а то, что умеет,
+   * проверяется теми же правилами.
+   */
+  const checkAliasVarUse = (id: TS.Identifier, alias: string, of: string) => {
+    const top = unwrapUp(id);
+    const p = top.parent;
+    const label = `${alias} (= ${of})`;
+    if (!p) refuse(`${label} как значение`);
+    if (ts.isTypeOfExpression(p)) return;
+    if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InKeyword && p.right === top) return;
+    let access: TS.Node | null = null;
+    let prop: string | null = null;
+    if (ts.isPropertyAccessExpression(p) && p.expression === top) {
+      access = p;
+      prop = idName(p.name);
+    } else if (ts.isElementAccessExpression(p) && p.expression === top) {
+      access = p;
+      prop = strValue(p.argumentExpression) ?? (ts.isNumericLiteral(p.argumentExpression) ? p.argumentExpression.text : null);
+      if (prop === null) refuse(`${label}[…] с вычисляемым ключом в правке агента закрыт`);
+    }
+    if (!access || prop === null) refuse(`${label} как значение (в переменной, аргументе, spread) в правке агента закрыт — только чтение свойств`);
+    const k = plain(prop as string);
+    if (BANNED_PROPS.has(k) || GLOBAL_ALIASES.has(k) || BANNED_IDENTIFIERS.has(k) || BANNED_STRING_VALUES.has(k) ||
+      (of === 'document' && BANNED_DOCUMENT_PROPS.has(k))) {
+      refuse(`${label}.${k} в правке агента закрыт`);
+    }
+    // Вся цепочка от псевдонима: w.a.b.c(…) и w.a.b = … тоже вызов и запись через него.
+    let a = unwrapUp(access as TS.Node);
+    while (a.parent && ((ts.isPropertyAccessExpression(a.parent) || ts.isElementAccessExpression(a.parent)) && a.parent.expression === a)) {
+      a = unwrapUp(a.parent);
+    }
+    const ap = a.parent;
+    if (ap && (ts.isCallExpression(ap) || ts.isNewExpression(ap) || ts.isTaggedTemplateExpression(ap)) && (ap as { expression?: TS.Node }).expression === a) {
+      refuse(`вызов через псевдоним ${label} в правке агента закрыт — только чтение`);
+    }
+    if (ap && ts.isBinaryExpression(ap) && ap.left === a && ap.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && ap.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      refuse(`присваивание через псевдоним ${label} в правке агента закрыто`);
+    }
+    if (ap && (ts.isDeleteExpression(ap) || ((ts.isPrefixUnaryExpression(ap) || ts.isPostfixUnaryExpression(ap)) &&
+      (ap.operator === ts.SyntaxKind.PlusPlusToken || ap.operator === ts.SyntaxKind.MinusMinusToken)))) {
+      refuse(`изменение через псевдоним ${label} в правке агента закрыто`);
+    }
+    if (k === 'document') checkDocumentUse(access as TS.Node, `${alias}.document`);
+  };
+
   const checkGlobalAliasUse = (id: TS.Identifier, name: string) => {
     const top = unwrapUp(id);
     const p = top.parent;
@@ -492,6 +583,7 @@ export function judgeCodeAst(path: string, text: string): string | null {
       if (prop === 'document') checkDocumentUse(p, `${name}.document`);
       return;
     }
+    if (isReadOnlyAliasDeclaration(top)) return;
     if (ts.isElementAccessExpression(p) && p.expression === top) {
       const key = strValue(p.argumentExpression) ?? (ts.isNumericLiteral(p.argumentExpression) ? p.argumentExpression.text : null);
       if (key === null) refuse(`${name}[…] с вычисляемым ключом в правке агента закрыт (обход запрета на process)`);
@@ -513,6 +605,7 @@ export function judgeCodeAst(path: string, text: string): string | null {
     if (!p) refuse(`${label} как значение`);
     if (ts.isTypeOfExpression(p)) return;
     if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InKeyword && p.right === top) return;
+    if (label === 'document' && isReadOnlyAliasDeclaration(top)) return;
     if (ts.isPropertyAccessExpression(p) && p.expression === top) {
       const prop = idName(p.name);
       if (BANNED_DOCUMENT_PROPS.has(prop) || BANNED_PROPS.has(prop)) refuse(`${label}.${prop} в правке агента закрыт`);
@@ -551,7 +644,9 @@ export function judgeCodeAst(path: string, text: string): string | null {
   const checkPropName = (name: string, where: string, objectNode?: TS.Node) => {
     const n = plain(name);
     if (BANNED_PROPS.has(n)) refuse(`свойство «${n}» (${where}) в правке агента закрыто`);
-    if (objectNode && ts.isIdentifier(objectNode) && idName(objectNode) === 'document' && BANNED_DOCUMENT_PROPS.has(n)) {
+    const isDocObject = !!objectNode && ((ts.isIdentifier(objectNode) && idName(objectNode) === 'document') ||
+      (ts.isPropertyAccessExpression(objectNode) && idName(objectNode.name) === 'document'));
+    if (isDocObject && BANNED_DOCUMENT_PROPS.has(n)) {
       refuse(`document.${n} в правке агента закрыт`);
     }
   };
@@ -602,6 +697,330 @@ export function judgeCodeAst(path: string, text: string): string | null {
     return false;
   };
 
+  /**
+   * Первый аргумент таймера: стрелка, function-выражение, функция файла,
+   * объявленная ровно один раз, или resolve/reject из `new Promise((resolve) => …)`.
+   * Всё прочее (строка, atob(…), свойство, параметр) — неизвестно, отказ.
+   */
+  const isKnownFunction = (n: TS.Node): boolean => {
+    let cur = n;
+    while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isNonNullExpression(cur) || ts.isSatisfiesExpression(cur)) cur = cur.expression;
+    if (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) return true;
+    if (!ts.isIdentifier(cur)) return false;
+    const name = idName(cur);
+    if (knownFunctions.has(name) && uniquelyDeclared(name)) return true;
+    // resolve в new Promise((resolve, reject) => …): параметр исполнителя Promise.
+    if (!uniquelyDeclared(name) || declared.has('Promise')) return false;
+    for (let p: TS.Node | undefined = cur.parent; p; p = p.parent) {
+      if ((ts.isArrowFunction(p) || ts.isFunctionExpression(p))) {
+        const idx = p.parameters.findIndex((prm) => ts.isIdentifier(prm.name) && idName(prm.name) === name);
+        if (idx === -1) continue;
+        const call = p.parent;
+        return idx <= 1 && !!call && ts.isNewExpression(call) && call.arguments?.[0] === p &&
+          ts.isIdentifier(call.expression) && idName(call.expression) === 'Promise';
+      }
+    }
+    return false;
+  };
+
+  /** Идентификатор — счётчик `for (let i = <число>; …; i++)`, который в цикле не переприсваивается и не затеняется. */
+  const isLoopCounter = (id: TS.Identifier): boolean => {
+    const name = idName(id);
+    for (let p: TS.Node | undefined = id.parent; p; p = p.parent) {
+      if (ts.isFunctionLike(p) && p.parameters.some((prm) => bindsName(prm.name, name))) return false;
+      if (!ts.isForStatement(p)) continue;
+      const init = p.initializer;
+      if (!init || !ts.isVariableDeclarationList(init) || !(init.flags & ts.NodeFlags.Let)) continue;
+      const decl = init.declarations.find((d) => ts.isIdentifier(d.name) && idName(d.name) === name);
+      if (!decl) continue;
+      if (init.declarations.length !== 1 || !decl.initializer || !isNumericExpr(decl.initializer, null)) return false;
+      const inc = p.incrementor;
+      const incOk = !!inc && (
+        ((ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc)) &&
+          (inc.operator === ts.SyntaxKind.PlusPlusToken || inc.operator === ts.SyntaxKind.MinusMinusToken) &&
+          ts.isIdentifier(inc.operand) && idName(inc.operand) === name) ||
+        (ts.isBinaryExpression(inc) && ts.isIdentifier(inc.left) && idName(inc.left) === name &&
+          (inc.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken || inc.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken) &&
+          ts.isNumericLiteral(inc.right)));
+      if (!incOk) return false;
+      // В условии и теле — ни присваивания, ни повторного объявления этого имени.
+      let tainted = false;
+      const scan = (m: TS.Node): void => {
+        if (tainted) return;
+        if (ts.isBinaryExpression(m) && m.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && m.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+          if (assignsName(m.left, name)) tainted = true;
+        }
+        if (ts.isIdentifier(m) && idName(m) === name && isDeclarationName(m)) tainted = true;
+        ts.forEachChild(m, scan);
+      };
+      if (p.condition) scan(p.condition);
+      scan(p.statement);
+      return !tainted;
+    }
+    return false;
+  };
+
+  const bindsName = (b: TS.BindingName, name: string): boolean => {
+    if (ts.isIdentifier(b)) return idName(b) === name;
+    return b.elements.some((e) => !ts.isOmittedExpression(e) && bindsName(e.name, name));
+  };
+
+  const assignsName = (target: TS.Node, name: string): boolean => {
+    let found = false;
+    const walk = (m: TS.Node): void => {
+      if (found) return;
+      if (ts.isIdentifier(m) && idName(m) === name) {
+        const pp = m.parent;
+        if (!(pp && ts.isPropertyAccessExpression(pp) && pp.name === m)) found = true;
+      }
+      if (ts.isElementAccessExpression(m) || ts.isPropertyAccessExpression(m)) return; // a[i] = … меняет a, не i
+      ts.forEachChild(m, walk);
+    };
+    walk(target);
+    return found;
+  };
+
+  /**
+   * Выражение, чьё значение — заведомо число (или BigInt): числовой литерал,
+   * счётчик цикла, унарные + - ~, арифметика и побитовые операции (их результат
+   * всегда число), `+` только между такими же, тернарный оператор из таких же,
+   * Math.*(…) и Number/parseInt/parseFloat(…) при незатенённых именах.
+   */
+  const isNumericExpr = (n: TS.Node, _ctx: null): boolean => {
+    let cur = n;
+    while (ts.isParenthesizedExpression(cur) || ts.isNonNullExpression(cur)) cur = cur.expression;
+    if (ts.isNumericLiteral(cur) || ts.isBigIntLiteral(cur)) return true;
+    if (ts.isIdentifier(cur)) return isLoopCounter(cur);
+    if (ts.isPrefixUnaryExpression(cur)) {
+      if (cur.operator === ts.SyntaxKind.PlusToken || cur.operator === ts.SyntaxKind.MinusToken || cur.operator === ts.SyntaxKind.TildeToken) return true;
+      return false;
+    }
+    if (ts.isBinaryExpression(cur)) {
+      const k = cur.operatorToken.kind;
+      const arith = [
+        ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken,
+        ts.SyntaxKind.AsteriskAsteriskToken, ts.SyntaxKind.BarToken, ts.SyntaxKind.AmpersandToken, ts.SyntaxKind.CaretToken,
+        ts.SyntaxKind.LessThanLessThanToken, ts.SyntaxKind.GreaterThanGreaterThanToken, ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
+      ];
+      if (arith.includes(k)) return true;
+      if (k === ts.SyntaxKind.PlusToken) return isNumericExpr(cur.left, null) && isNumericExpr(cur.right, null);
+      return false;
+    }
+    if (ts.isConditionalExpression(cur)) return isNumericExpr(cur.whenTrue, null) && isNumericExpr(cur.whenFalse, null);
+    if (ts.isCallExpression(cur)) {
+      const e = cur.expression;
+      if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && idName(e.expression) === 'Math' && !declared.has('Math')) return true;
+      if (ts.isIdentifier(e) && ['Number', 'parseInt', 'parseFloat'].includes(idName(e)) && !declared.has(idName(e))) return true;
+    }
+    return false;
+  };
+
+  /**
+   * Ключ obj[expr]: литерал, свёртка в известную строку (не запретную) или число.
+   * Всё прочее — отказ: ключ, собранный во время выполнения (atob, decodeURIComponent,
+   * split/reverse/join, параметр, свойство), может оказаться 'constructor',
+   * '__proto__' или 'innerHTML'.
+   */
+  const checkElementKey = (n: TS.ElementAccessExpression) => {
+    const arg = n.argumentExpression;
+    const lit = strValue(arg);
+    if (lit !== null) return checkPropName(lit, 'литеральный ключ', n.expression);
+    if (ts.isNumericLiteral(arg)) return;
+    const folded = fold(arg);
+    if (folded !== null) {
+      checkPropName(folded, 'свёрнутый ключ', n.expression);
+      checkStringValue(folded, 'свёрнутый ключ');
+      return;
+    }
+    if (isNumericExpr(arg, null)) return;
+    if (guardedByHasOwn(n)) return;
+    // Ключ неизвестен. Значение такого чтения может оказаться чем угодно из
+    // прототипа (Function через 'constructor', Object.prototype через '__proto__').
+    // Безвредно оно, только пока его не вызывают, не пишут в него, не отдают
+    // наружу: тогда чтение разрешено (checkTaintedUse). Запись obj[k] = … — отказ.
+    const why = taintedUseProblem(n, 0, new Set(), isLiteralTable(n.expression));
+    if (why === null) return;
+    refuse(`obj[…] с ключом, который нельзя проверить до выполнения (${arg.getText(sf).slice(0, 60)}), в правке агента закрыт: ${why}. Можно литерал, свёрнутую строку, число, счётчик for; неизвестный ключ — только для чтения в разметку, шаблон или сравнение`);
+  };
+
+  const COMPARE_OPS: readonly TS.SyntaxKind[] = [
+    ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken,
+    ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken,
+    ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanEqualsToken,
+    ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken,
+    ts.SyntaxKind.PercentToken, ts.SyntaxKind.AsteriskAsteriskToken,
+  ];
+  const PASS_OPS: readonly TS.SyntaxKind[] = [
+    ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken,
+  ];
+  const SAFE_CONVERTERS: ReadonlySet<string> = new Set(['String', 'Number', 'Boolean', 'isNaN', 'isFinite', 'parseInt', 'parseFloat']);
+
+  /** Тег JSX — встроенный элемент (div, span, img…), не компонент. */
+  const intrinsicTag = (el: TS.Node | undefined): boolean => {
+    if (!el || !(ts.isJsxOpeningElement(el) || ts.isJsxSelfClosingElement(el))) return false;
+    return ts.isIdentifier(el.tagName) && /^[a-z]/.test(idName(el.tagName));
+  };
+
+  /**
+   * Куда уходит значение E, прочитанное по неизвестному ключу. null — безвредно,
+   * иначе причина. Разрешено: дочерний текст и атрибут встроенного элемента JSX
+   * (кроме on*, ref, dangerouslySetInnerHTML), шаблонная строка без тега,
+   * сравнение и арифметика, условие, typeof/!/void, String()/Number()…, чтение
+   * свойства (оно наследует ту же проверку), const-переменная (проверяется каждое её
+   * использование). Вызов, new, запись, delete, ++, передача в функцию, return,
+   * spread, массив и объект — отказ.
+   */
+  /**
+   * Объект — таблица-литерал файла: `const T = { … }` или `[ … ]` (через as const /
+   * satisfies), имя объявлено ровно один раз. Чтение T[k] по неизвестному ключу даёт
+   * либо значение из литерала (его проверил сторож), либо член Object.prototype /
+   * Array.prototype (Object, Array, toString…) — не Function и не произвольный код.
+   */
+  /** Область const-объявления: ближайший блок, тело функции, case или файл. */
+  const declScope = (d: TS.Node): TS.Node | null => {
+    for (let q: TS.Node | undefined = d.parent; q; q = q.parent) {
+      if (ts.isBlock(q) || ts.isSourceFile(q) || ts.isCaseClause(q) || ts.isDefaultClause(q) || ts.isModuleBlock(q) ||
+        ts.isForStatement(q) || ts.isForOfStatement(q) || ts.isForInStatement(q)) return q;
+    }
+    return null;
+  };
+
+  /** Сколько раз имя объявлено внутри узла (с вложенными областями). */
+  const declaredInside = (scope: TS.Node, name: string): number => {
+    let c = 0;
+    const walk = (m: TS.Node): void => {
+      if (ts.isIdentifier(m) && idName(m) === name && isDeclarationName(m)) c++;
+      ts.forEachChild(m, walk);
+    };
+    walk(scope);
+    return c;
+  };
+
+  /**
+   * Санкционированный вид для неизвестного ключа: `Object.hasOwn(T, k) ? T[k] : …`
+   * или `Object.hasOwn(T, k) && T[k]`. Собственное свойство — не член прототипа:
+   * ни 'constructor' → Function, ни '__proto__' → Object.prototype. T и k — простые
+   * имена, совпадают текстом; Object не затенён.
+   */
+  const guardedByHasOwn = (n: TS.ElementAccessExpression): boolean => {
+    if (declared.has('Object')) return false;
+    // Только простые имена: у цепочки через точку может быть геттер, который во
+    // второй раз вернёт другой объект или другой ключ.
+    if (!ts.isIdentifier(n.expression) || !ts.isIdentifier(n.argumentExpression)) return false;
+    const objText = n.expression.getText(sf);
+    const keyText = n.argumentExpression.getText(sf);
+    const isGuard = (c: TS.Expression): boolean => {
+      while (ts.isParenthesizedExpression(c)) c = c.expression;
+      return ts.isCallExpression(c) && ts.isPropertyAccessExpression(c.expression) &&
+        ts.isIdentifier(c.expression.expression) && idName(c.expression.expression) === 'Object' &&
+        idName(c.expression.name) === 'hasOwn' && c.arguments.length === 2 &&
+        c.arguments[0].getText(sf) === objText && c.arguments[1].getText(sf) === keyText;
+    };
+    let cur: TS.Node = n;
+    while (cur.parent && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent) || ts.isNonNullExpression(cur.parent))) cur = cur.parent;
+    const p = cur.parent;
+    if (!p) return false;
+    if (ts.isConditionalExpression(p) && p.whenTrue === cur) return isGuard(p.condition);
+    if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && p.right === cur) return isGuard(p.left);
+    return false;
+  };
+
+  const isLiteralTable = (obj: TS.Expression): boolean => {
+    let o: TS.Expression = obj;
+    while (ts.isParenthesizedExpression(o) || ts.isNonNullExpression(o) || ts.isAsExpression(o)) o = o.expression;
+    if (!ts.isIdentifier(o)) return false;
+    const name = idName(o);
+    return literalTables.has(name) && uniquelyDeclared(name);
+  };
+
+  const taintedUseProblem = (expr: TS.Node, depth: number, seen: Set<string>, table: boolean): string | null => {
+    if (depth > 30) return 'слишком длинная цепочка использования';
+    let cur: TS.Node = expr;
+    for (;;) {
+      const p = cur.parent;
+      if (!p) return 'значение без места';
+      if ((ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p) || ts.isTypeAssertionExpression(p)) && p.expression === cur) { cur = p; continue; }
+      if (ts.isBinaryExpression(p) && PASS_OPS.includes(p.operatorToken.kind)) { cur = p; continue; }
+      if (ts.isConditionalExpression(p) && p.condition !== cur) { cur = p; continue; }
+      break;
+    }
+    const p = cur.parent as TS.Node;
+    if (ts.isConditionalExpression(p)) return null; // условие
+    if (ts.isJsxExpression(p)) {
+      const host = p.parent;
+      if (host && ts.isJsxAttribute(host)) {
+        const attr = host.name.getText(sf);
+        if (/^on[A-Z]/.test(attr) || attr === 'ref' || attr === 'dangerouslySetInnerHTML') return `атрибут ${attr}`;
+        if (attr === 'key') return null; // key React не передаёт компоненту
+        return intrinsicTag(host.parent?.parent) || table ? null : `атрибут компонента (${attr}) — компонент может вызвать значение`;
+      }
+      if (host && ts.isJsxElement(host)) return intrinsicTag(host.openingElement) || table ? null : 'дочерний элемент компонента (может быть вызван как функция)';
+      if (host && ts.isJsxFragment(host)) return null;
+      return 'JSX';
+    }
+    if (ts.isTemplateSpan(p)) {
+      const tpl = p.parent;
+      return tpl && tpl.parent && ts.isTaggedTemplateExpression(tpl.parent) ? 'тег шаблона получает значение' : null;
+    }
+    if (ts.isBinaryExpression(p)) {
+      const k = p.operatorToken.kind;
+      if (k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment) return p.left === cur ? 'запись' : 'присваивание значения';
+      if (COMPARE_OPS.includes(k)) return null;
+      if (k === ts.SyntaxKind.InKeyword && p.left === cur) return null;
+      return `операция ${ts.SyntaxKind[k]}`;
+    }
+    if (ts.isTypeOfExpression(p) || ts.isVoidExpression(p)) return null;
+    if (ts.isPrefixUnaryExpression(p)) {
+      return p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken ? 'изменение' : null;
+    }
+    if (ts.isPostfixUnaryExpression(p) || ts.isDeleteExpression(p)) return 'изменение';
+    if ((ts.isIfStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p) || ts.isSwitchStatement(p) || ts.isCaseClause(p)) && p.expression === cur) return null;
+    if (ts.isForStatement(p) && p.condition === cur) return null;
+    if (ts.isExpressionStatement(p)) return null;
+    if (ts.isPropertyAccessExpression(p) && p.expression === cur) {
+      return taintedUseProblem(p, depth + 1, seen, false); // имя свойства проверяет checkPropName
+    }
+    if (ts.isElementAccessExpression(p) && p.argumentExpression === cur) return null; // ключ проверяется отдельно
+    if (ts.isElementAccessExpression(p) && p.expression === cur) return taintedUseProblem(p, depth + 1, seen, false);
+    // <Icon /> из таблицы-литерала: React вызовет либо компонент из литерала, либо
+    // член прототипа (Object, toString…) — исполнить строку так нельзя.
+    if (table && (ts.isJsxSelfClosingElement(p) || ts.isJsxOpeningElement(p) || ts.isJsxClosingElement(p)) && p.tagName === cur) return null;
+    if (ts.isCallExpression(p)) {
+      if (p.expression === cur) return 'вызов';
+      const callee = p.expression;
+      if (ts.isIdentifier(callee) && SAFE_CONVERTERS.has(idName(callee)) && !declared.has(idName(callee))) return null;
+      return `передача в ${callee.getText(sf).slice(0, 30)}(…)`;
+    }
+    if (ts.isVariableDeclaration(p) && p.initializer === cur) {
+      const list = p.parent;
+      if (!list || !ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Const)) return 'let/var-переменная';
+      const names: string[] = [];
+      if (ts.isIdentifier(p.name)) names.push(idName(p.name));
+      else if (ts.isObjectBindingPattern(p.name)) {
+        for (const el of p.name.elements) {
+          if (el.dotDotDotToken || !ts.isIdentifier(el.name)) return 'деструктуризация с остатком или вложением';
+          if (el.propertyName && !ts.isIdentifier(el.propertyName)) return 'деструктуризация с вычисляемым ключом';
+          names.push(idName(el.name));
+        }
+      } else return 'деструктуризация массива';
+      for (const name of names) {
+        const scope = declScope(p);
+        if (!scope) return `область имени ${name} не найдена`;
+        if (declaredInside(scope, name) !== 1) return `имя ${name} затенено в своей области`;
+        const key = `${name}@${scope.pos}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        for (const ref of refsByName.get(name) ?? []) {
+          if (!(ref.pos >= scope.pos && ref.end <= scope.end)) continue;
+          const why = taintedUseProblem(ref, depth + 1, seen, table);
+          if (why) return `${name}: ${why}`;
+        }
+      }
+      return null;
+    }
+    return `${ts.SyntaxKind[p.kind]}`;
+  };
+
   const isJsonStringifyHtml = (expr: TS.Expression): boolean => {
     // {{ __html: JSON.stringify(x) }} или JSON.stringify(x).replace(…)…
     let cur: TS.Expression = expr;
@@ -627,8 +1046,30 @@ export function judgeCodeAst(path: string, text: string): string | null {
   };
 
   // Сбор const-строк (до обхода: объявление может стоять ниже использования в функции).
+  // Первый проход: только счёт объявлений (нужен свёртке во втором).
+  const collectDecls = (n: TS.Node): void => {
+    if (ts.isIdentifier(n) && isDeclarationName(n)) bump(idName(n));
+    if (ts.isImportDeclaration(n) && n.importClause) {
+      if (n.importClause.name) bump(idName(n.importClause.name));
+      const nb = n.importClause.namedBindings;
+      if (nb && ts.isNamespaceImport(nb)) bump(idName(nb.name));
+      if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) bump(idName(el.name));
+    }
+    ts.forEachChild(n, collectDecls);
+  };
+  const bump = (name: string) => declCount.set(name, (declCount.get(name) ?? 0) + 1);
   const collect = (n: TS.Node): void => {
     if (ts.isIdentifier(n) && isDeclarationName(n)) declared.add(idName(n));
+    if (ts.isFunctionDeclaration(n) && n.name) knownFunctions.add(idName(n.name));
+    if (ts.isIdentifier(n) && !isDeclarationName(n) && !isNonValueName(n) && !inTypePosition(n)) {
+      const list = refsByName.get(idName(n)) ?? [];
+      list.push(n);
+      refsByName.set(idName(n), list);
+    } else if (ts.isShorthandPropertyAssignment(n)) {
+      const list = refsByName.get(idName(n.name)) ?? [];
+      list.push(n.name);
+      refsByName.set(idName(n.name), list);
+    }
     if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && n.importClause) {
       const mod = n.moduleSpecifier.text;
       const nb = n.importClause.namedBindings;
@@ -645,6 +1086,11 @@ export function judgeCodeAst(path: string, text: string): string | null {
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && n.parent && ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const)) {
       const v = fold(n.initializer);
       if (v !== null) constStrings.set(idName(n.name), v);
+      let init: TS.Expression = n.initializer;
+      while (ts.isParenthesizedExpression(init) || ts.isAsExpression(init) || ts.isNonNullExpression(init) || ts.isSatisfiesExpression(init) || ts.isTypeAssertionExpression(init)) init = init.expression;
+      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) knownFunctions.add(idName(n.name));
+      if (ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init)) literalTables.add(idName(n.name));
+      if (ts.isIdentifier(init) && (GLOBAL_ALIASES.has(idName(init)) || idName(init) === 'document')) aliasVars.set(idName(n.name), idName(init));
     }
     ts.forEachChild(n, collect);
   };
@@ -692,8 +1138,8 @@ export function judgeCodeAst(path: string, text: string): string | null {
           refuse(`createElement(${tag === null ? 'вычисляемый тег' : `'${tag}'`}) в правке агента закрыт (script, iframe и подобные)`);
         }
       }
-      if (name && TIMER_CALLS.has(name) && n.arguments.length > 0 && isStringy(n.arguments[0])) {
-        refuse(`${name} со строкой кода в правке агента закрыт (то же, что eval)`);
+      if (name && TIMER_CALLS.has(name) && n.arguments.length > 0 && !isKnownFunction(n.arguments[0])) {
+        refuse(`${name}: первым аргументом — только функция или стрелка (строка или неизвестное выражение — то же, что eval)`);
       }
     }
     if (ts.isNewExpression(n)) {
@@ -709,6 +1155,8 @@ export function judgeCodeAst(path: string, text: string): string | null {
           checkProcessUse(n);
         } else if (BANNED_IDENTIFIERS.has(name)) {
           refuse(`${name} в правке агента закрыт (динамическое выполнение и обход запрета на process.env и импорты)`);
+        } else if (aliasVars.has(name) && !isDeclarationName(n)) {
+          checkAliasVarUse(n, name, aliasVars.get(name) as string);
         } else if (GLOBAL_ALIASES.has(name) && !(SOFT_ALIASES.has(name) && declared.has(name))) {
           if (isDeclarationName(n)) refuse(`объявлять имя ${name} в правке агента нельзя`);
           checkGlobalAliasUse(n, name);
@@ -720,13 +1168,12 @@ export function judgeCodeAst(path: string, text: string): string | null {
 
     if (ts.isPropertyAccessExpression(n)) {
       checkPropName(idName(n.name), 'через точку', n.expression);
-    } else if (ts.isElementAccessExpression(n)) {
-      const lit = strValue(n.argumentExpression);
-      if (lit !== null) checkPropName(lit, 'литеральный ключ', n.expression);
-      else {
-        const folded = fold(n.argumentExpression);
-        if (folded !== null) checkPropName(folded, 'свёрнутый ключ', n.expression);
+      // x.document (кроме window.document, которое проверено выше) — как document.
+      if (idName(n.name) === 'document' && !(ts.isIdentifier(n.expression) && (GLOBAL_ALIASES.has(idName(n.expression)) || aliasVars.has(idName(n.expression))))) {
+        checkDocumentUse(n, `${n.expression.getText(sf).slice(0, 40)}.document`);
       }
+    } else if (ts.isElementAccessExpression(n)) {
+      checkElementKey(n);
     } else if (ts.isBindingElement(n) && n.propertyName) {
       const pn = n.propertyName;
       if (ts.isIdentifier(pn)) checkPropName(idName(pn), 'деструктуризация');
@@ -817,7 +1264,10 @@ export function judgeCodeAst(path: string, text: string): string | null {
   };
 
   try {
+    collectDecls(sf);
     collect(sf);
+    // Псевдоним действует, только если имя объявлено ровно один раз.
+    for (const name of [...aliasVars.keys()]) if (!uniquelyDeclared(name)) aliasVars.delete(name);
     visit(sf);
   } catch (err) {
     if (err instanceof Refusal) return err.message;

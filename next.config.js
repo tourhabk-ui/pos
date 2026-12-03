@@ -217,7 +217,17 @@ const nextConfig = {
   // tests/unit/pdfkit-standalone-fonts.test.ts сверяет список с полем
   // "imports" установленного pdfkit — обновят пакет, сменится путь, и он
   // покраснеет до деплоя, а не на телефоне.
+  // typescript — парсер сторожа правок агента (lib/agents/execution/code-change-content.ts,
+  // T-117 PR-4c). Пакет в devDependencies, а нужен исполнителю на проде: явно
+  // внешний (не в бандл) и явно в трассировке маршрутов, которые зовут
+  // исполнитель, — иначе сторож откажет на любую правку агента. В образ — один
+  // файл lib/typescript.js (~9 МБ) и package.json. Сторож
+  // tests/unit/code-change-ast-guard.test.ts держит обе строки.
+  serverExternalPackages: ['typescript'],
+
   outputFileTracingIncludes: {
+    '/api/cron/kernel-worker': ['./node_modules/typescript/lib/typescript.js', './node_modules/typescript/package.json'],
+    '/api/admin/execute-all': ['./node_modules/typescript/lib/typescript.js', './node_modules/typescript/package.json'],
     '/api/**': [
       './node_modules/pdfkit/js/data/**',
       './node_modules/pdfkit/js/standard-fonts/**',

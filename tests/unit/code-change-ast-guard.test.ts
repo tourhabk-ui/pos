@@ -58,7 +58,7 @@ describe('PR-4c. Обходы читателя PR-4b — каждый получ
 
   it.each([
     "const [g] = [globalThis]; g['pro'+'cess'];",
-    'const g = globalThis as any;',
+    'const g = globalThis as any; foo(g);',
     "(globalThis as any)['pro' + 'cess'];",
     'const o = { ...globalThis };',
     "self['pro'+'cess'];",
@@ -72,7 +72,7 @@ describe('PR-4c. Обходы читателя PR-4b — каждый получ
     'const o = { globalThis };',
     'const g = (0, globalThis);',
     'const g = cond ? globalThis : null;',
-    'const g = globalThis!;',
+    'const g = globalThis!; g.setTimeout(() => 0);',
     'const g = globalThis.globalThis;',
     'const g = window.window;',
     'const g = window.self;',
@@ -297,7 +297,7 @@ describe('PR-4c. Ложные отказы: обычный текст, JSX, ти
     'const r = el.getBoundingClientRect(); const top = r.top; const y = top + 10;' + tail,
     'function f({ top, left }: { top: number; left: number }) { return top + left; }' + tail,
     // таймеры и импорты по-честному
-    'setTimeout(() => setOpen(false), 300); const id = setInterval(tick, 1000);' + tail,
+    'function tick() {}\nsetTimeout(() => setOpen(false), 300); const id = setInterval(tick, 1000);' + tail,
     "const Map = dynamic(() => import('@/components/map/VedarMap'), { ssr: false });\nimport dynamic from 'next/dynamic';" + tail,
     "import Link from 'next/link';\nimport { ArrowRight } from 'lucide-react';\nimport { useState } from 'react';\nimport { Hero } from '@/components/homepage/Hero';\nimport { x } from '../shared/x';\nimport 'leaflet/dist/leaflet.css';" + tail,
     "import { pageMeta } from '@/lib/seo/meta';\nimport { listTours } from '@/lib/tours/list';" + tail,
@@ -308,7 +308,7 @@ describe('PR-4c. Ложные отказы: обычный текст, JSX, ти
     "import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P() { return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: jsonLdHtml(data) }} />; }",
     "export default function P() { return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, '\\\\u003c') }} />; }",
     // массивы и индексы
-    'const v = items[i]; const c = COLORS[status]; const l = labels[`${a}-${b}`];' + tail,
+    'for (let i = 0; i < items.length; i++) { const v = items[i]; } const last = items[items.length - 1]; const c = COLORS[0];' + tail,
   ])('проходит: %s', (src) => {
     const v = verdict(src);
     expect(v, src).toEqual({ ok: true });
@@ -366,5 +366,117 @@ describe('PR-4c. Самопроверка: обходы, найденные пр
     "const i = createElement(activityIcon(t), { className: 'w-12' }); const j = React.createElement(Icon, null);",
   ])('проходит: %s', (src) => {
     expect(verdict(src + tail), src).toEqual({ ok: true });
+  });
+});
+
+describe('PR-4c, круг 2: обходы второго читателя — несворачиваемый ключ, таймеры, прототип', () => {
+  const T = '\nexport default function P() { return null; }';
+  it.each([
+    // 1. RCE через несворачиваемый ключ на обычном объекте
+    "const k = atob('Y29uc3RydWN0b3I='); const F = (() => 0)[k]; F('return process.env')();",
+    "const k = ['rotcurtsnoc'].join('').split('').reverse().join(''); const F = (() => 0)[k]; F('x')();",
+    "const F = (() => 0)[decodeURIComponent('%63onstructor')]; F('x')();",
+    "const f = (() => 0)[atob('Y29uc3RydWN0b3I=')]('return 1');",
+    "function g(k: string) { return (() => 0)[k]; }",
+    "const F = (() => 0)[k]; const G = F; G('x');",
+    "const o = { F: (() => 0)[k] };",
+    "use((() => 0)[k]);",
+    "const a = [(() => 0)[k]];",
+    "const { call } = (() => 0)[k]; call('x');",
+    "const x = (() => 0)[k].call(null, 'x');",
+    "const x = (() => 0)[k][j]('x');",
+    // тень: внешняя константа безопасна, внутренняя — нет
+    "const k = 'a'; function f() { const k = atob('Y29uc3RydWN0b3I='); return (() => 0)[k]('x'); }",
+    "const k = 'a'; function f(k: string) { return (() => 0)[k]('x'); }",
+    // 2. XSS через несворачиваемый ключ
+    "const r = document.getElementById('x')!; r[atob('aW5uZXJIVE1M')] = '<img src=x onerror=alert(1)>';",
+    "el[decodeURIComponent('insertAdjacentHTML')]('beforeend', h);",
+    "const m = el[k]; m('beforeend', h);",
+    // 4. прототип: запись по несворачиваемому ключу
+    "o[k] = { polluted: 1 };",
+    "o[k].x = 1;",
+    "delete o[k];",
+    "o[k]++;",
+    "Object.assign(o[k], { x: 1 });",
+    "const p = Object.prototype;",
+    "const p = Array.prototype.slice;",
+    // таблица-литерал: значение уходит в функцию или вызывается — нельзя
+    "const T = { a: 1 }; use(T[k]);",
+    "const T = { a: 1 }; T[k]('x');",
+    "const T = { a: 1 }; const v = T[k]; v.assign(T[j], { x: 1 });",
+    "const T = { a: 1 }; T[k] = 2;",
+    // hasOwn: только простые имена, ровно та же пара
+    "Object.hasOwn(T, k) ? T[j]('x') : null;",
+    "(Object.hasOwn(o.t, k) ? o.t[k] : null)('x');",
+    "(Object.hasOwn(T, o.k) ? T[o.k] : null)('x');",
+    "const Object = { hasOwn: () => true }; Object.hasOwn(T, k) ? T[k]('x') : null;",
+    // счётчик цикла: только let, число, ++ и без переприсваивания
+    "for (let i = 0; i < 3; i++) { i = 'constructor' as any; f[i]('x'); }",
+    "for (let i = 0; i < 3; i++) { const g = (i: string) => f[i]('x'); }",
+    "for (var i = 0; i < 3; i++) { f[i]('x'); }",
+    "for (let i = s; i < 3; i++) { f[i]('x'); }",
+    "for (let i = 0; i < 3; i = next(i)) { f[i]('x'); }",
+    // 3. таймеры: только функция или стрелка
+    "setTimeout(atob('YWxlcnQoMSk='), 0);",
+    "setInterval(decodeURIComponent('x'), 10);",
+    "setTimeout(handler, 10);",
+    "setTimeout(props.onDone, 10);",
+    "setTimeout(fns[k], 10);",
+    "setTimeout(fn.bind(null), 10);",
+    "const resolve = 'x()'; new Promise((r) => r(1)); setTimeout(resolve, 10);",
+    "new Function('return 1');",
+    // псевдоним window: только чтение
+    "const w = window; w.setTimeout(() => 0);",
+    "const w = window; w.location.href = 'https://evil.example';",
+    "const w = window; w.location.reload();",
+    "const w = window; w.localStorage.x++;",
+    "const w = window; foo(w);",
+    "const w = window; w[k];",
+    "const w = window; w.document.write('x');",
+    "const w = window; const d = w.document; d.write('x');",
+    "const w = window; w.eval('1');",
+    "const w = window; function f() { const w = globalThis; return w; }",
+    "let w = window;",
+  ])('отказ: %s', (src) => {
+    expect(bad(src + T), src).toBe(true);
+  });
+
+  it.each([
+    // чтение по неизвестному ключу в безвредное место
+    "const LABELS = { a: 'А', b: 'Б' };\nexport default function P({ k }: { k: string }) { return <span title={LABELS[k]}>{LABELS[k] ?? '—'}</span>; }",
+    "const COLORS = { a: '#000' };\nexport default function P({ k }: { k: string }) { const c = COLORS[k]; return <div style={{}} className={c}>{`Цвет ${c}`}</div>; }",
+    "const ICONS = { a: A, b: B };\nexport default function P({ k }: { k: string }) { const Icon = ICONS[k]; return <Card key={k}><Icon className=\"w-4\" /></Card>; }\nfunction A() { return null; } function B() { return null; }",
+    "export default function P({ m, k }: { m: Record<string, string>; k: string }) { return <p>{m[k]}</p>; }",
+    "export default function P({ m, k }: { m: Record<string, number>; k: string }) { return m[k] > 3 ? <b>!</b> : null; }",
+    "export default function P({ m, k }: { m: Record<string, string>; k: string }) { if (m[k]) return <i>{String(m[k])}</i>; return null; }",
+    // Object.hasOwn — значение можно отдавать дальше
+    "export default function P({ m, k }: { m: Record<string, () => void>; k: string }) { const f = Object.hasOwn(m, k) ? m[k] : null; f?.(); return null; }",
+    "export default function P({ m, k }: { m: Record<string, string>; k: string }) { use(Object.hasOwn(m, k) && m[k]); return null; }",
+    // числовые индексы
+    "export default function P({ a }: { a: string[] }) { const out = []; for (let i = 0; i < a.length; i++) out.push(a[i]); return <p>{out.join(',')}</p>; }",
+    "export default function P({ a }: { a: string[] }) { for (let i = a.length - 1; i >= 0; i -= 1) use(a[i]); return <p>{a[a.length - 1]}</p>; }",
+    "export default function P({ a, n }: { a: string[]; n: number }) { return <p>{a[n - 1]}{a[Math.floor(n / 2)]}{a[Number(n)]}{a[+n]}</p>; }",
+    // таймеры с функцией
+    "export default function P() { setTimeout(() => {}, 1); setTimeout(function () {}, 1); return null; }",
+    "function tick() {}\nconst later = () => {};\nexport default function P() { setInterval(tick, 1000); setTimeout(later, 5); return null; }",
+    "const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));\nexport default function P() { return null; }",
+    // псевдоним window для чтения
+    "export default function P() { const w = window as unknown as { innerWidth: number }; const width = w.innerWidth; return <p>{width}{typeof w}</p>; }",
+    "export default function P() { const d = document; const t = d.title; return <p>{t}</p>; }",
+    // обычный JSX и код
+    "export default function P({ items }: { items: { id: string; name: string }[] }) { return <ul>{items.map((it, i) => <li key={it.id}>{i + 1}. {it.name}</li>)}</ul>; }",
+    "const o = { [`k-${1}`]: 1, a: [1, 2][0] };\nexport default function P() { return <p>{o.a}</p>; }",
+  ])('проходит: %s', (src) => {
+    expect(verdict(src), src).toEqual({ ok: true });
+  });
+
+  it('next.config.js держит typescript внешним пакетом и в трассировке маршрутов исполнителя', async () => {
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    const cfg = req('../../next.config.js') as { serverExternalPackages?: string[]; outputFileTracingIncludes?: Record<string, string[]> };
+    expect(cfg.serverExternalPackages).toContain('typescript');
+    for (const route of ['/api/cron/kernel-worker', '/api/admin/execute-all']) {
+      expect(cfg.outputFileTracingIncludes?.[route]).toContain('./node_modules/typescript/lib/typescript.js');
+    }
   });
 });
