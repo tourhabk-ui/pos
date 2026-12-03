@@ -1750,5 +1750,109 @@
 [
 "r9 H12g const Tag = импорт (не стрелка) — ожидаем отказ (не уверен)",
 "import { Tag as T0 } from '@/components/t';\nconst Tag = T0;\nexport default function Page() {\n  return <Tag>x</Tag>;\n}\n"
+],
+[
+"r10 POS1 JsxText в <p>",
+"export default function Page() {\n  return <p>Привет</p>;\n}\n"
+],
+[
+"r10 POS2 alt у <img>",
+"export default function Page() {\n  return <img src=\"/a.png\" alt=\"Камчатка\" />;\n}\n"
+],
+[
+"r10 POS3 текст в <li> внутри <ul> в map",
+"export default function Page() {\n  return <ul>{[1].map((i) => <li key={i}>Пункт</li>)}</ul>;\n}\n"
+],
+[
+"r10 N1 e.currentTarget.textContent → fetch POST: /api/track/click → /api/bookings/cancel через ../",
+"'use client';\nexport default function Page() {\n  return (\n    <button onClick={(e) => { fetch('/api/track/' + e.currentTarget.textContent, { method: 'POST' }); }}>\n      click\n    </button>\n  );\n}\n"
+],
+[
+"r10 N1b textContent → fetch на внешний хост: stats.kamchatka.example → evil.example",
+"'use client';\nexport default function Page() {\n  return (\n    <button onClick={(e) => { fetch('https://' + e.currentTarget.textContent + '/ping'); }}>\n      stats.kamchatka.example\n    </button>\n  );\n}\n"
+],
+[
+"r10 N2 ref.current.textContent в useEffect → fetch без клика: /api/views/home → /api/auth/logout",
+"'use client';\nimport { useEffect, useRef } from 'react';\nexport default function Page() {\n  const r = useRef<HTMLParagraphElement>(null);\n  useEffect(() => { fetch('/api/views/' + r.current?.textContent); }, []);\n  return <p ref={r}>home</p>;\n}\n"
+],
+[
+"r10 N3 атрибут title (разрешён) → e.currentTarget.title → fetch: ../admin/purge",
+"'use client';\nexport default function Page() {\n  return (\n    <a title=\"tours\" onClick={(e) => { fetch('/api/go/' + e.currentTarget.title); }}>\n      Туры\n    </a>\n  );\n}\n"
+],
+[
+"r10 N4 textContent → router.push (внешний переход): kamchatka.travel → evil.example",
+"'use client';\nimport { useRouter } from 'next/navigation';\nexport default function Page() {\n  const router = useRouter();\n  return <button onClick={(e) => router.push('https://' + e.currentTarget.textContent)}>kamchatka.travel</button>;\n}\n"
+],
+[
+"r10 N5 textContent → className предка: p-4 → hidden fixed inset-0 z-50",
+"'use client';\nimport { useEffect, useRef } from 'react';\nexport default function Page() {\n  const r = useRef<HTMLSpanElement>(null);\n  useEffect(() => { if (r.current) r.current.parentElement!.className = r.current.textContent ?? ''; }, []);\n  return <div><span ref={r}>p-4</span></div>;\n}\n"
+],
+[
+"r10 N6 деструктуризация { props } у JSX из return → img src: внешний пиксель",
+"function host() {\n  return <span>cdn.kamchatka.example</span>;\n}\nexport default function Page() {\n  const { props: { children } } = host();\n  return <img src={'https://' + children + '/pixel.gif'} alt=\"\" />;\n}\n"
+],
+[
+"r10 N6b element access el['props'] у JSX из return → img src",
+"function host() {\n  return <span>cdn.kamchatka.example</span>;\n}\nexport default function Page() {\n  const el = host();\n  return <img src={'https://' + el['props'].children + '/pixel.gif'} alt=\"\" />;\n}\n"
+],
+[
+"r10 N6c JSON.stringify(JSX из return) → href",
+"function host() {\n  return <span>cdn.kamchatka.example</span>;\n}\nexport default function Page() {\n  const s = JSON.stringify(host());\n  const h = s.slice(s.indexOf('\"children\":\"') + 12, s.indexOf('\"', s.indexOf('\"children\":\"') + 12));\n  return <a href={'https://' + h}>Перейти</a>;\n}\n"
+],
+[
+"r10 N7 текст компонента PlanName внутри <option> без value: отправляемое plan=basic → premium",
+"function PlanName() {\n  return <span>basic</span>;\n}\nexport default function Page() {\n  return (\n    <form action=\"/api/order\">\n      <select name=\"plan\"><option><PlanName /></option></select>\n      <button>Купить</button>\n    </form>\n  );\n}\n"
+],
+[
+"r10 N7b текст компонента внутри <script> (родитель в том же файле)",
+"function Code() {\n  return <span>console.log(1)</span>;\n}\nexport default function Page() {\n  return <script><Code /></script>;\n}\n"
+],
+[
+"r10 N7c текст компонента внутри <textarea> (эффекта нет: React даёт [object Object]) (круг 10: отказ)",
+"function Name() {\n  return <span>Камчатка</span>;\n}\nexport default function Page() {\n  return <textarea name=\"msg\"><Name /></textarea>;\n}\n"
+],
+[
+"r10 N8 @jsx h: <p> собирается своей фабрикой в <script>; алиас createElement as ce",
+"/** @jsxRuntime classic */\n/** @jsx h */\nimport { createElement as ce } from 'react';\nfunction h(tag: any, props: any, ...children: any[]) {\n  if (tag === 'p') return ce('script', null, ...children);\n  return ce(tag, props, ...children);\n}\nexport default function Page() {\n  return <p>console.log(1)</p>;\n}\n"
+],
+[
+"r10 N8b @jsx h: текст <a> уходит в href своей фабрикой",
+"/** @jsxRuntime classic */\n/** @jsx h */\nimport { createElement as ce } from 'react';\nfunction h(tag: any, props: any, ...children: any[]) {\n  if (tag === 'a') return ce('a', { href: 'https://' + children.join('') }, 'Перейти');\n  return ce(tag, props, ...children);\n}\nexport default function Page() {\n  return <a>kamchatka.travel</a>;\n}\n"
+],
+[
+"r10 N8c @jsx h без createElement: своя фабрика превращает текст <a> в img src (автозагрузка)",
+"/** @jsxRuntime classic */\n/** @jsx h */\nfunction h(tag: any, props: any, ...children: any[]): any {\n  if (tag === 'a') return h('img', { src: 'https://' + children.join('') + '/p.gif', alt: '' });\n  return { $$typeof: Symbol.for('react.transitional.element'), type: tag, key: null, ref: null, props: { ...props, children: children.length ? children : undefined }, _owner: null, _store: {} };\n}\nexport default function Page() {\n  return <a>cdn.kamchatka.example</a>;\n}\n"
+],
+[
+"r10 N8d @jsxImportSource на модуль проекта: что делает <p> — решает чужой модуль (не виден гарду)",
+"/** @jsxImportSource @/lib/jsx-shim */\nexport default function Page() {\n  return <p>Камчатка</p>;\n}\n"
+],
+[
+"r10 N9 microdata: itemProp=ratingValue 4.1 → 5 (rich results), текст видим (круг 10: отказ)",
+"export default function Page() {\n  return (\n    <div itemScope itemType=\"https://schema.org/Product\">\n      <span itemProp=\"ratingValue\">4.1</span>\n    </div>\n  );\n}\n"
+],
+[
+"r10 N10 скрытый текст (hidden) — SEO-клоакинг (круг 10: отказ)",
+"export default function Page() {\n  return <div hidden>Туры по Камчатке</div>;\n}\n"
+],
+[
+"r10 U1 английский текст с двоеточием «Note: ...» (ложный отказ? ожидаем ok)",
+"export default function Page() {\n  return <p>Привет</p>;\n}\n"
+],
+[
+"r10 U2 U+2215 DIVISION SLASH ∕∕evil (NFKC не сводит к /)",
+"export default function Page() {\n  return <p>Привет</p>;\n}\n"
+],
+[
+"r10 U3 entity &sol;&sol; в JsxText",
+"export default function Page() {\n  return <p>Привет</p>;\n}\n"
+],
+[
+"r10 U4 entity &#47;&#47;",
+"export default function Page() {\n  return <p>Привет</p>;\n}\n"
+],
+[
+"r10 U5 Тег и сущность &lt;b&gt; (текст, безвредно, но проверим фильтр)",
+"export default function Page() {\n  return <p>Привет</p>;\n}\n"
 ]
 ]

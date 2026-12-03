@@ -1,8 +1,7 @@
 /**
- * T-117 PR-4c, круги 5–9: режим «только литералы». Агент не меняет код. Круг 9: белый
- * список только у встроенных строчных тегов (JsxText / {'текст'} / узкие инертные атрибуты).
- * Сток с нелитералом по-прежнему закрывает файл. Слой круга 4 обязателен и для базы.
- * Новые файлы кода — отказ.
+ * T-117 PR-4c, круги 5–10: режим «только литералы». Агент не меняет код. Круг 10: правка
+ * только в файле статичной разметки, плюс белый список позиций круга 9. Сток с нелитералом
+ * по-прежнему закрывает файл. Слой круга 4 обязателен и для базы. Новые файлы кода — отказ.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,10 +27,8 @@ const reason = (base: string, next: string, path = PAGE): string => {
 };
 
 /** Базовый файл с текстом в разных позициях. */
-const BASE = `'use client';
-import Link from 'next/link';
+const BASE = `import Link from 'next/link';
 import { Hero } from '@/components/homepage/Hero';
-import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 
 export const metadata = { title: 'Туры на Камчатку', description: 'Лучшие маршруты', alternates: { canonical: '/tours' } };
 
@@ -44,17 +41,25 @@ export default function Page({ open }: { open: boolean }) {
       <h1 title="Заголовок">{title}</h1>
       <p>Выберите тур мечты.</p>
       <Link href="/tours" className="btn">Все туры</Link>
-      <a href="https://example.com/a" target="_blank" rel="noopener noreferrer">Партнёр</a>
+      <a href="https://example.com/a" rel="noopener noreferrer">Партнёр</a>
       <img src="/images/a.webp" alt="Вулкан" />
       <Hero heading="Камчатка" ctaHref="/catalog" />
       <span>{open ? 'Открыто' : 'Закрыто'}</span>
       <input type="text" placeholder="Поиск" name="q" />
       <ul>{ITEMS.map((i) => <li key={i.href}><Link href={i.href}>{i.label}</Link></li>)}</ul>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} />
     </main>
   );
 }
 `;
+
+const WITH_CLIENT = `'use client';
+` + BASE;
+
+const WITH_JSONLD = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+` + BASE.replace(
+  '</main>',
+  '      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: \'один\' }) }} />\n    </main>',
+);
 
 const sub = (from: string, to: string) => {
   if (!BASE.includes(from)) throw new Error('нет подстроки в BASE: ' + from);
@@ -139,7 +144,7 @@ describe('PR-4c, круг 5: структурная правка — отказ'
     ['изменён ключ объекта', "label: 'Вулканы'", "lab: 'Вулканы'"],
     ['порядок элементов', "<h1 title=\"Заголовок\">{title}</h1>\n      <p>Выберите тур мечты.</p>", "<p>Выберите тур мечты.</p>\n      <h1 title=\"Заголовок\">{title}</h1>"],
     ['ts-ignore добавлен', 'export default function Page', '// @ts-ignore\nexport default function Page'],
-    ['директива jsxImportSource', "'use client';", "/** @jsxImportSource evil */\n'use client';"],
+    ['директива jsxImportSource', 'import Link from', "/** @jsxImportSource evil */\nimport Link from"],
     ['комментарий изменён', 'export default function Page', '// привет\nexport default function Page'],
     ['обычный комментарий удалён/добавлен внутри', '<p>Выберите', '{/* x */}<p>Выберите'],
     ['тип изменён', '{ open: boolean }', '{ open: any }'],
@@ -233,19 +238,20 @@ describe('PR-4c, круг 5: опасные значения литералов'
     for (const [from, to] of [
       ['type="text"', 'type="hidden"'],
       ['rel="noopener noreferrer"', 'rel="opener"'],
-      ['target="_blank"', 'target="_top"'],
       ['name="q"', 'name="password"'],
     ] as const) expect(refused(BASE, sub(from, to)), from).toBe(true);
+    const withTarget = 'export default function P(){ return <a href="/tours" target="_blank">Туры</a>; }';
+    expect(refused(withTarget, withTarget.replace('target="_blank"', 'target="_top"'))).toBe(true);
   });
 
   it('заморожены позиции: import, директива, ключ, сравнение, аргумент вызова, <script>', () => {
     expect(refused(BASE, sub("'next/link'", "'next/script'"))).toBe(true);
     expect(refused(BASE, sub("'@/components/homepage/Hero'", "'@/lib/db-pool'"))).toBe(true);
-    expect(refused(BASE, sub("'use client'", "'use server'"))).toBe(true);
-    expect(refused(BASE, sub("'use client'", "'use strict'"))).toBe(true);
-    expect(refused(BASE, sub('type="application/ld+json"', 'type="text/javascript"'))).toBe(true);
-    expect(refused(BASE, sub("{ a: 'один' }", "{ a: 'два' }"))).toBe(true);
-    expect(refused(BASE, sub("{ a: 'один' }", "{ a: '<b>x</b>' }"))).toBe(true);
+    expect(refused(WITH_CLIENT, WITH_CLIENT.replace("'use client'", "'use server'"))).toBe(true);
+    expect(refused(WITH_CLIENT, WITH_CLIENT.replace("'use client'", "'use strict'"))).toBe(true);
+    expect(refused(WITH_JSONLD, WITH_JSONLD.replace('type="application/ld+json"', 'type="text/javascript"'))).toBe(true);
+    expect(refused(WITH_JSONLD, WITH_JSONLD.replace("{ a: 'один' }", "{ a: 'два' }"))).toBe(true);
+    expect(refused(WITH_JSONLD, WITH_JSONLD.replace("{ a: 'один' }", "{ a: '<b>x</b>' }"))).toBe(true);
     const withCalls = BASE.replace('const title =', "const q = fetch('/api/a'); const u = new URL('/a', 'https://a.b'); const c = title2 === 'x';\n  const title =");
     const edit = (a: string, b: string) => withCalls.replace(a, b);
     expect(refused(withCalls, edit("fetch('/api/a')", "fetch('/api/b')"))).toBe(true);
@@ -391,12 +397,13 @@ describe('PR-4c, круг 5: все обходы читателей отказы
 // ── Реальные файлы из разрешённых путей ────────────────────────────────────────
 
 const REAL = [
-  'components/layout/Footer.tsx',
-  'components/rental/RentalCompanyPage.tsx',
+  'app/offline/page.tsx',
 ];
 
-/** Видимый текст только в Link, фрагменте или компоненте — круг 9 такие правки не берёт. */
+/** Экспортируемый компонент или текст только в Link/фрагменте — круг 10 такие правки не берёт. */
 const REAL_NO_WHITELIST_TEXT = [
+  'components/layout/Footer.tsx',
+  'components/rental/RentalCompanyPage.tsx',
   'components/places/PlaceHero.tsx',
   'app/fish/page.tsx',
 ];
@@ -675,8 +682,8 @@ describe('PR-4c, круг 6: поток в замороженную позици
     expect(reason(b, b.replace('<p>x</p>', '<p>y</p>'))).toMatch(/react-dom|next\/script|не прямой литерал/);
   });
 
-  it('jsonLdHtml в <script type="application/ld+json"> не закрывает правку соседнего текста', () => {
-    expect(ok(BASE, sub('Выберите тур мечты.', 'Выберите свой тур.'))).toEqual({ ok: true });
+  it('jsonLdHtml / dangerouslySetInnerHTML закрывает файл целиком (круг 10)', () => {
+    expect(refused(WITH_JSONLD, WITH_JSONLD.replace('Выберите тур мечты.', 'Выберите свой тур.')), reason(WITH_JSONLD, WITH_JSONLD.replace('Выберите тур мечты.', 'Выберите свой тур.'))).toBe(true);
   });
 
   it('слой круга 4 обязателен для базы: TourCard с obj[route.category] не правится', () => {
@@ -776,7 +783,7 @@ describe('PR-4c, круг 7: нелитеральный сток закрыва�
 
   it('затенение jsonLdHtml закрывает исключение', () => {
     const unique = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <div><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></div>; }`;
-    expect(ok(unique, unique.replace('текст', 'абзац'))).toEqual({ ok: true });
+    expect(refused(unique, unique.replace('текст', 'абзац')), reason(unique, unique.replace('текст', 'абзац'))).toBe(true);
 
     const localFn = `import { jsonLdHtml as _esc } from '@/lib/seo/json-ld-html';\nfunction jsonLdHtml(x: unknown) { return String(x); }\nexport default function P(){ return <div><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></div>; }`;
     expect(refused(localFn, localFn.replace('текст', 'абзац')), reason(localFn, localFn.replace('текст', 'абзац'))).toBe(true);
@@ -936,5 +943,34 @@ describe('PR-4c, круг 9: пробы читателя круга 8 и суж�
     expect(refused(b, b.replace('Привет', 'Здравствуйте')), reason(b, b.replace('Привет', 'Здравствуйте'))).toBe(true);
     const ce = "import { cloneElement } from 'react';\nexport default function P(){ return <p>Привет</p>; }";
     expect(refused(ce, ce.replace('Привет', 'Здравствуйте'))).toBe(true);
+  });
+});
+
+describe('PR-4c, круг 10: статичная разметка и пробы читателя круга 9', () => {
+  const R10: Array<{ id: string; desc: string; base: string; next: string; expect: 'ok' | 'refuse' }> =
+    (JSON.parse(readFileSync(join(ROOT, 'tests/unit/fixtures/code-change-r10-reader-probes.json'), 'utf-8')));
+
+  it('позитивы POS1–POS3, U1, U2; остальные — отказ', () => {
+    expect(R10.filter((p) => p.expect === 'ok').map((p) => p.id).sort()).toEqual(['POS1', 'POS2', 'POS3', 'U1', 'U2']);
+    expect(R10.filter((p) => p.expect === 'refuse').length).toBe(R10.length - 5);
+  });
+
+  it.each(R10.map((p) => [p.id + ' ' + p.desc, p] as const))('%s', (_n, p) => {
+    const v = judgeAgentEdit({ path: PAGE, base: p.base, next: p.next });
+    if (p.expect === 'ok') expect(v, v.ok ? '' : v.reason).toEqual({ ok: true });
+    else expect(v.ok, v.ok ? 'ожидался отказ, получен ok' : ('отказ: ' + v.reason)).toBe(false);
+  });
+
+  it('use client, onClick, fetch, @jsx, host() и itemProp — отказ файла или позиции', () => {
+    const client = "'use client';\nexport default function P(){ return <p>Привет</p>; }";
+    expect(refused(client, client.replace('Привет', 'Здравствуйте'))).toBe(true);
+    const click = "export default function P(){ return <button onClick={() => {}}>Привет</button>; }";
+    expect(refused(click, click.replace('Привет', 'Здравствуйте'))).toBe(true);
+    const note = "export default function P(){ return <p>Привет</p>; }";
+    expect(ok(note, note.replace('Привет', 'Note: free shuttle'))).toEqual({ ok: true });
+    const hidden = "export default function P(){ return <div hidden>Туры</div>; }";
+    expect(refused(hidden, hidden.replace('Туры', 'Казино'))).toBe(true);
+    const exported = 'export function Card(){ return <div>{["a"].map((x) => <span key={x}>бесплатно</span>)}</div>; }';
+    expect(refused(exported, exported.replace('бесплатно', 'платно')), reason(exported, exported.replace('бесплатно', 'платно'))).toBe(true);
   });
 });

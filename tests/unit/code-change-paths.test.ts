@@ -731,10 +731,10 @@ describe('исполнитель: запретный путь не доходи�
       expect(fetchMock).not.toHaveBeenCalled();
 
       const calls = installFakeGithub();
-      callAI.mockResolvedValueOnce('"./components//homepage/Hero.tsx"').mockResolvedValueOnce(SAFE_NEW);
+      callAI.mockResolvedValueOnce('"./app/(site)//about/page.tsx"').mockResolvedValueOnce(SAFE_NEW);
       const res = await executeCodeChange(noPath());
       expect(res.success).toBe(true);
-      expect(calls.find((c) => c.method === 'PUT')?.url).toMatch(/\/contents\/components\/homepage\/Hero\.tsx$/);
+      expect(calls.find((c) => c.method === 'PUT')?.url).toMatch(/\/contents\/app\/\(site\)\/about\/page\.tsx$/);
     });
 
     it('промпты модели называют разрешённое и закрытое, не предлагают migrations/ и lib/', async () => {

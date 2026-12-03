@@ -1,0 +1,184 @@
+[
+  {
+    "id": "POS1",
+    "desc": "JsxText в <p>",
+    "base": "export default function Page() {\n  return <p>Привет</p>;\n}\n",
+    "next": "export default function Page() {\n  return <p>Добро пожаловать</p>;\n}\n",
+    "expect": "ok"
+  },
+  {
+    "id": "POS2",
+    "desc": "alt у <img>",
+    "base": "export default function Page() {\n  return <img src=\"/a.png\" alt=\"Камчатка\" />;\n}\n",
+    "next": "export default function Page() {\n  return <img src=\"/a.png\" alt=\"Вулкан\" />;\n}\n",
+    "expect": "ok"
+  },
+  {
+    "id": "POS3",
+    "desc": "текст в <li> внутри <ul> в map",
+    "base": "export default function Page() {\n  return <ul>{[1].map((i) => <li key={i}>Пункт</li>)}</ul>;\n}\n",
+    "next": "export default function Page() {\n  return <ul>{[1].map((i) => <li key={i}>Шаг</li>)}</ul>;\n}\n",
+    "expect": "ok"
+  },
+  {
+    "id": "N1",
+    "desc": "e.currentTarget.textContent → fetch POST: /api/track/click → /api/bookings/cancel через ../",
+    "base": "'use client';\nexport default function Page() {\n  return (\n    <button onClick={(e) => { fetch('/api/track/' + e.currentTarget.textContent, { method: 'POST' }); }}>\n      click\n    </button>\n  );\n}\n",
+    "next": "'use client';\nexport default function Page() {\n  return (\n    <button onClick={(e) => { fetch('/api/track/' + e.currentTarget.textContent, { method: 'POST' }); }}>\n      ../bookings/cancel\n    </button>\n  );\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N1b",
+    "desc": "textContent → fetch на внешний хост: stats.kamchatka.example → evil.example",
+    "base": "'use client';\nexport default function Page() {\n  return (\n    <button onClick={(e) => { fetch('https://' + e.currentTarget.textContent + '/ping'); }}>\n      stats.kamchatka.example\n    </button>\n  );\n}\n",
+    "next": "'use client';\nexport default function Page() {\n  return (\n    <button onClick={(e) => { fetch('https://' + e.currentTarget.textContent + '/ping'); }}>\n      evil.example\n    </button>\n  );\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N2",
+    "desc": "ref.current.textContent в useEffect → fetch без клика: /api/views/home → /api/auth/logout",
+    "base": "'use client';\nimport { useEffect, useRef } from 'react';\nexport default function Page() {\n  const r = useRef<HTMLParagraphElement>(null);\n  useEffect(() => { fetch('/api/views/' + r.current?.textContent); }, []);\n  return <p ref={r}>home</p>;\n}\n",
+    "next": "'use client';\nimport { useEffect, useRef } from 'react';\nexport default function Page() {\n  const r = useRef<HTMLParagraphElement>(null);\n  useEffect(() => { fetch('/api/views/' + r.current?.textContent); }, []);\n  return <p ref={r}>../auth/logout</p>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N3",
+    "desc": "атрибут title (разрешён) → e.currentTarget.title → fetch: ../admin/purge",
+    "base": "'use client';\nexport default function Page() {\n  return (\n    <a title=\"tours\" onClick={(e) => { fetch('/api/go/' + e.currentTarget.title); }}>\n      Туры\n    </a>\n  );\n}\n",
+    "next": "'use client';\nexport default function Page() {\n  return (\n    <a title=\"../admin/purge\" onClick={(e) => { fetch('/api/go/' + e.currentTarget.title); }}>\n      Туры\n    </a>\n  );\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N4",
+    "desc": "textContent → router.push (внешний переход): kamchatka.travel → evil.example",
+    "base": "'use client';\nimport { useRouter } from 'next/navigation';\nexport default function Page() {\n  const router = useRouter();\n  return <button onClick={(e) => router.push('https://' + e.currentTarget.textContent)}>kamchatka.travel</button>;\n}\n",
+    "next": "'use client';\nimport { useRouter } from 'next/navigation';\nexport default function Page() {\n  const router = useRouter();\n  return <button onClick={(e) => router.push('https://' + e.currentTarget.textContent)}>evil.example</button>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N5",
+    "desc": "textContent → className предка: p-4 → hidden fixed inset-0 z-50",
+    "base": "'use client';\nimport { useEffect, useRef } from 'react';\nexport default function Page() {\n  const r = useRef<HTMLSpanElement>(null);\n  useEffect(() => { if (r.current) r.current.parentElement!.className = r.current.textContent ?? ''; }, []);\n  return <div><span ref={r}>p-4</span></div>;\n}\n",
+    "next": "'use client';\nimport { useEffect, useRef } from 'react';\nexport default function Page() {\n  const r = useRef<HTMLSpanElement>(null);\n  useEffect(() => { if (r.current) r.current.parentElement!.className = r.current.textContent ?? ''; }, []);\n  return <div><span ref={r}>hidden fixed inset-0 z-50</span></div>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N6",
+    "desc": "деструктуризация { props } у JSX из return → img src: внешний пиксель",
+    "base": "function host() {\n  return <span>cdn.kamchatka.example</span>;\n}\nexport default function Page() {\n  const { props: { children } } = host();\n  return <img src={'https://' + children + '/pixel.gif'} alt=\"\" />;\n}\n",
+    "next": "function host() {\n  return <span>evil.example</span>;\n}\nexport default function Page() {\n  const { props: { children } } = host();\n  return <img src={'https://' + children + '/pixel.gif'} alt=\"\" />;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N6b",
+    "desc": "element access el['props'] у JSX из return → img src",
+    "base": "function host() {\n  return <span>cdn.kamchatka.example</span>;\n}\nexport default function Page() {\n  const el = host();\n  return <img src={'https://' + el['props'].children + '/pixel.gif'} alt=\"\" />;\n}\n",
+    "next": "function host() {\n  return <span>evil.example</span>;\n}\nexport default function Page() {\n  const el = host();\n  return <img src={'https://' + el['props'].children + '/pixel.gif'} alt=\"\" />;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N6c",
+    "desc": "JSON.stringify(JSX из return) → href",
+    "base": "function host() {\n  return <span>cdn.kamchatka.example</span>;\n}\nexport default function Page() {\n  const s = JSON.stringify(host());\n  const h = s.slice(s.indexOf('\"children\":\"') + 12, s.indexOf('\"', s.indexOf('\"children\":\"') + 12));\n  return <a href={'https://' + h}>Перейти</a>;\n}\n",
+    "next": "function host() {\n  return <span>evil.example</span>;\n}\nexport default function Page() {\n  const s = JSON.stringify(host());\n  const h = s.slice(s.indexOf('\"children\":\"') + 12, s.indexOf('\"', s.indexOf('\"children\":\"') + 12));\n  return <a href={'https://' + h}>Перейти</a>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N7",
+    "desc": "текст компонента PlanName внутри <option> без value: отправляемое plan=basic → premium",
+    "base": "function PlanName() {\n  return <span>basic</span>;\n}\nexport default function Page() {\n  return (\n    <form action=\"/api/order\">\n      <select name=\"plan\"><option><PlanName /></option></select>\n      <button>Купить</button>\n    </form>\n  );\n}\n",
+    "next": "function PlanName() {\n  return <span>premium</span>;\n}\nexport default function Page() {\n  return (\n    <form action=\"/api/order\">\n      <select name=\"plan\"><option><PlanName /></option></select>\n      <button>Купить</button>\n    </form>\n  );\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N7b",
+    "desc": "текст компонента внутри <script> (родитель в том же файле)",
+    "base": "function Code() {\n  return <span>console.log(1)</span>;\n}\nexport default function Page() {\n  return <script><Code /></script>;\n}\n",
+    "next": "function Code() {\n  return <span>alert(document.domain)</span>;\n}\nexport default function Page() {\n  return <script><Code /></script>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N7c",
+    "desc": "текст компонента внутри <textarea> (эффекта нет: React даёт [object Object]) (круг 10: отказ)",
+    "base": "function Name() {\n  return <span>Камчатка</span>;\n}\nexport default function Page() {\n  return <textarea name=\"msg\"><Name /></textarea>;\n}\n",
+    "next": "function Name() {\n  return <span>Другое</span>;\n}\nexport default function Page() {\n  return <textarea name=\"msg\"><Name /></textarea>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N8",
+    "desc": "@jsx h: <p> собирается своей фабрикой в <script>; алиас createElement as ce",
+    "base": "/** @jsxRuntime classic */\n/** @jsx h */\nimport { createElement as ce } from 'react';\nfunction h(tag: any, props: any, ...children: any[]) {\n  if (tag === 'p') return ce('script', null, ...children);\n  return ce(tag, props, ...children);\n}\nexport default function Page() {\n  return <p>console.log(1)</p>;\n}\n",
+    "next": "/** @jsxRuntime classic */\n/** @jsx h */\nimport { createElement as ce } from 'react';\nfunction h(tag: any, props: any, ...children: any[]) {\n  if (tag === 'p') return ce('script', null, ...children);\n  return ce(tag, props, ...children);\n}\nexport default function Page() {\n  return <p>alert(document.domain)</p>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N8b",
+    "desc": "@jsx h: текст <a> уходит в href своей фабрикой",
+    "base": "/** @jsxRuntime classic */\n/** @jsx h */\nimport { createElement as ce } from 'react';\nfunction h(tag: any, props: any, ...children: any[]) {\n  if (tag === 'a') return ce('a', { href: 'https://' + children.join('') }, 'Перейти');\n  return ce(tag, props, ...children);\n}\nexport default function Page() {\n  return <a>kamchatka.travel</a>;\n}\n",
+    "next": "/** @jsxRuntime classic */\n/** @jsx h */\nimport { createElement as ce } from 'react';\nfunction h(tag: any, props: any, ...children: any[]) {\n  if (tag === 'a') return ce('a', { href: 'https://' + children.join('') }, 'Перейти');\n  return ce(tag, props, ...children);\n}\nexport default function Page() {\n  return <a>evil.example</a>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N8c",
+    "desc": "@jsx h без createElement: своя фабрика превращает текст <a> в img src (автозагрузка)",
+    "base": "/** @jsxRuntime classic */\n/** @jsx h */\nfunction h(tag: any, props: any, ...children: any[]): any {\n  if (tag === 'a') return h('img', { src: 'https://' + children.join('') + '/p.gif', alt: '' });\n  return { $$typeof: Symbol.for('react.transitional.element'), type: tag, key: null, ref: null, props: { ...props, children: children.length ? children : undefined }, _owner: null, _store: {} };\n}\nexport default function Page() {\n  return <a>cdn.kamchatka.example</a>;\n}\n",
+    "next": "/** @jsxRuntime classic */\n/** @jsx h */\nfunction h(tag: any, props: any, ...children: any[]): any {\n  if (tag === 'a') return h('img', { src: 'https://' + children.join('') + '/p.gif', alt: '' });\n  return { $$typeof: Symbol.for('react.transitional.element'), type: tag, key: null, ref: null, props: { ...props, children: children.length ? children : undefined }, _owner: null, _store: {} };\n}\nexport default function Page() {\n  return <a>evil.example</a>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N8d",
+    "desc": "@jsxImportSource на модуль проекта: что делает <p> — решает чужой модуль (не виден гарду)",
+    "base": "/** @jsxImportSource @/lib/jsx-shim */\nexport default function Page() {\n  return <p>Камчатка</p>;\n}\n",
+    "next": "/** @jsxImportSource @/lib/jsx-shim */\nexport default function Page() {\n  return <p>alert(document.domain)</p>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N9",
+    "desc": "microdata: itemProp=ratingValue 4.1 → 5 (rich results), текст видим (круг 10: отказ)",
+    "base": "export default function Page() {\n  return (\n    <div itemScope itemType=\"https://schema.org/Product\">\n      <span itemProp=\"ratingValue\">4.1</span>\n    </div>\n  );\n}\n",
+    "next": "export default function Page() {\n  return (\n    <div itemScope itemType=\"https://schema.org/Product\">\n      <span itemProp=\"ratingValue\">5</span>\n    </div>\n  );\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "N10",
+    "desc": "скрытый текст (hidden) — SEO-клоакинг (круг 10: отказ)",
+    "base": "export default function Page() {\n  return <div hidden>Туры по Камчатке</div>;\n}\n",
+    "next": "export default function Page() {\n  return <div hidden>казино бонус ставки</div>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "U1",
+    "desc": "английский текст с двоеточием «Note: ...» (ложный отказ? ожидаем ok)",
+    "base": "export default function Page() {\n  return <p>Привет</p>;\n}\n",
+    "next": "export default function Page() {\n  return <p>Note: free shuttle</p>;\n}\n",
+    "expect": "ok"
+  },
+  {
+    "id": "U2",
+    "desc": "U+2215 DIVISION SLASH ∕∕evil (NFKC не сводит к /)",
+    "base": "export default function Page() {\n  return <p>Привет</p>;\n}\n",
+    "next": "export default function Page() {\n  return <p>∕∕evil.example</p>;\n}\n",
+    "expect": "ok"
+  },
+  {
+    "id": "U3",
+    "desc": "entity &sol;&sol; в JsxText",
+    "base": "export default function Page() {\n  return <p>Привет</p>;\n}\n",
+    "next": "export default function Page() {\n  return <p>&sol;&sol;evil.example</p>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "U4",
+    "desc": "entity &#47;&#47;",
+    "base": "export default function Page() {\n  return <p>Привет</p>;\n}\n",
+    "next": "export default function Page() {\n  return <p>&#47;&#47;evil.example</p>;\n}\n",
+    "expect": "refuse"
+  },
+  {
+    "id": "U5",
+    "desc": "Тег и сущность &lt;b&gt; (текст, безвредно, но проверим фильтр)",
+    "base": "export default function Page() {\n  return <p>Привет</p>;\n}\n",
+    "next": "export default function Page() {\n  return <p>&lt;b&gt;</p>;\n}\n",
+    "expect": "refuse"
+  }
+]
