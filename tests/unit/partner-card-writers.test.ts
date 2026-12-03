@@ -27,8 +27,7 @@ import { repoCodeFiles } from '../helpers/repo-code';
 /** Кто пишет строку `partners` и почему. Список только сокращается. */
 const WRITERS: Record<string, string> = {
   'app/api/auth/register/route.ts': 'одна дверь самостоятельной регистрации партнёра (страница /operators/join)',
-  'lib/auth/partner-profile.ts': 'карточка роли при входе и «Войти как» — та же форма «вставь, если нет», что у регистрации',
-  'lib/auth/operator-helpers.ts': 'автосоздание карточки оператору без неё — известный остаток (#3961, п. 4), решается отдельно',
+  'lib/auth/partner-profile.ts': 'карточка роли при входе и «Войти как» — та же форма «вставь, если нет», что у регистрации; ею же кабинет оператора доводит карточку (getOperatorPartnerId, #3961 п. 4)',
   'app/api/admin/content/partners/route.ts': 'дверь администратора: заведение карточки из админки',
   'app/api/admin/operators/create/route.ts': 'дверь администратора: оператор, заведённый администратором',
   'app/api/admin/users/create-agent/route.ts': 'дверь администратора: агент, заведённый администратором',

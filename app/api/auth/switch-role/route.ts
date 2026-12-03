@@ -95,8 +95,16 @@ export async function POST(request: NextRequest) {
       [user.id, target, JSON.stringify(newOwned)],
     );
 
-    // Партнёрским ролям — партнёрский профиль (иначе кабинет пуст). Не блокируем при сбое.
-    await ensurePartnerForRole(user.id, target).catch(() => null);
+    // Партнёрским ролям — партнёрский профиль (иначе кабинет пуст). Сбой смену
+    // роли не блокирует: кабинет оператора доведёт карточку при первом входе
+    // (getOperatorPartnerId, lib/auth/operator-helpers). Но и не глушится
+    // (§4.0): до 03.12 отказ пропадал без следа, и разбирать «кабинет пуст»
+    // было не по чему.
+    await ensurePartnerForRole(user.id, target).catch((err: unknown) => {
+      const code = (err as { code?: string } | null)?.code ?? 'нет SQLSTATE';
+      console.error(`[auth/switch-role] карточка партнёра для роли ${target} не заведена, SQLSTATE ${code}`);
+      return null;
+    });
 
     // Пере-выпуск JWT под новую активную роль.
     token = await createToken({ userId: user.id, email: user.email, role: target });
