@@ -27,7 +27,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
   ListObjectsV2Command: class { constructor(public input: Record<string, unknown>) {} },
 }));
 
-import { POST } from '@/app/api/ai/knowledge-base/route';
+import { GET, POST } from '@/app/api/ai/knowledge-base/route';
 
 function upload(name: string, body: string | Uint8Array, type = 'text/plain') {
   const form = new FormData();
@@ -37,50 +37,52 @@ function upload(name: string, body: string | Uint8Array, type = 'text/plain') {
 }
 
 /** Тела запросов выгрузки в Timeweb. */
-const sent: Array<{ documents: Array<{ url: string }> }> = [];
+const sent: Array<{ documents: Array<{ url?: string; source: string }> }> = [];
 beforeEach(() => {
   mocks.put.length = 0;
   sent.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-    sent.push(JSON.parse(String(init?.body)) as { documents: Array<{ url: string }> });
+    sent.push(JSON.parse(String(init?.body)) as { documents: Array<{ url?: string; source: string }> });
     return new Response('{}', { status: 200 });
   }));
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('POST /api/ai/knowledge-base — файл', () => {
-  it('имя с путём и знаками адреса — в ключе только буквы, цифры, «.», «_» и «-»', async () => {
-    await upload('../../секреты/план?v=1#x.md', '# план');
-    expect(mocks.put).toHaveLength(1);
-    const key = String(mocks.put[0]!.Key);
-    expect(key).toMatch(/^knowledge-base\/\d+_секретыпланv1x\.md$/);
-    expect(key).not.toMatch(/\.\.|\/\.|\?|#/);
-  });
+  /** Отметка источника загруженного документа в выгрузке. */
+  const sourceOf = () => String(sent[0]!.documents[0]!.source);
 
-  it('ссылка на файл в выгрузке закодирована: буквы любого алфавита в адресе не ломают его', async () => {
+  it('файла в хранилище нет вовсе (слово владельца 03.12, «9 да»): бакет открыт целиком, закрытой копии в нём не бывает', async () => {
     await upload('Памятка по медведям.md', '# памятка');
-    const key = String(mocks.put[0]!.Key);
-    const url = sent[0]!.documents[0]!.url;
-    expect(url).toMatch(/^https:\/\/[^ ]+\/test-bucket\/knowledge-base\/\d+_%D0%9F/);
-    expect(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1))).toBe(key.slice('knowledge-base/'.length));
-    expect(url).not.toMatch(/[^\x21-\x7e]/);
+    expect(mocks.put).toHaveLength(0);
+    const doc = sent[0]!.documents[0]!;
+    expect(doc.url).toBeUndefined();
+    expect(sourceOf()).toMatch(/^upload:\d+_Памятка_по_медведям\.md$/);
+    expect(JSON.stringify(sent)).not.toContain('test-bucket');
+    // Текст документа уходит самим документом: копия ему не нужна.
+    expect(JSON.stringify(sent)).toContain('# памятка');
   });
 
-  it('объект открыт всем по ссылке — его тип всегда текст, а не то, что назвала форма', async () => {
-    await upload('page.html', '<script>alert(1)</script>', 'text/html');
-    expect(mocks.put[0]!.ContentType).toBe('text/plain; charset=utf-8');
+  it('имя с путём и знаками адреса — в отметке только буквы, цифры, «.», «_» и «-»', async () => {
+    await upload('../../секреты/план?v=1#x.md', '# план');
+    expect(sourceOf()).toMatch(/^upload:\d+_секретыпланv1x\.md$/);
   });
 
   it('имя из одних запрещённых знаков — «document»', async () => {
     await upload('../..', 'текст');
-    expect(String(mocks.put[0]!.Key)).toMatch(/^knowledge-base\/\d+_document$/);
+    expect(sourceOf()).toMatch(/^upload:\d+_document$/);
+  });
+
+  it('статус не называет бакет и адрес хранилища', async () => {
+    const res = await GET(new NextRequest('http://localhost/api/ai/knowledge-base'));
+    expect(JSON.stringify(await res.json())).not.toContain('test-bucket');
   });
 
   it('файл больше 2 МБ — 413 словами, в хранилище не пишется', async () => {
     const res = await upload('big.md', new Uint8Array(2 * 1024 * 1024 + 1));
     expect(res.status).toBe(413);
     expect((await res.json() as { error: string }).error).toContain('2 МБ');
-    expect(mocks.put).toHaveLength(0);
+    expect(sent).toHaveLength(0);
   });
 
   it('файла нет — 400 по-русски', async () => {
