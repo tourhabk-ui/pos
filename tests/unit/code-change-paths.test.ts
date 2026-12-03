@@ -626,8 +626,9 @@ describe('исполнитель: запретный путь не доходи�
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  const SAFE_OLD = "export const A = 1;\n".repeat(10);
-  const SAFE_NEW = "export const A = 2;\n".repeat(10);
+  const SAFE_OLD = "// страница\nexport default function P() {\n  return <p>Привет, Камчатка!</p>;\n}\n";
+  const SAFE_NEW = "// страница\nexport default function P() {\n  return <p>Здравствуй, Камчатка!</p>;\n}\n";
+  const SAFE_MD = '# Новый вулкан\n\nТекст про вулкан, не короче пятидесяти символов, чтобы пройти проверку.\n';
 
   /** Подставной GitHub: читает файл, находит PR, создаёт ветку, коммитит, открывает PR. */
   function installFakeGithub() {
@@ -650,30 +651,38 @@ describe('исполнитель: запретный путь не доходи�
     return calls;
   }
 
-  it('безопасный путь: чтение и PUT идут в GitHub уже нормализованным путём', async () => {
+  it('безопасный путь: чтение идёт в GitHub уже нормализованным путём; правка кода — отказ, PUT нет (круг 11)', async () => {
     const calls = installFakeGithub();
     callAI.mockResolvedValueOnce(SAFE_NEW);
     const { executeCodeChange } = await import('../../lib/agents/execution/handlers/code-change-executor');
     const res = await executeCodeChange(task('/app/./about//page.tsx'));
-    expect(res.success).toBe(true);
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
     const get = calls.find((c) => c.method === 'GET' && c.url.includes('/contents/'));
-    expect(get?.url).toMatch(/\/contents\/app\/about\/page\.tsx$/);
-    const put = calls.find((c) => c.method === 'PUT');
-    expect(put?.url).toMatch(/\/contents\/app\/about\/page\.tsx$/);
-    expect(put?.body).toMatchObject({ sha: 'abc1234567', branch: 'agent/code-abcdef12' });
-    expect(Buffer.from((put?.body as { content: string }).content, 'base64').toString('utf-8')).toBe(SAFE_NEW);
-    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/pulls'))).toBe(true);
+    expect(get?.url).toMatch(/\/contents\/app\/about\/page\.tsx\?ref=main$/);
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/pulls'))).toBe(false);
   });
 
-  it('new_page_create: безопасный путь — PUT создаёт файл без sha, по нормализованному пути', async () => {
+  it('new_page_create: безопасный путь (.md) — PUT создаёт файл без sha, по нормализованному пути', async () => {
     const calls = installFakeGithub();
-    callAI.mockResolvedValueOnce(SAFE_NEW);
+    callAI.mockResolvedValueOnce(SAFE_MD);
     const { executeNewPageCreate } = await import('../../lib/agents/execution/handlers/code-change-executor');
-    const res = await executeNewPageCreate(task('./app/(site)//faq/new/page.tsx', 'new_page_create'));
+    const res = await executeNewPageCreate(task('./content//places-update/new-volcano.md', 'new_page_create'));
     expect(res.success).toBe(true);
     const put = calls.find((c) => c.method === 'PUT');
-    expect(put?.url).toMatch(/\/contents\/app\/\(site\)\/faq\/new\/page\.tsx$/);
+    expect(put?.url).toMatch(/\/contents\/content\/places-update\/new-volcano\.md$/);
     expect(put?.body).not.toHaveProperty('sha');
+  });
+
+  it('new_page_create: новый файл кода (.tsx) — отказ до обращения к модели и к GitHub (круг 5)', async () => {
+    const calls = installFakeGithub();
+    const { executeNewPageCreate } = await import('../../lib/agents/execution/handlers/code-change-executor');
+    const res = await executeNewPageCreate(task('./app/(site)//faq/new/page.tsx', 'new_page_create'));
+    expect(res.success).toBe(false);
+    expect(res.errors.join(' ')).toContain('Новый файл отклонён');
+    expect(callAI).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
   });
 
   describe('путь выбирает модель (нет context.file_path)', () => {
@@ -720,10 +729,13 @@ describe('исполнитель: запретный путь не доходи�
       expect(fetchMock).not.toHaveBeenCalled();
 
       const calls = installFakeGithub();
-      callAI.mockResolvedValueOnce('"./components//homepage/Hero.tsx"').mockResolvedValueOnce(SAFE_NEW);
+      callAI.mockResolvedValueOnce('"./app/(site)//about/page.tsx"').mockResolvedValueOnce(SAFE_NEW);
       const res = await executeCodeChange(noPath());
-      expect(res.success).toBe(true);
-      expect(calls.find((c) => c.method === 'PUT')?.url).toMatch(/\/contents\/components\/homepage\/Hero\.tsx$/);
+      expect(res.success).toBe(false);
+      expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
+      const get = calls.find((c) => c.method === 'GET' && c.url.includes('/contents/'));
+      expect(get?.url).toMatch(/\/contents\/app\/\(site\)\/about\/page\.tsx\?ref=main$/);
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
     });
 
     it('промпты модели называют разрешённое и закрытое, не предлагают migrations/ и lib/', async () => {
@@ -784,12 +796,12 @@ describe('исполнитель: запретный путь не доходи�
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
     expect(callAI).not.toHaveBeenCalled();
 
-    // модель добавила директиву
+    // модель добавила директиву (круг 12: любое отличие в коде — запрет правки)
     calls = installFakeGithub();
     callAI.mockResolvedValueOnce("'use server';\n" + SAFE_NEW);
     res = await executeCodeChange(task('app/about/page.tsx'));
     expect(res.success).toBe(false);
-    expect(res.errors.join(' ')).toContain('use server');
+    expect(res.errors.join(' ')).toContain('правка кода агентом запрещена, только человек');
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
 
     // новая страница
@@ -803,9 +815,12 @@ describe('исполнитель: запретный путь не доходи�
   it('исполнитель зовёт сторож и не держит своего списка', () => {
     const src = readFileSync(join(ROOT, 'lib/agents/execution/handlers/code-change-executor.ts'), 'utf-8');
     expect(src).toContain("from '../code-change-paths'");
-    expect(src).toContain("from '../code-change-content'");
+    expect(src).toContain("from '../code-change-literal-edit'");
     expect(src).not.toContain('FORBIDDEN_PATHS');
     expect((src.match(/judgeCodeChangePath\(/g) ?? []).length).toBe(2);
-    expect((src.match(/judgeAgentContent\(/g) ?? []).length).toBe(3);
+    expect((src.match(/judgeAgentEdit\(/g) ?? []).length).toBe(2);
+    expect((src.match(/judgeEditableBase\(/g) ?? []).length).toBe(1);
+    expect((src.match(/judgeNewFilePath\(/g) ?? []).length).toBe(1);
+    expect(src).not.toContain('judgeAgentContent');
   });
 });
