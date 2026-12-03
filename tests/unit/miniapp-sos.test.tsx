@@ -123,7 +123,7 @@ describe('строка 112 и мост на узком входе', () => {
   });
 
   it('страница узкого входа подключает мост MAX', async () => {
-    const el = await MapCompactPage({ searchParams: Promise.resolve({}) });
+    const el = await MapCompactPage({ searchParams: Promise.resolve({ WebAppStartParam: 'map' }) });
     const { container } = render(el);
     expect(container.querySelector(`script[data-src="${MAX_BRIDGE_SRC}"]`)).not.toBeNull();
   });

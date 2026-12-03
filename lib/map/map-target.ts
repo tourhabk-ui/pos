@@ -90,6 +90,17 @@ export function mapTargetFromSearch(params: Search): MapTarget {
   return { kind: 'overview' };
 }
 
+/**
+ * Обычный запуск мини-приложения MAX открывает `/map/compact` без payload
+ * (адрес в кабинете MAX не меняем). Если `WebAppStartParam` нет, он пустой
+ * или не из списка карты (`map`, `map-safety`, `place-<ref>`, `volcano-<ref>`),
+ * узкий вход отправляет на главную. Параметры `place` и `show` сами карту
+ * не держат: это подсказки страницы `/map`, не payload startapp.
+ */
+export function compactMapOpensHome(params: Search): boolean {
+  return mapTargetFromStartParam(first(params[MAX_START_PARAM])) === null;
+}
+
 /** Ссылка сайта на карту с местом. Битая ссылка на место — обзор карты. */
 export function mapPlaceHref(ref: string): string {
   return placeRef(ref) ? `/map?place=${ref}` : '/map';
