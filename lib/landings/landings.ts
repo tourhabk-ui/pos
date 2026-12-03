@@ -238,6 +238,25 @@ export function featuredGuideLandings(): Landing[] {
   return FEATURED_GUIDE_PATHS.map((path) => byPath.get(path)).filter((l): l is Landing => l != null);
 }
 
+/** Зимние адреса шага 3. На /catalog компактный гид подвала в статическую
+ *  HTML-оболочку попадает только первыми 15 пунктами (остальные — в
+ *  отложенных слотах Next.js; на других страницах в оболочке все 22).
+ *  Если путь уже стоит в тексте хаба каталога, в этом коротком списке
+ *  его не дублируем — так «Паратунка» и «Морские прогулки» остаются
+ *  в первой пятнадцати. Другие подвалы не затрагиваются. */
+export const WINTER_LANDING_PATHS = [
+  '/novyj-god-na-kamchatke',
+  '/gornolyzhnye-bazy-kamchatki',
+  '/kamchatka-v-yanvare',
+  '/snegohodnye-tury-kamchatka',
+] as const;
+
+export function catalogCompactGuideOmitPaths(): string[] {
+  const hub = landingBySlug('kakie-tury-vybrat-na-kamchatke');
+  const text = `${hub.before}\n${hub.after}`;
+  return WINTER_LANDING_PATHS.filter((path) => text.includes(`](${path})`));
+}
+
 /** Короткая подпись ссылки: часть H1 (или title) до двоеточия, без новых формулировок. */
 export function guideAnchor(l: Landing): string {
   const beforeColon = (s: string): string | null => {
