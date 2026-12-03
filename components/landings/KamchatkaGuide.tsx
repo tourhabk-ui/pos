@@ -17,8 +17,10 @@ import {
 
 const LINK = 'text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors';
 
-export function KamchatkaGuide({ variant }: { variant: 'full' | 'compact' | 'index' }) {
-  const items = variant === 'index' ? guideLandings() : featuredGuideLandings();
+export function KamchatkaGuide({ variant, omitPaths }: { variant: 'full' | 'compact' | 'index'; omitPaths?: readonly string[] }) {
+  const base = variant === 'index' ? guideLandings() : featuredGuideLandings();
+  const omit = new Set(omitPaths ?? []);
+  const items = omit.size === 0 ? base : base.filter((l) => !omit.has(l.path));
   if (variant === 'compact') {
     return (
       <nav aria-label="Гид по Камчатке" data-kamchatka-guide="compact">
