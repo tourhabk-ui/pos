@@ -1,5 +1,5 @@
 /**
- * Режим «только литералы» (PR-4c, круг 7). Агент не пишет и не меняет КОД.
+ * Режим «только литералы» (PR-4c, круг 8). Агент не пишет и не меняет КОД.
  *
  * Правка существующего .tsx/.ts проходит, только если дерево разбора файла ДО и ПОСЛЕ
  * структурно одинаково, а различаются лишь значения строковых литералов, JSX-текста и
@@ -22,21 +22,30 @@
  * директивы @ts-ignore, @jsx, eslint-disable, /// <reference>) в каждом листе обязаны
  * совпасть дословно; пробелы и переносы между токенами — нет (структура от них не зависит).
  *
- * Какой литерал можно менять (isEditablePosition). Только значение в позиции текста:
- *   - JsxText (кроме содержимого script/style/iframe/object/embed/link/meta/base/… и
- *     элемента с dangerouslySetInnerHTML);
- *   - строка в значении JSX-атрибута;
- *   - строка в цепочке «значение»: поле объекта, элемент массива, инициализатор
- *     переменной, ветка ?:, правый операнд ||, ??, &&, as/satisfies/скобки, return, тело
- *     стрелки, `{'текст'}` в JSX.
- * Всё прочее заморожено: аргумент вызова (import(), require, fetch, new URL, preinit*,
- * setAttribute…), сравнения и case, ключи, типы, директивы «use client/server»,
- * спецификаторы import/export, параметры по умолчанию, склейка «+» и шаблоны с ${}.
- * Заморожены также атрибуты и поля type, as, rel, httpEquiv, name, value, method, target,
- * content, srcDoc, sandbox, on…, style, key, ref, dangerouslySetInnerHTML/__html,
- * metadata.verification / metadata.other, атрибуты values/from/to/by у animate/set,
- * xlink:href, и конфиг сегмента Next (dynamic, runtime, revalidate, contentType, …):
- * они не текст, а поведение.
+ * Круг 8: БЕЛЫЙ СПИСОК ПОЗИЦИЙ. В .tsx/.ts менять можно только литералы в этих
+ * позициях (всё остальное — отказ правки):
+ *   (a) JsxText;
+ *   (b) строковый литерал непосредственно в JsxExpression-ребёнке ({'текст'});
+ *   (c) строковый литерал как прямое значение JSX-атрибута из списка инертных:
+ *       alt, title, aria-label, aria-description, placeholder — и только если у
+ *       элемента нет дубликата этого атрибута и нет spread после него.
+ * Для (a)/(b) ближайший JSX-родитель — либо интринсик из белого списка текстовых
+ * тегов (p, span, h1–h6, li, a, strong, em, b, i, small, div, section, article,
+ * header, footer, td, th, dt, dd, label, button, figcaption, blockquote, summary,
+ * caption, legend, option), либо фрагмент / компонент с заглавной буквы, чьё имя
+ * разрешается через binder TypeScript (скоупы, не «по тексту имени») в импорт или
+ * в объявление функции/стрелки/класса на уровне модуля; если не уверен — отказ.
+ * script/style/noscript/template/textarea/title/iframe/object — никогда.
+ * Новое значение в (a)/(b)/(c): чистый текст — без < > { } `, без управляющих и
+ * bidi, без подстрок-схем (javascript:, data:, vbscript:, http:, https: …), без
+ * url(, длина ограничена. className, href, src, прочие атрибуты, литералы в
+ * const/объектах/массивах/аргументах, metadata, export-конфиги — заморожены всегда.
+ * Ссылки и классы меняет человек.
+ * Данные-тексты lib/landings/texts-batch<N>.ts: правка строковых полей title, h1,
+ * description, before, after, block, если в файле нет импортов кроме type-only,
+ * нет функций и вызовов, только export const с объектами/массивами; цели markdown
+ * ](…) относительно базы не меняются.
+ *
  *
  * Круг 7. Анализ потока круга 6 оказался дырявым (сокращённые поля, геттеры, алиасы
  * preinit, .map/forEach, var, деструктуризация, мутация полей, динамический тег).
@@ -65,21 +74,9 @@
  * Анализ потока круга 6 удалён: новое правило строго сильнее (нелитеральный сток закрывает
  * весь файл, а не только связанные литералы), а поддерживаемый taint был источником дыр.
  *
- * Новое значение литерала проходит проверки (literalValueProblem), и сырое, и после
- * снятия экранирования JS и HTML-сущностей:
- *   - нет javascript:/vbscript:/livescript:, data:/blob:/file:/about: и т. п. (с пробелами,
- *     табами, регистром, NFKC, сущностями &#106; и \u006a);
- *   - нет HTML-тегов «<x», on…=, NUL и bidi-управляющих;
- *   - значение, равное script/iframe/object/embed/base/style/link/meta (до или после),
- *     не меняется — иначе литерал мог бы стать именем тега;
- *   - адреса и пути разбираются через new URL(value, 'https://vedarai.ru') с
- *     нормализацией pathname (decodeURIComponent один раз, без двойного кодирования;
- *     «.» и «..»). Обратный слэш, табы и управляющие в адресе — отказ. После
- *     нормализации пути /api и /_next — отказ. Если значение не начинается с разрешённой
- *     схемы («/», «#», https://, http://, mailto:, tel:) и origin не https://vedarai.ru —
- *     отказ. В позиции href/src/action/formAction/srcSet/poster/data и полей …Href/…Url/…Src/
- *     …Link значение — пустое либо начинается с разрешённой схемы; action/formAction —
- *     только свой сайт.
+ * Новое значение в разрешённой позиции — чистый текст (см. круг 8 выше). Старый
+ * фильтр literalValueProblem и нормализация адресов к href больше не путь агента:
+ * href/src/className агент не меняет.
  *
  * Новые файлы кода (.ts/.tsx/.js/.jsx/.mjs/.cjs и любые не из списка) — отказ целиком;
  * новые .md/.txt/.css проходят прежним судьёй (judgeAgentContent); .mdx — отказ:
@@ -91,10 +88,9 @@
  * (мягкий только-серверный judgeEditableBase к базе больше не применяется как замена).
  * judgeEditableBase остаётся дополнительной проверкой серверного слоя.
  *
- * Что режим НЕ ловит (остаточный риск): смысл текста (фишинговая ссылка https://evil.example
- * в href, ложное обещание в заголовке, подмена телефона) — это видит человек на мерже.
- * Пропсы импортированного компонента, тело которого в этом файле не видно. Собственная
- * обёртка, не входящая в список замороженных позиций (например, loadScript(url) из const).
+ * Что режим НЕ ловит (остаточный риск): смысл видимого текста (ложное обещание,
+ * подмена телефона в JSX-тексте). Ссылки и классы агент больше не меняет — их
+ * меняет человек. Правка с нулём изменённых литералов в файле со стоком проходит.
  */
 import type * as TS from 'typescript';
 import {
@@ -1030,6 +1026,359 @@ function isJsonLdHtmlValue(ts: typeof TS, e: TS.Expression, sf: TS.SourceFile): 
 }
 
 
+// ── Круг 8: белый список позиций ──────────────────────────────────────────────
+
+const TEXT_TAGS: ReadonlySet<string> = new Set([
+  'p', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'a', 'strong', 'em', 'b', 'i', 'small',
+  'div', 'section', 'article', 'header', 'footer', 'td', 'th', 'dt', 'dd', 'label', 'button',
+  'figcaption', 'blockquote', 'summary', 'caption', 'legend', 'option',
+]);
+const NEVER_TEXT_TAGS: ReadonlySet<string> = new Set([
+  'script', 'style', 'noscript', 'template', 'textarea', 'title', 'iframe', 'object',
+]);
+const INERT_ATTRS: ReadonlySet<string> = new Set([
+  'alt', 'title', 'aria-label', 'aria-description', 'placeholder',
+]);
+const LANDING_DATA_PATH = /^lib\/landings\/texts-batch\d+\.ts$/;
+const LANDING_TEXT_FIELDS: ReadonlySet<string> = new Set([
+  'title', 'h1', 'description', 'before', 'after', 'block',
+]);
+const MAX_WHITELIST_TEXT_CHARS = 2000;
+const BANNED_SCHEMES = /(?:javascript|vbscript|livescript|data|http|https|file|blob|about|mailto|tel|ftp)\s*:/i;
+
+function makeChecker(ts: typeof TS, path: string, text: string, sf: TS.SourceFile): TS.TypeChecker | null {
+  try {
+    const options: TS.CompilerOptions = {
+      target: ts.ScriptTarget.Latest,
+      jsx: ts.JsxEmit.ReactJSX,
+      module: ts.ModuleKind.ESNext,
+      noResolve: true,
+      noLib: true,
+      skipLibCheck: true,
+      allowJs: true,
+    };
+    const fileName = sf.fileName || path;
+    const host: TS.CompilerHost = {
+      getSourceFile: (fn) => (fn === fileName ? sf : undefined),
+      getDefaultLibFileName: () => 'lib.d.ts',
+      writeFile: () => {},
+      getCurrentDirectory: () => '',
+      getCanonicalFileName: (fn) => fn,
+      useCaseSensitiveFileNames: () => true,
+      getNewLine: () => '\n',
+      fileExists: (fn) => fn === fileName,
+      readFile: (fn) => (fn === fileName ? text : undefined),
+      directoryExists: () => true,
+      getDirectories: () => [],
+    };
+    return ts.createProgram([fileName], options, host).getTypeChecker();
+  } catch {
+    return null;
+  }
+}
+
+/** Объявление на уровне модуля (не внутри функции, класса или namespace). */
+function isModuleLevelDeclaration(ts: typeof TS, decl: TS.Node): boolean {
+  let p: TS.Node | undefined = decl.parent;
+  while (p) {
+    if (ts.isSourceFile(p)) return true;
+    if (ts.isFunctionDeclaration(p) || ts.isFunctionExpression(p) || ts.isArrowFunction(p)
+      || ts.isClassDeclaration(p) || ts.isClassExpression(p) || ts.isConstructorDeclaration(p)
+      || ts.isMethodDeclaration(p) || ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p)
+      || ts.isModuleDeclaration(p)) {
+      return false;
+    }
+    p = p.parent;
+  }
+  return false;
+}
+
+function isValueImportDecl(ts: typeof TS, d: TS.Node): boolean {
+  if (ts.isImportSpecifier(d)) return !d.isTypeOnly && !(d.parent?.parent && ts.isImportClause(d.parent.parent) && d.parent.parent.isTypeOnly);
+  if (ts.isImportClause(d)) return !d.isTypeOnly && !!d.name;
+  if (ts.isNamespaceImport(d)) return !(d.parent && ts.isImportClause(d.parent) && d.parent.isTypeOnly);
+  if (ts.isImportEqualsDeclaration(d)) return !d.isTypeOnly;
+  return false;
+}
+
+function isModuleComponentDecl(ts: typeof TS, d: TS.Node): boolean {
+  if ((ts.isFunctionDeclaration(d) || ts.isClassDeclaration(d)) && isModuleLevelDeclaration(ts, d)) return true;
+  if (ts.isVariableDeclaration(d) && d.initializer && ts.isIdentifier(d.name) && isModuleLevelDeclaration(ts, d)) {
+    const init = unwrapExpr(ts, d.initializer);
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init) || ts.isClassExpression(init)) return true;
+  }
+  return false;
+}
+
+/**
+ * Имя тега разрешается в импорт или модульное объявление компонента (через binder, не по тексту).
+ * Не уверен — false.
+ */
+function tagResolvesToComponent(ts: typeof TS, tag: TS.JsxTagNameExpression, checker: TS.TypeChecker): boolean {
+  let id: TS.Identifier | null = null;
+  if (ts.isIdentifier(tag)) id = tag;
+  else if (ts.isPropertyAccessExpression(tag)) {
+    let e: TS.Expression = tag;
+    while (ts.isPropertyAccessExpression(e)) e = e.expression;
+    if (ts.isIdentifier(e)) id = e;
+  }
+  if (!id) return false;
+  let sym: TS.Symbol | undefined;
+  try { sym = checker.getSymbolAtLocation(id); } catch { return false; }
+  if (!sym) return false;
+  const decls = (sym.getDeclarations() ?? []).slice();
+  if (sym.flags & ts.SymbolFlags.Alias) {
+    // локальная импортная привязка уже в decls; чужой модуль при noResolve не раскрываем
+  }
+  if (decls.length === 0) return false;
+  // если хоть одно объявление — затеняющий не-компонент в этой области, отказ
+  let sawImportOrComponent = false;
+  let sawOtherValue = false;
+  for (const d of decls) {
+    if (isValueImportDecl(ts, d) || isModuleComponentDecl(ts, d)) { sawImportOrComponent = true; continue; }
+    // type-only не считается значением
+    if (ts.isTypeAliasDeclaration(d) || ts.isInterfaceDeclaration(d) || ts.isTypeParameterDeclaration(d)) continue;
+    if (ts.isImportSpecifier(d) && d.isTypeOnly) continue;
+    sawOtherValue = true;
+  }
+  return sawImportOrComponent && !sawOtherValue;
+}
+
+function jsxParentOf(ts: typeof TS, node: TS.Node): TS.JsxElement | TS.JsxFragment | TS.JsxSelfClosingElement | null {
+  for (let p: TS.Node | undefined = node.parent; p; p = p.parent) {
+    if (ts.isJsxElement(p) || ts.isJsxFragment(p) || ts.isJsxSelfClosingElement(p)) return p;
+  }
+  return null;
+}
+
+function tagTextOf(ts: typeof TS, parent: TS.JsxElement | TS.JsxFragment | TS.JsxSelfClosingElement, sf: TS.SourceFile): string {
+  if (ts.isJsxFragment(parent)) return '';
+  const op = ts.isJsxElement(parent) ? parent.openingElement : parent;
+  return op.tagName.getText(sf);
+}
+
+function parentAllowsText(
+  ts: typeof TS, parent: TS.JsxElement | TS.JsxFragment | TS.JsxSelfClosingElement,
+  sf: TS.SourceFile, checker: TS.TypeChecker,
+): string | null {
+  if (ts.isJsxFragment(parent)) return null;
+  const tag = tagTextOf(ts, parent, sf);
+  const last = (tag.split(/[.:]/).pop() ?? tag);
+  if (NEVER_TEXT_TAGS.has(last.toLowerCase()) || NEVER_TEXT_TAGS.has(tag.toLowerCase())) {
+    return `текст внутри <${tag}> не меняется`;
+  }
+  if (/^[a-z][A-Za-z0-9-]*$/.test(tag) || (/^[a-z][A-Za-z0-9-]*:/.test(tag) && /^[a-z]/.test(last))) {
+    const name = last.toLowerCase();
+    if (TEXT_TAGS.has(name) && !tag.includes(':')) return null;
+    return `текст внутри <${tag}> не в белом списке текстовых тегов`;
+  }
+  // компонент с заглавной буквы
+  if (!/^[A-Z]/.test(tag)) return `текст внутри <${tag}>: не интринсик из белого списка и не компонент`;
+  const op = ts.isJsxElement(parent) ? parent.openingElement : parent;
+  if (!tagResolvesToComponent(ts, op.tagName, checker)) {
+    return `текст внутри <${tag}>: имя не разрешилось в импорт или модульный компонент — отказ`;
+  }
+  return null;
+}
+
+function isDirectStringInJsxChild(ts: typeof TS, node: TS.Node): boolean {
+  if (!ts.isStringLiteral(node)) return false;
+  let e: TS.Node = node;
+  // только скобки / as / satisfies / non-null
+  for (let i = 0; i < 8; i++) {
+    const p = e.parent;
+    if (!p) return false;
+    if (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p) || ts.isNonNullExpression(p) || ts.isTypeAssertionExpression(p)) {
+      if ((p as { expression?: TS.Node }).expression !== e) return false;
+      e = p;
+      continue;
+    }
+    if (ts.isJsxExpression(p) && p.expression === e) {
+      const gp = p.parent;
+      return !!(gp && (ts.isJsxElement(gp) || ts.isJsxFragment(gp)));
+    }
+    return false;
+  }
+  return false;
+}
+
+function jsxAttrOfDirectString(ts: typeof TS, node: TS.Node): TS.JsxAttribute | null {
+  // alt="…" или alt={'…'} — только прямой строковый литерал
+  if (!ts.isStringLiteral(node) && !ts.isNoSubstitutionTemplateLiteral(node)) return null;
+  const p = node.parent;
+  if (!p) return null;
+  if (ts.isJsxAttribute(p) && p.initializer === node) return p;
+  if (ts.isJsxExpression(p) && p.expression === node && p.parent && ts.isJsxAttribute(p.parent)
+    && p.parent.initializer === p) return p.parent;
+  return null;
+}
+
+function inertAttrProblem(ts: typeof TS, attr: TS.JsxAttribute, sf: TS.SourceFile): string | null {
+  const name = attrName(ts, attr, sf).toLowerCase();
+  if (!INERT_ATTRS.has(name)) return `атрибут «${name}» не в белом списке (менять можно только alt, title, aria-label, aria-description, placeholder)`;
+  const props = attr.parent?.properties;
+  if (!props) return 'не удалось проверить атрибуты';
+  let seen = 0;
+  let idx = -1;
+  for (let i = 0; i < props.length; i++) {
+    const pr = props[i];
+    if (pr === attr) idx = i;
+    if (ts.isJsxAttribute(pr) && attrName(ts, pr, sf).toLowerCase() === name) seen += 1;
+  }
+  if (seen > 1) return `дубликат атрибута «${name}» — отказ`;
+  if (idx < 0) return 'не удалось найти атрибут среди свойств элемента';
+  for (let i = idx + 1; i < props.length; i++) {
+    if (ts.isJsxSpreadAttribute(props[i])) return `после «${name}» есть spread атрибутов — отказ`;
+  }
+  const host = attr.parent?.parent;
+  if (host && (ts.isJsxOpeningElement(host) || ts.isJsxSelfClosingElement(host))) {
+    const tag = host.tagName.getText(sf);
+    const last = (tag.split(/[.:]/).pop() ?? tag).toLowerCase();
+    if (NEVER_TEXT_TAGS.has(last)) return `атрибуты у <${tag}> не меняются`;
+  }
+  return null;
+}
+
+function controlOrBidiProblem(s: string): string | null {
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/.test(s)) return 'в тексте есть управляющий символ';
+  if (/[\u202A-\u202E\u2066-\u2069\u200B-\u200F\u061C\uFEFF]/.test(s)) return 'в тексте есть bidi- или невидимый символ';
+  return null;
+}
+
+function textVariants(s: string): string[] {
+  const folded = s.normalize('NFKC');
+  return [s, folded, decodeHtmlEntities(s), decodeHtmlEntities(folded)];
+}
+
+function pureTextProblem(s: string): string | null {
+  if (s.length > MAX_WHITELIST_TEXT_CHARS) return `текст длиннее ${MAX_WHITELIST_TEXT_CHARS} символов`;
+  for (const v of textVariants(s)) {
+    if (/[<>{}`]/.test(v)) return 'в тексте есть <, >, {, } или `';
+    const cb = controlOrBidiProblem(v);
+    if (cb) return cb;
+    if (/\burl\s*\(/i.test(v)) return 'в тексте есть url(';
+    if (BANNED_SCHEMES.test(v)) return 'в тексте есть схема (javascript:, data:, http:, https: …)';
+  }
+  return null;
+}
+
+function isWhitespaceOnlyJsxText(ts: typeof TS, node: TS.Node, text: string): boolean {
+  return ts.isJsxText(node) && /^[\s\u00a0]*$/.test(text);
+}
+
+function markdownTargets(s: string): string[] {
+  const out: string[] = [];
+  const re = /\]\(([^)]*)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) out.push(m[1].trim());
+  return out.sort();
+}
+
+function landingDataFileProblem(ts: typeof TS, sf: TS.SourceFile): string | null {
+  let reason: string | null = null;
+  const visit = (n: TS.Node): void => {
+    if (reason) return;
+    if (ts.isImportDeclaration(n)) {
+      const cl = n.importClause;
+      const typeOnly = !cl || cl.isTypeOnly || (
+        !cl.name && !!cl.namedBindings && ts.isNamedImports(cl.namedBindings)
+        && cl.namedBindings.elements.every((el) => el.isTypeOnly)
+      );
+      if (!typeOnly) reason = 'файл данных лендинга: есть импорт не type-only — правки строк нет';
+    }
+    if (ts.isImportEqualsDeclaration(n) && !n.isTypeOnly) reason = 'файл данных лендинга: есть import = — правки строк нет';
+    if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n)
+      || ts.isClassDeclaration(n) || ts.isClassExpression(n) || ts.isMethodDeclaration(n)) {
+      reason = 'файл данных лендинга: есть функция или класс — правки строк нет';
+    }
+    if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n)) {
+      reason = 'файл данных лендинга: есть вызов — правки строк нет';
+    }
+    if (reason === null) ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  if (reason) return reason;
+  // только export const …
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st) || ts.isImportEqualsDeclaration(st)) continue;
+    if (ts.isExportAssignment(st) || ts.isExportDeclaration(st)) {
+      return 'файл данных лендинга: допустим только export const с объектами/массивами строк';
+    }
+    if (ts.isVariableStatement(st)) {
+      if (!(st.modifiers && st.modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))) {
+        return 'файл данных лендинга: допустим только export const';
+      }
+      for (const d of st.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer) return 'файл данных лендинга: сложное объявление';
+        if (!(st.declarationList.flags & ts.NodeFlags.Const)) return 'файл данных лендинга: допустим только export const';
+      }
+      continue;
+    }
+    if (ts.isTypeAliasDeclaration(st) || ts.isInterfaceDeclaration(st)) continue;
+    return 'файл данных лендинга: допустим только export const с объектами/массивами строк';
+  }
+  return null;
+}
+
+function landingFieldName(ts: typeof TS, node: TS.Node, sf: TS.SourceFile): string | null {
+  let cur: TS.Node = node;
+  for (let i = 0; i < 24; i++) {
+    const p = cur.parent;
+    if (!p) return null;
+    if (ts.isPropertyAssignment(p) && p.initializer === cur) return propertyNameText(ts, p.name, sf);
+    if (ts.isArrayLiteralExpression(p) || ts.isParenthesizedExpression(p) || ts.isAsExpression(p)
+      || ts.isSatisfiesExpression(p) || ts.isTypeAssertionExpression(p)) {
+      cur = p;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+function landingLiteralProblem(ts: typeof TS, node: TS.Node, sf: TS.SourceFile, oldText: string, newText: string): string | null {
+  const field = landingFieldName(ts, node, sf);
+  if (!field || !LANDING_TEXT_FIELDS.has(field)) {
+    return `в файле данных лендинга менять можно только поля ${[...LANDING_TEXT_FIELDS].join(', ')}`;
+  }
+  if (newText.length > MAX_LITERAL_CHARS) return `поле «${field}» длиннее ${MAX_LITERAL_CHARS} символов`;
+  const cb = controlOrBidiProblem(newText);
+  if (cb) return cb;
+  if (/[<>]/.test(newText)) return 'в тексте поля лендинга есть < или >';
+  const folded = newText.normalize('NFKC');
+  const decoded = decodeHtmlEntities(folded);
+  if (/(?:javascript|vbscript|livescript|data)\s*:/i.test(newText + decoded)) {
+    return 'в тексте поля лендинга есть javascript:/data:';
+  }
+  const a = markdownTargets(oldText).join('\n');
+  const b = markdownTargets(newText).join('\n');
+  if (a !== b) return `в поле «${field}» изменился набор целей markdown-ссылок ](…) — отказ`;
+  return null;
+}
+
+/**
+ * Если литерал можно менять — null, иначе причина отказа.
+ * checker нужен, чтобы разрешить имя компонента через binder.
+ */
+function whitelistPositionProblem(
+  ts: typeof TS, node: TS.Node, sf: TS.SourceFile, checker: TS.TypeChecker,
+): string | null {
+  if (ts.isJsxText(node)) {
+    const parent = jsxParentOf(ts, node);
+    if (!parent) return 'JsxText без JSX-родителя — отказ';
+    return parentAllowsText(ts, parent, sf, checker);
+  }
+  if (isDirectStringInJsxChild(ts, node)) {
+    const parent = jsxParentOf(ts, node);
+    if (!parent) return '{\'текст\'} без JSX-родителя — отказ';
+    return parentAllowsText(ts, parent, sf, checker);
+  }
+  const attr = jsxAttrOfDirectString(ts, node);
+  if (attr) return inertAttrProblem(ts, attr, sf);
+  return 'позиция не в белом списке (можно менять только JSX-текст, {\'текст\'} и alt/title/aria-label/aria-description/placeholder)';
+}
+
+
 // ── Режим литералов ───────────────────────────────────────────────────────────
 
 /** Правка существующего .ts/.tsx: структура та же, меняются только допустимые литералы. */
@@ -1048,7 +1397,6 @@ export function judgeLiteralOnlyEdit(path: string, base: unknown, next: unknown)
     const diff = structuralDiff(ts, pa.sf, pb.sf, base, next);
     if (typeof diff === 'string') return no(`новое содержимое: ${diff}`);
 
-    const networkFile = hasNetworkSink(ts, pa.sf);
     const sinkBase = fileLevelSinkProblem(ts, pa.sf);
     const sinkNext = fileLevelSinkProblem(ts, pb.sf);
     const sinkWhy = sinkBase ?? sinkNext;
@@ -1056,24 +1404,39 @@ export function judgeLiteralOnlyEdit(path: string, base: unknown, next: unknown)
     if (changed.length > 0 && sinkWhy) {
       return no(sinkWhy);
     }
-    for (const c of diff.changed) {
-      if (c.oldText === c.newText) continue; // перекавычивание того же значения
-      const pos = positionOf(ts, c.oldNode, pa.sf);
-      const posNew = positionOf(ts, c.newNode, pb.sf);
-      const why = pos.problem ?? posNew.problem;
+    const landing = LANDING_DATA_PATH.test(path);
+    let checkerBase: TS.TypeChecker | null = null;
+    let checkerNext: TS.TypeChecker | null = null;
+    if (changed.length > 0 && !landing) {
+      checkerBase = makeChecker(ts, path, base, pa.sf);
+      checkerNext = makeChecker(ts, path, next, pb.sf);
+      if (!checkerBase || !checkerNext) return no('не удалось построить binder TypeScript — правка не проверена, отказ');
+    }
+    if (changed.length > 0 && landing) {
+      const lf = landingDataFileProblem(ts, pa.sf) ?? landingDataFileProblem(ts, pb.sf);
+      if (lf) return no(lf);
+    }
+    for (const c of changed) {
       const shown = JSON.stringify(c.newText.slice(0, 50));
-      if (why) return no(`литерал ${shown}: ${why}`);
-      for (const v of [c.oldText, c.newText]) {
-        const word = squash(decodeHtmlEntities(v));
-        if (DANGEROUS_TAG_VALUES.has(word)) return no(`литерал ${shown}: значение «${word}» — имя опасного тега, не меняется`);
-        if (DANGEROUS_WORDS.has(word)) return no(`литерал ${shown}: значение «${word}» — имя опасного свойства или глобала, не меняется`);
+      if (isWhitespaceOnlyJsxText(ts, c.oldNode, c.oldText) && isWhitespaceOnlyJsxText(ts, c.newNode, c.newText)) {
+        const parent = jsxParentOf(ts, c.oldNode);
+        if (parent && !ts.isJsxFragment(parent)) {
+          const tag = tagTextOf(ts, parent, pa.sf);
+          const last = (tag.split(/[.:]/).pop() ?? tag).toLowerCase();
+          if (NEVER_TEXT_TAGS.has(last)) return no(`литерал ${shown}: текст внутри <${tag}> не меняется`);
+        }
+        continue;
       }
-      const absOk = pos.attrTerminal !== null && /^(?:href|src|srcset|poster|xlinkhref|xlink:href)$/.test(pos.attrTerminal);
-      const bad = literalValueProblem(c.newText, {
-        urlClass: pos.urlClass || posNew.urlClass,
-        sameOriginOnly: pos.sameOriginOnly || posNew.sameOriginOnly,
-        noAbsoluteUrl: networkFile && !absOk,
-      });
+      if (landing) {
+        const why = landingLiteralProblem(ts, c.oldNode, pa.sf, c.oldText, c.newText)
+          ?? landingLiteralProblem(ts, c.newNode, pb.sf, c.oldText, c.newText);
+        if (why) return no(`литерал ${shown}: ${why}`);
+        continue;
+      }
+      const why = whitelistPositionProblem(ts, c.oldNode, pa.sf, checkerBase as TS.TypeChecker)
+        ?? whitelistPositionProblem(ts, c.newNode, pb.sf, checkerNext as TS.TypeChecker);
+      if (why) return no(`литерал ${shown}: ${why}`);
+      const bad = pureTextProblem(c.newText);
       if (bad) return no(`литерал ${shown}: ${bad}`);
     }
     return { ok: true };
