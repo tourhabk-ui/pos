@@ -64,7 +64,8 @@ const NEEDS_REVIEW_FROZEN = [
   // а Edge отвечал анониму 401 — документацию, которую нельзя прочитать, не
   // читал никто. Описание для агентов теперь /openapi.json (lib/api/openapi.ts),
   // вне /api — его и Edge, и robots пускают.
-  '/api/geocode',
+  // '/api/geocode' — вычеркнут 03.12 вместе с удалением роута: вызывающих в
+  // репозитории не было, гостю Edge его не пускал (слово владельца «4 да»).
   '/api/kamchatka-routes',
   '/api/meta/catalog',
   '/api/safety/alerts',
