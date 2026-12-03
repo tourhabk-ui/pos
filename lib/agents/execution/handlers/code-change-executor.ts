@@ -20,7 +20,7 @@ import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import type { ExecutionTask, ExecutionResult } from '../initiative-executor';
 import type { ChatMessage } from '@/lib/ai/prompts';
-import { judgeCodeChangePath } from '../code-change-paths';
+import { AGENT_PROMPT_FORBIDDEN_HINT, judgeCodeChangePath } from '../code-change-paths';
 
 // Запретные пути — один сторож: lib/agents/execution/code-change-paths.ts
 // (зоны §7 из scripts/protected-zones.mjs + закрытое для агента сверх них).
@@ -121,12 +121,11 @@ async function identifyTargetFile(description: string): Promise<string> {
 - components/ — атомарные компоненты (PascalCase)
 - hooks/      — React-хуки
 - lib/        — утилиты и сервисы; lib/services/ — доменные сервисы; lib/agents/agencies/ — агенты
-- migrations/ — SQL-миграции
 
 Верни ТОЛЬКО путь к файлу относительно корня репозитория (например: lib/agents/agencies/eco-agency.ts).
 Без объяснений, без markdown, только путь.
 
-НИКОГДА не предлагай защищённые пути: lib/auth, middleware.ts, app/api/payments, app/api/safety/sos, любые .env. Если задание касается их — верни "UNKNOWN".
+НИКОГДА не предлагай защищённые пути: ${AGENT_PROMPT_FORBIDDEN_HINT}. Если задание касается их — верни "UNKNOWN".
 Если не можешь однозначно определить файл — верни "UNKNOWN" (лучше отказаться, чем угадать неверный файл).`,
     },
     {
@@ -171,7 +170,7 @@ async function generateNewFileContent(
 - Никакого отладочного console-вывода в продакшн-коде; секреты только из окружения, не в коде
 - Для API-роутов: Zod-валидация входных данных и проверка JWT на защищённых маршрутах
 - Сообщения об ошибках — понятные, на русском; никаких эмодзи в коде, UI и логах
-- Схему БД меняй только через идемпотентную SQL-миграцию
+- Схему БД не меняй: миграции агент не пишет (каталог migrations закрыт для агента); если задание требует правки схемы — верни файл без изменений
 
 САМОПРОВЕРКА: если изменение затрагивает авторизацию, платежи или SOS-функции безопасности — НЕ применяй его, верни файл без изменений.`,
     },
@@ -395,7 +394,7 @@ async function suggestNewFilePath(description: string): Promise<string> {
 
 Верни ТОЛЬКО путь (например: app/tours/eco-camp/page.tsx).
 Без объяснений, без markdown, только путь.
-Не предлагай защищённые зоны: app/api/payments, app/api/safety/sos, lib/auth, middleware.ts. Если уместного места нет — верни "UNKNOWN".`,
+Не предлагай защищённые зоны: ${AGENT_PROMPT_FORBIDDEN_HINT}. Если уместного места нет — верни "UNKNOWN".`,
     },
     {
       role: 'user',
