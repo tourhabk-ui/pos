@@ -20,15 +20,11 @@ import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import type { ExecutionTask, ExecutionResult } from '../initiative-executor';
 import type { ChatMessage } from '@/lib/ai/prompts';
+import { judgeCodeChangePath } from '../code-change-paths';
 
-// Файлы которые агент никогда не должен трогать
-const FORBIDDEN_PATHS = [
-  'lib/auth',
-  'middleware.ts',
-  'app/api/payments',
-  'app/api/safety/sos',
-  '.env',
-];
+// Запретные пути — один сторож: lib/agents/execution/code-change-paths.ts
+// (зоны §7 из scripts/protected-zones.mjs + закрытое для агента сверх них).
+// Путь проверяется нормализованным, дальше в GitHub API идёт только он.
 
 // Максимальный размер файла для AI-обработки (символов)
 const MAX_FILE_CHARS = 40_000;
@@ -219,13 +215,12 @@ export async function executeCodeChange(task: ExecutionTask): Promise<ExecutionR
       throw new Error(`AI не смог определить целевой файл из описания: "${fullDescription.substring(0, 100)}"`);
     }
 
-    // Strip leading slash if present
-    filePath = filePath.replace(/^\//, '');
-
-    // Security check
-    if (FORBIDDEN_PATHS.some(f => filePath.includes(f))) {
-      throw new Error(`Попытка изменить запрещённый файл: ${filePath}`);
+    // Security check: нормализация и запретные пути (зоны §7 + закрытое для агента)
+    const pathVerdict = judgeCodeChangePath(filePath);
+    if (!pathVerdict.ok) {
+      throw new Error(`Попытка изменить запрещённый файл: ${filePath} — ${pathVerdict.reason}`);
     }
+    filePath = pathVerdict.path;
 
     changes.push(`Целевой файл: ${filePath}`);
 
@@ -482,12 +477,12 @@ export async function executeNewPageCreate(task: ExecutionTask): Promise<Executi
       throw new Error(`AI не смог предложить путь для страницы: "${fullDescription.substring(0, 100)}"`);
     }
 
-    filePath = filePath.replace(/^\//, '');
-
-    // Security check
-    if (FORBIDDEN_PATHS.some(f => filePath.includes(f))) {
-      throw new Error(`Попытка создать файл в запрещённой директории: ${filePath}`);
+    // Security check: нормализация и запретные пути (зоны §7 + закрытое для агента)
+    const pathVerdict = judgeCodeChangePath(filePath);
+    if (!pathVerdict.ok) {
+      throw new Error(`Попытка создать файл в запрещённой директории: ${filePath} — ${pathVerdict.reason}`);
     }
+    filePath = pathVerdict.path;
 
     changes.push(`Новый файл: ${filePath}`);
 
