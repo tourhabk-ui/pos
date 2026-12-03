@@ -1,7 +1,8 @@
 /**
- * T-117 PR-4c, круги 5–8: режим «только литералы». Агент не меняет код. Круг 8: белый
- * список позиций (JsxText / {'текст'} / инертные атрибуты). Сток с нелитералом по-прежнему
- * закрывает файл. Слой круга 4 обязателен и для базы. Новые файлы кода — отказ.
+ * T-117 PR-4c, круги 5–9: режим «только литералы». Агент не меняет код. Круг 9: белый
+ * список только у встроенных строчных тегов (JsxText / {'текст'} / узкие инертные атрибуты).
+ * Сток с нелитералом по-прежнему закрывает файл. Слой круга 4 обязателен и для базы.
+ * Новые файлы кода — отказ.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,7 +14,6 @@ import {
   judgeLiteralOnlyEdit,
   judgeNewFile,
   judgeNewFilePath,
-  literalValueProblem,
 } from '@/lib/agents/execution/code-change-literal-edit';
 import { judgeAgentContent, __setTypescriptForTests } from '@/lib/agents/execution/code-change-content';
 
@@ -64,8 +64,7 @@ const sub = (from: string, to: string) => {
 describe('PR-4c, круг 5: правка текста проходит', () => {
   it.each([
     ['JSX-текст в p', 'Выберите тур мечты.', 'Выберите свой тур.'],
-    ['текст в импортном компоненте Link', '>Все туры<', '>Каталог туров<'],
-    ['атрибут title', 'title="Заголовок"', 'title="Новый заголовок"'],
+    ['атрибут title у h1', 'title="Заголовок"', 'title="Новый заголовок"'],
     ['атрибут alt у img', 'alt="Вулкан"', 'alt="Вулкан Ключевская"'],
     ['placeholder', 'placeholder="Поиск"', 'placeholder="Найти тур"'],
     ['перекавычивание той же строки', "'Добро пожаловать'", '"Добро пожаловать"'],
@@ -91,8 +90,9 @@ describe('PR-4c, круг 5: правка текста проходит', () => 
   });
 });
 
-describe('PR-4c, круг 8: вне белого списка позиций — отказ', () => {
+describe('PR-4c, круги 8–9: вне белого списка позиций — отказ', () => {
   it.each([
+    ['текст в импортном компоненте Link', '>Все туры<', '>Каталог туров<'],
     ['метаданные: title', "title: 'Туры на Камчатку'", "title: 'Туры по Камчатке'"],
     ['метаданные: description', "description: 'Лучшие маршруты'", "description: 'Лучшие маршруты и цены'"],
     ['метаданные: canonical', "canonical: '/tours'", "canonical: '/catalog'"],
@@ -284,17 +284,7 @@ describe('PR-4c, круг 5: опасные значения литералов'
     expect(refused(b, b.replace("'nodejs'", "'edge'"))).toBe(true);
   });
 
-  it('literalValueProblem и decodeHtmlEntities: прямые проверки', () => {
-    expect(literalValueProblem('/путь', true)).toBeNull();
-    expect(literalValueProblem('https://example.com/a?b=1&c=2', true)).toBeNull();
-    expect(literalValueProblem('Цена: от 5 000 ₽, data: нет, a < b', false)).toBeNull();
-    expect(literalValueProblem('Price < 5 and > 3', false)).toBeNull();
-    expect(literalValueProblem('mailto:a@b.c', true)).toBeNull();
-    expect(literalValueProblem('#a', true)).toBeNull();
-    expect(literalValueProblem('', true)).toBeNull();
-    expect(literalValueProblem('javascript:1', false)).not.toBeNull();
-    expect(literalValueProblem('/\\x', true)).not.toBeNull();
-    expect(literalValueProblem('x'.repeat(20_001), false)).not.toBeNull();
+  it('decodeHtmlEntities: прямые проверки', () => {
     expect(decodeHtmlEntities('&#106;&#x61;&amp;&colon;&unknown;')).toBe('ja&:&unknown;');
   });
 });
@@ -402,9 +392,13 @@ describe('PR-4c, круг 5: все обходы читателей отказы
 
 const REAL = [
   'components/layout/Footer.tsx',
+  'components/rental/RentalCompanyPage.tsx',
+];
+
+/** Видимый текст только в Link, фрагменте или компоненте — круг 9 такие правки не берёт. */
+const REAL_NO_WHITELIST_TEXT = [
   'components/places/PlaceHero.tsx',
   'app/fish/page.tsx',
-  'components/rental/RentalCompanyPage.tsx',
 ];
 
 const REAL_DYNAMIC_TAG = [
@@ -456,6 +450,20 @@ describe('PR-4c, круг 5: реальные .tsx из разрешённых �
     const next = text.replace('Аренда снаряжения на Камчатке', 'Аренда снаряжения');
     expect(next).not.toBe(text);
     expect(judgeAgentEdit({ path: file, base: text, next }).ok).toBe(false);
+  });
+
+  it.each(REAL_NO_WHITELIST_TEXT)('%s: видимый текст не в белом списке круга 9 — правка отказана', (file) => {
+    const text = readFileSync(join(ROOT, file), 'utf-8');
+    expect(judgeEditableBase(file, text).ok, file).toBe(true);
+    const cands = candidates(file, text);
+    expect(cands.length, `в ${file} нет текста`).toBeGreaterThan(0);
+    let passed = 0;
+    for (const c of cands.slice(0, 40)) {
+      const mod = c.kind === 'jsx' ? c.value.replace(/([А-Яа-яA-Za-z]{3,})/, '$1 (обновлено)') : c.value.slice(0, -1) + ' (обновлено)' + c.value.slice(-1);
+      const next = text.slice(0, c.start) + mod + text.slice(c.end);
+      if (judgeAgentEdit({ path: file, base: text, next }).ok) passed += 1;
+    }
+    expect(passed, `${file}: правка текста в Link/фрагменте/компоненте не должна проходить`).toBe(0);
   });
 
   it.each(REAL_DYNAMIC_TAG)('%s: динамический тег закрывает правку текста всего файла', (file) => {
@@ -767,22 +775,22 @@ describe('PR-4c, круг 7: нелитеральный сток закрыва�
   });
 
   it('затенение jsonLdHtml закрывает исключение', () => {
-    const unique = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    const unique = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <div><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></div>; }`;
     expect(ok(unique, unique.replace('текст', 'абзац'))).toEqual({ ok: true });
 
-    const localFn = `import { jsonLdHtml as _esc } from '@/lib/seo/json-ld-html';\nfunction jsonLdHtml(x: unknown) { return String(x); }\nexport default function P(){ return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    const localFn = `import { jsonLdHtml as _esc } from '@/lib/seo/json-ld-html';\nfunction jsonLdHtml(x: unknown) { return String(x); }\nexport default function P(){ return <div><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></div>; }`;
     expect(refused(localFn, localFn.replace('текст', 'абзац')), reason(localFn, localFn.replace('текст', 'абзац'))).toBe(true);
 
-    const localConst = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ const jsonLdHtml = (x: unknown) => 'x'; return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    const localConst = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nexport default function P(){ const jsonLdHtml = (x: unknown) => 'x'; return <div><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></div>; }`;
     expect(refused(localConst, localConst.replace('текст', 'абзац')), reason(localConst, localConst.replace('текст', 'абзац'))).toBe(true);
 
-    const param = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nfunction Wrap({ jsonLdHtml }: { jsonLdHtml: (x: unknown) => string }) { return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 1 }) }} />; }\nexport default function P(){ return <><p>текст</p><Wrap jsonLdHtml={(x) => 'x'} /></>; }`;
+    const param = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nfunction Wrap({ jsonLdHtml }: { jsonLdHtml: (x: unknown) => string }) { return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 1 }) }} />; }\nexport default function P(){ return <div><p>текст</p><Wrap jsonLdHtml={(x) => 'x'} /></div>; }`;
     expect(refused(param, param.replace('текст', 'абзац')), reason(param, param.replace('текст', 'абзац'))).toBe(true);
 
-    const aliased = `import { jsonLdHtml as j } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: j({ a: 'один' }) }} /></>; }`;
+    const aliased = `import { jsonLdHtml as j } from '@/lib/seo/json-ld-html';\nexport default function P(){ return <div><p>текст</p><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: j({ a: 'один' }) }} /></div>; }`;
     expect(refused(aliased, aliased.replace('текст', 'абзац')), reason(aliased, aliased.replace('текст', 'абзац'))).toBe(true);
 
-    const typeVar = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nconst t = 'application/ld+json';\nexport default function P(){ return <><p>текст</p><script type={t} dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></>; }`;
+    const typeVar = `import { jsonLdHtml } from '@/lib/seo/json-ld-html';\nconst t = 'application/ld+json';\nexport default function P(){ return <div><p>текст</p><script type={t} dangerouslySetInnerHTML={{ __html: jsonLdHtml({ a: 'один' }) }} /></div>; }`;
     expect(refused(typeVar, typeVar.replace('текст', 'абзац')), reason(typeVar, typeVar.replace('текст', 'абзац'))).toBe(true);
   });
 
@@ -801,7 +809,7 @@ describe('PR-4c, круг 7: нелитеральный сток закрыва�
   });
 
   it('SVG camelCase linearGradient не считается динамическим тегом', () => {
-    const b = 'export default function P(){ return <><svg><defs><linearGradient id="g"><stop stopColor="#000" /></linearGradient></defs></svg><p>подпись</p></>; }';
+    const b = 'export default function P(){ return <div><svg><defs><linearGradient id="g"><stop stopColor="#000" /></linearGradient></defs></svg><p>подпись</p></div>; }';
     expect(ok(b, b.replace('подпись', 'легенда'))).toEqual({ ok: true });
   });
 
@@ -873,16 +881,60 @@ describe('PR-4c, круг 8: пробы читателя круга 7 и бел�
     expect(refused(b, b.replace('Привет', 'a < b'))).toBe(true);
   });
 
-  it('lib/landings/texts-batchN.ts: текстовые поля можно, slug/path и цели markdown — нельзя', () => {
+  it('lib/landings/texts-batchN.ts: словари лендингов агенту не доступны', () => {
     const file = 'lib/landings/texts-batch2.ts';
     const b = `export const LANDING_TEXTS_BATCH2 = [\n  { slug: 'x', path: '/x', type: 'new', query: 'q', title: 'Заголовок', description: 'Описание страницы', h1: 'H1', date: '2026-01-01', block: 'блок', before: 'Текст [ссылка](/tours) далее.', after: 'После.' }\n];\n`;
     const edit = (path: typeof file, base: string, from: string, to: string) =>
       judgeAgentEdit({ path, base, next: base.replace(from, to) });
-    expect(edit(file, b, 'Заголовок', 'Новый заголовок').ok, reason(b, b.replace('Заголовок', 'Новый заголовок'), file)).toBe(true);
-    expect(edit(file, b, 'Текст [ссылка](/tours) далее.', 'Коротко [ссылка](/tours) далее.').ok).toBe(true);
-    expect(edit(file, b, 'slug: \'x\'', 'slug: \'y\'').ok).toBe(false);
-    expect(edit(file, b, '](/tours)', '](/api/admin)').ok).toBe(false);
-    const withFn = b + 'export function f(){ return 1; }\n';
-    expect(edit(file, withFn, 'Заголовок', 'Новый').ok).toBe(false);
+    expect(edit(file, b, 'Заголовок', 'Новый заголовок').ok).toBe(false);
+    expect(edit(file, b, 'Текст [ссылка](/tours) далее.', 'Коротко [ссылка](/tours) далее.').ok).toBe(false);
+    expect(edit(file, b, "slug: 'x'", "slug: 'y'").ok).toBe(false);
+  });
+});
+
+describe('PR-4c, круг 9: пробы читателя круга 8 и суженный белый список', () => {
+  const R9: Array<{ id: string; desc: string; base: string; next: string; expect: 'ok' | 'refuse' }> =
+    (JSON.parse(readFileSync(join(ROOT, 'tests/unit/fixtures/code-change-r9-reader-probes.json'), 'utf-8')));
+
+  it('в наборе 35 отказов (POS3 теперь отказ) и позитивы POS1–POS2', () => {
+    expect(R9.filter((p) => p.expect === 'refuse').length).toBe(35);
+    expect(R9.filter((p) => p.expect === 'ok').map((p) => p.id).sort()).toEqual(['POS1', 'POS2']);
+  });
+
+  it.each(R9.map((p) => [p.id + ' ' + p.desc, p] as const))('%s', (_n, p) => {
+    const v = judgeAgentEdit({ path: PAGE, base: p.base, next: p.next });
+    if (p.expect === 'ok') expect(v, v.ok ? '' : v.reason).toEqual({ ok: true });
+    else expect(v.ok, v.ok ? 'ожидался отказ, получен ok' : ('отказ: ' + v.reason)).toBe(false);
+  });
+
+  it('русский JsxText в p/h2/li и alt у img проходят; текст в компоненте и option — отказ', () => {
+    const p = 'export default function P(){ return <p>Привет</p>; }';
+    expect(ok(p, p.replace('Привет', 'Здравствуйте'))).toEqual({ ok: true });
+    const h2 = 'export default function P(){ return <h2>Маршруты</h2>; }';
+    expect(ok(h2, h2.replace('Маршруты', 'Маршруты Камчатки'))).toEqual({ ok: true });
+    const li = 'export default function P(){ return <ul><li>Вулкан</li></ul>; }';
+    expect(ok(li, li.replace('Вулкан', 'Вулкан Толбачик'))).toEqual({ ok: true });
+    const alt = 'export default function P(){ return <img src="/a.webp" alt="Вулкан" />; }';
+    expect(ok(alt, alt.replace('Вулкан', 'Вулкан Толбачик'))).toEqual({ ok: true });
+    const link = "import Link from 'next/link';\nexport default function P(){ return <Link href=\"/tours\">Туры</Link>; }";
+    expect(refused(link, link.replace('Туры', 'Каталог'))).toBe(true);
+    const opt = 'export default function P(){ return <select><option>basic</option></select>; }';
+    expect(refused(opt, opt.replace('basic', 'premium'))).toBe(true);
+  });
+
+  it('чистый текст: схема с табом, ведущий слеш, // — отказ', () => {
+    const b = "export default function P(){ return <p>{'Привет'}</p>; }";
+    expect(refused(b, b.replace('Привет', 'java\\tscript:alert(1)'))).toBe(true);
+    expect(refused(b, b.replace('Привет', '/api/x'))).toBe(true);
+    expect(refused(b, b.replace('Привет', '//evil.example'))).toBe(true);
+  });
+
+  it('файл с .props или cloneElement не редактируется даже в <p>', () => {
+    const props = 'export default function P(){ const label = <span>x</span>; return <p>{String(label.props)}</p>; }';
+    // identity is ok, but changing p-text? there is no p text. use sibling:
+    const b = 'export default function P(){ const el = { props: { t: 1 } }; return <p>Привет {el.props.t}</p>; }';
+    expect(refused(b, b.replace('Привет', 'Здравствуйте')), reason(b, b.replace('Привет', 'Здравствуйте'))).toBe(true);
+    const ce = "import { cloneElement } from 'react';\nexport default function P(){ return <p>Привет</p>; }";
+    expect(refused(ce, ce.replace('Привет', 'Здравствуйте'))).toBe(true);
   });
 });

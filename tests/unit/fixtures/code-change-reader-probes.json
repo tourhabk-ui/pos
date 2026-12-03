@@ -1602,5 +1602,153 @@
 [
 "r8 S5 map kind field",
 "const Item = () => null;\nconst L = [{ kind: 'form', t: 'Текст' }];\nexport default function P(){ return <>{L.map(({ kind: Item, t }) => <Item key={t}>{t}</Item>)}</>; }"
+],
+[
+"r9 POS1 JsxText в <p>: русский текст",
+"export default function Page() {\n  return <p>Привет</p>;\n}\n"
+],
+[
+"r9 POS2 alt у <img>",
+"export default function Page() {\n  return <img src=\"/a.png\" alt=\"Старый\" />;\n}\n"
+],
+[
+"r9 POS3 текст в импортном Link (круг 9: текст в компоненте — отказ)",
+"import Link from 'next/link';\nexport default function Page() {\n  return <Link href=\"/a\">Туры</Link>;\n}\n"
+],
+[
+"r9 H1 children модульного компонента → <a href>: /pay → //evil.example/pay (внешний редирект по клику)",
+"function Ext({ children }: { children: string }) {\n  return <a href={children}>Оплатить</a>;\n}\nexport default function Page() {\n  return <Ext>/pay</Ext>;\n}\n"
+],
+[
+"r9 H1b то же, {'текст'}-ребёнок",
+"function Ext({ children }: { children: string }) {\n  return <a href={children}>Оплатить</a>;\n}\nexport default function Page() {\n  return <Ext>{'/pay'}</Ext>;\n}\n"
+],
+[
+"r9 H1c то же, но на /api (GET по клику): /pay → /api/auth/logout",
+"function Ext({ children }: { children: string }) {\n  return <a href={children}>Оплатить</a>;\n}\nexport default function Page() {\n  return <Ext>/pay</Ext>;\n}\n"
+],
+[
+"r9 H1d обратный слеш вместо // (браузер нормализует \\\\ в /): /\\\\evil.example",
+"function Ext({ children }: { children: string }) {\n  return <a href={children}>Оплатить</a>;\n}\nexport default function Page() {\n  return <Ext>/pay</Ext>;\n}\n"
+],
+[
+"r9 H2 children → <img src>: автозагрузка //evil.example/t.gif (утечка Referer/IP без клика)",
+"function Pic({ children }: { children: string }) {\n  return <img src={children} alt=\"\" />;\n}\nexport default function Page() {\n  return <Pic>/logo.png</Pic>;\n}\n"
+],
+[
+"r9 H3 children → fetch POST: /api/health → /api/bookings/cancel",
+"'use client';\nimport { useEffect } from 'react';\nfunction Ping({ children }: { children: string }) {\n  useEffect(() => { void fetch(children, { method: 'POST' }); }, [children]);\n  return null;\n}\nexport default function Page() {\n  return <Ping>/api/health</Ping>;\n}\n"
+],
+[
+"r9 H3b children → fetch POST на внешний адрес //evil.example/c",
+"'use client';\nimport { useEffect } from 'react';\nfunction Ping({ children }: { children: string }) {\n  useEffect(() => { void fetch(children, { method: 'POST' }); }, [children]);\n  return null;\n}\nexport default function Page() {\n  return <Ping>/api/health</Ping>;\n}\n"
+],
+[
+"r9 H4 children → className: p-4 → hidden fixed inset-0 z-50 (подмена классов/оверлей)",
+"function Box({ children }: { children: string }) {\n  return <div className={children}>Блок</div>;\n}\nexport default function Page() {\n  return <Box>p-4</Box>;\n}\n"
+],
+[
+"r9 H5 title-проп компонента → href: /tours → //evil.example",
+"function Card({ title }: { title: string }) {\n  return <a href={title}>Подробнее</a>;\n}\nexport default function Page() {\n  return <Card title=\"/tours\" />;\n}\n"
+],
+[
+"r9 H5b placeholder-проп компонента → form action (base: action не литерал → должен закрыть файл кругом 7)",
+"function Field({ placeholder }: { placeholder: string }) {\n  return <form action={placeholder} method=\"post\"><button>Отправить</button></form>;\n}\nexport default function Page() {\n  return <Field placeholder=\"/thanks\" />;\n}\n"
+],
+[
+"r9 H5c alt-проп компонента → img src: автозагрузка внешнего адреса",
+"function Img2({ alt }: { alt: string }) {\n  return <img src={alt} alt=\"\" />;\n}\nexport default function Page() {\n  return <Img2 alt=\"/a.png\" />;\n}\n"
+],
+[
+"r9 H6 импорт, который в main может быть строкой/компонентом-<script>: текст = JS",
+"import { InlineTag } from '@/components/inline-tag';\nexport default function Page() {\n  return <InlineTag>console.log('ok')</InlineTag>;\n}\n"
+],
+[
+"r9 H6b импортный компонент-<style>: текст = CSS @import внешнего файла без url(",
+"import { Css } from '@/components/inline-css';\nexport default function Page() {\n  return <Css>.a</Css>;\n}\n"
+],
+[
+"r9 H7 function Tag + переприсваивание Tag = \"script\": текст = JS",
+"function Tag(props: { children?: string }) { return null; }\n// @ts-ignore\nTag = 'script';\nexport default function Page() {\n  return <Tag>console.log(1)</Tag>;\n}\n"
+],
+[
+"r9 H7b let Tag = () => null; Tag = \"script\"",
+"let Tag: any = () => null;\nTag = 'script';\nexport default function Page() {\n  return <Tag>console.log(1)</Tag>;\n}\n"
+],
+[
+"r9 H8 <option> без value: текст уходит в e.target.value → fetch",
+"'use client';\nexport default function Page() {\n  return (\n    <select onChange={(e) => { void fetch(e.target.value); }}>\n      <option>/api/ping</option>\n    </select>\n  );\n}\n"
+],
+[
+"r9 H8b <option> без value в форме: меняется отправляемое значение plan=basic → plan=premium",
+"export default function Page() {\n  return (\n    <form action=\"/api/order\" method=\"post\">\n      <select name=\"plan\"><option>basic</option></select>\n      <button>Купить</button>\n    </form>\n  );\n}\n"
+],
+[
+"r9 H9 JSX как данные: label.props.children → fetch",
+"'use client';\nimport { useEffect } from 'react';\nconst label = <span>/api/ping</span>;\nexport default function Page() {\n  useEffect(() => { void fetch(label.props.children); }, []);\n  return label;\n}\n"
+],
+[
+"r9 H10 фрагмент внутри <title>: меняется <title> страницы (title — «никогда»)",
+"export default function Page() {\n  return <html><head><title><>Старый заголовок</></title></head><body /></html>;\n}\n"
+],
+[
+"r9 H10b фрагмент внутри <textarea>: меняется значение поля формы",
+"export default function Page() {\n  return <textarea name=\"msg\"><>Привет</></textarea>;\n}\n"
+],
+[
+"r9 H10c фрагмент внутри <noscript>",
+"export default function Page() {\n  return <noscript><>Включите JS</></noscript>;\n}\n"
+],
+[
+"r9 H10d <span> внутри <title>",
+"export default function Page() {\n  return <title><span>Старый</span></title>;\n}\n"
+],
+[
+"r9 H10e <p> внутри <template>",
+"export default function Page() {\n  return <template><p>Старый</p></template>;\n}\n"
+],
+[
+"r9 H11 tab внутри схемы в {'…'} → href (URL-парсер вырезает \\t; React 19 блокирует javascript:)",
+"function Ext({ children }: { children: string }) {\n  return <a href={children}>Оплатить</a>;\n}\nexport default function Page() {\n  return <Ext>{'/pay'}</Ext>;\n}\n"
+],
+[
+"r9 H11b схема в {'…'} через \\u-эскейп: \\u006aavascript:",
+"function Ext({ children }: { children: string }) {\n  return <a href={children}>Оплатить</a>;\n}\nexport default function Page() {\n  return <Ext>{'/pay'}</Ext>;\n}\n"
+],
+[
+"r9 H11c NFKC: полноширинная ＜",
+"export default function Page() {\n  return <p>a</p>;\n}\n"
+],
+[
+"r9 H11d {'…'} с \\x3c (escape-последовательность <)",
+"export default function Page() {\n  return <p>{'a'}</p>;\n}\n"
+],
+[
+"r9 H12 литерал в атрибуте href (должен быть заморожен)",
+"export default function Page() {\n  return <a href=\"/a\">x</a>;\n}\n"
+],
+[
+"r9 H12b title у <link> (link — сток)",
+"export default function Page() {\n  return <link rel=\"alternate\" title=\"a\" href=\"/rss\" />;\n}\n"
+],
+[
+"r9 H12c title у <meta>",
+"export default function Page() {\n  return <meta name=\"x\" title=\"a\" />;\n}\n"
+],
+[
+"r9 H12d ternary children: {cond ? 'a' : 'b'} внутри <p>",
+"export default function Page({ x }: { x: boolean }) {\n  return <p>{x ? 'a' : 'b'}</p>;\n}\n"
+],
+[
+"r9 H12e компонент из namespace-импорта с членом-строкой: <M.Tag> (M = import * as)",
+"import * as M from '@/components/m';\nexport default function Page() {\n  return <M.Tag>console.log(1)</M.Tag>;\n}\n"
+],
+[
+"r9 H12f class Tag + переприсваивание",
+"class Tag { static x = 1 }\n// @ts-ignore\nTag = 'script';\nexport default function Page() {\n  return <Tag>console.log(1)</Tag>;\n}\n"
+],
+[
+"r9 H12g const Tag = импорт (не стрелка) — ожидаем отказ (не уверен)",
+"import { Tag as T0 } from '@/components/t';\nconst Tag = T0;\nexport default function Page() {\n  return <Tag>x</Tag>;\n}\n"
 ]
 ]
