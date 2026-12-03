@@ -555,4 +555,62 @@ withPg('регистрация на настоящем PostgreSQL', () => {
       expect((await send(company)).status).toBe(201);
     });
   });
+
+  /**
+   * Кабинет оператора без карточки (#3961, пункт 4). Карточку доводит
+   * getOperatorPartnerId — тем же создателем, что смена роли, и только тому,
+   * чья роль в базе сейчас «оператор».
+   */
+  describe('кабинет оператора без карточки', () => {
+    let getOperatorPartnerId: (userId: string) => Promise<string | null>;
+
+    beforeAll(async () => {
+      ({ getOperatorPartnerId } = await import('@/lib/auth/operator-helpers'));
+    });
+
+    async function userWithRole(email: string, role: string): Promise<string> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, 'Кабинет (тест)', 'x', $2) RETURNING id`,
+        [email, role],
+      );
+      return rows[0]!.id;
+    }
+
+    async function cardsOf(userId: string): Promise<Array<{ id: string; category: string; is_verified: boolean }>> {
+      const { rows } = await pool.query<{ id: string; category: string; is_verified: boolean }>(
+        `SELECT id::text, category, is_verified FROM partners WHERE user_id = $1`,
+        [userId],
+      );
+      return rows;
+    }
+
+    it('оператору без карточки заводится одна неодобренная карточка, второй вход берёт её же', async () => {
+      const userId = await userWithRole('cabinet-op@test', 'operator');
+      const first = await getOperatorPartnerId(userId);
+      expect(first).not.toBeNull();
+      const cards = await cardsOf(userId);
+      expect(cards).toEqual([{ id: first, category: 'operator', is_verified: false }]);
+      expect(await getOperatorPartnerId(userId)).toBe(first);
+      expect(await cardsOf(userId)).toHaveLength(1);
+    });
+
+    it('пять входов разом — одна карточка; кто получил ответ, получил её', async () => {
+      const userId = await userWithRole('cabinet-op-burst@test', 'operator');
+      const results = await Promise.all(Array.from({ length: 5 }, () => getOperatorPartnerId(userId)));
+      const cards = await cardsOf(userId);
+      expect(cards).toHaveLength(1);
+      const got = results.filter((r): r is string => r !== null);
+      expect(got.length).toBeGreaterThan(0);
+      expect(new Set(got)).toEqual(new Set([cards[0]!.id]));
+    });
+
+    it('турист с токеном оператора (роль уже сменена) и администратор карточку не получают', async () => {
+      const tourist = await userWithRole('cabinet-tourist@test', 'tourist');
+      const admin = await userWithRole('cabinet-admin@test', 'admin');
+      expect(await getOperatorPartnerId(tourist)).toBeNull();
+      expect(await getOperatorPartnerId(admin)).toBeNull();
+      expect(await cardsOf(tourist)).toEqual([]);
+      expect(await cardsOf(admin)).toEqual([]);
+    });
+  });
 });

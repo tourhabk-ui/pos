@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Script from 'next/script';
 import MapPageClient from '../_MapPageClient';
 import { MAX_BRIDGE_SRC } from '@/lib/miniapp/bridge';
+import { TelegramBridgeScript } from '@/components/miniapp/TelegramBridgeScript';
 import { MAP_PACK_BASE_URL_ENV } from '@/lib/map/pack-source';
 import { mapPageProps } from '@/lib/map/map-page-props';
 
@@ -31,6 +32,8 @@ export default async function MapCompactPage({ searchParams }: { searchParams: P
   return (
     <>
       <Script src={MAX_BRIDGE_SRC} strategy="afterInteractive" />
+      {/* Мост Telegram — тоже только здесь и только если страницу открыл Telegram. */}
+      <TelegramBridgeScript />
       <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety} compact />
     </>
   );
