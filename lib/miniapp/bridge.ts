@@ -59,12 +59,17 @@ interface BridgeWindow {
 /** Хост ссылки на чат, который понимает мессенджер. */
 const CHAT_HOST: Record<MiniAppBridge['platform'], string> = { max: 'max.ru', telegram: 't.me' };
 
-function isChatLink(platform: MiniAppBridge['platform'], url: string): boolean {
+/**
+ * Нормализованный адрес чата, или null. В мост уходит `u.href`, не исходная
+ * строка: `https:t.me/x` и `https://t%2eme/x` становятся `https://t.me/x`.
+ */
+function chatHref(platform: MiniAppBridge['platform'], url: string): string | null {
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' && u.hostname === CHAT_HOST[platform];
+    if (u.protocol !== 'https:' || u.hostname !== CHAT_HOST[platform]) return null;
+    return u.href;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -92,7 +97,10 @@ function build(platform: MiniAppBridge['platform'], app: BridgeApp): MiniAppBrid
   return {
     platform,
     openLink: (url: string) => call(app, app.openLink, 'openLink', url),
-    openBotChat: (url: string) => isChatLink(platform, url) && call(app, chat, chatName, url),
+    openBotChat: (url: string) => {
+      const href = chatHref(platform, url);
+      return href !== null && call(app, chat, chatName, href);
+    },
   };
 }
 

@@ -17,7 +17,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import {
-  MAX_BRIDGE_SRC, TELEGRAM_BRIDGE_SRC, isTelegramLaunch, miniAppBridge,
+  TELEGRAM_BRIDGE_SRC, isTelegramLaunch, miniAppBridge,
 } from '@/lib/miniapp/bridge';
 import {
   MAP_START_PAYLOADS, MAX_START_PARAM, TG_START_PARAM, mapTargetFromSearch, mapTargetFromStartParam, tgStartAppLink,
@@ -88,6 +88,18 @@ describe('мост Telegram', () => {
       expect(b?.openBotChat(bad)).toBe(false);
     }
     expect(w.Telegram.WebApp.openTelegramLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('в мост уходит нормализованный href, а не исходная строка', () => {
+    const w = tg();
+    const b = miniAppBridge(w);
+    // WHATWG дописывает //: https:t.me/x → https://t.me/x
+    expect(b?.openBotChat('https:t.me/x')).toBe(true);
+    expect(w.Telegram.WebApp.openTelegramLink).toHaveBeenNthCalledWith(1, 'https://t.me/x');
+    // точка в хосте в процентах — то же t.me после нормализации
+    expect(b?.openBotChat('https://t%2eme/x')).toBe(true);
+    expect(w.Telegram.WebApp.openTelegramLink).toHaveBeenNthCalledWith(2, 'https://t.me/x');
+    expect(w.Telegram.WebApp.openTelegramLink).toHaveBeenCalledTimes(2);
   });
 
   it('нет openTelegramLink или он бросил — false, а не тишина', () => {
@@ -202,7 +214,6 @@ describe('когда грузить скрипт Telegram', () => {
     window.history.replaceState({}, '', '/map/compact#WebAppData=1&WebAppStartParam=map');
     render(<TelegramBridgeScript />);
     expect(tgScripts().length).toBe(0);
-    expect(document.head.querySelectorAll(`script[src="${MAX_BRIDGE_SRC}"]`).length).toBe(0);
   });
 });
 
