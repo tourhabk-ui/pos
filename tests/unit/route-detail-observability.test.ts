@@ -44,10 +44,9 @@ describe('молчаливых глушителей в карточке марш
   });
 
   it('отказ точек не глушится, а называется и бросается дальше', () => {
-    const q = DETAIL.slice(
-      DETAIL.indexOf('const waypointsResult = await query('),
-      DETAIL.indexOf('const operationalResult'),
-    );
+    const start = DETAIL.indexOf('query(ROUTE_WAYPOINTS_SQL');
+    const end = DETAIL.indexOf('query(ROUTE_REVIEWS_SQL');
+    const q = start >= 0 && end > start ? DETAIL.slice(start, end) : '';
     // Своё имя нужно для счётчика: строгость обязана быть наблюдаемой,
     // иначе тихо превратится в мор страниц, не связанный с этим решением.
     expect(q).toMatch(/logQueryFailure\('waypoints_failure'/);
