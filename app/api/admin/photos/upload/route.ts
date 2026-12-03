@@ -15,6 +15,13 @@
  * ни пришло (латиница, цифры, «_» и «-»), к нему добавляется случайный хвост —
  * загрузка не перезаписывает уже лежащий снимок, — а папка берётся только из
  * своего списка. Отказ — словами, причина с кодом в логе.
+ *
+ * Снимок уходит в зарубежную модель только очищенным от метаданных
+ * (lib/images/strip-metadata — то же правило, что у распознавания снимков):
+ * в EXIF бывает место съёмки и имя владельца камеры (слово владельца 03.12,
+ * «6 да»). Снимок, который очистить не удалось (HEIC, битый файл), в модель
+ * не уходит вовсе: загрузка сохраняется, поля заполняются руками, причина —
+ * в логе. Тип снимка для модели — по байтам, а не всегда «image/jpeg».
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -24,6 +31,7 @@ import fs from 'fs/promises';
 import { randomBytes } from 'node:crypto';
 import { isS3Configured, uploadToS3 } from '@/lib/storage/s3';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { stripImageMetadata } from '@/lib/images/strip-metadata';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,7 +80,7 @@ interface AnalysisResult {
   quality: 'excellent' | 'good' | 'skip';
 }
 
-async function analyzeImage(imageBase64: string): Promise<AnalysisResult | null> {
+async function analyzeImage(imageBase64: string, mediaType: string): Promise<AnalysisResult | null> {
   const anthropicKey = process.env.ANTHROPIC_API_KEY;
   const openrouterKey = process.env.OPENROUTER_API_KEY;
 
@@ -91,7 +99,7 @@ async function analyzeImage(imageBase64: string): Promise<AnalysisResult | null>
           messages: [{
             role: 'user',
             content: [
-              { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageBase64 } },
+              { type: 'image', source: { type: 'base64', media_type: mediaType, data: imageBase64 } },
               { type: 'text', text: VISION_PROMPT },
             ],
           }],
@@ -115,7 +123,7 @@ async function analyzeImage(imageBase64: string): Promise<AnalysisResult | null>
           messages: [{
             role: 'user',
             content: [
-              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBase64}` } },
+              { type: 'image_url', image_url: { url: `data:${mediaType};base64,${imageBase64}` } },
               { type: 'text', text: VISION_PROMPT },
             ],
           }],
@@ -163,9 +171,14 @@ export async function POST(request: NextRequest) {
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
 
-    // AI-анализ: клиент уже снизил размер → используем буфер напрямую
-    const imageBase64 = buffer.toString('base64');
-    const analysis = await analyzeImage(imageBase64);
+    // В модель — только очищенный от метаданных снимок; не очистился — не уходит.
+    const clean = stripImageMetadata(buffer.toString('base64'));
+    let analysis: AnalysisResult | null = null;
+    if (clean.ok) {
+      analysis = await analyzeImage(clean.base64, `image/${clean.format}`);
+    } else {
+      console.error(`[admin/photos/upload] снимок не отправлен модели: ${clean.reason}`);
+    }
 
     const profile: Profile = profileOverride ?? knownProfile(analysis?.profile) ?? 'gallery';
     const dir = PROFILE_DIRS[profile];

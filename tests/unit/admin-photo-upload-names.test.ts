@@ -16,9 +16,26 @@ vi.mock('@/lib/storage/s3', () => ({ isS3Configured: true, uploadToS3: mocks.upl
 
 import { POST } from '@/app/api/admin/photos/upload/route';
 
-function upload(name: string, profile?: string) {
+const GPS = 'GPSLatitude 53.2569 GPSLongitude 158.8366';
+
+function jpegSegment(marker: number, payload: Buffer): Buffer {
+  const head = Buffer.alloc(4);
+  head[0] = 0xff; head[1] = marker; head.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([head, payload]);
+}
+
+/** Настоящий маленький JPEG с EXIF, где лежит место съёмки. */
+const JPEG_WITH_GPS = Buffer.concat([
+  Buffer.from([0xff, 0xd8]),
+  jpegSegment(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1')),
+  jpegSegment(0xe1, Buffer.from(`Exif\0\0${GPS}`, 'latin1')),
+  jpegSegment(0xdb, Buffer.alloc(65, 1)),
+  Buffer.from([0xff, 0xda, 0x00, 0x08, 1, 2, 3, 4, 5, 6, 0xab, 0xcd, 0xef, 0xff, 0xd9]),
+]);
+
+function upload(name: string, profile?: string, bytes: Uint8Array = new Uint8Array(JPEG_WITH_GPS)) {
   const form = new FormData();
-  form.append('file', new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], name, { type: 'image/jpeg' }));
+  form.append('file', new File([bytes], name, { type: 'image/jpeg' }));
   if (profile !== undefined) form.append('profile', profile);
   return POST(new NextRequest('http://localhost/api/admin/photos/upload', { method: 'POST', body: form }));
 }
@@ -96,5 +113,51 @@ describe('POST /api/admin/photos/upload — имя и папка', () => {
     expect(body.error).toBe('Снимок не сохранён. Попробуйте ещё раз.');
     expect(JSON.stringify(body)).not.toContain('bucket');
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).toContain('S3_403');
+  });
+});
+
+describe('POST /api/admin/photos/upload — снимок в модель только очищенным (слово владельца 03.12, «6 да»)', () => {
+  /** Что ушло модели: base64 снимка и названный тип. */
+  function sentToModel(): { data: string; mediaType: string } {
+    const body = JSON.parse(String((vi.mocked(fetch).mock.calls.at(-1)![1] as RequestInit).body)) as {
+      messages: Array<{ content: Array<{ type: string; source?: { data: string; media_type: string } }> }>;
+    };
+    const image = body.messages[0]!.content.find((c) => c.type === 'image')!;
+    return { data: image.source!.data, mediaType: image.source!.media_type };
+  }
+
+  it('место съёмки из EXIF до модели не доходит; данные изображения — те же', async () => {
+    modelSays({ filename: 'kadr', profile: 'gallery' });
+    expect((await upload('IMG_0002.jpg')).status).toBe(200);
+    const sent = Buffer.from(sentToModel().data, 'base64');
+    expect(sent.toString('latin1')).not.toContain('GPSLatitude');
+    expect(sent.toString('latin1')).not.toContain('Exif');
+    expect(sent.subarray(-15).equals(JPEG_WITH_GPS.subarray(-15))).toBe(true);
+    expect(sentToModel().mediaType).toBe('image/jpeg');
+  });
+
+  it('тип снимка для модели — по байтам: PNG уходит как image/png', async () => {
+    const chunk = (type: string, data: Buffer) => {
+      const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+      return Buffer.concat([len, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+    };
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk('IHDR', Buffer.alloc(13, 1)), chunk('tEXt', Buffer.from(`GPS\0${GPS}`, 'latin1')),
+      chunk('IDAT', Buffer.alloc(32, 7)), chunk('IEND', Buffer.alloc(0)),
+    ]);
+    modelSays({ filename: 'kadr' });
+    expect((await upload('shot.jpg', undefined, new Uint8Array(png))).status).toBe(200);
+    expect(sentToModel().mediaType).toBe('image/png');
+    expect(Buffer.from(sentToModel().data, 'base64').toString('latin1')).not.toContain('GPSLatitude');
+  });
+
+  it('снимок, который очистить не удалось, в модель не уходит: загрузка сохранена, причина в логе', async () => {
+    const heicLike = new Uint8Array(Buffer.from(`\0\0\0\x18ftypheic${GPS}`, 'latin1'));
+    expect((await upload('IMG_0003.heic', undefined, heicLike)).status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    expect(keyOf()).toMatch(/^images\/gallery\/img_0003_[0-9a-f]{8}\.jpg$/);
+    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toMatch(/не отправлен модели/);
   });
 });
