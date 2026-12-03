@@ -1,0 +1,109 @@
+name: Data — очистка старых файлов базы знаний в бакете
+
+# До #4079 файл, загруженный в базу знаний, клался в общий бакет под
+# knowledge-base/ открытым для всех. Новые загрузки туда больше не попадают,
+# а старые остались. Этот прогон их считает (mode: list) и, по числу, которое
+# подтвердил владелец, удаляет (mode: delete). Удаление необратимо, поэтому:
+#  - удаляются только ключи, начинающиеся ровно с «knowledge-base/»;
+#  - удаление идёт, только если найдено ровно expectedCount объектов из
+#    маркера; иначе — отказ без удаления;
+#  - имена файлов в лог не печатаются (в именах могут быть названия
+#    документов), только число, размер и даты.
+#
+# Запуск: push в main, меняющий .github/triggers/kb-cleanup.json.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/triggers/kb-cleanup.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kb-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      S3_BUCKET:   ${{ secrets.S3_BUCKET }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT || 'https://s3.twcstorage.ru' }}
+      AWS_ACCESS_KEY_ID:     ${{ secrets.S3_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
+      AWS_DEFAULT_REGION:    ${{ secrets.S3_REGION || 'ru-1' }}
+      PREFIX: knowledge-base/
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Storage configured?
+        run: |
+          if [ -z "${S3_BUCKET:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            echo "::error::Секретов хранилища нет — считать и удалять нечем."
+            exit 1
+          fi
+
+      - name: List objects under knowledge-base/
+        run: |
+          set -euo pipefail
+          aws --endpoint-url "$S3_ENDPOINT" s3api list-objects-v2 \
+            --bucket "$S3_BUCKET" --prefix "$PREFIX" --output json > listing.json
+          python3 - <<'PY'
+          import json, os
+          data = json.load(open('listing.json')) if os.path.getsize('listing.json') else {}
+          objs = [o for o in data.get('Contents', []) if o['Key'].startswith(os.environ['PREFIX'])]
+          if data.get('IsTruncated'):
+              raise SystemExit('Список обрезан (больше 1000 объектов) — этот прогон такое не удаляет. Нужна постраничная выборка.')
+          json.dump([o['Key'] for o in objs], open('keys.json', 'w'))
+          size = sum(o['Size'] for o in objs)
+          dates = sorted(o['LastModified'] for o in objs)
+          print(f'Объектов под knowledge-base/: {len(objs)}')
+          print(f'Общий размер: {size} байт')
+          if dates:
+              print(f'Самый старый: {dates[0]}')
+              print(f'Самый новый: {dates[-1]}')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as s:
+              s.write(f'### Файлы базы знаний в бакете\n\nОбъектов: **{len(objs)}**, размер: {size} байт.\n')
+          PY
+
+      - name: Delete (only in mode delete, only on exact count)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          marker = json.load(open('.github/triggers/kb-cleanup.json'))
+          keys = json.load(open('keys.json'))
+          prefix = os.environ['PREFIX']
+          if marker.get('mode') != 'delete':
+              print('Режим list: ничего не удаляется.')
+              raise SystemExit(0)
+          expected = marker.get('expectedCount')
+          if not isinstance(expected, int) or expected != len(keys):
+              raise SystemExit(f'Отказ: в маркере expectedCount={expected!r}, найдено {len(keys)}. Ничего не удалено.')
+          if any(not k.startswith(prefix) for k in keys):
+              raise SystemExit('Отказ: в списке ключ вне knowledge-base/. Ничего не удалено.')
+          for i in range(0, len(keys), 500):
+              batch = {'Objects': [{'Key': k} for k in keys[i:i + 500]], 'Quiet': True}
+              json.dump(batch, open('batch.json', 'w'))
+              out = subprocess.run(
+                  ['aws', '--endpoint-url', os.environ['S3_ENDPOINT'], 's3api', 'delete-objects',
+                   '--bucket', os.environ['S3_BUCKET'], '--delete', 'file://batch.json', '--output', 'json'],
+                  check=True, capture_output=True, text=True).stdout
+              errors = json.loads(out).get('Errors', []) if out.strip() else []
+              if errors:
+                  raise SystemExit(f'Хранилище отказало в удалении {len(errors)} объект(ов).')
+          print(f'Удалено объектов: {len(keys)}')
+          PY
+
+      - name: Verify nothing left (mode delete)
+        run: |
+          set -euo pipefail
+          MODE=$(python3 -c "import json;print(json.load(open('.github/triggers/kb-cleanup.json'))['mode'])")
+          if [ "$MODE" != "delete" ]; then echo "Режим list — проверять нечего."; exit 0; fi
+          LEFT=$(aws --endpoint-url "$S3_ENDPOINT" s3api list-objects-v2 --bucket "$S3_BUCKET" --prefix "$PREFIX" --query 'KeyCount' --output text)
+          echo "Осталось под knowledge-base/: $LEFT"
+          [ "$LEFT" = "0" ] || { echo "::error::Удалено не всё."; exit 1; }
