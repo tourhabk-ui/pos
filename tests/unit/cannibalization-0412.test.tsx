@@ -11,7 +11,7 @@ import { ROUTE_SEARCH_META, routeSearchMeta } from '@/lib/seo/route-search-meta'
 import { PLACE_SEARCH_META, placeSearchMeta } from '@/lib/seo/place-search-meta';
 import { LANDING_CROSS_LINKS } from '@/lib/landings/landings';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
-import { BRAND_SUFFIX, ROUTE_TITLE_TAILS, fitTitleRequired } from '@/lib/seo/title-fit';
+import { BRAND_SUFFIX, ROUTE_TITLE_TAILS, TITLE_LIMIT, fitTitleRequired } from '@/lib/seo/title-fit';
 
 afterEach(cleanup);
 
@@ -36,13 +36,24 @@ describe('маршруты: title с «маршрут», description по фак
   it.each(ROUTES)('%s: укладывается в пределы и называет маршрут', (slug) => {
     const m = routeSearchMeta(slug)!;
     expect(m).not.toBeNull();
-    checkSnippet(m.title, m.description);
+    if (slug === 'vulkan-kamen-marshrut') {
+      // Title по слову владельца 04.12: с « | Ведар» 63 знака, в пределе TITLE_LIMIT (65).
+      expect((m.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
+      expect(m.description.length).toBeGreaterThanOrEqual(70);
+      expect(m.description.length).toBeLessThanOrEqual(160);
+      expect(`${m.title}\n${m.description}`).not.toMatch(NO_PRICE_YEAR);
+      expect(`${m.title}\n${m.description}`).not.toMatch(/лучшие/i);
+    } else {
+      checkSnippet(m.title, m.description);
+    }
     expect(m.title.toLowerCase()).toContain('маршрут');
   });
 
-  it('Камень: один маршрут, не подборка; факты — 45,2 км, подъезд 27 км, линия не подтверждена', () => {
+  it('Камень: title со сложностью; в description — оговорка про линию', () => {
     const m = ROUTE_SEARCH_META['vulkan-kamen-marshrut'];
-    expect(m.title).toMatch(/^Вулкан Камень: маршрут 45,2 км/);
+    expect(m.title).toBe('Вулкан Камень: маршрут 45,2 км, сложность экстремальная');
+    expect((m.title + BRAND_SUFFIX).length).toBe(63);
+    expect((m.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(m.description).toMatch(/^Один маршрут к вулкану Камень, 45,2 км/);
     expect(m.description).toContain('27 км');
     expect(m.description).toMatch(/сложность экстремальная/);
