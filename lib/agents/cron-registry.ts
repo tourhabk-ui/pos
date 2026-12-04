@@ -466,7 +466,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   {
     key: 'evo', label: 'Evo System',
     description: 'Growth Scan + Evolution Loop + intel-bridge + model-watcher → GitHub Issues.',
-    workflow: 'cron-evo.yml', cron: '13 17,20,23 * * *', schedule: '3× в сутки · 17/20/23 UTC (off-peak)',
+    workflow: 'cron-evo.yml', cron: '13 17 * * *', schedule: 'раз в сутки · 17 UTC (off-peak)',
     everyMin: DAY, tier: 'growth', agentId: 'evo', triggerable: true,
   },
   {
@@ -477,7 +477,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   },
   // Scout-Innovator снят отсюда как отдельный cron 29.08 (решение владельца):
   // стадия runScoutInnovator() живёт внутри runEvoOrchestrator (ключ 'evo'
-  // выше, cron-evo.yml, 3× в сутки). У cron-scout.yml по-прежнему нет
+  // выше, cron-evo.yml, раз в сутки с 04.12). У cron-scout.yml по-прежнему нет
   // schedule: — это только ручной повтор той же стадии. Отдельный cron
   // Innovator снова не заводим: он задвоил бы evo. Своих записей
   // agent_run_history у стадии нет, телеметрия — под agentId 'evo'.
