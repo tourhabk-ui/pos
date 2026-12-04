@@ -90,6 +90,8 @@ jobs:
       pull-requests: write
       issues: write
       id-token: write
+      # Счёт отметок запуска за сутки — шаг «Суточный предел» ниже.
+      actions: read
     # Учёт расхода руки — отдельной работой usage-books ниже (аудит 15.10,
     # AC-1): ей нужен исход шага руки и путь файла выполнения, названный
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
@@ -97,13 +99,70 @@ jobs:
       hand_outcome: ${{ steps.hand.outcome }}
       execution_file: ${{ steps.hand.outputs.execution_file }}
     steps:
+      # ── Суточный предел запусков руки (слово владельца 04.12) ───────────
+      # До этого у руки был один потолок — 60 ходов на прогон; числа прогонов
+      # в сутки не ограничивало ничего (30.11 — 18 запусков). Шаг идёт ДО
+      # агента, а скрипт берётся из main отдельным checkout: на событиях ревью
+      # рабочая копия — код PR, и предел, читаемый оттуда, правился бы тем же
+      # PR, который он ограничивает. Исходов три: «можно», «предел исчерпан»
+      # (рука пропущена, прогон зелёный) и «не смог посчитать» (прогон
+      # красный: ограничитель, который не посчитал, не пускает).
+      # Предел — переменная репозитория HAND_DAILY_RUNS_MAX (по умолчанию 12).
+      # Правило и сторож: scripts/hand-daily-cap.mjs, tests/unit/hand-daily-cap.test.ts.
+      - name: Скрипт суточного предела из main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/hand-daily-cap.mjs
+          sparse-checkout-cone-mode: false
+          path: .hand-cap
+
+      - name: Суточный предел запусков руки
+        id: cap
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HAND_DAILY_RUNS_MAX: ${{ vars.HAND_DAILY_RUNS_MAX }}
+        run: node .hand-cap/scripts/hand-daily-cap.mjs
+
+      # Слова исхода — из вывода шага через env, а не подстановкой в скрипт.
+      # Упоминания руки в них нет: комментарий не читается как новая просьба.
+      - name: Сказать в задаче, что рука её не взяла
+        if: always() && steps.cap.outputs.outcome != '' && steps.cap.outputs.outcome != 'allowed' && (github.event.issue.number || github.event.pull_request.number)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAP_WORDS: ${{ steps.cap.outputs.words }}
+          TARGET: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: gh issue comment "$TARGET" --repo "$GITHUB_REPOSITORY" --body "$CAP_WORDS"
+
+      # Отметка пущенной руки — по ней шаг предела считает запуски за сутки.
+      # Без `continue-on-error`: не поставилась отметка — рука не запускается,
+      # иначе запуск остался бы несчитанным. Хранится сутки — ровно окно счёта.
+      - name: Отметка запуска руки — файл
+        if: steps.cap.outputs.allowed == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/hand-run"
+          echo "${GITHUB_RUN_ID:-}" > "$RUNNER_TEMP/hand-run/run.txt"
+
+      - name: Отметка запуска руки
+        if: steps.cap.outputs.allowed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: claude-hand-run
+          path: ${{ runner.temp }}/hand-run/run.txt
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Checkout repository
+        if: steps.cap.outputs.allowed == 'true'
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       - name: Read codebase context
         id: ctx
+        if: steps.cap.outputs.allowed == 'true'
         run: |
           {
             echo 'RULES<<HEREDOC'
@@ -117,6 +176,7 @@ jobs:
       # bubblewrap («bubblewrap is required for subprocess env scrubbing»).
       # Экшен ставит его сам только при allowed_non_write_users — ставим здесь.
       - name: bubblewrap для изоляции подпроцессов
+        if: steps.cap.outputs.allowed == 'true'
         run: |
           # Вне раннера GitHub (симуляция шагов в tests/unit) — не ставим ничего.
           [ "${GITHUB_ACTIONS:-}" = "true" ] || exit 0
@@ -133,6 +193,7 @@ jobs:
 
       - name: Run Claude
         id: hand
+        if: steps.cap.outputs.allowed == 'true'
         uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}
