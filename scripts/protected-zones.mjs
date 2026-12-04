@@ -163,6 +163,14 @@ export const PROTECTED_ZONES = Object.freeze([
       // Ревью PR 3833: какие ключи preferences (roles!) клиент не может
       // прислать в профиль — по roles switch-role выдаёт новый JWT.
       'lib/auth/server-owned-preferences.ts',
+      // Влито в main 02.12 после ревью этого PR: счёт неверных кодов и паролей
+      // на аккаунт, сверка пароля у дверей вошедшего, сессии второго фактора и
+      // сама смена пароля (снимает force_password_change в preferences).
+      'lib/auth/mfa-attempts.ts',
+      'lib/auth/mfa-password.ts',
+      'lib/auth/mfa-sessions.ts',
+      'lib/auth/password-change.ts',
+      'lib/auth/session-password.ts',
       // Её единственная дверь — PUT профиля (userPreferencesSql).
       'app/api/profile/**',
       // Двери админки, которые заводят пользователя с паролем, выпускают

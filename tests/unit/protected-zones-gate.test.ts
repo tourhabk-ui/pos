@@ -921,7 +921,7 @@ describe('вход, роли, комиссия и холд — в зонах (с
     // Файл большой и живой, поэтому не в зоне; сторож держит его запись ровно '{}'.
     const ERASE = 'lib/account/erase.ts';
     const prefsWriters = filesMatching(PREFS_WRITE);
-    expect(prefsWriters).toEqual(expect.arrayContaining(['app/api/auth/change-password/route.ts', ERASE]));
+    expect(prefsWriters).toEqual(expect.arrayContaining(['lib/auth/password-change.ts', ERASE]));
     expect(
       prefsWriters.filter(
         (f) => f !== ERASE && !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'messenger-login'),
