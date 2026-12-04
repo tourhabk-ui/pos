@@ -3,7 +3,7 @@
  *
  * Volcano OS — merge-gate: единственный human gate (решение владельца
  * 27.08, части 3–4 задания). Workflow-будильник шлёт сюда события PR и
- * получасовой sweep; ВСЯ логика (readiness, label, sticky-карточка,
+ * sweep раз в 2 часа; ВСЯ логика (readiness, label, sticky-карточка,
  * kernel-задача code.merge, Telegram c dedup по head_sha) — на проде,
  * своим GITHUB_TOKEN. Будильник прав на запись в репозиторий не имеет,
  * merge не делает никто, кроме человека.
@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     // GitHubUnavailableError — retry в gh() исчерпан, GitHub не ответил.
     // HTTP 200 (не 500): это не отказ merge-gate, а честное «не смогли
-    // спросить в этот раз» — sweep через 30 мин попробует снова.
+    // спросить в этот раз» — следующий sweep (раз в 2 часа) попробует снова.
     if (err instanceof GitHubUnavailableError) {
       const runLogged = await logAgentRun({
         agent_id: 'merge_gate',
