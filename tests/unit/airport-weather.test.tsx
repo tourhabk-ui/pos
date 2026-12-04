@@ -98,6 +98,18 @@ describe('loadAirportMetar', () => {
     expect(again.stale).toBe(true);
     expect(again.metar.raw).toContain('UHPP 290130Z');
   });
+
+  it('последняя сводка старше 3 часов при сбое — не отдаём её, tooOld', async () => {
+    const f = textResponse(NEWER);
+    expect((await loadAirportMetar(NOW, f)).kind).toBe('ok');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = vi.fn(async () => { throw new Error('timeout'); }) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+    const later = new Date(NOW.getTime() + 4 * 60 * 60_000);
+    const gone = await loadAirportMetar(later, bad);
+    expect(gone).toMatchObject({ kind: 'none', tooOld: true });
+    if (gone.kind !== 'none') throw new Error('ожидался отказ от слишком старой сводки');
+    expect(gone.reason).toMatch(/старше 3 часов/);
+  });
 });
 
 describe('<AirportWeather>', () => {
@@ -124,9 +136,15 @@ describe('<AirportWeather>', () => {
 
   it('сбой обновления — последняя сводка на месте и строка «не обновилась»', () => {
     const { container } = render(<AirportWeather read={{ ...ok(false), stale: true, refreshFailed: true }} />);
-    expect(screen.getByText(/не обновилась/)).toBeTruthy();
+    expect(screen.getByText(/Сводка за 13:30 29\.10 по Камчатке не обновилась/)).toBeTruthy();
     expect(screen.getByText('северо-западный 6 м/с, порывы 11')).toBeTruthy();
     expect(container.textContent).toMatch(/Показана последняя полученная сводка/);
+  });
+
+  it('последняя сводка старше 3 часов — не показывается, сказано что данных нет', () => {
+    const { container } = render(<AirportWeather read={{ kind: 'none', reason: 'последняя полученная сводка старше 3 часов', tooOld: true }} />);
+    expect(screen.getByText('Данных о погоде сейчас нет.')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/северо-западный|видимость|°C|не обновилась/);
   });
   it('не загрузилась — причина словами, погоды не выдумано', () => {
     const { container } = render(<AirportWeather read={{ kind: 'failed', reason: 'сервис сводок не ответил (timeout)' }} />);

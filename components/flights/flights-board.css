@@ -205,6 +205,10 @@
 .flights-board:not(:has(#departures:target)):not(:has(#arrivals:target)) #p-delays,
 .flights-board:has(#departures:target) #p-departures,
 .flights-board:has(#arrivals:target) #p-arrivals { display: block; }
+/* Без :has правило выше не сработает, и display:none спрятал бы все три списка. */
+@supports not selector(:has(*)) {
+  .flights-board .panel { display: block; }
+}
 .flights-board .wx {
   background: var(--fb-card);
   border: 1px solid var(--fb-line);

@@ -203,6 +203,8 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
   const stamp = kamchatkaStamp(board.fetchedAt);
   const loaded = [board.departures, board.arrivals].filter((r): r is Extract<BoardRead, { kind: 'ok' }> => r.kind === 'ok');
   const disrupted = loaded.flatMap((r) => r.flights).filter(isDisrupted);
+  const delayedDep = disrupted.filter((f) => f.direction === 'dep').length;
+  const delayedArr = disrupted.filter((f) => f.direction === 'arr').length;
   const allFailed = loaded.length === 0;
   const depCount = sideFlights(board.departures).length;
   const arrCount = sideFlights(board.arrivals).length;
@@ -299,8 +301,8 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
 
           <section className="panel" id="p-departures" aria-label="Вылет">
             <h2>Вылет</h2>
-            {disrupted.length > 0 && (
-              <p className="more-delayed">{delayedCountLabel(disrupted.length)} → <a href="#delays">Задержки</a></p>
+            {delayedDep > 0 && (
+              <p className="more-delayed">{delayedCountLabel(delayedDep)} → <a href="#delays">Задержки</a></p>
             )}
             <FlightTable
               flights={sideFlights(board.departures)}
@@ -311,8 +313,8 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
 
           <section className="panel" id="p-arrivals" aria-label="Прилёт">
             <h2>Прилёт</h2>
-            {disrupted.length > 0 && (
-              <p className="more-delayed">{delayedCountLabel(disrupted.length)} → <a href="#delays">Задержки</a></p>
+            {delayedArr > 0 && (
+              <p className="more-delayed">{delayedCountLabel(delayedArr)} → <a href="#delays">Задержки</a></p>
             )}
             <FlightTable
               flights={sideFlights(board.arrivals)}

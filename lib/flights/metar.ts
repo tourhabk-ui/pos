@@ -377,10 +377,12 @@ export const UHPP = 'UHPP';
 export const AWC_METAR_URL = `https://aviationweather.gov/api/data/metar?ids=${UHPP}&format=raw&hours=3`;
 /** Новее этого сводка «сейчас» — АМСГ выпускает её каждые полчаса. */
 export const METAR_STALE_MIN = 90;
+/** Последнюю удачную сводку при сбое показываем не дольше этого; старше — «данных нет». */
+export const METAR_LAST_OK_MAX_MIN = 180;
 
 export type MetarRead =
   | { kind: 'ok'; metar: Metar; stale: boolean; refreshFailed?: boolean }
-  | { kind: 'none'; reason: string }
+  | { kind: 'none'; reason: string; tooOld?: boolean }
   | { kind: 'failed'; reason: string };
 
 const METAR_TTL_MS = 5 * 60 * 1000;
@@ -445,10 +447,16 @@ export async function loadAirportMetar(now: Date = new Date(), fetchImpl: typeof
       return read;
     }
     console.error(`[metar] ${UHPP}: ${read.reason}`);
-    if (lastOkMetar) {
-      const fallback: MetarRead = { kind: 'ok', metar: lastOkMetar, stale: true, refreshFailed: true };
-      metarCache = { read: fallback, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
-      return fallback;
+    if (lastOkMetar?.observedAt) {
+      const ageMin = (now.getTime() - Date.parse(lastOkMetar.observedAt)) / 60_000;
+      if (ageMin <= METAR_LAST_OK_MAX_MIN) {
+        const fallback: MetarRead = { kind: 'ok', metar: lastOkMetar, stale: true, refreshFailed: true };
+        metarCache = { read: fallback, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
+        return fallback;
+      }
+      const gone: MetarRead = { kind: 'none', reason: 'последняя полученная сводка старше 3 часов', tooOld: true };
+      metarCache = { read: gone, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
+      return gone;
     }
     metarCache = { read, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
     return read;

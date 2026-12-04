@@ -66,7 +66,7 @@ export interface PkcBoard {
 
 export const PKC_BOARD_URL = 'https://pkc.aero/board/';
 export const PKC_BOARD_ARR_URL = 'https://pkc.aero/board/?type=arr';
-/** Справочная аэропорта — со страницы табло. */
+/** Справочная аэропорта — https://ar-pkc.ru/contacts/airport/ (туда редиректит pkc.aero/contacts/). */
 export const PKC_INFO_PHONE = '+7 (41531) 99-999';
 
 /** Камчатка — UTC+12 круглый год. */

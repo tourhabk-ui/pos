@@ -24,7 +24,7 @@ import {
   parsePkcBoard, boardTime, loadPkcBoard, resetPkcBoardCache, lateWords,
   codesharePartner, flightNumbersLabel, kamchatkaStamp, isBoardStale,
   statusBadge, expectedDelayNote, BOARD_STALE_MIN,
-  PKC_BOARD_URL, type PkcBoard,
+  PKC_BOARD_URL, type PkcBoard, type BoardFlight,
 } from '@/lib/flights/pkc-board';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
 import { flightBoardText, flightKeys } from '@/lib/kuzmich/flight-tool';
@@ -359,6 +359,8 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(badges.every((el) => !/red|danger|sos/i.test(el.className))).toBe(true);
     const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
     expect(css).not.toMatch(/(?:^|[^\w-])(?:backdrop-filter\s*:|filter\s*:\s*(?:blur|url))/im);
+    expect(css).toMatch(/@supports not selector\(:has\(\*\)\)/);
+    expect(css).toMatch(/@supports not selector\(:has\(\*\)\)[\s\S]*\.flights-board \.panel \{ display: block; \}/);
     const bdBlock = css.split('.flights-board .bd')[1]?.split('@media')[0] ?? '';
     expect(bdBlock).not.toMatch(/#(?:[eE][0-9a-fA-F]{2}[0-9a-fA-F]{2}[0-9a-fA-F]{2}|[fF]{2}0000|[bB]91[cC]1[cC]|[dD][cC]2626|[bB]91c1c)/);
     const credit = container.querySelector('.credit')!.textContent ?? '';
@@ -369,5 +371,34 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(hrefs).toContain('https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg');
     expect(hrefs).toContain('https://creativecommons.org/licenses/by-sa/4.0/deed.ru');
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
+  });
+
+  it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {
+    const flight = (n: number, direction: BoardFlight['direction']): BoardFlight => ({
+      direction,
+      flight: `PTK-${n}`,
+      airline: 'Камчатское авиационное предприятие',
+      city: direction === 'dep' ? 'Палана' : 'Хабаровск',
+      cityCode: null,
+      status: 'Задержан',
+      statusKind: 'delayed',
+      scheduledAt: '2026-10-29T00:00:00.000Z',
+      expectedAt: '2026-10-29T01:00:00.000Z',
+      lateMinutes: 60,
+      note: null,
+    });
+    const board: PkcBoard = {
+      fetchedAt: new Date().toISOString(),
+      departures: { kind: 'ok', flights: [1, 2, 3].map((n) => flight(n, 'dep')) },
+      arrivals: { kind: 'ok', flights: [4, 5, 6, 7].map((n) => flight(n, 'arr')) },
+    };
+    const { container } = render(<FlightBoardView board={board} />);
+    const dep = container.querySelector('#p-departures .more-delayed')!;
+    const arr = container.querySelector('#p-arrivals .more-delayed')!;
+    expect(dep.textContent).toMatch(/ещё 3 задержаны/);
+    expect(arr.textContent).toMatch(/ещё 4 задержаны/);
+    expect(dep.textContent).not.toMatch(/ещё 4/);
+    expect(arr.textContent).not.toMatch(/ещё 3/);
+    expect(container.querySelector('#p-delays .more-delayed')).toBeNull();
   });
 });
