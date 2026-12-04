@@ -78,13 +78,12 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   'app/api/hub/operator/payments/**',
   'app/api/webhooks/payments/**',
   'app/api/admin/finance/**',
-  'app/api/bookings/[id]/cancel/**',
   'lib/transfers/seat-payment.ts',
   'lib/eco/ledger.ts',
-  // Вход, роли, секреты и сравнение секретов (lib/auth.ts и middleware.ts — в реестре зон).
+  // Вход, роли, секреты и сравнение секретов (lib/auth.ts, middleware.ts, двери app/api/auth и
+  // страницы app/auth — в реестре зон).
   'lib/auth/**',
   'lib/security/**',
-  'app/api/auth/**',
   'app/api/admin/auth/**',
   'lib/config.ts',
   'lib/encryption.ts',
@@ -145,7 +144,6 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   // return, checkin-ok, watch — в реестре зон).
   'app/hub/**',
   'app/admin/**',
-  'app/auth/**',
   'app/oauth/**',
   'app/profile/**',
   'app/partner/**',
@@ -179,8 +177,6 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   'lib/sales/campaign-auth.ts',
   'lib/planner/require-session.ts',
   'lib/chat-cabinet/signed-payload.ts',
-  'lib/partners/messenger-login.ts',
-  'lib/telegram/connect-token.ts',
   'lib/tourist/**',
   // Компоненты кабинетов, входа, денег, меша и SOS.
   'components/auth/**',
