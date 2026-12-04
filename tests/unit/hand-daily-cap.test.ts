@@ -207,7 +207,10 @@ describe('проводка в claude.yml', () => {
     expect(markIdx).toBeLessThan(handIdx);
     const m = steps[markIdx]!;
     expect(m['continue-on-error']).toBeUndefined();
-    expect(m.with).toMatchObject({ 'retention-days': 1, 'if-no-files-found': 'error' });
+    // overwrite: перезапуск упавшего прогона идёт с тем же run_id, и отметка
+    // первой попытки уже лежит под этим именем; без замены загрузка отказывает,
+    // и перезапуск руки не стартует никогда (Bugbot, PR 4102).
+    expect(m.with).toMatchObject({ 'retention-days': 1, 'if-no-files-found': 'error', overwrite: true });
     // Другого шага с этим именем артефакта нет: счёт был бы двойным.
     expect(steps.filter((s) => s.with?.name === HAND_RUN_MARK)).toHaveLength(1);
   });

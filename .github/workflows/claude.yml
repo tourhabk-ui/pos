@@ -153,6 +153,9 @@ jobs:
           path: ${{ runner.temp }}/hand-run/run.txt
           if-no-files-found: error
           retention-days: 1
+          # Перезапуск упавшего прогона — тот же run_id, и отметка первой попытки
+          # уже лежит под этим именем: без замены загрузка отказывает и рука не стартует.
+          overwrite: true
 
       - name: Checkout repository
         if: steps.cap.outputs.allowed == 'true'
