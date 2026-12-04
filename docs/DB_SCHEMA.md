@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-04 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1538_route_volcano_links.sql`.
+> Снято 2026-12-04 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1540_place_reviews_moderation.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 347 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4417 |
+| Колонок | 4418 |
 | Внешних ключей | 410 |
 | Таблиц без единого FK в обе стороны | 96 |
 
@@ -1455,9 +1455,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `review_id uuid!` `asset_id uuid!`
 
-**reviews** · 12 кол. · PK id · place_id → places.ark_id, tour_id → tours.id, user_id → users.id · на неё ссылаются: review_assets · индексов 4 · триггеры: update_reviews_updated_at
+**reviews** · 13 кол. · PK id · place_id → places.ark_id, tour_id → tours.id, user_id → users.id · на неё ссылаются: review_assets · индексов 5 · триггеры: update_reviews_updated_at
 
-`id uuid!=` `user_id uuid` `tour_id uuid` `rating integer!` `comment text` `is_verified boolean=` `operator_reply text` `operator_reply_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=` `place_id uuid` `author_name varchar`
+`id uuid!=` `user_id uuid` `tour_id uuid` `rating integer!` `comment text` `is_verified boolean=` `operator_reply text` `operator_reply_at timestamptz` `created_at timestamptz=` `updated_at timestamptz=` `place_id uuid` `author_name varchar` `is_hidden boolean!=`
 
 **smart_notifications_log** · 5 кол. · PK id · индексов 3
 
