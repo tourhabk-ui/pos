@@ -75,6 +75,10 @@ describe('тур формы брони в веб-чате — резолвер �
   it('маршрут больше не берёт tourSuggestions[0]', () => {
     const route = readFileSync(join(process.cwd(), 'app/api/ai/chat/route.ts'), 'utf-8');
     expect(route).not.toMatch(/tourSuggestions\[0\]/);
-    expect(route).toMatch(/pickChatBookingTour\(rawMessage, tourSuggestions\)/);
+    // Тур формы выбирает резолвер, и получает он ВСЕ туры хода — либо один тур
+    // прошлого ответа («этот тур», #3955). Точная форма вызова: срез списка
+    // (`slice(0, 1)`, `.at(0)`) сюда не пройдёт. То же поведением — вызовом
+    // роута с двумя турами хода — держит tests/unit/chat-booking-trigger.test.ts.
+    expect(route).toMatch(/pickChatBookingTour\(rawMessage, shownTour \? \[shownTour\] : tourSuggestions\)/);
   });
 });
