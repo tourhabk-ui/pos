@@ -224,9 +224,6 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
 
   return (
     <div className="flights-board">
-      <i id="delays" className="tgt" aria-hidden="true" />
-      <i id="departures" className="tgt" aria-hidden="true" />
-      <i id="arrivals" className="tgt" aria-hidden="true" />
 
       <header className="hero">
         <div className="bgph" aria-hidden="true" />
@@ -267,6 +264,11 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
         )}
 
         <div className="board">
+          {/* Якоря вкладок — внутри табло, а не над шапкой: /flights#departures
+              прокручивает к вкладкам, а не к верху страницы (Эскиз 04.12). */}
+          <i id="delays" className="tgt" aria-hidden="true" />
+          <i id="departures" className="tgt" aria-hidden="true" />
+          <i id="arrivals" className="tgt" aria-hidden="true" />
           <nav className="board-tabs" aria-label="Списки табло">
             <a href="#delays">
               <ClockIcon />
