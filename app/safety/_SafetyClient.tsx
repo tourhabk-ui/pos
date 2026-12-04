@@ -717,7 +717,7 @@ export default function SafetyClient({ live }: { live: SafetyLiveData | null }) 
           {(live.safety.alerts.length > 0 || live.seismic.events.length > 0
             || live.volcanoes.items.length > 0 || live.volcanoes.degraded) && (
             <div className="safety">
-              {live.safety.alerts.length > 0 && <AlertsTicker alerts={live.safety.alerts} />}
+              {live.safety.alerts.length > 0 && <AlertsTicker alerts={live.safety.alerts} activeOnly />}
               {/* Пульс вулканов — выше сейсмики: вулкан, а не толчок, главная
                   опасность полуострова, и он же был невидим до 02.09. */}
               <VolcanoPulse items={live.volcanoes.items} degraded={live.volcanoes.degraded} />
