@@ -599,6 +599,17 @@ export function AlertsTicker({ alerts, lines, activeOnly }: { alerts: SafetyAler
       <span className="ago" suppressHydrationWarning>{alertStamp(a)}</span>
     </li>
   );
+  const toggle = (
+    <button
+      type="button"
+      className={`ticker-toggle${open ? ' open' : ''}`}
+      aria-expanded={open}
+      aria-label={open ? 'Свернуть ленту предупреждений' : 'Развернуть все предупреждения'}
+      onClick={() => setOpen((o) => !o)}
+    >
+      <ChevronDown className="tchev" size={16} strokeWidth={2.2} />
+    </button>
+  );
   const cls = `ticker${scroll ? ' scroll' : ''}${open ? ' open' : ''}${compact ? ' compact' : ''}`;
   return (
     <>
@@ -610,17 +621,9 @@ export function AlertsTicker({ alerts, lines, activeOnly }: { alerts: SafetyAler
         {rows.map((a, i) => row(a, i, false))}
         {animate && rows.map((a, i) => row(a, i, true))}
       </ul>
-      {(scroll || compact || alerts.length > rows.length) && (
-        <button
-          type="button"
-          className={`ticker-toggle${open ? ' open' : ''}`}
-          aria-expanded={open}
-          aria-label={open ? 'Свернуть ленту предупреждений' : 'Развернуть все предупреждения'}
-          onClick={() => setOpen((o) => !o)}
-        >
-          <ChevronDown className="tchev" size={16} strokeWidth={2.2} />
-        </button>
-      )}
+      {(scroll || compact) && (toggle)}
+      {/* Отбор оставил ≤ 2 строки, а в полном списке больше — раскрыть всё равно можно. */}
+      {!(scroll || compact) && alerts.length > rows.length && toggle}
     </div>
     {/* Вне окна ленты: у свёрнутой ленты высота фиксирована и overflow скрыт. */}
     {more > 0 && (
