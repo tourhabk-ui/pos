@@ -29,7 +29,7 @@ function descriptions(): string[] {
 }
 
 function factBlocks(): { facts: string[]; count: number }[] {
-  const re = /'owner-decision',\s+'(\[[\s\S]*?\])'::jsonb,\s+(\d+),/g;
+  const re = /'fact-correction',\s+'(\[[\s\S]*?\])'::jsonb,\s+(\d+),/g;
   const out: { facts: string[]; count: number }[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(BODY)) !== null) {
@@ -97,6 +97,23 @@ describe('миграция 1541: зимние маршруты Вачкажца 
         expect(f, f).toContain(pdfs[i]);
       }
     });
+  });
+
+  it('в описаниях нет размера группы; в лыжном после строки источника есть лавинное предупреждение; запрет не мягче паспорта', () => {
+    for (const desc of [SKI, SNOW]) {
+      expect(desc).not.toMatch(/\d[^\n.]*человек|человек[^\n.]*\d/);
+      expect(desc).toMatch(/запрещен/);
+      expect(desc).not.toMatch(/Группы до 6/);
+    }
+    expect(SKI).toMatch(/лавин/);
+    const afterSource = SKI.split(/Источник: паспорт/)[1] ?? '';
+    expect(afterSource).toMatch(/лавин/);
+    expect(afterSource).toMatch(/бипер/);
+  });
+
+  it('журнал происхождения — fact-correction, не owner-decision', () => {
+    expect(BODY).toMatch(/'fact-correction'/);
+    expect(BODY).not.toMatch(/'owner-decision'/);
   });
 
   it('заменяется только текст модели; сложность лыжного — только с easy/лёгкий; сторона длины — «в обе стороны»', () => {
