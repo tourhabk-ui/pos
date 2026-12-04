@@ -45,8 +45,16 @@ const WISH = /(?<![а-яе])(?:хочу|хотим|хотел[аи]?|хотел�
 const TOUR_WORD = /(?<![а-яе])(?:тур(?!ист)[а-яе]{0,3}|экскурси[а-яе]*)(?![а-яе])/;
 /** Идёт сам, без тура: части 2 и 3 правила не срабатывают. */
 const ON_OWN = /(?<![а-яе])(?:сам[аи]?|самостоятельно|своим\s+ходом|без\s+гида|без\s+проводника|без\s+тура)(?![а-яе])/;
-/** Указание на тур, о котором только что шла речь. */
-const SHOWN_REF = /(?<![а-яе])(?:этот|эту|этой|этого|туда|на\s+него|на\s+нее)(?![а-яе])/;
+/** «Туда», «на него», «на неё» — тур, о котором только что шла речь. */
+const THERE_REF = /(?<![а-яе])(?:туда|на\s+него|на\s+нее)(?![а-яе])/;
+/** «Этот», «эту», «этой», «этого» и слово после него, если оно есть. */
+const THIS_REF = /(?<![а-яе])(?:этот|эту|этой|этого)(?![а-яе])(?:\s+([а-яе]+))?/g;
+/**
+ * После «этот» стоит время, а не тур: «этой зимой», «в этот раз», «на этой
+ * неделе» — не ссылка на показанный тур (находка Bugbot, #4121). Иначе реплика
+ * о времени поездки и открывала бы форму, и ставила в неё тур прошлого ответа.
+ */
+const TIME_NOUN = /^(?:раз|год|сезон|зим|лет|осен|весн|месяц|недел|день|дн|выходн|уикенд|момент|период|утр|вечер|ноч|пор)/;
 
 const norm = (text: string): string => text.toLowerCase().replace(/ё/g, 'е');
 
@@ -60,12 +68,28 @@ export function wantsChatBooking(message: string, today: Date = new Date()): boo
   const hasDate = Boolean(prefill.date);
   const hasGuests = prefill.guests !== undefined;
   if (!hasDate && !hasGuests) return false;
-  if (TOUR_WORD.test(text) || SHOWN_REF.test(text)) return true;
+  if (TOUR_WORD.test(text) || shownRef(text)) return true;
   // Вид занятия без слова «тур» — нужны и дата, и число людей.
-  return hasDate && hasGuests && detectTourIntent(message).activityType !== null;
+  return hasDate && hasGuests && namesActivity(message);
+}
+
+/**
+ * Вид занятия назван. Словарь видов знает «вертолёт» только через «ё», а пишут
+ * и «вертолет» (находка Bugbot, #4121): здесь это слово приводится к словарному.
+ */
+function namesActivity(message: string): boolean {
+  return detectTourIntent(message.replace(/вертолет/gi, 'вертолёт')).activityType !== null;
+}
+
+function shownRef(text: string): boolean {
+  if (THERE_REF.test(text)) return true;
+  for (const m of text.matchAll(THIS_REF)) {
+    if (!m[1] || !TIME_NOUN.test(m[1])) return true;
+  }
+  return false;
 }
 
 /** Реплика ссылается на тур из прошлого ответа: «этот тур», «туда», «на него». */
 export function refersToShownTour(message: string): boolean {
-  return SHOWN_REF.test(norm(message));
+  return shownRef(norm(message));
 }

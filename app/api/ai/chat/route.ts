@@ -596,6 +596,8 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     // Tour suggestions — only for tourist role, и никогда при признаках ЧП.
     // Карточки — те же туры, что в тексте. Чужой срез «три из поиска» не подмешивается.
     let tourSuggestions: TourSuggestion[] = [];
+    // Карточки пришли поиском по словам реплики, а не из текста ответа.
+    let suggestionsBySearch = false;
     let namedInAnswer: NamedTourRef[] = [];
     if (commercialHit) {
       tourSuggestions = commercialTours.flatMap((tour) => {
@@ -636,6 +638,7 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       const intentResult = detectTourIntent(rawMessage);
       if (intentResult.detected && wantsTourCards(rawMessage)) {
         tourSuggestions = await findRelevantTours(intentResult.activityType, intentResult.rawWords);
+        suggestionsBySearch = true;
       }
     }
 
@@ -647,9 +650,15 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     // ответе Кузьмича (#3955). Двух и больше — не угадываем. Смотрим его раньше
     // поиска по словам реплики: тот по «хочу на этот тур» нашёл бы случайные туры.
     let shownTour: TourSuggestion | null = null;
-    if (bookingTriggered && tourSuggestions.length === 0 && !emergencyNow && refersToShownTour(rawMessage)) {
+    // Туры, названные в ответе этого хода, важнее прошлого ответа. Туры поиска
+    // по словам реплики — нет: когда цикл Кузьмича не ответил, поиск уже
+    // наполнил список по «хочу на этот тур», и без этой ветки показанный тур
+    // не искался бы вовсе (находка Bugbot, #4121).
+    if (bookingTriggered && (tourSuggestions.length === 0 || suggestionsBySearch) && !emergencyNow && refersToShownTour(rawMessage)) {
       const previous = [...history].reverse().find((m) => m.role === 'assistant');
       shownTour = await tourNamedInPreviousAnswer(typeof previous?.content === 'string' ? previous.content : null);
+      // Показанный тур найден — случайные туры поиска под ответ не ставим.
+      if (shownTour && suggestionsBySearch) tourSuggestions = [];
     }
     // Хочет оформить, а карточек в этом ходе не было — ищем тур по той же
     // реплике: Кузьмич оформляет заявку в чате сам (01.11), а не отсылает к форме.

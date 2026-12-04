@@ -48,10 +48,11 @@ const CATALOG = [
   'ID70: "Восхождение на вулкан Горелый и лавовые пещеры" — Горелый тип:volcano 1 день от 15 000 ₽/чел. | Оп: Андрей Запорожец',
 ].join('\n');
 const catalogMock = vi.fn();
+const loopMock = vi.fn();
 vi.mock('@/lib/kuzmich/core', async () => ({
   ...(await import('../helpers/kuzmich-turn-stub')).kuzmichTurnStub('KUZMICH_PERSONA'),
   // Ответ этого хода тура не называет: форма должна прийти не из него.
-  aiChatAgentLoop: vi.fn().mockResolvedValue('Хорошо, оформляем.'),
+  aiChatAgentLoop: (...a: unknown[]) => loopMock(...a),
   KUZMICH_SYSTEM: 'KUZMICH_PERSONA',
   isAIErrorResponse: () => false,
   loadTourCatalogEntries: (...a: unknown[]) => catalogMock(...a),
@@ -61,6 +62,12 @@ vi.mock('@/lib/agents/managed/kuzmich-outcomes', async (importOriginal) => ({
   gradeKuzmichResponse: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@/lib/kuzmich/answer-timing', () => ({ recordKuzmichAnswer: vi.fn() }));
+// Готовый ответ витрины без модели — выключен: иначе он отвечал бы раньше цикла
+// Кузьмича, и ни цикл, ни запасной путь поиска по словам в тесте не шли бы.
+vi.mock('@/lib/kuzmich/commercial-turn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/kuzmich/commercial-turn')>()),
+  resolveCommercialTurn: vi.fn().mockResolvedValue(null),
+}));
 vi.mock('@/lib/kuzmich/chat-session-save', () => ({ saveChatSession: vi.fn().mockResolvedValue(undefined) }));
 
 // Выбор тура по словам реплики — подменён: его держит chat-booking-tour.test.ts.
@@ -139,6 +146,22 @@ describe('правило: когда искать тур для формы', () 
     }
     for (const m of ['хочу на Мутновский', 'этаж', 'поэтому хочу']) expect(refersToShownTour(m), m).toBe(false);
   });
+
+  it('«этой зимой», «в этот раз», «на этой неделе» — время, а не тур (Bugbot #4121)', () => {
+    for (const m of ['хотим приехать этой зимой вдвоём', 'в этот раз едем втроём', 'на этой неделе хочу', 'этим летом хотим']) {
+      expect(refersToShownTour(m), m).toBe(false);
+    }
+    // Рядом со временем назван и тур — ссылка есть.
+    expect(refersToShownTour('этой зимой хочу на этот тур')).toBe(true);
+    // Реплика о времени поездки форму не открывает.
+    expect(wants('хотим приехать этой зимой вдвоём')).toBe(false);
+    expect(wants('в этот раз едем втроём 3 марта')).toBe(false);
+  });
+
+  it('«вертолет» через «е» — тот же вид занятия, что «вертолёт» (Bugbot #4121)', () => {
+    expect(wants('хотим на вертолёт 3 марта вдвоём')).toBe(true);
+    expect(wants('хотим на вертолет 3 марта вдвоём')).toBe(true);
+  });
 });
 
 const FISHING = { id: 36, slug: 'zimnyaya-rybalka', title: 'Зимняя рыбалка: ноябрь — январь', base_price: 12000, price_unit: 'per_person' };
@@ -148,6 +171,7 @@ const PREV_TWO = `${PREV_ONE} И ещё «Восхождение на вулка
 
 beforeEach(() => {
   catalogMock.mockReset().mockResolvedValue({ text: CATALOG });
+  loopMock.mockReset().mockResolvedValue('Хорошо, оформляем.');
   findToursByIdsMock.mockReset().mockImplementation(async (ids: Array<string | number>) =>
     [FISHING, GORELY].filter((t) => ids.map(String).includes(String(t.id))));
   findRelevantToursMock.mockReset().mockResolvedValue([]);
@@ -191,6 +215,9 @@ async function ask(message: string, previousAnswer: string | null): Promise<Chat
 describe('POST /api/ai/chat — форма заявки под ответом', () => {
   it('«хочу на этот тур вдвоём» после ответа об одном туре — форма на нём, число людей подставлено', async () => {
     const data = await ask('хочу на этот тур 12-го вдвоём', PREV_ONE);
+    // Ответил цикл Кузьмича — основной путь прода.
+    expect(loopMock).toHaveBeenCalledTimes(1);
+    expect(data.answer).toContain('Хорошо, оформляем.');
     expect(data.bookingForm).toMatchObject({ tourId: 36, prefillGuests: 2 });
     // «12-го» без месяца — не дата: чего не знаем, не подставляем.
     expect(data.bookingForm?.prefillDate ?? null).toBeNull();
@@ -225,6 +252,30 @@ describe('POST /api/ai/chat — форма заявки под ответом', 
     expect((await ask('хочу на эту рыбалку вдвоём', PREV_ONE)).bookingForm).toMatchObject({ tourId: 36 });
     pickMock.mockResolvedValue({ tour: null, candidates: [GORELY] });
     expect((await ask('хочу на эту рыбалку вдвоём', PREV_ONE)).bookingForm).toBeUndefined();
+  });
+
+  it('цикл Кузьмича не ответил, поиск по словам нашёл чужие туры — «этот тур» всё равно показанный (Bugbot #4121)', async () => {
+    // Запасной путь: ответ дала запасная модель, карточки идут поиском по словам.
+    loopMock.mockRejectedValue(new Error('цикл упал'));
+    findRelevantToursMock.mockResolvedValue([GORELY, { ...GORELY, id: 99, title: 'Чужой тур' }]);
+    const data = await ask('хочу на этот тур вдвоём', PREV_ONE);
+    expect(loopMock).toHaveBeenCalled();
+    expect(findRelevantToursMock).toHaveBeenCalled();
+    expect(data.bookingForm).toMatchObject({ tourId: 36, prefillGuests: 2 });
+    // Случайные туры поиска под ответ не поставлены.
+    expect((data.tours ?? []).map((t) => (t as { id: number }).id)).not.toContain(99);
+    expect((data.tours ?? []).map((t) => (t as { id: number }).id)).not.toContain(70);
+  });
+
+  it('ответ этого хода сам назвал тур — «этот тур» про него, а не про тур прошлого ответа', async () => {
+    loopMock.mockResolvedValue('Записываю на «Восхождение на вулкан Горелый и лавовые пещеры».');
+    const data = await ask('хочу на этот тур вдвоём', PREV_ONE);
+    expect(data.bookingForm).toMatchObject({ tourId: 70, prefillGuests: 2 });
+  });
+
+  it('реплика о времени («этой зимой») тур прошлого ответа в форму не ставит', async () => {
+    const data = await ask('хочу забронировать что-нибудь этой зимой вдвоём', PREV_ONE);
+    expect(data.bookingForm).toBeUndefined();
   });
 
   it('туров в ходе несколько — резолвер получает их ВСЕ, форма на первом не открывается (ревью #4121)', async () => {
