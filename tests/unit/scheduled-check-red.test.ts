@@ -27,10 +27,10 @@ const WF = '.github/workflows/scheduled-check-red.yml';
 const NAME = 'Периметр с улицы';
 const TITLE = `Проверка по расписанию красная: ${NAME}`;
 
-/** gh: список открытых задач — из файла, остальные вызовы — в журнал. */
+/** gh: список открытых задач (ответ REST) — из файла, остальные вызовы — в журнал. */
 const GH_STUB = `#!/usr/bin/env bash
 printf 'gh' >> "$CALLS"; for a in "$@"; do printf '\\t%s' "\${a//$'\\n'/ }" >> "$CALLS"; done; printf '\\n' >> "$CALLS"
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
+if [ "$1" = "api" ]; then
   [ -n "\${GH_LIST_FAILS:-}" ] && { echo "gh: HTTP 502" >&2; exit 1; }
   cat "$ISSUES"
 fi
@@ -51,11 +51,17 @@ afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 interface Run { code: number; out: string; calls: string[][] }
 
-function run(conclusion: string, issues: Array<[number, string]>, extra: Record<string, string> = {}): Run {
+const BOT = 'github-actions[bot]';
+/** Открытая задача: номер, заголовок, автор (по умолчанию — сам автомат), PR ли это. */
+type Issue = [number, string, string?, boolean?];
+
+function run(conclusion: string, issues: Issue[], extra: Record<string, string> = {}): Run {
   const calls = join(dir, `calls-${Math.random().toString(36).slice(2)}`);
   const list = join(dir, `issues-${Math.random().toString(36).slice(2)}`);
   writeFileSync(calls, '');
-  writeFileSync(list, issues.map(([n, t]) => `${n}\t${t}\n`).join(''));
+  writeFileSync(list, JSON.stringify(issues.map(([number, title, login = BOT, isPr = false]) => ({
+    number, title, user: { login }, ...(isPr ? { pull_request: { url: 'x' } } : {}),
+  }))));
   // Значения — заглушки, не секреты: собраны из частей, чтобы сканер секретов
   // не принял их за настоящие.
   const env: Record<string, string> = {
@@ -114,7 +120,7 @@ describe('скрипт тревоги — исходы проверки', () => 
   it('зелёная, тревоги нет — ни задачи, ни сообщения', () => {
     const r = run('success', []);
     expect(r.code).toBe(0);
-    expect(r.calls.filter((c) => c[2] !== 'list')).toEqual([]);
+    expect(r.calls.filter((c) => c[1] !== 'api')).toEqual([]);
   });
 
   it.each(['cancelled', 'skipped', ''])('исход «%s» — не красный и не зелёный: тревога не открыта и не закрыта', (conclusion) => {
@@ -127,12 +133,40 @@ describe('скрипт тревоги — исходы проверки', () => 
   });
 
   it('задача с похожим заголовком — чужая: сравнение точное', () => {
-    const other = [[5, `${TITLE} (архив)`], [6, 'Проверка по расписанию красная: Agent Skills Check']] as Array<[number, string]>;
+    const other: Issue[] = [[5, `${TITLE} (архив)`], [6, 'Проверка по расписанию красная: Agent Skills Check']];
     const red = run('failure', other);
     expect(ghCalls(red, 'create')).toHaveLength(1);
     expect(ghCalls(red, 'comment')).toHaveLength(0);
     const green = run('success', other);
     expect(ghCalls(green, 'close')).toHaveLength(0);
+  });
+
+  it('чужая задача с точным заголовком тревогу не глушит: своя открывается, владельцу пишут', () => {
+    // Репозиторий публичный: задачу с нужным заголовком может заранее открыть
+    // кто угодно (ревью безопасности #4124).
+    const r = run('failure', [[5, TITLE, 'postoronniy']]);
+    expect(r.code).toBe(0);
+    expect(ghCalls(r, 'create')).toHaveLength(1);
+    expect(ghCalls(r, 'comment')).toHaveLength(0);
+    expect(tg(r)).toHaveLength(1);
+  });
+
+  it('чужую задачу зелёный прогон не закрывает и «снова зелёная» не шлёт', () => {
+    const r = run('success', [[5, TITLE, 'postoronniy']]);
+    expect(r.code).toBe(0);
+    expect(ghCalls(r, 'close')).toHaveLength(0);
+    expect(tg(r)).toHaveLength(0);
+  });
+
+  it('чужая задача стоит раньше своей — берётся своя', () => {
+    const r = run('failure', [[5, TITLE, 'postoronniy'], [8, TITLE]]);
+    expect(ghCalls(r, 'create')).toHaveLength(0);
+    expect(ghCalls(r, 'comment')[0][3]).toBe('8');
+  });
+
+  it('PR с таким заголовком — не тревога', () => {
+    const r = run('failure', [[5, TITLE, BOT, true]]);
+    expect(ghCalls(r, 'create')).toHaveLength(1);
   });
 
   it('из двух задач с этим заголовком берётся первая, скрипт не падает', () => {

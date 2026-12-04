@@ -22,7 +22,7 @@
 #
 # Переменные: CHECK_NAME, CONCLUSION, RUN_URL, GITHUB_REPOSITORY — обязательны;
 # TELEGRAM_BOT_TOKEN и TELEGRAM_OWNER_ID — по желанию (без них тревога только
-# через issue); GH и CURL — подмена в тестах.
+# через issue); GH и CURL — подмена в тестах. На раннере нужен jq.
 set -euo pipefail
 
 GH="${GH:-gh}"
@@ -36,12 +36,18 @@ RUN_URL="${RUN_URL:-}"
 TITLE="Проверка по расписанию красная: $CHECK_NAME"
 NOW=$(date -u +%Y-%m-%dT%H:%MZ)
 
-# Номер открытой issue с ТОЧНО этим заголовком. Поиск GitHub по словам нестрог,
-# поэтому список читается целиком и сравнивается строкой.
+# Номер СВОЕЙ открытой тревоги: заголовок совпал точно И задачу открыл этот же
+# автомат (github-actions[bot]). Репозиторий публичный: задачу с нужным
+# заголовком может заранее открыть кто угодно, и тогда красный исход ушёл бы
+# записью в чужую задачу, без сообщения владельцу (ревью безопасности #4124).
+# Чужая задача с тем же заголовком поэтому не считается — открывается своя.
+# Список читается целиком: поиск GitHub по словам нестрог. В ответе этого
+# адреса есть и PR — они отсеиваются.
+BOT_LOGIN='github-actions[bot]'
 open_issue() {
-  "$GH" issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 \
-    --json number,title --jq '.[] | "\(.number)\t\(.title)"' \
-    | awk -F '\t' -v t="$TITLE" '$2 == t && n == "" { n = $1 } END { if (n != "") print n }'
+  "$GH" api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+    | jq -rs --arg t "$TITLE" --arg bot "$BOT_LOGIN" \
+        '[.[][] | select(.pull_request == null and .title == $t and .user.login == $bot) | .number] | first // empty'
 }
 
 telegram() {
