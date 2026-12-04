@@ -70,8 +70,15 @@ jobs:
         env:
           FAILS: ${{ steps.check.outputs.fails }}
         run: |
-          N=$(gh issue list --repo "$REPO" --state open --search "in:title \"$TITLE\"" --json number,title \
-              | jq -r --arg t "$TITLE" '[.[]|select(.title==$t)][0].number // empty')
+          # Своя тревога — открытая задача с точным заголовком, которую открыл
+          # сам автомат. Репозиторий публичный: задачу с нужным заголовком может
+          # заранее открыть кто угодно, и тогда падение прода ушло бы записью в
+          # чужую задачу, а сообщение владельцу задержал бы «повтор позже»
+          # (04.12, находка ревью безопасности #4124 — та же форма была здесь).
+          BOT='github-actions[bot]'
+          N=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
+              | jq -rs --arg t "$TITLE" --arg bot "$BOT" \
+                  '[.[][] | select(.pull_request == null and .title == $t and .user.login == $bot) | .number] | first // empty')
           NOW=$(date -u +%Y-%m-%dT%H:%MZ)
           if [ -z "$FAILS" ]; then
             if [ -n "$N" ]; then
@@ -88,7 +95,11 @@ jobs:
           Закроется сам, когда проверки пройдут."
               MSG="Ведар недоступен: $FAILS ($NOW UTC) $RUN"
             else
-              LAST=$(gh issue view "$N" --repo "$REPO" --json comments,createdAt -q '(.comments[-1].createdAt // .createdAt)')
+              # Час между повторами считается от последней записи самого
+              # автомата: чужой комментарий в задаче повтор не откладывает.
+              LAST=$(gh api --paginate "repos/$REPO/issues/$N/comments?per_page=100" \
+                  | jq -rs --arg bot "$BOT" '[.[][] | select(.user.login == $bot) | .created_at] | last // empty')
+              [ -n "$LAST" ] || LAST=$(gh api "repos/$REPO/issues/$N" --jq '.created_at')
               AGE=$(( $(date -u +%s) - $(date -u -d "$LAST" +%s) ))
               [ "$AGE" -lt 3300 ] && { echo "Тревога уже открыта #$N, повтор позже"; exit 1; }
               gh issue comment "$N" --repo "$REPO" --body "Всё ещё недоступен $NOW UTC: $FAILS — $RUN"
