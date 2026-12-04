@@ -420,7 +420,9 @@ async function loadAlerts(
  *
  * Ищутся не только вулканы-путевые точки: маршрут может идти мимо горы, не
  * заходя на неё, и оранжевый код от этого не перестаёт значить. Отбор по
- * расстоянию от любой опорной точки маршрута.
+ * расстоянию от любой опорной точки маршрута — и вулкан, к которому маршрут
+ * привязан поимённо (`route_volcano_links`, 1538, #4087), независимо от
+ * расстояния.
  *
  * Известное ограничение, названное здесь прямо, чтобы не выглядеть полнотой:
  * сводка KVERT покрывает и Курилы, и строка без `place_ark_id` координат не
@@ -431,6 +433,7 @@ async function loadAlerts(
  */
 async function loadVolcanoes(
   points: Array<{ lat: number; lng: number }>,
+  routeDbId: string,
   q: QueryFn,
 ): Promise<Array<{ name: string; acc: Acc }> | null> {
   if (points.length === 0) return null; // не от чего мерить — значит не знаем
@@ -444,16 +447,24 @@ async function loadVolcanoes(
        SELECT DISTINCT p.name, vs.aviation_color_code AS acc
          FROM volcano_status vs
          JOIN places p ON p.ark_id = vs.place_ark_id
-        WHERE p.lat IS NOT NULL AND p.lng IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM anchor a
-             WHERE 2 * 6371 * asin(sqrt(
-                     power(sin(radians((p.lat - a.lat) / 2)), 2)
-                     + cos(radians(a.lat)) * cos(radians(p.lat))
-                       * power(sin(radians((p.lng - a.lng) / 2)), 2)
-                   )) <= $3
-          )`,
-      [lats, lngs, CORRIDOR_VOLCANO_KM],
+        WHERE (
+                p.lat IS NOT NULL AND p.lng IS NOT NULL
+                AND EXISTS (
+                  SELECT 1 FROM anchor a
+                   WHERE 2 * 6371 * asin(sqrt(
+                           power(sin(radians((p.lat - a.lat) / 2)), 2)
+                           + cos(radians(a.lat)) * cos(radians(p.lat))
+                             * power(sin(radians((p.lng - a.lng) / 2)), 2)
+                         )) <= $3
+                )
+              )
+           -- Вулкан, к которому маршрут привязан поимённо (1538, #4087), —
+           -- на коридоре, как бы далеко ни легли опорные точки.
+           OR EXISTS (
+                SELECT 1 FROM route_volcano_links rvl
+                 WHERE rvl.route_id = $4 AND rvl.volcano_place_id = p.id::text
+              )`,
+      [lats, lngs, CORRIDOR_VOLCANO_KM, routeDbId],
     );
     const allowed: Acc[] = ['green', 'yellow', 'orange', 'red', 'unassigned'];
     return rows.map((r) => ({
@@ -569,7 +580,7 @@ export async function collectRouteSignals(
   // пришёл мог id карточки (см. ROUTE_ROW_BY_ANY_ID_SQL).
   const [alerts, volcanoes, closures, park] = await Promise.all([
     loadAlerts(shape.zones, shape.points, shape.dbId, shape.title, q, shape.marineInland),
-    loadVolcanoes(shape.points, q),
+    loadVolcanoes(shape.points, shape.dbId, q),
     loadClosures(shape.dbId, q),
     loadParkStatus(shape.dbId, q),
   ]);

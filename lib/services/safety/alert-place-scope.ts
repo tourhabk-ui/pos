@@ -110,7 +110,11 @@ export const PLACE_SCOPED_SQL = `ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) 
  *      Только у события с охватом `ring` (ниже);
  *   4. маршрут идёт через сам вулкан или через место, привязанное к нему
  *      поимённо (путевая точка, связь не «рядом», §4.1). Только у охвата
- *      `named`: у `ring` маршрут у вулкана уже накрыт кольцом.
+ *      `named`: у `ring` маршрут у вулкана уже накрыт кольцом;
+ *   5. маршрут привязан к вулкану поимённо — `route_volcano_links`, миграция
+ *      1538 (#4087: «Скитур на Мутновский вулкан» отвечал «Идти» при запрете
+ *      «не приближаться», потому что путевой точки у вулкана у него нет).
+ *      При любом охвате — как привязка места в пункте 2.
  *
  * Охват — `external_alerts.volcano_scope` (миграция 1301):
  *   ring  — событие у вулкана: извержение, пепел, лахары расходятся от него во
@@ -153,6 +157,14 @@ export const VOLCANO_SCOPED_SQL = `
            AND ark.lat IS NOT NULL AND ark.lng IS NOT NULL
            AND ${distanceKmSql('ark.lat', 'ark.lng', 'vp.lat', 'vp.lng')} <= ${CORRIDOR_VOLCANO_KM}
       )
+    )
+    OR EXISTS (
+      SELECT 1
+        FROM kamchatka_routes kr
+        JOIN route_volcano_links rvl ON rvl.route_id = kr.id::text
+        JOIN places vp ON vp.id::text = rvl.volcano_place_id
+       WHERE COALESCE(kr.ark_id, kr.id) = ark.id
+         AND vp.ark_id = ea.volcano_ark_id
     )
     OR (
       ea.volcano_scope = 'named'
