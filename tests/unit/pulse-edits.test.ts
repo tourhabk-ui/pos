@@ -187,7 +187,7 @@ describe('ответ поиска GitHub', () => {
     });
     // 13:00 UTC 03.12 — это 01:00 04.12 на Камчатке.
     expect(out.claimed).toEqual([{ number: 4100, merged_date: '2026-12-04', keys: ['kuzmich'], unknown: [] }]);
-    expect(out).toMatchObject({ got: 3, total: 3 });
+    expect(out).toMatchObject({ numbers: [4100, 4101, 4102], total: 3 });
   });
 
   it('запись без дня влития: без заявки — просто не в списке; с заявкой — отказ с кодом, а не пропуск', () => {
@@ -204,6 +204,8 @@ describe('ответ поиска GitHub', () => {
     expect(u.searchParams.get('q')).toBe('repo:tourhabk-ui/pos is:pr is:merged in:body Пульс merged:>=2026-10-05');
     expect(u.searchParams.get('page')).toBe('2');
     expect(u.searchParams.get('per_page')).toBe('100');
+    // Порядок — по созданию: запись не переезжает между страницами, пока список читается.
+    expect(u.searchParams.get('sort')).toBe('created');
   });
 });
 
@@ -272,22 +274,31 @@ describe('чтение целиком: GitHub, затем память', () => {
   });
 
   it('поиск длиннее страницы читается дальше; три полные страницы и ещё есть — отказ, а не заниженный счёт', async () => {
-    const filler = (n: number) => Array.from({ length: n }, (_, i) =>
-      ({ number: 9000 + i, body: 'Пульс Ведара', pull_request: { merged_at: '2026-12-03T13:00:00Z' } }));
+    const filler = (n: number, base = 9000) => Array.from({ length: n }, (_, i) =>
+      ({ number: base + i, body: 'Пульс Ведара', pull_request: { merged_at: '2026-12-03T13:00:00Z' } }));
     const pages = (total: number, list: unknown[][]) => async () => {
       const page = Number(new URL(gh.calls.at(-1)!).searchParams.get('page'));
       return { ok: true, status: 200, json: async () => ({ total_count: total, incomplete_results: false, items: list[page - 1] ?? [] }) };
     };
     // 150 записей: заявка лежит на второй странице.
-    gh.reply = pages(150, [filler(100), [...filler(49), claimedItem]]);
+    gh.reply = pages(150, [filler(100), [...filler(49, 8000), claimedItem]]);
     db.rows = [];
     const two = await fetchPulseEdits(NOW);
     expect(two.state === 'read' && two.edits.map((e) => e.pr)).toEqual([4100]);
     expect(gh.calls).toHaveLength(2);
 
     gh.calls.length = 0;
-    gh.reply = pages(350, [filler(100), filler(100), filler(100)]);
+    gh.reply = pages(350, [filler(100), filler(100, 8000), filler(100, 7000)]);
     expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'page_full' });
+    expect(gh.calls).toHaveLength(3);
+
+    // Вторая страница повторила запись первой, а заявка осталась на третьей: счёт по
+    // числу записей остановился бы на двух страницах и потерял заявку.
+    gh.calls.length = 0;
+    const firstPage = filler(100);
+    gh.reply = pages(199, [firstPage, [firstPage[0], ...filler(98, 7000)], [claimedItem]]);
+    const three = await fetchPulseEdits(NOW);
+    expect(three.state === 'read' && three.edits.map((e) => e.pr)).toEqual([4100]);
     expect(gh.calls).toHaveLength(3);
 
     // Поиск обещал больше, а страница пришла пустой — тоже отказ.
