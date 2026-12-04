@@ -37,6 +37,7 @@ import {
 } from '@/lib/agents/pulse/pulse-edits';
 import {
   PULSE_EDIT_SNAPSHOTS_SQL,
+  HAND_LOGIN,
   claimedFromSearch,
   editsSearchUrl,
   fetchPulseEdits,
@@ -186,8 +187,35 @@ describe('ответ поиска GitHub', () => {
       ],
     });
     // 13:00 UTC 03.12 — это 01:00 04.12 на Камчатке.
-    expect(out.claimed).toEqual([{ number: 4100, merged_date: '2026-12-04', keys: ['kuzmich'], unknown: [] }]);
+    expect(out.claimed).toEqual([{ number: 4100, merged_date: '2026-12-04', keys: ['kuzmich'], unknown: [], by_hand: false }]);
     expect(out).toMatchObject({ numbers: [4100, 4101, 4102], total: 3 });
+  });
+
+  it('правку руки узнаём по логину автора PR; человек, сессия и запись без автора — не рука', () => {
+    const by = (user: unknown) => claimedFromSearch({
+      total_count: 1, incomplete_results: false,
+      items: [{ ...item(4100, '2026-12-03T13:00:00Z', 'Пульс: kuzmich'), user }],
+    }).claimed[0].by_hand;
+    expect(HAND_LOGIN).toBe('claude[bot]');
+    expect(by({ login: 'claude[bot]', type: 'Bot' })).toBe(true);
+    expect(by({ login: 'github-actions[bot]', type: 'Bot' })).toBe(false);
+    expect(by({ login: 'someone', type: 'User' })).toBe(false);
+    expect(by(null)).toBe(false);
+    expect(by(undefined)).toBe(false);
+    expect(by('claude[bot]')).toBe(false);
+  });
+
+  it('признак «писала рука» доходит до каждой строки приговора, логин — нет', () => {
+    const claimed = claimedFromSearch({
+      total_count: 1, incomplete_results: false,
+      items: [{ ...item(4100, '2026-12-03T13:00:00Z', 'Пульс: kuzmich, net_takogo'), user: { login: 'claude[bot]' } }],
+    }).claimed;
+    const { edits } = judgeEdits(claimed, new Map(), '2026-12-05');
+    expect(edits.map((e) => e.by_hand)).toEqual([true, true]);
+    expect(JSON.stringify(edits)).not.toContain('claude[bot]');
+    // Без признака у заявки (старый вызов) — не рука, а не «неизвестно как рука».
+    const plain = judgeEdits([{ number: 1, merged_date: '2026-12-04', keys: ['kuzmich'], unknown: [] } as never], new Map(), '2026-12-05');
+    expect(plain.edits[0].by_hand).toBe(false);
   });
 
   it('запись без дня влития: без заявки — просто не в списке; с заявкой — отказ с кодом, а не пропуск', () => {

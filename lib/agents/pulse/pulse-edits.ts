@@ -96,6 +96,8 @@ export interface ClaimedPr {
   merged_date: string;
   keys: PulseKey[];
   unknown: string[];
+  /** PR открыла рука (claude.yml), а не человек и не сессия под его именем. */
+  by_hand: boolean;
 }
 
 export interface EditSide {
@@ -126,6 +128,8 @@ export interface PulseEdit {
   note: string | null;
   /** Причина словами — приговора или его отсутствия; у «после впереди» — с датой. */
   words: string | null;
+  /** Правку написала рука. */
+  by_hand: boolean;
 }
 
 export type PulseEditsTally = Record<VerdictOutcome, number>;
@@ -163,7 +167,7 @@ function firstWithSnapshot(days: readonly string[], snapshots: SnapshotsByDate):
 
 function judgeOne(pr: ClaimedPr, key: PulseKey, snapshots: SnapshotsByDate, today: string): PulseEdit {
   const after_due = addDays(pr.merged_date, EDIT_AFTER_DAYS);
-  const base = { pr: pr.number, key, known: true, merged_date: pr.merged_date, after_due };
+  const base = { pr: pr.number, key, known: true, merged_date: pr.merged_date, after_due, by_hand: pr.by_hand === true };
   const spec = PULSE_JUDGE[key];
   if (!spec.judged) {
     return finish({ ...base, before: null, after: null, verdict: null, note: `без приговора: ${spec.reason}` });
@@ -220,7 +224,7 @@ export function judgeEdits(prs: readonly ClaimedPr[], snapshots: SnapshotsByDate
     for (const key of pr.keys) edits.push(judgeOne(pr, key, snapshots, today));
     for (const key of pr.unknown) {
       edits.push(finish({
-        pr: pr.number, key, known: false, merged_date: pr.merged_date,
+        pr: pr.number, key, known: false, merged_date: pr.merged_date, by_hand: pr.by_hand === true,
         after_due: addDays(pr.merged_date, EDIT_AFTER_DAYS),
         before: null, after: null, verdict: null, note: 'строка «Пульса» с таким ключом не найдена',
       }));
@@ -229,6 +233,33 @@ export function judgeEdits(prs: readonly ClaimedPr[], snapshots: SnapshotsByDate
   const tally: PulseEditsTally = { better: 0, not_better: 0, too_early: 0, cannot_check: 0 };
   for (const e of edits) if (e.verdict) tally[e.verdict.outcome] += 1;
   return { edits, tally };
+}
+
+/**
+ * Счёт самоулучшений (петля самоулучшения, `pulse-loop.ts`). Самоулучшение —
+ * правка, которую написала рука, которую влили и которой вынесен приговор
+ * «лучше» хотя бы по одной заявленной строке. Считаются PR, а не строки.
+ */
+export interface SelfImprovements {
+  /** PR руки с приговором «лучше». */
+  improved: number;
+  /** PR руки с заявкой. */
+  by_hand: number;
+  /** Все PR с заявкой. */
+  claimed: number;
+}
+
+export function selfImprovementsOf(edits: readonly PulseEdit[]): SelfImprovements {
+  const claimed = new Set<number>();
+  const byHand = new Set<number>();
+  const improved = new Set<number>();
+  for (const e of edits) {
+    claimed.add(e.pr);
+    if (!e.by_hand) continue;
+    byHand.add(e.pr);
+    if (e.verdict?.outcome === 'better') improved.add(e.pr);
+  }
+  return { improved: improved.size, by_hand: byHand.size, claimed: claimed.size };
 }
 
 /** Дни, за которые нужны снимки, чтобы судить эти PR. */

@@ -23,7 +23,7 @@ import {
   GATE_BROKEN_STREAK, HAND_FAILING_BROKEN_DAYS, HAND_IDLE_BROKEN_DAYS, LOOP_STEP_KEYS, SEES_BROKEN_DAYS,
   TRIAGE_BROKEN_DAYS, judgeLoop, loopDigestLines, type LoopInput,
 } from '@/lib/agents/pulse/pulse-loop';
-import { PULSE_LAST_SNAPSHOT_SQL, readPulseLoop } from '@/lib/agents/pulse/pulse-loop-read';
+import { PULSE_LAST_SNAPSHOT_SQL, readPulseLoop, readPulseLoopFull } from '@/lib/agents/pulse/pulse-loop-read';
 import { PULSE_AGENT_ID } from '@/lib/agents/pulse/pulse-memory';
 
 /** 04.12 21:00 UTC = 05.12 09:00 по Камчатке. */
@@ -244,6 +244,26 @@ describe('чтение петли', () => {
     const loop = await readPulseLoop(NOW);
     expect(loop.unknown).toEqual([5]);
     expect(loop.steps[4].words).toContain('github_http_403');
+  });
+
+  it('счёт самоулучшений: PR руки с приговором «лучше» за окно приговора; момент замера — «сейчас»', async () => {
+    const better = { outcome: 'better', reason: 'down', events: null };
+    edits.mockResolvedValue({ state: 'read', measured_at: 'x', tally: {}, edits: [
+      { pr: 10, by_hand: true, verdict: better },
+      { pr: 11, by_hand: true, verdict: null },
+      { pr: 12, by_hand: false, verdict: better },
+    ] });
+    const read = await readPulseLoopFull(NOW);
+    expect(read.self).toEqual({ window_days: 60, improved: 1, by_hand: 2, claimed: 3 });
+    expect(read.measured_at).toBe('2026-12-04T21:00:00.000Z');
+    expect(read.loop.steps).toHaveLength(5);
+  });
+
+  it('приговор по правкам не прочитан — у счёта код, а не ноль самоулучшений', async () => {
+    edits.mockResolvedValue({ state: 'failed', code: 'page_full' });
+    const read = await readPulseLoopFull(NOW);
+    expect(read.self).toEqual({ code: 'page_full' });
+    expect(read.loop.unknown).toEqual([5]);
   });
 
   it('сегодня — по Камчатке: в 21:00 UTC 04.12 снимок за 04.12 вчерашний, а не сегодняшний', async () => {

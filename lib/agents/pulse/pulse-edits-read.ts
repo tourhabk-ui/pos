@@ -4,8 +4,9 @@
  * Два источника, по порядку:
  *  1. GitHub — влитые PR за EDIT_LOOKBACK_DAYS, в описании которых есть слово
  *     «Пульс» (поиск GitHub, один запрос на сто записей). Из ответа читаются
- *     `number`, `pull_request.merged_at` и `body`; описание идёт только в
- *     разбор заявки и дальше не уходит — ни в ответ, ни в лог, ни в кэш.
+ *     `number`, `pull_request.merged_at`, `body` и `user.login`; описание идёт
+ *     только в разбор заявки, логин — только в сравнение с логином руки, и
+ *     дальше они не уходят — ни в ответ, ни в лог, ни в кэш.
  *     Токен и релей — те же, что у строк «Пульса» из GitHub (`githubFetch`).
  *  2. База — снимки памяти «Пульса» за нужные дни, одним запросом READ ONLY
  *     под тем же потолком времени, что остальной «Пульс». Заявок нет — база
@@ -44,6 +45,11 @@ import {
 const SEARCH_API = 'https://api.github.com/search/issues';
 const REPO = 'tourhabk-ui/pos';
 const PAGE = 100;
+/**
+ * Логин, под которым рука (claude.yml) открывает PR. Сессии Claude Code и
+ * люди открывают PR под своими именами — их правки самоулучшением не считаются.
+ */
+export const HAND_LOGIN = 'claude[bot]';
 /** Сколько страниц поиска читается; дальше — `page_full`. */
 export const EDIT_SEARCH_PAGES_MAX = 3;
 const DAY_MS = 86_400_000;
@@ -106,7 +112,9 @@ export function claimedFromSearch(body: unknown): { claimed: ClaimedPr[]; number
     const pr = it.pull_request as Record<string, unknown> | null | undefined;
     const mergedAt = pr && typeof pr.merged_at === 'string' ? Date.parse(pr.merged_at) : NaN;
     if (!Number.isFinite(mergedAt)) throw coded('github_bad_json');
-    claimed.push({ number: it.number, merged_date: kamchatkaToday(mergedAt), ...claim });
+    const user = it.user as Record<string, unknown> | null | undefined;
+    const by_hand = typeof user === 'object' && user !== null && user.login === HAND_LOGIN;
+    claimed.push({ number: it.number, merged_date: kamchatkaToday(mergedAt), ...claim, by_hand });
   }
   return { claimed, numbers, total: b.total_count };
 }
