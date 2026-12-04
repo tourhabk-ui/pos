@@ -1,7 +1,7 @@
 {
   "name": "vedar",
-  "version": "2.10.2",
-  "description": "Kamchatka travel MCP: live tours and availability, place safety, weather, stays, transfers; human-confirmed requests, not bookings",
+  "version": "2.10.3",
+  "description": "Live Kamchatka safety data: MChS warnings, volcano status, winter roads, pass closures; plus tours from local operators. Human-confirmed requests, not bookings",
   "mcpServers": {
     "vedar": {
       "type": "http",

@@ -2,8 +2,8 @@
   "serverInfo": {
     "name": "vedar-mcp",
     "title": "Ведар — Камчатка",
-    "version": "2.10.2",
-    "description": "Ведар — данные Камчатки: обстановка в крае и безопасность мест, туры и их реальная занятость, жильё, снаряжение, трансферы, прокат машин без водителя, погода, план поездки. Заявок шесть: поездка целиком (create_trip_request), подбор (create_lead), тур на дату (create_booking_request), машина целиком (request_charter), жильё на даты (create_stay_request), прокат без водителя (create_car_rental_request) — все подтверждает человек.",
+    "version": "2.10.3",
+    "description": "Ведар — живые местные данные о безопасности Камчатки: предупреждения МЧС, статус вулканов, зимники, перевалы и закрытия дорог, а также туры местных операторов. Заявок шесть: поездка целиком (create_trip_request), подбор (create_lead), тур на дату (create_booking_request), машина целиком (request_charter), жильё на даты (create_stay_request), прокат без водителя (create_car_rental_request) — все подтверждает человек.",
     "websiteUrl": "https://vedarai.ru/mcp",
     "icons": [
       {

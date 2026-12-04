@@ -49,6 +49,7 @@ import { GET as availabilityApi } from '@/app/api/tours/[id]/availability/route'
 import { getTourDetails } from '@/lib/kuzmich/core';
 import { getTourAvailabilityForKuzmich } from '@/lib/kuzmich/tour-availability-tool';
 import { priceSum, priceUnitWords, priceWithUnitWords } from '@/lib/tours/price-label';
+import { FULL_BASE_PRICE_LABEL } from '@/lib/tours/agent-commercial-note';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { calendarRangeOf, tourSeasonWords, SEASON_NOT_RECORDED } from '@/lib/tours/season-words';
 import { SAFETY_NOTES_CANCELLATION_HEAD } from '@/lib/tours/cancellation-words';
@@ -255,7 +256,7 @@ describe('цена: одна строка, без «от», с единицей 
       expect(flat((await apiTour(f)).priceText as string)).toBe(said);
 
       const mcp = await mcpDetails(f);
-      expect(mcp).toContain(`Цена: ${said}`);
+      expect(mcp).toContain(`Цена (${FULL_BASE_PRICE_LABEL}, не акционная скидка): ${said}`);
       expect(mcp).not.toMatch(/от [\d ]+₽/);
     });
   }
