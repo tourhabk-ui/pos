@@ -739,28 +739,11 @@ describe('вход, роли, комиссия и холд — в зонах (с
     notCancelledBookingSql: 'payments',
   };
 
-  /** Исходники lib и app — читаются один раз на все функции. */
-  let libAppSources: Array<[string, string]> | undefined;
-  const sourcesOfLibApp = (): Array<[string, string]> => {
-    if (libAppSources) return libAppSources;
-    const out: Array<[string, string]> = [];
-    const walk = (rel: string) => {
-      for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
-        const p = `${rel}/${e.name}`;
-        if (e.isDirectory()) walk(p);
-        else if (/\.tsx?$/.test(e.name)) out.push([p, read(p)]);
-      }
-    };
-    walk('lib');
-    walk('app');
-    return (libAppSources = out);
-  };
-
   const definedIn = (name: string): string[] => {
     const re = new RegExp(`export\\s+(async\\s+)?function\\s+${name}\\b|export\\s+const\\s+${name}\\b`);
-    return sourcesOfLibApp()
-      .filter(([, src]) => re.test(src))
-      .map(([p]) => p);
+    // Весь исполняемый код, а не только lib и app (Bugbot, PR 4104): копия
+    // в middleware.ts, contexts/, components/, scripts/ или .mjs — тоже красная.
+    return filesMatching(re);
   };
 
   it('проверка токена и ролей, комиссия и холд определены только в своей зоне', () => {
@@ -769,7 +752,8 @@ describe('вход, роли, комиссия и холд — в зонах (с
       expect(files.length, `${fn} не найдена`).toBeGreaterThan(0);
       for (const f of files) expect(ids(f), `${fn} в ${f}`).toContain(zone);
     }
-  });
+    // Первым читает весь код репозитория — холодное чтение дольше 5 с.
+  }, 60_000);
 
   /**
    * Обратная сторона (ревью PR 3833): дверь входа узнаётся не по каталогу, а по
