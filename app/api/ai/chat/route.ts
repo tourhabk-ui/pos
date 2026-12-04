@@ -47,10 +47,11 @@ import { recordTouristDemand } from '@/lib/ai/tourist-demand-aggregator';
 import { runSDKAgent } from '@/lib/agents/sdk/sdk-runner';
 import { getOperatorTools } from '@/lib/agents/sdk/operator-tools';
 import { partnerContextFor } from '@/lib/crm/partner-context';
-import { pickChatBookingTour } from '@/lib/ai/chat-booking-tour';
+import { pickChatBookingTour, tourNamedInPreviousAnswer } from '@/lib/ai/chat-booking-tour';
 import { chatBookingForm, chatTourCards } from '@/lib/ai/chat-tour-cards';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { toursNamedInAnswer, linkNamedTours, type NamedTourRef } from '@/lib/kuzmich/answer-tour-cards';
+import { refersToShownTour, wantsChatBooking } from '@/lib/ai/chat-booking-trigger';
 import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
 import { tourPath } from '@/lib/tours/tour-url';
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
@@ -639,20 +640,36 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     }
 
     // Booking form: показываем inline-форму когда турист явно хочет забронировать
-    const BOOKING_TRIGGERS_CHAT = ['бронь', 'бронирую', 'бронировать', 'хочу этот', 'хочу забронировать', 'записывай', 'оформи', 'беру', 'берём', 'запишите', 'возьму', 'возьмём', 'оплачу', 'работаем', 'договорились', 'давай бронируем', 'подходит', 'заявк', 'хочу поехать', 'хотим поехать', 'запиши', 'оформим'];
-    const bookingTriggered = safeRole === 'tourist' && BOOKING_TRIGGERS_CHAT.some(t => rawMessage.toLowerCase().includes(t));
+    // Правило — lib/ai/chat-booking-trigger: готовый оборот либо желание ехать
+    // с названным туром и датой или числом людей («хочу на этот тур 12-го вдвоём»).
+    const bookingTriggered = safeRole === 'tourist' && wantsChatBooking(rawMessage);
+    // «Этот тур», «туда» без названия: тур — единственный, названный в прошлом
+    // ответе Кузьмича (#3955). Двух и больше — не угадываем. Смотрим его раньше
+    // поиска по словам реплики: тот по «хочу на этот тур» нашёл бы случайные туры.
+    let shownTour: TourSuggestion | null = null;
+    if (bookingTriggered && tourSuggestions.length === 0 && !emergencyNow && refersToShownTour(rawMessage)) {
+      const previous = [...history].reverse().find((m) => m.role === 'assistant');
+      shownTour = await tourNamedInPreviousAnswer(typeof previous?.content === 'string' ? previous.content : null);
+    }
     // Хочет оформить, а карточек в этом ходе не было — ищем тур по той же
     // реплике: Кузьмич оформляет заявку в чате сам (01.11), а не отсылает к форме.
-    if (bookingTriggered && tourSuggestions.length === 0 && !emergencyNow) {
+    if (bookingTriggered && tourSuggestions.length === 0 && !emergencyNow && !shownTour) {
       const intent = detectTourIntent(rawMessage);
       if (intent.detected) tourSuggestions = await findRelevantTours(intent.activityType, intent.rawWords);
     }
     // Тур формы — резолвером мессенджеров (продавец → тур), а не первая карточка.
     let bookingFormTour: TourSuggestion | null = null;
     if (bookingTriggered && !emergencyNow) {
-      const pick = await pickChatBookingTour(rawMessage, tourSuggestions);
+      const pick = await pickChatBookingTour(rawMessage, shownTour ? [shownTour] : tourSuggestions);
       bookingFormTour = pick.tour;
-      if (!pick.tour && tourSuggestions.length === 0) tourSuggestions = pick.candidates.filter((c) => c.base_price > 0);
+      // Реплика сама тура не назвала или назвала вид, к которому относится
+      // показанный тур («хочу на эту рыбалку вдвоём»), — это он. Назван другой
+      // тур — резолвер уже вернул его выше.
+      if (!bookingFormTour && shownTour
+        && (pick.candidates.length === 0 || pick.candidates.some((c) => String(c.id) === String(shownTour.id)))) {
+        bookingFormTour = shownTour;
+      }
+      if (!bookingFormTour && tourSuggestions.length === 0) tourSuggestions = pick.candidates.filter((c) => c.base_price > 0);
     }
     const bookingPrefill = bookingFormTour ? parseChatBookingPrefill(rawMessage) : {};
     // Имя, телефон и согласие уже в реплике — заявку создаём здесь же тем
