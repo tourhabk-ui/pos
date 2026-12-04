@@ -259,7 +259,7 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
         )}
 
         <div className="board">
-          <nav className="tabs" aria-label="Списки табло">
+          <nav className="board-tabs" aria-label="Списки табло">
             <a href="#delays">
               <ClockIcon />
               <span>Задержки<small>{allFailed ? 'табло не прочиталось' : flightsCountLabel(disrupted.length)}</small></span>

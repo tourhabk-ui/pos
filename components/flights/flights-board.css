@@ -152,7 +152,7 @@
   margin-bottom: 4px;
 }
 .flights-board .board { display: flex; flex-direction: column; }
-.flights-board .tabs {
+.flights-board .board-tabs {
   order: 1;
   position: sticky;
   top: calc(env(safe-area-inset-top, 0px) + 64px);
@@ -166,7 +166,7 @@
 .flights-board .wx { order: 2; }
 .flights-board .search { order: 3; }
 .flights-board .panel { order: 4; }
-.flights-board .tabs a {
+.flights-board .board-tabs a {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -183,20 +183,20 @@
   font-size: 14px;
   line-height: 1.2;
 }
-.flights-board .tabs a svg { color: var(--fb-navy); }
-.flights-board .tabs a small {
+.flights-board .board-tabs a svg { color: var(--fb-navy); }
+.flights-board .board-tabs a small {
   font-size: 12px;
   font-weight: 600;
   color: var(--fb-muted);
 }
-.flights-board .tabs a span {
+.flights-board .board-tabs a span {
   display: flex;
   flex-direction: column;
   align-items: center;
 }
-.flights-board:not(:has(#departures:target)):not(:has(#arrivals:target)) .tabs a[href="#delays"],
-.flights-board:has(#departures:target) .tabs a[href="#departures"],
-.flights-board:has(#arrivals:target) .tabs a[href="#arrivals"] {
+.flights-board:not(:has(#departures:target)):not(:has(#arrivals:target)) .board-tabs a[href="#delays"],
+.flights-board:has(#departures:target) .board-tabs a[href="#departures"],
+.flights-board:has(#arrivals:target) .board-tabs a[href="#arrivals"] {
   border: 2px solid var(--fb-blue);
   background: var(--fb-blue-bg);
   color: var(--fb-navy);
@@ -428,14 +428,14 @@
     background: var(--fb-bg);
     border-radius: 12px 12px 0 0;
   }
-  .flights-board .tabs {
+  .flights-board .board-tabs {
     position: static;
     gap: 12px;
     padding: 0;
     margin-bottom: 12px;
     background: none;
   }
-  .flights-board .tabs a {
+  .flights-board .board-tabs a {
     flex-direction: row;
     justify-content: flex-start;
     gap: 12px;
@@ -443,9 +443,9 @@
     padding: 0 18px;
     font-size: 17px;
   }
-  .flights-board .tabs a span { align-items: flex-start; }
-  .flights-board .tabs a svg { width: 26px; height: 26px; }
-  .flights-board .tabs a small { font-size: 14px; }
+  .flights-board .board-tabs a span { align-items: flex-start; }
+  .flights-board .board-tabs a svg { width: 26px; height: 26px; }
+  .flights-board .board-tabs a small { font-size: 14px; }
   .flights-board .wx { padding: 12px 18px; margin-bottom: 12px; position: relative; }
   .flights-board .wx-main { display: flex; align-items: center; gap: 24px; }
   .flights-board .wx h2 { font-size: 15px; line-height: 1.25; }
