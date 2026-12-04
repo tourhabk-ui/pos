@@ -38,22 +38,26 @@ import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import type { PlacePhotoAttribution, PlacePhotoRights, PlaceTour } from '@/components/places/types';
 import { publicSourceUrl, stripSourceAttribution } from '@/lib/text/source-attribution';
+import { placeReviewVisibleSql } from '@/lib/reviews/place-review-gate';
 
 
 /** Срок кэша статичных дополнений карточки места, секунды. */
 export const PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS = 600;
 
 const REVIEWS_SQL = `
-      SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.author_name
+      SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.author_name, rv.is_verified
        FROM reviews rv
        WHERE rv.place_id = $1
+         AND ${placeReviewVisibleSql('rv')}
        ORDER BY rv.created_at DESC
        LIMIT 10`;
 
 const REVIEWS_SUMMARY_SQL = `
-      SELECT count(*)::int AS total, round(avg(rv.rating)::numeric, 1)::float8 AS avg
+      SELECT count(*)::int AS total, round(avg(rv.rating)::numeric, 1)::float8 AS avg,
+             count(*) FILTER (WHERE rv.is_verified IS NOT TRUE)::int AS unverified
          FROM reviews rv
-        WHERE rv.place_id = $1`;
+        WHERE rv.place_id = $1
+          AND ${placeReviewVisibleSql('rv')}`;
 
 /**
  * Рядом, отзывы, маршруты и запасные снимки — без реалтайма, без вулканного
@@ -75,7 +79,7 @@ export async function loadPlaceStaticExtrasUncached(
   ]);
   const feedSlugList = [...await loadFeedAuthorSlugs()];
   const tourShots = hasOwnPhoto ? [] : await loadPlaceTourPhotos(placePk, { feedSlugs: feedSlugList });
-  const summaryRow = reviewsSummaryResult.rows[0] as { total?: unknown; avg?: unknown } | undefined;
+  const summaryRow = reviewsSummaryResult.rows[0] as { total?: unknown; avg?: unknown; unverified?: unknown } | undefined;
   // В кэш — только JSON-безопасное: rows, массив слагов, уже сокращённые
   // имена авторов. Set для ленты собирается снаружи, после кэша.
   return {
@@ -86,10 +90,14 @@ export async function loadPlaceStaticExtrasUncached(
       comment: rv.comment,
       authorName: publicReviewerName(rv.author_name as string | null),
       createdAt: cacheDateText(rv.created_at),
+      isVerified: rv.is_verified === true,
     })),
     reviewsSummary: {
       total: Number(summaryRow?.total ?? reviewsResult.rows.length),
       avg: summaryRow?.avg != null ? Number(summaryRow.avg) : null,
+      // Сколько видимых отзывов без отметки «Проверен» среди ВСЕХ, а не только
+      // десяти показанных: средняя оценка считается по всем (Bugbot #4099).
+      unverified: summaryRow?.unverified != null ? Number(summaryRow.unverified) : null,
     },
     routes: routesResult.rows,
     feedSlugList,
@@ -106,7 +114,7 @@ export function loadPlaceStaticExtras(
 ) {
   return cacheStaticExtras(
     loadPlaceStaticExtrasUncached,
-    ['place-static-extras-v3'],
+    ['place-static-extras-v4'],
     PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS,
   )(placePk, arkId, lat, lng, hasOwnPhoto);
 }

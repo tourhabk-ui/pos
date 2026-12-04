@@ -58,7 +58,7 @@ describe('кэш статичных частей медленных SEO-стра
   it('место: рядом/отзывы/маршруты в unstable_cache, туры и реалтайм — снаружи', () => {
     expect(placeSrc).toMatch(/cacheStaticExtras\(\s*loadPlaceStaticExtrasUncached/);
     expect(placeSrc).toContain('PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS');
-    expect(placeSrc).toContain('place-static-extras-v3');
+    expect(placeSrc).toContain('place-static-extras-v4');
 
     const extrasFn = placeSrc.slice(
       placeSrc.indexOf('async function loadPlaceStaticExtrasUncached'),

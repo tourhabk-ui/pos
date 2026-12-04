@@ -1,6 +1,10 @@
 /**
  * GET  /api/places/[id]/reviews — список отзывов о месте
- * POST /api/places/[id]/reviews — оставить отзыв (анонимно, с rate-limit)
+ * POST /api/places/[id]/reviews — оставить отзыв (с rate-limit)
+ *
+ * Публикация — как у отзывов о турах (lib/reviews/place-review-gate): есть
+ * завершённая бронь тура к этому месту — отзыв виден сразу; нет — отзыв
+ * сохраняется скрытым и ждёт модератора. В списке — только видимые.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -9,6 +13,11 @@ import { query } from '@/lib/database';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { containsProfanity } from '@/lib/services/profanity-filter';
 import { publicReviewerName } from '@/lib/reviews/public-name';
+import { getUserFromRequest } from '@/lib/auth/jwt';
+import {
+  decidePlaceReviewPublication,
+  placeReviewVisibleSql,
+} from '@/lib/reviews/place-review-gate';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,6 +56,7 @@ export async function GET(
       `SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.author_name
        FROM reviews rv
        WHERE rv.place_id = $1
+         AND ${placeReviewVisibleSql('rv')}
        ORDER BY rv.created_at DESC
        LIMIT 50`,
       [placeId]
@@ -95,10 +105,8 @@ export async function POST(
 
   const { rating, comment, authorName } = parsed.data;
 
-  // Отзыв публикуется сразу (is_verified не фильтрует показ ни в одном
-  // GET-эндпоинте) — проверка на мат здесь единственная реальная защита,
-  // не advisory-флаг для последующей модерации. Fail-open: недоступность
-  // PurgoMalum не блокирует легитимный отзыв.
+  // Проверка на мат — первая защита и для отзыва, ждущего модератора.
+  // Fail-open: недоступность PurgoMalum не блокирует легитимный отзыв.
   const textToCheck = [comment, authorName].filter(Boolean).join(' ');
   if (textToCheck) {
     const profane = await containsProfanity(textToCheck);
@@ -112,25 +120,56 @@ export async function POST(
 
   try {
     const place = await query(
-      `SELECT ark_id FROM places WHERE (ark_id::text = $1 OR id = $1) AND is_visible = true`,
+      `SELECT ark_id, id FROM places WHERE (ark_id::text = $1 OR id = $1) AND is_visible = true`,
       [id]
     );
     if (!place.rows[0]) {
       return NextResponse.json({ success: false, error: 'Место не найдено' }, { status: 404 });
     }
     const placeId = place.rows[0].ark_id as string;
+    const placePk = String(place.rows[0].id);
+
+    // Автор не обязан входить: без входа отзыв уходит на модерацию. Вошёл и
+    // съездил (завершённая бронь тура к месту) — публикуется сразу.
+    const user = await getUserFromRequest(req).catch(() => null);
+    const userId = user?.userId ? String(user.userId) : null;
+
+    if (userId) {
+      const already = await query(
+        `SELECT id FROM reviews WHERE user_id = $1 AND place_id = $2 LIMIT 1`,
+        [userId, placeId]
+      );
+      if (already.rows.length > 0) {
+        return NextResponse.json(
+          { success: false, error: 'Вы уже оставили отзыв об этом месте' },
+          { status: 400 }
+        );
+      }
+    }
+
+    const decision = await decidePlaceReviewPublication(
+      (sql, p) => query(sql, p),
+      { userId, placePk },
+    );
+    const published = decision.status === 'published';
 
     const result = await query(
-      `INSERT INTO reviews (place_id, rating, comment, author_name, is_verified)
-       VALUES ($1, $2, $3, $4, false)
+      `INSERT INTO reviews (place_id, user_id, rating, comment, author_name, is_verified, is_hidden)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING id, created_at`,
-      [placeId, rating, comment || null, authorName]
+      [placeId, userId, rating, comment || null, authorName, published, !published]
     );
 
     return NextResponse.json({
       success: true,
-      data: { id: result.rows[0].id, createdAt: result.rows[0].created_at },
-      message: 'Спасибо за отзыв!',
+      data: {
+        id: result.rows[0].id,
+        createdAt: result.rows[0].created_at,
+        status: decision.status,
+      },
+      message: published
+        ? 'Спасибо за отзыв! Он опубликован: вы ездили к этому месту через Ведар.'
+        : 'Спасибо за отзыв! Он появится на странице места после проверки модератором.',
     });
   } catch (err: unknown) {
     // Текст ошибки PostgreSQL наружу НЕ уходит. До 26.09 уходил, и турист,
