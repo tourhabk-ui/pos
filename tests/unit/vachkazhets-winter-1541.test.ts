@@ -105,6 +105,8 @@ describe('миграция 1541: зимние маршруты Вачкажца 
     expect(BODY).toMatch(/distance_note = 'в обе стороны'/);
     expect(BODY).toMatch(/difficulty = 'medium'/);
     expect(BODY).toMatch(/IN \('easy', 'легкий'\)/);
-    expect(BODY).not.toMatch(/visitkamchatka-vachkazhets-mountain-range-snowmobile[\s\S]{0,400}difficulty = 'medium'/);
+    const diffUpdate = BODY.slice(BODY.indexOf("SET difficulty = 'medium'"));
+    expect(diffUpdate).toMatch(/WHERE slug = 'visitkamchatka-vachkazhets-mountain-range-ski'/);
+    expect(diffUpdate.slice(0, 900)).not.toMatch(/mountain-range-snowmobile/);
   });
 });
