@@ -88,7 +88,22 @@ function sameEvent(a: TickerAlertLike, b: TickerAlertLike): boolean {
   if (na === nb) return true;
   if (truncated(a.title) && na.length >= 20 && nb.startsWith(na)) return true;
   if (truncated(b.title) && nb.length >= 20 && na.startsWith(nb)) return true;
+  // Закрытие одних и тех же парков разными словами («…» и «на осенний период»,
+  // другой порядок названий) — одно событие.
+  if (isParkClosure(a) && isParkClosure(b)) {
+    const pa = quotedNames(a.title);
+    const pb = quotedNames(b.title);
+    if (pa.length > 0 && pa.join('|') === pb.join('|')) return true;
+  }
   return false;
+}
+
+const isParkClosure = (a: TickerAlertLike) =>
+  a.type === 'park_closure' || /парк[а-яё]*\s[^.]*закрыт/i.test(a.title);
+
+/** Названия в кавычках «…», нормализованные и отсортированные. */
+function quotedNames(title: string): string[] {
+  return [...title.matchAll(/«([^»]+)»/g)].map((m) => normalizeAlertText(m[1])).sort();
 }
 
 const atMs = (a: TickerAlertLike) => {
@@ -107,14 +122,20 @@ export function dedupeAlerts<T extends TickerAlertLike>(alerts: readonly T[]): T
   return out;
 }
 
-const CLOSURE_TYPES = new Set(['park_closure', 'road_closure', 'park_status_unknown', 'avalanche', 'landslide']);
-const CLOSURE_WORDS = /закрыт|запрет|ограничен|пропуск|спецтранспорт|не приближаться|перекрыт/i;
-const HAZARD_TYPES = new Set(['weather', 'storm', 'marine', 'tsunami', 'ash_cloud', 'volcano', 'volcanic', 'flood', 'earthquake']);
-const HAZARD_WORDS = /ветер|шторм|метел|цунами|kvert|квэрт|пепел|извержен|росгидромет|опасн/i;
+// Уровень 0 — запреты и закрытия, а также то, что турист не увидит больше
+// нигде на экране: ветер/шторм Росгидромета и авиационный код KVERT.
+const TOP_TYPES = new Set([
+  'park_closure', 'road_closure', 'park_status_unknown', 'avalanche', 'landslide',
+  'weather', 'storm', 'marine', 'tsunami', 'ash_cloud',
+]);
+const TOP_WORDS = /закрыт|запрет|пропуск|спецтранспорт|перекрыт|ветер|шторм|метел|цунами|kvert/i;
+// Уровень 1 — остальная опасность: вулканы, паводки, важность 2+.
+const HAZARD_TYPES = new Set(['volcano', 'volcanic', 'flood', 'earthquake']);
+const HAZARD_WORDS = /не приближаться|ограничен|пепел|извержен|опасн|подтоплен/i;
 
-/** 0 — запреты/закрытия, 1 — опасность (погода, вулканы, важность 2+), 2 — остальное. */
+/** 0 — запреты/закрытия и погодные/авиа предупреждения, 1 — прочая опасность, 2 — остальное. */
 export function tickerPriority(a: TickerAlertLike): 0 | 1 | 2 {
-  if ((a.type && CLOSURE_TYPES.has(a.type)) || CLOSURE_WORDS.test(a.title)) return 0;
+  if ((a.type && TOP_TYPES.has(a.type)) || TOP_WORDS.test(a.title)) return 0;
   if ((a.type && HAZARD_TYPES.has(a.type)) || HAZARD_WORDS.test(a.title) || a.severity >= 2) return 1;
   return 2;
 }
@@ -138,7 +159,7 @@ export function compactTicker<T extends TickerAlertLike>(
   // Стабильная сортировка: внутри уровня порядок ленты сохраняется.
   const ranked = active
     .map((a, i) => ({ a, i, p: tickerPriority(a) }))
-    .sort((x, y) => x.p - y.p || x.i - y.i)
+    .sort((x, y) => x.p - y.p || y.a.severity - x.a.severity || x.i - y.i)
     .map((x) => x.a);
   return { shown: ranked.slice(0, max), more: active.length - max, active: active.length };
 }
