@@ -227,6 +227,33 @@ withPg('Пульс Ведара: память и чтение на настоя�
     expect(memoryMod.pastSideOf('kuzmich', none, '2026-11-22').side).toMatchObject({ kind: 'absent', why: 'no_snapshot' });
   });
 
+  it('этап 5: приговор по правке читает два снимка тем же журналом — ранний из двух, чужой агент и failed не в счёт', async () => {
+    await pool.query("DELETE FROM agent_run_history WHERE agent_id IN ('vedar-pulse', 'not-pulse')");
+    const edits = await import('@/lib/agents/pulse/pulse-edits-read');
+    // Влит 04.12 по Камчатке; «до» — снимок 04.12, «после» — 12.12.
+    expect(await run('success', '2026-12-03T12:30:00Z', snap('2026-12-04', 20))).toBe(true);
+    // Вторая запись за тот же день позже — не берётся; failed и чужой агент — тоже.
+    expect(await run('success', '2026-12-03T14:00:00Z', snap('2026-12-04', 99))).toBe(true);
+    expect(await run('failed', '2026-12-03T12:00:00Z', snap('2026-12-04', 55))).toBe(true);
+    expect(await run('success', '2026-12-03T11:00:00Z', snap('2026-12-04', 77), 'not-pulse')).toBe(true);
+    expect(await run('success', '2026-12-11T12:30:00Z', snap('2026-12-12', 3))).toBe(true);
+
+    const claimed = [{ number: 4100, merged_date: '2026-12-04', keys: ['kuzmich' as const], unknown: [] }];
+    const then = await edits.judgeClaimed(claimed, Date.parse('2026-12-12T02:00:00Z'));
+    expect(then.state === 'read' && then.edits[0]).toMatchObject({
+      pr: 4100, key: 'kuzmich',
+      before: { date: '2026-12-04', primary: 20, guard: 40 },
+      after: { date: '2026-12-12', primary: 3, guard: 40 },
+      verdict: { outcome: 'better', reason: 'down_not_chance' },
+    });
+    expect(then.state === 'read' && then.tally).toEqual({ better: 1, not_better: 0, too_early: 0, cannot_check: 0 });
+
+    // Заявок нет — база не читается, список пуст, это не отказ.
+    expect(await edits.judgeClaimed([], Date.parse('2026-12-12T02:00:00Z'))).toMatchObject({ state: 'read', edits: [] });
+    // Выключатель GitHub (он включён в этой проверке) — отказ с кодом, не пустой список.
+    expect(await edits.fetchPulseEdits(Date.parse('2026-12-12T02:00:00Z'))).toEqual({ state: 'failed', code: 'switched_off' });
+  });
+
   it('писатель: первый прогон за сутки пишет, второй — already_today; через неделю блок видит снимок', async () => {
     await pool.query("DELETE FROM agent_run_history WHERE agent_id = 'vedar-pulse'");
     const seen = await pulseRead.readVedarPulse(NOW);

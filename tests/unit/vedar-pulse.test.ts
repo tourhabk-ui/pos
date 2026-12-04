@@ -1213,7 +1213,13 @@ describe('блок на странице: открытие без fresh, «Об�
     const url = String(input);
     urls.push(url);
     let reply: Reply = { status: 200, body: {} };
-    if (url.startsWith('/api/admin/agents/pulse')) reply = await pulseReply();
+    // Блок «Правки: помогло ли» (этап 5) — свой адрес под тем же началом пути.
+    if (url === EDITS_URL) {
+      reply = { status: 200, body: {
+        success: true, measured_at: '2026-11-30T00:00:00Z', lookback_days: 60, edits: [],
+        tally: { better: 0, not_better: 0, too_early: 0, cannot_check: 0 },
+      } };
+    } else if (url.startsWith('/api/admin/agents/pulse')) reply = await pulseReply();
     else if (url === '/api/admin/agents/liveness') {
       reply = { status: 200, body: {
         success: true, posture: 'calm', generated_at: '2026-11-30T00:00:00Z',
@@ -1267,7 +1273,8 @@ describe('блок на странице: открытие без fresh, «Об�
     const root = createRoot(host);
     return { host, root };
   };
-  const pulseUrls = () => urls.filter((u) => u.startsWith('/api/admin/agents/pulse'));
+  const EDITS_URL = '/api/admin/agents/pulse/edits';
+  const pulseUrls = () => urls.filter((u) => u.startsWith('/api/admin/agents/pulse') && u !== EDITS_URL);
 
   it('PulseSection: при открытии — без fresh; новый refreshToken — запрос с fresh и новые числа', async () => {
     const first = await okBody(111);
@@ -1341,6 +1348,10 @@ describe('блок на странице: открытие без fresh, «Об�
     await flush();
     expect(pulseUrls()).toEqual(['/api/admin/agents/pulse', '/api/admin/agents/pulse?fresh=1']);
     // Пульс не опрашивается в интервале панели: за открытие и одно нажатие — два запроса.
+    // Блок правок стоит под «Пульсом» и читается так же: при открытии и по «Обновить».
+    expect(host.querySelector('section[aria-label="Правки: помогло ли"]')?.textContent)
+      .toContain('ни один влитый PR не назвал строку «Пульса»');
+    expect(urls.filter((u) => u === EDITS_URL)).toHaveLength(2);
     await act(async () => { root.unmount(); });
     host.remove();
   });
