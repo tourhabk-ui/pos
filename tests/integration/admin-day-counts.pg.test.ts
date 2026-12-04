@@ -56,6 +56,9 @@ withPg('числа суток в админке', () => {
     pool = new Pool({ connectionString: dbUrl, max: 2 });
     process.env.DATABASE_URL = dbUrl;
     process.env.DATABASE_SSL = 'false';
+    // Утренняя сводка читает петлю самоулучшения из GitHub — проверка на базе
+    // в сеть не ходит: шаги GitHub названы непрочитанными (`switched_off`).
+    process.env.VEDAR_PULSE_GITHUB = 'off';
     await pool.query('TRUNCATE page_views, mcp_tool_calls, mcp_clients, a2a_requests, ai_actions_log, a2a_dialogs, chat_sessions, tg_conversations CASCADE');
 
     const view = (at: string, hash: string, flags: { bot?: boolean; self?: boolean } = {}) =>
@@ -966,6 +969,10 @@ withPg('числа суток в админке', () => {
       expect(body).toMatchObject({ ok: true, dry: true, quiet: false });
       expect(body.text).toContain('Запрещено ядром: 3');
       expect(body.text).not.toContain('Не прочитано');
+      // Петля на настоящей базе: снимков «Пульса» здесь нет — разрыв на первом
+      // шаге; шаги GitHub выключены и названы непрочитанными, а не живыми.
+      expect(body.text).toContain('Петля самоулучшения разорвана на шаге 1 («Видит»): снимков «Пульса» нет');
+      expect(body.text).toMatch(/Петля: не прочитано — шаг 2 [^\n]*switched_off/);
       expect(await count()).toEqual(before);
     });
   });
