@@ -264,12 +264,15 @@ const PETROPAVLOVSK = { lat: 53.0444, lng: 158.6483, label: 'Петропавл�
 
 const ACC_RANK: Record<string, number> = { red: 3, orange: 2, yellow: 1 };
 
-async function fetchSafety(): Promise<SafetySnapshot> {
+async function fetchSafety(alertsLimit: number = HOME_ALERTS_LIMIT): Promise<SafetySnapshot> {
   try {
     const [alertsRes, volcRes, freshRes] = await Promise.all([
       query<{ title: string; description: string | null; alert_type: string | null; severity: number; created_at: string; expires_at: string | null; external_id: string | null; source_url: string | null; basis_title: string | null; basis_url: string | null; basis_origin: string | null }>(
         // Лента безопасности = только actionable-типы, меняющие решение
-        // туриста сегодня (закрытия, вулканы, погода, стихии). Сам список —
+        // туриста сегодня (закрытия, вулканы, погода, стихии). Потолок
+        // выборки — аргумент: на главной HOME_ALERTS_LIMIT (5), на /safety —
+        // SAFETY_PAGE_ALERTS_LIMIT, иначе закрытия парков и дорог вытесняются
+        // вулканическими сводками большей важности. Сам список типов —
         // lib/services/safety/feed-types: по нему же судит перепись
         // /api/cron/alerts-census, и своей копии здесь быть не должно —
         // разошлись бы, и перепись отвечала бы про другую ленту.
@@ -295,8 +298,8 @@ async function fetchSafety(): Promise<SafetySnapshot> {
               ORDER BY lower(title), severity DESC, created_at DESC
            ) t
           ORDER BY severity DESC, created_at DESC
-          LIMIT ${HOME_ALERTS_LIMIT}`,
-        [[...FEED_ALERT_TYPES]],
+          LIMIT $2`,
+        [[...FEED_ALERT_TYPES], alertsLimit],
       ),
       query<{ name: string; acc: string }>(
         `SELECT p.name, vs.aviation_color_code AS acc
@@ -885,9 +888,9 @@ async function fetchVolcanoPulse(): Promise<VolcanoSnapshot> {
   }
 }
 
-export async function getSafetyLiveData(): Promise<SafetyLiveData> {
+export async function getSafetyLiveData(opts?: { alertsLimit?: number }): Promise<SafetyLiveData> {
   const [safety, feedResult, radarBase, reportHazards, volcanoes] = await Promise.all([
-    fetchSafety(),
+    fetchSafety(opts?.alertsLimit ?? HOME_ALERTS_LIMIT),
     // `checkedAt: null` в откате — «не знаем, когда спрашивали»: лента не
     // ответила вовсе, и ставить сюда время сборки значило бы обещать проверку,
     // которой не было.
