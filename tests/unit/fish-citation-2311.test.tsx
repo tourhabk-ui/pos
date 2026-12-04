@@ -52,11 +52,12 @@ describe('EN/ZH: мелкие технические правки hreflang', () 
     });
   });
 
-  it('зимний китайский гид без ruPath: /articles/zima не пара — там цены каталога; x-default — русская главная', () => {
-    expect(ZH_WINTER_GUIDE.ruPath).toBeNull();
+  it('зимний китайский гид связан с /articles/zima: ru, zh-CN и x-default на русскую статью', () => {
+    expect(ZH_WINTER_GUIDE.ruPath).toBe('/articles/zima');
     expect(zhGuideHreflang(ZH_WINTER_GUIDE, 'https://vedarai.ru')).toEqual({
       'zh-CN': 'https://vedarai.ru/zh/kamchatka-zimoj',
-      'x-default': 'https://vedarai.ru/',
+      ru: 'https://vedarai.ru/articles/zima',
+      'x-default': 'https://vedarai.ru/articles/zima',
     });
   });
 });

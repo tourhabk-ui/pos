@@ -20,6 +20,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { tableRef, writesTo } from '../helpers/sql-table';
+import { repoCodeFiles } from '../helpers/repo-code';
 import {
   PROTECTED_ZONES,
   PR_CHECK_WORKFLOW,
@@ -78,7 +80,7 @@ describe('зона «ограничители» (план самоулучшен
 
 describe('решение по PR: граничные случаи', () => {
   it('PR без зоны — зелёный', () => {
-    const v = judgeZones({ files: [code('lib/places/aliases.ts'), code('lib/auth/role-routes.ts')], body: '' });
+    const v = judgeZones({ files: [code('lib/places/aliases.ts'), code('lib/account/erase.ts')], body: '' });
     expect(v.outcome).toBe('clean');
     expect(formatVerdict(v).exitCode).toBe(0);
   });
@@ -568,6 +570,380 @@ describe('полный §7 в скилле vedar-protected-zones против р
     // Ядро сжато, но список зон в нём полный: пункт в одном месте без другого —
     // расхождение, которое читающий ядро не увидит.
     expect([...new Set(CORE_ITEMS)].sort()).toEqual([...new Set(ITEMS)].sort());
+  });
+});
+
+/**
+ * Скан безопасности 25.11 (ревью PR 3831): агент, запущенный `@claude` из чужого
+ * issue, мог править проверку токена и ролей, двери и страницы входа, комиссию и
+ * холд — реестр их не видел, и проверка зон молчала. Сторож держит не список
+ * путей, а то, ради чего они внесены: функция переехала в новый файл вне зоны —
+ * красный.
+ */
+describe('вход, роли, комиссия и холд — в зонах (скан 25.11)', () => {
+  const ids = (f: string) => zonesOfFile(f).map((z) => z.id);
+
+  it('названные ревью файлы лежат в своих зонах', () => {
+    const expected: Record<string, string> = {
+      'lib/auth/jwt.ts': 'lib-auth',
+      'lib/auth/middleware.ts': 'lib-auth',
+      'lib/auth/role-switch.ts': 'lib-auth',
+      'app/api/roles/route.ts': 'lib-auth',
+      'app/api/auth/signin/route.ts': 'auth-doors',
+      'app/api/auth/register/route.ts': 'auth-doors',
+      'app/api/auth/register-operator/route.ts': 'auth-doors',
+      'app/api/auth/refresh/route.ts': 'auth-doors',
+      'app/api/auth/telegram/route.ts': 'auth-doors',
+      'app/auth/login/page.tsx': 'auth-doors',
+      'app/operators/join/page.tsx': 'auth-doors',
+      'lib/auth/magic-link.ts': 'auth-doors',
+      'lib/auth/password-rule.ts': 'auth-doors',
+      'lib/auth/messenger-link.ts': 'auth-doors',
+      'lib/partners/messenger-login.ts': 'auth-doors',
+      'app/api/partners/register/route.ts': 'auth-doors',
+      'app/api/tourist/profile/password/route.ts': 'auth-doors',
+      'app/api/admin/auth/issue-token/route.ts': 'lib-auth',
+      'lib/payments/commission.ts': 'payments',
+      'lib/payments/hold-tour-payment.ts': 'payments',
+      'lib/payments/tochka.ts': 'payments',
+      '.claude/skills/vedar-protected-zones/SKILL.md': 'zones-gate',
+      'tests/unit/protected-zones-gate.test.ts': 'zones-gate',
+      'lib/payments/tour-refund.ts': 'payments',
+      'lib/payments/release-eligibility.ts': 'payments',
+      'app/api/admin/finance/refunds/route.ts': 'payments',
+      'app/api/admin/finance/payouts/route.ts': 'payments',
+      'lib/bookings/booking.service.ts': 'payments',
+      'lib/bookings/owner-status.ts': 'payments',
+      'app/api/bookings/[id]/route.ts': 'payments',
+      'app/api/bookings/[id]/cancel/route.ts': 'payments',
+      'app/api/cron/payouts/route.ts': 'payments',
+      'app/api/max/kuzmich/route.ts': 'messenger-login',
+      'lib/security/timing-safe.ts': 'lib-auth',
+      'lib/auth/server-owned-preferences.ts': 'auth-doors',
+      'lib/payments/cloudpayments-body.ts': 'payments',
+      'app/api/admin/users/[id]/route.ts': 'lib-auth',
+      'app/api/profile/route.ts': 'auth-doors',
+      'app/hub/tourist/profile/_ProfileClient.tsx': 'auth-doors',
+      'components/operator/ForcePasswordChangeBanner.tsx': 'auth-doors',
+      'lib/operators/team.ts': 'lib-auth',
+      'app/api/admin/operators/create/route.ts': 'auth-doors',
+      'app/api/admin/operators/[id]/account/route.ts': 'auth-doors',
+      'app/api/admin/operators/[id]/reset-link/route.ts': 'auth-doors',
+      'app/api/admin/operators/[id]/messenger-login/route.ts': 'auth-doors',
+      'app/api/team/join/[token]/route.ts': 'auth-doors',
+      'lib/payments/agent-commission.ts': 'payments',
+      'app/api/telegram/connect/route.ts': 'messenger-login',
+      'app/api/telegram/webhook/route.ts': 'messenger-login',
+      'app/api/telegram/admin/route.ts': 'messenger-login',
+      'lib/telegram/connect-token.ts': 'messenger-login',
+      'lib/telegram/webhook-secret.ts': 'messenger-login',
+      'lib/auth/cron.ts': 'lib-auth',
+      'lib/auth/server-page.ts': 'lib-auth',
+      'lib/auth/agent-approval.ts': 'lib-auth',
+      'lib/auth/session-state.ts': 'lib-auth',
+      'lib/max/admin-link.ts': 'messenger-login',
+      'lib/max/admin-actions.ts': 'messenger-login',
+      'lib/telegram/admin-link.ts': 'messenger-login',
+      'lib/telegram/admin-chat.ts': 'messenger-login',
+      'app/api/admin/max-link/route.ts': 'messenger-login',
+      'app/api/admin/telegram-link/route.ts': 'messenger-login',
+      'contexts/AuthContext.tsx': 'auth-doors',
+      'lib/telegram/operator-availability.ts': 'messenger-login',
+      'tests/helpers/repo-code.ts': 'zones-gate',
+      'tests/helpers/sql-table.ts': 'zones-gate',
+    };
+    for (const [file, zone] of Object.entries(expected)) {
+      expect(existsSync(join(ROOT, file)), `нет файла ${file}`).toBe(true);
+      expect(ids(file), file).toEqual([zone]);
+    }
+  });
+
+  it('каждый файл под app/api/auth — в зоне входа', () => {
+    const files: string[] = [];
+    const walk = (rel: string) => {
+      for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
+        const p = `${rel}/${e.name}`;
+        if (e.isDirectory()) walk(p);
+        else files.push(p);
+      }
+    };
+    walk('app/api/auth');
+    expect(files.length).toBeGreaterThan(10);
+    expect(files.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
+  });
+
+  it('каждый файл под lib/auth — в зоне токена или входа', () => {
+    const files: string[] = [];
+    const walk = (rel: string) => {
+      for (const e of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
+        const p = `${rel}/${e.name}`;
+        if (e.isDirectory()) walk(p);
+        else files.push(p);
+      }
+    };
+    walk('lib/auth');
+    expect(files.length).toBeGreaterThan(20);
+    expect(
+      files.filter((f) => !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'public-api-routes')),
+    ).toEqual([]);
+  });
+
+  /** Функция → зона, где она обязана жить: проверка токена, роли, комиссия, холд. */
+  const GUARDED: Record<string, string> = {
+    verifyToken: 'lib-auth',
+    requireAuth: 'lib-auth',
+    requireRole: 'lib-auth',
+    requireAdmin: 'lib-auth',
+    timingSafeCompare: 'lib-auth',
+    userPreferencesSql: 'auth-doors',
+    SERVER_OWNED_PREFERENCE_KEYS: 'auth-doors',
+    parseCloudPaymentsBody: 'payments',
+    generatePassword: 'auth-doors',
+    issuePasswordResetToken: 'auth-doors',
+    acceptInvite: 'lib-auth',
+    verifyCronSecret: 'lib-auth',
+    getCronSecret: 'lib-auth',
+    requirePageRole: 'lib-auth',
+    requireApprovedAgent: 'lib-auth',
+    commissionAmount: 'payments',
+    classifySale: 'payments',
+    payableForRequest: 'payments',
+    validatePassword: 'auth-doors',
+    linkMessengerLogin: 'auth-doors',
+    linkMessengerLoginToPartner: 'auth-doors',
+    claimMaxLoginSession: 'auth-doors',
+    confirmMaxLoginSession: 'auth-doors',
+    isVerifiedMaxWebhook: 'messenger-login',
+    generateConnectToken: 'messenger-login',
+    verifyConnectToken: 'messenger-login',
+    buildConnectLink: 'messenger-login',
+    verifyWebhookSecret: 'messenger-login',
+    ownsAdminSql: 'messenger-login',
+    issueAdminMaxLink: 'messenger-login',
+    consumeAdminMaxLink: 'messenger-login',
+    findMaxAdmin: 'messenger-login',
+    issueAdminTelegramLink: 'messenger-login',
+    consumeAdminTelegramLink: 'messenger-login',
+    findTelegramAdmin: 'messenger-login',
+    adminTelegramTokenFromStart: 'messenger-login',
+    telegramAdminCallbackGate: 'messenger-login',
+    setCanonicalWebhook: 'messenger-login',
+    canonicalWebhookUrl: 'messenger-login',
+    publicWebhookBase: 'messenger-login',
+    checkAndRestoreWebhook: 'messenger-login',
+    recordCommissionFromBooking: 'payments',
+    holdTourPayment: 'payments',
+    computeTourRefund: 'payments',
+    recordRefundDue: 'payments',
+    cancelledBookingSql: 'payments',
+    notCancelledBookingSql: 'payments',
+  };
+
+  const definedIn = (name: string): string[] => {
+    const re = new RegExp(`export\\s+(async\\s+)?function\\s+${name}\\b|export\\s+const\\s+${name}\\b`);
+    // Весь исполняемый код, а не только lib и app (Bugbot, PR 4104): копия
+    // в middleware.ts, contexts/, components/, scripts/ или .mjs — тоже красная.
+    return filesMatching(re);
+  };
+
+  it('проверка токена и ролей, комиссия и холд определены только в своей зоне', () => {
+    for (const [fn, zone] of Object.entries(GUARDED)) {
+      const files = definedIn(fn);
+      expect(files.length, `${fn} не найдена`).toBeGreaterThan(0);
+      for (const f of files) expect(ids(f), `${fn} в ${f}`).toContain(zone);
+    }
+    // Первым читает весь код репозитория — холодное чтение дольше 5 с.
+  }, 60_000);
+
+  /**
+   * Обратная сторона (ревью PR 3833): дверь входа узнаётся не по каталогу, а по
+   * делу — файл подписывает JWT или ставит cookie auth_token. Такой файл вне
+   * зон входа и токена — красный, где бы он ни лежал.
+   */
+  /**
+   * Весь исполняемый код репозитория — общий обход tests/helpers/repo-code
+   * (ревью PR 3833, 28.11): пропуск только служебных каталогов верхнего
+   * уровня, поэтому app/.well-known, app/api/public и app/api/admin/migrations
+   * читаются, как и корневые файлы и будущий pages/.
+   */
+  const codeFiles = (): string[] => repoCodeFiles(ROOT);
+  let codeSources: Array<[string, string]> | undefined;
+  const filesMatching = (re: RegExp | ((src: string) => boolean)): string[] => {
+    codeSources ??= codeFiles().map((f) => [f, read(f)]);
+    return codeSources.filter(([, src]) => (typeof re === 'function' ? re(src) : re.test(src))).map(([f]) => f);
+  };
+
+  it('обход сторожей видит глубокие папки с точкой, public и migrations', () => {
+    const files = codeFiles();
+    for (const f of [
+      'app/.well-known/oauth-authorization-server/route.ts',
+      'app/api/public/now/route.ts',
+      'app/api/admin/migrations/apply/route.ts',
+      'instrumentation.ts',
+      'contexts/AuthContext.tsx',
+    ])
+      expect(files, f).toContain(f);
+  });
+
+  it('каждый файл, который подписывает JWT или ставит auth_token, — в зоне входа или токена', () => {
+    // Любой получатель .set (response.cookies, await cookies(), store) и
+    // объектная форма { name: 'auth_token', ... } — ревью PR 3833, 28.11.
+    const ISSUES =
+      /new SignJWT|\bcreateToken\(|\.set\(\s*['"]auth_token['"]\s*,(?!\s*['"]['"])|\.set\(\s*\{[^{}]*\bname:\s*['"]auth_token['"]/;
+    const hits = filesMatching(ISSUES);
+    expect(hits.length).toBeGreaterThan(8);
+    // Выход из аккаунта (cookie сбрасывается пустой строкой) — не дверь входа.
+    expect(hits).not.toContain('app/api/user/delete/route.ts');
+    const outside = hits.filter((f) => !ids(f).some((z) => z === 'auth-doors' || z === 'lib-auth'));
+    expect(outside, 'выдаёт вход вне зоны').toEqual([]);
+  });
+
+  /**
+   * Денежный путь узнаётся по делу, а не по имени функции (ревью PR 3833):
+   * файл, который зовёт расчёт возврата или пишет строку оплаты / выплаты
+   * оператору, лежит в зоне платежей — иначе правка вызова (флаг «отменил
+   * оператор», срок удержания) проходит без слова владельца.
+   */
+  it('каждый файл, который считает возврат или двигает деньги в tour_payments / operator_payouts, — в зоне платежей', () => {
+    // Запись — в любом регистре, с кавычками, схемой и ONLY (tests/helpers/sql-table).
+    const WRITES = ['tour_payments', 'operator_payouts', 'operator_commissions', 'commission_payouts', 'agent_payout_items'].map(
+      (t) => writesTo(t),
+    );
+    // Ставка агента пишется в partners: ловим её поле, а не всю таблицу.
+    const CALLS = /\brecordRefundDue\(|\bcomputeTourRefund\(|\bagent_commission_rate\s*=/i;
+    const hits = filesMatching((src) => CALLS.test(src) || WRITES.some((re) => re.test(src)));
+    expect(hits).toContain('app/api/cron/payouts/route.ts');
+    expect(hits).toContain('lib/bookings/booking.service.ts');
+    // INSERT строки HELD — каноническая дверь холда, сторож обязан её видеть.
+    expect(hits).toContain('lib/payments/hold-tour-payment.ts');
+    expect(hits).toContain('lib/payments/commission.ts');
+    expect(hits).toContain('lib/payments/agent-commission.ts');
+    const outside = hits.filter((f) => !ids(f).includes('payments'));
+    expect(outside, 'денежный путь вне зоны').toEqual([]);
+  });
+
+  /**
+   * Вход через MAX (ревью PR 3833): вызов проверки адреса вебхука и выдача
+   * входа по nonce — только в зонах входа. Иначе правка условия
+   * `verifiedOrigin` в обработчике проходит без слова владельца.
+   */
+  it('каждый файл, который сверяет вебхук MAX или выдаёт вход через MAX, — в зоне входа', () => {
+    const hits = filesMatching(
+      /\bisVerifiedMaxWebhook\(|\bclaimMaxLoginSession\(|\bconfirmMaxLoginSession\(|\b(?:generate|verify)ConnectToken\(|\bbuildConnectLink\(|\bverifyWebhookSecret\(|\b(?:ownsAdminSql|findMaxAdmin|findTelegramAdmin|consumeAdminMaxLink|consumeAdminTelegramLink|issueAdminMaxLink|issueAdminTelegramLink|telegramAdminCallbackGate)\(/,
+    );
+    expect(hits).toEqual(
+      expect.arrayContaining(['app/api/max/kuzmich/route.ts', 'app/api/telegram/connect/route.ts', 'app/api/telegram/webhook/route.ts']),
+    );
+    const outside = hits.filter((f) => !ids(f).some((z) => z === 'messenger-login' || z === 'auth-doors'));
+    expect(outside, 'вход через MAX вне зоны').toEqual([]);
+  });
+
+  /**
+   * Двери зонированных функций (ревью PR 3833, 28.11): вызов смены роли
+   * админом и фильтра серверных ключей профиля — только в зоне. Иначе PR
+   * возвращает прямую запись роли или preferences мимо нетронутой библиотеки.
+   */
+  it('каждый файл, который зовёт смену роли или фильтр preferences, — в зоне', () => {
+    const roleChange = filesMatching(/\bapplyAdminRoleChange\(/);
+    expect(roleChange).toContain('app/api/admin/users/[id]/route.ts');
+    expect(roleChange.filter((f) => !ids(f).includes('lib-auth'))).toEqual([]);
+    const prefs = filesMatching(/\buserPreferencesSql\(/);
+    expect(prefs).toContain('app/api/profile/route.ts');
+    expect(prefs.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
+  });
+
+  /**
+   * Писатели ролей (ревью PR 3833, 28.11): файл, который пишет users.role или
+   * preferences.roles, — в зоне токена или входа, и дверь, которая заводит
+   * пароль или ссылку сброса, — в зоне входа.
+   */
+  it('каждый файл, который пишет роль или выпускает пароль и ссылку сброса, — в зоне', () => {
+    // Путь '{roles}' в jsonb_set, roles в jsonb_build_object, и INSERT / UPDATE /
+    // upsert users со столбцом role — в любом регистре, с ONLY, схемой и кавычками.
+    const ROLE_WRITE = new RegExp(
+      String.raw`'\{roles\}'|jsonb_build_object\(\s*'roles'|\b(?:insert\s+into|update|merge\s+into|copy)\s+${tableRef('users')}[^;\`]*?\brole\b`,
+      'i',
+    );
+    for (const sample of [
+      "UPDATE users SET preferences = jsonb_set(COALESCE(preferences, '{}'), '{roles}', $1)",
+      'INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)',
+      "insert into users (email, role) values ($1, 'x') on conflict (email) do update set role = 'x'",
+      'UPDATE ONLY "public"."users" SET role = $1',
+      "preferences || jsonb_build_object('roles', $1)",
+      "MERGE INTO users u USING (VALUES ($1::uuid)) v(id) ON u.id = v.id WHEN MATCHED THEN UPDATE SET role = 'admin'",
+      'COPY users (email, role) FROM STDIN',
+    ])
+      expect(ROLE_WRITE.test(sample), sample).toBe(true);
+    const roleWriters = filesMatching(ROLE_WRITE);
+    expect(roleWriters).toEqual(
+      expect.arrayContaining([
+        'lib/operators/team.ts',
+        'lib/auth/admin-role-change.ts',
+        'app/api/roles/route.ts',
+        'app/api/auth/register/route.ts',
+        'app/api/admin/users/create-agent/route.ts',
+      ]),
+    );
+    expect(
+      roleWriters.filter((f) => !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'messenger-login')),
+    ).toEqual([]);
+    // Запись preferences целиком (`SET preferences = $1::jsonb`) тоже решает
+    // роль: preferences.roles читает switch-role (ревью PR 3833, 28.11).
+    const PREFS_WRITE = new RegExp(
+      String.raw`\b(?:insert\s+into|update|merge\s+into|copy)\s+${tableRef('users')}[^;\`]*?\bpreferences\b`,
+      'i',
+    );
+    for (const sample of [
+      'UPDATE users SET preferences = $1::jsonb WHERE id = $2',
+      'update only public."users" set preferences = preferences || $1',
+      'INSERT INTO users (email, preferences) VALUES ($1, $2)',
+      'merge into public.users u using v on u.id = v.id when matched then update set preferences = $1',
+      'copy "users" (email, preferences) from stdin',
+    ])
+      expect(PREFS_WRITE.test(sample), sample).toBe(true);
+    // Удаление аккаунта только обнуляет preferences — роль снимает, не выдаёт.
+    // Файл большой и живой, поэтому не в зоне; сторож держит его запись ровно '{}'.
+    const ERASE = 'lib/account/erase.ts';
+    const prefsWriters = filesMatching(PREFS_WRITE);
+    expect(prefsWriters).toEqual(expect.arrayContaining(['lib/auth/password-change.ts', ERASE]));
+    expect(
+      prefsWriters.filter(
+        (f) => f !== ERASE && !ids(f).some((z) => z === 'lib-auth' || z === 'auth-doors' || z === 'messenger-login'),
+      ),
+    ).toEqual([]);
+    const eraseSrc = read(ERASE);
+    const erasePrefs = [...eraseSrc.matchAll(/(?<![\w.])preferences\b(?!_)[^,\n]*/g)].map((m) => m[0].trim());
+    expect(erasePrefs).toEqual(["preferences = '{}'::jsonb"]);
+    const passwordIssuers = filesMatching(/\bissuePasswordResetToken\(|\bgeneratePassword\(/);
+    expect(passwordIssuers).toContain('app/api/admin/operators/[id]/reset-link/route.ts');
+    expect(passwordIssuers.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
+  });
+
+  /** Формы пароля вне app/api: куда бы ни ушёл fetch смены или ввода пароля — файл в зоне входа. */
+  it('каждая форма, которая шлёт пароль на дверь входа, — в зоне входа', () => {
+    const PASSWORD_DOOR =
+      /['"`]\/api\/(?:auth\/(?:signin|login|register[a-z-]*|change-password|reset-password|forgot-password)|tourist\/profile\/password|partners\/register)\b/;
+    const forms = codeFiles()
+      .filter((f) => !f.startsWith('app/api/') && /\.[jt]sx$/.test(f))
+      .filter((f) => PASSWORD_DOOR.test(read(f)));
+    expect(forms).toEqual(
+      expect.arrayContaining(['app/hub/tourist/profile/_ProfileClient.tsx', 'components/operator/ForcePasswordChangeBanner.tsx']),
+    );
+    expect(forms.filter((f) => !ids(f).includes('auth-doors'))).toEqual([]);
+  });
+
+  it('roles и прочие серверные ключи preferences клиент не присылает', () => {
+    const src = read('lib/auth/server-owned-preferences.ts');
+    const keys = src.match(/SERVER_OWNED_PREFERENCE_KEYS\s*=\s*\[([^\]]*)\]/)?.[1] ?? '';
+    for (const k of ['roles', 'force_password_change', 'operator_level']) expect(keys, k).toContain(`'${k}'`);
+  });
+
+  it('правка проверки токена без слова владельца — красный', () => {
+    const v = judgeZones({ files: [code('lib/auth/jwt.ts')], body: '' });
+    expect(v.outcome).toBe('fail');
+    expect(v.zones.map((r) => r.zone.id)).toEqual(['lib-auth']);
+    const ok = judgeZones({ files: [code('lib/auth/jwt.ts')], body: bodyWith('- lib-auth — «правь» (25.11)') });
+    expect(ok.outcome).toBe('ok');
   });
 });
 

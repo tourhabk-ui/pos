@@ -14,6 +14,7 @@ import {
   deliveryLabel, formatMeasured, formatRuns, type AgentCounterRow,
 } from '@/lib/agents/agents-outreach-counters';
 import PulseSection from './_PulseSection';
+import PulseEditsSection from './_PulseEditsSection';
 
 // Дашборд «AI и автоматизации» — единая живость всех cron-агентов платформы в
 // эталонном «туристском» формате (как «Модели эволюции»). Источник статуса —
@@ -408,6 +409,8 @@ export default function AgentsClient() {
           )}
 
           <PulseSection refreshToken={pulseToken} />
+
+          <PulseEditsSection refreshToken={pulseToken} />
 
           {/* Кроны вне GitHub Actions: расписание обещано, подтвердить нечем.
               Блок стоит ПЕРЕД разрядами намеренно — иначе панель, полная
