@@ -40,6 +40,18 @@ describe('отзывы о месте', () => {
     expect(container.textContent).toContain('Проверен');
   });
 
+  it('показанные десять проверены, а среди всех есть непроверенные — оговорка остаётся (Bugbot #4099)', () => {
+    const verified = ten.map((r) => ({ ...r, isVerified: true }));
+    const older = render(<PlaceReviews placeId="p" reviews={verified} summary={{ total: 30, avg: 4.3, unverified: 20 }} />);
+    expect(older.container.textContent).toContain('оставлены раньше, без проверки поездки');
+    cleanup();
+    const unknown = render(<PlaceReviews placeId="p" reviews={verified} summary={{ total: 30, avg: 4.3 }} />);
+    expect(unknown.container.textContent).toContain('оставлены раньше, без проверки поездки');
+    cleanup();
+    const allChecked = render(<PlaceReviews placeId="p" reviews={verified} summary={{ total: 30, avg: 4.8, unverified: 0 }} />);
+    expect(allChecked.container.textContent).not.toContain('оставлены раньше');
+  });
+
   it('нет отзывов — нет и числа', () => {
     const { container } = render(<PlaceReviews placeId="p" reviews={[]} summary={{ total: 0, avg: null }} />);
     expect(container.textContent).toContain('Отзывов пока нет');

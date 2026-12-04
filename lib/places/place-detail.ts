@@ -53,7 +53,8 @@ const REVIEWS_SQL = `
        LIMIT 10`;
 
 const REVIEWS_SUMMARY_SQL = `
-      SELECT count(*)::int AS total, round(avg(rv.rating)::numeric, 1)::float8 AS avg
+      SELECT count(*)::int AS total, round(avg(rv.rating)::numeric, 1)::float8 AS avg,
+             count(*) FILTER (WHERE rv.is_verified IS NOT TRUE)::int AS unverified
          FROM reviews rv
         WHERE rv.place_id = $1
           AND ${placeReviewVisibleSql('rv')}`;
@@ -78,7 +79,7 @@ export async function loadPlaceStaticExtrasUncached(
   ]);
   const feedSlugList = [...await loadFeedAuthorSlugs()];
   const tourShots = hasOwnPhoto ? [] : await loadPlaceTourPhotos(placePk, { feedSlugs: feedSlugList });
-  const summaryRow = reviewsSummaryResult.rows[0] as { total?: unknown; avg?: unknown } | undefined;
+  const summaryRow = reviewsSummaryResult.rows[0] as { total?: unknown; avg?: unknown; unverified?: unknown } | undefined;
   // В кэш — только JSON-безопасное: rows, массив слагов, уже сокращённые
   // имена авторов. Set для ленты собирается снаружи, после кэша.
   return {
@@ -94,6 +95,9 @@ export async function loadPlaceStaticExtrasUncached(
     reviewsSummary: {
       total: Number(summaryRow?.total ?? reviewsResult.rows.length),
       avg: summaryRow?.avg != null ? Number(summaryRow.avg) : null,
+      // Сколько видимых отзывов без отметки «Проверен» среди ВСЕХ, а не только
+      // десяти показанных: средняя оценка считается по всем (Bugbot #4099).
+      unverified: summaryRow?.unverified != null ? Number(summaryRow.unverified) : null,
     },
     routes: routesResult.rows,
     feedSlugList,

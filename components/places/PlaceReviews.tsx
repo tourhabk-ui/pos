@@ -8,7 +8,7 @@ interface Props {
   /** Последние отзывы для показа (до десяти). */
   reviews: PlaceReview[];
   /** Сводка по всем отзывам места; нет — считается по показанным. */
-  summary?: { total: number; avg: number | null };
+  summary?: { total: number; avg: number | null; unverified?: number | null };
 }
 
 function StarRating({ rating }: { rating: number }) {
@@ -26,6 +26,11 @@ function StarRating({ rating }: { rating: number }) {
 
 export default function PlaceReviews({ placeId, reviews, summary }: Props) {
   const total = summary?.total ?? reviews.length;
+  // Оговорка о непроверенных — по всем видимым отзывам, из которых считается
+  // «оценка · число», а не только по десяти показанным. Число неизвестно, а
+  // показаны не все — оговорка остаётся: «не знаю» не равно «все проверены».
+  const hasUnverified = reviews.some(r => !r.isVerified)
+    || (summary?.unverified != null ? summary.unverified > 0 : total > reviews.length);
   const avgRating = summary
     ? summary.avg
     : reviews.length
@@ -65,7 +70,7 @@ export default function PlaceReviews({ placeId, reviews, summary }: Props) {
           поездки, — это сказано отдельно и только когда такие отзывы есть. */}
       <p className="text-xs text-[var(--text-muted)]">
         Новые отзывы публикуются после завершённой поездки через Ведар или после проверки модератором.
-        {reviews.some(r => !r.isVerified) && (
+        {hasUnverified && (
           <> Отзывы без отметки «Проверен» оставлены раньше, без проверки поездки, — это мнения посетителей, а не проверенные факты.</>
         )}
       </p>
