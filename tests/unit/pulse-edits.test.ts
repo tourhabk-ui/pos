@@ -186,30 +186,33 @@ describe('ответ поиска GitHub', () => {
       ],
     });
     // 13:00 UTC 03.12 — это 01:00 04.12 на Камчатке.
-    expect(out).toEqual([{ number: 4100, merged_date: '2026-12-04', keys: ['kuzmich'], unknown: [] }]);
+    expect(out.claimed).toEqual([{ number: 4100, merged_date: '2026-12-04', keys: ['kuzmich'], unknown: [] }]);
+    expect(out).toMatchObject({ got: 3, total: 3 });
   });
 
-  it('список длиннее страницы или неполный — отказ с кодом, а не заниженный счёт', () => {
+  it('запись без дня влития: без заявки — просто не в списке; с заявкой — отказ с кодом, а не пропуск', () => {
     const codeOf = (fn: () => unknown) => { try { fn(); return null; } catch (e) { return (e as { code?: string }).code; } };
-    expect(codeOf(() => claimedFromSearch({ total_count: 250, incomplete_results: false, items: [item(1, '2026-12-03T10:00:00Z', '')] }))).toBe('page_full');
+    const noDate = (body: string) => ({ number: 1, body, pull_request: {} });
+    expect(claimedFromSearch({ total_count: 1, incomplete_results: false, items: [noDate('Пульс Ведара')] }).claimed).toEqual([]);
+    expect(codeOf(() => claimedFromSearch({ total_count: 1, incomplete_results: false, items: [noDate('Пульс: kuzmich')] }))).toBe('github_bad_json');
     expect(codeOf(() => claimedFromSearch({ total_count: 0, incomplete_results: true, items: [] }))).toBe('search_incomplete');
     expect(codeOf(() => claimedFromSearch({ items: 'нет' }))).toBe('github_bad_json');
-    expect(codeOf(() => claimedFromSearch({ total_count: 1, incomplete_results: false, items: [{ number: 1, body: 'Пульс: kuzmich', pull_request: {} }] }))).toBe('github_bad_json');
   });
 
-  it('запрос ищет влитые PR этого репозитория со словом «Пульс» в описании с нужного дня', () => {
-    const q = new URL(editsSearchUrl('2026-10-05')).searchParams.get('q');
-    expect(q).toBe('repo:tourhabk-ui/pos is:pr is:merged in:body Пульс merged:>=2026-10-05');
+  it('запрос ищет влитые PR этого репозитория со словом «Пульс» в описании с нужного дня, по страницам', () => {
+    const u = new URL(editsSearchUrl('2026-10-05', 2));
+    expect(u.searchParams.get('q')).toBe('repo:tourhabk-ui/pos is:pr is:merged in:body Пульс merged:>=2026-10-05');
+    expect(u.searchParams.get('page')).toBe('2');
+    expect(u.searchParams.get('per_page')).toBe('100');
   });
 });
 
 describe('шаблон PR', () => {
-  it('сам шаблон заявкой не является: пример стоит в середине строки пояснения', async () => {
+  it('слова «Пульс» в шаблоне нет: иначе поиск находил бы каждый PR и список упирался бы в потолок', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const template = readFileSync(join(process.cwd(), '.github/pull_request_template.md'), 'utf-8');
-    expect(template).toContain('Пульс: kuzmich');
-    expect(parsePulseClaim(template)).toEqual({ keys: [], unknown: [] });
+    expect(template).not.toMatch(/пульс/i);
   });
 });
 
@@ -265,11 +268,32 @@ describe('чтение целиком: GitHub, затем память', () => {
     expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'github_network' });
     gh.reply = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('x'); } });
     expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'github_bad_json' });
-    gh.reply = okSearch([]);
-    // Список длиннее страницы.
-    gh.reply = async () => ({ ok: true, status: 200, json: async () => ({ total_count: 300, incomplete_results: false, items: [claimedItem] }) });
-    expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'page_full' });
     expect(db.queries).toEqual([]);
+  });
+
+  it('поиск длиннее страницы читается дальше; три полные страницы и ещё есть — отказ, а не заниженный счёт', async () => {
+    const filler = (n: number) => Array.from({ length: n }, (_, i) =>
+      ({ number: 9000 + i, body: 'Пульс Ведара', pull_request: { merged_at: '2026-12-03T13:00:00Z' } }));
+    const pages = (total: number, list: unknown[][]) => async () => {
+      const page = Number(new URL(gh.calls.at(-1)!).searchParams.get('page'));
+      return { ok: true, status: 200, json: async () => ({ total_count: total, incomplete_results: false, items: list[page - 1] ?? [] }) };
+    };
+    // 150 записей: заявка лежит на второй странице.
+    gh.reply = pages(150, [filler(100), [...filler(49), claimedItem]]);
+    db.rows = [];
+    const two = await fetchPulseEdits(NOW);
+    expect(two.state === 'read' && two.edits.map((e) => e.pr)).toEqual([4100]);
+    expect(gh.calls).toHaveLength(2);
+
+    gh.calls.length = 0;
+    gh.reply = pages(350, [filler(100), filler(100), filler(100)]);
+    expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'page_full' });
+    expect(gh.calls).toHaveLength(3);
+
+    // Поиск обещал больше, а страница пришла пустой — тоже отказ.
+    gh.calls.length = 0;
+    gh.reply = pages(150, [filler(100), []]);
+    expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'search_incomplete' });
   });
 
   it('память отказала — код SQLSTATE, откат, соединение в пул не возвращается', async () => {

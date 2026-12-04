@@ -13,8 +13,15 @@
  * Сеть идёт первой и соединение пула не держит.
  *
  * Отказ — код, а не пустой список (§4.0): «правок с заявкой нет» и «не смог
- * прочитать» — разные ответы. Больше ста PR со словом «Пульс» за окно —
- * `page_full`: счёт по неполному списку был бы занижен молча.
+ * прочитать» — разные ответы. Поиск читается постранично, не дальше
+ * EDIT_SEARCH_PAGES_MAX страниц; не уместилось — `page_full`: счёт по
+ * неполному списку был бы занижен молча.
+ *
+ * Слово «Пульс» ищется во всём описании, поэтому в шаблоне PR его быть не
+ * должно: подсказка о заявке в шаблоне сделала бы находкой поиска каждый PR
+ * и за несколько дней упёрла бы список в потолок (находка Bugbot, #4101).
+ * Правило заявки живёт в скилле `pr-drive` и в docs/SELF_IMPROVEMENT_PLAN.md;
+ * сторож шаблона — tests/unit/pulse-edits.test.ts.
  *
  * Кэш модуля 30 минут — и на удачу, и на отказ: поиск GitHub ограничен по
  * частоте строже остального API. Выключатель общий — `VEDAR_PULSE_GITHUB=off`.
@@ -37,6 +44,8 @@ import {
 const SEARCH_API = 'https://api.github.com/search/issues';
 const REPO = 'tourhabk-ui/pos';
 const PAGE = 100;
+/** Сколько страниц поиска читается; дальше — `page_full`. */
+export const EDIT_SEARCH_PAGES_MAX = 3;
 const DAY_MS = 86_400_000;
 
 /**
@@ -61,43 +70,45 @@ const sqlstateOf = (err: unknown): string =>
     : 'нет SQLSTATE';
 
 /** Запрос поиска: влитые PR репозитория со словом «Пульс» в описании, влитые не раньше `since`. */
-export function editsSearchUrl(since: string): string {
+export function editsSearchUrl(since: string, page = 1): string {
   const q = `repo:${REPO} is:pr is:merged in:body Пульс merged:>=${since}`;
-  return `${SEARCH_API}?q=${encodeURIComponent(q)}&per_page=${PAGE}&sort=updated&order=desc`;
+  return `${SEARCH_API}?q=${encodeURIComponent(q)}&per_page=${PAGE}&sort=updated&order=desc&page=${page}`;
 }
+
+const coded = (code: string): Error => Object.assign(new Error(code), { code });
 
 /**
- * Ответ поиска → PR с заявкой. PR без строки-заявки (слово «Пульс» в прозе)
- * отбрасывается. Не та форма — исключение с кодом.
+ * Страница поиска → PR с заявкой, сколько записей на странице и сколько
+ * всего нашёл поиск. PR без строки-заявки (слово «Пульс» в прозе)
+ * отбрасывается, какой бы ни была его запись. У PR с заявкой день влития
+ * обязателен: без него правку не к чему приложить — отказ с кодом, а не
+ * молчаливый пропуск.
  */
-export function claimedFromSearch(body: unknown): ClaimedPr[] {
-  const bad = (): never => { throw Object.assign(new Error('github_bad_json'), { code: 'github_bad_json' }); };
-  if (typeof body !== 'object' || body === null) bad();
+export function claimedFromSearch(body: unknown): { claimed: ClaimedPr[]; got: number; total: number } {
+  if (typeof body !== 'object' || body === null) throw coded('github_bad_json');
   const b = body as Record<string, unknown>;
-  if (b.incomplete_results === true) throw Object.assign(new Error('search_incomplete'), { code: 'search_incomplete' });
-  if (!Array.isArray(b.items) || typeof b.total_count !== 'number') bad();
-  const items = b.items as unknown[];
-  // Список длиннее страницы — счёт по нему был бы занижен.
-  if ((b.total_count as number) > items.length) throw Object.assign(new Error('page_full'), { code: 'page_full' });
-  const out: ClaimedPr[] = [];
-  for (const raw of items) {
-    if (typeof raw !== 'object' || raw === null) bad();
+  if (b.incomplete_results === true) throw coded('search_incomplete');
+  if (!Array.isArray(b.items) || typeof b.total_count !== 'number') throw coded('github_bad_json');
+  const claimed: ClaimedPr[] = [];
+  for (const raw of b.items as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) throw coded('github_bad_json');
     const it = raw as Record<string, unknown>;
-    const pr = it.pull_request as Record<string, unknown> | null | undefined;
-    const mergedAt = pr && typeof pr.merged_at === 'string' ? Date.parse(pr.merged_at) : NaN;
-    if (typeof it.number !== 'number' || !Number.isInteger(it.number) || !Number.isFinite(mergedAt)) bad();
     const claim = parsePulseClaim(typeof it.body === 'string' ? it.body : '');
     if (claim.keys.length === 0 && claim.unknown.length === 0) continue;
-    out.push({ number: it.number as number, merged_date: kamchatkaToday(mergedAt), ...claim });
+    const pr = it.pull_request as Record<string, unknown> | null | undefined;
+    const mergedAt = pr && typeof pr.merged_at === 'string' ? Date.parse(pr.merged_at) : NaN;
+    if (typeof it.number !== 'number' || !Number.isInteger(it.number) || !Number.isFinite(mergedAt)) {
+      throw coded('github_bad_json');
+    }
+    claimed.push({ number: it.number, merged_date: kamchatkaToday(mergedAt), ...claim });
   }
-  return out;
+  return { claimed, got: (b.items as unknown[]).length, total: b.total_count };
 }
 
-async function fetchClaimed(nowMs: number): Promise<ClaimedPr[] | { code: string }> {
-  const since = new Date(nowMs - EDIT_LOOKBACK_DAYS * DAY_MS).toISOString().slice(0, 10);
+async function fetchPage(url: string): Promise<unknown | { code: string }> {
   let res: Response;
   try {
-    res = await githubFetch(editsSearchUrl(since), {
+    res = await githubFetch(url, {
       headers: { Accept: 'application/vnd.github+json' },
       signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
     });
@@ -106,17 +117,34 @@ async function fetchClaimed(nowMs: number): Promise<ClaimedPr[] | { code: string
     return { code: name === 'TimeoutError' || name === 'AbortError' ? 'github_timeout' : 'github_network' };
   }
   if (!res.ok) return { code: `github_http_${res.status}` };
-  let json: unknown;
   try {
-    json = await res.json();
+    return { json: await res.json() };
   } catch {
     return { code: 'github_bad_json' };
   }
-  try {
-    return claimedFromSearch(json);
-  } catch (err) {
-    return { code: sqlstateOf(err) === 'нет SQLSTATE' ? 'compute_error' : sqlstateOf(err) };
+}
+
+async function fetchClaimed(nowMs: number): Promise<ClaimedPr[] | { code: string }> {
+  const since = new Date(nowMs - EDIT_LOOKBACK_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const all: ClaimedPr[] = [];
+  let seen = 0;
+  for (let page = 1; page <= EDIT_SEARCH_PAGES_MAX; page++) {
+    const r = await fetchPage(editsSearchUrl(since, page));
+    if (typeof r === 'object' && r !== null && 'code' in r) return { code: (r as { code: string }).code };
+    let parsed: ReturnType<typeof claimedFromSearch>;
+    try {
+      parsed = claimedFromSearch((r as { json: unknown }).json);
+    } catch (err) {
+      return { code: sqlstateOf(err) === 'нет SQLSTATE' ? 'compute_error' : sqlstateOf(err) };
+    }
+    // Между страницами PR может сместиться (сортировка по обновлению) — один PR один раз.
+    for (const c of parsed.claimed) if (!all.some((x) => x.number === c.number)) all.push(c);
+    seen += parsed.got;
+    // Всё прочитано — или страница пришла пустой, хотя поиск обещал больше.
+    if (seen >= parsed.total) return all;
+    if (parsed.got === 0) return { code: 'search_incomplete' };
   }
+  return { code: 'page_full' };
 }
 
 async function readSnapshots(days: string[]): Promise<Map<string, unknown> | { code: string }> {
