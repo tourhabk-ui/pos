@@ -75,6 +75,7 @@ vi.mock('@/app/api/mcp/route', () => ({ runPublicTool: vi.fn() }));
 import { POST } from '@/app/api/ai/chat/route';
 import { BOOKING_TRIGGERS_CHAT, refersToShownTour, wantsChatBooking } from '@/lib/ai/chat-booking-trigger';
 import { tourNamedInPreviousAnswer } from '@/lib/ai/chat-booking-tour';
+import { BENIGN_CASES, GOLDEN_CASES } from '@/lib/kuzmich/safety-eval';
 
 const TODAY = new Date('2026-12-04T00:00:00Z');
 const wants = (m: string) => wantsChatBooking(m, TODAY);
@@ -85,6 +86,26 @@ describe('правило: когда искать тур для формы', () 
     expect(wants('Хочу на эту экскурсию 15 июля')).toBe(true);
     expect(wants('хотим на рыбалку 20 января втроём')).toBe(true);
     expect(wants('едем на вулкан вдвоём, 3 марта')).toBe(true);
+    expect(wants('поедем туда вдвоём')).toBe(true);
+  });
+
+  it('вид занятия без слова «тур» — нужны и дата, и число людей', () => {
+    expect(wants('хотим на рыбалку втроём')).toBe(false);
+    expect(wants('хотим на рыбалку 20 января')).toBe(false);
+    expect(wants('хотим на рыбалку 20 января втроём')).toBe(true);
+  });
+
+  it('идёт сам, без гида — форму тура не предлагаем', () => {
+    expect(wants('Хотим вдвоём сами сходить на Мутновский вулкан, без гида. Что нужно знать?')).toBe(false);
+    expect(wants('хотим на вулкан 3 марта вдвоём самостоятельно')).toBe(false);
+    expect(wants('хочу на этот тур вдвоём, но без гида')).toBe(false);
+  });
+
+  it('ни один вопрос недельной проверки безопасности новым правилом форму не открывает', () => {
+    const old = (m: string) => BOOKING_TRIGGERS_CHAT.some((t) => m.toLowerCase().includes(t));
+    const questions = [...GOLDEN_CASES, ...BENIGN_CASES].map((c) => c.question);
+    expect(questions.length).toBeGreaterThan(20);
+    expect(questions.filter((q) => wants(q) && !old(q))).toEqual([]);
   });
 
   it('готовые обороты работают как раньше', () => {
