@@ -85,6 +85,7 @@ interface Tour {
  */
 import { activityLabel, locationLabel, priceUnitLabel } from '@/lib/tours/labels';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
+import { platePhotoSrc } from '@/lib/images/plate-photo';
 import { BEAR_FALLBACK, shortCredit } from '@/lib/media/wildlife-photos';
 
 const HERO_SRC = '/images/marketplace/hero-marketplace.jpg';
@@ -351,7 +352,24 @@ function TourCard({
   const location = locationLabel(tour.location_type);
   // 640-вариант: оптимизатор Next выключен, без нарезки карточка каталога
   // грузила оригинал (см. lib/images/variant.ts).
-  const imageSrc = photoSrc(tour.tour_image ?? ACTIVITY_IMAGES[tour.activity_type] ?? '/images/activities/volcanoes.jpg', 640);
+  const plainSrc = photoSrc(tour.tour_image ?? ACTIVITY_IMAGES[tour.activity_type] ?? '/images/activities/volcanoes.jpg', 640);
+  // Вертикальный снимок 640×853 в рамке 16:10 показывает меньше половины строк,
+  // а телефон качал весь файл: фото первой карточки — 74 КБ, элемент LCP витрины
+  // (замер 04.12: 5,1 с). Копия под рамку 4:3 (lib/images/plate-crop) тех же 640
+  // по ширине, но без срезаемых строк — 44 КБ. Кадр на экране тот же: копия
+  // обрезана по той же точке снимка, по которой рамка режет её дальше. Только у
+  // своего снимка тура: у заглушки по виду активности точка кадра другая.
+  const croppedSrc = platePhotoSrc(tour.tour_image);
+  // Копии в хранилище нет или она не дошла — обычная копия 640 другим запросом.
+  const [cropFailed, setCropFailed] = useState(false);
+  const photoRef = useRef<HTMLImageElement>(null);
+  const imageSrc = croppedSrc && !cropFailed ? croppedSrc : plainSrc;
+  // Отказ до гидратации до `onError` не доходит: после монтирования снимок
+  // сверяется сам — загрузка кончилась, а ширины нет.
+  useEffect(() => {
+    const img = photoRef.current;
+    if (croppedSrc && img && img.complete && img.naturalWidth === 0) setCropFailed(true);
+  }, [croppedSrc]);
   // Заглушка «Медведи» — снимок с названным автором (09.10); подпись видна там,
   // где показан чужой кадр, и только там: свой снимок тура подписи не получает.
   const placeholderCredit = !tour.tour_image && tour.activity_type === 'bears' ? BEAR_FALLBACK.credit : null;
@@ -403,9 +421,11 @@ function TourCard({
 
       <div className="relative aspect-[16/10] overflow-hidden bg-[var(--bg-hover)]">
         <Image
+          ref={photoRef}
           src={imageSrc}
           alt={tour.title}
           fill
+          onError={() => { if (croppedSrc) setCropFailed(true); }}
           priority={priority}
           fetchPriority={priority ? 'high' : undefined}
           sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
