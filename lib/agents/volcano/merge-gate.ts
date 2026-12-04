@@ -361,7 +361,7 @@ export interface GateOutcome {
      * PR закрыт, а задачу замкнуть НЕ УДАЛОСЬ: переход отвергнут ядром.
      * Находка аудита 08.09 — раньше такой исход печатался как
      * `completed_closed`, и задача, оставшаяся в running навсегда,
-     * выглядела завершённой в каждом получасовом sweep.
+     * выглядела завершённой в каждом sweep по расписанию.
      */
     | 'completion_refused'
     /** Оценить PR не смогли: исключение, не относящееся к доступности GitHub. */
@@ -476,7 +476,7 @@ export async function sweepAgentPrs(repo: string): Promise<GateOutcome[]> {
     } catch (err) {
       if (err instanceof GitHubUnavailableError) {
         // Транзиентная недоступность GitHub — не «ошибка оценки»: этот PR
-        // просто не проверен сейчас, следующий sweep через 30 мин подхватит.
+        // просто не проверен сейчас, следующий sweep (раз в 2 часа) подхватит.
         outcomes.push({ pr: n, action: 'github_unavailable', detail: err.message });
         continue;
       }

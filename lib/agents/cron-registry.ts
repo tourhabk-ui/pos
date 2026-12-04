@@ -164,8 +164,8 @@ export const CRON_REGISTRY: CronEntry[] = [
   {
     key: 'volcano-merge-gate', label: 'Volcano OS Merge Gate',
     description: 'Единственный human gate: readiness agent-PR, карточка решения, label needs-owner-merge, Telegram владельцу.',
-    workflow: 'volcano-merge-gate.yml', cron: '23,53 * * * *', schedule: 'каждые 30 мин + события PR',
-    everyMin: 30, tier: 'ops', agentId: 'merge_gate', triggerable: false,
+    workflow: 'volcano-merge-gate.yml', cron: '23 */2 * * *', schedule: 'раз в 2 часа + события PR',
+    everyMin: 120, tier: 'ops', agentId: 'merge_gate', triggerable: false,
     githubOnly: true,
   },
   {
