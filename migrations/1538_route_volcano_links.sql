@@ -44,8 +44,8 @@ WITH wanted(route_id, route_title, volcano_place_id, volcano_name, reason) AS (
 INSERT INTO route_volcano_links (route_id, volcano_place_id, reason)
 SELECT w.route_id, w.volcano_place_id, w.reason
   FROM wanted w
-  JOIN kamchatka_routes r ON r.id::text = w.route_id AND r.title = w.route_title
-  JOIN places v ON v.id::text = w.volcano_place_id AND v.name = w.volcano_name
+  JOIN kamchatka_routes r ON r.id::text = w.route_id::text AND r.title = w.route_title
+  JOIN places v ON v.id::text = w.volcano_place_id::text AND v.name = w.volcano_name
 ON CONFLICT (route_id, volcano_place_id) DO NOTHING;
 
 -- Не легла строка — не молчим: название сменилось или записи нет (§4.0).
