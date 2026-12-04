@@ -227,6 +227,17 @@ describe('POST /api/ai/chat — форма заявки под ответом', 
     expect((await ask('хочу на эту рыбалку вдвоём', PREV_ONE)).bookingForm).toBeUndefined();
   });
 
+  it('туров в ходе несколько — резолвер получает их ВСЕ, форма на первом не открывается (ревью #4121)', async () => {
+    // Поиск по словам реплики нашёл два тура разных компаний.
+    findRelevantToursMock.mockResolvedValue([FISHING, GORELY]);
+    const data = await ask('хочу забронировать тур на двоих', null);
+    expect(pickMock).toHaveBeenCalledTimes(1);
+    const passed = pickMock.mock.calls[0][1] as Array<{ id: number }>;
+    expect(passed.map((t) => t.id)).toEqual([36, 70]);
+    // Резолвер однозначного тура не назвал — формы нет: человек выбирает сам.
+    expect(data.bookingForm).toBeUndefined();
+  });
+
   it('вопрос о погоде с датой форму не открывает: тур для формы не ищется', async () => {
     const data = await ask('хочу узнать погоду на 12 июля', PREV_ONE);
     expect(data.bookingForm).toBeUndefined();
