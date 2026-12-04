@@ -16,6 +16,9 @@ import { join } from 'node:path';
 
 const poolQuery = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (sql: string, params?: unknown[]) => poolQuery(sql, params) } }));
+// Петлю самоулучшения читает свой модуль (GitHub и база) — здесь он подменён.
+const loopRead = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/agents/pulse/pulse-loop-read', () => ({ readPulseLoop: (...a: unknown[]) => loopRead(...a) }));
 
 import {
   LLM_BUDGET_DENY_PREFIX, LLM_BUDGET_DENY_TAIL, PRECOMMIT_FAILED_PREFIX,
@@ -27,6 +30,7 @@ import { SPEND_PREV_DAY_SQL, SPEND_TODAY_SQL, STOP_DAY_START_SQL } from '@/lib/a
 import { FAILING_RUNS_THRESHOLD } from '@/lib/agents/cron-failing';
 import { WATCHDOG_MESSAGE_LIMIT } from '@/lib/agents/watchdog-message';
 import { CRON_REGISTRY } from '@/lib/agents/cron-registry';
+import { judgeLoop, type LoopInput } from '@/lib/agents/pulse/pulse-loop';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 
@@ -34,6 +38,12 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 const NOW = new Date('2026-11-30T21:12:00Z');
 /** Сутки стопа начинаются в 00:00 МСК = 09:00 КМЧ. */
 const DAY_START_MSK = '2026-11-30T21:00:00.000Z';
+
+/** Петля по настоящему правилу: все шаги живы, если не сказано иное. */
+const loopOf = (over: Partial<LoopInput> = {}) => judgeLoop({
+  today: '2026-12-01', last_snapshot: { date: '2026-12-01' }, triage_days: { n: 0 }, hand_days: { n: 0 },
+  hand_failed: { n: 0 }, gate: { streak: 0, read: 30 }, edits: { claimed: 0 }, ...over,
+});
 
 const day = (over: Partial<DigestLlmDay> = {}): DigestLlmDay =>
   ({ spent: 0, runner: 0, unpriced: 0, stop_at: null, agents_denied: 0, ...over });
@@ -54,6 +64,7 @@ function quietData(over: Partial<KernelDigestData> = {}): KernelDigestData {
       prev: day({ spent: 1.24, runner: 0.8 }),
       today: day({ spent: 0.03 }),
     },
+    loop: loopOf(),
     read_failures: [],
     ...over,
   };
@@ -62,6 +73,7 @@ const text = (over: Partial<KernelDigestData> = {}) => buildKernelDigest(quietDa
 
 beforeEach(() => {
   poolQuery.mockReset();
+  loopRead.mockReset().mockResolvedValue(loopOf());
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -386,11 +398,73 @@ describe('длина и разметка', () => {
       denied: [{ capability: 'c', agent_id: null, n: 5, reason: 'r' }],
       failing: [{ label: 'a' }, { label: 'b' }], failed_terminal: [{ capability: 'c', n: 9 }], stuck_effects: 4,
       read_failures: ['агенты'],
-    }))).toEqual({ denied_groups: 1, broken: 4, read_failures: 1 });
+    }))).toEqual({ denied_groups: 1, broken: 4, read_failures: 1, loop_broken: 0, loop_unknown: 0 });
+    expect(kernelDigestCounts(quietData({
+      loop: loopOf({ hand_days: { n: 14 }, hand_failed: { n: 2 }, gate: { code: 'github_timeout' } }),
+    }))).toMatchObject({ loop_broken: 1, loop_unknown: 1 });
+    // Петля не прочитана целиком — null, а не ноль разрывов.
+    expect(kernelDigestCounts(quietData({ loop: null }))).toMatchObject({ loop_broken: null, loop_unknown: null });
   });
 });
 
 // ── Чтение: что уходит в базу и что из ответа берётся ──────────────────
+
+describe('петля самоулучшения в сводке (04.12)', () => {
+  const HAND = { hand_days: { n: 14 }, hand_failed: { n: 2 } } as const;
+  const GATE = { gate: { streak: 30, read: 30 } } as const;
+
+  it('петля замкнута — в сводке о ней ни слова: спокойный день остаётся одной строкой', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData(), NOW);
+    expect(quiet).toBe(true);
+    expect(t.split('\n')).toHaveLength(1);
+    expect(t).not.toContain('Петля');
+  });
+
+  it('спокойный день и разрыв — строка дня и следом строка «разорвана на шаге N: причина»', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData({ loop: loopOf(HAND) }), NOW);
+    expect(quiet).toBe(true);
+    const lines = t.split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^Ядро за сутки: всё штатно/);
+    expect(lines[1]).toBe('Петля самоулучшения разорвана на шаге 3 («Берёт рука»): у руки нет успешного запуска 14 дн., отказов за 7 дней: 2');
+  });
+
+  it('обе поломки 04.12 — сводка называет и руку, и проверку защищённых зон', () => {
+    const t = text({ loop: loopOf({ ...HAND, ...GATE }) });
+    expect(t).toContain('Петля самоулучшения разорвана на шагах 3, 4:');
+    expect(t).toContain('• шаг 3 («Берёт рука»): у руки нет успешного запуска 14 дн.');
+    expect(t).toContain('• шаг 4 («Правка под замком»): проверка защищённых зон не запускается: последних прогонов подряд — не меньше 30');
+  });
+
+  it('в подробной сводке строка петли стоит после «Сломалось» и перед тратами', () => {
+    const t = text({ stuck_effects: 2, loop: loopOf(GATE) });
+    const lines = t.split('\n');
+    const at = (re: RegExp) => lines.findIndex((l) => re.test(l));
+    expect(at(/^Петля самоулучшения разорвана на шаге 4 /)).toBeGreaterThan(at(/зависших эффектов 2/));
+    expect(at(/^Петля самоулучшения разорвана на шаге 4 /)).toBeLessThan(at(/^LLM:/));
+  });
+
+  it('шаг не прочитан — строка с кодом отказа, а не молчание', () => {
+    const t = text({ loop: loopOf({ gate: { code: 'github_http_403' } }) });
+    expect(t).toContain('Петля самоулучшения: не прочитано — шаг 4 («Правка под замком»)');
+    expect(t).toContain('github_http_403');
+  });
+
+  it('петля не прочитана целиком — день не спокойный, и это названо', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData({ loop: null, read_failures: ['петля самоулучшения'] }), NOW);
+    expect(quiet).toBe(false);
+    expect(t).toContain('Не прочитано: петля самоулучшения');
+  });
+
+  it('разметка в словах шага экранируется', () => {
+    const loop = loopOf();
+    loop.steps[3] = { ...loop.steps[3], state: 'broken', words: 'код <b>&</b>' };
+    loop.broken = [4];
+    const t = text({ loop });
+    expect(t).toContain('код &lt;b&gt;&amp;&lt;/b&gt;');
+    expect(t).not.toContain('<b>&</b>');
+  });
+});
 
 describe('readKernelDigestData', () => {
   const failingAgent = CRON_REGISTRY.find((e) => e.agentId !== null)!;
@@ -511,6 +585,26 @@ describe('readKernelDigestData', () => {
     expect(sql).toContain(`to_char(${STOP_DAY_START_SQL}, 'YYYY-MM-DD')`);
     expect(sql).toMatch(/ORDER BY t\.created_at ASC\s+LIMIT 1/);
     expect(sql).toContain("e.details->>'scope' = 'agent'");
+  });
+
+  it('петля читается на момент сводки и доходит до текста', async () => {
+    answers();
+    loopRead.mockResolvedValue(loopOf({ hand_days: { n: 14 }, hand_failed: { n: 2 } }));
+    const data = await readKernelDigestData(NOW);
+    expect(loopRead).toHaveBeenCalledWith(NOW.getTime());
+    expect(data.loop?.broken).toEqual([3]);
+    expect(data.read_failures).toEqual([]);
+    expect(buildKernelDigest(data, NOW).text).toContain('Петля самоулучшения разорвана на шаге 3');
+  });
+
+  it('чтение петли упало — null и имя в списке, остальная сводка собрана', async () => {
+    answers();
+    loopRead.mockRejectedValue(new Error('сеть легла'));
+    const data = await readKernelDigestData(NOW);
+    expect(data.loop).toBeNull();
+    expect(data.read_failures).toEqual(['петля самоулучшения']);
+    expect(data.agents).not.toBeNull();
+    expect(buildKernelDigest(data, NOW).text).toContain('Не прочитано: петля самоулучшения');
   });
 
   it('упавшая выборка — null и имя в списке, остальные прочитаны', async () => {

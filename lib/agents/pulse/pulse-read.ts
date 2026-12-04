@@ -153,7 +153,7 @@ export async function readVedarPulse(nowMs: number = Date.now()): Promise<PulseR
   const unavailable: PulseFailure[] = [];
   const signals: PulseSignal[] = [];
   for (const spec of PULSE_SOURCES) {
-    const outcome = spec.kind === 'github' ? gh[spec.key as keyof typeof gh] : outcomes.get(spec.key);
+    const outcome = spec.kind === 'github' ? gh[spec.key as 'hands' | 'owner_github'] : outcomes.get(spec.key);
     if (outcome && 'value' in outcome) {
       signals.push(signalOf(spec, outcome.value));
     } else {

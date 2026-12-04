@@ -10,24 +10,35 @@
  *    меткой `needs-owner`; рядом — черновики, PR ботов, задачи без разбора
  *    (без метки `triaged`) и возраст старших.
  *
+ * Рядом — числа для петли самоулучшения (`pulse-loop.ts`, 04.12): те же
+ * ответы о руке и ночном разборе по отдельности и ещё один запрос — последние
+ * завершённые прогоны проверки защищённых зон (`protected-zones.yml`): сколько
+ * из них подряд не запустились (`startup_failure`). Отказ одного ответа гасит
+ * только своё число.
+ *
  * Только числа: из ответов GitHub читаются `event`, `updated_at`,
- * `created_at`, `draft`, `user.type`, `labels[].name` и наличие
+ * `created_at`, `conclusion`, `draft`, `user.type`, `labels[].name` и наличие
  * `pull_request`. Ни заголовков, ни логинов, ни текстов наружу не уходит.
  *
  * Токен — только `GITHUB_API_TOKEN` через `githubFetch` (пишущий
  * `GITHUB_TOKEN` не берётся). Без токена GitHub даёт 60 запросов в час на
- * адрес; здесь шесть запросов на прочтение (список задач — до трёх страниц,
- * то есть до восьми) и кэш модуля 30 минут — и на удачу, и на отказ,
- * «обновить» его не сбрасывает: не больше 16 запросов в час.
+ * адрес; здесь семь запросов на прочтение (список задач — до трёх страниц,
+ * то есть до девяти) и кэш модуля 30 минут — и на удачу, и на отказ,
+ * «обновить» его не сбрасывает: не больше 18 запросов в час.
  * Отказ одного запроса гасит только свою строку — «нет данных» с кодом, а не
  * ноль. Выключатель — `VEDAR_PULSE_GITHUB=off`: ни одного запроса.
  */
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
 import type { PulseValue } from '@/lib/agents/pulse/pulse';
+import type { Counted, GateRead } from '@/lib/agents/pulse/pulse-loop';
 
 const API = 'https://api.github.com/repos/tourhabk-ui/pos';
 export const HAND_WORKFLOW = 'claude.yml';
 export const TRIAGE_WORKFLOW = 'issue-triage.yml';
+/** Проверка защищённых зон на PR — замок петли самоулучшения. */
+export const GATE_WORKFLOW = 'protected-zones.yml';
+/** Сколько последних завершённых прогонов проверки зон читается. */
+export const GATE_RUNS_READ = 30;
 export const GITHUB_TIMEOUT_MS = 5_000;
 export const PULSE_GITHUB_CACHE_MS = 30 * 60_000;
 const PAGE = 100;
@@ -40,9 +51,20 @@ export const ISSUE_PAGES_MAX = 3;
 const DAY_MS = 86_400_000;
 
 export type GitHubOutcome = { value: PulseValue } | { code: string };
+/** Числа петли самоулучшения: каждое — само по себе, со своим кодом отказа. */
+export interface PulseLoopGitHub {
+  /** Дней без успешного запуска руки. */
+  hand_days: Counted;
+  /** Отказов руки за 7 дней. */
+  hand_failed: Counted;
+  /** Дней без успешного запуска ночного разбора. */
+  triage_days: Counted;
+  gate: GateRead;
+}
 export interface PulseGitHubRead {
   hands: GitHubOutcome;
   owner_github: GitHubOutcome;
+  loop: PulseLoopGitHub;
 }
 
 /** Ответ GitHub или код отказа. */
@@ -114,6 +136,23 @@ export function failuresNotPush(body: unknown): number {
   const runs = list(b.workflow_runs).map(record);
   if (typeof b.total_count !== 'number' || b.total_count > runs.length) fail('page_full');
   return runs.filter((r) => r.event !== 'push').length;
+}
+
+/**
+ * Сколько последних завершённых прогонов подряд не запустились. Ответ —
+ * `runs?status=completed`, свежие первыми. Прогонов нет вовсе — `no_runs`:
+ * о проверке, которая ни разу не шла, сказать нечего.
+ */
+export function gateStartupStreak(body: unknown): { streak: number; read: number } {
+  const runs = list(record(body).workflow_runs).map(record);
+  if (runs.length === 0) fail('no_runs');
+  let streak = 0;
+  for (const r of runs) {
+    if (typeof r.conclusion !== 'string') fail('github_bad_json');
+    if (r.conclusion !== 'startup_failure') break;
+    streak += 1;
+  }
+  return { streak, read: runs.length };
 }
 
 /** Строка `hands` из четырёх ответов. */
@@ -210,10 +249,23 @@ async function outcome(fetches: Record<string, Promise<Fetched>>, build: (bodies
   }
 }
 
-/** Прочитать обе строки из GitHub без кэша. Не бросает. */
+/** Одно число из одного ответа; отказ запроса или формы — код. */
+function single<T>(r: Fetched, build: (body: unknown) => T): T | { code: string } {
+  if ('code' in r) return { code: r.code };
+  try {
+    return build(r.body);
+  } catch (err) {
+    if (err instanceof PulseGitHubError) return { code: err.code };
+    console.error('[vedar-pulse] ответ GitHub не разобран', err instanceof Error ? err.name : 'ошибка');
+    return { code: 'compute_error' };
+  }
+}
+
+/** Прочитать обе строки и числа петли из GitHub без кэша. Не бросает. */
 export async function fetchPulseGitHub(nowMs: number): Promise<PulseGitHubRead> {
   if (process.env.VEDAR_PULSE_GITHUB === 'off') {
-    return { hands: { code: 'switched_off' }, owner_github: { code: 'switched_off' } };
+    const off = { code: 'switched_off' };
+    return { hands: off, owner_github: off, loop: { hand_days: off, hand_failed: off, triage_days: off, gate: off } };
   }
   const since = new Date(nowMs - 7 * DAY_MS).toISOString().slice(0, 10);
   const runs = (wf: string, q: string) => getJson(`/actions/workflows/${wf}/runs?${q}`);
@@ -223,6 +275,7 @@ export async function fetchPulseGitHub(nowMs: number): Promise<PulseGitHubRead> 
   const triageFailed = runs(TRIAGE_WORKFLOW, `status=failure&created=%3E%3D${since}&per_page=${PAGE}`);
   const pulls = getJson(`/pulls?state=open&per_page=${PAGE}&sort=created&direction=asc`);
   const issues = fetchIssuePages();
+  const gate = runs(GATE_WORKFLOW, `status=completed&per_page=${GATE_RUNS_READ}`);
 
   const [hands, owner_github] = await Promise.all([
     outcome({ handOk, handFailed, triageOk, triageFailed }, (b) =>
@@ -232,7 +285,17 @@ export async function fetchPulseGitHub(nowMs: number): Promise<PulseGitHubRead> 
   for (const [key, o] of [['hands', hands], ['owner_github', owner_github]] as const) {
     if ('code' in o) console.error('[vedar-pulse] GitHub не прочитан', key, o.code);
   }
-  return { hands, owner_github };
+  // Те же ответы, уже полученные: новых запросов, кроме прогонов проверки зон, нет.
+  const loop: PulseLoopGitHub = {
+    hand_days: single(await handOk, (b) => ({ n: daysSinceSuccess(b, nowMs) })),
+    hand_failed: single(await handFailed, (b) => ({ n: failuresNotPush(b) })),
+    triage_days: single(await triageOk, (b) => ({ n: daysSinceSuccess(b, nowMs) })),
+    gate: single(await gate, gateStartupStreak),
+  };
+  for (const [key, o] of Object.entries(loop)) {
+    if ('code' in o) console.error('[vedar-pulse] GitHub не прочитан: петля', key, o.code);
+  }
+  return { hands, owner_github, loop };
 }
 
 let cache: { at: number; value: PulseGitHubRead } | null = null;

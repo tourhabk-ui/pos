@@ -843,7 +843,8 @@ describe('кэш', () => {
     expect((await readVedarPulseCached({ now: t0 + 61_000, fresh: true })).cached).toBe(false);
     expect(clientQuery.mock.calls.length).toBeGreaterThan(after);
     // «Обновить» перечитывает базу, но не GitHub: у него свой кэш на 30 минут.
-    expect(ghFetch).toHaveBeenCalledTimes(6);
+    // Семь запросов: шесть строк «Пульса» и прогоны проверки зон для петли.
+    expect(ghFetch).toHaveBeenCalledTimes(7);
     resetVedarPulseCache();
     clientQuery.mockClear();
     await readVedarPulseCached({ now: t0 });

@@ -5,10 +5,20 @@
  * Одно короткое сообщение в сутки: что агенты сделали, что ядро запретило, что
  * сломалось, сколько потрачено на LLM из лимита и был ли стоп.
  *
- * Сводка — только SQL и шаблон: модель она не зовёт. В спокойный день уходит
+ * Сводка — SQL и шаблон: модель она не зовёт. В спокойный день уходит
  * одна строка, а не молчание: сторож без исправного рупора неотличим от
  * сторожа, которому не о чем доложить (lib/notifications/tg-send.ts). Не пришла
  * сводка — значит сломана сама сводка.
+ *
+ * Петля самоулучшения (04.12, слово владельца «мне важно чтоб пульс показывал
+ * rsi»). Рука не запускалась 14 дней, проверка защищённых зон — полтора дня,
+ * и оба числа надо было идти смотреть. Теперь сводка сама называет разрыв:
+ * «Петля самоулучшения разорвана на шаге N: причина». Строка есть, только
+ * когда шаг разорван или не прочитан; петля замкнута — строки нет. Правило и
+ * чтение — `lib/agents/pulse/pulse-loop.ts` и `pulse-loop-read.ts`; это
+ * единственное место сводки, где есть сеть (GitHub, с потолком времени и
+ * кэшем «Пульса»), и её отказ сводку не задерживает: шаг назван непрочитанным.
+ * «Спокойный день» строка петли не отменяет — она идёт второй строкой.
  *
  * Чего в тексте нет по построению: текста ошибок прогонов, текста исключений
  * из причин отказа, id ресурсов (тур и UUID — как «#…»), персональных данных,
@@ -35,6 +45,8 @@ import { LLM_BUDGET_CAPABILITY } from '@/lib/agents/kernel/llm-budget';
 import { redactPII } from '@/lib/security/pii-redact';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { WATCHDOG_MESSAGE_LIMIT } from '@/lib/agents/watchdog-message';
+import { loopDigestLines, type PulseLoop } from '@/lib/agents/pulse/pulse-loop';
+import { readPulseLoop } from '@/lib/agents/pulse/pulse-loop-read';
 
 /** Под этим id сводка пишет свои прогоны и отметку «отправлено». */
 export const KERNEL_DIGEST_AGENT_ID = 'kernel-digest';
@@ -154,6 +166,8 @@ export interface KernelDigestData {
   failed_terminal: Array<{ capability: string; n: number }> | null;
   stuck_effects: number | null;
   llm: DigestLlm | null;
+  /** Пять шагов петли самоулучшения; null — чтение петли упало целиком. */
+  loop: PulseLoop | null;
   /** Имена выборок, которые не прочитались. */
   read_failures: string[];
 }
@@ -355,7 +369,7 @@ async function readLlmStops(): Promise<Record<'prev' | 'today', { stop_at: strin
 }
 
 /** Всё, из чего собирается сводка. Не бросает: отказ выборки — в `read_failures`. */
-export async function readKernelDigestData(_now: Date): Promise<KernelDigestData> {
+export async function readKernelDigestData(now: Date): Promise<KernelDigestData> {
   const failures: string[] = [];
   const agents = await part('агенты', failures, readAgents);
   const kernel = await part('исполнено ядром', failures, readKernelDone);
@@ -374,7 +388,9 @@ export async function readKernelDigestData(_now: Date): Promise<KernelDigestData
       stops_read: stops !== null,
     };
   }
-  return { agents, kernel, denied, failing, failed_terminal, stuck_effects, llm, read_failures: failures };
+  // Читатель петли сам не бросает: отказ источника — «не прочитан» у своего шага.
+  const loop = await part('петля самоулучшения', failures, () => readPulseLoop(now.getTime()));
+  return { agents, kernel, denied, failing, failed_terminal, stuck_effects, llm, loop, read_failures: failures };
 }
 
 /** Отправлена ли уже сводка за эти камчатские сутки. Бросает при отказе чтения. */
@@ -508,11 +524,18 @@ function brokenLines(data: KernelDigestData, max: number): string[] {
   return lines.length > 0 ? ['Сломалось:', ...lines] : [];
 }
 
+/** Строки о петле самоулучшения: пусто, когда петля замкнута или не прочитана целиком. */
+function loopLines(loop: PulseLoop | null): string[] {
+  return loop ? loopDigestLines(loop).map((line) => escapeHtml(line)) : [];
+}
+
 /**
  * Текст сводки. Чистая функция: тестируется без базы и без сети.
  *
  * `quiet` — день, в котором нечего разбирать: запретов нет, ничего не сломано,
  * всё прочитано и стоп не закрывался ни в закрытых, ни в текущих сутках.
+ * Разрыв петли самоулучшения спокойный день не отменяет: строка о нём идёт
+ * следом за строкой дня.
  */
 export function buildKernelDigest(data: KernelDigestData, now: Date): { text: string; quiet: boolean } {
   const { llm } = data;
@@ -526,7 +549,7 @@ export function buildKernelDigest(data: KernelDigestData, now: Date): { text: st
     && !stopped(llm.prev, llm.limit)
     && !stopped(llm.today, llm.limit);
   if (quiet && data.agents !== null && llm !== null) {
-    return { text: quietLine({ ...data, agents: data.agents, llm }), quiet: true };
+    return { text: [quietLine({ ...data, agents: data.agents, llm }), ...loopLines(data.loop)].join('\n'), quiet: true };
   }
 
   const to = kmch(now);
@@ -537,6 +560,7 @@ export function buildKernelDigest(data: KernelDigestData, now: Date): { text: st
     kernelLine(data.kernel),
     ...deniedLines(data.denied, maxDenied),
     ...brokenLines(data, maxBroken),
+    ...loopLines(data.loop),
     llmLine(llm),
     ...(data.read_failures.length > 0 ? [`Не прочитано: ${data.read_failures.map((f) => name(f)).join(', ')}`] : []),
     `<a href="${VOLCANO_URL}">${DETAILS_WORDS}</a>`,
@@ -555,8 +579,13 @@ export function buildKernelDigest(data: KernelDigestData, now: Date): { text: st
 }
 
 /** Числа для отметки прогона: без текста сводки и без причин. */
-export function kernelDigestCounts(data: KernelDigestData): { denied_groups: number; broken: number; read_failures: number } {
+export function kernelDigestCounts(
+  data: KernelDigestData,
+): { denied_groups: number; broken: number; read_failures: number; loop_broken: number | null; loop_unknown: number | null } {
   return {
+    // Петля: сколько шагов разорвано и не прочитано; null — петля не прочитана целиком.
+    loop_broken: data.loop ? data.loop.broken.length : null,
+    loop_unknown: data.loop ? data.loop.unknown.length : null,
     denied_groups: (data.denied ?? []).length,
     broken: (data.failing ?? []).length + (data.failed_terminal ?? []).length + ((data.stuck_effects ?? 0) > 0 ? 1 : 0),
     read_failures: data.read_failures.length,
