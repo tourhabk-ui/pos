@@ -1,0 +1,47 @@
+'use client';
+
+/**
+ * Поиск по уже отданному HTML табло: номер рейса или город.
+ * Без JS поле есть, фильтр не работает — списки на месте.
+ */
+import { useCallback, type ChangeEvent } from 'react';
+
+const PANELS: Array<[string, string, string]> = [
+  ['delays', 'p-delays', 'Задержки'],
+  ['departures', 'p-departures', 'Вылет'],
+  ['arrivals', 'p-arrivals', 'Прилёт'],
+];
+
+export function FlightBoardSearch() {
+  const onInput = useCallback((e: ChangeEvent<HTMLInputElement>) => {
+    const v = e.target.value.trim().toLowerCase().replace(/ё/g, 'е').replace(/[\u2010\u2011]/g, '-');
+    document.querySelectorAll<HTMLTableRowElement>('tr[data-f]').forEach((row) => {
+      row.hidden = Boolean(v) && (row.getAttribute('data-f') ?? '').indexOf(v) < 0;
+    });
+    const status = document.getElementById('qs');
+    if (!status) return;
+    if (!v) {
+      status.textContent = '';
+      return;
+    }
+    status.innerHTML = 'Найдено: ' + PANELS.map(([hash, id, label]) => {
+      const n = document.querySelectorAll(`#${id} tr[data-f]:not([hidden])`).length;
+      return `<a href="#${hash}">${label} ${n}</a>`;
+    }).join(' · ');
+  }, []);
+
+  return (
+    <div className="search">
+      <label htmlFor="q">Поиск по номеру рейса или городу</label>
+      <input
+        className="q"
+        id="q"
+        type="search"
+        placeholder="Например PTK-139 или Палана"
+        autoComplete="off"
+        onChange={onInput}
+      />
+      <p className="qs" id="qs" role="status" />
+    </div>
+  );
+}

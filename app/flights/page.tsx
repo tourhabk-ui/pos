@@ -48,7 +48,7 @@ export default async function FlightsPage() {
     <>
       <JsonLd data={flightsAirportJsonLd()} />
       <Header />
-      <main className="ds-page px-4 pt-20 pb-24">
+      <main className="flights-page pb-24">
         <FlightBoardView board={board} metar={metar} />
       </main>
       <BottomNav activePath="/flights" />
