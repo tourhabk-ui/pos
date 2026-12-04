@@ -27,6 +27,7 @@ import Link from 'next/link';
 import { ChevronDown } from 'lucide-react';
 import type { SafetyAlert } from '@/app/_home/data';
 import { clip } from '@/lib/safety/alert-clip';
+import { compactTicker, tickerCycleSeconds } from '@/lib/safety/ticker-compact';
 import { alertTerm, isTechnicalExpiry } from '@/lib/safety/alert-dates';
 
 /** Правило срока — общее с MCP и «Что меняет план»: lib/safety/alert-dates. */
@@ -554,12 +555,23 @@ interface PulseQuake { magnitude: number; place: string; time: number; depth: nu
  * есть всегда, даже когда лента стоит: в строку не влезает деталь, ради которой
  * и разворачивают.
  */
-export function AlertsTicker({ alerts, lines }: { alerts: SafetyAlert[]; lines?: number }) {
+/**
+ * `activeOnly` (/safety, 05.12): свёрнутая лента крутит только действующие
+ * записи без дублей, не больше 12, цикл 40–60 с (lib/safety/ticker-compact).
+ * Раскрытая — весь список, как пришёл: оттуда ничего не убирается.
+ */
+export function AlertsTicker({ alerts, lines, activeOnly }: { alerts: SafetyAlert[]; lines?: number; activeOnly?: boolean }) {
   const fresh = useNewAlerts(alerts.map(alertKey));
   const compact = lines != null && lines > 0;
-  const scroll = alerts.length > (compact ? lines : 2);
   const [open, setOpen] = useState(false);
+  const picked = useMemo(() => (activeOnly ? compactTicker(alerts) : null), [activeOnly, alerts]);
+  // Свёрнутая лента — отобранные; раскрытая — всё. Пустой отбор (все записи —
+  // отбои) свёрнутую ленту не опустошает: тогда крутится полный список.
+  const rows = !open && picked && picked.shown.length > 0 ? picked.shown : alerts;
+  const more = !open && picked && picked.shown.length > 0 ? picked.more : 0;
+  const scroll = alerts.length > (compact ? lines : 2) && rows.length > (compact ? lines : 2);
   const animate = scroll && !open; // бегущая строка только в свёрнутом длинном списке
+  const cycle = activeOnly ? tickerCycleSeconds(rows.length) : Math.max(16, rows.length * 5);
   const row = (a: SafetyAlert, i: number, dup: boolean) => (
     <li key={`${dup ? 'd' : 'a'}-${i}`} aria-hidden={dup || undefined} className={fresh.has(alertKey(a)) ? 'is-new' : undefined} data-new={fresh.has(alertKey(a)) ? 'true' : undefined}>
       {/* Порог цвета — правило платформы: важность 2+ — опасность (как у
@@ -587,28 +599,39 @@ export function AlertsTicker({ alerts, lines }: { alerts: SafetyAlert[]; lines?:
       <span className="ago" suppressHydrationWarning>{alertStamp(a)}</span>
     </li>
   );
+  const toggle = (
+    <button
+      type="button"
+      className={`ticker-toggle${open ? ' open' : ''}`}
+      aria-expanded={open}
+      aria-label={open ? 'Свернуть ленту предупреждений' : 'Развернуть все предупреждения'}
+      onClick={() => setOpen((o) => !o)}
+    >
+      <ChevronDown className="tchev" size={16} strokeWidth={2.2} />
+    </button>
+  );
   const cls = `ticker${scroll ? ' scroll' : ''}${open ? ' open' : ''}${compact ? ' compact' : ''}`;
   return (
+    <>
     <div className={cls} style={compact ? ({ '--tk-rows': lines } as CSSProperties) : undefined}>
       <ul
         className="alerts ticker-track"
-        style={animate ? { animationDuration: `${Math.max(16, alerts.length * 5)}s` } : undefined}
+        style={animate ? { animationDuration: `${cycle}s` } : undefined}
       >
-        {alerts.map((a, i) => row(a, i, false))}
-        {animate && alerts.map((a, i) => row(a, i, true))}
+        {rows.map((a, i) => row(a, i, false))}
+        {animate && rows.map((a, i) => row(a, i, true))}
       </ul>
-      {(scroll || compact) && (
-        <button
-          type="button"
-          className={`ticker-toggle${open ? ' open' : ''}`}
-          aria-expanded={open}
-          aria-label={open ? 'Свернуть ленту предупреждений' : 'Развернуть все предупреждения'}
-          onClick={() => setOpen((o) => !o)}
-        >
-          <ChevronDown className="tchev" size={16} strokeWidth={2.2} />
-        </button>
-      )}
+      {(scroll || compact) && (toggle)}
+      {/* Отбор оставил ≤ 2 строки, а в полном списке больше — раскрыть всё равно можно. */}
+      {!(scroll || compact) && alerts.length > rows.length && toggle}
     </div>
+    {/* Вне окна ленты: у свёрнутой ленты высота фиксирована и overflow скрыт. */}
+    {more > 0 && (
+      <button type="button" className="ticker-more" onClick={() => setOpen(true)} data-testid="ticker-more">
+        {`ещё ${more} — в полном списке`}
+      </button>
+    )}
+    </>
   );
 }
 
@@ -836,6 +859,7 @@ export const LIVE_STATUS_CSS = `
   width:44px;height:44px;border-radius:999px;background:transparent}
 .kh-live .ticker-toggle:not(.open){right:0;bottom:0}
 .kh-live .ticker-toggle.open{top:2px;right:2px;width:32px;height:32px;background:var(--bg-card);border:1px solid var(--border)}
+.kh-live .ticker-more{display:block;border:0;background:none;padding:4px 0 0;font-size:11px;color:var(--text-muted);cursor:pointer;text-decoration:underline}
 .kh-live .ticker-toggle .tchev{transition:transform .2s ease;opacity:.7}
 .kh-live .ticker-toggle.open .tchev{transform:rotate(180deg);opacity:1}
 @keyframes v7-ticker{from{transform:translateY(0)}to{transform:translateY(-50%)}}
