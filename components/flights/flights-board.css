@@ -4,6 +4,23 @@
   color: #1A1A1A;
   min-height: 100vh;
   padding-top: calc(env(safe-area-inset-top, 0px) + 64px);
+  padding-bottom: 24px;
+}
+/*
+ * Запас только на /flights (390×844): вкладки и первый рейс можно
+ * прокрутить выше нижней навигации и баннера согласия. Текст баннера,
+ * его z-index и оболочку сайта не меняем: SOS/112 в шапке баннер не
+ * закрывает, и поднимать баннер над SOS нельзя.
+ */
+@media (max-width: 767px) {
+  .flights-page {
+    padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 16px);
+    scroll-padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 16px);
+  }
+  body:has([data-consent-banner]) .flights-page {
+    padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 15vh + 32px);
+    scroll-padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 15vh + 32px);
+  }
 }
 
 .flights-board {
@@ -227,7 +244,7 @@
   padding: 0;
 }
 .flights-board .wx-list li span { display: block; font-size: 12px; color: var(--fb-muted); }
-.flights-board .wx-list li b { font-size: 15px; font-weight: 700; }
+.flights-board .wx-list li b { font-size: 15px; font-weight: 700; white-space: nowrap; }
 .flights-board .wx-list li.wide { grid-column: 1 / -1; }
 .flights-board .wx-list li.wide b { font-weight: 600; font-size: 14px; }
 .flights-board .wx-old {
@@ -346,6 +363,7 @@
   line-height: 20px;
 }
 .flights-board .c-flight { order: 4; font-size: 14px; font-weight: 700; }
+.flights-board .c-flight .num { white-space: nowrap; }
 .flights-board .c-flight .cs { display: block; font-size: 12px; font-weight: 500; color: var(--fb-muted); }
 .flights-board .c-air { order: 5; flex: 1 1 0; min-width: 0; font-size: 14px; color: var(--fb-ink2); }
 .flights-board .c-air::before { content: "· "; color: var(--fb-muted); }

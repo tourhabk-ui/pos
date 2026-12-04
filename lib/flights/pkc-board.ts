@@ -7,7 +7,9 @@
  * расписания задержку не посчитать), агрегаторы вроде biletyplus — копия
  * табло. Первоисточник один: pkc.aero/board/ (вылет) и /board/?type=arr
  * (прилёт) отдают рейсы и статусы прямо в разметке, robots.txt их не
- * закрывает (пробы 1001–1006).
+ * закрывает (пробы 1001–1006). Сам pkc.aero/board/ отвечает 301 на
+ * ar-pkc.ru/board/; в коде остаётся официальный адрес pkc.aero, fetch
+ * идёт за редиректом. Домен в сниппете не выдумываем.
  *
  * Своей таблицы и крона нет: табло читается по запросу и держится в памяти
  * несколько минут — как прогноз у страницы погоды. Сайт аэропорта не
@@ -287,6 +289,33 @@ export function flightNumbersLabel(f: BoardFlight): string {
   const compact = (s: string) => s.replace(/[-\s]/g, '').toUpperCase();
   if (compact(other) === compact(f.flight)) return f.flight;
   return `${f.flight} / ${other}`;
+}
+
+function compactFlightNo(s: string): string {
+  return s.replace(/[-\s]/g, '').toUpperCase();
+}
+
+/**
+ * Совмещённый рейс на табло часто две строки: «TGA-2653» с примечанием
+ * «Совмещен c HZ-2653» и отдельно HZ-2653 той же даты, города и направления.
+ * Это один рейс: оставляем строку, в которой табло само назвало партнёра.
+ */
+export function dedupeCodeshareFlights(flights: BoardFlight[]): BoardFlight[] {
+  const drop = new Set<number>();
+  for (let i = 0; i < flights.length; i++) {
+    const partner = codesharePartner(flights[i].note);
+    if (!partner) continue;
+    for (let j = 0; j < flights.length; j++) {
+      if (j === i || drop.has(j) || drop.has(i)) continue;
+      const other = flights[j];
+      if (compactFlightNo(other.flight) !== compactFlightNo(partner)) continue;
+      if (other.direction !== flights[i].direction) continue;
+      if (other.city !== flights[i].city) continue;
+      if (other.scheduledAt !== flights[i].scheduledAt) continue;
+      drop.add(j);
+    }
+  }
+  return flights.filter((_, i) => !drop.has(i));
 }
 
 export type StatusBadge = 'late' | 'can' | 'reg' | 'wait' | 'none';

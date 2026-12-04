@@ -6,8 +6,8 @@ import { loadPkcBoard } from '@/lib/flights/pkc-board';
 import { loadAirportMetar } from '@/lib/flights/metar';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { FLIGHTS_PAGE_DESCRIPTION, FLIGHTS_PAGE_TITLE } from '@/lib/seo/flights-meta';
-import { JsonLd } from '@/components/seo/JsonLd';
-import { flightsAirportJsonLd } from '@/lib/seo/flights-about';
+import { BreadcrumbJsonLd, JsonLd } from '@/components/seo/JsonLd';
+import { flightsAirportJsonLd, flightsBoardWebPageJsonLd } from '@/lib/seo/flights-about';
 
 /**
  * Табло аэропорта Елизово — задержки и отмены (карт-бланш владельца 29.10, #2788).
@@ -47,8 +47,13 @@ export default async function FlightsPage() {
   return (
     <>
       <JsonLd data={flightsAirportJsonLd()} />
+      <JsonLd data={flightsBoardWebPageJsonLd(board.fetchedAt)} />
+      <BreadcrumbJsonLd items={[
+        { name: 'Главная', url: 'https://vedarai.ru/' },
+        { name: 'Табло аэропорта Елизово', url: 'https://vedarai.ru/flights' },
+      ]} />
       <Header />
-      <main className="flights-page pb-24">
+      <main className="flights-page">
         <FlightBoardView board={board} metar={metar} />
       </main>
       <BottomNav activePath="/flights" />

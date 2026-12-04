@@ -22,7 +22,7 @@ import React from 'react';
 import { render, screen, cleanup } from '@testing-library/react';
 import {
   parsePkcBoard, boardTime, loadPkcBoard, resetPkcBoardCache, lateWords,
-  codesharePartner, flightNumbersLabel, kamchatkaStamp, isBoardStale,
+  codesharePartner, flightNumbersLabel, dedupeCodeshareFlights, kamchatkaStamp, isBoardStale,
   statusBadge, expectedDelayNote, BOARD_STALE_MIN,
   PKC_BOARD_URL, type PkcBoard, type BoardFlight,
 } from '@/lib/flights/pkc-board';
@@ -189,10 +189,15 @@ describe('страница /flights', () => {
     expect(document.body.textContent).toMatch(/снято 29 октября 2026, 11:20/);
   });
 
-  it('вылет и прилёт — целиком; источник и справочная аэропорта', () => {
+  it('вылет и прилёт — без задержанных и отменённых; источник и справочная аэропорта', () => {
     render(<FlightBoardView board={OK_BOARD()} />);
-    expect(screen.getByRole('region', { name: 'Вылет' }).querySelectorAll('[data-flight]')).toHaveLength(6);
-    expect(screen.getByRole('region', { name: 'Прилёт' }).querySelectorAll('[data-flight]')).toHaveLength(2);
+    const dep = [...screen.getByRole('region', { name: 'Вылет' }).querySelectorAll('[data-flight]')].map((el) => el.getAttribute('data-flight'));
+    const arr = [...screen.getByRole('region', { name: 'Прилёт' }).querySelectorAll('[data-flight]')].map((el) => el.getAttribute('data-flight'));
+    expect(dep).toEqual(['SU-1731', 'HZ-4027']);
+    expect(arr).toEqual(['HZ-5684']);
+    expect(dep).not.toContain('PTK-107');
+    expect(dep).not.toContain('TGA-2653');
+    expect(arr).not.toContain('PTK-186');
     expect(screen.getByRole('link', { name: /табло на сайте аэропорта/ }).getAttribute('href')).toBe(PKC_BOARD_URL);
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
@@ -400,5 +405,95 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(dep.textContent).not.toMatch(/ещё 4/);
     expect(arr.textContent).not.toMatch(/ещё 3/);
     expect(container.querySelector('#p-delays .more-delayed')).toBeNull();
+  });
+});
+
+describe('дедуп задержек и код-шеринга, пустой текст только при пустом списке', () => {
+  const flight = (o: Partial<BoardFlight> & Pick<BoardFlight, 'flight' | 'direction' | 'city' | 'scheduledAt'>): BoardFlight => ({
+    airline: o.airline ?? 'Тайга',
+    cityCode: null,
+    status: o.status ?? 'Ожидается',
+    statusKind: o.statusKind ?? 'other',
+    expectedAt: o.expectedAt ?? o.scheduledAt,
+    lateMinutes: o.lateMinutes ?? null,
+    note: o.note ?? null,
+    ...o,
+  });
+
+  it('задержанные — только во вкладке «Задержки», даже если один номер на две даты', () => {
+    const a = flight({
+      direction: 'dep', flight: 'PTK-251', city: 'Палана', airline: 'Камчатское авиационное предприятие',
+      status: 'Задержан', statusKind: 'delayed',
+      scheduledAt: '2026-11-30T23:15:00.000Z',
+      expectedAt: '2026-12-04T22:00:00.000Z',
+      lateMinutes: 3 * 24 * 60 + 22 * 60 - 15,
+    });
+    const b = flight({
+      direction: 'dep', flight: 'PTK-251', city: 'Палана', airline: 'Камчатское авиационное предприятие',
+      status: 'Задержан', statusKind: 'delayed',
+      scheduledAt: '2026-12-03T23:15:00.000Z',
+      expectedAt: '2026-12-04T22:00:00.000Z',
+      lateMinutes: 22 * 60 + 45,
+    });
+    const regular = flight({
+      direction: 'dep', flight: 'SU-1731', city: 'Москва', airline: 'Аэрофлот',
+      scheduledAt: '2026-12-04T01:25:00.000Z',
+    });
+    const board: PkcBoard = {
+      fetchedAt: '2026-12-04T17:40:00.000Z',
+      departures: { kind: 'ok', flights: [a, b, regular] },
+      arrivals: { kind: 'ok', flights: [] },
+    };
+    const { container } = render(<FlightBoardView board={board} />);
+    const inDelays = [...container.querySelectorAll('#p-delays [data-flight="PTK-251"]')];
+    expect(inDelays).toHaveLength(2);
+    expect(container.querySelectorAll('#p-departures [data-flight="PTK-251"]')).toHaveLength(0);
+    expect(container.querySelectorAll('#p-arrivals [data-flight="PTK-251"]')).toHaveLength(0);
+    expect(container.querySelectorAll('#p-departures [data-flight="SU-1731"]')).toHaveLength(1);
+  });
+
+  it('код-шеринг: одна строка на рейс, а не «TGA-2653 / HZ-2653» и отдельно HZ-2653', () => {
+    const tga = flight({
+      direction: 'dep', flight: 'TGA-2653', city: 'Северо-Курильск', airline: 'Тайга',
+      scheduledAt: '2026-12-04T22:20:00.000Z',
+      note: 'Совмещен c HZ-2653',
+    });
+    const hz = flight({
+      direction: 'dep', flight: 'HZ-2653', city: 'Северо-Курильск', airline: 'Аврора',
+      scheduledAt: '2026-12-04T22:20:00.000Z',
+    });
+    expect(dedupeCodeshareFlights([tga, hz]).map((f) => f.flight)).toEqual(['TGA-2653']);
+    expect(flightNumbersLabel(tga)).toBe('TGA-2653 / HZ-2653');
+    const board: PkcBoard = {
+      fetchedAt: '2026-12-04T17:40:00.000Z',
+      departures: { kind: 'ok', flights: [tga, hz] },
+      arrivals: { kind: 'ok', flights: [] },
+    };
+    const { container } = render(<FlightBoardView board={board} />);
+    const depRows = container.querySelectorAll('#p-departures tr[data-flight]');
+    expect(depRows).toHaveLength(1);
+    expect(depRows[0].getAttribute('data-flight')).toBe('TGA-2653');
+    expect(depRows[0].textContent).toContain('TGA-2653 / HZ-2653');
+    expect(container.querySelectorAll('#p-departures [data-flight="HZ-2653"]')).toHaveLength(0);
+  });
+
+  it('при непустом списке в разметке нет «Здесь ничего не нашлось»', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    expect(container.textContent).not.toMatch(/Здесь ничего не нашлось/);
+    expect(container.querySelectorAll('#p-delays tr[data-flight]').length).toBeGreaterThan(0);
+    expect(container.querySelector('#p-delays [data-search-empty]')).toBeTruthy();
+    expect(container.querySelector('#p-delays [data-search-empty]')!.textContent).toBe('');
+  });
+
+  it('пустое табло по-прежнему говорит, что рейсов нет, а не «ничего не нашлось»', () => {
+    const calm: PkcBoard = {
+      fetchedAt: '2026-12-04T17:40:00.000Z',
+      departures: { kind: 'ok', flights: [] },
+      arrivals: { kind: 'ok', flights: [] },
+    };
+    const { container } = render(<FlightBoardView board={calm} />);
+    expect(container.textContent).toContain('На прочитанном табло задержек и отмен нет.');
+    expect(container.textContent).toContain('На табло сейчас нет рейсов.');
+    expect(container.textContent).not.toMatch(/Здесь ничего не нашлось/);
   });
 });

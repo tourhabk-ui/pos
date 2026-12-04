@@ -19,7 +19,7 @@
 import {
   kamchatkaClock, kamchatkaStamp, lateWords, isDisrupted, isBoardStale,
   flightNumbersLabel, flightSearchText, statusBadge, expectedDelayNote,
-  flightsCountLabel, delayedCountLabel, codesharePartner,
+  flightsCountLabel, delayedCountLabel, codesharePartner, dedupeCodeshareFlights,
   PKC_BOARD_URL, PKC_INFO_PHONE, BOARD_STALE_MIN,
   type BoardFlight, type BoardRead, type PkcBoard,
 } from '@/lib/flights/pkc-board';
@@ -132,7 +132,11 @@ function FlightTable({
 }) {
   return (
     <>
-      <p className="empty">{empty}</p>
+      {flights.length === 0 ? (
+        <p className="empty">{empty}</p>
+      ) : (
+        <p className="empty" data-search-empty />
+      )}
       <table className="t">
         <thead>
           <tr>
@@ -155,7 +159,9 @@ function FlightTable({
 }
 
 function sideFlights(read: BoardRead): BoardFlight[] {
-  return read.kind === 'ok' ? read.flights : [];
+  if (read.kind !== 'ok') return [];
+  // Задержанные и отменённые — только во вкладке «Задержки»; здесь обычные рейсы.
+  return dedupeCodeshareFlights(read.flights.filter((f) => !isDisrupted(f)));
 }
 
 function sideMessage(read: BoardRead, emptyOk: string): string {
@@ -202,7 +208,7 @@ function PhoneIcon() {
 export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: MetarRead }) {
   const stamp = kamchatkaStamp(board.fetchedAt);
   const loaded = [board.departures, board.arrivals].filter((r): r is Extract<BoardRead, { kind: 'ok' }> => r.kind === 'ok');
-  const disrupted = loaded.flatMap((r) => r.flights).filter(isDisrupted);
+  const disrupted = dedupeCodeshareFlights(loaded.flatMap((r) => r.flights).filter(isDisrupted));
   const delayedDep = disrupted.filter((f) => f.direction === 'dep').length;
   const delayedArr = disrupted.filter((f) => f.direction === 'arr').length;
   const allFailed = loaded.length === 0;
@@ -245,7 +251,7 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
               )}
             </p>
             <a className="btn" href="/flights"><RefreshIcon />Обновить страницу</a>
-            <p className="cache">Страница кэшируется до 3 минут.</p>
+            <p className="cache">Снимок табло держится до 3 минут.</p>
           </div>
         </div>
       </header>
@@ -330,7 +336,7 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
             <a href={PKC_BOARD_URL} rel="noopener" target="_blank">
               табло на сайте аэропорта
             </a>
-            . Страница кэшируется до 3 минут, поэтому цифры могут чуть отставать от табло.
+            . Снимок табло держится до 3 минут, поэтому цифры могут чуть отставать от табло аэропорта.
           </p>
           <a className="tel" href={`tel:${PKC_INFO_PHONE.replace(/[^\d+]/g, '')}`} aria-label={PKC_INFO_PHONE}>
             <PhoneIcon />

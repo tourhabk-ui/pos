@@ -18,6 +18,13 @@ export function FlightBoardSearch() {
     document.querySelectorAll<HTMLTableRowElement>('tr[data-f]').forEach((row) => {
       row.hidden = Boolean(v) && (row.getAttribute('data-f') ?? '').indexOf(v) < 0;
     });
+    const SEARCH_EMPTY = 'Здесь ничего не нашлось: на снимке табло таких рейсов нет или они не подходят под поиск.';
+    document.querySelectorAll<HTMLElement>('[data-search-empty]').forEach((el) => {
+      const panel = el.closest('.panel');
+      const total = panel ? panel.querySelectorAll('tr[data-f]').length : 0;
+      const visible = panel ? panel.querySelectorAll('tr[data-f]:not([hidden])').length : 0;
+      el.textContent = v && total > 0 && visible === 0 ? SEARCH_EMPTY : '';
+    });
     const status = document.getElementById('qs');
     if (!status) return;
     if (!v) {
