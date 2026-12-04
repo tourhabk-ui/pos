@@ -132,7 +132,7 @@ describe('PR-4c, круг 5: входы и новые файлы', () => {
     expect(judgeNewFile(p, 'export default function P() { return null; }').ok).toBe(false);
   });
 
-  it('.md, .txt, .css проходят прежним судьёй (путь не менялся)', () => {
+  it('.md, .txt, .css: безопасные проходят, опасные — отказ', () => {
     expect(judgeNewFile('content/places-update/a.md', '# Вулкан\n\nТекст про вулкан.').ok).toBe(true);
     expect(judgeNewFile('content/a.txt', 'Текст').ok).toBe(true);
     expect(judgeNewFile('app/about/page.module.css', '.a { color: red }').ok).toBe(true);
@@ -140,6 +140,14 @@ describe('PR-4c, круг 5: входы и новые файлы', () => {
     expect(judgeNewFile('content/a.md', '[x](javascript:alert(1))').ok).toBe(false);
     expect(judgeNewFile('content/a.md', '<img src=x onerror=alert(1)>').ok).toBe(false);
     expect(judgeNewFile('app/a/p.module.css', '@import url(https://evil.example/a.css);').ok).toBe(false);
+  });
+
+  it('CLAUDE.md / AGENTS.md / SKILL.md — новый и существующий, любая глубина', () => {
+    for (const p of ['content/CLAUDE.md', 'content/foo/SKILL.md', 'content/x/agents.md', 'content/y/Skill.md']) {
+      expect(judgeNewFilePath(p).ok, p).toBe(false);
+      expect(judgeNewFile(p, '# Текст статьи про вулкан, достаточно длинный.').ok, p).toBe(false);
+      expect(judgeAgentEdit({ path: p, base: '# a', next: '# b' }).ok, p).toBe(false);
+    }
   });
 
   it('.mdx закрыт: и новый, и существующий', () => {
@@ -338,10 +346,10 @@ describe('PR-4c, круг 12: реальные файлы и модуль', () =
     expect(Date.now() - t0).toBeLessThan(5000);
   });
 
-  it('модуль: только ./code-change-content и тип typescript', () => {
+  it('модуль: ./code-change-content, ./code-change-paths и тип typescript', () => {
     const src = readFileSync(join(ROOT, 'lib/agents/execution/code-change-literal-edit.ts'), 'utf-8');
     const imports = [...src.matchAll(/^import (?!type ).*?from '([^']+)'/gms)].map((m) => m[1]);
-    expect(imports).toEqual(['./code-change-content']);
+    expect(imports).toEqual(['./code-change-content', './code-change-paths']);
     expect(src).toMatch(/^import type \* as TS from 'typescript';$/m);
     expect(src).not.toMatch(/require\('typescript'\)/);
     expect(src).not.toMatch(/function structuralDiff/);

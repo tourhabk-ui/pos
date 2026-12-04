@@ -824,3 +824,29 @@ describe('исполнитель: запретный путь не доходи�
     expect(src).not.toContain('judgeAgentContent');
   });
 });
+
+describe('PR-4d: CLAUDE.md, AGENTS.md, SKILL.md на любой глубине', () => {
+  it('отказ в content/ и глубже, без учёта регистра', () => {
+    for (const p of [
+      'CLAUDE.md',
+      'AGENTS.md',
+      'SKILL.md',
+      'content/CLAUDE.md',
+      'content/places-update/CLAUDE.md',
+      'content/foo/bar/agents.md',
+      'content/x/SKILL.md',
+      'content/x/Skill.md',
+      'content/x/skill.MD',
+      'content/Agents.md',
+      'Content/X/Claude.md',
+    ]) expect(refused(p), p).toBe(true);
+  });
+
+  it('обычные статьи с похожими именами — можно', () => {
+    expect(allowed('content/articles/avacha.md')).toBe(true);
+    expect(allowed('content/articles/claude-notes.md')).toBe(true);
+    expect(allowed('content/guides/skill-list.md')).toBe(true);
+    expect(allowed('content/notes/agents-of-change.md')).toBe(true);
+  });
+});
+

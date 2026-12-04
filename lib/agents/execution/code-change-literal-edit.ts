@@ -12,10 +12,11 @@
  * identity и давали ложные проходы (тег-шаблоны raw vs cooked, пробельный
  * JsxText с NBSP/U+FEFF/<pre>).
  *
- * Новые файлы кода — отказ. Существующие .md/.txt/.css — прежний судья
- * содержимого (не расширяется в этом PR; остаточные риски этого судьи —
- * с main, отдельный будущий PR). .mdx — отказ. judgeEditableBase и слой
- * круга 4 сохранены: их зовёт исполнитель (база) и судья не-кода / новых файлов.
+ * Новые файлы кода — отказ. Существующие .md/.txt/.css — судья содержимого
+ * (PR-4d: любой @import, внешний url(), @config/@plugin, entity-javascript:,
+ * MDX import/export; CLAUDE.md/AGENTS.md/SKILL.md на любой глубине). .mdx — отказ.
+ * judgeEditableBase и слой круга 4 сохранены: их зовёт исполнитель (база)
+ * и судья не-кода / новых файлов.
  */
 import type * as TS from 'typescript';
 import {
@@ -26,6 +27,7 @@ import {
   loadTypescript,
   type CodeChangeContentVerdict,
 } from './code-change-content';
+import { isAgentInstructionPath } from './code-change-paths';
 
 const MAX_NODES = 400_000;
 const MAX_DEPTH = 600;
@@ -171,6 +173,7 @@ export function judgeEditableBase(path: string, base: unknown): Verdict {
 /** Новый файл по расширению: код — отказ целиком; .md/.txt/.css — можно; .mdx и прочее — отказ. */
 export function judgeNewFilePath(path: string): Verdict {
   if (typeof path !== 'string' || path === '') return no('новый файл: пустой путь');
+  if (isAgentInstructionPath(path)) return no('новый файл: CLAUDE.md, AGENTS.md и SKILL.md закрыты на любой глубине');
   if (/\.mdx$/i.test(path)) return no('новый файл: .mdx закрыт — в MDX исполняются import/export и {выражения}, проверить без компилятора MDX нельзя');
   if (!NON_CODE.test(path)) return no('новый файл: агент не создаёт файлы кода (.ts/.tsx/.js/.jsx/.mjs/.cjs и прочее) — только .md, .txt, .css');
   return { ok: true };
@@ -188,11 +191,12 @@ export function judgeNewFile(path: string, content: unknown): Verdict {
 /**
  * Единая точка для исполнителя. `base` — текст файла в базовой ветке (null — файла нет:
  * это новый файл). Для кода: побайтное равенство — не правка; любое отличие — отказ
- * «правка кода агентом запрещена». Для .md/.txt/.css — прежний судья, путь не расширяется.
+ * «правка кода агентом запрещена». Для .md/.txt/.css — судья содержимого; CLAUDE.md/AGENTS.md/SKILL.md — отказ на любой глубине.
  */
 export function judgeAgentEdit(input: { path: string; base: string | null; next: string }): Verdict {
   try {
     const { path, base, next } = input;
+    if (typeof path === 'string' && isAgentInstructionPath(path)) return no('CLAUDE.md, AGENTS.md и SKILL.md закрыты на любой глубине');
     if (base === null) return judgeNewFile(path, next);
     if (typeof path !== 'string' || path === '') return no('пустой путь');
     if (/\.mdx$/i.test(path)) return no('.mdx закрыт: в MDX исполняются import/export и {выражения}');
