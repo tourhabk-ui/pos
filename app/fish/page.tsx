@@ -22,7 +22,8 @@ export const dynamic = 'force-dynamic';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
 export const metadata: Metadata = {
-  // Под запрос «рыбалка на Камчатке»; виды и сезоны остаются в описании.
+  // GSC 18.11–02.12: видовые запросы («рыба камчатки», «какая рыба водится на камчатке»)
+  // дают больше показов, чем «рыбалка на Камчатке». H1 не меняется.
   title: FISH_PAGE_TITLE,
   description: FISH_PAGE_DESCRIPTION,
   keywords: [
@@ -38,6 +39,11 @@ export const metadata: Metadata = {
     siteName: 'Ведар',
     locale: 'ru_RU',
     type: 'article',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: FISH_PAGE_TITLE,
+    description: FISH_PAGE_DESCRIPTION,
   },
 };
 
