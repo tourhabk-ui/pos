@@ -118,6 +118,12 @@ describe('/llms.txt — актуально и честно', () => {
   it('дата обновления — сегодняшняя: списки в файле собираются из базы', () => {
     expect(text).toContain(`Last-Updated: ${new Date().toISOString().slice(0, 10)}`);
   });
+
+  it('«как добраться до Дачных источников» ведёт на живую карточку места, не на угаданный /routes/…', () => {
+    expect(text).toContain('как добраться до Дачных источников');
+    expect(text).toContain('https://vedarai.ru/places/dachnye-goryachie-istochniki');
+    expect(text).not.toContain('/routes/dachnye-istochniki');
+  });
 });
 
 describe('/llms.txt — туры по правилу 1в (слово владельца 29.10)', () => {

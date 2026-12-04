@@ -384,6 +384,11 @@ const nextConfig = {
       // Пустая карточка «Под Козельский вулкан» скрыта (миграция 1494, #3566 п.1):
       // её адрес в выдаче ведёт на карточку места — оттуда видны маршруты и туры.
       { source: '/routes/pod-kozelskij-vulkan-marshrut', destination: '/places/kozelskij', permanent: true },
+      // Аудит GigaChat 02.12: модель ссылается на несуществующий
+      // /routes/dachnye-istochniki (404). Живая страница — карточка места.
+      // Точное совпадение пути: соседние /routes/dachnye-* не трогаем.
+      // statusCode 301, а не permanent:true — Next за permanent отдаёт 308.
+      { source: '/routes/dachnye-istochniki', destination: '/places/dachnye-goryachie-istochniki', statusCode: 301 },
       // Журнал просмотров 19–21.11.2026: /vulkan-mutnovskij-zakryt отдавал 404.
       // Текст «Мутновский закрыт» — апгрейд карточки /places/vulkan-mutnovskij
       // (slug посадочной не является публичным адресом).
