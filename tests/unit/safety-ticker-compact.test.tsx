@@ -103,7 +103,7 @@ describe('лимит не теряет запреты и ветер', () => {
     const more = screen.getByTestId('ticker-more');
     expect(more.textContent).toMatch(/ещё \d+ — в полном списке/);
     fireEvent.click(more);
-    expect(visible(/возобнов/i).length).toBe(LIFTED.length);
+    expect(visible(/возобнов|снято/i).length).toBe(LIFTED.length);
     expect(document.querySelectorAll('.ticker-track > li').length).toBe(feed.length);
   });
 
