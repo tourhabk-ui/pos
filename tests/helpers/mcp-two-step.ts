@@ -87,6 +87,6 @@ export async function sendAsHuman(text: string, ip = '10.200.0.1') {
   if (c.kind !== 'claimed') throw new Error(`Отложенная заявка не забрана: ${c.kind}`);
   return runPublicTool({
     toolName: c.tool, rawArguments: { ...c.args, consent: true }, ip, userAgent: 'test-confirm-page', self: false,
-    sentByHuman: { ip }, ...(c.via === 'a2a' ? { via: 'a2a' as const } : {}),
+    sentByHuman: { ip, proof: 'browser' as const }, ...(c.via === 'a2a' ? { via: 'a2a' as const } : {}),
   });
 }

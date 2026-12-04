@@ -2,21 +2,31 @@ import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { requireOperatorTeam } from '@/lib/operators/team-access';
 import { z } from 'zod';
+import { isRealDate } from '@/lib/analytics/kamchatka-day';
 import { closeTourDates } from '@/lib/tours/availability-close';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Дата — настоящий день календаря. «2026-02-31» форму проходит, а разбор даты
+ * переносит её на март: закрылись бы для продажи не те дни, о которых просил
+ * оператор (проверка пишущих маршрутов 02.12).
+ */
+const DayField = (label: string) => z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, `${label}: формат ГГГГ-ММ-ДД`)
+  .refine(isRealDate, `${label}: такого дня нет в календаре`);
+
 const BlockDatesSchema = z.object({
   tourId:    z.coerce.number().int().positive('tourId обязателен'),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'startDate: формат YYYY-MM-DD'),
-  endDate:   z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'endDate: формат YYYY-MM-DD'),
+  startDate: DayField('Дата начала'),
+  endDate:   DayField('Дата конца'),
   reason:    z.string().max(255).optional(),
 });
 
 const UnblockDatesSchema = z.object({
   tourId:    z.coerce.number().int().positive('tourId обязателен'),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  endDate:   z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  startDate: DayField('Дата начала'),
+  endDate:   DayField('Дата конца'),
 });
 
 // Кабинет — свой у владельца или командный у менеджера (CRM 2г). Закрыть

@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { Footer } from '@/components/layout/Footer';
 import { newsChannelForRequest } from '@/lib/seo/news-channel';
 import { REQUISITES } from '@/lib/legal/requisites';
+import { catalogCompactGuideOmitPaths } from '@/lib/landings/landings';
 
 /**
  * Низ страниц каталога (/catalog и /marketplace — один монтаж).
@@ -24,7 +25,7 @@ export async function CatalogFooter() {
   return (
     <>
       <div className="hidden md:block">
-        <Footer newsChannel={newsChannel} />
+        <Footer newsChannel={newsChannel} guideOmitPaths={catalogCompactGuideOmitPaths()} />
       </div>
       <p
         className="md:hidden px-4 pt-6 text-xs leading-relaxed text-[var(--text-secondary)] text-center"

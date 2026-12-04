@@ -12,8 +12,11 @@
  *    кладёт payload в адрес страницы параметром `WebAppStartParam`
  *    (dev.max.ru/help/deeplinks, прочитано 27.11) и в `initData`. Здесь читается
  *    только адрес: моста MAX для этого не нужно;
+ *  - мини-приложение Telegram: `https://t.me/<бот>?startapp=<payload>` — Telegram
+ *    передаёт payload параметром адреса `tgWebAppStartParam` (core.telegram.org/bots/webapps,
+ *    прочитано 03.12) и в `initData`; тот же формат, то же чтение адреса;
  *  - payload: `map`, `map-safety`, `place-<ref>`, `volcano-<ref>` — до 512 знаков
- *    `[A-Za-z0-9_-]`, как требует MAX.
+ *    `[A-Za-z0-9_-]`, как требует MAX (у Telegram то же ограничение).
  *
  * Параметр — подсказка навигации, не доступ: место ищется в базе по ссылке, и
  * его опасности приходят оттуда же (docs/CHAT_MINIAPPS_PLAN.md §6.3). Чужое и
@@ -50,6 +53,9 @@ const PLACE_REF_RE = /^[A-Za-z0-9_-]{1,120}$/;
 /** Параметр адреса, которым MAX передаёт `startapp` мини-приложению. */
 export const MAX_START_PARAM = 'WebAppStartParam';
 
+/** Параметр адреса, которым Telegram передаёт `startapp` мини-приложению. */
+export const TG_START_PARAM = 'tgWebAppStartParam';
+
 /** Payload'ы мини-приложения — короткий список для постов и Кузьмича. */
 export const MAP_START_PAYLOADS = {
   overview: 'map',
@@ -78,7 +84,8 @@ const first = (v: string | string[] | undefined): string | null =>
 
 /**
  * Цель по параметрам адреса `/map`. Порядок: `place`, затем payload MAX, затем
- * `show=safety`; ничего из этого — обзор края.
+ * payload Telegram, затем `show=safety`; ничего из этого — обзор края.
+ * Битый payload одного мессенджера не закрывает дорогу другому.
  */
 export function mapTargetFromSearch(params: Search): MapTarget {
   const place = first(params.place);
@@ -86,8 +93,21 @@ export function mapTargetFromSearch(params: Search): MapTarget {
   if (ref) return { kind: 'place', ref };
   const fromMax = mapTargetFromStartParam(first(params[MAX_START_PARAM]));
   if (fromMax) return fromMax;
+  const fromTelegram = mapTargetFromStartParam(first(params[TG_START_PARAM]));
+  if (fromTelegram) return fromTelegram;
   if (first(params.show) === 'safety') return { kind: 'safety' };
   return { kind: 'overview' };
+}
+
+/**
+ * Обычный запуск мини-приложения MAX открывает `/map/compact` без payload
+ * (адрес в кабинете MAX не меняем). Если `WebAppStartParam` нет, он пустой
+ * или не из списка карты (`map`, `map-safety`, `place-<ref>`, `volcano-<ref>`),
+ * узкий вход отправляет на главную. Параметры `place` и `show` сами карту
+ * не держат: это подсказки страницы `/map`, не payload startapp.
+ */
+export function compactMapOpensHome(params: Search): boolean {
+  return mapTargetFromStartParam(first(params[MAX_START_PARAM])) === null;
 }
 
 /** Ссылка сайта на карту с местом. Битая ссылка на место — обзор карты. */
@@ -101,4 +121,10 @@ export const MAP_SAFETY_HREF = '/map?show=safety';
 export function maxStartAppLink(bot: string, payload: string): string | null {
   if (!/^[A-Za-z0-9_]{1,64}$/.test(bot) || !START_PARAM_RE.test(payload)) return null;
   return `https://max.ru/${bot}?startapp=${payload}`;
+}
+
+/** Ссылка, открывающая мини-приложение бота Telegram с payload. Битое — null. */
+export function tgStartAppLink(bot: string, payload: string): string | null {
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(bot) || !START_PARAM_RE.test(payload)) return null;
+  return `https://t.me/${bot}?startapp=${payload}`;
 }

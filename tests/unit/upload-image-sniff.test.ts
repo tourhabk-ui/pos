@@ -26,12 +26,13 @@ vi.mock('@/lib/storage/s3', () => ({
 }));
 // Предел загрузок (#3961, шаг 4) открыт: здесь судится разбор файла.
 // Сам предел — tests/unit/cabinet-quotas.test.ts.
-vi.mock('@/lib/operators/cabinet-quotas', () => ({ uploadGate: vi.fn(async () => null) }));
+const uploadGateMock = vi.fn(async () => null);
+vi.mock('@/lib/operators/cabinet-quotas', () => ({ uploadGate: (...a: unknown[]) => uploadGateMock(...(a as [])) }));
 vi.mock('@/lib/auth/middleware', () => ({
   requireAuth: vi.fn().mockResolvedValue({ userId: 'u', role: 'stay' }),
 }));
 
-import { POST as upload } from '@/app/api/upload/route';
+import { POST as upload, UPLOAD_FILES_PER_REQUEST } from '@/app/api/upload/route';
 import { sniffImage } from '@/lib/storage/image-sniff';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
@@ -48,6 +49,7 @@ function uploadReq(files: File[]): NextRequest {
 beforeEach(() => {
   writeFileMock.mockClear();
   uploadToS3Mock.mockReset();
+  uploadGateMock.mockClear();
 });
 
 describe('sniffImage', () => {
@@ -99,6 +101,36 @@ describe('POST /api/upload', () => {
     expect(body.data.files[0]).toMatch(/^\/uploads\/[\w-]+\.jpg$/);
     const written = writeFileMock.mock.calls[0]?.[1] as Buffer;
     expect((await sharp(written).metadata()).format).toBe('jpeg');
+  });
+
+  // До 02.12 числа файлов в запросе никто не считал: в одно тело умещались
+  // сотни мелких файлов, и сервер разбирал и пережимал каждый раньше, чем
+  // суточная квота успевала отказать (проверка пишущих маршрутов).
+  it('файлов больше предела — 400 до разбора хоть одного, квота не тронута', async () => {
+    const png = new Uint8Array(await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 1, g: 2, b: 3 } } }).png().toBuffer());
+    // Первый файл — не снимок: если бы файлы читались до счёта, отказ назвал бы его имя.
+    const files = [
+      new File([SVG], 'first.png', { type: 'image/png' }),
+      ...Array.from({ length: UPLOAD_FILES_PER_REQUEST }, (_, i) => new File([png], `p${i}.png`, { type: 'image/png' })),
+    ];
+    const res = await upload(uploadReq(files));
+    expect(res.status).toBe(400);
+    const { error } = await res.json() as { error: string };
+    expect(error).toContain(`не больше ${UPLOAD_FILES_PER_REQUEST} файлов`);
+    expect(error).toContain(`пришло ${UPLOAD_FILES_PER_REQUEST + 1}`);
+    expect(error).not.toContain('first.png');
+    expect(uploadGateMock).not.toHaveBeenCalled();
+    expect(writeFileMock).not.toHaveBeenCalled();
+  });
+
+  it('ровно предел файлов — принимается, квота спрошена на всю пачку', async () => {
+    const png = new Uint8Array(await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 1, g: 2, b: 3 } } }).png().toBuffer());
+    const files = Array.from({ length: UPLOAD_FILES_PER_REQUEST }, (_, i) => new File([png], `p${i}.png`, { type: 'image/png' }));
+    const res = await upload(uploadReq(files));
+    expect(res.status).toBe(200);
+    expect((await res.json() as { data: { count: number } }).data.count).toBe(UPLOAD_FILES_PER_REQUEST);
+    expect(uploadGateMock).toHaveBeenCalledTimes(1);
+    expect((uploadGateMock.mock.calls[0] as unknown[])[1]).toBe(UPLOAD_FILES_PER_REQUEST);
   });
 
   it('заголовок PNG без картинки — отказ «не удалось прочитать», ничего не записано', async () => {

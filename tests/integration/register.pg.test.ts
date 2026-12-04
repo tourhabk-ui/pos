@@ -6,11 +6,22 @@
  * поймает — здесь INSERT пользователя, партнёрского профиля и строки сессии
  * исполняются на схеме baseline прода + всех миграций.
  *
+ * Здесь же — заявка на подключение со страницы /partner (POST
+ * /api/partner-applications): вторая дверь, через которую партнёр приходит
+ * сам. Предел заявок к одной компании стоит условием в самом запросе, и
+ * держит ли он одновременные заявки, решает сервер.
+ *
  * Запуск ТРЕБУЕТ базы: KERNEL_PG_TEST_URL=postgresql://user:pass@host/db.
  * Без неё файл пропускается — «не прогнано», а не «прошло».
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createTestDatabase } from '../helpers/pg-schema';
+
+// Уведомление о заявке уходит в MAX; здесь судится только запись.
+const pdAlert = vi.hoisted(() => ({ sent: [] as unknown[] }));
+vi.mock('@/lib/notifications/pd-alert', () => ({
+  sendPdAlert: async (params: unknown) => { pdAlert.sent.push(params); return { channel: 'max', delivered: true, reason: '' }; },
+}));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -141,6 +152,28 @@ withPg('регистрация на настоящем PostgreSQL', () => {
       expect(rows[0]).toMatchObject({ offer_version: OFFER_VERSION, source: 'registration', category: 'operator', has_user: true });
       expect(rows[0].offer_version).toBe('2026-10-05');
       expect(rows[0].ip).toMatch(/^10\.0\.0\.\d+$/);
+    });
+
+    it('оператор: регистрация ставку не пишет — в карточке умолчания колонок, ставка денег прежняя (#3962)', async () => {
+      const email = 'rate.none.operator@example.com';
+      // На время сцены умолчание колонки другое: пиши регистрация своё 0.15, это было бы видно.
+      await pool.query(`ALTER TABLE partners ALTER COLUMN commission_rate SET DEFAULT 0.2`);
+      try {
+        const res = await POST(req({ ...base, name: 'Тест ставки', email, role: 'operator', roles: ['operator'], offer_accepted: true }));
+        expect(res.status).toBe(201);
+        const { rows: [p] } = await pool.query<{ rate: string; current: string | null }>(
+          `SELECT p.commission_rate::text AS rate, p.commission_current::text AS current
+             FROM partners p JOIN users u ON u.id = p.user_id
+            WHERE u.email = $1 AND p.category = 'operator'`, [email],
+        );
+        expect(Number(p!.rate)).toBe(0.2);
+        // Ставка денег — commission_current, её умолчание 10 (миграция 811); деньги читают только её.
+        expect(Number(p!.current)).toBe(10);
+        const { effectiveCommissionPercent } = await import('@/lib/payments/commission');
+        expect(effectiveCommissionPercent(p!.current)).toBe(10);
+      } finally {
+        await pool.query(`ALTER TABLE partners ALTER COLUMN commission_rate SET DEFAULT 0.15`);
+      }
     });
 
     it('несколько ролей — по строке на каждую карточку-сторону оферты', async () => {
@@ -453,6 +486,131 @@ withPg('регистрация на настоящем PostgreSQL', () => {
 
       const denied = await GET(new NextRequest('http://localhost/api/cron/admin-owners-census'));
       expect(denied.status).toBe(401);
+    });
+  });
+
+  describe('заявка на подключение со страницы /partner: не больше 20 заявок к одной компании', () => {
+    let apply: (req: import('next/server').NextRequest) => Promise<Response>;
+    let applyIp = 0;
+    beforeAll(async () => {
+      ({ POST: apply } = await import('@/app/api/partner-applications/route'));
+    });
+
+    const send = (company: string) => {
+      applyIp += 1;
+      return apply(new NextRequest('http://localhost/api/partner-applications', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': `10.9.${applyIp >> 8}.${applyIp & 255}` },
+        body: JSON.stringify({
+          company, business_type: 'stay', contact_name: 'Тест Заявитель', contact: 'тестовый контакт', pd_consent: true,
+        }),
+      }));
+    };
+
+    /** Компания с уже записанными заявками — как будто их прислали раньше. */
+    async function seeded(company: string, applications: unknown): Promise<void> {
+      await pool.query(
+        `INSERT INTO partner_prospects (name, source, details, status)
+         VALUES ($1, 'Форма /partner', jsonb_build_object('applications', $2::jsonb), 'new')`,
+        [company, JSON.stringify(applications)],
+      );
+    }
+
+    const countOf = async (company: string): Promise<number> => (await pool.query<{ n: number }>(
+      `SELECT jsonb_array_length(details->'applications')::int AS n FROM partner_prospects WHERE LOWER(name) = LOWER($1)`,
+      [company],
+    )).rows[0]!.n;
+
+    it('новая компания — 201, запись с одной заявкой; повтор другим регистром дописывается к ней', async () => {
+      const res = await send('База «Тестовая Новая»');
+      expect(res.status).toBe(201);
+      expect((await send('база «тестовая новая»')).status).toBe(201);
+      expect(await countOf('База «Тестовая Новая»')).toBe(2);
+    });
+
+    it('у компании уже 20 заявок — 409 словами, ничего не дописано и уведомления нет', async () => {
+      const company = 'База «Тестовая Полная»';
+      await seeded(company, Array.from({ length: 20 }, (_, i) => ({ at: `seed-${i}` })));
+      const before = pdAlert.sent.length;
+      const res = await send(company);
+      expect(res.status).toBe(409);
+      const body = await res.json() as { success: boolean; error: string };
+      expect(body.success).toBe(false);
+      expect(body.error).toContain('не сохранена');
+      expect(await countOf(company)).toBe(20);
+      expect(pdAlert.sent.length).toBe(before);
+    });
+
+    it('шесть заявок разом к компании, где их 19, — записана ровно одна: предел держит сервер', async () => {
+      const company = 'База «Тестовая Почти»';
+      await seeded(company, Array.from({ length: 19 }, (_, i) => ({ at: `seed-${i}` })));
+      const statuses = (await Promise.all(Array.from({ length: 6 }, () => send(company)))).map((r) => r.status).sort();
+      expect(statuses).toEqual([201, 409, 409, 409, 409, 409]);
+      expect(await countOf(company)).toBe(20);
+    });
+
+    it('в записи вместо списка заявок что-то другое — заявка дописывается, а не 500', async () => {
+      const company = 'База «Тестовая Старая»';
+      await seeded(company, { note: 'записано руками' });
+      expect((await send(company)).status).toBe(201);
+    });
+  });
+
+  /**
+   * Кабинет оператора без карточки (#3961, пункт 4). Карточку доводит
+   * getOperatorPartnerId — тем же создателем, что смена роли, и только тому,
+   * чья роль в базе сейчас «оператор».
+   */
+  describe('кабинет оператора без карточки', () => {
+    let getOperatorPartnerId: (userId: string) => Promise<string | null>;
+
+    beforeAll(async () => {
+      ({ getOperatorPartnerId } = await import('@/lib/auth/operator-helpers'));
+    });
+
+    async function userWithRole(email: string, role: string): Promise<string> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO users (email, name, password_hash, role) VALUES ($1, 'Кабинет (тест)', 'x', $2) RETURNING id`,
+        [email, role],
+      );
+      return rows[0]!.id;
+    }
+
+    async function cardsOf(userId: string): Promise<Array<{ id: string; category: string; is_verified: boolean }>> {
+      const { rows } = await pool.query<{ id: string; category: string; is_verified: boolean }>(
+        `SELECT id::text, category, is_verified FROM partners WHERE user_id = $1`,
+        [userId],
+      );
+      return rows;
+    }
+
+    it('оператору без карточки заводится одна неодобренная карточка, второй вход берёт её же', async () => {
+      const userId = await userWithRole('cabinet-op@test', 'operator');
+      const first = await getOperatorPartnerId(userId);
+      expect(first).not.toBeNull();
+      const cards = await cardsOf(userId);
+      expect(cards).toEqual([{ id: first, category: 'operator', is_verified: false }]);
+      expect(await getOperatorPartnerId(userId)).toBe(first);
+      expect(await cardsOf(userId)).toHaveLength(1);
+    });
+
+    it('пять входов разом — одна карточка; кто получил ответ, получил её', async () => {
+      const userId = await userWithRole('cabinet-op-burst@test', 'operator');
+      const results = await Promise.all(Array.from({ length: 5 }, () => getOperatorPartnerId(userId)));
+      const cards = await cardsOf(userId);
+      expect(cards).toHaveLength(1);
+      const got = results.filter((r): r is string => r !== null);
+      expect(got.length).toBeGreaterThan(0);
+      expect(new Set(got)).toEqual(new Set([cards[0]!.id]));
+    });
+
+    it('турист с токеном оператора (роль уже сменена) и администратор карточку не получают', async () => {
+      const tourist = await userWithRole('cabinet-tourist@test', 'tourist');
+      const admin = await userWithRole('cabinet-admin@test', 'admin');
+      expect(await getOperatorPartnerId(tourist)).toBeNull();
+      expect(await getOperatorPartnerId(admin)).toBeNull();
+      expect(await cardsOf(tourist)).toEqual([]);
+      expect(await cardsOf(admin)).toEqual([]);
     });
   });
 });

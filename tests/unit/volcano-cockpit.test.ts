@@ -11,7 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { prUrlFromResource } from '@/app/hub/admin/volcano/_VolcanoClient';
+import { fmtTime, prUrlFromResource } from '@/app/hub/admin/volcano/_VolcanoClient';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 const API = read('app/api/admin/volcano/route.ts');
@@ -147,5 +147,47 @@ describe('вход в панель существует', () => {
     // Экран без ссылки в меню — невидимый экран (перепись достижимости 22.08).
     expect(LAYOUT).toMatch(/\/hub\/admin\/volcano/);
     expect(LAYOUT).toMatch(/Работа Volcano OS/);
+  });
+});
+
+
+/** SQL ленты событий: не по текстовому алиасу `id`, а по времени и числовому id. */
+function eventFeedOrderOk(src: string): boolean {
+  const code = src.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  if (/ORDER BY id DESC/.test(code)) return false;
+  return /ORDER BY agent_events\.created_at DESC,\s*agent_events\.id DESC/.test(code);
+}
+
+/** Старый разбор: Date не принимает `+03`, года в подписи нет. */
+function legacyFmtTime(iso: string): string {
+  const d = new Date(iso.replace(' ', 'T'));
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+describe('лента событий: порядок по времени, не по алиасу id::text', () => {
+  it('запрос ленты сортирует по created_at и числовому id таблицы', () => {
+    expect(eventFeedOrderOk(API)).toBe(true);
+  });
+
+  it('мутация: возврат к ORDER BY id DESC по алиасу тест ловит', () => {
+    const reverted = API.replace(
+      /ORDER BY agent_events\.created_at DESC,\s*agent_events\.id DESC/,
+      'ORDER BY id DESC',
+    );
+    expect(eventFeedOrderOk(reverted)).toBe(false);
+  });
+});
+
+describe('fmtTime: смещение +03 и год по Камчатке', () => {
+  const sample = '2026-09-04 03:02:06.890936+03';
+
+  it('строка Postgres с +03 без двоеточия → 04.09.2026, 12:02:06 по Камчатке', () => {
+    expect(fmtTime(sample)).toBe('04.09.2026, 12:02:06');
+  });
+
+  it('мутация: возврат к старому fmtTime тест ловит', () => {
+    expect(legacyFmtTime(sample)).not.toBe('04.09.2026, 12:02:06');
+    expect(legacyFmtTime(sample)).toBe(sample);
   });
 });

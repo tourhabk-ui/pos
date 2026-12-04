@@ -122,6 +122,10 @@ withPg('учёт пути до заявки (#3951)', () => {
     expect(kept).toBeTruthy();
     await pr.markPendingOpened(kept!);
     await pr.markPendingOpened(kept!); // второе открытие той же ссылки — не новое событие
+    // PR-1 разведки PT 02.12: открытую только что отправить нельзя, не открытую — тем более.
+    expect(await pr.claimPendingRequest(kept!)).toEqual({ kind: 'not_ready', reason: 'too_early' });
+    // Отказ ничего не стёр: после паузы та же заявка забирается с аргументами.
+    await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '4 seconds' WHERE sent_at IS NULL AND opened_at IS NOT NULL`);
     const claim = await pr.claimPendingRequest(kept!);
     if (claim.kind !== 'claimed') throw new Error(`черновик не забран: ${claim.kind}`);
     expect(claim.isSelf).toBe(false);
@@ -147,6 +151,57 @@ withPg('учёт пути до заявки (#3951)', () => {
       { step: 'agent_draft_expired', entity_id: 'create_stay_request', source: 'mcp', is_self: true },
     ]);
     expect(JSON.stringify(all)).not.toMatch(/Тест|7999000990|черновик/);
+  });
+
+  it('отправка черновика — только открытого и не раньше PENDING_MIN_OPEN_SECONDS (PR-1 разведки PT 02.12)', async () => {
+    await pool.query('TRUNCATE funnel_events');
+    const pr = await import('@/lib/mcp/pending-request');
+    const draft = { args: { name: 'Тест Агент', phone: '+79990009901' }, draftText: 'черновик', consentPurposes: [], planRevision: null };
+    // Настоящий SQL: NULL opened_at условие не проходит, свежее открытие — тоже.
+    const unopened = await pr.createPendingRequest({ ...draft, tool: 'create_lead', via: 'mcp' });
+    expect(await pr.claimPendingRequest(unopened!)).toEqual({ kind: 'not_ready', reason: 'not_opened' });
+    await pr.markPendingOpened(unopened!);
+    expect(await pr.claimPendingRequest(unopened!)).toEqual({ kind: 'not_ready', reason: 'too_early' });
+    // Отказ ничего не стёр и не отметил отправку.
+    const kept = await pool.query<{ sent_at: Date | null; args: Record<string, unknown> }>(`SELECT sent_at, args FROM mcp_pending_requests WHERE tool = 'create_lead' AND sent_at IS NULL`);
+    expect(kept.rows).toHaveLength(1);
+    expect(kept.rows[0]!.sent_at).toBeNull();
+    expect(kept.rows[0]!.args).toEqual(draft.args);
+    await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '4 seconds' WHERE sent_at IS NULL`);
+    const ok = await pr.claimPendingRequest(unopened!);
+    expect(ok.kind).toBe('claimed');
+    // Забранная один раз — «нет», а не «рано».
+    expect(await pr.claimPendingRequest(unopened!)).toEqual({ kind: 'gone' });
+    // Дверь изменения заявки открытия не требует (opened_at у неё не ставится); чужая дверь — «нет».
+    const chg = await pr.createPendingRequest({ ...draft, tool: pr.PENDING_CHANGE_TOOL, via: 'mcp' });
+    expect(await pr.claimPendingRequest(chg!)).toEqual({ kind: 'gone' });
+    expect((await pr.claimPendingRequest(chg!, 'change')).kind).toBe('claimed');
+    // Колонка журнала из миграции 1537 есть и необязательна.
+    const col = await pool.query<{ is_nullable: string }>(`SELECT is_nullable FROM information_schema.columns WHERE table_name = 'mcp_write_attempts' AND column_name = 'consent_proof'`);
+    expect(col.rows).toEqual([{ is_nullable: 'YES' }]);
+  });
+
+  it('журнал попыток: основание пишется в consent_proof; колонки нет (миграция не выложена или откачена) — запись идёт без неё', async () => {
+    process.env.MCP_HASH_SALT = 'test-salt-funnel-requests';
+    const { checkMcpWrite } = await import('@/lib/mcp/write-guard');
+    await pool.query('TRUNCATE mcp_write_attempts');
+    const call = (phone: string, consentProof?: 'browser' | 'origin') =>
+      checkMcpWrite({ ip: '203.0.113.50', userAgent: 'agent', tool: 'create_lead', phone, consent: true, ...(consentProof ? { consentProof } : {}) });
+    expect((await call('+79990007701', 'browser')).decision).toBe('allow');
+    expect((await call('+79990007702', 'origin')).decision).toBe('allow');
+    expect((await call('+79990007703')).decision).toBe('allow');
+    expect((await pool.query<{ consent_proof: string | null }>('SELECT consent_proof FROM mcp_write_attempts ORDER BY id')).rows.map((r) => r.consent_proof))
+      .toEqual(['browser', 'origin', null]);
+    // Откат миграции 1537 раньше кода: заявка со страницы не получает отказ, попытка записана.
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await pool.query('ALTER TABLE mcp_write_attempts DROP COLUMN IF EXISTS consent_proof');
+    try {
+      expect((await call('+79990007704', 'browser')).decision).toBe('allow');
+      expect((await pool.query('SELECT 1 FROM mcp_write_attempts')).rowCount).toBe(4);
+    } finally {
+      await pool.query('ALTER TABLE mcp_write_attempts ADD COLUMN IF NOT EXISTS consent_proof VARCHAR(16)');
+      errSpy.mockRestore();
+    }
   });
 
   it('сводка суток и воронка окна: виды, свои отдельно, бронь из запроса мест не дважды', async () => {

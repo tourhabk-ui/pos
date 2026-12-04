@@ -691,6 +691,92 @@ withPg('кого накрывает предупреждение', () => {
       expect(await titlesOf(ROUTE_NEARBY_LINK)).not.toContain(t);
     });
 
+    describe('маршрут, привязанный к вулкану поимённо (1538, #4087)', () => {
+      // Случай «Скитур на Мутновский вулкан»: путевой точки у вулкана нет,
+      // опора далеко — до привязки запрет «не приближаться» его не касался.
+      const ROUTE_NAMED = 'd0000000-0000-4000-8000-0000000000b5';
+
+      beforeAll(async () => {
+        await pool.query(
+          `INSERT INTO kamchatka_routes (id, category, title, zone, lat, lng, is_visible)
+           VALUES ($1, 'trekking', 'Скитур на Шивелуч (тест)', 'northern', $2, $3, TRUE)`,
+          [ROUTE_NAMED, FAR_NORTH.lat, FAR_NORTH.lng],
+        );
+        await pool.query(
+          `INSERT INTO route_volcano_links (route_id, volcano_place_id, reason)
+           VALUES ($1, $2, 'вулкан назван в названии маршрута (тест)')`,
+          [ROUTE_NAMED, SHIVELUCH.id],
+        );
+        await pool.query(
+          `INSERT INTO volcano_status (place_ark_id, volcano_name, name_normalized, aviation_color_code)
+           VALUES ($1::uuid, 'Шивелуч (тест)', 'шивелуч-тест-4087', 'orange')
+           ON CONFLICT DO NOTHING`,
+          [SHIVELUCH.ark],
+        );
+      });
+
+      it('запрет подходить к вулкану доходит до маршрута; маршрут без привязки — нет', async () => {
+        const t = 'Вулкан Шивелуч: не приближаться (тест привязанного маршрута)';
+        await insertAlert({
+          type: 'volcanic_eruption', title: t, zones: ['northern'],
+          volcanoName: 'Шивелуч', volcanoArk: SHIVELUCH.ark, volcanoScope: 'named',
+        });
+        expect(await titlesOf(ROUTE_NAMED)).toContain(t);
+        expect(await titlesOf(ROUTE_NEARBY_LINK)).not.toContain(t);
+      });
+
+      it('запрет другого вулкана привязанный маршрут не получает', async () => {
+        const t = 'Вулкан Ключевская сопка: не приближаться (тест привязанного маршрута)';
+        await insertAlert({
+          type: 'volcanic_eruption', title: t, zones: ['northern'],
+          volcanoName: 'Ключевская сопка', volcanoArk: KLYUCHEVSKOY.ark, volcanoScope: 'named',
+        });
+        expect(await titlesOf(ROUTE_NAMED)).not.toContain(t);
+      });
+
+      it('извержение (кольцо) тоже доходит, хотя опора маршрута за 25 км', async () => {
+        const t = 'Извержение вулкана Шивелуч (тест привязанного маршрута)';
+        await insertAlert({
+          type: 'volcanic_eruption', title: t, zones: ['northern'],
+          volcanoName: 'Шивелуч', volcanoArk: SHIVELUCH.ark,
+        });
+        expect(await titlesOf(ROUTE_NAMED)).toContain(t);
+      });
+
+      it('перепись маршрутов, названных по вулкану, выполняется на сервере и видит привязку', async () => {
+        // Вулкан с настоящим именем — у сцены имена мест служебные, а перепись
+        // судит упоминание имени в названии маршрута. Без ark_id: тревоги
+        // сцены его не касаются.
+        const VOLCANO_NAMED = 'place-shiveluch-named-census-test';
+        await pool.query(
+          `INSERT INTO places (id, name, lat, lng, location_type, zone, is_visible)
+           VALUES ($1, 'Вулкан Шивелуч', $2, $3, 'volcano', 'northern', TRUE)`,
+          [VOLCANO_NAMED, SHIVELUCH.lat, SHIVELUCH.lng],
+        );
+        const { runRouteVolcanoCensus } = await import('@/lib/routes/route-volcano-census');
+        const before = await runRouteVolcanoCensus(q);
+        const row = () => before.rows.find((r) => r.route_id === ROUTE_NAMED && r.volcano === 'Вулкан Шивелуч');
+        expect(row(), 'маршрут «Скитур на Шивелуч» не попал в перепись').toBeDefined();
+        expect(row()!.reaches).toBeNull();
+        await pool.query(
+          `INSERT INTO route_volcano_links (route_id, volcano_place_id, reason) VALUES ($1, $2, 'перепись (тест)')`,
+          [ROUTE_NAMED, VOLCANO_NAMED],
+        );
+        const after = await runRouteVolcanoCensus(q);
+        expect(after.rows.find((r) => r.route_id === ROUTE_NAMED && r.volcano === 'Вулкан Шивелуч')?.reaches).toBe('route_link');
+        expect(after.without_path).toBe(before.without_path - 1);
+      });
+
+      it('код вулкана — на коридоре привязанного маршрута, у маршрута без привязки — нет', async () => {
+        const named = await collectRouteSignals(ROUTE_NAMED, { query: q, month: 10 });
+        expect(named.volcanoes, 'коды вулканов не прочитаны').not.toBeNull();
+        expect(named.volcanoes!.map((v) => v.acc)).toContain('orange');
+        const far = await collectRouteSignals(ROUTE_NEARBY_LINK, { query: q, month: 10 });
+        expect(far.volcanoes, 'коды вулканов не прочитаны').not.toBeNull();
+        expect(far.volcanoes!.map((v) => v.acc)).not.toContain('orange');
+      });
+    });
+
     it('извержение (охват по умолчанию) маршрут рядом по-прежнему накрывает кольцом', async () => {
       const t = 'Извержение вулкана Шивелуч — высота 6.0 км (тест маршрута)';
       await insertAlert({

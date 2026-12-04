@@ -1072,3 +1072,12 @@ body {
     font-size: 16px;
   }
 }
+
+
+/* Пока открыт полноэкранный просмотрщик фото: SOS (z-100) и плашка согласия
+   (z-60) иначе лежат поверх галереи (z-50) и закрывают миниатюры и подпись.
+   Класс вешает PhotoLightbox и снимает при закрытии — панель возвращается. */
+body.photo-lightbox-open [data-place-sos],
+body.photo-lightbox-open [data-consent-banner] {
+  display: none !important;
+}

@@ -142,3 +142,36 @@ describe('30.11: снятые туры «Камчатской рыбалки» �
     });
   }
 });
+
+describe('02.12: снятый тур «Погружение в культуру Севера» — постоянный редирект на «Дух Камчатки»', () => {
+  const ru = [
+    '/tours/lagexp-pogruzhenie-v-kulturu-severa',
+    '/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa',
+  ] as const;
+  const zh = [
+    '/zh/tours/lagexp-pogruzhenie-v-kulturu-severa',
+    '/zh/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa',
+  ] as const;
+
+  const general = CONFIG.indexOf("source: '/tours/:slug'");
+
+  it('общее правило /tours/:slug на месте', () => {
+    expect(general).toBeGreaterThan(0);
+  });
+
+  for (const source of ru) {
+    it(`${source} → /catalog/tours/lagexp-dukh-kamchatki выше /tours/:slug`, () => {
+      const rule = new RegExp(`source:\\s*'${esc(source)}',\\s*destination:\\s*'/catalog/tours/lagexp-dukh-kamchatki',\\s*permanent:\\s*true`);
+      expect(CONFIG, `нет правила для ${source}`).toMatch(rule);
+      expect(CONFIG.search(rule)).toBeLessThan(general);
+    });
+  }
+
+  for (const source of zh) {
+    it(`${source} → /zh/tours/lagexp-dukh-kamchatki выше /tours/:slug`, () => {
+      const rule = new RegExp(`source:\\s*'${esc(source)}',\\s*destination:\\s*'/zh/tours/lagexp-dukh-kamchatki',\\s*permanent:\\s*true`);
+      expect(CONFIG, `нет правила для ${source}`).toMatch(rule);
+      expect(CONFIG.search(rule)).toBeLessThan(general);
+    });
+  }
+});

@@ -15,7 +15,7 @@
  *
  * Перепись писателей по коду — tests/unit/booking-single-writer.test.ts.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const clientQueryMock = vi.fn();
@@ -91,9 +91,11 @@ beforeEach(() => {
 
 /* ─── OCTO: холд реселлера ─────────────────────────────────────────────────── */
 
+// Номер опции — строка цифр, как в базе (bigint): «opt-1» настоящий сервер не
+// принял бы, и с 02.12 дверь отвечает на такой «нет опции» до запроса.
 const OCTO_BOOKING = {
   tourId: '7',
-  optionId: 'opt-1',
+  optionId: '11',
   availabilityId: 'avail-2026-08-01',
   bookingDate: '2026-08-01',
   adultCount: 2,
@@ -110,7 +112,7 @@ function octoDb(tour: { multi_day_count: number | null; max_participants: number
     if (s.includes('FROM operator_tours')) {
       return Promise.resolve({ rows: [{ id: '7', base_price: 5000, title: 'Тур', duration_hours: null, ...tour }] });
     }
-    if (s.includes('FROM tour_options')) return Promise.resolve({ rows: [{ id: 'opt-1', price_adult: 5000, price_child: 3500 }] });
+    if (s.includes('FROM tour_options')) return Promise.resolve({ rows: [{ id: '11', price_adult: 5000, price_child: 3500 }] });
     if (s.includes('generate_series')) return Promise.resolve({ rows: days });
     if (s.includes('INSERT INTO operator_bookings')) {
       return Promise.resolve({ rows: [{ id: 501, octo_uuid: 'uuid-1', booking_status: 'new', created_at: '2026-07-07' }] });
@@ -121,6 +123,14 @@ function octoDb(tour: { multi_day_count: number | null; max_participants: number
 }
 
 describe('OCTO: холд реселлера пишет общей вставкой и проверяется общим гейтом', () => {
+  // Даты сцен записаны литералами (август 2026), а дверь с 02.12 не ставит
+  // холд на прошедший день: «сегодня» здесь — 1 июля 2026.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-07-01T00:00:00Z'));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('трёхдневный тур: гейт спрошен про три дня, во вставке end_date и duration_days', async () => {
     octoDb({ multi_day_count: 3, max_participants: 10 }, ['2026-08-01', '2026-08-02', '2026-08-03'].map(free));
 
@@ -132,7 +142,7 @@ describe('OCTO: холд реселлера пишет общей вставко
     expect(vi.mocked(readTourDays)).toHaveBeenCalledWith(expect.anything(), '7', '2026-08-01', '2026-08-03');
     expect(vi.mocked(insertBookingRow)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(insertBookingRow).mock.calls[0]![1]).toMatchObject({
-      booking_status: 'new', created_via: 'api', octo_api_key_id: 'key-1', option_id: 'opt-1',
+      booking_status: 'new', created_via: 'api', octo_api_key_id: 'key-1', option_id: '11',
     });
 
     const calls = clientQueryMock.mock.calls;

@@ -217,7 +217,17 @@ const nextConfig = {
   // tests/unit/pdfkit-standalone-fonts.test.ts сверяет список с полем
   // "imports" установленного pdfkit — обновят пакет, сменится путь, и он
   // покраснеет до деплоя, а не на телефоне.
+  // typescript — парсер сторожа правок агента (lib/agents/execution/code-change-content.ts,
+  // T-117 PR-4c). Пакет в devDependencies, а нужен исполнителю на проде: явно
+  // внешний (не в бандл) и явно в трассировке маршрутов, которые зовут
+  // исполнитель, — иначе сторож откажет на любую правку агента. В образ — один
+  // файл lib/typescript.js (~9 МБ) и package.json. Сторож
+  // tests/unit/code-change-ast-guard.test.ts держит обе строки.
+  serverExternalPackages: ['typescript'],
+
   outputFileTracingIncludes: {
+    '/api/cron/kernel-worker': ['./node_modules/typescript/lib/typescript.js', './node_modules/typescript/package.json'],
+    '/api/admin/execute-all': ['./node_modules/typescript/lib/typescript.js', './node_modules/typescript/package.json'],
     '/api/**': [
       './node_modules/pdfkit/js/data/**',
       './node_modules/pdfkit/js/standard-fonts/**',
@@ -412,6 +422,16 @@ const nextConfig = {
       { source: '/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
       { source: '/zh/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
       { source: '/zh/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      // 02.12: «Погружение в культуру Севера» (Лагуна) снято с витрины —
+      // у оператора тур в архиве (1535). Живой 1:1 — «Дух Камчатки»: та же
+      // программа (корякское стойбище, песни и танцы, костюмы, яранга,
+      // питомник ездовых собак) и та же краткая подпись. Точные правила —
+      // выше общего /tours/:slug. Китайский адрес — на живую /zh/tours/…
+      // той же карточки, не через /zh/catalog/tours (там 404 даже у живых).
+      { source: '/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/catalog/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/catalog/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/zh/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/zh/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/zh/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/zh/tours/lagexp-dukh-kamchatki', permanent: true },
       // ЧПУ туров (30.09): /tours/{адрес или число} — короткая форма карточки.
       { source: '/tours/:slug',        destination: '/catalog/tours/:slug',            permanent: true },
       // Страниц отдельных сторонних приложений больше нет (07.11, миграция 1396):

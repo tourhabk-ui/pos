@@ -336,7 +336,8 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     if (imageBase64 && imageMimeType && safeRole === 'tourist') {
       try {
         const { describeKuzmichPhoto } = await import('@/lib/kuzmich/photo-vision');
-        visionDescription = await describeKuzmichPhoto(imageBase64, imageMimeType);
+        // Суточный потолок распознавания считается на аккаунт, у гостя — на адрес.
+        visionDescription = await describeKuzmichPhoto(imageBase64, imageMimeType, userId ? `user:${userId}` : `ip:${ip}`);
       } catch (err) {
         // Ответ без фото лучше, чем никакой; но отказ виден в логе.
         console.error('[ai/chat] фото не разобрано', err instanceof Error ? err.message : err);

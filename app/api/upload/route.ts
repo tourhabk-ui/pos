@@ -12,6 +12,13 @@ import { preparePhoto, photoRefusal, uploadBodyTooLarge, UPLOAD_PHOTO_MAX_BYTES,
 export const dynamic = 'force-dynamic';
 
 const MAX_SIZE = UPLOAD_PHOTO_MAX_BYTES;
+/**
+ * Файлов в одном запросе. Страница фото жилья шлёт по одному
+ * (_PhotosClient: тело запроса держится в пределе одного снимка). До 02.12
+ * предела не было: в одно тело умещались сотни мелких файлов, и сервер
+ * разбирал и пережимал каждый раньше, чем суточная квота успевала отказать.
+ */
+export const UPLOAD_FILES_PER_REQUEST = 10;
 
 /**
  * POST /api/upload - Загрузка изображений (фото объектов жилья).
@@ -67,6 +74,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: false,
       error: 'Файлы не найдены'
+    } as ApiResponse<null>, { status: 400 });
+  }
+
+  // Число файлов — до чтения хоть одного: разбор снимка дороже отказа.
+  if (files.length > UPLOAD_FILES_PER_REQUEST) {
+    return NextResponse.json({
+      success: false,
+      error: `В одном запросе — не больше ${UPLOAD_FILES_PER_REQUEST} файлов, пришло ${files.length}. Загрузите их частями.`
     } as ApiResponse<null>, { status: 400 });
   }
 

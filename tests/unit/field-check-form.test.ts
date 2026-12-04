@@ -124,9 +124,14 @@ describe('PWA и фотографии', () => {
   });
 
   it('снимок принимается отдельно и с потолком размера', () => {
-    expect(photo).toContain('MAX_BYTES');
-    expect(photo).toContain('INSERT INTO route_field_check_photos');
-    expect(photo).not.toMatch(/UPDATE kamchatka_routes|UPDATE places/);
+    // С 02.12 потолок и запись снимка — в lib/field/evidence-photo (общий с
+    // наблюдениями); вызовом роута их судит
+    // tests/unit/evidence-photo-limits.test.ts.
+    const shared = readFileSync(join(process.cwd(), 'lib/field/evidence-photo.ts'), 'utf-8');
+    expect(photo).toContain('readEvidenceImage(');
+    expect(shared).toContain('EVIDENCE_PHOTO_MAX_BYTES');
+    expect(shared).toContain('INSERT INTO route_field_check_photos');
+    expect(photo + shared).not.toMatch(/UPDATE kamchatka_routes|UPDATE places/);
   });
 
   // «Запись удаляется только после успеха» и «упавшее фото не теряется,

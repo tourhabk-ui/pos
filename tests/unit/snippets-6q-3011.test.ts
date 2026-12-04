@@ -62,7 +62,7 @@ describe('/places/dolina-gejzerov: не «гейзер», а долина', () =
 
 describe('/fish: запрос первым, «царь лососей» в конце', () => {
   it('description начинается с «Рыбалка на Камчатке», H1 прежний', () => {
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке: какая рыба и когда идёт/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке: какая рыба водится и когда идёт/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча \(king salmon\)\.$/);
     expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');
   });

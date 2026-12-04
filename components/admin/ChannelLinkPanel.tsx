@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Loader2, Send } from 'lucide-react';
 import { LeadDeliveryLine, type LeadDeliveryView } from '@/components/admin/LeadDeliveryLine';
+import { ADMIN_CHANNEL_LINK_BUTTON } from '@/lib/partners/channel-howto';
 
 interface Status {
   max: boolean;
@@ -119,7 +120,7 @@ export default function ChannelLinkPanel({ partnerId, initialBound, lastDelivery
           disabled={state.kind === 'loading'}
           className="ds-btn ds-btn-secondary text-xs px-2 py-1"
         >
-          {state.kind === 'loading' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Ссылка для подключения'}
+          {state.kind === 'loading' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : ADMIN_CHANNEL_LINK_BUTTON}
         </button>
       </div>
       {lastDelivery !== undefined && <LeadDeliveryLine delivery={lastDelivery} />}

@@ -11,6 +11,7 @@ import { EmergencyAction } from '@/components/shared/EmergencyAction';
 export default function PlaceSOS() {
   return (
     <div
+      data-place-sos
       className="fixed bottom-0 left-0 right-0 z-[100] flex items-center justify-between gap-2 px-4"
       style={{
         background: 'var(--bg-card)',

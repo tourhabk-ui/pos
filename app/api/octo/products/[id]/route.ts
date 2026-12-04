@@ -26,7 +26,8 @@ export async function GET(
   }
 
   const { id } = await params;
-  const product = await getProductById(id);
+  // Ключ, выданный под оператора, видит по номеру только его туры — как в списке.
+  const product = await getProductById(id, authResult.operatorId);
   if (!product) {
     const response = NextResponse.json(
       { error: 'NOT_FOUND', errorMessage: 'Product not found' },

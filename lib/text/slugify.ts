@@ -54,3 +54,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
 }
+
+/**
+ * Номер строки в базе (тур, опция): bigint, строкой цифр без ведущих нулей.
+ * «007» база прочла бы как 7, и один тур получил бы два написания; а не
+ * число база не прочла бы вовсе — отказ 22P02 уходил человеку сырым текстом.
+ */
+export function isRowId(value: string): boolean {
+  return /^[1-9]\d{0,17}$/.test(value);
+}

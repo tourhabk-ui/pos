@@ -29,11 +29,12 @@ describe('заголовки под запросы GSC 18–19.11 (Сыщик 21
   });
 
   it('/fish: title под видовые запросы ≤ 60 с брендом, описание про рыбалку ≤ 160', () => {
-    // 02.12: title смещён к «рыбы Камчатки» и чавыче (GSC 18.11–01.12).
     expect(FISH_PAGE_TITLE).toBe('Рыбы Камчатки: виды, царь лососей — чавыча');
     expect((FISH_PAGE_TITLE + BRAND).length).toBeLessThanOrEqual(60);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/какая рыба водится/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
   });
 

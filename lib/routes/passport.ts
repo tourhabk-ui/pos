@@ -30,6 +30,12 @@ import type { LatLng } from '@/lib/routes/track-fidelity';
  */
 export type PassportGrade = 'surveyed' | 'sketch' | 'unknown' | 'points_only' | 'none';
 
+/** Все рода данных — списком. Запись по типу: новый род без строки здесь не соберётся. */
+const GRADE_REGISTRY: Record<PassportGrade, true> = {
+  surveyed: true, sketch: true, unknown: true, points_only: true, none: true,
+};
+export const PASSPORT_GRADES = Object.keys(GRADE_REGISTRY) as PassportGrade[];
+
 export interface RoutePassport {
   grade: PassportGrade;
   /** Записанный источник линии (external/osm/gpx/…) или null. */

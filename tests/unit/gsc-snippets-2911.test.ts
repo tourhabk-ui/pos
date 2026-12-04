@@ -11,7 +11,7 @@ import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
 describe('разница во времени: title с +9 и ответ «полдень → 21:00»', () => {
   const l = landingBySlug('raznica-vo-vremeni-kamchatka-moskva');
   it('title и description в лимите, факты со страницы, H1 прежний', () => {
-    expect(l.title).toBe('Разница во времени Камчатка — Москва: +9 часов');
+    expect(l.title).toBe('Разница с Камчаткой — 9 часов впереди Москвы');
     expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(l.description).toBe(
       'Камчатка на 9 часов впереди Москвы (МСК+9, UTC+12) круглый год, перевода часов нет. Когда в Москве полдень, на Камчатке 21:00. С Владивостоком разница 2 часа.',

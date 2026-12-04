@@ -126,6 +126,15 @@ export function notifyOwnerPartnerSites(text: string): Promise<TgSendOutcome> {
 }
 
 /**
+ * Утренняя сводка ядра (lib/agents/kernel-digest.ts) — владельцу в личку.
+ * Текст собран и экранирован там же; здесь только доставка с исходом: отметку
+ * «отправлено» крон вправе записать только при `ok: true`.
+ */
+export function notifyOwnerKernelDigest(text: string): Promise<TgSendOutcome> {
+  return sendAdminMessage('kernel-digest', text);
+}
+
+/**
  * Тикет эскалирован — срочное уведомление в @tourhab_bot.
  */
 export function notifyAdminEscalated(ticket: SupportTicket, reason: string): void {

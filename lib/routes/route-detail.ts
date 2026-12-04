@@ -10,7 +10,13 @@
  * `explain` (объяснение вердикта моделью, только по просьбе человека) и
  * `countView` (счётчик просмотров — только запрос из браузера, не рендер для
  * поисковика). Отказ базы бросается: «не смог» решает вызывающий (§4.0).
+ *
+ * Предложения со свободными датами, оперативные ограничения точек и статус
+ * утверждённого маршрута парка (открыт/закрыт) читаются на каждый запрос.
+ * Точки пути, отзывы, условия пропуска (permit) и запасные снимки —
+ * статичные дополнения, кэш 10 минут (см. loadRouteStaticExtras).
  */
+import { cacheDateText, cacheStaticExtras } from '@/lib/cache/static-extras';
 import { query } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
 import { extractTrackpoints, decimateTrackWithScale } from '@/lib/routes/track';
@@ -79,6 +85,238 @@ export interface RouteDetailOptions {
   explain: boolean;
   /** Засчитать просмотр. Серверный рендер его не засчитывает: туда ходят и поисковики. */
   countView: boolean;
+}
+
+
+/** Срок кэша статичных дополнений карточки маршрута, секунды. */
+export const ROUTE_STATIC_EXTRAS_REVALIDATE_SECONDS = 600;
+
+const ROUTE_WAYPOINTS_SQL = `
+    SELECT rw.position, rw.is_start, rw.is_end, rw.notes,
+            to_jsonb(rw)->>'link_kind' AS link_kind,
+       p.ark_id AS place_id, p.slug AS place_slug, p.name AS place_name, p.location_type,
+       p.lat AS place_lat, p.lng AS place_lng, p.coord_source,
+       sp.altitude_m, sp.hazard_types, sp.profile_source
+     FROM route_waypoints rw
+     JOIN places p ON p.id = rw.place_id
+     LEFT JOIN location_safety_profile sp ON sp.agent_route_id = p.ark_id
+     WHERE rw.route_id = $1
+       AND p.is_visible = TRUE
+       AND p.merged_into_id IS NULL
+     ORDER BY rw.position`;
+
+const ROUTE_REVIEWS_SQL = `
+    SELECT rv.id, rv.rating, rv.comment, rv.created_at,
+       u.name AS author_full_name, rv.author_name AS author_own_name
+     FROM reviews rv
+     LEFT JOIN users u ON u.id = rv.user_id
+     WHERE rv.tour_id::text = $1
+     ORDER BY rv.created_at DESC
+     LIMIT 5`;
+
+/** Туры маршрута и ближайшие свободные даты — без кэша. */
+async function loadRouteOffers(id: string): Promise<unknown[]> {
+    const offersResult = await query(
+      `SELECT
+         v.tour_id,
+         v.tour_name,
+         v.tour_short_desc,
+         v.tour_price_base,
+         v.price_old,
+         v.price_unit,
+         v.tour_duration_hours,
+         v.duration_type,
+         v.multi_day_count,
+         v.tour_difficulty,
+         v.max_group_size,
+         v.min_group_size,
+         v.tour_rating,
+         v.tour_review_count,
+         v.included,
+         v.season_start,
+         v.season_end,
+         v.operator_id,
+         v.operator_name,
+         v.operator_slug,
+         v.operator_rating,
+         v.operator_review_count,
+         v.operator_verified,
+         v.tour_image,
+         v.operator_hero_image,
+         p.is_public AS operator_public,
+         -- Признака группы во вьюхе нет (1342): читается из самого тура.
+         ot.group_size_unlimited,
+         -- Адрес тура в разметке цены маршрута (lib/seo/route-offers):
+         -- по номеру карточка тура переадресует на slug.
+         ot.slug AS tour_slug,
+         -- «В любой день сезона» — тоже из тура: вторая ступень правила 1в.
+         ${anyDayOpenSql('ot')} AS any_day_open
+       FROM ${routeMarketplaceSql('v')}
+       -- Открыта ли карточка оператора — из partners, а не «по построению»
+       -- WHERE вьюхи: ссылке на его страницу (13.10) нужен источник.
+       JOIN partners p ON p.id = v.operator_id
+       JOIN operator_tours ot ON ot.id = v.tour_id
+       -- Туры маршрута — по обоим его номерам (lib/routes/route-tour-price):
+       -- до 18.11 только по kamchatka_routes.id, и маршрут, чей номер карточки
+       -- (ark_id) с ним расходится, терял туры, привязанные по номеру карточки.
+       -- То же правило считает цену маршрута в каталоге.
+       WHERE ${routeToursKeySql('v', '$1')}`,
+      [id]
+    );
+
+    const nearest = await loadNearestFreeDates(offersResult.rows.map(o => String(o.tour_id)));
+    const nearestOf = (offerId: unknown): string | null =>
+      nearest.state === 'ok' ? nearest.byId.get(String(offerId)) ?? null : null;
+    const seatsOf = (offerId: unknown): number | null =>
+      nearest.state === 'ok' ? nearest.seatsById.get(String(offerId)) ?? null : null;
+    const ordered = orderOffersBy(
+      offersResult.rows,
+      o => ({
+        id: String(o.tour_id),
+        nearestFreeDate: nearestOf(o.tour_id),
+        anyDayOpen: typeof o.any_day_open === 'boolean' ? o.any_day_open : null,
+      }),
+      { day: offerOrderDay() },
+    );
+
+    return ordered.map(o => ({
+      tourId:           Number(o.tour_id),
+      tourSlug:         (o.tour_slug as string | null) ?? null,
+      tourName:         o.tour_name as string,
+      shortDesc:        (o.tour_short_desc as string | null) ?? null,
+      priceBase:        o.tour_price_base != null ? Number(o.tour_price_base) : null,
+      priceOld:         o.price_old != null ? Number(o.price_old) : null,
+      priceUnit:        (o.price_unit as string | null) ?? null,
+      // Цена тура — base_price, как на его карточке (§11). effective_price
+      // вьюхи — COALESCE(price_old, base_price), а price_old — зачёркнутая
+      // старая цена: показывать её действующей нельзя (18.11).
+      durationHours:    o.tour_duration_hours != null ? Number(o.tour_duration_hours) : null,
+      durationType:     (o.duration_type as string | null) ?? null,
+      multiDayCount:    o.multi_day_count != null ? Number(o.multi_day_count) : null,
+      difficulty:       (o.tour_difficulty as string | null) ?? null,
+      maxGroupSize:     o.max_group_size != null ? Number(o.max_group_size) : null,
+      minGroupSize:     o.min_group_size != null ? Number(o.min_group_size) : null,
+      groupSizeUnlimited: o.group_size_unlimited === true,
+      rating:           o.tour_rating != null ? Number(o.tour_rating) : null,
+      reviewCount:      o.tour_review_count != null ? Number(o.tour_review_count) : null,
+      included:         (o.included as unknown[]) ?? [],
+      seasonStart:      (o.season_start as string | null) ?? null,
+      seasonEnd:        (o.season_end as string | null) ?? null,
+      operator: {
+        id:           o.operator_id as string,
+        name:         o.operator_name as string,
+        slug:         (o.operator_slug as string | null) ?? null,
+        isPublic:     (o.operator_public as boolean | null) ?? null,
+        rating:       o.operator_rating != null ? Number(o.operator_rating) : null,
+        reviewCount:  o.operator_review_count != null ? Number(o.operator_review_count) : null,
+        verified:     o.operator_verified as boolean,
+      },
+      tourImage:        (o.tour_image as string | null) ?? null,
+      operatorHeroImage: (o.operator_hero_image as string | null) ?? null,
+      nextDeparture:    nearestOf(o.tour_id),
+      nextSlots:        seatsOf(o.tour_id),
+      datesState:       nearest.state,
+    }));
+}
+
+type RouteOperationalRow = {
+  place_id: unknown;
+  place_name: unknown;
+  is_open: unknown;
+  alert_message: unknown;
+  active_alerts: unknown;
+  alert_severity: unknown;
+};
+
+/** Живой статус точек — без кэша: устаревшая тревога хуже лишнего запроса. */
+async function loadRouteOperational(routeDbId: string, id: string): Promise<{
+  operationalResult: { rows: RouteOperationalRow[] };
+  operationalUnavailable: boolean;
+}> {
+  let operationalUnavailable = false;
+  const operationalResult = await query<RouteOperationalRow>(
+    `SELECT p.name AS place_name, p.ark_id AS place_id,
+            rs.is_open, rs.alert_message, rs.active_alerts, rs.alert_severity
+     FROM route_waypoints rw
+     JOIN places p ON p.id = rw.place_id
+     JOIN location_real_time_status rs ON rs.agent_route_id = p.ark_id
+     WHERE rw.route_id = $1
+       AND p.is_visible = TRUE
+       AND p.merged_into_id IS NULL
+       AND (
+         (rs.alert_message IS NOT NULL AND (rs.alert_expires_at IS NULL OR rs.alert_expires_at > ${UTC_WALL_NOW_SQL}))
+         OR rs.is_open = FALSE
+         OR COALESCE(array_length(rs.active_alerts, 1), 0) > 0
+       )
+     ORDER BY rw.position`,
+    [routeDbId]
+  ).catch((err: unknown) => {
+    logQueryFailure('operational_alerts', err, id);
+    operationalUnavailable = true;
+    return { rows: [] as RouteOperationalRow[] };
+  });
+  return { operationalResult, operationalUnavailable };
+}
+
+export async function loadRouteStaticExtrasUncached(
+  routeDbId: string,
+  id: string,
+  ownPhotos: boolean,
+  title: string | null,
+  parkName: string | null,
+  reviewKey: string,
+) {
+  const [permitRaw, waypointsResult, reviewsResult] = await Promise.all([
+    routePermitCaseFor({ title, park_name: parkName }),
+    query(ROUTE_WAYPOINTS_SQL, [routeDbId]).catch((err: unknown) => {
+      logQueryFailure('waypoints_failure', err, id);
+      throw err;
+    }),
+    query(ROUTE_REVIEWS_SQL, [reviewKey]).catch((err: unknown) => {
+      logQueryFailure('reviews', err, id);
+      return { rows: [] };
+    }),
+  ]);
+  const permitCase = permitCardCase(permitRaw);
+  const feedSlugList = ownPhotos ? [] : [...await loadFeedAuthorSlugs()];
+  const waypointPhotos: WaypointPhotos | null = ownPhotos ? null : await query(WAYPOINT_PHOTOS_SQL, [routeDbId])
+    .then(res => toWaypointPhotos(res.rows as Array<{ url: unknown; author: unknown; place_name: unknown }>, { feedSlugs: feedSlugList }))
+    .catch((err: unknown) => { logQueryFailure('waypoint_photos', err, id); return null; });
+  const tourPhotos: RouteTourPhoto[] = ownPhotos || (waypointPhotos?.urls.length ?? 0) > 0 ? [] : await query(ROUTE_TOUR_PHOTOS_SQL, [routeDbId])
+    .then(res => toRouteTourPhotos(res.rows as unknown as TourPhotoRow[], { feedSlugs: feedSlugList }))
+    .catch((err: unknown) => { logQueryFailure('route_tour_photos', err, id); return []; });
+  // В кэш — только rows и уже сокращённое публичное имя автора. Полное
+  // users.name и Set слагов ленты сюда не попадают.
+  return {
+    permitCase,
+    waypoints: waypointsResult.rows,
+    waypointPhotos,
+    tourPhotos,
+    reviews: reviewsResult.rows.map((rv) => ({
+      id: String(rv.id),
+      rating: rv.rating != null ? Number(rv.rating) : null,
+      comment: (rv.comment as string | null) ?? null,
+      authorName: publicReviewerName(
+        (rv.author_own_name as string | null) ?? (rv.author_full_name as string | null),
+      ),
+      createdAt: cacheDateText(rv.created_at),
+    })),
+  };
+}
+
+export function loadRouteStaticExtras(
+  routeDbId: string,
+  id: string,
+  ownPhotos: boolean,
+  title: string | null,
+  parkName: string | null,
+  reviewKey: string,
+) {
+  return cacheStaticExtras(
+    loadRouteStaticExtrasUncached,
+    ['route-static-extras-v3'],
+    ROUTE_STATIC_EXTRAS_REVALIDATE_SECONDS,
+  )(routeDbId, id, ownPhotos, title, parkName, reviewKey);
 }
 
 export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
@@ -162,276 +400,34 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
   // а route_waypoints / operator_tours / view_count живут на kr.id.
   const routeDbId = (r.kr_id as string | null) ?? id;
 
-  // Условия посещения территории. Справочник парков спрашивается, только когда
-  // правило не отвечает по названию, а территория у маршрута записана. Отказ
-  // базы — случай `unread` (в лог пишет loadParkLookup): карточку он не роняет
-  // и за «условий нет» не выдаётся (§4.0).
-  const permitCase = permitCardCase(await routePermitCaseFor({
-    title: r.title as string | null,
-    park_name: r.park_name as string | null,
-  }));
-
-  // Утверждённый маршрут парка (20.11, lib/parks/approved-routes): есть в
-  // списке парка — что и когда разрешено; парк из трёх, а в списке не нашли —
-  // так и сказано; отказ чтения — null, карточка молчит.
-  const approvedRoute = await approvedRouteCaseFor(
-    routeDbId,
-    (r.park_slug as string | null) ?? null,
-    (r.park_display_name as string | null) ?? null,
-  );
-
-  // Increment view count (fire-and-forget)
+  // Счётчик — не в кэше. Дальше живые ветки параллельно со статикой:
+  // туры со свободными датами, живой статус точек, статус утверждённого
+  // маршрута парка (открыт/закрыт) — каждый запрос; точки пути, отзывы,
+  // условия пропуска и снимки — кэш 10 минут.
   if (opts.countView) {
     pool.query('UPDATE kamchatka_routes SET view_count = view_count + 1 WHERE id = $1', [routeDbId]).catch(() => {});
   }
 
-  // Загружаем предложения операторов из operator_tours (через v_route_marketplace).
-  //
-  // Порядок — правило 1в (слово владельца 29.10), а не `marketplace_score`
-  // вьюхи: тот складывал рейтинг тура с КОМИССИЕЙ платформы, то есть
-  // оператор с меньшей ставкой стоял выше — место в списке продавалось.
-  // Вьюха — не наш SQL, поэтому ближайшая свободная дата читается отдельным
-  // батчем (lib/tours/nearest-free-date) и порядок задаётся в TypeScript.
-  // Отказ батча — в лог, туры идут жребием дня (§4.0): «не смог» не роняет
-  // карточку и не выдаётся за «дат нет» — у оффера `datesState: 'failed'`, и
-  // карточка пишет «даты не загрузились».
-  //
-  // Дата и места на экране — из ТОГО ЖЕ батча, что и порядок (ревью 29.10).
-  // Вьюха считает «сегодня» по CURRENT_DATE, а занятость — по booked_slots,
-  // который растёт только при оплате: дата на карточке расходилась с
-  // подписью «по ближайшему выезду» и с кнопкой «Дата».
-  let offers: unknown[] = [];
-  {
-    const offersResult = await query(
-      `SELECT
-         v.tour_id,
-         v.tour_name,
-         v.tour_short_desc,
-         v.tour_price_base,
-         v.price_old,
-         v.price_unit,
-         v.tour_duration_hours,
-         v.duration_type,
-         v.multi_day_count,
-         v.tour_difficulty,
-         v.max_group_size,
-         v.min_group_size,
-         v.tour_rating,
-         v.tour_review_count,
-         v.included,
-         v.season_start,
-         v.season_end,
-         v.operator_id,
-         v.operator_name,
-         v.operator_slug,
-         v.operator_rating,
-         v.operator_review_count,
-         v.operator_verified,
-         v.tour_image,
-         v.operator_hero_image,
-         p.is_public AS operator_public,
-         -- Признака группы во вьюхе нет (1342): читается из самого тура.
-         ot.group_size_unlimited,
-         -- Адрес тура в разметке цены маршрута (lib/seo/route-offers):
-         -- по номеру карточка тура переадресует на slug.
-         ot.slug AS tour_slug,
-         -- «В любой день сезона» — тоже из тура: вторая ступень правила 1в.
-         ${anyDayOpenSql('ot')} AS any_day_open
-       FROM ${routeMarketplaceSql('v')}
-       -- Открыта ли карточка оператора — из partners, а не «по построению»
-       -- WHERE вьюхи: ссылке на его страницу (13.10) нужен источник.
-       JOIN partners p ON p.id = v.operator_id
-       JOIN operator_tours ot ON ot.id = v.tour_id
-       -- Туры маршрута — по обоим его номерам (lib/routes/route-tour-price):
-       -- до 18.11 только по kamchatka_routes.id, и маршрут, чей номер карточки
-       -- (ark_id) с ним расходится, терял туры, привязанные по номеру карточки.
-       -- То же правило считает цену маршрута в каталоге.
-       WHERE ${routeToursKeySql('v', '$1')}`,
-      [id]
-    );
-
-    const nearest = await loadNearestFreeDates(offersResult.rows.map(o => String(o.tour_id)));
-    const nearestOf = (id: unknown): string | null =>
-      nearest.state === 'ok' ? nearest.byId.get(String(id)) ?? null : null;
-    const seatsOf = (id: unknown): number | null =>
-      nearest.state === 'ok' ? nearest.seatsById.get(String(id)) ?? null : null;
-    const ordered = orderOffersBy(
-      offersResult.rows,
-      o => ({
-        id: String(o.tour_id),
-        nearestFreeDate: nearestOf(o.tour_id),
-        anyDayOpen: typeof o.any_day_open === 'boolean' ? o.any_day_open : null,
-      }),
-      { day: offerOrderDay() },
-    );
-
-    offers = ordered.map(o => ({
-      tourId:           Number(o.tour_id),
-      tourSlug:         (o.tour_slug as string | null) ?? null,
-      tourName:         o.tour_name as string,
-      shortDesc:        (o.tour_short_desc as string | null) ?? null,
-      priceBase:        o.tour_price_base != null ? Number(o.tour_price_base) : null,
-      priceOld:         o.price_old != null ? Number(o.price_old) : null,
-      priceUnit:        (o.price_unit as string | null) ?? null,
-      // Цена тура — base_price, как на его карточке (§11). effective_price
-      // вьюхи — COALESCE(price_old, base_price), а price_old — зачёркнутая
-      // старая цена: показывать её действующей нельзя (18.11).
-      durationHours:    o.tour_duration_hours != null ? Number(o.tour_duration_hours) : null,
-      durationType:     (o.duration_type as string | null) ?? null,
-      multiDayCount:    o.multi_day_count != null ? Number(o.multi_day_count) : null,
-      difficulty:       (o.tour_difficulty as string | null) ?? null,
-      maxGroupSize:     o.max_group_size != null ? Number(o.max_group_size) : null,
-      minGroupSize:     o.min_group_size != null ? Number(o.min_group_size) : null,
-      groupSizeUnlimited: o.group_size_unlimited === true,
-      rating:           o.tour_rating != null ? Number(o.tour_rating) : null,
-      reviewCount:      o.tour_review_count != null ? Number(o.tour_review_count) : null,
-      included:         (o.included as unknown[]) ?? [],
-      seasonStart:      (o.season_start as string | null) ?? null,
-      seasonEnd:        (o.season_end as string | null) ?? null,
-      operator: {
-        id:           o.operator_id as string,
-        name:         o.operator_name as string,
-        slug:         (o.operator_slug as string | null) ?? null,
-        isPublic:     (o.operator_public as boolean | null) ?? null,
-        rating:       o.operator_rating != null ? Number(o.operator_rating) : null,
-        reviewCount:  o.operator_review_count != null ? Number(o.operator_review_count) : null,
-        verified:     o.operator_verified as boolean,
-      },
-      tourImage:        (o.tour_image as string | null) ?? null,
-      operatorHeroImage: (o.operator_hero_image as string | null) ?? null,
-      nextDeparture:    nearestOf(o.tour_id),
-      nextSlots:        seatsOf(o.tour_id),
-      datesState:       nearest.state,
-    }));
-  }
-
-  // Waypoints
-  /** Живой статус точек мог не прочитаться — тишина тогда не значит «спокойно». */
-  let operationalUnavailable = false;
-
-  /**
-   * Точки маршрута — его хребет, и их отказ НЕ переживается.
-   *
-   * Прежде здесь стоял `.catch(() => ({ rows: [] }))`, и упавший запрос
-   * отдавался как маршрут с нулём точек: карточка открывалась, линии не
-   * было, кнопка вела дальше. Отдать 200 с пустым хребтом — это соврать
-   * о маршруте, а на этой платформе по такому ответу человек идёт в поле.
-   * Пусть лучше карточка честно не откроется.
-   */
-  const waypointsResult = await query(
-    // link_kind читается через to_jsonb, а не напрямую.
-    //
-    // 18.08 карточка маршрута перестала открываться НА ПРОДЕ: код с
-    // `rw.link_kind` уехал раньше миграции 874, а та не применилась, и
-    // запрос падал с «column rw.link_kind does not exist». Экран честно
-    // отказывался открываться без хребта — то есть строгая проверка
-    // сработала правильно, но сломал её я, отправив чтение колонки, которой
-    // ещё нет.
-    //
-    // Урок ровно тот, что записан в плане гейтом Ф0: код, читающий новую
-    // колонку, обязан переживать её отсутствие. `to_jsonb` вернёт NULL, и
-    // связь честно станет `unknown` — прежним поведением.
-    `SELECT rw.position, rw.is_start, rw.is_end, rw.notes,
-            to_jsonb(rw)->>'link_kind' AS link_kind,
-       p.ark_id AS place_id, p.slug AS place_slug, p.name AS place_name, p.location_type,
-       p.lat AS place_lat, p.lng AS place_lng, p.coord_source,
-       sp.altitude_m, sp.hazard_types, sp.profile_source
-     FROM route_waypoints rw
-     JOIN places p ON p.id = rw.place_id
-     LEFT JOIN location_safety_profile sp ON sp.agent_route_id = p.ark_id
-     WHERE rw.route_id = $1
-       AND p.is_visible = TRUE
-       AND p.merged_into_id IS NULL
-     ORDER BY rw.position`,
-    [routeDbId]
-  ).catch((err: unknown) => {
-    /**
-     * Отказ помечается СВОИМ именем и бросается дальше.
-     *
-     * Без этого он попадал бы в общий `route_detail` внешнего catch, и
-     * массовая недоступность страниц маршрутов была бы неотличима от
-     * любой другой ошибки карточки. Строгость правильная (лучше не
-     * открыть, чем открыть без хребта), но она обязана быть НАБЛЮДАЕМОЙ:
-     * иначе тихо превратится в мор страниц, который никто не связал с
-     * этим решением.
-     *
-     * Имя `waypoints_failure` стабильно — по нему строится счётчик.
-     */
-    logQueryFailure('waypoints_failure', err, id);
-    throw err;
-  });
-
-  // Своих кадров нет — кадры точек пути (§10, 04.10: «Вулкан Козельский»
-  // открывался компасом при трёх снимках места). Отказ не роняет карточку,
-  // но и не глушится: в лог с именем части, на экране — честная заглушка.
   const ownPhotos = (Array.isArray(payload.photos) && payload.photos.length > 0) || Boolean(r.has_real_image);
-  const feedSlugs = ownPhotos ? new Set<string>() : await loadFeedAuthorSlugs();
-  const waypointPhotos: WaypointPhotos | null = ownPhotos ? null : await query(WAYPOINT_PHOTOS_SQL, [routeDbId])
-    .then(res => toWaypointPhotos(res.rows as Array<{ url: unknown; author: unknown; place_name: unknown }>, { feedSlugs }))
-    .catch((err: unknown) => { logQueryFailure('waypoint_photos', err, id); return null; });
-
-  // Ни своих кадров, ни кадров точек пути — снимки туров, записанных на
-  // маршрут или на его точку пути, с подписью автора (21.11, lib/routes/
-  // tour-photos): только под действующим согласием партнёра и с автором.
-  const tourPhotos: RouteTourPhoto[] = ownPhotos || (waypointPhotos?.urls.length ?? 0) > 0 ? [] : await query(ROUTE_TOUR_PHOTOS_SQL, [routeDbId])
-    .then(res => toRouteTourPhotos(res.rows as unknown as TourPhotoRow[], { feedSlugs }))
-    .catch((err: unknown) => { logQueryFailure('route_tour_photos', err, id); return []; });
-
-  // Оперативные ограничения точек маршрута: точечные сообщения
-  // (alert_message из PATCH /api/admin/places/[id]/status и миграций),
-  // закрытия (is_open=false) и зонные алерты (active_alerts из
-  // safety-ingest). hazards — статичный перечень опасностей, а это —
-  // живой статус «прямо сейчас».
-  const operationalResult = await query(
-    `SELECT p.name AS place_name, p.ark_id AS place_id,
-            rs.is_open, rs.alert_message, rs.active_alerts, rs.alert_severity
-     FROM route_waypoints rw
-     JOIN places p ON p.id = rw.place_id
-     JOIN location_real_time_status rs ON rs.agent_route_id = p.ark_id
-     WHERE rw.route_id = $1
-       AND p.is_visible = TRUE
-       AND p.merged_into_id IS NULL
-       AND (
-         (rs.alert_message IS NOT NULL AND (rs.alert_expires_at IS NULL OR rs.alert_expires_at > ${UTC_WALL_NOW_SQL}))
-         OR rs.is_open = FALSE
-         OR COALESCE(array_length(rs.active_alerts, 1), 0) > 0
-       )
-     ORDER BY rw.position`,
-    [routeDbId]
-  ).catch((err: unknown) => {
-    /**
-     * Оперативные ограничения падать вместе со страницей не должны —
-     * маршрут без живого статуса всё ещё полезен. Но и подменять отказ
-     * тишиной нельзя: пустой список читается как «ограничений нет», то
-     * есть как разрешение идти. Это запрещено платформой отдельно
-     * (§0.3: «нет данных» ≠ «спокойно»).
-     *
-     * Поэтому отказ помечается флагом, и карточка обязана сказать
-     * «статус недоступен» вместо молчаливого спокойствия.
-     */
-    logQueryFailure('operational_alerts', err, id);
-    operationalUnavailable = true;
-    return { rows: [] };
-  });
-
-  // Отзывы о маршруте — запрос перенесён из /api/routes/detail/[id]
-  // (карточка B, объединена с этой). Привязка через legacy ark_id.
-  const reviewsResult = await query(
-    `SELECT rv.id, rv.rating, rv.comment, rv.created_at,
-       u.name AS author_full_name, rv.author_name AS author_own_name
-     FROM reviews rv
-     LEFT JOIN users u ON u.id = rv.user_id
-     WHERE rv.tour_id::text = $1
-     ORDER BY rv.created_at DESC
-     LIMIT 5`,
-    [(r.kr_ark_id as string | null) ?? id]
-  ).catch((err: unknown) => {
-    // Отзывы — единственный из трёх запросов, чей отказ можно пережить:
-    // пустой список отзывов не лжёт о маршруте и не влияет на решение идти.
-    // Но и он больше не молчит: без записи в лог поломка живёт незамеченной.
-    logQueryFailure('reviews', err, id);
-    return { rows: [] };
-  });
+  const [offers, operational, extras, approvedRoute] = await Promise.all([
+    loadRouteOffers(id),
+    loadRouteOperational(routeDbId, id),
+    loadRouteStaticExtras(
+      routeDbId,
+      id,
+      ownPhotos,
+      (r.title as string | null) ?? null,
+      (r.park_name as string | null) ?? null,
+      (r.kr_ark_id as string | null) ?? id,
+    ),
+    approvedRouteCaseFor(
+      routeDbId,
+      (r.park_slug as string | null) ?? null,
+      (r.park_display_name as string | null) ?? null,
+    ),
+  ]);
+  const { operationalResult, operationalUnavailable } = operational;
+  const { permitCase, waypoints: waypointRows, waypointPhotos, tourPhotos, reviews } = extras;
 
   /**
    * Линия маршрута — считается ОДИН раз: её просят и черта, и вычисленные
@@ -450,7 +446,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
    * Тип на строке стоит затем, чтобы третьего раза не было: теперь чужое
    * имя колонки не компилируется.
    */
-  const wpRowsWithCoords = (waypointsResult.rows as unknown as WaypointRow[]).filter(hasCoords);
+  const wpRowsWithCoords = (waypointRows as unknown as WaypointRow[]).filter(hasCoords);
   const wpLinkKinds = wpRowsWithCoords.map(w => asLinkKind(w.link_kind ?? null));
 
   /**
@@ -527,7 +523,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
     derivedStages = deriveStages({
       track,
       places: (nearby.rows as Array<{ id: string; slug: string | null; name: string; lat: number; lng: number; locationType: string | null }>),
-      establishedPlaceIds: waypointsResult.rows.map(w => String(w.place_id)),
+      establishedPlaceIds: waypointRows.map(w => String(w.place_id)),
     });
   }
 
@@ -610,7 +606,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
           geometrySource: ((r.geometry as { source?: string } | null)?.source ?? null),
           // Точки ПУТИ, а не все связи: паспорт говорит о линии и о том,
           // чем её поверяют, а «рядом» её не поверяет ничем (миграция 874).
-          waypointsCount: waypointsResult.rows.filter(
+          waypointsCount: waypointRows.filter(
             w => isPathPoint(asLinkKind(w.link_kind as string | null)),
           ).length,
           routeVersion: r.route_version != null ? Number(r.route_version) : null,
@@ -710,20 +706,9 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
           points: relief.points,
         };
       })(),
-      reviews: reviewsResult.rows.map(rv => ({
-        id:         String(rv.id),
-        rating:     rv.rating != null ? Number(rv.rating) : null,
-        comment:    (rv.comment as string | null) ?? null,
-        // Полное имя аккаунта на публичную страницу не уходит: имя
-        // сокращается тем же правилом, что у отзывов о жилье
-        // (lib/reviews/public-name.ts). Было `COALESCE(u.name, 'Турист')`.
-        authorName: publicReviewerName(
-          (rv.author_own_name as string | null) ?? (rv.author_full_name as string | null),
-        ),
-        createdAt:  rv.created_at as string,
-      })),
+      reviews,
       createdAt:   r.created_at as string,
-      waypoints: waypointsResult.rows.map(w => ({
+      waypoints: waypointRows.map(w => ({
         position:     Number(w.position),
         isStart:      w.is_start as boolean,
         isEnd:        w.is_end as boolean,

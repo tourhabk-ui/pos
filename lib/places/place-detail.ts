@@ -6,8 +6,13 @@
  * robots.txt — поисковик видел «Нет подключения» и ни одного H1 у 379 мест.
  * Теперь те же данные отдаёт и роут, и серверная страница (initialData),
  * источник один.
+ *
+ * Реалтайм, вулканный статус и туры со свободными датами читаются на каждый
+ * запрос. Рядом, отзывы, маршруты через место и запасные снимки туров —
+ * статичные дополнения, кэш 10 минут (см. loadPlaceStaticExtras).
  */
 
+import { cacheDateText, cacheStaticExtras } from '@/lib/cache/static-extras';
 import { query } from '@/lib/database';
 import { chronicleForPlace } from '@/lib/chronicle/articles';
 import { PLACE_ROUTES_SQL, toPlaceRouteRow, type PlaceRouteLineFields, type PlaceRouteRow } from '@/lib/places/place-routes';
@@ -28,10 +33,83 @@ import { descriptionVoice } from '@/lib/places/description-voice';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
 import { loadPlaceTourPhotos } from '@/lib/places/tour-photos';
 import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
+import { attributionWithFeed, rightsWithFeed } from '@/lib/places/photo-feed-links';
 import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import type { PlacePhotoAttribution, PlacePhotoRights, PlaceTour } from '@/components/places/types';
 import { publicSourceUrl, stripSourceAttribution } from '@/lib/text/source-attribution';
+
+
+/** Срок кэша статичных дополнений карточки места, секунды. */
+export const PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS = 600;
+
+const REVIEWS_SQL = `
+      SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.author_name
+       FROM reviews rv
+       WHERE rv.place_id = $1
+       ORDER BY rv.created_at DESC
+       LIMIT 10`;
+
+const REVIEWS_SUMMARY_SQL = `
+      SELECT count(*)::int AS total, round(avg(rv.rating)::numeric, 1)::float8 AS avg
+         FROM reviews rv
+        WHERE rv.place_id = $1`;
+
+/**
+ * Рядом, отзывы, маршруты и запасные снимки — без реалтайма, без вулканного
+ * статуса и без свободных дат туров. Отказ БД бросает, чтобы unstable_cache
+ * не запомнил ошибку как значение (как в lib/stats/platform-counts).
+ */
+export async function loadPlaceStaticExtrasUncached(
+  placePk: string,
+  arkId: string,
+  lat: number,
+  lng: number,
+  hasOwnPhoto: boolean,
+) {
+  const [nearbyResult, reviewsResult, reviewsSummaryResult, routesResult] = await Promise.all([
+    query(NEARBY_PLACES_SQL, [lat, lng, arkId]),
+    query(REVIEWS_SQL, [arkId]),
+    query(REVIEWS_SUMMARY_SQL, [arkId]),
+    query(PLACE_ROUTES_SQL, [placePk]),
+  ]);
+  const feedSlugList = [...await loadFeedAuthorSlugs()];
+  const tourShots = hasOwnPhoto ? [] : await loadPlaceTourPhotos(placePk, { feedSlugs: feedSlugList });
+  const summaryRow = reviewsSummaryResult.rows[0] as { total?: unknown; avg?: unknown } | undefined;
+  // В кэш — только JSON-безопасное: rows, массив слагов, уже сокращённые
+  // имена авторов. Set для ленты собирается снаружи, после кэша.
+  return {
+    nearby: nearbyResult.rows,
+    reviews: reviewsResult.rows.map((rv) => ({
+      id: rv.id,
+      rating: rv.rating,
+      comment: rv.comment,
+      authorName: publicReviewerName(rv.author_name as string | null),
+      createdAt: cacheDateText(rv.created_at),
+    })),
+    reviewsSummary: {
+      total: Number(summaryRow?.total ?? reviewsResult.rows.length),
+      avg: summaryRow?.avg != null ? Number(summaryRow.avg) : null,
+    },
+    routes: routesResult.rows,
+    feedSlugList,
+    tourShots,
+  };
+}
+
+export function loadPlaceStaticExtras(
+  placePk: string,
+  arkId: string,
+  lat: number,
+  lng: number,
+  hasOwnPhoto: boolean,
+) {
+  return cacheStaticExtras(
+    loadPlaceStaticExtrasUncached,
+    ['place-static-extras-v3'],
+    PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS,
+  )(placePk, arkId, lat, lng, hasOwnPhoto);
+}
 
 export interface PlaceDetailResult {
   status: number;
@@ -247,59 +325,21 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
 
     const r = result.rows[0];
 
-    // Рядом: ближайшие по настоящему расстоянию (lib/places/nearby).
-    const nearbyResult = await query(NEARBY_PLACES_SQL, [r.lat, r.lng, r.ark_id]);
-
-    // Reviews for this place
-    const reviewsResult = await query(
-      // rv.author_name: форма отзыва места пишет имя в эту колонку
-      // (миграция 165) БЕЗ user_id — прежний COALESCE только по users.name
-      // показывал «Турист» у каждого отзыва, живое имя не выводилось никогда.
-      // Имя аккаунта (users.name) не выбирается вовсе: карточка публичная, и
-      // запасной u.name отдавал полное имя пользователя (аудит 15.10, Д4-3).
-      // На экран имя идёт сокращённым — publicReviewerName ниже.
-      `SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.author_name
-       FROM reviews rv
-       WHERE rv.place_id = $1
-       ORDER BY rv.created_at DESC
-       LIMIT 10`,
-      [r.ark_id]
-    );
-    // Сводка — по ВСЕМ отзывам места, а не по показанным десяти: средняя и
-    // число считались по последним десяти, и место с тридцатью отзывами
-    // писало «4.3 · 10» (15.10, §0).
-    const reviewsSummaryResult = await query(
-      `SELECT count(*)::int AS total, round(avg(rv.rating)::numeric, 1)::float8 AS avg
-         FROM reviews rv
-        WHERE rv.place_id = $1`,
-      [r.ark_id]
-    );
-
-    // Маршруты через это место. К одному месту их может быть несколько —
-    // вершина стоит на нескольких тропах (Авачинский: восхождение дневное,
-    // ночное, через перевал), поэтому список, а не одна ссылка.
-    //
-    // Фильтр живости обязателен: скрытые паутины (867, 868) и слитые дубли
-    // (869) уходят с витрины маршрутов, но сюда попадали по-прежнему —
-    // турист видел на карточке места ссылку на «маршрут» в 397 км,
-    // которого в каталоге уже нет.
-    //
-    // Порядок — по содержательности, а не по rw.position: position это
-    // номер ТОЧКИ ВНУТРИ маршрута, и сортировать им список разных
-    // маршрутов бессмысленно (одно и то же место бывает первым в одном
-    // и седьмым в другом).
-    // id — в пространстве VIEW (COALESCE(ark_id, id)), slug — для ссылки:
-    // голый kr.id у маршрута с заполненным ark_id карточка /routes/[id] не
-    // находит (404), а UUID при живом slug стоил обходчику лишнего 308
-    // (аудит SEO 29.09, вечер; тот же дефект чинили в /api/trending).
-    // Отбор — общий с Кузьмичом (lib/places/place-routes): одна копия фильтра.
-    const routesResult = await query(PLACE_ROUTES_SQL, [r.place_pk]);
-
-    // Туры сюда — все предложения к месту, в порядке правила 1в (слово
-    // владельца 29.10): lib/places/place-tours. Загрузчик сам ловит отказ и
-    // отвечает «не смог» (§4.0) — сбой туров не роняет карточку места в 500,
-    // а становится строкой «туры не загрузились» в её блоке.
-    const toursResult = await loadPlaceTours(String(r.place_pk));
+    // Туры со свободными датами — на каждый запрос, параллельно со
+    // статичными дополнениями (те в кэше на 10 минут). Загрузчик туров сам
+    // ловит отказ и отвечает «не смог» (§4.0): сбой не роняет карточку в 500.
+    const [toursResult, extras] = await Promise.all([
+      loadPlaceTours(String(r.place_pk)),
+      loadPlaceStaticExtras(
+        String(r.place_pk),
+        String(r.ark_id),
+        Number(r.lat),
+        Number(r.lng),
+        !hasNoOwnPhoto(r),
+      ),
+    ]);
+    const { nearby, reviews, reviewsSummary, routes, tourShots, feedSlugList } = extras;
+    const feedSlugs = new Set(feedSlugList);
 
     // Шаблон 070/0645 выдумал опасности, лимит, сложность и рельеф по
     // location_type. Доказанный шаблон не произносится как факт — правило одно
@@ -318,11 +358,9 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     const hazardTypes = templated.hazardTypes;
     const requiredGear = Array.isArray(r.required_gear) ? (r.required_gear as string[]) : [];
 
-    // Своего фото у места нет ни одного — снимки туров с записанной связью
+    // Своего фото у места нет ни одного — снимки туров уже в extras
     // (21.11, lib/places/tour-photos): подпись автора со ссылкой на партнёра.
-    const tourShots = hasNoOwnPhoto(r)
-      ? await loadPlaceTourPhotos(String(r.place_pk), { feedSlugs: await loadFeedAuthorSlugs() })
-      : [];
+    const photoCredits = { ...photoCreditsOf(r), ...tourPhotoCreditsOf(tourShots) };
 
     return { status: 200, body: {
       success: true,
@@ -436,9 +474,9 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         // записаны. Для фото, взятого у правообладателя (владелец 14.09:
         // «возьму фотки у вулканологов»), это прямое нарушение условий:
         // лицензия почти всегда требует видимого указания автора.
-        photoAttribution: photoAttributionOf(r),
-        photoCredits: { ...photoCreditsOf(r), ...tourPhotoCreditsOf(tourShots) },
-        photoRights: { ...photoRightsOf(r), ...tourPhotoRightsOf(tourShots) },
+        photoAttribution: attributionWithFeed(photoAttributionOf(r), feedSlugs),
+        photoCredits,
+        photoRights: rightsWithFeed(photoCredits, { ...photoRightsOf(r), ...tourPhotoRightsOf(tourShots) }, feedSlugs),
         bestSeason: r.best_season as string | null,
         seasonalNotes: r.seasonal_notes as Record<string, string> | null,
         accessInfo: r.access_info as string | null,
@@ -536,7 +574,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           outsideKraiSources: isOutsideKraiSources(r.zone as string | null),
         } : null,
 
-        routes: routesResult.rows.map(raw => {
+        routes: routes.map(raw => {
           // Сырые поля линии — только судье подъезда; наружу не уходят (#3487).
           const rt = toPlaceRouteRow(raw as unknown as PlaceRouteRow & PlaceRouteLineFields);
           return {
@@ -563,19 +601,10 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         toursState: toursResult.state,
         toursDay: toursResult.state === 'failed' ? offerOrderDay() : toursResult.day,
 
-        reviewsSummary: {
-          total: Number(reviewsSummaryResult.rows[0]?.total ?? reviewsResult.rows.length),
-          avg: reviewsSummaryResult.rows[0]?.avg != null ? Number(reviewsSummaryResult.rows[0].avg) : null,
-        },
-        reviews: reviewsResult.rows.map(rv => ({
-          id: rv.id as string,
-          rating: Number(rv.rating),
-          comment: rv.comment as string | null,
-          authorName: publicReviewerName(rv.author_name as string | null),
-          createdAt: rv.created_at as string,
-        })),
+        reviewsSummary,
+        reviews,
 
-        nearby: nearbyResult.rows.map(n => ({
+        nearby: nearby.map(n => ({
           id: n.id as string,
           slug: (n.slug as string | null) ?? null,
           name: n.name as string,

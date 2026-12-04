@@ -22,9 +22,8 @@ export const dynamic = 'force-dynamic';
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
 export const metadata: Metadata = {
-  // GSC 18.11–01.12: видовые запросы («рыба камчатки», «какая рыба водится»)
-  // дают больше показов, чем «рыбалка на Камчатке». Description по-прежнему
-  // про рыбалку, виды и царя лососей — чавычу. Цен в мета нет.
+  // GSC 18.11–02.12: видовые запросы («рыба камчатки», «какая рыба водится на камчатке»)
+  // дают больше показов, чем «рыбалка на Камчатке». H1 не меняется.
   title: FISH_PAGE_TITLE,
   description: FISH_PAGE_DESCRIPTION,
   keywords: [

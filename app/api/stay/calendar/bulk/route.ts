@@ -3,6 +3,7 @@ import { pool } from '@/lib/db-pool';
 import { requireAccommodationAccess } from '@/lib/auth/stay-helpers';
 import { logStayFailure } from '@/lib/stay/db-failure';
 import { z } from 'zod';
+import { isRealDate } from '@/lib/analytics/kamchatka-day';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,8 +18,10 @@ export const dynamic = 'force-dynamic';
 const BulkRateSchema = z.object({
   accommodationId: z.string().uuid('accommodationId обязателен'),
   roomId:          z.string().uuid().nullish(),
-  startDate:       z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'startDate: формат YYYY-MM-DD'),
-  endDate:         z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'endDate: формат YYYY-MM-DD'),
+  // Форма даты и настоящий день: «2026-02-31» форму проходит, а база его не
+  // читает — отказ уходил сбоем 500 (проверка пишущих маршрутов 02.12).
+  startDate:       z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата начала: формат ГГГГ-ММ-ДД').refine(isRealDate, 'Дата начала: такого дня нет в календаре'),
+  endDate:         z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата конца: формат ГГГГ-ММ-ДД').refine(isRealDate, 'Дата конца: такого дня нет в календаре'),
   /** Дни недели по EXTRACT(DOW): 0=воскресенье … 6=суббота; пусто — все дни */
   weekdays:        z.array(z.number().int().min(0).max(6)).max(7).optional(),
   priceOverride:   z.number().min(0).nullish(),
@@ -45,7 +48,7 @@ export async function POST(request: NextRequest) {
   const { accommodationId, roomId, startDate, endDate, weekdays, priceOverride, availableRooms, isBlocked, blockReason } = parsed.data;
 
   if (endDate < startDate) {
-    return NextResponse.json({ success: false, error: 'endDate раньше startDate' }, { status: 400 });
+    return NextResponse.json({ success: false, error: 'Дата конца раньше даты начала' }, { status: 400 });
   }
   const rangeDays = (new Date(`${endDate}T00:00:00Z`).getTime() - new Date(`${startDate}T00:00:00Z`).getTime()) / 86_400_000 + 1;
   if (rangeDays > MAX_RANGE_DAYS) {

@@ -171,6 +171,13 @@ export interface WriteGuardInput {
    * В журнал не попадает — только отпечаток.
    */
   subject?: string | null;
+  /**
+   * Чем подтверждено, что заявку отправил человек на странице (lib/mcp/pending-request,
+   * ConsentProof): `browser` или `origin`; null — заявка не со страницы
+   * подтверждения (прямой вызов, чат Кузьмича). Пишется в журнал попыток, чтобы
+   * слабое основание было видно сторожу, а не выглядело доказательством.
+   */
+  consentProof?: 'browser' | 'origin' | null;
 }
 
 export interface Counts {
@@ -297,12 +304,7 @@ export async function checkMcpWrite(input: WriteGuardInput): Promise<WriteDecisi
     // Пишется ВСЯКИЙ исход, включая отказ, и пишется в той же транзакции,
     // что и счёт: иначе поток отказов не занимает слот и обходит лимит
     // повторением того, что уже отвергли.
-    const inserted = await client.query<{ id: string }>(
-      `INSERT INTO mcp_write_attempts (client_key, tool, phone_hash, outcome, subject_hash)
-       VALUES ($1::char(64), $2::varchar(64), $3::char(64), $4::varchar(16), $5::char(64))
-       RETURNING id::text AS id`,
-      [clientKey, input.tool, phoneHash, verdict.outcome, subjectHash],
-    );
+    const inserted = await insertAttempt(client, [clientKey, input.tool, phoneHash, verdict.outcome, subjectHash], input.consentProof ?? null);
     await client.query('COMMIT');
     await sweepOld();
     const burst = burstToReport(counts, verdict.outcome);
@@ -323,6 +325,47 @@ export async function checkMcpWrite(input: WriteGuardInput): Promise<WriteDecisi
     };
   } finally {
     client?.release();
+  }
+}
+
+/**
+ * Запись попытки в журнал — внутри транзакции проверки.
+ *
+ * Заявка со страницы подтверждения несёт `consent_proof` (миграция 1537). Код
+ * и миграция выкладываются не одним мгновением: если колонки ещё нет (или её
+ * уже откатили), INSERT с ней падает 42703, а падение здесь — решение
+ * 'unknown', то есть отказ ВСЕМ заявкам. Поэтому запись с колонкой идёт под
+ * SAVEPOINT: на 42703 откат к нему и тот же INSERT без колонки (транзакция,
+ * счёт и замок целы). Любая другая ошибка уходит наверх, как раньше. Заявка
+ * без основания (прямой вызов, чат) колонки не трогает вовсе.
+ */
+async function insertAttempt(
+  client: PoolClient,
+  base: [string, string, string | null, string, string | null],
+  proof: 'browser' | 'origin' | null,
+): Promise<{ rows: Array<{ id: string }> }> {
+  const plain = () => client.query<{ id: string }>(
+    `INSERT INTO mcp_write_attempts (client_key, tool, phone_hash, outcome, subject_hash)
+     VALUES ($1::char(64), $2::varchar(64), $3::char(64), $4::varchar(16), $5::char(64))
+     RETURNING id::text AS id`,
+    base,
+  );
+  if (proof === null) return plain();
+  await client.query('SAVEPOINT attempt_proof');
+  try {
+    const out = await client.query<{ id: string }>(
+      `INSERT INTO mcp_write_attempts (client_key, tool, phone_hash, outcome, subject_hash, consent_proof)
+       VALUES ($1::char(64), $2::varchar(64), $3::char(64), $4::varchar(16), $5::char(64), $6::varchar(16))
+       RETURNING id::text AS id`,
+      [...base, proof],
+    );
+    await client.query('RELEASE SAVEPOINT attempt_proof');
+    return out;
+  } catch (err) {
+    if ((err as { code?: string }).code !== '42703') throw err;
+    console.error('[mcp-write-guard] колонки consent_proof нет — попытка записана без неё (миграция 1537 не применена?)');
+    await client.query('ROLLBACK TO SAVEPOINT attempt_proof');
+    return plain();
   }
 }
 

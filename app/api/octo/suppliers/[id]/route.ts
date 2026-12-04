@@ -26,7 +26,8 @@ export async function GET(
   }
 
   const { id } = await params;
-  const supplier = await getSupplierById(id);
+  // Ключ, выданный под оператора, видит по номеру только свою компанию — как в списке.
+  const supplier = await getSupplierById(id, authResult.operatorId);
   if (!supplier) {
     const response = NextResponse.json(
       { error: 'NOT_FOUND', errorMessage: 'Supplier not found' },

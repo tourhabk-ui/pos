@@ -24,7 +24,7 @@ const routeCard = readFileSync(join(ROOT, 'lib/routes/route-detail.ts'), 'utf-8'
 
 describe('карточка места — блок «Маршруты»', () => {
   it('карточка берёт отбор из общего модуля, своей копии SQL нет', () => {
-    expect(placeDetail).toContain('query(PLACE_ROUTES_SQL, [r.place_pk])');
+    expect(placeDetail).toContain('query(PLACE_ROUTES_SQL, [placePk])');
     expect(placeDetail).not.toContain('FROM route_waypoints rw\n       JOIN kamchatka_routes kr ON kr.id = rw.route_id\n       WHERE rw.place_id = $1');
   });
 

@@ -11,6 +11,11 @@
  * - номера страниц ссылками — все, пока их не больше `ALL_PAGES_MAX`, иначе
  *   окно вокруг текущей с первой и последней;
  * - у чистой пагинации свой canonical; с фильтром или поиском — на раздел.
+ *
+ * С 02.12 список /routes с фильтрами и ?page= закрыт от индекса
+ * (`routesListIndexing`: noindex,follow, canonical на раздел). Ссылки
+ * пагинации и фильтры на странице работают как раньше. Правило
+ * `catalogCanonical` для /places не менялось.
  */
 
 /** До скольких страниц показываем номера всех: каталог сейчас 16–17 страниц. */
@@ -47,4 +52,30 @@ export function parsePage(raw: string): number {
 export function catalogCanonical(site: string, base: string, page: number, hasFilters: boolean): string {
   if (hasFilters || page <= 1) return `${site}${base}`;
   return `${site}${base}?page=${page}`;
+}
+
+/**
+ * Индексация списка /routes (GSC 18.11–01.12: запрос «лучшие маршруты к
+ * вулканам» дробился между /routes, ?page=2 и фильтрами).
+ *
+ * Голый /routes остаётся index,follow. Любой фильтр, вкладка ?kind=place
+ * или параметр ?page= — noindex,follow и canonical на раздел (/routes или
+ * /places). Follow оставляем, чтобы ссылки на карточки маршрутов не
+ * выпадали из обхода (забота аудита 01.10). Canonical на раздел — потому
+ * что одних каноникалов на фильтрах в GSC не хватило: варианты всё равно
+ * попадали в выдачу.
+ *
+ * /places этой функцией не пользуется и сохраняет прежние canonical
+ * страниц пагинации.
+ */
+export function routesListIndexing(
+  site: string,
+  opts: { page: number; hasPageParam?: boolean; hasFilters: boolean; isPlacesTab: boolean },
+): { canonical: string; robots: { index: boolean; follow: boolean } } {
+  const section = opts.isPlacesTab ? '/places' : '/routes';
+  const variant = opts.hasFilters || opts.isPlacesTab || opts.hasPageParam === true || opts.page > 1;
+  return {
+    canonical: `${site}${section}`,
+    robots: { index: !variant, follow: true },
+  };
 }

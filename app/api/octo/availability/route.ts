@@ -45,7 +45,9 @@ export async function POST(request: NextRequest) {
   }
 
   const { productId, optionId, localDateStart, localDateEnd } = parsed.data;
-  const result = await checkAvailability(productId, optionId, localDateStart, localDateEnd);
+  // Наличие — только по туру, открытому на витрине и своему для ключа (тот
+  // же отбор, что у холда). Чужой или снятый тур — пустой ответ.
+  const result = await checkAvailability(productId, optionId, localDateStart, localDateEnd, authResult.operatorId);
 
   if (result.mode === 'empty') {
     const response = NextResponse.json([]);
@@ -72,13 +74,9 @@ export async function POST(request: NextRequest) {
     return applyOctoRateLimitHeaders(response, authResult);
   }
 
-  // FREESALE — generate daily entries for the date range
-  const dates: string[] = [];
-  const start = new Date(localDateStart);
-  const end   = new Date(localDateEnd);
-  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-    dates.push(d.toISOString().slice(0, 10));
-  }
+  // FREESALE — дни считает сервис: от сегодняшнего и в окне сезона, не весь
+  // запрошенный диапазон подряд (lib/octo/availability-input).
+  const dates = result.days;
 
   const basePrice = Number(result.basePrice ?? 0);
   const dynPrices: Record<string, { finalPrice: number }> = await bulkDynamicPrices(productId, dates, 1, basePrice).catch(() => ({}));

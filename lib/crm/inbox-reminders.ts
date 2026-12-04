@@ -34,6 +34,7 @@ import type { SourceKind } from '@/lib/crm/contacts';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
 import { cabinetPayload } from '@/lib/chat-cabinet/payload';
 import { STAY_ANSWER_HINT, stayAnswerButtons } from '@/lib/stay/owner-answer';
+import { INBOX_REMIND_AFTER_MINUTES } from '@/lib/crm/reminder-schedule';
 
 interface Queryable {
   query: typeof pool.query;
@@ -44,8 +45,8 @@ export const INBOX_REMIND_KINDS = [
 ] as const;
 export type InboxRemindKind = (typeof INBOX_REMIND_KINDS)[number];
 
-/** Через сколько минут ожидания напоминаем. */
-export const INBOX_REMIND_AFTER_MINUTES = 120;
+/** Через сколько минут ожидания напоминаем — в lib/crm/reminder-schedule: его же называет справка оператора (#3960). */
+export { INBOX_REMIND_AFTER_MINUTES };
 /** Старше — дверь Watchdog (24 ч для жилья, проката, мест; 48 ч для тура). */
 export const INBOX_REMIND_WINDOW_HOURS = 24;
 export const INBOX_SHOWN_PER_MESSAGE = 10;

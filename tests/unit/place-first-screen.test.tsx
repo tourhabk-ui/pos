@@ -93,7 +93,14 @@ describe('вводный абзац на первом экране', () => {
     const descriptionAt = CLIENT.indexOf('<PlaceDescription', actionBarAt);
     expect(ownRouteAt).toBeGreaterThan(actionBarAt);
     expect(descriptionAt).toBeGreaterThan(ownRouteAt);
-    expect(CLIENT).toMatch(/order-1[^"]*lg:col-start-1[^"]*"[\s\S]{0,80}<PlaceDescription/);
+    expect(CLIENT).toMatch(/order-1[^"]*lg:col-start-1/);
+    expect(CLIENT).toMatch(/PlaceShortChips/);
+    expect(CLIENT).toMatch(/PlaceNowLine/);
+    const shortAt = CLIENT.indexOf('PlaceShortChips', actionBarAt);
+    const nowAt = CLIENT.indexOf('PlaceNowLine', actionBarAt);
+    expect(shortAt).toBeGreaterThan(actionBarAt);
+    expect(nowAt).toBeGreaterThan(shortAt);
+    expect(descriptionAt).toBeGreaterThan(nowAt);
     expect(CLIENT).toMatch(/aside className="order-2/);
     expect((CLIENT.match(/<PlaceDescription/g) ?? []).length, 'описание не должно дублироваться').toBe(1);
   });
@@ -101,7 +108,9 @@ describe('вводный абзац на первом экране', () => {
 
 describe('запреты', () => {
   it('без стекла и blur', () => {
-    for (const src of [BAR, DESC, CLIENT]) {
+    const short = read('components/places/PlaceShortChips.tsx');
+    const now = read('components/places/PlaceNowLine.tsx');
+    for (const src of [BAR, DESC, CLIENT, short, now]) {
       expect(src).not.toMatch(/backdrop-blur|backdrop-filter/);
     }
   });

@@ -21,10 +21,11 @@
  *   со страницы (запись в истории на время просмотра).
  */
 import Image from 'next/image';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { isImeKeyEvent } from '@/lib/ui/ime';
+import { PHOTO_LIGHTBOX_OPEN_CLASS } from '@/lib/ui/photo-lightbox-open';
 
 /** Сдвиг пальца, после которого свайп листает, а не случайно дрогнул. */
 const SWIPE_PX = 50;
@@ -101,18 +102,26 @@ export function PhotoLightbox({ images, alt, startIdx, onClose, captions, counte
     };
   }, [closeOnBack]);
 
+  // Галерея выше SOS (z-100) и плашки согласия (z-60). Класс на body скрывает
+  // их, пока окно открыто, и снимается при закрытии — панель возвращается.
+  useLayoutEffect(() => {
+    document.body.classList.add(PHOTO_LIGHTBOX_OPEN_CLASS);
+    return () => { document.body.classList.remove(PHOTO_LIGHTBOX_OPEN_CLASS); };
+  }, []);
+
   return (
     <div
       ref={rootRef}
-      className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center"
+      className="fixed inset-0 z-[200] bg-black/95 flex items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-label={`${alt}: фото ${idx + 1} из ${images.length}`}
       onClick={onClose}
     >
       <button
+        type="button"
         onClick={onClose}
-        className="absolute top-4 right-4 w-11 h-11 rounded-full bg-black/40 flex items-center justify-center text-white hover:bg-black/60 transition-colors z-10"
+        className="absolute top-4 right-4 w-11 h-11 rounded-full bg-black/40 flex items-center justify-center text-white hover:bg-black/60 transition-colors z-20"
         aria-label="Закрыть"
       >
         <X className="w-5 h-5" />

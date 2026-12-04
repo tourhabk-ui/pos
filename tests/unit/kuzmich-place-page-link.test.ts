@@ -154,7 +154,7 @@ describe('маршруты места: Кузьмич видит то же, чт
   });
 
   it('карточка места и Кузьмич берут один отбор маршрутов', () => {
-    expect(read('lib/places/place-detail.ts')).toContain('query(PLACE_ROUTES_SQL, [r.place_pk])');
+    expect(read('lib/places/place-detail.ts')).toContain('query(PLACE_ROUTES_SQL, [placePk])');
     expect(read('lib/places/place-routes.ts')).toContain('pool.query<PlaceRouteRow>(PLACE_ROUTES_SQL, [placeId])');
   });
 });
