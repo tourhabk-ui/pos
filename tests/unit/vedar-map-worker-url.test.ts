@@ -79,7 +79,8 @@ describe('перенесённый воркер совпадает с устан
     // файл, shared.mjs пустой. Появится соседний импорт — он обязан быть
     // одним из переносимых файлов, а не чужим адресом.
     const worker = readFileSync(join(vendorDir, 'maplibre-gl-worker.mjs'), 'utf-8');
-    const specs = [...worker.matchAll(/from["'](\.\/[^"']+)["']/g)].map((m) => m[1]);
+    // Три формы: `from"./x"`, `import"./x"` и `import("./x")` (и с пробелами).
+    const specs = [...worker.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'](\.\/[^"']+)["']/g)].map((m) => m[1]);
     for (const spec of specs) {
       const name = spec.replace(/^\.\//, '');
       expect(MAPLIBRE_WORKER_FILES, `${spec} не переносится рядом с воркером`).toContain(name);
