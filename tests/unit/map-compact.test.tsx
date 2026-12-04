@@ -18,11 +18,15 @@ import { render, screen, cleanup, act } from '@testing-library/react';
 import type { MapFocus } from '@/lib/map/map-target';
 
 const nav = vi.hoisted(() => ({ pathname: '/map/compact' }));
-vi.mock('next/navigation', () => ({
-  usePathname: () => nav.pathname,
-  useSearchParams: () => new URLSearchParams(),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
-}));
+vi.mock('next/navigation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('next/navigation')>();
+  return {
+    ...actual,
+    usePathname: () => nav.pathname,
+    useSearchParams: () => new URLSearchParams(),
+    useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  };
+});
 vi.mock('next/dynamic', () => ({
   default: (loader: () => Promise<unknown>) => {
     const src = String(loader);
@@ -80,7 +84,7 @@ describe('признак узкого входа', () => {
     expect(MINIAPP_MAP_PATH).toBe('/map/compact');
     expect(isMiniAppPath('/map/compact')).toBe(true);
     expect(isMiniAppPath('/map/compact/x')).toBe(true);
-    for (const p of ['/map', '/map/compactX', '/compact', null, undefined]) expect(isMiniAppPath(p)).toBe(false);
+    for (const p of ['/', '/map', '/map/compactX', '/compact', null, undefined]) expect(isMiniAppPath(p)).toBe(false);
     expect(isForeignSurface('/map/compact', 'vedarai.ru')).toBe(false);
   });
 });
@@ -98,6 +102,44 @@ describe('страница /map/compact', () => {
   it('в поиск не идёт, каноническая страница — /map', () => {
     expect(compactMeta.robots).toMatchObject({ index: false });
     expect(compactMeta.alternates?.canonical).toBe('/map');
+  });
+
+  async function compactOutcome(params: Record<string, string | string[] | undefined>) {
+    try {
+      const el = await MapCompactPage({ searchParams: Promise.resolve(params) });
+      return { kind: 'rendered' as const, el };
+    } catch (error) {
+      const digest = (error as { digest?: unknown } | null)?.digest;
+      if (typeof digest === 'string' && digest.startsWith('NEXT_REDIRECT;')) {
+        return { kind: 'redirect' as const, url: digest.split(';')[2] ?? '' };
+      }
+      throw error;
+    }
+  }
+
+  it('без WebAppStartParam, пустой или незнакомый — редирект на главную; place и show сами карту не держат', async () => {
+    for (const params of [{}, { WebAppStartParam: '' }, { WebAppStartParam: 'feed' }, { place: 'mutnovsky' }, { show: 'safety' }]) {
+      expect(await compactOutcome(params), JSON.stringify(params)).toEqual({ kind: 'redirect', url: '/' });
+      expect(pageMocks.loadMapFocus).not.toHaveBeenCalled();
+    }
+  });
+
+  it('payload map и map-safety оставляют карту: обзор и панель угроз, база не трогается', async () => {
+    const overview = await compactOutcome({ WebAppStartParam: 'map' });
+    expect(overview.kind).toBe('rendered');
+    if (overview.kind !== 'rendered') return;
+    const kids = React.Children.toArray((overview.el.props as { children: React.ReactNode }).children) as React.ReactElement[];
+    const client = kids.find((k) => k.type === MapPageClient);
+    expect(client?.props).toMatchObject({ compact: true, focus: null, openSafety: false });
+    expect(pageMocks.loadMapFocus).not.toHaveBeenCalled();
+
+    const safety = await compactOutcome({ WebAppStartParam: 'map-safety' });
+    expect(safety.kind).toBe('rendered');
+    if (safety.kind !== 'rendered') return;
+    const safetyKids = React.Children.toArray((safety.el.props as { children: React.ReactNode }).children) as React.ReactElement[];
+    const safetyClient = safetyKids.find((k) => k.type === MapPageClient);
+    expect(safetyClient?.props).toMatchObject({ compact: true, focus: null, openSafety: true });
+    expect(pageMocks.loadMapFocus).not.toHaveBeenCalled();
   });
 });
 
