@@ -40,6 +40,13 @@ export const FISH_SEARCH_META: Readonly<Record<string, FishSearchMeta>> = {
     description:
       'Самый крупный тихоокеанский лосось: её называют царём лососей, царём-рыбой и королевским лососем (king salmon). Сезон хода — 1 июня — 15 июля.',
   },
+  // «кунжа» — 120 показов, 0 кликов, позиция 8,27 (GSC 18.11–02.12, dataState=all).
+  // Шаблон ставил латынь в title и начинал описание с «Сезон:».
+  kundzha: {
+    title: 'Кунджа на Камчатке — хищный голец',
+    description:
+      'Крупный хищный голец. Охотится на молодь лосося, лягушек и даже мышей. Один из самых осторожных и хитрых объектов рыбалки на Камчатке. Сезон — июль — сентябрь.',
+  },
 };
 
 export function fishSearchMeta(id: string | null | undefined): FishSearchMeta | null {

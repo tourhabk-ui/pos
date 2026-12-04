@@ -26,7 +26,8 @@ const DEFAULT_NEWS_CHANNEL: NewsChannelLink = {
 export function Footer({
   showGuide = true,
   newsChannel = DEFAULT_NEWS_CHANNEL,
-}: { showGuide?: boolean; newsChannel?: NewsChannelLink } = {}) {
+  guideOmitPaths,
+}: { showGuide?: boolean; newsChannel?: NewsChannelLink; guideOmitPaths?: readonly string[] } = {}) {
   return (
     <footer className="border-t border-[var(--border)] bg-[var(--bg-primary)]">
       <div className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 py-12">
@@ -117,7 +118,7 @@ export function Footer({
             вне <main> отдельно, поэтому сюда его не ставим. */}
         {showGuide && (
           <div className="mt-10">
-            <KamchatkaGuide variant="compact" />
+            <KamchatkaGuide variant="compact" omitPaths={guideOmitPaths} />
           </div>
         )}
 

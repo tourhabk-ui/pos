@@ -20,6 +20,18 @@ vi.mock('@/lib/auth/middleware', async (orig) => ({
   ...(await orig<typeof import('@/lib/auth/middleware')>()),
   requireAdmin: vi.fn(async () => ({ userId: 'admin-test', role: 'admin' })),
 }));
+// #3958: оператор вошёл владельцем кабинета (подменён только гард), сообщение
+// администратору — подменённый отправитель: судится, сколько раз его позвали.
+const signup = vi.hoisted(() => ({ partnerId: '', userId: '', notify: vi.fn(async () => ({ ok: true })) }));
+vi.mock('@/lib/operators/team-access', async (orig) => {
+  const real = await orig<typeof import('@/lib/operators/team-access')>();
+  const owner = async () => ({ userId: signup.userId, role: 'operator', partnerId: signup.partnerId, access: { kind: 'owner', partnerId: signup.partnerId } });
+  return { ...real, requireOperatorOwner: owner, requireOperatorTeam: owner };
+});
+vi.mock('@/lib/telegram/admin-notify', async (orig) => ({
+  ...(await orig<typeof import('@/lib/telegram/admin-notify')>()),
+  notifyAdminOperatorPending: (...a: unknown[]) => signup.notify(...(a as [])),
+}));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -129,3 +141,89 @@ withPg('админка «Операторы»: поиск по всем парт
     expect(ids.has(OLD_ID)).toBe(true);
   });
 });
+
+/**
+ * #3958: онбординг → «на проверку» → очередь администратора, на настоящей базе.
+ * Журнал заявок — «вставь, если нет»: одна ждущая строка на компанию; сообщение
+ * администратору — одно на переход (и второй раз — после отказа и повторной
+ * подачи); в очереди видно число туров в черновике.
+ */
+withPg('онбординг оператора: журнал заявки, одно сообщение администратору, черновики в очереди (#3958)', () => {
+  let pool: import('pg').Pool;
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, 'operator_signup_queue_test');
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    process.env.DATABASE_URL = dbUrl;
+    process.env.DATABASE_SSL = 'false';
+    // Пул приложения прошлая сцена закрыла — модули заново, пул на этой базе.
+    vi.resetModules();
+    const { rows: [user] } = await pool.query<{ id: string }>(
+      `INSERT INTO users (email, name, password_hash, role) VALUES ('signup-op@test', 'Оператор (тест)', 'x', 'operator') RETURNING id`,
+    );
+    const { rows: [partner] } = await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, category, contact, slug, user_id, profile_status)
+       VALUES ('Новая компания (тест)', 'operator', '{}'::jsonb, 'test-signup-op', $1, 'none') RETURNING id`,
+      [user.id],
+    );
+    signup.userId = user.id;
+    signup.partnerId = partner.id;
+    signup.notify.mockClear();
+  }, 300_000);
+
+  afterAll(async () => {
+    await pool?.end().catch(() => undefined);
+    const { pool: appPool } = await import('@/lib/db-pool');
+    await Promise.resolve(appPool.end()).catch(() => undefined);
+  });
+
+  const patch = async (body: unknown) => {
+    const { PATCH } = await import('@/app/api/hub/operator/profile/route');
+    return PATCH(new NextRequest('https://vedarai.ru/api/hub/operator/profile', {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }));
+  };
+  const applications = async () => (await pool.query<{ status: string; company_name: string | null; user_id: string }>(
+    `SELECT status, company_name, user_id::text AS user_id FROM operator_applications WHERE partner_id = $1 ORDER BY created_at`, [signup.partnerId],
+  )).rows;
+  const status = async () => (await pool.query<{ profile_status: string }>(
+    `SELECT profile_status FROM partners WHERE id = $1`, [signup.partnerId])).rows[0]!.profile_status;
+
+  it('завершение онбординга: «на проверке», одна строка журнала, одно сообщение; второе завершение — ни строки, ни сообщения', async () => {
+    expect((await patch({ complete_onboarding: true })).status).toBe(200);
+    expect((await patch({ complete_onboarding: true })).status).toBe(200);
+    expect(await status()).toBe('pending');
+    expect(await applications()).toEqual([{ status: 'pending', company_name: 'Новая компания (тест)', user_id: signup.userId }]);
+    expect(signup.notify).toHaveBeenCalledTimes(1);
+    expect(signup.notify).toHaveBeenCalledWith({ companyName: 'Новая компания (тест)', resubmitted: false });
+  });
+
+  it('отказ и повторная подача: та же строка снова ждёт, одно сообщение — «снова подал»', async () => {
+    await pool.query(`UPDATE partners SET profile_status = 'rejected' WHERE id = $1`, [signup.partnerId]);
+    await pool.query(`UPDATE operator_applications SET status = 'rejected' WHERE partner_id = $1`, [signup.partnerId]);
+    const res = await patch({ submit_for_review: true });
+    expect(res.status).toBe(200);
+    expect(await status()).toBe('pending');
+    expect((await applications()).map((a) => a.status)).toEqual(['pending']);
+    // Счётчик подмен сбрасывается между проверками (настройка vitest): здесь —
+    // ровно один вызов этой подачи.
+    expect(signup.notify).toHaveBeenCalledTimes(1);
+    expect(signup.notify).toHaveBeenCalledWith({ companyName: 'Новая компания (тест)', resubmitted: true });
+  });
+
+  it('в очереди у заявки — число туров в черновике: опубликованный и удалённый не в счёте', async () => {
+    await pool.query(
+      `INSERT INTO operator_tours (operator_id, title, base_price, is_published, is_active, activity_type, difficulty, deleted_at) VALUES
+         ($1, 'Черновик один', 10000, FALSE, TRUE, 'hiking', 'easy', NULL),
+         ($1, 'Черновик два', 10000, FALSE, TRUE, 'hiking', 'easy', NULL),
+         ($1, 'На витрине', 10000, TRUE, TRUE, 'hiking', 'easy', NULL),
+         ($1, 'Удалённый', 10000, FALSE, TRUE, 'hiking', 'easy', NOW())`,
+      [signup.partnerId],
+    );
+    const body = await list({ status: 'pending', q: 'Новая компания' });
+    const row = body.data.find((r) => r.id === signup.partnerId) as (Row & { draft_tours?: number }) | undefined;
+    expect(row?.draft_tours).toBe(2);
+  });
+});
+

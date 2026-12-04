@@ -11,7 +11,7 @@ import { BRAND_SUFFIX, TITLE_LIMIT } from '@/lib/seo/title-fit';
 describe('разница во времени: title с +9 и ответ «полдень → 21:00»', () => {
   const l = landingBySlug('raznica-vo-vremeni-kamchatka-moskva');
   it('title и description в лимите, факты со страницы, H1 прежний', () => {
-    expect(l.title).toBe('Разница во времени Камчатка — Москва: +9 часов');
+    expect(l.title).toBe('Разница с Камчаткой — 9 часов впереди Москвы');
     expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(l.description).toBe(
       'Камчатка на 9 часов впереди Москвы (МСК+9, UTC+12) круглый год, перевода часов нет. Когда в Москве полдень, на Камчатке 21:00. С Владивостоком разница 2 часа.',
@@ -23,16 +23,16 @@ describe('разница во времени: title с +9 и ответ «пол
   });
 });
 
-describe('каталог /routes: запрос «маршруты к вулканам», без слова «лучшие»', () => {
+describe('каталог /routes: запрос «маршруты к вулканам», «лучше» только с критерием «новичку» (30.11), без слова «лучшие»', () => {
   it('BASE_METADATA и og/twitter — один title и одно description', () => {
     const src = readFileSync('app/routes/(list)/page.tsx', 'utf8');
     const meta = src.slice(src.indexOf('const BASE_METADATA'), src.indexOf('interface PageProps'));
-    expect(meta).toMatch(/title: 'Маршруты к вулканам Камчатки: какие выбрать'/);
+    expect(meta).toMatch(/title: 'Маршруты к вулканам Камчатки: какие лучше новичку'/);
     expect(meta).toMatch(
-      /Для первой поездки к вулканам обычно выбирают Авачинский или Горелый: оба близко к городу\. Сезон — июль–сентябрь\. В каталоге — маршруты к источникам и озёрам\./,
+      /Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь\. Ограничения и маршруты к источникам и озёрам\./,
     );
     expect(meta).not.toMatch(/лучшие/);
-    expect(meta.match(/Маршруты к вулканам Камчатки: какие выбрать/g)?.length).toBe(3);
+    expect(meta.match(/Маршруты к вулканам Камчатки: какие лучше новичку/g)?.length).toBe(3);
   });
 });
 

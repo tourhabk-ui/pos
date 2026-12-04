@@ -4,6 +4,8 @@
  */
 
 import { z } from 'zod';
+import { isRealDate } from '@/lib/seat-requests/core';
+import { OCTO_AVAILABILITY_MAX_DAYS, daySpan } from '@/lib/octo/availability-input';
 
 // --- Unit types ---
 
@@ -22,13 +24,28 @@ const hasAtLeastOneAdult = (items: Array<{ unitId: string }>) =>
 
 // --- Availability ---
 
-export const AvailabilityCheckSchema = z.object({
-  productId: z.string().min(1),
-  optionId: z.string().min(1),
-  localDateStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format: YYYY-MM-DD'),
-  localDateEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format: YYYY-MM-DD'),
-  units: z.array(UnitItemSchema).optional(),
-});
+// Дата — настоящая: 2026-02-30 под вид ГГГГ-ММ-ДД подходит, а в SQL даёт
+// ошибку сервера вместо ответа реселлеру. Диапазон — с пределом: у тура без
+// календаря роут отдаёт запись на каждый его день (lib/octo/availability-input).
+const LocalDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format: YYYY-MM-DD')
+  .refine(isRealDate, 'Not a calendar date');
+
+export const AvailabilityCheckSchema = z
+  .object({
+    productId: z.string().min(1).max(32),
+    optionId: z.string().min(1).max(64),
+    localDateStart: LocalDate,
+    localDateEnd: LocalDate,
+    units: z.array(UnitItemSchema).max(50).optional(),
+  })
+  .refine(d => !(d.localDateStart > d.localDateEnd), 'localDateStart must not be after localDateEnd')
+  // Кривую дату уже назвала проверка поля: daySpan на ней даёт NaN, и это правило молчит.
+  .refine(
+    d => !(daySpan(d.localDateStart, d.localDateEnd) > OCTO_AVAILABILITY_MAX_DAYS),
+    `Date range must not exceed ${OCTO_AVAILABILITY_MAX_DAYS} days`
+  );
 
 // --- Booking ---
 
@@ -48,9 +65,9 @@ const ContactSchema = z
 
 export const BookingCreateSchema = z
   .object({
-    productId: z.string().min(1),
-    optionId: z.string().min(1),
-    availabilityId: z.string().min(1),
+    productId: z.string().min(1).max(32),
+    optionId: z.string().min(1).max(64),
+    availabilityId: z.string().min(1).max(120),
     unitItems: z.array(BookingUnitItemSchema).min(1).max(50),
     contact: ContactSchema, // Required for OTA integration
     resellerReference: z.string().optional(),

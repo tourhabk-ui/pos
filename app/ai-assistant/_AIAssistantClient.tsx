@@ -17,6 +17,7 @@ import Image from 'next/image';
 import { paceIsShowable } from '@/lib/routes/route-contradiction';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
+import { PRICE_AT_OPERATOR, priceWithUnitWordsOrSay } from '@/lib/tours/price-label';
 import { randomUuid } from '@/lib/security/random-uuid';
 import { browserOffline, isOfflineFailure, offlineKuzmichReply } from '@/lib/kuzmich/offline-answer';
 import { askedOfflineCaption, waitingReply, waitingStrip, type AskedOffline } from '@/lib/kuzmich/offline-queue';
@@ -29,7 +30,10 @@ interface TourSuggestion {
   slug?: string | null;
   title: string;
   description: string | null;
-  base_price: number;
+  /** Число от сервера (lib/ai/chat-tour-cards); цены нет — null (#3955). */
+  base_price: number | null;
+  /** За что назначена цена — словами печатает priceWithUnitWords. */
+  price_unit?: string | null;
   activity_type: string | null;
   location: string | null;
   tour_image: string | null;
@@ -81,10 +85,6 @@ function isTourSuggestion(v: unknown): v is TourSuggestion {
 
 function isRouteRec(v: unknown): v is RouteRec {
   return isRecord(v) && typeof v.id === 'string' && typeof v.title === 'string';
-}
-
-function formatPrice(p: number): string {
-  return new Intl.NumberFormat('ru-RU').format(p) + ' ₽';
 }
 
 const DIFFICULTY_LABELS: Record<string, string> = {
@@ -200,7 +200,8 @@ function WarningCard({ text }: { text: string }) {
   );
 }
 
-function TourCard({ tour }: { tour: TourSuggestion }) {
+// Экспорт — для теста рендером: цена приходит числом или null (#3955).
+export function TourCard({ tour }: { tour: TourSuggestion }) {
   return (
     <div
       className="group relative flex items-start gap-3 p-3 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] hover:border-[var(--accent)]/40 hover:bg-[var(--bg-hover)] transition-all"
@@ -222,7 +223,7 @@ function TourCard({ tour }: { tour: TourSuggestion }) {
         {tour.description && (
           <p className="text-xs text-[var(--text-muted)] mt-0.5 line-clamp-2">{tour.description}</p>
         )}
-        <p className="text-xs font-medium text-[var(--accent)] mt-1">от {formatPrice(tour.base_price)}</p>
+        <p className="text-xs font-medium text-[var(--accent)] mt-1">{priceWithUnitWordsOrSay(tour.base_price, tour.price_unit, PRICE_AT_OPERATOR)}</p>
       </div>
       <ChevronRight className="relative z-[2] pointer-events-none w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0 mt-1 transition-colors" />
     </div>

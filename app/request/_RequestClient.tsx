@@ -7,6 +7,7 @@ import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { RecontactConsentCheckbox } from '@/components/legal/RecontactConsentCheckbox';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -14,10 +15,27 @@ const BOT_URL = 'https://t.me/kuzmichai_bot?start=lead';
 
 type State = 'idle' | 'sending' | 'done' | 'error';
 
+/**
+ * Что происходит с заявкой — словами того, что делает код (#3955). До 30.11
+ * здесь стояло «подбирает 3 лучших тура», «менеджер перезванивает в течение
+ * часа» и «за 15 секунд»: ни срока, ни звонка, ни числа туров код не держит.
+ * На деле (POST /api/leads → lib/leads/create, lib/services/operators/
+ * lead-processor.service, CLAUDE.md §23):
+ *   - заявку без адресата видят администратор Ведара и компании на витрине;
+ *   - имя и телефон уходят туроператорам — партнёрам Ведара: в кабинете они
+ *     скрыты до взятия, но добивка (app/api/cron/leads-followup) через 2 часа
+ *     шлёт их в MAX следующему оператору без взятия. Поэтому слова — те же,
+ *     что у галочки согласия на этой форме (PD_CONSENT_TEXT, «operators»),
+ *     а не «только когда возьмёт»;
+ *   - ИИ разбирает пожелания и подбирает к заявке до трёх туров из каталога;
+ *   - у заявки с этой страницы есть только телефон: предложение письмом или в
+ *     Telegram (lib/leads/proposal-delivery) ей не уходит, ответ — по
+ *     телефону. Срока ответа код не держит.
+ */
 const STEPS = [
-  { n: 1, label: 'AI анализирует ваши интересы и пожелания' },
-  { n: 2, label: 'Подбирает 3 лучших тура под ваш запрос' },
-  { n: 3, label: 'Менеджер перезванивает в течение часа' },
+  { n: 1, label: 'Заявку видят администратор Ведара и компании на витрине' },
+  { n: 2, label: 'ИИ подбирает к ней до трёх туров из каталога' },
+  { n: 3, label: 'Ответ — по телефону, который вы оставили: от оператора или администратора' },
 ];
 
 export default function RequestClient() {
@@ -31,6 +49,14 @@ export default function RequestClient() {
   const [recontactEligible, setRecontactEligible] = useState(false);
   const [recontact, setRecontact] = useState(false);
   const draftToken = useRef<string | null>(null);
+  // Маяк воронки (#3951): первое касание формы — lead_start, один раз за показ.
+  // Касание — фокус или изменение поля, а не прокрутка над формой.
+  const leadStarted = useRef(false);
+  const markLeadStart = () => {
+    if (leadStarted.current) return;
+    leadStarted.current = true;
+    funnelBeacon('lead_start', 'request');
+  };
 
   useEffect(() => {
     try {
@@ -120,7 +146,7 @@ export default function RequestClient() {
             </p>
             <h1 className="font-playfair text-3xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight md:mb-5">
               Опишите мечту —<br />
-              <span className="text-[var(--accent)]">AI подберёт тур</span>
+              <span className="text-[var(--accent)]">подберём туры</span>
             </h1>
           </div>
 
@@ -147,13 +173,13 @@ export default function RequestClient() {
                   <CheckCircle className="w-8 h-8 text-[var(--success)]" />
                 </div>
                 <p className="font-semibold text-[var(--text-primary)] mb-1">Заявка принята!</p>
-                <p className="text-sm text-[var(--text-muted)]">Менеджер свяжется с вами скоро.</p>
+                <p className="text-sm text-[var(--text-muted)]">Её увидят администратор Ведара и компании на витрине. Ответят по телефону, который вы оставили.</p>
                 <Link href="/" className="inline-block mt-5 text-sm text-[var(--ocean)] hover:underline">
                   Вернуться на главную
                 </Link>
               </div>
             ) : (
-              <form onSubmit={submit} className="space-y-3">
+              <form onSubmit={submit} onFocusCapture={markLeadStart} onChangeCapture={markLeadStart} className="space-y-3">
                 {/* Подпись над каждым полем: подсказка внутри пропадала с
                     первой буквой, и человек не видел, что заполняет (аудит 10.11).
                     Подсказка осталась только примером. */}
@@ -195,7 +221,7 @@ export default function RequestClient() {
                   className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                   style={{ background: 'var(--accent)' }}>
                   <Send className="w-4 h-4" />
-                  {state === 'sending' ? 'Отправляю...' : 'Получить предложение'}
+                  {state === 'sending' ? 'Отправляю...' : 'Оставить заявку'}
                 </button>
               </form>
             )}
@@ -204,8 +230,8 @@ export default function RequestClient() {
           {/* Описание и шаги */}
           <div className="md:col-start-1 md:row-start-2">
             <p className="text-[var(--text-secondary)] text-base leading-relaxed mb-8 max-w-sm">
-              Кузьмич квалифицирует заявку за 15 секунд
-              и пришлёт персональное предложение с 3 лучшими турами.
+              Имя и телефон получат туроператоры — партнёры Ведара, для связи по заявке.
+              Срок ответа мы не обещаем.
             </p>
 
             <div className="space-y-4 mb-10">

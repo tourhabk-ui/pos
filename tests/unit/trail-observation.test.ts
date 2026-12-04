@@ -153,8 +153,15 @@ describe('хранилище и API', () => {
   });
 
   it('приёмник фото держит тот же потолок, что у field-check', () => {
-    expect(PHOTO_API).toContain('MAX_BYTES = 1_200_000');
-    expect(PHOTO_API).toContain('trail_report_photos');
-    expect(read('app/api/field-check/photo/route.ts')).toContain('MAX_BYTES = 1_200_000');
+    // С 02.12 потолок и запись снимка — в одном модуле на оба приёмника
+    // (lib/field/evidence-photo); вызовом обоих роутов их судит
+    // tests/unit/evidence-photo-limits.test.ts. Здесь — что оба ходят в него.
+    const shared = read('lib/field/evidence-photo.ts');
+    expect(shared).toContain('EVIDENCE_PHOTO_MAX_BYTES = 1_200_000');
+    expect(shared).toContain('INSERT INTO trail_report_photos');
+    for (const api of [PHOTO_API, read('app/api/field-check/photo/route.ts')]) {
+      expect(api).toContain("from '@/lib/field/evidence-photo'");
+      expect(api).toContain('readEvidenceImage(');
+    }
   });
 });

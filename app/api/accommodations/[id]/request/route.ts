@@ -21,6 +21,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
@@ -86,6 +87,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     comment: d.comment || null,
     consent,
     door: 'form',
+    isSelf: isSelfVisit(req.headers.get('cookie')),
   });
   if (!r.ok) {
     if (r.reason === 'busy') {

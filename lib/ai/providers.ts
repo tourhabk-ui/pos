@@ -4824,6 +4824,90 @@ export async function callGeminiTranscribe(
   return { ok: false, reason: 'unavailable', detail: failures.join('; ') || 'ступеней не осталось' };
 }
 
+/**
+ * Расход нативного Gemini (`usageMetadata`) в числа книг (#3961).
+ *
+ * Размышления (`thoughtsTokenCount`) Gemini отдаёт рядом с выходом, а
+ * оплачиваются они как выход — складываются в выход. Прочитанное из кэша
+ * (`cachedContentTokenCount`) входит в `promptTokenCount` и лежит в книгах
+ * своей колонкой. Нет входа — null («не знаю», §4.0). Вход есть, а выход не
+ * назван (ответ заблокирован или пуст) — строка с входом: вход оплачен, и
+ * терять его из дневного итога хуже, чем записать нижнюю границу; вызывающий
+ * говорит об этом в лог (`outputNamed: false`).
+ */
+export function geminiUsage(meta: unknown): (ParsedUsage & { outputNamed: boolean }) | null {
+  const m = (meta ?? null) as Record<string, unknown> | null;
+  const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+  const prompt = n(m?.promptTokenCount);
+  if (prompt === null) return null;
+  const candidates = n(m?.candidatesTokenCount);
+  const thoughts = n(m?.thoughtsTokenCount) ?? 0;
+  let cacheRead = n(m?.cachedContentTokenCount);
+  if (cacheRead !== null && cacheRead > prompt) cacheRead = null;
+  return {
+    promptTokens: prompt - (cacheRead ?? 0),
+    completionTokens: (candidates ?? 0) + thoughts,
+    cacheReadTokens: cacheRead,
+    outputNamed: candidates !== null,
+  };
+}
+
+/**
+ * Расход разбора PDF — в книги (#3961). Провайдер не назвал токены — «не
+ * знаю» в лог с именем пути, а не строка с нулями (§4.0).
+ */
+function logPdfUsage(model: string, usage: (ParsedUsage & { outputNamed?: boolean }) | null): void {
+  if (usage === null) {
+    console.warn(`[llm-usage] разбор PDF: провайдер не отдал usage (${model}) — расход не учтён`);
+    return;
+  }
+  if (usage.outputNamed === false) {
+    console.warn(`[llm-usage] разбор PDF: выход не назван (${model}) — записан вход, строка — нижняя граница`);
+  }
+  logLLMUsage(
+    model,
+    { prompt_tokens: usage.promptTokens, completion_tokens: usage.completionTokens },
+    { cacheReadTokens: usage.cacheReadTokens },
+  ).catch((e) => {
+    console.error('[llm-usage] разбор PDF: учёт не записан', model, e instanceof Error ? e.message : e);
+  });
+}
+
+/**
+ * Ворота прямого вызова провайдера мимо водопада (#3961): теги фото
+ * (lib/ai/image-tagger) зовут Anthropic сами, и стоп их не видел. Те же
+ * ворота, что у разбора PDF: в фоне — фоновый стоп с его освобождёнными
+ * агентами, вне фона (кабинет оператора, админка) — общий дневной стоп.
+ * Решение о стопе остаётся в daily-spend-gate; здесь только вход к нему.
+ */
+export async function assertDirectProviderBudget(): Promise<void> {
+  await assertBackgroundLlmBudget();
+  await assertDailyBudgetOutsideBackground();
+}
+
+/**
+ * Вне фона — общий дневной стоп, как у трёх входов водопада (#3961): фоновые
+ * ворота вне фонового контекста ничего не делают. Одно правило на два прямых
+ * пути — разбор PDF и теги фото.
+ */
+async function assertDailyBudgetOutsideBackground(): Promise<void> {
+  if (currentAgentId() === null) await assertDailyLlmBudget();
+}
+
+/**
+ * Расход зрения (теги фото тура, lib/ai/image-tagger) — в книги (#3961).
+ * Anthropic отдаёт `usage.input_tokens` / `usage.output_tokens`. false —
+ * провайдер usage не отдал, и вызывающий говорит это вслух.
+ */
+export async function logVisionUsage(model: string, usage: unknown): Promise<boolean> {
+  const u = (usage ?? null) as { input_tokens?: unknown; output_tokens?: unknown } | null;
+  const prompt = typeof u?.input_tokens === 'number' ? u.input_tokens : 0;
+  const completion = typeof u?.output_tokens === 'number' ? u.output_tokens : 0;
+  if (prompt + completion === 0) return false;
+  await logLLMUsage(`anthropic:${model}`, { prompt_tokens: prompt, completion_tokens: completion });
+  return true;
+}
+
 // ── Gemini PDF Extraction via OpenRouter ──────────────────────
 // Принимает PDF как base64, возвращает текст с извлечёнными данными.
 // Используется для импорта туров из PDF-документов операторов.
@@ -4834,6 +4918,9 @@ export async function callGeminiPDF(
   // Стоп для фоновых агентов (PR 1c серии «ядро»): вне фонового контекста и
   // у освобождённых агентов ничего не делает (lib/ai/daily-spend-gate.ts).
   await assertBackgroundLlmBudget();
+  // Вне фона — общий дневной стоп (#3961): разбор PDF из кабинета оператора
+  // и админки шёл мимо стопа. Правило одно с тегами фото.
+  await assertDailyBudgetOutsideBackground();
   // Приоритет 1: нативный Google Gemini API (стабилен с сервера, нативно читает PDF).
   // Модель — по /models: хардкод gemini-2.0-flash снят с эксплуатации (404, 04.09).
   const geminiKey = getGeminiKey();
@@ -4858,6 +4945,9 @@ export async function callGeminiPDF(
       );
       if (res.ok) {
         const data = await res.json();
+        // Расход — в книги (#3961): до 01.12 разбор PDF в llm_usage_log не
+        // попадал, и дневной итог его не видел.
+        logPdfUsage(`google/${pdfModel}`, geminiUsage(data?.usageMetadata));
         const text: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text?.trim()) return text.trim();
       }
@@ -4895,6 +4985,7 @@ export async function callGeminiPDF(
     });
     if (!res.ok) return null;
     const data = await res.json();
+    logPdfUsage('google/gemini-2.0-flash-001', parseProviderUsage(data?.usage));
     const text: string | undefined = data?.choices?.[0]?.message?.content;
     return text?.trim() || null;
   } catch { return null; }
@@ -5437,7 +5528,7 @@ export async function callFugu(messages: ChatMessage[]): Promise<string | null> 
 
 // ── Waterfall: race tiers for speed ─────────────────────────
 // Tier 1: OpenRouter + DeepSeek + Gemini + MiMo + MuseSpark — race (кто быстрее)
-// Tier 2: Yandex + MiniMax — fallback
+// Tier 2: MiniMax + xAI — fallback (YandexGPT убран 01.12.2026, см. ниже)
 // Tier 3: Anthropic — sequential fallback
 //
 // Fugu Ultra сюда сознательно НЕ включена: raceProviders() не отменяет
@@ -5510,8 +5601,12 @@ export async function callAIWaterfallDetailed(input: ChatMessage[]): Promise<Wat
   // числился мёртвым. Здесь берётся быстрая модель каталога (13 с по замеру),
   // а не флагман (43 с): во втором эшелоне ждёт человек, которому первый
   // эшелон уже не ответил.
+  //
+  // YandexGPT убран 01.12.2026: аккаунт Yandex Cloud заблокирован за долг,
+  // YandexGPT Pro дорог как запасной. Функция callYandexGPT остаётся — её
+  // зовут пробы видимости. Вернуть в гонку одной строкой:
+  //   { provider: 'yandex',  call: callYandexGPT(messages) },
   const tier2 = await raceProvidersLabelled([
-    { provider: 'yandex',  call: callYandexGPT(messages) },
     { provider: 'minimax', call: callMiniMax(messages) },
     { provider: 'xai',     call: callXai(messages, { purpose: 'fast' }) },
   ]);

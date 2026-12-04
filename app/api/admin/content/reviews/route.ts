@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     const page = parseInt(searchParams.get('page') || '1');
     const limit = parseInt(searchParams.get('limit') || '20');
     const offset = (page - 1) * limit;
-    const status = searchParams.get('status'); // verified, unverified
+    const status = searchParams.get('status'); // verified, unverified, pending
     const search = searchParams.get('search');
 
     const conditions: string[] = [];
@@ -36,6 +36,9 @@ export async function GET(request: NextRequest) {
       conditions.push(`r.is_verified = true`);
     } else if (status === 'unverified') {
       conditions.push(`r.is_verified = false`);
+    } else if (status === 'pending') {
+      // Отзывы о местах без завершённой брони: скрыты, ждут одобрения (1540).
+      conditions.push(`COALESCE((to_jsonb(r)->>'is_hidden')::boolean, FALSE) = TRUE`);
     }
 
     if (search) {
@@ -76,6 +79,7 @@ export async function GET(request: NextRequest) {
        */
       `SELECT
          r.id, r.user_id, r.tour_id, r.rating, r.comment, r.is_verified, r.created_at,
+         COALESCE((to_jsonb(r)->>'is_hidden')::boolean, FALSE) AS is_hidden,
          u.name as user_name,
          COALESCE(kr.title, pl.name) as subject_name
        FROM reviews r
@@ -124,7 +128,8 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (action === 'verify') {
-      await query('UPDATE reviews SET is_verified = true, updated_at = NOW() WHERE id = $1', [id]);
+      // verify снимает и «ждёт модератора» (is_hidden, миграция 1540).
+      await query('UPDATE reviews SET is_verified = true, is_hidden = false, updated_at = NOW() WHERE id = $1', [id]);
       // Фото-бонус лояльности — только после одобрения модератором
       // (внутри проверяется наличие фото и дедуп). Fire-and-forget.
       loyaltySystem.awardPhotoBonusIfEligible(String(id)).catch(() => {});

@@ -5,6 +5,7 @@ import { plateFacts, HOME_PLATES_ORDER_NOTE, HOME_TOURS_PHOTO_NOTE } from '@/lib
 import { activityLabel } from '@/lib/tours/labels';
 import { photoSrc } from '@/lib/images/variant';
 import { AVAILABILITY_LABEL } from '@/lib/tours/catalog-availability';
+import { ANY_DATE_LINE } from '@/lib/tours/request-window';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { withTransferPlate, isTransferPlate, type TransferPlate } from '@/lib/home/transfer-plate';
@@ -34,9 +35,17 @@ import { rentalSitePauseActive } from '@/lib/rental/site-pause';
  * телефона: цена «от» нижней за сутки.
  */
 
+/**
+ * Строка о датах плитки — та же, что у карточки каталога: тур без календаря и
+ * без окна сезона принимает любую дату (слово владельца 02.12 «1»).
+ */
+function availabilityText(p: Plate): string {
+  return p.acceptsAnyDate ? ANY_DATE_LINE : AVAILABILITY_LABEL[p.availability];
+}
+
 function Availability({ p, glass = false }: { p: Plate; glass?: boolean }) {
-  const Icon = p.availability === 'season_over' ? CalendarX : CalendarCheck;
-  const text = AVAILABILITY_LABEL[p.availability];
+  const Icon = p.availability === 'season_over' && !p.acceptsAnyDate ? CalendarX : CalendarCheck;
+  const text = availabilityText(p);
   if (glass) {
     return (
       <span className="fx-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold" style={{ color: 'var(--glass-fg)' }}>
@@ -134,7 +143,7 @@ function Row({ p }: { p: Plate }) {
       </span>
       <span className="relative z-[2] flex min-w-0 flex-col gap-1 pointer-events-none">
         <span className="line-clamp-1 text-[13px] text-[var(--text-secondary)]">
-          {AVAILABILITY_LABEL[p.availability]}
+          {availabilityText(p)}
           {f.operator ? ' · ' : ''}
           {f.operator && <OperatorNameLink name={f.operator} slug={p.operatorSlug} isPublic={p.operatorPublic} className="pointer-events-auto" />}
         </span>

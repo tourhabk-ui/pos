@@ -23,6 +23,7 @@ import { paymentAvailability } from '@/lib/payments/availability';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { scanKuzmichStall } from '@/lib/agents/evo/kuzmich-stall-lens';
 import { CONNECTION_ABORT_SQL } from '@/lib/server-errors/connection-abort';
+import { OPERATOR_CHANNEL_HOWTO } from '@/lib/partners/channel-howto';
 
 export interface GrowthIssue {
   // 'compliance' — требования закона (маркировка рекламы, 152-ФЗ): не баг и не
@@ -918,8 +919,8 @@ export function pickFunnelFinding(
  * (payment-config). Оба факта — из базы и из имён переменных, без модели,
  * значит мимо тормоза точности по построению.
  *
- * Категория 'funnel' намеренно: чинится руками владельца (оператор пишет
- * боту, ключ кладётся в переменные), не кодом — авто-исполнение таким
+ * Категория 'funnel' намеренно: чинится руками владельца (канал оператора
+ * подключают ссылкой — OPERATOR_CHANNEL_HOWTO, ключ кладётся в переменные), не кодом — авто-исполнение таким
  * находкам не положено (OUTWARD_CATEGORIES).
  */
 export interface MoneyPathFacts {
@@ -946,8 +947,8 @@ export function pickMoneyPathFindings(f: MoneyPathFacts): GrowthIssue[] {
         `У ${f.unreachable_operators.length} из ${f.operators_with_live_tours} операторов с живыми турами нет ни MAX, ни Telegram: ${names}. ` +
         `За ними ${tours} живых туров. Заявка по такому туру создаётся в базе и никуда не уезжает, а Watchdog через 48 часов запишет это как «оператор игнорирует бронь». ` +
         'Источник — тот же модуль достижимости, которым уходит уведомление (lib/partners/reach): MAX плюс Telegram из ОБЕИХ колонок — partners.telegram_chat_id и users.telegram_id через partners.user_id. Факты, не чтение кода.',
-      suggestion:
-        'Оператор пишет боту Кузьмича в MAX «партнер» и свою почту из профиля — бот сам запишет чат в профиль партнёра. Одно сообщение с телефона оператора; со стороны кода делать нечего.',
+      // Привязки по почте нет с 09.10 — подсказка та же, что в сообщении о брони без канала (#3960).
+      suggestion: OPERATOR_CHANNEL_HOWTO,
     });
   }
 

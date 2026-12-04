@@ -56,13 +56,16 @@ const NEEDS_REVIEW_FROZEN = [
   // '/api/ai/deepseek' — вычеркнут 26.11: роут снят, отвечает 410
   // (проверка безопасности ИИ-части, tests/unit/ai-deepseek-retired.test.ts).
   '/api/ai/smart-search',
-  '/api/ai/vision',
+  // '/api/ai/vision' — вычеркнут 02.12: роут читает, чей запрос (requireAuth),
+  // и держит суточные потолки на аккаунт и на процесс (проверка пишущих
+  // маршрутов, tests/unit/ai-vision-daily-caps.test.ts).
   // '/api/docs' — вычеркнут 12.10 вместе с удалением роута: swagger-jsdoc без
   // единой аннотации отдавал пустой список путей под прежним именем платформы,
   // а Edge отвечал анониму 401 — документацию, которую нельзя прочитать, не
   // читал никто. Описание для агентов теперь /openapi.json (lib/api/openapi.ts),
   // вне /api — его и Edge, и robots пускают.
-  '/api/geocode',
+  // '/api/geocode' — вычеркнут 03.12 вместе с удалением роута: вызывающих в
+  // репозитории не было, гостю Edge его не пускал (слово владельца «4 да»).
   '/api/kamchatka-routes',
   '/api/meta/catalog',
   '/api/safety/alerts',

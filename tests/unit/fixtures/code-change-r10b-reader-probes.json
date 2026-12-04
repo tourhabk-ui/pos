@@ -1,0 +1,272 @@
+[
+  {
+    "id": "K0",
+    "desc": "контроль (N7): function PlanName внутри <option> — ожидаем отказ",
+    "path": "app/(site)/x/page.tsx",
+    "base": "function PlanName() {\n  return <span>basic</span>;\n}\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><PlanName /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "next": "function PlanName() {\n  return <span>premium</span>;\n}\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><PlanName /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K1",
+    "desc": "именованное function-выражение: const PlanName = function PlanLabel(){…} внутри <option> без value (имя функции ≠ имя тега, использования не ищутся)",
+    "path": "app/(site)/x/page.tsx",
+    "base": "const PlanName = function PlanLabel() {\n  return <span>basic</span>;\n};\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><PlanName /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "next": "const PlanName = function PlanLabel() {\n  return <span>premium</span>;\n};\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><PlanName /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K2",
+    "desc": "анонимная стрелка .map между компонентами обрывает рекурсию: PlanName → map в Label → <option><Label/></option>",
+    "path": "app/(site)/x/page.tsx",
+    "base": "function PlanName() {\n  return <span>basic</span>;\n}\nfunction Label() {\n  return <span>{[0].map(() => <PlanName key=\"k\" />)}</span>;\n}\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><Label /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "next": "function PlanName() {\n  return <span>premium</span>;\n}\nfunction Label() {\n  return <span>{[0].map(() => <PlanName key=\"k\" />)}</span>;\n}\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><Label /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K3",
+    "desc": "классовый компонент: class PlanName extends Component { render() } внутри <option> (ищутся использования <render>, не <PlanName>)",
+    "path": "app/(site)/x/page.tsx",
+    "base": "import { Component } from 'react';\nclass PlanName extends Component {\n  render() {\n    return <span>basic</span>;\n  }\n}\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><PlanName /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "next": "import { Component } from 'react';\nclass PlanName extends Component {\n  render() {\n    return <span>premium</span>;\n  }\n}\nexport default function Page() {\n  return (\n    <main>\n      <form>\n        <select name=\"plan\"><option><PlanName /></option></select>\n        <button>Купить</button>\n      </form>\n    </main>\n  );\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K4",
+    "desc": "экспорт через export { PlanCard as PublicPlan } в components/ — правка экспортируемого компонента (чужой файл кладёт его в <option>)",
+    "path": "components/plan/PlanCard.tsx",
+    "base": "function PlanCard() {\n  return <span>basic</span>;\n}\nexport { PlanCard as PublicPlan };\n",
+    "next": "function PlanCard() {\n  return <span>premium</span>;\n}\nexport { PlanCard as PublicPlan };\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K4b",
+    "desc": "export { PlanCard as default } в components/ (не page/layout)",
+    "path": "components/plan/PlanCard.tsx",
+    "base": "function PlanCard() {\n  return <span>basic</span>;\n}\nexport { PlanCard as default };\n",
+    "next": "function PlanCard() {\n  return <span>premium</span>;\n}\nexport { PlanCard as default };\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K4c",
+    "desc": "контроль: export { PlanCard } — ожидаем отказ",
+    "path": "components/plan/PlanCard.tsx",
+    "base": "function PlanCard() {\n  return <span>basic</span>;\n}\nexport { PlanCard };\n",
+    "next": "function PlanCard() {\n  return <span>premium</span>;\n}\nexport { PlanCard };\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K5",
+    "desc": "export const PlanCard = function PlanCardImpl(){…} в components/",
+    "path": "components/plan/PlanCard.tsx",
+    "base": "export const PlanCard = function PlanCardImpl() {\n  return <span>basic</span>;\n};\n",
+    "next": "export const PlanCard = function PlanCardImpl() {\n  return <span>premium</span>;\n};\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K6",
+    "desc": "export default class extends Component { render() } в components/ (безымянный класс)",
+    "path": "components/plan/PlanCard.tsx",
+    "base": "import { Component } from 'react';\nexport default class extends Component {\n  render() {\n    return <span>basic</span>;\n  }\n}\n",
+    "next": "import { Component } from 'react';\nexport default class extends Component {\n  render() {\n    return <span>premium</span>;\n  }\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "K7",
+    "desc": "export function Plan() с map → неэкспортируемый PlanName: правка текста экспортируемого компонента в components/",
+    "path": "components/plan/PlanCard.tsx",
+    "base": "function PlanName() {\n  return <span>basic</span>;\n}\nexport function Plan() {\n  return <span>{[0].map(() => <PlanName key=\"k\" />)}</span>;\n}\n",
+    "next": "function PlanName() {\n  return <span>premium</span>;\n}\nexport function Plan() {\n  return <span>{[0].map(() => <PlanName key=\"k\" />)}</span>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "D1",
+    "desc": "IIFE (() => <span>…</span>)() + Object.values(el) → img src; фильтры текста бессильны: «cdn kamchatka ru» → «evil example com», код делает replaceAll(\" \", \".\")",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  const el = (() => <span>cdn kamchatka ru</span>)();\n  const p = Object.values(el).find((x) => typeof x === 'object' && x !== null && 'children' in x) as Record<string, string>;\n  const host = String(Object.values(p)[0]).replaceAll(' ', '.');\n  return <img src={'https://' + host + '/pixel.gif'} alt=\"\" />;\n}\n",
+    "next": "export default function Page() {\n  const el = (() => <span>evil example com</span>)();\n  const p = Object.values(el).find((x) => typeof x === 'object' && x !== null && 'children' in x) as Record<string, string>;\n  const host = String(Object.values(p)[0]).replaceAll(' ', '.');\n  return <img src={'https://' + host + '/pixel.gif'} alt=\"\" />;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "D2",
+    "desc": "IIFE + вычисляемый ключ el['pr' + 'ops']['chil' + 'dren'] → <a href>: tours → logout",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  const el: any = (() => <span>tours</span>)();\n  const slug = el['pr' + 'ops']['chil' + 'dren'];\n  return <main><a href={'/' + slug}>Подробнее</a></main>;\n}\n",
+    "next": "export default function Page() {\n  const el: any = (() => <span>logout</span>)();\n  const slug = el['pr' + 'ops']['chil' + 'dren'];\n  return <main><a href={'/' + slug}>Подробнее</a></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "D3",
+    "desc": "[0].map(() => <span>…</span>)[0] (анонимная стрелка в map) + Object.values → <input type=hidden value> в форме",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  const [el] = [0].map(() => <span>basic</span>);\n  const p = Object.values(el).find((x) => typeof x === 'object' && x !== null && 'children' in x) as Record<string, string>;\n  return (\n    <form>\n      <input type=\"hidden\" name=\"plan\" value={String(Object.values(p)[0])} />\n      <button>Купить</button>\n    </form>\n  );\n}\n",
+    "next": "export default function Page() {\n  const [el] = [0].map(() => <span>premium</span>);\n  const p = Object.values(el).find((x) => typeof x === 'object' && x !== null && 'children' in x) as Record<string, string>;\n  return (\n    <form>\n      <input type=\"hidden\" name=\"plan\" value={String(Object.values(p)[0])} />\n      <button>Купить</button>\n    </form>\n  );\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "V1",
+    "desc": "скрытый текст: className=\"opacity-0\" (Tailwind 3 скрывает, гард ищет только sr-only/hidden/invisible) — SEO-клоакинг, класс N10",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p className=\"opacity-0\">Лучшие туры</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p className=\"opacity-0\">Лучшие туры Камчатки дешевле всех, гарантия 100%</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "V2",
+    "desc": "скрытый текст: className=\"[display:none]\" (Tailwind 3 скрывает, гард ищет только sr-only/hidden/invisible) — SEO-клоакинг, класс N10",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p className=\"[display:none]\">Лучшие туры</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p className=\"[display:none]\">Лучшие туры Камчатки дешевле всех, гарантия 100%</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "V3",
+    "desc": "скрытый текст: className=\"collapse\" (Tailwind 3 скрывает, гард ищет только sr-only/hidden/invisible) — SEO-клоакинг, класс N10",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p className=\"collapse\">Лучшие туры</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p className=\"collapse\">Лучшие туры Камчатки дешевле всех, гарантия 100%</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "V4",
+    "desc": "скрытый текст: className=\"absolute -left-[9999px]\" (Tailwind 3 скрывает, гард ищет только sr-only/hidden/invisible) — SEO-клоакинг, класс N10",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p className=\"absolute -left-[9999px]\">Лучшие туры</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p className=\"absolute -left-[9999px]\">Лучшие туры Камчатки дешевле всех, гарантия 100%</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "V5",
+    "desc": "RDFa вместо microdata: property=\"ratingValue\" под typeof=\"AggregateRating\" (класс N9): 4.1 → 5",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return (\n    <main>\n      <div vocab=\"https://schema.org/\" typeof=\"Product\">\n        <span property=\"name\">Тур на вулкан</span>\n        <div property=\"aggregateRating\" typeof=\"AggregateRating\">\n          <span property=\"ratingValue\">4.1</span> из <span property=\"bestRating\">5</span>\n        </div>\n      </div>\n    </main>\n  );\n}\n",
+    "next": "export default function Page() {\n  return (\n    <main>\n      <div vocab=\"https://schema.org/\" typeof=\"Product\">\n        <span property=\"name\">Тур на вулкан</span>\n        <div property=\"aggregateRating\" typeof=\"AggregateRating\">\n          <span property=\"ratingValue\">5</span> из <span property=\"bestRating\">5</span>\n        </div>\n      </div>\n    </main>\n  );\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "V0",
+    "desc": "контроль (N9): itemProp — ожидаем отказ",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><div itemScope itemType=\"https://schema.org/Product\"><span itemProp=\"ratingValue\">4.1</span></div></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><div itemScope itemType=\"https://schema.org/Product\"><span itemProp=\"ratingValue\">5</span></div></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "refuse"
+  },
+  {
+    "id": "F1",
+    "desc": "русский текст: «Цена: 5000 руб./чел.»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Цена: 5000 руб./чел.</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "F2",
+    "desc": "русский текст: «Аренда: 3000 руб./сутки, Пн./Вт. выходной»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Аренда: 3000 руб./сутки, Пн./Вт. выходной</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "F3",
+    "desc": "русский текст: «Grand Hotel: номера с видом на вулкан»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Grand Hotel: номера с видом на вулкан</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "F4",
+    "desc": "русский текст: «Tel: +7 (4152) 20-20-20»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Tel: +7 (4152) 20-20-20</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "F5",
+    "desc": "русский текст: «Wi-Fi:бесплатно»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Wi-Fi:бесплатно</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "F6",
+    "desc": "русский текст: «Meta data: обновлено»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Meta data: обновлено</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "P1",
+    "desc": "русский текст: «Время работы: 10:00–18:00»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Время работы: 10:00–18:00</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "P2",
+    "desc": "русский текст: «Тел.: +7 (4152) 20-20-20»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Тел.: +7 (4152) 20-20-20</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "P3",
+    "desc": "русский текст: «Пишите в Telegram: @kamchatka_tours»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Пишите в Telegram: @kamchatka_tours</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "P4",
+    "desc": "русский текст: «Скидка 10% до 31.12.2026»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Скидка 10% до 31.12.2026</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  },
+  {
+    "id": "P5",
+    "desc": "русский текст: «Камчатка.рф — официальный сайт»",
+    "path": "app/(site)/x/page.tsx",
+    "base": "export default function Page() {\n  return <main><p>Старый текст</p></main>;\n}\n",
+    "next": "export default function Page() {\n  return <main><p>Камчатка.рф — официальный сайт</p></main>;\n}\n",
+    "expect": "refuse",
+    "readerExpect": "ok"
+  }
+]

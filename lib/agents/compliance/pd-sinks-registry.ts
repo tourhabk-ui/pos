@@ -208,10 +208,6 @@ export const ALLOWED_FINDINGS: readonly AllowedFinding[] = [
     file: 'lib/notifications/telegram.ts', sink: 'this.sendMessage', expr, leak: true as const,
     reason: 'sendDriverNotification шлёт водителю в Telegram имя и телефон пассажира — записанный остаток (шапка telegram.ts): вызывающих нет, чинится адресами водителей в MAX',
   })),
-  ...['text ← contactName', 'text ← phone', 'text ← email'].map((expr) => ({
-    file: 'app/api/auth/register-operator/route.ts', sink: 'fetch api.telegram.org', expr, leak: true as const,
-    reason: 'уведомление администратору о регистрации партнёра несёт имя, телефон и почту контактного лица в Telegram, а ПД ходят только в MAX (23.08); не исправлено',
-  })),
   {
     file: 'lib/agents/evo/growth-agent.ts', sink: 'INSERT INTO evo_growth_scans', expr: 'censusLine ← l.name',
     reason: '`l` здесь — объектив сканера (lens), а не лид: в строку сводки идут имена объективов',

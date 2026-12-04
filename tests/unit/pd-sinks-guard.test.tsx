@@ -220,9 +220,6 @@ describe('ревью безопасности 16.11: обходы сторожа
       'lib/notifications/telegram.ts|this.sendMessage|text ← booking.passengerName',
       'lib/notifications/telegram.ts|this.sendMessage|text ← booking.passengerPhone',
       'lib/notifications/telegram.ts|this.sendMessage|replyMarkup ← booking.passengerPhone',
-      'app/api/auth/register-operator/route.ts|fetch api.telegram.org|text ← contactName',
-      'app/api/auth/register-operator/route.ts|fetch api.telegram.org|text ← phone',
-      'app/api/auth/register-operator/route.ts|fetch api.telegram.org|text ← email',
     ]);
   });
 });

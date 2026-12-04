@@ -103,7 +103,7 @@ import { rentalPagePath, type RentalCompany, type RentalOffer } from '@/lib/rent
 import { rentalDays } from '@/lib/rental/rental-request';
 import { askHumanToSend, draftText } from '@/lib/mcp/human-confirmation';
 import { SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
-import { createPendingRequest, confirmPageUrl, PENDING_REQUEST_TTL_MIN } from '@/lib/mcp/pending-request';
+import { createPendingRequest, confirmPageUrl, PENDING_REQUEST_TTL_MIN, type ConsentProof } from '@/lib/mcp/pending-request';
 import { buildRentalLead, checkRentalDates, saveRentalLeadDetailed } from '@/lib/rental/rental-request-service';
 import { matchOffers } from '@/lib/kuzmich/car-rental-search';
 import { recordSourceEventQuietly } from '@/lib/crm/events';
@@ -192,7 +192,7 @@ interface McpCallContext {
    */
   draftPurposes?: PdConsentPurpose[];
   /** Заявку отправил человек на /confirm: согласие — его, с адресом страницы. */
-  sentByHuman?: { ip: string | null };
+  sentByHuman?: { ip: string | null; proof?: ConsentProof };
 }
 
 /**
@@ -351,6 +351,7 @@ async function admitWrite(
     phone,
     consent: consent === true,
     subject,
+    consentProof: ctx.sentByHuman?.proof ?? null,
   });
   // «Не смог проверить» здесь читается как отказ, и это решение вызывающего,
   // а не сторожа: анонимный приём ПД — не то место, где непроверенное
@@ -500,6 +501,7 @@ async function requestSeatsFromOperator(a: {
     replyChannel: 'phone',
     pdConsent: pd_consent,
     source: 'mcp',
+    isSelf: a.ctx.self,
   });
   if (!result.ok) {
     // «Запрос уже отправлен» и «у вас уже есть подтверждённая бронь» — одним
@@ -1259,6 +1261,7 @@ async function executeCreateStayRequest(rawArgs: Record<string, unknown>, ctx: M
     comment: [planCommentLine(planAttach), comment].filter(Boolean).join(' ') || null,
     consent,
     door: 'mcp',
+    isSelf: ctx.self,
   });
   if (!r.ok) {
     if (r.reason === 'not_accepting') {
@@ -1562,7 +1565,7 @@ export interface PublicToolCall {
    * lib/mcp/pending-confirm): согласие пишется как его, с адресом страницы.
    * Вход заявки остаётся mcp или a2a — откуда она пришла.
    */
-  sentByHuman?: { ip: string | null };
+  sentByHuman?: { ip: string | null; proof?: ConsentProof };
   /** Имя пришло алиасом (lib/mcp/unknown-tool): род — в журнал, сам текст — нет. */
   aliasKind?: ToolAliasKind | null;
 }
@@ -1715,6 +1718,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
         consentPurposes: ctx.draftPurposes ?? [],
         planRevision: planId ? await planRevisionOf(planId) : null,
         via: call.via === 'a2a' ? 'a2a' : 'mcp',
+        isSelf: self,
       });
       if (!token) {
         logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'refused', errorCode: 'confirm_unavailable', argKey: arg.key, ip, userAgent, self });

@@ -12,6 +12,7 @@ import {
   MARINE_TITLE, MOUNTAIN_PLACE_TYPES,
 } from '@/lib/safety/marine-alert';
 import { ALERT_MATCH_SQL } from '@/lib/services/safety/alert-place-scope';
+import { MARINE_INLAND_EXEMPT_SQL } from '@/lib/safety/marine-inland';
 import { LOCATION_TYPES } from '@/lib/places/location-types';
 
 describe('что считается морской тревогой', () => {
@@ -94,11 +95,14 @@ describe('SQL держит то же правило', () => {
   });
 
   it('правило мест исключает пару «морская тревога × горное или внутреннее место»', () => {
-    expect(ALERT_MATCH_SQL).toContain(`AND NOT (${MARINE_ALERT_SQL} AND ${MARINE_EXEMPT_PLACE_SQL})`);
+    // С 30.11 (#3932) рядом — парки и маршруты, далёкие от моря по координатам.
+    expect(ALERT_MATCH_SQL).toContain(`AND NOT (${MARINE_ALERT_SQL} AND (${MARINE_EXEMPT_PLACE_SQL} OR ${MARINE_INLAND_EXEMPT_SQL}))`);
   });
 
   it('маршрутное зеркало отдаёт тип места колонкой — иначе общее правило упадёт на маршрутах', () => {
     const src = readFileSync('lib/routes/collect-signals.ts', 'utf8');
-    expect(src).toMatch(/NULL::text AS location_type/);
+    // Тип NULL, а у маршрута далеко от моря — 'route' (#3932); колонка есть всегда.
+    expect(src).toMatch(/\$5::text AS location_type/);
+    expect(src).toMatch(/marineInland \? ROUTE_ARK_LOCATION_TYPE : null/);
   });
 });

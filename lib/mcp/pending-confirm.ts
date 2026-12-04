@@ -9,7 +9,7 @@
  * тем же правилом, что в чате Кузьмича (chatToolReply): «создана» — только
  * по признаку успеха исполнителя.
  */
-import { claimPendingRequest, releasePendingRequest } from '@/lib/mcp/pending-request';
+import { claimPendingRequest, releasePendingRequest, recordPendingSent, PENDING_MIN_OPEN_SECONDS, type ConsentProof } from '@/lib/mcp/pending-request';
 import { runPublicTool, planRevisionOf } from '@/app/api/mcp/route';
 import { chatToolReply, chatRequestUnconfirmed } from '@/lib/kuzmich/chat-request';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
@@ -17,6 +17,8 @@ import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
 export type PendingSendOutcome =
   | { kind: 'sent'; created: boolean; text: string }
   | { kind: 'gone' }
+  /** Рано: страницу не открывали или открыли только что. Заявка цела и ждёт. */
+  | { kind: 'not_ready'; reason: 'not_opened' | 'too_early' }
   | { kind: 'plan_changed' }
   /** Не дошла по временной причине (лимит, сбой базы) — заявка снова ждёт. */
   | { kind: 'retry'; text: string }
@@ -24,6 +26,10 @@ export type PendingSendOutcome =
 
 export const PENDING_GONE_TEXT =
   'Эта заявка уже отправлена или ссылка истекла. Если заявку не отправляли, попросите помощника собрать её заново — придёт новая ссылка.';
+export const PENDING_TOO_EARLY_TEXT =
+  `Заявка ещё не отправлена: страница открылась только что. Проверьте данные, подождите ${PENDING_MIN_OPEN_SECONDS} секунды и нажмите «Отправить» ещё раз.`;
+export const PENDING_NOT_OPENED_TEXT =
+  'Заявка ещё не отправлена: Ведар не отметил, что вы открыли страницу. Откройте ссылку из сообщения помощника заново и нажмите «Отправить».';
 export const PENDING_PLAN_CHANGED_TEXT =
   'План поездки изменился после того, как помощник подготовил заявку, — отправлять её на прежние данные нельзя. Попросите помощника собрать заявку заново.';
 export const PENDING_RATE_LIMITED_TEXT =
@@ -36,9 +42,10 @@ export const PENDING_FAILED_TEXT =
  * ляжет в запись согласия: null, если прокси его не прислал (без выдуманного
  * 127.0.0.1, ревью #3418).
  */
-export async function sendPendingRequest(token: string, from: { ip: string; consentIp: string | null; userAgent: string }): Promise<PendingSendOutcome> {
+export async function sendPendingRequest(token: string, from: { ip: string; consentIp: string | null; userAgent: string; proof: ConsentProof }): Promise<PendingSendOutcome> {
   const claim = await claimPendingRequest(token);
   if (claim.kind === 'gone') return { kind: 'gone' };
+  if (claim.kind === 'not_ready') return { kind: 'not_ready', reason: claim.reason };
   if (claim.kind === 'failed') return { kind: 'failed' };
   const planId = typeof claim.args.plan_id === 'string' ? claim.args.plan_id.trim() : '';
   if (planId && claim.planRevision !== null && (await planRevisionOf(planId)) !== claim.planRevision) {
@@ -50,8 +57,10 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
       rawArguments: { ...claim.args, consent: true },
       ip: from.ip,
       userAgent: from.userAgent.slice(0, 200),
-      self: false,
-      sentByHuman: { ip: from.consentIp },
+      // Черновик владельца (?self=) и после отправки — свой: не спрос и не
+      // будит партнёра (#3951; до этого отправка теряла метку).
+      self: claim.isSelf,
+      sentByHuman: { ip: from.consentIp, proof: from.proof },
       ...(claim.via === 'a2a' ? { via: 'a2a' as const } : {}),
     });
     // Лимит — временный и наступает до исполнителя, то есть до записи: заявка
@@ -62,6 +71,9 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
       if (back) return { kind: 'retry', text: PENDING_RATE_LIMITED_TEXT };
     }
     const reply = chatToolReply(out);
+    // Шаг воронки «черновик отправлен» (#3951) — только когда заявка записана:
+    // отказ исполнителя (тура нет, мест нет) отправкой не считается.
+    if (reply.created) await recordPendingSent(claim);
     return { kind: 'sent', created: reply.created, text: reply.text };
   } catch (err) {
     // Исключение после того, как заявка забрана: дошла ли запись, неизвестно —

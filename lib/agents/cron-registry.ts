@@ -223,6 +223,15 @@ export const CRON_REGISTRY: CronEntry[] = [
     everyMin: DAY, tier: 'ops', agentId: 'client-errors-census', triggerable: false,
   },
   {
+    key: 'vedar-pulse-snapshot', label: 'Пульс: память чисел',
+    description: 'Раз в камчатские сутки — одна строка журнала прогонов с числами блока «Пульс Ведара»; колонка «7 дней назад» сравнивает с ней живые числа (этап 2.1 плана самоулучшения). Без модели.',
+    // Две ноги: супервизор start.js раз в час и четвёртый шаг суточного
+    // cron-client-errors.yml. Адрес явно: workflow общий.
+    endpoint: 'vedar-pulse-snapshot',
+    workflow: 'cron-client-errors.yml', cron: '17 19 * * *', schedule: 'раз в сутки (супервизор — каждый час, пишет первый за сутки)',
+    everyMin: DAY, tier: 'quality', agentId: 'vedar-pulse', triggerable: false,
+  },
+  {
     key: 'payments', label: 'Abandoned Booking Recovery',
     description: 'Поиск брошенных бронирований.',
     workflow: 'cron-payments.yml', cron: '0 * * * *', schedule: 'каждый час',
@@ -251,12 +260,28 @@ export const CRON_REGISTRY: CronEntry[] = [
     endpoint: 'answer-notices',
   },
   {
+    key: 'tour-edit-signal', label: 'Tour Edit Signal',
+    description: 'Раз в час на оператора — одно сообщение администратору о новых правках туров на проверку (#3959). Без модели.',
+    // Две ноги: супервизор start.js раз в час и шаг общего получасового
+    // файла; аренда окна 60 мин держит «раз в час».
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'раз в час (шаг каждые 30 мин, аренда окна 60 мин)',
+    everyMin: 60, tier: 'ops', agentId: 'tour-edit-signal', triggerable: false,
+    endpoint: 'tour-edit-signal',
+  },
+  {
     key: 'agent-request-notify', label: 'Agent Request Notify',
     description: 'Подписки агентов на изменения заявок (notify_url, 1348): сверка вида заявки и подписанный POST с разницей.',
     workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин',
     everyMin: 30, tier: 'ops', agentId: 'agent-request-notify', triggerable: false,
     githubOnly: true,
     endpoint: 'agent-request-notify',
+  },
+  {
+    key: 'kernel-digest', label: 'Volcano OS Digest',
+    description: 'Утренняя сводка ядра владельцу в Telegram: прогоны агентов, запреты ядра, поломки, траты LLM из лимита и стоп; раз в сутки 08:30–12:00 КМЧ, без модели.',
+    workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин; сводка раз в сутки 08:30–12:00 КМЧ',
+    everyMin: 30, tier: 'ops', agentId: 'kernel-digest', triggerable: false,
+    endpoint: 'kernel-digest',
   },
   {
     key: 'crm-reminders', label: 'CRM Task Reminders',
@@ -430,9 +455,9 @@ export const CRON_REGISTRY: CronEntry[] = [
     // по ключу реестра. agentId нет намеренно.
     key: 'evo-review', label: 'Evo Review',
     description: 'AI-ревью кода Growth Scan на раннере (без гео-блока) + запись находок.',
-    workflow: 'evo-review.yml', cron: '11 19 * * *', schedule: 'ежедневно · 19:11 UTC (07:11 по Камчатке)',
+    workflow: 'evo-review.yml', cron: '11 19 * * 1,4', schedule: 'пн и чт · 19:11 UTC (07:11 по Камчатке)',
     endpoint: 'evo-review-job',
-    everyMin: DAY, tier: 'growth', agentId: null, triggerable: false,
+    everyMin: 4 * DAY, tier: 'growth', agentId: null, triggerable: false,
   },
   // kb-gap снят с расписания 2026-11-29 (аудит пользы агентов): auto_gap
   // Кузьмич не читает — cron-kb-gap.yml только ручной.
@@ -646,6 +671,9 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // приёмник вообще). Отказ самой переписи — HTTP не 200 или ok=false, и он
   // красит прогон на месте.
   'client-errors-census': 'normal',
+  // Успех без чисел не пишется: ноль значений — прогон `failed` с кодом. Успех
+  // с нулём созданного значит, что запись пропала, — это поломка.
+  'vedar-pulse-snapshot': 'broken',
   'eco-expire': 'normal',
   // Ноль напоминаний = ни у кого из туристов документ не кончается в ближайшие
   // 30 дней. При нынешнем числе загруженных документов это обычное дело, а не
@@ -667,9 +695,16 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   // Ноль строк — норма: нажатие довело все сообщения само. Поломка видна иначе:
   // отказ базы отдаёт 500, а недоставленное без менеджера называет Watchdog.
   'answer-notices': 'normal',
+  // Ноль сообщений — норма: новых правок туров за час не было. Поломка видна
+  // иначе — отказ базы отдаёт 500, недоставленное сообщение — 502.
+  'tour-edit-signal': 'normal',
   // Ноль напоминаний — норма: сроки не подошли или тихие часы. Поломка видна
   // иначе — отказ базы отдаёт 500, ни одной доставки при должниках — 502.
   'crm-reminders': 'normal',
+  // Ноль отправок — норма: сводка уходит раз в сутки, а вне окна 08:30–12:00
+  // по Камчатке и после отправки каждый получасовой прогон пуст. Поломка видна
+  // иначе — недоставка и отказ журнала отправок отдают 502 и пишут 'failed'.
+  'kernel-digest': 'normal',
   // Ноль доставок — норма: подписок нет или ни одна заявка не изменилась.
   // Поломка видна иначе — отказ базы отдаёт 500, нет ENCRYPTION_KEY при живых
   // подписках — 502; отказы приёмников — числами в ответе, не провалом.

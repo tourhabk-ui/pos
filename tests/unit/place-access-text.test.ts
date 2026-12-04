@@ -84,7 +84,7 @@ describe('связка с карточкой', () => {
   it('текст рисует сама карточка в первом HTML, а не блок без SSR', () => {
     const card = read('app/places/[id]/_PlaceDetailClient.tsx');
     expect(card).toContain("import { composeAccessText } from '@/lib/places/access-text';");
-    expect(card).toMatch(/<Section title="Как добраться">[\s\S]*?composeAccessText\(\{[\s\S]*?\}\)\.join\(' '\)[\s\S]*?<PlaceAccess/);
+    expect(card).toMatch(/<Section title="Как добраться"[^>]*>[\s\S]*?composeAccessText\(\{[\s\S]*?\}\)\.join\(' '\)[\s\S]*?<PlaceAccess/);
     expect(card).toMatch(/PlaceAccess\s*=\s*dynamic\([\s\S]*?ssr: false/);
     const access = read('components/places/PlaceAccess.tsx');
     expect(access).not.toContain('accessInfo');

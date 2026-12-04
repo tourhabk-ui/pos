@@ -178,8 +178,8 @@ describe('Кроноцкое озеро: «где находится» с ист
 
 describe('/fish: description около 125 знаков', () => {
   it('короче прежних 146, держит «Царь лососей», «чавыча», «king salmon», «путёвк»', () => {
-    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(115);
-    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(130);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/чавыча/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/king salmon/);

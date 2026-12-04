@@ -179,7 +179,7 @@ describe('decidePolicy при закрытом стопе', () => {
   });
 
   it('инициатива без модели и не-инициативы не затронуты', async () => {
-    for (const capability of ['initiative.send_notification', 'initiative.tour_suspend', 'initiative.bulk_notify']) {
+    for (const capability of ['initiative.send_notification', 'initiative.operator_warning', 'initiative.bulk_notify']) {
       expect((await decidePolicy({ principal: CRON, capability, phase: 'admission' })).decision, capability).toBe('allow');
     }
     expect((await decidePolicy({ principal: { type: 'operator', id: '7' }, capability: 'tour.set_published', phase: 'admission' })).decision).toBe('allow');

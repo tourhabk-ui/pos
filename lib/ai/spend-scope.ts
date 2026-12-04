@@ -28,3 +28,17 @@ export const RUNNER_SPEND_SQL = `spent_where = '${SPENT_ON_RUNNER}'`;
 
 /** Окно стопа и крона: сутки UTC. */
 export const SPEND_TODAY_SQL = `created_at >= DATE_TRUNC('day', NOW())`;
+
+/**
+ * Момент начала суток стопа — то же выражение, что стоит в `SPEND_TODAY_SQL`
+ * и в ключе задачи стопа (`readLlmSpendWithDayKey`, lib/ai/anon-chat-guard.ts).
+ * Какой это час по Камчатке, решает пояс сессии БД, поэтому сводка ядра
+ * (lib/agents/kernel-digest.ts) час не зашивает, а читает сам момент этим
+ * выражением. Одно выражение — одна граница: сторож
+ * tests/unit/kernel-digest.test.ts сверяет, что все три места его содержат.
+ */
+export const STOP_DAY_START_SQL = "DATE_TRUNC('day', NOW())";
+
+/** Последние закрытые сутки стопа целиком: от предыдущей границы до текущей. */
+export const SPEND_PREV_DAY_SQL =
+  `created_at >= ${STOP_DAY_START_SQL} - INTERVAL '1 day' AND created_at < ${STOP_DAY_START_SQL}`;

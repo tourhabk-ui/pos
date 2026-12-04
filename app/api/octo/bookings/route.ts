@@ -8,6 +8,7 @@ import { requireOctoAuth, applyOctoRateLimitHeaders } from '@/lib/octo/auth';
 import { BookingCreateSchema } from '@/lib/octo/schemas';
 import { createBooking, getBookingByUuid } from '@/lib/octo/service';
 import { mapBooking } from '@/lib/octo/mappers';
+import { dateOfAvailabilityId } from '@/lib/octo/availability-input';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,8 +46,20 @@ export async function POST(request: NextRequest) {
 
   const { productId, optionId, availabilityId, unitItems, contact, notes, resellerReference } = parsed.data;
 
-  // Parse date from availabilityId (format: productId-optionId-YYYY-MM-DD)
-  const datePart = availabilityId.split('-').slice(-3).join('-');
+  // День выезда — из номера наличия, и только если номер ровно тот, что канал
+  // выдал для этого тура и этой опции. До 02.12 брались три последних куска
+  // строки по дефисам, чем бы они ни были: мусор уходил в SQL ошибкой 500.
+  const datePart = dateOfAvailabilityId(availabilityId, productId, optionId);
+  if (datePart === null) {
+    const response = NextResponse.json(
+      {
+        error: 'INVALID_AVAILABILITY_ID',
+        errorMessage: 'availabilityId must be the id returned by /availability for this productId and optionId',
+      },
+      { status: 400 }
+    );
+    return applyOctoRateLimitHeaders(response, authResult);
+  }
   const adultCount = unitItems.filter(u => u.unitId === 'ADULT').length;
   const childCount = unitItems.filter(u => u.unitId === 'CHILD' || u.unitId === 'YOUTH').length;
 
@@ -69,7 +82,7 @@ export async function POST(request: NextRequest) {
   if ('error' in result) {
     const status = result.error === 'PRODUCT_NOT_FOUND' || result.error === 'OPTION_NOT_FOUND' ? 404 : 400;
     const response = NextResponse.json(
-      { error: result.error, errorMessage: `${result.error}` },
+      { error: result.error, errorMessage: ('errorMessage' in result && result.errorMessage) || `${result.error}` },
       { status }
     );
     return applyOctoRateLimitHeaders(response, authResult);

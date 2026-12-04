@@ -523,3 +523,25 @@ describe('конспект — ширина карточки, факты пер�
     expect(aside.querySelector('[data-zh-facts]')).not.toBeNull();
   });
 });
+
+describe('/zh/places/[slug]: китайское имя из ZH_PLACE_TITLES, когда OSM name:zh нет (аудит /zh/ 01.12)', () => {
+  it('Курильское озеро — title и H1 «库里尔湖», русское имя и источник рядом; не «（俄文名）»', async () => {
+    PLACE_ROW = { ...PLACE, slug: 'kurilskoe-ozero', name: 'Курильское озеро' };
+    const mod = await import('@/app/zh/places/[slug]/page');
+    const meta = await mod.generateMetadata({ params: Promise.resolve({ slug: 'kurilskoe-ozero' }) });
+    expect((meta.title as { absolute: string }).absolute).toBe('库里尔湖｜堪察加地点（中文摘要）｜Vedar 堪察加');
+    expect(meta.openGraph?.title).toBe('库里尔湖');
+    const { container } = render(await mod.default({ params: Promise.resolve({ slug: 'kurilskoe-ozero' }) }));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('库里尔湖');
+    expect((container.querySelector('[data-zh-original-title]') as HTMLElement).textContent).toBe('Курильское озеро');
+    expect((container.querySelector('[data-zh-name-source]') as HTMLElement).textContent).toContain('库里尔斯科耶湖');
+    expect(container.querySelector('[data-zh-ru-name]')).toBeNull();
+    expect(container.textContent).not.toContain('库页湖');
+  });
+
+  it('места нет в списке — как раньше: русское имя с «（俄文名）»', async () => {
+    const mod = await import('@/app/zh/places/[slug]/page');
+    const meta = await mod.generateMetadata({ params: Promise.resolve({ slug: 'kronotskij-zapovednik' }) });
+    expect((meta.title as { absolute: string }).absolute).toBe(`${PLACE.name}${ZH_DETAIL.ruName}｜堪察加地点（中文摘要）｜Vedar 堪察加`);
+  });
+});

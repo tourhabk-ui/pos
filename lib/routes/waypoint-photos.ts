@@ -18,7 +18,7 @@
  */
 import { shownPhotoSql } from '@/lib/images/origin';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
-import { authorFeedSlug, photoCreditFor, type PhotoCredit } from '@/lib/media/author-credit';
+import { authorFeedSlug, photoCreditFor, type PhotoCredit, feedSlugSet, type FeedSlugInput } from '@/lib/media/author-credit';
 
 export const WAYPOINT_PHOTOS_LIMIT = 8;
 
@@ -74,7 +74,7 @@ type WaypointPhotoRow = {
   partner_name?: unknown; partner_slug?: unknown; partner_public?: unknown;
 };
 
-export function toWaypointPhotos(rows: WaypointPhotoRow[], opts: { feedSlugs?: ReadonlySet<string>; feedEnabled?: boolean } = {}): WaypointPhotos {
+export function toWaypointPhotos(rows: WaypointPhotoRow[], opts: { feedSlugs?: FeedSlugInput; feedEnabled?: boolean } = {}): WaypointPhotos {
   const out: WaypointPhotos = { urls: [], authors: [], placeNames: [], credits: [] };
   for (const r of rows) {
     if (typeof r.url !== 'string' || out.urls.includes(r.url)) continue;
@@ -88,7 +88,7 @@ export function toWaypointPhotos(rows: WaypointPhotoRow[], opts: { feedSlugs?: R
       partner: partnerName
         ? { name: partnerName, slug: typeof r.partner_slug === 'string' ? r.partner_slug : null, isPublic: r.partner_public === true }
         : null,
-      feedEligible: author ? (opts.feedSlugs?.has(authorFeedSlug(author) ?? '') ?? false) : false,
+      feedEligible: author ? feedSlugSet(opts.feedSlugs).has(authorFeedSlug(author) ?? '') : false,
       feedEnabled: opts.feedEnabled,
     }));
   }

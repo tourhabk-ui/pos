@@ -105,6 +105,8 @@ export interface PlaceReview {
   comment: string | null;
   authorName: string;
   createdAt: string;
+  /** Отзыв после завершённой поездки через Ведар или одобренный модератором. */
+  isVerified?: boolean;
 }
 
 export interface PlaceTour {
@@ -250,7 +252,7 @@ export interface PlaceData {
   toursDay?: string;
   reviews: PlaceReview[];
   /** Сводка по всем отзывам места (а не по показанным десяти). */
-  reviewsSummary?: { total: number; avg: number | null };
+  reviewsSummary?: { total: number; avg: number | null; unverified?: number | null };
   nearby: NearbyPlace[];
 }
 

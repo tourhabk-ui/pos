@@ -1,103 +1,83 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAuth } from '@/lib/auth/middleware';
-import { verifyPassword, hashPassword, passwordSchema } from '@/lib/auth/password';
-import { query } from '@/lib/database';
+import { passwordSchema } from '@/lib/auth/password';
+import { getTokenFromRequest } from '@/lib/auth';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
+import { changeSessionPassword } from '@/lib/auth/password-change';
+import { redactPII } from '@/lib/security/pii-redact';
 
 const ChangePasswordSchema = z.object({
-  currentPassword: z.string({ message: 'Текущий пароль обязателен' }).min(1, 'Текущий пароль не может быть пустым'),
+  currentPassword: z
+    .string({ message: 'Текущий пароль обязателен' })
+    .min(1, 'Текущий пароль не может быть пустым')
+    .max(200, 'Пароль длиннее 200 символов'),
   newPassword: passwordSchema,
 });
 
 const passwordLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
 
+/** Метка «тело не JSON»: `null` в теле — тоже JSON, его судит схема. */
+const NOT_JSON = Symbol('not-json');
+
 export const dynamic = 'force-dynamic';
 
 /**
- * PATCH /api/tourist/profile/password
- * Change password for the authenticated user.
- * Body: { currentPassword: string; newPassword: string }
+ * PATCH /api/tourist/profile/password — смена пароля в профиле туриста.
+ * Тело: { currentPassword, newPassword }.
+ *
+ * Правило смены — одно с баннером оператора (lib/auth/password-change): счёт
+ * неверных паролей на аккаунт, отзыв остальных сессий одной транзакцией с
+ * новым паролем, прямой отказ аккаунту без пароля.
+ *
+ * Сторож: tests/unit/password-change-doors.test.ts.
  */
 export async function PATCH(request: NextRequest) {
-  const ip = getClientIp(request.headers);
-  if (!passwordLimiter.check(ip)) {
+  if (!passwordLimiter.check(getClientIp(request.headers))) {
     return NextResponse.json(
       { success: false, error: 'Слишком много попыток смены пароля. Попробуйте позже.' },
-      { status: 429 }
+      { status: 429 },
     );
   }
 
-  const authResult = await requireAuth(request);
-  if (authResult instanceof NextResponse) return authResult;
+  const auth = await requireAuth(request);
+  if (auth instanceof NextResponse) return auth;
 
-  const user = authResult;
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch (error) {
-    const e = error as { code?: string; message?: string };
-    console.error('[tourist/profile/password] отказ', { sqlstate: e?.code, message: e?.message });
-    return NextResponse.json(
-      { success: false, error: 'Некорректный формат запроса' },
-      { status: 400 }
-    );
+  const body: unknown = await request.json().catch(() => NOT_JSON);
+  if (body === NOT_JSON) {
+    return NextResponse.json({ success: false, error: 'Некорректный формат запроса' }, { status: 400 });
   }
-
   const parsed = ChangePasswordSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { success: false, error: parsed.error.issues[0]?.message || 'Некорректные данные' },
-      { status: 400 }
+      { status: 400 },
     );
   }
-  const { currentPassword, newPassword } = parsed.data;
 
   try {
-    // Fetch current password hash
-    const result = await query<{ password_hash: string }>(
-      `SELECT password_hash FROM users WHERE id = $1`,
-      [user.userId]
+    const outcome = await changeSessionPassword(
+      auth.userId,
+      getTokenFromRequest(request),
+      parsed.data.currentPassword,
+      parsed.data.newPassword,
     );
-
-    if (result.rows.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Пользователь не найден' },
-        { status: 404 }
-      );
+    if (!outcome.ok) {
+      return NextResponse.json({ success: false, error: outcome.error }, { status: outcome.status });
     }
-
-    const { password_hash } = result.rows[0];
-
-    // Verify current password
-    const isValid = await verifyPassword(currentPassword, password_hash);
-    if (!isValid) {
-      return NextResponse.json(
-        { success: false, error: 'Текущий пароль указан неверно' },
-        { status: 400 }
-      );
-    }
-
-    // Hash and save new password
-    const newHash = await hashPassword(newPassword);
-    await query(
-      `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
-      [newHash, user.userId]
-    );
-
-    return NextResponse.json({ success: true, message: 'Пароль успешно изменён' });
+    return NextResponse.json({
+      success: true,
+      message: 'Пароль успешно изменён',
+      sessionsRevoked: outcome.sessionsRevoked,
+    });
   } catch (error) {
-    const e = error as { code?: string; message?: string };
-    console.error('[tourist/profile/password] отказ', { sqlstate: e?.code, message: e?.message });
-    const msg = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json(
-      {
-        success: false,
-        error: 'Ошибка при смене пароля',
-        details: process.env.NODE_ENV === 'development' ? msg : undefined,
-      },
-      { status: 500 }
-    );
+    // Код отказа базы (SQLSTATE) — в лог; текст — через маску ПД.
+    const sqlstate = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code) : 'нет';
+    console.error('[tourist/profile/password] смена пароля не выполнена', {
+      sqlstate,
+      message: redactPII(error instanceof Error ? error.message : String(error)),
+    });
+    return NextResponse.json({ success: false, error: 'Не удалось сменить пароль. Попробуйте ещё раз.' }, { status: 500 });
   }
 }

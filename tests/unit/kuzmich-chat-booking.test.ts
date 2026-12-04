@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseChatBookingPrefill } from '@/lib/kuzmich/booking-prefill';
 import { TOURIST_PROMPT } from '@/lib/ai/prompts';
+import { chatBookingForm } from '@/lib/ai/chat-tour-cards';
 
 const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf-8');
 const TODAY = new Date('2026-11-01T00:00:00Z');
@@ -22,7 +23,16 @@ describe('Кузьмич оформляет заявку в чате (01.11)', (
   it('чат отдаёт карточку с предзаполнением; карточка шлёт согласие', () => {
     const route = read('app/api/ai/chat/route.ts');
     expect(route).toMatch(/parseChatBookingPrefill\(rawMessage\)/);
-    expect(route).toMatch(/prefillDate: bookingPrefill\.date/);
+    // Форму собирает chatBookingForm (#3955): роут отдаёт ей разобранную
+    // реплику, а дата и люди из неё доходят до формы — судится вызовом.
+    expect(route).toMatch(/chatBookingForm\(bookingFormTour, bookingPrefill\)/);
+    const tour = {
+      id: 7, title: 'Курильское', base_price: '15000', price_unit: 'per_person',
+      multi_day_count: null, duration_hours: 8, tour_image: null, operator_name: 'Оператор',
+    } as unknown as Parameters<typeof chatBookingForm>[0];
+    const prefill = parseChatBookingPrefill('хочу на Курильское 2027-07-15, нас 3', TODAY);
+    expect(chatBookingForm(tour, prefill)).toMatchObject({ tourId: 7, prefillDate: '2027-07-15', prefillGuests: 3 });
+    expect(chatBookingForm(tour, {})).toMatchObject({ prefillDate: null, prefillGuests: null });
     const card = read('app/kuzmich/_KuzmichClient.tsx');
     expect(card).toMatch(/pd_consent: pdConsent/);
     expect(card).toMatch(/disabled=\{submitting \|\| !pdConsent\}/);

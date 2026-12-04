@@ -13,7 +13,7 @@ import {
   X, ChevronDown, Mountain, ArrowRight, Send,
 } from 'lucide-react';
 import type { CatalogSummary } from '@/lib/search/tour-search';
-import { OFFER_ORDER_NOTE, SORT_CHOICE_NOTE_RU } from '@/lib/tours/offer-order';
+import { OFFER_ORDER_NOTE_TURNS, SORT_CHOICE_NOTE_RU } from '@/lib/tours/offer-order';
 import { activityIcon, iconSpeaksInRow } from '@/lib/tours/activity-icons';
 import {
   catalogAvailability, isInSeason, AVAILABILITY_LABEL, type CatalogAvailability,
@@ -61,6 +61,12 @@ interface Tour {
    * #3476). Не пришло — не знаем, строка прежняя.
    */
   any_day_open?: boolean | null;
+  /**
+   * Тур ведёт календарь (`keepsScheduleSql`). false — календаря нет, и без
+   * окна сезона тур принимает заявку на любую дату (`acceptsAnyDate`). Не
+   * пришло — не знаем, строка прежняя.
+   */
+  keeps_schedule?: boolean | null;
 }
 
 /* ─── Constants ─── */
@@ -86,7 +92,7 @@ import { plural } from '@/lib/home/data-freshness';
 import { detectFishSpecies } from '@/lib/fish-species';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
-import { onRequestLine } from '@/lib/tours/request-window';
+import { ANY_DATE_LINE, acceptsAnyDate, onRequestLine } from '@/lib/tours/request-window';
 import { anyDayCatalogLine } from '@/lib/tours/schedule-kind';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { cardDuration, cardPrice } from '@/lib/tours/card-facts';
@@ -123,6 +129,14 @@ function sortFromUrl(v: string | null): string {
 
 /** Сколько туров дозапрашивает «Показать ещё» — тот же размер, что первая страница. */
 const PAGE_SIZE = 50;
+/**
+ * Сколько туров рисуется полными карточками, и на сколько их прибавляет
+ * «Показать ещё» (#3989, аудит сайта 01.12). Первый HTML несёт всю выдачу
+ * (CATALOG_FIRST_PAGE, сторож 08.11: у робота ссылка на каждый тур), но на
+ * телефоне 77 карточек с фото, ценой и кнопками — длинная тяжёлая страница.
+ * Остальные туры выдачи стоят под карточками видимым списком ссылок.
+ */
+export const CATALOG_FULL_CARDS = 24;
 /** Потолок `limit` роута (MarketplaceToursQuerySchema): перечитывание с начала не просит больше. */
 const MAX_PAGE = 100;
 
@@ -354,10 +368,14 @@ function TourCard({
   const anyDay = availability !== 'dates' && tour.any_day_open === true
     ? anyDayCatalogLine(tour, kamchatkaDate(new Date()))
     : null;
+  // Календаря и окна сезона нет — заявка на любую дату, места подтвердит
+  // оператор (слово владельца 02.12 «1»). Мест строка не обещает.
+  const anyDate = availability !== 'dates' && anyDay == null && acceptsAnyDate(tour, kamchatkaDate(new Date()));
   const availabilityText = anyDay
-    ?? (availability === 'on_request'
-      ? onRequestLine(tour, kamchatkaDate(new Date()))
-      : AVAILABILITY_LABEL[availability]);
+    ?? (anyDate ? ANY_DATE_LINE
+      : availability === 'on_request'
+        ? onRequestLine(tour, kamchatkaDate(new Date()))
+        : AVAILABILITY_LABEL[availability]);
   const priceOld = tour.price_old ? Number(tour.price_old) : null;
   const basePrice = cardPrice(tour);
   const features = deriveFeatures(tour);
@@ -445,7 +463,7 @@ function TourCard({
           <span className="px-2 py-0.5 rounded-full border" style={chipStyle}>{activity}</span>
           {diffBadge && <span className="px-2 py-0.5 rounded-full border" style={chipStyle}>{diffBadge.label}</span>}
           <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: AVAILABILITY_DOT[availability] }} />
+            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: AVAILABILITY_DOT[anyDate ? 'on_request' : availability] }} />
             <span className={availability === 'dates' ? '' : 'font-medium'}>{availabilityText}</span>
           </span>
           {showSeason && (
@@ -597,6 +615,8 @@ export default function MarketplaceClient({
   const [orderDay, setOrderDay] = useState<string | null>(initialDay);
   const [loading, setLoading] = useState(initialKey === null);
   const [loadingMore, setLoadingMore] = useState(false);
+  /** Сколько туров выдачи стоит полными карточками; остальные загруженные — списком ссылок. */
+  const [cardCount, setCardCount] = useState(CATALOG_FULL_CARDS);
   const [moreError, setMoreError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
@@ -738,6 +758,7 @@ export default function MarketplaceClient({
         if (data?.tours) setTours(data.tours);
         if (data?.total != null) setTotal(data.total);
         setOrderDay(typeof data?.day === 'string' ? data.day : null);
+        setCardCount(CATALOG_FULL_CARDS);
       })
       .catch(err => {
         console.error('[catalog] туры не загружены', err instanceof Error ? err.message : err);
@@ -756,8 +777,12 @@ export default function MarketplaceClient({
    * меньше, чем всего (у тура за это время открылась или занялась дата, и он
    * переехал между страницами), — список перечитывается с начала на ту же
    * длину, а не остаётся с кнопкой, которая ничего не добавляет.
+   *
+   * С #3989 запрос уходит, только когда карточкам не хватает уже загруженного:
+   * `nextCards` — сколько карточек будет после удачного ответа. Отказ число
+   * карточек не меняет.
    */
-  const loadMore = useCallback(async () => {
+  const loadMore = useCallback(async (nextCards: number) => {
     const shown = tours;
     const fetchPage = async (offset: number, limit: number, day: string | null) => {
       const params = buildParams();
@@ -780,10 +805,12 @@ export default function MarketplaceClient({
         setTours(again.tours ?? shown);
         if (again.total != null) setTotal(again.total);
         setOrderDay(typeof again.day === 'string' ? again.day : null);
+        setCardCount(nextCards);
         return;
       }
       setTours([...shown, ...fresh]);
       if (data.total != null) setTotal(data.total);
+      setCardCount(nextCards);
     } catch (err) {
       console.error('[catalog] следующие туры не загружены', err instanceof Error ? err.message : err);
       setMoreError('Следующие туры не загрузились. Попробуйте ещё раз.');
@@ -791,6 +818,27 @@ export default function MarketplaceClient({
       setLoadingMore(false);
     }
   }, [buildParams, tours, total, orderDay]);
+
+  /** Туры выдачи полными карточками и лёгким списком: каждый тур — ровно в одном из двух. */
+  const cards = tours.slice(0, Math.min(cardCount, tours.length));
+  const listed = tours.slice(cards.length);
+  /** Всего туров выдачи: не меньше загруженного, даже если сервер назвал меньше. */
+  const outOf = Math.max(total, tours.length);
+
+  /**
+   * «Показать ещё»: следующие CATALOG_FULL_CARDS туров становятся карточками.
+   * Пока их хватает в загруженном — без запроса; не хватает, а на сервере
+   * есть ещё, — дозапрос следующей страницы.
+   */
+  const showMore = () => {
+    const next = cards.length + CATALOG_FULL_CARDS;
+    if (next > tours.length && tours.length < total) {
+      void loadMore(next);
+      return;
+    }
+    setMoreError('');
+    setCardCount(Math.min(next, tours.length));
+  };
 
   // Sync URL — deep-link на текущие фильтры всегда актуален. Первый прогон
   // пропускается: состояние ещё умолчательное, а адрес мог нести фильтры —
@@ -1035,7 +1083,8 @@ export default function MarketplaceClient({
               Как устроен порядок <span aria-hidden>ⓘ</span>
             </summary>
             <div className="mt-1 space-y-1">
-              <p>{OFFER_ORDER_NOTE.ru}</p>
+              {/* Каталог идёт кругом компаний (#3988) — подпись называет круг. */}
+              <p>{OFFER_ORDER_NOTE_TURNS.ru}</p>
               <p>{SORT_CHOICE_NOTE_RU}</p>
             </div>
           </details>
@@ -1067,9 +1116,10 @@ export default function MarketplaceClient({
 
           {/* Сколько показано из скольких — всегда, и на телефоне: список
               может быть длиннее страницы, и это должно быть видно. */}
-          {!loading && !error && total > 0 && (
+          {!loading && !error && outOf > 0 && (
             <p className="text-sm text-[var(--text-secondary)] mb-5 tabular-nums" aria-live="polite">
-              Показано {tours.length} из {total} {plural(total, 'тура', 'туров', 'туров')}
+              Показано {cards.length} из {outOf} {plural(outOf, 'тура', 'туров', 'туров')}
+              {listed.length > 0 && `, ещё ${listed.length} — списком ниже`}
             </p>
           )}
 
@@ -1128,8 +1178,8 @@ export default function MarketplaceClient({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-              {tours.map((tour, i) => (
-                <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, tours.length - 1)}>
+              {cards.map((tour, i) => (
+                <FragmentWithBanner key={tour.id} showBanner={i === Math.min(2, cards.length - 1)}>
                   {/* Фото первой карточки — элемент LCP витрины на телефоне
                       (прогон 9, 14.10: LCP 3,6 с, из них 2,1 с — задержка
                       ленивой загрузки). Остальные карточки — лениво. */}
@@ -1144,21 +1194,56 @@ export default function MarketplaceClient({
             </div>
           )}
 
-          {!loading && !error && tours.length > 0 && tours.length < total && (
+          {!loading && !error && cards.length > 0 && cards.length < outOf && (
             <div className="mt-8 flex flex-col items-center gap-2">
               <button
                 type="button"
-                onClick={loadMore}
+                onClick={showMore}
                 disabled={loadingMore}
                 aria-busy={loadingMore}
                 className="ds-btn ds-btn-secondary min-h-[44px] text-sm rounded-lg disabled:opacity-60"
               >
-                {loadingMore ? 'Загружаем…' : `Показать ещё ${Math.min(PAGE_SIZE, total - tours.length)}`}
+                {loadingMore
+                  ? 'Загружаем…'
+                  : `Показать ещё ${Math.min(CATALOG_FULL_CARDS, outOf - cards.length)}`}
               </button>
               {moreError && (
                 <p role="alert" className="text-sm text-[var(--danger)]">{moreError}</p>
               )}
             </div>
+          )}
+
+          {/* Остальные туры выдачи — видимым списком ссылок: название и
+              компания, без фото и кнопок (#3989). Это текст страницы, а не
+              скрытый блок: у робота поисковика ссылка на каждый тур выдачи,
+              у человека на телефоне — короткая страница. */}
+          {!loading && !error && listed.length > 0 && (
+            <section className="mt-8" aria-labelledby="catalog-more-tours">
+              <h2
+                id="catalog-more-tours"
+                className="text-base font-semibold tracking-tight leading-tight text-balance text-[var(--text-primary)] mb-3"
+              >
+                Ещё {listed.length} {plural(listed.length, 'тур', 'тура', 'туров')} в этой выдаче
+              </h2>
+              <ul
+                aria-labelledby="catalog-more-tours"
+                className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] divide-y divide-[var(--border)]"
+              >
+                {listed.map(tour => (
+                  <li key={tour.id} className="px-4 pb-2">
+                    <Link
+                      href={tourPath(tour)}
+                      className="flex min-h-[44px] items-center text-sm text-[var(--ocean)] hover:underline"
+                    >
+                      {tour.title}
+                    </Link>
+                    {tour.operator_name?.trim() && (
+                      <span className="block text-xs text-[var(--text-secondary)]">{tour.operator_name}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
         </div>
       </div>

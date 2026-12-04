@@ -136,10 +136,31 @@ export function prUrlFromResource(resourceType: string | null, resourceId: strin
   return m ? `https://github.com/${m[1]}/pull/${m[2]}` : null;
 }
 
-function fmtTime(iso: string): string {
-  const d = new Date(iso.replace(' ', 'T'));
+/**
+ * Время события ядра для ленты кокпита.
+ *
+ * API отдаёт `created_at::text`, и Postgres часто пишет смещение как `+03`
+ * без двоеточия. `Date` такое значение отвергает, и на экране оставалась
+ * сырая строка базы. Года в подписи раньше не было — «04.09» без года
+ * легко принять за свежую дату. Здесь смещение нормализуется, время
+ * показывается по Камчатке, с годом. Внешний вид блока не меняется.
+ */
+export function fmtTime(iso: string): string {
+  const normalized = iso.trim().replace(' ', 'T').replace(
+    /([+-]\d{2})(?::?(\d{2}))?$/,
+    (_m, hh: string, mm?: string) => `${hh}:${mm ?? '00'}`,
+  );
+  const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return d.toLocaleString('ru-RU', {
+    timeZone: 'Asia/Kamchatka',
+    year: 'numeric',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
 
 function shortId(id: string): string {

@@ -167,7 +167,9 @@ describe('контур подключён', () => {
     const screen = read('app/routes/[id]/prepare/_PrepareClient.tsx');
     expect(screen).toMatch(/shareBriefing/);
     expect(screen).toMatch(/Когда ждать обратно/);
-    expect(screen).toMatch(/buildBriefingSnapshot/);
+    // Тело запроса собирает одна функция; что она отдаёт серверу, судит
+    // вызовом tests/unit/briefing-share-server-snapshot.test.ts.
+    expect(screen).toMatch(/buildShareRequest/);
   });
 
   it('в кокпите «Группа» вместо AI-чата', () => {

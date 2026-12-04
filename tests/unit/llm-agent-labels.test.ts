@@ -279,15 +279,29 @@ const DECISION_NAMES = [
  * принимает только daily-spend-gate; остальные — его вход или чтение суммы
  * для своего ответа. PR 2c добавил два прямых пути за воротами:
  * картинки DashScope (cover-image) и первую ступень разведчика (scout-innovator).
+ * #3961, шаг 3 (01.12): предел ИИ кабинета оператора (ai-quota) спрашивает
+ * общий стоп до счёта вызова компании — закрыт, место не списывается
+ * (замечание Bugbot #4026). Это вход: решение остаётся в daily-spend-gate.
+ * 02.12 (проверка пишущих маршрутов): распознавание снимков (/api/ai/vision)
+ * спрашивает общий стоп до платного вызова зрения — так же, как чат. Это
+ * вход: решение остаётся в daily-spend-gate.
+ * 03.12 (PR #4068, PT-7): голос в MAX спрашивает общий стоп до платной
+ * расшифровки (callGeminiTranscribe) — так же, как чат в core.ts.
+ * Решение остаётся в daily-spend-gate, логика стопа не менялась.
  */
 const DECISION_IMPORTERS: readonly string[] = [
   'app/api/ai/chat-stream/route.ts',
   'app/api/ai/chat/route.ts',
+  'app/api/ai/vision/route.ts',
   'app/api/cron/kuzmich-eval/route.ts',
   'app/api/cron/llm-budget-check/route.ts',
+  // Голос MAX: чтение стопа до расшифровки, без вызова модели при закрытом стопе.
+  'app/api/max/kuzmich/route.ts',
   'app/api/widget/chat/route.ts',
   'lib/a2a/chat.ts',
   'lib/agents/budget-stop-skip.ts',
+  // Чтение суммы для утренней сводки ядра; решения о стопе не принимает.
+  'lib/agents/kernel-digest.ts',
   'lib/agents/kernel/adapters/initiative-tasks.ts',
   'lib/agents/kernel/llm-budget.ts',
   'lib/agents/kernel/policy.ts',
@@ -298,6 +312,7 @@ const DECISION_IMPORTERS: readonly string[] = [
   'lib/kuzmich/core.ts',
   'lib/kuzmich/operator-chat.ts',
   'lib/notifications/cover-image.ts',
+  'lib/operators/ai-quota.ts',
 ];
 
 function sourceFiles(dir: string): string[] {

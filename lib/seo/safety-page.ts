@@ -59,6 +59,9 @@ const KRONOKI_PREP_URL = 'https://kronoki.ru/ru/visit/information-for-all/prepar
 const VISIT_FAQ_URL = 'https://visitkamchatka.ru/faq/';
 const COMMANDER_URL = 'https://commanderislands.ru/puteshestvennikam/';
 const VISIT_SECURITY_URL = 'https://visitkamchatka.ru/security/';
+const VISIT_HIKING_URL = 'https://visitkamchatka.ru/tourist/hiking-mountains/';
+const MCHS_ROUTE_RECS_URL =
+  'https://41.mchs.gov.ru/uploads/resource/2024-06-13/registraciya-turisticheskih-grupp_1718249913116706118.pdf';
 const MCHS_TSUNAMI_URL =
   'https://41.mchs.gov.ru/deyatelnost/napravleniya-deyatelnosti/grazhdanskaya-zashchita/zemletryaseniya-i-cunami/pravila-povedeniya-pri-ugroze-i-vozniknovenii-volny-cunami';
 
@@ -112,6 +115,15 @@ export const SAFETY_SECTIONS: readonly { id: string; heading: string; paragraphs
     paragraphs: [
       `Да, если маршрут связан с активным туризмом и повышенным риском: горы, восхождения, сплавы, лес, труднодоступная местность. По приказу МЧС России от ${MCHS_REGISTRATION_LEAD.orderDateRu} ${MCHS_REGISTRATION_LEAD.order} уведомление подают за ${MCHS_LEAD_WORKING_DAYS} рабочих дней до начала маршрута — онлайн на сайте МЧС, заказным письмом в Петропавловск-Камчатский по улице Ленинградской, 25, или лично в ЦУКС по улице Тундровой, 6. ${MCHS_DEADLINE_SHORT}.`,
       `В маршрутном листе указывают состав группы, линию маршрута с координатами контрольных точек, средства связи и согласия участников на обработку персональных данных. ${MCHS_AFTER_RETURN} В МЧС Ведар не сообщает: подавали заявку — о возвращении туда сообщаете вы сами.`,
+    ],
+  },
+  {
+    id: 'strahovka',
+    heading: 'Нужна ли страховка для поездки на Камчатку?',
+    paragraphs: [
+      'Региональный туристический портал советует тем, кто идёт в горы, на восхождение или в поход, оформить полис, в который входит эвакуация, в том числе вертолётом. При выборе полиса проверьте, предусмотрена ли в нём транспортировка из горной местности до ближайшего медицинского учреждения подходящим транспортом. Подробности — на странице портала о походах в горы.',
+      'Страховка не заменяет регистрацию маршрута в МЧС: при регистрации руководителю группы назначают контрольный срок возвращения, и если группа не выходит на связь к этому сроку, организуют поисково-спасательные работы.',
+      'Кроноцкий заповедник туристические группы не формирует: этим занимаются туроператоры, они же составляют программу. Поэтому, если страховка входит в тур, уточните у оператора, что именно она покрывает.',
     ],
   },
   {
@@ -215,6 +227,8 @@ export const SAFETY_SOURCES: readonly { label: string; href?: string }[] = [
   { label: 'KVERT, авиационные цветовые коды' },
   { label: 'Visit Kamchatka, часто задаваемые вопросы (связь 4G)', href: VISIT_FAQ_URL },
   { label: 'Visit Kamchatka, основные правила безопасности (землетрясение)', href: VISIT_SECURITY_URL },
+  { label: 'Visit Kamchatka, «Поход в горы: как избежать трагедии» (страховка и эвакуация)', href: VISIT_HIKING_URL },
+  { label: 'ГУ МЧС России по Камчатскому краю, рекомендации по регистрации туристских групп (контрольный срок)', href: MCHS_ROUTE_RECS_URL },
   { label: 'ГУ МЧС России по Камчатскому краю, правила поведения при угрозе и возникновении волны цунами', href: MCHS_TSUNAMI_URL },
   { label: 'Национальный парк «Командорские острова», путешественникам', href: COMMANDER_URL },
   { label: 'Ведар, медведи Камчатки', href: 'https://vedarai.ru/medvedi-kamchatki' },
@@ -243,6 +257,7 @@ export const SAFETY_TEXT_LINKS = [
   { text: 'на сайте МЧС России', href: MCHS_ONLINE_FORM_URL, external: true },
   { text: 'экстренные предупреждения ГУ МЧС по Камчатскому краю', href: MCHS_WARN_URL, external: true },
   { text: 'памятке ГУ МЧС по Камчатскому краю', href: MCHS_TSUNAMI_URL, external: true },
+  { text: 'странице портала о походах в горы', href: VISIT_HIKING_URL, external: true },
   { text: 'региональный туристический портал', href: VISIT_SECURITY_URL, external: true },
 ] as const;
 

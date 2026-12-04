@@ -20,6 +20,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { pool } from '@/lib/db-pool';
 import { getPublicBaseUrl } from '@/lib/config';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
+import { recordFunnelEvent, type AgentDraftStep, type FunnelDb } from '@/lib/funnel/record';
 
 const PD_PURPOSES: readonly PdConsentPurpose[] = ['operator', 'operators', 'stay', 'carrier', 'gear', 'rental', 'partner-signer'];
 const isPurpose = (v: unknown): v is PdConsentPurpose => typeof v === 'string' && (PD_PURPOSES as readonly string[]).includes(v);
@@ -28,6 +29,15 @@ const isPurpose = (v: unknown): v is PdConsentPurpose => typeof v === 'string' &
 export const PENDING_REQUEST_TTL_MIN = 60;
 
 export type PendingVia = 'mcp' | 'a2a';
+
+/**
+ * Сколько секунд страница должна быть открыта, прежде чем заявку можно
+ * отправить (PR-1 разведки PT 02.12, дыра 1). Человек, который читает
+ * черновик и ставит галочку, укладывается с запасом; агент, получивший ссылку
+ * и сразу шлющий POST, — нет. Это замедление и условие «страницу открывали»,
+ * а не доказательство: открытие агент может отметить сам.
+ */
+export const PENDING_MIN_OPEN_SECONDS = 3;
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -53,6 +63,49 @@ export function confirmChangePageUrl(token: string): string {
   return `${getPublicBaseUrl()}/confirm/change#${token}`;
 }
 
+/**
+ * Шаг воронки черновика (#3951). Черновик изменения (change_request) — не
+ * новая заявка, в учёт заявок не идёт. Без токена, имени и телефона:
+ * инструмент, протокол и метка «свой».
+ */
+async function recordDraftStep(step: AgentDraftStep, row: { tool: string; via: string; is_self?: boolean | null }, db?: FunnelDb): Promise<void> {
+  if (row.tool === PENDING_CHANGE_TOOL) return;
+  await recordFunnelEvent({ step, tool: row.tool, via: row.via === 'a2a' ? 'a2a' : 'mcp', isSelf: row.is_self === true }, db);
+}
+
+/** Запрос, которым уборка удаляет и пишет: пул или запрос уборки сроков. */
+export type SweepQuery = (sql: string, params: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
+
+const poolQuery: SweepQuery = (sql, params) => pool.query(sql, params);
+
+export const SWEEP_PENDING_SQL = `DELETE FROM mcp_pending_requests
+        WHERE expires_at < NOW() OR sent_at < NOW() - INTERVAL '1 day'
+       RETURNING tool, via, is_self, (sent_at IS NULL) AS expired`;
+
+/**
+ * Убрать отжившие черновики: просроченные и отправленные больше суток назад.
+ * Каждый просроченный НЕОТПРАВЛЕННЫЙ — шаг agent_draft_expired (#3951): после
+ * удаления строки сказать, что черновик брошен, будет нечем. Зовут обе
+ * уборки — запись следующего черновика и уборка сроков хранения
+ * (lib/legal/retention-purge), чтобы истёкший черновик не пропал из учёта,
+ * кто бы из них ни успел первым. Возвращает число удалённых строк или null —
+ * база не ответила (вызывающий решает, роняет ли это его работу).
+ */
+export async function sweepPendingRequests(query: SweepQuery = poolQuery): Promise<number | null> {
+  try {
+    const { rows } = await query(SWEEP_PENDING_SQL, []);
+    const db: FunnelDb = { query };
+    for (const r of rows) {
+      if (r.expired !== true || typeof r.tool !== 'string') continue;
+      await recordDraftStep('agent_draft_expired', { tool: r.tool, via: String(r.via), is_self: r.is_self === true }, db);
+    }
+    return rows.length;
+  } catch (err) {
+    console.error('[mcp-pending] отжившие черновики не убраны, SQLSTATE', sqlState(err));
+    return null;
+  }
+}
+
 /** Токен из ссылки: 32 знака base64url. Чужое — не токен. */
 export function isPendingToken(v: unknown): v is string {
   return typeof v === 'string' && /^[A-Za-z0-9_-]{32}$/.test(v);
@@ -70,21 +123,51 @@ export async function createPendingRequest(p: {
   consentPurposes: PdConsentPurpose[];
   planRevision: string | null;
   via: PendingVia;
+  /** Вызов владельца (?self=) — черновик в учёте воронки отдельно (#3951). */
+  isSelf?: boolean;
 }): Promise<string | null> {
   const token = randomBytes(24).toString('base64url');
+  // Просроченные заявки уносят с собой имя и телефон: удаляются здесь же.
+  // Сбой уборки, как и прежде, черновик не готовит: база не отвечает.
+  if ((await sweepPendingRequests()) === null) return null;
   try {
-    // Просроченные заявки уносят с собой имя и телефон: удаляются здесь же.
-    await pool.query(`DELETE FROM mcp_pending_requests WHERE expires_at < NOW() OR sent_at < NOW() - INTERVAL '1 day'`);
     await pool.query(
-      `INSERT INTO mcp_pending_requests (token_hash, tool, args, draft_text, consent_purposes, plan_revision, via, expires_at)
-       VALUES ($1, $2, $3::jsonb, $4, $5::text[], $6, $7, NOW() + make_interval(mins => $8::int))`,
-      [hashToken(token), p.tool, JSON.stringify(p.args), p.draftText, p.consentPurposes, p.planRevision, p.via, PENDING_REQUEST_TTL_MIN],
+      `INSERT INTO mcp_pending_requests (token_hash, tool, args, draft_text, consent_purposes, plan_revision, via, expires_at, is_self)
+       VALUES ($1, $2, $3::jsonb, $4, $5::text[], $6, $7, NOW() + make_interval(mins => $8::int), $9::boolean)`,
+      [hashToken(token), p.tool, JSON.stringify(p.args), p.draftText, p.consentPurposes, p.planRevision, p.via, PENDING_REQUEST_TTL_MIN, p.isSelf === true],
     );
-    return token;
   } catch (err) {
     console.error('[mcp-pending] заявка не отложена, SQLSTATE', sqlState(err));
     return null;
   }
+  await recordDraftStep('agent_draft_created', { tool: p.tool, via: p.via, is_self: p.isSelf === true });
+  return token;
+}
+
+/**
+ * Человек открыл ссылку черновика (#3951): шаг agent_draft_opened — один раз
+ * на черновик. Отметка ставится тем же запросом, что ищет её отсутствие,
+ * поэтому повторная загрузка страницы второго события не даёт. Отправленный
+ * и просроченный черновик не отмечается. Никогда не бросает: страница
+ * показывается и без учёта, а отказ называется в логе.
+ */
+export async function markPendingOpened(token: string): Promise<void> {
+  try {
+    const { rows } = await pool.query<{ tool: string; via: string; is_self: boolean | null }>(
+      `UPDATE mcp_pending_requests SET opened_at = NOW()
+        WHERE token_hash = $1 AND opened_at IS NULL AND sent_at IS NULL AND expires_at > NOW()
+       RETURNING tool, via, is_self`,
+      [hashToken(token)],
+    );
+    if (rows[0]) await recordDraftStep('agent_draft_opened', rows[0]);
+  } catch (err) {
+    console.error('[mcp-pending] открытие черновика не отмечено, SQLSTATE', sqlState(err));
+  }
+}
+
+/** Человек отправил черновик, и заявка записана (#3951): шаг agent_draft_sent. */
+export async function recordPendingSent(claim: { tool: string; via: PendingVia; isSelf: boolean }): Promise<void> {
+  await recordDraftStep('agent_draft_sent', { tool: claim.tool, via: claim.via, is_self: claim.isSelf });
 }
 
 export type PendingRead =
@@ -126,8 +209,14 @@ export async function readPendingRequest(token: string): Promise<PendingRead> {
 }
 
 export type PendingClaim =
-  | { kind: 'claimed'; tool: string; args: Record<string, unknown>; planRevision: string | null; via: PendingVia }
+  | { kind: 'claimed'; tool: string; args: Record<string, unknown>; planRevision: string | null; via: PendingVia; isSelf: boolean }
   | { kind: 'gone' }
+  /**
+   * Черновик жив, но отправка рано: страницу не открывали (`not_opened`) или
+   * открыли меньше PENDING_MIN_OPEN_SECONDS назад (`too_early`). Ничего не
+   * забрано и не стёрто — повтор позже сработает.
+   */
+  | { kind: 'not_ready'; reason: 'not_opened' | 'too_early' }
   | { kind: 'failed' };
 
 /**
@@ -139,29 +228,51 @@ export type PendingClaim =
  * изменения не забирает, а подтверждение изменения ('change') — заявку.
  * Условие стоит в самом запросе: чужая дверь видит 'gone' и ничего не стирает.
  */
+export async function claimPendingRequest(token: string, kind: 'change'): Promise<Exclude<PendingClaim, { kind: 'not_ready' }>>;
+export async function claimPendingRequest(token: string, kind?: 'request'): Promise<PendingClaim>;
 export async function claimPendingRequest(token: string, kind: 'request' | 'change' = 'request'): Promise<PendingClaim> {
   try {
-    const { rows } = await pool.query<{ tool: string; args: Record<string, unknown>; plan_revision: string | null; via: string }>(
+    const { rows } = await pool.query<{ tool: string; args: Record<string, unknown>; plan_revision: string | null; via: string; is_self: boolean | null }>(
       `WITH old AS (
-         SELECT id, tool, args, plan_revision, via FROM mcp_pending_requests
+         SELECT id, tool, args, plan_revision, via, is_self FROM mcp_pending_requests
           WHERE token_hash = $1 AND sent_at IS NULL AND expires_at > NOW()
             AND (tool = $3) = $2::boolean
+            AND ($2::boolean OR opened_at <= NOW() - ($4::int * INTERVAL '1 second'))
           FOR UPDATE
        )
        UPDATE mcp_pending_requests t
           SET sent_at = NOW(), args = '{}'::jsonb
          FROM old
         WHERE t.id = old.id
-       RETURNING old.tool, old.args, old.plan_revision, old.via`,
-      [hashToken(token), kind === 'change', PENDING_CHANGE_TOOL],
+       RETURNING old.tool, old.args, old.plan_revision, old.via, old.is_self`,
+      [hashToken(token), kind === 'change', PENDING_CHANGE_TOOL, PENDING_MIN_OPEN_SECONDS],
     );
     const r = rows[0];
-    if (!r) return { kind: 'gone' };
-    return { kind: 'claimed', tool: r.tool, args: r.args, planRevision: r.plan_revision, via: r.via === 'a2a' ? 'a2a' : 'mcp' };
+    if (!r) return kind === 'request' ? await whyNotClaimed(token) : { kind: 'gone' };
+    return { kind: 'claimed', tool: r.tool, args: r.args, planRevision: r.plan_revision, via: r.via === 'a2a' ? 'a2a' : 'mcp', isSelf: r.is_self === true };
   } catch (err) {
     console.error('[mcp-pending] заявка не забрана, SQLSTATE', sqlState(err));
     return { kind: 'failed' };
   }
+}
+
+/**
+ * Почему заявка не забрана: её нет, она отправлена или просрочена ('gone'),
+ * либо жива, но страницу не открывали или открыли только что ('not_ready').
+ * Читает, не меняет: вызывается после того, как забор не нашёл строку.
+ */
+async function whyNotClaimed(token: string): Promise<PendingClaim> {
+  // Строка жива, а забор её не взял: значит, либо opened_at пуст, либо он моложе
+  // паузы — других условий в заборе для двери заявки нет.
+  const { rows } = await pool.query<{ opened: boolean }>(
+    `SELECT opened_at IS NOT NULL AS opened
+       FROM mcp_pending_requests
+      WHERE token_hash = $1 AND sent_at IS NULL AND expires_at > NOW() AND tool <> $2`,
+    [hashToken(token), PENDING_CHANGE_TOOL],
+  );
+  const r = rows[0];
+  if (!r) return { kind: 'gone' };
+  return { kind: 'not_ready', reason: r.opened ? 'too_early' : 'not_opened' };
 }
 
 /**
@@ -205,6 +316,27 @@ export function fromVedarPage(headers: Headers): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Сила доказательства «заявку отправил человек на странице» — по заголовкам
+ * запроса, самый сильный из доступных без кода на телефон:
+ *  - `browser` — браузер сам назвал запрос однородным (`Sec-Fetch-Site:
+ *    same-origin`) и режим запроса обычный для страницы (`cors` или
+ *    `same-origin`);
+ *  - `origin` — только Origin сайта: так пишет и браузер без Fetch Metadata
+ *    (Safari до 16.4), и скрипт, подставивший один заголовок.
+ * Оба уровня подделываются; различие нужно журналу, чтобы «слабое» было
+ * видно, а не выглядело доказательством. Докажет человека только код на его
+ * телефон (решение владельца, не сделано).
+ */
+export type ConsentProof = 'browser' | 'origin';
+
+export function consentProof(headers: Headers): ConsentProof {
+  const mode = headers.get('sec-fetch-mode');
+  return headers.get('sec-fetch-site') === 'same-origin' && (mode === 'cors' || mode === 'same-origin')
+    ? 'browser'
+    : 'origin';
 }
 
 /** Номер телефона на странице — последние четыре цифры. */

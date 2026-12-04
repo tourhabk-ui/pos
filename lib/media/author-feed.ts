@@ -67,7 +67,7 @@ export const AUTHOR_FEED_SQL = `
        AND ${NOT_PARTNER('ai.author')}
     UNION ALL
     SELECT btrim(g.author),
-           '/api/images/place-gallery/' || g.ark_id || '/' || g.position || '?v=' || EXTRACT(EPOCH FROM g.created_at)::bigint,
+           '/api/images/place-gallery/' || g.ark_id || '/' || g.position || '?size=card&v=' || EXTRACT(EPOCH FROM g.created_at)::bigint,
            p.name,
            '/places/' || COALESCE(p.slug, p.ark_id::text),
            NULLIF(btrim(g.license), ''), g.created_at
@@ -156,28 +156,39 @@ const loadAll = unstable_cache(
     const { rows } = await pool.query<FeedRow & Record<string, unknown>>(AUTHOR_FEED_SQL);
     return [...groupFeeds(rows).values()];
   },
-  ['author-photo-feeds-v1'],
+  // v2: адрес кадра галереи теперь с `size=card` (PR A фотоленты, 02.12).
+  ['author-photo-feeds-v2'],
   { revalidate: 600 },
 );
+
+export type AllFeedsResult = { state: 'ok'; feeds: AuthorFeed[] } | { state: 'failed' };
+
+/**
+ * Все ленты одним чтением — общий загрузчик для страницы автора, ссылок
+ * подписей на карточках и будущего индекса `/foto`. Отказ БД — `failed`, а не
+ * пустой список: «не смог» не выдаётся за «лент нет» (§4.0).
+ */
+export async function loadAllFeeds(): Promise<AllFeedsResult> {
+  try {
+    return { state: 'ok', feeds: await loadAll() };
+  } catch (err) {
+    console.error('[author-feed] ленты не прочитаны', { message: logText(err instanceof Error ? err.message : err, 200) });
+    return { state: 'failed' };
+  }
+}
 
 export type AuthorFeedResult = { state: 'ok'; feed: AuthorFeed } | { state: 'none' } | { state: 'failed' };
 
 /** Лента по slug. Нет снимков — `none` (страница 404); отказ БД — `failed`. */
 export async function loadAuthorFeed(slug: string): Promise<AuthorFeedResult> {
-  try {
-    const feed = (await loadAll()).find((f) => f.slug === slug);
-    return feed && feed.photos.length > 0 ? { state: 'ok', feed } : { state: 'none' };
-  } catch (err) {
-    console.error('[author-feed] ленты не прочитаны', { slug: logText(slug, 80), message: logText(err instanceof Error ? err.message : err, 200) });
-    return { state: 'failed' };
-  }
+  const all = await loadAllFeeds();
+  if (all.state === 'failed') return { state: 'failed' };
+  const feed = all.feeds.find((f) => f.slug === slug);
+  return feed && feed.photos.length > 0 ? { state: 'ok', feed } : { state: 'none' };
 }
 
 /** Имена авторов, у которых есть лента, — для ссылок подписей. Отказ — пусто. */
 export async function loadFeedAuthorSlugs(): Promise<Set<string>> {
-  try {
-    return new Set((await loadAll()).map((f) => f.slug));
-  } catch {
-    return new Set();
-  }
+  const all = await loadAllFeeds();
+  return all.state === 'ok' ? new Set(all.feeds.map((f) => f.slug)) : new Set();
 }

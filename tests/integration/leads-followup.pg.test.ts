@@ -288,6 +288,39 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
   // добивки там сверяется с точным набором, а здесь нужны лиды старше 6 и
   // 24 часов. Ожидаемое число считается по известным id псевдолидов, а не
   // тем же предикатом: иначе сторож сверял бы правило само с собой.
+  it('сторож «брони без ответа дольше суток» называет операторов и число броней у каждого (#3960)', async () => {
+    const tours = await pool.query<{ id: string; slug: string }>(
+      `SELECT ot.id::text AS id, p.slug FROM operator_tours ot JOIN partners p ON p.id = ot.operator_id
+        WHERE p.slug IN ('op-a', 'op-b')`,
+    );
+    const tourOf = (slug: string) => tours.rows.find((r) => r.slug === slug)!.id;
+    const made: string[] = [];
+    const booking = async (tour: string, status: string, age: string) => {
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status, created_at)
+         VALUES ($1::bigint, CURRENT_DATE + 10, 2, $2, NOW() - $3::interval) RETURNING id::text AS id`,
+        [tour, status, age],
+      );
+      made.push(r.rows[0]!.id);
+    };
+    try {
+      await booking(tourOf('op-a'), 'new', '30 hours');
+      await booking(tourOf('op-a'), 'new', '26 hours');
+      await booking(tourOf('op-a'), 'new', '5 hours'); // срок не прошёл
+      await booking(tourOf('op-a'), 'confirmed', '30 hours'); // ответ есть
+      await booking(tourOf('op-b'), 'new', '50 hours');
+
+      const { runWatchdog } = await import('@/lib/agents/watchdog');
+      const result = await runWatchdog();
+      expect(result.checks.failed.map((f) => f.check)).not.toContain('checkUnconfirmedBookings');
+      const alert = result.alerts.find((a) => a.type === 'unconfirmed_booking');
+      expect(alert?.count).toBe(3);
+      expect(alert?.details).toBe('3 брони без ответа оператора дольше 24 часов: «Оператор А» — 2, «Оператор Б» — 1. Старейшая — 50 ч назад.');
+    } finally {
+      await pool.query(`DELETE FROM operator_bookings WHERE id = ANY($1::bigint[])`, [made]);
+    }
+  }, 120_000);
+
   describe('прочие читатели new: псевдолид не тревога и не работа модели', () => {
     const real: string[] = [];
     const pseudo: string[] = [];

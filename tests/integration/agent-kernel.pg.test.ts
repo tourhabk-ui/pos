@@ -646,8 +646,19 @@ withPg('Agent Kernel на настоящем PostgreSQL', () => {
     const notes = async (id: string) => (await pool.query<{ execution_notes: string | null }>(
       `SELECT execution_notes FROM agent_approvals WHERE id = $1`, [id])).rows[0].execution_notes;
 
+    // Отказ политики по стопу пишет «стоп закрыт» в ядро фоном, без ожидания
+    // (llmBudgetVerdict в lib/agents/kernel/policy.ts). Тест обязан дождаться
+    // этой записи: иначе она идёт, когда следующий тест уже чистит таблицы, и
+    // TRUNCATE встречается с её транзакцией — deadlock 40P01 (красный main
+    // 03.12). Повторный вызов ждёт идущую попытку и новой записи не делает.
+    const settleStopRecord = () => llm.recordBudgetStop({ limitUsd: 5, trigger: 'gate' });
     try {
       const sweep = await tasks.sweepApprovedInitiatives(principal);
+      const stopRecord = await settleStopRecord();
+      expect(stopRecord, 'запись стопа сделал sweep, а не этот вызов').toMatchObject({ first: false, throttled: true, dayKey: '2026-11-29' });
+      const { rows: stops } = await pool.query<{ state: string }>(
+        `SELECT state FROM agent_tasks WHERE capability = 'llm.budget_stop'`);
+      expect(stops, 'два отказа политики за один sweep — одна запись стопа за сутки').toEqual([{ state: 'succeeded' }]);
       expect(sweep.scanned).toBe(3);
       expect(sweep.outcomes.map((o) => o.outcome)).toEqual(['enqueued', 'deferred_budget', 'deferred_budget']);
       const { rows: notAssigned } = await pool.query(`SELECT id FROM agent_approvals WHERE execution_status <> 'assigned'`);
@@ -665,6 +676,7 @@ withPg('Agent Kernel на настоящем PostgreSQL', () => {
       expect(JSON.parse(String(await notes(oldMarked)))).toEqual({ retry_scheduled: true });
       expect(await notes(broken)).toBe('{сломанный');
     } finally {
+      await settleStopRecord();
       gate.configureDailySpendGateForTests(null);
     }
   });

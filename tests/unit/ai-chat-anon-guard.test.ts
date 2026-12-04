@@ -57,6 +57,10 @@ vi.mock('@/lib/agents/managed/kuzmich-outcomes', async (importOriginal) => ({
 }));
 vi.mock('@/lib/kuzmich/answer-timing', () => ({ recordKuzmichAnswer: vi.fn() }));
 vi.mock('@/lib/kuzmich/chat-session-save', () => ({ saveChatSession: vi.fn().mockResolvedValue(undefined) }));
+// Правило фото — подменой: здесь судится, КОГО роут называет отправителем
+// снимка (по нему считается суточный потолок распознавания, 02.12).
+const describePhotoMock = vi.fn();
+vi.mock('@/lib/kuzmich/photo-vision', () => ({ describeKuzmichPhoto: (...a: unknown[]) => describePhotoMock(...a) }));
 
 const TOUR = { id: 36, slug: 'mutnovsky', title: 'Мутновский вулкан', base_price: 9000 };
 const pickMock = vi.fn();
@@ -69,6 +73,7 @@ vi.mock('@/app/api/mcp/route', () => ({ runPublicTool: (...a: unknown[]) => runP
 
 
 import { POST } from '@/app/api/ai/chat/route';
+import { getUserFromRequest } from '@/lib/auth/jwt';
 import { aiChatAgentLoop } from '@/lib/kuzmich/core';
 import { callAIWithModelDirect } from '@/lib/ai/providers';
 import {
@@ -98,6 +103,10 @@ beforeEach(() => {
   vi.mocked(callAIWithModelDirect).mockClear();
   pickMock.mockReset();
   pickMock.mockResolvedValue({ tour: null, candidates: [] });
+  describePhotoMock.mockReset();
+  describePhotoMock.mockResolvedValue('Видно на снимке: озеро в горах.');
+  vi.mocked(getUserFromRequest).mockReset();
+  vi.mocked(getUserFromRequest).mockResolvedValue(null);
   vi.stubEnv('AI_DAILY_BUDGET_USD', '');
   vi.stubEnv('AI_ANON_DAILY_MAX', '');
 });
@@ -251,5 +260,26 @@ describe('createAnonGuard — логика без роута', () => {
     expect(dailyBudgetUsd('abc')).toBe(5);
     expect(dailyBudgetUsd('7,5')).toBe(7.5);
     expect(anonDailyMax('0')).toBeGreaterThan(0);
+  });
+});
+
+describe('фото в чате: у суточного потолка распознавания есть, на кого считать', () => {
+  const PHOTO = { message: 'что это?', imageBase64: 'A'.repeat(400), imageMimeType: 'image/jpeg' };
+
+  it('гость — счёт на его адрес', async () => {
+    clientIp = '203.0.113.7';
+    const res = await POST(req(PHOTO));
+    expect(res.status).toBe(200);
+    expect(describePhotoMock).toHaveBeenCalledTimes(1);
+    expect(describePhotoMock.mock.calls[0]![2]).toBe('ip:203.0.113.7');
+  });
+
+  it('вошедший — счёт на его аккаунт, а не на адрес: смена адреса потолок не обходит', async () => {
+    vi.mocked(getUserFromRequest).mockResolvedValue({ userId: 'u-7', role: 'tourist', email: 'x@example.test' } as never);
+    clientIp = '203.0.113.8';
+    await POST(req(PHOTO));
+    clientIp = '203.0.113.9';
+    await POST(req(PHOTO));
+    expect(describePhotoMock.mock.calls.map((c) => c[2])).toEqual(['user:u-7', 'user:u-7']);
   });
 });

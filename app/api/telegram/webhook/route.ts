@@ -56,6 +56,7 @@ import { touristOperatorsList } from '@/lib/telegram/operators-list';
 import { telegramWatchRedirect } from '@/lib/kuzmich/watch-flow';
 import { query } from '@/lib/database';
 import { callAIWithModelDirect } from '@/lib/ai/providers';
+import { takeMessengerSlot } from '@/lib/kuzmich/messenger-chat-guard';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import { collapseRepeatedReply, requestButton, telegramOfferLinks } from '@/lib/kuzmich/answer-quality';
 import { KUZMICH_SYSTEM, aiChat, getHistory, type ReplyFn } from '@/lib/kuzmich/core';
@@ -1316,6 +1317,12 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
 
     // /tip
     if (text.startsWith('/tip')) {
+      // Прямой вызов модели мимо aiChat: предел чата (PT-7) ставится здесь же.
+      const slot = takeMessengerSlot('tg', chatId, text);
+      if (!slot.allowed) {
+        await sendHTML(chatId, slot.text);
+        return;
+      }
       const tip = await callAIWithModelDirect([
         { role: 'system', content: KUZMICH_SYSTEM + KUZMICH_TG_SUFFIX },
         { role: 'user', content: 'Дай один конкретный практический совет туристу, который едет на Камчатку первый раз. Не общие слова — что-то реально полезное из личного опыта.' },

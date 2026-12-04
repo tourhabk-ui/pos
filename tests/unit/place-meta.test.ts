@@ -9,7 +9,9 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  placeTitle, placeTitleTopics, placeDescription, routeDescription, routeFactsLine,
+  placeTitle, placeTitleTopics, placeTitleName, placeDescription, placeEssenceDefinesName,
+  placeEntityDescription, isPlaceServiceSnippet,
+  routeDescription, routeFactsLine,
   PLACE_TITLE_FALLBACK, PLACE_DESCRIPTION_MIN, type PlaceMetaFacts,
 } from '@/lib/seo/place-meta';
 import { TITLE_LIMIT, BRAND_SUFFIX } from '@/lib/seo/title-fit';
@@ -177,6 +179,9 @@ describe('связка со страницами', () => {
     // Что заголовок карточки — это placeTitle (и без « | Ведар», когда тот не
     // помещается), проверяет вызов generateMetadata: tests/unit/seo-title-brand.
     expect(src).toContain('placeDescription(facts)');
+    expect(src).toContain('placeEntityDescription({');
+    expect(src).not.toContain('.slice(0, 300)');
+    expect(src).not.toContain('`${typeLabel} на Камчатке`');
     expect(src).toContain('LEFT JOIN location_safety_profile sp ON sp.agent_route_id = p.ark_id');
     expect(src).toContain('LEFT JOIN location_real_time_status rs ON rs.agent_route_id = p.ark_id');
     // Опасности из шаблона — не факт (lib/safety/profile-source), как на карточке.
@@ -215,5 +220,157 @@ describe('связка со страницами', () => {
     expect(read('app/safety/page.tsx')).toMatch(/SafetyIntro/);
     expect(read('app/safety/SafetyAbout.tsx')).toMatch(/SAFETY_PAGE_H1/);
     expect(read('app/safety/_SafetyClient.tsx')).not.toMatch(/<h1\b/);
+  });
+});
+
+describe('сниппет места — очерк, который сам определяет место, ведёт описание (02.12)', () => {
+  const bridge: PlaceMetaFacts = {
+    name: 'Чёртов мост',
+    typeLabel: 'река',
+    zone: null,
+    bestSeason: null,
+    altitudeM: null,
+    hazardsRecorded: false,
+    registrationRequired: false,
+    isOpen: null,
+    essence:
+      'Чёртов мост — переход через узкий скальный каньон реки Правая Авача в Елизовском районе. Там, где река сжата отвесными каменными стенками, через щель переброшено несколько брёвен.',
+    lat: 53.4,
+    lng: 157.9,
+  };
+
+  it('описание начинается очерком, а не шаблонным типом «река на Камчатке»', () => {
+    const d = placeDescription(bridge);
+    expect(d.startsWith('Чёртов мост — переход через узкий скальный каньон реки Правая Авача')).toBe(true);
+    expect(d).not.toContain('река на Камчатке');
+    expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
+  });
+
+  it('путевая заметка «Я спускался…» по-прежнему не ведёт сниппет', () => {
+    expect(placeEssenceDefinesName(geysers.name, geysers.essence)).toBe('');
+    expect(placeDescription(geysers).startsWith('Я спускался')).toBe(false);
+  });
+});
+
+describe('заголовок места — заглавная и дальние места (02.12)', () => {
+  const bare: PlaceMetaFacts = {
+    name: 'вулкан Фусса',
+    typeLabel: 'вулкан',
+    zone: null,
+    bestSeason: null,
+    altitudeM: null,
+    hazardsRecorded: false,
+    registrationRequired: false,
+    isOpen: null,
+    essence: null,
+  };
+
+  it('имя с маленькой буквы в title становится с заглавной; H1-логика не в этой функции', () => {
+    expect(placeTitleName('вулкан Фусса')).toBe('Вулкан Фусса');
+    expect(placeTitle({ ...bare, lat: null, lng: null })).toBe('Вулкан Фусса: как добраться');
+  });
+
+  it('дальше 150 км от Петропавловска — без «как добраться»; имя уже содержит тип', () => {
+    // Севернее Петропавловска, заведомо дальше порога.
+    const t = placeTitle({ ...bare, lat: 56.2, lng: 158.7 });
+    expect(t).toBe('Вулкан Фусса');
+    expect(t).not.toContain('как добраться');
+  });
+
+  it('дальнее озеро без очерка — тип из карточки, не «как добраться»', () => {
+    const t = placeTitle({
+      ...bare,
+      name: 'Озеро Икар',
+      typeLabel: 'озеро',
+      lat: 56.2,
+      lng: 158.7,
+    });
+    expect(t).toBe('Озеро Икар');
+    expect(t).not.toContain('как добраться');
+  });
+});
+
+describe('JSON-LD и сниппет — свой текст места, не служебные фразы карточки', () => {
+  const valley: PlaceMetaFacts = {
+    name: 'Долина смерти', typeLabel: 'долина', zone: null, bestSeason: null, altitudeM: null,
+    hazardsRecorded: false, registrationRequired: false, isOpen: null, essence: null,
+    lat: 54.5, lng: 160.37,
+    nearby: [
+      { name: 'Гейзер Красный', km: 5 },
+      { name: 'Долина гейзеров', km: 5 },
+      { name: 'Кихпиныч', km: 5 },
+    ],
+  };
+
+  it('есть описание места — оно же, до лимита, без обрыва слова и без служебных фраз', () => {
+    const essence = 'Каньон с выходами газа в Кроноцком заповеднике, рядом с Долиной гейзеров и вулканом Кихпиныч. Посещение — по разрешению заповедника.';
+    const d = placeEntityDescription({ ...valley, essence });
+    expect(d).toBe(essence);
+    expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
+    expect(d.startsWith('Долина смерти —')).toBe(false);
+  });
+
+  it('длинный очерк режется по границе слова, не посередине', () => {
+    const essence = 'Второе по величине пресное озеро Камчатки, глубиной до 316 метров, в Южно-Камчатском федеральном заказнике: крупнейшее в Евразии нерестилище нерки, в конце лета — больше 200 бурых медведей; посещение по разрешению Кроноцкого заповедника.';
+    const d = placeEntityDescription({ ...valley, name: 'Курильское озеро', typeLabel: 'озеро', essence });
+    expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
+    expect(d.endsWith('…')).toBe(true);
+    const head = d.slice(0, -1);
+    expect(essence.startsWith(head)).toBe(true);
+    expect(essence[head.length]).toBe(' ');
+    expect(isPlaceServiceSnippet(d)).toBe(false);
+  });
+
+  it('своего текста нет — факты карточки и «Рядом», не «долина на Камчатке» без имени', () => {
+    const d = placeEntityDescription(valley);
+    expect(d.startsWith('Долина смерти — долина на Камчатке,')).toBe(true);
+    expect(d).toContain('Рядом: Гейзер Красный — 5 км, Долина гейзеров — 5 км, Кихпиныч — 5 км.');
+    expect(d).not.toBe('Долина на Камчатке');
+    expect(d.length).toBeLessThanOrEqual(META_DESCRIPTION_MAX);
+  });
+
+  it('служебные фразы координаты и предупреждений в описание не входят — берётся запас фактов', () => {
+    const service = 'Откуда координата — у нас не записано: снята ли она на месте, неизвестно · Предупреждений по месту нет';
+    expect(isPlaceServiceSnippet(service)).toBe(true);
+    const d = placeEntityDescription({ ...valley, essence: service });
+    expect(d).toBe(placeDescription(valley));
+    expect(d).not.toContain('Откуда координата');
+    expect(d).not.toContain('Предупреждений по месту нет');
+  });
+
+  it('посадочная строка подставляется, только если своего текста нет', () => {
+    const search = 'Каньон реки Гейзерной в Кроноцком заповеднике, около 180 км к северо-востоку от Петропавловска; около 60 гейзеров. Попасть — только вертолётом в составе тура.';
+    expect(placeEntityDescription(valley, { search })).toBe(search);
+    const own = 'Каньон с выходами газа в Кроноцком заповеднике, рядом с Долиной гейзеров.';
+    expect(placeEntityDescription({ ...valley, essence: own }, { search })).toBe(own);
+  });
+});
+
+describe('очерк с именем места: граница слова и минимум сниппета (Bugbot #4097)', () => {
+  const base: PlaceMetaFacts = {
+    name: 'Икар', typeLabel: 'озеро', zone: null, bestSeason: null, altitudeM: null,
+    hazardsRecorded: false, registrationRequired: false, isOpen: null, essence: null,
+    lat: null, lng: null,
+  };
+
+  it('имя — только целым словом: «Икарский перевал…» очерком места «Икар» не считается', () => {
+    expect(placeEssenceDefinesName('Икар', 'Икарский перевал ведёт к озеру с северного берега.')).toBe('');
+    expect(placeEssenceDefinesName('Икар', 'Икар — озеро в кальдере, вода холодная даже летом.')).not.toBe('');
+  });
+
+  it('тип в имени — только целым словом: у «Озерки» хвост с типом остаётся', () => {
+    const far = { lat: 57.5, lng: 162 };
+    expect(placeTitle({ ...base, ...far, name: 'Озеро Икар' })).toBe('Озеро Икар');
+    expect(placeTitle({ ...base, ...far, name: 'Озерки' })).toContain('озеро');
+  });
+
+  it('определяющий очерк короче минимума сниппета — описание из фактов', () => {
+    const essence = 'Икар — озеро в кальдере вулкана.';
+    // Без координат очерк один — 33 знака, меньше минимума: ведут факты.
+    expect(placeDescription({ ...base, essence }).startsWith('Икар — озеро на Камчатке.')).toBe(true);
+    // С расстоянием очерк дорастает до минимума и ведёт сам.
+    const withKm = placeDescription({ ...base, lat: 54.5, lng: 160.37, essence });
+    expect(withKm.startsWith(essence)).toBe(true);
+    expect(withKm.length).toBeGreaterThanOrEqual(PLACE_DESCRIPTION_MIN);
   });
 });

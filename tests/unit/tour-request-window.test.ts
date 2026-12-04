@@ -19,6 +19,7 @@ vi.mock('@/lib/db-pool', () => ({
 
 import { requestWindow, dateInWindow, isoDay, windowLabel, outOfSeasonText, seasonWindowView, monthSpan, onRequestLine } from '@/lib/tours/request-window';
 import { getTourAvailabilityForKuzmich } from '@/lib/kuzmich/tour-availability-tool';
+import { assertStartInSeason, ReserveError } from '@/lib/bookings/reserve';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 const ONE_DAY = { duration_type: null, multi_day_count: null, duration_hours: null };
@@ -133,11 +134,33 @@ describe('get_tour_availability по сезону', () => {
 
 describe('одно правило на всех дверях', () => {
   it('бронь: дата без строки календаря проверяется сезоном, строка календаря сильнее', () => {
-    const src = read('lib/bookings/reserve.ts');
-    expect(src).toMatch(/startDay\.available_slots == null && startDay\.is_cancelled == null/);
-    expect(src).toMatch(/requestWindow\(tour, kamchatkaToday\(\)\)/);
-    expect(src).toMatch(/new ReserveError\('OUT_OF_SEASON', outOfSeasonText/);
-    expect(src).toMatch(/season_start::text, ot\.season_end::text/);
+    // С 02.12 правило — отдельная функция на две двери брони: сайта
+    // (reserveBooking) и реселлера (lib/octo/service). Здесь оно судится
+    // вызовом; что обе двери его зовут — tests/integration/octo-key-binding.pg.test.ts.
+    const tour = { season_start: '2099-05-01', season_end: '2099-10-01', ...ONE_DAY };
+    const today = '2099-01-10';
+    const day = (date: string, available_slots: number | null, is_cancelled: boolean | null) =>
+      [{ date, occupied: '0', available_slots, is_cancelled }];
+    const refusal = (run: () => void): unknown => { try { run(); return null; } catch (e) { return e; } };
+
+    // Строки календаря нет — дата вне сезона не принимается.
+    for (const days of [day('2099-11-05', null, null), []]) {
+      const err = refusal(() => assertStartInSeason(days, tour, '2099-11-05', today));
+      expect(err).toBeInstanceOf(ReserveError);
+      expect((err as InstanceType<typeof ReserveError>).code).toBe('OUT_OF_SEASON');
+      expect((err as Error).message).toBe(outOfSeasonText(
+        requestWindow(tour, today) as Extract<ReturnType<typeof requestWindow>, { kind: 'season' }>, '2099-11-05',
+      ));
+    }
+    // В сезоне — принимается.
+    expect(refusal(() => assertStartInSeason(day('2099-07-05', null, null), tour, '2099-07-05', today))).toBeNull();
+    // Строка календаря — слово оператора: открытую им дату сезон не закрывает,
+    // а закрытую называет своими словами гейт дней, не это правило.
+    expect(refusal(() => assertStartInSeason(day('2099-11-05', 8, false), tour, '2099-11-05', today))).toBeNull();
+    expect(refusal(() => assertStartInSeason(day('2099-11-05', 0, true), tour, '2099-11-05', today))).toBeNull();
+    // Сезон не записан или прошёл — окна нет, дату согласует оператор.
+    expect(refusal(() => assertStartInSeason([], { season_start: null, season_end: null, ...ONE_DAY }, '2099-11-05', today))).toBeNull();
+    expect(refusal(() => assertStartInSeason([], { season_start: '2098-05-01', season_end: '2098-10-01', ...ONE_DAY }, '2099-11-05', today))).toBeNull();
   });
 
   it('запрос мест: дата вне сезона — отказ до оператора', () => {

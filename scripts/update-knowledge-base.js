@@ -8,7 +8,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
 
 // Читаем .env.local (приоритет выше, чем shell-переменные)
 function loadDotEnv() {
@@ -22,25 +21,8 @@ function loadDotEnv() {
 }
 loadDotEnv();
 
-// Настройка S3 клиента для Timeweb Cloud
-const s3Region = process.env.S3_REGION || 'ru-1';
-const s3Endpoint = process.env.S3_ENDPOINT || 'https://s3.twcstorage.ru';
-const s3Bucket = process.env.S3_BUCKET;
-const s3AccessKey = process.env.S3_ACCESS_KEY;
-const s3SecretKey = process.env.S3_SECRET_KEY;
-const isS3Configured = Boolean(s3Bucket && s3AccessKey && s3SecretKey);
-
-const s3Client = isS3Configured
-  ? new S3Client({
-      region: s3Region,
-      endpoint: s3Endpoint,
-      credentials: {
-        accessKeyId: s3AccessKey,
-        secretAccessKey: s3SecretKey,
-      },
-      forcePathStyle: true,
-    })
-  : null;
+// Хранилище здесь не используется: файл базы знаний не кладётся в открытый
+// бакет (слово владельца 03.12, «9 да»; то же правило — в app/api/ai/knowledge-base).
 
 // Структура документа базы знаний
 // interface KnowledgeDocument {
@@ -247,33 +229,6 @@ async function collectProjectDocuments() {
   return documents;
 }
 
-// Загрузить файл в S3 хранилище
-async function uploadToS3(filePath, fileName) {
-  try {
-    if (!isS3Configured || !s3Client) {
-      throw new Error('S3 не настроен: укажите S3_BUCKET, S3_ACCESS_KEY и S3_SECRET_KEY');
-    }
-
-    const fileContent = fs.readFileSync(filePath);
-
-    const command = new PutObjectCommand({
-      Bucket: s3Bucket,
-      Key: `knowledge-base/${fileName}`,
-      Body: fileContent,
-      ContentType: 'text/plain',
-      ACL: 'public-read',
-    });
-
-    await s3Client.send(command);
-
-    const fileUrl = `${s3Endpoint}/${s3Bucket}/knowledge-base/${fileName}`;
-    return fileUrl;
-  } catch (error) {
-    log.error(`Ошибка загрузки в S3: ${error.message}`);
-    throw error;
-  }
-}
-
 // Обновить базу знаний Timeweb AI
 async function updateKnowledgeBase(documents) {
   const agentId = process.env.TIMEWEB_AI_AGENT_ID || '3933ea81-05e2-470e-80de-80dc67c1101f';
@@ -357,9 +312,9 @@ async function main() {
 
       log.step(`Загрузка файла: ${filePath}`);
 
-      // Загружаем файл в S3
+      // Файл в хранилище не кладётся: бакет открыт на чтение целиком, а текст
+      // документа и так уходит в выгрузку полем content.
       const fileName = `${Date.now()}_${path.basename(filePath)}`;
-      const fileUrl = await uploadToS3(filePath, fileName);
 
       // Читаем содержимое файла
       const content = fs.readFileSync(filePath, 'utf-8');
@@ -370,11 +325,10 @@ async function main() {
         content: content,
         category: 'uploaded_files',
         lastUpdated: new Date().toISOString(),
-        source: fileUrl,
-        url: fileUrl,
+        source: `upload:${fileName}`,
       });
 
-      log.success(`Файл загружен в S3: ${fileUrl}`);
+      log.success(`Файл прочитан: ${fileName}`);
 
     } else if (updateType === 'url') {
       const sourceUrl = args[1];
