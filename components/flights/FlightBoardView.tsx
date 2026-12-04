@@ -1,6 +1,10 @@
 /**
  * Табло аэропорта Елизово на Ведаре (/flights) — данные lib/flights/pkc-board.
  *
+ * Вёрстка v2 (Эскиз, «да» владельца 04.12): светлое табло, фон из заранее
+ * размытого фото терминала. Красного у статусов нет. Общую шапку и SOS
+ * эта страница не рисует — их даёт layout.
+ *
  * Наверху — то, ради чего сюда приходят: задержанные и отменённые рейсы.
  * Ниже — весь прочитанный вылет и прилёт. Время — камчатское, как на табло;
  * «позже на …» считается из расписания и ожидаемого времени табло.
@@ -12,57 +16,58 @@
  * Серверный компонент без состояния: проверяется рендером
  * (tests/unit/flight-board.test.tsx).
  */
-import type { ReactNode } from 'react';
-import { PlaneTakeoff, PlaneLanding, AlertTriangle, Phone, ExternalLink } from 'lucide-react';
 import {
-  kamchatkaClock, lateWords, isDisrupted,
-  PKC_BOARD_URL, PKC_INFO_PHONE,
+  kamchatkaClock, kamchatkaStamp, lateWords, isDisrupted, isBoardStale,
+  flightNumbersLabel, flightSearchText, statusBadge, expectedDelayNote,
+  flightsCountLabel, delayedCountLabel, codesharePartner,
+  PKC_BOARD_URL, PKC_INFO_PHONE, BOARD_STALE_MIN,
   type BoardFlight, type BoardRead, type PkcBoard,
 } from '@/lib/flights/pkc-board';
 import type { MetarRead } from '@/lib/flights/metar';
 import { AirportWeather } from '@/components/flights/AirportWeather';
+import { FlightBoardSearch } from '@/components/flights/FlightBoardSearch';
+import { FlightBoardStale } from '@/components/flights/FlightBoardStale';
 import Link from 'next/link';
 import {
   FLIGHTS_ABOUT_SOURCES, FLIGHTS_ABOUT_TITLE, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_AIRPORT_KM_TO_CITY,
 } from '@/lib/seo/flights-about';
+import './flights-board.css';
 
-/**
- * Постоянный текст под табло (lib/seo/flights-about): виден и при пустом, и
- * при непрочитанном табло. Стоит последним — табло, задержки и погоду не
- * сдвигает.
- */
+const PHOTO_FILE = 'https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg';
+const PHOTO_LICENSE = 'https://creativecommons.org/licenses/by-sa/4.0/deed.ru';
+
 function AboutBoard() {
   return (
-    <section className="ds-card p-4 text-sm leading-relaxed text-[var(--text-secondary)]" aria-label={FLIGHTS_ABOUT_TITLE} data-flights-about>
-      <h2 className="text-lg font-semibold text-[var(--text-primary)]">{FLIGHTS_ABOUT_TITLE}</h2>
-      <p className="mt-2">
+    <section className="about" aria-label={FLIGHTS_ABOUT_TITLE} data-flights-about>
+      <h2>{FLIGHTS_ABOUT_TITLE}</h2>
+      <p>
         Международный аэропорт Елизово обслуживает Петропавловск-Камчатский. Он стоит в городе Елизово
         Камчатского края, примерно в {FLIGHTS_AIRPORT_KM_TO_CITY} км от Петропавловска. Коды аэропорта —{' '}
         {FLIGHTS_AIRPORT_IATA} (ИАТА) и {FLIGHTS_AIRPORT_ICAO} (ИКАО); по второму подписаны сводки погоды
         аэродрома (METAR).
       </p>
-      <p className="mt-2">
+      <p>
         Время на табло камчатское, UTC+12: на 9 часов впереди Москвы
-        (<Link href="/raznica-vo-vremeni-kamchatka-moskva" className="text-[var(--ocean)] underline">как это считать</Link>).
+        {' '}(<Link href="/raznica-vo-vremeni-kamchatka-moskva">как это считать</Link>).
         Пометка «позже на …» у рейса считается из расписания и ожидаемого времени, которые отдаёт табло.
       </p>
-      <p className="mt-2">
+      <p>
         Табло показывает рейсы, которые аэропорт выводит на свой сайт сейчас, а уже вылетевшие он скрывает.
         Если список пуст, это значит только одно: на табло рейсов сейчас нет. Расписание на другие дни — у
         авиакомпании или в справочной аэропорта.
       </p>
-      <p className="mt-2">
+      <p>
         Причину задержки табло не называет. Сводка о погоде у полосы показывает, что там сейчас, но объясняет
         задержку авиакомпания. Если после рейса вы едете в горы, посмотрите{' '}
-        <Link href="/weather" className="text-[var(--ocean)] underline">прогноз погоды по краю</Link> и{' '}
-        <Link href="/safety" className="text-[var(--ocean)] underline">обстановку: вулканы и штормовые предупреждения</Link>.
+        <Link href="/weather">прогноз погоды по краю</Link> и{' '}
+        <Link href="/safety">обстановку: вулканы и штормовые предупреждения</Link>.
       </p>
-      <p className="mt-2 text-xs text-[var(--text-muted)]">
+      <p className="src">
         Источники:{' '}
         {FLIGHTS_ABOUT_SOURCES.map((s, i) => (
           <span key={s.href}>
             {i > 0 ? '; ' : ''}
-            <a href={s.href} className="underline" rel="noopener noreferrer" target="_blank">{s.label}</a>
+            <a href={s.href} rel="noopener noreferrer" target="_blank">{s.label}</a>
           </span>
         ))}.
       </p>
@@ -71,136 +76,276 @@ function AboutBoard() {
 }
 
 function StatusChip({ f }: { f: BoardFlight }) {
-  if (!f.status) return <span className="text-xs text-[var(--text-muted)]">статус не указан</span>;
-  const tone = f.statusKind === 'other'
-    ? 'border-[var(--border)] text-[var(--text-secondary)]'
-    : 'border-[var(--warning)] text-[var(--warning)] font-semibold';
-  return <span className={`inline-block rounded-lg border px-2 py-0.5 text-xs ${tone}`}>{f.status}</span>;
+  const badge = statusBadge(f);
+  const label = f.status || 'статус не указан';
+  return <span className={`bd ${badge}`}>{label}</span>;
 }
 
-function FlightRow({ f }: { f: BoardFlight }) {
+function FlightRow({ f, withDirection }: { f: BoardFlight; withDirection?: boolean }) {
   const sched = kamchatkaClock(f.scheduledAt);
   const exp = f.expectedAt ? kamchatkaClock(f.expectedAt) : null;
   const late = f.lateMinutes !== null && f.lateMinutes >= 15 ? f.lateMinutes : null;
+  const timesDiffer = exp !== null && (exp.time !== sched.time || exp.date !== sched.date);
+  const strike = f.statusKind === 'cancelled' || late !== null || timesDiffer;
+  const delayNote = expectedDelayNote(f);
+  const partner = codesharePartner(f.note);
+  const noteParts = [
+    delayNote,
+    f.note && !partner ? f.note : null,
+  ].filter(Boolean) as string[];
+  const isLate = f.statusKind === 'delayed' || late !== null;
+
   return (
-    <li className="flex items-start gap-3 py-3 border-b border-[var(--border)] last:border-b-0" data-flight={f.flight}>
-      <div className="w-14 shrink-0 tabular-nums">
-        <div className={late !== null || f.statusKind === 'cancelled' ? 'text-sm text-[var(--text-muted)] line-through' : 'text-base font-semibold text-[var(--text-primary)]'}>
-          {sched.time}
-        </div>
-        <div className="text-xs text-[var(--text-muted)]">{sched.date}</div>
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-semibold text-[var(--text-primary)]">{f.city}</span>
-          {f.cityCode && <span className="text-xs text-[var(--text-muted)]">{f.cityCode}</span>}
-        </div>
-        <div className="text-xs text-[var(--text-secondary)]">
-          {f.flight}{f.airline ? ` · ${f.airline}` : ''}
-        </div>
-        {f.note && <div className="text-xs text-[var(--text-muted)]">{f.note}</div>}
-      </div>
-      <div className="shrink-0 text-right">
+    <tr className={isLate ? 'row late' : 'row'} data-flight={f.flight} data-f={flightSearchText(f)}>
+      <td className="c-time">
+        <b className="tm">{strike ? <s>{sched.time}</s> : sched.time}</b>{' '}
+        <span className="d">{sched.date}</span>
+      </td>
+      <td className="c-dest">
+        <span className="city">{f.city}</span>
+        {f.cityCode && <span className="code">{f.cityCode}</span>}
+        {withDirection && <span className="dirtag">{f.direction === 'dep' ? 'вылет' : 'прилёт'}</span>}
+      </td>
+      <td className="c-flight">
+        <span className="num">{flightNumbersLabel(f)}</span>
+        {partner && f.note && <span className="cs">{f.note}</span>}
+      </td>
+      <td className="c-air">{f.airline}</td>
+      <td className="c-status">
         <StatusChip f={f} />
-        {exp && f.statusKind !== 'cancelled' && (
-          <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--text-primary)]">
-            {exp.time}{exp.date !== sched.date ? <span className="text-xs font-normal text-[var(--text-muted)]"> {exp.date}</span> : null}
-          </div>
-        )}
         {late !== null && f.statusKind !== 'cancelled' && (
-          <div className="text-xs text-[var(--warning)]">позже на {lateWords(late)}</div>
+          <span className="sub amber">позже на {lateWords(late)}</span>
         )}
-      </div>
-    </li>
+      </td>
+      <td className="c-note">{noteParts.length > 0 ? noteParts.join('. ') : null}</td>
+    </tr>
   );
 }
 
-function Side({ title, icon, read }: { title: string; icon: ReactNode; read: BoardRead }) {
+function FlightTable({
+  flights, cityHeader, withDirection, empty,
+}: {
+  flights: BoardFlight[];
+  cityHeader: string;
+  withDirection?: boolean;
+  empty: string;
+}) {
   return (
-    <section className="ds-card p-4" aria-label={title}>
-      <h2 className="flex items-center gap-2 text-lg font-semibold text-[var(--text-primary)]">
-        {icon}{title}
-      </h2>
-      {read.kind === 'failed' ? (
-        <p className="mt-2 text-sm text-[var(--text-secondary)]">
-          Табло не загрузилось: {read.reason}. Это не значит, что задержек нет.
-        </p>
-      ) : read.flights.length === 0 ? (
-        <p className="mt-2 text-sm text-[var(--text-secondary)]">На табло сейчас нет рейсов.</p>
-      ) : (
-        <ul className="mt-1">{read.flights.map((f) => <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}`} f={f} />)}</ul>
-      )}
-    </section>
+    <>
+      <p className="empty">{empty}</p>
+      <table className="t">
+        <thead>
+          <tr>
+            <th>Время</th>
+            <th>{cityHeader}</th>
+            <th>Рейс</th>
+            <th>Авиакомпания</th>
+            <th>Статус</th>
+            <th>Примечание</th>
+          </tr>
+        </thead>
+        <tbody>
+          {flights.map((f) => (
+            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} />
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function sideFlights(read: BoardRead): BoardFlight[] {
+  return read.kind === 'ok' ? read.flights : [];
+}
+
+function sideMessage(read: BoardRead, emptyOk: string): string {
+  if (read.kind === 'failed') {
+    return `Табло не загрузилось: ${read.reason}. Это не значит, что задержек нет.`;
+  }
+  return emptyOk;
+}
+
+function ClockIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+function PlaneIcon({ landing }: { landing?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: landing ? 'rotate(45deg)' : 'rotate(-45deg)' }}>
+      <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.2.2c-.2.4-.1.8.2 1L9 11l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.7.5 1.1.3l.2-.1c.4-.2.6-.6.5-1.1z" />
+    </svg>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+      <path d="M21 3v5h-5" />
+    </svg>
+  );
+}
+
+function PhoneIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.81.36 1.6.68 2.34a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.75.32 1.53.55 2.34.68A2 2 0 0 1 22 16.92z" />
+    </svg>
   );
 }
 
 export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: MetarRead }) {
-  const fetched = kamchatkaClock(board.fetchedAt);
+  const stamp = kamchatkaStamp(board.fetchedAt);
   const loaded = [board.departures, board.arrivals].filter((r): r is Extract<BoardRead, { kind: 'ok' }> => r.kind === 'ok');
   const disrupted = loaded.flatMap((r) => r.flights).filter(isDisrupted);
   const allFailed = loaded.length === 0;
+  const depCount = sideFlights(board.departures).length;
+  const arrCount = sideFlights(board.arrivals).length;
+  const alreadyStale = isBoardStale(board.fetchedAt);
+
+  const staleBanner = (
+    <p className="stale" role="status">
+      Данные могли устареть: снимок табло сделан <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке, прошло больше {BOARD_STALE_MIN} минут. Проверьте рейс у авиакомпании или в справочной.
+    </p>
+  );
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-4">
-      <header>
-        <p className="text-xs uppercase tracking-widest text-[var(--text-muted)]">Аэропорт Елизово · Петропавловск-Камчатский · PKC</p>
-        <h1 className="ds-h1" style={{ fontFamily: 'var(--font-playfair)' }}>Табло аэропорта Елизово</h1>
-        <p className="mt-2 text-[var(--text-primary)] leading-relaxed" data-lead-answer>
-          Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
-        </p>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">
-          {allFailed
-            ? `Табло аэропорта спрошено в ${fetched.time} по Камчатке и не прочиталось.`
-            : `По табло аэропорта, снято в ${fetched.time} по Камчатке. Время на табло — камчатское.`}
-        </p>
+    <div className="flights-board">
+      <i id="delays" className="tgt" aria-hidden="true" />
+      <i id="departures" className="tgt" aria-hidden="true" />
+      <i id="arrivals" className="tgt" aria-hidden="true" />
+
+      <header className="hero">
+        <div className="bgph" aria-hidden="true" />
+        <div className="in">
+          <div>
+            <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
+            <h1>Табло аэропорта Елизово</h1>
+            <p className="lead" data-lead-answer>
+              Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
+            </p>
+          </div>
+          <div className="snap">
+            <p className="meta">
+              {allFailed ? (
+                <>
+                  Табло аэропорта спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке и не прочиталось.
+                </>
+              ) : (
+                <>
+                  По табло аэропорта Елизово, снято <time dateTime={stamp.datetime}>{stamp.label}</time> <span>(время камчатское, UTC+12)</span>.
+                </>
+              )}
+            </p>
+            <a className="btn" href="/flights"><RefreshIcon />Обновить страницу</a>
+            <p className="cache">Страница кэшируется до 3 минут.</p>
+          </div>
+        </div>
       </header>
 
-      {allFailed ? (
-        <section className="ds-card p-4 border-l-4 border-l-[var(--warning)]" role="status">
-          <p className="font-semibold text-[var(--text-primary)]">Табло аэропорта сейчас не загрузилось</p>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            Это не значит, что задержек нет. Проверьте на сайте аэропорта или в справочной.
+      <div className="body">
+        {alreadyStale ? staleBanner : <FlightBoardStale fetchedAt={board.fetchedAt}>{staleBanner}</FlightBoardStale>}
+
+        {allFailed && (
+          <section className="failed" role="status">
+            <strong>Табло аэропорта сейчас не загрузилось</strong>
+            <p>Это не значит, что задержек нет. Проверьте на сайте аэропорта или в справочной.</p>
+          </section>
+        )}
+
+        <div className="board">
+          <nav className="tabs" aria-label="Списки табло">
+            <a href="#delays">
+              <ClockIcon />
+              <span>Задержки<small>{allFailed ? 'табло не прочиталось' : flightsCountLabel(disrupted.length)}</small></span>
+            </a>
+            <a href="#departures">
+              <PlaneIcon />
+              <span>Вылет<small>{board.departures.kind === 'failed' ? 'табло не прочиталось' : flightsCountLabel(depCount)}</small></span>
+            </a>
+            <a href="#arrivals">
+              <PlaneIcon landing />
+              <span>Прилёт<small>{board.arrivals.kind === 'failed' ? 'табло не прочиталось' : flightsCountLabel(arrCount)}</small></span>
+            </a>
+          </nav>
+
+          <section className="panel" id="p-delays" aria-label="Задержки и отмены">
+            <h2>Задержки и отмены</h2>
+            {allFailed ? (
+              <p className="hint">Табло не прочиталось. Это не значит, что задержек нет.</p>
+            ) : (
+              <>
+                <p className="hint">Причину задержки табло не называет. Точное время — у авиакомпании.</p>
+                <FlightTable
+                  flights={disrupted}
+                  cityHeader="Город"
+                  withDirection
+                  empty={disrupted.length === 0
+                    ? 'На прочитанном табло задержек и отмен нет.'
+                    : 'Здесь ничего не нашлось: на снимке табло таких рейсов нет или они не подходят под поиск.'}
+                />
+              </>
+            )}
+          </section>
+
+          {metar && <AirportWeather read={metar} />}
+
+          <FlightBoardSearch />
+
+          <section className="panel" id="p-departures" aria-label="Вылет">
+            <h2>Вылет</h2>
+            {disrupted.length > 0 && (
+              <p className="more-delayed">{delayedCountLabel(disrupted.length)} → <a href="#delays">Задержки</a></p>
+            )}
+            <FlightTable
+              flights={sideFlights(board.departures)}
+              cityHeader="Куда"
+              empty={sideMessage(board.departures, sideFlights(board.departures).length === 0 ? 'На табло сейчас нет рейсов.' : 'Здесь ничего не нашлось: на снимке табло таких рейсов нет или они не подходят под поиск.')}
+            />
+          </section>
+
+          <section className="panel" id="p-arrivals" aria-label="Прилёт">
+            <h2>Прилёт</h2>
+            {disrupted.length > 0 && (
+              <p className="more-delayed">{delayedCountLabel(disrupted.length)} → <a href="#delays">Задержки</a></p>
+            )}
+            <FlightTable
+              flights={sideFlights(board.arrivals)}
+              cityHeader="Откуда"
+              empty={sideMessage(board.arrivals, sideFlights(board.arrivals).length === 0 ? 'На табло сейчас нет рейсов.' : 'Здесь ничего не нашлось: на снимке табло таких рейсов нет или они не подходят под поиск.')}
+            />
+          </section>
+        </div>
+
+        <section className="info" aria-label="Источник и справочная">
+          <p>
+            Уже вылетевшие рейсы аэропорт на табло скрывает. Источник —{' '}
+            <a href={PKC_BOARD_URL} rel="noopener" target="_blank">
+              табло на сайте аэропорта
+            </a>
+            . Страница кэшируется до 3 минут, поэтому цифры могут чуть отставать от табло.
           </p>
+          <a className="tel" href={`tel:${PKC_INFO_PHONE.replace(/[^\d+]/g, '')}`} aria-label={PKC_INFO_PHONE}>
+            <PhoneIcon />
+            <span>Справочная аэропорта: {PKC_INFO_PHONE}</span>
+          </a>
         </section>
-      ) : (
-        <section className="ds-card p-4" aria-label="Задержки и отмены">
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-[var(--text-primary)]">
-            <AlertTriangle size={18} className="text-[var(--warning)]" aria-hidden />
-            Задержки и отмены
-          </h2>
-          {disrupted.length === 0 ? (
-            <p className="mt-2 text-sm text-[var(--text-secondary)]">
-              На прочитанном табло задержек и отмен нет.
-            </p>
-          ) : (
-            <ul className="mt-1">{disrupted.map((f) => <FlightRow key={`d-${f.direction}-${f.flight}-${f.scheduledAt}`} f={f} />)}</ul>
-          )}
-          <p className="mt-2 text-xs text-[var(--text-muted)]">
-            Причину задержки табло не называет. Точное время — у авиакомпании.
-          </p>
-        </section>
-      )}
 
-      {metar && <AirportWeather read={metar} />}
+        <AboutBoard />
 
-      <Side title="Вылет" icon={<PlaneTakeoff size={18} className="text-[var(--ocean)]" aria-hidden />} read={board.departures} />
-      <Side title="Прилёт" icon={<PlaneLanding size={18} className="text-[var(--ocean)]" aria-hidden />} read={board.arrivals} />
-
-      <section className="ds-card p-4 text-sm text-[var(--text-secondary)]">
-        <p>
-          Уже вылетевшие рейсы аэропорт на табло скрывает. Источник —{' '}
-          <a href={PKC_BOARD_URL} className="text-[var(--ocean)] underline" rel="noopener" target="_blank">
-            табло на сайте аэропорта <ExternalLink size={12} className="inline" aria-hidden />
-          </a>.
+        <p className="credit">
+          Фон: фото «
+          <a href={PHOTO_FILE} rel="noopener" target="_blank">Yelizovo airport, check-in area in the new passenger terminal</a>
+          », автор Nikita Zhuravlev, Wikimedia Commons, лицензия{' '}
+          <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
+          . Изменено: обрезано и размыто; фон распространяется по той же лицензии.
         </p>
-        <p className="mt-2 flex items-center gap-2">
-          <Phone size={14} className="text-[var(--ocean)]" aria-hidden />
-          Справочная аэропорта:{' '}
-          <a href={`tel:${PKC_INFO_PHONE.replace(/[^\d+]/g, '')}`} className="text-[var(--ocean)] underline">{PKC_INFO_PHONE}</a>
-        </p>
-      </section>
-
-      <AboutBoard />
+      </div>
     </div>
   );
 }

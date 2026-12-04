@@ -1,0 +1,551 @@
+/* Табло /flights, вариант v2 (Эскиз, 04.12). Размытие уже в webp — CSS blur и backdrop-filter не использовать. */
+.flights-page {
+  background: #F5F5F5;
+  color: #1A1A1A;
+  min-height: 100vh;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 64px);
+}
+
+.flights-board {
+  --fb-bg: #F5F5F5;
+  --fb-card: #fff;
+  --fb-ink: #1A1A1A;
+  --fb-ink2: #4A4A4A;
+  --fb-muted: #5F5F5F;
+  --fb-line: #E0E0E0;
+  --fb-line2: #8A8A8A;
+  --fb-navy: #003580;
+  --fb-blue: #006CE4;
+  --fb-blue-bg: #EAF3FF;
+  --fb-blue-ink: #004C9E;
+  --fb-amber-bg: #FFF1CC;
+  --fb-amber-ink: #6B4200;
+  --fb-amber-line: #B26A00;
+  --fb-cancel-bg: #3B4048;
+  --fb-zebra: #FAFBFD;
+  background: var(--fb-bg);
+  color: var(--fb-ink);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+.flights-board a { color: var(--fb-blue-ink); }
+.flights-board .tgt {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.flights-board .hero {
+  position: relative;
+  overflow: hidden;
+  background: var(--fb-navy);
+  color: #fff;
+}
+.flights-board .bgph {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--fb-navy) url(/img/flights/bg-390.webp) center top / 100% auto no-repeat;
+}
+.flights-board .hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 40, 100, 0.06) 0,
+    rgba(0, 40, 100, 0.06) 140px,
+    rgba(0, 40, 100, 0.86) 214px,
+    rgba(0, 40, 100, 0.86) 100%
+  );
+}
+.flights-board .hero .in {
+  position: relative;
+  z-index: 2;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 218px 16px 18px;
+}
+.flights-board .kicker {
+  font-size: 13px;
+  color: #fff;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.flights-board h1 {
+  font-family: inherit;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 800;
+  margin: 4px 0 8px;
+  color: #fff;
+  letter-spacing: 0;
+}
+.flights-board .lead {
+  font-size: 14px;
+  color: #fff;
+  max-width: 62ch;
+}
+.flights-board .snap {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.flights-board .snap .meta {
+  font-size: 14px;
+  color: #fff;
+  flex: 1 1 220px;
+}
+.flights-board .snap .meta time { font-weight: 700; }
+.flights-board .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--fb-navy);
+  font-weight: 700;
+  font-size: 15px;
+  text-decoration: none;
+  border: 1px solid #fff;
+}
+.flights-board .cache {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #fff;
+}
+.flights-board .body {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 12px 16px 32px;
+}
+.flights-board .stale {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--fb-amber-line);
+  background: var(--fb-amber-bg);
+  color: var(--fb-amber-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.flights-board .failed {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--fb-amber-line);
+  background: var(--fb-amber-bg);
+  color: var(--fb-amber-ink);
+  font-size: 14px;
+}
+.flights-board .failed strong {
+  display: block;
+  color: var(--fb-ink);
+  margin-bottom: 4px;
+}
+.flights-board .board { display: flex; flex-direction: column; }
+.flights-board .tabs {
+  order: 1;
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  z-index: 5;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px 0;
+  background: var(--fb-bg);
+}
+.flights-board .wx { order: 2; }
+.flights-board .search { order: 3; }
+.flights-board .panel { order: 4; }
+.flights-board .tabs a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--fb-line2);
+  background: var(--fb-card);
+  color: var(--fb-ink);
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.2;
+}
+.flights-board .tabs a svg { color: var(--fb-navy); }
+.flights-board .tabs a small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fb-muted);
+}
+.flights-board .tabs a span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.flights-board:not(:has(#departures:target)):not(:has(#arrivals:target)) .tabs a[href="#delays"],
+.flights-board:has(#departures:target) .tabs a[href="#departures"],
+.flights-board:has(#arrivals:target) .tabs a[href="#arrivals"] {
+  border: 2px solid var(--fb-blue);
+  background: var(--fb-blue-bg);
+  color: var(--fb-navy);
+}
+.flights-board .panel { display: none; }
+.flights-board:not(:has(#departures:target)):not(:has(#arrivals:target)) #p-delays,
+.flights-board:has(#departures:target) #p-departures,
+.flights-board:has(#arrivals:target) #p-arrivals { display: block; }
+.flights-board .wx {
+  background: var(--fb-card);
+  border: 1px solid var(--fb-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0 0 10px;
+}
+.flights-board .wx h2 { font-size: 16px; line-height: 1.3; margin: 0; color: var(--fb-ink); font-family: inherit; font-weight: 700; }
+.flights-board .wx-when { font-size: 13px; color: var(--fb-muted); }
+.flights-board .wx-list {
+  list-style: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.flights-board .wx-list li span { display: block; font-size: 12px; color: var(--fb-muted); }
+.flights-board .wx-list li b { font-size: 15px; font-weight: 700; }
+.flights-board .wx-list li.wide { grid-column: 1 / -1; }
+.flights-board .wx-list li.wide b { font-weight: 600; font-size: 14px; }
+.flights-board .wx-old {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--fb-amber-line);
+  background: var(--fb-amber-bg);
+  color: var(--fb-amber-ink);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.flights-board details { font-size: 13px; color: var(--fb-muted); margin-top: 6px; }
+.flights-board details summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.flights-board details p { margin-top: 6px; }
+.flights-board code {
+  display: block;
+  margin-top: 6px;
+  font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace;
+  word-break: break-word;
+  color: var(--fb-ink2);
+}
+.flights-board .search { margin: 0 0 10px; }
+.flights-board .search label { display: block; font-size: 13px; color: var(--fb-muted); margin-bottom: 4px; }
+.flights-board .q {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--fb-line2);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--fb-ink);
+  font: 16px/1.4 inherit;
+}
+.flights-board .qs { font-size: 13px; color: var(--fb-ink2); margin-top: 6px; }
+.flights-board .qs:empty { display: none; }
+.flights-board h2 {
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 700;
+  margin: 0 0 8px;
+  color: var(--fb-ink);
+}
+.flights-board .panel > h2 { margin: 4px 0 6px; }
+.flights-board .hint { font-size: 13px; color: var(--fb-muted); margin: 0 0 8px; }
+.flights-board .more-delayed {
+  display: none;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--fb-line);
+  background: #fff;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.flights-board .more-delayed a { font-weight: 700; }
+.flights-board .empty {
+  display: none;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--fb-line);
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--fb-ink2);
+}
+.flights-board .panel:not(:has(tr.row:not([hidden]))) .empty { display: block; }
+.flights-board .panel:not(:has(tr.row:not([hidden]))) table { display: none; }
+.flights-board .panel:not(:has(tr.row:not([hidden]))) .more-delayed { display: block; }
+.flights-board .credit {
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fb-muted);
+}
+.flights-board .credit a { color: var(--fb-blue-ink); }
+.flights-board tr[hidden] { display: none !important; }
+.flights-board .t,
+.flights-board .t tbody { display: block; }
+.flights-board .t thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.flights-board .t tr.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 12px;
+  margin: 0 0 8px;
+  background: #fff;
+  border: 1px solid var(--fb-line);
+  border-radius: 8px;
+}
+.flights-board .t tr.row.late { border-left: 4px solid var(--fb-amber-line); }
+.flights-board .t td { display: block; }
+.flights-board .c-time { order: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.flights-board .c-time .tm { font-size: 22px; font-weight: 800; }
+.flights-board .c-time s { color: var(--fb-muted); font-weight: 700; }
+.flights-board .c-time .d { font-size: 13px; color: var(--fb-muted); font-weight: 600; }
+.flights-board .c-status { order: 2; margin-left: auto; text-align: right; }
+.flights-board .c-dest { order: 3; flex-basis: 100%; font-size: 19px; font-weight: 800; line-height: 1.25; padding-top: 2px; }
+.flights-board .c-dest .code { font-size: 13px; color: var(--fb-muted); font-weight: 700; margin-left: 4px; }
+.flights-board .dirtag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--fb-line2);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fb-ink2);
+  vertical-align: 2px;
+  line-height: 20px;
+}
+.flights-board .c-flight { order: 4; font-size: 14px; font-weight: 700; }
+.flights-board .c-flight .cs { display: block; font-size: 12px; font-weight: 500; color: var(--fb-muted); }
+.flights-board .c-air { order: 5; flex: 1 1 0; min-width: 0; font-size: 14px; color: var(--fb-ink2); }
+.flights-board .c-air::before { content: "· "; color: var(--fb-muted); }
+.flights-board .c-note { order: 6; flex-basis: 100%; font-size: 13px; color: var(--fb-ink2); padding-top: 2px; }
+.flights-board .bd {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.flights-board .bd.late { background: var(--fb-amber-bg); color: var(--fb-amber-ink); border-color: var(--fb-amber-line); }
+.flights-board .bd.can { background: var(--fb-cancel-bg); color: #fff; }
+.flights-board .bd.reg { background: var(--fb-blue-bg); color: var(--fb-blue-ink); border-color: var(--fb-blue); }
+.flights-board .bd.wait { background: #fff; color: var(--fb-ink); border-color: var(--fb-line2); }
+.flights-board .bd.none { background: transparent; color: var(--fb-muted); font-weight: 600; padding-left: 0; padding-right: 0; }
+.flights-board .sub { display: block; margin-top: 2px; font-size: 12px; color: var(--fb-muted); font-weight: 600; }
+.flights-board .sub.amber { color: var(--fb-amber-ink); }
+.flights-board .info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 6px 0 12px;
+  padding: 12px;
+  background: var(--fb-blue-bg);
+  border: 1px solid #B9D6F7;
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--fb-ink);
+}
+.flights-board .tel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--fb-blue);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 15px;
+}
+.flights-board .about {
+  background: #fff;
+  border: 1px solid var(--fb-line);
+  border-radius: 8px;
+  padding: 14px;
+}
+.flights-board .about p { margin-top: 8px; color: var(--fb-ink2); font-size: 15px; line-height: 1.55; }
+.flights-board .about .src { font-size: 13px; color: var(--fb-muted); }
+
+@media (min-width: 900px) {
+  .flights-board .bgph {
+    background: var(--fb-navy) url(/img/flights/bg-1440.webp) center / cover no-repeat;
+  }
+  .flights-board .hero::after {
+    background: linear-gradient(
+      90deg,
+      rgba(0, 40, 100, 0.80) 0,
+      rgba(0, 40, 100, 0.80) max(664px, calc(50% + 104px)),
+      rgba(0, 40, 100, 0.10) max(804px, calc(50% + 244px)),
+      rgba(0, 40, 100, 0.04) 100%
+    );
+  }
+  .flights-board .hero { min-height: 420px; }
+  .flights-board .hero .in { display: block; padding: 40px 24px 116px; }
+  .flights-board .hero .in > div { max-width: 600px; }
+  .flights-board h1 { font-size: 36px; margin: 6px 0 10px; }
+  .flights-board .lead { font-size: 15px; }
+  .flights-board .snap { margin-top: 18px; gap: 8px 16px; }
+  .flights-board .snap .meta { flex: 0 1 auto; font-size: 15px; }
+  .flights-board .snap .meta time { font-size: 16px; }
+  .flights-board .cache { flex-basis: 100%; }
+  .flights-board .body {
+    position: relative;
+    z-index: 3;
+    margin-top: -76px;
+    padding: 20px 24px 40px;
+    background: var(--fb-bg);
+    border-radius: 12px 12px 0 0;
+  }
+  .flights-board .tabs {
+    position: static;
+    gap: 12px;
+    padding: 0;
+    margin-bottom: 12px;
+    background: none;
+  }
+  .flights-board .tabs a {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 68px;
+    padding: 0 18px;
+    font-size: 17px;
+  }
+  .flights-board .tabs a span { align-items: flex-start; }
+  .flights-board .tabs a svg { width: 26px; height: 26px; }
+  .flights-board .tabs a small { font-size: 14px; }
+  .flights-board .wx { padding: 12px 18px; margin-bottom: 12px; position: relative; }
+  .flights-board .wx-main { display: flex; align-items: center; gap: 24px; }
+  .flights-board .wx h2 { font-size: 15px; line-height: 1.25; }
+  .flights-board .wx-h { flex: 0 0 200px; }
+  .flights-board .wx-list {
+    display: flex;
+    flex: 1;
+    gap: 22px;
+    margin: 0;
+    align-items: flex-start;
+    padding-right: 110px;
+  }
+  .flights-board .wx-list li.wide { grid-column: auto; flex: 1.4; }
+  .flights-board .wx-list li.wide b { font-size: 14px; font-weight: 700; }
+  .flights-board .wx details { position: absolute; right: 18px; top: 14px; margin: 0; }
+  .flights-board .wx details[open] p,
+  .flights-board .wx details[open] code { position: relative; z-index: 3; }
+  .flights-board .wx details[open] {
+    background: #fff;
+    border: 1px solid var(--fb-line);
+    border-radius: 8px;
+    padding: 0 10px 10px;
+    width: 520px;
+    right: 12px;
+    top: 8px;
+    z-index: 3;
+  }
+  .flights-board .search { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .flights-board .search label { margin: 0; }
+  .flights-board .q { width: 380px; }
+  .flights-board .qs { margin: 0; }
+  .flights-board .panel {
+    background: #fff;
+    border: 1px solid var(--fb-line);
+    border-radius: 8px;
+    padding: 16px 0 0;
+    overflow: hidden;
+  }
+  .flights-board .panel > h2,
+  .flights-board .panel > .hint,
+  .flights-board .panel > .more-delayed,
+  .flights-board .panel > .empty { margin-left: 18px; margin-right: 18px; }
+  .flights-board .panel > h2 { font-size: 20px; }
+  .flights-board .t { display: table; width: 100%; border-collapse: collapse; margin-top: 8px; }
+  .flights-board .t tbody { display: table-row-group; }
+  .flights-board .t thead {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    display: table-header-group;
+  }
+  .flights-board .t th {
+    text-align: left;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--fb-ink2);
+    padding: 10px 14px;
+    background: #F2F6FB;
+    border-top: 1px solid var(--fb-line);
+    border-bottom: 1px solid var(--fb-line);
+  }
+  .flights-board .t tr.row {
+    display: table-row;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .flights-board .t tr.row:nth-child(even) { background: var(--fb-zebra); }
+  .flights-board .t td {
+    display: table-cell;
+    padding: 10px 14px;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--fb-line);
+    height: 60px;
+  }
+  .flights-board .t tr.row.late { border-left: 0; }
+  .flights-board .t tr.row.late td:first-child { box-shadow: inset 4px 0 0 var(--fb-amber-line); }
+  .flights-board .c-time { width: 116px; }
+  .flights-board .c-time .tm { font-size: 20px; }
+  .flights-board .c-time .d { display: block; margin-top: 0; }
+  .flights-board .c-dest { flex-basis: auto; font-size: 16px; padding-top: 10px; width: 250px; white-space: nowrap; }
+  .flights-board .c-dest .dirtag { display: inline-block; }
+  .flights-board .c-flight { width: 190px; font-size: 15px; }
+  .flights-board .c-air { width: 230px; flex: none; font-size: 14px; }
+  .flights-board .c-air::before { content: none; }
+  .flights-board .c-status { width: 170px; margin-left: 0; text-align: left; }
+  .flights-board .c-note { width: 250px; font-size: 14px; padding-top: 10px; }
+  .flights-board .empty { margin-top: 10px; margin-bottom: 16px; }
+  .flights-board .info {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 14px 18px;
+  }
+  .flights-board .info p { max-width: 70ch; }
+  .flights-board .tel { flex: none; }
+  .flights-board .about { padding: 20px 24px; }
+}

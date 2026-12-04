@@ -84,6 +84,20 @@ describe('loadAirportMetar', () => {
     await loadAirportMetar(new Date(NOW.getTime() + 2 * 60_000), bad);
     expect(bad).toHaveBeenCalledTimes(2);
   });
+
+  it('после удачной сводки сбой загрузки — последняя сводка и refreshFailed, а не пустой отказ', async () => {
+    const f = textResponse(NEWER);
+    const ok = await loadAirportMetar(NOW, f);
+    expect(ok.kind).toBe('ok');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = vi.fn(async () => { throw new Error('timeout'); }) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+    const again = await loadAirportMetar(new Date(NOW.getTime() + 6 * 60_000), bad);
+    expect(again.kind).toBe('ok');
+    if (again.kind !== 'ok') throw new Error('ожидалась последняя сводка');
+    expect(again.refreshFailed).toBe(true);
+    expect(again.stale).toBe(true);
+    expect(again.metar.raw).toContain('UHPP 290130Z');
+  });
 });
 
 describe('<AirportWeather>', () => {
@@ -93,9 +107,9 @@ describe('<AirportWeather>', () => {
   it('сводка словами, время по Камчатке, чьё наблюдение и что не для полётов', () => {
     render(<AirportWeather read={ok(false)} />);
     expect(screen.getByText('Сводка за 13:30 по Камчатке.')).toBeTruthy();
-    expect(screen.getByText('ветер северо-западный 6 м/с, порывы 11')).toBeTruthy();
-    expect(screen.getByText('видимость 4000 м')).toBeTruthy();
-    expect(screen.getByText('слабый ливневый снег')).toBeTruthy();
+    expect(screen.getByText('северо-западный 6 м/с, порывы 11')).toBeTruthy();
+    expect(screen.getByText('4000 м')).toBeTruthy();
+    expect(screen.getByText(/слабый ливневый снег/)).toBeTruthy();
     expect(screen.getByText(METAR_ATTRIBUTION)).toBeTruthy();
     expect(METAR_ATTRIBUTION).toMatch(/Росгидромет/);
     expect(METAR_ATTRIBUTION).toMatch(/Не для планирования полётов/);
@@ -107,6 +121,13 @@ describe('<AirportWeather>', () => {
     expect(screen.getByText(/Сводка за 13:30 29\.10 по Камчатке — старше 90 минут, новой нет/)).toBeTruthy();
   });
 
+
+  it('сбой обновления — последняя сводка на месте и строка «не обновилась»', () => {
+    const { container } = render(<AirportWeather read={{ ...ok(false), stale: true, refreshFailed: true }} />);
+    expect(screen.getByText(/не обновилась/)).toBeTruthy();
+    expect(screen.getByText('северо-западный 6 м/с, порывы 11')).toBeTruthy();
+    expect(container.textContent).toMatch(/Показана последняя полученная сводка/);
+  });
   it('не загрузилась — причина словами, погоды не выдумано', () => {
     const { container } = render(<AirportWeather read={{ kind: 'failed', reason: 'сервис сводок не ответил (timeout)' }} />);
     expect(screen.getByText(/Сводка погоды аэропорта не загрузилась: сервис сводок не ответил/)).toBeTruthy();

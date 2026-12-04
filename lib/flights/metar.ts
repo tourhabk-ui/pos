@@ -379,7 +379,7 @@ export const AWC_METAR_URL = `https://aviationweather.gov/api/data/metar?ids=${U
 export const METAR_STALE_MIN = 90;
 
 export type MetarRead =
-  | { kind: 'ok'; metar: Metar; stale: boolean }
+  | { kind: 'ok'; metar: Metar; stale: boolean; refreshFailed?: boolean }
   | { kind: 'none'; reason: string }
   | { kind: 'failed'; reason: string };
 
@@ -390,6 +390,8 @@ const METAR_TIMEOUT_MS = 8_000;
 const METAR_UA = 'Mozilla/5.0 (compatible; VedarBot/1.0; +https://vedarai.ru)';
 
 let metarCache: { read: MetarRead; expiresAt: number } | null = null;
+/** Последняя удачная сводка: при сбое показана она, а не пустой отказ. */
+let lastOkMetar: Metar | null = null;
 /** Запрос в пути: одновременные заходы ждут его, а не шлют каждый свой. */
 let metarInFlight: Promise<MetarRead> | null = null;
 
@@ -437,8 +439,18 @@ export async function loadAirportMetar(now: Date = new Date(), fetchImpl: typeof
   if (metarCache && metarCache.expiresAt > now.getTime()) return metarCache.read;
   if (metarInFlight) return metarInFlight;
   metarInFlight = fetchAirportMetar(now, fetchImpl).then((read) => {
-    if (read.kind !== 'ok') console.error(`[metar] ${UHPP}: ${read.reason}`);
-    metarCache = { read, expiresAt: now.getTime() + (read.kind === 'ok' ? METAR_TTL_MS : METAR_FAIL_TTL_MS) };
+    if (read.kind === 'ok') {
+      lastOkMetar = read.metar;
+      metarCache = { read, expiresAt: now.getTime() + METAR_TTL_MS };
+      return read;
+    }
+    console.error(`[metar] ${UHPP}: ${read.reason}`);
+    if (lastOkMetar) {
+      const fallback: MetarRead = { kind: 'ok', metar: lastOkMetar, stale: true, refreshFailed: true };
+      metarCache = { read: fallback, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
+      return fallback;
+    }
+    metarCache = { read, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
     return read;
   }).finally(() => { metarInFlight = null; });
   return metarInFlight;
@@ -447,5 +459,37 @@ export async function loadAirportMetar(now: Date = new Date(), fetchImpl: typeof
 /** Для тестов: забыть сводку. */
 export function resetMetarCache(): void {
   metarCache = null;
+  lastOkMetar = null;
   metarInFlight = null;
+}
+
+
+/** Подписи полосы погоды на табло: только то, что есть в сводке, без влажности. */
+export function metarBoardItems(m: Metar): Array<{ label: string; value: string; wide?: boolean }> {
+  const items: Array<{ label: string; value: string; wide?: boolean }> = [];
+  const temp = tempWords(m.tempC);
+  if (temp) items.push({ label: 'Температура', value: temp });
+  const wind = windWords(m);
+  if (wind) items.push({ label: 'Ветер', value: wind.replace(/^ветер /, '') });
+  if (m.cavok) {
+    items.push({ label: 'Видимость', value: '10 км и более' });
+  } else {
+    const vis = visibilityWords(m.visibilityM);
+    if (vis) items.push({ label: 'Видимость', value: vis.replace(/^видимость /, '') });
+  }
+  if (m.qnhHpa !== null) items.push({ label: 'Давление', value: `${m.qnhHpa} гПа` });
+  const sky: string[] = [];
+  if (m.closedBySnow) sky.push('аэродром закрыт из-за снега');
+  sky.push(...m.weather.map(weatherWords));
+  if (m.cavok) sky.push('облаков ниже 1500 м и явлений погоды нет');
+  else {
+    const clouds = cloudWords(m);
+    if (clouds) sky.push(clouds);
+  }
+  const shear = windShearWords(m.windShear);
+  if (shear) sky.push(shear);
+  if (m.notMeasured > 0) sky.push('часть значений в сводке не измерена («///»)');
+  if (m.unparsed.length > 0) sky.push(`часть сводки не разобрана: ${m.unparsed.join(' ')}`);
+  if (sky.length > 0) items.push({ label: 'Облака и явления', value: sky.join('; '), wide: true });
+  return items;
 }
