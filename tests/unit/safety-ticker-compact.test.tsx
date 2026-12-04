@@ -45,6 +45,11 @@ describe('отбор «не в силе»', () => {
     expect(isLiftedNotice(row('Авиарейсы отменены из-за метели'))).toBe(false);
     expect(isLiftedNotice(UST)).toBe(false);
     expect(isLiftedNotice(PARK)).toBe(false);
+    expect(isLiftedNotice(row('Проезд закрыт до возобновления движения'))).toBe(false);
+    expect(isLiftedNotice(row('Действует до снятия ограничений'))).toBe(false);
+    expect(isLiftedNotice(row('Движение будет возобновлено после расчистки'))).toBe(false);
+    expect(isLiftedNotice(row('Ограничения не сняты'))).toBe(false);
+    expect(isLiftedNotice(row('Ограничение планируют снять в пятницу'))).toBe(false);
     expect(isLiftedNotice(WIND)).toBe(false);
   });
   it('технический срок закрытия парка не считается истёкшим; истёкший срок источника — да', () => {
