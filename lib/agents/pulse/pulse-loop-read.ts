@@ -21,7 +21,8 @@ import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { PULSE_AGENT_ID } from '@/lib/agents/pulse/pulse-memory';
 import { readPulseGitHub } from '@/lib/agents/pulse/pulse-github';
 import { readPulseEdits } from '@/lib/agents/pulse/pulse-edits-read';
-import { judgeLoop, type LoopInput, type PulseLoop } from '@/lib/agents/pulse/pulse-loop';
+import { EDIT_LOOKBACK_DAYS, selfImprovementsOf } from '@/lib/agents/pulse/pulse-edits';
+import { judgeLoop, type LoopInput, type LoopSelf, type PulseLoop } from '@/lib/agents/pulse/pulse-loop';
 
 /** День последнего снимка «Пульса». Без снимков — одна строка с NULL. $1 — agent_id. */
 export const PULSE_LAST_SNAPSHOT_SQL = `
@@ -50,11 +51,24 @@ export async function readLastSnapshot(): Promise<LoopInput['last_snapshot']> {
   }
 }
 
-/** Прочитать пять шагов петли. Не бросает: отказ источника — «не прочитан» у своего шага. */
-export async function readPulseLoop(nowMs: number = Date.now()): Promise<PulseLoop> {
+export interface PulseLoopRead {
+  measured_at: string;
+  loop: PulseLoop;
+  /** Счёт самоулучшений; приговор по правке не прочитан — код, а не ноль. */
+  self: LoopSelf;
+}
+
+/**
+ * Пять шагов петли и счёт самоулучшений. Не бросает: отказ источника — «не
+ * прочитан» у своего шага и код у счёта.
+ */
+export async function readPulseLoopFull(nowMs: number = Date.now()): Promise<PulseLoopRead> {
   const [github, edits] = await Promise.all([readPulseGitHub(nowMs), readPulseEdits(nowMs)]);
   const last_snapshot = await readLastSnapshot();
-  return judgeLoop({
+  const self: LoopSelf = edits.state === 'read'
+    ? { window_days: EDIT_LOOKBACK_DAYS, ...selfImprovementsOf(edits.edits) }
+    : { code: edits.code };
+  const loop = judgeLoop({
     today: kamchatkaToday(nowMs),
     last_snapshot,
     triage_days: github.loop.triage_days,
@@ -63,4 +77,10 @@ export async function readPulseLoop(nowMs: number = Date.now()): Promise<PulseLo
     gate: github.loop.gate,
     edits: edits.state === 'read' ? { claimed: edits.edits.length } : { code: edits.code },
   });
+  return { measured_at: new Date(nowMs).toISOString(), loop, self };
+}
+
+/** Только пять шагов — для утренней сводки. Не бросает. */
+export async function readPulseLoop(nowMs: number = Date.now()): Promise<PulseLoop> {
+  return (await readPulseLoopFull(nowMs)).loop;
 }

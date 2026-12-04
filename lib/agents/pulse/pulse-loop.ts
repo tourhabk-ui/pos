@@ -23,9 +23,13 @@
  * первому: непрочитанный шаг называется в сводке с кодом отказа.
  *
  * Чистый модуль: ни базы, ни сети. Читатель — `pulse-loop-read.ts`,
- * потребитель — утренняя сводка ядра (`lib/agents/kernel-digest.ts`).
- * Сторож: tests/unit/pulse-loop.test.ts.
+ * потребители — утренняя сводка ядра (`lib/agents/kernel-digest.ts`) и блок
+ * «Петля самоулучшения» в карточке «Пульса»
+ * (`app/hub/admin/volcano/_PulseLoopSection.tsx`, роут
+ * `/api/admin/agents/pulse/loop`).
+ * Сторожа: tests/unit/pulse-loop.test.ts, tests/unit/pulse-loop-block.test.tsx.
  */
+import type { SelfImprovements } from '@/lib/agents/pulse/pulse-edits';
 
 /** Число или код отказа чтения. */
 export type Counted = { n: number } | { code: string };
@@ -171,6 +175,25 @@ export function judgeLoop(input: LoopInput): PulseLoop {
   const steps: LoopStep[] = LOOP_STEP_KEYS.map((key, idx) => ({ n: idx + 1, key, title: TITLES[key], ...JUDGES[key](input) }));
   const pick = (state: LoopStepState) => steps.filter((s) => s.state === state).map((s) => s.n);
   return { steps, broken: pick('broken'), unknown: pick('unknown') };
+}
+
+/** Счёт самоулучшений за окно приговора по правке или код отказа его чтения. */
+export type LoopSelf = ({ window_days: number } & SelfImprovements) | { code: string };
+
+/** Ответ роута `/api/admin/agents/pulse/loop`. */
+export type PulseLoopBody =
+  | { success: true; measured_at: string; loop: PulseLoop; self: LoopSelf }
+  | { success: false; error: string; code: string };
+
+/** Одна фраза о петле для блока: где разорвана, что не прочитано или что замкнута. */
+export function loopHeadline(loop: PulseLoop): { tone: 'broken' | 'unknown' | 'closed'; text: string } {
+  const list = (ns: readonly number[]) => (ns.length === 1 ? `шаге ${ns[0]}` : `шагах ${ns.join(', ')}`);
+  if (loop.broken.length > 0) {
+    const unread = loop.unknown.length > 0 ? `; не прочитано на ${list(loop.unknown)}` : '';
+    return { tone: 'broken', text: `Петля разорвана на ${list(loop.broken)}${unread}` };
+  }
+  if (loop.unknown.length > 0) return { tone: 'unknown', text: `Петля не прочитана на ${list(loop.unknown)}` };
+  return { tone: 'closed', text: `Петля замкнута: все шаги живы (${loop.steps.length} из ${loop.steps.length})` };
 }
 
 const stepLine = (s: LoopStep): string => `шаг ${s.n} («${s.title}»): ${s.words}`;
