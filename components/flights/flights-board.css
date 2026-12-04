@@ -17,6 +17,9 @@
     padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 16px);
     scroll-padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 16px);
   }
+  /* <640px: плашка согласия в потоке (globals.css), запас под неё не нужен. */
+}
+@media (min-width: 640px) and (max-width: 767px) {
   body:has([data-consent-banner]) .flights-page {
     padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 15vh + 32px);
     scroll-padding-bottom: calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 15vh + 32px);
@@ -48,6 +51,7 @@
 .flights-board a { color: var(--fb-blue-ink); }
 .flights-board .tgt {
   position: absolute;
+  scroll-margin-top: calc(env(safe-area-inset-top, 0px) + 72px);
   top: 0;
   left: 0;
   width: 1px;
@@ -168,7 +172,7 @@
   color: var(--fb-ink);
   margin-bottom: 4px;
 }
-.flights-board .board { display: flex; flex-direction: column; }
+.flights-board .board { position: relative; display: flex; flex-direction: column; }
 .flights-board .board-tabs {
   order: 1;
   position: sticky;
