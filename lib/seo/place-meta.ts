@@ -176,6 +176,38 @@ function withCardFacts(factsText: string, f: PlaceMetaFacts, max: number): strin
   return text;
 }
 
+/**
+ * Служебные фразы карточки (откуда координата, статус предупреждений, баннер
+ * снятого описания) — это UI, а не текст о месте. В сниппет и JSON-LD они не
+ * входят: иначе поисковик ставит их вместо описания (Долина смерти в выдаче
+ * Brave, 02.12).
+ */
+export const PLACE_SERVICE_SNIPPET_RE =
+  /Откуда координата|снята ли она на месте|Предупреждений по месту нет|Серьёзных предупреждений нет|Описание этого места было написано не по источникам|Опасности этого места у нас не записаны/;
+
+export function isPlaceServiceSnippet(text: string | null | undefined): boolean {
+  return PLACE_SERVICE_SNIPPET_RE.test(text ?? '');
+}
+
+/**
+ * Описание места для JSON-LD: сначала свой очерк или описание, обрезанный до
+ * лимита сниппета без обрыва слова. Нет своего текста (снят как не по
+ * источникам) — посадочная / поисковая строка или факты карточки. Служебные
+ * фразы UI в описание не попадают.
+ */
+export function placeEntityDescription(
+  f: PlaceMetaFacts,
+  editorial?: { landing?: string | null; search?: string | null } | null,
+): string {
+  const real = f.essence ? metaDescription(f.essence, META_DESCRIPTION_MAX) : '';
+  if (real && !isPlaceServiceSnippet(real)) return real;
+  const editorialText = metaDescription(editorial?.landing || editorial?.search || '');
+  if (editorialText.length >= 30 && !isPlaceServiceSnippet(editorialText)) return editorialText;
+  const facts = placeDescription({ ...f, essence: isPlaceServiceSnippet(f.essence) ? null : f.essence });
+  if (facts && !isPlaceServiceSnippet(facts)) return facts;
+  return 'Место на Камчатке';
+}
+
 export interface RouteMetaFacts {
   title: string;
   zone: string | null;
