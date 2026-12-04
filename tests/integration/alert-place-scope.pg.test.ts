@@ -743,6 +743,30 @@ withPg('кого накрывает предупреждение', () => {
         expect(await titlesOf(ROUTE_NAMED)).toContain(t);
       });
 
+      it('перепись маршрутов, названных по вулкану, выполняется на сервере и видит привязку', async () => {
+        // Вулкан с настоящим именем — у сцены имена мест служебные, а перепись
+        // судит упоминание имени в названии маршрута. Без ark_id: тревоги
+        // сцены его не касаются.
+        const VOLCANO_NAMED = 'place-shiveluch-named-census-test';
+        await pool.query(
+          `INSERT INTO places (id, name, lat, lng, location_type, zone, is_visible)
+           VALUES ($1, 'Вулкан Шивелуч', $2, $3, 'volcano', 'northern', TRUE)`,
+          [VOLCANO_NAMED, SHIVELUCH.lat, SHIVELUCH.lng],
+        );
+        const { runRouteVolcanoCensus } = await import('@/lib/routes/route-volcano-census');
+        const before = await runRouteVolcanoCensus(q);
+        const row = () => before.rows.find((r) => r.route_id === ROUTE_NAMED && r.volcano === 'Вулкан Шивелуч');
+        expect(row(), 'маршрут «Скитур на Шивелуч» не попал в перепись').toBeDefined();
+        expect(row()!.reaches).toBeNull();
+        await pool.query(
+          `INSERT INTO route_volcano_links (route_id, volcano_place_id, reason) VALUES ($1, $2, 'перепись (тест)')`,
+          [ROUTE_NAMED, VOLCANO_NAMED],
+        );
+        const after = await runRouteVolcanoCensus(q);
+        expect(after.rows.find((r) => r.route_id === ROUTE_NAMED && r.volcano === 'Вулкан Шивелуч')?.reaches).toBe('route_link');
+        expect(after.without_path).toBe(before.without_path - 1);
+      });
+
       it('код вулкана — на коридоре привязанного маршрута, у маршрута без привязки — нет', async () => {
         const named = await collectRouteSignals(ROUTE_NAMED, { query: q, month: 10 });
         expect(named.volcanoes, 'коды вулканов не прочитаны').not.toBeNull();
