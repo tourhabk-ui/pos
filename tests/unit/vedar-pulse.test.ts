@@ -1224,7 +1224,11 @@ describe('блок на странице: открытие без fresh, «Об�
     } else if (url === LOOP_URL) {
       // Блок «Петля самоулучшения» внутри карточки «Пульса» — тоже свой адрес.
       reply = { status: 200, body: {
-        success: true, measured_at: '2026-11-30T00:00:00Z', self: { window_days: 60, improved: 0, by_hand: 0, claimed: 0 },
+        success: true, measured_at: '2026-11-30T00:00:00Z',
+        self: {
+          window_days: 60, claimed: 4, judged: 3, better: 2, pending: 1,
+          hand: { claimed: 0, judged: 0, better: 0, pending: 0 },
+        },
         loop: judgeLoop({
           today: '2026-11-30', last_snapshot: { date: '2026-11-30' }, triage_days: { n: 0 }, hand_days: { n: 9 },
           hand_failed: { n: 1 }, gate: { streak: 0, read: 30 }, edits: { claimed: 0 },
@@ -1371,7 +1375,7 @@ describe('блок на странице: открытие без fresh, «Об�
     // панели приводит сразу к ней. Читается при открытии и по «Обновить».
     const loop = host.querySelector('section[aria-label="Пульс Ведара"] section[aria-label="Петля самоулучшения"]');
     expect(loop?.querySelector('[role="alert"]')?.textContent).toBe('Петля разорвана на шаге 3');
-    expect(loop?.textContent).toContain('0 — самоулучшений за 60 дней');
+    expect(loop?.textContent).toContain('2 — правок с приговором «лучше» за 60 дней, из 3 с вынесенным приговором');
     const table = host.querySelector('section[aria-label="Пульс Ведара"] .divide-y');
     expect(loop && table && (loop.compareDocumentPosition(table) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(urls.filter((u) => u === LOOP_URL)).toHaveLength(2);
