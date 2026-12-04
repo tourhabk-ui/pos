@@ -6,14 +6,16 @@
  * или подходящих туров несколько. Теперь: один тур — форма на нём; несколько —
  * формы нет, человек выбирает карточку сам; отказ базы — не угадываем.
  */
-import { bookingWordsQuery, extractTourKeywords } from '@/lib/kuzmich/core';
+import { bookingWordsQuery, extractTourKeywords, loadTourCatalogEntries } from '@/lib/kuzmich/core';
+import { toursNamedInAnswer } from '@/lib/kuzmich/answer-tour-cards';
+import { parseTourLines } from '@/lib/agents/eval/commercial-checks';
 import {
   resolveSellerInText,
   resolveTourChoice,
   type TourCandidate,
   type TourChoice,
 } from '@/lib/kuzmich/tour-availability-tool';
-import type { TourSuggestion } from '@/lib/ai/booking-intent';
+import { findToursByIds, type TourSuggestion } from '@/lib/ai/booking-intent';
 
 export interface ChatBookingPick {
   /** Тур формы брони; null — однозначного тура нет. */
@@ -96,6 +98,28 @@ export async function pickChatBookingTour(
   const narrowed = narrowToursByText(rawMessage, cands.length ? cands : suggestions);
   if (narrowed && narrowed.base_price > 0) return { tour: narrowed, candidates: [] };
   return { tour: null, candidates: cands };
+}
+
+/**
+ * Тур, о котором человек говорит «этот тур», «туда», «на него» (#3955): тур,
+ * названный в прошлом ответе Кузьмича, если он там ОДИН и у него есть цена.
+ * Двух и больше — не угадываем; каталог или база не прочитались — тоже null
+ * (отказ в логе, формы нет — человек выберет карточку или назовёт тур).
+ * Названия ищет та же функция, что ставит карточки под ответом.
+ */
+export async function tourNamedInPreviousAnswer(previousAnswer: string | null): Promise<TourSuggestion | null> {
+  if (!previousAnswer) return null;
+  try {
+    const catalog = await loadTourCatalogEntries();
+    if (!catalog) return null;
+    const named = toursNamedInAnswer(previousAnswer, parseTourLines(catalog.text));
+    if (named.length !== 1) return null;
+    const [tour] = await findToursByIds([named[0].id]);
+    return tour && Number(tour.base_price) > 0 ? tour : null;
+  } catch (err) {
+    console.error('[ai/chat] тур прошлого ответа не прочитан', err instanceof Error ? err.message.slice(0, 200) : '');
+    return null;
+  }
 }
 
 const MONTH_EN = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];

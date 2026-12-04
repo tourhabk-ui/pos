@@ -35,7 +35,8 @@ const loopOf = (over: Partial<LoopInput> = {}) => judgeLoop({
 });
 /** Поломки 04.12: ночной разбор и рука стоят, проверка зон не запускается. */
 const BROKEN = loopOf({ triage_days: { n: 17 }, hand_days: { n: 14 }, hand_failed: { n: 2 }, gate: { streak: 30, read: 30 } });
-const SELF = { window_days: 60, improved: 0, by_hand: 0, claimed: 3 };
+const NONE = { claimed: 0, judged: 0, better: 0, pending: 0 };
+const SELF = { window_days: 60, claimed: 3, judged: 0, better: 0, pending: 3, hand: NONE };
 const show = (view: LoopView) => {
   render(React.createElement(PulseLoopBlock, { view }));
   return screen.getByRole('region', { name: 'Петля самоулучшения' });
@@ -56,10 +57,28 @@ describe('блок «Петля самоулучшения»', () => {
     expect(steps[4]).toMatch(/^5\. Приговор.*жив/);
   });
 
-  it('главное число — самоулучшения за окно, рядом — сколько правок с заявкой и сколько от руки', () => {
-    const block = show({ kind: 'ok', loop: BROKEN, self: { window_days: 60, improved: 2, by_hand: 3, claimed: 7 } });
-    expect(block.textContent).toContain('2 — самоулучшений за 60 дней');
-    expect(block.textContent).toContain('Правок с заявкой: 7, из них написала рука: 3');
+  it('главное число — правки с приговором «лучше» у всех авторов; рядом — сколько судить рано и сколько от руки', () => {
+    const block = show({
+      kind: 'ok', loop: BROKEN,
+      self: { window_days: 60, claimed: 9, judged: 6, better: 4, pending: 2, hand: { claimed: 3, judged: 2, better: 1, pending: 1 } },
+    });
+    expect(block.textContent).toContain('4 — правок с приговором «лучше» за 60 дней, из 6 с вынесенным приговором');
+    expect(block.textContent).toContain('Правок с заявкой: 9 · судить рано: 2 · написала рука: 3 (лучше: 1)');
+  });
+
+  it('рука выключена — число не ноль: считаются правки сессий и людей', () => {
+    const block = show({
+      kind: 'ok', loop: BROKEN,
+      self: { window_days: 60, claimed: 5, judged: 3, better: 2, pending: 2, hand: NONE },
+    });
+    expect(block.textContent).toContain('2 — правок с приговором «лучше» за 60 дней, из 3 с вынесенным приговором');
+    expect(block.textContent).toContain('написала рука: 0 (лучше: 0)');
+  });
+
+  it('ни одна правка не назвала строку — так и сказано, а не «0 из 0»', () => {
+    const block = show({ kind: 'ok', loop: BROKEN, self: { window_days: 60, ...NONE, hand: NONE } });
+    expect(block.textContent).toContain('За 60 дней ни одна влитая правка не назвала строку «Пульса» — судить не о чем.');
+    expect(block.textContent).not.toContain('с вынесенным приговором');
   });
 
   it('замкнутая петля — фраза статусом, а не тревогой', () => {
@@ -76,8 +95,8 @@ describe('блок «Петля самоулучшения»', () => {
 
   it('счёт самоулучшений не прочитан — сказано «не ноль», числа нет; шаги показаны', () => {
     const block = show({ kind: 'ok', loop: loopOf({ edits: { code: 'github_http_403' } }), self: { code: 'github_http_403' } });
-    expect(block.textContent).toContain('Самоулучшения не посчитаны: приговор по правкам не прочитан (github_http_403). Это не ноль.');
-    expect(block.textContent).not.toContain('самоулучшений за');
+    expect(block.textContent).toContain('Правки не посчитаны: приговор по правкам не прочитан (github_http_403). Это не ноль.');
+    expect(block.textContent).not.toContain('с вынесенным приговором');
     expect(within(block).getAllByRole('listitem')).toHaveLength(5);
   });
 
@@ -169,7 +188,7 @@ describe('роут /api/admin/agents/pulse/loop', () => {
   });
 });
 
-describe('счёт самоулучшений', () => {
+describe('счёт правок с приговором', () => {
   const edit = (over: Partial<PulseEdit>): PulseEdit => ({
     pr: 1, key: 'kuzmich', known: true, merged_date: '2026-12-01', after_due: '2026-12-09', before: null, after: null,
     verdict: { outcome: 'better', reason: 'down', events: null } as PulseEdit['verdict'], note: null, words: null, by_hand: true,
@@ -177,18 +196,46 @@ describe('счёт самоулучшений', () => {
   });
   const notBetter = { outcome: 'not_better', reason: 'up', events: null } as PulseEdit['verdict'];
 
-  it('считаются PR, а не строки: рука, влито, приговор «лучше»', () => {
+  const early = { outcome: 'too_early', reason: 'after_pending', events: null } as PulseEdit['verdict'];
+  const cannot = { outcome: 'cannot_check', reason: 'not_read', events: null } as PulseEdit['verdict'];
+
+  it('считаются PR, а не строки, у всех авторов; правки руки — ещё и отдельно', () => {
     expect(selfImprovementsOf([
-      edit({ pr: 1 }), edit({ pr: 1, key: 'traffic' }),            // один PR руки, две строки «лучше»
-      edit({ pr: 2, verdict: notBetter }),                         // рука, «не лучше»
-      edit({ pr: 3, verdict: null }),                              // рука, без приговора
-      edit({ pr: 4, by_hand: false }),                             // «лучше», но писал человек или сессия
-      edit({ pr: 5, verdict: notBetter }), edit({ pr: 5, key: 'traffic' }), // рука: одна строка «лучше» — засчитан
-    ])).toEqual({ improved: 2, by_hand: 4, claimed: 5 });
+      edit({ pr: 1 }), edit({ pr: 1, key: 'traffic' }),                       // рука: один PR, две строки «лучше»
+      edit({ pr: 2, verdict: notBetter }),                                    // рука: «не лучше»
+      edit({ pr: 3, verdict: null }),                                         // рука: без приговора
+      edit({ pr: 4, by_hand: false }),                                        // сессия или человек: «лучше»
+      edit({ pr: 5, by_hand: false, verdict: notBetter }),                    // сессия: «не лучше»
+      edit({ pr: 6, by_hand: false, verdict: early }),                        // сессия: судить рано
+      edit({ pr: 7, by_hand: false, verdict: cannot }),                       // сессия: не смог проверить
+    ])).toEqual({
+      claimed: 7, judged: 4, better: 2, pending: 1,
+      hand: { claimed: 3, judged: 2, better: 1, pending: 0 },
+    });
+  });
+
+  it('исход PR — лучший из исходов его строк: «лучше» бьёт «не лучше», «не лучше» бьёт «рано»', () => {
+    expect(selfImprovementsOf([
+      edit({ pr: 1, by_hand: false, verdict: notBetter }), edit({ pr: 1, by_hand: false, key: 'traffic' }),
+      edit({ pr: 2, by_hand: false, verdict: early }), edit({ pr: 2, by_hand: false, key: 'traffic', verdict: notBetter }),
+      edit({ pr: 3, by_hand: false, verdict: cannot }), edit({ pr: 3, by_hand: false, key: 'traffic', verdict: early }),
+    ])).toMatchObject({ claimed: 3, judged: 2, better: 1, pending: 1 });
+    // Порядок строк не решает: те же PR со строками в обратном порядке.
+    expect(selfImprovementsOf([
+      edit({ pr: 1, by_hand: false }), edit({ pr: 1, by_hand: false, key: 'traffic', verdict: notBetter }),
+      edit({ pr: 2, by_hand: false, verdict: notBetter }), edit({ pr: 2, by_hand: false, key: 'traffic', verdict: early }),
+      edit({ pr: 3, by_hand: false, verdict: early }), edit({ pr: 3, by_hand: false, key: 'traffic', verdict: cannot }),
+    ])).toMatchObject({ claimed: 3, judged: 2, better: 1, pending: 1 });
+  });
+
+  it('«не смог проверить» и строка без приговора — не приговор и не «рано»', () => {
+    expect(selfImprovementsOf([
+      edit({ pr: 1, by_hand: false, verdict: cannot }), edit({ pr: 2, by_hand: false, verdict: null }),
+    ])).toMatchObject({ claimed: 2, judged: 0, better: 0, pending: 0 });
   });
 
   it('правок нет — нули, а не отказ', () => {
-    expect(selfImprovementsOf([])).toEqual({ improved: 0, by_hand: 0, claimed: 0 });
+    expect(selfImprovementsOf([])).toEqual({ ...NONE, hand: NONE });
   });
 });
 

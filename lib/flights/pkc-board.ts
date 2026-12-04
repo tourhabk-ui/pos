@@ -66,7 +66,7 @@ export interface PkcBoard {
 
 export const PKC_BOARD_URL = 'https://pkc.aero/board/';
 export const PKC_BOARD_ARR_URL = 'https://pkc.aero/board/?type=arr';
-/** Справочная аэропорта — со страницы табло. */
+/** Справочная аэропорта — https://ar-pkc.ru/contacts/airport/ (туда редиректит pkc.aero/contacts/). */
 export const PKC_INFO_PHONE = '+7 (41531) 99-999';
 
 /** Камчатка — UTC+12 круглый год. */
@@ -237,4 +237,104 @@ export function kamchatkaClock(iso: string): { time: string; date: string } {
 /** Опоздание, о котором стоит сказать: задержка, отмена или позже расписания на 15 минут и больше. */
 export function isDisrupted(f: BoardFlight): boolean {
   return f.statusKind !== 'other' || (f.lateMinutes ?? 0) >= 15;
+}
+
+/** Снимок табло старше этого — данные могли устареть (решение по умолчанию, 04.12). */
+export const BOARD_STALE_MIN = 15;
+
+const MONTHS_RU = [
+  'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+];
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Полная камчатская дата для подписи снимка: «4 декабря 2026, 08:06» и datetime с зоной. */
+export function kamchatkaStamp(iso: string): { datetime: string; label: string; time: string; date: string } {
+  const local = new Date(Date.parse(iso) + KAMCHATKA_OFFSET_MS);
+  const y = local.getUTCFullYear();
+  const month = local.getUTCMonth();
+  const d = local.getUTCDate();
+  const h = local.getUTCHours();
+  const min = local.getUTCMinutes();
+  const sec = local.getUTCSeconds();
+  return {
+    datetime: `${y}-${pad2(month + 1)}-${pad2(d)}T${pad2(h)}:${pad2(min)}:${pad2(sec)}+12:00`,
+    label: `${d} ${MONTHS_RU[month]} ${y}, ${pad2(h)}:${pad2(min)}`,
+    time: `${pad2(h)}:${pad2(min)}`,
+    date: `${pad2(d)}.${pad2(month + 1)}`,
+  };
+}
+
+export function isBoardStale(fetchedAt: string, now: Date = new Date()): boolean {
+  return now.getTime() - Date.parse(fetchedAt) > BOARD_STALE_MIN * 60_000;
+}
+
+/**
+ * Второй номер из примечания табло «Совмещен c HZ-2653».
+ * Букву «с/c» берём любой; номер не выдумываем, если примечание другое.
+ */
+export function codesharePartner(note: string | null): string | null {
+  if (!note) return null;
+  const m = note.replace(/ё/g, 'е').match(/совмещен[ао]?\s+[cс]\s+([A-Z]{1,3}[-\s]?\d+)/i);
+  return m ? m[1].replace(/\s+/g, '-').toUpperCase() : null;
+}
+
+/** «TGA-2653 / HZ-2653», если табло назвало совмещённый рейс; иначе номер как есть. */
+export function flightNumbersLabel(f: BoardFlight): string {
+  const other = codesharePartner(f.note);
+  if (!other) return f.flight;
+  const compact = (s: string) => s.replace(/[-\s]/g, '').toUpperCase();
+  if (compact(other) === compact(f.flight)) return f.flight;
+  return `${f.flight} / ${other}`;
+}
+
+export type StatusBadge = 'late' | 'can' | 'reg' | 'wait' | 'none';
+
+/** Цвет бейджа: красного нет; у каждого цвета есть слово. */
+export function statusBadge(f: BoardFlight): StatusBadge {
+  if (f.statusKind === 'cancelled') return 'can';
+  if (f.statusKind === 'delayed') return 'late';
+  const s = (f.status ?? '').toLowerCase().replace(/ё/g, 'е');
+  if (/регистрац|посадк/.test(s)) return 'reg';
+  if (!f.status) return 'none';
+  return 'wait';
+}
+
+/** «Было 01.12, ожидается 04.12 в 09:30», если дата или время ожидаемого другие. */
+export function expectedDelayNote(f: BoardFlight): string | null {
+  if (!f.expectedAt || f.statusKind === 'cancelled') return null;
+  const sched = kamchatkaClock(f.scheduledAt);
+  const exp = kamchatkaClock(f.expectedAt);
+  if (sched.date === exp.date && sched.time === exp.time) return null;
+  if (sched.date !== exp.date) return `Было ${sched.date}, ожидается ${exp.date} в ${exp.time}`;
+  return null;
+}
+
+/** Строка для клиентского поиска по номеру и городу. */
+export function flightSearchText(f: BoardFlight): string {
+  return [
+    flightNumbersLabel(f),
+    f.flight,
+    codesharePartner(f.note) ?? '',
+    f.city,
+    f.cityCode ?? '',
+    f.airline ?? '',
+    f.status ?? 'статус не указан',
+    f.note ?? '',
+  ].join(' ').toLowerCase().replace(/ё/g, 'е').replace(/[\u2010\u2011]/g, '-');
+}
+
+export function flightsCountLabel(n: number): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  const word = m10 === 1 && m100 !== 11 ? 'рейс' : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'рейса' : 'рейсов';
+  return `${n} ${word}`;
+}
+
+export function delayedCountLabel(n: number): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  const word = m10 === 1 && m100 !== 11 ? 'задержан' : 'задержаны';
+  return `ещё ${n} ${word}`;
 }

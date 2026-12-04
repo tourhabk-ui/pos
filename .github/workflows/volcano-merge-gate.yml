@@ -1,6 +1,6 @@
 name: Volcano OS — Merge Gate
 
-# Будильник merge-gate: события PR и получасовой sweep уходят на прод,
+# Будильник merge-gate: события PR и обход раз в 2 часа уходят на прод,
 # который сам оценивает readiness, ведёт label/карточку/kernel-задачу и
 # шлёт Telegram владельцу. У этого workflow НЕТ contents: write и нет
 # возможности merge — единственный merge делает человек в GitHub.
@@ -8,7 +8,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed, labeled]
   schedule:
-    - cron: '23,53 * * * *'
+    # Раз в 2 часа (слово владельца 04.12 «1 да»): на событие PR будильник
+    # срабатывает сам, обход по расписанию — запасной. При получасовом обходе
+    # он просил 48 запусков в сутки и отнимал места в очереди GitHub у остальных.
+    - cron: '23 */2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -82,9 +85,9 @@ jobs:
             # unavailable — GitHub не ответил ПОСЛЕ retry внутри прода (P0,
             # ревью 28.08): это не решение против PR и не наш баг, а честная
             # временная недоступность. Красить прогон нечего чинить самим —
-            # sweep этот же workflow повторит через 30 минут по расписанию.
+            # sweep этот же workflow повторит через 2 часа по расписанию.
             if [ "$STATUS" = "unavailable" ]; then
-              echo "::warning::GitHub недоступен для merge-gate после retry — прогон пропущен, sweep повторит через 30 мин"
+              echo "::warning::GitHub недоступен для merge-gate после retry — прогон пропущен, sweep повторит через 2 часа"
               exit 0
             fi
 

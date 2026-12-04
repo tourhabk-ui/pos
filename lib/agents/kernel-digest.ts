@@ -10,6 +10,14 @@
  * сторожа, которому не о чем доложить (lib/notifications/tg-send.ts). Не пришла
  * сводка — значит сломана сама сводка.
  *
+ * Туристы — первой строкой (04.12, слово владельца «действуй»). До этого дня
+ * сводка говорила только о здоровье автоматов, и туриста в ней не было. Теперь
+ * она начинается с заявок: сколько пришло за сутки и за 7 дней, сколько без
+ * ответа дольше 48 часов, сколько отказов продавцов и сколько раз после отказа
+ * заявку взяла другая компания. Правила «без ответа», отказов и замены — те
+ * же запросы и разбор, что у строк «Пульса» (`lib/agents/pulse/pulse.ts`), а
+ * не свои. Только числа: ни имён, ни телефонов, ни текста заявок.
+ *
  * Петля самоулучшения (04.12, слово владельца «мне важно чтоб пульс показывал
  * rsi»). Рука не запускалась 14 дней, проверка защищённых зон — полтора дня,
  * и оба числа надо было идти смотреть. Теперь сводка сама называет разрыв:
@@ -46,6 +54,11 @@ import { redactPII } from '@/lib/security/pii-redact';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { WATCHDOG_MESSAGE_LIMIT } from '@/lib/agents/watchdog-message';
 import { loopDigestLines, type PulseLoop } from '@/lib/agents/pulse/pulse-loop';
+import {
+  PULSE_PARSERS, REFUSALS_SQL, REFUSAL_REPLACED_SQL, REQUESTS_UNANSWERED_SQL, REQUEST_FATE_DAYS, UNANSWERED_HOURS,
+} from '@/lib/agents/pulse/pulse';
+import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
+import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 import { readPulseLoop } from '@/lib/agents/pulse/pulse-loop-read';
 
 /** Под этим id сводка пишет свои прогоны и отметку «отправлено». */
@@ -157,7 +170,32 @@ export interface DigestLlm {
   stops_read: boolean;
 }
 
+/** Заявки одного окна по видам — тем же трём, что у строки «Пульса» «без ответа». */
+export interface DigestRequestCounts {
+  bookings: number;
+  leads: number;
+  stays: number;
+}
+
+export interface DigestTourists {
+  /** Создано за 24 часа. */
+  day: DigestRequestCounts;
+  /** Создано за 7 дней. */
+  week: DigestRequestCounts;
+  /**
+   * Без ответа дольше 48 часов среди созданных за 30 дней; null — заявок
+   * старше 48 часов за окно нет («нет данных», а не «все отвечены»).
+   */
+  unanswered: { open: number; total: number } | null;
+  /** Отказов продавцов кнопкой за 7 дней. */
+  refusals: number;
+  /** Вопрос Ведара другим компаниям после отказа за 7 дней: спросили и взяли. */
+  replaced: { asked: number; taken: number };
+}
+
 export interface KernelDigestData {
+  /** Заявки туристов; null — не прочитано. */
+  tourists: DigestTourists | null;
   agents: DigestAgents | null;
   kernel: DigestKernelDone | null;
   denied: DigestDeniedGroup[] | null;
@@ -260,6 +298,25 @@ const LLM_STOP_SQL = `
        LIMIT 1
     ) s ON TRUE`;
 
+/**
+ * Новые заявки за 24 часа и за 7 дней по трём видам. Что считается заявкой —
+ * как у строки «Пульса» «без ответа» (REQUESTS_UNANSWERED_SQL): брони туров
+ * без удалённых, заявки без псевдолидов чата виджета, заявки на жильё.
+ */
+export const NEW_REQUESTS_SQL = `
+SELECT (SELECT COUNT(*) FROM operator_bookings ob
+         WHERE ob.deleted_at IS NULL AND ob.created_at >= NOW() - INTERVAL '24 hours')::int AS bookings_day,
+       (SELECT COUNT(*) FROM operator_bookings ob
+         WHERE ob.deleted_at IS NULL AND ob.created_at >= NOW() - INTERVAL '7 days')::int AS bookings_week,
+       (SELECT COUNT(*) FROM leads
+         WHERE NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL} AND leads.created_at >= NOW() - INTERVAL '24 hours')::int AS leads_day,
+       (SELECT COUNT(*) FROM leads
+         WHERE NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL} AND leads.created_at >= NOW() - INTERVAL '7 days')::int AS leads_week,
+       (SELECT COUNT(*) FROM stay_requests s
+         WHERE s.created_at >= NOW() - INTERVAL '24 hours')::int AS stays_day,
+       (SELECT COUNT(*) FROM stay_requests s
+         WHERE s.created_at >= NOW() - INTERVAL '7 days')::int AS stays_week`;
+
 const ALREADY_SENT_SQL = `
   SELECT 1
     FROM agent_run_history
@@ -281,6 +338,41 @@ async function part<T>(name: string, failures: string[], read: () => Promise<T>)
     failures.push(name);
     return null;
   }
+}
+
+/** Целое неотрицательное из строки ответа; иначе — отказ чтения, а не ноль. */
+function countOf(row: Record<string, unknown> | undefined, key: string): number {
+  const v = row?.[key];
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new Error(`поле ${key} не число`);
+  return v;
+}
+
+/** Часть значения «Пульса» по подписи; нет такой — отказ чтения, а не ноль. */
+function partOf(parts: ReadonlyArray<{ label: string; value: number }>, label: string): number {
+  const p = parts.find((x) => x.label === label);
+  if (!p) throw new Error(`в значении нет части «${label}»`);
+  return p.value;
+}
+
+async function readTourists(nowMs: number): Promise<DigestTourists> {
+  const fresh = (await pool.query<Record<string, unknown>>(NEW_REQUESTS_SQL)).rows[0];
+  const counts = (suffix: 'day' | 'week'): DigestRequestCounts => ({
+    bookings: countOf(fresh, `bookings_${suffix}`), leads: countOf(fresh, `leads_${suffix}`), stays: countOf(fresh, `stays_${suffix}`),
+  });
+  // Три строки «Пульса»: те же запросы и тот же разбор, своих правил здесь нет.
+  const unanswered = PULSE_PARSERS.requests_unanswered(
+    (await pool.query(REQUESTS_UNANSWERED_SQL, [[...UNATTENDED_LEAD_STATUSES], REQUEST_FATE_DAYS, UNANSWERED_HOURS])).rows, nowMs,
+  );
+  const refusals = PULSE_PARSERS.refusals((await pool.query(REFUSALS_SQL)).rows, nowMs);
+  const replaced = PULSE_PARSERS.refusal_replaced((await pool.query(REFUSAL_REPLACED_SQL)).rows, nowMs);
+  if (!refusals || !replaced) throw new Error('строка отказов или замены вернулась пустой');
+  return {
+    day: counts('day'),
+    week: counts('week'),
+    unanswered: unanswered ? { open: unanswered.primary, total: partOf(unanswered.parts, 'заявок за окно') } : null,
+    refusals: refusals.primary,
+    replaced: { asked: partOf(replaced.parts, 'заявок спросили'), taken: replaced.primary },
+  };
 }
 
 async function readAgents(): Promise<DigestAgents> {
@@ -371,6 +463,7 @@ async function readLlmStops(): Promise<Record<'prev' | 'today', { stop_at: strin
 /** Всё, из чего собирается сводка. Не бросает: отказ выборки — в `read_failures`. */
 export async function readKernelDigestData(now: Date): Promise<KernelDigestData> {
   const failures: string[] = [];
+  const tourists = await part('туристы', failures, () => readTourists(now.getTime()));
   const agents = await part('агенты', failures, readAgents);
   const kernel = await part('исполнено ядром', failures, readKernelDone);
   const denied = await part('запреты ядра', failures, readDenied);
@@ -390,7 +483,7 @@ export async function readKernelDigestData(now: Date): Promise<KernelDigestData>
   }
   // Читатель петли сам не бросает: отказ источника — «не прочитан» у своего шага.
   const loop = await part('петля самоулучшения', failures, () => readPulseLoop(now.getTime()));
-  return { agents, kernel, denied, failing, failed_terminal, stuck_effects, llm, loop, read_failures: failures };
+  return { tourists, agents, kernel, denied, failing, failed_terminal, stuck_effects, llm, loop, read_failures: failures };
 }
 
 /** Отправлена ли уже сводка за эти камчатские сутки. Бросает при отказе чтения. */
@@ -481,6 +574,23 @@ function quietLine(data: KernelDigestData & { agents: DigestAgents; llm: DigestL
     + `раннер вне лимита ${usd(data.llm.prev.runner)} и ${usd(data.llm.today.runner)}; стоп не срабатывал.`;
 }
 
+const sumOf = (c: DigestRequestCounts): number => c.bookings + c.leads + c.stays;
+
+/** Первая строка сводки: заявки туристов. Только числа. */
+function touristsLine(t: DigestTourists | null): string {
+  if (!t) return 'Туристы: не прочитано';
+  const week = sumOf(t.week);
+  const kinds = week > 0 ? ` (брони туров ${t.week.bookings}, заявки ${t.week.leads}, жильё ${t.week.stays})` : '';
+  const unanswered = t.unanswered
+    ? `Без ответа дольше ${UNANSWERED_HOURS} часов: ${t.unanswered.open} из ${t.unanswered.total} за ${REQUEST_FATE_DAYS} дней.`
+    : `Заявок старше ${UNANSWERED_HOURS} часов за ${REQUEST_FATE_DAYS} дней нет.`;
+  const replaced = t.replaced.asked > 0
+    ? `; после отказа заявку взяла другая компания: ${t.replaced.taken} из ${t.replaced.asked}`
+    : '';
+  return `Туристы: заявок за сутки ${sumOf(t.day)}, за 7 дней ${week}${kinds}. ${unanswered} `
+    + `Отказов продавцов за 7 дней: ${t.refusals}${replaced}.`;
+}
+
 function agentsLine(a: DigestAgents | null): string {
   if (!a) return 'Агенты: не прочитано';
   const top = a.top.length > 0 ? ` (${a.top.map((t) => `${name(t.label)} ${t.items_created}`).join(', ')})` : '';
@@ -549,12 +659,16 @@ export function buildKernelDigest(data: KernelDigestData, now: Date): { text: st
     && !stopped(llm.prev, llm.limit)
     && !stopped(llm.today, llm.limit);
   if (quiet && data.agents !== null && llm !== null) {
-    return { text: [quietLine({ ...data, agents: data.agents, llm }), ...loopLines(data.loop)].join('\n'), quiet: true };
+    return {
+      text: [touristsLine(data.tourists), quietLine({ ...data, agents: data.agents, llm }), ...loopLines(data.loop)].join('\n'),
+      quiet: true,
+    };
   }
 
   const to = kmch(now);
   const from = kmch(new Date(now.getTime() - DAY_MS));
   const render = (maxDenied: number, maxBroken: number): string => [
+    touristsLine(data.tourists),
     `<b>Ядро за сутки</b> · ${from.date} ${from.time} — ${to.date} ${to.time} КМЧ`,
     agentsLine(data.agents),
     kernelLine(data.kernel),

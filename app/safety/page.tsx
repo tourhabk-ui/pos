@@ -7,6 +7,7 @@ import { JsonLd } from '@/components/seo/JsonLd';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { safetyHreflang } from '@/lib/zh/pages';
 import { getSafetyLiveData } from '@/app/_home/data';
+import { SAFETY_PAGE_ALERTS_LIMIT } from '@/lib/home/radar-summary';
 import {
   SAFETY_PAGE_DESCRIPTION,
   SAFETY_PAGE_TITLE,
@@ -35,7 +36,7 @@ export const metadata: Metadata = {
 };
 
 async function SafetyLive() {
-  const live = await getSafetyLiveData().catch(() => null);
+  const live = await getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }).catch(() => null);
   return <SafetyClient live={live} />;
 }
 

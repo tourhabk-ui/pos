@@ -54,6 +54,17 @@ describe('тексты для агентов: заявки и черновики
     expect(d).not.toMatch(/Записей/);
   });
 
+  it('первая фраза описания — местные данные, которых нет у карт: МЧС, вулканы, зимники, перевалы, туры операторов', () => {
+    const first = MCP_SERVER_INFO.description.split('.')[0];
+    expect(first).toMatch(/МЧС/);
+    expect(first).toMatch(/вулкан/);
+    expect(first).toMatch(/зимник/);
+    expect(first).toMatch(/перевал/);
+    expect(first).toMatch(/местных операторов/);
+    expect(first).not.toMatch(/Заявок/);
+    expect(MCP_SERVER_INFO.description).not.toMatch(/бесплатн/i);
+  });
+
   it('карточка A2A — то же по-английски и по-русски', () => {
     expect(A2A_DESCRIPTION).toContain(`${COUNT_EN[WRITE_TOOL_NAMES.size]} human-confirmed requests`);
     expect(A2A_DESCRIPTION).toContain(`Заявок ${COUNT_RU[WRITE_TOOL_NAMES.size]}`);

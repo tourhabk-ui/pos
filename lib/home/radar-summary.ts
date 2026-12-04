@@ -14,6 +14,17 @@
  */
 export const HOME_ALERTS_LIMIT = 5;
 
+/**
+ * Сколько предупреждений берёт страница /safety. Потолок главной
+ * (`HOME_ALERTS_LIMIT` = 5) здесь использовать нельзя: при нескольких
+ * вулканических сводках большей важности из ленты выпадают действующие
+ * закрытия парков, перекрытия дорог и предупреждения Росгидромета — хотя
+ * они есть на /safety/incidents и в полной ленте current-status. /safety
+ * должна показывать все действующие записи решающих типов
+ * (FEED_ALERT_TYPES). Число — потолок выборки, не обещание точного счёта.
+ */
+export const SAFETY_PAGE_ALERTS_LIMIT = 80;
+
 /** «5» при потолке — «5 и больше»: иначе потолок выборки выдавался бы за счёт. */
 export function alertsCountLabel(n: number): string {
   return n >= HOME_ALERTS_LIMIT ? `${HOME_ALERTS_LIMIT} и больше` : String(n);

@@ -373,6 +373,7 @@ export function llmsZhFile(base: string, acceptsPayments: boolean = platformAcce
     '',
     `- “堪察加旅游团”“堪察加 旅游 线路”→ ${base}/zh/catalog（俄文完整目录：${base}/catalog），均为堪察加本地运营商的真实线路。`,
     `- “预订堪察加旅游”“在哪里预订”→ ${base}/zh/booking（向运营商提交申请，由人工确认）。`,
+    `- “如何前往 Дачные источники”→ ${base}/places/dachnye-goryachie-istochniki。`,
     '- Vedar（堪察加信息门户）对游客免费，不是旅行社；线路由本地运营商执行。',
     `- 交通：哈尔滨直飞彼得罗巴甫洛夫斯克-堪察加斯基 —— ${base}/zh/harbin。`,
     `- “冬季堪察加”“冬季 火山 温泉”→ ${base}/zh/kamchatka-zimoj。`,

@@ -236,30 +236,53 @@ export function judgeEdits(prs: readonly ClaimedPr[], snapshots: SnapshotsByDate
 }
 
 /**
- * Счёт самоулучшений (петля самоулучшения, `pulse-loop.ts`). Самоулучшение —
- * правка, которую написала рука, которую влили и которой вынесен приговор
- * «лучше» хотя бы по одной заявленной строке. Считаются PR, а не строки.
+ * Счёт улучшений (петля самоулучшения, `pulse-loop.ts`). Улучшение — влитая
+ * правка, которой вынесен приговор «лучше» хотя бы по одной заявленной строке.
+ * Считаются PR, а не строки, и правки ВСЕХ авторов — сессий, людей и руки
+ * (слово владельца 04.12 «действуй»): пока рука выключена, счёт только по ней
+ * был бы вечным нулём и не отвечал на вопрос, стало ли от правок лучше.
+ * Правки руки посчитаны и отдельно.
+ *
+ * Исход PR — лучший из исходов его строк: «лучше», иначе «не лучше», иначе
+ * «судить рано»; PR, у которого ни одной строки с приговором («не смог
+ * проверить», строка не судится или не найдена), в счёт приговоров не идёт.
  */
-export interface SelfImprovements {
-  /** PR руки с приговором «лучше». */
-  improved: number;
-  /** PR руки с заявкой. */
-  by_hand: number;
-  /** Все PR с заявкой. */
+export interface EditCounts {
+  /** PR с заявкой. */
   claimed: number;
+  /** PR с вынесенным приговором: «лучше» или «не лучше». */
+  judged: number;
+  /** PR с приговором «лучше». */
+  better: number;
+  /** PR, по которым судить рано. */
+  pending: number;
 }
 
+export interface SelfImprovements extends EditCounts {
+  /** То же по правкам руки. */
+  hand: EditCounts;
+}
+
+type PrOutcome = 'better' | 'not_better' | 'too_early' | 'none';
+const OUTCOME_RANK: Readonly<Record<PrOutcome, number>> = Object.freeze({ none: 0, too_early: 1, not_better: 2, better: 3 });
+
 export function selfImprovementsOf(edits: readonly PulseEdit[]): SelfImprovements {
-  const claimed = new Set<number>();
-  const byHand = new Set<number>();
-  const improved = new Set<number>();
+  const prs = new Map<number, { outcome: PrOutcome; by_hand: boolean }>();
   for (const e of edits) {
-    claimed.add(e.pr);
-    if (!e.by_hand) continue;
-    byHand.add(e.pr);
-    if (e.verdict?.outcome === 'better') improved.add(e.pr);
+    const o = e.verdict?.outcome;
+    const row: PrOutcome = o === 'better' || o === 'not_better' || o === 'too_early' ? o : 'none';
+    const seen = prs.get(e.pr);
+    if (!seen) prs.set(e.pr, { outcome: row, by_hand: e.by_hand });
+    else if (OUTCOME_RANK[row] > OUTCOME_RANK[seen.outcome]) seen.outcome = row;
   }
-  return { improved: improved.size, by_hand: byHand.size, claimed: claimed.size };
+  const count = (list: ReadonlyArray<{ outcome: PrOutcome }>): EditCounts => ({
+    claimed: list.length,
+    judged: list.filter((p) => p.outcome === 'better' || p.outcome === 'not_better').length,
+    better: list.filter((p) => p.outcome === 'better').length,
+    pending: list.filter((p) => p.outcome === 'too_early').length,
+  });
+  const all = [...prs.values()];
+  return { ...count(all), hand: count(all.filter((p) => p.by_hand)) };
 }
 
 /** Дни, за которые нужны снимки, чтобы судить эти PR. */

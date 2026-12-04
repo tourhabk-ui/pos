@@ -1,0 +1,59 @@
+name: Проверки по расписанию — тревога о красном
+
+# Перепись автоматов 04.12 (слово владельца «карт бланш решаешь сам»): у
+# четырёх проверок по расписанию итог остаётся в журнале прогона, и красный
+# исход не дошёл бы ни до кого. Этот workflow срабатывает, когда любая из них
+# завершилась, и ведёт одну задачу на проверку: красная — открыть и написать
+# владельцу в Telegram, снова зелёная — закрыть.
+#
+# Своего расписания у него нет: в очередь расписаний GitHub он не встаёт.
+#
+# Связка по ИМЕНИ: `workflow_run` находит проверку по её `name:`. Переименуй
+# проверку — и тревога молча перестанет срабатывать, поэтому имена сверяет
+# сторож tests/unit/scheduled-check-red.test.ts.
+on:
+  workflow_run:
+    workflows:
+      - 'Периметр с улицы'
+      - 'Design — токен-гейт (цвета вне дизайн-системы)'
+      - 'Проверка пакетов карты в хранилище'
+      - 'Agent Skills Check'
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: write
+
+# Одна очередь на проверку: два завершившихся прогона одной проверки не
+# откроют две задачи.
+concurrency:
+  group: scheduled-check-red-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    # Судим только прогоны по расписанию: ручной запуск (в том числе на другом
+    # адресе) и запуск маркером — проба человека, он исход видит сам. Источник
+    # прогона — этот репозиторий, не форк.
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Ссылка фиксированная (main), а не из события: чужой код сюда не попадёт.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          sparse-checkout: scripts/ci/scheduled-check-red.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Тревога или восстановление
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_ID: ${{ secrets.TELEGRAM_OWNER_ID }}
+        run: bash scripts/ci/scheduled-check-red.sh
