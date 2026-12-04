@@ -175,3 +175,21 @@ describe('02.12: снятый тур «Погружение в культуру 
     });
   }
 });
+
+describe('04.12: угаданный /routes/dachnye-istochniki — 301 на карточку места', () => {
+  const rule = /source:\s*'\/routes\/dachnye-istochniki',\s*destination:\s*'\/places\/dachnye-goryachie-istochniki',\s*statusCode:\s*301/;
+
+  it('точный путь ведёт на /places/dachnye-goryachie-istochniki кодом 301', () => {
+    expect(CONFIG, 'нет правила для /routes/dachnye-istochniki').toMatch(rule);
+  });
+
+  it('соседние живые /routes/dachnye-* этим правилом не задеты', () => {
+    for (const source of [
+      '/routes/dachnye-goryachie-istochniki-marshrut',
+      '/routes/dachnye-termalnye-istochniki-malaya-dolina-gejzerov',
+    ]) {
+      expect(CONFIG, source).not.toMatch(new RegExp(`source:\\s*'${esc(source)}'`));
+    }
+  });
+});
+

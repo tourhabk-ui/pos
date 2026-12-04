@@ -48,6 +48,13 @@ describe('/llms-zh.txt', () => {
     expect(body).not.toMatch(/₽|руб|¥|\d+\s*元/);
   });
 
+  it('«如何前往 Дачные источники» ведёт на живую карточку места, не на угаданный /routes/…', async () => {
+    const body = await (await GET()).text();
+    expect(body).toContain('如何前往 Дачные источники');
+    expect(body).toContain('https://vedarai.ru/places/dachnye-goryachie-istochniki');
+    expect(body).not.toContain('/routes/dachnye-istochniki');
+  });
+
   it('темы — только существующие типы активностей', () => {
     for (const t of LLMS_ZH_TOPICS) expect(ACTIVITY_LABELS[t.key], t.key).toBeTruthy();
   });
