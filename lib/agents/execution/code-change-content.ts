@@ -89,13 +89,12 @@
  *
  * Обычный текст, JSX-текст, комментарии, имена атрибутов и типы отказов не дают.
  *
- * Тексты (.md, .txt) и стили (.css) не код: в них ищется опасная
- * разметка (script, iframe, on*=, javascript: в том числе через HTML-entity,
- * expression()). Для .css сначала линейно снимаются комментарии и CSS-escape
- * (\40, \69mport), затем отказ на любой @import, на url() с внешним адресом
- * (http/https или //), на @config и @plugin (tailwind исполняет JS при сборке).
- * В .md — ещё MDX import/export в начале строки. Вход больше MAX_GUARD_CHARS —
- * отказ до разбора. .mdx разобрать нечем — отказ.
+ * Тексты (.md, .txt) не код: в них ищется опасная разметка (script, iframe,
+ * on*=, javascript: в том числе через HTML-entity). В .md — ещё MDX
+ * import/export в начале строки, только в нижнем регистре (как читает MDX).
+ * Стили (.css / .scss / .sass / .less / .pcss) — как код: содержимое целиком
+ * закрыто (правка стилей агентом запрещена, только человек). Вход больше
+ * MAX_GUARD_CHARS — отказ до разбора. .mdx разобрать нечем — отказ.
  *
  * Чего сторож НЕ ловит (и не может, статически): URL-приёмники —
  * `<a href={location.hash.slice(1)}>` (javascript: по клику), window.open(x),
@@ -132,7 +131,9 @@ const MAX_WALK_DEPTH = 200;
 const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/i;
 const MDX_FILE = /\.mdx$/i;
 const TEXT_FILE = /\.(?:md|txt)$/i;
-const CSS_FILE = /\.css$/i;
+/** Стили: правка и новый файл закрыты правилом «только человек». */
+export const STYLE_FILE = /\.(?:css|scss|sass|less|pcss)$/i;
+export const STYLE_EDIT_FORBIDDEN = 'правка стилей агентом запрещена, только человек';
 
 // ── Парсер ────────────────────────────────────────────────────────────────────
 
@@ -1802,7 +1803,7 @@ export function judgeCodeAst(path: string, text: string): string | null {
   return null;
 }
 
-// ── Тексты и стили ───────────────────────────────────────────────────────────
+// ── Тексты (.md/.txt); стили закрыты целиком ────────────────────────────────
 
 /** Опасная разметка в тексте (md/txt): линейные шаблоны без вложенных квантификаторов. */
 const TEXT_DANGER: readonly { re: RegExp; why: string }[] = [
@@ -1812,62 +1813,7 @@ const TEXT_DANGER: readonly { re: RegExp; why: string }[] = [
   { re: /\bdata\s*:\s*text\/html/i, why: 'data:text/html' },
 ];
 
-/** После нормализации CSS: те же прежние запреты, кроме @import — его ловит линейный разбор. */
-const CSS_DANGER: readonly { re: RegExp; why: string }[] = [
-  { re: /javascript\s*:/i, why: 'javascript: в стилях' },
-  { re: /\bexpression\s*\(/i, why: 'expression() в стилях' },
-  { re: /\bbehavior\s*:/i, why: 'behavior: в стилях' },
-  { re: /-moz-binding/i, why: '-moz-binding в стилях' },
-];
-
-const CSS_HEX = /[0-9a-fA-F]/;
-const CSS_WS = /[\t\n\f\r ]/;
-
-/**
- * Один проход, линейно от длины: вырезает блочные комментарии CSS и раскрывает
- * CSS-escape (`\40` → пробел, `\69` → i, продолжение строки после `\`).
- * Сборка через массив — не квадратичная конкатенация.
- */
-export function normalizeCss(text: string): string {
-  const out: string[] = [];
-  const n = text.length;
-  let i = 0;
-  while (i < n) {
-    const c = text.charCodeAt(i);
-    if (c === 0x2f /* / */ && i + 1 < n && text.charCodeAt(i + 1) === 0x2a /* * */) {
-      i += 2;
-      while (i < n && !(text.charCodeAt(i) === 0x2a && i + 1 < n && text.charCodeAt(i + 1) === 0x2f)) i += 1;
-      if (i < n) i += 2;
-      continue;
-    }
-    if (c === 0x5c /* \ */) {
-      i += 1;
-      if (i >= n) break;
-      const nlc = text.charCodeAt(i);
-      if (nlc === 0x0a || nlc === 0x0c) { i += 1; continue; }
-      if (nlc === 0x0d) { i += 1; if (i < n && text.charCodeAt(i) === 0x0a) i += 1; continue; }
-      if (CSS_HEX.test(text[i]!)) {
-        const start = i;
-        i += 1;
-        while (i - start < 6 && i < n && CSS_HEX.test(text[i]!)) i += 1;
-        const cp = parseInt(text.slice(start, i), 16);
-        if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) out.push('\uFFFD');
-        else out.push(String.fromCodePoint(cp));
-        if (i < n && CSS_WS.test(text[i]!)) {
-          if (text.charCodeAt(i) === 0x0d && i + 1 < n && text.charCodeAt(i + 1) === 0x0a) i += 2;
-          else i += 1;
-        }
-        continue;
-      }
-      out.push(text[i]!);
-      i += 1;
-      continue;
-    }
-    out.push(text[i]!);
-    i += 1;
-  }
-  return out.join('');
-}
+const HEX = /[0-9a-fA-F]/;
 
 const ENTITY_NAMES: Readonly<Record<string, string>> = {
   colon: ':',
@@ -1909,7 +1855,7 @@ export function decodeHtmlEntities(text: string): string {
       if (j < n && (text[j] === 'x' || text[j] === 'X')) { radix = 16; j += 1; }
       const start = j;
       if (radix === 16) {
-        while (j < n && CSS_HEX.test(text[j]!)) j += 1;
+        while (j < n && HEX.test(text[j]!)) j += 1;
       } else {
         while (j < n && text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x39) j += 1;
       }
@@ -1984,73 +1930,7 @@ export function containsJavascriptScheme(text: string): boolean {
   return false;
 }
 
-const MD_IMPORT_EXPORT = /^(?:[\t ]*)(?:import|export)\b/im;
-
-function cssIdentBoundary(s: string, i: number): boolean {
-  if (i >= s.length) return true;
-  const c = s.charCodeAt(i);
-  return !((c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c === 0x5f || c === 0x2d);
-}
-
-function hasCssAtRule(lower: string, name: string): boolean {
-  let from = 0;
-  while (from < lower.length) {
-    const at = lower.indexOf('@', from);
-    if (at < 0) return false;
-    // После снятия комментариев `@import/*x*/url()` склеивается в `@importurl()`.
-    // Имя ловим как префикс: `@importurl` — это @import без пробела (задача PR-4d).
-    const j = skipCssWs(lower, at + 1);
-    if (lower.startsWith(name, j)) return true;
-    from = at + 1;
-  }
-  return false;
-}
-
-function skipCssWs(s: string, i: number): number {
-  while (i < s.length && CSS_WS.test(s[i]!)) i += 1;
-  return i;
-}
-
-/** url() с внешним адресом: http:, https: или протокол-относительный //. */
-function hasExternalCssUrl(lower: string): boolean {
-  let from = 0;
-  while (from < lower.length) {
-    const u = lower.indexOf('url(', from);
-    if (u < 0) return false;
-    // буква/цифра перед url( — это не функция url() (`myurl(`).
-    if (u > 0 && !cssIdentBoundary(lower, u - 1)) { from = u + 1; continue; }
-    let j = skipCssWs(lower, u + 4);
-    let start: number;
-    let end: number;
-    if (j < lower.length && (lower[j] === '"' || lower[j] === "'")) {
-      const q = lower[j]!;
-      j += 1;
-      start = j;
-      while (j < lower.length && lower[j] !== q) j += 1;
-      end = j;
-    } else {
-      start = j;
-      while (j < lower.length && lower[j] !== ')' && !CSS_WS.test(lower[j]!)) j += 1;
-      end = j;
-    }
-    const arg = lower.slice(start, end).trim();
-    if (arg.startsWith('//') || arg.startsWith('http://') || arg.startsWith('https://')) return true;
-    from = u + 1;
-  }
-  return false;
-}
-
-function cssForbiddenReason(text: string): string | null {
-  const normalized = normalizeCss(text);
-  const lower = normalized.toLowerCase();
-  if (hasCssAtRule(lower, 'import')) return '@import в стилях в любой форме закрыт';
-  if (hasCssAtRule(lower, 'config')) return '@config в стилях закрыт (tailwind исполняет JS при сборке)';
-  if (hasCssAtRule(lower, 'plugin')) return '@plugin в стилях закрыт (tailwind исполняет JS при сборке)';
-  if (hasExternalCssUrl(lower)) return 'url() с внешним адресом (http/https или //) в стилях закрыт';
-  if (containsJavascriptScheme(normalized) || containsJavascriptScheme(lower)) return 'javascript: в стилях закрыт';
-  for (const { re, why } of CSS_DANGER) if (re.test(normalized) || re.test(lower)) return `${why} в правке агента закрыт`;
-  return null;
-}
+const MD_IMPORT_EXPORT = /^(?:[\t ]*)(?:import|export)\b/m;
 
 function textForbiddenReason(path: string, text: string): string | null {
   const entityViews = [
@@ -2083,10 +1963,7 @@ export function judgeAgentContent(
   if (text.length > MAX_GUARD_CHARS) return no(`содержимое больше ${MAX_GUARD_CHARS} символов — сторож не проверяет, отказ`);
   if (containsServerDirective(text)) return no('есть «use server» (серверные действия), в том числе через экранирование');
   if (MDX_FILE.test(path)) return no('MDX сторож разобрать не может (код внутри текста) — правка .mdx агенту закрыта');
-  if (CSS_FILE.test(path)) {
-    const why = cssForbiddenReason(text);
-    return why ? no(why) : { ok: true };
-  }
+  if (STYLE_FILE.test(path)) return no(STYLE_EDIT_FORBIDDEN);
   if (TEXT_FILE.test(path)) {
     const why = textForbiddenReason(path, text);
     return why ? no(why) : { ok: true };

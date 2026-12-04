@@ -314,9 +314,9 @@ describe('PR-4c. Ложные отказы: обычный текст, JSX, ти
     expect(judgeAgentContent(CLIENT, src), src).toEqual({ ok: true });
   });
 
-  it('тексты и стили без опасной разметки проходят', () => {
+  it('тексты без опасной разметки проходят; стили закрыты целиком', () => {
     expect(good('# Вулканы\n\nПроцесс (process) и функция eval — просто слова. Function.', 'content/places-update/a.md')).toBe(true);
-    expect(good('.a { color: var(--fg); background: url(/images/a.webp) }', 'app/about/page.module.css')).toBe(true);
+    expect(bad('.a { color: var(--fg); background: url(/images/a.webp) }', 'app/about/page.module.css')).toBe(true);
   });
 
   it('белый список импортов: причины называют корень или пакет', () => {

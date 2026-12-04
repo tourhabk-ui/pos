@@ -66,7 +66,11 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   '.claude/**',
   'CLAUDE.md',
   'AGENTS.md',
+  'AGENT.md',
   'SKILL.md',
+  'GEMINI.md',
+  '.cursorrules',
+  '.windsurfrules',
   'SECURITY.md',
   // Деньги: приём, комиссия и удержание, возврат; вебхуки оплаты; деньги вне
   // lib/payments (финансы админа, отмена брони, оплата места, реестр эко-сбора).
@@ -409,7 +413,11 @@ const SERVER_FILE = /(^|[-_.])(actions?|route|middleware|instrumentation)(\.|$)/
 export const AGENT_INSTRUCTION_BASENAMES: ReadonlySet<string> = new Set([
   'claude.md',
   'agents.md',
+  'agent.md',
   'skill.md',
+  'gemini.md',
+  '.cursorrules',
+  '.windsurfrules',
 ]);
 
 export function isAgentInstructionPath(path: string): boolean {

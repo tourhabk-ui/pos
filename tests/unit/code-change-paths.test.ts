@@ -825,12 +825,16 @@ describe('исполнитель: запретный путь не доходи�
   });
 });
 
-describe('PR-4d: CLAUDE.md, AGENTS.md, SKILL.md на любой глубине', () => {
+describe('PR-4d: файлы инструкций агента на любой глубине', () => {
   it('отказ в content/ и глубже, без учёта регистра', () => {
     for (const p of [
       'CLAUDE.md',
       'AGENTS.md',
+      'AGENT.md',
       'SKILL.md',
+      'GEMINI.md',
+      '.cursorrules',
+      '.windsurfrules',
       'content/CLAUDE.md',
       'content/places-update/CLAUDE.md',
       'content/foo/bar/agents.md',
@@ -839,6 +843,13 @@ describe('PR-4d: CLAUDE.md, AGENTS.md, SKILL.md на любой глубине',
       'content/x/skill.MD',
       'content/Agents.md',
       'Content/X/Claude.md',
+      'content/x/AGENT.md',
+      'content/x/agent.md',
+      'content/x/GEMINI.md',
+      'content/x/gemini.md',
+      'content/x/.cursorrules',
+      'content/x/.CURSORRULES',
+      'content/x/.windsurfrules',
     ]) expect(refused(p), p).toBe(true);
   });
 
@@ -847,6 +858,8 @@ describe('PR-4d: CLAUDE.md, AGENTS.md, SKILL.md на любой глубине',
     expect(allowed('content/articles/claude-notes.md')).toBe(true);
     expect(allowed('content/guides/skill-list.md')).toBe(true);
     expect(allowed('content/notes/agents-of-change.md')).toBe(true);
+    expect(allowed('content/articles/gemini-notes.md')).toBe(true);
+    expect(allowed('content/guides/agent-guide.md')).toBe(true);
   });
 });
 
