@@ -202,6 +202,33 @@ withPg('Пульс Ведара: память и чтение на настоя�
     expect(val('refusal_replaced')).toEqual({
       primary: 1, parts: [{ label: 'заявок спросили', value: 2 }, { label: 'человеку сообщили', value: 1 }],
     });
+
+    // Утренняя сводка: первая строка о туристах на тех же данных (04.12). Новые
+    // заявки — своим запросом; «без ответа», отказы и замена — запросами «Пульса».
+    //  - за сутки: только бронь часовой давности. Заявки «день назад» созданы
+    //    на миллисекунды раньше границы 24 часов и в сутки не входят;
+    //  - за 7 дней: брони 3 (сорокадневная — нет), заявки 7 (псевдолид виджета —
+    //    нет), жильё 3.
+    const digest = await import('@/lib/agents/kernel-digest');
+    const data = await digest.readKernelDigestData(new Date());
+    expect(data.read_failures).not.toContain('туристы');
+    expect(data.tourists).toEqual({
+      day: { bookings: 1, leads: 0, stays: 0 },
+      week: { bookings: 3, leads: 7, stays: 3 },
+      unanswered: { open: 3, total: 8 },
+      refusals: 2,
+      replaced: { asked: 2, taken: 1 },
+    });
+    expect(digest.buildKernelDigest(data, new Date()).text.split('\n')[0]).toBe(
+      'Туристы: заявок за сутки 1, за 7 дней 13 (брони туров 3, заявки 7, жильё 3). '
+      + 'Без ответа дольше 48 часов: 3 из 8 за 30 дней. '
+      + 'Отказов продавцов за 7 дней: 2; после отказа заявку взяла другая компания: 1 из 2.',
+    );
+    // Удалённая бронь — не заявка.
+    await q(`UPDATE operator_bookings SET deleted_at = NOW() WHERE created_at > NOW() - INTERVAL '2 hours'`);
+    expect((await digest.readKernelDigestData(new Date())).tourists).toMatchObject({
+      day: { bookings: 0 }, week: { bookings: 2 },
+    });
   });
 
   it('две записи за одну дату — ранняя; failed и чужой агент не читаются; jsonb без порчи', async () => {

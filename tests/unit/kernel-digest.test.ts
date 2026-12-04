@@ -48,8 +48,17 @@ const loopOf = (over: Partial<LoopInput> = {}) => judgeLoop({
 const day = (over: Partial<DigestLlmDay> = {}): DigestLlmDay =>
   ({ spent: 0, runner: 0, unpriced: 0, stop_at: null, agents_denied: 0, ...over });
 
+const TOURISTS: NonNullable<KernelDigestData['tourists']> = {
+  day: { bookings: 1, leads: 2, stays: 0 },
+  week: { bookings: 5, leads: 6, stays: 1 },
+  unanswered: { open: 2, total: 40 },
+  refusals: 4,
+  replaced: { asked: 3, taken: 1 },
+};
+
 function quietData(over: Partial<KernelDigestData> = {}): KernelDigestData {
   return {
+    tourists: TOURISTS,
     agents: {
       runs: 142, agents: 31, ok: 130, partial: 9, failed: 3, items_created: 57,
       top: [{ label: 'Scout Digest', items_created: 20 }, { label: 'Editor', items_created: 12 }],
@@ -155,7 +164,8 @@ describe('спокойный день — одна строка, не молча
   it('всё штатно: прогоны, траты двух суток из лимита, раннер вне лимита, стоп не срабатывал', () => {
     const { text: t, quiet } = buildKernelDigest(quietData(), NOW);
     expect(quiet).toBe(true);
-    expect(t.split('\n')).toHaveLength(1);
+    // Две строки: заявки туристов и одна строка о ядре.
+    expect(t.split('\n')).toHaveLength(2);
     expect(t).toContain('всё штатно');
     expect(t).toContain('прогонов 142, агентов 31');
     expect(t).toContain('$1.24 из $5.00');
@@ -409,6 +419,47 @@ describe('длина и разметка', () => {
 
 // ── Чтение: что уходит в базу и что из ответа берётся ──────────────────
 
+describe('туристы — первой строкой (04.12)', () => {
+  it('спокойный день: первая строка — заявки, вторая — ядро', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData(), NOW);
+    expect(quiet).toBe(true);
+    const lines = t.split('\n');
+    expect(lines[0]).toBe(
+      'Туристы: заявок за сутки 3, за 7 дней 12 (брони туров 5, заявки 6, жильё 1). '
+      + 'Без ответа дольше 48 часов: 2 из 40 за 30 дней. '
+      + 'Отказов продавцов за 7 дней: 4; после отказа заявку взяла другая компания: 1 из 3.',
+    );
+    expect(lines[1]).toMatch(/^Ядро за сутки: всё штатно/);
+  });
+
+  it('подробная сводка тоже начинается с заявок', () => {
+    const lines = text({ stuck_effects: 1 }).split('\n');
+    expect(lines[0]).toMatch(/^Туристы: заявок за сутки 3, за 7 дней 12 /);
+    expect(lines[1]).toMatch(/^<b>Ядро за сутки<\/b>/);
+  });
+
+  it('заявок нет вовсе — нули названы, а «без ответа» не выдаётся за «все отвечены»', () => {
+    const zero = { bookings: 0, leads: 0, stays: 0 };
+    const t = text({ tourists: { day: zero, week: zero, unanswered: null, refusals: 0, replaced: { asked: 0, taken: 0 } } });
+    expect(t.split('\n')[0]).toBe(
+      'Туристы: заявок за сутки 0, за 7 дней 0. Заявок старше 48 часов за 30 дней нет. Отказов продавцов за 7 дней: 0.',
+    );
+    expect(t).not.toContain('Без ответа дольше');
+  });
+
+  it('других компаний не спрашивали — о замене ни слова, а не «0 из 0»', () => {
+    const t = text({ tourists: { ...TOURISTS, replaced: { asked: 0, taken: 0 } } });
+    expect(t.split('\n')[0]).toMatch(/Отказов продавцов за 7 дней: 4\.$/);
+  });
+
+  it('заявки не прочитаны — так и сказано первой строкой, день не спокойный', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData({ tourists: null, read_failures: ['туристы'] }), NOW);
+    expect(quiet).toBe(false);
+    expect(t.split('\n')[0]).toBe('Туристы: не прочитано');
+    expect(t).toContain('Не прочитано: туристы');
+  });
+});
+
 describe('петля самоулучшения в сводке (04.12)', () => {
   const HAND = { hand_days: { n: 14 }, hand_failed: { n: 2 } } as const;
   const GATE = { gate: { streak: 30, read: 30 } } as const;
@@ -416,7 +467,7 @@ describe('петля самоулучшения в сводке (04.12)', () => 
   it('петля замкнута — в сводке о ней ни слова: спокойный день остаётся одной строкой', () => {
     const { text: t, quiet } = buildKernelDigest(quietData(), NOW);
     expect(quiet).toBe(true);
-    expect(t.split('\n')).toHaveLength(1);
+    expect(t.split('\n')).toHaveLength(2);
     expect(t).not.toContain('Петля');
   });
 
@@ -424,9 +475,10 @@ describe('петля самоулучшения в сводке (04.12)', () => 
     const { text: t, quiet } = buildKernelDigest(quietData({ loop: loopOf(HAND) }), NOW);
     expect(quiet).toBe(true);
     const lines = t.split('\n');
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^Ядро за сутки: всё штатно/);
-    expect(lines[1]).toBe('Петля самоулучшения разорвана на шаге 3 («Берёт рука»): у руки нет успешного запуска 14 дн., отказов за 7 дней: 2');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(/^Туристы: /);
+    expect(lines[1]).toMatch(/^Ядро за сутки: всё штатно/);
+    expect(lines[2]).toBe('Петля самоулучшения разорвана на шаге 3 («Берёт рука»): у руки нет успешного запуска 14 дн., отказов за 7 дней: 2');
   });
 
   it('обе поломки 04.12 — сводка называет и руку, и проверку защищённых зон', () => {
@@ -473,6 +525,14 @@ describe('readKernelDigestData', () => {
   /** База отвечает по виду запроса; имена строк — как у настоящих запросов. */
   function answers(over: Record<string, () => unknown[]> = {}) {
     const table: Array<[RegExp, () => unknown[]]> = [
+      // Туристы: новые заявки и три запроса строк «Пульса». Шаблон «без ответа»
+      // стоит раньше общего make_interval(days — тот ловил бы и его.
+      [/AS bookings_day/, over.fresh ?? (() => [{ bookings_day: 1, bookings_week: 5, leads_day: 2, leads_week: 6, stays_day: 0, stays_week: 1 }])],
+      [/AS bookings_unanswered/, over.unanswered ?? (() => [{
+        bookings_total: 20, bookings_unanswered: 1, leads_total: 15, leads_unanswered: 1, stays_total: 5, stays_unanswered: 0,
+      }])],
+      [/FROM answer_notices/, over.refusals ?? (() => [{ reason: 'seats', n: 3 }, { reason: 'weather', n: 1 }])],
+      [/FROM other_offer_asks/, over.replaced ?? (() => [{ asked: 3, taken: 1, told: 1 }])],
       [/make_interval\(days/, over.agents ?? (() => [
         { agent_id: 'scout-digest', runs: 2, ok: 2, partial: 0, failed: 0, measured_runs: 2, productive_runs: 2, items_processed: 40, items_created: 20, llm_calls: 3, cost_usd: 0.1, last_run: null, last_productive: null },
         { agent_id: 'kernel-digest', runs: 48, ok: 48, partial: 0, failed: 0, measured_runs: 48, productive_runs: 1, items_processed: 1, items_created: 1, llm_calls: 0, cost_usd: 0, last_run: null, last_productive: null },
@@ -505,7 +565,8 @@ describe('readKernelDigestData', () => {
     expect(data.agents).toMatchObject({ runs: 3, agents: 2, ok: 2, partial: 1, failed: 0, items_created: 27 });
     const scout = CRON_REGISTRY.find((e) => e.agentId === 'scout-digest')!;
     expect(data.agents!.top).toEqual([{ label: scout.label, items_created: 20 }, { label: 'неизвестный-агент', items_created: 7 }]);
-    expect(poolQuery.mock.calls.find((c) => /make_interval/.test(String(c[0])))![1]).toEqual([1]);
+    // Запрос прогонов агентов, а не запрос «без ответа» из строки туристов (у того тоже make_interval).
+    expect(poolQuery.mock.calls.find((c) => /make_interval/.test(String(c[0])) && !/bookings_unanswered/.test(String(c[0])))![1]).toEqual([1]);
   });
 
   it('исполнено ядром и провалы считаются по событию перехода, а не по updated_at', async () => {
@@ -585,6 +646,45 @@ describe('readKernelDigestData', () => {
     expect(sql).toContain(`to_char(${STOP_DAY_START_SQL}, 'YYYY-MM-DD')`);
     expect(sql).toMatch(/ORDER BY t\.created_at ASC\s+LIMIT 1/);
     expect(sql).toContain("e.details->>'scope' = 'agent'");
+  });
+
+  it('туристы: новые заявки своим запросом, «без ответа», отказы и замена — запросами и разбором «Пульса»', async () => {
+    answers();
+    const data = await readKernelDigestData(NOW);
+    expect(data.read_failures).toEqual([]);
+    expect(data.tourists).toEqual({
+      day: { bookings: 1, leads: 2, stays: 0 },
+      week: { bookings: 5, leads: 6, stays: 1 },
+      unanswered: { open: 2, total: 40 },
+      refusals: 4,
+      replaced: { asked: 3, taken: 1 },
+    });
+    // Псевдолиды чата виджета — не заявки; удалённые брони — тоже.
+    const fresh = sqls().find((s) => /AS bookings_day/.test(s))!;
+    expect(fresh).toContain("source_data->>'type'");
+    expect(fresh).toContain('ob.deleted_at IS NULL');
+    // «Без ответа» — запрос «Пульса» с его параметрами: статусы сторожа, 30 дней, 48 часов.
+    const call = poolQuery.mock.calls.find((c) => /AS bookings_unanswered/.test(String(c[0])))!;
+    expect(call[1]?.slice(1)).toEqual([30, 48]);
+  });
+
+  it('заявок старше 48 часов нет — «нет данных», а не ноль неотвеченных', async () => {
+    answers({ unanswered: () => [{ bookings_total: 0, bookings_unanswered: 0, leads_total: 0, leads_unanswered: 0, stays_total: 0, stays_unanswered: 0 }] });
+    const data = await readKernelDigestData(NOW);
+    expect(data.tourists?.unanswered).toBeNull();
+  });
+
+  it('запрос заявок упал или вернул не число — «туристы» в списке непрочитанного, остальное собрано', async () => {
+    answers({ fresh: () => { throw Object.assign(new Error('relation does not exist'), { code: '42P01' }); } });
+    let data = await readKernelDigestData(NOW);
+    expect(data.tourists).toBeNull();
+    expect(data.read_failures).toEqual(['туристы']);
+    expect(data.agents).not.toBeNull();
+
+    answers({ fresh: () => [{ bookings_day: '1', bookings_week: 5, leads_day: 2, leads_week: 6, stays_day: 0, stays_week: 1 }] });
+    data = await readKernelDigestData(NOW);
+    expect(data.tourists).toBeNull();
+    expect(data.read_failures).toEqual(['туристы']);
   });
 
   it('петля читается на момент сводки и доходит до текста', async () => {

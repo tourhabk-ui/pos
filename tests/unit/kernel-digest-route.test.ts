@@ -51,6 +51,15 @@ vi.mock('@/lib/db-pool', () => ({
           r.agent_id === params[1] && r.metadata?.digest_date === params[0] && r.metadata?.delivered === true,
         ).slice(0, 1).map(() => ({ '?column?': 1 })));
       }
+      // Строка о туристах: новые заявки и три запроса строк «Пульса».
+      if (/AS bookings_day/.test(sql)) {
+        return rows([{ bookings_day: 0, bookings_week: 2, leads_day: 1, leads_week: 3, stays_day: 0, stays_week: 0 }]);
+      }
+      if (/AS bookings_unanswered/.test(sql)) {
+        return rows([{ bookings_total: 4, bookings_unanswered: 1, leads_total: 6, leads_unanswered: 0, stays_total: 0, stays_unanswered: 0 }]);
+      }
+      if (/FROM answer_notices/.test(sql)) return rows([{ reason: 'seats', n: 2 }]);
+      if (/FROM other_offer_asks/.test(sql)) return rows([{ asked: 0, taken: 0, told: 0 }]);
       if (/make_interval\(days/.test(sql)) {
         return rows([{ agent_id: 'scout-digest', runs: 2, ok: 2, partial: 0, failed: 0, measured_runs: 2, productive_runs: 2, items_processed: 40, items_created: 20, llm_calls: 3, cost_usd: 0.1, last_run: null, last_productive: null }]);
       }
@@ -229,6 +238,11 @@ describe('отправка раз в камчатские сутки', () => {
     expect(opts).toEqual({ chatId: OWNER_CHAT });
     expect(text).toContain('всё штатно');
     expect(text).toContain('$1.24 из $5.00');
+    // Первая строка — заявки туристов, только числа.
+    expect(text.split('\n')[0]).toBe(
+      'Туристы: заявок за сутки 1, за 7 дней 5 (брони туров 2, заявки 3, жильё 0). '
+      + 'Без ответа дольше 48 часов: 1 из 10 за 30 дней. Отказов продавцов за 7 дней: 2.',
+    );
 
     // Отметка записана до ответа крона: ждать фоновую запись не нужно.
     expect(digestRuns()).toEqual([{
