@@ -14,7 +14,7 @@
  * не ноль.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { HeartPulse } from 'lucide-react';
 import {
   NO_DATA,
@@ -38,6 +38,7 @@ import {
 } from '@/lib/agents/pulse/pulse';
 import { REASON_WORDS, VERDICT_WORDS, type VerdictOutcome } from '@/lib/agents/pulse/verdict';
 import { PULSE_ANCHOR } from './pulse-anchor';
+import PulseLoopSection from './_PulseLoopSection';
 
 const SUBTITLE =
   'Только чтение: сигналы из существующих таблиц и GitHub. Числа, без текстов и персональных данных. «Нет данных» — источник не прочитан, это не ноль.';
@@ -139,8 +140,13 @@ function memoryLine(memory: PulseMemoryInfo): string {
   return `Память с ${shortDate(memory.first_date)}${last ? ` · последний снимок ${last} (Камчатка)` : ''}.`;
 }
 
-/** Отрисовка по готовому состоянию — без запросов (её судит тест рендером). */
-export function PulseBlock({ view }: { view: PulseView }) {
+/**
+ * Отрисовка по готовому состоянию — без запросов (её судит тест рендером).
+ * `lead` — блок под заголовком, над таблицей: петля самоулучшения (слово
+ * владельца 04.12 «мне важно чтоб пульс показывал rsi»). Он внутри карточки,
+ * чтобы кнопка «Пульс Ведара» с панели приводила сразу к нему.
+ */
+export function PulseBlock({ view, lead = null }: { view: PulseView; lead?: ReactNode }) {
   const signals = view.kind === 'loading' ? [] : view.signals;
   const unavailable = view.kind === 'loading' ? [] : view.unavailable;
   const failureOf = new Map(unavailable.map((u) => [u.source, u]));
@@ -162,6 +168,8 @@ export function PulseBlock({ view }: { view: PulseView }) {
           {measured && <p className="ds-label mt-1">Замер: {measured} (Камчатка)</p>}
         </div>
       </div>
+
+      {lead}
 
       {view.kind === 'loading' && <p className="text-sm text-[var(--text-muted)]">Пульс загружается…</p>}
 
@@ -240,5 +248,5 @@ export default function PulseSection({ refreshToken }: { refreshToken: number })
     return () => { alive = false; };
   }, [refreshToken]);
 
-  return <PulseBlock view={view} />;
+  return <PulseBlock view={view} lead={<PulseLoopSection refreshToken={refreshToken} />} />;
 }

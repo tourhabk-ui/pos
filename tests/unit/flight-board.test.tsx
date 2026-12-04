@@ -16,11 +16,15 @@
  *  - Кузьмич — по номеру рейса в любом написании, только в чате (не в MCP).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import React from 'react';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { render, screen, cleanup } from '@testing-library/react';
 import {
   parsePkcBoard, boardTime, loadPkcBoard, resetPkcBoardCache, lateWords,
-  PKC_BOARD_URL, type PkcBoard,
+  codesharePartner, flightNumbersLabel, kamchatkaStamp, isBoardStale,
+  statusBadge, expectedDelayNote, BOARD_STALE_MIN,
+  PKC_BOARD_URL, type PkcBoard, type BoardFlight,
 } from '@/lib/flights/pkc-board';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
 import { flightBoardText, flightKeys } from '@/lib/kuzmich/flight-tool';
@@ -182,13 +186,13 @@ describe('страница /flights', () => {
     expect(late.textContent).toContain('12:55');
     expect(late.textContent).toContain('позже на 1 дн 1 ч');
     expect(top.querySelector('[data-flight="PTK-173"]')!.textContent).toContain('Отменен');
-    expect(screen.getByText(/снято в 11:20 по Камчатке/)).toBeTruthy();
+    expect(document.body.textContent).toMatch(/снято 29 октября 2026, 11:20/);
   });
 
   it('вылет и прилёт — целиком; источник и справочная аэропорта', () => {
     render(<FlightBoardView board={OK_BOARD()} />);
-    expect(within(screen.getByRole('region', { name: 'Вылет' })).getAllByRole('listitem')).toHaveLength(6);
-    expect(within(screen.getByRole('region', { name: 'Прилёт' })).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByRole('region', { name: 'Вылет' }).querySelectorAll('[data-flight]')).toHaveLength(6);
+    expect(screen.getByRole('region', { name: 'Прилёт' }).querySelectorAll('[data-flight]')).toHaveLength(2);
     expect(screen.getByRole('link', { name: /табло на сайте аэропорта/ }).getAttribute('href')).toBe(PKC_BOARD_URL);
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
@@ -205,7 +209,7 @@ describe('страница /flights', () => {
     expect(container.textContent).toContain('Это не значит, что задержек нет');
     // Ничего не снято — «снято в …» было бы неправдой.
     expect(container.textContent).not.toMatch(/снято в/);
-    expect(container.textContent).toContain('спрошено в 11:20 по Камчатке и не прочиталось');
+    expect(container.textContent).toContain('спрошено 29 октября 2026, 11:20 по Камчатке и не прочиталось');
   });
 
   it('прочитано и спокойно — «задержек нет» говорится только по прочитанному', () => {
@@ -255,5 +259,146 @@ describe('Кузьмич: «мой рейс задержан?»', () => {
   it('инструмент — в чате Кузьмича, во внешний MCP не выдаётся', () => {
     expect(TOOL_REGISTRY.get_flight_board?.definition.function.name).toBe('get_flight_board');
     expect(PUBLIC_MCP_TOOL_NAMES.has('get_flight_board')).toBe(false);
+  });
+});
+
+describe('helpers табло: штамп, совмещение, бейджи, устаревание', () => {
+  it('камчатский штамп — дата словами, datetime с UTC+12, без выдуманных секунд сверх ISO', () => {
+    const s = kamchatkaStamp('2026-10-28T23:20:00.000Z');
+    expect(s.label).toBe('29 октября 2026, 11:20');
+    expect(s.datetime).toBe('2026-10-29T11:20:00+12:00');
+    expect(s.time).toBe('11:20');
+    expect(s.date).toBe('29.10');
+  });
+
+  it('совмещённый рейс — оба номера; латинская и кириллическая «с»; иначе номер как есть', () => {
+    const dep = parsePkcBoard(DEP_HTML, 'dep', NOW);
+    if (dep.kind !== 'ok') throw new Error('ожидался разбор');
+    const tga = dep.flights.find((f) => f.flight === 'TGA-2653')!;
+    expect(codesharePartner(tga.note)).toBe('HZ-2653');
+    expect(flightNumbersLabel(tga)).toBe('TGA-2653 / HZ-2653');
+    expect(codesharePartner('Совмещён с SU-100')).toBe('SU-100');
+    expect(codesharePartner('посадка на 2-ю стоянку')).toBeNull();
+    expect(flightNumbersLabel({ ...tga, note: null })).toBe('TGA-2653');
+  });
+
+  it('бейдж: отмена — тёмно-серый, задержка — янтарный, регистрация/посадка — синий, без статуса — серый текст', () => {
+    const dep = parsePkcBoard(DEP_HTML, 'dep', NOW);
+    if (dep.kind !== 'ok') throw new Error('ожидался разбор');
+    const by = (n: string) => dep.flights.find((f) => f.flight === n)!;
+    expect(statusBadge(by('PTK-173'))).toBe('can');
+    expect(statusBadge(by('PTK-107'))).toBe('late');
+    expect(statusBadge(by('SU-1731'))).toBe('reg');
+    expect(statusBadge(by('PTK-123'))).toBe('reg'); // «Посадка закончена»
+    expect(statusBadge(by('HZ-4027'))).toBe('none');
+    const arr = parsePkcBoard(ARR_HTML, 'arr', NOW);
+    if (arr.kind !== 'ok') throw new Error('ожидался разбор');
+    expect(statusBadge(arr.flights.find((f) => f.flight === 'HZ-5684')!)).toBe('wait');
+  });
+
+  it('многодневная задержка — «Было …, ожидается …»; порог устаревания 15 минут', () => {
+    const dep = parsePkcBoard(DEP_HTML, 'dep', NOW);
+    if (dep.kind !== 'ok') throw new Error('ожидался разбор');
+    const f = dep.flights.find((x) => x.flight === 'PTK-107')!;
+    expect(expectedDelayNote(f)).toBe('Было 28.10, ожидается 29.10 в 12:55');
+    expect(BOARD_STALE_MIN).toBe(15);
+    expect(isBoardStale(NOW.toISOString(), new Date(NOW.getTime() + 14 * 60_000))).toBe(false);
+    expect(isBoardStale(NOW.toISOString(), new Date(NOW.getTime() + 16 * 60_000))).toBe(true);
+  });
+});
+
+describe('страница /flights: вёрстка v2, условия Сыщика', () => {
+  it('порядок H2 в DOM не меняется; погода вне вкладок; хэши на месте', async () => {
+    const { parseMetar } = await import('@/lib/flights/metar');
+    const metar = { kind: 'ok' as const, metar: parseMetar('UHPP 290130Z 32006G11MPS 4000 -SHSN BKN012 M03/M05 Q1011 NOSIG', NOW)!, stale: false };
+    const { container } = render(<FlightBoardView board={OK_BOARD()} metar={metar} />);
+    expect([...container.querySelectorAll('h2')].map((h) => h.textContent)).toEqual([
+      'Задержки и отмены', 'Погода в аэропорту', 'Вылет', 'Прилёт', 'Про аэропорт и табло',
+    ]);
+    const wx = container.querySelector('.wx');
+    expect(wx).toBeTruthy();
+    expect(wx!.closest('.panel')).toBeNull();
+    expect(container.querySelector('#delays')).toBeTruthy();
+    expect(container.querySelector('#departures')).toBeTruthy();
+    expect(container.querySelector('#arrivals')).toBeTruthy();
+    expect(container.querySelector('a[href="#delays"]')).toBeTruthy();
+    expect(container.querySelector('a[href="#departures"]')).toBeTruthy();
+    expect(container.querySelector('a[href="#arrivals"]')).toBeTruthy();
+  });
+
+  it('совмещённый рейс — оба номера; многодневная задержка — обе даты; вылет/прилёт во вкладке задержек', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const tga = container.querySelector('[data-flight="TGA-2653"]')!;
+    expect(tga.textContent).toContain('TGA-2653 / HZ-2653');
+    const late = screen.getByRole('region', { name: 'Задержки и отмены' }).querySelector('[data-flight="PTK-107"]')!;
+    expect(late.textContent).toContain('Было 28.10, ожидается 29.10 в 12:55');
+    expect(late.textContent).toContain('вылет');
+    expect(screen.getByRole('region', { name: 'Задержки и отмены' }).querySelector('[data-flight="PTK-186"]')!.textContent).toContain('прилёт');
+  });
+
+  it('снимок старше 15 минут — янтарная строка; свежий — без неё; «ещё N задержаны» только как строка пустой вкладки', () => {
+    const fresh: PkcBoard = { ...OK_BOARD(), fetchedAt: new Date().toISOString() };
+    const { container: freshBox } = render(<FlightBoardView board={fresh} />);
+    expect(freshBox.textContent).not.toMatch(/Данные могли устареть/);
+    cleanup();
+    const old: PkcBoard = { ...OK_BOARD(), fetchedAt: new Date(Date.now() - 16 * 60_000).toISOString() };
+    const { container: oldBox } = render(<FlightBoardView board={old} />);
+    expect(oldBox.textContent).toMatch(/Данные могли устареть/);
+    expect(oldBox.textContent).toMatch(/прошло больше 15 минут/);
+    const more = oldBox.querySelectorAll('.more-delayed');
+    expect(more.length).toBe(2);
+    // В разметке строка есть у вылета и прилёта; CSS показывает её только когда вкладка пуста.
+    expect([...more].every((el) => el.closest('#p-departures, #p-arrivals'))).toBe(true);
+    expect(oldBox.querySelector('#p-delays .more-delayed')).toBeNull();
+  });
+
+  it('у статусов нет красного класса; подпись фото — автор, лицензия, ссылки; справочная та же', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const badges = [...container.querySelectorAll('.bd')];
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges.every((el) => !/red|danger|sos/i.test(el.className))).toBe(true);
+    const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
+    expect(css).not.toMatch(/(?:^|[^\w-])(?:backdrop-filter\s*:|filter\s*:\s*(?:blur|url))/im);
+    expect(css).toMatch(/@supports not selector\(:has\(\*\)\)/);
+    expect(css).toMatch(/@supports not selector\(:has\(\*\)\)[\s\S]*\.flights-board \.panel \{ display: block; \}/);
+    const bdBlock = css.split('.flights-board .bd')[1]?.split('@media')[0] ?? '';
+    expect(bdBlock).not.toMatch(/#(?:[eE][0-9a-fA-F]{2}[0-9a-fA-F]{2}[0-9a-fA-F]{2}|[fF]{2}0000|[bB]91[cC]1[cC]|[dD][cC]2626|[bB]91c1c)/);
+    const credit = container.querySelector('.credit')!.textContent ?? '';
+    expect(credit).toMatch(/Nikita Zhuravlev/);
+    expect(credit).toMatch(/CC BY-SA 4\.0/);
+    expect(credit).toMatch(/Изменено: обрезано и размыто/);
+    const hrefs = [...container.querySelectorAll('.credit a')].map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg');
+    expect(hrefs).toContain('https://creativecommons.org/licenses/by-sa/4.0/deed.ru');
+    expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
+  });
+
+  it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {
+    const flight = (n: number, direction: BoardFlight['direction']): BoardFlight => ({
+      direction,
+      flight: `PTK-${n}`,
+      airline: 'Камчатское авиационное предприятие',
+      city: direction === 'dep' ? 'Палана' : 'Хабаровск',
+      cityCode: null,
+      status: 'Задержан',
+      statusKind: 'delayed',
+      scheduledAt: '2026-10-29T00:00:00.000Z',
+      expectedAt: '2026-10-29T01:00:00.000Z',
+      lateMinutes: 60,
+      note: null,
+    });
+    const board: PkcBoard = {
+      fetchedAt: new Date().toISOString(),
+      departures: { kind: 'ok', flights: [1, 2, 3].map((n) => flight(n, 'dep')) },
+      arrivals: { kind: 'ok', flights: [4, 5, 6, 7].map((n) => flight(n, 'arr')) },
+    };
+    const { container } = render(<FlightBoardView board={board} />);
+    const dep = container.querySelector('#p-departures .more-delayed')!;
+    const arr = container.querySelector('#p-arrivals .more-delayed')!;
+    expect(dep.textContent).toMatch(/ещё 3 задержаны/);
+    expect(arr.textContent).toMatch(/ещё 4 задержаны/);
+    expect(dep.textContent).not.toMatch(/ещё 4/);
+    expect(arr.textContent).not.toMatch(/ещё 3/);
+    expect(container.querySelector('#p-delays .more-delayed')).toBeNull();
   });
 });

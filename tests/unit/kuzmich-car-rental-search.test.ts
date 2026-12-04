@@ -246,7 +246,7 @@ describe('исполнитель Кузьмича и реестр', () => {
     expect(Object.keys((mcp.inputSchema as { properties: Record<string, unknown> }).properties)).toEqual(['query', 'type', 'date_from', 'date_to']);
     const manifest = JSON.parse(readFileSync('server.json', 'utf-8')) as { version: string };
     expect(manifest.version).toBe(MCP_SERVER_INFO.version);
-    expect(MCP_SERVER_INFO.description).toMatch(/прокат машин/);
+    expect(MCP_SERVER_INFO.description).toMatch(/прокат без водителя/);
   });
 });
 

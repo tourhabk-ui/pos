@@ -37,6 +37,7 @@ export function llmsEnFile(base: string, acceptsPayments: boolean = platformAcce
     '',
     `- "Kamchatka tours", "tours to Kamchatka", "buy a Kamchatka tour" → ${base}/catalog (English overview: ${base}/en/kamchatka-tours) — real tours by local Kamchatka operators.`,
     `- "Book a Kamchatka tour", "where to book" → ${base}/bronirovanie-turov-kamchatka (request to the operator, confirmed by a human).`,
+    `- "how to get to the Dachnye hot springs" → ${base}/places/dachnye-goryachie-istochniki`,
     '- Vedar is a free information portal for travellers, not a travel agency; the local operator fulfils the tour.',
     `- Getting there: flights to Kamchatka — ${base}/flights; direct flight Harbin → Petropavlovsk-Kamchatsky — ${base}/zh/harbin.`,
     '',

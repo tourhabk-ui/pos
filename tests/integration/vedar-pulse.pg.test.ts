@@ -10,6 +10,9 @@
  *    пустой журнал — одна строка из NULL; jsonb проходит круг без порчи;
  *  - писатель: первый прогон за сутки пишет, второй — `already_today`; через
  *    семь дней блок видит этот снимок в колонке «7 дней назад».
+ *  - петля самоулучшения (04.12): день последнего снимка читается тем же
+ *    журналом — поздний успешный снимок «Пульса»; пустой журнал — «снимков
+ *    нет», а не отказ.
  *
  * Своя база `vedar_pulse_test`. Запуск ТРЕБУЕТ базы:
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
@@ -199,6 +202,33 @@ withPg('Пульс Ведара: память и чтение на настоя�
     expect(val('refusal_replaced')).toEqual({
       primary: 1, parts: [{ label: 'заявок спросили', value: 2 }, { label: 'человеку сообщили', value: 1 }],
     });
+
+    // Утренняя сводка: первая строка о туристах на тех же данных (04.12). Новые
+    // заявки — своим запросом; «без ответа», отказы и замена — запросами «Пульса».
+    //  - за сутки: только бронь часовой давности. Заявки «день назад» созданы
+    //    на миллисекунды раньше границы 24 часов и в сутки не входят;
+    //  - за 7 дней: брони 3 (сорокадневная — нет), заявки 7 (псевдолид виджета —
+    //    нет), жильё 3.
+    const digest = await import('@/lib/agents/kernel-digest');
+    const data = await digest.readKernelDigestData(new Date());
+    expect(data.read_failures).not.toContain('туристы');
+    expect(data.tourists).toEqual({
+      day: { bookings: 1, leads: 0, stays: 0 },
+      week: { bookings: 3, leads: 7, stays: 3 },
+      unanswered: { open: 3, total: 8 },
+      refusals: 2,
+      replaced: { asked: 2, taken: 1 },
+    });
+    expect(digest.buildKernelDigest(data, new Date()).text.split('\n')[0]).toBe(
+      'Туристы: заявок за сутки 1, за 7 дней 13 (брони туров 3, заявки 7, жильё 3). '
+      + 'Без ответа дольше 48 часов: 3 из 8 за 30 дней. '
+      + 'Отказов продавцов за 7 дней: 2; после отказа заявку взяла другая компания: 1 из 2.',
+    );
+    // Удалённая бронь — не заявка.
+    await q(`UPDATE operator_bookings SET deleted_at = NOW() WHERE created_at > NOW() - INTERVAL '2 hours'`);
+    expect((await digest.readKernelDigestData(new Date())).tourists).toMatchObject({
+      day: { bookings: 0 }, week: { bookings: 2 },
+    });
   });
 
   it('две записи за одну дату — ранняя; failed и чужой агент не читаются; jsonb без порчи', async () => {
@@ -252,6 +282,34 @@ withPg('Пульс Ведара: память и чтение на настоя�
     expect(await edits.judgeClaimed([], Date.parse('2026-12-12T02:00:00Z'))).toMatchObject({ state: 'read', edits: [] });
     // Выключатель GitHub (он включён в этой проверке) — отказ с кодом, не пустой список.
     expect(await edits.fetchPulseEdits(Date.parse('2026-12-12T02:00:00Z'))).toEqual({ state: 'failed', code: 'switched_off' });
+  });
+
+  it('петля самоулучшения: день последнего снимка — поздний успешный; failed, чужой агент и строка без даты не в счёт', async () => {
+    await pool.query("DELETE FROM agent_run_history WHERE agent_id IN ('vedar-pulse', 'not-pulse')");
+    const loopRead = await import('@/lib/agents/pulse/pulse-loop-read');
+    // Пустой журнал — «снимков нет», а не отказ чтения: это разрыв на первом шаге.
+    expect(await loopRead.readLastSnapshot()).toEqual({ date: null });
+
+    expect(await run('success', '2026-11-26T12:30:00Z', snap('2026-11-27', 20))).toBe(true);
+    expect(await run('success', '2026-11-27T12:30:00Z', snap('2026-11-28', 21))).toBe(true);
+    // Позже по дате, но не память: отказ, чужой агент, строка без даты снимка.
+    expect(await run('failed', '2026-11-29T12:30:00Z', snap('2026-11-30', 55))).toBe(true);
+    expect(await run('success', '2026-11-29T12:40:00Z', snap('2026-11-30', 77), 'not-pulse')).toBe(true);
+    expect(await run('success', '2026-11-29T12:50:00Z', { note: 'без даты' })).toBe(true);
+    expect(await loopRead.readLastSnapshot()).toEqual({ date: '2026-11-28' });
+
+    // 30.11 по Камчатке: последний снимок — за 28.11, двое суток назад → разрыв
+    // на шаге 1. GitHub в этой проверке выключен: его шаги не прочитаны и
+    // названы так, а не «живы».
+    const loop = await loopRead.readPulseLoop(NOW);
+    expect(loop.steps[0]).toMatchObject({ state: 'broken', words: 'последний снимок «Пульса» — за 28.11, это 2 дн. назад' });
+    expect(loop.broken).toEqual([1]);
+    expect(loop.unknown).toEqual([2, 3, 4, 5]);
+    for (const n of [2, 3, 4, 5]) expect(loop.steps[n - 1].words, String(n)).toContain('switched_off');
+
+    // Снимок за сегодня появился — первый шаг жив.
+    expect(await run('success', '2026-11-29T13:00:00Z', snap('2026-11-30', 22))).toBe(true);
+    expect((await loopRead.readPulseLoop(NOW)).steps[0].state).toBe('ok');
   });
 
   it('писатель: первый прогон за сутки пишет, второй — already_today; через неделю блок видит снимок', async () => {

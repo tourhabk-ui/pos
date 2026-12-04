@@ -96,6 +96,8 @@ export interface ClaimedPr {
   merged_date: string;
   keys: PulseKey[];
   unknown: string[];
+  /** PR открыла рука (claude.yml), а не человек и не сессия под его именем. */
+  by_hand: boolean;
 }
 
 export interface EditSide {
@@ -126,6 +128,8 @@ export interface PulseEdit {
   note: string | null;
   /** Причина словами — приговора или его отсутствия; у «после впереди» — с датой. */
   words: string | null;
+  /** Правку написала рука. */
+  by_hand: boolean;
 }
 
 export type PulseEditsTally = Record<VerdictOutcome, number>;
@@ -163,7 +167,7 @@ function firstWithSnapshot(days: readonly string[], snapshots: SnapshotsByDate):
 
 function judgeOne(pr: ClaimedPr, key: PulseKey, snapshots: SnapshotsByDate, today: string): PulseEdit {
   const after_due = addDays(pr.merged_date, EDIT_AFTER_DAYS);
-  const base = { pr: pr.number, key, known: true, merged_date: pr.merged_date, after_due };
+  const base = { pr: pr.number, key, known: true, merged_date: pr.merged_date, after_due, by_hand: pr.by_hand === true };
   const spec = PULSE_JUDGE[key];
   if (!spec.judged) {
     return finish({ ...base, before: null, after: null, verdict: null, note: `без приговора: ${spec.reason}` });
@@ -220,7 +224,7 @@ export function judgeEdits(prs: readonly ClaimedPr[], snapshots: SnapshotsByDate
     for (const key of pr.keys) edits.push(judgeOne(pr, key, snapshots, today));
     for (const key of pr.unknown) {
       edits.push(finish({
-        pr: pr.number, key, known: false, merged_date: pr.merged_date,
+        pr: pr.number, key, known: false, merged_date: pr.merged_date, by_hand: pr.by_hand === true,
         after_due: addDays(pr.merged_date, EDIT_AFTER_DAYS),
         before: null, after: null, verdict: null, note: 'строка «Пульса» с таким ключом не найдена',
       }));
@@ -229,6 +233,56 @@ export function judgeEdits(prs: readonly ClaimedPr[], snapshots: SnapshotsByDate
   const tally: PulseEditsTally = { better: 0, not_better: 0, too_early: 0, cannot_check: 0 };
   for (const e of edits) if (e.verdict) tally[e.verdict.outcome] += 1;
   return { edits, tally };
+}
+
+/**
+ * Счёт улучшений (петля самоулучшения, `pulse-loop.ts`). Улучшение — влитая
+ * правка, которой вынесен приговор «лучше» хотя бы по одной заявленной строке.
+ * Считаются PR, а не строки, и правки ВСЕХ авторов — сессий, людей и руки
+ * (слово владельца 04.12 «действуй»): пока рука выключена, счёт только по ней
+ * был бы вечным нулём и не отвечал на вопрос, стало ли от правок лучше.
+ * Правки руки посчитаны и отдельно.
+ *
+ * Исход PR — лучший из исходов его строк: «лучше», иначе «не лучше», иначе
+ * «судить рано»; PR, у которого ни одной строки с приговором («не смог
+ * проверить», строка не судится или не найдена), в счёт приговоров не идёт.
+ */
+export interface EditCounts {
+  /** PR с заявкой. */
+  claimed: number;
+  /** PR с вынесенным приговором: «лучше» или «не лучше». */
+  judged: number;
+  /** PR с приговором «лучше». */
+  better: number;
+  /** PR, по которым судить рано. */
+  pending: number;
+}
+
+export interface SelfImprovements extends EditCounts {
+  /** То же по правкам руки. */
+  hand: EditCounts;
+}
+
+type PrOutcome = 'better' | 'not_better' | 'too_early' | 'none';
+const OUTCOME_RANK: Readonly<Record<PrOutcome, number>> = Object.freeze({ none: 0, too_early: 1, not_better: 2, better: 3 });
+
+export function selfImprovementsOf(edits: readonly PulseEdit[]): SelfImprovements {
+  const prs = new Map<number, { outcome: PrOutcome; by_hand: boolean }>();
+  for (const e of edits) {
+    const o = e.verdict?.outcome;
+    const row: PrOutcome = o === 'better' || o === 'not_better' || o === 'too_early' ? o : 'none';
+    const seen = prs.get(e.pr);
+    if (!seen) prs.set(e.pr, { outcome: row, by_hand: e.by_hand });
+    else if (OUTCOME_RANK[row] > OUTCOME_RANK[seen.outcome]) seen.outcome = row;
+  }
+  const count = (list: ReadonlyArray<{ outcome: PrOutcome }>): EditCounts => ({
+    claimed: list.length,
+    judged: list.filter((p) => p.outcome === 'better' || p.outcome === 'not_better').length,
+    better: list.filter((p) => p.outcome === 'better').length,
+    pending: list.filter((p) => p.outcome === 'too_early').length,
+  });
+  const all = [...prs.values()];
+  return { ...count(all), hand: count(all.filter((p) => p.by_hand)) };
 }
 
 /** Дни, за которые нужны снимки, чтобы судить эти PR. */

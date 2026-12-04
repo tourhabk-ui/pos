@@ -164,8 +164,8 @@ export const CRON_REGISTRY: CronEntry[] = [
   {
     key: 'volcano-merge-gate', label: 'Volcano OS Merge Gate',
     description: 'Единственный human gate: readiness agent-PR, карточка решения, label needs-owner-merge, Telegram владельцу.',
-    workflow: 'volcano-merge-gate.yml', cron: '23,53 * * * *', schedule: 'каждые 30 мин + события PR',
-    everyMin: 30, tier: 'ops', agentId: 'merge_gate', triggerable: false,
+    workflow: 'volcano-merge-gate.yml', cron: '23 */2 * * *', schedule: 'раз в 2 часа + события PR',
+    everyMin: 120, tier: 'ops', agentId: 'merge_gate', triggerable: false,
     githubOnly: true,
   },
   {
@@ -278,7 +278,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   },
   {
     key: 'kernel-digest', label: 'Volcano OS Digest',
-    description: 'Утренняя сводка ядра владельцу в Telegram: прогоны агентов, запреты ядра, поломки, траты LLM из лимита и стоп; раз в сутки 08:30–12:00 КМЧ, без модели.',
+    description: 'Утренняя сводка владельцу в Telegram: первой строкой заявки туристов (за сутки и 7 дней, без ответа дольше 48 часов, отказы и замена), затем прогоны агентов, запреты ядра, поломки, траты LLM из лимита и стоп, разрыв петли самоулучшения («разорвана на шаге N»); раз в сутки 08:30–12:00 КМЧ, без модели.',
     workflow: 'cron-safety-heartbeat.yml', cron: '12,42 * * * *', schedule: 'каждые 30 мин; сводка раз в сутки 08:30–12:00 КМЧ',
     everyMin: 30, tier: 'ops', agentId: 'kernel-digest', triggerable: false,
     endpoint: 'kernel-digest',
@@ -466,7 +466,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   {
     key: 'evo', label: 'Evo System',
     description: 'Growth Scan + Evolution Loop + intel-bridge + model-watcher → GitHub Issues.',
-    workflow: 'cron-evo.yml', cron: '13 17,20,23 * * *', schedule: '3× в сутки · 17/20/23 UTC (off-peak)',
+    workflow: 'cron-evo.yml', cron: '13 17 * * *', schedule: 'раз в сутки · 17 UTC (off-peak)',
     everyMin: DAY, tier: 'growth', agentId: 'evo', triggerable: true,
   },
   {
@@ -477,7 +477,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   },
   // Scout-Innovator снят отсюда как отдельный cron 29.08 (решение владельца):
   // стадия runScoutInnovator() живёт внутри runEvoOrchestrator (ключ 'evo'
-  // выше, cron-evo.yml, 3× в сутки). У cron-scout.yml по-прежнему нет
+  // выше, cron-evo.yml, раз в сутки с 04.12). У cron-scout.yml по-прежнему нет
   // schedule: — это только ручной повтор той же стадии. Отдельный cron
   // Innovator снова не заводим: он задвоил бы evo. Своих записей
   // agent_run_history у стадии нет, телеметрия — под agentId 'evo'.

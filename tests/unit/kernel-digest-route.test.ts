@@ -43,12 +43,23 @@ vi.mock('@/lib/db-pool', () => ({
         });
         return { rows: [], rowCount: 1 };
       }
+      // День последнего снимка «Пульса» — первый шаг петли самоулучшения.
+      if (/MAX\(h\.metadata->>'pulse_date'\)/.test(sql)) return rows([{ last_date: '2026-12-01' }]);
       if (/metadata->>'delivered' = 'true'/.test(sql)) {
         if (db.journalBroken) throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
         return rows(db.history.filter((r) =>
           r.agent_id === params[1] && r.metadata?.digest_date === params[0] && r.metadata?.delivered === true,
         ).slice(0, 1).map(() => ({ '?column?': 1 })));
       }
+      // Строка о туристах: новые заявки и три запроса строк «Пульса».
+      if (/AS bookings_day/.test(sql)) {
+        return rows([{ bookings_day: 0, bookings_week: 2, leads_day: 1, leads_week: 3, stays_day: 0, stays_week: 0 }]);
+      }
+      if (/AS bookings_unanswered/.test(sql)) {
+        return rows([{ bookings_total: 4, bookings_unanswered: 1, leads_total: 6, leads_unanswered: 0, stays_total: 0, stays_unanswered: 0 }]);
+      }
+      if (/FROM answer_notices/.test(sql)) return rows([{ reason: 'seats', n: 2 }]);
+      if (/FROM other_offer_asks/.test(sql)) return rows([{ asked: 0, taken: 0, told: 0 }]);
       if (/make_interval\(days/.test(sql)) {
         return rows([{ agent_id: 'scout-digest', runs: 2, ok: 2, partial: 0, failed: 0, measured_runs: 2, productive_runs: 2, items_processed: 40, items_created: 20, llm_calls: 3, cost_usd: 0.1, last_run: null, last_productive: null }]);
       }
@@ -60,6 +71,39 @@ vi.mock('@/lib/db-pool', () => ({
       if (/FROM agent_events|FROM agent_effects|FROM agent_run_history|FROM agent_tasks/.test(sql)) return rows([]);
       throw new Error(`неожиданный запрос: ${sql.slice(0, 80)}`);
     },
+  },
+}));
+
+/**
+ * GitHub для петли самоулучшения подменён на уровне запроса: сам читатель
+ * петли — настоящий, и запрет на импорт провайдеров ниже судит и его.
+ */
+const gh = vi.hoisted(() => ({
+  /** Сколько дней назад рука запускалась успешно. */
+  handDays: 0,
+  handFailures: 0,
+  /** Исходы последних прогонов проверки защищённых зон, свежие первыми. */
+  gate: ['success'] as string[],
+  down: false,
+  urls: [] as string[],
+}));
+vi.mock('@/lib/agents/evo/github-fetch', () => ({
+  githubFetch: async (url: string) => {
+    gh.urls.push(url);
+    if (gh.down) throw new TypeError('fetch failed');
+    const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
+    const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    if (url.includes('/search/issues')) return json({ total_count: 0, incomplete_results: false, items: [] });
+    if (url.includes('/runs?status=completed')) return json({ total_count: 2500, workflow_runs: gh.gate.map((conclusion) => ({ conclusion })) });
+    if (url.includes('/runs?status=success')) {
+      const days = url.includes('/claude.yml/') ? gh.handDays : 0;
+      return json({ total_count: 9, workflow_runs: [{ event: 'issues', updated_at: at(days) }] });
+    }
+    if (url.includes('/runs?status=failure')) {
+      const n = url.includes('/claude.yml/') ? gh.handFailures : 0;
+      return json({ total_count: n, workflow_runs: Array.from({ length: n }, () => ({ event: 'issues' })) });
+    }
+    return json([]);
   },
 }));
 
@@ -75,6 +119,8 @@ vi.mock('@/lib/ai/providers', () => {
 
 import { GET } from '@/app/api/cron/kernel-digest/route';
 import { KERNEL_DIGEST_AGENT_ID } from '@/lib/agents/kernel-digest';
+import { resetPulseGitHubCache } from '@/lib/agents/pulse/pulse-github';
+import { resetPulseEditsCache } from '@/lib/agents/pulse/pulse-edits-read';
 
 const SECRET = 'cron-test';
 const OWNER_CHAT = '555000111';
@@ -99,6 +145,10 @@ beforeEach(() => {
   db.lease = 'claimed';
   db.journalBroken = false;
   db.historyBroken = false;
+  Object.assign(gh, { handDays: 0, handFailures: 0, gate: ['success'], down: false });
+  gh.urls.length = 0;
+  resetPulseGitHubCache();
+  resetPulseEditsCache();
   tgSend.mockReset().mockResolvedValue({ ok: true });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -188,14 +238,51 @@ describe('отправка раз в камчатские сутки', () => {
     expect(opts).toEqual({ chatId: OWNER_CHAT });
     expect(text).toContain('всё штатно');
     expect(text).toContain('$1.24 из $5.00');
+    // Первая строка — заявки туристов, только числа.
+    expect(text.split('\n')[0]).toBe(
+      'Туристы: заявок за сутки 1, за 7 дней 5 (брони туров 2, заявки 3, жильё 0). '
+      + 'Без ответа дольше 48 часов: 1 из 10 за 30 дней. Отказов продавцов за 7 дней: 2.',
+    );
 
     // Отметка записана до ответа крона: ждать фоновую запись не нужно.
     expect(digestRuns()).toEqual([{
       agent_id: KERNEL_DIGEST_AGENT_ID, status: 'success', error_msg: null,
-      metadata: { digest_date: '2026-12-01', delivered: true, quiet: true, denied_groups: 0, broken: 0, read_failures: 0 },
+      metadata: {
+        digest_date: '2026-12-01', delivered: true, quiet: true, denied_groups: 0, broken: 0, read_failures: 0,
+        loop_broken: 0, loop_unknown: 0,
+      },
     }]);
     expect(JSON.stringify(body)).not.toContain('штатно');
     expect(JSON.stringify(digestRuns())).not.toContain('штатно');
+    // Петля замкнута — о ней в сводке ни слова.
+    expect(text).not.toContain('Петля');
+  });
+
+  it('обе поломки 04.12 — рука молчит, проверка зон не запускается: сводка называет оба шага', async () => {
+    Object.assign(gh, { handDays: 14, handFailures: 2, gate: Array.from({ length: 30 }, () => 'startup_failure') });
+    const res = await call();
+    expect(res.status).toBe(200);
+    const [, text] = tgSend.mock.calls[0] as [string, string];
+    expect(text).toContain('всё штатно');
+    expect(text).toContain('Петля самоулучшения разорвана на шагах 3, 4:');
+    expect(text).toContain('• шаг 3 («Берёт рука»): у руки нет успешного запуска 14 дн., отказов за 7 дней: 2');
+    expect(text).toContain('• шаг 4 («Правка под замком»): проверка защищённых зон не запускается: последних прогонов подряд — не меньше 30');
+    expect(digestRuns()[0].metadata).toMatchObject({ delivered: true, loop_broken: 2, loop_unknown: 0 });
+    // Проверка зон спрошена одним запросом о завершённых прогонах.
+    expect(gh.urls.filter((u) => u.includes('/actions/workflows/protected-zones.yml/runs?status=completed'))).toHaveLength(1);
+  });
+
+  it('GitHub недоступен — сводка всё равно уходит, шаги названы непрочитанными', async () => {
+    gh.down = true;
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(tgSend).toHaveBeenCalledTimes(1);
+    const [, text] = tgSend.mock.calls[0] as [string, string];
+    expect(text).toContain('всё штатно');
+    expect(text).toContain('Петля самоулучшения: не прочитано — шаг 2');
+    expect(text).toContain('github_network');
+    expect(text).not.toContain('разорвана');
+    expect(digestRuns()[0].metadata).toMatchObject({ delivered: true, loop_broken: 0, loop_unknown: 4 });
   });
 
   it('второй вызов в те же камчатские сутки — «already_sent», второго сообщения нет', async () => {

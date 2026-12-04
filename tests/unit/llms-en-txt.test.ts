@@ -18,6 +18,14 @@ describe('/llms-en.txt', () => {
     }
     expect(body).not.toMatch(/Multi-Channel|Master Channel Partner/);
   });
+
+  it('maps “how to get to the Dachnye hot springs” to the live place page, not the guessed /routes URL', async () => {
+    const body = await (await GET()).text();
+    expect(body).toContain('how to get to the Dachnye hot springs');
+    expect(body).toContain('https://vedarai.ru/places/dachnye-goryachie-istochniki');
+    expect(body).not.toContain('/routes/dachnye-istochniki');
+  });
+
   it('is counted and allowed by robots', async () => {
     expect([...AGENT_ENTRY_PATHS]).toContain('/llms-en.txt');
     const { rules } = await robots();

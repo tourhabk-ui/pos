@@ -16,6 +16,9 @@ import { join } from 'node:path';
 
 const poolQuery = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (sql: string, params?: unknown[]) => poolQuery(sql, params) } }));
+// Петлю самоулучшения читает свой модуль (GitHub и база) — здесь он подменён.
+const loopRead = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/agents/pulse/pulse-loop-read', () => ({ readPulseLoop: (...a: unknown[]) => loopRead(...a) }));
 
 import {
   LLM_BUDGET_DENY_PREFIX, LLM_BUDGET_DENY_TAIL, PRECOMMIT_FAILED_PREFIX,
@@ -27,6 +30,7 @@ import { SPEND_PREV_DAY_SQL, SPEND_TODAY_SQL, STOP_DAY_START_SQL } from '@/lib/a
 import { FAILING_RUNS_THRESHOLD } from '@/lib/agents/cron-failing';
 import { WATCHDOG_MESSAGE_LIMIT } from '@/lib/agents/watchdog-message';
 import { CRON_REGISTRY } from '@/lib/agents/cron-registry';
+import { judgeLoop, type LoopInput } from '@/lib/agents/pulse/pulse-loop';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 
@@ -35,11 +39,26 @@ const NOW = new Date('2026-11-30T21:12:00Z');
 /** Сутки стопа начинаются в 00:00 МСК = 09:00 КМЧ. */
 const DAY_START_MSK = '2026-11-30T21:00:00.000Z';
 
+/** Петля по настоящему правилу: все шаги живы, если не сказано иное. */
+const loopOf = (over: Partial<LoopInput> = {}) => judgeLoop({
+  today: '2026-12-01', last_snapshot: { date: '2026-12-01' }, triage_days: { n: 0 }, hand_days: { n: 0 },
+  hand_failed: { n: 0 }, gate: { streak: 0, read: 30 }, edits: { claimed: 0 }, ...over,
+});
+
 const day = (over: Partial<DigestLlmDay> = {}): DigestLlmDay =>
   ({ spent: 0, runner: 0, unpriced: 0, stop_at: null, agents_denied: 0, ...over });
 
+const TOURISTS: NonNullable<KernelDigestData['tourists']> = {
+  day: { bookings: 1, leads: 2, stays: 0 },
+  week: { bookings: 5, leads: 6, stays: 1 },
+  unanswered: { open: 2, total: 40 },
+  refusals: 4,
+  replaced: { asked: 3, taken: 1 },
+};
+
 function quietData(over: Partial<KernelDigestData> = {}): KernelDigestData {
   return {
+    tourists: TOURISTS,
     agents: {
       runs: 142, agents: 31, ok: 130, partial: 9, failed: 3, items_created: 57,
       top: [{ label: 'Scout Digest', items_created: 20 }, { label: 'Editor', items_created: 12 }],
@@ -54,6 +73,7 @@ function quietData(over: Partial<KernelDigestData> = {}): KernelDigestData {
       prev: day({ spent: 1.24, runner: 0.8 }),
       today: day({ spent: 0.03 }),
     },
+    loop: loopOf(),
     read_failures: [],
     ...over,
   };
@@ -62,6 +82,7 @@ const text = (over: Partial<KernelDigestData> = {}) => buildKernelDigest(quietDa
 
 beforeEach(() => {
   poolQuery.mockReset();
+  loopRead.mockReset().mockResolvedValue(loopOf());
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -143,7 +164,8 @@ describe('спокойный день — одна строка, не молча
   it('всё штатно: прогоны, траты двух суток из лимита, раннер вне лимита, стоп не срабатывал', () => {
     const { text: t, quiet } = buildKernelDigest(quietData(), NOW);
     expect(quiet).toBe(true);
-    expect(t.split('\n')).toHaveLength(1);
+    // Две строки: заявки туристов и одна строка о ядре.
+    expect(t.split('\n')).toHaveLength(2);
     expect(t).toContain('всё штатно');
     expect(t).toContain('прогонов 142, агентов 31');
     expect(t).toContain('$1.24 из $5.00');
@@ -386,11 +408,115 @@ describe('длина и разметка', () => {
       denied: [{ capability: 'c', agent_id: null, n: 5, reason: 'r' }],
       failing: [{ label: 'a' }, { label: 'b' }], failed_terminal: [{ capability: 'c', n: 9 }], stuck_effects: 4,
       read_failures: ['агенты'],
-    }))).toEqual({ denied_groups: 1, broken: 4, read_failures: 1 });
+    }))).toEqual({ denied_groups: 1, broken: 4, read_failures: 1, loop_broken: 0, loop_unknown: 0 });
+    expect(kernelDigestCounts(quietData({
+      loop: loopOf({ hand_days: { n: 14 }, hand_failed: { n: 2 }, gate: { code: 'github_timeout' } }),
+    }))).toMatchObject({ loop_broken: 1, loop_unknown: 1 });
+    // Петля не прочитана целиком — null, а не ноль разрывов.
+    expect(kernelDigestCounts(quietData({ loop: null }))).toMatchObject({ loop_broken: null, loop_unknown: null });
   });
 });
 
 // ── Чтение: что уходит в базу и что из ответа берётся ──────────────────
+
+describe('туристы — первой строкой (04.12)', () => {
+  it('спокойный день: первая строка — заявки, вторая — ядро', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData(), NOW);
+    expect(quiet).toBe(true);
+    const lines = t.split('\n');
+    expect(lines[0]).toBe(
+      'Туристы: заявок за сутки 3, за 7 дней 12 (брони туров 5, заявки 6, жильё 1). '
+      + 'Без ответа дольше 48 часов: 2 из 40 за 30 дней. '
+      + 'Отказов продавцов за 7 дней: 4; после отказа заявку взяла другая компания: 1 из 3.',
+    );
+    expect(lines[1]).toMatch(/^Ядро за сутки: всё штатно/);
+  });
+
+  it('подробная сводка тоже начинается с заявок', () => {
+    const lines = text({ stuck_effects: 1 }).split('\n');
+    expect(lines[0]).toMatch(/^Туристы: заявок за сутки 3, за 7 дней 12 /);
+    expect(lines[1]).toMatch(/^<b>Ядро за сутки<\/b>/);
+  });
+
+  it('заявок нет вовсе — нули названы, а «без ответа» не выдаётся за «все отвечены»', () => {
+    const zero = { bookings: 0, leads: 0, stays: 0 };
+    const t = text({ tourists: { day: zero, week: zero, unanswered: null, refusals: 0, replaced: { asked: 0, taken: 0 } } });
+    expect(t.split('\n')[0]).toBe(
+      'Туристы: заявок за сутки 0, за 7 дней 0. Заявок старше 48 часов за 30 дней нет. Отказов продавцов за 7 дней: 0.',
+    );
+    expect(t).not.toContain('Без ответа дольше');
+  });
+
+  it('других компаний не спрашивали — о замене ни слова, а не «0 из 0»', () => {
+    const t = text({ tourists: { ...TOURISTS, replaced: { asked: 0, taken: 0 } } });
+    expect(t.split('\n')[0]).toMatch(/Отказов продавцов за 7 дней: 4\.$/);
+  });
+
+  it('заявки не прочитаны — так и сказано первой строкой, день не спокойный', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData({ tourists: null, read_failures: ['туристы'] }), NOW);
+    expect(quiet).toBe(false);
+    expect(t.split('\n')[0]).toBe('Туристы: не прочитано');
+    expect(t).toContain('Не прочитано: туристы');
+  });
+});
+
+describe('петля самоулучшения в сводке (04.12)', () => {
+  const HAND = { hand_days: { n: 14 }, hand_failed: { n: 2 } } as const;
+  const GATE = { gate: { streak: 30, read: 30 } } as const;
+
+  it('петля замкнута — в сводке о ней ни слова: спокойный день остаётся одной строкой', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData(), NOW);
+    expect(quiet).toBe(true);
+    expect(t.split('\n')).toHaveLength(2);
+    expect(t).not.toContain('Петля');
+  });
+
+  it('спокойный день и разрыв — строка дня и следом строка «разорвана на шаге N: причина»', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData({ loop: loopOf(HAND) }), NOW);
+    expect(quiet).toBe(true);
+    const lines = t.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(/^Туристы: /);
+    expect(lines[1]).toMatch(/^Ядро за сутки: всё штатно/);
+    expect(lines[2]).toBe('Петля самоулучшения разорвана на шаге 3 («Берёт рука»): у руки нет успешного запуска 14 дн., отказов за 7 дней: 2');
+  });
+
+  it('обе поломки 04.12 — сводка называет и руку, и проверку защищённых зон', () => {
+    const t = text({ loop: loopOf({ ...HAND, ...GATE }) });
+    expect(t).toContain('Петля самоулучшения разорвана на шагах 3, 4:');
+    expect(t).toContain('• шаг 3 («Берёт рука»): у руки нет успешного запуска 14 дн.');
+    expect(t).toContain('• шаг 4 («Правка под замком»): проверка защищённых зон не запускается: последних прогонов подряд — не меньше 30');
+  });
+
+  it('в подробной сводке строка петли стоит после «Сломалось» и перед тратами', () => {
+    const t = text({ stuck_effects: 2, loop: loopOf(GATE) });
+    const lines = t.split('\n');
+    const at = (re: RegExp) => lines.findIndex((l) => re.test(l));
+    expect(at(/^Петля самоулучшения разорвана на шаге 4 /)).toBeGreaterThan(at(/зависших эффектов 2/));
+    expect(at(/^Петля самоулучшения разорвана на шаге 4 /)).toBeLessThan(at(/^LLM:/));
+  });
+
+  it('шаг не прочитан — строка с кодом отказа, а не молчание', () => {
+    const t = text({ loop: loopOf({ gate: { code: 'github_http_403' } }) });
+    expect(t).toContain('Петля самоулучшения: не прочитано — шаг 4 («Правка под замком»)');
+    expect(t).toContain('github_http_403');
+  });
+
+  it('петля не прочитана целиком — день не спокойный, и это названо', () => {
+    const { text: t, quiet } = buildKernelDigest(quietData({ loop: null, read_failures: ['петля самоулучшения'] }), NOW);
+    expect(quiet).toBe(false);
+    expect(t).toContain('Не прочитано: петля самоулучшения');
+  });
+
+  it('разметка в словах шага экранируется', () => {
+    const loop = loopOf();
+    loop.steps[3] = { ...loop.steps[3], state: 'broken', words: 'код <b>&</b>' };
+    loop.broken = [4];
+    const t = text({ loop });
+    expect(t).toContain('код &lt;b&gt;&amp;&lt;/b&gt;');
+    expect(t).not.toContain('<b>&</b>');
+  });
+});
 
 describe('readKernelDigestData', () => {
   const failingAgent = CRON_REGISTRY.find((e) => e.agentId !== null)!;
@@ -399,6 +525,14 @@ describe('readKernelDigestData', () => {
   /** База отвечает по виду запроса; имена строк — как у настоящих запросов. */
   function answers(over: Record<string, () => unknown[]> = {}) {
     const table: Array<[RegExp, () => unknown[]]> = [
+      // Туристы: новые заявки и три запроса строк «Пульса». Шаблон «без ответа»
+      // стоит раньше общего make_interval(days — тот ловил бы и его.
+      [/AS bookings_day/, over.fresh ?? (() => [{ bookings_day: 1, bookings_week: 5, leads_day: 2, leads_week: 6, stays_day: 0, stays_week: 1 }])],
+      [/AS bookings_unanswered/, over.unanswered ?? (() => [{
+        bookings_total: 20, bookings_unanswered: 1, leads_total: 15, leads_unanswered: 1, stays_total: 5, stays_unanswered: 0,
+      }])],
+      [/FROM answer_notices/, over.refusals ?? (() => [{ reason: 'seats', n: 3 }, { reason: 'weather', n: 1 }])],
+      [/FROM other_offer_asks/, over.replaced ?? (() => [{ asked: 3, taken: 1, told: 1 }])],
       [/make_interval\(days/, over.agents ?? (() => [
         { agent_id: 'scout-digest', runs: 2, ok: 2, partial: 0, failed: 0, measured_runs: 2, productive_runs: 2, items_processed: 40, items_created: 20, llm_calls: 3, cost_usd: 0.1, last_run: null, last_productive: null },
         { agent_id: 'kernel-digest', runs: 48, ok: 48, partial: 0, failed: 0, measured_runs: 48, productive_runs: 1, items_processed: 1, items_created: 1, llm_calls: 0, cost_usd: 0, last_run: null, last_productive: null },
@@ -431,7 +565,8 @@ describe('readKernelDigestData', () => {
     expect(data.agents).toMatchObject({ runs: 3, agents: 2, ok: 2, partial: 1, failed: 0, items_created: 27 });
     const scout = CRON_REGISTRY.find((e) => e.agentId === 'scout-digest')!;
     expect(data.agents!.top).toEqual([{ label: scout.label, items_created: 20 }, { label: 'неизвестный-агент', items_created: 7 }]);
-    expect(poolQuery.mock.calls.find((c) => /make_interval/.test(String(c[0])))![1]).toEqual([1]);
+    // Запрос прогонов агентов, а не запрос «без ответа» из строки туристов (у того тоже make_interval).
+    expect(poolQuery.mock.calls.find((c) => /make_interval/.test(String(c[0])) && !/bookings_unanswered/.test(String(c[0])))![1]).toEqual([1]);
   });
 
   it('исполнено ядром и провалы считаются по событию перехода, а не по updated_at', async () => {
@@ -511,6 +646,65 @@ describe('readKernelDigestData', () => {
     expect(sql).toContain(`to_char(${STOP_DAY_START_SQL}, 'YYYY-MM-DD')`);
     expect(sql).toMatch(/ORDER BY t\.created_at ASC\s+LIMIT 1/);
     expect(sql).toContain("e.details->>'scope' = 'agent'");
+  });
+
+  it('туристы: новые заявки своим запросом, «без ответа», отказы и замена — запросами и разбором «Пульса»', async () => {
+    answers();
+    const data = await readKernelDigestData(NOW);
+    expect(data.read_failures).toEqual([]);
+    expect(data.tourists).toEqual({
+      day: { bookings: 1, leads: 2, stays: 0 },
+      week: { bookings: 5, leads: 6, stays: 1 },
+      unanswered: { open: 2, total: 40 },
+      refusals: 4,
+      replaced: { asked: 3, taken: 1 },
+    });
+    // Псевдолиды чата виджета — не заявки; удалённые брони — тоже.
+    const fresh = sqls().find((s) => /AS bookings_day/.test(s))!;
+    expect(fresh).toContain("source_data->>'type'");
+    expect(fresh).toContain('ob.deleted_at IS NULL');
+    // «Без ответа» — запрос «Пульса» с его параметрами: статусы сторожа, 30 дней, 48 часов.
+    const call = poolQuery.mock.calls.find((c) => /AS bookings_unanswered/.test(String(c[0])))!;
+    expect(call[1]?.slice(1)).toEqual([30, 48]);
+  });
+
+  it('заявок старше 48 часов нет — «нет данных», а не ноль неотвеченных', async () => {
+    answers({ unanswered: () => [{ bookings_total: 0, bookings_unanswered: 0, leads_total: 0, leads_unanswered: 0, stays_total: 0, stays_unanswered: 0 }] });
+    const data = await readKernelDigestData(NOW);
+    expect(data.tourists?.unanswered).toBeNull();
+  });
+
+  it('запрос заявок упал или вернул не число — «туристы» в списке непрочитанного, остальное собрано', async () => {
+    answers({ fresh: () => { throw Object.assign(new Error('relation does not exist'), { code: '42P01' }); } });
+    let data = await readKernelDigestData(NOW);
+    expect(data.tourists).toBeNull();
+    expect(data.read_failures).toEqual(['туристы']);
+    expect(data.agents).not.toBeNull();
+
+    answers({ fresh: () => [{ bookings_day: '1', bookings_week: 5, leads_day: 2, leads_week: 6, stays_day: 0, stays_week: 1 }] });
+    data = await readKernelDigestData(NOW);
+    expect(data.tourists).toBeNull();
+    expect(data.read_failures).toEqual(['туристы']);
+  });
+
+  it('петля читается на момент сводки и доходит до текста', async () => {
+    answers();
+    loopRead.mockResolvedValue(loopOf({ hand_days: { n: 14 }, hand_failed: { n: 2 } }));
+    const data = await readKernelDigestData(NOW);
+    expect(loopRead).toHaveBeenCalledWith(NOW.getTime());
+    expect(data.loop?.broken).toEqual([3]);
+    expect(data.read_failures).toEqual([]);
+    expect(buildKernelDigest(data, NOW).text).toContain('Петля самоулучшения разорвана на шаге 3');
+  });
+
+  it('чтение петли упало — null и имя в списке, остальная сводка собрана', async () => {
+    answers();
+    loopRead.mockRejectedValue(new Error('сеть легла'));
+    const data = await readKernelDigestData(NOW);
+    expect(data.loop).toBeNull();
+    expect(data.read_failures).toEqual(['петля самоулучшения']);
+    expect(data.agents).not.toBeNull();
+    expect(buildKernelDigest(data, NOW).text).toContain('Не прочитано: петля самоулучшения');
   });
 
   it('упавшая выборка — null и имя в списке, остальные прочитаны', async () => {

@@ -117,6 +117,7 @@ import {
 } from '@/lib/agents/pulse/pulse-read';
 import { PULSE_MEMORY_SQL, parseSnapshot, pastSideOf, snapshotOf, withPast } from '@/lib/agents/pulse/pulse-memory';
 import { resetPulseGitHubCache } from '@/lib/agents/pulse/pulse-github';
+import { judgeLoop } from '@/lib/agents/pulse/pulse-loop';
 import { REASON_WORDS, VERDICT_WORDS, type AbsentWhy } from '@/lib/agents/pulse/verdict';
 import PulseSection, { PulseBlock } from '@/app/hub/admin/volcano/_PulseSection';
 import AgentsClient from '@/app/hub/admin/volcano/_AgentsClient';
@@ -843,7 +844,8 @@ describe('кэш', () => {
     expect((await readVedarPulseCached({ now: t0 + 61_000, fresh: true })).cached).toBe(false);
     expect(clientQuery.mock.calls.length).toBeGreaterThan(after);
     // «Обновить» перечитывает базу, но не GitHub: у него свой кэш на 30 минут.
-    expect(ghFetch).toHaveBeenCalledTimes(6);
+    // Семь запросов: шесть строк «Пульса» и прогоны проверки зон для петли.
+    expect(ghFetch).toHaveBeenCalledTimes(7);
     resetVedarPulseCache();
     clientQuery.mockClear();
     await readVedarPulseCached({ now: t0 });
@@ -1219,6 +1221,19 @@ describe('блок на странице: открытие без fresh, «Об�
         success: true, measured_at: '2026-11-30T00:00:00Z', lookback_days: 60, edits: [],
         tally: { better: 0, not_better: 0, too_early: 0, cannot_check: 0 },
       } };
+    } else if (url === LOOP_URL) {
+      // Блок «Петля самоулучшения» внутри карточки «Пульса» — тоже свой адрес.
+      reply = { status: 200, body: {
+        success: true, measured_at: '2026-11-30T00:00:00Z',
+        self: {
+          window_days: 60, claimed: 4, judged: 3, better: 2, pending: 1,
+          hand: { claimed: 0, judged: 0, better: 0, pending: 0 },
+        },
+        loop: judgeLoop({
+          today: '2026-11-30', last_snapshot: { date: '2026-11-30' }, triage_days: { n: 0 }, hand_days: { n: 9 },
+          hand_failed: { n: 1 }, gate: { streak: 0, read: 30 }, edits: { claimed: 0 },
+        }),
+      } };
     } else if (url.startsWith('/api/admin/agents/pulse')) reply = await pulseReply();
     else if (url === '/api/admin/agents/liveness') {
       reply = { status: 200, body: {
@@ -1274,7 +1289,11 @@ describe('блок на странице: открытие без fresh, «Об�
     return { host, root };
   };
   const EDITS_URL = '/api/admin/agents/pulse/edits';
-  const pulseUrls = () => urls.filter((u) => u.startsWith('/api/admin/agents/pulse') && u !== EDITS_URL);
+  const LOOP_URL = '/api/admin/agents/pulse/loop';
+  const pulseUrls = () => urls.filter((u) => u.startsWith('/api/admin/agents/pulse') && u !== EDITS_URL && u !== LOOP_URL);
+  /** Тревога самого «Пульса»: у блока петли внутри карточки тревога своя. */
+  const pulseAlert = (host: Element) =>
+    [...host.querySelectorAll('[role="alert"]')].find((el) => !el.closest('section[aria-label="Петля самоулучшения"]'));
 
   it('PulseSection: при открытии — без fresh; новый refreshToken — запрос с fresh и новые числа', async () => {
     const first = await okBody(111);
@@ -1321,7 +1340,7 @@ describe('блок на странице: открытие без fresh, «Об�
     const a = mount();
     await act(async () => { a.root.render(createElement(PulseSection, { refreshToken: 0 })); });
     await flush();
-    expect(a.host.querySelector('[role="alert"]')?.textContent).toContain('Пульс недоступен');
+    expect(pulseAlert(a.host)?.textContent).toContain('Пульс недоступен');
     await act(async () => { a.root.unmount(); });
     a.host.remove();
 
@@ -1329,7 +1348,7 @@ describe('блок на странице: открытие без fresh, «Об�
     const b = mount();
     await act(async () => { b.root.render(createElement(PulseSection, { refreshToken: 0 })); });
     await flush();
-    expect(b.host.querySelector('[role="alert"]')?.textContent).toContain('Пульс недоступен (HTTP 502).');
+    expect(pulseAlert(b.host)?.textContent).toContain('Пульс недоступен (HTTP 502).');
     await act(async () => { b.root.unmount(); });
     b.host.remove();
   });
@@ -1352,6 +1371,14 @@ describe('блок на странице: открытие без fresh, «Об�
     expect(host.querySelector('section[aria-label="Правки: помогло ли"]')?.textContent)
       .toContain('ни один влитый PR не назвал строку «Пульса»');
     expect(urls.filter((u) => u === EDITS_URL)).toHaveLength(2);
+    // Петля самоулучшения — внутри карточки «Пульса», над таблицей: кнопка с
+    // панели приводит сразу к ней. Читается при открытии и по «Обновить».
+    const loop = host.querySelector('section[aria-label="Пульс Ведара"] section[aria-label="Петля самоулучшения"]');
+    expect(loop?.querySelector('[role="alert"]')?.textContent).toBe('Петля разорвана на шаге 3');
+    expect(loop?.textContent).toContain('2 — правок с приговором «лучше» за 60 дней, из 3 с вынесенным приговором');
+    const table = host.querySelector('section[aria-label="Пульс Ведара"] .divide-y');
+    expect(loop && table && (loop.compareDocumentPosition(table) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    expect(urls.filter((u) => u === LOOP_URL)).toHaveLength(2);
     await act(async () => { root.unmount(); });
     host.remove();
   });

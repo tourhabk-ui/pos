@@ -181,23 +181,39 @@ describe('get_tours: продавец — юрлицо из legal_info', () => {
     expect(out).not.toMatch(/продавец уточняется/i);
   });
 
-  it('тура без юрлица строка «Продавец» не появляется', async () => {
+  it('шапка get_tours называет полную базовую цену, продавца и оплату напрямую', async () => {
+    const out = await getTours([row(1, {
+      title: 'Малкинские источники',
+      operator_legal_name: 'ООО «Экспедиция»',
+    })], {}, 'mcp');
+    expect(out).toContain('полная базовая цена');
+    expect(out).toContain('не акционная скидка');
+    expect(out).toContain('комиссию не берёт');
+    expect(out).toContain('платят исполнителю напрямую');
+    expect(out).not.toMatch(/бесплатн/i);
+  });
+
+  it('тура без юрлица в строке «Продавец: на платформе не указан», без выдумки', async () => {
     const out = await getTours([row(2, {
       title: 'Сплав',
       operator_name: 'Тестовая компания',
       operator_legal_name: null,
     })], {}, 'mcp');
     expect(out).toContain('Оп: Тестовая компания');
-    expect(out).not.toMatch(/Продавец/);
+    const tourLine = out.split('\n').find((l) => l.startsWith('ID2:'));
+    expect(tourLine).toContain('Продавец: на платформе не указан');
+    expect(tourLine).not.toMatch(/ИНН|ОГРН/);
     expect(out).not.toMatch(/продавец уточняется/i);
   });
 
-  it('пустая строка юрлица — как отсутствие: подпись не выдумывается', async () => {
+  it('пустая строка юрлица — как отсутствие: «на платформе не указан», не выдумка', async () => {
     const out = await getTours([row(3, {
       title: 'Облёт',
       operator_name: 'Гид',
       operator_legal_name: '   ',
     })], {}, 'mcp');
-    expect(out).not.toMatch(/Продавец/);
+    const tourLine = out.split('\n').find((l) => l.startsWith('ID3:'));
+    expect(tourLine).toContain('Продавец: на платформе не указан');
+    expect(out).not.toMatch(/продавец уточняется/i);
   });
 });

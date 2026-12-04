@@ -7,6 +7,9 @@
  * не ноль; боты, черновики и PR в списке задач; отказ одного запроса гасит
  * только свою строку; кэш 30 минут и на удачу, и на отказ; выключатель не
  * делает ни одного запроса; логины и заголовки наружу не уходят.
+ * Числа петли самоулучшения (04.12): рука и ночной разбор по отдельности и
+ * серия незапустившихся прогонов проверки защищённых зон — каждое со своим
+ * кодом отказа.
  * GitHub подменён — в сеть тест не ходит.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -23,6 +26,7 @@ import {
   daysSinceSuccess,
   failuresNotPush,
   fetchPulseGitHub,
+  gateStartupStreak,
   handsValue,
   ownerGithubValue,
   readPulseGitHub,
@@ -131,8 +135,11 @@ describe('ждёт владельца', () => {
 });
 
 /** Ответы GitHub по адресу; в них есть логины и заголовки — наружу они не должны уйти. */
-function github(over: Partial<Record<'runsOk' | 'runsFailed' | 'pulls' | 'issues', () => Promise<Response>>> = {}) {
+function github(over: Partial<Record<'runsOk' | 'runsFailed' | 'pulls' | 'issues' | 'gate', () => Promise<Response>>> = {}) {
   ghFetch.mockImplementation(async (url: string) => {
+    if (url.includes('/runs?status=completed')) {
+      return over.gate ? over.gate() : json({ total_count: 2500, workflow_runs: [{ conclusion: 'success' }, { conclusion: 'startup_failure' }] });
+    }
     if (url.includes('/runs?status=success')) {
       return over.runsOk ? over.runsOk() : json(ok([{ event: 'issues', updated_at: ago(2) }], 9));
     }
@@ -150,10 +157,10 @@ function github(over: Partial<Record<'runsOk' | 'runsFailed' | 'pulls' | 'issues
 }
 
 describe('чтение из GitHub', () => {
-  it('шесть запросов к репозиторию, с заголовком API и тайм-аутом; наружу — только числа', async () => {
+  it('семь запросов к репозиторию, с заголовком API и тайм-аутом; наружу — только числа', async () => {
     github();
     const r = await fetchPulseGitHub(NOW);
-    expect(ghFetch).toHaveBeenCalledTimes(6);
+    expect(ghFetch).toHaveBeenCalledTimes(7);
     for (const [url, init] of ghFetch.mock.calls as Array<[string, RequestInit]>) {
       expect(url.startsWith('https://api.github.com/repos/tourhabk-ui/pos/')).toBe(true);
       expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.github+json');
@@ -162,6 +169,7 @@ describe('чтение из GitHub', () => {
     const urls = ghFetch.mock.calls.map((c) => String(c[0]));
     expect(urls.filter((u) => u.includes('/actions/workflows/claude.yml/'))).toHaveLength(2);
     expect(urls.filter((u) => u.includes('/actions/workflows/issue-triage.yml/'))).toHaveLength(2);
+    expect(urls.filter((u) => u.includes('/actions/workflows/protected-zones.yml/runs?status=completed&per_page=30'))).toHaveLength(1);
     // Окно отказов — 7 суток до «сейчас».
     expect(urls.some((u) => u.includes('created=%3E%3D2026-11-23'))).toBe(true);
     expect(r.hands).toMatchObject({ value: { primary: 2 } });
@@ -230,24 +238,74 @@ describe('чтение из GitHub', () => {
     github();
     const r = await fetchPulseGitHub(NOW);
     expect(ghFetch).not.toHaveBeenCalled();
-    expect(r).toEqual({ hands: { code: 'switched_off' }, owner_github: { code: 'switched_off' } });
+    const off = { code: 'switched_off' };
+    expect(r).toEqual({ hands: off, owner_github: off, loop: { hand_days: off, hand_failed: off, triage_days: off, gate: off } });
   });
 
   it('кэш 30 минут — и на удачу, и на отказ; после — заново', async () => {
     expect(PULSE_GITHUB_CACHE_MS).toBe(30 * 60_000);
     github({ pulls: async () => json({}, 403) });
     await readPulseGitHub(NOW);
-    expect(ghFetch).toHaveBeenCalledTimes(6);
+    expect(ghFetch).toHaveBeenCalledTimes(7);
     const again = await readPulseGitHub(NOW + 29 * 60_000);
     expect(again.owner_github).toEqual({ code: 'github_http_403' });
-    expect(ghFetch).toHaveBeenCalledTimes(6);
+    expect(ghFetch).toHaveBeenCalledTimes(7);
     await readPulseGitHub(NOW + 30 * 60_000);
-    expect(ghFetch).toHaveBeenCalledTimes(12);
+    expect(ghFetch).toHaveBeenCalledTimes(14);
   });
 
   it('модуль не берёт пишущий токен (запрет)', () => {
     const src = readFileSync(join(process.cwd(), 'lib/agents/pulse/pulse-github.ts'), 'utf-8')
       .split('\n').filter((l) => !l.trim().startsWith('*') && !l.trim().startsWith('//')).join('\n');
     expect(src).not.toMatch(/GITHUB_TOKEN|process\.env\.GITHUB_API_TOKEN/);
+  });
+});
+
+describe('числа петли самоулучшения', () => {
+  const runs = (...conclusions: Array<string | null>) => ({ total_count: 2500, workflow_runs: conclusions.map((conclusion) => ({ conclusion })) });
+
+  it('серия считается от свежего прогона до первого запустившегося', () => {
+    expect(gateStartupStreak(runs('startup_failure', 'startup_failure', 'failure', 'startup_failure'))).toEqual({ streak: 2, read: 4 });
+    expect(gateStartupStreak(runs('success', 'startup_failure'))).toEqual({ streak: 0, read: 2 });
+  });
+
+  it('красный прогон проверки зон — она запустилась: это не серия', () => {
+    expect(gateStartupStreak(runs('failure', 'failure', 'failure'))).toEqual({ streak: 0, read: 3 });
+  });
+
+  it('все прочитанные не запустились — серия равна прочитанному', () => {
+    expect(gateStartupStreak(runs(...Array.from({ length: 30 }, () => 'startup_failure')))).toEqual({ streak: 30, read: 30 });
+  });
+
+  it('прогонов нет вовсе и прогон без исхода — код, а не ноль', () => {
+    expect(codeOf(() => gateStartupStreak(runs()))).toBe('no_runs');
+    expect(codeOf(() => gateStartupStreak(runs(null)))).toBe('github_bad_json');
+    expect(codeOf(() => gateStartupStreak({ message: 'Not Found' }))).toBe('github_bad_json');
+  });
+
+  it('рука, разбор и проверка зон — каждое число само по себе', async () => {
+    github({ gate: async () => json(runs('startup_failure', 'startup_failure', 'startup_failure', 'success')) });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.loop).toEqual({
+      hand_days: { n: 2 }, hand_failed: { n: 1 }, triage_days: { n: 2 }, gate: { streak: 3, read: 4 },
+    });
+  });
+
+  it('отказ прогонов проверки зон гасит только её число; строки «Пульса» целы', async () => {
+    github({ gate: async () => json({ message: 'API rate limit exceeded' }, 403) });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.loop.gate).toEqual({ code: 'github_http_403' });
+    expect(r.loop.hand_days).toEqual({ n: 2 });
+    expect(r.hands).toMatchObject({ value: { primary: 2 } });
+    expect(r.owner_github).toMatchObject({ value: { primary: 2 } });
+  });
+
+  it('успешных запусков нет в истории — у руки и разбора свой код, проверка зон цела', async () => {
+    github({ runsOk: async () => json({ total_count: 0, workflow_runs: [] }) });
+    const r = await fetchPulseGitHub(NOW);
+    expect(r.loop.hand_days).toEqual({ code: 'no_success_in_history' });
+    expect(r.loop.triage_days).toEqual({ code: 'no_success_in_history' });
+    expect(r.loop.hand_failed).toEqual({ n: 1 });
+    expect(r.loop.gate).toEqual({ streak: 0, read: 2 });
   });
 });
