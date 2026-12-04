@@ -73,6 +73,8 @@ describe('продавец в get_tour_details', () => {
     expect(core).toContain('Продавец (исполнитель тура):');
     expect(core).toContain('реквизиты на платформе не записаны');
     expect(core).toMatch(/legal_info->>'inn'/);
+    expect(core).toContain('FULL_BASE_PRICE_LABEL');
+    expect(core).toContain('operatorPaymentClause(platformAcceptsPayments())');
   });
   it('people прокинут от исполнителя до инструмента и описан в схемах', () => {
     // Вторым идёт вопрос человека — явное имя продавца (17.11).

@@ -13,6 +13,7 @@ import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
 import { sellerLegalName, sellerRequisitesLine } from '@/lib/tours/seller-requisites';
+import { FULL_BASE_PRICE_LABEL, operatorPaymentClause, sellerCatalogSuffix, tourListCommercialNote } from '@/lib/tours/agent-commercial-note';
 import { loadActiveTourPromotions, promotionsForAgent } from '@/lib/tours/tour-promotion';
 import { pool } from '@/lib/db-pool';
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
@@ -785,9 +786,9 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       const loc   = r.location_name ? ` — ${untrustedField(r.location_name)}` : '';
       const op    = r.operator_name ? ` | Оп: ${untrustedField(r.operator_name)}` : '';
       // Продавец в списке — только юрлицо, без ИНН (ИНН остаётся в get_tour_details).
-      // Нет companyName — строку не печатаем и не выдумываем «уточняется».
+      // Нет companyName — «на платформе не указан», вывеску и «уточняется» не подставляем.
       const legal = sellerLegalName(r);
-      const seller = legal ? ` | Продавец: ${untrustedField(legal)}` : '';
+      const seller = ` | ${legal ? `Продавец: ${untrustedField(legal)}` : sellerCatalogSuffix(r)}`;
       // Только по сезону (#2244, #2245): у тура без календаря с записанным
       // сезоном «все даты свободны» было бы неправдой — свободны даты сезона.
       const window = r.has_schedule === false
@@ -832,6 +833,7 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
     _tourCatalogCache = {
       text: [
         'РЕАЛЬНЫЕ ТУРЫ НА ПЛАТФОРМЕ (актуальные цены, называй по имени):',
+        tourListCommercialNote(platformAcceptsPayments()),
         OFFER_ORDER_NOTE_AGENT_TURNS,
         ...lines,
         '',
@@ -1890,7 +1892,7 @@ export async function getTourDetails(query: string, opts: { context?: string } =
     const priceLine = priceForAgent(t.base_price, t.price_unit);
     const groupNote = groupPriceNote(t.base_price, t.price_unit, t.max_participants, t.group_size_unlimited)
       ?? groupSizeNote(t.price_unit, t.max_participants, t.group_size_unlimited, t.min_participants);
-    if (priceLine) parts.push(`Цена: ${priceLine}${groupNote ? ` (${groupNote})` : ''}`);
+    if (priceLine) parts.push(`Цена (${FULL_BASE_PRICE_LABEL}, не акционная скидка): ${priceLine}${groupNote ? ` (${groupNote})` : ''}`);
     else parts.push('Цена: не указана — уточняется у оператора, не называй числа.');
     // Длительность и сезон — теми же функциями, что карточка тура (#3487):
     // одно поле — одна строка на карточке и здесь.
@@ -1958,10 +1960,8 @@ export async function getTourDetails(query: string, opts: { context?: string } =
     const requisites = sellerRequisitesLine(t);
     parts.push(`Продавец (исполнитель тура): ${requisites
       ?? `${t.operator_name ? `оператор «${t.operator_name}», ` : ''}реквизиты на платформе не записаны`}. `
-      + (platformAcceptsPayments()
-        ? 'Договор о туре заключается с исполнителем; Ведар — агент, принимает оплату по его поручению. '
-        : 'Договор о туре заключается с исполнителем; Ведар оплату не принимает — платят исполнителю напрямую. ')
-      + 'Итоговую сумму за людей и дату даёт get_tour_availability с параметром people.');
+      + operatorPaymentClause(platformAcceptsPayments())
+      + ' Итоговую сумму за людей и дату даёт get_tour_availability с параметром people.');
     // «К месту ещё N предложений» — только по записанной связи тура с местом.
     if (choice.kind === 'one') {
       const more = await samePlaceOffersLine(choice.tour);
