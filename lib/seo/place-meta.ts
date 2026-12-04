@@ -70,6 +70,13 @@ function nearbyDistance(km: number): string {
 /** Хвост-умолчание, когда ни один фактический не поместился. */
 export const PLACE_TITLE_FALLBACK = ' — место на Камчатке';
 
+/**
+ * Дальше этого «как добраться» в title не ответ: место уже не однодневный
+ * подъезд от Петропавловска (GSC 18.11–01.12: Ука 536 км, Икар 318 км,
+ * Фусса 385 км). Та же точка и округление, что у placeWhere.
+ */
+export const PLACE_TITLE_FAR_KM = 150;
+
 /** Из каких ответов складывается хвост заголовка места. */
 export function placeTitleTopics(f: Pick<PlaceMetaFacts, 'bestSeason' | 'hazardsRecorded' | 'registrationRequired' | 'toursCount'>): string[] {
   // «туры» — первым: этим словом люди ищут место (план продвижения 10.11:
@@ -81,24 +88,58 @@ export function placeTitleTopics(f: Pick<PlaceMetaFacts, 'bestSeason' | 'hazards
   return topics;
 }
 
+/** Первая буква имени в title — с заглавной («вулкан Фусса» → «Вулкан Фусса»). H1 не трогаем. */
+export function placeTitleName(name: string): string {
+  const t = name.replace(/\s+/g, ' ').trim();
+  if (!t) return t;
+  return t.charAt(0).toLocaleUpperCase('ru-RU') + t.slice(1);
+}
+
+function placeKmFromPk(lat: number | null | undefined, lng: number | null | undefined): number | null {
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const raw = distanceKm(PK, { lat, lng });
+  if (!Number.isFinite(raw)) return null;
+  return cityKmRounded(raw);
+}
+
 /**
  * Хвосты — по ПРИОРИТЕТУ, не по длине (в отличие от fitTitle): ответ на
  * запрос важнее слова «место», даже если то длиннее и тоже помещается.
  * Не поместился ни один — имя без хвоста.
+ * Дальше PLACE_TITLE_FAR_KM км «как добраться» из хвоста убираем: подставляем
+ * тип и высоту с карточки, если они есть и не повторяют имя.
  */
 export function placeTitle(f: PlaceMetaFacts, limit: number = TITLE_LIMIT): string {
-  const topics = placeTitleTopics(f);
+  const name = placeTitleName(f.name);
+  const km = placeKmFromPk(f.lat, f.lng);
+  const far = km != null && km >= PLACE_TITLE_FAR_KM;
+  const topics = far
+    ? placeTitleTopics(f).filter((topic) => topic !== 'как добраться')
+    : placeTitleTopics(f);
   const withTours = topics[0] === 'туры';
   const rest = withTours ? topics.slice(1) : topics;
+  const type = f.typeLabel && f.typeLabel !== 'место' ? f.typeLabel : null;
+  const nameHasType = !!(type && startsWithWord(name, type));
+  const altitude = f.altitudeM != null && f.altitudeM > 0 ? Math.round(f.altitudeM) : null;
+  const farTails = far && topics.length === 0
+    ? [
+        ...(!nameHasType && type && altitude != null ? [` — ${type}, ${altitude} м`] : []),
+        ...(!nameHasType && type ? [` — ${type} на Камчатке`] : []),
+        ...(altitude != null ? [`: ${altitude} м`] : []),
+      ]
+    : [];
   const tails = [
-    `: ${topics.join(', ')}`,
-    ...(withTours ? [': туры и как добраться', ': туры'] : []),
-    ...(rest.length > 1 ? [': как добраться и что знать'] : []),
-    ': как добраться',
+    ...(topics.length ? [`: ${topics.join(', ')}`] : []),
+    ...(withTours ? (far ? [': туры'] : [': туры и как добраться', ': туры']) : []),
+    ...(!far && rest.length > 1 ? [': как добраться и что знать'] : []),
+    ...(!far ? [': как добраться'] : []),
+    ...farTails,
+    // Имя уже содержит тип («Озеро Икар», «вулкан Фусса») — без хвоста «место».
+    ...(far && nameHasType ? [''] : []),
     PLACE_TITLE_FALLBACK,
   ];
-  const room = limit - BRAND_SUFFIX.length - f.name.length;
-  return f.name + (tails.find(t => t.length <= room) ?? '');
+  const room = limit - BRAND_SUFFIX.length - name.length;
+  return name + (tails.find(t => t.length <= room) ?? '');
 }
 
 function sentence(s: string): string {
@@ -125,6 +166,27 @@ export function placeWhere(lat: number | null | undefined, lng: number | null | 
 }
 
 /**
+ * Если очерк сам начинается с имени места («Чёртов мост — переход…»), он
+ * ведёт описание: шаблонный тип («река на Камчатке») иначе перебивает смысл
+ * и обрезает очерк. Путевая заметка, которая с имени не начинается
+ * («Я спускался…»), по-прежнему идёт после фактов, а не вперёд.
+ */
+/** Начинается ли строка с этих слов целиком: «Озеро Икар» с «озеро» — да, «Озерки» — нет. */
+function startsWithWord(text: string, prefix: string): boolean {
+  const t = text.toLocaleLowerCase('ru-RU');
+  const p = prefix.toLocaleLowerCase('ru-RU');
+  if (!p || !t.startsWith(p)) return false;
+  return t.length === p.length || !/[\p{L}\p{N}]/u.test(t.charAt(p.length));
+}
+
+export function placeEssenceDefinesName(name: string, essence: string | null | undefined): string {
+  const e = (essence ?? '').replace(/\s+/g, ' ').trim();
+  const n = name.replace(/\s+/g, ' ').trim();
+  if (e.length < 30 || !n) return '';
+  return startsWithWord(e, n) ? e : '';
+}
+
+/**
  * Описание: сначала факты, потом очерк — пока помещается. Режется тем же
  * правилом, что и прежде (по предложению или слову, не посреди слова).
  */
@@ -137,6 +199,19 @@ export function placeDescription(f: PlaceMetaFacts, max: number = META_DESCRIPTI
   // округлением, что абзац «Как добраться» (composeAccessText): «N км по прямой
   // к <стороне> от Петропавловска». Нет координат — нет подписи.
   const where = placeWhere(f.lat, f.lng);
+  const defining = placeEssenceDefinesName(f.name, f.essence);
+  if (defining) {
+    const lead = /[.!?…]$/.test(defining) ? defining : `${defining}.`;
+    const whereClause = where.replace(/^,\s*/, '');
+    const withWhere = where && !lead.includes('от Петропавловска')
+      ? `${lead} ${whereClause.charAt(0).toLocaleUpperCase('ru-RU')}${whereClause.slice(1)}.`
+      : lead;
+    // Расстояние добавляем только если влезает целиком — иначе очерк важнее.
+    const led = metaDescription(withWhere.length <= max ? withWhere : lead, max);
+    // Короче минимума сниппета поисковик перепишет его из страницы — тогда
+    // описание собирается из фактов, как без определяющего очерка.
+    if (led.length >= PLACE_DESCRIPTION_MIN) return led;
+  }
   const facts: string[] = [
     type ? `${f.name} — ${type} на Камчатке${where}.` : `${f.name} — место на Камчатке${where}.`,
   ];
