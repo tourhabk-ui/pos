@@ -472,6 +472,11 @@ export function resetMetarCache(): void {
 }
 
 
+/** Неразрывный пробел перед единицей, чтобы «3020 м» не рвалось в узкой колонке. */
+function boardUnitNbsp(s: string): string {
+  return s.replace(/(\d+(?:[.,]\d+)?)\s+(м\/с|км|м|гПа|°C)(?![A-Za-zА-Яа-я])/g, '$1\u00A0$2');
+}
+
 /** Подписи полосы погоды на табло: только то, что есть в сводке, без влажности. */
 export function metarBoardItems(m: Metar): Array<{ label: string; value: string; wide?: boolean }> {
   const items: Array<{ label: string; value: string; wide?: boolean }> = [];
@@ -499,5 +504,5 @@ export function metarBoardItems(m: Metar): Array<{ label: string; value: string;
   if (m.notMeasured > 0) sky.push('часть значений в сводке не измерена («///»)');
   if (m.unparsed.length > 0) sky.push(`часть сводки не разобрана: ${m.unparsed.join(' ')}`);
   if (sky.length > 0) items.push({ label: 'Облака и явления', value: sky.join('; '), wide: true });
-  return items;
+  return items.map((item) => ({ ...item, value: boardUnitNbsp(item.value) }));
 }

@@ -8,6 +8,8 @@
  * Факты — из открытых источников ниже, своими словами; расписания, цен и
  * времени в пути здесь нет. Разметка Airport повторяет видимый текст.
  */
+import { FLIGHTS_PAGE_TITLE } from '@/lib/seo/flights-meta';
+
 export const FLIGHTS_ABOUT_TITLE = 'Про аэропорт и табло';
 
 export const FLIGHTS_AIRPORT_NAME = 'Аэропорт Елизово (Петропавловск-Камчатский)';
@@ -35,6 +37,24 @@ export function flightsAirportJsonLd(): Record<string, unknown> {
       addressLocality: 'Елизово',
       addressRegion: 'Камчатский край',
       addressCountry: 'RU',
+    },
+  };
+}
+
+/** WebPage со временем снимка табло — dateModified, не выдуманная дата правки текста. */
+export function flightsBoardWebPageJsonLd(fetchedAt: string): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    name: FLIGHTS_PAGE_TITLE,
+    url: 'https://vedarai.ru/flights',
+    dateModified: fetchedAt,
+    about: {
+      '@type': 'Airport',
+      name: FLIGHTS_AIRPORT_NAME,
+      iataCode: FLIGHTS_AIRPORT_IATA,
+      icaoCode: FLIGHTS_AIRPORT_ICAO,
+      url: 'https://pkc.aero/',
     },
   };
 }

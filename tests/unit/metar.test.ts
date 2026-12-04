@@ -11,6 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseMetar, metarTime, weatherWords, windWords, visibilityWords, metarLines, latestMetar, hasObservation,
+  metarBoardItems,
 } from '@/lib/flights/metar';
 
 const NOW = new Date('2026-10-29T02:10:00Z');
@@ -168,5 +169,14 @@ describe('словами', () => {
   it('видимость', () => {
     expect(visibilityWords(6000)).toBe('видимость 6 км');
     expect(visibilityWords(350)).toBe('видимость 350 м');
+  });
+});
+
+describe('подписи полосы погоды', () => {
+  it('в «3020 м» перед единицей неразрывный пробел', () => {
+    const m = parseMetar('METAR UHPP 290130Z 32005MPS 3020 BKN020 M02/M05 Q1012=', NOW)!;
+    const vis = metarBoardItems(m).find((item) => item.label === 'Видимость')!;
+    expect(vis.value).toBe('3020\u00A0м');
+    expect(vis.value).not.toMatch(/3020 м/);
   });
 });

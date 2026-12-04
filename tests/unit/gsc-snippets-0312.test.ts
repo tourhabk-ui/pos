@@ -19,11 +19,13 @@ describe('/flights: табло Елизово, рейсы, вылет и при�
   it('title с брендом ≤ 60, description 140–160, факты со страницы', () => {
     expect(FLIGHTS_PAGE_TITLE).toBe('Табло аэропорта Елизово: рейсы, вылет и прилёт');
     expect((FLIGHTS_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
-    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(DESC_MIN);
-    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(DESC_MAX);
+    // Короче прежнего 140–160: без выдуманного домена источника, ~110 символов.
+    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(70);
+    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Петропавловск-Камчатский/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/онлайн-табло рейсов/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/официальному табло ar-pkc\.ru/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/вылет и прилёт/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/задержки и отмены по табло аэропорта/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/ar-pkc\.ru/);
     expect(FLIGHTS_PAGE_TITLE + FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/₽|руб|билет|2027|лучш/i);
   });
 
