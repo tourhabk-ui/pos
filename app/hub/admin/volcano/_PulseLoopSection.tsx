@@ -4,9 +4,11 @@
  * Блок «Петля самоулучшения» в карточке «Пульса Ведара» (слово владельца 04.12
  * «мне важно чтоб пульс показывал rsi»).
  *
- * Отвечает на один вопрос: улучшает ли Ведар себя сам. Главное число —
- * самоулучшения: правки, которые написала рука, которые влили и которым
- * «Пульс» вынес приговор «лучше». Под ним — пять шагов петли и где она
+ * Отвечает на один вопрос: становится ли Ведар лучше от правок. Главное
+ * число — правки с приговором «лучше»: влитые правки любого автора (сессии,
+ * люди, рука), назвавшие строку «Пульса», по которым замер через восемь суток
+ * показал «лучше» (слово владельца 04.12 «действуй»: считать по всем авторам).
+ * Правки руки названы отдельно. Под числом — пять шагов петли и где она
  * разорвана.
  *
  * «Не прочитано» выглядит иначе, чем «замкнута» и чем ноль (§4.0): отказ
@@ -21,7 +23,7 @@ import { loopHeadline, type LoopSelf, type LoopStepState, type PulseLoop, type P
 export const LOOP_URL = '/api/admin/agents/pulse/loop';
 
 const SUBTITLE =
-  'Улучшает ли Ведар себя сам. Самоулучшение — правка, которую написала рука, которую влили и которой «Пульс» вынес приговор «лучше».';
+  'Становится ли Ведар лучше от правок. В счёт идёт влитая правка любого автора, которая назвала строку «Пульса» и получила приговор; правки руки названы отдельно.';
 
 const STATE_WORDS: Record<LoopStepState, string> = { ok: 'жив', broken: 'разорван', unknown: 'не прочитан' };
 const STATE_CLASS: Record<LoopStepState, string> = {
@@ -59,18 +61,25 @@ function SelfCount({ self }: { self: LoopSelf }) {
   if ('code' in self) {
     return (
       <p className="text-sm text-[var(--warning)]">
-        Самоулучшения не посчитаны: приговор по правкам не прочитан ({self.code}). Это не ноль.
+        Правки не посчитаны: приговор по правкам не прочитан ({self.code}). Это не ноль.
+      </p>
+    );
+  }
+  if (self.claimed === 0) {
+    return (
+      <p className="text-sm text-[var(--text-secondary)]">
+        За {self.window_days} дней ни одна влитая правка не назвала строку «Пульса» — судить не о чем.
       </p>
     );
   }
   return (
     <div>
       <p className="text-[var(--text-primary)]">
-        <span className="text-2xl font-semibold tabular-nums">{self.improved}</span>
-        <span className="text-sm"> — самоулучшений за {self.window_days} дней</span>
+        <span className="text-2xl font-semibold tabular-nums">{self.better}</span>
+        <span className="text-sm"> — правок с приговором «лучше» за {self.window_days} дней, из {self.judged} с вынесенным приговором</span>
       </p>
       <p className="ds-label mt-1">
-        Правок с заявкой: {self.claimed}, из них написала рука: {self.by_hand}
+        Правок с заявкой: {self.claimed} · судить рано: {self.pending} · написала рука: {self.hand.claimed} (лучше: {self.hand.better})
       </p>
     </div>
   );

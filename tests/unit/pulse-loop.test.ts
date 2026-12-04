@@ -246,7 +246,7 @@ describe('чтение петли', () => {
     expect(loop.steps[4].words).toContain('github_http_403');
   });
 
-  it('счёт самоулучшений: PR руки с приговором «лучше» за окно приговора; момент замера — «сейчас»', async () => {
+  it('счёт правок: приговоры у всех авторов и отдельно у руки, за окно приговора; момент замера — «сейчас»', async () => {
     const better = { outcome: 'better', reason: 'down', events: null };
     edits.mockResolvedValue({ state: 'read', measured_at: 'x', tally: {}, edits: [
       { pr: 10, by_hand: true, verdict: better },
@@ -254,12 +254,15 @@ describe('чтение петли', () => {
       { pr: 12, by_hand: false, verdict: better },
     ] });
     const read = await readPulseLoopFull(NOW);
-    expect(read.self).toEqual({ window_days: 60, improved: 1, by_hand: 2, claimed: 3 });
+    expect(read.self).toEqual({
+      window_days: 60, claimed: 3, judged: 2, better: 2, pending: 0,
+      hand: { claimed: 2, judged: 1, better: 1, pending: 0 },
+    });
     expect(read.measured_at).toBe('2026-12-04T21:00:00.000Z');
     expect(read.loop.steps).toHaveLength(5);
   });
 
-  it('приговор по правкам не прочитан — у счёта код, а не ноль самоулучшений', async () => {
+  it('приговор по правкам не прочитан — у счёта код, а не ноль правок', async () => {
     edits.mockResolvedValue({ state: 'failed', code: 'page_full' });
     const read = await readPulseLoopFull(NOW);
     expect(read.self).toEqual({ code: 'page_full' });
