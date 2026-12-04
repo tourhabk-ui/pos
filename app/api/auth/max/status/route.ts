@@ -11,7 +11,6 @@ import { query } from '@/lib/database';
 import { createToken } from '@/lib/auth/jwt';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { getMaxLoginSession, consumeMaxLoginSession } from '@/lib/auth/max-login';
-import { linkMessengerLoginToPartner } from '@/lib/auth/messenger-link';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,10 +32,14 @@ async function findOrCreateMaxUser(
     `SELECT id, email, name, role FROM users WHERE max_user_id = $1 LIMIT 1`,
     [maxUserId],
   );
-  // Кабинет партнёра по MAX из partners (миграция 1386), если id свободен
-  // или его держит пустой дубль-заглушка.
-  const linked = await linkMessengerLoginToPartner('max', maxUserId, existing.rows[0] ?? null);
-  if (linked) return linked;
+  // Вход — только по уже записанному users.max_user_id. Кабинет партнёра по
+  // id из partners (max_owner_user_id / max_chat_id) здесь НЕ ищется: эти
+  // колонки пишет ссылка op_ (lib/partners/channel-link), а её пересылают, так
+  // что открывший её чужой человек не должен получить ни кабинет, ни новый
+  // партнёрский аккаунт (CHAT_MINIAPPS_PLAN §6.2 п. 5; прежний путь —
+  // lib/auth/messenger-link, миграция 1386, снят). Вход в кабинет карточке без
+  // аккаунта и привязку MAX к аккаунту делает администратор кнопкой
+  // «Вход через MAX / Telegram» (lib/partners/messenger-login) — явным шагом.
   if (existing.rows[0]) return existing.rows[0];
 
   const email = `max_${maxUserId}@max.local`;
