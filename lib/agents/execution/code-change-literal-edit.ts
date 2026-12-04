@@ -3,35 +3,40 @@
  * закрыт целиком. Понятие identity-правки для кода снято.
  *
  * Для файла кода (по расширению .ts/.tsx/.js/.jsx и любой путь, который не
- * .md/.txt/.css и не .mdx): если новое содержимое побайтно равно старому — это
- * не правка (ok; исполнитель не создаёт ветку, коммит и PR). Любое отличие
- * хотя бы в один байт (пробел, BOM, CRLF, кавычки) — отказ
- * «правка кода агентом запрещена, только человек».
+ * .md/.txt и не .mdx и не стиль) и для стилей (.css/.scss/.sass/.less/.pcss):
+ * если новое содержимое побайтно равно старому — это не правка (ok; исполнитель
+ * не создаёт ветку, коммит и PR). Любое отличие хотя бы в один байт — отказ
+ * («правка кода агентом запрещена, только человек» или
+ * «правка стилей агентом запрещена, только человек»).
  *
  * structuralDiff и сравнение AST удалены: они были нужны только для мягкой
  * identity и давали ложные проходы (тег-шаблоны raw vs cooked, пробельный
  * JsxText с NBSP/U+FEFF/<pre>).
  *
- * Новые файлы кода — отказ. Существующие .md/.txt/.css — прежний судья
- * содержимого (не расширяется в этом PR; остаточные риски этого судьи —
- * с main, отдельный будущий PR). .mdx — отказ. judgeEditableBase и слой
- * круга 4 сохранены: их зовёт исполнитель (база) и судья не-кода / новых файлов.
+ * Новые файлы кода и стилей — отказ. Существующие .md/.txt — судья содержимого
+ * (PR-4d: entity-javascript:, MDX import/export только в нижнем регистре;
+ * файлы инструкций агента на любой глубине). .mdx — отказ.
+ * judgeEditableBase и слой круга 4 сохранены: их зовёт исполнитель (база)
+ * и судья не-кода / новых файлов.
  */
 import type * as TS from 'typescript';
 import {
   MAX_GUARD_CHARS,
+  STYLE_EDIT_FORBIDDEN,
+  STYLE_FILE,
   containsServerDirective,
   forbiddenImportReason,
   judgeAgentContent,
   loadTypescript,
   type CodeChangeContentVerdict,
 } from './code-change-content';
+import { isAgentInstructionPath } from './code-change-paths';
 
 const MAX_NODES = 400_000;
 const MAX_DEPTH = 600;
 
 const TS_FILE = /\.tsx?$/i;
-const NON_CODE = /\.(?:md|txt|css)$/i;
+const NON_CODE = /\.(?:md|txt)$/i;
 
 type Verdict = CodeChangeContentVerdict;
 const no = (reason: string): Verdict => ({ ok: false, reason });
@@ -168,15 +173,17 @@ export function judgeEditableBase(path: string, base: unknown): Verdict {
 
 // ── Точки входа ───────────────────────────────────────────────────────────────
 
-/** Новый файл по расширению: код — отказ целиком; .md/.txt/.css — можно; .mdx и прочее — отказ. */
+/** Новый файл по расширению: код и стили — отказ; .md/.txt — можно; .mdx и прочее — отказ. */
 export function judgeNewFilePath(path: string): Verdict {
   if (typeof path !== 'string' || path === '') return no('новый файл: пустой путь');
+  if (isAgentInstructionPath(path)) return no('новый файл: файл инструкций агента закрыт на любой глубине');
+  if (STYLE_FILE.test(path)) return no(STYLE_EDIT_FORBIDDEN);
   if (/\.mdx$/i.test(path)) return no('новый файл: .mdx закрыт — в MDX исполняются import/export и {выражения}, проверить без компилятора MDX нельзя');
-  if (!NON_CODE.test(path)) return no('новый файл: агент не создаёт файлы кода (.ts/.tsx/.js/.jsx/.mjs/.cjs и прочее) — только .md, .txt, .css');
+  if (!NON_CODE.test(path)) return no('новый файл: агент не создаёт файлы кода (.ts/.tsx/.js/.jsx/.mjs/.cjs и прочее) — только .md и .txt');
   return { ok: true };
 }
 
-/** Новый файл: расширение, затем прежний судья содержимого (.md/.txt/.css). */
+/** Новый файл: расширение, затем судья содержимого (.md/.txt). Стили — отказ. */
 export function judgeNewFile(path: string, content: unknown): Verdict {
   const byPath = judgeNewFilePath(path);
   if (!byPath.ok) return byPath;
@@ -188,11 +195,13 @@ export function judgeNewFile(path: string, content: unknown): Verdict {
 /**
  * Единая точка для исполнителя. `base` — текст файла в базовой ветке (null — файла нет:
  * это новый файл). Для кода: побайтное равенство — не правка; любое отличие — отказ
- * «правка кода агентом запрещена». Для .md/.txt/.css — прежний судья, путь не расширяется.
+ * «правка кода агентом запрещена». Для стилей — «правка стилей агентом запрещена, только человек».
+ * Для .md/.txt — судья содержимого; файлы инструкций агента — отказ на любой глубине.
  */
 export function judgeAgentEdit(input: { path: string; base: string | null; next: string }): Verdict {
   try {
     const { path, base, next } = input;
+    if (typeof path === 'string' && isAgentInstructionPath(path)) return no('файл инструкций агента закрыт на любой глубине');
     if (base === null) return judgeNewFile(path, next);
     if (typeof path !== 'string' || path === '') return no('пустой путь');
     if (/\.mdx$/i.test(path)) return no('.mdx закрыт: в MDX исполняются import/export и {выражения}');
@@ -200,6 +209,7 @@ export function judgeAgentEdit(input: { path: string; base: string | null; next:
     if (typeof next !== 'string') return no('новое содержимое не строка');
     if (typeof base !== 'string' || base === '') return no('исходник из базовой ветки не получен — правка невозможна, отказ');
     if (base === next) return { ok: true };
+    if (STYLE_FILE.test(path)) return no(STYLE_EDIT_FORBIDDEN);
     const ban = agentCodeEditForbidden();
     if (ban) return no(ban);
     return { ok: true };

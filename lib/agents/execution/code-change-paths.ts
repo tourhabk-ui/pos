@@ -66,6 +66,11 @@ export const AGENT_FORBIDDEN_PATHS: readonly string[] = Object.freeze([
   '.claude/**',
   'CLAUDE.md',
   'AGENTS.md',
+  'AGENT.md',
+  'SKILL.md',
+  'GEMINI.md',
+  '.cursorrules',
+  '.windsurfrules',
   'SECURITY.md',
   // Деньги: приём, комиссия и удержание, возврат; вебхуки оплаты; деньги вне
   // lib/payments (финансы админа, отмена брони, оплата места, реестр эко-сбора).
@@ -404,6 +409,23 @@ function acronymHit(nfkc: string): string | undefined {
 /** Файлы серверных действий и маршрутов по имени. */
 const SERVER_FILE = /(^|[-_.])(actions?|route|middleware|instrumentation)(\.|$)/i;
 
+/** Имена файлов инструкций агентам: отказ на любой глубине, без учёта регистра. */
+export const AGENT_INSTRUCTION_BASENAMES: ReadonlySet<string> = new Set([
+  'claude.md',
+  'agents.md',
+  'agent.md',
+  'skill.md',
+  'gemini.md',
+  '.cursorrules',
+  '.windsurfrules',
+]);
+
+export function isAgentInstructionPath(path: string): boolean {
+  if (typeof path !== 'string' || path === '') return false;
+  const base = path.trim().normalize('NFKC').split('/').filter(Boolean).pop() ?? '';
+  return AGENT_INSTRUCTION_BASENAMES.has(base.toLowerCase());
+}
+
 /** Причина отказа для ОДНОГО варианта пути или null. */
 function refusalFor(folded: string): string | null {
   for (const sub of LEGACY_SUBSTRINGS) {
@@ -412,6 +434,7 @@ function refusalFor(folded: string): string | null {
   const parts = folded.split('/');
   if (parts.some((s) => s.startsWith('.env'))) return 'файл окружения (.env*)';
   const base = parts[parts.length - 1] ?? '';
+  if (AGENT_INSTRUCTION_BASENAMES.has(base)) return `файл инструкций агента «${base}» закрыт на любой глубине`;
   if (SECRET_NAME.test(base)) return 'имя файла похоже на секрет или ключ';
   if (CONFIG_BASENAME.test(base)) return 'конфиг сборки, окружения или Edge-гвард (по имени)';
   if (SERVER_FILE.test(base)) return 'серверный файл по имени (route, actions, middleware, instrumentation)';

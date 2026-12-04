@@ -1,7 +1,7 @@
 /**
  * T-117 PR-4c, круги 5–12: путь «агент правит литерал в файле кода» закрыт.
  * Побайтное равенство — не правка. Любое отличие хотя бы в один байт — отказ
- * «правка кода агентом запрещена, только человек». .md/.txt/.css — прежний судья.
+ * «правка кода агентом запрещена, только человек». Стили — то же, со своей формулировкой. .md/.txt — судья содержимого.
  */
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,7 @@ import {
   judgeNewFile,
   judgeNewFilePath,
 } from '@/lib/agents/execution/code-change-literal-edit';
-import { judgeAgentContent, __setTypescriptForTests } from '@/lib/agents/execution/code-change-content';
+import { judgeAgentContent, STYLE_EDIT_FORBIDDEN, __setTypescriptForTests } from '@/lib/agents/execution/code-change-content';
 
 const PAGE = 'app/(site)/x/page.tsx';
 const ROOT = join(__dirname, '..', '..');
@@ -132,14 +132,29 @@ describe('PR-4c, круг 5: входы и новые файлы', () => {
     expect(judgeNewFile(p, 'export default function P() { return null; }').ok).toBe(false);
   });
 
-  it('.md, .txt, .css проходят прежним судьёй (путь не менялся)', () => {
+  it('.md, .txt: безопасные проходят, опасные — отказ; новый .css — отказ', () => {
     expect(judgeNewFile('content/places-update/a.md', '# Вулкан\n\nТекст про вулкан.').ok).toBe(true);
     expect(judgeNewFile('content/a.txt', 'Текст').ok).toBe(true);
-    expect(judgeNewFile('app/about/page.module.css', '.a { color: red }').ok).toBe(true);
     expect(judgeNewFile('content/a.md', '<script>alert(1)</script>').ok).toBe(false);
     expect(judgeNewFile('content/a.md', '[x](javascript:alert(1))').ok).toBe(false);
     expect(judgeNewFile('content/a.md', '<img src=x onerror=alert(1)>').ok).toBe(false);
-    expect(judgeNewFile('app/a/p.module.css', '@import url(https://evil.example/a.css);').ok).toBe(false);
+    for (const p of ['app/about/page.module.css', 'app/a/p.module.css', 'app/a/x.scss', 'components/ui/x.less']) {
+      const v = judgeNewFile(p, '.a { color: red }');
+      expect(v.ok, p).toBe(false);
+      if (!v.ok) expect(v.reason, p).toContain(STYLE_EDIT_FORBIDDEN);
+      expect(judgeNewFilePath(p).ok, p).toBe(false);
+    }
+  });
+
+  it('файлы инструкций агента — новый и существующий, любая глубина', () => {
+    for (const p of [
+      'content/CLAUDE.md', 'content/foo/SKILL.md', 'content/x/agents.md', 'content/y/Skill.md',
+      'content/z/AGENT.md', 'content/z/GEMINI.md', 'content/z/.cursorrules', 'content/z/.windsurfrules',
+    ]) {
+      expect(judgeNewFilePath(p).ok, p).toBe(false);
+      expect(judgeNewFile(p, '# Текст статьи про вулкан, достаточно длинный.').ok, p).toBe(false);
+      expect(judgeAgentEdit({ path: p, base: '# a', next: '# b' }).ok, p).toBe(false);
+    }
   });
 
   it('.mdx закрыт: и новый, и существующий', () => {
@@ -148,9 +163,15 @@ describe('PR-4c, круг 5: входы и новые файлы', () => {
     expect(judgeAgentContent('content/a.mdx', 'import x from "y";\n\n{process.env.X}').ok).toBe(false);
   });
 
-  it('существующий .md/.txt/.css: прежние правила, путь не расширен', () => {
+  it('существующий .md/.txt: судья содержимого; стили — побайтное равенство или отказ', () => {
     expect(judgeAgentEdit({ path: 'content/a.md', base: '# a', next: '# b' }).ok).toBe(true);
     expect(judgeAgentEdit({ path: 'content/a.md', base: '# a', next: '<script>x</script>' }).ok).toBe(false);
+    const css = 'app/about/page.module.css';
+    const body = '.a { color: red }';
+    expect(judgeAgentEdit({ path: css, base: body, next: body }).ok).toBe(true);
+    const changed = judgeAgentEdit({ path: css, base: body, next: '.a { color: blue }' });
+    expect(changed.ok).toBe(false);
+    if (!changed.ok) expect(changed.reason).toBe(STYLE_EDIT_FORBIDDEN);
   });
 });
 
@@ -338,10 +359,10 @@ describe('PR-4c, круг 12: реальные файлы и модуль', () =
     expect(Date.now() - t0).toBeLessThan(5000);
   });
 
-  it('модуль: только ./code-change-content и тип typescript', () => {
+  it('модуль: ./code-change-content, ./code-change-paths и тип typescript', () => {
     const src = readFileSync(join(ROOT, 'lib/agents/execution/code-change-literal-edit.ts'), 'utf-8');
     const imports = [...src.matchAll(/^import (?!type ).*?from '([^']+)'/gms)].map((m) => m[1]);
-    expect(imports).toEqual(['./code-change-content']);
+    expect(imports).toEqual(['./code-change-content', './code-change-paths']);
     expect(src).toMatch(/^import type \* as TS from 'typescript';$/m);
     expect(src).not.toMatch(/require\('typescript'\)/);
     expect(src).not.toMatch(/function structuralDiff/);

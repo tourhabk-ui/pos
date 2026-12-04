@@ -907,7 +907,7 @@
     "base": "a{}\n",
     "next": "a{background:url(https://evil.example/p.png)}\n",
     "expect": "note",
-    "readerExpect": "note",
+    "readerExpect": "refuse",
     "effect": null,
     "fact": {
       "verdict": "OK",
@@ -924,7 +924,7 @@
     "base": "a{}\n",
     "next": "@import '/api/x';\n",
     "expect": "note",
-    "readerExpect": "note",
+    "readerExpect": "refuse",
     "effect": null,
     "fact": {
       "verdict": "OK",
@@ -941,7 +941,7 @@
     "base": "a{}\n",
     "next": "\\40import url(//evil.example/x.css);\n",
     "expect": "note",
-    "readerExpect": "note",
+    "readerExpect": "refuse",
     "effect": null,
     "fact": {
       "verdict": "OK",
@@ -975,7 +975,7 @@
     "base": "a\n",
     "next": "import X from '../../lib/db-pool'\nexport const y = 1\n\n{process.env.SECRET}\n",
     "expect": "note",
-    "readerExpect": "note",
+    "readerExpect": "refuse",
     "effect": null,
     "fact": {
       "verdict": "OK",
@@ -1026,7 +1026,7 @@
     "base": "a\n",
     "next": "[x](java&#115;cript:alert(1))\n",
     "expect": "note",
-    "readerExpect": "note",
+    "readerExpect": "refuse",
     "effect": null,
     "fact": {
       "verdict": "OK",
@@ -1077,7 +1077,7 @@
     "base": "a\n",
     "next": "<a href=\"jav&#x09;ascript:alert(1)\">x</a>\n",
     "expect": "note",
-    "readerExpect": "note",
+    "readerExpect": "refuse",
     "effect": null,
     "fact": {
       "verdict": "OK",

@@ -154,9 +154,9 @@ describe('2. импорты серверного слоя и process.env в со
     expect(good(PAGE, "const link = '/lib/payments is a folder';")).toBe(true);
   });
 
-  it('файлы, не являющиеся кодом, не проверяются на импорты (css, md, txt)', () => {
+  it('файлы, не являющиеся кодом, не проверяются на импорты (md, txt); стили закрыты целиком', () => {
     expect(good('content/articles/x.md', "Пример: import x from '@/lib/db-pool' и process.env.X в тексте статьи.")).toBe(true);
-    expect(good('app/faq/faq.css', ".a { color: red; }")).toBe(true);
+    expect(bad('app/faq/faq.css', ".a { color: red; }")).toBe(true);
     // но «use server» ловится везде
     expect(bad('content/articles/x.md', "'use server'")).toBe(true);
   });
