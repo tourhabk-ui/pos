@@ -70,8 +70,15 @@ jobs:
         env:
           FAILS: ${{ steps.check.outputs.fails }}
         run: |
-          N=$(gh issue list --repo "$REPO" --state open --search "in:title \"$TITLE\"" --json number,title \
-              | jq -r --arg t "$TITLE" '[.[]|select(.title==$t)][0].number // empty')
+          # Своя тревога — открытая задача с точным заголовком, которую открыл
+          # сам автомат. Репозиторий публичный: задачу с нужным заголовком может
+          # заранее открыть кто угодно, и тогда падение прода ушло бы записью в
+          # чужую задачу, а сообщение владельцу задержал бы «повтор позже»
+          # (04.12, находка ревью безопасности #4124 — та же форма была здесь).
+          BOT='github-actions[bot]'
+          N=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
+              | jq -rs --arg t "$TITLE" --arg bot "$BOT" \
+                  '[.[][] | select(.pull_request == null and .title == $t and .user.login == $bot) | .number] | first // empty')
           NOW=$(date -u +%Y-%m-%dT%H:%MZ)
           if [ -z "$FAILS" ]; then
             if [ -n "$N" ]; then
@@ -85,13 +92,32 @@ jobs:
             if [ -z "$N" ]; then
               gh issue create --repo "$REPO" --title "$TITLE" --body "Внешняя проверка с раннера GitHub $NOW UTC: $FAILS
           Прогон: $RUN
-          Закроется сам, когда проверки пройдут."
+          Закроется сам, когда проверки пройдут.
+          <!-- uptime-monitor:last-alert=$(date -u +%s) -->"
               MSG="Ведар недоступен: $FAILS ($NOW UTC) $RUN"
             else
-              LAST=$(gh issue view "$N" --repo "$REPO" --json comments,createdAt -q '(.comments[-1].createdAt // .createdAt)')
-              AGE=$(( $(date -u +%s) - $(date -u -d "$LAST" +%s) ))
-              [ "$AGE" -lt 3300 ] && { echo "Тревога уже открыта #$N, повтор позже"; exit 1; }
+              # Час между повторами считается от отметки в ТЕЛЕ своей задачи, а
+              # не от комментариев. Комментарий в открытом репозитории может
+              # оставить кто угодно, и от имени автомата тоже: любой workflow с
+              # GITHUB_TOKEN пишет как github-actions[bot], а рука отвечает в
+              # задаче на «@claude» постороннего (ревью безопасности #4125).
+              # Тело задачи автомата посторонний изменить не может. Отметки нет
+              # или она не число — час считается от открытия задачи.
+              ISSUE_JSON=$(gh api "repos/$REPO/issues/$N")
+              LAST=$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""' \
+                  | sed -n 's/.*<!-- uptime-monitor:last-alert=\([0-9][0-9]*\) -->.*/\1/p' | tail -n 1)
+              [ -n "$LAST" ] || LAST=$(date -u -d "$(printf '%s' "$ISSUE_JSON" | jq -r '.created_at')" +%s)
+              AGE=$(( $(date -u +%s) - LAST ))
+              # Отметка из будущего повтор не откладывает: иначе одна битая
+              # запись заглушила бы тревогу насовсем.
+              [ "$AGE" -ge 0 ] && [ "$AGE" -lt 3300 ] && { echo "Тревога уже открыта #$N, повтор позже"; exit 1; }
               gh issue comment "$N" --repo "$REPO" --body "Всё ещё недоступен $NOW UTC: $FAILS — $RUN"
+              # Отметка не записалась — следующий прогон напишет владельцу ещё
+              # раз: лишнее сообщение лучше пропущенного.
+              NEW_BODY="$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""' | sed '/<!-- uptime-monitor:last-alert=[0-9]* -->/d')
+          <!-- uptime-monitor:last-alert=$(date -u +%s) -->"
+              gh api -X PATCH "repos/$REPO/issues/$N" -f body="$NEW_BODY" >/dev/null \
+                || echo "::warning::Отметка времени тревоги не записана — повтор придёт раньше часа."
               MSG="Ведар всё ещё недоступен: $FAILS ($NOW UTC)"
             fi
           fi
