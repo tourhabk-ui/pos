@@ -190,7 +190,8 @@ describe('разбор URL и границы чужого кода', () => {
     // Сторож на случай, если правка «только раннер» расползётся. Живые файлы
     // судьи, эндпоинта очереди и cron-evo в этот PR не входят — но константы
     // расписания и роль судьи должны остаться теми же, что на origin/main.
-    expect(CRON_EVO).toMatch(/cron:\s*'13 17,20,23 \* \* \*'/);
+    // Расписание с 04.12 — раз в сутки (слово владельца, перепись автоматов).
+    expect(CRON_EVO).toMatch(/cron:\s*'13 17 \* \* \*'/);
     expect(JUDGE).toMatch(/reportTitle/);
     expect(REPORT_API).toMatch(/selectReportable/);
     expect(REPORT_API).toMatch(/github_issue_url IS NULL/);
