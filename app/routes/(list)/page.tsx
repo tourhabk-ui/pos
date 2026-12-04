@@ -13,7 +13,7 @@ import { queryCatalogForPage, type CatalogFilters, type CatalogResult } from '@/
 import { findToursForQueryCounted } from '@/lib/search/tour-query-match';
 import { ToursForQuery, type ToursForQueryState } from '@/components/search/ToursForQuery';
 import { defaultOgImages } from '@/lib/seo/og-image';
-import { catalogCanonical, parsePage } from '@/lib/seo/catalog-paging';
+import { parsePage, routesListIndexing } from '@/lib/seo/catalog-paging';
 import { clampPage } from '@/lib/routes/catalog-return';
 import { withCardExcerpts } from '@/lib/routes/card-excerpt';
 import { listActiveParks, type ParkLite } from '@/lib/parks/list';
@@ -73,24 +73,27 @@ function first(v: string | string[] | undefined): string {
 }
 
 /**
- * Страница каталога N — своя страница со своим canonical и заголовком
- * (аудит 01.10): с canonical на первую поисковик выбрасывал вторую и
- * дальше как дубль, а вместе с ними ссылки на их карточки. Вкладка мест
- * (`?kind=place`) — дубль раздела /places, canonical туда.
+ * Голый /routes индексируется. Фильтры, вкладка мест и ?page= — noindex,follow
+ * и canonical на раздел (lib/seo/catalog-paging, routesListIndexing). Фильтры
+ * и пагинация на странице работают как раньше, видимый текст не менялся.
  */
 export async function generateMetadata({ searchParams }: PageProps): Promise<Metadata> {
   const sp = await searchParams;
-  const page = parsePage(first(sp.page));
+  const pageParam = first(sp.page);
+  const page = parsePage(pageParam);
   const isPlaces = first(sp.kind) === 'place';
   const hasFilters = ['q', 'activity_type', 'location_type', 'difficulty', 'price', 'radius', 'sort'].some(k => first(sp[k]) !== '');
-  const canonical = catalogCanonical(SITE, isPlaces ? '/places' : '/routes', page, hasFilters);
-  if (page <= 1 || hasFilters) return { ...BASE_METADATA, alternates: { canonical } };
-  const title = `Маршруты по Камчатке — страница ${page}`;
+  const { canonical, robots } = routesListIndexing(SITE, {
+    page,
+    hasPageParam: pageParam !== '',
+    hasFilters,
+    isPlacesTab: isPlaces,
+  });
   return {
     ...BASE_METADATA,
-    title,
     alternates: { canonical },
-    openGraph: { ...BASE_METADATA.openGraph, images: defaultOgImages(), title, url: canonical },
+    robots,
+    openGraph: { ...BASE_METADATA.openGraph, images: defaultOgImages(), url: canonical },
   };
 }
 
