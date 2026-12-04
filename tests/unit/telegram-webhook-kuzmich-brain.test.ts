@@ -101,6 +101,7 @@ const ADMIN = 777;
 let nextUpdateId = 9001;
 
 import { ROUTE_SAFETY_LINE } from '@/lib/kuzmich/route-safety';
+import { resetMessengerChatGuardForTests, takeMessengerSlot, MESSENGER_PER_MINUTE, MESSENGER_MINUTE_LIMIT_TEXT } from '@/lib/kuzmich/messenger-chat-guard';
 
 function post(text: string, opts: { chat?: number; type?: string; from?: number; updateId?: number } = {}): Promise<Response> {
   const chat = opts.chat ?? TOURIST;
@@ -146,6 +147,8 @@ function withoutTurnMark(text: string): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Все тесты файла пишут из одного чата: предел чата (PT-7) у каждого свой.
+  resetMessengerChatGuardForTests();
   m.history = [];
   m.linkedUser = null;
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -1193,5 +1196,28 @@ describe('повтор и подбор после перезапуска (#3433)
     const line = logged.find((l) => l.includes('[chat/inbound-seen]'));
     expect(line).toMatch(/ECONNREFUSED/);
     expect(line).not.toContain('вулкан');
+  });
+});
+
+describe('/tip — прямой вызов модели тоже под пределом чата (PT-7)', () => {
+  it('в пределах — совет от модели', async () => {
+    m.direct.mockResolvedValue('Возьмите тёплую шапку.');
+    await post('/tip');
+    expect(m.direct).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(['Возьмите тёплую шапку.']);
+  });
+
+  it('над пределом чата — отказ с 112 и SOS, модель не зовётся', async () => {
+    for (let i = 0; i < MESSENGER_PER_MINUTE; i++) takeMessengerSlot('tg', TOURIST, 'привет');
+    await post('/tip');
+    expect(m.direct).not.toHaveBeenCalled();
+    expect(sent()).toEqual([MESSENGER_MINUTE_LIMIT_TEXT]);
+    expect(sent()[0]).toContain('vedarai.ru/sos');
+  });
+
+  it('/tip делит предел с обычными сообщениями того же чата: серия /tip упирается в тот же счёт', async () => {
+    m.direct.mockResolvedValue('Совет.');
+    for (let i = 0; i < MESSENGER_PER_MINUTE + 2; i++) await post('/tip');
+    expect(m.direct).toHaveBeenCalledTimes(MESSENGER_PER_MINUTE);
   });
 });

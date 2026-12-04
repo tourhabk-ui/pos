@@ -142,4 +142,21 @@ describe('POST /api/stay/calendar/bulk', () => {
     expect(inverted.status).toBe(400);
     expect(poolQueryMock).not.toHaveBeenCalled();
   });
+
+  it('дня, которого нет в календаре, — 400 русскими словами, база не спрашивается: раньше она отвечала сбоем 500', async () => {
+    for (const [startDate, endDate, word] of [
+      ['2099-02-30', '2099-03-05', 'Дата начала'],
+      ['2099-04-01', '2099-04-31', 'Дата конца'],
+    ] as const) {
+      const res = await postBulk(jsonReq({ accommodationId: ACC_ID, startDate, endDate, priceOverride: 1 }));
+      expect(res.status, startDate).toBe(400);
+      const body = await res.json() as { error: string };
+      expect(body.error).toBe(`${word}: такого дня нет в календаре`);
+    }
+    const inverted = await postBulk(jsonReq({
+      accommodationId: ACC_ID, startDate: '2099-08-31', endDate: '2099-08-01', priceOverride: 1,
+    }));
+    expect((await inverted.json() as { error: string }).error).toBe('Дата конца раньше даты начала');
+    expect(poolQueryMock).not.toHaveBeenCalled();
+  });
 });

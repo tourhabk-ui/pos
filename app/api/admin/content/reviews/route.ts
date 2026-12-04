@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
     } else if (status === 'unverified') {
       conditions.push(`r.is_verified = false`);
     } else if (status === 'pending') {
-      // Отзывы о местах без завершённой брони: скрыты, ждут одобрения (1536).
+      // Отзывы о местах без завершённой брони: скрыты, ждут одобрения (1540).
       conditions.push(`COALESCE((to_jsonb(r)->>'is_hidden')::boolean, FALSE) = TRUE`);
     }
 
@@ -128,7 +128,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (action === 'verify') {
-      // verify снимает и «ждёт модератора» (is_hidden, миграция 1536).
+      // verify снимает и «ждёт модератора» (is_hidden, миграция 1540).
       await query('UPDATE reviews SET is_verified = true, is_hidden = false, updated_at = NOW() WHERE id = $1', [id]);
       // Фото-бонус лояльности — только после одобрения модератором
       // (внутри проверяется наличие фото и дедуп). Fire-and-forget.

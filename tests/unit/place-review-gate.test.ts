@@ -81,7 +81,7 @@ describe('места чтения и записи', () => {
   });
 
   it('миграция только добавляет колонки: ничего не удаляет и не скрывает', () => {
-    const m = read('migrations/1536_place_reviews_moderation.sql')
+    const m = read('migrations/1540_place_reviews_moderation.sql')
       .split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
     expect(m).toMatch(/is_hidden BOOLEAN NOT NULL DEFAULT FALSE/);
     expect(m).not.toMatch(/\b(DELETE|TRUNCATE|DROP|UPDATE)\b/i);

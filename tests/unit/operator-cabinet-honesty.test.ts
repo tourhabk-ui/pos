@@ -28,9 +28,11 @@ describe('п.10: администратору партнёрская запис�
   function dbFor(role: string) {
     queryMock.mockImplementation((raw: unknown) => {
       const sql = String(raw);
+      // Вставка общего создателя (ensurePartnerForRole) сама содержит
+      // «FROM partners» в условии NOT EXISTS — поэтому она судится первой.
+      if (sql.includes('INSERT INTO partners')) return Promise.resolve({ rows: [{ id: 'new-partner' }] });
       if (sql.includes('FROM partners')) return Promise.resolve({ rows: [] });
       if (sql.includes('FROM users')) return Promise.resolve({ rows: [{ name: 'X', email: 'x@x.ru', role }] });
-      if (sql.includes('INSERT INTO partners')) return Promise.resolve({ rows: [{ id: 'new-partner' }] });
       throw new Error('unexpected SQL: ' + sql);
     });
   }
@@ -39,6 +41,12 @@ describe('п.10: администратору партнёрская запис�
   it('admin без записи — null и никакого INSERT', async () => {
     dbFor('admin');
     expect(await getOperatorPartnerId('admin-1')).toBeNull();
+    expect(inserted()).toBe(false);
+  });
+
+  it('роль в базе уже не оператор (токен старый) — null и никакого INSERT (#3961, п. 4)', async () => {
+    dbFor('tourist');
+    expect(await getOperatorPartnerId('tourist-1')).toBeNull();
     expect(inserted()).toBe(false);
   });
 

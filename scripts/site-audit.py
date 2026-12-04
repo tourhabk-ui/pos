@@ -1109,9 +1109,29 @@ _LH_SRCSET = re.compile(r'(?<![\w-])srcset="([^"]+)"')
 
 
 def _lh_lcp_item(node: dict | None, audits: dict, page: str) -> dict | None:
-    """Запрос картинки LCP в `network-requests`: по адресу из разметки узла
-    (src или кандидат srcset — браузер мог взять не src). Узел не картинка
-    или запроса с таким адресом нет — None."""
+    """Запрос картинки LCP в `network-requests`. Не нашёлся — None.
+
+    Адрес берётся по порядку:
+    1. `prioritize-lcp-image` → `debugData.initiatorPath[0].url`: Lighthouse
+       сам называет запрос картинки LCP полным адресом.
+    2. Разметка узла: src, затем кандидаты srcset (браузер мог взять не src).
+       Lighthouse режет значения атрибутов длиннее 75 знаков до 74 и «…»
+       (прогон 21, 01.12: адрес фото тура в каталоге — 87 знаков, и строка о
+       запросе не нашлась). Обрезанное значение сверяется по началу адреса, и
+       только если такое начало у одного запроса: у двух — не угадываем.
+    """
+    raw = (((audits.get('network-requests') or {}).get('details') or {}).get('items')) or []
+    reqs = [r for r in raw if isinstance(r, dict) and isinstance(r.get('url'), str)]
+
+    def by_url(u: str) -> dict | None:
+        return next((r for r in reqs if r['url'].split('#')[0] == u), None)
+
+    dbg = ((audits.get('prioritize-lcp-image') or {}).get('details') or {}).get('debugData')
+    path = dbg.get('initiatorPath') if isinstance(dbg, dict) else None
+    if isinstance(path, list) and path and isinstance(path[0], dict) and isinstance(path[0].get('url'), str):
+        hit = by_url(path[0]['url'].split('#')[0])
+        if hit is not None:
+            return hit
     if not isinstance(node, dict):
         return None
     snippet = html.unescape(str(node.get('snippet') or ''))
@@ -1122,11 +1142,17 @@ def _lh_lcp_item(node: dict | None, audits: dict, page: str) -> dict | None:
     m = _LH_SRCSET.search(snippet)
     if m:
         wanted.extend(part.strip().split(' ')[0] for part in m.group(1).split(',') if part.strip())
-    if not wanted:
-        return None
-    absolute = {urllib.parse.urljoin(page, w).split('#')[0] for w in wanted}
-    reqs = (((audits.get('network-requests') or {}).get('details') or {}).get('items')) or []
-    return next((r for r in reqs if isinstance(r, dict) and str(r.get('url', '')).split('#')[0] in absolute), None)
+    for w in wanted:
+        if w.endswith('\u2026'):
+            prefix = urllib.parse.urljoin(page, w[:-1])
+            hits = [r for r in reqs if r['url'].startswith(prefix)]
+            if len(hits) == 1:
+                return hits[0]
+            continue
+        hit = by_url(urllib.parse.urljoin(page, w).split('#')[0])
+        if hit is not None:
+            return hit
+    return None
 
 
 def _num(v) -> float | None:

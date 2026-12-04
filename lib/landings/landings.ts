@@ -64,7 +64,9 @@ const TOUR_SPECS: Record<string, LandingTourSpec> = {
   // Вторая партия (21.11): отбор по словам в названии и месте тура.
   'chto-privezti-s-kamchatki': { kind: 'text', pattern: /(гастроном|рыбалк|рыболов|икр)/i },
   'kamchatskaya-kukhnya-gde-poest': { kind: 'text', pattern: /(гастроном|кухн|рыбалк|рыболов)/i },
-  'gornolyzhnye-bazy-kamchatki': { kind: 'text', pattern: /(горнолыж|лыж|сноуборд|фрирайд|зимн)/i },
+  // Только признаки катания в названии или месте тура. Общее «зимн» ловило
+  // зимнюю рыбалку и «зимний маршрут». «лыж» — с границы слова.
+  'gornolyzhnye-bazy-kamchatki': { kind: 'text', pattern: /(^|[^а-яё])(горнолыж|сноуборд|фрирайд|лыж)/i },
   'heli-ski-kamchatka': { kind: 'text', pattern: /(хели|heli)/i },
   'novyj-god-na-kamchatke': { kind: 'text', pattern: /(новогод|нов(ый|ого|ом)\s+год)/i },
   'putevka-na-rybalku-gosuslugi41': { kind: 'topic', topic: 'fishing' },
@@ -199,16 +201,20 @@ export function guideLandings(): Landing[] {
 }
 
 /**
- * Короткая навигация гида (15–20 ссылок) для подвала и блока вне <main>.
- * Полный реестр guideLandings() остаётся для «Читайте также» и перелинковки.
- * Порядок — частые запросы туриста: когда ехать, дорога, самостоятельно,
- * дети, что посмотреть, вулканы, медведи, рыбалка, Паратунка.
+ * Короткая навигация гида (ориентир 15–20 ссылок, зимой 22) для подвала
+ * и блока вне <main>. Среза по числу карточек нет: в блок попадает весь
+ * список. Полный реестр guideLandings() остаётся для «Читайте также»
+ * и перелинковки. Порядок — частые запросы туриста: когда ехать, дорога,
+ * самостоятельно, дети, Новый год, горнолыжные базы, что посмотреть,
+ * вулканы, медведи, рыбалка, Паратунка. Месячные страницы сюда не входят.
  */
 export const FEATURED_GUIDE_PATHS = [
   '/kogda-ehat-na-kamchatku',
   '/kak-dobratsya-na-kamchatku',
   '/kamchatka-samostoyatelno',
   '/kamchatka-s-detmi',
+  '/novyj-god-na-kamchatke',
+  '/gornolyzhnye-bazy-kamchatki',
   '/stoit-li-ekhat-na-kamchatku',
   '/skolko-dnej-nuzhno-na-kamchatku',
   '/chto-posmotret-na-kamchatke',
@@ -230,6 +236,25 @@ export const FEATURED_GUIDE_PATHS = [
 export function featuredGuideLandings(): Landing[] {
   const byPath = new Map(guideLandings().map((l) => [l.path, l]));
   return FEATURED_GUIDE_PATHS.map((path) => byPath.get(path)).filter((l): l is Landing => l != null);
+}
+
+/** Зимние адреса шага 3. На /catalog компактный гид подвала в статическую
+ *  HTML-оболочку попадает только первыми 15 пунктами (остальные — в
+ *  отложенных слотах Next.js; на других страницах в оболочке все 22).
+ *  Если путь уже стоит в тексте хаба каталога, в этом коротком списке
+ *  его не дублируем — так «Паратунка» и «Морские прогулки» остаются
+ *  в первой пятнадцати. Другие подвалы не затрагиваются. */
+export const WINTER_LANDING_PATHS = [
+  '/novyj-god-na-kamchatke',
+  '/gornolyzhnye-bazy-kamchatki',
+  '/kamchatka-v-yanvare',
+  '/snegohodnye-tury-kamchatka',
+] as const;
+
+export function catalogCompactGuideOmitPaths(): string[] {
+  const hub = landingBySlug('kakie-tury-vybrat-na-kamchatke');
+  const text = `${hub.before}\n${hub.after}`;
+  return WINTER_LANDING_PATHS.filter((path) => text.includes(`](${path})`));
 }
 
 /** Короткая подпись ссылки: часть H1 (или title) до двоеточия, без новых формулировок. */

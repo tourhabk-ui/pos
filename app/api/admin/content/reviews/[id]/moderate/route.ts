@@ -50,7 +50,7 @@ export async function POST(
       // Одобряем отзыв
       const approveQuery = `
         UPDATE reviews
-        -- Одобрение снимает «ждёт модератора» (is_hidden, миграция 1536):
+        -- Одобрение снимает «ждёт модератора» (is_hidden, миграция 1540):
         -- отзыв о месте после одобрения становится виден публично.
         SET is_verified = true, is_hidden = false, updated_at = NOW()
         WHERE id = $1

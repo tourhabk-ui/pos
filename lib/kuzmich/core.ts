@@ -99,6 +99,7 @@ import { logText } from '@/lib/log/log-text';
 import { redactPII, redactUserTurns, redactTurnPD } from '@/lib/security/pii-redact';
 import { wrapUntrusted, untrustedField, currentUntrustedMark, untrustedMarkInstructions, withUntrustedRun } from '@/lib/ai/untrusted';
 import { assertDailyLlmBudget, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { takeMessengerSlot, messengerRestText } from '@/lib/kuzmich/messenger-chat-guard';
 
 /** Потолки чужих полей в строке каталога: колонка short_description — VARCHAR(500). */
 const SHORT_DESCRIPTION_MAX = 500;
@@ -3519,16 +3520,37 @@ export async function aiChat(opts: {
    * памяти — нет: они вошли бы в каждый следующий ответ настоящему человеку.
    */
   persist?: boolean;
+  /**
+   * Слот чата уже занят (голос над обычным суточным пределом, счёт в потолок
+   * беды). Предел повторно не проверяется и место второй раз не берётся.
+   */
+  messengerSlotTaken?: boolean;
 }): Promise<void> {
   const { chatId, text, mode, reply, userId, userName, visionDescription, platform, afterReply, contextNote, shownFacts } = opts;
   const persist = opts.persist !== false;
+  const messenger = platform === 'tg' || platform === 'max';
+
+  // Предел на один чат Telegram/MAX — до записи в историю и до модели
+  // (защита 02.12, PT-7). Беда над пределом получает готовый блок 112 сразу.
+  // messengerSlotTaken — слот уже занят голосовым допуском (потолок беды).
+  if (messenger && !opts.messengerSlotTaken) {
+    const slot = takeMessengerSlot(platform, chatId, text, persist);
+    if (!slot.allowed) {
+      await reply(chatId, slot.text);
+      if (afterReply) await afterReply(chatId, slot.text);
+      return;
+    }
+  }
 
   try {
     await assertDailyLlmBudget();
   } catch (err) {
     if (!isDailyBudgetStopped(err)) throw err;
-    await reply(chatId, KUZMICH_DAILY_REST_TEXT);
-    if (afterReply) await afterReply(chatId, KUZMICH_DAILY_REST_TEXT);
+    // Стоп расходов: модель не зовётся. В мессенджере — 112 и ссылка SOS,
+    // при беде ещё блок с советами (а не одна строка про «отдыхает»).
+    const rest = messenger ? messengerRestText(text) : KUZMICH_DAILY_REST_TEXT;
+    await reply(chatId, rest);
+    if (afterReply) await afterReply(chatId, rest);
     return;
   }
 
@@ -3763,8 +3785,10 @@ export async function aiChat(opts: {
   }
   } catch (err) {
     if (!isDailyBudgetStopped(err)) throw err;
-    await reply(chatId, KUZMICH_DAILY_REST_TEXT);
-    if (afterReply) await afterReply(chatId, KUZMICH_DAILY_REST_TEXT);
+    // Стоп закрылся посреди хода: тот же текст, что у стопа на входе.
+    const rest = messenger ? messengerRestText(text) : KUZMICH_DAILY_REST_TEXT;
+    await reply(chatId, rest);
+    if (afterReply) await afterReply(chatId, rest);
   }
   });
 }
@@ -3861,8 +3885,14 @@ export async function processMessage(opts: {
    * и поддельное «вернулся» закрыло бы чужой контроль (разбор противником).
    */
   verifiedOrigin?: boolean;
+  /**
+   * Слот чата уже занят: голосовое над обычным суточным пределом пошло в
+   * потолок беды (admitMessengerVoice.reservedDistress). aiChat не берёт
+   * второе место.
+   */
+  messengerSlotTaken?: boolean;
 }): Promise<void> {
-  const { chatId, text, userName, userId, mode, createdVia, pending: pendingMap, reply: replyFn, visionDescription, platform, afterReply, verifiedOrigin } = opts;
+  const { chatId, text, userName, userId, mode, createdVia, pending: pendingMap, reply: replyFn, visionDescription, platform, afterReply, verifiedOrigin, messengerSlotTaken } = opts;
   const cmd = text.split(' ')[0]?.toLowerCase() ?? '';
   // Апдейт MAX без ключа подписки доходит сюда, только пока ключ не задан
   // (lib/max/verified-press): при заданном ключе вебхук его не обрабатывает.
@@ -4103,5 +4133,6 @@ export async function processMessage(opts: {
   await aiChat({
     chatId, text, mode, reply: replyFn, userId, userName, visionDescription, pending: pendingMap, platform, afterReply,
     persist: !maxUnverified,
+    messengerSlotTaken,
   });
 }

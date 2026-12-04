@@ -1,4 +1,4 @@
--- 1536: у отзывов о местах (таблица `reviews`) появляется «скрыт до проверки».
+-- 1540: у отзывов о местах (таблица `reviews`) появляется «скрыт до проверки».
 --
 -- ── Зачем ──────────────────────────────────────────────────────────────────
 --
@@ -31,5 +31,5 @@ CREATE INDEX IF NOT EXISTS idx_reviews_place_visible
   ON reviews (place_id, created_at DESC) WHERE place_id IS NOT NULL AND is_hidden = FALSE;
 
 INSERT INTO _migrations (name)
-VALUES ('1536_place_reviews_moderation.sql')
+VALUES ('1540_place_reviews_moderation.sql')
 ON CONFLICT (name) DO NOTHING;

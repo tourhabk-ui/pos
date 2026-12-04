@@ -15,10 +15,10 @@ import { FISH_SALMON_RUN_WINDOW, FISH_SEASONS } from '@/lib/facts/kamchatka';
 
 export const FISH_PAGE_DATE = '2026-11-30';
 
-export const FISH_PAGE_TITLE = 'Рыбалка на Камчатке: виды, сезон и правила';
+export const FISH_PAGE_TITLE = 'Рыбы Камчатки: виды, царь лососей — чавыча';
 
 export const FISH_PAGE_DESCRIPTION =
-  'Рыбалка на Камчатке: какая рыба и когда идёт, реки и море, путёвка, зимний лов. Царь лососей — чавыча (king salmon).';
+  'Рыбалка на Камчатке: какая рыба водится и когда идёт, путёвка, палтус и треска в заливе, зимой — навага. Царь лососей — чавыча (king salmon).';
 
 export const FISH_PAGE_H1 = 'Рыбалка на Камчатке';
 

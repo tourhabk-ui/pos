@@ -265,6 +265,29 @@ describe('lighthouse_summary: строка таблицы и «что тормо
       expect(block(details)?.[0]).toBe('- запрос LCP: /api/images/s3/photos/a/cover.640.webp — 1 КБ');
     });
 
+    // Прогон 21 (01.12): Lighthouse режет значения атрибутов длиннее 75 знаков
+    // до 74 и «…», а адрес фото тура в каталоге — 87 знаков. Строки о запросе
+    // не было ровно у той страницы, ради которой её добавляли.
+    it('адрес из проверки Lighthouse «приоритет картинки LCP» — даже когда в разметке src обрезан', () => {
+      const cut = { selector: 'img', snippet: '<img alt="Тур" class="object-cover" src="/api/images/s3/photos/laguna-expedition/pitomnik-ezdovykh-sobak-snezhnye-ps…">' };
+      const full = 'https://vedarai.ru/api/images/s3/photos/laguna-expedition/pitomnik-ezdovykh-sobak-snezhnye-psy-cover.640.webp';
+      const twin = 'https://vedarai.ru/api/images/s3/photos/laguna-expedition/pitomnik-ezdovykh-sobak-snezhnye-psy-1.640.webp';
+      const prio = { 'prioritize-lcp-image': { details: { type: 'opportunity', items: [], debugData: { type: 'debugdata',
+        initiatorPath: [{ url: full, initiatorType: 'parser' }, { url: PAGE, initiatorType: 'other' }] } } } };
+      const { details } = run(withRequests(cut, [{ url: twin, transferSize: 2048 }, { url: full, transferSize: 47104 }], prio), 'lcp-prio');
+      // Начало «…snezhnye-ps» есть у обоих запросов: по разметке не угадать,
+      // нашёлся — значит, по проверке Lighthouse.
+      expect(block(details)?.[0]).toBe('- запрос LCP: /laguna-expedition/pitomnik-ezdovykh-sobak-snezhnye-psy-cover.640.webp — 46 КБ');
+    });
+
+    it('обрезанный src без проверки Lighthouse: по началу адреса, если оно у одного запроса; у двух — не угадывает', () => {
+      const cut = { selector: 'img', snippet: '<img src="/api/images/s3/photos/a/cover…">' };
+      const one = run(withRequests(cut, [{ url: IMG, transferSize: 1024 }, { url: 'https://vedarai.ru/api/images/s3/photos/b/x.webp' }]), 'lcp-cut1');
+      expect(block(one.details)?.[0]).toBe('- запрос LCP: /api/images/s3/photos/a/cover.640.webp — 1 КБ');
+      const two = run(withRequests(cut, [{ url: IMG }, { url: 'https://vedarai.ru/api/images/s3/photos/a/cover.320.webp' }]), 'lcp-cut2');
+      expect(block(two.details)).toBeNull();
+    });
+
     it('битый адрес в разметке — строка «не разобран», таблица и остальная расшифровка на месте', () => {
       const broken = { selector: 'img', snippet: '<img src="http://[x/cover.webp">' };
       const { row, details } = run(withRequests(broken, [{ url: IMG }]), 'lcp-broken');

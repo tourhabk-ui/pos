@@ -9,7 +9,7 @@
  * compliance-гардов: не «правило в промпте», а детерминированный код.
  */
 
-import type { RoutePassport } from '@/lib/routes/passport';
+import { PASSPORT_GRADES, type RoutePassport } from '@/lib/routes/passport';
 import type { PackAssetState } from '@/lib/offline/field-pack';
 import { fieldPackReadiness } from '@/lib/offline/field-pack';
 import { MCHS_ONLINE_FORM_URL } from '@/lib/safety/mchs-registration';
@@ -243,6 +243,44 @@ export function buildPreparationItems(input: PrepEngineInput): PrepItem[] {
   }));
 
   return items.map(i => withUser(i, input.userStates));
+}
+
+/**
+ * Все заголовки, которые движок может дать пунктам плана маршрута.
+ *
+ * Нужны серверу брифинга (app/api/preparation/share): открытые действия
+ * приходят от устройства названиями, а на публичную страницу проходят только
+ * те, что движок действительно пишет. Считается прогоном самого движка по
+ * всем сочетаниям рода линии, длительности и состава — второго списка
+ * заголовков, который разошёлся бы с первым, нет.
+ *
+ * `parkName` — охраняемая территория маршрута из базы: её имя стоит в
+ * заголовке согласования. МЧС включён всегда: набор — «что движок умеет
+ * написать», а не «что нужно этому маршруту».
+ */
+export function possibleItemTitles(parkName: string | null): Set<string> {
+  const durations: Array<PrepAnswers['duration']> = [undefined, 'under_4h', 'day', 'overnight', 'multi_day'];
+  const parties: Array<PrepAnswers['party']> = [undefined, 'solo', 'group', 'guided'];
+  const titles = new Set<string>();
+  for (const grade of PASSPORT_GRADES) {
+    for (const duration of durations) {
+      for (const party of parties) {
+        const items = buildPreparationItems({
+          passport: {
+            grade, source: null, version: 1, waypointsCount: 0, verifiedAt: null, updatedAt: null,
+            access: { mchsRequired: true, mchsPhone: null, parkName, parkApprovalUrl: null },
+            officialPassportUrl: null,
+          },
+          packStates: null,
+          answers: { duration, party },
+          conditionsAgeMs: null,
+          userStates: {},
+        });
+        for (const item of items) titles.add(item.title);
+      }
+    }
+  }
+  return titles;
 }
 
 /** Сводка по доменам: домен подготовлен, когда в нём нет открытых required/check. */

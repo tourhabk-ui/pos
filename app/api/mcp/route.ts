@@ -103,7 +103,7 @@ import { rentalPagePath, type RentalCompany, type RentalOffer } from '@/lib/rent
 import { rentalDays } from '@/lib/rental/rental-request';
 import { askHumanToSend, draftText } from '@/lib/mcp/human-confirmation';
 import { SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
-import { createPendingRequest, confirmPageUrl, PENDING_REQUEST_TTL_MIN } from '@/lib/mcp/pending-request';
+import { createPendingRequest, confirmPageUrl, PENDING_REQUEST_TTL_MIN, type ConsentProof } from '@/lib/mcp/pending-request';
 import { buildRentalLead, checkRentalDates, saveRentalLeadDetailed } from '@/lib/rental/rental-request-service';
 import { matchOffers } from '@/lib/kuzmich/car-rental-search';
 import { recordSourceEventQuietly } from '@/lib/crm/events';
@@ -192,7 +192,7 @@ interface McpCallContext {
    */
   draftPurposes?: PdConsentPurpose[];
   /** Заявку отправил человек на /confirm: согласие — его, с адресом страницы. */
-  sentByHuman?: { ip: string | null };
+  sentByHuman?: { ip: string | null; proof?: ConsentProof };
 }
 
 /**
@@ -351,6 +351,7 @@ async function admitWrite(
     phone,
     consent: consent === true,
     subject,
+    consentProof: ctx.sentByHuman?.proof ?? null,
   });
   // «Не смог проверить» здесь читается как отказ, и это решение вызывающего,
   // а не сторожа: анонимный приём ПД — не то место, где непроверенное
@@ -1564,7 +1565,7 @@ export interface PublicToolCall {
    * lib/mcp/pending-confirm): согласие пишется как его, с адресом страницы.
    * Вход заявки остаётся mcp или a2a — откуда она пришла.
    */
-  sentByHuman?: { ip: string | null };
+  sentByHuman?: { ip: string | null; proof?: ConsentProof };
   /** Имя пришло алиасом (lib/mcp/unknown-tool): род — в журнал, сам текст — нет. */
   aliasKind?: ToolAliasKind | null;
 }

@@ -155,4 +155,31 @@ describe('POST /api/partner-applications (база и уведомление п�
     expect(isPublicApiPath('/api/partner-applications', 'POST')).toBe(true);
     expect(isPublicApiPath('/api/partner-applications', 'GET')).toBe(false);
   });
+
+  it('к компании заявок уже предел — база строки не вернула: 409 словами, уведомления в MAX нет', async () => {
+    query.mockResolvedValueOnce({ rows: [] });
+    const res = await POST(req(good, '203.0.113.21'));
+    expect(res.status).toBe(409);
+    const body = await res.json() as { success: boolean; error: string };
+    expect(body.success).toBe(false);
+    expect(body.error).toContain('не сохранена');
+    expect(sendPdAlert).not.toHaveBeenCalled();
+    // Предел передан запросу числом: условие держит сам сервер (сцена — в register.pg).
+    const params = (query.mock.calls[0] as [string, unknown[]])[1];
+    expect(params[2]).toBe(20);
+  });
+
+  it('за час со всех адресов — не больше 30 заявок: дальше 429 словами, в базу не идёт', async () => {
+    // Свежий модуль: у счёта часа своя память, другие сцены его не тратили.
+    vi.resetModules();
+    const { POST: fresh } = await import('@/app/api/partner-applications/route');
+    for (let i = 0; i < 30; i++) {
+      expect((await fresh(req(good, `198.51.100.${i + 1}`))).status, `заявка ${i + 1}`).toBe(201);
+    }
+    query.mockClear();
+    const res = await fresh(req(good, '198.51.100.200'));
+    expect(res.status).toBe(429);
+    expect((await res.json() as { error: string }).error).toContain('слишком много заявок');
+    expect(query).not.toHaveBeenCalled();
+  });
 });

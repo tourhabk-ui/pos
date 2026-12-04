@@ -25,7 +25,7 @@ const h = vi.hoisted(() => ({ query: vi.fn(), apply: vi.fn() }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => h.query(...a) } }));
 vi.mock('@/lib/mcp/change-request', () => ({ applyPendingChange: (...a: unknown[]) => h.apply(...a) }));
 
-import { claimPendingRequest, PENDING_CHANGE_TOOL, confirmChangePageUrl } from '@/lib/mcp/pending-request';
+import { claimPendingRequest, PENDING_CHANGE_TOOL, PENDING_MIN_OPEN_SECONDS, confirmChangePageUrl } from '@/lib/mcp/pending-request';
 import { POST as readRoute } from '@/app/api/requests/pending/route';
 import { POST as changeRoute } from '@/app/api/requests/pending/change/route';
 import { ChangeConfirmClient } from '@/app/confirm/change/_ChangeConfirmClient';
@@ -49,10 +49,10 @@ describe('хранилище: черновик изменения — своей
     h.query.mockResolvedValue({ rows: [] });
     await claimPendingRequest(TOKEN);
     await claimPendingRequest(TOKEN, 'change');
-    const [req, chg] = h.query.mock.calls as Array<[string, unknown[]]>;
+    const [req, , chg] = h.query.mock.calls as Array<[string, unknown[]]>; // между ними — вторая выборка «почему не забрана»
     expect(req[0]).toMatch(/AND \(tool = \$3\) = \$2::boolean/);
-    expect(req[1].slice(1)).toEqual([false, PENDING_CHANGE_TOOL]);
-    expect(chg[1].slice(1)).toEqual([true, PENDING_CHANGE_TOOL]);
+    expect(req[1].slice(1)).toEqual([false, PENDING_CHANGE_TOOL, PENDING_MIN_OPEN_SECONDS]);
+    expect(chg[1].slice(1)).toEqual([true, PENDING_CHANGE_TOOL, PENDING_MIN_OPEN_SECONDS]);
     expect(confirmChangePageUrl(TOKEN)).toBe(`https://vedarai.ru/confirm/change#${TOKEN}`);
   });
 });
@@ -78,7 +78,7 @@ describe('роуты', () => {
     const res = await changeRoute(post({ token: TOKEN }));
     expect(res.status).toBe(200);
     expect((await res.json()).data).toEqual({ changed: true, outcome: 'cancelled', text: 'Заявка отменена: тур «Мутновский». Оператору ушло сообщение.' });
-    expect((h.query.mock.calls[0] as [string, unknown[]])[1].slice(1)).toEqual([true, PENDING_CHANGE_TOOL]);
+    expect((h.query.mock.calls[0] as [string, unknown[]])[1].slice(1)).toEqual([true, PENDING_CHANGE_TOOL, PENDING_MIN_OPEN_SECONDS]);
     expect(h.apply).toHaveBeenCalledWith(CLAIMED.rows[0]!.args, 'a2a');
   });
 
