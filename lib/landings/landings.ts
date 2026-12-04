@@ -190,6 +190,16 @@ export const LANDING_CROSS_LINKS: Readonly<Record<string, { href: string; label:
   '/places/malkinskie-goryachie-istochniki': { href: '/malkinskie-istochniki-kak-dobratsya', label: 'Малкинские источники: как добраться и можно ли купаться' },
   '/routes/vilyuchinskij-vodopad': { href: '/vilyuchinskij-vodopad', label: 'Вилючинский водопад: как добраться и когда ехать' },
   '/places/halaktyrskij-plyazh': { href: '/serfing-na-kamchatke', label: 'Серфинг на Камчатке: Халактырский пляж и сезон' },
+  // Каннибализация, срез 04.12 (Сыщик, GSC 4.11–1.12): одна главная страница на группу запросов.
+  // Маршрут «Вулкан Камень» — к гиду по восхождениям (запрос «лучшие маршруты к вулканам»).
+  '/routes/vulkan-kamen-marshrut': { href: '/voshozhdeniya-na-vulkany-kamchatki', label: 'Восхождения на вулканы Камчатки: какой выбрать и когда' },
+  // Каньон Опасный: карточка места главная, маршрут и место ссылаются друг на друга.
+  '/routes/visitkamchatka-kanyon-opasnyi': { href: '/places/kanon-opasnyj', label: 'Каньон Опасный: где находится, как добраться' },
+  '/places/kanon-opasnyj': { href: '/routes/visitkamchatka-kanyon-opasnyi', label: 'Маршрут к каньону Опасный: 13,5 км' },
+  // Козельский: место — на название вулкана, маршрут 3,3 км — на «подъём», подножье (80 км) отсылает к подъёму.
+  '/places/kozelskij': { href: '/routes/vulkan-kozelskiy-a5161175', label: 'Подъём на Козельский вулкан: маршрут 3,3 км' },
+  '/routes/vulkan-kozelskiy-a5161175': { href: '/places/kozelskij', label: 'Козельский вулкан: где находится и что рядом' },
+  '/routes/visitkamchatka-kozel-volcano-summer': { href: '/routes/vulkan-kozelskiy-a5161175', label: 'Подъём на Козельский вулкан: маршрут 3,3 км' },
   // Журнал 21.11: у посадочной «где остановиться» не было входа с хаба жилья.
   '/accommodations': { href: '/gde-ostanovitsya-na-kamchatke', label: 'Где остановиться на Камчатке: Петропавловск, Елизово или Паратунка' },
 };
