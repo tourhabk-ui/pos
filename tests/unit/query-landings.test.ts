@@ -62,9 +62,15 @@ describe('метаданные и hreflang', () => {
   });
   it('hreflang взаимен и ведёт только на страницы реестра', () => {
     const known = new Set(QUERY_LANDINGS.map((l) => `${SITE}${l.path}`));
+    const siteRoot = `${SITE.replace(/\/+$/, '')}/`;
     for (const l of QUERY_LANDINGS) {
       const alt = landingAlternates(l, SITE);
       for (const [lang, url] of Object.entries(alt)) {
+        if (lang === 'x-default' && url === siteRoot) {
+          expect(l.pair).toBeNull();
+          expect(l.lang).toBe('zh-CN');
+          continue;
+        }
         expect(known.has(url), url).toBe(true);
         if (lang === 'x-default') continue;
         const other = QUERY_LANDINGS.find((x) => `${SITE}${x.path}` === url)!;
@@ -74,8 +80,17 @@ describe('метаданные и hreflang', () => {
       if (Object.keys(alt).length) expect(alt[l.lang]).toBe(`${SITE}${l.path}`);
     }
   });
-  it('страница без двойника hreflang не получает', () => {
-    expect(landingMetadata(landingByKey('zh-volcano'), SITE).alternates).not.toHaveProperty('languages');
+  it('китайская посадочная без русской пары: zh-CN и x-default на главную, ru не выдуман', () => {
+    const alt = landingAlternates(landingByKey('zh-volcano'), SITE);
+    expect(alt).toEqual({
+      'zh-CN': `${SITE}/zh/volcano-tours`,
+      'x-default': `${SITE}/`,
+    });
+    expect(alt).not.toHaveProperty('ru');
+    expect(landingMetadata(landingByKey('zh-volcano'), SITE).alternates?.languages).toEqual(alt);
+  });
+  it('русская посадочная без двойника hreflang не получает', () => {
+    expect(landingMetadata(landingByKey('ru-avacha'), SITE).alternates).not.toHaveProperty('languages');
   });
 });
 

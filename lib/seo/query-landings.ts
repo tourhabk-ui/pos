@@ -8,9 +8,9 @@
  * цены «от», даты и операторы страница читает из базы на запросе
  * (lib/seo/query-landings-data). Цифр и фактов о турах в этом файле нет.
  *
- * hreflang — только внутри группы `pair` и только между страницами, которые
- * есть в этом списке: каждая ссылается на остальных членов группы, значит
- * пара взаимна по построению. Сторож: tests/unit/query-landings.test.ts.
+ * hreflang — внутри группы `pair`, взаимно по построению. Китайская страница
+ * без группы получает только zh-CN и x-default на главную, без выдуманного ru.
+ * Сторож: tests/unit/query-landings.test.ts.
  */
 
 import { MCHS_DEADLINE_SHORT, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
@@ -367,15 +367,25 @@ export function landingByKey(key: string): QueryLanding {
   return l;
 }
 
-/** Двойники страницы по группе — для hreflang; без группы — пусто. */
+/**
+ * Двойники страницы по группе — для hreflang. Без группы русскую пару
+ * не выдумываем: у китайской посадочной остаются самоссылка zh-CN и
+ * x-default на главную (Сыщик / владелец 04.12, /zh/volcano-tours).
+ */
 export function landingAlternates(l: QueryLanding, site: string): Record<string, string> {
-  if (!l.pair) return {};
+  const root = site.replace(/\/+$/, '');
+  if (!l.pair) {
+    if (l.lang === 'zh-CN') {
+      return { 'zh-CN': `${root}${l.path}`, 'x-default': `${root}/` };
+    }
+    return {};
+  }
   const group = QUERY_LANDINGS.filter((x) => x.pair === l.pair);
   if (group.length < 2) return {};
   const out: Record<string, string> = {};
-  for (const x of group) out[x.lang] = `${site}${x.path}`;
+  for (const x of group) out[x.lang] = `${root}${x.path}`;
   const ru = group.find((x) => x.lang === 'ru');
-  if (ru) out['x-default'] = `${site}${ru.path}`;
+  if (ru) out['x-default'] = `${root}${ru.path}`;
   return out;
 }
 
