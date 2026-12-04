@@ -215,7 +215,7 @@ export async function getCurrentSafetyStatus(): Promise<CurrentSafetyStatus | nu
 
     // Лента — отдельным запросом со своим отказом: не смогли её прочитать —
     // общее число всё равно верно, и обнулять ответ целиком незачем. Условие и
-    // порядок те же, что у ленты сайта (app/_home/data.ts, fetchSafety).
+    // порядок те же, что у ленты сайта (app/_home/data.ts, fetchSafety). На /safety потолок — SAFETY_PAGE_ALERTS_LIMIT, на главной — HOME_ALERTS_LIMIT.
     let feedCount: number | null = null;
     let feedTitles: string[] | null = null;
     let feedBasis: (AlertBasis | null)[] | null = null;
