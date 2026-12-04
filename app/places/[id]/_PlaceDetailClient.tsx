@@ -21,17 +21,26 @@ import { HazardPhraseList } from '@/components/shared/HazardBadgeStrip';
 import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@/lib/safety/volcano-cameras';
 import { advisoryForPlace } from '@/lib/kuzmich/place-advisory';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
+import PlaceShortChips from '@/components/places/PlaceShortChips';
 import PlaceHazardsUnknown from '@/components/places/PlaceHazardsUnknown';
 import { distanceToCity } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
 import { PLACE_PHOTO_UPLOAD_ANCHOR } from '@/components/places/AddPhotoLink';
-import PhotoCredit, { creditFor } from '@/components/places/PhotoCredit';
+import PhotoCredit, { creditFor, creditLine } from '@/components/places/PhotoCredit';
 import { PlaceMapNote } from '@/components/places/PlaceMapNote';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { placeFaq } from '@/lib/places/place-faq';
+import { officialTermsForPlace } from '@/lib/places/official-terms';
 import FaqSection from '@/components/faq/FaqSection';
 import { trailLinkForPlace } from '@/lib/on-route/destination';
+import { PLACE_SAFETY_ANCHOR } from '@/components/places/place-now-line';
+import PlaceSectionTabs from '@/components/places/PlaceSectionTabs';
+import {
+  placeSectionTabs,
+  PLACE_ABOUT_ANCHOR, PLACE_KNOW_ANCHOR, PLACE_GETTING_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR, PLACE_TABS_MARKER,
+} from '@/components/places/place-section-tabs';
+import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
 
 // Герой, описание, факты и ссылки на маршруты/туры/соседей рендерятся на
 // сервере (initialPlace): это то, что читает поисковик. До 29.09 вся карточка
@@ -46,6 +55,7 @@ const OfflineGPSBanner      = dynamic(() => import('@/components/shared/OfflineG
 const PlaceRealtimeStatus   = dynamic(() => import('@/components/places/PlaceRealtimeStatus'));
 const VolcanoAccBadge       = dynamic(() => import('@/components/places/VolcanoAccBadge'));
 const PlaceDescription      = dynamic(() => import('@/components/places/PlaceDescription'));
+const PlaceNowLine          = dynamic(() => import('@/components/places/PlaceNowLine'));
 const PlaceFacts            = dynamic(() => import('@/components/places/PlaceFacts'));
 const PlaceSafety           = dynamic(() => import('@/components/places/PlaceSafety'),           { ssr: false });
 const PlaceAccess           = dynamic(() => import('@/components/places/PlaceAccess'),           { ssr: false });
@@ -134,9 +144,15 @@ function Skeleton() {
  * без источника (правило 10.09), только на экране. «Что знать» условия не
  * имеет: кнопка 112 в нём есть у любого места (15.10).
  */
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children, id }: { title: string; children: React.ReactNode; id?: string }) {
   return (
-    <section className="pt-14 first:pt-6">
+    // С `id` раздел — цель вкладки или ссылки «подробнее»: отступ при прокрутке
+    // держит заголовок ниже липкой шапки (сайт + «Маршрут» + вкладки на
+    // телефоне). Отступ раздела (pt-14, у первого pt-6) в него уже входит.
+    <section
+      id={id}
+      className={`pt-14 first:pt-6${id ? ' scroll-mt-[calc(var(--header-h)+53px)] first:scroll-mt-[calc(var(--header-h)+85px)] lg:scroll-mt-[calc(var(--header-h)+8px)] lg:first:scroll-mt-[calc(var(--header-h)+33px)]' : ''}`}
+    >
       {/*
         Заголовок раздела ВИДЕН.
 
@@ -200,7 +216,7 @@ function isHeroPhoto(src: string): boolean {
  * заголовок посадочной, тот же, что Article.headline; шаблонные «Вопросы и
  * ответы» тогда не рисуются: FAQPage один — из текста посадочной (Сыщик 21.11).
  */
-export default function PlaceDetailClient({ id, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null }: { id: string; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null }: { id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   const backHref = useCatalogReturnHref('/places');
   // `?route=1` — человек уже нажал «Навигация» на листе места (карта) и
@@ -316,13 +332,20 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
     || place.safety.registrationRequired
     || Boolean(place.volcanoStatus)
     || (place.locationType === 'volcano' && hasVolcanoCamera(place.name));
+  // «Связь» места — только записанное (спутниковый мессенджер, проверенный
+  // номер МЧС). Раздел «Безопасность и связь» — это бывшее «Сейчас» плюс связь;
+  // записано и то и другое — нет, раздела нет и вкладки тоже.
+  const contacts = placeContacts(place.safety);
+  const hasSafetyBlock = hasNow || Boolean(contacts);
   const hideWithdrawnBanner = Boolean(landingHeading);
-  const hasAbout = Boolean(place.essence || place.description || (place.descriptionWithdrawn && !hideWithdrawnBanner))
-    || Boolean(place.indigenous)
+  // Описание вынесено под шапку действий (первый экран). «О месте» — только
+  // то, что осталось в разделе: иначе заголовок стоял бы над пустотой.
+  const hasAbout = Boolean(place.indigenous)
     || place.safety.hazardTypes.length > 0
     || place.safety.altitudeM != null
     || place.safety.difficultyLevel != null
-    || Boolean(place.zone);
+    || Boolean(place.zone)
+    || place.chronicle.length > 0;
   // «Что знать» — без условия (15.10): в разделе всегда есть кнопка 112 и
   // инструкции выживания (PlaceSafety), то есть заголовок никогда не стоит
   // над пустотой. Прежнее условие — режим, сезон, опасности, медпомощь или
@@ -336,7 +359,22 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
   const hasNext = place.routes.length > 0 || showTours || place.nearby.length > 0;
   // Вопросы и ответы (слово владельца 17.11 «2 да но аккуратно») — словами
   // разделов этой же карточки, без туров и обстановки дня (lib/places/place-faq).
-  const faqItems = landingHeading ? [] : placeFaq(place);
+  const faqItems = landingHeading ? [] : placeFaq({
+    ...place,
+    mapNote: mapNote
+      ? `${mapNote.text} Источник: ${mapNote.source.title}, ${mapNote.source.url}`
+      : null,
+    officialTerms: officialTermsForPlace(slug),
+  });
+
+  const sectionTabs = placeSectionTabs({
+    safety: hasSafetyBlock,
+    about: hasAbout,
+    next: hasNext,
+    faq: faqItems.length > 0,
+  });
+
+  const heroCredit = creditFor(currentPhoto, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto);
 
   return (
     <>
@@ -356,6 +394,10 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
         images={place.images as string[]}
         facts={heroFacts}
         onCurrentChange={setCurrentPhoto}
+        // Подпись автора кадра на экране: на телефоне — под снимком, рядом с
+        // родом места; на широком экране она ниже, как и была.
+        credit={heroCredit ? <PhotoCredit {...heroCredit} /> : null}
+        captionFor={(src) => creditLine(creditFor(src, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto))}
       />
 
       {/* Прямой ответ на вопрос из выдачи — первым абзацем под героем, с
@@ -395,19 +437,19 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
           Автора кадра не знаем — имени нет, имя героя ему не приписываем.
           С 15.10 у кадра галереи и его лицензия со страницей файла: снимку
           Commons одного имени мало (components/places/PhotoCredit). */}
-      {(() => {
-        const credit = creditFor(currentPhoto, place.photoCredits, place.photoRights, place.photoAttribution, isHeroPhoto);
-        return credit ? (
-          <div className="mx-auto w-full max-w-3xl px-4 lg:max-w-6xl lg:px-6">
-            <PhotoCredit {...credit} />
-          </div>
-        ) : null;
-      })()}
+      {heroCredit && (
+        <div className="mx-auto hidden w-full max-w-3xl px-4 lg:block lg:max-w-6xl lg:px-6">
+          <PhotoCredit {...heroCredit} />
+        </div>
+      )}
 
       {/* Action bar: navigate, bookmark, share, weather.
           Полноширинный липкий бар — намеренно вне сетки ниже: он относится ко
           всей странице, а не к колонке текста. */}
-      <PlaceActionBar lat={place.lat} lng={place.lng} placeId={place.id} name={place.name} />
+      <PlaceActionBar lat={place.lat} lng={place.lng} placeId={place.id} name={place.name} trailHref={trailLinkForPlace(place)}>
+        {/* Вкладки разделов: внутри этой же липкой шапки, на телефоне. */}
+        <PlaceSectionTabs tabs={sectionTabs} />
+      </PlaceActionBar>
 
       {/* Offline cache notice */}
       {fromCache && (
@@ -434,17 +476,18 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
         колонка — «как добраться»: она прилипает и едет вместе с чтением,
         вместо того чтобы уезжать вверх и теряться.
 
-        Порядок DOM — сначала столбец «как добраться», потом основной текст —
-        выбран НЕ случайно: на телефоне сетки нет, и блоки идут подряд, то
-        есть свой путь остаётся сразу под шапкой (решение владельца 07.09).
-        На широком экране `lg:col-start-2 lg:row-start-1` переносит его
-        вправо, не трогая порядок на телефоне и не создавая второй копии
-        компонента — две копии одного действия уже расходились поведением (#887).
+        Порядок в исходнике — сначала столбец «как добраться» (PlaceOwnRoute
+        выше описания, сторож place-own-route-wired), потом текст. На телефоне
+        сетка одноколоночная, и порядок на экране другой: сначала вводный
+        абзац (владелец 02.12: описание видно на первом экране), потом ссылки
+        пути, потом «Сейчас». На широком экране описание и текст — левая
+        колонка, «как добраться» — правая. Второй копии действий нет (#887).
       */}
-      <div className="mx-auto w-full max-w-3xl px-4 lg:max-w-6xl lg:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:items-start">
+      <div className="mx-auto grid w-full max-w-3xl px-4 lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:items-start lg:px-6">
 
-        {/* Как добраться — правый столбец на широком экране */}
-        <aside className="lg:col-start-2 lg:row-start-1 lg:sticky lg:top-[120px] pt-3 space-y-3">
+        {/* Как добраться — правый столбец на широком экране; на телефоне
+            ниже вводного абзаца (order-2). */}
+        <aside className="order-2 pt-3 space-y-3 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-[120px]">
           {/* Свой рассчитанный автопуть (владелец 07.09: «добавить свой трек на
               место»): до той правки НИ ОДНА ссылка навигации на карточке не
               вела на платформу, обе уходили во внешние навигаторы.
@@ -470,9 +513,13 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
               навигации подряд («Навигация», автопуть, пеший путь, GPX) и ни
               одного слова о самом месте. Элемент один и тот же — вторая копия
               ради второго вида расходится поведением (#887). */}
+          {/* На телефоне эта ссылка — квадрат компаса в PlaceActionBar,
+              рядом с «Проложить путь»: два текстовых действия подряд
+              читались как дубль (владелец 02.12). Здесь остаётся вид
+              широкого экрана, одна ссылка на странице. */}
           <Link
             href={trailLinkForPlace(place)}
-            className="flex items-center gap-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)] lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--bg-card)] lg:px-4 lg:py-2.5 lg:text-[var(--text-primary)] lg:hover:border-[var(--accent)]"
+            className="hidden items-center gap-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)] lg:flex lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--bg-card)] lg:px-4 lg:py-2.5 lg:text-[var(--text-primary)] lg:hover:border-[var(--accent)]"
           >
             <Navigation className="h-4 w-4 text-[var(--accent)]" aria-hidden />
             Пройти сюда с компасом и GPS
@@ -498,13 +545,45 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
           <PlaceCoordSource source={place.coordSource} />
         </aside>
 
-        {/* Основной столбец */}
-        <div className="lg:col-start-1 lg:row-start-1 min-w-0">
+        {/* Вводный абзац — на телефоне сразу под шапкой действий, на первом
+            экране. В исходнике ниже PlaceOwnRoute (сторож 07.09). */}
+        <div className="order-1 min-w-0 pt-3 lg:order-none lg:col-start-1 lg:row-start-1">
+          {/* Чипы «Коротко» и строка погоды/предупреждений — на первом
+              экране, над вводным абзацем (PR 2). */}
+          <div className="flex flex-col gap-3">
+            <PlaceShortChips
+              zone={place.zone}
+              safety={place.safety}
+              bestSeason={place.bestSeason}
+              shownInHero={heroFacts.slice(0, 3).map((f) => f.label)}
+            />
+            <PlaceNowLine lat={place.lat} lng={place.lng} realtime={place.realtime} />
+            <PlaceDescription
+              name={place.name}
+              essence={place.essence}
+              description={place.description}
+              descriptionSource={place.descriptionSource}
+              descriptionWithdrawn={place.descriptionWithdrawn}
+              hideWithdrawnBanner={hideWithdrawnBanner}
+              byModel={place.descriptionByModel}
+              impression={place.descriptionImpression}
+              placeId={place.id}
+            />
+          </div>
+          {/* Маркер для вкладок: они появляются, когда вводный абзац ушёл под шапку. */}
+          <div id={PLACE_TABS_MARKER} aria-hidden />
+        </div>
 
-          {/* СЕЙЧАС — всё, что меняется день ото дня и решает, ехать ли
-              сегодня. Стоит первым и без него раздела нет вовсе. */}
-          {hasNow && (
-            <Section title="Сейчас">
+        {/* Основной столбец */}
+        <div className="order-3 min-w-0 lg:order-none lg:col-start-1 lg:row-start-2">
+
+          {/* БЕЗОПАСНОСТЬ И СВЯЗЬ (до PR 3 — «Сейчас») — всё, что меняется день
+              ото дня и решает, ехать ли сегодня, и как связаться. Сюда ведёт
+              строка «⚠ Предупреждение · подробнее» с первого экрана: полный
+              текст предупреждений остаётся здесь целиком. На широком экране
+              идёт следом за вводным абзацем. */}
+          {hasSafetyBlock && (
+            <Section title="Безопасность и связь" id={PLACE_SAFETY_ANCHOR}>
               {place.realtime && (
                 <PlaceRealtimeStatus
                   realtime={place.realtime}
@@ -548,24 +627,15 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
                   </span>
                 </a>
               )}
+
+              {/* Связь — только записанное у места (PlaceSafetyContacts). */}
+              {contacts && <PlaceSafetyContacts contacts={contacts} />}
             </Section>
           )}
 
           {/* О МЕСТЕ — что это такое: текст, коренной контекст, показатели. */}
           {hasAbout && (
-            <Section title="О месте">
-              <PlaceDescription
-                name={place.name}
-                essence={place.essence}
-                description={place.description}
-                descriptionSource={place.descriptionSource}
-                descriptionWithdrawn={place.descriptionWithdrawn}
-                hideWithdrawnBanner={hideWithdrawnBanner}
-                byModel={place.descriptionByModel}
-                impression={place.descriptionImpression}
-                placeId={place.id}
-              />
-
+            <Section title="О месте" id={PLACE_ABOUT_ANCHOR}>
               {/* Летопись Камчатки: статья об истории места целиком — своей
                   страницей, как справочник рыб (владелец 03.10). */}
               {place.chronicle.length > 0 && (
@@ -599,13 +669,14 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
           {/* ЧТО ЗНАТЬ — безопасность как свойство места (§9, блок 6), сезон,
               эко-режим и след. Это подготовка, а не сводка «сейчас». Раздел
               есть всегда: в нём кнопка 112 (см. выше, у `hasNext`). */}
-          <Section title="Что знать">
+          <Section title="Что знать" id={PLACE_KNOW_ANCHOR}>
             <Plate>
               <PlaceSafety
                 safety={place.safety}
                 placeId={place.id}
                 ownPermit={ownPermitOf(place.eco)}
                 permitFree={permitNotRequired(place.eco)}
+                contactsAbove={Boolean(contacts)}
               />
             </Plate>
 
@@ -631,7 +702,7 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
               стоят выше, в правом столбце: до 14.09 они были разнесены по
               разным концам страницы, хотя отвечают на один вопрос.
               Чужих навигаторов здесь нет с 13.09 (решение владельца). */}
-          <Section title="Как добраться">
+          <Section title="Как добраться" id={PLACE_GETTING_ANCHOR}>
             {/* Текст — из данных карточки, собирает lib/places/access-text
                 (решение владельца 02.10): расстояние и сторона от города,
                 записанный access_info, маршруты с километрами, МЧС,
@@ -668,7 +739,7 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
           {/* ДАЛЬШЕ — куда идти с этой страницы. Коммерция остаётся на
               странице тура, здесь только переходы (§9, блок 11). */}
           {hasNext && (
-            <Section title="Дальше">
+            <Section title="Дальше" id={PLACE_NEXT_ANCHOR}>
               {place.routes.length > 0 && <PlaceRoutes routes={place.routes} placeId={place.id} />}
               {showTours && (
                 <PlaceTours
@@ -686,7 +757,7 @@ export default function PlaceDetailClient({ id, initialPlace = null, landingHead
               вопрос. Рисуется на сервере (не dynamic): блок обязан быть в
               первом HTML вместе с разметкой FAQPage. */}
           {faqItems.length > 0 && (
-            <Section title="Вопросы и ответы">
+            <Section title="Вопросы и ответы" id={PLACE_FAQ_ANCHOR}>
               <FaqSection items={faqItems} heading={null} />
             </Section>
           )}

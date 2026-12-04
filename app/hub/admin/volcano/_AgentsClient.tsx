@@ -7,12 +7,23 @@ import {
   Activity, HelpCircle, ExternalLink, ChevronDown, ChevronRight, type LucideIcon,
 } from 'lucide-react';
 import { describeRunEvidence, type EvidenceTone } from '@/lib/agents/run-evidence';
+import {
+  countsWithout, issuesEmptyText, issuesSummaryLine, issuesTabSuffix, type EvoIssueCounts,
+} from '@/lib/agents/evo/issues-count';
+import {
+  deliveryLabel, formatMeasured, formatRuns, type AgentCounterRow,
+} from '@/lib/agents/agents-outreach-counters';
+import PulseSection from './_PulseSection';
 
 // Дашборд «AI и автоматизации» — единая живость всех cron-агентов платформы в
 // эталонном «туристском» формате (как «Модели эволюции»). Источник статуса —
 // /api/admin/agents/liveness: реестр cron (cron-registry) × реальная телеметрия
 // agent_run_history. Честность: агент без телеметрии — «нет телеметрии», не
 // зелёный. Безопасность сортируется первой.
+// Счётчики 7/30 дней — GET /api/admin/agents/counters: запуски из журнала,
+// доставка только из таблиц с отметкой времени. Где источника нет — «нет данных».
+// Счётчики грузятся при открытии и по кнопке «обновить», не каждые 30 с:
+// сервер держит их 5 минут. Не прочитались — строка ошибки, не тишина.
 
 const REPO = 'tourhabk-ui/pos';
 
@@ -151,6 +162,28 @@ function formatAgo(minutes: number | null): string {
   return `${Math.floor(h / 24)} дн назад`;
 }
 
+function AgentCounterLines({ row }: { row: AgentCounterRow }) {
+  const line = (label: string, w: AgentCounterRow['d7']) => (
+    <div>
+      <span className="text-[var(--text-muted)]">{label}</span>
+      {' '}запуски {formatRuns(w)}
+      <span className="text-[var(--text-muted)]"> · </span>
+      {deliveryLabel(row.delivery_kind)} {formatMeasured(w.delivered)}
+      <span className="text-[var(--text-muted)]"> · </span>
+      прочитано {formatMeasured(w.read)}
+    </div>
+  );
+  return (
+    <div className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed space-y-0.5">
+      {line('7 дн.', row.d7)}
+      {line('30 дн.', row.d30)}
+      {row.delivery_note && (
+        <div className="text-[var(--text-muted)]">{row.delivery_note}</div>
+      )}
+    </div>
+  );
+}
+
 // ── Liveness визуал ────────────────────────────────────────────────────────
 
 const LIVENESS_META: Record<LivenessStatus, { color: string; label: string }> = {
@@ -248,10 +281,14 @@ function RunEvidencePanel({ run }: { run: RunRow }) {
 export default function AgentsClient() {
   const [liveness, setLiveness] = useState<LivenessResponse | null>(null);
   const [runs, setRuns] = useState<RunRow[]>([]);
+  const [counters, setCounters] = useState<Record<string, AgentCounterRow>>({});
+  const [countersError, setCountersError] = useState<string | null>(null);
+  const [countersGaps, setCountersGaps] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [triggers, setTriggers] = useState<Record<string, TriggerState>>({});
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
+  const [pulseToken, setPulseToken] = useState(0);
 
   const loadAll = useCallback(async () => {
     setRefreshing(true);
@@ -276,11 +313,39 @@ export default function AgentsClient() {
     }
   }, []);
 
+  // Счётчики — тяжёлый запрос по журналам: при открытии и по кнопке, не в интервале.
+  const loadCounters = useCallback(async (fresh: boolean) => {
+    try {
+      const res = await fetch(`/api/admin/agents/counters${fresh ? '?fresh=1' : ''}`);
+      const data = await res.json().catch(() => null) as {
+        success?: boolean;
+        items?: AgentCounterRow[];
+        code?: string;
+        unavailable?: Array<{ source: string; code: string }>;
+      } | null;
+      if (!res.ok || !data?.success || !data.items) {
+        setCountersError(`Счётчики не прочитаны (HTTP ${res.status}${data?.code ? `, ${data.code}` : ''}).`);
+        return;
+      }
+      const byKey: Record<string, AgentCounterRow> = {};
+      for (const row of data.items) byKey[row.key] = row;
+      setCounters(byKey);
+      setCountersError(null);
+      const gaps = data.unavailable ?? [];
+      setCountersGaps(gaps.length > 0
+        ? `Не прочитаны источники счётчиков: ${gaps.map((g) => `${g.source} (${g.code})`).join(', ')}.`
+        : null);
+    } catch (err) {
+      setCountersError(`Счётчики не прочитаны: ${err instanceof Error ? err.message : 'сеть'}.`);
+    }
+  }, []);
+
   useEffect(() => {
     void loadAll();
+    void loadCounters(false);
     const interval = setInterval(() => void loadAll(), 30_000);
     return () => clearInterval(interval);
-  }, [loadAll]);
+  }, [loadAll, loadCounters]);
 
   async function triggerAgent(agentId: string) {
     setTriggers(prev => ({ ...prev, [agentId]: { loading: true, result: null, error: null } }));
@@ -311,9 +376,17 @@ export default function AgentsClient() {
           <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">AI и автоматизации</h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Живость всех cron-агентов платформы. Статус — из реальной телеметрии, обновляется каждые 30 сек.
+            Счётчики за 7 и 30 дней: запуски из журнала, доставка — только из таблиц с отметкой отправки. Где источника нет — «нет данных».
+            Счётчики читаются при открытии и по кнопке обновления (на сервере — кэш 5 мин).
           </p>
+          {countersError && (
+            <p className="text-sm text-[var(--danger)] mt-1" role="alert">{countersError}</p>
+          )}
+          {!countersError && countersGaps && (
+            <p className="text-xs text-[var(--text-muted)] mt-1">{countersGaps}</p>
+          )}
         </div>
-        <RefreshButton onClick={() => void loadAll()} spinning={refreshing} />
+        <RefreshButton onClick={() => { void loadAll(); void loadCounters(true); setPulseToken((n) => n + 1); }} spinning={refreshing} />
       </header>
 
       {loading && !liveness ? (
@@ -333,6 +406,8 @@ export default function AgentsClient() {
               <StatChip icon={HelpCircle} label="Без телеметрии" value={String(counts.unknown)} tone="muted" />
             </div>
           )}
+
+          <PulseSection refreshToken={pulseToken} />
 
           {/* Кроны вне GitHub Actions: расписание обещано, подтвердить нечем.
               Блок стоит ПЕРЕД разрядами намеренно — иначе панель, полная
@@ -404,6 +479,7 @@ export default function AgentsClient() {
                               <ExternalLink className="w-3 h-3" /> Actions
                             </a>
                           </div>
+                          {counters[item.key] && <AgentCounterLines row={counters[item.key]} />}
                           {trig?.result && (
                             <div className="mt-2 text-xs bg-[var(--bg-hover)] rounded-lg p-2.5 font-mono text-[var(--text-secondary)] space-y-0.5">
                               {Object.entries(trig.result).map(([k, v]) => (
@@ -583,10 +659,17 @@ const CATEGORY_LABELS: Record<string, string> = {
   add_index: 'индекс БД',
 };
 
-function EvoIssuesSection() {
+const PATCH_FAILED = 'Не удалось сохранить, список не изменён.';
+
+/** Экспорт ради рендер-теста (tests/unit/evo-issues-screen.test.tsx). */
+export function EvoIssuesSection() {
   const [tab, setTab] = useState<'issues' | 'log'>('issues');
   const [issues, setIssues] = useState<EvoIssue[]>([]);
   const [log, setLog] = useState<EvoLogEntry[]>([]);
+  // undefined — ответа ещё не было (или первый не удался), null — API не
+  // отдал счёт. Оба после загрузки значат «счёт недоступен», а не «0».
+  const [counts, setCounts] = useState<EvoIssueCounts | null | undefined>(undefined);
+  const [patchError, setPatchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [expandedDiff, setExpandedDiff] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -596,9 +679,12 @@ function EvoIssuesSection() {
     try {
       const res = await fetch('/api/admin/evo/issues');
       if (!res.ok) return;
-      const data = await res.json() as { issues: EvoIssue[]; log: EvoLogEntry[] };
+      // Неудачное «Обновить» сюда не доходит: последний успешный снимок
+      // (список и счёт) остаётся на экране.
+      const data = await res.json() as { issues: EvoIssue[]; log: EvoLogEntry[]; counts?: EvoIssueCounts };
       setIssues(data.issues);
       setLog(data.log);
+      setCounts(data.counts ?? null);
     } catch {
       // silent
     } finally {
@@ -610,13 +696,23 @@ function EvoIssuesSection() {
 
   async function patchIssue(id: string, status: string) {
     setUpdating(id);
+    setPatchError(null);
     try {
-      await fetch('/api/admin/evo/issues', {
+      const res = await fetch('/api/admin/evo/issues', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind: 'issue', id, status }),
       });
+      // Сервер не сохранил — строка остаётся, счёт не меняется.
+      if (!res.ok) {
+        setPatchError(PATCH_FAILED);
+        return;
+      }
+      const gone = issues.find(i => i.id === id);
       setIssues(prev => prev.filter(i => i.id !== id));
+      if (gone) setCounts(prev => countsWithout(prev, gone));
+    } catch {
+      setPatchError(PATCH_FAILED);
     } finally {
       setUpdating(null);
     }
@@ -642,7 +738,8 @@ function EvoIssuesSection() {
     setTimeout(() => setCopied(null), 2000);
   }
 
-  const pendingCount = issues.length;
+  const issuesSuffix = issuesTabSuffix({ loading, shown: issues.length, counts });
+  const summaryLine = loading ? null : issuesSummaryLine(counts, issues.length);
   const logCount = log.length;
 
   return (
@@ -671,7 +768,7 @@ function EvoIssuesSection() {
               : 'text-[var(--text-secondary)] bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
           }`}
         >
-          Проблемы {pendingCount > 0 && <span className="ml-1 opacity-80">({pendingCount})</span>}
+          Проблемы {issuesSuffix && <span className="ml-1 opacity-80">{issuesSuffix}</span>}
         </button>
         <button
           onClick={() => setTab('log')}
@@ -685,6 +782,13 @@ function EvoIssuesSection() {
         </button>
       </div>
 
+      {tab === 'issues' && summaryLine && (
+        <p className="text-xs text-[var(--text-muted)] mb-3">{summaryLine}</p>
+      )}
+      {tab === 'issues' && patchError && (
+        <p role="alert" className="text-xs text-[var(--danger)] mb-3">{patchError}</p>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="w-6 h-6 animate-spin text-[var(--text-muted)]" />
@@ -692,7 +796,7 @@ function EvoIssuesSection() {
       ) : tab === 'issues' ? (
         issues.length === 0 ? (
           <div className="text-center py-10 text-sm text-[var(--text-secondary)]">
-            Нет открытых проблем — всё чисто.
+            {issuesEmptyText(counts)}
           </div>
         ) : (
           <div className="rounded-lg border border-[var(--border)] overflow-hidden">

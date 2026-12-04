@@ -35,6 +35,8 @@ const LEGACY: ReadonlyArray<{ source: string; destination: string; dir: string }
   { source: '/marketplace/:path*',     destination: '/catalog/:path*',          dir: 'app/marketplace' },
   // 28.11: список «Приложения в дорогу» переехал на /prilozheniya.
   { source: '/ai-tools',               destination: '/prilozheniya',            dir: 'app/ai-tools' },
+  // 30.11: угаданный русский адрес китайского зимнего гида отдавал 404.
+  { source: '/kamchatka-zimoj',        destination: '/articles/zima',           dir: 'app/kamchatka-zimoj' },
 ];
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -94,4 +96,82 @@ describe('дизайн-аудит 18.10, вариант А: короткие а�
     expect(notFound).toContain("href: '/map'");
     expect(notFound).toContain("href: '/sos'");
   });
+});
+
+describe('30.11: снятые туры «Камчатской рыбалки» — постоянный редирект выше общего /tours/:slug', () => {
+  const fishing = [
+    '/tours/nedelnyj-rybolovnyj-tur-7-dnej',
+    '/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej',
+    '/zh/tours/nedelnyj-rybolovnyj-tur-7-dnej',
+    '/zh/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej',
+    '/tours/osennyaya-rybalka-oktyabr-noyabr',
+    '/catalog/tours/osennyaya-rybalka-oktyabr-noyabr',
+    '/zh/tours/osennyaya-rybalka-oktyabr-noyabr',
+    '/zh/catalog/tours/osennyaya-rybalka-oktyabr-noyabr',
+  ] as const;
+  const family = [
+    '/tours/semejnyj-nedelnyj-tur',
+    '/catalog/tours/semejnyj-nedelnyj-tur',
+    '/zh/tours/semejnyj-nedelnyj-tur',
+    '/zh/catalog/tours/semejnyj-nedelnyj-tur',
+    '/tours/semejnyj-tur-vyhodnogo-dnya',
+    '/catalog/tours/semejnyj-tur-vyhodnogo-dnya',
+    '/zh/tours/semejnyj-tur-vyhodnogo-dnya',
+    '/zh/catalog/tours/semejnyj-tur-vyhodnogo-dnya',
+  ] as const;
+
+  const general = CONFIG.indexOf("source: '/tours/:slug'");
+
+  it('общее правило /tours/:slug на месте', () => {
+    expect(general).toBeGreaterThan(0);
+  });
+
+  for (const source of fishing) {
+    it(`${source} → /rybalka-na-kamchatke-tury выше /tours/:slug`, () => {
+      const rule = new RegExp(`source:\\s*'${esc(source)}',\\s*destination:\\s*'/rybalka-na-kamchatke-tury',\\s*permanent:\\s*true`);
+      expect(CONFIG, `нет правила для ${source}`).toMatch(rule);
+      expect(CONFIG.search(rule)).toBeLessThan(general);
+    });
+  }
+
+  for (const source of family) {
+    it(`${source} → /kamchatka-s-detmi выше /tours/:slug`, () => {
+      const rule = new RegExp(`source:\\s*'${esc(source)}',\\s*destination:\\s*'/kamchatka-s-detmi',\\s*permanent:\\s*true`);
+      expect(CONFIG, `нет правила для ${source}`).toMatch(rule);
+      expect(CONFIG.search(rule)).toBeLessThan(general);
+    });
+  }
+});
+
+describe('02.12: снятый тур «Погружение в культуру Севера» — постоянный редирект на «Дух Камчатки»', () => {
+  const ru = [
+    '/tours/lagexp-pogruzhenie-v-kulturu-severa',
+    '/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa',
+  ] as const;
+  const zh = [
+    '/zh/tours/lagexp-pogruzhenie-v-kulturu-severa',
+    '/zh/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa',
+  ] as const;
+
+  const general = CONFIG.indexOf("source: '/tours/:slug'");
+
+  it('общее правило /tours/:slug на месте', () => {
+    expect(general).toBeGreaterThan(0);
+  });
+
+  for (const source of ru) {
+    it(`${source} → /catalog/tours/lagexp-dukh-kamchatki выше /tours/:slug`, () => {
+      const rule = new RegExp(`source:\\s*'${esc(source)}',\\s*destination:\\s*'/catalog/tours/lagexp-dukh-kamchatki',\\s*permanent:\\s*true`);
+      expect(CONFIG, `нет правила для ${source}`).toMatch(rule);
+      expect(CONFIG.search(rule)).toBeLessThan(general);
+    });
+  }
+
+  for (const source of zh) {
+    it(`${source} → /zh/tours/lagexp-dukh-kamchatki выше /tours/:slug`, () => {
+      const rule = new RegExp(`source:\\s*'${esc(source)}',\\s*destination:\\s*'/zh/tours/lagexp-dukh-kamchatki',\\s*permanent:\\s*true`);
+      expect(CONFIG, `нет правила для ${source}`).toMatch(rule);
+      expect(CONFIG.search(rule)).toBeLessThan(general);
+    });
+  }
 });

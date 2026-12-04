@@ -13,12 +13,13 @@ import { queryCatalogForPage, type CatalogFilters, type CatalogResult } from '@/
 import { findToursForQueryCounted } from '@/lib/search/tour-query-match';
 import { ToursForQuery, type ToursForQueryState } from '@/components/search/ToursForQuery';
 import { defaultOgImages } from '@/lib/seo/og-image';
-import { catalogCanonical, parsePage } from '@/lib/seo/catalog-paging';
+import { parsePage, routesListIndexing } from '@/lib/seo/catalog-paging';
 import { clampPage } from '@/lib/routes/catalog-return';
 import { withCardExcerpts } from '@/lib/routes/card-excerpt';
 import { listActiveParks, type ParkLite } from '@/lib/parks/list';
 import { listLiveCategories, type CategoryLink } from '@/lib/routes/live-categories';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
+import { catalogHref } from '@/lib/routes/url-slug';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 const LIMIT = 24;
@@ -31,10 +32,11 @@ const TOURS_LIMIT = 9;
 // Сторож: tests/unit/seo-audit-2909-evening.test.ts.
 // GSC 18–20.11: «лучшие маршруты к вулканам» — 38 показов в топ-10, 0 кликов.
 // Вулканы — первыми в title; в описании — что есть в карточках, без рейтинга «лучшие».
+// 30.11 (план 6 запросов): «лучше» — только с критерием «новичку» (лид страницы).
 const BASE_METADATA: Metadata = {
-  title: 'Маршруты к вулканам Камчатки — сложность и сезон',
+  title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
   description:
-    'Для первой поездки обычно выбирают Авачинский или Горелый: оба близко к городу. Сезон — июль–сентябрь. В каталоге также маршруты к источникам и озёрам.',
+    'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
   keywords: [
     'маршруты по Камчатке',
     'треккинг Камчатка',
@@ -45,8 +47,9 @@ const BASE_METADATA: Metadata = {
   alternates: { canonical: `${SITE}/routes` },
   openGraph: {
     images: defaultOgImages(),
-    title: 'Маршруты к вулканам Камчатки',
-    description: 'Пешие и автомобильные маршруты к вулканам, источникам и озёрам Камчатки.',
+    title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
+    description:
+      'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
     url: `${SITE}/routes`,
     siteName: 'Ведар',
     locale: 'ru_RU',
@@ -54,8 +57,9 @@ const BASE_METADATA: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Маршруты к вулканам Камчатки, источникам и озёрам',
-    description: 'Пешие и автомобильные маршруты к вулканам, источникам и озёрам Камчатки.',
+    title: 'Маршруты к вулканам Камчатки: какие лучше новичку',
+    description:
+      'Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь. Ограничения и маршруты к источникам и озёрам.',
   },
 };
 
@@ -69,24 +73,27 @@ function first(v: string | string[] | undefined): string {
 }
 
 /**
- * Страница каталога N — своя страница со своим canonical и заголовком
- * (аудит 01.10): с canonical на первую поисковик выбрасывал вторую и
- * дальше как дубль, а вместе с ними ссылки на их карточки. Вкладка мест
- * (`?kind=place`) — дубль раздела /places, canonical туда.
+ * Голый /routes индексируется. Фильтры, вкладка мест и ?page= — noindex,follow
+ * и canonical на раздел (lib/seo/catalog-paging, routesListIndexing). Фильтры
+ * и пагинация на странице работают как раньше, видимый текст не менялся.
  */
 export async function generateMetadata({ searchParams }: PageProps): Promise<Metadata> {
   const sp = await searchParams;
-  const page = parsePage(first(sp.page));
+  const pageParam = first(sp.page);
+  const page = parsePage(pageParam);
   const isPlaces = first(sp.kind) === 'place';
   const hasFilters = ['q', 'activity_type', 'location_type', 'difficulty', 'price', 'radius', 'sort'].some(k => first(sp[k]) !== '');
-  const canonical = catalogCanonical(SITE, isPlaces ? '/places' : '/routes', page, hasFilters);
-  if (page <= 1 || hasFilters) return { ...BASE_METADATA, alternates: { canonical } };
-  const title = `Маршруты по Камчатке — страница ${page}`;
+  const { canonical, robots } = routesListIndexing(SITE, {
+    page,
+    hasPageParam: pageParam !== '',
+    hasFilters,
+    isPlacesTab: isPlaces,
+  });
   return {
     ...BASE_METADATA,
-    title,
     alternates: { canonical },
-    openGraph: { ...BASE_METADATA.openGraph, images: defaultOgImages(), title, url: canonical },
+    robots,
+    openGraph: { ...BASE_METADATA.openGraph, images: defaultOgImages(), url: canonical },
   };
 }
 
@@ -214,7 +221,10 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           '@type': 'ListItem',
           position: (page - 1) * LIMIT + i + 1,
           name: it.title,
-          url: `${SITE}${it.kind === 'place' ? '/places/' : '/routes/'}${it.id}`,
+          // Адрес — ЧПУ карточки, как у /places (lib/routes/url-slug): по id
+          // карточка отвечает 308, и Google брал UUID-копию главной вместо ЧПУ
+          // из sitemap (GSC 01.12: /places/kurilskoe-ozero, visitkamchatka-kuril-lake).
+          url: `${SITE}${catalogHref(it, '/routes')}`,
         })),
       }
     : null;

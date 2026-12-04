@@ -18,7 +18,7 @@ import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Waves, Droplets, Sun, Moon, Phone, X, ChevronDown, MapPin, User, Mountain, Footprints, CalendarDays, Navigation, Radar, ClipboardCheck, LifeBuoy, Compass, Camera, Fish, Map as MapIcon, CalendarX, Clock, Pause, Play, Bus, Ticket, BedDouble, Car, type LucideIcon } from 'lucide-react';
+import { Waves, Droplets, Sun, Moon, Phone, X, ChevronDown, MapPin, User, Mountain, Footprints, CalendarDays, Navigation, Radar, ClipboardCheck, LifeBuoy, Compass, Camera, Fish, Map as MapIcon, CalendarX, CalendarCheck, Clock, Pause, Play, Bus, Ticket, BedDouble, Car, type LucideIcon } from 'lucide-react';
 import BottomNav from '@/components/shared/BottomNav';
 import { HeroKuzmichChats } from '@/components/homepage/HeroKuzmichChats';
 import { HomeWeatherStrip } from '@/components/homepage/HomeWeatherStrip';
@@ -45,6 +45,7 @@ import {
 import { plateFacts, HOME_PLATES_ORDER_NOTE, HOME_TOURS_PHOTO_NOTE } from '@/lib/home/plate-facts';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { AVAILABILITY_LABEL } from '@/lib/tours/catalog-availability';
+import { ANY_DATE_LINE } from '@/lib/tours/request-window';
 import EmergencyAction from '@/components/shared/EmergencyAction';
 import { ShareButton } from '@/components/shared/ShareButton';
 import Logo from '@/components/shared/Logo';
@@ -605,7 +606,11 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
                     {/* Условия отмены — дословно из поля тура (решение владельца
                         24.09 п.3): своей сетки сроков и процентов здесь нет. */}
                     {p.cancellationPolicy && <div className="cancel">{p.cancellationPolicy}</div>}
-                    {p.availability === 'season_over' && <div className="avail"><CalendarX aria-hidden size={14} />{AVAILABILITY_LABEL.season_over}</div>}
+                    {/* Сезон кончился, а тур без календаря принимает любую дату —
+                        его строка, как у карточки каталога (слово владельца 02.12 «1»). */}
+                    {p.availability === 'season_over' && (p.acceptsAnyDate
+                      ? <div className="avail"><CalendarCheck aria-hidden size={14} />{ANY_DATE_LINE}</div>
+                      : <div className="avail"><CalendarX aria-hidden size={14} />{AVAILABILITY_LABEL.season_over}</div>)}
                     <div className="buy">
                       <Link className="buy-cta" href={href} tabIndex={clone ? -1 : undefined}>{p.kind === 'tour' ? 'Смотреть тур' : 'Открыть'}</Link>
                     </div>

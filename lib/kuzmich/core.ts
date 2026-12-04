@@ -12,7 +12,7 @@ import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
-import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
+import { sellerLegalName, sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { loadActiveTourPromotions, promotionsForAgent } from '@/lib/tours/tour-promotion';
 import { pool } from '@/lib/db-pool';
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
@@ -99,6 +99,7 @@ import { logText } from '@/lib/log/log-text';
 import { redactPII, redactUserTurns, redactTurnPD } from '@/lib/security/pii-redact';
 import { wrapUntrusted, untrustedField, currentUntrustedMark, untrustedMarkInstructions, withUntrustedRun } from '@/lib/ai/untrusted';
 import { assertDailyLlmBudget, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { takeMessengerSlot, messengerRestText } from '@/lib/kuzmich/messenger-chat-guard';
 
 /** Потолки чужих полей в строке каталога: колонка short_description — VARCHAR(500). */
 const SHORT_DESCRIPTION_MAX = 500;
@@ -303,6 +304,11 @@ interface TourContextRow {
   activity_type: string | null;
   location_name: string | null;
   operator_name: string | null;
+  /**
+   * Наименование юрлица исполнителя — только legal_info.companyName, не вывеска.
+   * В строку каталога идёт как «Продавец: …», без ИНН; нет имени — поля нет.
+   */
+  operator_legal_name?: string | null;
   /** Компания тура — ключ круга по компаниям (orderOffersByCompanyTurns). */
   operator_id?: string | null;
   available_slots: number | null;
@@ -684,6 +690,9 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
                (ot.description IS NOT NULL OR ot.meeting_point IS NOT NULL
                 OR ot.included IS NOT NULL OR ot.what_to_bring IS NOT NULL) AS has_details,
                p.name AS operator_name,
+               -- Юрлицо исполнителя — тот же источник, что get_tour_details
+               -- (legal_info.companyName). Вывеска p.name за юрлицо не выдаётся.
+               NULLIF(btrim(p.legal_info->>'companyName'), '') AS operator_legal_name,
                ot.operator_id::text AS operator_id,
                -- Указатель фильтра get_tours (ловушка MCP 29.10): полное
                -- описание, программа и главное место. В строку не печатаются.
@@ -775,6 +784,10 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       // них — признаки отдельной реплики: untrustedField их снимает.
       const loc   = r.location_name ? ` — ${untrustedField(r.location_name)}` : '';
       const op    = r.operator_name ? ` | Оп: ${untrustedField(r.operator_name)}` : '';
+      // Продавец в списке — только юрлицо, без ИНН (ИНН остаётся в get_tour_details).
+      // Нет companyName — строку не печатаем и не выдумываем «уточняется».
+      const legal = sellerLegalName(r);
+      const seller = legal ? ` | Продавец: ${untrustedField(legal)}` : '';
       // Только по сезону (#2244, #2245): у тура без календаря с записанным
       // сезоном «все даты свободны» было бы неправдой — свободны даты сезона.
       const window = r.has_schedule === false
@@ -809,7 +822,7 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
         : '';
       const brief = r.short_description ? ` — ${untrustedField(r.short_description, SHORT_DESCRIPTION_MAX)}` : '';
       const details = r.has_details ? ' [есть детали: вызови get_tour_details]' : '';
-      const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${slots}${nextDate}${brief}${details}`;
+      const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${seller}${slots}${nextDate}${brief}${details}`;
       // Указатель — из полей той же строки базы, не из напечатанной строки:
       // в ней имя компании и служебный текст (lib/search/tour-match).
       entries.set(String(r.id), { line, ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null });
@@ -3507,16 +3520,37 @@ export async function aiChat(opts: {
    * памяти — нет: они вошли бы в каждый следующий ответ настоящему человеку.
    */
   persist?: boolean;
+  /**
+   * Слот чата уже занят (голос над обычным суточным пределом, счёт в потолок
+   * беды). Предел повторно не проверяется и место второй раз не берётся.
+   */
+  messengerSlotTaken?: boolean;
 }): Promise<void> {
   const { chatId, text, mode, reply, userId, userName, visionDescription, platform, afterReply, contextNote, shownFacts } = opts;
   const persist = opts.persist !== false;
+  const messenger = platform === 'tg' || platform === 'max';
+
+  // Предел на один чат Telegram/MAX — до записи в историю и до модели
+  // (защита 02.12, PT-7). Беда над пределом получает готовый блок 112 сразу.
+  // messengerSlotTaken — слот уже занят голосовым допуском (потолок беды).
+  if (messenger && !opts.messengerSlotTaken) {
+    const slot = takeMessengerSlot(platform, chatId, text, persist);
+    if (!slot.allowed) {
+      await reply(chatId, slot.text);
+      if (afterReply) await afterReply(chatId, slot.text);
+      return;
+    }
+  }
 
   try {
     await assertDailyLlmBudget();
   } catch (err) {
     if (!isDailyBudgetStopped(err)) throw err;
-    await reply(chatId, KUZMICH_DAILY_REST_TEXT);
-    if (afterReply) await afterReply(chatId, KUZMICH_DAILY_REST_TEXT);
+    // Стоп расходов: модель не зовётся. В мессенджере — 112 и ссылка SOS,
+    // при беде ещё блок с советами (а не одна строка про «отдыхает»).
+    const rest = messenger ? messengerRestText(text) : KUZMICH_DAILY_REST_TEXT;
+    await reply(chatId, rest);
+    if (afterReply) await afterReply(chatId, rest);
     return;
   }
 
@@ -3751,8 +3785,10 @@ export async function aiChat(opts: {
   }
   } catch (err) {
     if (!isDailyBudgetStopped(err)) throw err;
-    await reply(chatId, KUZMICH_DAILY_REST_TEXT);
-    if (afterReply) await afterReply(chatId, KUZMICH_DAILY_REST_TEXT);
+    // Стоп закрылся посреди хода: тот же текст, что у стопа на входе.
+    const rest = messenger ? messengerRestText(text) : KUZMICH_DAILY_REST_TEXT;
+    await reply(chatId, rest);
+    if (afterReply) await afterReply(chatId, rest);
   }
   });
 }
@@ -3849,8 +3885,14 @@ export async function processMessage(opts: {
    * и поддельное «вернулся» закрыло бы чужой контроль (разбор противником).
    */
   verifiedOrigin?: boolean;
+  /**
+   * Слот чата уже занят: голосовое над обычным суточным пределом пошло в
+   * потолок беды (admitMessengerVoice.reservedDistress). aiChat не берёт
+   * второе место.
+   */
+  messengerSlotTaken?: boolean;
 }): Promise<void> {
-  const { chatId, text, userName, userId, mode, createdVia, pending: pendingMap, reply: replyFn, visionDescription, platform, afterReply, verifiedOrigin } = opts;
+  const { chatId, text, userName, userId, mode, createdVia, pending: pendingMap, reply: replyFn, visionDescription, platform, afterReply, verifiedOrigin, messengerSlotTaken } = opts;
   const cmd = text.split(' ')[0]?.toLowerCase() ?? '';
   // Апдейт MAX без ключа подписки доходит сюда, только пока ключ не задан
   // (lib/max/verified-press): при заданном ключе вебхук его не обрабатывает.
@@ -4091,5 +4133,6 @@ export async function processMessage(opts: {
   await aiChat({
     chatId, text, mode, reply: replyFn, userId, userName, visionDescription, pending: pendingMap, platform, afterReply,
     persist: !maxUnverified,
+    messengerSlotTaken,
   });
 }

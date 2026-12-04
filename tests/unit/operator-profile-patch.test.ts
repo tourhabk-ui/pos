@@ -16,9 +16,14 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
+// Переход «на проверку» идёт в транзакции (#3958): клиент транзакции — тот же
+// подменённый запрос, по одному вызову за раз.
 vi.mock('@/lib/database', () => ({
   query: (...args: unknown[]) => queryMock(...args),
+  transaction: async (fn: (c: { query: (...a: unknown[]) => unknown }) => unknown) => fn({ query: (...a: unknown[]) => queryMock(...a) }),
 }));
+const notifyMock = vi.fn(async () => ({ ok: true }));
+vi.mock('@/lib/telegram/admin-notify', () => ({ notifyAdminOperatorPending: (...a: unknown[]) => notifyMock(...a) }));
 const reachMock = vi.fn();
 // Подменяется только чтение адреса из базы; правило статуса
 // (requestsChannelStatus: MAX или Telegram) — настоящее.
@@ -84,7 +89,11 @@ beforeEach(() => {
   card.status = 'none';
   card.after = 'pending';
   card.journalFails = false;
+  notifyMock.mockClear();
   queryMock.mockImplementation((sql: string) => {
+    if (sql.includes('SELECT profile_status FROM partners WHERE id = $1::uuid FOR UPDATE')) {
+      return Promise.resolve({ rows: [{ profile_status: card.status }] });
+    }
     if (sql.includes('SELECT contacts, location, profile_status FROM partners')) {
       return Promise.resolve({
         rows: [{
@@ -94,7 +103,7 @@ beforeEach(() => {
       });
     }
     if (sql.startsWith('UPDATE partners')) {
-      return Promise.resolve({ rows: sql.includes('RETURNING profile_status') ? [{ profile_status: card.after }] : [] });
+      return Promise.resolve({ rows: sql.includes('RETURNING profile_status') ? [{ profile_status: card.after, company: 'Оператор' }] : [] });
     }
     if (sql.includes('UPDATE operator_applications')) {
       return card.journalFails
@@ -210,6 +219,8 @@ describe('завершение онбординга подаёт заявку (�
     // Вернуть её может только явная подача: иначе любое сохранение формы настройки
     // молча ставило бы отклонённого обратно в очередь.
     card.status = 'rejected';
+    // Запись CASE отклонённую не трогает — сервер вернёт тот же статус.
+    card.after = 'rejected';
     await PATCH(patchReq({ complete_onboarding: true }));
     const [sql] = updateCall();
     expect(sql).not.toMatch(/profile_status = 'rejected'/);
@@ -234,12 +245,12 @@ describe('повторная подача после отказа (слово в
     const [sql, params] = updateCall();
     expect(sql).toMatch(/profile_status = CASE WHEN profile_status = 'rejected' THEN 'pending' ELSE profile_status END/);
     expect(sql).toMatch(/applied_at = CASE WHEN profile_status = 'rejected' THEN NOW\(\) ELSE applied_at END/);
-    expect(sql).toMatch(/RETURNING profile_status$/);
+    expect(sql).toMatch(/RETURNING profile_status, /);
     // Причина прошлого отказа остаётся до следующего решения, как у гида.
     expect(sql).not.toMatch(/profile_review_comment/);
     expect(params.at(-1)).toBe('partner-op');
     expect(journalCalls()).toHaveLength(1);
-    expect(journalCalls()[0][0]).toMatch(/SET status = 'pending' WHERE partner_id = \$1 AND status = 'rejected'/);
+    expect(journalCalls()[0][0]).toMatch(/SET status = 'pending' WHERE partner_id = \$1::uuid AND status = 'rejected'/);
     expect(journalCalls()[0][1]).toEqual(['partner-op']);
   });
 
@@ -349,5 +360,76 @@ describe('статус Telegram-уведомлений — по реальном
     // Привязка аккаунта человека остаётся в вебхуке — кабинет её больше не зовёт.
     expect(read('app/api/telegram/webhook/route.ts')).toMatch(/arg\.startsWith\('link_'\)/);
     expect(read('app/api/telegram/webhook/route.ts')).toMatch(/normalizeBindCode\(arg\)/);
+  });
+});
+
+/**
+ * #3958: сообщение администратору — ровно одно на переход «на проверку»: из
+ * онбординга (none → pending) и при повторной подаче после отказа
+ * (rejected → pending). Второе нажатие и уже одобренный профиль его не шлют.
+ * Журнал — «вставь, если нет» в той же транзакции.
+ */
+describe('переход «на проверку»: журнал и одно сообщение администратору (#3958)', () => {
+  const inserts = () => queryMock.mock.calls.filter(([sql]) => String(sql).startsWith('INSERT INTO operator_applications'));
+
+  it('онбординг none → pending: строка журнала «вставь, если нет» и одно сообщение с названием компании', async () => {
+    const res = await PATCH(patchReq({ complete_onboarding: true }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, message: 'Профиль сохранён', profile_status: 'pending' });
+    expect(inserts()).toHaveLength(1);
+    expect(inserts()[0]![1]).toEqual(['partner-op', 'user-1', 'Оператор']);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledWith({ companyName: 'Оператор', resubmitted: false });
+  });
+
+  it('второе завершение (уже на проверке) и одобренный профиль — ни сообщения, ни журнала', async () => {
+    for (const status of ['pending', 'approved']) {
+      queryMock.mockClear();
+      notifyMock.mockClear();
+      card.status = status;
+      card.after = status;
+      const res = await PATCH(patchReq({ complete_onboarding: true }));
+      expect(res.status).toBe(200);
+      expect(notifyMock).not.toHaveBeenCalled();
+      expect(inserts()).toHaveLength(0);
+    }
+  });
+
+  it('повторная подача rejected → pending: одно сообщение «снова подал», журнал снова ждёт', async () => {
+    card.status = 'rejected';
+    const res = await PATCH(patchReq({ submit_for_review: true }));
+    expect(res.status).toBe(200);
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledWith({ companyName: 'Оператор', resubmitted: true });
+    expect(inserts()).toHaveLength(1);
+  });
+
+  it('решили между чтением и записью (стало approved) — 409 и никакого сообщения', async () => {
+    card.status = 'rejected';
+    card.after = 'approved';
+    const res = await PATCH(patchReq({ submit_for_review: true }));
+    expect(res.status).toBe(409);
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it('сообщение не доставлено — заявка всё равно на проверке, недоставка в логе с именем шага', async () => {
+    notifyMock.mockResolvedValueOnce({ ok: false, reason: 'telegram 400' } as never);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await PATCH(patchReq({ complete_onboarding: true }));
+    expect(res.status).toBe(200);
+    expect(errors).toHaveBeenCalledWith('[hub/operator/profile] сообщение администратору о заявке не доставлено:', 'telegram 400');
+    errors.mockRestore();
+  });
+
+  it('журнал упал — переход остаётся, откат только до точки сохранения, сообщение уходит', async () => {
+    card.status = 'rejected';
+    card.journalFails = true;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await PATCH(patchReq({ submit_for_review: true }));
+    expect(res.status).toBe(200);
+    const sqls = queryMock.mock.calls.map(([q]) => String(q));
+    expect(sqls).toContain('ROLLBACK TO SAVEPOINT operator_application');
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    errors.mockRestore();
   });
 });

@@ -11,7 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     name: Refresh route descriptions
     steps:
+      # Кэш описаний — только ручным запуском с 2026-11-29 (аудит пользы агентов):
+      # route_description_cache не показывает ни одна страница, читают лишь
+      # счётчики /api/health/*. Расписание файла осталось ради шага статуса парков ниже.
       - name: Trigger API
+        if: github.event_name == 'workflow_dispatch'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |

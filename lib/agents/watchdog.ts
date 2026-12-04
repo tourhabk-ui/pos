@@ -53,12 +53,14 @@ import { findUnappliedMigrations, formatUnappliedMigrations } from '@/lib/agents
 import { needsEscalation, type SosOriginClass } from '@/lib/safety/sos-origin';
 import { hashPayload } from '@/lib/safety/ledger';
 import { agentMemory } from '@/lib/agents/memory/agent-memory';
+import { redactPII } from '@/lib/security/pii-redact';
 import {
   MCP_CATALOG_LAUNCH_DATE, MCP_SILENCE_ALERT_FROM_DAYS, MCP_SILENCE_ALERT_UNTIL_DAYS,
 } from '@/lib/mcp/catalogs';
 import { readdirSync } from 'fs';
 import { join } from 'path';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { BOOKING_ANSWER_DEADLINE_HOURS, BOOKING_OPERATOR_NUDGE_HOURS, hoursGenitive } from '@/lib/bookings/answer-ladder';
 
 export interface WatchdogAlert {
   type: 'unconfirmed_booking' | 'operator_no_response' | 'unprocessed_lead' | 'sos_ignored' | 'sos_unattributed' | 'sos_abandoned' | 'seismic_cron_dead' | 'unconfirmed_stay_booking' | 'safety_cron_dead' | 'pending_gear_rental' | 'pending_transfer_booking' | 'push_undelivered' | 'cron_idle' | 'cron_failing' | 'migration_unapplied' | 'migration_failed' | 'operator_registration_spike' | 'payout_release_stuck' | 'payment_held_for_cancelled_booking' | 'cron_fruitless' | 'operator_unreachable' | 'mcp_silent' | 'nonsafety_cron_dead' | 'seat_request_failed' | 'lead_delivery_failed' | 'answer_notice_stuck' | 'tourist_mail_undelivered';
@@ -177,28 +179,55 @@ async function tgSend(text: string): Promise<TgSendOutcome> {
   return tgSendShared('watchdog', text);
 }
 
+/** Сколько операторов тревога о брони без ответа называет поимённо; остальные — числом. */
+export const UNCONFIRMED_NAMED_MAX = 10;
+
+function bookingsWord(n: number): string {
+  const d = n % 10;
+  const dd = n % 100;
+  if (d === 1 && dd !== 11) return 'бронь';
+  if (d >= 2 && d <= 4 && (dd < 12 || dd > 14)) return 'брони';
+  return 'броней';
+}
+
+/**
+ * Брони тура без ответа дольше срока (#3960): владельцу — кто именно молчит и
+ * сколько у него таких броней, а не общее число. Срок — тот же, что называет
+ * справка оператора (lib/bookings/answer-ladder).
+ */
 async function checkUnconfirmedBookings(): Promise<CheckResult> {
   try {
-    const { rows } = await pool.query<{ count: string; oldest_hours: string }>(`
+    const { rows } = await pool.query<{ operator_id: string | null; partner_name: string | null; count: string; oldest_hours: string }>(`
       SELECT
+        ot.operator_id::text    AS operator_id,
+        COALESCE(p.company_name, p.name) AS partner_name,
         COUNT(*)::text          AS count,
-        MAX(EXTRACT(EPOCH FROM (NOW() - created_at))/3600)::text AS oldest_hours
-      FROM operator_bookings
-      WHERE booking_status = 'new'
-        AND created_at < NOW() - INTERVAL '24 hours'
-        AND deleted_at IS NULL
-    `);
-    const count = parseInt(rows[0]?.count ?? '0', 10);
+        MAX(EXTRACT(EPOCH FROM (NOW() - ob.created_at))/3600)::text AS oldest_hours
+      FROM operator_bookings ob
+      LEFT JOIN operator_tours ot ON ot.id = ob.operator_tour_id
+      LEFT JOIN partners p ON p.id = ot.operator_id
+      WHERE ob.booking_status = 'new'
+        AND ob.created_at < NOW() - ($1::int * INTERVAL '1 hour')
+        AND ob.deleted_at IS NULL
+      GROUP BY ot.operator_id, p.company_name, p.name
+      ORDER BY COUNT(*) DESC, MIN(ob.created_at)
+    `, [BOOKING_ANSWER_DEADLINE_HOURS]);
+    const count = rows.reduce((sum, r) => sum + (parseInt(r.count, 10) || 0), 0);
     if (count === 0) return null;
-    const hours = Math.round(parseFloat(rows[0]?.oldest_hours ?? '24'));
+    const hours = Math.round(Math.max(...rows.map((r) => parseFloat(r.oldest_hours) || BOOKING_ANSWER_DEADLINE_HOURS)));
+    const named = rows.slice(0, UNCONFIRMED_NAMED_MAX)
+      .map((r) => `«${r.partner_name?.trim() || 'оператор не записан'}» — ${r.count}`);
+    const rest = rows.length - named.length;
     return {
       type: 'unconfirmed_booking',
       count,
-      details: `${count} бронирований без подтверждения. Старейшее — ${hours}ч назад.`,
+      details:
+        `${count} ${bookingsWord(count)} без ответа оператора дольше ${hoursGenitive(BOOKING_ANSWER_DEADLINE_HOURS)}: ` +
+        `${named.join(', ')}${rest > 0 ? ` и ещё операторов: ${rest}` : ''}. Старейшая — ${hours} ч назад.`,
       // Часы в тексте растут каждый прогон: без своего ключа дебаунс не
       // срабатывал, и одна забытая бронь давала тревогу каждый час (23.11).
-      // Повторяем раз в окно либо когда меняется число броней.
-      debounceOn: `unconfirmed_booking:${count}`,
+      // Повторяем раз в окно либо когда меняется, у кого и сколько броней.
+      debounceOn: `unconfirmed_booking:${count}:${rows.map((r) => `${r.operator_id ?? '-'}=${r.count}`).join(',')}`,
     };
   } catch (err) {
     // §4.0: «не смог проверить» — не «всё хорошо». Сторож, чей запрос
@@ -276,7 +305,7 @@ async function notifyOperatorDirectly(
   const body = [
     `<b>Привет, ${escapeHtml(partnerName)}!</b>`,
     '',
-    `У тебя ${count} ${count === 1 ? 'бронирование ожидает' : 'бронирований ожидают'} ответа уже больше 48 часов.`,
+    `У тебя ${count} ${count === 1 ? 'бронирование ожидает' : 'бронирований ожидают'} ответа уже больше ${hoursGenitive(BOOKING_OPERATOR_NUDGE_HOURS)}.`,
     `Самое раннее — ${oldest}.`,
   ].join('\n');
   return sendPartnerNotice(
@@ -382,10 +411,11 @@ async function checkOperatorNoResponse(): Promise<CheckResult> {
        LEFT JOIN partners p ON p.id = ot.operator_id
        LEFT JOIN users u_reach ON u_reach.id = p.user_id
        WHERE ob.booking_status = 'new'
-         AND ob.created_at < NOW() - INTERVAL '48 hours'
+         AND ob.created_at < NOW() - ($1::int * INTERVAL '1 hour')
          AND ob.deleted_at IS NULL
        GROUP BY ot.operator_id, p.slug, p.company_name, p.name, p.category,
                 p.telegram_chat_id, u_reach.telegram_id, p.max_chat_id`,
+      [BOOKING_OPERATOR_NUDGE_HOURS],
     );
     if (rows.length === 0) return null;
 
@@ -1979,6 +2009,25 @@ async function splitByDebounce(
   return { due, suppressed };
 }
 
+/** Предел текста ВНИМАНИЯ в памяти сторожа. */
+export const DEBOUNCE_TEXT_MAX = 300;
+
+/**
+ * Короткий текст ВНИМАНИЯ для памяти сторожа (слово Фло 01.12). Сообщение
+ * говорит «и ещё N без изменений — писали в последние 12 ч, не повторяю», а в
+ * памяти до этого лежали только тип и время: что именно «без изменений»,
+ * прочитать было негде. Текст — тот же `details`, без телефонов и почт
+ * (`redactPII`), в одну строку, не длиннее DEBOUNCE_TEXT_MAX. Читается в
+ * /hub/admin/brain, в ленте памяти агентов (watchdog · alert_sent).
+ */
+export function debounceMemoryText(details: string): string {
+  const flat = redactPII(details).replace(/\s+/g, ' ').trim();
+  if (flat.length <= DEBOUNCE_TEXT_MAX) return flat;
+  // Суррогатную пару не рвём: одинокая половина (\ud83c) не проходит в JSONB,
+  // remember() молча теряет строку, и ВНИМАНИЕ уходило бы каждые полчаса.
+  return `${flat.slice(0, DEBOUNCE_TEXT_MAX - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
+
 /** Отмечает отправленные ВНИМАНИЕ-алерты, чтобы не повторять их в окне дебаунса. */
 async function markDebounced(alerts: readonly WatchdogAlert[]): Promise<void> {
   const expires = new Date(Date.now() + WATCHDOG_ALERT_DEBOUNCE_HOURS * 3_600_000);
@@ -1989,7 +2038,7 @@ async function markDebounced(alerts: readonly WatchdogAlert[]): Promise<void> {
         agent_id: 'watchdog',
         memory_type: 'alert_sent',
         key: watchdogDebounceKey(a),
-        value: { type: a.type, sent_at: new Date().toISOString() },
+        value: { type: a.type, sent_at: new Date().toISOString(), text: debounceMemoryText(a.details) },
         expires_at: expires,
       })),
   );

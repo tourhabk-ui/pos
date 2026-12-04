@@ -79,6 +79,9 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'ugms-forecast': ['db_read', 'db_write', 'net_out'],
   'user-photo-hero': ['db_read', 'db_write', 'pd_direct'],
   'user-photo-moderate': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
+  // 01.12: память «Пульса Ведара» (этап 2.1) — чтение блока, одна строка
+  // журнала прогонов в сутки и аренда окна; без сети, модели и сообщений.
+  'vedar-pulse-snapshot': ['db_read', 'db_write'],
   'build-sha-probe': [],
   // 15.10, P3-02: проба заголовков адреса клиента — без БД и без сети.
   'client-ip-headers-probe': [],
@@ -227,6 +230,10 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // чистит их redactPII до дедупа в модели, веб-поиска и записи (проверка
   // MCP). С ПД он работал и раньше — признак стал видимым вместе с чисткой.
   'kb-gap': ['db_read', 'db_write', 'net_out', 'ai', 'pd_direct'],
+  // 30.11: утренняя сводка ядра владельцу (шаг 5 серии «ядро») — читает журнал
+  // прогонов, события ядра и книги расхода, пишет отметку прогона, шлёт одно
+  // сообщение в Telegram. Модель не зовёт: `ai` здесь быть не должно.
+  'kernel-digest': ['db_read', 'db_write', 'net_out', 'telegram'],
   'kernel-worker': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'kml-inbox': ['db_read', 'db_write'],
   'kuzmich': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
@@ -359,6 +366,8 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   'route-sanity-census': ['db_read'],
   'route-slug-census': ['db_read'],
   'route-title-census': ['db_read'],
+  // Маршруты, названные по вулкану, и путь запрета к ним — только счёт (#4087).
+  'route-volcano-census': ['db_read'],
   'route-translit-census': ['db_read', 'db_write'],
   'route-twins-enrich': ['db_read', 'db_write'],
   'route-twins-hide': ['db_read', 'db_write'],
@@ -413,6 +422,9 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // запись лежит глубже обхода переписи. Писать крон не перестал: у тура на
   // сайте он кладёт правку на проверку (`writes: true` в cron-schedulers).
   'tour-describe': ['db_read'],
+  // Сигнал администратору о новых правках туров (#3959): пишет только отметку
+  // «сообщено» у правки, сообщение — в личку владельца в Telegram.
+  'tour-edit-signal': ['db_read', 'db_write', 'telegram'],
   // 'db_write' снят 23.11 у обоих кронов ниже по той же причине, что у
   // tour-describe: снимки и точка сбора уходят дверью автомата
   // (lib/tours/photos-door → lib/tours/tour-change), своей записи в тур у

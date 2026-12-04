@@ -9,6 +9,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/auth/middleware';
 import { callGeminiPDF } from '@/lib/ai/providers';
+import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
+import { accessFailure, operatorAccess } from '@/lib/operators/team-access';
+import { aiQuotaRefusal, takeOperatorAiCall } from '@/lib/operators/ai-quota';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,6 +57,10 @@ export async function POST(req: NextRequest) {
   // Разбор PDF зовёт модель — только оператору, не любому вошедшему.
   const authResult = await requireOperator(req);
   if (authResult instanceof NextResponse) return authResult;
+  // Предел ИИ считается на компанию (#3961): без кабинета считать не на кого.
+  // Менеджер команды разбирает PDF за компанию владельца.
+  const access = await operatorAccess(authResult.userId);
+  if (access.kind !== 'owner' && access.kind !== 'manager') return accessFailure(access);
 
   try {
     const formData = await req.formData();
@@ -83,6 +90,13 @@ export async function POST(req: NextRequest) {
     // Convert to base64
     const arrayBuffer = await file.arrayBuffer();
     const pdfBase64 = Buffer.from(arrayBuffer).toString('base64');
+
+    // Дневной предел ИИ компании (#3961): после проверки файла, до модели.
+    const quota = await takeOperatorAiCall(access.partnerId, 'pdf_import');
+    if (!quota.ok) {
+      const refusal = aiQuotaRefusal(quota);
+      return NextResponse.json({ success: false, error: refusal.error }, { status: refusal.status });
+    }
 
     // Extract tour data via Gemini
     const raw = await callGeminiPDF(pdfBase64, EXTRACT_PROMPT);
@@ -140,6 +154,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, data: result });
   } catch (error) {
+    // Стоп расхода на ИИ за сутки — не сбой, а лимит (#3961): называем его.
+    if (isDailyBudgetStopped(error)) {
+      return NextResponse.json({ success: false, error: OPERATOR_AI_DAILY_LIMIT_TEXT }, { status: 503 });
+    }
     const msg = error instanceof Error ? error.message : 'Unknown error';
     return NextResponse.json(
       { success: false, error: 'Ошибка обработки файла', details: process.env.NODE_ENV === 'development' ? msg : undefined },

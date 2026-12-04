@@ -313,7 +313,9 @@ export async function GET(request: NextRequest) {
   const metrics = await collectMetrics();
   const messages = buildPrompt(metrics, date);
 
-  const analysis = await callAIWithModelDirect(messages, 'openai/gpt-4o-mini');
+  // Без закреплённого id (29.11.2026, CLAUDE.md §8): модель выбирает водопад
+  // по каталогу провайдера, а не снапшот 2024 года через OpenRouter.
+  const analysis = await callAIWithModelDirect(messages);
 
   if (!analysis) {
     return NextResponse.json({ ok: false, error: 'AI недоступен' }, { status: 503 });

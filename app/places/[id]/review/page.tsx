@@ -48,6 +48,7 @@ export default function PlaceReviewPage({ params }: Props) {
   const [loading, setLoading]       = useState(false);
   const [error, setError]           = useState<string | null>(null);
   const [done, setDone]             = useState(false);
+  const [published, setPublished]   = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -63,6 +64,9 @@ export default function PlaceReviewPage({ params }: Props) {
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error ?? 'Ошибка');
+      // Сервер говорит, опубликован ли отзыв сразу (была поездка) или ждёт
+      // модератора: экран не обещает того, чего нет.
+      setPublished(json.data?.status === 'published');
       setDone(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка отправки');
@@ -80,7 +84,11 @@ export default function PlaceReviewPage({ params }: Props) {
           <h1 className="text-2xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-playfair)' }}>
             Спасибо за отзыв!
           </h1>
-          <p className="text-[var(--text-secondary)]">Ваш отзыв поможет другим туристам.</p>
+          <p className="text-[var(--text-secondary)]">
+            {published
+              ? 'Ваш отзыв опубликован и поможет другим туристам.'
+              : 'Отзыв появится на странице места после проверки модератором.'}
+          </p>
           <button
             onClick={() => router.push(`/places/${id}`)}
             className="ds-btn ds-btn-primary"

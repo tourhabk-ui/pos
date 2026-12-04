@@ -13,7 +13,10 @@ const smartSearchLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
  * AI Smart Search API
  * Умный поиск туров с AI анализом запроса
  *
- * AUTH: Public — AI search for visitors
+ * Вход: Edge пускает сюда только вошедших — роута нет в реестре публичных API
+ * (lib/auth/public-api-routes, зона §7); пометка «открыт гостю», стоявшая
+ * здесь, была неверна (проверка пишущих маршрутов 02.12). Вызывающих в
+ * репозитории нет.
  */
 export async function POST(request: Request) {
   const ip = getClientIp(request.headers);

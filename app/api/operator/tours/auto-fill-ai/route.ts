@@ -12,6 +12,8 @@ import type { TourPatchInput } from '@/lib/tours/tour-write';
 import { requireOperator } from '@/lib/auth/middleware';
 import { accessFailure, operatorAccess } from '@/lib/operators/team-access';
 import { callAIWaterfall } from '@/lib/ai/providers';
+import { isDailyBudgetStopped, OPERATOR_AI_DAILY_LIMIT_TEXT } from '@/lib/ai/daily-spend-gate';
+import { aiQuotaRefusal, takeOperatorAiCall } from '@/lib/operators/ai-quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -194,6 +196,14 @@ export async function runAutoFillAI(operatorId: string, tourId: string | number)
     return { status: 400, body: { error: 'Tour must have title and description before AI fill' } };
   }
 
+  // Дневной предел ИИ компании (#3961): после проверки владения и полей —
+  // чужой тур и пустая форма вызова не тратят — и до модели.
+  const quota = await takeOperatorAiCall(operatorId, 'auto_fill');
+  if (!quota.ok) {
+    const refusal = aiQuotaRefusal(quota);
+    return { status: refusal.status, body: { error: refusal.error } };
+  }
+
   // Generate fills with AI
   const fills = await generateTourFills(tour);
 
@@ -306,6 +316,11 @@ export async function POST(request: NextRequest) {
     const outcome = await runAutoFillAI(operatorId, tourId);
     return NextResponse.json(outcome.body, { status: outcome.status });
   } catch (error) {
+    // Стоп расхода на ИИ за сутки — не сбой, а лимит (#3961). До 01.12 он
+    // уходил «Failed to auto-fill tour» с кодом 500.
+    if (isDailyBudgetStopped(error)) {
+      return NextResponse.json({ error: OPERATOR_AI_DAILY_LIMIT_TEXT }, { status: 503 });
+    }
     if (error instanceof SyntaxError) {
       return NextResponse.json(
         { error: 'AI generated invalid response, please try again' },

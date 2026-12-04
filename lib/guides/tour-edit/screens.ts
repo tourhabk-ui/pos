@@ -397,7 +397,7 @@ export function scheduleKindLine(t: Pick<ChatTour, 'scheduleKind' | 'seasonStart
     return `Как вы выезжаете: в любой день сезона (${ruShort(t.seasonStart)}–${ruShort(t.seasonEnd)}). Даты ниже — исключения: закрыть день, ограничить места.`;
   }
   if (t.scheduleKind === 'departures') return 'Как вы выезжаете: только в свои даты — туристы выбирают из открытых ниже.';
-  return 'Как вы выезжаете: не указано — туристы видят «даты по запросу».';
+  return 'Как вы выезжаете: не указано — без расписания туристы оставляют заявку на дату внутри сезона, а если сезон не записан или прошёл — на любую дату. Места подтверждаете вы.';
 }
 
 function scheduleKindButtons(t: Pick<ChatTour, 'id' | 'scheduleKind'>): CabinetButton[] {

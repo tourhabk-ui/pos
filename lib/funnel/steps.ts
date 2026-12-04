@@ -25,6 +25,12 @@
  *                              сайта брони (entityId = id объекта, миграция 1179)
  *   stay_message_click      — нажата ссылка на чат в мессенджере на карточке
  *                              объекта (entityId = id объекта, миграция 1181)
+ *   lead_start              — первое касание заявки на подбор: форма /request
+ *                              (entityId = 'request') или «Запросить подробное
+ *                              предложение» в планировщике (entityId = 'planner')
+ *                              — #3951
+ *   stay_request_start      — первое касание заявки хозяину жилья без номеров
+ *                              (entityId = id объекта) — #3951
  *
  * Пять последних — счётчик спроса на жильё (решение владельца 29.09): платить
  * TravelLine за подключение (100 000 ₽ + минимум 200 000 ₽ в год) имеет смысл,
@@ -51,6 +57,8 @@ export const FUNNEL_STEPS = [
   'stay_external_booking',
   'stay_phone_call',
   'stay_message_click',
+  'lead_start',
+  'stay_request_start',
 ] as const;
 
 export type FunnelStep = (typeof FUNNEL_STEPS)[number];
@@ -67,10 +75,30 @@ export type FunnelStep = (typeof FUNNEL_STEPS)[number];
  *                       BOOKING_REJECT_REASONS, entity_id = id тура (если
  *                       назван), source = канал
  *
+ *   request_submitted — заявка любого другого вида записана (#3951): подбор,
+ *                       часть поездки у менеджера, машина, прокат, жильё,
+ *                       запрос мест. source = «вид:дверь» (requestSource),
+ *                       entity_id = id тура или объекта, если он есть. Бронь
+ *                       тура сюда не входит — её считает booking_submitted.
+ *   agent_draft_created  — ИИ-агент собрал черновик заявки, ссылка на /confirm
+ *                          выдана (entity_id = инструмент, source = mcp|a2a)
+ *   agent_draft_opened   — человек впервые открыл ссылку черновика
+ *   agent_draft_sent     — человек нажал «Отправить», заявка записана
+ *   agent_draft_expired  — черновик удалён неотправленным по сроку ссылки
+ *
+ * Ни в одном шаге нет имени, телефона, почты, текста заявки и токена ссылки.
  * Просмотр карточки тура сюда по-прежнему не входит: его пишет собственная
  * метрика (page_views), владелец 08.08.
  */
-export const SERVER_FUNNEL_STEPS = ['booking_submitted', 'booking_rejected'] as const;
+export const SERVER_FUNNEL_STEPS = [
+  'booking_submitted',
+  'booking_rejected',
+  'request_submitted',
+  'agent_draft_created',
+  'agent_draft_opened',
+  'agent_draft_sent',
+  'agent_draft_expired',
+] as const;
 export type ServerFunnelStep = (typeof SERVER_FUNNEL_STEPS)[number];
 
 /** Все шаги воронки — для срезов и отчётов; маяк знает только FUNNEL_STEPS. */
@@ -90,7 +118,7 @@ export const BOOKING_REJECT_REASONS = [
   'MAX_EXCEEDED',         // запрошено больше, чем вмещает тур или дата
   'NO_SLOTS',             // мест на дату не осталось
   'OUT_OF_SEASON',        // даты нет в календаре, и она вне сезона тура
-  'PRICE_UNKNOWN',        // размер группы вне ступеней цены
+  'PRICE_UNKNOWN',        // суммы нет: группа вне ступеней цены или у тура цены нет
   'DUPLICATE',            // у аккаунта уже есть живая бронь на этот тур и дату
   'DATE_PAST',           // дата в прошлом (проверка формы сайта)
   'GUEST_EMAIL_REQUIRED', // гость без e-mail (форма сайта)
@@ -107,13 +135,49 @@ export const BOOKING_REJECT_REASON_RU: Record<BookingRejectReason, string> = {
   MAX_EXCEEDED: 'группа больше вместимости',
   NO_SLOTS: 'мест на дату нет',
   OUT_OF_SEASON: 'дата вне сезона',
-  PRICE_UNKNOWN: 'цена для группы не названа',
+  PRICE_UNKNOWN: 'цена не названа (у тура или для группы)',
   DUPLICATE: 'повторная бронь того же аккаунта на тот же день',
   DATE_PAST: 'дата в прошлом',
   GUEST_EMAIL_REQUIRED: 'гость без e-mail',
   INVALID_FORM: 'форма не прошла проверку',
   SERVER_ERROR: 'сбой сервера',
 };
+
+/**
+ * Вид записанной заявки (#3951) — первая половина `source` у request_submitted.
+ * `tour` — заявка на конкретный тур, ушедшая лидом (MCP create_booking_request,
+ * вопрос о дате со страницы тура). Бронь тура в системе — не вид здесь: её
+ * пишет booking_submitted, и сводка считает её тем же видом «тур».
+ */
+export const FUNNEL_REQUEST_KINDS = ['tour', 'lead', 'trip', 'charter', 'rental', 'stay', 'seat'] as const;
+export type FunnelRequestKind = (typeof FUNNEL_REQUEST_KINDS)[number];
+
+/** Вид словами — для карточки сводки дня и воронки. */
+export const FUNNEL_REQUEST_KIND_RU: Record<FunnelRequestKind, string> = {
+  tour: 'тур',
+  seat: 'запрос мест',
+  lead: 'подбор',
+  trip: 'поездка у менеджера',
+  charter: 'машина',
+  rental: 'прокат',
+  stay: 'жильё',
+};
+
+/** Колонка source — VARCHAR(40), миграция 1358. */
+export const FUNNEL_SOURCE_MAX = 40;
+
+/**
+ * Источник брони, заведённой ответом оператора на запрос мест
+ * (lib/seat-requests): сам запрос уже записан как `seat:…`, и счёт заявок
+ * эту бронь второй раз не берёт.
+ */
+export const SEAT_ANSWER_BOOKING_SOURCE = 'seat_request';
+
+/** `source` заявки: «вид:дверь», дверь — канал входа (site_planner, mcp, a2a …). */
+export function requestSource(kind: FunnelRequestKind, door: string): string {
+  const d = door.trim() || 'other';
+  return `${kind}:${d}`.slice(0, FUNNEL_SOURCE_MAX);
+}
 
 /** Действия исполнения — вторая половина «активированной поездки». */
 export const EXECUTION_STEPS: readonly FunnelStep[] = [

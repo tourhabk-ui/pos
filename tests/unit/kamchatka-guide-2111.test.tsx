@@ -62,12 +62,19 @@ describe('гид по Камчатке — реестр', () => {
 });
 
 describe('гид по Камчатке — блок', () => {
-  it('полный и компактный блок — 15–20 главных ссылок, указатель на хабах держит сирот', () => {
+  it('полный и компактный блок — главные ссылки (ориентир 15–20, зимой 22), указатель на хабах держит сирот', () => {
     const featured = featuredGuideLandings();
     expect(featured.length).toBeGreaterThanOrEqual(15);
-    expect(featured.length).toBeLessThanOrEqual(20);
+    expect(featured.length).toBeLessThanOrEqual(22);
     expect(featured.length).toBe(FEATURED_GUIDE_PATHS.length);
     expect(featured.map((l) => l.path)).toEqual([...FEATURED_GUIDE_PATHS]);
+    expect(FEATURED_GUIDE_PATHS).toContain('/novyj-god-na-kamchatke');
+    expect(FEATURED_GUIDE_PATHS).toContain('/gornolyzhnye-bazy-kamchatki');
+    expect(FEATURED_GUIDE_PATHS).toContain('/kamchatka-s-detmi');
+    expect(FEATURED_GUIDE_PATHS).not.toContain('/kamchatka-v-yanvare');
+    const deti = FEATURED_GUIDE_PATHS.indexOf('/kamchatka-s-detmi');
+    expect(FEATURED_GUIDE_PATHS[deti + 1]).toBe('/novyj-god-na-kamchatke');
+    expect(FEATURED_GUIDE_PATHS[deti + 2]).toBe('/gornolyzhnye-bazy-kamchatki');
 
     const full = renderToStaticMarkup(<KamchatkaGuide variant="full" />);
     const compact = renderToStaticMarkup(<KamchatkaGuide variant="compact" />);
@@ -79,6 +86,14 @@ describe('гид по Камчатке — блок', () => {
     expect(footer).toContain('data-kamchatka-guide="compact"');
     expect(full).toContain('Гид по Камчатке');
     expect(footer).toContain('Гид по Камчатке');
+    expect(full).toContain('href="/novyj-god-na-kamchatke"');
+    expect(full).toContain('href="/gornolyzhnye-bazy-kamchatki"');
+    expect(full).toContain('href="/kamchatka-s-detmi"');
+    expect(full).not.toContain('href="/kamchatka-v-yanvare"');
+    expect(compact).toContain('href="/novyj-god-na-kamchatke"');
+    expect(compact).toContain('href="/gornolyzhnye-bazy-kamchatki"');
+    expect(footer).toContain('href="/novyj-god-na-kamchatke"');
+    expect(footer).toContain('href="/gornolyzhnye-bazy-kamchatki"');
     const featuredHref = (slug: string) => featured.some((l) => l.slug === slug);
     for (const slug of ORPHANS) {
       const href = `href="${landingBySlug(slug).path}"`;

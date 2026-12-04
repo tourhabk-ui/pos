@@ -113,6 +113,12 @@ export interface PolicyContext {
 export interface PolicyVerdict {
   decision: PolicyDecision;
   reason: string;
+  /**
+   * Код отказа, по которому вызывающий отличает временный отказ от запрета.
+   * 'llm_budget' — закрыт суточный стоп трат LLM (PR 1b серии «ядро»):
+   * действие откладывается до открытия стопа, а не отклоняется навсегда.
+   */
+  code?: 'llm_budget';
 }
 
 export interface AgentTask {

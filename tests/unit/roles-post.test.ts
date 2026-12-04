@@ -64,6 +64,9 @@ function mockDb(opts: { userExists?: boolean; partnerExists?: boolean } = { user
     if (sql.includes('SELECT id, email, name, role, updated_at FROM users')) {
       return Promise.resolve({ rows: [{ id: USER_ID, email: 'u@x.ru', name: 'Юзер', role: 'stay', updated_at: '2026-10-23' }] });
     }
+    if (sql.includes('SELECT id, role, preferences FROM users')) {
+      return Promise.resolve({ rows: opts.userExists === false ? [] : [{ id: USER_ID, role: 'tourist', preferences: { roles: ['tourist'] } }] });
+    }
     if (sql.includes('SELECT id, role FROM users')) {
       return Promise.resolve({ rows: opts.userExists === false ? [] : [{ id: USER_ID, role: 'tourist' }] });
     }

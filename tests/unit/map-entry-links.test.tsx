@@ -15,7 +15,7 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
 import {
-  MAP_SAFETY_HREF, MAP_START_PAYLOADS, mapPlaceHref, mapTargetFromSearch, mapTargetFromStartParam, maxStartAppLink,
+  MAP_SAFETY_HREF, MAP_START_PAYLOADS, compactMapOpensHome, mapPlaceHref, mapTargetFromSearch, mapTargetFromStartParam, maxStartAppLink,
   type MapFocus,
 } from '@/lib/map/map-target';
 
@@ -75,6 +75,30 @@ describe('цель ссылки на карту', () => {
     expect(maxStartAppLink('vedar_bot', 'place-mutnovsky')).toBe('https://max.ru/vedar_bot?startapp=place-mutnovsky');
     expect(maxStartAppLink('vedar_bot', 'место')).toBeNull();
     expect(maxStartAppLink('bad/bot', 'map')).toBeNull();
+  });
+
+  it('узкий вход /map/compact: без распознанного WebAppStartParam — на главную; map, map-safety, place и volcano — карта', () => {
+    for (const params of [
+      {},
+      { WebAppStartParam: '' },
+      { WebAppStartParam: '   ' },
+      { WebAppStartParam: 'feed' },
+      { WebAppStartParam: 'home' },
+      { WebAppStartParam: 'place-' },
+      { WebAppStartParam: 'нет' },
+      { WebAppStartParam: [] },
+      { place: 'mutnovsky' },
+      { show: 'safety' },
+      { place: 'mutnovsky', show: 'safety' },
+    ]) {
+      expect(compactMapOpensHome(params), JSON.stringify(params)).toBe(true);
+    }
+    expect(compactMapOpensHome({ WebAppStartParam: 'map' })).toBe(false);
+    expect(compactMapOpensHome({ WebAppStartParam: 'map-safety' })).toBe(false);
+    expect(compactMapOpensHome({ WebAppStartParam: 'place-mutnovsky' })).toBe(false);
+    expect(compactMapOpensHome({ WebAppStartParam: 'volcano-koryaksky' })).toBe(false);
+    expect(compactMapOpensHome({ WebAppStartParam: ['map-safety', 'feed'] })).toBe(false);
+    expect(compactMapOpensHome({ WebAppStartParam: 'map', place: 'mutnovsky' })).toBe(false);
   });
 });
 

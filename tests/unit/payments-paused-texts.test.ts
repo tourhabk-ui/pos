@@ -50,7 +50,6 @@ const GATED = [
   'app/hub/agent/stats/_StatsClient.tsx',
   'app/auth/login/_AuthPageClient.tsx',
   'app/api/auth/register/route.ts',
-  'app/api/auth/register-operator/route.ts',
 ];
 
 describe('тексты при выключенной оплате', () => {
@@ -66,12 +65,6 @@ describe('тексты при выключенной оплате', () => {
       expect(readFileSync(f, 'utf8')).toMatch(/platformAcceptsPayments\(\)|agentRoleOpen\(\)/);
     });
   }
-
-  it('регистрация партнёра не называет ставку комиссии и не спрашивает согласия с ней', () => {
-    const src = readFileSync('app/api/partners/register/route.ts', 'utf8');
-    expect(src).not.toMatch(/комиссии 10%|rate:\s*10|z\.literal\(true[^)]*комисси/);
-    expect(src).not.toMatch(/platformAcceptsPayments/);
-  });
 
   it('справка не обещает удержание денег, выплаты и комиссию', () => {
     const text = JSON.stringify(HELP_ARTICLES);

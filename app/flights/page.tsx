@@ -35,6 +35,11 @@ export const metadata: Metadata = {
     locale: 'ru_RU',
     type: 'website',
   },
+  twitter: {
+    card: 'summary_large_image',
+    title: FLIGHTS_PAGE_TITLE,
+    description: FLIGHTS_PAGE_DESCRIPTION,
+  },
 };
 
 export default async function FlightsPage() {

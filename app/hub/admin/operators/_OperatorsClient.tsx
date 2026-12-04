@@ -54,6 +54,8 @@ interface OperatorRow {
   /** Каналы по колонкам доставки (lib/partners/reach), не по contacts JSONB. */
   has_telegram: boolean;
   has_max: boolean;
+  /** Туров в черновике: не опубликованы, не удалены (#3958). Поля нет — старый ответ. */
+  draft_tours?: number;
   slug: string | null;
   widget_enabled: boolean;
   widget_domains: string[];
@@ -439,6 +441,14 @@ export function OperatorCard({
               title="Не подключён ни MAX, ни Telegram: заявки до партнёра не дойдут"
             >
               Нет канала
+            </span>
+          )}
+          {typeof op.draft_tours === 'number' && op.draft_tours > 0 && (
+            <span
+              className="text-[10px] px-2 py-0.5 rounded-full font-medium text-[var(--text-secondary)] border border-[var(--border)]"
+              title="Туры оператора, которые ещё не опубликованы"
+            >
+              {`В черновике: ${op.draft_tours}`}
             </span>
           )}
           <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${STATUS_CLS[op.profile_status] ?? STATUS_CLS.none}`}>

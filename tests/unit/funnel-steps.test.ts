@@ -43,7 +43,12 @@ describe('словарь один на всех', () => {
   });
 
   it('шаги сервера (#2882) маяку недоступны: их нет в FUNNEL_STEPS, они в ALL_FUNNEL_STEPS, просмотров среди них нет', () => {
-    expect([...SERVER_FUNNEL_STEPS]).toEqual(['booking_submitted', 'booking_rejected']);
+    expect([...SERVER_FUNNEL_STEPS]).toEqual([
+      'booking_submitted', 'booking_rejected',
+      // Учёт пути до заявки (#3951): заявка любого вида и черновик агента.
+      'request_submitted',
+      'agent_draft_created', 'agent_draft_opened', 'agent_draft_sent', 'agent_draft_expired',
+    ]);
     for (const s of SERVER_FUNNEL_STEPS) {
       expect(FUNNEL_STEPS as readonly string[]).not.toContain(s);
       expect(ALL_FUNNEL_STEPS).toContain(s);

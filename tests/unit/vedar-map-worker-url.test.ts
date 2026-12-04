@@ -74,9 +74,18 @@ describe('перенесённый воркер совпадает с устан
     }
   });
 
-  it('воркер импортирует shared относительно себя — потому оба и переносятся', () => {
+  it('относительный импорт воркера, если он есть, ведёт на файл рядом', () => {
+    // 6.11 импортировал ./maplibre-gl-shared.mjs. 6.19 собрал воркер в один
+    // файл, shared.mjs пустой. Появится соседний импорт — он обязан быть
+    // одним из переносимых файлов, а не чужим адресом.
     const worker = readFileSync(join(vendorDir, 'maplibre-gl-worker.mjs'), 'utf-8');
-    expect(worker).toMatch(/from"\.\/maplibre-gl-shared\.mjs"/);
+    // Три формы: `from"./x"`, `import"./x"` и `import("./x")` (и с пробелами).
+    const specs = [...worker.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'](\.\/[^"']+)["']/g)].map((m) => m[1]);
+    for (const spec of specs) {
+      const name = spec.replace(/^\.\//, '');
+      expect(MAPLIBRE_WORKER_FILES, `${spec} не переносится рядом с воркером`).toContain(name);
+      expect(existsSync(join(vendorDir, name)), `нет ${name} рядом с воркером`).toBe(true);
+    }
   });
 });
 

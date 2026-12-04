@@ -15,8 +15,11 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PlaceData } from '@/components/places/types';
 import { placeFaq, type PlaceFaqInput } from '@/lib/places/place-faq';
+import { officialTermsForPlace } from '@/lib/places/official-terms';
 import { composeAccessText } from '@/lib/places/access-text';
 import { hazardPhrase } from '@/lib/safety/hazard-labels';
 import { MCHS_REQUIRED_PHRASE } from '@/lib/safety/mchs-registration';
@@ -122,6 +125,38 @@ describe('правило: без ответа нет и вопроса', () => {
   });
 });
 
+
+describe('mapNote и официальная страница условий', () => {
+  it('фраза блока «на карте» дописывается к «как добраться», если её ещё нет в ответе', () => {
+    const note = 'До озера добираются вертолётом с аэродромов вблизи Елизово. Источник: https://kronoki.ru/ru/visit/information-for-all/excursions/150.html';
+    const qa = byQ(placeFaq({ ...FULL, mapNote: note }));
+    const a = qa['Как добраться до места «Вулкан Горелый»?'];
+    expect(a.startsWith(accessOf(FULL).join(' '))).toBe(true);
+    expect(a).toContain(note);
+    expect(a).toMatch(/kronoki\.ru/);
+  });
+
+  it('та же фраза повторно не дублируется', () => {
+    const note = 'Подъезд по грунтовой дороге от Паратунки';
+    const a = byQ(placeFaq({ ...FULL, mapNote: note }))['Как добраться до места «Вулкан Горелый»?'];
+    expect(a.split(note).length).toBe(2);
+  });
+
+  it('«сколько стоит» — ссылка без цифр; без officialTerms вопроса нет', () => {
+    expect(Object.keys(byQ(placeFaq(FULL))).some((q) => q.startsWith('Сколько стоит'))).toBe(false);
+    const qa = byQ(placeFaq({
+      ...FULL,
+      officialTerms: {
+        url: 'https://kronoki.ru/ru/visit/information-for-all/excursions/150.html',
+        label: 'Кроноцкий заповедник, «Озеро у Высокой горы»',
+      },
+    }));
+    const a = qa['Сколько стоит посещение места «Вулкан Горелый»?'];
+    expect(a).toBe('Стоимость на этой странице не публикуем. Актуальные условия — Кроноцкий заповедник, «Озеро у Высокой горы»: https://kronoki.ru/ru/visit/information-for-all/excursions/150.html.');
+    expect(a).not.toMatch(/₽|руб/);
+  });
+});
+
 const PLACE = {
   id: '4a474632-d8d6-4147-9fa1-ed149edb1a62',
   name: 'Вулкан Горелый',
@@ -180,5 +215,45 @@ describe('карточка места с посадочной (Сыщик 21.11,
     const faq = [...container.querySelectorAll('script[type="application/ld+json"]')]
       .filter((s) => (JSON.parse(s.textContent ?? '{}') as { '@type'?: string })['@type'] === 'FAQPage');
     expect(faq.length).toBe(0);
+  });
+});
+
+describe('проводка: страница → клиент → FAQ, slug а не arkId', () => {
+  it('страница передаёт клиенту canonicalId пропом slug; id остаётся arkId', () => {
+    const page = readFileSync(join(process.cwd(), 'app/places/[id]/page.tsx'), 'utf-8');
+    const client = readFileSync(join(process.cwd(), 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf-8');
+    const render = page.match(/<PlaceDetailClient\b[^/]*\/>/);
+    expect(render, 'вызов PlaceDetailClient на странице не найден').toBeTruthy();
+    expect(render![0]).toMatch(/\bid=\{arkId\}/);
+    expect(render![0]).toMatch(/\bslug=\{canonicalId\}/);
+    expect(client).toMatch(/officialTermsForPlace\(slug\)/);
+    expect(client).not.toMatch(/officialTermsForPlace\(id\)/);
+  });
+
+  it('карточка с UUID в id и слагом ozero-kronotskoe даёт «сколько стоит» в FAQ и FAQPage', async () => {
+    const { default: PlaceDetailClient } = await import('@/app/places/[id]/_PlaceDetailClient');
+    const arkId = '4a474632-d8d6-4147-9fa1-ed149edb1a62';
+    const place = { ...PLACE, id: arkId, name: 'Озеро Кроноцкое' };
+    const { container } = render(
+      <PlaceDetailClient id={arkId} slug="ozero-kronotskoe" initialPlace={place} />,
+    );
+    const section = screen.getByTestId('faq-section');
+    const visible = [...section.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    const expected = placeFaq({
+      ...place,
+      officialTerms: officialTermsForPlace('ozero-kronotskoe'),
+    }).map((i) => [i.question, i.answer]);
+    expect(visible).toEqual(expected);
+    const price = visible.find(([q]) => String(q).startsWith('Сколько стоит посещение места «Озеро Кроноцкое»?'));
+    expect(price?.[1]).toContain('https://kronoki.ru/ru/visit/information-for-all/excursions/150.html');
+    expect(price?.[1]).not.toMatch(/₽|руб/);
+    // По одному arkId (как было до правки) вопроса бы не было.
+    expect(officialTermsForPlace(arkId)).toBeNull();
+
+    const ld = [...container.querySelectorAll('script[type="application/ld+json"]')]
+      .map((s) => JSON.parse(s.textContent ?? '{}') as { '@type'?: string; mainEntity?: Array<{ name: string; acceptedAnswer: { text: string } }> })
+      .find((j) => j['@type'] === 'FAQPage');
+    expect(ld, 'разметки FAQPage нет').toBeDefined();
+    expect(ld!.mainEntity!.map((q) => [q.name, q.acceptedAnswer.text])).toEqual(visible);
   });
 });

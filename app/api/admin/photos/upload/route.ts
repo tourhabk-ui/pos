@@ -8,13 +8,30 @@
  * Поля FormData:
  *   file     — изображение (jpg/png/webp/heic), уже изменённое в размере клиентом
  *   profile  — (опционально) hero | activity | bento | gallery
+ *
+ * Имя файла и папку (проверка пишущих маршрутов 02.12) подсказывает модель, а
+ * модель читает снимок: текст на кадре мог продиктовать ей «../../имя» или
+ * имя существующего снимка сайта. Теперь имя проходит одно правило, откуда бы
+ * ни пришло (латиница, цифры, «_» и «-»), к нему добавляется случайный хвост —
+ * загрузка не перезаписывает уже лежащий снимок, — а папка берётся только из
+ * своего списка. Отказ — словами, причина с кодом в логе.
+ *
+ * Снимок уходит в зарубежную модель только очищенным от метаданных
+ * (lib/images/strip-metadata — то же правило, что у распознавания снимков):
+ * в EXIF бывает место съёмки и имя владельца камеры (слово владельца 03.12,
+ * «6 да»). Снимок, который очистить не удалось (HEIC, битый файл), в модель
+ * не уходит вовсе: загрузка сохраняется, поля заполняются руками, причина —
+ * в логе. Тип снимка для модели — по байтам, а не всегда «image/jpeg».
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/middleware';
 import path from 'path';
 import fs from 'fs/promises';
+import { randomBytes } from 'node:crypto';
 import { isS3Configured, uploadToS3 } from '@/lib/storage/s3';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { stripImageMetadata } from '@/lib/images/strip-metadata';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +45,16 @@ const PROFILE_DIRS: Record<string, string> = {
 };
 
 type Profile = 'hero' | 'activity' | 'bento' | 'gallery';
+
+/** Профиль из своего списка; иное (в том числе имена свойств объекта) — null. */
+function knownProfile(value: unknown): Profile | null {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PROFILE_DIRS, value) ? value as Profile : null;
+}
+
+/** Имя файла без расширения: латиница, цифры, «_» и «-», до 60 знаков. */
+function safeBaseName(raw: string): string {
+  return raw.replace(/\s+/g, '_').replace(/[^a-z0-9_-]/gi, '').toLowerCase().slice(0, 60);
+}
 
 // ── Vision AI ─────────────────────────────────────────────────────────────────
 
@@ -53,7 +80,7 @@ interface AnalysisResult {
   quality: 'excellent' | 'good' | 'skip';
 }
 
-async function analyzeImage(imageBase64: string): Promise<AnalysisResult | null> {
+async function analyzeImage(imageBase64: string, mediaType: string): Promise<AnalysisResult | null> {
   const anthropicKey = process.env.ANTHROPIC_API_KEY;
   const openrouterKey = process.env.OPENROUTER_API_KEY;
 
@@ -72,7 +99,7 @@ async function analyzeImage(imageBase64: string): Promise<AnalysisResult | null>
           messages: [{
             role: 'user',
             content: [
-              { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageBase64 } },
+              { type: 'image', source: { type: 'base64', media_type: mediaType, data: imageBase64 } },
               { type: 'text', text: VISION_PROMPT },
             ],
           }],
@@ -96,7 +123,7 @@ async function analyzeImage(imageBase64: string): Promise<AnalysisResult | null>
           messages: [{
             role: 'user',
             content: [
-              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBase64}` } },
+              { type: 'image_url', image_url: { url: `data:${mediaType};base64,${imageBase64}` } },
               { type: 'text', text: VISION_PROMPT },
             ],
           }],
@@ -109,8 +136,9 @@ async function analyzeImage(imageBase64: string): Promise<AnalysisResult | null>
         return JSON.parse(clean) as AnalysisResult;
       }
     }
-  } catch {
-    // Vision недоступен — вернём null, UI покажет ручные поля
+  } catch (err) {
+    // Vision недоступен — вернём null, UI покажет ручные поля; причина — в лог.
+    logSwallowedFailure('admin/photos/upload', 'разбор снимка моделью', err);
   }
   return null;
 }
@@ -138,28 +166,28 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Файл слишком большой (макс. 60 МБ)' }, { status: 400 });
   }
 
-  const profileOverride = formData.get('profile') as Profile | null;
+  const profileOverride = knownProfile(formData.get('profile'));
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
 
-    // AI-анализ: клиент уже снизил размер → используем буфер напрямую
-    const imageBase64 = buffer.toString('base64');
-    const analysis = await analyzeImage(imageBase64);
+    // В модель — только очищенный от метаданных снимок; не очистился — не уходит.
+    const clean = stripImageMetadata(buffer.toString('base64'));
+    let analysis: AnalysisResult | null = null;
+    if (clean.ok) {
+      analysis = await analyzeImage(clean.base64, `image/${clean.format}`);
+    } else {
+      console.error(`[admin/photos/upload] снимок не отправлен модели: ${clean.reason}`);
+    }
 
-    const profile: Profile = profileOverride ?? (analysis?.profile as Profile) ?? 'gallery';
-    const dir = PROFILE_DIRS[profile] ?? 'gallery';
+    const profile: Profile = profileOverride ?? knownProfile(analysis?.profile) ?? 'gallery';
+    const dir = PROFILE_DIRS[profile];
 
-    // Безопасное имя файла
-    const baseName = (
-      analysis?.filename ||
-      path.basename(file.name, path.extname(file.name))
-        .replace(/\s+/g, '_')
-        .replace(/[^a-z0-9_-]/gi, '')
-        .toLowerCase()
-    ).slice(0, 60);
-
-    const outFilename = `${baseName}.jpg`;
+    // Имя — по одному правилу для подсказки модели и для имени файла; хвост —
+    // чтобы не перезаписать снимок, который уже лежит под тем же именем.
+    const suggested = typeof analysis?.filename === 'string' ? safeBaseName(analysis.filename) : '';
+    const baseName = suggested || safeBaseName(path.basename(file.name, path.extname(file.name))) || 'photo';
+    const outFilename = `${baseName}_${randomBytes(4).toString('hex')}.jpg`;
     const s3Key = `images/${dir}/${outFilename}`;
 
     let servePath: string;
@@ -203,7 +231,7 @@ export async function POST(request: NextRequest) {
       analysis: analysis ?? null,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Неизвестная ошибка';
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logSwallowedFailure('admin/photos/upload', 'сохранение снимка', err);
+    return NextResponse.json({ error: 'Снимок не сохранён. Попробуйте ещё раз.' }, { status: 500 });
   }
 }

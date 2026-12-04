@@ -30,6 +30,7 @@ import { escapeHtml } from '@/lib/text/escape-html';
 import { logAgentRun } from '@/lib/agents/run-logger';
 import { tgSend } from '@/lib/notifications/tg-send';
 import { withSpendAgent } from '@/lib/ai/usage-context';
+import { BUDGET_STOP_SKIP_REASON, isCronBudgetStopped } from '@/lib/agents/budget-stop-skip';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -143,6 +144,25 @@ export async function POST(req: NextRequest) {
     );
     if (dry_run) {
       return NextResponse.json({ ok: true, dry_run: true, reason, would_process: rows.map((r) => ({ id: r.id, place: r.place })) });
+    }
+
+    // Суточный стоп LLM закрыт (шаг 3 серии «ядро»): зрение не ответит ни по
+    // одному снимку. Прогон пропускается целиком — снимки не читаются, сводка
+    // админу не уходит; они остаются в очереди агента до открытия стопа.
+    if (rows.length > 0 && await isCronBudgetStopped('user-photo-moderate')) {
+      void logAgentRun({
+        agent_id: 'user-photo-moderate',
+        status: 'partial',
+        started_at,
+        duration_ms: Date.now() - started_at.getTime(),
+        items_processed: 0,
+        items_created: 0,
+        errors_count: 0,
+        metadata: { skip_reason: BUDGET_STOP_SKIP_REASON, waiting: rows.length },
+      });
+      return NextResponse.json({
+        ok: true, dry_run: false, reason, skipped: BUDGET_STOP_SKIP_REASON, moderated: 0, failed_count: 0, waiting: rows.length,
+      });
     }
 
     const done: Array<Record<string, unknown>> = [];

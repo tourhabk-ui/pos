@@ -98,13 +98,13 @@
 import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
 import type { PoolClient } from 'pg';
 import { honestTourPrice } from '@/lib/tours/honest-price';
-import { PriceTierMissError } from '@/lib/tours/price-tiers';
+import { PriceTierMissError, TOUR_PRICE_UNKNOWN_TEXT } from '@/lib/tours/price-tiers';
 import { transaction } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
 import { linkContactQuietly } from '@/lib/crm/contacts';
 import { tourDurationDays, tourEndDate, type TourDurationSource } from '@/lib/bookings/duration';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
-import { requestWindow, dateInWindow, outOfSeasonText } from '@/lib/tours/request-window';
+import { requestWindow, dateInWindow, outOfSeasonText, type WindowInput } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 
@@ -116,7 +116,7 @@ export type ReserveErrorCode =
   | 'MAX_EXCEEDED'   // запрошено больше, чем вмещает тур или дата
   | 'NO_SLOTS'       // мест на дату не осталось
   | 'OUT_OF_SEASON'  // даты нет в календаре, и она вне записанного сезона тура
-  | 'PRICE_UNKNOWN'  // размер группы вне ступеней цены: суммы нет, её называет оператор
+  | 'PRICE_UNKNOWN'  // суммы нет: группа вне ступеней цены или у тура цены нет вовсе — её называет оператор
   | 'DUPLICATE';     // у этого аккаунта уже есть живая бронь на этот тур и эту дату (слово владельца 16.11)
 
 /**
@@ -353,6 +353,29 @@ export async function readTourDays(
     params,
   );
   return days.rows;
+}
+
+/**
+ * Дата выезда без строки календаря — только по сезону тура (#2244, #2245,
+ * lib/tours/request-window). Строка календаря — слово оператора и сильнее
+ * сезона: открытую им дату правило не трогает.
+ *
+ * Правило одно на все двери брони. До 02.12 оно стояло только внутри
+ * `reserveBooking`, и дверь реселлера (lib/octo/service) ставила холд на
+ * любую дату тура без календаря — вне сезона тоже.
+ */
+export function assertStartInSeason(
+  days: TourDay[],
+  tour: WindowInput,
+  date: string,
+  today: string = kamchatkaToday(),
+): void {
+  const startDay = days[0];
+  if (startDay && (startDay.available_slots != null || startDay.is_cancelled != null)) return;
+  const window = requestWindow(tour, today);
+  if (window.kind === 'season' && !dateInWindow(window, date)) {
+    throw new ReserveError('OUT_OF_SEASON', outOfSeasonText(window, date));
+  }
 }
 
 /**
@@ -617,16 +640,7 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
     // статусов).
     const days = await readTourDays(client, input.tourId, input.date, endDate);
 
-    // Дата выезда без строки календаря — только по сезону тура (#2244,
-    // #2245, lib/tours/request-window). Строка календаря — слово оператора и
-    // сильнее сезона: открытую им дату правило не трогает.
-    const startDay = days[0];
-    if (!startDay || (startDay.available_slots == null && startDay.is_cancelled == null)) {
-      const window = requestWindow(tour, kamchatkaToday());
-      if (window.kind === 'season' && !dateInWindow(window, input.date)) {
-        throw new ReserveError('OUT_OF_SEASON', outOfSeasonText(window, input.date));
-      }
-    }
+    assertStartInSeason(days, tour, input.date);
 
     assertDaysOpen(days, {
       participants: input.participants,
@@ -670,6 +684,13 @@ async function reserveBookingInner(input: ReserveInput): Promise<Reserved> {
       throw err;
     }
     const totalPrice = price.total;
+    // Цены у тура нет (base_price NULL или 0) и ступень её не дала:
+    // `Number(null)` = 0, и бронь записалась бы с суммой 0 ₽, а турист получил
+    // бы письмо «Сумма: 0 ₽» (#3955). Сумму, которой оператор не называл, не
+    // записываем — тот же довод, что у группы вне ступеней выше.
+    if (!(Number.isFinite(totalPrice) && totalPrice > 0)) {
+      throw new ReserveError('PRICE_UNKNOWN', TOUR_PRICE_UNKNOWN_TEXT);
+    }
 
     /**
      * Чья продажа. Бронь за клиента агента — его, без вопросов. Иначе —

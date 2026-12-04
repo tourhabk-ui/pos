@@ -686,7 +686,10 @@ KPI: ${task.context.kpi_target ?? 'снизить p95 latency на 25%'}
 
 // ═══════════════════════════════════════════════════════════════
 // EXECUTOR: TOUR SUSPEND (Quality Agent)
-// Деактивирует тур с плохими отзывами, уведомляет оператора
+// Деактивирует тур с плохими отзывами, сообщает владельцу в Telegram.
+// ЗАПРЕЩЁН политикой ядра с 30.11 (слово владельца): initiative.tour_suspend
+// стоит в FORBIDDEN_CAPABILITIES — автомат тур партнёра с витрины не снимает.
+// Код недостижим, как у остальных запрещённых типов.
 // ═══════════════════════════════════════════════════════════════
 async function executeTourSuspend(task: ExecutionTask): Promise<ExecutionResult> {
   const changes: string[] = [];

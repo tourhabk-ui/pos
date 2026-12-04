@@ -204,20 +204,39 @@ const nextConfig = {
 
   // outputFileTracingRoot removed — may prevent standalone output
 
-  // pdfkit читает AFM-шрифты своего пакета при создании документа —
+  // pdfkit нельзя отдавать вебпаку Next. Сборка 0.21 читает sRGB-профиль
+  // через new URL(..., import.meta.url) и сама пишет: если пакет забандлен,
+  // import.meta.url пропадает и стандартный шрифт из каталога пакета не
+  // находится. На PR #3947 сборка умерла раньше, на сборе данных страницы
+  // /api/leads/[id]/proposal/pdf: бандлер передал fs путь-URL
+  // («Received an instance of URL»). Внешний пакет грузит Node как есть.
+  // Сторож: tests/unit/pdfkit-standalone-fonts.test.ts.
+  serverExternalPackages: ['pdfkit', 'typescript'],
+
+  // pdfkit читает AFM-шрифты и профиль своего пакета при создании документа —
   // без include standalone-трассировка может их потерять, и любой PDF
   // падает с ENOENT (~1 МБ данных, лимит 50 МБ не задевает).
   //
-  // С pdfkit 0.20 стандартные шрифты грузятся НЕ файлами из js/data, а
-  // модулями через подпутевой импорт пакета: require('#standard-fonts/Helvetica')
-  // → js/standard-fonts/Helvetica.cjs (поле "imports" в его package.json).
-  // Трассировка standalone такие require по шаблону не видит, каталог в
-  // образ не попадал, и PDF предложения на проде падал «Cannot find module
-  // '#standard-fonts/Helvetica'» (скрин владельца 11.10). ~200 КБ. Сторож
-  // tests/unit/pdfkit-standalone-fonts.test.ts сверяет список с полем
-  // "imports" установленного pdfkit — обновят пакет, сменится путь, и он
-  // покраснеет до деплоя, а не на телефоне.
+  // С pdfkit 0.20 стандартные шрифты грузятся модулями через подпутевой
+  // импорт: require('#standard-fonts/Helvetica') → js/standard-fonts/Helvetica.cjs
+  // (поле "imports"). С 0.21 то же каталог, но обычным require из сборки
+  // node: require('./standard-fonts/Helvetica.cjs'); поля imports для шрифтов
+  // больше нет. Трассировка standalone такой require по шаблону не видит,
+  // каталог в образ не попадал, и PDF предложения на проде падал
+  // «Cannot find module '#standard-fonts/Helvetica'» (скрин владельца 11.10).
+  // ~200 КБ. Сторож сверяет список с тем, как шрифты грузит УСТАНОВЛЕННЫЙ
+  // pdfkit — обновят пакет, сменится путь, и он покраснеет до деплоя.
+  // typescript — парсер сторожа правок агента (lib/agents/execution/code-change-content.ts,
+  // T-117 PR-4c). Пакет в devDependencies, а нужен исполнителю на проде: явно
+  // внешний (не в бандл) и явно в трассировке маршрутов, которые зовут
+  // исполнитель, — иначе сторож откажет на любую правку агента. В образ — один
+  // файл lib/typescript.js (~9 МБ) и package.json. Сторож
+  // tests/unit/code-change-ast-guard.test.ts держит обе строки.
+  // serverExternalPackages ниже держит и pdfkit, и typescript.
+
   outputFileTracingIncludes: {
+    '/api/cron/kernel-worker': ['./node_modules/typescript/lib/typescript.js', './node_modules/typescript/package.json'],
+    '/api/admin/execute-all': ['./node_modules/typescript/lib/typescript.js', './node_modules/typescript/package.json'],
     '/api/**': [
       './node_modules/pdfkit/js/data/**',
       './node_modules/pdfkit/js/standard-fonts/**',
@@ -375,6 +394,10 @@ const nextConfig = {
       // страницы — /plans/…; остальные месяцы уже лежат в корне (/kamchatka-v-oktyabre и т.д.).
       { source: '/kamchatka-v-iyune', destination: '/plans/kamchatka-v-iyune', permanent: true },
       { source: '/kamchatka-v-sentyabre', destination: '/plans/kamchatka-v-sentyabre', permanent: true },
+      // Русской страницы /kamchatka-zimoj нет и не было: живой гид —
+      // /zh/kamchatka-zimoj, без языковой пары. Обходчики иногда отбрасывают
+      // префикс /zh/. Постоянный редирект на существующую статью «Зима на Камчатке».
+      { source: '/kamchatka-zimoj', destination: '/articles/zima', permanent: true },
       // Листинг операторов канонический на /operators: после SSR (шаг 3, #460)
       // дубли отдавали идентичный контент и каннибалили бы друг друга в индексе.
       // marketplace-вариант — до общего :path*-правила, чтобы редирект был одним хопом.
@@ -388,6 +411,36 @@ const nextConfig = {
       { source: '/marketplace/:path*', destination: '/catalog/:path*',                 permanent: true },
       { source: '/marketplace',        destination: '/catalog',                        permanent: true },
       { source: '/tours',              destination: '/catalog',                        permanent: true },
+      // 30.11: четыре тура «Камчатской рыбалки» сняты с витрины. Точные
+      // правила — выше общего /tours/:slug, иначе короткий адрес уйдёт на
+      // /catalog/tours/<slug> и там останется 404. Семейные — на посадочную
+      // «с детьми», рыболовные — на хаб рыбалки (живого 1:1 нет).
+      { source: '/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/catalog/tours/nedelnyj-rybolovnyj-tur-7-dnej', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/catalog/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/zh/catalog/tours/osennyaya-rybalka-oktyabr-noyabr', destination: '/rybalka-na-kamchatke-tury', permanent: true },
+      { source: '/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/catalog/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/catalog/tours/semejnyj-nedelnyj-tur', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      { source: '/zh/catalog/tours/semejnyj-tur-vyhodnogo-dnya', destination: '/kamchatka-s-detmi', permanent: true },
+      // 02.12: «Погружение в культуру Севера» (Лагуна) снято с витрины —
+      // у оператора тур в архиве (1535). Живой 1:1 — «Дух Камчатки»: та же
+      // программа (корякское стойбище, песни и танцы, костюмы, яранга,
+      // питомник ездовых собак) и та же краткая подпись. Точные правила —
+      // выше общего /tours/:slug. Китайский адрес — на живую /zh/tours/…
+      // той же карточки, не через /zh/catalog/tours (там 404 даже у живых).
+      { source: '/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/catalog/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/catalog/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/zh/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/zh/tours/lagexp-dukh-kamchatki', permanent: true },
+      { source: '/zh/catalog/tours/lagexp-pogruzhenie-v-kulturu-severa', destination: '/zh/tours/lagexp-dukh-kamchatki', permanent: true },
       // ЧПУ туров (30.09): /tours/{адрес или число} — короткая форма карточки.
       { source: '/tours/:slug',        destination: '/catalog/tours/:slug',            permanent: true },
       // Страниц отдельных сторонних приложений больше нет (07.11, миграция 1396):

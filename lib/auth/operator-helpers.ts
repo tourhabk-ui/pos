@@ -5,6 +5,7 @@
 
 import { query } from '@/lib/database';
 import { operatorAccess } from '@/lib/operators/team-access';
+import { ensurePartnerForRole } from '@/lib/auth/partner-profile';
 
 /**
  * След неудавшейся проверки.
@@ -39,38 +40,41 @@ export async function getOperatorPartnerId(userId: string): Promise<string | nul
     // иначе он увидел бы пустой кабинет «оператора» вместо «доступ закрыт».
     if (access.reason === 'revoked') return null;
 
-    // Auto-create partner profile if missing
-    const userResult = await query(
-      `SELECT name, email, role FROM users WHERE id = $1`,
+    // ── Карточки нет: почему она заводится здесь, а не отказ (#3961, п. 4) ──
+    //
+    // Карточку оператора заводят регистрация (в своей транзакции), смена
+    // роли (POST /api/auth/switch-role) и администратор. Смена роли сначала
+    // меняет роль и только потом заводит карточку; сбой второго шага роль не
+    // откатывает, а повторная смена отвечает «уже в этой роли» и карточку не
+    // заводит. Отказ здесь оставил бы такого человека с ролью оператора и
+    // кабинетом «профиль не найден» без выхода. Поэтому кабинет доводит дело
+    // до конца — но тем же создателем, что смена роли (ensurePartnerForRole):
+    // одна форма записи, менеджеру команды своя карточка не заводится,
+    // гонку двух запросов держит уникальный индекс (user_id, category).
+    // До 03.12 здесь была своя вставка, мимо проверки менеджера и молча.
+    //
+    // Новая карточка не одобрена: на витрину она не выходит (publicPartnerSql),
+    // туров до одобрения — не больше десяти (lib/operators/cabinet-quotas).
+    const userResult = await query<{ role: string }>(
+      `SELECT role FROM users WHERE id = $1`,
       [userId]
     );
-    
-    if (userResult.rows.length === 0) {
-      return null;
-    }
-    
-    const user = userResult.rows[0];
+    const role = userResult.rows[0]?.role;
 
-    // Администратор, открывший кабинет оператора, — не оператор. До 25.09
-    // helper заводил ему партнёрскую запись category='operator', и в каталоге
-    // партнёров появлялись «операторы» из сотрудников платформы. Нет записи —
-    // null; вызывающие роуты отвечают на это 403/404 «профиль не найден».
-    if (user.role === 'admin') {
-      return null;
+    // Карточка оператора — только тому, чья роль в базе сейчас оператор.
+    // Администратор, открывший кабинет, — не оператор: до 25.09 ему заводилась
+    // карточка, и в каталоге появлялись «операторы» из сотрудников. Токен с
+    // ролью оператора у человека, который уже сменил роль в другой вкладке,
+    // карточки тоже не получает. Вызывающие отвечают на null «профиль не найден».
+    if (role !== 'operator') return null;
+
+    const created = await ensurePartnerForRole(userId, 'operator');
+    if (created) {
+      console.warn(
+        `[operator-helpers] getOperatorPartnerId: карточка оператора ${created} заведена кабинетом, а не регистрацией или сменой роли`
+      );
     }
-    const contact = {
-      email: user.email || '',
-      phone: '',
-    };
-    
-    const partnerResult = await query(
-      `INSERT INTO partners (user_id, name, category, contact, is_verified, rating, review_count)
-       VALUES ($1, $2, 'operator', $3, FALSE, 0, 0)
-       RETURNING id`,
-      [userId, user.name || 'Оператор', JSON.stringify(contact)]
-    );
-    
-    return (partnerResult.rows[0]?.id as string | undefined) ?? null;
+    return created;
   } catch (error) {
     logCheckFailure('getOperatorPartnerId', error);
     return null;

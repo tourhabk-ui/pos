@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
-import { OWNER_DECISIONS } from '@/lib/legal/offer';
 import { SUPPORT } from '@/lib/help/content';
+import { bookingAnswerLadder, bookingDeadlineTip } from '@/lib/bookings/answer-ladder';
+import { OPERATOR_TERMS, operatorTermsLines } from '@/lib/legal/operator-terms';
 import {
   Package, Calendar, DollarSign, BarChart3, Globe, Bell,
   TrendingUp, Users, ExternalLink, CheckCircle, AlertTriangle,
@@ -86,7 +87,7 @@ export default function OperatorHelpClient() {
       desc: 'Все входящие заявки и их статусы',
       tips: [
         'Уведомление в Telegram приходит автоматически после создания заявки',
-        'Подтвердите или отклоните в течение 24 часов',
+        bookingDeadlineTip(),
         'В карточке — контакт туриста для связи',
         // Выплат нет, пока платформа платежи не принимает (23.11).
         ...(platformAcceptsPayments() ? ['Статус «Выполнено» запускает выплату'] : []),
@@ -101,13 +102,9 @@ export default function OperatorHelpClient() {
       tips: platformAcceptsPayments() ? [
         'Укажите реквизиты СБП или расчётный счёт',
         'Деньги удерживаются: конец тура + 36 часов',
-        'Ставку комиссии назначает платформа, автоматически она не меняется',
+        OPERATOR_TERMS.rateByOwner,
         'Выплата после разблокировки — 3 рабочих дня',
-      ] : [
-        'Ведар сейчас платежи не принимает и комиссию не берёт',
-        OWNER_DECISIONS.noCommission,
-        'Турист платит вам напрямую — реквизиты сообщаете ему вы',
-      ],
+      ] : operatorTermsLines(),
     },
     {
       href: '/hub/operator/analytics',
@@ -186,7 +183,8 @@ export default function OperatorHelpClient() {
           <div className="text-sm">
             <p className="font-semibold text-[var(--text-primary)] mb-1">Важно знать</p>
             <ul className="space-y-1 text-[var(--text-secondary)]">
-              <li>Подтверждайте бронирования в течение 24 часов — иначе автоотмена</li>
+              {/* Что будет с бронью без ответа — те же часы, что у кронов (#3960); автоотмены нет. */}
+              {bookingAnswerLadder().map((line) => <li key={line}>{line}</li>)}
               <li>Подключите Кузьмича в Telegram или MAX — уведомления приходят автоматически</li>
               {platformAcceptsPayments() && <li>Заполните реквизиты в разделе Финансы до первой выплаты</li>}
             </ul>
@@ -311,8 +309,6 @@ export default function OperatorHelpClient() {
             {' · '}
             Telegram:{' '}
             <a href={`https://t.me/${SUPPORT.telegram}`} target="_blank" rel="noopener noreferrer" className="text-[var(--ocean)] hover:underline">@{SUPPORT.telegram}</a>
-            {' · '}
-            Ответ в течение 4 часов в рабочее время (UTC+12)
           </p>
         </div>
       </div>

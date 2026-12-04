@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pageSlots, parsePage, catalogCanonical, ALL_PAGES_MAX } from '@/lib/seo/catalog-paging';
+import { pageSlots, parsePage, catalogCanonical, routesListIndexing, ALL_PAGES_MAX } from '@/lib/seo/catalog-paging';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 
@@ -54,15 +54,40 @@ describe('canonical каталога', () => {
     expect(catalogCanonical(S, '/routes', 3, true)).toBe('https://vedarai.ru/routes');
   });
 
-  it('обе страницы считают canonical от номера, а не ставят раздел всегда', () => {
-    for (const f of ['app/routes/(list)/page.tsx', 'app/places/page.tsx']) {
-      const src = read(f);
-      expect(src, f).toMatch(/export async function generateMetadata/);
-      expect(src, f).toMatch(/catalogCanonical\(/);
-      expect(src, f).not.toMatch(/export const metadata/);
-    }
-    // Вкладка мест на /routes — дубль /places.
-    expect(read('app/routes/(list)/page.tsx')).toMatch(/isPlaces \? '\/places' : '\/routes'/);
+  it('/places по-прежнему считает canonical страницы пагинации', () => {
+    const src = read('app/places/page.tsx');
+    expect(src).toMatch(/export async function generateMetadata/);
+    expect(src).toMatch(/catalogCanonical\(/);
+    expect(src).not.toMatch(/export const metadata/);
+    expect(catalogCanonical('https://vedarai.ru', '/places', 5, false)).toBe('https://vedarai.ru/places?page=5');
+  });
+
+  it('/routes с фильтром и ?page= закрыт noindex,follow, каноникал на раздел', () => {
+    const src = read('app/routes/(list)/page.tsx');
+    expect(src).toMatch(/export async function generateMetadata/);
+    expect(src).toMatch(/routesListIndexing\(/);
+    expect(src).not.toMatch(/export const metadata/);
+    const S = 'https://vedarai.ru';
+    expect(routesListIndexing(S, { page: 1, hasFilters: false, isPlacesTab: false })).toEqual({
+      canonical: 'https://vedarai.ru/routes',
+      robots: { index: true, follow: true },
+    });
+    expect(routesListIndexing(S, { page: 2, hasFilters: false, isPlacesTab: false })).toEqual({
+      canonical: 'https://vedarai.ru/routes',
+      robots: { index: false, follow: true },
+    });
+    expect(routesListIndexing(S, { page: 1, hasPageParam: true, hasFilters: false, isPlacesTab: false })).toEqual({
+      canonical: 'https://vedarai.ru/routes',
+      robots: { index: false, follow: true },
+    });
+    expect(routesListIndexing(S, { page: 1, hasFilters: true, isPlacesTab: false })).toEqual({
+      canonical: 'https://vedarai.ru/routes',
+      robots: { index: false, follow: true },
+    });
+    expect(routesListIndexing(S, { page: 1, hasFilters: false, isPlacesTab: true })).toEqual({
+      canonical: 'https://vedarai.ru/places',
+      robots: { index: false, follow: true },
+    });
   });
 });
 

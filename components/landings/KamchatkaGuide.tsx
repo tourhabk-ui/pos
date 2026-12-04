@@ -1,6 +1,6 @@
 /**
  * Блок «Гид по Камчатке» (Сыщик, 22.11): ссылки на тематические посадочные
- * из lib/landings/landings (featuredGuideLandings, 15–20 ссылок). Полный
+ * из lib/landings/landings (featuredGuideLandings, ориентир 15–20, зимой 22). Полный
  * вид — вне <main> на главной (подвал главной скрыт на телефоне, issue #43);
  * компактный — в подвале остальных страниц. Полный указатель (index) —
  * на хабах /articles и /kogda-ehat-na-kamchatku, чтобы все посадочные
@@ -17,8 +17,10 @@ import {
 
 const LINK = 'text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors';
 
-export function KamchatkaGuide({ variant }: { variant: 'full' | 'compact' | 'index' }) {
-  const items = variant === 'index' ? guideLandings() : featuredGuideLandings();
+export function KamchatkaGuide({ variant, omitPaths }: { variant: 'full' | 'compact' | 'index'; omitPaths?: readonly string[] }) {
+  const base = variant === 'index' ? guideLandings() : featuredGuideLandings();
+  const omit = new Set(omitPaths ?? []);
+  const items = omit.size === 0 ? base : base.filter((l) => !omit.has(l.path));
   if (variant === 'compact') {
     return (
       <nav aria-label="Гид по Камчатке" data-kamchatka-guide="compact">

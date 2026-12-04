@@ -9,8 +9,8 @@ import { useRouter } from 'next/navigation';
 import { Calendar, Users, Phone, Mail, User, ChevronRight, AlertCircle, MessageSquare } from 'lucide-react';
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
-import TourDateField from '@/components/marketplace/TourDateField';
-import type { SeasonWindowView } from '@/lib/tours/request-window';
+import TourDateField, { type DateFieldState } from '@/components/marketplace/TourDateField';
+import { ANY_DATE_LINE, type SeasonWindowView } from '@/lib/tours/request-window';
 import { SeatRequestForm } from '@/components/planner/SeatRequestForm';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { normalizePhone } from '@/lib/mcp/normalize-phone';
@@ -77,6 +77,12 @@ interface BookingFormProps {
    * `formSeasonNote`): дата принимается любая, и форма это называет.
    */
   seasonNote?: string | null;
+  /**
+   * Тур без календаря и без окна сезона — заявка на любую дату, места
+   * подтвердит оператор (`acceptsAnyDate`, слово владельца 02.12 «1»). Та же
+   * строка, что на карточке каталога.
+   */
+  anyDate?: boolean;
 }
 
 /** Неразрывный пробел перед ₽: «52 000 / ₽» на двух строках — аудит 24.09. */
@@ -118,7 +124,7 @@ interface AskedState { message: string; page: string | null; maxLink: string | n
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants = 10, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null }: BookingFormProps) {
+export default function BookingFormClient({ tourId, basePrice, maxParticipants = 10, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false }: BookingFormProps) {
   const router = useRouter();
   // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
   // без предела — потолок одной заявки (lib/tours/group-size, #3487).
@@ -195,6 +201,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
    * аккаунта, и права на это у неё не было записано нигде.
    */
   const [pdConsent, setPdConsent] = useState(false);
+  // Что сейчас с полем даты (#3990): пока календарь грузит даты, подпись у
+  // выключенной кнопки говорит «загружаем», а не «выберите в календаре выше» —
+  // календаря на экране ещё нет. После сбоя или при ручном вводе дата
+  // указывается в поле, а не в календаре.
+  const [dateFieldState, setDateFieldState] = useState<DateFieldState>('loading');
 
   const participants = parseInt(formData.participants_count) || 1;
   const unit = normalizePriceUnit(priceUnit);
@@ -489,6 +500,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
             Предварительная бронь только по сезону: {seasonWindow.label}.
           </p>
         )}
+        {anyDate && (
+          <p data-any-date className="text-sm text-[var(--text-primary)] leading-relaxed">{ANY_DATE_LINE}.</p>
+        )}
         {seasonNote && (
           <p data-season-note className="text-sm text-[var(--text-primary)] leading-relaxed border-l-2 border-[var(--warning)] pl-3">
             {seasonNote}
@@ -547,7 +561,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
           inputId="booking-date"
           invalid={invalid('booking_date')}
           seasonWindow={seasonWindow}
+          onCalendarState={setDateFieldState}
         />
+        {anyDate && (
+          <p data-any-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{ANY_DATE_LINE}.</p>
+        )}
         {seasonNote && (
           <p data-season-note className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed border-l-2 border-[var(--warning)] pl-3">
             {seasonNote}
@@ -822,7 +840,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
         {!formData.booking_date ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--warning)]" aria-hidden="true" />
-            Сначала выберите дату заезда в календаре выше.
+            {dateFieldState === 'loading'
+              ? 'Загружаем свободные даты…'
+              : dateFieldState === 'ready'
+                ? 'Сначала выберите дату заезда в календаре выше.'
+                : 'Сначала укажите дату заезда выше.'}
           </p>
         ) : !pdConsent ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">

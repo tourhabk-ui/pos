@@ -44,13 +44,14 @@ import { notifyTeam, type TeamMessage, type TeamNotifyResult } from '@/lib/opera
 import type { ReminderChannel } from '@/lib/crm/tasks';
 import { taskDoneButton } from '@/lib/crm/chat-task-press';
 import { cabinetPayload } from '@/lib/chat-cabinet/payload';
+import { QUIET_FROM_HOUR, QUIET_TO_HOUR } from '@/lib/crm/reminder-schedule';
 
 interface Queryable {
   query: typeof pool.query;
 }
 
-export const QUIET_FROM_HOUR = 22;
-export const QUIET_TO_HOUR = 8;
+// Тихие часы — в lib/crm/reminder-schedule: их же называет справка оператора (#3960).
+export { QUIET_FROM_HOUR, QUIET_TO_HOUR };
 export const REMIND_WINDOW_DAYS = 7;
 export const BATCH_LIMIT = 500;
 export const SHOWN_PER_MESSAGE = 10;

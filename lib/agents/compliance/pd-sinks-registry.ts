@@ -40,7 +40,7 @@ export const DEVICE_ROOTS = ['app', 'lib', 'components', 'hooks', 'contexts', 'p
  * (сторож проверяет), чтобы список не пережил свои файлы.
  */
 export const THIRD_PARTY: readonly string[] = [
-  'public/vendor/', // maplibre-gl 6.11.2
+  'public/vendor/', // maplibre-gl 6.19.0
   'public/leaflet/', // leaflet.min.js
   'public/safety/qrcode.js', // qrcode-generator@2.0.4
   'public/safety/jsqr.js', // jsqr@1.4.0
@@ -207,10 +207,6 @@ export const ALLOWED_FINDINGS: readonly AllowedFinding[] = [
   ...['text ← booking.passengerName', 'text ← booking.passengerPhone', 'replyMarkup ← booking.passengerPhone'].map((expr) => ({
     file: 'lib/notifications/telegram.ts', sink: 'this.sendMessage', expr, leak: true as const,
     reason: 'sendDriverNotification шлёт водителю в Telegram имя и телефон пассажира — записанный остаток (шапка telegram.ts): вызывающих нет, чинится адресами водителей в MAX',
-  })),
-  ...['text ← contactName', 'text ← phone', 'text ← email'].map((expr) => ({
-    file: 'app/api/auth/register-operator/route.ts', sink: 'fetch api.telegram.org', expr, leak: true as const,
-    reason: 'уведомление администратору о регистрации партнёра несёт имя, телефон и почту контактного лица в Telegram, а ПД ходят только в MAX (23.08); не исправлено',
   })),
   {
     file: 'lib/agents/evo/growth-agent.ts', sink: 'INSERT INTO evo_growth_scans', expr: 'censusLine ← l.name',

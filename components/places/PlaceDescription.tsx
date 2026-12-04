@@ -24,20 +24,25 @@ export default function PlaceDescription({ essence, description, descriptionSour
   const [expanded, setExpanded] = useState(false);
 
   const paragraphs = description?.split('\n').filter(p => p.trim()) ?? [];
-  const isLong = paragraphs.length > 3 || (description?.length ?? 0) > 600;
+  // На первом экране нужен первый абзац, а не шесть строк за «Сейчас»
+  // (владелец 02.12, карточка места). Свёрнуто: вводный абзац (essence,
+  // иначе первый абзац описания) и «Читать полностью», если есть продолжение.
+  const lead = essence || paragraphs[0] || null;
+  const rest = essence ? paragraphs : paragraphs.slice(1);
+  const isLong = rest.length > 0;
 
   const withdrawn = Boolean(descriptionWithdrawn) && paragraphs.length === 0 && !hideWithdrawnBanner;
   if (!essence && paragraphs.length === 0 && !withdrawn) return null;
 
   return (
     <section className="space-y-3">
-      {/* Essence / lede */}
-      {essence && (
+      {/* Essence / lede — и вводный абзац, если отдельного essence нет. */}
+      {lead && (
         <p
           className="text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed font-medium"
           style={{ maxWidth: '66ch' }}
         >
-          {essence}
+          {lead}
         </p>
       )}
 
@@ -66,27 +71,30 @@ export default function PlaceDescription({ essence, description, descriptionSour
         </p>
       )}
 
-      {paragraphs.length > 0 && (
+      {isLong && expanded && (
         <div className="space-y-3">
-          <div className={isLong && !expanded ? 'line-clamp-6' : undefined}>
-            {paragraphs.map((p, i) => (
-              <p
-                key={i}
-                className="text-[var(--text-secondary)] leading-relaxed"
-                style={{ fontSize: '16px', lineHeight: '1.75', maxWidth: '68ch' }}
-              >
-                {p}
-              </p>
-            ))}
-          </div>
-          {isLong && (
-            <button
-              onClick={() => setExpanded(v => !v)}
-              className="text-sm text-[var(--ocean)] hover:text-[var(--accent)] font-medium transition-colors"
+          {rest.map((p, i) => (
+            <p
+              key={i}
+              className="text-[var(--text-secondary)] leading-relaxed"
+              style={{ fontSize: '16px', lineHeight: '1.75', maxWidth: '68ch' }}
             >
-              {expanded ? '↑ Свернуть' : '↓ Читать полностью'}
-            </button>
-          )}
+              {p}
+            </p>
+          ))}
+        </div>
+      )}
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded(v => !v)}
+          className="text-sm font-medium text-[var(--ocean)] hover:text-[var(--accent)] transition-colors"
+        >
+          {expanded ? 'Свернуть' : 'Читать полностью'}
+        </button>
+      )}
+      {(byModel || impression || descriptionSource) && (
+        <div className="space-y-1">
 
           {/* Источник ТЕКСТА — под самим текстом, а не в подвале карточки
               (#1830, шаг 4): подпись относится к этим абзацам, и человек

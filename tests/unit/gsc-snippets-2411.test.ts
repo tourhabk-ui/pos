@@ -99,7 +99,7 @@ describe('/fish: терпуг на существующей странице, б
     expect(text).toMatch(/терпуга/);
     expect(text).toMatch(/щитовым вулканом Терпук/);
     expect(text).toMatch(/Авачинской бухты/);
-    expect(FISH_PAGE_DATE).toBe('2026-11-27');
+    expect(FISH_PAGE_DATE).toBe('2026-11-30');
   });
 
   it('есть источники и ссылка на /places/terpuk, нового вида в справочнике нет', () => {

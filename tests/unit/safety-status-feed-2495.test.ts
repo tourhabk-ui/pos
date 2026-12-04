@@ -143,6 +143,9 @@ const STATUS: CurrentSafetyStatus = {
     { createdAt: '2026-10-14T00:00:00.000Z', expiresAt: '2026-10-21T00:00:00.000Z', manual: false },
   ],
   outsideFeed: { byType: [{ type: 'earthquake', count: 1 }, { type: 'info', count: 1 }], repeats: 0 },
+  // Землетрясение этой сцены в предупреждениях мест не стоит (#3904): иначе
+  // оно называлось бы своей строкой — tests/unit/quake-depth-text.test.ts.
+  quakesOnPlaces: 0,
 };
 
 describe('остаток вне ленты назван', () => {
@@ -266,6 +269,9 @@ describe('статус из базы: даты пунктов и остаток 
   const route = (failByType: boolean) => async (sql: string) => {
     if (sql.includes('MAX(severity)')) return { rows: [{ max_severity: '2', active_count: '7' }] };
     if (sql.includes('ORDER BY (title ~* $1)')) return { rows: [{ title: TITLES[0], alert_type: 'weather', external_id: 'mchs/101', source_url: null }] };
+    // Землетрясения в предупреждениях мест (#3904) — раньше общего признака
+    // таблицы: этот запрос тоже читает location_real_time_status.
+    if (sql.includes('unnest(lrs.active_alerts)')) return { rows: [{ n: 0, in_window: 0, newest_iso: null }] };
     if (sql.includes('FROM location_real_time_status')) return { rows: [{ last_update: '2026-10-15T01:20:00.000Z' }] };
     if (sql.includes('DISTINCT ON (lower(title))')) return { rows: FEED_ROWS };
     if (sql.includes('GROUP BY alert_type')) {

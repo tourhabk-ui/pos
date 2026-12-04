@@ -35,6 +35,9 @@ import { loadCharterCarriers } from '@/lib/transfers/charter';
 import { catalogAvailability, type CatalogAvailability } from '@/lib/tours/catalog-availability';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { keepsScheduleSql } from '@/lib/tours/schedule';
+import { acceptsAnyDate } from '@/lib/tours/request-window';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { HOME_ALERTS_LIMIT } from '@/lib/home/radar-summary';
@@ -126,6 +129,11 @@ export interface Plate {
   nearestFreeDate?: string | null;
   /** Тур «в любой день сезона» открыт сейчас (`anyDayOpenSql`). Ключ правила 1в. */
   anyDayOpen?: boolean | null;
+  /**
+   * Тур принимает заявку на любую дату (`acceptsAnyDate`): календаря и окна
+   * сезона нет. Только строка о датах — порядок витрины от неё не зависит.
+   */
+  acceptsAnyDate?: boolean;
 }
 /**
  * Место для «Исследовать» — направление «сам» (решение владельца 25.09:
@@ -397,7 +405,7 @@ export async function fetchPlates(): Promise<Plate[]> {
       duration_hours: string | null; duration_type: string | null; multi_day_count: number | null;
       season_start: string | null; season_end: string | null;
       cancellation_policy: string | null; partner_id: string; nearest_free_date: string | null;
-      any_day_open: boolean | null;
+      any_day_open: boolean | null; keeps_schedule: boolean | null;
     }>(`
       SELECT ot.id::text, ot.slug, ot.title,
              COALESCE(NULLIF(ot.short_description, ''), LEFT(ot.description, 140)) AS description,
@@ -412,12 +420,14 @@ export async function fetchPlates(): Promise<Plate[]> {
              NULLIF(btrim(ot.cancellation_policy), '') AS cancellation_policy,
              p.id::text AS partner_id,
              ${nearestFreeDateSql('ot')} AS nearest_free_date,
-             ${anyDayOpenSql('ot')} AS any_day_open
+             ${anyDayOpenSql('ot')} AS any_day_open,
+             ${keepsScheduleSql('ot.id')} AS keeps_schedule
         FROM operator_tours ot
         JOIN partners p ON ot.operator_id = p.id
        WHERE ${publicTourSql('ot')}
          AND ${tourHeroImageSql('ot')} IS NOT NULL
     `);
+    const today = kamchatkaDate(new Date());
     const plates: Plate[] = rows.map((r) => {
       const multi = r.multi_day_count == null ? null : Number(r.multi_day_count);
       const hours = r.duration_hours == null ? null : Number(r.duration_hours);
@@ -443,6 +453,14 @@ export async function fetchPlates(): Promise<Plate[]> {
         partnerId: r.partner_id,
         nearestFreeDate: r.nearest_free_date,
         anyDayOpen: r.any_day_open ?? null,
+        // Строка «Любая дата — места подтвердит оператор», как у карточки
+        // каталога (слово владельца 02.12 «1»). Тур «в любой день сезона»,
+        // открытый сейчас, говорит своё и сюда не попадает.
+        acceptsAnyDate: r.nearest_free_date == null && r.any_day_open !== true && acceptsAnyDate({
+          keeps_schedule: r.keeps_schedule,
+          season_start: r.season_start, season_end: r.season_end,
+          duration_type: r.duration_type, multi_day_count: multi, duration_hours: hours,
+        }, today),
         availability: catalogAvailability({
           has_availability: r.nearest_free_date != null,
           season_start: r.season_start,

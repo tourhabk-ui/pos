@@ -13,7 +13,8 @@ import { searchTerms } from '@/lib/search/query-words';
 import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
-import { compareTourOffers, offerOrderDay, pinnedOfferDay } from '@/lib/tours/offer-order';
+import { keepsScheduleSql } from '@/lib/tours/schedule';
+import { compareTourOffers, offerOrderDay, orderOffersByCompanyTurns, pinnedOfferDay } from '@/lib/tours/offer-order';
 import { z } from 'zod';
 import { unstable_cache } from 'next/cache';
 import { pool } from '@/lib/db-pool';
@@ -83,6 +84,8 @@ export interface MarketplaceTourRow {
   nearest_free_date: string | null;
   /** Тур «в любой день сезона» открыт сейчас (`anyDayOpenSql`). Ключ правила 1в. */
   any_day_open: boolean | null;
+  /** Тур ведёт календарь (`keepsScheduleSql`): строка о датах на карточке, не порядок. */
+  keeps_schedule: boolean | null;
 }
 
 export interface MarketplaceToursResult {
@@ -152,7 +155,10 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
       COUNT(ob.id)::INT as bookings_count,
       -- Ключ порядка (правило 1в) и «есть даты» — одно условие,
       -- lib/tours/nearest-free-date: has_availability выводится из него в TS.
-      ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open`;
+      ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open,
+      -- Ведёт ли тур календарь: без него и без окна сезона карточка пишет
+      -- «Любая дата — места подтвердит оператор» (слово владельца 02.12 «1»).
+      ${keepsScheduleSql('ot.id')} AS keeps_schedule`;
 
   const from = `
     FROM operator_tours ot
@@ -235,12 +241,16 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
 }
 
 /**
- * Порядок выдачи каталога. `recommended` — правило 1в как есть. Цена — только
- * когда её выбрал турист (кнопка с подписью SORT_CHOICE_NOTE_RU), и равные
- * цены идут тем же правилом, а не по названию. Цена без записи (null) — в
+ * Порядок выдачи каталога. `recommended` — правило 1в кругом компаний
+ * (`orderOffersByCompanyTurns`, как get_tours и каталог Кузьмича): ступени
+ * правила те же, внутри ступени — по одному туру от компании за круг (#3988:
+ * среди первых 24 карточек 23 были одной компании — у неё много туров с
+ * местами на сегодня). Подпись на странице — OFFER_ORDER_NOTE_TURNS. Цена —
+ * только когда её выбрал турист (кнопка с подписью SORT_CHOICE_NOTE_RU), и
+ * равные цены идут правилом 1в, а не по названию. Цена без записи (null) — в
  * конце при любом направлении: «не знаем» не дешевле и не дороже.
  */
-export function orderMarketplaceTours<T extends { id: number | string; base_price: number | string | null; nearest_free_date: string | null; any_day_open?: boolean | null }>(
+export function orderMarketplaceTours<T extends { id: number | string; base_price: number | string | null; nearest_free_date: string | null; any_day_open?: boolean | null; operator_id?: string | null }>(
   rows: readonly T[],
   sort: MarketplaceToursFilters['sort'],
   day: string,
@@ -265,7 +275,11 @@ export function orderMarketplaceTours<T extends { id: number | string; base_pric
       return byRule(a, b);
     });
   }
-  return [...rows].sort(byRule);
+  return orderOffersByCompanyTurns(
+    rows,
+    (r) => ({ id: r.id, nearestFreeDate: r.nearest_free_date, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id }),
+    { day },
+  );
 }
 
 /**
@@ -282,7 +296,11 @@ export async function queryMarketplaceToursForPage(filters: MarketplaceToursFilt
     // v4 — правило 1в (29.10): строка несёт nearest_free_date, а в ключе стоит
     // день Камчатки — иначе после полуночи до 10 минут стоял бы вчерашний жребий.
     // v5 — строка несёт any_day_open (#3476, тур «в любой день сезона»).
-    ['marketplace-tours-query-v5', offerOrderDay(), JSON.stringify(filters)],
+    // v6 — порядок по умолчанию идёт кругом компаний (#3988): иначе до 10
+    // минут после выката отдавался бы прежний порядок под новой подписью.
+    // v7 — строка несёт keeps_schedule (02.12): без поля карточка не знала
+    // бы, что тур принимает любую дату, и до 10 минут писала прежнее.
+    ['marketplace-tours-query-v7', offerOrderDay(), JSON.stringify(filters)],
     { revalidate: 600 }
   )();
 }

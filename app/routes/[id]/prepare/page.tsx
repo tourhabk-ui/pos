@@ -13,5 +13,7 @@ interface Props {
 
 export default async function PreparePage({ params }: Props) {
   const { id } = await params;
-  return <PrepareClient routeId={id} />;
+  // Свой экран на каждый маршрут: состояние одного маршрута — ссылка,
+  // отметки, ответы — не переезжает на другой (ревью Bugbot, 02.12).
+  return <PrepareClient key={id} routeId={id} />;
 }

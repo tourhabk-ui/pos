@@ -352,6 +352,10 @@ function spendWriters(): Map<string, string> {
   // сюда, с его id; каждый id обязан стоять в файле литералом.
   const VARIABLE_CALLERS: Record<string, string[]> = {
     'app/api/cron/kuzmich-eval/route.ts': ['kuzmich-eval', 'kuzmich-eval-live', 'kuzmich-eval-commercial'],
+    // Помощник пропуска прогона при стопе (шаг 3 серии «ядро»): ставит метку
+    // крона, чтобы спросить ворота бюджета. Модель под ней не зовётся и
+    // расхода нет, но метка та же — id закрыты типом в самом файле.
+    'lib/agents/budget-stop-skip.ts': ['editor', 'leads', 'user-photo-moderate'],
   };
   const variableSeen = new Set<string>();
   const TRIGGERS = ['runWithUsageTracking', 'withSpendAgent', 'fallbackAgentId', 'usageRowFromResponse', 'usageRowFromAnthropic', 'usage-sink'];

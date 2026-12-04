@@ -26,6 +26,7 @@ import {
 } from '@/lib/notifications/post-image';
 import { buildPollinationsUrl } from '@/lib/services/ingest/pollinations-url';
 import { callAIFastOrNull } from '@/lib/ai/providers';
+import { isBackgroundLlmBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { isQwenRetired } from '@/lib/ai/qwen-retired';
 import { stripTags } from '@/lib/html/text';
 
@@ -163,6 +164,10 @@ async function generateViaMultimodal(apiKey: string, base: string, model: string
 export async function generateQwenImageUrl(prompt: string): Promise<string | null> {
   const { apiKey, base, model, size } = getDashScopeImageConfig();
   if (!apiKey || !model) return null;
+  // Суточный стоп LLM (шаг 2, PR 2c): в фоне при закрытом стопе платную
+  // картинку не рисуем. null — тот же исход, что отказ провайдера: вызывающие
+  // уходят на бесплатный Pollinations. Вне фона (админка) — как раньше.
+  if (await isBackgroundLlmBudgetStopped()) return null;
   // Модель в списке Alibaba на отключение 10.10.2026 (qwen-image, -plus,
   // -max; замена — qwen-image-3.0). После этой даты вызов вернёт отказ, а
   // вызывающий молча уйдёт на Pollinations — поэтому говорим вслух (§4.0).

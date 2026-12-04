@@ -198,6 +198,23 @@ describe('чат: создаёт только кнопка, и только об
     expect(sqlOf().some((s) => /UPDATE tour_create_drafts SET status = 'created', tour_id = \$2::bigint/.test(s))).toBe(true);
   });
 
+  it('предел туров до одобрения — слова предела, а не «база не ответила» (#3961, Bugbot #4027)', async () => {
+    const { TourQuotaReached } = await import('@/lib/operators/cabinet-quotas');
+    h.query.mockImplementation(async (sql: string) => {
+      if (/FROM tour_create_drafts/.test(sql)) {
+        return { rows: [{ id: DRAFT, status: 'pending', expired: false, tour_id: null, draft_values: {
+          title: 'Восхождение на Горелый', base_price: 15000, price_unit: 'per_person', max_participants: 4, description: 'Подъём.',
+        } }] };
+      }
+      return { rows: [], rowCount: 1 };
+    });
+    h.create.mockRejectedValueOnce(new TourQuotaReached(10));
+    const out = await guideTourPress({ kind: 'create_save', draftId: DRAFT }, WHO);
+    expect(out.text).toMatch(/Пока профиль не одобрен, можно завести не больше 10 туров/);
+    expect(out.text).not.toMatch(/база не ответила/);
+    expect(sqlOf().some((s) => /UPDATE tour_create_drafts SET status = 'created'/.test(s))).toBe(false);
+  });
+
   it('менеджер команды и чужая роль кнопкой не создают и не публикуют', async () => {
     expect((await guideTourPress({ kind: 'create_save', draftId: DRAFT }, { ...WHO, owner: false })).text).toMatch(/Ничего не записал/);
     expect((await guideTourPress({ kind: 'tour_publish', tourId: '77' }, { ...WHO, partner: { ...GUIDE, category: 'operator', sellsTours: true } })).text)

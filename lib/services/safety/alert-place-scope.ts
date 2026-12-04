@@ -25,12 +25,15 @@
 import { routeInParkSql } from '@/lib/parks/route-in-park';
 import { ROAD_ALERT_RADIUS_KM } from '@/lib/safety/alert-anchor';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
-import { shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
+import { quakePlaceWindowHoursSql, shakingIntensitySql, SEISMIC_PLACE_MIN_INTENSITY } from '@/lib/services/safety/shaking';
+import { onshoreWithoutTsunamiSql } from '@/lib/safety/quake-onshore';
+import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { TOURIST_BAN_SQL } from '@/lib/services/safety/tourist-ban';
 import { KRAI_SOUTH_MAX_LAT, KRAI_SOUTH_ZONE } from '@/lib/safety/krai-south';
 import { KURIL_NORTH_BOX_SQL } from '@/lib/safety/kuril-north';
 import { KRAI_FAR_MATCH_SQL } from '@/lib/safety/krai-far';
 import { MARINE_ALERT_SQL, MARINE_EXEMPT_PLACE_SQL } from '@/lib/safety/marine-alert';
+import { MARINE_INLAND_EXEMPT_SQL } from '@/lib/safety/marine-inland';
 
 /**
  * Когда у события и у точки есть координаты И тип события таков, что
@@ -107,7 +110,11 @@ export const PLACE_SCOPED_SQL = `ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) 
  *      Только у события с охватом `ring` (ниже);
  *   4. маршрут идёт через сам вулкан или через место, привязанное к нему
  *      поимённо (путевая точка, связь не «рядом», §4.1). Только у охвата
- *      `named`: у `ring` маршрут у вулкана уже накрыт кольцом.
+ *      `named`: у `ring` маршрут у вулкана уже накрыт кольцом;
+ *   5. маршрут привязан к вулкану поимённо — `route_volcano_links`, миграция
+ *      1538 (#4087: «Скитур на Мутновский вулкан» отвечал «Идти» при запрете
+ *      «не приближаться», потому что путевой точки у вулкана у него нет).
+ *      При любом охвате — как привязка места в пункте 2.
  *
  * Охват — `external_alerts.volcano_scope` (миграция 1301):
  *   ring  — событие у вулкана: извержение, пепел, лахары расходятся от него во
@@ -150,6 +157,14 @@ export const VOLCANO_SCOPED_SQL = `
            AND ark.lat IS NOT NULL AND ark.lng IS NOT NULL
            AND ${distanceKmSql('ark.lat', 'ark.lng', 'vp.lat', 'vp.lng')} <= ${CORRIDOR_VOLCANO_KM}
       )
+    )
+    OR EXISTS (
+      SELECT 1
+        FROM kamchatka_routes kr
+        JOIN route_volcano_links rvl ON rvl.route_id = kr.id::text
+        JOIN places vp ON vp.id::text = rvl.volcano_place_id
+       WHERE COALESCE(kr.ark_id, kr.id) = ark.id
+         AND vp.ark_id = ea.volcano_ark_id
     )
     OR (
       ea.volcano_scope = 'named'
@@ -428,6 +443,14 @@ export const PARK_SCOPED_SQL = `
  *
  * Без координаты или магнитуды землетрясение судится зоной, как раньше:
  * «не смогли измерить» не равно «далеко» (§4.0).
+ *
+ * С 28.11 (#3904, слово владельца «оно страшно в моменте»): сила сотрясения
+ * считается по расстоянию до ОЧАГА, когда глубина известна (ea.depth_km,
+ * миграция 1517), и толчок красит места только в окне от времени очага
+ * (quakePlaceWindowHoursSql: 3 / 6 / 12 ч по магнитуде; с 01.12 эпицентр на
+ * суше без тревоги цунами — 3 ч при любой магнитуде). Окно стоит в ветке
+ * силы сотрясения, а не здесь: толчок с координатой, вышедший за окно,
+ * по-прежнему не падает в зональную ветку и не красит никого.
  */
 export const QUAKE_SCOPED_SQL = `
   ea.alert_type = 'earthquake'
@@ -457,7 +480,12 @@ export const ALERT_MATCH_SQL = `
   )
   OR (
     ${QUAKE_SCOPED_SQL}
-    AND ${shakingIntensitySql('ea.magnitude', distanceKmSql('ark.lat', 'ark.lng', 'ea.lat', 'ea.lng'))} >= ${SEISMIC_PLACE_MIN_INTENSITY}
+    AND ${shakingIntensitySql('ea.magnitude', distanceKmSql('ark.lat', 'ark.lng', 'ea.lat', 'ea.lng'), 'ea.depth_km')} >= ${SEISMIC_PLACE_MIN_INTENSITY}
+    -- Окно окраски от времени очага (28.11, #3904): запись живёт до
+    -- expires_at в ленте, места после окна не красятся.
+    -- Эпицентр на суше и тревоги цунами нет — три часа при любой магнитуде
+    -- (слово владельца 01.12, lib/safety/quake-onshore.ts).
+    AND ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude', onshoreWithoutTsunamiSql('ea.lat', 'ea.lng'))}
   )
   OR (
     ${VOLCANO_SCOPED_SQL}
@@ -475,6 +503,13 @@ export const ALERT_MATCH_SQL = `
     -- Землетрясение с координатой и магнитудой судится силой сотрясения
     -- выше (QUAKE_SCOPED_SQL), в зональную ветку не падает (#2195).
     AND NOT (${QUAKE_SCOPED_SQL})
+    -- Землетрясение без координаты (пост КБГС) красит зону только в том же
+    -- окне от времени записи, что и толчок с точкой (28.11, #3904): иначе
+    -- зона стояла жёлтой весь срок записи, 24-48 ч. Только 'earthquake':
+    -- цунами, погода, паводок, сейсмосводка окна не получают; IS DISTINCT
+    -- FROM — чтобы NULL рода не считался землетрясением.
+    AND (ea.alert_type IS DISTINCT FROM 'earthquake'
+         OR ea.created_at > ${UTC_WALL_NOW_SQL} - ${quakePlaceWindowHoursSql('ea.magnitude')})
     -- Пустые/NULL зоны совпадают НИ С КЕМ (17.09). Раньше здесь стояло
     -- «IS NULL OR = '{}' OR …» — пустота читалась как «весь край», и любое
     -- предупреждение, у которого зона не распозналась, красило каждое место
@@ -504,10 +539,12 @@ export const ALERT_MATCH_SQL = `
     -- #2293, lib/safety/marine-alert.ts): волнение моря у Усть-Камчатского
     -- округа доходило зоной до Ключевской и Шивелуча. Морская тревога —
     -- погодная, поэтому в другие ветки не попадает, и ограничения здесь
-    -- достаточно. У маршрутов типа места нет (collect-signals) — их правило
-    -- не трогает. С 26.11 (слово владельца «2в», #3859) — и внутренние места:
-    -- озёра, горячие источники, смотровые, исторические места.
-    AND NOT (${MARINE_ALERT_SQL} AND ${MARINE_EXEMPT_PLACE_SQL})
+    -- достаточно. С 26.11 (слово владельца «2в», #3859) — и внутренние места:
+    -- озёра, горячие источники, смотровые, исторические места. С 30.11
+    -- (#3932, lib/safety/marine-inland.ts) — и парки и маршруты, далёкие от
+    -- моря по координатам: у них тип о береге не говорит. Маршрут получает
+    -- тип 'route' в collect-signals, только если весь он далеко от моря.
+    AND NOT (${MARINE_ALERT_SQL} AND (${MARINE_EXEMPT_PLACE_SQL} OR ${MARINE_INLAND_EXEMPT_SQL}))
   )
 `;
 
