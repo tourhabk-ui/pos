@@ -364,12 +364,24 @@ function TourCard({
   const [cropFailed, setCropFailed] = useState(false);
   const photoRef = useRef<HTMLImageElement>(null);
   const imageSrc = croppedSrc && !cropFailed ? croppedSrc : plainSrc;
-  // Отказ до гидратации до `onError` не доходит: после монтирования снимок
-  // сверяется сам — загрузка кончилась, а ширины нет.
+  // Отказ ловится своим слушателем, а не свойством `onError` у next/image: с
+  // ним компонент при каждой перерисовке присваивает картинке её же адрес
+  // (`img.src = img.src`, обход потерянной до гидратации ошибки), и лайк,
+  // фильтр или «показать ещё» перезапрашивали бы фото каждой карточки, включая
+  // первую — элемент LCP (находка Bugbot, #4116). Ошибку, случившуюся до
+  // гидратации, слушатель не услышит: после монтирования снимок сверяется сам —
+  // загрузка кончилась, а ширины нет.
   useEffect(() => {
     const img = photoRef.current;
-    if (croppedSrc && img && img.complete && img.naturalWidth === 0) setCropFailed(true);
-  }, [croppedSrc]);
+    if (!croppedSrc || cropFailed || !img) return;
+    if (img.complete && img.naturalWidth === 0) {
+      setCropFailed(true);
+      return;
+    }
+    const onFail = () => setCropFailed(true);
+    img.addEventListener('error', onFail);
+    return () => img.removeEventListener('error', onFail);
+  }, [croppedSrc, cropFailed]);
   // Заглушка «Медведи» — снимок с названным автором (09.10); подпись видна там,
   // где показан чужой кадр, и только там: свой снимок тура подписи не получает.
   const placeholderCredit = !tour.tour_image && tour.activity_type === 'bears' ? BEAR_FALLBACK.credit : null;
@@ -425,7 +437,6 @@ function TourCard({
           src={imageSrc}
           alt={tour.title}
           fill
-          onError={() => { if (croppedSrc) setCropFailed(true); }}
           priority={priority}
           fetchPriority={priority ? 'high' : undefined}
           sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"

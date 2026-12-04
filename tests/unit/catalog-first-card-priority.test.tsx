@@ -120,6 +120,37 @@ describe('витрина: вертикальный снимок едет коп�
     expect(srcOf('Зимняя рыбалка')).toBe(photoSrc(PORTRAIT, 640));
   });
 
+  it('перерисовка витрины не перезапрашивает фото: картинке не присваивается её же адрес (Bugbot #4116)', () => {
+    // next/image с переданным `onError` при каждой перерисовке делает
+    // `img.src = img.src` — браузер начинает загрузку заново. Сам React
+    // присваивает адрес один раз, при появлении картинки; после этого любое
+    // присваивание свойства `src` — повторный запрос.
+    const proto = HTMLImageElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'src')!;
+    let assigned = 0;
+    Object.defineProperty(proto, 'src', {
+      configurable: true,
+      get: desc.get,
+      set(value: string) { assigned += 1; desc.set!.call(this, value); },
+    });
+    try {
+      const tours = [
+        tour({ id: 1, title: 'Зимняя рыбалка', tour_image: PORTRAIT }),
+        tour({ id: 2, slug: 'b', title: 'Сплав по Быстрой' }),
+      ];
+      const view = show(tours);
+      // По одному присваиванию на картинку при появлении — это React.
+      expect(assigned).toBeGreaterThan(0);
+      assigned = 0;
+      view.rerender(<MarketplaceClient initialTours={tours} initialTotal={tours.length} initialKey={KEY} summary={null} />);
+      view.rerender(<MarketplaceClient initialTours={[...tours]} initialTotal={tours.length} initialKey={KEY} summary={null} />);
+      expect(assigned).toBe(0);
+      expect(srcOf('Зимняя рыбалка')).toBe(COPY);
+    } finally {
+      Object.defineProperty(proto, 'src', desc);
+    }
+  });
+
   it('у снимка без копии и у заглушки по виду активности адрес прежний', () => {
     show([
       tour({ id: 1, title: 'Свой снимок без копии', tour_image: '/images/activities/fishing.jpg' }),
