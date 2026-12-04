@@ -25,6 +25,7 @@ import { brandedTitle } from '@/lib/seo/title-fit';
 import { parseArticleMarkdown, faqFromBlocks } from '@/lib/articles/markdown';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
 import { ArticleMarkdown } from '@/components/articles/ArticleMarkdown';
+import { ZH_WINTER_GUIDE, zhGuideHreflang } from '@/lib/zh/guides';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,11 +59,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // слова (lib/seo/meta-description).
   const description = article.metaDescription ?? metaDescription(article.body);
   const title = article.metaTitle ?? article.title;
+  const canonicalPath = LANDING_CANONICAL[`/articles/${article.slug}`] ?? `/articles/${article.slug}`;
+  // /articles/zima ↔ /zh/kamchatka-zimoj, только если канон остаётся на самой статье.
+  const languages =
+    article.slug === 'zima' && canonicalPath === '/articles/zima'
+      ? zhGuideHreflang(ZH_WINTER_GUIDE, 'https://vedarai.ru')
+      : undefined;
   return {
     title: article.metaTitle ? brandedTitle(article.metaTitle) : article.title,
     description: description || `${article.title}: материал о Камчатке.`,
     // Статья-двойник хаба объявляет канонической посадочную (LANDING_CANONICAL).
-    alternates: { canonical: `https://vedarai.ru${LANDING_CANONICAL[`/articles/${article.slug}`] ?? `/articles/${article.slug}`}` },
+    alternates: { canonical: `https://vedarai.ru${canonicalPath}`, ...(languages ? { languages } : {}) },
     // Копия чужого текста — вне индекса, ссылки проходят (lib/articles/noindex,
     // аудит 20.11): slug в списке или источник — kamchatkaland.ru.
     ...(isArticleIndexable(article.slug, article.sourceUrl) ? {} : { robots: NOINDEX_FOLLOW }),

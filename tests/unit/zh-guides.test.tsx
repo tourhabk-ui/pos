@@ -30,12 +30,13 @@ describe('китайские гиды: зима и безопасность', ()
     expect(ZH_PAGE_PATHS).toContain('/zh/safety');
     expect(ZH_WINTER_GUIDE.description.length).toBeLessThanOrEqual(160);
     expect(ZH_SAFETY_GUIDE.description.length).toBeLessThanOrEqual(160);
-    expect(ZH_WINTER_GUIDE.ruPath).toBeNull();
+    expect(ZH_WINTER_GUIDE.ruPath).toBe('/articles/zima');
     expect(ZH_SAFETY_GUIDE.ruPath).toBe('/safety');
     expect(zhGuideHreflang(ZH_SAFETY_GUIDE, 'https://vedarai.ru/')).toEqual(safetyHreflang('https://vedarai.ru/'));
     expect(zhGuideHreflang(ZH_WINTER_GUIDE, 'https://vedarai.ru')).toEqual({
       'zh-CN': 'https://vedarai.ru/zh/kamchatka-zimoj',
-      'x-default': 'https://vedarai.ru/',
+      ru: 'https://vedarai.ru/articles/zima',
+      'x-default': 'https://vedarai.ru/articles/zima',
     });
   });
 
