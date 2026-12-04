@@ -119,7 +119,7 @@ export function placeTitle(f: PlaceMetaFacts, limit: number = TITLE_LIMIT): stri
   const withTours = topics[0] === 'туры';
   const rest = withTours ? topics.slice(1) : topics;
   const type = f.typeLabel && f.typeLabel !== 'место' ? f.typeLabel : null;
-  const nameHasType = !!(type && name.toLocaleLowerCase('ru-RU').startsWith(type.toLocaleLowerCase('ru-RU')));
+  const nameHasType = !!(type && startsWithWord(name, type));
   const altitude = f.altitudeM != null && f.altitudeM > 0 ? Math.round(f.altitudeM) : null;
   const farTails = far && topics.length === 0
     ? [
@@ -171,11 +171,19 @@ export function placeWhere(lat: number | null | undefined, lng: number | null | 
  * и обрезает очерк. Путевая заметка, которая с имени не начинается
  * («Я спускался…»), по-прежнему идёт после фактов, а не вперёд.
  */
+/** Начинается ли строка с этих слов целиком: «Озеро Икар» с «озеро» — да, «Озерки» — нет. */
+function startsWithWord(text: string, prefix: string): boolean {
+  const t = text.toLocaleLowerCase('ru-RU');
+  const p = prefix.toLocaleLowerCase('ru-RU');
+  if (!p || !t.startsWith(p)) return false;
+  return t.length === p.length || !/[\p{L}\p{N}]/u.test(t.charAt(p.length));
+}
+
 export function placeEssenceDefinesName(name: string, essence: string | null | undefined): string {
   const e = (essence ?? '').replace(/\s+/g, ' ').trim();
   const n = name.replace(/\s+/g, ' ').trim();
   if (e.length < 30 || !n) return '';
-  return e.toLocaleLowerCase('ru-RU').startsWith(n.toLocaleLowerCase('ru-RU')) ? e : '';
+  return startsWithWord(e, n) ? e : '';
 }
 
 /**
@@ -199,7 +207,10 @@ export function placeDescription(f: PlaceMetaFacts, max: number = META_DESCRIPTI
       ? `${lead} ${whereClause.charAt(0).toLocaleUpperCase('ru-RU')}${whereClause.slice(1)}.`
       : lead;
     // Расстояние добавляем только если влезает целиком — иначе очерк важнее.
-    return metaDescription(withWhere.length <= max ? withWhere : lead, max);
+    const led = metaDescription(withWhere.length <= max ? withWhere : lead, max);
+    // Короче минимума сниппета поисковик перепишет его из страницы — тогда
+    // описание собирается из фактов, как без определяющего очерка.
+    if (led.length >= PLACE_DESCRIPTION_MIN) return led;
   }
   const facts: string[] = [
     type ? `${f.name} — ${type} на Камчатке${where}.` : `${f.name} — место на Камчатке${where}.`,

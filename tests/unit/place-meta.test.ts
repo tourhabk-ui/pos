@@ -345,3 +345,32 @@ describe('JSON-LD и сниппет — свой текст места, не с�
     expect(placeEntityDescription({ ...valley, essence: own }, { search })).toBe(own);
   });
 });
+
+describe('очерк с именем места: граница слова и минимум сниппета (Bugbot #4097)', () => {
+  const base: PlaceMetaFacts = {
+    name: 'Икар', typeLabel: 'озеро', zone: null, bestSeason: null, altitudeM: null,
+    hazardsRecorded: false, registrationRequired: false, isOpen: null, essence: null,
+    lat: null, lng: null,
+  };
+
+  it('имя — только целым словом: «Икарский перевал…» очерком места «Икар» не считается', () => {
+    expect(placeEssenceDefinesName('Икар', 'Икарский перевал ведёт к озеру с северного берега.')).toBe('');
+    expect(placeEssenceDefinesName('Икар', 'Икар — озеро в кальдере, вода холодная даже летом.')).not.toBe('');
+  });
+
+  it('тип в имени — только целым словом: у «Озерки» хвост с типом остаётся', () => {
+    const far = { lat: 57.5, lng: 162 };
+    expect(placeTitle({ ...base, ...far, name: 'Озеро Икар' })).toBe('Озеро Икар');
+    expect(placeTitle({ ...base, ...far, name: 'Озерки' })).toContain('озеро');
+  });
+
+  it('определяющий очерк короче минимума сниппета — описание из фактов', () => {
+    const essence = 'Икар — озеро в кальдере вулкана.';
+    // Без координат очерк один — 33 знака, меньше минимума: ведут факты.
+    expect(placeDescription({ ...base, essence }).startsWith('Икар — озеро на Камчатке.')).toBe(true);
+    // С расстоянием очерк дорастает до минимума и ведёт сам.
+    const withKm = placeDescription({ ...base, lat: 54.5, lng: 160.37, essence });
+    expect(withKm.startsWith(essence)).toBe(true);
+    expect(withKm.length).toBeGreaterThanOrEqual(PLACE_DESCRIPTION_MIN);
+  });
+});
