@@ -1,16 +1,16 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-02 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1537_mcp_write_attempts_consent_proof.sql`.
+> Снято 2026-12-04 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1538_route_volcano_links.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
 | Что | Сколько |
 |---|---:|
-| Таблиц | 346 |
+| Таблиц | 347 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4413 |
+| Колонок | 4417 |
 | Внешних ключей | 410 |
-| Таблиц без единого FK в обе стороны | 95 |
+| Таблиц без единого FK в обе стороны | 96 |
 
 Обозначения в списках колонок: `!` — NOT NULL, `=` — есть DEFAULT, `PK` — первичный ключ, `→` — внешний ключ.
 
@@ -20,7 +20,7 @@
 |---|---:|---|
 | [Платежи и деньги](#платежи-и-деньги) | 10 | `affiliate_clicks` `affiliate_payouts` `agent_commissions` `agent_market_payments` `commission_payouts` `operator_commissions` `operator_payouts` `refund_requests` `tour_payments` `transfer_transactions` |
 | [Безопасность](#безопасность) | 18 | `danger_assessments` `emergency_contacts` `external_alerts` `mchs_group_registrations` `mchs_letters` `mchs_registrations` `route_registration_notifications` `route_registrations` `safety_alerts` `safety_checkins` `safety_decision_events` `safety_source_health` `sos_events` `tourist_incidents` `volcano_status` `weather_alert_bookings` `weather_alerts` `zone_capacity_limits` |
-| [Точки, маршруты, карта](#точки-маршруты-карта) | 39 | `_agent_route_knowledge_legacy` `_route_description_cache_legacy` `activities` `ai_route_images` `collections` `crowd_log` `description_provenance` `kamchatka_routes` `location_real_time_status` `location_safety_profile` `parks` `place_aliases` `place_description_drafts` `place_gallery_photos` `place_park_links` `place_park_outside` `place_safety_reports` `place_text_archive` `place_volcano_links` `places` `road_graph_edges` `road_graph_imports` `road_graph_nodes` `route_categories` `route_description_cache` `route_field_check_photos` `route_field_checks` `route_geometry_archive` `route_order_decisions` `route_passport_ocr` `route_source_checks` `route_subcategories` `route_tags` `route_templates` `route_track_imports` `route_waypoints` `trail_report_photos` `trail_reports` `user_place_photos` |
+| [Точки, маршруты, карта](#точки-маршруты-карта) | 40 | `_agent_route_knowledge_legacy` `_route_description_cache_legacy` `activities` `ai_route_images` `collections` `crowd_log` `description_provenance` `kamchatka_routes` `location_real_time_status` `location_safety_profile` `parks` `place_aliases` `place_description_drafts` `place_gallery_photos` `place_park_links` `place_park_outside` `place_safety_reports` `place_text_archive` `place_volcano_links` `places` `road_graph_edges` `road_graph_imports` `road_graph_nodes` `route_categories` `route_description_cache` `route_field_check_photos` `route_field_checks` `route_geometry_archive` `route_order_decisions` `route_passport_ocr` `route_source_checks` `route_subcategories` `route_tags` `route_templates` `route_track_imports` `route_volcano_links` `route_waypoints` `trail_report_photos` `trail_reports` `user_place_photos` |
 | [Туры и брони](#туры-и-брони) | 39 | `booking_change_requests` `booking_direct_payments` `booking_group_members` `booking_logs` `booking_transfers` `booking_waivers` `bookings` `cancellation_policies` `channel_orders` `contingency_rules` `octo_api_keys` `octo_booking_log` `octo_webhook_log` `operator_bookings` `operator_tour_edits` `operator_tour_reviews` `operator_tour_tags` `operator_tours` `promo_codes` `tour_assets` `tour_availability` `tour_availability_alternatives` `tour_chat_edits` `tour_create_drafts` `tour_departures` `tour_doc_drafts` `tour_options` `tour_price_tiers` `tour_pricing_rules` `tour_promotions` `tour_seat_holds` `tour_seat_requests` `tour_selection_events` `tour_selection_items` `tour_selections` `tour_stop_sales` `tour_transfer_requests` `tours` `uon_sync_log` |
 | [Люди и доступ](#люди-и-доступ) | 37 | `accounts` `audit_log` `audit_logs` `max_login_sessions` `official_registry_operators` `operator_ai_actions` `operator_ai_calls` `operator_ai_config` `operator_applications` `operator_settings` `operator_signups` `operator_site_audits` `operator_staff` `operator_stats_cache` `operator_vehicles` `partner_api_keys` `partner_assets` `partner_chat_actions` `partner_consent_invites` `partner_incoming_answers` `partner_integrations` `partner_material_consents` `partner_nudges` `partner_oauth_codes` `partner_offer_acceptances` `partner_page_snapshots` `partner_prospects` `partners` `referrals` `security_blocks` `sessions` `tourist_documents` `tourist_profiles` `user_role_history` `user_sessions` `users` `verification_tokens` |
 | [Гиды](#гиды) | 8 | `guide_availability` `guide_certifications` `guide_chat_drafts` `guide_earnings` `guide_groups` `guide_operator_invites` `guide_reviews` `guide_schedule` |
@@ -552,6 +552,10 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 **route_track_imports** · 23 кол. · PK id · matched_route_id → kamchatka_routes.id · индексов 3
 
 `id uuid!=` `source_name text` `format varchar!` `s3_url text!` `s3_key text!` `byte_size integer!` `points integer` `length_km numeric` `span_km numeric` `ele_share numeric` `step_min_m integer` `step_median_m integer` `step_max_m integer` `timespan_min integer` `waypoints integer!=` `matched_route_id uuid` `off_by_km numeric` `problems text[]` `note text` `trip_tag varchar` `status varchar!=` `created_at timestamptz!=` `preview_line jsonb`
+
+**route_volcano_links** · 4 кол. · PK route_id, volcano_place_id · индексов 2
+
+`route_id text!` `volcano_place_id text!` `reason text!` `created_at timestamptz!=`
 
 **route_waypoints** · 10 кол. · PK id · place_id → places.id, route_id → kamchatka_routes.id · индексов 5 · триггеры: trg_route_version_waypoints
 
