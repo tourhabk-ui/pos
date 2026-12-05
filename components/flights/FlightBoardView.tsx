@@ -244,7 +244,26 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
     <div className="flights-board">
 
       <header className="hero">
-        <div className="bgph" role="img" aria-label="Вулкан у аэропорта Елизово" />
+        <div className="bgph">
+          <picture>
+            <source
+              type="image/webp"
+              srcSet="/img/flights/flights-hero-390.webp 390w, /img/flights/flights-hero-780.webp 780w, /img/flights/flights-hero-1240.webp 1240w"
+              sizes="(min-width: 900px) 46vw, 100vw"
+            />
+            <img
+              className="bgph-img"
+              alt="Корякский вулкан над перроном аэропорта Елизово"
+              width={1564}
+              height={880}
+              src="/img/flights/flights-hero-390.jpg"
+              srcSet="/img/flights/flights-hero-390.jpg 390w, /img/flights/flights-hero-780.jpg 780w, /img/flights/flights-hero-1240.jpg 1240w"
+              sizes="(min-width: 900px) 46vw, 100vw"
+              decoding="async"
+              fetchPriority="high"
+            />
+          </picture>
+        </div>
         <div className="in">
           <div className="hero-copy">
             <div className="onphoto">

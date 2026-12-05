@@ -69,7 +69,20 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: var(--fb-navy) url(/img/flights/bg-390.webp) center top / 100% auto no-repeat;
+  overflow: hidden;
+  background: var(--fb-navy);
+}
+.flights-board .bgph picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.flights-board .bgph-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
 }
 .flights-board .hero::after {
   content: "";
@@ -459,19 +472,15 @@
 .flights-board .about .src { font-size: 13px; color: var(--fb-muted); }
 
 @media (min-width: 900px) {
+  /* Слева сплошной #003580 и текст; фото справа, высота героя как была. */
+  .flights-board .hero { min-height: 420px; background: #003580; }
   .flights-board .bgph {
-    background: var(--fb-navy) url(/img/flights/bg-1440.webp) center / cover no-repeat;
+    inset: 0 0 0 54%;
+    width: auto;
+    height: 100%;
   }
-  .flights-board .hero::after {
-    background: linear-gradient(
-      90deg,
-      rgba(0, 40, 100, 0.80) 0,
-      rgba(0, 40, 100, 0.80) max(664px, calc(50% + 104px)),
-      rgba(0, 40, 100, 0.10) max(804px, calc(50% + 244px)),
-      rgba(0, 40, 100, 0.04) 100%
-    );
-  }
-  .flights-board .hero { min-height: 420px; }
+  .flights-board .bgph-img { object-position: 30% 50%; }
+  .flights-board .hero::after { display: none; }
   .flights-board .hero .in { display: block; padding: 40px 24px 116px; }
   .flights-board .hero .in > div { max-width: 600px; }
   .flights-board h1 { font-size: 36px; margin: 6px 0 10px; }
@@ -661,11 +670,7 @@
     height: auto;
     aspect-ratio: 16 / 9;
   }
-  .flights-board .bgph {
-    background-size: cover;
-    background-position: center top;
-    background-repeat: no-repeat;
-  }
+  .flights-board .bgph { overflow: hidden; }
   .flights-board .hero::after {
     background: linear-gradient(
       180deg,

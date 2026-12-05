@@ -371,9 +371,12 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.credit')).toBeNull();
     expect(container.querySelector('.photo-credit')).toBeNull();
     expect(container.textContent).not.toMatch(/Фото: Андрей Асеев|Zhuravlev|Wikimedia|CC BY-SA/);
-    expect(container.querySelector('.bgph')?.getAttribute('aria-label')).toBe(
-      'Вулкан у аэропорта Елизово',
-    );
+    const img = container.querySelector('.bgph-img') as HTMLImageElement | null;
+    expect(img?.getAttribute('alt')).toBe('Корякский вулкан над перроном аэропорта Елизово');
+    expect(container.querySelector('.bgph source[type="image/webp"]')).toBeTruthy();
+    expect(img?.getAttribute('src')).toBe('/img/flights/flights-hero-390.jpg');
+    expect(img?.getAttribute('srcSet')).toMatch(/flights-hero-780\.jpg 780w/);
+
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
 
@@ -395,6 +398,12 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(desk).toMatch(/grid-area: btn/);
     expect(desk).toMatch(/justify-self:\s*start/);
     expect(desk).not.toMatch(/"meta btn"/);
+    const wide = css.split('@media (min-width: 900px)')[1]?.split('@media (max-width: 639px)')[0] ?? '';
+    expect(wide).toMatch(/background:\s*#003580/);
+    expect(wide).toMatch(/inset:\s*0\s+0\s+0\s+54%/);
+    expect(wide).toMatch(/hero::after \{\s*display:\s*none/);
+    expect(wide).toMatch(/margin-top:\s*-76px/);
+    expect(css).not.toMatch(/bg-390|bg-1440/);
     const mob = css.split('@media (max-width: 639px)')[1] ?? '';
     expect(mob).toMatch(/\.onphoto \{[\s\S]*justify-content:\s*flex-start/);
     expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*position:\s*absolute/);
