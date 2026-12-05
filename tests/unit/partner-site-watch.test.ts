@@ -806,6 +806,10 @@ describe('задача в GitHub по партнёру', () => {
     expect(i.body).not.toContain('Сверить наши карточки');
     const [noHome] = partnerIssues(broken, '2026-12-05');
     expect(noHome.body).not.toContain('Главная сайта');
+    // Главная просто снова открылась — это раздел «Снова открываются», не пункт «изменилась».
+    const [backHome] = partnerIssues([...broken, { page: home.page, event: 'back' }], '2026-12-05');
+    expect(backHome.body).toContain('**Снова открываются:**');
+    expect(backHome.body).not.toContain('Главная сайта изменилась');
   });
 
   // Ревью безопасности на #4174: репозиторий публичный, ночной разбор задач

@@ -910,7 +910,8 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
     const sharedTours = new Set(shared.flatMap((r) => r.page.tours));
     const blind = tours.filter((t) => sharedTours.has(t));
     const checkable = tours.filter((t) => !sharedTours.has(t));
-    const homeLoud = loud.some((r) => r.page.tours.length === 0);
+    // «Снова открылась» — не правка и не отказ: в пункт про главную не идёт.
+    const homeLoud = loud.some((r) => r.page.tours.length === 0 && r.event !== 'back');
     const parts: string[] = [
       partnerIssueMarker(key),
       `**Сайт партнёра «${partner}» — ${today}.** Наблюдение прочитало страниц: ${group.length}, событий: ${loud.length}.`,
