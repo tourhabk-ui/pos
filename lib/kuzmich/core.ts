@@ -1498,8 +1498,14 @@ const BOOKING_TRIGGERS = [
   'book', 'reserve',
 ];
 
+/** Явное слово заявки: с ним и вопрос («можно забронировать?») — просьба о заявке. */
+const EXPLICIT_BOOKING = /бронир|заброн|бронь|оформ|запиш|записат|заявк|\bbook|reserve/;
+
 export function isBookingTrigger(text: string): boolean {
   const t = text.toLowerCase();
+  // Вопрос без явного слова заявки — вопрос: «Подходит ли детям?» с карточки
+  // тура начинал заявку по слову «подходит» (проверка честности 05.12).
+  if (t.includes('?') && !EXPLICIT_BOOKING.test(t)) return false;
   return BOOKING_TRIGGERS.some(tr => t.includes(tr));
 }
 
@@ -1563,19 +1569,21 @@ export async function saveMsg(
    * админке стоял под меткой «TG».
    */
   platform?: 'max' | 'telegram' | 'whatsapp',
-) {
+): Promise<boolean> {
   try {
     await pool.query(
       `INSERT INTO tg_conversations (chat_id, mode, role, content, user_id, user_name, platform)
        VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [chatId, mode, role, content, userId ?? null, userName ?? null, platform ?? platformOfMode(mode)],
     );
+    return true;
   } catch (err) {
     // Ответ человеку отказ записи не блокирует, но и не глушится: до 1314 так
     // молча терялась вся переписка партнёров и WhatsApp (род вне CHECK, 23514),
     // и Кузьмич партнёра не помнил прошлой реплики. Текст сообщения в лог не
     // пишется — только род и SQLSTATE.
     console.error('[saveMsg] сообщение не записано:', `mode=${mode}`, `role=${role}`, pgCode(err));
+    return false;
   }
 }
 
@@ -2616,6 +2624,34 @@ async function tourChosen(
   b.step = 'name';
   await saveBookingFlow(chatId, mode, b, pending);
   await reply(chatId, bookingTourLines(b.tour!).join('\n'), CANCEL_BUTTONS);
+}
+
+/**
+ * Заявка на тур по его номеру — кнопкой «Оформить заявку» под приветствием
+ * входа по ссылке тура (MAX, 05.12). Путь тот же, что у выбора номера из
+ * списка: тур ищется шлюзом витрины, первое сообщение называет тур, продавца
+ * и цену, дальше — прежние шаги, сводка и «да». Тур из текста истории не
+ * берётся: его могла бы написать модель (проверка безопасности 05.12).
+ * Исходы: тур найден — шаг имени; тура на витрине нет — так и сказано,
+ * черновик не остаётся; база не ответила — «не смог проверить».
+ */
+export async function beginBookingForTour(
+  chatId: number, mode: string, tourId: number,
+  pending: Map<number, PendingBooking>, reply: ReplyFn, viaMax: boolean,
+): Promise<'started' | 'missing' | 'failed'> {
+  const picked = await chooseTourForBooking(String(tourId));
+  if (picked === 'failed') {
+    await reply(chatId, BOOKING_LOOKUP_FAILED);
+    return 'failed';
+  }
+  if (picked.kind !== 'one') {
+    await deleteBookingFlow(chatId, mode, pending);
+    await reply(chatId, `Тура с таким номером на витрине нет. Каталог: ${getPublicBaseUrl()}/catalog`);
+    return 'missing';
+  }
+  const b: PendingBooking = { tour: bookingTourRow(picked.tour), step: 'name', started_at: Date.now() };
+  await tourChosen(chatId, mode, b, pending, reply, viaMax);
+  return 'started';
 }
 
 /** Туры списка выбора — для кнопок (те же, что в тексте). */

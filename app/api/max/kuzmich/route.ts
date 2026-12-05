@@ -41,7 +41,13 @@ import type { Api } from '@maxhub/max-bot-api';
 import { maxBot } from '@/lib/max/max-fetch';
 import { applyChatMemory } from '@/lib/max/bot-chats';
 import { MAX_BOT_UPDATE_TYPES } from '@/lib/max/update-types';
-import { type PendingBooking, cleanupPending, hasLiveBookingFlow, processMessage } from '@/lib/kuzmich/core';
+import { type PendingBooking, beginBookingForTour, cleanupPending, hasLiveBookingFlow, processMessage } from '@/lib/kuzmich/core';
+import { dropChatRequest } from '@/lib/kuzmich/pending-request';
+import { parseStartContext } from '@/lib/kuzmich/start-context';
+import {
+  BOOK_TOUR_PREFIX, bookTourIdOf, droppedRequestLine, dropOpenMaxRequests, entryFailed, entryMaxHtml,
+  rememberEntry, startContextEntry,
+} from '@/lib/kuzmich/start-context-entry';
 import { admitMessengerVoice, isMessengerRefusal, messengerRestText, MESSENGER_DAY_LIMIT_TEXT } from '@/lib/kuzmich/messenger-chat-guard';
 import { isDailyLlmBudgetStopped } from '@/lib/ai/daily-spend-gate';
 import { boundChatContext, boundChatLaneFor } from '@/lib/kuzmich/bound-chat-route';
@@ -1303,6 +1309,34 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
       }
     }
 
+    // Вход по ссылке тура или компании (слово владельца 05.12: мессенджеры —
+    // функция экосистемы Ведара; lib/kuzmich/start-context-entry). Только
+    // заверенный апдейт из личного диалога, где известен человек; после всех
+    // разборщиков payload, администратора и кабинетов — их параметры он не
+    // берёт (белый список parseStartContext). Первым шагом, до чтения
+    // каталога и при любом исходе, снимается неотправленная заявка: иначе
+    // следующее «да» отправило бы старую заявку на другой тур. Привязку чата
+    // прочитать не удалось — «не смог проверить», без записи.
+    const maxStartContext = opts?.verifiedOrigin === true && update.chat_id > 0 && typeof update.user?.user_id === 'number'
+      ? parseStartContext(update.payload)
+      : null;
+    if (maxStartContext && typeof update.user?.user_id === 'number') {
+      const entryChat = update.chat_id;
+      const dropped = await dropOpenMaxRequests(entryChat, pending);
+      const binding = await findPartnerByChat('max', entryChat);
+      const entry = binding.outcome === 'unavailable' ? entryFailed() : await startContextEntry(maxStartContext, 'max');
+      const body = [dropped.dropped ? droppedRequestLine(dropped.title) : '', entry.text].filter(Boolean).join('\n\n');
+      const buttons: MaxButton[][] = entry.buttons.map((b) => (b.kind === 'book'
+        ? [{ type: 'callback', text: b.text, payload: `${BOOK_TOUR_PREFIX}${b.tourId}`, intent: 'positive' }]
+        : [{ type: 'link', text: b.text, url: b.url }]));
+      if (buttons.length) await maxReplyWithButtons(entryChat, entryMaxHtml(body), buttons);
+      else await maxReply(entryChat, entryMaxHtml(body));
+      if (entry.remember) {
+        await rememberEntry({ channel: 'max', chatId: entryChat, mode: 'max', userId: update.user.user_id, text: entry.text });
+      }
+      return;
+    }
+
     let capturedStart = '';
     const capturingStart = async (id: number, text: string) => {
       capturedStart = text;
@@ -2233,6 +2267,22 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
     // Кнопка "Оформить заявку". Без заверенного апдейта оба пути после неё —
     // присланный номер и бронь в чате — закрыты; сказать это сразу честнее,
     // чем попросить номер и потом его не засчитать.
+    // «Оформить заявку» под приветствием входа по ссылке тура: номер тура в
+    // самой кнопке, а не в тексте истории (его могла бы написать модель).
+    // Тот же путь, что выбор номера из списка: шлюз витрины, тур и продавец в
+    // первом сообщении, шаги, сводка и «да». Отложенная сводка снимается —
+    // согласие только на ту сводку, что стояла прямо перед ним.
+    const bookTourId = bookTourIdOf(payload);
+    if (bookTourId !== null && opts?.verifiedOrigin !== true) {
+      await maxReply(resolvedChatId, UNVERIFIED_CHAT_REPLY.booking);
+      return;
+    }
+    if (bookTourId !== null) {
+      dropChatRequest(`max:${resolvedChatId}`);
+      await beginBookingForTour(resolvedChatId, 'max', bookTourId, pending, maxReply, true);
+      return;
+    }
+
     if (payload === 'book_now' && opts?.verifiedOrigin !== true) {
       await maxReply(resolvedChatId, UNVERIFIED_CHAT_REPLY.booking);
       return;

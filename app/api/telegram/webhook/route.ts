@@ -74,7 +74,9 @@ import { classifyIntentByKeywords } from '@/lib/agents/intent-classifier';
 import { verifyConnectToken } from '@/lib/telegram/connect-token';
 import { PARTNER_ROLES } from '@/lib/auth/role-routes';
 import { partnerLinkArgFromText, partnerTokenFromStart, verifyPartnerLinkToken } from '@/lib/partners/channel-link';
-import { PARTNER_EMAIL_BIND_CLOSED } from '@/lib/kuzmich/operator-chat';
+import { PARTNER_EMAIL_BIND_CLOSED, findPartnerByChat } from '@/lib/kuzmich/operator-chat';
+import { parseStartContext } from '@/lib/kuzmich/start-context';
+import { entryFailed, entryTelegramHtml, rememberEntry, startContextEntry } from '@/lib/kuzmich/start-context-entry';
 import { bindPartnerChannel, badLinkReplyText, boundMenuExtras, boundMenuRow, channelBoundText } from '@/lib/partners/bind-channel';
 import { bindCodeMissedText, bindCodeRenewUrl, consumeBindCode, normalizeBindCode } from '@/lib/partners/bind-code';
 import { parseRentalCabinetPress, telegramCabinetMarkup, type CabinetButton } from '@/lib/rental/cabinet-bar';
@@ -1183,6 +1185,29 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         sendPersistent: (body, rows) => sendOperatorKeyboard(chatId, body, persistentMarkup(rows)),
         sendCabinet: (screen) => sendCabinetTelegram(chatId, screen),
       })) {
+        return;
+      }
+
+      // Вход по ссылке тура или компании (слово владельца 05.12: мессенджеры —
+      // функция экосистемы Ведара; lib/kuzmich/start-context-entry). Только
+      // личный чат и не консоль владельца; стоит после всех разборщиков
+      // аргумента (вход, привязка, коды кабинета, lead) и после кабинетов —
+      // их параметры он не берёт (белый список parseStartContext). Сначала
+      // снимается начатый сценарий lead: иначе следующий вопрос о туре стал бы
+      // лидом с именем профиля. Привязку чата прочитать не удалось — «не смог
+      // проверить», без записи. Заявки здесь нет: имя и телефон в Telegram не
+      // принимаются, кнопки ведут на форму тура и в MAX.
+      const startContext = chatType === 'private' && !admin ? parseStartContext(arg) : null;
+      if (startContext) {
+        pendingLeadFlow.delete(chatId);
+        const tgChat = update.message.chat.id;
+        const binding = await findPartnerByChat('telegram', tgChat);
+        const entry = binding.outcome === 'unavailable' ? entryFailed() : await startContextEntry(startContext, 'telegram');
+        const rows = entry.buttons.flatMap((b) => (b.kind === 'link' ? [[{ text: b.text, url: b.url }]] : []));
+        await sendKuzmichReply(tgChat, entryTelegramHtml(entry.text, telegramOfferLinks), rows.length ? { inline_keyboard: rows } : undefined);
+        if (entry.remember) {
+          await rememberEntry({ channel: 'telegram', chatId: tgChat, mode: KUZMICH_TG_MODE, userId: fromId > 0 ? fromId : null, text: entry.text });
+        }
         return;
       }
 
