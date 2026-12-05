@@ -3,7 +3,8 @@
  * Карта фраз — lib/landings/contextual-links.ts; в тексте не меняем факты,
  * только оборачиваем уже стоящие слова и короткие связки.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';

@@ -4,7 +4,8 @@
  * и сезонов туров в тексте нет; факты, которые не подтвердились, сняты;
  * старые страницы по теме ведут на посадочные.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, cleanup, screen } from '@testing-library/react';

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest'
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { LandingContent } from '@/components/landings/LandingContent';
@@ -22,11 +23,11 @@ describe('компактная посадочная /kamchatka-s-detmi', () => {
   // Тот же текст без флага: slug, которого нет в LANDING_DESIGN, даёт общий шаблон.
   const plain = renderToStaticMarkup(<LandingContent landing={{ ...kids, slug: 'no-compact-probe' }} tours={[]} showH1={false} kuzmich />);
 
-  it('ссылки общего шаблона целы, добавлены только /emergency и подпись автора кадра', () => {
+  it('ссылки общего шаблона целы, добавлены /emergency, /sos (EmergencyAction) и подпись автора кадра', () => {
     const a = hrefs(plain);
     const b = hrefs(compact);
     expect([...a].filter((h) => !b.has(h))).toEqual([]);
-    expect([...b].filter((h) => !a.has(h)).sort()).toEqual(['/emergency', '/operators/kamchatka-rafting'].filter((h) => !a.has(h)).sort());
+    expect([...b].filter((h) => !a.has(h)).sort()).toEqual(['/emergency', '/operators/kamchatka-rafting', '/sos'].filter((h) => !a.has(h)).sort());
   });
 
   it('все H2 и id как в общем шаблоне; безопасность выше туров и не в details', () => {
@@ -39,6 +40,9 @@ describe('компактная посадочная /kamchatka-s-detmi', () => {
     expect(compact.split('id="kak-obezopasit-detej-na-prirode"').length).toBe(2);
     expect(compact).not.toContain('tel:112');
     expect(compact).toContain('При происшествии звоните 112');
+    expect(compact).toContain('data-emergency-action');
+    expect(compact).toContain('href="/sos"');
+    expect(compact).toContain('href="/emergency"');
   });
 
   it('«Коротко» — два предложения, остаток в details; текст не потерян', () => {

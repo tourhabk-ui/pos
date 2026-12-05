@@ -7,6 +7,8 @@
  * свёрнутых блоков остаётся в серверном HTML, display:none нигде нет.
  */
 import Link from 'next/link';
+import { Phone } from 'lucide-react';
+import { EmergencyAction } from '@/components/shared/EmergencyAction';
 import type { ReactNode } from 'react';
 import type { Block } from '@/lib/articles/markdown';
 import { LandingBody } from '@/components/landings/LandingBody';
@@ -159,10 +161,18 @@ function SafetySection({ s, c, k }: { s: Section; c: Common; k: string }) {
       <H2 s={s} c={c} k={k} />
       <Plain blocks={s.body} c={c} />
       <p className="landing-p text-[var(--text-primary)] leading-relaxed">
-        <b>При происшествии звоните 112.</b>
-        {' '}<Link href="/emergency" className="text-[var(--ocean)] underline underline-offset-2">Экстренные номера</Link>
-        {' · '}<Link href="/safety" className="text-[var(--ocean)] underline underline-offset-2">Безопасность на маршрутах</Link>
+        При происшествии звоните 112.
       </p>
+      <div className="flex flex-wrap items-center gap-3" data-landing-safety-sos="">
+        <EmergencyAction
+          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-lg bg-[var(--danger)] px-4 text-sm font-bold text-[var(--on-danger)] shrink-0"
+        >
+          <Phone className="w-3.5 h-3.5" aria-hidden />
+          112
+        </EmergencyAction>
+        <Link href="/emergency" className="text-[var(--ocean)] underline underline-offset-2">Экстренные номера</Link>
+        <Link href="/safety" className="text-[var(--ocean)] underline underline-offset-2">Безопасность на маршрутах</Link>
+      </div>
     </section>
   );
 }

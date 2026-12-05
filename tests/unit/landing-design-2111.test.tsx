@@ -4,7 +4,8 @@
  * оборачивает готовый текст и берёт кадры по правилам владельца.
  */
 import { splitAfterSentences } from '@/lib/landings/compact';
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, cleanup } from '@testing-library/react';
