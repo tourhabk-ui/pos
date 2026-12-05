@@ -683,20 +683,20 @@ withPg('готовность партнёра: факты из базы', () => 
         [sid(n), o.user === false ? null : suid(n), name, `season-${n}`, o.max ?? null, o.telegram ?? null],
       );
     };
-    const addSeasonTour = async (key: string, partner: string, o: { slug?: string; anyDay?: boolean; season?: [string, string] | null; published?: boolean } = {}) => {
+    const addSeasonTour = async (key: string, partner: string, o: { slug?: string; anyDay?: boolean; season?: [string, string] | null; published?: boolean; days?: number } = {}) => {
       const { rows } = await pool.query<{ id: string }>(
         `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type,
-                                     duration_hours, slug, schedule_kind, season_start, season_end)
-         VALUES ($1, $2, 10000, 8, true, $3, 'hiking', 6, $4, $5, $6, $7) RETURNING id`,
+                                     duration_hours, slug, schedule_kind, season_start, season_end, multi_day_count)
+         VALUES ($1, $2, 10000, 8, true, $3, 'hiking', 6, $4, $5, $6, $7, $8) RETURNING id`,
         [partner, `Сезон ${key}`, o.published ?? true, o.slug ?? `season-tour-${key}`, o.anyDay ? 'any_day' : 'departures',
-          o.season?.[0] ?? null, o.season?.[1] ?? null],
+          o.season?.[0] ?? null, o.season?.[1] ?? null, o.days ?? null],
       );
       tour[key] = Number(rows[0].id);
     };
-    const addDate = (key: string, date: string, o: { createdAt?: string; cancelled?: boolean } = {}) => pool.query(
-      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots, is_cancelled, created_at)
-       VALUES ($1, $2, 8, 0, $3, COALESCE($4::timestamp, NOW()))`,
-      [tour[key], date, o.cancelled === true, o.createdAt ?? null],
+    const addDate = (key: string, date: string, o: { createdAt?: string; cancelled?: boolean; deleted?: boolean } = {}) => pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots, is_cancelled, created_at, deleted_at)
+       VALUES ($1, $2, 8, 0, $3, COALESCE($4::timestamp, NOW()), CASE WHEN $5::boolean THEN NOW() END)`,
+      [tour[key], date, o.cancelled === true, o.createdAt ?? null, o.deleted === true],
     );
     const chatProposal = (partner: string, key: string, perDate: Array<{ date: string; result: string }>, status = 'done') => pool.query(
       `INSERT INTO operator_chat_date_proposals (partner_id, channel, chat_id, tour_id, dates, seats, status, outcome, expires_at, used_at)
@@ -757,6 +757,12 @@ withPg('готовность партнёра: факты из базы', () => 
       await addSeasonTour('c1', S.c, { anyDay: true, season: ['2027-06-01', '2027-09-30'] });
       await addSeasonTour('c2', S.c, { anyDay: true, season: null });
       await addSeasonTour('c3', S.c, { anyDay: true, season: ['2026-12-01', '2027-03-31'] });
+      // Длина тура — как на витрине: 7 дней при сезоне до 3 июня летом не начать,
+      // 5 дней в трёхдневный сезон не уложить; 7 дней с сезоном до 15 октября —
+      // последний старт 9 октября, летом начать можно.
+      await addSeasonTour('c4', S.c, { anyDay: true, season: ['2027-05-01', '2027-06-03'], days: 7 });
+      await addSeasonTour('c5', S.c, { anyDay: true, season: ['2027-07-01', '2027-07-03'], days: 5 });
+      await addSeasonTour('c6', S.c, { anyDay: true, season: ['2027-09-01', '2027-10-15'], days: 7 });
       await addSeasonTour('d1', S.d);
       await addSeasonTour('e1', S.e, { published: false });
 
@@ -768,9 +774,11 @@ withPg('готовность партнёра: факты из базы', () => 
       // А: 01.07 — чат; 02.07 — MAX администратора; 03.07 — в чате отказ;
       // 04.07 — записи нет; 05.07 — отменена; 05.10 — вне лета; 06.07 — в
       // журнале чужой компании; 07.07 — действие администратора не исполнено;
-      // 08.07 — второй тур, чат с итогом «уже открыта».
+      // 08.07 — второй тур, чат с итогом «уже открыта»; 09.07 — строка
+      // календаря удалена.
       for (const d of ['2027-07-01', '2027-07-02', '2027-07-03', '2027-07-04', '2027-07-06', '2027-07-07', '2027-10-05']) await addDate('a1', d);
       await addDate('a1', '2027-07-05', { cancelled: true });
+      await addDate('a1', '2027-07-09', { deleted: true });
       await addDate('a2', '2027-07-08');
       await chatProposal(S.a, 'a1', [{ date: '2027-07-01', result: 'opened' }, { date: '2027-07-03', result: 'refused_past' }]);
       await chatProposal(S.a, 'a1', [{ date: '2027-07-05', result: 'opened' }, { date: '2027-10-05', result: 'opened' }]);
@@ -793,6 +801,9 @@ withPg('готовность партнёра: факты из базы', () => 
       const answered: number[] = [];
       for (let i = 0; i < 5; i++) answered.push(await addBooking('a1', { hoursAgo: 48 + i }));
       for (const [i, id] of answered.entries()) await answer(S.a, id, (i + 1) * 10);
+      // Пробная бронь с ответом через 10 часов: в медиану не идёт.
+      const probe = await addBooking('a1', { name: 'Тест Сергей', hoursAgo: 47 });
+      await answer(S.a, probe, 600);
       const systemOnly = await addBooking('a1', { hoursAgo: 30 });
       await answer(S.a, systemOnly, 1, 'system');
       await addBooking('a1', { status: 'new', hoursAgo: 30 });                       // new дольше суток
@@ -836,7 +847,7 @@ withPg('готовность партнёра: факты из базы', () => 
       expect(r.companies.map((c) => c.name)).toEqual([...r.companies.map((c) => c.name)].sort((x, y) => x.localeCompare(y, 'ru')));
       expect(of(S.a)).toMatchObject({ live_tours: 2, channel: 'max', auto_confirm: 'on' });
       expect(of(S.b)).toMatchObject({ live_tours: 1, channel: 'telegram_only', auto_confirm: 'not_set' });
-      expect(of(S.c)).toMatchObject({ live_tours: 3, channel: 'none', auto_confirm: 'no_account', any_day_summer: 1, any_day_no_season: 1 });
+      expect(of(S.c)).toMatchObject({ live_tours: 6, channel: 'none', auto_confirm: 'no_account', any_day_summer: 2, any_day_no_season: 1 });
       expect(of(S.d)).toMatchObject({ channel: 'telegram_only', auto_confirm: 'off' });
     });
 
@@ -847,7 +858,7 @@ withPg('готовность партнёра: факты из базы', () => 
         admin_words: { dates: 1, tours: 1 },
         migration_words: { dates: 0, tours: 0 },
         vedar_estimate: { dates: 0, tours: 0 },
-        unknown: { dates: 4, tours: 1 }, // 03.07 отказ, 04.07 без записи, 06.07 чужая компания, 07.07 не исполнено
+        unknown: { dates: 4, tours: 1 }, // 03.07 отказ, 04.07 без записи, 06.07 чужая компания, 07.07 не исполнено; 09.07 удалена — не в счёт
       });
       // Тур Б миграциям реестра не назван: окно применения без тура дату не узнаёт.
       expect(of(S.b).dates).toMatchObject({ vedar_estimate: { dates: 0, tours: 0 }, unknown: { dates: 3, tours: 1 } });
@@ -919,7 +930,7 @@ withPg('готовность партнёра: факты из базы', () => 
       expect(r.test_bookings).toBeGreaterThanOrEqual(2);
     });
 
-    it('первый ответ — по ленте CRM тем же правилом, что во «Входящих»: медиана пяти ответов', async () => {
+    it('первый ответ — по ленте CRM тем же правилом, что во «Входящих»: медиана пяти ответов, пробная бронь не в счёт', async () => {
       const { of } = await census();
       expect(of(S.a).response).toEqual({ median_minutes: 30, responded: 5, enough: true });
       expect(of(S.b).response).toEqual({ median_minutes: null, responded: 0, enough: false });

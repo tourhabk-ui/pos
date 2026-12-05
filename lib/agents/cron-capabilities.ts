@@ -240,6 +240,44 @@ export function scanCapabilities(
 }
 
 /**
+ * Признак ПД, который роут вынес в свой модуль (`PD_VIA_MODULE` реестра).
+ *
+ * `pd_direct` перепись берёт только у самого роута (DIRECT_ONLY): глубже он
+ * меряет граф, а не эндпоинт. Роут, который держит SQL с ПД в модуле `lib/`,
+ * поэтому не мог объявить признак — тест «объявлено больше, чем есть»
+ * краснел, и реестр отвечал «с ПД не работает» (ревью безопасности #4179).
+ * Модуль засчитывается не на слово: роут импортирует его сам, и в самом
+ * модуле признак ПД виден. Иначе — отказ с причиной.
+ */
+export function pdViaModule(
+  entryId: string,
+  moduleId: string,
+  read: SourceReader,
+): { ok: true } | { ok: false; reason: string } {
+  const entry = read(entryId);
+  if (entry === null) return { ok: false, reason: `роут ${entryId} не прочитан` };
+  if (!ownImports(entry).includes(moduleId)) return { ok: false, reason: `роут ${entryId} не импортирует ${moduleId}` };
+  const mod = read(moduleId);
+  if (mod === null) return { ok: false, reason: `модуль ${moduleId} не прочитан` };
+  if (!capabilitiesInSource(mod).includes('pd_direct')) return { ok: false, reason: `в модуле ${moduleId} признака ПД нет` };
+  return { ok: true };
+}
+
+/**
+ * Перечень роута с признаком ПД из названного модуля: то, с чем сверяется
+ * объявление. Без записи в `PD_VIA_MODULE` — ровно `scanCapabilities`.
+ */
+export function capabilitiesWithPdModule(
+  entryId: string,
+  pdModule: string | undefined,
+  read: SourceReader,
+): Capability[] {
+  const found = scanCapabilities(entryId, read).capabilities;
+  if (pdModule === undefined || found.includes('pd_direct') || !pdViaModule(entryId, pdModule, read).ok) return found;
+  return ALL_CAPABILITIES.filter(c => c === 'pd_direct' || found.includes(c));
+}
+
+/**
  * Чем перечень отличается от объявленного.
  *
  * Возвращает ДВЕ разницы, а не одну: появившееся и исчезнувшее. Появившееся —

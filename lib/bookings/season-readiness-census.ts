@@ -7,7 +7,8 @@
  * Компании — те, у кого есть тур на витрине (`publicTourSql`): то же
  * определение, что у переписи каналов `operator-reach`. По каждой:
  *  - летние даты и кто их открыл (`DateOrigin`);
- *  - туры «в любой день сезона» с записанным летним сезоном;
+ *  - туры «в любой день сезона», которые можно начать летом: последний день
+ *    начала — конец сезона минус длина тура, как на витрине (`anyDayOpenSql`);
  *  - чат: MAX (кнопки брони есть только там), только Telegram или нет чата;
  *  - автоподтверждение;
  *  - брони: `new` дольше 24 часов, `new` на ближайшие два дня, гостевые
@@ -45,6 +46,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { tourDaysSql } from '@/lib/tours/schedule-kind';
 import { reachFrom } from '@/lib/partners/reach';
 import { BOOKING_ANSWER_DEADLINE_HOURS } from '@/lib/bookings/answer-ladder';
 import { BOOKING_DIRECT_CALL_SOURCE } from '@/lib/legal/pd-consent';
@@ -219,7 +221,7 @@ export const COMPANIES_SQL = `
          COUNT(t.id) FILTER (
            WHERE t.schedule_kind = 'any_day'
              AND t.season_start IS NOT NULL AND t.season_end IS NOT NULL
-             AND t.season_start <= $2::date AND t.season_end >= $1::date)::int AS any_day_summer,
+             AND GREATEST(t.season_start, $1::date) <= LEAST(t.season_end - (${tourDaysSql('t')} - 1), $2::date))::int AS any_day_summer,
          COUNT(t.id) FILTER (
            WHERE t.schedule_kind = 'any_day'
              AND (t.season_start IS NULL OR t.season_end IS NULL))::int AS any_day_no_season,
@@ -568,7 +570,7 @@ function responseLine(r: ResponseSummary | null): string {
 
 function companyBlock(c: CompanyReadiness): string {
   const anyDay = c.any_day_summer > 0 || c.any_day_no_season > 0
-    ? `«В любой день сезона»: с летним сезоном — ${c.any_day_summer}`
+    ? `«В любой день сезона»: можно начать летом — ${c.any_day_summer}`
       + (c.any_day_no_season > 0 ? `, без записанного сезона — ${c.any_day_no_season}` : '') + '.'
     : null;
   return [
@@ -591,7 +593,7 @@ export function buildSeasonReadinessText(r: SeasonReadiness, limit = WATCHDOG_ME
   const head = [
     `<b>Готовность к лету ${r.summer.year}</b> — перепись на ${ddmm(r.today)}`,
     `Компаний с турами на витрине: ${r.companies.length}. Лето — ${ddmm(r.summer.from)}–${ddmmyyyy(r.summer.to)}, прошедшие дни не считаются.`,
-    `Цель к 1 февраля: у каждой компании летние даты, открытые ею или с её слов, или тур «в любой день сезона» с летним сезоном. Сейчас: ${meets} из ${r.companies.length}`
+    `Цель к 1 февраля: у каждой компании летние даты, открытые ею или с её слов, или тур «в любой день сезона», который можно начать летом. Сейчас: ${meets} из ${r.companies.length}`
       + (unknownGoal > 0 ? `, у ${unknownGoal} не прочитано.` : '.'),
   ].join('\n');
 
