@@ -40,8 +40,8 @@ export default async function WeatherPlacePage({ params }: PageProps) {
   if (!data) notFound();
   return (
     <>
-      <Header />
-      <main className="ds-page pt-20 pb-24">
+      <Header compact />
+      <main className="ds-page pt-20 pb-24 max-md:pt-[calc(env(safe-area-inset-top,0px)+50px)]">
         <WeatherView data={data} />
       </main>
       <BottomNav activePath="/weather" />

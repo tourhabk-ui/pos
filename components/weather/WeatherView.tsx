@@ -19,6 +19,7 @@ import { PRECIP_DRY_MM } from '@/lib/weather/day-parts';
 import { currentHour, weatherScene, type OkWeather } from '@/lib/weather/scene';
 import { ConditionIcon } from '@/components/weather/ConditionIcon';
 import { UgmsForecast } from '@/components/weather/UgmsForecast';
+import { WARNING_TONE, conditionLine, leadWarning } from '@/lib/weather/hero-mobile';
 
 // Страница погоды отдаёт правила сцены и наружу: их судят тесты страницы.
 export { weatherScene, weatherSky, type WeatherSky } from '@/lib/weather/scene';
@@ -73,7 +74,30 @@ function isDayAt(time: string | null | undefined, days: ForecastDay[]): boolean 
 
 /* ── Предупреждения: стекло с кромкой предупреждения в сцене ──────────── */
 
-function Warnings({ warnings, scene = false }: { warnings: WarningsRead; scene?: boolean }) {
+/** Список предупреждений: кромка цвета уровня, заголовок, текст, срок. Один на десктопный блок и мобильный герой. */
+function WarningList({ items, muted, faint }: { items: MeteoWarningItem[]; muted: string; faint: string }) {
+  return (
+    <ul className="flex flex-col gap-3">
+      {items.map((w) => {
+        const until = kamchatkaTime(w.until);
+        return (
+          <li key={`${w.title}|${w.until}`} className="flex flex-col gap-1 border-l-4 pl-3" style={{ borderLeftColor: LEVEL_COLOR[w.severity] }}>
+            <span className="font-semibold">{w.title}</span>
+            {w.text && <span className={`text-sm ${muted}`}>{w.text}</span>}
+            {until && <span className={`text-sm ${faint}`}>Действует до {until} по Камчатке</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Warnings({ warnings, scene = false, hideOnMobile = false }: { warnings: WarningsRead; scene?: boolean; hideOnMobile?: boolean }) {
+  const inner = <WarningsBlock warnings={warnings} scene={scene} />;
+  return hideOnMobile ? <div className="max-md:hidden">{inner}</div> : inner;
+}
+
+function WarningsBlock({ warnings, scene = false }: { warnings: WarningsRead; scene?: boolean }) {
   const checked = warnings.kind !== 'failed' ? kamchatkaTime(warnings.checkedAt) : null;
   const link = scene ? 'text-[var(--wx-fg)] underline underline-offset-2' : 'text-[var(--ocean)]';
   const muted = scene ? 'text-[var(--wx-fg-2)]' : 'text-[var(--text-secondary)]';
@@ -168,18 +192,7 @@ function Warnings({ warnings, scene = false }: { warnings: WarningsRead; scene?:
           {silentNote}
         </summary>
         <div className="mt-3 flex flex-col gap-3">
-          <ul className="flex flex-col gap-3">
-            {items.map((w) => {
-              const until = kamchatkaTime(w.until);
-              return (
-                <li key={`${w.title}|${w.until}`} className="flex flex-col gap-1 border-l-4 pl-3" style={{ borderLeftColor: LEVEL_COLOR[w.severity] }}>
-                  <span className="font-semibold">{w.title}</span>
-                  {w.text && <span className={`text-sm ${muted}`}>{w.text}</span>}
-                  {until && <span className={`text-sm ${faint}`}>Действует до {until} по Камчатке</span>}
-                </li>
-              );
-            })}
-          </ul>
+          <WarningList items={items} muted={muted} faint={faint} />
           {source}
         </div>
       </details>
@@ -240,7 +253,7 @@ function SceneSilhouette() {
 
 function SceneHeader({ title }: { title: string }) {
   return (
-    <header className="flex flex-col gap-1">
+    <header className="flex flex-col gap-1 max-md:sr-only">
       <p className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--wx-fg-2)]">Камчатка · прогноз на 7 дней</p>
       <h1 className="text-[1.75rem] font-semibold leading-tight sm:text-4xl" style={{ fontFamily: 'var(--font-playfair)' }}>
         {title}
@@ -265,7 +278,7 @@ function Hero({ w, today }: { w: OkWeather; today: string }) {
   const elevation = elevationLine(w.elevationM);
   const stale = kamchatkaTime(w.staleSince);
   return (
-    <section aria-labelledby="weather-now" className="flex flex-col gap-3">
+    <section aria-labelledby="weather-now" className="flex flex-col gap-3 max-md:hidden">
       <h2 id="weather-now" className="sr-only">Сейчас: {w.place.name}</h2>
 
       {stale && (
@@ -307,6 +320,128 @@ function Hero({ w, today }: { w: OkWeather; today: string }) {
         {w.now?.time && <p>По прогнозу на {hhmm(w.now.time) ?? ''} местного времени</p>}
       </div>
     </section>
+  );
+}
+
+/* ── Герой на телефоне (≤767 px): город, тонкая цифра, плашка предупреждения ── */
+
+/**
+ * Плашка предупреждения — сплошная, не стекло. Сама плашка — `<summary>` и
+ * лежит справа от цифры (absolute относительно блока героя); `<details>`
+ * стоит в конце блока, поэтому полный текст раскрывается ниже героя и весь
+ * лежит в HTML. Привязки к месту у предупреждений Росгидромета нет — плашка
+ * краевая, как в данных.
+ */
+function MobileWarningCard({ warnings }: { warnings: WarningsRead }) {
+  if (warnings.kind === 'failed') return null;
+  const lead = leadWarning(warnings.items);
+  if (!lead) return null;
+  const tone = WARNING_TONE[lead.item.severity];
+  const until = kamchatkaTime(lead.item.until);
+  const checked = kamchatkaTime(warnings.checkedAt);
+  const muted = 'text-[var(--wx-fg-2)]';
+  const faint = 'text-[var(--wx-fg-3)]';
+  return (
+    <details className="group" data-wx-hero-warning="">
+      <summary
+        className="absolute right-0 top-0 flex w-[164px] min-h-[44px] cursor-pointer list-none flex-col gap-1 rounded-2xl p-3 [&::-webkit-details-marker]:hidden"
+        style={{ backgroundColor: tone.bg, color: tone.fg }}
+      >
+        <span className="flex flex-col text-[11px] font-bold leading-tight tracking-wide">
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle size={14} aria-hidden className="shrink-0" />
+            <span className="min-w-0 flex-1">{tone.word.split(' ')[0]}</span>
+            {lead.more > 0 ? (
+              <span className="shrink-0 rounded-full px-1.5 text-[11px]" style={{ backgroundColor: tone.fg, color: tone.bg }}>+{lead.more}</span>
+            ) : null}
+          </span>
+          <span>{tone.word.split(' ').slice(1).join(' ')}</span>
+        </span>
+        <span className="line-clamp-3 text-[13px] font-semibold leading-snug">{lead.item.title}</span>
+        {until ? <span className="text-xs leading-tight">до {until}</span> : null}
+        {warnings.kind === 'silent' ? <span className="text-xs font-semibold leading-tight">Источник не отвечает — проверьте на сайте Гидрометцентра</span> : null}
+        <span className="flex items-center justify-end">
+          <ChevronDown size={16} aria-hidden className="transition-transform duration-200 group-open:rotate-180" />
+          <span className="sr-only">Подробно о предупреждениях</span>
+        </span>
+      </summary>
+      <div className="mt-3 flex flex-col gap-3 rounded-2xl border border-[var(--wx-scene-border)] bg-[var(--wx-solid)] p-4 text-[var(--wx-fg)]">
+        <p className="flex items-center gap-2 text-base font-semibold">
+          <AlertTriangle size={18} aria-hidden style={{ color: LEVEL_COLOR[lead.item.severity] }} />
+          Предупреждения Росгидромета
+        </p>
+        {warnings.kind === 'silent' ? (
+          <span className="block border-l-2 border-[var(--warning)] pl-3 text-sm">
+            Источник предупреждений не отвечает{checked ? ` с ${checked}` : ''}. Список ниже может быть неполным — сверьтесь с сайтом Гидрометцентра.
+          </span>
+        ) : null}
+        <WarningList items={warnings.items} muted={muted} faint={faint} />
+        <p className={`text-sm ${muted}`}>
+          {warnings.kind === 'ok' && checked ? `Проверено ${checked}. ` : ''}
+          Источник —{' '}
+          <a href={METEOALERT_PAGE} target="_blank" rel="noopener noreferrer" className="text-[var(--wx-fg)] underline underline-offset-2">Гидрометцентр</a>.
+          Все предупреждения края, включая МЧС, — на странице{' '}
+          <Link href="/safety" className="text-[var(--wx-fg)] underline underline-offset-2">Безопасность</Link>.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+function HeroMobile({ w, today, warnings }: { w: OkWeather; today: string; warnings: WarningsRead }) {
+  const day = w.days.find((d) => d.date === today) ?? w.days[0];
+  const hour = currentHour(w);
+  const nowTemp = w.now?.temp ?? hour?.temp ?? null;
+  const apparent = w.now?.apparent ?? hour?.apparent ?? null;
+  const description = w.now?.description ?? hour?.description ?? (day ? skyWords(day) : null);
+  const code = w.now?.weatherCode ?? hour?.weatherCode ?? day?.weatherCode ?? null;
+  const isDay = w.now?.isDay ?? isDayAt(w.now?.time ?? hour?.time, w.days);
+  const line = conditionLine(description, code, day);
+  const stale = kamchatkaTime(w.staleSince);
+  const windKmh = w.now?.windKmh ?? hour?.windKmh ?? null;
+  const dir = windDirectionWords(w.now?.windDirDeg ?? hour?.windDirDeg ?? null);
+  const humidity = w.now?.humidity ?? hour?.humidity ?? null;
+  const wind = windKmh !== null ? `Ветер ${dir ? `${dir} ` : ''}${Math.round(windKmh / 3.6)} м/с` : null;
+  const small = [wind, humidity !== null ? `Влажность ${Math.round(humidity)}%` : null].filter((x): x is string => Boolean(x));
+  return (
+    <div className="flex flex-col gap-2 md:hidden" data-wx-hero-mobile="">
+      <h2 className="sr-only">Сейчас: {w.place.name}</h2>
+      {stale && (
+        <p className="rounded-2xl border-l-2 bg-[var(--wx-solid)] px-3 py-2 text-sm" style={{ borderLeftColor: 'var(--wx-icon)' }}>
+          Источник прогноза сейчас не отвечает. Это последний полученный прогноз — от {stale} по Камчатке.
+        </p>
+      )}
+      <p className="truncate text-base font-medium leading-tight" data-wx-hero-place="">{w.place.name}</p>
+      <div className="relative flex flex-col gap-2">
+        <div className="flex min-h-[132px] flex-col pr-[176px]">
+          <p
+            className="flex items-start font-extralight leading-[0.95] tabular-nums [text-shadow:0_1px_10px_rgba(0,0,0,0.28)]"
+            aria-label={nowTemp !== null ? `Сейчас ${fmtTemp(nowTemp)} градусов` : undefined}
+          >
+            <span className="text-[76px]">{nowTemp !== null ? fmtTemp(nowTemp) : '—'}</span>
+            {nowTemp !== null ? <span className="mt-1 text-[32px]" aria-hidden>°</span> : null}
+          </p>
+          {apparent !== null && <p className="mt-1 text-sm text-[var(--wx-fg-2)]">Ощущается как {fmtTemp(apparent)}°</p>}
+        </div>
+        <p className="flex items-center gap-2 text-lg font-medium leading-snug">
+          <ConditionIcon code={code} isDay={isDay} size={22} wx />
+          <span>{line ?? 'Условия — нет данных'}</span>
+        </p>
+        {small.length > 0 && <p className="text-sm text-[var(--wx-fg-2)]">{small.join(' · ')}</p>}
+        <MobileWarningCard warnings={warnings} />
+      </div>
+    </div>
+  );
+}
+
+/** Точка прогноза — в конце экрана на телефоне, не на первом экране. */
+function PointNote({ w }: { w: OkWeather }) {
+  const elevation = elevationLine(w.elevationM);
+  return (
+    <p className="text-xs text-[var(--wx-fg-3)] md:hidden">
+      Точка прогноза: <span className="tabular-nums">{w.lat.toFixed(2)}, {w.lng.toFixed(2)}</span>
+      {elevation ? <> · {elevation}</> : null}
+    </p>
   );
 }
 
@@ -800,11 +935,14 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
   const title = isDefault ? 'Погода на Камчатке' : `Погода ${place.where}`;
   const selected = data.selected;
   const scene = selected.kind === 'ok' ? weatherScene(selected, data.today) : null;
+  // На телефоне предупреждения с текстом — плашкой в герое (полный текст в её <details>);
+  // «нет предупреждений», «не прочитаны» и «источник молчит» без списка остаются прежней строкой.
+  const mobileCard = data.warnings.kind !== 'failed' && data.warnings.items.length > 0;
   return (
     <div className={`${pageContainer('card')} flex flex-col gap-4 sm:gap-6`}>
       {selected.kind === 'ok' ? (
         <div
-          className="wx-scene flex flex-col gap-4 px-4 py-5 sm:gap-5 sm:p-6"
+          className="wx-scene flex flex-col gap-4 px-4 py-5 max-md:gap-3 max-md:pt-3 sm:gap-5 sm:p-6"
           data-wx-scene={scene?.name}
           data-wx-period={scene?.period}
           data-wx-sky={scene?.sky}
@@ -812,12 +950,14 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <SceneSilhouette />
           <SceneHeader title={title} />
           <Hero w={selected} today={data.today} />
-          <Warnings warnings={data.warnings} scene />
+          <HeroMobile w={selected} today={data.today} warnings={data.warnings} />
+          <Warnings warnings={data.warnings} scene hideOnMobile={mobileCard} />
           {data.ugms ? <UgmsForecast read={data.ugms} today={data.today} scene placeGroup={place.group} /> : null}
           <PlaceSwitcher current={place.slug} scene />
           <HourlyCard w={selected} />
           <WeekCard w={selected} today={data.today} />
           <DetailGrid w={selected} today={data.today} />
+          <PointNote w={selected} />
         </div>
       ) : (
         <>
