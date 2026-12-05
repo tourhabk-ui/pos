@@ -21,8 +21,8 @@ vi.mock('@/lib/payments/accepting', () => ({ platformAcceptsPayments: () => fals
 
 import { landingPlace, landingPlacesFromRows, LANDING_PLACES_SHOWN, type LandingPlaceRow } from '@/lib/operators/landing-places';
 import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
-import { PLACE_DAY_ANSWER } from '@/lib/safety/place-day-words';
-import { PARK_SEASON_ANSWER, kamchatkaStamp } from '@/lib/safety/place-day-status';
+import { PLACE_DAY_ANSWER, PLACE_DAY_GREEN_SCOPE } from '@/lib/safety/place-day-words';
+import { PARK_SEASON_ANSWER, PARK_SEASON_NOTE, kamchatkaStamp } from '@/lib/safety/place-day-status';
 import { MCHS_WHO_SUBMITS } from '@/lib/safety/mchs-chat';
 
 const NOW = Date.parse('2026-12-05T10:00:00Z');
@@ -52,15 +52,16 @@ describe('статус места на сегодня — правило и сл
     expect(landingPlace(row({ is_open: false, active_alerts: ['старое'] }), NOW)).toMatchObject({ level: 'closed', reason: null });
   });
 
-  it('пересчёт старше трёх часов или не было — «не знаем», прошлое предупреждение сегодняшним не выдаётся', () => {
+  it('пересчёт старше трёх часов или не было — «не знаем»; прошлое предупреждение не роняется, но идёт с рамкой давности', () => {
     const stale = landingPlace(row({ status: 'red', status_at: '2026-12-04T09:00:00Z', active_alerts: ['вчерашнее'] }), NOW);
-    expect(stale).toMatchObject({ level: 'unknown', answer: PLACE_DAY_ANSWER.unknown, reason: null });
-    expect(landingPlace(row({ status: null, status_at: null }), NOW)).toMatchObject({ level: 'unknown', reason: null });
+    expect(stale).toMatchObject({ level: 'unknown', answer: PLACE_DAY_ANSWER.unknown, reason: 'В последнем пересчёте: вчерашнее', fresh: false });
+    expect(landingPlace(row({ status: null, status_at: null }), NOW)).toMatchObject({ level: 'unknown', reason: null, fresh: false });
+    expect(landingPlace(row(), NOW).fresh).toBe(true);
   });
 
   it('межсезонное закрытие троп парка называется закрытием, а не опасностью', () => {
     expect(landingPlace(row({ status: 'yellow', status_reason: 'park_season', active_alerts: ['Парк закрыт'] }), NOW))
-      .toMatchObject({ level: 'yellow', answer: PARK_SEASON_ANSWER, reason: null });
+      .toMatchObject({ level: 'yellow', answer: PARK_SEASON_ANSWER, reason: null, parkSeason: true });
   });
 
   it('без ЧПУ ссылка — на ark_id; тип не записан — без типа', () => {
@@ -97,13 +98,51 @@ describe('блок «Куда водит» рендером', () => {
     expect(container.innerHTML).not.toMatch(/--danger/);
     const green = within(section).getByRole('link', { name: /Курильское озеро/ }).querySelector('[data-level="green"]') as HTMLElement;
     expect(green.className).not.toMatch(/--success|--warning/);
-    expect(section.textContent).toContain('У туров «Ганальские Востряки» и «Халактырский пляж» место на Ведаре не отмечено — обстановки по ним здесь нет.');
+    expect(section.textContent).toContain('У туров «Ганальские Востряки» и «Халактырский пляж» не отмечено ни одного места с карточкой на Ведаре — обстановки по ним здесь нет.');
+    // Оговорка зелёного — та же, что на карточке места, один раз под списком.
+    expect(section.textContent).toContain(PLACE_DAY_GREEN_SCOPE);
+    expect(section.textContent).not.toContain(PARK_SEASON_NOTE);
+  });
+
+  // Свежий взгляд #4186: над строками «не знаем» «сегодняшняя обстановка» была бы неправдой.
+  it('свежего пересчёта нет ни у одного места — «сегодняшняя обстановка» не говорится, время старого пересчёта не печатается', () => {
+    const old = '2026-12-04T09:00:00Z';
+    const r = landingPlacesFromRows([row({ status_at: old }), row({ place_id: 'p-2', status_at: old })], [], NOW);
+    expect(r.checkedAt).toBeNull();
+    render(<LandingPlaces result={r} />);
+    const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
+    expect(section.textContent).not.toMatch(/сегодняшняя обстановка/);
+    expect(section.textContent).toContain('Свежего пересчёта сводок по этим местам нет — обстановку на сегодня не знаем.');
+    expect(section.textContent).not.toContain(kamchatkaStamp(old));
+    // Зелёного на экране нет — нет и его оговорки.
+    expect(section.textContent).not.toContain(PLACE_DAY_GREEN_SCOPE);
+  });
+
+  it('время в подписи — самое позднее среди свежих пересчётов, устаревший его не перебивает', () => {
+    const r = landingPlacesFromRows([
+      row({ place_id: 'p-1', status_at: '2026-12-05T09:50:00Z' }),
+      row({ place_id: 'p-2', status_at: '2026-12-05T09:55:00Z' }),
+      row({ place_id: 'p-3', status_at: 'not-a-date' }),
+    ], [], NOW);
+    expect(r.checkedAt).toBe('2026-12-05T09:55:00Z');
+  });
+
+  it('межсезонье парка — пояснение про выезды операторов под списком; мест больше предела — число без «на страницах туров»', () => {
+    const rows = [
+      row({ place_id: 'p-0', status: 'yellow', status_reason: 'park_season' }),
+      ...Array.from({ length: LANDING_PLACES_SHOWN + 1 }, (_, i) => row({ place_id: `p-${i + 1}`, status: 'yellow', active_alerts: ['Ветер'] })),
+    ];
+    render(<LandingPlaces result={landingPlacesFromRows(rows, [], NOW)} />);
+    const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
+    expect(section.textContent).toContain(PARK_SEASON_NOTE);
+    expect(section.textContent).toContain('Ещё мест из туров: 2 — здесь не показаны.');
+    expect(section.textContent).not.toMatch(/на страницах туров/);
   });
 
   it('одного тура без места — единственным числом; мест нет — без подписи дня', () => {
     render(<LandingPlaces result={landingPlacesFromRows([], ['Маяк'], NOW)} />);
     const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
-    expect(section.textContent).toContain('У тура «Маяк» место на Ведаре не отмечено — обстановки по нему здесь нет.');
+    expect(section.textContent).toContain('У тура «Маяк» не отмечено ни одного места с карточкой на Ведаре — обстановки по нему здесь нет.');
     expect(section.textContent).not.toMatch(/сегодняшняя обстановка/);
   });
 
@@ -126,7 +165,7 @@ describe('блок «Регистрация в МЧС» рендером', () =>
     render(<LandingMchs who="гид" />);
     const section = screen.getByRole('heading', { level: 2, name: /Регистрация в МЧС/ }).closest('section') as HTMLElement;
     expect(section.textContent).toContain(MCHS_WHO_SUBMITS);
-    expect(section.textContent).toContain('Кто подаёт за группу — гид или вы, уточните, когда гид подтвердит заявку.');
+    expect(section.textContent).toContain('Кто подаёт её за группу — гид или вы, уточните, когда гид подтвердит вашу заявку на тур.');
     expect(section.textContent).toMatch(/рабочих дней до начала маршрута/);
     expect(section.textContent).toContain('разрешение парка, это отдельно от МЧС');
     expect(within(section).getByRole('link', { name: 'Данные для МЧС и контроль возвращения' }).getAttribute('href')).toBe('/register');

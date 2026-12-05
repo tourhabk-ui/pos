@@ -25,7 +25,7 @@ import { pool } from '@/lib/db-pool';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
-import { placeDayStatus, type PlaceDayLevel } from '@/lib/safety/place-day-status';
+import { PLACE_STATUS_FRESH_MS, placeDayStatus, type PlaceDayLevel } from '@/lib/safety/place-day-status';
 import { placeDayAnswer } from '@/lib/safety/place-day-words';
 import { locationTypeLabelLower } from '@/lib/places/location-types';
 import { ruPlacePath } from '@/lib/zh/pages';
@@ -102,10 +102,18 @@ export interface LandingPlace {
   level: PlaceDayLevel;
   /** Ответ словами карточки места: «Сегодня там опасно», «Серьёзных предупреждений нет». */
   answer: string;
-  /** Первое записанное предупреждение или причина закрытия; нет — null, своего не придумываем. */
+  /**
+   * Первое записанное предупреждение или причина закрытия; у «не знаем» —
+   * предупреждение последнего пересчёта с рамкой «В последнем пересчёте:», как на
+   * карточке места. Нет — null, своего не придумываем.
+   */
   reason: string | null;
   /** Время пересчёта сводок по месту (ISO), если оно было. */
   statusAt: string | null;
+  /** Пересчёт был не раньше трёх часов назад — только такой называет «сегодняшнюю обстановку». */
+  fresh: boolean;
+  /** Жёлтый от межсезонного закрытия троп парка (#3487): под списком — пояснение про выезды операторов. */
+  parkSeason: boolean;
 }
 
 /** Сколько мест показывается; остальные названы числом, а не отрезаны молча. */
@@ -129,11 +137,15 @@ export function landingPlace(r: LandingPlaceRow, now: number): LandingPlace {
   }, now);
   const alerts = alertsOf(r);
   const note = r.alert_message?.trim() || null;
-  // Причина — только при свежем цвете или закрытии: у «не знаем» прошлое
-  // предупреждение рядом с «Обстановку сейчас не знаем» читалось бы как сегодняшнее.
-  const reason = day.level === 'unknown' || day.parkSeason ? null
+  // У «не знаем» прошлое предупреждение не роняется (тихо уронить ещё
+  // действующее опаснее, чем показать его с рамкой давности — карточка места),
+  // но и сегодняшним не выдаётся: рамка «В последнем пересчёте:».
+  const last = note ?? alerts[0] ?? null;
+  const reason = day.parkSeason ? null
+    : day.level === 'unknown' ? (last ? `В последнем пересчёте: ${last}` : null)
     : day.level === 'closed' ? note
-    : (note ?? alerts[0] ?? null);
+    : last;
+  const at = r.status_at ? Date.parse(r.status_at) : NaN;
   return {
     id: r.place_id,
     name: r.place_name,
@@ -143,14 +155,21 @@ export function landingPlace(r: LandingPlaceRow, now: number): LandingPlace {
     answer: placeDayAnswer(day, alerts.length),
     reason,
     statusAt: r.status_at,
+    fresh: Number.isFinite(at) && now - at <= PLACE_STATUS_FRESH_MS,
+    parkSeason: day.parkSeason === true,
   };
 }
 
-/** Самое позднее время пересчёта среди мест — подпись «сводки пересчитаны …». */
+/**
+ * Самое позднее время СВЕЖЕГО пересчёта среди мест — подпись «сегодняшняя
+ * обстановка, сводки пересчитаны …». Свежих нет — null: над строками «не
+ * знаем» слова «сегодняшняя обстановка» были бы неправдой (свежий взгляд #4186).
+ */
 function latestAt(places: LandingPlace[]): string | null {
   let best: string | null = null;
   let bestMs = -Infinity;
   for (const p of places) {
+    if (!p.fresh) continue;
     const ms = p.statusAt ? Date.parse(p.statusAt) : NaN;
     if (Number.isFinite(ms) && ms > bestMs) { bestMs = ms; best = p.statusAt; }
   }

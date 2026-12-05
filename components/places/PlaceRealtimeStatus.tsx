@@ -5,7 +5,7 @@ import { AlertTriangle, CheckCircle, XCircle, AlertOctagon, HelpCircle, Users } 
 import type { PlaceRealtime } from './types';
 import { crowdsOnScale } from '@/lib/safety/profile-source';
 import { kamchatkaStamp, placeDayStatus, PARK_SEASON_NOTE, type PlaceDayLevel } from '@/lib/safety/place-day-status';
-import { placeDayAnswer } from '@/lib/safety/place-day-words';
+import { placeDayAnswer, PLACE_DAY_GREEN_SCOPE } from '@/lib/safety/place-day-words';
 import { KURIL_NORTH_NOTE } from '@/lib/safety/kuril-north';
 
 interface Props {
@@ -146,7 +146,7 @@ export default function PlaceRealtimeStatus({ realtime, isVolcano = false, volca
     }
     if (parkSeason) lines.push(PARK_SEASON_NOTE);
     if (level === 'green') {
-      lines.push('Это пересчёт по лентам предупреждений, а не проверка самого места: погоду и тропу проверьте перед выходом.');
+      lines.push(PLACE_DAY_GREEN_SCOPE);
     }
   }
 

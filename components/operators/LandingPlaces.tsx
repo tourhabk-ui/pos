@@ -16,9 +16,10 @@
  */
 import Link from 'next/link';
 import { AlertTriangle, ChevronRight, ShieldAlert } from 'lucide-react';
-import { kamchatkaStamp } from '@/lib/safety/place-day-status';
+import { kamchatkaStamp, PARK_SEASON_NOTE } from '@/lib/safety/place-day-status';
 import type { LandingPlacesResult, LandingPlace } from '@/lib/operators/landing-places';
 import { MCHS_WHO_SUBMITS } from '@/lib/safety/mchs-chat';
+import { PLACE_DAY_GREEN_SCOPE } from '@/lib/safety/place-day-words';
 import { MCHS_DEADLINE_SHORT } from '@/lib/safety/mchs-registration';
 
 const WARNING_LEVELS = new Set(['closed', 'red', 'yellow']);
@@ -38,7 +39,7 @@ function PlaceRow({ place }: { place: LandingPlace }) {
           {place.name}
           {place.type && <span className="font-normal text-xs text-[var(--text-muted)]"> · {place.type}</span>}
         </p>
-        <p className={`text-sm ${warn ? 'text-[var(--warning)] font-medium' : 'text-[var(--text-secondary)]'}`} data-level={place.level}>
+        <p className={`text-sm ${warn ? 'text-[var(--warning)] font-medium bg-[var(--warning)]/10 rounded px-1.5 py-0.5 w-fit' : 'text-[var(--text-secondary)]'}`} data-level={place.level}>
           {warn && <AlertTriangle className="inline w-4 h-4 mr-1 -mt-0.5" aria-hidden />}
           {place.answer}
         </p>
@@ -68,25 +69,33 @@ export function LandingPlaces({ result }: { result: LandingPlacesResult }) {
                 Места из туров — со своими страницами на Ведаре: предупреждения, опасности, связь.
               </p>
               <p className="text-xs text-[var(--text-muted)] mt-1">
-                Это сегодняшняя обстановка, а не прогноз на даты туров.{' '}
+                {/* «Сегодняшняя» — только при свежем пересчёте: над строками «не знаем»
+                    эти слова были бы неправдой (свежий взгляд #4186). */}
                 {result.checkedAt
-                  ? `Сводки пересчитаны ${kamchatkaStamp(result.checkedAt)} по Камчатке.`
-                  : 'Когда пересчитывали сводки — не записано.'}
+                  ? `Это сегодняшняя обстановка, а не прогноз на даты туров. Сводки пересчитаны ${kamchatkaStamp(result.checkedAt)} по Камчатке.`
+                  : 'Свежего пересчёта сводок по этим местам нет — обстановку на сегодня не знаем. Это и не прогноз на даты туров.'}
               </p>
               <ul className="divide-y divide-[var(--border)] mt-3">
                 {result.places.map((p) => <li key={p.id}><PlaceRow place={p} /></li>)}
               </ul>
               {result.hidden > 0 && (
                 <p className="text-xs text-[var(--text-muted)] mt-2">
-                  И ещё мест: {result.hidden} — они на страницах туров.
+                  Ещё мест из туров: {result.hidden} — здесь не показаны.
                 </p>
+              )}
+              {/* Оговорки карточки места — один раз под списком, а не под каждой строкой. */}
+              {result.places.some((p) => p.level === 'green') && (
+                <p className="text-xs text-[var(--text-muted)] mt-2">«Предупреждений нет»: {PLACE_DAY_GREEN_SCOPE}</p>
+              )}
+              {result.places.some((p) => p.parkSeason) && (
+                <p className="text-xs text-[var(--text-muted)] mt-2">Тропы парка закрыты на межсезонье: {PARK_SEASON_NOTE}</p>
               )}
             </>
           )}
           {result.toursWithoutPlace.length > 0 && (
             <p className="text-sm text-[var(--text-secondary)] mt-3">
               {result.toursWithoutPlace.length === 1 ? 'У тура ' : 'У туров '}
-              {quotedList(result.toursWithoutPlace)} место на Ведаре не отмечено — обстановки по{' '}
+              {quotedList(result.toursWithoutPlace)} не отмечено ни одного места с карточкой на Ведаре — обстановки по{' '}
               {result.toursWithoutPlace.length === 1 ? 'нему' : 'ним'} здесь нет.
             </p>
           )}
@@ -109,7 +118,7 @@ export function LandingMchs({ who }: { who: string }) {
           Ведар собирает данные маршрута для заявки в МЧС и включает контроль возвращения.
         </p>
         <p>
-          {MCHS_WHO_SUBMITS} Кто подаёт за группу — {who} или вы, уточните, когда {who} подтвердит заявку.
+          {MCHS_WHO_SUBMITS} Кто подаёт её за группу — {who} или вы, уточните, когда {who} подтвердит вашу заявку на тур.
         </p>
         <p>{MCHS_DEADLINE_SHORT}.</p>
         <p>Идёте в природный парк — нужно ещё разрешение парка, это отдельно от МЧС.</p>
