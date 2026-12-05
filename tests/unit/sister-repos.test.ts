@@ -245,7 +245,8 @@ describe('копии внутри этого репозитория называ
   it('исходник плагина dsh-vedar: назван каждый инструмент, число то же, видов заявок столько же', () => {
     for (const file of ['integrations/dsh-vedar/README.md', 'integrations/dsh-vedar/README.zh.md']) {
       expect(toolsLag(read(file), LIVE), file).toEqual([]);
-      expect(toolCountClaims(read(file)), `${file}: число инструментов не названо`).toContain(NAMES.length);
+      // С 05.12 число инструментов в тексте не называется (слово владельца); названное — проверяет toolsLag выше.
+      expect(toolCountClaims(read(file)).filter((n) => n !== NAMES.length), `${file}: названо неверное число инструментов`).toEqual([]);
     }
   });
 
@@ -256,12 +257,13 @@ describe('копии внутри этого репозитория называ
     for (const name of WRITE_TOOL_NAMES) expect(patch, name).toContain(name);
   });
 
-  it('README: оба абзаца о сервере называют нынешнее число инструментов и видов заявок', () => {
+  it('README: оба абзаца о сервере не называют неверного числа инструментов и видов заявок', () => {
     const readme = read('README.md');
-    expect(readme).toContain(`${NAMES.length} инструмент`);
-    expect(readme).toContain(`${NAMES.length} 个工具`);
+    // С 05.12 число инструментов в README не называется (слово владельца): если его снова напишут, оно обязано быть верным.
+    const mcpPart = readme.slice(readme.indexOf('MCP-сервер'), readme.indexOf('MCP-сервер') + 4000);
+    expect(toolCountClaims(mcpPart).filter((n) => n !== NAMES.length)).toEqual([]);
     expect(requestCountLag(readme, LIVE.requestCount)).toEqual([]);
-    const zh = readme.split('\n').find((l) => l.includes('个工具')) ?? '';
+    const zh = readme.split('\n').find((l) => l.startsWith('**中文（面向中文 AI 代理与开发者）。**')) ?? '';
     for (const name of WRITE_TOOL_NAMES) expect(zh, name).toContain('`' + name + '`');
   });
 
