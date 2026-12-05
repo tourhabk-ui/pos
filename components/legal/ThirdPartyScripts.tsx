@@ -92,8 +92,9 @@ export default function ThirdPartyScripts() {
           data-consent-banner
           aria-labelledby="consent-title"
           className={
-            'pointer-events-none fixed inset-x-0 bottom-0 z-[60] p-3 sm:p-4 ' +
-            'pb-[calc(env(safe-area-inset-bottom)+116px)] ' +
+            'inset-x-0 bottom-0 z-[60] p-3 sm:p-4 ' +
+            'sm:pointer-events-none sm:fixed ' +
+            'pb-[calc(env(safe-area-inset-bottom)+92px)] ' +
             'sm:pb-[calc(env(safe-area-inset-bottom)+72px)]'
           }
           /*
