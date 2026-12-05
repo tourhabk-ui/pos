@@ -33,9 +33,10 @@ describe('заголовки под запросы GSC 18–19.11 (Сыщик 21
     expect((FISH_PAGE_TITLE + BRAND).length).toBeLessThanOrEqual(60);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/какая рыба водится/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Царь лососей/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/[Кк]акая рыба водится/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
+    expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
   });
 
   it('чавыча: прямой ответ с источником', () => {
