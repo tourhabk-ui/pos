@@ -159,8 +159,9 @@ function SafetySection({ s, c, k }: { s: Section; c: Common; k: string }) {
       <H2 s={s} c={c} k={k} />
       <Plain blocks={s.body} c={c} />
       <p className="landing-p text-[var(--text-primary)] leading-relaxed">
-        При происшествии звоните <a href="tel:112" className="text-[var(--ocean)] underline underline-offset-2 font-semibold">112</a>.
-        {' '}<Link href="/safety" className="text-[var(--ocean)] underline underline-offset-2">Безопасность на маршрутах</Link>
+        <b>При происшествии звоните 112.</b>
+        {' '}<Link href="/emergency" className="text-[var(--ocean)] underline underline-offset-2">Экстренные номера</Link>
+        {' · '}<Link href="/safety" className="text-[var(--ocean)] underline underline-offset-2">Безопасность на маршрутах</Link>
       </p>
     </section>
   );
