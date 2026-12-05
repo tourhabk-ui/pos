@@ -5,9 +5,77 @@ import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { OFFER_ORDER_NOTE } from '@/lib/tours/offer-order';
 import { tourPath } from '@/lib/tours/tour-url';
 import type { FishingTour } from '@/lib/fish/fishing-tours';
+import { FishThumb } from '@/components/fish/FishThumb';
 
-export function FishingToursBlock({ tours }: { tours: readonly FishingTour[] }) {
+const SILHOUETTE = { id: 'golets', color: '#5B7C99', name: 'Рыбалка' } as const;
+
+export function FishingToursBlock({
+  tours,
+  variant = 'stack',
+}: {
+  tours: readonly FishingTour[];
+  variant?: 'stack' | 'rail';
+}) {
   if (tours.length === 0) return null;
+  if (variant === 'rail') {
+    return (
+      <section id="tury" aria-labelledby="h-tury">
+        <h2 id="h-tury" className="text-2xl font-bold text-[var(--text-primary)] mb-4"
+          style={{ fontFamily: 'var(--font-playfair)' }}>
+          Туры на рыбалку
+        </h2>
+        <p className="-mt-2 mb-4 text-xs leading-relaxed text-[var(--text-secondary)]">{OFFER_ORDER_NOTE.ru}</p>
+        <div className="fish-rail" role="list" aria-label="Туры на рыбалку">
+          {tours.map(tour => (
+            <div
+              key={tour.id}
+              className="fish-rc"
+              role="listitem"
+              data-tour-id={tour.id}
+            >
+              <Link href={tourPath(tour)} className="fish-rc-main" aria-label={tour.title}>
+                <div className="fish-rc-im" aria-hidden="true">
+                  <FishThumb species={SILHOUETTE} size={44} />
+                </div>
+                <div className="fish-rc-bd">
+                  <p className="fish-rc-t">{tour.title}</p>
+                  <p className="fish-rc-meta">
+                    {tour.duration_hours > 0 && (
+                      <>
+                        {tour.duration_hours >= 24
+                          ? `${Math.round(tour.duration_hours / 24)} дн`
+                          : `${tour.duration_hours} ч`}
+                        {' · '}
+                      </>
+                    )}
+                    <span className="fish-rc-pr">{tour.base_price.toLocaleString('ru-RU')} ₽</span>
+                  </p>
+                  <div className="fish-rc-go">
+                    <span>Открыть тур</span>
+                  </div>
+                </div>
+              </Link>
+              <div className="px-2.5 pb-2">
+                <OperatorNameLink
+                  name={tour.operator_name}
+                  slug={tour.operator_slug}
+                  isPublic={tour.operator_public}
+                  className="fish-rc-op text-xs"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+        <Link
+          href="/routes?activity_type=fishing"
+          className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-[var(--accent)] hover:underline min-h-11"
+        >
+          Все рыболовные туры <ChevronRight className="w-3.5 h-3.5" />
+        </Link>
+      </section>
+    );
+  }
+
   return (
       <section>
         <h2 className="text-2xl font-bold text-[var(--text-primary)] mb-4"
