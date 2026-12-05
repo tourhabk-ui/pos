@@ -414,10 +414,18 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.photo-credit')).toBeNull();
     expect(container.textContent).not.toMatch(/Фото: Андрей Асеев|Zhuravlev|Wikimedia|CC BY-SA/);
     const img = container.querySelector('.bgph-img') as HTMLImageElement | null;
-    expect(img?.getAttribute('alt')).toBe('Корякский вулкан над перроном аэропорта Елизово');
-    expect(container.querySelector('.bgph source[type="image/webp"]')).toBeTruthy();
+    // Автор — только в alt (владелец: без видимой подписи).
+    expect(img?.getAttribute('alt')).toBe('Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев');
+    const sources = [...container.querySelectorAll('.hero-photo picture source')];
+    expect(sources).toHaveLength(2);
+    expect(sources[0]?.getAttribute('media')).toBe('(min-width: 900px)');
+    expect(sources[0]?.getAttribute('srcSet')).toMatch(/flights-hero-1240\.webp 1240w, .*flights-hero-1920\.webp 1920w/);
+    expect(sources[1]?.getAttribute('media')).toBeNull();
+    expect(sources[1]?.getAttribute('srcSet')).toMatch(/flights-hero-390\.webp 390w, .*flights-hero-780\.webp 780w/);
     expect(img?.getAttribute('src')).toBe('/img/flights/flights-hero-390.jpg');
-    expect(img?.getAttribute('srcSet')).toMatch(/flights-hero-780\.jpg 780w/);
+    expect(img?.getAttribute('width')).toBe('2800');
+    expect(img?.getAttribute('height')).toBe('2542');
+    expect(img?.getAttribute('fetchPriority')).toBe('high');
 
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
@@ -434,27 +442,47 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');
   });
 
-  it('на десктопе кнопка «Обновить страницу» на отдельной строке, не справа от «снято»', () => {
+  it('шапка по образцу LandingHero: фото на всю ширину, без синей панели и наезда на тело', () => {
     const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
-    const desk = css.split('Десктоп (≥640)')[1]?.split('@media (max-width: 639px)')[0] ?? '';
-    expect(desk).toMatch(/grid-area: btn/);
-    expect(desk).toMatch(/justify-self:\s*start/);
-    expect(desk).not.toMatch(/"meta btn"/);
-    const wide = css.split('@media (min-width: 900px)')[1]?.split('@media (max-width: 639px)')[0] ?? '';
-    expect(wide).toMatch(/background:\s*#003580/);
-    expect(wide).toMatch(/inset:\s*0\s+0\s+0\s+54%/);
-    expect(wide).toMatch(/hero::after \{\s*display:\s*none/);
-    expect(wide).toMatch(/margin-top:\s*-76px/);
-    expect(css).not.toMatch(/bg-390|bg-1440/);
-    const mob = css.split('@media (max-width: 639px)')[1] ?? '';
-    expect(mob).toMatch(/\.onphoto \{[\s\S]*justify-content:\s*flex-start/);
-    expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*position:\s*absolute/);
-    expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*top:\s*12px/);
-    expect(mob).not.toMatch(/\.onphoto \.btn \{[\s\S]*bottom:\s*30px/);
-    // Затемнение сверху: первый стоп тёмный, внизу прозрачный. Без blur.
-    expect(mob).toMatch(/hero::after \{[\s\S]*linear-gradient\(\s*180deg,\s*rgba\(0,\s*0,\s*0,\s*0\.(?:7|8|9)/);
-    expect(mob).toMatch(/hero::after \{[\s\S]*rgba\(0,\s*0,\s*0,\s*0\)\s+7?2%/);
-    expect(mob).not.toMatch(/backdrop-filter/);
+    const wide = css.split('@media (min-width: 900px)')[1]?.split('@media (max-width: 899px)')[0] ?? '';
+    expect(wide).toMatch(/\.hero-photo \{ height: clamp\(240px, 42vh, 360px\); \}/);
+    expect(wide).toMatch(/\.bgph-img \{ object-position: left center; \}/);
+    expect(wide).toMatch(/\.hero \.in \{ padding: 16px 24px 14px; \}/);
+    expect(wide).toMatch(/to top, rgba\(0, 0, 0, 0\.78\) 0%/);
+    expect(wide).not.toMatch(/#003580/);
+    expect(wide).not.toMatch(/inset:\s*0\s+0\s+0\s+54%/);
+    expect(wide).not.toMatch(/margin-top:\s*-76px/);
+    expect(css).not.toMatch(/hero::after|hero-copy|bg-390|bg-1440|photo-credit|\.credit/);
+  });
+
+  it('компактный телефон: фото 160 px, H1 в одну строку 18 px, кикер скрыт, кнопка 32 с зоной 44', () => {
+    const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
+    const base = css.split('@media (min-width: 900px)')[0] ?? '';
+    expect(base).toMatch(/\.hero-photo \{[^}]*height: 160px/);
+    expect(base).toMatch(/\.bgph-img \{[^}]*object-position: center 28%/);
+    expect(base).toMatch(/\.kicker \{\s*display: none/);
+    expect(base).toMatch(/h1 \{[^}]*font-size: 18px[^}]*white-space: nowrap/);
+    expect(base).toMatch(/\.btn \{[^}]*position: absolute[^}]*height: 32px/);
+    expect(base).toMatch(/\.btn::before \{[^}]*height: 44px/);
+    expect(base).toMatch(/rgba\(0, 0, 0, 0\.78\) 0%, rgba\(0, 0, 0, 0\.28\) 50%, rgba\(0, 0, 0, 0\.12\) 100%/);
+    expect(base).toMatch(/\.meta-short \{[^}]*font-size: 12px[^}]*color: #3D3D3D/);
+    expect(base).toMatch(/\.lead-short \{[^}]*font-size: 13px/);
+    // Все шрифты компактного блока не меньше 12 px.
+    const dense = css.split('@media (max-width: 899px)')[1] ?? '';
+    const sizes = [...dense.matchAll(/font-size:\s*(\d+)px/g)].map((m) => Number(m[1]));
+    expect(sizes.length).toBeGreaterThan(10);
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(12);
+  });
+
+  it('шапка: полный lead остаётся в HTML, короткая строка для телефона, время и кнопка на месте', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    expect(container.querySelector('.lead[data-lead-answer]')?.textContent).toMatch(/Онлайн-табло вылета и прилёта аэропорта Елизово.*Причину задержки табло не называет\./);
+    expect(container.querySelector('.lead-short')?.textContent).toBe('Табло вылета и прилёта Елизово, время камчатское.');
+    expect(container.querySelector('.meta-short')?.textContent).toMatch(/^Снято .*\(Камчатка\)\. Снимок до 3 минут\.$/);
+    expect(container.querySelector('.meta-short time')?.getAttribute('datetime')).toBe(container.querySelector('.snap .meta time')?.getAttribute('datetime'));
+    expect(container.querySelector('.hero-photo .onphoto .btn')?.getAttribute('href')).toBe('/flights');
+    // Подсказку «Мой рейс» не рисуем: закрепления рейса в этой версии нет.
+    expect(container.textContent).not.toMatch(/Закрепите свой рейс/);
   });
 
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {
