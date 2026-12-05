@@ -249,9 +249,12 @@ export async function rememberEntry(opts: {
   perMinute ??= createRateLimiter({ windowMs: 60_000, max: ENTRY_WRITES_PER_MINUTE });
   perDay ??= createRateLimiter({ windowMs: 24 * 60 * 60_000, max: ENTRY_WRITES_PER_DAY });
   const key = `${opts.channel}:${opts.chatId}`;
-  // Сначала сутки: сверх суточного предела «подождите минуту» было бы неправдой (Bugbot #4154).
-  if (!perDay.check(key)) return 'limited_day';
+  // Сначала сутки — но без списания: сверх суточного предела «подождите
+  // минуту» было бы неправдой, а вход, отклонённый минутой, суточное место
+  // занимать не должен (Bugbot #4154). Списывается сутки после минуты.
+  if (perDay.getStatus(key, ENTRY_WRITES_PER_DAY).remaining === 0) return 'limited_day';
   if (!perMinute.check(key)) return 'limited';
+  if (!perDay.check(key)) return 'limited_day';
   const save = opts.save ?? saveMsg;
   return (await save(opts.chatId, opts.mode, 'assistant', opts.text, opts.userId, null)) ? 'written' : 'failed';
 }

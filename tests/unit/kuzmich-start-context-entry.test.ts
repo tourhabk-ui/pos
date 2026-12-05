@@ -342,6 +342,32 @@ describe('запись в историю', () => {
     expect(await write(6, 0)).toBe('written');
   });
 
+  it('вход, отклонённый минутным пределом, суточное место не занимает', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const save = vi.fn(async () => true);
+      const write = (i: number) => rememberEntry({ channel: 'max', chatId: 11, mode: 'max', userId: 11, text: `Т${i}`, query: okQuery() as never, save: save as never });
+      let now = Date.now();
+      let written = 0;
+      // Каждую минуту — десять нажатий: три записи, семь отказов минутного предела.
+      for (let minute = 0; written < ENTRY_WRITES_PER_DAY; minute++) {
+        now += 61_000;
+        vi.setSystemTime(now);
+        for (let k = 0; k < 10 && written < ENTRY_WRITES_PER_DAY; k++) {
+          const r = await write(minute * 100 + k);
+          if (r === 'written') written++;
+          else expect(r).toBe('limited');
+        }
+      }
+      expect(written).toBe(ENTRY_WRITES_PER_DAY);
+      vi.setSystemTime(now + 61_000);
+      // Сутки исчерпаны: каждое нажатие подряд — суточный отказ, а не «подождите минуту».
+      for (let k = 0; k < 5; k++) expect(await write(9999 + k)).toBe('limited_day');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it(`сверх ${ENTRY_WRITES_PER_DAY} в сутки — «limited_day», а не минутный предел`, async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
