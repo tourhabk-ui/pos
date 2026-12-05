@@ -126,7 +126,8 @@ function codeOf(rel: string): string {
  * объекта или обёртке, а вычитание в другом колбэке транзакции — красный «не
  * смог проверить». Тот же UPDATE не меняет `payment_status`. У
  * `cancels-unpaid` у каждой отмены одно из условий WHERE, соединённых AND
- * (не OR, не NOT и не RETURNING), целиком говорит «не оплачена»:
+ * (не OR, не NOT и не RETURNING; OR или подстановка `${…}` вне скобок
+ * делают всё WHERE одним условием), целиком говорит «не оплачена»:
  * `paid_at IS NULL` или `payment_status <> 'paid'`; бронь канала OCTO —
  * `octo_api_key_id = $n` — принимается только у файла с записью `octoChannel`.
  *
@@ -394,7 +395,10 @@ function statementEnd(body: string, from: number): number {
 /**
  * Условия WHERE остатка запроса, соединённые AND вне скобок, — каждое без
  * внешних скобок и приведения типа. WHERE ищется вне скобок и кавычек и
- * кончается на RETURNING; WHERE нет — пустой список.
+ * кончается на RETURNING; WHERE нет — пустой список. OR или подстановка `${…}`
+ * вне скобок — всё WHERE одним условием: `a AND b OR c AND paid_at IS NULL`
+ * PostgreSQL читает как `(a AND b) OR (c AND paid_at IS NULL)`, и отдельное
+ * `paid_at IS NULL` в нём бронь не защищает; что принесёт подстановка, не видно.
  */
 function whereConjuncts(tail: string): string[] {
   const out: string[] = [];
@@ -402,6 +406,8 @@ function whereConjuncts(tail: string): string[] {
     && new RegExp(`^${w}\\b`, 'i').test(tail.slice(i, i + w.length + 1));
   let depth = 0;
   let from = -1;
+  let start = -1;
+  let flat = false;
   let i = 0;
   for (; i < tail.length; i++) {
     const ch = tail[i];
@@ -412,11 +418,13 @@ function whereConjuncts(tail: string): string[] {
     } else if (ch === '(') depth++;
     else if (ch === ')') depth--;
     else if (depth === 0 && from === -1) {
-      if (word(i, 'WHERE')) { from = i + 5; i += 4; }
+      if (word(i, 'WHERE')) { from = i + 5; start = from; i += 4; }
     } else if (depth === 0) {
       if (word(i, 'AND')) { out.push(tail.slice(from, i)); from = i + 3; i += 2; } else if (word(i, 'RETURNING')) break;
+      else if (word(i, 'OR') || ch === '\u0000') flat = true;
     }
   }
+  if (flat) return [unwrap(tail.slice(start, i))].filter((c) => c !== '');
   if (from !== -1) out.push(tail.slice(from, i));
   return out.map(unwrap).filter((c) => c !== '');
 }
@@ -490,9 +498,12 @@ function statusValues(value: string): string[] | null {
   if (!kase) return null;
   // Ветка в скобках читается без них; любое другое начало ветки — «не прочитать»,
   // а не пропуск: молча выпавшая ветка `THEN ('cancelled')` читалась бы как «нет отмены».
+  // Строка условия WHEN проходится целиком первой альтернативой: иначе then/else
+  // в её конце (`WHEN note = 'someone else' THEN 'cancelled'`) читались бы
+  // началом ветки, и настоящая ветка терялась.
   const branches = [...kase[1].matchAll(new RegExp(
-    `\\b(?:THEN|ELSE)\\b\\s*('(?:[^']|'')*'${CAST}|\\((?:[^()']|'(?:[^']|'')*')*\\)${CAST}|[^\\s,()']+|\\S)`, 'gi',
-  ))].map((m) => unwrap(m[1]));
+    `'(?:[^']|'')*'|\\b(?:THEN|ELSE)\\b\\s*('(?:[^']|'')*'${CAST}|\\((?:[^()']|'(?:[^']|'')*')*\\)${CAST}|[^\\s,()']+|\\S)`, 'gi',
+  ))].filter((m) => m[1] !== undefined).map((m) => unwrap(m[1]));
   if (branches.length === 0) return null;
   const out: string[] = [];
   for (const b of branches) {
@@ -659,7 +670,14 @@ describe('отмена возвращает места — и это держи�
         // Исключение — только для статуса из параметра или подстановки: строка
         // cancelled в значении исключением не прикрывается, даже рядом с
         // параметром (`CASE … THEN 'cancelled' ELSE $6`, `COALESCE($6, 'cancelled')`).
-        const literalCancel = items.some((it) => /'cancelled'/i.test(it.value));
+        // Условие WHEN не записывается: `CASE WHEN booking_status = 'cancelled'
+        // THEN booking_status ELSE $6 END` отмену не пишет и исключение не снимает.
+        // Прочие строки сначала гасятся, чтобы when/then внутри строки
+        // (`THEN 'when'`) не сняли вместе с условием записанное 'cancelled'.
+        const written = (v: string) => v
+          .replace(/'(?:[^']|'')*'/g, (lit) => (/^'cancelled'$/i.test(lit) ? lit : "''"))
+          .replace(/\bWHEN\b[\s\S]*?\bTHEN\b/gi, ' THEN ');
+        const literalCancel = items.some((it) => /'cancelled'/i.test(written(it.value)));
         if (u.fn in exempt && !literalCancel) { used.add(u.fn); continue; }
         cancelling++;
         const calls = releaseCalls(u);
