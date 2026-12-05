@@ -115,9 +115,15 @@ function codeOf(rel: string): string {
  * не кончился в своей строке — красный «не смог проверить», а не зелёный.
  * У `never-cancels` значение статуса — строка или CASE со строками; статус из
  * параметра запроса записан в `statusFromParam` с причиной, и строки
- * `'cancelled'` в коде такого файла нет. Чего проверка не видит и что названо:
- * значение из константы другого файла и статус, записанный функцией из
- * другого файла.
+ * `'cancelled'` в коде такого файла нет (сравнения не в счёт). У `releases`
+ * каждый UPDATE, который может отменить, вычитает в своей функции клиентом
+ * транзакции и не меняет тем же запросом `payment_status`; у `cancels-unpaid`
+ * каждая отмена сама говорит в WHERE «не оплачена». Чего проверка не видит и
+ * что названо: значение из константы другого файла, статус, записанный
+ * функцией из другого файла, и что пишет подстановка `${…}` в SET: в ней не
+ * видно ни статуса, ни `payment_status` (такая подстановка считается
+ * возможной отменой, а у «только читает» и «отмену не пишет» обязана быть
+ * названа).
  *
  * Причина есть у каждой записи и обязана быть ПРОВЕРЯЕМОЙ по коду рядом, а не
  * «кажется, тут не бывает оплаченных». Две причины прежней редакции к 05.12
@@ -125,7 +131,16 @@ function codeOf(rel: string): string {
  * оплаты кабинета с #3444 (16.11) не отменяет бронь при отказе платежа.
  */
 type Answer =
-  | { kind: 'releases' | 'cancels-unpaid'; reason: string }
+  | {
+    kind: 'releases'; reason: string;
+    /**
+     * Функции файла, чей UPDATE пишет статус из параметра или подстановки, но
+     * отмены не пишет, — с причиной. Остальной UPDATE, который может записать
+     * cancelled, обязан вычитать места в своей функции.
+     */
+    notCancellingIn?: Readonly<Record<string, string>>;
+  }
+  | { kind: 'cancels-unpaid'; reason: string }
   | {
     kind: 'never-cancels'; reason: string; setTemplates?: readonly string[];
     /**
@@ -158,6 +173,9 @@ const ANSWERS: Readonly<Record<string, Answer>> = {
   'lib/bookings/booking.service.ts': {
     kind: 'releases',
     reason: 'подтверждение, отмена, перенос и завершение брони (Telegram-кнопки оператора, /api/bookings/[id]); cancelBooking возвращает места в той же транзакции — и чинит #1814: до 11.09 писала в чужую таблицу bookings',
+    notCancellingIn: {
+      rescheduleBooking: 'значение $6 — nextStatus = currentStatus: перенос статуса не меняет, а отменённую и завершённую бронь отклоняет раньше (TERMINAL_STATUSES, CANCELLED_STATUSES)',
+    },
   },
 
   // ── Пишут отмену, но вычитать нечего ────────────────────────────────────
@@ -167,7 +185,7 @@ const ANSWERS: Readonly<Record<string, Answer>> = {
   },
   'app/api/cron/health/route.ts': {
     kind: 'cancels-unpaid',
-    reason: 'гасит истёкшие OCTO-холды в статусе new: по построению не были оплачены',
+    reason: 'гасит истёкшие OCTO-холды в статусе new: по построению не были оплачены, и условие paid_at IS NULL стоит в самом UPDATE',
   },
   'lib/octo/service.ts': {
     kind: 'cancels-unpaid',
@@ -254,8 +272,23 @@ interface SetItem { column: string; value: string; templates: string[] }
 /** SET одного `UPDATE operator_bookings`: прочитан — или названо, почему нет (§4.0). */
 type SetRead = { items: SetItem[] } | { unreadable: string };
 
+/** Один `UPDATE operator_bookings`: его SET, остаток запроса после SET и функция кода, где он стоит. */
+interface Update { set: SetRead; tail: string; fn: string; scope: ts.Node }
+
+/** Ближайшая именованная функция над узлом — ей принадлежит запрос. Колбэк транзакции имени не имеет. */
+function namedScope(n: ts.Node, file: ts.SourceFile): { fn: string; scope: ts.Node } {
+  for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
+    if ((ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) && p.name) return { fn: p.name.getText(file), scope: p };
+    if ((ts.isArrowFunction(p) || ts.isFunctionExpression(p)) && ts.isVariableDeclaration(p.parent) && ts.isIdentifier(p.parent.name)) {
+      return { fn: p.parent.name.text, scope: p };
+    }
+  }
+  return { fn: '(уровень модуля)', scope: file };
+}
+
+const updatesCache = new Map<string, Update[]>();
 /**
- * SET каждого `UPDATE operator_bookings` в строках и шаблонах файла. Строки
+ * Каждый `UPDATE operator_bookings` в строках и шаблонах файла. Строки
  * берутся синтаксическим деревом: комментарий кода в них не попадает, а
  * подстановка `${…}` приходит целиком, сколько бы шаблонов в ней ни лежало.
  * Регулярка, стоявшая здесь в первой редакции, обрывала SET на первом WHERE
@@ -263,10 +296,11 @@ type SetRead = { items: SetItem[] } | { unreadable: string };
  * вложенного шаблона или после комментария SQL со словом where выпадало из
  * проверки молча (ревью #4177).
  */
-function bookingSets(rel: string): SetRead[] {
-  const src = read(rel);
-  const file = parse(rel, src);
-  const out: SetRead[] = [];
+function updatesOf(rel: string): Update[] {
+  const hit = updatesCache.get(rel);
+  if (hit) return hit;
+  const file = parse(rel, read(rel));
+  const out: Update[] = [];
   const visit = (n: ts.Node): void => {
     let text: string | null = null;
     const exprs: string[] = [];
@@ -278,18 +312,21 @@ function bookingSets(rel: string): SetRead[] {
       }).join('');
     }
     if (text !== null && UPDATE_BOOKINGS.test(text)) {
+      const where = namedScope(n, file);
       const glued = ts.isBinaryExpression(n.parent) && (
         n.parent.operatorToken.kind === ts.SyntaxKind.PlusToken
         || n.parent.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken
       );
-      if (glued) out.push({ unreadable: 'запрос склеен через «+»: часть SET может прийти из другой строки' });
-      else out.push(...readSets(text, exprs));
+      if (glued) out.push({ set: { unreadable: 'запрос склеен через «+»: часть SET может прийти из другой строки' }, tail: '', ...where });
+      else for (const r of readSets(text, exprs)) out.push({ ...r, ...where });
     }
     ts.forEachChild(n, visit);
   };
   visit(file);
+  updatesCache.set(rel, out);
   return out;
 }
+const setsOf = (rel: string) => updatesOf(rel).map((u) => u.set);
 
 /**
  * SET каждого `UPDATE operator_bookings` в тексте запроса — их бывает
@@ -297,18 +334,35 @@ function bookingSets(rel: string): SetRead[] {
  * WHERE, FROM, RETURNING, `;` или закрывающей скобке CTE вне скобок и кавычек.
  * Не кончился в этой строке — «не смог проверить»: остаток SET может прийти из
  * другой строки (`sql += …`, голова запроса в константе, `[…].join`), и
- * «статус не пишет» по половине запроса было бы враньём (§4.0).
+ * «статус не пишет» по половине запроса было бы враньём (§4.0). Остаток
+ * запроса (`tail`) — от конца SET до `;` или скобки CTE: в нём WHERE.
  */
-function readSets(text: string, exprs: readonly string[]): SetRead[] {
+function readSets(text: string, exprs: readonly string[]): Array<{ set: SetRead; tail: string }> {
   const sql = text.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
   const updates = [...sql.matchAll(new RegExp(UPDATE_BOOKINGS.source, 'gi'))];
-  if (updates.length === 0) return [{ unreadable: 'UPDATE operator_bookings прятался в комментарии SQL' }];
+  if (updates.length === 0) return [{ set: { unreadable: 'UPDATE operator_bookings прятался в комментарии SQL' }, tail: '' }];
   return updates.map((u) => readSet(sql.slice(u.index + u[0].length), exprs));
 }
 
-function readSet(rest: string, exprs: readonly string[]): SetRead {
+/** Сканер SQL: позиция первой `;` или лишней `)` вне скобок и кавычек от `from`; -1 — кавычка не закрыта. */
+function statementEnd(body: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "'" || ch === '"') {
+      const close = body.indexOf(ch, i + 1);
+      if (close === -1) return -1;
+      i = close;
+    } else if (ch === '(') depth++;
+    else if (ch === ')') { if (depth === 0) return i; depth--; } else if (ch === ';' && depth === 0) return i;
+  }
+  return body.length;
+}
+
+function readSet(rest: string, exprs: readonly string[]): { set: SetRead; tail: string } {
+  const no = (why: string) => ({ set: { unreadable: why }, tail: '' });
   const set = /^\s*(?:(?:AS\s+)?[a-z_]\w*\s+)?SET\b/i.exec(rest);
-  if (!set) return { unreadable: 'после UPDATE operator_bookings не найден SET' };
+  if (!set) return no('после UPDATE operator_bookings не найден SET');
   const body = rest.slice(set[0].length);
   const parts: string[] = [];
   let depth = 0;
@@ -319,7 +373,7 @@ function readSet(rest: string, exprs: readonly string[]): SetRead {
     const ch = body[i];
     if (ch === "'" || ch === '"') {
       const close = body.indexOf(ch, i + 1);
-      if (close === -1) return { unreadable: `незакрытая кавычка ${ch} в SET` };
+      if (close === -1) return no(`незакрытая кавычка ${ch} в SET`);
       i = close; // '' внутри строки SQL — две кавычки подряд, сканер проходит их как две строки
       continue;
     }
@@ -338,21 +392,25 @@ function readSet(rest: string, exprs: readonly string[]): SetRead {
     ) { ended = true; break; }
   }
   if (!ended) {
-    return depth !== 0
-      ? { unreadable: 'незакрытая скобка в SET' }
-      : { unreadable: 'SET не кончается в этой строке (нет WHERE, FROM, RETURNING): остаток может прийти из другой строки' };
+    return no(depth !== 0
+      ? 'незакрытая скобка в SET'
+      : 'SET не кончается в этой строке (нет WHERE, FROM, RETURNING): остаток может прийти из другой строки');
   }
   parts.push(body.slice(from, i));
+  const end = statementEnd(body, i);
   const templatesOf = (s: string) => [...s.matchAll(/\u0000(\d+)\u0000/g)].map((m) => exprs[Number(m[1])]);
   return {
-    items: parts.map((p) => {
-      const eq = p.indexOf('=');
-      return {
-        column: eq === -1 ? '' : p.slice(0, eq).trim(),
-        value: (eq === -1 ? p : p.slice(eq + 1)).trim(),
-        templates: templatesOf(p),
-      };
-    }),
+    set: {
+      items: parts.map((p) => {
+        const eq = p.indexOf('=');
+        return {
+          column: eq === -1 ? '' : p.slice(0, eq).trim(),
+          value: (eq === -1 ? p : p.slice(eq + 1)).trim(),
+          templates: templatesOf(p),
+        };
+      }),
+    },
+    tail: end === -1 ? '' : body.slice(i, end),
   };
 }
 
@@ -363,30 +421,90 @@ function readSet(rest: string, exprs: readonly string[]): SetRead {
  * тексту не сказать.
  */
 function statusValues(value: string): string[] | null {
-  const lit = /^'((?:[^']|'')*)'(?:::\w+)?$/;
-  const v = value.trim();
-  const one = lit.exec(v);
+  const v = unwrap(value);
+  const one = new RegExp(`^'((?:[^']|'')*)'${CAST}$`).exec(v);
   if (one) return [one[1]];
   const kase = /^CASE\b([\s\S]*)\bEND$/i.exec(v);
   if (!kase) return null;
-  const branches = [...kase[1].matchAll(/\b(?:THEN|ELSE)\s+('(?:[^']|'')*'(?:::\w+)?|[^\s,()]+)/gi)].map((m) => m[1]);
+  const branches = [...kase[1].matchAll(new RegExp(`\\b(?:THEN|ELSE)\\s+('(?:[^']|'')*'${CAST}|[^\\s,()]+)`, 'gi'))].map((m) => m[1]);
   if (branches.length === 0) return null;
   const out: string[] = [];
   for (const b of branches) {
     if (/^(?:\w+\.)?booking_status$/i.test(b)) continue;
-    const m = lit.exec(b);
+    const m = new RegExp(`^'((?:[^']|'')*)'${CAST}$`).exec(b);
     if (!m) return null;
     out.push(m[1]);
   }
   return out;
 }
 
-/** Строки кода файла (литералы и куски шаблонов) — по дереву, без комментариев. */
+/** Приведение типа SQL после значения: `::text`, `::varchar(32)`, `::numeric(10, 2)`. */
+const CAST_ONE = String.raw`::\w+(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?`;
+const CAST = `(?:${CAST_ONE})?`;
+/**
+ * Значение без внешних скобок, охватывающих его целиком, и без приведения типа
+ * в конце: `(CASE … END)::varchar(32)` и `($1::text)` — те же CASE и `$1`.
+ */
+function unwrap(value: string): string {
+  let v = value.trim();
+  for (let prev = ''; prev !== v; ) {
+    prev = v;
+    v = v.replace(new RegExp(`\\s*${CAST_ONE}$`), '').trim();
+    if (v.startsWith('(') && statementEnd(v, 1) === v.length - 1) v = v.slice(1, -1).trim();
+  }
+  return v;
+}
+/** Статус из параметра запроса: `$1`, `$1::text`, `($1)`. */
+const isParam = (value: string) => new RegExp(`^\\$\\d+${CAST}$`).test(unwrap(value));
+
+/**
+ * Присваивание может записать отмену: значение — cancelled или по тексту не
+ * сказать (параметр, подстановка, функция), либо колонку не видно вовсе.
+ */
+const mayCancel = (it: SetItem) => opaque(it) || (writesStatus(it) && (statusValues(it.value)?.includes('cancelled') ?? true));
+
+/**
+ * Вызовы вычитания в узле. В счёт идёт только вызов, где первый аргумент —
+ * параметр объемлющей функции (клиент транзакции, как бы он ни звался: client,
+ * db, c), а не `pool`: вычитание вне транзакции отмены — не то же вычитание.
+ */
+function releaseCalls(scope: ts.Node): { inTx: number; other: number } {
+  const r = { inTx: 0, other: 0 };
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n)) {
+      const callee = ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression;
+      if (ts.isIdentifier(callee) && callee.text === 'releaseSlotsForCancelledBooking') {
+        const arg = n.arguments[0];
+        let isParamOfScope = false;
+        if (arg && ts.isIdentifier(arg)) {
+          for (let p: ts.Node | undefined = n.parent; p && !isParamOfScope; p = p.parent) {
+            if (ts.isFunctionLike(p)) isParamOfScope = p.parameters.some((pr) => ts.isIdentifier(pr.name) && pr.name.text === arg.text);
+          }
+        }
+        if (isParamOfScope) r.inTx++;
+        else r.other++;
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(scope);
+  return r;
+}
+
+/** Строки кода файла (литералы и куски шаблонов), кроме операндов сравнения, — по дереву, без комментариев. */
 function tsStrings(rel: string): string[] {
   const file = parse(rel, read(rel));
   const out: string[] = [];
+  const EQUALITY = new Set([
+    ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
+    ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken,
+  ]);
+  // Операнд сравнения и метка case значением не становятся: `status === 'cancelled'`
+  // проверяет, а не пишет.
+  const compared = (n: ts.Node) => (ts.isBinaryExpression(n.parent) && EQUALITY.has(n.parent.operatorToken.kind))
+    || ts.isCaseClause(n.parent);
   const visit = (n: ts.Node): void => {
-    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) out.push(n.text);
+    if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && !compared(n)) out.push(n.text);
     else if (ts.isTemplateExpression(n)) out.push(n.head.text, ...n.templateSpans.map((sp) => sp.literal.text));
     ts.forEachChild(n, visit);
   };
@@ -457,11 +575,61 @@ describe('отмена возвращает места — и это держи�
     ).toBe(STATUS_WRITERS_CEILING);
   });
 
-  it('кто объявлен «releases» — действительно вычитает, и в чужой транзакции', () => {
+  it('у «releases» каждый UPDATE, который может отменить, вычитает в своей функции клиентом транзакции', () => {
+    const broken: string[] = [];
+    for (const [f, a] of LIVE) {
+      if (a.kind !== 'releases') continue;
+      const exempt = a.notCancellingIn ?? {};
+      const used = new Set<string>();
+      let cancelling = 0;
+      for (const u of updatesOf(f)) {
+        if (!readable(u.set)) continue;
+        const items = u.set.items.filter(mayCancel);
+        if (items.length === 0) continue;
+        // Исключение — только для статуса из параметра или подстановки: строка
+        // cancelled в SET исключением не прикрывается.
+        const literalCancel = items.some((it) => statusValues(it.value)?.includes('cancelled'));
+        if (u.fn in exempt && !literalCancel) { used.add(u.fn); continue; }
+        cancelling++;
+        const calls = releaseCalls(u.scope);
+        if (calls.inTx === 0) {
+          broken.push(calls.other > 0
+            ? `${f}: ${u.fn} может записать cancelled, а вычитание зовёт не клиентом транзакции (первый аргумент — не параметр функции)`
+            : `${f}: ${u.fn} может записать cancelled, а вызова releaseSlotsForCancelledBooking в этой функции нет (закомментированный не считается)`);
+        }
+        // Вычитание считает места только у брони с payment_status = 'paid' на
+        // момент вызова (lib/payments/slot-counter.ts): смена payment_status в
+        // том же UPDATE делает его холостым.
+        if (u.set.items.some((it) => /\bpayment_status\b/i.test(it.column))) {
+          broken.push(`${f}: ${u.fn} в одном UPDATE пишет отмену и payment_status — вычитание после него ничего не вернёт: вычти до смены payment_status`);
+        }
+      }
+      if (cancelling === 0 && used.size === 0) broken.push(`${f}: значится «releases», а ни один UPDATE отмену не пишет — род записи устарел`);
+      for (const [fn, why] of Object.entries(exempt)) {
+        if (!used.has(fn)) broken.push(`${f}: notCancellingIn называет ${fn}, а UPDATE статуса из параметра там больше нет — убрать`);
+        if (why.trim().length < 40) broken.push(`${f}: причина notCancellingIn.${fn} короче 40 знаков — по ней нельзя проверить код`);
+      }
+    }
+    expect(
+      broken,
+      'Отмена без вычитания — #1816: booked_slots только растёт, и дата тура перестаёт принимать оплату.\n' + broken.join('\n'),
+    ).toEqual([]);
+  });
+
+  it('у «cancels-unpaid» каждый UPDATE, который может отменить, сам говорит «не оплачена»', () => {
+    // Условие должно стоять в самом UPDATE: отбор в соседнем SELECT не защищает
+    // от брони, оплаченной между отбором и записью.
+    const UNPAID = /\bpaid_at\s+IS\s+NULL\b|\bpayment_status\s*(?:<>|!=)\s*'paid'|\bocto_(?:uuid|api_key_id)\b/i;
     const broken = LIVE
-      .filter(([f, a]) => a.kind === 'releases' && !/releaseSlotsForCancelledBooking\(\s*client/.test(codeOf(f)))
-      .map(([f]) => `${f}: объявлен как возвращающий места, а вызова с client в коде нет (закомментированный не считается)`);
-    expect(broken, broken.join('\n')).toEqual([]);
+      .filter(([, a]) => a.kind === 'cancels-unpaid')
+      .flatMap(([f]) => updatesOf(f)
+        .filter((u) => readable(u.set) && u.set.items.some(mayCancel) && !UNPAID.test(u.tail))
+        .map((u) => `${f}: ${u.fn} отменяет без условия «не оплачена» в WHERE (paid_at IS NULL, payment_status <> 'paid' или бронь канала OCTO)`));
+    expect(
+      broken,
+      'Файл значится «вычитать нечего», а его отмена может задеть оплаченную бронь — та потеряет места (#1816). ' +
+      'Добавь условие в WHERE самого UPDATE или верни места и переведи запись в releases.\n' + broken.join('\n'),
+    ).toEqual([]);
   });
 
   it('кто объявлен «вычитать нечего» — не вычитает: иначе причина устарела', () => {
@@ -476,7 +644,7 @@ describe('отмена возвращает места — и это держи�
   });
 
   it('SET каждого UPDATE operator_bookings в файлах реестра читается — иначе «не смог проверить»', () => {
-    const unread = LIVE.flatMap(([f]) => bookingSets(f)
+    const unread = LIVE.flatMap(([f]) => setsOf(f)
       .filter((s): s is { unreadable: string } => !readable(s))
       .map((s) => `${f}: ${s.unreadable}`));
     expect(
@@ -488,7 +656,7 @@ describe('отмена возвращает места — и это держи�
 
   it('кто объявлен «только читает» — статус в UPDATE не пишет', () => {
     const broken = LIVE
-      .filter(([f, a]) => a.kind === 'reads-only' && bookingSets(f).filter(readable)
+      .filter(([f, a]) => a.kind === 'reads-only' && setsOf(f).filter(readable)
         .some((s) => s.items.some(writesStatus)))
       .map(([f]) => `${f}: значится «только читает», а SET пишет booking_status`);
     expect(broken, broken.join('\n')).toEqual([]);
@@ -500,7 +668,7 @@ describe('отмена возвращает места — и это держи�
       if (a.kind !== 'reads-only' && a.kind !== 'never-cancels') continue;
       const allowed = new Set(a.setTemplates ?? []);
       const used = new Set<string>();
-      for (const item of bookingSets(f).filter(readable).flatMap((s) => s.items)) {
+      for (const item of setsOf(f).filter(readable).flatMap((s) => s.items)) {
         for (const t of item.templates) {
           used.add(t);
           if (/booking_status|cancelled/.test(t)) broken.push(`${f}: подстановка \${${t}} в SET пишет статус — по тексту SQL его не проверить`);
@@ -516,7 +684,7 @@ describe('отмена возвращает места — и это держи�
 
   it('кто объявлен писателем — статус правда пишет: иначе потолок держит ярлыки, а не код', () => {
     const idle = LIVE.filter(([, a]) => isWriter(a)).map(([f]) => f)
-      .filter((f) => !bookingSets(f).filter(readable)
+      .filter((f) => !setsOf(f).filter(readable)
         .some((s) => s.items.some((it) => writesStatus(it) || opaque(it))));
     expect(
       idle,
@@ -531,32 +699,35 @@ describe('отмена возвращает места — и это держи�
     for (const [f, a] of LIVE) {
       if (a.kind !== 'never-cancels') continue;
       let fromParam = false;
-      for (const item of bookingSets(f).filter(readable).flatMap((s) => s.items)) {
+      for (const item of setsOf(f).filter(readable).flatMap((s) => s.items)) {
         if (!writesStatus(item)) continue;
         const values = statusValues(item.value);
         if (values?.includes('cancelled')) {
           broken.push(`${f}: значится «отмену не пишет», а SET ставит cancelled`);
-        } else if (values === null && /^\$\d+(?:::\w+)?$/.test(item.value)) {
+        } else if (values === null && isParam(item.value)) {
           fromParam = true;
           if (!a.statusFromParam) broken.push(`${f}: статус пишется из параметра (${item.value}) — запиши в statusFromParam, почему там не бывает cancelled`);
         } else if (values === null) {
-          broken.push(`${f}: значение статуса «${item.value}» по тексту SQL не проверить — запиши его строкой или CASE со строками`);
+          broken.push(`${f}: значение статуса «${item.value}» по тексту SQL не проверить — запиши его строкой, CASE со строками или параметром с записью statusFromParam`);
         }
       }
-      if (a.statusFromParam !== undefined && !fromParam) {
-        broken.push(`${f}: statusFromParam записан, а статуса из параметра в SET больше нет — убрать`);
-      }
-      if (fromParam && a.statusFromParam !== undefined) {
-        // Параметр получает значение из кода этого файла: строки cancelled в нём
-        // быть не должно. Константа из другого файла этим не ловится — это названо.
+      if (a.statusFromParam !== undefined) {
+        if (!fromParam) broken.push(`${f}: statusFromParam записан, а статуса из параметра в SET больше нет — убрать`);
         if (a.statusFromParam.trim().length < 40) broken.push(`${f}: statusFromParam короче 40 знаков — по нему нельзя проверить код`);
-        if (tsStrings(f).includes('cancelled')) broken.push(`${f}: статус пишется из параметра, а в коде файла есть строка 'cancelled'`);
+        // Параметр получает значение из кода этого файла: строки cancelled (в
+        // любом регистре: CANCELLED из входа превращается в неё toLowerCase) в
+        // нём быть не должно, кроме операнда сравнения. Константа из другого
+        // файла этим не ловится — это названо в шапке.
+        if (fromParam && tsStrings(f).some((t) => t.toLowerCase() === 'cancelled')) {
+          broken.push(`${f}: статус пишется из параметра, а в коде файла есть значение 'cancelled' — оно может прийти в параметр`);
+        }
       }
     }
     expect(
       broken,
-      'Файл «отмену не пишет» может записать cancelled — а отмена без возврата мест — это #1816: ' +
-      'верни места в той же транзакции и переведи запись в releases, или объясни cancels-unpaid.\n' + broken.join('\n'),
+      'Файл «отмену не пишет» может записать cancelled, а отмена без возврата мест — #1816. ' +
+      'Если отмена здесь нужна — верни места в той же транзакции и переведи запись в releases; ' +
+      'если не нужна — убери путь, по которому cancelled приходит в статус.\n' + broken.join('\n'),
     ).toEqual([]);
   });
 
