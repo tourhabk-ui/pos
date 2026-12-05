@@ -1390,18 +1390,19 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
         }}
       >
         <div className="flex items-center gap-3 px-4 py-2.5">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[var(--accent)] whitespace-nowrap" style={{ fontFamily: FD, fontWeight: 700, fontSize: 19, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
-              <span className="text-xs text-[var(--text-secondary)] truncate">{priceLabel}</span>
-            </div>
+          {/* Цена и подпись колонкой: в одной строке подпись «за чел./день»
+              съедалась до «з…», а на 360 пропадала вовсе (аудит бронирования
+              05.12). Ширину колонке задаёт сама цена, подпись может перенестись. */}
+          <div className="shrink-0 max-w-[45%]" data-testid="tour-bottom-bar-price">
+            <span className="block text-[var(--accent)] whitespace-nowrap" style={{ fontFamily: FD, fontWeight: 700, fontSize: 19, lineHeight: 1.15, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
+            <span className="block text-xs leading-tight text-[var(--text-secondary)]">{priceLabel}</span>
           </div>
           {/* Дата ещё не выбрана — панель ведёт к датам (#dates), выбрана — к форме. */}
           <a
             href={compactDates && !pickedDate ? '#dates' : '#booking'}
             onClick={compactDates && !pickedDate ? (e) => { e.preventDefault(); scrollToDates(); } : undefined}
             tabIndex={barShown ? undefined : -1}
-            className="ds-btn ds-btn-primary text-sm shrink-0"
+            className="ds-btn ds-btn-primary text-sm flex-1 min-w-0 !whitespace-normal text-center leading-tight"
             style={{ minHeight: 44 }}
           >
             {compactDates && !pickedDate ? 'Выбрать дату' : requestLabel}
