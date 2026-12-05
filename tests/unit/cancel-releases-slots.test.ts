@@ -46,16 +46,52 @@
  */
 import { describe, it, expect } from 'vitest';
 import { execSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 
 const ROOT = process.cwd();
 const read = (f: string) => readFileSync(join(ROOT, f), 'utf-8');
-// Снимаются только строки, которые НАЧИНАЮТСЯ комментарием (//, /*, * у JSDoc).
-// Блок `/* … */` по всему файлу снимать нельзя: `/*` внутри строки кода
-// (`accept="image/*"`, `*/*` в заголовке Accept) съел бы код до следующего `*/`,
-// и писатель статуса в этом куске выпал бы из переписи (ревью #4176).
-const strip = (s: string) => s.replace(/^[ \t]*(\/\/|\/\*|\*).*$/gm, '');
+const parse = (rel: string, src: string) =>
+  ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+
+const codeCache = new Map<string, string>();
+/**
+ * Код файла без комментариев — по синтаксическому дереву, а не регуляркой.
+ * Комментарий заменяется пробелами (строки остаются на местах), строки и
+ * шаблоны кода не трогаются. Обе регулярки, что стояли здесь раньше, ошибались:
+ * - блок «слеш-звёздочка … звёздочка-слеш» по всему файлу съедал код после
+ *   `*` + `/*` или `image/*` внутри строки — до следующего конца блока (ревью #4176);
+ * - снятие одних строк, которые НАЧИНАЮТСЯ комментарием, оставляло в коде тело
+ *   многострочного блока и комментарий после кода, и проверка «releases»
+ *   зеленела на выключенном вызове вычитания (ревью #4177).
+ */
+function codeOf(rel: string): string {
+  const hit = codeCache.get(rel);
+  if (hit !== undefined) return hit;
+  const src = read(rel);
+  const file = parse(rel, src);
+  const ranges = new Map<number, number>();
+  const add = (rs: ts.CommentRange[] | undefined) => {
+    for (const r of rs ?? []) ranges.set(r.pos, r.end);
+  };
+  const visit = (n: ts.Node): void => {
+    // Внутрь JSDoc не заходим: он уже снят как комментарий узла, а `//` в его
+    // тексте прочиталось бы комментарием до конца строки — вместе с кодом за ним.
+    if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) return;
+    add(ts.getLeadingCommentRanges(src, n.pos));
+    add(ts.getTrailingCommentRanges(src, n.end));
+    add(ts.getLeadingCommentRanges(src, n.end));
+    for (const c of n.getChildren(file)) visit(c);
+  };
+  visit(file);
+  let code = src;
+  for (const [pos, end] of [...ranges].sort((a, b) => b[0] - a[0])) {
+    code = code.slice(0, pos) + src.slice(pos, end).replace(/[^\n]/g, ' ') + code.slice(end);
+  }
+  codeCache.set(rel, code);
+  return code;
+}
 
 /**
  * Ответ каждого файла, который трогает статус брони (пункт 0.4 плана броней,
@@ -68,8 +104,14 @@ const strip = (s: string) => s.replace(/^[ \t]*(\/\/|\/\*|\*).*$/gm, '');
  *   оплачены не были по построению;
  * - `never-cancels` — пишет статус, но не `cancelled`;
  * - `reads-only` — статус только читает, а пишет другие колонки. Это
- *   проверяется: в его `UPDATE operator_bookings … SET` нет `booking_status =`,
+ *   проверяется: в SET его `UPDATE operator_bookings` нет `booking_status`,
  *   а подстановка `${…}` — только из названных в записи (`setTemplates`).
+ *
+ * Род проверяется в обе стороны (ревью #4177): писатель, переставший писать
+ * статус, краснеет — его переводят в `reads-only` и опускают потолок;
+ * `never-cancels`, записавший `'cancelled'`, краснеет тоже. SET читается
+ * синтаксическим деревом и сканером с учётом скобок, кавычек и комментариев
+ * SQL; не прочитался — красный «не смог проверить», а не зелёный.
  *
  * Причина есть у каждой записи и обязана быть ПРОВЕРЯЕМОЙ по коду рядом, а не
  * «кажется, тут не бывает оплаченных». Две причины прежней редакции к 05.12
@@ -189,11 +231,103 @@ const STATUS_WRITERS_CEILING = 12;
 
 const isWriter = (a: Answer) => a.kind !== 'reads-only';
 
-/** SET-части каждого `UPDATE operator_bookings` в коде файла. */
-function setClauses(code: string): string[] {
-  const re = /UPDATE\s+(?:public\.)?operator_bookings\b([\s\S]*?)(?:\bWHERE\b|\bRETURNING\b|`)/gi;
-  return [...code.matchAll(re)].map((m) => m[1]);
+const UPDATE_BOOKINGS = /UPDATE\s+(?:ONLY\s+)?(?:public\.)?"?operator_bookings\b"?/i;
+
+/** Одно присваивание в SET: колонка слева, выражение справа, подстановки `${…}` в нём. */
+interface SetItem { column: string; value: string; templates: string[] }
+/** SET одного `UPDATE operator_bookings`: прочитан — или названо, почему нет (§4.0). */
+type SetRead = { items: SetItem[] } | { unreadable: string };
+
+/**
+ * SET каждого `UPDATE operator_bookings` в строках и шаблонах файла. Строки
+ * берутся синтаксическим деревом: комментарий кода в них не попадает, а
+ * подстановка `${…}` приходит целиком, сколько бы шаблонов в ней ни лежало.
+ * Регулярка, стоявшая здесь в первой редакции, обрывала SET на первом WHERE
+ * или обратной кавычке — и присваивание статуса после подзапроса, после
+ * вложенного шаблона или после комментария SQL со словом where выпадало из
+ * проверки молча (ревью #4177).
+ */
+function bookingSets(rel: string): SetRead[] {
+  const src = read(rel);
+  const file = parse(rel, src);
+  const out: SetRead[] = [];
+  const visit = (n: ts.Node): void => {
+    let text: string | null = null;
+    const exprs: string[] = [];
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) text = n.text;
+    else if (ts.isTemplateExpression(n)) {
+      text = n.head.text + n.templateSpans.map((sp, i) => {
+        exprs.push(sp.expression.getText(file));
+        return `\u0000${i}\u0000${sp.literal.text}`;
+      }).join('');
+    }
+    if (text !== null && UPDATE_BOOKINGS.test(text)) {
+      const glued = ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.PlusToken;
+      out.push(glued
+        ? { unreadable: 'запрос склеен через «+»: часть SET может прийти из другой строки' }
+        : readSet(text, exprs));
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  return out;
 }
+
+/** SET по тексту запроса: до WHERE, FROM, RETURNING или `;` вне скобок и кавычек. */
+function readSet(text: string, exprs: readonly string[]): SetRead {
+  const sql = text.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const update = UPDATE_BOOKINGS.exec(sql);
+  if (!update) return { unreadable: 'UPDATE operator_bookings прятался в комментарии SQL' };
+  const rest = sql.slice(update.index + update[0].length);
+  const set = /^\s*(?:(?:AS\s+)?[a-z_]\w*\s+)?SET\b/i.exec(rest);
+  if (!set) return { unreadable: 'после UPDATE operator_bookings не найден SET' };
+  const body = rest.slice(set[0].length);
+  const parts: string[] = [];
+  let depth = 0;
+  let from = 0;
+  let i = 0;
+  for (; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "'" || ch === '"') {
+      const close = body.indexOf(ch, i + 1);
+      if (close === -1) return { unreadable: `незакрытая кавычка ${ch} в SET` };
+      i = close; // '' внутри строки SQL — две кавычки подряд, сканер проходит их как две строки
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth < 0) return { unreadable: 'лишняя закрывающая скобка в SET' };
+    } else if (depth === 0 && ch === ',') {
+      parts.push(body.slice(from, i));
+      from = i + 1;
+    } else if (depth === 0 && ch === ';') break;
+    else if (
+      depth === 0 && !/\w/.test(body[i - 1] ?? ' ')
+      && /^(?:WHERE|FROM|RETURNING)\b/i.test(body.slice(i))
+      && !/\bDISTINCT\s*$/i.test(body.slice(0, i)) // «IS DISTINCT FROM» — сравнение, а не FROM запроса
+    ) break;
+  }
+  if (depth !== 0) return { unreadable: 'незакрытая скобка в SET' };
+  parts.push(body.slice(from, i));
+  const templatesOf = (s: string) => [...s.matchAll(/\u0000(\d+)\u0000/g)].map((m) => exprs[Number(m[1])]);
+  return {
+    items: parts.map((p) => {
+      const eq = p.indexOf('=');
+      return {
+        column: eq === -1 ? '' : p.slice(0, eq).trim(),
+        value: (eq === -1 ? p : p.slice(eq + 1)).trim(),
+        templates: templatesOf(p),
+      };
+    }),
+  };
+}
+
+/** Присваивание пишет статус брони (в том числе в списке колонок `(a, b) = …`). */
+const writesStatus = (it: SetItem) => /\bbooking_status\b/i.test(it.column.replace(/"/g, ''));
+/** Какую колонку пишет присваивание, по тексту не сказать: SET или колонка — из подстановки. */
+const opaque = (it: SetItem) => it.column === '' || /\u0000/.test(it.column);
+const readable = (s: SetRead): s is { items: SetItem[] } => 'items' in s;
 
 /** Широкая сеть: файл трогает брони И упоминает их статус. */
 function statusTouchers(): string[] {
@@ -202,17 +336,22 @@ function statusTouchers(): string[] {
     { cwd: ROOT, encoding: 'utf-8' },
   ).trim().split('\n').filter(Boolean)
     .filter((f) => {
-      const c = strip(read(f));
-      return /UPDATE\s+operator_bookings/i.test(c) && /booking_status/.test(c);
+      // Снятие комментариев только убирает текст: без обоих слов в сыром файле
+      // их нет и в коде, и дерево строить незачем.
+      const raw = read(f);
+      if (!UPDATE_BOOKINGS.test(raw) || !/booking_status/.test(raw)) return false;
+      const c = codeOf(f);
+      return UPDATE_BOOKINGS.test(c) && /booking_status/.test(c);
     });
 }
+const CENSUS = statusTouchers();
+const WRITERS = Object.entries(ANSWERS).filter(([, a]) => isWriter(a)).map(([f]) => f);
 
 describe('отмена возвращает места — и это держит перепись, а не память', () => {
   it('каждый файл, трогающий статус брони, есть в реестре', () => {
-    const files = statusTouchers();
-    expect(files.length, 'перепись ничего не нашла — сломался сам поиск').toBeGreaterThan(8);
+    expect(CENSUS.length, 'перепись ничего не нашла — сломался сам поиск').toBeGreaterThan(8);
 
-    const unanswered = files.filter((f) => !(f in ANSWERS));
+    const unanswered = CENSUS.filter((f) => !(f in ANSWERS));
     expect(
       unanswered,
       'Файл меняет брони и знает про booking_status, но не сказал, возвращает ли места.\n' +
@@ -232,37 +371,42 @@ describe('отмена возвращает места — и это держи�
   });
 
   it('писателей статуса не становится больше: потолок только опускается', () => {
-    const writers = Object.entries(ANSWERS).filter(([, a]) => isWriter(a)).map(([f]) => f);
     expect(
-      writers.length,
-      writers.length > STATUS_WRITERS_CEILING
-        ? `писателей статуса брони стало ${writers.length} при потолке ${STATUS_WRITERS_CEILING}. ` +
+      WRITERS.length,
+      WRITERS.length > STATUS_WRITERS_CEILING
+        ? `писателей статуса брони стало ${WRITERS.length} при потолке ${STATUS_WRITERS_CEILING}. ` +
           'Новый переход статуса идёт через lib/bookings/booking.service.ts или lib/bookings/owner-status.ts ' +
           '(пункт 4.1 плана броней); поднять потолок — только словом владельца'
-        : `писателей статуса брони стало ${writers.length} — опусти STATUS_WRITERS_CEILING до ${writers.length}`,
+        : `писателей статуса брони стало ${WRITERS.length} — опусти STATUS_WRITERS_CEILING до ${WRITERS.length}`,
     ).toBe(STATUS_WRITERS_CEILING);
   });
 
   it('кто объявлен «releases» — действительно вычитает, и в чужой транзакции', () => {
-    const broken: string[] = [];
-    for (const [f, answer] of Object.entries(ANSWERS)) {
-      if (answer.kind !== 'releases') continue;
-      const code = strip(read(f));
-      if (!/releaseSlotsForCancelledBooking\(\s*client/.test(code)) {
-        broken.push(`${f}: объявлен как возвращающий места, а вызова с client нет`);
-      }
-    }
+    const broken = Object.entries(ANSWERS)
+      .filter(([f, a]) => a.kind === 'releases' && !/releaseSlotsForCancelledBooking\(\s*client/.test(codeOf(f)))
+      .map(([f]) => `${f}: объявлен как возвращающий места, а вызова с client в коде нет (закомментированный не считается)`);
     expect(broken, broken.join('\n')).toEqual([]);
   });
 
   it('кто объявлен «вычитать нечего» — не вычитает: иначе причина устарела', () => {
     const contradicting = Object.entries(ANSWERS)
-      .filter(([f, a]) => a.kind !== 'releases' && /releaseSlotsForCancelledBooking/.test(strip(read(f))))
+      .filter(([f, a]) => a.kind !== 'releases' && /releaseSlotsForCancelledBooking/.test(codeOf(f)))
       .map(([f]) => f);
     expect(
       contradicting,
       'файл значится как «вычитать нечего», но вычитает — причина в реестре больше не верна:\n'
       + contradicting.join('\n'),
+    ).toEqual([]);
+  });
+
+  it('SET каждого UPDATE operator_bookings в файлах реестра читается — иначе «не смог проверить»', () => {
+    const unread = Object.keys(ANSWERS).flatMap((f) => bookingSets(f)
+      .filter((s): s is { unreadable: string } => !readable(s))
+      .map((s) => `${f}: ${s.unreadable}`));
+    expect(
+      unread,
+      'Сторож не смог прочитать SET — значит, не может сказать, пишет ли файл статус. ' +
+      'Это не «не пишет» (§4.0): собери запрос одним шаблоном, без склейки через «+».\n' + unread.join('\n'),
     ).toEqual([]);
   });
 
@@ -272,11 +416,12 @@ describe('отмена возвращает места — и это держи�
       if (a.kind !== 'reads-only') continue;
       const allowed = new Set(a.setTemplates ?? []);
       const used = new Set<string>();
-      for (const set of setClauses(strip(read(f)))) {
-        if (/\bbooking_status\s*=/.test(set)) broken.push(`${f}: значится «только читает», а SET пишет booking_status`);
-        for (const m of set.matchAll(/\$\{([^}]*)\}/g)) {
-          used.add(m[1]);
-          if (!allowed.has(m[1])) broken.push(`${f}: подстановка \${${m[1]}} в SET не названа в setTemplates — статус может прийти через неё`);
+      for (const item of bookingSets(f).filter(readable).flatMap((s) => s.items)) {
+        if (writesStatus(item)) broken.push(`${f}: значится «только читает», а SET пишет booking_status`);
+        for (const t of item.templates) {
+          used.add(t);
+          if (/booking_status/.test(t)) broken.push(`${f}: подстановка \${${t}} в SET упоминает booking_status — статус пишется через неё`);
+          else if (!allowed.has(t)) broken.push(`${f}: подстановка \${${t}} в SET не названа в setTemplates — статус может прийти через неё`);
         }
       }
       for (const t of allowed) {
@@ -286,8 +431,36 @@ describe('отмена возвращает места — и это держи�
     expect(broken, broken.join('\n')).toEqual([]);
   });
 
-  it('реестр самоустаревающий: записи про несуществующий файл нет', () => {
-    const stale = Object.keys(ANSWERS).filter((f) => !existsSync(join(ROOT, f)));
-    expect(stale, `запись про несуществующий файл:\n${stale.join('\n')}`).toEqual([]);
+  it('кто объявлен писателем — статус правда пишет: иначе потолок держит ярлыки, а не код', () => {
+    const idle = WRITERS.filter((f) => !bookingSets(f).filter(readable)
+      .some((s) => s.items.some((it) => writesStatus(it) || opaque(it))));
+    expect(
+      idle,
+      'Файл значится писателем статуса, а ни один его SET booking_status не пишет. ' +
+      'Переведи запись в reads-only с новой причиной и опусти STATUS_WRITERS_CEILING: ' +
+      'освободившееся место нового писателя не принимает.\n' + idle.join('\n'),
+    ).toEqual([]);
+  });
+
+  it('кто объявлен «never-cancels» — не пишет cancelled', () => {
+    const cancelling = Object.entries(ANSWERS)
+      .filter(([f, a]) => a.kind === 'never-cancels' && bookingSets(f).filter(readable)
+        .some((s) => s.items.some((it) => writesStatus(it) && /'cancelled'/.test(it.value))))
+      .map(([f]) => f);
+    expect(
+      cancelling,
+      'файл значится «отмену не пишет», а SET ставит cancelled. Отмена без возврата мест — #1816: ' +
+      'верни места в той же транзакции и переведи запись в releases, или объясни cancels-unpaid.\n' +
+      cancelling.join('\n'),
+    ).toEqual([]);
+  });
+
+  it('реестр самоустаревающий: каждая запись — про файл из переписи', () => {
+    const stale = Object.keys(ANSWERS).filter((f) => !CENSUS.includes(f));
+    expect(
+      stale,
+      'файла нет или он больше не меняет брони и не знает их статуса — убрать запись ' +
+      `(если это писатель — и опустить STATUS_WRITERS_CEILING):\n${stale.join('\n')}`,
+    ).toEqual([]);
   });
 });
