@@ -59,6 +59,26 @@ describe('чистые разборы строк', () => {
     expect(row.items[0].at).toBe('2026-12-05T00:00:00.000Z');
   });
 
+  it('«статус парка не известен» — не «Закрыт»: янтарный тон, без красной метки; рядом настоящее закрытие — красная', () => {
+    const unk = { park_slug: 'p', park_name: 'Парк', alert_type: 'park_status_unknown', title: 'Сведений о допуске нет', external_id: null, source_url: null, basis_title: null, basis_url: null, at_iso: '2026-12-03T05:00:00.000Z' };
+    const only = buildClosureRow([unk], null)!;
+    expect(only.tone).toBe('warning');
+    expect(only.items[0].text).toContain('статус не известен');
+    const html = renderToStaticMarkup(<TourSafetyToday data={{ rows: [only], checkedAt: null } as unknown as Data} />);
+    expect(html).not.toContain('data-safety-tone="closed"');
+    expect(html).not.toContain('#B03A2E');
+    const both = buildClosureRow([unk, { ...unk, park_slug: 'q', alert_type: 'park_closure', title: 'Закрыт на зиму' }], null)!;
+    expect(both.tone).toBe('closed');
+  });
+
+  it('главное место записано, но скрыто/объединено — «нет данных» с этой причиной, а не «не записано»', () => {
+    const hidden = buildWarningRow(null, [], [], NOW, true);
+    expect(hidden.tone).toBe('nodata');
+    expect(hidden.items[0].text).toContain('скрыто или объединено');
+    expect(hidden.items[0].text).not.toContain('не записано');
+    expect(buildWarningRow(null, [], [], NOW).items[0].text).toContain('не записано');
+  });
+
   it('предупреждения: нет места — «нет данных»; нет тревог и свежий пересчёт — «в сводках нет»; давний пересчёт — «нет данных»', () => {
     expect(buildWarningRow(null, [], [], NOW).tone).toBe('nodata');
     expect(buildWarningRow({ active_alerts: [], rs_at: '2026-12-04T23:30:00Z' }, [], [], NOW).tone).toBe('info');

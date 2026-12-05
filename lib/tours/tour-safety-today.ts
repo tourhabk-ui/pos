@@ -133,12 +133,16 @@ export function buildClosureRow(rows: ParkAlertRow[], checkedAt: string | null):
   const items: SafetyItem[] = [];
   const quiet: string[] = [];
   const seen = new Set<string>();
+  // Красная метка «Закрыт» — только если есть настоящее закрытие; «статус не
+  // известен» закрытием не называется (замечание Bugbot): янтарный тон.
+  let anyClosed = false;
   for (const r of rows) {
     if (!r.title || !r.alert_type) { quiet.push(r.park_name); continue; }
     const key = `${r.park_slug}|${r.title}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const unknown = r.alert_type === 'park_status_unknown';
+    if (!unknown) anyClosed = true;
     items.push({
       text: unknown
         ? `Природный парк «${r.park_name}»: статус не известен. ${clip(r.title)}`
@@ -153,7 +157,7 @@ export function buildClosureRow(rows: ParkAlertRow[], checkedAt: string | null):
     });
   }
   if (items.length > 0) {
-    return { key: 'closure', label: 'Закрытие парка', tone: 'closed', items };
+    return { key: 'closure', label: 'Закрытие парка', tone: anyClosed ? 'closed' : 'warning', items };
   }
   const parks = [...new Set(quiet)].map((n) => `«${n}»`).join(', ');
   return {
@@ -194,13 +198,16 @@ export function buildWarningRow(
   sources: AlertSourceRow[],
   skipTitles: readonly string[],
   now: number = Date.now(),
+  placeRecorded = false,
 ): SafetyRow {
   const label = 'Предупреждения по месту';
   if (!place) {
     return {
       key: 'warning', label, tone: 'nodata',
       items: [{
-        text: `${NO_DATA}: у тура не записано главное место, предупреждения по месту определить не из чего. Общая обстановка по краю — на странице «Безопасность».`,
+        text: placeRecorded
+          ? `${NO_DATA}: главное место тура сейчас не читается (скрыто или объединено с другим), предупреждения по месту определить нельзя. Общая обстановка по краю — на странице «Безопасность».`
+          : `${NO_DATA}: у тура не записано главное место, предупреждения по месту определить не из чего. Общая обстановка по краю — на странице «Безопасность».`,
         source: 'пересчёт сводок по местам Ведара',
         at: null, atLabel: 'пересчёт',
       }],
@@ -466,7 +473,7 @@ export async function loadTourSafetyToday(tour: TourSafetyInput): Promise<TourSa
     const sources = lines.length > 0
       ? await guarded('источники тревог', async () => (await pool.query<AlertSourceRow>(ALERT_SOURCES_SQL, [lines])).rows)
       : { ok: true as const, value: [] as AlertSourceRow[] };
-    rows.push(buildWarningRow(place, sources.ok ? sources.value : [], closureTitles));
+    rows.push(buildWarningRow(place, sources.ok ? sources.value : [], closureTitles, Date.now(), placeId !== null));
   }
 
   // 3. Код KVERT вулкана места.
