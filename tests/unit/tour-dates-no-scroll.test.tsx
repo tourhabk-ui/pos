@@ -48,6 +48,6 @@ describe('страница тура: выбор даты не двигает с�
     await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); await new Promise((r) => setTimeout(r, 120)); });
     expect(spy).not.toHaveBeenCalled();
     expect(details.open).toBe(true);
-    expect(container.querySelector('#booking')!.textContent).toContain('Выбрана дата: 2026-12-06');
+    expect(container.querySelector('#booking [data-booking-date]')!.getAttribute('data-booking-date')).toBe('2026-12-06');
   });
 });
