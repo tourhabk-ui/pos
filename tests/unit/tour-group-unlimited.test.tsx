@@ -41,35 +41,30 @@ const TOUR = {
   operator_id: 'p-77', operator_contacts: null,
 };
 
-/** Значение полосы фактов под меткой «Группа» — так, как его видит человек. */
-function stripGroupValue(container: HTMLElement): string | null {
-  const label = within(container).getAllByText('Группа').find((el) => el.nextElementSibling);
-  return label?.nextElementSibling?.textContent ?? null;
-}
-
-describe('карточка тура: группа', () => {
-  it('TRUE — «не ограничена» в полосе и в строке группы, «до 12» не звучит', () => {
-    const { container } = render(<TourDetailClient tour={{ ...TOUR, group_size_unlimited: true }} reviews={[]} />);
-    expect(stripGroupValue(container)).toBe('не ограничена');
-    expect(container.textContent).toContain('Группа не ограничена (одна заявка на сайте — до 12 человек)');
-    expect(container.textContent).not.toContain('Группа: 1–12 чел.');
-    expect(container.textContent).not.toMatch(/Группа\s*до 12/);
-    // Форма брони на той же карточке говорит, как привести группу больше.
-    expect(container.textContent).toContain('Больше 12 человек — напишите в пожеланиях, оператор соберёт группу.');
-  });
-
-  it('FALSE — «до N» в полосе и в условиях (минимум в одного — не минимум, #3487), подсказки о большой группе нет', () => {
-    const { container } = render(<TourDetailClient tour={{ ...TOUR, group_size_unlimited: false }} reviews={[]} />);
-    expect(stripGroupValue(container)).toBe('до 12');
-    expect(container.textContent).toContain('Группа: до 12 чел.');
-    expect(container.textContent).not.toContain('не ограничена');
-    expect(container.textContent).not.toContain('напишите в пожеланиях');
-  });
-
-  it('поля нет (старая схема, запасной SELECT) — как FALSE', () => {
+describe('карточка тура: размера группы нет (слово владельца 04.12, страница тура)', () => {
+  // Страница вырезает поля группы на сервере (page.tsx): клиент их не получает.
+  // Поэтому и в «старой», и в «новой» форме данных карточка не называет группу.
+  it('ни полосы «Группа», ни строки «до N чел.», ни «не ограничена», ни числа в форме', () => {
     const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
-    expect(stripGroupValue(container)).toBe('до 12');
-    expect(container.textContent).not.toContain('не ограничена');
+    expect(within(container).queryByText('Группа')).toBeNull();
+    expect(container.textContent).not.toMatch(/Группа:|Группа не ограничена|одна заявка на сайте|до \d+ чел/);
+    expect(container.textContent).not.toContain('Больше 12 человек');
+    // Счётчик формы — общий потолок для всех туров, а не предел этого тура.
+    const select = container.querySelector('#booking-participants') as HTMLSelectElement;
+    expect(select.options).toHaveLength(12);
+    expect(container.textContent).toContain('Нужно больше мест, чем в списке, — напишите об этом в пожеланиях, оператор ответит.');
+  });
+
+  it('даже если поля группы попали в пропсы, они не печатаются', () => {
+    const leaked = { ...TOUR, max_participants: 7, min_participants: 3, group_size_unlimited: true } as unknown as typeof TOUR;
+    const { container } = render(<TourDetailClient tour={leaked} reviews={[]} />);
+    expect(container.textContent).not.toMatch(/не ограничена|3–7|до 7/);
+    expect((container.querySelector('#booking-participants') as HTMLSelectElement).options).toHaveLength(12);
+  });
+
+  it('надпись «Проверен платформой» с карточки снята — даже у проверенного оператора', () => {
+    const { container } = render(<TourDetailClient tour={{ ...TOUR, operator_verified: true }} reviews={[]} />);
+    expect(container.textContent).not.toMatch(/Проверен платформой/i);
   });
 });
 
@@ -85,6 +80,13 @@ describe('форма брони: потолок заявки прежний, п�
     render(<BookingFormClient tourId={78} basePrice={14000} maxParticipants={10} groupSizeUnlimited tourTitle="Бухта Русская" />);
     expect((screen.getByLabelText(/Количество участников/) as HTMLSelectElement).options).toHaveLength(10);
     expect(screen.getByText(/Больше 10 человек — напишите в пожеланиях/)).toBeInTheDocument();
+  });
+
+  it('тур без переданного предела (страница тура, 04.12): общий потолок 12 и нейтральная подсказка без числа', () => {
+    render(<BookingFormClient tourId={80} basePrice={14000} tourTitle="Горелый" />);
+    expect((screen.getByLabelText(/Количество участников/) as HTMLSelectElement).options).toHaveLength(12);
+    expect(screen.getByText(/Нужно больше мест, чем в списке/)).toBeInTheDocument();
+    expect(screen.queryByText(/Группа не ограничена/)).toBeNull();
   });
 
   it('FALSE: подсказки нет', () => {

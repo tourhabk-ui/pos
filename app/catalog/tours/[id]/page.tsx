@@ -10,6 +10,9 @@ import { loadTourCard, getTourReviews } from '@/lib/tours/tour-detail-query';
 import { tourPath } from '@/lib/tours/tour-url';
 import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
+import TourSafetyToday from '@/components/tours/TourSafetyToday';
+import { loadTourSafetyToday } from '@/lib/tours/tour-safety-today';
+import { withoutGroupSize } from '@/lib/tours/client-tour';
 import { buildTourStructuredData } from '@/lib/seo/tour-structured-data';
 import { tourHeroImage } from '@/lib/tours/hero-image';
 import { countTourDates, offerAvailability } from '@/lib/tours/open-dates';
@@ -108,7 +111,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
   // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
   // бронирования по Камчатке; не прочиталась — блока нет, отказ в логе.
-  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule] = await Promise.all([
+  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday] = await Promise.all([
     getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id),
     loadPlaceOffersForTour({ id: tour.id, main_place_id: tour.main_place_id }),
     loadActiveTourPromotions(tour.id),
@@ -116,6 +119,10 @@ export default async function CatalogTourDetailPage({ params }: Props) {
     // каталог и перепись сезонов (слово владельца 02.12 «1»). null — не смог
     // проверить: строки нет.
     tourKeepsSchedule(Number(tour.id)),
+    // «Безопасность маршрута сегодня» — читается на каждый показ страницы,
+    // не кэшируется (закрытия, тревоги, коды вулканов, погода). Отказ одного
+    // чтения — строка «нет данных» именно про него, страница не падает.
+    loadTourSafetyToday(tour),
   ]);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
@@ -177,13 +184,19 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // запрос — один снимок со ссылкой канала на час для всех стран не кэшируется.
   const newsChannel: NewsChannelLink = newsChannelForRequest(await headers());
 
+  // Размер группы в браузер не идёт вовсе — ни в HTML, ни в RSC-пейлоад
+  // (слово владельца 04.12, страница тура; условие Сыщика; #3954). Поля
+  // читает только сервер: предел заявки судит бронь (lib/bookings/reserve) и
+  // запрос мест (lib/seat-requests/service), а не клиентская форма.
+  const clientTour = withoutGroupSize(tour);
+
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient newsChannel={newsChannel} prefill={prefill} tour={tour} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
+      <TourDetailClient newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
     </>
   );
 }

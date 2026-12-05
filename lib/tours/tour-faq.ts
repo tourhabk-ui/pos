@@ -17,11 +17,13 @@
  *     по-прежнему не расходятся с разделом выше.
  *  2. **Без ответа нет и вопроса.** Не записано — вопроса нет. «Уточните у
  *     оператора» вместо ответа выдало бы нашу неосведомлённость за условие тура.
- *  3. **Блок говорит не больше агентов.** Размер группы называется, только
- *     когда гид записал «группа не ограничена»: число `max_participants` у части
- *     туров — техническая заглушка, и MCP его фактом не называет
- *     (`groupSentenceIfUnlimited`). Ответ, который процитирует чужой поиск, не
- *     может быть смелее ответа нашего же агента.
+ *  3. **Размера группы здесь нет совсем** (слово владельца 04.12, страница тура:
+ *     «да»; условие Сыщика): ни вопроса «сколько человек в группе», ни числа в
+ *     других ответах. Число `max_participants` у части туров — техническая
+ *     заглушка, а размер группы на страницу тура и в её разметку не попадает.
+ *     Поэтому `TourFaqInput` полей группы не принимает: клиентскому коду
+ *     страницы их не передаём, а видимый блок и FAQPage JSON-LD строятся из
+ *     одного массива и расходиться не могут.
  *
  * Разметка FAQPage строится из того же массива, что и видимый блок
  * (`components/faq/FaqSection`): невидимых ответов в ней нет.
@@ -31,7 +33,6 @@
 
 import { cardDuration, type CardFactsInput } from '@/lib/tours/card-facts';
 import { tourSeasonWords, SEASON_NOT_RECORDED, type CalendarRange, type SeasonFacts } from '@/lib/tours/season-words';
-import { groupSentenceIfUnlimited, type GroupSizeFacts } from '@/lib/tours/group-size';
 import {
   tourCancellation,
   SAFETY_NOTES_CANCELLATION_HEAD,
@@ -56,7 +57,7 @@ export function tourPaymentLine(acceptsPayments: boolean): string {
     : 'Дату и детали подтверждает оператор. Оплата — ему напрямую, после подтверждения: Ведар платежи не принимает.';
 }
 
-export interface TourFaqInput extends CardFactsInput, SeasonFacts, GroupSizeFacts, CancellationFacts {
+export interface TourFaqInput extends CardFactsInput, SeasonFacts, CancellationFacts {
   title: string;
   /** Для ссылки «сколько стоит» — id или slug карточки (tourPath). */
   id?: TourRef['id'];
@@ -99,9 +100,6 @@ export function tourFaq(
       answer: season.startsWith('не записан') ? withDot(`Сезон ${season}`) : withDot(`Сезон: ${season}`),
     });
   }
-
-  const group = groupSentenceIfUnlimited(t);
-  if (group) items.push({ question: `Сколько человек в группе тура ${name}?`, answer: group });
 
   const pickup = pickupForCard(t.pickup_type, t.pickup_details, t.meeting_point);
   if (pickup) {

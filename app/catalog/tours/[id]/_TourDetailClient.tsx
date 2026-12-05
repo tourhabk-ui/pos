@@ -12,7 +12,7 @@ import { CANONICAL_BASE_URL } from '@/lib/config';
 import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { seasonLabel as formatSeasonLabel } from '@/lib/tours/season';
 import { wishlistFailureText } from '@/lib/wishlist/contract';
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -68,7 +68,6 @@ import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { TOUR_REVIEWS_ANCHOR } from '@/lib/tours/tour-anchors';
 import type { TourPromotionView } from '@/lib/tours/tour-promotion';
 import { TourPromotions } from '@/components/tours/TourPromotions';
-import { groupRangeShort, groupStripValue, isGroupSizeUnlimited, unlimitedGroupSentence } from '@/lib/tours/group-size';
 // Цена, длительность, сезон, программа и отмена — теми же функциями, что MCP
 // и /api/tours (#3487): одно поле — одна строка на всех поверхностях.
 import { priceSum, priceUnitWords } from '@/lib/tours/price-label';
@@ -121,13 +120,10 @@ interface TourFull {
   cancellation_late_refund_percent?: number | null;
   tour_image: string | null;
   photos: string[] | null;
-  max_participants: number;
-  min_participants: number | null;
-  /**
-   * Группа тура не ограничена (1342, слово владельца 29.10). Ёмкость не
-   * меняет: потолок заявки и места на датах — прежние. Нет поля — FALSE.
-   */
-  group_size_unlimited?: boolean | null;
+  // Размера группы у клиентской карточки НЕТ (слово владельца 04.12, страница
+  // тура; условие Сыщика): max_participants, min_participants и
+  // group_size_unlimited страница вырезает на сервере (page.tsx), в браузер —
+  // ни в HTML, ни в RSC-пейлоад — они не идут. Предел заявки судит сервер.
   duration_hours: string | null;
   duration_type: string | null;
   multi_day_count: number | null;
@@ -161,7 +157,7 @@ interface TourFull {
   operator_contacts: Record<string, unknown> | null;
   /** Логотип партнёра — partners.logo_image. Нет логотипа — буквенный кружок. */
   operator_logo?: string | null;
-  /** partners.is_verified: true — отметка «проверен платформой», иначе её нет. */
+  /** partners.is_verified. Карточка отметки «проверен платформой» больше не рисует (04.12); поле нужно описанию страницы на сервере. */
   operator_verified?: boolean | null;
   /** partners.slug / partners.is_public — адрес страницы оператора; закрыта или без адреса — ссылки нет. */
   operator_slug?: string | null;
@@ -378,7 +374,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, newsChannel }: { prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, newsChannel }: { prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const dayStatus = useDayStatus();
   const [wishlisted, setWishlisted] = useState(false);
@@ -571,18 +567,14 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
   );
 
   // Инструментная полоса героя: только подтверждённые данными факты
-  // Полоса фактов — ЕДИНСТВЕННОЕ место для сезона, длительности, группы и
-  // сложности. Раньше сезон дублировался пилюлей в углу героя, а размер группы —
-  // строкой под заголовком: один и тот же факт дважды на одном экране.
+  // Полоса фактов — ЕДИНСТВЕННОЕ место для сезона, длительности и сложности.
+  // Раньше сезон дублировался пилюлей в углу героя: один и тот же факт дважды на
+  // одном экране. Размера группы здесь нет совсем (04.12).
   // Значение сложности берём КОРОТКОЕ: под меткой «Сложность» полная форма
   // давала заикание «СЛОЖНОСТЬ · Средняя сложность».
   const instrument: { k: string; v: string }[] = [];
   instrument.push({ k: 'Сезон', v: seasonStrip });
   if (durationLabel) instrument.push({ k: 'Длится', v: durationLabel });
-  // «до N» — только когда группа тура ограничена: у тура с признаком
-  // group_size_unlimited число N — потолок одной заявки, а не предел гида.
-  const groupValue = groupStripValue(tour);
-  if (groupValue) instrument.push({ k: 'Группа', v: groupValue });
   if (tour.difficulty) {
     const short = difficultyLabel(tour.difficulty, true);
     if (short) instrument.push({ k: 'Сложность', v: short });
@@ -720,9 +712,6 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 <span className="flex items-center gap-1.5"><Star className="w-4 h-4 text-[var(--warning)] fill-[var(--warning)]" />{rating.toFixed(1)}{tour.review_count ? <span className="opacity-70">· {tour.review_count}</span> : null}</span>
               )}
               <span className="flex items-center gap-1.5"><MapPin className="w-4 h-4 opacity-80" />{tour.location_name ?? location}</span>
-              {/* Размер группы не повторяем: он стоит в полосе фактов ниже
-                  («ГРУППА · до 12»). Здесь остаётся только то, чего в полосе
-                  нет — рейтинг и место. */}
             </div>
 
             {instrument.length > 0 && (
@@ -754,6 +743,10 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 pt-5">
 
           <div className="lg:col-span-8 space-y-12">
+            {/* Первый заголовок после H1 страницы — H2 «Безопасность маршрута
+                сегодня» (серверный блок; в герое между H1 и колонкой заголовков
+                нет). Стоит в левой колонке: липкая бронь справа не сдвигается. */}
+            {safetyToday}
             {/* Статус вулкана (lib/routes/closures, Сыщик 21.11) — первым в колонке. */}
             {closure && <ClosureNotice closure={closure} />}
             <div className={`space-y-5${stripPhotos.length > 0 || photoCreditLine ? '' : ' lg:hidden'}`}>
@@ -1005,12 +998,8 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 {[
                   'Условия и детали подтверждаются оператором до оплаты',
                   ...(tour.route_id ? ['Маршрут проходит через контур безопасности платформы'] : []),
-                  // Диапазон группы — общим правилом (lib/tours/group-size):
-                  // до #3487 здесь стояло `min ?? 1` — минимум, которого
-                  // оператор не записывал, и «1–null чел.» у тура без числа.
-                  ...(isGroupSizeUnlimited(tour)
-                    ? [unlimitedGroupSentence(tour.max_participants).replace(/\.$/, '')]
-                    : groupRangeShort(tour) ? [`Группа: ${groupRangeShort(tour)} чел.`] : []),
+                  // Строки про размер группы здесь нет (04.12): число людей на
+                  // страницу тура не выводится ни словами, ни разметкой.
                 ].map(t => (
                   <div key={t} className="flex items-start gap-2.5"><CheckCircle2 className="w-5 h-5 text-[var(--success)] shrink-0 mt-0.5" /><span className="text-sm text-[var(--text-secondary)]">{t}</span></div>
                 ))}
@@ -1107,11 +1096,9 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                     <p className="text-xs text-[var(--text-muted)] mt-1">
                       Исполнитель: {sellerRequisitesLine(tour) ?? 'реквизиты оператора не записаны на платформе'}
                     </p>
-                    {/* Отметка — из partners.is_verified, а не литерал у любого
-                        оператора (аудит П6, #68/#138). Не записано — отметки нет. */}
-                    {tour.operator_verified === true && (
-                      <p className="text-[13px] text-[var(--success)] flex items-center gap-1.5 mt-1"><CheckCircle2 className="w-4 h-4 shrink-0" />Проверен платформой</p>
-                    )}
+                    {/* Надписи «Проверен платформой» здесь больше нет (слово
+                        владельца 04.12: проверены все операторы, отметка ничем
+                        не раскрыта). Реквизиты исполнителя — строкой выше. */}
                   </div>
                   <MessageOperatorButton operatorPartnerId={tour.operator_id} tourId={tour.id} tourTitle={tour.title} />
                 </div>
@@ -1322,8 +1309,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                     без отступа форма уходит под фиксированную шапку. */}
                 <div id="booking" ref={bookingRef} className="scroll-mt-24" data-tour-id={tour.id} data-tour-slug={(tour as { slug?: string | null }).slug ?? undefined}>
                   <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места, оплата только после подтверждения.</p>
-                  <BookingFormClient initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} maxParticipants={tour.max_participants} tourTitle={tour.title}
-                    groupSizeUnlimited={isGroupSizeUnlimited(tour)}
+                  <BookingFormClient initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
                     priceUnit={tour.price_unit}
                     askSeatsFirst={askSeatsFirst}
                     seasonWindow={seasonWindow}

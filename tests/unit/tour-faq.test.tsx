@@ -34,7 +34,6 @@ import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
 import { tourFaq, tourPaymentLine, type TourFaqInput } from '@/lib/tours/tour-faq';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { tourSeasonWords } from '@/lib/tours/season-words';
-import { unlimitedGroupSentence } from '@/lib/tours/group-size';
 import { pickupForCard } from '@/lib/tours/pickup';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { CANONICAL_BASE_URL } from '@/lib/config';
@@ -48,14 +47,13 @@ const FULL: TourFaqInput = {
   base_price: '15000', price_unit: 'per_person',
   duration_type: 'day', duration_hours: '10', multi_day_count: null,
   season_start: '2026-06-15', season_end: '2026-09-30',
-  max_participants: 30, group_size_unlimited: true,
   pickup_type: 'hotel_pickup', pickup_details: 'Из гостиниц Петропавловска', meeting_point: null,
   cancellation_policy: 'Бесплатная отмена за 3 дня до тура\nПозже удерживается 50%',
   operator_name: 'Край Вулканов',
 };
 const EMPTY: TourFaqInput = {
   title: 'Тур без записей', base_price: null, price_unit: null, duration_type: null, duration_hours: null,
-  multi_day_count: null, season_start: null, season_end: null, max_participants: null, group_size_unlimited: null,
+  multi_day_count: null, season_start: null, season_end: null,
   pickup_type: null, pickup_details: null, meeting_point: null, cancellation_policy: null, safety_notes: null,
   operator_name: '',
 };
@@ -63,7 +61,7 @@ const EMPTY: TourFaqInput = {
 const byQ = (items: ReturnType<typeof tourFaq>) => Object.fromEntries(items.map((i) => [i.question, i.answer]));
 
 describe('правило: ответ — словами разделов карточки', () => {
-  it('цена, длительность, сезон, группа, подвоз, отмена, кто проводит — из общих функций', () => {
+  it('цена, длительность, сезон, подвоз, отмена, кто проводит — из общих функций', () => {
     const qa = byQ(tourFaq(FULL, { acceptsPayments: false }));
     const priceAnswer = qa['Сколько стоит тур «Вулкан Горелый»?'];
     expect(priceAnswer).toBe(`Актуальная цена — на странице этого тура: ${CANONICAL_BASE_URL}${tourPath(FULL)}.`);
@@ -71,7 +69,6 @@ describe('правило: ответ — словами разделов кар�
     expect(priceAnswer).not.toMatch(/\d{2,}|₽|руб/);
     expect(qa['Сколько длится тур «Вулкан Горелый»?']).toBe(`${cardDuration(FULL)}.`);
     expect(qa['Когда проходит тур «Вулкан Горелый»?']).toBe(`Сезон: ${tourSeasonWords(FULL)}.`);
-    expect(qa['Сколько человек в группе тура «Вулкан Горелый»?']).toBe(unlimitedGroupSentence(30));
     const pickup = pickupForCard('hotel_pickup', 'Из гостиниц Петропавловска')!;
     expect(qa['Как попасть на тур «Вулкан Горелый»?']).toBe(`${pickup.title}. ${pickup.summary} Из гостиниц Петропавловска.`);
     expect(qa['Можно ли отменить тур «Вулкан Горелый»?'])
@@ -104,9 +101,17 @@ describe('правило: без ответа нет и вопроса', () => {
     expect(items.map((i) => i.question)).toEqual(['Как записаться на тур «Тур без записей» и как его оплатить?']);
   });
 
-  it('число группы без признака «не ограничена» — не ответ (как у агентов)', () => {
-    const qa = byQ(tourFaq({ ...FULL, group_size_unlimited: false, max_participants: 15 }, { acceptsPayments: false }));
-    expect(Object.keys(qa).some((q) => q.startsWith('Сколько человек'))).toBe(false);
+  it('размера группы нет совсем: ни при «не ограничена», ни при числе (слово владельца 04.12)', () => {
+    const withGroup = (extra: Record<string, unknown>) => ({ ...FULL, ...extra }) as TourFaqInput;
+    for (const extra of [
+      { group_size_unlimited: true, max_participants: 30 },
+      { group_size_unlimited: false, max_participants: 15 },
+      { group_size_unlimited: null, max_participants: 8, min_participants: 2 },
+    ]) {
+      const items = tourFaq(withGroup(extra), { acceptsPayments: false });
+      expect(items.some((i) => /групп|человек в|до \d+ человек/i.test(i.question))).toBe(false);
+      expect(items.some((i) => /Группа не ограничена|Группа до|одна заявка на сайте/i.test(i.answer))).toBe(false);
+    }
   });
 
   it('в ответе «сколько стоит» нет цифр цены — только ссылка на карточку, и без единицы цены тоже', () => {
@@ -130,7 +135,7 @@ describe('карточка тура: блок и разметка из одно�
     base_price: '15000', price_old: null, price_unit: 'per_person', activity_type: 'trekking', location_type: 'volcano',
     location_name: 'Горелый', latitude: null, longitude: null, meeting_point: null, pickup_type: 'hotel_pickup',
     pickup_details: null, cancellation_policy: 'Бесплатная отмена за 3 дня до тура', tour_image: null, photos: [],
-    max_participants: 15, min_participants: null, duration_hours: '10', duration_type: 'day', multi_day_count: null,
+    duration_hours: '10', duration_type: 'day', multi_day_count: null,
     difficulty: 'medium', included: null, not_included: null, what_to_bring: null, season_start: null, season_end: null,
     seasonal_only: null, weather_dependent: null, rating: null, review_count: 0, operator_name: 'Край Вулканов',
     operator_id: 'p-1', operator_contacts: null,

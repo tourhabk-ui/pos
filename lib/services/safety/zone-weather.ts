@@ -46,6 +46,8 @@ interface OpenMeteoCurrent {
   wind_speed_10m?: unknown;
   wind_gusts_10m?: unknown;
   weather_code?: unknown;
+  /** Момент замера модели, местное время запроса (timezone=Asia/Kamchatka): «2026-12-05T12:00». */
+  time?: unknown;
 }
 
 interface OpenMeteoResponse {
@@ -78,6 +80,19 @@ export interface ZoneWeather {
   elevationM: number | null;
   /** Описание по коду WMO; пусто — код незнаком, подписи нет. */
   descRu: string;
+  /**
+   * Момент замера модели (ISO, UTC) — `current.time` ответа Open-Meteo; null —
+   * источник времени не отдал. Нужен подписи «замер от …» на странице тура: у
+   * погоды без времени нет права называться «сегодня».
+   */
+  observedAt: string | null;
+}
+
+/** «2026-12-05T12:00» по Камчатке (UTC+12, без летнего времени) → момент ISO; не разобралось — null. */
+function kamchatkaLocalToIso(v: unknown): string | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) return null;
+  const t = Date.parse(`${v.slice(0, 16)}:00+12:00`);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
 }
 
 const _cache = new Map<ZoneKey, { data: ZoneWeather | null; at: number }>();
@@ -118,6 +133,7 @@ export async function getZoneWeather(key: ZoneKey): Promise<ZoneWeather | null> 
       gustKmh: gust == null ? null : Math.round(gust),
       elevationM: elev == null ? null : Math.round(elev),
       descRu: wmoDescriptionRu(code) ?? '',
+      observedAt: kamchatkaLocalToIso(c?.time),
     };
     _cache.set(key, { data: weather, at: Date.now() });
     return weather;
