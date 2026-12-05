@@ -1,9 +1,12 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import FaqSection from '@/components/faq/FaqSection';
+import { FAQJsonLd } from '@/components/seo/JsonLd';
+import { OfficialSeasonNote } from '@/components/fish/OfficialSeasonNote';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
 import { FISH_SPECIES } from '@/lib/fish-species';
 import { fishBaseUrl } from '@/lib/fish/fish-sources';
+import { iceParagraphFromSections, splitIceParagraph } from '@/lib/fish/ice-paragraph';
+import { linkedText } from '@/components/fish/linked-text';
 import {
   FISH_AUTHOR,
   FISH_FAQ,
@@ -19,53 +22,61 @@ import {
   FISH_SECTIONS,
   FISH_SOURCES,
   FISH_SOURCES_HEADING,
-  FISH_TEXT_LINKS,
 } from '@/lib/seo/fish-page';
 
-function linkedText(text: string): ReactNode {
-  type Marker = (typeof FISH_TEXT_LINKS)[number];
-  const hits: { start: number; end: number; link: Marker }[] = [];
-  for (const link of FISH_TEXT_LINKS) {
-    let from = 0;
-    while (from < text.length) {
-      const start = text.indexOf(link.text, from);
-      if (start < 0) break;
-      const end = start + link.text.length;
-      const overlaps = hits.some((h) => start < h.end && end > h.start);
-      if (!overlaps) hits.push({ start, end, link });
-      from = end;
-    }
+export { linkedText };
+
+const FOLD_SUMMARIES: Record<string, string> = {
+  'kakuyu-rybu': '15 видов: сейчас голец, треска, навага; лососи — с июня по октябрь. Сроки по месяцам — в списке ниже.',
+  'gde-lovit': 'Реки Быстрая (на машине, ≈160 км), Жупанова, Колпакова, Опала (вертолётом); море — из Авачинской бухты.',
+  'koryushka-podledka': 'С декабря по апрель — подлёдный лов. Корюшка вне участков — без путёвки, по суточной норме и правилам снастей.',
+  'otpustil': 'Чаще всего на Камчатке рыбачат по принципу «поймал — отпустил».',
+  'gid': 'Новичкам региональный портал советует обратиться к профессиональному гиду.',
+  'snasti': 'Набор зависит от вида рыбы и от того, ловите вы в реке, в море или из-подо льда.',
+  'kak-dobratsya': 'Быстрая — на машине, дальние реки — вертолётом, море — катером из Авачинской бухты.',
+};
+
+function SectionBlock({
+  id,
+  heading,
+  paragraphs,
+  fold,
+  extra,
+}: (typeof FISH_SECTIONS)[number] & { fold?: { summary: string }; extra?: ReactNode }) {
+  const body = (
+    <>
+      {paragraphs.map((p) => (
+        <p key={p.slice(0, 48)} className="text-[var(--text-secondary)] leading-relaxed max-w-2xl">
+          {linkedText(p)}
+        </p>
+      ))}
+      {extra}
+    </>
+  );
+
+  if (fold) {
+    return (
+      <section id={id} className="mt-4">
+        <details className="fish-fold">
+          <summary>
+            <h2 style={{ fontFamily: 'var(--font-playfair)' }}>{heading}</h2>
+            <span className="fish-sum">{fold.summary}</span>
+            <span className="fish-tg" aria-hidden="true" />
+          </summary>
+          <div className="fish-body">{body}</div>
+        </details>
+      </section>
+    );
   }
-  hits.sort((a, b) => a.start - b.start);
-  if (hits.length === 0) return text;
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  hits.forEach((h, i) => {
-    if (h.start > cursor) parts.push(text.slice(cursor, h.start));
-    const label = text.slice(h.start, h.end);
-    if (h.link.external) {
-      parts.push(
-        <a
-          key={`${h.link.href}-${i}`}
-          href={h.link.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline hover:text-[var(--accent)]"
-        >
-          {label}
-        </a>,
-      );
-    } else {
-      parts.push(
-        <Link key={`${h.link.href}-${i}`} href={h.link.href} className="underline hover:text-[var(--accent)]">
-          {label}
-        </Link>,
-      );
-    }
-    cursor = h.end;
-  });
-  if (cursor < text.length) parts.push(text.slice(cursor));
-  return parts;
+
+  return (
+    <section id={id} className="space-y-3">
+      <h2 className="ds-h2" style={{ fontFamily: 'var(--font-playfair)' }}>
+        {heading}
+      </h2>
+      {body}
+    </section>
+  );
 }
 
 export function FishIndexIntro() {
@@ -84,9 +95,12 @@ export function FishIndexIntro() {
       <p className="text-[var(--text-primary)] max-w-2xl leading-relaxed" data-lead-answer>
         {linkedText(FISH_LEAD)}
       </p>
-      <p className="text-[var(--text-primary)] max-w-2xl leading-relaxed mt-3" data-king-salmon-answer>
-        {linkedText(FISH_KING_SALMON_ANSWER)}
-      </p>
+      <details className="fish-mini mt-2 max-w-2xl">
+        <summary>Чавыча — королевский лосось (king salmon)</summary>
+        <p className="text-[var(--text-primary)] leading-relaxed mt-1" data-king-salmon-answer>
+          {linkedText(FISH_KING_SALMON_ANSWER)}
+        </p>
+      </details>
       {reviewed && (
         <p className="text-xs text-[var(--text-muted)] mt-3" data-record-modified="">
           {FISH_AUTHOR} · факты проверены{' '}
@@ -97,47 +111,67 @@ export function FishIndexIntro() {
   );
 }
 
-function SectionBlock({ id, heading, paragraphs }: (typeof FISH_SECTIONS)[number]) {
-  return (
-    <section id={id} className="space-y-3">
-      <h2 className="ds-h2" style={{ fontFamily: 'var(--font-playfair)' }}>
-        {heading}
-      </h2>
-      {paragraphs.map((p) => (
-        <p key={p.slice(0, 48)} className="text-[var(--text-secondary)] leading-relaxed max-w-2xl">
-          {linkedText(p)}
-        </p>
-      ))}
-    </section>
-  );
-}
-
 export function FishIndexFirstSection() {
   const first = FISH_SECTIONS[0];
   if (!first) return null;
-  return <SectionBlock {...first} />;
+  return (
+    <SectionBlock
+      {...first}
+      fold={{ summary: FOLD_SUMMARIES[first.id] ?? '' }}
+      extra={<OfficialSeasonNote />}
+    />
+  );
 }
 
 /**
  * Остальные разделы, FAQ и «Читайте также». Сетка видов и справка о сроках
  * остаются прямыми детьми витрины, чтобы сохранить ширину и поля страницы.
+ * Путёвка вынесена выше туров и здесь не повторяется.
  */
 export default function FishIndexAbout() {
-  const rest = FISH_SECTIONS.slice(1);
-  return (
-    <div className="space-y-10 mt-10" data-fish-about>
-      {rest.map((section) => (
-        <SectionBlock key={section.id} {...section} />
-      ))}
+  const iceRaw = iceParagraphFromSections();
+  const ice = iceRaw ? splitIceParagraph(iceRaw) : null;
+  const rest = FISH_SECTIONS.filter((s) => s.id !== 'kakuyu-rybu' && s.id !== 'putevka');
 
-      <FaqSection
-        items={FISH_FAQ}
-        heading={
-          <h2 className="ds-h2 mb-3" style={{ fontFamily: 'var(--font-playfair)' }}>
-            {FISH_FAQ_HEADING}
-          </h2>
+  return (
+    <div className="space-y-6 mt-10" data-fish-about>
+      {rest.map((section) => {
+        let paragraphs = section.paragraphs as readonly string[];
+        if (section.id === 'koryushka-podledka' && ice) {
+          paragraphs = [
+            ...section.paragraphs.filter((p) => p !== iceRaw),
+            ice.rest,
+          ];
         }
-      />
+        return (
+          <SectionBlock
+            key={section.id}
+            {...section}
+            paragraphs={paragraphs}
+            fold={{ summary: FOLD_SUMMARIES[section.id] ?? '' }}
+          />
+        );
+      })}
+
+      <section id="faq" className="mt-4" aria-labelledby="h-faq" data-testid="faq-section">
+        <h2 id="h-faq" className="ds-h2 mb-3" style={{ fontFamily: 'var(--font-playfair)' }}>
+          {FISH_FAQ_HEADING}
+        </h2>
+        <div className="fish-faq-stack">
+          {FISH_FAQ.map((item) => (
+            <details key={item.question} className="fish-fold">
+              <summary>
+                <h3>{item.question}</h3>
+                <span className="fish-tg" aria-hidden="true" />
+              </summary>
+              <div className="fish-body">
+                <p>{item.answer}</p>
+              </div>
+            </details>
+          ))}
+        </div>
+        <FAQJsonLd questions={FISH_FAQ.map(({ question, answer }) => ({ question, answer }))} />
+      </section>
 
       <section className="space-y-3" aria-labelledby="fish-related">
         <h2 id="fish-related" className="ds-h2" style={{ fontFamily: 'var(--font-playfair)' }}>
@@ -146,15 +180,13 @@ export default function FishIndexAbout() {
         <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
           {FISH_RELATED_INTRO}
         </p>
-        <ul className="flex flex-col gap-2 text-sm">
+        <div className="fish-links2">
           {FISH_RELATED_LINKS.map((l) => (
-            <li key={l.href}>
-              <Link href={l.href} className="underline hover:text-[var(--accent)]">
-                {l.label}
-              </Link>
-            </li>
+            <Link key={l.href} href={l.href}>
+              {l.label}
+            </Link>
           ))}
-        </ul>
+        </div>
       </section>
     </div>
   );
@@ -163,30 +195,36 @@ export default function FishIndexAbout() {
 export function FishIndexSources() {
   return (
     <section className="mt-12 text-sm text-[var(--text-secondary)]" aria-labelledby="fish-sources" data-fish-sources="">
-      <h2 id="fish-sources" className="ds-h3 mb-2">
-        {FISH_SOURCES_HEADING}
-      </h2>
-      <ol className="flex flex-col gap-2">
-        {FISH_SOURCES.map((s, i) => (
-          <li key={s.href}>
-            {i + 1}.{' '}
-            <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--accent)]">
-              {s.label}
-            </a>
-          </li>
-        ))}
-      </ol>
-      <p className="mt-4 mb-2">Латинские названия видов — по карточкам FishBase:</p>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1">
-        {FISH_SPECIES.map((f) => {
-          const url = fishBaseUrl(f.nameLatin);
-          return url ? (
-            <li key={f.id}>
-              <a href={url} className="underline hover:text-[var(--accent)]" rel="noopener noreferrer" target="_blank">{f.name} — <i>{f.nameLatin}</i></a>
-            </li>
-          ) : null;
-        })}
-      </ul>
+      <details className="fish-fold">
+        <summary>
+          <h2 id="fish-sources" style={{ fontSize: 16 }}>{FISH_SOURCES_HEADING}</h2>
+          <span className="fish-sum">{FISH_SOURCES.length} источников и латинские названия видов по FishBase</span>
+          <span className="fish-tg" aria-hidden="true" />
+        </summary>
+        <div className="fish-body">
+          <ol className="flex flex-col gap-2" style={{ paddingLeft: 20 }}>
+            {FISH_SOURCES.map((s, i) => (
+              <li key={s.href}>
+                {i + 1}.{' '}
+                <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--accent)]">
+                  {s.label}
+                </a>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-4 mb-2">Латинские названия видов — по карточкам FishBase:</p>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1">
+            {FISH_SPECIES.map((f) => {
+              const url = fishBaseUrl(f.nameLatin);
+              return url ? (
+                <li key={f.id}>
+                  <a href={url} className="underline hover:text-[var(--accent)]" rel="noopener noreferrer" target="_blank">{f.name} — <i>{f.nameLatin}</i></a>
+                </li>
+              ) : null;
+            })}
+          </ul>
+        </div>
+      </details>
     </section>
   );
 }
