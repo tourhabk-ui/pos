@@ -163,7 +163,9 @@ describe('первый экран страницы компании — ренд
     expect(hero.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Форма зовёт его тем же словом, что первый экран.
     expect(screen.getByRole('heading', { level: 2, name: 'Написать гиду' })).toBeTruthy();
-    expect(leadFormProps).toHaveBeenLastCalledWith(expect.objectContaining({ recipientDat: 'гиду' }));
+    expect(leadFormProps).toHaveBeenLastCalledWith(expect.objectContaining({ recipientDat: 'гиду', partnerSlug: 'gid-test', partnerName: 'Гид Тестовый' }));
+    // Кнопка героя ведёт к секции формы.
+    expect(document.getElementById('lead-form')?.contains(screen.getByRole('heading', { level: 2, name: 'Написать гиду' }))).toBe(true);
   });
 
   it('оплата через Ведар включена — «напрямую» не обещается; у оператора — «оператор»', async () => {
