@@ -45,6 +45,16 @@ export default function TourDatesCompact({
   const suf = variant === 'm' ? '' : '-d';
   const first = data.dates[0];
 
+  const toBooking = () => {
+    const el = document.getElementById('booking');
+    if (el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30);
+  };
+  const choose = (date: string) => {
+    shared?.pick(date);
+    if (detailsRef.current) detailsRef.current.open = false;
+    toBooking();
+  };
+
   // «Изменить» — у карточки выбранной даты и у строки даты в форме: открывает
   // календарь в видимом экземпляре блока (на телефоне — карточка решения, на
   // десктопе — правая колонка) и показывает его, если он вне экрана.
@@ -66,16 +76,6 @@ export default function TourDatesCompact({
       if (!visible) block.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
   }, [editNonce, variant]);
-
-  const toBooking = () => {
-    const el = document.getElementById('booking');
-    if (el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30);
-  };
-  const choose = (date: string) => {
-    shared?.pick(date);
-    if (detailsRef.current) detailsRef.current.open = false;
-    toBooking();
-  };
 
   return (
     <div
