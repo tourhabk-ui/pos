@@ -907,6 +907,38 @@ button.fx-solid-on-photo:hover {
   }
 }
 
+/* Фото сцены на телефоне (v4 C): кадр лежит под героем и в нижней четверти
+   растворяется в фон сцены (mask-image: прозрачное открывает --wx-bg). Текст
+   героя на нём — всегда светлый, даже на дневной сцене со светлым фоном:
+   зона текста в WebP затемнена заранее. Сплошная плашка предупреждения и SOS
+   на фото не зависят от этих переменных. Кадр не принимает касаний. */
+@media (max-width: 767px) {
+  .wx-scene > .wx-scene-photo {
+    position: absolute;
+    inset: 0 0 auto 0;
+    z-index: 0;
+    display: block;
+    height: 300px;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 82%, transparent 100%);
+  }
+  .wx-scene-photo img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center top;
+  }
+  .wx-hero-on-photo {
+    --wx-fg: #f7fbff;
+    --wx-fg-2: #d9e9f8;
+    --wx-fg-3: #bdd6ee;
+    --wx-icon: #9fd8f2;
+    color: var(--wx-fg);
+  }
+}
+
 /* Шапка 50 px на телефоне — только там, где страница передала compact (Header.tsx):
    сейчас /weather. Кнопки 44 px остаются: 3 + 44 + 3. Inline-отступы шапки
    перекрываются !important; на ≥768 px правила нет. */
