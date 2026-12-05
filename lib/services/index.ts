@@ -21,8 +21,12 @@ export {
 export { tourService } from './tours/tour.service';
 export { searchService } from './search.service';
 
-// Booking / Availability
-export { bookingService, availabilityService } from './tours/booking.service';
+// Booking / Availability — bookingService и availabilityService сняты 05.12
+// (пункт 0.3 плана броней, docs/BOOKING_SYSTEM_PLAN.md). Их не звал никто:
+// bookingService умел писать любой статус брони мимо возврата мест (#1816) и
+// ленты CRM, availabilityService отвечал пустыми заглушками. Бронь тура
+// заводит lib/bookings/reserve.ts, статус меняют lib/bookings/booking.service.ts
+// и lib/bookings/owner-status.ts.
 
 // Partner (operators)
 export { partnerService } from './operators/partner.service';
