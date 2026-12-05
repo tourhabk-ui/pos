@@ -24,10 +24,11 @@ import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
  * использования (search_kamchatka — платный веб-поиск, search_taaft — внешний
  * каталог с трекингом).
  */
-// get_flight_board (29.10) — табло Елизово только в чате Кузьмича: внешнему
-// агенту инструмент не открыт, пока у него нет английского и китайского слоя
-// и подсказок хосту (TOOL_ANNOTATIONS), — без них описание было бы половиной.
-export const EXCLUDED_TOOLS = new Set(['search_kamchatka', 'search_taaft', 'get_flight_board']);
+// get_flight_board (29.10) был здесь же — табло Елизово только в чате Кузьмича,
+// пока у него не было английского слоя и подсказок хосту. С 05.12 есть то и
+// другое (слово владельца: «Сначала открыть табло, потом публиковать»), и
+// инструмент открыт наружу.
+export const EXCLUDED_TOOLS = new Set(['search_kamchatka', 'search_taaft']);
 
 /**
  * Общий договор шести заявок (ревью MCP 08.11): поле `test` — пробный прогон
@@ -340,6 +341,10 @@ export const TOOL_ANNOTATIONS: Record<string, Omit<McpToolAnnotations, 'title'>>
   safety_status:         READ,
   get_weather:           { ...READ, openWorldHint: true },
   get_volcano_status:    READ,
+  // Табло Елизово (05.12): в момент вызова читает pkc.aero и сводку METAR
+  // (NOAA) — наружу идёт, поэтому openWorldHint. Ничего не пишет; повтор
+  // ничего не добавляет (снимок держится до 3 минут).
+  get_flight_board:      { ...READ, openWorldHint: true },
   search_accommodations: READ,
   search_transfers:      READ,
   search_car_rental:     READ,
@@ -453,6 +458,11 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
     title: 'Volcano status',
     lead: 'Use when the user asks about Kamchatka volcano activity: KVERT aviation code and KB GS RAS seismicity. No name — all elevated. One place or route: get_guardian_context.',
     rules: 'KVERT is the ash code, KB GS RAS the seismicity summary. With a name: that volcano on both scales.',
+  },
+  get_flight_board: {
+    title: 'Airport flight board',
+    lead: 'Use when the user asks whether a flight at Yelizovo airport (Petropavlovsk-Kamchatsky, PKC, Kamchatka) is delayed or cancelled: a snapshot of the airport board from pkc.aero.',
+    rules: 'No flight number: only delayed and cancelled flights; with a number (SU 1731, HZ-5685): that flight. Per flight the board gives scheduled time, status, expected time and delay length; all times are Kamchatka time (UTC+12). The reply states when the snapshot was taken; a snapshot is held up to 3 minutes. The board gives no reason for a delay: never invent one. A flight missing from the board is not proof of cancellation (departed flights are hidden). An empty or unreadable board (pkc.aero may not update) is reported as no data with the snapshot time, never as no delays; do not invent flights. The reply also carries the latest airport METAR (NOAA), not for flight planning. The airline has the final word on times.',
   },
   search_accommodations: {
     title: 'Stays',
@@ -611,6 +621,9 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     volcano: { lead: 'Volcano name; empty — all volcanoes elevated on either scale.', example: 'Ключевской' },
   },
   safety_status: {},
+  get_flight_board: {
+    flight: { lead: 'Flight number as the person said it, any spelling (SU 1731, su1731, HZ-5685); empty — all delayed and cancelled flights.', example: 'SU 1731' },
+  },
   search_accommodations: {
     zone: { lead: 'Area: town, valley or resort, as the person said it.', example: 'Паратунка' },
     type: { lead: 'Stay type: hotel, hostel, guesthouse, glamping, apartment, cottage.', example: 'hotel' },

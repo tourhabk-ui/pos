@@ -50,6 +50,20 @@ describe('site-audit: только чтение', () => {
     expect(WF).toMatch(/--additional-trace-categories=[^\s"]*disabled-by-default-v8\.cpu_profiler/);
   });
 
+  it('шапку таблицы Lighthouse печатает скрипт — своей шапки со столбцами в workflow нет', () => {
+    // Прогон 23 (05.12): в таблицу добавлен столбец «LCP на раннере». Пока
+    // шапка жила в workflow, а строки — в скрипте, любая такая правка могла
+    // развести их по числу столбцов. Теперь столбцы записаны один раз, в
+    // скрипте, а сходятся ли шапка и строки — судит вызовом
+    // tests/unit/site-audit-lighthouse.test.ts.
+    const lhStep = WF.slice(WF.indexOf('name: Lighthouse'), WF.indexOf('name: Сводка'));
+    expect(lhStep).toMatch(/python3 scripts\/site-audit\.py lighthouse-header\s*\n\s*\} >> \/tmp\/site-audit\.md/);
+    expect(lhStep).not.toMatch(/echo\s+['"]\|/);
+    // Шапка печатается до первой строки таблицы.
+    expect(lhStep.indexOf('lighthouse-header')).toBeGreaterThan(-1);
+    expect(lhStep.indexOf('lighthouse-header')).toBeLessThan(lhStep.indexOf('lighthouse-runs "$url"'));
+  });
+
   it('Lighthouse — три прогона на страницу, в таблицу идёт медиана, а не случайный', () => {
     // Прогоны 13–15 (14.10): главная без правок — производительность 67, 80
     // и 62, TBT 780, 240 и 1 060 мс. Одиночный прогон сравнивал шум с шумом.

@@ -76,7 +76,7 @@ import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } f
 import { locationTypeLabel } from '@/lib/places/location-types';
 import BottomNav from '@/components/shared/BottomNav';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
-import { KUZMICH_MAX_URL } from '@/components/shared/KuzmichActions';
+import { KUZMICH_MAX_URL, KUZMICH_TELEGRAM_URL } from '@/components/shared/KuzmichActions';
 import { groupRangeShort } from '@/lib/tours/group-size';
 import { offerShownPrice } from '@/lib/routes/route-tour-price';
 
@@ -1779,12 +1779,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                 </div>
               )}
 
-              {/* Мессенджеры — спросить Кузьмича */}
+              {/* Мессенджеры — спросить Кузьмича. До 05.12 Telegram открывался с параметром
+                  запуска вида route_<id>, который не разбирал ни один бот; теперь обе ссылки — общие, со стартом lead. */}
               <div className="space-y-2">
                 <p className="text-xs text-[var(--text-muted)] text-center">Или напишите AI-консьержу</p>
                 <div className="flex gap-2">
                   <a
-                    href={`https://t.me/kuzmichai_bot?start=route_${route.id}`}
+                    href={KUZMICH_TELEGRAM_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90"
