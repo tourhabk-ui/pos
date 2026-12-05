@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BOOKING_COUNTS_SQL, COMPANIES_SQL, GUEST_SAME_PHONE_SQL, MIGRATION_DATE_SOURCES, MIGRATIONS_WITH_PAST_DATES,
+  BOOKING_COUNTS_SQL, COMPANIES_SQL, DATE_EDITS_NOT_OF_VEDAR_ESTIMATES, GUEST_SAME_PHONE_SQL, MIGRATION_DATE_SOURCES, MIGRATIONS_WITH_PAST_DATES,
   RESPONSE_ROWS_SQL, SUMMER_DATES_SQL,
   autoConfirmOf, buildSeasonReadinessText, channelOf, isSeasonReadinessWindow, migrationParams, readSeasonReadiness,
   seasonReadinessCounts, seasonReadinessWeek, summerWindow, type CompanyRow, type SeasonReadiness,
@@ -256,7 +256,7 @@ describe('текст владельцу', () => {
     expect(text).toContain('<b>Готовность к лету 2027</b> — перепись на 07.12');
     expect(text).toContain('Компаний с турами на витрине: 3. Лето — 01.06–30.09.2027');
     expect(text).toContain('Сейчас: 2 из 3.');
-    expect(text).toContain('Летние даты: открыла компания словами в чате — 4 (туров 1); кто открыл или правил, не записано — 3 (туров 1).');
+    expect(text).toContain('Летние даты: открыла компания в чате — 4 (туров 1); кто открыл или правил, не записано — 3 (туров 1).');
     expect(text).toContain('Летние даты: открыл Ведар по описанию тура, в цель не идут — 30 (туров 10).');
     expect(text).toContain('Летних дат нет.');
     expect(text).toContain('«В любой день сезона»: можно начать летом — 1, без записанного сезона — 2.');
@@ -271,7 +271,8 @@ describe('текст владельцу', () => {
     expect(text).toContain('Цель: есть.');
     expect(text).toContain('Цель: нет.');
     // Откуда даты без записи, текст не гадает: называет двери с журналом и без.
-    expect(text).toContain('Кабинет на сайте и кнопки дат в чате такой записи не ведут');
+    expect(text).toContain('Кто открыл дату, записывают чат компании (фраза с датами и кнопки «Обновить места»), MAX владельца и миграции.');
+    expect(text).toContain('Кабинет на сайте, «Календарь» в чате и кнопка «Даты» у тура гида такой записи не ведут');
     expect(text).toContain('Если других дат от компании и тура «в любой день сезона» у неё нет, цель — «не знаем», а не «нет».');
     expect(text).not.toContain('обычно');
     expect(text).toContain('Пробные брони (имя начинается с «ТЕСТ») в счёт не вошли: 3.');
@@ -402,6 +403,28 @@ describe('реестр миграций с датами', () => {
     expect([...summer].filter((f) => past.has(f))).toEqual([]);
     expect([...summer, ...past].filter((f) => !inserting.includes(f))).toEqual([]);
     for (const [file, why] of Object.entries(MIGRATIONS_WITH_PAST_DATES)) expect(why.length, file).toBeGreaterThan(10);
+  });
+
+  it('каждая миграция, правящая даты после первой оценки Ведара, названа: правка Ведара или не его оценок', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const num = (f: string) => Number(/^(\d+)_/.exec(f)?.[1] ?? NaN);
+    const first = Math.min(...MIGRATION_DATE_SOURCES.filter((m) => m.origin === 'vedar_estimate').map((m) => num(m.file)));
+    const sources = new Set(MIGRATION_DATE_SOURCES.map((m) => m.file));
+    const editsByVedar = MIGRATION_DATE_SOURCES.flatMap((m) => Object.entries(m.vedarEdits ?? {}));
+    const notOfEstimates = Object.entries(DATE_EDITS_NOT_OF_VEDAR_ESTIMATES);
+    const editing = readdirSync('migrations')
+      .filter((f) => f.endsWith('.sql') && num(f) >= first && !sources.has(f))
+      .filter((f) => /\b(UPDATE\s+(public\.)?tour_availability|DELETE\s+FROM\s+(public\.)?tour_availability)\b/i
+        .test(readFileSync(`migrations/${f}`, 'utf-8')));
+    const named = new Set([...editsByVedar, ...notOfEstimates].map(([f]) => f));
+    expect(editing.filter((f) => !named.has(f))).toEqual([]);
+    // Названное существует и правит даты; одна миграция — в одном списке; причина — словами.
+    expect([...named].filter((f) => !editing.includes(f))).toEqual([]);
+    expect(editsByVedar.map(([f]) => f).filter((f) => f in DATE_EDITS_NOT_OF_VEDAR_ESTIMATES)).toEqual([]);
+    for (const [file, why] of [...editsByVedar, ...notOfEstimates]) expect(why.length, file).toBeGreaterThan(10);
+    // Правка Ведара бывает только у его оценки: даты со слов компании правка не снимает.
+    expect(MIGRATION_DATE_SOURCES.filter((m) => m.vedarEdits && m.origin !== 'vedar_estimate').map((m) => m.file)).toEqual([]);
+    expect(first).toBe(1106);
   });
 
   it('у миграций «с прошлыми датами» названные в файле даты — до лета 2027', async () => {

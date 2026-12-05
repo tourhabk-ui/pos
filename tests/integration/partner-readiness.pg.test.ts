@@ -667,8 +667,8 @@ withPg('готовность партнёра: факты из базы', () => 
     const S = { a: sid(1), b: sid(2), c: sid(3), d: sid(4), e: sid(5) };
     const tour: Record<string, number> = {};
     const PHONE = '+7 900 111-22-33';
-    const MIG = { fish: '1106_fishingkam_profile_tours_by_partner_site.sql' };
-    const APPLIED = { fish: '2026-09-30 10:00:00' };
+    const MIG = { fish: '1106_fishingkam_profile_tours_by_partner_site.sql', fishSlots: '1376_fishingkam_slots_14.sql' };
+    const APPLIED = { fish: '2026-09-30 10:00:00', fishSlots: '2026-11-03 10:00:00' };
 
     const addPartner = async (n: number, name: string, o: { user?: boolean; max?: number; telegram?: number; userTelegram?: number } = {}) => {
       if (o.user !== false) {
@@ -693,12 +693,23 @@ withPg('готовность партнёра: факты из базы', () => 
       );
       tour[key] = Number(rows[0].id);
     };
-    /** Время правки строки — как у вставленной миграцией: равно созданию. */
-    const addDate = (key: string, date: string, o: { createdAt?: string; cancelled?: boolean; deleted?: boolean } = {}) => pool.query(
+    /** Время правки строки — как у вставленной миграцией: равно созданию, если не названо своё. */
+    const addDate = (key: string, date: string, o: { createdAt?: string; updatedAt?: string; cancelled?: boolean; deleted?: boolean } = {}) => pool.query(
       `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots, is_cancelled, created_at, updated_at, deleted_at)
-       VALUES ($1, $2, 8, 0, $3, COALESCE($4::timestamp, NOW()), COALESCE($4::timestamp, NOW()), CASE WHEN $5::boolean THEN NOW() END)`,
-      [tour[key], date, o.cancelled === true, o.createdAt ?? null, o.deleted === true],
+       VALUES ($1, $2, 8, 0, $3, COALESCE($4::timestamp, NOW()), COALESCE($6::timestamp, $4::timestamp, NOW()), CASE WHEN $5::boolean THEN NOW() END)`,
+      [tour[key], date, o.cancelled === true, o.createdAt ?? null, o.deleted === true, o.updatedAt ?? null],
     );
+    /**
+     * Параметры запроса дат, где у 1106 свои туры и правки сцены, а у прочих
+     * миграций реестра — настоящие. Раскладка та же, что у `migrationParams`:
+     * это сверяется в тесте окна.
+     */
+    const paramsWithFish = async (fish: unknown[]) => {
+      const { MIGRATION_DATE_SOURCES } = await import('@/lib/bookings/season-readiness-census');
+      return MIGRATION_DATE_SOURCES.flatMap((m) => m.file === MIG.fish
+        ? fish
+        : [m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? [], Object.keys(m.vedarEdits ?? {})]);
+    };
     const chatProposal = (partner: string, key: string, perDate: Array<{ date: string; result: string }>, status = 'done') => pool.query(
       `INSERT INTO operator_chat_date_proposals (partner_id, channel, chat_id, tour_id, dates, seats, status, outcome, expires_at, used_at)
        VALUES ($1, 'max', 1, $2, $3::date[], 8, $4::varchar, $5::jsonb, NOW() + interval '1 day', CASE WHEN $4::varchar IN ('done', 'refused') THEN NOW() END)`,
@@ -770,9 +781,10 @@ withPg('готовность партнёра: факты из базы', () => 
       await addSeasonTour('e1', S.e, { published: false });
 
       // 1338 и 1420 не трогаются: их даты в схеме вставил настоящий прогон
-      // миграций со своей отметкой. Границы окна судятся на 1106 — компании
-      // этой миграции в схеме нет.
+      // миграций со своей отметкой. Границы окна судятся на 1106 и правке
+      // Ведара 1376 — компании этих миграций в схеме нет.
       await setApplied(MIG.fish, APPLIED.fish);
+      await setApplied(MIG.fishSlots, APPLIED.fishSlots);
 
       // А: 01.07 — чат; 02.07 — MAX администратора; 03.07 — в чате отказ;
       // 04.07 — записи нет; 05.07 — отменена; 05.10 — вне лета; 06.07 — в
@@ -890,7 +902,7 @@ withPg('готовность партнёра: факты из базы', () => 
     });
 
     it('порядок источников: чат компании главнее MAX администратора, оба главнее миграции', async () => {
-      const { SUMMER_DATES_SQL, MIGRATION_DATE_SOURCES } = await import('@/lib/bookings/season-readiness-census');
+      const { SUMMER_DATES_SQL } = await import('@/lib/bookings/season-readiness-census');
       await addSeasonTour('h1', S.d);
       // 10.08 — чат и MAX; 11.08 — MAX и окно миграции; 12.08 — чат и окно миграции.
       await addDate('h1', '2027-08-10');
@@ -898,9 +910,7 @@ withPg('готовность партнёра: факты из базы', () => 
       await addDate('h1', '2027-08-12', { createdAt: '2026-09-30 09:58:00' });
       await chatProposal(S.d, 'h1', [{ date: '2027-08-10', result: 'opened' }, { date: '2027-08-12', result: 'opened' }]);
       await adminAction('h1', [{ date: '2027-08-10', result: 'opened' }, { date: '2027-08-11', result: 'opened' }]);
-      const params = MIGRATION_DATE_SOURCES.flatMap((m) => m.file === MIG.fish
-        ? [m.file, [], S.d, [tour.h1]]
-        : [m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? []]);
+      const params = await paramsWithFish([MIG.fish, [], S.d, [tour.h1], []]);
       try {
         const { rows } = await pool.query<{ partner_id: string; origin: string; dates: number }>(SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...params]);
         const by = (origin: string) => rows.find((x) => x.partner_id === S.d && x.origin === origin)?.dates ?? 0;
@@ -917,9 +927,11 @@ withPg('готовность партнёра: факты из базы', () => 
       // Схема тестов собрана прогоном миграций тем же путём, что на деплое:
       // строки дат и отметка `_migrations` записаны самим прогоном. Одну дату
       // гида правим запросом кабинета: дата, названная компанией, остаётся
-      // её и после правки (правка снимает только оценку Ведара).
+      // её и после правки (правка снимает только оценку Ведара). Создание
+      // сдвинуто на две минуты назад, внутри окна 1338: схема могла быть
+      // собрана меньше минуты назад, и правка без сдвига правкой не считалась бы.
       await pool.query(
-        `UPDATE tour_availability ta SET available_slots = ta.available_slots + 1
+        `UPDATE tour_availability ta SET available_slots = ta.available_slots + 1, created_at = ta.created_at - interval '2 minutes'
            FROM operator_tours t
           WHERE t.id = ta.operator_tour_id AND t.slug = 'zaporozhets-tolbachik-4-dnya'
             AND ta.date = (SELECT MIN(x.date) FROM tour_availability x WHERE x.operator_tour_id = t.id
@@ -953,7 +965,7 @@ withPg('готовность партнёра: факты из базы', () => 
     });
 
     it('окно применения миграции: за 10 минут до отметки — её дата, раньше и позже — «не знаю»; номер тура — только у названной компании', async () => {
-      const { SUMMER_DATES_SQL, MIGRATION_DATE_SOURCES } = await import('@/lib/bookings/season-readiness-census');
+      const { SUMMER_DATES_SQL, MIGRATION_DATE_SOURCES, PARAMS_PER_MIGRATION, migrationParams } = await import('@/lib/bookings/season-readiness-census');
       await addSeasonTour('f1', S.b);
       await addDate('f1', '2027-09-01', { createdAt: '2026-09-30 09:59:00' });
       await addDate('f1', '2027-09-03', { createdAt: '2026-09-30 09:51:00' }); // за 9 минут — в окне
@@ -967,24 +979,38 @@ withPg('готовность партнёра: факты из базы', () => 
          ON CONFLICT (operator_tour_id, date) DO UPDATE SET available_slots = EXCLUDED.available_slots`,
         [tour.f1],
       );
+      // Правлена самим Ведаром — миграцией 1376 из `vedarEdits` у 1106: в её
+      // окне (за 2 минуты) дата остаётся оценкой Ведара; после отметки и за
+      // 15 минут до неё — правка неизвестно чья.
+      await addDate('f1', '2027-09-06', { createdAt: '2026-09-30 09:59:00', updatedAt: '2026-11-03 09:58:00' });
+      await addDate('f1', '2027-09-07', { createdAt: '2026-09-30 09:59:00', updatedAt: '2026-11-03 10:05:00' });
+      await addDate('f1', '2027-09-08', { createdAt: '2026-09-30 09:59:00', updatedAt: '2026-11-03 09:45:00' });
       await addDate('a1', '2027-09-02', { createdAt: '2026-09-30 09:59:00' });
       // Миграции 1106 названы тур Б-b1 по адресу и туры Б-f1 и А-a1 по номеру,
       // компания — только Б.
       const slugB1 = (await pool.query<{ slug: string }>(`SELECT slug FROM operator_tours WHERE id = $1`, [tour.b1])).rows[0].slug;
-      const params = MIGRATION_DATE_SOURCES.flatMap((m) => m.file === MIG.fish
-        ? [m.file, [slugB1], S.b, [tour.f1, tour.a1]]
-        : [m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? []]);
+      const fish = MIGRATION_DATE_SOURCES.find((m) => m.file === MIG.fish)!;
+      // Раскладка сцены — та же, что у переписи: с настоящими турами 1106 она равна `migrationParams`.
+      expect(await paramsWithFish([fish.file, fish.tourSlugs, fish.tourIds?.partnerId ?? '', fish.tourIds?.ids ?? [],
+        Object.keys(fish.vedarEdits ?? {})])).toEqual(migrationParams());
+      expect(Object.keys(fish.vedarEdits ?? {})).toEqual([MIG.fishSlots]);
+      const params = await paramsWithFish([MIG.fish, [slugB1], S.b, [tour.f1, tour.a1], [MIG.fishSlots]]);
+      const dates = async (p: unknown[]) => (await pool.query<{ partner_id: string; origin: string; dates: number }>(
+        SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...p])).rows;
       try {
-        const { rows } = await pool.query<{ partner_id: string; origin: string; dates: number }>(SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...params]);
+        const rows = await dates(params);
         const by = (id: string, origin: string) => rows.find((x) => x.partner_id === id && x.origin === origin)?.dates ?? 0;
-        expect(by(S.b, 'vedar_estimate')).toBe(3); // 01.08 (за 5 минут), 01.09 и 03.09 по номеру
-        expect(by(S.b, 'unknown')).toBe(4);        // 02.08 (за 20 минут), 04.09 (за 11), 03.08 (после отметки), 05.09 (правлена)
+        expect(by(S.b, 'vedar_estimate')).toBe(4); // 01.08 (за 5 минут), 01.09, 03.09 и 06.09 (правка Ведара) по номеру
+        expect(by(S.b, 'unknown')).toBe(6);        // 02.08 (за 20 минут), 04.09 (за 11), 03.08 (после отметки), 05.09, 07.09 и 08.09 (правлены)
         expect(by(S.a, 'vedar_estimate')).toBe(0);
         expect(by(S.a, 'unknown')).toBe(5);        // четыре прежних и 02.09: тур А назван номером, но компания не та
         // Окно — только у названной миграции: под чужим именем те же туры даты не получают.
-        const renamed = params.map((p, i) => (i % 4 === 0 && p === MIG.fish ? 'no_such_migration.sql' : p));
-        const other = (await pool.query<{ partner_id: string; origin: string; dates: number }>(SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...renamed])).rows;
-        expect(other.find((x) => x.partner_id === S.b && x.origin === 'vedar_estimate')?.dates ?? 0).toBe(0);
+        const renamed = params.map((p, i) => (i % PARAMS_PER_MIGRATION === 0 && p === MIG.fish ? 'no_such_migration.sql' : p));
+        expect((await dates(renamed)).find((x) => x.partner_id === S.b && x.origin === 'vedar_estimate')?.dates ?? 0).toBe(0);
+        // Правка Ведара — только названной миграцией: без неё 06.09 — правка неизвестно чья.
+        const noEdits = (await dates(await paramsWithFish([MIG.fish, [slugB1], S.b, [tour.f1, tour.a1], []])))
+          .filter((x) => x.partner_id === S.b).map((x) => [x.origin, x.dates]);
+        expect(Object.fromEntries(noEdits)).toMatchObject({ vedar_estimate: 3, unknown: 7 });
       } finally {
         await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1 OR (operator_tour_id = $2 AND date = '2027-09-02')`, [tour.f1, tour.a1]);
         await pool.query(`DELETE FROM operator_tours WHERE id = $1`, [tour.f1]);

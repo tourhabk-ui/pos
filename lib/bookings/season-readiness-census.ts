@@ -123,6 +123,12 @@ export interface MigrationDateSource {
   /** Туры, которые миграция называла номером, — только у этой компании. */
   tourIds?: { partnerId: string; ids: readonly number[] };
   why: string;
+  /**
+   * Только у оценки Ведара: его же миграции, которые потом правили эти даты
+   * (имя файла → что правили). Правка в окне их применения — правка Ведара,
+   * а не компании: дата остаётся его оценкой.
+   */
+  vedarEdits?: Readonly<Record<string, string>>;
 }
 
 export const MIGRATION_DATE_SOURCES: readonly MigrationDateSource[] = [
@@ -162,8 +168,26 @@ export const MIGRATION_DATE_SOURCES: readonly MigrationDateSource[] = [
     tourSlugs: ['zimnyaya-rybalka-noyabr-yanvar', 'zimnyaya-rybalka-yanvar-mart', 'zimnyaya-rybalka-fevral-aprel'],
     tourIds: { partnerId: '0aaa4f05-b479-418b-9d54-2b909783dfd7', ids: [4, 5, 6, 9, 11] },
     why: 'Ведар открыл каждый день сезона с местами по вместимости; сезоны карточек по шапке миграции поставила сессия Ведара 29.09, дат с местами компания не называла',
+    vedarEdits: {
+      '1376_fishingkam_slots_14.sql': 'Ведар поднял места на будущих датах до 14 по слову владельца 03.11 (группа до 14, 1375); сами даты компания не называла',
+    },
   },
 ];
+
+/**
+ * Миграции после первой оценки Ведара (1106), которые правят строки
+ * `tour_availability`, но дат-оценок Ведара в лете не трогают. Правка
+ * оценки Ведара его же миграцией — в `vedarEdits` её источника. Новая
+ * миграция, правящая даты, пишется в одно из двух мест; сторож —
+ * tests/unit/season-readiness-census.test.ts.
+ */
+export const DATE_EDITS_NOT_OF_VEDAR_ESTIMATES: Readonly<Record<string, string>> = {
+  '1183_tour_season_windows.sql': 'закрывала даты 2026 года двух туров вне сезона; летние даты 2027 не трогала',
+  '1342_guide_answers_2026_10_29.sql': 'меняла места на датах гида из 1338 — это его слова, правка их не снимает',
+  '1410_zaporozhets_group_unlimited.sql': 'меняла места на датах гида из 1338 — это его слова, правка их не снимает',
+  '1421_laguna_expedition_winter_closed.sql': 'закрывала зимние даты Лагуны 01.12.2026–30.04.2027; закрытая дата в перепись не входит, летние не трогала',
+  '1435_availability_closed_by.sql': 'ставила отметку «закрыл Ведар» только закрытым датам — в перепись они не входят',
+};
 
 /**
  * Миграции, вставлявшие даты, которые в лето 2027 и позже не попадают. Перепись
@@ -182,16 +206,22 @@ const MIGRATION_ROW_WINDOW = `interval '10 minutes'`;
 
 /**
  * Дата, открытая Ведаром по оценке, остаётся его оценкой, только пока строку
- * никто не правил: время правки не позже создания больше чем на минуту, то же
- * правило, что у миграции 1421 (триггер trigger_tour_availability_timestamp
- * ставит его при каждой правке; неизвестное время — тоже правка). Кабинет на
- * сайте и кнопки дат в чате правят строку без журнала, и правка может быть
- * подтверждением компании, поэтому такая дата — «не записано», а не «Ведар».
- * Бронь тоже двигает время правки: дата с бронью идёт в «не записано» — это
- * неточно, но не ложно. Даты миграции со слов компании правка не меняет:
- * компания их назвала.
+ * не правил никто, кроме самого Ведара: время правки не позже создания больше
+ * чем на минуту (правило миграции 1421: триггер trigger_tour_availability_timestamp
+ * ставит его при каждой правке; неизвестное время — тоже правка) или попадает
+ * в окно применения его же миграции из `vedarEdits`. Кабинет на сайте,
+ * «Календарь» в чате и кнопка «Даты» у тура гида правят строку без журнала, и
+ * правка может быть подтверждением компании, поэтому такая дата — «не
+ * записано», а не «Ведар». Бронь тоже двигает время правки: дата с бронью идёт
+ * в «не записано» — это неточно, но не ложно. Даты миграции со слов компании
+ * правка не меняет: компания их назвала.
  */
-const NOT_EDITED_SINCE_CREATED = `ta.updated_at IS NOT NULL AND ta.updated_at <= ta.created_at + interval '1 minute'`;
+function vedarRowNotEditedSql(edits: string): string {
+  return `(ta.updated_at IS NOT NULL AND ta.updated_at <= ta.created_at + interval '1 minute'
+                   OR EXISTS (SELECT 1 FROM _migrations e
+                               WHERE e.name = ANY(${edits}::text[])
+                                 AND ta.updated_at BETWEEN e.applied_at - ${MIGRATION_ROW_WINDOW} AND e.applied_at))`;
+}
 
 /** Исходы даты в итоге открытия (чат и MAX администратора), при которых дата названа открытой. */
 const OPEN_RESULTS_SQL = `('opened', 'reopened', 'updated', 'already_open')`;
@@ -203,27 +233,32 @@ function journalHasDate(outcome: string): string {
            WHERE r->>'date' = to_char(ta.date, 'YYYY-MM-DD') AND r->>'result' IN ${OPEN_RESULTS_SQL})`;
 }
 
-/** Параметров на миграцию реестра: файл, адреса туров, компания, номера туров. */
-const PARAMS_PER_MIGRATION = 4;
+/** Параметров на миграцию реестра: файл, адреса туров, компания, номера туров, правки Ведара. */
+export const PARAMS_PER_MIGRATION = 5;
 
-/** Ветви CASE для миграций реестра: $3–$6 — первая, $7–$10 — вторая и т. д. */
+/** Ветви CASE для миграций реестра: $3–$7 — первая, $8–$12 — вторая и т. д. */
 function migrationBranches(): string {
   return MIGRATION_DATE_SOURCES.map((m, i) => {
     const at = (k: number) => `$${3 + i * PARAMS_PER_MIGRATION + k}`;
-    const [file, slugs, partner, ids] = [at(0), at(1), at(2), at(3)];
+    const [file, slugs, partner, ids, edits] = [at(0), at(1), at(2), at(3), at(4)];
+    // У слов компании правка ничего не меняет, но параметр назван и здесь:
+    // параметр, на который запрос не ссылается, PostgreSQL не типизирует.
+    const editRule = m.origin === 'vedar_estimate' ? vedarRowNotEditedSql(edits) : `cardinality(${edits}::text[]) >= 0`;
     return `WHEN (t.slug = ANY(${slugs}::text[])
                   OR (t.operator_id::text = ${partner}::text AND t.id = ANY(${ids}::bigint[])))
               AND EXISTS (
               SELECT 1 FROM _migrations m
                WHERE m.name = ${file}::text
-                 AND ta.created_at BETWEEN m.applied_at - ${MIGRATION_ROW_WINDOW} AND m.applied_at)${m.origin === 'vedar_estimate' ? `
-              AND ${NOT_EDITED_SINCE_CREATED}` : ''}
+                 AND ta.created_at BETWEEN m.applied_at - ${MIGRATION_ROW_WINDOW} AND m.applied_at)
+              AND ${editRule}
             THEN '${m.origin}'`;
   }).join('\n        ');
 }
 
 export function migrationParams(): Array<string | readonly string[] | readonly number[]> {
-  return MIGRATION_DATE_SOURCES.flatMap((m) => [m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? []]);
+  return MIGRATION_DATE_SOURCES.flatMap((m) => [
+    m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? [], Object.keys(m.vedarEdits ?? {}),
+  ]);
 }
 
 // ── Запросы ─────────────────────────────────────────────────────────
@@ -391,8 +426,8 @@ export interface CompanyReadiness {
   /**
    * Почему цель «не знаем»: даты не прочитались, или даты есть, но кто их
    * открыл или правил, не записано (дверь без журнала: кабинет на сайте,
-   * кнопки дат в чате) — такие даты могут быть и от компании, поэтому «нет»
-   * сказать нельзя. null — цель известна.
+   * «Календарь» в чате, кнопка «Даты» у тура гида) — такие даты могут быть и
+   * от компании, поэтому «нет» сказать нельзя. null — цель известна.
    */
   goal_unknown: GoalUnknown | null;
 }
@@ -572,7 +607,7 @@ const ddmm = (iso: string): string => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 const ddmmyyyy = (iso: string): string => `${ddmm(iso)}.${iso.slice(0, 4)}`;
 
 const ORIGIN_WORDS: Record<DateOrigin, string> = {
-  operator_chat: 'открыла компания словами в чате',
+  operator_chat: 'открыла компания в чате',
   admin_words: 'открыл владелец в MAX с её слов',
   migration_words: 'записаны миграцией с её слов',
   vedar_estimate: 'открыл Ведар по описанию тура, в цель не идут',
@@ -662,8 +697,9 @@ export function buildSeasonReadinessText(r: SeasonReadiness, limit = WATCHDOG_ME
   if (r.test_bookings !== null && r.test_bookings > 0) tail.push(`Пробные брони (имя начинается с «ТЕСТ») в счёт не вошли: ${r.test_bookings}.`);
   if (r.failures.length > 0) tail.push(`Не прочитано: ${r.failures.join(', ')}. Это отказ замера, а не ноль.`);
   tail.push('Первый ответ — по ленте CRM: ответ мимо ленты сюда не попадает, лента пишется не всеми дверями.');
-  tail.push('Кто открыл дату, записывают даты словами в чате компании, MAX владельца и миграции. Кабинет на сайте и кнопки дат '
-    + 'в чате такой записи не ведут: их даты и даты Ведара, которые потом правили, — «кто открыл или правил, не записано». '
+  tail.push('Кто открыл дату, записывают чат компании (фраза с датами и кнопки «Обновить места»), MAX владельца и миграции. '
+    + 'Кабинет на сайте, «Календарь» в чате и кнопка «Даты» у тура гида такой записи не ведут: их даты и даты Ведара, '
+    + 'которые потом правили, — «кто открыл или правил, не записано». '
     + 'Если других дат от компании и тура «в любой день сезона» у неё нет, цель — «не знаем», а не «нет».');
   const footer = tail.join('\n');
 
