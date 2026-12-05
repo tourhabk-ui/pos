@@ -138,6 +138,8 @@
   text-decoration: none;
   border: 1px solid #fff;
 }
+.flights-board .btn-short { display: none; }
+.flights-board .photo-credit { display: none; }
 .flights-board .cache {
   flex-basis: 100%;
   font-size: 12px;
@@ -574,4 +576,171 @@
   .flights-board .info p { max-width: 70ch; }
   .flights-board .tel { flex: none; }
   .flights-board .about { padding: 20px 24px; }
+}
+
+/* Десктоп (≥640): обёртка шапки не меняет вид. Кнопка в ряду со временем,
+   короткая подпись автора на фото скрыта — полный .credit внизу на месте. */
+@media (min-width: 640px) {
+  .flights-board .hero-copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "kicker kicker"
+      "title title"
+      "lead lead"
+      "meta btn"
+      "cache cache";
+    column-gap: 12px;
+    align-items: center;
+  }
+  .flights-board .onphoto,
+  .flights-board .onphoto-text,
+  .flights-board .snap { display: contents; }
+  .flights-board .kicker { grid-area: kicker; }
+  .flights-board h1 { grid-area: title; }
+  .flights-board .lead { grid-area: lead; }
+  .flights-board .snap .meta { grid-area: meta; margin-top: 12px; }
+  .flights-board .onphoto .btn { grid-area: btn; margin-top: 12px; justify-self: end; }
+  .flights-board .cache { grid-area: cache; }
+}
+@media (min-width: 900px) {
+  .flights-board .hero-copy { column-gap: 16px; }
+  .flights-board .snap .meta,
+  .flights-board .onphoto .btn { margin-top: 18px; }
+}
+
+/* Компактная шапка только на телефоне (<640). Десктоп не трогаем.
+   Макет Эскиза v2: фото 16/9, H1 на фото, «Обновить» 32 px / зона 44 px. */
+@media (max-width: 639px) {
+  .flights-board .hero-copy { display: contents; }
+  .flights-board .hero {
+    background: #F5F5F5;
+    color: #1A1A1A;
+    overflow: hidden;
+  }
+  .flights-board .bgph,
+  .flights-board .hero::after {
+    inset: auto;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+  .flights-board .bgph {
+    background-size: cover;
+    background-position: center 20%;
+    background-repeat: no-repeat;
+  }
+  .flights-board .hero::after {
+    background: linear-gradient(
+      180deg,
+      rgba(0,0,0,0) 0%,
+      rgba(0,0,0,0) 22%,
+      rgba(0,0,0,0.62) 52%,
+      rgba(0,0,0,0.86) 78%,
+      rgba(0,0,0,0.90) 100%
+    );
+  }
+  .flights-board .hero .in {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    max-width: 100%;
+  }
+  .flights-board .onphoto {
+    position: relative;
+    z-index: 2;
+    box-sizing: border-box;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    min-height: 0;
+    padding: 12px 16px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .flights-board .kicker {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.3;
+    color: #fff;
+  }
+  .flights-board h1 {
+    margin: 2px 0 0;
+    font-size: 24px;
+    line-height: 1.15;
+    font-weight: 800;
+    color: #fff;
+    max-width: calc(100% - 116px);
+  }
+  .flights-board .photo-credit {
+    display: block;
+    margin: 6px 0 0;
+    font-size: 11px;
+    line-height: 1.3;
+    color: #fff;
+    max-width: none;
+  }
+  .flights-board .photo-credit a {
+    color: #fff;
+    text-decoration: none;
+    border-bottom: 1px solid #fff;
+    padding-bottom: 1px;
+  }
+  .flights-board .onphoto .btn {
+    position: absolute;
+    right: 16px;
+    bottom: 30px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    gap: 6px;
+    background: #fff;
+    color: #003580;
+    border: 1px solid #fff;
+    z-index: 3;
+  }
+  .flights-board .onphoto .btn svg { width: 14px; height: 14px; }
+  .flights-board .onphoto .btn::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    right: -6px;
+    top: 50%;
+    height: 44px;
+    margin-top: -22px;
+  }
+  .flights-board .btn-full { display: none; }
+  .flights-board .btn-short { display: inline; }
+  .flights-board .snap { display: block; margin: 10px 16px 0; gap: 0; order: 1; }
+  .flights-board .lead { order: 2; }
+  .flights-board .snap .meta {
+    color: #3D3D3D;
+    font-size: 13px;
+    line-height: 1.35;
+    flex: none;
+    margin: 0;
+  }
+  .flights-board .snap .meta time { font-weight: 700; color: #1A1A1A; }
+  .flights-board .cache {
+    color: #5F5F5F;
+    font-size: 12px;
+    margin: 2px 0 0;
+    flex-basis: auto;
+  }
+  .flights-board .lead {
+    color: #1A1A1A;
+    font-size: 14px;
+    line-height: 1.4;
+    margin: 8px 16px 10px;
+    max-width: none;
+  }
+  .flights-board .body { padding-top: 4px; }
 }
