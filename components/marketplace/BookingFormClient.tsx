@@ -31,6 +31,12 @@ interface BookingFormProps {
   priceUnit?: string | null;
   /** Длительность — нужна для «за человека в день». */
   duration?: { multi_day_count: number | null; duration_hours: number | null };
+  /**
+   * Предел заявки тура. НЕ передаётся со страницы тура (04.12: размер группы в
+   * браузер не идёт): тогда счётчик — общий для всех туров потолок
+   * `BOOKING_FORM_MAX_PARTICIPANTS`, а настоящий предел тура судит сервер при
+   * отправке. Остальные места (модалка оплаты) передают его как прежде.
+   */
   maxParticipants?: number;
   /**
    * Группа тура не ограничена (1342): потолок одной заявки остаётся, а под
@@ -124,11 +130,14 @@ interface AskedState { message: string; page: string | null; maxLink: string | n
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants = 10, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false }: BookingFormProps) {
+export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false }: BookingFormProps) {
   const router = useRouter();
   // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
   // без предела — потолок одной заявки (lib/tours/group-size, #3487).
-  const formCeiling = bookingRequestCeiling(maxParticipants, groupSizeUnlimited) ?? BOOKING_FORM_MAX_PARTICIPANTS;
+  const tourFree = maxParticipants === undefined;
+  const formCeiling = tourFree
+    ? BOOKING_FORM_MAX_PARTICIPANTS
+    : bookingRequestCeiling(maxParticipants, groupSizeUnlimited) ?? BOOKING_FORM_MAX_PARTICIPANTS;
   const [plainBooking, setPlainBooking] = useState(!askSeatsFirst || Boolean(initialDate || initialGuests));
   const [seatsOpen, setSeatsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -477,7 +486,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
   // Подсказка о большой группе связана со счётчиком: скринридер читает её при
   // фокусе на нём, а не только при чтении страницы подряд. Отказ по полю
   // добавляет свой id, а не заменяет подсказку.
-  const participantsHintId = groupSizeUnlimited && maxOpts > 0 ? 'booking-participants-more' : null;
+  const participantsHintId = (groupSizeUnlimited || tourFree) && maxOpts > 0 ? 'booking-participants-more' : null;
   const participantsDescribedBy = [participantsHintId, invalid('participants_count') ? 'booking-error' : null]
     .filter((id): id is string => id !== null).join(' ') || undefined;
 
@@ -595,7 +604,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants =
         </select>
         {participantsHintId && (
           <p id={participantsHintId} className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-            Группа не ограничена. Больше {maxOpts} человек — напишите в пожеланиях, оператор соберёт группу.
+            {tourFree
+              ? 'Нужно больше мест, чем в списке, — напишите об этом в пожеланиях, оператор ответит.'
+              : `Группа не ограничена. Больше ${maxOpts} человек — напишите в пожеланиях, оператор соберёт группу.`}
           </p>
         )}
       </div>

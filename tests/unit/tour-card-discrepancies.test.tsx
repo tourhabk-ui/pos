@@ -3,8 +3,8 @@
  * не словами оператора. Сторож судит рендером и вызовом: что видит человек.
  *
  *  - форма заявки резала группу до 12, хотя тур принимает 14 («Летняя рыбалка
- *    на кижуча»: в шапке «до 14», заявку на 13 и 14 человек не отправить);
- *  - шапка писала «до 14», а условия того же тура — «5–14 чел.»;
+ *    на кижуча»: в шапке «до 14», заявку на 13 и 14 человек не отправить) —
+ *    с 04.12 карточка группу не называет, а форма с явным пределом его держит;
  *  - «озеро Микижа» в программе новогоднего тура давало календарь клёва и
  *    строку «в описании тура названы микижа»;
  *  - пустой блок «О туре» — один заголовок без слов;
@@ -42,11 +42,6 @@ const TOUR = {
   operator_id: 'p-6', operator_contacts: null,
 };
 
-function stripGroupValue(container: HTMLElement): string | null {
-  const label = within(container).getAllByText('Группа').find((el) => el.nextElementSibling);
-  return label?.nextElementSibling?.textContent ?? null;
-}
-
 /** Числа в выпадающем списке «Количество участников». */
 function participantOptions(container: HTMLElement): number[] {
   const select = container.querySelector('#booking-participants') as HTMLSelectElement | null;
@@ -56,17 +51,27 @@ function participantOptions(container: HTMLElement): number[] {
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
 describe('форма заявки принимает группу, которую обещает карточка', () => {
-  it('тур с пределом 14: в форме 1–14, подсказки «напишите в пожеланиях» нет', () => {
-    const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
+  // С 04.12 страница тура не отдаёт форме предел тура (размер группы в браузер
+  // не идёт): счётчик общий для всех туров. Предел, переданный явно (модалка
+  // оплаты на /calendar и /routes/[id]), форма по-прежнему уважает.
+  it('форма с явным пределом 14: в счётчике 1–14, подсказки «напишите в пожеланиях» нет', () => {
+    const { container } = render(<BookingFormClient tourId={6} basePrice={28000} maxParticipants={14} tourTitle="Тур" />);
     expect(participantOptions(container)).toEqual(range(14));
     expect(container.textContent).not.toContain('напишите в пожеланиях');
     cleanup();
   });
 
-  it('тур без предела группы: одна заявка — до 12, остальное — в пожеланиях', () => {
-    const { container } = render(<TourDetailClient tour={{ ...TOUR, max_participants: 30, group_size_unlimited: true }} reviews={[]} />);
+  it('явный предел без ограничения группы: одна заявка — до 12, остальное — в пожеланиях', () => {
+    const { container } = render(<BookingFormClient tourId={6} basePrice={28000} maxParticipants={30} groupSizeUnlimited tourTitle="Тур" />);
     expect(participantOptions(container)).toEqual(range(12));
     expect(container.textContent).toContain('Больше 12 человек — напишите в пожеланиях');
+    cleanup();
+  });
+
+  it('карточка тура: предел тура форме не передан — общий счётчик 1–12 и подсказка без числа', () => {
+    const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
+    expect(participantOptions(container)).toEqual(range(12));
+    expect(container.textContent).toContain('Нужно больше мест, чем в списке');
     cleanup();
   });
 
@@ -77,20 +82,14 @@ describe('форма заявки принимает группу, котору�
   });
 });
 
-describe('размер группы — одна подпись в шапке и в условиях', () => {
-  it('минимум 5, предел 14: «5–14» и там, и там', () => {
-    const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
-    expect(stripGroupValue(container)).toBe('5–14');
-    expect(container.textContent).toContain('Группа: 5–14 чел.');
-    cleanup();
-  });
-
-  it('минимум в одного — не минимум: «до 14» и там, и там', () => {
-    const { container } = render(<TourDetailClient tour={{ ...TOUR, min_participants: 1 }} reviews={[]} />);
-    expect(stripGroupValue(container)).toBe('до 14');
-    expect(container.textContent).toContain('Группа: до 14 чел.');
-    expect(container.textContent).not.toContain('1–14');
-    cleanup();
+describe('размер группы на карточке тура', () => {
+  it('нет ни полосы «Группа», ни строки «Группа: …» — с минимумом, без него и с пределом', () => {
+    for (const extra of [{}, { min_participants: 1 }, { max_participants: 30, group_size_unlimited: true }]) {
+      const { container } = render(<TourDetailClient tour={{ ...TOUR, ...extra }} reviews={[]} />);
+      expect(within(container).queryByText('Группа')).toBeNull();
+      expect(container.textContent).not.toMatch(/Группа:|до 14 чел|5–14|не ограничена/);
+      cleanup();
+    }
   });
 });
 
