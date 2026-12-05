@@ -387,6 +387,25 @@
 .flights-board .c-air { order: 5; flex: 1 1 0; min-width: 0; font-size: 14px; color: var(--fb-ink2); }
 .flights-board .c-air::before { content: "· "; color: var(--fb-muted); }
 .flights-board .c-note { order: 6; flex-basis: 100%; font-size: 13px; color: var(--fb-ink2); padding-top: 2px; }
+/* Выход и стойки по раскрытию вылета (05.12): плоская кнопка 44 px, без стекла и теней. */
+.flights-board .gate { margin-top: 4px; }
+.flights-board .gate-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--fb-line2);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--fb-navy);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.flights-board .gate-btn:focus-visible { outline: 2px solid var(--fb-navy); outline-offset: 2px; }
+.flights-board .gate-out { margin-top: 6px; font-size: 14px; color: var(--fb-ink); }
+.flights-board .gate-out[hidden] { display: none; }
+.flights-board .gate-out b { font-weight: 800; }
+.flights-board .gate-at { font-size: 12px; color: var(--fb-muted); white-space: nowrap; }
 .flights-board .bd {
   display: inline-block;
   padding: 3px 10px;
