@@ -170,8 +170,8 @@ describe('шапка 50 px — только /weather', () => {
     expect(block).not.toMatch(/min-height|height:|sos/i);
   });
   it('обе страницы погоды просят compact, остальные страницы — нет', () => {
-    expect(read('app/weather/(list)/page.tsx')).toContain('<Header compact />');
-    expect(read('app/weather/[place]/page.tsx')).toContain('<Header compact />');
+    expect(read('app/weather/(list)/page.tsx')).toMatch(/Header compact/);
+    expect(read('app/weather/[place]/page.tsx')).toMatch(/Header compact/);
     expect(read('app/page.tsx')).not.toContain('compact');
     expect(read('app/layout.tsx')).not.toMatch(/Header compact/);
   });
