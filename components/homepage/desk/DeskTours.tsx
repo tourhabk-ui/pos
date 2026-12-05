@@ -48,7 +48,7 @@ function Availability({ p, glass = false }: { p: Plate; glass?: boolean }) {
   const text = availabilityText(p);
   if (glass) {
     return (
-      <span className="fx-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold" style={{ color: 'var(--glass-fg)' }}>
+      <span className="fx-solid-on-photo inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold" style={{ color: 'var(--glass-fg)' }}>
         <Icon size={14} aria-hidden /> {text}
       </span>
     );
@@ -59,8 +59,13 @@ function Availability({ p, glass = false }: { p: Plate; glass?: boolean }) {
 function Featured({ p }: { p: Plate }) {
   const f = plateFacts(p);
   const activity = p.category && p.category !== 'tour' ? activityLabel(p.category) : null;
+  // На ширине 390 px две колонки и фиксированные 400 px резали название
+  // («термальн…») и цену («12 000 ₽ за че»): колонка текста ~150 px,
+  // цена была whitespace-nowrap. Слово владельца 04.12.2026 19:49 PST
+  // через Эскиза: название и цена целиком, раскладка строк ниже не меняется.
+  // До md — фото сверху, высота по содержимому; с md — две колонки как раньше.
   return (
-    <article className="group relative grid h-[400px] grid-cols-2 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl">
+    <article className="group relative grid grid-cols-1 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl md:min-h-[400px] md:grid-cols-2">
       {/* Ссылка на тур — слоем под содержимым, имя оператора — своей ссылкой
           поверх (владелец 13.10): <a> в <a> недопустим. */}
       <Link
@@ -68,7 +73,7 @@ function Featured({ p }: { p: Plate }) {
         aria-label={p.title}
         className="absolute inset-0 z-[1] rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ocean)]"
       />
-      <div className="relative overflow-hidden bg-[var(--bg-hover)]">
+      <div className="relative h-[220px] overflow-hidden bg-[var(--bg-hover)] md:h-auto">
         {p.imageUrl && (
           // Снимок — <img alt>, а не CSS-фон (seomator 20.11): фон робот
           // картинок почти не видит. Подпись — название тура. lazy: десктопный
@@ -86,7 +91,7 @@ function Featured({ p }: { p: Plate }) {
         )}
         <span className="absolute left-3.5 top-3.5"><Availability p={p} glass /></span>
       </div>
-      <div className="relative z-[2] flex min-w-0 flex-col gap-2.5 p-6 pointer-events-none">
+      <div className="relative z-[2] flex min-w-0 flex-col gap-2.5 p-4 pointer-events-none md:p-6">
         {(activity || f.duration || f.operator) && (
           <span className="text-xs uppercase tracking-[0.08em] text-[var(--text-secondary)] line-clamp-1">
             {[activity, f.duration].filter(Boolean).join(' · ')}
@@ -94,7 +99,7 @@ function Featured({ p }: { p: Plate }) {
             {f.operator && <OperatorNameLink name={f.operator} slug={p.operatorSlug} isPublic={p.operatorPublic} className="pointer-events-auto" />}
           </span>
         )}
-        <h3 className="font-playfair text-[26px] font-bold leading-[1.15] text-[var(--text-primary)] line-clamp-3 transition-colors duration-200 group-hover:text-[var(--accent)]">
+        <h3 className="font-playfair text-[22px] font-bold leading-[1.15] text-[var(--text-primary)] break-words transition-colors duration-200 group-hover:text-[var(--accent)] md:text-[26px]">
           {p.title}
         </h3>
         {p.description && <p className="text-sm leading-relaxed text-[var(--text-secondary)] line-clamp-3">{p.description}</p>}
@@ -104,9 +109,9 @@ function Featured({ p }: { p: Plate }) {
             <span className="line-clamp-2">{p.cancellationPolicy}</span>
           </p>
         )}
-        <div className="mt-auto flex items-center justify-between gap-3 pt-2">
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-1 pt-2">
           {f.price
-            ? <span className="whitespace-nowrap text-xl font-bold tabular-nums lining-nums text-[var(--text-primary)]">{f.price}</span>
+            ? <span className="min-w-0 max-w-full text-xl font-bold leading-snug tabular-nums lining-nums text-[var(--text-primary)] [overflow-wrap:anywhere]">{f.price}</span>
             : <span className="text-base text-[var(--text-secondary)]">Цена по запросу</span>}
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent)]">
             Подробнее
