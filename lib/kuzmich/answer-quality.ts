@@ -736,7 +736,8 @@ export function asksAboutShownTour(question: string, history: string): boolean {
 }
 
 function asksPrice(question: string): boolean {
-  return /сколько\s+стоит|цен[аыуеой]|стоимост/.test(norm(question));
+  // Слово целиком: «сценарий», «оценка» — не цена (Bugbot #4154).
+  return /сколько\s+стоит|(?:^|[^а-яa-z])(?:цен[аыуеой]?|стоимост[ьиюяе]*)(?![а-яa-z])/.test(norm(question));
 }
 
 export function composeCommercial(input: ComposeInput): CommercialAnswer | null {

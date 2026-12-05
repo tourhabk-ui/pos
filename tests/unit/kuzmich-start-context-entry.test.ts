@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
 import {
-  BOOK_TOUR_PREFIX, ENTRY_FAILED_TEXT, ENTRY_WRITES_PER_MINUTE, PARTNER_TOURS_SHOWN,
+  BOOK_TOUR_PREFIX, ENTRY_FAILED_TEXT, ENTRY_LIMITED_TEXT, ENTRY_WRITES_PER_MINUTE, PARTNER_TOURS_SHOWN, entryAfterRemember,
   bookTourIdOf, droppedRequestLine, dropOpenMaxRequests, entryMaxHtml, entryTelegramHtml,
   rememberEntry, resetEntryLimits, startContextEntry, type StartContextEntry,
 } from '@/lib/kuzmich/start-context-entry';
@@ -273,7 +273,7 @@ describe('вопросы после приветствия', () => {
       expect(a?.visible).not.toContain('Зимняя рыбалка');
     });
 
-  it.each(['Что входит в тур?', 'Сколько длится тур?', 'Расскажи про этот тур', 'А этот тур сейчас идёт?'])(
+  it.each(['Что входит в тур?', 'Сколько длится тур?', 'Расскажи про этот тур', 'А этот тур сейчас идёт?', 'Какой сценарий у тура?', 'Какая оценка у тура?'])(
     '«%s» — отвечает модель (она видит тур в истории), а не новый список', async (q) => {
       expect(await answer(q)).toBeNull();
     });
@@ -304,6 +304,7 @@ describe('вопросы после приветствия', () => {
     expect(isBookingTrigger('Можно забронировать?')).toBe(true);
     expect(isBookingTrigger('Как оформить заявку?')).toBe(true);
     expect(isBookingTrigger('Хочу забронировать')).toBe(true);
+    expect(isBookingTrigger('Хочу оплатить?')).toBe(true);
   });
 });
 
@@ -344,6 +345,14 @@ describe('запись в историю', () => {
     const save = vi.fn(async () => true);
     expect(await rememberEntry({ channel: 'max', chatId: 5, mode: 'max', userId: 5, text: 'Т', query: broken as never, save: save as never })).toBe('failed');
     expect(save).not.toHaveBeenCalled();
+  });
+});
+
+describe('сверх предела записи — отказ вместо приветствия', () => {
+  it('limited: короткий текст без кнопок; остальные исходы записи — приветствие как есть', async () => {
+    const e = await startContextEntry({ kind: 'tour', tourId: 88 }, 'max', { resolveTour: one() as never });
+    expect(entryAfterRemember(e, 'limited')).toEqual({ outcome: 'tour', text: ENTRY_LIMITED_TEXT, buttons: [], remember: false });
+    for (const r of ['written', 'duplicate', 'no_user', 'failed', null] as const) expect(entryAfterRemember(e, r)).toBe(e);
   });
 });
 

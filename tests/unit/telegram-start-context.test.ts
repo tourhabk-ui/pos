@@ -227,6 +227,12 @@ describe('Telegram: вход по ссылке тура', () => {
     expect(m.tools).not.toHaveBeenCalled();
   });
 
+  it('вход снимает и черновик заявки этого чата (его ведёт второй вход бота)', async () => {
+    await post('/start tour_88');
+    const deletes = m.pool.mock.calls.filter((c) => String(c[0]).includes('DELETE FROM tg_booking_flow'));
+    expect(deletes.map((c) => c[1])).toContainEqual([TOURIST, 'tourist']);
+  });
+
   it('после /start lead вход с контекстом снимает сценарий лида: следующий вопрос — не лид', async () => {
     await post('/start lead');
     await post('/start tour_88');

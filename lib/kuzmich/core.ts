@@ -1499,7 +1499,7 @@ const BOOKING_TRIGGERS = [
 ];
 
 /** Явное слово заявки: с ним и вопрос («можно забронировать?») — просьба о заявке. */
-const EXPLICIT_BOOKING = /бронир|заброн|бронь|оформ|запиш|записат|заявк|\bbook|reserve/;
+const EXPLICIT_BOOKING = /бронир|заброн|бронь|оформ|запиш|записат|заявк|оплат|\bbook|reserve/;
 
 export function isBookingTrigger(text: string): boolean {
   const t = text.toLowerCase();
@@ -2639,13 +2639,15 @@ export async function beginBookingForTour(
   chatId: number, mode: string, tourId: number,
   pending: Map<number, PendingBooking>, reply: ReplyFn, viaMax: boolean,
 ): Promise<'started' | 'missing' | 'failed'> {
+  // Прежний черновик снимается первым шагом, при любом исходе: иначе при
+  // отказе базы «да» продолжило бы старую заявку с именем и телефоном (Bugbot #4154).
+  await deleteBookingFlow(chatId, mode, pending);
   const picked = await chooseTourForBooking(String(tourId));
   if (picked === 'failed') {
     await reply(chatId, BOOKING_LOOKUP_FAILED);
     return 'failed';
   }
   if (picked.kind !== 'one') {
-    await deleteBookingFlow(chatId, mode, pending);
     await reply(chatId, `Тура с таким номером на витрине нет. Каталог: ${getPublicBaseUrl()}/catalog`);
     return 'missing';
   }

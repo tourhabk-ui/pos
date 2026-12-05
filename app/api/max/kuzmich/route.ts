@@ -45,7 +45,7 @@ import { type PendingBooking, beginBookingForTour, cleanupPending, hasLiveBookin
 import { dropChatRequest } from '@/lib/kuzmich/pending-request';
 import { parseStartContext } from '@/lib/kuzmich/start-context';
 import {
-  BOOK_TOUR_PREFIX, bookTourIdOf, droppedRequestLine, dropOpenMaxRequests, entryFailed, entryMaxHtml,
+  BOOK_TOUR_PREFIX, bookTourIdOf, droppedRequestLine, dropOpenMaxRequests, entryAfterRemember, entryFailed, entryMaxHtml,
   rememberEntry, startContextEntry,
 } from '@/lib/kuzmich/start-context-entry';
 import { admitMessengerVoice, isMessengerRefusal, messengerRestText, MESSENGER_DAY_LIMIT_TEXT } from '@/lib/kuzmich/messenger-chat-guard';
@@ -1322,16 +1322,18 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
       const entryChat = update.chat_id;
       const dropped = await dropOpenMaxRequests(entryChat, pending);
       const binding = await findPartnerByChat('max', entryChat);
-      const entry = binding.outcome === 'unavailable' ? entryFailed() : await startContextEntry(maxStartContext, 'max');
+      const found = binding.outcome === 'unavailable' ? entryFailed() : await startContextEntry(maxStartContext, 'max');
+      // История — до отправки: сверх предела вместо приветствия уходит отказ.
+      const remembered = found.remember && typeof update.user?.user_id === 'number'
+        ? await rememberEntry({ channel: 'max', chatId: entryChat, mode: 'max', userId: update.user.user_id, text: found.text })
+        : found.remember ? 'no_user' as const : null;
+      const entry = entryAfterRemember(found, remembered);
       const body = [dropped.dropped ? droppedRequestLine(dropped.title) : '', entry.text].filter(Boolean).join('\n\n');
       const buttons: MaxButton[][] = entry.buttons.map((b) => (b.kind === 'book'
         ? [{ type: 'callback', text: b.text, payload: `${BOOK_TOUR_PREFIX}${b.tourId}`, intent: 'positive' }]
         : [{ type: 'link', text: b.text, url: b.url }]));
       if (buttons.length) await maxReplyWithButtons(entryChat, entryMaxHtml(body), buttons);
       else await maxReply(entryChat, entryMaxHtml(body));
-      if (entry.remember) {
-        await rememberEntry({ channel: 'max', chatId: entryChat, mode: 'max', userId: update.user.user_id, text: entry.text });
-      }
       return;
     }
 

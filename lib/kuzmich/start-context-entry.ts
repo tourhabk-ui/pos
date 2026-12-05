@@ -254,6 +254,20 @@ export async function rememberEntry(opts: {
   return (await save(opts.chatId, opts.mode, 'assistant', opts.text, opts.userId, null)) ? 'written' : 'failed';
 }
 
+/**
+ * Ответ сверх предела записи. Приветствие о туре без записи в историю
+ * нельзя: «сколько стоит?» ответил бы по прошлому, другому туру (Bugbot #4154).
+ * Поэтому история пишется ДО отправки, и сверх предела уходит этот текст.
+ */
+export const ENTRY_LIMITED_TEXT = 'Слишком много переходов по ссылкам за короткое время. Подождите минуту и откройте ссылку снова.';
+
+/** Что отправить после попытки записи: сверх предела — короткий отказ, без кнопок. */
+export function entryAfterRemember(entry: StartContextEntry, remembered: RememberOutcome | null): StartContextEntry {
+  return remembered === 'limited'
+    ? { outcome: entry.outcome, text: ENTRY_LIMITED_TEXT, buttons: [], remember: false }
+    : entry;
+}
+
 /** Строка о снятой заявке — в начало ответа, если что-то снято. */
 export function droppedRequestLine(title: string | null): string {
   return title

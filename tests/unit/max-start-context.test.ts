@@ -145,6 +145,15 @@ describe('MAX: вход по ссылке тура', () => {
     expect(m.history[0].content.startsWith('Вы открыли чат по ссылке тура.')).toBe(true);
   });
 
+  it('сверх предела записи — вместо приветствия отказ, и «сколько стоит?» не отвечает о другом туре', async () => {
+    const tours = [88, 89, 90, 91];
+    m.resolve.mockImplementation(async (id: string) => ({ kind: 'one', tour: { ...TOUR, id: Number(id), title: `Тур ${id}`, slug: `t-${id}` } }));
+    for (const id of tours) await send(started(`tour_${id}`));
+    expect(m.history).toHaveLength(3);
+    expect(replies().at(-1)).toBe('Слишком много переходов по ссылкам за короткое время. Подождите минуту и откройте ссылку снова.');
+    expect(replies().at(-1)).not.toContain('Тур 91');
+  });
+
   it('повторный «Старт» по той же ссылке — второе приветствие, но не вторая строка истории', async () => {
     await send(started('tour_88'));
     await send(started('tour_88'));
@@ -224,7 +233,11 @@ describe('MAX: кнопка «Оформить заявку» под приве�
     expect(m.flow).toBeNull();
   });
 
-  it('база не ответила — «не смог проверить», черновика нет', async () => {
+  it('база не ответила — «не смог проверить», черновика нет (и прежний снят: «да» его не отправит)', async () => {
+    m.flow = {
+      step: 'confirm', started_at: Date.now(), name: 'Иван', phone: '+79140000000', date: '2026-12-20', participants: 2,
+      tour: { id: 5, title: 'Тур Y', base_price: 1000, price_unit: null, multi_day_count: null, operator_name: 'Y', slug: null },
+    };
     m.resolve.mockRejectedValue(new Error('down'));
     await send(press('book_tour:88'));
     expect(replies().at(-1)).toBe('Не смог проверить туры — попробуйте позже.');

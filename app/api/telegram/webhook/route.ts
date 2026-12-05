@@ -76,7 +76,8 @@ import { PARTNER_ROLES } from '@/lib/auth/role-routes';
 import { partnerLinkArgFromText, partnerTokenFromStart, verifyPartnerLinkToken } from '@/lib/partners/channel-link';
 import { PARTNER_EMAIL_BIND_CLOSED, findPartnerByChat } from '@/lib/kuzmich/operator-chat';
 import { parseStartContext } from '@/lib/kuzmich/start-context';
-import { entryFailed, entryTelegramHtml, rememberEntry, startContextEntry } from '@/lib/kuzmich/start-context-entry';
+import { entryAfterRemember, entryFailed, entryTelegramHtml, rememberEntry, startContextEntry } from '@/lib/kuzmich/start-context-entry';
+import { deleteBookingFlow } from '@/lib/kuzmich/core';
 import { bindPartnerChannel, badLinkReplyText, boundMenuExtras, boundMenuRow, channelBoundText } from '@/lib/partners/bind-channel';
 import { bindCodeMissedText, bindCodeRenewUrl, consumeBindCode, normalizeBindCode } from '@/lib/partners/bind-code';
 import { parseRentalCabinetPress, telegramCabinetMarkup, type CabinetButton } from '@/lib/rental/cabinet-bar';
@@ -1201,13 +1202,17 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
       if (startContext) {
         pendingLeadFlow.delete(chatId);
         const tgChat = update.message.chat.id;
+        // Черновик заявки того же чата (его ведёт второй вход бота) — тоже снять.
+        await deleteBookingFlow(tgChat, KUZMICH_TG_MODE, new Map());
         const binding = await findPartnerByChat('telegram', tgChat);
-        const entry = binding.outcome === 'unavailable' ? entryFailed() : await startContextEntry(startContext, 'telegram');
+        const found = binding.outcome === 'unavailable' ? entryFailed() : await startContextEntry(startContext, 'telegram');
+        // История — до отправки: сверх предела вместо приветствия уходит отказ.
+        const remembered = found.remember
+          ? await rememberEntry({ channel: 'telegram', chatId: tgChat, mode: KUZMICH_TG_MODE, userId: fromId > 0 ? fromId : null, text: found.text })
+          : null;
+        const entry = entryAfterRemember(found, remembered);
         const rows = entry.buttons.flatMap((b) => (b.kind === 'link' ? [[{ text: b.text, url: b.url }]] : []));
         await sendKuzmichReply(tgChat, entryTelegramHtml(entry.text, telegramOfferLinks), rows.length ? { inline_keyboard: rows } : undefined);
-        if (entry.remember) {
-          await rememberEntry({ channel: 'telegram', chatId: tgChat, mode: KUZMICH_TG_MODE, userId: fromId > 0 ? fromId : null, text: entry.text });
-        }
         return;
       }
 
