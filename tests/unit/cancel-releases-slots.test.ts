@@ -396,18 +396,21 @@ function statementEnd(body: string, from: number): number {
  * Условия WHERE остатка запроса, соединённые AND вне скобок, — каждое без
  * внешних скобок и приведения типа. WHERE ищется вне скобок и кавычек и
  * кончается на RETURNING; WHERE нет — пустой список. OR или подстановка `${…}`
- * вне скобок — всё WHERE одним условием: `a AND b OR c AND paid_at IS NULL`
- * PostgreSQL читает как `(a AND b) OR (c AND paid_at IS NULL)`, и отдельное
- * `paid_at IS NULL` в нём бронь не защищает; что принесёт подстановка, не видно.
+ * вне скобок — всё WHERE одним условием, и `flatBy` называет причину:
+ * `a AND b OR c AND paid_at IS NULL` PostgreSQL читает как
+ * `(a AND b) OR (c AND paid_at IS NULL)`, и отдельное `paid_at IS NULL` в нём
+ * бронь не защищает; что принесёт подстановка, не видно. Подстановка сразу
+ * после `$` (`$${n}`) — номер параметра, а не текст запроса: WHERE она не сплющивает.
  */
-function whereConjuncts(tail: string): string[] {
+interface Where { conds: string[]; flatBy: 'OR' | '${…}' | null }
+function whereConjuncts(tail: string): Where {
   const out: string[] = [];
   const word = (i: number, w: string) => (i === 0 || !/\w/.test(tail[i - 1] ?? ''))
     && new RegExp(`^${w}\\b`, 'i').test(tail.slice(i, i + w.length + 1));
   let depth = 0;
   let from = -1;
   let start = -1;
-  let flat = false;
+  let flatBy: Where['flatBy'] = null;
   let i = 0;
   for (; i < tail.length; i++) {
     const ch = tail[i];
@@ -415,18 +418,23 @@ function whereConjuncts(tail: string): string[] {
       const close = tail.indexOf(ch, i + 1);
       if (close === -1) break;
       i = close;
+    } else if (ch === '\u0000') {
+      const close = tail.indexOf('\u0000', i + 1);
+      if (close === -1) break;
+      if (depth === 0 && from !== -1 && tail[i - 1] !== '$') flatBy ??= '${…}';
+      i = close;
     } else if (ch === '(') depth++;
     else if (ch === ')') depth--;
     else if (depth === 0 && from === -1) {
       if (word(i, 'WHERE')) { from = i + 5; start = from; i += 4; }
     } else if (depth === 0) {
       if (word(i, 'AND')) { out.push(tail.slice(from, i)); from = i + 3; i += 2; } else if (word(i, 'RETURNING')) break;
-      else if (word(i, 'OR') || ch === '\u0000') flat = true;
+      else if (word(i, 'OR')) flatBy ??= 'OR';
     }
   }
-  if (flat) return [unwrap(tail.slice(start, i))].filter((c) => c !== '');
+  if (flatBy) return { conds: [unwrap(tail.slice(start, i))].filter((c) => c !== ''), flatBy };
   if (from !== -1) out.push(tail.slice(from, i));
-  return out.map(unwrap).filter((c) => c !== '');
+  return { conds: out.map(unwrap).filter((c) => c !== ''), flatBy: null };
 }
 
 function readSet(rest: string, exprs: readonly string[]): { set: SetRead; tail: string } {
@@ -722,15 +730,25 @@ describe('отмена возвращает места — и это держи�
       /^(?:\w+\.)?payment_status\s+IS\s+NULL\s+OR\s+(?:\w+\.)?payment_status\s*(?:<>|!=)\s*'paid'$/i,
     ];
     const OCTO_KEY = new RegExp(`^(?:\\w+\\.)?octo_api_key_id\\s*=\\s*\\$\\d+${CAST}$`, 'i');
+    // Ключ канала где-то в сплющенном WHERE — только чтобы не звать запись
+    // octoChannel устаревшей, пока ключ в запросе есть; защитой так не засчитывается.
+    const OCTO_KEY_ANYWHERE = /\b(?:\w+\.)?octo_api_key_id\s*=\s*\$\d+/i;
     const broken: string[] = [];
     for (const [f, a] of LIVE) {
       if (a.kind !== 'cancels-unpaid') continue;
       let octoUsed = false;
       for (const u of updatesOf(f)) {
         if (!readable(u.set) || !u.set.items.some(mayCancel)) continue;
-        const conds = whereConjuncts(u.tail);
+        const { conds, flatBy } = whereConjuncts(u.tail);
         if (conds.some((c) => UNPAID.some((re) => re.test(c)))) continue;
         if (a.octoChannel && conds.some((c) => OCTO_KEY.test(c))) { octoUsed = true; continue; }
+        if (flatBy) {
+          if (a.octoChannel && conds.some((c) => OCTO_KEY_ANYWHERE.test(c))) octoUsed = true;
+          broken.push(flatBy === 'OR'
+            ? `${f}: ${u.fn} — в WHERE вне скобок стоит OR: PostgreSQL связывает AND раньше OR, и отдельное «не оплачена» защищает только свою ветку. Возьми ветки OR в скобки`
+            : `${f}: ${u.fn} — в WHERE вне скобок стоит подстановка \${…}: что она принесёт, не видно, и «не оплачена» не смог проверить. Держи условия WHERE текстом запроса (номер параметра $\${n} можно)`);
+          continue;
+        }
         broken.push(`${f}: ${u.fn} отменяет без условия «не оплачена» в WHERE (отдельным условием через AND: paid_at IS NULL или payment_status <> 'paid')`);
       }
       if (a.octoChannel !== undefined) {
