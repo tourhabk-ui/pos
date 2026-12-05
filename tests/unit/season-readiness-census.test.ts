@@ -48,7 +48,7 @@ const fixture = (): Fixture => ({
     { partner_id: 'p-b', origin: 'vedar_estimate', dates: '30', tours: '10' },
   ],
   counts: [
-    { partner_id: 'p-a', new_over_24h: 1, new_next_days: 2, paid_without_paid_at: 0, consent_api: 1, test_bookings: 2 },
+    { partner_id: 'p-a', new_over_24h: 1, new_next_days: 2, paid_without_paid_at: 1, consent_api: 1, test_bookings: 2 },
     { partner_id: 'p-b', new_over_24h: 0, new_next_days: 0, paid_without_paid_at: 0, consent_api: 0, test_bookings: 1 },
   ],
   guests: [{ partner_id: 'p-a', bookings: 2 }],
@@ -144,11 +144,11 @@ describe('сборка переписи', () => {
     expect(r.companies.map((c) => c.name)).toEqual(['Альфа', 'Бета', 'Вега <Тур>']);
     const [a, b, v] = r.companies;
     // Альфа: 4 даты открыла сама — цель есть; 3 без записи в цель не идут.
-    expect(a).toMatchObject({ channel: 'max', auto_confirm: 'on', meets_goal: true });
+    expect(a).toMatchObject({ channel: 'max', auto_confirm: 'on', meets_goal: true, goal_unknown: null });
     expect(a.dates).toMatchObject({ operator_chat: { dates: 4, tours: 1 }, unknown: { dates: 3, tours: 1 }, vedar_estimate: { dates: 0, tours: 0 } });
-    expect(a.bookings).toEqual({ new_over_24h: 1, new_next_days: 2, guest_same_phone: 2, paid_without_paid_at: 0, consent_api: 1 });
+    expect(a.bookings).toEqual({ new_over_24h: 1, new_next_days: 2, guest_same_phone: 2, paid_without_paid_at: 1, consent_api: 1 });
     // Бета: 30 дат поставил Ведар — цели нет.
-    expect(b).toMatchObject({ channel: 'telegram_only', auto_confirm: 'not_set', meets_goal: false });
+    expect(b).toMatchObject({ channel: 'telegram_only', auto_confirm: 'not_set', meets_goal: false, goal_unknown: null });
     expect(b.dates?.vedar_estimate).toEqual({ dates: 30, tours: 10 });
     // Вега: дат нет, но тур «в любой день сезона» с летним сезоном — цель есть.
     expect(v).toMatchObject({ channel: 'none', auto_confirm: 'no_account', meets_goal: true, any_day_summer: 1, any_day_no_season: 2 });
@@ -157,10 +157,47 @@ describe('сборка переписи', () => {
     expect(r.test_bookings).toBe(3);
   });
 
+  it('цель по каждому источнику: слова компании — да, оценка Ведара — нет, «кто открыл, не записано» — не знаем', async () => {
+    fx.companies = [
+      company({ partner_id: 'p-1', name: 'Чат' }),
+      company({ partner_id: 'p-2', name: 'Владелец' }),
+      company({ partner_id: 'p-3', name: 'Миграция' }),
+      company({ partner_id: 'p-4', name: 'Оценка' }),
+      company({ partner_id: 'p-5', name: 'Кабинет' }),
+      company({ partner_id: 'p-6', name: 'Оценка и кабинет' }),
+      company({ partner_id: 'p-7', name: 'Пусто' }),
+      company({ partner_id: 'p-8', name: 'Кабинет и любой день', any_day_summer: 1 }),
+    ];
+    fx.dates = [
+      { partner_id: 'p-1', origin: 'operator_chat', dates: 1, tours: 1 },
+      { partner_id: 'p-2', origin: 'admin_words', dates: 1, tours: 1 },
+      { partner_id: 'p-3', origin: 'migration_words', dates: 1, tours: 1 },
+      { partner_id: 'p-4', origin: 'vedar_estimate', dates: 9, tours: 3 },
+      { partner_id: 'p-5', origin: 'unknown', dates: 4, tours: 1 },
+      { partner_id: 'p-6', origin: 'vedar_estimate', dates: 9, tours: 3 },
+      { partner_id: 'p-6', origin: 'unknown', dates: 2, tours: 1 },
+      { partner_id: 'p-8', origin: 'unknown', dates: 2, tours: 1 },
+    ];
+    fx.counts = []; fx.guests = [];
+    const r = await readSeasonReadiness(NOW, db);
+    const goal = Object.fromEntries(r.companies.map((c) => [c.name, [c.meets_goal, c.goal_unknown]]));
+    expect(goal).toEqual({
+      'Чат': [true, null],
+      'Владелец': [true, null],
+      'Миграция': [true, null],
+      'Оценка': [false, null],
+      'Кабинет': [null, 'origin_not_recorded'],
+      'Оценка и кабинет': [null, 'origin_not_recorded'],
+      'Пусто': [false, null],
+      'Кабинет и любой день': [true, null],
+    });
+  });
+
   it('медиана первого ответа — тем же правилом, что во «Входящих»: меньше пяти ответов — «мало данных»', async () => {
     const at = (min: number) => new Date(NOW.getTime() - 86_400_000 + min * 60_000);
     fx.responses = [
-      ...[10, 20, 30, 40, 50].map((m, i) => ({ partner_id: 'p-a', created_at: at(i * 100), responded_at: at(i * 100 + m) })),
+      // Среднее этих пяти — 80, медиана — 30: подмена медианы средним видна.
+      ...[10, 20, 30, 40, 300].map((m, i) => ({ partner_id: 'p-a', created_at: at(i * 100), responded_at: at(i * 100 + m) })),
       { partner_id: 'p-a', created_at: at(900), responded_at: null },
       // Вне окна семи дней: в счёт не идёт.
       { partner_id: 'p-a', created_at: new Date(NOW.getTime() - 8 * 86_400_000), responded_at: new Date(NOW.getTime() - 8 * 86_400_000 + 60_000) },
@@ -183,6 +220,7 @@ describe('сборка переписи', () => {
     expect(r.failures).toEqual(['летние даты']);
     expect(r.companies.map((c) => c.dates)).toEqual([null, null, null]);
     expect(r.companies.map((c) => c.meets_goal)).toEqual([null, null, true]);
+    expect(r.companies.map((c) => c.goal_unknown)).toEqual(['dates_unread', 'dates_unread', null]);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('sqlstate=42P01'), expect.any(String));
   });
 
@@ -218,7 +256,7 @@ describe('текст владельцу', () => {
     expect(text).toContain('<b>Готовность к лету 2027</b> — перепись на 07.12');
     expect(text).toContain('Компаний с турами на витрине: 3. Лето — 01.06–30.09.2027');
     expect(text).toContain('Сейчас: 2 из 3.');
-    expect(text).toContain('Летние даты: открыла компания в чате — 4 (туров 1); кто открыл, не записано, в цель не идут — 3 (туров 1).');
+    expect(text).toContain('Летние даты: открыла компания в чате — 4 (туров 1); кто открыл, не записано — 3 (туров 1).');
     expect(text).toContain('Летние даты: открыл Ведар по описанию тура, в цель не идут — 30 (туров 10).');
     expect(text).toContain('Летних дат нет.');
     expect(text).toContain('«В любой день сезона»: можно начать летом — 1, без записанного сезона — 2.');
@@ -226,10 +264,31 @@ describe('текст владельцу', () => {
     expect(text).toContain(`без ответа дольше ${BOOKING_ANSWER_DEADLINE_HOURS} часов — 1`);
     expect(text).toContain('гостевые с одного телефона на одну дату — 2');
     expect(text).toContain('созданы прямым вызовом API — 1');
+    expect(text).toContain('без ответа на сегодня, завтра и послезавтра — 2');
+    expect(text).toContain('«оплачено» без времени оплаты — 1');
     expect(text).toContain('Брони: тревог нет.');
     expect(text).toContain('мало данных (ответов 0, нужно 5)');
+    expect(text).toContain('Цель: есть.');
+    expect(text).toContain('Цель: нет.');
+    // Откуда даты без записи, текст не гадает: называет двери с журналом и без.
+    expect(text).toContain('Кабинет на сайте такой записи не ведёт');
+    expect(text).not.toContain('обычно');
     expect(text).toContain('Пробные брони (имя начинается с «ТЕСТ») в счёт не вошли: 3.');
     expect(text).not.toContain('Не прочитано:');
+  });
+
+  it('медиана ответа названа минутами и числом ответов', async () => {
+    const at = (min: number) => new Date(NOW.getTime() - 86_400_000 + min * 60_000);
+    fx.responses = [10, 20, 30, 40, 300].map((m, i) => ({ partner_id: 'p-a', created_at: at(i * 100), responded_at: at(i * 100 + m) }));
+    const text = buildSeasonReadinessText(await census());
+    expect(text).toContain('Первый ответ за 7 дней: медиана 30 мин (ответов 5).');
+  });
+
+  it('даты без записи, кто открыл: в шапке и у компании — «не знаем», а не «нет»', async () => {
+    fx.dates = [{ partner_id: 'p-a', origin: 'unknown', dates: 3, tours: 1 }];
+    const text = buildSeasonReadinessText(await census());
+    expect(text).toContain('Сейчас: 1 из 3; не знаем у 1: даты есть, но кто их открыл, не записано.');
+    expect(text).toContain('Цель: не знаем — даты есть, но кто их открыл, не записано.');
   });
 
   it('название компании экранировано: HTML из базы разметкой не становится', async () => {
@@ -242,7 +301,8 @@ describe('текст владельцу', () => {
     fx.broken.add('dates');
     fx.broken.add('responses');
     const text = buildSeasonReadinessText(await census());
-    expect(text).toContain('Сейчас: 1 из 3, у 2 не прочитано.');
+    expect(text).toContain('Сейчас: 1 из 3; не знаем у 2: даты не прочитаны.');
+    expect(text).toContain('Цель: не знаем — даты не прочитаны.');
     expect(text).toContain('Летние даты: не прочитано.');
     expect(text).toContain('Первый ответ за 7 дней: не прочитано.');
     expect(text).toContain('Не прочитано: летние даты, первый ответ. Это отказ замера, а не ноль.');
@@ -266,8 +326,30 @@ describe('текст владельцу', () => {
   it('числа для журнала прогонов — без названий компаний', async () => {
     const r = await census();
     const counts = seasonReadinessCounts(r);
-    expect(counts).toEqual({ companies: 3, meets_goal: 2, channel_max: 1, channel_telegram_only: 1, auto_confirm_on: 1, new_over_24h: 1, failed_measures: 0 });
+    expect(counts).toEqual({
+      companies: 3, meets_goal: 2, goal_origin_not_recorded: 0, channel_max: 1, channel_telegram_only: 1, auto_confirm_on: 1,
+      new_over_24h: 1, failed_measures: 0,
+    });
     expect(JSON.stringify(counts)).not.toMatch(/Альфа|Бета|Вега/);
+  });
+
+  it('число из непрочитанного замера — null, а не ноль', async () => {
+    fx.broken.add('dates');
+    fx.broken.add('counts');
+    const counts = seasonReadinessCounts(await census());
+    expect(counts).toMatchObject({ meets_goal: null, goal_origin_not_recorded: null, new_over_24h: null, failed_measures: 2, companies: 3 });
+  });
+
+  it('блок, который не уместился, обрывает список: короткие после него не подставляются', async () => {
+    fx.companies = Array.from({ length: 60 }, (_, i) => company({
+      partner_id: `p${i}`, name: `Компания ${String(i).padStart(2, '0')}${i === 2 ? ' ' + 'я'.repeat(2500) : ''}`,
+    }));
+    fx.dates = []; fx.counts = []; fx.guests = [];
+    const text = buildSeasonReadinessText(await census(), 3000);
+    expect(text).toContain('<b>Компания 00</b>');
+    expect(text).toContain('<b>Компания 01</b>');
+    expect(text).not.toMatch(/<b>Компания 0[2-9]/);
+    expect(text).toContain('Ещё компаний: 58 — не уместились в сообщение');
   });
 });
 

@@ -176,7 +176,8 @@ describe('отправка раз в неделю', () => {
     const body = await res.json();
     expect(body).toEqual({
       ok: true, delivered: true, week: '2026-12-07', marked: true, failures: [],
-      companies: 2, meets_goal: 2, channel_max: 1, channel_telegram_only: 1, auto_confirm_on: 0, new_over_24h: 1, failed_measures: 0,
+      companies: 2, meets_goal: 2, goal_origin_not_recorded: 0, channel_max: 1, channel_telegram_only: 1, auto_confirm_on: 0,
+      new_over_24h: 1, failed_measures: 0,
     });
 
     expect(tgSend).toHaveBeenCalledTimes(1);
@@ -190,8 +191,8 @@ describe('отправка раз в неделю', () => {
     expect(runs()).toEqual([{
       agent_id: SEASON_READINESS_AGENT_ID, status: 'success', items: 2, error_msg: null,
       metadata: {
-        week: '2026-12-07', delivered: true, companies: 2, meets_goal: 2, channel_max: 1, channel_telegram_only: 1,
-        auto_confirm_on: 0, new_over_24h: 1, failed_measures: 0,
+        week: '2026-12-07', delivered: true, companies: 2, meets_goal: 2, goal_origin_not_recorded: 0, channel_max: 1,
+        channel_telegram_only: 1, auto_confirm_on: 0, new_over_24h: 1, failed_measures: 0,
       },
     }]);
     // Названий компаний нет ни в ответе крона (он печатается в лог Actions), ни в журнале.
@@ -234,7 +235,11 @@ describe('отправка раз в неделю', () => {
     expect(await res.json()).toMatchObject({ ok: true, delivered: true, failures: ['летние даты'] });
     const [, text] = tgSend.mock.calls[0] as [string, string];
     expect(text).toContain('Не прочитано: летние даты. Это отказ замера, а не ноль.');
-    expect(runs()[0]).toMatchObject({ status: 'partial', error_msg: 'не прочитано: летние даты', metadata: { delivered: true, failed_measures: 1 } });
+    // Число из непрочитанного замера — null, а не ноль: и в журнале, и в ответе крона.
+    expect(runs()[0]).toMatchObject({
+      status: 'partial', error_msg: 'не прочитано: летние даты',
+      metadata: { delivered: true, failed_measures: 1, meets_goal: null, goal_origin_not_recorded: null, new_over_24h: 1 },
+    });
   });
 });
 

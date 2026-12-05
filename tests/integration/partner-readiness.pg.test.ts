@@ -763,6 +763,8 @@ withPg('готовность партнёра: факты из базы', () => 
       await addSeasonTour('c4', S.c, { anyDay: true, season: ['2027-05-01', '2027-06-03'], days: 7 });
       await addSeasonTour('c5', S.c, { anyDay: true, season: ['2027-07-01', '2027-07-03'], days: 5 });
       await addSeasonTour('c6', S.c, { anyDay: true, season: ['2027-09-01', '2027-10-15'], days: 7 });
+      // Сезон после лета: старт 1 октября летом не начать.
+      await addSeasonTour('c7', S.c, { anyDay: true, season: ['2027-10-01', '2027-10-31'] });
       await addSeasonTour('d1', S.d);
       await addSeasonTour('e1', S.e, { published: false });
 
@@ -809,15 +811,30 @@ withPg('готовность партнёра: факты из базы', () => 
       await addBooking('a1', { status: 'new', hoursAgo: 30 });                       // new дольше суток
       await addBooking('a1', { status: 'new', hoursAgo: 2, date: '2026-12-08' });    // new на завтра
       await addBooking('a1', { status: 'new', hoursAgo: 2, date: '2026-12-10' });    // через три дня — не «ближайшие»
+      await addBooking('a1', { status: 'new', hoursAgo: 2, date: '2026-12-07' });    // сегодня — «ближайшие»
+      await addBooking('a1', { status: 'new', hoursAgo: 2, date: '2026-12-09' });    // послезавтра — «ближайшие»
+      await addBooking('a1', { status: 'new', hoursAgo: 2, date: '2026-12-06' });    // вчера — нет
+      await addBooking('a1', { status: 'confirmed', hoursAgo: 2, date: '2026-12-08' }); // подтверждена — нет
+      await addBooking('a1', { name: 'Тест Ольга', status: 'new', hoursAgo: 2, date: '2026-12-08' }); // пробная — нет
       await addBooking('a1', { payment: 'paid', paidAt: false });                    // оплачено без времени
       await addBooking('a1', { payment: 'paid', paidAt: true });
       await addBooking('a1', { consent: 'api' });
       await addBooking('a1', { status: 'new', hoursAgo: 40, deleted: true });       // удалённая не в счёт
-      // Гостевые: две на одну дату с одного телефона в разной записи, третья — другой номер, четвёртая — с аккаунтом.
+      // Гостевые: четыре на одну дату с одного телефона в разной записи — как
+      // хранят форма сайта (+7…), импорт (7…), бот Кузьмича (8…) и номер без
+      // кода страны; остальные — не тот номер, не та дата, не «new», удалена,
+      // с аккаунтом, без цифр в телефоне.
       await addBooking('a1', { status: 'new', userId: null, phone: PHONE, date: '2027-08-15' });
       await addBooking('a1', { status: 'new', userId: null, phone: '79001112233', date: '2027-08-15' });
+      await addBooking('a1', { status: 'new', userId: null, phone: '8 900 111-22-33', date: '2027-08-15' });
+      await addBooking('a1', { status: 'new', userId: null, phone: '900 111 22 33', date: '2027-08-15' });
       await addBooking('a1', { status: 'new', userId: null, phone: '+7 900 999-88-77', date: '2027-08-15' });
+      await addBooking('a1', { status: 'new', userId: null, phone: PHONE, date: '2027-08-16' });
+      await addBooking('a1', { status: 'confirmed', userId: null, phone: PHONE, date: '2027-08-15' });
+      await addBooking('a1', { status: 'new', userId: null, phone: PHONE, date: '2027-08-15', deleted: true });
       await addBooking('a1', { status: 'new', phone: PHONE, date: '2027-08-15' });
+      await addBooking('a1', { status: 'new', userId: null, phone: '', date: '2027-08-17' });
+      await addBooking('a1', { status: 'new', userId: null, phone: 'нет', date: '2027-08-17' });
       // Пробные брони: в счёт не идут, считаются отдельно. «Тестов» — не пробная.
       await addBooking('a1', { name: 'ТЕСТ Иван', status: 'new', hoursAgo: 30, consent: 'api' });
       await addBooking('a1', { name: 'test booking', status: 'new', userId: null, phone: PHONE, date: '2027-08-15' });
@@ -847,11 +864,11 @@ withPg('готовность партнёра: факты из базы', () => 
       expect(r.companies.map((c) => c.name)).toEqual([...r.companies.map((c) => c.name)].sort((x, y) => x.localeCompare(y, 'ru')));
       expect(of(S.a)).toMatchObject({ live_tours: 2, channel: 'max', auto_confirm: 'on' });
       expect(of(S.b)).toMatchObject({ live_tours: 1, channel: 'telegram_only', auto_confirm: 'not_set' });
-      expect(of(S.c)).toMatchObject({ live_tours: 6, channel: 'none', auto_confirm: 'no_account', any_day_summer: 2, any_day_no_season: 1 });
+      expect(of(S.c)).toMatchObject({ live_tours: 7, channel: 'none', auto_confirm: 'no_account', any_day_summer: 2, any_day_no_season: 1 });
       expect(of(S.d)).toMatchObject({ channel: 'telegram_only', auto_confirm: 'off' });
     });
 
-    it('кто открыл дату: два журнала, окно применения миграции, «не знаю»; цель — только от компании', async () => {
+    it('кто открыл дату: два журнала, окно применения миграции, «не знаю»; цель — от компании, при «не записано» — не знаем', async () => {
       const { of } = await census();
       expect(of(S.a).dates).toEqual({
         operator_chat: { dates: 2, tours: 2 },
@@ -864,7 +881,33 @@ withPg('готовность партнёра: факты из базы', () => 
       expect(of(S.b).dates).toMatchObject({ vedar_estimate: { dates: 0, tours: 0 }, unknown: { dates: 3, tours: 1 } });
       expect(of(S.d).dates).toMatchObject({ operator_chat: { dates: 1, tours: 1 }, unknown: { dates: 0, tours: 0 } });
       expect(of(S.c).dates).toMatchObject({ unknown: { dates: 0, tours: 0 } });
-      expect([S.a, S.b, S.c, S.d].map((id) => of(id).meets_goal)).toEqual([true, false, true, true]);
+      // Б: даты есть, но кто их открыл, не записано — цель «не знаем», а не «нет».
+      expect([S.a, S.b, S.c, S.d].map((id) => of(id).meets_goal)).toEqual([true, null, true, true]);
+      expect([S.a, S.b, S.c, S.d].map((id) => of(id).goal_unknown)).toEqual([null, 'origin_not_recorded', null, null]);
+    });
+
+    it('порядок источников: чат компании главнее MAX администратора, оба главнее миграции', async () => {
+      const { SUMMER_DATES_SQL, MIGRATION_DATE_SOURCES } = await import('@/lib/bookings/season-readiness-census');
+      await addSeasonTour('h1', S.d);
+      // 10.08 — чат и MAX; 11.08 — MAX и окно миграции; 12.08 — чат и окно миграции.
+      await addDate('h1', '2027-08-10');
+      await addDate('h1', '2027-08-11', { createdAt: '2026-09-30 09:58:00' });
+      await addDate('h1', '2027-08-12', { createdAt: '2026-09-30 09:58:00' });
+      await chatProposal(S.d, 'h1', [{ date: '2027-08-10', result: 'opened' }, { date: '2027-08-12', result: 'opened' }]);
+      await adminAction('h1', [{ date: '2027-08-10', result: 'opened' }, { date: '2027-08-11', result: 'opened' }]);
+      const params = MIGRATION_DATE_SOURCES.flatMap((m) => m.file === MIG.fish
+        ? [m.file, [], S.d, [tour.h1]]
+        : [m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? []]);
+      try {
+        const { rows } = await pool.query<{ partner_id: string; origin: string; dates: number }>(SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...params]);
+        const by = (origin: string) => rows.find((x) => x.partner_id === S.d && x.origin === origin)?.dates ?? 0;
+        expect([by('operator_chat'), by('admin_words'), by('vedar_estimate'), by('unknown')]).toEqual([3, 1, 0, 0]); // чат: 20.07, 10.08, 12.08
+      } finally {
+        await pool.query(`DELETE FROM operator_chat_date_proposals WHERE tour_id = $1`, [tour.h1]);
+        await pool.query(`DELETE FROM admin_chat_actions WHERE subject_kind = 'tour' AND subject_id = $1`, [String(tour.h1)]);
+        await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1`, [tour.h1]);
+        await pool.query(`DELETE FROM operator_tours WHERE id = $1`, [tour.h1]);
+      }
     });
 
     it('даты, вставленные настоящими миграциями 1338 и 1420 при сборке схемы, узнаются по окну применения', async () => {
@@ -897,6 +940,8 @@ withPg('готовность партнёра: факты из базы', () => 
       const { SUMMER_DATES_SQL, MIGRATION_DATE_SOURCES } = await import('@/lib/bookings/season-readiness-census');
       await addSeasonTour('f1', S.b);
       await addDate('f1', '2027-09-01', { createdAt: '2026-09-30 09:59:00' });
+      await addDate('f1', '2027-09-03', { createdAt: '2026-09-30 09:51:00' }); // за 9 минут — в окне
+      await addDate('f1', '2027-09-04', { createdAt: '2026-09-30 09:49:00' }); // за 11 минут — вне окна
       await addDate('a1', '2027-09-02', { createdAt: '2026-09-30 09:59:00' });
       // Миграции 1106 названы тур Б-b1 по адресу и туры Б-f1 и А-a1 по номеру,
       // компания — только Б.
@@ -907,10 +952,14 @@ withPg('готовность партнёра: факты из базы', () => 
       try {
         const { rows } = await pool.query<{ partner_id: string; origin: string; dates: number }>(SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...params]);
         const by = (id: string, origin: string) => rows.find((x) => x.partner_id === id && x.origin === origin)?.dates ?? 0;
-        expect(by(S.b, 'vedar_estimate')).toBe(2); // 01.08 (за 5 минут) и 01.09 по номеру
-        expect(by(S.b, 'unknown')).toBe(2);        // 02.08 (за 20 минут) и 03.08 (после отметки)
+        expect(by(S.b, 'vedar_estimate')).toBe(3); // 01.08 (за 5 минут), 01.09 и 03.09 по номеру
+        expect(by(S.b, 'unknown')).toBe(3);        // 02.08 (за 20 минут), 04.09 (за 11) и 03.08 (после отметки)
         expect(by(S.a, 'vedar_estimate')).toBe(0);
         expect(by(S.a, 'unknown')).toBe(5);        // четыре прежних и 02.09: тур А назван номером, но компания не та
+        // Окно — только у названной миграции: под чужим именем те же туры даты не получают.
+        const renamed = params.map((p, i) => (i % 4 === 0 && p === MIG.fish ? 'no_such_migration.sql' : p));
+        const other = (await pool.query<{ partner_id: string; origin: string; dates: number }>(SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...renamed])).rows;
+        expect(other.find((x) => x.partner_id === S.b && x.origin === 'vedar_estimate')?.dates ?? 0).toBe(0);
       } finally {
         await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1 OR (operator_tour_id = $2 AND date = '2027-09-02')`, [tour.f1, tour.a1]);
         await pool.query(`DELETE FROM operator_tours WHERE id = $1`, [tour.f1]);
@@ -921,13 +970,36 @@ withPg('готовность партнёра: факты из базы', () => 
       const { r, of } = await census();
       expect(of(S.a).bookings).toEqual({
         new_over_24h: 2, // «new» 30 часов и «Тестов Пётр»; пробная и удалённая — нет
-        new_next_days: 1,
-        guest_same_phone: 2,
+        new_next_days: 3, // сегодня, завтра, послезавтра; вчера, через три дня, подтверждённая и пробная — нет
+        guest_same_phone: 4, // один номер в четырёх записях
         paid_without_paid_at: 1,
         consent_api: 1,
       });
       expect(of(S.b).bookings).toEqual({ new_over_24h: 0, new_next_days: 0, guest_same_phone: 0, paid_without_paid_at: 0, consent_api: 0 });
-      expect(r.test_bookings).toBeGreaterThanOrEqual(2);
+      // Пробные — по всем компаниям переписи, тем же правилом, что в JS; у А их четыре.
+      const { isTestTouristName } = await import('@/lib/bookings/test-booking');
+      const { rows } = await pool.query<{ p: string; name: string | null }>(
+        `SELECT t.operator_id::text AS p, b.tourist_name AS name FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id
+          WHERE b.deleted_at IS NULL AND t.operator_id = ANY($1::uuid[])`, [r.companies.map((c) => c.partner_id)]);
+      expect(rows.filter((x) => x.p === S.a && isTestTouristName(x.name)).length).toBe(4);
+      expect(r.test_bookings).toBe(rows.filter((x) => isTestTouristName(x.name)).length);
+    });
+
+    it('ключ телефона в SQL совпадает с normalizePhone', async () => {
+      const { phoneKeySql } = await import('@/lib/bookings/season-readiness-census');
+      const { normalizePhone } = await import('@/lib/mcp/normalize-phone');
+      const phones = [
+        '+7 900 111-22-33', '79001112233', '8 900 111-22-33', '8(900)1112233', '900 111 22 33', '9001112233', '+9001112233',
+        '+89001112233', '+7 (914) 123-45-67', '8-914-123-45-67', '+44 20 7946 0958', '442079460958', '+1 202 555 0143',
+        '12025550143', '+380 44 123 4567', '+86 10 1234 5678', '89141234567', '7914123456', '+7914123456',
+      ];
+      const { rows } = await pool.query<{ i: number; k: string }>(
+        `SELECT x.i, ${phoneKeySql('x.tourist_phone')} AS k FROM unnest($1::text[]) WITH ORDINALITY AS x(tourist_phone, i)`, [phones],
+      );
+      const sql = rows.sort((a, b) => a.i - b.i).map((r) => r.k);
+      const pairs = phones.map((p, i) => [normalizePhone(p), `+${sql[i]}`]).filter(([js]) => js !== null);
+      expect(pairs.length).toBeGreaterThan(15);
+      for (const [js, key] of pairs) expect(key).toBe(js);
     });
 
     it('первый ответ — по ленте CRM тем же правилом, что во «Входящих»: медиана пяти ответов, пробная бронь не в счёт', async () => {

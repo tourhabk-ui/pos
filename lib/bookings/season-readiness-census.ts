@@ -285,6 +285,24 @@ export const BOOKING_COUNTS_SQL = `
 
 const PHONE_DIGITS = `regexp_replace(COALESCE(b.tourist_phone, ''), '\\D', '', 'g')`;
 
+/**
+ * Ключ телефона — SQL-двойник `normalizePhone` (lib/mcp/normalize-phone) без
+ * ведущего плюса: российский 8XXXXXXXXXX и десять цифр без плюса приводятся к
+ * 7XXXXXXXXXX. Бот Кузьмича хранит номер как набран («8 914 …»), форма сайта —
+ * уже приведённым («+7914…»): без ключа один человек читался бы двумя.
+ * Сверку с `normalizePhone` держит сцена на настоящем PostgreSQL.
+ */
+export function phoneKeySql(column: string): string {
+  if (!/^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/.test(column)) throw new Error(`phoneKeySql: недопустимое имя столбца ${column}`);
+  const digits = `regexp_replace(COALESCE(${column}, ''), '\\D', '', 'g')`;
+  const plus = `regexp_replace(COALESCE(${column}, ''), '[^0-9+]', '', 'g') LIKE '+%'`;
+  return `(CASE WHEN ${digits} ~ '^8[0-9]{10}$' THEN '7' || substr(${digits}, 2)`
+    + ` WHEN NOT (${plus}) AND ${digits} ~ '^[0-9]{10}$' THEN '7' || ${digits}`
+    + ` ELSE ${digits} END)`;
+}
+
+const PHONE_KEY = phoneKeySql('b.tourist_phone');
+
 /** Гостевые брони `new` одной компании на одну дату с одного телефона. $1 — id компаний. */
 export const GUEST_SAME_PHONE_SQL = `
   SELECT g.partner_id, SUM(g.n)::int AS bookings
@@ -296,7 +314,7 @@ export const GUEST_SAME_PHONE_SQL = `
          AND t.operator_id = ANY($1::uuid[])
          AND NOT ${IS_TEST}
          AND ${PHONE_DIGITS} <> ''
-       GROUP BY t.operator_id, b.booking_date, ${PHONE_DIGITS}
+       GROUP BY t.operator_id, b.booking_date, ${PHONE_KEY}
       HAVING COUNT(*) >= 2
     ) g
    GROUP BY g.partner_id`;
@@ -351,9 +369,21 @@ export interface CompanyReadiness {
   bookings: BookingCounts | null;
   /** null — лента ответов не прочиталась. */
   response: ResponseSummary | null;
-  /** Цель к 1 февраля; null — даты не прочитались и тура «в любой день» с сезоном нет. */
+  /**
+   * Цель к 1 февраля: даты от компании или тур «в любой день», который можно
+   * начать летом. null — «не знаем», причина в `goal_unknown`.
+   */
   meets_goal: boolean | null;
+  /**
+   * Почему цель «не знаем»: даты не прочитались, или даты есть, но кто их
+   * открыл, не записано (дверь без журнала, например кабинет на сайте) — такие
+   * даты могут быть и от компании, поэтому «нет» сказать нельзя. null — цель
+   * известна.
+   */
+  goal_unknown: GoalUnknown | null;
 }
+
+export type GoalUnknown = 'dates_unread' | 'origin_not_recorded';
 
 export interface SeasonReadiness {
   today: string;
@@ -486,8 +516,13 @@ export async function readSeasonReadiness(now: Date, db: Db = pool): Promise<Sea
   const companies = companyRows.map((r): CompanyReadiness => {
     const d = dates === null ? null : (dates.get(r.partner_id) ?? emptyDates());
     const anyDaySummer = int(r.any_day_summer, 'любой день с сезоном');
-    const fromCompany = d === null ? null : DATE_ORIGINS.filter((o) => ORIGINS_FROM_COMPANY.has(o)).reduce((s, o) => s + d[o].dates, 0);
-    const meets = anyDaySummer > 0 ? true : fromCompany === null ? null : fromCompany > 0;
+    const fromCompany = d === null ? 0 : DATE_ORIGINS.filter((o) => ORIGINS_FROM_COMPANY.has(o)).reduce((s, o) => s + d[o].dates, 0);
+    let meets: boolean | null;
+    let goalUnknown: GoalUnknown | null = null;
+    if (anyDaySummer > 0 || fromCompany > 0) meets = true;
+    else if (d === null) { meets = null; goalUnknown = 'dates_unread'; }
+    else if (d.unknown.dates > 0) { meets = null; goalUnknown = 'origin_not_recorded'; }
+    else meets = false;
     let response: ResponseSummary | null = null;
     if (responses !== null) {
       const stats = responseStats(
@@ -510,6 +545,7 @@ export async function readSeasonReadiness(now: Date, db: Db = pool): Promise<Sea
       }),
       response,
       meets_goal: meets,
+      goal_unknown: goalUnknown,
     };
   }).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 
@@ -526,7 +562,7 @@ const ORIGIN_WORDS: Record<DateOrigin, string> = {
   admin_words: 'открыл владелец в MAX с её слов',
   migration_words: 'записаны миграцией с её слов',
   vedar_estimate: 'открыл Ведар по описанию тура, в цель не идут',
-  unknown: 'кто открыл, не записано, в цель не идут',
+  unknown: 'кто открыл, не записано',
 };
 
 const CHANNEL_WORDS: Record<Channel, string> = {
@@ -568,6 +604,14 @@ function responseLine(r: ResponseSummary | null): string {
   return `Первый ответ за ${RESPONSE_WINDOW_DAYS} дней: медиана ${r.median_minutes} мин (ответов ${r.responded}).`;
 }
 
+const GOAL_WORDS = (c: CompanyReadiness): string => {
+  if (c.meets_goal === true) return 'Цель: есть.';
+  if (c.meets_goal === false) return 'Цель: нет.';
+  return c.goal_unknown === 'origin_not_recorded'
+    ? 'Цель: не знаем — даты есть, но кто их открыл, не записано.'
+    : 'Цель: не знаем — даты не прочитаны.';
+};
+
 function companyBlock(c: CompanyReadiness): string {
   const anyDay = c.any_day_summer > 0 || c.any_day_no_season > 0
     ? `«В любой день сезона»: можно начать летом — ${c.any_day_summer}`
@@ -577,6 +621,7 @@ function companyBlock(c: CompanyReadiness): string {
     `<b>${escapeHtml(c.name)}</b> — туров на витрине ${c.live_tours}`,
     datesLine(c.dates),
     ...(anyDay ? [anyDay] : []),
+    GOAL_WORDS(c),
     `Чат: ${CHANNEL_WORDS[c.channel]}. Автоподтверждение: ${AUTO_WORDS[c.auto_confirm]}.`,
     bookingsLine(c.bookings),
     responseLine(c.response),
@@ -589,19 +634,22 @@ function companyBlock(c: CompanyReadiness): string {
  */
 export function buildSeasonReadinessText(r: SeasonReadiness, limit = WATCHDOG_MESSAGE_LIMIT): string {
   const meets = r.companies.filter((c) => c.meets_goal === true).length;
-  const unknownGoal = r.companies.filter((c) => c.meets_goal === null).length;
+  const notRecorded = r.companies.filter((c) => c.goal_unknown === 'origin_not_recorded').length;
+  const unread = r.companies.filter((c) => c.goal_unknown === 'dates_unread').length;
   const head = [
     `<b>Готовность к лету ${r.summer.year}</b> — перепись на ${ddmm(r.today)}`,
     `Компаний с турами на витрине: ${r.companies.length}. Лето — ${ddmm(r.summer.from)}–${ddmmyyyy(r.summer.to)}, прошедшие дни не считаются.`,
     `Цель к 1 февраля: у каждой компании летние даты, открытые ею или с её слов, или тур «в любой день сезона», который можно начать летом. Сейчас: ${meets} из ${r.companies.length}`
-      + (unknownGoal > 0 ? `, у ${unknownGoal} не прочитано.` : '.'),
+      + (notRecorded > 0 ? `; не знаем у ${notRecorded}: даты есть, но кто их открыл, не записано` : '')
+      + (unread > 0 ? `; не знаем у ${unread}: даты не прочитаны` : '') + '.',
   ].join('\n');
 
   const tail: string[] = [];
   if (r.test_bookings !== null && r.test_bookings > 0) tail.push(`Пробные брони (имя начинается с «ТЕСТ») в счёт не вошли: ${r.test_bookings}.`);
   if (r.failures.length > 0) tail.push(`Не прочитано: ${r.failures.join(', ')}. Это отказ замера, а не ноль.`);
   tail.push('Первый ответ — по ленте CRM: ответ мимо ленты сюда не попадает, лента пишется не всеми дверями.');
-  tail.push('Даты без записи, кто открыл, — обычно кабинет на сайте: он журнала не ведёт.');
+  tail.push('Кто открыл дату, записывают чат компании, MAX владельца и миграции. Кабинет на сайте такой записи не ведёт: '
+    + 'его даты и даты других дверей без журнала — «кто открыл, не записано», и цель у такой компании — «не знаем», а не «нет».');
   const footer = tail.join('\n');
 
   const blocks: string[] = [];
@@ -636,16 +684,22 @@ export async function seasonReadinessAlreadySent(week: string, db: Db = pool): P
   return rows.length > 0;
 }
 
-/** Числа для журнала прогонов — без названий компаний. */
-export function seasonReadinessCounts(r: SeasonReadiness): Record<string, number> {
-  const sum = (f: (c: CompanyReadiness) => number) => r.companies.reduce((s, c) => s + f(c), 0);
+/**
+ * Числа для журнала прогонов — без названий компаний. Число из замера,
+ * который не прочитался, — null, а не ноль: «не знаю» не равно «нет».
+ */
+export function seasonReadinessCounts(r: SeasonReadiness): Record<string, number | null> {
+  const count = (f: (c: CompanyReadiness) => boolean) => r.companies.filter(f).length;
+  const datesRead = !r.failures.includes(MEASURE_NAMES.dates);
+  const bookingsRead = !r.failures.includes(MEASURE_NAMES.bookings);
   return {
     companies: r.companies.length,
-    meets_goal: r.companies.filter((c) => c.meets_goal === true).length,
-    channel_max: r.companies.filter((c) => c.channel === 'max').length,
-    channel_telegram_only: r.companies.filter((c) => c.channel === 'telegram_only').length,
-    auto_confirm_on: r.companies.filter((c) => c.auto_confirm === 'on').length,
-    new_over_24h: sum((c) => c.bookings?.new_over_24h ?? 0),
+    meets_goal: datesRead ? count((c) => c.meets_goal === true) : null,
+    goal_origin_not_recorded: datesRead ? count((c) => c.goal_unknown === 'origin_not_recorded') : null,
+    channel_max: count((c) => c.channel === 'max'),
+    channel_telegram_only: count((c) => c.channel === 'telegram_only'),
+    auto_confirm_on: count((c) => c.auto_confirm === 'on'),
+    new_over_24h: bookingsRead ? r.companies.reduce((s, c) => s + (c.bookings?.new_over_24h ?? 0), 0) : null,
     failed_measures: r.failures.length,
   };
 }
