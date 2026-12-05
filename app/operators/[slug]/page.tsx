@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound, permanentRedirect } from 'next/navigation';
-import { ChevronRight, MapPin, BadgeCheck, Fish, Home, Calendar, Users, Star, Shield, Phone, Send } from 'lucide-react';
+import { ChevronRight, MapPin, BadgeCheck, MessageCircle, Fish, Home, Calendar, Users, Star, Shield, Phone, Send } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { OperatorRating } from '@/components/operator/OperatorRating';
 import { query } from '@/lib/database';
@@ -30,7 +30,10 @@ import { rentalPagePath } from '@/lib/rental/rental-format';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
-import { landingHeroTiles, landingHeroLine, landingWho, kamchatkaDayKey } from '@/lib/operators/landing-hero';
+import { landingHeroTiles, landingHeroLine, landingWho, kamchatkaDayKey, dropPeopleCount } from '@/lib/operators/landing-hero';
+import { landingTourGroups } from '@/lib/operators/landing-tours';
+import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
+import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 
 export const dynamic = 'force-dynamic';
 
@@ -142,6 +145,58 @@ function tourDurationText(t: OperatorPageTourRow): string | null {
   return null;
 }
 
+function tourImage(t: OperatorPageTourRow): string | null {
+  return t.photos?.[0] ?? t.tour_image ?? null;
+}
+
+/** Срок тура одной строкой: «01.07.2026 — 30.09.2026 · 3 дня». */
+function tourWhen(t: OperatorPageTourRow): string | null {
+  const season = t.season_start && t.season_end ? `${t.season_start} — ${t.season_end}` : null;
+  return [season, tourDurationText(t)].filter(Boolean).join(' · ') || null;
+}
+
+/** Главная карточка тура: снимок, название, срок, короткое описание без размера группы, цена. */
+function MainTourCard({ tour: t }: { tour: OperatorPageTourRow }) {
+  const img = tourImage(t);
+  const when = tourWhen(t);
+  const blurb = dropPeopleCount((t.short_description ?? '').trim()).text;
+  return (
+    <Link href={tourPath(t)} className="group block bg-[var(--bg-hover)] rounded-lg overflow-hidden hover:ring-1 hover:ring-[var(--accent)] transition-all duration-200">
+      {img && (
+        <div className="relative h-48 sm:h-64">
+          <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 1024px) 100vw, 1100px" />
+        </div>
+      )}
+      <div className="p-4 space-y-1.5">
+        <p className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] text-balance">{t.title}</p>
+        {when && <p className="text-xs text-[var(--text-muted)]">{when}</p>}
+        {blurb && <p className="text-sm text-[var(--text-secondary)] line-clamp-3">{blurb}</p>}
+        <p className="text-sm font-medium text-[var(--accent)]">{tourPriceText(t)}</p>
+      </div>
+    </Link>
+  );
+}
+
+/** Компактная строка тура: миниатюра, название, срок, цена. Вся строка — ссылка на тур. */
+function TourRow({ tour: t }: { tour: OperatorPageTourRow }) {
+  const img = tourImage(t);
+  const when = tourWhen(t);
+  return (
+    <Link href={tourPath(t)} className="group flex items-center gap-3 py-3" style={{ minHeight: 44 }}>
+      <div className="relative w-16 h-16 shrink-0 rounded-lg overflow-hidden bg-[var(--bg-hover)]">
+        {img
+          ? <Image src={img} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="64px" />
+          : <MapPin className="w-5 h-5 m-auto mt-5 text-[var(--text-muted)]" aria-hidden />}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] line-clamp-2">{t.title}</p>
+        {when && <p className="text-xs text-[var(--text-muted)]">{when}</p>}
+      </div>
+      <p className="text-sm font-medium text-[var(--accent)] shrink-0 text-right">{tourPriceText(t)}</p>
+    </Link>
+  );
+}
+
 export async function generateMetadata(
   { params }: { params: Promise<Params> }
 ): Promise<Metadata> {
@@ -210,6 +265,7 @@ export default async function OperatorProfilePage(
   const heroTiles = landingHeroTiles(tours, kamchatkaDayKey(new Date()));
   const { line: heroLine, about: aboutText } = landingHeroLine(profile.short_description, profile.description);
   const who = landingWho(profile.category);
+  const tourGroups = landingTourGroups(tours);
 
   // Организация оператора — тот же @id, на который ссылаются provider и
   // seller в разметке его туров (lib/seo/tour-structured-data, аудит 01.10).
@@ -307,13 +363,25 @@ export default async function OperatorProfilePage(
                   <OperatorRating rating={rating} reviewCount={reviewCount} size="lg" trend={null} />
                 </div>
                 {/* Заявка-разговор, не бронь: бронь живёт на карточке тура (владелец 02.10). */}
-                <a href="#lead-form" className="ds-btn ds-btn-primary inline-flex items-center gap-2" style={{ minHeight: 48 }}>
+                <a id="hero-lead-button" href="#lead-form" className="ds-btn ds-btn-primary inline-flex items-center gap-2" style={{ minHeight: 48 }}>
                   <Send className="w-4 h-4" /> Оставить заявку
                 </a>
                 <p className="text-sm text-[var(--text-secondary)] mt-3">
                   Заявка — не бронь: {who.nom} свяжется и подтвердит дату и цену.
                   {platformAcceptsPayments() ? '' : ` Оплата — напрямую ${who.dat}.`}
                 </p>
+                {/* Мессенджеры — вторым рядом (вариант 1 владельца 05.12: форма
+                    главная, мессенджеры вторыми кнопками). Кузьмич открывается с
+                    турами этой компании (start-параметр, #4154); данных человека в
+                    ссылке нет. Сплошные кнопки, без стекла. */}
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <a href={kuzmichTelegramHref({ kind: 'partner', slug: profile.slug })} target="_blank" rel="noopener noreferrer" className="ds-btn ds-btn-secondary inline-flex items-center gap-2 text-sm" style={{ minHeight: 44 }}>
+                    <MessageCircle className="w-4 h-4" aria-hidden /> Спросить в Telegram
+                  </a>
+                  <a href={kuzmichMaxHref({ kind: 'partner', slug: profile.slug })} target="_blank" rel="noopener noreferrer" className="ds-btn ds-btn-secondary inline-flex items-center gap-2 text-sm" style={{ minHeight: 44 }}>
+                    <MessageCircle className="w-4 h-4" aria-hidden /> Спросить в MAX
+                  </a>
+                </div>
               </div>
             </div>
           </section>
@@ -335,55 +403,27 @@ export default async function OperatorProfilePage(
             </section>
           )}
 
-          {/* Tours */}
-          {tours.length > 0 && (
+          {/* Туры (часть 2 шаблона лендинга, задание Фло 05.12): одна главная
+              карточка — закреплённый компанией тур, иначе первый по сезону, — и
+              компактные строки в группах. Кнопки заявки у каждого тура больше нет
+              (была по слову владельца 02.10): макет без неё одобрен владельцем
+              04.12 («Да, передавай Фло»). Заявка — одна, в первом экране и в
+              нижней панели; бронь даты — на карточке тура, куда ведёт строка.
+              Размер группы не выводится: ни полей, ни фраз в описании. */}
+          {tourGroups.main && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-4">Туры</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {tours.map(t => {
-                  const img = t.photos?.[0] ?? t.tour_image ?? null;
-                  const duration = tourDurationText(t);
-                  // Карточка — не одна большая ссылка: у каждого тура своя
-                  // кнопка «Забронировать» (владелец 02.10: «нет кнопки
-                  // забронировать на каждом туре»). Ведёт на единственную
-                  // форму брони карточки тура (#booking, §11); вкладывать
-                  // <a> в <a> нельзя, поэтому обёртка — div.
-                  return (
-                    <div
-                      key={t.id}
-                      className="group bg-[var(--bg-hover)] rounded-lg overflow-hidden flex flex-col hover:ring-1 hover:ring-[var(--accent)] transition-all duration-200"
-                    >
-                      <Link href={tourPath(t)} className="flex flex-col flex-1">
-                        {img && (
-                          <div className="relative h-36">
-                            <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 640px) 100vw, 33vw" />
-                          </div>
-                        )}
-                        <div className="p-4 pb-2 space-y-1.5 flex-1">
-                          <p className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">{t.title}</p>
-                          {t.season_start && t.season_end && (
-                            <p className="text-xs text-[var(--text-muted)]">{t.season_start} — {t.season_end}{duration ? ` · ${duration}` : ''}</p>
-                          )}
-                          {t.short_description && (
-                            <p className="text-sm text-[var(--text-secondary)] line-clamp-2">{t.short_description}</p>
-                          )}
-                          <p className="text-sm font-medium text-[var(--accent)]">{tourPriceText(t)}</p>
-                        </div>
-                      </Link>
-                      <div className="px-4 pb-4">
-                        <Link
-                          href={`${tourPath(t)}#booking`}
-                          className="ds-btn ds-btn-primary w-full justify-center text-sm"
-                          style={{ minHeight: 44 }}
-                          aria-label={`Отправить заявку: ${t.title}`}
-                        >
-                          Отправить заявку
-                        </Link>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <h2 className="ds-h2 mb-4">Туры</h2>
+              <MainTourCard tour={tourGroups.main} />
+              {([['Однодневные', tourGroups.oneDay], ['Несколько дней', tourGroups.multiDay], ['Длительность уточняется', tourGroups.unknown]] as const).map(([label, list]) => (
+                list.length > 0 && (
+                  <div key={label} className="mt-6">
+                    <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2">{label}</h3>
+                    <ul className="divide-y divide-[var(--border)]">
+                      {list.map((t) => <li key={t.id}><TourRow tour={t} /></li>)}
+                    </ul>
+                  </div>
+                )
+              ))}
             </section>
           )}
 
@@ -522,6 +562,11 @@ export default async function OperatorProfilePage(
 
         </div>
       </main>
+      <LeadStickyBar
+        heroButtonId="hero-lead-button"
+        formId="lead-form"
+        note={`Заявка — не бронь${platformAcceptsPayments() ? '' : ` · оплата напрямую ${who.dat}`}`}
+      />
     </div>
   );
 }
