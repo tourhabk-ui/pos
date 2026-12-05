@@ -234,6 +234,11 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // прогонов, события ядра и книги расхода, пишет отметку прогона, шлёт одно
   // сообщение в Telegram. Модель не зовёт: `ai` здесь быть не должно.
   'kernel-digest': ['db_read', 'db_write', 'net_out', 'telegram'],
+  // 05.12: еженедельная перепись готовности сезона владельцу (пункт 0.6 плана
+  // броней) — читает компании, даты, брони и первый ответ, пишет отметку
+  // прогона, шлёт одно сообщение в Telegram. Модель не зовёт, ПД туристов не
+  // читает: телефоны сравниваются внутри SQL и наружу не выходят.
+  'season-readiness-census': ['db_read', 'db_write', 'net_out', 'telegram'],
   'kernel-worker': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
   'kml-inbox': ['db_read', 'db_write'],
   'kuzmich': ['db_read', 'db_write', 'net_out', 'telegram', 'ai'],
