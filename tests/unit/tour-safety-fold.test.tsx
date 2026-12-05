@@ -91,6 +91,19 @@ describe('safetyFoldSummary', () => {
     expect(none).toMatchObject({ tone: 'nodata', badge: 'Нет данных', what: 'По месту, вулкану и погоде' });
   });
 
+  it('тур без привязки к парку, но предупреждения прочитаны: не «Нет данных» и не чужой источник под фразой про парк', () => {
+    const calmWarn = buildWarningRow({ active_alerts: [], rs_at: '2026-12-04T23:30:00Z' }, [], [], NOW);
+    const f = safetyFoldSummary(rowsAround(null, calmWarn));
+    expect(f.badge).toBeNull();
+    expect(f.what).toBe('Закрытие парка не проверено: тур не привязан к парку');
+    expect(f.at).toBeNull();
+    expect(f.sourceNote).toContain('Подробнее');
+    const html = renderToStaticMarkup(<TourSafetyToday data={rowsAround(null, calmWarn)} />);
+    const src = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html').querySelector('[data-safety-fold-line="source"]')!;
+    expect(src.textContent).toContain('в «Подробнее»');
+    expect(src.querySelector('time')).toBeNull();
+  });
+
   it('«статус парка не известен» — не «Закрыт»', () => {
     const f = safetyFoldSummary(rowsAround(buildClosureRow([alert({ alert_type: 'park_status_unknown', title: 'Сведений нет' })], null)));
     expect(f.badge).toBe('Нет данных');

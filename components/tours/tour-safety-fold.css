@@ -94,9 +94,9 @@
   font-size: 12px;
   line-height: 1.3;
   color: #474747;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Источник не обрезаем: при нехватке места строка переносится (время идёт первым),
+     рядом с кнопкой «Подробнее» (44 px) помещаются две строки. */
+  overflow-wrap: anywhere;
 }
 .safety-fold__src time { font-variant-numeric: tabular-nums; color: #1A1A1A; }
 

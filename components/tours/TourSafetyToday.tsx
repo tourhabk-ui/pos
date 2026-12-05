@@ -118,7 +118,9 @@ export default function TourSafetyToday({ data }: { data: TourSafetyTodayData })
           ))}
         </ul>
       )}
-      <p className="safety-fold__src" data-safety-fold-line="source"><FoldTime at={fold.at} label={fold.atLabel} /> · {fold.source}</p>
+      <p className="safety-fold__src" data-safety-fold-line="source">
+        {fold.sourceNote ?? <><FoldTime at={fold.at} label={fold.atLabel} /> · {fold.source}</>}
+      </p>
       <details className="safety-fold__details" data-safety-details>
         <summary aria-controls="tour-safety-today-full" className="safety-fold__sum">
           <span className="safety-fold__toggle" data-closed="Подробнее" data-open="Свернуть" />

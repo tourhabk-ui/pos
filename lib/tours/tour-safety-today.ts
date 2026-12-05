@@ -243,6 +243,12 @@ export interface FoldSummary {
   at: string | null;
   atLabel: string;
   source: string;
+  /**
+   * Не null — вторая строка говорит это вместо «время · источник»: у фразы
+   * («тур не привязан к парку») нет своего источника, и чужую ленту под неё
+   * подписывать нельзя. Подробности по каждой строке — за «Подробнее».
+   */
+  sourceNote: string | null;
   /** Предупреждения со словами «запрет»/«закрыт» из строки предупреждений — видны и в свёрнутом виде. */
   alerts: FoldAlert[];
 }
@@ -277,7 +283,7 @@ export function safetyFoldSummary(data: TourSafetyToday): FoldSummary {
       tone: 'closed', badge: 'Закрыт',
       what: `Закрытие парка ${joinParks(main.parks ?? []) || 'на маршруте'}`,
       more: Math.max(0, real.length - 1),
-      at: main.at, atLabel: main.atLabel, source: main.source, alerts,
+      at: main.at, atLabel: main.atLabel, source: main.source, sourceNote: null, alerts,
     };
   }
   if (closure && closure.tone === 'warning') {
@@ -286,7 +292,7 @@ export function safetyFoldSummary(data: TourSafetyToday): FoldSummary {
       tone: 'nodata', badge: 'Нет данных',
       what: `Статус парка ${joinParks(main.parks ?? []) || 'на маршруте'} не известен`,
       more: Math.max(0, closure.items.length - 1),
-      at: main.at, atLabel: main.atLabel, source: main.source, alerts,
+      at: main.at, atLabel: main.atLabel, source: main.source, sourceNote: null, alerts,
     };
   }
   if (closure && closure.tone === 'info') {
@@ -294,19 +300,27 @@ export function safetyFoldSummary(data: TourSafetyToday): FoldSummary {
     return {
       tone: 'calm', badge: null,
       what: `Закрытия парка ${joinParks(main.parks ?? []) || 'на маршруте'} сейчас нет`,
-      more: 0, at: main.at, atLabel: main.atLabel, source: main.source, alerts,
+      more: 0, at: main.at, atLabel: main.atLabel, source: main.source, sourceNote: null, alerts,
     };
   }
   // Строки закрытия нет (связи тура с парком нет) или чтение не удалось.
   const failed = closure && closure.tone === 'nodata';
-  const allNoData = data.rows.every((r) => r.tone === 'nodata');
+  const otherRead = data.rows.some((r) => r.key !== 'closure' && r.tone !== 'nodata');
   const first = (closure ?? data.rows[0])?.items[0];
+  if (!failed && otherRead) {
+    // Остальное прочитано (предупреждения, вулкан или погода): «Нет данных» было бы
+    // неправдой, а «спокойно» — тоже. Говорим ровно то, что известно: парк не проверен.
+    return {
+      tone: 'nodata', badge: null,
+      what: 'Закрытие парка не проверено: тур не привязан к парку',
+      more: 0, at: null, atLabel: 'время', source: '',
+      sourceNote: 'Данные по месту, вулкану и погоде — в «Подробнее»', alerts,
+    };
+  }
   return {
     tone: 'nodata', badge: 'Нет данных',
-    what: failed
-      ? 'Закрытие парка: не удалось прочитать'
-      : allNoData ? 'По месту, вулкану и погоде' : 'Связь тура с парком не записана',
-    more: 0,
+    what: failed ? 'Закрытие парка: не удалось прочитать' : 'По месту, вулкану и погоде',
+    more: 0, sourceNote: null,
     at: first?.at ?? null, atLabel: first?.atLabel ?? 'время', source: first?.source ?? 'ленты Ведара', alerts,
   };
 }
