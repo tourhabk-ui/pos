@@ -396,7 +396,14 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(desk).toMatch(/justify-self:\s*start/);
     expect(desk).not.toMatch(/"meta btn"/);
     const mob = css.split('@media (max-width: 639px)')[1] ?? '';
+    expect(mob).toMatch(/\.onphoto \{[\s\S]*justify-content:\s*flex-start/);
     expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*position:\s*absolute/);
+    expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*top:\s*12px/);
+    expect(mob).not.toMatch(/\.onphoto \.btn \{[\s\S]*bottom:\s*30px/);
+    // Затемнение сверху: первый стоп тёмный, внизу прозрачный. Без blur.
+    expect(mob).toMatch(/hero::after \{[\s\S]*linear-gradient\(\s*180deg,\s*rgba\(0,\s*0,\s*0,\s*0\.(?:7|8|9)/);
+    expect(mob).toMatch(/hero::after \{[\s\S]*rgba\(0,\s*0,\s*0,\s*0\)\s+7?2%/);
+    expect(mob).not.toMatch(/backdrop-filter/);
   });
 
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {

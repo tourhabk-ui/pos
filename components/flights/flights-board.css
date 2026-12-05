@@ -642,7 +642,8 @@
 }
 
 /* Компактная шапка только на телефоне (<640). Десктоп не трогаем.
-   Макет Эскиза v2: фото 16/9, H1 на фото, «Обновить» 32 px / зона 44 px. */
+   Фото 16/9; кикер, H1 и «Обновить» сверху на небе; самолёт и вулкан
+   открыты внизу. Затемнение — сплошной градиент сверху, без blur. */
 @media (max-width: 639px) {
   .flights-board .hero-copy { display: contents; }
   .flights-board .hero {
@@ -662,17 +663,16 @@
   }
   .flights-board .bgph {
     background-size: cover;
-    background-position: center 20%;
+    background-position: center top;
     background-repeat: no-repeat;
   }
   .flights-board .hero::after {
     background: linear-gradient(
       180deg,
-      rgba(0,0,0,0) 0%,
-      rgba(0,0,0,0) 22%,
-      rgba(0,0,0,0.62) 52%,
-      rgba(0,0,0,0.86) 78%,
-      rgba(0,0,0,0.90) 100%
+      rgba(0, 0, 0, 0.78) 0%,
+      rgba(0, 0, 0, 0.62) 28%,
+      rgba(0, 0, 0, 0.20) 52%,
+      rgba(0, 0, 0, 0) 72%
     );
   }
   .flights-board .hero .in {
@@ -691,7 +691,7 @@
     padding: 12px 16px 10px;
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
+    justify-content: flex-start;
     align-items: stretch;
     overflow: hidden;
   }
@@ -700,6 +700,7 @@
     font-size: 12px;
     line-height: 1.3;
     color: #fff;
+    max-width: calc(100% - 116px);
   }
   .flights-board h1 {
     margin: 2px 0 0;
@@ -726,7 +727,7 @@
   .flights-board .onphoto .btn {
     position: absolute;
     right: 16px;
-    bottom: 30px;
+    top: 12px;
     height: 32px;
     min-height: 32px;
     padding: 0 10px;
