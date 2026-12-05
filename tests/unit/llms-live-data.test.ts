@@ -94,6 +94,27 @@ describe('цифры раздела совпадают с кодом', () => {
     expect(ru).toContain('опрос раз в час');
   });
 
+  it('USGS — память 5 минут', () => {
+    expect(src('lib/services/safety/seismic-feed.ts')).toContain('const USGS_TTL = 5 * 60 * 1000;');
+    expect(llmsLiveDataRu(BASE)).toContain('живой запрос USGS (память 5 минут)');
+    expect(llmsLiveDataEn(BASE)).toContain('live USGS request (5-minute memory)');
+  });
+
+  it('прогноз погоды — на 7 дней', () => {
+    expect(src('lib/weather/weather-page.ts')).toContain('export const WEATHER_PAGE_DAYS = 7;');
+    expect(llmsLiveDataRu(BASE)).toContain('прогноз Open-Meteo на 7 дней');
+    expect(llmsLiveDataEn(BASE)).toContain('Open-Meteo 7-day forecast');
+  });
+
+  it('сводка — погода по четырём точкам', () => {
+    expect(src('lib/svodka/svodka.ts')).toContain(
+      "export const SVODKA_WEATHER_PLACES = ['Авачинский', 'Мутновский', 'Эссо'] as const;",
+    );
+    expect(src('lib/svodka/svodka.ts')).toContain("{ name: 'Петропавловск-Камчатский'");
+    expect(llmsLiveDataRu(BASE)).toContain('по четырём точкам');
+    expect(llmsLiveDataEn(BASE)).toContain('Open-Meteo weather for four points');
+  });
+
   it('страницы, названные живыми, рендерятся на запрос', () => {
     for (const p of [
       'app/safety/page.tsx', 'app/svodka/page.tsx', 'app/weather/(list)/page.tsx',
