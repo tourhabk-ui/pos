@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/lib/fish/fishing-tours', () => ({ getFishingTours: async () => [] }));
 import { render, screen } from '@testing-library/react';
@@ -30,6 +31,7 @@ import {
   fishWordCount,
 } from '@/lib/seo/fish-page';
 import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources } from '@/components/fish/FishIndexAbout';
+import { FishPutevka } from '@/components/fish/FishPutevka';
 
 function words(text: string): string[] {
   return text.split(/\s+/).filter((w) => /[A-Za-zА-Яа-я0-9]/.test(w));
@@ -57,7 +59,7 @@ describe('мета /fish', () => {
     expect(pageBody).toMatch(/FishIndexIntro/);
     expect(pageBody).toMatch(/FishIndexFirstSection/);
     expect(pageBody).toMatch(/FishIndexAbout/);
-    expect(pageBody).toMatch(/OfficialSeasonNote/);
+    expect(aboutSrc).toMatch(/OfficialSeasonNote/);
     expect(pageBody).toMatch(/FishIndexSources/);
   });
 });
@@ -94,9 +96,12 @@ describe('текст /fish', () => {
     expect(aboutSrc).not.toMatch(/['"]use client['"]/);
     expect(page).not.toMatch(/['"]use client['"]/);
     expect(pageBody.indexOf('<FishIndexIntro')).toBeGreaterThan(0);
-    expect(pageBody.indexOf('<FishIndexFirstSection')).toBeGreaterThan(pageBody.indexOf('<FishIndexIntro'));
-    expect(pageBody.indexOf('OfficialSeasonNote')).toBeGreaterThan(pageBody.indexOf('<FishIndexFirstSection'));
-    expect(pageBody.indexOf('<FishIndexAbout')).toBeGreaterThan(pageBody.indexOf('OfficialSeasonNote'));
+    expect(pageBody.indexOf('<FishToday')).toBeGreaterThan(pageBody.indexOf('<FishIndexIntro'));
+    expect(pageBody.indexOf('<FishIndexFirstSection')).toBeGreaterThan(pageBody.indexOf('<FishToday'));
+    expect(aboutSrc).toMatch(/OfficialSeasonNote/);
+    expect(pageBody.indexOf('<FishPutevka')).toBeGreaterThan(pageBody.indexOf('<FishIndexFirstSection'));
+    expect(pageBody.indexOf('FishingToursBlock')).toBeGreaterThan(pageBody.indexOf('<FishPutevka'));
+    expect(pageBody.indexOf('<FishIndexAbout')).toBeGreaterThan(pageBody.indexOf('FishingToursBlock'));
   });
 
   it('видимый текст опирается на источники и называет правила', () => {
@@ -120,6 +125,7 @@ describe('рендер без JS: H1, FAQ и ссылки в серверном 
     <>
       <FishIndexIntro />
       <FishIndexFirstSection />
+      <FishPutevka />
       <FishIndexAbout />
       <FishIndexSources />
     </>,
@@ -156,7 +162,8 @@ describe('рендер без JS: H1, FAQ и ссылки в серверном 
 
   it('на странице один H1, виды — это H3, не H2', async () => {
     expect(pageBody).not.toMatch(/<h1\b/);
-    expect(pageBody).toMatch(/<h3 className="font-bold/);
+    const rows = readFileSync('components/fish/FishSpeciesRows.tsx', 'utf8');
+    expect(rows).toMatch(/<h3>\{species\.name\}<\/h3>/);
     const { default: FishIndexPage } = await import('@/app/fish/page');
     const { unmount } = render(await FishIndexPage());
     const h2 = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent ?? '');

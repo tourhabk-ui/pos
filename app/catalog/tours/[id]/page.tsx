@@ -25,8 +25,13 @@ import { loadPlaceOffersForTour } from '@/lib/places/place-tours';
 import { splitPrefillId } from '@/lib/booking/request-prefill';
 import { loadActiveTourPromotions, promotionView } from '@/lib/tours/tour-promotion';
 import { newsChannelForRequest, type NewsChannelLink } from '@/lib/seo/news-channel';
+import { loadCompactDates } from '@/lib/tours/compact-dates-load';
 
-export const revalidate = 3600;
+// Страница рендерится на каждый запрос: заголовки запроса (`headers()` ниже и
+// в корневом layout) уже делают её динамической, а ответ уходит с no-store.
+// Режим закреплён явно: ближайшие свободные даты (`loadCompactDates`) не должны
+// попасть ни в ISR, ни в статический кэш — доступность не кэшируется.
+export const dynamic = 'force-dynamic';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -111,7 +116,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
   // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
   // бронирования по Камчатке; не прочиталась — блока нет, отказ в логе.
-  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday] = await Promise.all([
+  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday, compactDates] = await Promise.all([
     getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id),
     loadPlaceOffersForTour({ id: tour.id, main_place_id: tour.main_place_id }),
     loadActiveTourPromotions(tour.id),
@@ -123,6 +128,8 @@ export default async function CatalogTourDetailPage({ params }: Props) {
     // не кэшируется (закрытия, тревоги, коды вулканов, погода). Отказ одного
     // чтения — строка «нет данных» именно про него, страница не падает.
     loadTourSafetyToday(tour),
+    // Ближайшие даты под ценой: только даты и режим, без чисел мест; не кэшируется.
+    loadCompactDates(tour.id),
   ]);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
@@ -196,7 +203,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
+      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
     </>
   );
 }
