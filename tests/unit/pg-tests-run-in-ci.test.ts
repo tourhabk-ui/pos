@@ -769,7 +769,11 @@ describe('pg-тесты доходят до CI', () => {
     // платформы, а момент возврата берётся из срока ссылки. Своя база
     // `briefing_share_test`, двенадцать сцен; локальный
     // прогон файла на PostgreSQL 16 — около секунды: размен честен.
-    const SEQUENTIAL_BUDGET = 78;
+    // Семьдесят девятый (05.12) — `tour-safety-today`: отбор строк «Безопасность
+    // маршрута сегодня» на странице тура (связь «тур → парк», тревоги места,
+    // код вулкана), своя база `tour_safety_today_test`, восемь сцен; локальный
+    // прогон файла — около секунды: размен честен.
+    const SEQUENTIAL_BUDGET = 79;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,
