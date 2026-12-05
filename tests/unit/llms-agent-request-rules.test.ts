@@ -87,6 +87,18 @@ describe('агенту не предлагается прямой вызов а�
     expect(agentRequestRulesEn(accepts)).not.toMatch(DIRECT);
   });
 
+  // Согласие на обоих путях агента ставится до отправки: галочка формы или
+  // галочка на /confirm. Отдельного шага «подтвердить на странице статуса»
+  // у этих заявок нет — правило его не обещает (ревью пункта 0.1).
+  it.each([false, true])('согласие на двух языках — галочка формы и /confirm, без шага на странице статуса (%s)', (accepts) => {
+    const ru = agentRequestRulesRu(accepts);
+    const en = agentRequestRulesEn(accepts);
+    expect(ru).not.toMatch(/странице статуса/);
+    expect(en).not.toMatch(/status page/i);
+    expect(ru).toMatch(/на странице `\/confirm` галочку ставит сам человек/);
+    expect(en).toMatch(/on the `\/confirm` page the person ticks it themselves/);
+  });
+
   it('путь, который остаётся агенту, назван: форма тура по ссылке и MCP со страницей /confirm', async () => {
     const ru = await (await GET()).text();
     const section = ru.split('## Как ИИ-агенту оставить заявку без MCP')[1]?.split('\n## ')[0] ?? '';
