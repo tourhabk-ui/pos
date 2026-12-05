@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { Phone } from 'lucide-react';
+import { EmergencyAction } from '@/components/shared/EmergencyAction';
 import { SALMON_OFFICIAL_SEASON } from '@/lib/fish/fish-sources';
 import { getActiveSpecies } from '@/lib/fish-species';
 import { iceLead, iceParagraphFromSections, splitIceParagraph } from '@/lib/fish/ice-paragraph';
@@ -55,15 +57,21 @@ export function FishToday() {
         </span>
       </div>
       {ice && (
+        <>
         <div className="fish-now-row">
           <span className="fish-tag fish-tag-warn">лёд</span>
-          <span>
-            {linkedText(iceLead(ice.card))}{' '}
-            <b>
-              При происшествии звоните 112 · <Link href="/emergency">экстренные номера</Link>.
-            </b>
-          </span>
+          <span>{linkedText(iceLead(ice.card))}</span>
         </div>
+        <div className="fish-now-row" data-fish-ice-sos="">
+          <EmergencyAction
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-lg bg-[var(--danger)] px-4 text-sm font-bold text-[var(--on-danger)] shrink-0"
+          >
+            <Phone className="w-3.5 h-3.5" aria-hidden />
+            112
+          </EmergencyAction>
+          <Link href="/emergency">экстренные номера</Link>
+        </div>
+        </>
       )}
       <div className="fish-now-actions">
         <Link className="fish-btn fish-btn-pri" href="/hub/fishing">
