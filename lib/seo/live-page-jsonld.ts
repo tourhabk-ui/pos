@@ -3,7 +3,7 @@
  * слово владельца «да на невидимые правки»). Образец — /flights
  * (lib/seo/flights-about: `board.fetchedAt`).
  *
- * Повод. Живые страницы /safety, /weather, /svodka, /safety/incidents не
+ * Повод. Живые страницы /safety, /svodka, /safety/incidents не
  * говорили поисковикам и ИИ, когда обновлялись их данные: у /safety в разметке
  * стояло 2026-11-23 (дата ТЕКСТА статьи, а лента живая), у остальных даты не
  * было вовсе.
@@ -22,7 +22,6 @@
  */
 
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
-import type { PlaceWeather } from '@/lib/weather/weather-page';
 import type { SafetyLiveData } from '@/app/_home/data';
 
 const PG_TZ = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))?$/;
@@ -74,15 +73,6 @@ export function liveWebPageJsonLd(input: LiveWebPageInput): Record<string, unkno
     id: input.id,
     mainEntityId: input.mainEntityId,
   });
-}
-
-/**
- * /weather: время получения прогноза (на странице — «Прогноз получен … по
- * Камчатке»). Запасной прогноз при отказе Open-Meteo (`staleSince`) и отказ —
- * не снимок: страница сама не называет их временем получения.
- */
-export function weatherSnapshotIso(selected: PlaceWeather): string | null {
-  return selected.kind === 'ok' && !selected.staleSince ? latestSnapshotIso(selected.fetchedAt) : null;
 }
 
 /**

@@ -36,19 +36,12 @@ vi.mock('@/lib/kuzmich/weather-tool', async (orig) => ({
   resolvePlaceCoords: vi.fn(async () => null),
 }));
 
-const loadWeatherPage = vi.fn();
-vi.mock('@/lib/weather/weather-page', async (orig) => ({
-  ...(await orig<typeof import('@/lib/weather/weather-page')>()),
-  loadWeatherPage: (...a: unknown[]) => loadWeatherPage(...a),
-}));
-
 const loadSafetyLive = vi.fn();
 
 import { JsonLd } from '@/components/seo/JsonLd';
-import { latestSnapshotIso, liveWebPageJsonLd, parseSnapshot, safetySnapshotIso, weatherSnapshotIso } from '@/lib/seo/live-page-jsonld';
+import { latestSnapshotIso, liveWebPageJsonLd, parseSnapshot, safetySnapshotIso } from '@/lib/seo/live-page-jsonld';
 import { loadSvodka } from '@/lib/svodka/svodka';
 import { safetyArticleJsonLd, SAFETY_PAGE_DATE } from '@/lib/seo/safety-page';
-import type { PlaceWeather } from '@/lib/weather/weather-page';
 import type { SafetyLiveData } from '@/app/_home/data';
 
 const src = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
@@ -75,7 +68,6 @@ beforeEach(() => {
   query.mockReset();
   ingest.mockReset();
   volcanoInput.mockReset();
-  loadWeatherPage.mockReset();
   loadSafetyLive.mockReset();
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -113,15 +105,6 @@ describe('помощники времени снимка', () => {
     expect(String(ld.dateModified)).not.toContain('2030');
   });
 
-  it('weatherSnapshotIso: только свежий удачный прогноз; запасной (staleSince), отказ, нет места, нет времени — null', () => {
-    const place = { slug: 'avachinsky' } as never;
-    const ok = { kind: 'ok', place, fetchedAt: SNAP, staleSince: null } as unknown as PlaceWeather;
-    expect(weatherSnapshotIso(ok)).toBe(SNAP);
-    expect(weatherSnapshotIso({ ...ok, staleSince: '2026-12-05T00:00:00Z' } as never)).toBeNull();
-    expect(weatherSnapshotIso({ ...ok, fetchedAt: null } as never)).toBeNull();
-    expect(weatherSnapshotIso({ kind: 'failed', place, reason: 'x' })).toBeNull();
-    expect(weatherSnapshotIso({ kind: 'missing', place })).toBeNull();
-  });
 
   it('safetySnapshotIso: позднее из «спросили KVERT» и «опрос ленты»; updatedAt сейсмики (время сборки) не берётся', () => {
     const live = (v: string | null, s: string | null) => ({
@@ -177,30 +160,6 @@ describe('страницы: узел WebPage с временем снимка', 
     expect(webPage(ldNodes(await IncidentsPage()))).toHaveLength(0);
   });
 
-  it('/weather и /weather/<место>: dateModified = время получения прогноза; запасной — без даты', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(FAR);
-    const { default: WeatherPage } = await import('@/app/weather/(list)/page');
-    const { default: WeatherPlacePage } = await import('@/app/weather/[place]/page');
-    const { WEATHER_PLACES, DEFAULT_WEATHER_SLUG } = await import('@/lib/weather/places');
-    const city = WEATHER_PLACES.find((p) => p.slug === DEFAULT_WEATHER_SLUG)!;
-    const other = WEATHER_PLACES.find((p) => p.slug !== DEFAULT_WEATHER_SLUG)!;
-
-    loadWeatherPage.mockResolvedValue({ selected: { kind: 'ok', place: city, fetchedAt: SNAP, staleSince: null }, warnings: { kind: 'failed' }, all: [], today: '2026-12-05', generatedAt: FAR.toISOString() });
-    const list = webPage(ldNodes(await WeatherPage()));
-    expect(list).toHaveLength(1);
-    expect(list[0].dateModified).toBe(SNAP);
-    expect(list[0].url).toBe('https://vedarai.ru/weather');
-
-    loadWeatherPage.mockResolvedValue({ selected: { kind: 'ok', place: other, fetchedAt: SNAP, staleSince: null }, warnings: { kind: 'failed' }, all: [], today: '2026-12-05', generatedAt: FAR.toISOString() });
-    const one = webPage(ldNodes(await WeatherPlacePage({ params: Promise.resolve({ place: other.slug }) })));
-    expect(one).toHaveLength(1);
-    expect(one[0].dateModified).toBe(SNAP);
-    expect(String(one[0].url)).toMatch(/^https:\/\/vedarai\.ru\/weather\//);
-
-    loadWeatherPage.mockResolvedValue({ selected: { kind: 'ok', place: city, fetchedAt: SNAP, staleSince: '2026-12-05T00:00:00Z' }, warnings: { kind: 'failed' }, all: [], today: '2026-12-05', generatedAt: FAR.toISOString() });
-    expect(webPage(ldNodes(await WeatherPage()))).toHaveLength(0);
-  });
 
   it('/svodka: dateModified = snapshotAt, а не generatedAt', async () => {
     const svodka = {
@@ -262,8 +221,7 @@ describe('исходники: время запроса в разметку не
 
   it('страницы передают в разметку только поля снимка, а не generatedAt и не часы', () => {
     for (const p of [
-      'app/safety/incidents/page.tsx', 'app/svodka/page.tsx', 'app/weather/(list)/page.tsx',
-      'app/weather/[place]/page.tsx', 'app/safety/SafetySnapshotJsonLd.tsx',
+      'app/safety/incidents/page.tsx', 'app/svodka/page.tsx', 'app/safety/SafetySnapshotJsonLd.tsx',
     ]) {
       const s = src(p);
       const calls = [...s.matchAll(/liveWebPageJsonLd\(\{[\s\S]*?\}\);?/g)].map((m) => m[0]);
