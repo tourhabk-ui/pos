@@ -68,7 +68,7 @@ export function FishToday() {
           <span>
             {linkedText(iceLead(ice.card))}{' '}
             <b>
-              При происшествии звоните <a href="tel:112">112</a>.
+              При происшествии звоните 112 · <Link href="/emergency">экстренные номера</Link>.
             </b>
           </span>
         </div>

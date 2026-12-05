@@ -19,10 +19,11 @@ describe('компактный /fish: лёд, 112, details, ссылки', () =>
     </div>,
   );
 
-  it('лёд и 112 видны вне details, tel:112 есть, абзац не дублируется', () => {
+  it('лёд и 112 видны вне details (текстом и ссылкой на /emergency, без сырого tel:112), абзац не дублируется', () => {
     const ice = splitIceParagraph(iceParagraphFromSections() ?? '');
     expect(ice).not.toBeNull();
-    expect(html).toContain('tel:112');
+    expect(html).not.toContain('tel:112');
+    expect(html).toContain('href="/emergency"');
     expect(html).toContain('безопасным для человека считают лёд');
     expect(html).toContain('Подробнее о наваге');
     let iceLeadInDetails = false;
