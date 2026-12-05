@@ -52,6 +52,8 @@ const NAMED_ONLY = { id: 'tst-named-only', ark: 'e0000000-0000-4000-8000-0000000
 const FALLS = { id: 'tst-falls', ark: 'e0000000-0000-4000-8000-000000000003', name: 'Тестовый водопад', lat: 55.9, lng: 160.4 };
 /** Место без парка и без тревог. */
 const QUIET = { id: 'tst-quiet', ark: 'e0000000-0000-4000-8000-000000000004', name: 'Тихое место', lat: 53.0, lng: 158.6 };
+/** Скрытое (и объединённое) место с тревогой: предупреждение всё равно показывается. */
+const HIDDEN = { id: 'tst-hidden', ark: 'e0000000-0000-4000-8000-000000000005', name: 'Скрытое место', lat: 54.1, lng: 159.1 };
 const ROUTE_ID = 'f0000000-0000-4000-8000-000000000001';
 
 withPg('безопасность маршрута сегодня: отбор на PostgreSQL', () => {
@@ -82,6 +84,11 @@ withPg('безопасность маршрута сегодня: отбор н�
         [p.id, p.name, p.lat, p.lng, p.ark, type],
       );
     }
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible, merged_into_id)
+       VALUES ($1, $2, $3, $4, $5, 'mountain', 'northern', FALSE, $6)`,
+      [HIDDEN.id, HIDDEN.name, HIDDEN.lat, HIDDEN.lng, HIDDEN.ark, QUIET.ark],
+    );
     await pool.query(
       `INSERT INTO parks (slug, display_name, search_term)
        VALUES ('tst-park', 'Тестовый парк', 'Тестпарк') ON CONFLICT (slug) DO NOTHING`,
@@ -114,8 +121,9 @@ withPg('безопасность маршрута сегодня: отбор н�
        VALUES ($1, TRUE, ARRAY['Дорога к водопаду закрыта: размыв'], NOW()),
               ($2, TRUE, ARRAY['Тестовый парк — маршруты закрыты на осенний период'], NOW()),
               ($3, TRUE, ARRAY[]::text[], NOW()),
-              ($4, TRUE, ARRAY[]::text[], NOW() - INTERVAL '2 days')`,
-      [FALLS.ark, VOLCANO.ark, QUIET.ark, NAMED_ONLY.ark],
+              ($4, TRUE, ARRAY[]::text[], NOW() - INTERVAL '2 days'),
+              ($5, TRUE, ARRAY['Дорога к водопаду закрыта: размыв'], NOW())`,
+      [FALLS.ark, VOLCANO.ark, QUIET.ark, NAMED_ONLY.ark, HIDDEN.ark],
     );
   });
 
@@ -172,6 +180,17 @@ withPg('безопасность маршрута сегодня: отбор н�
     expect(warning.items[0].source).toContain('mchskam');
     expect(warning.items[0].at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(warning.items[0].atLabel).toBe('сводка от');
+  });
+
+  it('главное место скрыто и объединено — его тревоги всё равно показаны; несуществующее место — «нет данных» с причиной', async () => {
+    const r = await loadTourSafetyToday({ id: 6, main_place_id: HIDDEN.id });
+    const warning = r.rows.find((x) => x.key === 'warning')!;
+    expect(warning.tone).toBe('warning');
+    expect(warning.items[0].text).toBe('Дорога к водопаду закрыта: размыв');
+    const gone = await loadTourSafetyToday({ id: 7, main_place_id: 'tst-no-such-place' });
+    const w2 = gone.rows.find((x) => x.key === 'warning')!;
+    expect(w2.tone).toBe('nodata');
+    expect(w2.items[0].text).toContain('скрыто или объединено');
   });
 
   it('код KVERT: вулкан самого места и вулкан, привязанный поимённо', async () => {

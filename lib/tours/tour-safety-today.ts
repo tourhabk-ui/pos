@@ -385,8 +385,11 @@ const PLACE_SQL = `
        ORDER BY r.updated_at DESC NULLS LAST
        LIMIT 1
     ) rs ON TRUE
-   WHERE p.id = $1::text AND p.is_visible = TRUE AND p.merged_into_id IS NULL
+   WHERE p.id = $1::text
    LIMIT 1`;
+// Видимость и слияние места не фильтруем: тревоги и точка места нужны, даже
+// если сама страница места скрыта или объединена (замечание Bugbot); имя
+// места наружу отсюда не идёт.
 
 const ALERT_SOURCES_SQL = `
   SELECT ea.title, ea.alert_type, ea.external_id, ea.source_url, ea.basis_title, ea.basis_url,
