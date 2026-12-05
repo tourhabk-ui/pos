@@ -139,17 +139,21 @@ export const MCP_METHOD_NAMES: ReadonlySet<string> = new Set([
  * Коды A2A 1.0 (раздел 5.4 спецификации): JSON-RPC, HTTP-статус, статус
  * google.rpc для REST-биндинга и причина для ErrorInfo. Стандартные коды
  * JSON-RPC — рядом, чтобы у REST-биндинга был один словарь.
+ *
+ * Статусы сверены с таблицей 5.4 дословно 05.12: до этого REST отдавал 400
+ * там, где спецификация требует 415 (файл), 409 (задачу не отменить) и 502
+ * (неверный ответ агента), — проверка A2A у списка awesome-a2a ловит 415.
  */
 export const A2A_ERROR = {
   TaskNotFound:                   { code: -32001, name: 'TaskNotFoundError',                  http: 404, status: 'NOT_FOUND',           reason: 'TASK_NOT_FOUND' },
-  TaskNotCancelable:              { code: -32002, name: 'TaskNotCancelableError',             http: 400, status: 'FAILED_PRECONDITION', reason: 'TASK_NOT_CANCELABLE' },
-  PushNotificationNotSupported:   { code: -32003, name: 'PushNotificationNotSupportedError',  http: 400, status: 'FAILED_PRECONDITION', reason: 'PUSH_NOTIFICATION_NOT_SUPPORTED' },
-  UnsupportedOperation:           { code: -32004, name: 'UnsupportedOperationError',          http: 400, status: 'FAILED_PRECONDITION', reason: 'UNSUPPORTED_OPERATION' },
-  ContentTypeNotSupported:        { code: -32005, name: 'ContentTypeNotSupportedError',       http: 400, status: 'INVALID_ARGUMENT',    reason: 'CONTENT_TYPE_NOT_SUPPORTED' },
-  InvalidAgentResponse:           { code: -32006, name: 'InvalidAgentResponseError',          http: 500, status: 'INTERNAL',            reason: 'INVALID_AGENT_RESPONSE' },
+  TaskNotCancelable:              { code: -32002, name: 'TaskNotCancelableError',             http: 409, status: 'FAILED_PRECONDITION', reason: 'TASK_NOT_CANCELABLE' },
+  PushNotificationNotSupported:   { code: -32003, name: 'PushNotificationNotSupportedError',  http: 400, status: 'UNIMPLEMENTED',       reason: 'PUSH_NOTIFICATION_NOT_SUPPORTED' },
+  UnsupportedOperation:           { code: -32004, name: 'UnsupportedOperationError',          http: 400, status: 'UNIMPLEMENTED',       reason: 'UNSUPPORTED_OPERATION' },
+  ContentTypeNotSupported:        { code: -32005, name: 'ContentTypeNotSupportedError',       http: 415, status: 'INVALID_ARGUMENT',    reason: 'CONTENT_TYPE_NOT_SUPPORTED' },
+  InvalidAgentResponse:           { code: -32006, name: 'InvalidAgentResponseError',          http: 502, status: 'INTERNAL',            reason: 'INVALID_AGENT_RESPONSE' },
   ExtendedAgentCardNotConfigured: { code: -32007, name: 'ExtendedAgentCardNotConfiguredError', http: 400, status: 'FAILED_PRECONDITION', reason: 'EXTENDED_AGENT_CARD_NOT_CONFIGURED' },
   ExtensionSupportRequired:       { code: -32008, name: 'ExtensionSupportRequiredError',      http: 400, status: 'FAILED_PRECONDITION', reason: 'EXTENSION_SUPPORT_REQUIRED' },
-  VersionNotSupported:            { code: -32009, name: 'VersionNotSupportedError',           http: 400, status: 'FAILED_PRECONDITION', reason: 'VERSION_NOT_SUPPORTED' },
+  VersionNotSupported:            { code: -32009, name: 'VersionNotSupportedError',           http: 400, status: 'UNIMPLEMENTED',       reason: 'VERSION_NOT_SUPPORTED' },
   ParseError:                     { code: -32700, name: 'ParseError',                         http: 400, status: 'INVALID_ARGUMENT',    reason: 'PARSE_ERROR' },
   InvalidRequest:                 { code: -32600, name: 'InvalidRequest',                     http: 400, status: 'INVALID_ARGUMENT',    reason: 'INVALID_REQUEST' },
   MethodNotFound:                 { code: -32601, name: 'MethodNotFound',                     http: 404, status: 'NOT_FOUND',           reason: 'METHOD_NOT_FOUND' },
