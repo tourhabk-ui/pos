@@ -83,9 +83,9 @@ const LH12 = {
 };
 
 describe('lighthouse_summary: строка таблицы и «что тормозит»', () => {
-  it('строка таблицы — баллы и метрики, как прежде', () => {
+  it('строка таблицы — баллы и метрики; замера раннера в отчёте нет — «—», а не ноль', () => {
     const { row } = run(LH12, 'lh12');
-    expect(row).toBe(`| ${PAGE} | 33 | 92 | 92 | 96 | 6.2 s | 0.153 | 11,720 ms |`);
+    expect(row).toBe(`| ${PAGE} | 33 | 92 | 92 | 96 | 6.2 s | — | 0.153 | 11,720 ms |`);
   });
 
   it('расшифровка называет элемент LCP, фазы, главный поток и самые тяжёлые скрипты по убыванию', () => {
@@ -291,7 +291,7 @@ describe('lighthouse_summary: строка таблицы и «что тормо
     it('битый адрес в разметке — строка «не разобран», таблица и остальная расшифровка на месте', () => {
       const broken = { selector: 'img', snippet: '<img src="http://[x/cover.webp">' };
       const { row, details } = run(withRequests(broken, [{ url: IMG }]), 'lcp-broken');
-      expect(row).toBe(`| ${PAGE} | 33 | 92 | 92 | 96 | 6.2 s | 0.153 | 11,720 ms |`);
+      expect(row).toBe(`| ${PAGE} | 33 | 92 | 92 | 96 | 6.2 s | — | 0.153 | 11,720 ms |`);
       expect(details ?? '').toMatch(/^- запрос LCP: не разобран \(ValueError: /m);
       expect(details ?? '').toContain('- вес страницы: 3 072 КБ');
     });
@@ -304,7 +304,7 @@ describe('lighthouse_summary: строка таблицы и «что тормо
 
   it('аудитов нет — расшифровки нет: молчание не печатается как «хорошо»', () => {
     const { row, details } = run({ categories: { performance: { score: 0.9 } }, audits: {} }, 'empty');
-    expect(row).toBe(`| ${PAGE} | 90 | — | — | — | — | — | — |`);
+    expect(row).toBe(`| ${PAGE} | 90 | — | — | — | — | — | — | — |`);
     expect(details).toBeNull();
   });
 
@@ -642,7 +642,7 @@ describe('lighthouse-runs: медиана прогонов и разброс', (
 
   it('в таблице — прогон с медианой производительности, разброс — сразу под заголовком', () => {
     const { row, details } = runRuns([report(0.62, 3900, 1060, 0), report(0.31, 7500, 450, 0.162), report(0.43, 6100, 15000, 0.009)], 'med3');
-    expect(row).toBe(`| ${PAGE} | 43 | 92 | 92 | 96 | 6.1 s | 0.009 | 15000 ms |`);
+    expect(row).toBe(`| ${PAGE} | 43 | 92 | 92 | 96 | 6.1 s | — | 0.009 | 15000 ms |`);
     const lines = (details ?? '').split('\n');
     expect(lines[0]).toBe(`**${PAGE}** — TBT 15000 ms, LCP 6.1 s`);
     expect(lines[1]).toBe('- 3 прогона: производительность 31–62 (в таблице 43), LCP 3.9–7.5 с, TBT 450–15 000 мс, CLS 0.000–0.162');
@@ -664,7 +664,7 @@ describe('lighthouse-runs: медиана прогонов и разброс', (
 
   it('ни один не прочитан — «не измерено», а не тишина и не пустая строка', () => {
     const { row, details } = runRuns([null, '{"categories": ', { categories: {} }], 'med0');
-    expect(row).toBe(`| ${PAGE} | не измерено: ни один из 3 прогонов Lighthouse не прочитан | | | | | | |`);
+    expect(row).toBe(`| ${PAGE} | не измерено: ни один из 3 прогонов Lighthouse не прочитан | | | | | | | |`);
     expect(details).toBeNull();
   });
 
@@ -699,5 +699,353 @@ describe('lighthouse-runs: медиана прогонов и разброс', (
     const lines = readFileSync(md, 'utf-8').split('\n');
     expect(lines[2]).toBe('- запрос LCP по прогонам (3): ожидание ответа сервера 812, 1 490, — мс; передача 51, 60, — мс '
       + '(по трассе каждого прогона, «—» — не разобрано)');
+  });
+});
+
+/**
+ * Замер раннера рядом с цифрами Lighthouse (05.12).
+ *
+ * Прогон 23: LCP /catalog в таблице вырос с 5,1 до 7,6 с без правок, которые
+ * могли это дать. Наяву картинка первого экрана появилась через 1,70 и 1,71 с:
+ * Lighthouse в режиме simulate LCP не мерит, а пересчитывает на медленный
+ * телефон, и множитель пересчёта плавает со скоростью раннера. Отчёт не
+ * печатал ни замера, ни скорости раннера — сравнивать дни было не по чему.
+ * Теперь в таблице рядом с LCP стоит замер, а в расшифровке — замер и
+ * скорость раннера в каждом прогоне и во сколько раз пересчёт больше.
+ *
+ * Форма отчёта (`audits.metrics`, `environment`, `configSettings`,
+ * `runWarnings`) снята с настоящего отчёта Lighthouse 12.8.2.
+ */
+describe('замер раннера и пересчёт Lighthouse', () => {
+  type Facts = {
+    lcp?: unknown; fcp?: unknown; model?: unknown; bench?: unknown; method?: unknown;
+    warnings?: unknown; error?: unknown; version?: unknown; agent?: unknown; perf?: number | null;
+  };
+  const AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36';
+  const TOOL = '(Lighthouse 12.8.2, Chrome 153.0.0.0)';
+  const SIMULATE = `- режим simulate ${TOOL}: замер шёл без замедления, а LCP, TBT и балл производительности `
+    + 'в таблице Lighthouse пересчитал на медленный телефон';
+  const COMPARE = '. Пересчёт зависит от скорости раннера: между днями его сравнивают при близкой скорости раннера';
+
+  /** Отчёт с полями замера. Не названное поле в отчёт не попадает вовсе. */
+  const measured = (f: Facts) => ({
+    lighthouseVersion: 'version' in f ? f.version : '12.8.2',
+    environment: { benchmarkIndex: f.bench, hostUserAgent: 'agent' in f ? f.agent : AGENT },
+    configSettings: { throttlingMethod: f.method, throttling: { cpuSlowdownMultiplier: 4 } },
+    runWarnings: f.warnings,
+    runtimeError: f.error,
+    categories: {
+      performance: { score: 'perf' in f ? f.perf : 0.57 }, seo: { score: 0.92 }, accessibility: { score: 0.92 },
+      'best-practices': { score: 0.96 },
+    },
+    audits: {
+      'largest-contentful-paint': { displayValue: typeof f.model === 'number' ? `${(f.model / 1000).toFixed(1)} s` : '7.6 s', numericValue: f.model },
+      'cumulative-layout-shift': { displayValue: '0.010', numericValue: 0.01 },
+      'total-blocking-time': { displayValue: '650 ms', numericValue: 650 },
+      metrics: { details: { type: 'debugdata', items: [
+        { firstContentfulPaint: 2900, largestContentfulPaint: f.model, observedFirstContentfulPaint: f.fcp, observedLargestContentfulPaint: f.lcp },
+        { lcpInvalidated: false },
+      ] } },
+    },
+  });
+  const CATALOG = { lcp: 1702, fcp: 1120, model: 7560, bench: 1480, method: 'simulate' };
+
+  function runMany(reports: Array<unknown | null>, name: string): { row: string; lines: string[] } {
+    const md = join(dir, `${name}.md`);
+    const paths = reports.map((r, i) => {
+      const p = join(dir, `${name}-${i + 1}.json`);
+      if (r !== null) writeFileSync(p, typeof r === 'string' ? r : JSON.stringify(r));
+      return p;
+    });
+    const row = execFileSync('python3', [SCRIPT, 'lighthouse-runs', PAGE, md, ...paths], { encoding: 'utf-8' }).trim();
+    return { row, lines: existsSync(md) ? readFileSync(md, 'utf-8').split('\n') : [] };
+  }
+  const one = (f: Facts, name: string): { row: string; lines: string[] } => {
+    const { row, details } = run(measured(f), name);
+    return { row, lines: (details ?? '').split('\n') };
+  };
+
+  it('в таблице рядом с LCP Lighthouse — замер раннера: 7,6 с после пересчёта и 1,7 с наяву', () => {
+    const { row } = one(CATALOG, 'obs-row');
+    expect(row).toBe(`| ${PAGE} | 57 | 92 | 92 | 96 | 7.6 s | 1.7 s | 0.010 | 650 ms |`);
+  });
+
+  it('один прогон, цифры настоящего отчёта: замер, скорость раннера и во сколько раз пересчёт больше', () => {
+    // Настоящий отчёт Lighthouse 12.8.2 с локальной страницы (05.12): наяву LCP 370 мс,
+    // после пересчёта 1 171 мс, benchmarkIndex 2123.5.
+    const { lines } = one({ lcp: 370, fcp: 370, model: 1171, bench: 2123.5, method: 'simulate' }, 'obs-one');
+    // Строки о замере — сразу под заголовком страницы, раньше остальной расшифровки.
+    expect(lines[0]).toBe(`**${PAGE}**`);
+    expect(lines[1]).toBe('- замер раннера: LCP 370 мс; FCP 370 мс; скорость раннера 2 124 (benchmarkIndex: меньше — медленнее)');
+    expect(lines[2]).toBe(`${SIMULATE}. LCP после пересчёта: 1 171 мс — ×3.2 к замеру${COMPARE}`);
+  });
+
+  it('несколько прогонов — по порядку прогонов; у не прочитанного «—»', () => {
+    const { row, lines } = runMany([
+      measured(CATALOG), measured({ lcp: 1688, fcp: 1101, model: 5010, bench: 2210, method: 'simulate', perf: 0.71 }), null,
+    ], 'obs-runs');
+    // В таблице — нижний из двух прочитанных (0.57): его пересчёт и его замер.
+    expect(row).toBe(`| ${PAGE} | 57 | 92 | 92 | 96 | 7.6 s | 1.7 s | 0.010 | 650 ms |`);
+    expect(lines[1]).toContain('- 2 прогона: производительность 57–71 (в таблице 57)');
+    expect(lines[2]).toBe('- замер раннера по прогонам (3): LCP 1 702, 1 688, — мс; FCP 1 120, 1 101, — мс; '
+      + 'скорость раннера 1 480, 2 210, — (benchmarkIndex: меньше — медленнее; «—» — в отчёте нет или прогон не прочитан)');
+    // Замер почти один и тот же, а пересчёт разошёлся в полтора раза — вместе со скоростью раннера.
+    expect(lines[3]).toBe(`${SIMULATE}. LCP после пересчёта по прогонам: 7 560, 5 010, — мс — ×4.4, ×3.0, — к замеру${COMPARE}`);
+  });
+
+  it('порядок под заголовком страницы: разброс, запрос LCP по прогонам, замер раннера, режим — и только потом расшифровка', () => {
+    const img = 'https://vedarai.ru/api/images/s3/photos/a/cover.640.webp';
+    const withImg = (f: Facts) => {
+      const r = measured(f);
+      return { ...r, audits: { ...r.audits,
+        'largest-contentful-paint-element': { details: { type: 'list', items: [{ type: 'table', items: [
+          { node: { selector: 'img', snippet: '<img src="/api/images/s3/photos/a/cover.640.webp">' } }] }] } },
+        'network-requests': { details: { items: [{ url: img }] } } } };
+    };
+    const trace = { traceEvents: [
+      { name: 'ResourceSendRequest', args: { data: { requestId: '1', url: img } } },
+      { name: 'ResourceReceiveResponse', args: { data: { requestId: '1', timing: { requestTime: 10, sendEnd: 1, receiveHeadersStart: 813, receiveHeadersEnd: 813 } } } },
+      { name: 'ResourceFinish', args: { data: { requestId: '1', finishTime: 10.864 } } },
+    ] };
+    const md = join(dir, 'obs-order.md');
+    const paths = [withImg(CATALOG), withImg({ ...CATALOG, perf: 0.7 })].map((r, i) => {
+      const p = join(dir, `obs-order-${i + 1}.json`);
+      writeFileSync(p, JSON.stringify(r));
+      writeFileSync(join(dir, `obs-order-${i + 1}-0.trace.json`), JSON.stringify(trace));
+      return p;
+    });
+    execFileSync('python3', [SCRIPT, 'lighthouse-runs', PAGE, md, ...paths], { encoding: 'utf-8' });
+    const lines = readFileSync(md, 'utf-8').split('\n');
+    expect(lines[0]).toBe(`**${PAGE}** — TBT 650 ms, LCP 7.6 s`);
+    expect(lines[1]).toMatch(/^- 2 прогона: производительность 57–70/);
+    expect(lines[2]).toMatch(/^- запрос LCP по прогонам \(2\): ожидание ответа сервера 812, 812 мс/);
+    expect(lines[3]).toMatch(/^- замер раннера по прогонам \(2\): LCP 1 702, 1 702 мс/);
+    expect(lines[4]).toMatch(/^- режим simulate /);
+    expect(lines[5]).toMatch(/^- элемент LCP: `img`/);
+  });
+
+  it('файл прогона — не отчёт (список, строка): у него «—», а режим остальных прогонов не становится «разным»', () => {
+    const { lines } = runMany([measured(CATALOG), '[1, 2]', '"строка"'], 'obs-notreport');
+    expect(lines[1]).toContain('не прочитано 2 из 3');
+    expect(lines[2]).toMatch(/^- замер раннера по прогонам \(3\): LCP 1 702, —, — мс; FCP 1 120, —, — мс; скорость раннера 1 480, —, — /);
+    expect(lines[3]).toBe(`${SIMULATE}. LCP после пересчёта по прогонам: 7 560, —, — мс — ×4.4, —, — к замеру${COMPARE}`);
+  });
+
+  it('замер в таблице — того же прогона, что и остальная строка', () => {
+    // Медиана по производительности — второй файл: его замер 2,3 с, а не 1,7 и не 1,1.
+    const { row } = runMany([
+      measured({ ...CATALOG, perf: 0.8 }), measured({ ...CATALOG, lcp: 2290, model: 8040, perf: 0.5 }),
+      measured({ ...CATALOG, lcp: 1100, perf: 0.3 }),
+    ], 'obs-median');
+    expect(row).toBe(`| ${PAGE} | 50 | 92 | 92 | 96 | 8.0 s | 2.3 s | 0.010 | 650 ms |`);
+  });
+
+  it('прогон без балла в медиану не идёт, но его замер, ошибка и предупреждение Lighthouse названы', () => {
+    const slow = 'The tested device appears to have a slower CPU than Lighthouse expects.';
+    const { lines } = runMany([
+      measured(CATALOG),
+      measured({ lcp: 9000, bench: 640, method: 'simulate', perf: null, warnings: [slow],
+        error: { code: 'PAGE_HUNG', message: 'Lighthouse was unable to reliably load the page.' } }),
+      measured({ ...CATALOG, perf: 0.6, warnings: [slow] }),
+    ], 'obs-failed');
+    expect(lines[1]).toContain('не прочитано 1 из 3');
+    expect(lines[2]).toContain('LCP 1 702, 9 000, 1 702 мс');
+    expect(lines[2]).toContain('скорость раннера 1 480, 640, 1 480');
+    expect(lines[4]).toBe('- ошибка Lighthouse (прогон 2): `PAGE_HUNG: Lighthouse was unable to reliably load the page.`');
+    // Одинаковое предупреждение — одной строкой с номерами прогонов.
+    expect(lines[5]).toBe(`- предупреждение Lighthouse (прогон 2, 3): \`${slow}\``);
+    expect(lines.filter((l) => l.includes('Lighthouse (прогон'))).toHaveLength(2);
+  });
+
+  it('режимы devtools и provided: цифры таблицы и есть замер — множителя и слова «пересчёт на» нет', () => {
+    const dev = one({ ...CATALOG, method: 'devtools' }, 'obs-devtools').lines;
+    expect(dev[2]).toBe(`- режим devtools ${TOOL}: замедление включено в самом браузере, цифры таблицы — замер, без пересчёта`);
+    const provided = one({ ...CATALOG, method: 'provided' }, 'obs-provided').lines;
+    expect(provided[2]).toBe(`- режим provided ${TOOL}: замедления нет, цифры таблицы — замер, без пересчёта`);
+    for (const lines of [dev, provided]) {
+      expect(lines.join('\n')).not.toContain('×');
+      expect(lines.join('\n')).not.toContain('пересчитал');
+    }
+  });
+
+  it('режим не назван, незнаком или разный по прогонам — сказано как есть, без вывода о пересчёте', () => {
+    const { method: _drop, ...noMethod } = CATALOG;
+    expect(one(noMethod, 'obs-nomethod').lines[2])
+      .toBe(`- режим замедления ${TOOL} в отчёте не назван: пересчитаны ли цифры таблицы, по отчёту не видно`);
+    // Режим записан не строкой — это «не назван», а не режим «4».
+    expect(one({ ...CATALOG, method: 4 }, 'obs-nummethod').lines[2])
+      .toBe(`- режим замедления ${TOOL} в отчёте не назван: пересчитаны ли цифры таблицы, по отчёту не видно`);
+    expect(one({ ...CATALOG, method: '  ' }, 'obs-blankmethod').lines[2])
+      .toBe(`- режим замедления ${TOOL} в отчёте не назван: пересчитаны ли цифры таблицы, по отчёту не видно`);
+    expect(one({ ...CATALOG, method: 'lantern`2' }, 'obs-newmethod').lines[2])
+      .toBe(`- режим замедления ${TOOL}: \`lantern'2\` — что он значит для цифр таблицы, скрипт не знает`);
+    const mixed = runMany([measured(CATALOG), measured({ ...CATALOG, method: 'devtools', perf: 0.6 }), measured({ ...noMethod, perf: 0.7 })], 'obs-mixed').lines;
+    expect(mixed[3]).toBe(`- режим замедления ${TOOL} по прогонам разный: \`simulate\`, \`devtools\`, — — цифры таблицы между прогонами не сравнимы`);
+    for (const text of [one(noMethod, 'obs-nomethod2').lines.join('\n'), mixed.join('\n')]) {
+      expect(text).not.toContain('×');
+      expect(text).not.toContain('пересчитал');
+    }
+  });
+
+  it('пересчёта нет или замер — ноль: множителя нет, деления на ноль нет', () => {
+    const { model: _drop, ...noModel } = CATALOG;
+    expect(one(noModel, 'obs-nomodel').lines[2]).toBe(`${SIMULATE}${COMPARE}`);
+    const zero = one({ ...CATALOG, lcp: 0 }, 'obs-zero');
+    // Ноль в отчёте — это записанный ноль: он печатается как есть, а делить на него нельзя.
+    expect(zero.row.split(' | ')[6]).toBe('0.0\u00a0s');
+    expect(zero.lines[1]).toBe('- замер раннера: LCP 0 мс; FCP 1 120 мс; скорость раннера 1 480 (benchmarkIndex: меньше — медленнее)');
+    expect(zero.lines[2]).toBe(`${SIMULATE}. LCP после пересчёта: 7 560 мс${COMPARE}`);
+    const { lcp: _lcp, ...noSeen } = CATALOG;
+    const lines = one(noSeen, 'obs-noseen').lines;
+    expect(lines[1]).toBe('- замер раннера: FCP 1 120 мс; скорость раннера 1 480 (benchmarkIndex: меньше — медленнее)');
+    expect(lines[2]).toBe(`${SIMULATE}. LCP после пересчёта: 7 560 мс${COMPARE}`);
+    // В нескольких прогонах множитель стоит только у прогона, где есть и замер, и пересчёт.
+    const many = runMany([measured(noSeen), measured({ ...CATALOG, perf: 0.6 }), measured({ ...noModel, perf: 0.7 })], 'obs-partial').lines;
+    expect(many[3]).toBe(`${SIMULATE}. LCP после пересчёта по прогонам: 7 560, 7 560, — мс — —, ×4.4, — к замеру${COMPARE}`);
+  });
+
+  it('скорости раннера в отчёте нет — пояснения о ней тоже нет; версии не названы — скобок нет', () => {
+    const lines = one({ lcp: 1702, method: 'simulate', version: 12, agent: 'curl/8' }, 'obs-bare').lines;
+    expect(lines[1]).toBe('- замер раннера: LCP 1 702 мс');
+    expect(lines[2]).toMatch(/^- режим simulate: замер шёл без замедления/);
+  });
+
+  it('о замере в отчёте ничего нет — строк нет: молчание не печатается как «хорошо»', () => {
+    const { row, details } = run(LH12, 'obs-silent');
+    expect(row.split(' | ')[6]).toBe('—');
+    for (const word of ['замер раннера', 'режим', 'предупреждение Lighthouse', 'ошибка Lighthouse']) {
+      expect(details ?? '').not.toContain(word);
+    }
+    // Отчёт без единого аудита, но с замером: расшифровка появляется ради него.
+    const only = run({ categories: {}, audits: { metrics: { details: { items: [{ observedLargestContentfulPaint: 1702 }] } } } }, 'obs-only');
+    expect(only.row).toBe(`| ${PAGE} | — | — | — | — | — | 1.7 s | — | — |`);
+    expect(only.details).toBe(`**${PAGE}**\n- замер раннера: LCP 1 702 мс\n- режим замедления в отчёте не назван: пересчитаны ли цифры таблицы, по отчёту не видно\n\n`);
+  });
+
+  it.each([
+    ['список замеров — строка', { audits: { metrics: { details: { items: 'нет' } } } }],
+    ['список замеров пуст', { audits: { metrics: { details: { items: [] } } } }],
+    ['первая запись — число', { audits: { metrics: { details: { items: [7] } } } }],
+    ['аудит замеров — список', { audits: { metrics: [] } }],
+    ['окружение — список', { environment: [1500], audits: {} }],
+    ['режим — число', { configSettings: { throttlingMethod: 4 }, audits: {} }],
+    ['предупреждения — строка', { runWarnings: 'slow', audits: {} }],
+    ['ошибка — строка', { runtimeError: 'PAGE_HUNG', audits: {} }],
+  ])('поле не того вида (%s) — строк о замере нет, а не падение', (_name, extra) => {
+    const { row, details } = run({ categories: { performance: { score: 0.9 } }, ...extra }, `obs-shape-${_name.length}-${JSON.stringify(extra).length}`);
+    expect(row).toBe(`| ${PAGE} | 90 | — | — | — | — | — | — | — |`);
+    expect(details).toBeNull();
+  });
+
+  it('значение не числом — «—», а не выдуманный ноль: строка, да/нет, отрицательное, NaN и бесконечность', () => {
+    for (const [i, bad] of ['"1702"', 'true', '-5', 'NaN', 'Infinity', 'null'].entries()) {
+      const text = JSON.stringify(measured({ lcp: '__X__', fcp: '__X__', model: '__X__', bench: '__X__', method: 'simulate' }))
+        .replaceAll('"__X__"', bad);
+      const { row, details } = run(text, `obs-bad-${i}`);
+      expect(row.split(' | ')[6], bad).toBe('—');
+      expect(details ?? '', bad).not.toContain('замер раннера');
+      expect(details ?? '', bad).not.toContain('nan');
+      expect(details ?? '', bad).not.toContain('inf');
+    }
+    // Нулевая и отрицательная скорость раннера — не скорость.
+    for (const [i, bench] of [0, -1500].entries()) {
+      expect(one({ lcp: 1702, bench, method: 'simulate' }, `obs-bench-${i}`).lines[1]).toBe('- замер раннера: LCP 1 702 мс');
+    }
+  });
+
+  it('слова Lighthouse — одной строкой в обратных кавычках, обрезаны, не больше трёх разных', () => {
+    const long = `Redirected to https://example.com/[x](y) \`code\`\n# заголовок ${'я'.repeat(300)}`;
+    const { lines } = one({ ...CATALOG, warnings: [long, 'второе', '', 7, 'третье', 'четвёртое', 'пятое'] }, 'obs-warn');
+    const warn = lines.filter((l) => l.startsWith('- предупреждение Lighthouse'));
+    expect(warn).toHaveLength(3);
+    // Один прогон — номера прогона нет.
+    expect(warn[0].startsWith("- предупреждение Lighthouse: `Redirected to https://example.com/[x](y) 'code' # заголовок яяя")).toBe(true);
+    expect(warn[0].endsWith('…`')).toBe(true);
+    expect(warn[0]).not.toContain('\n');
+    expect([...warn[0]].filter((c) => c === '`')).toHaveLength(2);
+    expect(warn[0].length).toBeLessThanOrEqual('- предупреждение Lighthouse: '.length + 202);
+    expect(warn.slice(1)).toEqual(['- предупреждение Lighthouse: `второе`', '- предупреждение Lighthouse: `третье`']);
+    expect(lines).toContain('- предупреждений Lighthouse ещё 2: названы первые 3');
+  });
+
+  it('ошибку Lighthouse предел на предупреждения не вытесняет; повтор в одном прогоне — один номер', () => {
+    const { lines } = runMany([
+      measured({ ...CATALOG, warnings: ['первое', 'второе', 'третье', 'четвёртое', 'первое'] }),
+      measured({ ...CATALOG, perf: 0.6 }),
+      measured({ lcp: 9000, method: 'simulate', perf: null, error: { code: 'NO_FCP', message: 'The page did not paint any content.' } }),
+    ], 'obs-error-first');
+    const said = lines.filter((l) => / Lighthouse/.test(l) && !l.startsWith('- режим'));
+    expect(said).toEqual([
+      '- ошибка Lighthouse (прогон 3): `NO_FCP: The page did not paint any content.`',
+      '- предупреждение Lighthouse (прогон 1): `первое`',
+      '- предупреждение Lighthouse (прогон 1): `второе`',
+      '- предупреждение Lighthouse (прогон 1): `третье`',
+      '- предупреждений Lighthouse ещё 1: названы первые 3',
+    ]);
+  });
+
+  it('у ошибки только код или только слова — названо то, что есть', () => {
+    expect(one({ ...CATALOG, error: { code: 'PAGE_HUNG' } }, 'obs-err-code').lines).toContain('- ошибка Lighthouse: `PAGE_HUNG`');
+    expect(one({ ...CATALOG, error: { message: 'Не загрузилась', code: 7 } }, 'obs-err-msg').lines).toContain('- ошибка Lighthouse: `Не загрузилась`');
+    expect(one({ ...CATALOG, error: { code: ' ', message: '' } }, 'obs-err-empty').lines.join('\n')).not.toContain('ошибка Lighthouse');
+  });
+
+  it('сбой в самих строках о замере шаг не роняет: он назван строкой, таблица и расшифровка на месте', () => {
+    // Строки о замере — справка. Шаг Lighthouse идёт под `bash -e`: необработанный
+    // сбой здесь оставил бы страницу без строки в таблице. Сбой подставлен в
+    // настоящий модуль: на отчётах он не воспроизводится — разбор полей не падает.
+    writeFileSync(join(dir, 'obs-boom.json'), JSON.stringify(measured(CATALOG)));
+    const out = execFileSync('python3', ['-c', [
+      'import importlib.util, sys',
+      'spec = importlib.util.spec_from_file_location("site_audit", sys.argv[1])',
+      'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+      'def boom(reports): raise TypeError("подставной сбой")',
+      'm.runner_lines = boom',
+      'print(m.runner_lines_safe([{}]))',
+      'print(m.lighthouse_cli(["https://vedarai.ru/map", sys.argv[2], sys.argv[3]]))',
+    ].join('\n'), SCRIPT, join(dir, 'obs-boom.json'), join(dir, 'obs-boom.md')], { encoding: 'utf-8' });
+    expect(out).toContain("['- замер раннера: не разобран (TypeError: подставной сбой)']");
+    expect(out).toContain(`| ${PAGE} | 57 | 92 | 92 | 96 | 7.6 s | 1.7\u00a0s | 0.010 | 650 ms |`);
+    expect(readFileSync(join(dir, 'obs-boom.md'), 'utf-8')).toBe(`**${PAGE}**\n- замер раннера: не разобран (TypeError: подставной сбой)\n\n`);
+  });
+
+  it('только слова Lighthouse, без замера — названы и они', () => {
+    const { details } = run({ categories: {}, audits: {}, runWarnings: ['Страница не успела загрузиться'] }, 'obs-warn-only');
+    expect(details).toBe(`**${PAGE}**\n- предупреждение Lighthouse: \`Страница не успела загрузиться\`\n\n`);
+  });
+
+  describe('шапка таблицы', () => {
+    const header = (): string[] => execFileSync('python3', [SCRIPT, 'lighthouse-header'], { encoding: 'utf-8' }).trimEnd().split('\n');
+    const cells = (line: string): string[] => line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+
+    it('называет оба LCP и говорит, чем они разные', () => {
+      const [legend, blank, head, rule] = header();
+      expect(legend).toContain('«LCP» — цифра Lighthouse: в режиме simulate это пересчёт на медленный телефон, а не замер');
+      expect(legend).toContain('«LCP на раннере» — сколько прошло наяву');
+      // Между пояснением и таблицей — пустая строка: иначе таблица не разметится.
+      expect(blank).toBe('');
+      expect(cells(head)).toEqual(['страница', 'производительность', 'SEO', 'доступность', 'практики', 'LCP', 'LCP на раннере', 'CLS', 'TBT']);
+      expect(cells(rule).every((c) => c === '---')).toBe(true);
+      expect(header()).toHaveLength(4);
+    });
+
+    it('столбцов в шапке столько же, сколько в каждой строке: с замером, без него и «не измерено»', () => {
+      const [, , head, rule] = header();
+      const width = cells(head).length;
+      expect(cells(rule)).toHaveLength(width);
+      const rows = [
+        one(CATALOG, 'head-full').row,
+        run(LH12, 'head-lh12').row,
+        run('{"categories": ', 'head-broken').row,
+        runMany([null, null], 'head-none').row,
+        runMany([measured(CATALOG), null], 'head-runs').row,
+      ];
+      for (const row of rows) expect(cells(row), row).toHaveLength(width);
+      // Замер стоит в столбце, который шапка называет «LCP на раннере», сразу за LCP Lighthouse.
+      const at = cells(head).indexOf('LCP на раннере');
+      expect(cells(head)[at - 1]).toBe('LCP');
+      expect(cells(rows[0])[at]).toBe('1.7 s');
+      expect(cells(rows[0])[at - 1]).toBe('7.6 s');
+    });
   });
 });
