@@ -246,9 +246,12 @@ describe('поведение трёх роутов: в отправленном 
       .mockResolvedValueOnce({ rows: [{ date: '2026-07-01', available_slots: 8, booked_slots: 0, free_slots: 8 }], rowCount: 1 });
     const res = await tourSlots(req('http://localhost/api/tours/1/slots') as never, params('1'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { success: boolean; slots: unknown[] };
+    const body = await res.json() as { success: boolean; slots: Record<string, unknown>[] };
     expect(body.success).toBe(true);
-    expect(body.slots).toHaveLength(1);
+    expect(body.slots).toEqual([{ date: '2026-07-01', available: true }]);
+    expect(body.slots[0]).not.toHaveProperty('free_slots');
+    expect(body.slots[0]).not.toHaveProperty('available_slots');
+    expect(body.slots[0]).not.toHaveProperty('booked_slots');
   });
 });
 
@@ -627,7 +630,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   // Каталог и карточка
   'app/api/tours/route.ts': 'список туров GET /api/tours',
   'app/api/tours/[id]/route.ts': 'карточка тура по id',
-  'app/api/tours/[id]/slots/route.ts': 'свободные даты тура',
+  'lib/tours/tour-slots.ts': 'свободные даты тура',
   'app/api/tours/[id]/price/route.ts': 'цена тура на дату',
   'app/api/tours/[id]/availability/route.ts': 'доступность тура',
   'lib/tours/tour-detail-query.ts': 'каноническое чтение карточки /catalog/tours/[id]',
@@ -693,7 +696,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
  */
 const BY_LINK_READERS: Record<string, string> = {
   'app/api/tours/[id]/route.ts': 'карточка тура по id',
-  'app/api/tours/[id]/slots/route.ts': 'даты открытой карточки',
+  'lib/tours/tour-slots.ts': 'даты открытой карточки',
   'app/api/tours/[id]/price/route.ts': 'цена открытой карточки на дату',
   'app/api/tours/[id]/availability/route.ts': 'доступность открытой карточки',
   'lib/tours/tour-detail-query.ts': 'чтение карточки /catalog/tours/[id]',

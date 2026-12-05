@@ -8,11 +8,20 @@
  * «погода спокойная»); не прочитан — «сбой», не пустота. Между 56° и 57,5°
  * граница районов УГМС не названа — показаны оба блока с пометкой.
  */
-import { CloudSun } from 'lucide-react';
+import { CloudSun, Info } from 'lucide-react';
 import { kamchatkaTime } from '@/lib/weather/weather-format';
+import type { WeatherPlaceGroup } from '@/lib/weather/places';
 import { UGMS_BASE, UGMS_SOURCE_LABEL, UGMS_ZONE_LABELS, ugmsDayLabel, type UgmsRead } from '@/lib/weather/ugms-forecast';
 
-export function UgmsForecast({ read, today, scene = false }: { read: UgmsRead; today: string; scene?: boolean }) {
+/** День недели с заглавной: «Пн». Дата уже в `YYYY-MM-DD`, зона UTC — день не сдвигается. */
+function weekdayShort(date: string): string {
+  const w = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+
+export function UgmsForecast({
+  read, today, scene = false, placeGroup,
+}: { read: UgmsRead; today: string; scene?: boolean; placeGroup?: WeatherPlaceGroup }) {
   const muted = scene ? 'text-[var(--wx-fg-2)]' : 'text-[var(--text-secondary)]';
   const strong = scene ? 'text-[var(--wx-fg)]' : 'text-[var(--text-primary)]';
   const link = scene ? 'text-[var(--wx-fg)] underline underline-offset-2' : 'text-[var(--ocean)]';
@@ -21,7 +30,7 @@ export function UgmsForecast({ read, today, scene = false }: { read: UgmsRead; t
     const t = new Date(`${today}T00:00:00Z`).getTime();
     const d = new Date(`${date}T00:00:00Z`).getTime();
     const diff = Math.round((d - t) / 86_400_000);
-    return diff === 0 ? 'Сегодня' : diff === 1 ? 'Завтра' : ugmsDayLabel(date);
+    return diff === 0 ? 'Сегодня' : diff === 1 ? 'Завтра' : weekdayShort(date);
   };
   const source = (
     <a href={UGMS_BASE} target="_blank" rel="noopener noreferrer" className={link}>{UGMS_SOURCE_LABEL}</a>
@@ -43,6 +52,14 @@ export function UgmsForecast({ read, today, scene = false }: { read: UgmsRead; t
           {read.ambiguous ? (
             <p className={`text-sm ${muted}`}>
               Граница южных и северных районов в прогнозе не названа, поэтому показаны оба — место между ними.
+            </p>
+          ) : null}
+          {placeGroup === 'trail' ? (
+            <p className={`flex items-start gap-2 rounded-md px-2.5 py-2 text-sm ${scene ? 'border border-[var(--wx-glass-border)] bg-[var(--wx-glass-2)]' : 'bg-[#F2F4F7]'} ${strong}`} data-testid="ugms-not-volcano">
+              <Info size={16} aria-hidden className="mt-0.5 shrink-0" />
+              <span>
+                <b>Это прогноз по южным районам края, а не по вулкану.</b> В тексте — низины и побережья. Температуры в тексте — для низин; у модели — для высоты точки, поэтому они не сходятся.
+              </span>
             </p>
           ) : null}
           <ul className="flex flex-col gap-3">

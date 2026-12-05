@@ -261,9 +261,51 @@ describe('Кузьмич: «мой рейс задержан?»', () => {
     expect(text).toContain('+7 (41531) 99-999');
   });
 
-  it('инструмент — в чате Кузьмича, во внешний MCP не выдаётся', () => {
+  it('табло прочиталось, но пусто — «данных нет» со временем снимка, не «задержек нет» и не «рейса нет»', () => {
+    const empty: PkcBoard = {
+      departures: { kind: 'ok', flights: [] }, arrivals: { kind: 'ok', flights: [] }, fetchedAt: NOW.toISOString(),
+    };
+    for (const args of [{}, { flight: 'SU 1731' }]) {
+      const text = flightBoardText(empty, args);
+      expect(text).toContain('снято в 11:20 по Камчатке');
+      expect(text).toContain('Данных о рейсах нет');
+      expect(text).toContain('Это не значит, что рейсов или задержек нет');
+      expect(text).toContain('+7 (41531) 99-999');
+      expect(text).not.toMatch(/Задержек и отмен на прочитанном табло нет/);
+      expect(text).not.toMatch(/Рейса .* на табло сейчас нет/);
+      expect(text).not.toMatch(/статус:/);
+    }
+  });
+
+  it('одна сторона пуста, другая не прочиталась — та же честность, с причиной отказа', () => {
+    const text = flightBoardText({
+      departures: { kind: 'ok', flights: [] }, arrivals: { kind: 'failed', reason: 'HTTP 503' }, fetchedAt: NOW.toISOString(),
+    }, {});
+    expect(text).toContain('Данных о рейсах нет');
+    expect(text).toContain('Табло прилёта не прочиталось: HTTP 503.');
+  });
+
+  it('инструмент — и в чате Кузьмича, и во внешнем MCP (с 05.12), с английским слоем и подсказками', async () => {
+    const { PUBLIC_MCP_TOOLS, EXCLUDED_TOOLS, TOOL_ANNOTATIONS } = await import('@/lib/mcp/public-tools');
     expect(TOOL_REGISTRY.get_flight_board?.definition.function.name).toBe('get_flight_board');
-    expect(PUBLIC_MCP_TOOL_NAMES.has('get_flight_board')).toBe(false);
+    expect(PUBLIC_MCP_TOOL_NAMES.has('get_flight_board')).toBe(true);
+    expect(EXCLUDED_TOOLS.has('get_flight_board')).toBe(false);
+    // Только чтение; наружу идёт в момент вызова (pkc.aero и METAR).
+    expect(TOOL_ANNOTATIONS.get_flight_board).toEqual({
+      readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true,
+    });
+    const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === 'get_flight_board');
+    expect(tool?.annotations?.openWorldHint).toBe(true);
+    // Описание честное: снимок со временем, три минуты, причину табло не называет, пустое табло — не «нет задержек».
+    expect(tool?.description).toMatch(/snapshot/);
+    expect(tool?.description).toMatch(/up to 3 minutes/);
+    expect(tool?.description).toMatch(/Kamchatka time/);
+    expect(tool?.description).toMatch(/no reason for a delay/);
+    expect(tool?.description).toMatch(/no data with the snapshot time/);
+  });
+
+  it('снимок по-прежнему держится не дольше трёх минут', () => {
+    expect(readFileSync(join(__dirname, '../../lib/flights/pkc-board.ts'), 'utf-8')).toMatch(/BOARD_TTL_MS = 3 \* 60 \* 1000/);
   });
 });
 
@@ -391,6 +433,16 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.btn-short')?.textContent).toBe('Обновить');
     expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');
     expect(container.querySelector('.credit')).toBeTruthy();
+  });
+
+  it('на десктопе кнопка «Обновить страницу» на отдельной строке, не справа от «снято»', () => {
+    const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
+    const desk = css.split('Десктоп (≥640)')[1]?.split('@media (max-width: 639px)')[0] ?? '';
+    expect(desk).toMatch(/grid-area: btn/);
+    expect(desk).toMatch(/justify-self:\s*start/);
+    expect(desk).not.toMatch(/"meta btn"/);
+    const mob = css.split('@media (max-width: 639px)')[1] ?? '';
+    expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*position:\s*absolute/);
   });
 
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {

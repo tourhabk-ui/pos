@@ -708,8 +708,14 @@ withPg('витрина /operators: факты о живых турах, кноп
         const tid = await id(slug);
         const res = await GET(new NextRequest(`http://localhost/api/tours/${tid}/slots`), { params: Promise.resolve({ id: tid }) });
         expect(res.status).toBe(200);
-        const body = await res.json() as { data?: { date: string; free_slots: number }[]; slots?: { date: string; free_slots: number }[] };
-        return (body.data ?? body.slots ?? []).map((s) => [String(s.date).slice(0, 10), s.free_slots]);
+        const body = await res.json() as { slots?: { date: string; available?: boolean; free_slots?: number }[] };
+        for (const slot of body.slots ?? []) {
+          expect(slot).not.toHaveProperty('free_slots');
+          expect(slot).not.toHaveProperty('available_slots');
+          expect(slot).not.toHaveProperty('booked_slots');
+          expect(slot.available).toBe(true);
+        }
+        return (body.slots ?? []).map((s) => String(s.date).slice(0, 10));
       };
       // Окно ответа — от сегодня на год вперёд (база считает по своим часам):
       // ожидание сужается тем же окном, чтобы прошедший выезд не ронял проверку.
@@ -719,9 +725,9 @@ withPg('витрина /operators: факты о живых турах, кноп
       const inWindow = (ds: string[]) => ds.filter((d) => d >= w.a && d <= w.b);
       const KURIL = ['2027-07-19', '2027-08-02', '2027-08-16', '2027-08-30', '2027-09-13', '2027-09-27'];
       const TOLB = ['2027-07-26', '2027-08-09', '2027-08-23', '2027-09-06', '2027-09-20'];
-      expect(await slots('zaporozhets-kurilskoe-ozero-4-dnya')).toEqual(inWindow(KURIL).map((d) => [d, 12]));
-      expect(await slots('zaporozhets-kurilskoe-ozero-3-dnya')).toEqual(inWindow(KURIL).map((d) => [d, 12]));
-      expect(await slots('zaporozhets-tolbachik-4-dnya')).toEqual(inWindow(TOLB).map((d) => [d, 12]));
+      expect(await slots('zaporozhets-kurilskoe-ozero-4-dnya')).toEqual(inWindow(KURIL));
+      expect(await slots('zaporozhets-kurilskoe-ozero-3-dnya')).toEqual(inWindow(KURIL));
+      expect(await slots('zaporozhets-tolbachik-4-dnya')).toEqual(inWindow(TOLB));
       // Сами выезды записаны все, независимо от сегодняшней даты.
       const rec = await pool.query<{ slug: string; d: string; n: number }>(
         `SELECT t.slug, a.date::text AS d, a.available_slots AS n FROM tour_availability a

@@ -27,6 +27,8 @@ import type { MetarRead } from '@/lib/flights/metar';
 import { AirportWeather } from '@/components/flights/AirportWeather';
 import { FlightBoardSearch } from '@/components/flights/FlightBoardSearch';
 import { FlightBoardStale } from '@/components/flights/FlightBoardStale';
+import { FlightGate } from '@/components/flights/FlightGate';
+import { gateEligible } from '@/lib/flights/pkc-gate';
 import Link from 'next/link';
 import {
   FLIGHTS_ABOUT_SOURCES, FLIGHTS_ABOUT_TITLE, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_AIRPORT_KM_TO_CITY,
@@ -81,7 +83,7 @@ function StatusChip({ f }: { f: BoardFlight }) {
   return <span className={`bd ${badge}`}>{label}</span>;
 }
 
-function FlightRow({ f, withDirection }: { f: BoardFlight; withDirection?: boolean }) {
+function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: boolean; now: Date }) {
   const sched = kamchatkaClock(f.scheduledAt);
   const exp = f.expectedAt ? kamchatkaClock(f.expectedAt) : null;
   const late = f.lateMinutes !== null && f.lateMinutes >= 15 ? f.lateMinutes : null;
@@ -131,18 +133,22 @@ function FlightRow({ f, withDirection }: { f: BoardFlight; withDirection?: boole
           <span className="sub amber">позже на {lateWords(late)}</span>
         )}
       </td>
-      <td className="c-note">{noteParts.length > 0 ? noteParts.join('. ') : null}</td>
+      <td className="c-note">
+        {noteParts.length > 0 ? noteParts.join('. ') : null}
+        {gateEligible(f, now) && f.cardId ? <FlightGate cardId={f.cardId} /> : null}
+      </td>
     </tr>
   );
 }
 
 function FlightTable({
-  flights, cityHeader, withDirection, empty,
+  flights, cityHeader, withDirection, empty, now,
 }: {
   flights: BoardFlight[];
   cityHeader: string;
   withDirection?: boolean;
   empty: string;
+  now: Date;
 }) {
   return (
     <>
@@ -164,7 +170,7 @@ function FlightTable({
         </thead>
         <tbody>
           {flights.map((f) => (
-            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} />
+            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} now={now} />
           ))}
         </tbody>
       </table>
@@ -219,7 +225,8 @@ function PhoneIcon() {
   );
 }
 
-export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: MetarRead }) {
+export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoard; metar?: MetarRead; now?: Date }) {
+  const now = nowProp ?? new Date();
   const stamp = kamchatkaStamp(board.fetchedAt);
   const loaded = [board.departures, board.arrivals].filter((r): r is Extract<BoardRead, { kind: 'ok' }> => r.kind === 'ok');
   const disrupted = dedupeCodeshareFlights(loaded.flatMap((r) => r.flights).filter(isDisrupted));
@@ -318,6 +325,7 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
               <>
                 <p className="hint">Причину задержки табло не называет. Точное время — у авиакомпании.</p>
                 <FlightTable
+                now={now}
                   flights={disrupted}
                   cityHeader="Город"
                   withDirection
@@ -339,6 +347,7 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
               <p className="more-delayed">{delayedCountLabel(delayedDep)} → <a href="#delays">Задержки</a></p>
             )}
             <FlightTable
+                now={now}
               flights={sideFlights(board.departures)}
               cityHeader="Куда"
               empty={sideMessage(board.departures, sideFlights(board.departures).length === 0 ? 'На табло сейчас нет рейсов.' : 'Здесь ничего не нашлось: на снимке табло таких рейсов нет или они не подходят под поиск.')}
@@ -351,6 +360,7 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
               <p className="more-delayed">{delayedCountLabel(delayedArr)} → <a href="#delays">Задержки</a></p>
             )}
             <FlightTable
+                now={now}
               flights={sideFlights(board.arrivals)}
               cityHeader="Откуда"
               empty={sideMessage(board.arrivals, sideFlights(board.arrivals).length === 0 ? 'На табло сейчас нет рейсов.' : 'Здесь ничего не нашлось: на снимке табло таких рейсов нет или они не подходят под поиск.')}

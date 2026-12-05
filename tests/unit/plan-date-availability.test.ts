@@ -30,10 +30,11 @@ describe('B-3: дата дня доезжает до формы брони', () 
     expect(BOOKING).toMatch(/prev\.booking_date \? prev :/);
   });
 
-  it('карточка тура осталась на ISR — серверного searchParams нет', () => {
+  it('карточка тура не читает searchParams: ?date= идёт через динамический двойник /request, ISR-таймера нет', () => {
     const CATALOG_PAGE = readFileSync(join(ROOT, 'app/catalog/tours/[id]/page.tsx'), 'utf-8');
     for (const src of [CATALOG_PAGE]) {
-      expect(src).toMatch(/export const revalidate = 3600/);
+      expect(src).toMatch(/export const dynamic = 'force-dynamic'/);
+      expect(src).not.toMatch(/export const revalidate\\b/);
       expect(src).not.toMatch(/searchParams/);
     }
   });

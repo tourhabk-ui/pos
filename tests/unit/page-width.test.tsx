@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/lib/fish/fishing-tours', () => ({ getFishingTours: async () => [] }));
 
@@ -51,8 +52,8 @@ describe('правило ширины', () => {
 describe('/fish: у витрины есть ширина и поля', () => {
   it('сетка видов — внутри контейнера витрины, а не от края до края', async () => {
     const { container } = render(await FishIndexPage());
-    const grid = container.querySelector('.grid a[href^="/fish/"]')?.closest('.grid') as HTMLElement;
-    const shell = grid.parentElement as HTMLElement;
+    const row = container.querySelector('a.fish-sp-row[href^="/fish/"]') as HTMLElement;
+    const shell = row.closest('[class*="max-w-[1280px]"]') as HTMLElement;
     expect(shell.className).toContain('max-w-[1280px]');
     expect(shell.className).toContain('px-4');
   });

@@ -1,0 +1,116 @@
+'use client';
+
+import React, { useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { chipLabel, NEAR_WINDOW_DAYS, type CompactDates } from '@/lib/tours/compact-dates';
+import { useTourDate } from '@/components/tours/TourDateContext';
+import './tour-dates-compact.css';
+
+/**
+ * «Ближайшие даты» под ценой (слово владельца 05.12, «Да, как в макете»).
+ *
+ * Серверный HTML целиком: заголовок-абзац (дерево H2 не меняется), до пяти
+ * чипов-ссылок `?date=…#booking` с rel=nofollow (без JS работают как ссылки на
+ * динамический двойник с предзаполненной формой), нативный <details> «Весь
+ * календарь». Сетка грузится через next/dynamic и запрашивает /slots только
+ * после первого открытия. С JS клик по чипу кладёт дату в общее состояние и
+ * прокручивает к форме. Чисел мест здесь нет.
+ */
+const TourDatesFull = dynamic(() => import('@/components/tours/TourDatesFull'), {
+  ssr: false,
+  loading: () => <p className="td__legend" aria-busy="true">Загружаем даты…</p>,
+});
+
+/** Видимый экземпляр якоря: на десктопе колонка справа, на телефоне карточка решения. */
+export function scrollToDates(): void {
+  const wide = typeof window !== 'undefined' && window.matchMedia?.('(min-width:1024px)').matches;
+  const el = document.getElementById(wide ? 'dates-d' : 'dates');
+  if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+export default function TourDatesCompact({
+  data, basePath, tourId, tourTitle, variant,
+}: {
+  data: CompactDates;
+  basePath: string;
+  tourId: number;
+  tourTitle: string;
+  /** m — карточка решения на телефоне (id="dates"), d — правая колонка десктопа (id="dates-d"). */
+  variant: 'm' | 'd';
+}) {
+  const shared = useTourDate();
+  const [opened, setOpened] = useState(false);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const selected = shared?.date ?? '';
+  const suf = variant === 'm' ? '' : '-d';
+  const first = data.dates[0];
+
+  const toBooking = () => {
+    const el = document.getElementById('booking');
+    if (el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30);
+  };
+  const choose = (date: string) => {
+    shared?.pick(date);
+    if (detailsRef.current) detailsRef.current.open = false;
+    toBooking();
+  };
+
+  return (
+    <div
+      className={`td ${variant === 'm' ? 'td-wrap-m lg:hidden' : 'td-wrap-d hidden lg:block'}`}
+      id={`dates${suf}`}
+      data-testid="tour-dates"
+      data-dates-mode={data.mode}
+    >
+      <p className="td__title" id={`td-title${suf}`}>Ближайшие даты</p>
+      {data.mode === 'later' && first && (
+        <p className="td__note">В ближайшие {NEAR_WINDOW_DAYS} дней свободных дат нет. Ближайшие — с {chipLabel(first).long}.</p>
+      )}
+      {data.mode === 'none' && <p className="td__empty">Свободных дат пока нет.</p>}
+      {data.mode === 'failed' && <p className="td__empty">Не удалось прочитать даты. Откройте календарь или укажите дату в заявке.</p>}
+      {data.dates.length > 0 && (
+        <ul className="td__chips" aria-labelledby={`td-title${suf}`}>
+          {data.dates.map((iso) => {
+            const l = chipLabel(iso);
+            return (
+              <li key={iso}>
+                <a
+                  className="td__chip"
+                  href={`${basePath}?date=${iso}#booking`}
+                  rel="nofollow"
+                  data-date={iso}
+                  aria-label={l.aria}
+                  aria-current={selected === iso ? 'true' : undefined}
+                  onClick={shared ? (e) => { e.preventDefault(); choose(iso); } : undefined}
+                >
+                  <span className="td__chip-wd">{l.wd}</span>
+                  <span className="td__chip-d">{l.short}</span>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <details
+        ref={detailsRef}
+        className="td__full"
+        onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) setOpened(true); }}
+      >
+        <summary className="td__toggle"><span className="td__toggle-text" data-closed="Весь календарь" data-open="Свернуть" /></summary>
+        <div className="td__cal">
+          {opened ? (
+            <TourDatesFull
+              tourId={tourId}
+              tourTitle={tourTitle}
+              value={selected}
+              onPick={choose}
+              onClear={() => shared?.pick('')}
+            />
+          ) : (
+            <p className="td__legend">Календарь откроется после загрузки страницы. Дату можно указать и в заявке ниже.</p>
+          )}
+        </div>
+      </details>
+    </div>
+  );
+}

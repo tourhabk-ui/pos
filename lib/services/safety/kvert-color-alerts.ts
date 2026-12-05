@@ -13,6 +13,7 @@
  * жёлтый/оранжевый/красный — пишем: для разведки это появление угрозы.
  * Код unassigned событием не бывает.
  */
+import { KVERT_ACC_ID_PREFIX } from '@/lib/safety/alert-origin';
 import { ACC_META, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { volcanoesNamedIn, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 
@@ -54,7 +55,7 @@ export function kvertVolcanoZones(volcanoName: string): string[] {
 
 /** Общее начало `external_id` у событий одного вулкана. */
 export function kvertAlertIdPrefix(slug: string): string {
-  return `kvert-acc/${slug}/`;
+  return `${KVERT_ACC_ID_PREFIX}${slug}/`;
 }
 
 const SEVERITY: Record<Exclude<AccColor, 'unassigned'>, 0 | 1 | 2 | 3> = {

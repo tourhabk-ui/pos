@@ -25,6 +25,10 @@ import { pickupForCard } from '@/lib/tours/pickup';
 import TourReviewForm from '@/components/marketplace/TourReviewForm';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
+import TourDatesCompact, { scrollToDates } from '@/components/tours/TourDatesCompact';
+import { TourDateProvider, useTourDate } from '@/components/tours/TourDateContext';
+import { chipLabel, type CompactDates } from '@/lib/tours/compact-dates';
+import { tourPath } from '@/lib/tours/tour-url';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { operatorPagePath } from '@/lib/operators/page-link';
 // Просмотрщик фото — общий для всех галерей (карточка тура, оператор, перевозчик).
@@ -372,7 +376,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, newsChannel }: { prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const dayStatus = useDayStatus();
   const [wishlisted, setWishlisted] = useState(false);
@@ -419,6 +423,8 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
   const bookingRef = useRef<HTMLDivElement>(null);
   const [decisionAbove, setDecisionAbove] = useState(false);
   const [bookingInView, setBookingInView] = useState(false);
+  const [datesInView, setDatesInView] = useState(false);
+  const sharedDate = useTourDate();
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') {
       // Без наблюдателя положения не узнать — панель показывается всегда:
@@ -441,9 +447,20 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
       o.observe(form);
       obs.push(o);
     }
+    // Блок «Ближайшие даты» на телефоне (id="dates"): пока он на экране, панель
+    // внизу его не дублирует.
+    const datesEl = document.getElementById('dates');
+    if (datesEl) {
+      const o = new IntersectionObserver(([e]) => setDatesInView(e.isIntersecting));
+      o.observe(datesEl);
+      obs.push(o);
+    }
     return () => obs.forEach(o => o.disconnect());
   }, []);
-  const barShown = decisionAbove && !bookingInView;
+  const barShown = decisionAbove && !bookingInView && !datesInView;
+  const pickedDate = sharedDate?.date ?? '';
+  const basePath = tourPath({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null });
+  const requestLabel = pickedDate ? `Оставить заявку на ${chipLabel(pickedDate).long.replace(/ \d{4}$/, '')}` : 'Оставить заявку';
 
   // Реальное состояние избранного при загрузке. Раньше wishlisted всегда
   // стартовал false: после перезагрузки тур «выпадал» из избранного, а ошибки
@@ -626,7 +643,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
           <div data-testid="tour-hero-status" className="relative z-[2] px-4 flex items-start">
             <Link
               href="/safety"
-              className="inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:text-white hover:no-underline backdrop-blur-md bg-black/40 border border-white/15 transition-colors hover:bg-black/55"
+              className="fx-solid-on-photo inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:text-white hover:no-underline transition-colors"
               style={{ fontFamily: FM, minHeight: 44 }}
             >
               <span
@@ -717,7 +734,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               // уходила одна во второй ряд, оставляя ~260px пустого стекла
               // (аудит П6, #140). С sm — прежняя пилюля по содержимому.
               <div
-                className="mt-6 grid sm:inline-flex sm:flex-wrap rounded-2xl overflow-hidden pointer-events-auto backdrop-blur-md bg-black/40 border border-white/15"
+                className="fx-solid-on-photo mt-6 grid sm:inline-flex sm:flex-wrap rounded-2xl overflow-hidden pointer-events-auto"
                 style={{ gridTemplateColumns: `repeat(${instrument.length}, minmax(0, 1fr))` }}
               >
                 {instrument.map((c, i) => (
@@ -794,8 +811,11 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                   {tourPaymentLine(platformAcceptsPayments())}
                 </p>
+                {compactDates && (
+                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" />
+                )}
                 <a href="#booking" className="ds-btn ds-btn-primary w-full mt-4 justify-center text-sm" style={{ minHeight: 44 }}>
-                  Узнать свободные даты
+                  {requestLabel}
                 </a>
               </div>
             </div>
@@ -1277,6 +1297,12 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 </div>
                 <p className="text-sm text-[var(--text-secondary)] mb-4">{priceLabel}</p>
 
+                {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
+                    на телефоне тот же блок стоит в карточке решения. */}
+                {compactDates && (
+                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" />
+                )}
+
                 {/* Действие — сразу под ценой, в первом экране десктопа. Без него
                     на 1440×900 цена стояла на y≈605, а первая кнопка (submit) —
                     на y≈1850: щит, заголовок формы и календарь съедали экран
@@ -1284,8 +1310,8 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                     форма — переход к единственной (#booking). На телефоне ту же
                     роль играет карточка решения (lg:hidden), поэтому здесь —
                     только lg. */}
-                <a href="#booking" data-testid="aside-cta" className="hidden lg:flex ds-btn ds-btn-primary w-full mb-4 justify-center text-sm" style={{ minHeight: 44 }}>
-                  Узнать свободные даты
+                <a href="#booking" data-testid="aside-cta" className="hidden lg:flex ds-btn ds-btn-primary w-full mb-4 mt-4 justify-center text-sm" style={{ minHeight: 44 }}>
+                  {requestLabel}
                 </a>
 
                 {/* Щит — НАД формой: главная гарантия стоит до действия, а не
@@ -1301,7 +1327,7 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                     без отступа форма уходит под фиксированную шапку. */}
                 <div id="booking" ref={bookingRef} className="scroll-mt-24" data-tour-id={tour.id} data-tour-slug={(tour as { slug?: string | null }).slug ?? undefined}>
                   <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места, оплата только после подтверждения.</p>
-                  <BookingFormClient initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
+                  <BookingFormClient datesAbove={compactDates !== null} initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
                     priceUnit={tour.price_unit}
                     askSeatsFirst={askSeatsFirst}
                     seasonWindow={seasonWindow}
@@ -1370,8 +1396,15 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
               <span className="text-xs text-[var(--text-secondary)] truncate">{priceLabel}</span>
             </div>
           </div>
-          <a href="#booking" tabIndex={barShown ? undefined : -1} className="ds-btn ds-btn-primary text-sm shrink-0" style={{ minHeight: 44 }}>
-            Узнать свободные даты
+          {/* Дата ещё не выбрана — панель ведёт к датам (#dates), выбрана — к форме. */}
+          <a
+            href={compactDates && !pickedDate ? '#dates' : '#booking'}
+            onClick={compactDates && !pickedDate ? (e) => { e.preventDefault(); scrollToDates(); } : undefined}
+            tabIndex={barShown ? undefined : -1}
+            className="ds-btn ds-btn-primary text-sm shrink-0"
+            style={{ minHeight: 44 }}
+          >
+            {compactDates && !pickedDate ? 'Выбрать дату' : requestLabel}
           </a>
         </div>
       </div>
@@ -1386,5 +1419,14 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
         <PhotoLightbox images={allPhotos} alt={tour.title} startIdx={lightbox} onClose={() => setLightbox(null)} captions={photoCaptions} />
       )}
     </div>
+  );
+}
+
+/** Страница тура: выбранная дата общая для блока «Ближайшие даты» (два экземпляра) и формы заявки. */
+export default function TourDetailClient(props: Parameters<typeof TourDetailInner>[0]) {
+  return (
+    <TourDateProvider>
+      <TourDetailInner {...props} />
+    </TourDateProvider>
   );
 }

@@ -108,7 +108,9 @@ describe('запреты: клиентское дерево заголовков
     expect(card).toContain("import type { NewsChannelLink } from '@/lib/seo/news-channel'");
     const page = read('app/catalog/tours/[id]/page.tsx');
     expect(page).not.toMatch(/from '@\/components\/layout\/Footer'/);
-    expect(page).toMatch(/export const revalidate = 3600;/);
+    // Страница динамическая: ближайшие даты и канал подвала не кэшируются.
+    expect(page).toMatch(/export const dynamic = 'force-dynamic'/);
+    expect(page).not.toMatch(/export const revalidate\b/);
   });
 
   it('модуль канала не читает окружение при загрузке', async () => {
