@@ -1157,15 +1157,15 @@ const CSS = `
    хватало бюджета ширины (см. комментарий у .topbar). */
 .v7 .hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;width:100%}
 .v7 .hero-brand{display:flex;align-items:center;gap:9px;color:rgba(255,255,255,.95);filter:drop-shadow(0 1px 10px rgba(0,0,0,.45))}
-/* Стекло — поверх фото, где ему и место по §2. */
-.v7 .hero-share{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:999px;background:#003580;border:1px solid rgba(255,255,255,.15);color:#fff;cursor:pointer;transition:background .2s}
+/* Круглые кнопки героя: сплошная #003580 без стекла и blur, белая обводка 2px и лёгкая тень (05.12, после #4144 заливка терялась на тёмном фото). */
+.v7 .hero-share{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:999px;background:#003580;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);color:#fff;cursor:pointer;transition:background .2s}
 .v7 .hero-share:hover{background:#00285f}
-/* Чаты Кузьмича под «Поделиться» (владелец 23.10): тот же круг и то же стекло.
+/* Чаты Кузьмича под «Поделиться» (владелец 23.10): тот же круг. После #4144 заливка сплошная #003580; 05.12 — белая обводка 2px и лёгкая тень, без стекла и blur.
    Столбик вне потока — высота героя прежняя. Видимый круг 40px, как у
    «Поделиться», а цель пальца — 44px за счёт невидимого поля. */
 .v7 .hero-acts{position:relative;flex:none}
 .v7 .hero-chats{position:absolute;top:48px;right:0;z-index:1;display:flex;flex-direction:column;gap:8px}
-.v7 .hero-chat{position:relative;width:40px;height:40px;display:grid;place-items:center;border-radius:999px;background:#003580;border:1px solid rgba(255,255,255,.15);transition:background .2s}
+.v7 .hero-chat{position:relative;width:40px;height:40px;display:grid;place-items:center;border-radius:999px;background:#003580;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);color:#fff;transition:background .2s}
 .v7 .hero-chat::before{content:'';position:absolute;inset:-2px;border-radius:999px}
 .v7 .hero-chat:focus-visible{outline:2px solid rgba(255,255,255,.9);outline-offset:2px}
 .v7 .hero-chat:hover{background:#00285f}
