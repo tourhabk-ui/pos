@@ -90,23 +90,47 @@ UPDATE places
    AND lat IS NOT NULL
    AND lat::float8 <= 53.10;
 
--- Не легла строка — не молчим: имя сменилось или записи нет (§4.0).
+-- Не легла нужная пара — не молчим: имя сменилось или записи нет (§4.0).
+-- Три отдельные проверки, а не «меньше трёх из четырёх»: суммарный порог
+-- пропускал бы отсутствие группы→Ключевская или Камень→Ключевская, если
+-- легли обе записи Безымянного. Миграция не падает: WARNING, не EXCEPTION.
 DO $$
-DECLARE n int;
+DECLARE
+  has_group_klyu boolean;
+  has_kamen_klyu boolean;
+  has_group_bez  boolean;
 BEGIN
-  SELECT count(*) INTO n FROM place_volcano_links
-   WHERE (place_id, volcano_place_id) IN (
-     ('6f685f53-a464-404c-94e3-4f64baa093be', '54b106de-d81a-42af-9a41-32ee49604309'),
-     ('6f685f53-a464-404c-94e3-4f64baa093be', 'cdc84f9a-86fc-44e3-95a3-47cea76e63e3'),
-     ('6f685f53-a464-404c-94e3-4f64baa093be', '86431378-7709-4c8b-8d92-dab24dc1daaf'),
-     ('dec9e9ec-dbe2-46d0-aed3-6d9797af2b52', '54b106de-d81a-42af-9a41-32ee49604309')
-   );
-  -- Четыре строки: Безымянный — две записи одного вулкана, одна может быть
-  -- не видна. Меньше трёх — не легла группа или Камень.
-  IF n < 3 THEN
-    RAISE WARNING '[1543] привязок % из 4 — записи нет или переименована, сверить с продом (#4145)', n;
-  ELSE
-    RAISE NOTICE '[1543] привязок: % из 4', n;
+  SELECT EXISTS (
+    SELECT 1 FROM place_volcano_links
+     WHERE place_id = '6f685f53-a464-404c-94e3-4f64baa093be'
+       AND volcano_place_id = '54b106de-d81a-42af-9a41-32ee49604309'
+  ) INTO has_group_klyu;
+  SELECT EXISTS (
+    SELECT 1 FROM place_volcano_links
+     WHERE place_id = 'dec9e9ec-dbe2-46d0-aed3-6d9797af2b52'
+       AND volcano_place_id = '54b106de-d81a-42af-9a41-32ee49604309'
+  ) INTO has_kamen_klyu;
+  -- Хотя бы одна из двух записей Безымянного: какая видима на проде, неизвестно.
+  SELECT EXISTS (
+    SELECT 1 FROM place_volcano_links
+     WHERE place_id = '6f685f53-a464-404c-94e3-4f64baa093be'
+       AND volcano_place_id IN (
+         'cdc84f9a-86fc-44e3-95a3-47cea76e63e3',
+         '86431378-7709-4c8b-8d92-dab24dc1daaf'
+       )
+  ) INTO has_group_bez;
+
+  IF NOT has_group_klyu THEN
+    RAISE WARNING '[1543] нет пары «Ключевская группа вулканов» → «Вулкан Ключевская сопка» — записи нет или переименована, сверить с продом (#4145)';
+  END IF;
+  IF NOT has_kamen_klyu THEN
+    RAISE WARNING '[1543] нет пары «Камень» → «Вулкан Ключевская сопка» — записи нет или переименована, сверить с продом (#4145)';
+  END IF;
+  IF NOT has_group_bez THEN
+    RAISE WARNING '[1543] нет ни одной связи «Ключевская группа вулканов» с Безымянным (cdc84f9a / 86431378) — записи нет или переименована, сверить с продом (#4145)';
+  END IF;
+  IF has_group_klyu AND has_kamen_klyu AND has_group_bez THEN
+    RAISE NOTICE '[1543] привязки на месте: группа → Ключевская, Камень → Ключевская, группа → хотя бы одна запись Безымянного';
   END IF;
 END $$;
 

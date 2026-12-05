@@ -1707,11 +1707,13 @@ withPg('кого накрывает предупреждение', () => {
       // Ветер: север — группа получает, юг — больше нет.
       expect(await coveredBy(north)).toContain(GROUP.name);
       expect(await coveredBy(south)).not.toContain(GROUP.name);
-      const g = (await pool.query<{ zone: string; lat: number }>(
-        `SELECT zone, lat::float8 AS lat FROM places WHERE id = $1`, [GROUP.id],
+      const g = (await pool.query<{ zone: string; lat: string; lng: string }>(
+        `SELECT zone, lat::text AS lat, lng::text AS lng FROM places WHERE id = $1`, [GROUP.id],
       )).rows[0]!;
       expect(g.zone).toBe('northern');
-      expect(g.lat).toBeGreaterThan(55);
+      // Центр группы из 660: numeric(10,8)/numeric(11,8), без потери цифр.
+      expect(Number(g.lat)).toBe(56.0566);
+      expect(Number(g.lng)).toBe(160.6439);
 
       // Причина каждой связи названа словами и ссылается на issue.
       const { rows } = await pool.query<{ place_id: string; volcano_place_id: string; reason: string }>(
