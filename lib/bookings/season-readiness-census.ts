@@ -180,6 +180,19 @@ export const MIGRATIONS_WITH_PAST_DATES: Readonly<Record<string, string>> = {
 /** Строка, созданная миграцией: не раньше этого до отметки `_migrations` и не позже неё. */
 const MIGRATION_ROW_WINDOW = `interval '10 minutes'`;
 
+/**
+ * Дата, открытая Ведаром по оценке, остаётся его оценкой, только пока строку
+ * никто не правил: время правки не позже создания больше чем на минуту, то же
+ * правило, что у миграции 1421 (триггер trigger_tour_availability_timestamp
+ * ставит его при каждой правке; неизвестное время — тоже правка). Кабинет на
+ * сайте и кнопки дат в чате правят строку без журнала, и правка может быть
+ * подтверждением компании, поэтому такая дата — «не записано», а не «Ведар».
+ * Бронь тоже двигает время правки: дата с бронью идёт в «не записано» — это
+ * неточно, но не ложно. Даты миграции со слов компании правка не меняет:
+ * компания их назвала.
+ */
+const NOT_EDITED_SINCE_CREATED = `ta.updated_at IS NOT NULL AND ta.updated_at <= ta.created_at + interval '1 minute'`;
+
 /** Исходы даты в итоге открытия (чат и MAX администратора), при которых дата названа открытой. */
 const OPEN_RESULTS_SQL = `('opened', 'reopened', 'updated', 'already_open')`;
 
@@ -203,7 +216,8 @@ function migrationBranches(): string {
               AND EXISTS (
               SELECT 1 FROM _migrations m
                WHERE m.name = ${file}::text
-                 AND ta.created_at BETWEEN m.applied_at - ${MIGRATION_ROW_WINDOW} AND m.applied_at)
+                 AND ta.created_at BETWEEN m.applied_at - ${MIGRATION_ROW_WINDOW} AND m.applied_at)${m.origin === 'vedar_estimate' ? `
+              AND ${NOT_EDITED_SINCE_CREATED}` : ''}
             THEN '${m.origin}'`;
   }).join('\n        ');
 }
@@ -376,9 +390,9 @@ export interface CompanyReadiness {
   meets_goal: boolean | null;
   /**
    * Почему цель «не знаем»: даты не прочитались, или даты есть, но кто их
-   * открыл, не записано (дверь без журнала, например кабинет на сайте) — такие
-   * даты могут быть и от компании, поэтому «нет» сказать нельзя. null — цель
-   * известна.
+   * открыл или правил, не записано (дверь без журнала: кабинет на сайте,
+   * кнопки дат в чате) — такие даты могут быть и от компании, поэтому «нет»
+   * сказать нельзя. null — цель известна.
    */
   goal_unknown: GoalUnknown | null;
 }
@@ -558,11 +572,11 @@ const ddmm = (iso: string): string => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 const ddmmyyyy = (iso: string): string => `${ddmm(iso)}.${iso.slice(0, 4)}`;
 
 const ORIGIN_WORDS: Record<DateOrigin, string> = {
-  operator_chat: 'открыла компания в чате',
+  operator_chat: 'открыла компания словами в чате',
   admin_words: 'открыл владелец в MAX с её слов',
   migration_words: 'записаны миграцией с её слов',
   vedar_estimate: 'открыл Ведар по описанию тура, в цель не идут',
-  unknown: 'кто открыл, не записано',
+  unknown: 'кто открыл или правил, не записано',
 };
 
 const CHANNEL_WORDS: Record<Channel, string> = {
@@ -608,7 +622,7 @@ const GOAL_WORDS = (c: CompanyReadiness): string => {
   if (c.meets_goal === true) return 'Цель: есть.';
   if (c.meets_goal === false) return 'Цель: нет.';
   return c.goal_unknown === 'origin_not_recorded'
-    ? 'Цель: не знаем — даты есть, но кто их открыл, не записано.'
+    ? 'Цель: не знаем — даты есть, но кто их открыл или правил, не записано.'
     : 'Цель: не знаем — даты не прочитаны.';
 };
 
@@ -640,7 +654,7 @@ export function buildSeasonReadinessText(r: SeasonReadiness, limit = WATCHDOG_ME
     `<b>Готовность к лету ${r.summer.year}</b> — перепись на ${ddmm(r.today)}`,
     `Компаний с турами на витрине: ${r.companies.length}. Лето — ${ddmm(r.summer.from)}–${ddmmyyyy(r.summer.to)}, прошедшие дни не считаются.`,
     `Цель к 1 февраля: у каждой компании летние даты, открытые ею или с её слов, или тур «в любой день сезона», который можно начать летом. Сейчас: ${meets} из ${r.companies.length}`
-      + (notRecorded > 0 ? `; не знаем у ${notRecorded}: даты есть, но кто их открыл, не записано` : '')
+      + (notRecorded > 0 ? `; не знаем у ${notRecorded}: даты есть, но кто их открыл или правил, не записано` : '')
       + (unread > 0 ? `; не знаем у ${unread}: даты не прочитаны` : '') + '.',
   ].join('\n');
 
@@ -648,8 +662,9 @@ export function buildSeasonReadinessText(r: SeasonReadiness, limit = WATCHDOG_ME
   if (r.test_bookings !== null && r.test_bookings > 0) tail.push(`Пробные брони (имя начинается с «ТЕСТ») в счёт не вошли: ${r.test_bookings}.`);
   if (r.failures.length > 0) tail.push(`Не прочитано: ${r.failures.join(', ')}. Это отказ замера, а не ноль.`);
   tail.push('Первый ответ — по ленте CRM: ответ мимо ленты сюда не попадает, лента пишется не всеми дверями.');
-  tail.push('Кто открыл дату, записывают чат компании, MAX владельца и миграции. Кабинет на сайте такой записи не ведёт: '
-    + 'его даты и даты других дверей без журнала — «кто открыл, не записано», и цель у такой компании — «не знаем», а не «нет».');
+  tail.push('Кто открыл дату, записывают даты словами в чате компании, MAX владельца и миграции. Кабинет на сайте и кнопки дат '
+    + 'в чате такой записи не ведут: их даты и даты Ведара, которые потом правили, — «кто открыл или правил, не записано». '
+    + 'Если других дат от компании и тура «в любой день сезона» у неё нет, цель — «не знаем», а не «нет».');
   const footer = tail.join('\n');
 
   const blocks: string[] = [];

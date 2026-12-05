@@ -157,7 +157,7 @@ describe('сборка переписи', () => {
     expect(r.test_bookings).toBe(3);
   });
 
-  it('цель по каждому источнику: слова компании — да, оценка Ведара — нет, «кто открыл, не записано» — не знаем', async () => {
+  it('цель по каждому источнику: слова компании — да, оценка Ведара — нет, «кто открыл или правил, не записано» — не знаем', async () => {
     fx.companies = [
       company({ partner_id: 'p-1', name: 'Чат' }),
       company({ partner_id: 'p-2', name: 'Владелец' }),
@@ -256,7 +256,7 @@ describe('текст владельцу', () => {
     expect(text).toContain('<b>Готовность к лету 2027</b> — перепись на 07.12');
     expect(text).toContain('Компаний с турами на витрине: 3. Лето — 01.06–30.09.2027');
     expect(text).toContain('Сейчас: 2 из 3.');
-    expect(text).toContain('Летние даты: открыла компания в чате — 4 (туров 1); кто открыл, не записано — 3 (туров 1).');
+    expect(text).toContain('Летние даты: открыла компания словами в чате — 4 (туров 1); кто открыл или правил, не записано — 3 (туров 1).');
     expect(text).toContain('Летние даты: открыл Ведар по описанию тура, в цель не идут — 30 (туров 10).');
     expect(text).toContain('Летних дат нет.');
     expect(text).toContain('«В любой день сезона»: можно начать летом — 1, без записанного сезона — 2.');
@@ -271,7 +271,8 @@ describe('текст владельцу', () => {
     expect(text).toContain('Цель: есть.');
     expect(text).toContain('Цель: нет.');
     // Откуда даты без записи, текст не гадает: называет двери с журналом и без.
-    expect(text).toContain('Кабинет на сайте такой записи не ведёт');
+    expect(text).toContain('Кабинет на сайте и кнопки дат в чате такой записи не ведут');
+    expect(text).toContain('Если других дат от компании и тура «в любой день сезона» у неё нет, цель — «не знаем», а не «нет».');
     expect(text).not.toContain('обычно');
     expect(text).toContain('Пробные брони (имя начинается с «ТЕСТ») в счёт не вошли: 3.');
     expect(text).not.toContain('Не прочитано:');
@@ -287,8 +288,8 @@ describe('текст владельцу', () => {
   it('даты без записи, кто открыл: в шапке и у компании — «не знаем», а не «нет»', async () => {
     fx.dates = [{ partner_id: 'p-a', origin: 'unknown', dates: 3, tours: 1 }];
     const text = buildSeasonReadinessText(await census());
-    expect(text).toContain('Сейчас: 1 из 3; не знаем у 1: даты есть, но кто их открыл, не записано.');
-    expect(text).toContain('Цель: не знаем — даты есть, но кто их открыл, не записано.');
+    expect(text).toContain('Сейчас: 1 из 3; не знаем у 1: даты есть, но кто их открыл или правил, не записано.');
+    expect(text).toContain('Цель: не знаем — даты есть, но кто их открыл или правил, не записано.');
   });
 
   it('название компании экранировано: HTML из базы разметкой не становится', async () => {
@@ -331,6 +332,23 @@ describe('текст владельцу', () => {
       new_over_24h: 1, failed_measures: 0,
     });
     expect(JSON.stringify(counts)).not.toMatch(/Альфа|Бета|Вега/);
+  });
+
+  it('«не знаем» в числах журнала — отдельно от «есть»', async () => {
+    // Альфа — только даты без записи, Бета — оценка Ведара, Вега — тур «в любой день».
+    fx.dates = [
+      { partner_id: 'p-a', origin: 'unknown', dates: 3, tours: 1 },
+      { partner_id: 'p-b', origin: 'vedar_estimate', dates: 30, tours: 2 },
+    ];
+    expect(seasonReadinessCounts(await census())).toMatchObject({ companies: 3, meets_goal: 1, goal_origin_not_recorded: 1, failed_measures: 0 });
+  });
+
+  it('отказ другого замера числа цели не трогает', async () => {
+    fx.broken.add('responses');
+    expect(seasonReadinessCounts(await census())).toMatchObject({ meets_goal: 2, goal_origin_not_recorded: 0, new_over_24h: 1, failed_measures: 1 });
+    fx.broken.clear();
+    fx.broken.add('counts');
+    expect(seasonReadinessCounts(await census())).toMatchObject({ meets_goal: 2, goal_origin_not_recorded: 0, new_over_24h: null, failed_measures: 1 });
   });
 
   it('число из непрочитанного замера — null, а не ноль', async () => {

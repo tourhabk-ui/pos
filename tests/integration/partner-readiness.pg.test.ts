@@ -693,9 +693,10 @@ withPg('готовность партнёра: факты из базы', () => 
       );
       tour[key] = Number(rows[0].id);
     };
+    /** Время правки строки — как у вставленной миграцией: равно созданию. */
     const addDate = (key: string, date: string, o: { createdAt?: string; cancelled?: boolean; deleted?: boolean } = {}) => pool.query(
-      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots, is_cancelled, created_at, deleted_at)
-       VALUES ($1, $2, 8, 0, $3, COALESCE($4::timestamp, NOW()), CASE WHEN $5::boolean THEN NOW() END)`,
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots, is_cancelled, created_at, updated_at, deleted_at)
+       VALUES ($1, $2, 8, 0, $3, COALESCE($4::timestamp, NOW()), COALESCE($4::timestamp, NOW()), CASE WHEN $5::boolean THEN NOW() END)`,
       [tour[key], date, o.cancelled === true, o.createdAt ?? null, o.deleted === true],
     );
     const chatProposal = (partner: string, key: string, perDate: Array<{ date: string; result: string }>, status = 'done') => pool.query(
@@ -833,6 +834,8 @@ withPg('готовность партнёра: факты из базы', () => 
       await addBooking('a1', { status: 'confirmed', userId: null, phone: PHONE, date: '2027-08-15' });
       await addBooking('a1', { status: 'new', userId: null, phone: PHONE, date: '2027-08-15', deleted: true });
       await addBooking('a1', { status: 'new', phone: PHONE, date: '2027-08-15' });
+      await addBooking('a1', { status: 'new', userId: null, phone: '8 914 123-45-67', date: '2027-08-18' });
+      await addBooking('a1', { status: 'new', userId: null, phone: '+7 914 123-45-67', date: '2027-08-18' });
       await addBooking('a1', { status: 'new', userId: null, phone: '', date: '2027-08-17' });
       await addBooking('a1', { status: 'new', userId: null, phone: 'нет', date: '2027-08-17' });
       // Пробные брони: в счёт не идут, считаются отдельно. «Тестов» — не пробная.
@@ -912,7 +915,20 @@ withPg('готовность партнёра: факты из базы', () => 
 
     it('даты, вставленные настоящими миграциями 1338 и 1420 при сборке схемы, узнаются по окну применения', async () => {
       // Схема тестов собрана прогоном миграций тем же путём, что на деплое:
-      // строки дат и отметка `_migrations` записаны самим прогоном.
+      // строки дат и отметка `_migrations` записаны самим прогоном. Одну дату
+      // гида правим запросом кабинета: дата, названная компанией, остаётся
+      // её и после правки (правка снимает только оценку Ведара).
+      await pool.query(
+        `UPDATE tour_availability ta SET available_slots = ta.available_slots + 1
+           FROM operator_tours t
+          WHERE t.id = ta.operator_tour_id AND t.slug = 'zaporozhets-tolbachik-4-dnya'
+            AND ta.date = (SELECT MIN(x.date) FROM tour_availability x WHERE x.operator_tour_id = t.id
+                            AND x.date BETWEEN '2027-06-01' AND '2027-09-30' AND x.deleted_at IS NULL
+                            AND NOT COALESCE(x.is_cancelled, false))`,
+      );
+      expect((await pool.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM tour_availability ta JOIN operator_tours t ON t.id = ta.operator_tour_id
+          WHERE t.slug = 'zaporozhets-tolbachik-4-dnya' AND ta.updated_at > ta.created_at + interval '1 minute'`)).rows[0].n).toBe(1);
       const { r } = await census();
       const partnerOf = async (slug: string) => (await pool.query<{ operator_id: string }>(
         `SELECT operator_id::text FROM operator_tours WHERE slug = $1`, [slug])).rows[0]?.operator_id;
@@ -942,6 +958,15 @@ withPg('готовность партнёра: факты из базы', () => 
       await addDate('f1', '2027-09-01', { createdAt: '2026-09-30 09:59:00' });
       await addDate('f1', '2027-09-03', { createdAt: '2026-09-30 09:51:00' }); // за 9 минут — в окне
       await addDate('f1', '2027-09-04', { createdAt: '2026-09-30 09:49:00' }); // за 11 минут — вне окна
+      // В окне, но потом поправлена тем же запросом, что у кабинета (POST /api/operator/calendar):
+      // правка могла быть подтверждением компании — оценкой Ведара дата больше не считается.
+      await addDate('f1', '2027-09-05', { createdAt: '2026-09-30 09:59:00' });
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, booked_slots)
+         VALUES ($1, '2027-09-05', 6, 0)
+         ON CONFLICT (operator_tour_id, date) DO UPDATE SET available_slots = EXCLUDED.available_slots`,
+        [tour.f1],
+      );
       await addDate('a1', '2027-09-02', { createdAt: '2026-09-30 09:59:00' });
       // Миграции 1106 названы тур Б-b1 по адресу и туры Б-f1 и А-a1 по номеру,
       // компания — только Б.
@@ -953,7 +978,7 @@ withPg('готовность партнёра: факты из базы', () => 
         const { rows } = await pool.query<{ partner_id: string; origin: string; dates: number }>(SUMMER_DATES_SQL, ['2027-06-01', '2027-09-30', ...params]);
         const by = (id: string, origin: string) => rows.find((x) => x.partner_id === id && x.origin === origin)?.dates ?? 0;
         expect(by(S.b, 'vedar_estimate')).toBe(3); // 01.08 (за 5 минут), 01.09 и 03.09 по номеру
-        expect(by(S.b, 'unknown')).toBe(3);        // 02.08 (за 20 минут), 04.09 (за 11) и 03.08 (после отметки)
+        expect(by(S.b, 'unknown')).toBe(4);        // 02.08 (за 20 минут), 04.09 (за 11), 03.08 (после отметки), 05.09 (правлена)
         expect(by(S.a, 'vedar_estimate')).toBe(0);
         expect(by(S.a, 'unknown')).toBe(5);        // четыре прежних и 02.09: тур А назван номером, но компания не та
         // Окно — только у названной миграции: под чужим именем те же туры даты не получают.
@@ -971,7 +996,7 @@ withPg('готовность партнёра: факты из базы', () => 
       expect(of(S.a).bookings).toEqual({
         new_over_24h: 2, // «new» 30 часов и «Тестов Пётр»; пробная и удалённая — нет
         new_next_days: 3, // сегодня, завтра, послезавтра; вчера, через три дня, подтверждённая и пробная — нет
-        guest_same_phone: 4, // один номер в четырёх записях
+        guest_same_phone: 6, // один номер в четырёх записях 15.08 и пара 18.08
         paid_without_paid_at: 1,
         consent_api: 1,
       });
