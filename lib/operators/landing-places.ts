@@ -32,8 +32,8 @@ import { ruPlacePath } from '@/lib/zh/pages';
 import { logText } from '@/lib/log/log-text';
 
 /** Туры страницы в её порядке: закреплённые вперёд, дальше по сезону (как getOperatorTours). */
-const TOURS_CTE = `
-  page_tours AS (
+const WITH_PAGE_TOURS = `
+  WITH page_tours AS (
     SELECT ot.id, ot.title, ot.main_place_id, ot.route_id,
            row_number() OVER (ORDER BY (ot.pinned_at IS NULL), ot.pinned_at, ot.season_start NULLS LAST, ot.id) AS pos
       FROM operator_tours ot
@@ -58,7 +58,7 @@ const TOURS_CTE = `
 
 /** Места туров компании со статусом на сегодня; порядок — по первому туру страницы, где место встречается. */
 export const LANDING_PLACES_SQL = `
-  WITH ${TOURS_CTE}
+  ${WITH_PAGE_TOURS}
   SELECT p.id::text AS place_id, p.name AS place_name, p.slug AS place_slug, p.ark_id::text AS place_ark_id,
          p.location_type, p.zone,
          lrs.is_open, lrs.recommender_status AS status, ${isoUtcSql('lrs.updated_at')} AS status_at,
@@ -72,7 +72,7 @@ export const LANDING_PLACES_SQL = `
 
 /** Туры страницы без единого живого места — названия, в порядке страницы. */
 export const LANDING_TOURS_WITHOUT_PLACE_SQL = `
-  WITH ${TOURS_CTE}
+  ${WITH_PAGE_TOURS}
   SELECT t.title
     FROM page_tours t
    WHERE NOT EXISTS (SELECT 1 FROM live WHERE live.tour_id = t.id)
