@@ -33,8 +33,11 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
  *  6. `<div onKeyDown>` ВМЕСТО КНОПКИ и `title` вместо подписи: на телефоне
  *     title не показывается вовсе, а роль/фокус держались на костылях.
  *
- *  7. ЧИСЛО МЕСТ БЫЛО СПРЯТАНО в title. «Осталось 2» — это то, ради чего
- *     календарь и открывают; выносим в ячейку.
+ *  7. ЧИСЛО МЕСТ В ЯЧЕЙКЕ БОЛЬШЕ НЕ ПОКАЗЫВАЕМ (слово владельца 07.11,
+ *     подтверждено 30.11 для #3954; доводка #4132). Раньше его выносили
+ *     из title на экран; теперь день только «доступен» или «недоступен».
+ *     Нулевой день в ответ слотов не входит — он недоступен, как раньше.
+ *     Проверку «хватает ли мест» при заявке делает сервер.
  *
  *  8. ВЫБОР ЖИЛ В ДВУХ МЕСТАХ (аудит 24.09, П2). Календарь держал свою копию
  *     даты, форма — свою. Повторный тап снимал выделение здесь, но наверх всё
@@ -75,7 +78,8 @@ export type CalendarLoadState = 'loading' | 'ready' | 'empty' | 'failed';
 
 interface SlotDay {
   date: string; // YYYY-MM-DD
-  free_slots: number;
+  /** Публичный ответ слотов: доступна. Старый пейлоад с free_slots игнорируем. */
+  available?: boolean;
 }
 
 interface OfferInfo {
@@ -131,7 +135,7 @@ function isoOf(year: number, monthIdx: number, day: number): string {
 }
 
 export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, onDateClear, onLoadState }: AvailabilityCalendarProps) {
-  const [slots, setSlots] = useState<Map<string, number>>(new Map());
+  const [slots, setSlots] = useState<Set<string>>(new Set());
   const [slotTours, setSlotTours] = useState<Map<string, number>>(new Map());
   const [load, setLoad] = useState<CalendarLoadState>('loading');
   const [ownDate, setOwnDate] = useState<string | null>(null);
@@ -165,7 +169,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
     Promise.all(
       tourIds.map(id =>
-        fetch(`/api/tours/${id}/slots`, { signal: ctrl.signal })
+        fetch(`/api/tours/${id}/slots`, { signal: ctrl.signal, cache: 'no-store' })
           .then(async (r) => {
             // Не 200 — «не смогли», а не «дат нет» (§4.0).
             if (!r.ok) return { id, ok: false, days: [] as SlotDay[] };
@@ -179,11 +183,14 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
     ).then(results => {
       clearTimeout(timer);
       if (!alive) return;
-      const merged = new Map<string, number>();
+      const merged = new Set<string>();
       const tourMap = new Map<string, number>();
       for (const { id, days } of results) {
         for (const d of days) {
-          merged.set(d.date, (merged.get(d.date) ?? 0) + d.free_slots);
+          // В списке — доступна; available: false (если вдруг) не берём.
+          // Число мест, если старый ответ его ещё принёс, не используем.
+          if (!d.date || d.available === false) continue;
+          merged.add(d.date);
           if (!tourMap.has(d.date)) tourMap.set(d.date, id);
         }
       }
@@ -232,8 +239,8 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
     setMonth(new Date(view.getFullYear(), view.getMonth() + delta, 1));
   }, [view]);
 
-  const pick = useCallback((iso: string, free: number) => {
-    if (free <= 0) return;
+  const pick = useCallback((iso: string) => {
+    if (!slots.has(iso)) return;
     // Повторный тап снимает выбор — и сообщает об этом наверх, а не шлёт
     // снятую дату как выбранную.
     if (selectedDate === iso) {
@@ -246,7 +253,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       const tourId = slotTours.get(iso) ?? offers[0]?.tourId;
       if (tourId !== undefined) onDateSelect(iso, tourId);
     }
-  }, [selectedDate, controlled, onDateClear, onDateSelect, slotTours, offers]);
+  }, [slots, selectedDate, controlled, onDateClear, onDateSelect, slotTours, offers]);
 
   if (load === 'loading') {
     return (
@@ -357,10 +364,8 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
         {Array.from({ length: daysInMonth - firstDay + 1 }, (_, i) => firstDay + i).map(day => {
           const iso = isoOf(year, mIdx, day);
-          const free = slots.get(iso) ?? 0;
           const isPast = new Date(year, mIdx, day) < today;
-          const open = !isPast && free > 0;
-          const low = open && free <= 3;
+          const open = !isPast && slots.has(iso);
           const selected = selectedDate === iso;
 
           if (!open) {
@@ -376,14 +381,14 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
             );
           }
 
-          const tone = low ? 'var(--warning)' : 'var(--success)';
+          const tone = 'var(--success)';
           return (
             <button
               key={day}
               type="button"
-              onClick={() => pick(iso, free)}
+              onClick={() => pick(iso)}
               aria-pressed={selected}
-              aria-label={`${dayMonth(iso)}, свободно мест: ${free}`}
+              aria-label={`${dayMonth(iso)}, дата доступна`}
               className="flex flex-col items-center justify-center rounded-lg transition-all duration-200 cursor-pointer"
               style={{
                 height: 44,
@@ -396,9 +401,6 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
               }}
             >
               <span className="text-sm leading-none">{day}</span>
-              {/* Число мест — то, ради чего календарь и открывают. Раньше оно
-                  пряталось в title, которого на телефоне не существует. */}
-              <span className="text-[9px] leading-none mt-0.5 opacity-80">{free}</span>
             </button>
           );
         })}
@@ -407,11 +409,11 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2 border-t border-[var(--border)] text-[10px] text-[var(--text-secondary)]">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'color-mix(in srgb, var(--success) 45%, transparent)' }} />
-          есть места
+          доступна
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'color-mix(in srgb, var(--warning) 45%, transparent)' }} />
-          осталось мало
+          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'var(--text-muted)', opacity: 0.4 }} />
+          недоступна
         </span>
       </div>
     </div>

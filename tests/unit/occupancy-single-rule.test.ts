@@ -49,7 +49,7 @@ const ROOT = process.cwd();
 
 /** Поверхности, сведённые к общему правилу. Список может только РАСТИ. */
 const SURFACES = [
-  'app/api/tours/[id]/slots/route.ts',            // витрина дат в форме брони
+  'lib/tours/tour-slots.ts',                        // витрина дат в форме брони
   'app/api/availability/route.ts',                // листинг доступности
   'app/api/availability/day/route.ts',            // доступность на день
   'app/api/public/now/route.ts',                  // публичное «сейчас»

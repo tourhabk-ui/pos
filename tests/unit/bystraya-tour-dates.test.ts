@@ -191,7 +191,6 @@ describe('календарь свободных дат', () => {
   it('цвета только из токенов — хардкод rgba запрещён (§2)', () => {
     expect(calendar).not.toMatch(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+/);
     expect(calendar).toMatch(/var\(--success\)/);
-    expect(calendar).toMatch(/var\(--warning\)/);
   });
 
   it('тач-цели не меньше 44px — календарём пользуются пальцем на ходу', () => {
@@ -210,10 +209,11 @@ describe('календарь свободных дат', () => {
     expect(calendar).toMatch(/bounds\.first/);
   });
 
-  it('число свободных мест видно в ячейке, а не спрятано в title', () => {
-    // На телефоне title не показывается вовсе.
+  it('число мест в ячейке и легенде «осталось мало» не показываем (слово владельца 07.11 / #3954)', () => {
     expect(calendar).not.toMatch(/title=\{/);
-    expect(calendar).toMatch(/\{free\}/);
+    expect(calendar).not.toMatch(/осталось мало/);
+    expect(calendar).not.toMatch(/\{free\}/);
+    expect(calendar).toMatch(/дата доступна/);
   });
 
   it('дни — кнопки, а не div с onKeyDown', () => {

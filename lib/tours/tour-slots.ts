@@ -1,0 +1,107 @@
+/**
+ * Свободные даты тура — одно чтение, два выхода (слово владельца 07.11,
+ * подтверждено 30.11 для #3954; доводка #4132 / страница тура 04.12):
+ *
+ *  - серверу (крону сверки каналов, проверке заявки) нужны числа мест;
+ *  - в браузер и в публичный ответ GET /api/tours/[id]/slots числа не идут —
+ *    только дата и что она доступна. Нулевые дни сюда не попадают: дата
+ *    либо в списке (доступна), либо нет.
+ *
+ * SQL занятости тот же, что был в роуте: реальные брони, не счётчик
+ * booked_slots. Кэша нет: каждое чтение идёт в базу.
+ */
+import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
+import { pool } from '@/lib/db-pool';
+import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
+
+export type TourSlotRow = {
+  date: string;
+  available_slots: number;
+  booked_slots: number;
+  free_slots: number;
+};
+
+export type PublicTourSlot = { date: string; available: true };
+
+export type LoadTourSlotsResult =
+  | { status: 'invalid_id' }
+  | { status: 'not_found' }
+  | { status: 'ok'; slots: TourSlotRow[] };
+
+export const TOUR_SLOTS_DATES_SQL = `
+  SELECT
+    ta.date::text AS date,
+    ta.available_slots,
+    occ.taken AS booked_slots,
+    GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) AS free_slots
+  FROM tour_availability ta
+  JOIN operator_tours ot ON ot.id = ta.operator_tour_id
+  CROSS JOIN LATERAL (
+    ${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id' })}
+  ) occ
+  WHERE ta.operator_tour_id = $1
+    AND ta.date >= CURRENT_DATE
+    AND ta.is_cancelled = false
+    AND ta.deleted_at IS NULL
+    AND ta.date <= CURRENT_DATE + INTERVAL '1 year'
+    AND GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) > 0
+  ORDER BY ta.date ASC
+  -- Было LIMIT 30 — ровно 30 ДАТ, а не 30 дней. Календарь строит по этому
+  -- ответу целые месяцы: при сезоне Июн—Сен сентябрь просто не доезжал, и
+  -- сетка честно рисовала «мест нет» там, где места есть. Ограничение
+  -- нужно (запрос публичный), но по сезону, а не по горстке дат: год
+  -- вперёд с запасом покрывает любой сезон, оставаясь конечным.
+  LIMIT 400`;
+
+function num(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** Шаг чтения — в журнал роута, если чтение упало (#3990). */
+export class TourSlotsReadError extends Error {
+  readonly step: 'visibility' | 'dates';
+  readonly cause: unknown;
+  constructor(step: 'visibility' | 'dates', cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.step = step;
+    this.cause = cause;
+    if (cause && typeof cause === 'object' && 'code' in cause) {
+      (this as { code?: unknown }).code = (cause as { code?: unknown }).code;
+    }
+  }
+}
+
+/** Полные строки со свободными местами. Для сервера, не для браузера. */
+export async function loadTourOpenSlots(tourIdRaw: number | string): Promise<LoadTourSlotsResult> {
+  const tourId = typeof tourIdRaw === 'number' ? tourIdRaw : parseInt(String(tourIdRaw), 10);
+  if (!tourId) return { status: 'invalid_id' };
+
+  let step: 'visibility' | 'dates' = 'visibility';
+  try {
+    const visible = await pool.query(
+      `SELECT 1 FROM operator_tours ot WHERE ot.id = $1 AND ${tourOpenByLinkSql('ot')}`,
+      [tourId],
+    );
+    if (visible.rowCount === 0) return { status: 'not_found' };
+
+    step = 'dates';
+    const { rows } = await pool.query<TourSlotRow>(TOUR_SLOTS_DATES_SQL, [tourId]);
+    return {
+      status: 'ok',
+      slots: rows.map((r) => ({
+        date: String(r.date),
+        available_slots: num(r.available_slots),
+        booked_slots: num(r.booked_slots),
+        free_slots: num(r.free_slots),
+      })),
+    };
+  } catch (err) {
+    throw new TourSlotsReadError(step, err);
+  }
+}
+
+/** Публичный вид: без вместимости, занятости и остатка мест. */
+export function toPublicTourSlots(slots: readonly TourSlotRow[]): PublicTourSlot[] {
+  return slots.map((s) => ({ date: s.date, available: true as const }));
+}
