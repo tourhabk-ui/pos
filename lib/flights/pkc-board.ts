@@ -211,6 +211,20 @@ export async function loadPkcBoard(now: Date = new Date(), fetchImpl: typeof fet
   return board;
 }
 
+/**
+ * Время последнего удачного снимка табло из памяти процесса — без запроса к
+ * сайту аэропорта (для sitemap: карту сайта читают роботы, и дёргать из-за неё
+ * pkc.aero нельзя). Памяти нет или оба направления не прочитались — null:
+ * тогда времени снимка мы не знаем, и подставлять «сейчас» нельзя. Условие то
+ * же, что у `dateModified` на /flights: хотя бы одно направление прочитано.
+ */
+export function peekPkcBoardFetchedAt(): string | null {
+  if (!cached) return null;
+  const { board } = cached;
+  const hasSnapshot = board.departures.kind === 'ok' || board.arrivals.kind === 'ok';
+  return hasSnapshot ? board.fetchedAt : null;
+}
+
 /** Для тестов: забыть снятое табло. */
 export function resetPkcBoardCache(): void {
   cached = null;
