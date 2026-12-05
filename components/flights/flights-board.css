@@ -398,6 +398,45 @@
 .flights-board .c-time .was { display: block; margin-top: 2px; font-size: 13px; font-weight: 600; color: var(--fb-muted); }
 .flights-board .c-time .was s { font-weight: 600; }
 .flights-board .c-status { order: 2; margin-left: auto; text-align: right; }
+.flights-board .c-pin { order: 2; }
+.flights-board .pin {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -6px 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--fb-line2);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--fb-navy);
+  cursor: pointer;
+}
+.flights-board .pin:focus-visible { outline: 2px solid var(--fb-navy); outline-offset: 2px; }
+.flights-board .pin svg { width: 22px; height: 22px; }
+.flights-board .pin[aria-pressed="true"] {
+  background: var(--fb-blue-bg);
+  border: 2px solid var(--fb-blue);
+}
+.flights-board .pin[aria-pressed="true"] svg { fill: currentColor; }
+/* Подсказка одной строкой; скрывается, когда рейс уже закреплён. */
+.flights-board .pin-hint-wrap { order: 0; margin: 0 0 8px; }
+.flights-board .pin-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fb-ink2);
+  white-space: nowrap;
+}
+.flights-board .pin-hint[hidden] { display: none; }
+.flights-board .pin-status {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--fb-amber-ink);
+}
+.flights-board .pin-status:empty { display: none; }
+.flights-board .pin-hint-wrap:has(.pin-hint[hidden]):has(.pin-status:empty) { margin: 0; }
 .flights-board .c-dest { order: 3; flex-basis: 100%; font-size: 19px; font-weight: 800; line-height: 1.25; padding-top: 2px; }
 .flights-board .c-dest .code { font-size: 13px; color: var(--fb-muted); font-weight: 700; margin-left: 4px; }
 .flights-board .dirtag {
@@ -631,7 +670,10 @@
   .flights-board .c-air { width: 230px; flex: none; font-size: 14px; }
   .flights-board .c-air::before { content: none; }
   .flights-board .c-status { width: 170px; margin-left: 0; text-align: left; }
-  .flights-board .c-note { width: 250px; font-size: 14px; padding-top: 10px; }
+  .flights-board .c-note { width: 220px; font-size: 14px; padding-top: 10px; }
+  .flights-board .c-pin { width: 96px; text-align: center; }
+  .flights-board .c-pin .pin { margin: 0 auto; }
+  .flights-board .t th.th-pin { width: 96px; white-space: nowrap; }
   .flights-board .empty { margin-top: 10px; margin-bottom: 16px; }
   .flights-board .info {
     flex-direction: row;
@@ -650,6 +692,8 @@
    навигация и тревоги не трогаем: правила только внутри .flights-board. */
 @media (max-width: 899px) {
   .flights-board .body { padding: 6px 12px 24px; }
+  .flights-board .pin-hint { font-size: 12px; }
+  .flights-board .pin-hint-wrap { margin: 0 0 6px; }
   .flights-board .board-tabs { gap: 4px; padding: 4px 0; }
   .flights-board .board-tabs a {
     flex-direction: row;
