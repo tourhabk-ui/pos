@@ -189,12 +189,15 @@ describe('Кроноцкое озеро: «где находится» с ист
 });
 
 describe('/fish: description около 125 знаков', () => {
-  it('140–160 знаков, с «Царь лососей», «чавыча», «king salmon», «путёвк», без «Рыбалка» в начале', () => {
-    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
-    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
+  it('120–130 знаков, чтобы сниппет не обрезался; справочник, виды, сезоны, правила, чавыча, путёвка', () => {
+    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(120);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(130);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Справочник рыб Камчатки:/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/виды/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/сезоны/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/правила/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/чавыча/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/king salmon/);
     expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
   });
