@@ -2,12 +2,12 @@
 /**
  * «Статус мест» на десктопе читается поверх снимка (перенесено из #3294).
  *
- * Строка свежести берёт цвет --glass-fg-muted, а он задан только внутри
- * .fx-glass (app/globals.css). Голым текстом поверх тёмной воды снимка
- * строка читалась тёмным по тёмному (просмотр прода 12.11, 1440 px). Теперь
- * герой ставит её в стеклянную плашку, как приборы над ней.
+ * Строка свежести берёт цвет --glass-fg-muted, заданный у непрозрачной
+ * подложки .fx-solid-on-photo (app/globals.css). Голым текстом поверх
+ * тёмной воды снимка строка читалась тёмным по тёмному (просмотр прода
+ * 12.11, 1440 px). Герой ставит её в ту же плашку, что и приборы над ней.
  *
- * Сторож — рендер героя: строка свежести лежит внутри .fx-glass.
+ * Сторож — рендер героя: строка свежести лежит внутри .fx-solid-on-photo.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render } from '@testing-library/react';
@@ -31,20 +31,21 @@ const BRIEF: DeskBrief = {
   serverNow: '2026-11-21T10:00:00Z',
 };
 
-describe('герой главной: «Статус мест» в стеклянной плашке', () => {
-  it('строка свежести — внутри .fx-glass, где задан её цвет', () => {
+describe('герой главной: «Статус мест» в непрозрачной плашке', () => {
+  it('строка свежести — внутри .fx-solid-on-photo, где задан её цвет', () => {
     const { container } = render(<DeskHero brief={BRIEF} />);
     const line = container.querySelector('[data-desk-freshness]');
     expect(line).not.toBeNull();
     expect(line!.textContent).toMatch(/Статус мест/);
-    expect(line!.closest('.fx-glass')).not.toBeNull();
+    expect(line!.closest('.fx-solid-on-photo')).not.toBeNull();
   });
 
-  it('цвет строки — переменная, заданная только у стекла', () => {
+  it('цвет строки — переменная у непрозрачной подложки, не на :root', () => {
     const css = readFileSync(join(process.cwd(), 'app/globals.css'), 'utf8');
-    // Переменная определена внутри правил стекла, а не на :root: вне стекла её нет.
     const rootBlock = /:root\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
     expect(rootBlock).not.toMatch(/--glass-fg-muted/);
-    expect(css).toMatch(/\.fx-glass\s*\{[^}]*--glass-fg-muted/);
+    expect(css).toMatch(/\.fx-solid-on-photo\s*\{[^}]*--glass-fg-muted/);
+    expect(css).toMatch(/\.fx-solid-on-photo\s*\{[^}]*background:\s*#003580/);
+    expect(css).not.toMatch(/\.fx-solid-on-photo\s*\{[^}]*backdrop-filter/);
   });
 });

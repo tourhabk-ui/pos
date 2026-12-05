@@ -163,10 +163,11 @@ describe('дизайн-система', () => {
     expect(src).not.toMatch(/text-\[(9|10|11)px\]/);
   });
 
-  it('стекло — только в герое (поверх фото) и на фото карточки тура', () => {
+  it('непрозрачная подложка — только в герое (поверх фото) и на фото карточки тура', () => {
     for (const f of FILES) {
       const src = code(`${DESK}/${f}`);
-      if (!/fx-glass/.test(src)) continue;
+      expect(src).not.toMatch(/fx-glass(?!-)|backdrop-filter|backdrop-blur/);
+      if (!/fx-solid-on-photo/.test(src)) continue;
       expect(['DeskHero.tsx', 'DeskTours.tsx']).toContain(f);
     }
   });
