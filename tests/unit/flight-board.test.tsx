@@ -369,12 +369,13 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     const bdBlock = css.split('.flights-board .bd')[1]?.split('@media')[0] ?? '';
     expect(bdBlock).not.toMatch(/#(?:[eE][0-9a-fA-F]{2}[0-9a-fA-F]{2}[0-9a-fA-F]{2}|[fF]{2}0000|[bB]91[cC]1[cC]|[dD][cC]2626|[bB]91c1c)/);
     const credit = container.querySelector('.credit')!.textContent ?? '';
-    expect(credit).toMatch(/Nikita Zhuravlev/);
-    expect(credit).toMatch(/CC BY-SA 4\.0/);
-    expect(credit).toMatch(/Изменено: обрезано и размыто/);
-    const hrefs = [...container.querySelectorAll('.credit a')].map((a) => a.getAttribute('href'));
-    expect(hrefs).toContain('https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg');
-    expect(hrefs).toContain('https://creativecommons.org/licenses/by-sa/4.0/deed.ru');
+    expect(credit).toMatch(/Вулкан у аэропорта Елизово/);
+    expect(credit).toMatch(/Фото: Андрей Асеев/);
+    expect(credit).not.toMatch(/Zhuravlev|Wikimedia|CC BY-SA/);
+    expect(container.querySelectorAll('.credit a').length).toBe(0);
+    expect(container.querySelector('.bgph')?.getAttribute('aria-label')).toBe(
+      'Вулкан у аэропорта Елизово. Фото: Андрей Асеев',
+    );
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
 
@@ -384,9 +385,8 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(headings[0]?.tagName).toBe('H1');
     expect(headings[0]?.textContent).toBe('Табло аэропорта Елизово');
     const credit = container.querySelector('.onphoto .photo-credit');
-    expect(credit?.textContent).toMatch(/Nikita Zhuravlev/);
-    expect(credit?.textContent).toMatch(/CC BY-SA 4\.0/);
-    expect(credit?.querySelector('a')?.getAttribute('href')).toBe('https://creativecommons.org/licenses/by-sa/4.0/deed.ru');
+    expect(credit?.textContent).toBe('Фото: Андрей Асеев');
+    expect(credit?.querySelector('a')).toBeNull();
     expect(container.querySelector('.btn-full')?.textContent).toBe('Обновить страницу');
     expect(container.querySelector('.btn-short')?.textContent).toBe('Обновить');
     expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');

@@ -35,9 +35,6 @@ import {
 } from '@/lib/seo/flights-about';
 import './flights-board.css';
 
-const PHOTO_FILE = 'https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg';
-const PHOTO_LICENSE = 'https://creativecommons.org/licenses/by-sa/4.0/deed.ru';
-
 function AboutBoard() {
   return (
     <section className="about" aria-label={FLIGHTS_ABOUT_TITLE} data-flights-about>
@@ -247,17 +244,14 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
     <div className="flights-board">
 
       <header className="hero">
-        <div className="bgph" aria-hidden="true" />
+        <div className="bgph" role="img" aria-label="Вулкан у аэропорта Елизово. Фото: Андрей Асеев" />
         <div className="in">
           <div className="hero-copy">
             <div className="onphoto">
               <div className="onphoto-text">
                 <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
                 <h1>Табло аэропорта Елизово</h1>
-                <p className="photo-credit">
-                  Nikita Zhuravlev,{' '}
-                  <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
-                </p>
+                <p className="photo-credit">Фото: Андрей Асеев</p>
               </div>
               <a className="btn" href="/flights">
                 <RefreshIcon />
@@ -385,11 +379,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
         <AboutBoard />
 
         <p className="credit">
-          Фон: фото «
-          <a href={PHOTO_FILE} rel="noopener" target="_blank">Yelizovo airport, check-in area in the new passenger terminal</a>
-          », автор Nikita Zhuravlev, Wikimedia Commons, лицензия{' '}
-          <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
-          . Изменено: обрезано и размыто; фон распространяется по той же лицензии.
+          Фон: «Вулкан у аэропорта Елизово». Фото: Андрей Асеев.
         </p>
       </div>
     </div>
