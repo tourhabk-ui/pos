@@ -20,9 +20,10 @@
  * тревоги её id, а константы больше нет ни в статусе, ни в плитке главной.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { alertOrigin, SAFETY_FEEDS, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { alertOrigin, SAFETY_FEEDS, UNKNOWN_ORIGIN_TEXT, KVERT_ACC_ID_PREFIX } from '@/lib/safety/alert-origin';
+import { buildKvertColorAlert, kvertAlertIdPrefix } from '@/lib/services/safety/kvert-color-alerts';
 import { formatSafetyStatusForAgent, SAFETY_FEEDS_TEXT } from '@/lib/safety/current-status';
 import { NEWS_FEED_PREFIXES, VK_MCHS_PREFIX, MAX_MCHS_PREFIX, MCHS_FEED_PREFIX } from '@/lib/services/safety/seismic-parser';
 
@@ -102,6 +103,69 @@ describe('происхождение тревоги узнаётся по фор
     const o = alertOrigin('mchs/2026-09-16/t5c1e', 'https://41.mchs.gov.ru/');
     expect(o?.label).not.toMatch(/КБГС/);
     expect(o?.label).toMatch(/МЧС/);
+  });
+
+  it('тревога KVERT о смене авиационного кода узнаётся — id берётся у самого производителя (#4128)', () => {
+    // 04.12: верхняя тревога края «KVERT: Шивелуч — авиационный код красный»
+    // ушла агентам как «источник не записан». Событие строит настоящий
+    // производитель, а не строка из этого файла.
+    const event = buildKvertColorAlert({
+      slug: 'sheveluch', volcanoName: 'Шивелуч', prev: 'orange', next: 'red',
+      sourceUrl: null, observedAt: new Date('2026-12-04T00:00:00Z'), summary: null, ashHeightM: 10000,
+    });
+    expect(event).not.toBeNull();
+    const origin = alertOrigin(event!.source_id, event!.source_url);
+    expect(origin?.label).toBe('KVERT, ИВиС ДВО РАН (авиационный код вулкана)');
+    // Узнавание идёт по id: адрес у события может быть любым.
+    expect(alertOrigin(event!.source_id, null)?.key).toBe('kvert-acc');
+    expect(kvertAlertIdPrefix('sheveluch').startsWith(KVERT_ACC_ID_PREFIX)).toBe(true);
+    // Лента пишет тревоги — значит названа и в перечне лент, по которым
+    // собирается обстановка (его читает человек, когда тревог нет).
+    expect(SAFETY_FEEDS.some((feed) => feed.startsWith('KVERT'))).toBe(true);
+  });
+
+  it('у каждого файла, который строит id тревоги, названа форма id — и она узнаётся', () => {
+    /**
+     * Перепись производителей. Три раза подряд (турпортал 18.09, VK МЧС
+     * 25.09, KVERT 04.12) новый производитель тревог появлялся без правила
+     * происхождения, и узнавали об этом по живому ответу прода. Файл под
+     * lib/services/safety или lib/agents, который пишет поле `source_id`
+     * события своим значением, обязан стоять в этом списке с примером id.
+     * Новый файл без записи краснеет здесь; запись о файле, который id
+     * больше не строит, тоже краснеет — список не копит мёртвое.
+     */
+    const PRODUCERS: Record<string, string[]> = {
+      'lib/services/safety/kvert-color-alerts.ts': [`${kvertAlertIdPrefix('sheveluch')}red/2026-12-04`],
+      'lib/services/safety/wildfire-firms.ts': ['firms/2026-09-16/56.1,160.2'],
+      'lib/services/safety/meteoalert.ts': ['meteoalert/41/wind/1764806400/tabcd'],
+      // Пост дорожного канала: id — адрес поста.
+      'lib/services/safety/road-channel.ts': ['t.me/pravonarul/123'],
+      'lib/services/safety/seismic-parser.ts': [
+        't.me/kbgsras/6680', 't.me/eqkam/1234', 'usgs/us7000abcd', 'www.emsd.ru/eq/2026-12-04T00:00:00Z',
+        `${MCHS_FEED_PREFIX}/2026-12-04/tabcd`, `${MCHS_FEED_PREFIX}/2026-12-04/oabcd`, `${MCHS_FEED_PREFIX}/2026-12-04/vabcd`,
+        `${VK_MCHS_PREFIX}/2026-12-04/tabcd`, `${MAX_MCHS_PREFIX}/2026-12-04/tabcd`,
+        ...NEWS_FEED_PREFIXES.map((prefix) => `${prefix}/2026-12-04/tabcd`),
+      ],
+    };
+    const builds = (text: string) => text.split('\n').some((line) =>
+      /\bsource_id:\s/.test(line) && !/source_id:\s*(string|[a-z]+\.source_id)\b/i.test(line));
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) return walk(full);
+      return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [full] : [];
+    });
+    const found = ['lib/services/safety', 'lib/agents']
+      .flatMap((dir) => walk(join(ROOT, dir)))
+      .filter((file) => builds(readFileSync(file, 'utf-8')))
+      .map((file) => relative(ROOT, file))
+      .sort();
+    expect(found.length).toBeGreaterThanOrEqual(4);
+    expect(found).toEqual(Object.keys(PRODUCERS).sort());
+    for (const [file, ids] of Object.entries(PRODUCERS)) {
+      for (const id of ids) {
+        expect(alertOrigin(id, null), `${file}: форма id «${id}» не узнаётся`).not.toBeNull();
+      }
+    }
   });
 
   it('неузнанная форма — null, а не ближайшее правдоподобное', () => {
