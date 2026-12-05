@@ -58,3 +58,17 @@ export function chipLabel(iso: string): { wd: string; short: string; aria: strin
     long: `${day} ${MON_LONG[m]} ${d.getUTCFullYear()}`,
   };
 }
+
+/**
+ * Дата для человека: «18 декабря, пт». Год добавляется, только когда он не
+ * текущий (по Камчатке): «15 января 2027, пт» не спутать с прошедшим января.
+ * Одинаково на сервере и в браузере; пустая или неверная строка — пустой ответ.
+ */
+export function dateCardLabel(iso: string, now: number = Date.now()): string {
+  if (!ISO.test(iso)) return '';
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  const thisYear = new Date(now + 12 * 3_600_000).getUTCFullYear();
+  const year = d.getUTCFullYear() === thisYear ? '' : ` ${d.getUTCFullYear()}`;
+  return `${d.getUTCDate()} ${MON_LONG[d.getUTCMonth()]}${year}, ${WD[d.getUTCDay()]}`;
+}
