@@ -7,6 +7,8 @@ import { pool } from '@/lib/db-pool';
 import { EMERGENCY_NUMBERS } from '@/lib/safety/emergency-numbers';
 import { MCHS_DEADLINE_SHORT } from '@/lib/safety/mchs-registration';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { liveWebPageJsonLd } from '@/lib/seo/live-page-jsonld';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
 import { UTC_WALL_NOW_SQL, isoUtcSql } from '@/lib/db/timestamp-iso';
 import IncidentsBoard, { type IncidentAlert, type IncidentClosedPlace } from '@/components/safety/IncidentsBoard';
@@ -124,8 +126,16 @@ const EMERGENCY_CONTACTS = EMERGENCY_NUMBERS.map((c) => ({
 export default async function IncidentsPage() {
   const [alerts, closed, recomputedAt] = await Promise.all([getActiveAlerts(), getClosedPlaces(), getRecomputedAt()]);
 
+  // Время последнего пересчёта статуса мест — то же, что IncidentsBoard печатает
+  // на странице; не время запроса. Видимого тут нет.
+  const snapshot = liveWebPageJsonLd({
+    url: `${SITE}/safety/incidents`,
+    name: 'Инциденты и предупреждения — безопасность на Камчатке',
+    snapshotAt: recomputedAt,
+  });
   return (
     <>
+      {snapshot ? <JsonLd data={snapshot} /> : null}
       <Header />
       <main className="bg-[var(--bg-primary)] min-h-screen pt-16">
         <SectionSwipeBar items={SAFETY_SECTION_ITEMS} label="Разделы безопасности" />

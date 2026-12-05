@@ -29,6 +29,8 @@ import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence'
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { ACC_META, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { scaleColorWord } from '@/lib/services/safety/volcano-scales';
+import { lastIngestAt } from '@/lib/safety/ingest-run';
+import { latestSnapshotIso } from '@/lib/seo/live-page-jsonld';
 
 /** Точки погоды: город и три места, куда ходят чаще всего. Имена — как в каталоге. */
 export const SVODKA_WEATHER_PLACES = ['Авачинский', 'Мутновский', 'Эссо'] as const;
@@ -65,6 +67,14 @@ export interface Svodka {
   /** Дата сводки по Камчатке, «30 сентября». */
   dateLabel: string;
   generatedAt: string;
+  /**
+   * Время СНИМКА данных сводки: позднее из «последний успешный прогон приёма
+   * обстановки» и «последний опрос KVERT» (ISO UTC). Идёт в
+   * `WebPage.dateModified` на /svodka. Это не `generatedAt` (время сборки
+   * страницы, то есть время запроса): null — снимка нет, дата не ставится.
+   * Optional: старые места, собирающие Svodka руками, его не знают.
+   */
+  snapshotAt?: string | null;
   /** null — обстановку прочитать не смогли (это не «тревог нет»). */
   safety: CurrentSafetyStatus | null;
   volcanoes: { sources: string; complete: boolean; items: VolcanoLine[]; more: number } | null;
@@ -96,18 +106,24 @@ function toLine(m: MergedVolcano): VolcanoLine {
   };
 }
 
-async function loadVolcanoes(nowMs: number): Promise<Svodka['volcanoes']> {
+async function loadVolcanoes(nowMs: number): Promise<{ volcanoes: Svodka['volcanoes']; polledAt: string | null }> {
   try {
-    const v = elevatedVolcanoes(await loadVolcanoInput(), nowMs);
+    const input = await loadVolcanoInput();
+    const v = elevatedVolcanoes(input, nowMs);
     return {
-      sources: v.sources,
-      complete: v.complete,
-      items: v.items.slice(0, VOLCANO_LIMIT).map(toLine),
-      more: Math.max(0, v.items.length - VOLCANO_LIMIT),
+      volcanoes: {
+        sources: v.sources,
+        complete: v.complete,
+        items: v.items.slice(0, VOLCANO_LIMIT).map(toLine),
+        more: Math.max(0, v.items.length - VOLCANO_LIMIT),
+      },
+      // Когда наш синк последний раз опрашивал KVERT: `volcano_status.updated_at`
+      // самой выборки, а не время сборки страницы.
+      polledAt: latestSnapshotIso(...(input.kvert ?? []).map((r) => r.polled_at)),
     };
   } catch (err) {
     console.error('[svodka] вулканы не прочитаны:', err instanceof Error ? err.message : err);
-    return null;
+    return { volcanoes: null, polledAt: null };
   }
 }
 
@@ -136,19 +152,21 @@ async function loadWeather(): Promise<WeatherLine[]> {
 
 /** Собрать сводку. Каждый источник — своим путём: отказ одного не гасит остальные. */
 export async function loadSvodka(now: Date = new Date()): Promise<Svodka> {
-  const [safety, volcanoes, weather] = await Promise.all([
+  const [safety, volcanoRead, weather, intakeAt] = await Promise.all([
     getCurrentSafetyStatus().catch((err: unknown) => {
       console.error('[svodka] обстановка не прочитана:', err instanceof Error ? err.message : err);
       return null;
     }),
     loadVolcanoes(now.getTime()),
     loadWeather(),
+    lastIngestAt(),
   ]);
   return {
     dateLabel: now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Asia/Kamchatka' }),
     generatedAt: now.toISOString(),
+    snapshotAt: latestSnapshotIso(intakeAt, volcanoRead.polledAt),
     safety,
-    volcanoes,
+    volcanoes: volcanoRead.volcanoes,
     weather,
   };
 }
