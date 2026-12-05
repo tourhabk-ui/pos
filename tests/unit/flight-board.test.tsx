@@ -357,7 +357,7 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(oldBox.querySelector('#p-delays .more-delayed')).toBeNull();
   });
 
-  it('у статусов нет красного класса; подпись фото — автор, лицензия, ссылки; справочная та же', () => {
+  it('у статусов нет красного класса; на странице нет подписи фото; справочная та же', () => {
     const { container } = render(<FlightBoardView board={OK_BOARD()} />);
     const badges = [...container.querySelectorAll('.bd')];
     expect(badges.length).toBeGreaterThan(0);
@@ -368,29 +368,25 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(css).toMatch(/@supports not selector\(:has\(\*\)\)[\s\S]*\.flights-board \.panel \{ display: block; \}/);
     const bdBlock = css.split('.flights-board .bd')[1]?.split('@media')[0] ?? '';
     expect(bdBlock).not.toMatch(/#(?:[eE][0-9a-fA-F]{2}[0-9a-fA-F]{2}[0-9a-fA-F]{2}|[fF]{2}0000|[bB]91[cC]1[cC]|[dD][cC]2626|[bB]91c1c)/);
-    const credit = container.querySelector('.credit')!.textContent ?? '';
-    expect(credit).toMatch(/Вулкан у аэропорта Елизово/);
-    expect(credit).toMatch(/Фото: Андрей Асеев/);
-    expect(credit).not.toMatch(/Zhuravlev|Wikimedia|CC BY-SA/);
-    expect(container.querySelectorAll('.credit a').length).toBe(0);
+    expect(container.querySelector('.credit')).toBeNull();
+    expect(container.querySelector('.photo-credit')).toBeNull();
+    expect(container.textContent).not.toMatch(/Фото: Андрей Асеев|Zhuravlev|Wikimedia|CC BY-SA/);
     expect(container.querySelector('.bgph')?.getAttribute('aria-label')).toBe(
-      'Вулкан у аэропорта Елизово. Фото: Андрей Асеев',
+      'Вулкан у аэропорта Елизово',
     );
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
 
-  it('компактная шапка: H1 первый и прежний, подпись автора на фото, кнопка «Обновить»', () => {
+  it('компактная шапка: H1 первый и прежний, без подписи фото, кнопка «Обновить»', () => {
     const { container } = render(<FlightBoardView board={OK_BOARD()} />);
     const headings = [...container.querySelectorAll('h1, h2, h3, h4, h5, h6')];
     expect(headings[0]?.tagName).toBe('H1');
     expect(headings[0]?.textContent).toBe('Табло аэропорта Елизово');
-    const credit = container.querySelector('.onphoto .photo-credit');
-    expect(credit?.textContent).toBe('Фото: Андрей Асеев');
-    expect(credit?.querySelector('a')).toBeNull();
+    expect(container.querySelector('.onphoto .photo-credit')).toBeNull();
+    expect(container.textContent).not.toMatch(/Фото: Андрей Асеев/);
     expect(container.querySelector('.btn-full')?.textContent).toBe('Обновить страницу');
     expect(container.querySelector('.btn-short')?.textContent).toBe('Обновить');
     expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');
-    expect(container.querySelector('.credit')).toBeTruthy();
   });
 
   it('на десктопе кнопка «Обновить страницу» на отдельной строке, не справа от «снято»', () => {

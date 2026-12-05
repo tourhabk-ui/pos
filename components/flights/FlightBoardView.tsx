@@ -244,14 +244,13 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
     <div className="flights-board">
 
       <header className="hero">
-        <div className="bgph" role="img" aria-label="Вулкан у аэропорта Елизово. Фото: Андрей Асеев" />
+        <div className="bgph" role="img" aria-label="Вулкан у аэропорта Елизово" />
         <div className="in">
           <div className="hero-copy">
             <div className="onphoto">
               <div className="onphoto-text">
                 <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
                 <h1>Табло аэропорта Елизово</h1>
-                <p className="photo-credit">Фото: Андрей Асеев</p>
               </div>
               <a className="btn" href="/flights">
                 <RefreshIcon />
@@ -378,9 +377,6 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
 
         <AboutBoard />
 
-        <p className="credit">
-          Фон: «Вулкан у аэропорта Елизово». Фото: Андрей Асеев.
-        </p>
       </div>
     </div>
   );
