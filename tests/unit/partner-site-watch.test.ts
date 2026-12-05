@@ -769,6 +769,25 @@ describe('задача в GitHub по партнёру', () => {
     expect(toursSharingOnePage([changed(1, 'catalog', ['x'], []), home])).toEqual([]);
   });
 
+  // Ревью Bugbot на #4174: признак не накрывает всю задачу.
+  it('сломанные страницы и настоящая правка у одного партнёра: признак — только у сломанных', () => {
+    const broken = [1, 2].map((n) => changed(n, 'catalog', ['Маршрут'], ['до 7 дней']));
+    const real = changed(3, 'own', ['Цена 100 000 ₽'], ['Цена 120 000 ₽']);
+    const gone: PageReport = { page: vl(4), event: 'gone', httpStatus: 404 };
+    const [i] = partnerIssues([...broken, real, gone], '2026-12-05');
+    expect(i.body).toContain('отдают одну и ту же страницу (2 из 4)');
+    expect(i.body).toContain('t1/ (строк пропало: 1, появилось: 1) — одна страница на разные туры');
+    expect(i.body).toMatch(/t3\/ \(строк пропало: 1, появилось: 1\)\n/);
+    expect(i.body).toContain('Сверить наши карточки: «Тур 3», «Тур 4»');
+    expect(i.body).toContain('Сверить нельзя, пока страница отдаёт общий список: «Тур 1», «Тур 2»');
+  });
+
+  it('страницы, давно отдающие один текст и сегодня без перемен, — не событие', () => {
+    const same = [1, 2].map((n): PageReport => ({ page: vl(n), event: 'same', textHash: 'catalog' }));
+    expect(toursSharingOnePage(same)).toEqual([]);
+    expect(toursSharingOnePage([...same, changed(3, 'catalog', ['x'], [])])).toHaveLength(3);
+  });
+
   // Ревью безопасности на #4174: репозиторий публичный, ночной разбор задач
   // отдаёт текст зарубежной модели, а маска закрывает только телефоны и почты.
   it('ни одной строки с сайта партнёра: ни имён, ни координат, ни контактов', () => {
