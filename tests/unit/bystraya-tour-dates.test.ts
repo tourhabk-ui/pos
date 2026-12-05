@@ -213,7 +213,7 @@ describe('календарь свободных дат', () => {
     expect(calendar).not.toMatch(/title=\{/);
     expect(calendar).not.toMatch(/осталось мало/);
     expect(calendar).not.toMatch(/\{free\}/);
-    expect(calendar).toMatch(/дата доступна/);
+    expect(calendar).toMatch(/дата по запросу/);
   });
 
   it('дни — кнопки, а не div с onKeyDown', () => {

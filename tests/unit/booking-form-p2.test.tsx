@@ -67,7 +67,7 @@ beforeEach(() => {
 
 const dayCell = (iso: string) => {
   const day = Number(iso.slice(8, 10));
-  return screen.findByRole('button', { name: new RegExp(`^${day} \\S+, дата доступна$`) });
+  return screen.findByRole('button', { name: new RegExp(`^${day} \\S+, дата по запросу$`) });
 };
 
 async function fillValid(slotDate: string, phone = '+7 900 123 45 67') {
