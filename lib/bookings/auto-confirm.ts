@@ -11,7 +11,16 @@
  *
  * ── Когда бронь подтверждается сама ────────────────────────────────────────
  *
- * Все три условия сразу:
+ * Все четыре условия сразу:
+ *   0. бронь прислала форма Ведара, а не прямой вызов (канал согласия не
+ *      `BOOKING_DIRECT_CALL_SOURCE`). Прямой вызов адреса брони — данные и
+ *      согласие прислала программа, а не человек на странице; такую бронь
+ *      подтверждает сам оператор (пункт 0.1 плана броней,
+ *      docs/BOOKING_SYSTEM_PLAN.md; ответ владельца 06.12 на вопрос 5:
+ *      дверь остаётся, автоподтверждения нет). Канал — заявление клиента
+ *      (заголовок `X-Vedar-Client`), а не доказательство: программа, которая
+ *      подставит заголовок формы, этим правилом не остановлена. Закрыть
+ *      дверь по-настоящему — вариант 2 вопроса 5, не выбран;
  *   1. оператор включил `operator_settings.auto_confirm_bookings` (строка
  *      настроек привязана к аккаунту оператора, partners.user_id);
  *   2. на дату брони у тура есть строка расписания (`tour_availability`,
@@ -26,6 +35,7 @@
  */
 import { query } from '@/lib/database';
 import { confirmBooking } from '@/lib/bookings/booking.service';
+import { BOOKING_DIRECT_CALL_SOURCE } from '@/lib/legal/pd-consent';
 
 export const AUTO_CONFIRM_COMMENT =
   'Подтверждено автоматически: оператор включил автоподтверждение, дата есть в его расписании, места есть';
@@ -60,13 +70,20 @@ export async function autoConfirmAllowed(tourId: number, date: string): Promise<
 /**
  * Подтвердить свежую бронь, если оператор так решил. Возвращает статус, в
  * котором бронь осталась: 'confirmed' — подтверждена сейчас, 'new' — ждёт
- * оператора (настройка выключена, даты нет в расписании или не смогли).
+ * оператора (прямой вызов, настройка выключена, даты нет в расписании или не
+ * смогли).
+ *
+ * `channel` — канал брони (`bookingConsentSource`). Параметр обязателен:
+ * каждая дверь, которая зовёт автоподтверждение, называет свой канал сама
+ * (пункт 4.11 плана — Кузьмич и роль агента).
  */
 export async function autoConfirmIfAllowed(
   bookingId: number | string,
   tourId: number,
   date: string,
+  channel: string,
 ): Promise<'confirmed' | 'new'> {
+  if (channel === BOOKING_DIRECT_CALL_SOURCE) return 'new';
   const allowed = await autoConfirmAllowed(tourId, date);
   if (allowed !== true) return 'new';
   try {

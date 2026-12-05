@@ -2,7 +2,9 @@
 /**
  * /llms.txt называет агенту три правила заявки прямо (#2968, 03.11):
  * заявка — не бронь; согласие на ПД даёт сам человек; Ведар не продавец.
- * И как понять исход: поле `created` ответа `POST /api/hub/bookings/create`.
+ * И как понять исход: по странице заявки, а не по вызову (форма открывает
+ * страницу заявки, MCP — ссылку на `/confirm`). Прямой вызов адреса брони
+ * агенту не предлагается с пункта 0.1 плана броней (docs/BOOKING_SYSTEM_PLAN.md).
  * Судит вызов роута /llms.txt (база подложена пустой).
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -27,12 +29,14 @@ describe('/llms.txt: три правила заявки для агента', ()
     expect(ru).toMatch(/Агент не ставит его за человека/);
     expect(ru).toMatch(/Ведар не продавец/);
     expect(ru).toContain(paymentRule(accepts));
-    expect(ru).toMatch(/`created`.*`true`.*`false` — \*\*заявка не создана\*\*/s);
+    expect(ru).toMatch(/отказ словами — \*\*заявка не создана\*\*/);
+    expect(ru).toMatch(/нажмёт «Отправить» на странице `\/confirm`/);
     const en = agentRequestRulesEn(accepts);
     expect(en).toMatch(/not a booking/);
     expect(en).toMatch(/never by the agent/);
     expect(en).toMatch(/Vedar is not the seller/);
-    expect(en).toMatch(/created: true/);
+    expect(en).toMatch(/no request was created/);
+    expect(en).toMatch(/presses Send on the `\/confirm` page themselves/);
   });
 });
 
@@ -54,5 +58,39 @@ describe('/llms.txt и /llms-en.txt: вызов заявки не отправл
     const { agentSendRuleRu, agentSendRuleEn } = await import('@/lib/mcp/human-confirmation');
     expect(agentSendRuleRu('https://vedarai.ru')).not.toMatch(/Исключение|create_car_rental_request|код/);
     expect(agentSendRuleEn('https://vedarai.ru')).not.toMatch(/exception|create_car_rental_request|code/i);
+  });
+});
+
+// Пункт 0.1 плана броней (ответ владельца 06.12 на вопрос 5): агенту больше
+// не предлагается прямой вызов адреса брони. Бронь, присланная так, автомат
+// не подтверждает; дверь при этом открыта — её закрывает вариант 2 вопроса 5,
+// он не выбран. Судится то, что агент читает: собранные файлы и правила.
+describe('агенту не предлагается прямой вызов адреса брони (пункт 0.1)', () => {
+  const DIRECT = /\/api\/hub\/bookings\/create|pd_consent/;
+
+  it('собранные /llms.txt, /llms-en.txt и /llms-zh.txt не называют адрес и поле согласия запроса', async () => {
+    const { llmsEnFile } = await import('@/lib/mcp/en-layer');
+    const { llmsZhFile } = await import('@/lib/mcp/zh-layer');
+    const ru = await (await GET()).text();
+    expect(ru).toContain('## Как ИИ-агенту оставить заявку без MCP');
+    expect(ru).not.toMatch(DIRECT);
+    for (const accepts of [false, true]) {
+      expect(llmsEnFile('https://vedarai.ru', accepts), `en ${accepts}`).not.toMatch(DIRECT);
+    }
+    for (const accepts of [false, true]) {
+      expect(llmsZhFile('https://vedarai.ru', accepts), `zh ${accepts}`).not.toMatch(DIRECT);
+    }
+  });
+
+  it.each([false, true])('правила на двух языках при выключателе оплаты %s — без адреса брони', (accepts) => {
+    expect(agentRequestRulesRu(accepts)).not.toMatch(DIRECT);
+    expect(agentRequestRulesEn(accepts)).not.toMatch(DIRECT);
+  });
+
+  it('путь, который остаётся агенту, назван: форма тура по ссылке и MCP со страницей /confirm', async () => {
+    const ru = await (await GET()).text();
+    const section = ru.split('## Как ИИ-агенту оставить заявку без MCP')[1]?.split('\n## ')[0] ?? '';
+    expect(section).toMatch(/\/catalog\/tours\/<slug>\?date=ГГГГ-ММ-ДД&guests=N#booking/);
+    expect(section).toMatch(/`\/confirm`/);
   });
 });

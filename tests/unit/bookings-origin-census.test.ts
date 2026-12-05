@@ -11,9 +11,11 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  BY_ORIGIN_SQL, BY_ORIGIN_UNLINKED_SQL, DEFAULT_HOURS, MAX_HOURS, RECENT_SQL, RECENT_UNLINKED_SQL,
+  BY_CONSENT_SOURCE_SQL, BY_ORIGIN_SQL, BY_ORIGIN_UNLINKED_SQL, DEFAULT_HOURS, MAX_HOURS, RECENT_SQL, RECENT_UNLINKED_SQL,
   censusBookingsOrigin, clampHours, parseScope,
 } from '@/lib/analytics/bookings-origin';
+import { AUTO_CONFIRM_COMMENT } from '@/lib/bookings/auto-confirm';
+import { BOOKING_DIRECT_CALL_SOURCE } from '@/lib/legal/pd-consent';
 import { MANUAL_ENDPOINTS } from '@/lib/agents/cron-schedulers';
 import { UNLINKED_WHERE } from '@/lib/crm/contacts';
 import { CRON_CAPABILITIES } from '@/lib/agents/cron-capability-registry';
@@ -33,7 +35,7 @@ describe('окно', () => {
 });
 
 describe('без ПД по построению', () => {
-  const sql = [RECENT_SQL, RECENT_UNLINKED_SQL, BY_ORIGIN_SQL, BY_ORIGIN_UNLINKED_SQL].join('\n');
+  const sql = [RECENT_SQL, RECENT_UNLINKED_SQL, BY_ORIGIN_SQL, BY_ORIGIN_UNLINKED_SQL, BY_CONSENT_SOURCE_SQL].join('\n');
 
   it('имя, телефон и почта туриста — только внутри проверки присутствия', () => {
     const uses = [...sql.matchAll(/tourist_(?:name|phone|email)\b/g)];
@@ -121,5 +123,36 @@ describe('три исхода', () => {
     expect(r.by_origin).toBeNull();
     expect(r.by_origin_30d).toBeNull();
     expect(r.failed.map((f) => `${f.measure}:${f.sqlstate}`).sort()).toEqual(['by_origin:42P01', 'by_origin_30d:42P01']);
+  });
+});
+
+// Пункт 0.1 плана броней: сколько броней прислано прямым вызовом адреса брони
+// и сколько из них подтвердил автомат — число владельцу и вопрос юристу.
+describe('брони по каналу брони', () => {
+  it('сводка идёт с окном 30 суток и текстом автоподтверждения, строки отдаются как есть', async () => {
+    const calls: Array<{ text: string; params: unknown[] | undefined }> = [];
+    const row = { consent_source: BOOKING_DIRECT_CALL_SOURCE, n: 3, n_30d: 1, auto_confirmed: 1, deleted: 0 };
+    const exec = {
+      query: async (text: string, params?: unknown[]) => {
+        calls.push({ text, params });
+        return { rows: text === BY_CONSENT_SOURCE_SQL ? [row] : [] } as never;
+      },
+    } as unknown as Parameters<typeof censusBookingsOrigin>[1];
+    const r = await censusBookingsOrigin(48, exec);
+    expect(r.by_consent_source).toEqual([row]);
+    const call = calls.find((c) => c.text === BY_CONSENT_SOURCE_SQL);
+    expect(call?.params).toEqual([MAX_HOURS, AUTO_CONFIRM_COMMENT]);
+  });
+
+  it('сводка не прочиталась — null и запись в failed, а не пустой список', async () => {
+    const exec = {
+      query: async (text: string) => {
+        if (text === BY_CONSENT_SOURCE_SQL) throw Object.assign(new Error('boom'), { code: '42703' });
+        return { rows: [] } as never;
+      },
+    } as unknown as Parameters<typeof censusBookingsOrigin>[1];
+    const r = await censusBookingsOrigin(48, exec);
+    expect(r.by_consent_source).toBeNull();
+    expect(r.failed).toEqual([{ measure: 'by_consent_source', sqlstate: '42703' }]);
   });
 });
