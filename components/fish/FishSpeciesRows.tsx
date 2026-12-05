@@ -1,11 +1,7 @@
 import Link from 'next/link';
 import { FISH_SPECIES, getActiveSpecies, type FishSpecies } from '@/lib/fish-species';
 import { FishThumb } from '@/components/fish/FishThumb';
-
-function kamchatkaMonth(): number {
-  const stamp = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kamchatka' });
-  return new Date(stamp).getMonth() + 1;
-}
+import { kamchatkaMonth } from '@/lib/fish/kamchatka-now';
 
 function orderedSpecies(month: number): FishSpecies[] {
   const nowIds = new Set(getActiveSpecies(month).map((s) => s.id));
