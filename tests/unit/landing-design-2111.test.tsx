@@ -3,6 +3,7 @@
  * components/landings/Landing*): сторож того, что оформление только
  * оборачивает готовый текст и берёт кадры по правилам владельца.
  */
+import { splitAfterSentences } from '@/lib/landings/compact';
 import { describe, it, expect, afterEach } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -121,7 +122,15 @@ describe('страница', () => {
           : b.t === 'ul' || b.t === 'ol' ? b.items.map((it) => inlineText(it))
           : b.t === 'qa' ? [inlineText(b.q), ...b.a.map((p) => inlineText(p))]
           : [];
-        for (const p of parts) expect(html, `${l.slug}: ${p.slice(0, 60)}`).toContain(norm(p));
+        for (const p of parts) {
+          // Компактная вёрстка режет «Коротко» на два <p> (два предложения + остаток в details): слова те же.
+          if (landingDesign(l.slug).compact && b.t === 'p' && /^Коротко\./.test(p)) {
+            const { head, rest } = splitAfterSentences(b.c, 2);
+            for (const half of [head, rest]) expect(html, `${l.slug}: ${inlineText(half).slice(0, 60)}`).toContain(norm(inlineText(half)));
+            continue;
+          }
+          expect(html, `${l.slug}: ${p.slice(0, 60)}`).toContain(norm(p));
+        }
       }
       cleanup();
     }
