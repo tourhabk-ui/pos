@@ -34,6 +34,8 @@ import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
 import { landingHeroTiles, landingHeroLine, landingWho, kamchatkaDayKey, dropPeopleCount } from '@/lib/operators/landing-hero';
 import { landingTourGroups } from '@/lib/operators/landing-tours';
 import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
+import { loadLandingPlaces } from '@/lib/operators/landing-places';
+import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 
 export const dynamic = 'force-dynamic';
@@ -261,7 +263,8 @@ export default async function OperatorProfilePage(
   const faq       = extractFaq(profile.faq);
 
   const heroImage = profile.hero_image ?? gallery[0] ?? null;
-  const tours = await getOperatorTours(profile.id);
+  // Места туров и их статусы читаются вместе с турами; отказ мест страницу не роняет (третий исход).
+  const [tours, landingPlaces] = await Promise.all([getOperatorTours(profile.id), loadLandingPlaces(profile.id)]);
   const heroCredit = heroImage ? tourPhotoCaptions([heroImage], profile.gallery_credits)[0] : null;
   const heroTiles = landingHeroTiles(tours, kamchatkaDayKey(new Date()));
   const { line: heroLine, about: aboutText } = landingHeroLine(profile.short_description, profile.description);
@@ -427,6 +430,11 @@ export default async function OperatorProfilePage(
               ))}
             </section>
           )}
+
+          {/* Куда водит и регистрация в МЧС — часть 3 шаблона (задание Фло 05.12):
+              места из туров компании со статусом на сегодня, словами карточки места. */}
+          {tours.length > 0 && <LandingPlaces result={landingPlaces} />}
+          {tours.length > 0 && <LandingMchs who={who.nom} />}
 
           {/* Services */}
           {services.length > 0 && (
