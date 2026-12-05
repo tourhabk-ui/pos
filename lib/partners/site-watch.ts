@@ -867,8 +867,8 @@ export function partnerIssueMarker(key: string): string {
  * каталог (05.12, «Край Вулканов»: 53 «изменения» на 11 страницах были одной
  * этой поломкой). Сверять с такими страницами наши карточки нельзя.
  *
- * Группа считается, только если хоть одна её страница изменилась в этом
- * прогоне: два адреса, давно отдающие одну страницу, — не сегодняшнее событие.
+ * Группа считается, только если хоть одна её страница изменилась или снова
+ * открылась в этом прогоне: два адреса, давно отдающие одну страницу, — не сегодняшнее событие.
  * Возвращаются только страницы группы — остальные изменения партнёра
  * (настоящая смена цены на своей странице) этим признаком не накрываются.
  */
@@ -879,7 +879,9 @@ export function toursSharingOnePage(reports: PageReport[]): PageReport[] {
     byHash.set(r.textHash, [...(byHash.get(r.textHash) ?? []), r]);
   }
   // Адрес в прогоне читается один раз: две записи с одним хэшем — две разные страницы.
-  return [...byHash.values()].filter((g) => g.length >= 2 && g.some((r) => r.event === 'changed')).flat();
+  // Сегодняшнее событие — изменилась или снова открылась (после 404 сайт мог
+  // вернуть все туры одним каталогом).
+  return [...byHash.values()].filter((g) => g.length >= 2 && g.some((r) => r.event === 'changed' || r.event === 'back')).flat();
 }
 
 function pageLine(r: PageReport, tail = ''): string {
@@ -902,11 +904,13 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
     const partner = issueText(group[0].page.partnerName);
     const ours = group.some((r) => r.page.managedByUs);
     const shared = toursSharingOnePage(group);
+    const sharedSet = new Set(shared);
     const tours = [...new Set(loud.flatMap((r) => r.page.tours))];
     // Туры, чья страница отдаёт общий список, сверить нельзя; остальные — можно.
     const sharedTours = new Set(shared.flatMap((r) => r.page.tours));
     const blind = tours.filter((t) => sharedTours.has(t));
     const checkable = tours.filter((t) => !sharedTours.has(t));
+    const homeLoud = loud.some((r) => r.page.tours.length === 0);
     const parts: string[] = [
       partnerIssueMarker(key),
       `**Сайт партнёра «${partner}» — ${today}.** Наблюдение прочитало страниц: ${group.length}, событий: ${loud.length}.`,
@@ -923,7 +927,6 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
     }
     const changed = loud.filter((r) => r.event === 'changed');
     if (changed.length > 0) {
-      const sharedSet = new Set(shared);
       parts.push('**Изменился текст:**', ...changed.map((r) => pageLine(r,
         ` (строк пропало: ${r.diff?.removed.length ?? 0}, появилось: ${r.diff?.added.length ?? 0})`
         + (sharedSet.has(r) ? ' — одна страница на разные туры' : ''))), '');
@@ -933,7 +936,7 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
     const back = loud.filter((r) => r.event === 'back');
     if (gone.length > 0) parts.push('**Пропали с сайта:**', ...gone.map((r) => pageLine(r, ` (${r.httpStatus ?? 404})`)), '');
     if (failing.length > 0) parts.push('**Не открываются второй день:**', ...failing.map((r) => pageLine(r, r.tooBig ? ' (больше потолка чтения)' : r.httpStatus ? ` (HTTP ${r.httpStatus})` : '')), '');
-    if (back.length > 0) parts.push('**Снова открываются:**', ...back.map((r) => pageLine(r)), '');
+    if (back.length > 0) parts.push('**Снова открываются:**', ...back.map((r) => pageLine(r, sharedSet.has(r) ? ' — одна страница на разные туры' : '')), '');
     parts.push(
       'Сами строки с сайта партнёра в задачу не идут: репозиторий публичный, а в них бывают имена и контакты людей. '
       + 'Они — в сводке владельцу в Telegram и в журнале наблюдения на сервере; страницу можно открыть по ссылке.',
@@ -942,8 +945,13 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
       ...(ours
         ? ['- [ ] Сайт ведём мы: если правка не наша — выяснить, у кого есть доступ. Правда — наши карточки, сайт сверяется с ними.']
         : [
-          ...(checkable.length > 0 || tours.length === 0
-            ? [`- [ ] Сверить наши карточки: ${checkable.length > 0 ? checkable.map((t) => `«${issueText(t)}»`).join(', ') : 'туров на этих страницах нет — главная сайта'} — цена, дни, даты, состав.`]
+          ...(checkable.length > 0
+            ? [`- [ ] Сверить наши карточки: ${checkable.map((t) => `«${issueText(t)}»`).join(', ')} — цена, дни, даты, состав.`]
+            : []),
+          // Главная туров не называет, но её правка (условия, цены «от», контакты)
+          // касается всех карточек партнёра — отдельным пунктом, всегда.
+          ...(homeLoud
+            ? ['- [ ] Главная сайта изменилась или не открывается — посмотреть, не сменились ли общие условия: цены, сезон, контакты.']
             : []),
           ...(blind.length > 0
             ? [`- [ ] Сверить нельзя, пока страница отдаёт общий список: ${blind.map((t) => `«${issueText(t)}»`).join(', ')} — вернуться, когда партнёр починит.`]

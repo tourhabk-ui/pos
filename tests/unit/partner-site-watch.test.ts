@@ -788,6 +788,26 @@ describe('задача в GitHub по партнёру', () => {
     expect(toursSharingOnePage([...same, changed(3, 'catalog', ['x'], [])])).toHaveLength(3);
   });
 
+  it('туры вернулись после 404 одним каталогом — тоже признак, с пометкой у «снова открываются»', () => {
+    const back = [1, 2].map((n): PageReport => ({ page: vl(n), event: 'back', textHash: 'catalog' }));
+    expect(toursSharingOnePage(back)).toHaveLength(2);
+    const [i] = partnerIssues(back, '2026-12-05');
+    expect(i.body).toContain('t1/ — одна страница на разные туры');
+    expect(i.body).toContain('Сверить нельзя, пока страница отдаёт общий список: «Тур 1», «Тур 2»');
+    expect(i.body).not.toContain('Сверить наши карточки');
+  });
+
+  it('все туры на сломанных страницах, а главная изменилась — главная в списке дел своим пунктом', () => {
+    const broken = [1, 2].map((n) => changed(n, 'catalog', ['Маршрут'], ['до 7 дней']));
+    const home: PageReport = { page: { url: 'https://volcanoesland.ru/', partnerId: 'p-vl', partnerName: 'Край Вулканов', tours: [] }, event: 'changed', textHash: 'home', diff: { removed: ['a'], added: ['b'] } };
+    const [i] = partnerIssues([...broken, home], '2026-12-05');
+    expect(i.body).toContain('Главная сайта изменилась или не открывается');
+    expect(i.body).toMatch(/главная страница сайта — https:\/\/volcanoesland\.ru\/ \(строк пропало: 1, появилось: 1\)\n/);
+    expect(i.body).not.toContain('Сверить наши карточки');
+    const [noHome] = partnerIssues(broken, '2026-12-05');
+    expect(noHome.body).not.toContain('Главная сайта');
+  });
+
   // Ревью безопасности на #4174: репозиторий публичный, ночной разбор задач
   // отдаёт текст зарубежной модели, а маска закрывает только телефоны и почты.
   it('ни одной строки с сайта партнёра: ни имён, ни координат, ни контактов', () => {
