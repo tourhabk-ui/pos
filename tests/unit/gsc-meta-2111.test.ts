@@ -66,7 +66,9 @@ describe('/fish: первый абзац отвечает на вопрос', ()
     expect(FISH_LEAD).not.toMatch(/₽|руб/);
     const src = code('app/fish/page.tsx');
     const body = src.slice(src.indexOf('export default async function'));
+    const about = code('components/fish/FishIndexAbout.tsx');
     expect(body).toContain('FishIndexIntro');
-    expect(body.indexOf('FishIndexIntro')).toBeLessThan(body.indexOf('OfficialSeasonNote'));
+    expect(body.indexOf('FishIndexIntro')).toBeLessThan(body.indexOf('FishIndexFirstSection'));
+    expect(about).toContain('OfficialSeasonNote');
   });
 });
