@@ -636,6 +636,51 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         )}
       </div>
 
+      {/* Итог — над контактами (аудит бронирования 05.12): человек видит, чем
+          кончится заявка, до того как вводит имя и телефон. Сумма считается
+          той же функцией, что и на сервере, и не кэшируется. Сумма целиком
+          одной строкой: в строку с кнопкой она не помещалась и рвалась. */}
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] p-3" data-testid="booking-total" aria-live="polite">
+        <p className="ds-label mb-1">Итого</p>
+        <p className="text-sm text-[var(--text-secondary)]">
+          {unit === 'per_tour'
+            ? `${formatPrice(basePrice)} за группу · ${participants} чел.`
+            : unit === 'per_day_per_person' && days > 1
+            ? `${formatPrice(basePrice)} × ${participants} чел. × ${days} дн.`
+            : `${formatPrice(basePrice)} × ${participants} чел.`}
+        </p>
+        {/* `whitespace-nowrap` на строке целиком: «52 000 ₽» не может
+            порваться на «52 000 / ₽» (сторож booking-form-p2). `flex-wrap`
+            при этом оставлен — сами суммы могут разойтись по строкам на
+            узком экране, а числа внутри них нет. */}
+        <p className="flex flex-wrap items-baseline gap-2 whitespace-nowrap">
+          {/* Прежняя сумма зачёркнутой — иначе скидка это просто другое
+              число, и человек не поймёт, почему оно не как в каталоге.
+              `--text-secondary`, не `--text-muted`: muted в этой форме
+              запрещён, он для плейсхолдеров (сторож booking-form-p2). */}
+          {struckTotal !== null && (
+            <span className="text-base text-[var(--text-secondary)] line-through">
+              {formatPrice(struckTotal)}
+            </span>
+          )}
+          <span className="text-2xl font-bold text-[var(--text-primary)]">
+            {formatPrice(totalPrice)}
+          </span>
+        </p>
+        {/* Скидка называется словами: «−15%, последние места». */}
+        {priced.status === 'checked' && priced.label && (
+          <p className="mt-0.5 text-sm font-medium text-[var(--success)]">{priced.label}</p>
+        )}
+        {/* Третий исход: цену на дату сверить не удалось. Молчать нельзя —
+            у правила бывает надбавка, и тогда показанное было бы МЕНЬШЕ
+            того, что придёт в заявке. */}
+        {priced.status === 'unchecked' && (
+          <p className="mt-0.5 text-sm text-[var(--warning)]">
+            Цену на эту дату сверить не удалось — итог подтвердит оператор в заявке.
+          </p>
+        )}
+      </div>
+
       {/* Контакты */}
       <div className="grid grid-cols-1 gap-4">
         <div>
@@ -806,47 +851,10 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         </div>
       )}
 
-      {/* Итог — колонкой: сумма целиком одной строкой, под ней кнопка во всю
-          ширину. В строку с кнопкой сумма не помещалась и рвалась. */}
+      {/* Внизу — условия отмены и кнопка во всю ширину. Сумма стоит выше, над
+          контактами (аудит бронирования 05.12). */}
       <div className="border-t border-[var(--border)] pt-4 space-y-3">
         <div>
-          <p className="text-sm text-[var(--text-secondary)]">
-            {unit === 'per_tour'
-              ? `${formatPrice(basePrice)} за группу · ${participants} чел.`
-              : unit === 'per_day_per_person' && days > 1
-              ? `${formatPrice(basePrice)} × ${participants} чел. × ${days} дн.`
-              : `${formatPrice(basePrice)} × ${participants} чел.`}
-          </p>
-          {/* `whitespace-nowrap` на строке целиком: «52 000 ₽» не может
-              порваться на «52 000 / ₽» (сторож booking-form-p2). `flex-wrap`
-              при этом оставлен — сами суммы могут разойтись по строкам на
-              узком экране, а числа внутри них нет. */}
-          <p className="flex flex-wrap items-baseline gap-2 whitespace-nowrap">
-            {/* Прежняя сумма зачёркнутой — иначе скидка это просто другое
-                число, и человек не поймёт, почему оно не как в каталоге.
-                `--text-secondary`, не `--text-muted`: muted в этой форме
-                запрещён, он для плейсхолдеров (сторож booking-form-p2). */}
-            {struckTotal !== null && (
-              <span className="text-base text-[var(--text-secondary)] line-through">
-                {formatPrice(struckTotal)}
-              </span>
-            )}
-            <span className="text-2xl font-bold text-[var(--text-primary)]">
-              {formatPrice(totalPrice)}
-            </span>
-          </p>
-          {/* Скидка называется словами: «−15%, последние места». */}
-          {priced.status === 'checked' && priced.label && (
-            <p className="mt-0.5 text-sm font-medium text-[var(--success)]">{priced.label}</p>
-          )}
-          {/* Третий исход: цену на дату сверить не удалось. Молчать нельзя —
-              у правила бывает надбавка, и тогда показанное было бы МЕНЬШЕ
-              того, что придёт в заявке. */}
-          {priced.status === 'unchecked' && (
-            <p className="mt-0.5 text-sm text-[var(--warning)]">
-              Цену на эту дату сверить не удалось — итог подтвердит оператор в заявке.
-            </p>
-          )}
           {/* Условия отмены до отправки — как у тарифа в модуле отеля. Тем же
               правилом, что и настоящий возврат (computeTourRefund). Пока
               оплату платформа не принимает, возврата она не обещает (#3347). */}
