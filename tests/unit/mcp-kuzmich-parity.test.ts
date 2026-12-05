@@ -17,9 +17,9 @@ vi.mock('@/lib/kuzmich/core', () => ({
 import { GET, POST } from '@/app/api/mcp/route';
 import { executeKuzmichTool } from '@/lib/kuzmich/core';
 
-// get_flight_board (29.10) — табло Елизово только в чате Кузьмича: без
-// английского/китайского слоя и подсказок хосту внешнему агенту не выдаётся.
-const EXCLUDED = ['search_kamchatka', 'search_taaft', 'get_flight_board'];
+// get_flight_board (29.10) был исключён, пока не было английского слоя и
+// подсказок хосту; с 05.12 открыт наружу и из исключений убран.
+const EXCLUDED = ['search_kamchatka', 'search_taaft'];
 
 function rpc(method: string, params?: Record<string, unknown>) {
   return POST(

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FISH_FAQ, FISH_SECTIONS, FISH_TEXT_LINKS } from '@/lib/seo/fish-page';
 import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources } from '@/components/fish/FishIndexAbout';
@@ -19,11 +20,13 @@ describe('компактный /fish: лёд, 112, details, ссылки', () =>
     </div>,
   );
 
-  it('лёд и 112 видны вне details (текстом и ссылкой на /emergency, без сырого tel:112), абзац не дублируется', () => {
+  it('лёд и 112 видны вне details (EmergencyAction и ссылка на /emergency, без сырого tel:112), абзац не дублируется', () => {
     const ice = splitIceParagraph(iceParagraphFromSections() ?? '');
     expect(ice).not.toBeNull();
     expect(html).not.toContain('tel:112');
     expect(html).toContain('href="/emergency"');
+    expect(html).toContain('data-emergency-action');
+    expect(html).toContain('href="/sos"');
     expect(html).toContain('безопасным для человека считают лёд');
     expect(html).toContain('Подробнее о наваге');
     let iceLeadInDetails = false;
