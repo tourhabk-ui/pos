@@ -1285,11 +1285,11 @@ withPg('витрина туров: снятый тур не в плане и н�
       const facts = await cmp({ tours: `${tourIds[0]}, ${tourIds[6]}`, criteria: 'цена, отмена, программа, оператор' });
       expect(facts).toContain(`- ID${tourIds[6]}: цена не указана`);
       expect(facts).not.toMatch(/(^|[^\d\u00a0])0 ₽/m);
-      expect(facts).toContain(`- ID${tourIds[6]}: условия отмены не записаны`);
+      expect(facts).toContain(`- ID${tourIds[6]}: Условия отмены уточнит оператор`);
       expect(facts).not.toMatch(/вернём всю сумму/);
       expect(facts).toContain(`- ID${tourIds[6]}: программа по дням не записана`);
       expect(facts).toContain(`- ID${tourIds[0]}: записана: 2 пункта — Дорога к вулкану; Восхождение`);
-      expect(facts).toContain(`- ID${tourIds[0]}: текст тура: «Бесплатно за 3 дня»; числами: Бесплатная отмена не позднее чем за 3 дня до тура, позже возвращается 50%.`);
+      expect(facts).toContain(`- ID${tourIds[0]}: Бесплатно за 3 дня`);
       expect(facts).toContain(`- ID${tourIds[0]}: ${companies[0].name} — проверен платформой`);
       expect(facts).toContain(`- ID${tourIds[6]}: ${companies[2].name} — отметки «проверен платформой» нет`);
       expect(facts).not.toMatch(/лучш|дешевл|дороже|рекоменд|рейтинг|балл/i);

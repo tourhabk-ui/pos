@@ -7,6 +7,7 @@
 import PDFDocument from 'pdfkit';
 import { registerCyrillicFonts, FONT_BODY, FONT_BOLD } from '@/lib/pdf/fonts';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { cancellationShownText } from '@/lib/tours/cancellation-words';
 
 export interface ContractData {
   bookingId: number;
@@ -76,8 +77,7 @@ export function contractPaymentMethod(input: {
 
 /** Текст раздела 5: поле тура дословно либо честное «уточняется». */
 export function contractCancellationText(policy: string | null | undefined): string {
-  const t = policy?.trim();
-  return t ? t : 'Условия отмены и возврата уточняются у оператора.';
+  return cancellationShownText(policy);
 }
 
 export async function generateContractPDF(data: ContractData): Promise<Buffer> {

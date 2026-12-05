@@ -10,7 +10,7 @@
  *  1. **Ответ — из данных тура, и только теми словами, что уже на карточке.**
  *     Каждый ответ собирает та же функция, что рисует раздел карточки, MCP и
  *     `/api/tours` (#3487): длительность — `cardDuration`, сезон —
- *     `tourSeasonWords`, отмена — `tourCancellation`, подвоз — `pickupForCard`.
+ *     `tourSeasonWords`, отмена — текст `cancellation_policy` как есть, подвоз — `pickupForCard`.
  *     Вопрос «сколько стоит» — исключение по правилу владельца (30.11.2026):
  *     цифр в ответе нет, только ссылка на страницу этого тура (`tourPath`).
  *     Виджет бронирования с ценой оператора FAQ не повторяет. Остальные ответы
@@ -35,8 +35,6 @@ import { cardDuration, type CardFactsInput } from '@/lib/tours/card-facts';
 import { tourSeasonWords, SEASON_NOT_RECORDED, type CalendarRange, type SeasonFacts } from '@/lib/tours/season-words';
 import {
   tourCancellation,
-  SAFETY_NOTES_CANCELLATION_HEAD,
-  CANCELLATION_REST_WITH_OPERATOR,
   type CancellationFacts,
 } from '@/lib/tours/cancellation-words';
 import { pickupForCard } from '@/lib/tours/pickup';
@@ -110,15 +108,12 @@ export function tourFaq(
   }
 
   const cancellation = tourCancellation(t);
+  // Вопрос только при записанном тексте условий (правило 2: пустое поле —
+  // вопроса нет, «уточнит оператор» в FAQ не выдаём за условие тура).
   if (cancellation.kind === 'policy') {
     items.push({
       question: `Можно ли отменить тур ${name}?`,
       answer: `${cancellation.lines.map(withDot).join(' ')} Условия оператора.`,
-    });
-  } else if (cancellation.kind === 'safety_notes') {
-    items.push({
-      question: `Можно ли отменить тур ${name}?`,
-      answer: `${SAFETY_NOTES_CANCELLATION_HEAD}: ${cancellation.lines.map(withDot).join(' ')} ${CANCELLATION_REST_WITH_OPERATOR}`,
     });
   }
 
