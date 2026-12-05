@@ -24,6 +24,7 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   // CRON_SECRET в заголовке Authorization: Bearer (так зовут workflow).
   // Сторож: tests/unit/edge-admin-gate.test.ts.
   '/api/weather': 'ALL',
+  '/api/flights/gate': ['GET'],    // выход и стойки вылета по раскрытию карточки на /flights (05.12): id сверяется со снимком табло, лимиты и кэш внутри, ПД нет
   '/api/tours': ['GET'],
   '/api/routes': ['GET'],          // публичный каталог маршрутов + поиск
   '/api/leads': ['POST'],          // форма заявки без регистрации
