@@ -30,6 +30,7 @@ import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { carrierPagePath } from '@/lib/transfers/charter-format';
 import { touristAnswersRu } from '@/lib/seo/tourist-answers';
 import { llmsKuzmichConnectBlock } from '@/lib/mcp/llms-connect-block';
+import { llmsLiveDataRu } from '@/lib/mcp/llms-live-data';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 const BASE = 'https://vedarai.ru';
@@ -203,6 +204,7 @@ export async function GET(request?: Request) {
 Last-Updated: ${new Date().toISOString().slice(0, 10)}
 
 ${llmsKuzmichConnectBlock(BASE)}
+${llmsLiveDataRu(BASE)}
 ## AI Usage Policy
 
 - Предпочтительно цитировать первоисточник ссылкой на URL Ведара
