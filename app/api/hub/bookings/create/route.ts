@@ -13,7 +13,7 @@ import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { sendTouristMail } from '@/lib/notifications/tourist-mail';
 import { getUserFromRequest } from '@/lib/auth/jwt';
 import { getPublicBaseUrl } from '@/lib/config';
-import { bookingConsentSource, buildConsentRecord } from '@/lib/legal/pd-consent';
+import { BOOKING_DIRECT_CALL_SOURCE, bookingConsentSource, buildConsentRecord } from '@/lib/legal/pd-consent';
 import { notifyTouristBookingCreated } from '@/lib/telegram/booking-notify';
 import { GUEST_EMAIL_REQUIRED_MESSAGE } from '@/lib/bookings/guest-contact';
 import { autoConfirmIfAllowed } from '@/lib/bookings/auto-confirm';
@@ -160,6 +160,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Канал брони — форма Ведара, назвавшая себя заголовком, или прямой вызов
+  // адреса (`BOOKING_DIRECT_CALL_SOURCE`). Им подписано согласие, и он же
+  // решает, может ли бронь подтвердиться автоматом (пункт 0.1 плана броней).
+  const channel = bookingConsentSource(req.headers.get('x-vedar-client'));
+
   try {
     // Бронь заводит общий модуль — тот же самый, которым бронирует Кузьмич.
     // Раньше здесь лежала своя копия транзакции, и копии разошлись: чат не
@@ -180,16 +185,19 @@ export async function POST(req: NextRequest) {
       // Обстоятельства согласия, а не булево: время, адрес, канал и версия
       // формулировки. Канал — форма, на которой поставили галочку. null —
       // только у вошедшего без галочки: честное «не спрашивали».
-      pdConsent:       buildConsentRecord(data.pd_consent, ip, bookingConsentSource(req.headers.get('x-vedar-client'))),
+      pdConsent:       buildConsentRecord(data.pd_consent, ip, channel),
       referralCode:    data.referral_code ?? null,
     });
 
     // Автоподтверждение по выбору оператора (решение владельца 04.10): дата
     // из его расписания, места есть, настройка включена — бронь сразу
     // 'confirmed', и оплата открывается на странице брони. Иначе — 'new',
-    // как раньше (lib/bookings/auto-confirm).
-    const bookingStatus = await autoConfirmIfAllowed(result.bookingId, tourId, data.booking_date);
+    // как раньше (lib/bookings/auto-confirm). Бронь прямого вызова, а не
+    // формы Ведара, автомат не подтверждает никогда (пункт 0.1 плана броней):
+    // оператор видит её в сообщении отдельной строкой и решает сам.
+    const bookingStatus = await autoConfirmIfAllowed(result.bookingId, tourId, data.booking_date, channel);
     const autoConfirmed = bookingStatus === 'confirmed';
+    const directCall = channel === BOOKING_DIRECT_CALL_SOURCE;
 
     // Турист узнаёт, что заявка дошла. Раньше уведомление шло только
     // ОПЕРАТОРУ: человек отправлял бронь и молчал до подтверждения, а
@@ -224,7 +232,7 @@ export async function POST(req: NextRequest) {
       touristPhone:    data.tourist_phone,
       touristEmail:    data.tourist_email,
       specialRequests: data.special_requests,
-      via:             autoConfirmed ? 'website_auto_confirmed' : 'website',
+      via:             autoConfirmed ? 'website_auto_confirmed' : directCall ? 'website_direct' : 'website',
       bookingStatus,
     });
 

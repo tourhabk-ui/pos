@@ -108,3 +108,25 @@ describe('OperatorLeadForm', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 });
+
+describe('кому уходит заявка — словом страницы', () => {
+  it('у гида кнопка «Отправить гиду», по умолчанию — «Отправить оператору»', () => {
+    render(<OperatorLeadForm partnerSlug="gid" partnerName="Гид" recipientDat="гиду" recipientNom="гид" />);
+    expect(screen.getByRole('button', { name: 'Отправить гиду' })).toBeTruthy();
+    cleanup();
+    render(<OperatorLeadForm partnerSlug="mestechko" partnerName="Местечко Камчатка" />);
+    expect(screen.getByRole('button', { name: 'Отправить оператору' })).toBeTruthy();
+  });
+
+  it('после отправки гиду — «гиду» и «Гид ответит сам», без «оператор»', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true }) })));
+    render(<OperatorLeadForm partnerSlug="gid" partnerName="Гид Тестовый" recipientDat="гиду" recipientNom="гид" />);
+    fill();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить гиду' }));
+    const status = await screen.findByRole('status');
+    expect(status.textContent).toContain('Заявка ушла гиду «Гид Тестовый»');
+    expect(status.textContent).toContain('Гид ответит сам');
+    expect(status.textContent).not.toMatch(/[Оо]ператор/);
+  });
+});

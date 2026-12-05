@@ -287,20 +287,6 @@ ${agentRequestRulesRu(acceptsPayments)}
 Останется ввести имя, телефон и отметить согласие на обработку данных — их вводит или подтверждает сам турист. Капчи нет. Это **заявка, не бронь и не сбой**: оператор подтвердит даты и места, оплата — только после подтверждения.
 Вопрос Кузьмичу одной ссылкой: \`${BASE}/?ask=<вопрос>\`.
 
-Или напрямую JSON-запросом (только с согласия туриста на передачу его данных):
-\`\`\`
-POST ${BASE}/api/hub/bookings/create
-Content-Type: application/json
-
-{"tour_slug":"<slug>","booking_date":"ГГГГ-ММ-ДД","participants_count":2,
- "tourist_name":"Имя","tourist_phone":"+7XXXXXXXXXX","tourist_email":"name@example.com",
- "pd_consent":true}
-\`\`\`
-- \`tourist_email\` обязателен без входа в аккаунт — на него придёт ссылка на заявку и ответ оператора.
-- \`pd_consent: true\` обязателен: турист согласился на обработку персональных данных (${BASE}/legal/privacy).
-- Вместо \`tour_slug\` можно \`tour_id\` (число; есть в HTML карточки: \`data-tour-id\`).
-- Ошибки — 400/422 с полем \`field\` и \`created: false\`; дата в прошлом — 422. Лимит — 5 запросов в минуту.
-
 ## Места силы и эзотерические объекты Камчатки
 
 - ${placeLink('Долина гейзеров', 'dolina-gejzerov')} — гейзерное поле в Кроноцком заповеднике, сакральное место ительменов
@@ -400,7 +386,7 @@ ${parks.length ? parks.map((p) => `- [${p.displayName}](${BASE}/park/${p.slug})`
   Ключ повторного вызова create_booking_request и ключи других заявок (подбор,
   машина, прокат, жильё) менять не дают; что произойдёт, ничего не меняя, — test: true
 - Число людей — под любым из имён: participants_count, participants, guests,
-  passengers, guest_count (MCP, REST /api/hub/bookings/create и чат Кузьмича)
+  passengers, guest_count (MCP и чат Кузьмича)
 - Состояние заявки — get_request_status по ключу из ответа; date — действующая
   дата брони (оператор мог перенести), requested_date — дата из заявки
 - ${ANSWER_RELAY_RULE}

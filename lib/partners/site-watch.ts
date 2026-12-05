@@ -594,6 +594,8 @@ export function watchEvent(now: Snapshot, prev: Snapshot | null, prev2: Snapshot
 /** Страница под наблюдением: чья и каким нашим турам служит источником. */
 export interface WatchedPage {
   url: string;
+  /** partners.id — по нему задача в GitHub одна на партнёра. Нет — ключом служит имя. */
+  partnerId?: string;
   partnerName: string;
   /** Названия наших живых туров, собранных с этой страницы; пусто — главная. */
   tours: string[];
@@ -612,6 +614,8 @@ export interface PageReport {
   httpStatus?: number | null;
   /** Страница открылась, но больше потолка чтения: прочитана не целиком и не сравнивалась. */
   tooBig?: boolean;
+  /** Хэш прочитанного текста; не прочитана — null. По нему видно, что разные туры отдают одну страницу. */
+  textHash?: string | null;
 }
 
 const SHOW_LINES = 4;
@@ -810,4 +814,154 @@ export function baselineMessage(pages: WatchedPage[]): string | null {
     '',
     'Раз в сутки сверяю видимый текст этих страниц с прошлым разом и пишу сюда, если что-то поменялось.',
   ].join('\n');
+}
+
+// ─── Задача в GitHub по партнёру (слово владельца 05.12: «го» на «наблюдение
+// само заводит одну задачу в GitHub на партнёра в сутки») ──────────────────
+//
+// До 05.12 сводка шла только владельцу в Telegram, и в работу её приходилось
+// пересылать руками: сессии Telegram не читают. Теперь прод отдаёт в ответе
+// готовый текст задачи по каждому партнёру, у которого что-то случилось, а
+// workflow наблюдения заводит её своим токеном (scripts/partner-site-watch-issues.mjs):
+// одна открытая задача на партнёра, новые дни — комментариями.
+//
+// Строк с сайта партнёра в задаче НЕТ (ревью безопасности на #4174).
+// Репозиторий публичный, а маска redactPII закрывает только телефоны и почты:
+// имя проводника или координаты места сбора из блока контактов ушли бы в
+// публичную задачу и дальше — в ночной разбор задач зарубежной моделью. Задача
+// говорит, ЧТО случилось и с какими страницами, числами; сами строки —
+// в сводке владельцу и в журнале наблюдения на сервере, а страница партнёра
+// открыта по ссылке. Наши названия туров и имя компании — с нашей же витрины.
+
+/** Метка задач наблюдения. */
+export const PARTNER_SITE_LABEL = 'partner-site';
+
+export interface PartnerIssue {
+  /** Ключ партнёра: по метке в теле задача находится на следующий день. */
+  key: string;
+  partner: string;
+  title: string;
+  body: string;
+}
+
+/** Наш текст (имя компании, название тура, адрес) — в публичную задачу: без упоминаний и разметки. */
+function issueText(text: string): string {
+  return cut(text)
+    .replace(/@/g, '＠')
+    .replace(/[`*_[\]<>|]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ');
+}
+
+function issueKey(page: WatchedPage): string {
+  return page.partnerId ?? `name:${page.partnerName}`;
+}
+
+/** Метка в теле задачи: по ней скрипт находит открытую задачу партнёра. */
+export function partnerIssueMarker(key: string): string {
+  return `<!-- partner-site-watch:${key.replace(/-->/g, '')} -->`;
+}
+
+/**
+ * Страницы разных туров партнёра отдают один и тот же текст. Так выглядит
+ * сайт, у которого страницы туров сломаны или переделаны и показывают общий
+ * каталог (05.12, «Край Вулканов»: 53 «изменения» на 11 страницах были одной
+ * этой поломкой). Сверять с такими страницами наши карточки нельзя.
+ *
+ * Группа считается, только если хоть одна её страница изменилась или снова
+ * открылась в этом прогоне: два адреса, давно отдающие одну страницу, — не сегодняшнее событие.
+ * Возвращаются только страницы группы — остальные изменения партнёра
+ * (настоящая смена цены на своей странице) этим признаком не накрываются.
+ */
+export function toursSharingOnePage(reports: PageReport[]): PageReport[] {
+  const byHash = new Map<string, PageReport[]>();
+  for (const r of reports) {
+    if (!r.textHash || r.page.tours.length === 0) continue;
+    byHash.set(r.textHash, [...(byHash.get(r.textHash) ?? []), r]);
+  }
+  // Адрес в прогоне читается один раз: две записи с одним хэшем — две разные страницы.
+  // Сегодняшнее событие — изменилась или снова открылась (после 404 сайт мог
+  // вернуть все туры одним каталогом).
+  return [...byHash.values()].filter((g) => g.length >= 2 && g.some((r) => r.event === 'changed' || r.event === 'back')).flat();
+}
+
+function pageLine(r: PageReport, tail = ''): string {
+  return `- ${issueText(what(r.page))} — ${issueText(r.page.url)}${tail}`;
+}
+
+/**
+ * Задачи по партнёрам за прогон: только у кого что-то случилось — изменение,
+ * пропавшая, вернувшаяся или второй день не открывающаяся страница. Точки
+ * отсчёта и «без перемен» задач не дают.
+ */
+export function partnerIssues(reports: PageReport[], today: string): PartnerIssue[] {
+  const loudKinds = new Set(['changed', 'gone', 'back', 'failing']);
+  const byPartner = new Map<string, PageReport[]>();
+  for (const r of reports) byPartner.set(issueKey(r.page), [...(byPartner.get(issueKey(r.page)) ?? []), r]);
+  const out: PartnerIssue[] = [];
+  for (const [key, group] of byPartner) {
+    const loud = group.filter((r) => loudKinds.has(r.event));
+    if (loud.length === 0) continue;
+    const partner = issueText(group[0].page.partnerName);
+    const ours = group.some((r) => r.page.managedByUs);
+    const shared = toursSharingOnePage(group);
+    const sharedSet = new Set(shared);
+    const tours = [...new Set(loud.flatMap((r) => r.page.tours))];
+    // Туры, чья страница отдаёт общий список, сверить нельзя; остальные — можно.
+    const sharedTours = new Set(shared.flatMap((r) => r.page.tours));
+    const blind = tours.filter((t) => sharedTours.has(t));
+    const checkable = tours.filter((t) => !sharedTours.has(t));
+    // «Снова открылась» — не правка и не отказ: в пункт про главную не идёт.
+    const homeLoud = loud.some((r) => r.page.tours.length === 0 && r.event !== 'back');
+    const parts: string[] = [
+      partnerIssueMarker(key),
+      `**Сайт партнёра «${partner}» — ${today}.** Наблюдение прочитало страниц: ${group.length}, событий: ${loud.length}.`,
+      '',
+    ];
+    if (shared.length > 0) {
+      parts.push(
+        `**Страницы разных туров отдают одну и ту же страницу (${shared.length} из ${group.length}).** `
+        + 'Похоже, страницы этих туров на сайте партнёра сломаны или переделаны и показывают общий список. '
+        + 'Сверять с ними наши карточки нельзя: изменения на них (пометка «одна страница на разные туры») — не правка туров. '
+        + 'Остальные страницы ниже — как обычно. Стоит сказать партнёру.',
+        '',
+      );
+    }
+    const changed = loud.filter((r) => r.event === 'changed');
+    if (changed.length > 0) {
+      parts.push('**Изменился текст:**', ...changed.map((r) => pageLine(r,
+        ` (строк пропало: ${r.diff?.removed.length ?? 0}, появилось: ${r.diff?.added.length ?? 0})`
+        + (sharedSet.has(r) ? ' — одна страница на разные туры' : ''))), '');
+    }
+    const gone = loud.filter((r) => r.event === 'gone');
+    const failing = loud.filter((r) => r.event === 'failing');
+    const back = loud.filter((r) => r.event === 'back');
+    if (gone.length > 0) parts.push('**Пропали с сайта:**', ...gone.map((r) => pageLine(r, ` (${r.httpStatus ?? 404})`)), '');
+    if (failing.length > 0) parts.push('**Не открываются второй день:**', ...failing.map((r) => pageLine(r, r.tooBig ? ' (больше потолка чтения)' : r.httpStatus ? ` (HTTP ${r.httpStatus})` : '')), '');
+    if (back.length > 0) parts.push('**Снова открываются:**', ...back.map((r) => pageLine(r, sharedSet.has(r) ? ' — одна страница на разные туры' : '')), '');
+    parts.push(
+      'Сами строки с сайта партнёра в задачу не идут: репозиторий публичный, а в них бывают имена и контакты людей. '
+      + 'Они — в сводке владельцу в Telegram и в журнале наблюдения на сервере; страницу можно открыть по ссылке.',
+      '',
+      '**Что сделать**',
+      ...(ours
+        ? ['- [ ] Сайт ведём мы: если правка не наша — выяснить, у кого есть доступ. Правда — наши карточки, сайт сверяется с ними.']
+        : [
+          ...(checkable.length > 0
+            ? [`- [ ] Сверить наши карточки: ${checkable.map((t) => `«${issueText(t)}»`).join(', ')} — цена, дни, даты, состав.`]
+            : []),
+          // Главная туров не называет, но её правка (условия, цены «от», контакты)
+          // касается всех карточек партнёра — отдельным пунктом, всегда.
+          ...(homeLoud
+            ? ['- [ ] Главная сайта изменилась или не открывается — посмотреть, не сменились ли общие условия: цены, сезон, контакты.']
+            : []),
+          ...(blind.length > 0
+            ? [`- [ ] Сверить нельзя, пока страница отдаёт общий список: ${blind.map((t) => `«${issueText(t)}»`).join(', ')} — вернуться, когда партнёр починит.`]
+            : []),
+          '- [ ] Тур пропал с сайта партнёра — снимать ли его с витрины, решает человек; карточки по сайту автоматически не правятся (§0).',
+        ]),
+      ...(shared.length > 0 ? ['- [ ] Сказать партнёру, что страницы туров на его сайте показывают одну страницу.'] : []),
+    );
+    out.push({ key, partner, title: `Сайт партнёра «${partner}»: сверить карточки туров`, body: parts.join('\n') });
+  }
+  return out;
 }
