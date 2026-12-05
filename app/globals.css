@@ -1119,3 +1119,43 @@ body.photo-lightbox-open [data-consent-banner] {
     overflow: visible;
   }
 }
+
+/* Подвал: на телефоне (до 767 px включительно) три группы свёрнуты в <details>
+   (слово владельца 05.12). Содержимое групп — в серверном HTML, без hidden и
+   display:none; с 768 px — колонки как раньше. */
+.footer-group-summary { list-style: none; cursor: pointer; }
+.footer-group-summary::-webkit-details-marker { display: none; }
+.footer-group-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.footer-shortcuts { display: flex; gap: 8px; margin-top: 16px; }
+.footer-shortcut {
+  display: flex; flex: 1 1 0; align-items: center; justify-content: center; text-align: center;
+  min-height: 44px; padding: 6px 8px; border: 1px solid var(--ocean); border-radius: 12px;
+  color: var(--ocean); font-size: 13px; font-weight: 600; line-height: 1.2;
+}
+@media (max-width: 767px) {
+  .footer-group { border-top: 1px solid var(--border); }
+  .footer-group-summary {
+    display: flex; align-items: center; justify-content: space-between; min-height: 48px;
+    font-size: 15px; font-weight: 600; color: var(--text-primary);
+  }
+  .footer-group-summary::after { content: '+'; font-size: 20px; line-height: 1; color: var(--text-muted); }
+  .footer-group[open] > .footer-group-summary::after { content: '–'; }
+  .footer-group ul a, .footer-group nav a { display: flex; align-items: center; min-height: 44px; }
+  .footer-group nav ul { display: block; }
+  .footer-group ul { columns: 1; }
+  .footer-contact { min-height: 44px; }
+  .footer-sos {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px;
+    padding: 0 20px; border: 1.5px solid var(--danger); border-radius: 999px; font-size: 14px;
+  }
+}
+@media (min-width: 768px) {
+  .footer-shortcuts { display: none; }
+  .footer-count { display: none; }
+  .footer-group-summary {
+    pointer-events: none; cursor: default; margin-bottom: 1rem;
+    font-size: 0.75rem; line-height: 1rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .footer-group::details-content { content-visibility: visible; display: block; height: auto; }
+}
