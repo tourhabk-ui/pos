@@ -121,7 +121,7 @@ describe('форма заявки на тур — инструмент без а
     render(<BookingFormClient tourId={27} basePrice={13000} />);
     expect(agent.count('toolactivated')).toBe(1);
 
-    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${Number(d.slice(8, 10))} \\S+, свободно мест: \\d+$`) }));
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${Number(d.slice(8, 10))} \\S+, дата доступна$`) }));
     setDomValue(screen.getByLabelText('Имя *') as HTMLInputElement, 'Анна Агентова');
     setDomValue(screen.getByLabelText('Телефон *') as HTMLInputElement, '8 900 123-45-67');
     setDomValue(screen.getByLabelText(/Email/) as HTMLInputElement, 'anna@example.com');
