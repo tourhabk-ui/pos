@@ -87,6 +87,8 @@ function FlightRow({ f, withDirection }: { f: BoardFlight; withDirection?: boole
   const late = f.lateMinutes !== null && f.lateMinutes >= 15 ? f.lateMinutes : null;
   const timesDiffer = exp !== null && (exp.time !== sched.time || exp.date !== sched.date);
   const strike = f.statusKind === 'cancelled' || late !== null || timesDiffer;
+  // Ожидаемое время отличается от расписания (и рейс не отменён): оно главное, расписание рядом зачёркнуто.
+  const shifted = exp !== null && timesDiffer && f.statusKind !== 'cancelled';
   const delayNote = expectedDelayNote(f);
   const partner = codesharePartner(f.note);
   const noteParts = [
@@ -97,10 +99,22 @@ function FlightRow({ f, withDirection }: { f: BoardFlight; withDirection?: boole
 
   return (
     <tr className={isLate ? 'row late' : 'row'} data-flight={f.flight} data-f={flightSearchText(f)}>
-      <td className="c-time">
-        <b className="tm">{strike ? <s>{sched.time}</s> : sched.time}</b>{' '}
-        <span className="d">{sched.date}</span>
-      </td>
+      {shifted ? (
+        <td className="c-time shifted">
+          <span className="vh">ожидается </span>
+          <b className="tm exp">{exp.time}</b>{' '}
+          <span className="d exp-d">{exp.date}</span>
+          <span className="was">
+            <span className="vh">по расписанию </span>
+            <s>{sched.time}</s> {sched.date}
+          </span>
+        </td>
+      ) : (
+        <td className="c-time">
+          <b className="tm">{strike ? <s>{sched.time}</s> : sched.time}</b>{' '}
+          <span className="d">{sched.date}</span>
+        </td>
+      )}
       <td className="c-dest">
         <span className="city">{f.city}</span>
         {f.cityCode && <span className="code">{f.cityCode}</span>}
