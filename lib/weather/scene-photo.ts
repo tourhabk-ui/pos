@@ -23,9 +23,11 @@ export interface ScenePhoto {
 
 export const SCENE_PHOTOS: Record<ScenePeriod, ScenePhoto> = {
   night: {
+    /* Осветлённый кадр Эскиза (now-panel-dark.webp, тот же Galeotti), затемнение
+       только в зоне текста героя (до строки «Ветер…», ≈ y 230 на 390). */
     src: '/images/weather/hero-dark-m.webp',
-    width: 900,
-    height: 951,
+    width: 800,
+    height: 1000,
     subject: 'Авачинский вулкан в утренних сумерках',
     author: 'Giorgio Galeotti',
     license: 'CC BY-SA 4.0',

@@ -920,8 +920,8 @@ button.fx-solid-on-photo:hover {
     display: block;
     height: 300px;
     pointer-events: none;
-    -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 82%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 90%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 90%, transparent 100%);
   }
   .wx-scene-photo img {
     display: block;
