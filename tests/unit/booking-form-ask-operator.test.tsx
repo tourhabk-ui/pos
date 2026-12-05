@@ -44,7 +44,7 @@ function mockApi(slotDate: string, create: Reply, ask: Reply = { status: 200, bo
   });
 }
 
-const dayCell = (iso: string) => screen.findByRole('button', { name: new RegExp(`^${Number(iso.slice(8, 10))} \\S+, свободно мест: \\d+$`) });
+const dayCell = (iso: string) => screen.findByRole('button', { name: new RegExp(`^${Number(iso.slice(8, 10))} \\S+, дата доступна$`) });
 
 async function fillAndSubmit(slotDate: string) {
   fireEvent.click(await dayCell(slotDate));
