@@ -8,14 +8,18 @@
  * оператор вправе ставить свои туры вперёд, CLAUDE.md §0), остальные — по
  * сезону. Порядок не меняется, туры только раскладываются.
  *
- * Длительность берётся из `duration_type`: «полдня» и «день» — однодневные,
- * `multi_day` — несколько дней. Тур без записанной длительности в группу по
+ * Группа — то же правило, что подпись длительности на карточке тура
+ * (`cardDuration`, lib/tours/card-facts): больше одного дня по правилу брони
+ * (`cardDays` — записанные дни или часы от суток) — «Несколько дней», при
+ * любом `duration_type`; остальное с записанной длительностью — однодневные.
+ * До ревью #4182 группа читала только `duration_type`, и тур с типом `day` и
+ * записанными тремя сутками стоял в «Однодневных» с подписью «1 день», а его
+ * карточка говорила «3 дня». Тур без записанной длительности в группу по
  * догадке не кладётся: у него своя группа «Длительность уточняется» (§4.0).
  */
+import { cardDays, cardDuration, type CardFactsInput } from '@/lib/tours/card-facts';
 
-export interface LandingTourDuration {
-  duration_type: string | null;
-}
+export type LandingTourDuration = CardFactsInput;
 
 export interface LandingTourGroups<T> {
   main: T | null;
@@ -29,9 +33,9 @@ export function landingTourGroups<T extends LandingTourDuration>(tours: readonly
   const [main = null, ...rest] = tours;
   const groups: LandingTourGroups<T> = { main, oneDay: [], multiDay: [], unknown: [] };
   for (const t of rest) {
-    if (t.duration_type === 'multi_day') groups.multiDay.push(t);
-    else if (t.duration_type === 'day' || t.duration_type === 'half_day') groups.oneDay.push(t);
-    else groups.unknown.push(t);
+    if (cardDuration(t) === null) groups.unknown.push(t);
+    else if (cardDays(t) > 1) groups.multiDay.push(t);
+    else groups.oneDay.push(t);
   }
   return groups;
 }

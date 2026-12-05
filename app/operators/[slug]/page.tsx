@@ -10,6 +10,7 @@ import type { OperatorProfileRow, OperatorPageTourRow } from '@/lib/types/db-row
 import { ACTIVE_CONSENT_JSON_SQL, parseActiveConsent } from '@/lib/partners/material-consent';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { priceUnitLabel } from '@/lib/tours/labels';
+import { cardDuration } from '@/lib/tours/card-facts';
 import {
   extractServices, extractFeatures, extractContacts, extractFaq,
   extractGallery, extractLegalInfo,
@@ -110,7 +111,7 @@ async function getOperatorTours(operatorId: string): Promise<OperatorPageTourRow
   const result = await query<OperatorPageTourRow>(
     `SELECT ot.id::text AS id, ot.slug, ot.title, ot.short_description,
             ot.base_price::text AS base_price, ot.price_unit,
-            ot.duration_type, ot.multi_day_count,
+            ot.duration_type, ot.multi_day_count, ot.duration_hours::text AS duration_hours,
             to_char(ot.season_start, 'DD.MM.YYYY') AS season_start,
             to_char(ot.season_end, 'DD.MM.YYYY') AS season_end,
             ot.photos, ot.tour_image
@@ -135,24 +136,18 @@ function tourPriceText(t: OperatorPageTourRow): string {
   return `${Math.round(price).toLocaleString('ru-RU')} ₽ ${priceUnitLabel(t.price_unit)}`;
 }
 
-function tourDurationText(t: OperatorPageTourRow): string | null {
-  if (t.duration_type === 'multi_day' && t.multi_day_count) {
-    const d = t.multi_day_count;
-    return `${d} ${d % 10 === 1 && d % 100 !== 11 ? 'день' : d % 10 >= 2 && d % 10 <= 4 && (d % 100 < 10 || d % 100 >= 20) ? 'дня' : 'дней'}`;
-  }
-  if (t.duration_type === 'day') return '1 день';
-  if (t.duration_type === 'half_day') return 'Полдня';
-  return null;
-}
-
 function tourImage(t: OperatorPageTourRow): string | null {
   return t.photos?.[0] ?? t.tour_image ?? null;
 }
 
-/** Срок тура одной строкой: «01.07.2026 — 30.09.2026 · 3 дня». */
+/**
+ * Срок тура одной строкой: «01.07.2026 — 30.09.2026 · 3 дня». Длительность —
+ * та же подпись, что на карточке тура (`cardDuration`): записанные часы и дни
+ * правила брони, а не один `duration_type` (ревью #4182).
+ */
 function tourWhen(t: OperatorPageTourRow): string | null {
   const season = t.season_start && t.season_end ? `${t.season_start} — ${t.season_end}` : null;
-  return [season, tourDurationText(t)].filter(Boolean).join(' · ') || null;
+  return [season, cardDuration(t)].filter(Boolean).join(' · ') || null;
 }
 
 /** Главная карточка тура: снимок с подписью автора, название, срок, короткое описание без размера группы, цена. */

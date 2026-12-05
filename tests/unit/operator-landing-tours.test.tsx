@@ -23,7 +23,7 @@ import { startContextParam } from '@/lib/kuzmich/start-context';
 
 type Row = {
   id: string; slug: string; title: string; short_description: string | null; base_price: string | null;
-  price_unit: string | null; duration_type: string | null; multi_day_count: number | null;
+  price_unit: string | null; duration_type: string | null; multi_day_count: number | null; duration_hours?: string | null;
   season_start: string | null; season_end: string | null; photos: string[] | null; tour_image: string | null;
 };
 const tour = (id: string, over: Partial<Row> = {}): Row => ({
@@ -46,6 +46,23 @@ describe('раскладка туров', () => {
     // Длительность не записана или незнакома — не однодневный по догадке.
     expect(g.unknown.map((t) => t.id)).toEqual(['5', '6']);
     expect(landingTourGroups([])).toEqual({ main: null, oneDay: [], multiDay: [], unknown: [] });
+  });
+
+  // Ревью #4182: группа — то же правило, что подпись длительности на карточке
+  // тура (cardDuration): записанные часы и дни правила брони, а не один тип.
+  it('группа читает записанные часы: «day» на трое суток — несколько дней; часы меньше суток — однодневный', () => {
+    const g = landingTourGroups([
+      tour('0'),
+      tour('1', { duration_type: 'day', duration_hours: '72' }),
+      tour('2', { duration_type: 'hours', duration_hours: '3' }),
+      tour('3', { duration_type: 'multi_day', multi_day_count: 1 }),
+      tour('4', { duration_type: 'multi_day', multi_day_count: null }),
+      tour('5', { duration_type: null, duration_hours: '30' }),
+    ]);
+    expect(g.multiDay.map((t) => t.id)).toEqual(['1', '5']);
+    expect(g.oneDay.map((t) => t.id)).toEqual(['2', '3']);
+    // Многодневный без записанного числа дней — не «1 день» по догадке.
+    expect(g.unknown.map((t) => t.id)).toEqual(['4']);
   });
 });
 
@@ -97,6 +114,23 @@ describe('страница компании: туры рендером', { timeo
     expect(section.textContent).toMatch(/60\s000 ₽ за человека/);
     expect(section.textContent).not.toMatch(/Отправить заявку|Забронировать/);
     expect(section.querySelector('a[href*="#booking"]')).toBeNull();
+  });
+
+  it('тур с типом «день» и записанными тремя сутками — в «Несколько дней» с подписью «3 дня», как на карточке тура', async () => {
+    await renderPage([
+      tour('1'),
+      tour('2', { title: 'Долина гейзеров', duration_type: 'day', duration_hours: '72' }),
+    ]);
+    const section = screen.getByRole('heading', { level: 2, name: 'Туры' }).closest('section') as HTMLElement;
+    const s = within(section);
+    expect(s.queryByRole('heading', { level: 3, name: 'Однодневные' })).toBeNull();
+    const multi = s.getByRole('heading', { level: 3, name: 'Несколько дней' }).parentElement as HTMLElement;
+    const row = within(multi).getByRole('link', { name: /Долина гейзеров/ });
+    expect(row.textContent).toContain('3 дня');
+    expect(row.textContent).not.toContain('1 день');
+    // Запрос страницы читает часы: без колонки подпись молча вернулась бы к одному типу.
+    const toursSql = String(dbQuery.mock.calls.find((c) => /FROM operator_tours/.test(String(c[0])))?.[0]);
+    expect(toursSql).toMatch(/\bot\.duration_hours\b/);
   });
 
   it('мессенджеры вторым рядом: Кузьмич в Telegram и MAX с турами этой компании; главная кнопка — на форму', async () => {

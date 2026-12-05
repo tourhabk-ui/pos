@@ -14,6 +14,25 @@ export interface CardFactsInput {
   duration_hours?: string | number | null;
 }
 
+/** Записанные часы тура больше нуля; иначе null. */
+function cardHours(t: CardFactsInput): number | null {
+  const h = t.duration_hours == null || t.duration_hours === '' ? NaN : Number(t.duration_hours);
+  return Number.isFinite(h) && h > 0 ? h : null;
+}
+
+/**
+ * Число дней тура по правилу брони (`tourDurationDays`) — то же, что
+ * `cardDuration` называет «N дней». Больше одного — тур многодневный при любом
+ * `duration_type`: так его группирует и страница компании (#4182).
+ */
+export function cardDays(t: CardFactsInput): number {
+  const count = t.multi_day_count == null ? NaN : Number(t.multi_day_count);
+  return tourDurationDays({
+    multi_day_count: Number.isInteger(count) ? count : null,
+    duration_hours: cardHours(t),
+  });
+}
+
 export function cardPrice(t: CardFactsInput): number | null {
   if (t.base_price == null || t.base_price === '') return null;
   const n = Number(t.base_price);
@@ -43,13 +62,9 @@ export function cardPrice(t: CardFactsInput): number | null {
  * а бронь округляет вверх (2 дня). Подпись и бронь называют одно число.
  */
 export function cardDuration(t: CardFactsInput): string | null {
-  const h = t.duration_hours == null || t.duration_hours === '' ? NaN : Number(t.duration_hours);
-  const hours = Number.isFinite(h) && h > 0 ? h : null;
+  const hours = cardHours(t);
   const count = t.multi_day_count == null ? NaN : Number(t.multi_day_count);
-  const days = tourDurationDays({
-    multi_day_count: Number.isInteger(count) ? count : null,
-    duration_hours: hours,
-  });
+  const days = cardDays(t);
   if (days > 1) return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
   if (t.duration_type === 'multi_day' && Number.isInteger(count) && count > 0) {
     return `${count} ${plural(count, 'день', 'дня', 'дней')}`;
