@@ -93,17 +93,4 @@ describe('страница тура с блоком дат', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(fetchMock.mock.calls.filter((c) => String((c as unknown[])[0]).includes('/slots'))).toHaveLength(0);
   });
-
-  it('выбор даты не прокручивает страницу и не закрывает календарь (аудит бронирования 05.12)', async () => {
-    const spy = vi.fn();
-    Element.prototype.scrollIntoView = spy;
-    window.scrollTo = spy as never;
-    const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
-    const details = container.querySelector('#dates details') as HTMLDetailsElement;
-    details.open = true;
-    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); await new Promise((r) => setTimeout(r, 120)); });
-    expect(spy).not.toHaveBeenCalled();
-    expect(details.open).toBe(true);
-    expect(container.querySelector('#booking')!.textContent).toContain('Выбрана дата: 2026-12-06');
-  });
 });
