@@ -216,7 +216,8 @@ describe('MAX: кнопка «Оформить заявку» под приве�
     expect(m.flow).toMatchObject({ step: 'name', tour: { id: 88 } });
   });
 
-  it('тура на витрине больше нет — сказано, черновика нет', async () => {
+  it('тура на витрине больше нет — сказано, черновика нет (и прежний снят)', async () => {
+    m.flow = { step: 'name', started_at: Date.now(), tour: { id: 5, title: 'Тур Y' } };
     m.resolve.mockResolvedValue({ kind: 'none' });
     await send(press('book_tour:88'));
     expect(replies().at(-1)).toContain('Тура с таким номером на витрине нет.');

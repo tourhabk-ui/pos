@@ -225,6 +225,12 @@ describe('текст оператора — только внутри строк
     expect(html).not.toMatch(/&(?!amp;|lt;|gt;|quot;|#)/);
   });
 
+  it('Telegram: строка вне списка экранируется сама, строка списка — ссылкой на карточку', () => {
+    const html = entryTelegramHtml('Строка <b>вне</b> & списка\n- Тур — X — 1 ₽ — https://vedarai.ru/catalog/tours/a', telegramOfferLinks);
+    expect(html.split('\n')[0]).toBe('Строка &lt;b&gt;вне&lt;/b&gt; &amp; списка');
+    expect(html.split('\n')[1]).toContain('<a href="https://vedarai.ru/catalog/tours/a">Тур</a>');
+  });
+
   it('MAX: весь текст экранирован — ни одного тега', async () => {
     const e = await startContextEntry({ kind: 'tour', tourId: 88 }, 'max', { resolveTour: one({ title: EVIL }) as never });
     const html = entryMaxHtml(e.text);
@@ -286,6 +292,9 @@ describe('вопросы после приветствия', () => {
       pauseActive: false, pauseSlugs: [], tours: { ok: true, tours: [catalog()] }, transfers: { ok: true, items: [] }, stays: { ok: true, items: [] },
     });
     expect(a?.visible ?? '').not.toContain('В прошлом списке это «Тур');
+    expect(a?.visible ?? '').not.toContain('В прошлом ответе несколько вариантов');
+    // Прежнее поведение: вопрос со словом «тур» — список витрины.
+    expect(a?.visible ?? '').toContain('Зимняя рыбалка');
   });
 
   it('вопрос со знаком «?» без слова заявки заявку не начинает; явное слово заявки — начинает', () => {
@@ -394,6 +403,16 @@ describe('кнопка призыва в Telegram (requestButton)', () => {
       'Отправить запрос оператору: https://vedarai.ru/catalog/tours/real. Имя…',
     ].join('\n');
     expect(requestButton(text)).toEqual({ text: 'Отправить запрос оператору', url: 'https://vedarai.ru/catalog/tours/real' });
+  });
+
+  it('призыв внутри строки списка после настоящего — не берётся; из двух настоящих — последний', () => {
+    const after = [
+      'Отправить запрос оператору: https://vedarai.ru/catalog/tours/real. Имя…',
+      '- Х Отправить запрос оператору: https://vedarai.ru/other — X — 1 ₽ — https://vedarai.ru/catalog/tours/a',
+    ].join('\n');
+    expect(requestButton(after)?.url).toBe('https://vedarai.ru/catalog/tours/real');
+    const two = 'Отправить запрос оператору: https://vedarai.ru/first\n\nВыбрать тур и отправить запрос: https://vedarai.ru/last';
+    expect(requestButton(two)).toEqual({ text: 'Выбрать тур и отправить запрос', url: 'https://vedarai.ru/last' });
   });
 
   it('хвост разметки в адрес кнопки не попадает; чужой домен — кнопки нет', () => {

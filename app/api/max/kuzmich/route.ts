@@ -1317,9 +1317,7 @@ async function handleUpdate(update: MaxUpdate, opts?: { verifiedOrigin?: boolean
     // каталога и при любом исходе, снимается неотправленная заявка: иначе
     // следующее «да» отправило бы старую заявку на другой тур. Привязку чата
     // прочитать не удалось — «не смог проверить», без записи.
-    const maxStartContext = opts?.verifiedOrigin === true && update.chat_id > 0 && typeof update.user?.user_id === 'number'
-      ? parseStartContext(update.payload)
-      : null;
+    const maxStartContext = opts?.verifiedOrigin === true && update.chat_id > 0 ? parseStartContext(update.payload) : null;
     if (maxStartContext && typeof update.user?.user_id === 'number') {
       const entryChat = update.chat_id;
       const dropped = await dropOpenMaxRequests(entryChat, pending);
