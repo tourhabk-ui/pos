@@ -371,10 +371,46 @@ const setsOf = (rel: string) => updatesOf(rel).map((u) => u.set);
  * запроса (`tail`) — от конца SET до `;` или скобки CTE: в нём WHERE.
  */
 function readSets(text: string, exprs: readonly string[]): Array<{ set: SetRead; tail: string }> {
-  const sql = text.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const sql = stripSqlComments(text);
   const updates = [...sql.matchAll(new RegExp(UPDATE_BOOKINGS.source, 'gi'))];
   if (updates.length === 0) return [{ set: { unreadable: 'UPDATE operator_bookings прятался в комментарии SQL' }, tail: '' }];
   return updates.map((u) => readSet(sql.slice(u.index + u[0].length), exprs));
+}
+
+/**
+ * Комментарии SQL — пробелом, сканером, который знает кавычки: `--` и `/*`
+ * внутри строки SQL (`'см. -- заметку'`, `'/*'`) — текст, а не комментарий.
+ * Регулярка, стоявшая здесь, снимала их и вместе с ними присваивание статуса
+ * между двумя такими строками (Bugbot, #4177). Блок «слеш-звёздочка …
+ * звёздочка-слеш» вложенный, как в PostgreSQL; незакрытый гасит остаток —
+ * дальше запроса нет. Перевод строки после `--` остаётся.
+ */
+function stripSqlComments(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "'" || ch === '"') {
+      const close = text.indexOf(ch, i + 1);
+      if (close === -1) return out + text.slice(i);
+      out += text.slice(i, close + 1);
+      i = close;
+    } else if (ch === '-' && text[i + 1] === '-') {
+      const nl = text.indexOf('\n', i);
+      if (nl === -1) return `${out} `;
+      out += ' ';
+      i = nl - 1;
+    } else if (ch === '/' && text[i + 1] === '*') {
+      let depth = 1;
+      let j = i + 2;
+      for (; j < text.length && depth > 0; j++) {
+        if (text[j] === '/' && text[j + 1] === '*') { depth++; j++; } else if (text[j] === '*' && text[j + 1] === '/') { depth--; j++; }
+      }
+      if (depth > 0) return `${out} `;
+      out += ' ';
+      i = j - 1;
+    } else out += ch;
+  }
+  return out;
 }
 
 /** Сканер SQL: позиция первой `;` или лишней `)` вне скобок и кавычек от `from`; -1 — кавычка не закрыта. */
