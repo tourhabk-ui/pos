@@ -108,3 +108,13 @@ describe('OperatorLeadForm', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 });
+
+describe('кому уходит заявка — словом страницы', () => {
+  it('у гида кнопка «Отправить гиду», по умолчанию — «Отправить оператору»', () => {
+    render(<OperatorLeadForm partnerSlug="gid" partnerName="Гид" recipientDat="гиду" />);
+    expect(screen.getByRole('button', { name: 'Отправить гиду' })).toBeTruthy();
+    cleanup();
+    render(<OperatorLeadForm partnerSlug="mestechko" partnerName="Местечко Камчатка" />);
+    expect(screen.getByRole('button', { name: 'Отправить оператору' })).toBeTruthy();
+  });
+});

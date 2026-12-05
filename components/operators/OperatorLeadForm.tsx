@@ -21,6 +21,8 @@ import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 interface Props {
   partnerSlug: string;
   partnerName: string;
+  /** Кому уходит заявка, в дательном: «оператору» (по умолчанию) или «гиду» — как на странице. */
+  recipientDat?: string;
   /** Откуда заявка: страница оператора на Ведаре (по умолчанию) или сайт партнёра, который отдаёт Ведар. */
   source?: LeadFormSource;
 }
@@ -35,7 +37,7 @@ export const LEAD_FORM_SOURCE = 'operator_page';
 export const PARTNER_SITE_LEAD_SOURCE = 'partner_site';
 export type LeadFormSource = typeof LEAD_FORM_SOURCE | typeof PARTNER_SITE_LEAD_SOURCE;
 
-export function OperatorLeadForm({ partnerSlug, partnerName, source = LEAD_FORM_SOURCE }: Props) {
+export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'оператору', source = LEAD_FORM_SOURCE }: Props) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
@@ -85,11 +87,11 @@ export function OperatorLeadForm({ partnerSlug, partnerName, source = LEAD_FORM_
       } else {
         const message = typeof data === 'object' && data !== null && typeof (data as { error?: unknown }).error === 'string'
           ? (data as { error: string }).error
-          : 'Не удалось отправить заявку. Попробуйте ещё раз или позвоните оператору.';
+          : `Не удалось отправить заявку. Попробуйте ещё раз или позвоните ${recipientDat}.`;
         setOutcome({ kind: 'error', message });
       }
     } catch {
-      setOutcome({ kind: 'error', message: 'Нет связи. Попробуйте ещё раз или позвоните оператору.' });
+      setOutcome({ kind: 'error', message: `Нет связи. Попробуйте ещё раз или позвоните ${recipientDat}.` });
     } finally {
       setSubmitting(false);
     }
@@ -100,7 +102,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, source = LEAD_FORM_
       <div role="status" className="flex items-start gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] p-4">
         <CheckCircle2 className="w-5 h-5 text-[var(--success)] flex-shrink-0 mt-0.5" />
         <div>
-          <p className="font-semibold text-[var(--text-primary)]">Заявка ушла оператору «{partnerName}»</p>
+          <p className="font-semibold text-[var(--text-primary)]">Заявка ушла {recipientDat} «{partnerName}»</p>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             Она уже в его кабинете на Ведаре. Оператор ответит сам: по телефону или в переписке по ссылке ниже.
           </p>
@@ -167,7 +169,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, source = LEAD_FORM_
       )}
       <button type="submit" className="ds-btn ds-btn-primary inline-flex items-center gap-2" disabled={!ready}>
         <Send className="w-4 h-4" />
-        {submitting ? 'Отправляем…' : 'Отправить оператору'}
+        {submitting ? 'Отправляем…' : `Отправить ${recipientDat}`}
       </button>
     </form>
   );

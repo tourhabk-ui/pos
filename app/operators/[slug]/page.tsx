@@ -30,7 +30,7 @@ import { rentalPagePath } from '@/lib/rental/rental-format';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
-import { landingHeroTiles, landingHeroLine, landingWho } from '@/lib/operators/landing-hero';
+import { landingHeroTiles, landingHeroLine, landingWho, kamchatkaDayKey } from '@/lib/operators/landing-hero';
 
 export const dynamic = 'force-dynamic';
 
@@ -207,7 +207,7 @@ export default async function OperatorProfilePage(
   const heroImage = profile.hero_image ?? gallery[0] ?? null;
   const tours = await getOperatorTours(profile.id);
   const heroCredit = heroImage ? tourPhotoCaptions([heroImage], profile.gallery_credits)[0] : null;
-  const heroTiles = landingHeroTiles(tours);
+  const heroTiles = landingHeroTiles(tours, kamchatkaDayKey(new Date()));
   const { line: heroLine, about: aboutText } = landingHeroLine(profile.short_description, profile.description);
   const who = landingWho(profile.category);
 
@@ -293,11 +293,12 @@ export default async function OperatorProfilePage(
                   <p className="text-[var(--text-secondary)] mb-4">{heroLine}</p>
                 )}
                 {heroTiles.length > 0 && (
-                  <dl className="grid grid-cols-3 gap-2 mb-4">
+                  <dl className="flex flex-wrap gap-2 mb-4">
                     {heroTiles.map((tile) => (
-                      <div key={tile.caption} className="bg-[var(--bg-hover)] rounded-lg p-3">
+                      // Число сверху, подпись под ним: «14 / туров», а не «туров / 14».
+                      <div key={tile.caption} className="flex flex-col-reverse flex-auto bg-[var(--bg-hover)] rounded-lg p-3">
                         <dt className="text-xs text-[var(--text-muted)]">{tile.caption}</dt>
-                        <dd className="text-sm font-semibold text-[var(--text-primary)] mt-0.5">{tile.value}</dd>
+                        <dd className="text-sm font-semibold text-[var(--text-primary)] mb-0.5">{tile.value}</dd>
                       </div>
                     ))}
                   </dl>
@@ -461,11 +462,11 @@ export default async function OperatorProfilePage(
 
           {/* Lead form — заявка уходит в ящик этого оператора (владелец 13.10: «форму можно») */}
           <section id="lead-form" className="ds-card p-5 scroll-mt-24">
-            <h2 className="font-playfair text-2xl font-bold mb-1">Написать оператору</h2>
+            <h2 className="font-playfair text-2xl font-bold mb-1">Написать {who.dat}</h2>
             <p className="text-sm text-[var(--text-secondary)] mb-4">
-              Заявка попадёт в кабинет оператора «{profile.name}» на Ведаре. Ответит он сам — по телефону или в мессенджере.
+              Заявка попадёт в кабинет «{profile.name}» на Ведаре. Ответит {who.nom} сам — по телефону или в мессенджере.
             </p>
-            <OperatorLeadForm partnerSlug={profile.slug} partnerName={profile.name} />
+            <OperatorLeadForm partnerSlug={profile.slug} partnerName={profile.name} recipientDat={who.dat} />
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

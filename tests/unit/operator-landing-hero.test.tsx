@@ -15,7 +15,7 @@
  *   - длинное описание — под первым экраном, не в нём.
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 
 const dbQuery = vi.fn();
@@ -23,10 +23,14 @@ const acceptsPayments = vi.fn(() => false);
 vi.mock('@/lib/database', () => ({ query: (...a: unknown[]) => dbQuery(...a) }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
-vi.mock('@/components/operators/OperatorLeadForm', () => ({ OperatorLeadForm: () => null }));
+const leadFormProps = vi.fn();
+vi.mock('@/components/operators/OperatorLeadForm', () => ({ OperatorLeadForm: (p: unknown) => { leadFormProps(p); return null; } }));
 vi.mock('@/lib/payments/accepting', () => ({ platformAcceptsPayments: () => acceptsPayments() }));
 
-import { landingHeroTiles, landingPriceFrom, landingSeasonText, landingHeroLine } from '@/lib/operators/landing-hero';
+import { landingHeroTiles, landingPriceFrom, landingSeasonText, landingHeroLine, dropPeopleCount, kamchatkaDayKey } from '@/lib/operators/landing-hero';
+
+/** «Сегодня» сценариев: начало июня 2026 — сезоны 2026 года ещё впереди. */
+const JUNE = 20260601;
 
 const tour = (over: Partial<Record<string, unknown>> = {}) => ({
   id: '1', slug: 'tur', title: 'Тур', short_description: null, base_price: '13000', price_unit: 'per_person',
@@ -40,16 +44,27 @@ const tour = (over: Partial<Record<string, unknown>> = {}) => ({
 
 describe('плитки первого экрана — из туров компании', () => {
   it('сезон: один отрезок, через Новый год, два отрезка, круглый год, нет дат', () => {
-    expect(landingSeasonText([tour()])).toBe('июль–сентябрь');
-    expect(landingSeasonText([tour({ season_start: '01.12.2026', season_end: '31.03.2027' })])).toBe('декабрь–март');
+    expect(landingSeasonText([tour()], JUNE)).toBe('июль–сентябрь');
+    expect(landingSeasonText([tour({ season_start: '01.12.2026', season_end: '31.03.2027' })], JUNE)).toBe('декабрь–март');
     expect(landingSeasonText([
       tour({ season_start: '01.06.2026', season_end: '31.08.2026' }),
       tour({ season_start: '01.12.2026', season_end: '28.02.2027' }),
-    ])).toBe('июнь–август, декабрь–февраль');
-    expect(landingSeasonText([tour({ season_start: '01.01.2026', season_end: '31.12.2026' })])).toBe('круглый год');
-    expect(landingSeasonText([tour({ season_start: '15.08.2026', season_end: '20.08.2026' })])).toBe('август');
-    expect(landingSeasonText([tour({ season_start: null, season_end: null })])).toBeNull();
-    expect(landingSeasonText([tour({ season_start: '30.09.2026', season_end: '01.07.2026' })])).toBeNull();
+    ], JUNE)).toBe('июнь–август, декабрь–февраль');
+    expect(landingSeasonText([tour({ season_start: '01.01.2026', season_end: '31.12.2026' })], JUNE)).toBe('круглый год');
+    expect(landingSeasonText([tour({ season_start: '15.08.2026', season_end: '20.08.2026' })], JUNE)).toBe('август');
+    expect(landingSeasonText([tour({ season_start: null, season_end: null })], JUNE)).toBeNull();
+    expect(landingSeasonText([tour({ season_start: '30.09.2026', season_end: '01.07.2026' })], JUNE)).toBeNull();
+  });
+
+  it('прошедший сезон не считается: сегодня 05.12.2026 — у июльского тура сезона нет, зимний остаётся', () => {
+    const dec = kamchatkaDayKey(new Date('2026-12-05T10:00:00Z'));
+    expect(dec).toBe(20261205);
+    // 31 декабря 23:00 UTC — на Камчатке уже 1 января.
+    expect(kamchatkaDayKey(new Date('2026-12-31T23:00:00Z'))).toBe(20270101);
+    expect(landingSeasonText([tour()], dec)).toBeNull();
+    expect(landingSeasonText([tour({ season_start: '01.06.2022', season_end: '30.09.2022' })], dec)).toBeNull();
+    expect(landingSeasonText([tour(), tour({ season_start: '01.12.2026', season_end: '31.03.2027' })], dec)).toBe('декабрь–март');
+    expect(landingSeasonText([tour({ season_end: '05.12.2026' })], dec)).toBe('июль–декабрь');
   });
 
   it('цена: «от» только у разных цен; за человека — первой; разные единицы без неё — плитки нет', () => {
@@ -57,16 +72,18 @@ describe('плитки первого экрана — из туров комп�
     expect(landingPriceFrom([tour(), tour({ base_price: '9000' })])?.value).toBe('от 9 000 ₽');
     expect(landingPriceFrom([tour(), tour({ base_price: '13000' })])?.value).toBe('13 000 ₽');
     // Цена за группу ниже — но сравнивать её с ценой за человека нельзя.
-    expect(landingPriceFrom([tour(), tour({ base_price: '5000', price_unit: 'per_tour' })])?.value).toBe('13 000 ₽');
+    // ...и тогда число — цена одних туров, а не всей компании: «от».
+    expect(landingPriceFrom([tour(), tour({ base_price: '5000', price_unit: 'per_tour' })])?.value).toBe('от 13 000 ₽');
+    expect(landingPriceFrom([tour(), tour({ base_price: null })])?.value).toBe('от 13 000 ₽');
     expect(landingPriceFrom([tour({ price_unit: 'per_tour' }), tour({ base_price: '1000', price_unit: 'per_day_per_person' })])).toBeNull();
     expect(landingPriceFrom([tour({ base_price: null }), tour({ base_price: '0' })])).toBeNull();
   });
 
   it('три плитки без числа людей; без туров — пусто', () => {
-    const tiles = landingHeroTiles([tour(), tour({ base_price: '20000' })]);
+    const tiles = landingHeroTiles([tour(), tour({ base_price: '20000' })], JUNE);
     expect(tiles.map((t) => t.caption)).toEqual(['тура', 'за человека', 'сезон']);
     expect(JSON.stringify(tiles)).not.toMatch(/чел\.|человек в|в машине|групп/);
-    expect(landingHeroTiles([])).toEqual([]);
+    expect(landingHeroTiles([], JUNE)).toEqual([]);
   });
 
   it('строка героя — только короткое описание; длинное не режется и не повторяется', () => {
@@ -74,11 +91,27 @@ describe('плитки первого экрана — из туров комп�
     expect(landingHeroLine(null, 'Длинно')).toEqual({ line: null, about: 'Длинно' });
     expect(landingHeroLine('Одно', 'Одно')).toEqual({ line: 'Одно', about: null });
   });
+
+  // Тексты гида из миграций 1338, 1342 и 1410 — те, что сейчас в базе.
+  it('предложения с размером группы не показываются; остальное — слово в слово', () => {
+    const cases: Array<[string, string]> = [
+      ['Авторские туры гида — группы не больше четырёх человек, гид забирает с адресов. В каждый тур входит обед.', 'В каждый тур входит обед.'],
+      ['Гид забирает с адреса. На Курильское озеро — по четыре человека в машине, число машин гид не ограничивает (для большой группы нанимает ещё). Обед включён.', 'Гид забирает с адреса. Обед включён.'],
+      ['Подъём к кратеру. По четыре в машине.', 'Подъём к кратеру.'],
+      ['Лодка по озеру, в лодке до 10 человек. Медведи.', 'Медведи.'],
+      ['Вулкан Горелый. 4 дня, группа до 4 человек.', 'Вулкан Горелый.'],
+      ['Группы максимум 4. Забор с адреса.', 'Забор с адреса.'],
+      ['Вершина 2741 м. Подъём 4–6 часов. Двухдневный тур.', 'Вершина 2741 м. Подъём 4–6 часов. Двухдневный тур.'],
+    ];
+    for (const [input, out] of cases) expect(dropPeopleCount(input).text, input).toBe(out);
+    expect(dropPeopleCount('Обед. Группа до 4 человек.').dropped).toEqual(['Группа до 4 человек.']);
+    expect(landingHeroLine('Туры к вулканам. Группы до 4 человек, забор с адреса.', 'по четыре человека в машине')).toEqual({ line: 'Туры к вулканам.', about: null });
+  });
 });
 
 const PROFILE = {
   id: 'p-1', slug: 'gid-test', name: 'Гид Тестовый', category: 'guide',
-  description: 'ДЛИННОЕ ОПИСАНИЕ гида, много абзацев.', short_description: 'Вожу на вулканы Авачинской группы',
+  description: 'ДЛИННОЕ ОПИСАНИЕ гида, много абзацев. Группы не больше четырёх человек.', short_description: 'Вожу на вулканы Авачинской группы',
   hero_image: '/images/test-hero.jpg', logo_image: null, gallery: [], gallery_credits: { '/images/test-hero.jpg': 'Гид Тестовый' },
   services: null, features: null, faq: null, season_info: null, reviews_data: null, contacts: null, location: null,
   legal_info: null, contact: null, rating: '0', review_count: '0', is_verified: true,
@@ -95,7 +128,13 @@ async function renderPage(profile: Record<string, unknown> = PROFILE, tours = [t
 }
 
 describe('первый экран страницы компании — рендером', { timeout: 30_000 }, () => {
-  beforeEach(() => { dbQuery.mockReset(); acceptsPayments.mockReturnValue(false); });
+  beforeEach(() => {
+    dbQuery.mockReset(); acceptsPayments.mockReturnValue(false);
+    // Сезоны туров сценария — лето 2026; «сегодня» — июнь 2026.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-01T00:00:00Z'));
+  });
+  afterEach(() => { vi.useRealTimers(); });
 
   it('проверенная компания — без «Проверенный оператор»; реестр — по данным', async () => {
     const { container } = await renderPage();
@@ -120,7 +159,11 @@ describe('первый экран страницы компании — ренд
     expect(hero.textContent).not.toContain('ДЛИННОЕ ОПИСАНИЕ');
     const about = screen.getByRole('heading', { level: 2, name: 'О гиде' }).closest('section') as HTMLElement;
     expect(about.textContent).toContain('ДЛИННОЕ ОПИСАНИЕ');
+    expect(document.body.textContent).not.toMatch(/четыр/);
     expect(hero.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Форма зовёт его тем же словом, что первый экран.
+    expect(screen.getByRole('heading', { level: 2, name: 'Написать гиду' })).toBeTruthy();
+    expect(leadFormProps).toHaveBeenLastCalledWith(expect.objectContaining({ recipientDat: 'гиду' }));
   });
 
   it('оплата через Ведар включена — «напрямую» не обещается; у оператора — «оператор»', async () => {
@@ -129,6 +172,14 @@ describe('первый экран страницы компании — ренд
     const hero = screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement;
     expect(hero.textContent).toContain('Заявка — не бронь: оператор свяжется');
     expect(hero.textContent).not.toMatch(/напрямую/);
+    expect(screen.getByRole('heading', { level: 2, name: 'Написать оператору' })).toBeTruthy();
+  });
+
+  it('сезоны туров прошли (сегодня — декабрь) — плитки «сезон» нет', async () => {
+    vi.setSystemTime(new Date('2026-12-05T00:00:00Z'));
+    await renderPage();
+    const hero = screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement;
+    expect(hero.querySelector('dl')?.textContent).not.toMatch(/сезон/);
   });
 
   it('подписи автора нет в записи — подписи нет; туров нет — плиток нет', async () => {

@@ -41,11 +41,29 @@ function parseRuDate(s: string | null): [number, number, number] | null {
   return [Number(m[3]), month, Number(m[1])];
 }
 
-/** Месяцы, которые захватывает сезон тура. Сезон с конца года на начало следующего — через декабрь. */
-function seasonMonths(start: string | null, end: string | null): Set<number> | null {
+/** Сегодня по Камчатке числом ГГГГММДД — сезоны туров записаны камчатскими датами. */
+export function kamchatkaDayKey(now: Date): number {
+  const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kamchatka', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  return Number(ymd.replace(/-/g, ''));
+}
+
+/** Дата как число ГГГГММДД — для сравнения с сегодняшним днём. */
+function dayKey(d: [number, number, number]): number {
+  return d[0] * 10000 + (d[1] + 1) * 100 + d[2];
+}
+
+/**
+ * Месяцы, которые захватывает сезон тура. Сезон с конца года на начало
+ * следующего — через декабрь. Сезон, который кончился до `today`
+ * (ГГГГММДД), не считается: его месяцы под словом «сезон» читались бы как
+ * нынешние, а следующий сезон не записан (стандарт карточки тура,
+ * «записанный сезон кончился»).
+ */
+function seasonMonths(start: string | null, end: string | null, today: number): Set<number> | null {
   const a = parseRuDate(start);
   const b = parseRuDate(end);
   if (!a || !b) return null;
+  if (dayKey(b) < today) return null;
   // Конец раньше начала — span < 0, цикл не идёт, месяцев нет.
   const span = (b[0] - a[0]) * 12 + (b[1] - a[1]);
   const out = new Set<number>();
@@ -56,12 +74,12 @@ function seasonMonths(start: string | null, end: string | null): Set<number> | n
 /**
  * Сезон туров компании словами: «июль–сентябрь», «декабрь–март»,
  * «июнь–август, декабрь–февраль», «круглый год». Ни у одного тура дат
- * сезона нет — null: плитки нет, сезон не выдумывается.
+ * сезона нет или все сезоны прошли — null: плитки нет, сезон не выдумывается.
  */
-export function landingSeasonText(tours: readonly LandingTourFacts[]): string | null {
+export function landingSeasonText(tours: readonly LandingTourFacts[], today: number): string | null {
   const months = new Set<number>();
   for (const t of tours) {
-    const m = seasonMonths(t.season_start, t.season_end);
+    const m = seasonMonths(t.season_start, t.season_end, today);
     if (m) m.forEach((x) => months.add(x));
   }
   if (months.size === 0) return null;
@@ -82,8 +100,9 @@ export function landingSeasonText(tours: readonly LandingTourFacts[]): string | 
  * Цена «от» по турам компании. Сравнивается только цена в одной единице:
  * «за человека», если такие туры есть, иначе — если у всех туров с ценой
  * единица одна. Разные единицы без цены за человека — null: «от 5 000 ₽»
- * рядом с ценой за группу сравнивало бы несравнимое. «от» — только когда
- * цен несколько и они различаются.
+ * рядом с ценой за группу сравнивало бы несравнимое. «от» — когда цены
+ * различаются или когда у части туров цена неизвестна или в другой единице:
+ * тогда число — цена одних туров, а не всей компании.
  */
 export function landingPriceFrom(tours: readonly LandingTourFacts[]): LandingTile | null {
   const priced = tours
@@ -99,35 +118,62 @@ export function landingPriceFrom(tours: readonly LandingTourFacts[]): LandingTil
   }
   const prices = group.map((t) => Math.round(t.price));
   const min = Math.min(...prices);
-  const several = new Set(prices).size > 1;
+  const several = new Set(prices).size > 1 || group.length < tours.length;
   return { value: `${several ? 'от ' : ''}${min.toLocaleString('ru-RU')} ₽`, caption: group[0].unit };
 }
 
 /** Три плитки первого экрана; плитка, которую нельзя сказать по данным, пропускается. */
-export function landingHeroTiles(tours: readonly LandingTourFacts[]): LandingTile[] {
+export function landingHeroTiles(tours: readonly LandingTourFacts[], today: number): LandingTile[] {
   const tiles: LandingTile[] = [];
   if (tours.length > 0) {
     tiles.push({ value: String(tours.length), caption: plural(tours.length, 'тур', 'тура', 'туров') });
   }
   const price = landingPriceFrom(tours);
   if (price) tiles.push(price);
-  const season = landingSeasonText(tours);
+  const season = landingSeasonText(tours, today);
   if (season) tiles.push({ value: season, caption: 'сезон' });
   return tiles;
+}
+
+/**
+ * Фраза о числе людей: «до 4 человек», «по четыре человека в машине»,
+ * «по четыре в машине», «группы не больше четырёх», «в лодке до 10 человек».
+ * Размер группы в браузер не отдаётся (правило владельца, то же, что на
+ * карточке тура), а в описаниях компаний он записан словами гида.
+ */
+const NUM = '(?:\\d+|одн[а-яё]*|дв[а-яё]*|тр[её][а-яё]*|четыр[а-яё]*|пят[а-яё]*|шест[а-яё]*|сем[а-яё]*|восьм[а-яё]*|девят[а-яё]*|десят[а-яё]*)';
+const PEOPLE_COUNT = new RegExp(
+  [
+    `(?:^|[^а-яё\\d])${NUM}\\s+(?:человек|чел\\.|участник|турист|гост)`,
+    `групп[а-яё]*\\s+(?:до|не\\s+больше|не\\s+более|максимум|от)\\s+${NUM}`,
+    `по\\s+${NUM}\\s+в\\s+(?:машин|лодк|автомобил)`,
+    `размер[а-яё]*\\s+групп`,
+  ].join('|'),
+  'i',
+);
+
+/** Предложения текста без тех, где назван размер группы; убранные — отдельно, для отчёта. */
+export function dropPeopleCount(text: string): { text: string; dropped: string[] } {
+  const sentences = text.match(/[^.!?…]+(?:[.!?…]+|$)\s*/g) ?? [text];
+  const kept: string[] = [];
+  const dropped: string[] = [];
+  for (const s of sentences) (PEOPLE_COUNT.test(s) ? dropped : kept).push(s);
+  return { text: kept.join('').trim(), dropped: dropped.map((s) => s.trim()) };
 }
 
 /**
  * Одна строка первого экрана и текст «О …» под ним. В строку идёт только
  * короткое описание: длинное в герое закрывало кнопку на телефоне. Короткого
  * нет — строки нет; длинное не режется в строку, чтобы не оборвать его на
- * полуслове. Совпадающие тексты не повторяются.
+ * полуслове. Совпадающие тексты не повторяются. Предложения с размером
+ * группы не показываются ни в строке, ни ниже; текст в базе не меняется.
  */
 export function landingHeroLine(
   short: string | null,
   long: string | null,
 ): { line: string | null; about: string | null } {
-  const line = (short ?? '').trim() || null;
-  const about = (long ?? '').trim() || null;
+  const line = dropPeopleCount((short ?? '').trim()).text || null;
+  const about = dropPeopleCount((long ?? '').trim()).text || null;
   return { line, about: about && about !== line ? about : null };
 }
 
