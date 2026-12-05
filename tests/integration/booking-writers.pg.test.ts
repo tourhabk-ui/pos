@@ -1137,6 +1137,83 @@ withPg('общая вставка и гейт брони на настоящем
       expect(booked.totalPrice).toBe(14000);
     });
   });
+
+  describe('крон здоровья гасит только неоплаченный и неизменённый истёкший холд OCTO (пункт 0.4 плана броней)', () => {
+    // checkDB отбирает истёкшие холды, потом по одному ставит им cancelled.
+    // Исполнит ли сервер условие в самом UPDATE, мок не скажет: здесь между
+    // отбором и записью один холд подтверждают на настоящей базе.
+    it('подтверждённый между отбором и записью остаётся, оплаченный не трогается, истёкший гасится одним вебхуком', async () => {
+      const key = await pool.query<{ id: string }>(
+        `INSERT INTO octo_api_keys (name, api_key) VALUES ('реселлер, крон здоровья', 'key-health-expiry') RETURNING id::text AS id`,
+      );
+      const hold = async (ref: string, paid: boolean): Promise<string> => {
+        const r = await pool.query<{ id: string }>(
+          `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status,
+                                          hold_expires_at, octo_api_key_id, reseller_reference, created_via
+                                          ${paid ? ', paid_at, payment_status' : ''})
+           VALUES ($1, '2099-09-01', 1, 'new', NOW() - INTERVAL '1 minute', $2, $3, 'api'
+                   ${paid ? ", NOW(), 'paid'" : ''})
+           RETURNING id::text AS id`,
+          [tourId, key.rows[0]!.id, ref],
+        );
+        return r.rows[0]!.id;
+      };
+      const raced = await hold('health-raced', false);
+      const expired = await hold('health-expired', false);
+      const paid = await hold('health-paid', true);
+
+      const { pool: appPool } = await import('@/lib/db-pool');
+      const { notifyOctoWebhooks } = await import('@/lib/octo/webhooks');
+      const webhook = vi.mocked(notifyOctoWebhooks);
+      webhook.mockClear();
+      const realQuery = appPool.query.bind(appPool) as (...args: unknown[]) => Promise<unknown>;
+      const selected: string[] = [];
+      const spy = vi.spyOn(appPool, 'query').mockImplementation((async (...args: unknown[]) => {
+        const res = await realQuery(...args);
+        if (typeof args[0] === 'string' && /SELECT id, octo_uuid, participants, octo_api_key_id/.test(args[0])) {
+          selected.push(...(res as { rows: Array<{ id: unknown }> }).rows.map((r) => String(r.id)));
+          // Между отбором и записью оператор подтвердил холд.
+          await pool.query(`UPDATE operator_bookings SET booking_status = 'confirmed' WHERE id = $1`, [raced]);
+        }
+        return res;
+      }) as never);
+      let issues: Array<{ text: string }>;
+      try {
+        const { checkDB } = await import('@/app/api/cron/health/route');
+        issues = await checkDB();
+      } finally {
+        spy.mockRestore();
+      }
+
+      const status = await pool.query<{ id: string; booking_status: string }>(
+        `SELECT id::text AS id, booking_status FROM operator_bookings WHERE id = ANY($1::bigint[])`,
+        [[raced, expired, paid]],
+      );
+      const of = (id: string) => status.rows.find((r) => r.id === id)?.booking_status;
+      // Отобраны два неоплаченных; оплаченный холд в отбор не попадает вовсе.
+      expect(selected).toEqual(expect.arrayContaining([raced, expired]));
+      expect(selected).not.toContain(paid);
+      // Подтверждённый между отбором и записью — не отменён, вебхука «истёк» нет.
+      expect(of(raced)).toBe('confirmed');
+      // Истёкший — отменён, вебхук ровно один.
+      expect(of(expired)).toBe('cancelled');
+      // Оплаченный — не тронут.
+      expect(of(paid)).toBe('new');
+      const hooks = webhook.mock.calls.map((c) => String(c[1]));
+      expect(hooks.filter((id) => id === expired)).toHaveLength(1);
+      expect(hooks).not.toContain(raced);
+      expect(hooks).not.toContain(paid);
+      // Сводка называет число настоящих записей, а не отобранных строк. Чужие
+      // истёкшие холды сцен выше файла отбираются тоже — их считает сама база.
+      const others = selected.filter((id) => id !== raced && id !== expired);
+      const othersCancelled = others.length === 0 ? 0 : Number((await pool.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM operator_bookings WHERE id = ANY($1::bigint[]) AND booking_status = 'cancelled'`,
+        [others],
+      )).rows[0]!.n);
+      expect(issues.filter((i) => i.text.includes('OCTO hold')).map((i) => i.text))
+        .toEqual([`${1 + othersCancelled} OCTO hold'ы истекли, marked cancelled`]);
+    });
+  });
 });
 
 /**
