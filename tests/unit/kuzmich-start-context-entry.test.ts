@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
 import {
-  BOOK_TOUR_PREFIX, ENTRY_FAILED_TEXT, ENTRY_LIMITED_TEXT, ENTRY_WRITES_PER_MINUTE, PARTNER_TOURS_SHOWN, entryAfterRemember,
+  BOOK_TOUR_PREFIX, ENTRY_FAILED_TEXT, ENTRY_LIMITED_DAY_TEXT, ENTRY_LIMITED_TEXT, ENTRY_WRITES_PER_DAY, ENTRY_WRITES_PER_MINUTE, PARTNER_TOURS_SHOWN, entryAfterRemember,
   bookTourIdOf, droppedRequestLine, dropOpenMaxRequests, entryMaxHtml, entryTelegramHtml,
   rememberEntry, resetEntryLimits, startContextEntry, type StartContextEntry,
 } from '@/lib/kuzmich/start-context-entry';
@@ -305,6 +305,9 @@ describe('вопросы после приветствия', () => {
     expect(isBookingTrigger('Как оформить заявку?')).toBe(true);
     expect(isBookingTrigger('Хочу забронировать')).toBe(true);
     expect(isBookingTrigger('Хочу оплатить?')).toBe(true);
+    // Вопрос об условиях оплаты с «подходит» или «беру» — не заявка.
+    expect(isBookingTrigger('Подходит ли оплата наличными?')).toBe(false);
+    expect(isBookingTrigger('Беру с собой детей, как оплатить на месте?')).toBe(false);
   });
 });
 
@@ -339,6 +342,25 @@ describe('запись в историю', () => {
     expect(await write(6, 0)).toBe('written');
   });
 
+  it(`сверх ${ENTRY_WRITES_PER_DAY} в сутки — «limited_day», а не минутный предел`, async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const save = vi.fn(async () => true);
+      const write = (i: number) => rememberEntry({ channel: 'max', chatId: 9, mode: 'max', userId: 9, text: `Т${i}`, query: okQuery() as never, save: save as never });
+      let start = Date.now();
+      for (let i = 0; i < ENTRY_WRITES_PER_DAY; i++) {
+        // Каждая запись — через две минуты: минутный предел не мешает.
+        start += 2 * 60_000;
+        vi.setSystemTime(start);
+        expect(await write(i)).toBe('written');
+      }
+      vi.setSystemTime(start + 2 * 60_000);
+      expect(await write(99)).toBe('limited_day');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('запись не удалась или последняя реплика не прочиталась — «failed», а не «записано»', async () => {
     expect(await rememberEntry({ channel: 'max', chatId: 5, mode: 'max', userId: 5, text: 'Т', query: okQuery() as never, save: (async () => false) as never })).toBe('failed');
     const broken = vi.fn(async () => { throw new Error('down'); });
@@ -352,6 +374,8 @@ describe('сверх предела записи — отказ вместо п�
   it('limited: короткий текст без кнопок; остальные исходы записи — приветствие как есть', async () => {
     const e = await startContextEntry({ kind: 'tour', tourId: 88 }, 'max', { resolveTour: one() as never });
     expect(entryAfterRemember(e, 'limited')).toEqual({ outcome: 'tour', text: ENTRY_LIMITED_TEXT, buttons: [], remember: false });
+    expect(entryAfterRemember(e, 'limited_day')).toEqual({ outcome: 'tour', text: ENTRY_LIMITED_DAY_TEXT, buttons: [], remember: false });
+    expect(ENTRY_LIMITED_DAY_TEXT).not.toContain('минут');
     for (const r of ['written', 'duplicate', 'no_user', 'failed', null] as const) expect(entryAfterRemember(e, r)).toBe(e);
   });
 });

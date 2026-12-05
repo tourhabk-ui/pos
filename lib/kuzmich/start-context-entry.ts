@@ -215,7 +215,7 @@ export function resetEntryLimits(): void {
   perDay = null;
 }
 
-export type RememberOutcome = 'written' | 'duplicate' | 'limited' | 'no_user' | 'failed';
+export type RememberOutcome = 'written' | 'duplicate' | 'limited' | 'limited_day' | 'no_user' | 'failed';
 
 /**
  * Записать приветствие в историю чата репликой ассистента — то, что бот
@@ -249,7 +249,9 @@ export async function rememberEntry(opts: {
   perMinute ??= createRateLimiter({ windowMs: 60_000, max: ENTRY_WRITES_PER_MINUTE });
   perDay ??= createRateLimiter({ windowMs: 24 * 60 * 60_000, max: ENTRY_WRITES_PER_DAY });
   const key = `${opts.channel}:${opts.chatId}`;
-  if (!perMinute.check(key) || !perDay.check(key)) return 'limited';
+  // Сначала сутки: сверх суточного предела «подождите минуту» было бы неправдой (Bugbot #4154).
+  if (!perDay.check(key)) return 'limited_day';
+  if (!perMinute.check(key)) return 'limited';
   const save = opts.save ?? saveMsg;
   return (await save(opts.chatId, opts.mode, 'assistant', opts.text, opts.userId, null)) ? 'written' : 'failed';
 }
@@ -260,12 +262,14 @@ export async function rememberEntry(opts: {
  * Поэтому история пишется ДО отправки, и сверх предела уходит этот текст.
  */
 export const ENTRY_LIMITED_TEXT = 'Слишком много переходов по ссылкам за короткое время. Подождите минуту и откройте ссылку снова.';
+/** Сверх суточного предела: минута не поможет — так и сказано, и что делать вместо. */
+export const ENTRY_LIMITED_DAY_TEXT = 'На сегодня переходов по ссылкам туров слишком много. Спросите о туре словами или откройте его страницу на сайте.';
 
 /** Что отправить после попытки записи: сверх предела — короткий отказ, без кнопок. */
 export function entryAfterRemember(entry: StartContextEntry, remembered: RememberOutcome | null): StartContextEntry {
-  return remembered === 'limited'
-    ? { outcome: entry.outcome, text: ENTRY_LIMITED_TEXT, buttons: [], remember: false }
-    : entry;
+  if (remembered === 'limited') return { outcome: entry.outcome, text: ENTRY_LIMITED_TEXT, buttons: [], remember: false };
+  if (remembered === 'limited_day') return { outcome: entry.outcome, text: ENTRY_LIMITED_DAY_TEXT, buttons: [], remember: false };
+  return entry;
 }
 
 /** Строка о снятой заявке — в начало ответа, если что-то снято. */
