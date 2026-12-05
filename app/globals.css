@@ -1133,6 +1133,10 @@ body.photo-lightbox-open [data-consent-banner] {
   color: var(--ocean); font-size: 13px; font-weight: 600; line-height: 1.2;
 }
 @media (max-width: 767px) {
+  .footer-grid { row-gap: 0; }
+  .footer-shortcuts { margin-bottom: 20px; }
+  .footer-guide-wrap { margin-top: 0; }
+  .footer-guide-wrap .footer-group { border-bottom: 1px solid var(--border); }
   .footer-group { border-top: 1px solid var(--border); }
   .footer-group-summary {
     display: flex; align-items: center; justify-content: space-between; min-height: 48px;

@@ -43,7 +43,7 @@ export function Footer({
       <div className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 py-12">
         {/* Сетка шириной главной (lib/home/desktop-layout); длинный список
             «Платформа» — колонками, а не одной лентой на 40 строк (25.09). */}
-        <div className="grid md:grid-cols-4 lg:grid-cols-6 gap-10">
+        <div className="footer-grid grid md:grid-cols-4 lg:grid-cols-6 gap-10">
 
           {/* Brand */}
           <div className="md:col-span-1 lg:col-span-2">
@@ -96,7 +96,7 @@ export function Footer({
           <div className="md:col-span-2 lg:col-span-3">
             <details className="footer-group" data-footer-group="platform">
             <summary className="footer-group-summary">
-              <span>Платформа</span><span className="footer-count"> · {PLATFORM.length}</span>
+              <span>Платформа<span className="footer-count"> · {PLATFORM.length}</span></span>
             </summary>
             <ul className="columns-2 lg:columns-3 gap-x-8 [&>li]:mb-2.5 [&>li]:break-inside-avoid">
               {PLATFORM.map((item) => (
@@ -117,7 +117,7 @@ export function Footer({
           <div>
             <details className="footer-group" data-footer-group="legal">
             <summary className="footer-group-summary">
-              <span>Правовые документы</span><span className="footer-count"> · {LEGAL.length}</span>
+              <span>Правовые документы<span className="footer-count"> · {LEGAL.length}</span></span>
             </summary>
             <ul className="space-y-2.5">
               {LEGAL.map((item) => (
@@ -139,10 +139,10 @@ export function Footer({
         {/* Сыщик 23.11: короткий гид (15–20 ссылок). На главной блок стоит
             вне <main> отдельно, поэтому сюда его не ставим. */}
         {showGuide && (
-          <div className="mt-10">
+          <div className="footer-guide-wrap mt-10">
             <details className="footer-group" data-footer-group="guide">
               <summary className="footer-group-summary">
-                <span>Гид по Камчатке</span><span className="footer-count"> · {guideCount}</span>
+                <span>Гид по Камчатке<span className="footer-count"> · {guideCount}</span></span>
               </summary>
               <KamchatkaGuide variant="compact" omitPaths={guideOmitPaths} hideHeading />
             </details>
