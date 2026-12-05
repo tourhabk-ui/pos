@@ -64,23 +64,24 @@ describe('единая система действий Кузьмича', () => 
   });
 });
 
-describe('ряд стеклянных иконок Кузьмича', () => {
+describe('ряд иконок Кузьмича', () => {
   it('три иконки-кнопки в один ряд, в порядке сайт — Telegram — MAX', () => {
     render(<KuzmichActions primaryHref="/kuzmich" />);
     const links = screen.getAllByRole('link');
     expect(links.map((l) => l.getAttribute('aria-label'))).toEqual(['Спросить на сайте', 'Telegram', 'MAX']);
     for (const l of links) {
-      expect(l.className).toContain('backdrop-blur-md');
+      expect(l.className).not.toContain('backdrop-blur');
+      expect(l.className).toContain('bg-[var(--bg-card)]');
       expect(l.className).toContain('rounded-[16px]');
     }
   });
 
-  it('главная кнопка — белое стекло как у соседей, без оранжевой подложки', () => {
+  it('главная кнопка — та же непрозрачная подложка, что у соседей, без оранжевой заливки', () => {
     render(<KuzmichActions primaryHref="/kuzmich" />);
     const site = screen.getByRole('link', { name: 'Спросить на сайте' });
     const tg = screen.getByRole('link', { name: 'Telegram' });
     const max = screen.getByRole('link', { name: 'MAX' });
-    // Одна стеклянная семья: класс у главной байт-в-байт как у мессенджеров.
+    // Одна семья подложек: класс у главной байт-в-байт как у мессенджеров.
     expect(site.className).toBe(tg.className);
     expect(site.className).toBe(max.className);
     // Никакого инлайн-градиента акцента на подложке не осталось.
@@ -93,13 +94,13 @@ describe('ряд стеклянных иконок Кузьмича', () => {
     expect(fills).toContain('#FFFFFF');
   });
 
-  it('на тёмной теме (DeskHelp) семья остаётся белым стеклом, знак читаем', () => {
+  it('на тёмной теме (DeskHelp) семья остаётся непрозрачной, знак читаем', () => {
     render(<KuzmichActions primaryHref="/kuzmich" tone="dark" />);
     const links = screen.getAllByRole('link');
     for (const l of links) {
-      expect(l.className).toContain('bg-white/10');
+      expect(l.className).toContain('bg-[#003580]');
       expect(l.className).toContain('border-white/30');
-      expect(l.className).toContain('backdrop-blur-md');
+      expect(l.className).not.toContain('backdrop-blur');
     }
     expect(links[0].className).toBe(links[1].className);
     expect(links[0].querySelector('[data-vedar-chat-variant="accent-bubble"]')).not.toBeNull();

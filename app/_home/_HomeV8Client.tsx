@@ -1081,7 +1081,7 @@ const CSS = `
 .v7 .li{width:1em;height:1em;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}
 .v7 a{color:inherit;text-decoration:none}
 .v7 .ptag{font:400 12px/1 var(--fm);letter-spacing:.14em;text-transform:uppercase;color:var(--text-muted)}
-.v7 .topbar{position:sticky;top:0;z-index:55;background:color-mix(in srgb,var(--bg-primary) 94%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--border)}
+.v7 .topbar{position:sticky;top:0;z-index:55;background:var(--bg-primary);border-bottom:1px solid var(--border)}
 /* Перенос в шапке ЗАПРЕЩЁН (владелец 02.09, скрин «шапка съехала»).
    Страховка #893 (flex-wrap:wrap) на узком экране уносила ЛК на вторую
    строку — вместо «уехало за край» получилось «шапка съехала». Бюджет
@@ -1158,18 +1158,17 @@ const CSS = `
 .v7 .hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;width:100%}
 .v7 .hero-brand{display:flex;align-items:center;gap:9px;color:rgba(255,255,255,.95);filter:drop-shadow(0 1px 10px rgba(0,0,0,.45))}
 /* Стекло — поверх фото, где ему и место по §2. */
-.v7 .hero-share{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:999px;background:rgba(0,0,0,.40);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.15);color:rgba(255,255,255,.95);cursor:pointer;transition:background .2s}
-.v7 .hero-share:hover{background:rgba(0,0,0,.55)}
+.v7 .hero-share{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:999px;background:#003580;border:1px solid rgba(255,255,255,.15);color:#fff;cursor:pointer;transition:background .2s}
+.v7 .hero-share:hover{background:#00285f}
 /* Чаты Кузьмича под «Поделиться» (владелец 23.10): тот же круг и то же стекло.
    Столбик вне потока — высота героя прежняя. Видимый круг 40px, как у
    «Поделиться», а цель пальца — 44px за счёт невидимого поля. */
 .v7 .hero-acts{position:relative;flex:none}
 .v7 .hero-chats{position:absolute;top:48px;right:0;z-index:1;display:flex;flex-direction:column;gap:8px}
-.v7 .hero-chat{position:relative;width:40px;height:40px;display:grid;place-items:center;border-radius:999px;background:rgba(0,0,0,.40);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.15);transition:background .2s}
+.v7 .hero-chat{position:relative;width:40px;height:40px;display:grid;place-items:center;border-radius:999px;background:#003580;border:1px solid rgba(255,255,255,.15);transition:background .2s}
 .v7 .hero-chat::before{content:'';position:absolute;inset:-2px;border-radius:999px}
-.v7 .hero-chat:hover{background:rgba(0,0,0,.55)}
 .v7 .hero-chat:focus-visible{outline:2px solid rgba(255,255,255,.9);outline-offset:2px}
-@media (prefers-reduced-transparency:reduce){.v7 .hero-chat{backdrop-filter:none;background:rgba(0,0,0,.72)}}
+.v7 .hero-chat:hover{background:#00285f}
 .v7 .hb-word{font:700 24px/1 var(--font-playfair),Georgia,serif;color:rgba(255,255,255,.95)}
 .v7 .hero-sp{flex:1;min-height:28px}
 /* Телефон (владелец 20.10): плитки сразу под строкой KVERT, без пустого фото снизу. */
@@ -1231,8 +1230,8 @@ const CSS = `
 .v7 .qt-tx > span{font:500 12px/1.3 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Верхний ряд компактный (владелец 20.10: «тут тоже можно покомпактней»): две тонкие строки стеклянных пилюль, подписи туров/трансфера/жилья скрыты (смысл — в aria-label), у радара остаётся свежесть. */
 .v7 nav.qt-top{gap:6px;margin-bottom:18px}
-.v7 nav.qt-top > .qt{min-height:44px;gap:7px;padding:5px 10px 5px 6px;border-radius:14px;background:color-mix(in srgb,var(--bg-card) 78%,transparent);-webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%)}
-.v7 nav.qt-top > .qt-radar{background:color-mix(in srgb,var(--success) 10%,color-mix(in srgb,var(--bg-card) 78%,transparent))}
+.v7 nav.qt-top > .qt{min-height:44px;gap:7px;padding:5px 10px 5px 6px;border-radius:14px;background:var(--bg-card)}
+.v7 nav.qt-top > .qt-radar{background:color-mix(in srgb,var(--success) 10%,var(--bg-card))}
 /* Четыре двери в четверть ширины: значок над подписью — в строку «Трансфер» на 360px не помещается. */
 .v7 nav.qt-top > .qt-tours,.v7 nav.qt-top > .qt-transfer,.v7 nav.qt-top > .qt-stay,.v7 nav.qt-top > .qt-rental{flex-direction:column;justify-content:center;min-height:50px;padding:5px 2px 4px;gap:2px}
 .v7 nav.qt-top .qt-ic{width:28px;height:28px;border-radius:9px}
@@ -1250,7 +1249,7 @@ const CSS = `
    небом, дни — колонками справа; на узкой плитке остаются два дня, а не
    половина третьего. Предупреждение — полосой снизу с кромкой --warning,
    текст переносится, а не обрезается. */
-.v7 nav.qt-top > .hw{grid-column:1 / -1;container-type:inline-size;display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:52px;margin:0;padding:6px 10px 6px 6px;border-radius:14px;border:1px solid var(--border);background:color-mix(in srgb,var(--bg-card) 78%,transparent);-webkit-backdrop-filter:blur(12px) saturate(140%);backdrop-filter:blur(12px) saturate(140%);color:var(--text-primary);text-decoration:none;overflow:hidden;transition:transform .13s ease}
+.v7 nav.qt-top > .hw{grid-column:1 / -1;container-type:inline-size;display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:52px;margin:0;padding:6px 10px 6px 6px;border-radius:14px;border:1px solid var(--border);background:var(--bg-card);color:var(--text-primary);text-decoration:none;overflow:hidden;transition:transform .13s ease}
 .v7 nav.qt-top > .hw:active{transform:scale(.985)}
 .v7 nav.qt-top > .hw:focus-visible{outline:2px solid var(--ocean);outline-offset:2px}
 .v7 .hw-row{display:flex;align-items:center;gap:8px;min-width:0}

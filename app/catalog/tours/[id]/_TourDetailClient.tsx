@@ -645,7 +645,7 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
           <div data-testid="tour-hero-status" className="relative z-[2] px-4 flex items-start">
             <Link
               href="/safety"
-              className="inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:text-white hover:no-underline backdrop-blur-md bg-black/40 border border-white/15 transition-colors hover:bg-black/55"
+              className="fx-solid-on-photo inline-flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:text-white hover:no-underline transition-colors"
               style={{ fontFamily: FM, minHeight: 44 }}
             >
               <span
@@ -736,7 +736,7 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
               // уходила одна во второй ряд, оставляя ~260px пустого стекла
               // (аудит П6, #140). С sm — прежняя пилюля по содержимому.
               <div
-                className="mt-6 grid sm:inline-flex sm:flex-wrap rounded-2xl overflow-hidden pointer-events-auto backdrop-blur-md bg-black/40 border border-white/15"
+                className="fx-solid-on-photo mt-6 grid sm:inline-flex sm:flex-wrap rounded-2xl overflow-hidden pointer-events-auto"
                 style={{ gridTemplateColumns: `repeat(${instrument.length}, minmax(0, 1fr))` }}
               >
                 {instrument.map((c, i) => (
