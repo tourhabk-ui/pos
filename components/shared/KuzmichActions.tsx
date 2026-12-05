@@ -28,9 +28,11 @@ export const KUZMICH_MAX_URL = 'https://max.ru/id4101147649_bot?start=lead';
  * знаками (28/26px). Имя каждой цели живёт в aria-label и title, цели —
  * не ниже 48px, адреса — те же константы выше, байт-в-байт.
  *
- * Стекло: все три кнопки — одна белая стеклянная семья (слово владельца
- * 20.10: «нашу кнопку тоже белой, инвертируй цвета»): тот же полупрозрачный
- * фон, backdrop-blur и граница, что у Telegram/MAX. Фирменный цвет живёт
+ * Подложка: все три кнопки — одна семья (слово владельца 20.10: «нашу
+ * кнопку тоже белой, инвертируй цвета»): непрозрачный фон и общая граница,
+ * без backdrop-filter (слово владельца 04.12.2026 19:49 PST через Эскиза:
+ * убрать размытие на главной и турах; компонент общий — меняем его, а не
+ * обход). Фирменный цвет живёт
  * только в знаке главной кнопки — VedarChatIcon инвертирован в акцентный
  * пузырь с белым силуэтом (accent-bubble), поэтому на тёмной панели знак
  * остаётся читаемым сам по себе. Выделение главной — только размером
@@ -54,8 +56,8 @@ export function KuzmichActions({
   const height = compact ? 'min-h-[48px]' : 'min-h-[52px]';
   const glassClass =
     tone === 'dark'
-      ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-white/10 px-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_rgba(0,0,0,0.18)] backdrop-blur-md transition-colors hover:bg-white/15`
-      : `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-card)_62%,transparent)] px-3 shadow-[inset_0_1px_0_color-mix(in_srgb,#ffffff_45%,transparent),0_8px_20px_rgba(0,0,0,0.07)] backdrop-blur-md transition-colors hover:bg-[var(--bg-hover)]`;
+      ? `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-white/30 bg-[#003580] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.18)] transition-colors hover:bg-[#00285f]`
+      : `${height} inline-flex flex-1 items-center justify-center rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 shadow-[0_8px_20px_rgba(0,0,0,0.07)] transition-colors hover:bg-[var(--bg-hover)]`;
   return (
     <div className="flex items-stretch gap-2.5" role="group" aria-label="Спросить Кузьмича">
       <Link
