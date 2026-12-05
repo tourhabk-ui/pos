@@ -1086,13 +1086,14 @@ body.photo-lightbox-open [data-consent-banner] {
    fixed-полоса. На /flights 390×844 полоса (y 627–728) закрывала вкладки
    табло (618–706); ужаться до ≤72px без смены текста нельзя (Эскиз,
    prod-check-4129, вариант B; слово владельца 04.12.2026). Текст, кнопки
-   (44px), логика согласия и десктоп (≥640px) — без изменений. Отступ снизу —
-   под нижнюю навигацию и SOS-полосу, чтобы кнопки не уходили под них. */
+   (44px), логика согласия и десктоп (≥640px) — без изменений. Нижний отступ
+   обёртки — safe-area + 92px (вместо прежних +116px у fixed-полосы и
+   лишних ~60px под карточкой). */
 @media (max-width: 639px) {
   [data-consent-banner] {
     position: static;
     pointer-events: auto;
-    padding: 12px 16px calc(var(--bottom-nav-h, 72px) + env(safe-area-inset-bottom, 0px) + 60px);
+    padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 92px);
   }
   [data-consent-banner] > div {
     max-height: none;

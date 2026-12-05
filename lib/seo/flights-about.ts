@@ -41,14 +41,15 @@ export function flightsAirportJsonLd(): Record<string, unknown> {
   };
 }
 
-/** WebPage со временем снимка табло — dateModified, не выдуманная дата правки текста. */
-export function flightsBoardWebPageJsonLd(fetchedAt: string): Record<string, unknown> {
+/** WebPage: dateModified — то же время, что в видимой строке «снято …».
+ *  Снимка нет — поля нет, дату запроса не подставляем. */
+export function flightsBoardWebPageJsonLd(dateModified: string | null): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
     '@type': 'WebPage',
     name: FLIGHTS_PAGE_TITLE,
     url: 'https://vedarai.ru/flights',
-    dateModified: fetchedAt,
+    ...(dateModified ? { dateModified } : {}),
     about: {
       '@type': 'Airport',
       name: FLIGHTS_AIRPORT_NAME,
