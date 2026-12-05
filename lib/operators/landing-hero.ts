@@ -14,6 +14,9 @@
  */
 import { plural } from '@/lib/home/data-freshness';
 import { priceUnitLabel } from '@/lib/tours/labels';
+import { dropPeopleCount } from '@/lib/operators/people-count';
+
+export { dropPeopleCount };
 
 export interface LandingTourFacts {
   base_price: string | null;
@@ -133,39 +136,6 @@ export function landingHeroTiles(tours: readonly LandingTourFacts[], today: numb
   const season = landingSeasonText(tours, today);
   if (season) tiles.push({ value: season, caption: 'сезон' });
   return tiles;
-}
-
-/**
- * Фраза о числе людей: «до 4 человек», «по четыре человека в машине»,
- * «по четыре в машине», «группы не больше четырёх», «в лодке до 10 человек».
- * Размер группы в браузер не отдаётся (правило владельца, то же, что на
- * карточке тура), а в описаниях компаний он записан словами гида.
- */
-// Числительные целыми словами: основа вроде «сем» ловила бы «семейного
-// туриста». После числа — не буква: в шаблоне «группа до …» число стоит
-// последним, и «двум» иначе находилось бы внутри «двумя».
-const NUM = '(?:\\d+|один|одного|одному|одной|двое|двоих|два|двух|двум|трое|троих|три|тр[её]х|тр[её]м|четверо|четверых|четыре|четыр[её]х|четыр[её]м|пятеро|пятерых|пять|пяти|шестеро|шестерых|шесть|шести|семеро|семерых|семь|семи|восемь|восьми|девять|девяти|десять|десяти)(?![а-яё])';
-// Кто считается: «человек», «участников», «туристов», «гостей» — формы
-// счёта, а не основа: «гостевой дом» и «туристический маршрут» не размер группы.
-const WHO = '(?:человек[а]?|чел\\.|участник(?:а|ов)?|турист(?:а|ов)?|гост(?:ь|я|ей))(?![а-яё])';
-const PEOPLE_COUNT = new RegExp(
-  [
-    `(?:^|[^а-яё\\d])${NUM}\\s+${WHO}`,
-    // «от» не входит: «группа от 3 дней» — длительность, а не люди.
-    `групп[а-яё]*\\s+(?:до|не\\s+больше|не\\s+более|максимум)\\s+${NUM}`,
-    `по\\s+${NUM}\\s+в\\s+(?:машин|лодк|автомобил)`,
-    `размер[а-яё]*\\s+групп`,
-  ].join('|'),
-  'i',
-);
-
-/** Предложения текста без тех, где назван размер группы; убранные — отдельно, для отчёта. */
-export function dropPeopleCount(text: string): { text: string; dropped: string[] } {
-  const sentences = text.match(/[^.!?…]+(?:[.!?…]+|$)\s*/g) ?? [text];
-  const kept: string[] = [];
-  const dropped: string[] = [];
-  for (const s of sentences) (PEOPLE_COUNT.test(s) ? dropped : kept).push(s);
-  return { text: kept.join('').trim(), dropped: dropped.map((s) => s.trim()) };
 }
 
 /**
