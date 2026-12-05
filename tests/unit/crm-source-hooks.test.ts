@@ -127,9 +127,12 @@ describe('у каждой двери источника есть хук клие
     // create снят 15.10, остальной сервис — 05.12: его не звал никто, а update
     // писал любой статус брони без хука клиента, события ленты и возврата мест.
     // Бронь тура заводит lib/bookings/reserve.ts, статус меняет lib/bookings/.
-    // Судит код без комментариев: запись о снятии в барреле lib/services — не вызов.
+    // Запись о снятии в барреле lib/services — не вызов, поэтому строки,
+    // которые НАЧИНАЮТСЯ комментарием (//, /*, * у JSDoc), не судятся. Только
+    // с начала строки: `/*` внутри строки кода (`accept="image/*"`, `*/*` в
+    // заголовке Accept) иначе съел бы код до следующего `*/` вместе с вызовом.
     const code = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+      .replace(/^[ \t]*(\/\/|\/\*|\*).*$/gm, '');
     const users = [...walk(join(ROOT, 'app')), ...walk(join(ROOT, 'lib')), ...walk(join(ROOT, 'components'))]
       .map((abs) => relative(ROOT, abs))
       .filter((rel) => /\b(bookingService|availabilityService)\b/.test(code(rel)));
