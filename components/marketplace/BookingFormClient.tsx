@@ -10,6 +10,7 @@ import { Calendar, Users, Phone, Mail, User, ChevronRight, AlertCircle, MessageS
 import { SubmitButton } from '@/components/ui/SubmitButton';
 import { waitDoneBeat } from '@/lib/ui/motion-pref';
 import TourDateField, { type DateFieldState } from '@/components/marketplace/TourDateField';
+import { useTourDate } from '@/components/tours/TourDateContext';
 import { ANY_DATE_LINE, type SeasonWindowView } from '@/lib/tours/request-window';
 import { SeatRequestForm } from '@/components/planner/SeatRequestForm';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
@@ -89,6 +90,13 @@ interface BookingFormProps {
    * строка, что на карточке каталога.
    */
   anyDate?: boolean;
+  /**
+   * Даты выбираются в блоке «Ближайшие даты» над формой (страница тура,
+   * 05.12): встроенного календаря в форме нет, остаётся строка «Дата не
+   * выбрана · Выбрать дату выше» и ручной ввод. Без флага форма как раньше
+   * (корзина, кабинет агента).
+   */
+  datesAbove?: boolean;
 }
 
 /** Неразрывный пробел перед ₽: «52 000 / ₽» на двух строках — аудит 24.09. */
@@ -130,7 +138,7 @@ interface AskedState { message: string; page: string | null; maxLink: string | n
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false }: BookingFormProps) {
+export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false }: BookingFormProps) {
   const router = useRouter();
   // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
   // без предела — потолок одной заявки (lib/tours/group-size, #3487).
@@ -300,6 +308,22 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     // «Вопрос отправлен» — про прежнюю дату: с новой датой его на экране нет.
     setAsked(null);
   };
+  // Блок «Ближайшие даты» над формой (TourDateContext): выбор там попадает в
+  // поле даты, а ручной ввод здесь — обратно в подсветку чипов. Провайдера
+  // нет (корзина, кабинет агента) — ничего не меняется.
+  const shared = useTourDate();
+  const sharedNonce = shared?.nonce ?? 0;
+  const sharedDate = shared?.date ?? '';
+  const reportShared = shared?.report;
+  const seenNonce = useRef(sharedNonce);
+  useEffect(() => {
+    if (sharedNonce === seenNonce.current) return;
+    seenNonce.current = sharedNonce;
+    setPlainBooking(true);
+    setDate(sharedDate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedNonce]);
+  useEffect(() => { reportShared?.(formData.booking_date); }, [reportShared, formData.booking_date]);
   const setConsent = (v: boolean) => {
     setPdConsent(v);
     setError(null);
@@ -571,6 +595,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           invalid={invalid('booking_date')}
           seasonWindow={seasonWindow}
           onCalendarState={setDateFieldState}
+          calendar={!datesAbove}
         />
         {anyDate && (
           <p data-any-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{ANY_DATE_LINE}.</p>
@@ -851,11 +876,13 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         {!formData.booking_date ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--warning)]" aria-hidden="true" />
-            {dateFieldState === 'loading'
-              ? 'Загружаем свободные даты…'
-              : dateFieldState === 'ready'
-                ? 'Сначала выберите дату заезда в календаре выше.'
-                : 'Сначала укажите дату заезда выше.'}
+            {datesAbove
+              ? 'Сначала выберите дату заезда в блоке «Ближайшие даты» выше или введите её вручную.'
+              : dateFieldState === 'loading'
+                ? 'Загружаем свободные даты…'
+                : dateFieldState === 'ready'
+                  ? 'Сначала выберите дату заезда в календаре выше.'
+                  : 'Сначала укажите дату заезда выше.'}
           </p>
         ) : !pdConsent ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">

@@ -1,0 +1,134 @@
+/* Свёрнутый блок «Безопасность маршрута сегодня» (макет Эскиза, 04.12).
+   Без glass, blur и 3D. Красный — только плашка «Закрыт» при настоящем закрытии.
+   Скрытая часть — только нативный <details>: своего display:none/visibility нет.
+   Текст кнопки меняется псевдоэлементом, чтобы в разметке не было спрятанных слов. */
+
+.safety-fold {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid #E7E7E7;
+  border-radius: 8px;
+  color: #1A1A1A;
+}
+.safety-fold[data-tone="closed"] { background: #F1E6E5; border-color: rgba(192, 57, 43, 0.35); }
+.safety-fold[data-tone="nodata"] { border-color: #C8C8C8; }
+
+/* Видимый мелкий заголовок, первый H2 после H1 (SEO-условие Сыщика). */
+.safety-fold__h2 {
+  grid-column: 1 / -1;
+  margin: 10px 0 0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #474747;
+}
+.safety-fold__line1 {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+  margin-top: 6px;
+}
+.safety-fold__what {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  /* Название парка не обрезаем: переносится на вторую строку, а не теряется. */
+  overflow-wrap: anywhere;
+}
+.safety-fold__plus {
+  flex: none;
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 22px;
+  background: #fff;
+  border: 1px solid #6B6B6B;
+  border-radius: 4px;
+}
+.safety-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: #fff;
+}
+.safety-badge--closed { background: #B03A2E; }
+.safety-badge--nodata { background: #4A4A4A; }
+
+/* Предупреждения о закрытии/запрете выхода — на виду, целиком, не обрезаются. */
+.safety-fold__alerts {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #7A4A00;
+}
+.safety-fold__alerts li + li { margin-top: 4px; }
+.safety-fold__alert-src { color: #474747; font-size: 12px; }
+
+.safety-fold__src {
+  grid-column: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #474747;
+  /* Источник не обрезаем: при нехватке места строка переносится (время идёт первым),
+     рядом с кнопкой «Подробнее» (44 px) помещаются две строки. */
+  overflow-wrap: anywhere;
+}
+.safety-fold__src time { font-variant-numeric: tabular-nums; color: #1A1A1A; }
+
+.safety-fold__details { grid-column: 2; }
+.safety-fold__details[open] { grid-column: 1 / -1; }
+.safety-fold__sum {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  list-style: none;
+  cursor: pointer;
+  min-height: 44px;
+}
+.safety-fold__sum::-webkit-details-marker { display: none; }
+.safety-fold__sum::marker { content: ""; }
+.safety-fold__sum:focus-visible { outline: 2px solid #006CE4; outline-offset: 2px; border-radius: 8px; }
+.safety-fold__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #006CE4;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.safety-fold__toggle::before { content: attr(data-closed); }
+.safety-fold__details[open] .safety-fold__toggle::before { content: attr(data-open); }
+
+.safety-fold__full { padding: 4px 0 12px; border-top: 1px solid #E7E7E7; }
+.safety-fold__full > ul { margin-top: 10px; }
+.safety-fold__full a { color: #006CE4; }

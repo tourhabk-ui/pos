@@ -57,9 +57,10 @@ describe('/fish: видовые запросы и царь лососей', () =
   it('title с брендом ≤ 60, description 140–160, H1 прежний, без цен', () => {
     expect(FISH_PAGE_TITLE).toBe('Рыбы Камчатки: виды, царь лососей — чавыча');
     expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке: какая рыба водится и когда идёт/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Царь лососей — чавыча \(king salmon\)\./);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/[Кк]акая рыба водится на Камчатке/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча \(king salmon\)\.$/);
+    expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(DESC_MAX);
     expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');

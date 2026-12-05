@@ -156,6 +156,26 @@
   {
     "type": "function",
     "function": {
+      "name": "get_flight_board",
+      "description": "Use when the user asks whether a flight at Yelizovo airport (Petropavlovsk-Kamchatsky, PKC, Kamchatka) is delayed or cancelled: a snapshot of the airport board from pkc.aero. No flight number: only delayed and cancelled flights; with a number (SU 1731, HZ-5685): that flight. Per flight the board gives scheduled time, status, expected time and delay length; all times are Kamchatka time (UTC+12). The reply states when the snapshot was taken; a snapshot is held up to 3 minutes. The board gives no reason for a delay: never invent one. A flight missing from the board is not proof of cancellation (departed flights are hidden). An empty or unreadable board (pkc.aero may not update) is reported as no data with the snapshot time, never as no delays; do not invent flights. The reply also carries the latest airport METAR (NOAA), not for flight planning. The airline has the final word on times.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "flight": {
+            "type": "string",
+            "description": "Flight number as the person said it, any spelling (SU 1731, su1731, HZ-5685); empty — all delayed and cancelled flights.",
+            "examples": [
+              "SU 1731"
+            ]
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "search_accommodations",
       "description": "Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_stay_request. Hotels, camps, glamping and houses with prices and addresses.",
       "parameters": {

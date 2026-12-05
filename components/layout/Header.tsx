@@ -44,6 +44,13 @@ interface HeaderProps {
    * Сторож: tests/unit/header-over-photo.test.tsx.
    */
   overPhoto?: boolean;
+  /**
+   * Шапка 50 px вместо 64 на телефоне (≤767 px) — только для страниц, которые
+   * об этом просят (сейчас /weather, слово владельца 05.12). На остальных
+   * страницах и на ≥768 px шапка прежняя. Правило — `.wx-header-compact` в
+   * globals.css; кнопки остаются 44 px, SOS не меняется.
+   */
+  compact?: boolean;
 }
 
 
@@ -112,7 +119,7 @@ export function headerBrand(pathname: string | null | undefined): { first: strin
   return { first: 'Ведар', second: 'Камчатка', aria: 'Ведар Камчатка' };
 }
 
-export function Header({ overPhoto = false }: HeaderProps = {}) {
+export function Header({ overPhoto = false, compact = false }: HeaderProps = {}) {
   const scrollY = useScrollY();
   const pathname = usePathname();
   const brand = headerBrand(pathname);
@@ -168,6 +175,8 @@ export function Header({ overPhoto = false }: HeaderProps = {}) {
 
   return (
     <header
+      className={compact ? 'wx-header-compact' : undefined}
+      data-header-compact={compact ? '' : undefined}
       style={{
         position: 'fixed',
         top: 0,

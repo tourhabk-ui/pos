@@ -83,6 +83,19 @@ export function flightBoardText(board: PkcBoard, args: { flight?: string }, meta
     ].join('\n');
   }
 
+  // Табло прочиталось, но пусто (05.12): сайт аэропорта мог не обновиться или
+  // отдать пустую таблицу. «Рейса нет» и «задержек нет» по пустому табло —
+  // выдумка; честно — «данных нет», со временем снимка.
+  if (all.length === 0) {
+    return [
+      head,
+      'На прочитанном табло нет ни одного рейса. Данных о рейсах нет: сайт аэропорта мог не обновиться.',
+      ...failures,
+      `Это не значит, что рейсов или задержек нет. Проверить можно на ${PKC_BOARD_URL} или в справочной аэропорта ${PKC_INFO_PHONE}, точное время — у авиакомпании.`,
+      ...weather,
+    ].join('\n');
+  }
+
   const wanted = args.flight ? flightKeys(args.flight) : [];
   if (wanted.length > 0) {
     const hits = all.filter((f) => wanted.includes(normalizeFlightNo(f.flight)));
