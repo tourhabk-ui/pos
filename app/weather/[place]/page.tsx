@@ -6,6 +6,8 @@ import { WeatherView } from '@/components/weather/WeatherView';
 import { loadWeatherPage } from '@/lib/weather/weather-page';
 import { DEFAULT_WEATHER_SLUG, weatherPlaceBySlug, weatherPlaceHref } from '@/lib/weather/places';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { liveWebPageJsonLd, weatherSnapshotIso } from '@/lib/seo/live-page-jsonld';
 
 /**
  * Погода одного места — `/weather/<slug>`. Список мест закрытый
@@ -38,8 +40,15 @@ export default async function WeatherPlacePage({ params }: PageProps) {
   if (slug === DEFAULT_WEATHER_SLUG) permanentRedirect('/weather');
   const data = await loadWeatherPage(slug);
   if (!data) notFound();
+  // Время получения прогноза — в разметку (не время запроса); видимого тут нет.
+  const snapshot = liveWebPageJsonLd({
+    url: `https://vedarai.ru${weatherPlaceHref(data.selected.place)}`,
+    name: `Погода ${data.selected.place.where}`,
+    snapshotAt: weatherSnapshotIso(data.selected),
+  });
   return (
     <>
+      {snapshot ? <JsonLd data={snapshot} /> : null}
       <Header />
       <main className="ds-page pt-20 pb-24">
         <WeatherView data={data} />

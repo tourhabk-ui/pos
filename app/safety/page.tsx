@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
+import { Suspense, cache } from 'react';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { SectionSwipeBar, SAFETY_SECTION_ITEMS } from '@/components/layout/SectionSwipeBar';
@@ -15,6 +15,7 @@ import {
 } from '@/lib/seo/safety-page';
 import SafetyAbout, { SafetyIntro, SafetyLiveIntro } from './SafetyAbout';
 import SafetyClient from './_SafetyClient';
+import SafetySnapshotJsonLd from './SafetySnapshotJsonLd';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,8 +36,14 @@ export const metadata: Metadata = {
   },
 };
 
+// Одно чтение на запрос: его берут и сама обстановка, и разметка со временем
+// снимка (React `cache` отдаёт им общий результат — база спрашивается раз).
+const loadSafetyLive = cache(() =>
+  getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }).catch(() => null),
+);
+
 async function SafetyLive() {
-  const live = await getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }).catch(() => null);
+  const live = await loadSafetyLive();
   return <SafetyClient live={live} />;
 }
 
@@ -45,6 +52,10 @@ export default function SafetyPage() {
     <>
       <Header />
       <JsonLd data={safetyArticleJsonLd(SITE)} />
+      {/* Время снимка данных для поисковиков: только разметка, ничего видимого. */}
+      <Suspense fallback={null}>
+        <SafetySnapshotJsonLd site={SITE} load={loadSafetyLive} />
+      </Suspense>
       {/* H1 и прямой ответ — в серверном HTML сразу, затем живая обстановка
           (радар), затем статья и FAQ. Бот без JS читает лид в первых абзацах. */}
       <main className="ds-page px-4" style={{ maxWidth: 680, margin: '0 auto', paddingBottom: 96 }}>

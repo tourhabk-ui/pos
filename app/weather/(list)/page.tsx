@@ -6,6 +6,8 @@ import { WeatherView } from '@/components/weather/WeatherView';
 import { loadWeatherPage } from '@/lib/weather/weather-page';
 import { DEFAULT_WEATHER_SLUG } from '@/lib/weather/places';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { liveWebPageJsonLd, weatherSnapshotIso } from '@/lib/seo/live-page-jsonld';
 
 /**
  * Погода на Камчатке — страница края (решение владельца 08.10). Данные и
@@ -37,8 +39,15 @@ export const metadata: Metadata = {
 export default async function WeatherPage() {
   const data = await loadWeatherPage(DEFAULT_WEATHER_SLUG);
   if (!data) notFound();
+  // Время получения прогноза — в разметку (не время запроса); видимого тут нет.
+  const snapshot = liveWebPageJsonLd({
+    url: 'https://vedarai.ru/weather',
+    name: 'Погода на Камчатке',
+    snapshotAt: weatherSnapshotIso(data.selected),
+  });
   return (
     <>
+      {snapshot ? <JsonLd data={snapshot} /> : null}
       <Header />
       <main className="ds-page pt-20 pb-24">
         <WeatherView data={data} />
