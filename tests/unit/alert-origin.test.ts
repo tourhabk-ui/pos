@@ -20,6 +20,7 @@
  * тревоги её id, а константы больше нет ни в статусе, ни в плитке главной.
  */
 import { describe, it, expect } from 'vitest';
+import ts from 'typescript';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { alertOrigin, SAFETY_FEEDS, UNKNOWN_ORIGIN_TEXT, KVERT_ACC_ID_PREFIX, PARK_UNKNOWN_ID_PREFIX } from '@/lib/safety/alert-origin';
@@ -30,25 +31,53 @@ import { NEWS_FEED_PREFIXES, VK_MCHS_PREFIX, MAX_MCHS_PREFIX, MCHS_FEED_PREFIX }
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
 
-/** Полю `source_id` дано значение: ключ (в том числе в кавычках и вычисляемый), сокращённое свойство, присваивание. */
-function assignsSourceId(text: string): boolean {
-  return text.split('\n').some((line) => {
-    if (/[{,]\s*source_id\s*[,}]/.test(line)) return true;
-    if (/\.source_id\s*=(?!=)/.test(line)) return true;
-    const key = /(?:\[\s*)?['"]?\bsource_id['"]?(?:\s*\])?\??\s*:(.*)$/.exec(line);
-    if (!key) return false;
-    const value = key[1].trim();
-    // Объявление типа и передача чужого значения — не производство id.
-    if (/^string\b(?!\s*\()/.test(value)) return false;
-    if (/^[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*\.source_id\b/.test(value)) return false;
-    return true;
-  });
+/**
+ * Полю `source_id` дано значение — по синтаксическому дереву, а не по строкам
+ * текста: ключ объекта (в том числе в кавычках и вычисляемый), сокращённое
+ * свойство (и на отдельной строке), присваивание. Объявление типа, чтение
+ * поля, разбор объекта (`const { source_id } = e`) и передача чужого значения
+ * (`source_id: e.source_id`) — другие узлы дерева, производством не считаются.
+ * Разбор по строкам путал запись с чтением и не видел поле на своей строке
+ * (находка Bugbot на #4139).
+ */
+function assignsSourceId(text: string, fileName = 'file.ts'): boolean {
+  const kind = fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, kind);
+  const named = (name: ts.Node | undefined): boolean => {
+    if (!name) return false;
+    if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text === 'source_id';
+    if (ts.isComputedPropertyName(name)) return ts.isStringLiteralLike(name.expression) && name.expression.text === 'source_id';
+    return false;
+  };
+  const passesThrough = (value: ts.Expression): boolean => {
+    let v = value;
+    while (ts.isParenthesizedExpression(v) || ts.isNonNullExpression(v) || ts.isAsExpression(v)) v = v.expression;
+    return ts.isPropertyAccessExpression(v) && v.name.text === 'source_id';
+  };
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    if (ts.isPropertyAssignment(node) && named(node.name) && !passesThrough(node.initializer)) found = true;
+    else if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'source_id') found = true;
+    else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !passesThrough(node.right)) {
+      const left = node.left;
+      if (ts.isPropertyAccessExpression(left) && left.name.text === 'source_id') found = true;
+      else if (ts.isElementAccessExpression(left) && named(left.argumentExpression)) found = true;
+    }
+    if (!found) ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
 }
 
 /** Файл пишет тревогу в `external_alerts` сам или строит событие для общего `saveEvent`. */
-function writesAlert(text: string): boolean {
-  if (/INSERT INTO external_alerts/.test(text)) return true;
-  return /\b(?:SeismicEvent|saveEvent)\b/.test(text) && assignsSourceId(text);
+function writesAlert(text: string, fileName = 'file.ts'): boolean {
+  if (/INSERT\s+INTO\s+external_alerts/i.test(text)) return true;
+  // Дерево строится только для файлов, где оба слова есть в тексте: это не
+  // сужает находку (без слова `source_id` в тексте нет и узла с таким именем),
+  // а разбор всех файлов lib и app занял бы секунды.
+  if (!/source_id/.test(text) || !/\b(?:SeismicEvent|saveEvent)\b/.test(text)) return false;
+  return assignsSourceId(text, fileName);
 }
 
 function sourceFiles(dir: string): string[] {
@@ -62,7 +91,7 @@ function sourceFiles(dir: string): string[] {
 function producerFiles(root: string): string[] {
   return ['lib', 'app']
     .flatMap((dir) => sourceFiles(join(root, dir)))
-    .filter((file) => writesAlert(readFileSync(file, 'utf-8')))
+    .filter((file) => writesAlert(readFileSync(file, 'utf-8'), file))
     .map((file) => relative(root, file))
     .sort();
 }
@@ -172,13 +201,14 @@ describe('происхождение тревоги узнаётся по фор
      *  - файл сам пишет в таблицу (`INSERT INTO external_alerts`);
      *  - файл строит событие для общего `saveEvent`: в нём названы
      *    `SeismicEvent` или `saveEvent` и полю `source_id` дано значение в
-     *    любой записи — ключом, сокращённым свойством или присваиванием.
+     *    любой записи — ключом, сокращённым свойством или присваиванием
+     *    (по синтаксическому дереву файла, не по строкам).
      * Такой файл обязан стоять в списке с примером id. Новый файл без записи
      * краснеет; запись о файле, который тревог больше не пишет, тоже.
      *
      * Чего перепись НЕ видит, и это названо (ревью безопасности #4139): id,
      * собранный в постороннем модуле и переданный сюда готовым объектом, и
-     * ключ, вычисленный в рантайме. Текст исходника большего не даёт.
+     * ключ, вычисленный в рантайме. Исходник большего не даёт.
      */
     const PRODUCERS: Record<string, string[]> = {
       'app/api/admin/external-alerts/route.ts': ['manual-shiveluch-ash'],
@@ -217,6 +247,10 @@ describe('происхождение тревоги узнаётся по фор
       ['значение на следующей строке', `${event}const e = {\n  source_id:\n    makeId(x),\n};`],
       ['сокращённое свойство', `${event}const source_id = makeId(x);\nconst e = { source_id, title };`],
       ['сокращённое свойство последним', `${event}const e = { title, source_id };`],
+      ['сокращённое свойство на своей строке', `${event}const e = {\n  title,\n  source_id,\n  severity,\n};`],
+      ['ключ без пробела после двоеточия', `${event}const e = { source_id:\`feed/\${id}\` };`],
+      ['присваивание по ключу-строке', `${event}e['source_id'] = makeId(x);`],
+      ['внутри Object.assign', `${event}Object.assign(e, { source_id: makeId(x) });`],
       ['присваивание', `${event}e.source_id = makeId(x);`],
       ['значение через String()', `${event}const e = { source_id: String(post.id) };`],
       ['своя запись в таблицу', 'await query(`INSERT INTO external_alerts (external_id) VALUES ($1)`, [id]);'],
@@ -227,6 +261,10 @@ describe('происхождение тревоги узнаётся по фор
       ['необязательное поле типа', `${event}interface E { source_id?: string }`],
       ['передача чужого значения', `${event}const row = { source_id: event.source_id };`],
       ['чтение поля', `${event}await retract(event.source_id);\nif (e.source_id === x) return;`],
+      ['разбор объекта — чтение', `${event}const { source_id } = event;\nlog(source_id);`],
+      ['разбор объекта в параметрах — чтение', `${event}const f = ({ source_id, title }: SeismicEvent) => title + source_id;`],
+      ['присваивание чужого значения', `${event}row.source_id = event.source_id;`],
+      ['слово в комментарии и строке', `${event}// source_id: \`feed/x\`\nconst note = 'source_id: x';`],
       ['то же имя поля в другой области (CRM)', 'const e = { source_id: `crm/${id}` };'],
     ];
     for (const [name, text] of no) expect(writesAlert(text), name).toBe(false);
