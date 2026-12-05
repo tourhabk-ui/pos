@@ -71,10 +71,10 @@ describe('чистые разборы строк', () => {
     expect(both.tone).toBe('closed');
   });
 
-  it('главное место записано, но скрыто/объединено — «нет данных» с этой причиной, а не «не записано»', () => {
+  it('главное место записано, но в базе его нет — «нет данных» с этой причиной, а не «не записано»', () => {
     const hidden = buildWarningRow(null, [], [], NOW, true);
     expect(hidden.tone).toBe('nodata');
-    expect(hidden.items[0].text).toContain('скрыто или объединено');
+    expect(hidden.items[0].text).toContain('не найдено в базе');
     expect(hidden.items[0].text).not.toContain('не записано');
     expect(buildWarningRow(null, [], [], NOW).items[0].text).toContain('не записано');
   });

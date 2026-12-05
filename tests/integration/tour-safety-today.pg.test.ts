@@ -190,7 +190,7 @@ withPg('безопасность маршрута сегодня: отбор н�
     const gone = await loadTourSafetyToday({ id: 7, main_place_id: 'tst-no-such-place' });
     const w2 = gone.rows.find((x) => x.key === 'warning')!;
     expect(w2.tone).toBe('nodata');
-    expect(w2.items[0].text).toContain('скрыто или объединено');
+    expect(w2.items[0].text).toContain('не найдено в базе');
   });
 
   it('код KVERT: вулкан самого места и вулкан, привязанный поимённо', async () => {
