@@ -26,7 +26,7 @@ function futureDate(daysAhead: number): string {
 const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
 
-type Answer = Array<{ date: string; free_slots: number }> | 500 | 'network' | 'hang';
+type Answer = Array<{ date: string; available?: boolean; free_slots?: number }> | 500 | 'network' | 'hang';
 
 /** Ответ /api/tours/[id]/slots по номеру тура; висящий — ждёт отмены. */
 function slotsAnswer(byTour: Record<number, Answer>) {
@@ -106,6 +106,26 @@ describe('календарь: три исхода загрузки дат', () =
     slotsAnswer({ 7: [], 8: 'network' });
     render(<AvailabilityCalendar offers={[offer(7), offer(8)]} />);
     expect(await screen.findByText(FAILED_TEXT)).toBeInTheDocument();
+  });
+});
+
+describe('календарь не показывает число мест', () => {
+  it('цифр мест и легенды «осталось мало» нет, даже если ответ ещё принёс free_slots', async () => {
+    // 26-е, а не 12-е: «12» в ячейке было бы остатком мест, а не номером дня.
+    const d = new Date();
+    d.setDate(d.getDate() + 40);
+    const iso = `${d.getFullYear()}-07-26`;
+    // Если июль уже прошёл относительно «сегодня+40» — берём июль следующего года.
+    const iso2 = (new Date(iso + 'T00:00:00') <= new Date()) ? `${d.getFullYear() + 1}-07-26` : iso;
+    slotsAnswer({ 7: [{ date: iso2, free_slots: 12, available: true }] as never });
+    render(<AvailabilityCalendar offers={[offer(7)]} />);
+    const btn = await screen.findByRole('button', { name: /26 \S+, дата доступна/ });
+    expect(btn).toBeInTheDocument();
+    expect(btn.textContent).toBe('26');
+    expect(screen.queryByText('осталось мало')).toBeNull();
+    expect(screen.queryByText('есть места')).toBeNull();
+    expect(screen.getByText('доступна')).toBeInTheDocument();
+    expect(screen.getByText('недоступна')).toBeInTheDocument();
   });
 });
 
