@@ -111,6 +111,22 @@ describe('страница компании: туры рендером', { timeo
     expect(within(hero).getByRole('link', { name: /Оставить заявку/ }).getAttribute('href')).toBe('#lead-form');
   });
 
+  it('снимок главной карточки — с записанной подписью автора; без записи — без подписи; название не дублируется в alt', async () => {
+    const t = tour('1', { photos: ['/images/kurile.jpg'] });
+    dbQuery.mockImplementation((sql: string) => Promise.resolve({
+      rows: /FROM operator_tours/.test(String(sql)) ? [t] : [{ ...PROFILE, gallery_credits: { '/images/kurile.jpg': 'Гид Тестовый' } }],
+    }));
+    const { default: OperatorProfilePage } = await import('@/app/operators/[slug]/page');
+    const { container } = render(await OperatorProfilePage({ params: Promise.resolve({ slug: 'gid-test' }) }));
+    const section = screen.getByRole('heading', { level: 2, name: 'Туры' }).closest('section') as HTMLElement;
+    expect(section.textContent).toContain('Фото: Гид Тестовый');
+    expect(section.querySelector('img')?.getAttribute('alt')).toBe('');
+    container.remove();
+    await renderPage([t]);
+    const again = screen.getByRole('heading', { level: 2, name: 'Туры' }).closest('section') as HTMLElement;
+    expect(again.textContent).not.toMatch(/Фото:/);
+  });
+
   it('туров нет — блока «Туры» нет', async () => {
     await renderPage([]);
     expect(screen.queryByRole('heading', { level: 2, name: 'Туры' })).toBeNull();
@@ -118,7 +134,8 @@ describe('страница компании: туры рендером', { timeo
 });
 
 describe('нижняя панель заявки', () => {
-  type Cb = (entries: Array<{ target: Element; isIntersecting: boolean }>) => void;
+  type Entry = { target: Element; isIntersecting: boolean; boundingClientRect?: { bottom: number }; rootBounds?: { top: number } | null };
+  type Cb = (entries: Entry[]) => void;
   let fire: Cb = () => {};
   const OriginalIO = globalThis.IntersectionObserver;
   beforeEach(() => {
@@ -138,23 +155,46 @@ describe('нижняя панель заявки', () => {
       <div>
         <a id="hero-btn" href="#form">Оставить заявку</a>
         <section id="form">форма</section>
+        <footer>подвал</footer>
         <LeadStickyBar heroButtonId="hero-btn" formId="form" note="Заявка — не бронь · оплата напрямую гиду" />
       </div>,
     );
   }
 
-  it('кнопка первого экрана видна — панели нет; ушла — панель со сплошным фоном и оговоркой; видна форма — снова нет', () => {
+  // Кнопка ушла вверх: не на экране и её низ выше верха экрана.
+  const passedUp = (target: Element): Entry => ({ target, isIntersecting: false, boundingClientRect: { bottom: -10 }, rootBounds: { top: 0 } });
+
+  it('кнопка первого экрана видна — панели нет; пролистана вверх — панель со сплошным фоном и оговоркой; видна форма — снова нет', () => {
     setup();
     expect(screen.queryByRole('region', { name: 'Заявка' })).toBeNull();
     const hero = document.getElementById('hero-btn')!;
     const form = document.getElementById('form')!;
-    act(() => fire([{ target: hero, isIntersecting: false }]));
+    act(() => fire([passedUp(hero)]));
     const bar = screen.getByRole('region', { name: 'Заявка' });
     expect(bar.textContent).toContain('Заявка — не бронь · оплата напрямую гиду');
     expect(within(bar).getByRole('link', { name: /Оставить заявку/ }).getAttribute('href')).toBe('#form');
     expect(bar.className).toContain('bg-[var(--bg-card)]');
     expect(bar.className).not.toMatch(/backdrop|blur|\/\d0\b/);
+    // Полоса жестов iPhone учтена.
+    expect(bar.getAttribute('style')).toContain('safe-area-inset-bottom');
     act(() => fire([{ target: form, isIntersecting: true }]));
+    expect(screen.queryByRole('region', { name: 'Заявка' })).toBeNull();
+  });
+
+  // Свежий взгляд на #4182: на телефоне первый экран выше 844 px, и кнопка при
+  // открытии страницы ниже края экрана — это не «пролистали мимо».
+  it('кнопка ниже края экрана (ещё не пролистана) — панели нет', () => {
+    setup();
+    const hero = document.getElementById('hero-btn')!;
+    act(() => fire([{ target: hero, isIntersecting: false, boundingClientRect: { bottom: 920 }, rootBounds: { top: 0 } }]));
+    expect(screen.queryByRole('region', { name: 'Заявка' })).toBeNull();
+  });
+
+  it('на экране подвал сайта (там ссылка SOS и реквизиты) — панели нет', () => {
+    setup();
+    act(() => fire([passedUp(document.getElementById('hero-btn')!)]));
+    expect(screen.getByRole('region', { name: 'Заявка' })).toBeTruthy();
+    act(() => fire([{ target: document.querySelector('footer')!, isIntersecting: true }]));
     expect(screen.queryByRole('region', { name: 'Заявка' })).toBeNull();
   });
 

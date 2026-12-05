@@ -155,18 +155,22 @@ function tourWhen(t: OperatorPageTourRow): string | null {
   return [season, tourDurationText(t)].filter(Boolean).join(' · ') || null;
 }
 
-/** Главная карточка тура: снимок, название, срок, короткое описание без размера группы, цена. */
-function MainTourCard({ tour: t }: { tour: OperatorPageTourRow }) {
+/** Главная карточка тура: снимок с подписью автора, название, срок, короткое описание без размера группы, цена. */
+function MainTourCard({ tour: t, credits }: { tour: OperatorPageTourRow; credits: unknown }) {
   const img = tourImage(t);
+  // Подпись — только записанная (partners.gallery_credits); нет записи — нет подписи.
+  const credit = img ? tourPhotoCaptions([img], credits)[0] : null;
   const when = tourWhen(t);
   const blurb = dropPeopleCount((t.short_description ?? '').trim()).text;
   return (
     <Link href={tourPath(t)} className="group block bg-[var(--bg-hover)] rounded-lg overflow-hidden hover:ring-1 hover:ring-[var(--accent)] transition-all duration-200">
       {img && (
         <div className="relative h-48 sm:h-64">
-          <Image src={img} alt={t.title} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 1024px) 100vw, 1100px" />
+          {/* alt пустой: название тура — текст этой же ссылки, диктор не читает его дважды. */}
+          <Image src={img} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 1024px) 100vw, 1100px" />
         </div>
       )}
+      {credit && <p className="text-xs text-[var(--text-muted)] px-4 pt-2">{credit}</p>}
       <div className="p-4 space-y-1.5">
         <p className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] text-balance">{t.title}</p>
         {when && <p className="text-xs text-[var(--text-muted)]">{when}</p>}
@@ -188,11 +192,13 @@ function TourRow({ tour: t }: { tour: OperatorPageTourRow }) {
           ? <Image src={img} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="64px" />
           : <MapPin className="w-5 h-5 m-auto mt-5 text-[var(--text-muted)]" aria-hidden />}
       </div>
+      {/* Цена — в столбце текста, под названием: справа от него на 390 px она
+          оставляла названию меньше 100 px. */}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] line-clamp-2">{t.title}</p>
         {when && <p className="text-xs text-[var(--text-muted)]">{when}</p>}
+        <p className="text-sm font-medium text-[var(--accent)]">{tourPriceText(t)}</p>
       </div>
-      <p className="text-sm font-medium text-[var(--accent)] shrink-0 text-right">{tourPriceText(t)}</p>
     </Link>
   );
 }
@@ -413,11 +419,11 @@ export default async function OperatorProfilePage(
           {tourGroups.main && (
             <section className="ds-card p-5">
               <h2 className="ds-h2 mb-4">Туры</h2>
-              <MainTourCard tour={tourGroups.main} />
+              <MainTourCard tour={tourGroups.main} credits={profile.gallery_credits} />
               {([['Однодневные', tourGroups.oneDay], ['Несколько дней', tourGroups.multiDay], ['Длительность уточняется', tourGroups.unknown]] as const).map(([label, list]) => (
                 list.length > 0 && (
                   <div key={label} className="mt-6">
-                    <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2">{label}</h3>
+                    <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2 text-balance">{label}</h3>
                     <ul className="divide-y divide-[var(--border)]">
                       {list.map((t) => <li key={t.id}><TourRow tour={t} /></li>)}
                     </ul>
