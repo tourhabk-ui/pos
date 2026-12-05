@@ -40,7 +40,7 @@ import { groupPriceNote, groupSizeNote, priceForAgent, priceForAgentOrSay, price
 import { groupClaimConflictLine, groupClaimConflicts } from '@/lib/tours/description-conflicts';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { calendarRangeOf, tourSeasonWords } from '@/lib/tours/season-words';
-import { tourCancellation, SAFETY_NOTES_CANCELLATION_HEAD, CANCELLATION_REST_WITH_OPERATOR } from '@/lib/tours/cancellation-words';
+import { tourCancellation, CANCELLATION_ASK_OPERATOR } from '@/lib/tours/cancellation-words';
 import { calendarDatesWhereSql } from '@/lib/tours/open-dates';
 import { callAIWaterfallDetailed, callToolsWaterfall, CACHE_BREAK_MARKER, isWaterfallErrorResponse } from '@/lib/ai/providers';
 import { getZoneWeatherForText } from '@/lib/services/safety/zone-weather';
@@ -1948,17 +1948,12 @@ export async function getTourDetails(query: string, opts: { context?: string } =
     if (t.included?.length) parts.push(`Входит в стоимость:\n- ${t.included.join('\n- ')}`);
     if (t.not_included?.length) parts.push(`Не входит:\n- ${t.not_included.join('\n- ')}`);
     if (t.what_to_bring?.length) parts.push(`Взять с собой:\n- ${t.what_to_bring.join('\n- ')}`);
-    // Третье состояние (§4.0): «не записано» — не «без условий». Модель обязана
-    // сказать, что условий у неё нет, а не сочинить «обычно возвращают».
-    // Текста условий нет, а в правилах безопасности оператор пишет о возврате
-    // денег — это и есть ответ, словами оператора (#3487): «НЕ ЗАПИСАНЫ» рядом
-    // с той же фразой в правилах спорило бы с карточкой и формой заявки.
+    // Текст условий — как есть, без пересказа. Поля нет — та же фраза, что
+    // в форме («уточнит оператор»). Сроков и процентов модель не называет.
     const cancel = tourCancellation(t);
     parts.push(cancel.kind === 'policy'
       ? `Условия отмены и возврата (бери ТОЛЬКО отсюда, не выдумывай):\n${cancel.lines.join('\n')}`
-      : cancel.kind === 'safety_notes'
-        ? `Условия отмены и возврата: ${SAFETY_NOTES_CANCELLATION_HEAD} (бери ТОЛЬКО отсюда):\n- ${cancel.lines.join('\n- ')}\n${CANCELLATION_REST_WITH_OPERATOR} Не называй сроков и процентов сверх этих слов.`
-        : 'Условия отмены и возврата у этого тура НЕ ЗАПИСАНЫ. Не называй сроков и процентов — скажи, что условия уточняются у оператора.');
+      : `Условия отмены и возврата: ${CANCELLATION_ASK_OPERATOR}. Не называй сроков и процентов.`);
     // Акция оператора (слово владельца 17.11 «покажи») — тем же запросом и
     // теми же словами, что блок на карточке тура (lib/tours/tour-promotion).
     const promo = promotionsForAgent(await loadActiveTourPromotions(t.id));

@@ -17,8 +17,8 @@
  * groupTotalLabel (тот же расчёт, что get_tour_availability с people),
  * длительность — plateDuration, сложность — difficultyLabel, сезон —
  * requestWindow/windowLabel, даты — offerDatesPhrase, программа — programSteps,
- * подвоз — pickupForCard, продавец — sellerRequisitesLine, условия отмены
- * числами — cancellationTermsLine (только когда записаны оба числа).
+ * подвоз — pickupForCard, продавец — sellerRequisitesLine, условия отмены —
+ * текст cancellation_policy как есть (без пересказа числами).
  *
  * Сторож: tests/unit/compare-tours.test.ts (граничные данные и мутации),
  * сцена на настоящей базе — tests/integration/public-tour-gate.pg.test.ts.
@@ -35,7 +35,7 @@ import { offerDatesPhrase } from '@/lib/tours/offer-order';
 import { programSteps } from '@/lib/tours/describe';
 import { pickupForCard } from '@/lib/tours/pickup';
 import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
-import { cancellationTermsLine, refundTermsRecorded } from '@/lib/payments/tour-refund';
+import { cancellationPolicyAsWritten, CANCELLATION_ASK_OPERATOR } from '@/lib/tours/cancellation-words';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import { tourPath } from '@/lib/tours/tour-url';
 import { plural } from '@/lib/home/data-freshness';
@@ -238,27 +238,20 @@ function listCell(items: readonly string[] | null, gap: string): Cell {
 }
 
 /**
- * Условия отмены: текст тура дословно и числа, только если записаны оба.
- * Ветку cancellationTermsLine «не записал — вернём всю сумму» здесь не зовём:
- * это обещание платёжного пути, а оплату платформа не принимает
- * (PLATFORM_ACCEPTS_PAYMENTS) — туристу Ведар ничего не возвращает.
+ * Условия отмены: только текст оператора как есть. Числами строку
+ * («позже возвращается N%») не собираем — это пересказ, и у пары
+ * «удерживается 50%» / «возвращается 50%» он выглядит как противоположность.
  */
 function cancellationCell(f: CompareTourFacts): Cell {
-  const policy = f.cancellation_policy?.trim() ?? '';
-  const terms = { freeDays: f.cancellation_free_days, lateRefundPercent: f.cancellation_late_refund_percent };
-  const numbers = refundTermsRecorded(terms);
-  const partly = !numbers && (f.cancellation_free_days !== null || f.cancellation_late_refund_percent !== null);
-  if (!policy && !numbers) {
+  const policy = cancellationPolicyAsWritten(f.cancellation_policy);
+  if (!policy) {
     return {
-      text: `условия отмены не записаны — ${NOT_RECORDED_ASK}; не называй сроков и процентов${partly ? ' (числами записаны не полностью — не досчитывай)' : ''}`,
+      text: CANCELLATION_ASK_OPERATOR + '; не называй сроков и процентов',
       key: null,
       gap: 'условия не записаны',
     };
   }
-  const parts = [policy ? `текст тура: «${policy}»` : 'текста условий нет'];
-  if (numbers) parts.push(`числами: ${cancellationTermsLine(terms, null)}`);
-  else if (partly) parts.push('числами записаны не полностью — не досчитывай');
-  return { text: parts.join('; '), key: `${policy}|${numbers ? `${terms.freeDays}|${terms.lateRefundPercent}` : ''}` };
+  return { text: policy, key: policy };
 }
 
 function pickupCell(f: CompareTourFacts): Cell {
