@@ -61,9 +61,6 @@ const KNOWN_WITHOUT_EVENT: Readonly<Record<string, Known>> = {
   'app/api/cron/sql-shape-check/route.ts': {
     reason: 'только PREPARE: вывод типов на разборе, ни одна строка не меняется',
   },
-  'lib/services/tours/booking.service.ts': {
-    reason: 'мёртвая дверь: bookingService не зовёт никто (держит crm-source-hooks)',
-  },
   'lib/stay/booking-status-sql.ts': {
     reason: 'SQL-константа смены статуса брони жилья; выполняет роут владельца',
     executor: 'app/api/stay/bookings/[id]/route.ts',

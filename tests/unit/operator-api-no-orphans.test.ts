@@ -72,7 +72,7 @@ const KNOWN_UNCONSUMED: Record<string, string> = {
   'app/api/operator/bookings/route.ts':
     'работает (200), экрана нет: кабинет ходит в /api/hub/operator/bookings — долг переписи 11.09',
   'app/api/operator/bookings/[id]/route.ts':
-    'работает, парный к списку выше — долг переписи 11.09',
+    'работает, парный к списку выше — долг переписи 11.09; вызовы считаются в retired_route_hits (пункт 0.2 плана броней), 14 дней без вызовов — 410 и удаление',
   'app/api/operator/calendar/block/route.ts':
     'POST-only блокировка даты (405 на GET), экрана нет — долг переписи 11.09',
   'app/api/operator/stats/route.ts':

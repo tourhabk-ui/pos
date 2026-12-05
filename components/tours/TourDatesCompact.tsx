@@ -13,8 +13,8 @@ import './tour-dates-compact.css';
  * чипов-ссылок `?date=…#booking` с rel=nofollow (без JS работают как ссылки на
  * динамический двойник с предзаполненной формой), нативный <details> «Весь
  * календарь». Сетка грузится через next/dynamic и запрашивает /slots только
- * после первого открытия. С JS клик по чипу кладёт дату в общее состояние и
- * прокручивает к форме. Чисел мест здесь нет.
+ * после первого открытия. С JS клик по чипу или дню календаря кладёт дату в
+ * общее состояние и больше ничего не делает: страница не прокручивается. Чисел мест здесь нет.
  */
 const TourDatesFull = dynamic(() => import('@/components/tours/TourDatesFull'), {
   ssr: false,
@@ -45,14 +45,13 @@ export default function TourDatesCompact({
   const suf = variant === 'm' ? '' : '-d';
   const first = data.dates[0];
 
-  const toBooking = () => {
-    const el = document.getElementById('booking');
-    if (el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30);
-  };
+  // Выбор даты страницу не двигает (аудит бронирования 05.12): раньше клик
+  // прокручивал к форме, которая на телефоне стоит за отзывами и вопросами, и
+  // выбранный день пропадал с экрана. Календарь остаётся открытым, выбранный
+  // день подсвечен в нём; куда идти дальше, говорит нижняя панель
+  // «Оставить заявку на …».
   const choose = (date: string) => {
     shared?.pick(date);
-    if (detailsRef.current) detailsRef.current.open = false;
-    toBooking();
   };
 
   // «Изменить» — у карточки выбранной даты и у строки даты в форме: открывает

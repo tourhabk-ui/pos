@@ -321,8 +321,12 @@ export async function readTourDays(
   const exclude = opts.excludeBookingId ?? null;
   const params: Array<number | string> = [tourId, startDate, endDate];
   if (exclude != null) params.push(exclude);
+  // День — строкой 'YYYY-MM-DD', как и объявлено в TourDay: драйвер отдаёт
+  // тип date объектом Date, и отказ многодневного тура читался «Нет свободных
+  // мест на Tue Aug 03 2032 00:00:00 GMT+0000…» (найдено тестом гонки, пункт
+  // 0.5 плана броней).
   const days = await exec.query<TourDay>(
-    `SELECT d.day::date AS date,
+    `SELECT to_char(d.day, 'YYYY-MM-DD') AS date,
             (COALESCE(occ.occupied, 0) + COALESCE(hold.held, 0)) AS occupied,
             ta.available_slots,
             ta.is_cancelled,
