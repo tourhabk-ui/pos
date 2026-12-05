@@ -232,27 +232,129 @@
 @supports not selector(:has(*)) {
   .flights-board .panel { display: block; }
 }
+/* Компактный блок погоды (Эскиз, 05.12). order: 2 уже задан выше — блок под вкладками. */
 .flights-board .wx {
-  background: var(--fb-card);
-  border: 1px solid var(--fb-line);
+  background: #fff;
+  border: 1px solid #E0E0E0;
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   margin: 0 0 10px;
 }
-.flights-board .wx h2 { font-size: 16px; line-height: 1.3; margin: 0; color: var(--fb-ink); font-family: inherit; font-weight: 700; }
-.flights-board .wx-when { font-size: 13px; color: var(--fb-muted); }
-.flights-board .wx-list {
+.flights-board .wx-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.flights-board .wx h2 {
+  font-size: 16px;
+  line-height: 1.25;
+  margin: 0;
+  color: #1A1A1A;
+  font-family: inherit;
+  font-weight: 700;
+}
+.flights-board .wx-when {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #3D3D3D;
+}
+.flights-board .wx-verdict {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid #B26A00;
+  background: #FFF1CC;
+  color: #6B4200;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.flights-board .wx-kpis {
   list-style: none;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px 12px;
-  margin: 8px 0 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px 10px;
+  margin: 6px 0 0;
   padding: 0;
 }
-.flights-board .wx-list li span { display: block; font-size: 12px; color: var(--fb-muted); }
-.flights-board .wx-list li b { font-size: 15px; font-weight: 700; white-space: nowrap; }
-.flights-board .wx-list li.wide { grid-column: 1 / -1; }
-.flights-board .wx-list li.wide b { font-weight: 600; font-size: 14px; }
+.flights-board .wx-kpis li { min-width: 0; }
+.flights-board .wx-kpis b {
+  display: block;
+  font-size: 20px;
+  line-height: 1.15;
+  font-weight: 800;
+  color: #1A1A1A;
+}
+.flights-board .wx-kpis span {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: #3D3D3D;
+}
+.flights-board .wx-sky {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #1A1A1A;
+}
+.flights-board .wx-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.flights-board .wx-src {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #3D3D3D;
+  min-width: 0;
+}
+.flights-board .wx details {
+  font-size: 13px;
+  color: #3D3D3D;
+  margin: 0;
+  flex: none;
+}
+.flights-board .wx details summary {
+  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 0;
+  padding: 2px 0;
+  color: #003580;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.flights-board .wx details summary::after {
+  content: "";
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: 50%;
+  height: 44px;
+  margin-top: -22px;
+}
+.flights-board .wx details summary:focus-visible {
+  outline: 2px solid #003580;
+  outline-offset: 2px;
+}
+.flights-board .wx details code {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #1A1A1A;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.flights-board .wx details p { margin-top: 6px; }
 .flights-board .wx-old {
   margin: 8px 0 0;
   padding: 8px 10px;
@@ -487,33 +589,27 @@
   .flights-board .board-tabs a span { align-items: flex-start; }
   .flights-board .board-tabs a svg { width: 26px; height: 26px; }
   .flights-board .board-tabs a small { font-size: 14px; }
-  .flights-board .wx { padding: 12px 18px; margin-bottom: 12px; position: relative; }
-  .flights-board .wx-main { display: flex; align-items: center; gap: 24px; }
-  .flights-board .wx h2 { font-size: 15px; line-height: 1.25; }
-  .flights-board .wx-h { flex: 0 0 200px; }
-  .flights-board .wx-list {
-    display: flex;
-    flex: 1;
-    gap: 22px;
-    margin: 0;
+  .flights-board .wx {
+    padding: 10px 18px;
+    margin-bottom: 12px;
+  }
+  .flights-board .wx-grid {
+    display: grid;
+    grid-template-columns: 168px minmax(280px, 1.15fr) minmax(0, 1fr);
+    column-gap: 20px;
+    align-items: center;
+  }
+  .flights-board .wx-top {
+    flex-direction: column;
     align-items: flex-start;
-    padding-right: 110px;
+    gap: 2px;
   }
-  .flights-board .wx-list li.wide { grid-column: auto; flex: 1.4; }
-  .flights-board .wx-list li.wide b { font-size: 14px; font-weight: 700; }
-  .flights-board .wx details { position: absolute; right: 18px; top: 14px; margin: 0; }
-  .flights-board .wx details[open] p,
-  .flights-board .wx details[open] code { position: relative; z-index: 3; }
-  .flights-board .wx details[open] {
-    background: #fff;
-    border: 1px solid var(--fb-line);
-    border-radius: 8px;
-    padding: 0 10px 10px;
-    width: 520px;
-    right: 12px;
-    top: 8px;
-    z-index: 3;
-  }
+  .flights-board .wx h2 { font-size: 15px; }
+  .flights-board .wx-kpis { margin: 0; }
+  .flights-board .wx-sky { margin: 0; }
+  .flights-board .wx-foot { margin-top: 2px; gap: 12px; }
+  .flights-board .wx-foot details { flex-shrink: 0; }
+  .flights-board .wx details summary { min-height: 44px; padding: 0; }
   .flights-board .search { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .flights-board .search label { margin: 0; }
   .flights-board .q { width: 380px; }
