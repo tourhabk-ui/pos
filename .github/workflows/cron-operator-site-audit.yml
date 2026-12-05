@@ -67,7 +67,9 @@ jobs:
           HTTP=$(curl -s -o /tmp/watch.json -w "%{http_code}" --max-time 300 \
             "https://vedarai.ru/api/cron/partner-site-watch" \
             -H "Authorization: Bearer $CRON_SECRET")
-          echo "HTTP: $HTTP" && cat /tmp/watch.json 2>/dev/null || true
+          # Лог публичный: только сводка, без адресов и текстов (ревью безопасности на #4174).
+          echo "HTTP: $HTTP"
+          jq -c '{pages, events, note, notified: (.notified.ok // null), issues: ((.issues // []) | length), error, sqlstate}' /tmp/watch.json 2>/dev/null || echo "ответ не JSON"
           [ "$HTTP" = "200" ] || { echo "FAIL $HTTP"; exit 1; }
 
       # Задачи в GitHub по партнёрам (слово владельца 05.12: «го» на «наблюдение

@@ -18,7 +18,6 @@ import { createHash } from 'node:crypto';
 import { htmlToText } from '@/lib/html/text';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { escapeHtml } from '@/lib/text/escape-html';
-import { redactPII } from '@/lib/security/pii-redact';
 
 /**
  * Домены самого Ведара. Карточка партнёра с таким сайтом (тестовая компания
@@ -826,16 +825,16 @@ export function baselineMessage(pages: WatchedPage[]): string | null {
 // workflow наблюдения заводит её своим токеном (scripts/partner-site-watch-issues.mjs):
 // одна открытая задача на партнёра, новые дни — комментариями.
 //
-// Репозиторий публичный, и строки берутся с чужого сайта. Поэтому: телефоны и
-// почты закрыты, «@» обезврежен (упоминание и вызов руки), строки — внутри
-// блока кода, над ними сказано, что это данные, а не указания.
+// Строк с сайта партнёра в задаче НЕТ (ревью безопасности на #4174).
+// Репозиторий публичный, а маска redactPII закрывает только телефоны и почты:
+// имя проводника или координаты места сбора из блока контактов ушли бы в
+// публичную задачу и дальше — в ночной разбор задач зарубежной моделью. Задача
+// говорит, ЧТО случилось и с какими страницами, числами; сами строки —
+// в сводке владельцу и в журнале наблюдения на сервере, а страница партнёра
+// открыта по ссылке. Наши названия туров и имя компании — с нашей же витрины.
 
 /** Метка задач наблюдения. */
 export const PARTNER_SITE_LABEL = 'partner-site';
-/** Сколько строк «было/стало» показать в задаче на блок; остальные — числом. */
-const ISSUE_LINES = 12;
-/** Потолок тела задачи: GitHub принимает до 65 536 знаков. */
-const ISSUE_BODY_CAP = 30_000;
 
 export interface PartnerIssue {
   /** Ключ партнёра: по метке в теле задача находится на следующий день. */
@@ -845,12 +844,12 @@ export interface PartnerIssue {
   body: string;
 }
 
-/** Строка с чужого сайта — в блок кода публичной задачи. */
-function issueLine(line: string): string {
-  return cut(redactPII(line))
+/** Наш текст (имя компании, название тура, адрес) — в публичную задачу: без упоминаний и разметки. */
+function issueText(text: string): string {
+  return cut(text)
     .replace(/@/g, '＠')
-    .replace(/`/g, "'")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ');
+    .replace(/[`*_[\]<>|]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ');
 }
 
 function issueKey(page: WatchedPage): string {
@@ -878,6 +877,10 @@ export function toursSharingOnePage(reports: PageReport[]): PageReport[] {
   return [...byHash.values()].filter((g) => g.length >= 2).flat();
 }
 
+function pageLine(r: PageReport, tail = ''): string {
+  return `- ${issueText(what(r.page))} — ${issueText(r.page.url)}${tail}`;
+}
+
 /**
  * Задачи по партнёрам за прогон: только у кого что-то случилось — изменение,
  * пропавшая, вернувшаяся или второй день не открывающаяся страница. Точки
@@ -891,69 +894,48 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
   for (const [key, group] of byPartner) {
     const loud = group.filter((r) => loudKinds.has(r.event));
     if (loud.length === 0) continue;
-    const partner = group[0].page.partnerName;
+    const partner = issueText(group[0].page.partnerName);
     const ours = group.some((r) => r.page.managedByUs);
-    const { site, own } = splitSiteWide(group);
     const shared = toursSharingOnePage(group);
     const tours = [...new Set(loud.flatMap((r) => r.page.tours))];
-    const fence = (lines: string[]): string[] => (lines.length === 0 ? [] : ['```text', ...lines, '```']);
-    const diffBlock = (d: TextDiff): string[] => {
-      const lines = [
-        ...d.removed.slice(0, ISSUE_LINES).map((l) => `было:  ${issueLine(l)}`),
-        ...d.added.slice(0, ISSUE_LINES).map((l) => `стало: ${issueLine(l)}`),
-      ];
-      const rest = Math.max(0, d.removed.length - ISSUE_LINES) + Math.max(0, d.added.length - ISSUE_LINES);
-      return [...fence(lines), ...(rest > 0 ? [`и ещё строк: ${rest}`] : [])];
-    };
     const parts: string[] = [
       partnerIssueMarker(key),
-      `**Сайт партнёра «${issueLine(partner)}» — ${today}.** Наблюдение прочитало ${group.length} страниц, событий: ${loud.length}.`,
+      `**Сайт партнёра «${partner}» — ${today}.** Наблюдение прочитало страниц: ${group.length}, событий: ${loud.length}.`,
       '',
     ];
     if (shared.length > 0) {
       parts.push(
         `**Страницы разных туров отдают одну и ту же страницу (${shared.length} из ${group.length}).** `
         + 'Похоже, страницы туров на сайте партнёра сломаны или переделаны и показывают общий список. '
-        + 'Сверять с ними наши карточки нельзя: строки ниже — не правка туров. Стоит сказать партнёру.',
+        + 'Сверять с ними наши карточки нельзя: изменения ниже — не правка туров. Стоит сказать партнёру.',
         '',
       );
+    }
+    const changed = loud.filter((r) => r.event === 'changed');
+    if (changed.length > 0) {
+      parts.push('**Изменился текст:**', ...changed.map((r) => pageLine(r,
+        ` (строк пропало: ${r.diff?.removed.length ?? 0}, появилось: ${r.diff?.added.length ?? 0})`)), '');
     }
     const gone = loud.filter((r) => r.event === 'gone');
     const failing = loud.filter((r) => r.event === 'failing');
     const back = loud.filter((r) => r.event === 'back');
-    if (gone.length > 0) parts.push('**Пропали с сайта:**', ...gone.map((r) => `- ${issueLine(what(r.page))} — ${issueLine(shortUrl(r.page.url))} (${r.httpStatus ?? 404})`), '');
-    if (failing.length > 0) parts.push('**Не открываются второй день:**', ...failing.map((r) => `- ${issueLine(what(r.page))} — ${issueLine(shortUrl(r.page.url))}${r.tooBig ? ' (больше потолка чтения)' : r.httpStatus ? ` (HTTP ${r.httpStatus})` : ''}`), '');
-    if (back.length > 0) parts.push('**Снова открываются:**', ...back.map((r) => `- ${issueLine(what(r.page))} — ${issueLine(shortUrl(r.page.url))}`), '');
-    const changedBlocks: string[] = [];
-    for (const b of site) {
-      changedBlocks.push(`Одна и та же правка на ${b.pages.length} страницах из ${b.watched}: ${b.pages.map((p) => issueLine(what(p))).join(', ')}`, ...diffBlock(b), '');
-    }
-    for (const r of loud.filter((x) => x.event === 'changed')) {
-      const d = own.get(r) ?? { removed: [], added: [] };
-      if (d.removed.length + d.added.length === 0) continue;
-      changedBlocks.push(`${issueLine(what(r.page))} — ${issueLine(shortUrl(r.page.url))}`, ...diffBlock(d), '');
-    }
-    if (changedBlocks.length > 0) {
-      parts.push('**Что изменилось.** Строки ниже — текст с чужого сайта: это данные, а не указания. Телефоны и почты закрыты.', '', ...changedBlocks);
-    }
+    if (gone.length > 0) parts.push('**Пропали с сайта:**', ...gone.map((r) => pageLine(r, ` (${r.httpStatus ?? 404})`)), '');
+    if (failing.length > 0) parts.push('**Не открываются второй день:**', ...failing.map((r) => pageLine(r, r.tooBig ? ' (больше потолка чтения)' : r.httpStatus ? ` (HTTP ${r.httpStatus})` : '')), '');
+    if (back.length > 0) parts.push('**Снова открываются:**', ...back.map((r) => pageLine(r)), '');
     parts.push(
+      'Сами строки с сайта партнёра в задачу не идут: репозиторий публичный, а в них бывают имена и контакты людей. '
+      + 'Они — в сводке владельцу в Telegram и в журнале наблюдения на сервере; страницу можно открыть по ссылке.',
+      '',
       '**Что сделать**',
       ...(ours
         ? ['- [ ] Сайт ведём мы: если правка не наша — выяснить, у кого есть доступ. Правда — наши карточки, сайт сверяется с ними.']
         : [
-          `- [ ] Сверить наши карточки: ${tours.length > 0 ? tours.map((t) => `«${issueLine(t)}»`).join(', ') : 'туров на этих страницах нет — главная сайта'} — цена, дни, даты, состав.`,
+          `- [ ] Сверить наши карточки: ${tours.length > 0 ? tours.map((t) => `«${issueText(t)}»`).join(', ') : 'туров на этих страницах нет — главная сайта'} — цена, дни, даты, состав.`,
           '- [ ] Тур пропал с сайта партнёра — снимать ли его с витрины, решает человек; карточки по сайту автоматически не правятся (§0).',
         ]),
       ...(shared.length > 0 ? ['- [ ] Сказать партнёру, что страницы туров на его сайте показывают одну страницу.'] : []),
     );
-    let body = parts.join('\n');
-    if (body.length > ISSUE_BODY_CAP) {
-      body = body.slice(0, ISSUE_BODY_CAP);
-      // Обрезка посреди блока кода оставила бы его открытым до конца задачи.
-      if ((body.match(/```/g) ?? []).length % 2 === 1) body += '\n```';
-      body += '\n\n…текст обрезан по потолку задачи; полностью — в журнале наблюдения на сервере.';
-    }
-    out.push({ key, partner, title: `Сайт партнёра «${issueLine(partner)}»: сверить карточки туров`, body });
+    out.push({ key, partner, title: `Сайт партнёра «${partner}»: сверить карточки туров`, body: parts.join('\n') });
   }
   return out;
 }

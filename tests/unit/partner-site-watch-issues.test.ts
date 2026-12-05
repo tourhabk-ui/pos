@@ -80,6 +80,17 @@ describe('workflow зовёт скрипт на ответе наблюдени�
     expect(issues?.env?.GH_TOKEN).toBe('${{ github.token }}');
   });
 
+  it('публичный лог — только сводка: ответ целиком в лог не печатается', () => {
+    expect(watch?.run).not.toMatch(/cat \/tmp\/watch\.json/);
+    expect(watch?.run).toMatch(/jq -c '\{pages, events/);
+  });
+
+  it('ночной разбор задач зарубежной моделью задачи наблюдения не берёт', () => {
+    const triage = readFileSync('.github/workflows/issue-triage.yml', 'utf8');
+    const list = triage.split('\n').find((l) => l.includes('gh issue list') && l.includes('-label:triaged'));
+    expect(list).toContain(`-label:${PARTNER_SITE_LABEL}`);
+  });
+
   it('право на задачи есть, скрипт попадает на раннер', () => {
     expect(wf.permissions).toMatchObject({ issues: 'write', contents: 'read' });
     const checkout = steps.find((s) => (s.uses ?? '').startsWith('actions/checkout@'));
