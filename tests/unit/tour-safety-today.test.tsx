@@ -178,6 +178,20 @@ const TOUR = {
   operator_id: 'p-1', operator_contacts: null,
 };
 
+describe('ссылки источников', () => {
+  it('только http(s): `javascript:` и прочие схемы остаются подписью без ссылки', () => {
+    const withHref = (href: string): Data => ({
+      rows: [{ key: 'closure', title: 'Закрытие', tone: 'info', items: [{ text: 'x', source: 'Источник Х', href, at: null, atLabel: 'сводка', note: null }] } as unknown as SafetyRow],
+    } as unknown as Data);
+    const bad = renderToStaticMarkup(<TourSafetyToday data={withHref('javascript:alert(1)')} />);
+    expect(bad).toContain('Источник Х');
+    expect(bad).not.toContain('javascript:');
+    expect(bad).not.toContain('<a ');
+    const good = renderToStaticMarkup(<TourSafetyToday data={withHref('https://visitkamchatka.ru/news/x')} />);
+    expect(good).toContain('href="https://visitkamchatka.ru/news/x"');
+  });
+});
+
 describe('место блока на странице', () => {
   it('H2 «Безопасность маршрута сегодня» — первый заголовок после H1', () => {
     const { container } = render(

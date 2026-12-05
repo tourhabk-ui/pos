@@ -33,7 +33,10 @@ const TONE: Record<SafetyTone, { bg: string; border: string }> = {
 };
 
 function Stamp({ item }: { item: SafetyItem }) {
-  const href = item.href ? publicExternalHref(item.href) : undefined;
+  // Ссылка — только http(s): `publicExternalHref` схему не проверяет, а здесь
+  // это новый сток href (ссылки источников пишет админ и зашитые ленты).
+  const safe = item.href && /^https?:\/\//i.test(item.href.trim()) ? item.href.trim() : undefined;
+  const href = safe ? publicExternalHref(safe) : undefined;
   return (
     <p className="mt-1 text-xs leading-snug text-[var(--text-secondary)]" data-safety-source>
       Источник:{' '}
