@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound, permanentRedirect } from 'next/navigation';
-import { ChevronRight, MapPin, ShieldCheck, BadgeCheck, Fish, Home, Calendar, Users, Star, Shield, Phone, Send } from 'lucide-react';
+import { ChevronRight, MapPin, BadgeCheck, Fish, Home, Calendar, Users, Star, Shield, Phone, Send } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { OperatorRating } from '@/components/operator/OperatorRating';
 import { query } from '@/lib/database';
@@ -28,6 +28,9 @@ import { OperatorLeadForm } from '@/components/operators/OperatorLeadForm';
 import { carrierPagePath } from '@/lib/transfers/charter-format';
 import { rentalPagePath } from '@/lib/rental/rental-format';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
+import { platformAcceptsPayments } from '@/lib/payments/accepting';
+import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
+import { landingHeroTiles, landingHeroLine, landingWho } from '@/lib/operators/landing-hero';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,7 +73,7 @@ async function getOperatorProfile(slug: string): Promise<OperatorProfileRow | nu
 
   const result = await query<OperatorProfileRow>(
     `SELECT id, slug, name, category, description, short_description,
-            hero_image, logo_image, gallery, services, features, faq, season_info,
+            hero_image, logo_image, gallery, gallery_credits, services, features, faq, season_info,
             reviews_data, contacts, location, legal_info, contact,
             rating::text, review_count::text, is_verified,
             registry_status, registry_number,
@@ -203,6 +206,10 @@ export default async function OperatorProfilePage(
 
   const heroImage = profile.hero_image ?? gallery[0] ?? null;
   const tours = await getOperatorTours(profile.id);
+  const heroCredit = heroImage ? tourPhotoCaptions([heroImage], profile.gallery_credits)[0] : null;
+  const heroTiles = landingHeroTiles(tours);
+  const { line: heroLine, about: aboutText } = landingHeroLine(profile.short_description, profile.description);
+  const who = landingWho(profile.category);
 
   // Организация оператора — тот же @id, на который ссылаются provider и
   // seller в разметке его туров (lib/seo/tour-structured-data, аудит 01.10).
@@ -237,23 +244,38 @@ export default async function OperatorProfilePage(
             <span>{profile.name}</span>
           </div>
 
-          {/* Hero */}
+          {/* Первый экран (задание Фло 05.12, шаблон лендинга компании): снимок
+              с подписью автора, имя, категория, одна строка о том, что водит,
+              три плитки из туров, одна кнопка заявки и оговорка «не бронь».
+              Длинное описание — ниже. Значка «Проверенный оператор» нет: его
+              ставили всем проверенным, а что проверено, страница не раскрывала
+              (то же правило, что сняло «Проверен платформой» с карточки тура,
+              #4132). Отметка реестра остаётся — она называет реестр и номер. */}
           <section className="ds-card p-6">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div>
+              <div className="lg:order-2">
+                <figure>
+                  <div className="relative w-full h-64 sm:h-80 rounded-lg overflow-hidden bg-[var(--bg-hover)] border border-[var(--border)]">
+                    {heroImage ? (
+                      <Image src={heroImage} alt={profile.name} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(heroImage) }} sizes="(max-width: 1024px) 100vw, 50vw" priority />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)]">
+                        <MapPin className="w-10 h-10" />
+                      </div>
+                    )}
+                  </div>
+                  {heroCredit && <figcaption className="text-xs text-[var(--text-muted)] mt-1.5">{heroCredit}</figcaption>}
+                </figure>
+              </div>
+              <div className="lg:order-1">
                 {profile.logo_image && (
                   <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden mb-3 bg-black border border-[var(--border)]">
                     <Image src={profile.logo_image} alt={`Логотип ${profile.name}`} fill className="object-contain" sizes="80px" />
                   </div>
                 )}
-                <h1 className="font-playfair text-3xl sm:text-4xl font-bold mb-3">{profile.name}</h1>
+                <h1 className="ds-h1 mb-3">{profile.name}</h1>
                 <div className="flex flex-wrap items-center gap-3 mb-4">
                   {profile.category && <span className="ds-badge">{CATEGORY_LABEL[profile.category] ?? profile.category}</span>}
-                  {profile.is_verified && (
-                    <span className="inline-flex items-center gap-1 text-sm text-[var(--success)]">
-                      <ShieldCheck className="w-4 h-4" /> Проверенный оператор
-                    </span>
-                  )}
                   {profile.registry_status === 'verified' && (
                     <span
                       className="inline-flex items-center gap-1 text-sm text-[var(--ocean)]"
@@ -267,33 +289,41 @@ export default async function OperatorProfilePage(
                     </span>
                   )}
                 </div>
-                <div className="mb-5">
+                {heroLine && (
+                  <p className="text-[var(--text-secondary)] mb-4">{heroLine}</p>
+                )}
+                {heroTiles.length > 0 && (
+                  <dl className="grid grid-cols-3 gap-2 mb-4">
+                    {heroTiles.map((tile) => (
+                      <div key={tile.caption} className="bg-[var(--bg-hover)] rounded-lg p-3">
+                        <dt className="text-xs text-[var(--text-muted)]">{tile.caption}</dt>
+                        <dd className="text-sm font-semibold text-[var(--text-primary)] mt-0.5">{tile.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <div className="mb-4">
                   <OperatorRating rating={rating} reviewCount={reviewCount} size="lg" trend={null} />
                 </div>
-                {profile.short_description && (
-                  <p className="text-[var(--text-secondary)] text-base mb-3">{profile.short_description}</p>
-                )}
-                {profile.description && (
-                  <p className="text-[var(--text-secondary)] leading-relaxed">{profile.description}</p>
-                )}
                 {/* Заявка-разговор, не бронь: бронь живёт на карточке тура (владелец 02.10). */}
-                <a href="#lead-form" className="ds-btn ds-btn-primary inline-flex items-center gap-2 mt-5">
-                  <Send className="w-4 h-4" /> Написать оператору
+                <a href="#lead-form" className="ds-btn ds-btn-primary inline-flex items-center gap-2" style={{ minHeight: 48 }}>
+                  <Send className="w-4 h-4" /> Оставить заявку
                 </a>
-              </div>
-              <div>
-                <div className="relative w-full h-64 sm:h-80 rounded-lg overflow-hidden bg-[var(--bg-hover)] border border-[var(--border)]">
-                  {heroImage ? (
-                    <Image src={heroImage} alt={profile.name} fill className="object-cover" style={{ objectPosition: tourPhotoPosition(heroImage) }} sizes="(max-width: 1024px) 100vw, 50vw" priority />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)]">
-                      <MapPin className="w-10 h-10" />
-                    </div>
-                  )}
-                </div>
+                <p className="text-sm text-[var(--text-secondary)] mt-3">
+                  Заявка — не бронь: {who.nom} свяжется и подтвердит дату и цену.
+                  {platformAcceptsPayments() ? '' : ` Оплата — напрямую ${who.dat}.`}
+                </p>
               </div>
             </div>
           </section>
+
+          {/* Длинное описание — под первым экраном, не в герое. */}
+          {aboutText && (
+            <section className="ds-card p-5">
+              <h2 className="ds-h2 mb-3">{who.aboutTitle}</h2>
+              <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">{aboutText}</p>
+            </section>
+          )}
 
           {/* Gallery */}
           {gallery.length > 1 && (

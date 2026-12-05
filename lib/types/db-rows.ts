@@ -1355,6 +1355,8 @@ export interface OperatorProfileRow {
   hero_image: string | null;
   logo_image: string | null;
   gallery: unknown[] | null;
+  /** Адрес снимка → автор (1186): подпись «Фото: …» под снимком первого экрана. */
+  gallery_credits?: unknown;
   services: unknown[] | null;
   features: unknown[] | null;
   faq: unknown[] | null;
