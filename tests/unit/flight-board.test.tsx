@@ -512,3 +512,54 @@ describe('дедуп задержек и код-шеринга, пустой т�
     expect(container.textContent).not.toMatch(/Здесь ничего не нашлось/);
   });
 });
+
+describe('время в строке рейса: ожидаемое — главное (05.12, «да» владельца)', () => {
+  const rowOf = (container: HTMLElement, flight: string) => container.querySelector(`tr[data-flight="${flight}"]`)!;
+
+  it('задержка со сменой даты: ожидаемое время крупно, расписание рядом зачёркнуто', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const r = rowOf(container, 'PTK-107');
+    const cell = r.querySelector('td.c-time')!;
+    expect(cell.classList.contains('shifted')).toBe(true);
+    expect(cell.querySelector('b.tm.exp')!.textContent).toBe('12:55');
+    expect(cell.querySelector('.exp-d')!.textContent).toBe('29.10');
+    expect(cell.querySelector('.was s')!.textContent).toBe('11:30');
+    expect(cell.querySelector('.was')!.textContent).toContain('28.10');
+    // Крупное время не зачёркнуто, зачёркнуто ровно одно — расписание.
+    expect(cell.querySelectorAll('s').length).toBe(1);
+    expect(cell.querySelector('b.tm s')).toBeNull();
+    // Плашка и «позже на …» на месте.
+    expect(r.querySelector('.bd.late')!.textContent).toBe('Задержан');
+    expect(r.querySelector('.sub.amber')!.textContent).toBe('позже на 1 дн 1 ч');
+    // Для чтения с экрана подписано, что есть что.
+    expect(cell.textContent).toMatch(/ожидается\s+12:55/);
+    expect(cell.textContent).toMatch(/по расписанию\s+11:30/);
+  });
+
+  it('рейс вовремя: одно время, без зачёркивания и без второго числа', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const cell = rowOf(container, 'SU-1731').querySelector('td.c-time')!;
+    expect(cell.classList.contains('shifted')).toBe(false);
+    expect(cell.querySelector('s')).toBeNull();
+    expect(cell.querySelector('.was')).toBeNull();
+    expect(cell.querySelector('b.tm')!.textContent).toBe('13:25');
+    expect(cell.querySelector('.d')!.textContent).toBe('29.10');
+  });
+
+  it('отмена: серая плашка со словом, расписание зачёркнуто, нового времени нет', () => {
+    const cancelled: BoardFlight = {
+      direction: 'dep', flight: 'PTK-173', airline: null, city: 'Соболево', cityCode: null,
+      status: 'Отменен', statusKind: 'cancelled',
+      scheduledAt: '2026-10-28T22:00:00.000Z', expectedAt: '2026-10-29T03:00:00.000Z', lateMinutes: 300, note: null,
+    };
+    const board: PkcBoard = { departures: { kind: 'ok', flights: [cancelled] }, arrivals: { kind: 'ok', flights: [] }, fetchedAt: NOW.toISOString() };
+    const { container } = render(<FlightBoardView board={board} />);
+    const r = rowOf(container, 'PTK-173');
+    const cell = r.querySelector('td.c-time')!;
+    expect(cell.classList.contains('shifted')).toBe(false);
+    expect(cell.querySelector('b.tm s')!.textContent).toBe('10:00');
+    expect(cell.querySelector('.exp')).toBeNull();
+    expect(r.querySelector('.bd.can')!.textContent).toBe('Отменен');
+    expect(r.querySelector('.sub.amber')).toBeNull();
+  });
+});
