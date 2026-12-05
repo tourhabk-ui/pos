@@ -393,6 +393,16 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.credit')).toBeTruthy();
   });
 
+  it('на десктопе кнопка «Обновить страницу» на отдельной строке, не справа от «снято»', () => {
+    const css = readFileSync(join(__dirname, '../../components/flights/flights-board.css'), 'utf8');
+    const desk = css.split('Десктоп (≥640)')[1]?.split('@media (max-width: 639px)')[0] ?? '';
+    expect(desk).toMatch(/grid-area: btn/);
+    expect(desk).toMatch(/justify-self:\s*start/);
+    expect(desk).not.toMatch(/"meta btn"/);
+    const mob = css.split('@media (max-width: 639px)')[1] ?? '';
+    expect(mob).toMatch(/\.onphoto \.btn \{[\s\S]*position:\s*absolute/);
+  });
+
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {
     const flight = (n: number, direction: BoardFlight['direction']): BoardFlight => ({
       direction,

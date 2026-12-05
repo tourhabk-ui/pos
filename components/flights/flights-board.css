@@ -688,20 +688,20 @@
   .flights-board .about { padding: 20px 24px; }
 }
 
-/* Десктоп (≥640): обёртка шапки не меняет вид. Кнопка в ряду со временем,
-   короткая подпись автора на фото скрыта — полный .credit внизу на месте. */
+/* Десктоп (≥640): колонка текста 600 px; кнопка «Обновить страницу»
+   на своей строке слева, как до #4134. Короткая подпись на фото скрыта. */
 @media (min-width: 640px) {
   .flights-board .hero-copy {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "kicker kicker"
-      "title title"
-      "lead lead"
-      "meta btn"
-      "cache cache";
-    column-gap: 12px;
-    align-items: center;
+      "kicker"
+      "title"
+      "lead"
+      "meta"
+      "btn"
+      "cache";
+    align-items: start;
   }
   .flights-board .onphoto,
   .flights-board .onphoto-text,
@@ -710,13 +710,12 @@
   .flights-board h1 { grid-area: title; }
   .flights-board .lead { grid-area: lead; }
   .flights-board .snap .meta { grid-area: meta; margin-top: 12px; }
-  .flights-board .onphoto .btn { grid-area: btn; margin-top: 12px; justify-self: end; }
+  /* Как прежний flex-wrap: текст на всю ширину колонки, кнопка строкой ниже. */
+  .flights-board .onphoto .btn { grid-area: btn; margin-top: 8px; justify-self: start; }
   .flights-board .cache { grid-area: cache; }
 }
 @media (min-width: 900px) {
-  .flights-board .hero-copy { column-gap: 16px; }
-  .flights-board .snap .meta,
-  .flights-board .onphoto .btn { margin-top: 18px; }
+  .flights-board .snap .meta { margin-top: 18px; }
 }
 
 /* Компактная шапка только на телефоне (<640). Десктоп не трогаем.
