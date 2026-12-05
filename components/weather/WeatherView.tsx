@@ -813,7 +813,7 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <SceneHeader title={title} />
           <Hero w={selected} today={data.today} />
           <Warnings warnings={data.warnings} scene />
-          {data.ugms ? <UgmsForecast read={data.ugms} today={data.today} scene /> : null}
+          {data.ugms ? <UgmsForecast read={data.ugms} today={data.today} scene placeGroup={place.group} /> : null}
           <PlaceSwitcher current={place.slug} scene />
           <HourlyCard w={selected} />
           <WeekCard w={selected} today={data.today} />
@@ -829,7 +829,7 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
             </p>
           </header>
           <Warnings warnings={data.warnings} />
-          {data.ugms ? <UgmsForecast read={data.ugms} today={data.today} /> : null}
+          {data.ugms ? <UgmsForecast read={data.ugms} today={data.today} placeGroup={place.group} /> : null}
           <PlaceSwitcher current={place.slug} />
           <SelectedFallback w={selected} />
         </>
