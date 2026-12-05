@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { TelegramIcon, MaxIcon, VedarChatIcon } from '@/components/shared/MessengerIcons';
+import { kuzmichMaxHref, kuzmichTelegramHref, type StartContext } from '@/lib/kuzmich/start-context';
 
 /**
  * Кузьмич в мессенджерах — единственные внешние ссылки на бота.
@@ -16,9 +17,13 @@ import { TelegramIcon, MaxIcon, VedarChatIcon } from '@/components/shared/Messen
  * человек, уже писавший боту, открывал пустой чат: ни приветствия, ни меню
  * тем. С ним вебхук (app/api/max/kuzmich) отвечает как на /start. Метка
  * `lead` разборщики ссылок подключения не трогают (lib/max/verified-press).
+ *
+ * Адрес бота и старт собирает один модуль — `lib/kuzmich/start-context`
+ * (05.12): он же строит ссылку с контекстом тура или компании. Константы
+ * ниже — та же ссылка без контекста, со стартом `lead`.
  */
-export const KUZMICH_TELEGRAM_URL = 'https://t.me/kuzmichai_bot?start=lead';
-export const KUZMICH_MAX_URL = 'https://max.ru/id4101147649_bot?start=lead';
+export const KUZMICH_TELEGRAM_URL = kuzmichTelegramHref();
+export const KUZMICH_MAX_URL = kuzmichMaxHref();
 
 /**
  * Единая система действий Кузьмича: один ряд из трёх стеклянных
@@ -26,7 +31,11 @@ export const KUZMICH_MAX_URL = 'https://max.ru/id4101147649_bot?start=lead';
  * убрать совсем»). Порядок: фирменный чат Ведара (VedarChatIcon, увеличен
  * до 32px, в компактной плотности — 30px), Telegram, MAX с официальными
  * знаками (28/26px). Имя каждой цели живёт в aria-label и title, цели —
- * не ниже 48px, адреса — те же константы выше, байт-в-байт.
+ * не ниже 48px. Адреса мессенджеров — константы выше; место, которое знает
+ * тур или компанию, передаёт `startContext`, и обе ссылки несут один и тот же
+ * параметр запуска (`tour_<номер>` или `partner_<slug>`): бот открывается,
+ * уже зная, откуда пришёл человек. Контекст, который в параметр не
+ * укладывается, даёт обычную ссылку со стартом `lead`.
  *
  * Стекло: все три кнопки — одна белая стеклянная семья (слово владельца
  * 20.10: «нашу кнопку тоже белой, инвертируй цвета»): тот же полупрозрачный
@@ -45,11 +54,14 @@ export function KuzmichActions({
   primaryLabel = 'Спросить на сайте',
   tone = 'light',
   compact = false,
+  startContext = null,
 }: {
   primaryHref: string;
   primaryLabel?: string;
   tone?: 'light' | 'dark';
   compact?: boolean;
+  /** Тур или компания, со страницы которых человек идёт в мессенджер. */
+  startContext?: StartContext | null;
 }) {
   const height = compact ? 'min-h-[48px]' : 'min-h-[52px]';
   const glassClass =
@@ -69,7 +81,7 @@ export function KuzmichActions({
       </Link>
       <a
         className={glassClass}
-        href={KUZMICH_TELEGRAM_URL}
+        href={kuzmichTelegramHref(startContext)}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Telegram"
@@ -80,7 +92,7 @@ export function KuzmichActions({
       </a>
       <a
         className={glassClass}
-        href={KUZMICH_MAX_URL}
+        href={kuzmichMaxHref(startContext)}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="MAX"

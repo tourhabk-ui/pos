@@ -5,8 +5,6 @@ import type { RouteClosure } from '@/lib/routes/closures';
 import type { NewsChannelLink } from '@/lib/seo/news-channel';
 import { tourHeadingTail } from '@/lib/seo/h1-templates';
 import { RecordModified } from '@/components/seo/RecordModified';
-import { kuzmichAskHref } from '@/lib/kuzmich/ask-link';
-import { tourAskQuestion } from '@/lib/kuzmich/tour-ask';
 import AskYourAi from '@/components/kuzmich/AskYourAi';
 import { CANONICAL_BASE_URL } from '@/lib/config';
 import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
@@ -43,7 +41,7 @@ import SafetyWarnings from '@/components/safety/SafetyWarnings';
 // карточка шапки не имела и ставила EmergencyAction в герой — кнопка уезжала
 // при прокрутке вместе с фото (аудит П6, #29/#31).
 import { Header } from '@/components/layout/Header';
-import { KuzmichActions } from '@/components/shared/KuzmichActions';
+import { TourKuzmichAsk } from '@/components/tours/TourKuzmichAsk';
 import { Footer } from '@/components/layout/Footer';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import FishSeasonCalendar from '@/components/tours/FishSeasonCalendar';
@@ -1250,15 +1248,9 @@ export default function TourDetailClient({ tour, reviews = [], askSeatsFirst = f
                 Tailwind 3 не собирает, и карточка получала белую рамку
                 preflight вместо цвета (аудит П6, #139). */}
             <div>
-              {/* Обещания про погоду на выбранную дату здесь нет: планировщик, куда ведёт главная кнопка, о туре
-                  и выбранной дате не знает (аудит П6, #63). Цель и подпись главной дороги — прежние,
-                  изменился только вид: единая система KuzmichActions в компактной плотности. */}
-              <p className="text-xs text-[var(--text-secondary)] mb-3">Подходит ли детям, как одеться, что взять — Кузьмич знает Камчатку.</p>
-              <KuzmichActions
-                primaryHref={kuzmichAskHref(tourAskQuestion(tour.title))}
-                primaryLabel="Спросить Кузьмича"
-                compact
-              />
+              {/* Чат на сайте — с вопросом об этом туре, Telegram и MAX — с параметром запуска
+                  `tour_<номер>`: бот открывается, уже зная тур (05.12, components/tours/TourKuzmichAsk). */}
+              <TourKuzmichAsk tourId={tour.id} title={tour.title} />
               {/* Внешние ИИ — второй уровень, вопрос о самой странице (#3468): «стоит ли ехать»
                   ChatGPT понял как «сравни с рынком» и ушёл к другим компаниям. */}
               <AskYourAi
