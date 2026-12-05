@@ -1,6 +1,7 @@
 import React from 'react';
 import { publicExternalHref } from '@/lib/seo/public-external-href';
-import type { SafetyItem, SafetyRow, SafetyTone, TourSafetyToday as TourSafetyTodayData } from '@/lib/tours/tour-safety-today';
+import { safetyFoldSummary, type SafetyItem, type SafetyRow, type SafetyTone, type TourSafetyToday as TourSafetyTodayData } from '@/lib/tours/tour-safety-today';
+import './tour-safety-fold.css';
 
 /**
  * Блок «Безопасность маршрута сегодня» на странице тура (слово владельца
@@ -8,9 +9,13 @@ import type { SafetyItem, SafetyRow, SafetyTone, TourSafetyToday as TourSafetyTo
  *
  * Серверный компонент: данные приходят готовыми из `loadTourSafetyToday`,
  * разметка целиком в серверном HTML — без запросов из браузера и без
- * `display:none` из скрипта. Не сворачивается: погода, вулканы и закрытия
- * на виду. В JSON-LD страницы блок не входит (страница его не передаёт в
- * `buildTourStructuredData`).
+ * `display:none` из скрипта. Свёрнут до двух строк (слово владельца 04.12:
+ * «свернем на 2 строчки с возможностью развернуть кнопкой»): статус парка
+ * словом, что закрыто, время и источник, а также предупреждения о закрытии
+ * и запрете выхода — ВНЕ `<details>`, на виду без клика. Подробные строки
+ * лежат в нативном `<details>` (без `open`, без JS и без своего скрытия);
+ * весь текст при этом есть в серверном HTML. В JSON-LD страницы блок не
+ * входит (страница его не передаёт в `buildTourStructuredData`).
  *
  * У каждой строки — источник и время по Камчатке; нет данных — «нет данных»
  * и что именно не узнали. Красная метка «ЗАКРЫТ» — только у закрытия парка;
@@ -78,24 +83,56 @@ function Row({ row }: { row: SafetyRow }) {
   );
 }
 
+function FoldTime({ at, label }: { at: string | null; label: string }) {
+  return at
+    ? <time dateTime={at}>{kamchatkaFull(at)} (Камчатка)</time>
+    : <span>время: не записано ({label})</span>;
+}
+
 export default function TourSafetyToday({ data }: { data: TourSafetyTodayData }) {
   const anyNoData = data.rows.some((r) => r.tone === 'nodata');
+  const fold = safetyFoldSummary(data);
   return (
-    <section data-testid="tour-safety-today" aria-labelledby="tour-safety-today-h2" id="safety-today" className="scroll-mt-24">
-      <h2
-        id="tour-safety-today-h2"
-        className="mb-3 text-[var(--text-primary)]"
-        style={{ fontFamily: 'var(--font-playfair)', fontWeight: 700, fontSize: 'clamp(20px,2.6vw,26px)', letterSpacing: '-0.02em' }}
-      >
-        Безопасность маршрута сегодня
-      </h2>
-      <ul className="space-y-2.5 list-none p-0 m-0">
-        {data.rows.map((r) => <Row key={r.key} row={r} />)}
-      </ul>
-      <p className="mt-2.5 text-xs leading-snug text-[var(--text-secondary)]">
-        Это обстановка на сегодня, а не прогноз на даты тура: допуск на маршрут в день выезда подтверждает оператор.
-        {anyNoData && ' Если данных нет, это не значит «безопасно»: в беде — кнопка SOS в шапке сайта, 112 — звонком вручную.'}
-      </p>
+    <section
+      data-testid="tour-safety-today"
+      aria-labelledby="tour-safety-today-h2"
+      id="safety-today"
+      data-tone={fold.tone}
+      className="safety-fold scroll-mt-24"
+    >
+      <h2 id="tour-safety-today-h2" className="safety-fold__h2">Безопасность маршрута сегодня</h2>
+      <div className="safety-fold__line1" data-safety-fold-line="status">
+        {fold.badge && (
+          <span className={`safety-badge ${fold.badge === 'Закрыт' ? 'safety-badge--closed' : 'safety-badge--nodata'}`}>{fold.badge}</span>
+        )}
+        <span className="safety-fold__what">{fold.what}</span>
+        {fold.more > 0 && <span className="safety-fold__plus">+{fold.more}</span>}
+      </div>
+      {fold.alerts.length > 0 && (
+        <ul className="safety-fold__alerts" data-safety-fold-alerts>
+          {fold.alerts.map((a, i) => (
+            <li key={i}>
+              {a.text}
+              <span className="safety-fold__alert-src"> · {a.source}{a.at ? `, ${kamchatkaFull(a.at)} (Камчатка)` : ''}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="safety-fold__src" data-safety-fold-line="source"><FoldTime at={fold.at} label={fold.atLabel} /> · {fold.source}</p>
+      <details className="safety-fold__details" data-safety-details>
+        <summary aria-controls="tour-safety-today-full" className="safety-fold__sum">
+          <span className="safety-fold__toggle" data-closed="Подробнее" data-open="Свернуть" />
+        </summary>
+        <div id="tour-safety-today-full" className="safety-fold__full">
+          <ul className="space-y-2.5 list-none p-0 m-0">
+            {data.rows.map((r) => <Row key={r.key} row={r} />)}
+          </ul>
+          <p className="mt-2.5 text-xs leading-snug text-[var(--text-secondary)]">
+            Это обстановка на сегодня, а не прогноз на даты тура: допуск на маршрут в день выезда подтверждает оператор.
+            {anyNoData && ' Если данных нет, это не значит «безопасно»: в беде — кнопка SOS в шапке сайта, 112 — звонком вручную.'}
+          </p>
+        </div>
+      </details>
     </section>
   );
 }
