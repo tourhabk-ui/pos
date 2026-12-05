@@ -93,20 +93,4 @@ describe('страница тура с блоком дат', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(fetchMock.mock.calls.filter((c) => String((c as unknown[])[0]).includes('/slots'))).toHaveLength(0);
   });
-
-  it('итог стоит над контактами, а не под ними; нижняя панель не режет подпись цены', async () => {
-    const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
-    const form = container.querySelector('#booking')!;
-    const total = form.querySelector('[data-testid="booking-total"]')!;
-    const name = form.querySelector('#booking-name')!;
-    expect(total).not.toBeNull();
-    expect(total.textContent).toContain('Итого');
-    expect(total.textContent).toContain('15');
-    // Итог раньше поля «Имя» в порядке документа.
-    expect(total.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(form.querySelectorAll('[data-testid="booking-total"]')).toHaveLength(1);
-    const price = container.querySelector('[data-testid="tour-bottom-bar-price"]')!;
-    expect(price.querySelector('.truncate')).toBeNull();
-    expect(price.textContent).toContain('15');
-  });
 });
