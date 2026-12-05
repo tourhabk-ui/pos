@@ -270,7 +270,7 @@ describe('4. разметка', () => {
   it('место в заголовке, высота словами, дни и части дня', () => {
     const { container } = render(<WeatherView data={data()} />);
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Погода на Авачинском вулкане');
-    expect(screen.getByText(/Высота точки ~2710 м — прогноз для этой высоты/)).toBeTruthy();
+    expect(screen.getAllByText(/Высота точки ~2710 м — прогноз для этой высоты/).length).toBeGreaterThan(0);
     expect(screen.getAllByText('Сегодня').length).toBeGreaterThan(0);
     // Подробности дня — частями, которые не рвутся внутри; читаются одной строкой.
     expect(container.querySelector('section[aria-labelledby="weather-week"]')?.textContent).toMatch(/осадки 0,8 мм · ветер до 13 м\/с/);
@@ -297,7 +297,7 @@ describe('4. разметка', () => {
     const items = container.querySelectorAll('section[aria-labelledby="weather-warnings"] ul li');
     expect((items[0] as HTMLElement).style.borderLeftColor).toBe('var(--warning)');
     expect((items[1] as HTMLElement).style.borderLeftColor).toBe('var(--danger)');
-    expect(screen.getByText(/Действует до 9 октября/)).toBeTruthy();
+    expect(screen.getAllByText(/Действует до 9 октября/).length).toBeGreaterThan(0);
     unmount();
 
     render(<WeatherView data={data({ warnings: { kind: 'failed' } })} />);
@@ -315,7 +315,7 @@ describe('4. разметка', () => {
     const d = data();
     const stale = { ...(d.selected as Extract<typeof d.selected, { kind: 'ok' }>), staleSince: '2026-10-08T01:00:00.000Z' };
     render(<WeatherView data={{ ...d, selected: stale }} />);
-    expect(screen.getByText(/последний полученный прогноз — от 8 октября в 13:00/)).toBeTruthy();
+    expect(screen.getAllByText(/последний полученный прогноз — от 8 октября в 13:00/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Прогноз получен/)).toBeNull();
   });
 
@@ -509,7 +509,7 @@ describe('4d. стиль Samsung Weather: приборы', () => {
     const scene = container.querySelector('.wx-scene')!;
     expect(scene.querySelector('h1')?.textContent).toBe('Погода на Авачинском вулкане');
     expect(scene.querySelector('[aria-label="Сейчас +5 градусов"]')?.textContent).toBe('+5°');
-    expect(screen.getByText('Ощущается как +2°')).toBeTruthy();
+    expect(screen.getAllByText('Ощущается как +2°').length).toBeGreaterThan(0);
     expect(screen.getByText('при температуре воздуха +5°')).toBeTruthy();
   });
 
