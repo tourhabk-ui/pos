@@ -23,6 +23,8 @@ interface Props {
   partnerName: string;
   /** Кому уходит заявка, в дательном: «оператору» (по умолчанию) или «гиду» — как на странице. */
   recipientDat?: string;
+  /** Он же в именительном: «оператор» (по умолчанию) или «гид». */
+  recipientNom?: string;
   /** Откуда заявка: страница оператора на Ведаре (по умолчанию) или сайт партнёра, который отдаёт Ведар. */
   source?: LeadFormSource;
 }
@@ -37,7 +39,7 @@ export const LEAD_FORM_SOURCE = 'operator_page';
 export const PARTNER_SITE_LEAD_SOURCE = 'partner_site';
 export type LeadFormSource = typeof LEAD_FORM_SOURCE | typeof PARTNER_SITE_LEAD_SOURCE;
 
-export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'оператору', source = LEAD_FORM_SOURCE }: Props) {
+export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'оператору', recipientNom = 'оператор', source = LEAD_FORM_SOURCE }: Props) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [comment, setComment] = useState('');
@@ -104,7 +106,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
         <div>
           <p className="font-semibold text-[var(--text-primary)]">Заявка ушла {recipientDat} «{partnerName}»</p>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Она уже в его кабинете на Ведаре. Оператор ответит сам: по телефону или в переписке по ссылке ниже.
+            Она уже в его кабинете на Ведаре. {recipientNom.charAt(0).toUpperCase() + recipientNom.slice(1)} ответит сам: по телефону или в переписке по ссылке ниже.
           </p>
           <div className="mt-3">
             <RequestChatLinks page={outcome.page} maxLink={outcome.maxLink} newTab={newTabLinks} />

@@ -102,6 +102,12 @@ describe('плитки первого экрана — из туров комп�
       ['Вулкан Горелый. 4 дня, группа до 4 человек.', 'Вулкан Горелый.'],
       ['Группы максимум 4. Забор с адреса.', 'Забор с адреса.'],
       ['Вершина 2741 м. Подъём 4–6 часов. Двухдневный тур.', 'Вершина 2741 м. Подъём 4–6 часов. Двухдневный тур.'],
+      // Не размер группы: гостевой дом, туристический маршрут, одноместный номер, длительность.
+      ['Ночь в гостевом доме. Два туристических маршрута. Одноместный номер. Группа от 3 дней.', 'Ночь в гостевом доме. Два туристических маршрута. Одноместный номер. Группа от 3 дней.'],
+      ['Три гостевых дома на выбор. Тропа к трём озёрам.', 'Три гостевых дома на выбор. Тропа к трём озёрам.'],
+      ['Для семейного туриста — лёгкий маршрут. Одного участника гид не берёт? Нет.', 'Для семейного туриста — лёгкий маршрут. Нет.'],
+      ['Принимаем до 6 гостей. Тропа.', 'Тропа.'],
+      ['Трое туристов в лодке. Обед.', 'Обед.'],
     ];
     for (const [input, out] of cases) expect(dropPeopleCount(input).text, input).toBe(out);
     expect(dropPeopleCount('Обед. Группа до 4 человек.').dropped).toEqual(['Группа до 4 человек.']);
@@ -163,7 +169,7 @@ describe('первый экран страницы компании — ренд
     expect(hero.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Форма зовёт его тем же словом, что первый экран.
     expect(screen.getByRole('heading', { level: 2, name: 'Написать гиду' })).toBeTruthy();
-    expect(leadFormProps).toHaveBeenLastCalledWith(expect.objectContaining({ recipientDat: 'гиду', partnerSlug: 'gid-test', partnerName: 'Гид Тестовый' }));
+    expect(leadFormProps).toHaveBeenLastCalledWith(expect.objectContaining({ recipientDat: 'гиду', recipientNom: 'гид', partnerSlug: 'gid-test', partnerName: 'Гид Тестовый' }));
     // Кнопка героя ведёт к секции формы.
     expect(document.getElementById('lead-form')?.contains(screen.getByRole('heading', { level: 2, name: 'Написать гиду' }))).toBe(true);
   });

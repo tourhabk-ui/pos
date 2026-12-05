@@ -466,7 +466,7 @@ export default async function OperatorProfilePage(
             <p className="text-sm text-[var(--text-secondary)] mb-4">
               Заявка попадёт в кабинет «{profile.name}» на Ведаре. Ответит {who.nom} сам — по телефону или в мессенджере.
             </p>
-            <OperatorLeadForm partnerSlug={profile.slug} partnerName={profile.name} recipientDat={who.dat} />
+            <OperatorLeadForm partnerSlug={profile.slug} partnerName={profile.name} recipientDat={who.dat} recipientNom={who.nom} />
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
