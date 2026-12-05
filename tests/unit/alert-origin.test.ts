@@ -22,13 +22,50 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { alertOrigin, SAFETY_FEEDS, UNKNOWN_ORIGIN_TEXT, KVERT_ACC_ID_PREFIX } from '@/lib/safety/alert-origin';
+import { alertOrigin, SAFETY_FEEDS, UNKNOWN_ORIGIN_TEXT, KVERT_ACC_ID_PREFIX, PARK_UNKNOWN_ID_PREFIX } from '@/lib/safety/alert-origin';
 import { buildKvertColorAlert, kvertAlertIdPrefix } from '@/lib/services/safety/kvert-color-alerts';
 import { formatSafetyStatusForAgent, SAFETY_FEEDS_TEXT } from '@/lib/safety/current-status';
 import { NEWS_FEED_PREFIXES, VK_MCHS_PREFIX, MAX_MCHS_PREFIX, MCHS_FEED_PREFIX } from '@/lib/services/safety/seismic-parser';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
+
+/** Полю `source_id` дано значение: ключ (в том числе в кавычках и вычисляемый), сокращённое свойство, присваивание. */
+function assignsSourceId(text: string): boolean {
+  return text.split('\n').some((line) => {
+    if (/[{,]\s*source_id\s*[,}]/.test(line)) return true;
+    if (/\.source_id\s*=(?!=)/.test(line)) return true;
+    const key = /(?:\[\s*)?['"]?\bsource_id['"]?(?:\s*\])?\??\s*:(.*)$/.exec(line);
+    if (!key) return false;
+    const value = key[1].trim();
+    // Объявление типа и передача чужого значения — не производство id.
+    if (/^string\b(?!\s*\()/.test(value)) return false;
+    if (/^[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*\.source_id\b/.test(value)) return false;
+    return true;
+  });
+}
+
+/** Файл пишет тревогу в `external_alerts` сам или строит событие для общего `saveEvent`. */
+function writesAlert(text: string): boolean {
+  if (/INSERT INTO external_alerts/.test(text)) return true;
+  return /\b(?:SeismicEvent|saveEvent)\b/.test(text) && assignsSourceId(text);
+}
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return name === 'node_modules' ? [] : sourceFiles(full);
+    return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [full] : [];
+  });
+}
+
+function producerFiles(root: string): string[] {
+  return ['lib', 'app']
+    .flatMap((dir) => sourceFiles(join(root, dir)))
+    .filter((file) => writesAlert(readFileSync(file, 'utf-8')))
+    .map((file) => relative(root, file))
+    .sort();
+}
 
 /**
  * Формы id — из кода лент, не из головы:
@@ -124,17 +161,28 @@ describe('происхождение тревоги узнаётся по фор
     expect(SAFETY_FEEDS.some((feed) => feed.startsWith('KVERT'))).toBe(true);
   });
 
-  it('у каждого файла, который строит id тревоги, названа форма id — и она узнаётся', () => {
+  it('у каждого файла, который пишет тревогу в базу или строит её id, названа форма id — и она узнаётся', () => {
     /**
      * Перепись производителей. Три раза подряд (турпортал 18.09, VK МЧС
      * 25.09, KVERT 04.12) новый производитель тревог появлялся без правила
-     * происхождения, и узнавали об этом по живому ответу прода. Файл под
-     * lib/services/safety или lib/agents, который пишет поле `source_id`
-     * события своим значением, обязан стоять в этом списке с примером id.
-     * Новый файл без записи краснеет здесь; запись о файле, который id
-     * больше не строит, тоже краснеет — список не копит мёртвое.
+     * происхождения, и узнавали об этом по живому ответу прода.
+     *
+     * Тревога попадает в `external_alerts` двумя путями, и перепись идёт по
+     * обоим — по всему `lib` и `app`, а не по двум каталогам:
+     *  - файл сам пишет в таблицу (`INSERT INTO external_alerts`);
+     *  - файл строит событие для общего `saveEvent`: в нём названы
+     *    `SeismicEvent` или `saveEvent` и полю `source_id` дано значение в
+     *    любой записи — ключом, сокращённым свойством или присваиванием.
+     * Такой файл обязан стоять в списке с примером id. Новый файл без записи
+     * краснеет; запись о файле, который тревог больше не пишет, тоже.
+     *
+     * Чего перепись НЕ видит, и это названо (ревью безопасности #4139): id,
+     * собранный в постороннем модуле и переданный сюда готовым объектом, и
+     * ключ, вычисленный в рантайме. Текст исходника большего не даёт.
      */
     const PRODUCERS: Record<string, string[]> = {
+      'app/api/admin/external-alerts/route.ts': ['manual-shiveluch-ash'],
+      'lib/services/safety/park-reopening.ts': [`${PARK_UNKNOWN_ID_PREFIX}nalychevo`],
       'lib/services/safety/kvert-color-alerts.ts': [`${kvertAlertIdPrefix('sheveluch')}red/2026-12-04`],
       'lib/services/safety/wildfire-firms.ts': ['firms/2026-09-16/56.1,160.2'],
       'lib/services/safety/meteoalert.ts': ['meteoalert/41/wind/1764806400/tabcd'],
@@ -147,25 +195,41 @@ describe('происхождение тревоги узнаётся по фор
         ...NEWS_FEED_PREFIXES.map((prefix) => `${prefix}/2026-12-04/tabcd`),
       ],
     };
-    const builds = (text: string) => text.split('\n').some((line) =>
-      /\bsource_id:\s/.test(line) && !/source_id:\s*(string|[a-z]+\.source_id)\b/i.test(line));
-    const walk = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
-      const full = join(dir, name);
-      if (statSync(full).isDirectory()) return walk(full);
-      return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [full] : [];
-    });
-    const found = ['lib/services/safety', 'lib/agents']
-      .flatMap((dir) => walk(join(ROOT, dir)))
-      .filter((file) => builds(readFileSync(file, 'utf-8')))
-      .map((file) => relative(ROOT, file))
-      .sort();
-    expect(found.length).toBeGreaterThanOrEqual(4);
-    expect(found).toEqual(Object.keys(PRODUCERS).sort());
+    for (const file of producerFiles(ROOT)) {
+      expect(Object.keys(PRODUCERS), `${file}: пишет тревоги, а формы id в переписи нет`).toContain(file);
+    }
+    expect(producerFiles(ROOT)).toEqual(Object.keys(PRODUCERS).sort());
     for (const [file, ids] of Object.entries(PRODUCERS)) {
       for (const id of ids) {
         expect(alertOrigin(id, null), `${file}: форма id «${id}» не узнаётся`).not.toBeNull();
       }
     }
+  });
+
+  it('перепись узнаёт производителя в любой записи поля и не путает его с читателем', () => {
+    // Сам детектор — на придуманных файлах: сторож, который не видит записи
+    // поля, зеленеет ровно тогда, когда производитель появился.
+    const event = "import { saveEvent, type SeismicEvent } from '@/lib/services/safety/seismic-parser';\n";
+    const yes: Array<[string, string]> = [
+      ['ключ с шаблоном', `${event}const e = { source_id: \`feed/\${id}\` };`],
+      ['ключ в кавычках', `${event}const e = { 'source_id': id };`],
+      ['вычисляемый ключ', `${event}const e = { ['source_id']: id };`],
+      ['значение на следующей строке', `${event}const e = {\n  source_id:\n    makeId(x),\n};`],
+      ['сокращённое свойство', `${event}const source_id = makeId(x);\nconst e = { source_id, title };`],
+      ['сокращённое свойство последним', `${event}const e = { title, source_id };`],
+      ['присваивание', `${event}e.source_id = makeId(x);`],
+      ['значение через String()', `${event}const e = { source_id: String(post.id) };`],
+      ['своя запись в таблицу', 'await query(`INSERT INTO external_alerts (external_id) VALUES ($1)`, [id]);'],
+    ];
+    for (const [name, text] of yes) expect(writesAlert(text), name).toBe(true);
+    const no: Array<[string, string]> = [
+      ['объявление типа', `${event}interface E { source_id: string; title: string }`],
+      ['необязательное поле типа', `${event}interface E { source_id?: string }`],
+      ['передача чужого значения', `${event}const row = { source_id: event.source_id };`],
+      ['чтение поля', `${event}await retract(event.source_id);\nif (e.source_id === x) return;`],
+      ['то же имя поля в другой области (CRM)', 'const e = { source_id: `crm/${id}` };'],
+    ];
+    for (const [name, text] of no) expect(writesAlert(text), name).toBe(false);
   });
 
   it('неузнанная форма — null, а не ближайшее правдоподобное', () => {
