@@ -228,27 +228,39 @@ export function FlightBoardView({ board, metar }: { board: PkcBoard; metar?: Met
       <header className="hero">
         <div className="bgph" aria-hidden="true" />
         <div className="in">
-          <div>
-            <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
-            <h1>Табло аэропорта Елизово</h1>
+          <div className="hero-copy">
+            <div className="onphoto">
+              <div className="onphoto-text">
+                <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
+                <h1>Табло аэропорта Елизово</h1>
+                <p className="photo-credit">
+                  Nikita Zhuravlev,{' '}
+                  <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
+                </p>
+              </div>
+              <a className="btn" href="/flights">
+                <RefreshIcon />
+                <span className="btn-full">Обновить страницу</span>
+                <span className="btn-short">Обновить</span>
+              </a>
+            </div>
             <p className="lead" data-lead-answer>
               Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
             </p>
-          </div>
-          <div className="snap">
-            <p className="meta">
-              {allFailed ? (
-                <>
-                  Табло аэропорта спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке и не прочиталось.
-                </>
-              ) : (
-                <>
-                  По табло аэропорта Елизово, снято <time dateTime={stamp.datetime}>{stamp.label}</time> <span>(время камчатское, UTC+12)</span>.
-                </>
-              )}
-            </p>
-            <a className="btn" href="/flights"><RefreshIcon />Обновить страницу</a>
-            <p className="cache">Снимок табло держится до 3 минут.</p>
+            <div className="snap">
+              <p className="meta">
+                {allFailed ? (
+                  <>
+                    Табло аэропорта спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке и не прочиталось.
+                  </>
+                ) : (
+                  <>
+                    По табло аэропорта Елизово, снято <time dateTime={stamp.datetime}>{stamp.label}</time> <span>(время камчатское, UTC+12)</span>.
+                  </>
+                )}
+              </p>
+              <p className="cache">Снимок табло держится до 3 минут.</p>
+            </div>
           </div>
         </div>
       </header>

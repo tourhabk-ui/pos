@@ -12,8 +12,9 @@ import { render, screen, cleanup } from '@testing-library/react';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
 import type { PkcBoard } from '@/lib/flights/pkc-board';
 import {
-  flightsAirportJsonLd, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_ABOUT_SOURCES,
+  flightsAirportJsonLd, flightsBoardWebPageJsonLd, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_ABOUT_SOURCES,
 } from '@/lib/seo/flights-about';
+import { kamchatkaStamp } from '@/lib/flights/pkc-board';
 import { PLACE_SEARCH_META } from '@/lib/seo/place-search-meta';
 import { PlaceMapNote } from '@/components/places/PlaceMapNote';
 import { FISH_PAGE_DESCRIPTION } from '@/lib/seo/fish-page';
@@ -76,6 +77,17 @@ describe('/flights: постоянный текст под табло', () => {
     expect(text).toContain(String(ld.icaoCode));
     expect(text).toContain('Елизово');
     expect(text).toContain('Камчатского края');
+  });
+
+  it('WebPage.dateModified — то же время, что в строке «снято»; нет снимка — поля нет', () => {
+    const stamp = kamchatkaStamp(NOW);
+    const { container } = render(<FlightBoardView board={empty} />);
+    const time = container.querySelector('.snap .meta time');
+    expect(time?.getAttribute('dateTime')).toBe(stamp.datetime);
+    const ld = flightsBoardWebPageJsonLd(stamp.datetime);
+    expect(ld.dateModified).toBe(stamp.datetime);
+    expect(ld.dateModified).toBe(time?.getAttribute('dateTime'));
+    expect(flightsBoardWebPageJsonLd(null)).not.toHaveProperty('dateModified');
   });
 });
 

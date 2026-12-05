@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
-import { loadPkcBoard } from '@/lib/flights/pkc-board';
+import { kamchatkaStamp, loadPkcBoard } from '@/lib/flights/pkc-board';
 import { loadAirportMetar } from '@/lib/flights/metar';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { FLIGHTS_PAGE_DESCRIPTION, FLIGHTS_PAGE_TITLE } from '@/lib/seo/flights-meta';
@@ -44,10 +44,12 @@ export const metadata: Metadata = {
 
 export default async function FlightsPage() {
   const [board, metar] = await Promise.all([loadPkcBoard(), loadAirportMetar()]);
+  const hasSnapshot = board.departures.kind === 'ok' || board.arrivals.kind === 'ok';
+  const dateModified = hasSnapshot ? kamchatkaStamp(board.fetchedAt).datetime : null;
   return (
     <>
       <JsonLd data={flightsAirportJsonLd()} />
-      <JsonLd data={flightsBoardWebPageJsonLd(board.fetchedAt)} />
+      <JsonLd data={flightsBoardWebPageJsonLd(dateModified)} />
       <BreadcrumbJsonLd items={[
         { name: 'Главная', url: 'https://vedarai.ru/' },
         { name: 'Табло аэропорта Елизово', url: 'https://vedarai.ru/flights' },

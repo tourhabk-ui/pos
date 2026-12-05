@@ -378,6 +378,21 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(screen.getByRole('link', { name: '+7 (41531) 99-999' }).getAttribute('href')).toBe('tel:+74153199999');
   });
 
+  it('компактная шапка: H1 первый и прежний, подпись автора на фото, кнопка «Обновить»', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const headings = [...container.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+    expect(headings[0]?.tagName).toBe('H1');
+    expect(headings[0]?.textContent).toBe('Табло аэропорта Елизово');
+    const credit = container.querySelector('.onphoto .photo-credit');
+    expect(credit?.textContent).toMatch(/Nikita Zhuravlev/);
+    expect(credit?.textContent).toMatch(/CC BY-SA 4\.0/);
+    expect(credit?.querySelector('a')?.getAttribute('href')).toBe('https://creativecommons.org/licenses/by-sa/4.0/deed.ru');
+    expect(container.querySelector('.btn-full')?.textContent).toBe('Обновить страницу');
+    expect(container.querySelector('.btn-short')?.textContent).toBe('Обновить');
+    expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');
+    expect(container.querySelector('.credit')).toBeTruthy();
+  });
+
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {
     const flight = (n: number, direction: BoardFlight['direction']): BoardFlight => ({
       direction,
