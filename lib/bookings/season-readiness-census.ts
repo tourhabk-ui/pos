@@ -123,12 +123,6 @@ export interface MigrationDateSource {
   /** Туры, которые миграция называла номером, — только у этой компании. */
   tourIds?: { partnerId: string; ids: readonly number[] };
   why: string;
-  /**
-   * Только у оценки Ведара: его же миграции, которые потом правили эти даты
-   * (имя файла → что правили). Правка в окне их применения — правка Ведара,
-   * а не компании: дата остаётся его оценкой.
-   */
-  vedarEdits?: Readonly<Record<string, string>>;
 }
 
 export const MIGRATION_DATE_SOURCES: readonly MigrationDateSource[] = [
@@ -168,21 +162,22 @@ export const MIGRATION_DATE_SOURCES: readonly MigrationDateSource[] = [
     tourSlugs: ['zimnyaya-rybalka-noyabr-yanvar', 'zimnyaya-rybalka-yanvar-mart', 'zimnyaya-rybalka-fevral-aprel'],
     tourIds: { partnerId: '0aaa4f05-b479-418b-9d54-2b909783dfd7', ids: [4, 5, 6, 9, 11] },
     why: 'Ведар открыл каждый день сезона с местами по вместимости; сезоны карточек по шапке миграции поставила сессия Ведара 29.09, дат с местами компания не называла',
-    vedarEdits: {
-      '1376_fishingkam_slots_14.sql': 'Ведар поднял места на будущих датах до 14 по слову владельца 03.11 (группа до 14, 1375); сами даты компания не называла',
-    },
   },
 ];
 
 /**
  * Миграции после первой оценки Ведара (1106), которые правят строки
- * `tour_availability`, но дат-оценок Ведара в лете не трогают. Правка
- * оценки Ведара его же миграцией — в `vedarEdits` её источника. Новая
- * миграция, правящая даты, пишется в одно из двух мест; сторож —
- * tests/unit/season-readiness-census.test.ts.
+ * `tour_availability`, и что их правка значит для переписи. Правка даты
+ * Ведара — даже его же миграцией — переводит её в «не записано»: правка
+ * ставит время правки заново и стирает след более ранних правок, а кабинет
+ * их не записывает. Новая миграция, правящая даты, пишется сюда с причиной;
+ * сторож — tests/unit/season-readiness-census.test.ts.
  */
-export const DATE_EDITS_NOT_OF_VEDAR_ESTIMATES: Readonly<Record<string, string>> = {
+export const DATE_EDITS_AFTER_VEDAR_ESTIMATES: Readonly<Record<string, string>> = {
   '1183_tour_season_windows.sql': 'закрывала даты 2026 года двух туров вне сезона; летние даты 2027 не трогала',
+  '1376_fishingkam_slots_14.sql': 'Ведар поднял места до 14 на всех будущих датах «Камчатской рыбалки» из 1106 по слову владельца 03.11 '
+    + '(группа до 14, 1375), не глядя, правила ли их компания раньше. Правка компании между 30.09 и 03.11 после этого '
+    + 'не видна, поэтому такие даты — «не записано», а не «открыл Ведар»',
   '1342_guide_answers_2026_10_29.sql': 'меняла места на датах гида из 1338 — это его слова, правка их не снимает',
   '1410_zaporozhets_group_unlimited.sql': 'меняла места на датах гида из 1338 — это его слова, правка их не снимает',
   '1421_laguna_expedition_winter_closed.sql': 'закрывала зимние даты Лагуны 01.12.2026–30.04.2027; закрытая дата в перепись не входит, летние не трогала',
@@ -206,22 +201,17 @@ const MIGRATION_ROW_WINDOW = `interval '10 minutes'`;
 
 /**
  * Дата, открытая Ведаром по оценке, остаётся его оценкой, только пока строку
- * не правил никто, кроме самого Ведара: время правки не позже создания больше
- * чем на минуту (правило миграции 1421: триггер trigger_tour_availability_timestamp
- * ставит его при каждой правке; неизвестное время — тоже правка) или попадает
- * в окно применения его же миграции из `vedarEdits`. Кабинет на сайте,
+ * никто не правил: время правки не позже создания больше чем на минуту
+ * (правило миграции 1421: триггер trigger_tour_availability_timestamp ставит
+ * его при каждой правке; неизвестное время — тоже правка). Кабинет на сайте,
  * «Календарь» в чате и кнопка «Даты» у тура гида правят строку без журнала, и
  * правка может быть подтверждением компании, поэтому такая дата — «не
- * записано», а не «Ведар». Бронь тоже двигает время правки: дата с бронью идёт
- * в «не записано» — это неточно, но не ложно. Даты миграции со слов компании
- * правка не меняет: компания их назвала.
+ * записано», а не «Ведар». Правка самого Ведара (миграция 1376) — тоже: она
+ * стирает след правок до неё. Бронь тоже двигает время правки: дата с бронью
+ * идёт в «не записано» — это неточно, но не ложно. Даты миграции со слов
+ * компании правка не меняет: компания их назвала.
  */
-function vedarRowNotEditedSql(edits: string): string {
-  return `(ta.updated_at IS NOT NULL AND ta.updated_at <= ta.created_at + interval '1 minute'
-                   OR EXISTS (SELECT 1 FROM _migrations e
-                               WHERE e.name = ANY(${edits}::text[])
-                                 AND ta.updated_at BETWEEN e.applied_at - ${MIGRATION_ROW_WINDOW} AND e.applied_at))`;
-}
+const NOT_EDITED_SINCE_CREATED = `ta.updated_at IS NOT NULL AND ta.updated_at <= ta.created_at + interval '1 minute'`;
 
 /** Исходы даты в итоге открытия (чат и MAX администратора), при которых дата названа открытой. */
 const OPEN_RESULTS_SQL = `('opened', 'reopened', 'updated', 'already_open')`;
@@ -233,17 +223,17 @@ function journalHasDate(outcome: string): string {
            WHERE r->>'date' = to_char(ta.date, 'YYYY-MM-DD') AND r->>'result' IN ${OPEN_RESULTS_SQL})`;
 }
 
-/** Параметров на миграцию реестра: файл, адреса туров, компания, номера туров, правки Ведара. */
-export const PARAMS_PER_MIGRATION = 5;
+/** Параметров на миграцию реестра: файл, адреса туров, компания, номера туров. */
+export const PARAMS_PER_MIGRATION = 4;
 
-/** Ветви CASE для миграций реестра: $3–$7 — первая, $8–$12 — вторая и т. д. */
+/** Ветви CASE для миграций реестра: $3–$6 — первая, $7–$10 — вторая и т. д. */
 function migrationBranches(): string {
   return MIGRATION_DATE_SOURCES.map((m, i) => {
     const at = (k: number) => `$${3 + i * PARAMS_PER_MIGRATION + k}`;
-    const [file, slugs, partner, ids, edits] = [at(0), at(1), at(2), at(3), at(4)];
-    // У слов компании правка ничего не меняет, но параметр назван и здесь:
-    // параметр, на который запрос не ссылается, PostgreSQL не типизирует.
-    const editRule = m.origin === 'vedar_estimate' ? vedarRowNotEditedSql(edits) : `cardinality(${edits}::text[]) >= 0`;
+    const [file, slugs, partner, ids] = [at(0), at(1), at(2), at(3)];
+    // Условие собрано отдельно, а не вложенным шаблоном: сторож схемы читает
+    // шаблоны SQL и принял бы выражение JS внутри вложенного за колонку.
+    const editRule = m.origin === 'vedar_estimate' ? NOT_EDITED_SINCE_CREATED : 'TRUE';
     return `WHEN (t.slug = ANY(${slugs}::text[])
                   OR (t.operator_id::text = ${partner}::text AND t.id = ANY(${ids}::bigint[])))
               AND EXISTS (
@@ -256,9 +246,7 @@ function migrationBranches(): string {
 }
 
 export function migrationParams(): Array<string | readonly string[] | readonly number[]> {
-  return MIGRATION_DATE_SOURCES.flatMap((m) => [
-    m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? [], Object.keys(m.vedarEdits ?? {}),
-  ]);
+  return MIGRATION_DATE_SOURCES.flatMap((m) => [m.file, m.tourSlugs, m.tourIds?.partnerId ?? '', m.tourIds?.ids ?? []]);
 }
 
 // ── Запросы ─────────────────────────────────────────────────────────

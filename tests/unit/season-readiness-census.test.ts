@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BOOKING_COUNTS_SQL, COMPANIES_SQL, DATE_EDITS_NOT_OF_VEDAR_ESTIMATES, GUEST_SAME_PHONE_SQL, MIGRATION_DATE_SOURCES, MIGRATIONS_WITH_PAST_DATES,
+  BOOKING_COUNTS_SQL, COMPANIES_SQL, DATE_EDITS_AFTER_VEDAR_ESTIMATES, GUEST_SAME_PHONE_SQL, MIGRATION_DATE_SOURCES, MIGRATIONS_WITH_PAST_DATES,
   RESPONSE_ROWS_SQL, SUMMER_DATES_SQL,
   autoConfirmOf, buildSeasonReadinessText, channelOf, isSeasonReadinessWindow, migrationParams, readSeasonReadiness,
   seasonReadinessCounts, seasonReadinessWeek, summerWindow, type CompanyRow, type SeasonReadiness,
@@ -405,25 +405,20 @@ describe('реестр миграций с датами', () => {
     for (const [file, why] of Object.entries(MIGRATIONS_WITH_PAST_DATES)) expect(why.length, file).toBeGreaterThan(10);
   });
 
-  it('каждая миграция, правящая даты после первой оценки Ведара, названа: правка Ведара или не его оценок', async () => {
+  it('каждая миграция, правящая даты после первой оценки Ведара, названа с причиной', async () => {
     const { readdirSync, readFileSync } = await import('node:fs');
     const num = (f: string) => Number(/^(\d+)_/.exec(f)?.[1] ?? NaN);
     const first = Math.min(...MIGRATION_DATE_SOURCES.filter((m) => m.origin === 'vedar_estimate').map((m) => num(m.file)));
     const sources = new Set(MIGRATION_DATE_SOURCES.map((m) => m.file));
-    const editsByVedar = MIGRATION_DATE_SOURCES.flatMap((m) => Object.entries(m.vedarEdits ?? {}));
-    const notOfEstimates = Object.entries(DATE_EDITS_NOT_OF_VEDAR_ESTIMATES);
     const editing = readdirSync('migrations')
       .filter((f) => f.endsWith('.sql') && num(f) >= first && !sources.has(f))
       .filter((f) => /\b(UPDATE\s+(public\.)?tour_availability|DELETE\s+FROM\s+(public\.)?tour_availability)\b/i
         .test(readFileSync(`migrations/${f}`, 'utf-8')));
-    const named = new Set([...editsByVedar, ...notOfEstimates].map(([f]) => f));
-    expect(editing.filter((f) => !named.has(f))).toEqual([]);
-    // Названное существует и правит даты; одна миграция — в одном списке; причина — словами.
-    expect([...named].filter((f) => !editing.includes(f))).toEqual([]);
-    expect(editsByVedar.map(([f]) => f).filter((f) => f in DATE_EDITS_NOT_OF_VEDAR_ESTIMATES)).toEqual([]);
-    for (const [file, why] of [...editsByVedar, ...notOfEstimates]) expect(why.length, file).toBeGreaterThan(10);
-    // Правка Ведара бывает только у его оценки: даты со слов компании правка не снимает.
-    expect(MIGRATION_DATE_SOURCES.filter((m) => m.vedarEdits && m.origin !== 'vedar_estimate').map((m) => m.file)).toEqual([]);
+    expect(editing.filter((f) => !(f in DATE_EDITS_AFTER_VEDAR_ESTIMATES))).toEqual([]);
+    // Названное существует и правит даты; причина — словами.
+    expect(Object.keys(DATE_EDITS_AFTER_VEDAR_ESTIMATES).filter((f) => !editing.includes(f))).toEqual([]);
+    for (const [file, why] of Object.entries(DATE_EDITS_AFTER_VEDAR_ESTIMATES)) expect(why.length, file).toBeGreaterThan(10);
+    // Первая оценка Ведара — 1106: раньше неё оценок не было, и правки до неё переписи не касаются.
     expect(first).toBe(1106);
   });
 
