@@ -35,9 +35,6 @@ import {
 } from '@/lib/seo/flights-about';
 import './flights-board.css';
 
-const PHOTO_FILE = 'https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg';
-const PHOTO_LICENSE = 'https://creativecommons.org/licenses/by-sa/4.0/deed.ru';
-
 function AboutBoard() {
   return (
     <section className="about" aria-label={FLIGHTS_ABOUT_TITLE} data-flights-about>
@@ -247,17 +244,35 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
     <div className="flights-board">
 
       <header className="hero">
-        <div className="bgph" aria-hidden="true" />
-        <div className="in">
-          <div className="hero-copy">
+        <div className="hero-photo">
+          <picture>
+            <source
+              media="(min-width: 900px)"
+              type="image/webp"
+              srcSet="/img/flights/flights-hero-1240.webp 1240w, /img/flights/flights-hero-1920.webp 1920w"
+              sizes="100vw"
+            />
+            <source
+              type="image/webp"
+              srcSet="/img/flights/flights-hero-390.webp 390w, /img/flights/flights-hero-780.webp 780w"
+              sizes="100vw"
+            />
+            <img
+              className="bgph-img"
+              alt="Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев"
+              width={2800}
+              height={2542}
+              src="/img/flights/flights-hero-390.jpg"
+              decoding="async"
+              fetchPriority="high"
+            />
+          </picture>
+          <div className="hero-scrim" aria-hidden="true" />
+          <div className="in">
             <div className="onphoto">
               <div className="onphoto-text">
                 <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
                 <h1>Табло аэропорта Елизово</h1>
-                <p className="photo-credit">
-                  Nikita Zhuravlev,{' '}
-                  <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
-                </p>
               </div>
               <a className="btn" href="/flights">
                 <RefreshIcon />
@@ -265,24 +280,38 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
                 <span className="btn-short">Обновить</span>
               </a>
             </div>
-            <p className="lead" data-lead-answer>
-              Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
-            </p>
-            <div className="snap">
-              <p className="meta">
-                {allFailed ? (
-                  <>
-                    Табло аэропорта спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке и не прочиталось.
-                  </>
-                ) : (
-                  <>
-                    По табло аэропорта Елизово, снято <time dateTime={stamp.datetime}>{stamp.label}</time> <span>(время камчатское, UTC+12)</span>.
-                  </>
-                )}
-              </p>
-              <p className="cache">Снимок табло держится до 3 минут.</p>
-            </div>
           </div>
+        </div>
+        <div className="hero-under">
+          <p className="meta-short">
+            {allFailed ? (
+              <>
+                Табло спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> (Камчатка) и не прочиталось.
+              </>
+            ) : (
+              <>
+                Снято <time dateTime={stamp.datetime}>{stamp.label}</time> (Камчатка). Снимок до 3 минут.
+              </>
+            )}
+          </p>
+          <p className="lead-short">Табло вылета и прилёта Елизово, время камчатское.</p>
+          <div className="snap">
+            <p className="meta">
+              {allFailed ? (
+                <>
+                  Табло аэропорта спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке и не прочиталось.
+                </>
+              ) : (
+                <>
+                  По табло аэропорта Елизово, снято <time dateTime={stamp.datetime}>{stamp.label}</time> <span>(время камчатское, UTC+12)</span>.
+                </>
+              )}
+            </p>
+            <p className="cache">Снимок табло держится до 3 минут.</p>
+          </div>
+          <p className="lead" data-lead-answer>
+            Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
+          </p>
         </div>
       </header>
 
@@ -384,13 +413,6 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
 
         <AboutBoard />
 
-        <p className="credit">
-          Фон: фото «
-          <a href={PHOTO_FILE} rel="noopener" target="_blank">Yelizovo airport, check-in area in the new passenger terminal</a>
-          », автор Nikita Zhuravlev, Wikimedia Commons, лицензия{' '}
-          <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
-          . Изменено: обрезано и размыто; фон распространяется по той же лицензии.
-        </p>
       </div>
     </div>
   );
