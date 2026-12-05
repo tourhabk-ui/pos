@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { chipLabel, NEAR_WINDOW_DAYS, type CompactDates } from '@/lib/tours/compact-dates';
+import { chipLabel, dateCardLabel, NEAR_WINDOW_DAYS, type CompactDates } from '@/lib/tours/compact-dates';
 import { useTourDate } from '@/components/tours/TourDateContext';
 import './tour-dates-compact.css';
 
@@ -54,6 +54,28 @@ export default function TourDatesCompact({
     shared?.pick(date);
   };
 
+  // «Изменить» — у карточки выбранной даты и у строки даты в форме: открывает
+  // календарь в видимом экземпляре блока (на телефоне — карточка решения, на
+  // десктопе — правая колонка) и показывает его, если он вне экрана.
+  const editNonce = shared?.editNonce ?? 0;
+  const seenEdit = useRef(editNonce);
+  useEffect(() => {
+    if (editNonce === seenEdit.current) return;
+    seenEdit.current = editNonce;
+    const wide = typeof window !== 'undefined' && !!window.matchMedia?.('(min-width:1024px)').matches;
+    if ((variant === 'd') !== wide) return;
+    const det = detailsRef.current;
+    if (!det) return;
+    det.open = true;
+    setOpened(true);
+    const block = det.closest('.td');
+    if (block && typeof block.scrollIntoView === 'function') {
+      const r = block.getBoundingClientRect();
+      const visible = r.top >= 0 && r.top < window.innerHeight * 0.6;
+      if (!visible) block.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }, [editNonce, variant]);
+
   return (
     <div
       className={`td ${variant === 'm' ? 'td-wrap-m lg:hidden' : 'td-wrap-d hidden lg:block'}`}
@@ -61,6 +83,15 @@ export default function TourDatesCompact({
       data-testid="tour-dates"
       data-dates-mode={data.mode}
     >
+      {selected && dateCardLabel(selected) && (
+        <div className="td__picked" data-testid="selected-date-card" data-date={selected}>
+          <div className="td__picked-text">
+            <span className="td__picked-cap">Выбранная дата</span>
+            <time className="td__picked-date" dateTime={selected}>{dateCardLabel(selected)}</time>
+          </div>
+          <button type="button" className="td__picked-edit" onClick={() => shared?.edit()}>Изменить</button>
+        </div>
+      )}
       <p className="td__title" id={`td-title${suf}`}>Ближайшие даты</p>
       {data.mode === 'later' && first && (
         <p className="td__note">В ближайшие {NEAR_WINDOW_DAYS} дней свободных дат нет. Ближайшие — с {chipLabel(first).long}.</p>
