@@ -20,6 +20,7 @@ import { currentHour, weatherScene, type OkWeather } from '@/lib/weather/scene';
 import { ConditionIcon } from '@/components/weather/ConditionIcon';
 import { UgmsForecast } from '@/components/weather/UgmsForecast';
 import { WARNING_TONE, conditionLine, leadWarning } from '@/lib/weather/hero-mobile';
+import { BLANK_GIF, scenePhoto, type ScenePeriod } from '@/lib/weather/scene-photo';
 
 // Страница погоды отдаёт правила сцены и наружу: их судят тесты страницы.
 export { weatherScene, weatherSky, type WeatherSky } from '@/lib/weather/scene';
@@ -404,7 +405,7 @@ function HeroMobile({ w, today, warnings }: { w: OkWeather; today: string; warni
   const wind = windKmh !== null ? `Ветер ${dir ? `${dir} ` : ''}${Math.round(windKmh / 3.6)} м/с` : null;
   const small = [wind, humidity !== null ? `Влажность ${Math.round(humidity)}%` : null].filter((x): x is string => Boolean(x));
   return (
-    <div className="flex flex-col gap-2 md:hidden" data-wx-hero-mobile="">
+    <div className="wx-hero-on-photo flex flex-col gap-2 md:hidden" data-wx-hero-mobile="">
       <h2 className="sr-only">Сейчас: {w.place.name}</h2>
       {stale && (
         <p className="rounded-2xl border-l-2 bg-[var(--wx-solid)] px-3 py-2 text-sm" style={{ borderLeftColor: 'var(--wx-icon)' }}>
@@ -431,6 +432,38 @@ function HeroMobile({ w, today, warnings }: { w: OkWeather; today: string; warni
         <MobileWarningCard warnings={warnings} />
       </div>
     </div>
+  );
+}
+
+/**
+ * Фото сцены на телефоне: настоящий кадр Commons за героем, внизу растворяется
+ * в фон сцены. Один <img> с fetchpriority=high (LCP на телефоне), без lazy; на
+ * ≥768 px <picture> берёт прозрачный GIF из data-URI, поэтому запроса за
+ * кадром там нет, а сам <img> скрыт. Кадр декоративный (alt пустой): автор и
+ * лицензия — видимой строкой в конце сцены (PhotoCredit). Текст героя на нём
+ * всегда светлый (`.wx-hero-on-photo`), даже на дневной сцене.
+ */
+function ScenePhoto({ period }: { period: ScenePeriod }) {
+  const photo = scenePhoto(period);
+  return (
+    <picture className="wx-scene-photo md:hidden" data-wx-scene-photo={period}>
+      <source media="(min-width: 768px)" srcSet={BLANK_GIF} />
+      <img src={photo.src} alt="" width={photo.width} height={photo.height} fetchPriority="high" decoding="async" />
+    </picture>
+  );
+}
+
+/** Подпись кадра: автор, лицензия, ссылка на файл; кадр обработан — так и сказано. */
+function PhotoCredit({ period }: { period: ScenePeriod }) {
+  const photo = scenePhoto(period);
+  return (
+    <p className="text-xs text-[var(--wx-fg-2)] md:hidden" data-wx-photo-credit="">
+      Фото: {photo.subject}, {photo.author},{' '}
+      <a href={photo.licenseUrl} target="_blank" rel="noopener noreferrer license" className="text-[var(--wx-fg)] underline underline-offset-2">{photo.license}</a>
+      {', '}
+      <a href={photo.pageUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--wx-fg)] underline underline-offset-2">Wikimedia Commons</a>.
+      Кадр обрезан и затемнён для читаемости текста.
+    </p>
   );
 }
 
@@ -948,6 +981,7 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           data-wx-sky={scene?.sky}
         >
           <SceneSilhouette />
+          <ScenePhoto period={scene?.period ?? 'day'} />
           <SceneHeader title={title} />
           <Hero w={selected} today={data.today} />
           <HeroMobile w={selected} today={data.today} warnings={data.warnings} />
@@ -958,6 +992,7 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <WeekCard w={selected} today={data.today} />
           <DetailGrid w={selected} today={data.today} />
           <PointNote w={selected} />
+          <PhotoCredit period={scene?.period ?? 'day'} />
         </div>
       ) : (
         <>
