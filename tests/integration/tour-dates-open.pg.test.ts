@@ -1119,6 +1119,99 @@ withPg('общая запись дат тура на настоящем PostgreS
     }
   });
 
+  it('миграция 1543, чаты оператора: места дня, «Другая дата», ближайшая и свободные даты и экран «Даты» отдают метку и общее число мест у даты Ведара; фраза чата открытую дату не переписывает, сайт с другим числом — переписывает и снимает метку, с числом меньше записанного — не пишет', async () => {
+    // Свой оператор и тур: «Другая дата» читает все открытые даты тура брони.
+    const opD = 'd0e10000-0000-4000-8000-00000000000d';
+    await pool.query(
+      `INSERT INTO partners (id, name, category, contact, slug, is_public, is_verified, status)
+       VALUES ($1, 'Оператор метки в чате', 'operator', '{}'::jsonb, 'dates-op-d', TRUE, TRUE, 'active')`, [opD],
+    );
+    const t = await addTour(opD, 'Чат и метка', { max_participants: 7 });
+    const day = async (offset: number) => (await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $1::int)::text AS d`, [offset],
+    )).rows[0]!.d;
+    const [today, db, dv, dp] = [await day(0), await day(1), await day(2), await day(3)];
+    // dv — число назвал Ведар (вместимость 7), dp — число оператора (5);
+    // db — дата брони, с которой оператор ищет «Другую дату».
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+       VALUES ($1, $2::date, 7, FALSE, 'platform_capacity'), ($1, $3::date, 5, FALSE, NULL), ($1, $4::date, 5, FALSE, NULL)`,
+      [t, dv, dp, db],
+    );
+    // Бронь на 2 человека на dv: места Ведара считаются за вычетом броней.
+    await book(t, dv, null, 2);
+    const bk = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_bookings (operator_tour_id, booking_date, participants, booking_status)
+       VALUES ($1, $2::date, 1, 'new') RETURNING id::text`, [t, db],
+    )).rows[0]!.id;
+
+    const live = await import('@/lib/operators/live-seats');
+    const { readTourDays } = await import('@/lib/guides/tour-edit/store');
+    const { loadFreeDates, loadNearestFreeDates } = await import('@/lib/tours/nearest-free-date');
+    const seen = async () => {
+      live.forgetLiveSeats();
+      const days = await readTourDays(opD, t, dv, dp);
+      if (days.outcome !== 'ok') throw new Error(`экран «Даты» не прочитан: ${days.outcome}`);
+      const free = await loadFreeDates(Number(t), 1, 5);
+      return {
+        seats: [await live.liveFreeSeats(t, dv), await live.liveFreeSeats(t, dp)],
+        other: await live.nextOpenDates(opD, bk),
+        free: free.state === 'ok' ? free.dates.filter((d) => d.date !== db) : free.state,
+        days: days.days.map((d) => [d.date, d.slots, d.vedarSeats]),
+      };
+    };
+
+    // Карточка «Входящих», отказ «Занять места» и черновик ответа читают
+    // места дня; «Другая дата» — открытые даты тура брони; перенос даты
+    // туристом — свободные даты; экран «Даты» — дни. У даты Ведара рядом со
+    // свободными (5) — общее число мест (7): его назвал Ведар, а не 5.
+    expect(await seen()).toEqual({
+      seats: [{ free: 5, vedar: true, slots: 7 }, { free: 5, vedar: false, slots: 5 }],
+      other: [{ date: dv, free: 5, vedar: true, slots: 7 }, { date: dp, free: 5, vedar: false, slots: 5 }],
+      free: [{ date: dv, free: 5, vedar: true, slots: 7 }, { date: dp, free: 5, vedar: false, slots: 5 }],
+      days: [[dv, 7, true], [dp, 5, false]],
+    });
+    // Черновик ответа: ближайшая свободная дата — db (оператора), закрыв её,
+    // ближайшей становится dv — с меткой и общим числом мест.
+    await pool.query(`UPDATE tour_availability SET is_cancelled = TRUE WHERE operator_tour_id = $1 AND date = $2::date`, [t, db]);
+    const near = await loadNearestFreeDates([t]);
+    expect(near.state === 'ok' ? [near.byId.get(t), near.seatsById.get(t), near.vedarById.get(t), near.slotsById.get(t)] : near.state)
+      .toEqual([dv, 5, true, 7]);
+    await pool.query(`UPDATE tour_availability SET is_cancelled = FALSE WHERE operator_tour_id = $1 AND date = $2::date`, [t, db]);
+    // Даты нет в календаре — «даты нет», а не «число оператора».
+    live.forgetLiveSeats();
+    expect(await live.liveFreeSeats(t, await day(4))).toBeNull();
+
+    // Почему объяснение зовёт в кабинет на сайте: фраза чата «открой …, 3
+    // места» (тот же вход, что превью и нажатие чата) уже открытую дату не
+    // переписывает — метка и число остаются.
+    const { chatOpenInput } = await import('@/lib/operators/chat-dates/proposals');
+    const viaChat = await mod.openTourDates(chatOpenInput(opD, t, [dv], 3, today));
+    expect(viaChat.ok && viaChat.perDate.map((p) => p.result)).toEqual(['already_open']);
+    expect((await seen()).days).toEqual([[dv, 7, true], [dp, 5, false]]);
+
+    // Сайт (форма дат гида и расписание тура оператора) переписывает места:
+    // то же число метку оставляет, другое — снимает.
+    const { openGuideTourDates } = await import('@/lib/guides/own-dates');
+    const same = await openGuideTourDates({ partnerId: opD, tourId: t, dates: [dv], slots: 7, today });
+    expect(same.ok).toBe(true);
+    expect((await seen()).days).toEqual([[dv, 7, true], [dp, 5, false]]);
+    // Число меньше записанного (на дате бронь на 2) сайт не пишет — метка и
+    // число Ведара остаются; поэтому объяснение обещает «места перепишутся»
+    // только с условием «если записано не больше этого числа».
+    const below = await openGuideTourDates({ partnerId: opD, tourId: t, dates: [dv], slots: 1, today });
+    expect(below.ok && below.perDate.map((p) => p.result)).toEqual(['refused_booked']);
+    expect((await seen()).days).toEqual([[dv, 7, true], [dp, 5, false]]);
+    const other = await openGuideTourDates({ partnerId: opD, tourId: t, dates: [dv], slots: 4, today });
+    expect(other.ok).toBe(true);
+    expect(await seen()).toEqual({
+      seats: [{ free: 2, vedar: false, slots: 4 }, { free: 5, vedar: false, slots: 5 }],
+      other: [{ date: dv, free: 2, vedar: false, slots: 4 }, { date: dp, free: 5, vedar: false, slots: 5 }],
+      free: [{ date: dv, free: 2, vedar: false, slots: 4 }, { date: dp, free: 5, vedar: false, slots: 5 }],
+      days: [[dv, 4, false], [dp, 5, false]],
+    });
+  });
+
   it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {
     const { askOperatorAboutDate, tourRequestPrefix } = await import('@/lib/requests/tour-date-question');
     const { PLATFORM_CLOSED_LEAD_NOTE } = await import('@/lib/mcp/booking-closed-date');

@@ -7,13 +7,33 @@
 
 import { pool } from '@/lib/db-pool';
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 export const LIVE_SEATS_TTL_MS = 30_000;
 
-/** number — свободно; null — даты в календаре нет; 'failed' — не прочиталось. */
-export type LiveSeats = number | null | 'failed';
+/**
+ * Места даты, прочитанные удачно: `free` — свободно сейчас; `vedar` — число
+ * мест на дате назвал Ведар, а не оператор (метка 1543, план броней 0.8):
+ * оператору число остаётся, рядом — пометка `VEDAR_SEATS_OPERATOR_TAG`.
+ */
+export interface LiveSeatsRead {
+  free: number;
+  vedar: boolean;
+  /**
+   * Всего мест на дате (`available_slots`): число, которое назвал Ведар, когда
+   * `vedar`. Пометку в чате ставят к нему, а не к свободным. null — чтение его
+   * не вернуло.
+   */
+  slots: number | null;
+}
 
-const cache = new Map<string, { at: number; value: number | null }>();
+/** Прочитано; null — даты в календаре нет; 'failed' — не прочиталось. */
+export type LiveSeats = LiveSeatsRead | null | 'failed';
+
+/** SQL-признак «число назвал Ведар» для строки `ta` (одна строка на тур и дату). */
+const VEDAR_SEATS_AGG_SQL = `bool_or(ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity')`;
+
+const cache = new Map<string, { at: number; value: LiveSeatsRead | null }>();
 
 export function forgetLiveSeats(tourId?: number | string): void {
   if (tourId === undefined) { cache.clear(); return; }
@@ -26,8 +46,9 @@ export async function liveFreeSeats(tourId: number | string, date: string, nowMs
   const hit = cache.get(key);
   if (hit && nowMs - hit.at < LIVE_SEATS_TTL_MS && nowMs >= hit.at) return hit.value;
   try {
-    const { rows } = await pool.query<{ free: number | string | null }>(
-      `SELECT MAX(${freeSlotsSql('ta', 'ot', 'occ.taken')})::int AS free
+    const { rows } = await pool.query<{ free: number | string | null; vedar_seats: boolean | null; slots: number | string | null }>(
+      `SELECT MAX(${freeSlotsSql('ta', 'ot', 'occ.taken')})::int AS free,
+              ${VEDAR_SEATS_AGG_SQL} AS vedar_seats, MAX(ta.available_slots)::int AS slots
          FROM tour_availability ta
          JOIN operator_tours ot ON ot.id = ta.operator_tour_id
          CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id' })}) occ
@@ -36,7 +57,10 @@ export async function liveFreeSeats(tourId: number | string, date: string, nowMs
       [tourId, date],
     );
     const v = rows[0]?.free;
-    const value = v == null ? null : Number(v);
+    const total = rows[0]?.slots;
+    const value: LiveSeatsRead | null = v == null ? null : {
+      free: Number(v), vedar: rows[0]?.vedar_seats === true, slots: total == null ? null : Number(total),
+    };
     cache.set(key, { at: nowMs, value });
     return value;
   } catch (err) {
@@ -103,10 +127,11 @@ export async function loadDepartures(partnerId: string, days: readonly string[])
  */
 export async function nextOpenDates(
   partnerId: string, bookingId: string, limit = 5,
-): Promise<Array<{ date: string; free: number }> | null | 'failed'> {
+): Promise<Array<{ date: string; free: number; vedar: boolean; slots: number | null }> | null | 'failed'> {
   try {
-    const { rows } = await pool.query<{ d: string; free: number | string | null }>(
-      `SELECT ta.date::text AS d, MAX(${freeSlotsSql('ta', 'ot', 'occ.taken')})::int AS free
+    const { rows } = await pool.query<{ d: string; free: number | string | null; vedar_seats: boolean | null; slots: number | string | null }>(
+      `SELECT ta.date::text AS d, MAX(${freeSlotsSql('ta', 'ot', 'occ.taken')})::int AS free,
+              ${VEDAR_SEATS_AGG_SQL} AS vedar_seats, MAX(ta.available_slots)::int AS slots
          FROM operator_bookings b
          JOIN operator_tours ot ON ot.id = b.operator_tour_id AND ot.operator_id = $1::uuid
          JOIN tour_availability ta ON ta.operator_tour_id = ot.id
@@ -119,16 +144,26 @@ export async function nextOpenDates(
         ORDER BY ta.date LIMIT $3`,
       [partnerId, bookingId, limit],
     );
-    return rows.map((r) => ({ date: r.d.slice(0, 10), free: Number(r.free) }));
+    return rows.map((r) => ({
+      date: r.d.slice(0, 10), free: Number(r.free), vedar: r.vedar_seats === true, slots: r.slots == null ? null : Number(r.slots),
+    }));
   } catch (err) {
     console.error('[live-seats] другие даты не прочитаны, SQLSTATE', (err as { code?: string }).code ?? 'нет SQLSTATE');
     return 'failed';
   }
 }
 
-export function openDatesLine(dates: Array<{ date: string; free: number }> | null | 'failed'): string {
+/**
+ * «Другая дата» по брони: открытые даты со свободными местами. У даты, где
+ * общее число мест назвал Ведар, — оно рядом со свободными с пометкой и одно
+ * объяснение после списка (`vedar` не задан — старый вызывающий, пометки нет).
+ */
+export function openDatesLine(
+  dates: Array<{ date: string; free: number; vedar?: boolean; slots?: number | null }> | null | 'failed',
+): string {
   if (dates === 'failed') return 'Открытые даты сейчас не прочитались — посмотрите календарь на сайте.';
   if (!dates || dates.length === 0) return 'Других открытых дат с местами в календаре нет.';
   const fmt = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
-  return `Открыто в календаре: ${dates.map((x) => `${fmt(x.date)} (свободно ${x.free})`).join('; ')}.`;
+  const line = `Открыто в календаре: ${dates.map((x) => `${fmt(x.date)} (свободно ${x.free}${x.vedar === true ? `, ${vedarSeatsChatTag(x.slots)}` : ''})`).join('; ')}.`;
+  return dates.some((x) => x.vedar === true) ? `${line}\n${VEDAR_SEATS_OPERATOR_CHAT_NOTE}` : line;
 }

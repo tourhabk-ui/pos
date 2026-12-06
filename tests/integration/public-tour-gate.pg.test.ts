@@ -812,7 +812,8 @@ withPg('витрина туров: снятый тур не в плане и н�
 
       // «Изменить дату» в чате и даты рядом после отказа: метка у каждой даты.
       const free = await loadFreeDates(Number(tour), 1, 5);
-      expect(free.state === 'ok' ? free.dates : null).toEqual([{ date: d2, free: 6, vedar: true }, { date: d4, free: 5, vedar: false }]);
+      expect(free.state === 'ok' ? free.dates.map((d) => ({ date: d.date, free: d.free, vedar: d.vedar })) : null)
+        .toEqual([{ date: d2, free: 6, vedar: true }, { date: d4, free: 5, vedar: false }]);
       const near = await loadFreeDatesNear(Number(tour), 1, d4, [], 5);
       expect(near.state === 'ok' ? near.dates.map((d) => [d.date, d.vedar]) : null).toEqual([[d2, true], [d4, false]]);
 
