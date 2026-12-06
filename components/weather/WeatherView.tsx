@@ -640,6 +640,7 @@ function dayWindWords(d: ForecastDay): string | null {
  */
 function DayRow({ d, today, range }: { d: ForecastDay; today: string; range: { lo: number; hi: number } | null }) {
   const title = dayTitle(d.date, today);
+  const sky = d.description?.trim() || '';
   const prob = d.precipProbMax ?? null;
   // Части подробностей не рвутся внутри: «м/с» браузер иначе переносит по косой черте.
   const details = [skyWords(d), precipLine(d.precipMm), windLine(d.windKmh)].filter((s): s is string => Boolean(s));
@@ -661,8 +662,10 @@ function DayRow({ d, today, range }: { d: ForecastDay; today: string; range: { l
           <Droplets size={14} aria-hidden />
           {prob !== null ? `${Math.round(prob)}%` : '—'}
         </span>
-        <ConditionIcon code={d.weatherCode} size={26} wx className="wx6-day-icon" />
-        <span className="wx6-day-sky md:hidden">{d.description ?? ''}</span>
+        <span className="wx6-day-icon" title={sky || undefined} aria-label={sky || undefined}>
+          <ConditionIcon code={d.weatherCode} size={26} wx />
+        </span>
+        <span className="wx6-day-sky md:hidden">{sky}</span>
         <span className="wx6-day-temps ml-auto flex items-baseline gap-3 tabular-nums" aria-hidden>
           <span className="wx6-day-hi text-lg font-semibold">{d.tempMax !== null ? `${fmtTemp(d.tempMax)}°` : '—'}</span>
           <span className="wx6-track md:hidden">{bar ? <i style={bar} /> : null}</span>

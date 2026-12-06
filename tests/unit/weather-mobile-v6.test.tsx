@@ -417,6 +417,27 @@ describe('v6: предупреждение, почасовой, неделя', (
     expect(rows[0].textContent).toContain('По частям дня');
     expect(rows[0].textContent).toContain('осадки 0,4 мм · ветер до 5 м/с');
   });
+
+  it('уже 375 px: «обновлено HH:MM (Камчатка)» отдельной строкой 12 px под заголовком', () => {
+    const css = v6Rules();
+    expect(css).toMatch(/@media \(max-width: 374px\)/);
+    expect(css).toMatch(/\.wx6 \.wx6-hourly \.wx6-sec-h \{ flex-wrap: wrap;/);
+    expect(css).toMatch(/\.wx6 \.wx6-upd \{ flex: 1 0 100%; font-size: 12px;/);
+    const { container } = render(<WeatherView data={page()} />);
+    expect(container.querySelector('.wx6-upd time')!.textContent).toBe('обновлено 14:29 (Камчатка)');
+  });
+
+  it('уже 375 px: в строке недели состояние — только значок, полный текст в aria-label и title, без многоточия', () => {
+    const css = v6Rules();
+    expect(css).toMatch(/\.wx6 \.wx6-day-sky \{ display: none; /);
+    expect(css).toMatch(/\.wx6-day-main \{[^}]*min-height: 44px;/);
+    const { container } = render(<WeatherView data={page()} />);
+    const icon = container.querySelector('.wx6-day-icon');
+    expect(icon).toBeTruthy();
+    expect(icon!.getAttribute('aria-label')).toBe('Небольшой снег');
+    expect(icon!.getAttribute('title')).toBe('Небольшой снег');
+    expect(container.querySelector('.wx6-day-sky')!.textContent).toBe('Небольшой снег');
+  });
 });
 
 describe('v6: что не тронуто — SOS, 112, МЧС, УГМС, офлайн, «прогноз модели»', () => {

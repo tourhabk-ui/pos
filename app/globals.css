@@ -1122,9 +1122,18 @@ button.fx-solid-on-photo:hover {
   /* Заголовок и «обновлено HH:MM (Камчатка)» — одна строка, как в макете v6. */
   .wx6 .wx6-hourly h2 { white-space: nowrap; flex: 0 1 auto; min-width: 0; }
   .wx6 .wx6-upd { display: flex; align-items: center; gap: 3px; flex: none; white-space: nowrap; font-size: 12px; line-height: 1.2; color: var(--w6-mu); }
+  /* Уже 375 px: «обновлено» не влезает в одну строку с заголовком — отдельной
+     строкой 12 px под ним. В строке недели текст состояния прячем: остаётся
+     только значок, полное условие — в aria-label и title, без многоточия. */
   @media (max-width: 374px) {
-    .wx6 .wx6-hourly .wx6-sec-h { gap: 4px; }
-    .wx6 .wx6-hourly h2 { font-size: 15px; }
+    .wx6 .wx6-hourly .wx6-sec-h { flex-wrap: wrap; align-items: flex-start; gap: 2px 0; }
+    .wx6 .wx6-hourly h2 { flex: 1 0 100%; font-size: 16px; }
+    .wx6 .wx6-upd { flex: 1 0 100%; font-size: 12px; }
+    .wx6 .wx6-day-sky { display: none; }
+    .wx6 .wx6-day-main { grid-template-columns: 84px 22px 46px minmax(72px, 1fr) 16px; }
+    .wx6 .wx6-day-prob { grid-column: 3; }
+    .wx6 .wx6-day-temps { grid-column: 4; }
+    .wx6 .wx6-day-chev { grid-column: 5; }
   }
 
   /* Почасовой: кривая сверху, под ней значок и час; колонка 46 px; скролл только у ленты. */
@@ -1182,7 +1191,8 @@ button.fx-solid-on-photo:hover {
   .wx6 .wx6-day-name { grid-column: 1; grid-row: 1; width: auto; line-height: 1.1; min-width: 0; }
   .wx6 .wx6-day-name > span:first-child { font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--w6-fg); }
   .wx6 .wx6-day-name > span:last-child { font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
-  .wx6 .wx6-day-icon { grid-column: 2; grid-row: 1; width: 22px; height: 22px; justify-self: center; color: var(--w6-ic); }
+  .wx6 .wx6-day-icon { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; justify-self: center; color: var(--w6-ic); }
+  .wx6 .wx6-day-icon svg { width: 22px; height: 22px; }
   .wx6 .wx6-day-sky { grid-column: 3; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.2; color: var(--w6-fg); }
   .wx6 .wx6-day-prob { grid-column: 4; grid-row: 1; width: auto; justify-content: flex-end; gap: 2px; font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
   .wx6 .wx6-day-prob svg { width: 12px; height: 12px; color: var(--w6-link); }
