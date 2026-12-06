@@ -45,7 +45,7 @@ describe('страницы списков не ждут searchParams', () => {
     const src = code(read('app/catalog/(list)/page.tsx'));
     expect(src).toMatch(/export default async function CatalogPage\(\)/);
     const meta = src.slice(src.indexOf('export async function generateMetadata'), src.indexOf('export default async function CatalogPage'));
-    expect(meta).toMatch(/await searchParams/);
+    expect(meta).toMatch(/await props\.searchParams/);
   });
 });
 

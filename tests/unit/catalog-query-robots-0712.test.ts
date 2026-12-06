@@ -50,6 +50,12 @@ describe('generateMetadata страницы /catalog', () => {
     expect(m.alternates.canonical).toBe('https://vedarai.ru/catalog');
   });
 
+  it('вызов без аргументов (другие тесты и код зовут generateMetadata() так) — как голый каталог', async () => {
+    const m = await (generateMetadata as unknown as () => Promise<Record<string, any>>)();
+    expect(m.robots).toBeUndefined();
+    expect(m.title).toBe('Туры на Камчатку от местных операторов: даты и заявка');
+  });
+
   it('/catalog?activity_type=fishing: noindex, follow; title, description и canonical те же', async () => {
     const bare = await generateMetadata({ searchParams: Promise.resolve({}) });
     const q = await generateMetadata({ searchParams: Promise.resolve({ activity_type: 'fishing' }) });
