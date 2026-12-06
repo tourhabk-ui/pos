@@ -842,3 +842,20 @@
   .flights-board .empty { padding: 10px; font-size: 13px; }
   .flights-board .more-delayed { margin: 0 0 6px; padding: 6px 8px; font-size: 13px; }
 }
+
+/* Одна строка под справкой: ссылка на блок автобусов на /transfers (06.12). */
+.flights-board .buses-link { margin: 0 0 12px; }
+.flights-board .buses-link a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fb-blue-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.flights-board .buses-link a:focus-visible {
+  outline: 2px solid var(--fb-navy);
+  outline-offset: 2px;
+}

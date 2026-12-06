@@ -32,6 +32,7 @@ import { FlightPinButton, FlightPinHint, FlightPinSync } from '@/components/flig
 import { gateEligible } from '@/lib/flights/pkc-gate';
 import { flightPinId } from '@/lib/flights/flight-pin';
 import Link from 'next/link';
+import { airportBusNumbersLabel } from '@/lib/transport/airport-buses';
 import {
   FLIGHTS_ABOUT_SOURCES, FLIGHTS_ABOUT_TITLE, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_AIRPORT_KM_TO_CITY,
 } from '@/lib/seo/flights-about';
@@ -434,6 +435,10 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             <span>Справочная аэропорта: {PKC_INFO_PHONE}</span>
           </a>
         </section>
+
+        <p className="buses-link">
+          <Link href="/transfers#airport-buses">Автобусы от аэропорта: {airportBusNumbersLabel()} →</Link>
+        </p>
 
         <AboutBoard />
 
