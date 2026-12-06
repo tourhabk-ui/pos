@@ -79,7 +79,7 @@ function urlB64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
  * с исправным телефоном не мог отличить «мой браузер не умеет» от «на сервере
  * не настроено». Пустое место не диагноз (§4.0).
  */
-type State = 'loading' | 'unsupported' | 'unconfigured' | 'denied' | 'subscribed' | 'unsubscribed' | 'failed';
+type State = 'checking' | 'loading' | 'unsupported' | 'unconfigured' | 'denied' | 'subscribed' | 'unsubscribed' | 'failed';
 
 /**
  * `audience`: кому показывается кнопка. `settings` (по умолчанию) — экран
@@ -88,8 +88,48 @@ type State = 'loading' | 'unsupported' | 'unconfigured' | 'denied' | 'subscribed
  * серверная конфигурация не нужна и не понятна (#1779), состояние уходит в
  * консоль, а не на экран. Не молча (§4.0) — предупреждение в лог пишется.
  */
-export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'settings' | 'tourist' } = {}) {
-  const [state, setState] = useState<State>('loading');
+/**
+ * Подписи предложения туристу (/safety, /sos, подготовка маршрута).
+ *
+ * 07.12, план Firecrawl + Эскиз: в серверном HTML /safety кнопка печатала
+ * спиннер и «Загрузка...» — агент без JS читал это рядом с настоящей
+ * обстановкой. Теперь до гидратации и пока браузер проверяет подписку
+ * (`checking`) кнопка сразу с нормальной подписью; после проверки состояние
+ * уточняется. Экран настроек (`settings`) — без изменений.
+ */
+export const TOURIST_PUSH_LABELS = {
+  offer: 'Подписаться на тревоги',
+  /** Нажали, пока браузер ещё проверяет подписку (обычно доли секунды). */
+  checking: 'Проверяем…',
+  subscribed: 'Подписка включена',
+  unsupported: 'Браузер не поддерживает',
+} as const;
+
+/** Цель нажатия 44 px (DS §10): кнопка предложения туристу — палец в перчатке. */
+const TOURIST_BTN = 'min-h-[44px]';
+
+export function PushSubscribeButton({ audience = 'settings', pushConfigured }: {
+  audience?: 'settings' | 'tourist';
+  /**
+   * Сервер знает, задан ли ключ VAPID (`NEXT_PUBLIC_VAPID_KEY` + приватный).
+   * `false` — кнопка не рисуется и в серверном HTML: иначе она стояла бы в
+   * разметке, а после гидратации исчезала («не настроено» туристу не
+   * показывается, #1779). Не передан — решает клиент, как раньше.
+   */
+  pushConfigured?: boolean;
+} = {}) {
+  const tourist = audience === 'tourist';
+  // Первый кадр (и SSR) для туриста — `checking`: та же кнопка, что после
+  // проверки, без спиннера и без слова «Загрузка». Сервер и клиент рисуют
+  // одно и то же — гидратация не расходится.
+  const [state, setState] = useState<State>(
+    tourist ? (pushConfigured === false ? 'unconfigured' : 'checking') : 'loading',
+  );
+  // Нажали в `checking`: кнопка честно говорит «Проверяем…», а не молчит.
+  // Отложенный запуск подписки не делаем: разрешение на уведомления просит
+  // браузер, и без свежего касания (проверка ключа и воркера может занять до
+  // 8 с) он такой запрос отклонит.
+  const [pressedEarly, setPressedEarly] = useState(false);
   const [vapidKey, setVapidKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -177,7 +217,7 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
     return (
       <div className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm text-[var(--text-muted)] bg-[var(--bg-card)] border border-[var(--border)]">
         <BellOff size={15} />
-        Этот браузер не умеет push-уведомления
+        {tourist ? TOURIST_PUSH_LABELS.unsupported : 'Этот браузер не умеет push-уведомления'}
       </div>
     );
   }
@@ -192,6 +232,24 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
         <AlertTriangle size={15} />
         Уведомления не настроены на сервере
       </div>
+    );
+  }
+
+  if (state === 'checking') {
+    // До конца проверки подписка невозможна (нет ключа или воркера), поэтому
+    // кнопка aria-disabled, а нажатие не молчит: подпись меняется на
+    // «Проверяем…» и возвращается, когда проверка закончилась.
+    return (
+      <button
+        type="button"
+        aria-disabled="true"
+        aria-busy="true"
+        onClick={() => setPressedEarly(true)}
+        className={`flex items-center gap-2 px-4 py-2 ${TOURIST_BTN} rounded-lg text-sm font-medium text-white bg-[var(--accent)] hover:opacity-90 transition-opacity`}
+      >
+        <Bell size={15} />
+        <span aria-live="polite">{pressedEarly ? TOURIST_PUSH_LABELS.checking : TOURIST_PUSH_LABELS.offer}</span>
+      </button>
     );
   }
 
@@ -217,10 +275,10 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
     return (
       <button
         onClick={unsubscribe}
-        className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[var(--text-secondary)] bg-[var(--bg-card)] border border-[var(--border)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] transition-colors"
+        className={`flex items-center gap-2 px-4 py-2 ${tourist ? TOURIST_BTN : ''} rounded-lg text-sm font-medium text-[var(--text-secondary)] bg-[var(--bg-card)] border border-[var(--border)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] transition-colors`}
       >
         <Bell size={15} className="text-[var(--success)]" />
-        Уведомления включены
+        {tourist ? TOURIST_PUSH_LABELS.subscribed : 'Уведомления включены'}
       </button>
     );
   }
@@ -246,10 +304,10 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
   return (
     <button
       onClick={subscribe}
-      className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-[var(--accent)] hover:opacity-90 transition-opacity"
+      className={`flex items-center gap-2 px-4 py-2 ${tourist ? TOURIST_BTN : ''} rounded-lg text-sm font-medium text-white bg-[var(--accent)] hover:opacity-90 transition-opacity`}
     >
       <Bell size={15} />
-      Включить уведомления
+      {tourist ? TOURIST_PUSH_LABELS.offer : 'Включить уведомления'}
     </button>
   );
 }
