@@ -154,7 +154,10 @@ describe('/places/[id]: <main> и «К содержанию»', () => {
     expect(ret.indexOf('К содержанию')).toBeGreaterThan(0);
     expect(ret.indexOf('<a href')).toBeLessThan(ret.indexOf('<Header overPhoto />'));
     expect(src).toMatch(/export const PLACE_MAIN_ID = 'place-content'/);
-    expect(src).toMatch(/<main id=\{PLACE_MAIN_ID\} tabIndex=\{-1\} className="contents">/);
+    // Цель — пустой div перед героем, а не <main> с display: contents (у него
+    // нет коробки, фокус оставался на body).
+    expect(src).toMatch(/<main className="contents">\s*<div id=\{PLACE_MAIN_ID\} tabIndex=\{-1\}[^>]*\/>\s*<PlaceHero/);
+    expect(src).toMatch(/focus:min-h-\[44px\]/);
     expect(src).toMatch(/PLACE_SKIP_LINK_CLASS =\s*'sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3/);
     expect((src.match(/<main\b/g) ?? []).length).toBe(1);
     expect((src.match(/<\/main>/g) ?? []).length).toBe(1);

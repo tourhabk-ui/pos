@@ -331,7 +331,7 @@ describe('сводка витрины: направления только с т
     // Видимый текст чипа — значок и число; скрытое название и разделитель
     // (sr-only, Firecrawl 07.12) — только для чтения текста без CSS.
     expect(chips.map(seen)).toEqual(['Все · 37', '7', '8']);
-    expect(group.textContent).toBe(`Все · 37, ${activityLabel('fishing', true)}: 7, ${activityLabel('jeep_safari', true)}: 8, `);
+    expect(group.textContent).toBe(`Все · 37, ${activityLabel('fishing', true)}: 7, ${activityLabel('jeep_safari', true)}: 8`);
     expect(chips[1]!.querySelector('svg')?.classList.contains(fish)).toBe(true);
     expect(chips[2]!.querySelector('svg')?.classList.contains(car)).toBe(true);
     expect(chips.slice(1).map((b) => b.getAttribute('aria-label'))).toEqual([

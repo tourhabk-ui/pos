@@ -1024,8 +1024,9 @@ export default function MarketplaceClient({
                     gap и ряд не входит, на экране ничего не меняется. */}
                 <span className="sr-only">, </span>
               </button>
-              {chips.map(c => {
+              {chips.map((c, chipIndex) => {
                 const on = activityFilter === c.value;
+                const lastChip = chipIndex === chips.length - 1;
                 const label = activityLabel(c.value, true);
                 const Icon = activityIcon(c.value);
                 const speaks = iconOnly.has(c.value);
@@ -1044,7 +1045,9 @@ export default function MarketplaceClient({
                         агент и читалка без CSS видят «Рыбалка: 19», а не «19». */}
                     {speaks && !on && <span className="sr-only">{label}: </span>}
                     <span className="tabular-nums">{speaks && !on ? c.count : `${label} · ${c.count}`}</span>
-                    <span className="sr-only">, </span>
+                    {/* После последнего чипа запятой нет: читалка не должна
+                        заканчивать ряд висящей запятой (Эскиз 07.12). */}
+                    {!lastChip && <span className="sr-only">, </span>}
                   </button>
                 );
               })}
