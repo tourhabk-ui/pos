@@ -155,8 +155,16 @@ export function landingHeroLine(
 }
 
 /** Кто отвечает на заявку — словами страницы. Гид — «гид», остальные — «оператор». */
-export function landingWho(category: string | null): { nom: string; dat: string; aboutTitle: string } {
+export function landingWho(category: string | null): { nom: string; dat: string; gen: string; aboutTitle: string } {
   return category === 'guide'
-    ? { nom: 'гид', dat: 'гиду', aboutTitle: 'О гиде' }
-    : { nom: 'оператор', dat: 'оператору', aboutTitle: 'О компании' };
+    ? { nom: 'гид', dat: 'гиду', gen: 'гида', aboutTitle: 'О гиде' }
+    : { nom: 'оператор', dat: 'оператору', gen: 'оператора', aboutTitle: 'О компании' };
+}
+
+/**
+ * Текст оператора для показа и разметки — без предложений о размере группы
+ * (правило владельца, задание Фло 05.12). Пустой после фильтра — null.
+ */
+export function landingText(text: string | null | undefined): string | null {
+  return dropPeopleCount((text ?? '').trim()).text || null;
 }
