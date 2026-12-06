@@ -445,10 +445,14 @@ describe('v6: что не тронуто — SOS, 112, МЧС, УГМС, офл�
 });
 
 describe('v6: стекло, шрифты, тема, фото шапки', () => {
-  it('факты шапки и подпись карточки места переносятся, а не режутся nowrap', () => {
+  it('факты шапки переносятся; имя и подпись карточки места — одна строка с ellipsis, шрифт 12 px, фото 70 px', () => {
     const css = v6Rules();
     expect(css).toMatch(/\.wx6 \.wx6-facts \{[^}]*white-space: normal;/);
-    expect(css).toMatch(/\.wx6 \.wx6-pc-f \{[^}]*white-space: normal;[^}]*-webkit-line-clamp: 2;/);
+    expect(css).toMatch(/\.wx6 \.wx6-pc-name \{[^}]*font-size: 12px;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+    expect(css).toMatch(/\.wx6 \.wx6-pc-f \{[^}]*font-size: 12px;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
+    expect(css).toMatch(/\.wx6 \.wx6-pc img \{[^}]*height: 70px;/);
+    expect(css).toMatch(/\.wx6 \.wx6-pc \{[^}]*min-height: 44px;/);
+    expect(css).toMatch(/\.wx6 \.wx6-pc-b \{[^}]*padding: 4px 6px;/);
   });
 
   it('карточки сплошные, в том числе почасовой в тёмной теме: в CSS v6 нет blur', () => {
