@@ -14,7 +14,7 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-import BottomNav, { NAV_PROGRESS_MAX_MS } from '@/components/shared/BottomNav';
+import BottomNav, { NAV_PROGRESS_MAX_MS, NAV_PROGRESS_COLOR_DARK, NAV_PROGRESS_COLOR_LIGHT } from '@/components/shared/BottomNav';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -34,8 +34,13 @@ describe('таб-бар: переход на /catalog без скелета', ()
     expect(b!.style.position).toBe('fixed');
     expect(b!.style.top).toBe('0px');
     expect(b!.style.height).toBe('2px');
-    expect(b!.textContent?.replace(/@media[\s\S]*/, '').trim()).toBe('');
-    expect((b!.firstElementChild as HTMLElement).style.background).toMatch(/#006CE4|rgb\(0, 108, 228\)/i);
+    expect([...b!.querySelectorAll('span')].map((n) => n.textContent).join('')).toBe('');
+    // Цвет — в CSS по теме (Эскиз 07.12): белый на синей шапке светлой темы
+    // (#006CE4 на #003580 — 2,34:1), #006CE4 на тёмной.
+    expect(NAV_PROGRESS_COLOR_LIGHT).toBe('#FFFFFF');
+    expect(NAV_PROGRESS_COLOR_DARK).toBe('#006CE4');
+    expect(b!.querySelector('style')?.textContent).toMatch(/\.nav-progress > span:first-child \{ background: #FFFFFF; \}/);
+    expect(b!.querySelector('style')?.textContent).toMatch(/\[data-theme="dark"\] \.nav-progress > span:first-child \{ background: #006CE4; \}/);
     // В портале у body — не внутри бара с backdrop-filter.
     expect(b!.closest('nav')).toBeNull();
   });

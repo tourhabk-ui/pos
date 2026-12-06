@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 import { SectionSwipeBar, SAFETY_SECTION_ITEMS } from '@/components/layout/SectionSwipeBar';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { safetyHreflang } from '@/lib/zh/pages';
-import { getSafetyLiveData, type SafetyLiveData } from '@/app/_home/data';
+import { getSafetyLiveData } from '@/app/_home/data';
+import { RadarSkeleton } from '@/components/safety/RadarSkeleton';
 import { SAFETY_PAGE_ALERTS_LIMIT } from '@/lib/home/radar-summary';
 import { safetySnapshotMissingText } from '@/lib/safety/snapshot-missing';
 import {
@@ -34,18 +36,20 @@ export const metadata: Metadata = {
 };
 
 /**
- * Живая обстановка — серверный снимок прямо в разметке (план Firecrawl, 07.12).
+ * Живая обстановка — серверный снимок радара, ленты и отметок времени.
  *
- * До 07.12 блок стоял в границе ожидания с текстовой заглушкой, и этот
- * текст оставался в HTML рядом с настоящими кодами KVERT: агент без JS читал
- * «идёт загрузка» и оранжевый Шивелуч одновременно. Теперь страница ждёт
- * снимок getSafetyLiveData и сразу отдаёт радар, ленту и отметки времени.
+ * Страница не ждёт снимок до первого байта: H1, лид и вкладки разделов уходят
+ * сразу, радар приходит в том же ответе следом (<Suspense>). Fallback — скелет
+ * без слов ровно по размеру радара (план Firecrawl 07.12, Эскиз): текст
+ * «Загрузка обстановки…» агент без JS читал рядом с настоящими кодами KVERT.
  * Живое обновление — как было: кнопка на радаре и тихий aria-live в клиенте.
  *
  * Снимок не пришёл — нейтральная строка с камчатским временем. Никаких
  * «спокойно» и «нормально»: отсутствие данных не равно отсутствию опасности.
  */
-function SafetyLive({ live, at }: { live: SafetyLiveData | null; at: Date }) {
+async function SafetyLive() {
+  const live = await getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }).catch(() => null);
+  const at = new Date();
   return (
     <>
       {!live && (
@@ -53,14 +57,22 @@ function SafetyLive({ live, at }: { live: SafetyLiveData | null; at: Date }) {
           {safetySnapshotMissingText(at)}
         </p>
       )}
-      <SafetyClient live={live} />
+      <SafetyClient live={live} pushConfigured={pushConfigured()} />
     </>
   );
 }
 
-export default async function SafetyPage() {
-  const live = await getSafetyLiveData({ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT }).catch(() => null);
-  const at = new Date();
+/**
+ * Сервер знает, настроен ли push (ключ VAPID, публичный и приватный) — тот же
+ * ответ, что у /api/push/vapid-public-key. Нет ключа — кнопки подписки нет и в
+ * серверном HTML, а не «есть в SSR и пропала после гидратации». Страница
+ * force-dynamic, значит читается среда выполнения, а не сборки.
+ */
+function pushConfigured(): boolean {
+  return !!(process.env.NEXT_PUBLIC_VAPID_KEY ?? '').trim() && !!(process.env.VAPID_PRIVATE_KEY ?? '').trim();
+}
+
+export default function SafetyPage() {
   return (
     <>
       {/* Шапка с SOS и таб-бар — в app/safety/layout.tsx, над скелетом перехода. */}
@@ -71,7 +83,9 @@ export default async function SafetyPage() {
         <SectionSwipeBar items={SAFETY_SECTION_ITEMS} label="Разделы безопасности" className="-mx-4" />
         <SafetyIntro />
         <SafetyLiveIntro />
-        <SafetyLive live={live} at={at} />
+        <Suspense fallback={<RadarSkeleton />}>
+          <SafetyLive />
+        </Suspense>
         <SafetyAbout />
       </main>
     </>

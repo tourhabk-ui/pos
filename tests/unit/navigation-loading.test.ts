@@ -250,12 +250,13 @@ describe('навигация: переход виден сразу', () => {
     }
   });
 
-  it('цель без скелета (/catalog) — отклик в таб-баре: подсветка сразу и полоса 2 px #006CE4', () => {
+  it('цель без скелета (/catalog) — отклик в таб-баре: подсветка сразу и полоса 2 px', () => {
     expect(WITHOUT_SKELETON).toEqual(['/catalog']);
     expect(hasLoading('/catalog')).toBe(false);
     expect(NAV).toMatch(/NAV_TARGETS_WITHOUT_SKELETON = \['\/catalog'\]/);
     expect(NAV).toMatch(/height: '2px'/);
-    expect(NAV).toMatch(/background: '#006CE4'/);
+    expect(NAV).toMatch(/NAV_PROGRESS_COLOR_DARK = '#006CE4'/);
+    expect(NAV).toMatch(/NAV_PROGRESS_COLOR_LIGHT = '#FFFFFF'/);
     expect(NAV).toMatch(/data-nav-progress/);
     // Без текста и без blur у полосы.
     const bar = NAV.slice(NAV.indexOf('data-nav-progress'), NAV.indexOf('document.body'));

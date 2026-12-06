@@ -59,9 +59,9 @@ describe('мета /safety', () => {
     expect(pageBody).toMatch(/SafetyAbout/);
     expect(pageBody).toMatch(/SafetyLiveIntro/);
     expect(pageBody).toMatch(/SafetyLive/);
-    // 07.12 (план Firecrawl): серверный снимок прямо в разметке, без
-    // <Suspense> с текстом «Загрузка обстановки…».
-    expect(page).not.toMatch(/Suspense/);
+    // 07.12 (план Firecrawl): радар — в <Suspense>, но fallback — скелет без
+    // слов (components/safety/RadarSkeleton), а не «Загрузка обстановки…».
+    expect(page).toMatch(/Suspense fallback=\{<RadarSkeleton/);
     expect(page).toMatch(/await getSafetyLiveData/);
     expect(page).toMatch(/SafetyClient/);
   });

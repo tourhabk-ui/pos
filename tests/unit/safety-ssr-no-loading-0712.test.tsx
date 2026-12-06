@@ -20,8 +20,13 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/layout/Header', () => ({ Header: () => <header data-real-header="">SOS</header> }));
 vi.mock('@/components/shared/BottomNav', () => ({ default: () => <nav data-tab-bar="" /> }));
 vi.mock('@/components/safety/RescueChat', () => ({ default: () => null }));
+// Снимок «ещё в пути»: renderToString отдаёт то, что уйдёт в первом куске, —
+// заголовок, лид и fallback Suspense.
+vi.mock('@/app/_home/data', () => ({ getSafetyLiveData: () => new Promise(() => {}) }));
 
 import Loading from '@/app/safety/loading';
+import SafetyPage from '@/app/safety/page';
+import { RadarSkeleton } from '@/components/safety/RadarSkeleton';
 import SafetyLayout from '@/app/safety/layout';
 import { PushSubscribeButton, TOURIST_PUSH_LABELS } from '@/components/PWA/PushSubscribeButton';
 import { PushSafetyOffer } from '@/components/PWA/PushSafetyOffer';
@@ -51,12 +56,26 @@ describe('скелет перехода /safety — без слов (Эскиз 
     expect(html).toMatch(/max-width:300px/);
     expect(html).toMatch(/aspect-ratio:1 \/ 1/);
     expect((html.match(/height:14px/g) ?? []).length).toBe(2);
+    // Нижняя полоса по замеру Эскиза: 181 px на телефоне, 108 px от md.
+    expect(html).toMatch(/h-\[181px\] md:h-\[108px\]/);
     expect(html).toMatch(/motion-safe:animate-pulse/);
     expect(html).not.toMatch(/ds-skeleton/); // у ds-skeleton мерцание без учёта reduced-motion
     // Радар в живом блоке — та же рамка и та же шкала.
     const css = read('components/safety/LiveStatus.tsx');
     expect(css).toMatch(/\.kh-live \.radar\{position:relative;border:1px solid var\(--border\);border-radius:16px;padding:16px/);
     expect(css).toMatch(/\.kh-live \.radar \.scope\{position:relative;width:100%;max-width:300px/);
+  });
+
+  it('тот же скелет стоит на странице после H1 и лида, на месте радара', () => {
+    const page = renderToString(<SafetyPage />);
+    const skeleton = renderToString(<RadarSkeleton />);
+    expect(page).not.toMatch(/Загрузк/);
+    expect(page).toContain(skeleton);
+    const h1 = page.indexOf('<h1');
+    expect(h1).toBeGreaterThan(-1);
+    expect(page.indexOf('Какая обстановка на Камчатке сейчас')).toBeGreaterThan(h1);
+    expect(page.indexOf('data-safety-skeleton')).toBeGreaterThan(page.indexOf('Радар, предупреждения и коды вулканов'));
+    expect(skeleton.replace(/<[^>]+>/g, '').trim()).toBe('');
   });
 });
 
@@ -91,7 +110,8 @@ describe('кнопка push в SSR — «Подписаться на трево�
     expect(TOURIST_PUSH_LABELS.offer).toBe('Подписаться на тревоги');
     expect(html).not.toMatch(/Загрузк/);
     expect(html).not.toMatch(/animate-spin/);
-    expect(html).not.toMatch(/disabled/);
+    expect(html).not.toMatch(/\sdisabled[=>\s]/); // не заблокирована нативно
+    expect(html).toMatch(/aria-disabled="true"/);
   });
 
   it('карточка PushSafetyOffer целиком', () => {
@@ -99,6 +119,50 @@ describe('кнопка push в SSR — «Подписаться на трево�
     expect(html).toContain('Предупреждения о безопасности');
     expect(html).toContain('Подписаться на тревоги');
     expect(html).not.toMatch(/Загрузк/);
+  });
+
+  it('нажатие в проверке не молчит: aria-disabled, «Проверяем…», цель 44 px; проверка кончилась — подпись вернулась', async () => {
+    const { render, fireEvent, screen, cleanup, act } = await import('@testing-library/react');
+    let finish: (v: unknown) => void = () => {};
+    const ready = new Promise((r) => { finish = r; });
+    Object.defineProperty(navigator, 'serviceWorker', { value: { ready }, configurable: true });
+    Object.defineProperty(window, 'PushManager', { value: function PushManager() {}, configurable: true });
+    vi.stubGlobal('Notification', { permission: 'default' });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ key: 'BKey' }) })));
+    try {
+      render(<PushSubscribeButton audience="tourist" />);
+      const btn = screen.getByRole('button');
+      expect(btn.getAttribute('aria-disabled')).toBe('true');
+      expect(btn.className).toMatch(/min-h-\[44px\]/);
+      expect(btn.textContent).toBe('Подписаться на тревоги');
+      fireEvent.click(btn);
+      expect(screen.getByRole('button').textContent).toBe('Проверяем…');
+      await act(async () => { finish({ pushManager: { getSubscription: async () => null } }); });
+      const after = screen.getByRole('button');
+      expect(after.getAttribute('aria-disabled')).toBeNull();
+      expect(after.textContent).toBe('Подписаться на тревоги');
+      expect(after.className).toMatch(/min-h-\[44px\]/);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+    expect(TOURIST_PUSH_LABELS.checking).toBe('Проверяем…');
+  });
+
+  it('сервер знает, что ключа нет, — кнопки нет и в серверном HTML', () => {
+    const html = renderToString(<PushSubscribeButton audience="tourist" pushConfigured={false} />);
+    expect(html).not.toMatch(/Подписаться на тревоги|<button/);
+    expect(renderToString(<PushSafetyOffer pushConfigured={false} />)).not.toContain('Подписаться на тревоги');
+    expect(renderToString(<PushSafetyOffer pushConfigured />)).toContain('Подписаться на тревоги');
+    // Не передан — как раньше, решает клиент.
+    expect(renderToString(<PushSafetyOffer />)).toContain('Подписаться на тревоги');
+  });
+
+  it('страница передаёт серверное знание о ключе: публичный и приватный, как /api/push/vapid-public-key', () => {
+    const page = code('app/safety/page.tsx');
+    expect(page).toMatch(/NEXT_PUBLIC_VAPID_KEY/);
+    expect(page).toMatch(/VAPID_PRIVATE_KEY/);
+    expect(page).toMatch(/pushConfigured=\{pushConfigured\(\)\}/);
   });
 
   it('подписи после проверки уточняются', () => {
@@ -123,10 +187,11 @@ describe('живой блок /safety в SSR', () => {
     expect(text).not.toMatch(/спокойн|нормальн|опасности нет|всё хорошо/i);
   });
 
-  it('страница ждёт снимок и отдаёт его без Suspense и без текста загрузки', () => {
+  it('страница отдаёт снимок в Suspense со скелетом без слов, без текста загрузки', () => {
     const page = code('app/safety/page.tsx');
     expect(page).toMatch(/await getSafetyLiveData\(\{ alertsLimit: SAFETY_PAGE_ALERTS_LIMIT \}\)\.catch\(\(\) => null\)/);
-    expect(page).not.toMatch(/Suspense|Загрузк/);
+    expect(page).toMatch(/fallback=\{<RadarSkeleton/);
+    expect(page).not.toMatch(/Загрузк/);
     expect(page).toMatch(/safetySnapshotMissingText/);
   });
 

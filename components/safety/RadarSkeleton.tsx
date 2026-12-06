@@ -1,0 +1,30 @@
+/**
+ * Скелет живого блока /safety — без слов (Эскиз, 07.12).
+ *
+ * Один на двоих: стоит и в <Suspense fallback> страницы (после H1 и лида,
+ * на месте радара), и в loading.tsx перехода. Размеры — по настоящему блоку
+ * `.kh-live .radar` (components/safety/LiveStatus.tsx): рамка 16 px, отступ
+ * 16 px, квадрат шкалы до 300 px и нижняя полоса «центр + геолокация +
+ * легенда» (`.rmeta`): 181 px на телефоне, 108 px от `md` (замер Эскиза на
+ * 390 и 1440). Затем две строки ленты. Слов нет, мерцание — только при
+ * prefers-reduced-motion: no-preference (`motion-safe`).
+ */
+export function RadarSkeleton() {
+  return (
+    <div data-safety-skeleton="" aria-hidden="true" style={{ marginBottom: 24 }}>
+      <div
+        className="motion-safe:animate-pulse"
+        style={{ background: 'var(--bg-hover)', borderRadius: 16, border: '1px solid transparent', padding: 16, marginBottom: 24 }}
+      >
+        {/* Квадрат шкалы: как .scope радара — 100% ширины, не больше 300 px. */}
+        <div style={{ width: '100%', maxWidth: 300, aspectRatio: '1 / 1', margin: '0 auto' }} />
+        {/* Центр, «Моё местоположение», легенда (.rmeta): 181 px / 108 px. */}
+        <div className="h-[181px] md:h-[108px]" />
+      </div>
+      <div className="motion-safe:animate-pulse" style={{ display: 'grid', gap: 10 }}>
+        <div style={{ height: 14, width: '82%', borderRadius: 6, background: 'var(--bg-hover)' }} />
+        <div style={{ height: 14, width: '58%', borderRadius: 6, background: 'var(--bg-hover)' }} />
+      </div>
+    </div>
+  );
+}

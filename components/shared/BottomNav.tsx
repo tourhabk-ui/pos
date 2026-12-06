@@ -78,7 +78,18 @@ export function activeNavIndex(activePath: string): number {
   return ITEMS.findIndex((it) => it.activeOn.includes(activePath));
 }
 
-const NAV_PROGRESS_CSS = `
+/**
+ * Цвет полосы: #006CE4 на тёмной шапке (#0D1117) читается, а на синей шапке
+ * светлой темы (#003580) даёт 2,34:1 — там полоса белая (Эскиз 07.12).
+ * Светлая тема — `data-theme="light"` и тема по умолчанию (без атрибута).
+ */
+export const NAV_PROGRESS_COLOR_DARK = '#006CE4';
+export const NAV_PROGRESS_COLOR_LIGHT = '#FFFFFF';
+
+export const NAV_PROGRESS_CSS = `
+.nav-progress > span:first-child { background: ${NAV_PROGRESS_COLOR_LIGHT}; }
+:root[data-theme="dark"] .nav-progress > span:first-child,
+[data-theme="dark"] .nav-progress > span:first-child { background: ${NAV_PROGRESS_COLOR_DARK}; }
 @media (prefers-reduced-motion: no-preference) {
   .nav-progress > span { width: 40%; animation: navProgress 1.1s ease-in-out infinite; }
 }
@@ -150,7 +161,7 @@ export default function BottomNav({ activePath, onNavClick }: BottomNavProps) {
       }}
     >
       {progress && typeof document !== 'undefined' && createPortal(
-        // 2 px, #006CE4, без текста и без blur (Эскиз 07.12). В портал: у бара
+        // 2 px, без текста и без blur (Эскиз 07.12); цвет — в NAV_PROGRESS_CSS. В портал: у бара
         // backdrop-filter, и fixed-потомок внутри него встал бы к низу бара,
         // а не к верху экрана. Неопределённая полоса: движение — только при
         // prefers-reduced-motion: no-preference, иначе статичная полоса.
@@ -160,7 +171,7 @@ export default function BottomNav({ activePath, onNavClick }: BottomNavProps) {
           className="nav-progress md:hidden"
           style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '2px', zIndex: 1000, overflow: 'hidden', pointerEvents: 'none' }}
         >
-          <span style={{ display: 'block', height: '100%', background: '#006CE4' }} />
+          <span style={{ display: 'block', height: '100%' }} />
           <style>{NAV_PROGRESS_CSS}</style>
         </span>,
         document.body,
