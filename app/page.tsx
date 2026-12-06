@@ -19,6 +19,7 @@ import { DeskPlanChanges } from '@/components/homepage/desk/DeskPlanChanges'
 import { DeskVolcanoBoard } from '@/components/homepage/desk/DeskVolcanoBoard'
 import { DeskTours } from '@/components/homepage/desk/DeskTours'
 import { DeskHelp } from '@/components/homepage/desk/DeskHelp'
+import { DeskMoreTours } from '@/components/homepage/desk/DeskMoreTours'
 import { DeskAbout } from '@/components/homepage/desk/DeskAbout'
 import { getPlatformCounts } from '@/lib/stats/platform-counts'
 import { defaultOgImages, DEFAULT_OG_IMAGE } from '@/lib/seo/og-image';
@@ -148,6 +149,13 @@ export default async function Page() {
               <DeskVolcanoBoard volcanoes={brief.svodka?.volcanoes ?? null} />
             </div>
           </section>
+
+          {/* «Ещё туры» (слово владельца 07.12, разбор Эскиза): туры витрины 5–8
+              из того же fetchPlates и ряд видов с живыми турами — ниже
+              обстановки, чтобы она не сдвигалась. Только десктоп-дерево. */}
+          <SectionErrorBoundary>
+            <DeskMoreTours plates={plates} total={catalogSummary?.total ?? null} byActivity={catalogSummary?.byActivity ?? null} />
+          </SectionErrorBoundary>
 
           <DeskHelp />
 
