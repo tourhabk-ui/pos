@@ -481,8 +481,7 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.meta-short')?.textContent).toMatch(/^Снято .*\(Камчатка\)\. Снимок до 3 минут\.$/);
     expect(container.querySelector('.meta-short time')?.getAttribute('datetime')).toBe(container.querySelector('.snap .meta time')?.getAttribute('datetime'));
     expect(container.querySelector('.hero-photo .onphoto .btn')?.getAttribute('href')).toBe('/flights');
-    // Подсказку «Мой рейс» не рисуем: закрепления рейса в этой версии нет.
-    expect(container.textContent).not.toMatch(/Закрепите свой рейс/);
+    expect(container.querySelector('[data-pin-hint]')?.textContent).toBe('☆ Закрепите свой рейс — он будет сверху');
   });
 
   it('«ещё N задержаны» — своё число у вылета и у прилёта, по направлению', () => {

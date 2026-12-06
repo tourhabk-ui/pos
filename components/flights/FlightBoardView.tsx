@@ -28,7 +28,9 @@ import { AirportWeather } from '@/components/flights/AirportWeather';
 import { FlightBoardSearch } from '@/components/flights/FlightBoardSearch';
 import { FlightBoardStale } from '@/components/flights/FlightBoardStale';
 import { FlightGate } from '@/components/flights/FlightGate';
+import { FlightPinButton, FlightPinHint, FlightPinSync } from '@/components/flights/FlightPin';
 import { gateEligible } from '@/lib/flights/pkc-gate';
+import { flightPinId } from '@/lib/flights/flight-pin';
 import Link from 'next/link';
 import {
   FLIGHTS_ABOUT_SOURCES, FLIGHTS_ABOUT_TITLE, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_AIRPORT_KM_TO_CITY,
@@ -80,7 +82,7 @@ function StatusChip({ f }: { f: BoardFlight }) {
   return <span className={`bd ${badge}`}>{label}</span>;
 }
 
-function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: boolean; now: Date }) {
+function FlightRow({ f, withDirection, now, pinOrder }: { f: BoardFlight; withDirection?: boolean; now: Date; pinOrder: number }) {
   const sched = kamchatkaClock(f.scheduledAt);
   const exp = f.expectedAt ? kamchatkaClock(f.expectedAt) : null;
   const late = f.lateMinutes !== null && f.lateMinutes >= 15 ? f.lateMinutes : null;
@@ -97,7 +99,13 @@ function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: 
   const isLate = f.statusKind === 'delayed' || late !== null;
 
   return (
-    <tr className={isLate ? 'row late' : 'row'} data-flight={f.flight} data-f={flightSearchText(f)}>
+    <tr
+      className={isLate ? 'row late' : 'row'}
+      data-flight={f.flight}
+      data-f={flightSearchText(f)}
+      data-pin-id={flightPinId(f)}
+      data-pin-order={pinOrder}
+    >
       {shifted ? (
         <td className="c-time shifted">
           <span className="vh">ожидается </span>
@@ -134,6 +142,14 @@ function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: 
         {noteParts.length > 0 ? noteParts.join('. ') : null}
         {gateEligible(f, now) && f.cardId ? <FlightGate cardId={f.cardId} /> : null}
       </td>
+      <td className="c-pin">
+        <FlightPinButton
+          id={flightPinId(f)}
+          flight={flightNumbersLabel(f)}
+          city={f.city}
+          time={sched.time}
+        />
+      </td>
     </tr>
   );
 }
@@ -163,11 +179,12 @@ function FlightTable({
             <th>Авиакомпания</th>
             <th>Статус</th>
             <th>Примечание</th>
+            <th className="th-pin">Мой рейс</th>
           </tr>
         </thead>
         <tbody>
-          {flights.map((f) => (
-            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} now={now} />
+          {flights.map((f, i) => (
+            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} now={now} pinOrder={i} />
           ))}
         </tbody>
       </table>
@@ -241,7 +258,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
   );
 
   return (
-    <div className="flights-board">
+    <div className="flights-board" data-board={allFailed ? 'failed' : 'ok'}>
 
       <header className="hero">
         <div className="hero-photo">
@@ -326,6 +343,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
         )}
 
         <div className="board">
+          <FlightPinHint />
+          <FlightPinSync />
           {/* Якоря вкладок — внутри табло, а не над шапкой: /flights#departures
               прокручивает к вкладкам, а не к верху страницы (Эскиз 04.12). */}
           <i id="delays" className="tgt" aria-hidden="true" />
