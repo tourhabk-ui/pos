@@ -109,8 +109,10 @@ describe('разметка героя', () => {
     expect(h1).toHaveLength(1);
     expect(h1[0].textContent).toBe('Погода на Авачинском вулкане');
     const head = h1[0].parentElement!;
-    expect(head.className).toContain('max-md:contents');
-    expect(head.outerHTML).not.toMatch(/sr-only|hidden/);
+    expect(head.tagName).toBe('HEADER');
+    expect(head.className).not.toMatch(/contents/);
+    expect(h1[0].className).not.toMatch(/sr-only|hidden/);
+    expect(head.querySelector('.wx6-intro')!.className).not.toMatch(/sr-only|hidden/);
     expect(head.textContent).toContain(
       'Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.',
     );

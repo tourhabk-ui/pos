@@ -12,7 +12,7 @@
  *    не дублируем, бейджей предупреждений нет;
  *  - SOS, 112, МЧС, УГМС («не прочитан»), офлайн-пометка и «прогноз модели»
  *    на месте; H1 и вводный абзац видимы и не сокращены;
- *  - в CSS v6 нет стекла (кроме почасового в тёмной теме), нет шрифта < 12 px,
+ *  - в CSS v6 нет стекла и blur, нет шрифта < 12 px,
  *    нет кэша; фото шапки — только тёмная тема и только CSS-фон.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -92,8 +92,8 @@ describe('v6: только <768 px, разметка одна', () => {
     const css = v6Css();
     expect(css).toMatch(/@media \(max-width: 767px\) \{/);
     const queries = [...css.matchAll(/@media ([^{]+)\{/g)].map((m) => m[1].trim());
-    // допустимы: сам 767, узкий 374, reduced-transparency и @supports внутри него
-    for (const q of queries) expect(q).toMatch(/^\((max-width: (767|374)px|prefers-reduced-transparency: reduce)\)$/);
+    // допустимы: сам 767 и узкий 374 (вложенный)
+    for (const q of queries) expect(q).toMatch(/^\(max-width: (767|374)px\)$/);
     expect(css).not.toMatch(/min-width:\s*\d+px\)/);
   });
 
@@ -131,9 +131,13 @@ describe('v6: SEO — H1, абзац, ссылки, один DOM', () => {
     expect(h1.textContent).toBe('Погода на Камчатке');
     expect(h1.className).not.toMatch(/sr-only|hidden/);
     const head = h1.parentElement!;
-    expect(head.className).toContain('max-md:contents');
-    expect(head.outerHTML).not.toMatch(/sr-only|hidden/);
-    expect(head.textContent).toContain('Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.');
+    expect(head.tagName).toBe('HEADER');
+    expect(head.className).not.toMatch(/contents/);
+    expect(h1.className).not.toMatch(/sr-only|hidden/);
+    expect(head.querySelector('.wx6-intro')!.className).not.toMatch(/sr-only|hidden/);
+    expect(head.querySelector('.wx6-intro')!.textContent).toBe(
+      'Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.',
+    );
   });
 
   it('чипы и карточки мест — обычные <a href> на /weather и /weather/<slug>, все 9', () => {
@@ -211,7 +215,7 @@ describe('v6: лента мест', () => {
     expect(statSync(hero).size).toBeLessThan(80_000);
   });
 
-  it('название одно: без дубля подзаголовком; район — только Эссо, Ключи, Палана', () => {
+  it('название одно: без дубля подзаголовком; район — только Эссо и Ключи, у Паланы второй строки нет', () => {
     const { container } = render(<WeatherView data={page()} />);
     const subs: Record<string, string> = {};
     for (const c of container.querySelectorAll('.wx6-pc')) {
@@ -223,12 +227,18 @@ describe('v6: лента мест', () => {
     expect(subs).toEqual({
       '/weather/esso': 'Быстринский район',
       '/weather/klyuchi': 'Усть-Камчатский район',
-      '/weather/palana': 'Тигильский район',
     });
+    expect(container.querySelector('.wx6-pc[href="/weather/palana"] .wx6-pc-sub')).toBeNull();
     const names = [...container.querySelectorAll('.wx6-pc-name')].map((n) => n.textContent!.trim());
     expect(names[0]).toBe('Петропавловск');
     expect(names).toContain('Авачинский вулкан');
     expect(names).not.toContain('Авачинский');
+    const imgs = [...container.querySelectorAll('.wx6-pc img')];
+    expect(imgs.length).toBeGreaterThan(0);
+    for (const img of imgs) {
+      expect(img.getAttribute('sizes')).toBe('120px');
+      expect(img.getAttribute('loading')).toBe('lazy');
+    }
   });
 
   it('текущее место — aria-current; температура и «ощущается» на фоне карточки; нет прогноза — честная строка', () => {
@@ -292,6 +302,17 @@ describe('v6: предупреждение, почасовой, неделя', (
     expect(css).toContain('--w6-warn: #8A5300');
   });
 
+  it('атрибут open у предупреждения только при красном уровне, без open={false}', () => {
+    const yellow = renderToStaticMarkup(<WeatherView data={page({ warnings: { kind: 'ok', checkedAt: '2026-12-06T02:29:00.000Z', items: [item(1)] } })} />);
+    const y = yellow.match(/<details[^>]*data-wx-hero-warning[^>]*>/);
+    expect(y?.[0]).toBeTruthy();
+    expect(y![0]).not.toMatch(/\sopen\b/);
+    const red = renderToStaticMarkup(<WeatherView data={page({ warnings: { kind: 'ok', checkedAt: '2026-12-06T02:29:00.000Z', items: [item(3)] } })} />);
+    const r = red.match(/<details[^>]*data-wx-hero-warning[^>]*>/);
+    expect(r?.[0]).toBeTruthy();
+    expect(r![0]).toMatch(/\sopen\b/);
+  });
+
   it('нет предупреждений / не прочитаны / источник молчит — прежние строки, текст не потерян', () => {
     const none = render(<WeatherView data={page({ warnings: { kind: 'ok', checkedAt: '2026-12-06T02:29:00.000Z', items: [] } })} />);
     expect(none.container.querySelector('[data-wx-hero-warning]')).toBeNull();
@@ -314,12 +335,28 @@ describe('v6: предупреждение, почасовой, неделя', (
     expect(sec.querySelector('.wx6-upd')!.getAttribute('title')).toBe('прогноз модели');
     // родитель с sr-only — relative: скрытый текст не раздувает страницу
     expect(sec.querySelector('.wx6-hs')!.className).toContain('relative');
-    expect(v6Css()).toMatch(/\.wx6 \.wx6-hs \{[^}]*width: calc\(24 \* 46px\) !important;/);
+    expect(v6Css()).toMatch(/\.wx6 \.wx6-hs \{[^}]*width: calc\(var\(--n\) \* 46px\) !important;/);
+    expect((sec.querySelector('.wx6-hs') as HTMLElement).style.getPropertyValue('--n')).toBe('10');
     // кривая телефона пересчитана под колонку 46: ширина svg = число часов × 46
     const m = sec.querySelector('svg[data-wx-curve-m]')!;
     expect(Number(m.getAttribute('width'))).toBe(10 * 46);
     // десктопная кривая прежняя (64 px на час)
     expect(Number(sec.querySelector('svg[data-wx-curve]')!.getAttribute('width'))).toBe(10 * 64);
+  });
+
+  it('почасовой: ширина ленты от hours.length, кривая и подписи сходятся при 12 часах', () => {
+    const w = okWeather('petropavlovsk', { hours: hours(12) });
+    const { container } = render(<WeatherView data={page({ selected: w })} />);
+    const hs = container.querySelector('.wx6-hs') as HTMLElement;
+    expect(hs.style.getPropertyValue('--n')).toBe('12');
+    expect(v6Css()).toMatch(/\.wx6 \.wx6-hs \{[^}]*width: calc\(var\(--n\) \* 46px\) !important;/);
+    expect(Number(container.querySelector('svg[data-wx-curve-m]')!.getAttribute('width'))).toBe(12 * 46);
+    expect(Number(container.querySelector('svg[data-wx-curve]')!.getAttribute('width'))).toBe(12 * 64);
+    expect(container.querySelectorAll('.wx6-hs-hours > li')).toHaveLength(12);
+    const temps = [...container.querySelectorAll('.wx6-temp')] as HTMLElement[];
+    expect(temps).toHaveLength(12);
+    expect(temps[0]!.style.left).toBe(`${((0.5 / 12) * 100).toFixed(3)}%`);
+    expect(temps[11]!.style.left).toBe(`${((11.5 / 12) * 100).toFixed(3)}%`);
   });
 
   it('неделя: строки в сетку, осадки только при precipProbMax, пустая ячейка не выдумывается, ветер — в раскрытии', () => {
@@ -335,7 +372,10 @@ describe('v6: предупреждение, почасовой, неделя', (
     expect(rows[0].querySelector('.wx6-day-wind')!.textContent).toBe('Ветер: западный, до 5 м/с, порывы до 10 м/с.');
     expect(rows[0].querySelector('details > .wx6-day-wind')).toBeTruthy();
     expect(rows[0].querySelector('.wx6-track i')).toBeTruthy();
-    expect(v6Css()).toMatch(/grid-template-columns: 84px 22px minmax\(0, 1fr\) 46px 72px;/);
+    expect(v6Css()).toMatch(/grid-template-columns: 84px 22px minmax\(0, 1fr\) 46px 72px 16px;/);
+    expect(rows[0].querySelector('.wx6-day-chev svg')).toBeTruthy();
+    expect(rows[1].querySelector('.wx6-day-chev svg')).toBeNull();
+    expect(rows[0].querySelector('.wx6-day-more')!.className).toContain('max-md:hidden');
     expect(v6Css()).toMatch(/\.wx6-day-main \{[^}]*min-height: 44px;/);
     // на ≥768 строка прежняя: десктопная строка подробностей и «По частям дня» на месте
     expect(rows[0].textContent).toContain('По частям дня');
@@ -384,14 +424,17 @@ describe('v6: что не тронуто — SOS, 112, МЧС, УГМС, офл�
 });
 
 describe('v6: стекло, шрифты, тема, фото шапки', () => {
-  it('стекло только у почасового в тёмной теме, blur ≤ 10 px, запасной сплошной фон и reduced-transparency', () => {
+  it('факты шапки и подпись карточки места переносятся, а не режутся nowrap', () => {
+    const css = v6Rules();
+    expect(css).toMatch(/\.wx6 \.wx6-facts \{[^}]*white-space: normal;/);
+    expect(css).toMatch(/\.wx6 \.wx6-pc-f \{[^}]*white-space: normal;[^}]*-webkit-line-clamp: 2;/);
+  });
+
+  it('карточки сплошные, в том числе почасовой в тёмной теме: в CSS v6 нет blur', () => {
     const css = v6Rules();
     const blurs = [...css.matchAll(/[{;]\s*backdrop-filter:\s*([^;}]+)/g)].map((m) => m[1].trim());
-    expect(blurs.filter((b) => b !== 'none')).toEqual(['blur(10px)']);
-    expect(css).toMatch(/:root\[data-theme="dark"\] \.wx6 \.wx6-hourly \{[^}]*backdrop-filter: blur\(10px\)/);
-    expect(css).toContain('@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))');
-    expect(css).toContain('@media (prefers-reduced-transparency: reduce)');
-    // остальные карточки сплошные, радиус 8
+    expect(blurs.filter((b) => b !== 'none')).toEqual([]);
+    expect(css).not.toMatch(/backdrop-filter:\s*blur/);
     expect(css).toMatch(/:root \.wx6 \.wx-glass,\s*:root \.wx6 \.wx-glass-soft \{[^}]*border-radius: 8px;[^}]*backdrop-filter: none;/);
   });
 

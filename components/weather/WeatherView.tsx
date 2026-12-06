@@ -259,9 +259,13 @@ function SceneSilhouette() {
 }
 
 function SceneHeader({ title }: { title: string }) {
+  // Без display:contents: <header> остаётся в дереве доступности (на десктопе
+  // так и было). «Камчатка · прогноз на 7 дней» на телефоне скрыт, чтобы
+  // над температурой уместились H1 и вводный абзац, как просил Сыщик; в HTML
+  // строка остаётся. На ≥768 порядок и вид прежние.
   return (
-    <header className="wx6-head flex flex-col gap-1 max-md:contents">
-      <p className="wx6-eyebrow text-xs font-medium uppercase tracking-[0.14em] text-[var(--wx-fg-2)]">Камчатка · прогноз на 7 дней</p>
+    <header className="wx6-head flex flex-col gap-1">
+      <p className="wx6-eyebrow text-xs font-medium uppercase tracking-[0.14em] text-[var(--wx-fg-2)] max-md:hidden">Камчатка · прогноз на 7 дней</p>
       <h1 className="wx6-h1 text-[1.75rem] font-semibold leading-tight sm:text-4xl" style={{ fontFamily: 'var(--font-playfair)' }}>
         {title}
       </h1>
@@ -351,7 +355,7 @@ function MobileWarning({ warnings }: { warnings: WarningsRead }) {
   const phenomenon = warningPhenomenon(lead.item.title);
   return (
     <aside className="wx6-warn" aria-label="Предупреждение Росгидромета">
-      <details className="wx6-wcard group" data-wx-hero-warning="" data-level={sev} open={sev === 3}>
+      <details className="wx6-wcard group" data-wx-hero-warning="" data-level={sev} {...(sev === 3 ? { open: true } : {})}>
         <summary>
           <span className="wx6-w1">
             <AlertTriangle size={20} aria-hidden className="wx6-wic" />
@@ -495,7 +499,7 @@ function HourlyCard({ w }: { w: OkWeather }) {
         ) : null}
       </div>
       <div className="overflow-x-auto" tabIndex={0} aria-label="Почасовой прогноз модели, прокручивается вбок">
-        <div className="wx6-hs relative min-w-max" style={{ width }}>
+        <div className="wx6-hs relative min-w-max" style={{ width, ['--n' as string]: hours.length }}>
           <ol className="wx6-hs-hours flex">
             {hours.map((h, i) => (
               <li key={h.time} className="flex shrink-0 flex-col items-center gap-1.5 text-center" style={{ width: HOUR_COL }}>
@@ -637,6 +641,9 @@ function DayRow({ d, today, range }: { d: ForecastDay; today: string; range: { l
           <span className="wx6-day-hi text-lg font-semibold">{d.tempMax !== null ? `${fmtTemp(d.tempMax)}°` : '—'}</span>
           <span className="wx6-track md:hidden">{bar ? <i style={bar} /> : null}</span>
           <span className="wx6-day-lo text-[var(--wx-fg-2)]">{d.tempMin !== null ? `${fmtTemp(d.tempMin)}°` : '—'}</span>
+        </span>
+        <span className={`wx6-day-chev md:hidden${parts.length > 0 ? '' : ' wx6-day-chev-empty'}`} aria-hidden>
+          {parts.length > 0 ? <ChevronDown size={16} className="transition-transform duration-200 group-open:rotate-180" /> : null}
         </span>
       </span>
       <span className="sr-only">
@@ -962,6 +969,7 @@ function PlacesRibbon({ all, current }: { all: PlaceWeather[]; current: string }
                         title={`Фото: ${info.photo.credit}`}
                         loading="lazy"
                         decoding="async"
+                        sizes="120px"
                       />
                     ) : null}
                     <span className="wx6-pc-b">
