@@ -91,6 +91,28 @@ export function groupOverSeats(
   };
 }
 
+/**
+ * Что гейт create_booking_request делает с заявкой, когда мест на дате меньше,
+ * чем людей (ревью #4193): `request` — заявка уходит оператору (запросом на
+ * всю группу — groupOverSeats; тур без календаря или «в любой день сезона» —
+ * запросом мест), `refuse` — отказ с ближайшими датами. Порядок — как в самом
+ * гейте (app/api/mcp/route.ts), сверку держит tests/unit/mcp-big-group.test.ts.
+ * get_tour_availability зовёт это же правило, чтобы не говорить «не
+ * отправляй» там, где гейт отправит, и наоборот.
+ *
+ * Только для `remaining < participants`. Расписание не прочиталось (`null`) —
+ * гейт отвечает «не удалось проверить» и заявки не создаёт: `refuse`. Сезон
+ * тура без календаря здесь не судится: дату вне сезона гейт отклоняет раньше.
+ */
+export function shortDateOutcome(
+  facts: TourGroupFacts | null,
+  a: { participants: number; remaining: number; keepsSchedule: boolean | null },
+): 'request' | 'refuse' {
+  if (a.keepsSchedule === null) return 'refuse';
+  if (!a.keepsSchedule) return 'request';
+  return groupOverSeats(facts, { tourId: 0, participants: a.participants, remaining: a.remaining, hasSchedule: true }) ? 'request' : 'refuse';
+}
+
 /** Строка о местах в ответе и в заявке оператору. */
 export function groupOverSeatsLine(g: GroupOverSeats): string {
   const seats = g.seats_origin === SLOTS_ORIGIN_PLATFORM

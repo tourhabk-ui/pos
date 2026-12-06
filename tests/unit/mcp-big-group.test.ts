@@ -65,6 +65,7 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 
 import { POST } from '@/app/api/mcp/route';
 import { WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
+import { loadTourGroupFacts, shortDateOutcome } from '@/lib/mcp/booking-capacity';
 import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_LEAD_NOTE, VEDAR_SEATS_REQUEST_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
@@ -316,4 +317,34 @@ describe('описание create_booking_request называет запрос 
     expect(BOOKING_REQUEST_TOOL.description).toMatch(/Нет мест — заявки нет/);
     expect(BOOKING_REQUEST_TOOL.description).toMatch(/Запрос оператору вместо отказа, места не закрепляются[^.]*группа больше, чем берёт тур, или не ограничена — запрос на всю группу/);
   });
+});
+
+/**
+ * shortDateOutcome (lib/mcp/booking-capacity) — правило, по которому
+ * get_tour_availability говорит, что гейт сделает с группой на дате, где мест
+ * меньше, чем людей (ревью #4193). Правило — копия порядка самого гейта, и
+ * сверяется с ним вызовом роута на каждом сочетании: тур с календарём и без,
+ * группа без предела, с пределом и не прочитанная, группа в потолке и сверх.
+ */
+describe('исход гейта на дате, где мест не хватит, — то же правило, что у get_tour_availability', () => {
+  const FACTS: Array<[string, Record<string, unknown> | Error]> = [
+    ['без предела', { max_participants: 12, group_size_unlimited: true, activity_type: 'trekking' }],
+    ['с пределом 12', { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' }],
+    ['не прочитана', Object.assign(new Error('группа не прочитана'), { code: '57P01' })],
+  ];
+  it.each([true, false].flatMap((keeps) => FACTS.flatMap(([label, f]) => [6, 20].map((n) => [keeps, label, f, n] as const))))(
+    'календарь %s, группа %s, %i чел. при 4 местах',
+    async (keeps, _label, f, participants) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      avail.keepsSchedule = keeps;
+      facts = f;
+      const expected = shortDateOutcome(await loadTourGroupFacts(70), { participants, remaining: avail.remaining, keepsSchedule: keeps });
+      const before = createLeadMock.mock.calls.length + seatRequestMock.mock.calls.length;
+      const res = await call({ ...BASE, participants });
+      const wrote = createLeadMock.mock.calls.length + seatRequestMock.mock.calls.length > before;
+      expect(wrote ? 'request' : 'refuse').toBe(expected);
+      if (!wrote) expect(res.content[0]?.text).toMatch(/заявка не создана/);
+      vi.restoreAllMocks();
+    },
+  );
 });

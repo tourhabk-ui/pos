@@ -118,3 +118,106 @@ describe('get_tour_availability: группа больше свободных м
     expect(honest).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * Что говорит ответ на дате, где мест меньше, чем людей, — тем же правилом,
+ * что гейт create_booking_request (shortDateOutcome, ревью #4193). Гейт
+ * отправляет такую группу оператору запросом, если тур не ограничивает
+ * группу, группа больше потолка тура или у тура нет календаря («в любой день
+ * сезона»); тогда «не отправляй» и «разделить группу» — неправда. Сверку
+ * правила с самим гейтом держит tests/unit/mcp-big-group.test.ts.
+ */
+describe('get_tour_availability: исход гейта на дате, где мест не хватит', () => {
+  const REQUEST_TAIL = 'заявка на всю группу уйдёт оператору запросом';
+  const DONT_SEND = 'не отправляй заявку на всю группу';
+  type Db = { keeps: boolean | 'fail'; facts?: Record<string, unknown> | 'fail' };
+  const db = (o: Db) => q.mockImplementation(async (sql: string) => {
+    if (/ta_sched/.test(sql)) {
+      if (o.keeps === 'fail') throw Object.assign(new Error('расписание не прочитано'), { code: '57P01' });
+      return { rows: [{ has: o.keeps }] };
+    }
+    if (/SELECT max_participants, group_size_unlimited, activity_type FROM operator_tours/.test(sql)) {
+      if (o.facts === 'fail') throw Object.assign(new Error('группа не прочитана'), { code: '57P01' });
+      return { rows: [o.facts ?? { max_participants: 12, group_size_unlimited: false, activity_type: 'fishing' }] };
+    }
+    if (/closed_by/.test(sql)) return { rows: [] };
+    return { rows: [TOUR] };
+  });
+  const ask = () => getTourAvailabilityForKuzmich({ tour: '37', date_from: '2027-01-15', days: '2', people: '4' });
+
+  beforeEach(() => {
+    q.mockReset(); availability.mockReset(); honest.mockReset();
+    honest.mockResolvedValue({ total: 72000 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-30T00:00:00Z'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it('тур без предела группы: дата «уйдёт запросом», «не отправляй» и поиска даты для группы нет', async () => {
+    db({ keeps: true, facts: { max_participants: 12, group_size_unlimited: true, activity_type: 'fishing' } });
+    availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }, { date: '2027-01-16', remaining: 3 }]);
+    const out = await ask();
+    expect(slotLine(out, '2027-01-15')).toMatch(new RegExp(`свободно 2, .*; на 4 чел\\. мест по календарю не хватит — ${REQUEST_TAIL}$`));
+    expect(out).toContain(`На даты, где сказано «${REQUEST_TAIL}», create_booking_request заявку на 4 чел. не отклонит`);
+    expect(out).not.toContain(DONT_SEND);
+    expect(out).not.toMatch(/итого за 4/);
+    // Окно не ищется второй раз: отказа нет, и «ближайшая дата на всех» не нужна.
+    expect(availability).toHaveBeenCalledTimes(1);
+  });
+
+  it('группа больше потолка тура: запрос, а не «разделить группу»', async () => {
+    db({ keeps: true, facts: { max_participants: 3, group_size_unlimited: false, activity_type: 'fishing' } });
+    availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 3 }]);
+    const out = await ask();
+    expect(slotLine(out, '2027-01-15')).toContain(REQUEST_TAIL);
+    expect(out).not.toContain(DONT_SEND);
+    expect(out).not.toMatch(/разделить группу/);
+  });
+
+  it('тур «в любой день сезона» (календаря нет): запрос; потолок группы не читается', async () => {
+    db({ keeps: false, facts: 'fail' });
+    availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }]);
+    const out = await ask();
+    expect(slotLine(out, '2027-01-15')).toContain(REQUEST_TAIL);
+    expect(out).not.toContain(DONT_SEND);
+    expect(q.mock.calls.some(([sql]) => /group_size_unlimited/.test(String(sql)))).toBe(false);
+  });
+
+  it('тур с пределом, группа в потолок входит: прежний отказ «не отправляй»', async () => {
+    db({ keeps: true });
+    availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }, { date: '2027-01-16', remaining: 6 }]);
+    const out = await ask();
+    expect(slotLine(out, '2027-01-15')).toMatch(/; на 4 чел\. мест не хватит$/);
+    expect(out).toContain(DONT_SEND);
+    expect(out).not.toContain(REQUEST_TAIL);
+  });
+
+  it('расписание или потолок не прочитались — исход гейта на этот случай: отказ, а не запрос', async () => {
+    for (const o of [{ keeps: 'fail' as const }, { keeps: true, facts: 'fail' as const }]) {
+      q.mockReset(); availability.mockReset();
+      db(o);
+      availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }]).mockResolvedValue([]);
+      const out = await ask();
+      expect(out).toContain(DONT_SEND);
+      expect(out).not.toContain(REQUEST_TAIL);
+    }
+  });
+
+  it('пустое окно, тур без предела группы: заявка на дату окна уйдёт запросом, «другой тур» не советуется', async () => {
+    db({ keeps: true, facts: { max_participants: 12, group_size_unlimited: true, activity_type: 'fishing' } });
+    availability.mockResolvedValue([]);
+    const out = await ask();
+    expect(out).toContain('свободных мест с 15.01.2027 по 16.01.2027 нет');
+    expect(out).toContain('Группу на 4 чел. create_booking_request на дату этого окна не отклонит: оператор получит заявку запросом на всю группу');
+    expect(out).not.toMatch(/предложи другой тур/);
+  });
+
+  it('пустое окно, тур с пределом: прежние слова «предложи другой тур»', async () => {
+    db({ keeps: true });
+    availability.mockResolvedValue([]);
+    const out = await ask();
+    expect(out).not.toContain('create_booking_request на дату этого окна не отклонит');
+    expect(out).toMatch(/предложи другой тур/);
+  });
+});

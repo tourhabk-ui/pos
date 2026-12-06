@@ -38,6 +38,7 @@ import { tourDurationDays } from '@/lib/bookings/duration';
 import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
 import { readCalendarDate, type CalendarDateRead } from '@/lib/analytics/kamchatka-day';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
+import { loadTourGroupFacts, shortDateOutcome } from '@/lib/mcp/booking-capacity';
 import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_NO_PEOPLE_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent } from '@/lib/tours/seats-origin';
 
 export { groupTotalLabel, type GroupTotal } from '@/lib/tours/group-total';
@@ -1264,6 +1265,32 @@ function withVedarSeatsNote(lines: string[], people: number | null, shortMarked 
   ];
 }
 
+/**
+ * Хвост строки даты, где мест на группу меньше, а гейт заявки отправит её
+ * оператору запросом (shortDateOutcome, ревью #4193): тур без предела группы,
+ * группа сверх потолка тура, тур без календаря или «в любой день сезона».
+ */
+const GROUP_REQUEST_TAIL = 'заявка на всю группу уйдёт оператору запросом';
+
+/** Что делать с датой, где группа уйдёт запросом, — одной строкой на ответ. */
+function groupRequestLine(people: number): string {
+  return `На даты, где сказано «${GROUP_REQUEST_TAIL}», create_booking_request заявку на ${people} чел. не отклонит: `
+    + 'оператор получит её запросом и ответит, возьмёт ли всю группу. Мест и итога не обещай.';
+}
+
+/**
+ * Как гейт заявки поступит с группой на дате, где мест меньше, чем людей, —
+ * тем же правилом (shortDateOutcome). Расписание и потолок тура читаются один
+ * раз на ответ; потолок — только у тура с календарём: без календаря гейт
+ * отправляет запрос и так. Не прочиталось — исход гейта на этот случай
+ * (`refuse`, его называет shortDateOutcome), со строкой в логе от читателя.
+ */
+async function shortDateOutcomeFor(tourId: number, people: number): Promise<(remaining: number) => 'request' | 'refuse'> {
+  const keeps = await tourKeepsSchedule(tourId);
+  const facts = keeps === true ? await loadTourGroupFacts(tourId) : null;
+  return (remaining) => shortDateOutcome(facts, { participants: people, remaining, keepsSchedule: keeps });
+}
+
 export type NearestSlot =
   /** `vedar` — число мест на дате назвал Ведар (1543): агенту — пометка, не число. */
   | { state: 'found'; date: string; remaining: number; vedar: boolean }
@@ -1362,8 +1389,15 @@ async function emptyWindowAnswer(
     ? await firstFreeSlot(tour.id, afterFrom, horizon, people, 'после окна', cache)
     : null;
   const forGroup = people !== null ? ` на ${people} чел.` : '';
+  // Группу, которую гейт заявки берёт запросом и без мест на дате (тур без
+  // предела группы, группа сверх потолка тура), «другим туром» не отсылаем:
+  // заявка на дату окна уйдёт оператору (shortDateOutcome, ревью #4193).
+  const viaRequest = people !== null && (await shortDateOutcomeFor(tour.id, people))(0) === 'request';
   const lines = [
     `Тур "${tour.title}" (ID${tour.id}): свободных мест с ${dayIn(from, today)} по ${dayIn(to, today)} нет — по расписанию и броням; не обещай места на эти даты.`,
+    ...(viaRequest && people !== null
+      ? [`Группу на ${people} чел. create_booking_request на дату этого окна не отклонит: оператор получит заявку запросом на всю группу и ответит, возьмёт ли.`]
+      : []),
   ];
   if (before?.state === 'found') {
     lines.push(`Раньше этого окна есть ${people !== null ? groupDateForAgent(people, before.vedar) : 'свободная дата'} — ${dayIn(before.date, today)}, ${seatsForAgent(before.remaining, before.vedar)}; её покажет get_tour_availability с date_from=${before.date}.`);
@@ -1379,7 +1413,7 @@ async function emptyWindowAnswer(
   } else if (after.state === 'none') {
     const elsewhere = before === null || before.state === 'none';
     lines.push(`После этого окна до ${dayIn(horizon, today)} свободных дат${forGroup} нет — выезды заняты или не открыты.`
-      + (elsewhere ? ' Не обещай места; предложи другой тур.' : ''));
+      + (elsewhere && !viaRequest ? ' Не обещай места; предложи другой тур.' : ''));
   } else {
     lines.push('Ближайшую свободную дату после этого окна проверить не смог — не говори, что дат нет; предложи повторить позже или страницу тура.');
   }
@@ -1559,6 +1593,11 @@ async function availabilityForTour(
     // называется — «свободно 2; итого за 4 чел.» агент пересказал бы как
     // готовую к заявке сумму, а гейт create_booking_request её отклонит.
     const short = (s: { remaining: number }) => people !== null && s.remaining < people;
+    // Что гейт заявки сделает на такой дате — тем же правилом (ревью #4193):
+    // отказ или заявка оператору запросом. «Не отправляй» — только про отказ.
+    const outcome = people !== null && shown.some(short) ? await shortDateOutcomeFor(tour.id, people) : null;
+    const viaRequest = (s: { remaining: number }) => short(s) && outcome?.(s.remaining) === 'request';
+    const refused = (s: { remaining: number }) => short(s) && !viaRequest(s);
     const totals = people !== null && tour.base_price != null
       ? await Promise.all(shown.map((s) => (short(s) ? null : groupTotalOn(tour, s.date, people))))
       : null;
@@ -1569,7 +1608,7 @@ async function availabilityForTour(
       const price = priceForAgent(s.priceOverride ?? tour.base_price, tour.price_unit);
       const t = totals?.[i];
       const total = people !== null && short(s)
-        ? `; на ${people} чел. мест не хватит`
+        ? (viaRequest(s) ? `; на ${people} чел. мест по календарю не хватит — ${GROUP_REQUEST_TAIL}` : `; на ${people} чел. мест не хватит`)
         : t && people !== null ? `; ${groupTotalLabel(t, people)}` : '';
       // Число мест назвал Ведар (1543) — пометка вместо числа, объяснение одно на ответ.
       return `- ${shortDate(s.date)} (${s.date}): ${seatsForAgent(s.remaining, s.vedarSeats)}${price ? `, ${price}` : ''}${total}`;
@@ -1577,13 +1616,16 @@ async function availabilityForTour(
     const more = slots.length > SHOWN
       ? [`…и ещё ${slots.length - SHOWN} дат с местами до ${shortDate(to)} — чтобы увидеть их, сдвиньте date_from.`]
       : [];
-    const groupLines = people !== null && shown.some(short)
-      ? await shortGroupLines(tour, slots, people, to, today, cache)
+    const groupLines = people !== null
+      ? [
+        ...(shown.some(refused) ? await shortGroupLines(tour, slots, people, to, today, cache) : []),
+        ...(shown.some(viaRequest) ? [groupRequestLine(people)] : []),
+      ]
       : [];
     return [
       ...notes,
       `Тур "${tour.title}" (ID${tour.id}) — свободные даты (реальная занятость мест):`,
-      ...withVedarSeatsNote([...lines, ...more, ...groupLines], people, shown.some((s) => short(s) && s.vedarSeats === true)),
+      ...withVedarSeatsNote([...lines, ...more, ...groupLines], people, shown.some((s) => refused(s) && s.vedarSeats === true)),
       ...await platformClosedLines(tour.id, from, to, today),
       // Ссылка — полным адресом: относительная у внешнего агента никуда не
       // ведёт (проверка MCP 29.09).

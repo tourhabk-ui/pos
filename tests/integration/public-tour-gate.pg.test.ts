@@ -683,7 +683,11 @@ withPg('витрина туров: снятый тур не в плане и н�
       const groupA = await getTourAvailabilityForKuzmich({ tour: a, days: '3', people: '5' });
       expect(groupA).toContain(`После этого окна до ${fmt(horizon)} свободных дат на 5 чел. нет`);
       expect(groupA).not.toContain(fmt(d5));
-      expect(groupA).toMatch(/предложи другой тур/);
+      // Группа (5) больше потолка тура (4): гейт заявки отправит её оператору
+      // запросом на всю группу (слово владельца 08.11, shortDateOutcome) —
+      // «предложи другой тур» было бы неправдой о том, что сделает заявка (ревью #4193).
+      expect(groupA).toContain('Группу на 5 чел. create_booking_request на дату этого окна не отклонит: оператор получит заявку запросом на всю группу');
+      expect(groupA).not.toMatch(/предложи другой тур/);
 
       // B: единственная дата за горизонтом — «до горизонта нет», не «вовсе».
       const farB = await getTourAvailabilityForKuzmich({ tour: b, days: '3' });
