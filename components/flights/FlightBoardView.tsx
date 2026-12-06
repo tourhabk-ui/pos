@@ -276,7 +276,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             />
             <img
               className="bgph-img"
-              alt="Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев"
+              alt=""
+              aria-hidden="true"
               width={2800}
               height={2542}
               src="/img/flights/flights-hero-390.jpg"
