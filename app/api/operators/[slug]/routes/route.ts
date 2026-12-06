@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { routeMarketplaceSql } from '@/lib/routes/marketplace-view';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,9 +42,16 @@ export async function GET(
         vm.tour_image,
         vm.operator_hero_image,
         vm.next_departure_date,
-        vm.next_departure_slots
+        vm.next_departure_slots,
+        -- Метка «число мест назвал Ведар» у той же строки календаря, что
+        -- выбрало представление: (тур, дата) в календаре одна (UNIQUE), а
+        -- deleted_at представление не отсекает — и здесь не отсекается.
+        (ta_o.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS next_departure_vedar
       FROM ${routeMarketplaceSql('vm', { byLink: true })}
       JOIN agent_route_knowledge ark ON ark.id = vm.route_id
+      LEFT JOIN tour_availability ta_o
+             ON ta_o.operator_tour_id = vm.tour_id
+            AND ta_o.date = vm.next_departure_date
       WHERE vm.operator_slug = $1
         AND ark.is_visible = TRUE
       ORDER BY ark.id, vm.marketplace_score DESC
@@ -74,7 +82,11 @@ export async function GET(
       operatorHeroImage: (r.operator_hero_image as string | null) ?? null,
       tourName: r.tour_name,
       nextDeparture: r.next_departure_date,
-      nextSlots: r.next_departure_slots ? Number(r.next_departure_slots) : null,
+      // Дату открыл Ведар, а не оператор (метка 1543): числа нет, есть слова
+      // (lib/tours/seats-origin, пункт 0.8 плана броней).
+      nextSlots: r.next_departure_vedar === true ? null
+        : r.next_departure_slots ? Number(r.next_departure_slots) : null,
+      ...(r.next_departure_vedar === true ? { nextSeatsNote: VEDAR_SEATS_TAG } : {}),
     }));
 
     return NextResponse.json({ success: true, data: routes });

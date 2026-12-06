@@ -36,6 +36,7 @@ import { isoUtcSql, utcWallIsoSql, UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-i
 import { routeInParkSql } from '@/lib/parks/route-in-park';
 import { alertOrigin, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
 import { alertLineIsTitle } from '@/lib/safety/alert-line';
+import { decodeAlertText } from '@/lib/safety/alert-text';
 import { recomputeIsStale } from '@/lib/safety/place-day-status';
 import { ACC_META, isVolcanoObservationStale, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { getZoneWeather, nearestZoneKey, ZONES } from '@/lib/services/safety/zone-weather';
@@ -366,7 +367,7 @@ export function buildWarningRow(
     };
   }
   const skip = (line: string) => skipTitles.some((t) => alertLineIsTitle(line, t));
-  const lines = [...new Set((place.active_alerts ?? []).map((a) => a.trim()).filter(Boolean))].filter((l) => !skip(l));
+  const lines = [...new Set((place.active_alerts ?? []).map((a) => decodeAlertText(a).trim()).filter(Boolean))].filter((l) => !skip(l));
   const stale = recomputeIsStale(place.rs_at, now);
   if (lines.length === 0) {
     if (!place.rs_at) {

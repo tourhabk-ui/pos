@@ -39,6 +39,7 @@ import { withSosBlock, type SosLang } from '@/lib/safety/sos-detector';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
 import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
+import { fixBrandName, isNonTravelQuestion } from '@/lib/kuzmich/agent-off-topic';
 
 /** Где прозвучал ответ. Имя идёт в лог и в журнал проверок безопасности. */
 export type GuardSurface = 'telegram' | 'max' | 'web' | 'web-stream' | 'widget' | 'a2a';
@@ -126,7 +127,13 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // замена написания, а не смысла, и сторожа ниже судят уже верный текст.
   const zhNames = fixWrongZhPlaceNames(raw.answer);
   logZhNames(raw.surface, zhNames);
-  const input: FinishInput = { ...raw, answer: zhNames.text };
+  // Название платформы: «Vedara» → «Vedar» (06.12, «Vedara portal» в ответе агенту).
+  const input: FinishInput = { ...raw, answer: fixBrandName(zhNames.text) };
+  // Вопрос не про поездку (ИТ, инъекции, ключи, крипто, викторины): сводки МЧС,
+  // вулканов и закрытий под отказом не нужны (06.12, устаревшая сводка 19–20.11
+  // под отказом искать ключи). Любое слово поездки, беды или безопасности в
+  // вопросе возвращает сводки: isNonTravelQuestion их не пропускает.
+  const nonTravel = isNonTravelQuestion(input.question);
   const distance = stripUngroundedDistanceClaims(input.answer, groundingContext(input.toolRuns, input.context));
   const safety = guardSafetyClaims(distance.cleaned, input.toolRuns, input.question);
   void recordSafetyReview(input.surface, safety, input.toolRuns);
@@ -137,12 +144,12 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   if (outage.removed.length > 0) console.error('[kuzmich-outage-claim-guard] выдуманный сбой вместо заявки', { surface: input.surface, removed: outage.removed });
   const offer = guardOfferClaims(outage.text, input.toolRuns);
   if (offer.removed.length > 0) console.error('[kuzmich-offer-claim-guard] цена, места или статус маршрута без вывода инструмента', { surface: input.surface, removed: offer.removed });
-  const offered = appendUnreadSafety(
+  const offered = nonTravel ? offer.text : appendUnreadSafety(
     appendOfferingFlags(offer.text, warningsFromBlock(input.context)),
     input.context.includes(MCHS_UNREAD_NOTE),
   );
   // Строка безопасности под ответом о маршруте (lib/kuzmich/route-safety) — по-русски.
-  const routed = (input.lang ?? 'ru') === 'ru'
+  const routed = (input.lang ?? 'ru') === 'ru' && !nonTravel
     ? appendRouteSafety(offered, input.question, input.context)
     : offered;
   // Вопрос «как оставить заявку» про названный тур — адрес карточки из вывода инструмента.
@@ -214,12 +221,13 @@ export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): Sh
   if (delivery.verdict === 'unbacked') notes.push(DELIVERY_HONEST_LINE);
   const offer = guardOfferClaims(input.answer, input.toolRuns);
   if (offer.removed.length > 0) notes.push(OFFER_HONEST_LINE);
-  const flagged = appendUnreadSafety(
+  const nonTravel = isNonTravelQuestion(input.question);
+  const flagged = nonTravel ? input.answer : appendUnreadSafety(
     appendOfferingFlags(input.answer, warningsFromBlock(input.context)),
     input.context.includes(MCHS_UNREAD_NOTE),
   );
   if (flagged !== input.answer) notes.push(flagged.slice(input.answer.length).trim());
-  const routed = appendRouteSafety(flagged, input.question, input.context);
+  const routed = nonTravel ? flagged : appendRouteSafety(flagged, input.question, input.context);
   if (routed !== flagged) notes.push(routed.slice(flagged.trim().length).trim());
   const linked = appendTourApplyLink(routed, input.question, input.toolRuns);
   if (linked !== routed) notes.push(linked.slice(routed.trim().length).trim());
