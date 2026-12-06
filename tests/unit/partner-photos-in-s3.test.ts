@@ -47,6 +47,7 @@ const SITE: Readonly<Record<string, string>> = {
   nav: 'иконки навигации',
   og: 'превью для соцсетей',
   social: 'иконки соцсетей',
+  weather: 'снимки мест и шапки страницы /weather (оформление страницы, автор указан в lib/weather/place-cards.ts)',
 };
 
 /**

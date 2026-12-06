@@ -917,6 +917,295 @@ button.fx-solid-on-photo:hover {
   }
 }
 
+/* ── /weather v6, телефон (< 768 px): плоская тема по выбору человека ───────────
+   Решение владельца 06.12 («хорошо, более-менее, делай»), ТЗ дизайнера Эскиза.
+   Только ширина меньше 768 px: на ≥768 ничего из этого блока не действует, а
+   десктоп v5 и диапазон 768–1023 остаются как были. Тема — та же, что у сайта
+   (`data-theme`, светлая по умолчанию; `prefers-color-scheme` не читается).
+   Карточки сплошные; стекло — только у почасового в ТЁМНОЙ теме, blur ≤ 10 px,
+   с непрозрачным запасным фоном. SOS, 112, шапка сайта, предупреждения МЧС,
+   закрытия и УГМС здесь не перекрашиваются и не прячутся.
+   Шрифт ≥ 12 px, цели нажатия ≥ 44 px. Префикс `:root` поднимает вес выше
+   правил сцены (`.wx-scene[data-wx-scene=…]`). */
+@media (max-width: 767px) {
+  :root .wx-scene.wx6 {
+    --w6-bg: #F5F5F5; --w6-card: #FFFFFF; --w6-bd: #CFD4DC; --w6-fg: #1A1A1A; --w6-mu: #595959;
+    --w6-link: #006CE4; --w6-ic: #38506B; --w6-sun: #B35C00;
+    --w6-line: #006CE4; --w6-area: rgba(0, 108, 228, 0.12); --w6-grid: #E3E6EB; --w6-trk: #DDE3EC; --w6-bar: #006CE4;
+    --w6-scene: #FFFFFF; --w6-glass: #FFFFFF; --w6-glass-bd: #CFD4DC;
+    --w6-chbg: #FFFFFF; --w6-chbd: #006CE4; --w6-sel: #006CE4; --w6-seltx: #FFFFFF;
+    --w6-warn: #8A5300; --w6-warn-ic: #C47A00; --w6-warn-stripe: #C47A00;
+    --w6-warn-orange: #9A3F00; --w6-warn-orange-ic: #C2570C;
+    --w6-warn-red: #B91C1C; --w6-warn-red-ic: #B91C1C;
+    --w6-shadow: none;
+    /* Переменные сцены: существующие компоненты читают их. */
+    --wx-fg: var(--w6-fg); --wx-fg-2: var(--w6-mu); --wx-fg-3: var(--w6-mu); --wx-icon: var(--w6-ic); --wx-sun: var(--w6-sun);
+    --wx-glass: var(--w6-card); --wx-glass-2: var(--w6-card); --wx-glass-border: var(--w6-bd);
+    --wx-track: var(--w6-trk); --wx-chip: var(--w6-chbg); --wx-solid: var(--w6-card);
+    --wx-scene-border: var(--w6-bd); --wx-silhouette: transparent;
+    --wx-bg: var(--w6-bg);
+  }
+  :root[data-theme="dark"] .wx-scene.wx6 {
+    --w6-bg: #253351; --w6-card: #2E3D60; --w6-bd: #4A5B84; --w6-fg: #F2F5FA; --w6-mu: #C3CEE4;
+    --w6-link: #9CC8FF; --w6-ic: #DCE5F7; --w6-sun: #FFC857;
+    --w6-line: #FFC857; --w6-area: rgba(156, 200, 255, 0.20); --w6-grid: rgba(255, 255, 255, 0.14); --w6-trk: #4A5B84; --w6-bar: #FFC857;
+    --w6-scene: #253351; --w6-glass: rgba(255, 255, 255, 0.09); --w6-glass-bd: rgba(255, 255, 255, 0.24);
+    --w6-chbg: #2E3D60; --w6-chbd: #7384AD; --w6-sel: #FFC857; --w6-seltx: #241A00;
+    --w6-warn: #FFC83D; --w6-warn-ic: #FFC83D; --w6-warn-stripe: transparent;
+    --w6-warn-orange: #FFA14A; --w6-warn-orange-ic: #FFA14A;
+    --w6-warn-red: #FF8A80; --w6-warn-red-ic: #FF8A80;
+  }
+
+  /* Сцена — плоская, во всю ширину; звёзды, блик и силуэт ночью/днём не нужны. */
+  :root .wx-scene.wx6 {
+    margin-inline: -1rem;
+    padding: 0 12px 8px;
+    gap: 8px;
+    background: var(--w6-bg);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: var(--w6-fg);
+  }
+  :root .wx-scene.wx6::before,
+  :root .wx-scene.wx6::after { display: none; }
+  .wx6 .wx-silhouette-svg { display: none; }
+
+  /* Порядок блоков (один HTML, порядок — CSS): герой, почасовой, лента, неделя,
+     «Безопасность», УГМС, чипы, приборы, точка, подпись страницы. */
+  .wx6 > .wx6-hourly { order: 1; }
+  .wx6 > .wx6-places { order: 2; }
+  .wx6 > .wx6-week { order: 3; }
+  .wx6 > .wx6-safe { order: 4; }
+  .wx6 > .wx6-ugms { order: 5; }
+  .wx6 > .wx6-chips { order: 6; }
+  .wx6 > .wx6-details { order: 7; }
+  .wx6 > .wx6-point { order: 8; }
+  /* eyebrow и вводный абзац лежат в <header> (display: contents) — это прямые элементы сцены */
+  .wx6 .wx6-eyebrow, .wx6 .wx6-intro { order: 9; }
+  .wx6 .wx6-chips { scroll-margin-top: 60px; }
+
+  /* H1 — видимая мелкая строка над температурой (в HTML и для людей, и для поиска). */
+  .wx6 .wx6-h1 {
+    margin: 0 -12px -8px;
+    padding: 6px 12px 0;
+    background: var(--w6-scene);
+    color: var(--w6-mu);
+    font-family: inherit !important;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+  }
+  .wx6 .wx6-eyebrow, .wx6 .wx6-intro { margin: 4px 0 0; font-size: 12px; line-height: 1.35; letter-spacing: 0; text-transform: none; color: var(--w6-mu); }
+
+  /* Герой */
+  .wx6 .wx6-hero {
+    margin-inline: -12px;
+    padding: 0 12px 8px;
+    background: var(--w6-scene);
+    gap: 0;
+  }
+  :root:not([data-theme="dark"]) .wx6 .wx6-hero { border-bottom: 1px solid var(--w6-bd); }
+  /* Фото шапки — только тёмная тема, CSS-фоном: светлой и десктопу файл не нужен (не грузится).
+     Скрим затемняет левую часть под цифрой и низ, чтобы текст читался (как в макете). */
+  :root[data-theme="dark"] .wx6 .wx6-hero {
+    background:
+      linear-gradient(90deg, rgba(37, 51, 81, 0.90) 0%, rgba(37, 51, 81, 0.62) 38%, rgba(37, 51, 81, 0.18) 100%),
+      linear-gradient(180deg, rgba(37, 51, 81, 0.25) 0, transparent 36%, rgba(37, 51, 81, 0.82) 82%, #253351 100%),
+      url('/images/weather/hero-avachinsky-dark.webp') 70% 20% / cover no-repeat,
+      #253351;
+  }
+  .wx6 .wx6-stale {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    border-left: 3px solid var(--w6-ic);
+    background: var(--w6-card);
+    border-radius: 8px;
+    font-size: 14px;
+  }
+  .wx6 .wx6-hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "now chg" "now warn" "cond cond";
+    gap: 0 10px;
+    align-items: start;
+  }
+  .wx6 .wx6-now { grid-area: now; min-width: 0; }
+  .wx6 .wx6-big { margin: 0; font-size: 72px; line-height: 0.9; font-weight: 300; letter-spacing: -2px; color: var(--w6-fg); }
+  @media (max-width: 374px) { .wx6 .wx6-big { font-size: 64px; } }
+  .wx6 .wx6-feels { margin: 4px 0 0; font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--w6-fg); }
+  .wx6 .wx6-feels b { font-weight: 700; }
+  .wx6 .wx6-chg {
+    grid-area: chg; justify-self: end; align-self: start;
+    display: flex; align-items: center; gap: 4px; min-height: 44px; max-width: 168px;
+    padding: 0 10px 0 12px; border-radius: 22px;
+    color: var(--w6-link); font-size: 15px; font-weight: 600; line-height: 1.15; text-decoration: none; text-align: left;
+  }
+  :root[data-theme="dark"] .wx6 .wx6-chg { background: #253351; color: #F2F5FA; border: 1px solid #4A5B84; }
+  .wx6 .wx6-cond { grid-area: cond; display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; font-size: 14px; font-weight: 700; line-height: 1.25; min-width: 0; }
+  .wx6 .wx6-cond > svg { width: 28px; height: 28px; margin-top: 1px; color: var(--w6-ic); }
+  .wx6 .wx6-cond-t { display: grid; gap: 1px; min-width: 0; }
+  .wx6 .wx6-facts { font-size: 12px; font-weight: 400; line-height: 1.25; color: var(--w6-mu); white-space: nowrap; }
+  .wx6 .wx6-facts b { font-weight: 600; color: var(--w6-fg); }
+
+  /* Предупреждение: без заливки и рамки-карточки, текст цветом уровня. */
+  .wx6 .wx6-warn { grid-area: warn; min-width: 0; max-width: clamp(160px, calc(100vw - 174px), 240px); justify-self: end; width: 100%; }
+  .wx6 .wx6-wcard { --lv: var(--w6-warn); --lv-ic: var(--w6-warn-ic); --lv-stripe: var(--w6-warn-stripe); color: var(--lv); padding-left: 8px; border-left: 3px solid var(--lv-stripe); }
+  .wx6 .wx6-wcard[data-level="2"] { --lv: var(--w6-warn-orange); --lv-ic: var(--w6-warn-orange-ic); --lv-stripe: var(--w6-warn-orange-ic); }
+  .wx6 .wx6-wcard[data-level="3"] { --lv: var(--w6-warn-red); --lv-ic: var(--w6-warn-red-ic); --lv-stripe: var(--w6-warn-red); }
+  :root[data-theme="dark"] .wx6 .wx6-wcard { --lv-stripe: transparent; padding-left: 0; border-left: 0; }
+  .wx6 .wx6-wcard > summary {
+    display: grid; align-content: center; gap: 0; min-height: 44px; padding: 2px 0;
+    list-style: none; cursor: pointer;
+  }
+  .wx6 .wx6-wcard > summary::-webkit-details-marker { display: none; }
+  .wx6 .wx6-w1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .wx6 .wx6-w1 h2 { margin: 0; font-size: 14px; font-weight: 800; line-height: 1.15; color: inherit; }
+  .wx6 .wx6-w2 { font-size: 13px; font-weight: 600; line-height: 1.15; color: inherit; }
+  .wx6 .wx6-w3 { display: block; font-size: 13px; font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; color: inherit; }
+  .wx6 .wx6-w3 time { display: inline; white-space: nowrap; }
+  .wx6 .wx6-w3 abbr { text-decoration: none; }
+  .wx6 .wx6-wic { color: var(--lv-ic); flex: none; }
+  .wx6 .wx6-more { display: inline-flex; align-items: center; white-space: nowrap; font-weight: 700; }
+  .wx6 .wx6-more-o { display: none; }
+  .wx6 .wx6-wcard[open] .wx6-more-c { display: none; }
+  .wx6 .wx6-wcard[open] .wx6-more-o { display: inline; }
+  .wx6 .wx6-wcard[open] .wx6-more svg { transform: rotate(180deg); }
+  .wx6 .wx6-wfull { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 2px; font-size: 13px; line-height: 1.3; overflow-wrap: break-word; }
+  .wx6 .wx6-wfull * { color: inherit; font-size: inherit; }
+  .wx6 .wx6-wfull .wx6-wfull-h { font-weight: 700; margin: 0; }
+  .wx6 .wx6-wfull p { margin: 0; }
+  .wx6 .wx6-wfull a { text-decoration: underline; }
+  .wx6 .wx6-wfull ul { gap: 8px; }
+  /* Тёмная тема: текст лежит на фото — обводка цветом сцены обязательна (на сыром кадре контраст до 1,35:1). */
+  :root[data-theme="dark"] .wx6 .wx6-wcard,
+  :root[data-theme="dark"] .wx6 .wx6-wcard * {
+    text-shadow: -1px -1px 0 #253351, 0 -1px 0 #253351, 1px -1px 0 #253351, -1px 0 0 #253351, 1px 0 0 #253351,
+      -1px 1px 0 #253351, 0 1px 0 #253351, 1px 1px 0 #253351, 0 0 4px #253351, 0 1px 3px rgba(37, 51, 81, 0.95);
+  }
+  :root[data-theme="dark"] .wx6 .wx6-wcard svg { filter: drop-shadow(0 0 0.6px #253351) drop-shadow(0 1px 1px #253351) drop-shadow(0 0 3px #253351); }
+
+  /* Карточки: сплошные, радиус 8. Стекла нет нигде, кроме почасового в тёмной теме. */
+  :root .wx6 .wx-glass,
+  :root .wx6 .wx-glass-soft {
+    background: var(--w6-card);
+    border: 1px solid var(--w6-bd);
+    border-radius: 8px;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .wx6 .wx6-hourly, .wx6 .wx6-week { padding: 8px 10px 10px; }
+  :root[data-theme="dark"] .wx6 .wx6-hourly {
+    background: var(--w6-glass);
+    border-color: var(--w6-glass-bd);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root[data-theme="dark"] .wx6 .wx6-hourly { background: var(--w6-card); }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    :root[data-theme="dark"] .wx6 .wx6-hourly { background: var(--w6-card); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  .wx6 .wx6-hourly, .wx6 .wx6-week, .wx6 .wx6-places { margin: 0; }
+
+  /* Заголовки блоков */
+  .wx6 .wx6-sec-h { padding: 0; flex-wrap: nowrap; }
+  .wx6 .wx6-hourly h2, .wx6 .wx6-week h2, .wx6 .wx6-places-h {
+    margin: 0; font-size: 16px; font-weight: 700; line-height: 1.25; color: var(--w6-fg);
+  }
+  .wx6 .wx6-upd { display: flex; align-items: center; gap: 3px; flex: none; white-space: nowrap; font-size: 12px; line-height: 1.2; color: var(--w6-mu); }
+
+  /* Почасовой: кривая сверху, под ней значок и час; колонка 46 px; скролл только у ленты. */
+  .wx6 .wx6-hs { display: flex; flex-direction: column; width: calc(24 * 46px) !important; }
+  .wx6 .wx6-hs-curve { order: 1; }
+  .wx6 .wx6-hs-hours { order: 2; margin-top: 2px; }
+  .wx6 .wx6-hs-hours li { width: 46px !important; flex-direction: column-reverse; gap: 1px; font-size: 12px; line-height: 1.2; }
+  .wx6 .wx6-hs-hours li > span:first-child { font-size: 12px; color: var(--w6-mu); }
+  .wx6 .wx6-hs-hours li > span:first-child.font-semibold { color: var(--w6-fg); font-weight: 700; }
+  .wx6 .wx6-hs-hours svg { width: 22px; height: 22px; color: var(--w6-ic); }
+  .wx6 .wx6-temp { font-size: 12px; font-weight: 700; color: var(--w6-fg); }
+  .wx6 .wx6-curve { color: var(--w6-line); }
+  .wx6 .wx6-curve-area { fill: var(--w6-area); }
+  .wx6 .wx6-curve-line { stroke: var(--w6-line); }
+  .wx6 .wx6-dot { fill: var(--w6-card); stroke: var(--w6-line); stroke-width: 2; }
+  .wx6 .wx6-dot-cur { fill: var(--w6-line); }
+
+  /* Лента мест: карточки 120 px, зазор 5, видны три и край четвёртой, стрелка 44×44. */
+  .wx6 .wx6-rib-wrap { position: relative; margin-top: 6px; }
+  .wx6 .wx6-rib { overflow-x: auto; margin: 0 -12px; padding: 0 12px 0 8px; -webkit-overflow-scrolling: touch; }
+  .wx6 .wx6-pcs { display: flex; align-items: stretch; gap: 5px; width: max-content; margin: 0; padding: 0; list-style: none; }
+  .wx6 .wx6-pcs > li { display: flex; }
+  .wx6 .wx6-pc {
+    position: relative; display: flex; flex-direction: column; flex: none; width: 120px; min-height: 100%; overflow: hidden;
+    border: 2px solid var(--w6-bd); border-radius: 12px; background: var(--w6-card); color: var(--w6-fg); text-decoration: none;
+  }
+  .wx6 .wx6-pc[aria-current="page"] { border-color: #E8B84A; }
+  .wx6 .wx6-pc img { display: block; flex: none; width: 100%; height: 70px; object-fit: cover; background: var(--w6-bd); }
+  .wx6 .wx6-pc-b { display: grid; align-content: start; gap: 0; min-width: 0; padding: 6px 3px; }
+  .wx6 .wx6-pc-name { display: block; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: -0.04em; color: var(--w6-fg); overflow-wrap: anywhere; }
+  .wx6 .wx6-pin { position: absolute; left: 8px; top: 52px; z-index: 1; color: #E8B84A; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7)); }
+  .wx6 .wx6-pc-sub { font-size: 12px; line-height: 1.2; color: var(--w6-mu); }
+  .wx6 .wx6-pc-t { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--w6-fg); }
+  .wx6 .wx6-pc-t svg { width: 16px; height: 16px; color: var(--w6-ic); }
+  .wx6 .wx6-pc-t b { font-size: 14px; font-weight: 700; line-height: 1; }
+  .wx6 .wx6-pc-f { font-size: 12px; line-height: 1.2; letter-spacing: -0.04em; white-space: nowrap; color: var(--w6-mu); }
+  .wx6 .wx6-rib-next {
+    position: absolute; right: 4px; top: 13px; z-index: 3;
+    display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
+    border: 0; border-radius: 22px; background: #fff; color: #1A1A1A; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); cursor: pointer;
+  }
+
+  /* Неделя: строка ≥ 44 px, сетка 84 / 22 / 1fr / 46 / 72; ветер — в раскрытии. */
+  .wx6 .wx6-week ol { margin: 4px 0 0; gap: 0; }
+  .wx6 .wx6-week ol > li { border-top: 1px solid var(--w6-bd); }
+  .wx6 .wx6-week ol > li:first-child { border-top: 0; }
+  .wx6 .wx6-day { padding: 0; }
+  .wx6 .wx6-day > summary { display: block; }
+  .wx6 .wx6-day-main {
+    display: grid; grid-template-columns: 84px 22px minmax(0, 1fr) 46px 72px; gap: 4px; align-items: center;
+    min-height: 44px;
+  }
+  .wx6 .wx6-day-name { grid-column: 1; grid-row: 1; width: auto; line-height: 1.1; min-width: 0; }
+  .wx6 .wx6-day-name > span:first-child { font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--w6-fg); }
+  .wx6 .wx6-day-name > span:last-child { font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
+  .wx6 .wx6-day-icon { grid-column: 2; grid-row: 1; width: 22px; height: 22px; justify-self: center; color: var(--w6-ic); }
+  .wx6 .wx6-day-sky { grid-column: 3; grid-row: 1; min-width: 0; font-size: 12px; font-weight: 600; line-height: 1.2; color: var(--w6-fg); }
+  .wx6 .wx6-day-prob { grid-column: 4; grid-row: 1; width: auto; justify-content: flex-end; gap: 2px; font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
+  .wx6 .wx6-day-prob svg { width: 12px; height: 12px; color: var(--w6-link); }
+  .wx6 .wx6-day-prob.wx6-empty { visibility: hidden; }
+  .wx6 .wx6-day-temps { grid-column: 5; grid-row: 1; margin: 0; display: grid; grid-template-columns: 26px 1fr 30px; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; }
+  .wx6 .wx6-day-hi { font-size: 12px; font-weight: 700; text-align: left; color: var(--w6-fg); }
+  .wx6 .wx6-day-lo { font-size: 12px; font-weight: 500; text-align: right; color: var(--w6-mu); }
+  .wx6 .wx6-track { position: relative; display: block; height: 5px; border-radius: 3px; background: var(--w6-trk); }
+  .wx6 .wx6-track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--w6-bar); }
+  .wx6 .wx6-day-wind { margin: 0; padding: 0 0 8px; font-size: 14px; line-height: 1.35; color: var(--w6-mu); }
+  .wx6 .wx6-day dl { margin-bottom: 8px; }
+  .wx6 .wx6-legend { margin: 6px 0 0; font-size: 12px; line-height: 1.3; color: var(--w6-mu); }
+
+  /* «Безопасность», УГМС, чипы, приборы */
+  .wx6 .wx6-safe {
+    display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px;
+    border: 1px solid var(--w6-bd); border-radius: 8px; background: var(--w6-card);
+    color: var(--w6-fg); font-size: 14px; font-weight: 600; text-decoration: none;
+  }
+  .wx6 .wx6-safe span { flex: 1; }
+  .wx6 .wx6-ugms > section { padding: 10px; }
+  .wx6 .wx6-chips-h { margin: 0; font-size: 16px; font-weight: 700; color: var(--w6-fg); }
+  .wx6 .wx6-chips a {
+    min-height: 44px; padding: 0 14px; border-radius: 22px; font-size: 15px; font-weight: 600;
+    border-color: var(--w6-chbd); background: var(--w6-chbg); color: var(--w6-link);
+  }
+  .wx6 .wx6-chips a[aria-current="page"] { background: var(--w6-sel); border-color: var(--w6-sel); color: var(--w6-seltx); }
+  .wx6 .wx6-chips ul { flex-wrap: wrap; overflow: visible; gap: 8px; }
+  .wx6 .wx6-chips .ds-label { color: var(--w6-mu); }
+  .wx6 .wx6-details li { border-radius: 8px; }
+  /* Подписи сторон света на компасе — 12 px, а не 9 */
+  .wx6 .wx6-details svg text { font-size: 12px; }
+  .wx6 .wx6-credits { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-muted, inherit); }
+}
+
 /* SectionSwipeBar — полоса подразделов под шапкой. Высота шапки:
    10px + 44px кнопка + 10px (Header.tsx) + safe-area. */
 :root { --header-h: calc(env(safe-area-inset-top, 0px) + 64px); }

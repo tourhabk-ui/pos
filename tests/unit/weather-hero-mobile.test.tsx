@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Мобильный герой /weather (v4, слово владельца 05.12): строка условия,
- * плашка предупреждения, шапка 50 px только у /weather. Десктопный герой
- * остаётся в разметке прежним (скрыт на телефоне классом, а не удалён).
+ * Мобильный герой /weather (v4 → v6, слова владельца 05.12 и 06.12): строка
+ * условия, предупреждение без заливки тремя строками, шапка 50 px только у
+ * /weather. Десктопный герой остаётся в разметке прежним (скрыт на телефоне
+ * классом, а не удалён). Вёрстка v6 целиком — tests/unit/weather-mobile-v6.test.tsx.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ import { cleanup, render } from '@testing-library/react';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
-import { conditionLine, leadWarning, todayPrecipTail, WARNING_TONE } from '@/lib/weather/hero-mobile';
+import { conditionLine, leadWarning, todayPrecipTail, WARNING_LEVEL_TITLE, WARNING_TONE } from '@/lib/weather/hero-mobile';
 import { WeatherView } from '@/components/weather/WeatherView';
 import { weatherPlaceBySlug, WEATHER_PLACES } from '@/lib/weather/places';
 import type { WeatherPageData, MeteoWarningItem } from '@/lib/weather/weather-page';
@@ -50,6 +51,7 @@ describe('плашка предупреждения', () => {
     expect(WARNING_TONE[1].word).toBe('ЖЁЛТОЕ ПРЕДУПРЕЖДЕНИЕ');
     expect(WARNING_TONE[2].word).toBe('ОРАНЖЕВОЕ ПРЕДУПРЕЖДЕНИЕ');
     expect(WARNING_TONE[3].word).toBe('КРАСНОЕ ПРЕДУПРЕЖДЕНИЕ');
+    expect(WARNING_LEVEL_TITLE).toEqual({ 1: 'Жёлтое предупреждение', 2: 'Оранжевое предупреждение', 3: 'Красное предупреждение' });
     expect(WARNING_TONE[1].bg).not.toBe(WARNING_TONE[3].bg);
     expect(WARNING_TONE[2].bg).not.toBe(WARNING_TONE[3].bg);
   });
@@ -83,37 +85,51 @@ describe('разметка героя', () => {
     };
   };
 
-  it('на телефоне: город, тонкая цифра, «Ощущается», условие со снегом за сутки, ветер словом и влажность', () => {
+  it('на телефоне: место, крупная цифра, «ощущается», условие со снегом за сутки, ветер словом и влажность', () => {
     const { container } = render(<WeatherView data={page()} />);
     const m = container.querySelector('[data-wx-hero-mobile]')!;
     expect(m.className).toContain('md:hidden');
-    expect(m.querySelector('[data-wx-hero-place]')?.textContent).toBe('Авачинский вулкан');
-    expect(m.querySelector('[aria-label="Сейчас −6 градусов"]')?.className).toContain('font-extralight');
-    expect(m.textContent).toContain('Ощущается как −12°');
+    // «Камчатка ▾» у края, у места — его имя; ведёт к чипам мест
+    const chip = m.querySelector('[data-wx-hero-place]') as HTMLAnchorElement;
+    expect(chip.textContent).toBe('Авачинский вулкан');
+    expect(chip.getAttribute('href')).toBe('#places');
+    expect(container.querySelector('nav#places')).toBeTruthy();
+    expect(m.querySelector('[aria-label="Сейчас −6 градусов"]')?.className).toContain('wx6-big');
+    expect(m.textContent).toContain('ощущается как −12°');
     expect(m.textContent).toContain('Пасмурно, сегодня небольшой снег');
-    expect(m.textContent).toContain('Ветер западный 5 м/с · Влажность 54%');
+    expect(m.textContent).toContain('Ветер: западный 5 м/с · Влажность: 54%');
     // координаты и высота — не в герое, а в конце экрана
     expect(m.textContent).not.toMatch(/53\.26|158\.83|Высота точки/);
     expect(container.textContent).toMatch(/Точка прогноза: 53\.26, 158\.83/);
   });
 
-  it('H1 один и остаётся «Погода на Авачинском вулкане» (на телефоне — для читалок), без display:none', () => {
+  it('H1 один и остаётся «Погода на Авачинском вулкане» ВИДИМОЙ мелкой строкой на телефоне (не sr-only), вводный абзац не сокращён', () => {
     const { container } = render(<WeatherView data={page()} />);
     const h1 = container.querySelectorAll('h1');
     expect(h1).toHaveLength(1);
     expect(h1[0].textContent).toBe('Погода на Авачинском вулкане');
-    expect(h1[0].parentElement?.className).toContain('max-md:sr-only');
+    const head = h1[0].parentElement!;
+    expect(head.className).toContain('max-md:contents');
+    expect(head.outerHTML).not.toMatch(/sr-only|hidden/);
+    expect(head.textContent).toContain(
+      'Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.',
+    );
   });
 
-  it('плашка — сплошная <summary> со словом уровня, «+1» и полный текст в <details> в HTML', () => {
+  it('предупреждение — <summary> тремя строками со словом уровня, «ещё 1», срок, «Подробнее»; полный текст в <details> в HTML', () => {
     const { container } = render(<WeatherView data={page()} />);
     const d = container.querySelector('[data-wx-hero-warning]')!;
     const summary = d.querySelector('summary') as HTMLElement;
-    expect(summary.textContent).toMatch(/ЖЁЛТОЕ.*ПРЕДУПРЕЖДЕНИЕ/);
-    expect(summary.textContent).toContain('+1');
-    expect(summary.className).toContain('min-h-[44px]');
-    expect(summary.style.backgroundColor).not.toBe('');
-    expect(summary.className).not.toMatch(/glass|backdrop/);
+    expect(d.getAttribute('data-level')).toBe('1');
+    expect((d as HTMLDetailsElement).open).toBe(false);
+    expect(summary.querySelector('h2')?.textContent).toBe('Жёлтое предупреждение');
+    expect(summary.querySelector('.wx6-w2')?.textContent).toBe('Ветер, юг края · ещё 1');
+    // срок по Камчатке: «до 6 дек. 21:00 KMCh»
+    expect(summary.querySelector('.wx6-w3')?.textContent).toMatch(/^до 6 дек\. 21:00 KMCh · Подробнее/);
+    expect(summary.textContent).toContain('Подробнее');
+    // без заливки: ни фона, ни стекла у плашки
+    expect(summary.getAttribute('style')).toBeNull();
+    expect((d.parentElement as HTMLElement).className).not.toMatch(/glass|backdrop|bg-/);
     expect(d.textContent).toContain('Ветер 15–20 м/с.');
     expect(d.textContent).toContain('Метель.');
     expect(d.textContent).toMatch(/Действует до 6 декабря/);
@@ -145,8 +161,25 @@ describe('разметка героя', () => {
     const { container } = render(<WeatherView data={{ ...d, warnings: { kind: 'ok', checkedAt: '2026-12-05T05:00:00.000Z', items: [
       { title: 'Метель — красный уровень', text: 'Опасно.', severity: 3, until: null },
     ] } }} />);
-    const s = container.querySelector('[data-wx-hero-warning] summary') as HTMLElement;
-    expect(s.textContent).toMatch(/КРАСНОЕ.*ПРЕДУПРЕЖДЕНИЕ/);
+    const det = container.querySelector('[data-wx-hero-warning]') as HTMLDetailsElement;
+    const s = det.querySelector('summary') as HTMLElement;
+    expect(s.textContent).toContain('Красное предупреждение');
+    // красный раскрыт сразу, слово видно и в свёрнутом виде; цвет — свой, не оранжевый
+    expect(det.open).toBe(true);
+    expect(det.getAttribute('data-level')).toBe('3');
+    expect(det.textContent).toContain('Опасно.');
+  });
+
+  it('оранжевый — своё слово и свой уровень, не красный', () => {
+    const d = page();
+    const { container } = render(<WeatherView data={{ ...d, warnings: { kind: 'ok', checkedAt: '2026-12-05T05:00:00.000Z', items: [
+      { title: 'Ветер — оранжевый уровень (север края)', text: 'Сильный ветер.', severity: 2, until: null },
+    ] } }} />);
+    const w = container.querySelector('[data-wx-hero-warning]') as HTMLDetailsElement;
+    expect(w.getAttribute('data-level')).toBe('2');
+    expect(w.querySelector('summary h2')?.textContent).toBe('Оранжевое предупреждение');
+    expect(w.querySelector('.wx6-w2')?.textContent).toBe('Ветер, север края');
+    expect(w.open).toBe(false);
   });
 
   it('десктопный герой остаётся (скрыт только на телефоне), id и заголовок прежние', () => {
