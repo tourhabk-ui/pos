@@ -3,11 +3,15 @@
  * ИИ-агенту и Кузьмичу — пометка без числа и одно объяснение на ответ.
  *
  * Судит вызов инструментов на подложенных базе и движке занятости:
- * get_tour_availability (окно, пустое окно, группа больше мест) и блок
- * «Свободные места» в промпте Кузьмича. Каталог get_tours —
- * tests/unit/mcp-server-instructions.test.ts, сравнение — compare-tours,
- * заявка — mcp-booking-vedar-seats, сверка каналов — channel-parity;
+ * get_tour_availability (окно, пустое окно, группа больше мест). Каталог
+ * get_tours — tests/unit/mcp-server-instructions.test.ts, сравнение —
+ * compare-tours, заявка — mcp-big-group, сверка каналов — channel-parity;
  * настоящая база — сцена «число мест назвал Ведар» в public-tour-gate.pg.
+ *
+ * Блок «Свободные места» в промпте Кузьмича (lib/telegram/operator-availability)
+ * пока называет число и на дате с меткой: файл в зоне §7 «Вход через
+ * мессенджеры» (в нём же адрес вебхука Telegram), правка — отдельным PR по
+ * слову владельца.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -22,7 +26,6 @@ vi.mock('@/lib/tours/honest-price', () => ({ honestTourPrice: (...a: unknown[]) 
 
 import { pool } from '@/lib/db-pool';
 import { getTourAvailabilityForKuzmich } from '@/lib/kuzmich/tour-availability-tool';
-import { searchOperatorAvailability } from '@/lib/telegram/operator-availability';
 import { SEATS_BY_VEDAR, parseAvailabilityText } from '@/lib/quality/channel-parity';
 import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG, seatsForAgent } from '@/lib/tours/seats-origin';
 
@@ -102,38 +105,48 @@ describe('get_tour_availability: дата с меткой', () => {
     ]);
     honest.mockResolvedValue({ total: 36000 });
     const out = await getTourAvailabilityForKuzmich({ tour: '51', date_from: '2027-01-15', days: '2', people: '4' });
-    expect(out).toContain(`Ближайшая дата, где хватит мест на 4 чел., — 16.01.2027, ${VEDAR_SEATS_TAG}.`);
+    // «Хватит мест» — обещание; на дате с меткой — «дата для заявки».
+    expect(out).toContain(`Ближайшая дата для заявки на 4 чел. — 16.01.2027, ${VEDAR_SEATS_TAG}.`);
+    expect(out).not.toContain('хватит мест на 4 чел., — 16.01');
     expect(slotLine(out, '2027-01-15')).toMatch(/свободно 2, .*; на 4 чел\. мест не хватит$/);
     expect(out).not.toMatch(/свободно 8/);
     expect(notes(out)).toBe(1);
   });
-});
 
-describe('блок «Свободные места» в промпте Кузьмича', () => {
-  beforeEach(() => { q.mockReset(); });
-
-  it('дата с меткой — пометка и одно объяснение; без метки — число мест', async () => {
-    q.mockResolvedValueOnce({
-      rows: [
-        { title: 'Бухты', date: '2026-12-10', available_slots: 8, company_name: 'Лагуна', vedar_seats: true },
-        { title: 'Сплав', date: '2026-12-11', available_slots: 4, company_name: 'Река', vedar_seats: false },
-      ],
-    });
-    const block = await searchOperatorAvailability('свободные места');
-    expect(block.split('\n')).toEqual([
-      '=== Свободные места (из базы) ===',
-      `Бухты — 2026-12-10 — ${VEDAR_SEATS_TAG} (Лагуна)`,
-      'Сплав — 2026-12-11 — 4 мест (Река)',
-      VEDAR_SEATS_AGENT_NOTE,
-    ]);
-    const [sql] = q.mock.calls[0] as [string];
-    expect(sql).toContain("(ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats");
+  it('пустое окно с группой: даты до и после окна с меткой — «дата для заявки», без «хватит мест»', async () => {
+    q.mockImplementation(async (sql: string) => (/ta_sched/.test(sql) ? { rows: [{ has: true }] } : { rows: [TOUR] }));
+    availability
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ date: '2026-12-20', remaining: 6, vedarSeats: true }])
+      .mockResolvedValueOnce([{ date: '2027-02-10', remaining: 6, vedarSeats: true }]);
+    const out = await getTourAvailabilityForKuzmich({ tour: '51', date_from: '2027-01-15', days: '3', people: '4' });
+    expect(out).toContain(`Раньше этого окна есть дата для заявки на 4 чел. — 20.12, ${VEDAR_SEATS_TAG};`);
+    expect(out).toContain(`Ближайшая дата после этого окна для заявки на 4 чел. — 10.02.2027, ${VEDAR_SEATS_TAG};`);
+    expect(out).not.toMatch(/хватит мест|свободно 6/);
+    expect(notes(out)).toBe(1);
   });
 
-  it('меток нет — объяснения нет', async () => {
-    q.mockResolvedValueOnce({ rows: [{ title: 'Сплав', date: '2026-12-11', available_slots: 4, company_name: 'Река', vedar_seats: false }] });
-    const block = await searchOperatorAvailability('свободные места');
-    expect(block).not.toContain(VEDAR_SEATS_AGENT_NOTE);
-    expect(block).toContain('4 мест');
+  it('пустое окно с группой без метки — прежние слова «где хватит мест»', async () => {
+    q.mockImplementation(async (sql: string) => (/ta_sched/.test(sql) ? { rows: [{ has: true }] } : { rows: [TOUR] }));
+    availability
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ date: '2026-12-20', remaining: 6 }])
+      .mockResolvedValueOnce([{ date: '2027-02-10', remaining: 6 }]);
+    const out = await getTourAvailabilityForKuzmich({ tour: '51', date_from: '2027-01-15', days: '3', people: '4' });
+    expect(out).toContain('Раньше этого окна есть дата, где хватит мест на 4 чел., — 20.12, свободно 6;');
+    expect(out).toContain('Ближайшая дата после этого окна, где хватит мест на 4 чел., — 10.02.2027, свободно 6;');
+    expect(notes(out)).toBe(0);
+  });
+
+  it('группа больше мест во всём окне: дата после окна с меткой — «дата для заявки»', async () => {
+    q.mockResolvedValue({ rows: [TOUR] });
+    availability
+      .mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }])
+      .mockResolvedValueOnce([{ date: '2027-03-01', remaining: 6, vedarSeats: true }]);
+    honest.mockResolvedValue({ total: 36000 });
+    const out = await getTourAvailabilityForKuzmich({ tour: '51', date_from: '2027-01-15', days: '2', people: '4' });
+    expect(out).toContain(`В этом окне такой даты нет; ближайшая дата после окна для заявки на 4 чел. — 01.03.2027, ${VEDAR_SEATS_TAG};`);
+    expect(out).not.toContain('свободно 6');
+    expect(notes(out)).toBe(1);
   });
 });

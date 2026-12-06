@@ -1916,7 +1916,7 @@
                 "enum": [
                   "platform_capacity"
                 ],
-                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
+                "description": "Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -2254,7 +2254,7 @@
                 "enum": [
                   "platform_capacity"
                 ],
-                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
+                "description": "Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -2594,7 +2594,7 @@
                 "enum": [
                   "platform_capacity"
                 ],
-                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
+                "description": "Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -2949,7 +2949,7 @@
                 "enum": [
                   "platform_capacity"
                 ],
-                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
+                "description": "Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -3303,7 +3303,7 @@
                 "enum": [
                   "platform_capacity"
                 ],
-                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
+                "description": "Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -3679,7 +3679,7 @@
                 "enum": [
                   "platform_capacity"
                 ],
-                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
+                "description": "Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [

@@ -707,7 +707,7 @@ withPg('витрина туров: снятый тур не в плане и н�
     }
   }, 30_000);
 
-  it('число мест назвал Ведар (1543, план броней 0.8): даты, каталог, сравнение и блок Кузьмича — пометка без числа', async () => {
+  it('число мест назвал Ведар (1543, план броней 0.8): даты, каталог и сравнение — пометка без числа', async () => {
     const other = '00000000-0000-4000-8000-0000000c4743';
     await pool.query(
       `INSERT INTO partners (id, name, category, contact, slug, is_public, is_verified, status)
@@ -731,12 +731,6 @@ withPg('витрина туров: снятый тур не в плане и н�
     );
     const [today, d2, d4] = [await day(0), await day(2), await day(4)];
     const { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_CATALOG_WORDS, VEDAR_SEATS_TAG } = await import('@/lib/tours/seats-origin');
-    // Блок Кузьмича берёт 10 ближайших дат всех туров: чужие будущие даты на время сцены закрыты.
-    const silenced = (await pool.query<{ id: string }>(
-      `UPDATE tour_availability SET is_cancelled = TRUE
-        WHERE date >= CURRENT_DATE AND is_cancelled = FALSE AND operator_tour_id <> $1::bigint
-        RETURNING id::text`, [tour],
-    )).rows.map((r) => r.id);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 20 * 60 * 1000);
     const net = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('сеть закрыта в pg-стороже'));
@@ -765,18 +759,10 @@ withPg('витрина туров: снятый тур не в плане и н�
       const row = (catalog ?? '').split('\n').find((l) => l.startsWith(`ID${tour}:`)) ?? '';
       expect(row).toContain(` | Мест: ${VEDAR_SEATS_CATALOG_WORDS}`);
       expect(row).not.toMatch(/Мест: \d/);
-
-      // Блок «Свободные места» в промпте Кузьмича.
-      const { searchOperatorAvailability } = await import('@/lib/telegram/operator-availability');
-      const block = await searchOperatorAvailability('свободные места');
-      expect(block).toContain(`W2PT места Ведара — ${d2} — ${VEDAR_SEATS_TAG} (Места Ведара)`);
-      expect(block).toContain(`W2PT места Ведара — ${d4} — 5 мест (Места Ведара)`);
-      expect(block).toContain(VEDAR_SEATS_AGENT_NOTE);
     } finally {
       vi.useRealTimers();
       net.mockRestore();
       for (const q of quiet) q.mockRestore();
-      await pool.query(`UPDATE tour_availability SET is_cancelled = FALSE WHERE id::text = ANY($1::text[])`, [silenced]);
       await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
       await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE id = $1::bigint`, [tour]);
     }

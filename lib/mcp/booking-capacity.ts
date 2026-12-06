@@ -94,7 +94,7 @@ export function groupOverSeats(
 /** Строка о местах в ответе и в заявке оператору. */
 export function groupOverSeatsLine(g: GroupOverSeats): string {
   const seats = g.seats_origin === SLOTS_ORIGIN_PLATFORM
-    ? `на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар по описанию тура)`
+    ? `на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар)`
     : g.seats_on_date === null ? 'расписания у тура в системе нет' : `на дату свободно ${g.seats_on_date} мест`;
   const ceiling = g.tour_max !== null ? `, тур берёт до ${g.tour_max} чел. (так записано у тура)` : '';
   return `${seats}${ceiling}, а в группе ${g.participants} чел.`;

@@ -720,7 +720,8 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       // и по календарю могут принять на эту дату (этап 6). Нет таких — прежние слова.
       const others = await othersOnDate();
       const short = remaining === 0 ? 'нет свободных мест'
-        : vedarSeats ? `мест на ${participants} чел. нет: часть уже занята бронями, а число мест на дате назвал Ведар по описанию тура — оператор его не подтверждал`
+        // Число мест назвал Ведар (1543): его не называем, а «занято бронями» — только если брони есть.
+        : vedarSeats ? `мест на ${participants} чел. не хватает${(slots[0]?.bookedSlots ?? 0) > 0 ? ', часть уже занята бронями' : ''}: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал`
         : `только ${remaining} мест, а нужно ${participants}`;
       return `На ${date} у тура "${tour.title}" ${short} — заявка не создана. ` +
         (nearestWords.length > 0 ? `Ближайшие даты с местами: ${nearestWords.join(', ')}.`
@@ -754,7 +755,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       ? `запрос оператору на всю группу: тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants} — ${groupOverSeatsLine(group)}`
       : platformClosed ? platformClosedTrial({ title: tour.title, id: tour.id, date, participants })
       : `заявка оператору на тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants}; `
-        + (vedarSeats ? `${VEDAR_SEATS_TAG} — дату открыл Ведар по описанию тура.` : `сейчас на эту дату свободно ${remaining} мест.`),
+        + (vedarSeats ? `${VEDAR_SEATS_TAG} — дату открыл Ведар.` : `сейчас на эту дату свободно ${remaining} мест.`),
     'оператору тура');
   // Проба говорит о парке и месте тура то же, что настоящая заявка.
   if (trial) return trial + parkNote + placeNote + planAttachNote(planAttach);

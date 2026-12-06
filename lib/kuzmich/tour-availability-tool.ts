@@ -38,7 +38,7 @@ import { tourDurationDays } from '@/lib/bookings/duration';
 import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
 import { readCalendarDate, type CalendarDateRead } from '@/lib/analytics/kamchatka-day';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
-import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG, seatsForAgent } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent } from '@/lib/tours/seats-origin';
 
 export { groupTotalLabel, type GroupTotal } from '@/lib/tours/group-total';
 
@@ -1357,7 +1357,7 @@ async function emptyWindowAnswer(
     `Тур "${tour.title}" (ID${tour.id}): свободных мест с ${dayIn(from, today)} по ${dayIn(to, today)} нет — по расписанию и броням; не обещай места на эти даты.`,
   ];
   if (before?.state === 'found') {
-    lines.push(`Раньше этого окна есть ${people !== null ? `дата, где хватит мест на ${people} чел.,` : 'свободная дата'} — ${dayIn(before.date, today)}, ${seatsForAgent(before.remaining, before.vedar)}; её покажет get_tour_availability с date_from=${before.date}.`);
+    lines.push(`Раньше этого окна есть ${people !== null ? groupDateForAgent(people, before.vedar) : 'свободная дата'} — ${dayIn(before.date, today)}, ${seatsForAgent(before.remaining, before.vedar)}; её покажет get_tour_availability с date_from=${before.date}.`);
   } else if (before?.state === 'none') {
     lines.push(`Раньше этого окна, с ${dayIn(today, today)} по ${dayIn(beforeTo, today)}, свободных дат${forGroup} тоже нет.`);
   } else if (before?.state === 'failed') {
@@ -1366,7 +1366,7 @@ async function emptyWindowAnswer(
   if (after === null) {
     lines.push(`Дальше года от сегодняшнего дня (после ${dayIn(horizon, today)}) не смотрю.`);
   } else if (after.state === 'found') {
-    lines.push(`Ближайшая ${people !== null ? `дата после этого окна, где хватит мест на ${people} чел.,` : 'свободная дата после этого окна'} — ${dayIn(after.date, today)}, ${seatsForAgent(after.remaining, after.vedar)}; её и следующие покажет get_tour_availability с date_from=${after.date}. До неё мест не обещай.`);
+    lines.push(`Ближайшая ${people !== null ? groupDateForAgent(people, after.vedar, 'после этого окна') : 'свободная дата после этого окна'} — ${dayIn(after.date, today)}, ${seatsForAgent(after.remaining, after.vedar)}; её и следующие покажет get_tour_availability с date_from=${after.date}. До неё мест не обещай.`);
   } else if (after.state === 'none') {
     const elsewhere = before === null || before.state === 'none';
     lines.push(`После этого окна до ${dayIn(horizon, today)} свободных дат${forGroup} нет — выезды заняты или не открыты.`
@@ -1391,7 +1391,7 @@ async function shortGroupLines(
   const head = `На даты, где свободно меньше ${people}, мест на ${people} чел. не хватит: не называй там итог и не отправляй заявку на всю группу.`;
   const inWindow = slots.find((s) => s.remaining >= people);
   if (inWindow) {
-    return [`${head} Ближайшая дата, где хватит мест на ${people} чел., — ${dayIn(inWindow.date, today)}, ${seatsForAgent(inWindow.remaining, inWindow.vedarSeats)}.`];
+    return [`${head} Ближайшая ${groupDateForAgent(people, inWindow.vedarSeats)} — ${dayIn(inWindow.date, today)}, ${seatsForAgent(inWindow.remaining, inWindow.vedarSeats)}.`];
   }
   const horizon = yearAhead(today);
   const afterFrom = addDays(to, 1);
@@ -1400,7 +1400,7 @@ async function shortGroupLines(
   }
   const after = await firstFreeSlot(tour.id, afterFrom, horizon, people, 'для группы', cache);
   if (after.state === 'found') {
-    return [`${head} В этом окне такой даты нет; ближайшая дата после окна, где хватит мест на ${people} чел., — ${dayIn(after.date, today)}, ${seatsForAgent(after.remaining, after.vedar)}; её покажет get_tour_availability с date_from=${after.date}.`];
+    return [`${head} В этом окне такой даты нет; ближайшая ${groupDateForAgent(people, after.vedar, 'после окна')} — ${dayIn(after.date, today)}, ${seatsForAgent(after.remaining, after.vedar)}; её покажет get_tour_availability с date_from=${after.date}.`];
   }
   if (after.state === 'none') {
     return [`${head} До ${dayIn(horizon, today)} даты, где хватит мест на ${people} чел., нет — предложи разделить группу или другой тур.`];

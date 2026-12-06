@@ -86,7 +86,8 @@ export type GroupPrice =
   | { kind: 'schedule_unknown' }
   | { kind: 'no_date' }
   | { kind: 'dates_failed' }
-  | { kind: 'on'; date: string; basis: 'slot' | 'request'; total: GroupTotal };
+  /** `vedar` — дату `slot` открыл Ведар (1543): «мест хватит» не обещаем. */
+  | { kind: 'on'; date: string; basis: 'slot' | 'request'; total: GroupTotal; vedar?: boolean };
 
 /** Первая дата, где мест хватит на всю группу (nearestSlotFor). */
 export type GroupSlot =
@@ -176,9 +177,9 @@ function groupPriceCell(row: CompareRow, people: number): Cell {
   if (g.total.kind !== 'total') {
     return { text: `${label}${tail}`, key: null, gap: g.total.kind === 'tier_miss' ? 'цену называет оператор' : 'итог не посчитан' };
   }
-  const why = g.basis === 'slot'
-    ? `первая дата, где мест хватит на ${people} чел.`
-    : 'первая дата для заявки; расписания нет';
+  const why = g.basis === 'request' ? 'первая дата для заявки; расписания нет'
+    : g.vedar === true ? `первая дата для заявки на ${people} чел.; ${VEDAR_SEATS_TAG}`
+    : `первая дата, где мест хватит на ${people} чел.`;
   return { text: `${label} — на ${longDay(g.date)} (${why})${tail}`, key: String(g.total.total) };
 }
 
@@ -296,7 +297,7 @@ function nearestCell(row: CompareRow, people: number | null, today: string): Cel
     if (s?.state === 'found' && s.vedar === true) {
       // Число мест назвал Ведар (1543): его не называем и «мест хватит» не обещаем.
       return {
-        text: `${longDay(s.date)}, ${VEDAR_SEATS_TAG} — дату открыл Ведар по описанию тура; `
+        text: `${longDay(s.date)}, ${VEDAR_SEATS_TAG} — дату открыл Ведар; `
           + `заявку на ${people} чел. отправить можно, места подтвердит оператор`,
         key: s.date,
       };
@@ -376,7 +377,11 @@ function section(criterion: Criterion, input: CompareRenderInput): Section {
     case 'nearest_date': {
       const cs = cells((r) => nearestCell(r, people, today));
       return {
-        heading: people !== null ? `Ближайшая дата, где мест хватит на ${people} чел.` : CRITERION_HEADING.nearest_date,
+        // Дата с меткой (1543) в столбце — заголовок без «мест хватит».
+        heading: people === null ? CRITERION_HEADING.nearest_date
+          : rows.some((r) => r.groupSlot?.state === 'found' && r.groupSlot.vedar === true)
+            ? `Ближайшая дата для заявки на ${people} чел.`
+            : `Ближайшая дата, где мест хватит на ${people} чел.`,
         mark: markOf(cs, 'value'),
         lines: lines(cs),
       };

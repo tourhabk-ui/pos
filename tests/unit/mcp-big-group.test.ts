@@ -15,7 +15,7 @@ const { createLeadMock, query, seatRequestMock, sendPdAlertMock, partnerNotifyMo
   sendPdAlertMock: vi.fn(),
   partnerNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
   personalNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
-  avail: { remaining: 10, keepsSchedule: true, vedar: false, near: null as number | null },
+  avail: { remaining: 10, keepsSchedule: true, vedar: false, near: null as number | null, booked: 0 },
 }));
 
 vi.mock('@/lib/leads/create', () => ({
@@ -29,6 +29,7 @@ vi.mock('@/lib/planner', () => ({
   // Окно в одну дату — дата заявки; шире — поиск ближайших дат после отказа (`near`, если задан).
   fetchAvailabilityForTour: async (_id: string, from: string, to: string) => [{
     date: from, remaining: from === to ? avail.remaining : avail.near ?? avail.remaining, priceOverride: null, vedarSeats: avail.vedar,
+    bookedSlots: from === to ? avail.booked : 0,
   }],
 }));
 vi.mock('@/lib/seat-requests/service', () => ({
@@ -119,6 +120,7 @@ beforeEach(() => {
   avail.keepsSchedule = true;
   avail.vedar = false;
   avail.near = null;
+  avail.booked = 0;
   facts = { max_participants: 12, group_size_unlimited: true, activity_type: 'trekking' };
   for (const m of [createLeadMock, seatRequestMock, sendPdAlertMock, partnerNotifyMock, personalNotifyMock]) m.mockClear();
   sendPdAlertMock.mockResolvedValue({ delivered: true, channel: 'max', reason: 'доставлено в MAX' });
@@ -258,7 +260,7 @@ describe('дата, где число мест назвал Ведар (1543, п
     facts = { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' };
     avail.remaining = 8;
     const r = await call({ ...BASE, participants: 2, test: true });
-    expect(r.content[0]!.text).toContain(`участников 2; ${VEDAR_SEATS_TAG} — дату открыл Ведар по описанию тура.`);
+    expect(r.content[0]!.text).toContain(`участников 2; ${VEDAR_SEATS_TAG} — дату открыл Ведар.`);
     expect(r.content[0]!.text).not.toMatch(/свободно 8/);
     expect(createLeadMock).not.toHaveBeenCalled();
   });
@@ -271,7 +273,7 @@ describe('дата, где число мест назвал Ведар (1543, п
       code: 'group_over_seats', tour_id: 70, seats_on_date: null, seats_origin: 'platform_capacity', tour_max: 8, participants: 20,
     });
     expect(new Ajv({ strict: false }).validate(WRITE_OUTPUT_SCHEMA, r.structuredContent)).toBe(true);
-    expect(r.content[0]!.text).toContain(`на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар по описанию тура), тур берёт до 8 чел.`);
+    expect(r.content[0]!.text).toContain(`на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар), тур берёт до 8 чел.`);
     expect(r.content[0]!.text).not.toMatch(/свободно 8/);
     expect(lead().source_data).toMatchObject({ group_over_seats: true, seats_on_date: null, seats_origin: 'platform_capacity' });
   });
@@ -279,10 +281,11 @@ describe('дата, где число мест назвал Ведар (1543, п
   it('часть мест занята, группа в потолке: отказ без числа, ближайшие даты — с пометкой и объяснением', async () => {
     facts = { max_participants: 10, group_size_unlimited: false, activity_type: 'volcano' };
     avail.remaining = 3;
+    avail.booked = 7;
     const r = await call({ ...BASE, participants: 5 });
     expect(createLeadMock).not.toHaveBeenCalled();
     const text = r.content[0]!.text;
-    expect(text).toContain('мест на 5 чел. нет: часть уже занята бронями, а число мест на дате назвал Ведар по описанию тура — оператор его не подтверждал — заявка не создана.');
+    expect(text).toContain('мест на 5 чел. не хватает, часть уже занята бронями: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал — заявка не создана.');
     expect(text).not.toMatch(/только 3 мест|3 мест/);
     // Ближайшая дата с местами на всех — тоже с меткой: пометка и одно объяснение.
     avail.near = 9;
@@ -290,6 +293,16 @@ describe('дата, где число мест назвал Ведар (1543, п
     expect(again).toMatch(new RegExp(`Ближайшие даты с местами: \\d{4}-\\d{2}-\\d{2} \\(${VEDAR_SEATS_TAG}\\)\\.`));
     expect(again).toContain(VEDAR_SEATS_AGENT_NOTE);
     expect(again).not.toMatch(/9 мест/);
+  });
+
+  it('мест не хватает, а броней нет (вместимость тура подняли после 1420): «занята бронями» не говорится', async () => {
+    facts = { max_participants: 10, group_size_unlimited: false, activity_type: 'volcano' };
+    avail.remaining = 6;
+    avail.booked = 0;
+    const text = (await call({ ...BASE, participants: 8 })).content[0]!.text;
+    expect(createLeadMock).not.toHaveBeenCalled();
+    expect(text).toContain('мест на 8 чел. не хватает: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал — заявка не создана.');
+    expect(text).not.toMatch(/бронями|6 мест/);
   });
 });
 
