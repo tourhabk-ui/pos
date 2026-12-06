@@ -40,6 +40,10 @@ import {
   type WizardButton, type WizardScreen,
 } from '@/lib/chat/trip-wizard';
 import { TG_PHONE_REFUSAL_BUTTONS, TG_PHONE_REFUSAL_TEXT, hasPhone, maskPhones } from '@/lib/telegram/phone-guard';
+import {
+  LEAD_ASK_TRIP_TEXT, LEAD_CONSENT_PRIVATE_ONLY_TEXT, LEAD_CONSENT_STALE_TEXT, LEAD_DECLINED_TEXT,
+  leadConsentButtons, leadConsentPrompt, leadConsentRecord, parseLeadConsentPress,
+} from '@/lib/telegram/lead-consent';
 import { verifyWebhookSecret, refuseUnconfiguredWebhook } from '@/lib/telegram/webhook-secret';
 import { isRepeatedTelegramUpdate } from '@/lib/telegram/update-dedup';
 import { admitInbound, markInboundDone, claimStaleTelegram } from '@/lib/chat/inbound-seen';
@@ -123,8 +127,10 @@ export const dynamic = 'force-dynamic';
 /** Роли, чей Telegram пишется и в карточку партнёра; transfer_operator — устаревшее имя перевозчика. */
 const PARTNER_CHAT_ROLES: ReadonlySet<string> = new Set([...PARTNER_ROLES, 'transfer_operator']);
 
-// Пользователи в процессе оформления заявки через /start lead
-const pendingLeadFlow = new Map<string, { firstName: string; startedAt: number }>();
+// Пользователи в процессе оформления заявки через /start lead. Запись
+// появляется только после кнопки «Согласен» (слово владельца 06.12,
+// lib/telegram/lead-consent): consentAt — время нажатия, оно и уходит в заявку.
+const pendingLeadFlow = new Map<string, { firstName: string; startedAt: number; consentAt: number }>();
 setInterval(() => {
   const cutoff = Date.now() - 30 * 60 * 1000;
   for (const [k, v] of pendingLeadFlow) {
@@ -177,7 +183,7 @@ interface TelegramUpdate {
   };
   callback_query?: {
     id: string;
-    from: { id: number; username?: string };
+    from: { id: number; username?: string; first_name?: string };
     message?: { message_id?: number; chat: { id: number; type?: string } };
     data?: string;
   };
@@ -743,6 +749,8 @@ async function createLeadFromTelegramFlow(
   message: string,
   /** Блок 112 к ответу, если сообщение — о беде (тот же, что у Кузьмича). */
   withSos: (reply: string) => string,
+  /** Когда человек нажал «Согласен» под текстом согласия (lib/telegram/lead-consent). */
+  consentAt: number,
 ): Promise<void> {
   let leadId: string | null;
   try {
@@ -758,6 +766,7 @@ async function createLeadFromTelegramFlow(
         chat_id: chatId,
       },
       telegram_chat_id: chatId,
+      pd_consent: leadConsentRecord(new Date(consentAt)),
     });
   } catch (err) {
     logSwallowedFailure('telegram/webhook', 'запись заявки после /start lead', err);
@@ -1149,22 +1158,12 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         return;
       }
 
-      // /start lead — турист хочет оставить заявку
+      // /start lead — турист хочет оставить заявку. Сначала согласие на
+      // данные кнопкой (слово владельца 06.12): до «Согласен» заявка не
+      // пишется, и описание поездки идёт обычным вопросом Кузьмичу.
       if (arg === 'lead') {
-        const firstName = update.message?.from?.first_name ?? 'Путешественник';
-        pendingLeadFlow.set(chatId, { firstName, startedAt: Date.now() });
-        await sendHTML(chatId, [
-          `<b>Привет, ${firstName}! Я — Кузьмич.</b>`,
-          '',
-          'Расскажите о своей поездке — подберу лучший тур:',
-          '',
-          '• Что хотите (вулканы, медведи, рыбалка, термалки...)',
-          '• Примерные даты или сезон',
-          '• Сколько человек',
-          '• Примерный бюджет на всех',
-          '',
-          '<i>Пришлю персональное предложение прямо сюда через 1–2 минуты.</i>',
-        ].join('\n'));
+        pendingLeadFlow.delete(chatId);
+        await sendHtmlKeyboard(chatId, leadConsentPrompt(update.message?.from?.first_name), leadConsentButtons(), 'согласие на заявку');
         return;
       }
 
@@ -1747,7 +1746,7 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         // «Заявка принята» отправляет сама запись — только по записанной.
         void createLeadFromTelegramFlow(
           chatId, pendingLead.firstName, fromId,
-          update.message?.from?.username ?? null, text, withSos,
+          update.message?.from?.username ?? null, text, withSos, pendingLead.consentAt,
         ).catch((err) => logSwallowedFailure('telegram/webhook', 'заявка после /start lead', err));
         return;
       }
@@ -1849,6 +1848,35 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
       return;
     }
     const data           = press.payload;
+
+    // Согласие на заявку после /start lead (слово владельца 06.12,
+    // lib/telegram/lead-consent). Только личный чат: в нём id чата — id
+    // человека, нажавшего кнопку, и заявка будет его.
+    const leadPress = parseLeadConsentPress(data);
+    if (leadPress) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat || pressChat.type !== 'private' || pressChat.id !== cq.from.id) {
+        await sendHTML(callbackChatId, LEAD_CONSENT_PRIVATE_ONLY_TEXT);
+        return;
+      }
+      const leadChat = String(pressChat.id);
+      pendingLeadFlow.delete(leadChat);
+      if (leadPress.kind === 'no') {
+        await sendHTML(leadChat, LEAD_DECLINED_TEXT);
+        return;
+      }
+      if (leadPress.kind === 'stale') {
+        // Кнопка под прежним текстом согласием на новый не считается.
+        await sendHTML(leadChat, LEAD_CONSENT_STALE_TEXT);
+        await sendHtmlKeyboard(leadChat, leadConsentPrompt(cq.from.first_name), leadConsentButtons(), 'согласие на заявку');
+        return;
+      }
+      const now = Date.now();
+      pendingLeadFlow.set(leadChat, { firstName: cq.from.first_name?.trim() || 'Путешественник', startedAt: now, consentAt: now });
+      await sendHTML(leadChat, LEAD_ASK_TRIP_TEXT);
+      return;
+    }
 
     // «Спланировать поездку» (22.11): шаги кнопками и сборка плана без модели
     // (lib/chat/trip-wizard). Только личный чат; в данных кнопки — коды, без ПД.
