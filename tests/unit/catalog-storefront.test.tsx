@@ -61,6 +61,14 @@ const code = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+
+/** Видимый текст: без sr-only узлов (разделители для чтения без CSS, 07.12). */
+function seen(el: Element): string {
+  const c = el.cloneNode(true) as Element;
+  c.querySelectorAll('.sr-only').forEach((n) => n.remove());
+  return c.textContent ?? '';
+}
+
 describe('три исхода дат на карточке (§4.0)', () => {
   const base = { season_start: '2026-06-15T00:00:00.000Z', season_end: '2026-10-15T00:00:00.000Z', duration_type: 'single_day', multi_day_count: null, duration_hours: 10 };
   const now = new Date('2026-09-24T12:00:00Z');
@@ -320,7 +328,10 @@ describe('сводка витрины: направления только с т
     storefront();
     const group = screen.getByRole('group', { name: 'Направления' });
     const chips = within(group).getAllByRole('button');
-    expect(chips.map((b) => b.textContent)).toEqual(['Все · 37', '7', '8']);
+    // Видимый текст чипа — значок и число; скрытое название и разделитель
+    // (sr-only, Firecrawl 07.12) — только для чтения текста без CSS.
+    expect(chips.map(seen)).toEqual(['Все · 37', '7', '8']);
+    expect(group.textContent).toBe(`Все · 37, ${activityLabel('fishing', true)}: 7, ${activityLabel('jeep_safari', true)}: 8`);
     expect(chips[1]!.querySelector('svg')?.classList.contains(fish)).toBe(true);
     expect(chips[2]!.querySelector('svg')?.classList.contains(car)).toBe(true);
     expect(chips.slice(1).map((b) => b.getAttribute('aria-label'))).toEqual([
@@ -342,9 +353,9 @@ describe('сводка витрины: направления только с т
       await flush();
       const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
       expect(chips.map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
-      expect(chips[1]!.textContent).toBe(`${activityLabel('fishing', true)} · 7`);
+      expect(seen(chips[1]!)).toBe(`${activityLabel('fishing', true)} · 7`);
       expect(chips[1]!.querySelector('svg')?.classList.contains(iconToken('fishing'))).toBe(true);
-      expect(chips[2]!.textContent).toBe('8');
+      expect(seen(chips[2]!)).toBe('8');
     } finally {
       window.history.replaceState({}, '', '/catalog');
     }
@@ -368,7 +379,7 @@ describe('сводка витрины: направления только с т
       />,
     );
     const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
-    expect(chips.map((b) => b.textContent)).toEqual([
+    expect(chips.map(seen)).toEqual([
       'Все · 6',
       `${activityLabel('horseback', true)} · 1`,
       `${activityLabel('rafting', true)} · 2`,
