@@ -475,6 +475,8 @@ describe('/start lead: заявка пишется только после «С�
     const body = lastSent();
     expect(body.text).toContain(PD_CONSENT_OPERATORS_TEXT);
     expect(body.text).toContain('туроператоры — партнёры Ведара');
+    // Названо всё, что запишется с заявкой: имя, ник и номер аккаунта (по нему бот отвечает).
+    expect(body.text).toContain('имя, ник и номер аккаунта в Telegram');
     expect(body.text).toContain('/legal/privacy');
     const row = body.replyMarkup?.inline_keyboard?.[0] ?? [];
     expect(row.map((b) => b.text)).toEqual(['Согласен', 'Не надо']);
