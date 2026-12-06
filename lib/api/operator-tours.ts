@@ -441,6 +441,9 @@ export async function getAvailability(tourId: bigint, fromDate: string, toDate: 
   const result = await query(
     `SELECT
       a.id, a.date::text AS date, a.available_slots, a.booked_slots,
+      -- Число мест на дате назвал Ведар, а не оператор (метка 1543): кабинет
+      -- показывает число с пометкой (lib/tours/seats-origin, пункт 0.8).
+      (a.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats,
       a.base_price_override, a.weather_status, a.is_cancelled,
       a.cancellation_reason, a.weather_check_time,
       COALESCE(

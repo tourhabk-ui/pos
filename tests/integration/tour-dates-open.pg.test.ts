@@ -45,10 +45,16 @@ const { operatorA, operatorB } = vi.hoisted(() => ({
 }));
 
 // Кабинет помощника — оператор A (вход и права команды здесь не предмет).
-vi.mock('@/lib/operators/team-access', async (orig) => ({
-  ...(await orig<typeof import('@/lib/operators/team-access')>()),
-  operatorAccess: vi.fn(async () => ({ kind: 'owner', partnerId: operatorA })),
-}));
+// Гард кабинета на сайте — настоящий; сцена «кабинет оператора и метка 1543»
+// подставляет своего владельца на время своих вызовов.
+vi.mock('@/lib/operators/team-access', async (orig) => {
+  const real = await orig<typeof import('@/lib/operators/team-access')>();
+  return {
+    ...real,
+    operatorAccess: vi.fn(async () => ({ kind: 'owner', partnerId: operatorA })),
+    requireOperatorTeam: vi.fn(real.requireOperatorTeam),
+  };
+});
 
 // Ручная бронь оператора: вход — оператор A (сам вход здесь не предмет), и
 // уведомление оператору в мессенджер из теста не уходит.
@@ -1026,6 +1032,91 @@ withPg('общая запись дат тура на настоящем PostgreS
     const again = await markVedarSeatsOnRead([markedDay(d.fit2), markedDay(d.fit), markedDay(d.deleted)], 2, 'pg');
     expect(again.read).toBe('checked');
     expect(again.days.map((x) => [x.vedarSeats === true, x.availability])).toEqual([[true, 'open'], [false, 'unread'], [false, 'unread']]);
+  });
+
+  it('миграция 1543, кабинет оператора на сайте: число мест на дате Ведара — с пометкой в расписании тура, календаре, ближайших выездах и свободных датах; переписал число в расписании тура — пометка снята, то же число — нет', async () => {
+    // Свой оператор: «ближайшие выезды» берут пять ближайших дат кабинета, и
+    // даты других сцен в них не попадут.
+    const opC = 'd0e10000-0000-4000-8000-00000000000c';
+    await pool.query(
+      `INSERT INTO partners (id, name, category, contact, slug, is_public, is_verified, status)
+       VALUES ($1, 'Оператор метки в кабинете', 'operator', '{}'::jsonb, 'dates-op-c', TRUE, TRUE, 'active')`, [opC],
+    );
+    const t = await addTour(opC, 'Кабинет и метка', { max_participants: 7 });
+    const day = async (offset: number) => (await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $1::int)::text AS d`, [offset],
+    )).rows[0]!.d;
+    const [dv, dp] = [await day(1), await day(2)];
+    // dv — число назвал Ведар (вместимость 7), dp — число оператора (5).
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+       VALUES ($1, $2::date, 7, FALSE, 'platform_capacity'), ($1, $3::date, 5, FALSE, NULL)`,
+      [t, dv, dp],
+    );
+
+    const team = await import('@/lib/operators/team-access');
+    const { NextRequest } = await import('next/server');
+    const ctx = { userId: 'd0e10000-0000-4000-8000-0000000000cc', role: 'operator', partnerId: opC, access: { kind: 'owner', partnerId: opC } };
+    vi.mocked(team.requireOperatorTeam).mockImplementation(async () => ctx as unknown as Awaited<ReturnType<typeof team.requireOperatorTeam>>);
+    try {
+      const { getAvailability, addAvailability } = await import('@/lib/api/operator-tours');
+      const marks = async () => (await getAvailability(BigInt(t), dv, dp) as Array<{ date: string; available_slots: number; vedar_seats: boolean }>)
+        .map((r) => [r.date, r.available_slots, r.vedar_seats]);
+      // Расписание тура (страница тура в кабинете): чтение и роут, который
+      // зовёт страница. Роут сверяет тур с кабинетом через operatorAccess —
+      // в этом файле он подменён на оператора A, на один вызов — оператор C.
+      expect(await marks()).toEqual([[dv, 7, true], [dp, 5, false]]);
+      vi.mocked(team.operatorAccess).mockResolvedValueOnce({ kind: 'owner', partnerId: opC } as Awaited<ReturnType<typeof team.operatorAccess>>);
+      const { GET: schedGET } = await import('@/app/api/hub/operator/tours/[id]/availability/route');
+      const sched = await schedGET(
+        new NextRequest(`http://localhost/api/hub/operator/tours/${t}/availability?from=${dv}&to=${dp}`),
+        { params: Promise.resolve({ id: t }) },
+      );
+      expect(sched.status).toBe(200);
+      const schedBody = await sched.json() as { data: Array<{ date: string; available_slots: number; vedar_seats: boolean }> };
+      expect(schedBody.data.map((r) => [r.date, r.available_slots, r.vedar_seats])).toEqual([[dv, 7, true], [dp, 5, false]]);
+
+      // Календарь кабинета: месяц (ячейка и панель дня) — по месяцу каждой даты.
+      const { GET: monthGET } = await import('@/app/api/hub/operator/bookings-calendar/route');
+      for (const [d, vedar] of [[dv, true], [dp, false]] as const) {
+        const res = await monthGET(new NextRequest(`http://localhost/api/hub/operator/bookings-calendar?month=${d.slice(0, 7)}`));
+        expect(res.status).toBe(200);
+        const body = await res.json() as { availability_by_date: Record<string, Array<{ tour_id: string; available_slots: number; vedar_seats: boolean }>> };
+        expect((body.availability_by_date[d] ?? []).filter((a) => a.tour_id === t).map((a) => [a.available_slots, a.vedar_seats])).toEqual([[vedar ? 7 : 5, vedar]]);
+      }
+
+      // Ближайшие выезды на главной кабинета.
+      const { GET: dashGET } = await import('@/app/api/operator/dashboard/route');
+      const dash = await dashGET(new NextRequest('http://localhost/api/operator/dashboard?period=30'));
+      expect(dash.status).toBe(200);
+      const dashBody = await dash.json() as { data: { upcomingTours: Array<{ tourId: string; capacity: number; vedarSeats: boolean }> } };
+      expect(dashBody.data.upcomingTours.map((u) => [u.tourId, u.capacity, u.vedarSeats])).toEqual([[t, 7, true], [t, 5, false]]);
+
+      // Свободные даты (вкладка календаря): метка у каждой даты. Удалённая
+      // строка с меткой в ответ не идёт — иначе вкладка считала бы её
+      // открытой датой Ведара (ревью B2-3a).
+      const dd = await day(3);
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin, deleted_at)
+         VALUES ($1, $2::date, 7, FALSE, 'platform_capacity', NOW())`, [t, dd],
+      );
+      const { GET: calGET } = await import('@/app/api/operator/calendar/route');
+      const cal = await calGET(new NextRequest(`http://localhost/api/operator/calendar?startDate=${dv}&endDate=${dd}&tourId=${t}`));
+      expect(cal.status).toBe(200);
+      const calBody = await cal.json() as { data: { availability: Array<{ date: string; remainingSlots: number; vedarSeats: boolean }> } };
+      expect(calBody.data.availability.map((a) => [a.date, a.remainingSlots, a.vedarSeats])).toEqual([[dv, 7, true], [dp, 5, false]]);
+
+      // Обещание объяснения: открыть дату заново в расписании тура (та же
+      // запись, что форма дат на странице тура) с тем же числом — метка
+      // остаётся; с другим — места переписаны и метки нет.
+      await addAvailability(BigInt(t), [{ date: dv, available_slots: 7 }], false, opC);
+      expect(await marks()).toEqual([[dv, 7, true], [dp, 5, false]]);
+      await addAvailability(BigInt(t), [{ date: dv, available_slots: 4 }], false, opC);
+      expect(await marks()).toEqual([[dv, 4, false], [dp, 5, false]]);
+    } finally {
+      const real = await vi.importActual<typeof import('@/lib/operators/team-access')>('@/lib/operators/team-access');
+      vi.mocked(team.requireOperatorTeam).mockImplementation(real.requireOperatorTeam);
+    }
   });
 
   it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {
