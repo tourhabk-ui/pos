@@ -31,7 +31,9 @@ import { rentalPagePath } from '@/lib/rental/rental-format';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
-import { landingHeroTiles, landingHeroLine, landingWho, kamchatkaDayKey, dropPeopleCount } from '@/lib/operators/landing-hero';
+import { landingHeroTiles, landingHeroLine, landingWho, landingText, kamchatkaDayKey, dropPeopleCount } from '@/lib/operators/landing-hero';
+import { landingServices, landingFeatures, landingFaq } from '@/lib/operators/landing-operator-text';
+import { LandingGuideStubs } from '@/components/operators/LandingGuideStubs';
 import { landingTourGroups } from '@/lib/operators/landing-tours';
 import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
 import { loadLandingPlaces } from '@/lib/operators/landing-places';
@@ -214,7 +216,12 @@ export async function generateMetadata(
   }
 
   const title = fitTitleRequired(profile.name, OPERATOR_TITLE_TAILS);
-  const description = operatorMetaDescription(profile);
+  // Описание для поисковиков — тоже без размера группы: оно уходит в браузер (задание Фло 05.12).
+  const description = operatorMetaDescription({
+    name: profile.name,
+    short_description: landingText(profile.short_description),
+    description: landingText(profile.description),
+  });
 
   return {
     title: brandedTitle(title),
@@ -252,15 +259,16 @@ export default async function OperatorProfilePage(
   // сутки, своя страница с прайсом и заявкой.
   if (profile.category === 'cars') permanentRedirect(rentalPagePath(profile.slug));
 
-  const services  = extractServices(profile.services);
-  const features  = extractFeatures(profile.features);
+  // Тексты оператора — без размера группы (часть 4 шаблона, lib/operators/landing-operator-text).
+  const services  = landingServices(extractServices(profile.services));
+  const features  = landingFeatures(extractFeatures(profile.features));
   const contacts  = extractContacts(profile.contacts);
   const legalInfo = extractLegalInfo(profile.legal_info);
   const rating     = parseScore(profile.rating);
   const reviewCount = parseCount(profile.review_count);
   // Все снимки: сетка показывает шесть, просмотрщик листает все (OperatorGallery).
   const gallery   = extractGallery(profile.gallery);
-  const faq       = extractFaq(profile.faq);
+  const faq       = landingFaq(extractFaq(profile.faq));
 
   const heroImage = profile.hero_image ?? gallery[0] ?? null;
   // Места туров и их статусы читаются вместе с турами; отказ мест страницу не роняет (третий исход).
@@ -275,7 +283,8 @@ export default async function OperatorProfilePage(
   // seller в разметке его туров (lib/seo/tour-structured-data, аудит 01.10).
   const pageUrl = `${SITE}/operators/${profile.slug}`;
   // Первое НЕПУСТОЕ: `??` пропускал '' и оставлял организацию без описания (Н14).
-  const orgDescription = [profile.short_description, profile.description].map((t) => (t ?? '').trim()).find(Boolean) ?? null;
+  // Без размера группы — как на самой странице (задание Фло 05.12).
+  const orgDescription = [profile.short_description, profile.description].map(landingText).find(Boolean) ?? null;
   const orgJsonLd: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'Organization',
@@ -439,7 +448,8 @@ export default async function OperatorProfilePage(
           {/* Services */}
           {services.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-4">Услуги</h2>
+              <h2 className="font-playfair text-2xl font-bold mb-1">Услуги</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">Со слов {who.gen}.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {services.map((s, i) => (
                   <div key={i} className="bg-[var(--bg-hover)] rounded-lg p-4 space-y-2">
@@ -474,7 +484,8 @@ export default async function OperatorProfilePage(
           {/* Features */}
           {features.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-4">Особенности</h2>
+              <h2 className="font-playfair text-2xl font-bold mb-1">Особенности</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">Со слов {who.gen}.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {features.map((f, i) => {
                   const Icon = (f.icon && ICON_MAP[f.icon]) ? ICON_MAP[f.icon] : Shield;
@@ -497,7 +508,8 @@ export default async function OperatorProfilePage(
           {/* FAQ */}
           {faq.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-4">Частые вопросы</h2>
+              <h2 className="font-playfair text-2xl font-bold mb-1">Частые вопросы</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">Ответы {who.gen}.</p>
               <div className="space-y-4">
                 {faq.map((item, i) => (
                   <div key={i} className="border-b border-[var(--border)] pb-4 last:border-0 last:pb-0">
@@ -508,6 +520,9 @@ export default async function OperatorProfilePage(
               </div>
             </section>
           )}
+
+          {/* Что дополнит гид — пустые заглушки, без выдуманного текста (часть 4 шаблона). */}
+          <LandingGuideStubs who={who.nom} isGuide={profile.category === 'guide'} reviewCount={reviewCount} />
 
           {/* Lead form — заявка уходит в ящик этого оператора (владелец 13.10: «форму можно») */}
           <section id="lead-form" className="ds-card p-5 scroll-mt-24">
