@@ -38,7 +38,7 @@ import { tourDurationDays } from '@/lib/bookings/duration';
 import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
 import { readCalendarDate, type CalendarDateRead } from '@/lib/analytics/kamchatka-day';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
-import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_NO_PEOPLE_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent } from '@/lib/tours/seats-origin';
 
 export { groupTotalLabel, type GroupTotal } from '@/lib/tours/group-total';
 
@@ -1249,13 +1249,19 @@ export function yearAhead(today: string): string {
 
 /**
  * Объяснение пометки «места не подтверждены оператором» — одно на ответ и
- * только там, где пометка стоит (lib/tours/seats-origin). `shortMarked` —
- * у даты с пометкой для этой группы сказано «мест не хватит»: тогда второй
- * строкой — что «заявку отправить можно» на неё не распространяется (ревью #4193).
+ * только там, где пометка стоит (lib/tours/seats-origin). «Заявку отправить
+ * можно» в нём уточняется (ревью #4193): без числа людей — что о группе этот
+ * ответ не говорит (`people` null); `shortMarked` — у даты с пометкой для
+ * этой группы сказано «мест не хватит», и на неё заявку на всю группу не шлют.
  */
-function withVedarSeatsNote(lines: string[], shortMarked = false): string[] {
+function withVedarSeatsNote(lines: string[], people: number | null, shortMarked = false): string[] {
   if (!lines.some((l) => l.includes(VEDAR_SEATS_TAG))) return lines;
-  return shortMarked ? [...lines, VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_SHORT_NOTE] : [...lines, VEDAR_SEATS_AGENT_NOTE];
+  return [
+    ...lines,
+    VEDAR_SEATS_AGENT_NOTE,
+    ...(people === null ? [VEDAR_SEATS_NO_PEOPLE_NOTE] : []),
+    ...(shortMarked ? [VEDAR_SEATS_SHORT_NOTE] : []),
+  ];
 }
 
 export type NearestSlot =
@@ -1377,7 +1383,7 @@ async function emptyWindowAnswer(
   } else {
     lines.push('Ближайшую свободную дату после этого окна проверить не смог — не говори, что дат нет; предложи повторить позже или страницу тура.');
   }
-  return withVedarSeatsNote(lines);
+  return withVedarSeatsNote(lines, people);
 }
 
 /**
@@ -1577,7 +1583,7 @@ async function availabilityForTour(
     return [
       ...notes,
       `Тур "${tour.title}" (ID${tour.id}) — свободные даты (реальная занятость мест):`,
-      ...withVedarSeatsNote([...lines, ...more, ...groupLines], shown.some((s) => short(s) && s.vedarSeats === true)),
+      ...withVedarSeatsNote([...lines, ...more, ...groupLines], people, shown.some((s) => short(s) && s.vedarSeats === true)),
       ...await platformClosedLines(tour.id, from, to, today),
       // Ссылка — полным адресом: относительная у внешнего агента никуда не
       // ведёт (проверка MCP 29.09).
