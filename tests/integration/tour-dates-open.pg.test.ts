@@ -1062,8 +1062,19 @@ withPg('общая запись дат тура на настоящем PostgreS
       const { getAvailability, addAvailability } = await import('@/lib/api/operator-tours');
       const marks = async () => (await getAvailability(BigInt(t), dv, dp) as Array<{ date: string; available_slots: number; vedar_seats: boolean }>)
         .map((r) => [r.date, r.available_slots, r.vedar_seats]);
-      // Расписание тура (страница тура в кабинете).
+      // Расписание тура (страница тура в кабинете): чтение и роут, который
+      // зовёт страница. Роут сверяет тур с кабинетом через operatorAccess —
+      // в этом файле он подменён на оператора A, на один вызов — оператор C.
       expect(await marks()).toEqual([[dv, 7, true], [dp, 5, false]]);
+      vi.mocked(team.operatorAccess).mockResolvedValueOnce({ kind: 'owner', partnerId: opC } as Awaited<ReturnType<typeof team.operatorAccess>>);
+      const { GET: schedGET } = await import('@/app/api/hub/operator/tours/[id]/availability/route');
+      const sched = await schedGET(
+        new NextRequest(`http://localhost/api/hub/operator/tours/${t}/availability?from=${dv}&to=${dp}`),
+        { params: Promise.resolve({ id: t }) },
+      );
+      expect(sched.status).toBe(200);
+      const schedBody = await sched.json() as { data: Array<{ date: string; available_slots: number; vedar_seats: boolean }> };
+      expect(schedBody.data.map((r) => [r.date, r.available_slots, r.vedar_seats])).toEqual([[dv, 7, true], [dp, 5, false]]);
 
       // Календарь кабинета: месяц (ячейка и панель дня) — по месяцу каждой даты.
       const { GET: monthGET } = await import('@/app/api/hub/operator/bookings-calendar/route');
@@ -1081,9 +1092,16 @@ withPg('общая запись дат тура на настоящем PostgreS
       const dashBody = await dash.json() as { data: { upcomingTours: Array<{ tourId: string; capacity: number; vedarSeats: boolean }> } };
       expect(dashBody.data.upcomingTours.map((u) => [u.tourId, u.capacity, u.vedarSeats])).toEqual([[t, 7, true], [t, 5, false]]);
 
-      // Свободные даты (вкладка календаря): метка у каждой даты.
+      // Свободные даты (вкладка календаря): метка у каждой даты. Удалённая
+      // строка с меткой в ответ не идёт — иначе вкладка считала бы её
+      // открытой датой Ведара (ревью B2-3a).
+      const dd = await day(3);
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin, deleted_at)
+         VALUES ($1, $2::date, 7, FALSE, 'platform_capacity', NOW())`, [t, dd],
+      );
       const { GET: calGET } = await import('@/app/api/operator/calendar/route');
-      const cal = await calGET(new NextRequest(`http://localhost/api/operator/calendar?startDate=${dv}&endDate=${dp}&tourId=${t}`));
+      const cal = await calGET(new NextRequest(`http://localhost/api/operator/calendar?startDate=${dv}&endDate=${dd}&tourId=${t}`));
       expect(cal.status).toBe(200);
       const calBody = await cal.json() as { data: { availability: Array<{ date: string; remainingSlots: number; vedarSeats: boolean }> } };
       expect(calBody.data.availability.map((a) => [a.date, a.remainingSlots, a.vedarSeats])).toEqual([[dv, 7, true], [dp, 5, false]]);

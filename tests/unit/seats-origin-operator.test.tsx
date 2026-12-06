@@ -39,22 +39,25 @@ function serve(routes: Record<string, unknown>) {
   }));
 }
 
-const now = new Date();
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const TODAY = iso(now);
-
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('слова оператору', () => {
   it('пометка и объяснение называют Ведара и то, что делать, если число другое', () => {
     expect(VEDAR_SEATS_OPERATOR_TAG).toBe('число назвал Ведар');
     expect(VEDAR_SEATS_OPERATOR_NOTE).toContain(`«${VEDAR_SEATS_OPERATOR_TAG}»`);
-    expect(VEDAR_SEATS_OPERATOR_NOTE).toMatch(/открыл Ведар, а не вы/);
+    expect(VEDAR_SEATS_OPERATOR_NOTE).toMatch(/поставил Ведар по вместимости тура, а не вы/);
     expect(VEDAR_SEATS_OPERATOR_NOTE).toMatch(/в расписании тура/);
+    // То же число метку не снимает (триггер 1543 судит смену числа) — слова
+    // этого не обещают и говорят прямо (ревью B2-3a).
+    expect(VEDAR_SEATS_OPERATOR_NOTE).toMatch(/То же число пометку не снимает\./);
+    // Кто открыл дату, слова не говорят: закрыть и снова открыть её может
+    // оператор, а число остаётся Ведара.
+    expect(VEDAR_SEATS_OPERATOR_NOTE).not.toMatch(/открыл/);
   });
 });
 
@@ -104,6 +107,12 @@ describe('расписание тура в кабинете', () => {
 });
 
 describe('календарь кабинета', () => {
+  // Часы стоят: «сегодня» — 15 июля 2099, 16-е того же месяца впереди и
+  // открыто для нажатия. Подделан только Date — таймеры ожидания настоящие.
+  const freeze = () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2099, 6, 15, 12));
+  };
   const av = (tour: string, slots: number, booked: number, vedar: boolean) => ({
     tour_id: tour, tour_title: tour, available_slots: slots, booked_slots: booked, weather_status: 'ok', is_cancelled: false, vedar_seats: vedar,
   });
@@ -117,16 +126,24 @@ describe('календарь кабинета', () => {
   const cellOf = (container: HTMLElement, day: number) =>
     [...container.querySelectorAll('button')].find((b) => b.querySelector('span')?.textContent === String(day))!;
 
-  it('день с датой Ведара: в ячейке сноска, в легенде её объяснение, в панели дня — пометка у тура Ведара и объяснение', async () => {
-    serveMonth({ [TODAY]: [av('Тур Ведара', 8, 2, true), av('Тур оператора', 5, 1, false)] });
+  it('сноска и пометка — у дня с датой Ведара; соседний день с датами оператора — без них, легенда одна на месяц', async () => {
+    freeze();
+    serveMonth({
+      '2099-07-15': [av('Тур Ведара', 8, 2, true), av('Тур оператора', 5, 1, false)],
+      '2099-07-16': [av('Второй тур оператора', 6, 1, false)],
+    });
     const { container } = render(<CalendarPageClient />);
     await waitFor(() => expect(screen.getByText('Всего')).toBeTruthy());
-    const cell = cellOf(container, now.getDate());
-    expect(cell.textContent).toContain('3/13');
-    expect(within(cell).getByTestId('vedar-seats-mark').textContent).toBe('*');
+    const cell15 = cellOf(container, 15);
+    const cell16 = cellOf(container, 16);
+    expect(cell15.textContent).toContain('3/13');
+    expect(within(cell15).getByTestId('vedar-seats-mark').textContent).toBe('*');
+    expect(cell16.textContent).toContain('1/6');
+    expect(within(cell16).queryByTestId('vedar-seats-mark')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="vedar-seats-mark"]')).toHaveLength(1);
     expect(screen.getByTestId('vedar-seats-legend').textContent).toMatch(/назвал Ведар, а не вы/);
 
-    fireEvent.click(cell);
+    fireEvent.click(cell15);
     await waitFor(() => expect(screen.getByText('Тур Ведара')).toBeTruthy());
     const rowV = screen.getByText('Тур Ведара').parentElement!;
     const rowO = screen.getByText('Тур оператора').parentElement!;
@@ -135,13 +152,22 @@ describe('календарь кабинета', () => {
     expect(within(rowO).getByText('1/5')).toBeTruthy();
     expect(within(rowO).queryByTestId('vedar-seats-tag')).toBeNull();
     expect(screen.getByTestId('vedar-seats-note').textContent).toBe(VEDAR_SEATS_OPERATOR_NOTE);
+
+    // День только с датами оператора: в панели ни пометки, ни объяснения,
+    // хотя в месяце дата Ведара есть.
+    fireEvent.click(cell16);
+    await waitFor(() => expect(screen.getByText('Второй тур оператора')).toBeTruthy());
+    expect(screen.queryByText('Тур Ведара')).toBeNull();
+    expect(screen.queryByTestId('vedar-seats-tag')).toBeNull();
+    expect(screen.queryByTestId('vedar-seats-note')).toBeNull();
   });
 
   it('дат Ведара в месяце нет — ни сноски, ни легенды, ни пометки, ни объяснения', async () => {
-    serveMonth({ [TODAY]: [av('Тур оператора', 5, 1, false)] });
+    freeze();
+    serveMonth({ '2099-07-15': [av('Тур оператора', 5, 1, false)] });
     const { container } = render(<CalendarPageClient />);
     await waitFor(() => expect(screen.getByText('Всего')).toBeTruthy());
-    const cell = cellOf(container, now.getDate());
+    const cell = cellOf(container, 15);
     expect(cell.textContent).toContain('1/5');
     expect(within(cell).queryByTestId('vedar-seats-mark')).toBeNull();
     expect(screen.queryByTestId('vedar-seats-legend')).toBeNull();
@@ -189,7 +215,9 @@ describe('ближайшие выезды на главной кабинета',
 });
 
 describe('свободные даты (вкладка календаря)', () => {
-  const a = (tourId: string, date: string, remaining: number, vedar: boolean) => ({ tourId, date, remainingSlots: remaining, vedarSeats: vedar });
+  const a = (tourId: string, date: string, remaining: number, vedar: boolean, closed = false) => ({
+    tourId, date, remainingSlots: remaining, vedarSeats: vedar, isCancelled: closed,
+  });
   const servePanel = (availability: unknown[]) => serve({
     '/api/hub/operator/me': { success: true, data: { kind: 'owner', perms: { can_edit_prices: true, can_cancel_bookings: true } } },
     '/api/hub/operator/tours': { success: true, data: [{ id: 1, title: 'Все даты Ведара' }, { id: 2, title: 'Часть дат Ведара' }, { id: 3, title: 'Даты оператора' }] },
@@ -219,6 +247,19 @@ describe('свободные даты (вкладка календаря)', () =
     servePanel([a('3', '2099-07-10', 5, false)]);
     render(<FreeDatesPanel />);
     await screen.findByText('Даты оператора');
+    expect(screen.queryByTestId('vedar-seats-tag')).toBeNull();
+    expect(screen.queryByTestId('vedar-seats-note')).toBeNull();
+  });
+
+  it('закрытая дата Ведара не на продаже — ни в счёт мест, ни в пометку, ни в объяснение (ревью B2-3a)', async () => {
+    servePanel([
+      // Оператор закрыл все даты Ведара и открыл свою — закрытие места не
+      // трогает, и метка у закрытых дат остаётся.
+      a('2', '2099-07-10', 6, true, true), a('2', '2099-07-11', 6, true, true), a('2', '2099-07-12', 4, false),
+    ]);
+    render(<FreeDatesPanel />);
+    await screen.findByText('Часть дат Ведара');
+    expect(within(rowOf('Часть дат Ведара')).getByText('4 мест')).toBeTruthy();
     expect(screen.queryByTestId('vedar-seats-tag')).toBeNull();
     expect(screen.queryByTestId('vedar-seats-note')).toBeNull();
   });

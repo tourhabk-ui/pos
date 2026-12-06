@@ -67,6 +67,7 @@ export async function GET(request: NextRequest) {
     FROM tour_availability ta
     JOIN operator_tours t ON ta.operator_tour_id = t.id
     WHERE t.operator_id = $1
+      AND ta.deleted_at IS NULL
       AND ta.date >= $2
       AND ta.date <= $3
   `;

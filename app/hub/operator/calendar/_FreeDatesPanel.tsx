@@ -109,7 +109,7 @@ export default function FreeDatesPanel() {
       const coverageJson: {
         success?: boolean;
         error?: string;
-        data?: { availability?: { tourId: string | number; date: string; remainingSlots: number; vedarSeats?: boolean }[] };
+        data?: { availability?: { tourId: string | number; date: string; remainingSlots: number; vedarSeats?: boolean; isCancelled?: boolean }[] };
       } = await coverageRes.json().catch(() => ({}));
       if (!coverageRes.ok || !coverageJson.success) {
         throw new Error(coverageJson.error ?? `даты не загружены (HTTP ${coverageRes.status})`);
@@ -120,7 +120,10 @@ export default function FreeDatesPanel() {
       // Группируем по tourId
       const byTour = new Map<string, { dates: string[]; slots: number; vedarDays: number }>();
       for (const a of avail) {
-        if (a.remainingSlots <= 0) continue;
+        // Закрытая дата не на продаже: ни в счёт открытых дней, ни в пометку
+        // Ведара. Закрытие места не трогает, и у закрытой даты Ведара метка
+        // остаётся — без этого условия вкладка звала бы открыть её заново.
+        if (a.remainingSlots <= 0 || a.isCancelled === true) continue;
         const existing = byTour.get(a.tourId) ?? { dates: [], slots: 0, vedarDays: 0 };
         existing.dates.push(a.date);
         existing.slots += a.remainingSlots;
