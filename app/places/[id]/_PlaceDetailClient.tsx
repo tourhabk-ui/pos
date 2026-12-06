@@ -2,9 +2,8 @@
 
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import type { RouteClosure } from '@/lib/routes/closures';
-import type { PlaceSearchMeta } from '@/lib/seo/place-search-meta';
+import { placeVisibleHeading, type PlaceSearchMeta } from '@/lib/seo/place-search-meta';
 import { pageContainer } from '@/lib/layout/page-width';
-import { placeHeading } from '@/lib/seo/h1-templates';
 import { RecordModified } from '@/components/seo/RecordModified';
 import { useState, useEffect } from 'react';
 import { ownPermitOf, permitNotRequired } from '@/lib/places/own-permit';
@@ -385,7 +384,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
       <PlaceHero
         placeId={place.id}
         name={place.name}
-        heading={landingHeading ?? placeHeading(place.name, place.chronicle.some((c) => c.ooptMain))}
+        heading={placeVisibleHeading({ slug, name: place.name, ooptMain: place.chronicle.some((c) => c.ooptMain), landingHeading })}
         locationType={place.locationType}
         lat={place.lat}
         lng={place.lng}
