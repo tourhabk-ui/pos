@@ -3539,7 +3539,15 @@ export function parseMchsItems(xml: string): Array<{ id: string; title: string; 
       const r = tagRe(tag).exec(chunk);
       return (r?.[1] ?? r?.[2] ?? '').trim();
     };
-    const title   = get('title');
+    // Заголовок и обычный description приходят XML-сущностями
+    // (`&quot;поселок Палана&quot;`). Без разворота они уезжают в
+    // external_alerts как есть, и React показывает буквальное `&quot;`.
+    // yandex:full-text / content:encoded уже разворачивает
+    // textFromEscapedHtml — второй полный разворот там не делаем
+    // (`&amp;lt;` должно остаться строкой `&lt;`). Хвост `&quot;`
+    // после одного разворота `&amp;quot;` снимает decodeAlertText
+    // при чтении, без переписи prod-данных.
+    const title   = decodeHtmlEntities(get('title'));
     const link    = get('link');
     const pubDate = get('pubDate');
     // Тело предупреждения у МЧС лежит НЕ в description.
@@ -3560,7 +3568,7 @@ export function parseMchsItems(xml: string): Array<{ id: string; title: string; 
     // населённых пунктов, осуществляющих туристическую деятельность».
     //
     // content:encoded — тот же приём в обычных RSS; берём и его.
-    const desc = get('description')
+    const desc = decodeHtmlEntities(get('description'))
       || textFromEscapedHtml(get('yandex:full-text'))
       || textFromEscapedHtml(get('content:encoded'));
     const guid    = get('guid') || `${pubDate}-${idx++}`;
