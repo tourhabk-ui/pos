@@ -10,6 +10,7 @@ import {
   adminAnswerPayload, adminBookingConfirmPayload, adminLeadPayload, adminOpenBookingPayload, adminOpenLeadPayload, adminTourPayload,
 } from '@/lib/max/admin-actions';
 import { offerAskButtons } from '@/lib/requests/offer-asks-text';
+import { leadConsentButtons } from '@/lib/telegram/lead-consent';
 
 const UUID = '0f13cf25-e5a5-461f-a979-9d65e232a6d8';
 const NOW = Date.parse('2026-11-10T00:00:00Z');
@@ -76,6 +77,8 @@ describe('signed write buttons', () => {
       adminBookingConfirmPayload('9223372036854775807'),
       // «Беру» / «Не могу» на вопрос Ведара другой компании (этап 4б) — самый длинный номер вопроса.
       ...offerAskButtons('999999999999999999').map((b) => b.payload),
+      // «Согласен» / «Не надо» под согласием на данные у заявки из Telegram (ревью безопасности #4204).
+      ...leadConsentButtons().inline_keyboard.flat().map((b) => b.callback_data),
     ];
     for (const p of all) {
       expect(isWritePayload(p.split('~')[0]!)).toBe(true);

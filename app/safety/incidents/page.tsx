@@ -5,6 +5,7 @@ import { Header } from '@/components/layout/Header';
 import { SectionSwipeBar, SAFETY_SECTION_ITEMS } from '@/components/layout/SectionSwipeBar';
 import { pool } from '@/lib/db-pool';
 import { EMERGENCY_NUMBERS } from '@/lib/safety/emergency-numbers';
+import { decodeAlertLines, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { MCHS_DEADLINE_SHORT } from '@/lib/safety/mchs-registration';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
@@ -68,7 +69,11 @@ async function getActiveAlerts(): Promise<IncidentAlert[] | null> {
       ORDER BY r.alert_severity DESC
       LIMIT 20
     `);
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      alert_message: decodeAlertTextOpt(r.alert_message),
+      active_alerts: r.active_alerts == null ? r.active_alerts : decodeAlertLines(r.active_alerts),
+    }));
   } catch (err) {
     const code = (err as { code?: string }).code;
     console.error('[safety/incidents] предупреждения не прочитаны:', code ?? (err instanceof Error ? err.message : err));

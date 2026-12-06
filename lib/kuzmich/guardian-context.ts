@@ -6,6 +6,7 @@ import { placeTypeLabel } from '@/lib/places/type-label';
 import { hazardLabelLower } from '@/lib/safety/hazard-labels';
 import { isMarineMammalPlace, marineMammalNote } from '@/lib/safety/marine-mammals';
 import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source';
+import { decodeAlertLines, decodeAlertText } from '@/lib/safety/alert-text';
 import {
   exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql, significantWords, nameContainsAllWordsSql,
 } from '@/lib/places/name-match';
@@ -971,7 +972,7 @@ export async function getGuardianContextDetailed(placeNameRaw: string, opts: Gua
       location_type: p.location_type,
       match: grade,
       ...fields,
-      alerts: p.alert_message ? [p.alert_message] : [...(p.active_alerts ?? [])],
+      alerts: p.alert_message ? [decodeAlertText(p.alert_message)] : decodeAlertLines(p.active_alerts),
     });
     // Раздел каталога — в заголовке, рядом с именем. До 17.09 location_type
     // выбирался этим же запросом и не печатался: тип был виден только на
