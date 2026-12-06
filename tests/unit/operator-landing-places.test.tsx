@@ -54,9 +54,8 @@ describe('статус места на сегодня — правило и сл
 
   it('пересчёт старше трёх часов или не было — «не знаем»; прошлое предупреждение не роняется, но идёт с рамкой давности', () => {
     const stale = landingPlace(row({ status: 'red', status_at: '2026-12-04T09:00:00Z', active_alerts: ['вчерашнее'] }), NOW);
-    expect(stale).toMatchObject({ level: 'unknown', answer: PLACE_DAY_ANSWER.unknown, reason: 'В последнем пересчёте: вчерашнее', fresh: false });
-    expect(landingPlace(row({ status: null, status_at: null }), NOW)).toMatchObject({ level: 'unknown', reason: null, fresh: false });
-    expect(landingPlace(row(), NOW).fresh).toBe(true);
+    expect(stale).toMatchObject({ level: 'unknown', answer: PLACE_DAY_ANSWER.unknown, reason: 'В последнем пересчёте: вчерашнее' });
+    expect(landingPlace(row({ status: null, status_at: null }), NOW)).toMatchObject({ level: 'unknown', reason: null });
   });
 
   it('межсезонное закрытие троп парка называется закрытием, а не опасностью', () => {
@@ -108,17 +107,38 @@ describe('блок «Куда водит» рендером', () => {
   it('свежего пересчёта нет ни у одного места — «сегодняшняя обстановка» не говорится, время старого пересчёта не печатается', () => {
     const old = '2026-12-04T09:00:00Z';
     const r = landingPlacesFromRows([row({ status_at: old }), row({ place_id: 'p-2', status_at: old })], [], NOW);
-    expect(r.checkedAt).toBeNull();
+    expect(r).toMatchObject({ known: false, checkedAt: null });
     render(<LandingPlaces result={r} />);
     const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
     expect(section.textContent).not.toMatch(/сегодняшняя обстановка/);
-    expect(section.textContent).toContain('Свежего пересчёта сводок по этим местам нет — обстановку на сегодня не знаем.');
+    expect(section.textContent).toContain('Обстановку на сегодня по этим местам не знаем. Это и не прогноз на даты туров.');
     expect(section.textContent).not.toContain(kamchatkaStamp(old));
     // Зелёного на экране нет — нет и его оговорки.
     expect(section.textContent).not.toContain(PLACE_DAY_GREEN_SCOPE);
   });
 
-  it('время в подписи — самое позднее среди свежих пересчётов, устаревший его не перебивает', () => {
+  // Bugbot #4186: подпись решают строки, а не свежесть пересчёта сама по себе.
+  it('свежий зелёный вне сводок края — строка «не знаем», и подпись не говорит «сегодняшняя» и не называет его время', () => {
+    const r = landingPlacesFromRows([row({ zone: 'kuril_north' })], [], NOW);
+    expect(r.places[0].level).toBe('unknown');
+    expect(r).toMatchObject({ known: false, checkedAt: null });
+    render(<LandingPlaces result={r} />);
+    const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
+    expect(section.textContent).not.toMatch(/сегодняшняя обстановка|Сводки пересчитаны/);
+  });
+
+  it('закрыто человеком при устаревшем пересчёте — подпись «сегодняшняя», но без времени старого пересчёта', () => {
+    const old = '2026-12-04T09:00:00Z';
+    const r = landingPlacesFromRows([row({ is_open: false, status_at: old }), row({ place_id: 'p-2', status_at: old })], [], NOW);
+    expect(r).toMatchObject({ known: true, checkedAt: null });
+    render(<LandingPlaces result={r} />);
+    const section = screen.getByRole('heading', { level: 2, name: 'Куда водит' }).closest('section') as HTMLElement;
+    expect(section.textContent).toContain('Это сегодняшняя обстановка, а не прогноз на даты туров.');
+    expect(section.textContent).not.toMatch(/Сводки пересчитаны|не знаем\. Это и не прогноз/);
+    expect(section.textContent).toContain('Закрыто для посещения');
+  });
+
+  it('время в подписи — самое позднее среди строк с цветом, устаревший его не перебивает', () => {
     const r = landingPlacesFromRows([
       row({ place_id: 'p-1', status_at: '2026-12-05T09:50:00Z' }),
       row({ place_id: 'p-2', status_at: '2026-12-05T09:55:00Z' }),

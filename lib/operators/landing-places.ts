@@ -25,7 +25,7 @@ import { pool } from '@/lib/db-pool';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
-import { PLACE_STATUS_FRESH_MS, placeDayStatus, type PlaceDayLevel } from '@/lib/safety/place-day-status';
+import { placeDayStatus, type PlaceDayLevel } from '@/lib/safety/place-day-status';
 import { placeDayAnswer } from '@/lib/safety/place-day-words';
 import { locationTypeLabelLower } from '@/lib/places/location-types';
 import { ruPlacePath } from '@/lib/zh/pages';
@@ -110,8 +110,6 @@ export interface LandingPlace {
   reason: string | null;
   /** Время пересчёта сводок по месту (ISO), если оно было. */
   statusAt: string | null;
-  /** Пересчёт был не раньше трёх часов назад — только такой называет «сегодняшнюю обстановку». */
-  fresh: boolean;
   /** Жёлтый от межсезонного закрытия троп парка (#3487): под списком — пояснение про выезды операторов. */
   parkSeason: boolean;
 }
@@ -120,7 +118,16 @@ export interface LandingPlace {
 export const LANDING_PLACES_SHOWN = 12;
 
 export type LandingPlacesResult =
-  | { state: 'ok'; places: LandingPlace[]; hidden: number; toursWithoutPlace: string[]; checkedAt: string | null }
+  | {
+    state: 'ok'; places: LandingPlace[]; hidden: number; toursWithoutPlace: string[];
+    /**
+     * Хоть одна показанная строка говорит, что сегодня: цвет пересчёта или
+     * закрытие. Только тогда подпись — «Это сегодняшняя обстановка».
+     */
+    known: boolean;
+    /** Время пересчёта, давшего цвет; цвета нет ни у одной строки — null. */
+    checkedAt: string | null;
+  }
   | { state: 'failed' };
 
 function alertsOf(r: LandingPlaceRow): string[] {
@@ -145,7 +152,6 @@ export function landingPlace(r: LandingPlaceRow, now: number): LandingPlace {
     : day.level === 'unknown' ? (last ? `В последнем пересчёте: ${last}` : null)
     : day.level === 'closed' ? note
     : last;
-  const at = r.status_at ? Date.parse(r.status_at) : NaN;
   return {
     id: r.place_id,
     name: r.place_name,
@@ -155,21 +161,23 @@ export function landingPlace(r: LandingPlaceRow, now: number): LandingPlace {
     answer: placeDayAnswer(day, alerts.length),
     reason,
     statusAt: r.status_at,
-    fresh: Number.isFinite(at) && now - at <= PLACE_STATUS_FRESH_MS,
     parkSeason: day.parkSeason === true,
   };
 }
 
+const COLOUR: ReadonlySet<PlaceDayLevel> = new Set(['red', 'yellow', 'green']);
+
 /**
- * Самое позднее время СВЕЖЕГО пересчёта среди мест — подпись «сегодняшняя
- * обстановка, сводки пересчитаны …». Свежих нет — null: над строками «не
- * знаем» слова «сегодняшняя обстановка» были бы неправдой (свежий взгляд #4186).
+ * Время пересчёта для подписи «сводки пересчитаны …» — самое позднее среди
+ * строк, которые показывают цвет. Решают строки, а не свежесть сама по себе
+ * (Bugbot #4186): свежий зелёный вне сводок края — «не знаем», и его время
+ * подпись не называет; устаревший пересчёт цвета не даёт вовсе.
  */
 function latestAt(places: LandingPlace[]): string | null {
   let best: string | null = null;
   let bestMs = -Infinity;
   for (const p of places) {
-    if (!p.fresh) continue;
+    if (!COLOUR.has(p.level)) continue;
     const ms = p.statusAt ? Date.parse(p.statusAt) : NaN;
     if (Number.isFinite(ms) && ms > bestMs) { bestMs = ms; best = p.statusAt; }
   }
@@ -188,6 +196,8 @@ export function landingPlacesFromRows(
     places,
     hidden: all.length - places.length,
     toursWithoutPlace: tourTitles.filter((t) => t.trim() !== ''),
+    // Закрытие человеком — тоже сегодняшнее знание, даже при устаревшем пересчёте.
+    known: places.some((p) => p.level !== 'unknown'),
     checkedAt: latestAt(places),
   };
 }
