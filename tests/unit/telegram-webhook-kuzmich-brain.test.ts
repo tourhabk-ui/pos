@@ -592,6 +592,30 @@ describe('/start lead: заявка пишется только после «С�
     expect(m.createLead).not.toHaveBeenCalled();
   });
 
+  // Ревью Bugbot #4204: второе нажатие стирало начатую заявку.
+  it('двойное «Согласен» не снимает согласие: заявка пишется, время согласия — первого нажатия', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-10T05:00:00Z'));
+    await post('/start lead');
+    await press(leadConsentYesPayload());
+    vi.setSystemTime(new Date('2027-01-10T05:00:01Z'));
+    await press(leadConsentYesPayload());
+    expect(lastSent().text).toContain('Расскажите о поездке одним сообщением');
+    await post('Хотим на вулкан в августе, двое');
+    await flush();
+    expect(m.createLead).toHaveBeenCalledTimes(1);
+    expect(leadArgs()?.pd_consent?.at).toEqual(new Date('2027-01-10T05:00:00Z'));
+  });
+
+  it('кнопка под прежним текстом не снимает согласие, данное под нынешним', async () => {
+    await post('/start lead');
+    await press(leadConsentYesPayload());
+    await press(signPayload('lc:y:2026-08-23'));
+    await post('Хотим на вулкан в августе, двое');
+    await flush();
+    expect(m.createLead).toHaveBeenCalledTimes(1);
+  });
+
   it('одно нажатие — одна заявка: повтор «Согласен» под тем же текстом снова показывает текст', async () => {
     await post('/start lead');
     await press(leadConsentYesPayload());
