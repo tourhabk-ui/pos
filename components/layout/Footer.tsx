@@ -8,6 +8,8 @@ import { Send } from 'lucide-react';
 import { PLATFORM_LINKS as PLATFORM, LEGAL_LINKS as LEGAL } from '@/lib/navigation/platform-links';
 import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
 import { KamchatkaGuide } from '@/components/landings/KamchatkaGuide';
+import { featuredGuideLandings } from '@/lib/landings/landings';
+import { FooterGroupsSync } from '@/components/layout/FooterGroupsSync';
 import { PUBLIC_NAP } from '@/lib/legal/requisites';
 // Только тип: модуль считает канал по заголовкам и переменным окружения, а
 // подвал живёт и в клиентском дереве карточки тура. Канал приходит пропом с
@@ -23,17 +25,25 @@ const DEFAULT_NEWS_CHANNEL: NewsChannelLink = {
   label: 'Telegram-канал',
 };
 
+/** Три ссылки безопасности на виду на телефоне (до 767 px): те же href и подписи, что в «Платформе». */
+const SAFETY_SHORTCUTS = ['/safety', '/emergency', '/register'] as const;
+
 export function Footer({
   showGuide = true,
   newsChannel = DEFAULT_NEWS_CHANNEL,
   guideOmitPaths,
 }: { showGuide?: boolean; newsChannel?: NewsChannelLink; guideOmitPaths?: readonly string[] } = {}) {
+  const shortcuts = SAFETY_SHORTCUTS
+    .map((href) => PLATFORM.find((item) => item.href === href))
+    .filter((item): item is (typeof PLATFORM)[number] => Boolean(item));
+  const omit = new Set(guideOmitPaths ?? []);
+  const guideCount = featuredGuideLandings().filter((l) => !omit.has(l.path)).length;
   return (
     <footer className="border-t border-[var(--border)] bg-[var(--bg-primary)]">
       <div className="mx-auto w-full max-w-[1280px] px-6 xl:px-8 py-12">
         {/* Сетка шириной главной (lib/home/desktop-layout); длинный список
             «Платформа» — колонками, а не одной лентой на 40 строк (25.09). */}
-        <div className="grid md:grid-cols-4 lg:grid-cols-6 gap-10">
+        <div className="footer-grid grid md:grid-cols-4 lg:grid-cols-6 gap-10">
 
           {/* Brand */}
           <div className="md:col-span-1 lg:col-span-2">
@@ -55,7 +65,7 @@ export function Footer({
                 href={ORGANIZATION_PROFILES.telegramSupport}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline transition-colors"
+                className="footer-contact inline-flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
                 Поддержка Telegram @kuzmichai_bot
@@ -66,19 +76,28 @@ export function Footer({
                 href={newsChannel.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline transition-colors"
+                className="footer-contact inline-flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
                 {newsChannel.label}
               </a>
             </div>
+            {/* До 767 px: три кнопки безопасности на виду (дубли href «Платформы», слово владельца 05.12). */}
+            {shortcuts.length > 0 && (
+              <nav className="footer-shortcuts" aria-label="Безопасность">
+                {shortcuts.map((item) => (
+                  <Link key={item.href} href={item.href} className="footer-shortcut">{item.label}</Link>
+                ))}
+              </nav>
+            )}
           </div>
 
           {/* Platform links */}
           <div className="md:col-span-2 lg:col-span-3">
-            <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
-              Платформа
-            </p>
+            <details className="footer-group" data-footer-group="platform">
+            <summary className="footer-group-summary">
+              <span>Платформа<span className="footer-count"> · {PLATFORM.length}</span></span>
+            </summary>
             <ul className="columns-2 lg:columns-3 gap-x-8 [&>li]:mb-2.5 [&>li]:break-inside-avoid">
               {PLATFORM.map((item) => (
                 <li key={item.href}>
@@ -91,13 +110,15 @@ export function Footer({
                 </li>
               ))}
             </ul>
+            </details>
           </div>
 
           {/* Legal links */}
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
-              Правовые документы
-            </p>
+            <details className="footer-group" data-footer-group="legal">
+            <summary className="footer-group-summary">
+              <span>Правовые документы<span className="footer-count"> · {LEGAL.length}</span></span>
+            </summary>
             <ul className="space-y-2.5">
               {LEGAL.map((item) => (
                 <li key={item.href}>
@@ -110,6 +131,7 @@ export function Footer({
                 </li>
               ))}
             </ul>
+            </details>
           </div>
 
         </div>
@@ -117,8 +139,13 @@ export function Footer({
         {/* Сыщик 23.11: короткий гид (15–20 ссылок). На главной блок стоит
             вне <main> отдельно, поэтому сюда его не ставим. */}
         {showGuide && (
-          <div className="mt-10">
-            <KamchatkaGuide variant="compact" omitPaths={guideOmitPaths} />
+          <div className="footer-guide-wrap mt-10">
+            <details className="footer-group" data-footer-group="guide">
+              <summary className="footer-group-summary">
+                <span>Гид по Камчатке<span className="footer-count"> · {guideCount}</span></span>
+              </summary>
+              <KamchatkaGuide variant="compact" omitPaths={guideOmitPaths} hideHeading />
+            </details>
           </div>
         )}
 
@@ -139,7 +166,7 @@ export function Footer({
             {/* Цвет — токен опасности: red-500 на светлом фоне давал 3,45:1
                 (ниже AA 4,5), и на компьютере это единственное нарушение
                 контраста главной (PageSpeed 20.11, #3564 п.6). */}
-            <Link href="/sos" className="text-xs text-[var(--danger)] hover:underline font-semibold transition-colors">
+            <Link href="/sos" className="footer-sos text-xs text-[var(--danger)] hover:underline font-semibold transition-colors">
               SOS
             </Link>
             <p className="text-xs text-[var(--text-muted)]">
@@ -148,6 +175,7 @@ export function Footer({
           </div>
         </div>
       </div>
+      <FooterGroupsSync />
     </footer>
   );
 }
