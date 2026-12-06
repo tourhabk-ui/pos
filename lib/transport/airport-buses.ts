@@ -230,7 +230,10 @@ export const AIRPORT_BUS_ROUTES: readonly AirportBusRoute[] = [
 
 /** Маршруты, показанные в одной строке под табло /flights. */
 export function airportBusNumbersLabel(): string {
-  return AIRPORT_BUS_ROUTES.map((r) => r.number).join(', ');
+  return [...AIRPORT_BUS_ROUTES]
+    .sort((a, b) => parseInt(a.number, 10) - parseInt(b.number, 10))
+    .map((r) => r.number)
+    .join(', ');
 }
 
 /** «06.12.2026» из ISO-даты. */

@@ -151,6 +151,10 @@ describe('блок на /transfers', () => {
 });
 
 describe('строка под справкой на /flights', () => {
+  it('номера в строке — по возрастанию: 102, 104к, 105, 120', () => {
+    expect(airportBusNumbersLabel()).toBe('102, 104к, 105, 120');
+  });
+
   const FAILED: PkcBoard = {
     departures: { kind: 'failed', reason: 'тест' },
     arrivals: { kind: 'failed', reason: 'тест' },
