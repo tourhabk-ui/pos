@@ -215,8 +215,11 @@ describe('ближайшие выезды на главной кабинета',
 });
 
 describe('свободные даты (вкладка календаря)', () => {
-  const a = (tourId: string, date: string, remaining: number, vedar: boolean, closed = false) => ({
-    tourId, date, remainingSlots: remaining, vedarSeats: vedar, isCancelled: closed,
+  // Поля — как отдаёт GET /api/operator/calendar; группа тура по умолчанию не ограничивает.
+  const a = (tourId: string, date: string, remaining: number, vedar: boolean, closed = false,
+    over: { availableSlots?: number; bookedSpots?: number; maxGroupSize?: number | null } = {}) => ({
+    tourId, date, availableSlots: over.availableSlots ?? remaining, bookedSpots: over.bookedSpots ?? 0,
+    maxGroupSize: over.maxGroupSize ?? null, remainingSlots: remaining, vedarSeats: vedar, isCancelled: closed,
   });
   const servePanel = (availability: unknown[]) => serve({
     '/api/hub/operator/me': { success: true, data: { kind: 'owner', perms: { can_edit_prices: true, can_cancel_bookings: true } } },
@@ -234,11 +237,12 @@ describe('свободные даты (вкладка календаря)', () =
     ]);
     render(<FreeDatesPanel />);
     await screen.findByText('Все даты Ведара');
-    expect(within(rowOf('Все даты Ведара')).getByText('16 мест')).toBeTruthy();
-    expect(within(rowOf('Все даты Ведара')).getByTestId('vedar-seats-tag').textContent).toBe(VEDAR_SEATS_OPERATOR_TAG);
-    expect(within(rowOf('Часть дат Ведара')).getByText('10 мест')).toBeTruthy();
-    expect(within(rowOf('Часть дат Ведара')).getByTestId('vedar-seats-tag').textContent).toBe(`часть дат — ${VEDAR_SEATS_OPERATOR_TAG}`);
-    expect(within(rowOf('Даты оператора')).getByText('5 мест')).toBeTruthy();
+    // Над пометкой — сумма свободных мест; пометка называет даты, а не эту сумму.
+    expect(within(rowOf('Все даты Ведара')).getByText('свободно 16')).toBeTruthy();
+    expect(within(rowOf('Все даты Ведара')).getByTestId('vedar-seats-tag').textContent).toBe(`на всех датах всего мест — ${VEDAR_SEATS_OPERATOR_TAG}`);
+    expect(within(rowOf('Часть дат Ведара')).getByText('свободно 10')).toBeTruthy();
+    expect(within(rowOf('Часть дат Ведара')).getByTestId('vedar-seats-tag').textContent).toBe(`на 1 из 2 дат всего мест — ${VEDAR_SEATS_OPERATOR_TAG}`);
+    expect(within(rowOf('Даты оператора')).getByText('свободно 5')).toBeTruthy();
     expect(within(rowOf('Даты оператора')).queryByTestId('vedar-seats-tag')).toBeNull();
     expect(screen.getByTestId('vedar-seats-note').textContent).toBe(VEDAR_SEATS_OPERATOR_NOTE);
   });
@@ -251,6 +255,19 @@ describe('свободные даты (вкладка календаря)', () =
     expect(screen.queryByTestId('vedar-seats-note')).toBeNull();
   });
 
+  it('«свободно» — как туристу: не больше группы тура и за вычетом занятых, а не места календаря минус брони', async () => {
+    servePanel([
+      // Дата на 12 мест у тура с группой до 8, занято 2: туристу свободно 6, а не 10.
+      a('3', '2099-07-10', 10, false, false, { availableSlots: 12, bookedSpots: 2, maxGroupSize: 8 }),
+      // Занято всё, что видит турист (8 из 8), хотя календарь говорит «12 − 8 = 4»: даты нет в счёте.
+      a('3', '2099-07-11', 4, false, false, { availableSlots: 12, bookedSpots: 8, maxGroupSize: 8 }),
+    ]);
+    render(<FreeDatesPanel />);
+    await screen.findByText('Даты оператора');
+    expect(within(rowOf('Даты оператора')).getByText('свободно 6')).toBeTruthy();
+    expect(within(rowOf('Даты оператора')).queryByText('свободно 10')).toBeNull();
+  });
+
   it('закрытая дата Ведара не на продаже — ни в счёт мест, ни в пометку, ни в объяснение (ревью B2-3a)', async () => {
     servePanel([
       // Оператор закрыл все даты Ведара и открыл свою — закрытие места не
@@ -259,7 +276,7 @@ describe('свободные даты (вкладка календаря)', () =
     ]);
     render(<FreeDatesPanel />);
     await screen.findByText('Часть дат Ведара');
-    expect(within(rowOf('Часть дат Ведара')).getByText('4 мест')).toBeTruthy();
+    expect(within(rowOf('Часть дат Ведара')).getByText('свободно 4')).toBeTruthy();
     expect(screen.queryByTestId('vedar-seats-tag')).toBeNull();
     expect(screen.queryByTestId('vedar-seats-note')).toBeNull();
   });
