@@ -443,10 +443,14 @@ export function datesScreen(args: { tour: ChatTour; days: readonly TourDay[]; pa
     }
   }
   if (vedarShown) lines.push(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+  // Под объяснением о числе Ведара фраза читалась бы вторым способом его
+  // поправить, а уже открытую дату она не переписывает (`chatOpenInput`,
+  // `skipExisting = true`) — это сказано прямо (находка проверки 06.12).
+  const phraseKeepsOpen = vedarShown ? ' Уже открытую дату фраза не переписывает.' : '';
   if (tour.maxParticipants !== null && tour.maxParticipants > 0) {
-    lines.push(`«Открыть» — на всю группу, ${tour.maxParticipants} мест. Другое число — фразой «открой 5 августа, 4 места» (в MAX).`);
+    lines.push(`«Открыть» — на всю группу, ${tour.maxParticipants} мест. Другое число — фразой «открой 5 августа, 4 места» (в MAX).${phraseKeepsOpen}`);
   } else {
-    lines.push('Размер группы у тура не записан — открыть дату кнопкой нечем. Фразой «открой 5 августа, 4 места» — в MAX.');
+    lines.push(`Размер группы у тура не записан — открыть дату кнопкой нечем. Фразой «открой 5 августа, 4 места» — в MAX.${phraseKeepsOpen}`);
   }
   lines.push('Закрытие снимает дату с продажи; брони на неё не отменяются.');
   const rows: CabinetButton[][] = [];

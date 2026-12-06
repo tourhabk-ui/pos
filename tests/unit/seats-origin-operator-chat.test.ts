@@ -67,7 +67,9 @@ describe('слова в чате', () => {
     expect(n).toContain(`«${VEDAR_SEATS_OPERATOR_TAG}»`);
     expect(n).toMatch(/^Всего мест на дате с пометкой «число назвал Ведар» поставил Ведар по вместимости тура, а не вы; /);
     expect(n).toMatch(/свободные места считаются от этого числа\./);
-    expect(n).toMatch(/откройте её заново с верным общим числом мест в расписании тура в кабинете на сайте — места перепишутся, и пометка снимется\./);
+    // Обещание — с условием: число меньше записанного сайт не пишет (сцена на настоящей базе).
+    expect(n).toMatch(/откройте её заново с верным общим числом мест в расписании тура в кабинете на сайте: если записано не больше этого числа, места перепишутся, и пометка снимется\./);
+    expect(VEDAR_SEATS_OPERATOR_NOTE).toMatch(/откройте её заново с верным числом в расписании тура: если записано не больше этого числа, места перепишутся, и пометка снимется\./);
     expect(n).toMatch(/То же число пометку не снимает\.$/);
     // Устаревшая кнопка «Открыть» переписывает открытую дату — обещания про чат нет.
     expect(n).not.toMatch(/чат/i);
@@ -224,6 +226,14 @@ describe('черновик ответа на заявку', () => {
     expect(t).toContain(`(свободно 7, всего мест 9 — ${VEDAR_SEATS_OPERATOR_TAG})`);
     expect(count(t, VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBe(1);
     const [nearSql] = query.mock.calls[1] as [string];
+    // Ближайшая дата оператора из базы — его число без пометки: признак
+    // Ведара берётся из базы, а не из того, что дата нашлась.
+    query.mockResolvedValueOnce({ rows: [{ free: 2, vedar_seats: false, slots: 2 }] });
+    query.mockResolvedValueOnce({ rows: [{ id: '7', nearest_free_date: '2099-07-12', nearest_free_seats: 4, nearest_free_vedar: false, nearest_free_slots: 4 }] });
+    const op = (await operatorPredraft(7, '2099-07-10', 5)).join('\n');
+    expect(op).toContain('- Ближайшая свободная дата: 2099-07-12 (мест 4) — можно «Другая дата».');
+    expect(op).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(op).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
     expect(nearSql).toMatch(/SELECT ta_fn\.available_slots[\s\S]*AS nearest_free_slots/);
     query.mockResolvedValueOnce({ rows: [{ free: 6, vedar_seats: true, slots: 8 }] });
     query.mockResolvedValueOnce({ rows: [{ id: '6', nearest_free_date: '2099-07-10', nearest_free_seats: 6, nearest_free_vedar: true, nearest_free_slots: 8 }] });
@@ -348,6 +358,17 @@ describe('экран «Даты» тура в чате', () => {
     expect(labels).toEqual(expect.arrayContaining(['Закрыть 10.07', 'Закрыть 13.07', 'Открыть 12.07']));
     expect(labels).not.toContain('Открыть 10.07');
     expect(labels).not.toContain('Открыть 13.07');
+    // Фраза под объяснением — не второй способ поправить число Ведара: открытую дату она не переписывает.
+    expect(s.text).toContain(`«Открыть» — на всю группу, ${TOUR.maxParticipants} мест. Другое число — фразой «открой 5 августа, 4 места» (в MAX). Уже открытую дату фраза не переписывает.`);
+    expect(s.text.indexOf('Уже открытую дату фраза не переписывает.')).toBeGreaterThan(s.text.indexOf(VEDAR_SEATS_OPERATOR_CHAT_NOTE));
+  });
+
+  it('размер группы не записан, дата Ведара открыта — у фразы та же оговорка', () => {
+    const s = datesScreen({ tour: { ...TOUR, maxParticipants: null }, page: 0, days: [
+      day('2099-07-10', { slots: 7, vedarSeats: true }),
+    ] });
+    expect(s.text).toContain('Фразой «открой 5 августа, 4 места» — в MAX. Уже открытую дату фраза не переписывает.');
+    expect(count(s.text, VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBe(1);
   });
 
   it('открытых дат Ведара нет — объяснения нет, даже если закрытая дата помечена', () => {
@@ -357,5 +378,7 @@ describe('экран «Даты» тура в чате', () => {
     ] });
     expect(s.text).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
     expect(s.text).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+    expect(s.text).toContain('Другое число — фразой «открой 5 августа, 4 места» (в MAX).\n');
+    expect(s.text).not.toContain('Уже открытую дату фраза не переписывает.');
   });
 });

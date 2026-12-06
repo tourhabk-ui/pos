@@ -1119,7 +1119,7 @@ withPg('общая запись дат тура на настоящем PostgreS
     }
   });
 
-  it('миграция 1543, чаты оператора: места дня, «Другая дата», ближайшая и свободные даты и экран «Даты» отдают метку и общее число мест у даты Ведара; фраза чата открытую дату не переписывает, сайт с другим числом — переписывает и снимает метку', async () => {
+  it('миграция 1543, чаты оператора: места дня, «Другая дата», ближайшая и свободные даты и экран «Даты» отдают метку и общее число мест у даты Ведара; фраза чата открытую дату не переписывает, сайт с другим числом — переписывает и снимает метку, с числом меньше записанного — не пишет', async () => {
     // Свой оператор и тур: «Другая дата» читает все открытые даты тура брони.
     const opD = 'd0e10000-0000-4000-8000-00000000000d';
     await pool.query(
@@ -1195,6 +1195,12 @@ withPg('общая запись дат тура на настоящем PostgreS
     const { openGuideTourDates } = await import('@/lib/guides/own-dates');
     const same = await openGuideTourDates({ partnerId: opD, tourId: t, dates: [dv], slots: 7, today });
     expect(same.ok).toBe(true);
+    expect((await seen()).days).toEqual([[dv, 7, true], [dp, 5, false]]);
+    // Число меньше записанного (на дате бронь на 2) сайт не пишет — метка и
+    // число Ведара остаются; поэтому объяснение обещает «места перепишутся»
+    // только с условием «если записано не больше этого числа».
+    const below = await openGuideTourDates({ partnerId: opD, tourId: t, dates: [dv], slots: 1, today });
+    expect(below.ok && below.perDate.map((p) => p.result)).toEqual(['refused_booked']);
     expect((await seen()).days).toEqual([[dv, 7, true], [dp, 5, false]]);
     const other = await openGuideTourDates({ partnerId: opD, tourId: t, dates: [dv], slots: 4, today });
     expect(other.ok).toBe(true);
