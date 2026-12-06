@@ -28,6 +28,7 @@
 
 import { matchOfficialAlerts, type OfficialAlert } from '@/lib/agents/evo/rescue-judge';
 import { alertOrigin } from '@/lib/safety/alert-origin';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { UTC_WALL_NOW_SQL, utcWallIsoSql } from '@/lib/db/timestamp-iso';
 import { clipTitle, kamchatkaDateOf, type PlanParkQuery } from './park-status';
 import { ZONE_NAMES, alertZonesOf, type ZoneId } from './constants';
@@ -158,7 +159,11 @@ export async function applyPlanOfficialAlerts(
   if (!days.some((d) => dateOfDay(d.day) !== null)) return { unread: false, days: [] };
   let alerts: PlanOfficialAlert[];
   try {
-    alerts = (await query<PlanOfficialAlert>(PLAN_OFFICIAL_ALERTS_SQL, [[...PLAN_OFFICIAL_TYPES]])).rows;
+    alerts = (await query<PlanOfficialAlert>(PLAN_OFFICIAL_ALERTS_SQL, [[...PLAN_OFFICIAL_TYPES]])).rows.map((row) => ({
+      ...row,
+      title: decodeAlertText(row.title),
+      description: decodeAlertTextOpt(row.description) ?? row.description,
+    }));
   } catch (err) {
     const code = (err as { code?: string } | null)?.code ?? 'нет SQLSTATE';
     console.error('[planner] штормовые и паводковые предупреждения на дни плана не прочитались, SQLSTATE', code);

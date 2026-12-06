@@ -96,6 +96,13 @@ export type NearestDates =
      * занятость растёт только при оплате.
      */
     seatsById: Map<string, number | null>;
+    /**
+     * Число мест на этой ближайшей дате назвал Ведар, а не оператор (метка
+     * 1543, lib/tours/seats-origin). Тогда в браузер и агенту числа из
+     * `seatsById` не отдают — только слова; само число остаётся серверу
+     * (черновик оператору). Нет даты — false.
+     */
+    vedarById: Map<string, boolean>;
   }
   | { state: 'failed' };
 
@@ -108,9 +115,10 @@ export async function loadNearestFreeDates(tourIds: readonly (string | number)[]
   const ids = [...new Set(tourIds.map((x) => String(x)).filter((x) => /^\d+$/.test(x)))];
   const byId = new Map<string, string | null>(ids.map((id) => [id, null]));
   const seatsById = new Map<string, number | null>(ids.map((id) => [id, null]));
-  if (ids.length === 0) return { state: 'ok', byId, seatsById };
+  const vedarById = new Map<string, boolean>(ids.map((id) => [id, false]));
+  if (ids.length === 0) return { state: 'ok', byId, seatsById, vedarById };
   try {
-    const { rows } = await pool.query<{ id: string; nearest_free_date: string | null; nearest_free_seats: number | string | null }>(
+    const { rows } = await pool.query<{ id: string; nearest_free_date: string | null; nearest_free_seats: number | string | null; nearest_free_vedar: boolean | null }>(
       `SELECT ot.id::text AS id, nf.d AS nearest_free_date,
               (SELECT MAX(${freeSlotsSql('ta_fs', 'ot', 'occ_fs.taken')})::int
                  FROM tour_availability ta_fs
@@ -118,7 +126,14 @@ export async function loadNearestFreeDates(tourIds: readonly (string | number)[]
                 WHERE ta_fs.operator_tour_id = ot.id
                   AND ta_fs.date = nf.d::date
                   AND COALESCE(ta_fs.is_cancelled, false) = false
-                  AND ta_fs.deleted_at IS NULL) AS nearest_free_seats
+                  AND ta_fs.deleted_at IS NULL) AS nearest_free_seats,
+              -- Метка «число мест назвал Ведар» у той же строки: (тур, дата)
+              -- в календаре одна (UNIQUE operator_tour_id, date).
+              (SELECT ta_fv.slots_origin IS NOT DISTINCT FROM 'platform_capacity'
+                 FROM tour_availability ta_fv
+                WHERE ta_fv.operator_tour_id = ot.id
+                  AND ta_fv.date = nf.d::date
+                  AND ta_fv.deleted_at IS NULL) AS nearest_free_vedar
          FROM operator_tours ot
          CROSS JOIN LATERAL (SELECT ${nearestFreeDateSql('ot')} AS d) nf
         WHERE ot.id = ANY($1::bigint[])`,
@@ -128,8 +143,9 @@ export async function loadNearestFreeDates(tourIds: readonly (string | number)[]
       byId.set(String(r.id), r.nearest_free_date ?? null);
       const seats = r.nearest_free_seats == null ? null : Number(r.nearest_free_seats);
       seatsById.set(String(r.id), seats != null && Number.isFinite(seats) ? seats : null);
+      vedarById.set(String(r.id), r.nearest_free_date != null && r.nearest_free_vedar === true);
     }
-    return { state: 'ok', byId, seatsById };
+    return { state: 'ok', byId, seatsById, vedarById };
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
     console.error(
@@ -211,7 +227,8 @@ export function openYearsLabel(years: readonly number[] | null): string {
  * (проверка выбранной перед записью).
  */
 export const FREE_DATES_SQL = `
-  SELECT ta_fd.date::text AS date, ${freeSlotsSql('ta_fd', 'ot_fd', 'occ_fd.taken')}::int AS free
+  SELECT ta_fd.date::text AS date, ${freeSlotsSql('ta_fd', 'ot_fd', 'occ_fd.taken')}::int AS free,
+         (ta_fd.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar
     FROM tour_availability ta_fd
     JOIN operator_tours ot_fd ON ot_fd.id = ta_fd.operator_tour_id
     CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_fd', day: 'ta_fd.date', tourId: 'ta_fd.operator_tour_id' })}) occ_fd
@@ -234,9 +251,18 @@ export const TOUR_HAS_CALENDAR_SQL = `
        AND ta_hc.deleted_at IS NULL
   ) AS has`;
 
+/**
+ * Свободная дата: `free` — число мест для гейта и сообщения оператору;
+ * `vedar` — это число назвал Ведар (метка 1543): туристу его не показывают.
+ */
+export type FreeDate = { date: string; free: number; vedar: boolean };
+
 export type FreeDates =
-  | { state: 'ok'; dates: { date: string; free: number }[]; hasCalendar: boolean }
+  | { state: 'ok'; dates: FreeDate[]; hasCalendar: boolean }
   | { state: 'failed' };
+
+const freeDateOf = (r: { date: string; free: number | string; vedar?: boolean | null }): FreeDate =>
+  ({ date: r.date, free: Number(r.free), vedar: r.vedar === true });
 
 /** Свободные даты тура на `people` человек, по возрастанию; отказ базы — `failed` и SQLSTATE в лог. */
 /**
@@ -247,7 +273,8 @@ export type FreeDates =
  * дата и даты прежних «Нет мест»), `$5` — дата, от которой мерить близость.
  */
 export const NEAR_FREE_DATES_SQL = `
-  SELECT ta_fd.date::text AS date, ${freeSlotsSql('ta_fd', 'ot_fd', 'occ_fd.taken')}::int AS free
+  SELECT ta_fd.date::text AS date, ${freeSlotsSql('ta_fd', 'ot_fd', 'occ_fd.taken')}::int AS free,
+         (ta_fd.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar
     FROM tour_availability ta_fd
     JOIN operator_tours ot_fd ON ot_fd.id = ta_fd.operator_tour_id
     CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_fd', day: 'ta_fd.date', tourId: 'ta_fd.operator_tour_id' })}) occ_fd
@@ -320,10 +347,10 @@ export async function loadFreeDatesNear(
   if (!ISO_ONLY.test(around)) return { state: 'failed' };
   try {
     const [free, cal] = await Promise.all([
-      pool.query<{ date: string; free: number }>(NEAR_FREE_DATES_SQL, [tourId, people, limit, exclude.filter((d) => ISO_ONLY.test(d)), around]),
+      pool.query<{ date: string; free: number; vedar: boolean | null }>(NEAR_FREE_DATES_SQL, [tourId, people, limit, exclude.filter((d) => ISO_ONLY.test(d)), around]),
       pool.query<{ has: boolean }>(TOUR_HAS_CALENDAR_SQL, [tourId]),
     ]);
-    const dates = free.rows.map((r) => ({ date: r.date, free: Number(r.free) })).sort((a, b) => a.date.localeCompare(b.date));
+    const dates = free.rows.map(freeDateOf).sort((a, b) => a.date.localeCompare(b.date));
     return { state: 'ok', dates, hasCalendar: cal.rows[0]?.has === true };
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
@@ -335,10 +362,10 @@ export async function loadFreeDatesNear(
 export async function loadFreeDates(tourId: number, people: number, limit: number, onlyDate: string | null = null): Promise<FreeDates> {
   try {
     const [free, cal] = await Promise.all([
-      pool.query<{ date: string; free: number }>(FREE_DATES_SQL, [tourId, people, limit, onlyDate]),
+      pool.query<{ date: string; free: number; vedar: boolean | null }>(FREE_DATES_SQL, [tourId, people, limit, onlyDate]),
       pool.query<{ has: boolean }>(TOUR_HAS_CALENDAR_SQL, [tourId]),
     ]);
-    return { state: 'ok', dates: free.rows.map((r) => ({ date: r.date, free: Number(r.free) })), hasCalendar: cal.rows[0]?.has === true };
+    return { state: 'ok', dates: free.rows.map(freeDateOf), hasCalendar: cal.rows[0]?.has === true };
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
     console.error(

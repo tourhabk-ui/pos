@@ -27,6 +27,7 @@
  * извлечь из непустого ответа, — отказ (`failed`), а не пустой снимок.
  */
 import { PRICE_UNIT_LABELS, PRICE_UNIT_SHORT } from '@/lib/tours/labels';
+import { VEDAR_SEATS_CATALOG_WORDS, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 // ── Общее ───────────────────────────────────────────────────────────────────
 
@@ -68,6 +69,13 @@ export function ruDateToIso(s: string): string | null {
 
 // ── Туры ────────────────────────────────────────────────────────────────────
 
+/**
+ * Число мест на дате назвал Ведар (метка 1543): MCP говорит словами, сайт
+ * числа не показывает. Обе стороны сверяются этим значением, а не числом.
+ */
+export const SEATS_BY_VEDAR = 'назвал Ведар' as const;
+export type SeatsFact = number | typeof SEATS_BY_VEDAR;
+
 export interface TourFacts {
   id: number;
   title: string | null;
@@ -77,7 +85,7 @@ export interface TourFacts {
   duration_days: number | null;
   operator: string | null;
   activity_type: string | null;
-  seats_free: number | null;
+  seats_free: SeatsFact | null;
   next_date: string | null;
   season_open: boolean | null;
 }
@@ -152,6 +160,7 @@ export function parseToursText(text: string, today: string): Map<number, TourFac
     for (const seg of parts.slice(1)) {
       const op = /^Оп:\s*(.+)$/.exec(seg);
       if (op) { t.operator = op[1].trim(); continue; }
+      if (seg.trim() === `Мест: ${VEDAR_SEATS_CATALOG_WORDS}`) { t.seats_free = SEATS_BY_VEDAR; continue; }
       const seats = /^Мест:\s*(\d+|нет свободных)/.exec(seg);
       if (seats) { t.seats_free = seats[1] === 'нет свободных' ? 0 : Number(seats[1]); continue; }
       const next = /^Ближайшая дата:\s*(\d{1,2})\s+([а-яё]+)/i.exec(seg);
@@ -164,27 +173,33 @@ export function parseToursText(text: string, today: string): Map<number, TourFac
 
 /**
  * `get_tour_availability` → ближайшая дата и места на неё.
- * Строки: `- 29.09 (2026-09-29): свободно 4, от 13 000 ₽/чел.`
+ * Строки: `- 29.09 (2026-09-29): свободно 4, от 13 000 ₽/чел.`; у даты, где число
+ * мест назвал Ведар, — пометка `VEDAR_SEATS_TAG` вместо «свободно N».
  * Пустой ответ («свободных мест … нет») — не отказ, а `dates: []`.
  */
 export interface AvailabilityFacts {
   tour_id: number | null;
-  dates: Array<{ date: string; free: number; price_amount: number | null; price_unit: string | null }>;
+  dates: Array<{ date: string; free: SeatsFact; price_amount: number | null; price_unit: string | null }>;
   /** Ответ прочитан, но свободных дат в нём нет — сказано словами. */
   none_free: boolean;
 }
+
+/** Строка даты: «свободно N» или пометка даты, где число мест назвал Ведар. */
+const SLOT_LINE_RE = new RegExp(
+  String.raw`^-\s+\d{2}\.\d{2}\s+\((\d{4}-\d{2}-\d{2})\):\s+(?:свободно\s+(\d+)|${VEDAR_SEATS_TAG})(?:,\s*(.+))?$`,
+);
 
 export function parseAvailabilityText(text: string): AvailabilityFacts | null {
   const idm = /\(ID(\d+)\)/.exec(text);
   const dates: AvailabilityFacts['dates'] = [];
   for (const line of text.split('\n')) {
-    const m = /^-\s+\d{2}\.\d{2}\s+\((\d{4}-\d{2}-\d{2})\):\s+свободно\s+(\d+)(?:,\s*(.+))?$/.exec(line.trim());
+    const m = SLOT_LINE_RE.exec(line.trim());
     if (!m) continue;
     const p = m[3] ? PRICE_RE.exec(m[3]) : null;
     const amount = p ? Number(p[1].replace(/[\s  ]/g, '')) : NaN;
     dates.push({
       date: m[1],
-      free: Number(m[2]),
+      free: m[2] === undefined ? SEATS_BY_VEDAR : Number(m[2]),
       price_amount: Number.isFinite(amount) && amount > 0 ? amount : null,
       price_unit: p && p[2] ? unitFromShort(p[2]) : null,
     });
