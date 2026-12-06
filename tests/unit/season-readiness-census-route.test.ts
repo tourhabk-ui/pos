@@ -339,6 +339,12 @@ describe('пробный прогон ?dry=1', () => {
     await call('/api/cron/season-readiness-census?dry=1');
     expect(await (await call()).json()).toMatchObject({ delivered: true });
     expect(tgSend).toHaveBeenCalledTimes(1);
+    // После настоящей отправки пробный вызов по-прежнему собирает перепись и ничего не шлёт.
+    const after = await (await call('/api/cron/season-readiness-census?dry=1')).json();
+    expect(after).toMatchObject({ ok: true, dry: true });
+    expect(after.text).toContain('<b>Гейзер</b>');
+    await settle();
+    expect(tgSend).toHaveBeenCalledTimes(1);
   });
 
   it('список компаний не прочитался — 502 без подробностей', async () => {
