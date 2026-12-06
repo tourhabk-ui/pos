@@ -595,6 +595,23 @@
 .flights-board .bd.none { background: transparent; color: var(--fb-muted); font-weight: 600; padding-left: 0; padding-right: 0; }
 .flights-board .sub { display: block; margin-top: 2px; font-size: 12px; color: var(--fb-muted); font-weight: 600; }
 .flights-board .sub.amber { color: var(--fb-amber-ink); }
+.flights-board .next-step {
+  margin: 12px 0 4px;
+}
+.flights-board .next-step a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fb-blue-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.flights-board .next-step a:focus-visible {
+  outline: 2px solid var(--fb-navy);
+  outline-offset: 2px;
+}
 .flights-board .info {
   display: flex;
   flex-direction: column;

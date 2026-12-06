@@ -24,6 +24,11 @@ export interface TourDayRead {
   checkedAt?: string;
   availableDate?: string;
   slotsRemaining?: number;
+  /**
+   * Дату открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана броней):
+   * числа мест тогда нет вовсе — `slotsRemaining` не ставится.
+   */
+  vedarSeats?: true;
   capacityWarning?: string;
   realPrice?: number;
   priceLabel?: string;
@@ -42,6 +47,7 @@ export interface TourDayLike {
   availabilityCheckedAt?: string;
   availableDate?: string;
   slotsRemaining?: number;
+  vedarSeats?: boolean;
   capacityWarning?: string;
   realTour?: { tourId: string; priceLabel?: string; maxParticipants?: number };
 }
@@ -63,6 +69,7 @@ export function applyTourDayRead<T extends TourDayLike>(d: T, tourId: string, re
   delete next.availableDate;
   delete next.availabilityCheckedAt;
   delete next.slotsRemaining;
+  delete next.vedarSeats;
   delete next.capacityWarning;
   delete next.realPrice;
   delete next.priceMissing;
@@ -78,6 +85,7 @@ export function applyTourDayRead<T extends TourDayLike>(d: T, tourId: string, re
   next.priceTo = read.priceTo;
   if (read.availableDate !== undefined) next.availableDate = read.availableDate;
   if (read.slotsRemaining !== undefined) next.slotsRemaining = read.slotsRemaining;
+  if (read.vedarSeats === true) next.vedarSeats = true;
   if (read.capacityWarning !== undefined) next.capacityWarning = read.capacityWarning;
   if (read.realPrice !== undefined) next.realPrice = read.realPrice;
   if (read.priceMissing !== undefined) next.priceMissing = read.priceMissing;
@@ -98,7 +106,9 @@ export function parseTourDayRead(body: unknown): TourDayRead | null {
   const out: TourDayRead = { availability: r.availability, priceFrom: r.priceFrom, priceTo: r.priceTo };
   if (typeof r.checkedAt === 'string' && Number.isFinite(Date.parse(r.checkedAt))) out.checkedAt = r.checkedAt;
   if (typeof r.availableDate === 'string') out.availableDate = r.availableDate;
-  if (typeof r.slotsRemaining === 'number') out.slotsRemaining = r.slotsRemaining;
+  // Дата с меткой Ведара числа не несёт: пришли оба — число не берётся.
+  if (r.vedarSeats === true) out.vedarSeats = true;
+  else if (typeof r.slotsRemaining === 'number') out.slotsRemaining = r.slotsRemaining;
   if (typeof r.capacityWarning === 'string') out.capacityWarning = r.capacityWarning;
   if (typeof r.realPrice === 'number' && r.realPrice > 0) out.realPrice = r.realPrice;
   if (typeof r.priceMissing === 'string') out.priceMissing = r.priceMissing;

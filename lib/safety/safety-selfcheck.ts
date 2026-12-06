@@ -157,3 +157,31 @@ export async function runSafetySelfCheck(): Promise<SafetyCheckReport> {
   const criticalFail = checks.some((c) => c.level === 'critical' && !c.pass);
   return { ok: checks.every((c) => c.pass), criticalFail, checks };
 }
+
+/**
+ * Свидетельство прогона для журнала агентов (agent_run_history.metadata).
+ *
+ * 06.12 Watchdog 6 прогонов подряд писал «Safety Self-Check — без результата,
+ * причина пропуска не записана»: прогон был `partial` (провалена warn-проверка
+ * на живых данных), а в журнал уезжал только статус. Какая из трёх проверок
+ * красная, знал лишь HTTP-ответ крона, который живёт до конца запроса.
+ *
+ * Ключи читает Watchdog (lib/agents/cron-fruitless): общий `skip_reason` и
+ * первая строка `empty_reasons` — она попадает в скобки алерта. Критичные
+ * провалы идут первыми. У полностью зелёного прогона причины нет (null).
+ */
+export function selfCheckRunMetadata(checks: readonly SafetyCheck[]): {
+  skip_reason: string | null;
+  failed_checks: string[];
+  empty_reasons: string[];
+} {
+  const failed = checks
+    .filter((c) => !c.pass)
+    .sort((a, b) => Number(b.level === 'critical') - Number(a.level === 'critical'));
+  const criticalFailed = failed.some((c) => c.level === 'critical');
+  return {
+    skip_reason: failed.length === 0 ? null : criticalFailed ? 'safety_critical_failed' : 'safety_warn_failed',
+    failed_checks: failed.map((c) => c.id),
+    empty_reasons: failed.map((c) => `${c.id}: ${c.detail}`),
+  };
+}
