@@ -45,6 +45,7 @@ import { getPublicBaseUrl } from '@/lib/config';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
 import { loadFreeDates } from '@/lib/tours/nearest-free-date';
+import { VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE } from '@/lib/tours/seats-origin';
 import { parseMyTripDate, myTripDatePickPayload, myTripDateMenuPayload, MY_TRIP_CLOSED_BOOKING } from '@/lib/requests/my-trip-ask';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import type { LinkChannel } from '@/lib/requests/chat-links';
@@ -333,9 +334,15 @@ async function menu(channel: LinkChannel, chatId: string | number, leadId: strin
   if (dates.length === 0) {
     return reply(`${head}\nДругих свободных дат на ${u.people} чел. в календаре тура на год вперёд нет. Можно спросить оператора — он видит заявку.`);
   }
+  // Дату открыл Ведар, а не оператор (метка 1543): на кнопке пометка вместо
+  // числа мест, и одно объяснение в тексте (пункт 0.8 плана броней).
+  const vedarLine = dates.some((d) => d.vedar) ? [VEDAR_SEATS_TOURIST_NOTE] : [];
   return reply(
-    [head, `Свободные даты на ${u.people} чел.:`, ruleLine(u.lead.answered, refused.includes(u.date) ? u.date : null)].join('\n'),
-    dates.map((d) => ({ text: `${shortDate(d.date)} · мест ${d.free}`, payload: signPayload(myTripDatePickPayload(leadId, d.date)) })),
+    [head, `Свободные даты на ${u.people} чел.:`, ruleLine(u.lead.answered, refused.includes(u.date) ? u.date : null), ...vedarLine].join('\n'),
+    dates.map((d) => ({
+      text: d.vedar ? `${shortDate(d.date)} · ${VEDAR_SEATS_TAG}` : `${shortDate(d.date)} · мест ${d.free}`,
+      payload: signPayload(myTripDatePickPayload(leadId, d.date)),
+    })),
   );
 }
 
