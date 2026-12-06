@@ -69,6 +69,9 @@ function districtOnCard(district: string) {
 const CURVE_H = 72;
 /** Ширина колонки часа на телефоне (v6), px. */
 const HOUR_COL_M = 46;
+/** Телефон v6: ниже кривая (кривая + значки + часы ≈ 110 px, было ~140). */
+const CURVE_H_M = 64;
+const CURVE_PAD_M = { padTop: 20, padBottom: 8 } as const;
 
 function addDays(iso: string, n: number): string {
   return new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -446,7 +449,7 @@ function HeroMobile({ w, today, warnings }: { w: OkWeather; today: string; warni
           Источник прогноза сейчас не отвечает. Это последний полученный прогноз — от {stale} по Камчатке.
         </p>
       )}
-      <div className="wx6-hero-grid">
+      <div className={`wx6-hero-grid${'items' in warnings && leadWarning(warnings.items) ? ' wx6-hero-haswarn' : ''}`}>
         <div className="wx6-now">
           <p className="wx6-big" aria-label={nowTemp !== null ? `Сейчас ${fmtTemp(nowTemp)} градусов` : undefined}>
             {nowTemp !== null ? `${fmtTemp(nowTemp)}°` : '—'}
@@ -499,11 +502,11 @@ function HourlyCard({ w }: { w: OkWeather }) {
   const width = hours.length * HOUR_COL;
   const temps = hours.map((h) => h.temp);
   const curve = tempCurve(temps, { col: HOUR_COL, height: CURVE_H, padTop: 26, padBottom: 10 });
-  // Телефон: колонка уже (46 px, CSS), кривая пересчитана под неё, подписи — в процентах ширины.
-  const curveM = tempCurve(temps, { col: HOUR_COL_M, height: CURVE_H, padTop: 26, padBottom: 10 });
+  // Телефон: колонка уже (46 px, CSS), кривая ниже и со шкалой ≥ 6°.
+  const curveM = tempCurve(temps, { col: HOUR_COL_M, height: CURVE_H_M, ...CURVE_PAD_M });
   const widthM = hours.length * HOUR_COL_M;
   const areaM = curveM.path && curveM.points.every((p) => p !== null)
-    ? `${curveM.path} L${curveM.points[curveM.points.length - 1]!.x} ${CURVE_H} L${curveM.points[0]!.x} ${CURVE_H} Z`
+    ? `${curveM.path} L${curveM.points[curveM.points.length - 1]!.x} ${CURVE_H_M} L${curveM.points[0]!.x} ${CURVE_H_M} Z`
     : '';
   const updated = w.staleSince ? null : updatedAtShort(w.fetchedAt);
   const leftPct = (i: number) => `${(((i + 0.5) / hours.length) * 100).toFixed(3)}%`;
@@ -546,7 +549,7 @@ function HourlyCard({ w }: { w: OkWeather }) {
                 <circle key={hours[i].time} cx={p.x} cy={p.y} r={i === 0 ? 4.5 : 3} fill={i === 0 ? 'var(--wx-fg)' : 'currentColor'} />
               ) : null))}
             </svg>
-            <svg width={widthM} height={CURVE_H} viewBox={`0 0 ${widthM} ${CURVE_H}`} className="wx6-curve absolute inset-0 md:hidden" focusable="false" data-wx-curve-m="">
+            <svg width={widthM} height={CURVE_H_M} viewBox={`0 0 ${widthM} ${CURVE_H_M}`} className="wx6-curve absolute inset-0 md:hidden" focusable="false" data-wx-curve-m="">
               {areaM && <path d={areaM} className="wx6-curve-area" />}
               {curveM.path && <path d={curveM.path} className="wx6-curve-line" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
               {curveM.points.map((p, i) => (p ? (

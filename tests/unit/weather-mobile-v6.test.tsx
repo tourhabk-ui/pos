@@ -508,6 +508,29 @@ describe('v6: стекло, шрифты, тема, фото шапки', () => 
     expect(container.querySelector('[data-wx-photo-credits]')!.textContent).toContain('Фото шапки (тёмная тема), Авачинский вулкан — Nikita Zhuravlev, CC BY-SA 4.0');
   });
 
+  it('чип «Камчатка» над действующим предупреждением; блок на всю ширину (3 строки, слово целиком)', () => {
+    const css = v6Rules();
+    expect(css).toMatch(/\.wx6-hero-haswarn \{[^}]*grid-template-areas:\s*"now chg"\s*"warn warn"\s*"cond cond"/);
+    expect(css).toMatch(/\.wx6 \.wx6-hero-haswarn \.wx6-warn \{[^}]*max-width: none;[^}]*width: 100%;/);
+    const { container } = render(<WeatherView data={page()} />);
+    expect(container.querySelector('.wx6-hero-grid')!.className).toMatch(/wx6-hero-haswarn/);
+    const none = render(<WeatherView data={page({ warnings: { kind: 'ok', checkedAt: '2026-12-06T02:29:00.000Z', items: [] } })} />);
+    expect(none.container.querySelector('.wx6-hero-grid')!.className).not.toMatch(/wx6-hero-haswarn/);
+  });
+
+  it('от ленты мест до «Прогноз на 7 дней» 8 px (зазор сцены, без верхнего padding недели)', () => {
+    const css = v6Rules();
+    expect(css).toMatch(/:root \.wx-scene\.wx6 \{[^}]*gap: 8px;/);
+    expect(css).toMatch(/\.wx6 \.wx6-week \{ padding: 0 10px 10px; /);
+  });
+
+  it('кривая почасового на телефоне 64 px, шкала не уже 6°', () => {
+    const src = read('components/weather/WeatherView.tsx');
+    expect(src).toMatch(/const CURVE_H_M = 64;/);
+    expect(v6Rules()).toMatch(/\.wx6 \.wx6-hs-curve \{ height: 64px !important; /);
+    expect(read('lib/weather/wx-instruments.ts')).toMatch(/opts\.minSpan \?\? 6/);
+  });
+
   it('цели нажатия ≥ 44 px: кнопка «Камчатка», чипы, стрелка ленты, строки недели, SOS не трогается', () => {
     const css = v6Css();
     expect(css).toMatch(/\.wx6 \.wx6-chg \{[^}]*min-height: 44px;/);

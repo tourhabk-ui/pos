@@ -457,6 +457,15 @@ describe('4d. стиль Samsung Weather: приборы', () => {
     expect(gap.path.match(/M/g)?.length).toBe(2);
     expect(tempCurve([4, 4], { col: 64, height: 72, padTop: 26, padBottom: 10 }).points.map((p) => p?.y)).toEqual([44, 44]);
     expect(tempCurve([null, null], { col: 64, height: 72, padTop: 26, padBottom: 10 })).toEqual({ points: [null, null], path: '', min: null, max: null });
+    // Шкала не уже 6° и стоит по центру данных: перепад 1° — почти прямая, не волна во всю высоту.
+    const tight = tempCurve([-7, -6, -7], { col: 64, height: 72, padTop: 26, padBottom: 10 });
+    expect(tight.min).toBe(-7);
+    expect(tight.max).toBe(-6);
+    const ys = tight.points.map((p) => p?.y);
+    expect(ys[0]).toBe(47);
+    expect(ys[1]).toBe(41);
+    expect(ys[2]).toBe(47);
+    expect((ys[0] as number) - (ys[1] as number)).toBe(6);
   });
   it('солнце на дуге: доля светового дня; ночью и без восхода — нет солнца', () => {
     expect(daylightFraction('07:00', '19:00', '13:00')).toBe(0.5);
