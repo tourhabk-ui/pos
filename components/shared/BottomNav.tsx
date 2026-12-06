@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { Map, Compass, Navigation, Ticket, type LucideIcon } from 'lucide-react';
 import { HomeVolcanoesIcon } from '@/components/shared/HomeVolcanoesIcon';
@@ -59,10 +60,30 @@ interface BottomNavProps {
  */
 export const BOTTOM_NAV_HEIGHT_VAR = '--bottom-nav-h';
 
+/**
+ * Цели таб-бара БЕЗ скелета перехода (`loading.tsx`). Пока такая страница
+ * готовится на сервере, App Router держит старый экран, поэтому отклик на
+ * нажатие даёт сам бар: пункт подсвечивается сразу, а сверху экрана идёт
+ * тонкая полоса прогресса (Эскиз 07.12). /catalog — решение владельца 07.12
+ * (путь А плана Firecrawl): первый HTML со списком туров, без скелета.
+ * Сторож: tests/unit/navigation-loading.test.ts.
+ */
+export const NAV_TARGETS_WITHOUT_SKELETON = ['/catalog'] as const;
+
+/** Полоса ждёт новую страницу не дольше этого — отменённый переход её не вешает. */
+export const NAV_PROGRESS_MAX_MS = 30_000;
+
 /** Номер пункта, подсвеченного на этом адресе; -1 — ни одного. */
 export function activeNavIndex(activePath: string): number {
   return ITEMS.findIndex((it) => it.activeOn.includes(activePath));
 }
+
+const NAV_PROGRESS_CSS = `
+@media (prefers-reduced-motion: no-preference) {
+  .nav-progress > span { width: 40%; animation: navProgress 1.1s ease-in-out infinite; }
+}
+@keyframes navProgress { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+`;
 
 export default function BottomNav({ activePath, onNavClick }: BottomNavProps) {
   const ref = useRef<HTMLElement>(null);
@@ -75,6 +96,23 @@ export default function BottomNav({ activePath, onNavClick }: BottomNavProps) {
   // ничего не значит, и плашка встаёт по самому адресу.
   const [picked, setPicked] = useState<{ on: string; index: number } | null>(null);
   const plaque = picked && picked.on === activePath ? picked.index : active;
+  // Полоса прогресса — только если нажат ДРУГОЙ пункт и у его страницы нет
+  // скелета: иначе отклик уже даёт loading.tsx. Новая страница рисует бар
+  // заново, и полоса исчезает сама; таймер — на отменённый переход.
+  const pickedIndex = picked && picked.on === activePath ? picked.index : -1;
+  const pickedHref = pickedIndex >= 0 ? ITEMS[pickedIndex]?.href : undefined;
+  const [progressOff, setProgressOff] = useState(false);
+  const progress = Boolean(
+    pickedHref
+    && pickedIndex !== active
+    && (NAV_TARGETS_WITHOUT_SKELETON as readonly string[]).includes(pickedHref)
+    && !progressOff,
+  );
+  useEffect(() => {
+    if (!progress) return;
+    const t = setTimeout(() => setProgressOff(true), NAV_PROGRESS_MAX_MS);
+    return () => clearTimeout(t);
+  }, [progress]);
 
   useEffect(() => {
     const el = ref.current;
@@ -111,8 +149,26 @@ export default function BottomNav({ activePath, onNavClick }: BottomNavProps) {
         padding: '0 4px',
       }}
     >
-      {ITEMS.map(({ icon: Icon, label, href, activeOn }) => {
-        const isActive = activeOn.includes(activePath);
+      {progress && typeof document !== 'undefined' && createPortal(
+        // 2 px, #006CE4, без текста и без blur (Эскиз 07.12). В портал: у бара
+        // backdrop-filter, и fixed-потомок внутри него встал бы к низу бара,
+        // а не к верху экрана. Неопределённая полоса: движение — только при
+        // prefers-reduced-motion: no-preference, иначе статичная полоса.
+        <span
+          aria-hidden
+          data-nav-progress=""
+          className="nav-progress md:hidden"
+          style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '2px', zIndex: 1000, overflow: 'hidden', pointerEvents: 'none' }}
+        >
+          <span style={{ display: 'block', height: '100%', background: '#006CE4' }} />
+          <style>{NAV_PROGRESS_CSS}</style>
+        </span>,
+        document.body,
+      )}
+      {ITEMS.map(({ icon: Icon, label, href, activeOn }, index) => {
+        // Пункт страницы без скелета (/catalog) подсвечивается сразу по
+        // нажатию, пока идёт полоса (Эскиз 07.12). Остальное — как раньше.
+        const isActive = progress ? index === pickedIndex : activeOn.includes(activePath);
         return (
           <Link
             key={href}
@@ -121,6 +177,7 @@ export default function BottomNav({ activePath, onNavClick }: BottomNavProps) {
             onClick={(e) => {
               onNavClick?.(e);
               if (!e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                setProgressOff(false);
                 setPicked({ on: activePath, index: ITEMS.findIndex((it) => it.href === href) });
               }
             }}

@@ -79,7 +79,7 @@ function urlB64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
  * с исправным телефоном не мог отличить «мой браузер не умеет» от «на сервере
  * не настроено». Пустое место не диагноз (§4.0).
  */
-type State = 'loading' | 'unsupported' | 'unconfigured' | 'denied' | 'subscribed' | 'unsubscribed' | 'failed';
+type State = 'checking' | 'loading' | 'unsupported' | 'unconfigured' | 'denied' | 'subscribed' | 'unsubscribed' | 'failed';
 
 /**
  * `audience`: кому показывается кнопка. `settings` (по умолчанию) — экран
@@ -88,8 +88,27 @@ type State = 'loading' | 'unsupported' | 'unconfigured' | 'denied' | 'subscribed
  * серверная конфигурация не нужна и не понятна (#1779), состояние уходит в
  * консоль, а не на экран. Не молча (§4.0) — предупреждение в лог пишется.
  */
+/**
+ * Подписи предложения туристу (/safety, /sos, подготовка маршрута).
+ *
+ * 07.12, план Firecrawl + Эскиз: в серверном HTML /safety кнопка печатала
+ * спиннер и «Загрузка...» — агент без JS читал это рядом с настоящей
+ * обстановкой. Теперь до гидратации и пока браузер проверяет подписку
+ * (`checking`) кнопка сразу с нормальной подписью; после проверки состояние
+ * уточняется. Экран настроек (`settings`) — без изменений.
+ */
+export const TOURIST_PUSH_LABELS = {
+  offer: 'Подписаться на тревоги',
+  subscribed: 'Подписка включена',
+  unsupported: 'Браузер не поддерживает',
+} as const;
+
 export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'settings' | 'tourist' } = {}) {
-  const [state, setState] = useState<State>('loading');
+  const tourist = audience === 'tourist';
+  // Первый кадр (и SSR) для туриста — `checking`: та же кнопка, что после
+  // проверки, без спиннера и без слова «Загрузка». Сервер и клиент рисуют
+  // одно и то же — гидратация не расходится.
+  const [state, setState] = useState<State>(tourist ? 'checking' : 'loading');
   const [vapidKey, setVapidKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -177,7 +196,7 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
     return (
       <div className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm text-[var(--text-muted)] bg-[var(--bg-card)] border border-[var(--border)]">
         <BellOff size={15} />
-        Этот браузер не умеет push-уведомления
+        {tourist ? TOURIST_PUSH_LABELS.unsupported : 'Этот браузер не умеет push-уведомления'}
       </div>
     );
   }
@@ -192,6 +211,21 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
         <AlertTriangle size={15} />
         Уведомления не настроены на сервере
       </div>
+    );
+  }
+
+  if (state === 'checking') {
+    // Нажатие до конца проверки ничего не ломает: подписка ждёт ключ.
+    return (
+      <button
+        type="button"
+        aria-busy="true"
+        onClick={() => undefined}
+        className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-[var(--accent)] hover:opacity-90 transition-opacity"
+      >
+        <Bell size={15} />
+        {TOURIST_PUSH_LABELS.offer}
+      </button>
     );
   }
 
@@ -220,7 +254,7 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
         className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[var(--text-secondary)] bg-[var(--bg-card)] border border-[var(--border)] hover:border-[var(--danger)]/40 hover:text-[var(--danger)] transition-colors"
       >
         <Bell size={15} className="text-[var(--success)]" />
-        Уведомления включены
+        {tourist ? TOURIST_PUSH_LABELS.subscribed : 'Уведомления включены'}
       </button>
     );
   }
@@ -249,7 +283,7 @@ export function PushSubscribeButton({ audience = 'settings' }: { audience?: 'set
       className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-[var(--accent)] hover:opacity-90 transition-opacity"
     >
       <Bell size={15} />
-      Включить уведомления
+      {tourist ? TOURIST_PUSH_LABELS.offer : 'Включить уведомления'}
     </button>
   );
 }
