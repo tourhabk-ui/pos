@@ -64,6 +64,7 @@ For 2–4 candidate tours use \`compare_tours\` with the criteria the person car
 - Seats and dates come only from \`get_tour_availability\` (tour, \`date_from\`, \`days\`, \`people\`), called for the chosen tour at the moment of asking.
 - Never reuse seats from an earlier reply, from memory or from another conversation. Availability changes; check again right before the request.
 - "Мест: …" in a \`get_tours\` line is seats by the operator calendar. With "Расписания в системе нет" or "любой день сезона" there is no schedule: do not promise seats, the operator confirms them.
+- "не подтверждены оператором" in place of a seat count means Vedar opened that date from the tour description and the operator has not confirmed seats on it: do not promise seats, the request goes to the operator and they confirm.
 - "No free seats" in the reply covers only that window. If the reply names the nearest free date, offer it; do not guess one.
 
 ## 6. Route safety before you recommend

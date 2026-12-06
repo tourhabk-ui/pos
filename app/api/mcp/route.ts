@@ -73,6 +73,7 @@ import {
 import { issueTestKey, testRunText, writeStructured, type IssuedWrite } from '@/lib/mcp/test-run';
 import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
 import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
+import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_LEAD_NOTE, VEDAR_SEATS_REQUEST_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { PLATFORM_CLOSED_LEAD_NOTE, otherCompaniesInTime, otherCompaniesNote, platformClosedAccepted, platformClosedTrial } from '@/lib/mcp/booking-closed-date';
 import { isClosedByPlatform } from '@/lib/tours/date-closure';
 import { tourRequestPrefix } from '@/lib/requests/tour-date-question';
@@ -659,6 +660,9 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   const cache = createPlannerCache();
   const slots = await fetchAvailabilityForTour(String(tour.id), date, date, cache);
   const remaining = slots[0]?.remaining ?? 0;
+  // Число мест на дате назвал Ведар, а не оператор (1543): гейт считает как
+  // прежде, а агенту и оператору — слова без числа (lib/tours/seats-origin).
+  const vedarSeats = slots[0]?.vedarSeats === true;
   // Группа больше, чем тур берёт на выезд (слово владельца 08.11), — заявка
   // уходит оператору запросом на всю группу, а не отказом (lib/mcp/booking-capacity).
   let group: GroupOverSeats | null = null;
@@ -694,7 +698,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       }
     }
     const facts = await loadTourGroupFacts(Number(tour.id));
-    group = groupOverSeats(facts, { tourId: Number(tour.id), participants, remaining, hasSchedule: keepsSchedule });
+    group = groupOverSeats(facts, { tourId: Number(tour.id), participants, remaining, hasSchedule: keepsSchedule, vedarSeats });
     if (group) {
       ctx.group = group;
       groupActivity = facts?.activityType ?? null;
@@ -710,14 +714,18 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       const horizon = new Date(Date.parse(date) + 30 * 86400000).toISOString().slice(0, 10);
       const nearest = (await fetchAvailabilityForTour(String(tour.id), today, horizon, cache))
         .filter((s) => s.remaining >= participants)
-        .slice(0, 5)
-        .map((s) => `${s.date} (${s.remaining} мест)`);
+        .slice(0, 5);
+      const nearestWords = nearest.map((s) => `${s.date} (${s.vedarSeats === true ? VEDAR_SEATS_TAG : `${s.remaining} мест`})`);
       // Вместо «предложите другой тур» — компании, чьи туры идут к тому же месту
       // и по календарю могут принять на эту дату (этап 6). Нет таких — прежние слова.
       const others = await othersOnDate();
-      return `На ${date} у тура "${tour.title}" ${remaining === 0 ? 'нет свободных мест' : `только ${remaining} мест, а нужно ${participants}`} — заявка не создана. ` +
-        (nearest.length > 0 ? `Ближайшие даты с местами: ${nearest.join(', ')}.`
+      const short = remaining === 0 ? 'нет свободных мест'
+        : vedarSeats ? `мест на ${participants} чел. нет: часть уже занята бронями, а число мест на дате назвал Ведар по описанию тура — оператор его не подтверждал`
+        : `только ${remaining} мест, а нужно ${participants}`;
+      return `На ${date} у тура "${tour.title}" ${short} — заявка не создана. ` +
+        (nearestWords.length > 0 ? `Ближайшие даты с местами: ${nearestWords.join(', ')}.`
           : others ? 'В ближайшие 30 дней подходящих дат у этого тура нет.' : 'В ближайшие 30 дней подходящих дат нет — предложите другой тур.')
+        + (nearest.some((s) => s.vedarSeats === true) ? ` ${VEDAR_SEATS_AGENT_NOTE}` : '')
         + others;
     }
   }
@@ -725,6 +733,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   const leadComment = `${tourRequestPrefix(tour.title, tour.id, date)} участников ${participants}.`
     + (group ? ` Группа больше мест: ${groupOverSeatsLine(group)} Возьмёте ли всю группу (ещё машины, несколько выездов)?` : '')
     + (platformClosed ? PLATFORM_CLOSED_LEAD_NOTE : '')
+    + (vedarSeats ? VEDAR_SEATS_LEAD_NOTE : '')
     + (comment ? ` ${comment}` : '');
   // План, частью которого стоит тур (#2304, шаг 2): оператор видит поездку
   // целиком. Не приложился — заявка всё равно идёт, и агент это слышит.
@@ -733,6 +742,8 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     source: 'mcp', tool: 'create_booking_request', tour_id: tour.id, date, participants, ...planSourceFields(planAttach),
     // Отказ адресата — и заявку видят другие операторы того же вида (followup-scope).
     ...(group ? { group_over_seats: true, seats_on_date: group.seats_on_date, interests: groupActivity ? [groupActivity] : [] } : {}),
+    // Число мест на дате назвал Ведар (1543), а не оператор.
+    ...(vedarSeats ? { seats_origin: SLOTS_ORIGIN_PLATFORM } : {}),
     // Дату закрыл Ведар, не оператор: заявка — вопрос «ходите ли в этот день».
     ...(platformClosed ? { date_closed_by: 'platform' } : {}),
   };
@@ -742,7 +753,8 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     group
       ? `запрос оператору на всю группу: тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants} — ${groupOverSeatsLine(group)}`
       : platformClosed ? platformClosedTrial({ title: tour.title, id: tour.id, date, participants })
-      : `заявка оператору на тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants}; сейчас на эту дату свободно ${remaining} мест.`,
+      : `заявка оператору на тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants}; `
+        + (vedarSeats ? `${VEDAR_SEATS_TAG} — дату открыл Ведар по описанию тура.` : `сейчас на эту дату свободно ${remaining} мест.`),
     'оператору тура');
   // Проба говорит о парке и месте тура то же, что настоящая заявка.
   if (trial) return trial + parkNote + placeNote + planAttachNote(planAttach);
@@ -776,7 +788,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       + `Он перезвонит по телефону ${phone}. Если он откажет, заявку на группу увидят другие операторы того же вида туров. `
       + 'Это заявка, не оплата.'
     : platformClosed ? platformClosedAccepted({ title: tour.title, date, phone })
-    : `Заявка оператору принята: "${tour.title}", ${date}. Сейчас на эту дату свободно ${remaining} мест. `
+    : `Заявка оператору принята: "${tour.title}", ${date}. ${vedarSeats ? VEDAR_SEATS_REQUEST_TEXT : `Сейчас на эту дату свободно ${remaining} мест.`} `
       + `Оператор перезвонит по телефону ${phone}, подтвердит заявку и состав группы — если число людей или пожелания изменились, `
       + 'человеку стоит сказать об этом при звонке. Это заявка, не оплата.')
     + parkNote

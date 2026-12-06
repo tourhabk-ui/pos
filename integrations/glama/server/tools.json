@@ -1909,7 +1909,14 @@
                   "integer",
                   "null"
                 ],
-                "description": "Free seats on the date; null — no schedule"
+                "description": "Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)"
+              },
+              "seats_origin": {
+                "type": "string",
+                "enum": [
+                  "platform_capacity"
+                ],
+                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -2240,7 +2247,14 @@
                   "integer",
                   "null"
                 ],
-                "description": "Free seats on the date; null — no schedule"
+                "description": "Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)"
+              },
+              "seats_origin": {
+                "type": "string",
+                "enum": [
+                  "platform_capacity"
+                ],
+                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -2573,7 +2587,14 @@
                   "integer",
                   "null"
                 ],
-                "description": "Free seats on the date; null — no schedule"
+                "description": "Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)"
+              },
+              "seats_origin": {
+                "type": "string",
+                "enum": [
+                  "platform_capacity"
+                ],
+                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -2921,7 +2942,14 @@
                   "integer",
                   "null"
                 ],
-                "description": "Free seats on the date; null — no schedule"
+                "description": "Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)"
+              },
+              "seats_origin": {
+                "type": "string",
+                "enum": [
+                  "platform_capacity"
+                ],
+                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -3268,7 +3296,14 @@
                   "integer",
                   "null"
                 ],
-                "description": "Free seats on the date; null — no schedule"
+                "description": "Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)"
+              },
+              "seats_origin": {
+                "type": "string",
+                "enum": [
+                  "platform_capacity"
+                ],
+                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [
@@ -3637,7 +3672,14 @@
                   "integer",
                   "null"
                 ],
-                "description": "Free seats on the date; null — no schedule"
+                "description": "Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)"
+              },
+              "seats_origin": {
+                "type": "string",
+                "enum": [
+                  "platform_capacity"
+                ],
+                "description": "Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them"
               },
               "tour_max": {
                 "type": [

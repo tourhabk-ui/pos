@@ -26,6 +26,7 @@ import { pool } from '@/lib/db-pool';
 import { isTechnicalHost } from '@/lib/config';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 // ── Уведомление владельцу ────────────────────────────────────────────────────
 
@@ -85,8 +86,14 @@ export async function searchOperatorAvailability(query: string): Promise<string>
       date: string;
       available_slots: number;
       company_name: string;
+      vedar_seats: boolean;
     }>(
-      `SELECT ot.title, ta.date::text, ta.available_slots, p.company_name
+      // company_name синхронизирует с name только триггер ПРАВКИ (052): у
+      // карточки, заведённой позже и не правленной, его нет — без запаса блок
+      // печатал «(null)» вместо имени компании.
+      `SELECT ot.title, ta.date::text, ta.available_slots,
+              COALESCE(NULLIF(btrim(p.company_name), ''), p.name) AS company_name,
+              (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
          FROM tour_availability ta
          JOIN operator_tours ot ON ot.id = ta.operator_tour_id
          JOIN partners p ON p.id = ot.operator_id
@@ -100,10 +107,13 @@ export async function searchOperatorAvailability(query: string): Promise<string>
 
     if (rows.length === 0) return '';
 
+    // Число мест на дате назвал Ведар (1543) — пометка вместо числа и одно
+    // объяснение на блок (lib/tours/seats-origin).
     const lines = rows.map(r =>
-      `${r.title} — ${r.date} — ${r.available_slots} мест (${r.company_name})`
+      `${r.title} — ${r.date} — ${r.vedar_seats === true ? VEDAR_SEATS_TAG : `${r.available_slots} мест`} (${r.company_name})`
     );
-    return `=== Свободные места (из базы) ===\n${lines.join('\n')}`;
+    const note = rows.some((r) => r.vedar_seats === true) ? `\n${VEDAR_SEATS_AGENT_NOTE}` : '';
+    return `=== Свободные места (из базы) ===\n${lines.join('\n')}${note}`;
   } catch (e) {
     // Отказ не глушится (§4.0): «запрос упал» не должно читаться как «мест нет».
     console.error('[operator-availability] свободные места не прочитаны:', e instanceof Error ? e.message : e);

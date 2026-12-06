@@ -19,6 +19,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { isGroupSizeUnlimited } from '@/lib/tours/group-size';
+import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 export interface TourGroupFacts {
   /** Потолок тура (`max_participants`); null — не записан. */
@@ -54,8 +55,13 @@ export async function loadTourGroupFacts(tourId: number): Promise<TourGroupFacts
 export interface GroupOverSeats {
   code: 'group_over_seats';
   tour_id: number;
-  /** Свободно на дату; null — расписания у тура нет. */
+  /**
+   * Свободно на дату; null — расписания у тура нет или число мест на дате
+   * назвал Ведар, а не оператор (тогда стоит `seats_origin`).
+   */
   seats_on_date: number | null;
+  /** Есть только у даты, где число мест назвал Ведар (метка 1543): агенту числа нет. */
+  seats_origin?: typeof SLOTS_ORIGIN_PLATFORM;
   /** Потолок тура; null — не записан или группа тура не ограничена. */
   tour_max: number | null;
   participants: number;
@@ -68,16 +74,18 @@ export interface GroupOverSeats {
  */
 export function groupOverSeats(
   facts: TourGroupFacts | null,
-  a: { tourId: number; participants: number; remaining: number; hasSchedule: boolean },
+  a: { tourId: number; participants: number; remaining: number; hasSchedule: boolean; vedarSeats?: boolean },
 ): GroupOverSeats | null {
   if (!facts || a.remaining >= a.participants) return null;
   const overCeiling = facts.max !== null && a.participants > facts.max;
   const isRequest = a.hasSchedule ? facts.unlimited || overCeiling : overCeiling;
   if (!isRequest) return null;
+  const byVedar = a.hasSchedule && a.vedarSeats === true;
   return {
     code: 'group_over_seats',
     tour_id: a.tourId,
-    seats_on_date: a.hasSchedule ? a.remaining : null,
+    seats_on_date: a.hasSchedule && !byVedar ? a.remaining : null,
+    ...(byVedar ? { seats_origin: SLOTS_ORIGIN_PLATFORM } : {}),
     tour_max: facts.unlimited ? null : facts.max,
     participants: a.participants,
   };
@@ -85,7 +93,9 @@ export function groupOverSeats(
 
 /** Строка о местах в ответе и в заявке оператору. */
 export function groupOverSeatsLine(g: GroupOverSeats): string {
-  const seats = g.seats_on_date === null ? 'расписания у тура в системе нет' : `на дату свободно ${g.seats_on_date} мест`;
+  const seats = g.seats_origin === SLOTS_ORIGIN_PLATFORM
+    ? `на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар по описанию тура)`
+    : g.seats_on_date === null ? 'расписания у тура в системе нет' : `на дату свободно ${g.seats_on_date} мест`;
   const ceiling = g.tour_max !== null ? `, тур берёт до ${g.tour_max} чел. (так записано у тура)` : '';
   return `${seats}${ceiling}, а в группе ${g.participants} чел.`;
 }

@@ -159,7 +159,8 @@ export const WRITE_OUTPUT_SCHEMA = {
       properties: {
         code: { type: 'string', enum: ['group_over_seats'] },
         tour_id: { type: 'integer' },
-        seats_on_date: { type: ['integer', 'null'], description: 'Free seats on the date; null — no schedule' },
+        seats_on_date: { type: ['integer', 'null'], description: 'Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)' },
+        seats_origin: { type: 'string', enum: ['platform_capacity'], description: 'Present only when Vedar opened the date from the tour description: the operator has not confirmed seats on it, do not promise them' },
         tour_max: { type: ['integer', 'null'], description: 'Tour group limit; null — not recorded or unlimited' },
         participants: { type: 'integer' },
       },

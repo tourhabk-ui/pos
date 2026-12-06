@@ -12,6 +12,7 @@ import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
+import { VEDAR_SEATS_CATALOG_WORDS } from '@/lib/tours/seats-origin';
 import { sellerLegalName, sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { FULL_BASE_PRICE_LABEL, operatorPaymentClause, sellerCatalogSuffix, tourListCommercialNote } from '@/lib/tours/agent-commercial-note';
 import { loadActiveTourPromotions, promotionsForAgent } from '@/lib/tours/tour-promotion';
@@ -313,6 +314,8 @@ interface TourContextRow {
   /** Компания тура — ключ круга по компаниям (orderOffersByCompanyTurns). */
   operator_id?: string | null;
   available_slots: number | null;
+  /** Число мест на ближайшей дате назвал Ведар (1543): в строке — слова, не число. */
+  vedar_seats?: boolean | null;
   next_available_date: string | null;
   /** Тур «в любой день сезона» открыт сейчас (`anyDayOpenSql`); ключ порядка. */
   any_day_open?: boolean | null;
@@ -678,6 +681,7 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
                -- августа. Агент, процитировавший прошедшую дату, хуже агента
                -- без даты (свежесть — требование MCP-оценки 15.08).
                COALESCE(live.free_slots, 0) AS available_slots,
+               COALESCE(live.vedar_seats, false) AS vedar_seats,
                nf.next_date AS next_available_date,
                -- Тур «в любой день сезона» открыт сейчас — вторая ступень
                -- правила 1в (lib/tours/schedule-kind).
@@ -728,9 +732,11 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
         -- сайта» 29.09). Агент, процитировавший прошедшую дату, хуже агента
         -- без даты (аудит пилота 15.08).
         LEFT JOIN LATERAL (SELECT ${nearestFreeDateSql('ot')} AS next_date) nf ON true
-        -- Сколько мест на эту дату — для строки «Мест: N».
+        -- Сколько мест на эту дату — для строки «Мест: N»; число назвал Ведар
+        -- (метка 1543) — строка без числа (lib/tours/seats-origin).
         LEFT JOIN LATERAL (
-          SELECT ${freeSlotsSql('ta', 'ot', 'occ.taken')} AS free_slots
+          SELECT ${freeSlotsSql('ta', 'ot', 'occ.taken')} AS free_slots,
+                 (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
             FROM tour_availability ta
            CROSS JOIN LATERAL (
              ${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id' })}
@@ -815,6 +821,8 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
         ? ` | Расписания в системе нет, ${pastSeason}: даты не подтверждены, заявка оператору на дату — create_booking_request; возьмёт ли он дату, скажет он сам`
         : r.has_schedule === false
         ? ' | Расписания в системе нет — все даты свободны для заявки оператору (create_booking_request с датой отправит ему запрос; места подтверждает он)'
+        : r.available_slots != null && r.available_slots > 0 && r.vedar_seats === true
+          ? ` | Мест: ${VEDAR_SEATS_CATALOG_WORDS}`
         : r.available_slots != null
           ? ` | Мест: ${r.available_slots > 0 ? r.available_slots : 'нет свободных'}`
           : '';

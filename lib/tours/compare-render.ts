@@ -38,6 +38,7 @@ import { sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { cancellationTermsLine, refundTermsRecorded } from '@/lib/payments/tour-refund';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import { tourPath } from '@/lib/tours/tour-url';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { plural } from '@/lib/home/data-freshness';
 
 /** Факты одного тура из базы — те же поля, что у карточки и get_tour_details. */
@@ -89,7 +90,8 @@ export type GroupPrice =
 
 /** Первая дата, где мест хватит на всю группу (nearestSlotFor). */
 export type GroupSlot =
-  | { state: 'found'; date: string; remaining: number }
+  /** `vedar` — число мест на дате назвал Ведар (1543): числа в ячейке нет. */
+  | { state: 'found'; date: string; remaining: number; vedar?: boolean }
   | { state: 'none' }
   | { state: 'failed' };
 
@@ -291,6 +293,14 @@ function nearestCell(row: CompareRow, people: number | null, today: string): Cel
   const f = row.facts;
   if (people !== null && f.keeps_schedule === true) {
     const s = row.groupSlot;
+    if (s?.state === 'found' && s.vedar === true) {
+      // Число мест назвал Ведар (1543): его не называем и «мест хватит» не обещаем.
+      return {
+        text: `${longDay(s.date)}, ${VEDAR_SEATS_TAG} — дату открыл Ведар по описанию тура; `
+          + `заявку на ${people} чел. отправить можно, места подтвердит оператор`,
+        key: s.date,
+      };
+    }
     if (s?.state === 'found') return { text: `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
     if (s?.state === 'none') {
       return { text: `в пределах года нет даты, где мест хватит на ${people} чел.; не обещай места`, key: null, gap: `нет даты на ${people} чел.` };

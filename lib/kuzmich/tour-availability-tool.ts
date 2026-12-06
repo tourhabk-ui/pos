@@ -38,6 +38,7 @@ import { tourDurationDays } from '@/lib/bookings/duration';
 import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
 import { readCalendarDate, type CalendarDateRead } from '@/lib/analytics/kamchatka-day';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG, seatsForAgent } from '@/lib/tours/seats-origin';
 
 export { groupTotalLabel, type GroupTotal } from '@/lib/tours/group-total';
 
@@ -1246,8 +1247,17 @@ export function yearAhead(today: string): string {
   return `${Number(today.slice(0, 4)) + 1}-${md === '02-29' ? '02-28' : md}`;
 }
 
+/**
+ * Объяснение пометки «места не подтверждены оператором» — одно на ответ и
+ * только там, где пометка стоит (lib/tours/seats-origin).
+ */
+function withVedarSeatsNote(lines: string[]): string[] {
+  return lines.some((l) => l.includes(VEDAR_SEATS_TAG)) ? [...lines, VEDAR_SEATS_AGENT_NOTE] : lines;
+}
+
 export type NearestSlot =
-  | { state: 'found'; date: string; remaining: number }
+  /** `vedar` — число мест на дате назвал Ведар (1543): агенту — пометка, не число. */
+  | { state: 'found'; date: string; remaining: number; vedar: boolean }
   | { state: 'none' }
   | { state: 'failed' };
 
@@ -1266,7 +1276,7 @@ async function firstFreeSlot(
   try {
     const slots = await fetchAvailabilityForTour(String(tourId), from, to, cache);
     const hit = slots.find((s) => s.remaining >= (people ?? 1));
-    return hit ? { state: 'found', date: hit.date, remaining: hit.remaining } : { state: 'none' };
+    return hit ? { state: 'found', date: hit.date, remaining: hit.remaining, vedar: hit.vedarSeats === true } : { state: 'none' };
   } catch (err) {
     const e = err as { code?: string; message?: string };
     console.error('[tour-availability] ближайшая дата вне окна не прочитана', { tourId, side, sqlstate: e?.code, message: e?.message });
@@ -1347,7 +1357,7 @@ async function emptyWindowAnswer(
     `Тур "${tour.title}" (ID${tour.id}): свободных мест с ${dayIn(from, today)} по ${dayIn(to, today)} нет — по расписанию и броням; не обещай места на эти даты.`,
   ];
   if (before?.state === 'found') {
-    lines.push(`Раньше этого окна есть ${people !== null ? `дата, где хватит мест на ${people} чел.,` : 'свободная дата'} — ${dayIn(before.date, today)}, свободно ${before.remaining}; её покажет get_tour_availability с date_from=${before.date}.`);
+    lines.push(`Раньше этого окна есть ${people !== null ? `дата, где хватит мест на ${people} чел.,` : 'свободная дата'} — ${dayIn(before.date, today)}, ${seatsForAgent(before.remaining, before.vedar)}; её покажет get_tour_availability с date_from=${before.date}.`);
   } else if (before?.state === 'none') {
     lines.push(`Раньше этого окна, с ${dayIn(today, today)} по ${dayIn(beforeTo, today)}, свободных дат${forGroup} тоже нет.`);
   } else if (before?.state === 'failed') {
@@ -1356,7 +1366,7 @@ async function emptyWindowAnswer(
   if (after === null) {
     lines.push(`Дальше года от сегодняшнего дня (после ${dayIn(horizon, today)}) не смотрю.`);
   } else if (after.state === 'found') {
-    lines.push(`Ближайшая ${people !== null ? `дата после этого окна, где хватит мест на ${people} чел.,` : 'свободная дата после этого окна'} — ${dayIn(after.date, today)}, свободно ${after.remaining}; её и следующие покажет get_tour_availability с date_from=${after.date}. До неё мест не обещай.`);
+    lines.push(`Ближайшая ${people !== null ? `дата после этого окна, где хватит мест на ${people} чел.,` : 'свободная дата после этого окна'} — ${dayIn(after.date, today)}, ${seatsForAgent(after.remaining, after.vedar)}; её и следующие покажет get_tour_availability с date_from=${after.date}. До неё мест не обещай.`);
   } else if (after.state === 'none') {
     const elsewhere = before === null || before.state === 'none';
     lines.push(`После этого окна до ${dayIn(horizon, today)} свободных дат${forGroup} нет — выезды заняты или не открыты.`
@@ -1364,7 +1374,7 @@ async function emptyWindowAnswer(
   } else {
     lines.push('Ближайшую свободную дату после этого окна проверить не смог — не говори, что дат нет; предложи повторить позже или страницу тура.');
   }
-  return lines;
+  return withVedarSeatsNote(lines);
 }
 
 /**
@@ -1375,13 +1385,13 @@ async function emptyWindowAnswer(
  * «- ДД.ММ (…): свободно N» (сверка каналов, см. emptyWindowAnswer).
  */
 async function shortGroupLines(
-  tour: ResolvedTour, slots: Array<{ date: string; remaining: number }>, people: number,
+  tour: ResolvedTour, slots: Array<{ date: string; remaining: number; vedarSeats?: boolean }>, people: number,
   to: string, today: string, cache: ReturnType<typeof createPlannerCache>,
 ): Promise<string[]> {
   const head = `На даты, где свободно меньше ${people}, мест на ${people} чел. не хватит: не называй там итог и не отправляй заявку на всю группу.`;
   const inWindow = slots.find((s) => s.remaining >= people);
   if (inWindow) {
-    return [`${head} Ближайшая дата, где хватит мест на ${people} чел., — ${dayIn(inWindow.date, today)}, свободно ${inWindow.remaining}.`];
+    return [`${head} Ближайшая дата, где хватит мест на ${people} чел., — ${dayIn(inWindow.date, today)}, ${seatsForAgent(inWindow.remaining, inWindow.vedarSeats)}.`];
   }
   const horizon = yearAhead(today);
   const afterFrom = addDays(to, 1);
@@ -1390,7 +1400,7 @@ async function shortGroupLines(
   }
   const after = await firstFreeSlot(tour.id, afterFrom, horizon, people, 'для группы', cache);
   if (after.state === 'found') {
-    return [`${head} В этом окне такой даты нет; ближайшая дата после окна, где хватит мест на ${people} чел., — ${dayIn(after.date, today)}, свободно ${after.remaining}; её покажет get_tour_availability с date_from=${after.date}.`];
+    return [`${head} В этом окне такой даты нет; ближайшая дата после окна, где хватит мест на ${people} чел., — ${dayIn(after.date, today)}, ${seatsForAgent(after.remaining, after.vedar)}; её покажет get_tour_availability с date_from=${after.date}.`];
   }
   if (after.state === 'none') {
     return [`${head} До ${dayIn(horizon, today)} даты, где хватит мест на ${people} чел., нет — предложи разделить группу или другой тур.`];
@@ -1550,7 +1560,8 @@ async function availabilityForTour(
       const total = people !== null && short(s)
         ? `; на ${people} чел. мест не хватит`
         : t && people !== null ? `; ${groupTotalLabel(t, people)}` : '';
-      return `- ${shortDate(s.date)} (${s.date}): свободно ${s.remaining}${price ? `, ${price}` : ''}${total}`;
+      // Число мест назвал Ведар (1543) — пометка вместо числа, объяснение одно на ответ.
+      return `- ${shortDate(s.date)} (${s.date}): ${seatsForAgent(s.remaining, s.vedarSeats)}${price ? `, ${price}` : ''}${total}`;
     });
     const more = slots.length > SHOWN
       ? [`…и ещё ${slots.length - SHOWN} дат с местами до ${shortDate(to)} — чтобы увидеть их, сдвиньте date_from.`]
@@ -1561,9 +1572,7 @@ async function availabilityForTour(
     return [
       ...notes,
       `Тур "${tour.title}" (ID${tour.id}) — свободные даты (реальная занятость мест):`,
-      ...lines,
-      ...more,
-      ...groupLines,
+      ...withVedarSeatsNote([...lines, ...more, ...groupLines]),
       ...await platformClosedLines(tour.id, from, to, today),
       // Ссылка — полным адресом: относительная у внешнего агента никуда не
       // ведёт (проверка MCP 29.09).

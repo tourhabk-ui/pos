@@ -15,7 +15,7 @@ const { createLeadMock, query, seatRequestMock, sendPdAlertMock, partnerNotifyMo
   sendPdAlertMock: vi.fn(),
   partnerNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
   personalNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
-  avail: { remaining: 10, keepsSchedule: true },
+  avail: { remaining: 10, keepsSchedule: true, vedar: false, near: null as number | null },
 }));
 
 vi.mock('@/lib/leads/create', () => ({
@@ -26,7 +26,10 @@ vi.mock('@/lib/leads/create', () => ({
 vi.mock('@/lib/kuzmich/core', () => ({ executeKuzmichTool: async () => 'ok' }));
 vi.mock('@/lib/planner', () => ({
   createPlannerCache: () => ({}),
-  fetchAvailabilityForTour: async (_id: string, from: string) => [{ date: from, remaining: avail.remaining, priceOverride: null }],
+  // Окно в одну дату — дата заявки; шире — поиск ближайших дат после отказа (`near`, если задан).
+  fetchAvailabilityForTour: async (_id: string, from: string, to: string) => [{
+    date: from, remaining: from === to ? avail.remaining : avail.near ?? avail.remaining, priceOverride: null, vedarSeats: avail.vedar,
+  }],
 }));
 vi.mock('@/lib/seat-requests/service', () => ({
   createSeatRequest: (...a: unknown[]) => seatRequestMock(...a),
@@ -61,6 +64,7 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 
 import { POST } from '@/app/api/mcp/route';
 import { WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_LEAD_NOTE, VEDAR_SEATS_REQUEST_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 
@@ -113,6 +117,8 @@ beforeEach(() => {
   process.env.MCP_HASH_SALT = 'соль-для-теста';
   avail.remaining = 4;
   avail.keepsSchedule = true;
+  avail.vedar = false;
+  avail.near = null;
   facts = { max_participants: 12, group_size_unlimited: true, activity_type: 'trekking' };
   for (const m of [createLeadMock, seatRequestMock, sendPdAlertMock, partnerNotifyMock, personalNotifyMock]) m.mockClear();
   sendPdAlertMock.mockResolvedValue({ delivered: true, channel: 'max', reason: 'доставлено в MAX' });
@@ -217,6 +223,73 @@ describe('заявка на группу больше мест — запрос�
     expect(r.content[0]!.text).toMatch(/Без test: true ушла бы: запрос оператору на всю группу/);
     expect(createLeadMock).not.toHaveBeenCalled();
     expect(r.structuredContent).toMatchObject({ test: true, group: { code: 'group_over_seats' } });
+  });
+});
+
+describe('дата, где число мест назвал Ведар (1543, план броней 0.8): слова без числа, гейт прежний', () => {
+  beforeEach(() => { avail.vedar = true; });
+
+  it('заявка в пределах мест: агенту — кто открыл дату, без числа; оператору — вопрос о дне; в источнике — метка', async () => {
+    facts = { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' };
+    avail.remaining = 8;
+    const r = await call({ ...BASE, participants: 2 });
+    expect(r.isError, r.content[0]?.text).toBeUndefined();
+    const text = r.content[0]!.text;
+    expect(text).toContain(`Заявка оператору принята: "${TOUR.title}", ${DATE}. ${VEDAR_SEATS_REQUEST_TEXT} `);
+    expect(text).not.toMatch(/свободно|8 мест/);
+    expect(createLeadMock).toHaveBeenCalledTimes(1);
+    expect(lead().comment).toContain(`участников 2.${VEDAR_SEATS_LEAD_NOTE}`);
+    expect(lead().source_data).toMatchObject({ seats_origin: 'platform_capacity', participants: 2 });
+    expect(lead().source_data).not.toHaveProperty('seats_on_date');
+  });
+
+  it('без метки — прежние слова с числом, без вопроса оператору', async () => {
+    avail.vedar = false;
+    facts = { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' };
+    avail.remaining = 8;
+    const r = await call({ ...BASE, participants: 2 });
+    expect(r.content[0]!.text).toContain('Сейчас на эту дату свободно 8 мест.');
+    expect(r.content[0]!.text).not.toContain(VEDAR_SEATS_REQUEST_TEXT);
+    expect(lead().comment).not.toContain(VEDAR_SEATS_LEAD_NOTE);
+    expect(lead().source_data).not.toHaveProperty('seats_origin');
+  });
+
+  it('проба называет пометку, а не число', async () => {
+    facts = { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' };
+    avail.remaining = 8;
+    const r = await call({ ...BASE, participants: 2, test: true });
+    expect(r.content[0]!.text).toContain(`участников 2; ${VEDAR_SEATS_TAG} — дату открыл Ведар по описанию тура.`);
+    expect(r.content[0]!.text).not.toMatch(/свободно 8/);
+    expect(createLeadMock).not.toHaveBeenCalled();
+  });
+
+  it('группа сверх мест: в поле group числа нет, есть seats_origin; схема ответа его принимает', async () => {
+    facts = { max_participants: 8, group_size_unlimited: false, activity_type: 'trekking' };
+    avail.remaining = 8;
+    const r = await call({ ...BASE, participants: 20 });
+    expect(r.structuredContent?.group).toEqual({
+      code: 'group_over_seats', tour_id: 70, seats_on_date: null, seats_origin: 'platform_capacity', tour_max: 8, participants: 20,
+    });
+    expect(new Ajv({ strict: false }).validate(WRITE_OUTPUT_SCHEMA, r.structuredContent)).toBe(true);
+    expect(r.content[0]!.text).toContain(`на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар по описанию тура), тур берёт до 8 чел.`);
+    expect(r.content[0]!.text).not.toMatch(/свободно 8/);
+    expect(lead().source_data).toMatchObject({ group_over_seats: true, seats_on_date: null, seats_origin: 'platform_capacity' });
+  });
+
+  it('часть мест занята, группа в потолке: отказ без числа, ближайшие даты — с пометкой и объяснением', async () => {
+    facts = { max_participants: 10, group_size_unlimited: false, activity_type: 'volcano' };
+    avail.remaining = 3;
+    const r = await call({ ...BASE, participants: 5 });
+    expect(createLeadMock).not.toHaveBeenCalled();
+    const text = r.content[0]!.text;
+    expect(text).toContain('мест на 5 чел. нет: часть уже занята бронями, а число мест на дате назвал Ведар по описанию тура — оператор его не подтверждал — заявка не создана.');
+    expect(text).not.toMatch(/только 3 мест|3 мест/);
+    // Ближайшая дата с местами на всех — тоже с меткой: пометка и одно объяснение.
+    avail.near = 9;
+    const again = (await call({ ...BASE, participants: 5 })).content[0]!.text;
+    expect(again).toMatch(new RegExp(`Ближайшие даты с местами: \\d{4}-\\d{2}-\\d{2} \\(${VEDAR_SEATS_TAG}\\)\\.`));
+    expect(again).toContain(VEDAR_SEATS_AGENT_NOTE);
+    expect(again).not.toMatch(/9 мест/);
   });
 });
 

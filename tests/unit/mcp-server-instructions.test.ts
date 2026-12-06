@@ -61,6 +61,8 @@ const CATALOG_ROWS = [
   tourRow(2, { title: 'Сплав', activity_type: 'rafting', has_schedule: false }),
   // «В любой день сезона» (#3476): слово оператора, сезон идёт.
   tourRow(3, { title: 'Горелый', has_schedule: false, any_day_open: true, season_start: '2099-06-01', season_end: '2099-09-30' }),
+  // Число мест на ближайшей дате назвал Ведар (1543): строка без числа.
+  tourRow(4, { title: 'Лагуна', has_schedule: true, available_slots: 8, vedar_seats: true, next_available_date: '2027-07-20' }),
 ];
 
 /**
@@ -134,6 +136,10 @@ const PRODUCERS: Record<string, Producer> = {
   'любой день сезона': {
     who: 'get_tours на MCP, строка тура «в любой день сезона» (#3476)',
     produce: async () => lineOf(await getToursMcp(), 3),
+  },
+  'не подтверждены оператором': {
+    who: 'get_tours на MCP, строка тура, где число мест на дате назвал Ведар (1543)',
+    produce: async () => lineOf(await getToursMcp(), 4),
   },
   'свободных мест с … по … нет': {
     who: 'get_tour_availability, пустое окно',
@@ -221,6 +227,13 @@ describe('правило 3: «Мест» — только у тура с кал�
     expect(lineOf(out, 1)).toContain('Мест: 4');
     expect(lineOf(out, 1)).not.toContain('Расписания в системе нет');
     expect(lineOf(out, 2)).not.toContain('Мест:');
+  });
+
+  it('число мест на дате назвал Ведар (1543): «Мест: не подтверждены оператором», числа в строке нет', async () => {
+    const line = lineOf(await getToursMcp(), 4);
+    expect(line).toContain(' | Мест: не подтверждены оператором — дату открыл Ведар по описанию тура');
+    expect(line).not.toMatch(/Мест: \d/);
+    expect(line).not.toContain('8');
   });
 });
 
