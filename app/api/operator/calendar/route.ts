@@ -51,6 +51,8 @@ export async function GET(request: NextRequest) {
       ta.date::text,
       ta.available_slots,
       ta.booked_slots,
+      -- Число мест назвал Ведар (метка 1543) — пометка у числа (пункт 0.8).
+      (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats,
       ta.base_price_override,
       ta.weather_status,
       ta.is_cancelled,
@@ -65,6 +67,7 @@ export async function GET(request: NextRequest) {
     FROM tour_availability ta
     JOIN operator_tours t ON ta.operator_tour_id = t.id
     WHERE t.operator_id = $1
+      AND ta.deleted_at IS NULL
       AND ta.date >= $2
       AND ta.date <= $3
   `;
@@ -89,6 +92,7 @@ export async function GET(request: NextRequest) {
       bookedSlots:     r.booked_slots,
       bookedSpots:     r.booked_spots,
       remainingSlots:  Math.max(0, r.available_slots - r.booked_spots),
+      vedarSeats:      r.vedar_seats === true,
       priceOverride:   r.base_price_override ? Number(r.base_price_override) : null,
       weatherStatus:   r.weather_status,
       isCancelled:     r.is_cancelled,

@@ -7,6 +7,7 @@ import { crowdsOnScale } from '@/lib/safety/profile-source';
 import { kamchatkaStamp, placeDayStatus, PARK_SEASON_NOTE, type PlaceDayLevel } from '@/lib/safety/place-day-status';
 import { placeDayAnswer, PLACE_DAY_GREEN_SCOPE } from '@/lib/safety/place-day-words';
 import { KURIL_NORTH_NOTE } from '@/lib/safety/kuril-north';
+import { decodeAlertText } from '@/lib/safety/alert-text';
 
 interface Props {
   realtime: PlaceRealtime;
@@ -69,7 +70,7 @@ const KVERT_WORD: Record<string, string> = { yellow: 'жёлтый', orange: 'о
 
 /** Предупреждения из сводок — уже по убыванию опасности (safety-ingest), без пустых и повторов. */
 function alertsOf(rt: PlaceRealtime): string[] {
-  return [...new Set((rt.activeAlerts ?? []).map((a) => a.trim()).filter(Boolean))];
+  return [...new Set((rt.activeAlerts ?? []).map((a) => decodeAlertText(a).trim()).filter(Boolean))];
 }
 
 /**
@@ -111,7 +112,7 @@ export default function PlaceRealtimeStatus({ realtime, isVolcano = false, volca
   }, [isSticky]);
 
   const alerts = alertsOf(realtime);
-  const note = realtime.alertMessage?.trim() || null;
+  const note = decodeAlertText(realtime.alertMessage ?? '').trim() || null;
 
   // Зелёный при действующих предупреждениях слабее уровня места — не
   // «предупреждений нет»: они есть, просто не поднимают уровень.

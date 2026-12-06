@@ -15,6 +15,7 @@ import { resetEntryLimits } from '@/lib/kuzmich/start-context-entry';
 import { NextRequest } from 'next/server';
 import { createInboundTable } from '../helpers/inbound-table';
 import { RENTAL_SITE_PAUSE } from '@/lib/rental/site-pause';
+import { leadConsentYesPayload } from '@/lib/telegram/lead-consent';
 
 const m = vi.hoisted(() => ({
   resolve: vi.fn(),
@@ -235,6 +236,18 @@ describe('Telegram: вход по ссылке тура', () => {
 
   it('после /start lead вход с контекстом снимает сценарий лида: следующий вопрос — не лид', async () => {
     await post('/start lead');
+    // Сценарий лида открывает «Согласен» под текстом согласия (06.12).
+    await telegram.POST(new NextRequest('http://localhost/api/telegram/webhook', {
+      method: 'POST',
+      body: JSON.stringify({
+        update_id: nextUpdateId++,
+        callback_query: {
+          id: 'cq-lead', from: { id: TOURIST, first_name: 'Анна' },
+          message: { message_id: 5, chat: { id: TOURIST, type: 'private' } },
+          data: leadConsentYesPayload(),
+        },
+      }),
+    }));
     await post('/start tour_88');
     await post('Сколько стоит?');
     expect(m.createLead).not.toHaveBeenCalled();

@@ -174,6 +174,14 @@ interface Offer {
   tourImage: string | null; operatorHeroImage: string | null;
   /** Ближайшая свободная дата и места на неё — из того же батча, что порядок (правило 1в). */
   nextDeparture: string | null; nextSlots: number | null;
+  /**
+   * Ближайшую дату открыл Ведар, а не оператор (метка 1543): числа мест нет
+   * (`nextSlots` — null), есть слова сервера — пометка у даты и строка для
+   * формы заявки. Нет поля — дату открыл оператор.
+   */
+  nextVedarSeats?: { tag: string; dateNote: string } | null;
+  /** Даты Ведара тура, которые можно выбрать, и строка о такой дате — для формы заявки. */
+  bookingVedarSeats?: { dateNote: string; dates: string[] } | null;
   /** 'failed' — даты не прочитались: «не загрузились», а не «дат нет» (§4.0). */
   datesState?: 'ok' | 'failed';
 }
@@ -499,14 +507,20 @@ function OfferCard({ offer, activityType, onBook }: {
                 было {offer.priceOld.toLocaleString('ru-RU')} ₽
               </p>
             )}
-            {nextDate && (
+            {nextDate && (offer.nextVedarSeats ? (
+              // Дату открыл Ведар: ни числа мест, ни зелёной галочки «места
+              // есть» — оператор этих мест не подтверждал.
+              <p data-vedar-seats className="text-[11px] mt-1 font-medium text-[var(--text-muted)]">
+                {nextDate} · {offer.nextVedarSeats.tag}
+              </p>
+            ) : (
               <p className={`text-[11px] mt-1 font-medium ${isLowSlots ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`}>
                 {isLowSlots
                   ? <AlertTriangle className="w-3 h-3 inline mr-0.5" />
                   : <CheckCircle className="w-3 h-3 inline mr-0.5" />
                 }{isLowSlots ? `${offer.nextSlots} мест · ` : ''}{nextDate}
               </p>
-            )}
+            ))}
             {offer.datesState === 'failed' && (
               <p className="text-[11px] mt-1 text-[var(--text-muted)]">даты не загрузились</p>
             )}
@@ -2068,6 +2082,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           maxGroupSize={bookingOffer.maxGroupSize}
           groupSizeUnlimited={bookingOffer.groupSizeUnlimited === true}
           nextDeparture={calendarDate ?? bookingOffer.nextDeparture}
+          vedarSeats={bookingOffer.bookingVedarSeats ?? null}
         />
       )}
       <AssistantButton pageContext={{ type: 'route', title: route.title, category: locLabel }} />

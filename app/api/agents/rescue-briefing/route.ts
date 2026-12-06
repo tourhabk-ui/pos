@@ -13,6 +13,7 @@ import { pool } from '@/lib/db-pool';
 import { callAIWaterfall } from '@/lib/ai/providers';
 import type { ChatMessage } from '@/lib/ai/prompts';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -33,7 +34,7 @@ const PROTOCOLS_STATIC = `Ключевые протоколы (справка):
 
 function fmtAlerts(rows: AlertRow[]): string {
   if (rows.length === 0) return 'Активных алертов в системе нет.';
-  return rows.map((a) => `• [severity ${a.severity}] ${a.title}${a.description ? ` — ${a.description.slice(0, 200)}` : ''}`).join('\n');
+  return rows.map((a) => `• [severity ${a.severity}] ${decodeAlertText(a.title)}${a.description ? ` — ${decodeAlertText(a.description).slice(0, 200)}` : ''}`).join('\n');
 }
 
 export async function GET(req: NextRequest) {

@@ -172,9 +172,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={lang} suppressHydrationWarning>
       <head>
-        {/* Анти-вспышка темы: красим <html> до отрисовки. Умолчание и ключ —
-            lib/theme.ts, те же, что у ThemeProvider (решение владельца 24.09:
-            светлая); сохранённый выбор пользователя (kh-theme) имеет приоритет. */}
+        {/* Анти-вспышка темы: красим <html> до отрисовки. Умолчание, путь
+            /weather и ключ — lib/theme.ts, те же, что у ThemeProvider
+            (24.09: светлая; 07.12: /weather без явного выбора — тёмная).
+            Сохранённый выбор пользователя (kh-theme-choice) имеет приоритет. */}
         <script
           dangerouslySetInnerHTML={{
             __html: themeBootScript(),
