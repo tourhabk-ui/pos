@@ -32,16 +32,38 @@ let VEDAR_DATES: string[] | null = null;
 let REMAINING_BY_DATE: Record<string, number> = {};
 /** Второй тур в зоне — чтобы каждый день поездки «с оператором» получил тур. */
 let SECOND_TOUR = false;
+/** Тур 49 — на столько дней (null — однодневный). */
+let MULTI_DAY: number | null = null;
+/** Метки в базе для сверки записанного плана: `tourId|YYYY-MM-DD`. */
+let MARKS: string[] = [];
+/** Сверка меток падает. */
+let MARKS_FAIL = false;
+/** Строка черновика плана в базе. */
+let DRAFT_ROW: Record<string, unknown> | null = null;
+/** Строка сохранённой поездки в базе. */
+let TRIP_ROW: Record<string, unknown> | null = null;
+/** Запросы сверки меток — что ушло в базу. */
+const MARK_QUERIES: unknown[][] = [];
 
 vi.mock('@/lib/db-pool', () => ({
   pool: {
-    query: vi.fn(async (sql: string) => {
+    query: vi.fn(async (sql: string, params: unknown[] = []) => {
       if (sql.includes('AS on_sale')) {
         return { rows: [{ base_price: '520000', price_unit: 'per_person', multi_day_count: null, duration_hours: '8', on_sale: true }] };
       }
+      if (sql.includes('FROM tour_availability ta') && sql.includes('unnest(')) {
+        MARK_QUERIES.push(params);
+        if (MARKS_FAIL) throw Object.assign(new Error('down'), { code: '57P01' });
+        return { rows: MARKS.map((m) => ({ tour_id: m.split('|')[0], date: m.split('|')[1] })) };
+      }
+      if (sql.includes('FROM trip_plan_drafts')) return { rows: DRAFT_ROW ? [DRAFT_ROW] : [] };
+      if (sql.includes('FROM user_trips')) return { rows: TRIP_ROW ? [TRIP_ROW] : [] };
       return { rows: [] };
     }),
   },
+}));
+vi.mock('@/lib/auth/middleware', () => ({
+  requireAuth: vi.fn(async () => ({ userId: 'u-1', role: 'tourist' })),
 }));
 
 function datesBetween(from: string, to: string): string[] {
@@ -60,7 +82,8 @@ vi.mock('@/lib/planner/data', () => ({
       tourId, title, shortDescription: null,
       operatorName: 'Край Вулканов', operatorSlug: 'volcanoesland', operatorRating: 0, operatorReviewCount: 0,
       operatorVerified: true, tourRating: null, tourReviewCount: 0, basePrice: 520000, priceUnit: 'per_person',
-      maxParticipants: 15, minParticipants: 1, durationHours: 8, multiDayCount: null, difficulty: null,
+      maxParticipants: 15, minParticipants: 1, durationHours: tourId === '49' && MULTI_DAY ? null : 8,
+      multiDayCount: tourId === '49' ? MULTI_DAY : null, difficulty: null,
       weatherDependent: false, seasonStart: null, seasonEnd: null, included: null,
       lat: 53, lng: 158, zone: 'avachinsky', activityType: 'volcano',
     });
@@ -115,9 +138,15 @@ import { formatTripPlanForChat, tourAvailabilityLine } from '@/lib/kuzmich/trip-
 import { dayAvailabilityLine } from '@/lib/trips/day-availability';
 import { readDayAvailability } from '@/lib/trips/day-fresh';
 import { planForLead, planLeadLines } from '@/lib/planner/plan-for-lead';
+import { dayLines, buildWizardPlan, type WizardState } from '@/lib/chat/trip-wizard';
+import { TripDayPlanSchema } from '@/lib/trips/trip-schema';
+import { markVedarSeatsOnRead } from '@/lib/planner/seats-origin-on-read';
+import { loadDraft } from '@/lib/planner/plan-drafts';
+import { GET as getTrip } from '@/app/api/trips/[id]/route';
 import {
   VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_DATE_TEXT, VEDAR_SEATS_DAY_WORDS, VEDAR_SEATS_SHORT_NOTE,
-  VEDAR_SEATS_SHORT_TEXT, VEDAR_SEATS_TAG,
+  VEDAR_SEATS_SHORT_TEXT, VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE, VEDAR_SEATS_TOURIST_SHORT_NOTE,
+  VEDAR_SEATS_TOURIST_SHORT_WORDS,
 } from '@/lib/tours/seats-origin';
 
 const PROFILE: TripProfile = {
@@ -145,6 +174,12 @@ beforeEach(() => {
   VEDAR_DATES = null;
   REMAINING_BY_DATE = {};
   SECOND_TOUR = false;
+  MULTI_DAY = null;
+  MARKS = [];
+  MARKS_FAIL = false;
+  DRAFT_ROW = null;
+  TRIP_ROW = null;
+  MARK_QUERIES.length = 0;
 });
 
 describe('сборка дня и перечитка: числа нет, метка есть — одним правилом', () => {
@@ -193,6 +228,30 @@ describe('сборка дня и перечитка: числа нет, метк
     SLOT_VEDAR = false;
     const plain = await recommendTrip(short, { itinerary: 'plain' });
     expect((plain.preferences?.notes ?? []).map((n) => n.message).join(' ')).toContain('со свободными местами на ваши даты');
+  });
+
+  it('сводка с многодневным туром: «всех» считается по турам, а не по дням продолжения', async () => {
+    MULTI_DAY = 3;
+    const rec = await recommendTrip({ ...PROFILE, departureDate: '2027-07-12', travelStyle: 'operator' as const }, { itinerary: 'plain' });
+    const active = rec.days.filter((d) => d.type === 'activity');
+    // Сцена — многодневный тур и все активные дни «с оператором».
+    expect(active.some((d) => d.realTour?.tourId === '49' && d.title.includes('день 2 из 3'))).toBe(true);
+    expect(active.every((d) => d.activityMode === 'operator')).toBe(true);
+    const style = (rec.preferences?.notes ?? []).filter((n) => n.topic === 'travel_style').map((n) => n.message).join(' ');
+    expect(style).toContain('Даты всех туров плана открыл Ведар, а не оператор');
+    expect(style).not.toContain('Даты части туров');
+  });
+
+  it('сводка, где группа войдёт не везде, о датах Ведара не молчит', async () => {
+    SECOND_TOUR = true;
+    SLOT_REMAINING = 2;
+    const rec = await recommendTrip({ ...PROFILE, adults: 3, departureDate: '2027-07-12', travelStyle: 'operator' as const }, { itinerary: 'plain' });
+    const style = (rec.preferences?.notes ?? []).filter((n) => n.topic === 'travel_style').map((n) => n.message).join(' ');
+    expect(style).toContain('вся группа войдёт не везде');
+    expect(style).toContain('открыл Ведар, а не оператор: места на них оператор не подтверждал');
+    SLOT_VEDAR = false;
+    const plain = await recommendTrip({ ...PROFILE, adults: 3, departureDate: '2027-07-12', travelStyle: 'operator' as const }, { itinerary: 'plain' });
+    expect((plain.preferences?.notes ?? []).map((n) => n.message).join(' ')).not.toContain('открыл Ведар');
   });
 
   it('группа больше потолка тура — прежняя строка о потолке: это запись тура, а не места Ведара', () => {
@@ -319,9 +378,23 @@ describe('метка пункта: «места есть» — не о дате 
     expect(PLAN_ITEM_STATUS.vedar.label).toBe('Тур · места не подтверждены оператором');
   });
 
-  it('«мест на группу не хватает» по числу Ведара — главнее метки; без времени проверки — «не подтверждены»', () => {
-    expect(planItemStatus({ ...day, vedarSeats: true, capacityWarning: VEDAR_SEATS_SHORT_TEXT })).toBe('short');
+  it('по числу Ведара группа не входит — своя метка: кто открыл дату, не спрятано; без времени проверки — «не подтверждены»', () => {
+    expect(planItemStatus({ ...day, vedarSeats: true, capacityWarning: VEDAR_SEATS_SHORT_TEXT })).toBe('vedar_short');
+    // Группа больше потолка тура на дате Ведара — та же метка: подсказка верна для обеих причин.
+    expect(planItemStatus({ ...day, vedarSeats: true, capacityWarning: capacityWarningFor(15, 4, 6, true) })).toBe('vedar_short');
+    expect(planItemStatus({ ...day, capacityWarning: 'Свободно 2 из 15 мест, вас 3. Возможно, придётся выбрать другую дату.' })).toBe('short');
+    expect(isUncheckedItem('vedar_short')).toBe(true);
+    expect(PLAN_ITEM_STATUS.vedar_short.hint).toContain('Дату тура открыл Ведар, а не оператор');
+    expect(PLAN_ITEM_STATUS.vedar_short.hint).not.toMatch(/места есть|Места на дату дня есть/);
     expect(planItemStatus({ ...day, vedarSeats: true, availabilityCheckedAt: undefined })).toBe('unconfirmed');
+  });
+
+  it('карточка дня, где группа не входит по числу Ведара: подсказка называет Ведара и не говорит «места есть» (рендер)', () => {
+    const html = renderToStaticMarkup(React.createElement(PlanItemBadge, { day: { ...day, vedarSeats: true, capacityWarning: VEDAR_SEATS_SHORT_TEXT } }));
+    expect(html).toContain('data-status="vedar_short"');
+    expect(html).toContain(PLAN_ITEM_STATUS.vedar_short.label);
+    expect(html).toContain('Дату тура открыл Ведар');
+    expect(html).not.toContain('Места на дату дня есть');
   });
 
   it('карточка дня на экране — та же подпись (рендер)', () => {
@@ -352,6 +425,25 @@ describe('сравнение туров дня на экране', () => {
     const facts = optionFacts(option, { ...compareDay } as never, 2).map((f) => f.text);
     expect(facts).toContain(VEDAR_SEATS_DATE_TEXT);
     expect(facts.join(' ')).not.toMatch(/свободно/);
+  });
+
+  it('по числу Ведара группа не входит — слова о дате Ведара не повторяются дважды подряд', () => {
+    const now = currentFacts({ ...compareDay, vedarSeats: true, capacityWarning: VEDAR_SEATS_SHORT_TEXT } as never, 3).map((f) => f.text);
+    expect(now).toContain(VEDAR_SEATS_SHORT_TEXT);
+    expect(now).not.toContain(VEDAR_SEATS_DATE_TEXT);
+    expect(now.join(' ').split('Эту дату открыл Ведар')).toHaveLength(2);
+    const option = {
+      id: '50', title: 'Горелый', shortDescription: null, activityType: 'volcano', operatorName: 'Другой', calendar: 'dated',
+      basePrice: 8000, priceUnit: 'per_person', maxParticipants: 10, minParticipants: 1, coords: null, otherZone: false,
+      read: { availability: 'open', availableDate: '2027-07-11', vedarSeats: true, capacityWarning: VEDAR_SEATS_SHORT_TEXT, priceFrom: 8000, priceTo: 8000, realPrice: 8000 },
+    } as unknown as DayOption;
+    const facts = optionFacts(option, { ...compareDay } as never, 3).map((f) => f.text);
+    expect(facts.join(' ').split('Эту дату открыл Ведар')).toHaveLength(2);
+    expect(facts).toContain(VEDAR_SEATS_SHORT_TEXT);
+    // Предупреждение о потолке тура на дате Ведара — обе строки: они о разном.
+    const ceiling = capacityWarningFor(15, 4, 6, true)!;
+    const both = currentFacts({ ...compareDay, vedarSeats: true, capacityWarning: ceiling } as never, 6).map((f) => f.text);
+    expect(both).toEqual(expect.arrayContaining([VEDAR_SEATS_DATE_TEXT, ceiling]));
   });
 
   it('поставленный вариант не наследует метку прежнего тура', () => {
@@ -433,5 +525,173 @@ describe('заявка из плана (оператору и менеджеру
     const lines = planLeadLines(lead).join('\n');
     expect(lines).toMatch(/дату \d{2}\.\d{2} открыл Ведар, места на ней оператор не подтверждал/);
     expect(lines).not.toMatch(/свободно с/);
+  });
+
+  it('сохранённая поездка хранит метку, и заявка из неё тоже не пишет «свободно с …»', async () => {
+    const { day } = await engineDay(2);
+    const saved = TripDayPlanSchema.parse({ ...day, coords: [53, 158] });
+    expect(saved.vedarSeats).toBe(true);
+    // Поездка не хранит ни занятости, ни числа мест.
+    expect('availability' in saved).toBe(false);
+    expect('slotsRemaining' in saved).toBe(false);
+    const lead = planForLead([{ ...saved, type: 'activity' }], { ...PROFILE }, undefined);
+    expect(lead.days[0].tour?.vedar_seats).toBe(true);
+    expect(planLeadLines(lead).join('\n')).not.toMatch(/свободно с/);
+    // Без метки — прежние слова.
+    const plain = planForLead([{ ...saved, vedarSeats: undefined, type: 'activity' }], { ...PROFILE }, undefined);
+    expect(planLeadLines(plain).join('\n')).toMatch(/свободно с \d{2}\.\d{2}/);
+  });
+});
+
+describe('мастер «Спланировать поездку» в Telegram и MAX', () => {
+  const ID = '11111111-2222-4333-8444-555555555555';
+  const ready: WizardState = { step: 5, start: '2027-07-10', days: 5, adults: 2, kid: 0, mask: 1 };
+
+  it('день на дате Ведара — пометка вместо «места есть», объяснение один раз', async () => {
+    const { days } = await engineDay(2);
+    const lines = dayLines(days, '2027-07-10').join('\n');
+    expect(lines).toContain(`— ${VEDAR_SEATS_TAG}`);
+    expect(lines).not.toContain('места есть');
+    const out = await buildWizardPlan(ready, { makePlan: async () => `Страница плана: https://vedarai.ru/trip/${ID}`, loadDays: async () => days });
+    expect(out.text.split(VEDAR_SEATS_TOURIST_NOTE)).toHaveLength(2);
+    expect(out.text).not.toContain('места есть');
+  });
+
+  it('по числу Ведара группа не входит — сказано у дня и под днями, без числа', async () => {
+    SLOT_REMAINING = 2;
+    const { days } = await engineDay(3);
+    const lines = dayLines(days, '2027-07-10').join('\n');
+    expect(lines).toContain(`— ${VEDAR_SEATS_TAG}, ${VEDAR_SEATS_TOURIST_SHORT_WORDS}`);
+    const out = await buildWizardPlan({ ...ready, adults: 3 }, { makePlan: async () => `Страница плана: https://vedarai.ru/trip/${ID}`, loadDays: async () => days });
+    expect(out.text.split(VEDAR_SEATS_TOURIST_SHORT_NOTE)).toHaveLength(2);
+    expect(out.text.indexOf(VEDAR_SEATS_TOURIST_SHORT_NOTE)).toBeGreaterThan(out.text.indexOf(VEDAR_SEATS_TOURIST_NOTE));
+    expect(VEDAR_SEATS_TOURIST_SHORT_NOTE).not.toMatch(/\d/);
+  });
+
+  it('группа входит — второго объяснения нет', async () => {
+    const { days } = await engineDay(2);
+    const out = await buildWizardPlan(ready, { makePlan: async () => `Страница плана: https://vedarai.ru/trip/${ID}`, loadDays: async () => days });
+    expect(out.text).not.toContain(VEDAR_SEATS_TOURIST_SHORT_WORDS);
+    expect(out.text).not.toContain(VEDAR_SEATS_TOURIST_SHORT_NOTE);
+  });
+
+  it('без метки — «места есть» и без объяснения', async () => {
+    SLOT_VEDAR = false;
+    const { days } = await engineDay(2);
+    const out = await buildWizardPlan(ready, { makePlan: async () => `Страница плана: https://vedarai.ru/trip/${ID}`, loadDays: async () => days });
+    expect(out.text).toContain('— места есть');
+    expect(out.text).not.toContain(VEDAR_SEATS_TOURIST_NOTE);
+  });
+});
+
+describe('план, записанный до метки: число снимает чтение', () => {
+  /** День черновика, записанный до #4207: число Ведара и строка «высокий спрос». */
+  const oldDay = (over: Record<string, unknown> = {}) => ({
+    day: 2, type: 'activity', title: 'Самые высокие вулканы Камчатки', zone: 'avachinsky', activityMode: 'operator',
+    realTour: { tourId: '49', maxParticipants: 15, priceUnit: 'per_person' }, realPrice: 520000,
+    availability: 'open', availabilityCheckedAt: CHECKED, availableDate: '2027-07-11',
+    slotsRemaining: 3, capacityWarning: 'Осталось 3 места — высокий спрос', ...over,
+  });
+
+  it('дата с меткой: числа и «высокого спроса» нет, метка есть; дата без метки — как была', async () => {
+    MARKS = ['49|2027-07-11'];
+    const days = [oldDay(), oldDay({ day: 3, availableDate: '2027-07-12' })];
+    const r = await markVedarSeatsOnRead(days, 2, 'тест');
+    expect(r.read).toBe('checked');
+    expect(r.days[0]).toMatchObject({ vedarSeats: true });
+    expect(r.days[0].slotsRemaining).toBeUndefined();
+    expect(r.days[0].capacityWarning).toBeUndefined();
+    expect(r.days[1]).toEqual(days[1]);
+    // Исходный массив не тронут.
+    expect(days[0].slotsRemaining).toBe(3);
+    expect(MARK_QUERIES[0]).toEqual([['49', '49'], ['2027-07-11', '2027-07-12'], 'platform_capacity']);
+  });
+
+  it('по числу Ведара группа не входила — строка пересчитана без числа; потолок тура оставлен', async () => {
+    MARKS = ['49|2027-07-11'];
+    const short = await markVedarSeatsOnRead([oldDay({ slotsRemaining: 2, capacityWarning: 'Свободно 2 из 15 мест, вас 3. Возможно, придётся выбрать другую дату.' })], 3, 'тест');
+    expect(short.days[0].capacityWarning).toBe(VEDAR_SEATS_SHORT_TEXT);
+    const ceiling = capacityWarningFor(15, 4, 6)!;
+    const kept = await markVedarSeatsOnRead([oldDay({ slotsRemaining: 15, capacityWarning: ceiling })], 6, 'тест');
+    expect(kept.days[0].capacityWarning).toBe(ceiling);
+  });
+
+  it('сверять нечего — база не спрошена; дни без даты, без мест и с чужим id не сверяются', async () => {
+    const r = await markVedarSeatsOnRead([
+      oldDay({ availableDate: undefined }), oldDay({ availability: 'none', slotsRemaining: undefined }),
+      oldDay({ realTour: { tourId: 'abc' } }), oldDay({ vedarSeats: true, slotsRemaining: undefined }),
+      { day: 4, type: 'rest' },
+    ], 2, 'тест');
+    expect(r.read).toBe('nothing_to_check');
+    expect(MARK_QUERIES).toHaveLength(0);
+  });
+
+  it('сверка не прочиталась — число не называется, строка в лог с SQLSTATE', async () => {
+    MARKS_FAIL = true;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ceiling = capacityWarningFor(15, 4, 6)!;
+    const r = await markVedarSeatsOnRead([oldDay(), oldDay({ day: 3, capacityWarning: ceiling }), { day: 4, type: 'rest' }], 2, 'тест');
+    expect(r.read).toBe('failed');
+    expect(r.days[0].slotsRemaining).toBeUndefined();
+    // Строка с числом и «высоким спросом» снята, занятость — «не прочиталась».
+    expect(r.days[0].capacityWarning).toBeUndefined();
+    expect(r.days[0].availability).toBe('unread');
+    expect(r.days[0].vedarSeats).toBeUndefined();
+    // Потолок тура — слово о туре, а не о местах даты: остаётся.
+    expect(r.days[1].capacityWarning).toBe(ceiling);
+    expect(r.days[2]).toEqual({ day: 4, type: 'rest' });
+    expect(log).toHaveBeenCalledWith('[planner] метка «дату открыл Ведар» у записанного плана не прочитана', expect.objectContaining({ where: 'тест', sqlstate: '57P01' }));
+    log.mockRestore();
+    // Ни агенту, ни в метке пункта, ни в заявке — ни числа, ни слов оператора.
+    const day = r.days[0] as unknown as DayPlan;
+    const line = tourAvailabilityLine(day, '2027-07-11', true) ?? '';
+    expect(line).toContain('не прочиталась');
+    expect(line).not.toMatch(/высокий спрос|свободно мест|свободная дата|Осталось/);
+    expect(planItemStatus(day)).toBe('unconfirmed');
+    const lead = planForLead([day], { ...PROFILE }, undefined);
+    expect(planLeadLines(lead).join('\n')).not.toMatch(/свободно с/);
+  });
+
+  it('сохранённая поездка: сверка не прочиталась — «свободно с …» в заявке нет', async () => {
+    MARKS_FAIL = true;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    SLOT_VEDAR = false;
+    const { day } = await engineDay(2);
+    const saved = TripDayPlanSchema.parse({ ...day, coords: [53, 158] });
+    expect('availability' in saved).toBe(false);
+    const r = await markVedarSeatsOnRead([saved], null, 'тест');
+    log.mockRestore();
+    expect(r.read).toBe('failed');
+    const lead = planForLead([{ ...r.days[0], type: 'activity' } as unknown as DayPlan], { ...PROFILE }, undefined);
+    expect(planLeadLines(lead).join('\n')).not.toMatch(/свободно с/);
+    expect(lead.days[0].tour?.vedar_seats).toBeUndefined();
+  });
+
+  it('черновик плана (Кузьмич, MCP, страница по ссылке) читается уже с меткой', async () => {
+    MARKS = ['49|2027-07-11', '49|2027-07-12'];
+    DRAFT_ROW = {
+      id: '11111111-2222-4333-8444-555555555555', params: { ...PROFILE, adults: 2, children: [1] },
+      days: [oldDay(), oldDay({ day: 3, availableDate: '2027-07-12', slotsRemaining: 2, capacityWarning: 'Свободно 2 из 15 мест, вас 3. Возможно, придётся выбрать другую дату.' })],
+      revision: 1, expires_at: '2027-07-01T00:00:00.000Z', wishes: null, surface: 'mcp',
+    };
+    const read = await loadDraft('11111111-2222-4333-8444-555555555555');
+    if (read.kind !== 'found') throw new Error(read.kind);
+    expect(read.draft.days[0]).toMatchObject({ vedarSeats: true });
+    expect(read.draft.days[0].slotsRemaining).toBeUndefined();
+    // Группа черновика — двое взрослых и ребёнок: по числу Ведара (2) не входит.
+    expect(read.draft.days[1].capacityWarning).toBe(VEDAR_SEATS_SHORT_TEXT);
+    const text = formatTripPlanForChat(read.draft.days, [], null, { refusal: '', plannedFor: '10 июля', arrivalIso: '2027-07-10' });
+    expect(text).not.toMatch(/свободно мест|высокий спрос/);
+    expect(text).toContain(VEDAR_SEATS_TAG);
+  });
+
+  it('сохранённая поездка (кабинет) отдаётся с меткой — заявка из неё не скажет «свободно с …»', async () => {
+    MARKS = ['49|2027-07-11'];
+    const saved = { ...oldDay(), slotsRemaining: undefined, capacityWarning: undefined, availability: undefined, coords: [53, 158] };
+    TRIP_ROW = { id: '11111111-2222-4333-8444-555555555555', user_id: 'u-1', title: 'Поездка', arrival_date: '2027-07-10', departure_date: '2027-07-14', days: [saved] };
+    const res = await getTrip(new Request('https://vedarai.ru/api/trips/x') as never, { params: Promise.resolve({ id: '11111111-2222-4333-8444-555555555555' }) });
+    const body = await res.json() as { data: { days: Array<{ vedarSeats?: boolean }> } };
+    expect(res.status).toBe(200);
+    expect(body.data.days[0].vedarSeats).toBe(true);
   });
 });

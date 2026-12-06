@@ -2897,18 +2897,23 @@ function describePreferences(input: {
       // 14.11, движок-9): у тура с потолком 10 при группе 12 день говорил
       // «вся группа не войдёт», а сводка — «со свободными местами».
       const crowded = active.filter((d) => d.activityMode === 'operator' && d.capacityWarning).length;
+      // «Со свободными местами» — слово оператора; даты, которые открыл
+      // Ведар, он не подтверждал (пункт 0.8 плана броней). Считаются первые
+      // дни туров — у них есть проверка дат; продолжение многодневного тура
+      // её не несёт, и «всех» с ним иначе не сказать никогда (ревью #4207).
+      const tourStarts = active.filter((d) => d.activityMode === 'operator' && d.availability !== undefined).length;
       const vedarDays = active.filter((d) => d.activityMode === 'operator' && d.vedarSeats === true).length;
+      const vedarWords = vedarDays === 0 ? ''
+        : `${vedarDays >= tourStarts ? 'Даты всех туров плана' : `Даты части туров (таких дней ${vedarDays})`} открыл Ведар, а не оператор: места на них оператор не подтверждал.`;
       notes.push(crowded > 0
         ? {
           topic: 'travel_style', status: 'partial',
-          message: `Все активные дни — туры операторов, но вся группа войдёт не везде: таких дней ${crowded}. Это отмечено на самих днях.`,
+          message: `Все активные дни — туры операторов, но вся группа войдёт не везде: таких дней ${crowded}.${vedarWords ? ` ${vedarWords}` : ''} Это отмечено на самих днях.`,
         }
         : vedarDays > 0
-          // «Со свободными местами» — слово оператора; даты, которые открыл
-          // Ведар, он не подтверждал (пункт 0.8 плана броней).
           ? {
             topic: 'travel_style', status: 'honoured',
-            message: `Все активные дни — туры операторов. ${vedarDays >= withTour ? 'Даты всех туров плана' : `Даты части туров (таких дней ${vedarDays})`} открыл Ведар, а не оператор: места на них оператор не подтверждал. Это отмечено на самих днях.`,
+            message: `Все активные дни — туры операторов. ${vedarWords} Это отмечено на самих днях.`,
           }
           : {
             topic: 'travel_style', status: 'honoured',

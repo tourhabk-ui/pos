@@ -20,6 +20,10 @@
 import { tourRuns } from '@/lib/planner/day-card-view';
 import type { DayPlan } from '@/lib/planner/engine';
 import type { DayPlaceCard } from '@/lib/planner/day-place-cards';
+import {
+  VEDAR_SEATS_SHORT_TEXT, VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE, VEDAR_SEATS_TOURIST_SHORT_NOTE,
+  VEDAR_SEATS_TOURIST_SHORT_WORDS,
+} from '@/lib/tours/seats-origin';
 
 export const WIZARD_BUTTON = 'Спланировать поездку';
 export const WIZARD_PREFIX = 'tp:';
@@ -265,11 +269,29 @@ function ddmm(iso: string): string {
   return `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 }
 
+/** Дату открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана броней). */
+function vedarDay(d: DayPlan): boolean {
+  return Boolean(d.realTour) && d.availability === 'open' && d.vedarSeats === true;
+}
+
+/** Дата Ведара, где по его числу вся группа не входит: гейт заявки считает места этим числом. */
+function vedarShortDay(d: DayPlan): boolean {
+  return vedarDay(d) && d.capacityWarning === VEDAR_SEATS_SHORT_TEXT;
+}
+
 function seatsWord(d: DayPlan): string {
   if (!d.realTour) return '';
+  // «Места есть» — слово оператора, а на такой дате он мест не подтверждал (ревью #4207).
+  if (vedarDay(d)) return vedarShortDay(d) ? ` — ${VEDAR_SEATS_TAG}, ${VEDAR_SEATS_TOURIST_SHORT_WORDS}` : ` — ${VEDAR_SEATS_TAG}`;
   if (d.availability === 'open') return ' — места есть';
   if (d.availability === 'none') return ' — свободных мест на эти даты нет';
   return ' — места не проверены';
+}
+
+/** Объяснение пометки под днями — одно на ответ; второе — если на чьей-то дате группа не входит. */
+function vedarNotes(days: readonly DayPlan[]): string[] {
+  if (!days.some(vedarDay)) return [];
+  return ['', VEDAR_SEATS_TOURIST_NOTE, ...(days.some(vedarShortDay) ? [VEDAR_SEATS_TOURIST_SHORT_NOTE] : [])];
 }
 
 /** Строка на день; многодневный тур — одной строкой «Дни 2–4». HTML-безопасно. */
@@ -354,7 +376,7 @@ export async function buildWizardPlan(s: WizardState, deps: WizardDeps): Promise
   const kid = kidOf(s.kid);
   const head = `План на ${daysWord(s.days)} с ${ruDate(s.start)}, взрослых: ${s.adults}${kid && kid.age !== null ? `, ребёнок ${kid.label.replace('Ребёнок ', '')} (допуски — по младшему возрасту)` : ''}:`;
   return {
-    text: [head, '', ...dayLines(days, s.start, cards), '', WIZARD_FOOTER].join('\n'),
+    text: [head, '', ...dayLines(days, s.start, cards), ...vedarNotes(days), '', WIZARD_FOOTER].join('\n'),
     buttons: [
       [{ text: 'Открыть план целиком', url: `${site}/trip/${id}` }],
       [planner],

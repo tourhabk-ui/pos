@@ -27,7 +27,7 @@ import { createPlannerCache, fetchAvailabilityForTour } from './data';
 import { planTourPrice, missingPriceText, PRICE_UNREAD_TEXT } from './tour-price';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import type { TourDayRead } from './tour-day-apply';
-import { VEDAR_SEATS_SHORT_TEXT } from '@/lib/tours/seats-origin';
+import { capacityWarningFor } from './capacity-warning';
 
 export interface TourDayInput {
   tourId: string;
@@ -82,48 +82,9 @@ async function loadPriceInputs(tourId: string): Promise<PriceInputs> {
   }
 }
 
-/** «1 место / 2 места / 5 мест». */
-function seatsWord(n: number): string {
-  const m100 = n % 100;
-  if (m100 >= 11 && m100 <= 14) return 'мест';
-  const m10 = n % 10;
-  if (m10 === 1) return 'место';
-  if (m10 >= 2 && m10 <= 4) return 'места';
-  return 'мест';
-}
-
-/** «из 1 места / из 4 мест»: после «из» — родительный падеж. */
-function ofSeats(n: number): string {
-  return `из ${n} ${n % 10 === 1 && n % 100 !== 11 ? 'места' : 'мест'}`;
-}
-
-/**
- * Строка о местах — тем же правилом, что у движка: мест меньше, чем людей, —
- * «возможно, придётся выбрать другую дату»; три и меньше — «высокий спрос».
- *
- * Группа больше потолка тура — другой разговор (разбор 08.11: 24 человека на
- * тур, который берёт четверых, получали «возможно, придётся выбрать другую
- * дату», хотя другая дата не поможет). Потолок называется как записанный у
- * тура: он бывает и заглушкой автора миграции, подтверждает оператор.
- *
- * `vedar` — дату открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана
- * броней): числа мест в строке нет, «высокого спроса» тоже — места никто не
- * занимал. Мест по числу Ведара на группу не хватает — `VEDAR_SEATS_SHORT_TEXT`.
- */
-export function capacityWarningFor(remaining: number, maxParticipants: number | null, participants: number, vedar = false): string | undefined {
-  if (maxParticipants !== null && participants > maxParticipants) {
-    return `На выезд тур берёт до ${maxParticipants} чел. (так записано у тура), вас ${participants}: на одну дату вся группа не войдёт. `
-      + 'Заявка на всю группу уйдёт оператору запросом: несколько выездов или своя группа — по договорённости с ним.';
-  }
-  if (vedar) return remaining < participants ? VEDAR_SEATS_SHORT_TEXT : undefined;
-  if (remaining < participants) {
-    // Потолок не записан (группа без ограничения) — «из N» не выдумывается (E3).
-    const seats = maxParticipants !== null ? `${remaining} ${ofSeats(maxParticipants)}` : `${remaining} ${seatsWord(remaining)}`;
-    return `Свободно ${seats}, вас ${participants}. Возможно, придётся выбрать другую дату.`;
-  }
-  if (remaining <= 3) return `Осталось ${remaining} ${seatsWord(remaining)} — высокий спрос`;
-  return undefined;
-}
+// Строка о местах — общее правило движка, перечитки и чтения записанного
+// плана (lib/planner/seats-origin-on-read): живёт в модуле без базы.
+export { capacityWarningFor } from './capacity-warning';
 
 /** Места и цена тура на дату дня для группы. Отказ любого чтения — свой исход, не «хорошо». */
 export async function rereadTourDay(input: TourDayInput): Promise<TourDayRead> {

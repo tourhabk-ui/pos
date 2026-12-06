@@ -19,6 +19,7 @@ import { pool } from '@/lib/db-pool';
 import { redactPII } from '@/lib/security/pii-redact';
 import type { DayPlan } from './engine';
 import type { EditablePlan, PlanParams } from './plan-edit';
+import { markVedarSeatsOnRead } from './seats-origin-on-read';
 
 /**
  * Откуда черновик: чат Кузьмича, MCP, план группы или личный кабинет — замена
@@ -98,7 +99,11 @@ export async function loadDraft(id: string): Promise<DraftRead> {
     if (!r) return { kind: 'missing' };
     const expiresAt = r.expires_at instanceof Date ? r.expires_at.toISOString() : String(r.expires_at);
     const surface = r.surface && DRAFT_SURFACES.has(r.surface) ? { surface: r.surface as DraftSurface } : {};
-    return { kind: 'found', draft: { id: r.id, params: r.params, days: r.days, revision: r.revision, expiresAt, wishes: r.wishes ?? null, ...surface } };
+    // Черновик, записанный до метки «дату открыл Ведар», несёт число мест на
+    // такой дате — его снимает чтение (ревью #4207, lib/planner/seats-origin-on-read).
+    const people = Number.isFinite(r.params?.adults) ? r.params.adults + (Array.isArray(r.params.children) ? r.params.children.length : 0) : null;
+    const days = Array.isArray(r.days) ? (await markVedarSeatsOnRead(r.days, people, 'черновик плана')).days : r.days;
+    return { kind: 'found', draft: { id: r.id, params: r.params, days, revision: r.revision, expiresAt, wishes: r.wishes ?? null, ...surface } };
   } catch (err) {
     logFail('черновик не прочитан', err);
     return { kind: 'failed' };

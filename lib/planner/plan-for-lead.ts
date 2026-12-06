@@ -167,9 +167,13 @@ export function planForLead(
           ...(d.realPrice ? { price: d.realPrice } : {}),
           ...(d.realTour.priceUnit ? { unit: d.realTour.priceUnit } : {}),
           ...(d.priceMissing ? { price_missing: d.priceMissing } : {}),
-          ...(d.availableDate ? { available_date: d.availableDate } : {}),
+          // Занятость не прочиталась (сверка метки при чтении записанного плана
+          // не удалась) — «свободно с …» о дате не говорится (ревью #4207).
+          ...(d.availableDate && d.availability !== 'unread' ? { available_date: d.availableDate } : {}),
           ...(d.availability === 'none' ? { no_seats: true as const } : {}),
-          ...(d.availability === 'open' && d.vedarSeats === true ? { vedar_seats: true as const } : {}),
+          // Сохранённая поездка занятости не хранит (`availability` нет), а
+          // метку хранит: «свободно с …» о такой дате не пишется и там (ревью #4207).
+          ...(d.vedarSeats === true && d.availability !== 'none' && d.availability !== 'unread' ? { vedar_seats: true as const } : {}),
         },
       };
     }),
