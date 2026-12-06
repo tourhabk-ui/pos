@@ -51,10 +51,10 @@ B2C/B2B платформа: туристы ищут маршруты и брон
 |---------|----------|
 | Страниц | 350 |
 | API routes | 979 |
-| UI компонентов | 403 |
-| lib-модулей | 1842 |
+| UI компонентов | 404 |
+| lib-модулей | 1844 |
 | SQL миграций | 990 (последняя `1543`) |
-| Юнит-тестов | 36275 в 3004 файлах |
+| Юнит-тестов | 36299 в 3006 файлах |
 | GitHub Actions | 201 workflow |
 <!-- STATS:END -->
 
@@ -63,9 +63,9 @@ B2C/B2B платформа: туристы ищут маршруты и брон
 
 | Сущность | Живых |
 |----------|-------|
-| Мест (`places`) | 386 |
-| Маршрутов (`kamchatka_routes`) | 364 |
-| Гидов с действующей аттестацией | 112 |
+| Мест (`places`) | не посчитано |
+| Маршрутов (`kamchatka_routes`) | не посчитано |
+| Гидов с действующей аттестацией | не посчитано |
 
 <sub>places: is_visible = true и merged_into_id IS NULL · kamchatka_routes: is_visible = true и merged_into_id IS NULL · guide_certifications: различных guide_id с is_verified = true и неистёкшим expiry_date</sub>
 <!-- CATALOG:END -->
