@@ -1020,6 +1020,12 @@ withPg('общая запись дат тура на настоящем PostgreS
     const plan = await markVedarSeatsOnRead([planDay(own, d.fit2), planDay(own, d.fit), planDay(own, d.deleted), planDay(other, d.fit2)], 2, 'pg');
     expect(plan.read).toBe('checked');
     expect(plan.days.map((x) => [x.vedarSeats === true, x.slotsRemaining ?? null])).toEqual([[true, null], [false, 9], [false, 9], [false, 9]]);
+    // Метка в плане, которой в базе больше нет (оператор поменял число мест,
+    // дату удалили), снимается; та, что держится, остаётся (ревью Bugbot #4207).
+    const markedDay = (date: string) => ({ realTour: { tourId: own, maxParticipants: 9 }, availability: 'open' as const, availableDate: date, vedarSeats: true });
+    const again = await markVedarSeatsOnRead([markedDay(d.fit2), markedDay(d.fit), markedDay(d.deleted)], 2, 'pg');
+    expect(again.read).toBe('checked');
+    expect(again.days.map((x) => [x.vedarSeats === true, x.availability])).toEqual([[true, 'open'], [false, 'unread'], [false, 'unread']]);
   });
 
   it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {

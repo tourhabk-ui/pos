@@ -17,6 +17,13 @@
  * строка о местах пересчитывается тем же правилом, что у движка
  * (`capacityWarningFor`), по числу, записанному в день.
  *
+ * Тот же запрос снимает метку, которая больше не держится (ревью Bugbot
+ * #4207): оператор поменял число мест — триггер 1543 снял метку в базе, — или
+ * дату удалили. Тогда «места оператор не подтверждал» — уже неправда, а
+ * нынешнего числа записанный план не знает: метка и строка с ней снимаются,
+ * занятость дня — «не прочиталась» (`unread`), пока перечитка дня не вернёт
+ * места.
+ *
  * Исходы (§4.0): сверили; сверять нечего; сверить не смогли. Последний — не
  * «меток нет»: у дней, которые надо было сверить, снимается число и строка о
  * местах с ним, а занятость становится «не прочиталась» (`unread`): чья дата,
@@ -44,14 +51,14 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // чужой строки уронило бы запрос.
 const TOUR_ID = /^\d{1,18}$/;
 
-/** Дни, дату тура которых надо сверить: дата есть, мест не «нет», метки ещё нет. */
+/** Дни, дату тура которых надо сверить: дата есть, мест не «нет» и занятость прочитана. С меткой — тоже: она могла сняться. */
 function candidateIndexes(days: readonly SeatsOriginDay[]): number[] {
   const out: number[] = [];
   days.forEach((d, i) => {
     const tourId = d.realTour?.tourId;
     if (typeof tourId !== 'string' || !TOUR_ID.test(tourId)) return;
     if (typeof d.availableDate !== 'string' || !ISO_DATE.test(d.availableDate)) return;
-    if (d.vedarSeats === true || d.availability === 'none' || d.availability === 'unread') return;
+    if (d.availability === 'none' || d.availability === 'unread') return;
     out.push(i);
   });
   return out;
@@ -74,11 +81,18 @@ function withMark<D extends SeatsOriginDay>(d: D, participants: number | null): 
   return next;
 }
 
-/** Сверка не прочиталась: ни числа, ни строки с ним, занятость — «не прочиталась». */
+/** Чья дата и сколько мест, не знаем: ни числа, ни строки с ним, занятость — «не прочиталась». */
 function unreadDay<D extends SeatsOriginDay>(d: D): D {
   const next: D = { ...d, availability: 'unread' };
   delete next.slotsRemaining;
   if (d.capacityWarning && !d.capacityWarning.startsWith(CAPACITY_CEILING_PREFIX)) delete next.capacityWarning;
+  return next;
+}
+
+/** Метка в базе снята (оператор поменял число мест или дату удалили): метки нет, мест не знаем. */
+function withoutMark<D extends SeatsOriginDay>(d: D): D {
+  const next = unreadDay(d);
+  delete next.vedarSeats;
   return next;
 }
 
@@ -110,7 +124,10 @@ export async function markVedarSeatsOnRead<D extends SeatsOriginDay>(
     const marked = new Set(rows.map((r) => `${r.tour_id}|${r.date}`));
     const out = [...days];
     for (const i of idx) {
-      if (marked.has(`${days[i].realTour!.tourId}|${days[i].availableDate}`)) out[i] = withMark(days[i], participants);
+      const holds = marked.has(`${days[i].realTour!.tourId}|${days[i].availableDate}`);
+      const had = days[i].vedarSeats === true;
+      if (holds && !had) out[i] = withMark(days[i], participants);
+      else if (!holds && had) out[i] = withoutMark(days[i]);
     }
     return { days: out, read: 'checked' };
   } catch (err) {
@@ -122,8 +139,10 @@ export async function markVedarSeatsOnRead<D extends SeatsOriginDay>(
     // называем, а «места есть» и «свободно с …» — слова оператора: занятость
     // дня — «не прочиталась». Строка о потолке тура остаётся: она о туре, а
     // не о местах даты. Перечитка дня вернёт и число, и метку (ревью #4207).
+    // День с меткой не трогаем: числа у него нет, а слова осторожнее
+    // «не прочиталась» не станут.
     const out = [...days];
-    for (const i of idx) out[i] = unreadDay(days[i]);
+    for (const i of idx) if (days[i].vedarSeats !== true) out[i] = unreadDay(days[i]);
     return { days: out, read: 'failed' };
   }
 }

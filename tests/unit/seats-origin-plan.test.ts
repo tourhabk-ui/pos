@@ -619,7 +619,7 @@ describe('план, записанный до метки: число снима�
   it('сверять нечего — база не спрошена; дни без даты, без мест и с чужим id не сверяются', async () => {
     const r = await markVedarSeatsOnRead([
       oldDay({ availableDate: undefined }), oldDay({ availability: 'none', slotsRemaining: undefined }),
-      oldDay({ realTour: { tourId: 'abc' } }), oldDay({ vedarSeats: true, slotsRemaining: undefined }),
+      oldDay({ realTour: { tourId: 'abc' } }), oldDay({ availability: 'unread', slotsRemaining: undefined }),
       { day: 4, type: 'rest' },
     ], 2, 'тест');
     expect(r.read).toBe('nothing_to_check');
@@ -650,6 +650,39 @@ describe('план, записанный до метки: число снима�
     expect(planItemStatus(day)).toBe('unconfirmed');
     const lead = planForLead([day], { ...PROFILE }, undefined);
     expect(planLeadLines(lead).join('\n')).not.toMatch(/свободно с/);
+  });
+
+  it('метка снята в базе (оператор поменял число мест) — снимается и в плане; держится — день как был', async () => {
+    MARKS = ['49|2027-07-12'];
+    const ceiling = capacityWarningFor(15, 4, 6, true)!;
+    const vedar = (over: Record<string, unknown> = {}) => oldDay({ vedarSeats: true, slotsRemaining: undefined, capacityWarning: VEDAR_SEATS_SHORT_TEXT, ...over });
+    const days = [vedar(), vedar({ day: 3, availableDate: '2027-07-12' }), vedar({ day: 4, availableDate: '2027-07-13', capacityWarning: ceiling })];
+    const r = await markVedarSeatsOnRead(days, 3, 'тест');
+    expect(r.read).toBe('checked');
+    expect(MARK_QUERIES[0]).toEqual([['49', '49', '49'], ['2027-07-11', '2027-07-12', '2027-07-13'], 'platform_capacity']);
+    // Снята: ни метки, ни «Ведар открыл» в строке, мест не знаем.
+    expect(r.days[0].vedarSeats).toBeUndefined();
+    expect(r.days[0].capacityWarning).toBeUndefined();
+    expect(r.days[0].availability).toBe('unread');
+    // Держится — день как был.
+    expect(r.days[1]).toEqual(days[1]);
+    // Потолок тура — слово о туре: остаётся и при снятой метке.
+    expect(r.days[2].vedarSeats).toBeUndefined();
+    expect(r.days[2].capacityWarning).toBe(ceiling);
+    const day = r.days[0] as unknown as DayPlan;
+    expect(tourAvailabilityLine(day, '2027-07-11', true) ?? '').not.toContain(VEDAR_SEATS_TAG);
+    const lines = planLeadLines(planForLead([day], { ...PROFILE }, undefined)).join('\n');
+    expect(lines).not.toMatch(/открыл Ведар|свободно с/);
+  });
+
+  it('сверка не прочиталась — день с меткой не трогается', async () => {
+    MARKS_FAIL = true;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const marked = oldDay({ vedarSeats: true, slotsRemaining: undefined, capacityWarning: VEDAR_SEATS_SHORT_TEXT });
+    const r = await markVedarSeatsOnRead([marked], 3, 'тест');
+    log.mockRestore();
+    expect(r.read).toBe('failed');
+    expect(r.days[0]).toEqual(marked);
   });
 
   it('сохранённая поездка: сверка не прочиталась — «свободно с …» в заявке нет', async () => {
