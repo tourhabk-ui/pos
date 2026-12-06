@@ -63,3 +63,48 @@ export function leadWarning(items: ReadonlyArray<MeteoWarningItem>): { item: Met
   const item = items.reduce((m, w) => (w.severity > m.severity ? w : m), items[0]);
   return { item, more: items.length - 1 };
 }
+
+/**
+ * Слово уровня для строки предупреждения на телефоне (v6): без заливки, поэтому
+ * уровень назван ТЕКСТОМ, цвет его не заменяет. Красный — только у уровня 3.
+ */
+export const WARNING_LEVEL_TITLE: Record<MeteoWarningItem['severity'], string> = {
+  1: 'Жёлтое предупреждение',
+  2: 'Оранжевое предупреждение',
+  3: 'Красное предупреждение',
+};
+
+/**
+ * Вторая строка предупреждения: явление и район из заголовка Росгидромета.
+ * «Ветер — жёлтый уровень (юг края)» → «Ветер, юг края». Заголовок другой формы
+ * не режем и не переписываем: он идёт как есть.
+ */
+export function warningPhenomenon(title: string): string {
+  const m = /^(.+?)\s+[—–-]\s+\S+\s+уровень(?:\s*\((.+)\))?\s*$/u.exec(title.trim());
+  if (!m) return title.trim();
+  return m[2] ? `${m[1].trim()}, ${m[2].trim()}` : m[1].trim();
+}
+
+const MONTH_SHORT = ['янв.', 'фев.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сен.', 'окт.', 'ноя.', 'дек.'];
+
+/** «6 дек. 21:00» по Камчатке; не разобрали срок — null (не выдумываем). */
+export function untilShort(iso: string | null | undefined): { text: string; iso: string } | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kamchatka',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  const month = MONTH_SHORT[Number(get('month')) - 1];
+  if (!month) return null;
+  return { text: `${Number(get('day'))} ${month} ${get('hour')}:${get('minute')}`, iso: d.toISOString() };
+}
+
+/** «обновлено 14:29» — время получения прогноза по Камчатке; нет времени — null. */
+export function updatedAtShort(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kamchatka' }).format(d);
+}
