@@ -10,7 +10,10 @@
  * каталога (`queryCatalogSummaryForPage().byActivity`), которую главная уже
  * читает ради счётчика «Все туры (N)». Синонимы сводятся к каноническому
  * ключу, неизвестный словарю вид не показывается (сырое служебное слово —
- * не подпись). Ссылка — существующий фильтр каталога `/catalog?activity_type=`.
+ * не подпись). Подпись короткая (`knownActivityLabel(key, true)`): полные
+ * названия тринадцати видов на 360 растягивали ряд примерно до 761 px
+ * (заметка Эскиза 07.12). Ссылка — существующий фильтр каталога
+ * `/catalog?activity_type=`.
  */
 import { activityLabel, canonicalActivity, knownActivityLabel } from '@/lib/tours/labels';
 
@@ -76,7 +79,7 @@ export function liveActivityLinks(byActivity: readonly { activity_type: string; 
     }
   }
   return [...groups.entries()]
-    .map(([key, g]) => ({ key, n: g.total, raw: g.best, label: knownActivityLabel(key) as string }))
+    .map(([key, g]) => ({ key, n: g.total, raw: g.best, label: knownActivityLabel(key, true) as string }))
     .sort((a, b) => (b.n - a.n) || a.label.localeCompare(b.label, 'ru'))
     .map(({ key, raw, label }) => ({ key, label, href: `/catalog?activity_type=${encodeURIComponent(raw)}` }));
 }

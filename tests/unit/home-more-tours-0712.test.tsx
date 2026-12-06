@@ -61,6 +61,16 @@ describe('liveActivityLinks', () => {
     expect(links.map((l) => l.label)).toEqual(['Джип-сафари', 'Рыбалка']);
     expect(links[0].href).toBe('/catalog?activity_type=jeep_safari');
   });
+  it('в ряду «Туры по видам» короткие подписи (на 360 полные не помещаются)', () => {
+    const links = liveActivityLinks([
+      { activity_type: 'thermal', count: 5 },
+      { activity_type: 'helicopter', count: 8 },
+      { activity_type: 'bears', count: 4 },
+      { activity_type: 'fishing', count: 6 },
+    ]);
+    expect(links.map((l) => l.label)).toEqual(['Вертолёт', 'Рыбалка', 'Термальные', 'Медведи']);
+    expect(links.some((l) => l.label.includes('экскурсия') || l.label.includes('источники') || l.label.includes('Наблюдение'))).toBe(false);
+  });
   it('сводки нет — ряда нет', () => {
     expect(liveActivityLinks(null)).toEqual([]);
   });
@@ -79,6 +89,10 @@ describe('DeskMoreTours — серверный рендер', () => {
     expect(text).toContain('Все туры (76)');
     expect(html).toContain('href="/catalog?activity_type=helicopter"');
     expect(html.indexOf('helicopter')).toBeLessThan(html.indexOf('activity_type=thermal'));
+    expect(text).toContain('Вертолёт');
+    expect(text).toContain('Термальные');
+    expect(text).not.toContain('Вертолётная экскурсия');
+    expect(text).not.toContain('Термальные источники');
     expect(html).not.toMatch(/<img|<button/i);
     expect(html).toContain('min-h-[44px]');
     expect(html).toContain('lg:grid-cols-2');
