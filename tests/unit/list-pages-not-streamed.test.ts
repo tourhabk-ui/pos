@@ -29,13 +29,33 @@ describe('страницы списков не ждут searchParams', () => {
   for (const p of LIST_PAGES) {
     it(`${p}: нет searchParams и Suspense, страница динамическая`, () => {
       const src = code(read(p));
-      expect(src).not.toMatch(/searchParams/);
+      // Единственное исключение — `generateMetadata` каталога (07.12): он
+      // читает query, чтобы поставить robots `noindex, follow` на /catalog?…;
+      // метаданные блокируют <head>, а не тело страницы. Сам компонент
+      // страницы searchParams не получает и не ждёт.
+      const cut = p === 'app/catalog/(list)/page.tsx' ? withoutGenerateMetadata(src) : src;
+      expect(cut).not.toMatch(/searchParams/);
       expect(src).not.toMatch(/Suspense/);
       // Сборка Docker идёт без БД: статический пререндер запёк бы пустой список.
       expect(src).toMatch(/export const dynamic = 'force-dynamic'/);
     });
   }
+
+  it('app/catalog/(list)/page.tsx: searchParams — только в generateMetadata, CatalogPage без параметров', () => {
+    const src = code(read('app/catalog/(list)/page.tsx'));
+    expect(src).toMatch(/export default async function CatalogPage\(\)/);
+    const meta = src.slice(src.indexOf('export async function generateMetadata'), src.indexOf('export default async function CatalogPage'));
+    expect(meta).toMatch(/await searchParams/);
+  });
 });
+
+/** Исходник без тела `generateMetadata` (от его объявления до `export default`). */
+function withoutGenerateMetadata(src: string): string {
+  const from = src.indexOf('export async function generateMetadata');
+  const to = src.indexOf('export default', from);
+  if (from < 0 || to < 0) return src;
+  return src.slice(0, from) + src.slice(to);
+}
 
 describe('клиенты списков читают адрес после монтирования', () => {
   for (const p of LIST_CLIENTS) {

@@ -9,9 +9,7 @@
  *   - ряд видов — только живые виды из сводки каталога, ссылки на фильтр;
  *   - место: после «Обстановки сегодня», до DeskHelp; только десктоп-дерево.
  */
-import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Plate } from '@/app/_home/data';
 import { liveActivityLinks, moreTourMeta, moreTourPlates } from '@/lib/home/more-tours';
@@ -25,6 +23,8 @@ const plate = (i: number, over: Partial<Plate> = {}): Plate => ({
   partnerId: `p-${i}`, nearestFreeDate: null, anyDayOpen: null, acceptsAnyDate: false, availability: 'dates',
   ...over,
 } as Plate);
+
+afterEach(() => { vi.resetModules(); vi.restoreAllMocks(); });
 
 const eight = Array.from({ length: 8 }, (_, i) => plate(i));
 
@@ -112,24 +112,84 @@ describe('DeskMoreTours — серверный рендер', () => {
   });
 });
 
-describe('место на главной', () => {
-  const PAGE = readFileSync(join(process.cwd(), 'app/page.tsx'), 'utf-8');
-  const MOBILE = readFileSync(join(process.cwd(), 'app/_home/_HomeV8Client.tsx'), 'utf-8');
+describe('место на главной — рендер страницы', () => {
+  // Страница рендерится целиком, данные и соседние блоки подменены метками
+  // `data-stub`; «Ещё туры» — настоящий компонент. Порядок и состав берём из
+  // получившегося HTML, а не из исходника app/page.tsx.
+  const UA = { desktop: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120', googlebot: 'Googlebot/2.1 (+http://www.google.com/bot.html)', phone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' };
 
-  it('после «Обстановки сегодня» и табло вулканов, до DeskHelp', () => {
-    const board = PAGE.indexOf('<DeskVolcanoBoard');
-    const more = PAGE.indexOf('<DeskMoreTours');
-    const help = PAGE.indexOf('<DeskHelp />');
-    expect(board).toBeGreaterThan(0);
-    expect(more).toBeGreaterThan(board);
-    expect(more).toBeLessThan(help);
+  async function renderHome(userAgent: string, summary: unknown = { total: 76, byActivity: [{ activity_type: 'helicopter', count: 8 }] }) {
+    vi.resetModules();
+    vi.doMock('next/headers', () => ({ headers: async () => new Headers({ 'user-agent': userAgent }) }));
+    const stub = (name: string) => {
+      const Stub = () => <div data-stub={name} />;
+      Stub.displayName = `Stub(${name})`;
+      return Stub;
+    };
+    vi.doMock('@/components/layout/Header', () => ({ Header: stub('header') }));
+    vi.doMock('@/components/layout/Footer', () => ({ Footer: stub('footer') }));
+    vi.doMock('@/components/geo/OnSiteBanner', () => ({ OnSiteBanner: stub('onsite') }));
+    vi.doMock('@/components/shared/BottomNav', () => ({ default: stub('bottomnav') }));
+    vi.doMock('@/components/landings/KamchatkaGuide', () => ({ KamchatkaGuide: stub('guide') }));
+    vi.doMock('@/components/homepage/desk/DeskHero', () => ({ DeskHero: stub('hero') }));
+    vi.doMock('@/components/homepage/desk/DeskTours', () => ({ DeskTours: stub('tours') }));
+    vi.doMock('@/components/homepage/desk/DeskPlanChanges', () => ({ DeskPlanChanges: stub('plan-changes') }));
+    vi.doMock('@/components/homepage/desk/DeskVolcanoBoard', () => ({ DeskVolcanoBoard: stub('volcano-board') }));
+    vi.doMock('@/components/homepage/desk/DeskHelp', () => ({ DeskHelp: stub('help') }));
+    vi.doMock('@/components/homepage/desk/DeskAbout', () => ({ DeskAbout: stub('about') }));
+    vi.doMock('@/app/_home/_HomeV8Client', () => ({ default: stub('mobile-home') }));
+    vi.doMock('@/app/_home/data', () => ({
+      getHomeV8Data: async () => ({}),
+      fetchPlates: async () => eight,
+      fetchTransferPlate: async () => null,
+      fetchStayPlate: async () => null,
+    }));
+    vi.doMock('@/lib/weather/home-widget', () => ({ loadHomeWeatherWithin: async () => null }));
+    vi.doMock('@/lib/search', () => ({ queryCatalogSummaryForPage: async () => summary }));
+    vi.doMock('@/lib/home/desk-brief', () => ({ loadDeskBrief: async () => ({ changes: [], svodka: null, safetyTrusted: false }) }));
+    vi.doMock('@/lib/stats/platform-counts', () => ({ getPlatformCounts: async () => null }));
+    const Page = (await import('@/app/page')).default;
+    return renderToStaticMarkup(await Page());
+  }
+  const order = (html: string) => [...html.matchAll(/data-stub="([^"]+)"|data-testid="(desk-more-tours)"/g)].map((m) => m[1] ?? m[2]);
+
+  it('десктоп: после «Обстановки сегодня» и табло вулканов, до Кузьмича (DeskHelp)', async () => {
+    const html = await renderHome(UA.desktop);
+    const seq = order(html);
+    const more = seq.indexOf('desk-more-tours');
+    expect(more).toBeGreaterThan(-1);
+    expect(more).toBeGreaterThan(seq.indexOf('volcano-board'));
+    expect(more).toBeGreaterThan(seq.indexOf('tours'));
+    expect(more).toBeLessThan(seq.indexOf('help'));
+    expect(html).toContain('aria-label="Обстановка сегодня"');
+    expect(html.indexOf('aria-label="Обстановка сегодня"')).toBeLessThan(html.indexOf('data-testid="desk-more-tours"'));
   });
 
-  it('тот же счётчик, что у «Можно поехать», и та же витрина plates', () => {
-    expect(PAGE).toMatch(/<DeskMoreTours plates=\{plates\} total=\{catalogSummary\?\.total \?\? null\}/);
+  it('десктоп: тот же счётчик «Все туры (76)», ссылки на туры 5–8 и на вид из сводки', async () => {
+    const html = await renderHome(UA.desktop);
+    expect(html.replace(/<[^>]+>/g, ' ')).toContain('Все туры (76)');
+    for (const i of [4, 5, 6, 7]) expect(html).toContain(`href="/catalog/tours/tour-${i}"`);
+    expect(html).toContain('href="/catalog?activity_type=helicopter"');
+    expect(html).toContain('aria-label="Туры по видам"');
+    expect(html).toContain('aria-labelledby="desk-more-tours-title"');
   });
 
-  it('в телефонном дереве блока нет', () => {
-    expect(MOBILE).not.toMatch(/DeskMoreTours|Ещё туры/);
+  it('сводки каталога нет — «Все туры» без числа, блок на месте', async () => {
+    const html = await renderHome(UA.desktop, null);
+    expect(html).toContain('data-testid="desk-more-tours"');
+    expect(html.replace(/<[^>]+>/g, ' ')).not.toMatch(/Все туры \(/);
+  });
+
+  it('бот получает то же десктоп-дерево с блоком (в первом HTML, без JS)', async () => {
+    const html = await renderHome(UA.googlebot);
+    expect(html).toContain('data-testid="desk-more-tours"');
+    expect(html).toContain('href="/catalog/tours/tour-4"');
+  });
+
+  it('в телефонном дереве блока нет', async () => {
+    const html = await renderHome(UA.phone);
+    expect(html).toContain('data-stub="mobile-home"');
+    expect(html).not.toContain('desk-more-tours');
+    expect(html).not.toContain('Ещё туры');
   });
 });

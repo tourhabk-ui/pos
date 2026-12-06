@@ -25,6 +25,7 @@ import {
 } from '@/lib/search';
 import { parseMarketplaceSearchParams, buildToursItemListJsonLd } from '@/lib/tours/marketplace-page';
 import { defaultOgImages } from '@/lib/seo/og-image';
+import { catalogQueryRobotsMeta } from '@/lib/seo/catalog-query-robots';
 import { catalogHreflang } from '@/lib/zh/pages';
 import { plural } from '@/lib/home/data-freshness';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
@@ -54,10 +55,19 @@ const CATALOG_DESCRIPTION =
  * в title не пишутся) годы и слово «цены» ушли из title и description: title
  * был 70 знаков и резался выдачей. Годы остаются только в словах поиска.
  */
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}): Promise<Metadata> {
   const open = await loadOpenDateYears();
   const title = CATALOG_TITLE;
+  // С 07.12: /catalog с любым query — noindex, follow (временно, пока нет
+  // серверного фильтра по виду; lib/seo/catalog-query-robots.ts). Читает
+  // searchParams только метадата: CatalogPage ниже их не ждёт.
+  const robotsMeta = catalogQueryRobotsMeta(await searchParams);
   return {
+    ...robotsMeta,
     title,
     description: CATALOG_DESCRIPTION,
     keywords: [

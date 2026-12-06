@@ -15,7 +15,6 @@ import { Redis } from '@upstash/redis/cloudflare';
 import { isPathMatch, isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { getTrustedClientIp } from '@/lib/rate-limit';
 import { constantTimeEqual } from '@/lib/security/constant-time-equal';
-import { catalogQueryRobotsTag } from '@/lib/seo/catalog-query-robots';
 
 const JWT_ALGORITHM = 'HS256';
 
@@ -238,21 +237,6 @@ const ratelimit = redis
   : null;
 
 export async function middleware(request: NextRequest) {
-  // /catalog с query: временный X-Robots-Tag noindex, follow (пока нет
-  // серверного фильтра по виду). Ранний выход до rate-limit и auth — чтобы
-  // голый /catalog, попав в матчер, не начал меряться лимитом, которого у
-  // него раньше не было, и не получил вторую CSP из applySecurityHeaders
-  // (заголовки безопасности этой страницы по-прежнему из next.config.js).
-  {
-    const { pathname, searchParams } = request.nextUrl;
-    if (pathname === '/catalog' || pathname === '/catalog/') {
-      const res = NextResponse.next();
-      const tag = catalogQueryRobotsTag(pathname, searchParams);
-      if (tag) res.headers.set('X-Robots-Tag', tag);
-      return res;
-    }
-  }
-
   // Языковые разделы (вариант А, 19.10): корневому layout нужен первый сегмент
   // пути, чтобы поставить <html lang="en"> / lang="zh-CN" вместо общего "ru".
   // Сюда middleware пускает матчер (только /en/* и /zh/* сверх прежних путей);
@@ -417,9 +401,6 @@ export const config = {
     '/profile/:path*',
     '/widget/:path*',
     '/routes',
-    // Только чтобы поставить X-Robots-Tag на /catalog?… (см. ранний выход
-    // в начале middleware). Карточки /catalog/tours/… в матчер не входят.
-    '/catalog',
     // Только чтобы передать layout первый сегмент (см. выше): обработка этих
     // разделов заканчивается ранним пропуском в начале middleware.
     '/en/:path*',

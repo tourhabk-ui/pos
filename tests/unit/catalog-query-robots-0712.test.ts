@@ -1,64 +1,69 @@
 /**
  * Временный noindex, follow у /catalog с query (07.12): сервер списка не
- * читает searchParams, поэтому фильтр по виду в первом HTML не отличается
- * от голого каталога. Заголовок ставит middleware, страница searchParams
- * не ждёт.
+ * читает searchParams при рендере, поэтому фильтр по виду в первом HTML не
+ * отличается от голого каталога. Robots ставит `generateMetadata` страницы
+ * (не middleware — это зона §7); сам `CatalogPage` searchParams не ждёт.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CATALOG_QUERY_ROBOTS, catalogQueryRobotsTag } from '@/lib/seo/catalog-query-robots';
+import { CATALOG_QUERY_ROBOTS, catalogQueryRobotsMeta, hasCatalogQuery } from '@/lib/seo/catalog-query-robots';
+
+vi.mock('@/lib/tours/nearest-free-date', async (orig) => ({
+  ...(await orig<typeof import('@/lib/tours/nearest-free-date')>()),
+  loadOpenDateYears: async () => [2026, 2027],
+}));
+vi.mock('@/lib/search', () => ({
+  queryMarketplaceToursForPage: async () => null,
+  queryCatalogSummaryForPage: async () => null,
+}));
+vi.mock('@/lib/landings/tours', () => ({ loadPublicTours: async () => [] }));
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
-const code = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, ' ');
 
-describe('catalogQueryRobotsTag', () => {
-  it('голый /catalog индексируется', () => {
-    expect(catalogQueryRobotsTag('/catalog', new URLSearchParams())).toBeNull();
-    expect(catalogQueryRobotsTag('/catalog/', new URLSearchParams(''))).toBeNull();
+describe('catalogQueryRobotsMeta', () => {
+  it('голый /catalog не меняет метаданные', () => {
+    expect(catalogQueryRobotsMeta({})).toEqual({});
+    expect(catalogQueryRobotsMeta(undefined)).toEqual({});
+    expect(hasCatalogQuery({})).toBe(false);
   });
 
-  it('любой query на /catalog — noindex, follow (не только activity_type)', () => {
-    expect(catalogQueryRobotsTag('/catalog', new URLSearchParams('activity_type=fishing'))).toBe(CATALOG_QUERY_ROBOTS);
-    expect(catalogQueryRobotsTag('/catalog/', new URLSearchParams('activity_type=helicopter'))).toBe('noindex, follow');
-    expect(catalogQueryRobotsTag('/catalog', new URLSearchParams('sort=price'))).toBe(CATALOG_QUERY_ROBOTS);
-    expect(catalogQueryRobotsTag('/catalog', new URLSearchParams('utm_source=home'))).toBe(CATALOG_QUERY_ROBOTS);
-  });
-
-  it('карточки туров и чужие пути не закрывает, даже с query', () => {
-    const q = new URLSearchParams('activity_type=fishing');
-    expect(catalogQueryRobotsTag('/catalog/tours/winter-fishing', q)).toBeNull();
-    expect(catalogQueryRobotsTag('/zh/catalog', q)).toBeNull();
-    expect(catalogQueryRobotsTag('/catalogs', q)).toBeNull();
-    expect(catalogQueryRobotsTag('/', q)).toBeNull();
+  it('любой query — noindex, follow (не только activity_type)', () => {
+    for (const q of [{ activity_type: 'fishing' }, { sort: 'price' }, { utm_source: 'home' }, { x: '' }, { a: ['1', '2'] }]) {
+      expect(catalogQueryRobotsMeta(q)).toEqual({ robots: CATALOG_QUERY_ROBOTS });
+    }
+    expect(CATALOG_QUERY_ROBOTS).toEqual({ index: false, follow: true });
   });
 });
 
-describe('ставится заголовком middleware, не страницей', () => {
-  const mw = read('middleware.ts');
-  const page = code(read('app/catalog/(list)/page.tsx'));
-
-  it('матчер пускает /catalog, карточки туров — нет', () => {
-    expect(mw).toMatch(/'\/catalog'/);
-    expect(mw).not.toMatch(/'\/catalog\/:path\*'/);
+describe('generateMetadata страницы /catalog', () => {
+  let generateMetadata: (a: { searchParams: Promise<Record<string, string | string[] | undefined>> }) => Promise<Record<string, any>>;
+  beforeAll(async () => {
+    generateMetadata = (await import('@/app/catalog/(list)/page')).generateMetadata as typeof generateMetadata;
   });
 
-  it('ранний выход ставит X-Robots-Tag из catalogQueryRobotsTag и не зовёт applySecurityHeaders', () => {
-    const start = mw.indexOf("if (pathname === '/catalog'");
-    const lang = mw.indexOf('Языковые разделы');
-    expect(start).toBeGreaterThan(0);
-    expect(start).toBeLessThan(lang);
-    const block = mw.slice(start, lang);
-    expect(block).toMatch(/catalogQueryRobotsTag\(/);
-    expect(block).toMatch(/headers\.set\('X-Robots-Tag', tag\)/);
-    expect(block).toMatch(/return res;/);
-    expect(block).not.toMatch(/applySecurityHeaders/);
-    expect(mw.indexOf('if (ratelimit)')).toBeGreaterThan(lang);
+  it('голый /catalog: robots не задан (индексируется), title/description/canonical прежние', async () => {
+    const m = await generateMetadata({ searchParams: Promise.resolve({}) });
+    expect(m.robots).toBeUndefined();
+    expect(m.title).toBe('Туры на Камчатку от местных операторов: даты и заявка');
+    expect(m.description).toMatch(/^Туры на Камчатку от местных операторов: вулканы, рыбалка, медведи, источники\./);
+    expect(m.alternates.canonical).toBe('https://vedarai.ru/catalog');
   });
 
-  it('CatalogPage по-прежнему не читает searchParams и не закрывает индекс meta', () => {
-    expect(page).not.toMatch(/searchParams/);
-    expect(page).toMatch(/canonical: `\$\{SITE\}\/catalog`/);
-    expect(page).not.toMatch(/robots\s*:/);
+  it('/catalog?activity_type=fishing: noindex, follow; title, description и canonical те же', async () => {
+    const bare = await generateMetadata({ searchParams: Promise.resolve({}) });
+    const q = await generateMetadata({ searchParams: Promise.resolve({ activity_type: 'fishing' }) });
+    expect(q.robots).toEqual({ index: false, follow: true });
+    expect(q.title).toBe(bare.title);
+    expect(q.description).toBe(bare.description);
+    expect(q.alternates.canonical).toBe(bare.alternates.canonical);
+  });
+});
+
+describe('рамки правки', () => {
+  it('middleware не знает о /catalog (зона §7 не тронута)', () => {
+    const mw = read('middleware.ts');
+    expect(mw).not.toMatch(/catalog-query-robots|catalogQueryRobots/);
+    expect(mw).not.toMatch(/X-Robots-Tag/);
   });
 });
