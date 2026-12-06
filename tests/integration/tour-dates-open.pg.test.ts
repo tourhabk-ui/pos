@@ -1011,6 +1011,21 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect(Object.keys(compact).sort()).toEqual(['dates', 'mode', 'vedar']);
     expect(Object.keys(compact.vedar ?? {}).sort()).toEqual(['dateNote', 'dates', 'tourNote']);
     expect(JSON.stringify(compact).replace(/\d{4}-\d{2}-\d{2}/g, '').match(/\d+/g)).toBeNull();
+
+    // План, записанный до метки (ревью #4207): чтение сверяет даты туров одним
+    // запросом — метка снимает число, дата без метки и снятая строка — как были.
+    await pool.query(`UPDATE tour_availability SET slots_origin = 'platform_capacity' WHERE operator_tour_id = $1 AND date = $2::date`, [own, d.deleted]);
+    const { markVedarSeatsOnRead } = await import('@/lib/planner/seats-origin-on-read');
+    const planDay = (tourId: string, date: string) => ({ realTour: { tourId, maxParticipants: 9 }, availability: 'open' as const, availableDate: date, slotsRemaining: 9 });
+    const plan = await markVedarSeatsOnRead([planDay(own, d.fit2), planDay(own, d.fit), planDay(own, d.deleted), planDay(other, d.fit2)], 2, 'pg');
+    expect(plan.read).toBe('checked');
+    expect(plan.days.map((x) => [x.vedarSeats === true, x.slotsRemaining ?? null])).toEqual([[true, null], [false, 9], [false, 9], [false, 9]]);
+    // Метка в плане, которой в базе больше нет (оператор поменял число мест,
+    // дату удалили), снимается; та, что держится, остаётся (ревью Bugbot #4207).
+    const markedDay = (date: string) => ({ realTour: { tourId: own, maxParticipants: 9 }, availability: 'open' as const, availableDate: date, vedarSeats: true });
+    const again = await markVedarSeatsOnRead([markedDay(d.fit2), markedDay(d.fit), markedDay(d.deleted)], 2, 'pg');
+    expect(again.read).toBe('checked');
+    expect(again.days.map((x) => [x.vedarSeats === true, x.availability])).toEqual([[true, 'open'], [false, 'unread'], [false, 'unread']]);
   });
 
   it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {

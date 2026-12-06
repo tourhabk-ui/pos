@@ -95,6 +95,8 @@ export interface DayPlan {
   availabilityCheckedAt?: string;
   capacityWarning?: string;
   slotsRemaining?: number;
+  /** Дату открыл Ведар, а не оператор: числа мест нет (пункт 0.8 плана броней). */
+  vedarSeats?: boolean;
   /**
    * Ключ карточки на экране планировщика — постоянный, в отличие от номера
    * дня, который после перестановки меняется (lib/planner/calendar-days).

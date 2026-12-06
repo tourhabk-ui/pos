@@ -12,6 +12,7 @@
  * до этого одно место на двоих было «места есть».
  */
 import { kamchatkaStamp } from '@/lib/safety/place-day-status';
+import { VEDAR_SEATS_DAY_WORDS } from '@/lib/tours/seats-origin';
 
 /**
  * `short` (аудит 07.11, H14) — места на дату есть, но на всю группу не
@@ -21,11 +22,22 @@ export type TripDayAvailabilityState = 'open' | 'none' | 'on_request' | 'unread'
 
 export interface TripDayAvailability {
   date: string;
-  remaining: number;
+  /**
+   * Свободных мест на дату. Нет поля у `open` и `short` — дату открыл Ведар
+   * (`vedar`): числа, которого оператор не подтверждал, ответ не несёт.
+   */
+  remaining?: number;
+  /**
+   * Дату открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана броней):
+   * места на ней оператор не подтверждал, и числа в ответе нет.
+   */
+  vedar?: true;
   /** Нет поля — старый ответ API: только «места есть». */
   state?: TripDayAvailabilityState;
   /** У `none` и `short`: ближайшая дата в окне поиска, где хватит мест на всю группу. */
   next?: string;
+  /** Дату `next` тоже открыл Ведар: «хватит мест» о ней не говорится. */
+  nextVedar?: true;
   /**
    * Когда share-API прочитал места (ISO). Дата, ответ наличия и время
    * проверки — доказательство (совет, пересланный владельцем 07.11,
@@ -64,24 +76,40 @@ function checkedWords(a: TripDayAvailability): string {
     : '';
 }
 
+/** Ближайшая дата для всей группы: у даты, открытой Ведаром, — без «свободная» и «хватит». */
+function nextWords(a: TripDayAvailability, lead: string): string {
+  if (!a.next) return '';
+  return a.nextVedar
+    ? `; ближайшая дата для заявки на всю группу — ${ddmmOf(a.next)} (её открыл Ведар, места оператор не подтверждал)`
+    : `; ${lead} — ${ddmmOf(a.next)}`;
+}
+
 /** Строка мест и подпись действия у тура дня — чистая, под тестом. */
 export function dayAvailabilityLine(a: TripDayAvailability): DayAvailabilityView {
   const state = a.state ?? 'open';
+  if (state === 'open' && a.vedar) {
+    // Дату открыл Ведар: «места есть» — слово оператора, а он их не подтверждал.
+    return { tone: 'muted', text: `на ${ddmmOf(a.date)} ${VEDAR_SEATS_DAY_WORDS}${checkedWords(a)}`, cta: 'оставить заявку', ctaDate: a.date };
+  }
   if (state === 'open') {
-    return { tone: 'ok', text: `на ${ddmmOf(a.date)} — ${a.remaining} ${seatsWord(a.remaining)}${checkedWords(a)}`, cta: 'оставить заявку', ctaDate: a.date };
+    const n = a.remaining ?? 0;
+    return { tone: 'ok', text: `на ${ddmmOf(a.date)} — ${n} ${seatsWord(n)}${checkedWords(a)}`, cta: 'оставить заявку', ctaDate: a.date };
   }
   if (state === 'none') {
     return {
       tone: 'warn',
-      text: `на ${ddmmOf(a.date)} свободных мест нет${a.next ? `; ближайшая свободная дата — ${ddmmOf(a.next)}` : '; в ближайшие два месяца свободных дат не нашли'}${checkedWords(a)}`,
+      text: `на ${ddmmOf(a.date)} свободных мест нет${a.next ? nextWords(a, 'ближайшая свободная дата') : '; в ближайшие два месяца свободных дат не нашли'}${checkedWords(a)}`,
       cta: a.next ? `заявка на ${ddmmOf(a.next)}` : 'другие даты',
       ctaDate: a.next ?? null,
     };
   }
   if (state === 'short') {
+    const what = a.vedar
+      ? `на ${ddmmOf(a.date)} ${VEDAR_SEATS_DAY_WORDS}, и по числу Ведара на всю группу мест не хватит`
+      : `на ${ddmmOf(a.date)} свободно ${a.remaining ?? 0} ${seatsWord(a.remaining ?? 0)} — на всю группу не хватит`;
     return {
       tone: 'warn',
-      text: `на ${ddmmOf(a.date)} свободно ${a.remaining} ${seatsWord(a.remaining)} — на всю группу не хватит${a.next ? `; ближайшая дата, где хватит на всех, — ${ddmmOf(a.next)}` : ''}${checkedWords(a)}`,
+      text: `${what}${nextWords(a, 'ближайшая дата, где хватит на всех,')}${checkedWords(a)}`,
       cta: a.next ? `заявка на ${ddmmOf(a.next)}` : 'спросить оператора',
       ctaDate: a.next ?? a.date,
     };
