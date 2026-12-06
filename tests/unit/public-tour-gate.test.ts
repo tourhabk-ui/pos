@@ -648,6 +648,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'app/guides/[id]/page.tsx': 'страница гида: счёт его собственных туров (1338)',
   'lib/operators/list-query.ts': 'список компаний /operators, факты из живых туров',
   'lib/places/place-tours.ts': '«Туры сюда» на карточке места (все предложения, правило 1в)',
+  'lib/tours/related-tours.ts': '«Похожие туры» на карточке тура (Эскиз 07.12)',
   // Поиск /api/discovery/search
   'app/api/discovery/search/route.ts': 'поиск туров по AI-тегам',
   'lib/services/tours/tour.service.ts': 'поиск туров по словам и фильтрам',
