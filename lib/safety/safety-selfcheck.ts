@@ -32,6 +32,20 @@ export interface SafetyCheckReport {
   checks: SafetyCheck[];
 }
 
+/**
+ * МЧС-инвариант: видимые маршруты с обязательной регистрацией — сколько без
+ * телефона, сколько всего и до трёх адресов (slug, иначе id) пустых. Пробелы
+ * вместо номера — тоже пусто.
+ */
+export const MCHS_ROUTES_PHONE_SQL = `
+  SELECT
+    (COUNT(*) FILTER (WHERE mchs_phone IS NULL OR btrim(mchs_phone) = ''))::text AS missing,
+    COUNT(*)::text AS total,
+    (array_agg(COALESCE(slug, id::text) ORDER BY COALESCE(slug, id::text))
+       FILTER (WHERE mchs_phone IS NULL OR btrim(mchs_phone) = ''))[1:3] AS sample
+  FROM kamchatka_routes
+  WHERE mchs_registration_required = true AND is_visible = true`;
+
 // «112» отдельным числом (не кусок цены «11200») — тот же тест, что HAS_EMERGENCY_PHONES.
 const RE_112 = /(?<!\d)112(?!\d)/;
 const RE_MCHS = /мчс/i;
@@ -119,21 +133,20 @@ async function runDbSafetyChecks(): Promise<SafetyCheck[]> {
 
   // 5. МЧС-инвариант: маршрут, требующий регистрации МЧС, обязан дать телефон
   //    (турист, которому сказали «зарегистрируйтесь в МЧС» без номера — дыра).
+  //    Проверка называет и сами маршруты (до трёх адресов): 06.12 она сказала
+  //    только «1 из 102», и какой маршрут пуст, пришлось выводить из миграций.
   try {
-    const r = await pool.query<{ missing: string; total: string }>(
-      `SELECT
-         (COUNT(*) FILTER (WHERE mchs_phone IS NULL OR mchs_phone = ''))::text AS missing,
-         COUNT(*)::text AS total
-       FROM kamchatka_routes
-      WHERE mchs_registration_required = true AND is_visible = true`,
-    );
+    const r = await pool.query<{ missing: string; total: string; sample: string[] | null }>(MCHS_ROUTES_PHONE_SQL);
     const missing = parseInt(r.rows[0]?.missing ?? '0', 10);
     const total = parseInt(r.rows[0]?.total ?? '0', 10);
+    const sample = (r.rows[0]?.sample ?? []).filter(Boolean);
     checks.push({
       id: 'mchs_routes_have_phone',
       level: 'warn',
       pass: missing === 0,
-      detail: missing ? `${missing} из ${total} МЧС-маршрутов без телефона` : `все ${total} МЧС-маршрутов с телефоном`,
+      detail: missing
+        ? `${missing} из ${total} МЧС-маршрутов без телефона${sample.length ? `: ${sample.join(', ')}${missing > sample.length ? ' и др.' : ''}` : ''}`
+        : `все ${total} МЧС-маршрутов с телефоном`,
     });
   } catch (e) {
     checks.push({ id: 'mchs_routes_have_phone', level: 'warn', pass: false, detail: `БД недоступна: ${(e as Error).message}` });

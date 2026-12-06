@@ -30,6 +30,7 @@ import {
 import { longDay, windowLabel } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { peopleWord, seatsWord } from '@/lib/operators/chat-dates/texts';
+import { VEDAR_SEATS_OPERATOR_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 export interface KbFreshnessStats {
   rdc_total:        number;
@@ -629,7 +630,11 @@ export function addSlotsReport(outcome: Extract<OpenDatesOutcome, { ok: true }>,
   if (updated.length) lines.push(`Места переписаны (${updated.length}): ${listOf(updated, (r) => `${day(r)} — было ${r.from}`)}`);
   const already = only(outcome.perDate, 'already_open');
   if (already.length) {
-    lines.push(`Уже были открыты, не трогал (${already.length}): ${listOf(already, (r) => `${day(r)} — ${seatsWord(r.slots)}`)}`);
+    // Общее число мест назвал Ведар (метка 1543, пункт 0.8) — пометка у числа,
+    // объяснение — одно, в конце ответа. Помощник — экран кабинета на сайте,
+    // поэтому слова сайта: «откройте заново в расписании тура» здесь правда.
+    lines.push(`Уже были открыты, не трогал (${already.length}): `
+      + listOf(already, (r) => `${day(r)} — ${r.vedar === true ? vedarSeatsChatTag(r.slots) : seatsWord(r.slots)}`));
   }
   const booked = only(outcome.perDate, 'refused_booked');
   if (booked.length) {
@@ -652,6 +657,9 @@ export function addSlotsReport(outcome: Extract<OpenDatesOutcome, { ok: true }>,
   const far = only(outcome.perDate, 'refused_horizon');
   if (far.length) lines.push(`Не открыто — дальше года вперёд, туристы такие даты не видят (${far.length}): ${listOf(far, day)}`);
   if (outcome.written > 0 && !outcome.tour.isPublished) lines.push('Тур не опубликован — туристы даты пока не видят.');
+  // Объяснение — к пометке, которую видно: строка «Уже были открыты»
+  // показывает первые LIST_LIMIT дат, остальные — «и ещё N».
+  if (already.slice(0, LIST_LIMIT).some((r) => r.vedar === true)) lines.push(VEDAR_SEATS_OPERATOR_NOTE);
   return lines.join('\n');
 }
 
