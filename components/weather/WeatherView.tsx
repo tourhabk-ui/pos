@@ -59,6 +59,13 @@ const GROUPS: WeatherPlaceGroup[] = ['city', 'trail', 'settlement'];
 
 /** Ширина колонки часа и высота полосы с линией температуры, px. */
 const HOUR_COL = 64;
+/** Район на карточке 120 px: не рвать «Усть-Камчатский» по дефису (иначе три строки). */
+function districtOnCard(district: string) {
+  return district.split(/(\s+)/).map((part, i) =>
+    part.includes('-') ? <span key={i} className="wx6-pc-nb">{part}</span> : part,
+  );
+}
+
 const CURVE_H = 72;
 /** Ширина колонки часа на телефоне (v6), px. */
 const HOUR_COL_M = 46;
@@ -264,18 +271,15 @@ function SceneSilhouette() {
 
 function SceneHeader({ title }: { title: string }) {
   // Без display:contents: <header> остаётся в дереве доступности (на десктопе
-  // так и было). «Камчатка · прогноз на 7 дней» на телефоне скрыт, чтобы
-  // над температурой уместились H1 и вводный абзац, как просил Сыщик; в HTML
-  // строка остаётся. На ≥768 порядок и вид прежние.
+  // так и было). «Камчатка · прогноз на 7 дней» на телефоне скрыт классом;
+  // в HTML строка остаётся. H1 на телефоне — мелкая видимая строка (не
+  // sr-only). Вводный абзац в DOM стоит ниже недели (wx6-lead).
   return (
     <header className="wx6-head flex flex-col gap-1">
       <p className="wx6-eyebrow text-xs font-medium uppercase tracking-[0.14em] text-[var(--wx-fg-2)] max-md:hidden">Камчатка · прогноз на 7 дней</p>
       <h1 className="wx6-h1 text-[1.75rem] font-semibold leading-tight sm:text-4xl" style={{ fontFamily: 'var(--font-playfair)' }}>
         {title}
       </h1>
-      <p className="wx6-intro max-w-xl text-sm text-[var(--wx-fg-2)]">
-        Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.
-      </p>
     </header>
   );
 }
@@ -352,7 +356,22 @@ function Hero({ w, today }: { w: OkWeather; today: string }) {
 function MobileWarning({ warnings }: { warnings: WarningsRead }) {
   if (warnings.kind === 'failed') return null;
   const lead = leadWarning(warnings.items);
-  if (!lead) return null;
+  if (!lead) {
+    // Нет действующих предупреждений — одна строка в слоте у температуры,
+    // не отдельная карточка. «Не прочитаны» и «источник молчит» сюда не
+    // подставляем: это не «предупреждений нет».
+    if (warnings.kind !== 'ok') return null;
+    const clock = updatedAtShort(warnings.checkedAt);
+    return (
+      <aside className="wx6-warn" aria-label="Предупреждения Росгидромета">
+        <p className="wx6-wnone" data-wx-hero-none="">
+          Предупреждений нет ·{' '}
+          <a href={METEOALERT_PAGE} target="_blank" rel="noopener noreferrer">Гидрометцентр</a>
+          {clock ? <>, <time dateTime={warnings.checkedAt ?? undefined}>{clock}</time> (Камчатка)</> : null}
+        </p>
+      </aside>
+    );
+  }
   const sev = lead.item.severity;
   const until = untilShort(lead.item.until);
   const checked = kamchatkaTime(warnings.checkedAt);
@@ -498,7 +517,7 @@ function HourlyCard({ w }: { w: OkWeather }) {
         {updated ? (
           <span className="wx6-upd md:hidden" title="прогноз модели">
             <Clock size={14} aria-hidden />
-            <time dateTime={w.fetchedAt ?? undefined}>обновлено {updated}</time>
+            <time dateTime={w.fetchedAt ?? undefined}>обновлено {updated} (Камчатка)</time>
           </span>
         ) : null}
       </div>
@@ -981,14 +1000,14 @@ function PlacesRibbon({ all, current }: { all: PlaceWeather[]; current: string }
                         {info?.photo ? <MapPin size={14} aria-hidden className="wx6-pin" /> : null}
                         {label}
                       </span>
-                      {info?.district ? <span className="wx6-pc-sub">{info.district}</span> : null}
+                      {info?.district ? <span className="wx6-pc-sub">{districtOnCard(info.district)}</span> : null}
                       {n ? (
                         <>
                           <span className="wx6-pc-t">
                             <ConditionIcon code={n.code} isDay={n.isDay} size={16} wx />
                             <b>{n.temp !== null ? `${fmtTemp(n.temp)}°` : '—'}</b>
                           </span>
-                          {n.apparent !== null ? <span className="wx6-pc-f">ощущается как {fmtTemp(n.apparent)}°</span> : null}
+                          {n.apparent !== null ? <span className="wx6-pc-f">ощущ. {fmtTemp(n.apparent)}°</span> : null}
                         </>
                       ) : (
                         <span className="wx6-pc-f">{pw.kind === 'missing' ? 'места нет в справочнике' : 'прогноз не получили'}</span>
@@ -1135,9 +1154,11 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
   const title = isDefault ? 'Погода на Камчатке' : `Погода ${place.where}`;
   const selected = data.selected;
   const scene = selected.kind === 'ok' ? weatherScene(selected, data.today) : null;
-  // На телефоне предупреждения с текстом — плашкой в герое (полный текст в её <details>);
-  // «нет предупреждений», «не прочитаны» и «источник молчит» без списка остаются прежней строкой.
-  const mobileCard = data.warnings.kind !== 'failed' && data.warnings.items.length > 0;
+  // На телефоне действующее предупреждение — плашкой в герое (полный текст в её <details>),
+  // на первом экране. Нет предупреждений — одна строка в том же слоте. «Не прочитаны»
+  // и «источник молчит» без списка остаются прежней карточкой: это не «нет».
+  const mobileHeroWarn = data.warnings.kind === 'ok' && data.warnings.items.length === 0
+    || (data.warnings.kind !== 'failed' && data.warnings.items.length > 0);
   return (
     <div className={`${pageContainer('card')} flex flex-col gap-4 sm:gap-6`}>
       {selected.kind === 'ok' ? (
@@ -1151,10 +1172,13 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <SceneHeader title={title} />
           <Hero w={selected} today={data.today} />
           <HeroMobile w={selected} today={data.today} warnings={data.warnings} />
-          <Warnings warnings={data.warnings} scene hideOnMobile={mobileCard} />
+          <Warnings warnings={data.warnings} scene hideOnMobile={mobileHeroWarn} />
           <HourlyCard w={selected} />
           <PlacesRibbon all={data.all} current={place.slug} />
           <WeekCard w={selected} today={data.today} />
+          <p className="wx6-intro wx6-lead max-w-xl text-sm text-[var(--wx-fg-2)]">
+            Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.
+          </p>
           <SafetyLink />
           {data.ugms ? (
             <div className="wx6-ugms">
