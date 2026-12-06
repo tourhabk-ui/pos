@@ -19,6 +19,8 @@ export type TourSlotRow = {
   available_slots: number;
   booked_slots: number;
   free_slots: number;
+  /** Число мест на дате назвал Ведар (метка 1543, `SLOTS_ORIGIN_PLATFORM` в lib/tours/seats-origin). В браузер не идёт. */
+  vedar_seats: boolean;
 };
 
 export type PublicTourSlot = { date: string; available: true };
@@ -33,7 +35,8 @@ export const TOUR_SLOTS_DATES_SQL = `
     ta.date::text AS date,
     ta.available_slots,
     occ.taken AS booked_slots,
-    GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) AS free_slots
+    GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) AS free_slots,
+    (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
   FROM tour_availability ta
   JOIN operator_tours ot ON ot.id = ta.operator_tour_id
   CROSS JOIN LATERAL (
@@ -94,6 +97,7 @@ export async function loadTourOpenSlots(tourIdRaw: number | string): Promise<Loa
         available_slots: num(r.available_slots),
         booked_slots: num(r.booked_slots),
         free_slots: num(r.free_slots),
+        vedar_seats: r.vedar_seats === true,
       })),
     };
   } catch (err) {
