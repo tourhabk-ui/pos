@@ -28,15 +28,14 @@ import { AirportWeather } from '@/components/flights/AirportWeather';
 import { FlightBoardSearch } from '@/components/flights/FlightBoardSearch';
 import { FlightBoardStale } from '@/components/flights/FlightBoardStale';
 import { FlightGate } from '@/components/flights/FlightGate';
+import { FlightPinButton, FlightPinHint, FlightPinSync } from '@/components/flights/FlightPin';
 import { gateEligible } from '@/lib/flights/pkc-gate';
+import { flightPinId } from '@/lib/flights/flight-pin';
 import Link from 'next/link';
 import {
   FLIGHTS_ABOUT_SOURCES, FLIGHTS_ABOUT_TITLE, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_AIRPORT_KM_TO_CITY,
 } from '@/lib/seo/flights-about';
 import './flights-board.css';
-
-const PHOTO_FILE = 'https://commons.wikimedia.org/wiki/File:Yelizovo_airport,_check-in_area_in_the_new_passenger_terminal.jpg';
-const PHOTO_LICENSE = 'https://creativecommons.org/licenses/by-sa/4.0/deed.ru';
 
 function AboutBoard() {
   return (
@@ -83,7 +82,7 @@ function StatusChip({ f }: { f: BoardFlight }) {
   return <span className={`bd ${badge}`}>{label}</span>;
 }
 
-function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: boolean; now: Date }) {
+function FlightRow({ f, withDirection, now, pinOrder }: { f: BoardFlight; withDirection?: boolean; now: Date; pinOrder: number }) {
   const sched = kamchatkaClock(f.scheduledAt);
   const exp = f.expectedAt ? kamchatkaClock(f.expectedAt) : null;
   const late = f.lateMinutes !== null && f.lateMinutes >= 15 ? f.lateMinutes : null;
@@ -100,7 +99,13 @@ function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: 
   const isLate = f.statusKind === 'delayed' || late !== null;
 
   return (
-    <tr className={isLate ? 'row late' : 'row'} data-flight={f.flight} data-f={flightSearchText(f)}>
+    <tr
+      className={isLate ? 'row late' : 'row'}
+      data-flight={f.flight}
+      data-f={flightSearchText(f)}
+      data-pin-id={flightPinId(f)}
+      data-pin-order={pinOrder}
+    >
       {shifted ? (
         <td className="c-time shifted">
           <span className="vh">ожидается </span>
@@ -137,6 +142,14 @@ function FlightRow({ f, withDirection, now }: { f: BoardFlight; withDirection?: 
         {noteParts.length > 0 ? noteParts.join('. ') : null}
         {gateEligible(f, now) && f.cardId ? <FlightGate cardId={f.cardId} /> : null}
       </td>
+      <td className="c-pin">
+        <FlightPinButton
+          id={flightPinId(f)}
+          flight={flightNumbersLabel(f)}
+          city={f.city}
+          time={sched.time}
+        />
+      </td>
     </tr>
   );
 }
@@ -166,11 +179,12 @@ function FlightTable({
             <th>Авиакомпания</th>
             <th>Статус</th>
             <th>Примечание</th>
+            <th className="th-pin">Мой рейс</th>
           </tr>
         </thead>
         <tbody>
-          {flights.map((f) => (
-            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} now={now} />
+          {flights.map((f, i) => (
+            <FlightRow key={`${f.direction}-${f.flight}-${f.scheduledAt}-${f.city}`} f={f} withDirection={withDirection} now={now} pinOrder={i} />
           ))}
         </tbody>
       </table>
@@ -244,20 +258,38 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
   );
 
   return (
-    <div className="flights-board">
+    <div className="flights-board" data-board={allFailed ? 'failed' : 'ok'}>
 
       <header className="hero">
-        <div className="bgph" aria-hidden="true" />
-        <div className="in">
-          <div className="hero-copy">
+        <div className="hero-photo">
+          <picture>
+            <source
+              media="(min-width: 900px)"
+              type="image/webp"
+              srcSet="/img/flights/flights-hero-1240.webp 1240w, /img/flights/flights-hero-1920.webp 1920w"
+              sizes="100vw"
+            />
+            <source
+              type="image/webp"
+              srcSet="/img/flights/flights-hero-390.webp 390w, /img/flights/flights-hero-780.webp 780w"
+              sizes="100vw"
+            />
+            <img
+              className="bgph-img"
+              alt="Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев"
+              width={2800}
+              height={2542}
+              src="/img/flights/flights-hero-390.jpg"
+              decoding="async"
+              fetchPriority="high"
+            />
+          </picture>
+          <div className="hero-scrim" aria-hidden="true" />
+          <div className="in">
             <div className="onphoto">
               <div className="onphoto-text">
                 <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
                 <h1>Табло аэропорта Елизово</h1>
-                <p className="photo-credit">
-                  Nikita Zhuravlev,{' '}
-                  <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
-                </p>
               </div>
               <a className="btn" href="/flights">
                 <RefreshIcon />
@@ -265,24 +297,38 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
                 <span className="btn-short">Обновить</span>
               </a>
             </div>
-            <p className="lead" data-lead-answer>
-              Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
-            </p>
-            <div className="snap">
-              <p className="meta">
-                {allFailed ? (
-                  <>
-                    Табло аэропорта спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке и не прочиталось.
-                  </>
-                ) : (
-                  <>
-                    По табло аэропорта Елизово, снято <time dateTime={stamp.datetime}>{stamp.label}</time> <span>(время камчатское, UTC+12)</span>.
-                  </>
-                )}
-              </p>
-              <p className="cache">Снимок табло держится до 3 минут.</p>
-            </div>
           </div>
+        </div>
+        <div className="hero-under">
+          <p className="meta-short">
+            {allFailed ? (
+              <>
+                Табло спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> (Камчатка) и не прочиталось.
+              </>
+            ) : (
+              <>
+                Снято <time dateTime={stamp.datetime}>{stamp.label}</time> (Камчатка). Снимок до 3 минут.
+              </>
+            )}
+          </p>
+          <p className="lead-short">Табло вылета и прилёта Елизово, время камчатское.</p>
+          <div className="snap">
+            <p className="meta">
+              {allFailed ? (
+                <>
+                  Табло аэропорта спрошено <time dateTime={stamp.datetime}>{stamp.label}</time> по Камчатке и не прочиталось.
+                </>
+              ) : (
+                <>
+                  По табло аэропорта Елизово, снято <time dateTime={stamp.datetime}>{stamp.label}</time> <span>(время камчатское, UTC+12)</span>.
+                </>
+              )}
+            </p>
+            <p className="cache">Снимок табло держится до 3 минут.</p>
+          </div>
+          <p className="lead" data-lead-answer>
+            Онлайн-табло вылета и прилёта аэропорта Елизово (Петропавловск-Камчатский, PKC). Рейсы, задержки и отмены — по табло аэропорта; время камчатское. Причину задержки табло не называет.
+          </p>
         </div>
       </header>
 
@@ -297,6 +343,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
         )}
 
         <div className="board">
+          <FlightPinHint />
+          <FlightPinSync />
           {/* Якоря вкладок — внутри табло, а не над шапкой: /flights#departures
               прокручивает к вкладкам, а не к верху страницы (Эскиз 04.12). */}
           <i id="delays" className="tgt" aria-hidden="true" />
@@ -384,13 +432,6 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
 
         <AboutBoard />
 
-        <p className="credit">
-          Фон: фото «
-          <a href={PHOTO_FILE} rel="noopener" target="_blank">Yelizovo airport, check-in area in the new passenger terminal</a>
-          », автор Nikita Zhuravlev, Wikimedia Commons, лицензия{' '}
-          <a href={PHOTO_LICENSE} rel="noopener" target="_blank">CC BY-SA 4.0</a>
-          . Изменено: обрезано и размыто; фон распространяется по той же лицензии.
-        </p>
       </div>
     </div>
   );
