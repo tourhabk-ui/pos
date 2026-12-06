@@ -414,9 +414,13 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.photo-credit')).toBeNull();
     expect(container.textContent).not.toMatch(/Фото: Андрей Асеев|Zhuravlev|Wikimedia|CC BY-SA/);
     const img = container.querySelector('.bgph-img') as HTMLImageElement | null;
-    // Владелец: своё фото без какой-либо подписи, в том числе в alt.
-    expect(img?.getAttribute('alt')).toBe('Авачинский вулкан над перроном аэропорта Елизово');
+    // Фото шапки декоративное: пустой alt, без подписи и без автора.
+    expect(img?.getAttribute('alt')).toBe('');
+    expect(img?.getAttribute('aria-hidden')).toBe('true');
+    expect(img?.getAttribute('title')).toBeNull();
+    expect(container.querySelector('.hero figcaption, .hero .sr-only, .hero [class*="sr-only"]')).toBeNull();
     expect(container.innerHTML).not.toMatch(/Андрей Асеев/);
+    expect(container.innerHTML).not.toMatch(/Корякский вулкан над перроном/);
     const sources = [...container.querySelectorAll('.hero-photo picture source')];
     expect(sources).toHaveLength(2);
     expect(sources[0]?.getAttribute('media')).toBe('(min-width: 900px)');
