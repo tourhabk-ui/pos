@@ -373,6 +373,27 @@ describe('гейт брони: текст отказа на дате с метк
     expect(plain?.message).toBe('Превышено максимальное число участников (максимум: 6).');
   });
 
+  it('предел группы тура теснее числа Ведара — остаток считан от предела оператора, отказ с числом (ревью #4212)', () => {
+    // Дата с меткой и 8 местами, оператор потом понизил предел группы до 4.
+    // Не хватает мест из-за его предела и броней, а не из-за числа Ведара.
+    const tight = (maxParticipants: number | null, occupied: string, participants: number): ReserveError | null => {
+      try {
+        assertDaysOpen([day({ slots_origin: SLOTS_ORIGIN_PLATFORM, available_slots: 8, occupied })], { participants, maxParticipants, durationDays: 1 });
+        return null;
+      } catch (e) {
+        if (e instanceof ReserveError) return e;
+        throw e;
+      }
+    };
+    const byTour = tight(4, '2', 3);
+    expect(byTour?.code).toBe('NO_SLOTS');
+    expect(byTour?.message).toBe('Недостаточно мест на эту дату. Доступно: 2, запрашивается: 3.');
+    // Предела группы нет — потолок только число Ведара: числа нет.
+    const byVedar = tight(null, '6', 4);
+    expect(byVedar?.code).toBe('NO_SLOTS');
+    expect(byVedar?.message).toBe(`Недостаточно мест на эту дату. ${VEDAR_SEATS_SHORT_TEXT}`);
+  });
+
   it('многодневный тур — дата названа, числа мест нет', () => {
     let msg = '';
     try {

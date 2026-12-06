@@ -418,13 +418,18 @@ export function assertDaysOpen(
       : opts.maxParticipants;
     if (capacityCap == null) continue;   // потолка нет ни в туре, ни в календаре
 
+    // Дата с меткой «число мест назвал Ведар» (1543): решает ли это число
+    // потолок. Предел группы тура — факт оператора: если он теснее числа
+    // Ведара, отказ говорит о нём прежними словами и Ведара не винит (ревью
+    // #4212). Метка ставилась, где число мест равно пределу группы; оператор
+    // мог потом поменять предел, а метка осталась.
+    const vedarDay = day.slots_origin === SLOTS_ORIGIN_PLATFORM && slots != null;
+    const tourMax = opts.maxParticipants;
+
     if (opts.participants > capacityCap) {
-      // Потолок пришёл из числа мест на дате, которое назвал Ведар (метка
-      // 1543), а не из предела группы тура: числа туристу не называем
-      // (ревью #4212 — оператор поменял предел группы, метка осталась).
-      const capFromVedar = day.slots_origin === SLOTS_ORIGIN_PLATFORM
-        && slots != null
-        && (opts.maxParticipants == null || slots < opts.maxParticipants);
+      // Число Ведара теснее предела группы — его туристу не называем. Равны —
+      // «максимум» — это предел группы тура, его называть можно.
+      const capFromVedar = vedarDay && (tourMax == null || slots < tourMax);
       const where = opts.durationDays > 1 ? ` на ${day.date}` : ' на эту дату';
       throw new ReserveError(
         'MAX_EXCEEDED',
@@ -440,12 +445,15 @@ export function assertDaysOpen(
       const where = opts.durationDays > 1 ? ` на ${day.date}` : ' на эту дату';
       // Дату открыл Ведар (метка 1543): число мест на ней оператор не
       // подтверждал, и называть его туристу нельзя — отказ словами без числа
-      // (lib/tours/seats-origin, пункт 0.8 плана броней).
+      // (lib/tours/seats-origin, пункт 0.8 плана броней). Но только когда
+      // остаток считан от этого числа: если предел группы тура теснее, остаток —
+      // от предела оператора и броней, и отказ прежний, с числом.
+      const remainderFromVedar = vedarDay && (tourMax == null || slots <= tourMax);
       throw new ReserveError(
         'NO_SLOTS',
         remaining <= 0
           ? `Нет свободных мест${where}.`
-          : day.slots_origin === SLOTS_ORIGIN_PLATFORM
+          : remainderFromVedar
             ? `Недостаточно мест${where}. ${VEDAR_SEATS_SHORT_TEXT}`
             : `Недостаточно мест${where}. Доступно: ${remaining}, запрашивается: ${opts.participants}.`,
       );
