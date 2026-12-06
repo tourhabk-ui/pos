@@ -35,15 +35,16 @@ const emptyBoard: PkcBoard = {
 
 describe('/flights: табло вылета и прилёта Елизово', () => {
   it('title и description совпадают с интентом табло и укладываются в пределы', () => {
-    expect(FLIGHTS_PAGE_TITLE).toMatch(/Табло аэропорта Елизово/);
+    expect(FLIGHTS_PAGE_TITLE).toMatch(/Онлайн-табло аэропорта Елизово/);
     expect(FLIGHTS_PAGE_TITLE).toMatch(/вылет и прилёт/);
     expect((FLIGHTS_PAGE_TITLE + BRAND).length).toBeLessThanOrEqual(60);
     expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(70);
     expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Петропавловск-Камчатский/);
     expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Табло аэропорта Елизово/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/вылет и прилёт/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/задержки и отмены по табло аэропорта/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/вылет, прилёт/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/задержки и отмены/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/снимок табло не старше 3 минут/i);
     expect(FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/ar-pkc\.ru/);
     expect(FLIGHTS_PAGE_DESCRIPTION + FLIGHTS_PAGE_TITLE).not.toMatch(/₽|руб|билет|2027|лучш/i);
   });
