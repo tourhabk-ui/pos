@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { isManagerSeat, useOperatorSeat } from '@/components/operator/use-operator-seat';
 import { BulkOpenResult, type BulkResult } from './_BulkOpenResult';
+import { VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -27,6 +28,8 @@ interface TourCoverage {
   title: string;
   openDays: number;     // дней с открытыми слотами в ближайшие 90 дней
   totalSlots: number;   // суммарно свободных мест
+  /** Из открытых дней — с числом мест, которое назвал Ведар (метка 1543, пункт 0.8). */
+  vedarDays: number;
   nextDate: string | null;
 }
 
@@ -106,7 +109,7 @@ export default function FreeDatesPanel() {
       const coverageJson: {
         success?: boolean;
         error?: string;
-        data?: { availability?: { tourId: string | number; date: string; remainingSlots: number }[] };
+        data?: { availability?: { tourId: string | number; date: string; remainingSlots: number; vedarSeats?: boolean }[] };
       } = await coverageRes.json().catch(() => ({}));
       if (!coverageRes.ok || !coverageJson.success) {
         throw new Error(coverageJson.error ?? `даты не загружены (HTTP ${coverageRes.status})`);
@@ -115,12 +118,13 @@ export default function FreeDatesPanel() {
       const avail = (coverageJson.data?.availability ?? []).map(a => ({ ...a, tourId: String(a.tourId) }));
 
       // Группируем по tourId
-      const byTour = new Map<string, { dates: string[]; slots: number }>();
+      const byTour = new Map<string, { dates: string[]; slots: number; vedarDays: number }>();
       for (const a of avail) {
         if (a.remainingSlots <= 0) continue;
-        const existing = byTour.get(a.tourId) ?? { dates: [], slots: 0 };
+        const existing = byTour.get(a.tourId) ?? { dates: [], slots: 0, vedarDays: 0 };
         existing.dates.push(a.date);
         existing.slots += a.remainingSlots;
+        if (a.vedarSeats === true) existing.vedarDays += 1;
         byTour.set(a.tourId, existing);
       }
 
@@ -132,6 +136,7 @@ export default function FreeDatesPanel() {
           title:      t.title,
           openDays:   d?.dates.length ?? 0,
           totalSlots: d?.slots ?? 0,
+          vedarDays:  d?.vedarDays ?? 0,
           nextDate:   sortedDates[0] ?? null,
         };
       });
@@ -307,6 +312,11 @@ export default function FreeDatesPanel() {
                       <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
                         {t.totalSlots} мест
                       </div>
+                      {t.vedarDays > 0 && (
+                        <div className="text-xs" data-testid="vedar-seats-tag" style={{ color: 'var(--warning)' }}>
+                          {t.vedarDays >= t.openDays ? VEDAR_SEATS_OPERATOR_TAG : `часть дат — ${VEDAR_SEATS_OPERATOR_TAG}`}
+                        </div>
+                      )}
                     </>
                   ) : (
                     <span className="text-xs font-semibold px-1.5 py-0.5 rounded"
@@ -324,6 +334,11 @@ export default function FreeDatesPanel() {
                 </button>
               </div>
             ))}
+            {tours.some(t => t.vedarDays > 0) && (
+              <p className="px-4 py-3 text-xs" data-testid="vedar-seats-note" style={{ color: 'var(--text-secondary)' }}>
+                {VEDAR_SEATS_OPERATOR_NOTE}
+              </p>
+            )}
           </div>
         )}
       </div>

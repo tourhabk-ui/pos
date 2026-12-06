@@ -51,6 +51,8 @@ export async function GET(request: NextRequest) {
       ta.date::text,
       ta.available_slots,
       ta.booked_slots,
+      -- Число мест назвал Ведар (метка 1543) — пометка у числа (пункт 0.8).
+      (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats,
       ta.base_price_override,
       ta.weather_status,
       ta.is_cancelled,
@@ -89,6 +91,7 @@ export async function GET(request: NextRequest) {
       bookedSlots:     r.booked_slots,
       bookedSpots:     r.booked_spots,
       remainingSlots:  Math.max(0, r.available_slots - r.booked_spots),
+      vedarSeats:      r.vedar_seats === true,
       priceOverride:   r.base_price_override ? Number(r.base_price_override) : null,
       weatherStatus:   r.weather_status,
       isCancelled:     r.is_cancelled,
