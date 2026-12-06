@@ -437,8 +437,12 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(headings[0]?.textContent).toBe('Табло аэропорта Елизово');
     expect(container.querySelector('.onphoto .photo-credit')).toBeNull();
     expect(container.textContent).not.toMatch(/Фото: Андрей Асеев/);
-    expect(container.querySelector('.btn-full')?.textContent).toBe('Обновить страницу');
-    expect(container.querySelector('.btn-short')?.textContent).toBe('Обновить');
+    // Одна подпись одним узлом, полное название — в aria-label (Firecrawl 07.12).
+    const btn = container.querySelector('.onphoto .btn');
+    expect(btn?.textContent).toBe('Обновить');
+    expect(btn?.getAttribute('aria-label')).toBe('Обновить страницу');
+    expect(container.querySelector('.btn-full, .btn-short')).toBeNull();
+    expect(container.textContent).not.toMatch(/страницуОбновить/);
     expect(container.querySelector('.onphoto .btn')?.getAttribute('href')).toBe('/flights');
   });
 

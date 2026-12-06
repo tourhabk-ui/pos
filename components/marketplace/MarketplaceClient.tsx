@@ -1019,6 +1019,10 @@ export default function MarketplaceClient({
                 className={`flex-shrink-0 ${CHIP_BASE} ${activityFilter === '' ? CHIP_ON : CHIP_OFF}`}
               >
                 Все{summary ? ` · ${summary.total}` : ''}
+                {/* Разделитель для чтения без CSS (план Firecrawl 07.12): без него
+                    ряд читался «Все · 761998865443322…». sr-only — absolute, в
+                    gap и ряд не входит, на экране ничего не меняется. */}
+                <span className="sr-only">, </span>
               </button>
               {chips.map(c => {
                 const on = activityFilter === c.value;
@@ -1036,7 +1040,11 @@ export default function MarketplaceClient({
                     className={`flex-shrink-0 gap-1.5 ${CHIP_BASE} ${on ? CHIP_ON : CHIP_OFF}`}
                   >
                     {speaks && <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden />}
+                    {/* У чипа-значка название скрыто для глаз, но есть в тексте:
+                        агент и читалка без CSS видят «Рыбалка: 19», а не «19». */}
+                    {speaks && !on && <span className="sr-only">{label}: </span>}
                     <span className="tabular-nums">{speaks && !on ? c.count : `${label} · ${c.count}`}</span>
+                    <span className="sr-only">, </span>
                   </button>
                 );
               })}
