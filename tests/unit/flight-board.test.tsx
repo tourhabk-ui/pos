@@ -607,6 +607,19 @@ describe('дедуп задержек и код-шеринга, пустой т�
     expect(container.textContent).toContain('На табло сейчас нет рейсов.');
     expect(container.textContent).not.toMatch(/Здесь ничего не нашлось/);
   });
+
+  it('под табло одна ссылка на трансферы', () => {
+    const { container } = render(<FlightBoardView board={OK_BOARD()} />);
+    const link = screen.getByRole('link', { name: 'Трансфер из аэропорта →' });
+    expect(link.getAttribute('href')).toBe('/transfers');
+    expect(container.querySelectorAll('a[href="/transfers"]')).toHaveLength(1);
+    const board = container.querySelector('.board');
+    const next = container.querySelector('.next-step');
+    expect(board).toBeTruthy();
+    expect(next).toBeTruthy();
+    expect(board!.compareDocumentPosition(next!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.textContent).not.toMatch(/ближайшие рейсы/);
+  });
 });
 
 describe('время в строке рейса: ожидаемое — главное (05.12, «да» владельца)', () => {
