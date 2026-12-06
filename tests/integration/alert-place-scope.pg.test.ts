@@ -1629,12 +1629,12 @@ withPg('кого накрывает предупреждение', () => {
     }
   });
 
-  it('1543: запрет «Вулкан Ключевской: не приближаться» доходит до «Ключевской группы вулканов» и до вулкана Камень; группа получает ветер севера, а не юга (#4145)', async () => {
+  it('1544: запрет «Вулкан Ключевской: не приближаться» доходит до «Ключевской группы вулканов» и до вулкана Камень; группа получает ветер севера, а не юга (#4145)', async () => {
     // Прод 05.12 (MCP): группа и Камень стояли без запрета Ключевского, а у
     // группы ветер был «юг края». Номера мест — с прода, как у 1442.
-    const MIGRATION = readFileSync(join(process.cwd(), 'migrations/1543_klyuchevskaya_group_and_kamen_ban_links.sql'), 'utf-8');
+    const MIGRATION = readFileSync(join(process.cwd(), 'migrations/1544_klyuchevskaya_group_and_kamen_ban_links.sql'), 'utf-8');
     const mk = (id: string, name: string, n: number, lat: number, lng: number, zone: string) =>
-      ({ id, name, ark: `c1543000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`, lat, lng, zone });
+      ({ id, name, ark: `c1544000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`, lat, lng, zone });
     const KLYU = mk('54b106de-d81a-42af-9a41-32ee49604309', 'Вулкан Ключевская сопка', 1, 56.0564, 160.6423, 'northern');
     const BEZ = mk('cdc84f9a-86fc-44e3-95a3-47cea76e63e3', 'Вулкан Безымянный', 2, 55.9707, 160.5950, 'northern');
     // Вторая запись того же вулкана: какая из двух видима на проде, неизвестно.
@@ -1654,7 +1654,7 @@ withPg('кого накрывает предупреждение', () => {
       await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [p.ark]);
     }
     const ban = (v: { ark: string }, volcanoName: string) => insertAlert({
-      type: 'volcanic_eruption', title: `${volcanoName}: не приближаться (тест 1543)`, zones: ['northern'],
+      type: 'volcanic_eruption', title: `${volcanoName}: не приближаться (тест 1544)`, zones: ['northern'],
       volcanoName, volcanoArk: v.ark, volcanoScope: 'named',
     });
     const ids: string[] = [];
@@ -1664,11 +1664,11 @@ withPg('кого накрывает предупреждение', () => {
       const bezDupBan = await ban(BEZ_DUP, 'Вулкан Безымянный'); ids.push(bezDupBan);
       const tolbBan = await ban(TOLB, 'Вулкан Толбачик'); ids.push(tolbBan);
       const north = await insertAlert({
-        type: 'weather', title: 'Ветер, Росгидромет, север края (тест 1543)', zones: ['northern', KRAI_KORYAK_ZONE],
+        type: 'weather', title: 'Ветер, Росгидромет, север края (тест 1544)', zones: ['northern', KRAI_KORYAK_ZONE],
       });
       ids.push(north);
       const south = await insertAlert({
-        type: 'weather', title: 'Ветер, Росгидромет, юг края (тест 1543)', zones: ['krai_south'],
+        type: 'weather', title: 'Ветер, Росгидромет, юг края (тест 1544)', zones: ['krai_south'],
       });
       ids.push(south);
 
