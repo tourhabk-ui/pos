@@ -416,6 +416,10 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
           </section>
         </div>
 
+        <p className="next-step">
+          <Link href="/transfers">Трансфер из аэропорта →</Link>
+        </p>
+
         <section className="info" aria-label="Источник и справочная">
           <p>
             Уже вылетевшие рейсы аэропорт на табло скрывает. Источник —{' '}
