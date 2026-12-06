@@ -896,6 +896,120 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect(await datesClosedByPlatform(t, '2027-02-01', '2027-02-28')).toEqual([]);
   });
 
+  it('миграция 1543: метка «число мест назвал Ведар» — только нетронутым будущим датам 1420 «Лагуны» с местами по вместимости; время правки не сдвинуто; правка числа мест метку стирает, закрытие и счётчик оплаченных — нет', async () => {
+    const sql = readFileSync(join(process.cwd(), 'migrations/1543_availability_slots_origin.sql'), 'utf8');
+    const lag = (await pool.query<{ id: string }>(`SELECT id::text AS id FROM partners WHERE slug = 'laguna-expedition'`)).rows[0]!.id;
+    const applied = (await pool.query<{ at: string }>(
+      `SELECT applied_at::text AS at FROM _migrations WHERE name = '1420_laguna_expedition_open_dates.sql'`,
+    )).rows[0]!.at;
+    // Шаблон базы: 1543 прошла сразу после 1420 и 1421 — метка стоит, и только на строках 1420
+    // «Лагуны» с местами по вместимости (закрыть дату сцены выше могли — закрытие метку не снимает).
+    const tpl = (await pool.query<{ marked: string; off_rule: string }>(
+      `SELECT count(*) FILTER (WHERE ta.slots_origin = 'platform_capacity')::text AS marked,
+              count(*) FILTER (WHERE ta.slots_origin = 'platform_capacity' AND NOT (
+                p.slug = 'laguna-expedition' AND ta.available_slots = t.max_participants
+                AND ta.created_at BETWEEN $1::timestamptz - INTERVAL '10 minutes' AND $1::timestamptz))::text AS off_rule
+         FROM tour_availability ta
+         JOIN operator_tours t ON t.id = ta.operator_tour_id
+         JOIN partners p ON p.id = t.operator_id`,
+      [applied],
+    )).rows[0]!;
+    expect(Number(tpl.marked)).toBeGreaterThan(0);
+    expect(tpl.off_rule).toBe('0');
+
+    // Свои строки сцены — не зависят от дня сборки шаблона и от сцен выше.
+    const own = await addTour(lag, 'Лагуна 1543', { max_participants: 9 });
+    const other = await addTour(operatorA, 'Не Лагуна 1543', { max_participants: 9 });
+    const day = async (n: number) => (await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $1::int)::text AS d`, [n],
+    )).rows[0]!.d;
+    const IN_1420 = `$5::timestamptz - INTERVAL '1 minute'`;
+    const put = (tour: string, date: string, slots: number, o: { created?: 'in1420' | 'now'; editedMin?: number; closed?: boolean; deleted?: boolean } = {}) =>
+      pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, deleted_at, created_at, updated_at)
+         VALUES ($1, $2::date, $3, $4, CASE WHEN $6::boolean THEN NOW() END,
+                 CASE WHEN $7::text = 'now' THEN NOW() ELSE ${IN_1420} END,
+                 CASE WHEN $7::text = 'now' THEN NOW() ELSE ${IN_1420} END + make_interval(mins => $8::int))`,
+        [tour, date, slots, o.closed ?? false, applied, o.deleted ?? false, o.created ?? 'in1420', o.editedMin ?? 0],
+      );
+    const d = { fit: await day(30), notCap: await day(31), edited: await day(32), past: await day(-1), later: await day(33),
+      closed: await day(34), deleted: await day(35), fit2: await day(36) };
+    await put(own, d.fit, 9);
+    await put(own, d.notCap, 7);
+    await put(own, d.edited, 9, { editedMin: 2 });
+    await put(own, d.past, 9);
+    await put(own, d.later, 9, { created: 'now' });   // компания открыла позже сама — не 1420
+    await put(own, d.closed, 9, { closed: true });
+    await put(own, d.deleted, 9, { deleted: true });
+    await put(own, d.fit2, 9);
+    await put(other, d.fit, 9);
+    const row = async (tour: string, date: string) => (await pool.query<{ origin: string | null; updated: string }>(
+      `SELECT slots_origin AS origin, updated_at::text AS updated FROM tour_availability WHERE operator_tour_id = $1 AND date = $2::date`,
+      [tour, date],
+    )).rows[0]!;
+    const before = await row(own, d.fit);
+    expect(before.origin).toBeNull();
+
+    await pool.query(sql);
+    const marked = async (tour: string, date: string) => (await row(tour, date)).origin;
+    expect(await marked(own, d.fit)).toBe('platform_capacity');
+    expect(await marked(own, d.fit2)).toBe('platform_capacity');
+    for (const [k, v] of Object.entries({ notCap: d.notCap, edited: d.edited, past: d.past, later: d.later, closed: d.closed, deleted: d.deleted })) {
+      expect(await marked(own, v), k).toBeNull();
+    }
+    expect(await marked(other, d.fit)).toBeNull();
+    // Метка не правка мест: время правки то же, перепись сезона видит дату 1420 по-прежнему.
+    expect((await row(own, d.fit)).updated).toBe(before.updated);
+    // Триггер времени после миграции снова включён.
+    const tg = (await pool.query<{ on: string }>(
+      `SELECT tgenabled::text AS on FROM pg_trigger WHERE tgname = 'trigger_tour_availability_timestamp'`,
+    )).rows[0]!;
+    expect(tg.on).toBe('O');
+
+    // Счётчик оплаченных мест, закрытие и открытие даты метку не трогают: число на дате всё ещё Ведара.
+    await pool.query(`UPDATE tour_availability SET booked_slots = 1 WHERE operator_tour_id = $1 AND date = $2::date`, [own, d.fit]);
+    expect((await row(own, d.fit)).updated).not.toBe(before.updated);
+    await pool.query(`UPDATE tour_availability SET is_cancelled = TRUE, cancellation_reason = 'стоп' WHERE operator_tour_id = $1 AND date = $2::date`, [own, d.fit]);
+    await pool.query(`UPDATE tour_availability SET is_cancelled = FALSE, cancellation_reason = NULL WHERE operator_tour_id = $1 AND date = $2::date`, [own, d.fit]);
+    expect(await marked(own, d.fit)).toBe('platform_capacity');
+    // То же число мест записано заново (повтор вставки) — метка на месте: число не менялось.
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2::date, 9)
+       ON CONFLICT (operator_tour_id, date) DO UPDATE SET available_slots = EXCLUDED.available_slots`, [own, d.fit]);
+    expect(await marked(own, d.fit)).toBe('platform_capacity');
+    // Другое число мест — его назвал уже не Ведар: метка стёрта.
+    await pool.query(`UPDATE tour_availability SET available_slots = 6 WHERE operator_tour_id = $1 AND date = $2::date`, [own, d.fit]);
+    expect(await marked(own, d.fit)).toBeNull();
+    // Запись, которая сама ставит метку строке без метки, её сохраняет, даже меняя число.
+    await pool.query(
+      `UPDATE tour_availability SET available_slots = 9, slots_origin = 'platform_capacity' WHERE operator_tour_id = $1 AND date = $2::date`,
+      [own, d.notCap]);
+    expect(await marked(own, d.notCap)).toBe('platform_capacity');
+    // Других значений база не знает.
+    await expect(pool.query(`UPDATE tour_availability SET slots_origin = 'operator' WHERE operator_tour_id = $1 AND date = $2::date`, [own, d.fit2]))
+      .rejects.toMatchObject({ code: '23514' });
+
+    // Повтор миграции: стёртую метку не возвращает (строку правили), остальное не трогает.
+    await pool.query(sql);
+    expect(await marked(own, d.fit)).toBeNull();
+    expect(await marked(own, d.fit2)).toBe('platform_capacity');
+    expect(await marked(own, d.edited)).toBeNull();
+
+    // Чтение страницы тура: метка доходит до сервера, в браузер — только даты и слова.
+    const { loadTourOpenSlots } = await import('@/lib/tours/tour-slots');
+    const { loadCompactDates } = await import('@/lib/tours/compact-dates-load');
+    const read = await loadTourOpenSlots(own);
+    if (read.status !== 'ok') throw new Error(`даты тура не прочитаны: ${read.status}`);
+    const flag = new Map(read.slots.map((x) => [x.date, x.vedar_seats]));
+    expect([flag.get(d.fit2), flag.get(d.notCap), flag.get(d.fit), flag.get(d.edited), flag.get(d.later)])
+      .toEqual([true, true, false, false, false]);
+    expect(flag.has(d.closed) || flag.has(d.deleted) || flag.has(d.past)).toBe(false);
+    const compact = await loadCompactDates(own);
+    expect(compact.vedar?.dates).toEqual([d.notCap, d.fit2].sort());
+    expect(compact.vedar?.tourNote).toMatch(/^Часть дат этого тура открыл Ведар/);
+    expect(JSON.stringify(compact)).not.toMatch(/free|slots|booked|available/);
+  });
+
   it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {
     const { askOperatorAboutDate, tourRequestPrefix } = await import('@/lib/requests/tour-date-question');
     const { PLATFORM_CLOSED_LEAD_NOTE } = await import('@/lib/mcp/booking-closed-date');

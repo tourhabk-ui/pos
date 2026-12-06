@@ -8,13 +8,19 @@ import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { loadTourOpenSlots } from '@/lib/tours/tour-slots';
 import { pickCompactDates, type CompactDates } from '@/lib/tours/compact-dates';
 import { logText } from '@/lib/log/log-text';
+import { vedarSeatsFor } from '@/lib/tours/seats-origin';
 
 export async function loadCompactDates(tourId: number | string, now: number = Date.now()): Promise<CompactDates> {
   try {
     const r = await loadTourOpenSlots(tourId);
     if (r.status !== 'ok') return { mode: 'failed', dates: [] };
-    // Из строк берём только дату: число мест дальше этой функции не идёт.
-    return pickCompactDates(r.slots.map((s) => s.date), kamchatkaToday(now));
+    // Из строк берём только дату и метку «число мест назвал Ведар»: число мест
+    // дальше этой функции не идёт, слова о метке собирает сервер.
+    const today = kamchatkaToday(now);
+    const picked = pickCompactDates(r.slots.map((s) => s.date), today);
+    const open = r.slots.map((s) => s.date).filter((d) => d >= today);
+    const vedar = vedarSeatsFor(open, r.slots.filter((s) => s.vedar_seats).map((s) => s.date));
+    return vedar ? { ...picked, vedar } : picked;
   } catch (err) {
     console.error('[compact-dates] ближайшие даты не прочитаны:', logText(err instanceof Error ? err.message : err, 200));
     return { mode: 'failed', dates: [] };
