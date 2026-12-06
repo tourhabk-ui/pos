@@ -180,6 +180,8 @@ interface Offer {
    * формы заявки. Нет поля — дату открыл оператор.
    */
   nextVedarSeats?: { tag: string; dateNote: string } | null;
+  /** Даты Ведара тура, которые можно выбрать, и строка о такой дате — для формы заявки. */
+  bookingVedarSeats?: { dateNote: string; dates: string[] } | null;
   /** 'failed' — даты не прочитались: «не загрузились», а не «дат нет» (§4.0). */
   datesState?: 'ok' | 'failed';
 }
@@ -2080,9 +2082,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           maxGroupSize={bookingOffer.maxGroupSize}
           groupSizeUnlimited={bookingOffer.groupSizeUnlimited === true}
           nextDeparture={calendarDate ?? bookingOffer.nextDeparture}
-          vedarSeats={bookingOffer.nextVedarSeats && bookingOffer.nextDeparture
-            ? { dateNote: bookingOffer.nextVedarSeats.dateNote, dates: [bookingOffer.nextDeparture.slice(0, 10)] }
-            : null}
+          vedarSeats={bookingOffer.bookingVedarSeats ?? null}
         />
       )}
       <AssistantButton pageContext={{ type: 'route', title: route.title, category: locLabel }} />

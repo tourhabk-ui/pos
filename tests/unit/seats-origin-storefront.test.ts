@@ -79,19 +79,28 @@ describe('карточка маршрута: ближайшая дата с ме
     operator_slug: null, operator_rating: null, operator_review_count: null, operator_verified: false,
     tour_image: null, operator_hero_image: null, operator_public: true,
   });
-  type Offer = { tourId: number; nextDeparture: string | null; nextSlots: number | null; nextVedarSeats?: unknown; datesState?: string };
+  type Offer = { tourId: number; nextDeparture: string | null; nextSlots: number | null; nextVedarSeats?: unknown; bookingVedarSeats?: unknown; datesState?: string };
 
-  async function offers(vedar: Record<string, boolean>): Promise<Offer[]> {
+  async function offers(
+    vedar: Record<string, boolean>,
+    dates: Record<string, string> = {},
+    vedarDates: Record<string, string[]> | 'failed' = {},
+  ): Promise<Offer[]> {
     h.db.mockImplementation((sql: string) => {
       if (sql.includes('FROM agent_route_knowledge')) return Promise.resolve({ rows: [ROUTE_ROW] });
       if (sql.includes('FROM v_route_marketplace')) return Promise.resolve({ rows: [offer(1), offer(2)] });
       return Promise.resolve({ rows: [] });
     });
     h.pool.mockImplementation((sql: string, params?: unknown[]) => {
+      if (sql.includes("ta.slots_origin = 'platform_capacity'")) {
+        if (vedarDates === 'failed') return Promise.reject(Object.assign(new Error('нет связи'), { code: '08006' }));
+        const ids = (params?.[0] as string[]) ?? [];
+        return Promise.resolve({ rows: ids.flatMap((id) => (vedarDates[id] ?? []).map((date) => ({ id, date }))) });
+      }
       if (sql.includes('nearest_free_vedar')) {
         const ids = (params?.[0] as string[]) ?? [];
         return Promise.resolve({ rows: ids.map((id) => ({
-          id, nearest_free_date: '2027-07-18', nearest_free_seats: vedar[id] ? VEDAR_N : 3, nearest_free_vedar: vedar[id] === true,
+          id, nearest_free_date: dates[id] ?? '2027-07-18', nearest_free_seats: vedar[id] ? VEDAR_N : 3, nearest_free_vedar: vedar[id] === true,
         })) });
       }
       return Promise.resolve({ rows: [] });
@@ -112,10 +121,34 @@ describe('карточка маршрута: ближайшая дата с ме
     expect(plain.nextVedarSeats).toBeNull();
   });
 
-  it('метка не меняет порядок карточек: тот же итог с меткой и без', async () => {
-    const a = (await offers({})).map((o) => o.tourId);
-    const b = (await offers({ '1': true, '2': true })).map((o) => o.tourId);
-    expect(b).toEqual(a);
+  it('форма заявки получает все даты Ведара тура, которые можно выбрать, — и у тура, чья ближайшая дата операторская', async () => {
+    const list = await offers({ '1': true }, {}, { '1': ['2027-07-25', '2027-07-18'], '2': ['2027-07-30'] });
+    const by = new Map(list.map((o) => [o.tourId, o]));
+    expect(by.get(1)!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-18', '2027-07-25'] });
+    expect(by.get(2)!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-30'] });
+    expect(JSON.stringify(by.get(2)!.bookingVedarSeats)).not.toMatch(/\b3\b/);
+    const none = await offers({}, {}, {});
+    expect(none.every((o) => o.bookingVedarSeats === null)).toBe(true);
+  });
+
+  it('даты Ведара не прочитались — у тура с меткой хотя бы ближайшая, у тура оператора слов нет', async () => {
+    const swallowed = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const list = await offers({ '1': true }, {}, 'failed');
+    const by = new Map(list.map((o) => [o.tourId, o]));
+    expect(by.get(1)!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-18'] });
+    expect(by.get(2)!.bookingVedarSeats).toBeNull();
+    expect(swallowed.mock.calls.some((c) => String(c[0]).includes('даты Ведара не прочитаны') && String(c[1]).includes('08006'))).toBe(true);
+    swallowed.mockRestore();
+  });
+
+  it('метка не меняет порядок карточек: тур с меткой и ранней датой остаётся первым', async () => {
+    // Порядок решает дата (правило 1в), не жребий: метка, уронившая дату или
+    // ступень тура с меткой, поставила бы его последним (ревью #4212).
+    const dates = { '1': '2027-07-10', '2': '2027-07-18' };
+    expect((await offers({}, dates)).map((o) => o.tourId)).toEqual([1, 2]);
+    expect((await offers({ '1': true }, dates)).map((o) => o.tourId)).toEqual([1, 2]);
+    const swapped = { '1': '2027-07-18', '2': '2027-07-10' };
+    expect((await offers({ '2': true }, swapped)).map((o) => o.tourId)).toEqual([2, 1]);
   });
 });
 
@@ -146,8 +179,10 @@ describe('календарь /calendar', () => {
       operator_slug: null, operator_public: null, operator_rating: null, operator_review_count: 0, tags: [],
     });
     h.pool.mockResolvedValueOnce({ rows: [row('1', true), row('2', false)] });
+    // Даты Ведара тура для формы: у тура 1 ещё одна, у тура 2 (день операторский) — своя позже.
+    h.pool.mockResolvedValueOnce({ rows: [{ id: '1', date: '2099-07-20' }, { id: '2', date: '2099-07-25' }] });
     const body = await (await dayRoute(req('http://localhost/api/availability/day?date=2099-07-18'))).json() as {
-      tours: Array<{ tourId: number; availableSlots: number | null; bookedSlots: number | null; freeSlots: number | null; maxParticipants: number; vedarSeats: unknown }>;
+      tours: Array<{ tourId: number; availableSlots: number | null; bookedSlots: number | null; freeSlots: number | null; maxParticipants: number; vedarSeats: unknown; bookingVedarSeats: unknown }>;
     };
     const t1 = body.tours.find((t) => t.tourId === 1)!;
     const t2 = body.tours.find((t) => t.tourId === 2)!;
@@ -157,6 +192,26 @@ describe('календарь /calendar', () => {
     expect(JSON.stringify(t1)).not.toMatch(new RegExp(`\\b(${VEDAR_N}|${VEDAR_N - 2})\\b`));
     expect([t2.availableSlots, t2.bookedSlots, t2.freeSlots]).toEqual([10, 2, 8]);
     expect(t2.vedarSeats).toBeNull();
+    expect(t1.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-18', '2099-07-20'] });
+    expect(t2.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-25'] });
+    expect(String(h.pool.mock.calls[1]![0])).toContain("ta.slots_origin = 'platform_capacity'");
+    expect(h.pool.mock.calls[1]![1]).toEqual([['1', '2']]);
+  });
+
+  it('день: даты Ведара для формы не прочитались — у тура с меткой хотя бы этот день', async () => {
+    const swallowed = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const row = { tour_id: '1', title: 'Тур 1', description: null, activity_type: 'boat', location_name: null,
+      base_price: '9000', price_override: null, price_unit: 'per_person', duration_hours: '8', duration_type: null,
+      max_participants: 12, min_participants: 1, group_size_unlimited: false, available_slots: VEDAR_N, booked_slots: 0,
+      free_slots: VEDAR_N, vedar_seats: true, weather_status: 'ok', operator_id: 'p1', operator_name: 'Компания',
+      operator_verified: true, operator_slug: null, operator_public: null, operator_rating: null, operator_review_count: 0, tags: [] };
+    h.pool.mockResolvedValueOnce({ rows: [row] });
+    h.pool.mockRejectedValueOnce(Object.assign(new Error('нет связи'), { code: '08006' }));
+    const res = await dayRoute(req('http://localhost/api/availability/day?date=2099-07-18'));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { tours: Array<{ bookingVedarSeats: unknown }> };
+    expect(body.tours[0]!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-18'] });
+    swallowed.mockRestore();
   });
 });
 
@@ -181,6 +236,7 @@ describe('/api/tours/[id]/availability', () => {
     // Дата оператора и дата без строки календаря — прежнее правило, без пометки.
     expect(by.get('2099-07-19')).toMatchObject({ available: true, spotsLeft: VEDAR_N });
     expect(by.get('2099-07-19')!.seatsNote).toBeUndefined();
+    expect(by.get('2099-07-20')).toMatchObject({ available: true, spotsLeft: VEDAR_N });
     expect(by.get('2099-07-20')!.seatsNote).toBeUndefined();
   });
 });
@@ -279,6 +335,42 @@ describe('гейт брони: текст отказа на дате с метк
     const full = refusal(day({ slots_origin: SLOTS_ORIGIN_PLATFORM, occupied: '8' }), 1);
     expect(full?.code).toBe('NO_SLOTS');
     expect(full?.message).toBe('Нет свободных мест на эту дату.');
+  });
+
+  it('предел группы тура подняли после метки — отказ «больше вместимости» числа Ведара не называет', () => {
+    // Метка 1543 ставилась, где места равны пределу группы. Оператор поднял
+    // предел до 10, дата осталась с меткой и 6 местами: потолок — число Ведара.
+    const over = (maxParticipants: number | null): ReserveError | null => {
+      try {
+        assertDaysOpen([day({ slots_origin: SLOTS_ORIGIN_PLATFORM, available_slots: 6, occupied: '0' })], { participants: 8, maxParticipants, durationDays: 1 });
+        return null;
+      } catch (e) {
+        if (e instanceof ReserveError) return e;
+        throw e;
+      }
+    };
+    for (const max of [10, null]) {
+      const e = over(max);
+      expect(e?.code).toBe('MAX_EXCEEDED');
+      expect(e?.message).toBe(`Недостаточно мест на эту дату. ${VEDAR_SEATS_SHORT_TEXT}`);
+      expect(e?.message).not.toMatch(/\d/);
+    }
+    // Потолок — предел группы тура (он не больше мест Ведара): это факт тура, число остаётся.
+    const tourCap = (() => {
+      try {
+        assertDaysOpen([day({ slots_origin: SLOTS_ORIGIN_PLATFORM, available_slots: 6, occupied: '0' })], { participants: 8, maxParticipants: 6, durationDays: 1 });
+        return null;
+      } catch (e) { return e instanceof ReserveError ? e : null; }
+    })();
+    expect(tourCap?.message).toBe('Превышено максимальное число участников (максимум: 6).');
+    // Без метки — прежний текст с числом.
+    const plain = (() => {
+      try {
+        assertDaysOpen([day({ slots_origin: null, available_slots: 6, occupied: '0' })], { participants: 8, maxParticipants: 10, durationDays: 1 });
+        return null;
+      } catch (e) { return e instanceof ReserveError ? e : null; }
+    })();
+    expect(plain?.message).toBe('Превышено максимальное число участников (максимум: 6).');
   });
 
   it('многодневный тур — дата названа, числа мест нет', () => {

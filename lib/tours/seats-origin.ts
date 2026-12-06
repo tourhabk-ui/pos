@@ -30,10 +30,13 @@
  * её форма заявки, календарь `/calendar` (месяц и панель дня), календарь
  * тура `/api/tours/[id]/availability`, «сейчас» `/api/public/now`, маршруты
  * на странице компании, подбор агента `/api/agent/find-tours` и его экран,
- * кнопки дат «Моей поездки» в чате, отказ брони «недостаточно мест». На дате
- * с меткой вместо числа — `VEDAR_SEATS_TAG` (`vedarSeatsWords`), в форме —
- * `VEDAR_SEATS_DATE_TEXT`. Слова оператору (кабинет, «Моя поездка» в его
- * чате, блок Кузьмича о расписании) этой частью не менялись.
+ * кнопки дат «Моей поездки» в чате, отказ брони «недостаточно мест» и
+ * «больше вместимости», когда потолок — число Ведара. На дате с меткой вместо
+ * числа — `VEDAR_SEATS_TAG` (`vedarSeatsWords`), в форме заявки —
+ * `VEDAR_SEATS_DATE_TEXT` на любой дате Ведара тура, которую можно выбрать
+ * (`vedarFormSeats` над `loadVedarOpenDates`, lib/tours/tour-slots). Слова
+ * оператору (кабинет, «Моя поездка» в его чате, блок Кузьмича о расписании)
+ * этой частью не менялись.
  *
  * Сторожа: tests/unit/seats-origin.test.tsx (слова, чтение, блок дат и
  * форма — рендером), tests/integration/tour-dates-open.pg.test.ts (метка,
@@ -154,6 +157,18 @@ export interface VedarSeatsWords {
 /** Слова о дате с меткой или null, если число мест на дате назвал оператор. */
 export function vedarSeatsWords(vedar: boolean | null | undefined): VedarSeatsWords | null {
   return vedar === true ? { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } : null;
+}
+
+/**
+ * Форма заявки на витрине (окно заявки карточки маршрута и `/calendar`): даты
+ * Ведара, которые можно выбрать, и строка о выбранной такой дате. Список
+ * дат — все такие даты тура (`loadVedarOpenDates`), а не только ближайшая:
+ * человек выбирает дату и в календаре сбоку, и в самой форме (ревью #4212).
+ * Дат нет — null.
+ */
+export function vedarFormSeats(dates: readonly string[]): { dateNote: string; dates: string[] } | null {
+  const list = [...new Set(dates.filter((d) => ISO.test(d)))].sort();
+  return list.length > 0 ? { dateNote: VEDAR_SEATS_DATE_TEXT, dates: list } : null;
 }
 
 /** Заявка на тур (create_booking_request) принята на дату с меткой — вместо «свободно N мест». */

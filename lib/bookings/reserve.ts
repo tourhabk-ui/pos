@@ -419,9 +419,18 @@ export function assertDaysOpen(
     if (capacityCap == null) continue;   // потолка нет ни в туре, ни в календаре
 
     if (opts.participants > capacityCap) {
+      // Потолок пришёл из числа мест на дате, которое назвал Ведар (метка
+      // 1543), а не из предела группы тура: числа туристу не называем
+      // (ревью #4212 — оператор поменял предел группы, метка осталась).
+      const capFromVedar = day.slots_origin === SLOTS_ORIGIN_PLATFORM
+        && slots != null
+        && (opts.maxParticipants == null || slots < opts.maxParticipants);
+      const where = opts.durationDays > 1 ? ` на ${day.date}` : ' на эту дату';
       throw new ReserveError(
         'MAX_EXCEEDED',
-        `Превышено максимальное число участников (максимум: ${capacityCap}).`,
+        capFromVedar
+          ? `Недостаточно мест${where}. ${VEDAR_SEATS_SHORT_TEXT}`
+          : `Превышено максимальное число участников (максимум: ${capacityCap}).`,
       );
     }
 

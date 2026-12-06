@@ -90,12 +90,12 @@ describe('карточка маршрута: тур с датой, котору�
     expect(screen.getAllByText(/2 мест ·/).length).toBeGreaterThan(0);
   });
 
-  it('«Отправить заявку» у такого тура — форма получает строку о ближайшей дате', () => {
+  it('«Отправить заявку» у такого тура — форма получает строку и все даты Ведара тура, а не одну ближайшую', () => {
     stubFetch(() => null);
-    render(<RouteDetailClient id="r1" initialRoute={route([offer(1, { nextVedarSeats: WORDS })])} initialRelated={[]} />);
+    const booking = { dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-18', '2027-07-25'] };
+    render(<RouteDetailClient id="r1" initialRoute={route([offer(1, { nextVedarSeats: WORDS, bookingVedarSeats: booking })])} initialRelated={[]} />);
     fireEvent.click(screen.getAllByRole('button', { name: 'Отправить заявку' })[0]!);
-    const last = modal.props.at(-1)!;
-    expect(last.vedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-18'] });
+    expect(modal.props.at(-1)!.vedarSeats).toEqual(booking);
   });
 
   it('у тура оператора форма строки о дате не получает', () => {
@@ -135,8 +135,10 @@ describe('календарь /calendar: тур дня с датой, котор�
     expect(first.textContent).not.toMatch(/\d+ мест|Мало мест|Есть места|Много мест/);
     expect(within(second).getByText('6 мест')).toBeTruthy();
     expect(within(second).getByText('Много мест')).toBeTruthy();
-    expect(screen.getByText('2 тура')).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/2 тура · \d+ мест/);
+    // Шапка дня — «2 тура · от 9 000 ₽»: без суммы мест и без висячего «мест» (ревью #4212).
+    const header = screen.getByText((_, el) => el?.tagName === 'DIV' && el.children.length === 0 && /^2 тура\s*·/.test(el.textContent ?? ''));
+    expect(header.textContent).toMatch(/^2 тура · от /);
+    expect(header.textContent).not.toMatch(/мест/);
   });
 
   it('пришли и число, и пометка — карточка числа не показывает: слова сервера главнее', async () => {
@@ -160,14 +162,15 @@ describe('календарь /calendar: тур дня с датой, котор�
 
   it('заявка на такой тур — потолок формы — предел группы тура, строка о дате есть', async () => {
     stubFetch((url) => url.startsWith('/api/availability/day')
-      ? { success: true, tours: [tour(1, { freeSlots: null, availableSlots: null, bookedSlots: null, vedarSeats: WORDS })] }
+      ? { success: true, tours: [tour(1, { freeSlots: null, availableSlots: null, bookedSlots: null, vedarSeats: WORDS, bookingVedarSeats: { dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2026-11-17', '2026-11-20'] } })] }
       : MONTH(null));
     render(<CalendarClient />);
     const card = (await screen.findByText('Тур 1')).closest('.ds-card') as HTMLElement;
     fireEvent.click(within(card).getByRole('button', { name: /Заявка на/ }));
     const last = modal.props.at(-1)!;
     expect(last.maxGroupSize).toBe(12);
-    expect(last.vedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2026-11-17'] });
+    // В форме дату можно сменить: строка нужна на любой дате Ведара тура.
+    expect(last.vedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2026-11-17', '2026-11-20'] });
   });
 
   it('заявка на тур оператора — потолок прежний (места на дату), строки о дате нет', async () => {
@@ -221,13 +224,13 @@ describe('окно заявки (карточка маршрута, календ
   )).default;
   const base = {
     open: true, onClose: () => undefined, tourId: 7, tourName: 'Бухты', operatorName: 'Компания',
-    priceBase: 9000, priceUnit: 'per_person', maxGroupSize: 6, nextDeparture: '2027-07-18',
+    priceBase: 9000, priceUnit: 'per_person', maxGroupSize: 6, nextDeparture: '2099-07-18',
   };
 
   it('выбрана дата Ведара — форма говорит строку о дате', async () => {
     stubFetch(() => null);
     const Modal = await realModal();
-    render(<Modal {...base} vedarSeats={{ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-18'] }} />);
+    render(<Modal {...base} vedarSeats={{ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-18'] }} />);
     expect(document.querySelector('[data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
   });
 
@@ -237,7 +240,9 @@ describe('окно заявки (карточка маршрута, календ
     render(<Modal {...base} vedarSeats={null} />);
     expect(document.querySelector('[data-vedar-seats-date]')).toBeNull();
     cleanup();
-    render(<Modal {...base} vedarSeats={{ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-20'] }} />);
+    render(<Modal {...base} vedarSeats={{ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-20'] }} />);
     expect(document.querySelector('[data-vedar-seats-date]')).toBeNull();
+    // Строки нет, потому что выбрана другая дата, а не потому что дата не выбрана.
+    expect((document.querySelector('[data-testid="booking-date-value"]') as HTMLInputElement | null)?.value).toBe('2099-07-18');
   });
 });

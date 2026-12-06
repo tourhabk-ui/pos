@@ -15,7 +15,8 @@ import { badQueryParam, calendarDay, queryInput, queryText } from '@/lib/api/pub
 import { activitySpellings, knownActivityLabel } from '@/lib/tours/labels';
 import { publicRating } from '@/lib/reviews/public-rating';
 import { offerOrderDay, orderOffersBy } from '@/lib/tours/offer-order';
-import { vedarSeatsWords } from '@/lib/tours/seats-origin';
+import { vedarFormSeats, vedarSeatsWords } from '@/lib/tours/seats-origin';
+import { loadVedarOpenDates } from '@/lib/tours/tour-slots';
 
 export const dynamic = 'force-dynamic';
 
@@ -143,6 +144,15 @@ export async function GET(request: NextRequest) {
       params
     );
 
+    // Форма заявки: в ней дату можно сменить, и строка о дате Ведара нужна
+    // на любой такой дате тура, а не только на дне панели (ревью #4212).
+    // Даты не прочитались — хотя бы этот день, если он с меткой.
+    const vedarDates = await loadVedarOpenDates(rows.map(r => r.tour_id));
+    const formSeatsOf = (r: TourRow) => vedarFormSeats([
+      ...(vedarDates.state === 'ok' ? vedarDates.byId.get(String(r.tour_id)) ?? [] : []),
+      ...(r.vedar_seats === true ? [date] : []),
+    ]);
+
     // Дату открыл Ведар, а не оператор (метка 1543): чисел мест в ответе нет,
     // ни одного из трёх — по любым двум считается третье. Вместо них слова
     // сервера (lib/tours/seats-origin): пометка у тура и строка для формы.
@@ -164,6 +174,7 @@ export async function GET(request: NextRequest) {
       bookedSlots:     r.vedar_seats === true ? null : r.booked_slots,
       freeSlots:       r.vedar_seats === true ? null : r.free_slots,
       vedarSeats:      vedarSeatsWords(r.vedar_seats),
+      bookingVedarSeats: formSeatsOf(r),
       weatherStatus:   r.weather_status,
       operator: {
         id:       r.operator_id,

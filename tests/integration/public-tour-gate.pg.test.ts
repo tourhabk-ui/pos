@@ -816,6 +816,31 @@ withPg('витрина туров: снятый тур не в плане и н�
       const near = await loadFreeDatesNear(Number(tour), 1, d4, [], 5);
       expect(near.state === 'ok' ? near.dates.map((d) => [d.date, d.vedar]) : null).toEqual([[d2, true], [d4, false]]);
 
+      // Даты Ведара для формы заявки (карточка маршрута, панель дня): только дата с меткой.
+      const { loadVedarOpenDates } = await import('@/lib/tours/tour-slots');
+      const vd = await loadVedarOpenDates([tour, '999999999']);
+      expect(vd.state).toBe('ok');
+      if (vd.state === 'ok') {
+        expect(vd.byId.get(tour)).toEqual([d2]);
+        expect(vd.byId.get('999999999')).toEqual([]);
+      }
+      // Дата Ведара без мест (всё держат) выбрать нельзя — в списке её нет; места освободились — есть.
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+         VALUES ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 6, 2, FALSE, 'platform_capacity')`, [tour],
+      );
+      const d6 = await day(6);
+      await pool.query(
+        `INSERT INTO tour_seat_holds (operator_id, tour_id, hold_date, seats, subject_kind, subject_id, via)
+         VALUES ($3::uuid, $1::bigint, $2::date, 2, 'manual', 'pg-vedar-store-full', 'site')`, [tour, d6, other],
+      );
+      const full = await loadVedarOpenDates([tour]);
+      expect(full.state === 'ok' ? full.byId.get(tour) : null).toEqual([d2]);
+      await pool.query(`DELETE FROM tour_seat_holds WHERE tour_id = $1::bigint`, [tour]);
+      const freed = await loadVedarOpenDates([tour]);
+      expect(freed.state === 'ok' ? freed.byId.get(tour) : null).toEqual([d2, d6]);
+      await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint AND date = $2::date`, [tour, d6]);
+
       // Календарь /calendar: месяц и день.
       const month = await import('@/app/api/availability/route');
       const monthDay = async (d: string) => {
@@ -835,6 +860,9 @@ withPg('витрина туров: снятый тур не в плане и н�
       };
       expect(await dayTour(d2)).toMatchObject({ availableSlots: null, bookedSlots: null, freeSlots: null, maxParticipants: 6, vedarSeats: { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } });
       expect(await dayTour(d4)).toMatchObject({ availableSlots: 5, freeSlots: 5, vedarSeats: null });
+      // Форма заявки: в ней дату можно сменить, и дата Ведара тура приходит и в день оператора.
+      expect((await dayTour(d2))!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: [d2] });
+      expect((await dayTour(d4))!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: [d2] });
 
       // /api/tours/[id]/availability: на дате с меткой «max - занято» равно числу Ведара — его нет.
       const avail = await import('@/app/api/tours/[id]/availability/route');
@@ -865,6 +893,11 @@ withPg('витрина туров: снятый тур не в плане и н�
         try { assertDaysOpen([d!], { participants: n, maxParticipants: 6, durationDays: 1 }); return null; } catch (e) { return e instanceof ReserveError ? e.message : String(e); }
       };
       expect(refusal(gd2, 7)).toMatch(/^Превышено максимальное число участников/);
+      // Оператор поднял предел группы до 10, дата осталась с меткой и 6 местами:
+      // потолок — число Ведара, и отказ его не называет.
+      let raised = '';
+      try { assertDaysOpen([gd2!], { participants: 8, maxParticipants: 10, durationDays: 1 }); } catch (e) { raised = e instanceof ReserveError ? `${e.code}: ${e.message}` : String(e); }
+      expect(raised).toBe(`MAX_EXCEEDED: Недостаточно мест на эту дату. ${VEDAR_SEATS_SHORT_TEXT}`);
       await pool.query(
         `INSERT INTO tour_seat_holds (operator_id, tour_id, hold_date, seats, subject_kind, subject_id, via)
          VALUES ($3::uuid, $1::bigint, $2::date, 3, 'manual', 'pg-vedar-store', 'site')`, [tour, d2, other],

@@ -45,6 +45,8 @@ interface Tour {
   /** Предел группы тура — потолок формы, когда числа мест на дате нет. */
   maxParticipants?: number | null;
   vedarSeats?: { tag: string; dateNote: string } | null;
+  /** Даты Ведара тура, которые можно выбрать, и строка о такой дате — для формы заявки. */
+  bookingVedarSeats?: { dateNote: string; dates: string[] } | null;
   /** Группа тура не ограничена (1342); нет поля — FALSE. */
   groupSizeUnlimited?: boolean;
   weatherStatus: string;
@@ -664,9 +666,7 @@ export default function CalendarClient() {
           maxGroupSize={bookingTour.availableSlots ?? bookingTour.maxParticipants ?? null}
           groupSizeUnlimited={bookingTour.groupSizeUnlimited === true}
           nextDeparture={selectedDate}
-          vedarSeats={bookingTour.vedarSeats && selectedDate
-            ? { dateNote: bookingTour.vedarSeats.dateNote, dates: [selectedDate] }
-            : null}
+          vedarSeats={bookingTour.bookingVedarSeats ?? null}
         />
       )}
     </>
