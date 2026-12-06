@@ -1357,6 +1357,10 @@ export interface OperatorProfileRow {
   gallery: unknown[] | null;
   /** Адрес снимка → автор (1186): подпись «Фото: …» под снимком первого экрана. */
   gallery_credits?: unknown;
+  /** partners.experience_years — стаж гида из кабинета (lib/guides/profile-write). */
+  experience_years?: number | null;
+  /** Живые отзывы о турах компании, COUNT текстом (страница /operators/[slug]). */
+  tour_review_count?: string | null;
   services: unknown[] | null;
   features: unknown[] | null;
   faq: unknown[] | null;

@@ -132,6 +132,24 @@ withPg('«Куда водит»: места туров компании по з�
     expect(Date.now() - Date.parse(String(r.checkedAt))).toBeLessThan(10 * 60 * 1000);
   });
 
+  // Часть 4: «отзывов о турах нет» — по живым отзывам, а не по счёту partners.review_count.
+  it('живые отзывы о турах компании: видимый считается, скрытый модерацией и чужой — нет', async () => {
+    const { operatorTourReviewCountSql } = await import('@/lib/operators/landing-places');
+    const count = async (id: string) => (await pool.query<{ n: string }>(
+      `SELECT ${operatorTourReviewCountSql('partners')} AS n FROM partners WHERE id = $1`, [id],
+    )).rows[0].n;
+    expect(await count(OPERATOR)).toBe('0');
+    const { rows: [t] } = await pool.query<{ id: string }>(`SELECT id::text FROM operator_tours WHERE operator_id = $1 AND deleted_at IS NULL LIMIT 1`, [OPERATOR]);
+    const { rows: [o] } = await pool.query<{ id: string }>(`SELECT id::text FROM operator_tours WHERE operator_id = $1 LIMIT 1`, [OTHER]);
+    await pool.query(
+      `INSERT INTO operator_tour_reviews (tour_id, author_name, rating, comment, is_hidden) VALUES
+         ($1, 'Т', 5, 'видимый', FALSE), ($1, 'Т', 1, 'скрытый', TRUE), ($2, 'Т', 5, 'чужой', FALSE)`,
+      [t.id, o.id],
+    );
+    expect(await count(OPERATOR)).toBe('1');
+    expect(() => operatorTourReviewCountSql('p; DROP')).toThrow();
+  });
+
   it('у компании без туров мест нет и строк нет', async () => {
     const { loadLandingPlaces } = await import('@/lib/operators/landing-places');
     const r = await loadLandingPlaces('c3100000-0000-4000-8000-0000000000ff');

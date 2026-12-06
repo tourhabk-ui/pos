@@ -21,12 +21,23 @@
 import { dropPeopleCount, mentionsNumber, statesPeopleCount } from '@/lib/operators/people-count';
 import type { FaqItem, FeatureItem, ServiceItem } from '@/lib/operators/profile-parse';
 
-/** Заголовок или вопрос — о людях и группе (не о детях и возрасте: «С 7 лет» — не размер группы). */
-const PEOPLE_TOPIC = /(?<![а-яё])(?:групп|человек|чел\.|люд[еиья]|участник|турист|гост[ьяеи]|состав)/i;
+/**
+ * Заголовок или вопрос — о людях, группе, местах и вместимости (не о детях и
+ * возрасте: «С 7 лет» — не размер группы; не о составе тура). «Мест» — только
+ * эта форма: «место сбора» — не размер группы. «Компанией», «компанию» — о
+ * людях; «о компании» — о фирме.
+ */
+const PEOPLE_TOPIC = /(?<![а-яё])(?:групп|человек|чел\.|люд[еиья]|участник|турист|гост[ьяеи]|мест(?![а-яё])|вместимост|наполняемост|компани(?:ей|ю)(?![а-яё]))/i;
+
+/** Единица цены — не размер группы: «за человека», «на одного туриста», «с гостя». */
+const PRICE_UNIT = /(?<![а-яё])(?:за|на|с|со)\s+(?:одного\s+|каждого\s+|1\s+)?(?:человек[а]?|чел\.?|туриста|участника|гостя|взрослого|реб[её]нка|персону)(?![а-яё])/gi;
 
 /** Пара «заголовок — текст» называет размер группы, хотя по отдельности не называет. */
 function pairStatesPeopleCount(head: string, body: string | undefined): boolean {
-  return statesPeopleCount(head) || ASKS_GROUP_SIZE.test(head) || (PEOPLE_TOPIC.test(head) && mentionsNumber(body ?? ''));
+  // Цена «за человека» темой о людях не делает (свежий взгляд #4194:
+  // «Сколько стоит тур на человека? — 15 000 ₽.» пряталось целиком).
+  const topic = head.replace(PRICE_UNIT, ' ');
+  return statesPeopleCount(head) || ASKS_GROUP_SIZE.test(topic) || (PEOPLE_TOPIC.test(topic) && mentionsNumber(body ?? ''));
 }
 
 function dropped(text: string | undefined): string | undefined {

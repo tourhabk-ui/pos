@@ -84,6 +84,22 @@ describe('тексты оператора без размера группы —
     expect(landingServices([{ title: 'Размер компании туристов', desc: 'До 8' }])).toEqual([]);
     expect(landingFeatures([{ title: 'Опыт', desc: 'Водим с 2010 года.' }])).toHaveLength(1);
   });
+
+  // Свежий взгляд #4194: цена «за человека» — единица цены, а «мест», «вместимость»,
+  // «наполняемость», «компанией» — о людях.
+  it('цена «за человека» остаётся; места, вместимость, наполняемость и «большой компанией» с числом — уходят', () => {
+    const kept: Array<[string, string]> = [
+      ['Сколько стоит тур на человека?', '15 000 ₽.'], ['Какая цена за человека?', '13 000 ₽.'],
+      ['Каков состав тура?', 'Трансфер, 2 обеда.'], ['Рассказать о компании?', 'Работаем с 2009 года.'],
+    ];
+    for (const [q, a] of kept) expect(landingFaq([{ q, a }]), q).toHaveLength(1);
+    expect(landingServices([{ title: 'Сплав, цена за человека', desc: '13 000 ₽' }])).toHaveLength(1);
+    const gone: Array<[string, string]> = [
+      ['Сколько мест в машине?', 'Четыре.'], ['Какая вместимость лодки?', 'До 10.'], ['Какая наполняемость?', '6–8.'],
+      ['Можно ли большой компанией?', 'Да, до 15.'], ['Сколько мест?', '8.'],
+    ];
+    for (const [q, a] of gone) expect(landingFaq([{ q, a }]), q).toEqual([]);
+  });
 });
 
 const PROFILE = {
@@ -95,10 +111,12 @@ const PROFILE = {
   features: [{ title: 'Опыт', desc: 'Водим с 2010 года. Группы до 8 человек.' }, { title: 'Малые группы до 8 человек' }],
   faq: [{ q: 'Сколько человек в группе?', a: 'До 10.' }, { q: 'Что взять?', a: 'Ботинки.' }],
   season_info: null, reviews_data: null, contacts: null, location: null,
-  legal_info: null, contact: null, rating: '0', review_count: '0', is_verified: true,
-  registry_status: null, registry_number: null, registry_checked_at: null, created_at: '2026-10-01',
+  legal_info: null, contact: null, rating: '0', review_count: '0', tour_review_count: '0', experience_years: null,
+  is_verified: true, registry_status: null, registry_number: null, registry_checked_at: null, created_at: '2026-10-01',
   materials_consent: null,
 };
+/** Гид, о котором на странице ничего нет: ни описания, ни особенностей, ни стажа. */
+const BARE = { ...PROFILE, description: null, features: [], services: [], faq: [] };
 
 async function renderPage(profile: Record<string, unknown> = PROFILE) {
   dbQuery.mockImplementation((sql: string) => Promise.resolve({ rows: /FROM operator_tours/.test(String(sql)) ? [] : [profile] }));
@@ -108,6 +126,7 @@ async function renderPage(profile: Record<string, unknown> = PROFILE) {
 }
 
 const section = (name: RegExp | string) => screen.getByRole('heading', { level: 2, name }).closest('section') as HTMLElement;
+const stubTitles = (el: HTMLElement) => within(el).getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
 
 describe('страница компании рендером', { timeout: 30_000 }, () => {
   beforeEach(() => {
@@ -115,39 +134,70 @@ describe('страница компании рендером', { timeout: 30_000
     dbQuery.mockReset();
   });
 
-  it('гид без отзывов: заглушки «Заполнит гид» без выдуманного текста; отзывов нет — фактом из данных', async () => {
-    await renderPage();
+  it('гид, о котором ничего нет: три заглушки «Заполнит гид» без выдуманного текста; отзывов нет — из живых данных', async () => {
+    await renderPage(BARE);
     const stubs = section('Что дополнит гид');
-    expect(stubs.textContent).toContain('Этих данных на Ведаре пока нет. Мы их не придумываем — страницу дополнит сам гид.');
+    expect(stubs.textContent).toContain('Этого на странице пока нет. Ведар не пишет за гида — дополнит он сам.');
     expect(within(stubs).getAllByText('Заполнит гид')).toHaveLength(3);
-    expect(within(stubs).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Биография и стаж', 'Отзывы туристов', 'Фото гида']);
-    expect(stubs.textContent).toContain('Отзывов на Ведаре пока нет.');
+    expect(stubTitles(stubs)).toEqual(['Биография и стаж', 'Отзывы туристов', 'Фото гида']);
+    expect(stubs.textContent).toContain('Отзывов о турах на Ведаре пока нет.');
     // Ни снимка, ни чисел, ни слов о стаже за гида.
     expect(stubs.querySelector('img')).toBeNull();
     expect(stubs.textContent).not.toMatch(/\d/);
   });
 
-  it('отзывы есть — заглушки отзывов нет; компания — «оператор», история и команда', async () => {
-    await renderPage({ ...PROFILE, review_count: '3', rating: '4.7', category: 'operator' });
-    expect(screen.queryByRole('heading', { level: 2, name: 'Что дополнит гид' })).toBeNull();
-    const stubs = section('Что дополнит оператор');
-    expect(within(stubs).getAllByText('Заполнит оператор')).toHaveLength(2);
-    expect(within(stubs).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['История и опыт компании', 'Фото команды']);
-    expect(stubs.textContent).not.toMatch(/Отзыв/);
+  // Свежий взгляд #4194: заглушка «данных нет» стояла под «Водим с 2010 года».
+  it('рассказ о себе на странице есть — заглушки биографии нет', async () => {
+    await renderPage();
+    expect(stubTitles(section('Что дополнит гид'))).toEqual(['Отзывы туристов', 'Фото гида']);
   });
 
-  it('услуги, особенности и вопросы — со словами «Со слов гида» и без размера группы', async () => {
+  it('стаж записан — он стоит в «О гиде» по сведениям гида, заглушки биографии нет', async () => {
+    await renderPage({ ...BARE, experience_years: 12 });
+    expect(section('О гиде').textContent).toContain('Стаж — 12 лет, по сведениям гида.');
+    expect(stubTitles(section('Что дополнит гид'))).toEqual(['Отзывы туристов', 'Фото гида']);
+  });
+
+  // Свежий взгляд #4194: partners.review_count с 1101 никто не пересчитывает.
+  it('«отзывов нет» — только когда ноль и в счёте компании, и в живых отзывах о турах; не знаем — молчим', async () => {
+    await renderPage({ ...BARE, tour_review_count: '2' });
+    expect(stubTitles(section('Что дополнит гид'))).not.toContain('Отзывы туристов');
+    cleanup();
+    await renderPage({ ...BARE, tour_review_count: undefined });
+    expect(stubTitles(section('Что дополнит гид'))).not.toContain('Отзывы туристов');
+    cleanup();
+    await renderPage({ ...BARE, review_count: '3' });
+    expect(stubTitles(section('Что дополнит гид'))).not.toContain('Отзывы туристов');
+  });
+
+  it('компания: «оператор», история и отзывы, без фото команды; рассказ и отзывы есть — блока нет', async () => {
+    await renderPage({ ...BARE, category: 'operator' });
+    const stubs = section('Что дополнит оператор');
+    expect(within(stubs).getAllByText('Заполнит оператор')).toHaveLength(2);
+    expect(stubTitles(stubs)).toEqual(['История и опыт компании', 'Отзывы туристов']);
+    expect(stubs.textContent).toContain('Ведар не пишет за компанию — дополнит она сама.');
+    cleanup();
+    await renderPage({ ...PROFILE, review_count: '3', rating: '4.7', category: 'operator' });
+    expect(screen.queryByRole('heading', { level: 2, name: /Что дополнит/ })).toBeNull();
+  });
+
+  it('услуги, особенности и вопросы — «по сведениям гида», заголовки на ds-h2, без размера группы', async () => {
     await renderPage();
     const services = section('Услуги');
-    expect(services.textContent).toContain('Со слов гида.');
+    expect(services.textContent).toContain('По сведениям гида. Ведар их не проверял.');
     expect(services.textContent).toContain('Заберём с адреса.');
     const features = section('Особенности');
-    expect(features.textContent).toContain('Со слов гида.');
+    expect(features.textContent).toContain('По сведениям гида. Ведар их не проверял.');
     expect(features.textContent).toContain('Водим с 2010 года.');
     const faq = section('Частые вопросы');
-    expect(faq.textContent).toContain('Ответы гида.');
+    expect(faq.textContent).toContain('Ответы по сведениям гида. Ведар их не проверял.');
     expect(faq.textContent).toContain('Что взять?');
     expect(faq.textContent).not.toContain('Сколько человек');
+    for (const name of ['Услуги', 'Особенности', 'Частые вопросы']) {
+      const h = screen.getByRole('heading', { level: 2, name });
+      expect(h.className).toContain('ds-h2');
+      expect(h.className).not.toMatch(/font-bold|font-black/);
+    }
     // Ни в одном блоке страницы — числа людей из текстов оператора.
     expect(document.body.textContent).not.toMatch(/четыре человека|до 8 человек|Малые группы|До 10\./i);
   });

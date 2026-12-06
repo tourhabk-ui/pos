@@ -11,6 +11,7 @@ import { ACTIVE_CONSENT_JSON_SQL, parseActiveConsent } from '@/lib/partners/mate
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { priceUnitLabel } from '@/lib/tours/labels';
 import { cardDuration } from '@/lib/tours/card-facts';
+import { plural } from '@/lib/home/data-freshness';
 import {
   extractServices, extractFeatures, extractContacts, extractFaq,
   extractGallery, extractLegalInfo,
@@ -36,7 +37,7 @@ import { landingServices, landingFeatures, landingFaq } from '@/lib/operators/la
 import { LandingGuideStubs } from '@/components/operators/LandingGuideStubs';
 import { landingTourGroups } from '@/lib/operators/landing-tours';
 import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
-import { loadLandingPlaces } from '@/lib/operators/landing-places';
+import { loadLandingPlaces, operatorTourReviewCountSql } from '@/lib/operators/landing-places';
 import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 
@@ -50,6 +51,12 @@ function parseScore(value: string | null | undefined): number {
   if (!value) return 0;
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Целое число не меньше нуля из строки или числа базы; иначе null («не знаем»). */
+function countOrNull(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 function parseCount(value: string | null | undefined): number {
@@ -83,7 +90,10 @@ async function getOperatorProfile(slug: string): Promise<OperatorProfileRow | nu
     `SELECT id, slug, name, category, description, short_description,
             hero_image, logo_image, gallery, gallery_credits, services, features, faq, season_info,
             reviews_data, contacts, location, legal_info, contact,
-            rating::text, review_count::text, is_verified,
+            rating::text, review_count::text, is_verified, experience_years,
+            -- Живые отзывы о турах компании (часть 4 шаблона): счёт partners.review_count
+            -- с миграции 1101 никто не пересчитывает, и «отзывов нет» по нему было бы неправдой.
+            ${operatorTourReviewCountSql('partners')} AS tour_review_count,
             registry_status, registry_number,
             to_char(registry_checked_at AT TIME ZONE 'Asia/Kamchatka', 'DD.MM.YYYY') AS registry_checked_at,
             created_at::text,
@@ -266,6 +276,9 @@ export default async function OperatorProfilePage(
   const legalInfo = extractLegalInfo(profile.legal_info);
   const rating     = parseScore(profile.rating);
   const reviewCount = parseCount(profile.review_count);
+  // Не прочиталось — null: «отзывов нет» тогда не утверждается.
+  const tourReviewCount = countOrNull(profile.tour_review_count);
+  const experienceYears = profile.category === 'guide' ? countOrNull(profile.experience_years) : null;
   // Все снимки: сетка показывает шесть, просмотрщик листает все (OperatorGallery).
   const gallery   = extractGallery(profile.gallery);
   const faq       = landingFaq(extractFaq(profile.faq));
@@ -400,10 +413,16 @@ export default async function OperatorProfilePage(
           </section>
 
           {/* Длинное описание — под первым экраном, не в герое. */}
-          {aboutText && (
+          {(aboutText || experienceYears !== null) && (
             <section className="ds-card p-5">
               <h2 className="ds-h2 mb-3">{who.aboutTitle}</h2>
-              <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">{aboutText}</p>
+              {aboutText && <p className="text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">{aboutText}</p>}
+              {/* Стаж гид пишет в кабинете или в мессенджере (lib/guides/profile-write). */}
+              {experienceYears !== null && (
+                <p className="text-sm text-[var(--text-secondary)] mt-2">
+                  Стаж — {experienceYears} {plural(experienceYears, 'год', 'года', 'лет')}, по сведениям {who.gen}.
+                </p>
+              )}
             </section>
           )}
 
@@ -448,8 +467,8 @@ export default async function OperatorProfilePage(
           {/* Services */}
           {services.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-1">Услуги</h2>
-              <p className="text-xs text-[var(--text-muted)] mb-4">Со слов {who.gen}.</p>
+              <h2 className="ds-h2 mb-1">Услуги</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">По сведениям {who.gen}. Ведар их не проверял.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {services.map((s, i) => (
                   <div key={i} className="bg-[var(--bg-hover)] rounded-lg p-4 space-y-2">
@@ -484,8 +503,8 @@ export default async function OperatorProfilePage(
           {/* Features */}
           {features.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-1">Особенности</h2>
-              <p className="text-xs text-[var(--text-muted)] mb-4">Со слов {who.gen}.</p>
+              <h2 className="ds-h2 mb-1">Особенности</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">По сведениям {who.gen}. Ведар их не проверял.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {features.map((f, i) => {
                   const Icon = (f.icon && ICON_MAP[f.icon]) ? ICON_MAP[f.icon] : Shield;
@@ -508,8 +527,8 @@ export default async function OperatorProfilePage(
           {/* FAQ */}
           {faq.length > 0 && (
             <section className="ds-card p-5">
-              <h2 className="font-playfair text-2xl font-bold mb-1">Частые вопросы</h2>
-              <p className="text-xs text-[var(--text-muted)] mb-4">Ответы {who.gen}.</p>
+              <h2 className="ds-h2 mb-1">Частые вопросы</h2>
+              <p className="text-xs text-[var(--text-muted)] mb-4">Ответы по сведениям {who.gen}. Ведар их не проверял.</p>
               <div className="space-y-4">
                 {faq.map((item, i) => (
                   <div key={i} className="border-b border-[var(--border)] pb-4 last:border-0 last:pb-0">
@@ -522,7 +541,12 @@ export default async function OperatorProfilePage(
           )}
 
           {/* Что дополнит гид — пустые заглушки, без выдуманного текста (часть 4 шаблона). */}
-          <LandingGuideStubs who={who.nom} isGuide={profile.category === 'guide'} reviewCount={reviewCount} />
+          <LandingGuideStubs
+            who={who.nom}
+            isGuide={profile.category === 'guide'}
+            hasBio={Boolean(aboutText) || features.length > 0 || experienceYears !== null}
+            noReviews={reviewCount === 0 && tourReviewCount === 0}
+          />
 
           {/* Lead form — заявка уходит в ящик этого оператора (владелец 13.10: «форму можно») */}
           <section id="lead-form" className="ds-card p-5 scroll-mt-24">

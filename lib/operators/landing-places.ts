@@ -78,6 +78,18 @@ export const LANDING_TOURS_WITHOUT_PLACE_SQL = `
    WHERE NOT EXISTS (SELECT 1 FROM live WHERE live.tour_id = t.id)
    ORDER BY t.pos`;
 
+/**
+ * Живые отзывы о турах компании — подзапрос к её строке partners (часть 4
+ * шаблона). Счёт partners.review_count с миграции 1101 никто не пересчитывает,
+ * и «отзывов нет» по нему было бы неправдой; скрытый модерацией отзыв не в счёт,
+ * как на карточке тура. `partnerRef` — таблица или алиас partners в запросе.
+ */
+export function operatorTourReviewCountSql(partnerRef: string): string {
+  if (!/^[a-z_][a-z0-9_]*$/i.test(partnerRef)) throw new Error('operatorTourReviewCountSql: недопустимое имя');
+  return `(SELECT COUNT(*) FROM operator_tour_reviews r JOIN operator_tours ot ON ot.id = r.tour_id
+            WHERE ot.operator_id = ${partnerRef}.id AND r.is_hidden = FALSE)::text`;
+}
+
 export interface LandingPlaceRow {
   place_id: string;
   place_name: string;
