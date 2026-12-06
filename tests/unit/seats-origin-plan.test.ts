@@ -666,9 +666,12 @@ describe('план, записанный до метки: число снима�
     expect(r.days[0].availability).toBe('unread');
     // Держится — день как был.
     expect(r.days[1]).toEqual(days[1]);
-    // Потолок тура — слово о туре: остаётся и при снятой метке.
+    // Потолок тура — слово о туре: остаётся и при снятой метке, и агент его видит.
     expect(r.days[2].vedarSeats).toBeUndefined();
     expect(r.days[2].capacityWarning).toBe(ceiling);
+    const ceilingLine = tourAvailabilityLine(r.days[2] as unknown as DayPlan, '2027-07-13', true) ?? '';
+    expect(ceilingLine).toContain('не прочиталась');
+    expect(ceilingLine).toContain(ceiling);
     const day = r.days[0] as unknown as DayPlan;
     expect(tourAvailabilityLine(day, '2027-07-11', true) ?? '').not.toContain(VEDAR_SEATS_TAG);
     const lines = planLeadLines(planForLead([day], { ...PROFILE }, undefined)).join('\n');
