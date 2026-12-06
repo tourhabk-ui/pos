@@ -106,6 +106,7 @@ import { tourDurationDays, tourEndDate, type TourDurationSource } from '@/lib/bo
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
 import { requestWindow, dateInWindow, outOfSeasonText, type WindowInput } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
+import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_SHORT_TEXT } from '@/lib/tours/seats-origin';
 import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 
 /** Причины отказа. Текст решает вызывающий: у чата и формы он разный. */
@@ -269,6 +270,12 @@ export interface TourDay {
   is_cancelled: boolean | null;
   /** `platform` — дату закрыл Ведар по оценке (миграция 1435); иначе null. */
   closed_by?: string | null;
+  /**
+   * `platform_capacity` — число мест на дате назвал Ведар, а не оператор
+   * (миграция 1543); иначе null. Решение гейта от метки не зависит, меняются
+   * только слова отказа: числа «Доступно: N» на такой дате нет.
+   */
+  slots_origin?: string | null;
 }
 
 /**
@@ -330,7 +337,8 @@ export async function readTourDays(
             (COALESCE(occ.occupied, 0) + COALESCE(hold.held, 0)) AS occupied,
             ta.available_slots,
             ta.is_cancelled,
-            ta.closed_by
+            ta.closed_by,
+            ta.slots_origin
        FROM generate_series($2::date, $3::date, '1 day') AS d(day)
        LEFT JOIN tour_availability ta
               ON ta.operator_tour_id = $1 AND ta.date = d.day::date
@@ -411,9 +419,18 @@ export function assertDaysOpen(
     if (capacityCap == null) continue;   // потолка нет ни в туре, ни в календаре
 
     if (opts.participants > capacityCap) {
+      // Потолок пришёл из числа мест на дате, которое назвал Ведар (метка
+      // 1543), а не из предела группы тура: числа туристу не называем
+      // (ревью #4212 — оператор поменял предел группы, метка осталась).
+      const capFromVedar = day.slots_origin === SLOTS_ORIGIN_PLATFORM
+        && slots != null
+        && (opts.maxParticipants == null || slots < opts.maxParticipants);
+      const where = opts.durationDays > 1 ? ` на ${day.date}` : ' на эту дату';
       throw new ReserveError(
         'MAX_EXCEEDED',
-        `Превышено максимальное число участников (максимум: ${capacityCap}).`,
+        capFromVedar
+          ? `Недостаточно мест${where}. ${VEDAR_SEATS_SHORT_TEXT}`
+          : `Превышено максимальное число участников (максимум: ${capacityCap}).`,
       );
     }
 
@@ -421,11 +438,16 @@ export function assertDaysOpen(
     if (alreadyBooked + opts.participants > capacityCap) {
       const remaining = capacityCap - alreadyBooked;
       const where = opts.durationDays > 1 ? ` на ${day.date}` : ' на эту дату';
+      // Дату открыл Ведар (метка 1543): число мест на ней оператор не
+      // подтверждал, и называть его туристу нельзя — отказ словами без числа
+      // (lib/tours/seats-origin, пункт 0.8 плана броней).
       throw new ReserveError(
         'NO_SLOTS',
         remaining <= 0
           ? `Нет свободных мест${where}.`
-          : `Недостаточно мест${where}. Доступно: ${remaining}, запрашивается: ${opts.participants}.`,
+          : day.slots_origin === SLOTS_ORIGIN_PLATFORM
+            ? `Недостаточно мест${where}. ${VEDAR_SEATS_SHORT_TEXT}`
+            : `Недостаточно мест${where}. Доступно: ${remaining}, запрашивается: ${opts.participants}.`,
       );
     }
   }

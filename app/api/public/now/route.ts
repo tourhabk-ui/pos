@@ -13,6 +13,7 @@ import { wmoDescriptionRu } from '@/lib/weather/wmo-hazard';
 import { fetchForecastDays, forecastCurrent } from '@/lib/planner/intelligence';
 import { DEFAULT_WEATHER_PLACE } from '@/lib/kuzmich/weather-tool';
 import { WEATHER_PAGE_DAYS } from '@/lib/weather/weather-page';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,11 +73,14 @@ export async function GET() {
   // занятости никогда не заполнялся. Тур — с витрины (#2642): без
   // is_published публичная плашка звала на выезд черновика. В одну дату —
   // меньший id: без дожима тур выбирался порядком строк, то есть случайно.
-  let nextDeparture: { date: string; tourName: string; operatorName: string; slots: number } | null = null;
+  // Дату открыл Ведар, а не оператор (метка 1543): `slots` — null, вместо
+  // числа `seatsNote` (lib/tours/seats-origin, пункт 0.8 плана броней).
+  let nextDeparture: { date: string; tourName: string; operatorName: string; slots: number | null; seatsNote?: string } | null = null;
   try {
     const dRes = await pool.query(
       `SELECT ta.date AS departure_date, t.title AS tour_name, p.name AS operator_name,
-              GREATEST(0, LEAST(ta.available_slots, COALESCE(t.max_participants, ta.available_slots)) - occ.taken) AS available_slots
+              GREATEST(0, LEAST(ta.available_slots, COALESCE(t.max_participants, ta.available_slots)) - occ.taken) AS available_slots,
+              (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
        FROM tour_availability ta
        JOIN operator_tours t ON t.id = ta.operator_tour_id AND ${publicTourSql('t')}
        JOIN partners p ON p.id = t.operator_id
@@ -96,7 +100,8 @@ ${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id
         date: r.departure_date,
         tourName: r.tour_name,
         operatorName: r.operator_name,
-        slots: Number(r.available_slots),
+        slots: r.vedar_seats === true ? null : Number(r.available_slots),
+        ...(r.vedar_seats === true ? { seatsNote: VEDAR_SEATS_TAG } : {}),
       };
     }
   } catch (err) {
