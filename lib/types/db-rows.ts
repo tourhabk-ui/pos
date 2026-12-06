@@ -1355,6 +1355,8 @@ export interface OperatorProfileRow {
   hero_image: string | null;
   logo_image: string | null;
   gallery: unknown[] | null;
+  /** Адрес снимка → автор (1186): подпись «Фото: …» под снимком первого экрана. */
+  gallery_credits?: unknown;
   services: unknown[] | null;
   features: unknown[] | null;
   faq: unknown[] | null;
@@ -1389,6 +1391,12 @@ export interface OperatorPageTourRow {
   price_unit: string | null;
   duration_type: string | null;
   multi_day_count: number | null;
+  /**
+   * operator_tours.duration_hours текстом. Страница оператора его читает: без
+   * часов подпись и группа длительности расходились с карточкой тура (#4182).
+   * Сайт партнёра (PartnerSiteTourRow) колонку не выбирает — поле необязательно.
+   */
+  duration_hours?: string | null;
   season_start: string | null;
   season_end: string | null;
   photos: string[] | null;

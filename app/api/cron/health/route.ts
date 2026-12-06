@@ -266,7 +266,8 @@ export async function checkDB(): Promise<HealthIssue[]> {
     }>(
       `SELECT id, octo_uuid, participants, octo_api_key_id
        FROM operator_bookings
-       WHERE booking_status = 'new' AND hold_expires_at < NOW() AND deleted_at IS NULL
+       WHERE booking_status = 'new' AND hold_expires_at < NOW()
+         AND paid_at IS NULL AND deleted_at IS NULL
        LIMIT 1000`
     );
 
@@ -274,13 +275,24 @@ export async function checkDB(): Promise<HealthIssue[]> {
       const { notifyOctoWebhooks } = await import('@/lib/octo/webhooks');
       const { getBookingByUuid } = await import('@/lib/octo/service');
 
+      let expired = 0;
       for (const booking of expiredBkgResult.rows) {
-        // Mark as cancelled
-        await pool.query(
+        // Условие отбора повторено в самом UPDATE целиком: между отбором и
+        // записью бронь могли отменить, подтвердить или оплатить — такая уже не
+        // истёкший холд, и события с вебхуком «истёк» о ней не будет.
+        // paid_at IS NULL — ответ переписи писателей статуса
+        // (tests/unit/cancel-releases-slots): отмена здесь мест не возвращает и
+        // оплаченную бронь задеть не может. Оплаченный холд с вышедшим сроком
+        // не отбирается вовсе: о такой оплате владельцу уже сказал
+        // reportPaidUnconfirmed в момент платежа.
+        const marked = await pool.query(
           `UPDATE operator_bookings SET booking_status = 'cancelled', updated_at = NOW()
-           WHERE id = $1`,
+           WHERE id = $1 AND booking_status = 'new' AND hold_expires_at < NOW()
+             AND paid_at IS NULL AND deleted_at IS NULL`,
           [booking.id]
         );
+        if (!marked.rowCount) continue;
+        expired++;
         await recordSourceEventQuietly({
           kind: 'status_change', sourceKind: 'operator_booking', sourceId: booking.id as string | number,
           actorKind: 'system', title: statusChangeTitle('operator_booking', 'new', 'cancelled'),
@@ -296,7 +308,7 @@ export async function checkDB(): Promise<HealthIssue[]> {
         notifyOctoWebhooks('booking:expired', booking.id, fullBooking ?? {}).catch(() => {});
       }
 
-      issues.push({ level: 'warn', text: `${expiredBkgResult.rows.length} OCTO hold'ы истекли, marked cancelled` });
+      if (expired > 0) issues.push({ level: 'warn', text: `${expired} OCTO hold'ы истекли, marked cancelled` });
     }
   } catch { /* OCTO tables могут не существовать */ }
 

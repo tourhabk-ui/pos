@@ -89,6 +89,7 @@ export const SKILL_TAGS: Record<string, string[]> = {
   safety_status:          ['kamchatka', 'safety', 'alerts', 'seismic', 'volcanic', 'weather'],
   get_weather:            ['kamchatka', 'weather', 'forecast'],
   get_volcano_status:     ['kamchatka', 'volcano', 'kvert', 'seismicity'],
+  get_flight_board:       ['kamchatka', 'flights', 'airport', 'delays', 'pkc'],
   search_accommodations:  ['kamchatka', 'stays', 'accommodation', 'hotels'],
   search_transfers:       ['kamchatka', 'transfers', 'charter', 'vakhtovka'],
   search_car_rental:      ['kamchatka', 'car-rental', 'self-drive', 'suv', 'price-per-day'],

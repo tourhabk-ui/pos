@@ -48,7 +48,7 @@ function Availability({ p, glass = false }: { p: Plate; glass?: boolean }) {
   const text = availabilityText(p);
   if (glass) {
     return (
-      <span className="fx-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold" style={{ color: 'var(--glass-fg)' }}>
+      <span className="fx-solid-on-photo inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold" style={{ color: 'var(--glass-fg)' }}>
         <Icon size={14} aria-hidden /> {text}
       </span>
     );

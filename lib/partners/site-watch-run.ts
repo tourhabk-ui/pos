@@ -32,8 +32,8 @@ import { kamchatkaToday } from '@/lib/planner/calendar-days';
 import type { TgSendOutcome } from '@/lib/notifications/tg-send';
 import {
   OWN_SITE_HOSTS, TEXT_CAP, WATCH_BODY_LIMIT, WATCH_USER_AGENT, baselineMessage, cutSnapshotDiff, fullPageText, legacyReadWasCut, meaningfulDiff,
-  ownerMessages, robotsDisallows, textHash, watchEvent,
-  type PageOutcome, type PageReport, type Snapshot, type TextDiff, type WatchedPage,
+  ownerMessages, partnerIssues, robotsDisallows, textHash, watchEvent,
+  type PageOutcome, type PageReport, type PartnerIssue, type Snapshot, type TextDiff, type WatchedPage,
 } from '@/lib/partners/site-watch';
 
 /** Сколько страниц за прогон. Очередь идёт от дольше всех не читанных. */
@@ -182,6 +182,8 @@ export interface WatchRunResult {
   reports: Array<{ url: string; partner: string; outcome: PageOutcome; event: string; status: number | null; tooBig?: true }>;
   /** Исход сообщений владельцу: первый отказ, если был; null — сообщать было нечего. */
   notified: TgSendOutcome | null;
+  /** Задачи по партнёрам для GitHub: заводит их workflow наблюдения (scripts/partner-site-watch-issues.mjs). */
+  issues: PartnerIssue[];
 }
 
 /**
@@ -235,7 +237,7 @@ export async function runSiteWatch(opts: { sleep?: (ms: number) => Promise<void>
         diff ? JSON.stringify({ removed: diff.removed.slice(0, 200), added: diff.added.slice(0, 200) }) : null,
         event.kind, read.failure, read.bodyChars],
     );
-    reports.push({ page, event: event.kind, diff, httpStatus: read.status, tooBig: read.tooBig });
+    reports.push({ page, event: event.kind, diff, httpStatus: read.status, tooBig: read.tooBig, textHash: hash });
     out.push({
       url: page.url, partner: page.partnerName, outcome: read.outcome, event: event.kind, status: read.status,
       ...(read.tooBig ? { tooBig: true as const } : {}),
@@ -255,5 +257,5 @@ export async function runSiteWatch(opts: { sleep?: (ms: number) => Promise<void>
     const sent = await notifyOwnerPartnerSites(m);
     if (notified === null || notified.ok) notified = sent;
   }
-  return { pages: pages.length, events, reports: out, notified };
+  return { pages: pages.length, events, reports: out, notified, issues: partnerIssues(reports, today) };
 }

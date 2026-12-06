@@ -10,9 +10,9 @@ import { dataFreshness } from '@/lib/home/data-freshness';
  * считается от настоящего `updatedAt` и сам идёт; пульс — только у свежих
  * данных, у «не знаем» — контур без заливки и слова «Обстановка недоступна».
  *
- * Цвет — --glass-fg-muted, а он задан только внутри .fx-glass: стеклянную
- * плашку вокруг строки ставит герой (DeskHero), поверх снимка. Голым текстом
- * строка читалась тёмным по тёмной воде (просмотр прода 12.11).
+ * Цвет — --glass-fg-muted, заданный у непрозрачной подложки .fx-solid-on-photo
+ * (герой DeskHero, поверх снимка). Голым текстом строка читалась тёмным
+ * по тёмной воде (просмотр прода 12.11).
  */
 export function DeskFreshness({ updatedAt, serverNow }: { updatedAt: string | null; serverNow: string }) {
   const now = useNow(30_000, serverNow);
