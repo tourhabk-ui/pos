@@ -1163,7 +1163,7 @@ button.fx-solid-on-photo:hover {
   .wx6 .wx6-day-name > span:first-child { font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--w6-fg); }
   .wx6 .wx6-day-name > span:last-child { font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
   .wx6 .wx6-day-icon { grid-column: 2; grid-row: 1; width: 22px; height: 22px; justify-self: center; color: var(--w6-ic); }
-  .wx6 .wx6-day-sky { grid-column: 3; grid-row: 1; min-width: 0; font-size: 12px; font-weight: 600; line-height: 1.2; color: var(--w6-fg); }
+  .wx6 .wx6-day-sky { grid-column: 3; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.2; color: var(--w6-fg); }
   .wx6 .wx6-day-prob { grid-column: 4; grid-row: 1; width: auto; justify-content: flex-end; gap: 2px; font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
   .wx6 .wx6-day-prob svg { width: 12px; height: 12px; color: var(--w6-link); }
   .wx6 .wx6-day-prob.wx6-empty { visibility: hidden; }
