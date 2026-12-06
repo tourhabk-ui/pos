@@ -92,24 +92,35 @@ export function groupOverSeats(
 }
 
 /**
- * Что гейт create_booking_request делает с заявкой, когда мест на дате меньше,
- * чем людей (ревью #4193): `request` — заявка уходит оператору (запросом на
- * всю группу — groupOverSeats; тур без календаря или «в любой день сезона» —
- * запросом мест), `refuse` — отказ с ближайшими датами. Порядок — как в самом
- * гейте (app/api/mcp/route.ts), сверку держит tests/unit/mcp-big-group.test.ts.
- * get_tour_availability зовёт это же правило, чтобы не говорить «не
- * отправляй» там, где гейт отправит, и наоборот.
+ * Отклонит ли гейт create_booking_request заявку из-за мест, когда мест на дате
+ * меньше, чем людей (ревью #4193): `request` — из-за мест не отклонит и пошлёт
+ * оператору (запросом на всю группу — groupOverSeats; тур без календаря или «в
+ * любой день сезона» — запросом мест), `refuse` — отказ с ближайшими датами.
+ * Ветви — как в самом гейте (app/api/mcp/route.ts); сверку с ним на настоящем
+ * роуте держит tests/unit/mcp-big-group.test.ts. get_tour_availability зовёт
+ * это же правило, чтобы не говорить «не отправляй» там, где гейт отправит, и
+ * наоборот.
  *
  * Только для `remaining < participants`. Расписание не прочиталось (`null`) —
- * гейт отвечает «не удалось проверить» и заявки не создаёт: `refuse`. Сезон
- * тура без календаря здесь не судится: дату вне сезона гейт отклоняет раньше.
+ * гейт отвечает «не удалось проверить» и заявки не создаёт: `refuse`.
+ * `inRequestWindow` — дата внутри окна заявок тура (сезон,
+ * lib/tours/request-window: requestWindow и dateInWindow): у тура без
+ * календаря гейт сверяет его раньше группы и вне окна заявку отклоняет.
+ *
+ * Чего правило не видит, и это названо:
+ * - ветвь гейта «дату закрыл Ведар» (remaining 0, isClosedByPlatform) — там
+ *   гейт шлёт оператору вопрос, а правило говорит `refuse`; такие даты
+ *   get_tour_availability называет своей строкой (platformClosedLines);
+ * - отказы запроса мест не из-за мест (createSeatRequest: оператору не
+ *   дозвониться, цены на такую группу нет, день закрыт). Поэтому `request`
+ *   значит «из-за мест не отклонит», а не «заявка уйдёт».
  */
 export function shortDateOutcome(
   facts: TourGroupFacts | null,
-  a: { participants: number; remaining: number; keepsSchedule: boolean | null },
+  a: { participants: number; remaining: number; keepsSchedule: boolean | null; inRequestWindow: boolean },
 ): 'request' | 'refuse' {
   if (a.keepsSchedule === null) return 'refuse';
-  if (!a.keepsSchedule) return 'request';
+  if (!a.keepsSchedule) return a.inRequestWindow ? 'request' : 'refuse';
   return groupOverSeats(facts, { tourId: 0, participants: a.participants, remaining: a.remaining, hasSchedule: true }) ? 'request' : 'refuse';
 }
 

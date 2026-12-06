@@ -3,7 +3,7 @@
  * запросом оператору тура, а не отказом; отказ остаётся, где дата занята, а
  * группа в потолок тура входит. Вызовом роута.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import Ajv from 'ajv';
 import type { CharterCarrier } from '@/lib/transfers/charter-format';
@@ -15,7 +15,7 @@ const { createLeadMock, query, seatRequestMock, sendPdAlertMock, partnerNotifyMo
   sendPdAlertMock: vi.fn(),
   partnerNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
   personalNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
-  avail: { remaining: 10, keepsSchedule: true, vedar: false, near: null as number | null, booked: 0 },
+  avail: { remaining: 10, keepsSchedule: true as boolean | null, vedar: false, near: null as number | null, booked: 0 },
 }));
 
 vi.mock('@/lib/leads/create', () => ({
@@ -332,19 +332,35 @@ describe('исход гейта на дате, где мест не хватит
     ['с пределом 12', { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' }],
     ['не прочитана', Object.assign(new Error('группа не прочитана'), { code: '57P01' })],
   ];
-  it.each([true, false].flatMap((keeps) => FACTS.flatMap(([label, f]) => [6, 20].map((n) => [keeps, label, f, n] as const))))(
-    'календарь %s, группа %s, %i чел. при 4 местах',
-    async (keeps, _label, f, participants) => {
+  // Сезон тура: не записан — окно без границ; записан позже даты заявки — дата
+  // вне окна, и тур без календаря гейт отклоняет раньше группы (Bugbot #4193).
+  const SEASONS: Array<{ season: string; fields: Record<string, string>; inRequestWindow: boolean }> = [
+    { season: 'сезон не записан', fields: {}, inRequestWindow: true },
+    { season: 'дата до сезона', fields: { season_start: inDays(60), season_end: inDays(120) }, inRequestWindow: false },
+  ];
+  afterEach(() => {
+    Reflect.deleteProperty(TOUR, 'season_start');
+    Reflect.deleteProperty(TOUR, 'season_end');
+    vi.restoreAllMocks();
+  });
+  const cases = ([true, false, null] as const).flatMap((keeps) => FACTS.flatMap(([label, f]) => SEASONS.flatMap((season) =>
+    [6, 20].map((n) => ({ keeps, label, f, n, ...season })))));
+  it.each(cases)(
+    'календарь $keeps, группа $label, $n чел. при 4 местах, $season',
+    async ({ keeps, f, n: participants, fields, inRequestWindow }) => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       avail.keepsSchedule = keeps;
       facts = f;
-      const expected = shortDateOutcome(await loadTourGroupFacts(70), { participants, remaining: avail.remaining, keepsSchedule: keeps });
+      Object.assign(TOUR, fields);
+      const expected = shortDateOutcome(
+        keeps === true ? await loadTourGroupFacts(70) : null,
+        { participants, remaining: avail.remaining, keepsSchedule: keeps, inRequestWindow },
+      );
       const before = createLeadMock.mock.calls.length + seatRequestMock.mock.calls.length;
       const res = await call({ ...BASE, participants });
       const wrote = createLeadMock.mock.calls.length + seatRequestMock.mock.calls.length > before;
       expect(wrote ? 'request' : 'refuse').toBe(expected);
-      if (!wrote) expect(res.content[0]?.text).toMatch(/заявка не создана/);
-      vi.restoreAllMocks();
+      if (!wrote) expect(res.content[0]?.text).toMatch(/заявка не создана/i);
     },
   );
 });

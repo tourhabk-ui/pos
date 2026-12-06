@@ -118,7 +118,11 @@ describe('get_tour_availability: дата с меткой', () => {
   });
 
   it('группа больше мест: ближайшая дата на всех с меткой — пометка, а не «свободно N»', async () => {
-    q.mockResolvedValueOnce({ rows: [TOUR] });
+    // Тур с календарём и пределом группы, группа в него входит: гейт заявку на 15.01 отклонит.
+    q.mockImplementation(async (sql: string) => (
+      /ta_sched/.test(sql) ? { rows: [{ has: true }] }
+        : /group_size_unlimited/.test(sql) ? { rows: [{ max_participants: 12, group_size_unlimited: false, activity_type: 'boat' }] }
+          : { rows: [TOUR] }));
     availability.mockResolvedValueOnce([
       { date: '2027-01-15', remaining: 2 },
       { date: '2027-01-16', remaining: 8, vedarSeats: true },
@@ -169,7 +173,7 @@ describe('get_tour_availability: дата с меткой', () => {
           : { rows: [TOUR] }));
     availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 3, vedarSeats: true }]);
     const out = await getTourAvailabilityForKuzmich({ tour: '51', date_from: '2027-01-15', days: '2', people: '4' });
-    expect(slotLine(out, '2027-01-15')).toMatch(new RegExp(`^- 15\\.01 \\(2027-01-15\\): ${VEDAR_SEATS_TAG}, .*заявка на всю группу уйдёт оператору запросом$`));
+    expect(slotLine(out, '2027-01-15')).toMatch(new RegExp(`^- 15\\.01 \\(2027-01-15\\): ${VEDAR_SEATS_TAG}, .*мест по календарю не хватит, но из-за мест заявку на всю группу не отклонят: оператору она уходит запросом$`));
     expect(notes(out)).toBe(1);
     expect(shortNotes(out)).toBe(0);
     expect(out).not.toMatch(/не отправляй|свободно 3/);
