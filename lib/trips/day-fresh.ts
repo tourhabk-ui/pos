@@ -50,19 +50,27 @@ export async function readDayAvailability(
     // Время чтения — страница называет его у ответа (принцип 2, 07.11).
     const checkedAt = new Date().toISOString();
     const remaining = slots[0]?.remaining ?? 0;
-    if (remaining >= need) return { date, remaining, state: 'open', checkedAt };
-    const nextForGroup = async () => (await fetchAvailabilityForTour(
-      tourId, addDaysIso(date, 1), addDaysIso(date, NEXT_FREE_WINDOW_DAYS), cache,
-    )).find((s) => s.remaining >= need)?.date;
+    // Дату открыл Ведар (метка 1543, пункт 0.8 плана броней): числа в ответе
+    // нет — он уходит в браузер; сравнение с группой — тем же числом, что у
+    // гейта заявки.
+    const seats = slots[0]?.vedarSeats === true ? { vedar: true as const } : { remaining };
+    if (remaining >= need) return { date, ...seats, state: 'open', checkedAt };
+    const nextForGroup = async (): Promise<{ next: string; nextVedar?: true } | null> => {
+      const found = (await fetchAvailabilityForTour(
+        tourId, addDaysIso(date, 1), addDaysIso(date, NEXT_FREE_WINDOW_DAYS), cache,
+      )).find((s) => s.remaining >= need);
+      if (!found) return null;
+      return found.vedarSeats === true ? { next: found.date, nextVedar: true } : { next: found.date };
+    };
     if (remaining > 0) {
       const next = await nextForGroup();
-      return { date, remaining, state: 'short', ...(next ? { next } : {}), checkedAt };
+      return { date, ...seats, state: 'short', ...(next ?? {}), checkedAt };
     }
     const keeps = await tourKeepsSchedule(Number(tourId));
     if (keeps === false) return { date, remaining: 0, state: 'on_request' };
     if (keeps === null) return { date, remaining: 0, state: 'unread' };
     const next = await nextForGroup();
-    return { date, remaining: 0, state: 'none', ...(next ? { next } : {}), checkedAt };
+    return { date, remaining: 0, state: 'none', ...(next ?? {}), checkedAt };
   } catch (err) {
     console.error(`[${scope}] занятость тура на дату дня не прочиталась, SQLSTATE`, sqlstate(err));
     return { date, remaining: 0, state: 'unread' };

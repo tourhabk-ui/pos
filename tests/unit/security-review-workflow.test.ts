@@ -799,9 +799,9 @@ describe('платное ревью — только где ошибка сто�
    * молча считался «не чувствительным» — так без ревью прошёл PR #3297.
    */
   const OUTSIDE_REVIEW: Record<string, string[]> = {
-    'карта, места, маршруты, погода, поле': [
+    'карта, места, маршруты, погода, поле, расписания общественного транспорта (статичные публичные данные Минтранса, без входа и ПД)': [
       'field', 'flights', 'geo', 'import', 'map', 'navigation', 'on-route', 'parks', 'places', 'preparation',
-      'routes', 'routing', 'weather',
+      'routes', 'routing', 'transport', 'weather',
     ],
     'витрина туров, планер, подборки': [
       'collections', 'explain', 'gear', 'home', 'planner', 'plans', 'search', 'svodka', 'tours', 'travel-apps',

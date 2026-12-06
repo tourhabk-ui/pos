@@ -25,6 +25,7 @@ import { pool } from '@/lib/db-pool';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
+import { decodeAlertText } from '@/lib/safety/alert-text';
 import { placeDayStatus, type PlaceDayLevel } from '@/lib/safety/place-day-status';
 import { placeDayAnswer } from '@/lib/safety/place-day-words';
 import { locationTypeLabelLower } from '@/lib/places/location-types';
@@ -147,7 +148,7 @@ export type LandingPlacesResult =
   | { state: 'failed' };
 
 function alertsOf(r: LandingPlaceRow): string[] {
-  return [...new Set((r.active_alerts ?? []).map((a) => String(a).trim()).filter(Boolean))];
+  return [...new Set((r.active_alerts ?? []).map((a) => decodeAlertText(String(a)).trim()).filter(Boolean))];
 }
 
 export function landingPlace(r: LandingPlaceRow, now: number): LandingPlace {

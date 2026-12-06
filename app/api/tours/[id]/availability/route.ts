@@ -8,13 +8,21 @@ import { dateInWindow, outOfSeasonText, requestWindow, windowLabel } from '@/lib
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { groupSizeOf } from '@/lib/tours/card-facts';
 import { tourSeasonWords } from '@/lib/tours/season-words';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 export const dynamic = 'force-dynamic';
 
 interface AvailabilityDate {
   date: string;
   available: boolean;
-  spotsLeft: number;
+  /**
+   * null — дату открыл Ведар, а не оператор (метка 1543): на такой дате
+   * `max_participants - занято` совпадает с числом мест, которое назвал
+   * Ведар, поэтому числа нет, а есть `seatsNote` (lib/tours/seats-origin).
+   */
+  spotsLeft: number | null;
+  /** Слова вместо числа мест на дате с меткой; иначе поля нет. */
+  seatsNote?: string;
   price: number;
   reason?: string;
 }
@@ -84,8 +92,9 @@ export async function GET(
       multi_day_count: tour.multi_day_count == null ? null : Number(tour.multi_day_count),
       duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours),
     }, kamchatkaToday());
-    const calendar = await query<{ d: string; closed: boolean }>(
-      `SELECT ta.date::text AS d, ta.is_cancelled AS closed
+    const calendar = await query<{ d: string; closed: boolean; vedar: boolean | null }>(
+      `SELECT ta.date::text AS d, ta.is_cancelled AS closed,
+              (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar
          FROM tour_availability ta
         WHERE ta.operator_tour_id = $1
           AND ta.deleted_at IS NULL
@@ -93,6 +102,7 @@ export async function GET(
       [id, startDate, endDate],
     );
     const calendarDay = new Map(calendar.rows.map((r) => [r.d, r.closed === true]));
+    const vedarDay = new Set(calendar.rows.filter((r) => r.vedar === true).map((r) => r.d));
 
     // Генерируем даты в диапазоне
     const availabilityQuery = `
@@ -156,10 +166,12 @@ export async function GET(
         reason = 'Все места заняты';
       }
 
+      const vedar = available && vedarDay.has(row.date);
       return {
         date: row.date,
         available,
-        spotsLeft: available ? spotsLeft : 0,
+        spotsLeft: vedar ? null : available ? spotsLeft : 0,
+        ...(vedar ? { seatsNote: VEDAR_SEATS_TAG } : {}),
         price: parseFloat(tour.price),
         reason
       };
