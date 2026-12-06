@@ -126,8 +126,8 @@ describe('разметка героя', () => {
     expect((d as HTMLDetailsElement).open).toBe(false);
     expect(summary.querySelector('h2')?.textContent).toBe('Жёлтое предупреждение');
     expect(summary.querySelector('.wx6-w2')?.textContent).toBe('Ветер, юг края · ещё 1');
-    // срок по Камчатке: «до 6 дек. 21:00 KMCh»
-    expect(summary.querySelector('.wx6-w3')?.textContent).toMatch(/^до 6 дек\. 21:00 KMCh · Подробнее/);
+    // срок по Камчатке — как на /flights: «до 6 дек. 21:00 (Камчатка)»
+    expect(summary.querySelector('.wx6-w3')?.textContent).toMatch(/^до 6 дек\. 21:00 \(Камчатка\) · Подробнее/);
     expect(summary.textContent).toContain('Подробнее');
     // без заливки: ни фона, ни стекла у плашки
     expect(summary.getAttribute('style')).toBeNull();

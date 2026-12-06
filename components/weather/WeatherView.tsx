@@ -368,7 +368,7 @@ function MobileWarning({ warnings }: { warnings: WarningsRead }) {
           <span className="wx6-w3">
             {until ? (
               <>
-                до <time dateTime={until.iso}>{until.text} <abbr title="по времени Камчатки">KMCh</abbr></time>
+                до <time dateTime={until.iso}>{until.text}</time> (Камчатка)
                 {' · '}
               </>
             ) : null}
