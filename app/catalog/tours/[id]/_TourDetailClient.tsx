@@ -376,7 +376,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, newsChannel }: { /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const dayStatus = useDayStatus();
   const [wishlisted, setWishlisted] = useState(false);
@@ -1360,6 +1360,11 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
             </div>
           </aside>
         </div>
+
+        {/* «Похожие туры» — после всей сетки «рассказ + форма» (спецификация
+            Эскиза 07.12): на телефоне ниже «Оставить заявку», на 1440 — с
+            отступом сверху, чтобы липкая форма не наезжала при отлипании. */}
+        {relatedTours}
 
         {/* Дата правки записи тура (lib/seo/record-modified, аудит 20.11). */}
         <RecordModified value={tour.updated_at} className="mt-8 text-xs text-[var(--text-muted)]" />
