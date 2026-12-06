@@ -100,7 +100,11 @@ function WarningList({ items, muted, faint }: { items: MeteoWarningItem[]; muted
 
 function Warnings({ warnings, scene = false, hideOnMobile = false }: { warnings: WarningsRead; scene?: boolean; hideOnMobile?: boolean }) {
   const inner = <WarningsBlock warnings={warnings} scene={scene} />;
-  return hideOnMobile ? <div className="max-md:hidden">{inner}</div> : inner;
+  return (
+    <div className={hideOnMobile ? 'wx6-warn-desk max-md:hidden' : 'wx6-warn-desk'}>
+      {inner}
+    </div>
+  );
 }
 
 function WarningsBlock({ warnings, scene = false }: { warnings: WarningsRead; scene?: boolean }) {
@@ -289,7 +293,7 @@ function Hero({ w, today }: { w: OkWeather; today: string }) {
   const elevation = elevationLine(w.elevationM);
   const stale = kamchatkaTime(w.staleSince);
   return (
-    <section aria-labelledby="weather-now" className="flex flex-col gap-3 max-md:hidden">
+    <section aria-labelledby="weather-now" className="wx6-hero-desk flex flex-col gap-3 max-md:hidden">
       <h2 id="weather-now" className="sr-only">Сейчас: {w.place.name}</h2>
 
       {stale && (
@@ -1148,16 +1152,16 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <Hero w={selected} today={data.today} />
           <HeroMobile w={selected} today={data.today} warnings={data.warnings} />
           <Warnings warnings={data.warnings} scene hideOnMobile={mobileCard} />
+          <HourlyCard w={selected} />
+          <PlacesRibbon all={data.all} current={place.slug} />
+          <WeekCard w={selected} today={data.today} />
+          <SafetyLink />
           {data.ugms ? (
             <div className="wx6-ugms">
               <UgmsForecast read={data.ugms} today={data.today} scene placeGroup={place.group} />
             </div>
           ) : null}
           <PlaceSwitcher current={place.slug} scene />
-          <HourlyCard w={selected} />
-          <PlacesRibbon all={data.all} current={place.slug} />
-          <WeekCard w={selected} today={data.today} />
-          <SafetyLink />
           <DetailGrid w={selected} today={data.today} />
           <PointNote w={selected} />
         </div>

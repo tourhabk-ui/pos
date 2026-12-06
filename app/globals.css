@@ -971,16 +971,7 @@ button.fx-solid-on-photo:hover {
   :root .wx-scene.wx6::after { display: none; }
   .wx6 .wx-silhouette-svg { display: none; }
 
-  /* Порядок блоков (один HTML, порядок — CSS): герой, почасовой, лента, неделя,
-     «Безопасность», УГМС, чипы, приборы, точка, подпись страницы. */
-  .wx6 > .wx6-hourly { order: 1; }
-  .wx6 > .wx6-places { order: 2; }
-  .wx6 > .wx6-week { order: 3; }
-  .wx6 > .wx6-safe { order: 4; }
-  .wx6 > .wx6-ugms { order: 5; }
-  .wx6 > .wx6-chips { order: 6; }
-  .wx6 > .wx6-details { order: 7; }
-  .wx6 > .wx6-point { order: 8; }
+  /* Порядок блоков — в DOM (мобильный визуальный). CSS order у блоков сцены нет. */
   .wx6 .wx6-chips { scroll-margin-top: 60px; }
 
   /* H1 и вводный абзац — мелкие видимые строки над температурой (не sr-only).
@@ -1198,6 +1189,39 @@ button.fx-solid-on-photo:hover {
   /* Подписи сторон света на компасе — 12 px, а не 9 */
   .wx6 .wx6-details svg text { font-size: 12px; }
   .wx6 .wx6-credits { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-muted, inherit); }
+}
+
+/* конец /weather v6, телефон */
+
+/* ── /weather v6, десктоп ≥768 px ───────────────────────────────────────────
+   DOM сцены переставлен под телефон (без CSS order на <768). Визуальный
+   порядок десктопа (герой, предупреждения, УГМС, чипы, почасовой, неделя,
+   приборы) задаётся grid-template-areas. Порядок Tab на десктопе идёт по
+   DOM: шапка → герой → предупреждения → почасовой → неделя, затем УГМС и
+   чипы (на экране они выше почасового). Логика фокуса «герой →
+   предупреждения → прогноз» сохраняется. На <768 этот блок не действует. */
+@media (min-width: 768px) {
+  .wx-scene.wx6 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "hero"
+      "warn"
+      "ugms"
+      "chips"
+      "hourly"
+      "week"
+      "details";
+  }
+  .wx-scene.wx6 > .wx6-head { grid-area: head; }
+  .wx-scene.wx6 > .wx6-hero-desk { grid-area: hero; }
+  .wx-scene.wx6 > .wx6-warn-desk { grid-area: warn; }
+  .wx-scene.wx6 > .wx6-ugms { grid-area: ugms; }
+  .wx-scene.wx6 > .wx6-chips { grid-area: chips; }
+  .wx-scene.wx6 > .wx6-hourly { grid-area: hourly; }
+  .wx-scene.wx6 > .wx6-week { grid-area: week; }
+  .wx-scene.wx6 > .wx6-details { grid-area: details; }
 }
 
 /* SectionSwipeBar — полоса подразделов под шапкой. Высота шапки:

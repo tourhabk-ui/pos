@@ -39,7 +39,7 @@ function v6Css(): string {
   const css = read('app/globals.css');
   const start = css.indexOf('/* ── /weather v6, телефон');
   expect(start).toBeGreaterThan(0);
-  const end = css.indexOf('/* SectionSwipeBar', start);
+  const end = css.indexOf('/* конец /weather v6, телефон', start);
   expect(end).toBeGreaterThan(start);
   return css.slice(start, end);
 }
@@ -111,16 +111,37 @@ describe('v6: только <768 px, разметка одна', () => {
     expect(container.querySelector('.wx6-hs-precip')?.className).toContain('max-md:hidden');
   });
 
-  it('порядок блоков на телефоне — классы order в CSS: герой, почасовой, лента, неделя, безопасность, УГМС, чипы', () => {
-    const css = v6Css();
-    const order = (cls: string) => Number(new RegExp(`\\.wx6 > \\.${cls} \\{ order: (\\d+); \\}`).exec(css)?.[1]);
-    expect([order('wx6-hourly'), order('wx6-places'), order('wx6-week'), order('wx6-safe'), order('wx6-ugms'), order('wx6-chips'), order('wx6-details'), order('wx6-point')])
-      .toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  it('порядок блоков на телефоне — в DOM, без CSS order у сцены: шапка, герой, почасовой, лента, неделя, безопасность, УГМС, чипы, приборы, точка', () => {
+    const rules = v6Rules();
+    // внутренний order кривой/часов почасового — не блоки сцены
+    expect(rules).not.toMatch(/\.wx6\s*>\s*\.[^{]*\{\s*order:/);
     const { container } = render(<WeatherView data={page()} />);
     const scene = container.querySelector('.wx-scene')!;
-    for (const cls of ['wx6-hourly', 'wx6-places', 'wx6-week', 'wx6-safe', 'wx6-ugms', 'wx6-chips', 'wx6-details', 'wx6-point']) {
-      expect(scene.querySelector(`:scope > .${cls}`), cls).toBeTruthy();
-    }
+    const classes = [...scene.children].map((el) => (el as HTMLElement).className);
+    const marked = classes.map((c) => {
+      const hit = ['wx6-head', 'wx6-hero-desk', 'wx6-hero', 'wx6-warn-desk', 'wx6-hourly', 'wx6-places', 'wx6-week', 'wx6-safe', 'wx6-ugms', 'wx6-chips', 'wx6-details', 'wx6-point']
+        .find((k) => new RegExp(`(^|\\s)${k}(\\s|$)`).test(c));
+      return hit ?? null;
+    }).filter((x): x is string => x !== null);
+    expect(marked).toEqual([
+      'wx6-head', 'wx6-hero-desk', 'wx6-hero', 'wx6-warn-desk',
+      'wx6-hourly', 'wx6-places', 'wx6-week', 'wx6-safe',
+      'wx6-ugms', 'wx6-chips', 'wx6-details', 'wx6-point',
+    ]);
+    // десктопный герой скрыт на телефоне, мобильный — на ≥768
+    expect(scene.querySelector('.wx6-hero-desk')!.className).toContain('max-md:hidden');
+    expect(scene.querySelector('.wx6-hero')!.className).toContain('md:hidden');
+  });
+
+  it('на ≥768 визуальный порядок сцены — grid-template-areas, не CSS order', () => {
+    const css = read('app/globals.css');
+    const start = css.indexOf('/* ── /weather v6, десктоп');
+    expect(start).toBeGreaterThan(0);
+    const chunk = css.slice(start, css.indexOf('/* SectionSwipeBar', start));
+    expect(chunk).toMatch(/@media \(min-width: 768px\)/);
+    expect(chunk).toMatch(/grid-template-areas:/);
+    expect(chunk).toMatch(/"head"\s*"hero"\s*"warn"\s*"ugms"\s*"chips"\s*"hourly"\s*"week"\s*"details"/);
+    expect(chunk.replace(/\/[\*][\s\S]*?\*\//g, '')).not.toMatch(/\border\s*:/);
   });
 });
 
