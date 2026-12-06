@@ -683,7 +683,11 @@ withPg('витрина туров: снятый тур не в плане и н�
       const groupA = await getTourAvailabilityForKuzmich({ tour: a, days: '3', people: '5' });
       expect(groupA).toContain(`После этого окна до ${fmt(horizon)} свободных дат на 5 чел. нет`);
       expect(groupA).not.toContain(fmt(d5));
-      expect(groupA).toMatch(/предложи другой тур/);
+      // Группа (5) больше потолка тура (4): гейт заявки отправит её оператору
+      // запросом на всю группу (слово владельца 08.11, shortDateOutcome) —
+      // «предложи другой тур» было бы неправдой о том, что сделает заявка (ревью #4193).
+      expect(groupA).toContain('Группе на 5 чел. create_booking_request не откажет из-за мест на дату этого окна: заявка идёт оператору запросом на всю группу');
+      expect(groupA).not.toMatch(/предложи другой тур/);
 
       // B: единственная дата за горизонтом — «до горизонта нет», не «вовсе».
       const farB = await getTourAvailabilityForKuzmich({ tour: b, days: '3' });
@@ -704,6 +708,67 @@ withPg('витрина туров: снятый тур не в плане и н�
       // Сцена своя и уходит с витрины: следующие сценарии файла считают
       // ближайший выезд и подборки по всей витрине.
       await pool.query(`UPDATE operator_tours SET deleted_at = NOW() WHERE operator_id = $1`, [other]);
+    }
+  }, 30_000);
+
+  it('число мест назвал Ведар (1543, план броней 0.8): даты, каталог и сравнение — пометка без числа', async () => {
+    const other = '00000000-0000-4000-8000-0000000c4743';
+    await pool.query(
+      `INSERT INTO partners (id, name, category, contact, slug, is_public, is_verified, status)
+       VALUES ($1, 'Места Ведара', 'operator', '{}'::jsonb, 'w2pt-vedar-seats', TRUE, TRUE, 'active')`, [other],
+    );
+    const tour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
+                                   min_participants, max_participants, duration_hours, is_active, is_published)
+       VALUES ($1, 'W2PT места Ведара', 'w2pt-vedar-seats', 'vseats_probe', 1000, 'per_person', 1, 6, 8, TRUE, TRUE)
+       RETURNING id::text`, [other],
+    )).rows[0].id;
+    const day = async (offset: number) => (await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $1::int)::text AS d`, [offset],
+    )).rows[0].d;
+    // +2 — дата с меткой (места по вместимости тура), +4 — дата оператора.
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+       VALUES ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 2, 6, FALSE, 'platform_capacity'),
+              ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 4, 5, FALSE, NULL)`,
+      [tour],
+    );
+    const [today, d2, d4] = [await day(0), await day(2), await day(4)];
+    const { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_CATALOG_WORDS, VEDAR_SEATS_TAG } = await import('@/lib/tours/seats-origin');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 20 * 60 * 1000);
+    const net = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('сеть закрыта в pg-стороже'));
+    const quiet = [vi.spyOn(console, 'warn').mockImplementation(() => {}), vi.spyOn(console, 'error').mockImplementation(() => {})];
+    try {
+      // Движок занятости: метка — из той же строки даты.
+      const { fetchAvailabilityForTour, createPlannerCache } = await import('@/lib/planner');
+      const slots = await fetchAvailabilityForTour(tour, today, await day(10), createPlannerCache());
+      expect(slots.map((s) => [s.date, s.remaining, s.vedarSeats])).toEqual([[d2, 6, true], [d4, 5, false]]);
+
+      // get_tour_availability: пометка вместо числа, объяснение одно.
+      const { getTourAvailabilityForKuzmich, nearestSlotFor } = await import('@/lib/kuzmich/tour-availability-tool');
+      const out = await getTourAvailabilityForKuzmich({ tour, date_from: today, days: '7' });
+      const lineOf = (iso: string) => out.split('\n').find((l) => l.includes(`(${iso})`)) ?? '';
+      expect(lineOf(d2)).toContain(`: ${VEDAR_SEATS_TAG},`);
+      expect(lineOf(d2)).not.toContain('свободно');
+      expect(lineOf(d4)).toContain(': свободно 5,');
+      expect(out.split('\n').filter((l) => l === VEDAR_SEATS_AGENT_NOTE)).toHaveLength(1);
+
+      // compare_tours: дата на группу несёт метку.
+      expect(await nearestSlotFor(Number(tour), 2, today)).toEqual({ state: 'found', date: d2, remaining: 6, vedar: true });
+
+      // Каталог get_tours и Кузьмича: ближайшая дата — с меткой, «Мест:» без числа.
+      const { loadTourCatalog } = await import('@/lib/kuzmich/core');
+      const catalog = await loadTourCatalog();
+      const row = (catalog ?? '').split('\n').find((l) => l.startsWith(`ID${tour}:`)) ?? '';
+      expect(row).toContain(` | Мест: ${VEDAR_SEATS_CATALOG_WORDS}`);
+      expect(row).not.toMatch(/Мест: \d/);
+    } finally {
+      vi.useRealTimers();
+      net.mockRestore();
+      for (const q of quiet) q.mockRestore();
+      await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
+      await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE id = $1::bigint`, [tour]);
     }
   }, 30_000);
 

@@ -1629,6 +1629,114 @@ withPg('кого накрывает предупреждение', () => {
     }
   });
 
+  it('1544: запрет «Вулкан Ключевской: не приближаться» доходит до «Ключевской группы вулканов» и до вулкана Камень; группа получает ветер севера, а не юга (#4145)', async () => {
+    // Прод 05.12 (MCP): группа и Камень стояли без запрета Ключевского, а у
+    // группы ветер был «юг края». Номера мест — с прода, как у 1442.
+    const MIGRATION = readFileSync(join(process.cwd(), 'migrations/1544_klyuchevskaya_group_and_kamen_ban_links.sql'), 'utf-8');
+    const mk = (id: string, name: string, n: number, lat: number, lng: number, zone: string) =>
+      ({ id, name, ark: `c1544000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`, lat, lng, zone });
+    const KLYU = mk('54b106de-d81a-42af-9a41-32ee49604309', 'Вулкан Ключевская сопка', 1, 56.0564, 160.6423, 'northern');
+    const BEZ = mk('cdc84f9a-86fc-44e3-95a3-47cea76e63e3', 'Вулкан Безымянный', 2, 55.9707, 160.5950, 'northern');
+    // Вторая запись того же вулкана: какая из двух видима на проде, неизвестно.
+    const BEZ_DUP = mk('86431378-7709-4c8b-8d92-dab24dc1daaf', 'Безымянный', 3, 55.9726, 160.5953, 'northern');
+    const KAMEN = mk('dec9e9ec-dbe2-46d0-aed3-6d9797af2b52', 'Камень', 4, 56.0182, 160.5964, 'northern');
+    // Контроль: вулкан той же группы без записанного запрета — привязки нет.
+    const TOLB = mk('f59475f4-8295-4f38-a62c-e0c51337eac6', 'Вулкан Толбачик', 5, 55.818, 160.39, 'northern');
+    // Группа как на проде: южная широта (заглушка Петропавловска) и чужая зона.
+    const GROUP = mk('6f685f53-a464-404c-94e3-4f64baa093be', 'Ключевская группа вулканов', 6, 53.0444, 158.65, 'avachinsky');
+    const all = [KLYU, BEZ, BEZ_DUP, KAMEN, TOLB, GROUP];
+    for (const p of all) {
+      await pool.query(
+        `INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible)
+         VALUES ($1, $2, $3, $4, $5, 'volcano', $6, TRUE)`,
+        [p.id, p.name, p.lat, p.lng, p.ark, p.zone],
+      );
+      await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [p.ark]);
+    }
+    const ban = (v: { ark: string }, volcanoName: string) => insertAlert({
+      type: 'volcanic_eruption', title: `${volcanoName}: не приближаться (тест 1544)`, zones: ['northern'],
+      volcanoName, volcanoArk: v.ark, volcanoScope: 'named',
+    });
+    const ids: string[] = [];
+    try {
+      const klyuBan = await ban(KLYU, 'Вулкан Ключевской'); ids.push(klyuBan);
+      const bezBan = await ban(BEZ, 'Вулкан Безымянный'); ids.push(bezBan);
+      const bezDupBan = await ban(BEZ_DUP, 'Вулкан Безымянный'); ids.push(bezDupBan);
+      const tolbBan = await ban(TOLB, 'Вулкан Толбачик'); ids.push(tolbBan);
+      const north = await insertAlert({
+        type: 'weather', title: 'Ветер, Росгидромет, север края (тест 1544)', zones: ['northern', KRAI_KORYAK_ZONE],
+      });
+      ids.push(north);
+      const south = await insertAlert({
+        type: 'weather', title: 'Ветер, Росгидромет, юг края (тест 1544)', zones: ['krai_south'],
+      });
+      ids.push(south);
+
+      // До миграции — состояние прода: запрета у группы и Камня нет, ветер — юг.
+      expect(await coveredBy(klyuBan)).toContain(KLYU.name);
+      expect(await coveredBy(klyuBan)).not.toContain(GROUP.name);
+      expect(await coveredBy(klyuBan)).not.toContain(KAMEN.name);
+      expect(await coveredBy(north)).not.toContain(GROUP.name);
+      expect(await coveredBy(south)).toContain(GROUP.name);
+
+      await pool.query(MIGRATION);
+
+      // Ключевской: сам вулкан, группа и Камень — да; Безымянный, Толбачик — нет.
+      const klyu = await coveredBy(klyuBan);
+      expect(klyu).toContain(KLYU.name);
+      expect(klyu).toContain(GROUP.name);
+      expect(klyu).toContain(KAMEN.name);
+      expect(klyu).not.toContain(BEZ.name);
+      expect(klyu).not.toContain(TOLB.name);
+
+      // Безымянный: группа — да, по любой из двух записей вулкана; Камень и
+      // Ключевская сопка — нет (Камень привязан только к Ключевской).
+      for (const id of [bezBan, bezDupBan]) {
+        const c = await coveredBy(id);
+        expect(c).toContain(GROUP.name);
+        expect(c).not.toContain(KAMEN.name);
+        expect(c).not.toContain(KLYU.name);
+      }
+
+      // Толбачик — запрета в репозитории нет, привязки нет: группу не красит.
+      const tolb = await coveredBy(tolbBan);
+      expect(tolb).toContain(TOLB.name);
+      expect(tolb).not.toContain(GROUP.name);
+      expect(tolb).not.toContain(KAMEN.name);
+
+      // Ветер: север — группа получает, юг — больше нет.
+      expect(await coveredBy(north)).toContain(GROUP.name);
+      expect(await coveredBy(south)).not.toContain(GROUP.name);
+      const g = (await pool.query<{ zone: string; lat: string; lng: string }>(
+        `SELECT zone, lat::text AS lat, lng::text AS lng FROM places WHERE id = $1`, [GROUP.id],
+      )).rows[0]!;
+      expect(g.zone).toBe('northern');
+      // Центр группы из 660: numeric(10,8)/numeric(11,8), без потери цифр.
+      expect(Number(g.lat)).toBe(56.0566);
+      expect(Number(g.lng)).toBe(160.6439);
+
+      // Причина каждой связи названа словами и ссылается на issue.
+      const { rows } = await pool.query<{ place_id: string; volcano_place_id: string; reason: string }>(
+        `SELECT place_id, volcano_place_id, reason FROM place_volcano_links WHERE place_id = ANY($1::text[])`,
+        [[GROUP.id, KAMEN.id]],
+      );
+      expect(rows.map((r) => `${r.place_id}>${r.volcano_place_id}`).sort()).toEqual([
+        `${GROUP.id}>${KLYU.id}`, `${GROUP.id}>${BEZ.id}`, `${GROUP.id}>${BEZ_DUP.id}`, `${KAMEN.id}>${KLYU.id}`,
+      ].sort());
+      for (const r of rows) expect(r.reason).toMatch(/#4145$/);
+
+      // Повтор ничего не меняет.
+      await pool.query(MIGRATION);
+      const again = await pool.query(`SELECT 1 FROM place_volcano_links WHERE place_id = ANY($1::text[])`, [[GROUP.id, KAMEN.id]]);
+      expect(again.rowCount).toBe(4);
+    } finally {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [ids]);
+      await pool.query(`DELETE FROM place_volcano_links WHERE place_id = ANY($1::text[])`, [[GROUP.id, KAMEN.id]]);
+      await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = ANY($1::uuid[])`, [all.map((p) => p.ark)]);
+      await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [all.map((p) => p.id)]);
+    }
+  });
+
   it('1393: записанная тревога 02.11 «на всех территориях природных парков» получает парки и красит Налычево (#2980)', async () => {
     const TITLE = 'Закрытие маршрутов «Вулканы Камчатки» сообщают о закрытии туристических маршрутов на всех территориях природных парков на период межсезонья';
     // Как её записал прежний классификатор: без парков и без зон.

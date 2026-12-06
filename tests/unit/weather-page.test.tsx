@@ -16,7 +16,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 const { query, resolvePlaceCoords, fetchForecastDays } = vi.hoisted(() => ({
   query: vi.fn(),
@@ -288,8 +288,10 @@ describe('4. разметка', () => {
     const { container } = render(<WeatherView data={data()} />);
     const current = container.querySelectorAll('a[aria-current="page"]');
     expect([...current].every((a) => a.getAttribute('href') === '/weather/avachinsky')).toBe(true);
-    expect(current.length).toBe(2);
-    expect(screen.getAllByText('прогноз не получили').length).toBe(WEATHER_PLACES.length - 1);
+    // чипы, «Все места» и лента мест на телефоне (v6)
+    expect(current.length).toBe(3);
+    // «Все места» и лента мест на телефоне (v6): по одной подписи на каждое место без прогноза
+    expect(screen.getAllByText('прогноз не получили').length).toBe(2 * (WEATHER_PLACES.length - 1));
   });
 
   it('предупреждения — цветом уровня и сроком; «не прочитаны» не выдаётся за «нет»', () => {
@@ -637,7 +639,9 @@ describe('4d. стиль Samsung Weather: приборы', () => {
     expect(container.querySelector('g[transform="rotate(135 40 40)"]')).toBeTruthy();
     expect(screen.getByText('северо-западный')).toBeTruthy();
     expect(screen.getByText('порывы 20 м/с')).toBeTruthy();
-    expect(screen.getByText('78%')).toBeTruthy();
+    // «78%» ещё и в строке ветра/влажности героя на телефоне — смотрим плитку
+    const tiles = container.querySelector('section[aria-labelledby="weather-details"]') as HTMLElement;
+    expect(within(tiles).getByText('78%')).toBeTruthy();
     expect(screen.getByText(/3,4 · умеренный/)).toBeTruthy();
     expect(container.querySelector('svg[data-sun="up"]')).toBeTruthy();
     expect(screen.getByText('Восход 07:00')).toBeTruthy();

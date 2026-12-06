@@ -1333,6 +1333,7 @@ function TourDetailInner({ compactDates = null, tour, reviews = [], askSeatsFirs
                     seasonWindow={seasonWindow}
                     seasonNote={seasonNote}
                     anyDate={anyDate}
+                    vedarSeats={compactDates?.vedar ? { dateNote: compactDates.vedar.dateNote, dates: compactDates.vedar.dates } : null}
                     cancellationTerms={{
                       freeDays: tour.cancellation_free_days ?? null,
                       lateRefundPercent: tour.cancellation_late_refund_percent ?? null,
