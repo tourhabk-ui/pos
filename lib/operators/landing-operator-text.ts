@@ -6,13 +6,28 @@
  *
  * Правило одно с первым экраном и описанием (`dropPeopleCount`,
  * lib/operators/people-count; при сомнении — прятать). Пункт, чей заголовок или
- * вопрос сам называет число людей («Группа до 6 человек», «Сколько человек в
- * группе?»), убирается целиком: без заголовка он не читается. Описание и ответ
- * теряют только такие предложения; ответ, от которого ничего не осталось,
- * уходит вместе с вопросом.
+ * вопрос сам называет число людей («Группа до 6 человек»), убирается целиком:
+ * без заголовка он не читается. Описание и ответ теряют только такие
+ * предложения; ответ, от которого ничего не осталось, уходит вместе с вопросом.
+ *
+ * Пара «заголовок — текст» судится вместе (ревью безопасности #4194): «Какая у
+ * вас группа? — До 8.» по отдельности размера группы не называет, вместе —
+ * называет. Перечислять формы вопроса бесполезно — порядок слов свободный
+ * («Сколько примерно человек?», «группа по размеру»). Поэтому правило — из
+ * известного безопасного: заголовок или вопрос о людях и группе, а в тексте
+ * число — пункт уходит целиком. Прячет и лишнее («Для туристов: 2 обеда»), и
+ * это принято: при сомнении — прятать.
  */
-import { dropPeopleCount, statesPeopleCount } from '@/lib/operators/people-count';
+import { dropPeopleCount, mentionsNumber, statesPeopleCount } from '@/lib/operators/people-count';
 import type { FaqItem, FeatureItem, ServiceItem } from '@/lib/operators/profile-parse';
+
+/** Заголовок или вопрос — о людях и группе (не о детях и возрасте: «С 7 лет» — не размер группы). */
+const PEOPLE_TOPIC = /(?<![а-яё])(?:групп|человек|чел\.|люд[еиья]|участник|турист|гост[ьяеи]|состав)/i;
+
+/** Пара «заголовок — текст» называет размер группы, хотя по отдельности не называет. */
+function pairStatesPeopleCount(head: string, body: string | undefined): boolean {
+  return statesPeopleCount(head) || ASKS_GROUP_SIZE.test(head) || (PEOPLE_TOPIC.test(head) && mentionsNumber(body ?? ''));
+}
 
 function dropped(text: string | undefined): string | undefined {
   if (!text) return text;
@@ -21,7 +36,7 @@ function dropped(text: string | undefined): string | undefined {
 
 export function landingServices(items: readonly ServiceItem[]): ServiceItem[] {
   return items
-    .filter((s) => !statesPeopleCount(s.title))
+    .filter((s) => !pairStatesPeopleCount(s.title, s.desc))
     .map((s) => ({
       ...s,
       desc: dropped(s.desc),
@@ -39,20 +54,20 @@ function prices(p: Record<string, string> | undefined): Record<string, string> |
 
 export function landingFeatures(items: readonly FeatureItem[]): FeatureItem[] {
   return items
-    .filter((f) => !statesPeopleCount(f.title))
+    .filter((f) => !pairStatesPeopleCount(f.title, f.desc))
     .map((f) => ({ ...f, desc: dropped(f.desc) }));
 }
 
 /**
- * Вопрос спрашивает о размере группы: «Сколько человек в группе?», «Какой
- * размер группы?». Сам он числа не называет, а ответ «До 10.» без вопроса фильтр
- * не узнаёт — вместе они называют размер группы, и уходят вместе.
+ * Вопрос прямо спрашивает о размере группы — уходит и без числа в ответе
+ * («Сколько человек? — Небольшая компания»). Между «сколько» и счётным словом —
+ * до двух слов («Сколько примерно человек?», «Сколько будет людей?»).
  */
-const ASKS_GROUP_SIZE = /сколько\s+(?:человек|людей|участник|турист|гост)|сколько\s+[^?]{0,20}в\s+групп|(?:размер|численност|наполняемост)[а-яё]*\s+групп|(?:количеств|числ)[а-яё]*\s+(?:человек|людей|участник|турист|мест)/i;
+const ASKS_GROUP_SIZE = /сколько\s+(?:[а-яё]+\s+){0,2}(?:человек|людей|участник|турист|гост|дет|взросл|реб)|сколько\s+[^?]{0,20}в\s+групп|(?:размер|численност|наполняемост)[а-яё]*\s+групп|групп[а-яё]*\s+(?:[а-яё]+\s+){0,2}(?:по\s+)?(?:размер|численност)|(?:количеств|числ)[а-яё]*\s+(?:человек|людей|участник|турист|мест)/i;
 
 export function landingFaq(items: readonly FaqItem[]): FaqItem[] {
   return items.flatMap((item) => {
-    if (statesPeopleCount(item.q) || ASKS_GROUP_SIZE.test(item.q)) return [];
+    if (pairStatesPeopleCount(item.q, item.a)) return [];
     const a = dropped(item.a);
     return a ? [{ q: item.q, a }] : [];
   });

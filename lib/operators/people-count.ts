@@ -111,6 +111,16 @@ function collectiveHit(sentence: string): boolean {
   return false;
 }
 
+/**
+ * Есть ли в тексте число — цифрами или словом («до 8», «десяток»). Для пары
+ * «вопрос о людях — ответ числом» (lib/operators/landing-operator-text): ответ
+ * «До 10.» сам размера группы не называет, называет пара.
+ */
+const ANY_NUMBER = new RegExp(`\\d|(?:^|[^а-яё])(?:${NUM_WORD}|десят(?:ок|ка)|дюжин[аы]?|пар[ауы]?)(?![а-яё])`, 'i');
+export function mentionsNumber(text: string): boolean {
+  return ANY_NUMBER.test(text);
+}
+
 /** Говорит ли предложение, сколько людей в группе. */
 export function statesPeopleCount(sentence: string): boolean {
   return countWhoHit(sentence)
