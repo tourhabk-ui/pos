@@ -14,6 +14,15 @@
  * нажатая под прежним текстом, согласием на новый не считается — бот
  * показывает новый текст заново.
  *
+ * Нажатие — запись, а `callback_data` присылает клиент: неофициальный клиент
+ * Telegram может прислать любую строку, не показав текста (ревью безопасности
+ * #4204). Поэтому две проверки, и обе решает сервер:
+ *   - кнопки подписаны и живут 3 дня (`signPayload`, lib/chat-cabinet/signed-payload):
+ *     собранная руками строка отбивается до разбора;
+ *   - «Согласен» засчитывается только в чате, которому бот этот текст показал
+ *     (вебхук помнит показ, `LEAD_CONSENT_OFFER_TTL_MS`). Иначе бот показывает
+ *     текст и ждёт нажатия под ним.
+ *
  * Телефона здесь нет и не будет: в Telegram его не принимают
  * (`lib/telegram/phone-guard`). Связь — ник в Telegram или чат бота.
  *
@@ -21,6 +30,7 @@
  */
 import { consentWording, PD_CONSENT_POLICY_URL, type PdConsentRecord } from '@/lib/legal/pd-consent';
 import { getPublicBaseUrl } from '@/lib/config';
+import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 
 /** Заявка из бота адресата не имеет — текст «туроператорам — партнёрам Ведара». */
 const PURPOSE = 'operators' as const;
@@ -28,12 +38,20 @@ const PURPOSE = 'operators' as const;
 /** Канал согласия: чат Кузьмича в Telegram (тот же, что у заявки из чата, lib/legal/pd-consent). */
 export const TG_LEAD_CONSENT_SOURCE = 'kuzmich-tg';
 
-const YES = 'ld:y:';
-export const TG_LEAD_CONSENT_NO = 'ld:n';
+const YES = 'lc:y:';
+/** «Не надо» до подписи; кнопка несёт подписанную (`leadConsentNoPayload`). */
+export const TG_LEAD_CONSENT_NO = 'lc:n';
 
-/** Кнопка «Согласен» несёт версию текста, под которым она показана. */
+/** Сколько вебхук помнит, что показал чату текст согласия: сутки. */
+export const LEAD_CONSENT_OFFER_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Кнопка «Согласен» несёт версию текста, под которым она показана; подписана. */
 export function leadConsentYesPayload(): string {
-  return `${YES}${consentWording(PURPOSE).version}`;
+  return signPayload(`${YES}${consentWording(PURPOSE).version}`);
+}
+
+export function leadConsentNoPayload(): string {
+  return signPayload(TG_LEAD_CONSENT_NO);
 }
 
 export type LeadConsentPress =
@@ -75,7 +93,7 @@ export function leadConsentButtons(): { inline_keyboard: Array<Array<{ text: str
   return {
     inline_keyboard: [[
       { text: 'Согласен', callback_data: leadConsentYesPayload() },
-      { text: 'Не надо', callback_data: TG_LEAD_CONSENT_NO },
+      { text: 'Не надо', callback_data: leadConsentNoPayload() },
     ]],
   };
 }
@@ -98,6 +116,9 @@ export const LEAD_DECLINED_TEXT =
 
 /** Кнопка под прежним текстом согласия. */
 export const LEAD_CONSENT_STALE_TEXT = 'Текст согласия обновился. Вот новый — нажмите кнопку под ним.';
+
+/** «Согласен» в чате, которому текст не показан (или показан больше суток назад). */
+export const LEAD_CONSENT_REOFFER_TEXT = 'Чтобы записать заявку, нажмите «Согласен» под текстом согласия.';
 
 /** Заявку оставляют в личном диалоге с ботом. */
 export const LEAD_CONSENT_PRIVATE_ONLY_TEXT = 'Заявку оставляют в личном диалоге с ботом. Здесь ничего не записано.';

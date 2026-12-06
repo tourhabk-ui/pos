@@ -101,7 +101,8 @@ const ADMIN = 777;
 let nextUpdateId = 9001;
 
 import { ROUTE_SAFETY_LINE } from '@/lib/kuzmich/route-safety';
-import { leadConsentYesPayload, TG_LEAD_CONSENT_NO } from '@/lib/telegram/lead-consent';
+import { leadConsentYesPayload, leadConsentNoPayload } from '@/lib/telegram/lead-consent';
+import { signPayload, unwrapPress } from '@/lib/chat-cabinet/signed-payload';
 import { PD_CONSENT_OPERATORS_TEXT, PD_CONSENT_OPERATORS_VERSION } from '@/lib/legal/pd-consent';
 import { resetMessengerChatGuardForTests, takeMessengerSlot, MESSENGER_PER_MINUTE, MESSENGER_MINUTE_LIMIT_TEXT } from '@/lib/kuzmich/messenger-chat-guard';
 
@@ -477,7 +478,8 @@ describe('/start lead: заявка пишется только после «С�
     expect(body.text).toContain('/legal/privacy');
     const row = body.replyMarkup?.inline_keyboard?.[0] ?? [];
     expect(row.map((b) => b.text)).toEqual(['Согласен', 'Не надо']);
-    expect(row[0]?.callback_data).toBe(`ld:y:${PD_CONSENT_OPERATORS_VERSION}`);
+    expect(unwrapPress(String(row[0]?.callback_data))).toEqual({ ok: true, payload: `lc:y:${PD_CONSENT_OPERATORS_VERSION}` });
+    expect(unwrapPress(String(row[1]?.callback_data))).toEqual({ ok: true, payload: 'lc:n' });
     expect(m.createLead).not.toHaveBeenCalled();
   });
 
@@ -512,7 +514,7 @@ describe('/start lead: заявка пишется только после «С�
 
   it('«Не надо» — заявки нет, описание идёт Кузьмичу', async () => {
     await post('/start lead');
-    await press(TG_LEAD_CONSENT_NO);
+    await press(leadConsentNoPayload());
     expect(lastSent().text).toContain('заявку не записываю');
     await post('Хотим на вулкан в августе, двое');
     await flush();
@@ -522,7 +524,7 @@ describe('/start lead: заявка пишется только после «С�
   it('«Не надо» после «Согласен» снимает согласие', async () => {
     await post('/start lead');
     await press(leadConsentYesPayload());
-    await press(TG_LEAD_CONSENT_NO);
+    await press(leadConsentNoPayload());
     await post('Хотим на вулкан в августе, двое');
     await flush();
     expect(m.createLead).not.toHaveBeenCalled();
@@ -530,13 +532,75 @@ describe('/start lead: заявка пишется только после «С�
 
   it('кнопка под прежним текстом согласия — заявки нет, бот показывает новый текст', async () => {
     await post('/start lead');
-    await press('ld:y:2026-08-23');
+    await press(signPayload('lc:y:2026-08-23'));
     const body = lastSent();
     expect(body.text).toContain(PD_CONSENT_OPERATORS_TEXT);
     expect(body.replyMarkup?.inline_keyboard?.[0]?.[0]?.callback_data).toBe(leadConsentYesPayload());
     await post('Хотим на вулкан в августе, двое');
     await flush();
     expect(m.createLead).not.toHaveBeenCalled();
+  });
+
+  // Ревью безопасности #4204: callback_data присылает клиент — нажатие без
+  // показанного текста и собранная руками строка согласием не считаются.
+  it('«Согласен» в чате, которому текст не показан, — не согласие: бот показывает текст', async () => {
+    // Свой чат: память показа живёт в процессе, другие тесты файла показывали текст своему.
+    const FRESH = 5151;
+    await press(leadConsentYesPayload(), { chat: FRESH });
+    expect(sent().join('\n')).toContain('нажмите «Согласен» под текстом согласия');
+    expect(lastSent().text).toContain(PD_CONSENT_OPERATORS_TEXT);
+    await post('Хотим на вулкан в августе, двое', { chat: FRESH });
+    await flush();
+    expect(m.createLead).not.toHaveBeenCalled();
+    // Нажатие под показанным теперь текстом — согласие.
+    await press(leadConsentYesPayload(), { chat: FRESH });
+    await post('Хотим на вулкан в августе, двое', { chat: FRESH });
+    await flush();
+    expect(m.createLead).toHaveBeenCalledTimes(1);
+  });
+
+  it('собранная руками строка без подписи отбивается до разбора', async () => {
+    vi.stubEnv('CALLBACK_SIGNING_SECRET', 'test-key');
+    vi.stubEnv('CALLBACK_LEGACY_UNTIL_MS', '');
+    await post('/start lead');
+    // Кнопки подписаны: хвост срока и подписи.
+    const yes = String(lastSent().replyMarkup?.inline_keyboard?.[0]?.[0]?.callback_data);
+    expect(yes.split('~')).toHaveLength(3);
+    await press(`lc:y:${PD_CONSENT_OPERATORS_VERSION}`);
+    await post('Хотим на вулкан в августе, двое');
+    await flush();
+    expect(m.createLead).not.toHaveBeenCalled();
+    // Подписанная кнопка из сообщения бота — согласие.
+    await post('/start lead');
+    await press(String(lastSent().replyMarkup?.inline_keyboard?.[0]?.[0]?.callback_data));
+    await post('Хотим на вулкан в августе, двое');
+    await flush();
+    expect(m.createLead).toHaveBeenCalledTimes(1);
+  });
+
+  it('текст, показанный больше суток назад, согласием не нажимается — бот показывает его снова', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-10T05:00:00Z'));
+    await post('/start lead');
+    vi.setSystemTime(new Date('2027-01-11T05:01:00Z'));
+    await press(leadConsentYesPayload());
+    expect(sent().join('\n')).toContain('нажмите «Согласен» под текстом согласия');
+    await post('Хотим на вулкан в августе, двое');
+    await flush();
+    expect(m.createLead).not.toHaveBeenCalled();
+  });
+
+  it('одно нажатие — одна заявка: повтор «Согласен» под тем же текстом снова показывает текст', async () => {
+    await post('/start lead');
+    await press(leadConsentYesPayload());
+    await post('Хотим на вулкан в августе, двое');
+    await flush();
+    expect(m.createLead).toHaveBeenCalledTimes(1);
+    await press(leadConsentYesPayload());
+    expect(sent().join('\n')).toContain('нажмите «Согласен» под текстом согласия');
+    await post('И ещё рыбалка в сентябре');
+    await flush();
+    expect(m.createLead).toHaveBeenCalledTimes(1);
   });
 
   it('нажатие в группе согласием не считается', async () => {

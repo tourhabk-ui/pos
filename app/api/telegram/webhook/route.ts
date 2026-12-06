@@ -41,7 +41,8 @@ import {
 } from '@/lib/chat/trip-wizard';
 import { TG_PHONE_REFUSAL_BUTTONS, TG_PHONE_REFUSAL_TEXT, hasPhone, maskPhones } from '@/lib/telegram/phone-guard';
 import {
-  LEAD_ASK_TRIP_TEXT, LEAD_CONSENT_PRIVATE_ONLY_TEXT, LEAD_CONSENT_STALE_TEXT, LEAD_DECLINED_TEXT,
+  LEAD_ASK_TRIP_TEXT, LEAD_CONSENT_OFFER_TTL_MS, LEAD_CONSENT_PRIVATE_ONLY_TEXT, LEAD_CONSENT_REOFFER_TEXT,
+  LEAD_CONSENT_STALE_TEXT, LEAD_DECLINED_TEXT,
   leadConsentButtons, leadConsentPrompt, leadConsentRecord, parseLeadConsentPress,
 } from '@/lib/telegram/lead-consent';
 import { verifyWebhookSecret, refuseUnconfiguredWebhook } from '@/lib/telegram/webhook-secret';
@@ -131,10 +132,18 @@ const PARTNER_CHAT_ROLES: ReadonlySet<string> = new Set([...PARTNER_ROLES, 'tran
 // появляется только после кнопки «Согласен» (слово владельца 06.12,
 // lib/telegram/lead-consent): consentAt — время нажатия, оно и уходит в заявку.
 const pendingLeadFlow = new Map<string, { firstName: string; startedAt: number; consentAt: number }>();
+// Чаты, которым бот показал текст согласия, и когда (ревью безопасности
+// #4204): «Согласен» засчитывается только там, где текст правда показан.
+// Нажатие «Согласен» показ расходует: новая заявка — новый показ.
+const leadConsentOffered = new Map<string, number>();
 setInterval(() => {
-  const cutoff = Date.now() - 30 * 60 * 1000;
+  const now = Date.now();
+  const cutoff = now - 30 * 60 * 1000;
   for (const [k, v] of pendingLeadFlow) {
     if (v.startedAt < cutoff) pendingLeadFlow.delete(k);
+  }
+  for (const [k, at] of leadConsentOffered) {
+    if (now - at > LEAD_CONSENT_OFFER_TTL_MS) leadConsentOffered.delete(k);
   }
 }, 5 * 60 * 1000);
 
@@ -269,6 +278,12 @@ async function sendHtmlKeyboard(
   if (!plain.success) {
     console.error(`[telegram/webhook] ${logLabel} не доставлен`, { html: html.error, plain: plain.error });
   }
+}
+
+/** Показать чату текст согласия на заявку с кнопками и запомнить показ (lib/telegram/lead-consent). */
+async function offerLeadConsent(chatId: string, firstName: string | undefined): Promise<void> {
+  leadConsentOffered.set(chatId, Date.now());
+  await sendHtmlKeyboard(chatId, leadConsentPrompt(firstName), leadConsentButtons(), 'согласие на заявку');
 }
 
 async function sendRentalCabinet(chatId: string, text: string, buttons: CabinetButton[][] = []): Promise<void> {
@@ -1163,7 +1178,7 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
       // пишется, и описание поездки идёт обычным вопросом Кузьмичу.
       if (arg === 'lead') {
         pendingLeadFlow.delete(chatId);
-        await sendHtmlKeyboard(chatId, leadConsentPrompt(update.message?.from?.first_name), leadConsentButtons(), 'согласие на заявку');
+        await offerLeadConsent(chatId, update.message?.from?.first_name);
         return;
       }
 
@@ -1869,10 +1884,19 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
       if (leadPress.kind === 'stale') {
         // Кнопка под прежним текстом согласием на новый не считается.
         await sendHTML(leadChat, LEAD_CONSENT_STALE_TEXT);
-        await sendHtmlKeyboard(leadChat, leadConsentPrompt(cq.from.first_name), leadConsentButtons(), 'согласие на заявку');
+        await offerLeadConsent(leadChat, cq.from.first_name);
         return;
       }
       const now = Date.now();
+      const offeredAt = leadConsentOffered.get(leadChat);
+      if (offeredAt === undefined || now - offeredAt > LEAD_CONSENT_OFFER_TTL_MS) {
+        // Этому чату текст не показан (или показан давно) — согласием это
+        // нажатие не считается: показать текст и ждать нажатия под ним.
+        await sendHTML(leadChat, LEAD_CONSENT_REOFFER_TEXT);
+        await offerLeadConsent(leadChat, cq.from.first_name);
+        return;
+      }
+      leadConsentOffered.delete(leadChat);
       pendingLeadFlow.set(leadChat, { firstName: cq.from.first_name?.trim() || 'Путешественник', startedAt: now, consentAt: now });
       await sendHTML(leadChat, LEAD_ASK_TRIP_TEXT);
       return;
