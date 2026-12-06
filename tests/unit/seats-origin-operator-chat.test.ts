@@ -16,6 +16,15 @@
  * помощнику партнёра, экран «Даты» тура. Что чтения отдают метку и общее
  * число с настоящей базы — сцена «чаты оператора» в
  * tests/integration/tour-dates-open.pg.test.ts.
+ *
+ * Исход «уже открыта» (фраза «открой …» открытую дату не переписывает):
+ * превью и итог в чате продавца, превью и итог у администратора в MAX,
+ * помощник кабинета на сайте и список «даты» администратора называют у даты
+ * Ведара общее число с пометкой; объяснение одно на сообщение. Администратору
+ * — свои слова (`VEDAR_SEATS_ADMIN_CHAT_NOTE`): «а не вы» ему неправда. Итог,
+ * записанный до 06.12, поля `vedar` не знает: «не знаю» — без пометки. Что
+ * исход несёт метку с настоящей базы, в том числе при гонке писателей, —
+ * сцена «исход «уже открыта»» там же.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -29,8 +38,13 @@ vi.mock('@/lib/planner', async (orig) => ({
 }));
 
 import {
-  VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG, vedarSeatsChatTag,
+  VEDAR_SEATS_ADMIN_CHAT_NOTE, VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG, vedarSeatsChatTag,
 } from '@/lib/tours/seats-origin';
+import type { DateOpenResult } from '@/lib/tours/availability-open';
+import { MAX_MESSAGE_CHARS, outcomeText, proposalText, readStoredOutcome, type StoredOutcome } from '@/lib/operators/chat-dates/texts';
+import { datesOutcomeText } from '@/lib/max/admin-dates';
+import { ADMIN_MAX_MESSAGE_CHARS, readOpenDates } from '@/lib/max/admin-read';
+import { addSlotsReport } from '@/lib/agents/agencies/operator-agency';
 import { itemCardScreen, liveSeatsLine, type CabinetPartner } from '@/lib/chat-cabinet/screens';
 import { forgetLiveSeats, liveFreeSeats, nextOpenDates, openDatesLine } from '@/lib/operators/live-seats';
 import { operatorPredraft, predraftLines } from '@/lib/requests/operator-predraft';
@@ -48,8 +62,8 @@ const count = (text: string, part: string) => text.split(part).length - 1;
  * объяснения и вне кавычек «…» идёт сразу после «всего мест N — ». Пометок
  * должно быть `n`.
  */
-function tagsOnTotal(text: string, n: number): void {
-  const rest = text.split(VEDAR_SEATS_OPERATOR_CHAT_NOTE).join('').split(`«${VEDAR_SEATS_OPERATOR_TAG}»`).join('');
+function tagsOnTotal(text: string, n: number, note: string = VEDAR_SEATS_OPERATOR_CHAT_NOTE): void {
+  const rest = text.split(note).join('').split(`«${VEDAR_SEATS_OPERATOR_TAG}»`).join('');
   const before = rest.split(VEDAR_SEATS_OPERATOR_TAG).slice(0, -1);
   expect(before).toHaveLength(n);
   for (const b of before) expect(b).toMatch(/всего мест \d+ — $/);
@@ -380,5 +394,201 @@ describe('экран «Даты» тура в чате', () => {
     expect(s.text).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
     expect(s.text).toContain('Другое число — фразой «открой 5 августа, 4 места» (в MAX).\n');
     expect(s.text).not.toContain('Уже открытую дату фраза не переписывает.');
+  });
+});
+
+describe('исход «уже открыта»: чаты продавца, администратор, помощник кабинета', () => {
+  const PER: DateOpenResult[] = [
+    { date: '2027-08-09', result: 'opened' },
+    { date: '2027-08-10', result: 'already_open', slots: 9, vedar: true },
+    { date: '2027-08-11', result: 'already_open', slots: 4, vedar: false },
+    { date: '2027-08-12', result: 'already_open', slots: 9, vedar: true },
+  ];
+  // Итог, записанный до 06.12: поля `vedar` в нём нет.
+  const OLD: DateOpenResult[] = [
+    { date: '2027-08-10', result: 'already_open', slots: 9 },
+    { date: '2027-08-11', result: 'already_open', slots: 4 },
+  ];
+  const view = (seller: 'operator' | 'guide' | 'admin', perDate: DateOpenResult[] | null = PER) => ({
+    tourTitle: 'Лагуна', seats: 6, dates: ['2027-08-09', '2027-08-10', '2027-08-11', '2027-08-12'], perDate,
+    facts: { maxParticipants: 9, isPublished: true, days: 1 }, autoConfirm: false,
+    priceMentioned: false, weekdayWords: false, seller,
+  });
+  const done = (perDate: DateOpenResult[], written = 1): StoredOutcome => ({ kind: 'done', tourTitle: 'Лагуна', seats: 6, written, perDate });
+
+  it('слова администратору: о числе Ведара и свободных, без «а не вы», с тем, что фраза не переписывает, и где ставится другое число', () => {
+    const n = VEDAR_SEATS_ADMIN_CHAT_NOTE;
+    expect(n).toContain(`«${VEDAR_SEATS_OPERATOR_TAG}»`);
+    expect(n).toMatch(/^Всего мест на дате с пометкой «число назвал Ведар» поставил Ведар по вместимости тура; /);
+    expect(n).toMatch(/оператор это число не подтверждал, свободные места считаются от него\./);
+    expect(n).toMatch(/Не передавайте его туристу как слово оператора\./);
+    expect(n).toMatch(/Фраза «открой …» уже открытую дату не переписывает/);
+    expect(n).toMatch(/в расписании тура в кабинете на сайте, и не меньше уже записанного\.$/);
+    expect(n).not.toMatch(/а не вы/);
+    expect(n).not.toMatch(/[<>&]/);
+  });
+
+  it('превью продавца: у даты Ведара — общее число с пометкой, у даты оператора — без неё; объяснение одно, под датами и до вопроса', () => {
+    for (const seller of ['operator', 'guide'] as const) {
+      const { text, canOpen } = proposalText(view(seller));
+      expect(canOpen).toBe(true);
+      expect(text).toContain(`Уже открыты, не трогаю (3): 10 августа 2027 — всего мест 9 — ${VEDAR_SEATS_OPERATOR_TAG}, `
+        + `11 августа 2027 — 4 места, 12 августа 2027 — всего мест 9 — ${VEDAR_SEATS_OPERATOR_TAG}.`);
+      tagsOnTotal(text, 2);
+      expect(count(text, VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBe(1);
+      expect(text).not.toContain(VEDAR_SEATS_ADMIN_CHAT_NOTE);
+      expect(text.indexOf(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBeGreaterThan(text.indexOf('Уже открыты'));
+      expect(text.indexOf(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBeLessThan(text.indexOf('Пока ничего не изменилось'));
+    }
+  });
+
+  it('превью администратора — те же пометки и свои слова; открывать нечего — объяснение тоже стоит', () => {
+    const { text } = proposalText({ ...view('admin'), operatorName: 'Лагуна-тур' });
+    tagsOnTotal(text, 2, VEDAR_SEATS_ADMIN_CHAT_NOTE);
+    expect(count(text, VEDAR_SEATS_ADMIN_CHAT_NOTE)).toBe(1);
+    expect(text).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+    const nothing = proposalText(view('operator', PER.slice(1)));
+    expect(nothing.canOpen).toBe(false);
+    expect(count(nothing.text, VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBe(1);
+    expect(nothing.text).toMatch(/Открывать нечего — ничего не меняю\.$/);
+  });
+
+  it('итог «Открыть» в чате продавца: пометка у общего числа, объяснение одно — перед «Проверить»', () => {
+    const t = outcomeText(done(PER), 'operator');
+    expect(t).toContain(`Уже были открыты, не менял (3): 10 августа 2027 — всего мест 9 — ${VEDAR_SEATS_OPERATOR_TAG}, 11 августа 2027 — 4 места`);
+    tagsOnTotal(t, 2);
+    expect(count(t, VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBe(1);
+    expect(t.indexOf(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBeLessThan(t.indexOf('Проверить: '));
+    expect(t.indexOf(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBeGreaterThan(t.indexOf('Уже были открыты'));
+  });
+
+  it('итог из базы: с полем `vedar` — с пометкой; записанный до 06.12 без него — «не знаю», без пометки и объяснения', () => {
+    const fresh = readStoredOutcome(JSON.parse(JSON.stringify(done(PER))));
+    expect(fresh).not.toBeNull();
+    expect(count(outcomeText(fresh!, 'guide'), VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBe(1);
+    const old = readStoredOutcome(JSON.parse(JSON.stringify(done(OLD, 0))));
+    expect(old).not.toBeNull();
+    const t = outcomeText(old!, 'operator');
+    expect(t).toContain('Уже были открыты, не менял (2): 10 августа 2027 — 9 мест, 11 августа 2027 — 4 места.');
+    expect(t).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(t).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+    // Поле не `true` (испорченная запись) — тоже «не знаю».
+    const odd = readStoredOutcome({ ...done(OLD, 0), perDate: [{ date: '2027-08-10', result: 'already_open', slots: 9, vedar: 'да' }] });
+    expect(outcomeText(odd!, 'operator')).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+  });
+
+  it('31 дата Ведара — сообщение не длиннее предела, объяснение на месте и одно', () => {
+    const many: DateOpenResult[] = Array.from({ length: 31 }, (_, i) =>
+      ({ date: `2027-07-${String(i + 1).padStart(2, '0')}`, result: 'already_open', slots: 9, vedar: true }));
+    for (const text of [proposalText({ ...view('operator', many), dates: many.map((r) => r.date) }).text, outcomeText(done(many, 0), 'operator')]) {
+      expect(text.length).toBeLessThanOrEqual(MAX_MESSAGE_CHARS);
+      expect(count(text, VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toBe(1);
+      tagsOnTotal(text, 31);
+    }
+  });
+
+  it('итог «Да» администратора в MAX: пометка у общего числа и его слова, одно объяснение; без дат Ведара — без них', () => {
+    const t = datesOutcomeText(done(PER), 'Лагуна-тур', 'max');
+    expect(t).toContain(`10 августа 2027 — всего мест 9 — ${VEDAR_SEATS_OPERATOR_TAG}`);
+    tagsOnTotal(t, 2, VEDAR_SEATS_ADMIN_CHAT_NOTE);
+    expect(count(t, VEDAR_SEATS_ADMIN_CHAT_NOTE)).toBe(1);
+    expect(t).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+    const plain = datesOutcomeText(done(OLD, 0), 'Лагуна-тур', null);
+    expect(plain).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(plain).not.toContain(VEDAR_SEATS_ADMIN_CHAT_NOTE);
+  });
+
+  it('помощник кабинета: общее число Ведара с пометкой и объяснение кабинета одно; дата оператора и старые исходы — без них', () => {
+    const tour = { title: 'Лагуна', maxParticipants: 9, isPublished: true, isActive: true };
+    const t = addSlotsReport({ ok: true, tour, written: 1, perDate: PER }, 6);
+    expect(t).toContain(`10 августа 2027 — всего мест 9 — ${VEDAR_SEATS_OPERATOR_TAG}`);
+    expect(t).toMatch(/11 августа 2027 — 4 места/);
+    tagsOnTotal(t, 2, VEDAR_SEATS_OPERATOR_NOTE);
+    expect(count(t, VEDAR_SEATS_OPERATOR_NOTE)).toBe(1);
+    // Помощник — на сайте: слова кабинета, а не чата.
+    expect(t).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+    const plain = addSlotsReport({ ok: true, tour, written: 0, perDate: OLD }, 6);
+    expect(plain).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(plain).not.toContain(VEDAR_SEATS_OPERATOR_NOTE);
+  });
+
+  it('помощник кабинета: даты Ведара только в «и ещё N» — объяснения нет; среди показанных — есть', () => {
+    const tour = { title: 'Лагуна', maxParticipants: 9, isPublished: true, isActive: true };
+    const day = (d: number, vedar: boolean): DateOpenResult =>
+      ({ date: `2027-08-${String(d).padStart(2, '0')}`, result: 'already_open', slots: vedar ? 9 : 4, vedar });
+    // 1–10 августа — даты оператора, 11–12 — Ведара: строка показывает первые 10 и «и ещё 2».
+    const hidden = addSlotsReport({ ok: true, tour, written: 0, perDate: Array.from({ length: 12 }, (_, i) => day(i + 1, i >= 10)) }, 6);
+    expect(hidden).toMatch(/и ещё 2/);
+    expect(hidden).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(hidden).not.toContain(VEDAR_SEATS_OPERATOR_NOTE);
+    const shown = addSlotsReport({ ok: true, tour, written: 0, perDate: Array.from({ length: 12 }, (_, i) => day(i + 1, i === 9 || i >= 10)) }, 6);
+    tagsOnTotal(shown, 1, VEDAR_SEATS_OPERATOR_NOTE);
+    expect(count(shown, VEDAR_SEATS_OPERATOR_NOTE)).toBe(1);
+  });
+});
+
+describe('список «даты» администратора в MAX', () => {
+  const NOW = Date.parse('2099-07-01T00:00:00Z');
+  const slot = (date: string, remaining: number, availableSlots: number, vedarSeats?: boolean) =>
+    ({ date, availableSlots, bookedSlots: availableSlots - remaining, remaining, priceOverride: null, vedarSeats });
+
+  it('у даты Ведара рядом со свободными — общее число с пометкой; объяснение одно, в шапке; у даты оператора — без них', async () => {
+    query.mockResolvedValue({ rows: [{ id: '1', title: 'Лагуна', operator: 'Лагуна-тур' }, { id: '2', title: 'Горелый', operator: 'Вулкан' }] });
+    avail.mockImplementation(async (id: string) => (id === '1'
+      ? [slot('2099-07-10', 5, 7, true), slot('2099-07-11', 6, 6, false)]
+      : [slot('2099-07-12', 3, 4)]));
+    const { text } = await readOpenDates(NOW);
+    expect(text).toContain(`10.07 — 5 (всего мест 7 — ${VEDAR_SEATS_OPERATOR_TAG}), 11.07 — 6`);
+    expect(text).toContain('Горелый: 12.07 — 3');
+    tagsOnTotal(text, 1, VEDAR_SEATS_ADMIN_CHAT_NOTE);
+    expect(count(text, VEDAR_SEATS_ADMIN_CHAT_NOTE)).toBe(1);
+    expect(text.indexOf(VEDAR_SEATS_ADMIN_CHAT_NOTE)).toBeLessThan(text.indexOf('• '));
+    expect(text).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+  });
+
+  it('перевод строки в названии тура — пометка всё равно с объяснением', async () => {
+    query.mockResolvedValue({ rows: [{ id: '1', title: 'Лагуна\nэкспедиция', operator: 'Лагуна-тур' }] });
+    avail.mockResolvedValue([slot('2099-07-10', 5, 7, true)]);
+    const { text } = await readOpenDates(NOW);
+    expect(text).toContain(`— ${VEDAR_SEATS_OPERATOR_TAG}`);
+    expect(count(text, VEDAR_SEATS_ADMIN_CHAT_NOTE)).toBe(1);
+  });
+
+  it('дат Ведара нет — ни пометки, ни объяснения', async () => {
+    query.mockResolvedValue({ rows: [{ id: '2', title: 'Горелый', operator: 'Вулкан' }] });
+    avail.mockResolvedValue([slot('2099-07-12', 3, 4, false)]);
+    const { text } = await readOpenDates(NOW);
+    expect(text).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(text).not.toContain(VEDAR_SEATS_ADMIN_CHAT_NOTE);
+  });
+
+  it('строка с пометкой не вошла в сообщение — объяснения нет', async () => {
+    const filler = Array.from({ length: 59 }, (_, i) => ({ id: String(100 + i), title: `Тур ${'о'.repeat(40)} ${i}`, operator: 'Аборигены' }));
+    query.mockResolvedValue({ rows: [...filler, { id: '1', title: 'Лагуна', operator: 'Яр' }] });
+    avail.mockImplementation(async (id: string) => (id === '1'
+      ? [slot('2099-07-10', 5, 7, true)]
+      : Array.from({ length: 8 }, (_, d) => slot(`2099-07-${String(10 + d).padStart(2, '0')}`, 3, 4))));
+    const cut = (await readOpenDates(NOW)).text;
+    expect(cut.length).toBeLessThanOrEqual(ADMIN_MAX_MESSAGE_CHARS);
+    expect(cut).toMatch(/…и ещё \d+ — откройте админку\./);
+    expect(cut).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(cut).not.toContain(VEDAR_SEATS_ADMIN_CHAT_NOTE);
+  });
+
+  it('у любой длины списка пометка не стоит без объяснения; вошла бы только без объяснения — объяснение остаётся', async () => {
+    avail.mockImplementation(async (id: string) => (id === '1' ? [slot('2099-07-10', 5, 7, true)] : [slot('2099-07-12', 3, 4)]));
+    const seen = new Set<string>();
+    for (let len = 3700; len >= 2800; len -= 20) {
+      query.mockResolvedValue({ rows: [{ id: '2', title: 'о'.repeat(len), operator: 'А' }, { id: '1', title: 'Лагуна', operator: 'Я' }] });
+      const { text } = await readOpenDates(NOW);
+      expect(text.length).toBeLessThanOrEqual(ADMIN_MAX_MESSAGE_CHARS);
+      const tag = text.includes(`— ${VEDAR_SEATS_OPERATOR_TAG}`);
+      const note = text.includes(VEDAR_SEATS_ADMIN_CHAT_NOTE);
+      if (tag) expect(note, `длина ${len}: пометка без объяснения`).toBe(true);
+      seen.add(`${tag}/${note}`);
+    }
+    // Встретились все три случая: строка не вошла ни с объяснением, ни без
+    // него; вошла бы только без него; вошла с ним.
+    expect([...seen].sort()).toEqual(['false/false', 'false/true', 'true/true']);
   });
 });

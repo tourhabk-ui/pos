@@ -1212,6 +1212,108 @@ withPg('общая запись дат тура на настоящем PostgreS
     });
   });
 
+  it('миграция 1543, исход «уже открыта»: помощник кабинета и чат называют у даты Ведара общее число с пометкой, у даты оператора — без неё; дату, открытую другим писателем между чтением и записью, — тоже', async () => {
+    const { OperatorAgency } = await import('@/lib/agents/agencies/operator-agency');
+    const { VEDAR_SEATS_OPERATOR_NOTE } = await import('@/lib/tours/seats-origin');
+    const ctx = {
+      user: { userId: 'd0e10000-0000-4000-8000-0000000000aa', role: 'operator' },
+      task: {}, platform: { routesCount: 0, activeOperators: 0, toursCount: 0 },
+      execution: { agentName: 't', startedAt: new Date() },
+    } as unknown as Parameters<InstanceType<typeof OperatorAgency>['addSlots']>[0];
+    const t = await addTour(operatorA, 'Уже открыта и метка', { season_start: '2027-05-01', season_end: '2027-09-30' });
+    // 10 августа — число назвал Ведар (9), 11 августа — оператор (4).
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+       VALUES ($1, '2027-08-10', 9, FALSE, 'platform_capacity'), ($1, '2027-08-11', 4, FALSE, NULL)`,
+      [t],
+    );
+    const marks = async () => (await pool.query<{ date: string; slots: number; origin: string | null }>(
+      `SELECT date::text AS date, available_slots AS slots, slots_origin AS origin
+         FROM tour_availability WHERE operator_tour_id = $1 ORDER BY date`, [t],
+    )).rows;
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${TODAY}T00:00:00Z`));
+    try {
+      const res = await new OperatorAgency().addSlots(ctx, `открой даты туру ${t} 2027-08-10 и 2027-08-11, 6 мест`);
+      const perDate = (res.data as { perDate: Array<{ date: string; result: string; slots?: number; vedar?: boolean }> }).perDate;
+      expect(perDate).toEqual([
+        { date: '2027-08-10', result: 'already_open', slots: 9, vedar: true },
+        { date: '2027-08-11', result: 'already_open', slots: 4, vedar: false },
+      ]);
+      expect(res.response).toContain('всего мест 9 — число назвал Ведар');
+      expect(res.response).toContain('4 места');
+      expect(res.response).not.toMatch(/всего мест 4/);
+      expect(res.response.split(VEDAR_SEATS_OPERATOR_NOTE).length - 1).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Чат (тот же вход, что превью и нажатие): исход несёт пометку, места и метка не тронуты.
+    const viaChat = await mod.openTourDates(chat(t, ['2027-08-10', '2027-08-11'], 6));
+    expect(viaChat).toMatchObject({
+      ok: true, written: 0,
+      perDate: [
+        { date: '2027-08-10', result: 'already_open', slots: 9, vedar: true },
+        { date: '2027-08-11', result: 'already_open', slots: 4, vedar: false },
+      ],
+    });
+    expect(await marks()).toEqual([
+      { date: '2027-08-10', slots: 9, origin: 'platform_capacity' },
+      { date: '2027-08-11', slots: 4, origin: null },
+    ]);
+
+    // Снятая строка даты Ведара: чтение видит её снятой и собирается открыть
+    // заново, а другой писатель в ту же минуту возвращает строку. Запись её
+    // не трогает, исход перечитывается — «уже открыта» с пометкой Ведара.
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin, deleted_at)
+       VALUES ($1, '2027-08-12', 9, FALSE, 'platform_capacity', NOW())`,
+      [t],
+    );
+    const other = await pool.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(
+        `UPDATE tour_availability SET deleted_at = NULL WHERE operator_tour_id = $1 AND date = '2027-08-12'`, [t],
+      );
+      const pending = mod.openTourDates(chat(t, ['2027-08-12'], 6));
+      expect(await someoneWaitsOnLock(), 'upsert обязан ждать чужую правку той же даты').toBe(true);
+      await other.query('COMMIT');
+      expect(await pending).toMatchObject({
+        ok: true, written: 0, perDate: [{ date: '2027-08-12', result: 'already_open', slots: 9, vedar: true }],
+      });
+    } finally {
+      other.release();
+    }
+    expect((await marks()).find((r) => r.date === '2027-08-12')).toEqual({ date: '2027-08-12', slots: 9, origin: 'platform_capacity' });
+
+    // Та же гонка, но другой писатель возвращает строку со СВОИМ числом
+    // мест: триггер 1543 снимает метку. Исход перечитывается после записи —
+    // «уже открыта» без пометки, а не метка из чтения до блокировки.
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin, deleted_at)
+       VALUES ($1, '2027-08-13', 9, FALSE, 'platform_capacity', NOW())`,
+      [t],
+    );
+    const own = await pool.connect();
+    try {
+      await own.query('BEGIN');
+      await own.query(
+        `UPDATE tour_availability SET deleted_at = NULL, available_slots = 5 WHERE operator_tour_id = $1 AND date = '2027-08-13'`, [t],
+      );
+      const pending = mod.openTourDates(chat(t, ['2027-08-13'], 6));
+      expect(await someoneWaitsOnLock(), 'upsert обязан ждать чужую правку той же даты').toBe(true);
+      await own.query('COMMIT');
+      expect(await pending).toMatchObject({
+        ok: true, written: 0, perDate: [{ date: '2027-08-13', result: 'already_open', slots: 5, vedar: false }],
+      });
+    } finally {
+      own.release();
+    }
+    expect((await marks()).find((r) => r.date === '2027-08-13')).toEqual({ date: '2027-08-13', slots: 5, origin: null });
+  });
+
   it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {
     const { askOperatorAboutDate, tourRequestPrefix } = await import('@/lib/requests/tour-date-question');
     const { PLATFORM_CLOSED_LEAD_NOTE } = await import('@/lib/mcp/booking-closed-date');
