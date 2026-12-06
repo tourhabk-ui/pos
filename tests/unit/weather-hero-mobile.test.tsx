@@ -112,8 +112,12 @@ describe('разметка героя', () => {
     expect(head.tagName).toBe('HEADER');
     expect(head.className).not.toMatch(/contents/);
     expect(h1[0].className).not.toMatch(/sr-only|hidden/);
-    expect(head.querySelector('.wx6-intro')!.className).not.toMatch(/sr-only|hidden/);
-    expect(head.textContent).toContain(
+    // Вводный абзац в DOM ниже недели (не в header), видимый текст, не сокращён.
+    expect(head.querySelector('.wx6-intro')).toBeNull();
+    const intro = container.querySelector('.wx6-intro')!;
+    expect(intro.tagName).toBe('P');
+    expect(intro.className).not.toMatch(/sr-only|hidden/);
+    expect(intro.textContent).toContain(
       'Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.',
     );
   });
