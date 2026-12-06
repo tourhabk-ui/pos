@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { pageContainer } from '@/lib/layout/page-width';
 import type { ReactNode } from 'react';
 import {
-  AlertTriangle, CalendarDays, ChevronDown, ChevronRight, Clock, Cloud, CloudSun,
+  AlertTriangle, CalendarDays, ChevronDown, ChevronRight, Clock, Cloud,
   Compass, Droplets, Eye, Gauge, MapPin, Phone, ShieldCheck, Sun, Sunrise, Thermometer, Umbrella, Wind,
 } from 'lucide-react';
 import type { ForecastDay } from '@/lib/planner/intelligence';
@@ -72,10 +72,6 @@ const HOUR_COL_M = 46;
 /** Телефон v6: ниже кривая (кривая + значки + часы ≈ 110 px, было ~140). */
 const CURVE_H_M = 64;
 const CURVE_PAD_M = { padTop: 20, padBottom: 8 } as const;
-
-function addDays(iso: string, n: number): string {
-  return new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-}
 
 /** День ли в этот час — по восходу и закату его дня; не знаем — undefined. */
 function isDayAt(time: string | null | undefined, days: ForecastDay[]): boolean | undefined {
@@ -1042,61 +1038,6 @@ function SafetyLink() {
   );
 }
 
-/* ── Все места ────────────────────────────────────────────────────────── */
-
-/** «+2…+7°, 0,8 мм, до 13 м/с» — день одной строкой для списка мест. */
-function shortDay(d: ForecastDay | undefined): string {
-  if (!d) return 'нет в прогнозе';
-  const t = tempRange(d.tempMin, d.tempMax) ?? 'температура —';
-  const p = d.precipMm === null ? 'осадки —' : d.precipMm < PRECIP_DRY_MM ? 'без осадков' : `${fmtNumber(d.precipMm)} мм`;
-  const wind = d.windKmh === null ? 'ветер —' : `до ${Math.round(d.windKmh / 3.6)} м/с`;
-  return `${t}, ${p}, ${wind}`;
-}
-
-function Overview({ all, today, current }: { all: PlaceWeather[]; today: string; current: string }) {
-  const tomorrow = addDays(today, 1);
-  return (
-    <section className="ds-section flex flex-col gap-2" aria-labelledby="weather-all">
-      <h2 id="weather-all" className="ds-h2 flex items-center gap-2">
-        <CloudSun size={20} aria-hidden className="text-[var(--ocean)]" />
-        Все места: сегодня и завтра
-      </h2>
-      <ul className="grid gap-2 sm:grid-cols-2">
-        {all.map((w) => {
-          const todayDay = w.kind === 'ok' ? w.days.find((d) => d.date === today) : undefined;
-          return (
-            <li key={w.place.slug}>
-              <Link
-                href={weatherPlaceHref(w.place)}
-                aria-current={w.place.slug === current ? 'page' : undefined}
-                className="flex min-h-[44px] flex-col gap-1.5 rounded-3xl border border-[var(--border)] bg-[var(--bg-card)] p-4 no-underline transition-colors duration-200 hover:bg-[var(--bg-hover)]"
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[var(--text-primary)]">{w.place.name}</span>
-                  {w.kind === 'ok' && todayDay && <ConditionIcon code={todayDay.weatherCode} size={22} />}
-                </span>
-                {w.kind === 'ok' && w.elevationM !== null && w.elevationM >= 500 && (
-                  <span className="text-xs text-[var(--text-muted)]">точка на ~{Math.round(w.elevationM / 10) * 10} м</span>
-                )}
-                {w.kind === 'ok' ? (
-                  <span className="flex flex-col gap-0.5 text-sm text-[var(--text-secondary)] tabular-nums">
-                    <span>Сегодня {shortDay(todayDay)}</span>
-                    <span>Завтра {shortDay(w.days.find((d) => d.date === tomorrow))}</span>
-                  </span>
-                ) : (
-                  <span className="text-sm text-[var(--text-secondary)]">
-                    {w.kind === 'missing' ? 'места нет в справочнике' : 'прогноз не получили'}
-                  </span>
-                )}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
 function SelectedFallback({ w }: { w: PlaceWeather }) {
   if (w.kind === 'ok') return null;
   return (
@@ -1210,7 +1151,6 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <SelectedFallback w={selected} />
         </>
       )}
-      <Overview all={data.all} today={data.today} current={place.slug} />
       <SourceNote w={data.selected} places={WEATHER_PLACES} />
 
       <p className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">

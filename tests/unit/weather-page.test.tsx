@@ -279,19 +279,28 @@ describe('4. разметка', () => {
     expect(screen.getAllByText('нет данных').length).toBeGreaterThan(0);
   });
 
-  it('горная точка в списке мест подписана высотой: −17° вершины — не погода лагеря', () => {
+  it('горная точка подписана высотой: −17° вершины — не погода лагеря', () => {
     render(<WeatherView data={data()} />);
-    expect(screen.getByText('точка на ~2710 м')).toBeTruthy();
+    expect(screen.getAllByText(/Высота точки ~2710 м — прогноз для этой высоты/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('точка на ~2710 м')).toBeNull();
   });
 
   it('текущее место отмечено, у остальных — честное «прогноз не получили»', () => {
     const { container } = render(<WeatherView data={data()} />);
     const current = container.querySelectorAll('a[aria-current="page"]');
     expect([...current].every((a) => a.getAttribute('href') === '/weather/avachinsky')).toBe(true);
-    // чипы, «Все места» и лента мест на телефоне (v6)
-    expect(current.length).toBe(3);
-    // «Все места» и лента мест на телефоне (v6): по одной подписи на каждое место без прогноза
-    expect(screen.getAllByText('прогноз не получили').length).toBe(2 * (WEATHER_PLACES.length - 1));
+    // чипы и лента мест на телефоне (v6)
+    expect(current.length).toBe(2);
+    // лента мест на телефоне (v6): по одной подписи на каждое место без прогноза
+    expect(screen.getAllByText('прогноз не получили').length).toBe(WEATHER_PLACES.length - 1);
+  });
+
+  it('в подвале нет дубля «Все места: сегодня и завтра»; источник и 112 на месте', () => {
+    const { container } = render(<WeatherView data={data()} />);
+    expect(screen.queryByRole('heading', { name: 'Все места: сегодня и завтра' })).toBeNull();
+    expect(container.querySelector('#weather-all')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Откуда прогноз' })).toBeTruthy();
+    expect(screen.getByText(/Экстренный телефон 112/)).toBeTruthy();
   });
 
   it('предупреждения — цветом уровня и сроком; «не прочитаны» не выдаётся за «нет»', () => {
