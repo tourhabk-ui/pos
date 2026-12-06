@@ -27,8 +27,9 @@ import { formatSafetyStatusForAgent } from '@/lib/safety/current-status';
 import { composeVolcanoReport, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 import {
   parseToursText, parseAvailabilityText, parseSafetyText, parseVolcanoText,
-  parseVolcanoAggregates, parseRuDayMonth, diffFields, contractParams, eventsFromGist,
+  parseVolcanoAggregates, parseRuDayMonth, diffFields, contractParams, eventsFromGist, SEATS_BY_VEDAR,
 } from '@/lib/quality/channel-parity';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_CATALOG_WORDS, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import {
   collectChannelParity, sameVolcano, PARITY_TOUR_IDS, PARITY_VOLCANOES, type ParityDeps,
 } from '@/lib/quality/channel-parity-collect';
@@ -315,6 +316,28 @@ describe('collectChannelParity', () => {
     // Ключи-числа JS хранит по возрастанию: порядок набора — в PARITY_TOUR_IDS, а не в объекте.
     expect(Object.keys(r.tours.mcp!).sort()).toEqual(PARITY_TOUR_IDS.map(String).sort());
     expect(Object.keys(r.volcanoes.ui!)).toEqual([...PARITY_VOLCANOES]);
+  });
+
+  it('дата, где число мест назвал Ведар (1543): обе стороны сверяются меткой, а не числом', async () => {
+    const tours = PARITY_TOUR_IDS.map((id) => `ID${id}: "Тур ${id}" — Быстрая  тип:rafting | Оп: Оператор Один | Мест: ${VEDAR_SEATS_CATALOG_WORDS} | Ближайшая дата: 3 октября`).join('\n');
+    const avail = `Тур "Тур 27" (ID27) — свободные даты:\n- 03.10 (2026-10-03): ${VEDAR_SEATS_TAG}, от 13 000 ₽/чел.\n- 04.10 (2026-10-04): свободно 3, от 13 000 ₽/чел.\n${VEDAR_SEATS_AGENT_NOTE}`;
+    const callMcp: ParityDeps['callMcp'] = async (tool, args) => (
+      tool === 'get_tours' ? tours : tool === 'get_tour_availability' ? avail : deps().callMcp(tool, args));
+    const p = parseAvailabilityText(avail);
+    expect(p?.dates.map((d) => [d.date, d.free, d.price_amount])).toEqual([['2026-10-03', SEATS_BY_VEDAR, 13000], ['2026-10-04', 3, 13000]]);
+    expect(parseToursText(tours, '2026-09-29').get(27)?.seats_free).toBe(SEATS_BY_VEDAR);
+
+    const same = await collectChannelParity(deps({
+      callMcp,
+      uiSlots: async () => [{ date: '2026-10-03', free_slots: 8, vedar_seats: true }, { date: '2026-10-04', free_slots: 3 }],
+    }));
+    expect(same.diffs.filter((d) => d.field === 'seats_free' || d.field.startsWith('seats:') || d.field.startsWith('date:'))).toEqual([]);
+    expect(same.tour_availability.mcp).toEqual([{ date: '2026-10-03', seats: SEATS_BY_VEDAR }, { date: '2026-10-04', seats: 3 }]);
+
+    // Метка на одной стороне — расхождение: MCP молчит о числе, а сайт его знает, или наоборот.
+    const apart = await collectChannelParity(deps({ callMcp, uiSlots: async () => [{ date: '2026-10-03', free_slots: 8 }, { date: '2026-10-04', free_slots: 3 }] }));
+    expect(apart.diffs).toContainEqual({ scope: 'availability:27', field: 'seats:2026-10-03', mcp: SEATS_BY_VEDAR, ui: 8 });
+    expect(apart.diffs).toContainEqual({ scope: 'tour:27', field: 'seats_free', mcp: SEATS_BY_VEDAR, ui: 8 });
   });
 
   it('отказ одного блока не гасит остальные и краснит ok', async () => {

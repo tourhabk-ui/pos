@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { publicSourceUrl } from '@/lib/text/source-attribution';
+import { decodeAlertLines } from '@/lib/safety/alert-text';
 
 export const dynamic = 'force-dynamic';
 
@@ -147,7 +148,7 @@ export async function GET(request: NextRequest) {
       durationDays: r.duration_days_raw != null ? Number(r.duration_days_raw) : null,
       bestMonths:   (r.best_months as number[] | null) ?? null,
       geometry:     (r.geometry as { type: string; coordinates: [number, number][] } | null) ?? null,
-      activeAlerts:  (r.active_alerts as string[] | null) ?? [],
+      activeAlerts:  decodeAlertLines((r.active_alerts as string[] | null) ?? []),
       alertSeverity: r.alert_severity != null ? Number(r.alert_severity) : 0,
       // null — статус не записан: это не «открыто» (§4.0).
       isOpen:        (r.is_open as boolean | null) ?? null,
