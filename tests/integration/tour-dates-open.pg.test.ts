@@ -1007,7 +1007,10 @@ withPg('общая запись дат тура на настоящем PostgreS
     const compact = await loadCompactDates(own);
     expect(compact.vedar?.dates).toEqual([d.notCap, d.fit2].sort());
     expect(compact.vedar?.tourNote).toMatch(/^Часть дат этого тура открыл Ведар/);
-    expect(JSON.stringify(compact)).not.toMatch(/free|slots|booked|available/);
+    // Ответ целиком: режим, даты и строки сервера; цифр, кроме дат, нет — число мест не уходит ни под каким ключом.
+    expect(Object.keys(compact).sort()).toEqual(['dates', 'mode', 'vedar']);
+    expect(Object.keys(compact.vedar ?? {}).sort()).toEqual(['dateNote', 'dates', 'tourNote']);
+    expect(JSON.stringify(compact).replace(/\d{4}-\d{2}-\d{2}/g, '').match(/\d+/g)).toBeNull();
   });
 
   it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {
