@@ -27,6 +27,7 @@ import { createPlannerCache, fetchAvailabilityForTour } from './data';
 import { planTourPrice, missingPriceText, PRICE_UNREAD_TEXT } from './tour-price';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import type { TourDayRead } from './tour-day-apply';
+import { VEDAR_SEATS_SHORT_TEXT } from '@/lib/tours/seats-origin';
 
 export interface TourDayInput {
   tourId: string;
@@ -104,12 +105,17 @@ function ofSeats(n: number): string {
  * тур, который берёт четверых, получали «возможно, придётся выбрать другую
  * дату», хотя другая дата не поможет). Потолок называется как записанный у
  * тура: он бывает и заглушкой автора миграции, подтверждает оператор.
+ *
+ * `vedar` — дату открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана
+ * броней): числа мест в строке нет, «высокого спроса» тоже — места никто не
+ * занимал. Мест по числу Ведара на группу не хватает — `VEDAR_SEATS_SHORT_TEXT`.
  */
-export function capacityWarningFor(remaining: number, maxParticipants: number | null, participants: number): string | undefined {
+export function capacityWarningFor(remaining: number, maxParticipants: number | null, participants: number, vedar = false): string | undefined {
   if (maxParticipants !== null && participants > maxParticipants) {
     return `На выезд тур берёт до ${maxParticipants} чел. (так записано у тура), вас ${participants}: на одну дату вся группа не войдёт. `
       + 'Заявка на всю группу уйдёт оператору запросом: несколько выездов или своя группа — по договорённости с ним.';
   }
+  if (vedar) return remaining < participants ? VEDAR_SEATS_SHORT_TEXT : undefined;
   if (remaining < participants) {
     // Потолок не записан (группа без ограничения) — «из N» не выдумывается (E3).
     const seats = maxParticipants !== null ? `${remaining} ${ofSeats(maxParticipants)}` : `${remaining} ${seatsWord(remaining)}`;
@@ -138,8 +144,11 @@ export async function rereadTourDay(input: TourDayInput): Promise<TourDayRead> {
     out.availability = slot ? 'open' : 'none';
     if (slot) {
       out.availableDate = slot.date;
-      out.slotsRemaining = slot.remaining;
-      const warn = capacityWarningFor(slot.remaining, input.maxParticipants, input.participants);
+      // Дата с меткой «число мест назвал Ведар»: числа в ответе нет (он
+      // уходит и в браузер — экран планировщика), есть сама метка.
+      if (slot.vedarSeats === true) out.vedarSeats = true;
+      else out.slotsRemaining = slot.remaining;
+      const warn = capacityWarningFor(slot.remaining, input.maxParticipants, input.participants, slot.vedarSeats === true);
       if (warn) out.capacityWarning = warn;
     }
   }
