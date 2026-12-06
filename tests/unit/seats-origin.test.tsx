@@ -78,8 +78,8 @@ describe('чтение страницы тура: loadCompactDates', () => {
     expect(await loadCompactDates(62, NOW)).toEqual({ mode: 'near', dates: ['2026-12-06', '2026-12-07'] });
   });
 
-  it('с метками — даты и слова, без чисел; прошедшая помеченная дата не берётся', async () => {
-    slots.rows = [row('2026-12-04', true), row('2026-12-06', true, 3), row('2026-12-07', false), row('2027-03-01', true)];
+  it('с метками — даты и слова, без чисел', async () => {
+    slots.rows = [row('2026-12-06', true, 3), row('2026-12-07', false), row('2027-03-01', true)];
     const r = await loadCompactDates(62, NOW);
     // Ответ целиком: даты, режим и строки сервера — других полей нет.
     expect(r).toEqual({
@@ -88,6 +88,20 @@ describe('чтение страницы тура: loadCompactDates', () => {
       vedar: { tourNote: SOME, dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2026-12-06', '2027-03-01'] },
     });
     expect(digitsBesideDates(r)).toEqual([]);
+  });
+
+  it('день базы отстаёт от дня Камчатки: дата, которую показывает полный календарь, тоже получает слова', async () => {
+    // 13:00 UTC 5 декабря — на Камчатке уже 6-е, а чтение (и календарь /slots) идёт с 5-го: день базы.
+    const AFTER_NOON_UTC = Date.parse('2026-12-05T13:00:00Z');
+    slots.rows = [row('2026-12-05', false), row('2026-12-06', true), row('2026-12-07', true)];
+    const gapUnmarked = await loadCompactDates(62, AFTER_NOON_UTC);
+    expect(gapUnmarked.dates).toEqual(['2026-12-06', '2026-12-07']);
+    // В календаре есть 5-е без метки — «Даты этого тура» сказать нельзя.
+    expect(gapUnmarked.vedar).toEqual({ tourNote: SOME, dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2026-12-06', '2026-12-07'] });
+    slots.rows = [row('2026-12-05', true), row('2026-12-06', false)];
+    const gapMarked = await loadCompactDates(62, AFTER_NOON_UTC);
+    // Помеченное 5-е можно выбрать в календаре — слова о нём есть.
+    expect(gapMarked.vedar?.dates).toEqual(['2026-12-05']);
   });
 
   it('метка дальше пяти дат-кнопок: даты из полного календаря названы, «часть» считается по всем открытым датам', async () => {

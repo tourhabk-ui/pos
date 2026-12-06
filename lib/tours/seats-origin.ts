@@ -46,8 +46,8 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Слова по открытым датам тура. `marked` — даты с меткой, `open` — все
- * открытые даты с местами, о которых говорит страница. Меток нет — null:
- * слов нет.
+ * открытые даты с местами, которые можно выбрать на странице (то же чтение,
+ * что у полного календаря). Меток нет — null: слов нет.
  */
 export function vedarSeatsFor(open: readonly string[], marked: readonly string[]): VedarSeats | null {
   const openSet = new Set(open.filter((d) => ISO.test(d)));

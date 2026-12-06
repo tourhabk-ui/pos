@@ -16,10 +16,14 @@ export async function loadCompactDates(tourId: number | string, now: number = Da
     if (r.status !== 'ok') return { mode: 'failed', dates: [] };
     // Из строк берём только дату и метку «число мест назвал Ведар»: число мест
     // дальше этой функции не идёт, слова о метке собирает сервер.
-    const today = kamchatkaToday(now);
-    const picked = pickCompactDates(r.slots.map((s) => s.date), today);
-    const open = r.slots.map((s) => s.date).filter((d) => d >= today);
-    const vedar = vedarSeatsFor(open, r.slots.filter((s) => s.vedar_seats).map((s) => s.date));
+    const dates = r.slots.map((s) => s.date);
+    const picked = pickCompactDates(dates, kamchatkaToday(now));
+    // Слова о метке — по всем датам чтения, а не по кнопкам: полный календарь
+    // (GET /slots) показывает то же чтение, а оно начинается с дня базы, который
+    // до полудня UTC отстаёт от дня Камчатки. Любая дата, которую можно выбрать в
+    // календаре, должна получить свои слова, и «Даты этого тура» не должны
+    // говориться, пока в календаре есть дата без метки.
+    const vedar = vedarSeatsFor(dates, r.slots.filter((s) => s.vedar_seats).map((s) => s.date));
     return vedar ? { ...picked, vedar } : picked;
   } catch (err) {
     console.error('[compact-dates] ближайшие даты не прочитаны:', logText(err instanceof Error ? err.message : err, 200));

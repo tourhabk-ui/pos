@@ -932,7 +932,7 @@ withPg('общая запись дат тура на настоящем PostgreS
                  CASE WHEN $7::text = 'now' THEN NOW() ELSE ${IN_1420} END + make_interval(mins => $8::int))`,
         [tour, date, slots, o.closed ?? false, applied, o.deleted ?? false, o.created ?? 'in1420', o.editedMin ?? 0],
       );
-    const d = { fit: await day(30), notCap: await day(31), edited: await day(32), past: await day(-1), later: await day(33),
+    const d = { fit: await day(30), notCap: await day(31), edited: await day(32), past: await day(-2), later: await day(33),
       closed: await day(34), deleted: await day(35), fit2: await day(36) };
     await put(own, d.fit, 9);
     await put(own, d.notCap, 7);
