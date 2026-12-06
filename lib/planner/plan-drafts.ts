@@ -19,7 +19,7 @@ import { pool } from '@/lib/db-pool';
 import { redactPII } from '@/lib/security/pii-redact';
 import type { DayPlan } from './engine';
 import type { EditablePlan, PlanParams } from './plan-edit';
-import { markVedarSeatsOnRead } from './seats-origin-on-read';
+import { markVedarSeatsOnRead, type SeatsOriginRead } from './seats-origin-on-read';
 
 /**
  * Откуда черновик: чат Кузьмича, MCP, план группы или личный кабинет — замена
@@ -49,7 +49,13 @@ export interface PlanDraft extends EditablePlan {
 }
 
 export type DraftRead =
-  | { kind: 'found'; draft: PlanDraft }
+  /**
+   * `seats` — исход сверки дат туров с меткой «дату открыл Ведар»
+   * (lib/planner/seats-origin-on-read). `failed` — дни показаны осторожно
+   * («занятость не прочиталась»), и записывать их обратно нельзя: разовый
+   * сбой стал бы состоянием плана (ревью #4207).
+   */
+  | { kind: 'found'; draft: PlanDraft; seats: SeatsOriginRead }
   | { kind: 'missing' }
   | { kind: 'failed' };
 
@@ -102,8 +108,14 @@ export async function loadDraft(id: string): Promise<DraftRead> {
     // Черновик, записанный до метки «дату открыл Ведар», несёт число мест на
     // такой дате — его снимает чтение (ревью #4207, lib/planner/seats-origin-on-read).
     const people = Number.isFinite(r.params?.adults) ? r.params.adults + (Array.isArray(r.params.children) ? r.params.children.length : 0) : null;
-    const days = Array.isArray(r.days) ? (await markVedarSeatsOnRead(r.days, people, 'черновик плана')).days : r.days;
-    return { kind: 'found', draft: { id: r.id, params: r.params, days, revision: r.revision, expiresAt, wishes: r.wishes ?? null, ...surface } };
+    const check = Array.isArray(r.days)
+      ? await markVedarSeatsOnRead(r.days, people, 'черновик плана')
+      : { days: r.days, read: 'nothing_to_check' as const };
+    return {
+      kind: 'found',
+      draft: { id: r.id, params: r.params, days: check.days, revision: r.revision, expiresAt, wishes: r.wishes ?? null, ...surface },
+      seats: check.read,
+    };
   } catch (err) {
     logFail('черновик не прочитан', err);
     return { kind: 'failed' };

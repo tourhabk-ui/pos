@@ -1443,6 +1443,12 @@ export async function editTripPlanForKuzmich(args: {
   if (read.kind === 'missing') {
     return `План ${id} не найден: ID неверный или плану больше 7 дней. Собери новый через make_trip_plan — править нечего, новый план с нуля здесь не строю.`;
   }
+  // Даты туров не сверились с меткой «дату открыл Ведар» — дни прочитаны
+  // осторожно («занятость не прочиталась»). Записать их правкой — сделать
+  // разовый сбой состоянием плана: день больше не сверялся бы (ревью #4207).
+  if (read.seats === 'failed') {
+    return 'План сейчас прочитался не целиком: даты туров не сверились. Правку не записал, чтобы не сохранить непроверенное, — повтори её чуть позже. Сам план на месте, собирать заново не нужно.';
+  }
   const draft = read.draft;
   const result = await applyPlanEdit({ params: draft.params, days: draft.days }, parsed.edit);
   if (!result.ok) return `Правку не сделал: ${result.reason} План остался прежним.\n\n${planIdLine(draft.id, draft.revision)}`;

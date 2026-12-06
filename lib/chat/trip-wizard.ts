@@ -21,8 +21,7 @@ import { tourRuns } from '@/lib/planner/day-card-view';
 import type { DayPlan } from '@/lib/planner/engine';
 import type { DayPlaceCard } from '@/lib/planner/day-place-cards';
 import {
-  VEDAR_SEATS_SHORT_TEXT, VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE, VEDAR_SEATS_TOURIST_SHORT_NOTE,
-  VEDAR_SEATS_TOURIST_SHORT_WORDS,
+  VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE, VEDAR_SEATS_TOURIST_SHORT_NOTE, VEDAR_SEATS_TOURIST_SHORT_WORDS,
 } from '@/lib/tours/seats-origin';
 
 export const WIZARD_BUTTON = 'Спланировать поездку';
@@ -274,9 +273,13 @@ function vedarDay(d: DayPlan): boolean {
   return Boolean(d.realTour) && d.availability === 'open' && d.vedarSeats === true;
 }
 
-/** Дата Ведара, где по его числу вся группа не входит: гейт заявки считает места этим числом. */
+/**
+ * Дата Ведара, где вся группа не входит: мест по его числу меньше, чем людей
+ * (`VEDAR_SEATS_SHORT_TEXT`), или группа больше, чем тур берёт на выезд
+ * (строка потолка). Так же, как метка пункта `vedar_short` в планере.
+ */
 function vedarShortDay(d: DayPlan): boolean {
-  return vedarDay(d) && d.capacityWarning === VEDAR_SEATS_SHORT_TEXT;
+  return vedarDay(d) && Boolean(d.capacityWarning);
 }
 
 function seatsWord(d: DayPlan): string {

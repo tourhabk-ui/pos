@@ -44,6 +44,8 @@ let DRAFT_ROW: Record<string, unknown> | null = null;
 let TRIP_ROW: Record<string, unknown> | null = null;
 /** Запросы сверки меток — что ушло в базу. */
 const MARK_QUERIES: unknown[][] = [];
+/** Записи правки черновика — что ушло в базу. */
+const UPDATES: unknown[][] = [];
 
 vi.mock('@/lib/db-pool', () => ({
   pool: {
@@ -56,6 +58,7 @@ vi.mock('@/lib/db-pool', () => ({
         if (MARKS_FAIL) throw Object.assign(new Error('down'), { code: '57P01' });
         return { rows: MARKS.map((m) => ({ tour_id: m.split('|')[0], date: m.split('|')[1] })) };
       }
+      if (sql.includes('UPDATE trip_plan_drafts')) { UPDATES.push(params); return { rows: [{ revision: 2 }] }; }
       if (sql.includes('FROM trip_plan_drafts')) return { rows: DRAFT_ROW ? [DRAFT_ROW] : [] };
       if (sql.includes('FROM user_trips')) return { rows: TRIP_ROW ? [TRIP_ROW] : [] };
       return { rows: [] };
@@ -134,7 +137,7 @@ import type { TourDayInput, TourDayRead } from '@/lib/planner/tour-day-reread';
 import { planItemStatus, isUncheckedItem, uncheckedItemsLine, PLAN_ITEM_STATUS } from '@/lib/planner/item-status';
 import { PlanItemBadge } from '@/components/planner/PlanItemBadge';
 import { currentFacts, optionFacts, dayWithOption, type DayOption } from '@/lib/planner/day-options';
-import { formatTripPlanForChat, tourAvailabilityLine } from '@/lib/kuzmich/trip-plan-tool';
+import { editTripPlanForKuzmich, formatTripPlanForChat, tourAvailabilityLine } from '@/lib/kuzmich/trip-plan-tool';
 import { dayAvailabilityLine } from '@/lib/trips/day-availability';
 import { readDayAvailability } from '@/lib/trips/day-fresh';
 import { planForLead, planLeadLines } from '@/lib/planner/plan-for-lead';
@@ -568,6 +571,15 @@ describe('мастер «Спланировать поездку» в Telegram �
     expect(VEDAR_SEATS_TOURIST_SHORT_NOTE).not.toMatch(/\d/);
   });
 
+  it('группа больше, чем тур берёт на выезд, на дате Ведара — сказано так же', async () => {
+    const { days } = await engineDay(2);
+    const tourDay = days.find((d) => d.realTour?.tourId === '49')!;
+    const over = days.map((d) => (d === tourDay ? { ...d, capacityWarning: capacityWarningFor(15, 4, 6, true) } : d));
+    expect(dayLines(over, '2027-07-10').join('\n')).toContain(`— ${VEDAR_SEATS_TAG}, ${VEDAR_SEATS_TOURIST_SHORT_WORDS}`);
+    const out = await buildWizardPlan(ready, { makePlan: async () => `Страница плана: https://vedarai.ru/trip/${ID}`, loadDays: async () => over });
+    expect(out.text).toContain(VEDAR_SEATS_TOURIST_SHORT_NOTE);
+  });
+
   it('группа входит — второго объяснения нет', async () => {
     const { days } = await engineDay(2);
     const out = await buildWizardPlan(ready, { makePlan: async () => `Страница плана: https://vedarai.ru/trip/${ID}`, loadDays: async () => days });
@@ -686,6 +698,38 @@ describe('план, записанный до метки: число снима�
     log.mockRestore();
     expect(r.read).toBe('failed');
     expect(r.days[0]).toEqual(marked);
+  });
+
+  it('черновик: сверка не прочиталась — правка Кузьмича и MCP не записывается', async () => {
+    MARKS_FAIL = true;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    DRAFT_ROW = {
+      id: '11111111-2222-4333-8444-555555555555', params: { ...PROFILE, adults: 3, children: [] },
+      days: [oldDay({ slotsRemaining: 2, capacityWarning: 'Свободно 2 из 15 мест, вас 3. Возможно, придётся выбрать другую дату.' })],
+      revision: 1, expires_at: '2027-07-01T00:00:00.000Z', wishes: null, surface: 'mcp',
+    };
+    const read = await loadDraft('11111111-2222-4333-8444-555555555555');
+    expect(read.kind === 'found' && read.seats).toBe('failed');
+    const writes = UPDATES.length;
+    const reply = await editTripPlanForKuzmich({ plan_id: '11111111-2222-4333-8444-555555555555', action: 'set_lodging', lodging: 'премиум' });
+    log.mockRestore();
+    expect(reply).toContain('Правку не записал');
+    expect(UPDATES.length).toBe(writes);
+  });
+
+  it('черновик: сверка прочиталась — исход в ответе чтения', async () => {
+    MARKS = [];
+    DRAFT_ROW = {
+      id: '11111111-2222-4333-8444-555555555555', params: { ...PROFILE, adults: 2, children: [] },
+      days: [oldDay()], revision: 1, expires_at: '2027-07-01T00:00:00.000Z', wishes: null, surface: 'mcp',
+    };
+    const read = await loadDraft('11111111-2222-4333-8444-555555555555');
+    expect(read.kind === 'found' && read.seats).toBe('checked');
+    // Сверилось — правка записывается как прежде.
+    const writes = UPDATES.length;
+    const reply = await editTripPlanForKuzmich({ plan_id: '11111111-2222-4333-8444-555555555555', action: 'set_lodging', lodging: 'премиум' });
+    expect(reply).not.toContain('Правку не записал');
+    expect(UPDATES.length).toBe(writes + 1);
   });
 
   it('сохранённая поездка: сверка не прочиталась — «свободно с …» в заявке нет', async () => {
