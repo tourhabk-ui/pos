@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle, XCircle, AlertOctagon, HelpCircle, Users } from 'lucide-react';
 import type { PlaceRealtime } from './types';
 import { crowdsOnScale } from '@/lib/safety/profile-source';
-import { kamchatkaStamp, placeDayStatus, PARK_SEASON_ANSWER, PARK_SEASON_NOTE, type PlaceDayLevel } from '@/lib/safety/place-day-status';
+import { kamchatkaStamp, placeDayStatus, PARK_SEASON_NOTE, type PlaceDayLevel } from '@/lib/safety/place-day-status';
+import { placeDayAnswer, PLACE_DAY_GREEN_SCOPE } from '@/lib/safety/place-day-words';
 import { KURIL_NORTH_NOTE } from '@/lib/safety/kuril-north';
 
 interface Props {
@@ -34,38 +35,33 @@ interface Props {
  * опасно» / «Паводок на реке Камчатка» — ответ и причина двумя голосами.
  */
 const LEVEL_CONFIG: Record<PlaceDayLevel, {
-  bg: string; text: string; Icon: typeof CheckCircle; answer: string;
+  bg: string; text: string; Icon: typeof CheckCircle;
 }> = {
   closed: {
     bg: 'bg-[var(--danger)]/10 border-[var(--danger)]/30',
     text: 'text-[var(--danger)]',
     Icon: XCircle,
-    answer: 'Закрыто для посещения',
   },
   red: {
     bg: 'bg-[var(--danger)]/10 border-[var(--danger)]/30',
     text: 'text-[var(--danger)]',
     Icon: AlertOctagon,
-    answer: 'Сегодня там опасно',
   },
   yellow: {
     bg: 'bg-[var(--warning)]/10 border-[var(--warning)]/30',
     text: 'text-[var(--warning)]',
     Icon: AlertTriangle,
-    answer: 'Есть предупреждение — прочитайте, прежде чем ехать',
   },
   green: {
     bg: 'bg-[var(--success)]/10 border-[var(--success)]/30',
     text: 'text-[var(--success)]',
     Icon: CheckCircle,
-    answer: 'Предупреждений по месту нет',
   },
   // Не знаем — не тревога и не «спокойно»: нейтральный тон, без зелёного.
   unknown: {
     bg: 'bg-[var(--bg-card)] border-[var(--border)]',
     text: 'text-[var(--text-secondary)]',
     Icon: HelpCircle,
-    answer: 'Обстановку сейчас не знаем',
   },
 };
 
@@ -121,9 +117,8 @@ export default function PlaceRealtimeStatus({ realtime, isVolcano = false, volca
   // «предупреждений нет»: они есть, просто не поднимают уровень.
   // Жёлтый от межсезонного закрытия троп парка (#3487, 19.11) — ответ
   // называет закрытие, а не общее «есть предупреждение».
-  const answer = level === 'green' && alerts.length > 0 ? 'Серьёзных предупреждений нет'
-    : parkSeason ? PARK_SEASON_ANSWER
-    : cfg.answer;
+  // Слова ответа — одни с блоком «Куда водит» страницы компании (lib/safety/place-day-words).
+  const answer = placeDayAnswer({ level, parkSeason }, alerts.length);
 
   // Строки под ответом. Своего текста вместо причины не выдумываем.
   const lines: string[] = [];
@@ -151,7 +146,7 @@ export default function PlaceRealtimeStatus({ realtime, isVolcano = false, volca
     }
     if (parkSeason) lines.push(PARK_SEASON_NOTE);
     if (level === 'green') {
-      lines.push('Это пересчёт по лентам предупреждений, а не проверка самого места: погоду и тропу проверьте перед выходом.');
+      lines.push(PLACE_DAY_GREEN_SCOPE);
     }
   }
 

@@ -703,6 +703,7 @@ const BY_LINK_READERS: Record<string, string> = {
   'lib/tours/nearest-free-date.ts': 'ближайшие свободные даты одного тура на его карточке',
   'lib/requests/tour-date-question.ts': 'вопрос оператору о дате с формы открытой карточки',
   'app/operators/[slug]/page.tsx': 'страница самой компании — её витрина',
+  'lib/operators/landing-places.ts': '«Куда водит» на странице самой компании: места её туров, тех же, что в блоке «Туры»',
   'lib/partner-sites/load.ts': 'сайт партнёра — его витрина',
   'lib/embed/widget-chat.ts': 'чат виджета на сайте партнёра — его витрина',
   'app/api/p/[code]/route.ts': 'подборка оператора, отправленная клиенту ссылкой',
