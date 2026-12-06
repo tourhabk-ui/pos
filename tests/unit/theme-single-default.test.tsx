@@ -45,6 +45,7 @@ import {
   WEATHER_DEFAULT_THEME,
   defaultThemeForPath,
   isWeatherPath,
+  readStoredTheme,
   themeBootScript,
 } from '@/lib/theme';
 import { ThemeProvider, useTheme } from '@/contexts/ThemeContext';
@@ -80,7 +81,7 @@ describe('одно значение по умолчанию', () => {
     const ctx = read('contexts/ThemeContext.tsx');
     expect(ctx, "провайдер снова выдумывает 'dark' для пустого хранилища").not.toMatch(/\?\?\s*'dark'/);
     expect(ctx).toContain('DEFAULT_THEME');
-    expect(ctx).toContain('resolveTheme');
+    expect(ctx).toContain('readStoredTheme');
     expect(ctx).toContain('defaultThemeForPath');
   });
 });
@@ -109,6 +110,14 @@ describe('путь /weather', () => {
     expect(defaultThemeForPath('/')).toBe('light');
     expect(defaultThemeForPath('/catalog')).toBe('light');
     expect(defaultThemeForPath('/api/weather')).toBe('light');
+  });
+
+  it('явный выбор в хранилище важнее умолчания пути', () => {
+    expect(readStoredTheme()).toBeNull();
+    localStorage.setItem(THEME_STORAGE_KEY, 'light');
+    expect(readStoredTheme()).toBe('light');
+    localStorage.setItem(THEME_STORAGE_KEY, 'purple');
+    expect(readStoredTheme()).toBeNull();
   });
 });
 

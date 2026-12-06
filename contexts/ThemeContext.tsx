@@ -27,12 +27,21 @@ import { usePathname } from 'next/navigation';
 import {
   DEFAULT_THEME,
   THEME_STORAGE_KEY,
-  applyThemeToDOM,
   defaultThemeForPath,
   readDomTheme,
-  resolveTheme,
+  readStoredTheme,
   type Theme,
 } from '@/lib/theme';
+
+function applyThemeToDOM(theme: Theme): void {
+  const root = document.documentElement;
+  root.setAttribute('data-theme', theme);
+  if (theme === 'dark') {
+    root.classList.add('dark');
+  } else {
+    root.classList.remove('dark');
+  }
+}
 
 interface ThemeContextValue {
   theme: Theme;
@@ -54,7 +63,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => defaultThemeForPath(pathname));
 
   useLayoutEffect(() => {
-    const next = resolveTheme(pathname);
+    const next = readStoredTheme() ?? defaultThemeForPath(pathname);
     applyThemeToDOM(next);
     setTheme(next);
   }, [pathname]);

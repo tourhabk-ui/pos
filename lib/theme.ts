@@ -67,18 +67,6 @@ export function readStoredTheme(): Theme | null {
   }
 }
 
-/** Тема с учётом явного выбора; без выбора — умолчание пути. */
-export function resolveTheme(pathname: string): Theme {
-  return readStoredTheme() ?? defaultThemeForPath(pathname);
-}
-
-export function applyThemeToDOM(theme: Theme): void {
-  if (typeof document === 'undefined') return;
-  const root = document.documentElement;
-  root.setAttribute('data-theme', theme);
-  root.classList.toggle('dark', theme === 'dark');
-}
-
 /**
  * Текст инлайн-скрипта против вспышки. Строится из тех же констант и того
  * же правила пути, что читает провайдер, — разойтись им негде. На /weather
