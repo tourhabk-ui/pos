@@ -414,8 +414,9 @@ describe('страница /flights: вёрстка v2, условия Сыщи�
     expect(container.querySelector('.photo-credit')).toBeNull();
     expect(container.textContent).not.toMatch(/Фото: Андрей Асеев|Zhuravlev|Wikimedia|CC BY-SA/);
     const img = container.querySelector('.bgph-img') as HTMLImageElement | null;
-    // Автор — только в alt (владелец: без видимой подписи).
-    expect(img?.getAttribute('alt')).toBe('Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев');
+    // Владелец: своё фото без какой-либо подписи, в том числе в alt.
+    expect(img?.getAttribute('alt')).toBe('Корякский вулкан над перроном аэропорта Елизово');
+    expect(container.innerHTML).not.toMatch(/Андрей Асеев/);
     const sources = [...container.querySelectorAll('.hero-photo picture source')];
     expect(sources).toHaveLength(2);
     expect(sources[0]?.getAttribute('media')).toBe('(min-width: 900px)');
