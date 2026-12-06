@@ -607,11 +607,20 @@ describe('/start lead: заявка пишется только после «С�
     expect(leadArgs()?.pd_consent?.at).toEqual(new Date('2027-01-10T05:00:00Z'));
   });
 
-  it('кнопка под прежним текстом не снимает согласие, данное под нынешним', async () => {
+  it('кнопка под прежним текстом не снимает согласие и не заводит второй показ', async () => {
     await post('/start lead');
     await press(leadConsentYesPayload());
     await press(signPayload('lc:y:2026-08-23'));
+    // Бот не просит согласия заново — оно уже дано: просит описать поездку.
+    expect(lastSent().text).toContain('Расскажите о поездке одним сообщением');
+    expect(sent().some((t) => t.includes('Текст согласия обновился'))).toBe(false);
     await post('Хотим на вулкан в августе, двое');
+    await flush();
+    expect(m.createLead).toHaveBeenCalledTimes(1);
+    // Показа не осталось: следующее «Согласен» — снова текст, а не вторая заявка.
+    await press(leadConsentYesPayload());
+    expect(sent().join('\n')).toContain('нажмите «Согласен» под текстом согласия');
+    await post('И ещё рыбалка в сентябре');
     await flush();
     expect(m.createLead).toHaveBeenCalledTimes(1);
   });

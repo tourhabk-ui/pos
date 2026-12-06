@@ -1882,9 +1882,16 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
         await sendHTML(leadChat, LEAD_DECLINED_TEXT);
         return;
       }
+      // Заявка уже ждёт описания: согласие дано под нынешним текстом. Повторное
+      // «Согласен» (двойное нажатие) и кнопка под прежним текстом его не
+      // трогают — время остаётся от первого нажатия, показ не заводится, бот
+      // повторяет просьбу (ревью Bugbot #4204). Снимает только «Не надо».
+      if (pendingLeadFlow.has(leadChat)) {
+        await sendHTML(leadChat, LEAD_ASK_TRIP_TEXT);
+        return;
+      }
       if (leadPress.kind === 'stale') {
-        // Кнопка под прежним текстом согласием на новый не считается. Уже
-        // данное под нынешним текстом согласие она не снимает.
+        // Кнопка под прежним текстом согласием на новый не считается.
         await sendHTML(leadChat, LEAD_CONSENT_STALE_TEXT);
         await offerLeadConsent(leadChat, cq.from.first_name);
         return;
@@ -1892,13 +1899,6 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
       const now = Date.now();
       const offeredAt = leadConsentOffered.get(leadChat);
       if (offeredAt === undefined || now - offeredAt > LEAD_CONSENT_OFFER_TTL_MS) {
-        // Двойное нажатие (ревью Bugbot #4204): первое уже приняло согласие и
-        // израсходовало показ, заявка ждёт описания. Согласие остаётся с
-        // временем первого нажатия — бот повторяет просьбу.
-        if (pendingLeadFlow.has(leadChat)) {
-          await sendHTML(leadChat, LEAD_ASK_TRIP_TEXT);
-          return;
-        }
         // Этому чату текст не показан (или показан давно) — согласием это
         // нажатие не считается: показать текст и ждать нажатия под ним.
         await sendHTML(leadChat, LEAD_CONSENT_REOFFER_TEXT);
