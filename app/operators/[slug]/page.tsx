@@ -37,7 +37,7 @@ import { landingServices, landingFeatures, landingFaq } from '@/lib/operators/la
 import { LandingGuideStubs } from '@/components/operators/LandingGuideStubs';
 import { landingTourGroups } from '@/lib/operators/landing-tours';
 import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
-import { loadLandingPlaces, operatorTourReviewCountSql } from '@/lib/operators/landing-places';
+import { loadLandingPlaces, operatorReviewCountSql } from '@/lib/operators/landing-places';
 import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 
@@ -90,10 +90,10 @@ async function getOperatorProfile(slug: string): Promise<OperatorProfileRow | nu
     `SELECT id, slug, name, category, description, short_description,
             hero_image, logo_image, gallery, gallery_credits, services, features, faq, season_info,
             reviews_data, contacts, location, legal_info, contact,
-            rating::text, review_count::text, is_verified, experience_years,
+            rating::text, review_count::text, is_verified, experience_years, photo_url,
             -- Живые отзывы о турах компании (часть 4 шаблона): счёт partners.review_count
             -- с миграции 1101 никто не пересчитывает, и «отзывов нет» по нему было бы неправдой.
-            ${operatorTourReviewCountSql('partners')} AS tour_review_count,
+            ${operatorReviewCountSql('partners')} AS tour_review_count,
             registry_status, registry_number,
             to_char(registry_checked_at AT TIME ZONE 'Asia/Kamchatka', 'DD.MM.YYYY') AS registry_checked_at,
             created_at::text,
@@ -545,6 +545,8 @@ export default async function OperatorProfilePage(
             who={who.nom}
             isGuide={profile.category === 'guide'}
             hasBio={Boolean(aboutText) || features.length > 0 || experienceYears !== null}
+            // Портрет из кабинета гида (partners.photo_url) — «фото нет» тогда не говорится (ревью Bugbot #4194).
+            hasPhoto={typeof profile.photo_url === 'string' && profile.photo_url.trim() !== ''}
             noReviews={reviewCount === 0 && tourReviewCount === 0}
           />
 

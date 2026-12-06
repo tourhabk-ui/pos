@@ -27,7 +27,13 @@ import type { FaqItem, FeatureItem, ServiceItem } from '@/lib/operators/profile-
  * эта форма: «место сбора» — не размер группы. «Компанией», «компанию» — о
  * людях; «о компании» — о фирме.
  */
-const PEOPLE_TOPIC = /(?<![а-яё])(?:групп|человек|чел\.|люд[еиья]|участник|турист|гост[ьяеи]|мест(?![а-яё])|вместимост|наполняемост|компани(?:ей|ю)(?![а-яё]))/i;
+// Формы слов, а не основы (ревью Bugbot #4194): «гостиница», «детский билет»,
+// «туристический», «групповой тур» — не тема о людях.
+const PEOPLE_TOPIC = new RegExp(
+  '(?<![а-яё])(?:(?:групп(?:а|ы|е|у|ой|ам|ами|ах)?|человек(?:а)?|люд(?:и|ей|ям|ьми)|участник(?:а|и|ов|ам)?'
+  + '|турист(?:а|ы|ов|ам)?|гост(?:ь|я|и|ей|ям)|мест|компани(?:ей|ю))(?![а-яё])|чел\\.|вместимост|наполняемост)',
+  'i',
+);
 
 /** Единица цены — не размер группы: «за человека», «на одного туриста», «с гостя». */
 const PRICE_UNIT = /(?<![а-яё])(?:за|на|с|со)\s+(?:одного\s+|каждого\s+|1\s+)?(?:человек[а]?|чел\.?|туриста|участника|гостя|взрослого|реб[её]нка|персону)(?![а-яё])/gi;
@@ -40,6 +46,14 @@ function pairStatesPeopleCount(head: string, body: string | undefined): boolean 
   return statesPeopleCount(head) || ASKS_GROUP_SIZE.test(topic) || (PEOPLE_TOPIC.test(topic) && mentionsNumber(body ?? ''));
 }
 
+/**
+ * Всё, что стоит рядом с заголовком услуги: описание, состав и цены. Число
+ * может стоять в любом из них (ревью Bugbot #4194: «Группа» — состав «8»).
+ */
+function serviceBody(s: ServiceItem): string {
+  return [s.desc ?? '', ...(s.includes ?? []), ...Object.entries(s.prices ?? {}).map(([k, v]) => `${k} ${v}`)].join(' ');
+}
+
 function dropped(text: string | undefined): string | undefined {
   if (!text) return text;
   return dropPeopleCount(text.trim()).text || undefined;
@@ -47,7 +61,7 @@ function dropped(text: string | undefined): string | undefined {
 
 export function landingServices(items: readonly ServiceItem[]): ServiceItem[] {
   return items
-    .filter((s) => !pairStatesPeopleCount(s.title, s.desc))
+    .filter((s) => !pairStatesPeopleCount(s.title, serviceBody(s)))
     .map((s) => ({
       ...s,
       desc: dropped(s.desc),
@@ -59,7 +73,8 @@ export function landingServices(items: readonly ServiceItem[]): ServiceItem[] {
 /** «До 6 человек: 60 000 ₽» — цена за размер группы, убирается; «за человека» — единица цены, остаётся. Пусто — нет и блока цен. */
 function prices(p: Record<string, string> | undefined): Record<string, string> | undefined {
   if (!p) return undefined;
-  const kept = Object.entries(p).filter(([k, v]) => !statesPeopleCount(`${k}: ${v}`));
+  // Через пробел, а не двоеточие: «группа: 8» иначе не узнавалось; и пара «подпись — сумма».
+  const kept = Object.entries(p).filter(([k, v]) => !statesPeopleCount(`${k} ${v}`) && !pairStatesPeopleCount(k, v));
   return kept.length > 0 ? Object.fromEntries(kept) : undefined;
 }
 
@@ -74,7 +89,7 @@ export function landingFeatures(items: readonly FeatureItem[]): FeatureItem[] {
  * («Сколько человек? — Небольшая компания»). Между «сколько» и счётным словом —
  * до двух слов («Сколько примерно человек?», «Сколько будет людей?»).
  */
-const ASKS_GROUP_SIZE = /сколько\s+(?:[а-яё]+\s+){0,2}(?:человек|людей|участник|турист|гост|дет|взросл|реб)|сколько\s+[^?]{0,20}в\s+групп|(?:размер|численност|наполняемост)[а-яё]*\s+групп|групп[а-яё]*\s+(?:[а-яё]+\s+){0,2}(?:по\s+)?(?:размер|численност)|(?:количеств|числ)[а-яё]*\s+(?:человек|людей|участник|турист|мест)/i;
+const ASKS_GROUP_SIZE = /сколько\s+(?:[а-яё]+\s+){0,2}(?:человек|людей|участник(?:ов)?|турист(?:ов)?|гостей|детей|взрослых|реб[её]нк(?:ов|а))(?![а-яё])|сколько\s+[^?]{0,20}в\s+групп|(?:размер|численност|наполняемост)[а-яё]*\s+групп|групп[а-яё]*\s+(?:[а-яё]+\s+){0,2}(?:по\s+)?(?:размер|численност)|(?:количеств|числ)[а-яё]*\s+(?:человек|людей|участник|турист|мест)/i;
 
 export function landingFaq(items: readonly FaqItem[]): FaqItem[] {
   return items.flatMap((item) => {

@@ -1359,8 +1359,10 @@ export interface OperatorProfileRow {
   gallery_credits?: unknown;
   /** partners.experience_years — стаж гида из кабинета (lib/guides/profile-write). */
   experience_years?: number | null;
-  /** Живые отзывы о турах компании, COUNT текстом (страница /operators/[slug]). */
+  /** Живые отзывы о компании (о её турах и о гиде), COUNT текстом (страница /operators/[slug]). */
   tour_review_count?: string | null;
+  /** partners.photo_url — портрет гида из кабинета. */
+  photo_url?: string | null;
   services: unknown[] | null;
   features: unknown[] | null;
   faq: unknown[] | null;

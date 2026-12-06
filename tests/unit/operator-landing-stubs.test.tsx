@@ -100,6 +100,23 @@ describe('тексты оператора без размера группы —
     ];
     for (const [q, a] of gone) expect(landingFaq([{ q, a }]), q).toEqual([]);
   });
+
+  // Ревью Bugbot #4194: формы слов, а не основы; число рядом с заголовком — в любом поле услуги.
+  it('гостиница, детский и взрослый билет, туристический сбор, групповой тур с ценой — остаются', () => {
+    const kept: Array<[string, string]> = [
+      ['Сколько стоит гостиница?', '5 000 ₽ за ночь.'], ['Сколько стоит детский билет?', '7 000 ₽.'],
+      ['Сколько стоит взрослый билет?', '12 000 ₽.'], ['Туристический сбор?', '100 ₽.'], ['Групповой тур — цена?', '15 000 ₽.'],
+    ];
+    for (const [q, a] of kept) expect(landingFaq([{ q, a }]), q).toHaveLength(1);
+    expect(landingFeatures([{ title: 'Гостиница рядом', desc: 'В 5 минутах.' }])).toHaveLength(1);
+  });
+
+  it('число размера группы в составе или в цене услуги — услуга уходит; «группа: 8» в цене — тоже', () => {
+    expect(landingServices([{ title: 'Группа', includes: ['8'] }])).toEqual([]);
+    expect(landingServices([{ title: 'Группа', prices: { лето: '8' } }])).toEqual([]);
+    expect(landingServices([{ title: 'Трансфер', prices: { группа: '8', лето: '15 000 ₽' } }])[0].prices).toEqual({ лето: '15 000 ₽' });
+    expect(landingServices([{ title: 'Трансфер', includes: ['Обед', 'Трансфер'], prices: { лето: '15 000 ₽ за человека' } }])).toHaveLength(1);
+  });
 });
 
 const PROFILE = {
@@ -140,7 +157,7 @@ describe('страница компании рендером', { timeout: 30_000
     expect(stubs.textContent).toContain('Этого на странице пока нет. Ведар не пишет за гида — дополнит он сам.');
     expect(within(stubs).getAllByText('Заполнит гид')).toHaveLength(3);
     expect(stubTitles(stubs)).toEqual(['Биография и стаж', 'Отзывы туристов', 'Фото гида']);
-    expect(stubs.textContent).toContain('Отзывов о турах на Ведаре пока нет.');
+    expect(stubs.textContent).toContain('Отзывов на Ведаре пока нет.');
     // Ни снимка, ни чисел, ни слов о стаже за гида.
     expect(stubs.querySelector('img')).toBeNull();
     expect(stubs.textContent).not.toMatch(/\d/);
@@ -150,6 +167,15 @@ describe('страница компании рендером', { timeout: 30_000
   it('рассказ о себе на странице есть — заглушки биографии нет', async () => {
     await renderPage();
     expect(stubTitles(section('Что дополнит гид'))).toEqual(['Отзывы туристов', 'Фото гида']);
+  });
+
+  // Ревью Bugbot #4194: портрет из кабинета гида — «фото нет» не говорится.
+  it('портрет гида записан — заглушки фото нет', async () => {
+    await renderPage({ ...BARE, photo_url: '/uploads/guide.jpg' });
+    expect(stubTitles(section('Что дополнит гид'))).toEqual(['Биография и стаж', 'Отзывы туристов']);
+    cleanup();
+    await renderPage({ ...BARE, photo_url: '   ' });
+    expect(stubTitles(section('Что дополнит гид'))).toContain('Фото гида');
   });
 
   it('стаж записан — он стоит в «О гиде» по сведениям гида, заглушки биографии нет', async () => {

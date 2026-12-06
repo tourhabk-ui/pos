@@ -133,10 +133,10 @@ withPg('«Куда водит»: места туров компании по з�
   });
 
   // Часть 4: «отзывов о турах нет» — по живым отзывам, а не по счёту partners.review_count.
-  it('живые отзывы о турах компании: видимый считается, скрытый модерацией и чужой — нет', async () => {
-    const { operatorTourReviewCountSql } = await import('@/lib/operators/landing-places');
+  it('живые отзывы о компании: видимый о туре и публичный о гиде считаются; скрытый, непубличный и чужой — нет', async () => {
+    const { operatorReviewCountSql } = await import('@/lib/operators/landing-places');
     const count = async (id: string) => (await pool.query<{ n: string }>(
-      `SELECT ${operatorTourReviewCountSql('partners')} AS n FROM partners WHERE id = $1`, [id],
+      `SELECT ${operatorReviewCountSql('partners')} AS n FROM partners WHERE id = $1`, [id],
     )).rows[0].n;
     expect(await count(OPERATOR)).toBe('0');
     const { rows: [t] } = await pool.query<{ id: string }>(`SELECT id::text FROM operator_tours WHERE operator_id = $1 AND deleted_at IS NULL LIMIT 1`, [OPERATOR]);
@@ -147,7 +147,13 @@ withPg('«Куда водит»: места туров компании по з�
       [t.id, o.id],
     );
     expect(await count(OPERATOR)).toBe('1');
-    expect(() => operatorTourReviewCountSql('p; DROP')).toThrow();
+    // Отзывы о самом гиде (guide_reviews): публичный считается, непубличный — нет.
+    await pool.query(
+      `INSERT INTO guide_reviews (guide_id, rating, comment, is_public) VALUES ($1, 5, 'о гиде', TRUE), ($1, 2, 'не публичный', FALSE)`,
+      [OPERATOR],
+    );
+    expect(await count(OPERATOR)).toBe('2');
+    expect(() => operatorReviewCountSql('p; DROP')).toThrow();
   });
 
   it('у компании без туров мест нет и строк нет', async () => {

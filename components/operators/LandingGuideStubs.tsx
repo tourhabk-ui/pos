@@ -7,9 +7,10 @@
  * странице этого правда нет (свежий взгляд #4194: блок говорил «данных нет»
  * под особенностью «С 2009 года»):
  *   - биография и стаж — нет ни описания, ни особенностей, ни записанного стажа;
- *   - отзывы — когда и счёт компании, и живые отзывы о её турах равны нулю;
+ *   - отзывы — когда и счёт компании, и живые отзывы о её турах и о гиде равны нулю;
  *     не прочиталось или не ноль — ничего не утверждаем;
- *   - фото гида — только у гида: снимки туров вместо него не подставляются; у
+ *   - фото гида — только у гида и только без записанного портрета (photo_url):
+ *     снимки туров вместо него не подставляются; у
  *     компании в галерее может быть и команда, «нет» о ней не говорим.
  * Нечего дополнить — блока нет.
  */
@@ -21,8 +22,10 @@ interface Props {
   isGuide: boolean;
   /** На странице уже есть рассказ о себе: описание, особенности или стаж. */
   hasBio: boolean;
-  /** Отзывов нет — и по счёту компании, и по живым отзывам о турах; не знаем — false. */
+  /** Отзывов нет — и по счёту компании, и по живым отзывам о турах и о гиде; не знаем — false. */
   noReviews: boolean;
+  /** Портрет гида уже записан (partners.photo_url) — заглушки фото нет. */
+  hasPhoto?: boolean;
 }
 
 function Stub({ title, who, children }: { title: string; who: string; children?: ReactNode }) {
@@ -37,17 +40,17 @@ function Stub({ title, who, children }: { title: string; who: string; children?:
 
 const COLS: Record<number, string> = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3' };
 
-export function LandingGuideStubs({ who, isGuide, hasBio, noReviews }: Props) {
+export function LandingGuideStubs({ who, isGuide, hasBio, noReviews, hasPhoto = false }: Props) {
   const stubs: ReactNode[] = [];
   if (!hasBio) stubs.push(<Stub key="bio" title={isGuide ? 'Биография и стаж' : 'История и опыт компании'} who={who} />);
   if (noReviews) {
     stubs.push(
       <Stub key="reviews" title="Отзывы туристов" who={who}>
-        <p className="text-sm text-[var(--text-secondary)]">Отзывов о турах на Ведаре пока нет.</p>
+        <p className="text-sm text-[var(--text-secondary)]">Отзывов на Ведаре пока нет.</p>
       </Stub>,
     );
   }
-  if (isGuide) stubs.push(<Stub key="photo" title="Фото гида" who={who} />);
+  if (isGuide && !hasPhoto) stubs.push(<Stub key="photo" title="Фото гида" who={who} />);
   if (stubs.length === 0) return null;
   return (
     <section className="ds-card p-5" aria-labelledby="landing-stubs-title">
