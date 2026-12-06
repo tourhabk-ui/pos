@@ -4,6 +4,7 @@ import { tourClosure } from '@/lib/routes/closures';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/title-fit';
+import { defaultOgImages } from '@/lib/seo/og-image';
 import { tourTitleTails } from '@/lib/seo/h1-templates';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { loadTourCard, getTourReviews } from '@/lib/tours/tour-detail-query';
@@ -72,7 +73,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // правило стояло только в мёртвой копии страницы под /marketplace, а живая
   // страница брала tour_image напрямую: ровно та болезнь двух карточек (§11).
   const hero = tourHeroImage(tour.photos, tour.tour_image);
-  const images = hero ? [{ url: hero }] : [];
+  // Нет своего кадра — общая картинка Ведара. Пустой массив заменил бы
+  // openGraph layout целиком и оставил бы превью без картинки (lib/seo/og-image).
+  const images = hero ? [{ url: hero }] : defaultOgImages();
 
   // Пара ru ↔ zh-CN есть у каждого живого тура: китайская страница — факты
   // из базы, проза без перевода туда не кладётся (lib/zh/content).
