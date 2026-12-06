@@ -61,7 +61,7 @@ const baseLead = (over: Partial<Lead> = {}): Lead => ({
 interface World {
   lead: Lead | null | Error;
   /** `vedar` — число мест на дате назвал Ведар (метка 1543, пункт 0.8 плана броней). */
-  free: { date: string; free: number; vedar?: boolean }[] | Error;
+  free: { date: string; free: number; vedar?: boolean; slots?: number }[] | Error;
   hasCalendar: boolean;
   /** Строка журнала, которую вернёт условная запись; null — запись не прошла. */
   changed: string | null | Error;
@@ -289,11 +289,11 @@ describe('выбор даты', () => {
     expect(callsOf(MY_TRIP_DATE_REQUEST_LOG_SQL)).toHaveLength(0);
   });
 
-  it('на новой дате число назвал Ведар — оператору пометка у числа и объяснение, при смене и при просьбе', async () => {
-    world.free = [{ date: '2027-07-18', free: 5, vedar: true }];
+  it('на новой дате общее число назвал Ведар — оператору оно рядом со свободными с пометкой и объяснение, при смене и при просьбе', async () => {
+    world.free = [{ date: '2027-07-18', free: 5, vedar: true, slots: 8 }];
     await pick('2027-07-18');
     const changed = (h.alert.mock.calls[0]![0] as { text: string }).text;
-    expect(changed).toContain(`свободно мест: 5 (${VEDAR_SEATS_OPERATOR_TAG}).`);
+    expect(changed).toContain(`свободно мест: 5 (всего мест 8 — ${VEDAR_SEATS_OPERATOR_TAG}).`);
     expect(changed.split(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toHaveLength(2);
     // Туристу слова оператора не уходят.
     expect(changed).not.toContain(VEDAR_SEATS_TOURIST_NOTE);
@@ -301,7 +301,7 @@ describe('выбор даты', () => {
     world.lead = baseLead({ answered: true });
     await pick('2027-07-18');
     const requested = (h.alert.mock.calls[0]![0] as { text: string }).text;
-    expect(requested).toContain(`свободно мест: 5 (${VEDAR_SEATS_OPERATOR_TAG}).`);
+    expect(requested).toContain(`свободно мест: 5 (всего мест 8 — ${VEDAR_SEATS_OPERATOR_TAG}).`);
     expect(requested.split(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toHaveLength(2);
   });
 

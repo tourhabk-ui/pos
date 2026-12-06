@@ -7,19 +7,20 @@
  */
 import { liveFreeSeats, type LiveSeats } from '@/lib/operators/live-seats';
 import { loadNearestFreeDates } from '@/lib/tours/nearest-free-date';
-import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 export interface PredraftFacts {
   /** null — на дату нет строки календаря; 'failed' — база не ответила. */
   seatsOnDate: LiveSeats;
   /** `vedar` — число мест на ближайшей дате назвал Ведар (метка 1543). */
-  nearest: { date: string; seats: number | null; vedar?: boolean } | null | 'failed';
+  nearest: { date: string; seats: number | null; vedar?: boolean; slots?: number | null } | null | 'failed';
 }
 
 /**
- * Число мест на дате назвал Ведар, а не оператор (метка 1543, пункт 0.8):
- * число оператору остаётся, рядом — пометка, и «мест хватает» сказано как
- * счёт по числу Ведара, а не как факт. Объяснение — одно, в конце черновика.
+ * Общее число мест на дате назвал Ведар, а не оператор (метка 1543, пункт
+ * 0.8): свободные оператору остаются, рядом — общее число с пометкой
+ * (`vedarSeatsChatTag`), и «мест хватает» сказано как счёт по числу Ведара,
+ * а не как факт. Объяснение — одно, в конце черновика.
  */
 export function predraftLines(date: string, participants: number | null, f: PredraftFacts): string[] {
   const out = ['<b>Черновик для вас</b> (гостю не отправлен):'];
@@ -31,11 +32,11 @@ export function predraftLines(date: string, participants: number | null, f: Pred
     const { free } = f.seatsOnDate;
     vedar = f.seatsOnDate.vedar;
     const enough = participants == null || free >= participants;
-    const notes = [participants ? `просят ${participants}` : null, vedar ? VEDAR_SEATS_OPERATOR_TAG : null].filter(Boolean);
+    const notes = [participants ? `просят ${participants}` : null, vedar ? vedarSeatsChatTag(f.seatsOnDate.slots) : null].filter(Boolean);
     out.push(`- Свободно на ${date}: ${free}${notes.length ? ` (${notes.join('; ')})` : ''}.`);
     if (enough && free > 0) {
       if (!vedar) { out.push('- Мест хватает — можно «Подтвердить».'); return out; }
-      out.push('- По числу Ведара мест хватает — если у вас на деле столько мест, можно «Подтвердить».');
+      out.push('- По числу Ведара мест хватает — если у вас на деле столько мест всего, можно «Подтвердить».');
       return vedarNote(out);
     }
   }
@@ -43,7 +44,8 @@ export function predraftLines(date: string, participants: number | null, f: Pred
   else if (f.nearest && f.nearest.date !== date) {
     const nearVedar = f.nearest.vedar === true && f.nearest.seats != null;
     vedar = vedar || nearVedar;
-    const seats = f.nearest.seats != null ? ` (мест ${f.nearest.seats}${nearVedar ? `, ${VEDAR_SEATS_OPERATOR_TAG}` : ''})` : '';
+    const seats = f.nearest.seats == null ? ''
+      : nearVedar ? ` (свободно ${f.nearest.seats}, ${vedarSeatsChatTag(f.nearest.slots)})` : ` (мест ${f.nearest.seats})`;
     out.push(`- Ближайшая свободная дата: ${f.nearest.date}${seats} — можно «Другая дата».`);
   } else if (!f.nearest) out.push('- Свободных дат в календаре нет.');
   return vedar ? vedarNote(out) : out;
@@ -57,6 +59,7 @@ export async function loadPredraftFacts(tourId: number, date: string): Promise<P
       date: nd.byId.get(String(tourId))!,
       seats: nd.seatsById.get(String(tourId)) ?? null,
       vedar: nd.vedarById.get(String(tourId)) === true,
+      slots: nd.slotsById.get(String(tourId)) ?? null,
     } : null;
   return { seatsOnDate, nearest };
 }

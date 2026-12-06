@@ -48,7 +48,7 @@ import { cabinetPayload, type DigestMode, type RemindWhen, type TouchOutcome } f
 import { menuRows } from '@/lib/roles/chat-menu';
 import { MCHS_CHAT_BUTTON } from '@/lib/safety/mchs-chat';
 import type { LiveSeats } from '@/lib/operators/live-seats';
-import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 export type CabinetChannel = 'max' | 'telegram';
 
@@ -313,14 +313,15 @@ export function itemCardScreen(args: {
 
 /**
  * Строка живых мест карточки: число из базы или честное «не прочиталось».
- * Число мест на дате назвал Ведар — рядом пометка `VEDAR_SEATS_OPERATOR_TAG`.
+ * Общее число мест на дате назвал Ведар — оно рядом со свободными, с пометкой
+ * (`vedarSeatsChatTag`): Ведар назвал общее число, а не свободные.
  */
 export function liveSeatsLine(seats: { date: string; free: LiveSeats } | null | 'failed'): string | null {
   if (seats === null) return null;
   if (seats === 'failed' || seats.free === 'failed') return 'Свободные места не прочитались — проверьте календарь.';
   const d = ruShort(seats.date);
   if (seats.free === null) return `На ${d} даты в календаре нет.`;
-  const tag = seats.free.vedar ? `; ${VEDAR_SEATS_OPERATOR_TAG}` : '';
+  const tag = seats.free.vedar ? `; ${vedarSeatsChatTag(seats.free.slots)}` : '';
   return `Свободно на ${d}: ${seats.free.free} (сейчас, из календаря${tag}).`;
 }
 

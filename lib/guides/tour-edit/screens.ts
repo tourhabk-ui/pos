@@ -20,7 +20,7 @@ import type { TourProgramStep } from '@/lib/tours/tour-write';
 import { FIELD_LABEL, LIMITS, type EditField, type EditReject, type EditValue } from './parse';
 import { DRAFT_TTL_HOURS, type ChatTour, type TourDay } from './store';
 import { ownTourStateWords, publishBlockerLabel } from '@/lib/guides/own-tour-words';
-import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 const BUTTON_TEXT_MAX = 40;
 /** Дней на странице дат. */
@@ -425,10 +425,11 @@ export function datesScreen(args: { tour: ChatTour; days: readonly TourDay[]; pa
     const open = d.slots !== null && !d.closed && d.slots > 0;
     let state: string;
     if (open) {
-      // Число мест назвал Ведар (метка 1543, пункт 0.8) — пометка у числа.
+      // Общее число мест назвал Ведар (метка 1543, пункт 0.8) — те же слова,
+      // что у свободных мест в других сообщениях чата: «всего мест N — …».
       const vedar = d.vedarSeats === true;
       if (vedar) vedarShown = true;
-      state = `открыта: мест ${d.slots}${vedar ? ` · ${VEDAR_SEATS_OPERATOR_TAG}` : ''}${d.taken > 0 ? `, записано ${d.taken}` : ''}`;
+      state = `открыта: ${vedar ? vedarSeatsChatTag(d.slots) : `мест ${d.slots}`}${d.taken > 0 ? `, записано ${d.taken}` : ''}`;
     }
     else if (d.closed) state = `закрыта${d.taken > 0 ? `, записано ${d.taken}` : ''}`;
     // В любой день сезона день без строки календаря свободен для заявки (lib/tours/request-window).

@@ -22,15 +22,16 @@ import { tourTitleMatchesQuery } from '@/lib/operators/chat-dates/parse';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
-import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 import type { SlotInfo } from '@/lib/planner/data';
 
 /**
- * Дата партнёру помощником: число мест остаётся (это его тур), а на дате,
- * где число назвал Ведар (метка 1543, пункт 0.8), — пометка рядом с числом.
+ * Дата партнёру помощником: свободные места остаются (это его тур), а на
+ * дате, где общее число мест назвал Ведар (метка 1543, пункт 0.8), — рядом
+ * общее число с пометкой: Ведар назвал его, а не свободные.
  */
 const slotWords = (s: SlotInfo): string =>
-  `${s.date}: свободно ${s.remaining}${s.vedarSeats === true ? ` (${VEDAR_SEATS_OPERATOR_TAG})` : ''}`;
+  `${s.date}: свободно ${s.remaining}${s.vedarSeats === true ? ` (${vedarSeatsChatTag(s.availableSlots)})` : ''}`;
 
 export const MY_TOURS_TOOL_NAME = 'my_tours_schedule';
 
@@ -178,7 +179,8 @@ export async function runMyToursSchedule(
     }
   }
   if (vedarShown) {
-    lines.push(`Пометка «${VEDAR_SEATS_OPERATOR_TAG}»: называя такое число партнёру, держи пометку рядом с ним и объясни словами: `
+    lines.push(`Пометка «${VEDAR_SEATS_OPERATOR_TAG}» стоит у ОБЩЕГО числа мест на дате, а не у свободных: его назвал Ведар, а не партнёр. `
+      + 'Называя партнёру места на такой дате, называй и общее число с пометкой и объясни словами: '
       + VEDAR_SEATS_OPERATOR_CHAT_NOTE);
   }
   return lines.join('\n');

@@ -13,7 +13,7 @@ import { pool } from '@/lib/db-pool';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 import { holdButtons } from '@/lib/operators/seat-hold-buttons';
 import { forgetLiveSeats, liveFreeSeats } from '@/lib/operators/live-seats';
-import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
@@ -89,7 +89,7 @@ export async function holdPress(opts: {
         // Гейт удержания считает по числу на дате и тогда, когда его назвал
         // Ведар (вопрос 3 плана броней): меняются только слова — отказ
         // говорит, чьё это число и как его поправить.
-        const refusal = `Свободно только ${free.free} на ${fmt(date)}${free.vedar ? ` (${VEDAR_SEATS_OPERATOR_TAG})` : ''}, а нужно ${n}. Ничего не занял.`;
+        const refusal = `Свободно только ${free.free} на ${fmt(date)}${free.vedar ? ` (${vedarSeatsChatTag(free.slots)})` : ''}, а нужно ${n}. Ничего не занял.`;
         return { text: free.vedar ? `${refusal}\n${VEDAR_SEATS_OPERATOR_CHAT_NOTE}` : refusal, rows: [] };
       }
       const res = await pool.query(
