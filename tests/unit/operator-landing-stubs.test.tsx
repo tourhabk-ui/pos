@@ -109,6 +109,10 @@ describe('тексты оператора без размера группы —
     ];
     for (const [q, a] of kept) expect(landingFaq([{ q, a }]), q).toHaveLength(1);
     expect(landingFeatures([{ title: 'Гостиница рядом', desc: 'В 5 минутах.' }])).toHaveLength(1);
+    // «Места» — точки маршрута, а не места в машине (ревью Bugbot #4194).
+    for (const [q, a] of [['Какие места посетим?', '3 озера и 2 вулкана.'], ['Места сбора?', 'У морвокзала в 9:00.']] as const) {
+      expect(landingFaq([{ q, a }]), q).toHaveLength(1);
+    }
     // Вопрос о цене с людьми в нём — о цене: число в ответе — сумма.
     for (const [q, a] of [['Сколько стоит для туристов?', '15 000 ₽.'], ['Цена для гостей?', '3 000 ₽.']] as const) {
       expect(landingFaq([{ q, a }]), q).toHaveLength(1);
