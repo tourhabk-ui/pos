@@ -15,6 +15,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourPath } from '@/lib/tours/tour-url';
 import { activityLabel } from '@/lib/tours/labels';
 import { cardDuration } from '@/lib/tours/card-facts';
+import { hasAvailabilitySql } from '@/lib/search/tour-search';
 import { pickRelatedTours, type RelatedCandidate, type RelatedProbe } from '@/lib/tours/related-pick';
 
 export interface RelatedTourItem {
@@ -56,11 +57,13 @@ export async function loadRelatedTours(probe: RelatedProbe): Promise<RelatedTour
       activity_type: string | null; main_place_id: string | null; route_id: string | null;
       season_start: string | null; season_end: string | null;
       duration_type: string | null; multi_day_count: number | null; duration_hours: string | null;
+      has_availability: boolean;
     }>(
       `SELECT ot.id::text AS id, ot.slug, ot.title, p.id::text AS partner_id, p.name AS operator_name,
               ot.activity_type, ot.main_place_id::text AS main_place_id, ot.route_id::text AS route_id,
               ot.season_start::text AS season_start, ot.season_end::text AS season_end,
-              ot.duration_type, ot.multi_day_count, ot.duration_hours::text AS duration_hours
+              ot.duration_type, ot.multi_day_count, ot.duration_hours::text AS duration_hours,
+              ${hasAvailabilitySql()} AS has_availability
          FROM operator_tours ot
          JOIN partners p ON ot.operator_id = p.id
         WHERE ${publicTourSql('ot')}
@@ -73,6 +76,7 @@ export async function loadRelatedTours(probe: RelatedProbe): Promise<RelatedTour
       seasonStart: r.season_start, seasonEnd: r.season_end,
       durationType: r.duration_type, multiDayCount: r.multi_day_count == null ? null : Number(r.multi_day_count),
       durationHours: r.duration_hours,
+      hasAvailability: r.has_availability,
     }));
     return toRelatedItems(pickRelatedTours(probe, candidates));
   } catch (e) {

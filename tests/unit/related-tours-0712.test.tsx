@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { pickRelatedTours, relatedTier, seasonOverlap, type RelatedCandidate, type RelatedProbe } from '@/lib/tours/related-pick';
+import { pickRelatedTours, relatedSeasonOver, relatedTier, seasonOverlap, type RelatedCandidate, type RelatedProbe } from '@/lib/tours/related-pick';
 import { relatedMeta, toRelatedItems } from '@/lib/tours/related-tours';
 import { RelatedTours } from '@/components/tours/RelatedTours';
 
@@ -57,15 +57,35 @@ describe('pickRelatedTours — отбор', () => {
   });
 
   it('сезон — довесок внутри уровня, затем стабильно по id (числом, не строкой)', () => {
+    // now внутри сезона тура 50, иначе он выпал бы как season_over.
+    const mid = new Date('2026-07-15T12:00:00Z');
     const out = pickRelatedTours(probe, [
       c('100', { activityType: 'volcano' }),
       c('9', { activityType: 'volcano' }),
       c('50', { activityType: 'volcano', seasonStart: '2026-07-01', seasonEnd: '2026-08-31' }),
-    ]);
+    ], mid);
     expect(out.map((x) => x.id)).toEqual(['50', '9', '100']);
     // Порядок не зависит от порядка входа — нет жребия.
-    const again = pickRelatedTours(probe, [c('9', { activityType: 'volcano' }), c('50', { activityType: 'volcano', seasonStart: '2026-07-01', seasonEnd: '2026-08-31' }), c('100', { activityType: 'volcano' })]);
+    const again = pickRelatedTours(probe, [c('9', { activityType: 'volcano' }), c('50', { activityType: 'volcano', seasonStart: '2026-07-01', seasonEnd: '2026-08-31' }), c('100', { activityType: 'volcano' })], mid);
     expect(again.map((x) => x.id)).toEqual(['50', '9', '100']);
+  });
+
+  it('туры с закончившимся сезоном (catalogAvailability = season_over) не кандидаты', () => {
+    const now = new Date('2026-12-07T00:00:00Z');
+    const over = c('41', { activityType: 'volcano', seasonStart: '2026-06-01', seasonEnd: '2026-08-31' });
+    const open = c('42', { activityType: 'volcano', seasonStart: '2026-06-01', seasonEnd: '2027-09-30' });
+    const unknown = c('43', { activityType: 'volcano' }); // сезона нет — on_request, не отбрасываем
+    const stillDates = c('44', { activityType: 'volcano', seasonStart: '2026-06-01', seasonEnd: '2026-08-31', hasAvailability: true });
+    const weekLeft = c('45', { activityType: 'volcano', seasonStart: '2026-06-01', seasonEnd: '2026-12-10', durationType: 'multi_day', multiDayCount: 7 });
+    expect(relatedSeasonOver(over, now)).toBe(true);
+    expect(relatedSeasonOver(open, now)).toBe(false);
+    expect(relatedSeasonOver(unknown, now)).toBe(false);
+    expect(relatedSeasonOver(stillDates, now)).toBe(false);
+    expect(relatedSeasonOver(weekLeft, now)).toBe(true);
+    const out = pickRelatedTours(probe, [over, open, unknown, stillDates, weekLeft], now);
+    expect(out.map((x) => x.id)).toEqual(['42', '44', '43']);
+    // После отсева меньше двух живых — блока нет.
+    expect(pickRelatedTours(probe, [over, weekLeft, open], now)).toEqual([]);
   });
 
   it('уровень и сезон по отдельности', () => {
@@ -137,6 +157,7 @@ describe('место блока на карточке', () => {
   it('загрузчик идёт через шлюз витрины и не читает цену и размер группы', () => {
     const L = readFileSync(join(process.cwd(), 'lib/tours/related-tours.ts'), 'utf-8');
     expect(L).toMatch(/\$\{publicTourSql\('ot'\)\}/);
+    expect(L).toMatch(/\$\{hasAvailabilitySql\(\)\}/);
     expect(L).not.toMatch(/base_price|max_participants|min_participants/);
   });
 });

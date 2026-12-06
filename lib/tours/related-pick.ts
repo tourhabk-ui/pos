@@ -8,6 +8,9 @@
  *
  * Правило (детерминированное, без модели):
  *   - кандидаты — туры витрины (`publicTourSql` в загрузчике), кроме самого тура;
+ *     сезон не закончен: `catalogAvailability` ≠ `season_over` (как на витрине:
+ *     дат нет, и поездка уже не вмещается в сезон; есть открытая дата —
+ *     не отбрасываем, даже если дата конца сезона уже позади);
  *   - совпадение по убыванию: то же главное место (записанная связь
  *     `main_place_id`, не по имени и не по координатам) → тот же маршрут
  *     (`route_id`) → тот же вид активности (канонический ключ);
@@ -23,6 +26,7 @@
  * (по названию и цене), туристу не показывается.
  */
 import { canonicalActivity } from '@/lib/tours/labels';
+import { catalogAvailability } from '@/lib/tours/catalog-availability';
 
 export const RELATED_LIMIT = 4;
 export const RELATED_PER_OPERATOR = 2;
@@ -42,6 +46,8 @@ export interface RelatedCandidate {
   durationType?: string | null;
   multiDayCount?: number | null;
   durationHours?: string | number | null;
+  /** Есть хотя бы одна свободная дата; без поля — как «не знаю» у витрины. */
+  hasAvailability?: boolean | null;
 }
 
 /** Тур карточки. Сезон драйвер может отдать датой (`DATE` без ::text). */
@@ -95,11 +101,29 @@ function compareId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function hours(v: string | number | null | undefined): number | null {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Сезон кандидата уже не вмещает поездку — то же правило, что у карточки каталога. */
+export function relatedSeasonOver(c: RelatedCandidate, now: Date = new Date()): boolean {
+  return catalogAvailability({
+    has_availability: c.hasAvailability,
+    season_start: c.seasonStart,
+    season_end: c.seasonEnd,
+    duration_type: c.durationType ?? null,
+    multi_day_count: c.multiDayCount ?? null,
+    duration_hours: hours(c.durationHours),
+  }, now) === 'season_over';
+}
+
 /** Отбор «Похожих туров». Меньше `RELATED_MIN` — пустой массив (блока нет). */
-export function pickRelatedTours<T extends RelatedCandidate>(probe: RelatedProbe, candidates: readonly T[]): T[] {
+export function pickRelatedTours<T extends RelatedCandidate>(probe: RelatedProbe, candidates: readonly T[], now: Date = new Date()): T[] {
   const self = norm(probe.id);
   const scored = candidates
-    .filter((c) => norm(c.id) !== self)
+    .filter((c) => norm(c.id) !== self && !relatedSeasonOver(c, now))
     .map((c) => ({ c, tier: relatedTier(probe, c), season: seasonOverlap(probe, c) }))
     .filter((x) => x.tier > 0)
     .sort((x, y) => (y.tier - x.tier) || (y.season - x.season) || compareId(norm(x.c.id), norm(y.c.id)));
