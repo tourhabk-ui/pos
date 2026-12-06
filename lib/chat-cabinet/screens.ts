@@ -47,6 +47,8 @@ import { kamchatkaDate, ruShort, shiftDate } from '@/lib/analytics/kamchatka-day
 import { cabinetPayload, type DigestMode, type RemindWhen, type TouchOutcome } from '@/lib/chat-cabinet/payload';
 import { menuRows } from '@/lib/roles/chat-menu';
 import { MCHS_CHAT_BUTTON } from '@/lib/safety/mchs-chat';
+import type { LiveSeats } from '@/lib/operators/live-seats';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 
 export type CabinetChannel = 'max' | 'telegram';
 
@@ -230,7 +232,7 @@ export function itemCardScreen(args: {
   base: string;
   notice?: string | null;
   /** Живые места на дату предмета (lib/operators/live-seats). */
-  seats?: { date: string; free: number | null | 'failed' } | null | 'failed';
+  seats?: { date: string; free: LiveSeats } | null | 'failed';
 }): CabinetScreen {
   const { item, partner, channel } = args;
   const lines: Array<string | null> = [`<b>${INBOX_KIND_LABELS[item.kind]}</b>`, noticeLine(args.notice)];
@@ -242,6 +244,8 @@ export function itemCardScreen(args: {
   lines.push(`Ждёт ответа: ${waitingAge(item.waiting_minutes)}.`);
   const seatsLine = liveSeatsLine(args.seats ?? null);
   if (seatsLine) lines.push(seatsLine);
+  // Число мест на дате назвал Ведар (метка 1543): одно объяснение под строкой.
+  if (liveSeatsVedar(args.seats ?? null)) lines.push(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
   const showName = channel === 'max' && item.contact_id !== null;
   if (showName) lines.push(`Клиент: ${escapeHtml(contactLabel(item.contact_name))}`);
   // Telegram имён и телефонов не получает (решение 23.08): сказано, где они,
@@ -307,13 +311,22 @@ export function itemCardScreen(args: {
   return screen(lines, rows, showName);
 }
 
-/** Строка живых мест карточки: число из базы или честное «не прочиталось». */
-export function liveSeatsLine(seats: { date: string; free: number | null | 'failed' } | null | 'failed'): string | null {
+/**
+ * Строка живых мест карточки: число из базы или честное «не прочиталось».
+ * Число мест на дате назвал Ведар — рядом пометка `VEDAR_SEATS_OPERATOR_TAG`.
+ */
+export function liveSeatsLine(seats: { date: string; free: LiveSeats } | null | 'failed'): string | null {
   if (seats === null) return null;
   if (seats === 'failed' || seats.free === 'failed') return 'Свободные места не прочитались — проверьте календарь.';
   const d = ruShort(seats.date);
   if (seats.free === null) return `На ${d} даты в календаре нет.`;
-  return `Свободно на ${d}: ${seats.free} (сейчас, из календаря).`;
+  const tag = seats.free.vedar ? `; ${VEDAR_SEATS_OPERATOR_TAG}` : '';
+  return `Свободно на ${d}: ${seats.free.free} (сейчас, из календаря${tag}).`;
+}
+
+/** Число мест на дате предмета назвал Ведар — только при удачном чтении. */
+function liveSeatsVedar(seats: { date: string; free: LiveSeats } | null | 'failed'): boolean {
+  return seats !== null && seats !== 'failed' && seats.free !== null && seats.free !== 'failed' && seats.free.vedar;
 }
 
 // ── Сегодня ─────────────────────────────────────────────────────────────────

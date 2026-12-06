@@ -44,8 +44,10 @@ import { escapeHtml } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
-import { loadFreeDates } from '@/lib/tours/nearest-free-date';
-import { VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE } from '@/lib/tours/seats-origin';
+import { loadFreeDates, type FreeDate } from '@/lib/tours/nearest-free-date';
+import {
+  VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG, VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE,
+} from '@/lib/tours/seats-origin';
 import { parseMyTripDate, myTripDatePickPayload, myTripDateMenuPayload, MY_TRIP_CLOSED_BOOKING } from '@/lib/requests/my-trip-ask';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import type { LinkChannel } from '@/lib/requests/chat-links';
@@ -359,15 +361,22 @@ const AGENT_LINE = 'Передал ИИ-агент туриста, турист 
  * `refusedOn` — перенос после его «Нет мест» на прежнюю дату (1422): тогда
  * так и сказано, и ответить по новой дате он может кнопками под сообщением.
  * `agent` — действие передал ИИ-агент по ключу заявки: оператору это названо.
+ * `vedar` — число мест на новой дате назвал Ведар (метка 1543): оператору
+ * число остаётся, рядом — пометка и одно объяснение (пункт 0.8).
  */
 export function operatorDateText(
   kind: 'changed' | 'request',
-  u: { title: string; from: string; to: string; people: number; free: number; refusedOn?: string | null; agent?: boolean },
+  u: {
+    title: string; from: string; to: string; people: number; free: number;
+    refusedOn?: string | null; agent?: boolean; vedar?: boolean;
+  },
   /** Под сообщением есть кнопки ответа — только тогда текст зовёт к ним. */
   withButtons = true,
 ): string {
   const tour = `Тур «${escapeHtml(u.title)}», участников ${u.people}`;
-  const seats = `По календарю на ${ruDate(u.to)} свободно мест: ${u.free}.`;
+  const seats = u.vedar === true
+    ? `По календарю на ${ruDate(u.to)} свободно мест: ${u.free} (${VEDAR_SEATS_OPERATOR_TAG}).\n${VEDAR_SEATS_OPERATOR_CHAT_NOTE}`
+    : `По календарю на ${ruDate(u.to)} свободно мест: ${u.free}.`;
   const agent = u.agent ? [AGENT_LINE] : [];
   if (kind === 'changed' && u.refusedOn) {
     return [
@@ -428,7 +437,7 @@ export type DateOutcome =
   | { kind: 'failed' };
 
 /** Проверки пройдены: заявку можно менять на эту дату, мест хватает. */
-type DateReady = { u: Usable; slot: { date: string; free: number } };
+type DateReady = { u: Usable; slot: FreeDate };
 
 const isReady = (x: DateOutcome | DateReady): x is DateReady => 'slot' in x;
 
@@ -481,7 +490,7 @@ export async function changeLeadDateByClient(args: {
   const factsOf = (cur: Usable) => ({
     title: cur.title, from: cur.date, to: date, people: cur.people, free: slot.free,
     refusedOn: refusedOf(cur.lead).includes(cur.date) ? cur.date : null,
-    agent: viaAgent(channel),
+    agent: viaAgent(channel), vedar: slot.vedar,
   });
 
   if (!u.lead.answered) {

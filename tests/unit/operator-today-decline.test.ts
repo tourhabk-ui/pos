@@ -67,7 +67,7 @@ describe('«Сегодня» (PR2)', () => {
     expect(text).toContain('Выезды не прочитались');
   });
   it('строка мест: число, нет даты, отказ чтения', () => {
-    expect(liveSeatsLine({ date: '2026-11-05', free: 4 })).toMatch(/Свободно на .*: 4/);
+    expect(liveSeatsLine({ date: '2026-11-05', free: { free: 4, vedar: false } })).toMatch(/Свободно на .*: 4 \(сейчас, из календаря\)\./);
     expect(liveSeatsLine({ date: '2026-11-05', free: null })).toMatch(/даты в календаре нет/);
     expect(liveSeatsLine('failed')).toMatch(/не прочитались/);
     expect(liveSeatsLine(null)).toBeNull();
