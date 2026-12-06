@@ -38,7 +38,7 @@ import { tourDurationDays } from '@/lib/bookings/duration';
 import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
 import { readCalendarDate, type CalendarDateRead } from '@/lib/analytics/kamchatka-day';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
-import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent } from '@/lib/tours/seats-origin';
 
 export { groupTotalLabel, type GroupTotal } from '@/lib/tours/group-total';
 
@@ -1249,10 +1249,13 @@ export function yearAhead(today: string): string {
 
 /**
  * Объяснение пометки «места не подтверждены оператором» — одно на ответ и
- * только там, где пометка стоит (lib/tours/seats-origin).
+ * только там, где пометка стоит (lib/tours/seats-origin). `shortMarked` —
+ * у даты с пометкой для этой группы сказано «мест не хватит»: тогда второй
+ * строкой — что «заявку отправить можно» на неё не распространяется (ревью #4193).
  */
-function withVedarSeatsNote(lines: string[]): string[] {
-  return lines.some((l) => l.includes(VEDAR_SEATS_TAG)) ? [...lines, VEDAR_SEATS_AGENT_NOTE] : lines;
+function withVedarSeatsNote(lines: string[], shortMarked = false): string[] {
+  if (!lines.some((l) => l.includes(VEDAR_SEATS_TAG))) return lines;
+  return shortMarked ? [...lines, VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_SHORT_NOTE] : [...lines, VEDAR_SEATS_AGENT_NOTE];
 }
 
 export type NearestSlot =
@@ -1388,7 +1391,9 @@ async function shortGroupLines(
   tour: ResolvedTour, slots: Array<{ date: string; remaining: number; vedarSeats?: boolean }>, people: number,
   to: string, today: string, cache: ReturnType<typeof createPlannerCache>,
 ): Promise<string[]> {
-  const head = `На даты, где свободно меньше ${people}, мест на ${people} чел. не хватит: не называй там итог и не отправляй заявку на всю группу.`;
+  // Дату узнают по словам строки, а не по «свободно N»: на дате с пометкой
+  // (число мест назвал Ведар) числа в строке нет.
+  const head = `На даты, где сказано «на ${people} чел. мест не хватит», не называй итог и не отправляй заявку на всю группу.`;
   const inWindow = slots.find((s) => s.remaining >= people);
   if (inWindow) {
     return [`${head} Ближайшая ${groupDateForAgent(people, inWindow.vedarSeats)} — ${dayIn(inWindow.date, today)}, ${seatsForAgent(inWindow.remaining, inWindow.vedarSeats)}.`];
@@ -1572,7 +1577,7 @@ async function availabilityForTour(
     return [
       ...notes,
       `Тур "${tour.title}" (ID${tour.id}) — свободные даты (реальная занятость мест):`,
-      ...withVedarSeatsNote([...lines, ...more, ...groupLines]),
+      ...withVedarSeatsNote([...lines, ...more, ...groupLines], shown.some((s) => short(s) && s.vedarSeats === true)),
       ...await platformClosedLines(tour.id, from, to, today),
       // Ссылка — полным адресом: относительная у внешнего агента никуда не
       // ведёт (проверка MCP 29.09).

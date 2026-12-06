@@ -27,13 +27,14 @@ vi.mock('@/lib/tours/honest-price', () => ({ honestTourPrice: (...a: unknown[]) 
 import { pool } from '@/lib/db-pool';
 import { getTourAvailabilityForKuzmich } from '@/lib/kuzmich/tour-availability-tool';
 import { SEATS_BY_VEDAR, parseAvailabilityText } from '@/lib/quality/channel-parity';
-import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG, seatsForAgent } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_TAG, seatsForAgent } from '@/lib/tours/seats-origin';
 
 const q = pool.query as unknown as ReturnType<typeof vi.fn>;
 const TOUR = { id: 51, title: 'Лагуна: бухты', operator_id: 'op', base_price: 9000, price_unit: 'per_person', slug: 'laguna', multi_day_count: null, duration_hours: null };
 
 const slotLine = (out: string, iso: string) => out.split('\n').find((l) => l.includes(`(${iso})`)) ?? '';
 const notes = (out: string) => out.split('\n').filter((l) => l === VEDAR_SEATS_AGENT_NOTE).length;
+const shortNotes = (out: string) => out.split('\n').filter((l) => l === VEDAR_SEATS_SHORT_NOTE).length;
 
 describe('seatsForAgent: число или пометка', () => {
   it('метка — пометка без числа; нет метки или не прочитана — «свободно N»', () => {
@@ -43,6 +44,7 @@ describe('seatsForAgent: число или пометка', () => {
     expect(seatsForAgent(8, null)).toBe('свободно 8');
     expect(VEDAR_SEATS_TAG).not.toMatch(/\d/);
     expect(VEDAR_SEATS_AGENT_NOTE).not.toMatch(/\d/);
+    expect(VEDAR_SEATS_SHORT_NOTE).not.toMatch(/\d/);
   });
 });
 
@@ -70,6 +72,7 @@ describe('get_tour_availability: дата с меткой', () => {
     expect(slotLine(out, '2027-01-17')).toContain(VEDAR_SEATS_TAG);
     expect(out).not.toMatch(/свободно 8/);
     expect(notes(out)).toBe(1);
+    expect(shortNotes(out)).toBe(0);
     expect(parseAvailabilityText(out)?.dates.map((d) => [d.date, d.free])).toEqual([
       ['2027-01-15', SEATS_BY_VEDAR], ['2027-01-16', 3], ['2027-01-17', SEATS_BY_VEDAR],
     ]);
@@ -111,6 +114,29 @@ describe('get_tour_availability: дата с меткой', () => {
     expect(slotLine(out, '2027-01-15')).toMatch(/свободно 2, .*; на 4 чел\. мест не хватит$/);
     expect(out).not.toMatch(/свободно 8/);
     expect(notes(out)).toBe(1);
+    // Не хватает мест на дате без пометки — второй строки объяснения нет.
+    expect(shortNotes(out)).toBe(0);
+  });
+
+  it('группа больше мест на дате с пометкой: «заявку отправить можно» на неё не распространяется (ревью #4193)', async () => {
+    q.mockResolvedValueOnce({ rows: [TOUR] });
+    availability.mockResolvedValueOnce([
+      { date: '2027-01-15', remaining: 3, vedarSeats: true },
+      { date: '2027-01-16', remaining: 8, vedarSeats: true },
+    ]);
+    honest.mockResolvedValue({ total: 36000 });
+    const out = await getTourAvailabilityForKuzmich({ tour: '51', date_from: '2027-01-15', days: '2', people: '4' });
+    const shortLine = slotLine(out, '2027-01-15');
+    expect(shortLine.startsWith(`- 15.01 (2027-01-15): ${VEDAR_SEATS_TAG}, `)).toBe(true);
+    expect(shortLine.endsWith('; на 4 чел. мест не хватит')).toBe(true);
+    expect(notes(out)).toBe(1);
+    expect(shortNotes(out)).toBe(1);
+    // Строка группы узнаёт дату по словам строки, а не по «свободно N»: числа на дате с пометкой нет.
+    expect(out).toContain('На даты, где сказано «на 4 чел. мест не хватит», не называй итог и не отправляй заявку на всю группу.');
+    expect(out).not.toMatch(/свободно [38]|свободно меньше/);
+    expect(parseAvailabilityText(out)?.dates.map((d) => [d.date, d.free])).toEqual([
+      ['2027-01-15', SEATS_BY_VEDAR], ['2027-01-16', SEATS_BY_VEDAR],
+    ]);
   });
 
   it('пустое окно с группой: даты до и после окна с меткой — «дата для заявки», без «хватит мест»', async () => {

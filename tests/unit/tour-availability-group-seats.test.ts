@@ -52,7 +52,7 @@ describe('get_tour_availability: группа больше свободных м
     expect(honest).toHaveBeenCalledWith(expect.objectContaining({ tourDate: '2027-01-16', participants: 4 }));
     expect(slotLine(out, '2027-01-16')).toContain('итого за 4 чел.: 72');
 
-    expect(out).toMatch(/мест на 4 чел\. не хватит: не называй там итог/);
+    expect(out).toContain('На даты, где сказано «на 4 чел. мест не хватит», не называй итог и не отправляй заявку на всю группу.');
     expect(out).toMatch(/Ближайшая дата, где хватит мест на 4 чел\., — 16\.01\.2027, свободно 6\./);
     // Окно не ищется второй раз: подходящая дата уже в нём.
     expect(availability).toHaveBeenCalledTimes(1);
