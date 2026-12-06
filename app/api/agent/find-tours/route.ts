@@ -19,6 +19,11 @@
  * Порядок — правило 1в (слово владельца 29.10): дата выезда — фильтр запроса
  * и первый ключ (раньше — выше), внутри одной даты туры идут жребием дня, а
  * не «дешевле выше», как до 29.10. Потолок `limit` — после порядка.
+ *
+ * Дата, которую открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана
+ * броней): `available_spots` — null, вместо числа `seats_note`, и одно
+ * объяснение на ответ в `meta.seats_note_explain` (lib/tours/seats-origin).
+ * Отбор по `group_size` считает места как прежде: гейт брони тот же.
  */
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { publicTourSql } from '@/lib/tours/public-visibility';
@@ -28,6 +33,7 @@ import { query } from '@/lib/database';
 import { requireAgent } from '@/lib/auth/middleware';
 import { orderOffersBy } from '@/lib/tours/offer-order';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
+import { VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE } from '@/lib/tours/seats-origin';
 
 export const dynamic = 'force-dynamic';
 
@@ -90,6 +96,7 @@ export async function GET(req: NextRequest) {
       p.contacts->>'phone'                                             AS operator_phone,
       a.date::text                                                     AS available_date,
       GREATEST(0, LEAST(a.available_slots, COALESCE(t.max_participants, a.available_slots)) - occ.taken) AS available_spots,
+      (a.slots_origin IS NOT DISTINCT FROM 'platform_capacity')        AS vedar_seats,
       COALESCE(a.base_price_override, t.base_price)::numeric          AS price,
       t.price_unit,
       t.multi_day_count,
@@ -127,7 +134,10 @@ export async function GET(req: NextRequest) {
     id: String(r.tour_id),
     nearestFreeDate: typeof r.available_date === 'string' ? r.available_date : null,
     anyDayOpen: typeof r.any_day_open === 'boolean' ? r.any_day_open : null,
-  })).slice(0, limit);
+  })).slice(0, limit).map(({ vedar_seats, ...row }) => (vedar_seats === true
+    ? { ...row, available_spots: null, seats_note: VEDAR_SEATS_TAG }
+    : row));
+  const anyVedar = data.some((r) => 'seats_note' in r);
 
   return NextResponse.json({
     success: true,
@@ -137,6 +147,7 @@ export async function GET(req: NextRequest) {
       date_end:   dateEnd,
       group_size,
       total:      data.length,
+      ...(anyVedar ? { seats_note_explain: VEDAR_SEATS_TOURIST_NOTE } : {}),
     },
   });
 }

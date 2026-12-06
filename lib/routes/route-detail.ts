@@ -47,6 +47,7 @@ import { registryPassportPdf } from '@/lib/routes/distance-words';
 import { parseRegistryPassports } from '@/lib/routes/registry-passport';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { loadNearestFreeDates } from '@/lib/tours/nearest-free-date';
+import { vedarSeatsWords } from '@/lib/tours/seats-origin';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { orderOffersBy, offerOrderDay } from '@/lib/tours/offer-order';
 import { routeToursKeySql } from '@/lib/routes/route-tour-price';
@@ -167,8 +168,13 @@ async function loadRouteOffers(id: string): Promise<unknown[]> {
     const nearest = await loadNearestFreeDates(offersResult.rows.map(o => String(o.tour_id)));
     const nearestOf = (offerId: unknown): string | null =>
       nearest.state === 'ok' ? nearest.byId.get(String(offerId)) ?? null : null;
+    // Число мест на дате, которую открыл Ведар (метка 1543), в браузер не
+    // уходит — ни в RSC страницы, ни в JSON /api/routes/[id]: вместо него
+    // слова (lib/tours/seats-origin). Порядок карточек от этого не меняется.
+    const vedarOf = (offerId: unknown): boolean =>
+      nearest.state === 'ok' && nearest.vedarById.get(String(offerId)) === true;
     const seatsOf = (offerId: unknown): number | null =>
-      nearest.state === 'ok' ? nearest.seatsById.get(String(offerId)) ?? null : null;
+      nearest.state === 'ok' && !vedarOf(offerId) ? nearest.seatsById.get(String(offerId)) ?? null : null;
     const ordered = orderOffersBy(
       offersResult.rows,
       o => ({
@@ -215,6 +221,7 @@ async function loadRouteOffers(id: string): Promise<unknown[]> {
       operatorHeroImage: (o.operator_hero_image as string | null) ?? null,
       nextDeparture:    nearestOf(o.tour_id),
       nextSlots:        seatsOf(o.tour_id),
+      nextVedarSeats:   vedarSeatsWords(vedarOf(o.tour_id)),
       datesState:       nearest.state,
     }));
 }

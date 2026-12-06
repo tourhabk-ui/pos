@@ -51,6 +51,8 @@ const { tpOperatorId } = vi.hoisted(() => ({ tpOperatorId: 'b1100000-0000-4000-8
 vi.mock('@/lib/auth/middleware', async (orig) => ({
   ...(await orig<typeof import('@/lib/auth/middleware')>()),
   requireOperator: vi.fn(async () => ({ userId: 'b1100000-0000-4000-8000-0000000000bb', role: 'operator' })),
+  // Поиск туров агента-партнёра (сцена «число мест назвал Ведар: витрины»).
+  requireAgent: vi.fn(async () => ({ userId: 'b1100000-0000-4000-8000-0000000000cc', role: 'agent' })),
 }));
 vi.mock('@/lib/auth/operator-helpers', async (orig) => ({
   ...(await orig<typeof import('@/lib/auth/operator-helpers')>()),
@@ -767,6 +769,126 @@ withPg('витрина туров: снятый тур не в плане и н�
       vi.useRealTimers();
       net.mockRestore();
       for (const q of quiet) q.mockRestore();
+      await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
+      await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE id = $1::bigint`, [tour]);
+    }
+  }, 30_000);
+
+  it('число мест назвал Ведар (1543, план броней 0.8): витрины и публичные API — без числа, на дате оператора — с числом', async () => {
+    const other = '00000000-0000-4000-8000-0000000c4744';
+    await pool.query(
+      `INSERT INTO partners (id, name, category, contact, slug, is_public, is_verified, status)
+       VALUES ($1, 'Витрина мест Ведара', 'operator', '{}'::jsonb, 'w2pt-vedar-store', TRUE, TRUE, 'active')`, [other],
+    );
+    const tour = (await pool.query<{ id: string }>(
+      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
+                                   min_participants, max_participants, duration_hours, is_active, is_published)
+       VALUES ($1, 'W2PT витрина мест Ведара', 'w2pt-vedar-store', 'vseats_store', 1000, 'per_person', 1, 6, 8, TRUE, TRUE)
+       RETURNING id::text`, [other],
+    )).rows[0].id;
+    const day = async (offset: number) => (await pool.query<{ d: string }>(
+      `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $1::int)::text AS d`, [offset],
+    )).rows[0].d;
+    // +2 — дата с меткой (6 мест — вместимость тура), +4 — дата оператора (5 мест).
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+       VALUES ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 2, 6, FALSE, 'platform_capacity'),
+              ($1, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 4, 5, FALSE, NULL)`,
+      [tour],
+    );
+    const [d2, d4] = [await day(2), await day(4)];
+    const { VEDAR_SEATS_DATE_TEXT, VEDAR_SEATS_SHORT_TEXT, VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE } = await import('@/lib/tours/seats-origin');
+    const net = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('сеть закрыта в pg-стороже'));
+    const quiet = [vi.spyOn(console, 'warn').mockImplementation(() => {}), vi.spyOn(console, 'error').mockImplementation(() => {})];
+    let hidden: string[] = [];
+    try {
+      // Ближайшая свободная дата (карточка маршрута): дата и число для сервера, метка рядом.
+      const { loadNearestFreeDates, loadFreeDates, loadFreeDatesNear } = await import('@/lib/tours/nearest-free-date');
+      const nearest = await loadNearestFreeDates([tour]);
+      expect(nearest.state).toBe('ok');
+      if (nearest.state === 'ok') {
+        expect([nearest.byId.get(tour), nearest.seatsById.get(tour), nearest.vedarById.get(tour)]).toEqual([d2, 6, true]);
+      }
+
+      // «Изменить дату» в чате и даты рядом после отказа: метка у каждой даты.
+      const free = await loadFreeDates(Number(tour), 1, 5);
+      expect(free.state === 'ok' ? free.dates : null).toEqual([{ date: d2, free: 6, vedar: true }, { date: d4, free: 5, vedar: false }]);
+      const near = await loadFreeDatesNear(Number(tour), 1, d4, [], 5);
+      expect(near.state === 'ok' ? near.dates.map((d) => [d.date, d.vedar]) : null).toEqual([[d2, true], [d4, false]]);
+
+      // Календарь /calendar: месяц и день.
+      const month = await import('@/app/api/availability/route');
+      const monthDay = async (d: string) => {
+        const res = await month.GET(new NextRequest(`http://localhost/api/availability?month=${d.slice(0, 7)}&activity=vseats_store`));
+        const body = await res.json() as { days: Array<{ date: string; freeSlots: number | null }> };
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return body.days.find((x) => x.date === d)?.freeSlots;
+      };
+      expect(await monthDay(d2)).toBeNull();
+      expect(await monthDay(d4)).toBe(5);
+      const dayRoute = await import('@/app/api/availability/day/route');
+      const dayTour = async (d: string) => {
+        const res = await dayRoute.GET(new NextRequest(`http://localhost/api/availability/day?date=${d}&activity=vseats_store`));
+        const body = await res.json() as { tours: Array<Record<string, unknown>> };
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return body.tours.find((t) => String(t.tourId) === tour);
+      };
+      expect(await dayTour(d2)).toMatchObject({ availableSlots: null, bookedSlots: null, freeSlots: null, maxParticipants: 6, vedarSeats: { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } });
+      expect(await dayTour(d4)).toMatchObject({ availableSlots: 5, freeSlots: 5, vedarSeats: null });
+
+      // /api/tours/[id]/availability: на дате с меткой «max - занято» равно числу Ведара — его нет.
+      const avail = await import('@/app/api/tours/[id]/availability/route');
+      const ares = await avail.GET(new NextRequest(`http://localhost/api/tours/${tour}/availability?startDate=${d2}&endDate=${d4}`), { params: Promise.resolve({ id: tour }) });
+      const abody = await ares.json() as { data: { availability: Array<{ date: string; spotsLeft: number | null; seatsNote?: string }> } };
+      expect(ares.status, JSON.stringify(abody)).toBe(200);
+      const at = new Map(abody.data.availability.map((a) => [a.date, a]));
+      expect(at.get(d2)).toMatchObject({ spotsLeft: null, seatsNote: VEDAR_SEATS_TAG });
+      expect(at.get(d4)).toMatchObject({ spotsLeft: 6 });
+      expect(at.get(d4)!.seatsNote).toBeUndefined();
+
+      // Поиск туров агента-партнёра.
+      const find = await import('@/app/api/agent/find-tours/route');
+      const fres = await find.GET(new NextRequest(`http://localhost/api/agent/find-tours?date_from=${d2}&date_to=${d4}&activity_type=vseats_store`));
+      const fbody = await fres.json() as { data: Array<Record<string, unknown>>; meta: Record<string, unknown> };
+      expect(fres.status, JSON.stringify(fbody)).toBe(200);
+      const rowOn = (d: string) => fbody.data.find((r) => r.available_date === d);
+      expect(rowOn(d2)).toMatchObject({ available_spots: null, seats_note: VEDAR_SEATS_TAG });
+      expect(rowOn(d4)).toMatchObject({ available_spots: 5 });
+      expect(fbody.meta.seats_note_explain).toBe(VEDAR_SEATS_TOURIST_NOTE);
+
+      // Гейт брони: метка читается той же строкой дня; на ней отказ без числа.
+      const { readTourDays, assertDaysOpen, ReserveError } = await import('@/lib/bookings/reserve');
+      const [gd2] = await readTourDays(pool, tour, d2, d2);
+      const [gd4] = await readTourDays(pool, tour, d4, d4);
+      expect([gd2!.slots_origin, gd4!.slots_origin]).toEqual(['platform_capacity', null]);
+      const refusal = (d: typeof gd2, n: number) => {
+        try { assertDaysOpen([d!], { participants: n, maxParticipants: 6, durationDays: 1 }); return null; } catch (e) { return e instanceof ReserveError ? e.message : String(e); }
+      };
+      expect(refusal(gd2, 7)).toMatch(/^Превышено максимальное число участников/);
+      await pool.query(
+        `INSERT INTO tour_seat_holds (operator_id, tour_id, hold_date, seats, subject_kind, subject_id, via)
+         VALUES ($3::uuid, $1::bigint, $2::date, 3, 'manual', 'pg-vedar-store', 'site')`, [tour, d2, other],
+      );
+      const [held] = await readTourDays(pool, tour, d2, d2);
+      expect(refusal(held, 4)).toBe(`Недостаточно мест на эту дату. ${VEDAR_SEATS_SHORT_TEXT}`);
+      expect(refusal(held, 3)).toBeNull();
+      await pool.query(`DELETE FROM tour_seat_holds WHERE tour_id = $1::bigint`, [tour]);
+
+      // Плашка «ближайший выезд»: чужие даты до d2 на время вопроса сняты (как в сцене календаря).
+      hidden = (await pool.query<{ id: string }>(
+        `UPDATE tour_availability ta SET deleted_at = NOW()
+          WHERE ta.operator_tour_id <> $1::bigint AND ta.deleted_at IS NULL AND ta.date <= $2::date
+        RETURNING ta.id::text`,
+        [tour, d2],
+      )).rows.map((r) => r.id);
+      const now = await import('@/app/api/public/now/route');
+      const nbody = await (await now.GET()).json() as { data: { nextDeparture: { tourName: string; slots: number | null; seatsNote?: string } | null } };
+      expect(nbody.data.nextDeparture).toMatchObject({ tourName: 'W2PT витрина мест Ведара', slots: null, seatsNote: VEDAR_SEATS_TAG });
+    } finally {
+      net.mockRestore();
+      for (const q of quiet) q.mockRestore();
+      if (hidden.length > 0) await pool.query(`UPDATE tour_availability SET deleted_at = NULL WHERE id::text = ANY($1::text[])`, [hidden]);
+      await pool.query(`DELETE FROM tour_seat_holds WHERE tour_id = $1::bigint`, [tour]);
       await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
       await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE id = $1::bigint`, [tour]);
     }

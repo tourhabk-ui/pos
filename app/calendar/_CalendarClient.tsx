@@ -18,7 +18,8 @@ import { reportClientError } from '@/lib/client-errors/report';
 interface DayAvail {
   date: string;
   tourCount: number;
-  freeSlots: number;
+  /** null — в дне есть тур с датой, которую открыл Ведар: сумма мест не называется. */
+  freeSlots: number | null;
   priceFrom: number | null;
   activities: string[];
   operators: number;
@@ -35,8 +36,15 @@ interface Tour {
   priceUnit?: string | null;
   durationHours: number | null;
   durationType: string | null;
-  freeSlots: number;
-  availableSlots: number;
+  /**
+   * Числа мест на дату. null — дату открыл Ведар, а не оператор (метка 1543):
+   * вместо чисел слова сервера в `vedarSeats`.
+   */
+  freeSlots: number | null;
+  availableSlots: number | null;
+  /** Предел группы тура — потолок формы, когда числа мест на дате нет. */
+  maxParticipants?: number | null;
+  vedarSeats?: { tag: string; dateNote: string } | null;
   /** Группа тура не ограничена (1342); нет поля — FALSE. */
   groupSizeUnlimited?: boolean;
   weatherStatus: string;
@@ -120,7 +128,11 @@ function TourCard({
   selectedDate: string;
   onBook: (tour: Tour) => void;
 }) {
-  const badge   = slotsBadge(tour.freeSlots, tour.availableSlots);
+  // Дату открыл Ведар: ни числа мест, ни «Мало/Много мест» — оператор этих
+  // мест не подтверждал.
+  const badge   = tour.freeSlots != null && tour.availableSlots != null && !tour.vedarSeats
+    ? slotsBadge(tour.freeSlots, tour.availableSlots)
+    : null;
   const weather = tour.weatherStatus === 'alert';
 
   return (
@@ -163,7 +175,9 @@ function TourCard({
         )}
         <span className="flex items-center gap-1">
           <Users className="w-3 h-3" />
-          <span style={{ color: badge.color }}>{tour.freeSlots} мест</span>
+          {badge
+            ? <span style={{ color: badge.color }}>{tour.freeSlots} мест</span>
+            : <span data-vedar-seats style={{ color: 'var(--text-muted)' }}>{tour.vedarSeats?.tag ?? ''}</span>}
         </span>
         {weather && (
           <span className="flex items-center gap-1" style={{ color: 'var(--warning)' }}>
@@ -196,10 +210,12 @@ function TourCard({
             </div>
           )}
         </div>
-        <span className="text-[10px] px-2 py-0.5 rounded-full font-medium"
-          style={{ background: `color-mix(in srgb, ${badge.color} 12%, transparent)`, color: badge.color }}>
-          {badge.label}
-        </span>
+        {badge && (
+          <span className="text-[10px] px-2 py-0.5 rounded-full font-medium"
+            style={{ background: `color-mix(in srgb, ${badge.color} 12%, transparent)`, color: badge.color }}>
+            {badge.label}
+          </span>
+        )}
       </div>
 
       {/* CTA */}
@@ -538,7 +554,7 @@ export default function CalendarClient() {
                       </div>
                       {selDayData && (
                         <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                          {toursWord(selDayData.tourCount)} · {selDayData.freeSlots} мест
+                          {toursWord(selDayData.tourCount)}{selDayData.freeSlots != null && <> · {selDayData.freeSlots} мест</>}
                           {selDayData.priceFrom !== null && (
                             <> · от {RUB(selDayData.priceFrom)}</>
                           )}
@@ -645,9 +661,12 @@ export default function CalendarClient() {
           priceBase={bookingTour.price}
           priceUnit={bookingTour.priceUnit}
           duration={{ multi_day_count: null, duration_hours: bookingTour.durationHours }}
-          maxGroupSize={bookingTour.availableSlots}
+          maxGroupSize={bookingTour.availableSlots ?? bookingTour.maxParticipants ?? null}
           groupSizeUnlimited={bookingTour.groupSizeUnlimited === true}
           nextDeparture={selectedDate}
+          vedarSeats={bookingTour.vedarSeats && selectedDate
+            ? { dateNote: bookingTour.vedarSeats.dateNote, dates: [selectedDate] }
+            : null}
         />
       )}
     </>

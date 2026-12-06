@@ -1590,6 +1590,37 @@ withPg('витрина /operators: факты о живых турах, кноп
       expect(await routesOf(STAND.operator.slug)).toBe(0);
     });
 
+    it('маршруты на странице компании: ближайший выезд на дате, которую открыл Ведар (1543), — без числа мест', async () => {
+      const { GET } = await import('@/app/api/operators/[slug]/routes/route');
+      const { VEDAR_SEATS_TAG } = await import('@/lib/tours/seats-origin');
+      const slug = LIVE.operator.slug;
+      const tour = (await pool.query<{ id: string }>(
+        `SELECT id::text FROM operator_tours WHERE operator_id = $1::uuid AND agent_route_id = $2::uuid`, [LIVE.operator.id, routeId],
+      )).rows[0]!.id;
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+         VALUES ($1::bigint, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + 3, 10, FALSE, 'platform_capacity')`, [tour],
+      );
+      const first = async () => {
+        const res = await GET(new NextRequest(`http://localhost/api/operators/${slug}/routes`), { params: Promise.resolve({ slug }) });
+        const body = await res.json() as { data?: Array<{ nextDeparture: unknown; nextSlots: number | null; nextSeatsNote?: string }> };
+        expect(res.status, JSON.stringify(body)).toBe(200);
+        return body.data?.[0];
+      };
+      try {
+        const marked = await first();
+        expect(marked?.nextDeparture).not.toBeNull();
+        expect(marked).toMatchObject({ nextSlots: null, nextSeatsNote: VEDAR_SEATS_TAG });
+        // Оператор поправил число мест — метку снял триггер, число вернулось.
+        await pool.query(`UPDATE tour_availability SET available_slots = 9 WHERE operator_tour_id = $1::bigint`, [tour]);
+        const plain = await first();
+        expect(plain?.nextSlots).toBe(9);
+        expect(plain?.nextSeatsNote).toBeUndefined();
+      } finally {
+        await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id = $1::bigint`, [tour]);
+      }
+    });
+
     it('sitemap: адреса живых перевозчика и прокатчика есть, тестовых нет', async () => {
       const { collectSitemapEntries } = await import('@/lib/seo/sitemap-entries');
       const urls = (await collectSitemapEntries()).map((e) => e.url);

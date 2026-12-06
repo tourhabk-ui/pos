@@ -15,6 +15,7 @@ import { badQueryParam, calendarDay, queryInput, queryText } from '@/lib/api/pub
 import { activitySpellings, knownActivityLabel } from '@/lib/tours/labels';
 import { publicRating } from '@/lib/reviews/public-rating';
 import { offerOrderDay, orderOffersBy } from '@/lib/tours/offer-order';
+import { vedarSeatsWords } from '@/lib/tours/seats-origin';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,7 @@ interface TourRow {
   available_slots: number;
   booked_slots: number;
   free_slots: number;
+  vedar_seats: boolean | null;
   weather_status: string;
   operator_id: string;
   operator_name: string;
@@ -108,6 +110,7 @@ export async function GET(request: NextRequest) {
          ta.available_slots,
          occ.taken                                                           AS booked_slots,
          GREATEST(0, ta.available_slots - occ.taken)                         AS free_slots,
+         (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity')          AS vedar_seats,
          ta.weather_status,
          p.id::text                                                          AS operator_id,
          p.name                                                              AS operator_name,
@@ -140,6 +143,9 @@ export async function GET(request: NextRequest) {
       params
     );
 
+    // Дату открыл Ведар, а не оператор (метка 1543): чисел мест в ответе нет,
+    // ни одного из трёх — по любым двум считается третье. Вместо них слова
+    // сервера (lib/tours/seats-origin): пометка у тура и строка для формы.
     const tours = rows.map(r => ({
       tourId:         Number(r.tour_id),
       title:          r.title,
@@ -154,9 +160,10 @@ export async function GET(request: NextRequest) {
       maxParticipants: r.max_participants,
       minParticipants: r.min_participants,
       groupSizeUnlimited: r.group_size_unlimited === true,
-      availableSlots:  r.available_slots,
-      bookedSlots:     r.booked_slots,
-      freeSlots:       r.free_slots,
+      availableSlots:  r.vedar_seats === true ? null : r.available_slots,
+      bookedSlots:     r.vedar_seats === true ? null : r.booked_slots,
+      freeSlots:       r.vedar_seats === true ? null : r.free_slots,
+      vedarSeats:      vedarSeatsWords(r.vedar_seats),
       weatherStatus:   r.weather_status,
       operator: {
         id:       r.operator_id,

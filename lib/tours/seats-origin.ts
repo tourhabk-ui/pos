@@ -26,12 +26,25 @@
  * кабинете, заявке из плана. Метка пункта — «Тур · места не подтверждены
  * оператором», и план с ней — черновик.
  *
+ * Витрины и публичные API (пункт 0.8, часть «витрины»): карточка маршрута и
+ * её форма заявки, календарь `/calendar` (месяц и панель дня), календарь
+ * тура `/api/tours/[id]/availability`, «сейчас» `/api/public/now`, маршруты
+ * на странице компании, подбор агента `/api/agent/find-tours` и его экран,
+ * кнопки дат «Моей поездки» в чате, отказ брони «недостаточно мест». На дате
+ * с меткой вместо числа — `VEDAR_SEATS_TAG` (`vedarSeatsWords`), в форме —
+ * `VEDAR_SEATS_DATE_TEXT`. Слова оператору (кабинет, «Моя поездка» в его
+ * чате, блок Кузьмича о расписании) этой частью не менялись.
+ *
  * Сторожа: tests/unit/seats-origin.test.tsx (слова, чтение, блок дат и
  * форма — рендером), tests/integration/tour-dates-open.pg.test.ts (метка,
  * триггер и чтение на настоящей базе), tests/unit/seats-origin-agent.test.ts
  * (слова агенту — вызовом инструментов), сцена «число мест назвал Ведар» в
- * tests/integration/public-tour-gate.pg.test.ts (ответы агенту на настоящей базе),
- * tests/unit/seats-origin-plan.test.ts (план поездки — вызовом и рендером).
+ * tests/integration/public-tour-gate.pg.test.ts (ответы агенту, витрины и
+ * публичные API на настоящей базе), tests/unit/seats-origin-plan.test.ts (план
+ * поездки — вызовом и рендером), tests/unit/seats-origin-storefront.test.ts и
+ * tests/unit/seats-origin-storefront-render.test.tsx (витрины — вызовом и
+ * рендером), сцена «маршруты на странице компании» в
+ * tests/integration/operators-list.pg.test.ts.
  */
 
 /** Значение метки в базе — единственное, кроме NULL (CHECK 1543). */
@@ -125,6 +138,22 @@ export function seatsForAgent(remaining: number, vedar: boolean | null | undefin
 export function groupDateForAgent(people: number, vedar: boolean | null | undefined, where = ''): string {
   const at = where ? ` ${where}` : '';
   return vedar === true ? `дата${at} для заявки на ${people} чел.` : `дата${at}, где хватит мест на ${people} чел.,`;
+}
+
+/**
+ * Витрина в браузере (карточка маршрута, панель дня календаря `/calendar`):
+ * что сказать о дате с меткой вместо числа мест. `tag` — рядом с датой,
+ * `dateNote` — в форме заявки, когда выбрана эта дата. Слова собирает
+ * сервер; числа в ответе нет (пункт 0.8 плана броней, часть «витрины»).
+ */
+export interface VedarSeatsWords {
+  tag: string;
+  dateNote: string;
+}
+
+/** Слова о дате с меткой или null, если число мест на дате назвал оператор. */
+export function vedarSeatsWords(vedar: boolean | null | undefined): VedarSeatsWords | null {
+  return vedar === true ? { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } : null;
 }
 
 /** Заявка на тур (create_booking_request) принята на дату с меткой — вместо «свободно N мест». */
