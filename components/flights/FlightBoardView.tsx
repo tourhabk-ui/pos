@@ -293,10 +293,13 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
                 <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
                 <h1>Табло аэропорта Елизово</h1>
               </div>
-              <a className="btn" href="/flights">
+              {/* Одна подпись, а не две через CSS (план Firecrawl 07.12, Эскиз):
+                  обе лежали в DOM, и текст страницы читался «Обновить
+                  страницуОбновить». Видно короткое «Обновить», полное — в
+                  aria-label. */}
+              <a className="btn" href="/flights" aria-label="Обновить страницу">
                 <RefreshIcon />
-                <span className="btn-full">Обновить страницу</span>
-                <span className="btn-short">Обновить</span>
+                <span>Обновить</span>
               </a>
             </div>
           </div>

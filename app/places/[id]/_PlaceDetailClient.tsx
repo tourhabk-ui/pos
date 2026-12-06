@@ -48,6 +48,16 @@ import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSaf
 // у 379 мест в HTML не было ни H1, ни текста (аудит SEO, Н1). Карты, баннеры
 // и всё, что трогает браузерные API, по-прежнему только на клиенте.
 const PlaceHero             = dynamic(() => import('@/components/places/PlaceHero'));
+
+/** id ориентира <main> карточки места — цель ссылки «К содержанию». */
+export const PLACE_MAIN_ID = 'place-content';
+/**
+ * Ссылка пропуска: скрыта (sr-only), при фокусе с клавиатуры — плашка слева
+ * сверху поверх шапки. Справа сверху SOS шапки, снизу SOS-бар — их не
+ * перекрывает.
+ */
+export const PLACE_SKIP_LINK_CLASS =
+  'sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[1001] focus:rounded-lg focus:px-4 focus:flex focus:min-h-[44px] focus:items-center focus:py-2 focus:text-sm focus:font-semibold focus:bg-[var(--bg-card)] focus:text-[var(--text-primary)] focus:shadow-lg focus:outline focus:outline-2 focus:outline-[var(--accent)]';
 const OfflineGPSBanner      = dynamic(() => import('@/components/shared/OfflineGPSBanner'),      { ssr: false });
 // Статус «сейчас» и код вулкана рендерятся сервером: оба трогают window
 // только в useEffect, а с ssr:false они вставлялись после загрузки чанка и
@@ -378,8 +388,21 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
 
   return (
     <>
+      {/* Ссылка «К содержанию» — первая в документе, видна только при фокусе
+          с клавиатуры (план Firecrawl 07.12, Эскиз): слева сверху, не над SOS
+          (SOS — справа в шапке и нижний бар). H1 не переставляем. */}
+      <a href={`#${PLACE_MAIN_ID}`} className={PLACE_SKIP_LINK_CLASS}>К содержанию</a>
       <Header overPhoto />
       <OfflineGPSBanner />
+
+      {/* Ориентир <main> карточки. display: contents — коробки нет, раскладка,
+          липкая панель действий и сетка ведут себя ровно как раньше. */}
+      <main className="contents">
+        {/* Цель ссылки «К содержанию». Не сам <main>: у него display: contents,
+            коробки нет, и фокус на нём оставался на body (Эскиз 07.12). Пустой
+            блок без высоты прямо перед героем принимает фокус (tabIndex -1) и
+            ничего не сдвигает; scroll-mt — запас под липкую шапку. */}
+        <div id={PLACE_MAIN_ID} tabIndex={-1} className="scroll-mt-20 outline-none" />
 
       {/* 1. Hero — full-width photo with name overlay */}
       <PlaceHero
@@ -824,6 +847,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
 
         </div>{/* /основной столбец */}
       </div>{/* /сетка карточки */}
+      </main>
 
     </>
   );
