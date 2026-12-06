@@ -18,8 +18,8 @@ export function RadarSkeleton() {
       >
         {/* Квадрат шкалы: как .scope радара — 100% ширины, не больше 300 px. */}
         <div style={{ width: '100%', maxWidth: 300, aspectRatio: '1 / 1', margin: '0 auto' }} />
-        {/* Центр, «Моё местоположение», легенда (.rmeta): 181 px / 108 px. */}
-        <div className="h-[181px] md:h-[108px]" />
+        {/* Центр, «Моё местоположение», легенда (.rmeta): 181 px / 108 px + margin-top 14 px, как у .rmeta. */}
+        <div className="h-[181px] md:h-[108px]" style={{ marginTop: 14 }} />
       </div>
       <div className="motion-safe:animate-pulse" style={{ display: 'grid', gap: 10 }}>
         <div style={{ height: 14, width: '82%', borderRadius: 6, background: 'var(--bg-hover)' }} />
