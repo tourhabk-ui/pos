@@ -1,0 +1,118 @@
+'use client';
+
+/**
+ * Состояние мини-приложения: кто открыл (подпись мессенджера), тема и связь.
+ *
+ * Подпись `initData` читается из моста (скрипты MAX и Telegram грузятся
+ * асинхронно — ждём до 3 с) и уходит только своему серверу в заголовке.
+ * Ничего не пишется ни в localStorage, ни в IndexedDB, ни в кэш: брони,
+ * телефон оператора и ответы API живут только в памяти открытой страницы
+ * (правило «кэш не держит данные пользователя»). Закрыли приложение — пусто.
+ */
+import { createContext, useContext, useEffect, useState } from 'react';
+import { miniAppLaunch, type MiniAppLaunch } from '@/lib/miniapp/bridge';
+import type { MiniappTripItem } from '@/lib/miniapp/my-trip';
+
+interface Ctx { ready: boolean; launch: MiniAppLaunch | null; online: boolean }
+const MiniAppCtx = createContext<Ctx>({ ready: false, launch: null, online: true });
+
+export const useMiniApp = () => useContext(MiniAppCtx);
+
+const WAIT_MS = 3000;
+
+export function MiniAppProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<Ctx>({ ready: false, launch: null, online: true });
+  const [dark, setDark] = useState(false);
+
+  useEffect(() => {
+    let stop = false;
+    const t0 = Date.now();
+    const tick = () => {
+      if (stop) return;
+      const launch = miniAppLaunch();
+      if (launch || Date.now() - t0 >= WAIT_MS) {
+        setState((s) => ({ ...s, ready: true, launch }));
+        const prefersDark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        setDark(launch?.colorScheme ? launch.colorScheme === 'dark' : prefersDark);
+        return;
+      }
+      window.setTimeout(tick, 100);
+    };
+    tick();
+    const net = () => setState((s) => ({ ...s, online: navigator.onLine !== false }));
+    net();
+    window.addEventListener('online', net);
+    window.addEventListener('offline', net);
+    return () => { stop = true; window.removeEventListener('online', net); window.removeEventListener('offline', net); };
+  }, []);
+
+  return (
+    <MiniAppCtx.Provider value={state}>
+      <div className="vm" data-vm-theme={dark ? 'dark' : 'light'}>{children}</div>
+    </MiniAppCtx.Provider>
+  );
+}
+
+export type TripView =
+  | { kind: 'loading' }
+  | { kind: 'outside' }
+  /** Edge ещё не пускает роут без JWT (нужно слово владельца по зоне public-api-routes). */
+  | { kind: 'closed' }
+  | { kind: 'unlinked' }
+  | { kind: 'expired' }
+  | { kind: 'failed' }
+  | { kind: 'none' }
+  | { kind: 'ok'; items: MiniappTripItem[]; loadedAt: number };
+
+/** Последний ответ — только в памяти страницы, для экрана «Нет связи». */
+let lastTrip: { items: MiniappTripItem[]; loadedAt: number } | null = null;
+export const lastLoadedTrip = () => lastTrip;
+/** Для тестов: забыть ответ. */
+export const forgetTrip = () => { lastTrip = null; };
+
+export function miniappHeaders(launch: MiniAppLaunch): Record<string, string> {
+  return { 'x-vedar-init-data': launch.initData, 'x-vedar-platform': launch.platform };
+}
+
+/** Один запрос «Моей поездки»: подпись — в заголовке, ответ — не в кэш. */
+export async function fetchTrip(l: MiniAppLaunch): Promise<TripView> {
+  try {
+    const res = await fetch('/api/miniapp/my-trip', { headers: miniappHeaders(l), cache: 'no-store', credentials: 'omit' });
+    const body = (await res.json().catch(() => null)) as { outcome?: string; items?: MiniappTripItem[] } | null;
+    // 401 роута — «подпись устарела»; 401 Edge (без outcome) — путь ещё закрыт.
+    if (res.status === 401) return { kind: body?.outcome === 'forbidden' ? 'expired' : 'closed' };
+    if (!res.ok || !body) return { kind: 'failed' };
+    if (body.outcome === 'unlinked') return { kind: 'unlinked' };
+    if (body.outcome === 'none') return { kind: 'none' };
+    if (body.outcome === 'ok' && Array.isArray(body.items)) {
+      lastTrip = { items: body.items, loadedAt: Date.now() };
+      return { kind: 'ok', ...lastTrip };
+    }
+    return { kind: 'failed' };
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+export function useMyTrip(): TripView {
+  const { ready, launch } = useMiniApp();
+  const [view, setView] = useState<TripView>({ kind: 'loading' });
+  useEffect(() => {
+    if (!ready || !launch) return;
+    let alive = true;
+    fetchTrip(launch).then((v) => { if (alive) setView(v); });
+    return () => { alive = false; };
+  }, [ready, launch]);
+  if (ready && !launch) return { kind: 'outside' };
+  return view;
+}
+
+/** Главная бронь экрана: день тура, затем подтверждённая, затем ждущая, затем прочие. */
+export function primaryItem(items: MiniappTripItem[]): MiniappTripItem | null {
+  const order: MiniappTripItem['state'][] = ['day', 'confirmed', 'waiting', 'closed'];
+  for (const s of order) {
+    const it = items.find((i) => i.state === s);
+    if (it) return it;
+  }
+  return null;
+}

@@ -105,6 +105,14 @@ const KNOWN_PERSONAL_CALLS = new Set([
   // же ссылку. Путь не открывается: приглашение принимает аккаунт, а не ключ.
   'GET /api/team/join/X',
   'POST /api/team/join/X',
+  // Мини-приложение туриста (/m, набор v2 Эскиза, 07.12): вход — подписью
+  // мессенджера внутри роута (lib/miniapp/my-trip), не JWT. Пока путь не
+  // открыт на Edge (lib/auth/public-api-routes.ts — защищённая зона, нужно
+  // слово владельца), Edge отвечает 401 без outcome, и экран честно говорит
+  // «брони — в кабинете на сайте» с кнопкой входа. Со словом владельца пути
+  // уходят в реестр, а эти две записи — отсюда.
+  'GET /api/miniapp/my-trip',
+  'POST /api/miniapp/voucher',
 ]);
 
 function walk(dir: string, out: string[]) {
