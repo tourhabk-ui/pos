@@ -24,6 +24,10 @@ interface MaxAuthResult {
 interface Props {
   onAuth: (user: MaxAuthResult) => void;
   onError?: (message: string) => void;
+  /** Состояние галочки согласия на ПД: шлётся с каждым опросом, сервер заводит новый аккаунт только с ним. */
+  consent?: boolean;
+  /** Сервер ждёт согласия для нового аккаунта; опрос не прекращается — после галочки вход завершится. */
+  onConsentRequired?: (message: string) => void;
 }
 
 const POLL_MS = 2500;
@@ -39,11 +43,17 @@ function isSafeMaxLink(url: string): boolean {
   }
 }
 
-export default function MaxLoginButton({ onAuth, onError }: Props) {
+export default function MaxLoginButton({ onAuth, onError, consent = false, onConsentRequired }: Props) {
   const [waiting, setWaiting] = useState(false);
   const [deepLink, setDeepLink] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<number>(0);
+  // Опрос запущен setInterval на первом рендере — актуальную галочку берёт из ref.
+  const consentRef = useRef(consent);
+  useEffect(() => { consentRef.current = consent; }, [consent]);
+  // Просьбу о согласии показываем один раз за вход: опрос идёт каждые 2,5 с, и
+  // повторный вызов уводил бы фокус и прокрутку у человека, который читает.
+  const consentAskedRef = useRef(false);
 
   const stop = useCallback(() => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
@@ -59,11 +69,20 @@ export default function MaxLoginButton({ onAuth, onError }: Props) {
       return;
     }
     try {
-      const res = await fetch(`/api/auth/max/status?nonce=${encodeURIComponent(nonce)}`);
+      const res = await fetch(
+        `/api/auth/max/status?nonce=${encodeURIComponent(nonce)}${consentRef.current ? '&pd_consent=1' : ''}`,
+      );
       const result = await res.json();
       if (result.success && result.status === 'authenticated') {
         stop();
         onAuth(result.data as MaxAuthResult);
+        return;
+      }
+      if (result.status === 'consent_required') {
+        if (!consentAskedRef.current) {
+          consentAskedRef.current = true;
+          onConsentRequired?.(result.error || 'Чтобы создать аккаунт, отметьте согласие на обработку персональных данных.');
+        }
         return;
       }
       if (result.status === 'expired' || result.status === 'invalid') {
@@ -71,10 +90,11 @@ export default function MaxLoginButton({ onAuth, onError }: Props) {
         onError?.('Ссылка входа устарела. Попробуйте снова.');
       }
     } catch { /* сеть моргнула — продолжаем опрос */ }
-  }, [onAuth, onError, stop]);
+  }, [onAuth, onError, onConsentRequired, stop]);
 
   const handleClick = useCallback(async () => {
     setWaiting(true);
+    consentAskedRef.current = false;
     try {
       const res = await fetch('/api/auth/max/start', { method: 'POST' });
       const result = await res.json();

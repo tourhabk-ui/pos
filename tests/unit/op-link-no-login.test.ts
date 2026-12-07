@@ -78,9 +78,11 @@ beforeEach(() => {
 
 async function maxLogin(maxUserId: number) {
   const login = await import('@/lib/auth/max-login');
+  vi.mocked(login.getMaxLoginSession).mockResolvedValue({ status: 'authenticated', expired: false, max_user_id: String(maxUserId) } as never);
   vi.mocked(login.consumeMaxLoginSession).mockResolvedValue({ maxUserId, name: 'Гость', username: null } as never);
   const { GET } = await import('@/app/api/auth/max/status/route');
-  const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${'n'.repeat(24)}`));
+  // Чужой id — новый аккаунт: ему нужна галочка согласия (07.12), иначе туриста нет вовсе.
+  const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${'n'.repeat(24)}&pd_consent=1`));
   return { res, body: await res.json() };
 }
 
@@ -96,7 +98,7 @@ async function telegramLogin(id: number) {
   const { POST } = await import('@/app/api/auth/telegram/route');
   const res = await POST(new NextRequest('https://vedarai.ru/api/auth/telegram', {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.0.${Math.floor(id / 256) % 250}.${id % 250}` },
-    body: JSON.stringify(telegramBody(id)),
+    body: JSON.stringify({ ...telegramBody(id), pd_consent: true }),
   }));
   return { res, body: await res.json() };
 }
