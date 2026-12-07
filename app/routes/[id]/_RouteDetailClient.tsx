@@ -74,6 +74,7 @@ import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } f
 // `valley`, `park` и `thermal` выводились сырыми английскими словами
 // прямо в списке путевых точек.
 import { locationTypeLabel } from '@/lib/places/location-types';
+import { WaypointTypeCaption } from '@/components/routes/WaypointTypeCaption';
 import BottomNav from '@/components/shared/BottomNav';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { KUZMICH_MAX_URL, KUZMICH_TELEGRAM_URL } from '@/components/shared/KuzmichActions';
@@ -1301,11 +1302,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                       <Link href={`/places/${wp.placeSlug ?? wp.placeId}`} className="flex-1 min-w-0 group">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            {wp.locationType && (
-                              <span className="text-[11px] font-bold text-[var(--text-muted)] block">
-                                {locationTypeLabel(wp.locationType)}
-                              </span>
-                            )}
+                            <WaypointTypeCaption type={wp.locationType} name={wp.placeName} />
                             <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--ocean)] transition-colors leading-tight truncate">
                               {wp.placeName}
                             </p>
@@ -1394,11 +1391,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                           {st.position + 1}
                         </span>
                         <span className="flex-1 min-w-0">
-                          {st.locationType && (
-                            <span className="text-[11px] font-bold text-[var(--text-muted)] block">
-                              {locationTypeLabel(st.locationType)}
-                            </span>
-                          )}
+                          <WaypointTypeCaption type={st.locationType} name={st.name} />
                           <span className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--ocean)] transition-colors leading-tight block truncate">
                             {st.name}
                           </span>
