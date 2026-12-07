@@ -12,7 +12,12 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash, createHmac } from 'node:crypto';
+import { NextRequest } from 'next/server';
 import { createTestDatabase } from '../helpers/pg-schema';
+
+// Приветствие Telegram уходит в сеть — тестам входа ниже оно не нужно.
+vi.mock('@/lib/telegram/welcome', () => ({ sendWelcomeMessage: vi.fn() }));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -196,6 +201,77 @@ withPg('вход через мессенджер → кабинет партнё
     expect(await linkMessengerLoginToPartner('max', 830_203, null)).toBeNull();
   });
 
+  // ── Пересланная op_ не даёт входа в кабинет — Telegram (аудит входа 04.12) ──
+  //
+  // Роуты входа больше не зовут linkMessengerLoginToPartner: id в partners
+  // пишет пересылаемая ссылка op_, и вход по нему отдавал кабинет тому, кому
+  // ссылку переслали (CHAT_MINIAPPS_PLAN §6.2 п. 5). Чат заявок по op_ пишется
+  // как раньше — настоящей bindPartnerChannel. Зеркало для MAX — в
+  // tests/integration/max-login-confirm.pg.test.ts.
+  describe('пересланная op_ не даёт входа через Telegram (04.12)', () => {
+    const BOT_TOKEN = 'test-bot-token-op-link-no-login';
+    let seq = 0;
+
+    async function tgLogin(id: number) {
+      process.env.TELEGRAM_BOT_TOKEN = BOT_TOKEN;
+      process.env.JWT_SECRET ??= 'test-jwt-secret-for-op-link-no-login-0123456789';
+      delete process.env.TELEGRAM_CHAT_ID; // оповещение администратора о перепривязке — без сети
+      const fields: Record<string, string | number> = { id, first_name: 'Гость', auth_date: Math.floor(Date.now() / 1000) };
+      const check = Object.entries(fields).map(([k, v]) => `${k}=${v}`).sort().join('\n');
+      const key = createHash('sha256').update(BOT_TOKEN).digest();
+      const body = { ...fields, hash: createHmac('sha256', key).update(check).digest('hex') };
+      const { POST } = await import('@/app/api/auth/telegram/route');
+      seq += 1;
+      const res = await POST(new NextRequest('https://vedarai.ru/api/auth/telegram', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.9.${seq}.1` }, body: JSON.stringify(body),
+      }));
+      return (await res.json()) as { success: boolean; data: { id: string; role: string } };
+    }
+
+    it('карточка с аккаунтом: чужой «Старт» по op_ → чат заявок записан, но вход чужого Telegram — турист', async () => {
+      const STRANGER = 750_001;
+      const owner = await user('tg-fwd-owner@example.test', 'operator');
+      await partner(owner, {});
+      const partnerId = (await pool.query<{ id: string }>(`SELECT id::text AS id FROM partners WHERE user_id = $1`, [owner])).rows[0].id;
+      const { bindPartnerChannel } = await import('@/lib/partners/bind-channel');
+      expect((await bindPartnerChannel(partnerId, 'telegram', STRANGER, STRANGER)).ok).toBe(true);
+      const { rows: [bound] } = await pool.query<{ chat: string; opener: string }>(
+        'SELECT telegram_chat_id::text AS chat, telegram_owner_user_id::text AS opener FROM partners WHERE id = $1', [partnerId],
+      );
+      expect(bound).toEqual({ chat: String(STRANGER), opener: String(STRANGER) });
+
+      const res = await tgLogin(STRANGER);
+      expect(res.success).toBe(true);
+      expect(res.data.role).toBe('tourist');
+      expect(res.data.id).not.toBe(owner);
+      expect(await row(owner)).toMatchObject({ telegram_id: null, is_active: true });
+    });
+
+    it('карточка без аккаунта: чужой «Старт» по op_ → вход не заводит партнёрский аккаунт', async () => {
+      const STRANGER = 750_002;
+      const { rows: [p] } = await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact) VALUES ('tg-fwd-free', 'operator', '{}') RETURNING id::text AS id`,
+      );
+      const { bindPartnerChannel } = await import('@/lib/partners/bind-channel');
+      expect((await bindPartnerChannel(p.id, 'telegram', STRANGER, STRANGER)).ok).toBe(true);
+      const res = await tgLogin(STRANGER);
+      expect(res.data.role).toBe('tourist');
+      expect((await pool.query('SELECT user_id FROM partners WHERE id = $1', [p.id])).rows[0].user_id).toBeNull();
+      const { rows: [n] } = await pool.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM users WHERE telegram_id = $1 AND role <> 'tourist'`, [STRANGER]);
+      expect(n.n).toBe('0');
+    });
+
+    it('владелец с users.telegram_id (/start link_ из его сессии) входит в свой кабинет и после чужого «Старт» по op_', async () => {
+      const OWN = 750_003;
+      const owner = await user('tg-fwd-own@example.test', 'operator', { telegram_id: OWN });
+      await partner(owner, {});
+      const partnerId = (await pool.query<{ id: string }>(`SELECT id::text AS id FROM partners WHERE user_id = $1`, [owner])).rows[0].id;
+      const { bindPartnerChannel } = await import('@/lib/partners/bind-channel');
+      expect((await bindPartnerChannel(partnerId, 'telegram', 750_004, 750_004)).ok).toBe(true);
+      const res = await tgLogin(OWN);
+      expect(res.data).toMatchObject({ id: owner, role: 'operator' });
+    });
+  });
 });
 
 // ── Миграция 1389: заменена пустой (04.11), упала на проде на заглушке 259dd12b ──

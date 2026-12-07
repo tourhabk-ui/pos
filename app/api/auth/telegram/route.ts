@@ -16,7 +16,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createHmac, createHash, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { query } from '@/lib/database';
-import { linkMessengerLoginToPartner } from '@/lib/auth/messenger-link';
 import { createToken } from '@/lib/auth/jwt';
 import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { sendWelcomeMessage } from '@/lib/telegram/welcome';
@@ -83,10 +82,13 @@ async function findOrCreateTelegramUser(tgData: TelegramAuthData): Promise<TgUse
     `SELECT id, email, name, role FROM users WHERE telegram_id = $1 LIMIT 1`,
     [tgData.id],
   );
-  // Кабинет партнёра по Telegram из кабинета или команды (миграция 1386),
-  // если id свободен или его держит пустой дубль-заглушка.
-  const linked = await linkMessengerLoginToPartner('telegram', tgData.id, existing.rows[0] ?? null);
-  if (linked) return linked;
+  // Вход — только по уже записанному users.telegram_id (его пишет /start
+  // link_ из вошедшей сессии владельца). Кабинет партнёра по id, записанному
+  // в карточке партнёра или в строке команды оператора, здесь НЕ ищется: его
+  // пишут ссылки op_/om_, а их пересылают — открывший ссылку чужой человек не
+  // должен получить кабинет или новый партнёрский аккаунт
+  // (CHAT_MINIAPPS_PLAN §6.2 п. 5; прежний путь — lib/auth/messenger-link,
+  // миграция 1386, снят).
   if (existing.rows[0]) return existing.rows[0];
 
   // Create new user
