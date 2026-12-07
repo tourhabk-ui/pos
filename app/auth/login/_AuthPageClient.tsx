@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Logo from '@/components/shared/Logo';
-import { Eye, EyeOff, User, Briefcase, Check } from 'lucide-react';
+import { Eye, EyeOff, User, Briefcase, Check, AlertTriangle } from 'lucide-react';
 import { useAuth, MfaRequiredError } from '@/contexts/AuthContext';
 import { ROLE_HUB } from '@/lib/auth/role-routes';
 import TelegramLoginButton, { type TelegramUser } from './_TelegramLoginButton';
@@ -748,18 +748,22 @@ export default function AuthPageClient() {
           {/* Согласие на ПД для нового аккаунта через мессенджер: текст — как у
               регистрации по почте. Не отмечено по умолчанию; без него сервер
               аккаунт не создаёт (существующий аккаунт входит и без галочки). */}
-          <label className="flex items-center gap-2.5 min-h-[44px] cursor-pointer group">
+          <label htmlFor="messenger-pd-consent" className="flex items-center gap-2.5 min-h-[44px] cursor-pointer group">
             <input
               ref={messengerConsentInputRef}
+              id="messenger-pd-consent"
               type="checkbox"
               checked={messengerConsent}
               onChange={e => handleMessengerConsentChange(e.target.checked)}
               data-testid="messenger-pd-consent"
+              aria-invalid={messengerConsentError ? true : undefined}
+              aria-describedby={messengerConsentError ? 'messenger-pd-consent-error' : undefined}
               className="w-4 h-4 rounded border-[var(--border)] accent-[var(--accent)] cursor-pointer shrink-0"
             />
             <span className="text-xs text-[var(--text-secondary)] leading-relaxed">
               Даю согласие на{' '}
-              <Link href="/legal/privacy" target="_blank" className="text-[var(--ocean)] hover:underline">
+              {/* min-h + отрицательный margin: площадь нажатия ≥44 px, визуальный размер текста не меняется. */}
+              <Link href="/legal/privacy" target="_blank" className="text-[var(--ocean)] hover:underline inline-flex items-center min-h-[44px] -my-3">
                 обработку персональных данных
               </Link>{' '}
               в соответствии с 152-ФЗ
@@ -767,10 +771,12 @@ export default function AuthPageClient() {
           </label>
           {messengerConsentError && (
             <div
+              id="messenger-pd-consent-error"
               role="alert"
               data-testid="messenger-pd-consent-error"
-              className="mb-2 px-4 py-3 bg-[var(--danger)]/10 border border-[var(--danger)]/30 rounded-md text-sm text-[var(--danger)]"
+              className="mb-2 px-4 py-3 flex items-start gap-2 border border-[var(--warning)] rounded-md text-sm text-[var(--text-primary)] [background-color:color-mix(in_srgb,var(--warning)_10%,transparent)]"
             >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--warning)]" aria-hidden="true" />
               {messengerConsentError}
             </div>
           )}

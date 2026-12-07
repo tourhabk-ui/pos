@@ -45,12 +45,16 @@ function isSafeMaxLink(url: string): boolean {
 
 export default function MaxLoginButton({ onAuth, onError, consent = false, onConsentRequired }: Props) {
   const [waiting, setWaiting] = useState(false);
+  // Сервер ждёт галочку: кнопка не держит «подтвердите вход / нажмите Старт».
+  const [awaitingConsent, setAwaitingConsent] = useState(false);
   const [deepLink, setDeepLink] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<number>(0);
   // Опрос запущен setInterval на первом рендере — актуальную галочку берёт из ref.
   const consentRef = useRef(consent);
   useEffect(() => { consentRef.current = consent; }, [consent]);
+  // Пока сервер ждёт галочку — отдельный текст; галочка снимает его без лишнего эффекта.
+  const showConsentPrompt = awaitingConsent && !consent;
   // Просьбу о согласии показываем один раз за вход: опрос идёт каждые 2,5 с, и
   // повторный вызов уводил бы фокус и прокрутку у человека, который читает.
   const consentAskedRef = useRef(false);
@@ -79,6 +83,7 @@ export default function MaxLoginButton({ onAuth, onError, consent = false, onCon
         return;
       }
       if (result.status === 'consent_required') {
+        setAwaitingConsent(true);
         if (!consentAskedRef.current) {
           consentAskedRef.current = true;
           onConsentRequired?.(result.error || 'Чтобы создать аккаунт, отметьте согласие на обработку персональных данных.');
@@ -94,6 +99,7 @@ export default function MaxLoginButton({ onAuth, onError, consent = false, onCon
 
   const handleClick = useCallback(async () => {
     setWaiting(true);
+    setAwaitingConsent(false);
     consentAskedRef.current = false;
     try {
       const res = await fetch('/api/auth/max/start', { method: 'POST' });
@@ -127,9 +133,9 @@ export default function MaxLoginButton({ onAuth, onError, consent = false, onCon
         className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-[16px] border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-card)_62%,transparent)] px-4 text-sm font-medium text-[var(--text-primary)] shadow-[inset_0_1px_0_color-mix(in_srgb,#ffffff_45%,transparent),0_8px_20px_rgba(0,0,0,0.07)] backdrop-blur-md transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-60"
       >
         <MaxIcon size={20} />
-        {waiting ? 'Подтвердите вход в MAX…' : 'Войти через MAX'}
+        {waiting ? (showConsentPrompt ? 'Отметьте согласие, вход продолжится' : 'Подтвердите вход в MAX…') : 'Войти через MAX'}
       </button>
-      {waiting && (
+      {waiting && !showConsentPrompt && (
         // Вход подтверждается в боте двумя нажатиями (22.10): «Старт» сам по
         // себе вход не выдаёт — бот спрашивает, вы ли входите.
         <p className="text-xs text-[var(--text-secondary)] text-center">

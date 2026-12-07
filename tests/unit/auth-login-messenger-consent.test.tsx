@@ -80,6 +80,24 @@ describe('/auth/login: галочка согласия у входа через 
     expect(checkbox().closest('label')!.className).toMatch(/min-h-\[44px\]/);
   });
 
+  it('галочка связана с подписью через id и htmlFor', () => {
+    render(<AuthPageClient />);
+    const box = checkbox();
+    expect(box.id).toBe('messenger-pd-consent');
+    expect(box.closest('label')!.getAttribute('for')).toBe('messenger-pd-consent');
+    expect(box.getAttribute('aria-invalid')).toBeNull();
+    expect(box.getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('ссылка на политику: площадь нажатия ≥44 px, размер текста не меняется', () => {
+    render(<AuthPageClient />);
+    const link = checkbox().closest('label')!.querySelector('a')!;
+    expect(link.className).toMatch(/min-h-\[44px\]/);
+    expect(link.className).toMatch(/-my-3/);
+    expect(link.className).toMatch(/text-\[var\(--ocean\)\]/);
+    expect(link.className).not.toMatch(/text-(sm|base|lg|xl)/);
+  });
+
   it('галочка доходит до MAX-кнопки состоянием', () => {
     render(<AuthPageClient />);
     expect(maxProps.current.consent).toBe(false);
@@ -93,6 +111,16 @@ describe('/auth/login: галочка согласия у входа через 
     fireEvent.click(screen.getByTestId('tg'));
     const alert = await screen.findByTestId('messenger-pd-consent-error');
     expect(alert.textContent).toMatch(/отметьте согласие/);
+    expect(alert.id).toBe('messenger-pd-consent-error');
+    expect(alert.getAttribute('role')).toBe('alert');
+    // Красный зарезервирован за МЧС и закрытиями: плашка — warning, текст обычный.
+    expect(alert.className).toMatch(/color-mix\(in_srgb,var\(--warning\)_10%,transparent\)/);
+    expect(alert.className).toMatch(/border-\[var\(--warning\)\]/);
+    expect(alert.className).toMatch(/text-\[var\(--text-primary\)\]/);
+    expect(alert.className).not.toMatch(/--danger/);
+    expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(checkbox().getAttribute('aria-invalid')).toBe('true');
+    expect(checkbox().getAttribute('aria-describedby')).toBe('messenger-pd-consent-error');
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(body).toEqual(TG_USER);
     expect(body).not.toHaveProperty('pd_consent');
@@ -111,6 +139,8 @@ describe('/auth/login: галочка согласия у входа через 
     expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({ ...TG_USER, pd_consent: true });
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/hub/tourist'));
     expect(screen.queryByTestId('messenger-pd-consent-error')).toBeNull();
+    expect(checkbox().getAttribute('aria-invalid')).toBeNull();
+    expect(checkbox().getAttribute('aria-describedby')).toBeNull();
   });
 
   it('Telegram с отмеченной галочкой сразу шлёт pd_consent: true', async () => {
@@ -125,7 +155,12 @@ describe('/auth/login: галочка согласия у входа через 
   it('просьба MAX о согласии показывается у галочки', async () => {
     render(<AuthPageClient />);
     React.act(() => maxProps.current.onConsentRequired?.('Чтобы создать аккаунт, отметьте согласие на обработку персональных данных.'));
-    expect((await screen.findByTestId('messenger-pd-consent-error')).textContent).toMatch(/отметьте согласие/);
+    const alert = await screen.findByTestId('messenger-pd-consent-error');
+    expect(alert.textContent).toMatch(/отметьте согласие/);
+    expect(alert.id).toBe('messenger-pd-consent-error');
+    expect(alert.className).not.toMatch(/--danger/);
+    expect(checkbox().getAttribute('aria-invalid')).toBe('true');
+    expect(checkbox().getAttribute('aria-describedby')).toBe('messenger-pd-consent-error');
   });
 });
 
