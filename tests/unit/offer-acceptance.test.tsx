@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { NextRequest, NextResponse } from 'next/server';
 
 const h = vi.hoisted(() => ({
@@ -176,7 +176,8 @@ describe('форма регистрации /auth/login', () => {
     fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'test@example.com' } });
     fireEvent.change(document.getElementById('reg-password')!, { target: { value: 'Vulkan2026x' } });
     fireEvent.change(document.getElementById('reg-password-confirm')!, { target: { value: 'Vulkan2026x' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /обработку персональных данных/ }));
+    // Галочка самой формы регистрации; у входа через Telegram/MAX (07.12) своя, с тем же текстом.
+    fireEvent.click(within(document.getElementById('reg-password')!.closest('form')!).getByRole('checkbox', { name: /обработку персональных данных/ }));
   };
   const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Зарегистрироваться' }));
 

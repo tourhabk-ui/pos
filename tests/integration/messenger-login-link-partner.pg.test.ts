@@ -219,7 +219,9 @@ withPg('вход через мессенджер → кабинет партнё
       const fields: Record<string, string | number> = { id, first_name: 'Гость', auth_date: Math.floor(Date.now() / 1000) };
       const check = Object.entries(fields).map(([k, v]) => `${k}=${v}`).sort().join('\n');
       const key = createHash('sha256').update(BOT_TOKEN).digest();
-      const body = { ...fields, hash: createHmac('sha256', key).update(check).digest('hex') };
+      // pd_consent — состояние галочки на /auth/login (07.12): без неё новый аккаунт не заводится;
+      // в подпись Telegram поле не входит.
+      const body = { ...fields, hash: createHmac('sha256', key).update(check).digest('hex'), pd_consent: true };
       const { POST } = await import('@/app/api/auth/telegram/route');
       seq += 1;
       const res = await POST(new NextRequest('https://vedarai.ru/api/auth/telegram', {
