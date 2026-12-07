@@ -12,7 +12,7 @@
 import { useState } from 'react';
 import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, Ticket, LogIn } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
-import type { MiniappSituation, MiniappTripItem } from '@/lib/miniapp/my-trip';
+import type { MiniappSituation, MiniappTripItem } from '@/lib/miniapp/trip-item';
 import { Alert, BotBtn, Btn, ExtBtn, Screen, ruDay } from './ui';
 import { ExtLink } from './links';
 import { miniappHeaders, primaryItem, useMiniApp, useMyTrip, type TripView } from './state';

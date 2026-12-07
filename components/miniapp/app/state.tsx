@@ -11,7 +11,7 @@
  */
 import { createContext, useContext, useEffect, useState } from 'react';
 import { miniAppLaunch, type MiniAppLaunch } from '@/lib/miniapp/bridge';
-import type { MiniappTripItem } from '@/lib/miniapp/my-trip';
+import type { MiniappTripItem } from '@/lib/miniapp/trip-item';
 
 interface Ctx { ready: boolean; launch: MiniAppLaunch | null; online: boolean }
 const MiniAppCtx = createContext<Ctx>({ ready: false, launch: null, online: true });

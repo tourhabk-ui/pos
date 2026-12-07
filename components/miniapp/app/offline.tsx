@@ -15,7 +15,7 @@ import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import { Alert, Screen, kamchatkaTime, ruDay } from './ui';
 import { lastLoadedTrip, primaryItem, useMiniApp } from './state';
 import { TelOperator } from './trip';
-import type { MiniappTripItem } from '@/lib/miniapp/my-trip';
+import type { MiniappTripItem } from '@/lib/miniapp/trip-item';
 
 export function OfflineScreen({ trip }: { trip: { items: MiniappTripItem[]; loadedAt: number } | null }) {
   const it = trip ? primaryItem(trip.items) : null;

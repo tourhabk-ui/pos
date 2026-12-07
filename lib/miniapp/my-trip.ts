@@ -29,6 +29,9 @@ import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { SITUATION_FORECAST_DAYS, situationLine } from '@/lib/trips/situation';
 import { TRIP_TOURS_SQL } from '@/lib/requests/my-trip';
 import type { DepartingTour, SituationSources } from '@/lib/trips/situation-store';
+import type { MiniappSituation, MiniappTrip, MiniappTripItem, MiniappTripState } from '@/lib/miniapp/trip-item';
+
+export type { MiniappSituation, MiniappTrip, MiniappTripItem, MiniappTripState } from '@/lib/miniapp/trip-item';
 
 /** Заголовки, в которых мини-приложение присылает подпись (не адрес: адрес попадает в журналы). */
 export const MINIAPP_INIT_HEADER = 'x-vedar-init-data';
@@ -88,33 +91,6 @@ export async function miniappAuth(
   }
 }
 
-/** Экран по брони: ждём оператора / подтверждена / день тура / закрыта. */
-export type MiniappTripState = 'waiting' | 'confirmed' | 'day' | 'closed';
-
-export type MiniappSituation =
-  | { kind: 'line'; date: string; text: string; risk: boolean }
-  | { kind: 'later'; days: number }
-  | { kind: 'unchecked' }
-  | { kind: 'none' };
-
-export interface MiniappTripItem {
-  /** Номер брони владельца — только для POST ваучера, в адрес не кладётся. */
-  ref: string;
-  tour: string;
-  date: string | null;
-  state: MiniappTripState;
-  /** Статус словами для человека. */
-  human: string;
-  situation: MiniappSituation;
-  /** Только при state confirmed/day. В остальных состояниях поля нет вовсе. */
-  operatorPhone?: string;
-  /** Полный PDF доступен владельцу (подтверждённая или завершённая бронь). */
-  voucher: boolean;
-}
-
-export type MiniappTrip =
-  | { outcome: 'none' }
-  | { outcome: 'ok'; items: MiniappTripItem[] };
 
 /**
  * Брони аккаунта. В SELECT нет ни participants, ни сумм, ни ФИО и телефона
