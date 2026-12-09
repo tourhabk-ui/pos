@@ -202,6 +202,33 @@ export function sanitizePromptInput(raw: string): { text: string; injectionSuspe
  */
 const MIN_PREFIX_LEN = 3; // короче — тоже "префикс" почти чего угодно (напр. "г." → "гора"/"гейзер")
 
+/**
+ * Родовые слова мест — что это за место, а не какое (#4245, 09.12). Запрос
+ * «Ключи» покрывал псевдонимы «Тимоновские ключи» и «Гремучие ключи», и
+ * источники юга выдавались с `match: high` за посёлок у Шивелуча; так же
+ * «озеро» было сильным совпадением с «Курильским озером». Совпадение по одним
+ * родовым словам сильным не бывает: нужно задеть собственное имя места.
+ */
+const NAME_TYPE_WORDS: ReadonlySet<string> = new Set([
+  'вулкан', 'вулкана', 'сопка', 'сопки', 'гора', 'пик', 'хребет', 'перевал', 'кратер', 'плато',
+  'озеро', 'озера', 'река', 'реки', 'бухта', 'лагуна', 'залив', 'мыс', 'остров', 'каньон', 'водопад',
+  'долина', 'пещера', 'пещеры', 'ключ', 'ключи', 'источник', 'источники', 'горячие', 'термальные',
+  'термальное', 'термальный', 'поле', 'гейзер', 'гейзеры', 'природный', 'парк', 'смотровая', 'видовая',
+  'площадка', 'точка', 'тропа', 'маршрут',
+]);
+
+/** После этих слов стоит имя населённого пункта: «п. Ключи» — посёлок, а не родники. */
+const SETTLEMENT_MARKERS: ReadonlySet<string> = new Set(['п', 'пос', 'поселок', 'посёлок', 'с', 'село', 'г', 'город', 'пгт']);
+
+/** Какие слова названия — собственное имя: не родовое слово, не короче трёх букв, или имя после «п.», «с.», «г.». */
+function properWords(words: readonly string[]): boolean[] {
+  return words.map((w, i) => {
+    if (i > 0 && SETTLEMENT_MARKERS.has(words[i - 1])) return true;
+    if (SETTLEMENT_MARKERS.has(w)) return false;
+    return w.length >= MIN_PREFIX_LEN && !NAME_TYPE_WORDS.has(w);
+  });
+}
+
 export function gradeNameMatch(query: string, candidate: string): 'high' | 'low' {
   const q = normalizeForMatch(query);
   const c = normalizeForMatch(candidate);
@@ -211,8 +238,21 @@ export function gradeNameMatch(query: string, candidate: string): 'high' | 'low'
   const cWords = c.split(' ').filter(Boolean);
   const wordMatch = (w: string, t: string) =>
     t === w || (w.length >= MIN_PREFIX_LEN && t.length >= MIN_PREFIX_LEN && (t.startsWith(w) || w.startsWith(t)));
-  const covers = (from: string[], to: string[]) =>
-    from.every(w => to.some(t => wordMatch(w, t)));
+  // Все слова `from` нашлись в `to`, и хоть одно задело собственное имя в `to`.
+  const covers = (from: string[], to: string[]) => {
+    const proper = properWords(to);
+    let hitsProper = false;
+    for (const w of from) {
+      let found = false;
+      to.forEach((t, i) => {
+        if (!wordMatch(w, t)) return;
+        found = true;
+        if (proper[i]) hitsProper = true;
+      });
+      if (!found) return false;
+    }
+    return hitsProper;
+  };
   return (covers(qWords, cWords) || covers(cWords, qWords)) ? 'high' : 'low';
 }
 

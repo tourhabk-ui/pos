@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { gradeNameMatch, getGuardianContext, getGuardianContextDetailed, HIDDEN_RECORD_NOTE, HIDDEN_RECORD_WARN_NOTE } from '@/lib/kuzmich/guardian-context';
+import { gradeNameMatch, gradePlaceMatch, getGuardianContext, getGuardianContextDetailed, HIDDEN_RECORD_NOTE, HIDDEN_RECORD_WARN_NOTE } from '@/lib/kuzmich/guardian-context';
 
 const mockQuery = vi.fn();
 vi.mock('@/lib/db-pool', () => ({
@@ -52,6 +52,27 @@ describe('gradeNameMatch (CRAG-lite relevance grading, Roitman §16.5.5)', () =>
 
   it('still grades an exact short word as high confidence', () => {
     expect(gradeNameMatch('юг', 'юг')).toBe('high');
+  });
+
+  // #4245 (09.12): «Ключи» отдавали Тимоновские и Нижне-Кошелевские источники
+  // с match high — по псевдонимам «Тимоновские ключи», «Гремучие ключи».
+  it('совпадение по одному родовому слову («ключи», «озеро») — не сильное; имя после «п.» — сильное', () => {
+    expect(gradeNameMatch('Ключи', 'Тимоновские ключи')).toBe('low');
+    expect(gradeNameMatch('Ключи', 'Гремучие ключи')).toBe('low');
+    expect(gradePlaceMatch('Ключи', 'Тимоновские', ['Тимоновские источники', 'Тимоновские ключи'])).toBe('low');
+    expect(gradePlaceMatch('Ключи', 'Нижне-Кошелевское термальное поле', ['Гремучие ключи'])).toBe('low');
+    // Посёлок Ключи: слово после «п.» — имя, а не родники.
+    expect(gradeNameMatch('Ключи', 'Видовая площадка п. Ключи.')).toBe('high');
+    expect(gradeNameMatch('Ключи', 'с. Ключи')).toBe('high');
+    // И в обратную сторону: имя посёлка не накрывает чужие «ключи».
+    expect(gradeNameMatch('Тимоновские ключи', 'Ключи')).toBe('low');
+    expect(gradeNameMatch('Озеро', 'Курильское озеро')).toBe('low');
+    expect(gradeNameMatch('горячие источники', 'Малкинские горячие источники')).toBe('low');
+    // Собственное имя задето — сильное, как прежде.
+    expect(gradeNameMatch('Курильское', 'Курильское озеро')).toBe('high');
+    expect(gradeNameMatch('Тимоновские ключи', 'Тимоновские ключи')).toBe('high');
+    expect(gradeNameMatch('Мутновский', 'Вулкан Мутновский')).toBe('high');
+    expect(gradePlaceMatch('Тимоновские', 'Тимоновские', ['Тимоновские ключи'])).toBe('high');
   });
 
   it('grades Russian morphology (case-ending) variants as low confidence', () => {
