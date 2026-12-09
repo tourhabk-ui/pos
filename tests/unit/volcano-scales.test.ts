@@ -214,6 +214,21 @@ describe('графа сейсмичности — целыми фразами, �
     expect(seismicityGist(null)).toBeNull();
   });
 
+  it('графа ровно в предел и с хвостовой точкой — целая, без пометки (ревью Bugbot #4248)', () => {
+    const exact = `${'а'.repeat(SEISMICITY_GIST_MAX - 6)} конец.`;
+    expect(exact.length).toBe(SEISMICITY_GIST_MAX + 1);
+    expect(seismicityGist(exact)).toBe(exact.slice(0, -1));
+    // Вторая фраза влезает в предел только без своей точки — тоже не теряется.
+    const two = `Первая. ${'б'.repeat(SEISMICITY_GIST_MAX - 12)} кон. Третья фраза за пределом.`;
+    expect(seismicityGist(two)).toBe(`Первая. ${'б'.repeat(SEISMICITY_GIST_MAX - 12)} кон${SEISMICITY_GIST_CUT}`);
+  });
+
+  it('дробное число внутри фразы фразу не делит', () => {
+    const g = seismicityGist(`Событие на глубине 2.5 км ${'в'.repeat(SEISMICITY_GIST_MAX)}`)!;
+    expect(g.startsWith('Событие на глубине 2.5 км')).toBe(true);
+    expect(g.endsWith(SEISMICITY_GIST_CUT)).toBe(true);
+  });
+
   it('фраза для радара и Кузьмича несёт сокращённую графу с пометкой', () => {
     const phrase = kfegsPhrase(reading('orange', 'orange', LONG));
     expect(phrase).toContain('; сейсмичность — Выше фона.');

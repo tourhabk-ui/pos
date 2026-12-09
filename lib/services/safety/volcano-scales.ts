@@ -80,6 +80,19 @@ function ruDate(iso: string): string {
   return `${d}.${m}`;
 }
 
+/**
+ * Фразы текста: граница — знак конца фразы и пробел за ним («2.5 км» не
+ * делится). Без lookbehind: модуль попадает в клиентский бандл главной, а
+ * Safari до 16.4 на такой регулярке падает при загрузке
+ * (`tests/unit/client-regex-no-lookbehind.test.tsx`).
+ */
+function sentencesOf(text: string): string[] {
+  const parts = text.split(/([.!?])\s+/);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) out.push(parts[i] + (parts[i + 1] ?? ''));
+  return out;
+}
+
 /** Предел графы сейсмичности в фразе: ответ не раздувается при многих вулканах. */
 export const SEISMICITY_GIST_MAX = 160;
 
@@ -101,12 +114,16 @@ export function seismicityGist(s: string | null): string | null {
     .replace(/\s+/g, ' ').trim();
   // Хвостовая точка снимается: фразу замыкает вызывающий, и в ответе MCP
   // стояло «событий 255.. Это не авиационный код» (проверка 24.09).
+  // Предел меряется по тому, что уйдёт в ответ, то есть уже без хвостовой
+  // точки (ревью Bugbot #4248): иначе целая графа ровно в предел + «.»
+  // считалась бы длинной и получала пометку о сокращении.
   const tail = (t: string) => t.replace(/[.\s]+$/, '');
-  if (cleaned.length <= SEISMICITY_GIST_MAX) return tail(cleaned) || null;
+  const whole = tail(cleaned);
+  if (whole.length <= SEISMICITY_GIST_MAX) return whole || null;
   let kept = '';
-  for (const sentence of cleaned.split(/(?<=[.!?])\s+/)) {
+  for (const sentence of sentencesOf(cleaned)) {
     const next = kept ? `${kept} ${sentence}` : sentence;
-    if (next.length > SEISMICITY_GIST_MAX) break;
+    if (tail(next).length > SEISMICITY_GIST_MAX) break;
     kept = next;
   }
   if (!kept) {
