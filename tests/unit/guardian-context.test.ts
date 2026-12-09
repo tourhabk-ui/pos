@@ -83,6 +83,13 @@ describe('gradeNameMatch (CRAG-lite relevance grading, Roitman §16.5.5)', () =>
     expect(gradeNameMatch('Ключевская', 'Вулкан Ключевская сопка')).toBe('high');
     expect(gradeNameMatch('Озёрная', 'Река Озёрная')).toBe('high');
     expect(gradeNameMatch('Горелый', 'Вулкан Горелый')).toBe('high');
+    // «-ее» после шипящей и беглая гласная (ревью Bugbot #4247): тоже родовые.
+    expect(gradeNameMatch('горячее', 'Озеро Горячее')).toBe('low');
+    expect(gradeNameMatch('сопок', 'Долина сопок')).toBe('low');
+    expect(gradeNameMatch('площадок', 'Пять смотровых площадок')).toBe('low');
+    expect(gradeNameMatch('точек', 'Семь видовых точек')).toBe('low');
+    // Полное название — сильное совпадение, как прежде.
+    expect(gradeNameMatch('Горячее озеро', 'Горячее озеро')).toBe('high');
   });
 
   it('grades Russian morphology (case-ending) variants as low confidence', () => {
