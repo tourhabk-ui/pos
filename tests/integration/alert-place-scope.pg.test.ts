@@ -29,7 +29,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { join } from 'node:path';
-import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL } from '@/lib/services/safety/alert-place-scope';
+import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, VOLCANO_ANCHOR_PENDING_SQL } from '@/lib/services/safety/alert-place-scope';
 import { TOURIST_BAN_SQL, BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
 import { collectRouteSignals, type QueryFn } from '@/lib/routes/collect-signals';
 import { goVerdict } from '@/lib/routes/go-verdict';
@@ -611,6 +611,76 @@ withPg('кого накрывает предупреждение', () => {
     expect(covered).not.toContain(KLYUCHEVSKOY.id);
     // Дальнее место той же зоны без связи с вулканом.
     expect(covered).not.toContain(FAR_NORTH.id);
+  });
+
+  /**
+   * Смена авиационного кода KVERT (#4127, 07.12): пишется видом ash_cloud
+   * (оранжевый, красный) или info (жёлтый, зелёный) с именем вулкана и
+   * охватом named (lib/services/safety/kvert-color-alerts). До 07.12 вулканом
+   * судилось только извержение, и «KVERT: Шивелуч — красный» шёл зоной на
+   * Безымянный, Ключевскую сопку и Толбачик за 70–120 км.
+   */
+  describe('смена кода KVERT — тревога о вулкане, а не о зоне (#4127)', () => {
+    it('привязанная: свой вулкан и привязанное поимённо — да; соседний вулкан, кольцо 25 км и дальнее место зоны — нет', async () => {
+      for (const type of ['ash_cloud', 'info']) {
+        const id = await insertAlert({
+          type,
+          title: 'KVERT: Шивелуч — авиационный код красный (было: оранжевый)',
+          zones: ['northern'],
+          volcanoName: 'Шивелуч',
+          volcanoArk: SHIVELUCH.ark,
+          volcanoScope: 'named',
+        });
+        const covered = await coveredBy(id);
+        expect(covered, type).toContain(SHIVELUCH.id);
+        expect(covered, type).toContain(LINKED_FAR.id);
+        // KVERT — шкала вулкана: кольцо 25 км ей не охват (named).
+        expect(covered, type).not.toContain(NEAR_SHIVELUCH.id);
+        expect(covered, type).not.toContain(KLYUCHEVSKOY.id);
+        expect(covered, type).not.toContain(FAR_NORTH.id);
+        // Пришла вулканом, а не зоной: цвет не понижается до жёлтого.
+        expect(await zonalFor(id, SHIVELUCH.id), type).toBe(false);
+      }
+    });
+
+    it('без привязки к каталогу не красит никого — как извержение (было: всю северную зону)', async () => {
+      const id = await insertAlert({
+        type: 'ash_cloud',
+        title: 'KVERT: Шивелуч — авиационный код красный (было: оранжевый)',
+        zones: ['northern'],
+        volcanoName: 'Шивелуч',
+        volcanoScope: 'named',
+      });
+      expect(await coveredBy(id)).toEqual([]);
+    });
+
+    it('приём ленты привязывает к вулкану любую тревогу с его именем, не только извержение', async () => {
+      const kvert = await insertAlert({
+        type: 'ash_cloud', title: 'KVERT: Шивелуч — авиационный код оранжевый (тест привязки)',
+        zones: ['northern'], volcanoName: 'Шивелуч', volcanoScope: 'named',
+      });
+      const kvertInfo = await insertAlert({
+        type: 'info', title: 'KVERT: Шивелуч — авиационный код жёлтый (тест привязки)',
+        zones: ['northern'], volcanoName: 'Шивелуч', volcanoScope: 'named',
+      });
+      const anchored = await insertAlert({
+        type: 'ash_cloud', title: 'KVERT: уже привязан (тест привязки)',
+        zones: ['northern'], volcanoName: 'Шивелуч', volcanoArk: SHIVELUCH.ark, volcanoScope: 'named',
+      });
+      const noVolcano = await insertAlert({ type: 'ash_cloud', title: 'Пепел без вулкана (тест привязки)', zones: ['northern'] });
+      const pending = (await pool.query<{ id: string }>(VOLCANO_ANCHOR_PENDING_SQL)).rows.map((r) => r.id);
+      expect(pending).toContain(kvert);
+      expect(pending).toContain(kvertInfo);
+      expect(pending).not.toContain(anchored);
+      expect(pending).not.toContain(noVolcano);
+    });
+
+    it('пепел без имени вулкана судится зоной, как прежде', async () => {
+      const id = await insertAlert({ type: 'ash_cloud', title: 'Пеплопад в северной зоне (тест)', zones: ['northern'] });
+      const covered = await coveredBy(id);
+      expect(covered).toContain(KLYUCHEVSKOY.id);
+      expect(covered).toContain(FAR_NORTH.id);
+    });
   });
 
   /**
@@ -1268,6 +1338,7 @@ withPg('кого накрывает предупреждение', () => {
           `SELECT (${ALERT_MATCH_SQL}) AS m
              FROM (SELECT $1::text AS title, 'weather'::text AS alert_type, ARRAY['northern']::text[] AS affected_zones,
                           NULL::float8 AS lat, NULL::float8 AS lng, NULL::uuid AS volcano_ark_id, NULL::text AS volcano_scope,
+                          NULL::text AS volcano_name,
                           NULL::text[] AS affected_parks, NULL::numeric AS magnitude, NULL::numeric AS depth_km,
                           (NOW() AT TIME ZONE 'UTC') AS created_at, NULL::text AS id) ea,
                   (SELECT NULL::uuid AS id, 'т'::text AS title, 'northern'::text AS zone,

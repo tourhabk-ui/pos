@@ -25,7 +25,7 @@ import { KFEGS_MAX_AGE_DAYS } from '@/lib/services/safety/volcano-scales';
 import { pool } from '@/lib/db-pool';
 import { buildAnchorIndex, matchAlertAnchor } from '@/lib/safety/alert-anchor';
 import { buildVolcanoIndex, matchVolcanoPlace } from '@/lib/services/safety/volcano-match';
-import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, PARK_STATUS_UNKNOWN_SQL, TOURIST_BAN_SQL } from '@/lib/services/safety/alert-place-scope';
+import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, PARK_STATUS_UNKNOWN_SQL, TOURIST_BAN_SQL, VOLCANO_ANCHOR_PENDING_SQL } from '@/lib/services/safety/alert-place-scope';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { sendPushBroadcast } from '@/lib/notifications/web-push';
@@ -306,13 +306,10 @@ async function anchorVolcanoAlerts(): Promise<VolcanoAnchorResult> {
     }
     const index = buildVolcanoIndex(volcanoes.rows.map((r) => ({ arkId: r.ark_id, name: r.name })));
 
-    const pending = await query<{ id: string; volcano_name: string }>(
-      `SELECT id::text AS id, volcano_name FROM external_alerts
-        WHERE alert_type = 'volcanic_eruption'
-          AND volcano_name IS NOT NULL
-          AND volcano_ark_id IS NULL
-          AND (expires_at IS NULL OR expires_at > ${UTC_WALL_NOW_SQL})`,
-    );
+    // Любая тревога с именем вулкана, а не только извержение (#4127): смена
+    // кода KVERT пишется видом ash_cloud/info, и без привязки она не красит
+    // никого (VOLCANO_ALERT_SQL, lib/services/safety/alert-place-scope).
+    const pending = await query<{ id: string; volcano_name: string }>(VOLCANO_ANCHOR_PENDING_SQL);
 
     let anchored = 0, ambiguous = 0, unresolved = 0;
     for (const row of pending.rows) {

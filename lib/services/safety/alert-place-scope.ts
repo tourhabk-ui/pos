@@ -94,7 +94,47 @@ export const GEO_SCOPED_SQL = `
  * (§4.0: не знаем — не гадаем).
  */
 export const PLACE_SCOPED_TYPES = ['road_closure', 'fire_danger', 'volcanic_eruption', 'park_closure', 'park_status_unknown'] as const;
-export const PLACE_SCOPED_SQL = `ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) => `'${t}'`).join(', ')})`;
+
+/**
+ * Тревога о вулкане: извержение — или любая запись, где источник назвал
+ * вулкан (`volcano_name`). Второе — смена авиационного кода KVERT
+ * (lib/services/safety/kvert-color-alerts): она пишется видом `ash_cloud`
+ * (оранжевый, красный) или `info` (жёлтый, зелёный) с именем вулкана и
+ * охватом `named`. До 07.12 вулканом судилось только `volcanic_eruption`, и
+ * «KVERT: Шивелуч — красный» уходил зоной на Безымянный, Ключевскую сопку,
+ * Толбачик и озеро Азабачье за 70–120 км (#4127). KVERT — шкала вулкана, а не
+ * места: место получает её через привязку к вулкану.
+ *
+ * Имя вулкана в ленте пишут только эти два писателя (разбор КБГС, ЕГС, МЧС —
+ * `volcanic_eruption`; KVERT о коде). Землетрясение у вулкана имени вулкана
+ * не несёт и судится силой сотрясения, как прежде.
+ *
+ * Проверка дат туров (`alertPlaceKnown`, lib/trips/date-check) KVERT о коде
+ * по-прежнему считает тревогой с установленным местом, когда у неё есть зона
+ * вулкана (с 23.11). Вулкан, которого нет в каталоге, не привязан ни к одному
+ * месту и ни к одному туру — «место не установлено» на пять суток у каждого
+ * тура края было бы той ошибкой, которую чинили 23.11.
+ */
+export const VOLCANO_ALERT_SQL = `(ea.alert_type = 'volcanic_eruption' OR ea.volcano_name IS NOT NULL)`;
+
+/**
+ * Тревоги, которые приём ленты ещё не привязал к вулкану каталога
+ * (`anchorVolcanoAlerts`, app/api/cron/safety-ingest): любая с именем вулкана,
+ * не только извержение (#4127) — без привязки VOLCANO_SCOPED_SQL не красит
+ * никого. Здесь, а не в роуте: запрос судит сцена на настоящей базе
+ * (tests/integration/alert-place-scope.pg.test.ts).
+ */
+export const VOLCANO_ANCHOR_PENDING_SQL = `
+  SELECT id::text AS id, volcano_name FROM external_alerts
+   WHERE volcano_name IS NOT NULL
+     AND volcano_ark_id IS NULL
+     AND (expires_at IS NULL OR expires_at > ${UTC_WALL_NOW_SQL})`;
+
+/**
+ * Место события известно точно — зона ему не замена (шапка выше). Тревога о
+ * вулкане — по `VOLCANO_ALERT_SQL`, какого бы вида она ни была.
+ */
+export const PLACE_SCOPED_SQL = `(ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) => `'${t}'`).join(', ')}) OR ${VOLCANO_ALERT_SQL})`;
 
 /**
  * Вулканическое событие накрывает то, что связано с ВУЛКАНОМ, а не зону.
@@ -135,7 +175,7 @@ export const PLACE_SCOPED_SQL = `ea.alert_type IN (${PLACE_SCOPED_TYPES.map((t) 
  * статус у всех.
  */
 export const VOLCANO_SCOPED_SQL = `
-  ea.alert_type = 'volcanic_eruption'
+  ${VOLCANO_ALERT_SQL}
   AND ea.volcano_ark_id IS NOT NULL
   AND (
     ark.id = ea.volcano_ark_id
