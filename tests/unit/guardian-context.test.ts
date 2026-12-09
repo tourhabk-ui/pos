@@ -73,6 +73,16 @@ describe('gradeNameMatch (CRAG-lite relevance grading, Roitman §16.5.5)', () =>
     expect(gradeNameMatch('Тимоновские ключи', 'Тимоновские ключи')).toBe('high');
     expect(gradeNameMatch('Мутновский', 'Вулкан Мутновский')).toBe('high');
     expect(gradePlaceMatch('Тимоновские', 'Тимоновские', ['Тимоновские ключи'])).toBe('high');
+    // Склонённое родовое слово — тоже родовое (ревью Bugbot #4247): префикс запроса
+    // не делает «водопадов» собственным именем места.
+    expect(gradeNameMatch('водопад', 'Каскад водопадов')).toBe('low');
+    expect(gradeNameMatch('источник', 'Малкинских источников')).toBe('low');
+    expect(gradeNameMatch('озеро', 'Озера Двуглавые')).toBe('low');
+    expect(gradeNameMatch('ключ', 'Гремучих ключей')).toBe('low');
+    // Окончание не падежное — имя: «Ключевская», «Озёрная», «Горелый».
+    expect(gradeNameMatch('Ключевская', 'Вулкан Ключевская сопка')).toBe('high');
+    expect(gradeNameMatch('Озёрная', 'Река Озёрная')).toBe('high');
+    expect(gradeNameMatch('Горелый', 'Вулкан Горелый')).toBe('high');
   });
 
   it('grades Russian morphology (case-ending) variants as low confidence', () => {
