@@ -192,7 +192,7 @@ describe('в облако уходит только запрос текста с
   });
 
   it('ключ из пути не попадает ни в причину, ни в строку лога', async () => {
-    const secret = '9f86d081884c7d659a2feaa0c55ad015';
+    const secret = '9f86d081884c7d659a2feaa0c55ad015'; // allow-secret: выдуманная приманка теста, не ключ
     const r = await firecrawlScrape(`https://example.org/s/${secret}`);
     expect(r).toMatchObject({ ok: false, reason: 'refused_url' });
     expect(JSON.stringify(r)).not.toContain(secret);
