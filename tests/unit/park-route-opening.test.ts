@@ -1,0 +1,166 @@
+/**
+ * Открытие одного маршрута парка (слово владельца 10.12 «1», #4266).
+ *
+ * 10.12 сеть природных парков «Вулканы Камчатки» открыла зимний маршрут «На
+ * Авачинский перевал и экструзию Верблюд: зимний на колёсной технике», а
+ * перевал и Верблюд оставались жёлтыми «тропы парка закрыты на межсезонье»:
+ * пост об открытии не записывался никуда. Здесь — правила вызовом:
+ * распознаватель на настоящих текстах и на отказах, какие места названы в
+ * имени маршрута, и что классификатор ленты и дорожного канала пишут.
+ * Правило «место в парке» и проход привязки — на настоящей базе
+ * (tests/integration/alert-place-scope.pg.test.ts).
+ */
+import { describe, it, expect } from 'vitest';
+import { detectParkRouteOpening, parkRouteOpeningTitle, routeNamesOfOpeningTitle } from '@/lib/safety/park-closure';
+import { placeNamedInRoute, placesOpenedByRoutes, sameWord } from '@/lib/safety/park-route-places';
+import { classifyMchsItems } from '@/lib/services/safety/seismic-parser';
+import * as channel from '@/lib/services/safety/road-channel';
+
+const ROUTE = 'На Авачинский перевал и экструзию Верблюд: зимний на колёсной технике';
+const DEC10 = new Date('2026-12-10T04:19:10Z');
+
+// Пост 19174 канала «Право на Руль» — текстом, как его отдаёт parseChannelPosts.
+const CHANNEL_POST = `Природный парк «Вулканы Камчатки» открыл маршрут «${ROUTE}». Проезд доступен на автомобильном транспорте, `
+  + 'оборудованном шинами низкого давления.\n\n«Маршрут открывается ежегодно, однако, сроки открытия и закрытия могут быть '
+  + 'скорректированы в зависимости от погодных условий и обстоятельств, угрожающих безопасности туристов», — сказали в парке.\n\n'
+  + 'Авачинский перевал — зона свободного посещения, он не требует получения разрешения.';
+
+// Та же новость в пересказе ленты края (tests/unit/road-closure-alerts.test.ts).
+const NEWS = 'На Авачинский перевал можно на автомобиле! Напоминаем, Сеть природных парков «Вулканы Камчатки» '
+  + `открыла новый маршрут «${ROUTE}». Проезд доступен на автомобильном транспорте, оборудованном шинами низкого `
+  + 'давления. Также напомним, что маршрут доступен для снегоходчиков и лыжников. Маршрут открывается ежегодно, однако, '
+  + 'сроки открытия и закрытия могут быть скорректированы в зависимости от погодных условий и обстоятельств, угрожающих '
+  + 'безопасности туристов. Напомним, Авачинский перевал является зоной свободного посещения, что не требует получения разрешения.';
+
+describe('распознаватель открытия маршрута парка', () => {
+  it('пост канала и новость ленты 10.12 — открытие маршрута с именем из кавычек', () => {
+    expect(detectParkRouteOpening(CHANNEL_POST, DEC10)).toEqual({ routes: [ROUTE], parks: [] });
+    expect(detectParkRouteOpening(NEWS, DEC10)).toEqual({ routes: [ROUTE], parks: [] });
+  });
+
+  it('парк справочника назван — он в ответе; другие обороты открытия', () => {
+    expect(detectParkRouteOpening('Природный парк «Налычево» открыл зимний маршрут «К Таловским источникам».', DEC10))
+      .toEqual({ routes: ['К Таловским источникам'], parks: ['nalychevo'] });
+    expect(detectParkRouteOpening('В парке «Налычево» маршрут «К Таловским источникам» открыт.', DEC10))
+      .toEqual({ routes: ['К Таловским источникам'], parks: ['nalychevo'] });
+    expect(detectParkRouteOpening('Природный парк «Южно-Камчатский»: открыт снегоходный маршрут «Мутновский вулкан».', DEC10))
+      .toEqual({ routes: ['Мутновский вулкан'], parks: ['yuzhno-kamchatsky'] });
+  });
+
+  it('отказы: отрицание, будущее, прошлое, не маршрут, без парка, закрытие, вопрос, дата впереди', () => {
+    for (const t of [
+      `Природный парк «Налычево» не открыл маршрут «${ROUTE}».`,
+      `Природный парк «Налычево» откроет маршрут «${ROUTE}» на следующей неделе.`,
+      `Природный парк «Налычево» скоро откроет маршрут «${ROUTE}».`,
+      `Ранее парк «Налычево» открыл маршрут «${ROUTE}».`,
+      `Природный парк «Налычево» открыл регистрацию на маршрут «${ROUTE}».`,
+      `Открыт маршрут «${ROUTE}».`,
+      // Парк — в соседнем предложении: открытие маршрута им не засчитывается.
+      `Природный парк «Налычево» сообщает о погоде. Открыт маршрут «${ROUTE}».`,
+      `Сеть природных парков «Вулканы Камчатки»: маршрут «${ROUTE}» открыт, остальные маршруты закрыты.`,
+      `Природный парк «Налычево» открыл маршрут «${ROUTE}»?`,
+      `С 20 декабря природный парк «Налычево» открыл маршрут «${ROUTE}».`,
+      `Природный парк «Налычево» открыл маршрут «${ROUTE}» только после установления снежного покрова.`,
+      `Природный парк «Налычево» открыл маршрут «${ROUTE}» в декабре.`,
+      'Природный парк «Налычево» открыл маршрут на Авачинский перевал.',
+    ]) expect(detectParkRouteOpening(t, DEC10), t).toBeNull();
+  });
+
+  it('дата, которая уже наступила, — открытие; без дня публикации — нет', () => {
+    const t = `С 5 декабря природный парк «Налычево» открыл маршрут «${ROUTE}».`;
+    expect(detectParkRouteOpening(t, DEC10)?.routes).toEqual([ROUTE]);
+    expect(detectParkRouteOpening(t)).toBeNull();
+  });
+
+  it('заголовок строки несёт имена маршрутов, и проход читает их обратно', () => {
+    expect(parkRouteOpeningTitle([ROUTE])).toBe(`Парк открыл маршрут «${ROUTE}»`);
+    expect(routeNamesOfOpeningTitle(parkRouteOpeningTitle([ROUTE]))).toEqual([ROUTE]);
+    expect(routeNamesOfOpeningTitle(parkRouteOpeningTitle(['А-маршрут', 'Б-маршрут']))).toEqual(['А-маршрут', 'Б-маршрут']);
+  });
+});
+
+describe('места, названные в имени маршрута', () => {
+  it('перевал и Верблюд — да; Авачинский вулкан и соседи — нет', () => {
+    expect(placeNamedInRoute('Авачинский перевал', ROUTE)).toBe(true);
+    expect(placeNamedInRoute('Перевал Авачинский', ROUTE)).toBe(true);
+    expect(placeNamedInRoute('Экструзия Верблюд', ROUTE)).toBe(true);
+    expect(placeNamedInRoute('Вулкан Авачинский', ROUTE)).toBe(false);
+    expect(placeNamedInRoute('Корякский вулкан', ROUTE)).toBe(false);
+    expect(placeNamedInRoute('Вилючинский перевал', ROUTE)).toBe(false);
+    expect(placeNamedInRoute('Авачинская бухта', ROUTE)).toBe(false);
+  });
+
+  it('имя только из общих слов не находится ни из какого маршрута', () => {
+    expect(placeNamedInRoute('Перевал', ROUTE)).toBe(false);
+    expect(placeNamedInRoute('Экструзия', ROUTE)).toBe(false);
+    expect(placeNamedInRoute('Горячие источники', 'Маршрут к горячим источникам')).toBe(false);
+  });
+
+  it('одно слово в разных падежах — да; другое слово того же начала — нет', () => {
+    expect(sameWord('экструзия', 'экструзию')).toBe(true);
+    expect(sameWord('перевал', 'перевала')).toBe(true);
+    expect(sameWord('мутновский', 'мутновского')).toBe(true);
+    expect(sameWord('авача', 'авачинский')).toBe(false);
+    expect(placeNamedInRoute('Авача', ROUTE)).toBe(false);
+  });
+
+  it('список мест: ark_id названных, без повторов', () => {
+    const places = [
+      { ark_id: 'a1', name: 'Авачинский перевал' },
+      { ark_id: 'a2', name: 'Экструзия Верблюд' },
+      { ark_id: 'a3', name: 'Вулкан Авачинский' },
+      { ark_id: 'a1', name: 'Перевал Авачинский' },
+      { ark_id: 'a4', name: 'Долина гейзеров' },
+    ];
+    expect(placesOpenedByRoutes([ROUTE], places)).toEqual(['a1', 'a2']);
+    expect(placesOpenedByRoutes([], places)).toEqual([]);
+  });
+});
+
+describe('классификатор ленты пишет открытие маршрута уликой', () => {
+  it('сводка ленты края: park_route_opening, уровень 0, рождается истёкшей, без зон, имя в заголовке', () => {
+    const events = classifyMchsItems('kt-1', 'На Авачинский перевал можно на автомобиле!', NEWS, DEC10.toISOString(), 'https://kamtoday.ru/news/1', 'kamtoday');
+    const ev = events.find((e) => e.alert_type === 'park_route_opening');
+    expect(ev).toMatchObject({ severity: 0, expires_hours: 0, affected_zones: [], title: `Парк открыл маршрут «${ROUTE}»` });
+    expect(ev?.source_id).toMatch(/^kamtoday\/2026-12-10\/r/);
+    // Ни закрытия дороги, ни закрытия парка из той же новости.
+    expect(events.some((e) => e.alert_type === 'road_closure' || e.alert_type === 'park_closure')).toBe(false);
+  });
+
+  it('из ленты МЧС — нет: открытие пишется только из сводок о доступности, как открытие парка', () => {
+    const events = classifyMchsItems('m-1', '', NEWS, DEC10.toISOString(), 'https://t.me/mchs41/1', 'tg_mchs');
+    expect(events.some((e) => e.alert_type === 'park_route_opening')).toBe(false);
+  });
+
+  it('закрытие парка в том же тексте сильнее: открытия маршрута нет', () => {
+    const t = `Маршруты природного парка «Налычево» закрыты на межсезонье. Природный парк «Налычево» открыл маршрут «${ROUTE}».`;
+    const events = classifyMchsItems('kt-2', '', t, DEC10.toISOString(), 'https://kamtoday.ru/news/2', 'kamtoday');
+    expect(events.some((e) => e.alert_type === 'park_route_opening')).toBe(false);
+    expect(events.some((e) => e.alert_type === 'park_closure')).toBe(true);
+  });
+});
+
+describe('дорожный канал: пост об открытии маршрута — улика, а не закрытие дороги', () => {
+  const at = '2026-12-10T04:19:10+00:00';
+  const p = (id: number, text: string, extra: Partial<channel.ChannelPost> = {}): channel.ChannelPost =>
+    ({ id: `t.me/pravonarul/${id}`, url: `https://t.me/pravonarul/${id}`, text: `${text}\n\n@pravonarul`, datetime: at, photos: [], ...extra });
+
+  it('пост 19174: закрытием не считается, открытием — да, со своим id и без подписи канала', () => {
+    const post = p(19174, CHANNEL_POST);
+    expect(channel.classifyRoadChannelPost(post)).toBeNull();
+    const ev = channel.classifyRoadChannelOpening(post);
+    expect(ev).toMatchObject({
+      source_id: 't.me/pravonarul/19174/route-opening', alert_type: 'park_route_opening', severity: 0, expires_hours: 0,
+      affected_zones: [], title: `Парк открыл маршрут «${ROUTE}»`,
+    });
+    expect(ev?.description).not.toMatch(/@pravonarul/);
+    expect(ev?.published_at.toISOString()).toBe('2026-12-10T04:19:10.000Z');
+  });
+
+  it('зачёркнутое или склеенное в посте — не открытие; пост без маршрута в кавычках — тоже', () => {
+    expect(channel.classifyRoadChannelOpening(p(19190, CHANNEL_POST, { struck: true }))).toBeNull();
+    expect(channel.classifyRoadChannelOpening(p(19191, CHANNEL_POST, { gluedBlock: true }))).toBeNull();
+    expect(channel.classifyRoadChannelOpening(p(19192, 'Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы'))).toBeNull();
+    expect(channel.classifyRoadChannelOpening(p(19193, CHANNEL_POST, { datetime: 'не дата' }))).toBeNull();
+  });
+});

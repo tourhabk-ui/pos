@@ -383,6 +383,101 @@ export function detectParkReopening(text: string, publishedAt?: Date): ParkReope
   return opened.length > 0 ? { parks: opened } : null;
 }
 
+// ── Открытие одного МАРШРУТА парка (слово владельца 10.12 «1», #4266) ───────
+//
+// «Сеть природных парков «Вулканы Камчатки» открыла новый маршрут «На
+// Авачинский перевал и экструзию Верблюд: зимний на колёсной технике»» (пост
+// 10.12). detectParkReopening такой текст не берёт намеренно: один маршрут —
+// не открытие парка, остальные маршруты могут стоять закрытыми. А карточки
+// перевала и Верблюда говорили «тропы парка закрыты на межсезонье» в день,
+// когда парк открыл маршрут к ним.
+//
+// Открытие маршрута снимает закрытие только с мест, названных в имени
+// маршрута всеми своими словами (lib/safety/park-route-places.ts), и только
+// закрытие из ленты, опубликованное раньше открытия (PARK_SCOPED_SQL). Цена
+// ошибки та же, что у открытия парка: ложное открытие делает место зелёным.
+// Поэтому и строгость та же:
+//  - судится предложение; в нём назван парк из справочника или сеть природных
+//    парков «Вулканы Камчатки», глагол открытия и имя маршрута в кавычках
+//    сразу за словом «маршрут» («открыл новый маршрут «…»», «маршрут «…»
+//    открыт»). «Открыта регистрация на маршрут «…»» — не открытие маршрута;
+//  - предложение с глаголом закрытия открытием не считается;
+//  - слова из NOT_OPENING_RE снимают предложение целиком, но судятся в нём
+//    БЕЗ текста в кавычках: в имени маршрута стоят «перевал» и «колёсной
+//    технике», а это не служебный объект «перевал открыт для проезда»;
+//  - месяц без числа и дата, которая ещё не наступила, — не открытие сейчас.
+// Известный пропуск, записанный: сводка, где в одном тексте открыт один
+// маршрут, а остальные закрыты, уходит закрытием (classifyMchsItem: закрытие
+// в тексте сильнее), и открытие маршрута из неё не пишется.
+
+/** Сеть природных парков края называет себя сама: «Сеть природных парков «Вулканы Камчатки»». */
+const PARK_NETWORK_RE = /сет[ьи]\s+природных\s+парков|[«"„]вулканы\s+камчатки[»"“]/;
+/** Текст в кавычках — имена маршрутов и сети; из проверки слов-отказов он вынимается. */
+const QUOTED_G = /[«"„][^«»"„“]{1,200}[»"“]/g;
+const ROUTE_NAME = '[«"„]([^«»"„“]{3,160})[»"“]';
+/** Определения перед «маршрут»: «новый», «зимний», «снегоходный» — не любое слово. */
+const ROUTE_ADJ = '(?:(?:нов|зимн|летн|сезонн|туристическ|снегоходн|лыжн|пешеходн|пеш|автомобильн|экологическ|радиальн|кольцев)[а-яё]*\\s+){0,2}';
+const ROUTE_OPENED_G = new RegExp(
+  [
+    // «открыл(а) новый маршрут «…»», «открыли для посещения маршрут «…»».
+    `(?:^|[^а-яё])открыл[аи]?\\s+(?:для\\s+(?:посещения|туристов)\\s+)?${ROUTE_ADJ}маршрут\\s+${ROUTE_NAME}`,
+    // «открыт зимний маршрут «…»», «доступен маршрут «…»».
+    `(?:^|[^а-яё])(?:открыт|открылся|доступен)\\s+${ROUTE_ADJ}маршрут\\s+${ROUTE_NAME}`,
+    // «маршрут «…» открыт».
+    `(?:^|[^а-яё])маршрут\\s+${ROUTE_NAME}\\s+(?:вновь\\s+|снова\\s+)?(?:открыт|открылся|доступен)(?![а-яё])`,
+  ].join('|'),
+  'gi',
+);
+
+export interface ParkRouteOpening {
+  /** Имена открытых маршрутов — как в кавычках источника; не пусто. */
+  routes: string[];
+  /** Парки справочника, названные в тех же предложениях; сеть парков — пусто. */
+  parks: string[];
+}
+
+/**
+ * Открытие маршрута парка в тексте или null. `publishedAt` нужен оборотам с
+ * датой («с 15 декабря открыт маршрут «…»»): без него такое открытие не
+ * засчитывается.
+ */
+export function detectParkRouteOpening(text: string, publishedAt?: Date): ParkRouteOpening | null {
+  if (!/парк/i.test(text)) return null;
+  const routes: string[] = [];
+  const parks: string[] = [];
+  const chunks = text.split(/(?<=[!?;\n])|(?<=\.)(?!\d)|(?<=[^\d]\.)/);
+  for (const chunk of chunks) {
+    const sentence = chunk.trim();
+    if (!sentence || /\?$/.test(sentence)) continue;
+    const lower = sentence.toLowerCase();
+    if (CLOSURE_RE.test(lower)) continue;
+    const named = parksNamedIn(lower);
+    if (named.length === 0 && !PARK_NETWORK_RE.test(lower)) continue;
+    const names = [...sentence.matchAll(ROUTE_OPENED_G)]
+      .map((m) => (m[1] ?? m[2] ?? m[3] ?? '').trim())
+      .filter((n) => n.length > 0);
+    if (names.length === 0) continue;
+    const bare = lower.replace(QUOTED_G, ' ');
+    if (NOT_OPENING_RE.test(bare)) continue;
+    if (monthWithoutDay(bare)) continue;
+    if (openingNotNow(bare, publishedAt)) continue;
+    for (const n of names) if (!routes.includes(n)) routes.push(n);
+    for (const p of named) if (!parks.includes(p)) parks.push(p);
+  }
+  return routes.length > 0 ? { routes, parks } : null;
+}
+
+/** Заголовок строки открытия: имена маршрутов в кавычках — по ним проход находит места. */
+export function parkRouteOpeningTitle(routes: readonly string[]): string {
+  const quoted = routes.map((r) => `«${r}»`).join(', ');
+  return routes.length > 1 ? `Парк открыл маршруты ${quoted}` : `Парк открыл маршрут ${quoted}`;
+}
+
+/** Имена маршрутов из заголовка строки открытия — обратное к parkRouteOpeningTitle. */
+export function routeNamesOfOpeningTitle(title: string): string[] {
+  return [...title.matchAll(/«([^«»]{3,160})»/g)].map((m) => m[1].trim()).filter((n) => n.length > 0);
+}
+
 export { PARK_CLOSURE_DEFAULT_HOURS, PARK_CLOSURE_MAX_HOURS, PARK_CLOSURE_HOLD_HOURS };
 
 /**

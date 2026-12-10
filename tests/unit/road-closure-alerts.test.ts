@@ -318,8 +318,9 @@ const VALID_BODY_ROAD = {
 
 describe('DELETE /api/admin/external-alerts/[id]', () => {
   it('гасит алерт (срок = «сейчас»), не удаляет строку', async () => {
-    // Первый запрос — отклонение сводки об открытии: строка не она.
-    queryMock.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ id: 42 }] });
+    // Первые два запроса — отклонение сводки об открытии парка и открытия
+    // маршрута (#4266): строка не они.
+    queryMock.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ id: 42 }] });
 
     const res = await deleteAlert(
       jsonReq('http://localhost/api/admin/external-alerts/42', 'DELETE'),
@@ -327,7 +328,7 @@ describe('DELETE /api/admin/external-alerts/[id]', () => {
     );
     expect(res.status).toBe(200);
 
-    const [sql] = queryMock.mock.calls[1];
+    const [sql] = queryMock.mock.calls[2];
     expect(String(sql)).toContain(`SET expires_at = ${UTC_WALL_NOW_SQL}`);
     expect(String(sql)).not.toContain('DELETE FROM');
     // Снято человеком — помечено (миграция 1394): истёкшее само закрытие парка
@@ -355,6 +356,23 @@ describe('DELETE /api/admin/external-alerts/[id]', () => {
     expect(params).toEqual(['77']);
     // Живую строку с этим id второй путь не искал.
     expect(queryMock.mock.calls.some(([s]) => /expires_at > /.test(String(s)) && /RETURNING id$/m.test(String(s)))).toBe(false);
+  });
+
+  it('открытие маршрута парка (рождается истёкшим, #4266) DELETE отклоняет, а не ищет живой', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: '88', locations: ['c0000000-0000-4000-8000-000000000002'] }] });
+    const res = await deleteAlert(
+      jsonReq('http://localhost/api/admin/external-alerts/88', 'DELETE'),
+      { params: Promise.resolve({ id: '88' }) }
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json() as { message: string };
+    expect(body.message).toMatch(/^Открытие маршрута отклонено/);
+    const [sql, params] = queryMock.mock.calls[1];
+    expect(String(sql)).toMatch(/SET ended_by = 'admin'/);
+    expect(params).toEqual(['88', 'park_route_opening']);
+    expect(queryMock.mock.calls).toHaveLength(2);
   });
 
   it('отказ базы не глушится: 500 и SQLSTATE в логе', async () => {
