@@ -202,6 +202,9 @@ describe('в облако уходит только запрос текста с
     // буква перед `/`, заглавная после.
     ['ключ, сменивший регистр на закодированной косой черте', 'https://example.org/s/zq81vn40xk7m%2FRT5WJ93KPLA'],
     ['ключ, сменивший регистр на закодированной обратной косой черте', 'https://example.org/s/zq81vn40xk7m%5CRT5WJ93KPLA'],
+    // Порог в 16 букв и цифр включительный, UUID узнаётся в любом регистре.
+    ['ключ ровно из 16 букв и цифр', 'https://example.org/s/aB3dE5fG7hJ9kL1m'],
+    ['UUID заглавными', 'https://example.org/t/550E8400-E29B-41D4-A716-446655440000'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
     cloud = () => okPage(LONG_TEXT);
     expect(urlRefusal(url)).not.toBeNull();
@@ -241,7 +244,28 @@ describe('в облако уходит только запрос текста с
     // Закодированная косая черта без ключа адрес не запирает.
     'https://en.wikipedia.org/wiki/AC%2FDC',
     'https://example.org/news/2026%2F12%2F10%2Fkamchatka-volcano',
+    // Номер consultant.ru от 100000: без `_` это 16 букв и цифр и пара `cL`.
+    // Правило не сшивает регистр через `_` и `-` ради этих адресов — иначе
+    // импорт законов пропускал бы каждый такой документ.
+    'https://www.consultant.ru/document/cons_doc_LAW_544706/',
+    'https://www.consultant.ru/document/cons_doc_LAW_418287/',
+    'https://en.wikipedia.org/wiki/1952_Severo-Kurilsk_earthquake',
+    'https://en.wikipedia.org/wiki/2025_Kamchatka_earthquake',
   ])('%s — отправляется', (url) => {
+    expect(urlRefusal(url)).toBeNull();
+  });
+
+  // Названные ограничения правила ключа (докстрока `looksLikeKey`, проверка
+  // 10.12): такие отрезки правило ключом не считает, и докстрока говорит это
+  // словами. Ужесточат правило — тест покраснеет, и докстроку правят в том же
+  // PR, а не оставляют обещать то, чего код уже не делает.
+  it.each([
+    ['ключ короче 16 букв и цифр', 'https://example.org/s/aB3dE5fG7hJ9kL1'],
+    ['дефис оставил 15 букв и цифр', 'https://example.org/s/aB3dE5fG7h-J9kL1'],
+    ['ключ без цифры', 'https://example.org/s/QrBVysfxMNVBTSGBqwZtLp'],
+    ['ключ без строчных букв', 'https://example.org/s/01HQ3K8ZP4X7N2V6M9R5T1W8YB'],
+    ['регистр меняется только через знак или цифру', 'https://example.org/s/X49SZE7CUV9Gig8s_He8Sw'],
+  ])('ограничение: %s — правило ключа не узнаёт', (_name, url) => {
     expect(urlRefusal(url)).toBeNull();
   });
 
@@ -447,7 +471,11 @@ describe('реестр внешних получателей (PAGE_FETCH_ENDPOIN
   });
 });
 
-describe('запреты: новых мест вызова и обходов нет', () => {
+// Поиск по всему репозиторию (`git grep --untracked`) обычно занимает доли
+// секунды, но первый вызов читает файлы с холодного диска: 10.12 в общем
+// прогоне 85 файлов он шёл 21 с при пределе 5 с по умолчанию. Предел — сверху,
+// как у хуков в vitest.config.ts: зависший поиск по-прежнему краснеет.
+describe('запреты: новых мест вызова и обходов нет', { timeout: 60_000 }, () => {
   // Весь репозиторий, а не список папок: корневые instrumentation.ts и
   // middleware.ts, infra/, integrations/, contexts/, workflow-файлы и ещё не
   // добавленные в git файлы. Вне проверки только тесты (они называют
