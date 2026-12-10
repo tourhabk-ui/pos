@@ -38,6 +38,7 @@ import {
 import {
   isMinturBulletin, ingestNewsFeeds, NEWS_FEED_PREFIXES, VISITKAMCHATKA_PREFIX, detectRoadRestriction,
 } from '@/lib/services/safety/seismic-parser';
+import { parseChannelPosts } from '@/lib/services/safety/road-channel';
 import { detectParkClosure, PARK_CLOSURE_HOLD_HOURS } from '@/lib/safety/park-closure';
 import { alertOrigin } from '@/lib/safety/alert-origin';
 import { SAFETY_SOURCE_EXPECTATIONS } from '@/lib/services/safety/source-health';
@@ -271,5 +272,27 @@ describe('раннер и сервер', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Пятая проверка 10.12: зачёркнутое в разметке приходило в правила в тильдах,
+// и «временно~ закрыл» не узнавалось как закрытие парка. Текст поста — как на
+// экране без зачёркивания; зачёркнутое — только отметкой.
+describe('зачёркнутое в посте канала — правила читают текст без знаков зачёркивания', () => {
+  const struckPost = (id: number, html: string) => {
+    const page = tgPost(id, '2026-12-10T03:00:00+00:00', 'STRUCK').replace('STRUCK', html);
+    const [p] = parseChannelPosts(page, VISITKAMCHATKA_CHANNEL);
+    return p;
+  };
+
+  it.each([
+    ['Природный парк «Налычево» <s>временно</s> закрыл туристические маршруты из-за циклона.'],
+    ['Закрыты <del>летние</del> маршруты парка «Налычево».'],
+  ])('%s — закрытие парка, как без зачёркивания', (html) => {
+    const p = struckPost(4990, html);
+    expect(p.text).not.toMatch(/[~<]/);
+    expect(p.struck).toBe(true);
+    const park = classifyChannelPost(p).find((e) => e.alert_type === 'park_closure');
+    expect(park?.affected_parks).toContain('nalychevo');
   });
 });

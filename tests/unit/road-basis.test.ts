@@ -139,8 +139,48 @@ describe('канал «Право на Руль»: посты по блоку, �
       text: '<s>Маршрут на Авачинский перевал открыт.</s> Сроки открытия и закрытия маршрута могут быть скорректированы',
       datetime: '2026-12-10T09:00:00+00:00',
     }));
-    expect(struck.text).toMatch(/^~Маршрут на Авачинский перевал открыт\.~/);
+    expect(struck.text).toMatch(/^Маршрут на Авачинский перевал открыт\. Сроки/);
+    expect(struck.struck).toBe(true);
     expect(channel.classifyRoadChannelPost(struck)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    // Тот же пост без зачёркивания — чистое открытие, не в ленту.
+    const [plain] = channel.parseChannelPosts(post(19181, {
+      text: 'Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(plain.struck).toBe(false);
+    expect(channel.classifyRoadChannelPost(plain)).toBeNull();
+    // Пара, которую ловит только оборот канала «закрытия … косы», — тоже остаётся
+    // в посте с зачёркнутым; без зачёркивания это чистое открытие косы.
+    const [struckCoast] = channel.parseChannelPosts(post(19185, {
+      text: '<s>Косу открыли.</s> Сроки открытия и закрытия косы зависят от приливов',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(struckCoast.struck).toBe(true);
+    expect(channel.classifyRoadChannelPost(struckCoast)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    const [plainCoast] = channel.parseChannelPosts(post(19186, {
+      text: 'Косу открыли. Сроки открытия и закрытия косы зависят от приливов',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(channel.classifyRoadChannelPost(plainCoast)).toBeNull();
+    // Теги, которые начинаются на «s», — не зачёркивание.
+    const [styled] = channel.parseChannelPosts(post(19187, {
+      text: '<strong>Маршрут на Авачинский перевал открыт.</strong> <span>Сроки открытия и закрытия маршрута могут быть скорректированы</span>',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(styled.struck).toBe(false);
+    expect(channel.classifyRoadChannelPost(styled)).toBeNull();
+    // Зачёркнутое слово рядом с закрытием правила закрытия не ломает: текст
+    // поста — тот же, что на экране без зачёркивания (пятая проверка 10.12).
+    for (const [id, html] of [
+      [19182, 'Октябрьскую косу <s>временно</s> закрыли.'],
+      [19183, 'Перевал <del>временно</del> перекрыли из-за лавины.'],
+      [19184, 'Дорогу <strike>временно</strike> закрыли на сутки.'],
+    ] as const) {
+      const [p] = channel.parseChannelPosts(post(id, { text: html, datetime: '2026-12-10T09:00:00+00:00' }));
+      expect(p.text).not.toMatch(/[~<]/);
+      expect(p.struck).toBe(true);
+      expect(channel.classifyRoadChannelPost(p), html).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    }
   });
 
   // 10.12, скриншот владельца: пуш «Ограничение проезда — Камчатка» с обрывом

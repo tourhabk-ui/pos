@@ -254,9 +254,14 @@ const PAST_CLOSURE_RE = /(?:закрыт|перекрыт)[а-яё]*\s+ране�
  * «Сроки открытия и закрытия» в новости об открытии (10.12) вырезаются до
  * проверки: `withoutOpeningScheduleTerms`, lib/safety/schedule-terms.ts. Без
  * названного открытия текст судится вместе с парой, как раньше.
+ * `keepScheduleTerms` — пара не вырезается вовсе: так судится пост канала с
+ * зачёркнутым (`ChannelPost.struck`).
  */
-export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
-  const text = withoutOpeningScheduleTerms(raw);
+export function detectRoadRestriction(
+  raw: string,
+  { keepScheduleTerms = false }: { keepScheduleTerms?: boolean } = {},
+): { severity: 1 | 2 } | null {
+  const text = keepScheduleTerms ? raw : withoutOpeningScheduleTerms(raw);
   if (!ROAD_RESTRICTION_RE.test(text)) {
     if (ROAD_DAMAGE_RE.test(text) && !ROAD_REPAIRED_RE.test(text)) return { severity: 1 };
     return null;

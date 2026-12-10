@@ -49,7 +49,18 @@ export interface ChannelPost {
   text: string;
   datetime: string;
   photos: string[];
+  /**
+   * В разметке поста было зачёркнутое (`<s>`, `<del>`, `<strike>`). Текст
+   * поста — как на экране без зачёркивания, тем же, что читают все правила;
+   * отметка нужна одному решению: вырезать ли из поста «сроки открытия и
+   * закрытия». Пост, собранный из текста, а не из разметки, зачёркнутого не
+   * несёт — поля у него нет.
+   */
+  struck?: boolean;
 }
+
+/** Открывающий тег зачёркнутого в разметке поста: `<s>`, `<del>`, `<strike>`. */
+const STRUCK_TAG_RE = /<(?:s|del|strike)\b[^>]*>/i;
 
 /**
  * Посты страницы t.me/s/<канал>. Разбор — по блоку каждого поста, а не
@@ -65,13 +76,12 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
     if (!idMatch) continue;
     const msgId = idMatch[1];
     const textMatch = /class="tgme_widget_message_text js-message_text"[^>]*>([\s\S]*?)<\/div>/.exec(chunk);
-    // Зачёркнутое остаётся зачёркнутым: «~Перевал открыт~» — открытие, которое
-    // канал снял, а не живая новость (находка проверки 10.12).
     const text = textMatch
-      ? decodeHtmlEntities(stripTags(textMatch[1]
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<(s|del|strike)\b[^>]*>([\s\S]*?)<\/\1>/gi, '~$2~'))).replace(/[ \t]+\n/g, '\n').trim()
+      ? decodeHtmlEntities(stripTags(textMatch[1].replace(/<br\s*\/?>/gi, '\n'))).replace(/[ \t]+\n/g, '\n').trim()
       : '';
+    // Зачёркнутое — отметкой, а не знаками в тексте: «~временно~ закрыли»
+    // сломало бы правила закрытия (пятая проверка 10.12).
+    const struck = textMatch ? STRUCK_TAG_RE.test(textMatch[1]) : false;
     const timeMatch = /<time[^>]+datetime="([^"]+)"/.exec(chunk);
     const photos = [...chunk.matchAll(/tgme_widget_message_photo_wrap[^"]*"[^>]*style="[^"]*background-image:url\('([^']+)'\)/g)]
       .map((m) => m[1])
@@ -83,6 +93,7 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
       text,
       datetime: timeMatch[1],
       photos,
+      struck,
     });
     if (posts.length >= MAX_POSTS) break;
   }
@@ -160,8 +171,11 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   if (INCIDENT_RE.test(text) || CITY_STREET_RE.test(text) || REOPEN_RE.test(text)) return null;
   // «Сроки открытия и закрытия» в новости об открытии — не закрытие ни для
   // общего правила, ни для оборотов канала (пост об открытии маршрута 10.12).
-  const road = detectRoadRestriction(text.toLowerCase())
-    ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null);
+  // В посте с зачёркнутым пара остаётся: зачёркнутое «Перевал открыт» —
+  // открытие, которое канал снял (находка проверки 10.12).
+  const keepScheduleTerms = post.struck === true;
+  const road = detectRoadRestriction(text.toLowerCase(), { keepScheduleTerms })
+    ?? (CHANNEL_ROAD_RE.test(keepScheduleTerms ? text : withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null);
   if (!road) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
