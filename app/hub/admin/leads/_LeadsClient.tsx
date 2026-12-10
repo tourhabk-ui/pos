@@ -10,6 +10,7 @@ import { LeadConversation } from './_LeadConversation';
 import { asPlanForLead, planLeadLines } from '@/lib/planner/plan-for-lead';
 import { tripFactsOf, tripPartyWords, wishesWords } from '@/lib/planner/trip-request-lines';
 import { LeadOriginLine, type LeadOriginView } from '@/components/leads/LeadOriginLine';
+import { visitSourceWords } from '@/lib/leads/visit-source';
 
 type View = 'list' | 'kanban';
 const VIEW_STORAGE_KEY = 'leads-view';
@@ -26,6 +27,9 @@ interface LeadSourceData {
   utm_medium?: string;
   utm_campaign?: string;
   referrer?: string;
+  /** Домен страницы, с которой пришли (#4237, lib/leads/visit-source). */
+  referrer_host?: string;
+  landing_page?: string;
   followup_count?: number;
   notified_operators?: string[];
   escalated_to_admin?: boolean;
@@ -179,7 +183,8 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
   const interests = sd.interests ?? [];
   const dateFrom  = sd.date_from ?? sd.arrival;
   const dateTo    = sd.date_to   ?? sd.departure;
-  const hasUtm    = sd.utm_source || sd.utm_medium || sd.utm_campaign;
+  // Источник визита — теми же словами, что строка «Откуда» и уведомление (#4237).
+  const visit     = visitSourceWords(sd as Record<string, unknown>);
   const plan      = asPlanForLead(sd.plan);
   // Состав без плана и пожелания из анкеты (07.11) — теми же словами, что в уведомлении.
   const facts     = tripFactsOf(sd);
@@ -249,11 +254,9 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
         </p>
       )}
 
-      {/* UTM */}
-      {hasUtm && (
-        <div className="text-xs text-[var(--text-muted)]">
-          UTM: {[sd.utm_source, sd.utm_medium, sd.utm_campaign].filter(Boolean).join(' / ')}
-          {sd.referrer ? ` · ref: ${sd.referrer}` : ''}
+      {visit && (
+        <div className="text-xs text-[var(--text-muted)]" data-testid="lead-visit-source">
+          Источник визита: {visit}
         </div>
       )}
     </div>

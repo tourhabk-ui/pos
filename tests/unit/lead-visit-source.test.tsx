@@ -1,0 +1,288 @@
+/**
+ * Источник визита у заявки сайта (#4237, слово владельца 10.12 «да 1").
+ *
+ * Карточка лида и уведомление умели показать метки источника, но клала их
+ * одна форма, запоминались они только на странице маршрута, а адрес
+ * источника хранился целиком — с параметрами чужой страницы. Теперь браузер
+ * запоминает на время визита домен источника, метки ссылки и первую страницу
+ * (lib/leads/visit-source), формы кладут их в заявку, сервер чистит заново.
+ *
+ * Судится:
+ *  - правила чистки — вызовом на граничных данных;
+ *  - трекер — рендером в браузере: первый заход визита, свой сайт, виджет,
+ *    прежняя бессрочная запись;
+ *  - формы — рендером: тело запроса к двери заявок;
+ *  - дверь POST /api/leads — вызовом: что ушло в запись;
+ *  - строка «Откуда» — вызовом: человек с сайта получает «пришёл с …»,
+ *    заявка агента и заявка без записанного источника — нет.
+ */
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { NextRequest } from 'next/server';
+
+const h = vi.hoisted(() => ({
+  create: vi.fn(),
+  query: vi.fn(),
+}));
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock('@/lib/leads/create', () => ({ createLeadDetailed: h.create }));
+vi.mock('@/lib/db-pool', () => ({ pool: { query: h.query } }));
+vi.mock('@/lib/notifications/telegram', () => ({ telegramService: { sendMessage: vi.fn(async () => null) } }));
+vi.mock('@/lib/notifications/lead-notify', () => ({
+  notifyOperatorNewLead: vi.fn(async () => undefined),
+  notifyPartnerNewLeadPersonally: vi.fn(async () => null),
+}));
+vi.mock('@/lib/leads/delivery-outcome', () => ({ recordPartnerDelivery: vi.fn(async () => undefined) }));
+vi.mock('@/lib/services/operators/lead-processor.service', () => ({
+  leadProcessor: { process: vi.fn(async () => { throw new Error('в тесте разбора нет'); }) },
+}));
+vi.mock('@/lib/mcp/handoff', () => ({ attachMcpAttribution: async () => null, MCP_ATTRIBUTION: { cookieName: 'vedar_mcp' } }));
+vi.mock('@/lib/mcp/request-status', () => ({
+  LEAD_FORM_KEY_NAME: 'lead_form',
+  issueRequestKey: vi.fn(async () => null),
+  requestPageLinks: () => ({}),
+}));
+vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: vi.fn(async () => ({ delivered: true })) }));
+vi.mock('@/components/shared/PageShell', () => ({
+  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+import { cleanVisitSource, visitSourceWords, withCleanVisitSource, UTM_MAX } from '@/lib/leads/visit-source';
+import { getSourceData, VisitSourceTracker } from '@/hooks/useSourceTracker';
+import { leadOrigin } from '@/lib/leads/origin';
+import { POST } from '@/app/api/leads/route';
+import RequestClient from '@/app/request/_RequestClient';
+import ContactClient from '@/app/contact/_ContactClient';
+import LeadModal from '@/components/routes/LeadModal';
+
+const VISIT_KEY = 'th_visit';
+
+function setReferrer(value: string) {
+  Object.defineProperty(document, 'referrer', { value, configurable: true });
+}
+function openPage(path: string) {
+  window.history.replaceState({}, '', path);
+}
+function storeVisit(v: Record<string, unknown>) {
+  window.sessionStorage.setItem(VISIT_KEY, JSON.stringify(v));
+}
+
+beforeEach(() => {
+  h.create.mockReset().mockResolvedValue({ id: 'lead-1', created: true });
+  h.query.mockReset().mockResolvedValue({ rows: [] });
+  delete process.env.TELEGRAM_LEADS_CHAT_ID;
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  setReferrer('');
+  openPage('/');
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('правила чистки', () => {
+  it('из адреса источника — только хост, без www., пути и параметров', () => {
+    expect(cleanVisitSource({ referrer: 'https://www.Dzen.ru/a/b?phone=89141234567&q=вулкан#x' }))
+      .toEqual({ referrer_host: 'dzen.ru' });
+  });
+
+  it('свой сайт, не http(s) и не адрес — источника нет', () => {
+    expect(cleanVisitSource({ referrer: 'https://vedarai.ru/tours/27' })).toBeNull();
+    expect(cleanVisitSource({ referrer_host: 'm.vedarai.ru' })).toBeNull();
+    expect(cleanVisitSource({ referrer: 'javascript:alert(1)' })).toBeNull();
+    expect(cleanVisitSource({ referrer: 'не адрес' })).toBeNull();
+    expect(cleanVisitSource({ referrer_host: 'dzen.ru/путь' })).toBeNull();
+    expect(cleanVisitSource({ referrer_host: 42 })).toBeNull();
+  });
+
+  it('метка ссылки: без управляющих символов и не длиннее предела', () => {
+    const v = cleanVisitSource({ utm_source: ' dzen\n\tstat ', utm_campaign: 'x'.repeat(500), utm_medium: '   ' });
+    expect(v).toEqual({ utm_source: 'dzen stat', utm_campaign: 'x'.repeat(UTM_MAX) });
+  });
+
+  it('первая страница — путь без query и hash, телефон в сегменте заменён', () => {
+    const v = cleanVisitSource({ landing_page: '/spasibo/8-914-123-45-67?utm_source=x#top' });
+    expect(v?.landing_page).toMatch(/^\/spasibo\//);
+    expect(v?.landing_page).not.toMatch(/914|utm|top/);
+    expect(cleanVisitSource({ landing_page: 'https://evil.example/x' })).toBeNull();
+  });
+
+  it('в source_data прежние ключи источника убраны, прочие ключи формы целы', () => {
+    expect(withCleanVisitSource({
+      source: 'website', interests: ['вулканы'], referrer: 'https://ya.ru/search?text=x', timestamp: '2026-12-01',
+      utm_source: 'yandex', junk_key: 'остаётся как было',
+    })).toEqual({ source: 'website', interests: ['вулканы'], junk_key: 'остаётся как было', referrer_host: 'ya.ru', utm_source: 'yandex' });
+  });
+
+  it('словами: «пришёл с …», метка ссылки; не записано — null', () => {
+    expect(visitSourceWords({ referrer_host: 'dzen.ru', utm_source: 'dzen', utm_campaign: 'kurils' }))
+      .toBe('пришёл с dzen.ru, метка ссылки «dzen / kurils»');
+    expect(visitSourceWords({ source: 'website' })).toBeNull();
+    expect(visitSourceWords({ landing_page: '/tours' })).toBeNull();
+  });
+});
+
+describe('трекер визита в браузере', () => {
+  it('первый заход визита: домен источника, метки ссылки, первая страница', () => {
+    setReferrer('https://dzen.ru/a/kamchatka?share=1');
+    openPage('/tours/27?utm_source=dzen&utm_medium=article&utm_campaign=kurils');
+    render(<VisitSourceTracker />);
+    expect(getSourceData()).toEqual({
+      referrer_host: 'dzen.ru', utm_source: 'dzen', utm_medium: 'article', utm_campaign: 'kurils', landing_page: '/tours/27',
+    });
+  });
+
+  it('переход позже в том же визите первый заход не перезаписывает — даже если первый был без источника', () => {
+    openPage('/');
+    render(<VisitSourceTracker />);
+    cleanup();
+    setReferrer('https://vk.com/wall1');
+    openPage('/catalog?utm_source=vk');
+    render(<VisitSourceTracker />);
+    expect(getSourceData()).toEqual({ landing_page: '/' });
+  });
+
+  it('переход внутри Ведара источником не считается', () => {
+    setReferrer('https://vedarai.ru/catalog');
+    openPage('/tours/27');
+    render(<VisitSourceTracker />);
+    expect(getSourceData()).toEqual({ landing_page: '/tours/27' });
+  });
+
+  it('виджет на сайте партнёра — не визит на Ведар: ничего не пишется', () => {
+    setReferrer('https://fishingkam.ru/');
+    openPage('/widget/lead-form/mestechko');
+    render(<VisitSourceTracker />);
+    expect(window.sessionStorage.getItem(VISIT_KEY)).toBeNull();
+  });
+
+  it('прежняя бессрочная запись с полным адресом стирается', () => {
+    window.localStorage.setItem('th_source', JSON.stringify({ referrer: 'https://ya.ru/search?text=телефон' }));
+    render(<VisitSourceTracker />);
+    expect(window.localStorage.getItem('th_source')).toBeNull();
+  });
+
+  it('в хранилище подложено лишнее — форма получает только прошедшее правила', () => {
+    storeVisit({ referrer: 'https://ya.ru/search?text=89141234567', timestamp: 'x', phone: '+79140000000' });
+    expect(getSourceData()).toEqual({ referrer_host: 'ya.ru' });
+  });
+});
+
+/** Тело последнего запроса формы к двери заявок. */
+function captureLeadPosts() {
+  const bodies: Array<Record<string, unknown>> = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).startsWith('/api/leads') && init?.method === 'POST') bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+    return new Response(JSON.stringify({ success: true, id: 'lead-1' }), { status: 201, headers: { 'content-type': 'application/json' } });
+  }));
+  return bodies;
+}
+const tick = (id: string) => fireEvent.click(document.getElementById(id) as HTMLInputElement);
+const type = (el: Element | null, value: string) => fireEvent.change(el as HTMLInputElement, { target: { value } });
+const VISIT = { referrer_host: 'dzen.ru', utm_source: 'dzen', landing_page: '/tours/27' };
+
+describe('формы кладут источник визита в заявку', () => {
+  it('«Подобрать тур» (/request)', async () => {
+    storeVisit(VISIT);
+    const bodies = captureLeadPosts();
+    const { container } = render(<RequestClient />);
+    type(container.querySelectorAll('input[type="text"], input[type="tel"]')[0] ?? null, 'Тест Тестов');
+    type(container.querySelector('input[type="tel"]'), '+79990000000');
+    tick('pd-consent-request');
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]!.source_data).toEqual({ source: 'request_page', ...VISIT });
+  });
+
+  it('«Связаться» (/contact)', async () => {
+    storeVisit(VISIT);
+    const bodies = captureLeadPosts();
+    const { container } = render(<ContactClient />);
+    type(container.querySelector('input[autocomplete="name"], input[name="name"], input[type="text"]'), 'Тест Тестов');
+    type(container.querySelector('input[type="tel"]'), '+79990000000');
+    tick('pd-consent-contact');
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]!.source_data).toMatchObject({ source: 'website', ...VISIT });
+  });
+
+  it('окно заявки на маршруте', async () => {
+    storeVisit(VISIT);
+    const bodies = captureLeadPosts();
+    const { container } = render(<LeadModal open onClose={() => undefined} routeId="11111111-1111-4111-8111-111111111111" routeTitle="Вулкан Горелый" />);
+    type(container.querySelector('input[type="text"]'), 'Тест Тестов');
+    type(container.querySelector('input[type="tel"]'), '+79990000000');
+    tick('pd-consent-lead-modal');
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]!.source_data).toEqual(VISIT);
+  });
+
+  it('визит без записанного источника — форма ключей источника не выдумывает', async () => {
+    const bodies = captureLeadPosts();
+    const { container } = render(<RequestClient />);
+    type(container.querySelectorAll('input[type="text"], input[type="tel"]')[0] ?? null, 'Тест Тестов');
+    type(container.querySelector('input[type="tel"]'), '+79990000000');
+    tick('pd-consent-request');
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]!.source_data).toEqual({ source: 'request_page' });
+  });
+});
+
+let ipSeq = 0;
+function post(body: Record<string, unknown>) {
+  ipSeq += 1; // у двери лимит 5 заявок в минуту с адреса — каждому вызову свой
+  return POST(new NextRequest('https://vedarai.ru/api/leads', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${ipSeq}`, 'x-real-ip': `198.51.100.${ipSeq}` },
+    body: JSON.stringify(body),
+  }));
+}
+
+describe('дверь POST /api/leads: в запись идёт только прошедшее правила', () => {
+  it('полный адрес источника от прежней формы — хост; лишние поля источника — нет', async () => {
+    const res = await post({
+      name: 'Тест Тестов', phone: '+79990000000', pd_consent: true,
+      source_data: {
+        source: 'website',
+        referrer: 'https://www.dzen.ru/a?phone=89141234567',
+        timestamp: '2026-12-01T00:00:00Z',
+        utm_source: 'dzen\u0000' + 'y'.repeat(300),
+        landing_page: '/tours/27?token=abc',
+      },
+    });
+    expect(res.status).toBe(201);
+    const sd = (h.create.mock.calls.at(-1)?.[0] as { source_data: Record<string, unknown> }).source_data;
+    expect(sd).toEqual({ source: 'website', referrer_host: 'dzen.ru', utm_source: ('dzen ' + 'y'.repeat(300)).slice(0, UTM_MAX), landing_page: '/tours/27' });
+    expect(JSON.stringify(sd)).not.toMatch(/89141234567|token|timestamp/);
+  });
+});
+
+describe('строка «Откуда» называет источник визита', () => {
+  it('человек с формы сайта — «пришёл с …» рядом с формой', () => {
+    const o = leadOrigin({ source_data: { source: 'request_page', referrer_host: 'dzen.ru', utm_source: 'dzen' } });
+    expect(o.actor).toBe('human');
+    expect(o.label).toContain('сайт, страница заявки, пришёл с dzen.ru, метка ссылки «dzen»');
+  });
+
+  it('форма без своего источника — по странице, и тоже с источником визита', () => {
+    const o = leadOrigin({ source_url: 'https://vedarai.ru/routes/11111111-1111-4111-8111-111111111111', source_data: { referrer_host: 'ya.ru' } });
+    expect(o.label).toMatch(/пришёл с ya\.ru$/);
+  });
+
+  it('источник визита не записан — ничего не добавлено, «прямого захода» нет', () => {
+    const o = leadOrigin({ source_data: { source: 'request_page' } });
+    expect(o.label).not.toMatch(/пришёл|прям/);
+  });
+
+  it('заявка ИИ-агента источник визита не получает, даже если ключ подложен', () => {
+    const o = leadOrigin({ source_data: { entry: 'mcp', referrer_host: 'dzen.ru' } });
+    expect(o.actor).toBe('agent');
+    expect(o.label).not.toContain('dzen.ru');
+  });
+});
