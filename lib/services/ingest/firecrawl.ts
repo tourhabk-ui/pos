@@ -97,14 +97,20 @@ export function urlRefusal(raw: string): string | null {
   if (u.username || u.password) return 'логин или пароль в адресе';
   const beforeHash = raw.trim().split('#')[0];
   if (u.search !== '' || beforeHash.includes('?')) return 'параметры запроса в адресе';
-  if (OWN_HOST_RE.test(u.hostname)) return 'адрес сайта Ведара';
-  const segments = u.pathname.split('/').filter(Boolean).map((s) => {
-    try {
-      return decodeURIComponent(s).toLowerCase();
-    } catch {
-      return s.toLowerCase();
-    }
-  });
+  // Точка в конце имени (`vedarai.ru.`) — тот же хост для DNS.
+  if (OWN_HOST_RE.test(u.hostname.replace(/\.+$/, ''))) return 'адрес сайта Ведара';
+  let path = u.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Битая %-последовательность: судим путь как есть.
+  }
+  // Отрезок сравнивается без параметров после `;` и без расширения файла:
+  // `/login.php`, `/account;jsessionid=…` — те же личные страницы.
+  const segments = path
+    .split(/[/\\]/)
+    .filter(Boolean)
+    .map((s) => s.split(';')[0].replace(/\.[a-z0-9]{1,5}$/i, '').toLowerCase());
   const hit = segments.find((s) => PRIVATE_SEGMENTS.has(s));
   if (hit) return `путь похож на личную страницу («/${hit}»)`;
   return null;

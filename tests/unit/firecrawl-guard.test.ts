@@ -136,6 +136,10 @@ describe('в облако уходит только запрос текста с
     ['подтверждение', 'https://example.org/confirm/change'],
     ['вход', 'https://example.org/auth/login'],
     ['профиль', 'https://example.org/profile'],
+    ['сайт Ведара с точкой в конце', 'https://vedarai.ru./tours/1'],
+    ['вход с расширением', 'https://example.org/login.php'],
+    ['кабинет с параметром сессии', 'https://example.org/account;jsessionid=abc'],
+    ['закодированный слэш', 'https://example.org/x%2Fadmin'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
     cloud = () => okPage(LONG_TEXT);
     expect(urlRefusal(url)).not.toBeNull();
