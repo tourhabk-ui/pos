@@ -418,6 +418,17 @@ export function detectParkReopening(text: string, publishedAt?: Date): ParkReope
  */
 const ANY_CLOSURE_WORD_RE = /(?<![а-яё])(?:закрыт|закрыл|закрыва|перекрыт|перекрыл|перекрыва|приостанов|прекращ|прекрат|запрет|запрещ|недоступ|воздерж)/;
 
+/**
+ * Пара существительных «открытия и закрытия» (в любом порядке) — оговорка о
+ * сроках, которую парк пишет в каждом объявлении об открытии (Bugbot #4268).
+ * withoutOpeningScheduleTerms вынимает её только из поста, целиком
+ * собранного из знакомых слов, и при другой формулировке корень «закрыт»
+ * отменял настоящее открытие. Для проверки закрытия вынимается одна эта пара:
+ * глагол закрытия («закрыт», «закрыли»), стоящий рядом, она не прячет, а
+ * «сроки закрытия маршрута» без пары по-прежнему — отказ.
+ */
+const OPEN_CLOSE_PAIR_G = /(?<![а-яё])(?:открыти[яеюй]\s+и\s+закрыти[яеюй]|закрыти[яеюй]\s+и\s+открыти[яеюй])(?![а-яё])/g;
+
 /** Сеть природных парков края называет себя сама: «Сеть природных парков «Вулканы Камчатки»». */
 const PARK_NETWORK_RE = /сет[ьи]\s+природных\s+парков|[«"„]вулканы\s+камчатки[»"“]/;
 /** Текст в кавычках — имена маршрутов и сети; из проверки слов-отказов он вынимается. */
@@ -466,7 +477,8 @@ export function detectParkRouteOpening(text: string, publishedAt?: Date): ParkRo
   // отказа безопасна — пропущенное открытие оставляет место жёлтым, — и
   // открытие не пишется при любом корне закрытия в тексте.
   const stripped = withoutOpeningScheduleTerms(text.toLowerCase());
-  if (CLOSURE_RE.test(stripped) || ANY_CLOSURE_WORD_RE.test(stripped)) return null;
+  const veto = stripped.replace(OPEN_CLOSE_PAIR_G, ' ');
+  if (CLOSURE_RE.test(veto) || ANY_CLOSURE_WORD_RE.test(veto)) return null;
   const routes: string[] = [];
   const parks: string[] = [];
   for (const chunk of chunks) {
