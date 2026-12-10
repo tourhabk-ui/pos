@@ -142,6 +142,8 @@ describe('в облако уходит только запрос текста с
     ['закодированный слэш', 'https://example.org/x%2Fadmin'],
     ['закодированная админка рядом с битой последовательностью', 'https://example.org/%61dmin/%ZZ'],
     ['битая последовательность в конце', 'https://example.org/%6Cogin/x%'],
+    ['админка и битая последовательность в одном отрезке', 'https://example.org/%61dmin%ZZ'],
+    ['битая последовательность без личного слова', 'https://example.org/news%ZZ/item'],
     ['прежний домен Ведара', 'https://tourhab.ru/trip-group/abc123'],
     ['www прежнего домена', 'https://www.tourhab.ru/api/x'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
