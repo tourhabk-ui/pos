@@ -9,6 +9,7 @@
  */
 
 import { detectParkClosure, detectParkReopening, parkClosureHours, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
+import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { query } from '@/lib/database';
 import { textFromEscapedHtml } from '@/lib/services/safety/kvert-vona';
 import { zonesForEpicenter, distanceKm, PETROPAVLOVSK } from '@/lib/services/safety/seismic-zones';
@@ -250,47 +251,13 @@ const ROAD_REPAIRED_RE = /восстановлен[а-яё]*\s+(?:движени
 const PAST_CLOSURE_RE = /(?:закрыт|перекрыт)[а-яё]*\s+ранее|ранее\s+(?:был[аои]?\s+)?(?:закрыт|перекрыт)[а-яё]*/gi;
 
 /**
- * Сроки открытия и закрытия — не закрытие (10.12). Пост «Право на Руль» об
- * открытии зимнего маршрута на Авачинский перевал для машин на шинах низкого
- * давления цитировал парк: «Маршрут открывается ежегодно, однако, сроки
- * открытия и закрытия могут быть скорректированы…». Слово «закрытия» в этой
- * фразе дало строке закрытие дороги второго уровня, и новость об открытии
- * встала первой опасностью в ленте края.
- *
- * Вырезается только пара «сроки (даты) открытия и закрытия» в любом порядке:
- * она называет сроки, а не закрытие сегодня. Настоящее закрытие в том же
- * тексте («дорога закрыта; сроки открытия и закрытия зимника зависят от
- * погоды») остаётся и ловится, как раньше. Пара без «сроков» — «закрытие и
- * открытие движения будет чередоваться» — не вырезается: это закрытие по
- * часам, а лишнее предупреждение дешевле пропущенного закрытия.
+ * «Сроки открытия и закрытия» в новости об открытии (10.12) вырезаются до
+ * проверки: `withoutOpeningScheduleTerms`, lib/safety/schedule-terms.ts. Без
+ * названного открытия текст судится вместе с парой, как раньше.
  */
-const OPEN_CLOSE_TERMS_RE = /(?:срок|дат)[а-яё]*\s+(?:открыти[а-яё]*\s+и\s+закрыти[а-яё]*|закрыти[а-яё]*\s+и\s+открыти[а-яё]*)/gi;
-
-/** Текст без «сроков открытия и закрытия» — для правил, которые ищут закрытие словом. */
-export function withoutOpenCloseTerms(text: string): string {
-  return text.replace(OPEN_CLOSE_TERMS_RE, ' ');
-}
-
-/**
- * «Парк закрыл маршрут» — закрытие глаголом (проверка 10.12). Правила выше знают
- * «закрыт маршрут» и «маршрут закрыт», но не «закрыл маршрут». Пока «сроки
- * открытия и закрытия» оставались в тексте, такую новость ловило их слово
- * «закрытия»; вырезание его унесло бы, и закрытие пропало бы из ленты.
- * Глагол стоит прямо перед маршрутом (через одно-два слова): «маршрут, который
- * закрыли на осень» — рассказ о прошлом, его это правило не берёт. «Ранее парк
- * закрыл маршрут» в новости об открытии — тоже прошлое: такой глагол
- * вырезается до проверки, и до этого правила его не ловило ничто.
- */
-const ROUTE_CLOSED_BY_VERB_RE = /(?:за|пере)крыл[аи]?\s+(?:[а-яё-]+\s+){0,2}?маршрут/i;
-const EARLIER_CLOSED_VERB_RE = /ранее\s+(?:[а-яё-]+\s+){0,2}?(?:за|пере)крыл[а-яё]*/gi;
-
-function closesRouteByVerb(text: string): boolean {
-  return ROUTE_CLOSED_BY_VERB_RE.test(text.replace(EARLIER_CLOSED_VERB_RE, ' '));
-}
-
 export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
-  const text = withoutOpenCloseTerms(raw);
-  if (!ROAD_RESTRICTION_RE.test(text) && !closesRouteByVerb(text)) {
+  const text = withoutOpeningScheduleTerms(raw);
+  if (!ROAD_RESTRICTION_RE.test(text)) {
     if (ROAD_DAMAGE_RE.test(text) && !ROAD_REPAIRED_RE.test(text)) return { severity: 1 };
     return null;
   }
@@ -300,7 +267,7 @@ export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
   // Закрытие «ранее» уровня не поднимает; закрытие сегодня в том же тексте
   // («остальная часть по-прежнему закрыта») — поднимает, как раньше.
   const now = text.replace(PAST_CLOSURE_RE, ' ');
-  const severity: 1 | 2 = /закрыт|перекрыт|разреш[её]н[а-яё]*\s+только/i.test(now) || closesRouteByVerb(now) ? 2 : 1;
+  const severity: 1 | 2 = /закрыт|перекрыт|разреш[её]н[а-яё]*\s+только/i.test(now) ? 2 : 1;
   return { severity };
 }
 
