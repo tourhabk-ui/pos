@@ -198,6 +198,10 @@ describe('в облако уходит только запрос текста с
     ['ключ с закодированной косой чертой', 'https://example.org/s/QrBV8ysf%2F3MNVBTSGB675Q'],
     ['ключ base64 с закодированной косой чертой', 'https://example.org/share/Zm9vYmFy%2FQmF6UXV4MTIz'],
     ['ключ с закодированной обратной косой чертой', 'https://example.org/s/QrBV8ysf%5C3MNVBTSGB675Q'],
+    // Пятый круг: смена регистра у ключа стоит ровно на слэше — строчная
+    // буква перед `/`, заглавная после.
+    ['ключ, сменивший регистр на закодированной косой черте', 'https://example.org/s/zq81vn40xk7m%2FRT5WJ93KPLA'],
+    ['ключ, сменивший регистр на закодированной обратной косой черте', 'https://example.org/s/zq81vn40xk7m%5CRT5WJ93KPLA'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
     cloud = () => okPage(LONG_TEXT);
     expect(urlRefusal(url)).not.toBeNull();
