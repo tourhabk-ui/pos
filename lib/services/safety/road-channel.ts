@@ -31,6 +31,7 @@ import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type Se
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
+import { clipAtWord } from '@/lib/text/clip-at-word';
 
 export const ROAD_CHANNEL = 'pravonarul';
 /** Сколько последних постов страницы разбирать: t.me/s отдаёт около двадцати. */
@@ -172,7 +173,9 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
     published_at: publishedAt,
     alert_type: 'road_closure',
     severity: road.severity,
-    title: clean.split('\n')[0].replace(/[,;:\s]+$/, '').slice(0, 200) || 'Ограничение проезда',
+    // По границе слова с многоточием (10.12, скриншот владельца): срез на
+    // 200-м знаке дал пуш «…шинами низкого давл.» — пуш дописал к обрывку точку.
+    title: clipAtWord(clean.split('\n')[0].replace(/[,;:\s]+$/, ''), 199) || 'Ограничение проезда',
     description: clean.slice(0, 800),
     affected_zones: mchs_zones(clean),
     expires_hours: hours,

@@ -136,6 +136,27 @@ describe('канал «Право на Руль»: посты по блоку, �
     expect(channel.classifyRoadChannelPost(closing)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
   });
 
+  // 10.12, скриншот владельца: пуш «Ограничение проезда — Камчатка» с обрывом
+  // «…шинами низкого давл.» — заголовок резался на 200-м знаке, пуш дописал точку.
+  it('заголовок — по границе слова с многоточием, не длиннее 200 знаков; уровень — как прежде', () => {
+    const at = '2026-12-10T07:15:00+00:00';
+    const p = (id: number, text: string) => ({ id: `t.me/pravonarul/${id}`, url: `https://t.me/pravonarul/${id}`, text, datetime: at, photos: [] });
+    const POST = 'Природный парк «Вулканы Камчатки» открыл маршрут «На Авачинский перевал и экструзию Верблюд: зимний на колёсной технике». '
+      + 'Проезд доступен на автомобильном транспорте, оборудованном шинами низкого давления. Для остального транспорта проезд закрыт.';
+    const ev = channel.classifyRoadChannelPost(p(19001, POST))!;
+    expect(ev).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    expect(ev.title.length).toBeLessThanOrEqual(200);
+    expect(ev.title).toMatch(/…$/);
+    expect(ev.title).not.toMatch(/давл…$/);
+    expect(POST.startsWith(ev.title.slice(0, -1))).toBe(true);
+    // Первая строка без пробела в пределе — срез с многоточием, всё равно не длиннее 200.
+    const long = channel.classifyRoadChannelPost(p(19003, `${'Х'.repeat(250)}\nЗакрыт проезд к Мутновскому`))!;
+    expect(long.title.length).toBe(200);
+    expect(long.title.endsWith('…')).toBe(true);
+    // Короткая первая строка — как есть, без многоточия.
+    expect(channel.classifyRoadChannelPost(p(19002, 'Закрыт проезд к Мутновскому из-за снега'))?.title).toBe('Закрыт проезд к Мутновскому из-за снега');
+  });
+
   it('срок — названный постом, по Камчатке, вверх: «до 10 утра» в 18:05 — до 10:00 следующего дня', () => {
     const closed = channel.classifyRoadChannelPost(posts[0])!;
     const until = new Date(new Date(CLOSED_AT).getTime() + closed.expires_hours * 3_600_000);
