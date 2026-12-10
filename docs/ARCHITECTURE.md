@@ -67,11 +67,11 @@ Guard-тест `tests/unit/platform-counts.test.ts` не даёт разнобо
 
 | Подпапка | Файлы |
 |----------|-------|
-| `tours/` | tour.service, booking-funnel-stages, dynamic-pricing, tours-visitkamchatka |
+| `tours/` | tour.service, booking-funnel-stages, dynamic-pricing |
 | `routes/` | route-description-cache, route-preflight-safety, routes-geometry-health, places-quality, geocode |
 | `safety/` | emergency-contacts, rescue-coverage, seismic-feed, seismic-parser, visitkamchatka-channel, seismic-zones, air-quality, zone-weather, kvert-vona, kvert-color-alerts, kvert-activity-ru, volcano-status, volcano-match, wildfire-firms, firms-persistence, meteoalert, alert-delivery-health, alert-prune, feed-types, ingest-outcome, push-copy, source-health, telegram-source, emsd-vmon, emsd-fetch, emsd-quakes, max-channel, emsd-vmon-sync, volcano-scales, kamgov-fetch, road-channel, alert-place-scope, park-scope-census, shaking, tourist-ban, dated-warning-cap, park-closure-hold, park-reopening, park-season, push-same-kind, ptwc |
 | `operators/` | operator-registry.service, partner.service, lead-processor.service, notification.service, operator-tour-scraper, support.service, chat.service |
-| `ingest/` | visitkamchatka-importer, visitkamchatka-audit, visitkamchatka-gpx-importer, visitkamchatka-guides, visitkamchatka-operators, legislation-importer, osm-traces-scout, firecrawl, brightdata-unlocker, mistral-ocr, wikimedia-photos, ai-image-generator, pollinations-url, track-parse, track-place-match |
+| `ingest/` | visitkamchatka-audit, visitkamchatka-gpx-importer, visitkamchatka-guides, visitkamchatka-operators, legislation-importer, osm-traces-scout, firecrawl, brightdata-unlocker, mistral-ocr, wikimedia-photos, ai-image-generator, pollinations-url, track-parse, track-place-match |
 | `intelligence/` | page-links |
 | `relief/` | dem-backfill |
 | `scout/` | source-health |

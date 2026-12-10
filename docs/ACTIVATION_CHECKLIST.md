@@ -35,9 +35,9 @@ Scout Digest'ом через публичные превью `t.me/s/<канал
 
 **Запуск:** `GET /api/cron/legislation-sync` (env-URL'ы) **или** `POST /api/cron/legislation-sync` с телом `{ "secret": "<CRON_SECRET>", "urls": ["https://..."] }`. Раз в неделю.
 
-**Проверка:** `{ ok: true, imported: N }`; без ключа — `reason: "firecrawl_not_configured"`, без URL — `reason: "no_urls"`.
+**Проверка:** `{ ok: true, imported: N }`; без ключа — `ok: false` и `reason: "firecrawl_not_configured"`, без URL — `ok: false` и `reason: "no_urls"`. Отказы чтения страниц — по родам в `refused`: `cloud_error` (облако ответило ошибкой), `page_error` (сайт ответил 404 и т.п.), `refused_url` (адрес не отправлен в облако), `empty` (на странице нет текста); первые три попадают и в `errors`.
 
-> Скрейп `.рф` идёт с прод-окружения (Timeweb, RU) — из CI/dev домен недоступен по сетевой политике.
+> Страницу читает облако Firecrawl (США): ему уходит только адрес страницы. Адреса с параметрами (`?…`), адреса сайта Ведара и адреса, похожие на кабинет или вход, туда не уходят (`lib/services/ingest/firecrawl.ts`, решение владельца 06.12).
 
 ---
 
