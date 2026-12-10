@@ -160,12 +160,26 @@ describe('в облако уходит только запрос текста с
     ['заявка транслитом', 'https://example.org/zayavka/42'],
     ['кабинет кириллицей', 'https://example.org/%D0%BB%D0%B8%D1%87%D0%BD%D1%8B%D0%B9-%D0%BA%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82'],
     ['слово через подчёркивание', 'https://example.org/user_profile/7'],
-    ['ключ в пути', 'https://example.org/s/9f86d081884c7d659a2feaa0c55ad015'],
     ['ключ внутри слага', 'https://example.org/page-aB3dE5fG7hJ9kL1mN3'],
     ['UUID в пути', 'https://example.org/t/550e8400-e29b-41d4-a716-446655440000'],
     ['сайт партнёра на приложении Ведара', 'https://fishingkam.ru/trip/abc'],
     ['www сайта партнёра', 'https://www.fishingkam.ru/'],
     ['сайт партнёра с точкой в конце', 'https://fishingkam.ru./x'],
+    // Третий круг проверки #4265.
+    ['параметр сессии после ;', 'https://example.org/doc;jsessionid=A1B2C3D4'],
+    ['токен после ;', 'https://example.org/news/item;token=abc'],
+    ['закодированная ;', 'https://example.org/news%3Bjsessionid=A1B2C3D4'],
+    ['UUID с расширением', 'https://example.org/f/550e8400-e29b-41d4-a716-446655440000.pdf'],
+    ['UUID с приставкой', 'https://example.org/report-550e8400-e29b-41d4-a716-446655440000'],
+    ['UUID в скобках', 'https://example.org/%7B550e8400-e29b-41d4-a716-446655440000%7D'],
+    ['ключ base64url с дефисом', 'https://example.org/s/QrBV8ysf3-MNVBTSGB675Q'],
+    ['ключ base64url с подчёркиванием', 'https://example.org/v/xK9_mPq2Lw7_ZtR4nB'],
+    ['технический хост Timeweb', 'https://pospkam-pospktry-c1f3.twc1.net/trip/abc'],
+    ['технический хост Timeweb без пути', 'https://twc1.net/'],
+    ['технический хост Timeweb с точкой в конце', 'https://pospkam-pospktry-c1f3.twc1.net./news'],
+    ['сброс пароля по-русски', 'https://example.org/%D1%81%D0%B1%D1%80%D0%BE%D1%81/abc'],
+    ['оплата транслитом', 'https://example.org/oplata/123'],
+    ['бронь по-английски', 'https://example.org/reservation/123'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
     cloud = () => okPage(LONG_TEXT);
     expect(urlRefusal(url)).not.toBeNull();
@@ -187,12 +201,23 @@ describe('в облако уходит только запрос текста с
     'https://example.org/guide/dostoprimechatelnosti',
     'https://example.org/news/internationalization',
     'https://fishingkam-tour.example.org/news',
+    // Статьи законов: номер содержания — шестнадцатеричный хеш, не ключ
+    // (адреса из docs/LEGAL.md). Импорт законов не должен считать их отказом.
+    'https://www.consultant.ru/document/cons_doc_LAW_305/758e2cfdf136a621c8f66dcb3372b772c7b5e6e8/',
+    'https://www.consultant.ru/document/cons_doc_LAW_12462/a053d0b4e6a1d8ff09ec8618c30dab25c5c2b3e7/',
+    'https://www.consultant.ru/document/cons_doc_LAW_500460/65d52b911eb5ec162bd4b0d56d97a4e33f822167/',
+    'https://base.garant.ru/10106035/b3975f01ce8b0eb0c9b11526d9b4c7bf/',
+    'https://publication.pravo.gov.ru/Document/View/4100201811120003',
+    'https://www.garant.ru/products/ipo/prime/doc/406745004/',
+    'https://github.com/vercel/next.js/commit/3f9a8c2b1d4e5f60718293a4b5c6d7e8f9012345',
+    'https://example.org/blog/KamchatkaPeninsulaVolcanoes',
+    'https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct',
   ])('%s — отправляется', (url) => {
     expect(urlRefusal(url)).toBeNull();
   });
 
   it('ключ из пути не попадает ни в причину, ни в строку лога', async () => {
-    const secret = '9f86d081884c7d659a2feaa0c55ad015'; // allow-secret: выдуманная приманка теста, не ключ
+    const secret = 'QrBV8ysf3-MNVBTSGB675Q'; // allow-secret: выдуманная приманка теста, не ключ
     const r = await firecrawlScrape(`https://example.org/s/${secret}`);
     expect(r).toMatchObject({ ok: false, reason: 'refused_url' });
     expect(JSON.stringify(r)).not.toContain(secret);

@@ -31,6 +31,7 @@
  * Env: FIRECRAWL_API_KEY (имя; значение нигде не выводится).
  */
 
+import { isTechnicalHost } from '@/lib/config';
 import { PARTNER_SITES } from '@/lib/partner-sites/registry';
 
 /** Единственный адрес облака, который зовёт код Ведара. */
@@ -77,14 +78,20 @@ export function firecrawlAvailable(): boolean {
 const OWN_HOST_RE = /(^|\.)(vedarai|tourhab)\.ru$/i;
 
 /**
- * Хост Ведара или сайта партнёра, который отдаёт приложение Ведара
- * (`lib/partner-sites/registry.ts`, fishingkam.ru): на таком домене открыты
- * те же кабинеты, заявки и поездки по ссылке, что на vedarai.ru.
+ * Хост, который отдаёт приложение Ведара: vedarai.ru, прежний tourhab.ru,
+ * сайт партнёра (`lib/partner-sites/registry.ts`, fishingkam.ru) и
+ * технический хост Timeweb (`isTechnicalHost`, *.twc1.net). На каждом
+ * открыты те же кабинеты, заявки и поездки по ссылке, что на vedarai.ru.
  */
-function isOwnHost(hostname: string): boolean {
+function isOwnHost(u: URL): boolean {
   // Точка в конце имени (`vedarai.ru.`) — тот же хост для DNS.
-  const host = hostname.replace(/\.+$/, '').toLowerCase();
+  const host = u.hostname.replace(/\.+$/, '').toLowerCase();
   if (OWN_HOST_RE.test(host)) return true;
+  // Технический хост судит тот же помощник, что проверка адреса уведомлений,
+  // по адресу с уже снятой точкой в конце.
+  const bare = new URL(u.href);
+  bare.hostname = host;
+  if (isTechnicalHost(bare.href)) return true;
   return PARTNER_SITES.some((site) => host === site.host || host.endsWith(`.${site.host}`));
 }
 
@@ -105,21 +112,32 @@ const PRIVATE_WORDS = new Set([
   'activate', 'activation', 'unsubscribe', 'token', 'session', 'magic', 'pay', 'payment',
   'payments', 'invoice', 'invoices', 'receipt', 'receipts', 'voucher', 'vouchers', 'ticket',
   'tickets', 'billing', 'cart', 'wallet', 'kabinet', 'lichnyy', 'lichnyj', 'lichnyi',
-  'zayavka', 'zayavki', 'zakaz', 'bron', 'bronirovanie', 'vhod',
+  'zayavka', 'zayavki', 'zakaz', 'bron', 'bronirovanie', 'vhod', 'oplata',
+  'podtverzhdenie', 'sbros', 'parol', 'reservation', 'reservations',
   'кабинет', 'личный', 'заявка', 'заявки', 'заказ', 'заказы', 'бронь', 'бронирование',
-  'вход', 'регистрация', 'профиль', 'оплата', 'квитанция',
+  'вход', 'регистрация', 'профиль', 'оплата', 'квитанция', 'сброс', 'пароль',
+  'подтверждение', 'приглашение',
 ]);
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /**
- * Слово пути, похожее на ключ доступа: 16 знаков и длиннее, буквы вперемешку
- * с цифрами (`9f86d081884c7d65…`, base64-токен). Страница «по ссылке» обычно
- * несёт такой ключ в пути, как бы она ни называлась. Номер статьи из одних
- * цифр и слаг из слов ключом не считаются.
+ * Отрезок пути, похожий на ключ доступа: UUID в любом месте отрезка или
+ * строка вида base64 — от 16 букв и цифр, с цифрой и со строчной буквой
+ * прямо перед заглавной (`QrBV8ysf3-MNVBTSGB675Q`). Страница «по ссылке»
+ * несёт такой ключ, как бы она ни называлась.
+ *
+ * Хеш из одних строчных букв и цифр ключом не считается: так выглядят
+ * открытые номера статей законов (consultant.ru — 40 знаков, garant.ru — 32)
+ * и коммитов, и правило отказывало бы им. Ключ такого вида правило не узнаёт.
+ * Номер из одних цифр и слаг из слов — тоже не ключ. Слаг вида
+ * `KamchatkaGuide2026Edition` правило примет за ключ: такой отказ безопасен,
+ * проверка фактов читает страницу напрямую.
  */
-function looksLikeKey(word: string): boolean {
-  return word.length >= 16 && /[a-z]/i.test(word) && /[0-9]/.test(word);
+function looksLikeKey(segment: string): boolean {
+  if (UUID_RE.test(segment)) return true;
+  const alnum = segment.replace(/[^A-Za-z0-9]/g, '');
+  return alnum.length >= 16 && /[0-9]/.test(alnum) && /[a-z][A-Z]/.test(segment);
 }
 
 /**
@@ -128,7 +146,8 @@ function looksLikeKey(word: string): boolean {
  * Не уходит адрес не http(s), с логином или паролем внутри, с параметрами
  * запроса (`?…` — там живут токены, ключи заявок и телефоны), адрес сайта
  * Ведара (прежнего домена tourhab.ru и сайтов партнёров, которые отдаёт
- * приложение Ведара), адрес с битой %-последовательностью в пути, адрес, путь
+ * приложение Ведара, и технического хоста Timeweb), адрес с битой
+ * %-последовательностью в пути, адрес с параметрами пути (`;…`), адрес, путь
  * которого похож на кабинет, вход, заявку, заказ или оплату, и адрес с
  * отрезком, похожим на ключ доступа. Якорь (`#…`) в облако не идёт — его
  * отрезает `cleanUrl`.
@@ -148,7 +167,7 @@ export function urlRefusal(raw: string): string | null {
   if (u.username || u.password) return 'логин или пароль в адресе';
   const beforeHash = raw.trim().split('#')[0];
   if (u.search !== '' || beforeHash.includes('?')) return 'параметры запроса в адресе';
-  if (isOwnHost(u.hostname)) return 'адрес сайта Ведара';
+  if (isOwnHost(u)) return 'адрес сайта Ведара';
   // Каждый отрезок раскодируется отдельно: `%61dmin` — это `/admin`, а
   // `%2F` внутри отрезка — ещё один разделитель. Отрезок, который не
   // раскодировать (битая %-последовательность), — отказ: судить его нечем,
@@ -163,16 +182,18 @@ export function urlRefusal(raw: string): string | null {
     }
     decoded.push(...seg.split(/[/\\]/).filter(Boolean));
   }
-  // Отрезок сравнивается без параметров после `;` и без расширения файла:
-  // `/login.php`, `/account;jsessionid=…` — те же личные страницы.
-  for (const raw of decoded) {
-    const seg = raw.split(';')[0].toLowerCase();
+  for (const seg of decoded) {
+    // `;…` — параметры пути (`;jsessionid=…` и другие ключи сессии): облако
+    // получило бы их целиком, а судить их нечем — как и `?`.
+    if (seg.includes(';')) return 'параметры пути (;…) в адресе';
+    // Отрезок сравнивается и без расширения файла: `/login.php` — тот же вход.
     const whole = seg.replace(/\.[a-z0-9]{1,5}$/i, '');
-    const words = seg.split(/[-_.+~]+/).filter(Boolean);
-    const hit = [whole, ...words].find((w) => PRIVATE_WORDS.has(w));
+    const lower = seg.toLowerCase();
+    const words = lower.split(/[-_.+~]+/).filter(Boolean);
+    const hit = [whole.toLowerCase(), ...words].find((w) => PRIVATE_WORDS.has(w));
     // В причину идёт слово из перечня, а не отрезок: ключ из адреса в лог не пишется.
     if (hit) return `путь похож на личную страницу («${hit}»)`;
-    if (UUID_RE.test(seg) || words.some(looksLikeKey)) return 'в пути отрезок, похожий на ключ доступа';
+    if (looksLikeKey(whole)) return 'в пути отрезок, похожий на ключ доступа';
   }
   return null;
 }
