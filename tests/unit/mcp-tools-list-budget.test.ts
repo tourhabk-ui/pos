@@ -11,12 +11,18 @@
  * исходник. Бюджет поднимается только видимым коммитом с причиной.
  */
 import { describe, it, expect } from 'vitest';
-import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import {
+  PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL,
+  CAR_RENTAL_REQUEST_TOOL, REQUEST_CHARTER_TOOL, TRIP_REQUEST_TOOL,
+} from '@/lib/mcp/public-tools';
 import { compactOutputSchema, OUTPUT_FIELD_NOTES_KEPT } from '@/lib/mcp/compact-output-schema';
-import { WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 
-/** 10.12: после сжатия схем ответа — 62,6 тыс. символов; запас ~2%. */
-const TOOLS_LIST_BUDGET_CHARS = 64_000;
+/**
+ * 10.12: после сжатия схем ответа — 62,6 тыс. символов; в тот же день схемы
+ * четырёх заявок не на тур перестали называть статус места тура и группу
+ * сверх мест, которых они не отдают, — 57,6 тыс.; запас ~2,5%.
+ */
+const TOOLS_LIST_BUDGET_CHARS = 59_000;
 /** 10.12: самый тяжёлый — create_trip_request, 5,6 тыс. */
 const TOOL_BUDGET_CHARS = 6_000;
 
@@ -79,9 +85,11 @@ describe('вес tools/list (#4238)', () => {
   });
 
   it('сжатие меняет только описания: поля, типы, required и enum у заявок те же, что в исходной схеме', () => {
+    const source = new Map<string, unknown>([CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL,
+      CAR_RENTAL_REQUEST_TOOL, REQUEST_CHARTER_TOOL, TRIP_REQUEST_TOOL].map((t) => [t.name, t.outputSchema]));
     const writers = PUBLIC_MCP_TOOLS.filter((t) => WRITE_TOOL_NAMES.has(t.name));
-    expect(writers.length).toBe(6);
-    for (const t of writers) expect(withoutNotes(t.outputSchema), t.name).toEqual(withoutNotes(WRITE_OUTPUT_SCHEMA));
+    expect(writers.map((t) => t.name).sort()).toEqual([...source.keys()].sort());
+    for (const t of writers) expect(withoutNotes(t.outputSchema), t.name).toEqual(withoutNotes(source.get(t.name)));
   });
 
   it('поле с именем description — это поле, а не пометка: оно остаётся', () => {
