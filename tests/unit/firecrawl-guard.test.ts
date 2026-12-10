@@ -146,6 +146,26 @@ describe('в облако уходит только запрос текста с
     ['битая последовательность без личного слова', 'https://example.org/news%ZZ/item'],
     ['прежний домен Ведара', 'https://tourhab.ru/trip-group/abc123'],
     ['www прежнего домена', 'https://www.tourhab.ru/api/x'],
+    // Ревью безопасности #4265: личные страницы под другими словами.
+    ['сброс пароля', 'https://example.org/reset/abc'],
+    ['подтверждение почты', 'https://example.org/verify/abc'],
+    ['активация', 'https://example.org/activate/abc'],
+    ['приглашение через дефис', 'https://example.org/invite-7f3a'],
+    ['мои поездки через дефис', 'https://example.org/my-trips/123'],
+    ['оплата', 'https://example.org/pay/123'],
+    ['счёт', 'https://example.org/invoice/123'],
+    ['квитанция', 'https://example.org/receipt/123'],
+    ['ваучер', 'https://example.org/voucher/123'],
+    ['личный кабинет транслитом', 'https://example.org/lichnyy-kabinet/'],
+    ['заявка транслитом', 'https://example.org/zayavka/42'],
+    ['кабинет кириллицей', 'https://example.org/%D0%BB%D0%B8%D1%87%D0%BD%D1%8B%D0%B9-%D0%BA%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82'],
+    ['слово через подчёркивание', 'https://example.org/user_profile/7'],
+    ['ключ в пути', 'https://example.org/s/9f86d081884c7d659a2feaa0c55ad015'],
+    ['ключ внутри слага', 'https://example.org/page-aB3dE5fG7hJ9kL1mN3'],
+    ['UUID в пути', 'https://example.org/t/550e8400-e29b-41d4-a716-446655440000'],
+    ['сайт партнёра на приложении Ведара', 'https://fishingkam.ru/trip/abc'],
+    ['www сайта партнёра', 'https://www.fishingkam.ru/'],
+    ['сайт партнёра с точкой в конце', 'https://fishingkam.ru./x'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
     cloud = () => okPage(LONG_TEXT);
     expect(urlRefusal(url)).not.toBeNull();
@@ -160,8 +180,24 @@ describe('в облако уходит только запрос текста с
     'https://news.example.com/2026/12/10/kamchatka-volcano',
     'http://www.consultant.ru/document/cons_doc_LAW_12345/',
     'https://example.org/administration/news',
+    'http://publication.pravo.gov.ru/document/0001202412280012',
+    'https://arxiv.org/abs/2412.01234',
+    'https://example.org/blog/how-agents-work-3f9a8c2b1d4e',
+    'https://example.org/2026/12/10/1869012345678901234',
+    'https://example.org/guide/dostoprimechatelnosti',
+    'https://example.org/news/internationalization',
+    'https://fishingkam-tour.example.org/news',
   ])('%s — отправляется', (url) => {
     expect(urlRefusal(url)).toBeNull();
+  });
+
+  it('ключ из пути не попадает ни в причину, ни в строку лога', async () => {
+    const secret = '9f86d081884c7d659a2feaa0c55ad015';
+    const r = await firecrawlScrape(`https://example.org/s/${secret}`);
+    expect(r).toMatchObject({ ok: false, reason: 'refused_url' });
+    expect(JSON.stringify(r)).not.toContain(secret);
+    expect(logs.join('\n')).not.toContain(secret);
+    expect(calls).toHaveLength(0);
   });
 });
 
