@@ -215,9 +215,12 @@ export async function checkAvailability(
   // («оплаченные»), и OCTO-канал отдавал бы резселлерам завышенные остатки.
   // Строки читаются все, и закрытые тоже: открытые идут в ответ, а закрытые
   // нужны, чтобы у тура без открытых дат не назвать закрытый день свободным.
+  // `vedar` — дату открыл Ведар, а не оператор (метка 1543, план броней 0.8):
+  // число мест на ней мапперы реселлеру не отдают (lib/tours/seats-origin).
   const { rows: calendar } = await pool.query(
     `SELECT ta.id, ta.date::text AS date, ta.available_slots, occ.taken AS booked_slots,
-            ta.base_price_override, ot.base_price, ta.is_cancelled
+            ta.base_price_override, ot.base_price, ta.is_cancelled,
+            (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar
      FROM tour_availability ta
      JOIN operator_tours ot ON ot.id = ta.operator_tour_id
      CROSS JOIN LATERAL (

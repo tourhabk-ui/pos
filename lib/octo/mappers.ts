@@ -6,6 +6,7 @@
  */
 
 import { availabilityIdOf } from '@/lib/octo/availability-input';
+import { VEDAR_SEATS_DATE_TEXT } from '@/lib/tours/seats-origin';
 
 const TIMEZONE = 'Asia/Kamchatka';
 const CURRENCY = 'RUB';
@@ -54,6 +55,11 @@ interface AvailabilityRow {
   booked_slots: number;
   base_price_override: string | number | null;
   base_price: string | number | null;
+  /**
+   * Дату открыл Ведар, а не оператор (`slots_origin = 'platform_capacity'`,
+   * метка 1543). Нет поля или NULL — дата оператора.
+   */
+  vedar?: boolean | null;
 }
 
 interface BookingRow {
@@ -201,17 +207,36 @@ export function mapOption(row: OptionRow) {
   };
 }
 
-export function mapAvailability(
-  row: AvailabilityRow,
-  productId: string,
-  optionId: string,
-  dynamicPrice?: number | null
-) {
+/**
+ * Места дня для реселлера — одно правило на наличие и календарь.
+ *
+ * На дате оператора — как раньше: остаток, вместимость и статус по остатку.
+ *
+ * На дате, которую открыл Ведар (план броней, пункт 0.8; решение владельца
+ * 06.12, вопрос 3, вариант 1), число мест — вместимость тура, которой
+ * оператор не подтверждал. Реселлер перепродаёт его туристу как «осталось N»,
+ * поэтому ни остатка, ни вместимости, ни LIMITED (он выведен из остатка) в
+ * ответе нет, а есть `seatsNote` — та же фраза, что у формы заявки на сайте.
+ * Статус — AVAILABLE, а не FREESALE: FREESALE говорит «без ограничения», а
+ * холд по-прежнему считает места этой даты (гейт не меняется, вопрос 3) и
+ * откажет сверх них. Всё занято — SOLD_OUT с нулём: холд на эту дату и
+ * правда не встанет, а ноль — не число Ведара.
+ */
+function daySeats(row: AvailabilityRow): {
+  status: string;
+  vacancies: number | null;
+  capacity: number | null;
+  seatsNote?: string;
+} {
   const slots = row.available_slots;
   const booked = Number(row.booked_slots ?? 0);
   const remaining = slots !== null ? Math.max(0, slots - booked) : null;
-  // Priority: dynamic price > slot override > base price
-  const price = dynamicPrice ?? row.base_price_override ?? row.base_price;
+
+  if (row.vedar === true && remaining !== null) {
+    return remaining <= 0
+      ? { status: 'SOLD_OUT', vacancies: 0, capacity: null, seatsNote: VEDAR_SEATS_DATE_TEXT }
+      : { status: 'AVAILABLE', vacancies: null, capacity: null, seatsNote: VEDAR_SEATS_DATE_TEXT };
+  }
 
   let status: string;
   if (remaining === null) {
@@ -223,13 +248,26 @@ export function mapAvailability(
   } else {
     status = 'AVAILABLE';
   }
+  return { status, vacancies: remaining, capacity: slots };
+}
+
+export function mapAvailability(
+  row: AvailabilityRow,
+  productId: string,
+  optionId: string,
+  dynamicPrice?: number | null
+) {
+  const seats = daySeats(row);
+  // Priority: dynamic price > slot override > base price
+  const price = dynamicPrice ?? row.base_price_override ?? row.base_price;
 
   return {
     id: availabilityIdOf(productId, optionId, formatLocalDate(row.date)),
     localDate: formatLocalDate(row.date),
-    status,
-    vacancies: remaining,
-    capacity: slots,
+    status: seats.status,
+    vacancies: seats.vacancies,
+    capacity: seats.capacity,
+    ...(seats.seatsNote ? { seatsNote: seats.seatsNote } : {}),
     utcCutoffAt: `${formatLocalDate(row.date)}T21:00:00Z`, // midnight Kamchatka = 12:00 UTC previous day
     openingHours: [{
       from: '08:00',
@@ -275,27 +313,15 @@ export function mapCalendarDay(
   _productId: string,
   _optionId: string
 ) {
-  const slots = row.available_slots;
-  const booked = Number(row.booked_slots ?? 0);
-  const remaining = slots !== null ? Math.max(0, slots - booked) : null;
-
-  let status: string;
-  if (remaining === null) {
-    status = 'FREESALE';
-  } else if (remaining <= 0) {
-    status = 'SOLD_OUT';
-  } else if (remaining <= 3) {
-    status = 'LIMITED';
-  } else {
-    status = 'AVAILABLE';
-  }
+  const seats = daySeats(row);
 
   return {
     localDate: formatLocalDate(row.date),
-    available: status !== 'SOLD_OUT',
-    status,
-    vacancies: remaining,
-    capacity: slots,
+    available: seats.status !== 'SOLD_OUT',
+    status: seats.status,
+    vacancies: seats.vacancies,
+    capacity: seats.capacity,
+    ...(seats.seatsNote ? { seatsNote: seats.seatsNote } : {}),
     openingHours: [{ from: '08:00', to: '20:00' }],
   };
 }
