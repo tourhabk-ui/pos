@@ -220,6 +220,12 @@ describe('withoutOpeningScheduleTerms', () => {
     expect(withoutOpeningScheduleTerms(`Парк открыл маршрут на Авачинский перевал. ${extra}. ${TERMS}`)).toMatch(/закрытия/);
   });
 
+  it('кириллица в ссылке судится словарём: ссылка снимается только латиницей', () => {
+    expect(withoutOpeningScheduleTerms(`Парк открыл маршрут на перевал. ${TERMS} https://перевал-закрыт.рф`)).toMatch(/закрытия/);
+    expect(withoutOpeningScheduleTerms(`Парк открыл маршрут на перевал. ${TERMS} https://t.me/pravonarulзакрыто`)).toMatch(/закрытия/);
+    expect(withoutOpeningScheduleTerms(`Парк открыл маршрут на перевал. ${TERMS} t.me/pravonarulзакрыто`)).toMatch(/закрытия/);
+  });
+
   it('без названного открытия пара остаётся, даже если все слова из словаря', () => {
     expect(withoutOpeningScheduleTerms(`Маршрут на Авачинский перевал. ${TERMS}`)).toMatch(/закрытия/);
     // Цитата парка стоит и в новостях о закрытии: сама по себе она не открытие.
