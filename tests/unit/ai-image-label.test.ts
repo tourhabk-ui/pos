@@ -65,6 +65,10 @@ const tgSent: TgSent[] = [];
 let tgRefusePhotoFrom: string[] = [];
 /** Последний адрес, скачанный для загрузки в sendPhoto. */
 let lastFetchedPhoto: string | null = null;
+/** Эти картинки не скачиваются для загрузки (по части адреса). */
+let fetchFailFrom: string[] = [];
+/** Эти методы Bot API Telegram отвергает. */
+let tgRefuseMethods: string[] = [];
 
 function readTgBody(method: string, body: unknown): TgSent {
   if (body instanceof FormData) {
@@ -74,19 +78,19 @@ function readTgBody(method: string, body: unknown): TgSent {
     const text = typeof caption === 'string'
       ? caption
       : typeof media === 'string'
-        ? (JSON.parse(media) as Array<{ caption?: string }>).map((m) => m.caption ?? '').join('\n')
+        ? (JSON.parse(media) as Array<{ caption?: string }>).map((m) => m.caption ?? '').filter(Boolean).join('\n')
         : '';
     return { method, text, photo: photo instanceof Blob ? lastFetchedPhoto : null };
   }
   const json = JSON.parse(String(body)) as { text?: string; caption?: string; photo?: string; media?: Array<{ caption?: string }> };
   return {
     method,
-    text: json.caption ?? json.text ?? (json.media ?? []).map((m) => m.caption ?? '').join('\n'),
+    text: json.caption ?? json.text ?? (json.media ?? []).map((m) => m.caption ?? '').filter(Boolean).join('\n'),
     photo: json.photo ?? null,
   };
 }
 
-import { AI_IMAGE_LABEL, AI_IMAGE_LABEL_HTML, coverMadeByAi, fitBodyWithTail, imageUrlMadeByAi, stripAiImageLabel, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
+import { AI_IMAGE_LABEL, AI_IMAGE_LABEL_HTML, aiImageLabelOverflow, coverMadeByAi, fitBodyWithTail, imageUrlMadeByAi, stripAiImageLabel, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
 import { withAiChannelFooter } from '@/lib/notifications/ai-channel-footer';
 import { repairTelegramHtml, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { postAINewsToChannel, postToAllChannels, postSafetyToChannel, postTravelNewsToChannel, tgPostPhoto } from '@/lib/notifications/telegram-channel';
@@ -107,6 +111,8 @@ beforeEach(() => {
   coverCalls.length = 0;
   tgRefusePhotoFrom = [];
   lastFetchedPhoto = null;
+  fetchFailFrom = [];
+  tgRefuseMethods = [];
   cover = { url: POLL, source: 'pollinations' };
   queryMock.mockClear();
   vi.stubEnv('TELEGRAM_BOT_TOKEN', 'test-token');
@@ -121,12 +127,16 @@ beforeEach(() => {
     const u = String(url);
     if (u.includes('aif.ru')) return new Response('', { status: 503 });
     if (!u.includes('/bot')) {
+      if (fetchFailFrom.some((p) => u.includes(p))) return new Response('', { status: 404 });
       lastFetchedPhoto = u;
       return new Response(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]), { headers: { 'content-type': 'image/jpeg' } });
     }
     const method = u.slice(u.lastIndexOf('/') + 1);
     if (method === 'getFile') return new Response(JSON.stringify({ ok: false, description: 'file is too big' }));
     const sent = readTgBody(method, init?.body);
+    if (tgRefuseMethods.includes(method)) {
+      return new Response(JSON.stringify({ ok: false, description: 'Bad Request: group send failed' }));
+    }
     if (method === 'sendPhoto' && tgRefusePhotoFrom.some((p) => (sent.photo ?? '').includes(p))) {
       return new Response(JSON.stringify({ ok: false, description: 'Bad Request: wrong file identifier' }));
     }
@@ -149,9 +159,14 @@ describe('чья картинка — модели', () => {
     expect(imageUrlMadeByAi(POLL)).toBe(true);
     expect(imageUrlMadeByAi('https://IMAGE.POLLINATIONS.AI./prompt/x')).toBe(true);
     expect(imageUrlMadeByAi('https://cdn.image.pollinations.ai/prompt/x')).toBe(true);
+    // Другие адреса той же модели (ревью 10.12): ссылка-приглашение уводит на
+    // картинку, новый хост API отдаёт её же.
+    expect(imageUrlMadeByAi('https://pollinations.ai/p/kamchatka-volcano')).toBe(true);
+    expect(imageUrlMadeByAi('https://gen.pollinations.ai/image/kamchatka')).toBe(true);
     expect(imageUrlMadeByAi(REAL)).toBe(false);
     expect(imageUrlMadeByAi('https://image.pollinations.ai.example.com/prompt/x')).toBe(false);
-    expect(imageUrlMadeByAi('https://notimage.pollinations.ai/prompt/x')).toBe(false);
+    expect(imageUrlMadeByAi('https://pollinations.ai.example.com/p/x')).toBe(false);
+    expect(imageUrlMadeByAi('https://notpollinations.ai/p/x')).toBe(false);
     expect(imageUrlMadeByAi('/images/places/avacha.jpg')).toBe(false);
     expect(imageUrlMadeByAi(null)).toBe(false);
     expect(imageUrlMadeByAi('')).toBe(false);
@@ -197,6 +212,73 @@ describe('подпись с пометкой влезает в предел Tele
     const asSent = repairTelegramHtml(out, TELEGRAM_CAPTION_LIMIT);
     expect(asSent.length).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
     expect(asSent.endsWith(`${AI_IMAGE_LABEL_HTML}\n\n${footer}`)).toBe(true);
+  });
+
+  it('перелёт в несколько знаков стоит нескольких знаков, а не запаса починки: ссылка в конце остаётся', () => {
+    // Ревью 10.12: подпись в 995 знаков со ссылкой в конце теряла 50–75 знаков
+    // и ссылку целиком — тело резалось с запасом под теги починки.
+    const link = '<a href="https://vedarai.ru/routes">Маршруты на Ведаре</a>';
+    let body = '';
+    while (body.length + link.length < 995) body += 'Тропа открыта. ';
+    body = `${body.slice(0, 995 - link.length - 1).trimEnd()} ${link}`;
+    expect(body.length).toBeGreaterThan(990);
+    expect(repairTelegramHtml(body, TELEGRAM_CAPTION_LIMIT)).toBe(body);
+
+    const out = withAiImageLabel(body, TELEGRAM_CAPTION_LIMIT);
+    expect(out.length).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    expect(out.endsWith(`\n\n${AI_IMAGE_LABEL_HTML}`)).toBe(true);
+    expect(out).toContain('<a href="https://vedarai.ru/routes">');
+    // Тело теряет не больше, чем не влезло, плюс хвост до границы слова.
+    expect(out.length).toBeGreaterThan(TELEGRAM_CAPTION_LIMIT - 20);
+    expect(repairTelegramHtml(out, TELEGRAM_CAPTION_LIMIT)).toBe(out);
+  });
+
+  it('срез тела не попадает внутрь тега: ссылка уходит целиком или не уходит, обломка «<a» нет', () => {
+    const link = '<a href="https://vedarai.ru/routes/kamchatka-avachinsky-volcano-climb-guide">Маршрут</a>';
+    let body = '';
+    while (body.length < 960) body += 'Тропа открыта. ';
+    body = `${body.slice(0, 1000 - link.length - 1).trimEnd()} ${link}`;
+    const out = withAiImageLabel(body, TELEGRAM_CAPTION_LIMIT);
+    expect(out.length).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    expect(out).not.toContain('&lt;');
+    expect(repairTelegramHtml(out, Number.MAX_SAFE_INTEGER)).toBe(out);
+  });
+
+  it('срез сам не рвёт &…;: починке, которая не экранирует, обломок «&am» не приходит', () => {
+    // Настоящая починка экранирует обломок, итог перелетает, и срез повторяется
+    // короче. Здесь починка режет с тем же запасом, но не экранирует: тогда
+    // целость сущности держит только сам срез.
+    const keepAsIs = (t: string, limit: number): string => (t.length <= limit ? t : t.slice(0, Math.max(0, limit - 48)));
+    for (let pad = 0; pad < 10; pad++) {
+      const body = `${'Тропа открыта. '.repeat(40)}${'ж'.repeat(pad)}${'слово&amp;'.repeat(60)}`;
+      const out = fitBodyWithTail(body, AI_IMAGE_LABEL_HTML, TELEGRAM_CAPTION_LIMIT, keepAsIs);
+      expect(out.length).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+      expect(out).not.toMatch(/&(?:a|am|amp)…/);
+      expect(out.endsWith(`\n\n${AI_IMAGE_LABEL_HTML}`)).toBe(true);
+      expect(out.length).toBeGreaterThan(TELEGRAM_CAPTION_LIMIT - 20);
+    }
+  });
+
+  it('срез тела не попадает внутрь &…;: обломка вида «&am» нет', () => {
+    // Хвост без пробелов длиннее 200 знаков: граница слова срез не спасает.
+    // Сдвиг на 0–9 знаков ставит предел на каждую позицию внутри `&amp;`.
+    for (let pad = 0; pad < 10; pad++) {
+      const body = `${'Тропа открыта. '.repeat(40)}${'ж'.repeat(pad)}${'слово&amp;'.repeat(60)}`;
+      const out = withAiImageLabel(body, TELEGRAM_CAPTION_LIMIT);
+      expect(out.length).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+      expect(out).not.toMatch(/&amp;(?:a|am|amp)…/);
+      expect(out.endsWith(`\n\n${AI_IMAGE_LABEL_HTML}`)).toBe(true);
+      expect(out.length).toBeGreaterThan(TELEGRAM_CAPTION_LIMIT - 20);
+    }
+  });
+
+  it('сколько знаков не помещается с пометкой: короткая подпись — ноль, длинная — перелёт', () => {
+    expect(aiImageLabelOverflow(TEXT, TELEGRAM_CAPTION_LIMIT)).toBe(0);
+    const body = 'а'.repeat(1000);
+    expect(aiImageLabelOverflow(body, TELEGRAM_CAPTION_LIMIT)).toBe(1000 + 2 + AI_IMAGE_LABEL_HTML.length - TELEGRAM_CAPTION_LIMIT);
+    expect(aiImageLabelOverflow('а'.repeat(TELEGRAM_CAPTION_LIMIT - 2 - AI_IMAGE_LABEL_HTML.length), TELEGRAM_CAPTION_LIMIT)).toBe(0);
+    // `&` вырастает в `&amp;` при отправке — перелёт меряется по отправленному.
+    expect(aiImageLabelOverflow('&'.repeat(200), TELEGRAM_CAPTION_LIMIT)).toBe(200 * 5 + 2 + AI_IMAGE_LABEL_HTML.length - TELEGRAM_CAPTION_LIMIT);
   });
 
   it('MAX предела подписи нет: пометка дописывается целиком', () => {
@@ -277,6 +359,66 @@ describe('пост во все каналы: пометка там, где уш�
     expect(tgSent.some((s) => labeled(s.text))).toBe(false);
     expect(maxSent[0].image).toBe(REAL);
     expect(labeled(maxSent[0].text)).toBe(false);
+  });
+
+  it('альбом с картинкой модели первым кадром — пометка и в Telegram, и в MAX', async () => {
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL] });
+    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
+    expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
+    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+    expect(maxSent[0].image).toBe(POLL);
+    expect(labeled(maxSent[0].text)).toBe(true);
+  });
+
+  it('картинка модели вторым кадром — пометка в Telegram; в MAX ушёл настоящий снимок — без неё', async () => {
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL] });
+    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
+    expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
+    expect(labeled(tgSent[0].text)).toBe(true);
+    expect(maxSent[0].image).toBe(REAL);
+    expect(labeled(maxSent[0].text)).toBe(false);
+  });
+
+  it('кадр модели не скачался, альбом ушёл без него — в Telegram пометки нет', async () => {
+    fetchFailFrom = ['pollinations'];
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL, REAL_2] });
+    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
+    expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
+    expect(labeled(tgSent[0].text)).toBe(false);
+  });
+
+  it('кадр модели не скачался, альбом ушёл ссылками целиком — пометка есть', async () => {
+    fetchFailFrom = ['pollinations', 'koryaksky'];
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL, REAL_2] });
+    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
+    expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
+    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+  });
+
+  it('альбом из одной картинки модели — одиночное фото с пометкой', async () => {
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL] });
+    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
+    expect(tgSent.map((s) => s.method)).toEqual(['sendPhoto']);
+    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+    expect(labeled(maxSent[0].text)).toBe(true);
+  });
+
+  it('альбом не ушёл: одиночное фото модели — с пометкой, откат на текст — без неё', async () => {
+    tgRefuseMethods = ['sendMediaGroup'];
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL] });
+    expect(tgSent.map((s) => s.method)).toEqual(['sendPhoto']);
+    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+
+    tgSent.length = 0;
+    tgRefusePhotoFrom = ['pollinations'];
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL] });
+    expect(tgSent.map((s) => s.method)).toEqual(['sendMessage']);
+    expect(labeled(tgSent[0].text)).toBe(false);
+
+    tgSent.length = 0;
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL] });
+    expect(tgSent.map((s) => s.method)).toEqual(['sendPhoto']);
+    expect(labeled(tgSent[0].text)).toBe(false);
   });
 
   it('текстовый пост — пометки нет', async () => {
@@ -381,6 +523,65 @@ describe('ручной пост', () => {
     await vi.waitFor(() => expect(maxSent).toHaveLength(1));
     expect(tgSent.some((s) => labeled(s.text))).toBe(false);
     expect(labeled(maxSent[0].text)).toBe(false);
+  });
+
+  it('кадр модели первым в альбоме — пометка в Telegram и в MAX', async () => {
+    const published = await publishManualChannelPost({
+      channel: 'travel', text: TEXT, toMax: true, photos: [POLL, '/images/places/koryaksky.jpg'],
+    });
+    expect(published.ok).toBe(true);
+    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
+    expect(tgSent[0].method).toBe('sendMediaGroup');
+    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+    expect(maxSent[0].image).toBe(POLL);
+    expect(maxSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+  });
+
+  it('повтор поста догоняет MAX: кадр модели первым в альбоме — с пометкой', async () => {
+    // Telegram уже публиковал этот пост, MAX — нет: уходит только MAX.
+    queryMock.mockImplementationOnce(async () => ({ rows: [{ '?column?': 1 }], rowCount: 1 }));
+    const published = await publishManualChannelPost({
+      channel: 'travel', text: TEXT, toMax: true, photos: [POLL, '/images/places/koryaksky.jpg'],
+    });
+    expect(published).toMatchObject({ ok: true, duplicate: true });
+    expect(tgSent).toHaveLength(0);
+    expect(maxSent).toHaveLength(1);
+    expect(maxSent[0].image).toBe(POLL);
+    expect(maxSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+  });
+
+  it('текст с пометкой не помещается — отказ с числом лишних знаков, ничего не ушло', async () => {
+    const text = `${'Долина гейзеров открыта для посещения. '.repeat(30)}`.slice(0, 1000);
+    const published = await publishManualChannelPost({ channel: 'travel', text, toMax: true });
+    expect(published.ok).toBe(false);
+    expect(published.error).toContain('Иллюстрация создана ИИ');
+    expect(published.error).toContain(`лишних знаков: ${aiImageLabelOverflow(text, TELEGRAM_CAPTION_LIMIT)}`);
+    expect(tgSent).toHaveLength(0);
+    expect(maxSent).toHaveLength(0);
+
+    const albumRefused = await publishManualChannelPost({
+      channel: 'travel', text, toMax: true, photos: ['/images/places/avacha.jpg', POLL],
+    });
+    expect(albumRefused.ok).toBe(false);
+    expect(albumRefused.error).toContain('уберите картинку модели из photos');
+    expect(tgSent).toHaveLength(0);
+  });
+
+  it('длинный текст без картинки модели не отказывается: альбом своих снимков уходит', async () => {
+    const text = `${'Долина гейзеров открыта для посещения. '.repeat(30)}`.slice(0, 1000);
+    const published = await publishManualChannelPost({
+      channel: 'travel', text, toMax: true, photos: ['/images/places/avacha.jpg', '/images/places/koryaksky.jpg'],
+    });
+    expect(published.ok).toBe(true);
+    expect(tgSent[0].method).toBe('sendMediaGroup');
+    expect(labeled(tgSent[0].text)).toBe(false);
+  });
+
+  it('текст, который помещается с пометкой, уходит целиком', async () => {
+    const text = `${'Долина гейзеров открыта для посещения. '.repeat(30)}`.slice(0, 990).trimEnd();
+    const published = await publishManualChannelPost({ channel: 'travel', text, toMax: true });
+    expect(published.ok).toBe(true);
+    expect(tgSent[0].text).toBe(`${text}\n\n${AI_IMAGE_LABEL_HTML}`);
   });
 });
 

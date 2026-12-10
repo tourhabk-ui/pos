@@ -194,6 +194,12 @@ function logPhotoFallback(photoUrl: string, error: string | undefined, outcome: 
  * Деградация честная и по шагам: не ушёл альбом — пробуем одиночное фото
  * (у него свой фолбэк в текст), не ушло и оно — остаётся текст. Пустой список
  * фотографий сюда не передаём: это не «пост без картинок», а ошибка вызова.
+ *
+ * Картинка модели среди кадров (ссылка Pollinations в снимках тура или поста)
+ * — подпись с пометкой «Иллюстрация создана ИИ» (lib/notifications/ai-image-label).
+ * Пометка ставится по кадрам, которые на деле ушли: кадр модели не скачался и
+ * альбом ушёл без него — пометки нет; одиночное фото — по первому кадру; текст
+ * — без пометки (ревью 10.12: MAX помечал первый кадр альбома, Telegram — нет).
  */
 export async function tgPostMediaGroup(
   chatId: string,
@@ -206,15 +212,18 @@ export async function tgPostMediaGroup(
   if (photoUrls.length === 0) return { ok: false, error: 'нет фотографий', sent: 0, ...noTgIds() };
 
   const photos = photoUrls.slice(0, 10);
+  const labeledFor = (sent: readonly string[]): string => (
+    sent.some((u) => imageUrlMadeByAi(u)) ? withAiImageLabel(caption, TELEGRAM_CAPTION_LIMIT) : caption
+  );
   if (photos.length > 1) {
-    const safeCaption = repairTelegramHtml(caption, TELEGRAM_CAPTION_LIMIT);
-
     // Альбом байтами: каждый кадр прикладывается файлом и назначается в media
     // через attach://. Пока альбом ссылался на наши URL, Telegram отвечал
     // WEBPAGE_CURL_FAILED — «не смог скачать» — при живых снимках.
     const fetched = await Promise.all(photos.map((u) => fetchPhotoForUpload(u)));
     const files = fetched.filter(isFetched);
     if (files.length > 1) {
+      const sentUrls = photos.filter((_, i) => isFetched(fetched[i]));
+      const safeCaption = repairTelegramHtml(labeledFor(sentUrls), TELEGRAM_CAPTION_LIMIT);
       const form = new FormData();
       form.append('chat_id', chatId);
       form.append('media', JSON.stringify(files.map((f, i) => (
@@ -233,9 +242,11 @@ export async function tgPostMediaGroup(
       console.error('[tgPostMediaGroup] свои снимки не скачались:', why.join('; ') || 'unknown');
     }
 
+    // Ссылками Telegram берёт альбом целиком или не берёт вовсе.
+    const linkCaption = repairTelegramHtml(labeledFor(photos), TELEGRAM_CAPTION_LIMIT);
     const media = photos.map((url, i) => (
       i === 0
-        ? { type: 'photo', media: url, caption: safeCaption, parse_mode: 'HTML' }
+        ? { type: 'photo', media: url, caption: linkCaption, parse_mode: 'HTML' }
         : { type: 'photo', media: url }
     ));
     const data = await tgFetchWithRetry(
@@ -250,7 +261,9 @@ export async function tgPostMediaGroup(
     ).catch((err: unknown) => logSwallowedFailure('channel/journal', 'запись channel_media_group_fallback', err));
   }
 
-  const single = await tgPostPhoto(chatId, photos[0], caption, token);
+  const single = await tgPostPhoto(chatId, photos[0], caption, token, undefined, imageUrlMadeByAi(photos[0])
+    ? { aiLabeledCaption: withAiImageLabel(caption, TELEGRAM_CAPTION_LIMIT) }
+    : {});
   return { ...single, sent: single.ok ? 1 : 0, fellBackToSingle: photos.length > 1 };
 }
 
@@ -452,7 +465,9 @@ interface ChannelPost {
    * Альбом НАСТОЯЩИХ фотографий (2–10): sendMediaGroup, подпись на первой.
    * Для постов о турах — у тура снимки оператора, и показывать один — значит
    * продавать хуже, чем есть (та же логика, что у tgPostMediaGroup). Когда
-   * задан, photoUrl игнорируется; в MAX уходит первый кадр альбома.
+   * задан, photoUrl игнорируется; в MAX уходит первый кадр альбома. Кадр
+   * модели среди них (адрес Pollinations) помечается по адресу и в Telegram,
+   * и в MAX.
    */
   photoUrls?: string[] | null;
   /**
@@ -519,9 +534,9 @@ export function crossLinkedTexts(text: string): { telegram: string; max: string 
 export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> {
   const { channelId: mainChannelId, postType, text, photoUrl, fallbackPhotoUrl, photoUrls, awaitMax } = post;
   const album = Boolean(photoUrls && photoUrls.length > 0);
-  // Альбом — настоящие снимки по договору ChannelPost; одиночная картинка
-  // помечается по слову публикатора или по адресу. Адрес сильнее слова:
-  // картинка Pollinations — рисунок модели, кто бы её ни прислал.
+  // Одиночная картинка помечается по слову публикатора или по адресу. Адрес
+  // сильнее слова: картинка Pollinations — рисунок модели, кто бы её ни
+  // прислал. Альбом помечает tgPostMediaGroup по кадрам, которые ушли.
   const singleByAi = !album && Boolean(photoUrl) && (post.photoByAi === true || imageUrlMadeByAi(photoUrl));
   const issue = blockingTextIssue(text);
   if (issue) {

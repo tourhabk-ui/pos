@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { query } from '@/lib/database';
 import { hashStr } from '@/lib/notifications/post-image';
 import { resolveCoverImage } from '@/lib/notifications/cover-image';
-import { coverMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
+import { aiImageLabelOverflow, coverMadeByAi, imageUrlMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
 import { TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
@@ -27,7 +27,12 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://vedarai.ru';
 export const ManualChannelPostSchema = z.object({
   /** ai → TELEGRAM_AI_CHANNEL_ID, travel → TELEGRAM_CHANNEL_ID */
   channel: z.enum(['ai', 'travel']),
-  /** HTML для Telegram (<b> <i> <a>). Лимит caption у sendPhoto — 1024. */
+  /**
+   * HTML для Telegram (<b> <i> <a>). Лимит caption у sendPhoto — 1024. С
+   * обложкой модели к подписи добавляется пометка «Иллюстрация создана ИИ»
+   * (31 знак); текст, который с ней не помещается, получает отказ с числом
+   * лишних знаков, а не молчаливую обрезку (`labelRefusal`).
+   */
   text: z.string().min(50, 'Пост короче 50 символов — это не пост')
     .max(1024, 'Telegram обрезает caption после 1024 символов'),
   imagePrompt: z.string().min(10).max(500).optional(),
@@ -70,6 +75,21 @@ export function manualPostTextHash(text: string, photos?: string[], video?: stri
   let content = photos?.length ? `${text}\n${photos.join('\n')}` : text;
   if (video) content = `${content}\nvideo:${video}`;
   return createHash('sha256').update(content).digest('hex').slice(0, 32);
+}
+
+/**
+ * Отказ ручному посту, текст которого с пометкой «Иллюстрация создана ИИ» не
+ * помещается в подпись Telegram (ревью 10.12). Схема обещает владельцу, что
+ * текст до 1024 знаков уйдёт целиком; пометка забирает 31 знак, и обрезать
+ * текст владельца молча, вместе с последней ссылкой, нельзя. Отказ называет,
+ * на сколько знаков сократить. `null` — пометка не нужна или помещается.
+ */
+function labelRefusal(needsLabel: boolean, tgText: string, alternative: string): string | null {
+  if (!needsLabel) return null;
+  const over = aiImageLabelOverflow(tgText, TELEGRAM_CAPTION_LIMIT);
+  if (over === 0) return null;
+  return `Картинку нарисовала модель, и с пометкой «Иллюстрация создана ИИ» текст не помещается `
+    + `в подпись Telegram (${TELEGRAM_CAPTION_LIMIT} знаков), лишних знаков: ${over}. Сократите текст или ${alternative}.`;
 }
 
 /**
@@ -128,6 +148,7 @@ export async function publishManualChannelPost(
         if (post.photos && post.photos.length >= 2) {
           const first = post.photos[0];
           dupCoverUrl = first.startsWith('/') ? `${SITE_URL}${first}` : first;
+          dupByAi = imageUrlMadeByAi(dupCoverUrl);
         } else {
           const dupSeed = post.seed ?? hashStr(post.text) % 9_999_999;
           const dupCover = await resolveCoverImage(post.text, post.channel, dupSeed, {
@@ -166,8 +187,14 @@ export async function publishManualChannelPost(
     imageSource = 'video';
   } else if (post.photos && post.photos.length >= 2) {
     const urls = post.photos.map((p) => (p.startsWith('/') ? `${SITE_URL}${p}` : p));
+    // Кадр модели в альбоме (адрес Pollinations) — не по договору photos, но
+    // если он есть, пометку ставит tgPostMediaGroup; подпись с ней обязана
+    // поместиться, как у обложки ниже.
+    const refusal = labelRefusal(urls.some((u) => imageUrlMadeByAi(u)), tgText, 'уберите картинку модели из photos');
+    if (refusal) return { ok: false, error: refusal };
     result = await tgPostMediaGroup(channelId, urls, tgText);
     coverUrl = urls[0];
+    coverByAi = imageUrlMadeByAi(coverUrl);
     imageSource = 'real_photos';
   } else {
     // Обложка: умный путь (DashScope Qwen-Image) при включённой модели, иначе
@@ -177,6 +204,8 @@ export async function publishManualChannelPost(
       explicitPrompt: post.imagePrompt,
     });
     coverByAi = coverMadeByAi(cover.source);
+    const refusal = labelRefusal(coverByAi, tgText, 'дайте свои снимки в photos');
+    if (refusal) return { ok: false, error: refusal };
     result = await tgPostPhoto(channelId, cover.url, tgText, undefined, undefined, coverByAi
       ? { aiLabeledCaption: withAiImageLabel(tgText, TELEGRAM_CAPTION_LIMIT) }
       : {});
