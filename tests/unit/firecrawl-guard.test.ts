@@ -358,11 +358,13 @@ describe('реестр внешних получателей (PAGE_FETCH_ENDPOIN
 });
 
 describe('запреты: новых мест вызова и обходов нет', () => {
-  const CODE_DIRS = 'app lib components hooks scripts';
-
+  // Весь репозиторий, а не список папок: корневые instrumentation.ts и
+  // middleware.ts, infra/, integrations/, contexts/, workflow-файлы и ещё не
+  // добавленные в git файлы. Вне проверки только тесты (они называют
+  // запрещённое, чтобы его проверить) и тексты .md.
   function grepFiles(pattern: string): string[] {
     return execSync(
-      `grep -rlE ${JSON.stringify(pattern)} ${CODE_DIRS} --include=*.ts --include=*.tsx --include=*.js --include=*.mjs --include=*.cjs 2>/dev/null || true`,
+      `git grep --untracked -lE ${JSON.stringify(pattern)} -- . ':!tests' ':!*.md' || true`,
       { cwd: ROOT, encoding: 'utf-8' },
     ).trim().split('\n').filter(Boolean).sort();
   }

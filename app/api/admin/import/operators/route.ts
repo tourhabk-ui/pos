@@ -5,8 +5,11 @@
  *   scrape_operators — парсит visitkamchatka.ru/tour-operators/ → partners
  *
  * scrape_tours и debug_fetch_tours (биржа tours.visitkamchatka.ru через
- * Firecrawl) сняты 10.12: решение владельца 06.12 — скрейп visitkamchatka.ru
- * запрещён, Firecrawl остаётся только у проверки фактов Scout и импорта законов.
+ * Firecrawl) сняты 10.12 по решению владельца 06.12 («скрейп этого сайта
+ * запрещён»; Firecrawl остаётся только у проверки фактов Scout и импорта
+ * законов). Остальные действия этого входа (справочники операторов и гидов,
+ * debug_fetch, audit_site) читают тот же сайт без Firecrawl и решением не
+ * сняты: их судьба — отдельное слово владельца.
  *
  * Auth: requireAdmin
  * Timeweb cron или ручной запуск из /hub/admin

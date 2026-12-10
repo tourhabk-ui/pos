@@ -210,8 +210,8 @@ export default function AdminRoutesPage() {
   const visibleCount = routes.filter(r => r.isVisible).length;
 
   // ── Import controls ────────────────────────────────────────
-  // Импорт с visitkamchatka.ru снят 10.12 (решение владельца 06.12: скрейп
-  // этого сайта запрещён, расписание снято 29.11) — остался импорт треков OSM.
+  // Импорт паспортов маршрутов с visitkamchatka.ru через Firecrawl снят 10.12
+  // по решению владельца 06.12 — на этой странице остался импорт треков OSM.
   const [importing, setImporting] = useState<'osm' | null>(null);
   const [importResult, setImportResult] = useState<string | null>(null);
 

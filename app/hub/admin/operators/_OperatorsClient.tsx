@@ -644,7 +644,8 @@ export function OperatorCard({
 }
 
 // Туры с биржи tours.visitkamchatka.ru и импорт паспортов маршрутов сняты 10.12
-// (решение владельца 06.12: скрейп visitkamchatka.ru запрещён, оба шли через Firecrawl).
+// по решению владельца 06.12 (оба шли через Firecrawl). Остальные кнопки панели
+// читают тот же сайт без Firecrawl и этим решением не сняты.
 type ScrapeAction = 'scrape_operators' | 'scrape_guides' | 'scrape_tours_per_operator_taras' | 'scrape_tours_per_operator_all' | 'debug_fetch' | 'audit_site' | 'diagnose_brightdata';
 
 type SectionAudit = {
