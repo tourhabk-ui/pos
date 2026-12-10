@@ -41,7 +41,8 @@ export const ManualChannelPostSchema = z.object({
    * первой. Пути с нашего сайта ('/images/...') или https-URL. Когда заданы,
    * AI-обложка не генерируется вовсе: пост про реальный тур обязан показывать
    * реальные кадры, а не нейрокартинку — это то же правило, что запрет
-   * AI-картинок в OpenGraph (#878).
+   * AI-картинок в OpenGraph (#878). Картинка модели (адрес Pollinations) в
+   * photos — отказ словами (`ALBUM_AI_FRAME_REFUSAL`), ничего не уходит.
    */
   photos: z.array(z.string().min(2).max(500)).min(2).max(10).optional(),
   /**
@@ -91,6 +92,14 @@ function labelRefusal(needsLabel: boolean, tgText: string, alternative: string):
   return `Картинку нарисовала модель, и с пометкой «Иллюстрация создана ИИ» текст не помещается `
     + `в подпись Telegram (${TELEGRAM_CAPTION_LIMIT} знаков), лишних знаков: ${over}. Сократите текст или ${alternative}.`;
 }
+
+/**
+ * Отказ альбому с картинкой модели (адрес Pollinations) в photos. Альбом —
+ * своих снимков (`ownAlbumFrames`): в MAX его переносит репостер по кадру, и
+ * пометка «Иллюстрация создана ИИ» легла бы там под настоящий снимок.
+ */
+export const ALBUM_AI_FRAME_REFUSAL = 'В photos картинка модели (адрес Pollinations), а альбом — только из своих снимков. '
+  + 'Уберите её из photos; пост без photos уйдёт с обложкой модели и пометкой «Иллюстрация создана ИИ».';
 
 /**
  * Публикует пост. Идемпотентно по тексту: повторный запуск workflow с тем же
@@ -187,14 +196,15 @@ export async function publishManualChannelPost(
     imageSource = 'video';
   } else if (post.photos && post.photos.length >= 2) {
     const urls = post.photos.map((p) => (p.startsWith('/') ? `${SITE_URL}${p}` : p));
-    // Кадр модели в альбоме (адрес Pollinations) — не по договору photos, но
-    // если он есть, пометку ставит tgPostMediaGroup; подпись с ней обязана
-    // поместиться, как у обложки ниже.
-    const refusal = labelRefusal(urls.some((u) => imageUrlMadeByAi(u)), tgText, 'уберите картинку модели из photos');
-    if (refusal) return { ok: false, error: refusal };
+    // Кадр модели в альбоме (адрес Pollinations) — не по договору photos: альбом
+    // своих снимков, и картинка модели в него не идёт (ownAlbumFrames, ревью
+    // 10.12). Молча выкинуть кадр, который выбрал владелец, нельзя — отказ
+    // словами, и ничего не ушло.
+    if (urls.some((u) => imageUrlMadeByAi(u))) {
+      return { ok: false, error: ALBUM_AI_FRAME_REFUSAL };
+    }
     result = await tgPostMediaGroup(channelId, urls, tgText);
     coverUrl = urls[0];
-    coverByAi = imageUrlMadeByAi(coverUrl);
     imageSource = 'real_photos';
   } else {
     // Обложка: умный путь (DashScope Qwen-Image) при включённой модели, иначе

@@ -25,6 +25,7 @@ import { query } from '@/lib/database';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tgPostMediaGroup } from '@/lib/notifications/telegram-channel';
+import { ownAlbumFrames } from '@/lib/notifications/ai-image-label';
 import { activityLabel, difficultyLabel, priceUnitLabel } from '@/lib/tours/labels';
 // Правило абсолютизации вынесено в photo-urls (одно на этот модуль и на
 // kuzmich_tour-постер) — реэкспорт сохраняет прежний публичный контракт.
@@ -168,9 +169,17 @@ export async function postTourToChannel(tourId: string): Promise<TourPostResult>
   }
 
   const baseUrl = getPublicBaseUrl();
-  const photos = absolutePhotoUrls(row.photos, baseUrl);
+  // Правило 1: только настоящие снимки. Адрес генератора картинок в снимках
+  // тура — картинка модели, не река тура: в пост она не идёт (ревью 10.12).
+  const listed = absolutePhotoUrls(row.photos, baseUrl);
+  const { frames: photos, dropped } = ownAlbumFrames(listed);
   if (photos.length === 0) {
-    return { ok: false, error: 'У тура нет фотографий — публиковать нечего' };
+    return {
+      ok: false,
+      error: dropped > 0
+        ? 'У тура нет своих фотографий, только картинки модели — публиковать нечего'
+        : 'У тура нет фотографий — публиковать нечего',
+    };
   }
 
   const text = buildTourPostText(row, baseUrl);

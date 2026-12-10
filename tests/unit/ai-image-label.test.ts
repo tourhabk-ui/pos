@@ -58,13 +58,15 @@ vi.mock('@/lib/notifications/max-channel', () => ({
   maxPostPhotoToChannel: async (_url: string, caption: string) => { reposted.push({ kind: 'photo', text: caption }); return { ok: true }; },
 }));
 
-/** Что ушло в Telegram: метод Bot API и подпись или текст. */
-interface TgSent { method: string; text: string; photo: string | null }
+/** Что ушло в Telegram: метод Bot API, подпись или текст, кадры альбома. */
+interface TgSent { method: string; text: string; photo: string | null; frames: string[] }
 const tgSent: TgSent[] = [];
 /** Telegram откажет в sendPhoto для этих адресов картинок (по имени файла). */
 let tgRefusePhotoFrom: string[] = [];
 /** Последний адрес, скачанный для загрузки в sendPhoto. */
 let lastFetchedPhoto: string | null = null;
+/** Все адреса картинок, скачанные для загрузки, по порядку. */
+const fetchedPhotos: string[] = [];
 /** Эти картинки не скачиваются для загрузки (по части адреса). */
 let fetchFailFrom: string[] = [];
 /** Эти методы Bot API Telegram отвергает. */
@@ -80,13 +82,21 @@ function readTgBody(method: string, body: unknown): TgSent {
       : typeof media === 'string'
         ? (JSON.parse(media) as Array<{ caption?: string }>).map((m) => m.caption ?? '').filter(Boolean).join('\n')
         : '';
-    return { method, text, photo: photo instanceof Blob ? lastFetchedPhoto : null };
+    // Альбом загрузкой: кадр — имя приложенного файла (attach://p0, p1, …).
+    const frames = typeof media === 'string'
+      ? (JSON.parse(media) as Array<{ media: string }>).map((m) => {
+        const file = body.get(m.media.replace('attach://', ''));
+        return file instanceof File ? file.name : '';
+      })
+      : [];
+    return { method, text, photo: photo instanceof Blob ? lastFetchedPhoto : null, frames };
   }
-  const json = JSON.parse(String(body)) as { text?: string; caption?: string; photo?: string; media?: Array<{ caption?: string }> };
+  const json = JSON.parse(String(body)) as { text?: string; caption?: string; photo?: string; media?: Array<{ caption?: string; media?: string }> };
   return {
     method,
     text: json.caption ?? json.text ?? (json.media ?? []).map((m) => m.caption ?? '').filter(Boolean).join('\n'),
     photo: json.photo ?? null,
+    frames: (json.media ?? []).map((m) => m.media ?? ''),
   };
 }
 
@@ -94,8 +104,9 @@ import { AI_IMAGE_LABEL, AI_IMAGE_LABEL_HTML, aiImageLabelOverflow, coverMadeByA
 import { withAiChannelFooter } from '@/lib/notifications/ai-channel-footer';
 import { repairTelegramHtml, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { postAINewsToChannel, postToAllChannels, postSafetyToChannel, postTravelNewsToChannel, tgPostPhoto } from '@/lib/notifications/telegram-channel';
-import { publishManualChannelPost } from '@/lib/notifications/manual-channel-post';
+import { ALBUM_AI_FRAME_REFUSAL, publishManualChannelPost } from '@/lib/notifications/manual-channel-post';
 import { POST as reposterWebhook } from '@/app/api/bots/reposter/webhook/route';
+import { postTourToChannel } from '@/lib/notifications/tour-channel-post';
 
 const POLL = 'https://image.pollinations.ai/prompt/kamchatka%20volcano?width=1280&height=720&seed=7&nologo=true';
 const REAL = 'https://vedarai.ru/images/places/avacha.jpg';
@@ -111,6 +122,7 @@ beforeEach(() => {
   coverCalls.length = 0;
   tgRefusePhotoFrom = [];
   lastFetchedPhoto = null;
+  fetchedPhotos.length = 0;
   fetchFailFrom = [];
   tgRefuseMethods = [];
   cover = { url: POLL, source: 'pollinations' };
@@ -129,6 +141,7 @@ beforeEach(() => {
     if (!u.includes('/bot')) {
       if (fetchFailFrom.some((p) => u.includes(p))) return new Response('', { status: 404 });
       lastFetchedPhoto = u;
+      fetchedPhotos.push(u);
       return new Response(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]), { headers: { 'content-type': 'image/jpeg' } });
     }
     const method = u.slice(u.lastIndexOf('/') + 1);
@@ -174,6 +187,62 @@ describe('чья картинка — модели', () => {
 });
 
 describe('подпись с пометкой влезает в предел Telegram', () => {
+  const LIMIT = TELEGRAM_CAPTION_LIMIT;
+  const BIG = Number.MAX_SAFE_INTEGER;
+  /** Тело, которое после починки отправкой занимает ровно `len` знаков. */
+  const bodyOf = (head: string, len: number): string => {
+    let body = head;
+    while (repairTelegramHtml(body, BIG).length < len - 30) body += 'Спасатели просят не выходить. ';
+    while (repairTelegramHtml(body, BIG).length < len) body += 'ж';
+    return body;
+  };
+  const room = LIMIT - 2 - AI_IMAGE_LABEL_HTML.length;
+
+  it('закрывающий тег без пары: «помещается» одной мерой и для отказа, и для среза', () => {
+    // Починка не идемпотентна: выброшенный </i> оставляет лишний перевод
+    // строки, и его сжимает только второй проход. Отказ мерил двумя проходами,
+    // срез — одним: при «лишних знаков 0» текст владельца резался молча.
+    const link = '<a href="https://vedarai.ru/news/klyuch">Читать на Ведаре</a>';
+    let checkedWhole = 0;
+    for (const lead of ['<b>Ключевской</b>\n\n</i>\n', '</b>  ', '']) {
+      for (let len = 985; len <= 1010; len++) {
+        const text = `${lead}${'ж'.repeat(len - lead.length - link.length)}${link}`;
+        const over = aiImageLabelOverflow(text, LIMIT);
+        const sent = repairTelegramHtml(withAiImageLabel(text, LIMIT), LIMIT);
+        expect(sent.length).toBeLessThanOrEqual(LIMIT);
+        expect(sent.endsWith(`\n\n${AI_IMAGE_LABEL_HTML}`)).toBe(true);
+        expect(sent.includes('Читать на Ведаре</a>'), `${JSON.stringify(lead)} ${len}: лишних ${over}`).toBe(over === 0);
+        if (over === 0) checkedWhole++;
+      }
+    }
+    expect(checkedWhole).toBeGreaterThan(10);
+  });
+
+  it('голый «<» и одинокие «&» в тексте не уводят срез: перелёт в 2 знака стоит слова, а не запаса починки', () => {
+    for (const head of [
+      '<b>Мороз на перевалах</b>\n\nНочью ниже -25 °C. ',
+      '<b>Мороз на перевалах</b>\n\nНочью t < -25 °C. ',
+      `<b>Связь</b>\n\n${'AT&T R&D '.repeat(8)}`,
+    ]) {
+      const body = bodyOf(head, room + 2);
+      const out = withAiImageLabel(body, LIMIT);
+      const kept = out.length - 2 - AI_IMAGE_LABEL_HTML.length;
+      expect(out.length, head).toBeLessThanOrEqual(LIMIT);
+      expect(kept, head).toBeGreaterThanOrEqual(room - 20);
+    }
+  });
+
+  it('срез не рвёт эмодзи: перед «…» нет половины суррогатной пары', () => {
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const prefix of ['', 'а']) {
+      const body = `${prefix}${'Камчатка '.repeat(50)}${'\u{1F600}'.repeat(300)}`;
+      const out = withAiImageLabel(body, LIMIT);
+      expect(out.length).toBeLessThanOrEqual(LIMIT);
+      expect(out.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+      expect(lone.test(out), JSON.stringify(prefix)).toBe(false);
+    }
+  });
+
   it('короткая подпись — тело целиком, пометка последней строкой', () => {
     expect(withAiImageLabel(TEXT, TELEGRAM_CAPTION_LIMIT)).toBe(`${TEXT}\n\n${AI_IMAGE_LABEL_HTML}`);
   });
@@ -361,38 +430,46 @@ describe('пост во все каналы: пометка там, где уш�
     expect(labeled(maxSent[0].text)).toBe(false);
   });
 
-  it('альбом с картинкой модели первым кадром — пометка и в Telegram, и в MAX', async () => {
-    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL] });
-    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
-    expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
-    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
-    expect(maxSent[0].image).toBe(POLL);
-    expect(labeled(maxSent[0].text)).toBe(true);
-  });
+  const POLL_2 = 'https://image.pollinations.ai/prompt/kamchatka%20river?seed=8';
 
-  it('картинка модели вторым кадром — пометка в Telegram; в MAX ушёл настоящий снимок — без неё', async () => {
-    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL] });
+  it('картинка модели в альбом не идёт: альбом своих снимков без пометки, в MAX — свой снимок', async () => {
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL, REAL_2] });
     await vi.waitFor(() => expect(maxSent).toHaveLength(1));
     expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
-    expect(labeled(tgSent[0].text)).toBe(true);
+    expect(tgSent[0].frames).toEqual(['avacha.jpg', 'koryaksky.jpg']);
+    expect(fetchedPhotos.some((u) => imageUrlMadeByAi(u))).toBe(false);
+    expect(labeled(tgSent[0].text)).toBe(false);
     expect(maxSent[0].image).toBe(REAL);
     expect(labeled(maxSent[0].text)).toBe(false);
   });
 
-  it('кадр модели не скачался, альбом ушёл без него — в Telegram пометки нет', async () => {
-    fetchFailFrom = ['pollinations'];
+  it('после картинки модели остался один свой снимок — одно фото без пометки и в Telegram, и в MAX', async () => {
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL] });
+    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
+    expect(tgSent.map((s) => s.method)).toEqual(['sendPhoto']);
+    expect(tgSent[0].photo).toBe(REAL);
+    expect(labeled(tgSent[0].text)).toBe(false);
+    expect(maxSent[0].image).toBe(REAL);
+    expect(labeled(maxSent[0].text)).toBe(false);
+  });
+
+  it('свои снимки не скачались, альбом ушёл ссылками — без картинки модели и без пометки', async () => {
+    fetchFailFrom = ['avacha', 'koryaksky'];
     await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL, REAL_2] });
     await vi.waitFor(() => expect(maxSent).toHaveLength(1));
     expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
+    expect(tgSent[0].frames).toEqual([REAL, REAL_2]);
     expect(labeled(tgSent[0].text)).toBe(false);
   });
 
-  it('кадр модели не скачался, альбом ушёл ссылками целиком — пометка есть', async () => {
-    fetchFailFrom = ['pollinations', 'koryaksky'];
-    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL, REAL_2] });
+  it('одни картинки модели — одна картинка с пометкой и в Telegram, и в MAX', async () => {
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, POLL_2] });
     await vi.waitFor(() => expect(maxSent).toHaveLength(1));
-    expect(tgSent.map((s) => s.method)).toEqual(['sendMediaGroup']);
+    expect(tgSent.map((s) => s.method)).toEqual(['sendPhoto']);
+    expect(tgSent[0].photo).toBe(POLL);
     expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+    expect(maxSent[0].image).toBe(POLL);
+    expect(labeled(maxSent[0].text)).toBe(true);
   });
 
   it('альбом из одной картинки модели — одиночное фото с пометкой', async () => {
@@ -403,21 +480,17 @@ describe('пост во все каналы: пометка там, где уш�
     expect(labeled(maxSent[0].text)).toBe(true);
   });
 
-  it('альбом не ушёл: одиночное фото модели — с пометкой, откат на текст — без неё', async () => {
+  it('альбом не ушёл: первый свой снимок — без пометки; одна картинка модели не ушла — текст без пометки', async () => {
     tgRefuseMethods = ['sendMediaGroup'];
-    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL] });
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL, REAL_2] });
     expect(tgSent.map((s) => s.method)).toEqual(['sendPhoto']);
-    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
-
-    tgSent.length = 0;
-    tgRefusePhotoFrom = ['pollinations'];
-    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, REAL] });
-    expect(tgSent.map((s) => s.method)).toEqual(['sendMessage']);
+    expect(tgSent[0].photo).toBe(REAL);
     expect(labeled(tgSent[0].text)).toBe(false);
 
     tgSent.length = 0;
-    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [REAL, POLL] });
-    expect(tgSent.map((s) => s.method)).toEqual(['sendPhoto']);
+    tgRefusePhotoFrom = ['pollinations'];
+    await postToAllChannels({ channelId: '@kamchatka_real', postType: 'test', text: TEXT, photoUrls: [POLL, POLL_2] });
+    expect(tgSent.map((s) => s.method)).toEqual(['sendMessage']);
     expect(labeled(tgSent[0].text)).toBe(false);
   });
 
@@ -525,16 +598,14 @@ describe('ручной пост', () => {
     expect(labeled(maxSent[0].text)).toBe(false);
   });
 
-  it('кадр модели первым в альбоме — пометка в Telegram и в MAX', async () => {
-    const published = await publishManualChannelPost({
-      channel: 'travel', text: TEXT, toMax: true, photos: [POLL, '/images/places/koryaksky.jpg'],
-    });
-    expect(published.ok).toBe(true);
-    await vi.waitFor(() => expect(maxSent).toHaveLength(1));
-    expect(tgSent[0].method).toBe('sendMediaGroup');
-    expect(tgSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
-    expect(maxSent[0].image).toBe(POLL);
-    expect(maxSent[0].text.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+  it('картинка модели в photos — отказ словами, ничего не ушло ни в Telegram, ни в MAX', async () => {
+    for (const photos of [[POLL, '/images/places/koryaksky.jpg'], ['/images/places/avacha.jpg', POLL]]) {
+      const published = await publishManualChannelPost({ channel: 'travel', text: TEXT, toMax: true, photos });
+      expect(published).toEqual({ ok: false, error: ALBUM_AI_FRAME_REFUSAL });
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tgSent).toHaveLength(0);
+    expect(maxSent).toHaveLength(0);
   });
 
   it('повтор поста догоняет MAX: кадр модели первым в альбоме — с пометкой', async () => {
@@ -562,8 +633,7 @@ describe('ручной пост', () => {
     const albumRefused = await publishManualChannelPost({
       channel: 'travel', text, toMax: true, photos: ['/images/places/avacha.jpg', POLL],
     });
-    expect(albumRefused.ok).toBe(false);
-    expect(albumRefused.error).toContain('уберите картинку модели из photos');
+    expect(albumRefused).toEqual({ ok: false, error: ALBUM_AI_FRAME_REFUSAL });
     expect(tgSent).toHaveLength(0);
   });
 
@@ -582,6 +652,42 @@ describe('ручной пост', () => {
     const published = await publishManualChannelPost({ channel: 'travel', text, toMax: true });
     expect(published.ok).toBe(true);
     expect(tgSent[0].text).toBe(`${text}\n\n${AI_IMAGE_LABEL_HTML}`);
+  });
+});
+
+describe('пост о туре: только свои снимки (правило 1 модуля)', () => {
+  const tourRow = (photos: string[]) => ({
+    id: '42', slug: null, title: 'Восхождение на Авачинский', short_description: 'Подъём с приюта',
+    base_price: 9000, price_unit: 'person', duration_hours: 10, multi_day_count: null, max_participants: 8,
+    group_size_unlimited: false, difficulty: 'medium', activity_type: 'hiking', location: 'Авачинский перевал',
+    photos, operator_name: 'Тестовый оператор', season_start: null, season_end: null, duration_type: null,
+  });
+  const serveTour = (photos: string[]) => {
+    queryMock.mockImplementation(async (sql: unknown) => (
+      String(sql).includes('FROM operator_tours') ? { rows: [tourRow(photos)] as never[], rowCount: 1 } : { rows: [], rowCount: 0 }
+    ));
+  };
+
+  it('ссылка Pollinations в снимках тура в альбом не идёт, пометки нет: в MAX репостер получит одни свои кадры', async () => {
+    serveTour([REAL, POLL, REAL_2]);
+    const r = await postTourToChannel('42');
+    queryMock.mockReset();
+    queryMock.mockImplementation(async () => ({ rows: [], rowCount: 0 }));
+    expect(r).toMatchObject({ ok: true, photos: 2 });
+    expect(tgSent.map((x) => x.method)).toEqual(['sendMediaGroup']);
+    expect(tgSent[0].frames).toEqual(['avacha.jpg', 'koryaksky.jpg']);
+    expect(fetchedPhotos.some((u) => imageUrlMadeByAi(u))).toBe(false);
+    expect(labeled(tgSent[0].text)).toBe(false);
+  });
+
+  it('у тура одни картинки модели — поста нет, причина названа', async () => {
+    serveTour([POLL]);
+    const r = await postTourToChannel('42');
+    queryMock.mockReset();
+    queryMock.mockImplementation(async () => ({ rows: [], rowCount: 0 }));
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('только картинки модели');
+    expect(tgSent).toHaveLength(0);
   });
 });
 

@@ -17,7 +17,7 @@
  * подвал AI-канала (`withAiChannelFooter`).
  */
 import type { CoverImage } from '@/lib/notifications/cover-image';
-import { repairTelegramHtml } from '@/lib/notifications/telegram-html';
+import { markupStartAround, repairTelegramHtml } from '@/lib/notifications/telegram-html';
 
 export const AI_IMAGE_LABEL = 'Иллюстрация создана ИИ';
 export const AI_IMAGE_LABEL_HTML = `<i>${AI_IMAGE_LABEL}</i>`;
@@ -62,28 +62,43 @@ export function imageUrlMadeByAi(url: string | null | undefined): boolean {
   return AI_IMAGE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
 }
 
+/**
+ * Кадры альбома — только свои снимки; картинка модели в альбом не идёт.
+ *
+ * Альбом в Telegram — одно сообщение с одной подписью, а в канал MAX его
+ * переносит репостер по кадру: подпись едет только с первым кадром. Пометка
+ * в подписи альбома легла бы в MAX под настоящий снимок, а кадр модели ушёл бы
+ * без неё (ревью 10.12). Поэтому альбом — своих снимков и без пометки, а
+ * картинка модели уходит только одна, с пометкой в своей подписи.
+ *
+ * Пустой `frames` — своих снимков среди адресов нет; что тогда слать, решает
+ * вызывающий: пост о туре не уходит вовсе, общий путь шлёт одну картинку
+ * модели с пометкой.
+ */
+export function ownAlbumFrames(urls: readonly string[]): { frames: string[]; dropped: number } {
+  const frames = urls.filter((u) => !imageUrlMadeByAi(u));
+  return { frames, dropped: urls.length - frames.length };
+}
+
 const NO_LIMIT = Number.MAX_SAFE_INTEGER;
 
 type Fit = (text: string, limit: number) => string;
 
 /**
- * Срез сырого тела не дальше `end`: не внутри тега, не внутри `&…;`, по
- * границе слова, если она близко (как у `repairTelegramHtml`). Граница слова
- * сама может лечь внутрь тега (пробел в `<a href=…>`) — тогда срез уходит и
- * от неё к началу тега: обломок `<a` починка показала бы читателю текстом.
+ * Срез сырого тела не дальше `end`: не внутри тега, не внутри `&…;`, не
+ * между половинами суррогатной пары, по границе слова, если она близко (как у
+ * `repairTelegramHtml`). Граница слова сама может лечь внутрь тега (пробел в
+ * `<a href=…>`) — тогда срез уходит и от неё к началу тега: обломок `<a`
+ * починка показала бы читателю текстом.
  */
 function cutBefore(text: string, end: number): string {
-  const outOfMarkup = (at: number): number => {
-    let c = at;
-    const lt = text.lastIndexOf('<', c - 1);
-    if (lt > text.lastIndexOf('>', c - 1)) c = lt;
-    const amp = text.lastIndexOf('&', c - 1);
-    if (amp > text.lastIndexOf(';', c - 1) && c - amp <= 10) c = amp;
-    return c;
-  };
-  let cut = outOfMarkup(end);
+  let cut = markupStartAround(text, end);
   const boundary = Math.max(text.lastIndexOf(' ', cut), text.lastIndexOf('\n', cut));
-  if (boundary > cut - 200 && boundary > 0) cut = outOfMarkup(boundary);
+  if (boundary > cut - 200 && boundary > 0) cut = markupStartAround(text, boundary);
+  // Эмодзи и прочие знаки вне BMP — пара кодовых единиц: половина пары
+  // перед «…» дошла бы до читателя знаком «�».
+  const before = text.charCodeAt(cut - 1);
+  if (cut > 0 && before >= 0xd800 && before <= 0xdbff) cut -= 1;
   return text.slice(0, cut).trimEnd();
 }
 
@@ -100,7 +115,10 @@ function cutBefore(text: string, end: number): string {
 function longestFit(text: string, room: number, fit: Fit): string {
   let best = fit(text, room);
   let end = Math.min(text.length - 1, room);
-  for (let i = 0; i < 32 && end > best.length; i++) {
+  // `end` — позиция в сыром тексте, `best` — длина починенного: единицы
+  // разные (`&` вырастает в `&amp;`), и сравнивать их нельзя. Кандидат
+  // сравнивается с лучшим той же мерой, ниже.
+  for (let i = 0; i < 32 && end > 0; i++) {
     const candidate = fit(`${cutBefore(text, end)}…`, NO_LIMIT);
     if (candidate.length <= room) {
       if (candidate.length > best.length) best = candidate;
@@ -113,14 +131,27 @@ function longestFit(text: string, room: number, fit: Fit): string {
 }
 
 /**
+ * Тело и хвост одной строкой, как её отправит Telegram: тело починено
+ * (`repairTelegramHtml` экранирует `&` и `<`, закрывает теги), склеено с
+ * хвостом и починено ещё раз. Второй проход не лишний: починка не
+ * идемпотентна — выброшенный закрывающий тег без пары оставляет лишний
+ * перевод строки, и его сжимает только следующий проход (ревью 10.12).
+ */
+function wholeWithTail(body: string, tail: string, fit: Fit): string {
+  return fit(`${fit(body.trimEnd(), NO_LIMIT)}${SEP}${tail}`, NO_LIMIT);
+}
+
+/**
  * Тело и хвост под потолок `limit` так, чтобы хвост пережил отправку.
  *
  * Отправка сама чинит разметку (`repairTelegramHtml`): экранирует `&` и `<`
- * и закрывает незакрытые теги — тело от этого растёт. Поэтому длина тела
- * мерится после той же починки, а тело берётся уже починенным: незакрытый
- * `<b>` закрывается до хвоста, и хвост не становится жирным. Не влезает —
- * ужимается тело, но не больше, чем нужно (`longestFit`); итог проверяется
- * той же починкой, что сделает отправка.
+ * и закрывает незакрытые теги — тело от этого растёт. Поэтому длина
+ * мерится после той же починки (`wholeWithTail`), а тело берётся уже
+ * починенным: незакрытый `<b>` закрывается до хвоста, и хвост не становится
+ * жирным. Помещается целиком — тело не режется вовсе; это та же мера, по
+ * которой `aiImageLabelOverflow` говорит «0». Не помещается — ужимается
+ * тело, но не больше, чем нужно (`longestFit`); итог проверяется той же
+ * починкой, что сделает отправка.
  */
 export function fitBodyWithTail(
   body: string,
@@ -128,13 +159,13 @@ export function fitBodyWithTail(
   limit: number,
   fit: Fit = repairTelegramHtml,
 ): string {
+  const whole = wholeWithTail(body, tail, fit);
+  if (whole.length <= limit) return whole;
   const trimmed = body.trimEnd();
   let room = limit - SEP.length - tail.length;
   let full = `${fit(trimmed, Math.max(room, 0))}${SEP}${tail}`;
   for (let i = 0; i < 8 && room > 0; i++) {
-    const asSent = fit(trimmed, NO_LIMIT);
-    const fitted = asSent.length > room ? longestFit(trimmed, room, fit) : asSent;
-    full = `${fitted}${SEP}${tail}`;
+    full = `${longestFit(trimmed, room, fit)}${SEP}${tail}`;
     if (fit(full, NO_LIMIT).length <= limit) return full;
     // Закрывающие теги после обрезки не уложились — тело короче.
     room -= 64;
@@ -144,13 +175,12 @@ export function fitBodyWithTail(
 
 /**
  * Сколько знаков подписи не помещается в `limit` вместе с пометкой; 0 —
- * помещается целиком, тело не режется. Ручной пост владельца по этому числу
- * отказывает словами, а не обрезает его текст молча (ревью 10.12).
+ * помещается целиком, тело не режется (`fitBodyWithTail` меряет так же).
+ * Ручной пост владельца по этому числу отказывает словами, а не обрезает его
+ * текст молча (ревью 10.12).
  */
 export function aiImageLabelOverflow(caption: string, limit: number): number {
-  const asSent = repairTelegramHtml(caption.trimEnd(), NO_LIMIT);
-  const full = repairTelegramHtml(`${asSent}${SEP}${AI_IMAGE_LABEL_HTML}`, NO_LIMIT);
-  return Math.max(0, full.length - limit);
+  return Math.max(0, wholeWithTail(caption, AI_IMAGE_LABEL_HTML, repairTelegramHtml).length - limit);
 }
 
 /** Подпись Telegram с пометкой в конце; тело ужимается под `limit`. */
