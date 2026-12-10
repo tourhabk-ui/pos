@@ -180,6 +180,24 @@ describe('в облако уходит только запрос текста с
     ['сброс пароля по-русски', 'https://example.org/%D1%81%D0%B1%D1%80%D0%BE%D1%81/abc'],
     ['оплата транслитом', 'https://example.org/oplata/123'],
     ['бронь по-английски', 'https://example.org/reservation/123'],
+    // Bugbot #4265: закодированный запрос и слово, отделённое пробелом.
+    ['закодированный ? с токеном', 'https://example.org/news%3Ftoken=abc'],
+    ['закодированный ? с телефоном', 'https://example.org/page%3F79990000000'],
+    ['закодированный #', 'https://example.org/page%23access'],
+    ['закодированные = и &', 'https://example.org/p/a%3D1%26b%3D2'],
+    ['дважды закодированный ?', 'https://example.org/news%253Ftoken%253Dabc'],
+    ['дважды закодированная админка', 'https://example.org/%2561dmin/'],
+    ['админка с пробелом в конце отрезка', 'https://example.org/admin%20/users'],
+    ['админка с пробелом, поданным как есть', 'https://example.org/admin /users'],
+    ['мой кабинет через пробел', 'https://example.org/my%20account'],
+    ['админка через запятую', 'https://example.org/news,admin'],
+    ['кабинет в скобках', 'https://example.org/(cabinet)'],
+    ['личный кабинет кириллицей через пробел', 'https://example.org/личный%20кабинет'],
+    // Четвёртый круг поиска обходов: ключ base64 с закодированной косой чертой
+    // внутри — одним отрезком, а не двумя короткими кусками.
+    ['ключ с закодированной косой чертой', 'https://example.org/s/QrBV8ysf%2F3MNVBTSGB675Q'],
+    ['ключ base64 с закодированной косой чертой', 'https://example.org/share/Zm9vYmFy%2FQmF6UXV4MTIz'],
+    ['ключ с закодированной обратной косой чертой', 'https://example.org/s/QrBV8ysf%5C3MNVBTSGB675Q'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
     cloud = () => okPage(LONG_TEXT);
     expect(urlRefusal(url)).not.toBeNull();
@@ -212,6 +230,13 @@ describe('в облако уходит только запрос текста с
     'https://github.com/vercel/next.js/commit/3f9a8c2b1d4e5f60718293a4b5c6d7e8f9012345',
     'https://example.org/blog/KamchatkaPeninsulaVolcanoes',
     'https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct',
+    // Пробел и запятая делят слова, но слово без личного смысла адрес не запирает.
+    'https://example.org/news/kamchatka%20volcano%20report',
+    'https://example.org/guide/volcanoes,geysers',
+    'https://ru.wikipedia.org/wiki/%D0%9A%D0%BB%D1%8E%D1%87%D0%B5%D0%B2%D1%81%D0%BA%D0%B0%D1%8F_%D1%81%D0%BE%D0%BF%D0%BA%D0%B0',
+    // Закодированная косая черта без ключа адрес не запирает.
+    'https://en.wikipedia.org/wiki/AC%2FDC',
+    'https://example.org/news/2026%2F12%2F10%2Fkamchatka-volcano',
   ])('%s — отправляется', (url) => {
     expect(urlRefusal(url)).toBeNull();
   });
