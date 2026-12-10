@@ -90,9 +90,16 @@ export async function watchedPages(limit = PAGES_PER_RUN): Promise<WatchedRow[]>
     `SELECT url, MAX(checked_at)::text AS at FROM partner_page_snapshots GROUP BY url`,
   );
   const lastAt = new Map(last.rows.map((r) => [r.url, r.at]));
+  // Партнёры со страницами туров под наблюдением — по всему списку, до среза
+  // по `limit`: главная остаётся главной такого партнёра, даже если страницы
+  // его туров читаются в другой прогон.
+  const withTourPages = new Set(rows.filter((r) => (r.tours ?? []).length > 0).map((r) => r.partner_id));
   // Ни разу не читанные — первыми, затем дольше всех не читанные.
   return rows
-    .map((r) => ({ partnerId: r.partner_id, partnerName: r.partner_name, url: r.url, tours: r.tours ?? [], managedByUs: r.managed }))
+    .map((r) => ({
+      partnerId: r.partner_id, partnerName: r.partner_name, url: r.url, tours: r.tours ?? [], managedByUs: r.managed,
+      datesOnTourPages: (r.tours ?? []).length === 0 && withTourPages.has(r.partner_id),
+    }))
     .sort((a, b) => (lastAt.get(a.url) ?? '').localeCompare(lastAt.get(b.url) ?? ''))
     .slice(0, limit);
 }
@@ -211,19 +218,20 @@ export async function runSiteWatch(opts: { sleep?: (ms: number) => Promise<void>
     const hash = read.text !== null ? textHash(read.text) : null;
     let event = watchEvent({ outcome: read.outcome, hash }, h.prev, h.prev2, h.okHash);
     let diff: TextDiff | undefined;
+    const diffOpts = { datesOnTourPages: page.datesOnTourPages === true };
     if (event.kind === 'changed' && read.text !== null) {
       if (h.okLegacy && legacyReadWasCut(read.bodyChars ?? 0, read.text.length)) {
         // Прошлый снимок снят старым чтением, а оно такую страницу обрезало:
         // в нём не вся страница, и её хвост сейчас выглядел бы «появившимся».
         // Сравнивается только то, что старое чтение видело; там перемен нет —
         // первое полное чтение становится новой точкой отсчёта.
-        const d = cutSnapshotDiff(h.okText ?? '', read.text, today);
+        const d = cutSnapshotDiff(h.okText ?? '', read.text, today, diffOpts);
         if (d) diff = d; else event = { kind: 'baseline' };
       } else {
         // Хэш другой, а строки те же (капча, перестановка, повтор) — «без
         // перемен». Новый текст всё равно сохраняется ниже: он становится
         // точкой сравнения, и завтра тот же шум не всплывёт снова.
-        const d = meaningfulDiff(h.okText ?? '', read.text, today);
+        const d = meaningfulDiff(h.okText ?? '', read.text, today, diffOpts);
         if (d) diff = d; else event = { kind: 'same' };
       }
     }
