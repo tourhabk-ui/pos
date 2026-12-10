@@ -52,9 +52,14 @@ export type FirecrawlResult =
   | { ok: true; page: FirecrawlPage }
   | { ok: false; reason: FirecrawlRefusal; detail: string };
 
+/**
+ * Ключ без пробелов и переводов строки по краям: так его и шлёт `fetch`
+ * (заголовок обрезается), и так его ищет вырезание в `refuse`. Ключ,
+ * вставленный в панель с переводом строки, иначе утёк бы в текст ошибки.
+ */
 function key(): string | null {
-  const v = process.env.FIRECRAWL_API_KEY;
-  return v && v.trim() ? v : null;
+  const v = process.env.FIRECRAWL_API_KEY?.trim();
+  return v ? v : null;
 }
 
 export function firecrawlAvailable(): boolean {
@@ -64,8 +69,10 @@ export function firecrawlAvailable(): boolean {
 /**
  * Хосты Ведара: страницы кабинетов, заявок и админки — с данными людей, а
  * публичные страницы своего сайта читать через чужое облако незачем.
+ * tourhab.ru — прежний домен: он перенаправляет на vedarai.ru тот же путь
+ * (`next.config.js`), и личная страница по нему открылась бы так же.
  */
-const OWN_HOST_RE = /(^|\.)vedarai\.ru$/i;
+const OWN_HOST_RE = /(^|\.)(vedarai|tourhab)\.ru$/i;
 
 /**
  * Отрезки пути, за которыми у сайтов обычно личное: кабинет, вход, заявка,
@@ -83,7 +90,8 @@ const PRIVATE_SEGMENTS = new Set([
  *
  * Не уходит адрес не http(s), с логином или паролем внутри, с параметрами
  * запроса (`?…` — там живут токены, ключи заявок и телефоны), адрес сайта
- * Ведара и адрес, путь которого похож на кабинет, вход или заявку. Якорь
+ * Ведара (и прежнего домена tourhab.ru), адрес с битой %-последовательностью
+ * в пути и адрес, путь которого похож на кабинет, вход или заявку. Якорь
  * (`#…`) в облако не идёт — его отрезает `cleanUrl`.
  */
 export function urlRefusal(raw: string): string | null {
@@ -99,18 +107,23 @@ export function urlRefusal(raw: string): string | null {
   if (u.search !== '' || beforeHash.includes('?')) return 'параметры запроса в адресе';
   // Точка в конце имени (`vedarai.ru.`) — тот же хост для DNS.
   if (OWN_HOST_RE.test(u.hostname.replace(/\.+$/, ''))) return 'адрес сайта Ведара';
-  let path = u.pathname;
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // Битая %-последовательность: судим путь как есть.
+  // Каждый отрезок раскодируется отдельно: `%61dmin` — это `/admin`, а
+  // `%2F` внутри отрезка — ещё один разделитель. Отрезок, который не
+  // раскодировать (битая %-последовательность), — отказ: судить его нечем,
+  // а сайт за ним может раскодировать его по-своему.
+  const decoded: string[] = [];
+  for (const part of u.pathname.split('/').filter(Boolean)) {
+    let seg: string;
+    try {
+      seg = decodeURIComponent(part);
+    } catch {
+      return 'битая %-последовательность в пути';
+    }
+    decoded.push(...seg.split(/[/\\]/).filter(Boolean));
   }
   // Отрезок сравнивается без параметров после `;` и без расширения файла:
   // `/login.php`, `/account;jsessionid=…` — те же личные страницы.
-  const segments = path
-    .split(/[/\\]/)
-    .filter(Boolean)
-    .map((s) => s.split(';')[0].replace(/\.[a-z0-9]{1,5}$/i, '').toLowerCase());
+  const segments = decoded.map((s) => s.split(';')[0].replace(/\.[a-z0-9]{1,5}$/i, '').toLowerCase());
   const hit = segments.find((s) => PRIVATE_SEGMENTS.has(s));
   if (hit) return `путь похож на личную страницу («/${hit}»)`;
   return null;

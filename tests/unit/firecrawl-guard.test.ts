@@ -140,6 +140,10 @@ describe('в облако уходит только запрос текста с
     ['вход с расширением', 'https://example.org/login.php'],
     ['кабинет с параметром сессии', 'https://example.org/account;jsessionid=abc'],
     ['закодированный слэш', 'https://example.org/x%2Fadmin'],
+    ['закодированная админка рядом с битой последовательностью', 'https://example.org/%61dmin/%ZZ'],
+    ['битая последовательность в конце', 'https://example.org/%6Cogin/x%'],
+    ['прежний домен Ведара', 'https://tourhab.ru/trip-group/abc123'],
+    ['www прежнего домена', 'https://www.tourhab.ru/api/x'],
   ])('%s — облако не зовётся, исход refused_url', async (_name, url) => {
     cloud = () => okPage(LONG_TEXT);
     expect(urlRefusal(url)).not.toBeNull();
@@ -238,6 +242,23 @@ describe('ключ не попадает ни в лог, ни в исход', ()
     expect(logs.length).toBeGreaterThanOrEqual(3);
     for (const line of [...logs, ...seen]) expect(line).not.toContain(KEY);
     expect(logs.join('\n')).toContain('[ключ]');
+  });
+
+  it('ключ с переводом строки по краям вырезается так же — и из ошибки заголовка', async () => {
+    process.env.FIRECRAWL_API_KEY = `  ${KEY}\n`;
+    cloud = () => json({ success: false, error: `bad key ${KEY}` }, 401);
+    const a = await firecrawlScrape('https://example.org/a');
+    expect(new Headers(calls[0]?.init?.headers).get('authorization')).toBe(`Bearer ${KEY}`);
+    // Перевод строки ВНУТРИ ключа: настоящий fetch бросает ошибку заголовка
+    // и цитирует в ней ключ. Подменённый fetch бросает ту же фразу.
+    process.env.FIRECRAWL_API_KEY = `${KEY}\n${KEY}\n`;
+    cloud = () => { throw new TypeError(`Headers.append: "Bearer ${KEY}\n${KEY}" is an invalid header value.`); };
+    const b = await firecrawlScrape('https://example.org/b');
+    for (const r of [a, b]) {
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.detail).not.toContain(KEY);
+    }
+    for (const line of logs) expect(line).not.toContain(KEY);
   });
 
   it('полный адрес страницы в лог не идёт — только хост', async () => {
