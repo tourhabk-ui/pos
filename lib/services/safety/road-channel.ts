@@ -27,7 +27,7 @@
  * снимок только называется: что из названного ещё не проверено, решает
  * lib/safety/road-basis.ts, а приносит фото раннер второй ходкой.
  */
-import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
+import { detectRoadRestriction, mchs_zones, saveEvent, withoutOpenCloseTerms, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 
@@ -152,7 +152,10 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   const text = post.text;
   if (text.length < 20) return null;
   if (INCIDENT_RE.test(text) || CITY_STREET_RE.test(text) || REOPEN_RE.test(text)) return null;
-  const road = detectRoadRestriction(text.toLowerCase()) ?? (CHANNEL_ROAD_RE.test(text) ? { severity: 2 as const } : null);
+  // «Сроки открытия и закрытия» — не закрытие ни для общего правила, ни для
+  // оборотов канала (`withoutOpenCloseTerms`, пост об открытии маршрута 10.12).
+  const road = detectRoadRestriction(text.toLowerCase())
+    ?? (CHANNEL_ROAD_RE.test(withoutOpenCloseTerms(text)) ? { severity: 2 as const } : null);
   if (!road) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;

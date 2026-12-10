@@ -102,6 +102,29 @@ describe('канал «Право на Руль»: посты по блоку, �
     expect(closed.description).not.toMatch(/@pravonarul/);
   });
 
+  it('пост об открытии маршрута парка (10.12) — не в ленту; тот же пост с закрытием сегодня — в ленту', () => {
+    // Текст поста 19174 дословно, как его отдаёт t.me/s/pravonarul.
+    const opening = 'Природный парк «Вулканы Камчатки» открыл маршрут «На Авачинский перевал и экструзию Верблюд: '
+      + 'зимний на колёсной технике». Проезд доступен на автомобильном транспорте, оборудованном шинами низкого давления.<br/>\n<br/>\n'
+      + '«Маршрут открывается ежегодно, однако, сроки открытия и закрытия могут быть скорректированы в зависимости от '
+      + 'погодных условий и обстоятельств, угрожающих безопасности туристов», — сказали в парке.<br/>\n<br/>\n'
+      + 'Авачинский перевал — зона свободного посещения, он не требует получения разрешения.<br/>\n<br/>\n'
+      + '<a href="https://t.me/pravonarul" target="_blank">@pravonarul</a>';
+    const page = [
+      post(19174, { text: opening, photo: PHOTO, datetime: '2026-12-10T04:19:10+00:00' }),
+      post(19175, { text: opening.replace('<br/>\n<br/>\n<a', ' Дорогу к перевалу закрыли для проезда до 10 утра.<br/>\n<br/>\n<a'), datetime: '2026-12-10T05:00:00+00:00' }),
+    ].join('\n');
+    const [open, closed] = channel.parseChannelPosts(page);
+    expect(open.text).toMatch(/сроки открытия и закрытия могут быть скорректированы/);
+    expect(channel.classifyRoadChannelPost(open)).toBeNull();
+    expect(channel.classifyRoadChannelPost(closed)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    // Оборот канала «закрытие … перевала» внутри «сроков» — тоже сроки, а не закрытие.
+    const [terms] = channel.parseChannelPosts(post(19177, {
+      text: 'Маршрут на перевал открыли. Сроки открытия и закрытия перевала зависят от погоды', datetime: '2026-12-10T06:00:00+00:00',
+    }));
+    expect(channel.classifyRoadChannelPost(terms)).toBeNull();
+  });
+
   it('срок — названный постом, по Камчатке, вверх: «до 10 утра» в 18:05 — до 10:00 следующего дня', () => {
     const closed = channel.classifyRoadChannelPost(posts[0])!;
     const until = new Date(new Date(CLOSED_AT).getTime() + closed.expires_hours * 3_600_000);
