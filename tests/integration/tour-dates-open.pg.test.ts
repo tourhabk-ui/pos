@@ -1314,7 +1314,7 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect((await marks()).find((r) => r.date === '2027-08-13')).toEqual({ date: '2027-08-13', slots: 5, origin: null });
   });
 
-  it('пункт 0.8, туры помощника кабинета и my_tours: брони не множатся на даты, отменённые, снятые и прошедшие даты не в счёт, свободные — за вычетом броней и не больше группы, у общего числа даты Ведара — пометка и одно объяснение, лишние туры названы числом', async () => {
+  it('пункт 0.8, туры помощника кабинета и my_tours: брони не множатся на даты и считаются только ждущие тура, отменённые, снятые и прошедшие даты не в счёт, свободные — за вычетом броней и не больше группы, у общего числа даты Ведара — пометка и одно объяснение, тур «в любой день сезона» — окном сезона, лишние туры названы числом', async () => {
     const { OperatorAgency } = await import('@/lib/agents/agencies/operator-agency');
     const { getOperatorTools, MY_TOURS_SEATS_RULE } = await import('@/lib/agents/sdk/operator-tools');
     const { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_NOTE } = await import('@/lib/tours/seats-origin');
@@ -1330,6 +1330,7 @@ withPg('общая запись дат тура на настоящем PostgreS
       `SELECT ((NOW() AT TIME ZONE 'Asia/Kamchatka')::date + $1::int)::text AS d`, [offset],
     )).rows[0]!.d;
     const ddmm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+    const ddmmyyyy = (d: string) => `${ddmm(d)}.${d.slice(0, 4)}`;
     const [past, cancelled, removed, dv, dFull, dFree, dOne] = [
       await day(-2), await day(3), await day(4), await day(5), await day(6), await day(7), await day(8),
     ];
@@ -1352,7 +1353,12 @@ withPg('общая запись дат тура на настоящем PostgreS
     await book(tA, dv, null, 3, 'cancelled');
     await book(tA, dFull, null, 4, 'confirmed');
     await book(tA, past, null, 1, 'completed');
-    // Действующих броней три: прежний запрос умножал их на шесть строк дат.
+    await book(tA, past, null, 2, 'confirmed');
+    await book(tA, dFree, null, 1, 'no_show');
+    // Тура ждут две брони (новая и подтверждённая): прошедшие (и завершённая,
+    // и неотмеченная подтверждённая), отменённая и «не пришёл» не в счёт. Прежний запрос считал все неотменённые и умножал
+    // их на шесть строк дат. На dFree «не пришёл» место держит (общее правило
+    // занятости), поэтому там свободно 4, а не 5.
     // «Б»: дат нет. «В»: одна дата оператора, 3 места.
     await addTour(opE, 'Сводка Б');
     const tV = await addTour(opE, 'Сводка В');
@@ -1360,7 +1366,20 @@ withPg('общая запись дат тура на настоящем PostgreS
       `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled) VALUES ($1, $2::date, 3, FALSE)`,
       [tV, dOne],
     );
-    // Ещё девять туров: всего двенадцать, сводка показывает десять по алфавиту.
+    // «Г» — в любой день сезона, сезон идёт: календаря нет, строки — исключения
+    // (закрытый день и день с ограничением мест). «Д» — в любой день сезона, но
+    // сезон кончился вчера.
+    const [seasonFrom, today, closedAnyDay, limitedAnyDay, seasonTo, longAgo, yesterday] = [
+      await day(-10), await day(0), await day(10), await day(12), await day(60), await day(-100), await day(-1),
+    ];
+    const tG = await addTour(opE, 'Сводка Г', { schedule_kind: 'any_day', season_start: seasonFrom, season_end: seasonTo });
+    await pool.query(
+      `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled)
+       VALUES ($1, $2::date, 8, TRUE), ($1, $3::date, 3, FALSE)`,
+      [tG, closedAnyDay, limitedAnyDay],
+    );
+    await addTour(opE, 'Сводка Д', { schedule_kind: 'any_day', season_start: longAgo, season_end: yesterday });
+    // Ещё девять туров: всего четырнадцать, сводка показывает десять по алфавиту.
     for (let i = 1; i <= 9; i += 1) await addTour(opE, `Сводка Я0${i}`);
 
     const ctx = {
@@ -1378,14 +1397,20 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect(lines.find((l) => l.startsWith('Сводка В —'))).toMatch(
       new RegExp(`\\| ближайшая дата ${ddmm(dOne).replace('.', '\\.')} \\(свободно 3\\); других открытых дат нет$`),
     );
+    const seatsOf = (title: string) => lines.find((l) => l.startsWith(`${title} —`))?.split(' | ')[1];
+    expect(seatsOf('Сводка Г')).toBe(
+      `в любой день сезона, выезд с ${ddmmyyyy(today)} по ${ddmmyyyy(seasonTo)}; закрыто дней впереди: 1; `
+      + `дней с записанным числом мест: 1, ближайший ${ddmm(limitedAnyDay)} (свободно 3)`,
+    );
+    expect(seatsOf('Сводка Д')).toBe('в любой день сезона, но сезон кончился — туристы этого не видят; новый сезон ставится в карточке тура');
     expect(lines.filter((l) => l.startsWith('Сводка '))).toHaveLength(10);
-    expect(lines.some((l) => l.startsWith('Сводка Я08') || l.startsWith('Сводка Я09'))).toBe(false);
-    expect(res.response).toContain('Показаны 10 из 12 туров по алфавиту — остальные в разделе «Туры».');
+    expect(lines.some((l) => /^Сводка Я0[6-9]/.test(l))).toBe(false);
+    expect(res.response).toContain('Показаны 10 из 14 туров по алфавиту — остальные в разделе «Туры».');
     expect(res.response.split(VEDAR_SEATS_OPERATOR_CHAT_NOTE).length - 1).toBe(1);
     expect(res.response).not.toContain(VEDAR_SEATS_OPERATOR_NOTE);
     const tourA = (res.data as { tours: Array<Record<string, unknown>> }).tours.find((t) => t.title === 'Сводка А');
     expect(tourA).toMatchObject({
-      bookings: 3, openDates: 3, freeDates: 2, vedarDates: 1,
+      upcomingBookings: 2, scheduleKind: null, anyDayWindow: null, openDates: 3, freeDates: 2, vedarDates: 1, closedDates: 1,
       next: { date: dv, free: 4, slots: 9, vedar: true },
     });
 
@@ -1394,20 +1419,26 @@ withPg('общая запись дат тура на настоящем PostgreS
     const out = JSON.parse(await tool.execute({ status: 'all' })) as {
       tours: Array<Record<string, unknown>>; count: number; seats_rule: string; vedar_seats_note?: string;
     };
-    expect(out.count).toBe(12);
+    expect(out.count).toBe(14);
     expect(out.seats_rule).toBe(MY_TOURS_SEATS_RULE);
     expect(out.vedar_seats_note).toBe(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
     expect(out.tours.find((t) => t.title === 'Сводка А')).toMatchObject({
-      bookings_count: 3, open_dates_ahead: 3, dates_with_free_seats: 2, dates_total_seats_by_vedar: 1,
+      upcoming_bookings: 2, schedule_kind: null, open_dates_ahead: 3, dates_with_free_seats: 2, dates_total_seats_by_vedar: 1, closed_dates_ahead: 1,
       next_date: dv, next_date_free_seats: 4, next_date_total_seats: 9, next_date_total_seats_by_vedar: true,
     });
     expect(out.tours.find((t) => t.title === 'Сводка Б')).toMatchObject({
-      bookings_count: 0, open_dates_ahead: 0, next_date: null, next_date_free_seats: null, next_date_total_seats_by_vedar: null,
+      upcoming_bookings: 0, open_dates_ahead: 0, next_date: null, next_date_free_seats: null, next_date_total_seats_by_vedar: null,
     });
     expect(out.tours.find((t) => t.title === 'Сводка В')).toMatchObject({
       open_dates_ahead: 1, dates_with_free_seats: 1, next_date: dOne, next_date_free_seats: 3,
       next_date_total_seats: 3, next_date_total_seats_by_vedar: false,
     });
+    expect(out.tours.find((t) => t.title === 'Сводка А')).not.toHaveProperty('any_day_window');
+    expect(out.tours.find((t) => t.title === 'Сводка Г')).toMatchObject({
+      schedule_kind: 'any_day', any_day_window: { from: today, to: seasonTo }, closed_dates_ahead: 1,
+      open_dates_ahead: 1, next_date: limitedAnyDay, next_date_free_seats: 3,
+    });
+    expect(out.tours.find((t) => t.title === 'Сводка Д')).toMatchObject({ schedule_kind: 'any_day', any_day_not_open: 'season_over' });
 
     // Оператор переписал число на дате Ведара — метка снята, объяснения нет.
     await pool.query(`UPDATE tour_availability SET available_slots = 6 WHERE operator_tour_id = $1 AND date = $2::date`, [tA, dv]);

@@ -31,7 +31,7 @@ import { longDay, windowLabel } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { peopleWord, seatsWord } from '@/lib/operators/chat-dates/texts';
 import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
-import { TOUR_SEATS_COLUMNS_SQL, parseTourSeats, tourSeatsJoinsSql, tourSeatsLine, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
+import { parseTourSeats, tourSeatsColumnsSql, tourSeatsJoinsSql, tourSeatsLine, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
 
 export interface KbFreshnessStats {
   rdc_total:        number;
@@ -158,11 +158,12 @@ export class OperatorAgency {
     const { partnerId } = cab;
 
     // Места — общим читателем (lib/operators/tour-seats-summary): брони и даты
-    // в своих подзапросах, свободные места по общему правилу, пометка Ведара.
+    // в своих подзапросах, свободные места по общему правилу, пометка Ведара,
+    // тур «в любой день сезона» — окном сезона, а не «открытых дат нет».
     let rows: TourSummaryRow[];
     try {
       ({ rows } = await pool.query<TourSummaryRow>(`
-        SELECT t.id, t.title, t.base_price, COUNT(*) OVER ()::int AS tours_total, ${TOUR_SEATS_COLUMNS_SQL}
+        SELECT t.id, t.title, t.base_price, COUNT(*) OVER ()::int AS tours_total, ${tourSeatsColumnsSql('t')}
           FROM operator_tours t ${tourSeatsJoinsSql('t')}
          WHERE t.operator_id = $1 AND t.deleted_at IS NULL
          ORDER BY t.title

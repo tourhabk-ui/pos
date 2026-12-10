@@ -15,35 +15,56 @@
  *  - число, которое на дате поставил Ведар по вместимости тура (метка 1543,
  *    `slots_origin = 'platform_capacity'`), шло без пометки.
  *
- * Теперь на тур: число действующих броней — отдельным подзапросом; открытые
- * даты впереди (по Камчатке, не отменённые, не снятые) — каждая один раз, со
+ * Теперь на тур: брони, которые ждут тура (`ACTIVE_BOOKING_STATUSES`, конец
+ * поездки не раньше сегодняшнего дня), — отдельным подзапросом; открытые даты
+ * впереди (по Камчатке, не отменённые, не снятые) — каждая один раз, со
  * свободными местами по общему правилу (`freeSlotsSql` поверх
  * `occupiedOnDaySql`, lib/bookings/occupancy). Свободные места по датам не
  * складываются: у многодневного тура одно место занято на всех днях выезда, и
  * сумма по дням была бы выдумкой. Названы ближайшая открытая дата с её местами,
  * число открытых дат и число дат со свободными местами.
+ *
+ * Тур «в любой день сезона» (`schedule_kind = 'any_day'`, lib/tours/schedule-kind)
+ * календаря не ведёт: его строки — исключения (закрыть день, ограничить места).
+ * Ему строка говорит окно выезда по сезону тем же правилом, что у витрин
+ * (`requestWindow`), число закрытых дней и строки с записанным числом мест;
+ * «открытых дат нет» такому туру не говорится. Сезон не записан, кончился или
+ * короче тура — так и сказано: туристы «любой день» тогда не видят.
  */
 
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
+import { ACTIVE_BOOKING_STATUSES } from '@/lib/bookings/integrity-census';
+import { kamchatkaToday } from '@/lib/seat-requests/core';
+import { requestWindow, type RequestWindow } from '@/lib/tours/request-window';
+import { scheduleKindOf, type ScheduleKind } from '@/lib/tours/schedule-kind';
 import { SLOTS_ORIGIN_PLATFORM, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 /** Сегодня по Камчатке: `CURRENT_DATE` берёт пояс сессии базы. */
 const KAMCHATKA_TODAY_SQL = `(NOW() AT TIME ZONE 'Asia/Kamchatka')::date`;
 
+const ALIAS = /^[a-z_][a-z0-9_]*$/;
+
+function checkAlias(tour: string): void {
+  if (!ALIAS.test(tour)) throw new Error(`tour-seats-summary: недопустимый алиас «${tour}»`);
+}
+
 /**
  * Подзапросы мест к туру под алиасом `tour`. Ставится после `FROM operator_tours <tour>`;
- * колонки — `TOUR_SEATS_COLUMNS_SQL`. Брони и даты считаются каждая в своём
+ * колонки — `tourSeatsColumnsSql(tour)`. Брони и даты считаются каждая в своём
  * подзапросе, поэтому строк тура остаётся одна и GROUP BY не нужен.
  */
 export function tourSeatsJoinsSql(tour: string): string {
+  checkAlias(tour);
   const free = freeSlotsSql('ts_a', tour, 'ts_o.taken');
+  const active = ACTIVE_BOOKING_STATUSES.map((s) => `'${s}'`).join(', ');
   return `
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::int AS n
       FROM operator_bookings ts_b
      WHERE ts_b.operator_tour_id = ${tour}.id
-       AND ts_b.booking_status NOT IN ('cancelled', 'rejected')
+       AND ts_b.booking_status IN (${active})
        AND ts_b.deleted_at IS NULL
+       AND COALESCE(ts_b.end_date, ts_b.booking_date) >= ${KAMCHATKA_TODAY_SQL}
   ) ts_bk ON TRUE
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::int AS open_dates,
@@ -52,7 +73,13 @@ export function tourSeatsJoinsSql(tour: string): string {
            (array_agg(ts_d.date ORDER BY ts_d.date))[1]::text AS next_date,
            (array_agg(ts_d.free ORDER BY ts_d.date))[1] AS next_free,
            (array_agg(ts_d.slots ORDER BY ts_d.date))[1] AS next_slots,
-           (array_agg(ts_d.vedar ORDER BY ts_d.date))[1] AS next_vedar
+           (array_agg(ts_d.vedar ORDER BY ts_d.date))[1] AS next_vedar,
+           (SELECT COUNT(DISTINCT ts_c.date)::int
+              FROM tour_availability ts_c
+             WHERE ts_c.operator_tour_id = ${tour}.id
+               AND ts_c.date >= ${KAMCHATKA_TODAY_SQL}
+               AND ts_c.is_cancelled = TRUE
+               AND ts_c.deleted_at IS NULL) AS closed_dates
       FROM (
         SELECT ts_a.date,
                MAX(${free})::int AS free,
@@ -69,24 +96,46 @@ export function tourSeatsJoinsSql(tour: string): string {
   ) ts_ah ON TRUE`;
 }
 
-/** Колонки к `tourSeatsJoinsSql`. */
-export const TOUR_SEATS_COLUMNS_SQL = `
-  COALESCE(ts_bk.n, 0) AS bookings_count,
+/**
+ * Колонки к `tourSeatsJoinsSql`. Поля тура для окна сезона — с приставкой
+ * `ts_`, чтобы не столкнуться с колонками, которые вызывающий выбирает сам.
+ */
+export function tourSeatsColumnsSql(tour: string): string {
+  checkAlias(tour);
+  return `
+  COALESCE(ts_bk.n, 0) AS upcoming_bookings,
   COALESCE(ts_ah.open_dates, 0) AS open_dates,
   COALESCE(ts_ah.free_dates, 0) AS free_dates,
   COALESCE(ts_ah.vedar_dates, 0) AS vedar_dates,
-  ts_ah.next_date, ts_ah.next_free, ts_ah.next_slots, ts_ah.next_vedar`;
+  COALESCE(ts_ah.closed_dates, 0) AS closed_dates,
+  ts_ah.next_date, ts_ah.next_free, ts_ah.next_slots, ts_ah.next_vedar,
+  ${tour}.schedule_kind AS ts_schedule_kind,
+  ${tour}.season_start::text AS ts_season_start,
+  ${tour}.season_end::text AS ts_season_end,
+  ${tour}.duration_type AS ts_duration_type,
+  ${tour}.multi_day_count AS ts_multi_day_count,
+  ${tour}.duration_hours AS ts_duration_hours,
+  ${KAMCHATKA_TODAY_SQL}::text AS ts_today`;
+}
 
 /** Сырые колонки так, как их отдаёт драйвер. */
 export interface TourSeatsRow {
-  bookings_count?: number | string | null;
+  upcoming_bookings?: number | string | null;
   open_dates?: number | string | null;
   free_dates?: number | string | null;
   vedar_dates?: number | string | null;
+  closed_dates?: number | string | null;
   next_date?: string | null;
   next_free?: number | string | null;
   next_slots?: number | string | null;
   next_vedar?: boolean | null;
+  ts_schedule_kind?: string | null;
+  ts_season_start?: string | null;
+  ts_season_end?: string | null;
+  ts_duration_type?: string | null;
+  ts_multi_day_count?: number | string | null;
+  ts_duration_hours?: number | string | null;
+  ts_today?: string | null;
 }
 
 /** Ближайшая открытая дата тура. */
@@ -101,14 +150,20 @@ export interface NextOpenDate {
 }
 
 export interface TourSeats {
-  /** Действующие брони тура: не отменённые, не отклонённые, не снятые. */
-  bookings: number;
-  /** Открытых дат впереди. */
+  /** Брони, которые ждут тура: новые, подтверждённые, ждут оплаты; поездка не кончилась. */
+  upcomingBookings: number;
+  /** Как тур выезжает: по своим датам, в любой день сезона, не указано (null). */
+  scheduleKind: ScheduleKind | null;
+  /** Окно выезда тура «в любой день сезона» (`requestWindow`); null — тур не такой. */
+  anyDayWindow: RequestWindow | null;
+  /** Открытых дат впереди; у тура «в любой день сезона» — строк-исключений с местами. */
   openDates: number;
   /** Из них дат со свободными местами. */
   freeDates: number;
   /** Из них дат, где всего мест поставил Ведар. */
   vedarDates: number;
+  /** Закрытых дат впереди (закрыл оператор или Ведар). */
+  closedDates: number;
   /** Ближайшая открытая дата; null — открытых дат впереди нет. */
   next: NextOpenDate | null;
 }
@@ -124,13 +179,29 @@ const numberOrNull = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
+const isoDay = (v: unknown): string | null => (typeof v === 'string' && ISO_DAY.test(v) ? v.slice(0, 10) : null);
+
 export function parseTourSeats(row: TourSeatsRow): TourSeats {
-  const date = typeof row.next_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(row.next_date) ? row.next_date.slice(0, 10) : null;
+  const date = isoDay(row.next_date);
+  const scheduleKind = scheduleKindOf(row.ts_schedule_kind);
+  const anyDayWindow = scheduleKind === 'any_day'
+    ? requestWindow({
+      season_start: isoDay(row.ts_season_start),
+      season_end: isoDay(row.ts_season_end),
+      duration_type: row.ts_duration_type ?? null,
+      multi_day_count: numberOrNull(row.ts_multi_day_count),
+      duration_hours: numberOrNull(row.ts_duration_hours),
+    }, isoDay(row.ts_today) ?? kamchatkaToday())
+    : null;
   return {
-    bookings: count(row.bookings_count),
+    upcomingBookings: count(row.upcoming_bookings),
+    scheduleKind,
+    anyDayWindow,
     openDates: count(row.open_dates),
     freeDates: count(row.free_dates),
     vedarDates: count(row.vedar_dates),
+    closedDates: count(row.closed_dates),
     next: date
       ? { date, free: count(row.next_free), slots: numberOrNull(row.next_slots), vedar: row.next_vedar === true }
       : null,
@@ -138,6 +209,27 @@ export function parseTourSeats(row: TourSeatsRow): TourSeats {
 }
 
 const ddmm = (d: string): string => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+const ddmmyyyy = (d: string): string => `${ddmm(d)}.${d.slice(0, 4)}`;
+
+/** Места на дате для строки: свободные, у даты Ведара — общее число с пометкой. */
+function seatsOn(next: NextOpenDate): string {
+  const seats = next.free > 0 ? `свободно ${next.free}` : 'мест нет';
+  return next.vedar ? `${seats}, ${vedarSeatsChatTag(next.slots)}` : seats;
+}
+
+/** Строка тура «в любой день сезона»: окно по сезону, закрытые дни и строки-исключения. */
+function anyDayText(s: TourSeats, w: RequestWindow): string {
+  const parts: string[] = [];
+  if (w.kind === 'season') parts.push(`в любой день сезона, выезд с ${ddmmyyyy(w.from)} по ${ddmmyyyy(w.to)}`);
+  else if (w.why === 'not_recorded') parts.push('в любой день сезона, но сезон не записан — туристы этого не видят; начало и конец сезона ставятся в карточке тура');
+  else if (w.why === 'past') parts.push('в любой день сезона, но сезон кончился — туристы этого не видят; новый сезон ставится в карточке тура');
+  else parts.push('в любой день сезона, но сезон короче самого тура — туристы этого не видят');
+  if (s.closedDates > 0) parts.push(`закрыто дней впереди: ${s.closedDates}`);
+  if (s.next) {
+    parts.push(`дней с записанным числом мест: ${s.openDates}, ближайший ${ddmm(s.next.date)} (${seatsOn(s.next)})`);
+  }
+  return parts.join('; ');
+}
 
 /**
  * Места тура одной строкой для оператора. Пометка Ведара стоит у общего числа
@@ -146,11 +238,11 @@ const ddmm = (d: string): string => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
  * вызывающий, один раз.
  */
 export function tourSeatsLine(s: TourSeats): { text: string; vedarShown: boolean } {
+  const vedarShown = s.next?.vedar === true;
+  if (s.anyDayWindow) return { text: anyDayText(s, s.anyDayWindow), vedarShown };
   if (!s.next) return { text: 'открытых дат впереди нет', vedarShown: false };
-  const seats = s.next.free > 0 ? `свободно ${s.next.free}` : 'мест нет';
-  const tag = s.next.vedar ? `, ${vedarSeatsChatTag(s.next.slots)}` : '';
   const dates = s.openDates === 1
     ? 'других открытых дат нет'
     : `открыто дат: ${s.openDates}, со свободными местами: ${s.freeDates}`;
-  return { text: `ближайшая дата ${ddmm(s.next.date)} (${seats}${tag}); ${dates}`, vedarShown: s.next.vedar };
+  return { text: `ближайшая дата ${ddmm(s.next.date)} (${seatsOn(s.next)}); ${dates}`, vedarShown };
 }

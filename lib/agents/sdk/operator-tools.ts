@@ -17,7 +17,7 @@ import { saveTourChange } from '@/lib/tours/tour-change';
 import { executeGovernedAction, hashInput } from '@/lib/agents/kernel';
 import { checkPriceMove } from '@/lib/agents/kernel/guardrails';
 import { redactPII } from '@/lib/security/pii-redact';
-import { TOUR_SEATS_COLUMNS_SQL, parseTourSeats, tourSeatsJoinsSql, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
+import { parseTourSeats, tourSeatsColumnsSql, tourSeatsJoinsSql, type TourSeats, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
 import { VEDAR_SEATS_OPERATOR_CHAT_NOTE } from '@/lib/tours/seats-origin';
 
 /**
@@ -161,11 +161,28 @@ export const MY_TOURS_SEATS_RULE =
   + 'всего мест за вычетом броней и занятых мест, не больше группы тура. '
   + 'Не складывай места по датам и не называй next_date_total_seats свободными местами. '
   + 'Если next_date_total_seats_by_vedar = true, общее число мест на этой дате поставил Ведар, '
-  + 'а не оператор: назови его с пометкой «число назвал Ведар» и перескажи vedar_seats_note.';
+  + 'а не оператор: назови его с пометкой «число назвал Ведар» и перескажи vedar_seats_note. '
+  + 'Если schedule_kind = any_day, тур выезжает в любой день окна any_day_window, а даты календаря '
+  + '(open_dates_ahead, next_date) — исключения с записанным числом мест; не говори, что у такого тура '
+  + 'нет открытых дат. Если вместо окна стоит any_day_not_open, туристы «любой день» не видят: '
+  + 'season_not_recorded — сезон не записан, season_over — сезон кончился, season_shorter_than_tour — '
+  + 'сезон короче тура; сезон ставится в карточке тура. '
+  + 'upcoming_bookings — брони, которые ждут тура (новые, подтверждённые, ждут оплаты), а не все брони за всё время.';
+
+const NOT_OPEN_WHY = { not_recorded: 'season_not_recorded', past: 'season_over', too_short: 'season_shorter_than_tour' } as const;
+
+/** Окно тура «в любой день сезона» для модели: окно выезда или почему его нет. */
+function anyDayFields(s: TourSeats): Record<string, unknown> {
+  const w = s.anyDayWindow;
+  if (!w) return {};
+  return w.kind === 'season'
+    ? { any_day_window: { from: w.from, to: w.to } }
+    : { any_day_not_open: NOT_OPEN_WHY[w.why] };
+}
 
 const myTours: SDKTool = {
   name: 'my_tours',
-  description: 'Показать список туров оператора: название, цена, действующие бронирования, открытые даты впереди, ближайшая открытая дата и свободные места на ней.',
+  description: 'Показать список туров оператора: название, цена, брони, которые ждут тура, как тур выезжает (свои даты или любой день сезона), открытые даты впереди, ближайшая открытая дата и свободные места на ней.',
   parameters: {
     type: 'object',
     properties: {
@@ -194,7 +211,7 @@ const myTours: SDKTool = {
     try {
       ({ rows } = await pool.query<TourSeatsRow & Record<string, unknown>>(
         `SELECT ot.id, ot.title, ot.base_price, ot.is_published,
-                ot.activity_type, ot.duration_hours, ${TOUR_SEATS_COLUMNS_SQL}
+                ot.activity_type, ot.duration_hours, ${tourSeatsColumnsSql('ot')}
            FROM operator_tours ot ${tourSeatsJoinsSql('ot')}
           WHERE ot.operator_id = $1 AND ot.deleted_at IS NULL ${statusFilter}
           ORDER BY ot.is_active DESC, ot.title`,
@@ -209,10 +226,13 @@ const myTours: SDKTool = {
       return {
         id: r.id, title: r.title, base_price: r.base_price, is_published: r.is_published,
         activity_type: r.activity_type, duration_hours: r.duration_hours,
-        bookings_count: s.bookings,
+        upcoming_bookings: s.upcomingBookings,
+        schedule_kind: s.scheduleKind,
+        ...anyDayFields(s),
         open_dates_ahead: s.openDates,
         dates_with_free_seats: s.freeDates,
         dates_total_seats_by_vedar: s.vedarDates,
+        closed_dates_ahead: s.closedDates,
         next_date: s.next?.date ?? null,
         next_date_free_seats: s.next ? s.next.free : null,
         next_date_total_seats: s.next ? s.next.slots : null,
