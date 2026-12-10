@@ -179,10 +179,10 @@ jobs:
           set +e -uo pipefail
           case "$LEG" in
             opus)
-              if [ "$PROVIDER" = "anthropic" ]; then
-                URL=https://api.anthropic.com; KEY="$CONSOLE_KEY"; MODEL=claude-opus-5-5; LIGHT=claude-haiku-5-5
-              else
+              if [ "$PROVIDER" = "openrouter" ]; then
                 URL=https://openrouter.ai/api; KEY="$OPENROUTER_KEY"; MODEL=anthropic/claude-opus-5.5; LIGHT=anthropic/claude-haiku-5.5
+              else
+                URL=https://api.anthropic.com; KEY="$CONSOLE_KEY"; MODEL=claude-opus-5-5; LIGHT=claude-haiku-5-5
               fi
               AUTH=api-key; VENDOR=anthropic ;;
             ds-pro)
