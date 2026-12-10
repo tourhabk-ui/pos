@@ -19,6 +19,7 @@
  */
 import { OFFER_ORDER_NOTE_ON_DATE_RU } from '@/lib/tours/offer-order';
 import { otherOfferSeatsWords } from '@/lib/requests/other-offers-words';
+import { VEDAR_SEATS_AGENT_NOTE } from '@/lib/tours/seats-origin';
 import type { OtherOffers } from '@/lib/requests/other-offers';
 
 /** Сколько вызов ждёт список других компаний: заявка и её ответ важнее списка. */
@@ -63,6 +64,8 @@ export function otherCompaniesNote(o: OtherOffers | null, date: string, people: 
     o.more > 0 ? `И ещё компаний: ${o.more} — на карточке места: ${o.placeUrl}` : '',
     'Это не ответ этих компаний, а их календарь на Ведаре: места и дату каждая подтверждает сама. '
       + 'Тур и компанию выбирает человек — назовите ему список как есть; новая заявка — create_booking_request с номером выбранного тура, после его согласия.',
+    // Дата Ведара (метка 1543): одно объяснение на ответ, как у остальных ответов агенту.
+    o.offers.some((x) => x.seats === 'vedar') ? VEDAR_SEATS_AGENT_NOTE : '',
     OFFER_ORDER_NOTE_ON_DATE_RU,
   ].filter((l, i) => i === 0 || l !== '').join('\n');
 }

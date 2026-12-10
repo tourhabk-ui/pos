@@ -55,6 +55,7 @@ import { groupOffersByCompany, offerOrderDay } from '@/lib/tours/offer-order';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { tourBookingFormPath } from '@/lib/tours/tour-url';
 import { ruPlacePath } from '@/lib/zh/pages';
+import type { OtherOfferSeats } from '@/lib/requests/other-offers-words';
 
 /** Сколько компаний называется в списке; остальные — числом и ссылкой на карточку места. */
 export const OTHER_OFFERS_MAX = 5;
@@ -70,9 +71,11 @@ export interface OtherOffer {
   price: string | null;
   /**
    * `calendar` — в календаре тура на эту дату хватает мест на всю группу;
+   * `vedar` — то же по календарю, но число мест на дате назвал Ведар, а не
+   * оператор (метка 1543): мест не обещаем;
    * `by_request` — календаря у тура нет, дату подтверждает оператор.
    */
-  seats: 'calendar' | 'by_request';
+  seats: OtherOfferSeats;
   /** Полный адрес формы заявки тура с датой и числом людей. */
   url: string;
   /** Сколько ещё туров этой компании к месту могут принять на дату. */
@@ -179,12 +182,15 @@ export function isOtherCompanyOffer(
 /**
  * Отбор и порядок — без базы, судится вызовом. `offers` — туры места,
  * `free` — у кого из них в календаре хватает мест на дату, `closed` — у кого
- * эта дата в календаре закрыта.
+ * эта дата в календаре закрыта, `vedar` — у кого из `free` число мест на дате
+ * назвал Ведар. Метка меняет только слова строки (`seats: 'vedar'`): отбор и
+ * порядок по ней не меняются (план броней, пункт 0.8, вопросы 3 и 4).
  */
 export function pickOtherOffers(args: {
   offers: readonly PlaceTourOffer[];
   free: ReadonlySet<string>;
   closed: ReadonlySet<string>;
+  vedar?: ReadonlySet<string>;
   refusedTourId: string;
   refusedPartnerId: string;
   date: string;
@@ -200,6 +206,9 @@ export function pickOtherOffers(args: {
   const took = args.took ?? new Map<string, string>();
   const saidTake = (o: Pick<PlaceTourOffer, 'id' | 'partnerId'>) => took.get(o.partnerId) === o.id;
   const inCalendar = (o: Pick<PlaceTourOffer, 'id' | 'keepsSchedule'>) => o.keepsSchedule && args.free.has(o.id);
+  const vedar = args.vedar ?? new Set<string>();
+  const seatsOf = (o: Pick<PlaceTourOffer, 'id' | 'keepsSchedule'>): OtherOfferSeats =>
+    !inCalendar(o) ? 'by_request' : vedar.has(o.id) ? 'vedar' : 'calendar';
   const able = args.offers
     .filter((o) => isOtherCompanyOffer(o, args.refusedTourId, args.refusedPartnerId))
     // «Не могу» — слово самой компании об этой заявке: её туров в списке нет.
@@ -222,7 +231,7 @@ export function pickOtherOffers(args: {
         tourId: o.id,
         title: o.title,
         price: priceWithUnitWords(o.basePrice, o.priceUnit),
-        seats: inCalendar(o) ? 'calendar' as const : 'by_request' as const,
+        seats: seatsOf(o),
         url: `${args.base}${tourBookingFormPath({ id: o.id, slug: o.slug }, args.date, args.people)}`,
         moreTours: g.tours.length - 1,
         said: saidTake(o) ? 'take' as const : null,
@@ -277,7 +286,7 @@ export async function loadOtherOffers(
 
   const base = getPublicBaseUrl();
   const picked = pickOtherOffers({
-    offers: others, free: onDate.free, closed: onDate.closed, refusedTourId: tourId, refusedPartnerId,
+    offers: others, free: onDate.free, closed: onDate.closed, vedar: onDate.vedar, refusedTourId: tourId, refusedPartnerId,
     date: args.date, people, day: offerOrderDay(now), base, declined: answers.declined, took: answers.took,
   });
   if (picked.offers.length === 0) return { state: 'none' };

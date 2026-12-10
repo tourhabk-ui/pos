@@ -291,6 +291,60 @@ describe('ответы компаний на вопрос «возьмёте?» 
   });
 });
 
+describe('дата Ведара: число мест назвал Ведар, а не оператор (план броней, пункт 0.8, метка 1543)', () => {
+  const offers = () => [
+    offer({ id: '60', partnerId: 'p-k1', partnerName: 'К1' }),
+    offer({ id: '61', partnerId: 'p-k2', partnerName: 'К2' }),
+    offer({ id: '62', partnerId: 'p-k3', partnerName: 'К3' }),
+    offer({ id: '50', partnerId: 'p-r1', partnerName: 'Р1', keepsSchedule: false, hasDatesByRequest: true }),
+  ];
+
+  it('тур с датой Ведара назван «vedar», а не «места есть»; без метки — «calendar», без календаря — «by_request»', () => {
+    const r = pick(offers(), ['60', '61', '62'], { vedar: new Set(['61']) });
+    const seats = Object.fromEntries(r.offers.map((o) => [o.partnerName, o.seats]));
+    expect(seats).toEqual({ К1: 'calendar', К2: 'vedar', К3: 'calendar', Р1: 'by_request' });
+  });
+
+  it('метка меняет только слова: отбор и порядок те же, что без неё (вопросы 3 и 4)', () => {
+    const plain = pick(offers(), ['60', '61', '62']).offers.map((o) => [o.partnerName, o.tourId]);
+    // Метка у компании, первой по жребию среди тех, у кого места в календаре: опусти её метка в
+    // группу «по заявке» — она ушла бы за остальные календарные, и порядок разошёлся бы.
+    const firstByLot = [...offers().filter((o) => o.keepsSchedule)].sort((x, y) => companyLot(DAY, x.partnerId) - companyLot(DAY, y.partnerId))[0]!;
+    const one = pick(offers(), ['60', '61', '62'], { vedar: new Set([firstByLot.id]) });
+    expect(one.offers[0]).toMatchObject({ tourId: firstByLot.id, seats: 'vedar' });
+    expect(one.offers.map((o) => [o.partnerName, o.tourId])).toEqual(plain);
+    const all = pick(offers(), ['60', '61', '62'], { vedar: new Set(['60', '61', '62']) }).offers.map((o) => [o.partnerName, o.tourId]);
+    expect(all).toEqual(plain);
+  });
+
+  it('метка у тура, которого нет среди свободных, «места есть» не даёт и тур не называет', () => {
+    // Метку несёт и полная дата; в список её ставит только «хватает мест».
+    const r = pick([offer({ id: '60', partnerId: 'p-k1', partnerName: 'К1' })], [], { vedar: new Set(['60']) });
+    expect(r.offers).toEqual([]);
+  });
+
+  it('«Беру» сильнее метки: ответ компании и назван, а «seats» остаётся о календаре', () => {
+    const r = pick(offers(), ['60', '61', '62'], { vedar: new Set(['61']), took: new Map([['p-k2', '61']]) });
+    const k2 = r.offers.find((o) => o.partnerName === 'К2')!;
+    expect(k2).toMatchObject({ said: 'take', seats: 'vedar' });
+  });
+
+  it('чтение передаёт метку из календаря на дату в строку списка', async () => {
+    const r = await loadOtherOffers({ tourId: 100, date: DATE, people: 2 }, {
+      query: async () => ({ rows: [{ operator_id: 'p-refused', place_id: 'pl-1', place_name: 'Вулкан Горелый', place_slug: 'gorely', place_ark_id: null }] }),
+      placeTours: async () => ({ state: 'ok', day: DAY, offers: [
+        offer({ id: '100', partnerId: 'p-refused' }),
+        offer({ id: '201', partnerId: 'p-b', partnerName: 'Б' }),
+        offer({ id: '203', partnerId: 'p-d', partnerName: 'Г' }),
+      ] }),
+      onDate: async () => ({ state: 'ok', free: new Set(['201', '203']), closed: new Set<string>(), vedar: new Set(['203']) }),
+      now: new Date('2026-11-12T03:00:00Z'),
+    });
+    if (r.state !== 'ok') throw new Error('ожидался список');
+    expect(Object.fromEntries(r.offers.map((o) => [o.partnerName, o.seats]))).toEqual({ Б: 'calendar', Г: 'vedar' });
+  });
+});
+
 describe('чтение: три исхода', () => {
   const TOUR_ROW = { operator_id: 'p-refused', place_id: 'pl-1', place_name: 'Вулкан Горелый', place_slug: 'gorely', place_ark_id: null };
   const place = (offers: PlaceTourOffer[]): PlaceToursResult => (offers.length ? { state: 'ok', day: DAY, offers } : { state: 'empty', day: DAY });

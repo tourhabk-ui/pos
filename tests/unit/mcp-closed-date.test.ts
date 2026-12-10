@@ -70,6 +70,8 @@ import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 import { BOOKING_OFFERS_TIMEOUT_MS } from '@/lib/mcp/booking-closed-date';
 import { DATE_CLOSED_BY_PLATFORM_SQL } from '@/lib/tours/date-closure';
+import { VEDAR_SEATS_AGENT_NOTE } from '@/lib/tours/seats-origin';
+import { OTHER_OFFER_VEDAR_SEATS_RU } from '@/lib/requests/other-offers-words';
 
 const TOUR = { id: 70, title: 'Каньон Опасный', operator_id: 'op-uuid-1', base_price: 15000, price_unit: 'person', nearest_free_date: null };
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
@@ -227,6 +229,18 @@ describe('другие компании к месту на дату — вмес
     expect(text).not.toMatch(/лучш|дешевл|рекоменд|советуем/i);
     // Имени и телефона человека в списке нет.
     expect(text.slice(text.indexOf('К тому же месту'))).not.toMatch(/Иван|Петров|9001234567/);
+  });
+
+  it('дата Ведара у другой компании (метка 1543): агенту — пометка вместо «места есть» и одно объяснение на ответ', async () => {
+    closure = 'no';
+    offersMock.mockResolvedValue({ ...OTHERS, offers: [{ ...OTHERS.offers[0]!, seats: 'vedar' as const }, OTHERS.offers[1]!] });
+    const text = (await call(BASE)).content[0]!.text;
+    expect(text).toContain(`1. «Компания Б» — тур "К каньону на джипах" (ID201), 12 000 ₽ за человека; ${OTHER_OFFER_VEDAR_SEATS_RU}.`);
+    expect(text).not.toMatch(/ID201\)[^\n]*места[^\n]*есть/);
+    expect(text.split(VEDAR_SEATS_AGENT_NOTE)).toHaveLength(2);
+    // Без даты Ведара объяснения нет: оно не повисает над чужими строками.
+    offersMock.mockResolvedValue(OTHERS);
+    expect((await call(BASE)).content[0]!.text).not.toContain(VEDAR_SEATS_AGENT_NOTE);
   });
 
   it('дата закрыта Ведаром: заявка ушла вопросом, и те же компании названы — оператор может не ходить', async () => {

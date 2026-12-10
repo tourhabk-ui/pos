@@ -73,6 +73,19 @@
  * `VEDAR_SEATS_OPERATOR_CHAT_NOTE`: рядом стоит число свободных. Сумм мест по
  * датам больше нет. Блок Кузьмича о расписании (зона) этой частью не менялся.
  *
+ * Другие компании после отказа (пункт 0.8, часть «после отказа»): строка
+ * компании, у которой тур к тому же месту по календарю может принять на дату,
+ * а число мест на этой дате назвал Ведар, говорит `seats: 'vedar'` — слова
+ * `OTHER_OFFER_VEDAR_SEATS_RU` (lib/requests/other-offers-words) вместо «в
+ * календаре места есть». Одни слова на сообщение человеку после отказа, страницу
+ * заявки, письмо менеджеру, `other_offers` в `get_request_status` (агенту — и
+ * в `how`) и список компаний в ответе `create_booking_request` на «нет мест»
+ * (там же одно `VEDAR_SEATS_AGENT_NOTE`). Отбор и порядок списка метку не читают.
+ * Сторожа: tests/unit/other-offers.test.ts, tests/unit/answer-notice.test.ts,
+ * tests/unit/request-other-offers.test.tsx, tests/unit/other-offers-status.test.ts,
+ * tests/unit/mcp-closed-date.test.ts и сцена «другие компании на дату» в
+ * tests/integration/request-chat.pg.test.ts.
+ *
  * Сторожа: tests/unit/seats-origin.test.tsx (слова, чтение, блок дат и
  * форма — рендером), tests/integration/tour-dates-open.pg.test.ts (метка,
  * триггер и чтение на настоящей базе), tests/unit/seats-origin-agent.test.ts
