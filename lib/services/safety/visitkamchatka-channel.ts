@@ -28,7 +28,8 @@
  * FRESH_SUMMARY_HOURS по дате поста — её ставит Telegram, не мы.
  */
 
-import { parseChannelPosts, type ChannelPost } from '@/lib/services/safety/road-channel';
+import { keepsScheduleTerms, parseChannelPosts, type ChannelPost } from '@/lib/services/safety/road-channel';
+import { keepingScheduleTerms } from '@/lib/safety/schedule-terms';
 import {
   classifyMchsItems, isMinturBulletin, saveEvent, VISITKAMCHATKA_PREFIX, type ParseResult, type SeismicEvent,
 } from '@/lib/services/safety/seismic-parser';
@@ -84,11 +85,18 @@ export function isFreshSummary(post: SummaryPost, now: Date): boolean {
   return Number.isFinite(t) && now.getTime() - t <= FRESH_SUMMARY_HOURS * 3_600_000;
 }
 
-/** Чистый разбор поста в события — без базы, для сторожей и переписи. */
+/**
+ * Чистый разбор поста в события — без базы; его зовут и приём страницы, и
+ * сторожа. В посте с зачёркнутым или с краем цитаты, склеенным с текстом,
+ * «сроки открытия и закрытия» не вырезаются, как на канале дорог:
+ * зачёркнутое «Маршрут открыт» — открытие, которое канал снял (ревью 10.12),
+ * а склеенная цитата прячет конец строки (шестая проверка 10.12).
+ */
 export function classifyChannelPost(post: ChannelPost): SeismicEvent[] {
   const s = splitSummaryPost(post);
   if (!s.body.trim()) return [];
-  return classifyMchsItems(s.id, s.title, s.body, s.datetime, s.url, VISITKAMCHATKA_PREFIX);
+  return keepingScheduleTerms(keepsScheduleTerms(post),
+    () => classifyMchsItems(s.id, s.title, s.body, s.datetime, s.url, VISITKAMCHATKA_PREFIX));
 }
 
 export interface VisitkamchatkaChannelResult extends ParseResult {
@@ -123,8 +131,7 @@ export async function ingestVisitkamchatkaChannelHtml(
       result.summaries.push({ url: s.url, datetime: s.datetime, fresh });
       if (fresh) result.rawItems = (result.rawItems ?? 0) + 1;
     }
-    if (!s.body.trim()) continue;
-    for (const event of classifyMchsItems(s.id, s.title, s.body, s.datetime, s.url, VISITKAMCHATKA_PREFIX)) {
+    for (const event of classifyChannelPost(post)) {
       result.events.push(event);
       try {
         const status = await saveEvent(event);

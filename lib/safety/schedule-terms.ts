@@ -55,8 +55,10 @@
  * незнакомый знак. Снимаются только ссылка и подпись двух каналов, которые
  * читает разбор (`OWN_CHANNELS`); любое другое имя («@HET», «@zakryto») и
  * любая другая ссылка судятся словарём. Текст со знаками направления письма
- * чистым не бывает. Пост канала с зачёркнутым сюда не приходит: пару в нём
- * не вырезает разбор канала (`ChannelPost.struck`, `classifyRoadChannelPost`).
+ * и другими знаками форматирования, кроме шести безвредных, чистым не
+ * бывает. В посте канала с зачёркнутым или с краем цитаты, приклеенным к
+ * тексту, пара не вырезается вовсе: оба разбора каналов судят его внутри
+ * `keepingScheduleTerms` (`keepsScheduleTerms` в разборе канала).
  * Обороты ищутся внутри строки и только через пробел:
  * «— не.\nТребует разрешения» — не «не требует разрешения».
  *
@@ -159,12 +161,16 @@ const FORMAT_CHARS_RE = /\p{Cf}/gu;
 
 /**
  * Знаки, с которыми текст на экране читается не так, как в строке. Знаки
- * направления письма, в том числе невидимые метки (U+200E, U+200F, U+061C):
- * «он» показывается как «но», «, —» — как «— ,» после пункта. Огамический
- * пробел U+1680: для правил он пробел, а на экране — черта, «Мутновка —»
- * (пятая проверка 10.12). Такой текст чистой новостью не бывает.
+ * направления письма, в том числе невидимые метки (U+200E, U+200F, U+061C) и
+ * знаки форматирования со своим направлением (U+070F, U+0600–U+0605, шестая
+ * проверка 10.12): «он» показывается как «но», «, —» — как «— ,» после
+ * пункта. Поэтому чистым не бывает текст с любым знаком форматирования, кроме
+ * шести, которые без вреда снимаются: мягкий перенос U+00AD, знаки нулевой
+ * ширины U+200B–U+200D (U+200D склеивает эмодзи), U+2060 и U+FEFF.
+ * Огамический пробел U+1680: для правил он пробел, а на экране — черта,
+ * «Мутновка —» (пятая проверка 10.12).
  */
-const BIDI_CONTROLS_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u1680]/u;
+const HIDDEN_MARKS_RE = /\u1680|(?![\u00AD\u200B-\u200D\u2060\uFEFF])\p{Cf}/u;
 
 /**
  * Подпись канала, который читает Ведар, и ссылка на него: «@pravonarul»,
@@ -417,7 +423,11 @@ const QUOTED_OPENING_RE = new RegExp(
  * (четвёртая проверка 10.12). Кавычка и скобка рядом с тире считаются словом,
  * только если сами прилегают к слову: «Мутновка «—»», «…, Мутновка —».» и
  * «✅ Авачинский перевал, — Мутновка» — тоже «нет» (пятая проверка 10.12).
- * Запятая перед тире — только после закрывающей кавычки цитаты.
+ * Многоточие перед кавычкой считается концом слова, только если само стоит
+ * после буквы: «…» и (…) без слов — не слово (шестая проверка 10.12).
+ * Запятая перед тире — только в подписи цитаты «…», — сказали в парке»: в
+ * списке «✅ «Авачинский перевал», — «Мутновка»» запятая с тире — «нет»
+ * (шестая проверка 10.12).
  */
 const DASH_RE = /[—–-]/gu;
 const HSPACE_RE = new RegExp(`[^\\S${LINE_BREAKS}]`, 'u');
@@ -427,16 +437,30 @@ const QUOTE_OR_CLOSE_RE = /[«»"'„“”)]/u;
 /** Кавычка или скобка, которая может открывать слово справа от тире. */
 const QUOTE_OR_OPEN_RE = /[«»"'„“”(]/u;
 const QUOTE_ONLY_RE = /[«»"'„“”]/u;
-/** Слева от закрывающей кавычки — конец слова или многоточие цитаты. */
-const WORD_END_RE = /[\p{L}…]/u;
+/** Слова подписи цитаты после «», —»: только перед ними запятая с тире не значит «нет». */
+const PARK_SAID_RE = new RegExp(`^(?:сказали|сообщили)[^\\S${LINE_BREAKS}]+в[^\\S${LINE_BREAKS}]+парке(?!\\p{L})`, 'u');
 
-/** Слово слева от тире: буква, кавычка или закрывающая скобка после слова, «», —». */
+/** Конец слова слева от кавычки: буква или многоточие после буквы. */
+function endsWord(text: string, at: number): boolean {
+  if (at < 0) return false;
+  if (LETTER_RE.test(text[at])) return true;
+  return text[at] === '…' && at > 0 && LETTER_RE.test(text[at - 1]);
+}
+
+/** Слово слева от тире: буква, кавычка или закрывающая скобка после слова. */
 function wordBefore(text: string, at: number): boolean {
   const c = text[at];
   if (LETTER_RE.test(c)) return true;
-  if (QUOTE_OR_CLOSE_RE.test(c)) return at > 0 && WORD_END_RE.test(text[at - 1]);
-  if (c === ',') return at > 1 && QUOTE_ONLY_RE.test(text[at - 1]) && WORD_END_RE.test(text[at - 2]);
+  if (QUOTE_OR_CLOSE_RE.test(c)) return endsWord(text, at - 1);
   return false;
+}
+
+/** Подпись цитаты: «…скорректированы», — сказали в парке. */
+function quoteAttribution(text: string, comma: number, after: number): boolean {
+  return text[comma] === ','
+    && QUOTE_ONLY_RE.test(text[comma - 1] ?? '')
+    && endsWord(text, comma - 2)
+    && PARK_SAID_RE.test(text.slice(after));
 }
 
 /** Слово справа от тире: буква, кавычка или открывающая скобка перед словом. */
@@ -453,7 +477,7 @@ function dashOutsideWords(text: string): boolean {
     while (before >= 0 && HSPACE_RE.test(text[before])) before -= 1;
     let after = (match.index ?? 0) + match[0].length;
     while (after < text.length && HSPACE_RE.test(text[after])) after += 1;
-    if (before < 0 || !wordBefore(text, before)) return true;
+    if (before < 0 || !(wordBefore(text, before) || quoteAttribution(text, before, after))) return true;
     if (after >= text.length || !wordAfter(text, after)) return true;
   }
   return false;
@@ -480,13 +504,43 @@ function onlyCleanWords(plain: string): boolean {
     && sentences.filter((sentence) => !hasPair(sentence)).every(restSentenceClean);
 }
 
+/** Сколько `keepingScheduleTerms` открыто сейчас: пока больше нуля, пара не вырезается. */
+let keepDepth = 0;
+
+function isThenable(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function';
+}
+
+/**
+ * Разобрать пост, не вырезая пару «сроки открытия и закрытия» ни одним
+ * правилом: так судится пост канала с зачёркнутым (`ChannelPost.struck`).
+ * Зачёркнутое «Перевал открыт» — открытие, которое канал снял, а не новость
+ * об открытии (находки проверки и ревью 10.12). Правила, которые зовут
+ * `withoutOpeningScheduleTerms` (дорога, парк, обороты канала дорог), сидят
+ * глубоко в общем разборе МЧС, и ключ через все их вызовы не протянут;
+ * поэтому ключ — на время вызова. Разбор поста синхронный, и чужой вызов в
+ * это время не идёт. Обещание отвергается: счётчик вернулся бы раньше, чем
+ * кончился разбор.
+ */
+export function keepingScheduleTerms<T>(keep: boolean, run: () => T): T {
+  if (!keep) return run();
+  keepDepth += 1;
+  try {
+    const result = run();
+    if (isThenable(result)) throw new Error('keepingScheduleTerms: разбор поста должен быть синхронным');
+    return result;
+  } finally {
+    keepDepth -= 1;
+  }
+}
+
 /**
  * Текст для правил, которые ищут закрытие словом: в чистой новости об
- * открытии — без «сроков открытия и закрытия», в любом другом тексте — как
- * есть.
+ * открытии — без «сроков открытия и закрытия», в любом другом тексте и
+ * внутри `keepingScheduleTerms` — как есть.
  */
 export function withoutOpeningScheduleTerms(text: string): string {
-  if (BIDI_CONTROLS_RE.test(text)) return text;
+  if (keepDepth > 0 || HIDDEN_MARKS_RE.test(text)) return text;
   const plain = text.replace(FORMAT_CHARS_RE, '');
   if (!announcesOpening(plain) || !onlyCleanWords(plain)) return text;
   return plain.replace(OPEN_CLOSE_TERMS_RE, ' ');

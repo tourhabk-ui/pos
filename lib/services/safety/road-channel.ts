@@ -28,7 +28,7 @@
  * lib/safety/road-basis.ts, а приносит фото раннер второй ходкой.
  */
 import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
-import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { clipAtWord } from '@/lib/text/clip-at-word';
@@ -53,14 +53,43 @@ export interface ChannelPost {
    * В разметке поста было зачёркнутое (`<s>`, `<del>`, `<strike>`). Текст
    * поста — как на экране без зачёркивания, тем же, что читают все правила;
    * отметка нужна одному решению: вырезать ли из поста «сроки открытия и
-   * закрытия». Пост, собранный из текста, а не из разметки, зачёркнутого не
-   * несёт — поля у него нет.
+   * закрытия» (`keepsScheduleTerms`, оба канала). Пост, собранный из
+   * текста, а не из разметки, зачёркнутого не несёт — поля у него нет.
    */
   struck?: boolean;
+  /**
+   * Край цитаты или блока кода (`<blockquote>`, `<pre>`) прилегает к тексту
+   * без переноса строки. На экране блок — своя строка, а в тексте поста его
+   * край склеивает соседние строки: «Вилючинский перевал —» в конце пункта
+   * читалось бы как тире между словами (шестая проверка 10.12). Текст поста
+   * остаётся как на main; отметка служит тому же решению, что и `struck`.
+   */
+  gluedBlock?: boolean;
 }
 
 /** Открывающий тег зачёркнутого в разметке поста: `<s>`, `<del>`, `<strike>`. */
 const STRUCK_TAG_RE = /<(?:s|del|strike)\b[^>]*>/i;
+/** Край блока в разметке поста: открывающий и закрывающий тег цитаты и кода. */
+const BLOCK_EDGE_RE = /<\/?(?:blockquote|pre)\b[^>]*>/gi;
+/** Метка края блока на время проверки: в тексте поста такого знака нет. */
+const EDGE_MARK = '\u0001';
+/** Видимый знак, край блока и снова видимый знак — в одной строке. */
+const GLUED_EDGE_RE = /[^\s\u0001][^\S\n]*(?:\u0001[^\S\n]*)+[^\s\u0001]/u;
+
+/** Край цитаты или кода в разметке поста склеивает две строки текста. */
+function hasGluedBlockEdge(html: string): boolean {
+  const marked = html.replace(/<br\s*\/?>/gi, '\n').replace(BLOCK_EDGE_RE, EDGE_MARK);
+  return GLUED_EDGE_RE.test(decodeHtmlEntities(stripTags(marked)));
+}
+
+/**
+ * Не вырезать из поста «сроки открытия и закрытия»: в разметке было
+ * зачёркнутое или край блока, склеенный с текстом. Оба канала судят такой
+ * пост внутри `keepingScheduleTerms`.
+ */
+export function keepsScheduleTerms(post: ChannelPost): boolean {
+  return post.struck === true || post.gluedBlock === true;
+}
 
 /**
  * Посты страницы t.me/s/<канал>. Разбор — по блоку каждого поста, а не
@@ -82,6 +111,7 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
     // Зачёркнутое — отметкой, а не знаками в тексте: «~временно~ закрыли»
     // сломало бы правила закрытия (пятая проверка 10.12).
     const struck = textMatch ? STRUCK_TAG_RE.test(textMatch[1]) : false;
+    const gluedBlock = textMatch ? hasGluedBlockEdge(textMatch[1]) : false;
     const timeMatch = /<time[^>]+datetime="([^"]+)"/.exec(chunk);
     const photos = [...chunk.matchAll(/tgme_widget_message_photo_wrap[^"]*"[^>]*style="[^"]*background-image:url\('([^']+)'\)/g)]
       .map((m) => m[1])
@@ -94,6 +124,7 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
       datetime: timeMatch[1],
       photos,
       struck,
+      gluedBlock,
     });
     if (posts.length >= MAX_POSTS) break;
   }
@@ -172,10 +203,10 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   // «Сроки открытия и закрытия» в новости об открытии — не закрытие ни для
   // общего правила, ни для оборотов канала (пост об открытии маршрута 10.12).
   // В посте с зачёркнутым пара остаётся: зачёркнутое «Перевал открыт» —
-  // открытие, которое канал снял (находка проверки 10.12).
-  const keepScheduleTerms = post.struck === true;
-  const road = detectRoadRestriction(text.toLowerCase(), { keepScheduleTerms })
-    ?? (CHANNEL_ROAD_RE.test(keepScheduleTerms ? text : withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null);
+  // открытие, которое канал снял (находка проверки 10.12). Так же — в посте,
+  // где край цитаты склеил строки (`keepsScheduleTerms`).
+  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => detectRoadRestriction(text.toLowerCase())
+    ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null));
   if (!road) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
