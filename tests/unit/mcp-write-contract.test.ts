@@ -68,6 +68,7 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 import { POST } from '@/app/api/mcp/route';
 import { implausiblePhone, normalizePhone } from '@/lib/mcp/normalize-phone';
 import { isTestKey, issueTestKey, WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
+import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { confirmTokenOf, isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 
@@ -280,7 +281,8 @@ describe('настоящая заявка: ключ, страница и под�
     expect(writers.map((t) => t.name).sort()).toEqual([...WRITE_TOOL_NAMES].sort());
     for (const t of writers) {
       expect((t.inputSchema as { properties: Record<string, { type?: string }> }).properties.test?.type, t.name).toBe('boolean');
-      expect(t.outputSchema, t.name).toBe(WRITE_OUTPUT_SCHEMA);
+      // Наружу — та же схема без описаний полей (#4238).
+      expect(t.outputSchema, t.name).toEqual(compactOutputSchema(WRITE_OUTPUT_SCHEMA));
     }
   });
 });
