@@ -125,7 +125,10 @@ describe('lib/: ни одна экспортированная функция н
     expect(files).toContain('lib/agents/tools/board-executor-tools.ts');
     const found = files.flatMap((f) => findRawSqlExec(f, readFileSync(join(ROOT, f), 'utf-8')));
     expect(found, found.map((x) => `${x.file}:${x.line} ${x.fn}`).join('\n')).toEqual([]);
-  });
+    // Разбор компилятором TypeScript каждого файла lib/: в одиночку ~2 с, а в полном
+    // прогоне CI рядом идут ещё 3000 файлов. 10.12 на PR #4253 перепись не уложилась
+    // в 5 с по умолчанию и уронила job, хотя нарушений не нашла.
+  }, 30_000);
 
   describe('правило ловит то, что должно', () => {
     it('прямое исполнение параметра — applySchemaFix как был', () => {
