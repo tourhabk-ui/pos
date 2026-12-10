@@ -12,6 +12,7 @@ import { channelHeadline, channelKicker, channelFacts, channelPost, escHtml } fr
 import { query } from '@/lib/database';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { withAiChannelFooter } from '@/lib/notifications/ai-channel-footer';
+import { AI_IMAGE_LABEL_HTML, coverMadeByAi, imageUrlMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
 import { ruThousands } from '@/lib/text/digest-polish';
 import { callAIWithModelDirect, callAIQuality } from '@/lib/ai/providers';
 import { getModelForAgent } from '@/lib/ai/agent-models';
@@ -258,17 +259,23 @@ export async function tgPostMediaGroup(
 // fallbackPhotoUrl — вторая попытка (куратор-фото), если основное фото
 // Telegram скачать не смог (>5 МБ, таймаут, 5xx нашего эндпоинта). Текст —
 // последний рубеж, и теперь каждый откат логируется с причиной.
+//
+// opts.aiLabeledCaption — подпись к основной картинке, когда её нарисовала
+// модель: с пометкой «Иллюстрация создана ИИ» (lib/notifications/ai-image-label).
+// Она уходит только с основной картинкой; другое фото и текст идут с
+// `caption` без пометки — картинки модели в них нет.
 export async function tgPostPhoto(
   chatId: string,
   photoUrl: string,
   caption: string,
   botToken?: string,
   fallbackPhotoUrl?: string | null,
+  opts: { aiLabeledCaption?: string } = {},
 ): Promise<{ ok: boolean; error?: string; fellBackToText?: boolean } & TgDeliveryIds> {
   const token = botToken ?? process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chatId) return { ok: false, error: 'not configured', ...noTgIds() };
 
-  const first = await tgSendPhotoOnce(chatId, photoUrl, caption, token);
+  const first = await tgSendPhotoOnce(chatId, photoUrl, opts.aiLabeledCaption ?? caption, token);
   if (first.ok) return { ok: true, ...tgDeliveryIds(first.messages) };
 
   if (fallbackPhotoUrl && fallbackPhotoUrl !== photoUrl) {
@@ -449,6 +456,15 @@ interface ChannelPost {
    */
   photoUrls?: string[] | null;
   /**
+   * Картинку `photoUrl` нарисовала модель — к ней идёт пометка «Иллюстрация
+   * создана ИИ». Без слова публикатора решает адрес (`imageUrlMadeByAi`:
+   * ссылка Pollinations, которую мог вставить администратор); `false` адрес
+   * Pollinations не перебивает. Пометка ставится по
+   * картинке, которая на деле ушла в канал: в Telegram — только с ней, не
+   * с куратор-фото и не с текстом; в MAX — когда туда ушла она же.
+   */
+  photoByAi?: boolean;
+  /**
    * Ждать ответа MAX и вернуть его исход (`max`). Ставит только пост
    * администратора из MAX (`postAdminText`, фаза 2г): нажавший «Да» должен
    * знать, дошло ли в оба канала. Автоматические публикаторы MAX не ждут —
@@ -502,6 +518,11 @@ export function crossLinkedTexts(text: string): { telegram: string; max: string 
 
 export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostResult> {
   const { channelId: mainChannelId, postType, text, photoUrl, fallbackPhotoUrl, photoUrls, awaitMax } = post;
+  const album = Boolean(photoUrls && photoUrls.length > 0);
+  // Альбом — настоящие снимки по договору ChannelPost; одиночная картинка
+  // помечается по слову публикатора или по адресу. Адрес сильнее слова:
+  // картинка Pollinations — рисунок модели, кто бы её ни прислал.
+  const singleByAi = !album && Boolean(photoUrl) && (post.photoByAi === true || imageUrlMadeByAi(photoUrl));
   const issue = blockingTextIssue(text);
   if (issue) {
     const error = `Публикация отменена: ${issue}`;
@@ -529,10 +550,12 @@ export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostR
   // 1. Основной TG-канал. Альбом настоящих фото (photoUrls) — приоритетный
   // путь: sendMediaGroup со своей честной деградацией (альбом → одно фото →
   // текст, каждый шаг логируется). Иначе прежнее: фото → куратор-фото → текст.
-  const mainResult = photoUrls && photoUrls.length > 0
+  const mainResult = album && photoUrls
     ? await tgPostMediaGroup(mainChannelId, photoUrls, tgText)
     : photoUrl
-      ? await tgPostPhoto(mainChannelId, photoUrl, tgText, undefined, fallbackPhotoUrl)
+      ? await tgPostPhoto(mainChannelId, photoUrl, tgText, undefined, fallbackPhotoUrl, {
+        ...(singleByAi ? { aiLabeledCaption: withAiImageLabel(tgText, TELEGRAM_CAPTION_LIMIT) } : {}),
+      })
       : await tgPost(mainChannelId, tgText);
 
   // Свой пост уже уходит в MAX отсюда. Репостер получит channel_post сразу
@@ -552,7 +575,11 @@ export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostR
   // 2. MAX канал; альбом MAX не умеет — уходит первый кадр. Автоматические
   // публикаторы ответа не ждут; пост администратора (awaitMax) ждёт, чтобы
   // назвать исход человеку.
-  const maxSent = maxChannelPost(maxText, photoUrls?.[0] ?? photoUrl).then((r) => {
+  // В MAX картинка и текст идут одним сообщением: ушла картинка модели —
+  // ушла и пометка, не ушла картинка — не ушло ничего.
+  const maxPhoto = photoUrls?.[0] ?? photoUrl;
+  const maxByAi = album ? imageUrlMadeByAi(maxPhoto) : singleByAi;
+  const maxSent = maxChannelPost(maxByAi ? withAiImageLabelMax(maxText) : maxText, maxPhoto).then((r) => {
     if (!r.ok) console.error('[postToAllChannels] MAX channel error:', r.error);
     return r;
   }, (e: unknown) => {
@@ -1504,8 +1531,13 @@ ${signalCtx}
   // 5. Publish to AI channel (photo + caption). После ворот: русская запись
   //    разрядов (судья сверял английскую из источника) и подвал с реферальными
   //    ссылками владельца. Потолок подписи — 1024: ужимается тело, не подвал.
+  //    Обложка нарисована моделью — подпись к ней с пометкой между телом и
+  //    подвалом; откат на текст идёт без пометки.
+  const aiLabeledCaption = coverMadeByAi(cover.source)
+    ? withAiChannelFooter(ruThousands(postText), TELEGRAM_CAPTION_LIMIT, repairTelegramHtml, AI_IMAGE_LABEL_HTML)
+    : undefined;
   postText = withAiChannelFooter(ruThousands(postText), TELEGRAM_CAPTION_LIMIT, repairTelegramHtml);
-  const result = await tgPostPhoto(channelId, cover.url, postText);
+  const result = await tgPostPhoto(channelId, cover.url, postText, undefined, undefined, aiLabeledCaption ? { aiLabeledCaption } : {});
 
   // 5. Log action
   if (result.ok) {
@@ -1592,7 +1624,9 @@ ${signalCtx}
   const cover = await resolveCoverImage(finding.summary, 'travel', seed);
 
   // 4. Publish to TourHub channel (with MAX parallel post)
-  const result = await postToAllChannels({ channelId, postType: 'travel_news', text: postText, photoUrl: cover.url });
+  const result = await postToAllChannels({
+    channelId, postType: 'travel_news', text: postText, photoUrl: cover.url, photoByAi: coverMadeByAi(cover.source),
+  });
 
   // 5. Log action
   if (result.ok) {
@@ -1687,11 +1721,16 @@ ${KUZMICH_CHANNEL_VOICE}`;
   const imagePrompt = safetyNews.length > 0 && safetyNews[0].title.toLowerCase().includes('перевал')
     ? 'dramatic winter mountain pass in Kamchatka Russia, blizzard snow storm, dangerous weather, rescue helicopter, dark stormy sky, photorealistic, cinematic, 8K, no people, no text, no watermarks'
     : 'Kamchatka wilderness safety concept, volcanic mountain landscape, dramatic weather, moody atmosphere, trail markers, photorealistic, cinematic, 8K, no people, no text, no watermarks';
+  // Картинка — через общий resolveCoverImage со своим промптом и, как раньше,
+  // сразу Pollinations (без умного пути: кнопку админки не держим ожиданием
+  // DashScope). Рисует модель — к посту идёт пометка «Иллюстрация создана ИИ».
   const seed = Math.floor(Math.random() * 9999999);
-  const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(imagePrompt)}?width=1280&height=720&seed=${seed}&nologo=true`;
+  const cover = await resolveCoverImage(imagePrompt, 'travel', seed, { explicitPrompt: imagePrompt, skipSmartImage: true });
 
   // 4. Publish to all channels
-  const result = await postToAllChannels({ channelId, postType: 'safety', text: postText, photoUrl: imageUrl });
+  const result = await postToAllChannels({
+    channelId, postType: 'safety', text: postText, photoUrl: cover.url, photoByAi: coverMadeByAi(cover.source),
+  });
 
   if (result.ok) {
     try {

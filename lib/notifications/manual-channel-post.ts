@@ -15,6 +15,8 @@ import { z } from 'zod';
 import { query } from '@/lib/database';
 import { hashStr } from '@/lib/notifications/post-image';
 import { resolveCoverImage } from '@/lib/notifications/cover-image';
+import { coverMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
+import { TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
 import type { TgSentMessage } from '@/lib/notifications/tg-sent-messages';
@@ -122,6 +124,7 @@ export async function publishManualChannelPost(
 
       if (!maxAlready) {
         let dupCoverUrl: string;
+        let dupByAi = false;
         if (post.photos && post.photos.length >= 2) {
           const first = post.photos[0];
           dupCoverUrl = first.startsWith('/') ? `${SITE_URL}${first}` : first;
@@ -131,8 +134,9 @@ export async function publishManualChannelPost(
             explicitPrompt: post.imagePrompt,
           });
           dupCoverUrl = dupCover.url;
+          dupByAi = coverMadeByAi(dupCover.source);
         }
-        const maxResult = await maxChannelPost(maxText, dupCoverUrl);
+        const maxResult = await maxChannelPost(dupByAi ? withAiImageLabelMax(maxText) : maxText, dupCoverUrl);
         if (maxResult.ok) {
           try {
             await query(
@@ -151,6 +155,9 @@ export async function publishManualChannelPost(
   let result: { ok: boolean; error?: string; messages: TgSentMessage[] };
   let coverUrl: string;
   let imageSource: string;
+  // Обложку нарисовала модель — пометка «Иллюстрация создана ИИ» (в Telegram
+  // только с самой обложкой, в MAX — с ней же одним сообщением).
+  let coverByAi = false;
 
   if (post.video) {
     const videoUrl = post.video.startsWith('/') ? `${SITE_URL}${post.video}` : post.video;
@@ -169,7 +176,10 @@ export async function publishManualChannelPost(
     const cover = await resolveCoverImage(post.text, post.channel, seed, {
       explicitPrompt: post.imagePrompt,
     });
-    result = await tgPostPhoto(channelId, cover.url, tgText);
+    coverByAi = coverMadeByAi(cover.source);
+    result = await tgPostPhoto(channelId, cover.url, tgText, undefined, undefined, coverByAi
+      ? { aiLabeledCaption: withAiImageLabel(tgText, TELEGRAM_CAPTION_LIMIT) }
+      : {});
     coverUrl = cover.url;
     imageSource = cover.source;
   }
@@ -185,7 +195,7 @@ export async function publishManualChannelPost(
     } else {
       console.error('[manual-channel-post] Telegram не вернул message_id — репостер может отправить пост в MAX второй раз');
     }
-    maxChannelPost(maxText, coverUrl).then(async r => {
+    maxChannelPost(coverByAi ? withAiImageLabelMax(maxText) : maxText, coverUrl).then(async r => {
       if (!r.ok) { console.error('[manual-channel-post] MAX error:', r.error); return; }
       try {
         await query(
