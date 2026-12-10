@@ -86,6 +86,18 @@
  * tests/unit/mcp-closed-date.test.ts и сцена «другие компании на дату» в
  * tests/integration/request-chat.pg.test.ts.
  *
+ * Канал перепродавцов OCTO (последняя часть пункта 0.8): наличие
+ * `POST /api/octo/availability` и календарь `POST /api/octo/availability/calendar`
+ * на дате с меткой не отдают ни остатка (`vacancies`), ни вместимости
+ * (`capacity`), ни статуса LIMITED — статус AVAILABLE и `seatsNote` со словами
+ * `VEDAR_SEATS_DATE_TEXT`; всё занято — SOLD_OUT с нулём. Правило одно
+ * (`daySeats`, lib/octo/mappers). Холд реселлера считает места как прежде, и
+ * вместимость дня в ответе — та же, что у холда: меньшее из мест даты и
+ * предела группы тура (иначе SOLD_OUT не совпал бы с отказом холда).
+ * Сторожа: tests/unit/octo-vedar-seats.test.ts (мапперы и оба роута — вызовом)
+ * и сцена «число мест назвал Ведар» в tests/integration/octo-key-binding.pg.test.ts
+ * (оба роута и холд на настоящей базе).
+ *
  * Сторожа: tests/unit/seats-origin.test.tsx (слова, чтение, блок дат и
  * форма — рендером), tests/integration/tour-dates-open.pg.test.ts (метка,
  * триггер и чтение на настоящей базе), tests/unit/seats-origin-agent.test.ts
