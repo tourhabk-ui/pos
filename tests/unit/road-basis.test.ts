@@ -134,6 +134,13 @@ describe('канал «Право на Руль»: посты по блоку, �
         + 'Сроки открытия и закрытия маршрута зависят от погоды', datetime: '2026-12-10T07:00:00+00:00',
     }));
     expect(channel.classifyRoadChannelPost(closing)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    // Зачёркнутое открытие — открытие, которое канал снял: пара остаётся, пост — в ленте.
+    const [struck] = channel.parseChannelPosts(post(19180, {
+      text: '<s>Маршрут на Авачинский перевал открыт.</s> Сроки открытия и закрытия маршрута могут быть скорректированы',
+      datetime: '2026-12-10T09:00:00+00:00',
+    }));
+    expect(struck.text).toMatch(/^~Маршрут на Авачинский перевал открыт\.~/);
+    expect(channel.classifyRoadChannelPost(struck)).toMatchObject({ alert_type: 'road_closure', severity: 2 });
   });
 
   // 10.12, скриншот владельца: пуш «Ограничение проезда — Камчатка» с обрывом

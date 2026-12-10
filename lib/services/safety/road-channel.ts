@@ -65,8 +65,12 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
     if (!idMatch) continue;
     const msgId = idMatch[1];
     const textMatch = /class="tgme_widget_message_text js-message_text"[^>]*>([\s\S]*?)<\/div>/.exec(chunk);
+    // Зачёркнутое остаётся зачёркнутым: «~Перевал открыт~» — открытие, которое
+    // канал снял, а не живая новость (находка проверки 10.12).
     const text = textMatch
-      ? decodeHtmlEntities(stripTags(textMatch[1].replace(/<br\s*\/?>/gi, '\n'))).replace(/[ \t]+\n/g, '\n').trim()
+      ? decodeHtmlEntities(stripTags(textMatch[1]
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<(s|del|strike)\b[^>]*>([\s\S]*?)<\/\1>/gi, '~$2~'))).replace(/[ \t]+\n/g, '\n').trim()
       : '';
     const timeMatch = /<time[^>]+datetime="([^"]+)"/.exec(chunk);
     const photos = [...chunk.matchAll(/tgme_widget_message_photo_wrap[^"]*"[^>]*style="[^"]*background-image:url\('([^']+)'\)/g)]
