@@ -93,6 +93,11 @@ describe('правила чистки', () => {
   it('свой сайт, не http(s) и не адрес — источника нет', () => {
     expect(cleanVisitSource({ referrer: 'https://vedarai.ru/tours/27' })).toBeNull();
     expect(cleanVisitSource({ referrer_host: 'm.vedarai.ru' })).toBeNull();
+    // Прежние имена сайта приводят людей перенаправлением — не канал (Bugbot, #4260).
+    expect(cleanVisitSource({ referrer: 'https://tourhab.ru/tours/27' })).toBeNull();
+    expect(cleanVisitSource({ referrer: 'https://www.tourhabk.ru/' })).toBeNull();
+    // Похожее имя — чужой сайт, а не свой.
+    expect(cleanVisitSource({ referrer: 'https://notvedarai.ru/' })).toEqual({ referrer_host: 'notvedarai.ru' });
     expect(cleanVisitSource({ referrer: 'javascript:alert(1)' })).toBeNull();
     expect(cleanVisitSource({ referrer: 'не адрес' })).toBeNull();
     expect(cleanVisitSource({ referrer_host: 'dzen.ru/путь' })).toBeNull();

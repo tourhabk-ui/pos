@@ -31,6 +31,7 @@
  */
 import { normalizeWidgetHost, normalizeWidgetPath } from '@/lib/embed/widget-origin';
 import { stripPathToken } from '@/lib/analytics/token-path';
+import { OWN_REFERRER_HOSTS } from '@/lib/analytics/bot-detect';
 
 export interface VisitSource {
   referrer_host?: string;
@@ -53,8 +54,15 @@ const LEGACY_VISIT_KEYS = ['referrer', 'timestamp'] as const;
 /** Длина метки ссылки: с запасом на настоящую кампанию, но не на портянку. */
 export const UTM_MAX = 80;
 
-/** Свой сайт: переход с него — не источник, а навигация внутри Ведара. */
-const OWN_HOST_RE = /(^|\.)vedarai\.ru$/;
+/**
+ * Свой сайт: переход с него — не источник, а навигация внутри Ведара. Список
+ * тот же, что у счётчика визитов (`OWN_REFERRER_HOSTS`): прежние имена
+ * платформы приводят людей перенаправлением на vedarai.ru и каналом не
+ * считаются (находка Bugbot на #4260). Поддомены — тоже свои.
+ */
+function isOwnHost(host: string): boolean {
+  return OWN_REFERRER_HOSTS.some((own) => host === own || host.endsWith(`.${own}`));
+}
 
 function text(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
@@ -65,7 +73,7 @@ export function visitHost(raw: unknown): string | null {
   const host = normalizeWidgetHost(raw);
   if (!host) return null;
   const bare = host.startsWith('www.') ? host.slice(4) : host;
-  if (!bare || OWN_HOST_RE.test(bare) || bare === 'localhost') return null;
+  if (!bare || isOwnHost(bare)) return null;
   return bare.length > 100 ? null : bare;
 }
 
@@ -89,7 +97,6 @@ export function referrerHost(referrer: unknown): string | null {
 export function utmValue(raw: unknown): string | null {
   const s = text(raw);
   if (!s) return null;
-  // eslint-disable-next-line no-control-regex
   const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return null;
   return clean.length > UTM_MAX ? clean.slice(0, UTM_MAX) : clean;
