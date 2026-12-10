@@ -72,6 +72,12 @@ describe('вес tools/list (#4238)', () => {
     expect(note('signing_secret')).toMatch(/never publish/);
   });
 
+  it('статус заявки не выдаёт согласие за проверенное: кто отметил — не проверено (ревью #4252)', () => {
+    const status = PUBLIC_MCP_TOOLS.find((t) => t.name === 'get_request_status');
+    const consent = notesOf(status?.outputSchema).filter((n) => n.field === 'consent').map((n) => String(n.text)).join(' ');
+    expect(consent).toMatch(/who ticked is not verified/);
+  });
+
   it('сжатие меняет только описания: поля, типы, required и enum у заявок те же, что в исходной схеме', () => {
     const writers = PUBLIC_MCP_TOOLS.filter((t) => WRITE_TOOL_NAMES.has(t.name));
     expect(writers.length).toBe(6);

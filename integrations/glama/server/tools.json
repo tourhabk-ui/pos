@@ -1080,7 +1080,8 @@
               "human",
               "agent",
               "none"
-            ]
+            ],
+            "description": "How data consent was recorded: human — ticked on the request page or site form (opened by key, so who ticked is not verified); agent — passed by the agent; none — not recorded"
           },
           "consent_purpose": {
             "type": "string",

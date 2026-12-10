@@ -33,6 +33,10 @@ export const OUTPUT_FIELD_NOTES_KEPT: ReadonlySet<string> = new Set([
   'seats_origin',
   // Ключ подписи уведомлений: показан один раз, хранить, не публиковать.
   'signing_secret',
+  // Согласие отметили на странице заявки, а кто отметил — не проверено (§0:
+  // чего не знаем — так и говорим). В тексте ответа этой оговорки нет —
+  // ревью безопасности #4252.
+  'consent',
 ]);
 
 function compact(node: unknown, field: string | null): unknown {
