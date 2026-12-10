@@ -28,14 +28,17 @@
  * календаря не ведёт: его строки — исключения (закрыть день, ограничить места).
  * Ему строка говорит окно выезда по сезону тем же правилом, что у витрин
  * (`requestWindow`), число закрытых дней и строки с записанным числом мест;
- * «открытых дат нет» такому туру не говорится. Сезон не записан, кончился или
- * короче тура — так и сказано: туристы «любой день» тогда не видят.
+ * «открытых дат нет» такому туру не говорится. Окна сезона нет (сезон не
+ * записан, кончился, короче тура или поездка до его конца уже не успевает) —
+ * сказано почему и что на деле видит турист: «Любая дата — места подтвердит
+ * оператор» и заявку на любой незакрытый день (`acceptsAnyDate`, второй круг
+ * проверки: прежняя строка «туристы этого не видят» противоречила витрине).
  */
 
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { ACTIVE_BOOKING_STATUSES } from '@/lib/bookings/integrity-census';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
-import { requestWindow, type RequestWindow } from '@/lib/tours/request-window';
+import { ANY_DATE_LINE, requestWindow } from '@/lib/tours/request-window';
 import { scheduleKindOf, type ScheduleKind } from '@/lib/tours/schedule-kind';
 import { SLOTS_ORIGIN_PLATFORM, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
@@ -149,13 +152,28 @@ export interface NextOpenDate {
   vedar: boolean;
 }
 
+/**
+ * Тур «в любой день сезона» глазами туриста. Окно сезона есть — витрина пишет
+ * «в любой день сезона» и принимает даты окна. Окна нет — витрина пишет
+ * «Любая дата — места подтвердит оператор» (`acceptsAnyDate`) и принимает
+ * заявку на любой незакрытый день, вне сезона тоже. «Сезон кончился» и «до
+ * конца сезона поездка уже не успевает» различаются по концу сезона, как у
+ * витрины (`pastSeasonNote`).
+ */
+export type AnyDayState =
+  | { kind: 'window'; from: string; to: string }
+  | { kind: 'season_not_recorded' }
+  | { kind: 'season_over'; seasonEnd: string }
+  | { kind: 'trip_no_longer_fits'; seasonEnd: string }
+  | { kind: 'season_shorter_than_tour' };
+
 export interface TourSeats {
   /** Брони, которые ждут тура: новые, подтверждённые, ждут оплаты; поездка не кончилась. */
   upcomingBookings: number;
   /** Как тур выезжает: по своим датам, в любой день сезона, не указано (null). */
   scheduleKind: ScheduleKind | null;
-  /** Окно выезда тура «в любой день сезона» (`requestWindow`); null — тур не такой. */
-  anyDayWindow: RequestWindow | null;
+  /** Что видит турист у тура «в любой день сезона»; null — тур не такой. */
+  anyDay: AnyDayState | null;
   /** Открытых дат впереди; у тура «в любой день сезона» — строк-исключений с местами. */
   openDates: number;
   /** Из них дат со свободными местами. */
@@ -182,22 +200,29 @@ const numberOrNull = (v: unknown): number | null => {
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
 const isoDay = (v: unknown): string | null => (typeof v === 'string' && ISO_DAY.test(v) ? v.slice(0, 10) : null);
 
+function anyDayState(row: TourSeatsRow): AnyDayState {
+  const today = isoDay(row.ts_today) ?? kamchatkaToday();
+  const seasonEnd = isoDay(row.ts_season_end);
+  const w = requestWindow({
+    season_start: isoDay(row.ts_season_start),
+    season_end: seasonEnd,
+    duration_type: row.ts_duration_type ?? null,
+    multi_day_count: numberOrNull(row.ts_multi_day_count),
+    duration_hours: numberOrNull(row.ts_duration_hours),
+  }, today);
+  if (w.kind === 'season') return { kind: 'window', from: w.from, to: w.to };
+  if (w.why === 'not_recorded' || !seasonEnd) return { kind: 'season_not_recorded' };
+  if (w.why === 'too_short') return { kind: 'season_shorter_than_tour' };
+  return seasonEnd < today ? { kind: 'season_over', seasonEnd } : { kind: 'trip_no_longer_fits', seasonEnd };
+}
+
 export function parseTourSeats(row: TourSeatsRow): TourSeats {
   const date = isoDay(row.next_date);
   const scheduleKind = scheduleKindOf(row.ts_schedule_kind);
-  const anyDayWindow = scheduleKind === 'any_day'
-    ? requestWindow({
-      season_start: isoDay(row.ts_season_start),
-      season_end: isoDay(row.ts_season_end),
-      duration_type: row.ts_duration_type ?? null,
-      multi_day_count: numberOrNull(row.ts_multi_day_count),
-      duration_hours: numberOrNull(row.ts_duration_hours),
-    }, isoDay(row.ts_today) ?? kamchatkaToday())
-    : null;
   return {
     upcomingBookings: count(row.upcoming_bookings),
     scheduleKind,
-    anyDayWindow,
+    anyDay: scheduleKind === 'any_day' ? anyDayState(row) : null,
     openDates: count(row.open_dates),
     freeDates: count(row.free_dates),
     vedarDates: count(row.vedar_dates),
@@ -217,13 +242,26 @@ function seatsOn(next: NextOpenDate): string {
   return next.vedar ? `${seats}, ${vedarSeatsChatTag(next.slots)}` : seats;
 }
 
-/** Строка тура «в любой день сезона»: окно по сезону, закрытые дни и строки-исключения. */
-function anyDayText(s: TourSeats, w: RequestWindow): string {
-  const parts: string[] = [];
-  if (w.kind === 'season') parts.push(`в любой день сезона, выезд с ${ddmmyyyy(w.from)} по ${ddmmyyyy(w.to)}`);
-  else if (w.why === 'not_recorded') parts.push('в любой день сезона, но сезон не записан — туристы этого не видят; начало и конец сезона ставятся в карточке тура');
-  else if (w.why === 'past') parts.push('в любой день сезона, но сезон кончился — туристы этого не видят; новый сезон ставится в карточке тура');
-  else parts.push('в любой день сезона, но сезон короче самого тура — туристы этого не видят');
+/** Что видят туристы у тура «в любой день сезона» без окна сезона. */
+const ANY_DATE_SEEN = `туристы видят «${ANY_DATE_LINE}» и оставляют заявку на любой незакрытый день`;
+
+function anyDayHead(a: AnyDayState): string {
+  switch (a.kind) {
+    case 'window': return `в любой день сезона, выезд с ${ddmmyyyy(a.from)} по ${ddmmyyyy(a.to)}`;
+    case 'season_not_recorded':
+      return `в любой день сезона, но сезон не записан — ${ANY_DATE_SEEN}; чтобы заявки шли только в сезон, начало и конец сезона ставятся в карточке тура`;
+    case 'season_over':
+      return `в любой день сезона, но записанный сезон кончился ${ddmmyyyy(a.seasonEnd)} — ${ANY_DATE_SEEN}; новый сезон ставится в карточке тура`;
+    case 'trip_no_longer_fits':
+      return `в любой день сезона, но до конца сезона (${ddmmyyyy(a.seasonEnd)}) поездка уже не успевает — ${ANY_DATE_SEEN}; новый сезон ставится в карточке тура`;
+    case 'season_shorter_than_tour':
+      return `в любой день сезона, но сезон короче самого тура — ${ANY_DATE_SEEN}; сезон и длительность правятся в карточке тура`;
+  }
+}
+
+/** Строка тура «в любой день сезона»: что видит турист, закрытые дни и строки-исключения. */
+function anyDayText(s: TourSeats, a: AnyDayState): string {
+  const parts: string[] = [anyDayHead(a)];
   if (s.closedDates > 0) parts.push(`закрыто дней впереди: ${s.closedDates}`);
   if (s.next) {
     parts.push(`дней с записанным числом мест: ${s.openDates}, ближайший ${ddmm(s.next.date)} (${seatsOn(s.next)})`);
@@ -239,7 +277,7 @@ function anyDayText(s: TourSeats, w: RequestWindow): string {
  */
 export function tourSeatsLine(s: TourSeats): { text: string; vedarShown: boolean } {
   const vedarShown = s.next?.vedar === true;
-  if (s.anyDayWindow) return { text: anyDayText(s, s.anyDayWindow), vedarShown };
+  if (s.anyDay) return { text: anyDayText(s, s.anyDay), vedarShown };
   if (!s.next) return { text: 'открытых дат впереди нет', vedarShown: false };
   const dates = s.openDates === 1
     ? 'других открытых дат нет'

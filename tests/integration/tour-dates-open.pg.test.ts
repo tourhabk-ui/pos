@@ -1314,10 +1314,12 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect((await marks()).find((r) => r.date === '2027-08-13')).toEqual({ date: '2027-08-13', slots: 5, origin: null });
   });
 
-  it('пункт 0.8, туры помощника кабинета и my_tours: брони не множатся на даты и считаются только ждущие тура, отменённые, снятые и прошедшие даты не в счёт, свободные — за вычетом броней и не больше группы, у общего числа даты Ведара — пометка и одно объяснение, тур «в любой день сезона» — окном сезона, лишние туры названы числом', async () => {
+  it('пункт 0.8, туры помощника кабинета и my_tours: брони не множатся на даты и считаются только ждущие тура, отменённые, снятые и прошедшие даты не в счёт, свободные — за вычетом броней и не больше группы, у общего числа даты Ведара — пометка и одно объяснение, тур «в любой день сезона» — окном сезона или тем, что видит турист без окна, лишние туры названы числом', async () => {
     const { OperatorAgency } = await import('@/lib/agents/agencies/operator-agency');
     const { getOperatorTools, MY_TOURS_SEATS_RULE } = await import('@/lib/agents/sdk/operator-tools');
     const { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_NOTE } = await import('@/lib/tours/seats-origin');
+    const { ANY_DATE_LINE, acceptsAnyDate } = await import('@/lib/tours/request-window');
+    const { keepsScheduleSql } = await import('@/lib/tours/schedule');
     const team = await import('@/lib/operators/team-access');
     // Свой оператор: у оператора A туры всех сцен файла, а сводка берёт десять первых.
     const opE = 'd0e10000-0000-4000-8000-00000000000e';
@@ -1378,7 +1380,7 @@ withPg('общая запись дат тура на настоящем PostgreS
        VALUES ($1, $2::date, 8, TRUE), ($1, $3::date, 3, FALSE)`,
       [tG, closedAnyDay, limitedAnyDay],
     );
-    await addTour(opE, 'Сводка Д', { schedule_kind: 'any_day', season_start: longAgo, season_end: yesterday });
+    const tD = await addTour(opE, 'Сводка Д', { schedule_kind: 'any_day', season_start: longAgo, season_end: yesterday });
     // Ещё девять туров: всего четырнадцать, сводка показывает десять по алфавиту.
     for (let i = 1; i <= 9; i += 1) await addTour(opE, `Сводка Я0${i}`);
 
@@ -1402,7 +1404,16 @@ withPg('общая запись дат тура на настоящем PostgreS
       `в любой день сезона, выезд с ${ddmmyyyy(today)} по ${ddmmyyyy(seasonTo)}; закрыто дней впереди: 1; `
       + `дней с записанным числом мест: 1, ближайший ${ddmm(limitedAnyDay)} (свободно 3)`,
     );
-    expect(seatsOf('Сводка Д')).toBe('в любой день сезона, но сезон кончился — туристы этого не видят; новый сезон ставится в карточке тура');
+    expect(seatsOf('Сводка Д')).toBe(
+      `в любой день сезона, но записанный сезон кончился ${ddmmyyyy(yesterday)} — туристы видят «${ANY_DATE_LINE}» `
+      + 'и оставляют заявку на любой незакрытый день; новый сезон ставится в карточке тура',
+    );
+    // Что строка говорит о туристе, то и делает витрина на тех же данных: календаря нет, любая дата.
+    const { rows: [dRow] } = await pool.query<{ keeps_schedule: boolean; season_start: string; season_end: string }>(
+      `SELECT ${keepsScheduleSql('t.id')} AS keeps_schedule, t.season_start::text, t.season_end::text
+         FROM operator_tours t WHERE t.id = $1`, [tD],
+    );
+    expect(acceptsAnyDate(dRow!, today)).toBe(true);
     expect(lines.filter((l) => l.startsWith('Сводка '))).toHaveLength(10);
     expect(lines.some((l) => /^Сводка Я0[6-9]/.test(l))).toBe(false);
     expect(res.response).toContain('Показаны 10 из 14 туров по алфавиту — остальные в разделе «Туры».');
@@ -1410,7 +1421,7 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect(res.response).not.toContain(VEDAR_SEATS_OPERATOR_NOTE);
     const tourA = (res.data as { tours: Array<Record<string, unknown>> }).tours.find((t) => t.title === 'Сводка А');
     expect(tourA).toMatchObject({
-      upcomingBookings: 2, scheduleKind: null, anyDayWindow: null, openDates: 3, freeDates: 2, vedarDates: 1, closedDates: 1,
+      upcomingBookings: 2, scheduleKind: null, anyDay: null, openDates: 3, freeDates: 2, vedarDates: 1, closedDates: 1,
       next: { date: dv, free: 4, slots: 9, vedar: true },
     });
 
@@ -1438,7 +1449,9 @@ withPg('общая запись дат тура на настоящем PostgreS
       schedule_kind: 'any_day', any_day_window: { from: today, to: seasonTo }, closed_dates_ahead: 1,
       open_dates_ahead: 1, next_date: limitedAnyDay, next_date_free_seats: 3,
     });
-    expect(out.tours.find((t) => t.title === 'Сводка Д')).toMatchObject({ schedule_kind: 'any_day', any_day_not_open: 'season_over' });
+    expect(out.tours.find((t) => t.title === 'Сводка Д')).toMatchObject({
+      schedule_kind: 'any_day', any_day_no_window: 'season_over', accepts_any_date: true, season_end: yesterday,
+    });
 
     // Оператор переписал число на дате Ведара — метка снята, объяснения нет.
     await pool.query(`UPDATE tour_availability SET available_slots = 6 WHERE operator_tour_id = $1 AND date = $2::date`, [tA, dv]);

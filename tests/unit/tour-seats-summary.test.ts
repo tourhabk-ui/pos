@@ -21,6 +21,8 @@ vi.mock('@/lib/operators/team-access', async (importOriginal) => ({
 
 const { parseTourSeats, tourSeatsLine } = await import('@/lib/operators/tour-seats-summary');
 type TourSeats = import('@/lib/operators/tour-seats-summary').TourSeats;
+type AnyDayState = import('@/lib/operators/tour-seats-summary').AnyDayState;
+const { ANY_DATE_LINE, acceptsAnyDate, pastSeasonNote } = await import('@/lib/tours/request-window');
 const { OperatorAgency } = await import('@/lib/agents/agencies/operator-agency');
 const { getOperatorTools, MY_TOURS_SEATS_RULE } = await import('@/lib/agents/sdk/operator-tools');
 const { VEDAR_SEATS_OPERATOR_CHAT_NOTE } = await import('@/lib/tours/seats-origin');
@@ -54,11 +56,11 @@ describe('разбор строки драйвера', () => {
       upcoming_bookings: '3', open_dates: '2', free_dates: '1', vedar_dates: '1', closed_dates: '2',
       next_date: '2027-07-05T00:00:00', next_free: '4', next_slots: '9', next_vedar: true, ts_schedule_kind: 'departures',
     })).toEqual({
-      upcomingBookings: 3, scheduleKind: 'departures', anyDayWindow: null, openDates: 2, freeDates: 1, vedarDates: 1, closedDates: 2,
+      upcomingBookings: 3, scheduleKind: 'departures', anyDay: null, openDates: 2, freeDates: 1, vedarDates: 1, closedDates: 2,
       next: { date: '2027-07-05', free: 4, slots: 9, vedar: true },
     });
     expect(parseTourSeats({})).toEqual({
-      upcomingBookings: 0, scheduleKind: null, anyDayWindow: null, openDates: 0, freeDates: 0, vedarDates: 0, closedDates: 0, next: null,
+      upcomingBookings: 0, scheduleKind: null, anyDay: null, openDates: 0, freeDates: 0, vedarDates: 0, closedDates: 0, next: null,
     });
   });
 
@@ -74,15 +76,25 @@ describe('разбор строки драйвера', () => {
   it('«в любой день сезона» — окно выезда тем же правилом, что у витрин: от сегодня по базе, последний выезд успевает в сезон', () => {
     const anyDay = (extra: Record<string, unknown>) => parseTourSeats({
       ts_schedule_kind: 'any_day', ts_season_start: '2027-06-01', ts_season_end: '2027-09-30', ts_today: '2027-07-10', ...extra,
-    }).anyDayWindow;
-    expect(anyDay({ ts_duration_hours: 8 })).toEqual({ kind: 'season', from: '2027-07-10', to: '2027-09-30', seasonStart: '2027-06-01', seasonEnd: '2027-09-30' });
-    expect(anyDay({ ts_multi_day_count: '5' })).toMatchObject({ kind: 'season', to: '2027-09-26' });
-    expect(anyDay({ ts_season_start: null })).toEqual({ kind: 'unbounded', why: 'not_recorded' });
-    expect(anyDay({ ts_today: '2027-10-01' })).toEqual({ kind: 'unbounded', why: 'past' });
-    expect(anyDay({ ts_season_end: '2027-06-02', ts_multi_day_count: 5 })).toEqual({ kind: 'unbounded', why: 'too_short' });
+    }).anyDay;
+    expect(anyDay({ ts_duration_hours: 8 })).toEqual({ kind: 'window', from: '2027-07-10', to: '2027-09-30' });
+    expect(anyDay({ ts_multi_day_count: '5' })).toEqual({ kind: 'window', from: '2027-07-10', to: '2027-09-26' });
+    expect(anyDay({ ts_season_start: null })).toEqual({ kind: 'season_not_recorded' });
+    expect(anyDay({ ts_today: '2027-10-01' })).toEqual({ kind: 'season_over', seasonEnd: '2027-09-30' });
+    expect(anyDay({ ts_season_end: '2027-06-02', ts_multi_day_count: 5 })).toEqual({ kind: 'season_shorter_than_tour' });
     // Тур по своим датам и «не указано» окна не получают.
-    expect(parseTourSeats({ ts_schedule_kind: 'departures', ts_season_start: '2027-06-01', ts_season_end: '2027-09-30' }).anyDayWindow).toBeNull();
-    expect(parseTourSeats({ ts_schedule_kind: 'что-то', ts_season_start: '2027-06-01', ts_season_end: '2027-09-30' })).toMatchObject({ scheduleKind: null, anyDayWindow: null });
+    expect(parseTourSeats({ ts_schedule_kind: 'departures', ts_season_start: '2027-06-01', ts_season_end: '2027-09-30' }).anyDay).toBeNull();
+    expect(parseTourSeats({ ts_schedule_kind: 'что-то', ts_season_start: '2027-06-01', ts_season_end: '2027-09-30' })).toMatchObject({ scheduleKind: null, anyDay: null });
+  });
+
+  it('сезон ещё идёт, а поездка до его конца не успевает — не «сезон кончился» (как у витрины)', () => {
+    const row = { ts_schedule_kind: 'any_day', ts_season_start: '2026-06-01', ts_season_end: '2026-12-12', ts_today: '2026-12-10', ts_multi_day_count: 5 };
+    expect(parseTourSeats(row).anyDay).toEqual({ kind: 'trip_no_longer_fits', seasonEnd: '2026-12-12' });
+    // Витрина различает те же два случая.
+    expect(pastSeasonNote({ season_start: '2026-06-01', season_end: '2026-12-12', multi_day_count: 5 }, '2026-12-10')).toMatch(/поездка уже не успевает/);
+    // Последний день сезона — ещё не «кончился».
+    expect(parseTourSeats({ ...row, ts_today: '2026-12-12' }).anyDay).toEqual({ kind: 'trip_no_longer_fits', seasonEnd: '2026-12-12' });
+    expect(parseTourSeats({ ...row, ts_today: '2026-12-13' }).anyDay).toEqual({ kind: 'season_over', seasonEnd: '2026-12-12' });
   });
 });
 
@@ -91,11 +103,11 @@ describe('строка тура', () => {
     next: Partial<{ free: number; slots: number | null; vedar: boolean }> | null, openDates = 3, freeDates = 2,
     extra: Partial<TourSeats> = {},
   ): TourSeats => ({
-    upcomingBookings: 0, scheduleKind: null, anyDayWindow: null, openDates, freeDates, vedarDates: 0, closedDates: 0,
+    upcomingBookings: 0, scheduleKind: null, anyDay: null, openDates, freeDates, vedarDates: 0, closedDates: 0,
     next: next ? { date: '2027-07-05', free: 4, slots: 9, vedar: false, ...next } : null,
     ...extra,
   });
-  const season = { kind: 'season', from: '2027-06-10', to: '2027-09-26', seasonStart: '2027-06-01', seasonEnd: '2027-09-30' } as const;
+  const season = { kind: 'window', from: '2027-06-10', to: '2027-09-26' } as const;
 
   it('открытых дат нет — так и сказано, пометки нет', () => {
     expect(tourSeatsLine(seats(null, 0, 0))).toEqual({ text: 'открытых дат впереди нет', vedarShown: false });
@@ -124,24 +136,49 @@ describe('строка тура', () => {
   });
 
   it('«в любой день сезона» без строк календаря — окно выезда, а не «открытых дат нет»', () => {
-    const line = tourSeatsLine(seats(null, 0, 0, { scheduleKind: 'any_day', anyDayWindow: season }));
+    const line = tourSeatsLine(seats(null, 0, 0, { scheduleKind: 'any_day', anyDay: season }));
     expect(line).toEqual({ text: 'в любой день сезона, выезд с 10.06.2027 по 26.09.2027', vedarShown: false });
   });
 
   it('«в любой день сезона» со строками — закрытые дни и строки-исключения с местами; пометка Ведара у общего числа', () => {
-    const line = tourSeatsLine(seats({ vedar: true }, 1, 1, { scheduleKind: 'any_day', anyDayWindow: season, closedDates: 2 }));
+    const line = tourSeatsLine(seats({ vedar: true }, 1, 1, { scheduleKind: 'any_day', anyDay: season, closedDates: 2 }));
     expect(line.text).toBe('в любой день сезона, выезд с 10.06.2027 по 26.09.2027; закрыто дней впереди: 2; '
       + 'дней с записанным числом мест: 1, ближайший 05.07 (свободно 4, всего мест 9 — число назвал Ведар)');
     expect(line.vedarShown).toBe(true);
     expect(line.text).not.toMatch(/других открытых дат нет|открытых дат впереди нет/);
   });
 
-  it('«в любой день сезона» без окна — почему туристы этого не видят', () => {
-    const why = (w: 'not_recorded' | 'past' | 'too_short') =>
-      tourSeatsLine(seats(null, 0, 0, { scheduleKind: 'any_day', anyDayWindow: { kind: 'unbounded', why: w } })).text;
-    expect(why('not_recorded')).toBe('в любой день сезона, но сезон не записан — туристы этого не видят; начало и конец сезона ставятся в карточке тура');
-    expect(why('past')).toBe('в любой день сезона, но сезон кончился — туристы этого не видят; новый сезон ставится в карточке тура');
-    expect(why('too_short')).toBe('в любой день сезона, но сезон короче самого тура — туристы этого не видят');
+  it('«в любой день сезона» без окна — почему окна нет и что на деле видит турист', () => {
+    const line = (anyDay: AnyDayState) => tourSeatsLine(seats(null, 0, 0, { scheduleKind: 'any_day', anyDay })).text;
+    const seen = 'туристы видят «Любая дата — места подтвердит оператор» и оставляют заявку на любой незакрытый день';
+    expect(line({ kind: 'season_not_recorded' }))
+      .toBe(`в любой день сезона, но сезон не записан — ${seen}; чтобы заявки шли только в сезон, начало и конец сезона ставятся в карточке тура`);
+    expect(line({ kind: 'season_over', seasonEnd: '2026-11-10' }))
+      .toBe(`в любой день сезона, но записанный сезон кончился 10.11.2026 — ${seen}; новый сезон ставится в карточке тура`);
+    expect(line({ kind: 'trip_no_longer_fits', seasonEnd: '2026-12-12' }))
+      .toBe(`в любой день сезона, но до конца сезона (12.12.2026) поездка уже не успевает — ${seen}; новый сезон ставится в карточке тура`);
+    expect(line({ kind: 'season_shorter_than_tour' }))
+      .toBe(`в любой день сезона, но сезон короче самого тура — ${seen}; сезон и длительность правятся в карточке тура`);
+  });
+
+  it('что строка обещает о туристе, то и делает витрина: тур без окна сезона принимает любую дату', () => {
+    // Те же записанные данные тура — в строку оператору и в правило витрины.
+    const cases = [
+      { season_start: null, season_end: null, multi_day_count: null, today: '2026-12-10' },
+      { season_start: '2026-05-24', season_end: '2026-11-10', multi_day_count: null, today: '2026-12-10' },
+      { season_start: '2026-06-01', season_end: '2026-12-12', multi_day_count: 5, today: '2026-12-10' },
+      { season_start: '2027-06-01', season_end: '2027-06-02', multi_day_count: 5, today: '2026-12-10' },
+    ];
+    for (const c of cases) {
+      const s = parseTourSeats({
+        ts_schedule_kind: 'any_day', ts_season_start: c.season_start, ts_season_end: c.season_end,
+        ts_multi_day_count: c.multi_day_count, ts_today: c.today,
+      });
+      expect(s.anyDay?.kind).not.toBe('window');
+      expect(tourSeatsLine(s).text).toContain(`«${ANY_DATE_LINE}»`);
+      // Тур «в любой день сезона» календаря не ведёт (keepsScheduleSql), и витрина берёт любую дату.
+      expect(acceptsAnyDate({ ...c, keeps_schedule: false }, c.today)).toBe(true);
+    }
   });
 
   it('закрытые дни у тура по своим датам в строку не идут: закрытая дата — не открытая', () => {
@@ -219,24 +256,32 @@ describe('my_tours помощника на сайте', () => {
     expect(plain.tours[0]).toMatchObject({ next_date: null, next_date_free_seats: null, next_date_total_seats: null, next_date_total_seats_by_vedar: null });
   });
 
-  it('тур «в любой день сезона» — окно или причина, почему его нет; правило объясняет оба поля', async () => {
+  it('тур «в любой день сезона» — окно или почему его нет и что турист может; правило объясняет каждое поле', async () => {
     const anyDay = { ts_schedule_kind: 'any_day', ts_season_start: '2027-06-01', ts_season_end: '2027-09-30', ts_today: '2027-07-10', ts_duration_hours: 8 };
+    const extra = { is_published: true, activity_type: 'hiking', duration_hours: 8 };
     query.mockResolvedValueOnce({ rows: [
-      { ...row('Тур 1', anyDay), is_published: true, activity_type: 'hiking', duration_hours: 8 },
-      { ...row('Тур 2', { ...anyDay, ts_today: '2027-10-01' }), is_published: true, activity_type: 'hiking', duration_hours: 8 },
-      { ...row('Тур 3', { ts_schedule_kind: 'departures' }), is_published: true, activity_type: 'hiking', duration_hours: 8 },
+      { ...row('Тур 1', anyDay), ...extra },
+      { ...row('Тур 2', { ...anyDay, ts_today: '2027-10-01' }), ...extra },
+      { ...row('Тур 3', { ts_schedule_kind: 'departures' }), ...extra },
+      { ...row('Тур 4', { ...anyDay, ts_today: '2027-09-28', ts_duration_hours: null, ts_multi_day_count: 5 }), ...extra },
+      { ...row('Тур 5', { ...anyDay, ts_season_end: null }), ...extra },
     ] });
     const out = JSON.parse(await tool().execute({})) as { tours: Array<Record<string, unknown>> };
     expect(out.tours[0]).toMatchObject({ schedule_kind: 'any_day', any_day_window: { from: '2027-07-10', to: '2027-09-30' } });
-    expect(out.tours[0]).not.toHaveProperty('any_day_not_open');
-    expect(out.tours[1]).toMatchObject({ schedule_kind: 'any_day', any_day_not_open: 'season_over' });
+    expect(out.tours[0]).not.toHaveProperty('any_day_no_window');
+    expect(out.tours[0]).not.toHaveProperty('accepts_any_date');
+    expect(out.tours[1]).toMatchObject({ schedule_kind: 'any_day', any_day_no_window: 'season_over', accepts_any_date: true, season_end: '2027-09-30' });
     expect(out.tours[1]).not.toHaveProperty('any_day_window');
     expect(out.tours[2]).toMatchObject({ schedule_kind: 'departures' });
-    expect(out.tours[2]).not.toHaveProperty('any_day_window');
-    expect(out.tours[2]).not.toHaveProperty('any_day_not_open');
-    for (const field of ['any_day_window', 'any_day_not_open', 'season_not_recorded', 'season_over', 'season_shorter_than_tour', 'upcoming_bookings']) {
+    for (const f of ['any_day_window', 'any_day_no_window', 'accepts_any_date', 'season_end']) expect(out.tours[2]).not.toHaveProperty(f);
+    expect(out.tours[3]).toMatchObject({ any_day_no_window: 'trip_no_longer_fits', accepts_any_date: true, season_end: '2027-09-30' });
+    expect(out.tours[4]).toMatchObject({ any_day_no_window: 'season_not_recorded', accepts_any_date: true });
+    expect(out.tours[4]).not.toHaveProperty('season_end');
+    for (const field of ['any_day_window', 'any_day_no_window', 'accepts_any_date', 'season_end', 'season_not_recorded', 'season_over',
+      'trip_no_longer_fits', 'season_shorter_than_tour', 'upcoming_bookings', ANY_DATE_LINE]) {
       expect(MY_TOURS_SEATS_RULE).toContain(field);
     }
+    expect(MY_TOURS_SEATS_RULE).not.toMatch(/туристы «любой день» не видят/);
   });
 
   it('правило запрещает складывать места по датам и требует пометку Ведара', () => {

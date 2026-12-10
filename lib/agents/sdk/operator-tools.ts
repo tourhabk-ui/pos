@@ -19,6 +19,7 @@ import { checkPriceMove } from '@/lib/agents/kernel/guardrails';
 import { redactPII } from '@/lib/security/pii-redact';
 import { parseTourSeats, tourSeatsColumnsSql, tourSeatsJoinsSql, type TourSeats, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
 import { VEDAR_SEATS_OPERATOR_CHAT_NOTE } from '@/lib/tours/seats-origin';
+import { ANY_DATE_LINE } from '@/lib/tours/request-window';
 
 /**
  * Ключ идемпотентности мутации на ИНВОКАЦИЮ: seed приходит от запроса
@@ -164,20 +165,24 @@ export const MY_TOURS_SEATS_RULE =
   + 'а не оператор: назови его с пометкой «число назвал Ведар» и перескажи vedar_seats_note. '
   + 'Если schedule_kind = any_day, тур выезжает в любой день окна any_day_window, а даты календаря '
   + '(open_dates_ahead, next_date) — исключения с записанным числом мест; не говори, что у такого тура '
-  + 'нет открытых дат. Если вместо окна стоит any_day_not_open, туристы «любой день» не видят: '
-  + 'season_not_recorded — сезон не записан, season_over — сезон кончился, season_shorter_than_tour — '
-  + 'сезон короче тура; сезон ставится в карточке тура. '
+  + 'нет открытых дат. Если вместо окна стоит any_day_no_window, окна сезона нет, и туристы видят '
+  + `«${ANY_DATE_LINE}»: заявку можно оставить на любой незакрытый день, вне сезона тоже `
+  + '(accepts_any_date = true). Почему окна нет: season_not_recorded — сезон не записан; season_over — '
+  + 'записанный сезон кончился (season_end); trip_no_longer_fits — сезон ещё идёт до season_end, '
+  + 'но поездка до его конца уже не успевает; season_shorter_than_tour — сезон короче тура. '
+  + 'Не говори, что туристы такого тура не видят; чтобы заявки шли только в сезон, сезон ставится в карточке тура. '
   + 'upcoming_bookings — брони, которые ждут тура (новые, подтверждённые, ждут оплаты), а не все брони за всё время.';
 
-const NOT_OPEN_WHY = { not_recorded: 'season_not_recorded', past: 'season_over', too_short: 'season_shorter_than_tour' } as const;
-
-/** Окно тура «в любой день сезона» для модели: окно выезда или почему его нет. */
+/** Тур «в любой день сезона» для модели: окно выезда или почему его нет и что видит турист. */
 function anyDayFields(s: TourSeats): Record<string, unknown> {
-  const w = s.anyDayWindow;
-  if (!w) return {};
-  return w.kind === 'season'
-    ? { any_day_window: { from: w.from, to: w.to } }
-    : { any_day_not_open: NOT_OPEN_WHY[w.why] };
+  const a = s.anyDay;
+  if (!a) return {};
+  if (a.kind === 'window') return { any_day_window: { from: a.from, to: a.to } };
+  return {
+    any_day_no_window: a.kind,
+    accepts_any_date: true,
+    ...('seasonEnd' in a ? { season_end: a.seasonEnd } : {}),
+  };
 }
 
 const myTours: SDKTool = {
