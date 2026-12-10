@@ -17,6 +17,8 @@ import { saveTourChange } from '@/lib/tours/tour-change';
 import { executeGovernedAction, hashInput } from '@/lib/agents/kernel';
 import { checkPriceMove } from '@/lib/agents/kernel/guardrails';
 import { redactPII } from '@/lib/security/pii-redact';
+import { TOUR_SEATS_COLUMNS_SQL, parseTourSeats, tourSeatsJoinsSql, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE } from '@/lib/tours/seats-origin';
 
 /**
  * Ключ идемпотентности мутации на ИНВОКАЦИЮ: seed приходит от запроса
@@ -149,9 +151,21 @@ const SAME_VERSION_SQL = `date_trunc('milliseconds', updated_at) = date_trunc('m
 
 // ── My Tours ─────────────────────────────────────────────────
 
+/**
+ * Как читать места в ответе `my_tours` — модели, которая перескажет их
+ * оператору. Свободные места по датам не складываются: у многодневного тура
+ * одно место занято на всех днях выезда.
+ */
+export const MY_TOURS_SEATS_RULE =
+  'Свободные места названы только на ближайшей открытой дате (next_date_free_seats): '
+  + 'всего мест за вычетом броней и занятых мест, не больше группы тура. '
+  + 'Не складывай места по датам и не называй next_date_total_seats свободными местами. '
+  + 'Если next_date_total_seats_by_vedar = true, общее число мест на этой дате поставил Ведар, '
+  + 'а не оператор: назови его с пометкой «число назвал Ведар» и перескажи vedar_seats_note.';
+
 const myTours: SDKTool = {
   name: 'my_tours',
-  description: 'Показать список туров оператора с ключевой статистикой: название, цена, бронирования, ближайшая дата, свободные места.',
+  description: 'Показать список туров оператора: название, цена, действующие бронирования, открытые даты впереди, ближайшая открытая дата и свободные места на ней.',
   parameters: {
     type: 'object',
     properties: {
@@ -171,25 +185,47 @@ const myTours: SDKTool = {
         ? ''
         : 'AND ot.is_active = true';
 
-    const res = await pool.query(
-      `SELECT ot.id, ot.title, ot.base_price, ot.is_published,
-              ot.activity_type, ot.duration_hours,
-              COUNT(ob.id)::int AS bookings_count,
-              MIN(CASE WHEN ta.date >= CURRENT_DATE THEN ta.date END)::text AS next_date,
-              SUM(CASE WHEN ta.date >= CURRENT_DATE THEN ta.available_slots ELSE 0 END)::int AS available_slots
-       FROM operator_tours ot
-       LEFT JOIN operator_bookings ob ON ob.operator_tour_id = ot.id AND ob.booking_status != 'cancelled'
-       -- ta.operator_tour_id, а НЕ ta.tour_id: колонку tour_id объявляла
-       -- призрачная копия таблицы в lib/database/schema.sql, которую деплой
-       -- не применяет вовсе. Настоящая таблица создана миграцией 040 и
-       -- ссылается на operator_tours (issue #1331, 22.08.2026).
-       LEFT JOIN tour_availability ta ON ta.operator_tour_id = ot.id
-       WHERE ot.operator_id = $1 AND ot.deleted_at IS NULL ${statusFilter}
-       GROUP BY ot.id
-       ORDER BY ot.is_active DESC, ot.title`,
-      [operatorId],
-    );
-    return JSON.stringify({ tours: res.rows, count: res.rowCount });
+    // Места — общим читателем (lib/operators/tour-seats-summary): брони и даты
+    // в своих подзапросах (прежний JOIN умножал одно на другое), отменённые и
+    // снятые даты не в счёт, свободные — за вычетом броней, пометка Ведара.
+    // ta.operator_tour_id, а НЕ ta.tour_id: колонку tour_id объявляла призрачная
+    // копия таблицы в lib/database/schema.sql (issue #1331, 22.08.2026).
+    let rows: Array<TourSeatsRow & Record<string, unknown>>;
+    try {
+      ({ rows } = await pool.query<TourSeatsRow & Record<string, unknown>>(
+        `SELECT ot.id, ot.title, ot.base_price, ot.is_published,
+                ot.activity_type, ot.duration_hours, ${TOUR_SEATS_COLUMNS_SQL}
+           FROM operator_tours ot ${tourSeatsJoinsSql('ot')}
+          WHERE ot.operator_id = $1 AND ot.deleted_at IS NULL ${statusFilter}
+          ORDER BY ot.is_active DESC, ot.title`,
+        [operatorId],
+      ));
+    } catch (err) {
+      console.error('[operator-tools] my_tours не прочитался, SQLSTATE', (err as { code?: string }).code ?? 'нет SQLSTATE');
+      return JSON.stringify({ error: 'Туры сейчас не прочитались — это сбой чтения, а не «туров нет». Предложите повторить позже.' });
+    }
+    const tours = rows.map((r) => {
+      const s = parseTourSeats(r);
+      return {
+        id: r.id, title: r.title, base_price: r.base_price, is_published: r.is_published,
+        activity_type: r.activity_type, duration_hours: r.duration_hours,
+        bookings_count: s.bookings,
+        open_dates_ahead: s.openDates,
+        dates_with_free_seats: s.freeDates,
+        dates_total_seats_by_vedar: s.vedarDates,
+        next_date: s.next?.date ?? null,
+        next_date_free_seats: s.next ? s.next.free : null,
+        next_date_total_seats: s.next ? s.next.slots : null,
+        next_date_total_seats_by_vedar: s.next ? s.next.vedar : null,
+      };
+    });
+    const vedar = tours.some((t) => t.dates_total_seats_by_vedar > 0);
+    return JSON.stringify({
+      tours,
+      count: tours.length,
+      seats_rule: MY_TOURS_SEATS_RULE,
+      ...(vedar ? { vedar_seats_note: VEDAR_SEATS_OPERATOR_CHAT_NOTE } : {}),
+    });
   },
 };
 
