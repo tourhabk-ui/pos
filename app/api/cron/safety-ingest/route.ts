@@ -386,7 +386,21 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           COALESCE(${PARK_STATUS_UNKNOWN_SQL}, false) AS park_unknown,
           -- Закрытие парка на межсезонье (#3487, 19.11): тропы закрыты до
           -- сезона, опасности дня оно не называет. Жёлтый своим правилом ниже.
-          COALESCE(ea.id::text = ANY($3::text[]), false) AS park_season
+          COALESCE(ea.id::text = ANY($3::text[]), false) AS park_season,
+          -- Одно межсезонное закрытие одних и тех же парков разными словами
+          -- (#4244): сводка 03.12 «…— маршруты закрыты» и прежняя «…— закрыты
+          -- на осенний период» стояли у места рядом. Ключ — набор парков
+          -- строки; то же правило, что у ленты (sameEvent в
+          -- lib/safety/ticker-compact.ts). Только межсезонные: у них опасности
+          -- нет по правилу (park-season.ts). Красное закрытие несёт причину —
+          -- в заголовке («из-за медведя») или в описании (#3607) — и с другим
+          -- не сводится: причина пропала бы.
+          CASE WHEN ea.alert_type = 'park_closure' AND hz.phrase IS NULL
+                    AND ea.id::text = ANY($3::text[])
+                    AND cardinality(COALESCE(ea.affected_parks, '{}')) > 0
+               THEN array_to_string(ARRAY(SELECT DISTINCT p FROM unnest(ea.affected_parks) AS p ORDER BY p), ',')
+          END AS park_set,
+          COALESCE(ea.last_published_at, ea.created_at) AS published
         FROM location_real_time_status lrs
         LEFT JOIN agent_route_knowledge ark ON ark.id = lrs.agent_route_id
         LEFT JOIN external_alerts ea
@@ -400,11 +414,30 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         -- Теперь дедуп отдельным шагом, чтобы ниже осталась ВОЗМОЖНОСТЬ
         -- отсортировать: у array_agg(DISTINCT ...) порядок задать нечем,
         -- кроме самого title.
-        SELECT DISTINCT ON (lrs_id, title) lrs_id, title, severity, zonal, park_unknown, park_season
-        FROM matched
-        -- Из повторов одного заголовка остаётся не межсезонный: сомнение — в
-        -- сторону красного.
-        ORDER BY lrs_id, title, severity DESC, zonal, park_season
+        --
+        -- Межсезонное закрытие тех же парков другими словами (#4244) — тоже
+        -- повтор, если оно того же уровня: ключ несёт уровень и признаки, от
+        -- которых зависит цвет, и цвет места сведение не меняет. Остаётся
+        -- последняя сводка, её словами; разный уровень — обе строки.
+        -- Шагов два: сначала повторы одного заголовка, потом закрытия одних
+        -- парков (иначе один заголовок разного уровня встал бы дважды).
+        SELECT DISTINCT ON (lrs_id, dedup_key) lrs_id, title, severity, zonal, park_unknown, park_season
+        FROM (
+          SELECT t.*,
+                 CASE WHEN t.park_set IS NOT NULL
+                      THEN 'park:' || t.park_set || '|' || t.severity || '|' || t.zonal || '|' || t.park_unknown || '|' || t.park_season
+                      ELSE 'title:' || t.title
+                 END AS dedup_key
+            FROM (
+              SELECT DISTINCT ON (lrs_id, title) *
+                FROM matched
+               -- Из повторов одного заголовка остаётся не межсезонный:
+               -- сомнение — в сторону красного.
+               ORDER BY lrs_id, title, severity DESC, zonal, park_season, published DESC NULLS LAST
+            ) t
+        ) keyed
+        -- Из закрытий одних парков — последняя сводка.
+        ORDER BY lrs_id, dedup_key, published DESC NULLS LAST, title
       ),
       agg AS (
         -- ПОРЯДОК ПО ОПАСНОСТИ, а не по алфавиту (правка 15.09).
