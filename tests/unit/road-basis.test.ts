@@ -102,6 +102,32 @@ describe('канал «Право на Руль»: посты по блоку, �
     expect(closed.description).not.toMatch(/@pravonarul/);
   });
 
+  // 10.12, скриншот владельца: пуш «Ограничение проезда — Камчатка» уровня
+  // «опасно» о посте об ОТКРЫТИИ зимнего маршрута, с обрывом «…низкого давл.».
+  it('открытие маршрута с условием — ограничение уровня 1 (без пуша); без условия, «снято ограничение» — не в ленту; объезд — закрытие', () => {
+    const at = '2026-12-10T07:15:00+00:00';
+    const p = (id: number, text: string) => ({ id: `t.me/pravonarul/${id}`, url: `https://t.me/pravonarul/${id}`, text, datetime: at, photos: [] });
+    const OPENED = 'Природный парк «Вулканы Камчатки» открыл маршрут «На Авачинский перевал и экструзию Верблюд: зимний на колёсной технике». '
+      + 'Проезд доступен на автомобильном транспорте, оборудованном шинами низкого давления. Для остального транспорта проезд закрыт.';
+    const withCondition = channel.classifyRoadChannelPost(p(19001, OPENED))!;
+    expect(withCondition).toMatchObject({ alert_type: 'road_closure', severity: 1 });
+    // Заголовок — по границе слова с многоточием, а не «…низкого давл».
+    expect(withCondition.title.length).toBeLessThanOrEqual(200);
+    expect(withCondition.title).toMatch(/…$/);
+    expect(withCondition.title).not.toMatch(/давл…$/);
+    expect(OPENED.startsWith(withCondition.title.slice(0, -1))).toBe(true);
+
+    // Открытие без условия — в ленту не идёт, как «косу открыли для проезда».
+    expect(channel.classifyRoadChannelPost(p(19002, 'Природный парк открыл зимний маршрут на Авачинский перевал'))).toBeNull();
+    // «Снято ограничение» само содержит слово ограничения — это не ограничение.
+    expect(channel.classifyRoadChannelPost(p(19003, 'На Камчатке снято ограничение проезда для легкового транспорта на участке Мильково — Ключи'))).toBeNull();
+    expect(channel.classifyRoadChannelPost(p(19004, 'Ограничение движения на трассе Петропавловск — Мильково снято'))).toBeNull();
+    // Объездной маршрут открыт, а дорога перекрыта — это закрытие, уровень прежний.
+    expect(channel.classifyRoadChannelPost(p(19005, 'Проезд на Паратунку закрыт из-за паводка, открыли объездной маршрут через Термальный'))?.severity).toBe(2);
+    // Закрытие без слов открытия — как было.
+    expect(channel.classifyRoadChannelPost(p(19006, 'Закрыт проезд к Мутновскому из-за снега'))?.severity).toBe(2);
+  });
+
   it('срок — названный постом, по Камчатке, вверх: «до 10 утра» в 18:05 — до 10:00 следующего дня', () => {
     const closed = channel.classifyRoadChannelPost(posts[0])!;
     const until = new Date(new Date(CLOSED_AT).getTime() + closed.expires_hours * 3_600_000);

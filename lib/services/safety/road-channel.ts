@@ -14,7 +14,9 @@
  * Канал пишет про дороги вообще: ДТП, ремонт улиц, штрафы. В ленту туриста
  * берутся ТОЛЬКО ограничения проезда: тот же detectRoadRestriction, что у
  * МЧС, и два отсева сверху — происшествия (ДТП, авария) и городские улицы.
- * Открытие проезда закрытием не считается.
+ * Открытие проезда закрытием не считается; открытие с условием («открыл
+ * маршрут… проезд — на шинах низкого давления») — ограничение уровня 1, без
+ * пуша, а не закрытие (10.12).
  *
  * Срок. Текст поста говорит его сам: «пока до 10 утра», «продлили ещё на
  * сутки — до десяти утра завтрашнего дня». Он и становится сроком пункта
@@ -30,6 +32,7 @@
 import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
+import { clipAtWord } from '@/lib/text/clip-at-word';
 
 export const ROAD_CHANNEL = 'pravonarul';
 /** Сколько последних постов страницы разбирать: t.me/s отдаёт около двадцати. */
@@ -89,8 +92,22 @@ export function parseChannelPosts(html: string, channel: string = ROAD_CHANNEL):
 const INCIDENT_RE = /(?<![а-яё])дтп(?![а-яё])|авари[яиюей]|столкновени|столкнул|(?<![а-яё])сбил[аи]?(?![а-яё])|наезд|погиб|пострадал|опрокинул|съехал[аи]?\s+в\s+кювет/i;
 /** Городская улица: ремонт и перекрытие улиц Петропавловска к маршрутам туриста не относятся. */
 const CITY_STREET_RE = /(?<![а-яё])улиц[аеуыи]?(?![а-яё])|(?<![а-яё])ул\.\s|(?<![а-яё])проспект|(?<![а-яё])пр-т(?![а-яё])|(?<![а-яё])переул|(?<![а-яё])площад[ьи](?![а-яё])/i;
-/** Открытие — не закрытие: «косу открыли для проезда», «движение восстановлено». */
-const REOPEN_RE = /открыл[аи]?\s+(?:для\s+)?(?:проезд|движени)|(?:проезд|движени)[а-яё]*\s+(?:снова\s+)?(?:открыт|восстановлен|возобновлен)|открыт[аоы]?\s+для\s+проезда/i;
+/**
+ * Открытие — не закрытие: «косу открыли для проезда», «движение восстановлено».
+ *
+ * 10.12 (скриншот владельца): пуш «Ограничение проезда — Камчатка» уровня
+ * «опасно» о посте «Природный парк «Вулканы Камчатки» открыл маршрут «На
+ * Авачинский перевал… зимний на колёсной технике». Проезд доступен на
+ * автомобильном транспорте, оборудованном шинами низкого давления». Шаблон
+ * знал только «открыли проезд/движение»; «открыл маршрут» и «снято
+ * ограничение» он не узнавал, и слово ограничения ниже по тексту делало из
+ * открытия закрытие — самую значимую тревогу края.
+ */
+const REOPEN_SOURCE = String.raw`открыл[аи]?\s+(?:для\s+)?(?:проезд|движени)[а-яё]*|(?:проезд|движени)[а-яё]*\s+(?:снова\s+)?(?:открыт|восстановлен|возобновлен)[а-яё]*|открыт[аоы]?\s+для\s+проезда|открыл[аи]?\s+(?:[^\s.,;!?]+\s+){0,3}?маршрут[а-яё]*|снят[оаы]?\s+(?:временн[а-яё]*\s+)?ограничени[а-яё]*|ограничени[а-яё]*\s+(?:[^\s.,;!?]+\s+){0,8}?снят[оаы]?(?![а-яё])`;
+const REOPEN_RE = new RegExp(REOPEN_SOURCE, 'i');
+const REOPEN_ALL_RE = new RegExp(REOPEN_SOURCE, 'gi');
+/** «Открыт объездной маршрут» — рядом с ним настоящее перекрытие, это не открытие. */
+const DETOUR_RE = /объезд/i;
 
 /**
  * Формулировки канала, которых нет у МЧС: «косу закрыли для проезда»,
@@ -151,9 +168,16 @@ export function closureUntil(text: string, publishedAt: Date): Date | null {
 export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null {
   const text = post.text;
   if (text.length < 20) return null;
-  if (INCIDENT_RE.test(text) || CITY_STREET_RE.test(text) || REOPEN_RE.test(text)) return null;
-  const road = detectRoadRestriction(text.toLowerCase()) ?? (CHANNEL_ROAD_RE.test(text) ? { severity: 2 as const } : null);
-  if (!road) return null;
+  if (INCIDENT_RE.test(text) || CITY_STREET_RE.test(text)) return null;
+  // Открытие судится по остатку текста без слов открытия: «снято ограничение
+  // проезда» само содержит слово ограничения. Остаток пуст от ограничений —
+  // в ленту не идёт; есть условие («остальному транспорту проезд закрыт») —
+  // это ограничение, а не закрытие: уровень 1, без пуша (порог пуша — 2).
+  const reopen = !DETOUR_RE.test(text) && REOPEN_RE.test(text);
+  const scan = reopen ? text.replace(REOPEN_ALL_RE, ' ') : text;
+  const found = detectRoadRestriction(scan.toLowerCase()) ?? (CHANNEL_ROAD_RE.test(scan) ? { severity: 2 as const } : null);
+  if (!found) return null;
+  const road = reopen ? { severity: 1 as const } : found;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
   const until = closureUntil(text, publishedAt);
@@ -168,7 +192,9 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
     published_at: publishedAt,
     alert_type: 'road_closure',
     severity: road.severity,
-    title: clean.split('\n')[0].replace(/[,;:\s]+$/, '').slice(0, 200) || 'Ограничение проезда',
+    // По границе слова с многоточием (10.12): срез на 200-м знаке дал пуш
+    // «…шинами низкого давл.» — пуш дописал к обрывку точку.
+    title: clipAtWord(clean.split('\n')[0].replace(/[,;:\s]+$/, ''), 199) || 'Ограничение проезда',
     description: clean.slice(0, 800),
     affected_zones: mchs_zones(clean),
     expires_hours: hours,
