@@ -126,6 +126,20 @@ describe('классификатор road_closure', () => {
     expect(detectRoadRestriction('Сроки открытия и закрытия зимника уточняются, движение ограничено для грузовиков')?.severity).toBe(1);
   });
 
+  it('«парк закрыл маршрут» рядом со «сроками открытия и закрытия» — закрытие (до правки его ловило только слово из сроков)', () => {
+    const closing = 'Природный парк «Вулканы Камчатки» закрыл маршрут на Авачинский перевал для колёсной техники. '
+      + 'Сроки открытия и закрытия маршрута зависят от погоды';
+    expect(detectRoadRestriction(closing.toLowerCase())?.severity).toBe(2);
+    expect(classifyMchsItem('park-closed', 'Парк закрыл маршрут на перевал', closing,
+      new Date().toISOString(), 'https://kamgov.ru/news/park-closed')).toMatchObject({ alert_type: 'road_closure', severity: 2 });
+    expect(detectRoadRestriction('В парке закрыли зимний маршрут на перевал')?.severity).toBe(2);
+    // Открытие маршрута — не закрытие; рассказ «который закрыли» глагол перед маршрутом не даёт.
+    expect(detectRoadRestriction('Парк открыл маршрут на перевал для колёсной техники')).toBeNull();
+    expect(detectRoadRestriction('Открыли проезд по маршруту, который закрыли на осень')).toBeNull();
+    expect(detectRoadRestriction('Ранее парк закрыл маршрут из-за снега, сегодня его открыли')).toBeNull();
+    expect(detectRoadRestriction('Ранее проезд открыли, сегодня парк закрыл маршрут')?.severity).toBe(2);
+  });
+
   it('нейтральная новость не классифицируется как road_closure', () => {
     const event = classifyMchsItem(
       'news-2',

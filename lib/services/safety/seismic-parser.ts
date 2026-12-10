@@ -271,9 +271,26 @@ export function withoutOpenCloseTerms(text: string): string {
   return text.replace(OPEN_CLOSE_TERMS_RE, ' ');
 }
 
+/**
+ * «Парк закрыл маршрут» — закрытие глаголом (проверка 10.12). Правила выше знают
+ * «закрыт маршрут» и «маршрут закрыт», но не «закрыл маршрут». Пока «сроки
+ * открытия и закрытия» оставались в тексте, такую новость ловило их слово
+ * «закрытия»; вырезание его унесло бы, и закрытие пропало бы из ленты.
+ * Глагол стоит прямо перед маршрутом (через одно-два слова): «маршрут, который
+ * закрыли на осень» — рассказ о прошлом, его это правило не берёт. «Ранее парк
+ * закрыл маршрут» в новости об открытии — тоже прошлое: такой глагол
+ * вырезается до проверки, и до этого правила его не ловило ничто.
+ */
+const ROUTE_CLOSED_BY_VERB_RE = /(?:за|пере)крыл[аи]?\s+(?:[а-яё-]+\s+){0,2}?маршрут/i;
+const EARLIER_CLOSED_VERB_RE = /ранее\s+(?:[а-яё-]+\s+){0,2}?(?:за|пере)крыл[а-яё]*/gi;
+
+function closesRouteByVerb(text: string): boolean {
+  return ROUTE_CLOSED_BY_VERB_RE.test(text.replace(EARLIER_CLOSED_VERB_RE, ' '));
+}
+
 export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
   const text = withoutOpenCloseTerms(raw);
-  if (!ROAD_RESTRICTION_RE.test(text)) {
+  if (!ROAD_RESTRICTION_RE.test(text) && !closesRouteByVerb(text)) {
     if (ROAD_DAMAGE_RE.test(text) && !ROAD_REPAIRED_RE.test(text)) return { severity: 1 };
     return null;
   }
@@ -283,7 +300,7 @@ export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
   // Закрытие «ранее» уровня не поднимает; закрытие сегодня в том же тексте
   // («остальная часть по-прежнему закрыта») — поднимает, как раньше.
   const now = text.replace(PAST_CLOSURE_RE, ' ');
-  const severity: 1 | 2 = /закрыт|перекрыт|разреш[её]н[а-яё]*\s+только/i.test(now) ? 2 : 1;
+  const severity: 1 | 2 = /закрыт|перекрыт|разреш[её]н[а-яё]*\s+только/i.test(now) || closesRouteByVerb(now) ? 2 : 1;
   return { severity };
 }
 
