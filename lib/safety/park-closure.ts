@@ -443,9 +443,18 @@ export interface ParkRouteOpening {
  */
 export function detectParkRouteOpening(text: string, publishedAt?: Date): ParkRouteOpening | null {
   if (!/парк/i.test(text)) return null;
+  const chunks = text.split(/(?<=[!?;\n])|(?<=\.)(?!\d)|(?<=[^\d]\.)/);
+  // Закрытие в ЛЮБОМ предложении текста — отказ целиком (ревью безопасности
+  // #4268): «Приостановлено посещение Авачинского перевала из-за циклона.
+  // Парк открыл маршрут «…»» записал бы открытие и сделал место зелёным.
+  // detectParkClosure такое закрытие не берёт — в нём не назван парк, — и
+  // classifyMchsItem его не видит; дорожный канал не проверял закрытие вовсе.
+  // «Сроки открытия и закрытия маршрута могут быть скорректированы» в
+  // новости об открытии — не закрытие (schedule-terms).
+  const stripped = withoutOpeningScheduleTerms(text.toLowerCase());
+  if (stripped.split(/(?<=[!?;\n])|(?<=\.)(?!\d)|(?<=[^\d]\.)/).some((s) => CLOSURE_RE.test(s))) return null;
   const routes: string[] = [];
   const parks: string[] = [];
-  const chunks = text.split(/(?<=[!?;\n])|(?<=\.)(?!\d)|(?<=[^\d]\.)/);
   for (const chunk of chunks) {
     const sentence = chunk.trim();
     if (!sentence || /\?$/.test(sentence)) continue;

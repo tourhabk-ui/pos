@@ -483,8 +483,11 @@ export const PARK_SCOPE_SQL = `(${PARK_MEMBERSHIP_SQL})
  *  - открытие не отклонено администратором (`ended_by IS NULL`).
  * Остальные места парка и маршруты открытие одного маршрута не трогает.
  */
+// COALESCE — не стиль (Bugbot #4268): у закрытия без external_id сравнение с
+// шаблоном даёт NULL, `NOT (NULL AND TRUE)` — тоже NULL, и такое закрытие
+// переставало накрывать место вовсе. Нет id — не из ленты, накрывает.
 const PARK_ROUTE_OPENED_SQL = `
-    (ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}' OR ea.external_id ~ '${FEED_ID_PATTERN}')
+    (ea.alert_type = '${PARK_STATUS_UNKNOWN_TYPE}' OR COALESCE(ea.external_id ~ '${FEED_ID_PATTERN}', FALSE))
     AND EXISTS (
       SELECT 1
         FROM external_alerts ro

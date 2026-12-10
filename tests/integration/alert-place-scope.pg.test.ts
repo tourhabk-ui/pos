@@ -1532,9 +1532,15 @@ withPg('кого накрывает предупреждение', () => {
       expect(await coveredBy(repeated)).toContain(ON_PARK_ROUTE.id);
     });
 
-    it('ручную запись администратора и строку чужой формы id открытие из ленты не снимает', async () => {
+    it('ручную запись администратора, строку чужой формы id и строку без id открытие из ленты не снимает', async () => {
       expect(await coveredBy(await closure(480, 'manual-4266'))).toContain(ON_PARK_ROUTE.id);
       expect(await coveredBy(await closure(480, 'park_closure-чужой-4266'))).toContain(ON_PARK_ROUTE.id);
+      // Bugbot #4268: NULL ~ шаблон — NULL, и без COALESCE строка выпадала целиком.
+      const noId = await closure(480, 'x');
+      await pool.query(`UPDATE external_alerts SET external_id = NULL WHERE id::text = $1`, [noId]);
+      const covered = await coveredBy(noId);
+      expect(covered).toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
     });
 
     it('повторный проход привязанное не трогает; маршрут без названного места — назван в ответе, мест нет', async () => {
