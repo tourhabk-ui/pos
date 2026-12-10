@@ -103,7 +103,7 @@ function readTgBody(method: string, body: unknown): TgSent {
 import { AI_IMAGE_LABEL, AI_IMAGE_LABEL_HTML, aiImageLabelOverflow, coverMadeByAi, fitBodyWithTail, imageUrlMadeByAi, stripAiImageLabel, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
 import { withAiChannelFooter } from '@/lib/notifications/ai-channel-footer';
 import { repairTelegramHtml, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
-import { postAINewsToChannel, postToAllChannels, postSafetyToChannel, postTravelNewsToChannel, tgPostPhoto } from '@/lib/notifications/telegram-channel';
+import { postAINewsToChannel, postKuzmichTour, postToAllChannels, postSafetyToChannel, postTravelNewsToChannel, tgPostPhoto } from '@/lib/notifications/telegram-channel';
 import { ALBUM_AI_FRAME_REFUSAL, publishManualChannelPost } from '@/lib/notifications/manual-channel-post';
 import { POST as reposterWebhook } from '@/app/api/bots/reposter/webhook/route';
 import { postTourToChannel } from '@/lib/notifications/tour-channel-post';
@@ -678,6 +678,41 @@ describe('пост о туре: только свои снимки (правил
     expect(tgSent[0].frames).toEqual(['avacha.jpg', 'koryaksky.jpg']);
     expect(fetchedPhotos.some((u) => imageUrlMadeByAi(u))).toBe(false);
     expect(labeled(tgSent[0].text)).toBe(false);
+  });
+
+  it('свои снимки после десятого не теряются: отбор по всему списку, обрезка до альбома — после', async () => {
+    const polls = Array.from({ length: 10 }, (_, i) => POLL.replace('seed=7', `seed=${i}`));
+    serveTour([...polls, REAL, REAL_2]);
+    const r = await postTourToChannel('42');
+    expect(r).toMatchObject({ ok: true, photos: 2 });
+    expect(tgSent[0].frames).toEqual(['avacha.jpg', 'koryaksky.jpg']);
+    expect(labeled(tgSent[0].text)).toBe(false);
+
+    tgSent.length = 0;
+    const own = Array.from({ length: 12 }, (_, i) => `https://vedarai.ru/images/tours/own${i}.jpg`);
+    serveTour([...polls.slice(0, 3), ...own]);
+    const full = await postTourToChannel('42');
+    queryMock.mockReset();
+    queryMock.mockImplementation(async () => ({ rows: [], rowCount: 0 }));
+    expect(full).toMatchObject({ ok: true, photos: 10 });
+    expect(tgSent[0].frames).toEqual(own.slice(0, 10).map((u) => u.split('/').pop()));
+  });
+
+  it('ежедневный пост о туре: свои снимки после десятого уходят альбомом без пометки и в MAX', async () => {
+    const polls = Array.from({ length: 10 }, (_, i) => POLL.replace('seed=7', `seed=${i}`));
+    queryMock.mockImplementation(async (sql: unknown) => (
+      String(sql).includes('FROM operator_tours') ? { rows: [{ ...tourRow([...polls, REAL, REAL_2]), last_posted_at: null }] as never[], rowCount: 1 } : { rows: [], rowCount: 0 }
+    ));
+    const r = await postKuzmichTour();
+    queryMock.mockReset();
+    queryMock.mockImplementation(async () => ({ rows: [], rowCount: 0 }));
+    expect(r.ok).toBe(true);
+    expect(tgSent.map((x) => x.method)).toEqual(['sendMediaGroup']);
+    expect(tgSent[0].frames).toEqual(['avacha.jpg', 'koryaksky.jpg']);
+    expect(labeled(tgSent[0].text)).toBe(false);
+    expect(maxSent).toHaveLength(1);
+    expect(maxSent[0].image).toBe(REAL);
+    expect(labeled(maxSent[0].text)).toBe(false);
   });
 
   it('у тура одни картинки модели — поста нет, причина названа', async () => {

@@ -30,7 +30,7 @@ import { activityLabel, difficultyLabel, priceUnitLabel } from '@/lib/tours/labe
 // Правило абсолютизации вынесено в photo-urls (одно на этот модуль и на
 // kuzmich_tour-постер) — реэкспорт сохраняет прежний публичный контракт.
 export { absolutePhotoUrls, MAX_PHOTOS } from '@/lib/notifications/photo-urls';
-import { absolutePhotoUrls } from '@/lib/notifications/photo-urls';
+import { absolutePhotoUrls, MAX_PHOTOS } from '@/lib/notifications/photo-urls';
 import { tourPostSeason } from '@/lib/tours/post-season';
 import { tourPath } from '@/lib/tours/tour-url';
 import { groupShort } from '@/lib/tours/group-size';
@@ -171,8 +171,11 @@ export async function postTourToChannel(tourId: string): Promise<TourPostResult>
   const baseUrl = getPublicBaseUrl();
   // Правило 1: только настоящие снимки. Адрес генератора картинок в снимках
   // тура — картинка модели, не река тура: в пост она не идёт (ревью 10.12).
-  const listed = absolutePhotoUrls(row.photos, baseUrl);
-  const { frames: photos, dropped } = ownAlbumFrames(listed);
+  // Отбор — по всему списку, обрезка до альбома — после: иначе картинки
+  // модели среди первых десяти вытесняли свои снимки за предел.
+  const own = ownAlbumFrames(absolutePhotoUrls(row.photos, baseUrl, Number.POSITIVE_INFINITY));
+  const photos = own.frames.slice(0, MAX_PHOTOS);
+  const dropped = own.dropped;
   if (photos.length === 0) {
     return {
       ok: false,

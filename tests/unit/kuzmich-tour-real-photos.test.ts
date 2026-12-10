@@ -55,7 +55,7 @@ describe('postKuzmichTour: фото обязательны', () => {
   });
 
   it('URL фотографий абсолютизируются общим правилом, а не ручной склейкой', () => {
-    expect(body).toMatch(/absolutePhotoUrls\(t\.photos, appUrl\)/);
+    expect(body).toMatch(/absolutePhotoUrls\(t\.photos, appUrl(, [^)]+)?\)/);
     expect(body, 'вернулась ручная склейка appUrl+photoRel — ломает абсолютные URL')
       .not.toMatch(/\$\{appUrl\}\$\{photoRel\}/);
   });

@@ -1346,7 +1346,9 @@ export async function postKuzmichTour(): Promise<{ ok: boolean; tourId?: number;
   }
 
   const appUrl = getPublicBaseUrl();
-  const photoUrls = absolutePhotoUrls(t.photos, appUrl);
+  // Весь список: картинки модели из альбома убирает tgPostMediaGroup и режет
+  // до десяти уже свои снимки. Обрезка здесь теряла бы свои после десятого.
+  const photoUrls = absolutePhotoUrls(t.photos, appUrl, Number.POSITIVE_INFINITY);
   if (photoUrls.length === 0) {
     // SQL выше такого не отдаёт; ветка — страховка от рассинхрона (§4.0):
     // тур без фото в канал не публикуется никогда, ни текстом, ни обложкой.
