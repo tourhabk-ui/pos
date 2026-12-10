@@ -24,6 +24,7 @@ import { LeadIsVehicleOrderError } from '@/lib/leads/vehicle-order';
 import { LEAD_STATUSES } from '@/lib/types/statuses';
 import { widgetOrigin } from '@/lib/embed/widget-origin';
 import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
+import { visitorFromHeaders } from '@/lib/funnel/record';
 
 /** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
 type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
@@ -213,6 +214,8 @@ export async function POST(req: NextRequest) {
     operator_id: operatorId,
     // Свой заход (cookie владельца) — лид с пометкой, вне счёта спроса (1145).
     is_self: isSelf,
+    // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
+    visitor: visitorFromHeaders(req.headers, getTrustedClientIp(req.headers)),
   });
 
   if (!created) {

@@ -275,6 +275,16 @@ describe('дверь POST /api/leads: в запись идёт только пр
     expect(sd).toEqual({ source: 'website', referrer_host: 'dzen.ru', utm_source: ('dzen ' + 'y'.repeat(300)).slice(0, UTM_MAX) });
     expect(JSON.stringify(sd)).not.toMatch(/89141234567|team|join|timestamp|landing/);
   });
+
+  it('дверь передаёт заголовки браузера для суточного хэша визита (#4237)', async () => {
+    await POST(new NextRequest('https://vedarai.ru/api/leads', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.250', 'x-real-ip': '198.51.100.250', 'user-agent': 'Mozilla/5.0 (Test)' },
+      body: JSON.stringify({ name: 'Тест Тестов', phone: '+79990000000', pd_consent: true }),
+    }));
+    const params = h.create.mock.calls.at(-1)?.[0] as { visitor?: { ip: string; userAgent: string } };
+    expect(params.visitor).toMatchObject({ ip: '198.51.100.250', userAgent: 'Mozilla/5.0 (Test)' });
+  });
 });
 
 describe('строка «Откуда» называет источник визита', () => {
