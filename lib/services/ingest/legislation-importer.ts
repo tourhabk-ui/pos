@@ -1,5 +1,5 @@
 /**
- * lib/services/legislation-importer.ts
+ * lib/services/ingest/legislation-importer.ts
  *
  * Парсинг законодательства/нормативки для туристов с официальных сайтов
  * (по умолчанию — Путешествуем.рф, национальный турпортал).
@@ -14,13 +14,17 @@
  * Анти-галлюцинация: AI не сочиняет нормы. Текст закона = оригинал.
  * effective_date = null, если на странице не указана (не выдумывать).
  *
- * Тихо выходит если Firecrawl не настроен (нет FIRECRAWL_API_KEY) или нет URL'ов.
- * Реальный скрейп идёт с прод-окружения (Timeweb, RU) — оно достаёт .рф домены.
+ * Без ключа Firecrawl (FIRECRAWL_API_KEY) или без URL'ов выходит с `reason` и
+ * строкой в логе. Отказ чтения страницы считается по роду (`refused`): ошибка
+ * облака, страница с ошибкой и адрес, который нельзя отправить в облако, — это
+ * ошибки (`errors`); пустая страница — пропуск. Раньше все они сливались в
+ * один `skipped` без причины (решение владельца 06.12, §4.0).
+ * Скрейп идёт облаком Firecrawl (США) — см. `lib/services/ingest/firecrawl.ts`.
  */
 
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
-import { firecrawlScrape, firecrawlAvailable } from '@/lib/services/ingest/firecrawl';
+import { firecrawlScrape, firecrawlAvailable, type FirecrawlRefusal } from '@/lib/services/ingest/firecrawl';
 import { callAIWaterfall } from '@/lib/ai/providers';
 import type { ChatMessage } from '@/lib/ai/prompts';
 
@@ -46,10 +50,14 @@ const LegislationSchema = z.object({
 
 type LegislationStructured = z.infer<typeof LegislationSchema>;
 
+/** Отказы чтения страницы по родам; `no_key` здесь не бывает — он уходит в `reason`. */
+export type LegislationReadRefusals = Record<Exclude<FirecrawlRefusal, 'no_key'>, number>;
+
 export interface LegislationImportResult {
   imported: number;
   skipped: number;
   errors: string[];
+  refused: LegislationReadRefusals;
   reason?: string;
 }
 
@@ -113,26 +121,42 @@ async function structurePage(markdown: string): Promise<LegislationStructured | 
 // ── Главная: импорт законодательства ─────────────────────────────────────────
 
 export async function importLegislation(urls?: string[]): Promise<LegislationImportResult> {
-  const result: LegislationImportResult = { imported: 0, skipped: 0, errors: [] };
+  const result: LegislationImportResult = {
+    imported: 0,
+    skipped: 0,
+    errors: [],
+    refused: { refused_url: 0, cloud_error: 0, page_error: 0, empty: 0 },
+  };
 
   if (!firecrawlAvailable()) {
+    console.warn('[legislation] Firecrawl не настроен: ключа нет, импорт не идёт');
     result.reason = 'firecrawl_not_configured';
     return result;
   }
 
   const targets = resolveUrls(urls);
   if (targets.length === 0) {
+    console.warn('[legislation] адресов нет: ни в запросе, ни в LEGISLATION_SOURCE_URLS');
     result.reason = 'no_urls';
     return result;
   }
 
   for (const url of targets.slice(0, 30)) {
     try {
-      const page = await firecrawlScrape(url);
-      if (!page || !page.markdown || page.markdown.trim().length < 50) {
+      const scraped = await firecrawlScrape(url);
+      if (!scraped.ok) {
+        if (scraped.reason === 'no_key') {
+          // Ключ пропал посреди прогона: дальше облако не зовётся.
+          result.reason = 'firecrawl_not_configured';
+          break;
+        }
         result.skipped++;
+        result.refused[scraped.reason]++;
+        // Пустая страница — пропуск; остальное — ошибка, которую надо видеть.
+        if (scraped.reason !== 'empty') result.errors.push(`${scraped.reason}: ${url} — ${scraped.detail}`);
         continue;
       }
+      const page = scraped.page;
 
       const structured = await structurePage(page.markdown);
       if (!structured) {

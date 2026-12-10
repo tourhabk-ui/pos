@@ -643,7 +643,9 @@ export function OperatorCard({
   );
 }
 
-type ScrapeAction = 'scrape_operators' | 'scrape_guides' | 'scrape_tours' | 'scrape_tours_per_operator_taras' | 'scrape_tours_per_operator_all' | 'debug_fetch' | 'debug_fetch_tours' | 'audit_site' | 'diagnose_brightdata';
+// Туры с биржи tours.visitkamchatka.ru и импорт паспортов маршрутов сняты 10.12
+// (решение владельца 06.12: скрейп visitkamchatka.ru запрещён, оба шли через Firecrawl).
+type ScrapeAction = 'scrape_operators' | 'scrape_guides' | 'scrape_tours_per_operator_taras' | 'scrape_tours_per_operator_all' | 'debug_fetch' | 'audit_site' | 'diagnose_brightdata';
 
 type SectionAudit = {
   key: string; label: string; url: string; status: string;
@@ -652,13 +654,13 @@ type SectionAudit = {
   html_preview: string;
 };
 
-type SectionImporter = 'scrape_operators' | 'scrape_guides' | 'scrape_tours' | 'import_routes';
+type SectionImporter = 'scrape_operators' | 'scrape_guides';
 
 const SECTION_CONFIGS: { key: string; label: string; importer: SectionImporter | null }[] = [
   { key: 'operators',  label: 'Туроператоры',           importer: 'scrape_operators' },
   { key: 'guides',     label: 'Гиды',                   importer: 'scrape_guides' },
-  { key: 'routes',     label: 'Маршруты',               importer: 'import_routes' },
-  { key: 'tours',      label: 'Туры',                   importer: 'scrape_tours' },
+  { key: 'routes',     label: 'Маршруты',               importer: null },
+  { key: 'tours',      label: 'Туры',                   importer: null },
   { key: 'excursions', label: 'Экскурсии',              importer: null },
   { key: 'events',     label: 'События',                importer: null },
   { key: 'news',       label: 'Новости',                importer: null },
@@ -712,21 +714,9 @@ interface ScrapeResult {
   html_length?: number;
   html_preview?: string;
   top_classes?: string[];
-  // scrape_tours fields
+  // scrape_operators / scrape_guides fields
   total?: number;
   inserted?: number;
-  matched_operators?: number;
-  tours?: { title: string; date?: string; price?: number; status: string }[];
-  debug?: {
-    strategy: string;
-    html_length?: number;
-    next_data_found?: boolean;
-    api_tried?: string[];
-  };
-  // debug_fetch_tours fields
-  next_data_found?: boolean;
-  next_data_keys?: string[];
-  api_probes?: { url: string; status: string }[];
 }
 
 interface DbStatus {
@@ -967,16 +957,11 @@ function ScraperPanel() {
     setSectionLoadingKey(key);
     setSectionLoadResult(null);
     try {
-      let res: Response;
-      if (importer === 'import_routes') {
-        res = await fetch('/api/admin/import/visitkamchatka', { method: 'POST' });
-      } else {
-        res = await fetch('/api/admin/import/operators', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: importer }),
-        });
-      }
+      const res = await fetch('/api/admin/import/operators', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: importer }),
+      });
       const j = await res.json() as Record<string, unknown>;
       const saved = j.inserted ?? j.operators_saved ?? j.updated ?? '?';
       setSectionLoadResult({ key, msg: `Загружено: ${saved}` });
@@ -1004,12 +989,8 @@ function ScraperPanel() {
         body = { action: 'diagnose_brightdata' };
       } else if (action === 'debug_fetch') {
         body = { action: 'debug_fetch' };
-      } else if (action === 'debug_fetch_tours') {
-        body = { action: 'debug_fetch_tours' };
       } else if (action === 'audit_site') {
         body = { action: 'audit_site' };
-      } else if (action === 'scrape_tours') {
-        body = { action: 'scrape_tours' };
       } else if (action === 'scrape_operators') {
         body = { action: 'scrape_operators' };
       } else if (action === 'scrape_guides') {
@@ -1176,34 +1157,6 @@ function ScraperPanel() {
               </button>
             </div>
 
-            {/* Шаг 1Б: туры с биржи tours.visitkamchatka.ru — работает независимо */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] font-bold text-[var(--text-muted)] w-10 shrink-0">ШАГ 1Б</span>
-              <button
-                onClick={() => runAction('scrape_tours')}
-                disabled={running !== null}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs bg-[var(--success)]/10 text-[var(--success)] border border-[var(--success)]/20 rounded-lg hover:bg-[var(--success)]/20 transition-colors disabled:opacity-50"
-              >
-                {running === 'scrape_tours'
-                  ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  : <Play className="w-3.5 h-3.5" />
-                }
-                Туры с биржи (tours.visitkamchatka.ru)
-              </button>
-              <button
-                onClick={() => runAction('debug_fetch_tours')}
-                disabled={running !== null}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs bg-[var(--bg-primary)] text-[var(--text-muted)] border border-[var(--border)] rounded-lg hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-50"
-                title="Диагностика: __NEXT_DATA__, API-пробы, HTML структура"
-              >
-                {running === 'debug_fetch_tours'
-                  ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  : <Database className="w-3.5 h-3.5" />
-                }
-                Debug Tours
-              </button>
-            </div>
-
             {/* Шаг 2 */}
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold text-[var(--text-muted)] w-10 shrink-0">ШАГ 2</span>
@@ -1325,22 +1278,8 @@ function ScraperPanel() {
                     </div>
                   )}
                   {/* Per-section audit + load table moved below result block */}
-                  {/* scrape_tours результат */}
-                  {result.total !== undefined && (
-                    <p className="text-[var(--text-secondary)]">Туров найдено: {result.total}, сохранено: {result.inserted ?? 0}, операторов: {result.matched_operators ?? 0}</p>
-                  )}
-                  {result.debug && (
-                    <p className="text-[var(--text-muted)] text-[10px]">Стратегия: <b>{result.debug.strategy}</b> · HTML: {result.debug.html_length ?? '—'} байт · __NEXT_DATA__: {result.debug.next_data_found ? '✓ найден' : '✗ нет'}</p>
-                  )}
-                  {result.tours && result.tours.length > 0 && (
-                    <div className="mt-1 max-h-40 overflow-y-auto">
-                      {result.tours.slice(0, 20).map((t, i) => (
-                        <p key={i} className="text-[var(--text-muted)] text-[10px]">{t.title.slice(0, 60)} · {t.date ?? '—'} · {t.price ? `${t.price}₽` : '—'} · {t.status}</p>
-                      ))}
-                    </div>
-                  )}
                   {/* Debug HTML результаты (operators) */}
-                  {result.html_length !== undefined && result.total === undefined && result.next_data_found === undefined && (
+                  {result.html_length !== undefined && result.total === undefined && (
                     <p className="text-[var(--text-secondary)]">
                       HTML: {result.html_fetched ? `${result.html_length} байт` : 'не получен (403 или нет BD токена)'}
                     </p>
@@ -1352,24 +1291,6 @@ function ScraperPanel() {
                     <pre className="mt-2 max-h-48 overflow-y-auto text-[10px] text-[var(--text-secondary)] whitespace-pre-wrap bg-[var(--bg-primary)] rounded p-2">
                       {result.html_preview}
                     </pre>
-                  )}
-                  {/* Debug Tours результаты */}
-                  {result.next_data_found !== undefined && (
-                    <div className="mt-1 space-y-0.5">
-                      <p className={`font-medium ${result.next_data_found ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}>
-                        __NEXT_DATA__: {result.next_data_found ? `✓ найден — ключи: ${result.next_data_keys?.join(', ') || '?'}` : '✗ не найден (возможно JS-рендеринг или 403)'}
-                      </p>
-                      {result.api_probes && (
-                        <div>
-                          <p className="text-[var(--text-muted)]">API-пробы:</p>
-                          {result.api_probes.map((p, i) => (
-                            <p key={i} className={`text-[10px] ${p.status === 'json' ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'}`}>
-                              {p.url} → {p.status}
-                            </p>
-                          ))}
-                        </div>
-                      )}
-                    </div>
                   )}
                   {/* Подсказка если нет операторов с сайтом */}
                   {lastAction !== 'scrape_operators' && result.operators_processed === 0 && result.total === undefined && (

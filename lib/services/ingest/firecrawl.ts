@@ -1,71 +1,214 @@
 /**
- * lib/services/firecrawl.ts
+ * lib/services/ingest/firecrawl.ts
  *
- * Thin wrapper around Firecrawl REST API v1.
- * Используется для:
- *   - visitkamchatka-importer (парсинг маршрутов)
- *   - intelligence-monitor (скрапинг конкурентов)
+ * Обёртка над облаком Firecrawl (`api.firecrawl.dev`, США): адрес страницы
+ * уходит туда, обратно приходит её текст в markdown.
  *
- * Env: FIRECRAWL_API_KEY
- * Без ключа все методы тихо возвращают null / [].
+ * Решение владельца 06.12 (через Фло, вариант 1):
+ * - потребителей два — проверка фактов Scout (`fetchArticleText`,
+ *   `lib/agents/scout-digest.ts`) и импорт законов
+ *   (`lib/services/ingest/legislation-importer.ts`). Новых мест вызова не
+ *   добавлять;
+ * - в облако уходит только запрос текста страницы: `POST /v1/scrape` с
+ *   `formats: ['markdown']`. Извлечение данных моделью Firecrawl (extract,
+ *   agent), обход сайта (crawl, map) и поиск не зовутся;
+ * - страницы с персональными данными в облако не уходят (см. `urlRefusal`);
+ * - ленты МЧС, KVERT и сейсмики Firecrawl не читают, в цепочке тревог его нет.
+ *
+ * Исходы (§4.0): текст получен — или один из отказов, у каждого своя строка
+ * в логе:
+ * - `no_key` — ключа нет, облако не звали;
+ * - `refused_url` — адрес не отправлен по правилу ниже;
+ * - `cloud_error` — облако не ответило, ответило ошибкой или не тем;
+ * - `page_error` — облако прочитало страницу, а сайт ответил ошибкой (404 и т.п.):
+ *   текст такой страницы — не текст статьи и не текст закона;
+ * - `empty` — облако ответило, а текста на странице нет (короче `MIN_TEXT_CHARS`).
+ * В лог идут исход, хост страницы и короткая причина. Ключа в логе нет: он
+ * вырезается и из текста ошибки. Полного адреса в логе тоже нет.
+ *
+ * Сторож — `tests/unit/firecrawl-guard.test.ts`.
+ *
+ * Env: FIRECRAWL_API_KEY (имя; значение нигде не выводится).
  */
 
-const BASE = 'https://api.firecrawl.dev/v1';
+/** Единственный адрес облака, который зовёт код Ведара. */
+export const FIRECRAWL_SCRAPE_ENDPOINT = 'https://api.firecrawl.dev/v1/scrape';
 const TIMEOUT_MS = 30_000;
+/** Меньше этого — страница без текста: меню, заглушка, капча. */
+export const MIN_TEXT_CHARS = 50;
 
 export interface FirecrawlPage {
   markdown: string;
-  html: string | null;
   metadata: {
     title?: string;
-    description?: string;
     url?: string;
     statusCode?: number;
   };
 }
 
+export type FirecrawlRefusal = 'no_key' | 'refused_url' | 'cloud_error' | 'page_error' | 'empty';
+
+export type FirecrawlResult =
+  | { ok: true; page: FirecrawlPage }
+  | { ok: false; reason: FirecrawlRefusal; detail: string };
+
 function key(): string | null {
-  return process.env.FIRECRAWL_API_KEY ?? null;
+  const v = process.env.FIRECRAWL_API_KEY;
+  return v && v.trim() ? v : null;
 }
 
-// ── Scrape one URL → markdown ────────────────────────────────────────────────
+export function firecrawlAvailable(): boolean {
+  return key() !== null;
+}
 
-export async function firecrawlScrape(url: string): Promise<FirecrawlPage | null> {
-  const apiKey = key();
-  if (!apiKey) return null;
+/**
+ * Хосты Ведара: страницы кабинетов, заявок и админки — с данными людей, а
+ * публичные страницы своего сайта читать через чужое облако незачем.
+ */
+const OWN_HOST_RE = /(^|\.)vedarai\.ru$/i;
 
+/**
+ * Отрезки пути, за которыми у сайтов обычно личное: кабинет, вход, заявка,
+ * заказ, поездка по ссылке. Совпадение — целым отрезком, без учёта регистра.
+ */
+const PRIVATE_SEGMENTS = new Set([
+  'admin', 'hub', 'cabinet', 'lk', 'account', 'accounts', 'profile', 'login', 'signin',
+  'signup', 'register', 'auth', 'oauth', 'logout', 'requests', 'request', 'leads', 'lead',
+  'trip', 'trips', 'confirm', 'checkout', 'order', 'orders', 'booking', 'bookings', 'my',
+  'dashboard', 'settings', 'user', 'users', 'partner-consent', 'invite', 'reset-password',
+]);
+
+/**
+ * Почему адрес нельзя отправить в облако; `null` — можно.
+ *
+ * Не уходит адрес не http(s), с логином или паролем внутри, с параметрами
+ * запроса (`?…` — там живут токены, ключи заявок и телефоны), адрес сайта
+ * Ведара и адрес, путь которого похож на кабинет, вход или заявку. Якорь
+ * (`#…`) в облако не идёт — его отрезает `cleanUrl`.
+ */
+export function urlRefusal(raw: string): string | null {
+  let u: URL;
   try {
-    const res = await fetch(`${BASE}/scrape`, {
+    u = new URL(raw.trim());
+  } catch {
+    return 'адрес не разобран';
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'не http(s)';
+  if (u.username || u.password) return 'логин или пароль в адресе';
+  const beforeHash = raw.trim().split('#')[0];
+  if (u.search !== '' || beforeHash.includes('?')) return 'параметры запроса в адресе';
+  if (OWN_HOST_RE.test(u.hostname)) return 'адрес сайта Ведара';
+  const segments = u.pathname.split('/').filter(Boolean).map((s) => {
+    try {
+      return decodeURIComponent(s).toLowerCase();
+    } catch {
+      return s.toLowerCase();
+    }
+  });
+  const hit = segments.find((s) => PRIVATE_SEGMENTS.has(s));
+  if (hit) return `путь похож на личную страницу («/${hit}»)`;
+  return null;
+}
+
+/** Адрес, который уходит в облако: без якоря. Звать только после `urlRefusal`. */
+function cleanUrl(raw: string): string {
+  const u = new URL(raw.trim());
+  return `${u.protocol}//${u.host}${u.pathname}`;
+}
+
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw.trim()).hostname || 'адрес не разобран';
+  } catch {
+    return 'адрес не разобран';
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Ответ облака → страница; `null` — ответ не того вида. */
+function readPage(json: unknown): FirecrawlPage | null {
+  if (!isRecord(json) || json.success !== true || !isRecord(json.data)) return null;
+  const data = json.data;
+  const markdown = typeof data.markdown === 'string' ? data.markdown : '';
+  const meta = isRecord(data.metadata) ? data.metadata : {};
+  return {
+    markdown,
+    metadata: {
+      title: typeof meta.title === 'string' ? meta.title : undefined,
+      url: typeof meta.url === 'string' ? meta.url : undefined,
+      statusCode: typeof meta.statusCode === 'number' ? meta.statusCode : undefined,
+    },
+  };
+}
+
+function refuse(reason: FirecrawlRefusal, url: string, detail: string, apiKey: string | null): FirecrawlResult {
+  const safe = (apiKey ? detail.split(apiKey).join('[ключ]') : detail).slice(0, 200);
+  const line = `[firecrawl] ${reason}: ${hostOf(url)} — ${safe}`;
+  if (reason === 'cloud_error') console.error(line);
+  else console.warn(line);
+  return { ok: false, reason, detail: safe };
+}
+
+/** Текст одной страницы через облако. Не бросает: всякий исход — значение. */
+export async function firecrawlScrape(url: string): Promise<FirecrawlResult> {
+  const apiKey = key();
+  if (!apiKey) return refuse('no_key', url, 'FIRECRAWL_API_KEY не задан, облако не звали', null);
+
+  const why = urlRefusal(url);
+  if (why) return refuse('refused_url', url, why, apiKey);
+
+  let res: Response;
+  try {
+    res = await fetch(FIRECRAWL_SCRAPE_ENDPOINT, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        url,
+        url: cleanUrl(url),
         formats: ['markdown'],
         onlyMainContent: true,
         waitFor: 1000,
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-
-    if (!res.ok) return null;
-    const json = await res.json() as { success?: boolean; data?: FirecrawlPage };
-    if (!json.success || !json.data) return null;
-    return json.data;
-  } catch {
-    return null;
+  } catch (err) {
+    const name = err instanceof Error ? err.name : 'Error';
+    const message = err instanceof Error ? err.message : String(err);
+    return refuse('cloud_error', url, `запрос не прошёл: ${name}: ${message}`, apiKey);
   }
-}
 
-// ── Batch scrape (up to 10 URLs) ─────────────────────────────────────────────
+  let json: unknown;
+  try {
+    json = await res.json();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return refuse('cloud_error', url, `HTTP ${res.status}, ответ не JSON: ${message}`, apiKey);
+  }
 
-// firecrawlBatch убрана 22.08.2026 (перепись): импорт идёт по одному адресу
-// (firecrawlScrape), пакетная обёртка на десять за раз не понадобилась.
+  if (!res.ok) {
+    const said = isRecord(json) && typeof json.error === 'string' ? `: ${json.error}` : '';
+    return refuse('cloud_error', url, `HTTP ${res.status}${said}`, apiKey);
+  }
 
-// ── Check if Firecrawl is configured ─────────────────────────────────────────
+  const page = readPage(json);
+  if (!page) {
+    const said = isRecord(json) && typeof json.error === 'string' ? `: ${json.error}` : '';
+    return refuse('cloud_error', url, `ответ без страницы (success не true)${said}`, apiKey);
+  }
 
-export function firecrawlAvailable(): boolean {
-  return Boolean(key());
+  const status = page.metadata.statusCode;
+  if (typeof status === 'number' && status >= 400) {
+    return refuse('page_error', url, `сайт ответил HTTP ${status}`, apiKey);
+  }
+
+  if (page.markdown.trim().length < MIN_TEXT_CHARS) {
+    return refuse('empty', url, `текста ${page.markdown.trim().length} знаков, меньше ${MIN_TEXT_CHARS}`, apiKey);
+  }
+
+  return { ok: true, page };
 }

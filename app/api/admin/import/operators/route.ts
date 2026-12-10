@@ -1,9 +1,12 @@
 /**
  * POST /api/admin/import/operators
  *
- * Три действия в одном endpoint:
+ * Действия в одном endpoint:
  *   scrape_operators — парсит visitkamchatka.ru/tour-operators/ → partners
- *   scrape_tours     — парсит tours.visitkamchatka.ru/tours → operator_tours + tour_availability
+ *
+ * scrape_tours и debug_fetch_tours (биржа tours.visitkamchatka.ru через
+ * Firecrawl) сняты 10.12: решение владельца 06.12 — скрейп visitkamchatka.ru
+ * запрещён, Firecrawl остаётся только у проверки фактов Scout и импорта законов.
  *
  * Auth: requireAdmin
  * Timeweb cron или ручной запуск из /hub/admin
@@ -14,7 +17,6 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import { scrapeOperatorDirectory } from '@/lib/services/ingest/visitkamchatka-operators';
 import { scrapeGuideDirectory } from '@/lib/services/ingest/visitkamchatka-guides';
 import { auditVisitKamchatka } from '@/lib/services/ingest/visitkamchatka-audit';
-import { scrapeTourMarketplace, debugFetchTours } from '@/lib/services/tours/tours-visitkamchatka';
 import { scrapeOperatorTours } from '@/lib/services/operators/operator-tour-scraper';
 import { fetchViaBrightData, diagnoseBrightData } from '@/lib/scraping/brightdata';
 import { z } from 'zod';
@@ -23,10 +25,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 const BodySchema = z.object({
-  action: z.enum(['scrape_operators', 'scrape_guides', 'scrape_tours', 'scrape_tours_per_operator', 'debug_fetch', 'debug_fetch_tours', 'audit_site', 'diagnose_brightdata']),
-  date_from: z.string().optional(),
-  date_to: z.string().optional(),
-  activity: z.string().optional(),
+  action: z.enum(['scrape_operators', 'scrape_guides', 'scrape_tours_per_operator', 'debug_fetch', 'audit_site', 'diagnose_brightdata']),
   categories: z.array(z.string()).optional(),
   operator_slug: z.string().optional(),
   dry_run: z.boolean().optional(),
@@ -50,8 +49,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Validation error', details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { action, date_from, date_to, activity,
-          categories, operator_slug, dry_run, max_operators, section_key } = parsed.data;
+  const { action, categories, operator_slug, dry_run, max_operators, section_key } = parsed.data;
   const t0 = Date.now();
 
   try {
@@ -82,20 +80,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (action === 'scrape_guides') {
       const result = await scrapeGuideDirectory();
-      return NextResponse.json({
-        ok: true,
-        action,
-        duration_ms: Date.now() - t0,
-        ...result,
-      });
-    }
-
-    if (action === 'scrape_tours') {
-      const result = await scrapeTourMarketplace({
-        dateFrom: date_from,
-        dateTo: date_to,
-        activity,
-      });
       return NextResponse.json({
         ok: true,
         action,
@@ -138,16 +122,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         action,
         duration_ms: Date.now() - t0,
         ...audit,
-      });
-    }
-
-    if (action === 'debug_fetch_tours') {
-      const debug = await debugFetchTours();
-      return NextResponse.json({
-        ok: true,
-        action,
-        duration_ms: Date.now() - t0,
-        ...debug,
       });
     }
 
