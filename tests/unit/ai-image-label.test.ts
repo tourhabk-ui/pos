@@ -715,6 +715,30 @@ describe('пост о туре: только свои снимки (правил
     expect(labeled(maxSent[0].text)).toBe(false);
   });
 
+  it('ежедневный пост: тур с одними картинками модели в выбор не идёт, берётся тур со своими снимками', async () => {
+    queryMock.mockImplementation(async (sql: unknown) => (
+      String(sql).includes('FROM operator_tours')
+        ? { rows: [{ ...tourRow([POLL, POLL.replace('seed=7', 'seed=8')]), id: '41', last_posted_at: null }, { ...tourRow([REAL]), last_posted_at: null }] as never[], rowCount: 2 }
+        : { rows: [], rowCount: 0 }
+    ));
+    const r = await postKuzmichTour();
+    expect(r).toMatchObject({ ok: true, tourId: 42 });
+    expect(fetchedPhotos.some((u) => imageUrlMadeByAi(u))).toBe(false);
+    expect(tgSent.map((x) => x.photo ?? null)).toEqual([REAL]);
+    expect(labeled(tgSent[0].text)).toBe(false);
+
+    tgSent.length = 0;
+    queryMock.mockImplementation(async (sql: unknown) => (
+      String(sql).includes('FROM operator_tours') ? { rows: [{ ...tourRow([POLL, POLL.replace('seed=7', 'seed=8')]), last_posted_at: null }] as never[], rowCount: 1 } : { rows: [], rowCount: 0 }
+    ));
+    const none = await postKuzmichTour();
+    queryMock.mockReset();
+    queryMock.mockImplementation(async () => ({ rows: [], rowCount: 0 }));
+    expect(none.ok).toBe(false);
+    expect(none.error).toContain('туров только с картинками модели в снимках: 1');
+    expect(tgSent).toHaveLength(0);
+  });
+
   it('у тура одни картинки модели — поста нет, причина названа', async () => {
     serveTour([POLL]);
     const r = await postTourToChannel('42');

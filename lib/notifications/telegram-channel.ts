@@ -1330,22 +1330,31 @@ export async function postKuzmichTour(): Promise<{ ok: boolean; tourId?: number;
   // выборка дешёвая. 25.09 в канал ушла «Летняя рыбалка на чавычу и нерку»
   // через сорок дней после конца её сезона (lib/tours/post-season.ts).
   const { pickInSeason } = await import('@/lib/tours/post-season');
+  const appUrl = getPublicBaseUrl();
+  // Тур продаётся своими снимками (правило 05.08): тур, у которого в снимках
+  // одни картинки модели, в выбор не идёт — то же правило, что у ручного
+  // поста о туре (tour-channel-post). Иначе ежедневный пост продавал бы тур
+  // рисунком, а ручной о том же туре отказывал (ревью 10.12).
+  const withOwn = pickResult.rows.filter(
+    (r) => ownAlbumFrames(absolutePhotoUrls(r.photos, appUrl, Number.POSITIVE_INFINITY)).frames.length > 0,
+  );
+  const aiOnly = pickResult.rows.length - withOwn.length;
   const { pick: t, verdict, skipped } = pickInSeason(
-    pickResult.rows.map((r) => ({
+    withOwn.map((r) => ({
       ...r,
       duration_hours: r.duration_hours == null ? null : Number(r.duration_hours),
     })),
   );
   if (!t) {
     const off = skipped.length > 0 ? `; вне сезона: ${skipped.map((x) => `«${x.title}» — ${x.reason}`).join('; ')}` : '';
+    const drawn = aiOnly > 0 ? `; туров только с картинками модели в снимках: ${aiOnly}` : '';
     return {
       ok: false,
-      error: `Нет туров для поста: живых туров с фотографиями, не публиковавшихся последние ${TOUR_REPEAT_MIN_GAP_DAYS} дн. и идущих по сезону, не осталось${off}`,
+      error: `Нет туров для поста: живых туров с фотографиями, не публиковавшихся последние ${TOUR_REPEAT_MIN_GAP_DAYS} дн. и идущих по сезону, не осталось${off}${drawn}`,
       skipped,
     };
   }
 
-  const appUrl = getPublicBaseUrl();
   // Весь список: картинки модели из альбома убирает tgPostMediaGroup и режет
   // до десяти уже свои снимки. Обрезка здесь теряла бы свои после десятого.
   const photoUrls = absolutePhotoUrls(t.photos, appUrl, Number.POSITIVE_INFINITY);
