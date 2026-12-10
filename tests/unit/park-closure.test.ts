@@ -566,7 +566,9 @@ describe('«статус парка не известен»: слова, сро�
     const src = readFileSync('app/api/cron/safety-ingest/route.ts', 'utf-8');
     const fn = src.slice(src.indexOf('async function updateRealTimeStatus'), src.indexOf('async function dispatchPushAlerts'));
     expect(fn).toMatch(/COALESCE\(\$\{PARK_STATUS_UNKNOWN_SQL\}, false\) AS park_unknown/);
-    expect(fn).toMatch(/SELECT DISTINCT ON \(lrs_id, title\) lrs_id, title, severity, zonal, park_unknown/);
+    // Сведение повторов — два шага с #4244: по заголовку, затем по набору
+    // межсезонных парков; признак проходит через второй, внешний.
+    expect(fn).toMatch(/SELECT DISTINCT ON \(lrs_id, dedup_key\) lrs_id, title, severity, zonal, park_unknown/);
     expect(fn).toMatch(/COALESCE\(bool_or\(park_unknown\), false\) AS park_unknown/);
     const yellow = fn.indexOf("WHEN agg.park_unknown THEN 'yellow'");
     expect(yellow).toBeGreaterThan(0);
