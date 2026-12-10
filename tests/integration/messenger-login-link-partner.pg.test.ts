@@ -364,11 +364,12 @@ withPg('1391: аккаунт Андрея Запорожца — заглушк�
       await c.query('ROLLBACK').catch(() => undefined); throw e;
     } finally { c.off('notice', onNotice); c.release(); }
   }
-  // MAX id — отдельное число: не цифры внутри метки времени («08:38:53.777009») и не кусок
-  // uuid. Прежний /77700\d/ ловил и их — прогон kernel-pg на PR #4253 упал на микросекундах
-  // created_at в NOTICE с бэкапом, хотя MAX id там не было.
+  // MAX id — отдельное число: не микросекунды метки времени («08:38:53.777009», перед ними
+  // точка) и не кусок uuid (рядом цифра или hex-буква). Прежний /77700\d/ ловил и их —
+  // прогон kernel-pg на PR #4253 упал на микросекундах created_at в NOTICE с бэкапом, хотя
+  // MAX id там не было. JSON с пробелом и без («"max_user_id":777001») ловится.
   const noMaxPrinted = () => {
-    for (const m of printed) expect(m).not.toMatch(/(?<![\d.:a-f-])77700\d(?![\da-f])/);
+    for (const m of printed) expect(m).not.toMatch(/(?<![\d.a-f])77700\d(?![\da-f])/);
   };
   const card = async (id: string) => (await pool.query(
     `SELECT user_id::text, status, is_public, max_owner_user_id::text AS mx FROM partners WHERE id::text = $1`, [id])).rows[0];
