@@ -29,6 +29,7 @@
  */
 import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
+import { detectParkRouteOpening, parkRouteOpeningTitle } from '@/lib/safety/park-closure';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { clipAtWord } from '@/lib/text/clip-at-word';
@@ -231,6 +232,46 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   };
 }
 
+/**
+ * Пост канала об открытии маршрута парка → улика для прохода привязки, или
+ * null (слово владельца 10.12 «1», #4266). Пост 19174 «Природный парк
+ * «Вулканы Камчатки» открыл маршрут «На Авачинский перевал и экструзию
+ * Верблюд: зимний на колёсной технике»» до 10.12 уходил закрытием дороги, с
+ * #4256 — никуда, и карточки перевала и Верблюда оставались жёлтыми «тропы
+ * парка закрыты». Распознаватель — тот же строгий, что у сводок
+ * (detectParkRouteOpening). Время у поста канала настоящее (`<time>` в
+ * разметке), и сводку о закрытии, опубликованную позже, оно не перебивает.
+ *
+ * Строка рождается истёкшей, как сводка об открытии: в ленту она не идёт.
+ * Свой id с хвостом: у того же поста мог остаться id строки закрытия дороги,
+ * записанной до #4256, и открытие ушло бы в «уже есть».
+ */
+export function classifyRoadChannelOpening(post: ChannelPost): SeismicEvent | null {
+  const text = post.text;
+  if (text.length < 20) return null;
+  // Зачёркнутое в посте — снятое каналом сообщение, а в тексте поста его не
+  // отличить от действующего; край цитаты склеивает строки. Открытие из
+  // такого поста не пишется: ложное открытие делает место зелёным.
+  if (keepsScheduleTerms(post)) return null;
+  const publishedAt = new Date(post.datetime);
+  if (Number.isNaN(publishedAt.getTime())) return null;
+  const clean = text.replace(/\n*@pravonarul\s*$/i, '').trim();
+  const opening = detectParkRouteOpening(clean, publishedAt);
+  if (!opening) return null;
+  return {
+    source_id: `${post.id}/route-opening`,
+    source_url: post.url,
+    published_at: publishedAt,
+    alert_type: 'park_route_opening',
+    severity: 0,
+    title: parkRouteOpeningTitle(opening.routes),
+    description: clean.slice(0, 800),
+    affected_zones: [],
+    ...(opening.parks.length > 0 ? { affected_parks: opening.parks } : {}),
+    expires_hours: 0,
+  };
+}
+
 export interface RoadChannelResult extends ParseResult {
   /** Посты-ограничения со снимком: кандидаты на поиск основания (что уже проверено — решает road-basis). */
   photoCandidates: Array<{ external_id: string; photo_url: string }>;
@@ -241,14 +282,18 @@ export async function ingestRoadChannelHtml(html: string, channel: string = ROAD
   const posts = parseChannelPosts(html, channel);
   const result: RoadChannelResult = { events: [], inserted: 0, skipped: 0, errors: [], rawItems: posts.length, photoCandidates: [] };
   for (const post of posts) {
-    const event = classifyRoadChannelPost(post);
+    // Ограничение проезда — своей веткой; пост, который ею не взят, ещё может
+    // быть открытием маршрута парка (#4266).
+    const event = classifyRoadChannelPost(post) ?? classifyRoadChannelOpening(post);
     if (!event) continue;
     result.events.push(event);
     try {
       const status = await saveEvent(event);
       if (status === 'inserted') result.inserted++;
       else result.skipped++;
-      if (post.photos[0]) result.photoCandidates.push({ external_id: post.id, photo_url: post.photos[0] });
+      // Основание на снимке ищется только у ограничения проезда: у открытия
+      // маршрута приказа на фото нет, и id у него свой.
+      if (post.photos[0] && event.alert_type === 'road_closure') result.photoCandidates.push({ external_id: post.id, photo_url: post.photos[0] });
     } catch (e) {
       result.errors.push((e as Error).message);
     }

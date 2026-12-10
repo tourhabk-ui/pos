@@ -46,6 +46,8 @@ import { readFileSync } from 'node:fs';
 import { holdParkClosures } from '@/lib/services/safety/park-closure-hold';
 import { OFFLINE_BUNDLE_WAYPOINTS_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
 import { applyParkReopenings, markParkStatusUnknown, rejectParkReopening } from '@/lib/services/safety/park-reopening';
+import { bindParkRouteOpenings, rejectParkRouteOpening } from '@/lib/services/safety/park-route-opening';
+import { parkRouteOpeningTitle } from '@/lib/safety/park-closure';
 import { PARK_STATUS_UNKNOWN_SQL } from '@/lib/services/safety/alert-place-scope';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { VOLCANO_STALE_DAYS } from '@/lib/services/safety/kvert-vona';
@@ -1340,7 +1342,8 @@ withPg('кого накрывает предупреждение', () => {
                           NULL::float8 AS lat, NULL::float8 AS lng, NULL::uuid AS volcano_ark_id, NULL::text AS volcano_scope,
                           NULL::text AS volcano_name,
                           NULL::text[] AS affected_parks, NULL::numeric AS magnitude, NULL::numeric AS depth_km,
-                          (NOW() AT TIME ZONE 'UTC') AS created_at, NULL::text AS id) ea,
+                          (NOW() AT TIME ZONE 'UTC') AS created_at, NULL::text AS id,
+                          NULL::text AS external_id, NULL::timestamp AS last_published_at) ea,
                   (SELECT NULL::uuid AS id, 'т'::text AS title, 'northern'::text AS zone,
                           NULL::float8 AS lat, NULL::float8 AS lng, $2::text AS location_type) ark`,
           [OLYUTORSKY, type],
@@ -1439,6 +1442,127 @@ withPg('кого накрывает предупреждение', () => {
     expect(covered).not.toContain(CITY.id);
     // Ни один северный объект.
     expect(covered).not.toContain(SHIVELUCH.id);
+  });
+
+  // Открытие маршрута парка (слово владельца 10.12 «1», #4266): 10.12 открыт
+  // маршрут «На Авачинский перевал и экструзию Верблюд», а перевал и Верблюд
+  // стояли жёлтыми по сводке о закрытии от 20.11. Правило «место в парке» и
+  // проход привязки — тем SQL, что красит места крон.
+  describe('открытие маршрута парка снимает более раннее закрытие с мест маршрута (#4266)', () => {
+    const q = async <T,>(sql: string, params: unknown[]) => (await pool.query(sql, params)) as unknown as { rows: T[] };
+    const made: string[] = [];
+    const ledger: Array<{ actorId?: string; details?: unknown }> = [];
+    const record = async (e: { actorId?: string; details?: unknown }) => { ledger.push(e); };
+    const ROUTE = 'К Таловским источникам (тест)';
+    let openingId = '';
+
+    afterAll(async () => {
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [made]);
+    });
+
+    /** Закрытие парка «Налычево» `agoHours` часов назад; external_id задаёт, из ленты оно или ручное. */
+    async function closure(agoHours: number, externalId: string, type = 'park_closure'): Promise<string> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, affected_parks,
+                                      created_at, expires_at, source_url, external_id)
+         VALUES ($1, 2, 'Маршруты парка «Налычево» закрыты на межсезонье (тест 4266)', '', '{}', ARRAY['nalychevo'],
+                 (NOW() AT TIME ZONE 'UTC') - ($2::float8 * INTERVAL '1 hour'),
+                 (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day', 'https://example.test', $3)
+         RETURNING id::text AS id`,
+        [type, agoHours, externalId],
+      );
+      made.push(rows[0].id);
+      return rows[0].id;
+    }
+
+    /** Открытие маршрута `agoHours` часов назад — как пишет классификатор: истёкшим, без мест. */
+    async function opening(agoHours: number, route: string): Promise<string> {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at,
+                                      source_url, external_id)
+         VALUES ('park_route_opening', 0, $1, $2, '{}',
+                 (NOW() AT TIME ZONE 'UTC') - ($3::float8 * INTERVAL '1 hour'),
+                 (NOW() AT TIME ZONE 'UTC') - ($3::float8 * INTERVAL '1 hour'),
+                 'https://t.me/pravonarul/1', $4)
+         RETURNING id::text AS id`,
+        [parkRouteOpeningTitle([route]), `Природный парк «Налычево» открыл маршрут «${route}».`, agoHours,
+          `t.me/pravonarul/${Math.random().toString(36).slice(2)}/route-opening`],
+      );
+      made.push(rows[0].id);
+      return rows[0].id;
+    }
+
+    it('до привязки закрытие накрывает место маршрута; проход находит место по имени — и только его', async () => {
+      const old = await closure(480, 'visitkamchatka/2026-11-20/t4266a');
+      openingId = await opening(1, ROUTE);
+      expect(await coveredBy(old)).toContain(ON_PARK_ROUTE.id);
+
+      const res = await bindParkRouteOpenings(q, record);
+      expect(res).toMatchObject({ bound: 1, bound_ids: [openingId], bound_places: [ON_PARK_ROUTE.id] });
+      const { rows } = await pool.query<{ locations: string[] }>(
+        `SELECT affected_locations::text[] AS locations FROM external_alerts WHERE id::text = $1`, [openingId],
+      );
+      expect(rows[0].locations).toEqual([ON_PARK_ROUTE.ark]);
+      expect(ledger.at(-1)).toMatchObject({
+        actorId: 'safety-ingest.bindParkRouteOpenings',
+        details: { routes: [ROUTE], ark_ids: [ON_PARK_ROUTE.ark], places: [ON_PARK_ROUTE.id] },
+      });
+    });
+
+    it('после привязки более раннее закрытие из ленты место маршрута не накрывает, остальной парк — накрывает', async () => {
+      const old = await closure(480, 'kamtoday/t4266b');
+      const covered = await coveredBy(old);
+      expect(covered).not.toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
+    it('«статус парка не известен» из той же старой сводки место маршрута тоже не накрывает', async () => {
+      const unknown = await closure(480, `park-unknown/test4266-${Math.random().toString(36).slice(2)}`, 'park_status_unknown');
+      const covered = await coveredBy(unknown);
+      expect(covered).not.toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
+    it('закрытие, опубликованное ПОСЛЕ открытия, накрывает место маршрута: новая сводка сильнее', async () => {
+      const fresh = await closure(0.1, 'kamtoday/t4266c');
+      expect(await coveredBy(fresh)).toContain(ON_PARK_ROUTE.id);
+      // Старое закрытие, повторённое сводкой после открытия, — тоже.
+      const repeated = await closure(480, 'kamtoday/t4266d');
+      await pool.query(`UPDATE external_alerts SET last_published_at = (NOW() AT TIME ZONE 'UTC') WHERE id::text = $1`, [repeated]);
+      expect(await coveredBy(repeated)).toContain(ON_PARK_ROUTE.id);
+    });
+
+    it('ручную запись администратора, строку чужой формы id и строку без id открытие из ленты не снимает', async () => {
+      expect(await coveredBy(await closure(480, 'manual-4266'))).toContain(ON_PARK_ROUTE.id);
+      expect(await coveredBy(await closure(480, 'park_closure-чужой-4266'))).toContain(ON_PARK_ROUTE.id);
+      // Bugbot #4268: NULL ~ шаблон — NULL, и без COALESCE строка выпадала целиком.
+      const noId = await closure(480, 'x');
+      await pool.query(`UPDATE external_alerts SET external_id = NULL WHERE id::text = $1`, [noId]);
+      const covered = await coveredBy(noId);
+      expect(covered).toContain(ON_PARK_ROUTE.id);
+      expect(covered).toContain(PARK_NAMED.id);
+    });
+
+    it('повторный проход привязанное не трогает; маршрут без названного места — назван в ответе, мест нет', async () => {
+      const lonely = await opening(1, 'К Безымянной долине (тест)');
+      const res = await bindParkRouteOpenings(q, record);
+      expect(res).toMatchObject({ openings: 1, bound: 0, unmatched: ['К Безымянной долине (тест)'] });
+      const { rows } = await pool.query<{ n: number }>(
+        `SELECT cardinality(affected_locations)::int AS n FROM external_alerts WHERE id::text = $1`, [lonely],
+      );
+      expect(rows[0].n).toBe(0);
+    });
+
+    it('отклонённое администратором открытие правило больше не читает: закрытие снова накрывает место', async () => {
+      const old = await closure(480, 'kamtoday/t4266e');
+      expect(await coveredBy(old)).not.toContain(ON_PARK_ROUTE.id);
+      expect(await rejectParkRouteOpening(q, openingId, record)).toBe(true);
+      expect(await coveredBy(old)).toContain(ON_PARK_ROUTE.id);
+      expect(ledger.at(-1)).toMatchObject({ actorId: 'admin.rejectParkRouteOpening', details: { ark_ids: [ON_PARK_ROUTE.ark] } });
+      // Второй раз и чужую строку — не отклоняет.
+      expect(await rejectParkRouteOpening(q, openingId, record)).toBe(false);
+      expect(await rejectParkRouteOpening(q, old, record)).toBe(false);
+    });
   });
 
   it('закрытие Южно-Камчатского доходит до Мутновского через маршрут с записанной территорией (разбор 03.11)', async () => {
@@ -2648,6 +2772,35 @@ withPg('кого накрывает предупреждение', () => {
       const season = await statusOf(SEASON_PLACE.ark);
       expect(season.status).toBe('green');
       expect(season.alerts.some((t) => t.startsWith('Статус парка'))).toBe(false);
+    }, 30_000);
+
+    // #4266 тем же пересчётом, что в кроне: место открытого маршрута перестаёт
+    // быть жёлтым «тропы парка закрыты на межсезонье».
+    it('открытие маршрута, названного местом, снимает с места межсезонное закрытие и в пересчёте статуса (#4266)', async () => {
+      const TITLE = 'Маршруты природного парка «Сезонный» закрыты на период межсезонья (4266)';
+      const closure = await alertRow({ type: 'park_closure', externalId: feedId('ro1'), parks: ['a2-u-season'], title: TITLE, ageHours: 72 });
+      await recomputeStatus();
+      const before = await statusOf(SEASON_PLACE.ark);
+      expect(before).toMatchObject({ status: 'yellow', reason: 'park_season' });
+      expect(before.alerts).toContain(TITLE);
+
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at, source_url, external_id)
+         VALUES ('park_route_opening', 0, $1, '', '{}', (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 hour',
+                 (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 hour', 'https://t.me/pravonarul/2', 't.me/pravonarul/4266/route-opening')
+         RETURNING id::text AS id`,
+        [parkRouteOpeningTitle(['К природному парку Сезонный (тест)'])],
+      );
+      made.push(rows[0].id);
+      expect((await bindParkRouteOpenings(q, async () => undefined)).bound_ids).toEqual([rows[0].id]);
+      await recomputeStatus();
+      const after = await statusOf(SEASON_PLACE.ark);
+      expect(after.reason).not.toBe('park_season');
+      expect(after.alerts).not.toContain(TITLE);
+
+      // Мир следующих проверок — без этих двух строк.
+      await pool.query(`DELETE FROM external_alerts WHERE id::text = ANY($1::text[])`, [[closure, rows[0].id]]);
+      await recomputeStatus();
     }, 30_000);
 
     // Журнал решений — в эту же базу: отмена открытия находит тронутые

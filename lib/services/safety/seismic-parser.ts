@@ -8,7 +8,7 @@
  *   affected_zones: ['avachinsky','northern','eastern','western']
  */
 
-import { detectParkClosure, detectParkReopening, parkClosureHours, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
+import { detectParkClosure, detectParkReopening, detectParkRouteOpening, parkClosureHours, parkRouteOpeningTitle, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
 import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { query } from '@/lib/database';
 import { textFromEscapedHtml } from '@/lib/services/safety/kvert-vona';
@@ -42,14 +42,15 @@ export interface SeismicEvent {
    * чтения (ревью 06.11).
    */
   published_at_inferred?: boolean;
-  alert_type: 'volcanic_eruption' | 'earthquake' | 'seismic_bulletin' | 'ash_cloud' | 'info' | 'tsunami_warning' | 'flood' | 'fire_danger' | 'road_closure' | 'weather' | 'avalanche' | 'landslide' | 'bear' | 'park_closure' | 'park_reopening' | 'warning_test';
+  alert_type: 'volcanic_eruption' | 'earthquake' | 'seismic_bulletin' | 'ash_cloud' | 'info' | 'tsunami_warning' | 'flood' | 'fire_danger' | 'road_closure' | 'weather' | 'avalanche' | 'landslide' | 'bear' | 'park_closure' | 'park_reopening' | 'park_route_opening' | 'warning_test';
   severity: 0 | 1 | 2 | 3;
   title: string;
   description: string;
   affected_zones: string[];
   /**
    * Слаги парков (parks.slug): закрытых — у park_closure (#2133), открытых —
-   * у park_reopening (06.11).
+   * у park_reopening (06.11), названных рядом с открытием маршрута — у
+   * park_route_opening (#4266; сеть парков — пусто).
    */
   affected_parks?: string[];
   // Для землетрясений
@@ -2127,7 +2128,7 @@ function glueContinuations(lines: string[], classify: (text: string) => SeismicE
  * (`roadAlertNamesRoute`) — и стоял бы «Идти» при закрытом зимнике. Погода и
  * паводок — по зонам: их продолжения склеиваются, как просил #3933.
  */
-const OBJECT_KEYED_TYPES: ReadonlySet<string> = new Set(['road_closure', 'park_closure', 'park_reopening']);
+const OBJECT_KEYED_TYPES: ReadonlySet<string> = new Set(['road_closure', 'park_closure', 'park_reopening', 'park_route_opening']);
 
 /** Склеенный пункт сохраняет род, важность и зоны обеих частей. */
 function gluingKeeps(top: SeismicEvent | null, line: SeismicEvent | null, glued: SeismicEvent | null): boolean {
@@ -2255,6 +2256,8 @@ function topicKey(ev: SeismicEvent): string {
   // парк терялся.
   // Открытие — тем же ключом: «Ключевской открыт», «Быстринский открыт» — два события.
   if (ev.alert_type === 'park_closure' || ev.alert_type === 'park_reopening') return `${ev.alert_type}|p:${[...(ev.affected_parks ?? [])].sort().join(',')}`;
+  // Открытие маршрута — по его имени в заголовке (#4266): два маршрута — два события.
+  if (ev.alert_type === 'park_route_opening') return `${ev.alert_type}|${titleFingerprint(ev.title)}`;
   return `${ev.alert_type}|${[...ev.affected_zones].sort().join(',')}`;
 }
 
@@ -3185,6 +3188,12 @@ export function classifyMchsItem(
   const parkReopening = parkClosure || !isWeeklyBulletinSource(sourcePrefix)
     ? null
     : detectParkReopening(`${title}\n${description}`, new Date(pubDate));
+  // Открытие одного маршрута парка (слово владельца 10.12 «1», #4266) — из тех
+  // же источников и только когда в тексте нет ни закрытия, ни открытия парка
+  // целиком: смешанное решается в пользу закрытия, а открытие парка шире.
+  const parkRouteOpening = parkClosure || parkReopening || !isWeeklyBulletinSource(sourcePrefix)
+    ? null
+    : detectParkRouteOpening(`${title}\n${description}`, new Date(pubDate));
   if (warningTest === 'planned') {
     // Не опасность: severity 0 — без пуша, статуса края и вердикта маршрута,
     // но в ленте и у агентов. Срок — до конца названного дня проверки.
@@ -3360,6 +3369,13 @@ export function classifyMchsItem(
     // Кузьмича, в «остальные» MCP. Проход читает её по дате публикации, а не
     // по сроку.
     alert_type = 'park_reopening'; severity = 0; expires_hours = 0;
+  } else if (parkRouteOpening) {
+    // Открытие одного маршрута парка (#4266) — тоже улика, рождённая
+    // истёкшей: проход bindParkRouteOpenings находит места, названные в
+    // имени маршрута, и закрытие парка, опубликованное раньше, их больше не
+    // накрывает (PARK_SCOPED_SQL). Ветка последняя по той же причине, что
+    // у открытия парка.
+    alert_type = 'park_route_opening'; severity = 0; expires_hours = 0;
   } else {
     return null; // не интересно
   }
@@ -3375,7 +3391,7 @@ export function classifyMchsItem(
   // от посещения леса» висело бы красным всю неделю после того, как выгорело.
   // Открытие парка порогам не подлежит: оно не тревога, и уровень 2 с живым
   // сроком сделал бы из сводки «маршруты открыты» красный статус и пуш.
-  const notAlert = alert_type === 'warning_test' || alert_type === 'park_reopening';
+  const notAlert = alert_type === 'warning_test' || alert_type === 'park_reopening' || alert_type === 'park_route_opening';
   if (!notAlert && severity < 2 && addressesTouristsWithBan(text)) {
     severity = 2;
     expires_hours = Math.min(expires_hours, 48);
@@ -3434,7 +3450,11 @@ export function classifyMchsItem(
   // Место в заголовке — только из слов самой строки. Отпечаток id считается
   // по тексту пункта ниже и от этой подписи не зависит.
   const roadTitle = !hadTitle && alert_type === 'road_closure' ? roadBannerTitle(description) : null;
-  const effectiveTitle = roadTitle ?? (hadTitle ? title : routineTitle ? titleFromText(routineTitle) : titleFromText(description));
+  // Открытие маршрута — заголовком с именами маршрутов в кавычках: по ним
+  // проход привязки находит места (#4266).
+  const effectiveTitle = parkRouteOpening && alert_type === 'park_route_opening'
+    ? parkRouteOpeningTitle(parkRouteOpening.routes)
+    : roadTitle ?? (hadTitle ? title : routineTitle ? titleFromText(routineTitle) : titleFromText(description));
   // Отпечаток поста без заголовка — по прежнему ключу, а не по заголовку:
   // см. titleKeyFromText (смена обрезки не должна менять external_id).
   const fingerprint = titleFingerprint(hadTitle ? effectiveTitle : titleKeyFromText(description));
@@ -3458,6 +3478,8 @@ export function classifyMchsItem(
     // «Открытие зимних маршрутов») дал бы одно открытие на всю жизнь ленты.
     source_id:     alert_type === 'park_reopening'
       ? `${sourcePrefix}/${day}/o${fingerprint}`
+      : alert_type === 'park_route_opening'
+        ? `${sourcePrefix}/${day}/r${fingerprint}`
       : hadTitle
         ? `${sourcePrefix}/t${fingerprint}`
         : `${sourcePrefix}/${day}/t${fingerprint}`,
@@ -3471,7 +3493,7 @@ export function classifyMchsItem(
     // «avachinsky» — это и Налычево, и город. Пустые зоны совпадают ни с кем.
     // Угроза цунами и её отбой — по названному округу, а без него весь край
     // (tsunamiAlertZones).
-    affected_zones: (parkClosure && alert_type === 'park_closure') || alert_type === 'park_reopening'
+    affected_zones: (parkClosure && alert_type === 'park_closure') || alert_type === 'park_reopening' || alert_type === 'park_route_opening'
       ? []
       : alert_type === 'tsunami_warning' || (alert_type === 'info' && tsunami === 'all_clear')
         ? tsunamiAlertZones(mchs_zones(`${title} ${description}`))
@@ -3482,6 +3504,7 @@ export function classifyMchsItem(
           : mchs_zones(`${title} ${description}`),
     ...(parkClosure && alert_type === 'park_closure' ? { affected_parks: parkClosure.parks } : {}),
     ...(parkReopening && alert_type === 'park_reopening' ? { affected_parks: parkReopening.parks } : {}),
+    ...(parkRouteOpening && alert_type === 'park_route_opening' && parkRouteOpening.parks.length > 0 ? { affected_parks: parkRouteOpening.parks } : {}),
     expires_hours,
   };
 }

@@ -16,6 +16,7 @@ import { holdParkClosures, type ParkHoldResult } from '@/lib/services/safety/par
 import { parkClosureKinds } from '@/lib/services/safety/park-season';
 import { ALERT_LINE_WITH_QUAKE_DEPTH_SQL } from '@/lib/safety/quake-depth';
 import { applyParkReopenings, markParkStatusUnknown, type ParkReopeningResult, type ParkStatusUnknownResult } from '@/lib/services/safety/park-reopening';
+import { bindParkRouteOpenings, type ParkRouteOpeningBindResult } from '@/lib/services/safety/park-route-opening';
 import { sameParksParam, sameParksSql } from '@/lib/services/safety/push-same-kind';
 import { ingestFirmsWildfires } from '@/lib/services/safety/wildfire-firms';
 import { ingestMeteoalert } from '@/lib/services/safety/meteoalert';
@@ -850,6 +851,9 @@ function buildResponse(
   parkReopenings?: ParkReopeningResult | { error: string },
   // «Статус парка не известен» после предела: какие парки, что начато и погашено.
   parkUnknown?: ParkStatusUnknownResult | { error: string },
+  // Открытия маршрутов парков (#4266): к скольким привязаны места и к каким
+  // именам мест не нашлось.
+  parkRouteOpenings?: ParkRouteOpeningBindResult | { error: string },
 ) {
   const errors = [
     ...ingestResult.kbgsras.errors,
@@ -872,6 +876,7 @@ function buildResponse(
     ...(parkHolds && 'error' in parkHolds ? [parkHolds.error] : []),
     ...(parkReopenings && 'error' in parkReopenings ? [parkReopenings.error] : []),
     ...(parkUnknown && 'error' in parkUnknown ? [parkUnknown.error] : []),
+    ...(parkRouteOpenings && 'error' in parkRouteOpenings ? [parkRouteOpenings.error] : []),
   ];
   // Кто из двух планировщиков это и что случилось с каждым источником.
   // Разбор #883: `inserted: 0` у ВК читался как «канал МЧС молчит», а означал
@@ -994,6 +999,7 @@ function buildResponse(
     // errors выше и здесь причиной, а не нулём (§4.0).
     park_reopenings: parkReopenings ?? null,
     park_status_unknown: parkUnknown ?? null,
+    park_route_openings: parkRouteOpenings ?? null,
     // Вулканическая привязка теми же тремя исходами: привязано / имя
     // неоднозначно / такого вулкана нет в каталоге. Непривязанное извержение
     // не красит места — цифра здесь единственный способ это заметить.
@@ -1255,6 +1261,9 @@ async function runGet(t0: number, startedAt: Date, pending: Set<string>): Promis
   // пересчёте.
   const parkReopenings = await tracked(pending, 'park-reopening', safely('park-reopening', () => applyParkReopenings(query)));
   const parkUnknown = await tracked(pending, 'park-unknown', safely('park-unknown', () => markParkStatusUnknown(query)));
+  // Открытие маршрута парка (#4266) находит свои места ДО пересчёта статуса:
+  // место открытого маршрута перестаёт быть жёлтым уже в этом пересчёте.
+  const parkRouteOpenings = await tracked(pending, 'park-route-opening', safely('park-route-opening', () => bindParkRouteOpenings(query)));
   // ДО раскладки по точкам: привязка даёт дорожному предупреждению
   // координаты, а радиусную ветку ALERT_MATCH_SQL включает именно их
   // наличие. После — предупреждение ушло бы по зоне ещё на один прогон.
@@ -1368,7 +1377,7 @@ async function runGet(t0: number, startedAt: Date, pending: Set<string>): Promis
         skipped_same_quake: emsdOk ? emsdResult.skippedSameQuake : null,
         problems: emsdOk ? emsdResult.table.problems : [],
       },
-    }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown);
+    }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown, parkRouteOpenings);
 }
 
 const HtmlBodySchema = z.object({
@@ -1551,6 +1560,7 @@ export async function POST(req: Request) {
   const parkHolds = await safely('park-hold', () => holdParkClosures(query));
   const parkReopenings = await safely('park-reopening', () => applyParkReopenings(query));
   const parkUnknown = await safely('park-unknown', () => markParkStatusUnknown(query));
+  const parkRouteOpenings = await safely('park-route-opening', () => bindParkRouteOpenings(query));
   // ДО раскладки по точкам: привязка даёт дорожному предупреждению
   // координаты, а радиусную ветку ALERT_MATCH_SQL включает именно их
   // наличие. После — предупреждение ушло бы по зоне ещё на один прогон.
@@ -1603,5 +1613,5 @@ export async function POST(req: Request) {
     delegated_to_heartbeat: ['mchs_rss', 'usgs', 'vk_mchs', 'firms', 'meteoalert'],
     knownDormantSources: knownDormantPost,
     roadBasisNeeded,
-  }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown);
+  }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown, parkRouteOpenings);
 }
