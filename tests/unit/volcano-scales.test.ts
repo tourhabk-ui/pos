@@ -22,6 +22,7 @@ import {
   kfegsPhrase,
   seismicityGist,
   SEISMICITY_GIST_CUT,
+  SEISMICITY_GIST_MORE,
   SEISMICITY_GIST_MAX,
   type KfegsReading,
 } from '@/lib/services/safety/volcano-scales';
@@ -189,14 +190,20 @@ describe('графа сейсмичности — целыми фразами, �
   const LONG = 'Выше фона. 11:57 поверхностное событие продолжительностью 12 мин, возможно сопровождавшее '
     + 'газо-пепловый выброс ~5500 ± 870м над уровнем моря. Возможные слабые газо-пепловые выбросы.';
 
-  it('длинная сводка — целые фразы в пределе и «… (полностью — на сайте КФ ЕГС)», без обрывка слова', () => {
+  it('длинная сводка — целые фразы в пределе со своей точкой и «Полностью — на сайте КФ ЕГС», без обрывка слова', () => {
     const g = seismicityGist(LONG)!;
-    expect(g.endsWith(SEISMICITY_GIST_CUT)).toBe(true);
-    const body = g.slice(0, -SEISMICITY_GIST_CUT.length);
-    expect(body.length).toBeLessThanOrEqual(SEISMICITY_GIST_MAX);
-    expect(body).toBe('Выше фона. 11:57 поверхностное событие продолжительностью 12 мин, возможно сопровождавшее '
-      + 'газо-пепловый выброс ~5500 ± 870м над уровнем моря');
+    expect(g).toBe('Выше фона. 11:57 поверхностное событие продолжительностью 12 мин, возможно сопровождавшее '
+      + `газо-пепловый выброс ~5500 ± 870м над уровнем моря. ${SEISMICITY_GIST_MORE}`);
     expect(g).not.toMatch(/Возможные слабые г(?!азо)/);
+    // Многоточия нет: фраза целая.
+    expect(g).not.toContain('…');
+  });
+
+  it('фраза, кончающаяся числом, не получает многоточия: «75» не читается недописанным (прод 10.12)', () => {
+    const g = seismicityGist('Выше фона. Количество событий в районе вулкана 75. '
+      + `Зарегистрировано ${'событие '.repeat(20)}в районе вулкана.`)!;
+    expect(g).toBe(`Выше фона. Количество событий в районе вулкана 75. ${SEISMICITY_GIST_MORE}`);
+    expect(g).not.toMatch(/75…/);
   });
 
   it('первая фраза длиннее предела — по последнему пробелу, тоже помечено', () => {
@@ -220,7 +227,7 @@ describe('графа сейсмичности — целыми фразами, �
     expect(seismicityGist(exact)).toBe(exact.slice(0, -1));
     // Вторая фраза влезает в предел только без своей точки — тоже не теряется.
     const two = `Первая. ${'б'.repeat(SEISMICITY_GIST_MAX - 12)} кон. Третья фраза за пределом.`;
-    expect(seismicityGist(two)).toBe(`Первая. ${'б'.repeat(SEISMICITY_GIST_MAX - 12)} кон${SEISMICITY_GIST_CUT}`);
+    expect(seismicityGist(two)).toBe(`Первая. ${'б'.repeat(SEISMICITY_GIST_MAX - 12)} кон. ${SEISMICITY_GIST_MORE}`);
   });
 
   it('дробное число внутри фразы фразу не делит', () => {
@@ -232,6 +239,6 @@ describe('графа сейсмичности — целыми фразами, �
   it('фраза для радара и Кузьмича несёт сокращённую графу с пометкой', () => {
     const phrase = kfegsPhrase(reading('orange', 'orange', LONG));
     expect(phrase).toContain('; сейсмичность — Выше фона.');
-    expect(phrase).toContain(SEISMICITY_GIST_CUT);
+    expect(phrase).toContain(`уровнем моря. ${SEISMICITY_GIST_MORE}`);
   });
 });

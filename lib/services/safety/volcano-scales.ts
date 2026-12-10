@@ -97,7 +97,14 @@ function sentencesOf(text: string): string[] {
 export const SEISMICITY_GIST_MAX = 160;
 
 /** Чем помечена сокращённая графа: текст не целый, и сказано, где целый. */
-export const SEISMICITY_GIST_CUT = '… (полностью — на сайте КФ ЕГС)';
+export const SEISMICITY_GIST_MORE = 'Полностью — на сайте КФ ЕГС';
+
+/**
+ * Многоточие — только там, где оборвана фраза (обрезка по пробелу). После
+ * целой фразы оно читалось как недописанное число: прод 10.12, Шивелуч —
+ * «Количество событий в районе вулкана 75… (полностью — на сайте КФ ЕГС)».
+ */
+export const SEISMICITY_GIST_CUT = `… ${SEISMICITY_GIST_MORE}`;
 
 /**
  * Графа сейсмичности без «R=…; Ks пред.=…» — целыми фразами в пределе.
@@ -106,7 +113,8 @@ export const SEISMICITY_GIST_CUT = '… (полностью — на сайте 
  * (#4242): «…возможно сопровождавшее газо-пепловый выброс ~5500 ± 870м над
  * уровнем моря. Возможные слабые г» — агент и турист читали это как целую
  * сводку. Теперь берутся целые фразы, пока влезают; первая длиннее предела —
- * по последнему пробелу. Сокращённое помечено `SEISMICITY_GIST_CUT`.
+ * по последнему пробелу. Сокращённое помечено: целые фразы — своей точкой и
+ * `SEISMICITY_GIST_MORE`, оборванная — `SEISMICITY_GIST_CUT` с многоточием.
  */
 export function seismicityGist(s: string | null): string | null {
   if (!s) return null;
@@ -126,12 +134,11 @@ export function seismicityGist(s: string | null): string | null {
     if (tail(next).length > SEISMICITY_GIST_MAX) break;
     kept = next;
   }
-  if (!kept) {
-    const head = cleaned.slice(0, SEISMICITY_GIST_MAX);
-    const space = head.lastIndexOf(' ');
-    kept = space > 0 ? head.slice(0, space) : head;
-  }
-  const body = tail(kept).replace(/[,;:—-]+$/, '').trim();
+  // Целые фразы: их знак конца остаётся, за ним — куда идти за остальным.
+  if (kept) return `${kept.trim()} ${SEISMICITY_GIST_MORE}`;
+  const head = cleaned.slice(0, SEISMICITY_GIST_MAX);
+  const space = head.lastIndexOf(' ');
+  const body = tail(space > 0 ? head.slice(0, space) : head).replace(/[,;:—-]+$/, '').trim();
   return body ? `${body}${SEISMICITY_GIST_CUT}` : null;
 }
 
