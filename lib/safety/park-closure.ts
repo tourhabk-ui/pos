@@ -20,6 +20,7 @@
  */
 
 import { PARK_CLOSURE_DEFAULT_HOURS, PARK_CLOSURE_MAX_HOURS, PARK_CLOSURE_HOLD_HOURS } from '@/lib/safety/park-closure-terms';
+import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 
 /**
  * Слаг парка из справочника `parks` → как парк называют в новостях.
@@ -141,9 +142,16 @@ export interface ParkClosure {
   parks: string[];
 }
 
-/** Закрытие парка в тексте или null. Текст — уже в нижнем регистре или любом. */
+/**
+ * Закрытие парка в тексте или null. Текст — уже в нижнем регистре или любом.
+ *
+ * «Сроки открытия и закрытия» в новости об открытии закрытием не считаются
+ * (10.12, lib/safety/schedule-terms.ts): «Природный парк «Налычево» открыл
+ * зимние маршруты… Сроки открытия и закрытия маршрутов могут быть
+ * скорректированы» красило бы красным все места парка в день открытия.
+ */
 export function detectParkClosure(text: string): ParkClosure | null {
-  const lower = text.toLowerCase();
+  const lower = withoutOpeningScheduleTerms(text.toLowerCase());
   if (!/парк|заповедник/.test(lower)) return null;
   if (isReopeningNow(lower)) return null;
   const allNaturalParks = ALL_NATURAL_PARKS_RE.test(lower);

@@ -9,6 +9,7 @@
  */
 
 import { detectParkClosure, detectParkReopening, parkClosureHours, PARK_CLOSURE_DEFAULT_HOURS } from '@/lib/safety/park-closure';
+import { withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { query } from '@/lib/database';
 import { textFromEscapedHtml } from '@/lib/services/safety/kvert-vona';
 import { zonesForEpicenter, distanceKm, PETROPAVLOVSK } from '@/lib/services/safety/seismic-zones';
@@ -249,7 +250,13 @@ const ROAD_REPAIRED_RE = /восстановлен[а-яё]*\s+(?:движени
  */
 const PAST_CLOSURE_RE = /(?:закрыт|перекрыт)[а-яё]*\s+ранее|ранее\s+(?:был[аои]?\s+)?(?:закрыт|перекрыт)[а-яё]*/gi;
 
-export function detectRoadRestriction(text: string): { severity: 1 | 2 } | null {
+/**
+ * «Сроки открытия и закрытия» в новости об открытии (10.12) вырезаются до
+ * проверки: `withoutOpeningScheduleTerms`, lib/safety/schedule-terms.ts. Без
+ * названного открытия текст судится вместе с парой, как раньше.
+ */
+export function detectRoadRestriction(raw: string): { severity: 1 | 2 } | null {
+  const text = withoutOpeningScheduleTerms(raw);
   if (!ROAD_RESTRICTION_RE.test(text)) {
     if (ROAD_DAMAGE_RE.test(text) && !ROAD_REPAIRED_RE.test(text)) return { severity: 1 };
     return null;
