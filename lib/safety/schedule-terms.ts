@@ -535,6 +535,20 @@ export function keepingScheduleTerms<T>(keep: boolean, run: () => T): T {
 }
 
 /**
+ * Чистая ли это новость об открытии целиком: открытие названо, каждое
+ * предложение — из словаря разрешённого, с парой «сроки открытия и закрытия»
+ * или без неё. Внутри `keepingScheduleTerms` и в тексте со скрытыми знаками —
+ * нет. Читает распознаватель открытия маршрута парка (#4266, третье ревью
+ * безопасности #4268): там этот словарь — главный фильтр, по той же причине,
+ * что здесь, — всех слов закрытия не перечислить.
+ */
+export function isCleanOpeningNews(text: string): boolean {
+  if (keepDepth > 0 || HIDDEN_MARKS_RE.test(text)) return false;
+  const plain = text.replace(FORMAT_CHARS_RE, '');
+  return announcesOpening(plain) && onlyCleanWords(plain);
+}
+
+/**
  * Текст для правил, которые ищут закрытие словом: в чистой новости об
  * открытии — без «сроков открытия и закрытия», в любом другом тексте и
  * внутри `keepingScheduleTerms` — как есть.
