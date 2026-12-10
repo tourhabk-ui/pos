@@ -639,15 +639,59 @@ withPg('OCTO: бронь — только ключу, который её соз
       }
 
       // Оператор поставил своё число — триггер 1543 снял метку: дата его, и
-      // число мест в ответе вернулось.
+      // число мест в ответе вернулось. Но тур берёт не больше 8, и все 8
+      // заняты: вместимость дня — меньшее из мест даты и предела группы, как
+      // у холда, поэтому дата продана, и холд на одного это подтверждает.
       await pool.query(
         `UPDATE tour_availability SET available_slots = 10 WHERE operator_tour_id = $1 AND date = $2::date`, [tourV, dv],
       );
       for (const calendar of [false, true]) {
         const v = (await days(calendar)).get(dv)!;
+        expect(v, `calendar=${calendar}`).toMatchObject({ status: 'SOLD_OUT', vacancies: 0, capacity: 8 });
+        expect('seatsNote' in v, `calendar=${calendar}`).toBe(false);
+      }
+      // Ключи А и «на всех» уже держат бронь на эту дату (индекс 050) —
+      // холд ставит третий ключ того же оператора.
+      const KEY_A2 = 'octo-test-key-operator-a-second';
+      await pool.query(
+        `INSERT INTO octo_api_keys (name, api_key, operator_id, can_create_bookings, rate_limit_per_minute)
+         VALUES ('Второй реселлер оператора А', $1, $2, TRUE, 1000)`,
+        [KEY_A2, OPERATOR_A],
+      );
+      const beyondTour = await holdN(1, dv, KEY_A2);
+      expect(beyondTour.status).toBe(400);
+      expect(((await beyondTour.json()) as { error: string }).error).toBe('AVAILABILITY_SOLD_OUT');
+
+      // Оператор поднял предел группы до 10 — два места есть и у холда, и в ответе.
+      await pool.query(`UPDATE operator_tours SET max_participants = 10 WHERE id = $1`, [tourV]);
+      for (const calendar of [false, true]) {
+        const v = (await days(calendar)).get(dv)!;
         expect(v, `calendar=${calendar}`).toMatchObject({ status: 'LIMITED', vacancies: 2, capacity: 10 });
         expect('seatsNote' in v, `calendar=${calendar}`).toBe(false);
       }
+
+      // Дата Ведара, а предел группы потом снижен: 1543 ставила метку там, где
+      // мест столько же, сколько берёт тур (10); оператор снизил предел до 4, и
+      // метка с 10 местами осталась. Заняты 4 — по пределу дата продана: ответ
+      // SOLD_OUT без числа Ведара, и холд на одного не встаёт.
+      const dv2 = `${Y}-09-12`;
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, slots_origin)
+         VALUES ($1, $2::date, 10, 'platform_capacity')`,
+        [tourV, dv2],
+      );
+      expect((await holdN(4, dv2, KEY_A)).status).toBe(201);
+      await pool.query(`UPDATE operator_tours SET max_participants = 4 WHERE id = $1`, [tourV]);
+      const range2 = { ...range, localDateStart: dv2, localDateEnd: dv2 };
+      for (const calendar of [false, true]) {
+        const res = await availability(KEY_A, range2, calendar);
+        expect(res.status).toBe(200);
+        const v = ((await res.json()) as Array<Record<string, unknown>>).find((d) => d.localDate === dv2)!;
+        expect(v, `calendar=${calendar}`).toMatchObject({ status: 'SOLD_OUT', vacancies: 0, capacity: null, seatsNote: VEDAR_SEATS_DATE_TEXT });
+      }
+      const overLowered = await holdN(1, dv2, KEY_C);
+      expect(overLowered.status).toBe(400);
+      expect(((await overLowered.json()) as { error: string }).error).toBe('AVAILABILITY_SOLD_OUT');
     });
   });
 });

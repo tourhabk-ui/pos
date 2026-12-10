@@ -60,6 +60,12 @@ interface AvailabilityRow {
    * метка 1543). Нет поля или NULL — дата оператора.
    */
   vedar?: boolean | null;
+  /**
+   * Предел группы тура (`operator_tours.max_participants`). Вместимость дня —
+   * меньшее из него и мест даты, как у холда (`assertDaysOpen`) и у
+   * `freeSlotsSql`. Нет поля или NULL — предела нет, решают места даты.
+   */
+  max_participants?: number | string | null;
 }
 
 interface BookingRow {
@@ -221,6 +227,12 @@ export function mapOption(row: OptionRow) {
  * холд по-прежнему считает места этой даты (гейт не меняется, вопрос 3) и
  * откажет сверх них. Всё занято — SOLD_OUT с нулём: холд на эту дату и
  * правда не встанет, а ноль — не число Ведара.
+ *
+ * Вместимость дня — меньшее из мест даты и предела группы тура: тем же
+ * правилом холд решает, встанет ли бронь (`assertDaysOpen`), а витрины —
+ * есть ли места (`freeSlotsSql`). Иначе реселлер видел бы свободной дату,
+ * на которую ни один холд не встанет: оператор снизил предел группы после
+ * того, как открыл дату, или поставил на дату больше мест, чем берёт тур.
  */
 function daySeats(row: AvailabilityRow): {
   status: string;
@@ -230,7 +242,10 @@ function daySeats(row: AvailabilityRow): {
 } {
   const slots = row.available_slots;
   const booked = Number(row.booked_slots ?? 0);
-  const remaining = slots !== null ? Math.max(0, slots - booked) : null;
+  const max = row.max_participants == null ? null : Number(row.max_participants);
+  const tourMax = max !== null && Number.isFinite(max) && max > 0 ? max : null;
+  const cap = slots !== null ? Math.min(tourMax ?? slots, slots) : null;
+  const remaining = cap !== null ? Math.max(0, cap - booked) : null;
 
   if (row.vedar === true && remaining !== null) {
     return remaining <= 0
@@ -248,7 +263,7 @@ function daySeats(row: AvailabilityRow): {
   } else {
     status = 'AVAILABLE';
   }
-  return { status, vacancies: remaining, capacity: slots };
+  return { status, vacancies: remaining, capacity: cap };
 }
 
 export function mapAvailability(

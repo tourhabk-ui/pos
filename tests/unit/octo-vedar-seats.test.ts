@@ -33,6 +33,7 @@ vi.mock('@/lib/octo/service', () => ({ checkAvailability: (...a: unknown[]) => c
 vi.mock('@/lib/services/tours/dynamic-pricing', () => ({ bulkDynamicPrices: vi.fn(async () => ({})) }));
 
 import { mapAvailability, mapCalendarDay } from '@/lib/octo/mappers';
+import { assertDaysOpen, ReserveError } from '@/lib/bookings/reserve';
 
 type Row = Parameters<typeof mapAvailability>[0];
 const row = (over: Partial<Row>): Row => ({
@@ -105,6 +106,66 @@ describe('мапперы: дата оператора — как раньше', 
       const out = mapAvailability(row({ vedar, available_slots: null }), '62', '7') as Record<string, unknown>;
       expect(out).toMatchObject({ status: 'FREESALE', vacancies: null, capacity: null });
     }
+  });
+});
+
+describe('вместимость дня — как у холда: меньшее из мест даты и предела группы тура', () => {
+  const holdOneRefused = (slots: number, max: number | null, booked: number, vedar: boolean): boolean => {
+    try {
+      assertDaysOpen(
+        [{ date: '2031-07-15', occupied: String(booked), available_slots: slots, is_cancelled: false, slots_origin: vedar ? 'platform_capacity' : null }],
+        { participants: 1, maxParticipants: max, durationDays: 1 },
+      );
+      return false;
+    } catch (e) {
+      if (e instanceof ReserveError) return true;
+      throw e;
+    }
+  };
+
+  it('SOLD_OUT ровно там, где холд на одного не встаёт, — на дате Ведара и на дате оператора', () => {
+    for (const vedar of [true, false]) {
+      for (const slots of [1, 4, 8, 10]) {
+        for (const max of [null, 1, 4, 8, 12]) {
+          for (let booked = 0; booked <= 12; booked++) {
+            const r = row({ vedar, available_slots: slots, max_participants: max, booked_slots: booked });
+            const label = `vedar=${vedar} мест ${slots}, предел ${String(max)}, занято ${booked}`;
+            const refused = holdOneRefused(slots, max, booked, vedar);
+            for (const out of [
+              mapAvailability(r, '62', '7') as Record<string, unknown>,
+              mapCalendarDay(r, '62', '7') as Record<string, unknown>,
+            ]) {
+              expect(out.status === 'SOLD_OUT', label).toBe(refused);
+            }
+            expect(mapCalendarDay(r, '62', '7').available, label).toBe(!refused);
+          }
+        }
+      }
+    }
+  });
+
+  it('дата Ведара, предел группы снижен после открытия: всё занято по пределу — SOLD_OUT, числа Ведара нет', () => {
+    // 1543 ставила метку там, где мест столько же, сколько предел группы (8);
+    // оператор снизил предел до 4, метка и 8 мест на дате остались.
+    const r = row({ vedar: true, available_slots: 8, max_participants: 4, booked_slots: 4 });
+    for (const out of [mapAvailability(r, '62', '7') as Record<string, unknown>, mapCalendarDay(r, '62', '7') as Record<string, unknown>]) {
+      expect(out).toMatchObject({ status: 'SOLD_OUT', vacancies: 0, capacity: null, seatsNote: VEDAR_SEATS_DATE_TEXT });
+    }
+    const free = row({ vedar: true, available_slots: 8, max_participants: 4, booked_slots: 1 });
+    expect(mapAvailability(free, '62', '7')).toMatchObject({ status: 'AVAILABLE', vacancies: null, capacity: null });
+  });
+
+  it('дата оператора: мест на дате больше, чем берёт тур, — остаток и вместимость по пределу группы', () => {
+    const cases: Array<[number, string, number]> = [[0, 'AVAILABLE', 8], [5, 'LIMITED', 3], [8, 'SOLD_OUT', 0], [9, 'SOLD_OUT', 0]];
+    for (const [booked, status, left] of cases) {
+      const r = row({ vedar: false, available_slots: 10, max_participants: 8, booked_slots: booked });
+      for (const out of [mapAvailability(r, '62', '7') as Record<string, unknown>, mapCalendarDay(r, '62', '7') as Record<string, unknown>]) {
+        expect(out, `занято ${booked}`).toMatchObject({ status, vacancies: left, capacity: 8 });
+      }
+    }
+    // Предел шире мест даты — решают места даты, как раньше.
+    expect(mapAvailability(row({ available_slots: 6, max_participants: 20, booked_slots: 2 }), '62', '7'))
+      .toMatchObject({ status: 'AVAILABLE', vacancies: 4, capacity: 6 });
   });
 });
 
