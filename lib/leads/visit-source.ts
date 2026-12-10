@@ -16,9 +16,14 @@
  *
  *  - `referrer_host` — имя хоста страницы, с которой пришли (без `www.`), но
  *    не адрес: путь и параметры чужой страницы — не наше дело (152-ФЗ);
- *  - `utm_source` / `utm_medium` / `utm_campaign` — метки ссылки;
- *  - `landing_page` — путь первой страницы визита на Ведаре, без query и hash,
- *    телефоны и почта в сегментах заменены метками (правило виджета).
+ *  - `utm_source` / `utm_medium` / `utm_campaign` — метки ссылки.
+ *
+ * Путь первой страницы визита НЕ хранится (ревью безопасности #4260): в нём
+ * бывает ключ доступа — личный план поездки `/trip/<uuid>`, приглашение
+ * менеджера `/team/join/<ключ>`, подборка `/p/<код>`, — а заявку без адресата
+ * видят компании на витрине. Ни одна поверхность путь не показывала, то есть
+ * и потребителя у него не было. Прежняя форма могла прислать `landing_page` —
+ * он не пишется.
  *
  * Ни IP, ни полного адреса, ни идентификатора посетителя. Запоминает это
  * браузер на время визита (sessionStorage, как sessionId счётчика просмотров:
@@ -29,8 +34,7 @@
  *
  * Свой домен источником не считается: переход внутри Ведара — не канал.
  */
-import { normalizeWidgetHost, normalizeWidgetPath } from '@/lib/embed/widget-origin';
-import { stripPathToken } from '@/lib/analytics/token-path';
+import { normalizeWidgetHost } from '@/lib/embed/widget-origin';
 import { OWN_REFERRER_HOSTS } from '@/lib/analytics/bot-detect';
 
 export interface VisitSource {
@@ -38,18 +42,18 @@ export interface VisitSource {
   utm_source?: string;
   utm_medium?: string;
   utm_campaign?: string;
-  landing_page?: string;
 }
 
 /** Ключи источника визита в `source_data` заявки. */
-export const VISIT_SOURCE_KEYS = ['referrer_host', 'utm_source', 'utm_medium', 'utm_campaign', 'landing_page'] as const;
+export const VISIT_SOURCE_KEYS = ['referrer_host', 'utm_source', 'utm_medium', 'utm_campaign'] as const;
 
 /**
  * Ключи, которые клал прежний трекер (до 10.12, localStorage `th_source`):
- * полный адрес источника и время. Закэшированная у посетителя форма может
- * прислать их и сейчас — сервер их не хранит, из адреса берёт только хост.
+ * полный адрес источника, путь первой страницы и время. Закэшированная у
+ * посетителя форма может прислать их и сейчас — сервер их не хранит, из
+ * адреса берёт только хост.
  */
-const LEGACY_VISIT_KEYS = ['referrer', 'timestamp'] as const;
+const LEGACY_VISIT_KEYS = ['referrer', 'landing_page', 'timestamp'] as const;
 
 /** Длина метки ссылки: с запасом на настоящую кампанию, но не на портянку. */
 export const UTM_MAX = 80;
@@ -93,19 +97,25 @@ export function referrerHost(referrer: unknown): string | null {
   return visitHost(url.hostname);
 }
 
-/** Метка ссылки: строка без управляющих символов, пробелы схлопнуты, не длиннее UTM_MAX. */
+/**
+ * Знаки метки — известное безопасное: буквы, цифры, пробел и `. _ - +`. Метка
+ * с другими знаками (`@`, `/`, `=`, `?`) не чистится, а не пишется целиком:
+ * рассылки кладут в метки адрес подписчика, и вырезать его по частям значит
+ * угадывать (правило аудита: оставлять известное безопасное, а не вырезать
+ * известное опасное).
+ */
+const UTM_SAFE_RE = /^[\p{L}\p{N} ._+-]+$/u;
+/** Семь и больше цифр подряд (без разделителей) — телефон или номер документа. */
+const UTM_DIGIT_RUN_RE = /\d{7,}/;
+
+/** Метка ссылки: без управляющих символов, только безопасные знаки, не длиннее UTM_MAX. */
 export function utmValue(raw: unknown): string | null {
   const s = text(raw);
   if (!s) return null;
   const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!clean) return null;
+  if (!clean || !UTM_SAFE_RE.test(clean)) return null;
+  if (UTM_DIGIT_RUN_RE.test(clean.replace(/[\s._+-]/g, ''))) return null;
   return clean.length > UTM_MAX ? clean.slice(0, UTM_MAX) : clean;
-}
-
-/** Путь первой страницы визита: без query, hash, токенов ссылок и ПД в сегментах. */
-export function landingPath(raw: unknown): string | null {
-  const p = normalizeWidgetPath(raw);
-  return p ? stripPathToken(p) : null;
 }
 
 /**
@@ -122,8 +132,6 @@ export function cleanVisitSource(raw: Record<string, unknown> | null | undefined
     const v = utmValue(raw[key]);
     if (v) out[key] = v;
   }
-  const page = landingPath(raw.landing_page);
-  if (page) out.landing_page = page;
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -151,5 +159,5 @@ export function visitSourceWords(sd: Record<string, unknown> | null | undefined)
   if (visit.referrer_host) parts.push(`пришёл с ${visit.referrer_host}`);
   const utm = [visit.utm_source, visit.utm_medium, visit.utm_campaign].filter(Boolean).join(' / ');
   if (utm) parts.push(`метка ссылки «${utm}»`);
-  return parts.length > 0 ? parts.join(', ') : null;
+  return parts.join(', ');
 }

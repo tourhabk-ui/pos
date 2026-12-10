@@ -29,7 +29,6 @@ interface LeadSourceData {
   referrer?: string;
   /** Домен страницы, с которой пришли (#4237, lib/leads/visit-source). */
   referrer_host?: string;
-  landing_page?: string;
   followup_count?: number;
   notified_operators?: string[];
   escalated_to_admin?: boolean;

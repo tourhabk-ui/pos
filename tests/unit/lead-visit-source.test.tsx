@@ -4,8 +4,10 @@
  * Карточка лида и уведомление умели показать метки источника, но клала их
  * одна форма, запоминались они только на странице маршрута, а адрес
  * источника хранился целиком — с параметрами чужой страницы. Теперь браузер
- * запоминает на время визита домен источника, метки ссылки и первую страницу
+ * запоминает на время визита домен источника и метки ссылки
  * (lib/leads/visit-source), формы кладут их в заявку, сервер чистит заново.
+ * Путь страницы не хранится: в нём бывает ключ доступа (ревью безопасности
+ * #4260 — `/trip/<uuid>`, `/team/join/<ключ>`).
  *
  * Судится:
  *  - правила чистки — вызовом на граничных данных;
@@ -107,13 +109,20 @@ describe('правила чистки', () => {
   it('метка ссылки: без управляющих символов и не длиннее предела', () => {
     const v = cleanVisitSource({ utm_source: ' dzen\n\tstat ', utm_campaign: 'x'.repeat(500), utm_medium: '   ' });
     expect(v).toEqual({ utm_source: 'dzen stat', utm_campaign: 'x'.repeat(UTM_MAX) });
+    expect(cleanVisitSource({ utm_campaign: 'Камчатка_2026 зима-весна.v2+' })).toEqual({ utm_campaign: 'Камчатка_2026 зима-весна.v2+' });
   });
 
-  it('первая страница — путь без query и hash, телефон в сегменте заменён', () => {
-    const v = cleanVisitSource({ landing_page: '/spasibo/8-914-123-45-67?utm_source=x#top' });
-    expect(v?.landing_page).toMatch(/^\/spasibo\//);
-    expect(v?.landing_page).not.toMatch(/914|utm|top/);
-    expect(cleanVisitSource({ landing_page: 'https://evil.example/x' })).toBeNull();
+  it('метка с адресом, ссылкой или телефоном не пишется целиком, а не по частям', () => {
+    expect(cleanVisitSource({ utm_campaign: 'anna@mail.ru' })).toBeNull();
+    expect(cleanVisitSource({ utm_source: 'https://evil.example/x?y=1' })).toBeNull();
+    expect(cleanVisitSource({ utm_medium: 'call 8-914-123-45-67' })).toBeNull();
+    expect(cleanVisitSource({ utm_campaign: 'winter 2026 12' })).toEqual({ utm_campaign: 'winter 2026 12' });
+  });
+
+  it('путь страницы не хранится: в нём бывает ключ доступа (ревью безопасности #4260)', () => {
+    expect(cleanVisitSource({ landing_page: '/trip/0b1c2d3e-1111-4111-8111-123456789abc' })).toBeNull();
+    expect(withCleanVisitSource({ source: 'website', landing_page: '/team/join/abcdefghijklmnop', utm_source: 'vk' }))
+      .toEqual({ source: 'website', utm_source: 'vk' });
   });
 
   it('в source_data прежние ключи источника убраны, прочие ключи формы целы', () => {
@@ -132,13 +141,12 @@ describe('правила чистки', () => {
 });
 
 describe('трекер визита в браузере', () => {
-  it('первый заход визита: домен источника, метки ссылки, первая страница', () => {
+  it('первый заход визита: домен источника и метки ссылки, путь страницы — нет', () => {
     setReferrer('https://dzen.ru/a/kamchatka?share=1');
-    openPage('/tours/27?utm_source=dzen&utm_medium=article&utm_campaign=kurils');
+    openPage('/trip/0b1c2d3e-1111-4111-8111-123456789abc?utm_source=dzen&utm_medium=article&utm_campaign=kurils');
     render(<VisitSourceTracker />);
-    expect(getSourceData()).toEqual({
-      referrer_host: 'dzen.ru', utm_source: 'dzen', utm_medium: 'article', utm_campaign: 'kurils', landing_page: '/tours/27',
-    });
+    expect(getSourceData()).toEqual({ referrer_host: 'dzen.ru', utm_source: 'dzen', utm_medium: 'article', utm_campaign: 'kurils' });
+    expect(window.sessionStorage.getItem(VISIT_KEY)).not.toMatch(/trip|0b1c2d3e/);
   });
 
   it('переход позже в том же визите первый заход не перезаписывает — даже если первый был без источника', () => {
@@ -148,14 +156,15 @@ describe('трекер визита в браузере', () => {
     setReferrer('https://vk.com/wall1');
     openPage('/catalog?utm_source=vk');
     render(<VisitSourceTracker />);
-    expect(getSourceData()).toEqual({ landing_page: '/' });
+    expect(window.sessionStorage.getItem(VISIT_KEY)).toBe('{}');
+    expect(getSourceData()).toBeNull();
   });
 
   it('переход внутри Ведара источником не считается', () => {
     setReferrer('https://vedarai.ru/catalog');
     openPage('/tours/27');
     render(<VisitSourceTracker />);
-    expect(getSourceData()).toEqual({ landing_page: '/tours/27' });
+    expect(getSourceData()).toBeNull();
   });
 
   it('виджет на сайте партнёра — не визит на Ведар: ничего не пишется', () => {
@@ -188,7 +197,7 @@ function captureLeadPosts() {
 }
 const tick = (id: string) => fireEvent.click(document.getElementById(id) as HTMLInputElement);
 const type = (el: Element | null, value: string) => fireEvent.change(el as HTMLInputElement, { target: { value } });
-const VISIT = { referrer_host: 'dzen.ru', utm_source: 'dzen', landing_page: '/tours/27' };
+const VISIT = { referrer_host: 'dzen.ru', utm_source: 'dzen' };
 
 describe('формы кладут источник визита в заявку', () => {
   it('«Подобрать тур» (/request)', async () => {
@@ -258,13 +267,13 @@ describe('дверь POST /api/leads: в запись идёт только пр
         referrer: 'https://www.dzen.ru/a?phone=89141234567',
         timestamp: '2026-12-01T00:00:00Z',
         utm_source: 'dzen\u0000' + 'y'.repeat(300),
-        landing_page: '/tours/27?token=abc',
+        landing_page: '/team/join/abcdefghijklmnop',
       },
     });
     expect(res.status).toBe(201);
     const sd = (h.create.mock.calls.at(-1)?.[0] as { source_data: Record<string, unknown> }).source_data;
-    expect(sd).toEqual({ source: 'website', referrer_host: 'dzen.ru', utm_source: ('dzen ' + 'y'.repeat(300)).slice(0, UTM_MAX), landing_page: '/tours/27' });
-    expect(JSON.stringify(sd)).not.toMatch(/89141234567|token|timestamp/);
+    expect(sd).toEqual({ source: 'website', referrer_host: 'dzen.ru', utm_source: ('dzen ' + 'y'.repeat(300)).slice(0, UTM_MAX) });
+    expect(JSON.stringify(sd)).not.toMatch(/89141234567|team|join|timestamp|landing/);
   });
 });
 
