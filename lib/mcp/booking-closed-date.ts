@@ -51,8 +51,12 @@ export function platformClosedTrial(a: { title: string; id: number | string; dat
 /**
  * Другие компании к тому же месту на дату — строками для агента. Пусто, когда
  * называть некого или список не прочитался: «других нет» при этом не говорится.
+ * `vedarNoteGiven` — ответ выше уже объяснил пометку дат Ведара (ближайшие
+ * даты самого тура): второй раз объяснение не повторяется.
  */
-export function otherCompaniesNote(o: OtherOffers | null, date: string, people: number): string {
+export function otherCompaniesNote(
+  o: OtherOffers | null, date: string, people: number, opts: { vedarNoteGiven?: boolean } = {},
+): string {
   if (!o || o.state !== 'ok' || o.offers.length === 0) return '';
   const lines = o.offers.map((x, i) => (
     `${i + 1}. «${x.partnerName}» — тур "${x.title}" (ID${x.tourId}), ${x.price ?? 'цена не указана'}; ${otherOfferSeatsWords(x.seats, people)}.`
@@ -65,7 +69,7 @@ export function otherCompaniesNote(o: OtherOffers | null, date: string, people: 
     'Это не ответ этих компаний, а их календарь на Ведаре: места и дату каждая подтверждает сама. '
       + 'Тур и компанию выбирает человек — назовите ему список как есть; новая заявка — create_booking_request с номером выбранного тура, после его согласия.',
     // Дата Ведара (метка 1543): одно объяснение на ответ, как у остальных ответов агенту.
-    o.offers.some((x) => x.seats === 'vedar') ? VEDAR_SEATS_AGENT_NOTE : '',
+    o.offers.some((x) => x.seats === 'vedar') && opts.vedarNoteGiven !== true ? VEDAR_SEATS_AGENT_NOTE : '',
     OFFER_ORDER_NOTE_ON_DATE_RU,
   ].filter((l, i) => i === 0 || l !== '').join('\n');
 }

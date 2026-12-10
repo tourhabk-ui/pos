@@ -190,7 +190,8 @@ export function pickOtherOffers(args: {
   offers: readonly PlaceTourOffer[];
   free: ReadonlySet<string>;
   closed: ReadonlySet<string>;
-  vedar?: ReadonlySet<string>;
+  /** Обязательно: без него каждый тур из `free` молча читался бы «места есть». */
+  vedar: ReadonlySet<string>;
   refusedTourId: string;
   refusedPartnerId: string;
   date: string;
@@ -206,9 +207,8 @@ export function pickOtherOffers(args: {
   const took = args.took ?? new Map<string, string>();
   const saidTake = (o: Pick<PlaceTourOffer, 'id' | 'partnerId'>) => took.get(o.partnerId) === o.id;
   const inCalendar = (o: Pick<PlaceTourOffer, 'id' | 'keepsSchedule'>) => o.keepsSchedule && args.free.has(o.id);
-  const vedar = args.vedar ?? new Set<string>();
   const seatsOf = (o: Pick<PlaceTourOffer, 'id' | 'keepsSchedule'>): OtherOfferSeats =>
-    !inCalendar(o) ? 'by_request' : vedar.has(o.id) ? 'vedar' : 'calendar';
+    !inCalendar(o) ? 'by_request' : args.vedar.has(o.id) ? 'vedar' : 'calendar';
   const able = args.offers
     .filter((o) => isOtherCompanyOffer(o, args.refusedTourId, args.refusedPartnerId))
     // «Не могу» — слово самой компании об этой заявке: её туров в списке нет.

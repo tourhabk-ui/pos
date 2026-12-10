@@ -20,7 +20,7 @@ const { createLeadMock, query, seatRequestMock, sendPdAlertMock, partnerNotifyMo
   sendPdAlertMock: vi.fn(),
   partnerNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
   personalNotifyMock: vi.fn(async () => ({ state: 'no_channel' })),
-  avail: { remaining: 10, keepsSchedule: true },
+  avail: { remaining: 10, keepsSchedule: true, nearest: null as null | Array<{ date: string; remaining: number; priceOverride: null; vedarSeats?: boolean }> },
 }));
 
 vi.mock('@/lib/leads/create', () => ({
@@ -31,7 +31,9 @@ vi.mock('@/lib/leads/create', () => ({
 vi.mock('@/lib/kuzmich/core', () => ({ executeKuzmichTool: async () => 'ok' }));
 vi.mock('@/lib/planner', () => ({
   createPlannerCache: () => ({}),
-  fetchAvailabilityForTour: async (_id: string, from: string) => [{ date: from, remaining: avail.remaining, priceOverride: null }],
+  // Окно «ближайших дат» (from ≠ to) — свои строки, если тест их задал; дата заявки — как прежде.
+  fetchAvailabilityForTour: async (_id: string, from: string, to: string) => (from !== to && avail.nearest
+    ? avail.nearest : [{ date: from, remaining: avail.remaining, priceOverride: null }]),
 }));
 vi.mock('@/lib/seat-requests/service', () => ({
   createSeatRequest: (...a: unknown[]) => seatRequestMock(...a),
@@ -70,7 +72,7 @@ import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 import { BOOKING_OFFERS_TIMEOUT_MS } from '@/lib/mcp/booking-closed-date';
 import { DATE_CLOSED_BY_PLATFORM_SQL } from '@/lib/tours/date-closure';
-import { VEDAR_SEATS_AGENT_NOTE } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { OTHER_OFFER_VEDAR_SEATS_RU } from '@/lib/requests/other-offers-words';
 
 const TOUR = { id: 70, title: 'Каньон Опасный', operator_id: 'op-uuid-1', base_price: 15000, price_unit: 'person', nearest_free_date: null };
@@ -128,6 +130,7 @@ beforeEach(() => {
   process.env.MCP_HASH_SALT = 'соль-для-теста';
   avail.remaining = 0;
   avail.keepsSchedule = true;
+  avail.nearest = null;
   closure = 'platform';
   for (const m of [createLeadMock, seatRequestMock, sendPdAlertMock, partnerNotifyMock, personalNotifyMock]) m.mockClear();
   offersMock.mockReset().mockResolvedValue({ state: 'none' });
@@ -241,6 +244,20 @@ describe('другие компании к месту на дату — вмес
     // Без даты Ведара объяснения нет: оно не повисает над чужими строками.
     offersMock.mockResolvedValue(OTHERS);
     expect((await call(BASE)).content[0]!.text).not.toContain(VEDAR_SEATS_AGENT_NOTE);
+  });
+
+  it('дата Ведара и у ближайших дат тура, и у другой компании: объяснение одно на ответ, и стоит до списка', async () => {
+    closure = 'no';
+    avail.nearest = [{ date: inDays(41), remaining: 6, priceOverride: null, vedarSeats: true }];
+    offersMock.mockResolvedValue({ ...OTHERS, offers: [{ ...OTHERS.offers[0]!, seats: 'vedar' as const }, OTHERS.offers[1]!] });
+    const text = (await call(BASE)).content[0]!.text;
+    expect(text).toContain(`Ближайшие даты с местами: ${inDays(41)} (${VEDAR_SEATS_TAG}).`);
+    expect(text).toContain(`; ${OTHER_OFFER_VEDAR_SEATS_RU}.`);
+    expect(text.split(VEDAR_SEATS_AGENT_NOTE)).toHaveLength(2);
+    expect(text.indexOf(VEDAR_SEATS_AGENT_NOTE)).toBeLessThan(text.indexOf('К тому же месту'));
+    // Пометка только у ближайших дат — объяснение там же, список его не повторяет.
+    offersMock.mockResolvedValue(OTHERS);
+    expect((await call(BASE)).content[0]!.text.split(VEDAR_SEATS_AGENT_NOTE)).toHaveLength(2);
   });
 
   it('дата закрыта Ведаром: заявка ушла вопросом, и те же компании названы — оператор может не ходить', async () => {

@@ -37,7 +37,7 @@ const offer = (over: Partial<PlaceTourOffer>): PlaceTourOffer => ({
   ...over,
 });
 const pick = (offers: PlaceTourOffer[], free: string[], over: Partial<Parameters<typeof pickOtherOffers>[0]> = {}) => pickOtherOffers({
-  offers, free: new Set(free), closed: new Set(), refusedTourId: '100', refusedPartnerId: 'p-refused', date: DATE, people: 2, day: DAY, base: BASE, ...over,
+  offers, free: new Set(free), closed: new Set(), vedar: new Set(), refusedTourId: '100', refusedPartnerId: 'p-refused', date: DATE, people: 2, day: DAY, base: BASE, ...over,
 });
 
 describe('отбор: кто может принять на дату', () => {
@@ -238,7 +238,7 @@ describe('ответы компаний на вопрос «возьмёте?» 
         offer({ id: '201', partnerId: 'p-b', partnerName: 'Б' }),
         offer({ id: '202', partnerId: 'p-c', partnerName: 'В', keepsSchedule: false, hasDatesByRequest: true }),
       ] })),
-      onDate: vi.fn(async () => ({ state: 'ok' as const, free: new Set(['201']), closed: new Set<string>() })),
+      onDate: vi.fn(async () => ({ state: 'ok' as const, free: new Set(['201']), closed: new Set<string>(), vedar: new Set<string>() })),
       answers,
       now: new Date('2026-11-12T03:00:00Z'),
     });
@@ -351,7 +351,7 @@ describe('чтение: три исхода', () => {
   const world = (over: {
     tour?: typeof TOUR_ROW | null | 'throw';
     place?: PlaceToursResult;
-    free?: { state: 'ok'; free: Set<string>; closed: Set<string> } | { state: 'failed' };
+    free?: { state: 'ok'; free: Set<string>; closed: Set<string>; vedar: Set<string> } | { state: 'failed' };
   } = {}) => {
     const query = vi.fn(async (sql: string, params?: unknown[]) => {
       expect(sql).toBe(OTHER_OFFERS_TOUR_SQL);
@@ -364,7 +364,7 @@ describe('чтение: три исхода', () => {
       offer({ id: '201', partnerId: 'p-b', partnerName: 'Б', title: 'Горелый за день' }),
       offer({ id: '202', partnerId: 'p-c', partnerName: 'В', keepsSchedule: false, hasDatesByRequest: true }),
     ]));
-    const onDate = vi.fn(async () => over.free ?? { state: 'ok' as const, free: new Set(['201']), closed: new Set<string>() });
+    const onDate = vi.fn(async () => over.free ?? { state: 'ok' as const, free: new Set(['201']), closed: new Set<string>(), vedar: new Set<string>() });
     return { query, placeTours, onDate, now: new Date('2026-11-12T03:00:00Z') };
   };
 
@@ -390,7 +390,7 @@ describe('чтение: три исхода', () => {
     // Спрашивать календарь не у кого — запрос не идёт.
     expect(alone.onDate).not.toHaveBeenCalled();
 
-    const full = world({ place: place([offer({ id: '201', partnerId: 'p-b' })]), free: { state: 'ok', free: new Set(), closed: new Set() } });
+    const full = world({ place: place([offer({ id: '201', partnerId: 'p-b' })]), free: { state: 'ok', free: new Set(), closed: new Set(), vedar: new Set() } });
     expect(await loadOtherOffers({ tourId: 100, date: DATE, people: 2 }, full)).toEqual({ state: 'none' });
 
     expect(await loadOtherOffers({ tourId: 100, date: DATE, people: 2 }, world({ place: { state: 'empty', day: DAY } }))).toEqual({ state: 'none' });

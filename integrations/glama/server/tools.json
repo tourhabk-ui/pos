@@ -1261,6 +1261,7 @@
                       "type": "string",
                       "enum": [
                         "calendar",
+                        "vedar",
                         "by_request"
                       ]
                     },
