@@ -140,17 +140,21 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     expect(same[0]).toEqual({ name: STEP_NAME, if: "always() && steps.hand.outcome != 'skipped'", run: PINNED_STEP });
   });
 
-  it('у работы и workflow нет env и defaults — шагу не подменят оболочку и окружение сверху', () => {
-    // Тот же обход уровнем выше: `env` или `defaults.run.shell` у работы или
-    // всего workflow действуют и на этот шаг. Чужие шаги, пишущие в
-    // $GITHUB_ENV, этот сторож не судит: они меняют окружение всех шагов
-    // работы, а не только этого, и это вопрос самой работы.
-    const doc = load(readFileSync(WF(file), 'utf8')) as WorkflowShape & { env?: unknown; defaults?: unknown };
-    expect(doc.env ?? null).toBeNull();
-    expect(doc.defaults ?? null).toBeNull();
-    const job = Object.values(doc.jobs).find((j) => (j.steps ?? []).some(isAgentRun)) as { env?: unknown; defaults?: unknown };
-    expect(job.env ?? null).toBeNull();
-    expect(job.defaults ?? null).toBeNull();
+  it('у работы и workflow нет env, defaults, container и services', () => {
+    // Тот же обход уровнем выше: `env`, `defaults.run.shell` или `container`
+    // (его env и options) у работы или всего workflow действуют и на этот шаг
+    // (пятая и седьмая находки ревью на #4305).
+    //
+    // Чего сторож НЕ судит, и это граница, а не забывчивость: запись в
+    // $GITHUB_ENV или $GITHUB_PATH другим шагом той же работы. Кто правит
+    // workflow, тот может вписать любую команду в любой шаг с токеном —
+    // такую правку держит ревью PR, а не юнит-тест. Задача этого сторожа —
+    // чтобы правка САМОГО шага сообщения, его ключей или настроек работы не
+    // открыла исполнение файлов агента незаметно.
+    const doc = load(readFileSync(WF(file), 'utf8')) as WorkflowShape & Record<string, unknown>;
+    for (const key of ['env', 'defaults']) expect(doc[key] ?? null, `workflow: ${key}`).toBeNull();
+    const job = Object.values(doc.jobs).find((j) => (j.steps ?? []).some(isAgentRun)) as Record<string, unknown>;
+    for (const key of ['env', 'defaults', 'container', 'services']) expect(job[key] ?? null, `работа агента: ${key}`).toBeNull();
   });
 
   it('файла нет — ни одного предупреждения', () => {
