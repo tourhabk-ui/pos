@@ -579,6 +579,42 @@ describe('целый текст меряется мерой адресата (11
     expect(seen(r.parts.join(''))).toBe(seen(long));
   });
 
+  it('текст из одних тегов длиннее предела частей не даёт: Bot API не примет сообщение без текста (вторая проверка 11.12)', () => {
+    for (const empty of [
+      '<b></b>\n'.repeat(700),
+      Array.from({ length: 300 }, (_, i) => `<a href="https://e.x/${i}"></a>`).join(' '),
+      // Сущностей меньше сотни: пустой текст отсекается своим правилом.
+      Array.from({ length: 30 }, (_, i) => `<a href="https://e.x/${'u'.repeat(200)}-${i}"></a>`).join(' '),
+    ]) {
+      expect(empty.length).toBeGreaterThan(TELEGRAM_TEXT_LIMIT);
+      expect(splitTelegramHtmlReport(empty)).toEqual({ parts: [], droppedChars: 0 });
+    }
+  });
+
+  it('больше сотни сущностей одним сообщением не уходит: части, как до 11.12 (вторая проверка 11.12)', () => {
+    // Telegram применяет около сотни сущностей на сообщение; хвост ссылок
+    // дошёл бы словами без адресов. Видимого текста здесь мало, сырого — больше
+    // предела: без правила это ушло бы одним сообщением.
+    const links = (n: number) => Array.from({ length: n }, (_, i) =>
+      `<a href="https://vedarai.ru/places/${'p'.repeat(40)}-${i}">м${i}</a>`).join(' · ');
+    const many = links(150);
+    expect(many.length).toBeGreaterThan(TELEGRAM_TEXT_LIMIT);
+    expect(V(many)).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
+    const r = splitTelegramHtmlReport(many);
+    expect(r.parts.length).toBeGreaterThan(1);
+    expect(r.droppedChars).toBe(0);
+    for (const p of r.parts) {
+      expect(p.length).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
+      expect((p.match(/<a /g) ?? []).length).toBeLessThanOrEqual(100);
+    }
+    const sent = r.parts.join(' ');
+    for (const i of [0, 99, 100, 149]) expect(sent).toContain(`-${i}">м${i}</a>`);
+    // Сотня — ещё одно сообщение: видимая мера своё выигрывает.
+    const hundred = links(100);
+    expect(hundred.length).toBeGreaterThan(TELEGRAM_TEXT_LIMIT);
+    expect(splitTelegramHtmlReport(hundred)).toEqual({ parts: [hundred], droppedChars: 0 });
+  });
+
   it('MAX меряется сырой длиной: как MAX считает предел, не проверено, и тот же выпуск режется на части', () => {
     expect(V(news)).toBeLessThanOrEqual(MAX_TEXT_LIMIT);
     const r = splitMaxText(news);

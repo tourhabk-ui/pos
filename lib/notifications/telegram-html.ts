@@ -407,6 +407,21 @@ export interface TelegramSplit {
 
 export const TELEGRAM_MAX_PARTS = 5;
 
+/**
+ * Сколько сущностей оформления Telegram применяет в одном сообщении; дальше
+ * он их молча не применяет, и ссылка доходит словом без адреса. Bot API этого
+ * не документирует: число — из python-telegram-bot
+ * (`MessageLimit.MESSAGE_ENTITIES`), живой проверки нет (вторая проверка 11.12).
+ */
+export const TELEGRAM_MAX_ENTITIES = 100;
+
+/** Сколько в тексте открывающих тегов — сущностей оформления Telegram. */
+function entityCount(text: string): number {
+  let n = 0;
+  for (const m of text.matchAll(TAG_RX)) if (m[1] !== '/') n++;
+  return n;
+}
+
 export function splitTelegramHtmlReport(
   text: string,
   limit: number = TELEGRAM_TEXT_LIMIT,
@@ -415,10 +430,17 @@ export function splitTelegramHtmlReport(
 ): TelegramSplit {
   const src = escapeStrayMarkup(stripCodeFence(text)).replace(/\s+$/, '');
   if (src.length === 0) return { parts: [], droppedChars: 0 };
-  // Целиком влезает — одна часть. Мера — та, что у адресата: Bot API считает
-  // видимый текст (`telegramVisibleLength`); MAX передаёт свою. Части дальше
-  // меряются сырой длиной — с запасом, а не впритык.
-  if (wholeLength(src) <= limit && telegramHtmlIssue(src) === null) {
+  // Целиком влезает — одна часть. В пределе сырой длиной — как и раньше.
+  // Длиннее — по мере адресата (Bot API считает видимый текст,
+  // `telegramVisibleLength`; MAX передаёт свою), если в тексте есть что
+  // читать и сущностей не больше, чем Telegram применяет. Иначе — части,
+  // меряемые сырой длиной, как до 11.12: текст из одних тегов частью не уходит
+  // (Bot API не примет сообщение без текста), а сотня ссылок не уходит одним
+  // сообщением, где хвост из них дошёл бы словами без адресов (вторая
+  // проверка 11.12).
+  const fits = src.length <= limit
+    || (wholeLength(src) <= limit && hasVisibleText(src) && entityCount(src) <= TELEGRAM_MAX_ENTITIES);
+  if (fits && telegramHtmlIssue(src) === null) {
     return { parts: [src], droppedChars: 0 };
   }
 

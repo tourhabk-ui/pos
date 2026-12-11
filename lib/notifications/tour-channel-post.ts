@@ -75,11 +75,8 @@ function durationLine(row: TourPostRow): string | null {
   return days === 1 ? '1 день' : null;
 }
 
-/**
- * Текст поста. Строится строго из переданных полей: если поля нет — строки нет.
- * Ни одного слова «от себя» — см. заголовок файла.
- */
-export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
+/** Тело поста и ссылка на тур — порознь: подпись ужимает тело, ссылку не трогает. */
+function tourPostBlocks(row: TourPostRow, baseUrl: string): { body: string; link: string } {
   // Стандарт постов канала (lib/notifications/channel-style, 27.09): заголовок
   // сам ведёт на тур, «что и где» — курсивом, факты и цена — плашкой. Прежняя
   // строка КАПСОМ над заголовком ушла в подзаголовок.
@@ -110,12 +107,33 @@ export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
       row.operator_name ? `Оператор: ${escapeHtml(row.operator_name)}` : null,
     ]),
   ]);
-  const link = channelLink('Подробности и заявка оператору', url);
-  // Подпись меряется видимым текстом, как её мерит Bot API: влезает — уходит
-  // целиком, не влезает — ужимается тело, а ссылка на тур остаётся целой.
-  // Прежний срез сырой длины (`.slice(0, 1024)`) резал её первой и мог лечь
-  // посреди тега.
+  return { body, link: channelLink('Подробности и заявка оператору', url) };
+}
+
+/**
+ * Текст поста. Строится строго из переданных полей: если поля нет — строки нет.
+ * Ни одного слова «от себя» — см. заголовок файла.
+ *
+ * Подпись меряется видимым текстом, как её мерит Bot API: влезает — уходит
+ * целиком, не влезает — ужимается тело, а ссылка на тур остаётся целой.
+ * Прежний срез сырой длины (`.slice(0, 1024)`) резал её первой и мог лечь
+ * посреди тега.
+ */
+export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
+  const { body, link } = tourPostBlocks(row, baseUrl);
   return fitBodyWithTail(body, link, CAPTION_LIMIT);
+}
+
+/**
+ * Ключ проверки повторов — сырой текст поста в первых 1024 знаках, как его
+ * собирали до 11.12. Подпись теперь проходит починку разметки, а она убирает
+ * переводы строк по краям и пустые строки подряд: отпечаток подписи сменился
+ * бы и у поста, который не изменился, и журнал за 30 дней не узнал бы тур,
+ * опубликованный до правки (вторая проверка 11.12).
+ */
+export function tourPostDedupText(row: TourPostRow, baseUrl: string): string {
+  const { body, link } = tourPostBlocks(row, baseUrl);
+  return channelPost([body, link]).slice(0, CAPTION_LIMIT);
 }
 
 export function tourPostHash(text: string): string {
@@ -195,7 +213,7 @@ export async function postTourToChannel(tourId: string): Promise<TourPostResult>
   }
 
   const text = buildTourPostText(row, baseUrl);
-  const hash = tourPostHash(text);
+  const hash = tourPostHash(tourPostDedupText(row, baseUrl));
 
   try {
     const dup = await query(

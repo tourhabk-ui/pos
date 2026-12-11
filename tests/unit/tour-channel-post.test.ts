@@ -103,6 +103,45 @@ describe('текст поста — только факты из базы', () =
     expect(risky).toContain('&lt;b&gt;&amp;');
   });
 
+  it('ключ повторов тот же, что до 11.12: тур, опубликованный до правки, узнаётся (вторая проверка 11.12)', async () => {
+    // Отпечатки сняты прежней сборкой поста (main до 11.12). Подпись теперь
+    // проходит починку разметки, и у пяти из шести описаний её отпечаток
+    // другой — а ключ повторов остаться обязан. Описания без сезонных слов:
+    // тур вне сезона не публикуется и до журнала не доходит.
+    const golden: Array<[string, string]> = [
+      ['Однодневный выезд с купанием в горячих источниках.', '1142a5b0d5e0b0ad14b01728f584044d'],
+      ['Однодневный выезд к источникам.\n', '76e5e70eb2acf1f184781d2724c404e7'],
+      ['\nОднодневный выезд к источникам.', 'a5918b87a11d769cf1ac360a3d88a847'],
+      ['Абзац первый.\n\n\nАбзац второй.', 'be1eb498008538eafc4f2c68995805a3'],
+      ['Выезд.\n```\nКупание в источниках.', '9b9cd78e6baa6e256785fb0f862ec382'],
+      ['Выезд & купание в горячих источниках, обед у реки. '.repeat(30).trim(), '4b66c066e1a3b9269f6c23f1f8c0f9e2'],
+    ];
+    const prev = { channel: process.env.TELEGRAM_CHANNEL_ID, app: process.env.NEXT_PUBLIC_APP_URL };
+    process.env.TELEGRAM_CHANNEL_ID = '-100';
+    process.env.NEXT_PUBLIC_APP_URL = BASE;
+    try {
+      let captionChanged = 0;
+      for (const [description, hash] of golden) {
+        const tour = { ...row, short_description: description };
+        queryMock.mockReset();
+        queryMock
+          .mockResolvedValueOnce({ rows: [tour], rowCount: 1 })
+          .mockResolvedValueOnce({ rows: [{ '?column?': 1 }], rowCount: 1 });
+        const r = await postTourToChannel('27');
+        expect(r, description).toEqual({ ok: true, duplicate: true, photos: 1 });
+        expect(String(queryMock.mock.calls[1][0])).toContain("metadata->>'text_hash' = $1");
+        expect(queryMock.mock.calls[1][1], description).toEqual([hash]);
+        if (tourPostHash(buildTourPostText(tour, BASE)) !== hash) captionChanged++;
+      }
+      expect(captionChanged).toBe(5);
+    } finally {
+      queryMock.mockReset();
+      for (const [key, value] of [['TELEGRAM_CHANNEL_ID', prev.channel], ['NEXT_PUBLIC_APP_URL', prev.app]] as const) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
+  });
+
   it('одинаковый текст даёт одинаковый хэш — на нём держится дедуп', () => {
     expect(tourPostHash(buildTourPostText(row, BASE))).toBe(tourPostHash(buildTourPostText(row, BASE)));
   });
