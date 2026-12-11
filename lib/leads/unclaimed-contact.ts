@@ -53,6 +53,16 @@ function scrubSourceData(value: unknown, names: ReadonlyArray<string | null | un
   return value;
 }
 
+/**
+ * `source_data` не взятой заявки в том виде, в каком его показывает кабинет:
+ * без ключей, называющих человека, свободный текст — сквозь маску переписки.
+ * Тем же правилом собирает сообщение компании очередь заявок
+ * (`lib/leads/followup-notice`): сообщение не показывает больше, чем карточка.
+ */
+export function unclaimedSourceData(sourceData: unknown, names: ReadonlyArray<string | null | undefined>): unknown {
+  return sourceData == null ? sourceData : scrubSourceData(sourceData, names);
+}
+
 /** Скрывать ли контакт этой заявки от этого кабинета. */
 export function contactHidden(scope: LeadScope, operatorId: string | null | undefined): boolean {
   return scope.kind === 'owner' && (operatorId ?? null) === null;
@@ -87,7 +97,7 @@ export function hideUnclaimedContact<T extends object>(scope: LeadScope, lead: T
     comment: row.comment == null ? row.comment : redactChatPD(row.comment, names),
     notes: row.notes == null ? row.notes : redactChatPD(row.notes, names),
     ai_summary: row.ai_summary == null ? row.ai_summary : redactChatPD(row.ai_summary, names),
-    source_data: row.source_data == null ? row.source_data : scrubSourceData(row.source_data, names),
+    source_data: unclaimedSourceData(row.source_data, names),
     contact_hidden: true,
   };
 }

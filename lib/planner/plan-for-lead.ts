@@ -298,7 +298,11 @@ export function planLeadLines(plan: PlanForLead, opts: { withDates?: boolean } =
     const price = l.total !== undefined && l.rooms !== undefined
       ? `${l.rooms} ${plural(l.rooms, 'номер', 'номера', 'номеров')} «${l.room}», ${rub(l.total)}`
       : l.price_note ?? 'цену назовёт хозяин';
-    lines.push(`Жильё: «${l.name}», ${ddmm(l.check_in)}–${ddmm(l.check_out)} `
+    // Названия может не быть: у не взятой заявки без адресата кабинет и очередь
+    // убирают из `source_data` ключи с именами (`lib/leads/unclaimed-contact`),
+    // и строка печатала «undefined» (нашлось 11.12). Без названия — без кавычек.
+    const name = typeof l.name === 'string' && l.name.trim() !== '' ? `«${l.name}», ` : '';
+    lines.push(`Жильё: ${name}${ddmm(l.check_in)}–${ddmm(l.check_out)} `
       + `(${l.nights} ${plural(l.nights, 'ночь', 'ночи', 'ночей')}), ${price}`);
   }
   for (const t of plan.transfers ?? []) {
