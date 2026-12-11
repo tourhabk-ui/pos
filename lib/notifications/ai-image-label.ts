@@ -104,7 +104,12 @@ function cutBefore(text: string, end: number): string {
  * влез и он длиннее среза починкой — тот остаётся нижней границей.
  */
 function longestFit(text: string, room: number, fit: Fit): string {
-  let best = fit(text, room);
+  const floor = fit(text, room);
+  // Текст в `room` починка не режет и закрывающие теги дописывает сверх него:
+  // 991 знак с `<b>` — 995 при месте 993. Такой срез не нижняя граница: он
+  // отбрасывал все честные кандидаты, и подпись ужималась ещё на 64 знака —
+  // уходило около 72 видимых знаков вместо одного слова (ревью 11.12).
+  let best = floor.length <= room ? floor : '';
   let end = Math.min(text.length - 1, room);
   // `end` — позиция в сыром тексте, `best` — длина починенного: единицы
   // разные (`&` вырастает в `&amp;`), и сравнивать их нельзя. Кандидат
@@ -118,7 +123,7 @@ function longestFit(text: string, room: number, fit: Fit): string {
     // Экранирование и закрывающие теги удлинили срез — короче на перелёт.
     end -= Math.max(1, candidate.length - room);
   }
-  return best;
+  return best || floor;
 }
 
 /**

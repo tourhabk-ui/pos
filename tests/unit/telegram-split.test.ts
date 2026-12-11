@@ -115,6 +115,71 @@ describe('разбивка выпуска на сообщения', () => {
     }
   });
 
+  it('ни одна часть не выходит без текста: ни «<b></b>», ни одни закрывающие теги', () => {
+    // Независимая проверка 11.12: срез у начала тега без текста перед ним
+    // давал часть `<b></b>`, а срез у закрывающего `</a>` — последнюю часть
+    // из одного переоткрытого и закрытого тега.
+    const link = '<a href="https://example.org/a">';
+    const visible = (p: string) => p.replace(/<[^>]+>/g, '').replace(/…$/, '').trim();
+    const cases = [
+      `${link}${'ж'.repeat(7998)}</a>`,
+      `<b>${link}${'ж'.repeat(6000)}</a></b>`,
+      `${'Новость дня. '.repeat(300)}\n\n<i>${link}${'ж'.repeat(5000)}</a></i>`,
+    ];
+    for (const src of cases) {
+      const r = splitTelegramHtmlReport(src, 4096);
+      expect(r.droppedChars).toBe(0);
+      for (const p of r.parts) {
+        expect(visible(p).length, p.slice(0, 60)).toBeGreaterThan(0);
+        expect(p.length).toBeLessThanOrEqual(4096);
+        expect(telegramHtmlIssue(p)).toBeNull();
+      }
+      expect(r.parts.join('').split('ж').length - 1).toBe(src.split('ж').length - 1);
+    }
+  });
+
+  it('хвост из тегов без текста не раздувает часть сверх потолка', () => {
+    // После среза — пробел и ссылка без подписи с адресом в 3000 знаков.
+    // Влить такой хвост в часть значило бы перелететь потолок; отправить
+    // отдельно — послать часть без текста. Текст при этом весь дошёл.
+    const src = `${'а'.repeat(4000)} <a href="https://example.org/${'p'.repeat(3000)}"></a>`;
+    const r = splitTelegramHtmlReport(src, 4096);
+    expect(r.parts).toEqual(['а'.repeat(4000)]);
+    expect(r.droppedChars).toBe(0);
+  });
+
+  it('закрывающий тег после среза последней части не даёт «…» и потерянных знаков', () => {
+    // Потолок частей — 2: вторая часть последняя. Её срез ложится внутрь
+    // закрывающего `</a>`; хвост без текста уходит в неё же, а не числится
+    // «не поместившимся» с многоточием.
+    const src = `<a href="https://example.org/a">${'ж'.repeat(7998)}</a>`;
+    const r = splitTelegramHtmlReport(src, 4096, 2);
+    expect(r.parts).toHaveLength(2);
+    expect(r.droppedChars).toBe(0);
+    expect(r.parts[1]).not.toContain('…');
+  });
+
+  it('хвост без текста вливается в часть только вместе с переоткрытыми тегами в мере', () => {
+    // Переоткрытая ссылка с адресом в 230 знаков стоит в начале второй части.
+    // Хвост — пустая ссылка: без префикса он влез бы, с префиксом часть
+    // перелетела бы потолок.
+    const long = `<a href="https://example.org/${'p'.repeat(200)}">`;
+    const empty = `<a href="https://example.org/${'q'.repeat(80)}"></a>`;
+    for (let n = 7560; n <= 7600; n += 5) {
+      const r = splitTelegramHtmlReport(`${long}${'ж'.repeat(n)}</a>${empty}`, 4096);
+      expect(r.droppedChars).toBe(0);
+      for (const p of r.parts) expect(p.length, String(n)).toBeLessThanOrEqual(4096);
+    }
+  });
+
+  it('место под текст меньше сущности: разбивка всё равно идёт вперёд', () => {
+    // Срез у начала `&amp;`, начатой до части, дал бы пустую часть, и
+    // разбивка встала бы на месте до потолка частей — весь текст потерян.
+    const r = splitTelegramHtmlReport('&amp;'.repeat(40), 66, 5);
+    expect(r.parts.every((p) => p.length > 0)).toBe(true);
+    expect(r.droppedChars).toBeLessThan(200);
+  });
+
   it('текст длиннее потолка частей — остаток ОБЪЯВЛЯЕТСЯ числом, а не гасится', () => {
     const r = splitTelegramHtmlReport(words(20000), 300, 2);
     expect(r.parts).toHaveLength(2);

@@ -10,7 +10,10 @@
  *
  * Правило: срез идёт по границе слова ВНЕ тега, а всё, что осталось открытым,
  * закрывается в обратном порядке. Лишний закрывающий тег без пары
- * выбрасывается. Итог всегда влезает в потолок и всегда сбалансирован.
+ * выбрасывается. Итог всегда сбалансирован, и его видимый текст влезает в
+ * потолок: Bot API считает потолок после разбора разметки, без тегов
+ * («characters after entities parsing»). Закрывающие теги, дописанные
+ * починкой, длину с тегами могут вывести за потолок — видимую нет.
  *
  * 06.09, тот же канал, ДРУГАЯ ошибка: `Bot API 400: can't parse entities:
  * Unclosed start tag at byte offset 381`. Теги здесь были сбалансированы —
@@ -163,17 +166,18 @@ export function telegramHtmlIssue(text: string): string | null {
  * трогаются: их называет `telegramHtmlIssue`, и решение о них принимает
  * вызывающий.
  *
- * Режется текст, который не влез в потолок ПОСЛЕ починки, а не до неё:
- * закрывающие теги удлиняют текст. Раньше судила длина до починки, и текст
- * в 1023 знака с незакрытым `<b>` уходил в подпись длиной 1027 — Bot API
- * такую не принимает (ревью 11.12).
+ * Режется только текст, который длиннее потолка и до починки, и после неё.
+ * Потолок Bot API считается по тексту после разбора разметки, без тегов:
+ * закрывающие теги, которые допишет починка, видимого текста не удлиняют, и
+ * текст в потолке ради них не режется. Лишние закрывающие теги починка
+ * выбрасывает — текст, который после этого влез, тоже не режется (11.12).
  */
 export function repairTelegramHtml(text: string, limit: number = TELEGRAM_TEXT_LIMIT): string {
   // Экранирование ПЕРЕД срезом, а не после: `<` вырастает в четыре знака, и
   // после среза итог перестал бы влезать в потолок.
   const src = escapeStrayMarkup(stripCodeFence(text));
   const whole = balanceTags(src, false);
-  if (whole.length <= limit) return whole;
+  if (src.length <= limit || whole.length <= limit) return whole;
   // Запас под хвост закрывающих тегов: `</blockquote>` — 13 знаков, глубина
   // вложенности в живых постах не больше трёх.
   const reserve = 48;
@@ -323,6 +327,9 @@ export function splitTelegramHtmlReport(
   let carry: OpenTag[] = [];
 
   while (pos < src.length && parts.length < maxParts) {
+    // Остались одни теги без текста (ссылка без подписи): читателю отправлять
+    // нечего, а часть без текста Bot API не примет.
+    if (!hasVisibleText(src.slice(pos))) { pos = src.length; break; }
     // Запас под открывающий префикс, хвост закрывающих тегов и подпись части.
     const prefix = carry.map((t) => t.raw).join('');
     const reserve = 64 + prefix.length;
@@ -331,8 +338,11 @@ export function splitTelegramHtmlReport(
 
     let cut = pos + room >= src.length ? src.length : pos + room;
     if (cut < src.length) {
-      // Срез не внутри тега и не внутри `&…;`.
-      cut = markupStartAround(src, cut);
+      // Срез не внутри тега и не внутри `&…;`. Разметка, начатая до этой
+      // части, срез не двигает: иначе часть вышла бы пустой и разбивка
+      // встала бы на месте до потолка частей.
+      const markup = markupStartAround(src, cut);
+      if (markup > pos) cut = markup;
       // По границе абзаца, если она близко; иначе по слову. Абзац лучше:
       // выпуск состоит из разделов, и рвать их по живому незачем.
       const para = src.lastIndexOf('\n\n', cut);
@@ -341,21 +351,38 @@ export function splitTelegramHtmlReport(
       const boundary = para > pos + room / 2 ? para : Math.max(nl, ws);
       // Пробел бывает и внутри тега (`<a href=…>`): срез по нему оставлял
       // обломок `<a` в конце части (Bot API отклонял её) и `href="…">`
-      // текстом в начале следующей (11.12). Тогда срез — у начала тега.
+      // текстом в начале следующей (11.12). Тогда срез — у начала тега, но
+      // только если до него в части есть текст: иначе часть вышла бы `<b></b>`.
       const start = boundary > pos ? markupStartAround(src, boundary) : pos;
-      if (start > pos) cut = start;
+      if (hasVisibleText(src.slice(pos, start))) cut = start;
     }
 
-    const { body, open } = balanceSlice(src.slice(pos, cut), carry);
-    const suffix = last && cut < src.length ? '…' : '';
-    const closing = open.map((t) => `</${t.name}>`).reverse().join('');
-    parts.push(`${prefix}${body}${suffix}${closing}`);
-    carry = open;
+    let piece = partOf(src.slice(pos, cut), carry, last && cut < src.length);
+    // После среза остались одни теги без текста (закрывающий `</a>`) — они
+    // уходят в эту часть, а не отдельным сообщением без текста.
+    if (cut < src.length && !hasVisibleText(src.slice(cut))) {
+      const whole = partOf(src.slice(pos), carry, false);
+      if (prefix.length + whole.text.length <= limit) { piece = whole; cut = src.length; }
+    }
+    parts.push(`${prefix}${piece.text}`);
+    carry = piece.open;
     pos = cut;
     while (pos < src.length && /\s/.test(src[pos]!)) pos++;
   }
 
   return { parts, droppedChars: src.length - pos };
+}
+
+/** Часть выпуска без префикса переоткрытых тегов: тело, «…» и закрывающие. */
+function partOf(chunk: string, carry: readonly OpenTag[], cut: boolean): { text: string; open: OpenTag[] } {
+  const { body, open } = balanceSlice(chunk, carry);
+  const closing = open.map((t) => `</${t.name}>`).reverse().join('');
+  return { text: `${body}${cut ? '…' : ''}${closing}`, open };
+}
+
+/** Есть ли в куске текст, который увидит читатель, а не одни теги и пробелы. */
+function hasVisibleText(chunk: string): boolean {
+  return chunk.replace(TAG_RX, '').trim().length > 0;
 }
 
 /**

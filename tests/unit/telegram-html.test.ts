@@ -72,15 +72,19 @@ describe('срез под потолок закрывает то, что отк�
     expect(cutInLink).toBeGreaterThan(10);
   });
 
-  it('текст в пределе с незакрытым тегом после починки тоже не длиннее предела (11.12)', () => {
-    // Резать или нет, решала длина ДО починки: 1023 знака с `<b>` уходили
-    // подписью в 1027 знаков, и Bot API её не принимал.
+  it('текст в пределе не режется ради закрывающих тегов: предел Bot API — после разбора разметки', () => {
+    // Bot API считает предел по тексту без тегов («characters after entities
+    // parsing»): закрывающие теги, которые допишет починка, видимого текста не
+    // удлиняют. Правка 11.12 сперва резала такой текст по длине с тегами и
+    // теряла до 51 видимого знака — независимая проверка это опровергла.
     for (const limit of [TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT]) {
       for (const open of ['<b>', '<b><i>', '<blockquote expandable>']) {
         for (let len = limit - 30; len <= limit; len++) {
           const text = `${open}${'а'.repeat(len - open.length)}`;
           const out = repairTelegramHtml(text, limit);
-          expect(out.length, `${limit} ${open} ${len}`).toBeLessThanOrEqual(limit);
+          expect(out.startsWith(text), `${limit} ${open} ${len}`).toBe(true);
+          expect(out).not.toContain('…');
+          expect(out.replace(/<[^>]+>/g, '').length).toBeLessThanOrEqual(limit);
           expect(telegramHtmlIssue(out)).toBeNull();
         }
       }
