@@ -45,6 +45,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 
 const HANDS = [
   '.github/workflows/claude.yml',
@@ -114,7 +115,7 @@ describe('модель руки задана явно', () => {
       // antropic». При AGENTS_PROVIDER=openrouter — OPENROUTER_API_KEY, как
       // было с 03.11. Адрес API переключается тем же условием.
       expect(src).toContain(
-        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && secrets.XAI_API_KEY || secrets.ANTHROPIC_API_KEY }}",
+        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}",
       );
       expect(src).toContain(
         "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}",
@@ -127,11 +128,53 @@ describe('модель руки задана явно', () => {
       for (const v of ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
         expect(src).toMatch(new RegExp(`${v}: \\$\\{\\{[^}]*AGENTS_PROVIDER == 'xai' && '${PINNED_XAI}'`));
       }
-      // Переходник — из main отдельной выборкой, не из ветки PR (ключ xAI идёт
-      // через него насквозь), и только при xai.
-      expect(src).toMatch(/sparse-checkout: scripts\/xai-anthropic-shim\.mjs/);
-      expect(src).toMatch(/if: vars\.AGENTS_PROVIDER == 'xai'/);
     });
+
+    it(`${wf} — переходник xAI берётся из main отдельной выборкой и запускается именно оттуда`, () => {
+      // Ключ xAI идёт через переходник насквозь, поэтому его код не может
+      // приходить из ветки PR. Судится разбором шагов, а не текстом: выборка —
+      // actions/checkout с ref: main, одним файлом, в отдельный путь, без
+      // токена; запуск — из этого пути и позже выборки; до руки; обе — только
+      // при xai; из рабочей копии переходник не запускает ни один шаг.
+      type St = { name?: string; uses?: string; if?: string; run?: string; id?: string; with?: Record<string, unknown> };
+      const SHIM = 'scripts/xai-anthropic-shim.mjs';
+      const jobs = (load(src) as { jobs: Record<string, { steps: St[] }> }).jobs;
+      // Работа руки — та, что выбирает переходник; шаги считаются в ней одной.
+      const all = (Object.values(jobs).find((j) => j.steps.some((st) => st.with?.['sparse-checkout'] === SHIM)) ?? { steps: [] as St[] }).steps;
+      const checkoutAt = all.findIndex((st) => st.with?.['sparse-checkout'] === SHIM);
+      expect(checkoutAt, 'нет отдельной выборки переходника').toBeGreaterThanOrEqual(0);
+      const co = all[checkoutAt];
+      expect(co.uses ?? '').toMatch(/^actions\/checkout@/);
+      expect(co.with).toMatchObject({ ref: 'main', path: '.xai-shim', 'fetch-depth': 1, 'persist-credentials': false });
+      expect(co.with?.repository, 'выборка из чужого репозитория').toBeUndefined();
+      expect(co.if ?? '').toMatch(/(^|&& )vars\.AGENTS_PROVIDER == 'xai'$/);
+
+      const runAts = all.flatMap((st, i) => (/xai-anthropic-shim\.mjs/.test(st.run ?? '') ? [i] : []));
+      expect(runAts.length, 'переходник должен запускаться ровно одним шагом').toBe(1);
+      const launch = all[runAts[0]];
+      expect(runAts[0]).toBeGreaterThan(checkoutAt);
+      expect(launch.run ?? '').toMatch(/^\s*nohup node \.xai-shim\/scripts\/xai-anthropic-shim\.mjs\b/m);
+      // Запуск не из рабочей копии (и не из пути без точки): `node scripts/…`, `./scripts/…`.
+      expect(launch.run ?? '').not.toMatch(/node\s+(\.\/)?scripts\/xai-anthropic-shim/);
+      expect(launch.if ?? '').toMatch(/(^|&& )vars\.AGENTS_PROVIDER == 'xai'$/);
+      // Оба шага — до руки: иначе рука шла бы на 127.0.0.1:8787 без переходника.
+      const handAt = all.findIndex((st) => (st.uses ?? '').startsWith('anthropics/claude-code-action'));
+      expect(runAts[0]).toBeLessThan(handAt);
+      // Пустой XAI_API_KEY останавливает прогон до руки, а не молча уходит на другой ключ.
+      expect(launch.run ?? '').toMatch(/\[ -z "\$XAI_KEY_SET" \][^\n]*exit 1/);
+    });
+
+    it(`${wf} — при xai пустой XAI_API_KEY не подменяется ключом Anthropic`, () => {
+      // Ключ Anthropic на api.x.ai — утечка чужого секрета (ревью безопасности #4289).
+      const m = src.match(/anthropic_api_key: \$\{\{ (.+) \}\}/);
+      expect(m, 'нет anthropic_api_key').not.toBeNull();
+      const expr = (m as RegExpMatchArray)[1];
+      const xaiBranch = expr.match(/vars\.AGENTS_PROVIDER == 'xai' && \((secrets\.XAI_API_KEY \|\| '[^']+')\)/);
+      expect(xaiBranch, 'ветка xai не защищена скобкой с запасным значением').not.toBeNull();
+      // Запасное значение — не секрет Anthropic/OpenRouter.
+      expect((xaiBranch as RegExpMatchArray)[1]).not.toMatch(/ANTHROPIC|OPENROUTER/);
+    });
+
 
     it(`${wf} — токен подписки рядом с ключом не задан`, () => {
       // Незакомментированная строка `claude_code_oauth_token:` — второй

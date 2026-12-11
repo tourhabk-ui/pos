@@ -107,6 +107,19 @@ jobs:
         with:
           node-version: '22'
 
+      # Проба гоняет Claude Code с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, а без
+      # bubblewrap он при чистке окружения не стартует вовсе. Установка и снятие
+      # запрета AppArmor — как у рук (сторож: tests/unit/env-scrub-has-bwrap.test.ts).
+      - name: Песочница Claude Code (bubblewrap, socat)
+        run: |
+          if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat
+          fi
+          for t in bwrap socat; do command -v "$t" >/dev/null || { echo "::error::Нет $t после установки — песочница Claude Code не стартует."; exit 1; }; done
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Claude Code — настоящий клиент, вызов инструмента
         env:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
