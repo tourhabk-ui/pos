@@ -19,7 +19,7 @@ vi.mock('@/lib/db-pool', () => ({
   pool: { query, connect: vi.fn(async () => ({ query, release: vi.fn() })) },
 }));
 
-import { getTourAvailabilityForKuzmich, collapseRuns, datesBetween } from '@/lib/kuzmich/tour-availability-tool';
+import { getTourAvailabilityForKuzmich, collapseRuns, datesBetween, requestPageLine } from '@/lib/kuzmich/tour-availability-tool';
 
 const TOUR = {
   id: 46, title: 'Восхождение на вулкан Ключевская Сопка', operator_id: 'op', slug: null,
@@ -88,5 +88,37 @@ describe('collapseRuns / datesBetween', () => {
       { from: '2027-07-12', to: '2027-07-12', label: 'b' },
       { from: '2027-07-14', to: '2027-07-14', label: 'b' },
     ]);
+  });
+});
+
+/**
+ * #3955 п.2: ссылка на заявку в ответе — настоящий адрес формы, а не заглушка
+ * «?date=<дата>». Форма тура читает ?date= и ?guests= (lib/booking/request-prefill.ts),
+ * поэтому человек по ссылке видит уже поставленные дату и число людей.
+ */
+describe('get_tour_availability: ссылка на заявку открывает форму с датой и людьми', () => {
+  it('дата окна и 2 чел. стоят в адресе формы, заглушки нет', async () => {
+    mockDb();
+    const text = await getTourAvailabilityForKuzmich({ tour: '46', date_from: '2027-07-10', days: '14', people: '2' });
+    expect(text).not.toContain('<дата>');
+    expect(text).toContain('/catalog/tours/46?date=2027-07-10&guests=2#booking');
+    expect(text).toMatch(/в форме уже стоит дата 10\.07(\.2027)? и 2 чел\./);
+  });
+
+  it('без числа людей — в адресе только дата', async () => {
+    mockDb();
+    const text = await getTourAvailabilityForKuzmich({ tour: '46', date_from: '2027-07-10', days: '3' });
+    expect(text).not.toContain('<дата>');
+    expect(text).toContain('/catalog/tours/46?date=2027-07-10#booking');
+    expect(text).not.toContain('guests=');
+  });
+});
+
+describe('requestPageLine', () => {
+  it('без даты — адрес формы без параметров и без обещания заполненной даты', () => {
+    const line = requestPageLine({ id: 46, slug: null }, null, null);
+    expect(line).toMatch(/\/catalog\/tours\/46#booking\.$/);
+    expect(line).not.toContain('date=');
+    expect(line).not.toContain('уже стоит');
   });
 });

@@ -14,6 +14,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tourPath } from '@/lib/tours/tour-url';
+import { tourRequestHref } from '@/lib/booking/request-prefill';
 import { createPlannerCache, fetchAvailabilityForTour } from '@/lib/planner';
 import { priceForAgent, priceWithUnitWords } from '@/lib/tours/price-label';
 import { containsPattern, escapeLike } from '@/lib/db/like';
@@ -1143,7 +1144,7 @@ export function collapseRuns(items: ReadonlyArray<{ date: string; label: string 
 async function onRequestWindow(
   tour: ResolvedTour, from: string, to: string, peopleRaw: string | undefined, notes: string[],
   window: RequestWindow, today: string,
-): Promise<string[]> {
+): Promise<{ lines: string[]; firstDate: string | null; people: number | null }> {
   const people = parsePeople(peopleRaw);
   if (peopleRaw != null && peopleRaw.trim() !== '' && people === null) {
     notes.push(`Число людей «${peopleRaw}» не распознано (нужно 1–30) — итог не посчитан.`);
@@ -1220,7 +1221,7 @@ async function onRequestWindow(
       + 'Ниже — дни, на которые можно отправить заявку оператору (это не бронь); возьмёт ли он дату, скажет он сам:'
     : `Тур "${tour.title}" (ID${tour.id}): расписания в системе нет — все даты свободны для заявки, оператор собирает группу под запрос:`;
   const runWord = seasonUnknown || seasonPast ? 'можно отправить заявку оператору' : 'свободно для заявки';
-  return [
+  const lines = [
     head,
     ...runs.map((r) => `- ${r.from === r.to ? dayIn(r.from, today)
       : `${r.from.slice(0, 4) === r.to.slice(0, 4) ? shortDate(r.from) : dayIn(r.from, today)}–${dayIn(r.to, today)}`}: ${runWord}, ${r.label}`),
@@ -1230,6 +1231,23 @@ async function onRequestWindow(
       ? [`Итог — сумма, которую посчитает заявка на эту дату и число людей (правила цены тура). ${GROUP_TOTAL_EXCLUDES_SENTENCE}`]
       : ['Итоговую сумму за группу на дату даёт этот же инструмент с параметром people.']),
   ];
+  return { lines, firstDate: dates[0] ?? null, people };
+}
+
+/**
+ * Строка «заявка на странице» под датами тура (#3955, пункт 1). До 11.12 тут
+ * стоял адрес с заглушкой `?date=<дата>`: модель или внешний агент должны были
+ * подставить дату сами, а могли передать человеку и саму заглушку — ссылку,
+ * которую форма не понимает. Теперь адрес собран из того, что инструмент уже
+ * знает: первая дата списка, на которую заявку можно отправить, и число людей,
+ * если его назвали (форма тура читает оба, lib/booking/request-prefill).
+ * Чего не знаем — в адрес не ставим. Другая дата — та же ссылка с другим date=.
+ */
+export function requestPageLine(tour: { id: number | string; slug?: string | null }, date: string | null, people: number | null): string {
+  const url = `${getPublicBaseUrl()}${tourRequestHref(tourPath(tour), { date: date ?? undefined, guests: people ?? undefined })}`;
+  if (!date) return `Заявка оператору на странице: ${url}.`;
+  const filled = people ? `дата ${shortDate(date)} и ${people} чел.` : `дата ${shortDate(date)}`;
+  return `Заявка оператору на странице: ${url} — в форме уже стоит ${filled}; для другой даты из списка замени date= в адресе (ГГГГ-ММ-ДД).`;
 }
 
 /** День через n суток (n может быть отрицательным), YYYY-MM-DD. */
@@ -1578,8 +1596,8 @@ async function availabilityForTour(
         // и раскрыть notes раньше значило бы потерять эту оговорку.
         const body = await onRequestWindow(tour, wFrom, wTo, args.people, notes, window, today);
         return [
-          ...notes, ...body,
-          `Заявка оператору на странице: ${getPublicBaseUrl()}${tourPath(tour)}?date=<дата>. Данные на ${shortDate(today)} (по Камчатке).`,
+          ...notes, ...body.lines,
+          `${requestPageLine(tour, body.firstDate, body.people)} Данные на ${shortDate(today)} (по Камчатке).`,
         ].join('\n');
       }
       if (keeps === null) {
@@ -1650,7 +1668,7 @@ async function availabilityForTour(
       ...await platformClosedLines(tour.id, from, to, today),
       // Ссылка — полным адресом: относительная у внешнего агента никуда не
       // ведёт (проверка MCP 29.09).
-      `Заявка оператору на странице: ${getPublicBaseUrl()}${tourPath(tour)}?date=<дата>. Данные на ${shortDate(today)} (по Камчатке).`,
+      `${requestPageLine(tour, shown.find((s) => !refused(s))?.date ?? null, people)} Данные на ${shortDate(today)} (по Камчатке).`,
       ...(totals
         ? [`Итог — сумма, которую посчитает заявка на эту дату и число людей (правила цены тура и заполненность даты). ${GROUP_TOTAL_EXCLUDES_SENTENCE}`]
         : ['Итоговую сумму за группу на дату даёт этот же инструмент с параметром people.']),
