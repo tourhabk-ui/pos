@@ -448,7 +448,32 @@ describe('репостер', () => {
     expect(r.body).toMatchObject({ ok: false, skipped: true, error: 'MAX_CHANNEL_ID not set' });
     expect(uploaded).toEqual([]);
     expect(sentToMax).toEqual([]);
-    expect(r.logged).not.toContain('мог дойти');
+    expect(r.logged).toBe('');
+  });
+
+  it('бот MAX не настроен: вебхук — пропуск без «пост мог дойти», перенос считает пропуск, а не ошибку', async () => {
+    useRealPhoto = true;
+    vi.stubEnv('MAX_BOT_TOKEN', '');
+    const w = await run(postPhotoToWebhook);
+    expect(w.body).toEqual({ ok: false, skipped: true, error: 'MAX_BOT_TOKEN not set' });
+    expect(uploaded).toEqual([]);
+    expect(w.logged).toBe('');
+    const b = await run(postPhotoToBulk);
+    expect(b.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 1, errors: 0, photosNotSent: 0 } });
+    expect(uploaded).toEqual([]);
+    expect(sentToMax).toEqual([]);
+  });
+
+  it('перенос старых постов: картинка не загрузилась, подпись — одна пометка ИИ: в MAX ничего, лог не говорит про подпись', async () => {
+    useRealPhoto = true;
+    uploadThrows = new Error('499: Network error');
+    forwardedCaption = AI_LABEL;
+    const r = await run(postPhotoToBulk);
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 0, errors: 1, photosNotSent: 1 } });
+    expect(maxCalls.map((c) => c.fn)).toEqual(['photo']);
+    expect(sentToMax).toEqual([]);
+    expect(r.logged).toContain('пост 1: картинка не загрузилась в MAX: 499: Network error. Подписи нет — в MAX ничего не ушло.');
+    expect(r.logged).not.toContain('Подпись MAX');
   });
 
   it('перенос старых постов: файл не скачался, подписи нет — ошибка, а не пропуск', async () => {
