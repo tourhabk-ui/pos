@@ -1,10 +1,14 @@
 ---
 name: ui-redesign-pipeline
 description: End-to-end workflow for redesigning user interfaces. Use when the user requests a UI/UX redesign, modernization, or mobile adaptation of an existing webpage or application. Guides through analysis, trend research, concept creation, visual mockup generation, and developer prompt writing. Specialized for TourHab / Volcano OS projects.
-license: Complete terms in LICENSE.txt
 ---
 
 # UI Redesign Pipeline
+
+> Скилл появился в репозитории 03.07.2026 (PR #278). Строка `license: Complete terms in LICENSE.txt`
+> стояла в шапке с первого коммита, а файла `LICENSE.txt` не было ни в одном коммите; ссылка снята
+> 11.12.2026 (аудит инструкций, `docs/audits/unhobbling-prompt-audit-2026-12.md`). Откуда взята
+> общая часть текста, не записано.
 
 This skill provides a structured, 5-step workflow for redesigning user interfaces. It ensures redesigns are grounded in current trends, visually compelling, and actionable for developers while strictly adhering to project design systems.
 
