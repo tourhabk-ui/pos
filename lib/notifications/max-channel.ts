@@ -39,9 +39,11 @@ function convertTgToMax(html: string): string {
 
 /**
  * Отправить текстовый пост в MAX-канал.
- * Если MAX не настроен — возвращает ok: false без ошибки (не блокирует).
+ * MAX не настроен — `skipped`: пропуск, а не сбой (не блокирует).
+ * `notSent` — к MAX не обращались: id канала не число. Сообщения в канале нет,
+ * и «MAX не подтвердил, пост мог дойти» тут было бы неправдой (ревью #4281).
  */
-export async function maxPostToChannel(text: string, targetChatId?: number | string): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
+export async function maxPostToChannel(text: string, targetChatId?: number | string): Promise<{ ok: boolean; error?: string; skipped?: boolean; notSent?: boolean }> {
   // targetChatId переопределяет канал (для мульти-канальной маршрутизации репостера);
   // по умолчанию — единый MAX_CHANNEL_ID из env.
   const channelId = targetChatId != null ? String(targetChatId) : process.env.MAX_CHANNEL_ID;
@@ -51,7 +53,7 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
   if (!api) return { ok: false, skipped: true, error: 'MAX_BOT_TOKEN not set' };
 
   const chatId = parseInt(channelId, 10);
-  if (isNaN(chatId)) return { ok: false, error: 'MAX_CHANNEL_ID is not a valid number' };
+  if (isNaN(chatId)) return { ok: false, notSent: true, error: 'MAX_CHANNEL_ID is not a valid number' };
 
   try {
     const maxText = convertTgToMax(text);
@@ -94,12 +96,15 @@ export function carriesPicture(payload: unknown): boolean {
  * шлёт своим транспортом (`StreamUploadClient` на `node:https`), а не через
  * `maxFetch`, и корня Минцифры в его доверии нет (проверка 11.12): если адрес
  * загрузки MAX им подписан, загрузка откажет — подпись тогда всё равно дойдёт.
+ *
+ * `notSent` — к MAX не обращались вовсе: id канала не число. Одна подпись
+ * упрётся в то же самое, поэтому `notUploaded` тут не ставится.
  */
 export async function maxPostPhotoToChannel(
   photo: Buffer,
   caption: string,
   targetChatId?: number | string,
-): Promise<{ ok: boolean; error?: string; skipped?: boolean; notUploaded?: boolean }> {
+): Promise<{ ok: boolean; error?: string; skipped?: boolean; notUploaded?: boolean; notSent?: boolean }> {
   const channelId = targetChatId != null ? String(targetChatId) : process.env.MAX_CHANNEL_ID;
   if (!channelId) return { ok: false, skipped: true, error: 'MAX_CHANNEL_ID not set' };
 
@@ -107,7 +112,7 @@ export async function maxPostPhotoToChannel(
   if (!api) return { ok: false, skipped: true, error: 'MAX_BOT_TOKEN not set' };
 
   const chatId = parseInt(channelId, 10);
-  if (isNaN(chatId)) return { ok: false, error: 'MAX_CHANNEL_ID is not a valid number' };
+  if (isNaN(chatId)) return { ok: false, notSent: true, error: 'MAX_CHANNEL_ID is not a valid number' };
 
   let attachment: Awaited<ReturnType<Api['uploadImage']>>;
   try {

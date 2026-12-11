@@ -175,11 +175,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // никто. Отказ без ответа MAX (обрыв, срок) не значит «не дошла»: лог
     // говорит «не подтвердил», а не «не ушло» (пятая проверка 11.12).
     const parts = splitMaxText(tgTextToMaxHtml(post.text)).parts;
-    let result: { ok: boolean; skipped?: boolean; error?: string } = { ok: true };
+    let result: { ok: boolean; skipped?: boolean; error?: string; notSent?: boolean } = { ok: true };
     for (const [i, part] of parts.entries()) {
       result = await maxPostToChannel(part, maxTarget);
       if (result.ok) continue;
-      if (!result.skipped) {
+      if (result.notSent) {
+        // К MAX не обращались (id канала не число): часть точно не ушла.
+        console.error(
+          `[reposter] часть ${i + 1} из ${parts.length} не отправлена в MAX: ${result.error ?? 'без причины'}. `
+          + `Подтверждено частей до неё: ${i}, дальше части не слались.`,
+        );
+      } else if (!result.skipped) {
         console.error(
           `[reposter] MAX не подтвердил часть ${i + 1} из ${parts.length}: ${result.error ?? 'без причины'}. `
           + `Подтверждено частей до неё: ${i}, дальше части не слались. `
@@ -205,7 +211,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (file.ok) {
       const result = await maxPostPhotoToChannel(file.bytes, caption, maxTarget);
       if (!result.notUploaded) {
-        if (!result.ok && !result.skipped) {
+        if (result.notSent) {
+          // К MAX не обращались (id канала не число): в канале ничего нет.
+          console.error(`[reposter] пост с фото не отправлен в MAX: ${result.error ?? 'без причины'}.`);
+        } else if (!result.ok && !result.skipped) {
           console.error(
             `[reposter] MAX не подтвердил пост с фото: ${result.error ?? 'без причины'}. `
             + 'Если MAX не ответил, пост мог дойти: перед повтором проверьте канал MAX.',
