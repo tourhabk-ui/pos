@@ -30,13 +30,29 @@ const WF = (f: string) => join(process.cwd(), '.github/workflows', f);
 const STEP_NAME = 'Сообщение агента о проблеме';
 const WORKFLOWS = ['issue-triage.yml', 'weekly-chronicle.yml'] as const;
 
+const isAgentRun = (s: Step) => (s.uses ?? '').startsWith('anthropics/claude-code-action');
+
+/**
+ * Работа, в которой запускается агент. Определяется по самому запуску
+ * (`uses: anthropics/claude-code-action`), а не по «первой работе с id: hand»:
+ * шестая находка ревью на #4305 — работа-приманка, объявленная раньше
+ * настоящей, с шагом `id: hand` и копией эталона подменяла собой всё, что
+ * сторож судит. Запуск агента в workflow ровно один, он и есть `id: hand`.
+ */
 function jobSteps(file: string): Step[] {
   const doc = load(readFileSync(WF(file), 'utf8')) as WorkflowShape;
-  for (const job of Object.values(doc.jobs)) {
-    const steps = job.steps ?? [];
-    if (steps.some((s) => s.id === 'hand')) return steps;
-  }
-  throw new Error(`в ${file} нет работы с шагом агента (id: hand)`);
+  const withAgent = Object.values(doc.jobs).filter((j) => (j.steps ?? []).some(isAgentRun));
+  if (withAgent.length !== 1) throw new Error(`в ${file} работ с запуском агента: ${withAgent.length}, а нужна одна`);
+  const steps = withAgent[0].steps ?? [];
+  const runs = steps.filter(isAgentRun);
+  if (runs.length !== 1 || runs[0].id !== 'hand') throw new Error(`в ${file} запуск агента не один или не id: hand`);
+  return steps;
+}
+
+/** Все шаги всех работ workflow — чтобы считать по всему файлу, а не по одной работе. */
+function allSteps(file: string): Step[] {
+  const doc = load(readFileSync(WF(file), 'utf8')) as WorkflowShape;
+  return Object.values(doc.jobs).flatMap((j) => j.steps ?? []);
 }
 
 function problemStep(file: string): Step {
@@ -114,6 +130,11 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     // при неизменном тексте. Теперь шаг сверяется объектом целиком, и шаг с
     // этим именем в работе ровно один (иначе сторож судил бы первый, а
     // исполнялся бы второй).
+    // По всему workflow, не по одной работе: копия шага в другой работе —
+    // тоже повод краснеть (шестая находка ревью).
+    expect(allSteps(file).filter((s) => s.name === STEP_NAME)).toHaveLength(1);
+    expect(allSteps(file).filter((s) => s.id === 'hand')).toHaveLength(1);
+    expect(allSteps(file).filter(isAgentRun)).toHaveLength(1);
     const same = jobSteps(file).filter((s) => s.name === STEP_NAME);
     expect(same).toHaveLength(1);
     expect(same[0]).toEqual({ name: STEP_NAME, if: "always() && steps.hand.outcome != 'skipped'", run: PINNED_STEP });
@@ -127,7 +148,7 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     const doc = load(readFileSync(WF(file), 'utf8')) as WorkflowShape & { env?: unknown; defaults?: unknown };
     expect(doc.env ?? null).toBeNull();
     expect(doc.defaults ?? null).toBeNull();
-    const job = Object.values(doc.jobs).find((j) => (j.steps ?? []).some((st) => st.id === 'hand')) as { env?: unknown; defaults?: unknown };
+    const job = Object.values(doc.jobs).find((j) => (j.steps ?? []).some(isAgentRun)) as { env?: unknown; defaults?: unknown };
     expect(job.env ?? null).toBeNull();
     expect(job.defaults ?? null).toBeNull();
   });
@@ -188,6 +209,7 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
 describe('летописец: сообщение о проблеме не ломает PR хроники', () => {
   it('каталог .agent-out исключён из git до работы агента', () => {
     const steps = jobSteps('weekly-chronicle.yml');
+    expect(allSteps('weekly-chronicle.yml').filter((s) => s.name === 'Каталог вывода агента вне git')).toHaveLength(1);
     const excl = steps.findIndex((s) => s.name === 'Каталог вывода агента вне git');
     expect(excl).toBeGreaterThanOrEqual(0);
     expect(excl).toBeLessThan(steps.findIndex((s) => s.id === 'hand'));
