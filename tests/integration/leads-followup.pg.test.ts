@@ -45,12 +45,30 @@
  * пропускается — «не прогнано», а не «прошло».
  */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION } from '@/lib/legal/pd-consent';
+import { PD_CONSENT_CARRIER_VERSION, PD_CONSENT_OPERATORS_VERSION, PD_CONSENT_RENTAL_VERSION, PD_CONSENT_VERSION } from '@/lib/legal/pd-consent';
 import { createTestDatabase } from '../helpers/pg-schema';
 
 vi.mock('@/lib/notifications/pd-alert', () => ({
   sendPdAlert: vi.fn(async () => ({ channel: 'max', delivered: true, reason: 'test' })),
 }));
+
+// Сообщение компании о заявке без адресата (11.12) — без имени и телефона, в
+// любой её чат (`sendPartnerNotice`). По умолчанию «чат не принял»: так вела
+// себя настоящая отправка без токенов, и прочие сцены файла (сторож лидов)
+// видят прежний исход. Сцены очереди включают доставку сами (`deliverNotices`).
+vi.mock('@/lib/partners/notice', () => ({
+  sendPartnerNotice: vi.fn(async () => null),
+}));
+
+// Тихие часы очереди (22:00–08:00 по Камчатке) судит юнит на подменённых часах
+// (tests/unit/leads-followup-p1.test.ts). Здесь прогон не должен зависеть от
+// времени суток, а подменять дату нельзя: отбор сравнивает `last_followup` и
+// возраст заявки с NOW() базы.
+const quietHours = vi.hoisted(() => ({ now: false }));
+vi.mock('@/lib/crm/reminders', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/crm/reminders')>();
+  return { ...actual, isQuietHour: () => quietHours.now };
+});
 
 // Модель не зовётся: читателям нужен ответ, судится то, ЧТО им отобрано.
 vi.mock('@/lib/ai/providers', async (importOriginal) => {
@@ -81,6 +99,26 @@ if (!PG_URL) {
 const TEST_DB = 'leads_followup_test';
 const CRON_SECRET = 'leads-followup-test-secret';
 const A_MAX_CHAT = '7000001';
+
+/** Сообщение компании, как его получил `sendPartnerNotice`: кому, что и о какой заявке. */
+interface SentNotice { maxChatId: string | null; body: string; leadId: string }
+
+/** Включить доставку сообщений компаниям и вернуть чистый мок. */
+async function deliverNotices(answer: 'max' | 'telegram' | null = 'max') {
+  const { sendPartnerNotice } = await import('@/lib/partners/notice');
+  const mock = vi.mocked(sendPartnerNotice);
+  mock.mockReset();
+  mock.mockResolvedValue(answer);
+  return mock;
+}
+
+/** Все сообщения компаниям этого прогона; заявка — по ссылке «Открыть заявку». */
+async function sentNotices(): Promise<SentNotice[]> {
+  const { sendPartnerNotice } = await import('@/lib/partners/notice');
+  return vi.mocked(sendPartnerNotice).mock.calls.map(([to, body, link]) => ({
+    maxChatId: to.maxChatId, body, leadId: link.url.split('/').at(-1) ?? '',
+  }));
+}
 
 withPg('крон добивки лидов на настоящем PostgreSQL', () => {
   let pool: import('pg').Pool;
@@ -134,7 +172,9 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       );
       return r.rows[0].id;
     };
-    ids.l1 = await lead('Без адресата', null, '3 hours', { interests: ['hiking'] });
+    // Согласие — «туроператорам — партнёрам Ведара», как его пишет форма без
+    // адресата (§23): без записанного согласия очередь компаниям заявку не предлагает.
+    ids.l1 = await lead('Без адресата', null, '3 hours', { interests: ['hiking'] }, PD_CONSENT_OPERATORS_VERSION);
     ids.l2 = await lead('Заказчик машины', c, '3 hours', { kind: 'charter' }, PD_CONSENT_CARRIER_VERSION);
     ids.l3 = await lead('Заявка на тур Б', b, '3 hours', { interests: ['hiking'] });
     ids.l4 = await lead('Свежая без адресата', null, '30 minutes', {});
@@ -181,6 +221,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
     const send = vi.mocked(sendPdAlert);
     send.mockClear();
+    await deliverNotices();
 
     const { NextRequest } = await import('next/server');
     const { GET } = await import('@/app/api/cron/leads-followup/route');
@@ -193,18 +234,16 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     expect(body.leads_found).toBe(1);
     expect(body.processed).toBe(1);
 
-    // Ровно одно сообщение — оператору A, и в нём лид без адресата.
-    expect(send).toHaveBeenCalledTimes(1);
-    const params = send.mock.calls[0][0];
-    expect(params.to?.maxChatId).toBe(A_MAX_CHAT);
-    expect(params.text).toContain('Без адресата');
-    expect(params.text).not.toContain('Заказчик машины');
-    expect(params.text).not.toContain('Заявка на тур Б');
-    expect(params.text).not.toContain('Машина удалённого');
-    expect(params.text).not.toContain('Арендатор машины');
-    expect(params.text).not.toContain('Прокат удалённого');
-    expect(params.text).not.toContain('Widget: mestechko');
-    expect(params.text).not.toContain('Поездка менеджеру');
+    // Ровно одно сообщение — оператору A, о лиде без адресата. Имени и
+    // телефона человека в нём нет (11.12): их открывает взятие заявки в кабинете.
+    const notices = await sentNotices();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.maxChatId).toBe(A_MAX_CHAT);
+    expect(notices[0]!.leadId).toBe(ids.l1);
+    expect(notices[0]!.body).toContain('Интересы:');
+    expect(notices[0]!.body).not.toMatch(/Без адресата|\+7999|0001122/);
+    // Менеджеру в этом прогоне не ушло ничего: заявку есть кому предложить.
+    expect(send).not.toHaveBeenCalled();
 
     const state = await pool.query<{ id: string; status: string; notified: unknown; last_followup: string | null }>(
       `SELECT id::text AS id, status, source_data->'notified_operators' AS notified,
@@ -564,10 +603,11 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
          VALUES ($1, 'Тур для группы', 15000, 4, TRUE, TRUE, 'big_group_probe', 'easy', 8)`, [op],
       );
     }
+    // Согласие — «туроператору», как его пишет заявка на тур (create_booking_request).
     const ins = async (name: string, status: string, sd: object) => (await pool.query<{ id: string }>(
-      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at)
-       VALUES ($1, '+79990003344', 'тест', $2, $3, $4::jsonb, NOW() - INTERVAL '3 hours') RETURNING id::text AS id`,
-      [name, status, opB, JSON.stringify(sd)],
+      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, pd_consent_version)
+       VALUES ($1, '+79990003344', 'тест', $2, $3, $4::jsonb, NOW() - INTERVAL '3 hours', $5) RETURNING id::text AS id`,
+      [name, status, opB, JSON.stringify(sd), PD_CONSENT_VERSION],
     )).rows[0].id;
     const group = { source: 'mcp', tool: 'create_booking_request', group_over_seats: true, interests: ['big_group_probe'], participants: 24, date: '2099-07-15' };
     const declined = await ins('Группа 24 отказ', 'lost', group);
@@ -607,24 +647,21 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     expect(picked.every((r) => r.addressee_slug === 'group-op-b')).toBe(true);
 
     // Крон отдаёт её оператору A — не отказавшемуся B; чей тур и чей отказ — не называет.
-    const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
-    const send = vi.mocked(sendPdAlert);
-    send.mockClear();
+    await deliverNotices();
     const { NextRequest } = await import('next/server');
     const { GET } = await import('@/app/api/cron/leads-followup/route');
     const res = await GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
     expect(res.status).toBe(200);
-    const sentGroup = send.mock.calls.map((c) => c[0]).filter((p) => p.text.includes('Группа 24 отказ'));
-    expect(sentGroup).toHaveLength(1);
-    expect(sentGroup[0]!.to?.maxChatId).toBe('7000077');
-    const sentNoSeats = send.mock.calls.map((c) => c[0]).filter((p) => p.text.includes('Группа 24 нет мест'));
-    expect(sentNoSeats.map((p) => p.to?.maxChatId)).toEqual(['7000077']);
-    const sentQualified = send.mock.calls.map((c) => c[0]).filter((p) => p.text.includes('Группа 24 разобрана ИИ'));
-    expect(sentQualified.map((p) => p.to?.maxChatId)).toEqual(['7000077']);
-    expect(send.mock.calls.some((c) => c[0].text.includes('Группа 24 разбор идёт'))).toBe(false);
-    expect(sentGroup[0]!.text).toContain('24 чел., 2099-07-15 — исполнитель выбранного тура не смог взять всю группу');
-    expect(send.mock.calls.some((c) => ['Группа 24 тишина', 'Обычная с отказом', 'Группа 24 перенесла дату', 'Группа 24 погода']
-      .some((name) => c[0].text.includes(name)))).toBe(false);
+    const notices = await sentNotices();
+    const about = (leadId: string) => notices.filter((n) => n.leadId === leadId);
+    expect(about(declined).map((n) => n.maxChatId)).toEqual(['7000077']);
+    expect(about(noSeats).map((n) => n.maxChatId)).toEqual(['7000077']);
+    expect(about(qualified).map((n) => n.maxChatId)).toEqual(['7000077']);
+    expect(about(processing)).toEqual([]);
+    expect(about(declined)[0]!.body).toContain('24 чел., 2099-07-15 — исполнитель выбранного тура не смог взять всю группу');
+    // Имени и телефона человека компания не получает и здесь.
+    expect(about(declined)[0]!.body).not.toMatch(/Группа 24 отказ|\+7999|0003344/);
+    for (const untouched of [silent, plainDeclined, movedOn, weather]) expect(about(untouched)).toEqual([]);
     // Заявка стала ничейной: кабинет оператора A её откроет, отказавшийся B — в списке уведомлённых.
     const st = await pool.query<{ status: string; operator_id: string | null; notified: string[]; declined_by: string | null }>(
       `SELECT status, operator_id::text AS operator_id, source_data->'notified_operators' AS notified,
@@ -670,14 +707,12 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       await pool.query(`UPDATE partners SET is_public = TRUE WHERE id = $1`, [op.id]);
     }
     const lead = (await pool.query<{ id: string }>(
-      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at)
-       VALUES ('Лид жребия', '+79990005566', 'тест', 'new', NULL, $1::jsonb, NOW() - INTERVAL '3 hours') RETURNING id::text AS id`,
-      [JSON.stringify({ source: 'mcp', interests: ['lot_probe'] })],
+      `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, pd_consent_version)
+       VALUES ('Лид жребия', '+79990005566', 'тест', 'new', NULL, $1::jsonb, NOW() - INTERVAL '3 hours', $2) RETURNING id::text AS id`,
+      [JSON.stringify({ source: 'mcp', interests: ['lot_probe'] }), PD_CONSENT_OPERATORS_VERSION],
     )).rows[0]!.id;
 
-    const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
-    const send = vi.mocked(sendPdAlert);
-    send.mockClear();
+    const send = await deliverNotices();
     const { NextRequest } = await import('next/server');
     const { GET } = await import('@/app/api/cron/leads-followup/route');
     const res = await GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
@@ -685,12 +720,12 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
 
     // Прогон мог перейти полночь по Камчатке: победитель — по дню до или после.
     const winners = new Set([winner.chat, pickNextOperator(made, offerOrderDay())!.chat]);
-    const sent = send.mock.calls.map((c) => c[0]).filter((x) => x.text.includes('Лид жребия'));
+    const sent = (await sentNotices()).filter((n) => n.leadId === lead);
     expect(sent).toHaveLength(1);
-    expect(winners.has(String(sent[0]!.to?.maxChatId))).toBe(true);
+    expect(winners.has(String(sent[0]!.maxChatId))).toBe(true);
     const st = await pool.query<{ notified: string[] }>(`SELECT source_data->'notified_operators' AS notified FROM leads WHERE id = $1`, [lead]);
     expect(st.rows[0]!.notified).toHaveLength(1);
-    expect(made.find((o) => o.slug === st.rows[0]!.notified[0])?.chat).toBe(String(sent[0]!.to?.maxChatId));
+    expect(made.find((o) => o.slug === st.rows[0]!.notified[0])?.chat).toBe(String(sent[0]!.maxChatId));
 
     // Второй шаг добивки: уже получивший лид в жребии не участвует, следующий
     // — победитель среди остальных.
@@ -700,11 +735,11 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     await pool.query(`DELETE FROM cron_leases WHERE agent_id = 'leads-followup'`);
     const res2 = await GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
     expect(res2.status).toBe(200);
-    const second = send.mock.calls.map((c) => c[0]).filter((x) => x.text.includes('Лид жребия'));
+    const second = (await sentNotices()).filter((n) => n.leadId === lead);
     expect(second).toHaveLength(1);
     const seconds = new Set([pickNextOperator(rest, dayBefore)!.chat, pickNextOperator(rest, offerOrderDay())!.chat]);
-    expect(seconds.has(String(second[0]!.to?.maxChatId))).toBe(true);
-    expect(String(second[0]!.to?.maxChatId)).not.toBe(String(sent[0]!.to?.maxChatId));
+    expect(seconds.has(String(second[0]!.maxChatId))).toBe(true);
+    expect(String(second[0]!.maxChatId)).not.toBe(String(sent[0]!.maxChatId));
 
     await pool.query(`DELETE FROM leads WHERE id = $1`, [lead]);
     await pool.query(`UPDATE partners SET is_public = FALSE WHERE slug LIKE 'lot-op-%'`);
@@ -768,19 +803,38 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       await pool.query(`DELETE FROM agent_run_history WHERE agent_id IN ('leads-followup', 'digest')`);
       const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
       vi.mocked(sendPdAlert).mockClear();
+      await deliverNotices();
+      quietHours.now = false;
     });
 
-    /** Лид с заданным статусом и возрастом; `updatedAgo` — когда его в последний раз трогали. */
+    /**
+     * Лид с заданным статусом и возрастом; `updatedAgo` — когда его в последний
+     * раз трогали; `consent: null` — согласие на передачу не записано.
+     */
     const lead = async (
       name: string, status: string, age: string,
-      opts: { updatedAgo?: string; sourceData?: object; operatorId?: string | null } = {},
+      opts: { updatedAgo?: string; sourceData?: object; operatorId?: string | null; consent?: string | null } = {},
     ): Promise<string> => {
       const r = await pool.query<{ id: string }>(
         `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, updated_at, pd_consent_version)
-         VALUES ($1, '+79990003344', 'тест', $2, $5, $3::jsonb, NOW() - $4::interval, NOW() - $6::interval, '2026-09-01') RETURNING id::text AS id`,
-        [name, status, JSON.stringify(opts.sourceData ?? { interests: ['hiking'] }), age, opts.operatorId ?? null, opts.updatedAgo ?? age],
+         VALUES ($1, '+79990003344', 'тест', $2, $5, $3::jsonb, NOW() - $4::interval, NOW() - $6::interval, $7) RETURNING id::text AS id`,
+        [name, status, JSON.stringify(opts.sourceData ?? { interests: ['hiking'] }), age, opts.operatorId ?? null, opts.updatedAgo ?? age,
+          opts.consent === undefined ? '2026-09-01' : opts.consent],
       );
       return r.rows[0].id;
+    };
+
+    /** Строка прогона в журнале: отметка пишется «выстрелил и забыл», поэтому ждём её. */
+    const cronRun = async (): Promise<Array<{ status: string; items_processed: number; metadata: Record<string, unknown> | null }>> => {
+      const read = () => pool.query<{ status: string; items_processed: number; metadata: Record<string, unknown> | null }>(
+        `SELECT status, items_processed, metadata FROM agent_run_history WHERE agent_id = 'leads-followup'`,
+      );
+      let run = await read();
+      for (let i = 0; i < 40 && run.rowCount === 0; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        run = await read();
+      }
+      return run.rows;
     };
 
     const callFollowup = async (query = '') => {
@@ -837,11 +891,14 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
         expect(body.candidates).toBe(2);
         expect(new Set(body.lead_ids as string[])).toEqual(new Set([a, b]));
         expect(body.max_age_days).toBe(14);
+        expect(body.without_consent).toBe(0);
+        expect(body.quiet_hours_now).toBe(false);
         // Имя и телефон в ответ не идут.
         expect(JSON.stringify(body)).not.toMatch(/\+7999|A new|B ai_qualified/);
       }
 
       expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
+      expect(await sentNotices()).toEqual([]);
       expect(await snapshot()).toEqual(before);
       expect((await pool.query(`SELECT 1 FROM cron_leases WHERE agent_id = 'leads-followup'`)).rowCount).toBe(0);
       expect((await pool.query(`SELECT 1 FROM agent_run_history WHERE agent_id = 'leads-followup'`)).rowCount).toBe(0);
@@ -857,8 +914,10 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       expect(res.status).toBe(200);
       expect(body.processed).toBe(2);
 
+      // По одному сообщению компании на заявку; менеджеру — ничего.
       const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
-      expect(vi.mocked(sendPdAlert)).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
+      expect((await sentNotices()).map((n) => n.leadId).sort()).toEqual([a, b].sort());
 
       const state = new Map((await pool.query<{ id: string; status: string; notified: string[] | null }>(
         `SELECT id::text AS id, status, source_data->'notified_operators' AS notified FROM leads`,
@@ -872,20 +931,14 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       expect(state.get(ancient)?.notified).toBeNull();
 
       // Отметка пишется «выстрелил и забыл» (recordCronRun не блокирует ответ крона) — ждём строку.
-      let run = await pool.query<{ status: string; items_processed: number }>(
-        `SELECT status, items_processed FROM agent_run_history WHERE agent_id = 'leads-followup'`,
-      );
-      for (let i = 0; i < 40 && run.rowCount === 0; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-        run = await pool.query(`SELECT status, items_processed FROM agent_run_history WHERE agent_id = 'leads-followup'`);
-      }
-      expect(run.rows).toEqual([{ status: 'success', items_processed: 2 }]);
+      expect((await cronRun()).map((r) => ({ status: r.status, items_processed: r.items_processed })))
+        .toEqual([{ status: 'success', items_processed: 2 }]);
 
       // Второй вызов в том же получасе — окно занято: ничего не делает и отметки не пишет.
-      vi.mocked(sendPdAlert).mockClear();
+      await deliverNotices();
       const again = await callFollowup();
       expect(again.body.skipped).toBe('lease_held');
-      expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
+      expect(await sentNotices()).toEqual([]);
       expect((await pool.query(`SELECT 1 FROM agent_run_history WHERE agent_id = 'leads-followup'`)).rowCount).toBe(1);
     });
 
@@ -897,13 +950,27 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
 
       const { body } = await callFollowup();
       expect(body.escalated_to_admin).toBe(2);
+      expect(body.no_operator_found).toBe(2);
 
-      const { rows } = await pool.query<{ id: string; status: string; esc: string | null; esc_at: string | null }>(
-        `SELECT id::text AS id, status, source_data->>'escalated_to_admin' AS esc, source_data->>'escalated_at' AS esc_at FROM leads`,
+      // Менеджеру — по сообщению на заявку, с именем и телефоном только в тексте
+      // для MAX; компаниям — ничего.
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      const alerts = vi.mocked(sendPdAlert).mock.calls.map((c) => c[0]);
+      expect(alerts).toHaveLength(2);
+      for (const alert of alerts) {
+        expect(alert.to).toBeUndefined();
+        expect(alert.text).toContain('+79990003344');
+        expect(alert.stub).not.toMatch(/\+7999|0003344|Q ai_qualified|N new/);
+      }
+      expect(await sentNotices()).toEqual([]);
+
+      const { rows } = await pool.query<{ id: string; status: string; esc: string | null; esc_at: string | null; reason: string | null }>(
+        `SELECT id::text AS id, status, source_data->>'escalated_to_admin' AS esc, source_data->>'escalated_at' AS esc_at,
+                source_data->>'escalated_reason' AS reason FROM leads`,
       );
       const byId = new Map(rows.map((r) => [r.id, r]));
-      expect(byId.get(q)).toMatchObject({ status: 'ai_qualified', esc: 'true' });
-      expect(byId.get(n)).toMatchObject({ status: 'new', esc: 'true' });
+      expect(byId.get(q)).toMatchObject({ status: 'ai_qualified', esc: 'true', reason: 'no_operators' });
+      expect(byId.get(n)).toMatchObject({ status: 'new', esc: 'true', reason: 'no_operators' });
       expect(Number.isNaN(Date.parse(String(byId.get(q)?.esc_at)))).toBe(false);
 
       // Следующий прогон (новое окно): уже эскалированные добивка не берёт.
@@ -911,6 +978,189 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       const { FOLLOWUP_LEADS_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
       const again = await pool.query(FOLLOWUP_LEADS_SQL, followupLeadsParams());
       expect(again.rowCount).toBe(0);
+    });
+
+    it('эскалация не дошла никуда — метки нет, заявка остаётся в очереди, прогон partial', async () => {
+      const everyone = (await pool.query<{ slug: string }>(`SELECT slug FROM partners WHERE category = 'operator'`)).rows.map((r) => r.slug);
+      const n = await lead('N new', 'new', '4 hours', { sourceData: { notified_operators: everyone } });
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      vi.mocked(sendPdAlert).mockResolvedValueOnce({ channel: 'none', delivered: false, reason: 'test: ни MAX, ни Telegram' });
+
+      const { body } = await callFollowup();
+      expect(body).toMatchObject({ escalated_to_admin: 0, undelivered: 1 });
+      const { rows } = await pool.query<{ esc: string | null; last: string | null }>(
+        `SELECT source_data->>'escalated_to_admin' AS esc, source_data->>'last_followup' AS last FROM leads WHERE id = $1`, [n],
+      );
+      expect(rows[0]).toEqual({ esc: null, last: null });
+      expect((await cronRun()).map((r) => r.status)).toEqual(['partial']);
+
+      // Следующий прогон берёт её снова.
+      const { FOLLOWUP_LEADS_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
+      expect((await pool.query<{ id: string }>(FOLLOWUP_LEADS_SQL, followupLeadsParams())).rows.map((r) => r.id)).toEqual([n]);
+    });
+
+    it('заявка без записанного согласия: компаниям не предлагается, уходит менеджеру Ведара', async () => {
+      // Так её пишет присланный контакт в MAX: имя и телефон есть, согласия нет.
+      const bare = await lead('Без согласия', 'ai_qualified', '3 hours', { consent: null });
+      const agreed = await lead('С согласием', 'new', '3 hours');
+
+      const dry = await callFollowup('?dryRun=1');
+      expect(dry.body).toMatchObject({ candidates: 2, without_consent: 1 });
+
+      const { body } = await callFollowup();
+      expect(body).toMatchObject({ processed: 2, escalated_to_admin: 1, no_consent: 1, no_operator_found: 0 });
+
+      // Компании — только заявка с согласием.
+      expect((await sentNotices()).map((x) => x.leadId)).toEqual([agreed]);
+      // Менеджеру — заявка без согласия: имя и телефон в тексте для MAX, в заглушке их нет.
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      const alerts = vi.mocked(sendPdAlert).mock.calls.map((c) => c[0]);
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]!.to).toBeUndefined();
+      expect(alerts[0]!.text).toContain('Без согласия');
+      expect(alerts[0]!.text).toContain('+79990003344');
+      expect(alerts[0]!.text).toContain('Согласия на передачу данных компаниям у заявки нет');
+      expect(alerts[0]!.stub).not.toMatch(/Без согласия|\+7999|0003344/);
+      expect(alerts[0]!.stub).toContain(bare);
+
+      const { rows } = await pool.query<{ status: string; operator_id: string | null; esc: string | null; reason: string | null; notified: unknown }>(
+        `SELECT status, operator_id::text AS operator_id, source_data->>'escalated_to_admin' AS esc,
+                source_data->>'escalated_reason' AS reason, source_data->'notified_operators' AS notified
+           FROM leads WHERE id = $1`, [bare],
+      );
+      expect(rows[0]).toEqual({ status: 'ai_qualified', operator_id: null, esc: 'true', reason: 'no_consent', notified: null });
+
+      // Отданная менеджеру заявка в очередь больше не встаёт.
+      await pool.query(`DELETE FROM cron_leases`);
+      const { FOLLOWUP_LEADS_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
+      const again = await pool.query<{ id: string }>(FOLLOWUP_LEADS_SQL, followupLeadsParams());
+      expect(again.rows.map((r) => r.id)).not.toContain(bare);
+    });
+
+    it('сообщение не принял ни один чат: компания не «получила», заявка остаётся в очереди и уходит следующей', async () => {
+      const a = await lead('A new', 'new', '3 hours');
+      const send = await deliverNotices(null);
+
+      const first = await callFollowup();
+      // За прогон очередь пробует не больше трёх компаний.
+      expect(send).toHaveBeenCalledTimes(3);
+      const tried = send.mock.calls.map(([to]) => to.maxChatId);
+      expect(new Set(tried).size).toBe(3);
+      expect(first.body).toMatchObject({ processed: 1, undelivered: 3, escalated_to_admin: 0 });
+
+      const st = await pool.query<{ notified: unknown; undelivered: string[]; count: string | null; last: string | null }>(
+        `SELECT source_data->'notified_operators' AS notified, source_data->'undelivered_operators' AS undelivered,
+                source_data->>'followup_count' AS count, source_data->>'last_followup' AS last FROM leads WHERE id = $1`, [a],
+      );
+      expect(st.rows[0]!.notified).toBeNull();
+      expect(st.rows[0]!.undelivered).toHaveLength(3);
+      expect(st.rows[0]!.count).toBeNull();
+      // Без `last_followup` заявка возвращается следующим прогоном, а не через два часа.
+      expect(st.rows[0]!.last).toBeNull();
+      expect((await cronRun()).map((r) => r.status)).toEqual(['partial']);
+
+      // Следующий прогон: чат принял — уходит компании, которой ещё не пробовали.
+      await pool.query(`DELETE FROM cron_leases`);
+      const again = await deliverNotices('max');
+      await callFollowup();
+      expect(again).toHaveBeenCalledTimes(1);
+      const st2 = await pool.query<{ notified: string[]; undelivered: string[]; count: string | null }>(
+        `SELECT source_data->'notified_operators' AS notified, source_data->'undelivered_operators' AS undelivered,
+                source_data->>'followup_count' AS count FROM leads WHERE id = $1`, [a],
+      );
+      expect(st2.rows[0]!.notified).toHaveLength(1);
+      expect(st.rows[0]!.undelivered).not.toContain(st2.rows[0]!.notified[0]);
+      expect(st2.rows[0]!.undelivered).toEqual(st.rows[0]!.undelivered);
+      expect(st2.rows[0]!.count).toBe('1');
+    });
+
+    it('чат первой компании не принял, второй принял: в базе «получила» только вторая, первая — в «не дошло»', async () => {
+      const a = await lead('A new', 'new', '3 hours');
+      const send = await deliverNotices();
+      send.mockResolvedValueOnce(null);
+
+      const { body } = await callFollowup();
+      expect(send).toHaveBeenCalledTimes(2);
+      // Кому писали — по подписи отправки: «оператору <slug> о заявке <id>».
+      const [failed, reached] = send.mock.calls.map((call) => /оператору (\S+) о заявке/.exec(String(call[3]))?.[1]);
+      expect(failed).toBeTruthy();
+      expect(reached).toBeTruthy();
+      expect(reached).not.toBe(failed);
+      expect(body).toMatchObject({ processed: 1, undelivered: 1, escalated_to_admin: 0 });
+
+      const st = await pool.query<{ notified: string[]; undelivered: string[]; count: string | null; last: string | null }>(
+        `SELECT source_data->'notified_operators' AS notified, source_data->'undelivered_operators' AS undelivered,
+                source_data->>'followup_count' AS count, source_data->>'last_followup' AS last FROM leads WHERE id = $1`, [a],
+      );
+      expect(st.rows[0]!.notified).toEqual([reached]);
+      expect(st.rows[0]!.undelivered).toEqual([failed]);
+      expect(st.rows[0]!.count).toBe('1');
+      // Сообщение дошло — заявка ждёт два часа до следующей компании.
+      expect(st.rows[0]!.last).not.toBeNull();
+      expect((await cronRun()).map((r) => r.status)).toEqual(['partial']);
+
+      // Следующий прогон через два часа: ни той, ни другой компании второй раз не пишем.
+      await pool.query(`UPDATE leads SET source_data = source_data || jsonb_build_object('last_followup', (NOW() - INTERVAL '3 hours')::text) WHERE id = $1`, [a]);
+      await pool.query(`DELETE FROM cron_leases`);
+      const again = await deliverNotices();
+      await callFollowup();
+      const third = again.mock.calls.map((call) => /оператору (\S+) о заявке/.exec(String(call[3]))?.[1]);
+      expect(third).toHaveLength(1);
+      expect([failed, reached]).not.toContain(third[0]);
+      const st2 = await pool.query<{ notified: string[]; undelivered: string[]; count: string | null }>(
+        `SELECT source_data->'notified_operators' AS notified, source_data->'undelivered_operators' AS undelivered,
+                source_data->>'followup_count' AS count FROM leads WHERE id = $1`, [a],
+      );
+      expect(st2.rows[0]!.notified).toEqual([reached, third[0]]);
+      expect(st2.rows[0]!.undelivered).toEqual([failed]);
+      expect(st2.rows[0]!.count).toBe('2');
+    });
+
+    it('заявку взяла компания, пока прогон шёл по списку: «её никто не взял» другой компании не уходит', async () => {
+      const older = await lead('Первая', 'new', '4 hours');
+      const taken = await lead('Вторая', 'new', '3 hours');
+      const taker = (await pool.query<{ id: string }>(`SELECT id FROM partners WHERE slug = 'op-p1'`)).rows[0]!.id;
+      const send = await deliverNotices();
+      // Пока сообщение о первой заявке уходит, вторую берут в кабинете.
+      send.mockImplementationOnce(async () => {
+        await pool.query(`UPDATE leads SET operator_id = $1 WHERE id = $2`, [taker, taken]);
+        return 'max';
+      });
+
+      const { body } = await callFollowup();
+      expect(body).toMatchObject({ leads_found: 2, processed: 1 });
+      expect((await sentNotices()).map((x) => x.leadId)).toEqual([older]);
+      const { rows } = await pool.query<{ notified: unknown; operator_id: string | null }>(
+        `SELECT source_data->'notified_operators' AS notified, operator_id::text AS operator_id FROM leads WHERE id = $1`, [taken],
+      );
+      expect(rows[0]).toEqual({ notified: null, operator_id: taker });
+    });
+
+    it('тихие часы: прогон никому не пишет и заявок не трогает, отметка прогона остаётся', async () => {
+      await lead('A new', 'new', '3 hours');
+      await lead('Без согласия', 'new', '3 hours', { consent: null });
+      const before = await snapshot();
+      quietHours.now = true;
+
+      const dry = await callFollowup('?dryRun=1');
+      expect(dry.body).toMatchObject({ candidates: 2, quiet_hours_now: true });
+
+      const { res, body } = await callFollowup();
+      expect(res.status).toBe(200);
+      expect(body).toMatchObject({ ok: true, processed: 0, quiet_hours: true });
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
+      expect(await sentNotices()).toEqual([]);
+      expect(await snapshot()).toEqual(before);
+      const run = await cronRun();
+      expect(run.map((r) => ({ status: r.status, items: r.items_processed, quiet: r.metadata?.quiet_hours })))
+        .toEqual([{ status: 'success', items: 0, quiet: true }]);
+
+      // Утром те же заявки уходят: одна — компании, одна — менеджеру.
+      quietHours.now = false;
+      await pool.query(`DELETE FROM cron_leases`);
+      const morning = await callFollowup();
+      expect(morning.body).toMatchObject({ processed: 2, no_consent: 1 });
     });
 
     it('lead_followups: по lost/contacted/cancelled/converted напоминание не уходит и закрывается skipped; по ai_qualified — уходит', async () => {

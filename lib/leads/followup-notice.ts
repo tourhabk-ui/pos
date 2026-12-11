@@ -116,7 +116,10 @@ export interface EscalationCounts {
 
 function escalationWhy(reason: EscalationReason, counts: EscalationCounts): string[] {
   if (reason === 'no_consent') {
-    return ['Согласия на передачу данных компаниям у заявки нет, поэтому в очередь операторам она не пошла. Свяжитесь с человеком сами.'];
+    const lines = ['Согласия на передачу данных компаниям у заявки нет, поэтому очередь её компаниям не предлагает. Свяжитесь с человеком сами.'];
+    // Заявка могла уйти компаниям до 11.12, когда очередь согласия не спрашивала.
+    if (counts.notified > 0) lines.push(`До этого сообщение о ней получили компаний: ${counts.notified}.`);
+    return lines;
   }
   const lines: string[] = [];
   if (counts.notified > 0) lines.push(`Сообщение о заявке получили компаний: ${counts.notified}. Её никто не взял.`);

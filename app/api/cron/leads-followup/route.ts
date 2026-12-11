@@ -180,6 +180,15 @@ async function nextOperatorFor(interests: string[], excluded: string[], lotDay: 
   return pickNextOperator(fallbackRes.rows, lotDay);
 }
 
+/**
+ * Ключ `undelivered_operators` для записи в `source_data`: только когда есть
+ * что писать. Пустой список в заявке, которой всё дошло, был бы шумом, а
+ * прежние значения `||` не стирает — список в заявке только растёт.
+ */
+function undeliveredPatch(slugs: string[]): { undelivered_operators?: string[] } {
+  return slugs.length > 0 ? { undelivered_operators: slugs } : {};
+}
+
 // ── Основной обработчик ───────────────────────────────────────────────────────
 
 export async function GET(request: NextRequest) {
@@ -303,7 +312,7 @@ export async function GET(request: NextRequest) {
          WHERE id = $2 AND status <> $3`,
         [
           JSON.stringify({
-            undelivered_operators: undeliveredSlugs,
+            ...undeliveredPatch(undeliveredSlugs),
             last_followup: now,
             escalated_to_admin: true,
             escalated_at: now,
@@ -331,6 +340,10 @@ export async function GET(request: NextRequest) {
       const interests = sd.interests ?? [];
       const notifiedBefore = sd.notified_operators ?? [];
       const undeliveredBefore = sd.undelivered_operators ?? [];
+      // Скольким компаниям сообщение о заявке дошло: счётчик растёт только по
+      // принятому чатом сообщению. Отказавшийся адресат группы стоит в
+      // `notified_operators`, но сообщения очереди он не получал.
+      const followupCount = sd.followup_count ?? 0;
       // Клиент мог отменить заявку, пока прогон шёл по списку (1427): выборка
       // отменённых не берёт, но между ней и этой строкой — отправки по прежним
       // заявкам. Отменённую не предлагаем никому. И заявку без адресата за это
@@ -348,7 +361,7 @@ export async function GET(request: NextRequest) {
       // получила бы имя и телефон, на передачу которых человек не соглашался.
       // Отвечает менеджер Ведара.
       if (!lead.pd_consent_version) {
-        await escalate(lead, 'no_consent', notifiedBefore.length, undeliveredBefore);
+        await escalate(lead, 'no_consent', followupCount, undeliveredBefore);
         processed++;
         continue;
       }
@@ -371,7 +384,6 @@ export async function GET(request: NextRequest) {
         );
         if (freed.rowCount === 0) continue;
       }
-      const followupCount = sd.followup_count ?? 0;
 
       // ── Предлагаем заявку следующему оператору ────────────────────────────
       // Не дошло (чат не принял) — сразу пробуем следующего: человек ждёт, а
@@ -406,7 +418,7 @@ export async function GET(request: NextRequest) {
           [
             JSON.stringify({
               notified_operators: [...alreadyNotified, reached.slug],
-              undelivered_operators: undeliveredAll,
+              ...undeliveredPatch(undeliveredAll),
               followup_count: followupCount + 1,
               last_followup: new Date().toISOString(),
             }),

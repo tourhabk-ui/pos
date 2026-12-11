@@ -46,6 +46,11 @@ import { isDailyDigestWindow } from '@/lib/leads/daily-digest';
 import { EXTERNAL_SCHEDULE } from '@/lib/agents/cron-schedulers';
 import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { CONTACT_HIDDEN_NOTE } from '@/lib/leads/unclaimed-contact';
+import { ESCALATION_EVENT_TITLE, adminEscalationAlert, operatorQueueNotice } from '@/lib/leads/followup-notice';
+import { recordSourceEventQuietly } from '@/lib/crm/events';
+
+/** События ленты заявки, которые записала очередь. */
+const events = () => vi.mocked(recordSourceEventQuietly).mock.calls.map(([e]) => e);
 
 const PLAIN = { id: 'l-plain', name: 'Анна Обычная', phone: '+79990000003', source_data: { interests: ['volcano'] }, pd_consent_version: '2026-09-01' };
 const QUALIFIED = { id: 'l-qualified', name: 'Борис Разобранный', phone: '+79990000008', source_data: {}, pd_consent_version: '2026-09-01' };
@@ -72,6 +77,7 @@ beforeEach(() => {
   alertMock.mockResolvedValue({ delivered: true, channel: 'max' });
   noticeMock.mockReset();
   noticeMock.mockResolvedValue('max');
+  vi.mocked(recordSourceEventQuietly).mockClear();
   claimMock.mockReset();
   claimMock.mockResolvedValue('claimed');
   heartbeatMock.mockReset();
@@ -303,7 +309,13 @@ describe('менеджеру Ведара', () => {
     expect(alert.text).toContain('Сообщение о заявке получили компаний: 1. Её никто не взял.');
     expect(alert.stub).not.toMatch(/Анна|\+7999/);
     expect(marks('l-plain')).toEqual([expect.objectContaining({ escalated_to_admin: true, escalated_reason: 'no_operators', escalated_at: expect.any(String) })]);
+    // Заявке, которой всё доходило, пустой список «не дошло» не пишется.
+    expect(marks('l-plain')[0]).not.toHaveProperty('undelivered_operators');
     expect(writes().some(([sql]) => /status\s*=/.test(String(sql).split(/WHERE/i)[0]!))).toBe(false);
+    // В ленту заявки — событие с причиной, а не «смена статуса».
+    expect(events()).toEqual([expect.objectContaining({
+      kind: 'change', sourceKind: 'lead', sourceId: 'l-plain', title: ESCALATION_EVENT_TITLE.no_operators,
+    })]);
     expect(await res.json()).toMatchObject({ escalated_to_admin: 1, no_operator_found: 1, no_consent: 0 });
   });
 
@@ -313,6 +325,7 @@ describe('менеджеру Ведара', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const res = await followup();
     expect(marks('l-plain')).toEqual([]);
+    expect(events()).toEqual([]);
     expect(await res.json()).toMatchObject({ escalated_to_admin: 0, undelivered: 1 });
     expect(heartbeatMock.mock.calls.at(-1)![2]).toBe('partial');
     vi.restoreAllMocks();
@@ -339,6 +352,55 @@ describe('менеджеру Ведара', () => {
   });
 });
 
+describe('слова сообщений очереди — вызовом', () => {
+  const LEAD = {
+    id: 'l-words', name: 'Анна Обычная', phone: '+79990000003',
+    source_data: { interests: ['вулканы, звоните +7 999 000-00-03', 'пишите anna@example.com'] },
+  };
+  const CABINET = 'https://vedarai.ru/hub/operator/leads/l-words';
+
+  it('шапка называет причину: компаний не осталось — «нужна ручная обработка», согласия нет — «ответьте сами»', () => {
+    const none = adminEscalationAlert(LEAD, 'no_operators', { notified: 1, undelivered: 0 }, CABINET);
+    const consent = adminEscalationAlert(LEAD, 'no_consent', { notified: 0, undelivered: 0 }, CABINET);
+    for (const body of [none.text, none.stub]) expect(body.split('\n')[0]).toBe('<b>Заявка без ответа — нужна ручная обработка</b>');
+    for (const body of [consent.text, consent.stub]) expect(body.split('\n')[0]).toBe('<b>Заявка без согласия на передачу — ответьте сами</b>');
+  });
+
+  it('менеджеру в MAX — заявка как написана; в Telegram — её номер и текст сквозь чистку; кнопка ведёт в заявку', () => {
+    const alert = adminEscalationAlert(LEAD, 'no_operators', { notified: 0, undelivered: 0 }, CABINET);
+    // В MAX менеджер читает то, что человек написал: по этому тексту он и звонит.
+    expect(alert.text).toContain('<b>Интересы:</b> вулканы, звоните +7 999 000-00-03, пишите anna@example.com');
+    expect(alert.text).toContain('<code>l-words</code>');
+    // В Telegram — те же строки заявки, но без телефона и почты из свободного текста.
+    expect(alert.stub).toContain('Заявка <code>l-words</code>.');
+    expect(alert.stub).toContain('вулканы');
+    expect(alert.stub).not.toMatch(/999 000|000-00-03|anna@example\.com|Анна|Обычная|\+7999/);
+    expect(alert.buttons).toEqual([{ text: 'Открыть заявку', url: CABINET }]);
+  });
+
+  it('«компаний с чатом не нашлось» — только когда заявку не получал и не пропускал никто', () => {
+    const NO_CHAT = 'Компаний с подключённым чатом для этой заявки не нашлось.';
+    const words = (notified: number, undelivered: number) => adminEscalationAlert(LEAD, 'no_operators', { notified, undelivered }, CABINET);
+    for (const body of [words(0, 0).text, words(0, 0).stub]) expect(body).toContain(NO_CHAT);
+    expect(words(1, 0).text).not.toContain(NO_CHAT);
+    expect(words(0, 1).text).not.toContain(NO_CHAT);
+    // «Получили» при нуле получивших не говорится.
+    expect(words(0, 1).text).not.toContain('получили компаний');
+    expect(words(2, 0).text).toContain('Сообщение о заявке получили компаний: 2. Её никто не взял.');
+  });
+
+  it('большая группа после отказа исполнителя: компании названы число людей и дата, без имени отказавшего', () => {
+    const group = { ...LEAD, source_data: { interests: ['volcano'], group_over_seats: true, participants: 14, date: '2027-01-10', declined_by: 'first-op' } };
+    const body = operatorQueueNotice(group);
+    expect(body).toContain('<b>Группа:</b> 14 чел., 2027-01-10 — исполнитель выбранного тура не смог взять всю группу');
+    expect(body).not.toContain('first-op');
+    // Без отметки о группе строки нет: обычная заявка «группой после отказа» не называется.
+    expect(operatorQueueNotice({ ...LEAD, source_data: { interests: ['volcano'], participants: 14, date: '2027-01-10' } })).not.toContain('Группа');
+    // Число людей не записано — так и сказано, а не выдумано.
+    expect(operatorQueueNotice({ ...LEAD, source_data: { group_over_seats: true } })).toContain('<b>Группа:</b> ? чел. — исполнитель');
+  });
+});
+
 describe('заявка без записанного согласия на передачу данных', () => {
   it('компаниям не предлагается — сразу менеджеру, с названной причиной', async () => {
     selected = [{ ...PLAIN, pd_consent_version: null }, QUALIFIED];
@@ -354,7 +416,25 @@ describe('заявка без записанного согласия на пе�
     expect(alert.stub).not.toMatch(/Анна|\+7999/);
     expect(marks('l-plain')).toEqual([expect.objectContaining({ escalated_to_admin: true, escalated_reason: 'no_consent' })]);
     expect(marks('l-plain')[0]).not.toHaveProperty('notified_operators');
+    expect(events()).toEqual([expect.objectContaining({ sourceId: 'l-plain', title: ESCALATION_EVENT_TITLE.no_consent })]);
     expect(await res.json()).toMatchObject({ processed: 2, escalated_to_admin: 1, no_consent: 1, no_operator_found: 0 });
+  });
+
+  it('заявка без согласия, которую компании уже получали до 11.12, — менеджеру сказано, скольким она ушла', async () => {
+    selected = [{ ...PLAIN, pd_consent_version: null, source_data: { notified_operators: ['a', 'b'], followup_count: 2 } }];
+    await followup();
+    expect(noticeMock).not.toHaveBeenCalled();
+    const alert = alertMock.mock.calls[0]![0] as { text: string; stub: string };
+    for (const body of [alert.text, alert.stub]) {
+      expect(body).toContain('очередь её компаниям не предлагает');
+      expect(body).toContain('До этого сообщение о ней получили компаний: 2.');
+    }
+  });
+
+  it('заявка без согласия, которую никто не получал, — строки «до этого» нет', async () => {
+    selected = [{ ...PLAIN, pd_consent_version: null }];
+    await followup();
+    expect((alertMock.mock.calls[0]![0] as { text: string }).text).not.toContain('До этого');
   });
 
   it('пробный прогон называет, сколько кандидатов без согласия', async () => {
@@ -372,6 +452,15 @@ describe('тихие часы: с 22:00 до 08:00 по Камчатке оче�
     expect(noticeMock).not.toHaveBeenCalled();
     expect(alertMock).not.toHaveBeenCalled();
     expect(heartbeatMock.mock.calls).toEqual([['leads-followup', expect.any(Number), 'success', { items: 0, metadata: { quiet_hours: true } }]]);
+    // Окно занимается и ночью: второй планировщик в том же получасе отметку не дублирует.
+    expect(claimMock.mock.calls).toEqual([['leads-followup', 30, 'external']]);
+  });
+
+  it('ночью окно уже занято другим планировщиком — второй отметки прогона нет', async () => {
+    vi.setSystemTime(kamchatka(2));
+    claimMock.mockResolvedValue('held');
+    expect(await (await followup()).json()).toMatchObject({ skipped: 'lease_held' });
+    expect(heartbeatMock).not.toHaveBeenCalled();
   });
 
   it.each([[8, 0], [21, 59]])('в %i:%i — очередь работает', async (h, m) => {
