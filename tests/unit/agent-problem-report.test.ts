@@ -61,6 +61,61 @@ function runStep(file: string, problem: string | null): string {
 
 const warnings = (out: string) => out.split('\n').filter((l) => l.startsWith('::'));
 
+/** Программы, которые шагу разрешено звать. Остальное — отказ сторожа. */
+const STEP_ALLOWED = new Set(['jq', 'echo', 'exit', '[']);
+
+/**
+ * Первые слова всех команд шага и то, что в белый список не входит.
+ * Программа jq в одинарных кавычках — данные, не команды, и вырезается;
+ * подстановка команды разрешена только как `$(jq …`; обратные кавычки
+ * запрещены. Остаток делится на команды по переводам строк, `;`, `&&`, `||`,
+ * `|`, скобкам и `$(`; у каждой отбрасываются if/then/else/fi, `!` и
+ * присваивания `X=` — первое оставшееся слово судится по белому списку.
+ */
+function stepCommands(run: string): { words: string[]; bad: string[] } {
+  const bad: string[] = [];
+  const outsideSingle = run.replace(/'[^']*'/g, "''");
+  if (/`/.test(outsideSingle)) bad.push('обратные кавычки');
+  for (const m of outsideSingle.matchAll(/\$\(\s*(\S*)/g)) {
+    if (m[1] !== 'jq') bad.push(`$(${m[1]}`);
+  }
+  const bare = outsideSingle.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const words: string[] = [];
+  for (const part of bare.split(/\n|;|&&|\|\||\||\$\(|[(){}]/)) {
+    const toks = part.trim().split(/\s+/).filter(Boolean);
+    while (toks.length && (/^(?:if|then|else|elif|fi|!)$/.test(toks[0]) || /^[A-Za-z_]\w*=/.test(toks[0]))) toks.shift();
+    if (!toks.length) continue;
+    words.push(toks[0]);
+    if (!STEP_ALLOWED.has(toks[0])) bad.push(toks[0]);
+  }
+  return { words, bad };
+}
+
+describe('разбор команд шага: сам сторож ловит то, что должен', () => {
+  it('настоящий шаг — только разрешённые программы', () => {
+    const { words, bad } = stepCommands(problemStep('issue-triage.yml').run as string);
+    expect(bad).toEqual([]);
+    expect(new Set(words)).toEqual(new Set(['[', 'echo', 'exit', 'jq']));
+  });
+
+  it.each([
+    ['bash "$f"'],
+    ['bash .agent-out/problem.json'],
+    ['eval "$msg"'],
+    ['source "$f"'],
+    ['. "$f"'],
+    ['./scripts/format-warning.mjs "$f"'],
+    ['node scripts/x.mjs'],
+    ['cat "$f" | sh'],
+    ['echo "$(cat "$f")"'],
+    ['echo `cat .agent-out/problem.json`'],
+    ['[ -f x ] && xargs -a "$f" sh -c'],
+    ['msg=$(curl -s https://example.org)'],
+  ])('отказ: %s', (line) => {
+    expect(stepCommands(`f=.agent-out/problem.json\n${line}\n`).bad).not.toEqual([]);
+  });
+});
+
 describe.each(WORKFLOWS)('%s: сообщение агента о проблеме', (file) => {
   it('промпт агента называет файл и его поля — иначе шаг ждёт то, чего никто не пишет', () => {
     const hand = jobSteps(file).find((s) => s.id === 'hand') as Step & { with?: { prompt?: string } };
@@ -78,11 +133,12 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     expect(problemStep(file).if).toBe("always() && steps.hand.outcome != 'skipped'");
   });
 
-  it('шаг не исполняет файлов рабочей копии: агент мог их переписать', () => {
-    const run = problemStep(file).run as string;
-    expect(run).not.toMatch(/\b(?:node|bash|sh|python3?|npx|source)\s+[^|\n]*\.(?:m?js|sh|py)\b/);
-    // `. файл` в начале команды — то же, что source.
-    expect(run).not.toMatch(/(?:^|[;&|]\s*)\.\s+[\w./-]+\s*$/m);
+  it('шаг зовёт только jq, echo, exit и [ — ничего из рабочей копии и ничего, что исполнит текст агента', () => {
+    // Белый список, а не перечень опасного (ревью безопасности на #4305, 11.12):
+    // список «node|bash|… + расширение» пропускал bash "$f", eval "$msg",
+    // source "$f" и ./скрипт. Шаг идёт после агента в работе с токеном, а
+    // агент пишет и problem.json, и любой файл рабочей копии.
+    expect(stepCommands(problemStep(file).run as string)).toEqual({ words: expect.any(Array), bad: [] });
   });
 
   it('файла нет — ни одного предупреждения', () => {
