@@ -34,6 +34,7 @@ import { tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines'
 import { CONTACT_HIDDEN_NOTE, unclaimedSourceData } from '@/lib/leads/unclaimed-contact';
 import { QUEUE_COMPANIES_MAX } from '@/lib/leads/followup-state';
 import { ruDate } from '@/lib/manager-queue/words';
+import { leadInterestWords } from '@/lib/leads/interest-words';
 import type { PdAlertParams } from '@/lib/notifications/pd-alert';
 
 export interface QueueLead {
@@ -162,7 +163,9 @@ const TRIP_LINES_MAX = 12;
 function requestFacts(sd: Record<string, unknown>): { facts: Fact[]; more: boolean } {
   const interests = interestsOf(sd);
   const facts: Fact[] = [];
-  if (interests.length > 0) facts.push({ label: 'Интересы', value: interests.join(', ') });
+  // Коды форм (`volcano`) — словами (`lib/leads/interest-words`): компании
+  // уходило «Интересы: volcano, fishing» (разбор текстов 11.12).
+  if (interests.length > 0) facts.push({ label: 'Интересы', value: leadInterestWords(interests).join(', ') });
   // Заявка на большую группу после отказа исполнителя тура (08.11): чей тур и
   // чей отказ — не называется, только группа и дата. Дата — тем же видом, что
   // в строке «Даты» (10.01.2027); записана не датой — печатается как записана,

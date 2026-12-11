@@ -16,9 +16,16 @@
 export const QUIET_HOURS_SKIP_REASON = 'quiet_hours';
 
 /**
+ * Пропуск по выключателю: роут вызван, но рассылка выключена видимым коммитом
+ * до слова владельца (очередь заявок — lib/leads/followup-switch).
+ */
+export const PAUSED_SKIP_REASON = 'paused';
+
+/**
  * Пропуски, по которым панель считает роут живым (`run_liveness`), но не
  * показывает их последним прогоном с работой. Тихие часы — по расписанию, а не
- * по сбою: без этого очередь каждую ночь была бы «опоздавшей». «Вне окна» и
- * «уже отправлен» сюда не входят: дайджест судится по отправке раз в сутки.
+ * по сбою: без этого очередь каждую ночь была бы «опоздавшей». Выключатель —
+ * тоже правило, а не сбой. «Вне окна» и «уже отправлен» сюда не входят:
+ * дайджест судится по отправке раз в сутки.
  */
-export const RUN_ALIVE_SKIP_REASONS: readonly string[] = [QUIET_HOURS_SKIP_REASON];
+export const RUN_ALIVE_SKIP_REASONS: readonly string[] = [QUIET_HOURS_SKIP_REASON, PAUSED_SKIP_REASON];

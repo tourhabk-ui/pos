@@ -56,6 +56,10 @@
  * обработка всё же споткнулась, считается в `failed`, прогон идёт дальше и
  * записывается `partial`.
  *
+ * Пока выключатель `LEADS_FOLLOWUP_SENDS` (lib/leads/followup-switch) стоит в
+ * `false`, прогон по расписанию никому не пишет и базу не меняет — только
+ * отметка пропуска `paused`. Работает лишь пробный прогон.
+ *
  * `?dryRun=1` (или `?dry_run=1`) — только числа и номера: сколько заявок
  * подходит под отбор всего (`candidates`) и какие из них возьмёт ближайший
  * прогон (`lead_ids`, не больше `per_run`). Ничего не отправляется, база не
@@ -88,7 +92,8 @@ import { offerOrderDay } from '@/lib/tours/offer-order';
 import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
 import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
 import { recordCronRun } from '@/lib/agents/cron-heartbeat';
-import { QUIET_HOURS_SKIP_REASON } from '@/lib/agents/run-skip-reasons';
+import { PAUSED_SKIP_REASON, QUIET_HOURS_SKIP_REASON } from '@/lib/agents/run-skip-reasons';
+import { LEADS_FOLLOWUP_SENDS } from '@/lib/leads/followup-switch';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { sendPartnerNotice } from '@/lib/partners/notice';
 import { isQuietHour } from '@/lib/crm/reminders';
@@ -256,6 +261,17 @@ export async function GET(request: NextRequest) {
   const dryRun = ['1', 'true'].includes(params.get('dryRun') ?? params.get('dry_run') ?? '');
   const maxAgeDays = followupMaxAgeDays(params.get('maxAgeDays'));
   const quiet = isQuietHour(new Date());
+
+  // Рассылка выключена до подсчёта накопленных заявок (lib/leads/followup-switch):
+  // прогон по расписанию только отмечается пропуском, база не меняется.
+  // Считает пробный прогон — он идёт дальше.
+  if (!LEADS_FOLLOWUP_SENDS && !dryRun) {
+    recordCronRun(AGENT_ID, Date.now(), 'success', { items: 0, metadata: { skip_reason: PAUSED_SKIP_REASON } });
+    return NextResponse.json({
+      ok: true, processed: 0, paused: true,
+      message: 'Очередь выключена до подсчёта накопленных заявок: никому не пишет. Счёт — ?dryRun=1',
+    });
+  }
 
   // Пробный прогон идёт до аренды: окно он не занимает, отметки в журнал не пишет.
   if (!dryRun) {

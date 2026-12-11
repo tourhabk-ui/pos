@@ -15,6 +15,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
+// Рассылка очереди выключена до подсчёта накопленных заявок (lib/leads/followup-switch);
+// здесь судится работа включённой очереди. Выключенную держит tests/unit/leads-followup-switch.test.ts.
+vi.mock('@/lib/leads/followup-switch', () => ({ LEADS_FOLLOWUP_SENDS: true }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 /** Сообщение менеджеру Ведара: с именем и телефоном, только через sendPdAlert. */
 const alertMock = vi.fn();
@@ -288,7 +291,7 @@ describe('компании — заявка без имени и телефон�
     const [to, body, link] = noticeMock.mock.calls[0]! as [Record<string, unknown>, string, { text: string; url: string }];
     expect(to).toEqual({ maxChatId: '555', telegramChatId: null });
     expect(body).not.toMatch(/Анна|Обычная|\+7999|0000003/);
-    expect(body).toContain('volcano');
+    expect(body).toContain('вулканы');
     expect(body).toContain(CONTACT_HIDDEN_NOTE);
     expect(link).toEqual({ text: 'Открыть заявку', url: 'https://vedarai.ru/hub/operator/leads/l-plain' });
     // Имя и телефон компании не уходят никаким путём: sendPdAlert здесь — только менеджеру.
@@ -608,7 +611,7 @@ describe('слова сообщений очереди — вызовом', () =
       id: 'l-words', name: 'Анна Обычная', phone: '+79990000003',
       source_data: { interests: ['volcano', 'fishing'], arrival: '2027-07-10', departure: '2027-07-16' },
     };
-    const trip = ['<b>Интересы:</b> volcano, fishing', 'Даты: 10.07.2027 — 16.07.2027'];
+    const trip = ['<b>Интересы:</b> вулканы, рыбалка', 'Даты: 10.07.2027 — 16.07.2027'];
     const tail = ['Заявку видят и другие компании на Ведаре.',
       'Имя и контакты человека откроются, когда возьмёте заявку. Взятую заявку видит только ваша компания.'];
     const head = '<b>Заявка ждёт ответа — её пока никто не взял</b>';
@@ -641,6 +644,19 @@ describe('слова сообщений очереди — вызовом', () =
     const consent = adminEscalationAlert(LEAD, 'no_consent', { notified: 0, sentUnconfirmed: 0, undelivered: 0 }, CABINET);
     for (const body of [none.text, none.stub]) expect(body.split('\n')[0]).toBe('<b>Заявка без ответа — нужна ручная обработка</b>');
     for (const body of [consent.text, consent.stub]) expect(body.split('\n')[0]).toBe('<b>Заявка без согласия на передачу — ответьте сами</b>');
+  });
+
+  // Коды форм компания читала как есть: «Интересы: volcano, fishing» (разбор текстов 11.12).
+  it('интересы — словами: коды планировщика, «Связаться» и вида тура; незнакомое — как записано', () => {
+    const lead = {
+      id: 'l-int', name: 'Анна Обычная', phone: '+79990000003',
+      source_data: { interests: ['volcano', 'hot_spring', 'skiing', 'kayak', 'other', 'rafting', 'jeep', 'jeep_safari', 'constructor', 'рыбалка с берега'] },
+    };
+    const line = '<b>Интересы:</b> вулканы, горячие источники, горные лыжи, байдарки, другое, сплав, джип-сафари, constructor, рыбалка с берега';
+    expect(operatorQueueNotice(lead).split('\n')).toContain(line);
+    const alert = adminEscalationAlert(lead, 'no_operators', { notified: 0, sentUnconfirmed: 0, undelivered: 0 }, CABINET);
+    expect(alert.text.split('\n')).toContain(line);
+    expect(alert.stub.split('\n')).toContain(line);
   });
 
   it('менеджеру в MAX — заявка как написана; в Telegram — её номер и текст сквозь чистку; кнопка ведёт в заявку', () => {

@@ -48,6 +48,9 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { PD_CONSENT_CARRIER_VERSION, PD_CONSENT_OPERATORS_VERSION, PD_CONSENT_RENTAL_VERSION, PD_CONSENT_VERSION } from '@/lib/legal/pd-consent';
 import { createTestDatabase } from '../helpers/pg-schema';
 
+// Рассылка очереди выключена до подсчёта накопленных заявок (lib/leads/followup-switch);
+// здесь судится работа включённой очереди. Выключенную держит tests/unit/leads-followup-switch.test.ts.
+vi.mock('@/lib/leads/followup-switch', () => ({ LEADS_FOLLOWUP_SENDS: true }));
 vi.mock('@/lib/notifications/pd-alert', () => ({
   sendPdAlert: vi.fn(async () => ({ channel: 'max', delivered: true, reason: 'test' })),
 }));

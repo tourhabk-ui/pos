@@ -18,6 +18,9 @@ import { join } from 'node:path';
 import { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
+// Рассылка очереди выключена до подсчёта накопленных заявок (lib/leads/followup-switch);
+// здесь судится работа включённой очереди. Выключенную держит tests/unit/leads-followup-switch.test.ts.
+vi.mock('@/lib/leads/followup-switch', () => ({ LEADS_FOLLOWUP_SENDS: true }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: vi.fn(async () => ({ delivered: true, channel: 'max', reason: '' })) }));
 const noticeMock = vi.fn();
