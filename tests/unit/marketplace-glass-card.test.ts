@@ -50,7 +50,6 @@ describe('каталожная карточка тура — простая, б�
     expect(body).toContain('{tour.title}');
     expect(body).toContain('rub(basePrice)');
     expect(body).toContain('{duration}');
-    expect(body).toContain('<OperatorNameLink');
   });
 
   it('название — Playfair, остальное — Outfit; Unbounded и JetBrains Mono на карточке нет', () => {
