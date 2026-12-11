@@ -154,8 +154,10 @@ async function flush() { await act(async () => { await new Promise((r) => setTim
 describe('карточка говорит только то, что знает (рендер)', () => {
   it('три исхода дат словами; «Сезон» — только вместе с датами; будущий сезон не сочиняется', () => {
     storefront();
-    expect(within(card('Тур с датами')).getByText('Есть даты')).toBeInTheDocument();
-    expect(within(card('Тур с датами')).getByText('Сезон')).toBeInTheDocument();
+    // 11.12: у тура с датами строки статуса нет вовсе — ни «Есть даты», ни «Сезон».
+    expect(within(card('Тур с датами')).queryByText('Есть даты')).toBeNull();
+    expect(within(card('Тур с датами')).queryByText('Сезон')).toBeNull();
+    expect(within(card('Тур с датами')).queryByTestId('tour-availability')).toBeNull();
     // Сезон записан, календаря нет — месяцы сезона и «даты у оператора» (#3473).
     expect(within(card('Тур по запросу')).getByText(/^Сезон [а-я]+( — [а-я]+)?( \d{4})?( — [а-я]+)? \d{4}, даты — по запросу у оператора$/)).toBeInTheDocument();
     expect(within(card('Тур по запросу')).queryByText('Сезон')).toBeNull();
@@ -175,25 +177,28 @@ describe('карточка говорит только то, что знает (
     ]);
     expect(within(card('Тур в любой день')).getByText(/^Любой день сезона \([а-я]+( — [а-я]+)?( \d{4})?( — [а-я]+)? \d{4}\) — дату подтверждает оператор$/)).toBeInTheDocument();
     // Есть даты календаря — карточка говорит о них, как прежде.
-    expect(within(card('Тур в любой день с датами')).getByText('Есть даты')).toBeInTheDocument();
+    expect(within(card('Тур в любой день с датами')).queryByText('Есть даты')).toBeNull();
+    expect(within(card('Тур в любой день с датами')).queryByTestId('tour-availability')).toBeNull();
     expect(within(card('Признак без сезона')).getByText('Даты по запросу')).toBeInTheDocument();
   });
 
-  it('кнопка честная: с датами — «Отправить заявку», без — «Оставить заявку»; обе — на #booking канонического адреса', () => {
+  it('кнопка одна — «Смотреть тур» на страницу тура; заявка подаётся там, а не с карточки (11.12)', () => {
     const { container } = storefront();
-    expect(within(card('Тур с датами')).getByRole('link', { name: /Отправить заявку/ }).getAttribute('href')).toBe('/catalog/tours/a#booking');
-    expect(within(card('Тур по запросу')).getByRole('link', { name: /Оставить заявку/ }).getAttribute('href')).toBe('/catalog/tours/b#booking');
-    expect(within(card('Тур по запросу')).queryByRole('link', { name: /Отправить заявку/ })).toBeNull();
-    // Слой навигации по всей карточке — тоже на канонический адрес (#129: /marketplace уходил 308 и терял #booking).
+    for (const [title, href] of [['Тур с датами', '/catalog/tours/a'], ['Тур по запросу', '/catalog/tours/b']] as const) {
+      expect(within(card(title)).getByRole('link', { name: 'Смотреть тур' }).getAttribute('href')).toBe(href);
+      expect(within(card(title)).queryByRole('link', { name: /заявку/ })).toBeNull();
+    }
+    // Слой навигации по всей карточке — на канонический адрес (#129: /marketplace уходил 308).
     expect(screen.getByRole('link', { name: 'Тур с датами' }).getAttribute('href')).toBe('/catalog/tours/a');
     const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '');
     expect(hrefs.filter((h) => h.includes('/marketplace/tours/'))).toEqual([]);
+    expect(hrefs.filter((h) => h.includes('#booking'))).toEqual([]);
   });
 
-  it('«проверен» — только при partners.is_verified === true; имя оператора — ссылка только у открытой карточки', () => {
+  it('«проверен» с карточки убран (11.12); имя оператора — ссылка только у открытой карточки', () => {
     const { container } = storefront();
     const a = card('Тур с датами');
-    expect(a).toHaveTextContent('проверен');
+    expect(a).not.toHaveTextContent('проверен');
     expect(within(a).getByRole('link', { name: 'Камчатская рыбалка' }).getAttribute('href')).toBe('/operators/fishingkam');
     const b = card('Тур по запросу');
     expect(b).not.toHaveTextContent('проверен');
@@ -203,15 +208,16 @@ describe('карточка говорит только то, что знает (
     expect(container.querySelectorAll('a a')).toHaveLength(0);
   });
 
-  it('описание — краткое, если есть, иначе полное; состав — один чип и «+N» (компакт 02.11)', () => {
+  it('карточка простая: вид, название, «срок · оператор», цена; описания, «что входит», места и сложности нет (11.12)', () => {
     storefront();
     const a = card('Тур с датами');
-    expect(a).toHaveTextContent('Коротко о туре');
-    expect(a).not.toHaveTextContent('Полное описание тура');
-    expect(card('Тур по запросу')).toHaveTextContent('Полное описание тура');
-    const included = within(a).getByRole('list', { name: 'Входит в цену' });
-    expect(within(included).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Трансфер', '+3']);
-    expect(within(card('Тур по запросу')).queryByRole('list', { name: 'Входит в цену' })).toBeNull();
+    expect(a).not.toHaveTextContent('Коротко о туре');
+    expect(a).not.toHaveTextContent('Трансфер');
+    expect(within(a).queryByRole('list', { name: 'Входит в цену' })).toBeNull();
+    expect(within(a).queryByRole('list', { name: 'Что в туре' })).toBeNull();
+    expect(card('Тур по запросу')).not.toHaveTextContent('Полное описание тура');
+    expect(within(a).getByTestId('tour-card-meta')).toHaveTextContent(/·\s*Камчатская рыбалка/);
+    expect(within(a).getByTestId('tour-price')).toBeInTheDocument();
   });
 
   it('сердце — кнопка с целью 44px поверх слоя, не нажата у гостя; корзины на карточке нет', () => {
