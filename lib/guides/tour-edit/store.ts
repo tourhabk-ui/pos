@@ -491,6 +491,11 @@ export interface TourDay {
   slots: number | null;
   closed: boolean;
   taken: number;
+  /**
+   * Число мест назвал Ведар, а не владелец тура (метка 1543, пункт 0.8).
+   * Необязательно только для подставных дней тестов: чтение ставит всегда.
+   */
+  vedarSeats?: boolean;
 }
 
 export type TourDays = { outcome: 'ok'; tour: ChatTour; days: TourDay[] } | { outcome: 'not_found' } | { outcome: 'db_error' };
@@ -500,9 +505,10 @@ export async function readTourDays(partnerId: string, tourId: string, from: stri
   const t = await readEditTour(partnerId, tourId);
   if (t.outcome !== 'ok') return t;
   try {
-    const { rows } = await pool.query<{ date: string; slots: number | null; closed: boolean; taken: number }>(
+    const { rows } = await pool.query<{ date: string; slots: number | null; closed: boolean; taken: number; vedar_seats: boolean | null }>(
       `SELECT d.date::text AS date,
               ta.available_slots AS slots,
+              (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats,
               COALESCE(ta.is_cancelled, FALSE) AS closed,
               GREATEST(COALESCE(ta.booked_slots, 0), occ.taken)::int AS taken
          FROM generate_series($2::date, $3::date, INTERVAL '1 day') AS d(date)
@@ -517,7 +523,10 @@ export async function readTourDays(partnerId: string, tourId: string, from: stri
     return {
       outcome: 'ok',
       tour: t.tour,
-      days: rows.map((r) => ({ date: r.date.slice(0, 10), slots: r.slots, closed: r.closed === true, taken: Number(r.taken) })),
+      days: rows.map((r) => ({
+        date: r.date.slice(0, 10), slots: r.slots, closed: r.closed === true, taken: Number(r.taken),
+        vedarSeats: r.vedar_seats === true,
+      })),
     };
   } catch (err) {
     logFail('дни тура', err);

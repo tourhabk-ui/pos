@@ -29,7 +29,7 @@ export default function PrivacyPage() {
         <h1 className="text-3xl font-bold mb-8">Политика конфиденциальности</h1>
 
         <div className="prose prose-invert max-w-none space-y-6 text-[var(--text-secondary)]">
-          <p className="text-sm text-[var(--text-muted)]">Редакция от 20 ноября 2026 г. Вступает в силу с момента публикации.</p>
+          <p className="text-sm text-[var(--text-muted)]">Редакция от 7 декабря 2026 г. Вступает в силу с момента публикации.</p>
 
           <section>
             <h2 className="text-xl font-semibold text-[var(--text-primary)] mt-8 mb-4">1. Общие положения</h2>
@@ -42,8 +42,10 @@ export default function PrivacyPage() {
             <p>
               Уведомление о намерении обрабатывать персональные данные подаётся в Роскомнадзор
               до начала обработки (ч. 1 ст. 22 Федерального закона от 27.07.2006 № 152-ФЗ).
-              Эта страница не подтверждает включение Оператора в реестр: запись проверяется
-              по реестру операторов на pd.rkn.gov.ru.
+              {REQUISITES.shortName} внесено в реестр операторов, осуществляющих обработку
+              персональных данных, регистрационный номер {REQUISITES.pdRegistryNumber}{' '}
+              (приказ Роскомнадзора № {REQUISITES.pdRegistryOrderNumber} от {REQUISITES.pdRegistryOrderDate}).
+              Запись проверяется по реестру операторов на pd.rkn.gov.ru.
             </p>
             <p>
               Политика разработана в соответствии с:
@@ -371,6 +373,11 @@ export default function PrivacyPage() {
               Директор: {REQUISITES.director}<br />
               Email по вопросам ПД: <a href="mailto:info@vedarai.ru" className="text-[var(--ocean)] hover:underline">info@vedarai.ru</a><br />
               Обращения Пользователей: <a href="mailto:info@vedarai.ru" className="text-[var(--ocean)] hover:underline">info@vedarai.ru</a>
+            </p>
+            <p>
+              {REQUISITES.shortName} внесено в реестр операторов, осуществляющих обработку
+              персональных данных, регистрационный номер {REQUISITES.pdRegistryNumber}{' '}
+              (приказ Роскомнадзора № {REQUISITES.pdRegistryOrderNumber} от {REQUISITES.pdRegistryOrderDate}).
             </p>
           </section>
         </div>

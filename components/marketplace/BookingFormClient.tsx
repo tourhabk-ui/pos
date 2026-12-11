@@ -99,6 +99,12 @@ interface BookingFormProps {
    * (корзина, кабинет агента).
    */
   datesAbove?: boolean;
+  /**
+   * Даты, число мест на которых назвал Ведар, а не оператор (метка 1543,
+   * план броней, пункт 0.8): строка сервера (lib/tours/seats-origin) и даты
+   * без чисел. Выбрана такая дата — форма говорит это под строкой даты.
+   */
+  vedarSeats?: { dateNote: string; dates: readonly string[] } | null;
 }
 
 /** Неразрывный пробел перед ₽: «52 000 / ₽» на двух строках — аудит 24.09. */
@@ -140,7 +146,7 @@ interface AskedState { message: string; page: string | null; maxLink: string | n
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false }: BookingFormProps) {
+export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts = null, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false, vedarSeats = null }: BookingFormProps) {
   const router = useRouter();
   // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
   // без предела — потолок одной заявки (lib/tours/group-size, #3487).
@@ -623,6 +629,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           onCalendarState={setDateFieldState}
           calendar={!datesAbove}
         />
+        {vedarSeats && formData.booking_date && vedarSeats.dates.includes(formData.booking_date) && (
+          <p data-vedar-seats-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{vedarSeats.dateNote}</p>
+        )}
         {anyDate && (
           <p data-any-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{ANY_DATE_LINE}.</p>
         )}

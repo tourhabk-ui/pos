@@ -25,6 +25,7 @@ import { containsPattern } from '@/lib/db/like';
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { KURIL_NORTH_NOTE, inKurilNorthBox } from '@/lib/safety/kuril-north';
 import { loadUgmsForecast, ugmsLinesForKuzmich } from '@/lib/weather/ugms-forecast';
 
@@ -232,7 +233,7 @@ export async function officialWarningLines(lat: number, lng?: number): Promise<s
     if (rows.length === 0) return [];
     return [
       'ДЕЙСТВУЮЩИЕ ПРЕДУПРЕЖДЕНИЯ РОСГИДРОМЕТА для этого района (официальный источник важнее прогноза модели — назови их):',
-      ...rows.map((r) => `- ${r.title}${r.description ? `. ${r.description}` : ''}`),
+      ...rows.map((r) => `- ${decodeAlertText(r.title)}${r.description ? `. ${decodeAlertText(r.description)}` : ''}`),
     ];
   } catch (err) {
     logSwallowedFailure('kuzmich', 'предупреждения Росгидромета для прогноза', err);

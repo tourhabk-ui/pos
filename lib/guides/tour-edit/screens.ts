@@ -20,6 +20,7 @@ import type { TourProgramStep } from '@/lib/tours/tour-write';
 import { FIELD_LABEL, LIMITS, type EditField, type EditReject, type EditValue } from './parse';
 import { DRAFT_TTL_HOURS, type ChatTour, type TourDay } from './store';
 import { ownTourStateWords, publishBlockerLabel } from '@/lib/guides/own-tour-words';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 const BUTTON_TEXT_MAX = 40;
 /** Дней на странице дат. */
@@ -418,11 +419,18 @@ export function datesScreen(args: { tour: ChatTour; days: readonly TourDay[]; pa
   lines.push(`<b>${escapeHtml(tour.title)}</b> — даты`, scheduleKindLine(tour));
   const anyDay = tour.scheduleKind === 'any_day';
   const buttons: CabinetButton[] = [];
+  let vedarShown = false;
   for (const d of days) {
     const day = `${ruShort(d.date)} ${weekday(d.date)}`;
     const open = d.slots !== null && !d.closed && d.slots > 0;
     let state: string;
-    if (open) state = `открыта: мест ${d.slots}${d.taken > 0 ? `, записано ${d.taken}` : ''}`;
+    if (open) {
+      // Общее число мест назвал Ведар (метка 1543, пункт 0.8) — те же слова,
+      // что у свободных мест в других сообщениях чата: «всего мест N — …».
+      const vedar = d.vedarSeats === true;
+      if (vedar) vedarShown = true;
+      state = `открыта: ${vedar ? vedarSeatsChatTag(d.slots) : `мест ${d.slots}`}${d.taken > 0 ? `, записано ${d.taken}` : ''}`;
+    }
     else if (d.closed) state = `закрыта${d.taken > 0 ? `, записано ${d.taken}` : ''}`;
     // В любой день сезона день без строки календаря свободен для заявки (lib/tours/request-window).
     else if (anyDay && d.slots === null) state = inSeason(tour, d.date) ? 'свободна для заявки' : 'вне сезона';
@@ -434,10 +442,15 @@ export function datesScreen(args: { tour: ChatTour; days: readonly TourDay[]; pa
       buttons.push({ text: `Открыть ${ruShort(d.date)}`, payload: cabinetPayload.dateOpen(tour.id, d.date) });
     }
   }
+  if (vedarShown) lines.push(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
+  // Под объяснением о числе Ведара фраза читалась бы вторым способом его
+  // поправить, а уже открытую дату она не переписывает (`chatOpenInput`,
+  // `skipExisting = true`) — это сказано прямо (находка проверки 06.12).
+  const phraseKeepsOpen = vedarShown ? ' Уже открытую дату фраза не переписывает.' : '';
   if (tour.maxParticipants !== null && tour.maxParticipants > 0) {
-    lines.push(`«Открыть» — на всю группу, ${tour.maxParticipants} мест. Другое число — фразой «открой 5 августа, 4 места» (в MAX).`);
+    lines.push(`«Открыть» — на всю группу, ${tour.maxParticipants} мест. Другое число — фразой «открой 5 августа, 4 места» (в MAX).${phraseKeepsOpen}`);
   } else {
-    lines.push('Размер группы у тура не записан — открыть дату кнопкой нечем. Фразой «открой 5 августа, 4 места» — в MAX.');
+    lines.push(`Размер группы у тура не записан — открыть дату кнопкой нечем. Фразой «открой 5 августа, 4 места» — в MAX.${phraseKeepsOpen}`);
   }
   lines.push('Закрытие снимает дату с продажи; брони на неё не отменяются.');
   const rows: CabinetButton[][] = [];

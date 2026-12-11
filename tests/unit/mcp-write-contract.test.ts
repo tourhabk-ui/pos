@@ -67,7 +67,9 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 
 import { POST } from '@/app/api/mcp/route';
 import { implausiblePhone, normalizePhone } from '@/lib/mcp/normalize-phone';
-import { isTestKey, issueTestKey, WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
+import Ajv from 'ajv';
+import { isTestKey, issueTestKey, WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
+import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { confirmTokenOf, isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 
@@ -91,6 +93,36 @@ async function call(name: string, args: Record<string, unknown>) {
     };
   };
 }
+
+/**
+ * Схема ответа, которую инструмент публикует в tools/list, — и ответ того же
+ * вызова (#4238): ответ ей соответствует и не несёт полей, которых схема не
+ * называет. Иначе агент, разбирающий structuredContent по схеме, не узнал бы
+ * поле, а сужение схемы спрятало бы его.
+ */
+const ajv = new Ajv({ strict: false });
+function publishedOutputSchema(tool: string): unknown {
+  return PUBLIC_MCP_TOOLS.find((t) => t.name === tool)?.outputSchema;
+}
+function undeclaredKeys(schema: unknown, value: unknown, path = ''): string[] {
+  const s = schema as { properties?: Record<string, unknown>; items?: unknown };
+  if (Array.isArray(value)) return value.flatMap((v, i) => undeclaredKeys(s?.items, v, `${path}[${i}]`));
+  if (value && typeof value === 'object' && s?.properties) {
+    return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => (k in s.properties!
+      ? undeclaredKeys(s.properties![k], v, `${path}.${k}`)
+      : [`${path}.${k}`]));
+  }
+  return [];
+}
+function fitsPublishedSchema(tool: string, structured: unknown): void {
+  const schema = publishedOutputSchema(tool);
+  expect(schema, tool).toBeDefined();
+  expect(ajv.validate(schema as object, structured), `${tool}: ${ajv.errorsText()}`).toBe(true);
+  expect(undeclaredKeys(schema, structured), tool).toEqual([]);
+}
+
+/** Заявки, путь которых идёт через тур: у них в ответе бывают place_status и group. */
+const TOUR_WRITERS = new Set(['create_booking_request', 'create_trip_request']);
 
 const PERSON = { name: 'Иван Петров', phone: '+79001234567', consent: true };
 const DATE = inDays(30);
@@ -140,6 +172,7 @@ describe('test: true — проверки как у заявки, ничего �
       expect(r.structuredContent?.test).toBe(true);
       expect(r.structuredContent?.accepted).toBe(0);
       expect(r.structuredContent?.requests.length).toBeGreaterThan(0);
+      fitsPublishedSchema(tool, r.structuredContent);
       for (const q of r.structuredContent!.requests) {
         expect(q.outcome).toBe('test');
         expect(isTestKey(q.status_key ?? '')).toBe(true);
@@ -215,6 +248,7 @@ describe('вызов агента — черновик и ссылка чело�
       expect(isDraft(text), text).toBe(true);
       expect(r.structuredContent).toMatchObject({ test: false, accepted: 0, requests: [] });
       expect(r.structuredContent?.confirmation).toEqual({ url: `https://vedarai.ru/confirm#${confirmTokenOf(text)}`, expires_in_min: 60 });
+      fitsPublishedSchema(tool, r.structuredContent);
       // Имя и телефон в черновик (он идёт в модель) не попадают.
       expect(text).not.toMatch(/Иван|Петров|9001234567/);
       nothingSent();
@@ -280,7 +314,10 @@ describe('настоящая заявка: ключ, страница и под�
     expect(writers.map((t) => t.name).sort()).toEqual([...WRITE_TOOL_NAMES].sort());
     for (const t of writers) {
       expect((t.inputSchema as { properties: Record<string, { type?: string }> }).properties.test?.type, t.name).toBe('boolean');
-      expect(t.outputSchema, t.name).toBe(WRITE_OUTPUT_SCHEMA);
+      // Наружу — схема без описаний полей (#4238). Статус места тура и группу
+      // сверх мест отдают только заявка на тур и поездка целиком.
+      const source = TOUR_WRITERS.has(t.name) ? WRITE_OUTPUT_SCHEMA : WRITE_NO_TOUR_OUTPUT_SCHEMA;
+      expect(t.outputSchema, t.name).toEqual(compactOutputSchema(source));
     }
   });
 });

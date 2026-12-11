@@ -145,6 +145,8 @@ export interface OperatorDashboardData {
     date: Date;
     bookingsCount: number;
     capacity: number;
+    /** Число мест на дате назвал Ведар, а не оператор (метка 1543, пункт 0.8). */
+    vedarSeats?: boolean;
   }[];
 }
 
