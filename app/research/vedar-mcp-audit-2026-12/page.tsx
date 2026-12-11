@@ -17,6 +17,7 @@ import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { pageContainer } from '@/lib/layout/page-width';
+import { defaultOgImages } from '@/lib/seo/og-image';
 import {
   CITE_APA,
   CITE_BIBTEX,
@@ -33,7 +34,7 @@ import {
   REPORT_TITLE,
   REPORT_URL,
   SCHOLAR_META,
-} from '@/lib/research/vedar-mcp-audit-2026-12';
+} from './data';
 
 const DESCRIPTION =
   'Pilot audit of an LLM answering 80 Kamchatka tourism questions with and without the Vedar MCP server. Draft v0.2.';
@@ -45,6 +46,7 @@ export const metadata: Metadata = {
   alternates: { canonical: REPORT_URL },
   robots: { index: true, follow: true },
   openGraph: {
+    images: defaultOgImages(),
     title: REPORT_TITLE,
     description: DESCRIPTION,
     url: REPORT_URL,

@@ -22,7 +22,7 @@ import {
   REPORT_TITLE,
   REPORT_URL,
   SCHOLAR_META,
-} from '@/lib/research/vedar-mcp-audit-2026-12';
+} from '@/app/research/vedar-mcp-audit-2026-12/data';
 
 const ROOT = process.cwd();
 const PDF = join(ROOT, 'public/research/vedar-mcp-audit-2026-12.pdf');
