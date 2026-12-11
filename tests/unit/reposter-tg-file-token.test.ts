@@ -175,8 +175,11 @@ describe('downloadTelegramFile', () => {
     const r = await downloadTelegramFile(BOT, 'p');
     expect(r.ok).toBe(true);
     expect(r.ok && r.bytes.equals(PIXEL)).toBe(true);
-    expect(fetched).toHaveLength(2);
-    for (const u of fetched) expect(u.startsWith('https://api.telegram.org/')).toBe(true);
+    // Файл берётся по пути, который назвал getFile, а не по file_id.
+    expect(fetched).toEqual([
+      `https://api.telegram.org/bot${BOT}/getFile?file_id=p`,
+      `https://api.telegram.org/file/bot${BOT}/photos/file_7.jpg`,
+    ]);
   });
 
   it('отказ называет причину без адреса и токена', async () => {
