@@ -9,7 +9,12 @@ name: Сторожа workflow на PR
 # Эта работа на любую правку workflow гоняет тесты, которые читают
 # .github/workflows, — без сборки и без базы, за пару минут. Список тестов
 # собирается поиском, а не перечнем: новый сторож workflow попадает сюда сам.
-# Сторож связки: tests/unit/workflow-guards-ci.test.ts.
+# Ищется слово «workflow» в любом регистре, а не путь `.github/workflows`:
+# сторожа строят путь из частей (`join('.github', 'workflows')`) или читают
+# файлы через tests/helpers/workflow-semantics, и узкий поиск их терял
+# (девятая находка ревью на #4305). Лишний тест в списке стоит секунды,
+# пропущенный — непроверенную правку в main.
+# Сторож связки и полноты: tests/unit/workflow-guards-ci.test.ts.
 
 on:
   pull_request:
@@ -44,7 +49,7 @@ jobs:
       - name: Тесты, читающие .github/workflows
         run: |
           set -euo pipefail
-          mapfile -t files < <(grep -rlE '\.github/workflows' tests/unit | sort)
+          mapfile -t files < <(grep -rliE 'workflow' tests/unit | sort)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::Тестов, читающих .github/workflows, не нашлось — проверять нечем"
             exit 1

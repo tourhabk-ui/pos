@@ -28,6 +28,13 @@ interface Wf {
 const WF = load(readFileSync(join(process.cwd(), '.github/workflows/workflow-guards.yml'), 'utf8')) as Wf;
 const runStep = Object.values(WF.jobs).flatMap((j) => j.steps).find((s) => s.name === 'Тесты, читающие .github/workflows');
 
+/** Тот же поиск, что в шаге: шаблон берётся из самого шага и исполняется grep. */
+function collected(): string[] {
+  const m = (runStep?.run ?? '').match(/grep (-[a-zA-Z]+) '([^']+)' tests\/unit/);
+  if (!m) throw new Error('шаг не собирает тесты поиском grep по tests/unit');
+  return execFileSync('grep', [m[1], m[2], 'tests/unit'], { encoding: 'utf8' }).split('\n').filter(Boolean).sort();
+}
+
 describe('сторожа workflow на PR с одними workflow', () => {
   it('запускается на любую правку .github/workflows в PR в main, только с чтением', () => {
     expect(WF.on.pull_request?.branches).toEqual(['main']);
@@ -44,16 +51,40 @@ describe('сторожа workflow на PR с одними workflow', () => {
 
   it('сборщик списка находит настоящих сторожей workflow — тот же поиск, что в шаге', () => {
     const cmd = runStep?.run ?? '';
-    const grep = cmd.match(/grep -rlE '([^']+)' tests\/unit/);
-    expect(grep, 'шаг не собирает тесты поиском по tests/unit').not.toBeNull();
-    const found = execFileSync('grep', ['-rlE', grep![1], 'tests/unit'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+    const found = collected();
     for (const guard of [
       'tests/unit/agent-problem-report.test.ts',
       'tests/unit/agent-run-cost-guard.test.ts',
       'tests/unit/workflow-permissions.test.ts',
       'tests/unit/privileged-workflow-source.test.ts',
+      // Девятая находка ревью: путь из частей и чтение через помощник.
+      'tests/unit/workflow-yaml-valid.test.ts',
+      'tests/unit/secret-in-url.test.ts',
+      'tests/unit/workflow-scripts-checked.test.ts',
+      'tests/unit/cron-single-schedule.test.ts',
     ]) expect(found, guard).toContain(guard);
-    expect(cmd).toMatch(/npx vitest run "\$\{files\[@\]\}"/);
+    expect(runStep?.run ?? '').toMatch(/npx vitest run "\$\{files\[@\]\}"/);
+  });
+
+  it('полнота: каждый тест, который читает файлы .yml, — в собранном списке', () => {
+    // Независимый признак, а не тот же поиск: в тексте есть литерал «….yml» или
+    // «….yaml» и чтение файла. Под него попадают все способы записать путь к
+    // workflow. Тесты, где .yml упомянут лишь в комментарии, — в списке ниже с
+    // причиной; запись самоустаревает: стал читать workflow или выпал из
+    // признака — тест требует её убрать.
+    const NOT_WORKFLOW_READERS: Record<string, string> = {
+      'tests/unit/place-description-drafts-review-route.test.ts': 'probe-url.yml только в комментарии',
+      'tests/unit/tour-writers-census.test.ts': '«.yml» только в комментарии о видах файлов',
+    };
+    const readers = execFileSync('grep', ['-rlE', '\\.ya?ml[\'"`]', 'tests/unit'], { encoding: 'utf8' })
+      .split('\n').filter(Boolean)
+      .filter((f) => /readFileSync|readdirSync|loadWorkflow|\bload\(/.test(readFileSync(f, 'utf8')))
+      .sort();
+    const found = new Set(collected());
+    const missing = readers.filter((f) => !found.has(f) && !(f in NOT_WORKFLOW_READERS));
+    expect(missing, 'тест читает .yml, а сторожа workflow его не запустят').toEqual([]);
+    const stale = Object.keys(NOT_WORKFLOW_READERS).filter((f) => !readers.includes(f) || found.has(f));
+    expect(stale, 'запись исключения устарела — убрать').toEqual([]);
   });
 
   it('шаг исполняется: находит сторожа и зовёт vitest с ним; пустой список — отказ (§4.0)', () => {
