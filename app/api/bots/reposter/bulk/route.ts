@@ -29,6 +29,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max-channel';
+import { captionOnlyOutcome } from '@/lib/notifications/caption-only-outcome';
 import { downloadTelegramFile } from '@/lib/notifications/tg-file';
 import { stripAiImageLabel } from '@/lib/notifications/ai-image-label';
 
@@ -159,11 +160,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         // Без подписи в MAX не уходит ничего: это ошибка, а не пропуск.
         stats.photosNotSent++;
         const textOnly = stripAiImageLabel(caption);
+        maxResult = textOnly ? await maxPostToChannel(textOnly, max_chat_id) : { ok: false, error: photoFailure };
         console.error(
           `[reposter/bulk] пост ${msgId}: ${photoFailure}. `
-          + (textOnly ? 'В MAX уходит одна подпись.' : 'Подписи нет — в MAX ничего не ушло.'),
+          + (textOnly ? captionOnlyOutcome(maxResult) : 'Подписи нет — в MAX ничего не ушло.'),
         );
-        maxResult = textOnly ? await maxPostToChannel(textOnly, max_chat_id) : { ok: false, error: photoFailure };
       }
     } else if ((forwarded.video || forwarded.document) && forwarded.caption) {
       maxResult = await maxPostToChannel(forwarded.caption, max_chat_id);

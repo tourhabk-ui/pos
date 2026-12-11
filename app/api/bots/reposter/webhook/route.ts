@@ -21,6 +21,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max-channel';
+import { captionOnlyOutcome } from '@/lib/notifications/caption-only-outcome';
 import { downloadTelegramFile } from '@/lib/notifications/tg-file';
 import { ownChannelPostRecorded } from '@/lib/notifications/own-channel-posts';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
@@ -219,8 +220,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // ИИ»: картинки в посте MAX не будет.
     const textOnly = post.caption ? tgTextToMaxHtml(stripAiImageLabel(post.caption)) : '';
     if (textOnly) {
-      console.error(`[reposter] ${photoFailure}. В MAX уходит одна подпись.`);
       const result = await maxPostToChannel(textOnly, maxTarget);
+      console.error(`[reposter] ${photoFailure}. ${captionOnlyOutcome(result)}`);
       return NextResponse.json({ ok: result.ok, error: result.error });
     }
 
