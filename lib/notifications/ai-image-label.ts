@@ -12,12 +12,12 @@
  * не получил файл и шлёт в MAX одну подпись — пометки нет: слова о картинке
  * без картинки были бы неправдой в другую сторону.
  *
- * Пометка — строка в конце подписи. Предел подписи Telegram (1024) режет
- * хвост, поэтому ужимается тело, а не пометка (`fitBodyWithTail`), так же как
+ * Пометка — строка в конце подписи. Предел подписи Telegram (1024 видимых
+ * знака) режет хвост, поэтому ужимается тело, а не пометка (`fitBodyWithTail`), так же как
  * подвал AI-канала (`withAiChannelFooter`).
  */
 import type { CoverImage } from '@/lib/notifications/cover-image';
-import { cutPointBefore, repairTelegramHtml } from '@/lib/notifications/telegram-html';
+import { cutPointBefore, repairTelegramHtml, telegramVisibleLength } from '@/lib/notifications/telegram-html';
 
 export const AI_IMAGE_LABEL = 'Иллюстрация создана ИИ';
 export const AI_IMAGE_LABEL_HTML = `<i>${AI_IMAGE_LABEL}</i>`;
@@ -82,6 +82,14 @@ export function ownAlbumFrames(urls: readonly string[]): { frames: string[]; dro
 
 const NO_LIMIT = Number.MAX_SAFE_INTEGER;
 
+/**
+ * Мера подписи — видимый текст, как у Bot API (`telegramVisibleLength`): тег —
+ * ноль знаков, `&amp;` — один. Сырой длиной HTML подпись с двумя ссылками
+ * считалась бы на сотню знаков длиннее, чем её насчитает Telegram, и тело
+ * резалось бы без нужды.
+ */
+const chars = telegramVisibleLength;
+
 type Fit = (text: string, limit: number) => string;
 
 /**
@@ -94,27 +102,24 @@ function cutBefore(text: string, end: number): string {
 }
 
 /**
- * Самый длинный срез тела, который после починки укладывается в `room`.
+ * Самый длинный срез тела, который после починки укладывается в `room`
+ * видимых знаков.
  *
- * `repairTelegramHtml` режет с запасом под закрывающие теги (48 знаков): срез
- * никогда не ближе 48 знаков к пределу. С пометкой это стоило дорого — тело в
- * 994 знака, которое раньше уходило целиком, теряло конец со ссылкой, хотя не
- * влезали два знака (ревью 10.12). Здесь тело режется само (`cutBefore`), а
- * починка только экранирует и закрывает теги; срез берётся, только если итог
- * влез и он длиннее среза починкой — тот остаётся нижней границей.
+ * Срез починкой (`fit` с `room`) — нижняя граница. Тело режется ещё и само
+ * (`cutBefore`), а починка только экранирует и закрывает теги; такой срез
+ * берётся, только если итог влез и он длиннее (ревью 10.12: тело в 994 знака
+ * теряло конец со ссылкой, хотя не влезали два знака). Чужая `fit` может
+ * мерить сырой длиной и дописать закрывающие сверх места — тогда её срез не
+ * нижняя граница (ревью 11.12).
  */
 function longestFit(text: string, room: number, fit: Fit): string {
   const floor = fit(text, room);
-  // Текст в `room` починка не режет и закрывающие теги дописывает сверх него:
-  // 991 знак с `<b>` — 995 при месте 993. Такой срез не нижняя граница: он
-  // отбрасывал все честные кандидаты, и подпись ужималась ещё на 64 знака —
-  // уходило около 72 видимых знаков вместо одного слова (ревью 11.12).
-  let best = floor.length <= room ? floor : '';
+  let best = chars(floor) <= room ? floor : '';
   // Самый дальний срез сырого текста, который после починки влезает в `room`, —
-  // делением пополам. Позиция в сыром тексте и длина починенного — разные
-  // единицы (`&` вырастает в `&amp;`, теги закрываются), поэтому перелёт
+  // делением пополам. Позиция в сыром тексте и видимая длина починенного —
+  // разные единицы (теги — ноль знаков, `&amp;` — один), поэтому перелёт
   // починенного из позиции не вычитается: с частыми `&` такой шаг уводил срез
-  // на сотни знаков ниже места, а прежде это прятал срез починкой (ревью 11.12).
+  // на сотни знаков ниже места (ревью 11.12).
   // Длина починенного растёт со срезом почти всюду; где не растёт, поиск
   // найдёт срез чуть короче, но годный: берётся только влезающий.
   let lo = 0;
@@ -122,8 +127,8 @@ function longestFit(text: string, room: number, fit: Fit): string {
   for (let i = 0; i < 32 && lo < hi; i++) {
     const mid = Math.ceil((lo + hi) / 2);
     const candidate = fit(`${cutBefore(text, mid)}…`, NO_LIMIT);
-    if (candidate.length <= room) {
-      if (candidate.length > best.length) best = candidate;
+    if (chars(candidate) <= room) {
+      if (chars(candidate) > chars(best)) best = candidate;
       lo = mid;
     } else {
       hi = mid - 1;
@@ -147,8 +152,8 @@ function wholeWithTail(body: string, tail: string, fit: Fit): string {
  * Тело и хвост под потолок `limit` так, чтобы хвост пережил отправку.
  *
  * Отправка сама чинит разметку (`repairTelegramHtml`): экранирует `&` и `<`
- * и закрывает незакрытые теги — тело от этого растёт. Поэтому длина
- * мерится после той же починки (`wholeWithTail`), а тело берётся уже
+ * и закрывает незакрытые теги. Поэтому длина мерится после той же починки
+ * (`wholeWithTail`) и видимым текстом, как её мерит Bot API, а тело берётся уже
  * починенным: незакрытый `<b>` закрывается до хвоста, и хвост не становится
  * жирным. Помещается целиком — тело не режется вовсе; это та же мера, по
  * которой `aiImageLabelOverflow` говорит «0». Не помещается — ужимается
@@ -162,13 +167,13 @@ export function fitBodyWithTail(
   fit: Fit = repairTelegramHtml,
 ): string {
   const whole = wholeWithTail(body, tail, fit);
-  if (whole.length <= limit) return whole;
+  if (chars(whole) <= limit) return whole;
   const trimmed = body.trimEnd();
-  let room = limit - SEP.length - tail.length;
+  let room = limit - SEP.length - chars(tail);
   let full = `${fit(trimmed, Math.max(room, 0))}${SEP}${tail}`;
   for (let i = 0; i < 8 && room > 0; i++) {
     full = `${longestFit(trimmed, room, fit)}${SEP}${tail}`;
-    if (fit(full, NO_LIMIT).length <= limit) return full;
+    if (chars(fit(full, NO_LIMIT)) <= limit) return full;
     // Закрывающие теги после обрезки не уложились — тело короче.
     room -= 64;
   }
@@ -176,13 +181,13 @@ export function fitBodyWithTail(
 }
 
 /**
- * Сколько знаков подписи не помещается в `limit` вместе с пометкой; 0 —
- * помещается целиком, тело не режется (`fitBodyWithTail` меряет так же).
+ * Сколько видимых знаков подписи не помещается в `limit` вместе с пометкой;
+ * 0 — помещается целиком, тело не режется (`fitBodyWithTail` меряет так же).
  * Ручной пост владельца по этому числу отказывает словами, а не обрезает его
  * текст молча (ревью 10.12).
  */
 export function aiImageLabelOverflow(caption: string, limit: number): number {
-  return Math.max(0, wholeWithTail(caption, AI_IMAGE_LABEL_HTML, repairTelegramHtml).length - limit);
+  return Math.max(0, chars(wholeWithTail(caption, AI_IMAGE_LABEL_HTML, repairTelegramHtml)) - limit);
 }
 
 /** Подпись Telegram с пометкой в конце; тело ужимается под `limit`. */

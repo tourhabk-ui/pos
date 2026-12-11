@@ -25,7 +25,8 @@ import { query } from '@/lib/database';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tgPostMediaGroup } from '@/lib/notifications/telegram-channel';
-import { ownAlbumFrames } from '@/lib/notifications/ai-image-label';
+import { fitBodyWithTail, ownAlbumFrames } from '@/lib/notifications/ai-image-label';
+import { TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { activityLabel, difficultyLabel, priceUnitLabel } from '@/lib/tours/labels';
 // Правило абсолютизации вынесено в photo-urls (одно на этот модуль и на
 // kuzmich_tour-постер) — реэкспорт сохраняет прежний публичный контракт.
@@ -55,8 +56,11 @@ export interface TourPostRow {
   operator_name: string | null;
 }
 
-/** Telegram обрезает подпись альбома после 1024 символов. */
-export const CAPTION_LIMIT = 1024;
+/**
+ * Предел подписи альбома Telegram: 1024 знака видимого текста — Bot API
+ * считает текст после разбора разметки, теги и адреса ссылок в счёт не идут.
+ */
+export const CAPTION_LIMIT = TELEGRAM_CAPTION_LIMIT;
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -71,11 +75,8 @@ function durationLine(row: TourPostRow): string | null {
   return days === 1 ? '1 день' : null;
 }
 
-/**
- * Текст поста. Строится строго из переданных полей: если поля нет — строки нет.
- * Ни одного слова «от себя» — см. заголовок файла.
- */
-export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
+/** Тело поста и ссылка на тур — порознь: подпись ужимает тело, ссылку не трогает. */
+function tourPostBlocks(row: TourPostRow, baseUrl: string): { body: string; link: string } {
   // Стандарт постов канала (lib/notifications/channel-style, 27.09): заголовок
   // сам ведёт на тур, «что и где» — курсивом, факты и цена — плашкой. Прежняя
   // строка КАПСОМ над заголовком ушла в подзаголовок.
@@ -97,7 +98,7 @@ export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
     ? `<b>${price.toLocaleString('ru-RU')} ₽</b>${unit ? ` ${escapeHtml(unit)}` : ''}`
     : null;
 
-  return channelPost([
+  const body = channelPost([
     [channelHeadline(row.title, url), channelKicker([kind, row.location])],
     row.short_description ? escapeHtml(row.short_description) : null,
     channelFacts([
@@ -105,8 +106,34 @@ export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
       priceLine,
       row.operator_name ? `Оператор: ${escapeHtml(row.operator_name)}` : null,
     ]),
-    channelLink('Подробности и заявка оператору', url),
-  ]).slice(0, CAPTION_LIMIT);
+  ]);
+  return { body, link: channelLink('Подробности и заявка оператору', url) };
+}
+
+/**
+ * Текст поста. Строится строго из переданных полей: если поля нет — строки нет.
+ * Ни одного слова «от себя» — см. заголовок файла.
+ *
+ * Подпись меряется видимым текстом, как её мерит Bot API: влезает — уходит
+ * целиком, не влезает — ужимается тело, а ссылка на тур остаётся целой.
+ * Прежний срез сырой длины (`.slice(0, 1024)`) резал её первой и мог лечь
+ * посреди тега.
+ */
+export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
+  const { body, link } = tourPostBlocks(row, baseUrl);
+  return fitBodyWithTail(body, link, CAPTION_LIMIT);
+}
+
+/**
+ * Ключ проверки повторов — сырой текст поста в первых 1024 знаках, как его
+ * собирали до 11.12. Подпись теперь проходит починку разметки, а она убирает
+ * переводы строк по краям и пустые строки подряд: отпечаток подписи сменился
+ * бы и у поста, который не изменился, и журнал за 30 дней не узнал бы тур,
+ * опубликованный до правки (вторая проверка 11.12).
+ */
+export function tourPostDedupText(row: TourPostRow, baseUrl: string): string {
+  const { body, link } = tourPostBlocks(row, baseUrl);
+  return channelPost([body, link]).slice(0, CAPTION_LIMIT);
 }
 
 export function tourPostHash(text: string): string {
@@ -186,7 +213,7 @@ export async function postTourToChannel(tourId: string): Promise<TourPostResult>
   }
 
   const text = buildTourPostText(row, baseUrl);
-  const hash = tourPostHash(text);
+  const hash = tourPostHash(tourPostDedupText(row, baseUrl));
 
   try {
     const dup = await query(

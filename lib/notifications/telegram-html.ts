@@ -92,10 +92,13 @@ function escapeText(chunk: string): string {
  * остальное `<` в тексте.
  */
 function strayAngle(text: string): boolean {
-  const spans = tokens(text);
+  // Начала тегов — множеством: разбивка спрашивает о тексте любой сырой длины
+  // (целое меряется видимым текстом), и перебор тегов на каждый `<` стоил
+  // минут на сотнях тысяч пустых тегов (проверка 11.12).
+  const starts = new Set(tokens(text).map((t) => t.start));
   let i = text.indexOf('<');
   while (i !== -1) {
-    if (!spans.some((t) => t.start === i)) return true;
+    if (!starts.has(i)) return true;
     i = text.indexOf('<', i + 1);
   }
   return false;
@@ -170,29 +173,120 @@ export function telegramHtmlIssue(text: string): string | null {
 /**
  * Срезать под потолок Bot API и сбалансировать теги.
  *
- * Срез — по последнему пробелу ВНЕ тега перед потолком, с запасом под
- * закрывающие теги (`cutPointBefore`). Оставшиеся открытые теги закрываются
+ * Срез — по последнему пробелу ВНЕ тега перед потолком (`cutPointBefore`):
+ * не внутри тега и не внутри `&…;`. Оставшиеся открытые теги закрываются
  * в обратном порядке, закрывающие без пары выбрасываются. Незнакомые теги НЕ
  * трогаются: их называет `telegramHtmlIssue`, и решение о них принимает
  * вызывающий.
  *
- * Режется только текст, который длиннее потолка и до починки, и после неё.
- * Потолок Bot API считается по тексту после разбора разметки, без тегов:
- * закрывающие теги, которые допишет починка, видимого текста не удлиняют, и
- * текст в потолке ради них не режется. Лишние закрывающие теги починка
- * выбрасывает — текст, который после этого влез, тоже не режется (11.12).
+ * Потолок меряется так же, как его меряет Bot API, — видимым текстом после
+ * разбора разметки (`telegramVisibleLength`): тег — ноль знаков, `&amp;` —
+ * один. Режется только текст, видимая часть которого длиннее потолка;
+ * закрывающие теги, которые допишет починка, его не удлиняют, и место под
+ * срезом оставлено только для «…». До 11.12 потолок мерился сырой длиной
+ * HTML с запасом в 48 знаков: подпись с двумя ссылками или с десятком `&`
+ * Telegram принял бы целиком, а починка её обрезала — у альбома молча.
+ *
+ * Число сущностей починка не меряет: подпись на части не делится, и подпись
+ * сверх `TELEGRAM_MAX_ENTITIES` отклоняет тот, кто её пишет (ручной пост —
+ * `entityRefusal`); у подписей из шаблонов сущностей единицы.
  */
 export function repairTelegramHtml(text: string, limit: number = TELEGRAM_TEXT_LIMIT): string {
-  // Экранирование ПЕРЕД срезом, а не после: `<` вырастает в четыре знака, и
-  // после среза итог перестал бы влезать в потолок.
+  // Экранирование ПЕРЕД срезом, а не после: срез должен лечь по разметке,
+  // которую увидит Bot API.
   const src = escapeStrayMarkup(stripCodeFence(text));
   const whole = balanceTags(src, false);
-  if (src.length <= limit || whole.length <= limit) return whole;
-  // Запас под хвост закрывающих тегов: `</blockquote>` — 13 знаков, глубина
-  // вложенности в живых постах не больше трёх.
-  const reserve = 48;
-  const cut = cutPointBefore(src, Math.max(0, limit - reserve));
+  if (telegramVisibleLength(whole) <= limit) return whole;
+  const cut = cutPointBefore(src, visibleEnd(src, Math.max(0, limit - 1)));
   return balanceTags(src.slice(0, cut), cut < src.length);
+}
+
+/**
+ * Сущности, которые Bot API разбирает по имени; прочие `&…;` доходят текстом.
+ * `Map`, а не объект: имя берётся из текста, и `&valueOf;` в объекте нашёл бы
+ * унаследованную функцию — мера стала бы строкой, а срез отдал бы текст длиннее
+ * предела (ревью безопасности 11.12).
+ */
+const NAMED_ENTITY_CHARS: ReadonlyMap<string, number> = new Map([['lt', 1], ['gt', 1], ['amp', 1], ['quot', 1]]);
+
+const ENTITY_AT = new RegExp(ENTITY.source, 'y');
+
+/**
+ * Сущность Bot API, которая начинается ровно с `at`: где кончается и сколько
+ * видимых знаков из неё выйдет. null — это не сущность Bot API, и `&`
+ * читается текстом. Bot API (разбор HTML в tdlib) не разбирает незнакомое
+ * имя (`&nbsp;`), шестнадцатеричное число с заглавной `X` (`&#X2014;`), ноль,
+ * суррогат и код от 0x10FFFF (`&#x10FFFF;`) — такие считаются как текст.
+ * Ошибка в эту сторону недосчитала бы подпись (проверка 11.12), поэтому
+ * сомнительное считается текстом: так мера не меньше счёта Telegram.
+ */
+function entityAt(text: string, at: number): { end: number; chars: number } | null {
+  ENTITY_AT.lastIndex = at;
+  const m = ENTITY_AT.exec(text);
+  if (!m) return null;
+  const body = m[0].slice(1, -1);
+  const end = at + m[0].length;
+  if (body[0] !== '#') {
+    const chars = NAMED_ENTITY_CHARS.get(body);
+    return chars === undefined ? null : { end, chars };
+  }
+  if (body[1] === 'X') return null;
+  const code = body[1] === 'x' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+  if (!(code > 0 && code < 0x10ffff) || (code >= 0xd800 && code <= 0xdfff)) return null;
+  return { end, chars: String.fromCodePoint(code).length };
+}
+
+/**
+ * Проход по тексту слева направо, пока видимых знаков не больше `budget`.
+ * `index` — где проход остановился (всегда на границе тега, сущности и
+ * единицы текста), `chars` — сколько видимых знаков до неё.
+ */
+function scanVisible(text: string, budget: number): { index: number; chars: number } {
+  let chars = 0;
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charCodeAt(i);
+    let width = 1;
+    let next = i + 1;
+    if (c === 60) {
+      const tag = tagAt(text, i);
+      if (tag) { width = 0; next = tag.end; }
+    } else if (c === 38) {
+      const entity = entityAt(text, i);
+      if (entity) { width = entity.chars; next = entity.end; }
+    }
+    // Место кончилось — тег за ним не берётся: срез ляжет перед ним.
+    if (chars + width > budget || (width === 0 && chars >= budget)) break;
+    chars += width;
+    i = next;
+  }
+  return { index: i, chars };
+}
+
+/**
+ * Знаков в тексте так, как их насчитает Bot API: «characters after entities
+ * parsing» — этой мерой он держит предел сообщения (4096) и подписи (1024).
+ * Тег — ноль знаков. Сущность `&lt;` `&gt;` `&amp;` `&quot;` и числовая
+ * (`&#8212;`, `&#x1F30B;`) — знак, в который она разберётся. Прочее `&…;`
+ * Bot API не разбирает, и оно считается как есть (`entityAt`). Знак текста — единица
+ * UTF-16 (`String.length`): знак вне BMP — две, так что мера не меньше счёта
+ * Telegram, считает ли он единицы UTF-16 или знаки Unicode.
+ */
+export function telegramVisibleLength(html: string): number {
+  return scanVisible(html, Number.POSITIVE_INFINITY).chars;
+}
+
+/** Самая дальняя позиция в тексте, до которой видимых знаков не больше `budget`. */
+export function visibleEnd(html: string, budget: number): number {
+  return scanVisible(html, budget).index;
+}
+
+/**
+ * Сколько видимых знаков текста не поместится в `limit` после починки,
+ * которую сделает отправка; 0 — уйдёт целиком.
+ */
+export function telegramOverflow(text: string, limit: number): number {
+  return Math.max(0, telegramVisibleLength(repairTelegramHtml(text, Number.POSITIVE_INFINITY)) - limit);
 }
 
 /**
@@ -322,14 +416,92 @@ export interface TelegramSplit {
 
 export const TELEGRAM_MAX_PARTS = 5;
 
+/**
+ * Сколько сущностей оформления Telegram применяет в одном сообщении; дальше
+ * он их молча не применяет, и ссылка доходит словом без адреса. Bot API этого
+ * не документирует: число — из python-telegram-bot
+ * (`MessageLimit.MESSAGE_ENTITIES`), живой проверки нет (вторая проверка 11.12).
+ */
+export const TELEGRAM_MAX_ENTITIES = 100;
+
+/**
+ * Сколько сущностей оформления Telegram сделает из разметки — так, как их
+ * делает разбор HTML у Bot API, но не меньше. Сущность — тег из набора
+ * Telegram, внутри которого есть видимый текст: пустой тег (`<b></b>`)
+ * сущности не даёт. `<code>` в самом начале `<pre>` — язык этого `<pre>`
+ * (`<pre><code class="language-…">`), а не вторая сущность. Незнакомый тег
+ * не считается: такое сообщение Bot API не примет вовсе (`telegramHtmlIssue`).
+ * Оформление внутри `<pre>` и `<code>` считается, хотя Telegram его обычно
+ * снимает: `<blockquote>` внутри снимает уже сам `<pre>`, а оформление
+ * остаётся (шестая проверка 11.12), и мера не угадывает, что останется, —
+ * лишняя сущность в счёте безопаснее недостающей. Жирный или курсив, внутри
+ * которого ссылка, Telegram может разбить на несколько сущностей; мера
+ * считает тег один раз, как и до 11.12.
+ * Незакрытый тег считается так, как его закроет починка (`balanceTags`), —
+ * до конца текста или до закрытия внешнего; лишний закрывающий не считается
+ * (пятая проверка 11.12: прежний счёт всех открывающих тегов отклонял подпись,
+ * которую Telegram оформил бы целиком). Пробелы в самом конце текста починка
+ * срезает до того, как закрыть теги, — они видимым текстом не считаются.
+ * Текст до починки точнее мерить после `repairTelegramHtml`: так считает отказ
+ * ручного поста. Адрес, #тег или @имя без тега Telegram может выделить и сам —
+ * их мера не считает.
+ */
+export function telegramEntityCount(text: string): number {
+  // language — `<code>` в самом начале `<pre>`: язык этого `<pre>`, не сущность.
+  const open: Array<{ name: string; at: number; language: boolean }> = [];
+  let n = 0;
+  let visible = 0;
+  let pos = 0;
+  // Сколько открыто каждого имени: «закрывать нечего» — без прохода по
+  // стеку, иначе сотни лишних закрывающих при глубокой вложенности стоили бы
+  // квадрата.
+  const openOf = new Map<string, number>();
+  const close = (): void => {
+    const e = open.pop();
+    if (!e) return;
+    openOf.set(e.name, (openOf.get(e.name) ?? 1) - 1);
+    if (visible > e.at && !e.language) n++;
+  };
+  for (const t of tokens(text)) {
+    visible += telegramVisibleLength(text.slice(pos, t.start));
+    pos = t.end;
+    if (!TELEGRAM_TAGS.has(t.name)) continue;
+    if (!t.closing) {
+      const top = open[open.length - 1];
+      const language = t.name === 'code' && top?.name === 'pre' && top.at === visible;
+      open.push({ name: t.name, at: visible, language });
+      openOf.set(t.name, (openOf.get(t.name) ?? 0) + 1);
+      continue;
+    }
+    if (!openOf.get(t.name)) continue;
+    let idx = open.length - 1;
+    while (idx >= 0 && open[idx].name !== t.name) idx--;
+    while (idx !== -1 && open.length > idx) close();
+  }
+  visible += telegramVisibleLength(text.slice(pos).trimEnd());
+  while (open.length > 0) close();
+  return n;
+}
+
 export function splitTelegramHtmlReport(
   text: string,
   limit: number = TELEGRAM_TEXT_LIMIT,
   maxParts: number = TELEGRAM_MAX_PARTS,
+  wholeLength: (html: string) => number = telegramVisibleLength,
 ): TelegramSplit {
   const src = escapeStrayMarkup(stripCodeFence(text)).replace(/\s+$/, '');
   if (src.length === 0) return { parts: [], droppedChars: 0 };
-  if (src.length <= limit && telegramHtmlIssue(src) === null) {
+  // Целиком влезает — одна часть. В пределе сырой длиной — как и раньше.
+  // Длиннее — по мере адресата (Bot API считает видимый текст,
+  // `telegramVisibleLength`; MAX передаёт свою), если в тексте есть что
+  // читать и сущностей не больше, чем Telegram применяет. Иначе — части,
+  // меряемые сырой длиной, как до 11.12: текст из одних тегов частью не уходит
+  // (Bot API не примет сообщение без текста), а сотня ссылок не уходит одним
+  // сообщением, где хвост из них дошёл бы словами без адресов (вторая
+  // проверка 11.12).
+  const fits = src.length <= limit
+    || (wholeLength(src) <= limit && hasVisibleText(src) && telegramEntityCount(src) <= TELEGRAM_MAX_ENTITIES);
+  if (fits && telegramHtmlIssue(src) === null) {
     return { parts: [src], droppedChars: 0 };
   }
 

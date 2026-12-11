@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ruThousands, trimUnfinishedTail, polishDigest } from '@/lib/text/digest-polish';
 import { AI_CHANNEL_REFERRALS, aiChannelFooter, withAiChannelFooter } from '@/lib/notifications/ai-channel-footer';
-import { repairTelegramHtml, telegramHtmlIssue, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from '@/lib/notifications/telegram-html';
+import { repairTelegramHtml, telegramHtmlIssue, telegramVisibleLength, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from '@/lib/notifications/telegram-html';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 const NB = '\u00A0';
@@ -116,7 +116,9 @@ describe('подвал с реферальными ссылками', () => {
   it('длинная подпись к фото: ужимается тело, подвал цел и влезает в 1024', () => {
     const body = `<b>Заголовок</b>\n${'Длинный абзац про модель. '.repeat(80)}`;
     const out = withAiChannelFooter(body, TELEGRAM_CAPTION_LIMIT, repairTelegramHtml);
-    expect(out.length).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    // Предел Bot API — видимый текст: ссылки подвала в счёт идут только текстом.
+    expect(telegramVisibleLength(out)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    expect(telegramVisibleLength(out)).toBeGreaterThan(TELEGRAM_CAPTION_LIMIT - 40);
     expect(out.endsWith(aiChannelFooter())).toBe(true);
     expect(telegramHtmlIssue(out)).toBeNull();
     // Общий срез отправителя подпись больше не тронет — и подвал не потеряется.
