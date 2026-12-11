@@ -7,7 +7,30 @@ import http from 'node:http';
 
 const UPSTREAM = 'https://api.x.ai';
 const PORT = Number(process.env.SHAPE_PROXY_PORT || 8787);
+const FIX = process.env.SHAPE_PROXY_FIX || 'none'; // none | string | merge | user
 let n = 0;
+
+// Проверка гипотезы: api.x.ai отвергает сообщение с role=system из массива
+// messages, которое шлёт Claude Code. Три способа чинить — какой принят.
+function applyFix(raw) {
+  if (FIX === 'none') return raw;
+  let j;
+  try { j = JSON.parse(raw); } catch { return raw; }
+  if (!Array.isArray(j.messages)) return raw;
+  const textOf = (c) => (typeof c === 'string' ? c : (c || []).map((b) => b.text || '').join('\n'));
+  const sys = j.messages.filter((m) => m.role === 'system');
+  if (sys.length === 0) return raw;
+  if (FIX === 'string') {
+    for (const m of sys) m.content = textOf(m.content);
+  } else if (FIX === 'merge') {
+    const extra = sys.map((m) => ({ type: 'text', text: textOf(m.content) }));
+    j.system = [...(Array.isArray(j.system) ? j.system : j.system ? [{ type: 'text', text: j.system }] : []), ...extra];
+    j.messages = j.messages.filter((m) => m.role !== 'system');
+  } else if (FIX === 'user') {
+    for (const m of sys) m.role = 'user';
+  }
+  return JSON.stringify(j);
+}
 
 function shape(body) {
   let j;
@@ -36,8 +59,8 @@ http.createServer((req, res) => {
   req.on('data', (c) => chunks.push(c));
   req.on('end', async () => {
     const id = ++n;
-    const body = Buffer.concat(chunks);
-    console.log(`#${id} ${req.method} ${req.url} shape=${JSON.stringify(shape(body.toString('utf8')))}`);
+    const body = Buffer.from(applyFix(Buffer.concat(chunks).toString('utf8')), 'utf8');
+    console.log(`#${id} [fix=${FIX}] ${req.method} ${req.url} shape=${JSON.stringify(shape(body.toString('utf8')))}`);
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (!['host', 'content-length', 'connection', 'accept-encoding'].includes(k)) headers[k] = v;
