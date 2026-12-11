@@ -16,6 +16,7 @@ import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
 import { REPLY_CHANNELS, SEAT_REQUEST_FAILURE } from '@/lib/seat-requests/core';
 import { createSeatRequest, statusUrl, touristBotLinks } from '@/lib/seat-requests/service';
+import { visitorFromHeaders } from '@/lib/funnel/record';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,6 +70,8 @@ export async function POST(req: NextRequest) {
     referralCode: d.referral_code ?? null,
     source: d.source,
     isSelf: isSelfVisit(req.headers.get('cookie')),
+    // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
+    visitor: visitorFromHeaders(req.headers, ip),
   });
 
   if (!result.ok) {

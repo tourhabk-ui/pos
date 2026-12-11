@@ -9,9 +9,11 @@ import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { leadProcessor } from '@/lib/services/operators/lead-processor.service';
 import { createLeadDetailed } from '@/lib/leads/create';
+import { adminCardSentFor } from '@/lib/leads/admin-card';
 import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp/request-status';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { attachMcpAttribution, MCP_ATTRIBUTION } from '@/lib/mcp/handoff';
+import { visitSourceWords, withCleanVisitSource } from '@/lib/leads/visit-source';
 import { buildConsentRecord, LEAD_FORM_CONSENT_PURPOSES } from '@/lib/legal/pd-consent';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -23,6 +25,8 @@ import { LeadIsVehicleOrderError } from '@/lib/leads/vehicle-order';
 import { LEAD_STATUSES } from '@/lib/types/statuses';
 import { widgetOrigin } from '@/lib/embed/widget-origin';
 import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
+import { visitorFromHeaders } from '@/lib/funnel/record';
+import { aiFoundSubstance, AI_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
 
 /** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
 type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
@@ -180,7 +184,10 @@ export async function POST(req: NextRequest) {
   // not_sent. Присланный клиентом исход не принимается ни у какой формы.
   // Хост подделывается: это сигнал для счёта, а не замок — от него не зависит
   // ни адресат заявки, ни её приём.
-  let leadSourceData = source_data;
+  // Источник визита (#4237, lib/leads/visit-source): домен и метки ссылки —
+  // ввод анонима, в базу идёт только прошедшее правила; полный адрес
+  // источника, присланный прежней формой, превращается в хост.
+  let leadSourceData = withCleanVisitSource(source_data);
   if (leadSourceData && 'widget_origin' in leadSourceData) {
     const { widget_origin: sent, ...rest } = leadSourceData;
     leadSourceData = rest;
@@ -209,6 +216,8 @@ export async function POST(req: NextRequest) {
     operator_id: operatorId,
     // Свой заход (cookie владельца) — лид с пометкой, вне счёта спроса (1145).
     is_self: isSelf,
+    // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
+    visitor: visitorFromHeaders(req.headers, getTrustedClientIp(req.headers)),
   });
 
   if (!created) {
@@ -219,9 +228,9 @@ export async function POST(req: NextRequest) {
   // Telegram — LEADS_CHAT_ID (старый канал, параллельно с admin-чатом).
   // ПД сюда больше не уходят (решение владельца 23.08): имя, телефон и
   // комментарий идут в MAX через sendPdAlert, а этот канал остаётся сигналом
-  // «заявка пришла». Это ТРЕТЬЯ копия уведомления об одном лиде — две другие
-  // идут через createLead → notifyAdminNewLead и notifyOperatorNewLead; канал
-  // можно выключить, убрав TELEGRAM_LEADS_CHAT_ID.
+  // «заявка пришла». Это отдельный старый канал, не рабочий чат: рабочему чату
+  // по заявке без адресата уходит одна карточка (ниже); канал можно выключить,
+  // убрав TELEGRAM_LEADS_CHAT_ID.
   const chatId = process.env.TELEGRAM_LEADS_CHAT_ID;
   if (chatId) {
     const lines = [
@@ -231,11 +240,8 @@ export async function POST(req: NextRequest) {
     ];
     if (route_title) lines.push(`<b>Маршрут:</b> ${escHtml(route_title)}`);
     if (source_url) lines.push(`<b>Страница:</b> <a href="${escHtml(source_url)}">${escHtml(source_url)}</a>`);
-    if (source_data) {
-      const sd = source_data as Record<string, string | undefined>;
-      if (sd.utm_source) lines.push(`<b>UTM:</b> ${escHtml(sd.utm_source)}${sd.utm_medium ? ` / ${escHtml(sd.utm_medium)}` : ''}${sd.utm_campaign ? ` / ${escHtml(sd.utm_campaign)}` : ''}`);
-      if (sd.referrer) lines.push(`<b>Referrer:</b> ${escHtml(sd.referrer)}`);
-    }
+    const visit = visitSourceWords(leadSourceData);
+    if (visit) lines.push(`<b>Источник визита:</b> ${escHtml(visit)}`);
     lines.push('', 'Имя и телефон — в MAX и в кабинете.');
 
     telegramService.sendMessage({ chatId, text: lines.join('\n'), parseMode: 'HTML' })
@@ -251,6 +257,14 @@ export async function POST(req: NextRequest) {
     : sourceKind === 'partner_widget' ? 'виджет на вашем сайте'
       : sourceKind === 'partner_site' ? 'форма на вашем сайте' : 'форма на Ведаре';
   const partner = operator;
+  // Одна заявка — одно сообщение в рабочий чат (разбор 11.12: на одну заявку с
+  // /contact приходили «Лид — Человек · 50/100», следом дубль «Новая заявка» и
+  // итог AI). Заявке без адресата карточку уже отправил createLead →
+  // notifyAdminNewLead — с источником и кнопками статуса; «Новая заявка» ей
+  // шлётся, только если карточка не ушла (низкая заполненность формы, повтор
+  // за сутки), чтобы заявка не осталась вовсе без сигнала. Заявке оператору
+  // «Новая заявка» нужна всегда: в ней исход личной доставки ему.
+  const adminCardSent = adminCardSentFor(created);
   void (async () => {
     const personal = partner
       ? await notifyPartnerNewLeadPersonally({
@@ -263,6 +277,7 @@ export async function POST(req: NextRequest) {
     // Итог личной доставки — в журнал заявки: «дошла ли до оператора» должно
     // отвечаться данными, а не вопросом оператору (владелец 15.10).
     if (partner && personal) await recordPartnerDelivery(leadId, partner.id, personal);
+    if (!partner && adminCardSent) return;
     await notifyOperatorNewLead({
       leadId,
       name,
@@ -297,6 +312,16 @@ async function autoProcessLead(leadId: string, leadName: string): Promise<void> 
   try {
     const proposal = await leadProcessor.process(leadId);
 
+    // Пустой разбор — без отдельного сообщения (разбор 11.12): заявка «напишите
+    // мне в Ватсапп» без дат, интересов и тура давала второе сообщение с
+    // «29/100» и случайным туром. Карточка заявки уже ушла; оценка AI и
+    // предложение — в кабинете. Напоминания планируются как раньше.
+    if (!aiFoundSubstance(proposal)) {
+      console.info(`[autoProcessLead] заявка ${leadId}: AI не нашёл конкретики — отдельного сообщения нет, ${AI_SCORE_LABEL} ${proposal.ai_score}/100 в кабинете`);
+      void scheduleFollowups(leadId, leadName, proposal.ai_score);
+      return;
+    }
+
     // Уведомление о результате AI содержит ПД: имя туриста стоит в самом
     // тексте и, кроме того, подставляется локально в proposal.headline
     // (lead-processor.service, withName). Значит — в MAX, не в Telegram.
@@ -305,7 +330,7 @@ async function autoProcessLead(leadId: string, leadName: string): Promise<void> 
     const baseUrl = getPublicBaseUrl();
 
     const common = [
-      `Скор: <code>${scoreBar}</code> ${proposal.ai_score}/100`,
+      `${AI_SCORE_LABEL}: <code>${scoreBar}</code> ${proposal.ai_score}/100`,
       `Приоритет: ${urgencyLabel[proposal.intent.urgency] ?? proposal.intent.urgency}`,
       proposal.intent.activity_types.length > 0
         ? `Активности: ${proposal.intent.activity_types.join(', ')}`
@@ -316,7 +341,7 @@ async function autoProcessLead(leadId: string, leadName: string): Promise<void> 
       ``,
       proposal.primary_tour
         ? `Рекомендован тур: <b>${escHtml(proposal.primary_tour.title)}</b> — ${proposal.primary_tour.price.toLocaleString('ru-RU')} руб/чел`
-        : 'Подходящих туров не найдено',
+        : NO_TOUR_MATCHED,
     ].filter(Boolean);
 
     const text = [
@@ -378,7 +403,7 @@ async function scheduleFollowups(
   const types = ['day1', 'day2', 'day5'] as const;
 
   const messages = [
-    `Первый follow-up: ${leadName} оставил заявку вчера. Скор ${aiScore}/100. Позвоните сегодня.`,
+    `Первый follow-up: ${leadName} оставил заявку вчера. ${AI_SCORE_LABEL} ${aiScore}/100. Позвоните сегодня.`,
     `Второй follow-up: ${leadName} ждёт уже ${urgencyDays[1]} дня. Не упустите клиента.`,
     `Последний шанс: ${leadName} — заявка без ответа ${urgencyDays[2]} дней. Закройте или отметьте как отказ.`,
   ];

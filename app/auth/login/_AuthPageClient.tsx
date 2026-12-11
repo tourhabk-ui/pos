@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Logo from '@/components/shared/Logo';
-import { Eye, EyeOff, User, Briefcase, Check } from 'lucide-react';
+import { Eye, EyeOff, User, Briefcase, Check, AlertTriangle } from 'lucide-react';
 import { useAuth, MfaRequiredError } from '@/contexts/AuthContext';
 import { ROLE_HUB } from '@/lib/auth/role-routes';
 import TelegramLoginButton, { type TelegramUser } from './_TelegramLoginButton';
@@ -81,6 +81,17 @@ export default function AuthPageClient() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [pdConsent, setPdConsent] = useState(false);
+  // Согласие на ПД для НОВОГО аккаунта через Telegram / MAX: отдельная галочка,
+  // по умолчанию не отмечена (07.12 — раньше аккаунт заводился сам). Читается
+  // через ref: виджет Telegram и опрос MAX держат обработчик, созданный на
+  // первом рендере, и увидели бы вечное «не отмечено».
+  const [messengerConsent, setMessengerConsent] = useState(false);
+  const [messengerConsentError, setMessengerConsentError] = useState('');
+  const messengerConsentRef = useRef(false);
+  const messengerConsentInputRef = useRef<HTMLInputElement>(null);
+  // Подписанные данные Telegram, которые сервер не принял из-за отсутствия
+  // согласия: после галочки вход продолжается без повторного окна Telegram.
+  const pendingTgRef = useRef<TelegramUser | null>(null);
   // Отметка «принимаю оферту» — только партнёру, который сторона оферты (этап 5).
   const [offerAccepted, setOfferAccepted] = useState(false);
   // Ошибка регистрации у своего поля + ссылка на блок ошибки у кнопки. Общая
@@ -300,6 +311,12 @@ export default function AuthPageClient() {
     window.location.assign(returnTo ?? (role ? ROLE_HUB[role] : undefined) ?? '/hub/tourist');
   };
 
+  const askMessengerConsent = (message: string) => {
+    setMessengerConsentError(message);
+    messengerConsentInputRef.current?.focus();
+    messengerConsentInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  };
+
   const handleTelegramAuth = async (tgUser: TelegramUser) => {
     setLoading(true);
     setError('');
@@ -307,11 +324,19 @@ export default function AuthPageClient() {
       const res = await fetch('/api/auth/telegram', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(tgUser),
+        // Состояние галочки, а не литерал: сервер заводит новый аккаунт только
+        // при `pd_consent: true`; поле не входит в подпись Telegram.
+        body: JSON.stringify(messengerConsentRef.current ? { ...tgUser, pd_consent: true } : tgUser),
       });
       const result = await res.json();
+      if (result?.code === 'consent_required') {
+        pendingTgRef.current = tgUser;
+        askMessengerConsent(result.error || 'Чтобы создать аккаунт, отметьте согласие на обработку персональных данных.');
+        return;
+      }
       if (!res.ok || !result.success) throw new Error(result.error || 'Ошибка Telegram входа');
 
+      pendingTgRef.current = null;
       const userData = { ...result.data, preferences: {}, createdAt: new Date(), updatedAt: new Date() };
       localStorage.setItem('user', JSON.stringify(userData));
       goToCabinet(result.data?.role);
@@ -319,6 +344,19 @@ export default function AuthPageClient() {
       setError(err instanceof Error ? err.message : 'Ошибка входа через Telegram');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleMessengerConsentChange = (checked: boolean) => {
+    messengerConsentRef.current = checked;
+    setMessengerConsent(checked);
+    if (!checked) return;
+    setMessengerConsentError('');
+    // Telegram уже подтвердил человека, но сервер ждал согласия — продолжаем.
+    const pending = pendingTgRef.current;
+    if (pending) {
+      pendingTgRef.current = null;
+      void handleTelegramAuth(pending);
     }
   };
 
@@ -707,12 +745,52 @@ export default function AuthPageClient() {
             <span className="text-xs text-[var(--text-muted)]">или</span>
             <div className="flex-1 h-px bg-[var(--border)]" />
           </div>
+          {/* Согласие на ПД для нового аккаунта через мессенджер: текст — как у
+              регистрации по почте. Не отмечено по умолчанию; без него сервер
+              аккаунт не создаёт (существующий аккаунт входит и без галочки). */}
+          <label htmlFor="messenger-pd-consent" className="flex items-center gap-2.5 min-h-[44px] cursor-pointer group">
+            <input
+              ref={messengerConsentInputRef}
+              id="messenger-pd-consent"
+              type="checkbox"
+              checked={messengerConsent}
+              onChange={e => handleMessengerConsentChange(e.target.checked)}
+              data-testid="messenger-pd-consent"
+              aria-invalid={messengerConsentError ? true : undefined}
+              aria-describedby={messengerConsentError ? 'messenger-pd-consent-error' : undefined}
+              className="w-4 h-4 rounded border-[var(--border)] accent-[var(--accent)] cursor-pointer shrink-0"
+            />
+            <span className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Даю согласие на{' '}
+              {/* min-h + отрицательный margin: площадь нажатия ≥44 px, визуальный размер текста не меняется. */}
+              <Link href="/legal/privacy" target="_blank" className="text-[var(--ocean)] hover:underline inline-flex items-center min-h-[44px] -my-3">
+                обработку персональных данных
+              </Link>{' '}
+              в соответствии с 152-ФЗ
+            </span>
+          </label>
+          {messengerConsentError && (
+            <div
+              id="messenger-pd-consent-error"
+              role="alert"
+              data-testid="messenger-pd-consent-error"
+              className="mb-2 px-4 py-3 flex items-start gap-2 border border-[var(--warning)] rounded-md text-sm text-[var(--text-primary)] [background-color:color-mix(in_srgb,var(--warning)_10%,transparent)]"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--warning)]" aria-hidden="true" />
+              {messengerConsentError}
+            </div>
+          )}
           <TelegramLoginButton onAuth={handleTelegramAuth} />
           <p className="text-[10px] text-center text-[var(--text-muted)] mt-2">
-            Telegram-аккаунт создаётся автоматически
+            Аккаунт создаётся после вашего согласия
           </p>
           <div className="mt-3">
-            <MaxLoginButton onAuth={handleMaxAuth} onError={setError} />
+            <MaxLoginButton
+              onAuth={handleMaxAuth}
+              onError={setError}
+              consent={messengerConsent}
+              onConsentRequired={askMessengerConsent}
+            />
           </div>
         </div>
 

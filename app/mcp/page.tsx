@@ -103,7 +103,8 @@ export default function McpLandingPage() {
             <div className="ds-card p-5 space-y-1.5 text-sm" style={{ color: 'var(--text-primary)' }}>
               <p className="flex flex-wrap items-center gap-2">
                 Endpoint: <code className="font-semibold">https://vedarai.ru/api/mcp</code>
-                <CopyButton text="https://vedarai.ru/api/mcp" />
+                {/* Разделитель «…/api/mcp Скопировать» — внутри CopyButton (sr-only). */}
+                <CopyButton text="https://vedarai.ru/api/mcp" ariaLabel="Скопировать адрес MCP-сервера https://vedarai.ru/api/mcp" />
               </p>
               <p className="text-xs"><a className="underline" style={{ color: 'var(--ocean)' }} href="#en">English instructions ↓</a></p>
               <p>Transport: Streamable HTTP (JSON-RPC 2.0) · Auth: не требуется</p>

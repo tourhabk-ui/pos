@@ -32,10 +32,15 @@ const RESPONSE_ACTORS = `('partner_user', 'kuzmich', 'mcp')`;
 const LEAD_WAITING_SQL = `(${LEAD_WAITING_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 const RESPONSE_EVENT_KINDS = `('status_change', 'call', 'meeting', 'message_out')`;
 
-/** Первый ответ партнёра по источнику CRM — из ленты. */
-function firstResponse(kind: SourceKind, idExpr: string): string {
+/**
+ * Первый ответ партнёра по источнику CRM — из ленты. `partnerExpr` —
+ * выражение id партнёра: во «Входящих» это параметр `$1`, в еженедельной
+ * переписи готовности сезона (lib/bookings/season-readiness-census.ts) —
+ * столбец тура. Правило ответа одно на оба места.
+ */
+export function firstResponse(kind: SourceKind, idExpr: string, partnerExpr = '$1'): string {
   return `(SELECT min(e.occurred_at) FROM crm_events e
-            WHERE e.partner_id = $1 AND e.source_kind = '${kind}' AND e.source_id = ${idExpr}
+            WHERE e.partner_id = ${partnerExpr} AND e.source_kind = '${kind}' AND e.source_id = ${idExpr}
               AND e.kind IN ${RESPONSE_EVENT_KINDS} AND e.actor_kind IN ${RESPONSE_ACTORS})`;
 }
 

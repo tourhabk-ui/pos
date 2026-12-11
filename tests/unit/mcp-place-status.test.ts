@@ -49,6 +49,7 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 import { POST } from '@/app/api/mcp/route';
 import { PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
 import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
+import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 import { WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 import { placeStatusFields } from '@/lib/safety/place-day-status';
@@ -187,7 +188,8 @@ describe('get_guardian_context — заголовок и поля', () => {
 describe('MCP get_guardian_context: structuredContent по своей схеме', () => {
   it('tools/list объявляет outputSchema', () => {
     const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === 'get_guardian_context');
-    expect(tool?.outputSchema).toBe(GUARDIAN_OUTPUT_SCHEMA);
+    // Наружу — та же схема без описаний полей (#4238).
+    expect(tool?.outputSchema).toEqual(compactOutputSchema(GUARDIAN_OUTPUT_SCHEMA));
   });
 
   it('красное место: текст прежний, поля — те же, схема сходится', async () => {

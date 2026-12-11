@@ -13,6 +13,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => path.current }));
 import { showSiteFooter, OWN_FOOTER_PATHS } from '@/lib/navigation/site-footer-paths';
 import { SiteFooter } from '@/components/layout/SiteFooter';
 import { Footer } from '@/components/layout/Footer';
+import { REQUISITES } from '@/lib/legal/requisites';
 
 const ROOT = process.cwd();
 
@@ -34,6 +35,14 @@ describe('где подвал', () => {
     expect(html).toMatch(/href="\/mcp"/);
     path.current = '/map';
     expect(renderToString(<SiteFooter><Footer /></SiteFooter>)).toBe('');
+  });
+
+  it('подвал называет номер в реестре операторов ПД', () => {
+    path.current = '/prepare';
+    const html = renderToString(<SiteFooter><Footer /></SiteFooter>);
+    expect(html).toMatch(/рег\. №/);
+    expect(html).toContain(REQUISITES.pdRegistryNumber);
+    expect(html).toMatch(/в реестре Роскомнадзора/);
   });
 
   it('корневой layout ставит подвал; страницы со своим <Footer /> — ровно OWN_FOOTER_PATHS', () => {

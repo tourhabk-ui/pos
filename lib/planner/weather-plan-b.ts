@@ -215,7 +215,7 @@ export function isWeatherReserveDay(d: { type: string; title: string }): boolean
 }
 
 const DATE_BOUND = [
-  'availableDate', 'slotsRemaining', 'availability', 'availabilityCheckedAt', 'capacityWarning',
+  'availableDate', 'slotsRemaining', 'vedarSeats', 'availability', 'availabilityCheckedAt', 'capacityWarning',
   'weatherForecast', 'weatherKit',
 ] as const;
 

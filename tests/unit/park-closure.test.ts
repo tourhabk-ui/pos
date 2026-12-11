@@ -89,6 +89,24 @@ describe('распознавание закрытия парка', () => {
     expect(detectParkClosure('Маршруты «Вулканы Камчатки»: возобновлено посещение на всех территориях природных парков')).toBeNull();
   });
 
+  it('открытие маршрутов парка с «сроками открытия и закрытия» (10.12) — не закрытие парка; закрытие с той же парой — закрытие', () => {
+    // Слово «закрытия» из пары красило бы красным все места парка в день открытия.
+    const opening = 'Природный парк «Налычево» открыл зимние маршруты для туристов. '
+      + 'Сроки открытия и закрытия маршрутов могут быть скорректированы в зависимости от погодных условий.';
+    expect(detectParkClosure(opening)).toBeNull();
+    expect(classifyMchsItem('kg-open', 'Открыты зимние маршруты парка «Налычево»', opening, PUB, 'https://kamgov.ru/x', 'kamgov')?.alert_type)
+      .not.toBe('park_closure');
+    // Без названного открытия пара не вырезается: закрытие на межсезонье остаётся закрытием.
+    const closing = 'Маршруты природного парка «Налычево» закрыты на межсезонье. '
+      + 'Сроки открытия и закрытия маршрутов зависят от погодных условий.';
+    expect(detectParkClosure(closing)).toEqual({ parks: ['nalychevo'] });
+    expect(detectParkClosure('Природный парк «Налычево» пока не открыл зимние маршруты. Сроки открытия и закрытия маршрутов зависят от снега.'))
+      .toEqual({ parks: ['nalychevo'] });
+    // Открыли и тут же снова закрыли — пара остаётся: закрытие словами, которых правило не знает.
+    expect(detectParkClosure('Природный парк «Налычево» открыл зимние маршруты, но через день их снова закрыли из-за лавин. '
+      + 'Сроки открытия и закрытия маршрутов зависят от погоды.')).toEqual({ parks: ['nalychevo'] });
+  });
+
   it('«Вилючинский» — природный парк, а не город Вилючинск и не перевал', () => {
     for (const t of [
       'Приостановлено посещение природного парка «Вилючинский»',
@@ -566,7 +584,9 @@ describe('«статус парка не известен»: слова, сро�
     const src = readFileSync('app/api/cron/safety-ingest/route.ts', 'utf-8');
     const fn = src.slice(src.indexOf('async function updateRealTimeStatus'), src.indexOf('async function dispatchPushAlerts'));
     expect(fn).toMatch(/COALESCE\(\$\{PARK_STATUS_UNKNOWN_SQL\}, false\) AS park_unknown/);
-    expect(fn).toMatch(/SELECT DISTINCT ON \(lrs_id, title\) lrs_id, title, severity, zonal, park_unknown/);
+    // Сведение повторов — два шага с #4244: по заголовку, затем по набору
+    // межсезонных парков; признак проходит через второй, внешний.
+    expect(fn).toMatch(/SELECT DISTINCT ON \(lrs_id, dedup_key\) lrs_id, title, severity, zonal, park_unknown/);
     expect(fn).toMatch(/COALESCE\(bool_or\(park_unknown\), false\) AS park_unknown/);
     const yellow = fn.indexOf("WHEN agg.park_unknown THEN 'yellow'");
     expect(yellow).toBeGreaterThan(0);

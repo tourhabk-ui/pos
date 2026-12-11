@@ -153,8 +153,14 @@ export type DateOpenResult =
   | { date: string; result: 'reopened'; reason: string | null }
   /** Дата была открыта, места переписаны (только при `skipExisting = false`). */
   | { date: string; result: 'updated'; from: number }
-  /** Дата уже открыта и не тронута (`skipExisting = true`). */
-  | { date: string; result: 'already_open'; slots: number }
+  /**
+   * Дата уже открыта и не тронута (`skipExisting = true`). `vedar` — общее
+   * число мест на ней назвал Ведар, а не оператор (метка 1543, пункт 0.8):
+   * слова исхода ставят у числа пометку. Нет поля — не знаем: так читаются
+   * исходы, записанные в базу до 06.12 (`readStoredOutcome`), и пометки у
+   * них нет.
+   */
+  | { date: string; result: 'already_open'; slots: number; vedar?: boolean }
   /** Записано больше, чем мест в запросе, — места ниже занятых не опускаются. */
   | { date: string; result: 'refused_booked'; taken: number }
   /** Дату закрыл оператор, а вызывающий закрытое не открывает (`closedDates = 'keep'`). */
@@ -284,6 +290,7 @@ interface StateRow {
   is_cancelled: boolean | null;
   cancellation_reason: string | null;
   taken: number;
+  vedar_seats: boolean;
 }
 
 /**
@@ -330,6 +337,7 @@ async function classifyTourDates(
             ta.available_slots,
             ta.is_cancelled,
             ta.cancellation_reason,
+            (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats,
             GREATEST(COALESCE(ta.booked_slots, 0), occ.taken)::int AS taken
        FROM unnest($2::date[]) AS d(date)
        LEFT JOIN tour_availability ta
@@ -360,7 +368,7 @@ async function classifyTourDates(
     if (input.today && date < input.today) { perDate.push({ date, result: 'refused_past' }); continue; }
     if (lastDate && date > lastDate) { perDate.push({ date, result: 'refused_horizon', lastDate }); continue; }
     if (open && input.skipExisting) {
-      perDate.push({ date, result: 'already_open', slots: s.available_slots ?? 0 });
+      perDate.push({ date, result: 'already_open', slots: s.available_slots ?? 0, vedar: s.vedar_seats === true });
       continue;
     }
     if (closed && input.closedDates === 'keep') {
@@ -489,8 +497,11 @@ async function reclassifyChanged(
   changed: string[],
   perDate: DateOpenResult[],
 ): Promise<void> {
-  const now = await client.query<{ date: string; available_slots: number | null; is_cancelled: boolean | null; cancellation_reason: string | null }>(
-    `SELECT date::text AS date, available_slots, is_cancelled, cancellation_reason
+  const now = await client.query<{
+    date: string; available_slots: number | null; is_cancelled: boolean | null; cancellation_reason: string | null; vedar_seats: boolean;
+  }>(
+    `SELECT date::text AS date, available_slots, is_cancelled, cancellation_reason,
+            (slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
        FROM tour_availability
       WHERE operator_tour_id = $1::bigint AND date = ANY($2::date[]) AND deleted_at IS NULL`,
     [String(input.tourId), changed],
@@ -502,7 +513,7 @@ async function reclassifyChanged(
     if (r && i >= 0 && input.closedDates === 'keep' && r.is_cancelled === true) {
       perDate[i] = { date, result: 'refused_closed', reason: r.cancellation_reason };
     } else if (r && i >= 0 && input.skipExisting && r.is_cancelled === false && (r.available_slots ?? 0) > 0) {
-      perDate[i] = { date, result: 'already_open', slots: r.available_slots ?? 0 };
+      perDate[i] = { date, result: 'already_open', slots: r.available_slots ?? 0, vedar: r.vedar_seats === true };
     } else {
       throw new Error(`openTourDates: дата ${date} не записана, и её состояние не объясняет почему`);
     }
