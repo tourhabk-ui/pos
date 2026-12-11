@@ -351,6 +351,22 @@ describe('ссылка из ответа Кузьмича: заявка по н�
     expect(cleanVisitSource({ utm_source: '?!' })).toBeNull();
   });
 
+  // Bugbot #4282, второй круг: «_…_» и «~…~» вокруг ссылки — знаки после метки
+  // допустимы в адресе, и Telegram оставляет их в ссылке.
+  it('выделение «_…_» и «~…~» вокруг ссылки метку не губит', () => {
+    for (const [answer, path] of [
+      ['Смотри _https://vedarai.ru/places/1_ сегодня', '/places/1?utm_source=kuzmich-telegram_'],
+      ['Смотри ~https://vedarai.ru/places/1~ сегодня', '/places/1?utm_source=kuzmich-telegram~'],
+    ] as const) {
+      expect(markAiLinks(answer, 'telegram')).toContain(`https://vedarai.ru${path}`);
+      cleanup();
+      window.sessionStorage.clear();
+      openPage(path);
+      render(<VisitSourceTracker />);
+      expect(getSourceData(), path).toEqual({ utm_source: 'kuzmich-telegram' });
+    }
+  });
+
   it('словами: своя метка канала, рядом — хост и прочие метки; чужая метка — как прежде', () => {
     expect(visitSourceWords({ utm_source: 'kuzmich-max' })).toBe('по ссылке от Кузьмича в MAX (по метке ссылки)');
     expect(visitSourceWords({ referrer_host: 'ya.ru', utm_source: 'kuzmich-a2a', utm_campaign: 'winter' }))
