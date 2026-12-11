@@ -122,7 +122,7 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
           onClick={fav.toggle}
           aria-label={wishlistLabel(fav)}
             title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
-          className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 border border-[var(--border)]"
+          className="absolute top-2 right-2 w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 border border-[var(--border)]"
           style={{ background: fav.on ? 'var(--accent)' : 'var(--bg-card)', opacity: fav.busy ? 0.5 : 1 }}
         >
           <Heart

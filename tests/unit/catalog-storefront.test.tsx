@@ -326,18 +326,17 @@ describe('сводка витрины: направления только с т
     expect(sent).toHaveLength(2);
     for (const sql of sent) expect(sql).toContain(publicTourSql('ot'));
   });
-  it('чипы — из сводки: вид значком из единого словаря и числом, название — в доступном имени; aria-pressed и цель 44px', () => {
-    // Владелец 16.10: «заменим надписи на иконки будет интересней» — ряд словами
-    // обрезался посреди слова («Вертолё…»).
+  it('чипы — из сводки: значок из единого словаря, короткое слово вида и число; aria-pressed и цель 44px', () => {
+    // Разбор 390×844 (11.12): по значку и числу («19», «10») направление не
+    // понять — у каждого чипа снова слово. Ряд прокручивается вбок.
     const fish = iconToken('fishing');
     const car = iconToken('jeep_safari');
     storefront();
     const group = screen.getByRole('group', { name: 'Направления' });
     const chips = within(group).getAllByRole('button');
-    // Видимый текст чипа — значок и число; скрытое название и разделитель
-    // (sr-only, Firecrawl 07.12) — только для чтения текста без CSS.
-    expect(chips.map(seen)).toEqual(['Все · 37', '7', '8']);
-    expect(group.textContent).toBe(`Все · 37, ${activityLabel('fishing', true)}: 7, ${activityLabel('jeep_safari', true)}: 8`);
+    // Видимый текст чипа — значок, слово и число.
+    expect(chips.map(seen)).toEqual(['Все · 37', `${activityLabel('fishing', true)} 7`, `${activityLabel('jeep_safari', true)} 8`]);
+    expect(group.textContent).toBe(`Все · 37, ${activityLabel('fishing', true)} 7, ${activityLabel('jeep_safari', true)} 8`);
     expect(chips[1]!.querySelector('svg')?.classList.contains(fish)).toBe(true);
     expect(chips[2]!.querySelector('svg')?.classList.contains(car)).toBe(true);
     expect(chips.slice(1).map((b) => b.getAttribute('aria-label'))).toEqual([
@@ -351,7 +350,7 @@ describe('сводка витрины: направления только с т
     expect(chips.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
     for (const b of chips) expect(b.className).toMatch(/min-h-\[44px\]/);
   });
-  it('выбранный вид — значок и слово: видно, что выбрано (вход по ?activity_type=)', async () => {
+  it('выбранный вид — значок и слово, как у остальных (вход по ?activity_type=)', async () => {
     window.history.replaceState({}, '', '/catalog?activity_type=fishing');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ tours: [], total: 0 }) } as unknown as Response);
     try {
@@ -359,14 +358,14 @@ describe('сводка витрины: направления только с т
       await flush();
       const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
       expect(chips.map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
-      expect(seen(chips[1]!)).toBe(`${activityLabel('fishing', true)} · 7`);
+      expect(seen(chips[1]!)).toBe(`${activityLabel('fishing', true)} 7`);
       expect(chips[1]!.querySelector('svg')?.classList.contains(iconToken('fishing'))).toBe(true);
-      expect(seen(chips[2]!)).toBe('8');
+      expect(seen(chips[2]!)).toBe(`${activityLabel('jeep_safari', true)} 8`);
     } finally {
       window.history.replaceState({}, '', '/catalog');
     }
   });
-  it('где значок сам не скажет — слово: общий значок вида и два одинаковых значка в ряду', () => {
+  it('слово у каждого вида: и у общего значка, и у двух одинаковых значков в ряду', () => {
     render(
       <MarketplaceClient
         initialTours={TOURS}
@@ -387,13 +386,12 @@ describe('сводка витрины: направления только с т
     const chips = within(screen.getByRole('group', { name: 'Направления' })).getAllByRole('button');
     expect(chips.map(seen)).toEqual([
       'Все · 6',
-      `${activityLabel('horseback', true)} · 1`,
-      `${activityLabel('rafting', true)} · 2`,
-      `${activityLabel('surf', true)} · 1`,
-      '2',
+      `${activityLabel('horseback', true)} 1`,
+      `${activityLabel('rafting', true)} 2`,
+      `${activityLabel('surf', true)} 1`,
+      `${activityLabel('helicopter', true)} 2`,
     ]);
-    // Общий билет и две одинаковые волны значком не рисуются; вертолёт — свой и один.
-    for (const b of chips.slice(1, 4)) expect(b.querySelector('svg')).toBeNull();
+    for (const b of chips.slice(1)) expect(b.querySelector('svg')).not.toBeNull();
     expect(chips[4]!.querySelector('svg')?.classList.contains(iconToken('helicopter'))).toBe(true);
   });
 });

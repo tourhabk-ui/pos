@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { CatalogSummary } from '@/lib/search/tour-search';
 import { OFFER_ORDER_NOTE_TURNS, SORT_CHOICE_NOTE_RU } from '@/lib/tours/offer-order';
-import { activityIcon, iconSpeaksInRow } from '@/lib/tours/activity-icons';
+import { activityIcon } from '@/lib/tours/activity-icons';
 import {
   catalogAvailability, AVAILABILITY_LABEL,
 } from '@/lib/tours/catalog-availability';
@@ -565,8 +565,6 @@ export default function MarketplaceClient({
     if (activityFilter && !list.some(c => c.value === activityFilter)) list.push({ value: activityFilter, count: 0 });
     return list;
   }, [summary, activityFilter]);
-  /** Виды, которым в ряду хватит значка без слова (iconSpeaksInRow, владелец 16.10). */
-  const iconOnly = useMemo(() => iconSpeaksInRow(chips.map(c => c.value)), [chips]);
 
   const getPriceParams = useCallback(() => {
     const range = PRICE_RANGES.find(r => r.value === priceRange);
@@ -864,14 +862,14 @@ export default function MarketplaceClient({
               прогон 14: heading-order). Видимого заголовка здесь нет намеренно —
               герой над списком уже называет страницу. */}
           <h2 className="sr-only">Список туров</h2>
-          {/* Направления — одна строка чипов со счётчиком. Вид — значком из
-              единого словаря и числом (владелец 16.10: «заменим надписи на
-              иконки»): ряд словами не помещался в экран и обрезался посреди
-              слова. Слово видно у выбранного вида — чтобы было ясно, что
-              выбрано, — и там, где значок сам не скажет (iconSpeaksInRow).
-              Полное название — в доступном имени и подсказке. */}
+          {/* Направления — одна строка чипов: значок из единого словаря,
+              короткое слово вида и число («Джип-сафари 19»). Раньше чип был
+              значком с числом (владелец 16.10), и по «19», «10» было не
+              понять, что за направление (разбор 390×844, 11.12). Ряд
+              прокручивается вбок внутри себя и страницу шире экрана не
+              делает. Полное название — в доступном имени и подсказке. */}
           {chips.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Направления">
+            <div className="relative flex gap-2 overflow-x-auto max-w-full pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Направления">
               <button
                 type="button"
                 aria-pressed={activityFilter === ''}
@@ -889,7 +887,6 @@ export default function MarketplaceClient({
                 const lastChip = chipIndex === chips.length - 1;
                 const label = activityLabel(c.value, true);
                 const Icon = activityIcon(c.value);
-                const speaks = iconOnly.has(c.value);
                 return (
                   <button
                     key={c.value}
@@ -900,11 +897,11 @@ export default function MarketplaceClient({
                     onClick={() => setActivityFilter(on ? '' : c.value)}
                     className={`flex-shrink-0 gap-1.5 ${CHIP_BASE} ${on ? CHIP_ON : CHIP_OFF}`}
                   >
-                    {speaks && <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden />}
-                    {/* У чипа-значка название скрыто для глаз, но есть в тексте:
-                        агент и читалка без CSS видят «Рыбалка: 19», а не «19». */}
-                    {speaks && !on && <span className="sr-only">{label}: </span>}
-                    <span className="tabular-nums">{speaks && !on ? c.count : `${label} · ${c.count}`}</span>
+                    <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden />
+                    {/* Слово видно всегда: агент и читалка без CSS видят
+                        «Рыбалка 19», а не «19». Число отделено от слова
+                        неразрывным пробелом и не переносится. */}
+                    <span className="whitespace-nowrap">{label} <span className="tabular-nums">{c.count}</span></span>
                     {/* После последнего чипа запятой нет: читалка не должна
                         заканчивать ряд висящей запятой (Эскиз 07.12). */}
                     {!lastChip && <span className="sr-only">, </span>}
@@ -933,7 +930,7 @@ export default function MarketplaceClient({
                 type="search"
                 name="search"
                 {...toolParam('Слова из названия тура: вулкан, рыбалка, медведи, вертолёт')}
-                placeholder="Поиск по названию"
+                placeholder="Поиск тура"
                 aria-label="Поиск тура по названию"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
@@ -1016,10 +1013,13 @@ export default function MarketplaceClient({
             </div>
           )}
 
-          {/* Сколько показано из скольких — всегда, и на телефоне: список
-              может быть длиннее страницы, и это должно быть видно. */}
+          {/* Строки «Показано 4 из 76 туров» больше нет (разбор 390×844,
+              11.12): рядом с «76 туров» в шапке она читалась так, будто
+              остальные туры скрыты, хотя дальше есть «Показать ещё» и список
+              «Ещё N туров в этой выдаче». Для читалки остаётся счёт без
+              видимой строки. */}
           {!loading && !error && outOf > 0 && (
-            <p className="text-sm text-[var(--text-secondary)] mb-3 sm:mb-5 tabular-nums" aria-live="polite">
+            <p className="sr-only" aria-live="polite">
               Показано {cards.length} из {outOf} {plural(outOf, 'тура', 'туров', 'туров')}
               {listed.length > 0 && `, ещё ${listed.length} — списком ниже`}
             </p>
