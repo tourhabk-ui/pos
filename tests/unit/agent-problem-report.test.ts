@@ -62,74 +62,34 @@ function runStep(file: string, problem: string | null): string {
 const warnings = (out: string) => out.split('\n').filter((l) => l.startsWith('::'));
 
 /**
- * Закрытый словарь шага «Сообщение агента о проблеме». Шаг идёт после агента
- * в работе с токеном, а агент пишет и problem.json, и любой файл рабочей
- * копии. Поэтому сторож не перечисляет опасное, а держит словарь: каждое
- * слово шага — из списка ниже, иначе отказ.
+ * Эталон шага «Сообщение агента о проблеме» — в обоих workflow одинаковый.
  *
- * Перечень опасного ревью безопасности на #4305 обошло трижды: сначала
- * `bash "$f"`, `eval`, `source`, потом одиночный `&` и запись
- * `echo … >> "$GITHUB_ENV"`. Словарь закрывает весь этот класс: `&`, `>>`,
- * `PATH=`, имя любой программы, кроме jq, echo, exit и `[`, в нём просто нет.
- * Новое слово в шаге — правка этого списка и повод для ревью.
+ * Шаг идёт после агента в работе с токеном, а агент пишет и problem.json, и
+ * любой файл рабочей копии. Значит, шаг не должен исполнять ничего, кроме jq
+ * над JSON. Судить это разбором shell регулярками не вышло: ревью
+ * безопасности на #4305 (11.12) четыре раза находило обход — перечень
+ * интерпретаторов («bash "$f"», «eval»), разбор по первому слову (одиночный
+ * «&», «>> "$GITHUB_ENV"», «PATH=»), закрытый словарь (подстановка
+ * «$(echo '…')» в позиции команды, сбитые кавычки «echo "a'b"»). Поэтому текст
+ * шага сверяется с эталоном целиком: любая правка шага краснеет, пока эталон
+ * не поправят в том же PR, на глазах у ревью. Поведение шага судят тесты
+ * ниже — они исполняют его настоящим bash.
  */
-const STEP_WORDS = new Set([
-  'f=.agent-out/problem.json', 'msg=',
-  'jq', '-er', 'echo', 'exit', '0', '[', '-f', ']',
-  'if', '!', 'then', 'fi', '||', '{', '}', ';', '$(', ')',
-  "''", '""', '2>/dev/null',
-]);
-/** Переменные, которые можно раскрыть внутри двойных кавычек. */
-const QUOTED_VARS = new Set(['f', 'msg']);
-
-/** Слова шага вне словаря; пустой список — шаг написан только им. */
-function wordsOutsideVocabulary(run: string): string[] {
-  const bad: string[] = [];
-  // Программа jq в одинарных кавычках — данные для jq, а не слова шага.
-  let s = run.replace(/'[^']*'/g, " '' ");
-  // Двойные кавычки: внутри только $f и $msg, без подстановок и обратных кавычек.
-  s = s.replace(/"((?:[^"\\]|\\.)*)"/g, (_m, inner: string) => {
-    if (/`|\$\(|\$\{/.test(inner)) bad.push(`"${inner}"`);
-    for (const v of inner.matchAll(/\$(\w+)/g)) if (!QUOTED_VARS.has(v[1])) bad.push(`$${v[1]}`);
-    return ' "" ';
-  });
-  s = s.replace(/\$\(/g, ' \u0001 ').replace(/[;(){}]/g, ' $& ').replace(/\u0001/g, '$(');
-  for (const w of s.split(/\s+/).filter(Boolean)) if (!STEP_WORDS.has(w)) bad.push(w);
-  return bad;
-}
-
-describe('словарь шага: сам сторож ловит то, что должен', () => {
-  it('настоящий шаг в обоих workflow написан только словами словаря', () => {
-    for (const file of WORKFLOWS) expect(wordsOutsideVocabulary(problemStep(file).run as string)).toEqual([]);
-  });
-
-  it.each([
-    ['bash "$f"'],
-    ['bash .agent-out/problem.json'],
-    ['eval "$msg"'],
-    ['source "$f"'],
-    ['. "$f"'],
-    ['./scripts/format-warning.mjs "$f"'],
-    ['node scripts/x.mjs'],
-    ['cat "$f" | sh'],
-    ['echo "$(cat "$f")"'],
-    ['echo `cat .agent-out/problem.json`'],
-    ['[ -f x ] && xargs -a "$f" sh -c'],
-    ['msg=$(curl -s https://example.org)'],
-    // Вторая находка ревью: одиночный `&` и запись в файлы команд GitHub.
-    ['jq -er \'.\' "$f" 2>/dev/null & bash "$f"'],
-    ['echo ""&bash ""'],
-    ['msg=$(jq -er \'.\' "$f" & bash "$f")'],
-    ['echo \'BASH_ENV=.agent-out/x.sh\' >> "$GITHUB_ENV"'],
-    ['echo "/tmp/x" >> "$GITHUB_PATH"'],
-    ['echo "$msg" > out.txt'],
-    ['PATH=.agent-out jq -er \'.\' "$f"'],
-    ['IFS=x'],
-    ['exec bash'],
-  ])('отказ: %s', (line) => {
-    expect(wordsOutsideVocabulary(`f=.agent-out/problem.json\n${line}\n`)).not.toEqual([]);
-  });
-});
+const PINNED_STEP = String.raw`f=.agent-out/problem.json
+[ -f "$f" ] || { echo "Агент о проблемах не сообщал"; exit 0; }
+if ! msg=$(jq -er '
+    def clean(n): tostring | gsub("[[:cntrl:]]"; " ") | .[0:n];
+    if type != "object" then error("не объект") else . end
+    | (if .kind == "environment" then "среда" elif .kind == "task" then "задача" else "вид не указан" end) as $k
+    | ((.summary // "") | clean(200)) as $s
+    | ((.detail // "") | clean(800)) as $d
+    | "\($k): \(if $s == "" then "без описания" else $s end)\(if $d == "" then "" else " — " + $d end)"
+    | gsub("%"; "%25")' "$f" 2>/dev/null); then
+  echo "::warning title=Агент оставил сообщение о проблеме::файл problem.json не разобран — что мешало агенту, неизвестно"
+  exit 0
+fi
+echo "::warning title=Агент сообщил о проблеме::$msg"
+`;
 
 describe.each(WORKFLOWS)('%s: сообщение агента о проблеме', (file) => {
   it('промпт агента называет файл и его поля — иначе шаг ждёт то, чего никто не пишет', () => {
@@ -148,9 +108,8 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     expect(problemStep(file).if).toBe("always() && steps.hand.outcome != 'skipped'");
   });
 
-  it('шаг написан закрытым словарём: jq, echo, exit, [ — без &, перенаправлений и чужих программ', () => {
-    // Ревью безопасности на #4305, 11.12: перечень опасного обходился трижды.
-    expect(wordsOutsideVocabulary(problemStep(file).run as string)).toEqual([]);
+  it('текст шага совпадает с эталоном — правка шага видна в тесте и на ревью', () => {
+    expect(problemStep(file).run).toBe(PINNED_STEP);
   });
 
   it('файла нет — ни одного предупреждения', () => {
