@@ -54,18 +54,15 @@ describe('/raznica-vo-vremeni-kamchatka-moskva: «разница с Камчат
 });
 
 describe('/fish: видовые запросы и царь лососей', () => {
-  it('title с брендом ≤ 60, description 120–130 (чтобы сниппет не обрезался), H1 прежний, без цен', () => {
+  it('title с брендом ≤ 60, description 140–160, H1 прежний, без цен', () => {
     expect(FISH_PAGE_TITLE).toBe('Рыбы Камчатки: виды, царь лососей — чавыча');
     expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Справочник рыб Камчатки:/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/виды/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/сезоны/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/правила/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Какая рыба водится на Камчатке и когда/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
     expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
-    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(120);
-    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(130);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(DESC_MIN);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(DESC_MAX);
     expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');
     expect(`${FISH_PAGE_TITLE}\n${FISH_PAGE_DESCRIPTION}`).not.toMatch(/₽|руб/);
   });

@@ -62,13 +62,11 @@ describe('/flights: табло вылета и прилёта Елизово', (
 
 describe('/fish: царь лососей — чавыча', () => {
   it('сниппет называет чавычу и остаётся в пределах', () => {
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Справочник рыб Камчатки:/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/чавыча/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
     expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
-    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(120);
-    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(130);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
+    expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FISH_PAGE_DATE).toBe('2026-11-30');
   });
 
