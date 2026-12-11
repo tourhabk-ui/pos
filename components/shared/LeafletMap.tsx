@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { Map as LMap } from 'leaflet';
+import type { Layer as LLayer, Map as LMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import 'leaflet.markercluster/dist/MarkerCluster.css';
+// markercluster 2 сложил базовые стили кластера в Default.css.
+// Отдельного MarkerCluster.css в пакете больше нет: сборка его не находит.
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 
 export { MarkerType } from '@/components/shared/leaflet-types';
@@ -441,8 +442,15 @@ export default function LeafletMap({
         setInitFailed(true);
         return;
       }
+      // v2 отдаёт класс MarkerClusterGroup и больше не дописывает
+      // L.markerClusterGroup. Нет класса — та же стадия, что срыв импорта.
+      let MarkerClusterGroup: new (options?: Record<string, unknown>) => LLayer;
       try {
-        await import('leaflet.markercluster');
+        const clusterMod = await import('leaflet.markercluster');
+        if (typeof clusterMod.MarkerClusterGroup !== 'function') {
+          throw new Error('leaflet.markercluster не отдал MarkerClusterGroup');
+        }
+        MarkerClusterGroup = clusterMod.MarkerClusterGroup as new (options?: Record<string, unknown>) => LLayer;
       } catch (err) {
         if (cancelled) return;
         console.error('[LeafletMap] init failed', { code: 'cluster_import' }, err);
@@ -614,11 +622,11 @@ export default function LeafletMap({
         }
       });
 
-      // Группа кластеров — try/catch: leaflet.markercluster может не успеть
-      // расширить L при dynamic import / module cache split.
-      let clusterGroup: InstanceType<typeof L.MarkerClusterGroup> | null = null;
+      // Группа кластеров. Класс уже проверен на импорте; здесь ловим
+      // отказ конструктора и не делаем из него «маркеров нет».
+      let clusterGroup: LLayer | null = null;
       try {
-        clusterGroup = L.markerClusterGroup({
+        clusterGroup = new MarkerClusterGroup({
           chunkedLoading: true,
           chunkInterval: 200,
           chunkDelay: 50,
@@ -663,7 +671,8 @@ export default function LeafletMap({
               });
             },
           });
-      } catch {
+      } catch (err) {
+        console.error('[LeafletMap] cluster group failed', err);
         clusterGroup = null;
       }
 
