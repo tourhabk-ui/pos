@@ -942,9 +942,11 @@ describe('турист: клавиатура, порядок ответов, д�
     const firstMarkup = m.tgSend.mock.calls[0]?.[0] as {
       replyMarkup?: { inline_keyboard?: Array<Array<{ text: string; url: string }>> };
     };
+    // Кнопка ведёт на форму сайта с меткой канала (#4237, lib/leads/ai-link-mark):
+    // заявка по ней знает, что человек пришёл от Кузьмича в Telegram.
     expect(firstMarkup.replyMarkup?.inline_keyboard).toEqual([[{
       text: 'Отправить запрос оператору',
-      url: 'https://vedarai.ru/catalog/tours/k-vulkanu',
+      url: 'https://vedarai.ru/catalog/tours/k-vulkanu?utm_source=kuzmich-telegram',
     }]]);
     await post('Сколько стоит?');
     expect(m.tools).not.toHaveBeenCalled();
@@ -1115,9 +1117,10 @@ describe('турист: клавиатура, порядок ответов, д�
     const last = m.tgSend.mock.calls.at(-1)?.[0] as {
       replyMarkup?: { inline_keyboard?: Array<Array<{ text: string; url?: string; callback_data?: string }>> };
     };
+    // Кнопка — с меткой канала (#4237, lib/leads/ai-link-mark).
     expect(last.replyMarkup?.inline_keyboard).toEqual([[{
       text: 'Отправить запрос оператору',
-      url: 'https://vedarai.ru/catalog/tours/pyat-dney',
+      url: 'https://vedarai.ru/catalog/tours/pyat-dney?utm_source=kuzmich-telegram',
     }]]);
   });
 });

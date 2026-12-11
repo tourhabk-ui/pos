@@ -36,6 +36,7 @@
  */
 import { normalizeWidgetHost } from '@/lib/embed/widget-origin';
 import { OWN_REFERRER_HOSTS } from '@/lib/analytics/bot-detect';
+import { aiLinkWords } from '@/lib/leads/ai-link-mark';
 
 export interface VisitSource {
   referrer_host?: string;
@@ -108,11 +109,21 @@ const UTM_SAFE_RE = /^[\p{L}\p{N} ._+-]+$/u;
 /** Семь и больше цифр подряд (без разделителей) — телефон или номер документа. */
 const UTM_DIGIT_RUN_RE = /\d{7,}/;
 
+/**
+ * Знаки конца фразы и выделения Markdown в конце метки. Ссылку из ответа
+ * Кузьмича пишут в фразу или в выделение: «…?utm_source=kuzmich-telegram?»,
+ * «_…?utm_source=kuzmich-telegram_», и встроенный браузер мессенджера может
+ * взять «?», «!», «_» или «~» в адрес — это допустимые знаки адреса (Bugbot,
+ * #4282). Знаки снимаются, а не губят метку целиком: метки, которая
+ * кончается ими, не бывает.
+ */
+const UTM_TRAILING_PUNCT_RE = /[.,;:!?…_~]+$/;
+
 /** Метка ссылки: без управляющих символов, только безопасные знаки, не длиннее UTM_MAX. */
 export function utmValue(raw: unknown): string | null {
   const s = text(raw);
   if (!s) return null;
-  const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().replace(UTM_TRAILING_PUNCT_RE, '').trim();
   if (!clean || !UTM_SAFE_RE.test(clean)) return null;
   if (UTM_DIGIT_RUN_RE.test(clean.replace(/[\s._+-]/g, ''))) return null;
   return clean.length > UTM_MAX ? clean.slice(0, UTM_MAX) : clean;
@@ -151,13 +162,17 @@ export function withCleanVisitSource(sd: Record<string, unknown> | undefined): R
 /**
  * Источник визита словами — для строки «Откуда» и уведомления:
  * «пришёл с dzen.ru, метка ссылки «dzen / article»». Не записан — null.
+ * Своя метка ссылки из ответа Кузьмича (lib/leads/ai-link-mark) — словами:
+ * «по ссылке от Кузьмича в Telegram (по метке ссылки)».
  */
 export function visitSourceWords(sd: Record<string, unknown> | null | undefined): string | null {
   const visit = cleanVisitSource(sd ?? null);
   if (!visit) return null;
   const parts: string[] = [];
   if (visit.referrer_host) parts.push(`пришёл с ${visit.referrer_host}`);
-  const utm = [visit.utm_source, visit.utm_medium, visit.utm_campaign].filter(Boolean).join(' / ');
+  const ai = aiLinkWords(visit.utm_source);
+  if (ai) parts.push(`по ссылке ${ai} (по метке ссылки)`);
+  const utm = [ai ? undefined : visit.utm_source, visit.utm_medium, visit.utm_campaign].filter(Boolean).join(' / ');
   if (utm) parts.push(`метка ссылки «${utm}»`);
   return parts.join(', ');
 }
