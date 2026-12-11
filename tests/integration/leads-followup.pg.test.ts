@@ -1945,6 +1945,15 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
         return rows;
       };
 
+      // Утренняя сводка ядра пишет в тот же журнал такую же отметку дня под своим
+      // именем. Чужая отметка дайджест заявок не гасит (перепроверка 11.12).
+      const { KERNEL_DIGEST_AGENT_ID } = await import('@/lib/agents/kernel-digest');
+      await pool.query(
+        `INSERT INTO agent_run_history (agent_id, status, started_at, ended_at, duration_ms, items_processed, metadata)
+         VALUES ($1, 'success', NOW(), NOW(), 10, 0, $2::jsonb)`,
+        [KERNEL_DIGEST_AGENT_ID, JSON.stringify({ digest_date: kamchatkaDay(1), delivered: true })],
+      );
+
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
         // 09:10 по Камчатке: Telegram не принял — «не отправлено», отметки дня нет.
@@ -1989,6 +1998,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
         errors.mockRestore();
         if (prevToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = prevToken;
         if (prevChat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = prevChat;
+        await pool.query(`DELETE FROM agent_run_history WHERE agent_id = $1`, [KERNEL_DIGEST_AGENT_ID]);
       }
     });
 
@@ -2059,6 +2069,8 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       };
       const closed = [await mk('lost'), await mk('contacted'), await mk('cancelled'), await mk('converted')];
       const open = await mk('ai_qualified');
+      // Заявку разбирает модель — напоминание ждёт конца разбора: не уходит и не закрывается.
+      const processing = await mk('ai_processing');
 
       const { NextRequest } = await import('next/server');
       const { GET } = await import('@/app/api/cron/followups/route');
@@ -2075,6 +2087,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       const st = new Map(rows.map((r) => [r.lead_id, r.status]));
       for (const id of closed) expect(st.get(id), id).toBe('skipped');
       expect(st.get(open)).toBe('sent');
+      expect(st.get(processing)).toBe('pending');
     });
   });
 });
