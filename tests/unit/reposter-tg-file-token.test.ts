@@ -284,6 +284,8 @@ describe('репостер', () => {
     expect(sentToMax).toHaveLength(1);
     expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { token: 'max-upload-token' } }] });
     expect(textSent()).toEqual([]);
+    // Подтверждённый пост не пишет в лог ни «не подтвердил», ни «мог дойти».
+    expect(r.logged).toBe('');
   });
 
   it('вебхук: файл не скачался — уходит одна подпись, в логе причина без токена', async () => {
@@ -336,6 +338,7 @@ describe('репостер', () => {
     const photo = maxCalls.find((c) => c.fn === 'photo');
     expect(Buffer.isBuffer(photo?.args[0]) && (photo!.args[0] as Buffer).equals(PIXEL)).toBe(true);
     expect(textSent()).toEqual([]);
+    expect(r.logged).toBe('');
   });
 
   it('перенос старых постов: файл не скачался — одна подпись, причина в логе без токена', async () => {
