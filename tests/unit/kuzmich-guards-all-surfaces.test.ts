@@ -260,6 +260,14 @@ describe('ссылка на Ведар из ответа Кузьмича: ме�
     expect(await telegramOrMax('max')).toContain('https://vedarai.ru/places/avacha-pass?utm_source=kuzmich-max. Там же');
   });
 
+  it('вход без мессенджера (WhatsApp, Meta зовут Кузьмича без platform) — ссылка без метки: слов для их канала нет', async () => {
+    const reply = vi.fn();
+    await aiChat({ chatId: 203, text: LINK_QUESTION, mode: 'kuzmich', reply });
+    const text = field(reply.mock.calls.at(-1)?.[1] as string | undefined, 'no-platform');
+    expect(text).toContain('https://vedarai.ru/places/avacha-pass');
+    expect(text).not.toContain('utm_source');
+  });
+
   it('история чата и память пишут ответ без метки', async () => {
     await telegramOrMax('tg');
     const written = dbQuery.mock.calls.flatMap((c) => (Array.isArray(c[1]) ? c[1] : [])).filter((p) => typeof p === 'string');

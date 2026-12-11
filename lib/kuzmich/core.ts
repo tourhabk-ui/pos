@@ -3583,7 +3583,7 @@ export async function aiChat(opts: {
   // пришёл от Кузьмича в Telegram или MAX. Метится только то, что уходит
   // человеку: история и заметки памяти пишут ответ без метки.
   const reply: ReplyFn = messenger
-    ? (id, msg, quick) => opts.reply(id, markAiLinks(msg, platform === 'max' ? 'max' : 'telegram'), quick)
+    ? (id, msg, ...rest) => opts.reply(id, markAiLinks(msg, platform === 'max' ? 'max' : 'telegram'), ...rest)
     : opts.reply;
 
   // Предел на один чат Telegram/MAX — до записи в историю и до модели

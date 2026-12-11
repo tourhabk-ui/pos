@@ -18,6 +18,7 @@ describe('что метится', () => {
     expect(T('Карточка: https://vedarai.ru/catalog/tours/avacha-1.')).toBe('Карточка: https://vedarai.ru/catalog/tours/avacha-1?utm_source=kuzmich-telegram.');
     expect(T('Смотри https://vedarai.ru/places/12, там погода')).toBe('Смотри https://vedarai.ru/places/12?utm_source=kuzmich-telegram, там погода');
     expect(T('Сайт: https://vedarai.ru!')).toBe('Сайт: https://vedarai.ru/?utm_source=kuzmich-telegram!');
+    expect(T('Сайт: https://vedarai.ru.')).toBe('Сайт: https://vedarai.ru/?utm_source=kuzmich-telegram.');
   });
 
   it('каждый канал — своя метка', () => {
