@@ -426,11 +426,17 @@ export const TELEGRAM_MAX_ENTITIES = 100;
 
 /**
  * Сколько сущностей оформления Telegram сделает из разметки — так, как их
- * делает разбор HTML у Bot API. Сущность — тег из набора Telegram, внутри
- * которого есть видимый текст: пустой тег (`<b></b>`) сущности не даёт.
- * Оформление внутри `<pre>` и `<code>` Telegram снимает, а `<code class=…>`
- * внутри `<pre>` — язык этого `<pre>`, а не вторая сущность. Незнакомый тег
+ * делает разбор HTML у Bot API, но не меньше. Сущность — тег из набора
+ * Telegram, внутри которого есть видимый текст: пустой тег (`<b></b>`)
+ * сущности не даёт. `<code>` в самом начале `<pre>` — язык этого `<pre>`
+ * (`<pre><code class="language-…">`), а не вторая сущность. Незнакомый тег
  * не считается: такое сообщение Bot API не примет вовсе (`telegramHtmlIssue`).
+ * Оформление внутри `<pre>` и `<code>` считается, хотя Telegram его обычно
+ * снимает: `<blockquote>` внутри снимает уже сам `<pre>`, а оформление
+ * остаётся (шестая проверка 11.12), и мера не угадывает, что останется, —
+ * лишняя сущность в счёте безопаснее недостающей. Жирный или курсив, внутри
+ * которого ссылка, Telegram может разбить на несколько сущностей; мера
+ * считает тег один раз, как и до 11.12.
  * Незакрытый тег считается так, как его закроет починка (`balanceTags`), —
  * до конца текста или до закрытия внешнего; лишний закрывающий не считается
  * (пятая проверка 11.12: прежний счёт всех открывающих тегов отклонял подпись,
@@ -441,31 +447,30 @@ export const TELEGRAM_MAX_ENTITIES = 100;
  * их мера не считает.
  */
 export function telegramEntityCount(text: string): number {
-  const open: Array<{ name: string; at: number }> = [];
+  // language — `<code>` в самом начале `<pre>`: язык этого `<pre>`, не сущность.
+  const open: Array<{ name: string; at: number; language: boolean }> = [];
   let n = 0;
   let visible = 0;
   let pos = 0;
-  // Сколько открытых pre и code и сколько открыто каждого имени: «внутри
-  // них» и «закрывать нечего» — без прохода по стеку, иначе сотни лишних
-  // закрывающих при глубокой вложенности стоили бы квадрата.
-  let inCode = 0;
+  // Сколько открыто каждого имени: «закрывать нечего» — без прохода по
+  // стеку, иначе сотни лишних закрывающих при глубокой вложенности стоили бы
+  // квадрата.
   const openOf = new Map<string, number>();
-  const isCode = (name: string): boolean => name === 'pre' || name === 'code';
   const close = (): void => {
     const e = open.pop();
     if (!e) return;
     openOf.set(e.name, (openOf.get(e.name) ?? 1) - 1);
-    if (isCode(e.name)) inCode--;
-    if (visible > e.at && inCode === 0) n++;
+    if (visible > e.at && !e.language) n++;
   };
   for (const t of tokens(text)) {
     visible += telegramVisibleLength(text.slice(pos, t.start));
     pos = t.end;
     if (!TELEGRAM_TAGS.has(t.name)) continue;
     if (!t.closing) {
-      open.push({ name: t.name, at: visible });
+      const top = open[open.length - 1];
+      const language = t.name === 'code' && top?.name === 'pre' && top.at === visible;
+      open.push({ name: t.name, at: visible, language });
       openOf.set(t.name, (openOf.get(t.name) ?? 0) + 1);
-      if (isCode(t.name)) inCode++;
       continue;
     }
     if (!openOf.get(t.name)) continue;
