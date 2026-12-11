@@ -4,11 +4,17 @@ import { useEffect } from 'react';
 import { installSOSFlush } from '@/lib/offline/pending-queue';
 import { installFieldQueuesFlush } from '@/lib/offline/field-queues';
 import { reportSwRegistration } from '@/lib/offline/sw-status';
-import { isForeignSurface } from '@/lib/embed/widget-frame';
+import { isForeignSurface, MINIAPP_APP_PATH } from '@/lib/embed/widget-frame';
 import { askShellRefresh } from '@/lib/offline/shell-refresh';
+
+/** Мини-приложение туриста `/m` (MAX и Telegram): своя лёгкая поверхность, прекэша сайта на ней нет. */
+export function isMiniappHome(pathname: string): boolean {
+  return pathname === MINIAPP_APP_PATH || pathname.startsWith(`${MINIAPP_APP_PATH}/`);
+}
 
 export function ServiceWorkerRegistrar() {
   useEffect(() => {
+    let cancelLoad: (() => void) | null = null;
     // Виджет в iframe на сайте партнёра: service worker Ведара ставился
     // каждому посетителю партнёра (кэш ~1,8 МБ) без визита на Ведар. Офлайн-
     // контур и дослыв SOS там не нужны — это форма заявки и чат.
@@ -19,10 +25,16 @@ export function ServiceWorkerRegistrar() {
     // экран теперь может сказать словами, что офлайн недоступен.
     if ('serviceWorker' in navigator) {
       reportSwRegistration('registering');
-      navigator.serviceWorker
+      // В мини-приложении /m (вариант «б», 11.12) воркер ставится ПОСЛЕ события
+      // load окна: первый экран и его данные не спорят с ним за сеть. Прекэша
+      // сайта на /m нет ни при установке (см. install в sw.js), ни через
+      // REFRESH_SHELL: страницы сайта человек в мессенджере не открывал.
+      const mini = isMiniappHome(window.location.pathname);
+      const register = () => navigator.serviceWorker
         .register('/sw.js', { scope: '/' })
         .then(() => {
           reportSwRegistration('ready');
+          if (mini) return;
           // Прекэш под текущую сборку (10.11): без этого в памяти телефона
           // лежал HTML старой сборки без своих файлов, и без сети SOS и
           // «Связи нет» ломались. Через пару секунд после загрузки — чтобы не
@@ -36,6 +48,13 @@ export function ServiceWorkerRegistrar() {
           reportSwRegistration('failed', detail);
           console.error('Service Worker не зарегистрировался:', detail);
         });
+      if (mini && document.readyState !== 'complete') {
+        const onLoad = () => { void register(); };
+        window.addEventListener('load', onLoad, { once: true });
+        cancelLoad = () => window.removeEventListener('load', onLoad);
+      } else {
+        void register();
+      }
     } else {
       reportSwRegistration('unsupported');
     }
@@ -47,6 +66,7 @@ export function ServiceWorkerRegistrar() {
     // (#2448): до 14.10 они уходили только при открытом экране, и открытое со
     // связью приложение очередь лишь считало.
     installFieldQueuesFlush();
+    return () => { cancelLoad?.(); };
   }, []);
 
   return null;

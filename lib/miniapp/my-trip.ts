@@ -145,6 +145,17 @@ export function tripState(status: string | null, date: string | null, today: str
   return 'closed';
 }
 
+/**
+ * Ваучер доступен у подтверждённой или завершённой брони и только пока дата
+ * поездки не прошла (тот же календарь Камчатки, что у tripState). У прошедшей
+ * брони кнопки «Ваучер» нет, а сервер ваучера (MINIAPP_VOUCHER_SQL) отказывает
+ * по тому же правилу: одной лишь скрытой кнопки мало.
+ */
+export function voucherAllowed(status: string | null, date: string | null, today: string): boolean {
+  if (status !== 'confirmed' && status !== 'completed') return false;
+  return date === null || date.slice(0, 10) >= today;
+}
+
 export function tripHuman(status: string | null): string {
   return (status !== null && HUMAN[status]) || 'Статус брони уточните у оператора в чате бота.';
 }
@@ -236,7 +247,7 @@ export async function loadMiniappTrip(
         ? 'Дата поездки прошла.'
         : tripHuman(r.status),
       situation,
-      voucher: r.status === 'confirmed' || r.status === 'completed',
+      voucher: voucherAllowed(r.status, r.date, today),
     };
     const phone = state === 'confirmed' || state === 'day' ? cleanPhone(r.operator_phone) : null;
     if (phone) item.operatorPhone = phone;
@@ -245,7 +256,11 @@ export async function loadMiniappTrip(
   return { outcome: 'ok', items };
 }
 
-/** Ваучер владельца: та же выборка, что у /api/bookings/[id]/voucher, плюс статус. */
+/**
+ * Ваучер владельца: та же выборка, что у /api/bookings/[id]/voucher, плюс статус.
+ * $3 — сегодняшний день по Камчатке: бронь с датой раньше сегодняшней ваучер
+ * не отдаёт (то же правило, что `voucherAllowed` для кнопки на экране).
+ */
 export const MINIAPP_VOUCHER_SQL = `
   SELECT b.id::text AS id, b.booking_date AS date, b.participants,
          COALESCE(b.final_price, b.base_total_price) AS total_price,
@@ -256,4 +271,5 @@ export const MINIAPP_VOUCHER_SQL = `
     LEFT JOIN partners p ON t.operator_id = p.id
    WHERE b.id = $1::bigint AND b.user_id = $2::uuid AND b.deleted_at IS NULL
      AND b.booking_status IN ('confirmed', 'completed')
+     AND (b.booking_date IS NULL OR b.booking_date >= $3::date)
    LIMIT 1`;

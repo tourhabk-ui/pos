@@ -5,7 +5,8 @@
  * AUTH: та же подписанная initData, что у /api/miniapp/my-trip. Номер брони —
  * в теле запроса, не в адресе: ни токена, ни вечной ссылки, которую можно
  * переслать. Чужая, неподтверждённая или несуществующая бронь — одинаковый
- * 404, без «нет доступа». Число участников и сумма — только внутри этого PDF
+ * 404, без «нет доступа». Бронь с датой раньше сегодняшней (Камчатка) — тоже
+ * 404: ваучер прошлой поездки не открывается. Число участников и сумма — только внутри этого PDF
  * (исключение владельца 06.12 к правилу «размер группы не уходит в браузер»).
  * Ответ не кэшируется нигде: Cache-Control: private, no-store.
  */
@@ -16,6 +17,7 @@ import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 
 import { normalizeBookingId } from '@/lib/bookings/booking-id';
 import { generateBookingVoucherPDF } from '@/lib/pdf/booking-voucher';
+import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { MINIAPP_VOUCHER_SQL, miniappAuth } from '@/lib/miniapp/my-trip';
 import { NO_STORE, json, refusal } from '@/lib/miniapp/respond';
 
@@ -44,7 +46,7 @@ export async function POST(req: NextRequest) {
   if (!ref) return json({ outcome: 'not_found' }, 404);
 
   try {
-    const { rows } = await query<VoucherRow>(MINIAPP_VOUCHER_SQL, [ref, auth.userId]);
+    const { rows } = await query<VoucherRow>(MINIAPP_VOUCHER_SQL, [ref, auth.userId, kamchatkaToday()]);
     const b = rows[0];
     if (!b) return json({ outcome: 'not_found' }, 404);
     const pdf = await generateBookingVoucherPDF({

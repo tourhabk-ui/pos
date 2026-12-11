@@ -56,7 +56,7 @@ export function MiniAppProvider({ children }: { children: React.ReactNode }) {
 export type TripView =
   | { kind: 'loading' }
   | { kind: 'outside' }
-  /** Edge ещё не пускает роут без JWT (нужно слово владельца по зоне public-api-routes). */
+  /** Edge ответил 401 без исхода роута: список броней не открылся (роуты уже открыты в public-api-routes — это страховка). */
   | { kind: 'closed' }
   | { kind: 'unlinked' }
   | { kind: 'expired' }
@@ -79,7 +79,7 @@ export async function fetchTrip(l: MiniAppLaunch): Promise<TripView> {
   try {
     const res = await fetch('/api/miniapp/my-trip', { headers: miniappHeaders(l), cache: 'no-store', credentials: 'omit' });
     const body = (await res.json().catch(() => null)) as { outcome?: string; items?: MiniappTripItem[] } | null;
-    // 401 роута — «подпись устарела»; 401 Edge (без outcome) — путь ещё закрыт.
+    // 401 роута — «подпись устарела»; 401 без outcome (ответ Edge) — список не открылся.
     if (res.status === 401) return { kind: body?.outcome === 'forbidden' ? 'expired' : 'closed' };
     if (!res.ok || !body) return { kind: 'failed' };
     if (body.outcome === 'unlinked') return { kind: 'unlinked' };
@@ -94,17 +94,34 @@ export async function fetchTrip(l: MiniAppLaunch): Promise<TripView> {
   }
 }
 
-export function useMyTrip(): TripView {
+/**
+ * Брони и повтор запроса. `retry` заново читает подпись из моста (после
+ * «подпись устарела» мессенджер мог выдать свежую) и спрашивает сервер ещё
+ * раз; пока идёт запрос, экран — заглушка. Кэша нет, ответ только в памяти.
+ */
+export function useMyTripRetry(): { view: TripView; retry: () => void } {
   const { ready, launch } = useMiniApp();
   const [view, setView] = useState<TripView>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const [fresh, setFresh] = useState<MiniAppLaunch | null>(null);
   useEffect(() => {
-    if (!ready || !launch) return;
+    const l = fresh ?? launch;
+    if (!ready || !l) return;
     let alive = true;
-    fetchTrip(launch).then((v) => { if (alive) setView(v); });
+    fetchTrip(l).then((v) => { if (alive) setView(v); });
     return () => { alive = false; };
-  }, [ready, launch]);
-  if (ready && !launch) return { kind: 'outside' };
-  return view;
+  }, [ready, launch, fresh, attempt]);
+  const retry = () => {
+    setView({ kind: 'loading' });
+    setFresh(miniAppLaunch());
+    setAttempt((n) => n + 1);
+  };
+  if (ready && !launch) return { view: { kind: 'outside' }, retry };
+  return { view, retry };
+}
+
+export function useMyTrip(): TripView {
+  return useMyTripRetry().view;
 }
 
 /**

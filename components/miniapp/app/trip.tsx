@@ -10,12 +10,12 @@
  * только если сервер его отдал (решение владельца 06.12).
  */
 import { useState } from 'react';
-import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, Ticket, LogIn } from 'lucide-react';
+import { Check, Clock, FileText, Map as MapIcon, MessageCircle, Phone, RefreshCw, Ticket, LogIn } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
 import type { MiniappSituation, MiniappTripItem } from '@/lib/miniapp/trip-item';
-import { Alert, BotBtn, Btn, ExtBtn, Screen, ruDay } from './ui';
+import { Alert, BotBtn, Btn, ExtBtn, Screen, Skeleton, ruDay } from './ui';
 import { ExtLink } from './links';
-import { miniappHeaders, primaryItem, useMiniApp, useMyTrip, type TripView } from './state';
+import { miniappHeaders, primaryItem, useMiniApp, useMyTripRetry, type TripView } from './state';
 
 /** Вход на сайте — единственная дверь (аккаунт из мессенджера здесь не создаётся). */
 function SignInBtn({ primary = false }: { primary?: boolean }) {
@@ -25,21 +25,33 @@ function SignInBtn({ primary = false }: { primary?: boolean }) {
 const SIGN_IN = new Set(['unlinked', 'outside', 'closed']);
 
 /* ─── 04 Заявок пока нет (и все «не знаю, чьи брони») ──────────────────── */
-export function NoTripScreen({ reason }: { reason: 'none' | 'unlinked' | 'outside' | 'closed' | 'expired' | 'failed' }) {
+/** Повторный запрос на тех же экранах: «Повторить» — после сбоя, «Обновить» — когда подпись устарела. */
+function RetryBtn({ onClick, label, sub }: { onClick: () => void; label: string; sub: string }) {
+  return (
+    <button type="button" className="btn p big" onClick={onClick} data-retry>
+      <RefreshCw size={24} aria-hidden className="ic" />
+      <span>{label}<small>{sub}</small></span>
+    </button>
+  );
+}
+
+export function NoTripScreen({ reason, onRetry }: { reason: 'none' | 'unlinked' | 'outside' | 'closed' | 'expired' | 'failed'; onRetry?: () => void }) {
   const head = {
     none: { t: 'Заявок пока нет', s: 'Заявку оставляют на сайте, в браузере. Здесь личные данные не вводятся. Оператор ответит сам, ответ появится в «Моей поездке».' },
     unlinked: { t: 'Не знаю, чьи это брони', s: 'Этот аккаунт мессенджера не связан с аккаунтом Ведара. Войдите на сайте через Telegram или MAX — после этого брони появятся здесь.' },
     outside: { t: 'Откройте приложение из чата бота', s: 'Брони показываются только в Telegram или MAX, когда приложение открыто из чата Кузьмича. В браузере — в кабинете на сайте.' },
-    closed: { t: 'Брони — в кабинете на сайте', s: 'В приложении список броней пока не открыт. Ваши брони и ваучеры есть в кабинете на сайте после входа.' },
-    expired: { t: 'Откройте приложение заново', s: 'Подпись мессенджера устарела. Закройте приложение и откройте его из чата бота ещё раз.' },
-    failed: { t: 'Список броней не загрузился', s: 'Это сбой на нашей стороне, а не «заявок нет». Повторите через минуту.' },
+    closed: { t: 'Брони — в кабинете на сайте', s: 'Список броней здесь сейчас не открылся. Ваши брони и ваучеры есть в кабинете на сайте после входа.' },
+    expired: { t: 'Откройте приложение заново', s: 'Подпись мессенджера устарела. Нажмите «Обновить»; если не помогло, закройте приложение и откройте его из чата бота ещё раз.' },
+    failed: { t: 'Список броней не загрузился', s: 'Это сбой на нашей стороне, а не «заявок нет». Нажмите «Повторить» или попробуйте через минуту.' },
   }[reason];
   return (
     <Screen title="Заявка на тур" back="/m">
       <h1 className="t">{head.t}</h1>
       <p className="sub">{head.s}</p>
+      {onRetry && reason === 'failed' && <RetryBtn onClick={onRetry} label="Повторить" sub="загрузить брони ещё раз" />}
+      {onRetry && reason === 'expired' && <RetryBtn onClick={onRetry} label="Обновить" sub="запросить брони заново" />}
       {SIGN_IN.has(reason) && <SignInBtn primary />}
-      <ExtBtn primary={!SIGN_IN.has(reason)} big={!SIGN_IN.has(reason)} href="/catalog" icon={MapIcon} title="Выбрать тур на сайте" sub="откроется в браузере" />
+      <ExtBtn primary={!SIGN_IN.has(reason) && reason !== 'failed' && reason !== 'expired'} big={!SIGN_IN.has(reason) && reason !== 'failed' && reason !== 'expired'} href="/catalog" icon={MapIcon} title="Выбрать тур на сайте" sub="откроется в браузере" />
       <ExtBtn href="/request" icon={FileText} title="Не знаете, какой тур?" sub="заявка на подбор · откроется в браузере" />
       <BotBtn icon={MessageCircle} title="Уже оставляли заявку?" sub="пришлите её код в чат бота — она появится в «Моей поездке» бота" />
     </Screen>
@@ -135,18 +147,20 @@ export function TelOperator({ phone }: { phone: string }) {
   );
 }
 
+/** Высота заглушки — с экран «Моей поездки» (плашка, тур, звонок, чат): данные приходят без скачка. */
 function Loading({ title }: { title: string }) {
-  return <Screen title={title} back="/m"><p className="sk">Загружаю…</p></Screen>;
+  return <Screen title={title} back="/m"><Skeleton label="Загружаю…" height={280} bars={3} /></Screen>;
 }
 
-export function TripRoute({ view }: { view: TripView }) {
+export function TripRoute({ view, onRetry }: { view: TripView; onRetry?: () => void }) {
   if (view.kind === 'loading') return <Loading title="Моя поездка" />;
   if (view.kind === 'ok') return <TripScreen items={view.items} />;
-  return <NoTripScreen reason={view.kind} />;
+  return <NoTripScreen reason={view.kind} onRetry={onRetry} />;
 }
 
 export function TripPage() {
-  return <TripRoute view={useMyTrip()} />;
+  const { view, retry } = useMyTripRetry();
+  return <TripRoute view={view} onRetry={retry} />;
 }
 
 /* ─── 06 Ваучер ────────────────────────────────────────────────────────── */
@@ -225,13 +239,14 @@ export function VoucherScreen({ item }: { item: MiniappTripItem | null }) {
   );
 }
 
-export function VoucherRoute({ view }: { view: TripView }) {
+export function VoucherRoute({ view, onRetry }: { view: TripView; onRetry?: () => void }) {
   if (view.kind === 'loading') return <Loading title="Ваучер" />;
-  if (view.kind !== 'ok') return <NoTripScreen reason={view.kind} />;
+  if (view.kind !== 'ok') return <NoTripScreen reason={view.kind} onRetry={onRetry} />;
   const it = primaryItem(view.items.filter((i) => i.voucher));
   return <VoucherScreen item={it} />;
 }
 
 export function VoucherPage() {
-  return <VoucherRoute view={useMyTrip()} />;
+  const { view, retry } = useMyTripRetry();
+  return <VoucherRoute view={view} onRetry={retry} />;
 }
