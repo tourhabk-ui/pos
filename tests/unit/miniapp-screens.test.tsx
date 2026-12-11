@@ -21,11 +21,11 @@ vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));
 
-import { StartScreen, PlacesScreen, RouteScreen, SosScreen, verdictAlert } from '@/components/miniapp/app/tourist';
+import { StartScreen, PlacesScreen, RouteScreen, SosScreen, verdictAlert, verdictText } from '@/components/miniapp/app/tourist';
 import { NoTripScreen, TripPage, TripScreen, VoucherScreen } from '@/components/miniapp/app/trip';
 import { OfflineScreen } from '@/components/miniapp/app/offline';
 import { CabinetScreen, GuideScreen, OperatorScreen, PartnerScreen } from '@/components/miniapp/app/roles';
-import { MiniAppProvider, forgetTrip } from '@/components/miniapp/app/state';
+import { MiniAppProvider, forgetTrip, primaryItem } from '@/components/miniapp/app/state';
 import type { MiniappTripItem } from '@/lib/miniapp/trip-item';
 
 const SAFETY = { success: true, data: { hasAlert: true, topTitle: 'Пепловый выброс', source: 'МЧС России по Камчатскому краю (VK)', dataUpdatedAt: '2026-12-07T05:21:25.941Z',
@@ -253,5 +253,69 @@ describe('SOS и роли', () => {
     }
     const { container } = render(<CabinetScreen />);
     expect(container.querySelector('a[href="https://vedarai.ru/auth/login"]')).not.toBeNull();
+  });
+});
+
+describe('исправления по замечаниям Эскиза к #4232 (11.12)', () => {
+  const past = item({ ref: '201', tour: 'Старая поездка (прошла)', date: '2026-11-20', state: 'closed', human: 'Дата поездки прошла.' });
+  const fresh = item({ ref: '202', tour: 'Новая заявка: вулкан', date: '2026-12-20', state: 'waiting', voucher: false, human: 'Ждём ответа оператора.' });
+
+  it('primaryItem: прошедшая закрытая не главная, главная — новая заявка', () => {
+    expect(primaryItem([past, fresh])?.ref).toBe('202');
+    expect(primaryItem([fresh, past])?.ref).toBe('202');
+  });
+
+  it('primaryItem: среди будущих главная ближайшая по дате; день тура и подтверждённая идут раньше ждущей', () => {
+    const a = item({ ref: 'a', state: 'confirmed', date: '2026-12-30' });
+    const b = item({ ref: 'b', state: 'confirmed', date: '2026-12-15' });
+    const w = item({ ref: 'w', state: 'waiting', date: '2026-12-12' });
+    const d = item({ ref: 'd', state: 'day', date: '2026-12-11' });
+    expect(primaryItem([a, b])?.ref).toBe('b');
+    expect(primaryItem([w, a, b])?.ref).toBe('b');
+    expect(primaryItem([w, a, b, d])?.ref).toBe('d');
+  });
+
+  it('primaryItem: среди одних закрытых главная самая свежая; без дат — первая; пусто — null', () => {
+    const o1 = item({ ref: 'o1', state: 'closed', date: '2026-10-01' });
+    const o2 = item({ ref: 'o2', state: 'closed', date: '2026-11-20' });
+    expect(primaryItem([o1, o2])?.ref).toBe('o2');
+    expect(primaryItem([item({ ref: 'n1', state: 'closed', date: null }), item({ ref: 'n2', state: 'closed', date: null })])?.ref).toBe('n1');
+    expect(primaryItem([])).toBeNull();
+  });
+
+  it('экран «Моя поездка»: новая заявка — главная, прошедшая — в «Другие брони», телефона оператора нет', () => {
+    const { container } = render(<TripScreen items={[past, fresh]} />);
+    expect(container.querySelector('main h1.t')?.textContent).toBe('Новая заявка: вулкан');
+    const others = [...container.querySelectorAll('.card')].find((c) => c.querySelector('h2')?.textContent === 'Другие брони');
+    expect(others?.textContent).toContain('Старая поездка (прошла)');
+    expect(others?.textContent).not.toContain('Новая заявка');
+    expect(container.querySelector('[data-operator-call]')).toBeNull();
+  });
+
+  it('вердикт: оговорка «Не смог узнать… не значит, что спокойно» в основном тексте плашки, не в строке источника', async () => {
+    verdict = { verdict: { status: 'caution', code: 'alert_warning', reason: 'Причина из сводки', unknown: ['погоду', 'закрытия'], label: 'x' }, signals: { closures: [] } };
+    const { container } = render(<RouteScreen id="55cb0779-4e54-4a2b-9f8d-d84828274a0f" />);
+    await waitFor(() => expect(container.querySelector('[data-alert]')).not.toBeNull());
+    const al = container.querySelector('[data-alert]')!;
+    expect(al.querySelector('p')?.textContent).toBe('Причина из сводки. Не смог узнать: погоду, закрытия. Это не значит, что спокойно.');
+    expect(al.querySelector('.src')?.textContent).toBe('Сводка Ведара по маршруту');
+  });
+
+  it('verdictText: формулировка прежняя, точки не задваиваются, запрет сохраняет «Не выходите»', () => {
+    expect(verdictText('Причина', false, [])).toBe('Причина');
+    expect(verdictText('Причина.', false, ['погоду'])).toBe('Причина. Не смог узнать: погоду. Это не значит, что спокойно.');
+    expect(verdictText('Закрыто', true, ['погоду'])).toBe('Закрыто. Не выходите на этот маршрут. Не смог узнать: погоду. Это не значит, что спокойно.');
+  });
+
+  it('стили: у списка на экране SOS есть цифры, у заголовка карточки жирность 700', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const css = readFileSync(join(process.cwd(), 'app/m/miniapp.css'), 'utf-8');
+    expect(css).toMatch(/\.vm \.ol \{[^}]*list-style:\s*decimal/);
+    expect(css).toMatch(/\.vm \.card h2 \{[^}]*font-weight:\s*700/);
+    const { container } = render(<SosScreen />);
+    const ol = container.querySelector('ol.ol');
+    expect(ol).not.toBeNull();
+    expect(ol!.querySelectorAll('li').length).toBe(3);
   });
 });

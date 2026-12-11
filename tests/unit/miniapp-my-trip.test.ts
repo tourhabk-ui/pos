@@ -189,6 +189,51 @@ describe('только свои брони, без числа участнико
     for (const s of ['cancelled', 'completed', 'no_show', null, 'что-то']) expect(tripState(s, plus(3), TODAY)).toBe('closed');
   });
 
+  it('дата раньше сегодняшней — бронь закрыта при любом статусе, день тура остаётся днём', () => {
+    expect(tripState('confirmed', plus(-1), TODAY)).toBe('closed');
+    expect(tripState('confirmed', plus(-30), TODAY)).toBe('closed');
+    expect(tripState('new', plus(-1), TODAY)).toBe('closed');
+    expect(tripState('pending_payment', plus(-2), TODAY)).toBe('closed');
+    expect(tripState('confirmed', TODAY, TODAY)).toBe('day');
+    expect(tripState('new', TODAY, TODAY)).toBe('waiting');
+    // без даты прежнее поведение: подтверждённая остаётся подтверждённой
+    expect(tripState('confirmed', null, TODAY)).toBe('confirmed');
+  });
+
+  it('прошедшая подтверждённая бронь + новая заявка: прошедшая закрыта, без телефона оператора, с честным текстом', async () => {
+    const query = vi.fn(async (sql: string) => (sql === MINIAPP_BOOKINGS_SQL
+      ? { rows: [
+        { id: '202', date: plus(14), status: 'new', tour_id: 6, tour: 'Новая заявка: вулкан', operator_phone: null },
+        { id: '201', date: plus(-20), status: 'confirmed', tour_id: 5, tour: 'Старая поездка', operator_phone: '+7 (415) 200-00-01' },
+      ] }
+      : { rows: [] })) as never;
+    const trip = await loadMiniappTrip(USER_ID, { query, judge: null });
+    if (trip.outcome !== 'ok') throw new Error('ожидались брони');
+    const old = trip.items.find((i) => i.ref === '201')!;
+    const fresh = trip.items.find((i) => i.ref === '202')!;
+    expect(old.state).toBe('closed');
+    expect(old.operatorPhone).toBeUndefined();
+    expect(old.human).toBe('Дата поездки прошла.');
+    expect(old.situation).toEqual({ kind: 'none' });
+    expect(fresh.state).toBe('waiting');
+    expect(fresh.operatorPhone).toBeUndefined();
+    // число участников и сумма по-прежнему не уходят в JSON
+    expect(JSON.stringify(trip)).not.toMatch(/participants|total_price|final_price/);
+  });
+
+  it('прошедшая завершённая и отменённая бронь держат свои слова, не «дата прошла»', async () => {
+    const query = vi.fn(async (sql: string) => (sql === MINIAPP_BOOKINGS_SQL
+      ? { rows: [
+        { id: '1', date: plus(-5), status: 'completed', tour_id: 5, tour: 'А', operator_phone: null },
+        { id: '2', date: plus(-5), status: 'cancelled', tour_id: 5, tour: 'Б', operator_phone: null },
+      ] }
+      : { rows: [] })) as never;
+    const trip = await loadMiniappTrip(USER_ID, { query, judge: null });
+    if (trip.outcome !== 'ok') throw new Error('ожидались брони');
+    expect(trip.items.map((i) => i.human)).toEqual(['Поездка завершена.', 'Бронь отменена.']);
+    expect(trip.items.every((i) => i.state === 'closed')).toBe(true);
+  });
+
   it('обстановка: дальше 5 дней — «покажем ближе», в окне без источников — «не проверил», не «спокойно»', async () => {
     const query = vi.fn(async (sql: string) => (sql === MINIAPP_BOOKINGS_SQL
       ? { rows: [

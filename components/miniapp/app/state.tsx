@@ -107,12 +107,23 @@ export function useMyTrip(): TripView {
   return view;
 }
 
-/** Главная бронь экрана: день тура, затем подтверждённая, затем ждущая, затем прочие. */
+/**
+ * Главная бронь экрана: день тура, затем подтверждённая, затем ждущая, затем
+ * закрытые (в том числе прошедшие по дате). Внутри состояния — ближайшая по
+ * дате вперёд; среди закрытых — самая свежая; без даты — в конце.
+ */
 export function primaryItem(items: MiniappTripItem[]): MiniappTripItem | null {
   const order: MiniappTripItem['state'][] = ['day', 'confirmed', 'waiting', 'closed'];
   for (const s of order) {
-    const it = items.find((i) => i.state === s);
-    if (it) return it;
+    const same = items.filter((i) => i.state === s);
+    if (same.length === 0) continue;
+    const dated = same.filter((i) => i.date !== null);
+    if (dated.length === 0) return same[0]!;
+    return dated.reduce((best, i) => {
+      const a = i.date!;
+      const b = best.date!;
+      return (s === 'closed' ? a > b : a < b) ? i : best;
+    });
   }
   return null;
 }

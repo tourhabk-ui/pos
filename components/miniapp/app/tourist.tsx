@@ -139,6 +139,17 @@ export function verdictAlert(v: Verdict['verdict']): { kind: 'rd' | 'am' | 'in';
   return { kind: 'in', title: 'Запретов на сегодня не нашёл' };
 }
 
+/**
+ * Текст плашки вердикта. Оговорка «не смог узнать … не значит, что спокойно»
+ * идёт в основном тексте, а не в серой строке источника (замечание Эскиза к #4232).
+ */
+export function verdictText(reason: string, banned: boolean, unknown: string[]): string {
+  const head = `${reason}${banned ? '. Не выходите на этот маршрут.' : ''}`;
+  if (unknown.length === 0) return head;
+  const sep = /[.!?]$/.test(head) ? ' ' : '. ';
+  return `${head}${sep}Не смог узнать: ${unknown.join(', ')}. Это не значит, что спокойно.`;
+}
+
 export function RouteScreen({ id }: { id: string }) {
   const valid = /^[0-9a-f-]{36}$/i.test(id);
   const route = useJson(valid ? `/api/routes/${id}` : null, pickRoute);
@@ -161,8 +172,8 @@ export function RouteScreen({ id }: { id: string }) {
             <Alert
               kind={a.kind}
               title={a.title}
-              text={<>{v.reason}{a.kind === 'rd' ? '. Не выходите на этот маршрут.' : ''}</>}
-              source={v.unknown.length > 0 ? `Не смог узнать: ${v.unknown.join(', ')}. Это не значит, что спокойно.` : 'Сводка Ведара по маршруту'}
+              text={verdictText(v.reason, a.kind === 'rd', v.unknown)}
+              source="Сводка Ведара по маршруту"
               icon={a.kind === 'rd' ? Ban : undefined}
             />
             {closures.length > 0 && (

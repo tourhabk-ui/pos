@@ -44,7 +44,7 @@
 .vm .sub { font-size: 14px; line-height: 1.4; color: var(--vm-ts); margin: 0 0 14px; }
 .vm .sm { font-size: 13px; line-height: 1.4; color: var(--vm-ts); margin: 0 0 12px; }
 .vm .card { background: var(--vm-card); border: 1px solid var(--vm-bd); border-radius: 8px; padding: 14px 16px; margin: 0 0 12px; }
-.vm .card h2 { font-size: 17px; line-height: 1.3; margin: 0 0 6px; }
+.vm .card h2 { font-size: 17px; line-height: 1.3; font-weight: 700; margin: 0 0 6px; }
 .vm .card p { font-size: 15px; }
 .vm .list { padding: 4px 16px; }
 
@@ -84,7 +84,7 @@
 .vm .dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; }
 .vm .dl dt { color: var(--vm-ts); font-size: 14px; padding-top: 3px; }
 .vm .dl dd { margin: 0; font-weight: 600; font-size: 17px; line-height: 1.3; }
-.vm .ol { margin: 6px 0 0; padding-left: 20px; font-size: 15px; }
+.vm .ol { margin: 6px 0 0; padding-left: 20px; font-size: 15px; list-style: decimal; }
 .vm .ol li { margin: 0 0 6px; }
 .vm details summary { display: flex; align-items: center; min-height: 56px; font-size: 17px; font-weight: 600; cursor: pointer; }
 .vm details .rl { min-height: 48px; }

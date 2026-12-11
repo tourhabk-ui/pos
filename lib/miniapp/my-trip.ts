@@ -133,8 +133,13 @@ const HUMAN: Record<string, string> = {
   no_show: 'Бронь закрыта оператором.',
 };
 
-/** Состояние экрана по статусу брони и дате (день тура — по календарю Камчатки). */
+/**
+ * Состояние экрана по статусу брони и дате (день тура — по календарю Камчатки).
+ * Бронь с датой раньше сегодняшней закрыта при любом статусе: прошедшая
+ * подтверждённая не остаётся главной и не держит телефон оператора на экране.
+ */
 export function tripState(status: string | null, date: string | null, today: string): MiniappTripState {
+  if (date !== null && date.slice(0, 10) < today) return 'closed';
   if (status === 'confirmed') return date !== null && date.slice(0, 10) === today ? 'day' : 'confirmed';
   if (status !== null && WAITING.has(status)) return 'waiting';
   return 'closed';
@@ -227,7 +232,9 @@ export async function loadMiniappTrip(
       tour: r.tour?.trim() || 'Тур',
       date,
       state,
-      human: tripHuman(r.status),
+      human: state === 'closed' && (r.status === 'confirmed' || (r.status !== null && WAITING.has(r.status)))
+        ? 'Дата поездки прошла.'
+        : tripHuman(r.status),
       situation,
       voucher: r.status === 'confirmed' || r.status === 'completed',
     };
