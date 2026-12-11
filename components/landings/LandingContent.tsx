@@ -12,7 +12,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { JsonLd } from '@/components/seo/JsonLd';
-import { LandingBody, SOURCES_RE } from '@/components/landings/LandingBody';
+import { LandingBody, SOURCES_RE, isLeadBlock } from '@/components/landings/LandingBody';
 import { formatRecordDate, recordDateIso } from '@/lib/seo/record-modified';
 import { parseArticleMarkdown, faqFromBlocks, type Block } from '@/lib/articles/markdown';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
@@ -212,8 +212,18 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
   const after = linked.after;
   const ids = headingIds([...before, ...after]);
   const showTours = !middle && landing.tours.kind !== 'none';
+  // Блок туров сразу под «Коротко» (design.toursAfterLead): «голова» — всё до первого H2
+  // и в ней есть «Коротко»; иначе порядок прежний. H2 и id заголовков не меняются.
+  const firstH2 = before.findIndex((b) => b.t === 'h2');
+  const headBlocks = showTours && design.toursAfterLead && firstH2 > 0 ? before.slice(0, firstH2) : null;
+  const toursFirst = headBlocks !== null && headBlocks.some(isLeadBlock);
+  const lead = toursFirst ? headBlocks : null;
+  const rest = toursFirst ? before.slice(firstH2) : before;
   const h2 = (bs: Block[]) => bs.flatMap((b) => (b.t === 'h2' && ids.has(b) ? [{ id: ids.get(b)!, label: b.text }] : []));
-  const tocItems = [...h2(before), ...(showTours ? [{ id: 'landing-tours', label: tourBlockHeading(landing.tours) }] : []), ...h2(after)];
+  const toursItem = showTours ? [{ id: 'landing-tours', label: tourBlockHeading(landing.tours) }] : [];
+  const tocItems = toursFirst
+    ? [...toursItem, ...h2(rest), ...h2(after)]
+    : [...h2(before), ...toursItem, ...h2(after)];
   const toc = tocItems.length >= 3 ? <LandingToc items={tocItems} /> : null;
   const firstQa = [...before, ...after].find((b) => b.t === 'qa') ?? null;
   const hasSources = after.some((b) => b.t === 'h2' && SOURCES_RE.test(b.text));
@@ -231,8 +241,10 @@ export function LandingContent({ landing, tours, showH1 = true, middle, withJson
           <time dateTime={recordDateIso(landing.date) ?? undefined}>{formatRecordDate(landing.date)}</time>
         </p>
       )}
-      <LandingBody blocks={before} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
-      {middle ?? <LandingTours landing={landing} tours={tours} />}
+      {lead && <LandingBody blocks={lead} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} />}
+      {lead && <LandingTours landing={landing} tours={tours} />}
+      <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
+      {!lead && (middle ?? <LandingTours landing={landing} tours={tours} />)}
       {after.length > 0 && (
         <LandingBody blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
       )}

@@ -31,7 +31,7 @@ const sp = (v: unknown): string => String(v).replace(/[\u00a0\u202f]/g, ' ');
 describe('числа посадочной', () => {
   it('сводка: число туров и компаний, цена «от» за человека, ближайшая дата, годы из базы', () => {
     const s = landingSummary(tours, [2026, 2027]);
-    expect(s).toEqual({ count: 3, operators: 2, cheapest: { price: 45000, unit: 'per_person' }, nearest: '2026-12-05', years: '2026–2027', onRequest: 1 });
+    expect(s).toEqual({ count: 3, operators: 2, cheapest: { price: 45000, unit: 'per_person' }, nearest: '2026-12-05', years: '2026–2027', onRequest: 1, perPerson: { min: 45000, max: 52000, all: false }, operatorSlugs: ['alfa', 'beta'] });
   });
   it('цена за группу не считается дешевле цены за человека; только за группу — так и сказано', () => {
     expect(landingSummary(tours, null)!.cheapest).toEqual({ price: 45000, unit: 'per_person' });
@@ -97,7 +97,8 @@ describe('числа посадочной', () => {
   it('заголовок помещается в выдачу и несёт только число туров — без цены и годов (30.11)', () => {
     const many = Array.from({ length: 128 }, (_, i) => ({ ...base, id: String(i), base_price: '1250000' }));
     const s = landingSummary(many, [2026, 2027]);
-    for (const l of QUERY_LANDINGS.filter((x) => x.subject)) {
+    // priceSnippet (ru-snowmobile, 12.12) — осознанное исключение: tests/unit/seo-seasonal-1212.test.ts.
+    for (const l of QUERY_LANDINGS.filter((x) => x.subject && !x.priceSnippet)) {
       const t = landingTitle(l, s);
       expect(t.length, l.key).toBeLessThanOrEqual(TITLE_LIMIT);
       expect(t, l.key).toContain(l.lang === 'ru' ? '128 туров' : '128 tours');
@@ -110,7 +111,7 @@ describe('числа посадочной', () => {
 describe('правило 30.11: в title и meta description посадочных нет цены и года', () => {
   it('ни у одной посадочной с турами: ни «₽»/«RUB», ни года — даже при датах в 2027', () => {
     const s = landingSummary(tours, [2026, 2027]);
-    for (const l of QUERY_LANDINGS.filter((x) => x.subject && x.lang !== 'zh-CN')) {
+    for (const l of QUERY_LANDINGS.filter((x) => x.subject && x.lang !== 'zh-CN' && !x.priceSnippet)) {
       const m = landingMetadata(l, SITE, s);
       const title = sp((m.title as { absolute: string }).absolute);
       const description = sp(m.description);
