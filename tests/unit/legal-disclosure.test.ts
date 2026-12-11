@@ -88,8 +88,16 @@ describe('сторонние скрипты: объявление и механ�
       .not.toMatch(/<strong>Яндекс\.Метрика<\/strong>/);
   });
 
-  it('трансграничных получателей нет, пока нет отдельного уведомления', () => {
-    expect(crossBorderRecipients(), 'зарубежный получатель вернулся в реестр без уведомления РКН').toEqual([]);
+  it('трансграничный получатель один — Google Analytics 4 (слово владельца 11.12), остальные без уведомления не возвращаются', () => {
+    // До 11.12 здесь стоял `toEqual([])`. GA4 — единственное исключение: он
+    // назван в реестре (а значит, и в политике), грузится только по согласию
+    // на аналитику, а уведомление РКН о трансграничной передаче — условие
+    // слияния PR с GA4 (см. описание PR). Любой ДРУГОЙ зарубежный получатель
+    // по-прежнему краснит этот сторож.
+    expect(
+      crossBorderRecipients().map((t) => `${t.id}:${t.jurisdiction}`),
+      'зарубежный получатель вернулся в реестр без уведомления РКН',
+    ).toEqual(['GoogleAnalytics:US']);
     expect(read('app/legal/privacy/page.tsx')).toMatch(/crossBorderRecipients\(\)/);
     const layout = read('app/layout.tsx');
     expect(layout).not.toMatch(/clarity\.ms|emrldco\.com|travelpayouts-verification/);
@@ -107,6 +115,7 @@ describe('согласие: «не спрашивали» не равно «ра
     const onlyAnalytics = { analytics: true, advertising: false };
     const ids = THIRD_PARTIES.filter((t) => loadDecision(t, onlyAnalytics).load).map((t) => t.id);
     expect(ids).toContain('YandexMetrika');
+    expect(ids).toContain('GoogleAnalytics');
     expect(ids, 'Clarity снова грузится — это трансграничная передача').not.toContain('MicrosoftClarity');
     expect(ids, 'рекламное размещение поехало по согласию на аналитику').not.toContain('TravelPayoutsDrive');
   });

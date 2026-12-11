@@ -95,6 +95,22 @@ export const THIRD_PARTIES: ThirdParty[] = [
     erid: null,
     consentCategory: 'analytics',
   },
+  {
+    id: 'GoogleAnalytics',
+    title: 'Google Analytics 4',
+    entity: 'Google LLC (США)',
+    host: 'www.googletagmanager.com',
+    jurisdiction: 'US',
+    purpose: 'веб-аналитика: какие страницы открывают и откуда пришли, события воронки заявки (без имени, телефона и почты); рекламные функции Google и персонализация рекламы выключены',
+    en: {
+      title: 'Google Analytics 4',
+      entity: 'Google LLC (USA)',
+      purpose: 'web analytics: which pages are opened and where visitors came from, lead-funnel events (without name, phone or email); Google advertising features and ad personalisation are switched off',
+    },
+    isAdvertising: false,
+    erid: null,
+    consentCategory: 'analytics',
+  },
   // Microsoft Clarity (США) и Travelpayouts Drive (emrldco.com, юрисдикция
   // не установлена) сняты 05.10: уведомление в Роскомнадзор подаётся без
   // трансграничной передачи. Вернуть можно только вместе с уведомлением

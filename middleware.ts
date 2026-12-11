@@ -181,10 +181,17 @@ function applySecurityHeaders(response: NextResponse, pathname?: string): NextRe
     // mc.yandex.ru, mc.yandex.com, yastatic.net, mc.webvisor.com, mc.webvisor.org.
     // Региональные зоны (kz, by и пр.) не добавляем: счётчик грузится с .ru/.com.
     // img-src https: уже покрывает пиксель /watch/.
-    const scriptSrc = "'self' 'unsafe-inline' https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net";
+    // Google Analytics 4 (11.12, слово владельца «делай» на запуск GA4):
+    // gtag.js грузится с www.googletagmanager.com (script-src), хиты уходят на
+    // www.google-analytics.com, региональные *.google-analytics.com и
+    // *.analytics.google.com, а настройки потока — на www.googletagmanager.com
+    // (connect-src). img-src https: уже покрывает пиксельный запасной канал.
+    // frame-src не трогаем: iframe у gtag.js нет. Тег грузится только после
+    // согласия на аналитику (components/legal/ThirdPartyScripts.tsx).
+    const scriptSrc = "'self' 'unsafe-inline' https://api-maps.yandex.ru https://*.yandex.ru https://mc.yandex.ru https://mc.yandex.com https://yastatic.net https://www.googletagmanager.com";
     const styleSrc = "'self' 'unsafe-inline' https://*.yandex.ru";
     const imgSrc = "'self' data: https: blob:";
-    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org";
+    const connectSrc = "'self' https://*.yandex.ru https://*.yandex.net https://mc.yandex.ru https://mc.yandex.com https://mc.yandex.md https://mc.webvisor.com https://mc.webvisor.org wss://mc.yandex.ru wss://mc.yandex.com wss://mc.webvisor.com wss://mc.webvisor.org https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://s3.twcstorage.ru https://web.telegram.org https://oauth.telegram.org https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com";
     // Виджет входа и страница бота. Без frame-src iframe падает под default-src 'self'.
     // blob: и хосты Метрики — Вебвизор и карта кликов (офиц. док., frame-src / child-src).
     const frameSrc = "'self' blob: https://oauth.telegram.org https://web.telegram.org https://t.me https://mc.yandex.ru https://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org";

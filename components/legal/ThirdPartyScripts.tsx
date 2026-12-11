@@ -33,6 +33,7 @@ import { CONSENT_BANNER_ZH, CONSENT_BUTTONS, isZhPath, readConsent, writeConsent
 import { isForeignSurface, isMiniAppPath } from '@/lib/embed/widget-frame';
 import { isSosSurface } from '@/lib/legal/sos-surface';
 import { isConfirmSurface } from '@/lib/legal/confirm-surface';
+import { ga4InitScript, ga4PageView, GA4_TAG_URL } from '@/lib/analytics/ga4';
 import { metrikaHit, metrikaInitScript, muteWebvisorFields, shouldTrackPath } from '@/lib/analytics/metrika';
 
 const ALL_DENIED: ConsentChoice = { analytics: false, advertising: false };
@@ -190,6 +191,24 @@ function ThirdPartyTag({ id, pathname }: { id: string; pathname: string | null }
     );
   }
 
+  if (id === 'GoogleAnalytics') {
+    // Те же пути-исключения, что у Метрики: кабинеты, токены в адресе, SOS и
+    // офлайн-контур Google не видят. Сюда мы попадаем только после согласия
+    // на аналитику (реестр, `loadDecision`) — иначе тег не рендерится вовсе.
+    if (!shouldTrackPath(pathname)) return null;
+    return (
+      <>
+        <Script id="ga4-init" strategy="afterInteractive">
+          {ga4InitScript()}
+        </Script>
+        <Script id="ga4-gtag" src={GA4_TAG_URL} strategy="afterInteractive" />
+        <Suspense fallback={null}>
+          <Ga4RouteHits />
+        </Suspense>
+      </>
+    );
+  }
+
   if (id === 'MicrosoftClarity') {
     const clarityId = process.env.NEXT_PUBLIC_CLARITY_ID;
     if (!clarityId) return null;
@@ -242,6 +261,30 @@ function MetrikaRouteHits() {
     }
     if (previous.current === url) return;
     metrikaHit(url, previous.current);
+    previous.current = url;
+  }, [pathname, search]);
+  return null;
+}
+
+/**
+ * Переход внутри приложения — просмотр страницы GA4. Первый просмотр
+ * отправляет сам init-скрипт, поэтому первый запуск эффекта только запоминает
+ * адрес; каждый следующий уходит с прежним адресом как referrer. Компонент
+ * живёт только на путях, которые счётчик вправе видеть: переход на закрытый
+ * путь его размонтирует, и хита с такого пути нет.
+ */
+function Ga4RouteHits() {
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const previous = useRef<string | null>(null);
+  useEffect(() => {
+    const url = window.location.href;
+    if (previous.current === null) {
+      previous.current = url;
+      return;
+    }
+    if (previous.current === url) return;
+    ga4PageView(url, previous.current);
     previous.current = url;
   }, [pathname, search]);
   return null;
