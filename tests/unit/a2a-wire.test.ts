@@ -88,8 +88,31 @@ describe('ошибки по спецификации 1.0 (раздел 5.4)', ()
     expect(A2A_ERROR.PushNotificationNotSupported.code).toBe(-32003);
     expect(A2A_ERROR.UnsupportedOperation.code).toBe(-32004);
     expect(A2A_ERROR.ContentTypeNotSupported).toMatchObject({ code: -32005, status: 'INVALID_ARGUMENT' });
-    expect(A2A_ERROR.InvalidAgentResponse).toMatchObject({ code: -32006, http: 500 });
+    expect(A2A_ERROR.InvalidAgentResponse).toMatchObject({ code: -32006, http: 502 });
     expect(A2A_ERROR.VersionNotSupported.code).toBe(-32009);
+  });
+
+  it('таблица 5.4 целиком: JSON-RPC, google.rpc и HTTP для каждой ошибки A2A', () => {
+    // Строки — дословно из раздела 5.4 спецификации A2A 1.0. До 05.12 REST
+    // отдавал 400 вместо 415, 409 и 502; проверка A2A у списка awesome-a2a
+    // (CORE-SEND-003, HTTP_JSON-STATUS-001) ждёт статусы этой таблицы.
+    const SPEC_5_4: Array<[keyof typeof A2A_ERROR, number, string, number]> = [
+      ['TaskNotFound', -32001, 'NOT_FOUND', 404],
+      ['TaskNotCancelable', -32002, 'FAILED_PRECONDITION', 409],
+      ['PushNotificationNotSupported', -32003, 'UNIMPLEMENTED', 400],
+      ['UnsupportedOperation', -32004, 'UNIMPLEMENTED', 400],
+      ['ContentTypeNotSupported', -32005, 'INVALID_ARGUMENT', 415],
+      ['InvalidAgentResponse', -32006, 'INTERNAL', 502],
+      ['ExtendedAgentCardNotConfigured', -32007, 'FAILED_PRECONDITION', 400],
+      ['ExtensionSupportRequired', -32008, 'FAILED_PRECONDITION', 400],
+      ['VersionNotSupported', -32009, 'UNIMPLEMENTED', 400],
+    ];
+    for (const [kind, code, status, http] of SPEC_5_4) {
+      expect(A2A_ERROR[kind], kind).toMatchObject({ code, status, http });
+      const { status: wireStatus, body } = httpErrorBody(a2aError(kind, 'x'), () => 0);
+      expect(wireStatus, kind).toBe(http);
+      expect((body.error as { status: string }).status, kind).toBe(status);
+    }
   });
 
   it('тело REST-ошибки — google.rpc.Status с ErrorInfo (раздел 11.6)', () => {
