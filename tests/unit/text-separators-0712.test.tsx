@@ -99,11 +99,11 @@ describe('радар /safety', () => {
 
 describe('чипы каталога', () => {
   const src = read('components/marketplace/MarketplaceClient.tsx');
-  it('у чипа-значка скрытое название и число, между чипами — разделитель', () => {
-    expect(src).toMatch(/\{speaks && !on && <span className="sr-only">\{label\}: <\/span>\}/);
+  it('у чипа видимое название и число, между чипами — разделитель', () => {
     expect((src.match(/<span className="sr-only">, <\/span>/g) ?? []).length).toBeGreaterThanOrEqual(2);
-    // Видимый вид чипа (значок + число) не тронут — решение владельца 16.10.
-    expect(src).toMatch(/\{speaks && !on \? c\.count : `\$\{label\} · \$\{c\.count\}`\}/);
+    // Слово вида видно на каждом чипе (разбор 390×844, 11.12): не только число.
+    expect(src).toMatch(/<span className="whitespace-nowrap">\{label\} <span className="tabular-nums">\{c\.count\}<\/span><\/span>/);
+    expect(src).not.toMatch(/speaks && !on/);
   });
 });
 
