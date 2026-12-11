@@ -136,11 +136,12 @@ function bannerLineNumbers(lines: string[]): Set<number> {
  * ними), счётчиков мест и строк баннера cookie; `banner` — баннер есть в
  * одном из двух сравниваемых текстов, и кнопки согласия тоже не судятся.
  */
-function comparable(text: string, banner = false): string {
+function comparable(text: string, banner = false, datesOnTourPages = false): string {
   const lines = text.split('\n');
   const inBanner = bannerLineNumbers(lines);
   return lines.filter((l, i) =>
-    !isVolatileLine(l) && !SEAT_COUNTER_LINE.test(l) && !inBanner.has(i) && !(banner && CONSENT_BUTTON.test(l)),
+    !isVolatileLine(l) && !SEAT_COUNTER_LINE.test(l) && !inBanner.has(i) && !(banner && CONSENT_BUTTON.test(l))
+    && !(datesOnTourPages && isCalendarLine(l)),
   ).join('\n');
 }
 
@@ -204,6 +205,15 @@ export function diffLines(prev: string, next: string): TextDiff {
   return { removed: first(removed), added: first(added) };
 }
 
+/** Что сравнение знает о странице сверх её текста. */
+export interface DiffOptions {
+  /**
+   * Главная партнёра, у которого под наблюдением есть страницы туров
+   * (`WatchedPage.datesOnTourPages`): строки календаря на ней не сравниваются.
+   */
+  datesOnTourPages?: boolean;
+}
+
 /**
  * Разница, которую стоит показать человеку. Капчи, счётчики мест и баннер
  * cookie выброшены из обоих текстов; сдвиг скользящей даты и прошедший выезд (если передан
@@ -212,13 +222,20 @@ export function diffLines(prev: string, next: string): TextDiff {
  * null. Так молчат смена капчи, перестановка или повтор тех же строк и
  * просто наступивший день: хэш у таких текстов разный, а партнёр ничего не
  * менял.
+ *
+ * Архивный тур сравнивается без списка чужих туров под ним, на главной с
+ * `datesOnTourPages` не сравниваются строки календаря (10.12, ниже —
+ * «Даты чужих туров»). Строка с пометкой архива в разнице — первой.
  */
-export function meaningfulDiff(prevText: string, nextText: string, today?: string): TextDiff | null {
+export function meaningfulDiff(prevText: string, nextText: string, today?: string, opts: DiffOptions = {}): TextDiff | null {
   const banner = hasCookieBanner(prevText) || hasCookieBanner(nextText);
-  const prev = comparable(prevText, banner);
-  let d = withoutRollingShifts(diffLines(prev, comparable(nextText, banner)));
+  const [prevOwn, nextOwn] = ownTourText(prevText, nextText);
+  const dates = opts.datesOnTourPages === true;
+  const prev = comparable(prevOwn, banner, dates);
+  let d = withoutRollingShifts(diffLines(prev, comparable(nextOwn, banner, dates)));
   if (today) d = withoutPassedDepartures(d, today, prev);
-  return d.removed.length === 0 && d.added.length === 0 ? null : d;
+  if (d.removed.length === 0 && d.added.length === 0) return null;
+  return { removed: archiveFirst(d.removed), added: archiveFirst(d.added) };
 }
 
 /**
@@ -232,8 +249,8 @@ export function meaningfulDiff(prevText: string, nextText: string, today?: strin
  * null — в видимой части ничего не изменилось: первое полное чтение просто
  * становится точкой отсчёта.
  */
-export function cutSnapshotDiff(prevCutText: string, nextText: string, today?: string): TextDiff | null {
-  const d = meaningfulDiff(prevCutText, nextText, today);
+export function cutSnapshotDiff(prevCutText: string, nextText: string, today?: string, opts: DiffOptions = {}): TextDiff | null {
+  const d = meaningfulDiff(prevCutText, nextText, today, opts);
   if (!d) return null;
   const prevLines = prevCutText.split('\n');
   const nextLines = nextText.split('\n');
@@ -506,6 +523,64 @@ export function withoutPassedDepartures(d: TextDiff, today: string, prevText?: s
   };
 }
 
+/*
+ * Даты чужих туров (10.12, слово владельца «1 делай»). Отчёт того дня звал
+ * изменением «стало: 11 декабря 2026» у двух страниц «Лагуны»: у архивного
+ * тура «В гости к евражкам» и у главной. Партнёр ничего не менял. Под
+ * архивным туром сайт ставит блок «Актуальные туры» — 36 карточек ДРУГИХ
+ * туров с ближайшей датой выезда, на главной такие же карточки стоят в
+ * «Популярных турах». Ближайшая дата сдвигается сама каждый день. Вчерашняя
+ * уходит как прошедший выезд, а строка из одной новой даты — по правилу
+ * 10.11 новый выезд в календаре, и отчёт звал её изменением.
+ *
+ * Архивный тур. Если пометка «тур находится в архиве» стоит в ОБОИХ текстах,
+ * каждый сравнивается до заголовка «Актуальные туры» под ней: у архивного
+ * тура нет ни дат, ни цены, всё ниже — чужое. День, когда пометка
+ * появилась или пропала, сравнивается целиком: это и есть новость, и строка
+ * с пометкой в разнице стоит первой — иначе её закрыли бы 36 строк с ценами
+ * и датами чужих карточек, которые идут впереди как «деньги и сроки».
+ *
+ * Главная. У партнёра со страницами туров под наблюдением каждый наш тур
+ * сверяется на своей странице, и календарь на главной — ближайшие выезды
+ * этих и других туров. Строки календаря там не сравниваются: даты с годом,
+ * день недели, время, заголовок месяца — и ничего больше. Строка, где рядом
+ * с датой есть слова («Акция до 31 декабря 2026», «Под запрос с …»), цена и
+ * названия туров сравниваются как прежде. Главная партнёра без страниц туров
+ * («Камчатская рыбалка» — одна страница на всё) — его единственный календарь,
+ * и даты на ней сравниваются.
+ */
+const ARCHIVE_MARK = /(?<![а-яё])тур находится в архиве/i;
+const OTHER_TOURS_HEADING = /^актуальные туры$/i;
+const TIME_IN_LINE = /(?<![а-яё\d])(?:в\s+)?\d{1,2}:\d{2}(?:\s*[—–-]\s*\d{1,2}:\d{2})?(?!\d)/gi;
+
+/** Текст архивного тура до списка чужих туров под пометкой. Нет пометки или заголовка — текст целиком. */
+function beforeOtherTours(text: string): string {
+  const lines = text.split('\n');
+  const mark = lines.findIndex((l) => ARCHIVE_MARK.test(l));
+  if (mark < 0) return text;
+  const list = lines.findIndex((l, i) => i > mark && OTHER_TOURS_HEADING.test(l));
+  return list < 0 ? text : lines.slice(0, list).join('\n');
+}
+
+/** Оба текста — архивного тура: сравнивается сам тур. Иначе — тексты целиком. */
+function ownTourText(prev: string, next: string): [string, string] {
+  if (!ARCHIVE_MARK.test(prev) || !ARCHIVE_MARK.test(next)) return [prev, next];
+  return [beforeOtherTours(prev), beforeOtherTours(next)];
+}
+
+/** Строки с пометкой архива — первыми. */
+function archiveFirst(lines: string[]): string[] {
+  return [...lines.filter((l) => ARCHIVE_MARK.test(l)), ...lines.filter((l) => !ARCHIVE_MARK.test(l))];
+}
+
+/** Строка календаря: даты с годом, день недели, время, «Декабрь 2026» — и ничего больше. */
+function isCalendarLine(line: string): boolean {
+  if (companionKind(line) !== null) return true;
+  const { days, rest } = datesOf(line);
+  return days.length > 0 && days.every((day) => day !== null)
+    && PUNCT_ONLY.test(rest.replace(WEEKDAY_RE, '').replace(TIME_IN_LINE, ''));
+}
+
 /**
  * Запрещает ли robots.txt наш путь. Группа нашего имени, иначе группа `*`;
  * побеждает самое длинное совпавшее правило, Allow — при равной длине.
@@ -599,6 +674,13 @@ export interface WatchedPage {
   partnerName: string;
   /** Названия наших живых туров, собранных с этой страницы; пусто — главная. */
   tours: string[];
+  /**
+   * Главная партнёра, у которого под наблюдением есть и страницы туров: даты
+   * выездов на ней — ближайшие выезды туров, свой календарь каждый наш тур
+   * держит на своей странице. Строки календаря главной не сравниваются (10.12).
+   * Нет поля или false — даты сравниваются.
+   */
+  datesOnTourPages?: boolean;
   /**
    * Сайт ведёт платформа (`partners.site_managed_by_platform`, 1312). Тогда
    * изменение — наша правка или правка того, у кого остался доступ, и правда —

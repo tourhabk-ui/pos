@@ -32,6 +32,7 @@ import { FlightPinButton, FlightPinHint, FlightPinSync } from '@/components/flig
 import { gateEligible } from '@/lib/flights/pkc-gate';
 import { flightPinId } from '@/lib/flights/flight-pin';
 import Link from 'next/link';
+import { airportBusNumbersLabel } from '@/lib/transport/airport-buses';
 import {
   FLIGHTS_ABOUT_SOURCES, FLIGHTS_ABOUT_TITLE, FLIGHTS_AIRPORT_ICAO, FLIGHTS_AIRPORT_IATA, FLIGHTS_AIRPORT_KM_TO_CITY,
 } from '@/lib/seo/flights-about';
@@ -276,7 +277,8 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             />
             <img
               className="bgph-img"
-              alt="Корякский вулкан над перроном аэропорта Елизово. Фото: Андрей Асеев"
+              alt=""
+              aria-hidden="true"
               width={2800}
               height={2542}
               src="/img/flights/flights-hero-390.jpg"
@@ -291,10 +293,13 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
                 <p className="kicker">Елизово (PKC), Петропавловск-Камчатский</p>
                 <h1>Табло аэропорта Елизово</h1>
               </div>
-              <a className="btn" href="/flights">
+              {/* Одна подпись, а не две через CSS (план Firecrawl 07.12, Эскиз):
+                  обе лежали в DOM, и текст страницы читался «Обновить
+                  страницуОбновить». Видно короткое «Обновить», полное — в
+                  aria-label. */}
+              <a className="btn" href="/flights" aria-label="Обновить страницу">
                 <RefreshIcon />
-                <span className="btn-full">Обновить страницу</span>
-                <span className="btn-short">Обновить</span>
+                <span>Обновить</span>
               </a>
             </div>
           </div>
@@ -416,6 +421,10 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
           </section>
         </div>
 
+        <p className="next-step">
+          <Link href="/transfers">Трансфер из аэропорта →</Link>
+        </p>
+
         <section className="info" aria-label="Источник и справочная">
           <p>
             Уже вылетевшие рейсы аэропорт на табло скрывает. Источник —{' '}
@@ -429,6 +438,10 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             <span>Справочная аэропорта: {PKC_INFO_PHONE}</span>
           </a>
         </section>
+
+        <p className="buses-link">
+          <Link href="/transfers#airport-buses">Автобусы от аэропорта: {airportBusNumbersLabel()} →</Link>
+        </p>
 
         <AboutBoard />
 

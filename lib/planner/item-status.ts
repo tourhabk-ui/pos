@@ -21,6 +21,8 @@ import { TOUR_PRICE_PENDING_TEXT } from './calendar-days';
 
 export type PlanItemStatus =
   | 'seats'
+  | 'vedar'
+  | 'vedar_short'
   | 'short'
   | 'full'
   | 'on_request'
@@ -36,6 +38,16 @@ export const PLAN_ITEM_STATUS: Record<PlanItemStatus, { label: string; hint: str
   seats: {
     label: 'Тур · места есть',
     hint: 'Тур оператора в системе, свободные места на дату дня прочитаны',
+  },
+  vedar: {
+    label: 'Тур · места не подтверждены оператором',
+    hint: 'Дату тура открыл Ведар, а не оператор: число мест на ней оператор не подтверждал — подтвердит по заявке',
+  },
+  vedar_short: {
+    label: 'Тур · места не подтверждены, группа может не войти',
+    // Причин две — число Ведара меньше группы или группа больше потолка тура;
+    // подсказка верна для обеих.
+    hint: 'Дату тура открыл Ведар, а не оператор: число мест на ней оператор не подтверждал. Вся группа на эту дату может не войти — возможно, придётся выбрать другую дату или договориться с оператором',
   },
   short: {
     label: 'Тур · мест на группу не хватает',
@@ -89,6 +101,8 @@ export interface PlanItemDay {
   availability?: 'open' | 'none' | 'unread';
   availabilityCheckedAt?: string;
   capacityWarning?: string;
+  /** Дату открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана броней). */
+  vedarSeats?: boolean;
 }
 
 /**
@@ -109,7 +123,13 @@ export function planItemStatus(d: PlanItemDay, calendar?: TourCalendar | null): 
   if (d.availability === 'open') {
     // Нет времени проверки — ответ мог устареть как угодно (принцип 2, 07.11).
     if (!d.availabilityCheckedAt || !Number.isFinite(Date.parse(d.availabilityCheckedAt))) return 'unconfirmed';
-    return d.capacityWarning ? 'short' : 'seats';
+    // Дату открыл Ведар: «места есть» — слово оператора, а он их не
+    // подтверждал (пункт 0.8 плана броней). Группа при этом не входит — своя
+    // метка: «мест не хватает» с подсказкой «места есть» спрятала бы, кто
+    // открыл дату (ревью #4207).
+    if (d.vedarSeats === true) return d.capacityWarning ? 'vedar_short' : 'vedar';
+    if (d.capacityWarning) return 'short';
+    return 'seats';
   }
   if (d.availability === 'none') {
     const cal = d.realTour.calendar ?? calendar ?? undefined;
@@ -123,7 +143,7 @@ export function planItemStatus(d: PlanItemDay, calendar?: TourCalendar | null): 
 
 /** Пункт, про который нельзя сказать, что он состоится как записан. */
 export function isUncheckedItem(s: PlanItemStatus | null): boolean {
-  return s === 'stale' || s === 'unconfirmed' || s === 'no_slot' || s === 'on_request';
+  return s === 'stale' || s === 'unconfirmed' || s === 'no_slot' || s === 'on_request' || s === 'vedar' || s === 'vedar_short';
 }
 
 /**

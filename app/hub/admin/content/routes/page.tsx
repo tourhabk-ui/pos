@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { MapPin, Eye, EyeOff, Search, RefreshCw, ChevronLeft, ChevronRight, Pencil, X, Loader2, Download, Globe } from 'lucide-react';
+import { MapPin, Eye, EyeOff, Search, RefreshCw, ChevronLeft, ChevronRight, Pencil, X, Loader2, Download } from 'lucide-react';
 
 const CATEGORIES: Record<string, string> = {
   vulkani: 'Вулканы', geyzery: 'Гейзеры', termalnye_istochniki: 'Термы',
@@ -210,28 +210,22 @@ export default function AdminRoutesPage() {
   const visibleCount = routes.filter(r => r.isVisible).length;
 
   // ── Import controls ────────────────────────────────────────
-  const [importing, setImporting] = useState<'vk' | 'osm' | null>(null);
+  // Импорт паспортов маршрутов с visitkamchatka.ru через Firecrawl снят 10.12
+  // по решению владельца 06.12 — на этой странице остался импорт треков OSM.
+  const [importing, setImporting] = useState<'osm' | null>(null);
   const [importResult, setImportResult] = useState<string | null>(null);
 
-  const runImport = async (type: 'vk' | 'osm') => {
+  const runImport = async (type: 'osm') => {
     setImporting(type);
     setImportResult(null);
     try {
-      const url = type === 'vk'
-        ? '/api/admin/import/visitkamchatka'
-        : '/api/admin/import/osm-geometry';
-      const body = type === 'osm' ? JSON.stringify({ limit: 40 }) : undefined;
-      const res = await fetch(url, {
+      const res = await fetch('/api/admin/import/osm-geometry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        ...(body ? { body } : {}),
+        body: JSON.stringify({ limit: 40 }),
       });
       const json = await res.json();
-      if (type === 'vk') {
-        setImportResult(`visitkamchatka.ru: вставлено ${json.inserted ?? 0}, обновлено ${json.updated ?? 0}, ошибок ${json.errors ?? 0}`);
-      } else {
-        setImportResult(`OSM: импортировано ${json.imported ?? 0}, пропущено ${json.skipped ?? 0}, ошибок ${json.errors ?? 0}. Без трека: ${json.routes_without_geometry ?? '?'}`);
-      }
+      setImportResult(`OSM: импортировано ${json.imported ?? 0}, пропущено ${json.skipped ?? 0}, ошибок ${json.errors ?? 0}. Без трека: ${json.routes_without_geometry ?? '?'}`);
       void load();
     } catch {
       setImportResult('Ошибка запроса');
@@ -260,15 +254,6 @@ export default function AdminRoutesPage() {
       <div className="ds-card p-4 space-y-3">
         <p className="text-sm font-medium text-[var(--text-secondary)]">Импорт данных</p>
         <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={() => void runImport('vk')}
-            disabled={importing !== null}
-            className="ds-btn ds-btn-secondary flex items-center gap-2"
-          >
-            {importing === 'vk' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-            visitkamchatka.ru
-          </button>
           <button
             type="button"
             onClick={() => void runImport('osm')}

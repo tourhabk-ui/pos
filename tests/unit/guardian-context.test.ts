@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { gradeNameMatch, getGuardianContext, getGuardianContextDetailed, HIDDEN_RECORD_NOTE, HIDDEN_RECORD_WARN_NOTE } from '@/lib/kuzmich/guardian-context';
+import { gradeNameMatch, gradePlaceMatch, getGuardianContext, getGuardianContextDetailed, HIDDEN_RECORD_NOTE, HIDDEN_RECORD_WARN_NOTE } from '@/lib/kuzmich/guardian-context';
 
 const mockQuery = vi.fn();
 vi.mock('@/lib/db-pool', () => ({
@@ -52,6 +52,44 @@ describe('gradeNameMatch (CRAG-lite relevance grading, Roitman §16.5.5)', () =>
 
   it('still grades an exact short word as high confidence', () => {
     expect(gradeNameMatch('юг', 'юг')).toBe('high');
+  });
+
+  // #4245 (09.12): «Ключи» отдавали Тимоновские и Нижне-Кошелевские источники
+  // с match high — по псевдонимам «Тимоновские ключи», «Гремучие ключи».
+  it('совпадение по одному родовому слову («ключи», «озеро») — не сильное; имя после «п.» — сильное', () => {
+    expect(gradeNameMatch('Ключи', 'Тимоновские ключи')).toBe('low');
+    expect(gradeNameMatch('Ключи', 'Гремучие ключи')).toBe('low');
+    expect(gradePlaceMatch('Ключи', 'Тимоновские', ['Тимоновские источники', 'Тимоновские ключи'])).toBe('low');
+    expect(gradePlaceMatch('Ключи', 'Нижне-Кошелевское термальное поле', ['Гремучие ключи'])).toBe('low');
+    // Посёлок Ключи: слово после «п.» — имя, а не родники.
+    expect(gradeNameMatch('Ключи', 'Видовая площадка п. Ключи.')).toBe('high');
+    expect(gradeNameMatch('Ключи', 'с. Ключи')).toBe('high');
+    // И в обратную сторону: имя посёлка не накрывает чужие «ключи».
+    expect(gradeNameMatch('Тимоновские ключи', 'Ключи')).toBe('low');
+    expect(gradeNameMatch('Озеро', 'Курильское озеро')).toBe('low');
+    expect(gradeNameMatch('горячие источники', 'Малкинские горячие источники')).toBe('low');
+    // Собственное имя задето — сильное, как прежде.
+    expect(gradeNameMatch('Курильское', 'Курильское озеро')).toBe('high');
+    expect(gradeNameMatch('Тимоновские ключи', 'Тимоновские ключи')).toBe('high');
+    expect(gradeNameMatch('Мутновский', 'Вулкан Мутновский')).toBe('high');
+    expect(gradePlaceMatch('Тимоновские', 'Тимоновские', ['Тимоновские ключи'])).toBe('high');
+    // Склонённое родовое слово — тоже родовое (ревью Bugbot #4247): префикс запроса
+    // не делает «водопадов» собственным именем места.
+    expect(gradeNameMatch('водопад', 'Каскад водопадов')).toBe('low');
+    expect(gradeNameMatch('источник', 'Малкинских источников')).toBe('low');
+    expect(gradeNameMatch('озеро', 'Озера Двуглавые')).toBe('low');
+    expect(gradeNameMatch('ключ', 'Гремучих ключей')).toBe('low');
+    // Окончание не падежное — имя: «Ключевская», «Озёрная», «Горелый».
+    expect(gradeNameMatch('Ключевская', 'Вулкан Ключевская сопка')).toBe('high');
+    expect(gradeNameMatch('Озёрная', 'Река Озёрная')).toBe('high');
+    expect(gradeNameMatch('Горелый', 'Вулкан Горелый')).toBe('high');
+    // «-ее» после шипящей и беглая гласная (ревью Bugbot #4247): тоже родовые.
+    expect(gradeNameMatch('горячее', 'Озеро Горячее')).toBe('low');
+    expect(gradeNameMatch('сопок', 'Долина сопок')).toBe('low');
+    expect(gradeNameMatch('площадок', 'Пять смотровых площадок')).toBe('low');
+    expect(gradeNameMatch('точек', 'Семь видовых точек')).toBe('low');
+    // Полное название — сильное совпадение, как прежде.
+    expect(gradeNameMatch('Горячее озеро', 'Горячее озеро')).toBe('high');
   });
 
   it('grades Russian morphology (case-ending) variants as low confidence', () => {

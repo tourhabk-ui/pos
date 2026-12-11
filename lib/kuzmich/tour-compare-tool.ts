@@ -107,7 +107,7 @@ async function groupExtras(f: CompareTourFacts, people: number, today: string, w
   else if (f.keeps_schedule === null) groupPrice = { kind: 'schedule_unknown' };
   else if (f.keeps_schedule === true) {
     if (slot?.state === 'found') {
-      groupPrice = { kind: 'on', date: slot.date, basis: 'slot', total: await groupTotalOn(asResolved(f), slot.date, people) };
+      groupPrice = { kind: 'on', date: slot.date, basis: 'slot', total: await groupTotalOn(asResolved(f), slot.date, people), vedar: slot.vedar === true };
     } else groupPrice = slot?.state === 'none' ? { kind: 'no_date' } : { kind: 'dates_failed' };
   } else {
     const w = requestWindow(f, today);
