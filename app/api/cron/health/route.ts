@@ -24,6 +24,7 @@ import { hashPayload } from '@/lib/safety/ledger';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 import { tgSend, type TgSendOutcome } from '@/lib/notifications/tg-send';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
+import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { parseStartupMigrationsState, startupMigrationsIssue } from '@/lib/agents/migration-startup-state';
 import { processMemoryMb } from '@/lib/observability/process-memory';
@@ -161,15 +162,17 @@ export async function checkDB(): Promise<HealthIssue[]> {
   } catch { /* DB недоступна — поймаем ниже */ }
 
   try {
-    // Необработанные лиды старше 6 часов. Псевдолиды чата виджета (первое
+    // Необработанные (без ответа человека — UNATTENDED_LEAD_STATUSES: `new`, `ai_*`) лиды
+    // старше 6 часов. Псевдолиды чата виджета (первое
     // сообщение посетителя без телефона и согласия, записанные до 15.10) не
     // заявки: обработать их нечем, а `new` они остаются навсегда — тревога о
     // них шум, который учит пролистывать сводку (аудит 15.10, W3-pseudo;
     // тот же предикат у добивки и сторожа «лиды >2ч»).
     const leads = await pool.query<{ cnt: string }>(
       `SELECT COUNT(*) as cnt FROM leads
-       WHERE status = 'new' AND created_at < NOW() - INTERVAL '6 hours'
-         AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}`
+       WHERE status = ANY($1::text[]) AND created_at < NOW() - INTERVAL '6 hours'
+         AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}`,
+      [[...UNATTENDED_LEAD_STATUSES]],
     );
     const leadsCnt = parseInt(leads.rows[0]?.cnt ?? '0', 10);
     if (leadsCnt > 3) {

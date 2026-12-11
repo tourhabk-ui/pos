@@ -44,7 +44,7 @@
  * KERNEL_PG_TEST_URL=postgresql://user:pass@host/db. Без неё файл честно
  * пропускается — «не прогнано», а не «прошло».
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION } from '@/lib/legal/pd-consent';
 import { createTestDatabase } from '../helpers/pg-schema';
 
@@ -85,6 +85,12 @@ const A_MAX_CHAT = '7000001';
 withPg('крон добивки лидов на настоящем PostgreSQL', () => {
   let pool: import('pg').Pool;
   const ids = { l1: '', l2: '', l3: '', l4: '', l5: '', l6: '', l7: '', l8: '', l9: '' };
+
+  // С П1 (11.12) добивка берёт аренду окна на 30 минут: тесты зовут крон по несколько раз
+  // подряд, и каждый вызов — «новое окно». Сама аренда проверена в cron-lease.test.ts.
+  beforeEach(async () => {
+    if (pool) await pool.query(`DELETE FROM cron_leases WHERE agent_id = 'leads-followup'`);
+  });
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -457,18 +463,32 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     });
 
     it('дайджест: очередь «Новые (не обработаны)» и список для модели — без псевдолидов', async () => {
-      const n = await countWithAndWithout(`status = 'new'`);
+      // «Не обработаны» — без ответа человека (UNATTENDED_LEAD_STATUSES, П1 11.12), не только `new`.
+      const n = await countWithAndWithout(`status IN ('new','ai_processing','ai_qualified')`);
       expect(n.total - n.honest).toBe(pseudo.length);
 
       const { callAIWithModelDirect } = await import('@/lib/ai/providers');
       const ai = vi.mocked(callAIWithModelDirect);
       ai.mockClear();
 
+      // Telegram подменён: дайджест, который он не принял, — не «отправлен» (502, П1 11.12).
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"ok":true}', { status: 200 }));
+      const prevToken = process.env.TELEGRAM_BOT_TOKEN;
+      const prevChat = process.env.TELEGRAM_CHAT_ID;
+      process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+      process.env.TELEGRAM_CHAT_ID = '1';
       const { NextRequest } = await import('next/server');
       const { GET } = await import('@/app/api/cron/digest/route');
-      const res = await GET(new NextRequest('http://localhost/api/cron/digest', {
-        headers: { authorization: `Bearer ${CRON_SECRET}` },
-      }));
+      let res: Response;
+      try {
+        res = await GET(new NextRequest('http://localhost/api/cron/digest?force=1', {
+          headers: { authorization: `Bearer ${CRON_SECRET}` },
+        }));
+      } finally {
+        fetchSpy.mockRestore();
+        if (prevToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = prevToken;
+        if (prevChat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = prevChat;
+      }
       expect(res.status).toBe(200);
       const body = await res.json() as { ok: boolean; leadsNew: number };
       expect(body.leadsNew).toBe(n.honest);
@@ -677,6 +697,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     await pool.query(`UPDATE leads SET source_data = source_data - 'last_followup' WHERE id = $1`, [lead]);
     send.mockClear();
     const rest = made.filter((o) => o.slug !== st.rows[0]!.notified[0]);
+    await pool.query(`DELETE FROM cron_leases WHERE agent_id = 'leads-followup'`);
     const res2 = await GET(new NextRequest('http://localhost/api/cron/leads-followup', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
     expect(res2.status).toBe(200);
     const second = send.mock.calls.map((c) => c[0]).filter((x) => x.text.includes('Лид жребия'));
@@ -710,6 +731,216 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     expect(rows.filter((r) => r.old_words)).toEqual([]);
     expect(rows.find((r) => r.slug === 'zaporozhets-bukhta-russkaya')?.max).toBe(10);
     expect(rows.filter((r) => r.slug !== 'zaporozhets-bukhta-russkaya').every((r) => r.max === 12)).toBe(true);
+  });
+
+  // ── П1 «Ни одна заявка не лежит молча» (разбор лидов 11.12) ──────────────
+  // Что держит блок — поведением, а не чтением исходника:
+  //  - добивка берёт лид без ответа человека во ВСЕХ статусах UNATTENDED_LEAD_STATUSES
+  //    (new, ai_qualified, зависший ai_processing) и не берёт contacted/lost/cancelled,
+  //    живой разбор конвейера и заявки старше потолка возраста (14 дней);
+  //  - ?dryRun=1 отдаёт кандидатов и ничего не меняет: ни сообщений, ни записей в leads,
+  //    ни аренды окна, ни отметки прогона;
+  //  - эскалация к менеджеру оставляет статус как был и кладёт метку;
+  //  - lead_followups по закрытым и обработанным заявкам не уходят, а закрываются skipped;
+  //  - прогон добивки оставляет отметку в agent_run_history, второй вызов в окне — «окно занято».
+  // Блок стоит ПОСЛЕДНИМ в файле: он чистит таблицу leads для себя.
+  describe('П1: ни одна заявка не лежит молча', () => {
+    // Один оператор с MAX и туром: следующий для добивки (свои — чтобы не зависеть от прочих тестов файла).
+    beforeAll(async () => {
+      const op = await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, max_chat_id)
+         VALUES ('Оператор П1', 'operator', '{"phone":"+70000000000"}', TRUE, TRUE, 'op-p1', 7100001::bigint) RETURNING id`,
+      );
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours)
+         VALUES ($1, 'Вулкан П1', 15000, 10, TRUE, TRUE, 'hiking', 'easy', 8)`,
+        [op.rows[0].id],
+      );
+    });
+
+    beforeEach(async () => {
+      // Чистая доска: каждый тест сам заводит своих лидов; аренда и журнал — с нуля.
+      // Отметка прогона предыдущего теста пишется «выстрелил и забыл» — даём ей долететь, чтобы она не легла в чужой тест.
+      await new Promise((r) => setTimeout(r, 150));
+      await pool.query(`DELETE FROM lead_followups`);
+      await pool.query(`DELETE FROM leads`);
+      await pool.query(`DELETE FROM cron_leases`);
+      await pool.query(`DELETE FROM agent_run_history WHERE agent_id IN ('leads-followup', 'digest')`);
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      vi.mocked(sendPdAlert).mockClear();
+    });
+
+    /** Лид с заданным статусом и возрастом; `updatedAgo` — когда его в последний раз трогали. */
+    const lead = async (
+      name: string, status: string, age: string,
+      opts: { updatedAgo?: string; sourceData?: object; operatorId?: string | null } = {},
+    ): Promise<string> => {
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at, updated_at, pd_consent_version)
+         VALUES ($1, '+79990003344', 'тест', $2, $5, $3::jsonb, NOW() - $4::interval, NOW() - $6::interval, '2026-09-01') RETURNING id::text AS id`,
+        [name, status, JSON.stringify(opts.sourceData ?? { interests: ['hiking'] }), age, opts.operatorId ?? null, opts.updatedAgo ?? age],
+      );
+      return r.rows[0].id;
+    };
+
+    const callFollowup = async (query = '') => {
+      const { NextRequest } = await import('next/server');
+      const { GET } = await import('@/app/api/cron/leads-followup/route');
+      const res = await GET(new NextRequest(`http://localhost/api/cron/leads-followup${query}`, {
+        headers: { authorization: `Bearer ${CRON_SECRET}` },
+      }));
+      return { res, body: await res.json() as Record<string, unknown> };
+    };
+
+    const snapshot = async () => (await pool.query(
+      `SELECT id::text AS id, status, source_data, updated_at::text AS updated_at FROM leads ORDER BY id`,
+    )).rows;
+
+    it('отбор: new и ai_qualified берёт, contacted/lost/cancelled, живой разбор и лид старше 14 дней — нет', async () => {
+      const a = await lead('A new', 'new', '3 hours');
+      const b = await lead('B ai_qualified', 'ai_qualified', '3 hours');
+      const stuck = await lead('C ai_processing завис', 'ai_processing', '3 hours');
+      const live = await lead('D ai_processing идёт разбор', 'ai_processing', '3 hours', { updatedAgo: '1 minute' });
+      const contacted = await lead('E contacted', 'contacted', '3 hours');
+      const lost = await lead('F lost', 'lost', '3 hours');
+      const cancelled = await lead('G cancelled', 'cancelled', '3 hours');
+      const ancient = await lead('H new 20 дней', 'new', '20 days');
+      const ancientQualified = await lead('I ai_qualified 20 дней', 'ai_qualified', '20 days');
+      const fresh = await lead('J new 30 минут', 'new', '30 minutes');
+
+      const { FOLLOWUP_LEADS_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
+      const { rows } = await pool.query<{ id: string }>(FOLLOWUP_LEADS_SQL, followupLeadsParams());
+      const got = new Set(rows.map((r) => r.id));
+      expect(got).toEqual(new Set([a, b, stuck]));
+      for (const skipped of [live, contacted, lost, cancelled, ancient, ancientQualified, fresh]) {
+        expect(got.has(skipped), `${skipped} не должен попадать в добивку`).toBe(false);
+      }
+
+      // Потолок настраивается: с 30 днями старые заявки возвращаются.
+      const wide = await pool.query<{ id: string }>(FOLLOWUP_LEADS_SQL, followupLeadsParams(30));
+      expect(new Set(wide.rows.map((r) => r.id))).toEqual(new Set([a, b, stuck, ancient, ancientQualified]));
+    });
+
+    it('dryRun=1: кандидаты названы, но сообщений нет, записей в leads нет, аренды и отметки прогона нет', async () => {
+      const a = await lead('A new', 'new', '3 hours');
+      const b = await lead('B ai_qualified', 'ai_qualified', '3 hours');
+      await lead('E contacted', 'contacted', '3 hours');
+      await lead('H старая', 'new', '20 days');
+
+      const before = await snapshot();
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+
+      for (const q of ['?dryRun=1', '?dry_run=1']) {
+        const { res, body } = await callFollowup(q);
+        expect(res.status).toBe(200);
+        expect(body.dryRun).toBe(true);
+        expect(body.candidates).toBe(2);
+        expect(new Set(body.lead_ids as string[])).toEqual(new Set([a, b]));
+        expect(body.max_age_days).toBe(14);
+        // Имя и телефон в ответ не идут.
+        expect(JSON.stringify(body)).not.toMatch(/\+7999|A new|B ai_qualified/);
+      }
+
+      expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
+      expect(await snapshot()).toEqual(before);
+      expect((await pool.query(`SELECT 1 FROM cron_leases WHERE agent_id = 'leads-followup'`)).rowCount).toBe(0);
+      expect((await pool.query(`SELECT 1 FROM agent_run_history WHERE agent_id = 'leads-followup'`)).rowCount).toBe(0);
+    });
+
+    it('боевой прогон: new и ai_qualified уходят следующему оператору, статус остаётся как был, отметка прогона записана', async () => {
+      const a = await lead('A new', 'new', '3 hours');
+      const b = await lead('B ai_qualified', 'ai_qualified', '3 hours');
+      const contacted = await lead('E contacted', 'contacted', '3 hours');
+      const ancient = await lead('H старая', 'new', '20 days');
+
+      const { res, body } = await callFollowup();
+      expect(res.status).toBe(200);
+      expect(body.processed).toBe(2);
+
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      expect(vi.mocked(sendPdAlert)).toHaveBeenCalledTimes(2);
+
+      const state = new Map((await pool.query<{ id: string; status: string; notified: string[] | null }>(
+        `SELECT id::text AS id, status, source_data->'notified_operators' AS notified FROM leads`,
+      )).rows.map((r) => [r.id, r]));
+      // Кому именно — решает жребий дня среди операторов файла; важно, что лид ушёл ровно одному.
+      expect(state.get(a)?.status).toBe('new');
+      expect(state.get(a)?.notified).toHaveLength(1);
+      expect(state.get(b)?.status).toBe('ai_qualified');
+      expect(state.get(b)?.notified).toHaveLength(1);
+      expect(state.get(contacted)?.notified).toBeNull();
+      expect(state.get(ancient)?.notified).toBeNull();
+
+      // Отметка пишется «выстрелил и забыл» (recordCronRun не блокирует ответ крона) — ждём строку.
+      let run = await pool.query<{ status: string; items_processed: number }>(
+        `SELECT status, items_processed FROM agent_run_history WHERE agent_id = 'leads-followup'`,
+      );
+      for (let i = 0; i < 40 && run.rowCount === 0; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        run = await pool.query(`SELECT status, items_processed FROM agent_run_history WHERE agent_id = 'leads-followup'`);
+      }
+      expect(run.rows).toEqual([{ status: 'success', items_processed: 2 }]);
+
+      // Второй вызов в том же получасе — окно занято: ничего не делает и отметки не пишет.
+      vi.mocked(sendPdAlert).mockClear();
+      const again = await callFollowup();
+      expect(again.body.skipped).toBe('lease_held');
+      expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
+      expect((await pool.query(`SELECT 1 FROM agent_run_history WHERE agent_id = 'leads-followup'`)).rowCount).toBe(1);
+    });
+
+    it('эскалация: операторов не осталось — статус лида НЕ меняется, ложатся escalated_to_admin и escalated_at, повторно не добивается', async () => {
+      // Все операторы файла уже получали эти заявки — следующего нет.
+      const everyone = (await pool.query<{ slug: string }>(`SELECT slug FROM partners WHERE category = 'operator'`)).rows.map((r) => r.slug);
+      const q = await lead('Q ai_qualified', 'ai_qualified', '3 hours', { sourceData: { interests: ['hiking'], notified_operators: everyone } });
+      const n = await lead('N new', 'new', '4 hours', { sourceData: { notified_operators: everyone } });
+
+      const { body } = await callFollowup();
+      expect(body.escalated_to_admin).toBe(2);
+
+      const { rows } = await pool.query<{ id: string; status: string; esc: string | null; esc_at: string | null }>(
+        `SELECT id::text AS id, status, source_data->>'escalated_to_admin' AS esc, source_data->>'escalated_at' AS esc_at FROM leads`,
+      );
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      expect(byId.get(q)).toMatchObject({ status: 'ai_qualified', esc: 'true' });
+      expect(byId.get(n)).toMatchObject({ status: 'new', esc: 'true' });
+      expect(Number.isNaN(Date.parse(String(byId.get(q)?.esc_at)))).toBe(false);
+
+      // Следующий прогон (новое окно): уже эскалированные добивка не берёт.
+      await pool.query(`DELETE FROM cron_leases`);
+      const { FOLLOWUP_LEADS_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
+      const again = await pool.query(FOLLOWUP_LEADS_SQL, followupLeadsParams());
+      expect(again.rowCount).toBe(0);
+    });
+
+    it('lead_followups: по lost/contacted/cancelled/converted напоминание не уходит и закрывается skipped; по ai_qualified — уходит', async () => {
+      const mk = async (status: string) => {
+        const id = await lead(`F ${status}`, status, '2 days');
+        await pool.query(
+          `INSERT INTO lead_followups (lead_id, followup_type, scheduled_at, status) VALUES ($1::uuid, 'day1', NOW() - INTERVAL '1 hour', 'pending')`,
+          [id],
+        );
+        return id;
+      };
+      const closed = [await mk('lost'), await mk('contacted'), await mk('cancelled'), await mk('converted')];
+      const open = await mk('ai_qualified');
+
+      const { NextRequest } = await import('next/server');
+      const { GET } = await import('@/app/api/cron/followups/route');
+      const res = await GET(new NextRequest('http://localhost/api/cron/followups', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+      expect(res.status).toBe(200);
+      const body = await res.json() as { sent: number; skipped: number };
+      expect(body).toMatchObject({ sent: 1, skipped: 4 });
+
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      expect(vi.mocked(sendPdAlert)).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(vi.mocked(sendPdAlert).mock.calls[0]![0])).toContain(open);
+
+      const { rows } = await pool.query<{ lead_id: string; status: string }>(`SELECT lead_id::text AS lead_id, status FROM lead_followups`);
+      const st = new Map(rows.map((r) => [r.lead_id, r.status]));
+      for (const id of closed) expect(st.get(id), id).toBe('skipped');
+      expect(st.get(open)).toBe('sent');
+    });
   });
 });
 

@@ -423,7 +423,7 @@ export interface StatusRow {
   lead_partner_answer?: string | null;
   /** Номер записи журнала (lead_activity_log.id) с ответом перевозчика или прокатчика. */
   lead_partner_answer_id?: string | null;
-  /** Крон добивки отдал лид менеджеру (`source_data.escalated_to_admin`) — и поставил ему `contacted`. */
+  /** Крон добивки отдал лид менеджеру (`source_data.escalated_to_admin`); до П1 (11.12) он ещё и ставил `contacted`. */
   lead_escalated?: boolean | null;
   /** Заявка на группу больше мест тура (`source_data.group_over_seats`) и кто от неё отказался (`declined_by`). */
   /** Номер ответа кнопкой (partner_incoming_answers.id), который читает статус. */
@@ -839,10 +839,12 @@ function leadAnswerView(row: StatusRow, purpose: ConsentPurpose, requested: stri
     view = vehicleAnswerView(row.lead_partner_answer, purpose, status);
   }
   if (view) return view;
-  // Крон добивки отдал заявку менеджеру и поставил `contacted`: «оператор
-  // связался» было бы неправдой — с человеком ещё никто не говорил. Почему
-  // отдал, здесь не утверждается: операторов могли и не спросить.
-  if (status === 'contacted' && row.lead_escalated === true) {
+  // Крон добивки отдал заявку менеджеру: «оператор связался» было бы неправдой —
+  // с человеком ещё никто не говорил. Почему отдал, здесь не утверждается:
+  // операторов могли и не спросить. С П1 (11.12) крон статус не меняет — заявка
+  // остаётся `new`/`ai_qualified`; `contacted` с той же меткой — прежние строки.
+  if (row.lead_escalated === true && status !== null
+    && (status === 'contacted' || (UNATTENDED_LEAD_STATUSES as readonly string[]).includes(status))) {
     return {
       state: 'in_progress',
       human: 'Заявка передана менеджеру Ведара для ручной обработки.',

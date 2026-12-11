@@ -4,6 +4,13 @@
  *
  * Запуск: cron-job.org 1 раз в день в 09:00 KMT (21:00 UTC)
  *   URL: https://vedarai.ru/api/cron/digest?secret=<CRON_SECRET>
+ * и вторая нога — супервизор контейнера (start.js, каждые 30 минут; П1 «Ни одна
+ * заявка не лежит молча», 11.12): он стучится круглые сутки, поэтому роут сам
+ * пускает работу только в окно 09:00–12:00 КМЧ и один раз за камчатскую дату
+ * (lib/leads/daily-digest). `?force=1` — вручную вне окна, без аренды и отметки.
+ *
+ * Счёт «новых (необработанных)» — по UNATTENDED_LEAD_STATUSES: лид, разобранный
+ * конвейером (`ai_qualified`), без ответа человека — всё ещё необработанный.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -12,20 +19,28 @@ import { callAIWithModelDirect } from '@/lib/ai/providers';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getLatestIntelligence } from '@/lib/services/intelligence-monitor.service';
 import type { ChatMessage } from '@/lib/ai/prompts';
-import { getCronSecret } from '@/lib/auth/cron';
+import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
 import { withSpendAgent } from '@/lib/ai/usage-context';
+import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
+import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
+import { recordCronRun } from '@/lib/agents/cron-heartbeat';
+import { logAgentRun } from '@/lib/agents/run-logger';
+import {
+  DAILY_DIGEST_AGENT_ID, dailyDigestAlreadySent, dailyDigestDate, isDailyDigestWindow,
+} from '@/lib/leads/daily-digest';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 // ── Telegram helpers ──────────────────────────────────────────────────────────
 
-async function tgSend(text: string, replyMarkup?: object): Promise<void> {
+/** true — Telegram принял сообщение. Отказ не глушится: дайджест, которого не дошёл, не «отправлен». */
+async function tgSend(text: string, replyMarkup?: object): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return;
-  await fetch(`${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendMessage`, {
+  if (!token || !chatId) return false;
+  const res = await fetch(`${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -35,7 +50,8 @@ async function tgSend(text: string, replyMarkup?: object): Promise<void> {
       disable_web_page_preview: true,
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     }),
-  }).catch(() => {});
+  }).catch(() => null);
+  return res?.ok === true;
 }
 
 // ── Метрики платформы ─────────────────────────────────────────────────────────
@@ -106,7 +122,8 @@ async function collectMetrics(): Promise<PlatformMetrics> {
     // заявки и `new` навсегда — в очереди они шум (аудит 15.10, W3-pseudo).
     safe(async () => {
       const r = await pool.query<{ cnt: string }>(
-        `SELECT COUNT(*) as cnt FROM leads WHERE status = 'new' AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}`,
+        `SELECT COUNT(*) as cnt FROM leads WHERE status = ANY($1::text[]) AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}`,
+        [[...UNATTENDED_LEAD_STATUSES]],
       );
       return parseInt(r.rows[0]?.cnt ?? '0', 10);
     }, 0),
@@ -175,8 +192,9 @@ async function collectMetrics(): Promise<PlatformMetrics> {
     safe(async () => {
       const r = await pool.query<LeadDetail>(
         `SELECT id::text, route_title, LEFT(comment, 80) as comment, created_at::text
-         FROM leads WHERE status = 'new' AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}
-         ORDER BY created_at DESC LIMIT 8`
+         FROM leads WHERE status = ANY($1::text[]) AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}
+         ORDER BY created_at DESC LIMIT 8`,
+        [[...UNATTENDED_LEAD_STATUSES]],
       );
       return r.rows;
     }, [] as LeadDetail[]),
@@ -302,7 +320,36 @@ export async function GET(request: NextRequest) {
   }
 
   if (!timingSafeCompare(secret, cronSecret)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json({ error: 'Unauthorized', ...diagnoseCronAuth(request) }, { status: 401 });
+  }
+
+  const startedMs = Date.now();
+  const nowDate = new Date(startedMs);
+  const digestDate = dailyDigestDate(nowDate);
+  const force = new URL(request.url).searchParams.get('force') === '1';
+  const notDelivered = { digest_date: digestDate, delivered: false };
+
+  if (!force) {
+    // Окно и аренда — до работы: супервизор стучится круглые сутки, а дайджест
+    // один в сутки. Занятое окно — работу делает другой планировщик, отметки нет.
+    const lease = await claimCronWindow(DAILY_DIGEST_AGENT_ID, 30, 'external');
+    if (!shouldRun(lease)) return NextResponse.json(leaseSkipBody(DAILY_DIGEST_AGENT_ID, 30));
+    if (!isDailyDigestWindow(nowDate)) {
+      recordCronRun(DAILY_DIGEST_AGENT_ID, startedMs, 'success', { items: 0, metadata: { skip_reason: 'outside_window' } });
+      return NextResponse.json({ ok: true, skipped: 'outside_window' });
+    }
+    try {
+      if (await dailyDigestAlreadySent(digestDate)) {
+        recordCronRun(DAILY_DIGEST_AGENT_ID, startedMs, 'success', { items: 0, metadata: { skip_reason: 'already_sent', digest_date: digestDate } });
+        return NextResponse.json({ ok: true, skipped: 'already_sent', digest_date: digestDate });
+      }
+    } catch (err) {
+      // Не знаем, уходил ли дайджест: лучше пропустить окно, чем прислать дважды.
+      const code = (err as { code?: string })?.code ?? 'нет';
+      console.error(`[digest] журнал отправок не прочитался: sqlstate=${code}`);
+      recordCronRun(DAILY_DIGEST_AGENT_ID, startedMs, 'failed', { error: `журнал отправок не прочитался: sqlstate=${code}`, metadata: notDelivered });
+      return NextResponse.json({ ok: false, error: 'Журнал отправок не прочитался' }, { status: 502 });
+    }
   }
 
   const date = new Date().toLocaleDateString('ru-RU', {
@@ -318,6 +365,7 @@ export async function GET(request: NextRequest) {
   const analysis = await callAIWithModelDirect(messages);
 
   if (!analysis) {
+    recordCronRun(DAILY_DIGEST_AGENT_ID, startedMs, 'failed', { error: 'AI недоступен', metadata: notDelivered });
     return NextResponse.json({ ok: false, error: 'AI недоступен' }, { status: 503 });
   }
 
@@ -379,11 +427,31 @@ export async function GET(request: NextRequest) {
     ],
   };
 
-  await tgSend(msg, replyMarkup);
+  const sent = await tgSend(msg, replyMarkup);
+  if (!sent) {
+    // Telegram не принял: не «отправлено». Следующий вызов в окне повторит.
+    console.error('[digest] Telegram не принял дайджест');
+    recordCronRun(DAILY_DIGEST_AGENT_ID, startedMs, 'failed', { error: 'Telegram не принял дайджест', metadata: notDelivered });
+    return NextResponse.json({ ok: false, error: 'Telegram не принял дайджест' }, { status: 502 });
+  }
 
   // Send intelligence as a follow-up if available
   if (intelMsg) {
     await tgSend(intelMsg);
+  }
+
+  // Отметка «отправлено» — после ответа Telegram и до ответа крона: следующий
+  // вызов в окне обязан её увидеть. Только числа и дата, текста дайджеста нет.
+  // Ручной вызов `?force=1` отметку не пишет: он не должен гасить настоящий дайджест дня.
+  if (force) {
+    recordCronRun(DAILY_DIGEST_AGENT_ID, startedMs, 'success', { items: 1, metadata: { forced: true, delivered: true } });
+  } else {
+    const marked = await logAgentRun({
+      agent_id: DAILY_DIGEST_AGENT_ID, status: 'success', started_at: new Date(startedMs), duration_ms: Date.now() - startedMs,
+      items_processed: 1,
+      metadata: { digest_date: digestDate, delivered: true, leads_new: metrics.leadsNew },
+    });
+    if (!marked) console.error('[digest] дайджест доставлен, отметка не записалась: возможен повтор в следующем получасе');
   }
 
   // Логируем

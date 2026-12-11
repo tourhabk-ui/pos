@@ -40,6 +40,14 @@ export type SchedulerKind = 'workflow' | 'stage' | 'external' | 'manual' | 'unde
 
 export interface SchedulerDeclaration {
   kind: 'external' | 'manual';
+  /**
+   * agent_id, под которым роут пишет прогоны в `agent_run_history`
+   * (`recordCronRun`). Есть — панель «AI и автоматизации» показывает последний
+   * прогон и время с него, хотя расписание снаружи нам по-прежнему не видно.
+   */
+  agentId?: string;
+  /** Ожидаемый период между прогонами, мин — для расчёта «опаздывает/молчит» по agentId. */
+  everyMin?: number;
   /** Что обещает шапка роута (external) или что роут делает (manual). */
   note: string;
   /** Меняет ли данные. Ручной пишущий разбор опаснее ручной переписи. */
@@ -85,11 +93,13 @@ export const EXTERNAL_SCHEDULE: Record<string, SchedulerDeclaration> = {
   },
   'leads-followup': {
     kind: 'external', writes: true,
-    note: 'шапка: «cron-job.org каждые 30 минут» — добивка лидов и эскалация к админу',
+    note: 'шапка: «cron-job.org каждые 30 минут» — добивка лидов и эскалация к админу; вторая нога — супервизор start.js (П1, 11.12), последний прогон виден по agentId',
+    agentId: 'leads-followup', everyMin: 30,
   },
   digest: {
     kind: 'external', writes: true,
-    note: 'шапка: «cron-job.org 1 раз в день в 09:00 KMT»',
+    note: 'шапка: «cron-job.org 1 раз в день в 09:00 KMT»; вторая нога — супервизор start.js (П1, 11.12), последний прогон виден по agentId',
+    agentId: 'digest', everyMin: 1440,
   },
   'legislation-sync': {
     kind: 'external', writes: false,

@@ -11,6 +11,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
+import { LEAD_FOLLOWUP_CLOSED_STATUSES } from '@/lib/types/statuses';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
@@ -54,8 +55,12 @@ export async function GET(req: NextRequest) {
     JOIN leads l ON l.id = f.lead_id
     WHERE f.status = 'pending'
       AND f.scheduled_at <= NOW()
-      -- cancelled (1427): заявку отменил клиент — «позвоните сегодня» по ней не шлём.
-      AND l.status NOT IN ('converted', 'rejected', 'ai_processing', 'cancelled')
+      -- ai_processing — разбирает конвейер, секунды: напомним следующим прогоном.
+      -- Закрытые и обработанные (LEAD_FOLLOWUP_CLOSED_STATUSES: связались, converted,
+      -- lost, cancelled) выбираются, чтобы цикл ниже пометил напоминание skipped:
+      -- иначе оно висело бы pending вечно и ожило бы, если заявку вернут в работу.
+      -- До П1 (11.12) здесь стоял rejected — статус, которого нет в LEAD_STATUSES.
+      AND l.status <> 'ai_processing'
       -- Свой лид (проверка владельца, 1145): напоминать некому — он сам его оставил.
       AND l.is_self = FALSE
     ORDER BY f.scheduled_at ASC
@@ -72,8 +77,9 @@ export async function GET(req: NextRequest) {
   let stubbed = 0;
 
   for (const row of rows) {
-    // Уже конвертирован — пропускаем без уведомления
-    if (['converted', 'rejected'].includes(row.lead_status)) {
+    // Заявку уже обработали, закрыли или отменил клиент — пропускаем без
+    // уведомления (cancelled, 1427: «позвоните сегодня» по ней не шлём).
+    if ((LEAD_FOLLOWUP_CLOSED_STATUSES as readonly string[]).includes(row.lead_status)) {
       await pool.query(
         `UPDATE lead_followups SET status = 'skipped', sent_at = NOW() WHERE id = $1`,
         [row.id]
