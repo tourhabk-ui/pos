@@ -24,6 +24,9 @@ import { widgetFormIntro, widgetTexts } from '@/lib/embed/widget-i18n';
 import { useWidgetLang } from '@/hooks/use-widget-lang';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
+import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
+import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
+import { isLeadSignInRefusal, partnerLeadFormPath } from '@/lib/leads/sign-in-gate';
 
 interface PartnerConfig {
   name: string;
@@ -50,6 +53,12 @@ export default function LeadFormPage() {
   const [error, setError]     = useState('');
   const [pdConsent, setPdConsent] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
+  // В окне на сайте партнёра вход открывается в новой вкладке: после него
+  // человек попадает на эту же форму уже на vedarai.ru и отправляет там.
+  const signIn = useLeadSignIn();
+  // Читается сразу: просьба войти рисуется только после проверки сессии в браузере.
+  const [inFrame] = useState(() => typeof window !== 'undefined' && window.parent !== window);
 
   // Высоту окна задаёт форма, а не угадывает lead.js. До 29.09 iframe стоял
   // 440 px со scrolling="no", а форма занимала 537 px: «Отправить заявку»
@@ -68,7 +77,7 @@ export default function LeadFormPage() {
     const ro = new ResizeObserver(post);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [success]);
+  }, [success, signIn.state]);
 
   // Esc внутри iframe не доходит до страницы партнёра — закрываем сами.
   useEffect(() => {
@@ -130,6 +139,7 @@ export default function LeadFormPage() {
         }),
       });
       const data: unknown = await res.json();
+      if (isLeadSignInRefusal(res.status, data)) { signIn.signedOut(); return; }
       if (res.ok && (data as { success?: boolean }).success) {
         const d = data as { page?: unknown; max_link?: unknown };
         setChatLinks({
@@ -247,7 +257,15 @@ export default function LeadFormPage() {
         </div>
       </div>
 
-      {/* Form */}
+      {signIn.state !== 'signed_in' ? (
+        <div style={{ padding: '20px' }}>
+          <LeadSignInGate
+            state={signIn.state}
+            returnPath={partnerLeadFormPath(slug ?? '')}
+            newTab={inFrame}
+          />
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} style={{ padding: '20px', flex: 1, display: 'flex', flexDirection: 'column' }}>
         {/* Вступление формы, а не приветствие чата: до 15.10 здесь стояло
             config.greeting, и над полями имени и телефона у «Местечка» было
@@ -344,6 +362,7 @@ export default function LeadFormPage() {
           {submitting ? t.submitting : t.submit}
         </button>
       </form>
+      )}
     </div>
   );
 }

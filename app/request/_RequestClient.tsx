@@ -9,6 +9,9 @@ import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { funnelBeacon } from '@/lib/funnel/beacon';
 import { getSourceData } from '@/hooks/useSourceTracker';
+import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
+import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
+import { isLeadSignInRefusal } from '@/lib/leads/sign-in-gate';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -45,6 +48,8 @@ export default function RequestClient() {
   const [comment, setComment] = useState('');
   const [state, setState] = useState<State>('idle');
   const [pdConsent, setPdConsent] = useState(false);
+  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
+  const signIn = useLeadSignIn();
   // Возврат брошенной заявки (01.11): отдельная галочка, по умолчанию снята;
   // видна только вошедшему с MAX или Telegram. Черновик — только текст пожелания.
   const [recontactEligible, setRecontactEligible] = useState(false);
@@ -107,6 +112,11 @@ export default function RequestClient() {
           pd_consent_purpose: 'operators',
         }),
       });
+      if (isLeadSignInRefusal(res.status, await res.clone().json().catch(() => null))) {
+        setState('idle');
+        signIn.signedOut();
+        return;
+      }
       setState(res.ok ? 'done' : 'error');
       if (res.ok) trackLeadSuccess('request_page');
       if (res.ok && draftToken.current) {
@@ -180,6 +190,8 @@ export default function RequestClient() {
                   Вернуться на главную
                 </Link>
               </div>
+            ) : signIn.state !== 'signed_in' ? (
+              <LeadSignInGate state={signIn.state} />
             ) : (
               <form onSubmit={submit} onFocusCapture={markLeadStart} onChangeCapture={markLeadStart} className="space-y-3">
                 {/* Подпись над каждым полем: подсказка внутри пропадала с

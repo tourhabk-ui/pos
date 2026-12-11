@@ -3,7 +3,9 @@
  * странице прокатчика /car-rental/[slug] (витрина проката, решение владельца
  * 23.10 «пока берем аренду автомобилей и трансфер»; схема 1317).
  *
- * AUTH: публичный by design — арендатор без аккаунта, как заявка на машину
+ * AUTH: с 11.12 только вошедший (слово владельца: «человек без регистрации не
+ * может запрашивать лид потому что возможен спам», «на всех страницах»);
+ * анониму — 401 (lib/leads/require-lead-sign-in). Было: публичный by design — арендатор без аккаунта, как заявка на машину
  * перевозчика. Защита: rate-limit, Zod, обязательное согласие на ПД с
  * текстом, который называет получателя — прокат автомобилей (purpose 'rental').
  *
@@ -21,6 +23,7 @@
  * переписку открывает только ключ новой заявки: телефон не секрет.
  */
 
+import { requireLeadSignIn } from '@/lib/leads/require-lead-sign-in';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
@@ -74,6 +77,11 @@ const fail = (status: number, error: string, field?: string) =>
 export async function POST(req: NextRequest) {
   const ip = getTrustedClientIp(req.headers);
   if (!limiter.check(ip)) return fail(429, 'Слишком много запросов. Попробуйте через минуту.');
+  // Заявка — только после входа (слово владельца 11.12: «человек без
+  // регистрации не может запрашивать лид потому что возможен спам», «на всех
+  // страницах»). MCP пишет такую заявку через сервис напрямую, мимо этой двери.
+  const submitter = await requireLeadSignIn(req);
+  if (submitter instanceof NextResponse) return submitter;
 
   let body: unknown;
   try { body = await req.json(); } catch { return fail(400, 'Неверный формат запроса'); }

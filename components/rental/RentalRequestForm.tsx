@@ -20,6 +20,9 @@ import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { formatRub } from '@/lib/transfers/charter-format';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
+import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
+import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
+import { isLeadSignInRefusal } from '@/lib/leads/sign-in-gate';
 
 interface OfferChoice {
   title: string;
@@ -88,6 +91,8 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' });
+  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
+  const signIn = useLeadSignIn();
 
   // «Заказать» у другой строки прайса на той же странице: меняется только
   // машина — введённые даты, имя и телефон остаются.
@@ -127,6 +132,7 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
         }),
       });
       const data: unknown = await res.json().catch(() => null);
+      if (isLeadSignInRefusal(res.status, data)) { signIn.signedOut(); return; }
       const body = (data && typeof data === 'object' ? data : {}) as {
         success?: unknown; error?: unknown; field?: unknown;
         data?: { days?: unknown; price?: Sent['price']; page?: string | null; max_link?: string | null };
@@ -186,6 +192,8 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
   const today = localToday();
   const missing = rentalMissing({ car, dateFrom, dateTo, name, phone, pdConsent });
   const ready = missing.length === 0 && !submitting;
+
+  if (signIn.state !== 'signed_in') return <LeadSignInGate state={signIn.state} />;
 
   return (
     <form onSubmit={submit} className="space-y-4" noValidate aria-label={`Заявка на машину: ${companyName}`}>

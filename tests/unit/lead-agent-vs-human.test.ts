@@ -49,7 +49,7 @@ describe('уведомление о лиде: агент или человек',
   it('заявка человека: балл и метка на месте, строки про агента нет', async () => {
     await notifyAdminNewLead({ ...base, sourceData: { source: 'website' } });
     const p = send.mock.calls[0][0];
-    expect(p.text).toContain('(Горячий) · 75/100');
+    expect(p.text).toContain('(Горячий) · заполненность формы 75/100');
     expect(p.text).not.toMatch(/ИИ-агент/);
   });
 
@@ -58,7 +58,7 @@ describe('уведомление о лиде: агент или человек',
     expect(send.mock.calls[0][0].text).toContain('Лид — Человек · Кузьмич в MAX · заявка на тур (Горячий)');
     send.mockClear();
     await notifyAdminNewLead({ ...base, sourceData: null });
-    expect(send.mock.calls[0][0].text).toContain('Новый лид (Горячий) · 75/100');
+    expect(send.mock.calls[0][0].text).toContain('Новый лид (Горячий) · заполненность формы 75/100');
   });
 
   it('путь страницы в подписи: в MAX как есть, в заглушку Telegram — сквозь чистку', async () => {

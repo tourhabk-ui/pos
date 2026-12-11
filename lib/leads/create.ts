@@ -142,7 +142,7 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
  * различие нужно двери, которая выдаёт ключ переписки (1350): ключ повтора
  * переписку не открывает — телефон не секрет.
  */
-export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id: string; created: boolean } | null> {
+export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id: string; created: boolean; adminNotified?: boolean } | null> {
   const {
     name,
     phone = '',
@@ -211,7 +211,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     try {
       const dupCheck = await pool.query<{ id: string }>(dup.sql, dup.values);
       if (dupCheck.rows.length > 0) {
-        return { id: dupCheck.rows[0].id, created: false };
+        return { id: dupCheck.rows[0].id, created: false, adminNotified: false };
       }
     } catch (err) {
       // Не блокируем — дедуп опционален, но отказ проверки не «дубля нет»,
@@ -323,5 +323,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     }).catch((e) => console.error('[createLead] notifyAdminNewLead failed:', e));
   }
 
-  return leadId ? { id: leadId, created: true } : null;
+  // adminNotified — ушла ли карточка админу (п. 5): POST /api/leads по нему
+  // решает, слать ли заявке без адресата второе сообщение (одно на заявку, 11.12).
+  return leadId ? { id: leadId, created: true, adminNotified: !isLowQuality } : null;
 }

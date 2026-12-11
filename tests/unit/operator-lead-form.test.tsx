@@ -11,6 +11,12 @@
  *  - успех не обещает срока ответа — его система не знает.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
+// Заявка — только после входа (слово владельца 11.12): в этих проверках человек вошёл.
+// Правило само — tests/unit/lead-sign-in-required.test.ts и lead-sign-in-gate.test.tsx.
+vi.mock('@/lib/leads/require-lead-sign-in', () => ({
+  requireLeadSignIn: vi.fn(async () => ({ userId: 'u-test', email: 't@test', role: 'tourist' })),
+}));
+vi.mock('@/hooks/use-lead-sign-in', () => ({ useLeadSignIn: () => ({ state: 'signed_in', signedOut: () => {} }) }));
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { OperatorLeadForm, LEAD_FORM_SOURCE } from '@/components/operators/OperatorLeadForm';

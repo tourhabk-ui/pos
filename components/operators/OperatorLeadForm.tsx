@@ -18,6 +18,9 @@ import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
 import { getSourceData } from '@/hooks/useSourceTracker';
+import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
+import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
+import { isLeadSignInRefusal, partnerLeadFormPath, VEDAR_SITE } from '@/lib/leads/sign-in-gate';
 
 interface Props {
   partnerSlug: string;
@@ -47,6 +50,8 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
   const [pdConsent, setPdConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' });
+  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
+  const signIn = useLeadSignIn();
 
   const ready = name.trim().length >= 2 && phone.trim().length >= 7 && pdConsent && !submitting;
   // Форма на сайте самой компании: переписка на Ведаре — в новой вкладке, сайт компании остаётся.
@@ -78,6 +83,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
         }),
       });
       const data: unknown = await res.json().catch(() => null);
+      if (isLeadSignInRefusal(res.status, data)) { signIn.signedOut(); return; }
       const ok = res.ok
         && typeof data === 'object' && data !== null
         && (data as { success?: unknown }).success === true;
@@ -117,6 +123,14 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
         </div>
       </div>
     );
+  }
+
+  if (signIn.state !== 'signed_in') {
+    // Сайт компании на её домене: вход Ведара там не живёт — вход на
+    // vedarai.ru в новой вкладке и возврат к форме этой компании там же.
+    return newTabLinks
+      ? <LeadSignInGate state={signIn.state} base={VEDAR_SITE} returnPath={partnerLeadFormPath(partnerSlug)} newTab />
+      : <LeadSignInGate state={signIn.state} />;
   }
 
   return (

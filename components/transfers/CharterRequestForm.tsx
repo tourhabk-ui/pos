@@ -21,6 +21,9 @@ import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { formatRub, rateOnScreenOf, type CharterRate } from '@/lib/transfers/charter-format';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
+import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
+import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
+import { isLeadSignInRefusal } from '@/lib/leads/sign-in-gate';
 
 /** Своё направление вместо строки прайса. */
 const OTHER = '__other__';
@@ -92,6 +95,8 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
   // Сервер записал заявку: кнопка показывает галочку перед экраном «принята».
   const [sentOk, setSentOk] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' });
+  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
+  const signIn = useLeadSignIn();
   // Глубокая ссылка агента: ?date=&date_to=&guests= (или passengers) —
   // форма открывается заполненной (разбор 01.11: параметры игнорировались).
   useEffect(() => {
@@ -144,6 +149,7 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
         }),
       });
       const data: unknown = await res.json().catch(() => null);
+      if (isLeadSignInRefusal(res.status, data)) { signIn.signedOut(); return; }
       const body = (data && typeof data === 'object' ? data : {}) as {
         success?: unknown; error?: unknown; field?: unknown;
         data?: { price_line?: Sent['priceLine']; page?: string | null; max_link?: string | null };
@@ -203,6 +209,8 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
   const today = localToday();
   const missing = charterMissing({ destination, dateFrom, passengers, name, phone, pdConsent });
   const ready = missing.length === 0 && !submitting;
+
+  if (signIn.state !== 'signed_in') return <LeadSignInGate state={signIn.state} />;
 
   return (
     <form onSubmit={submit} className="space-y-4" noValidate aria-label={`Заявка на машину: ${carrierName}`}>

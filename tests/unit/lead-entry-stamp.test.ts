@@ -11,6 +11,12 @@
  * A2A и чата — lead-entry-boundary.test.ts.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// Заявка — только после входа (слово владельца 11.12): в этих проверках человек вошёл.
+// Правило само — tests/unit/lead-sign-in-required.test.ts и lead-sign-in-gate.test.tsx.
+vi.mock('@/lib/leads/require-lead-sign-in', () => ({
+  requireLeadSignIn: vi.fn(async () => ({ userId: 'u-test', email: 't@test', role: 'tourist' })),
+}));
+vi.mock('@/hooks/use-lead-sign-in', () => ({ useLeadSignIn: () => ({ state: 'signed_in', signedOut: () => {} }) }));
 import { NextRequest } from 'next/server';
 
 const { poolQuery, notifyAdmin } = vi.hoisted(() => ({
@@ -78,7 +84,7 @@ beforeEach(() => {
 describe('внутри вызова инструмента', () => {
   it('A2A: вход и инструмент в source_data, канал a2a, подпись — ИИ-агент через A2A', async () => {
     const saved = await withLeadEntry({ entry: 'a2a', tool: 'create_lead' }, () => createLeadDetailed(lead()));
-    expect(saved).toEqual({ id: 'lead-1', created: true });
+    expect(saved).toMatchObject({ id: 'lead-1', created: true });
     const data = insertedSourceData();
     expect(data).toMatchObject({ source: 'mcp', entry: 'a2a', tool: 'create_lead' });
     expect(inserted('source_channel')).toBe('a2a');

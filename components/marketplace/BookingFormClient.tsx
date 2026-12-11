@@ -26,6 +26,9 @@ import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { BOOKING_FORM_MAX_PARTICIPANTS, bookingRequestCeiling } from '@/lib/tours/group-size';
 import { TOUR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
+import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
+import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
+import { isLeadSignInRefusal } from '@/lib/leads/sign-in-gate';
 
 interface BookingFormProps {
   tourId: number;
@@ -163,6 +166,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   // Вопрос оператору о дате, закрытой Ведаром (этап 6б): идёт отправка / отправлен.
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState<AskedState | null>(null);
+  // Вопрос оператору о дате — заявка, а не бронь: только после входа (слово
+  // владельца 11.12, lib/leads/sign-in-gate). Бронь тура остаётся без аккаунта.
+  const askSignIn = useLeadSignIn();
   const errorRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   // Сообщение об ошибке обязано оказаться на экране: кнопка внизу длинной
@@ -512,7 +518,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           pd_consent: pdConsent,
         }),
       });
-      const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown; data?: { message?: unknown; page?: unknown; max_link?: unknown } } | null;
+      const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown; code?: unknown; data?: { message?: unknown; page?: unknown; max_link?: unknown } } | null;
+      if (isLeadSignInRefusal(res.status, data)) { askSignIn.signedOut(); return; }
       if (!res.ok || data?.success !== true) {
         const raw = typeof data?.error === 'string' ? data.error : '';
         const said = /[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить вопрос. Попробуйте позже или свяжитесь с оператором напрямую.';
@@ -795,6 +802,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
                 Кнопка сплошная и своего цвета: это действие, а не часть отказа. */}
             {error.askOperator && (
               <div className="space-y-1.5 pt-1" data-ask-operator>
+                {askSignIn.state !== 'signed_in' ? (
+                  <LeadSignInGate state={askSignIn.state} />
+                ) : (<>
                 <button
                   type="button"
                   onClick={askOperatorAboutDate}
@@ -806,6 +816,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
                 <p className="text-xs text-[var(--text-secondary)]">
                   Оператор получит ваши имя и телефон и вопрос, ходит ли он в этот день. Это не бронь: места не закрепляются.
                 </p>
+                </>)}
               </div>
             )}
           </div>

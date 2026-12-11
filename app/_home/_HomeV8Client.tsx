@@ -50,6 +50,9 @@ import EmergencyAction from '@/components/shared/EmergencyAction';
 import { ShareButton } from '@/components/shared/ShareButton';
 import Logo from '@/components/shared/Logo';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
+import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
+import { isLeadSignInRefusal } from '@/lib/leads/sign-in-gate';
 import { THEME_STORAGE_KEY, readDomTheme } from '@/lib/theme';
 import { tourPath } from '@/lib/tours/tour-url';
 import { usePlateDrift } from '@/hooks/use-plate-drift';
@@ -127,6 +130,8 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
   const [pdConsent, setPdConsent] = useState(false);
   const [sent, setSent] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
+  const leadSignIn = useLeadSignIn();
   const [plateIdx, setPlateIdx] = useState(0);
   const [sosOpen, setSosOpen] = useState(false);
   const leadRef = useRef<HTMLDivElement | null>(null);
@@ -260,6 +265,10 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
           pd_consent_purpose: 'operators',
         }),
       });
+      if (isLeadSignInRefusal(res.status, await res.clone().json().catch(() => null))) {
+        leadSignIn.signedOut();
+        return;
+      }
       if (!res.ok) throw new Error('fail');
       setSent(true);
     } catch {
@@ -822,6 +831,9 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
           <div className={`lead${sent ? ' sent' : ''}`}>
             <h3>Не знаете, <em>с чего начать</em>?</h3>
             <p>Опишите поездку — подберём маршруты и передадим операторам. Ответ сегодня.</p>
+            {leadSignIn.state !== 'signed_in' ? (
+              <div className="lead-gate"><LeadSignInGate state={leadSignIn.state} /></div>
+            ) : (<>
             <div className="chips">
               {CHIPS.map((c) => (
                 <button key={c} className="chip" aria-pressed={!!chips[c]}
@@ -846,6 +858,7 @@ export default function HomeV8Client({ data, weather }: { data: HomeV8Data; weat
             </div>
             {err && <div className="err" role="alert">{err}</div>}
             <div className="fine">Данные уходят только операторам по вашему запросу. Без спама.</div>
+            </>)}
             <div className="ok">Заявка принята. Кузьмич собирает подборку — оператор ответит в течение дня.</div>
           </div>
         </section>
@@ -1432,6 +1445,9 @@ const CSS = `
    --text-muted, ~2.3:1). Ссылка на политику — --ocean с подчёркиванием:
    общее .v7 a{color:inherit} перебивало её до цвета текста. */
 .v7 .lead .fine{margin-top:9px;font:400 12px/1.5 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
+.v7 .lead .lead-gate{margin-top:14px}
+.v7 .lead .lead-gate p{margin-top:0}
+.v7 .lead .lead-gate #lead-gate-title{font-weight:600;color:var(--text-primary)}
 .v7 .lead .fine a{color:var(--ocean);text-decoration:underline;text-underline-offset:2px}
 .v7 .lead .ok{margin-top:14px;padding:12px;border:1px solid color-mix(in srgb,var(--success) 40%,transparent);font:500 12px/1.5 var(--font-outfit),system-ui,sans-serif;color:var(--success);display:none}
 .v7 .lead.sent .ok{display:block}

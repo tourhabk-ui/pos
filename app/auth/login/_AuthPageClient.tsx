@@ -13,6 +13,7 @@ import { loadReferral, forgetReferral } from '@/lib/referral/link';
 import { safePartnerOAuthReturn } from '@/lib/crm/partner-oauth-public';
 import { safeTeamJoinReturn } from '@/lib/operators/team-join-path';
 import { safePlannerReturn } from '@/lib/planner/login-gate';
+import { safeLeadReturn } from '@/lib/leads/sign-in-gate';
 import { validatePassword, PASSWORD_RULE_HINT } from '@/lib/auth/password-rule';
 import { agentRoleOpen } from '@/lib/auth/agent-role';
 import { registerRoleFromSearch } from '@/lib/auth/register-link';
@@ -46,8 +47,10 @@ export default function AuthPageClient() {
   const [partnerRoles, setPartnerRoles] = useState<string[]>([]);
   // Куда вернуть после входа. Узко: экран согласия OAuth MCP партнёра
   // (подключение Claude к CRM), страница приглашения в команду оператора
-  // (CRM 2г) и планер (с 14.11 он открывается только после входа) —
-  // открытого перенаправления быть не может, всё прочее ведёт в кабинет.
+  // (CRM 2г), планер (с 14.11 он открывается только после входа) и страница
+  // формы заявки (с 11.12 заявка — только после входа, lib/leads/sign-in-gate:
+  // путь внутри сайта, без хоста) — открытого перенаправления быть не может,
+  // всё прочее ведёт в кабинет.
   const [returnTo, setReturnTo] = useState<string | null>(null);
   // /auth/login?mode=register — прямая дорога к регистрации аккаунта (с
   // /register, где регистрируют маршрут в МЧС, #1780). Читается после
@@ -64,7 +67,7 @@ export default function AuthPageClient() {
       setPartnerRoles([linkRole]);
     }
     const next = search.get('next');
-    setReturnTo(safePartnerOAuthReturn(next) ?? safeTeamJoinReturn(next) ?? safePlannerReturn(next));
+    setReturnTo(safePartnerOAuthReturn(next) ?? safeTeamJoinReturn(next) ?? safePlannerReturn(next) ?? safeLeadReturn(next));
   }, []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -272,7 +275,7 @@ export default function AuthPageClient() {
       // Полная загрузка, а не router.push: AuthContext держит user=null и
       // закэшированное «гость» — клиентский переход приводил в кабинет, и
       // его страж тут же отправлял на /auth/login?from=… (20.10, прод).
-      window.location.assign(safeTeamJoinReturn(returnTo) ?? safePlannerReturn(returnTo) ?? ROLE_HUB[primaryRole] ?? '/hub/tourist');
+      window.location.assign(safeTeamJoinReturn(returnTo) ?? safePlannerReturn(returnTo) ?? safeLeadReturn(returnTo) ?? ROLE_HUB[primaryRole] ?? '/hub/tourist');
     } catch (err) {
       showRegisterError(
         err instanceof TypeError
