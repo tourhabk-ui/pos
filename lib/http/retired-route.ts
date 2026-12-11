@@ -16,7 +16,17 @@ import { pool } from '@/lib/db-pool';
 export const RETIRED_HIT_SQL = `INSERT INTO retired_route_hits (day, path) VALUES (CURRENT_DATE, $1)
    ON CONFLICT (day, path) DO UPDATE SET n = retired_route_hits.n + 1`;
 
-/** Засчитать вызов снятого адреса. Не бросает. */
+/**
+ * Старый `PUT /api/operator/bookings/[id]` — адрес, назначенный к снятию
+ * (пункт 0.2 плана броней, docs/BOOKING_SYSTEM_PLAN.md). Интерфейс его не
+ * зовёт: кабинет меняет бронь через `PATCH /api/hub/operator/bookings/[id]`.
+ * Пока адрес отвечает как раньше, каждый вызов считается здесь; 14 дней без
+ * вызовов на проде — 410 и удаление отдельным PR, как у входов регистрации.
+ * В имени нет скобок: CHECK таблицы пускает только `^/api/[a-z0-9/_-]+$`.
+ */
+export const OLD_OPERATOR_BOOKING_PUT_PATH = '/api/operator/bookings/_id';
+
+/** Засчитать вызов снятого или назначенного к снятию адреса. Не бросает. */
 export async function recordRetiredHit(path: string): Promise<void> {
   try {
     await pool.query(RETIRED_HIT_SQL, [path]);

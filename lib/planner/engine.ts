@@ -261,6 +261,12 @@ export interface DayPlan {
   availableDate?: string;
   slotsRemaining?: number;
   /**
+   * Дату тура открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана
+   * броней): число мест на ней оператор не подтверждал, и `slotsRemaining`
+   * тогда нет — план уходит и в браузер, и ИИ-агентам. Нет поля — метки нет.
+   */
+  vedarSeats?: boolean;
+  /**
    * Чем кончилось чтение занятости тура дня (только у дня с `realTour`):
    * `open` — на дату этого дня есть свободные места (`availableDate` — дата
    * этого дня), `none` — прочитано, на дату этого дня свободных мест нет,
@@ -2322,6 +2328,7 @@ async function generateDayPlans(
       let priceMissing: string | undefined;
       let availableDate: string | undefined;
       let slotsRemaining: number | undefined;
+      let vedarSeats: true | undefined;
       let availability: DayPlan['availability'];
       let availabilityCheckedAt: string | undefined;
       let capacityWarning: string | undefined;
@@ -2367,9 +2374,11 @@ async function generateDayPlans(
           availabilityCheckedAt = new Date().toISOString();
           if (daySlot) {
             availableDate = daySlot.date;
-            slotsRemaining = daySlot.remaining;
+            // Дата с меткой Ведара — без числа мест (пункт 0.8 плана броней).
+            if (daySlot.vedarSeats === true) vedarSeats = true;
+            else slotsRemaining = daySlot.remaining;
             // Строка о местах — одним правилом с правкой плана (tour-day-reread).
-            capacityWarning = capacityWarningFor(daySlot.remaining, realTour.maxParticipants, groupSize(profile));
+            capacityWarning = capacityWarningFor(daySlot.remaining, realTour.maxParticipants, groupSize(profile), daySlot.vedarSeats === true);
           }
         }
 
@@ -2469,6 +2478,7 @@ async function generateDayPlans(
         availability,
         availabilityCheckedAt,
         capacityWarning,
+        ...(vedarSeats ? { vedarSeats } : {}),
         alternatives,
         qualityScore,
       });
@@ -2887,15 +2897,28 @@ function describePreferences(input: {
       // 14.11, движок-9): у тура с потолком 10 при группе 12 день говорил
       // «вся группа не войдёт», а сводка — «со свободными местами».
       const crowded = active.filter((d) => d.activityMode === 'operator' && d.capacityWarning).length;
+      // «Со свободными местами» — слово оператора; даты, которые открыл
+      // Ведар, он не подтверждал (пункт 0.8 плана броней). Считаются первые
+      // дни туров — у них есть проверка дат; продолжение многодневного тура
+      // её не несёт, и «всех» с ним иначе не сказать никогда (ревью #4207).
+      const tourStarts = active.filter((d) => d.activityMode === 'operator' && d.availability !== undefined).length;
+      const vedarDays = active.filter((d) => d.activityMode === 'operator' && d.vedarSeats === true).length;
+      const vedarWords = vedarDays === 0 ? ''
+        : `${vedarDays >= tourStarts ? 'Даты всех туров плана' : `Даты части туров (таких дней ${vedarDays})`} открыл Ведар, а не оператор: места на них оператор не подтверждал.`;
       notes.push(crowded > 0
         ? {
           topic: 'travel_style', status: 'partial',
-          message: `Все активные дни — туры операторов, но вся группа войдёт не везде: таких дней ${crowded}. Это отмечено на самих днях.`,
+          message: `Все активные дни — туры операторов, но вся группа войдёт не везде: таких дней ${crowded}.${vedarWords ? ` ${vedarWords}` : ''} Это отмечено на самих днях.`,
         }
-        : {
-          topic: 'travel_style', status: 'honoured',
-          message: `Все активные дни — туры операторов со свободными местами на ваши даты.`,
-        });
+        : vedarDays > 0
+          ? {
+            topic: 'travel_style', status: 'honoured',
+            message: `Все активные дни — туры операторов. ${vedarWords} Это отмечено на самих днях.`,
+          }
+          : {
+            topic: 'travel_style', status: 'honoured',
+            message: `Все активные дни — туры операторов со свободными местами на ваши даты.`,
+          });
     }
   }
 

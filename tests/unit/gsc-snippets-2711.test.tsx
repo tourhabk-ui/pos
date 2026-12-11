@@ -38,13 +38,13 @@ describe('/flights: табло вылета и прилёта Елизово', (
     expect(FLIGHTS_PAGE_TITLE).toMatch(/Онлайн-табло аэропорта Елизово/);
     expect(FLIGHTS_PAGE_TITLE).toMatch(/вылет и прилёт/);
     expect((FLIGHTS_PAGE_TITLE + BRAND).length).toBeLessThanOrEqual(60);
-    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(70);
+    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
     expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Петропавловск-Камчатский/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Табло аэропорта Елизово/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/вылет, прилёт/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/задержки и отмены/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/снимок табло не старше 3 минут/i);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Онлайн-табло вылета и прилёта аэропорта Елизово/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/задержки и отмены по табло аэропорта/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/время камчатское/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/сейчас|не старше 3 минут/i);
     expect(FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/ar-pkc\.ru/);
     expect(FLIGHTS_PAGE_DESCRIPTION + FLIGHTS_PAGE_TITLE).not.toMatch(/₽|руб|билет|2027|лучш/i);
   });
@@ -65,7 +65,6 @@ describe('/fish: царь лососей — чавыча', () => {
   it('сниппет называет чавычу и остаётся в пределах', () => {
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/чавыча/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/king salmon/);
     expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);

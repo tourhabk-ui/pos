@@ -4,7 +4,8 @@
  *  - с заголовками запроса: тот же суточный хэш, что у маяка и page_views,
  *    is_self из куки, причина только у отказа, у каждого параметра приведение;
  *  - без заголовков (чат, агент): хэш NULL, не свой;
- *  - краулер — не пишется и назван (skipped_bot);
+ *  - краулер — не пишется и назван (skipped_bot); у записанной заявки событие
+ *    есть всегда, хэш — только у браузера (#4237);
  *  - отказ базы — not_written и лог с именем шага и SQLSTATE, не бросает.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -40,6 +41,20 @@ describe('recordFunnelEvent', () => {
     const out = await recordFunnelEvent({ step: 'booking_submitted', entityId: '1', source: 'website', visitor }, db);
     expect(out).toBe('skipped_bot');
     expect(db.query).not.toHaveBeenCalled();
+  });
+
+  it('заявка записана: с браузером — хэш визита; без имени браузера — событие есть, хэша нет (#4237)', async () => {
+    const browser = { ip: '10.0.0.9', userAgent: 'Mozilla/5.0 (Android)', cookie: null };
+    expect(await recordFunnelEvent({ step: 'request_submitted', kind: 'lead', door: 'website', entityId: null, visitor: browser }, db)).toBe('ok');
+    const hash = visitorHash(browser.ip, browser.userAgent, currentDay(), process.env.CRON_SECRET ?? 'vedar');
+    expect((db.query.mock.calls[0] as [string, unknown[]])[1]).toEqual(['request_submitted', null, hash, false, null, 'lead:website']);
+    // Заявка с именем и телефоном уже в базе: учёт её не теряет, даже если
+    // клиент не назвался браузером (пустой UA или бот).
+    for (const userAgent of ['', 'curl/8.4.0']) {
+      db.query.mockClear();
+      expect(await recordFunnelEvent({ step: 'request_submitted', kind: 'stay', door: 'site', entityId: 'acc-1', visitor: { ip: '10.0.0.10', userAgent, cookie: null } }, db)).toBe('ok');
+      expect((db.query.mock.calls[0] as [string, unknown[]])[1]).toEqual(['request_submitted', 'acc-1', null, false, null, 'stay:site']);
+    }
   });
 
   it('отказ базы — not_written, лог с шагом и SQLSTATE, не бросает', async () => {

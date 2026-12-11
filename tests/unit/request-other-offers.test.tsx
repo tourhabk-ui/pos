@@ -21,6 +21,10 @@ import {
   OTHER_OFFERS_NOT_ANSWER_RU, OTHER_OFFERS_PARTLY_ANSWERED_RU, OTHER_OFFER_TOOK_RU, otherOfferSeatsWords, otherOffersNoteWords,
 } from '@/lib/requests/other-offers-words';
 import { OFFER_ORDER_NOTE_ON_DATE_RU } from '@/lib/tours/offer-order';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
+import { OTHER_OFFER_VEDAR_SEATS_RU } from '@/lib/requests/other-offers-words';
+
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { touristAnswerText, type NoticeFacts } from '@/lib/requests/answer-notice-text';
 
 const FORM_A = 'https://vedarai.ru/catalog/tours/gorely-za-den?date=2027-01-15&guests=3#booking';
@@ -57,6 +61,14 @@ describe('блок «другие компании»', () => {
     // Ссылка каждой строки — форма тура ЭТОЙ компании, с датой и людьми.
     expect(within(rows[0]!).getByRole('link', { name: 'Оставить заявку: Компания «А&Б», тур «Горелый за день»' })).toHaveAttribute('href', FORM_A_PATH);
     expect(within(rows[1]!).getByRole('link', { name: 'Оставить заявку: Вторая, тур «К кратеру»' })).toHaveAttribute('href', FORM_B_PATH);
+  });
+
+  it('дата Ведара (метка 1543): строка говорит «места не подтверждены оператором», а не «места есть»', () => {
+    render(<RequestOtherOffers block={{ ...LISTED, offers: [{ ...LISTED.offers[0]!, seats: 'vedar' }] }} />);
+    const row = within(screen.getByRole('region')).getAllByRole('listitem')[0]!;
+    expect(row.textContent).toContain(`${capital(OTHER_OFFER_VEDAR_SEATS_RU)}; у компании к этому месту ещё 2 тура.`);
+    expect(row.textContent).toContain(VEDAR_SEATS_TAG);
+    expect(row.textContent).not.toMatch(/места[^;.]*есть/);
   });
 
   it('сказано, что это не ответ компаний и кому уйдёт телефон; порядок назван правилом; оценок нет', () => {

@@ -1,5 +1,6 @@
 'use client';
 
+import { AI_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
 import { TripBlock } from '@/components/requests/TripBlock';
 import { LeadTripFacts } from '@/components/requests/LeadTripFacts';
 import { useState, useCallback } from 'react';
@@ -154,12 +155,14 @@ function StatusBadge({ status }: { status: string }) {
 function ScoreMeter({ score }: { score: number | null }) {
   if (score === null) {
     // Честное «не оценено»: ИИ не дал оценку. Не ноль и не заглушка.
-    return <p className="text-sm text-[var(--text-muted)]">Оценка: не оценено</p>;
+    return <p className="text-sm text-[var(--text-muted)]">{AI_SCORE_LABEL}: не оценено</p>;
   }
   const color = score >= 80 ? 'bg-[var(--success)]' : score >= 50 ? 'bg-[var(--warning)]' : 'bg-[var(--danger)]';
   const textColor = score >= 80 ? 'text-[var(--success)]' : score >= 50 ? 'text-[var(--warning)]' : 'text-[var(--danger)]';
   return (
     <div className="flex items-center gap-3">
+      {/* Подпись (разбор 11.12): это AI-оценка разбора, не заполненность формы. */}
+      <span className="text-xs text-[var(--text-muted)] whitespace-nowrap">{AI_SCORE_LABEL}</span>
       <div className="flex-1 h-2 rounded-full bg-[var(--bg-hover)] overflow-hidden">
         <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${score}%` }} />
       </div>
@@ -235,7 +238,7 @@ export default function LeadDetailClient({ leadId }: Props) {
       });
       const json = await res.json() as { success?: boolean; error?: string; headline?: string; ai_score?: number | null; generation_ms?: number };
       if (!res.ok) throw new Error(json.error ?? 'Ошибка обработки');
-      showNotification('success', `Готово за ${((json.generation_ms ?? 0) / 1000).toFixed(1)} сек — "${json.headline}" (скор ${json.ai_score}/100)`);
+      showNotification('success', `Готово за ${((json.generation_ms ?? 0) / 1000).toFixed(1)} сек — "${json.headline}" (${AI_SCORE_LABEL} ${json.ai_score}/100)`);
       mutateLead();
       mutateProposal();
     } catch (err) {
@@ -549,7 +552,10 @@ export default function LeadDetailClient({ leadId }: Props) {
               </ul>
             )}
 
-            {/* Туры */}
+            {/* Туры. Совпадений нет — так и сказано (разбор 11.12), а не первый тур каталога. */}
+            {!proposal.primary_tour && proposal.alt_tours.length === 0 && (
+              <p className="text-sm text-[var(--text-muted)]" data-no-tour-matched>{NO_TOUR_MATCHED}: в заявке нет активности, бюджета или маршрута, по которым его можно выбрать.</p>
+            )}
             {(proposal.primary_tour || proposal.alt_tours.length > 0) && (
               <div className="space-y-2">
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">Подобранные туры</h3>

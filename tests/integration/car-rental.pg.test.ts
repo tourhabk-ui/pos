@@ -69,6 +69,9 @@ const DACHNYE_VEZDEKHOD = 'lagexp-dachnye-goryachie-istochniki-na-vezdekhode-sev
 const EXPEDITION_NEW = join(process.cwd(), 'migrations', '1413_laguna_expedition_new_tours.sql');
 /** Сверка четырёх туров с сайтом 02.12 (отчёт наблюдения, переслан владельцем 02.12). */
 const EXPEDITION_0212 = join(process.cwd(), 'migrations', '1535_laguna_expedition_site_check_0212.sql');
+/** Тур «евражки», вернувшийся на витрину после 1408 и снятый снова 10.12 (1546, #4234). */
+const EXPEDITION_EVRAZHKI = join(process.cwd(), 'migrations', '1546_laguna_expedition_evrazhki_unpublished.sql');
+const EVRAZHKI = 'lagexp-v-gosti-k-evrazhkam-na-avachinskij-pereval';
 /** Тур, который оператор перенёс в архив к сверке 02.12 (1535). */
 const ARCHIVED_02_12 = 'lagexp-pogruzhenie-v-kulturu-severa';
 /** Новые туры с сайта, заведённые по слову владельца 08.11 «да» (1413): адрес, дней, цена, «страховка» в «не входит». */
@@ -488,6 +491,38 @@ withPg('прокат автомобилей на настоящем PostgreSQL',
         `SELECT count(*)::int AS n FROM operator_tours t WHERE t.slug = ANY($1::text[]) AND t.is_published IS TRUE`, [ARCHIVED_08_11],
       );
       expect(after.rows[0]!.n).toBe(0);
+    });
+
+    it('1546: «евражки», вернувшиеся на витрину, снимаются снова; тур цел; соседей не трогает; повтор — без изменений', async () => {
+      const { publicTourSql } = await import('@/lib/tours/public-visibility');
+      const row = async (slug: string) => (await pool.query<{ pub: boolean; active: boolean; deleted: boolean }>(
+        `SELECT (${publicTourSql('t')}) AS pub, t.is_active AS active, t.deleted_at IS NOT NULL AS deleted
+           FROM operator_tours t WHERE t.slug = $1`, [slug],
+      )).rows[0]!;
+      // Так было на проде 10.12: после 1408 тур вернули на витрину.
+      await pool.query(`UPDATE operator_tours SET is_published = TRUE WHERE slug = $1`, [EVRAZHKI]);
+      expect((await row(EVRAZHKI)).pub).toBe(true);
+      const run = async () => {
+        const notices: string[] = [];
+        const client = await pool.connect();
+        try {
+          client.on('notice', (n) => notices.push(String(n.message)));
+          await client.query(readFileSync(EXPEDITION_EVRAZHKI, 'utf8'));
+        } finally {
+          client.release();
+        }
+        return notices;
+      };
+      const first = await run();
+      // Снят с витрины, а не «больше не водим» и не удалён: вернётся одним флагом.
+      expect(await row(EVRAZHKI)).toEqual({ pub: false, active: true, deleted: false });
+      expect(first.some((m) => m.includes('[1546] «В гости к евражкам на Авачинский перевал» не на витрине'))).toBe(true);
+      // Соседний живой тур «Лагуны» не тронут.
+      expect((await row('lagexp-pitomnik-ezdovykh-sobak-snezhnye-psy')).pub).toBe(true);
+      // Повтор ничего не меняет и о снятом говорит то же.
+      const again = await run();
+      expect((await row(EVRAZHKI)).pub).toBe(false);
+      expect(again.some((m) => m.includes('не на витрине'))).toBe(true);
     });
 
     it('1412: «Дачные на вездеходе» не на витрине, но цел; повтор ничего не меняет и о снятом молчит', async () => {

@@ -28,6 +28,7 @@ const ALLOWED: Record<string, string> = {
   'lib/analytics/bot-detect.ts': 'прежний хост — свой, а не внешний источник переходов',
   'app/api/admin/analytics/traffic/route.ts': 'комментарий о прежнем хосте',
   'app/api/cron/max-webhook/route.ts': 'прежний хост — свой: подписки бота MAX на него снимаются как наши, а не числятся чужими',
+  'lib/services/ingest/firecrawl.ts': 'прежний хост — свой: адреса на нём, как и на vedarai.ru, в облако чтения страниц не уходят',
 };
 
 describe('контакты на vedarai.ru', () => {

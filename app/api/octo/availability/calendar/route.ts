@@ -2,7 +2,9 @@
  * POST /api/octo/availability/calendar
  * OCTO — one entry per day, optimised for calendar display over large date ranges
  * Returns: localDate, available, status, vacancies, capacity, openingHours
- * (no slot id, no utcCutoffAt — use POST /availability for booking-ready slots)
+ * (no slot id, no utcCutoffAt — use POST /availability for booking-ready slots).
+ * На дате, которую открыл Ведар, вместо числа мест — `seatsNote`
+ * (lib/octo/mappers, daySeats; план броней, пункт 0.8).
  */
 
 import { NextRequest, NextResponse } from 'next/server';

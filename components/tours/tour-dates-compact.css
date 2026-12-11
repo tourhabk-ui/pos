@@ -3,6 +3,18 @@
    Контраст текста от 4,5:1, зоны нажатия от 44 px. */
 .td { margin: 12px 0 0; color: #1A1A1A; }
 .td *, .td *::before, .td *::after { box-sizing: border-box; }
+.td__picked {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 0 12px; padding: 10px 12px; background: #fff; border: 1px solid #006CE4; border-radius: 8px;
+}
+.td__picked-text { display: flex; flex-direction: column; min-width: 0; }
+.td__picked-cap { font-size: 12px; line-height: 1.3; color: #474747; }
+.td__picked-date { font-size: 16px; line-height: 1.3; font-weight: 700; color: #1A1A1A; }
+.td__picked-edit {
+  flex: none; min-height: 44px; min-width: 44px; padding: 0 12px; background: transparent; border: 0;
+  font: inherit; font-size: 14px; font-weight: 600; color: #006CE4; cursor: pointer;
+}
+.td__picked-edit:focus-visible { outline: 2px solid #006CE4; outline-offset: 2px; }
 .td__title { margin: 0 0 6px; font-size: 14px; line-height: 1.3; font-weight: 700; color: #1A1A1A; }
 .td__note { margin: 0 0 8px; font-size: 13px; line-height: 1.35; color: #474747; }
 .td__empty { margin: 0; font-size: 14px; line-height: 1.4; color: #1A1A1A; }

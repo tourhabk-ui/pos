@@ -134,3 +134,29 @@ export function isTelegramLaunch(
     return false;
   }
 }
+
+/** Подпись запуска мини-приложения — для узких роутов /api/miniapp/* (план §6.2). */
+export interface MiniAppLaunch {
+  platform: 'max' | 'telegram';
+  /** Подписанная строка мессенджера: уходит только своему серверу в заголовке, в лог и в хранилище не пишется. */
+  initData: string;
+  /** Тема клиента Telegram (`colorScheme`); у MAX её нет — решает prefers-color-scheme. */
+  colorScheme: 'light' | 'dark' | null;
+}
+
+/**
+ * Подпись запуска, если страница открыта внутри MAX или Telegram. Иначе null.
+ * Проверка подписи — только на сервере (lib/miniapp/init-data.ts);
+ * `initDataUnsafe` не читается вовсе.
+ */
+export function miniAppLaunch(w: unknown = typeof window !== 'undefined' ? window : undefined): MiniAppLaunch | null {
+  if (!w || typeof w !== 'object') return null;
+  const win = w as BridgeWindow;
+  if (insideMessenger(win.WebApp)) return { platform: 'max', initData: win.WebApp.initData as string, colorScheme: null };
+  const tg = win.Telegram && typeof win.Telegram === 'object' ? win.Telegram.WebApp : undefined;
+  if (insideMessenger(tg)) {
+    const scheme = (tg as { colorScheme?: unknown }).colorScheme;
+    return { platform: 'telegram', initData: tg.initData as string, colorScheme: scheme === 'dark' || scheme === 'light' ? scheme : null };
+  }
+  return null;
+}

@@ -38,9 +38,19 @@ export function isWidgetPath(pathname: string | null | undefined): boolean {
  */
 export const MINIAPP_MAP_PATH = '/map/compact';
 
+/**
+ * Лёгкое мини-приложение туриста (набор v2 Эскиза, 06.12): `/m` и вложенные.
+ * Та же своя поверхность, что узкий вход карты: внутри мессенджера молчат
+ * Метрика с баннером согласия, приглашение поставить приложение и фоновая
+ * запись места.
+ */
+export const MINIAPP_APP_PATH = '/m';
+
+const under = (pathname: string, base: string) => pathname === base || pathname.startsWith(`${base}/`);
+
 export function isMiniAppPath(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
-  return pathname === MINIAPP_MAP_PATH || pathname.startsWith(`${MINIAPP_MAP_PATH}/`);
+  return under(pathname, MINIAPP_MAP_PATH) || under(pathname, MINIAPP_APP_PATH);
 }
 
 /**

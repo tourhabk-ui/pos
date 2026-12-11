@@ -39,6 +39,9 @@ import { myTripButtons, type MyTrip } from '@/lib/requests/my-trip';
 import { CALLBACK_MAX_BYTES, isWritePayload, signPayload, unwrapPress } from '@/lib/chat-cabinet/signed-payload';
 import { pressActionOf } from '@/lib/max/verified-press';
 import { parseChatAnswer } from '@/lib/requests/chat-answer-buttons';
+import {
+  VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_TAG, VEDAR_SEATS_TAG, VEDAR_SEATS_TOURIST_NOTE,
+} from '@/lib/tours/seats-origin';
 
 const LEAD = '0f1e2d3c-4b5a-4968-8776-655443322110';
 const OPERATOR = '11111111-2222-4333-8444-555555555555';
@@ -57,7 +60,8 @@ const baseLead = (over: Partial<Lead> = {}): Lead => ({
 
 interface World {
   lead: Lead | null | Error;
-  free: { date: string; free: number }[] | Error;
+  /** `vedar` — число мест на дате назвал Ведар (метка 1543, пункт 0.8 плана броней). */
+  free: { date: string; free: number; vedar?: boolean; slots?: number }[] | Error;
   hasCalendar: boolean;
   /** Строка журнала, которую вернёт условная запись; null — запись не прошла. */
   changed: string | null | Error;
@@ -172,6 +176,25 @@ describe('меню: свободные даты кнопками', () => {
     expect(callsOf(FREE_DATES_SQL)[0]!.slice(0, 2)).toEqual([42, 3]);
   });
 
+  it('дату открыл Ведар — на кнопке пометка без числа, объяснение одно; у остальных дат число', async () => {
+    world.free = [
+      { date: '2027-07-18', free: 8, vedar: true }, { date: '2027-07-21', free: 3 }, { date: '2027-07-24', free: 8, vedar: true },
+    ];
+    const r = await menu();
+    expect(r.buttons.map((b) => b.text)).toEqual([
+      `18.07 · ${VEDAR_SEATS_TAG}`, '21.07 · мест 3', `24.07 · ${VEDAR_SEATS_TAG}`,
+    ]);
+    expect(r.buttons.map((b) => b.text).join(' ')).not.toMatch(/\b8\b/);
+    expect(r.text.split('\n').filter((l) => l === VEDAR_SEATS_TOURIST_NOTE)).toHaveLength(1);
+    expect(r.text).not.toMatch(/\b8\b/);
+    // Нажатие — та же подписанная запись даты: пометка выбор не меняет.
+    expect('payload' in r.buttons[0]! ? unwrapPress(r.buttons[0].payload) : null)
+      .toEqual({ ok: true, payload: myTripDatePickPayload(LEAD, '2027-07-18') });
+    // Без меток — объяснения нет.
+    world.free = [{ date: '2027-07-21', free: 3 }];
+    expect((await menu()).text).not.toContain(VEDAR_SEATS_TOURIST_NOTE);
+  });
+
   it('оператор уже ответил — даты те же, а правило другое: просьба оператору', async () => {
     world.lead = baseLead({ answered: true, status: 'contacted' });
     world.free = [{ date: '2027-07-18', free: 5 }];
@@ -264,6 +287,31 @@ describe('выбор даты', () => {
     expect(callsOf(MY_TRIP_DATE_DELIVERY_SQL)).toEqual([['501', 'max']]);
     expect(r.text).toMatch(/^Дата в заявке изменена: тур «Горелый &amp; кратер &lt;малый&gt;», теперь 18\.07\.2027\. Оператору ушло сообщение о переносе\./);
     expect(callsOf(MY_TRIP_DATE_REQUEST_LOG_SQL)).toHaveLength(0);
+  });
+
+  it('на новой дате общее число назвал Ведар — оператору оно рядом со свободными с пометкой и объяснение, при смене и при просьбе', async () => {
+    world.free = [{ date: '2027-07-18', free: 5, vedar: true, slots: 8 }];
+    await pick('2027-07-18');
+    const changed = (h.alert.mock.calls[0]![0] as { text: string }).text;
+    expect(changed).toContain(`свободно мест: 5 (всего мест 8 — ${VEDAR_SEATS_OPERATOR_TAG}).`);
+    expect(changed.split(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toHaveLength(2);
+    // Туристу слова оператора не уходят.
+    expect(changed).not.toContain(VEDAR_SEATS_TOURIST_NOTE);
+    h.alert.mockClear();
+    world.lead = baseLead({ answered: true });
+    await pick('2027-07-18');
+    const requested = (h.alert.mock.calls[0]![0] as { text: string }).text;
+    expect(requested).toContain(`свободно мест: 5 (всего мест 8 — ${VEDAR_SEATS_OPERATOR_TAG}).`);
+    expect(requested.split(VEDAR_SEATS_OPERATOR_CHAT_NOTE)).toHaveLength(2);
+  });
+
+  it('на новой дате число оператора — без пометки и объяснения', async () => {
+    world.free = [{ date: '2027-07-18', free: 5, vedar: false }];
+    await pick('2027-07-18');
+    const changed = (h.alert.mock.calls[0]![0] as { text: string }).text;
+    expect(changed).toContain('свободно мест: 5.');
+    expect(changed).not.toContain(VEDAR_SEATS_OPERATOR_TAG);
+    expect(changed).not.toContain(VEDAR_SEATS_OPERATOR_CHAT_NOTE);
   });
 
   it('из Telegram — тот же путь, канал записан', async () => {

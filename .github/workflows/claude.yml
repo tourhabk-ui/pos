@@ -57,12 +57,13 @@ concurrency:
     }}
   cancel-in-progress: true
 
-# Провайдер рук (решение владельца 03.11 «агентов переключи пока на
-# оупенррут»): Anthropic отвечает 403 verification_required (проверка
-# организации). По умолчанию руки идут через OpenRouter (его
-# Anthropic-совместимый /api/v1/messages, ключ OPENROUTER_API_KEY, модель
-# anthropic/claude-opus-5.5). Вернуть Anthropic без правки кода:
-# переменная репозитория AGENTS_PROVIDER=anthropic.
+# Провайдер рук. 03.11 руки ушли на OpenRouter (слово владельца «агентов
+# переключи пока на оупенррут»): Anthropic отвечал 403 verification_required.
+# 10.12 OpenRouter стал отвечать 401 «User not found» (до 07.12 — 402, не
+# хватало баланса), и рука с ночным разбором встали. Слово владельца 10.12
+# «переключи на antropic»: по умолчанию руки снова идут в Anthropic (ключ
+# Console ANTHROPIC_API_KEY, модель claude-opus-5-5). Вернуть OpenRouter без
+# правки кода: переменная репозитория AGENTS_PROVIDER=openrouter.
 # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
 jobs:
   claude:
@@ -194,13 +195,51 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      # AGENTS_PROVIDER=xai: Claude Code → api.x.ai через переходник на
+      # 127.0.0.1:8787 (почему он нужен — шапка scripts/xai-anthropic-shim.mjs).
+      # Файл берётся из main отдельной выборкой, а не из рабочей копии: рука
+      # считает с ключом xAI, и код, который его видит по дороге, не должен
+      # приходить из ветки PR. У переходника ключа нет — он идёт насквозь от
+      # экшена к api.x.ai.
+      - name: Переходник xAI (только AGENTS_PROVIDER=xai)
+        if: steps.cap.outputs.allowed == 'true' && vars.AGENTS_PROVIDER == 'xai'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/xai-anthropic-shim.mjs
+          sparse-checkout-cone-mode: false
+          path: .xai-shim
+          persist-credentials: false
+
+      - name: Запуск переходника xAI
+        if: steps.cap.outputs.allowed == 'true' && vars.AGENTS_PROVIDER == 'xai'
+        env:
+          # Только «задан ли» — сам ключ переходнику не отдаётся (он идёт от
+          # экшена насквозь), а пустой секрет останавливает прогон здесь.
+          XAI_KEY_SET: ${{ secrets.XAI_API_KEY != '' && 'yes' || '' }}
+        run: |
+          if [ -z "$XAI_KEY_SET" ]; then echo "::error::AGENTS_PROVIDER=xai, а секрета XAI_API_KEY нет"; exit 1; fi
+          nohup node .xai-shim/scripts/xai-anthropic-shim.mjs > "$RUNNER_TEMP/xai-shim.log" 2>&1 &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS http://127.0.0.1:8787/__health > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
+
       - name: Run Claude
         id: hand
         if: steps.cap.outputs.allowed == 'true'
         uses: anthropics/claude-code-action@115e0b2c49222c831de6748ccdf365bb8d3ea9a3 # v1 от 06.11.2026, ставит Claude Code 2.1.319
         env:
-          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER != 'anthropic' && 'anthropic/claude-haiku-5.5' || '' }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
+          # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
+          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
           # «я пополню лучше баланс», после того как выпуск токена подписки
@@ -217,7 +256,10 @@ jobs:
           # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
           # отказ должен читаться как «ключ», а не «какой из двух».
           # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
-          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}
+          # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
+          # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
+          # переходника ещё раньше останавливает прогон с понятной ошибкой.
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
           # --max-turns 60, как у ночного триажа (решение владельца 06.09).
           # Прогон 550 без потолка ушёл на 70 ходов; у соседних рук потолки
           # стояли с самого начала, у этой не было. Потолок может обрезать
@@ -227,7 +269,7 @@ jobs:
           # в CLI как аргументы, и строка с решёткой стала бы аргументом «#»,
           # а не пояснением.
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'claude-opus-5-5' || 'anthropic/claude-opus-5.5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
             --max-turns 60
           show_full_output: true
