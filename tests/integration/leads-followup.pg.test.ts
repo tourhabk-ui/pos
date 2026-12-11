@@ -1158,11 +1158,22 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       expect(byId.get(n)).toMatchObject({ status: 'new', esc: 'true', reason: 'no_operators' });
       expect(Number.isNaN(Date.parse(String(byId.get(q)?.esc_at)))).toBe(false);
 
-      // Следующий прогон (новое окно): уже эскалированные добивка не берёт.
-      await pool.query(`DELETE FROM cron_leases`);
-      const { FOLLOWUP_LEADS_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
-      const again = await pool.query(FOLLOWUP_LEADS_SQL, followupLeadsParams());
-      expect(again.rowCount).toBe(0);
+      // Следующие прогоны: переданную менеджеру заявку очередь не берёт — ни
+      // сразу, ни когда срок «недавно предлагали» давно прошёл. Сразу после
+      // передачи заявку держит ещё и свежая отметка last_followup, поэтому
+      // судит правило только прогон после срока: без него менеджер получал бы
+      // то же сообщение каждые два часа.
+      const { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_COUNT_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
+      for (const passed of ['1 minute', '3 hours', '2 days']) {
+        await nextRun([q, n], passed);
+        expect((await pool.query(FOLLOWUP_LEADS_SQL, followupLeadsParams())).rowCount, `отбор, прошло ${passed}`).toBe(0);
+        expect((await pool.query(FOLLOWUP_LEADS_COUNT_SQL, followupLeadsParams())).rows[0], `счёт, прошло ${passed}`)
+          .toMatchObject({ total: 0 });
+        const later = await callFollowup();
+        expect(later.body, `прогон, прошло ${passed}`).toMatchObject({ ok: true, processed: 0 });
+      }
+      expect(vi.mocked(sendPdAlert).mock.calls).toHaveLength(2);
+      expect(await sentNotices()).toEqual([]);
     });
 
     it('эскалация не дошла никуда — метки «передана» нет, в заявке отметка попытки, через два часа очередь пробует снова', async () => {
