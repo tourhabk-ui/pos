@@ -341,6 +341,16 @@ describe('ссылка из ответа Кузьмича: заявка по н�
     expect(o.label).toContain('сайт, страница заявки, по ссылке от Кузьмича в Telegram (по метке ссылки)');
   });
 
+  // Bugbot #4282: ссылку пишут в фразу («…?utm_source=kuzmich-telegram?»), и
+  // браузер мессенджера может взять «?» в адрес. Метка не должна пропасть.
+  it('знак фразы, попавший в адрес вместе с меткой, метку не губит', () => {
+    openPage('/catalog/tours/x?utm_source=kuzmich-telegram?');
+    render(<VisitSourceTracker />);
+    expect(getSourceData()).toEqual({ utm_source: 'kuzmich-telegram' });
+    expect(cleanVisitSource({ utm_source: 'kuzmich-max!', utm_campaign: 'spring...' })).toEqual({ utm_source: 'kuzmich-max', utm_campaign: 'spring' });
+    expect(cleanVisitSource({ utm_source: '?!' })).toBeNull();
+  });
+
   it('словами: своя метка канала, рядом — хост и прочие метки; чужая метка — как прежде', () => {
     expect(visitSourceWords({ utm_source: 'kuzmich-max' })).toBe('по ссылке от Кузьмича в MAX (по метке ссылки)');
     expect(visitSourceWords({ referrer_host: 'ya.ru', utm_source: 'kuzmich-a2a', utm_campaign: 'winter' }))

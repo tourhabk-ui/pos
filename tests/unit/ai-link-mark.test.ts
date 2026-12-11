@@ -10,6 +10,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { AI_LINK_SOURCE, aiLinkWords, markAiLink, markAiLinks } from '@/lib/leads/ai-link-mark';
+import { sanitizeForTelegram } from '@/lib/telegram/kuzmich-format';
 
 const T = (s: string) => markAiLinks(s, 'telegram');
 
@@ -44,6 +45,19 @@ describe('что метится', () => {
     expect(T('«https://vedarai.ru/places/1»')).toBe('«https://vedarai.ru/places/1?utm_source=kuzmich-telegram»');
   });
 
+  // Bugbot #4282: звёздочки выделения попадали в адрес, метка вставала после
+  // них, и Telegram, превращая «**…**» в <b>, отрывал метку от ссылки.
+  it('выделение Markdown вокруг адреса в адрес не входит: Telegram получает ссылку с меткой внутри выделения', () => {
+    expect(T('**https://vedarai.ru/places/1**')).toBe('**https://vedarai.ru/places/1?utm_source=kuzmich-telegram**');
+    expect(sanitizeForTelegram(T('Смотри **https://vedarai.ru/places/1** сегодня')))
+      .toBe('Смотри <b>https://vedarai.ru/places/1?utm_source=kuzmich-telegram</b> сегодня');
+    expect(T('_https://vedarai.ru/places/1_')).toBe('_https://vedarai.ru/places/1?utm_source=kuzmich-telegram_');
+  });
+
+  it('вопрос сразу после адреса: «?» — знак фразы, метка встаёт перед ним', () => {
+    expect(T('Смотрели https://vedarai.ru/catalog/tours/x?')).toBe('Смотрели https://vedarai.ru/catalog/tours/x?utm_source=kuzmich-telegram?');
+  });
+
   it('несколько адресов — каждый', () => {
     expect(T('https://vedarai.ru/a и https://vedarai.ru/b.')).toBe('https://vedarai.ru/a?utm_source=kuzmich-telegram и https://vedarai.ru/b?utm_source=kuzmich-telegram.');
   });
@@ -69,6 +83,10 @@ describe('что остаётся как было', () => {
       expect(T(s)).toBe(s);
     }
     expect(markAiLink('https://vedarai.ru:8443/x', 'telegram')).toBe('https://vedarai.ru:8443/x');
+  });
+
+  it('схема, приклеенная к слову, — не начало адреса', () => {
+    expect(T('xhttps://vedarai.ru/a')).toBe('xhttps://vedarai.ru/a');
   });
 
   it('текст без адресов — без изменений', () => {

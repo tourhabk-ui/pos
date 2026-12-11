@@ -109,11 +109,19 @@ const UTM_SAFE_RE = /^[\p{L}\p{N} ._+-]+$/u;
 /** Семь и больше цифр подряд (без разделителей) — телефон или номер документа. */
 const UTM_DIGIT_RUN_RE = /\d{7,}/;
 
+/**
+ * Знаки конца фразы в конце метки. Ссылку из ответа Кузьмича пишут в фразу:
+ * «…vedarai.ru/catalog?utm_source=kuzmich-telegram?», и встроенный браузер
+ * мессенджера может взять «?» или «!» в адрес (Bugbot, #4282). Знаки
+ * снимаются, а не губят метку целиком: метки, которая кончается ими, не бывает.
+ */
+const UTM_TRAILING_PUNCT_RE = /[.,;:!?…]+$/;
+
 /** Метка ссылки: без управляющих символов, только безопасные знаки, не длиннее UTM_MAX. */
 export function utmValue(raw: unknown): string | null {
   const s = text(raw);
   if (!s) return null;
-  const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().replace(UTM_TRAILING_PUNCT_RE, '').trim();
   if (!clean || !UTM_SAFE_RE.test(clean)) return null;
   if (UTM_DIGIT_RUN_RE.test(clean.replace(/[\s._+-]/g, ''))) return null;
   return clean.length > UTM_MAX ? clean.slice(0, UTM_MAX) : clean;
