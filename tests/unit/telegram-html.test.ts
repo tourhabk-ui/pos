@@ -284,6 +284,22 @@ describe('предел меряется так, как его меряет Bot A
     }
   });
 
+  it('имя сущности не находит свойств объекта: «&valueOf;» и «&toString;» — текст, подпись режется (ревью безопасности 11.12)', () => {
+    // Таблица имён была обычным объектом: «valueOf» и «toString» находили
+    // унаследованные функции, мера становилась строкой, и срез отдавал текст
+    // длиннее предела.
+    for (const name of ['valueOf', 'toString', 'constructor', 'hasOwnProperty', '__proto__', 'isPrototypeOf']) {
+      const entity = `&${name};`;
+      expect(V(entity), name).toBe(entity.length);
+      const text = `${entity} ${'а'.repeat(1100)}`;
+      const out = repairTelegramHtml(text, TELEGRAM_CAPTION_LIMIT);
+      expect(V(out), name).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+      // Длинное имя (`&constructor;`) экранируется в `&amp;…` — тот же текст.
+      expect(out.replace(/^&amp;/, '&').startsWith(entity), name).toBe(true);
+      expect(telegramOverflow(text, TELEGRAM_CAPTION_LIMIT), name).toBe(text.length - TELEGRAM_CAPTION_LIMIT);
+    }
+  });
+
   it('видимая длина не больше сырой, а предел у позиции — граница тега или сущности', () => {
     const text = '<b>a&amp;b</b> <i>&lt;c&gt;</i> <a href="https://e.x/u">d</a>';
     expect(V(text)).toBeLessThanOrEqual(text.length);

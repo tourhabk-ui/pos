@@ -197,8 +197,13 @@ export function repairTelegramHtml(text: string, limit: number = TELEGRAM_TEXT_L
   return balanceTags(src.slice(0, cut), cut < src.length);
 }
 
-/** Сущности, которые Bot API разбирает по имени; прочие `&…;` доходят текстом. */
-const NAMED_ENTITY_CHARS: Record<string, number> = { lt: 1, gt: 1, amp: 1, quot: 1 };
+/**
+ * Сущности, которые Bot API разбирает по имени; прочие `&…;` доходят текстом.
+ * `Map`, а не объект: имя берётся из текста, и `&valueOf;` в объекте нашёл бы
+ * унаследованную функцию — мера стала бы строкой, а срез отдал бы текст длиннее
+ * предела (ревью безопасности 11.12).
+ */
+const NAMED_ENTITY_CHARS: ReadonlyMap<string, number> = new Map([['lt', 1], ['gt', 1], ['amp', 1], ['quot', 1]]);
 
 const ENTITY_AT = new RegExp(ENTITY.source, 'y');
 
@@ -218,7 +223,7 @@ function entityAt(text: string, at: number): { end: number; chars: number } | nu
   const body = m[0].slice(1, -1);
   const end = at + m[0].length;
   if (body[0] !== '#') {
-    const chars = NAMED_ENTITY_CHARS[body];
+    const chars = NAMED_ENTITY_CHARS.get(body);
     return chars === undefined ? null : { end, chars };
   }
   if (body[1] === 'X') return null;
