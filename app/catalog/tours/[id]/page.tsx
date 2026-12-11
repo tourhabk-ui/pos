@@ -7,6 +7,7 @@ import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/titl
 import { tourTitleTails } from '@/lib/seo/h1-templates';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { loadTourCard, getTourReviews } from '@/lib/tours/tour-detail-query';
+import { isServiceTour } from '@/lib/tours/service-tour';
 import { tourPath } from '@/lib/tours/tour-url';
 import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
@@ -55,6 +56,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const tour = (await loadTourCard(id))?.tour;
   if (!tour) return { title: 'Тур не найден', robots: { index: false, follow: false } };
+  // Служебный тур проверки оплаты открывается по прямой ссылке, но в поиск
+  // не идёт (владелец 11.12.2026, «служебный убираем»).
+  const serviceRobots = isServiceTour(tour) ? { robots: { index: false, follow: false } } : {};
 
   const activity = activityLabel(tour.activity_type);
   // Короткое описание у рыболовных туров — 43–83 знака (аудит SEO 29.09, Н11):
@@ -99,6 +103,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       type: 'website',
       url: `${SITE}${tourPath(tour)}`,
     },
+    ...serviceRobots,
   };
 }
 
