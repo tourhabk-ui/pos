@@ -168,6 +168,27 @@ export interface TourFilterOptions {
 
 const tourId = (line: string) => line.match(/^ID(\d+):/)?.[1] ?? '';
 
+/**
+ * Слова «такого вида туров нет» — одни на MCP, чат Кузьмича и сторож ответа
+ * (#3955, пункт 2). MCP и чат получают их из этого фильтра одним вызовом
+ * `get_tours`; сторож `appendMissingKinds` (lib/kuzmich/missing-kind) берёт ту
+ * же строку из вывода инструмента и дописывает её, если модель о виде
+ * промолчала. Второго текста о ненайденном нет: правка здесь меняет все три.
+ */
+export function noTypeHead(want: string): string {
+  return `Тура с типом «${want}» нет`;
+}
+
+/** Предложение целиком: «Тура с типом «дайвинг» нет.» */
+export function noTypeSentence(want: string): string {
+  return `${noTypeHead(want)}.`;
+}
+
+/** Ничего не нашлось ни по типу, ни по текстам туров. */
+export function noToursSentence(want: string): string {
+  return `Туров «${want}» у операторов платформы сейчас нет — ни по типу, ни в названии, месте, кратком и полном описании или программе тура.`;
+}
+
 export function filterTourCatalog(ctx: string, want: string, opts: TourFilterOptions): string {
   const { activityLabel, entries, farCap, orderLines } = opts;
   const knownTypes = opts.knownTypes ?? Object.keys(ACTIVITY_LABELS);
@@ -262,7 +283,7 @@ export function filterTourCatalog(ctx: string, want: string, opts: TourFilterOpt
     return [
       // Вид отдыха без туров этого вида — первой строкой: «дайвинг» есть как
       // тип, туров такого типа нет. У названия места отрицания впереди нет.
-      ...(isActivity ? [`Тура с типом «${want}» нет.`] : []),
+      ...(isActivity ? [noTypeSentence(want)] : []),
       ...head,
       ...notes,
       // Пустая строка отделяет пояснение (б) от шапки: страницы повторяют
@@ -277,8 +298,8 @@ export function filterTourCatalog(ctx: string, want: string, opts: TourFilterOpt
   if (far.length > 0) {
     return [
       manyWords
-        ? `${isActivity ? `Тура с типом «${want}» нет; н` : 'Н'}и у одного тура все слова «${want}» не стоят ${NEAR_FIELDS.replace(' тура', '')}.`
-        : `${isActivity ? `Тура с типом «${want}» нет; в` : 'В'} названии, месте и кратком описании туров «${want}» нет.`,
+        ? `${isActivity ? `${noTypeHead(want)}; н` : 'Н'}и у одного тура все слова «${want}» не стоят ${NEAR_FIELDS.replace(' тура', '')}.`
+        : `${isActivity ? `${noTypeHead(want)}; в` : 'В'} названии, месте и кратком описании туров «${want}» нет.`,
       ...head,
       ...notes,
       ...farBlock,
@@ -286,10 +307,10 @@ export function filterTourCatalog(ctx: string, want: string, opts: TourFilterOpt
     ].join('\n');
   }
   if (!searchable) {
-    return `Тура с типом «${want}» нет. ${notSearched} Не выдавай другие туры за такие. ${CATALOG_AS_SUBSTITUTE}\n${ctx}`;
+    return `${noTypeSentence(want)} ${notSearched} Не выдавай другие туры за такие. ${CATALOG_AS_SUBSTITUTE}\n${ctx}`;
   }
   // Ответ «нет» перечисляет ровно то, где искали, и чего не искали вовсе.
-  return `Туров «${want}» у операторов платформы сейчас нет — ни по типу, ни в названии, месте, кратком и полном описании или программе тура.`
+  return noToursSentence(want)
     + `${unindexedNote ? ` ${unindexedNote}` : ''}${translatedNote ? ` ${translatedNote}` : ''} ${NO_SELLER_NAMES} `
     + `Не выдавай другие туры за такие. ${CATALOG_AS_SUBSTITUTE}\n${ctx}`;
 }

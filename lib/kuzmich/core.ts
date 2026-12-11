@@ -12,6 +12,7 @@ import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
+import { missingKindJournal, questionKindWords } from '@/lib/kuzmich/missing-kind';
 import { VEDAR_SEATS_CATALOG_WORDS } from '@/lib/tours/seats-origin';
 import { sellerLegalName, sellerRequisitesLine } from '@/lib/tours/seller-requisites';
 import { FULL_BASE_PRICE_LABEL, operatorPaymentClause, sellerCatalogSuffix, tourListCommercialNote } from '@/lib/tours/agent-commercial-note';
@@ -3165,7 +3166,7 @@ export async function completeAnswerTours(
   question: string,
   toursCalls: readonly ToursCall[],
   surface: ToolSurface = {},
-): Promise<{ text: string; source: string }> {
+): Promise<{ text: string; source: string; missing: string }> {
   const seller = await resolveSellerInText(question);
   const sellerNamed = seller?.kind === 'seller' && !seller.partialName;
   // Вопрос — инструменту: месяц из него отбирает туры по сезону (21.11).
@@ -3176,8 +3177,24 @@ export async function completeAnswerTours(
     if (toursCalls.some((c) => c.query.toLowerCase() === q)) continue;
     extra.push({ query: q, output: await executeTool('get_tours', { activity_type: q }, asked) });
   }
+  // Вид отдыха из вопроса, которого в каталоге нет вовсе («дайвинг»): слова
+  // каталога его не найдут, а модель могла его не искать (#3955, п. 2).
+  // Вывод — только в журнал хода: список туров дописка по нему не строит,
+  // строку «нет» дописывает сторож ответа (lib/kuzmich/missing-kind).
+  // В журнал «нет» идут только виды отдыха: слово каталога (имя оператора,
+  // место) get_tours может не считать попаданием, и строка «туров нет»
+  // соврала бы о турах, которые есть (Bugbot, PR 4275).
+  const kinds = questionKindWords(question);
+  const kindOutputs: string[] = extra.filter((c) => kinds.includes(c.query.toLowerCase())).map((c) => c.output);
+  const asks = [...toursCalls, ...extra].map((c) => c.query.toLowerCase());
+  for (const q of kinds) {
+    if (asks.includes(q)) continue;
+    kindOutputs.push(await executeTool('get_tours', { activity_type: q }, asked));
+  }
+  // Вызовы модели уже в журнале хода целиком; сюда — только дозапросы видов.
+  const missing = kindOutputs.map(missingKindJournal).filter(Boolean).join('\n');
   const text = completeTourList(answer, question, [...toursCalls, ...extra], catalog, { seller: sellerNamed });
-  return { text, source: completionSources(answer, text, [...extra.map((c) => c.output), catalog]) };
+  return { text, source: completionSources(answer, text, [...extra.map((c) => c.output), catalog]), missing };
 }
 
 /**
@@ -3375,6 +3392,8 @@ export async function aiChatAgentLoop(
           // Дописанные туры — в журнал хода: судья эвала должен видеть их
           // источник, иначе честные строки из БД он считает выдумкой.
           if (done.source) toolRuns?.push({ name: 'get_tours', producedData: true, output: done.source });
+          // Вид, которого нет в каталоге, — строкой каталога, для сторожа ответа (#3955).
+          if (done.missing) toolRuns?.push({ name: 'get_tours', producedData: false, output: done.missing });
         } catch (e) {
           console.warn('[kuzmich-complete] дописка не удалась:', e);
         }
