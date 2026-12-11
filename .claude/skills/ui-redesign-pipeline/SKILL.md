@@ -17,7 +17,7 @@ Use this workflow whenever a user asks to:
 - "Create a new concept for this app"
 
 ## Critical Project Constraints (Volcano OS / TourHab)
-If working on the TourHab / Volcano OS project, you **MUST** adhere to these rules from `DESIGN.md`:
+If working on the TourHab / Volcano OS project, follow these rules from `DESIGN.md`:
 - **Glassmorphism allowed** (owner decision 2026-09-26, `CLAUDE.md` §2): Use `backdrop-blur-md` + semi-transparent backgrounds (`bg-black/40`, `bg-white/10`) **over photos, maps, relief textures and dark surfaces** — context layers, instruments and warnings may all be glass. Only the SOS button and confirmation dialogs stay opaque. Background colors must be black/white alpha or CSS tokens — no hardcoded hex. No glass on light solid backgrounds where there is nothing to blur.
 - **NO Nested Cards**: Do not place cards inside other cards.
 - **Typography**: Playfair Display for headings (`font-playfair`), Outfit for body text. No `font-black`, max weight is `font-bold`.
