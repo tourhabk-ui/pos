@@ -16,7 +16,7 @@ import { AGENT_CONSENT_SOURCE } from '@/lib/mcp/request-status';
 import { planFingerprint } from '@/lib/leads/plan-fingerprint';
 import { currentLeadEntry } from '@/lib/leads/entry-context';
 import { NOT_CLIENT_CANCELLED_SQL } from '@/lib/leads/client-cancelled';
-import { recordFunnelEvent } from '@/lib/funnel/record';
+import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 
@@ -77,6 +77,12 @@ export interface CreateLeadParams {
    * и в уведомлении с пометкой, в счёт спроса не идёт, follow-up не шлётся.
    */
   is_self?: boolean;
+  /**
+   * Заголовки браузера двери сайта — для суточного хэша визита в шаге воронки
+   * «заявка записана» (#4237), как у брони тура. У MCP, A2A и чат-ботов
+   * заголовков браузера нет — null, а не выдуманный визит.
+   */
+  visitor?: VisitorContext | null;
   /**
    * Лид не про подбор тура — AI-конвейер (квалификация, три тура, PDF) ему не
    * нужен и вреден: заявка на вахтовку целой машиной (MCP request_charter)
@@ -150,6 +156,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     pd_consent = null,
     is_self = false,
     skip_ai_processing = false,
+    visitor = null,
   } = params;
 
   // Вход и инструмент заявки через инструменты Ведара (08.11, владелец:
@@ -293,6 +300,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
       door: sourceChannel,
       entityId: route_id ?? null,
       isSelf: is_self === true,
+      visitor,
     });
   }
 

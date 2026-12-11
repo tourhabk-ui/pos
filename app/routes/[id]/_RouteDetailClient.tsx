@@ -42,7 +42,6 @@ import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
 import type { PhotoCredit } from '@/lib/media/author-credit';
 import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { RecordModified } from '@/components/seo/RecordModified';
-import { useSourceTracker } from '@/hooks/useSourceTracker';
 import { planRouteMap, saveRouteMap, type RouteMapProgress } from '@/lib/offline/route-map-save';
 import { parseSavedMap, savedMapKey } from '@/lib/offline/saved-map';
 import { probeCoverage } from '@/lib/offline/coverage';
@@ -586,7 +585,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const [dlProgress, setDlProgress] = useState<RouteMapProgress>({ done: 0, total: 0, unit: 'МБ' });
   /** Итог закачки словами: причина отказа, недокачанное или вес сохранённого. */
   const [dlNote, setDlNote] = useState<string | null>(null);
-  useSourceTracker();
   const regionPacks = useMemo(() => builtRegionPacks(mapPackBaseUrl), [mapPackBaseUrl]);
 
   // Карта уже в телефоне (с этой кнопки или с полевого экрана — запись одна).

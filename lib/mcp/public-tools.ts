@@ -16,8 +16,9 @@ import { SEARCH_TOOL, FETCH_TOOL } from '@/lib/mcp/connector-schemas';
 import { GET_REQUEST_STATUS_TOOL, REQUEST_KEY_MIN_CHARS, REQUEST_KEY_MAX_CHARS, ANSWER_RELAY_RULE_EN } from '@/lib/mcp/request-status-schema';
 import { CHANGE_ACTIONS, CHANGE_REQUEST_OUTPUT_SCHEMA } from '@/lib/mcp/change-request-schema';
 import { NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE } from '@/lib/mcp/request-notify-schema';
-import { WRITE_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
+import { WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
+import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 
 /**
  * Не для анонимного публичного входа: жгут внешние квоты и пишут учёт
@@ -79,7 +80,7 @@ export const CREATE_LEAD_TOOL = {
     },
     required: ['name', 'phone', 'comment', 'consent'],
   },
-  outputSchema: WRITE_OUTPUT_SCHEMA,
+  outputSchema: WRITE_NO_TOUR_OUTPUT_SCHEMA,
 } as const;
 
 /**
@@ -144,7 +145,7 @@ export const STAY_REQUEST_TOOL = {
     },
     required: ['accommodation', 'name', 'phone', 'consent'],
   },
-  outputSchema: WRITE_OUTPUT_SCHEMA,
+  outputSchema: WRITE_NO_TOUR_OUTPUT_SCHEMA,
 } as const;
 
 /**
@@ -178,7 +179,7 @@ export const CAR_RENTAL_REQUEST_TOOL = {
     },
     required: ['car', 'name', 'phone', 'consent'],
   },
-  outputSchema: WRITE_OUTPUT_SCHEMA,
+  outputSchema: WRITE_NO_TOUR_OUTPUT_SCHEMA,
 } as const;
 
 /**
@@ -213,7 +214,7 @@ export const REQUEST_CHARTER_TOOL = {
     },
     required: ['destination', 'date_from', 'name', 'phone', 'consent'],
   },
-  outputSchema: WRITE_OUTPUT_SCHEMA,
+  outputSchema: WRITE_NO_TOUR_OUTPUT_SCHEMA,
 } as const;
 
 /**
@@ -845,7 +846,15 @@ const SOURCE_TOOLS: readonly SourceTool[] = [
   TRIP_REQUEST_TOOL,
 ];
 
-export const PUBLIC_MCP_TOOLS: PublicMcpTool[] = SOURCE_TOOLS.map(withAnnotations);
+/**
+ * Схема ответа наружу — без описаний полей, кроме несущих правило (#4238):
+ * половина веса tools/list была в них. Поля, типы и обязательность те же.
+ */
+function withCompactOutput(tool: PublicMcpTool): PublicMcpTool {
+  return tool.outputSchema === undefined ? tool : { ...tool, outputSchema: compactOutputSchema(tool.outputSchema) };
+}
+
+export const PUBLIC_MCP_TOOLS: PublicMcpTool[] = SOURCE_TOOLS.map(withAnnotations).map(withCompactOutput);
 
 /**
  * Русское описание каждого публичного инструмента — для страницы /mcp, которую

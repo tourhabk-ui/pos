@@ -41,12 +41,13 @@ concurrency:
   group: ci-sweep-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
-# Провайдер рук (решение владельца 03.11 «агентов переключи пока на
-# оупенррут»): Anthropic отвечает 403 verification_required (проверка
-# организации). По умолчанию руки идут через OpenRouter (его
-# Anthropic-совместимый /api/v1/messages, ключ OPENROUTER_API_KEY, модель
-# anthropic/claude-opus-5.5). Вернуть Anthropic без правки кода:
-# переменная репозитория AGENTS_PROVIDER=anthropic.
+# Провайдер рук. 03.11 руки ушли на OpenRouter (слово владельца «агентов
+# переключи пока на оупенррут»): Anthropic отвечал 403 verification_required.
+# 10.12 OpenRouter стал отвечать 401 «User not found» (до 07.12 — 402, не
+# хватало баланса), и рука с ночным разбором встали. Слово владельца 10.12
+# «переключи на antropic»: по умолчанию руки снова идут в Anthropic (ключ
+# Console ANTHROPIC_API_KEY, модель claude-opus-5-5). Вернуть OpenRouter без
+# правки кода: переменная репозитория AGENTS_PROVIDER=openrouter.
 # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
 jobs:
   sweep:
@@ -230,8 +231,8 @@ jobs:
         # шагов ДО, запись делает шаг ПОСЛЕ по его выводу в .agent-out/.
         # Сторож: tests/unit/loop-agents-no-token.test.ts.
         env:
-          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER != 'anthropic' && 'anthropic/claude-haiku-5.5' || '' }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || 'https://api.anthropic.com' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || '' }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
@@ -249,7 +250,7 @@ jobs:
           # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
           # отказ должен читаться как «ключ», а не «какой из двух».
           # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
-          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || secrets.ANTHROPIC_API_KEY }}
           # Модель ПРИБИТА, потолок ходов снижен (разбор расходов 06.09).
           #
           # Без --model цену определяет умолчание экшена: обновили пин экшена —
@@ -270,7 +271,7 @@ jobs:
           # Комментарии ТОЛЬКО снаружи блока: содержимое claude_args уходит в
           # CLI как аргументы, и строка с решёткой стала бы аргументом «#».
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'claude-opus-5-5' || 'anthropic/claude-opus-5.5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || 'claude-opus-5-5' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
             --max-turns 50
           show_full_output: true

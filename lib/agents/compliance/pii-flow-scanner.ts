@@ -105,6 +105,10 @@ export const EGRESS_DOORS: Readonly<Record<string, { doors: readonly string[]; o
     doors: [], others: ['isTechnicalHost', 'getPublicBaseUrl', 'validateConfig'],
     why: 'хост — адрес по умолчанию в конфиге, запроса нет',
   },
+  'lib/services/ingest/pollinations-url.ts': {
+    doors: ['buildPollinationsUrl'], others: [],
+    why: 'промпт картинки едет в самом адресе, а адрес забирают наш сервер (генератор снимков, отправка в канал), Telegram и MAX: аргумент строителя уходит модели, хотя запрос шлёт не он',
+  },
   'lib/ai/gemini-endpoint.ts': {
     doors: [], others: ['geminiEndpoint', 'geminiUrl', 'geminiHeaders', 'geminiModelIds', 'pickGeminiModel', 'geminiGatewayBase', 'gatewayBaseDiff'],
     why: 'адрес, заголовки и разбор списка моделей Gemini; запрос с текстом шлют функции providers.ts, сам модуль ничего не отправляет',
