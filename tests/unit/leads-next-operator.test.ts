@@ -106,10 +106,13 @@ let partnerQueries: string[] = [];
 function db(leads: unknown[], byInterests: unknown[], anyOperator: unknown[]) {
   partnerQueries = [];
   queryMock.mockReset();
-  queryMock.mockImplementation(async (sql: string) => {
+  queryMock.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: leads };
     // Крон перед передачей берёт заявку в работу; отменённую клиентом взять не выходит (1427). Здесь заявка жива.
-    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
+    // Строка взятия несёт `source_data` заявки — дальше прогон читает его.
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) {
+      return { rows: [{ source_data: (leads as Array<{ id?: unknown; source_data?: unknown }>).find((l) => l.id === params?.[0])?.source_data ?? null }] };
+    }
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '3', with_telegram: '0', with_max: '3' }] };
     if (/FROM partners p/.test(sql)) {
       partnerQueries.push(sql);

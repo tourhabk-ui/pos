@@ -81,13 +81,14 @@ import {
   FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_COUNT_SQL, FOLLOWUP_LEADS_PER_RUN, TAKE_LEAD_INTO_WORK_SQL, takeLeadParams,
   followupLeadsParams, followupMaxAgeDays, addressedToPartnerOnly,
 } from '@/lib/leads/followup-scope';
-import { queueStateOf, mergeSourceDataSql, partnerQueueKeySql } from '@/lib/leads/followup-state';
+import { queueStateOf, mergeSourceDataSql, partnerInQueueListSql, partnerQueueKeySql } from '@/lib/leads/followup-state';
 import { sqlState } from '@/lib/guides/db-failure';
 import { pickNextOperator } from '@/lib/leads/next-operator';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
 import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
 import { recordCronRun } from '@/lib/agents/cron-heartbeat';
+import { QUIET_HOURS_SKIP_REASON } from '@/lib/agents/cron-schedulers';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 import { sendPartnerNotice } from '@/lib/partners/notice';
 import { isQuietHour } from '@/lib/crm/reminders';
@@ -178,10 +179,12 @@ function failureTag(err: unknown): string {
  * уйти владельцу жилья, прокату или гиду — с кнопкой в кабинет оператора,
  * которую они не откроют.
  *
- * Компания исключается по ключу очереди (`partnerQueueKeySql`), а не по голому
- * `slug`: колонка допускает NULL, и компания без него попадала в список
+ * Компания исключается и по slug, и по id (`partnerInQueueListSql`), а не по
+ * голому `slug`: колонка допускает NULL, и компания без него попадала в список
  * исключений как `null` — после этого `NOT (slug = ANY(...))` не пропускал
- * никого, и заявка уходила менеджеру со словами «компаний не осталось».
+ * никого, и заявка уходила менеджеру со словами «компаний не осталось». По
+ * одному ключу `partnerQueueKeySql` — тоже нет: карточке без slug его дают
+ * позже, и записанный id переставал её узнавать.
  */
 async function nextOperatorFor(interests: string[], excluded: string[], lotDay: string): Promise<OperatorMatch | null> {
   const key = partnerQueueKeySql('p');
@@ -194,7 +197,7 @@ async function nextOperatorFor(interests: string[], excluded: string[], lotDay: 
        WHERE p.category = 'operator'
          AND ${publicPartnerSql('p')}
          AND (p.max_chat_id IS NOT NULL OR p.telegram_chat_id IS NOT NULL OR u_reach.telegram_id IS NOT NULL)
-         AND NOT (${key} = ANY($2))
+         AND NOT ${partnerInQueueListSql('p', '$2')}
          AND EXISTS (
            SELECT 1 FROM operator_tours ot
             WHERE ot.operator_id = p.id AND ot.is_active = TRUE AND ot.activity_type = ANY($1)
@@ -213,7 +216,7 @@ async function nextOperatorFor(interests: string[], excluded: string[], lotDay: 
      WHERE p.category = 'operator'
        AND ${publicPartnerSql('p')}
        AND (p.max_chat_id IS NOT NULL OR p.telegram_chat_id IS NOT NULL OR u_reach.telegram_id IS NOT NULL)
-       AND NOT (${key} = ANY($1))`,
+       AND NOT ${partnerInQueueListSql('p', '$1')}`,
     [excluded]
   );
   return pickNextOperator(fallbackRes.rows, lotDay);
@@ -264,9 +267,11 @@ export async function GET(request: NextRequest) {
   // Тихие часы (те же 22:00–08:00 по Камчатке, что у напоминаний кабинета):
   // ни компаниям, ни менеджеру ночью не пишем. Заявки никуда не деваются —
   // их возьмёт первый прогон после 08:00. Отметка прогона остаётся: по ней
-  // панель видит, что очередь жива.
+  // панель видит, что очередь жива. Это пропуск (`skip_reason`): последним
+  // прогоном с работой панель его не показывает, иначе ночной «успех»
+  // прятал бы сбой прогона перед ним (ревью 11.12).
   if (quiet && !dryRun) {
-    recordCronRun(AGENT_ID, t0, 'success', { items: 0, metadata: { quiet_hours: true } });
+    recordCronRun(AGENT_ID, t0, 'success', { items: 0, metadata: { quiet_hours: true, skip_reason: QUIET_HOURS_SKIP_REASON } });
     return NextResponse.json({ ok: true, processed: 0, quiet_hours: true, message: 'Тихие часы: очередь никому не пишет до 08:00 по Камчатке' });
   }
 
@@ -406,24 +411,11 @@ export async function GET(request: NextRequest) {
      * менеджеру или оставлена до следующего прогона с записью о недошедшем);
      * `false` — пропущена: её взяли, отменили или она не для других партнёров.
      */
-    const offerLead = async (lead: FollowupLead): Promise<boolean> => {
+    const offerLead = async (selectedLead: FollowupLead): Promise<boolean> => {
       // Заявку на машину перевозчика и на прокат автомобиля другому партнёру
       // не отдаём ни по одной ветке (#2447, 23.10): выборка их уже не берёт, а
       // здесь — на случай, если выборку поправят.
-      if (addressedToPartnerOnly(lead.source_data, lead.pd_consent_version)) return false;
-      // Состояние очереди — сквозь проверку формы (lib/leads/followup-state):
-      // `source_data` публичной формы — свободный ввод, и `interests: "вулканы"`
-      // или `notified_operators: 5` раньше роняли прогон на этой заявке.
-      const state = queueStateOf(lead.source_data);
-      const interests = state.interests;
-      const notifiedBefore = state.notified;
-      const undeliveredBefore = state.undelivered;
-      // Скольким компаниям заявку отправляли и скольким из них сообщение
-      // дошло: оба счёта растут только по принятому чатом сообщению. До 11.12
-      // первый рос на каждую отправку, поэтому «дошло» считается отдельно
-      // (lib/leads/followup-state). Отказавшийся адресат группы стоит в
-      // `notified_operators`, но сообщения очереди он не получал.
-      const sentBefore: SentBefore = { delivered: state.delivered, sentUnconfirmed: state.sentUnconfirmed };
+      if (addressedToPartnerOnly(selectedLead.source_data, selectedLead.pd_consent_version)) return false;
       // Берём заявку в работу — отметкой в ней самой, до любой отправки. Строки
       // нет в четырёх случаях, и во всех заявку не трогаем:
       //   - её ведёт другой прогон: на стыке получасовых окон аренда пускает
@@ -437,11 +429,29 @@ export async function GET(request: NextRequest) {
       //     его снимает запись ниже;
       //   - статус за это время сменили: менеджер отметил «связались» или
       //     «отказ», конвейер отправил человеку предложение. Такую заявку
-      //     отбор уже не взял бы.
-      const { rows: [taken] } = await pool.query<{ ok: boolean }>(
-        TAKE_LEAD_INTO_WORK_SQL, takeLeadParams(lead.id, Boolean(lead.addressee_slug)),
+      //     отбор уже не взял бы;
+      //   - другой прогон за это время предложил её компании или передал
+      //     менеджеру: снимок отбора этого уже не знает.
+      const { rows: [taken] } = await pool.query<{ source_data: FollowupLead['source_data'] }>(
+        TAKE_LEAD_INTO_WORK_SQL, takeLeadParams(selectedLead.id, Boolean(selectedLead.addressee_slug)),
       );
       if (!taken) return false;
+      // Дальше — заявка такой, какой её оставило взятие: кому её уже
+      // предлагали, знает строка базы, а не снимок отбора начала прогона.
+      const lead: FollowupLead = { ...selectedLead, source_data: taken.source_data };
+      // Состояние очереди — сквозь проверку формы (lib/leads/followup-state):
+      // `source_data` публичной формы — свободный ввод, и `interests: "вулканы"`
+      // или `notified_operators: 5` раньше роняли прогон на этой заявке.
+      const state = queueStateOf(lead.source_data);
+      const interests = state.interests;
+      const notifiedBefore = state.notified;
+      const undeliveredBefore = state.undelivered;
+      // Скольким компаниям заявку отправляли и скольким из них сообщение
+      // дошло: оба счёта растут только по принятому чатом сообщению. До 11.12
+      // первый рос на каждую отправку, поэтому «дошло» считается отдельно
+      // (lib/leads/followup-state). Отказавшийся адресат группы стоит в
+      // `notified_operators`, но сообщения очереди он не получал.
+      const sentBefore: SentBefore = { delivered: state.delivered, sentUnconfirmed: state.sentUnconfirmed };
 
       // Согласия на передачу данных нет (присланный контакт в MAX пишет заявку
       // без него): компаниям такую заявку не предлагаем — в кабинете взявшая

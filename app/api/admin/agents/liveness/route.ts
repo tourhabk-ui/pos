@@ -13,7 +13,7 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { CRON_REGISTRY, entriesByTier, type CronTier } from '@/lib/agents/cron-registry';
 import { computeLiveness, overallPosture, type LivenessStatus } from '@/lib/agents/cron-liveness';
-import { EXTERNAL_SCHEDULE, MANUAL_ENDPOINTS, ORCHESTRATOR_STAGES } from '@/lib/agents/cron-schedulers';
+import { EXTERNAL_SCHEDULE, MANUAL_ENDPOINTS, ORCHESTRATOR_STAGES, RUN_ALIVE_SKIP_REASONS } from '@/lib/agents/cron-schedulers';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +46,8 @@ export async function GET(request: NextRequest) {
   // у них снаружи, но каждый прогон роут пишет в agent_run_history сам.
   const externalAgentIds = Object.values(EXTERNAL_SCHEDULE).map(d => d.agentId).filter((x): x is string => !!x);
   const lastWorkByAgent = new Map<string, LastRow>();
+  /** Последняя строка, по которой роут жив: работа или пропуск из `RUN_ALIVE_SKIP_REASONS`. */
+  const lastAliveByAgent = new Map<string, LastRow>();
 
   if (agentIds.length > 0) {
     try {
@@ -69,6 +71,12 @@ export async function GET(request: NextRequest) {
   // строку на каждый стук супервизора («вне окна», «уже отправлен»): по
   // последней строке любого вида день без дайджеста читался бы «прогон 5 минут
   // назад, успех» (проверка 11.12). Пропуск узнаётся по `metadata.skip_reason`.
+  //
+  // Жив ли прогон, судит и пропуск по тихим часам (`RUN_ALIVE_SKIP_REASONS`):
+  // очередь ночью стучится и не работает по правилу, а не по сбою. Без него
+  // каждую ночь панель говорила бы «опоздал». Последним прогоном с работой он
+  // не считается: иначе ночная строка «успех» прятала бы сбой прогона перед
+  // ней до утра, а при удачном утре — навсегда (ревью 11.12).
   if (externalAgentIds.length > 0) {
     try {
       const { rows } = await pool.query<LastRow>(
@@ -79,6 +87,15 @@ export async function GET(request: NextRequest) {
         [externalAgentIds],
       );
       for (const r of rows) lastWorkByAgent.set(r.agent_id, r);
+      const alive = await pool.query<LastRow>(
+        `SELECT DISTINCT ON (agent_id) agent_id, status, started_at::text
+           FROM agent_run_history
+          WHERE agent_id = ANY($1)
+            AND (COALESCE(metadata->>'skip_reason', '') = '' OR metadata->>'skip_reason' = ANY($2::text[]))
+          ORDER BY agent_id, started_at DESC`,
+        [externalAgentIds, [...RUN_ALIVE_SKIP_REASONS]],
+      );
+      for (const r of alive.rows) lastAliveByAgent.set(r.agent_id, r);
     } catch (err) {
       return NextResponse.json(
         { success: false, error: err instanceof Error ? err.message : 'Ошибка БД' },
@@ -149,9 +166,15 @@ export async function GET(request: NextRequest) {
       // что у кронов реестра (computeLiveness, разряд ops). Панель их показывает
       // (П1, 11.12).
       const last = lastWorkByAgent.get(d.agentId) ?? null;
+      const beat = lastAliveByAgent.get(d.agentId) ?? null;
       const work = computeLiveness(
         { everyMin: d.everyMin, tier: 'ops', agentId: d.agentId },
         last ? new Date(last.started_at).getTime() : null,
+        now,
+      );
+      const alive = computeLiveness(
+        { everyMin: d.everyMin, tier: 'ops', agentId: d.agentId },
+        beat ? new Date(beat.started_at).getTime() : null,
         now,
       );
       return {
@@ -161,7 +184,7 @@ export async function GET(request: NextRequest) {
         last_status: last?.status ?? null,
         minutes_since: work.minutesSince,
         expected_every_min: d.everyMin,
-        run_liveness: work.status,
+        run_liveness: alive.status,
       };
     }),
     // Стадии оркестратора — единственные из «вне GitHub Actions», чья живость

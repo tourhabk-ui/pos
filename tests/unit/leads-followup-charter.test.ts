@@ -86,7 +86,10 @@ beforeEach(() => {
     }
     // Взятие в работу перед передачей: отменённую клиентом за время прогона заявку
     // взять не выходит (1427), как и ту, которую ведёт другой прогон.
-    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: cancelledMeanwhile.has(String(params?.[0])) ? [] : [{ ok: true }] };
+    // Строка взятия несёт `source_data` заявки — прогон дальше читает его, а не снимок отбора.
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) {
+      return { rows: cancelledMeanwhile.has(String(params?.[0])) ? [] : [{ source_data: (selected as Array<{ id: string; source_data: unknown }>).find((l) => l.id === params?.[0])?.source_data ?? null }] };
+    }
     // Запись «заявка ничейная»: условие на статус — отмену клиента она не затирает (1427).
     if (/UPDATE leads SET operator_id = NULL, status = 'new'/.test(sql)) {
       return { rows: [], rowCount: cancelledAtFree.has(String(params?.[0])) ? 0 : 1 };

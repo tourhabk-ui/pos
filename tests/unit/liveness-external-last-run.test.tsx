@@ -36,7 +36,7 @@ type JournalRow = { agent_id: string; status: string; minutesAgo: number; skip?:
 let journal: JournalRow[] = [];
 /** Какое чтение журнала падает: кронов реестра или внешних. */
 let failing: 'registry' | 'outside' | null = null;
-const asked: Array<{ workOnly: boolean; ids: string[] }> = [];
+const asked: Array<{ workOnly: boolean; alive: boolean; ids: string[] }> = [];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -46,15 +46,20 @@ beforeEach(() => {
   asked.length = 0;
   queryMock.mockReset();
   // Журнал отвечает последней строкой по каждому запрошенному агенту. Чтение
-  // «только работа» узнаётся по условию на `skip_reason` в запросе.
-  queryMock.mockImplementation(async (sql: string, params: [string[]]) => {
+  // «только работа» узнаётся по условию на `skip_reason` в запросе, чтение
+  // «жив ли» — по второму параметру: пропуски, которые говорят «жив».
+  queryMock.mockImplementation(async (sql: string, params: [string[], string[]?]) => {
     const ids = params[0];
-    const workOnly = sql.includes('skip_reason');
-    asked.push({ workOnly, ids });
-    if (failing !== null && (failing === 'outside') === workOnly) throw new Error('журнал не отвечает');
+    const outside = sql.includes('skip_reason');
+    const aliveSkips = outside && Array.isArray(params[1]) ? params[1] : null;
+    const workOnly = outside && aliveSkips === null;
+    asked.push({ workOnly, alive: aliveSkips !== null, ids });
+    if (failing !== null && (failing === 'outside') === outside) throw new Error('журнал не отвечает');
     const latest = new Map<string, JournalRow>();
     for (const row of journal) {
-      if (!ids.includes(row.agent_id) || (workOnly && row.skip)) continue;
+      if (!ids.includes(row.agent_id)) continue;
+      if (workOnly && row.skip) continue;
+      if (aliveSkips !== null && row.skip && !aliveSkips.includes(row.skip)) continue;
       const seen = latest.get(row.agent_id);
       if (!seen || row.minutesAgo < seen.minutesAgo) latest.set(row.agent_id, row);
     }
@@ -183,9 +188,41 @@ describe('панель «Вне GitHub Actions»: дверь живости и �
     const work = asked.filter((q) => q.workOnly);
     expect(work).toHaveLength(1);
     expect([...work[0].ids].sort()).toEqual([...declared].sort());
-    for (const q of asked.filter((x) => !x.workOnly)) {
+    const alive = asked.filter((q) => q.alive);
+    expect(alive).toHaveLength(1);
+    expect([...alive[0].ids].sort()).toEqual([...declared].sort());
+    for (const q of asked.filter((x) => !x.workOnly && !x.alive)) {
       for (const id of declared) expect(q.ids).not.toContain(id);
     }
+  });
+
+  it('тихие часы: очередь жива, но последний прогон с работой — сбой перед ночью, а не ночной пропуск', async () => {
+    // Ночная строка «успех» без работы прятала сбой прогона перед ней до утра,
+    // а при удачном утре — навсегда (ревью 11.12).
+    journal = [
+      { agent_id: 'leads-followup', status: 'success', minutesAgo: 5, skip: 'quiet_hours' },
+      { agent_id: 'leads-followup', status: 'failed', minutesAgo: 40 },
+      { agent_id: 'leads-followup', status: 'success', minutesAgo: 70 },
+    ];
+    const { external, card } = await shown();
+    expect(external.get('/api/cron/leads-followup')).toMatchObject({ last_status: 'failed', minutes_since: 40, run_liveness: 'alive' });
+    expect(card('/api/cron/leads-followup')).not.toContain('OK');
+    // Ночь длиннее периода: по одной работе очередь была бы «опоздавшей», а она стучится и молчит по правилу.
+    journal = [
+      { agent_id: 'leads-followup', status: 'success', minutesAgo: 10, skip: 'quiet_hours' },
+      { agent_id: 'leads-followup', status: 'success', minutesAgo: 540 },
+    ];
+    cleanup();
+    const night = await shown();
+    expect(night.external.get('/api/cron/leads-followup')).toMatchObject({ last_status: 'success', minutes_since: 540, run_liveness: 'alive' });
+    // Пропуск «вне окна» у дайджеста живым его не делает: он судится по отправке.
+    journal = [
+      { agent_id: 'digest', status: 'success', minutesAgo: 5, skip: 'outside_window' },
+      { agent_id: 'digest', status: 'success', minutesAgo: 3000 },
+    ];
+    cleanup();
+    const day = await shown();
+    expect(day.external.get('/api/cron/digest')!.run_liveness).not.toBe('alive');
   });
 
   it('журнал не прочитался — 500 и причина, а не панель без прогонов', async () => {

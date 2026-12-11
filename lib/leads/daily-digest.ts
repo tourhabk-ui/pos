@@ -15,7 +15,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { KAMCHATKA_UTC_OFFSET_HOURS, kamchatkaDate } from '@/lib/analytics/kamchatka-day';
-import { redactChatPD } from '@/lib/security/pii-redact';
+import { cutBeforeRedact, redactChatPD } from '@/lib/security/pii-redact';
 
 /** agent_id в agent_run_history, в аренде окна и в панели «AI и автоматизации». */
 export const DAILY_DIGEST_AGENT_ID = 'digest';
@@ -68,15 +68,14 @@ export const DIGEST_INTEREST_MAX = 80;
  * строки оно не идёт.
  *
  * Порядок: прочитать не больше `DIGEST_TEXT_READ_MAX` знаков (маска на
- * длинной строке дорога), убрать хвост обрезанного текста, маска, и только
- * потом укоротить до показа. Хвост убирается, потому что чтение могло
- * разрезать телефон или почту пополам, а половину маска уже не узнаёт.
+ * длинной строке дорога) и убрать хвост обрезанного текста (`cutBeforeRedact`),
+ * маска, и только потом укоротить до показа. Хвост убирается, потому что
+ * чтение могло разрезать телефон или почту пополам, а половину маска уже не
+ * узнаёт.
  */
 export function digestLeadInterest(row: { route_title: string | null; comment: string | null; name: string | null }): string {
   const read = row.route_title ?? row.comment ?? '';
-  const raw = read.length < DIGEST_TEXT_READ_MAX
-    ? read
-    : read.slice(0, DIGEST_TEXT_READ_MAX).replace(/\S*$/, '').replace(/[\d+()\s.-]+$/, '');
+  const raw = cutBeforeRedact(read, DIGEST_TEXT_READ_MAX).text;
   const masked = redactChatPD(raw, [row.name]).replace(/\s+/g, ' ').trim();
   if (masked === '') return '—';
   if (masked.length <= DIGEST_INTEREST_MAX) return masked;

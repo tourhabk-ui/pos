@@ -29,7 +29,7 @@
  * Менеджеру Ведара заявка уходит целиком — через `sendPdAlert`: имя и телефон
  * только в MAX, в Telegram — заглушка без них, тем же составом, что у компании.
  */
-import { redactChatPD } from '@/lib/security/pii-redact';
+import { cutBeforeRedact, redactChatPD } from '@/lib/security/pii-redact';
 import { tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines';
 import { CONTACT_HIDDEN_NOTE, unclaimedSourceData } from '@/lib/leads/unclaimed-contact';
 import { QUEUE_COMPANIES_MAX } from '@/lib/leads/followup-state';
@@ -69,7 +69,12 @@ const NOTICE_KEYS = [
   'arrival', 'departure', 'date_from', 'date_to', 'trip_days', 'party', 'wishes', 'plan',
 ] as const;
 
-/** Значение длиннее обрезается с многоточием: сообщение ведёт в кабинет, а не заменяет карточку. */
+/**
+ * Значение длиннее обрезается с многоточием: сообщение ведёт в кабинет, а не
+ * заменяет карточку. Обрезается оно до маски (`cutBeforeRedact`), без
+ * последнего слова и хвоста телефона: обрубок «+7 914 123-45-» маска не узнала
+ * бы, и компания увидела бы то, что карточка прячет (ревью 11.12).
+ */
 const VALUE_MAX = 200;
 /** Готовая строка сообщения — не длиннее. */
 const LINE_MAX = 240;
@@ -93,7 +98,10 @@ function clip(s: string, max: number): string {
 
 function boundedCopy(value: unknown, budget: { left: number }, depth: number): unknown {
   budget.left -= 1;
-  if (typeof value === 'string') return clip(value, VALUE_MAX);
+  if (typeof value === 'string') {
+    const read = cutBeforeRedact(value, VALUE_MAX);
+    return read.cut ? `${read.text}…` : read.text;
+  }
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     const out: unknown[] = [];

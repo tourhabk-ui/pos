@@ -166,11 +166,17 @@ export const NOT_FOLLOWED_UP_LATELY_SQL = `(
  * Потолок отсекает заявку, которой очередь не занималась: её создали давно, и
  * предлагать её компаниям поздно. Заявку, которую очередь ведёт, он не
  * отсекает: её путь кончается у менеджера, а не молчанием. «Ведёт» — одно из
- * двух:
+ * трёх:
  *   - очередь касалась её за последние $3 дней (`last_followup`): предложила
  *     компании или пробовала отдать менеджеру. Без этого заявка, которую не
  *     удалось доставить менеджеру, на пятнадцатый день выпадала из очереди
  *     молча;
+ *   - очередь брала её в работу за последние $3 дней (`followup_started_at`).
+ *     Прогон, у которого три чата подряд не приняли сообщение, а компании ещё
+ *     остались, `last_followup` не пишет — заявка должна вернуться следующим
+ *     прогоном, а не через два часа. Взятая на тринадцатом дне и не принятая
+ *     тремя чатами, без этого условия она выпадала из очереди без следа; так
+ *     же — заявка, на которой прогон упал сразу после взятия (ревью 11.12);
  *   - от неё за последние $3 дней отказался адресат (`partner_incoming_answers`).
  *     Заявку на большую группу отказ освобождает, и дальше она идёт без
  *     адресата. С потолком от создания заявка старше потолка после отказа не
@@ -185,6 +191,8 @@ export const LEAD_STILL_IN_QUEUE_AGE_SQL = `(
        created_at > NOW() - make_interval(days => $3::int)
        OR (COALESCE(source_data->>'last_followup', '') ~ ${LAST_FOLLOWUP_WRITTEN}
            AND (source_data->>'last_followup') COLLATE "C" > ${isoStampSql(`NOW() - make_interval(days => $3::int)`)})
+       OR (COALESCE(source_data->>'followup_started_at', '') ~ ${LAST_FOLLOWUP_WRITTEN}
+           AND (source_data->>'followup_started_at') COLLATE "C" > ${isoStampSql(`NOW() - make_interval(days => $3::int)`)})
        OR EXISTS (
          SELECT 1 FROM partner_incoming_answers r
           WHERE r.subject_kind = 'lead' AND r.subject_id = leads.id::text
@@ -207,6 +215,19 @@ const FOLLOWUP_LEADS_WHERE = `((status = ANY($4::text[]) AND operator_id IS NULL
      AND COALESCE(pd_consent_version, '') <> $1
      AND COALESCE(pd_consent_version, '') <> $2
      AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}`;
+
+/**
+ * Заявку передала менеджеру ПРЕЖНЯЯ очередь и сама поставила ей «связались»
+ * (до П1, 11.12): адресата нет, метка передачи есть, причины передачи
+ * (`escalated_reason`, пишется с П1) нет. С человеком никто не говорил, и вид
+ * заявки обещает «менеджер свяжется» (`atManager`, lib/mcp/request-status) —
+ * значит, и напоминание менеджеру по ней уходит, а не закрывается как по
+ * заявке, где связались (ревью 11.12). `alias` — таблица `leads`.
+ */
+export const legacyAtManagerSql = (alias: string): string => `(${alias}.status = 'contacted'
+       AND ${alias}.operator_id IS NULL
+       AND COALESCE(${alias}.source_data->>'escalated_to_admin', '') = 'true'
+       AND COALESCE(${alias}.source_data->>'escalated_reason', '') = '')`;
 
 /** Сколько заявок берёт один прогон очереди — самых давних из подходящих. */
 export const FOLLOWUP_LEADS_PER_RUN = 20;
@@ -298,6 +319,15 @@ export const LEAD_IN_WORK_MIN = 15;
  * клиент, взяла компания, либо с человеком уже связались (менеджер отметил
  * «связались», конвейер отправил предложение).
  *
+ * Тем же запросом перепроверяется и состояние очереди: заявку не трогали
+ * последние два часа (`NOT_FOLLOWED_UP_LATELY_SQL`) и её не передали
+ * менеджеру. Отбор читал их в начале прогона, а прогон, дошедший до заявки
+ * позже чем через `LEAD_IN_WORK_MIN` минут после другого, работал по старому
+ * снимку: слал заявку той же компании второй раз и второй раз отдавал её
+ * менеджеру (ревью 11.12, проба на настоящем PostgreSQL). Запрос возвращает
+ * `source_data` после взятия — по нему, а не по снимку отбора, прогон и
+ * считает, кому заявку уже предлагали.
+ *
  * Отметка — момент базы в виде отметок очереди, сравнение текстом и только
  * своего вида (как `NOT_FOLLOWED_UP_LATELY_SQL`).
  *
@@ -319,7 +349,9 @@ export const TAKE_LEAD_INTO_WORK_SQL = `
    WHERE id = $1 AND status = ANY($2::text[]) AND ($3::boolean OR operator_id IS NULL)
      AND (COALESCE(source_data->>'followup_started_at', '') !~ ${LAST_FOLLOWUP_WRITTEN}
           OR (source_data->>'followup_started_at') COLLATE "C" < ${isoStampSql('NOW() - make_interval(mins => $4::int)')})
-  RETURNING TRUE AS ok`;
+     AND ${NOT_FOLLOWED_UP_LATELY_SQL}
+     AND COALESCE(source_data->>'escalated_to_admin', '') <> 'true'
+  RETURNING source_data`;
 
 /**
  * Параметры `TAKE_LEAD_INTO_WORK_SQL`. `afterAddresseeDecline` — заявка на

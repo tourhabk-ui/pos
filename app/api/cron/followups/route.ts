@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { LEAD_FOLLOWUP_CLOSED_STATUSES } from '@/lib/types/statuses';
+import { legacyAtManagerSql } from '@/lib/leads/followup-scope';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
@@ -31,6 +32,8 @@ interface FollowupRow {
   lead_phone:    string;
   ai_score:      number | null;
   lead_status:   string;
+  /** Прежняя очередь передала заявку менеджеру и поставила «связались» (`legacyAtManagerSql`). */
+  lead_legacy_at_manager?: boolean | null;
 }
 
 function escHtml(s: string) {
@@ -50,7 +53,8 @@ export async function GET(req: NextRequest) {
       l.name  AS lead_name,
       l.phone AS lead_phone,
       l.ai_score,
-      l.status AS lead_status
+      l.status AS lead_status,
+      ${legacyAtManagerSql('l')} AS lead_legacy_at_manager
     FROM lead_followups f
     JOIN leads l ON l.id = f.lead_id
     WHERE f.status = 'pending'
@@ -63,9 +67,13 @@ export async function GET(req: NextRequest) {
       AND l.status <> 'ai_processing'
       -- Свой лид (проверка владельца, 1145): напоминать некому — он сам его оставил.
       AND l.is_self = FALSE
-    ORDER BY f.scheduled_at ASC
+    -- Живые напоминания — первыми. Напоминания закрытых заявок до П1 не
+    -- выбирались и копились; теперь их закрывает этот же прогон, и по сроку
+    -- они заняли бы все десять мест на несколько прогонов, а живое ждало бы
+    -- (ревью 11.12). Закрытые идут на оставшиеся места.
+    ORDER BY (l.status = ANY($1::text[]) AND NOT ${legacyAtManagerSql('l')}) ASC, f.scheduled_at ASC
     LIMIT 10
-  `);
+  `, [[...LEAD_FOLLOWUP_CLOSED_STATUSES]]);
 
   if (rows.length === 0) {
     return NextResponse.json({ ok: true, processed: 0 });
@@ -79,7 +87,9 @@ export async function GET(req: NextRequest) {
   for (const row of rows) {
     // Заявку уже обработали, закрыли или отменил клиент — пропускаем без
     // уведомления (cancelled, 1427: «позвоните сегодня» по ней не шлём).
-    if ((LEAD_FOLLOWUP_CLOSED_STATUSES as readonly string[]).includes(row.lead_status)) {
+    // Исключение — заявка, которую прежняя очередь отдала менеджеру и сама
+    // пометила «связались»: с человеком никто не говорил (`legacyAtManagerSql`).
+    if ((LEAD_FOLLOWUP_CLOSED_STATUSES as readonly string[]).includes(row.lead_status) && row.lead_legacy_at_manager !== true) {
       await pool.query(
         `UPDATE lead_followups SET status = 'skipped', sent_at = NOW() WHERE id = $1`,
         [row.id]

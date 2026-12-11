@@ -1446,8 +1446,9 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       expect(await sentNotices()).toEqual([]);
       expect(await snapshot()).toEqual(before);
       const run = await cronRun();
-      expect(run.map((r) => ({ status: r.status, items: r.items_processed, quiet: r.metadata?.quiet_hours })))
-        .toEqual([{ status: 'success', items: 0, quiet: true }]);
+      // Пропуск, а не прогон с работой: панель не покажет его последним прогоном.
+      expect(run.map((r) => ({ status: r.status, items: r.items_processed, quiet: r.metadata?.quiet_hours, skip: r.metadata?.skip_reason })))
+        .toEqual([{ status: 'success', items: 0, quiet: true, skip: 'quiet_hours' }]);
 
       // Утром те же заявки уходят: одна — компании, одна — менеджеру.
       quietHours.now = false;
@@ -1684,6 +1685,102 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       }
     });
 
+    it('потолок возраста: заявку, которую очередь брала в работу и никому не отдала, он не обрывает', async () => {
+      // Три чата подряд не приняли сообщение, а компании ещё остались: прогон
+      // пишет только «не дошло», без `last_followup`, чтобы заявка вернулась
+      // следующим прогоном. Взятая у края потолка, она на следующий день
+      // выпадала из очереди без следа: ни компаниям, ни менеджеру (ревью 11.12).
+      const startedAgo = (leadId: string, ago: string) => pool.query(
+        `UPDATE leads SET source_data = source_data
+                || jsonb_build_object('followup_started_at', ${markSql('NOW() - $2::interval')}, 'undelivered_operators', '["op-gone"]'::jsonb)
+          WHERE id = $1`,
+        [leadId, ago],
+      );
+      const takenLately = await lead('15 дней, взята в работу вчера', 'ai_qualified', '15 days');
+      await startedAgo(takenLately, '1 day');
+      const takenLongAgo = await lead('40 дней, взята 20 дней назад', 'new', '40 days');
+      await startedAgo(takenLongAgo, '20 days');
+      const notTaken = await lead('15 дней, очередь не брала', 'new', '15 days');
+
+      const { FOLLOWUP_LEADS_SQL, followupLeadsParams } = await import('@/lib/leads/followup-scope');
+      const pick = async (days?: number) => new Set(
+        (await pool.query<{ id: string }>(FOLLOWUP_LEADS_SQL, followupLeadsParams(days))).rows.map((r) => r.id),
+      );
+      expect(await pick()).toEqual(new Set([takenLately]));
+      expect(await pick(30)).toEqual(new Set([takenLately, takenLongAgo, notTaken]));
+
+      // Боевой прогон доводит её: компания получает, «не дошло» остаётся записанным.
+      const { body } = await callFollowup();
+      expect(body).toMatchObject({ leads_found: 1, processed: 1 });
+      expect((await sentNotices()).map((x) => x.leadId)).toEqual([takenLately]);
+      expect((await stored(takenLately)).sd).toMatchObject({ undelivered_operators: ['op-gone'], followup_count: 1, delivered_count: 1 });
+    });
+
+    it('компании дали адрес страницы позже: записанный id её узнаёт — второй раз заявку ей не предлагают', async () => {
+      // Ключ компании без slug — её id. Администратор даёт ей slug, ключ
+      // меняется, и по одному ключу очередь компанию уже не узнавала: та же
+      // заявка приходила ей второй раз, а адресат, отказавшийся от заявки на
+      // группу, получал свою отказанную (ревью 11.12, проба на PostgreSQL).
+      const x = (await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, max_chat_id)
+         VALUES ('Адрес дали позже', 'operator', '{"phone":"+70000000000"}', TRUE, TRUE, NULL, 7200002::bigint) RETURNING id::text AS id`,
+      )).rows[0]!.id;
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours)
+         VALUES ($1, 'Тур компании, которой дали адрес', 15000, 10, TRUE, TRUE, 'slug_later_probe', 'easy', 8)`,
+        [x],
+      );
+      try {
+        // (а) Заявку получила компания без адреса — в списке её id. Ей дали адрес.
+        const a = await lead('Интерес компании без адреса', 'new', '3 hours', { sourceData: { interests: ['slug_later_probe'] } });
+        await callFollowup();
+        expect(await triedCompanies(a)).toEqual([x]);
+        expect((await stored(a)).sd).toMatchObject({ notified_operators: [x] });
+        await pool.query(`UPDATE partners SET slug = 'slug-given-later' WHERE id = $1`, [x]);
+        await nextRun([a], '3 hours');
+        await deliverNotices();
+        await callFollowup();
+        const second = await triedCompanies(a);
+        expect(second).toHaveLength(1);
+        expect(second).not.toContain('slug-given-later');
+        expect((await stored(a)).sd!.notified_operators).not.toContain('slug-given-later');
+
+        // (б) Она — адресат заявки на группу и отказалась без адреса, адрес ей дали потом.
+        await pool.query(`UPDATE partners SET slug = NULL WHERE id = $1`, [x]);
+        await pool.query(`DELETE FROM leads`);
+        await pool.query(`DELETE FROM cron_leases`);
+        await deliverNotices();
+        const group = await lead('Группа у компании без адреса', 'lost', '3 hours', {
+          operatorId: x, sourceData: { group_over_seats: true, interests: ['slug_later_probe', 'hiking'], participants: 24, date: '2099-07-15' },
+        });
+        await pool.query(
+          `INSERT INTO partner_incoming_answers (partner_id, subject_kind, subject_id, answer, decline_reason, subject_date)
+           VALUES ($1, 'lead', $2, 'decline', 'group', '2099-07-15')`,
+          [x, group],
+        );
+        await callFollowup();
+        const first = await triedCompanies(group);
+        expect(first).toHaveLength(1);
+        expect(first).not.toContain(x);
+        await pool.query(`UPDATE partners SET slug = 'slug-given-later' WHERE id = $1`, [x]);
+        // Страница заявки по-прежнему видит отказ адресата: из него построен вид
+        // «заявка передана другим операторам».
+        const { REQUEST_STATUS_BY_LEAD_SQL } = await import('@/lib/mcp/request-status');
+        const view = (await pool.query(REQUEST_STATUS_BY_LEAD_SQL, [group])).rows[0];
+        expect(view).toMatchObject({ lead_declined_by: x, lead_declined_answer: 'decline', lead_addressed: false });
+        expect(view.lead_declined_answer_id).not.toBeNull();
+        await nextRun([group], '3 hours');
+        await deliverNotices();
+        await callFollowup();
+        expect(await triedCompanies(group)).not.toContain('slug-given-later');
+      } finally {
+        await pool.query(`DELETE FROM partner_incoming_answers WHERE partner_id = $1`, [x]);
+        await pool.query(`DELETE FROM leads`);
+        await pool.query(`DELETE FROM operator_tours WHERE operator_id = $1`, [x]);
+        await pool.query(`DELETE FROM partners WHERE id = $1`, [x]);
+      }
+    });
+
     // ── Взятие заявки в работу и счёт пробного прогона (проверка 11.12) ────────
 
     it('два прогона разом: заявку ведёт один — компания получает её один раз, менеджер — тоже', async () => {
@@ -1772,6 +1869,34 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
         expect(await take(id), JSON.stringify(junk)).toBe(true);
         expect(String((await stored(id)).sd!.followup_started_at), JSON.stringify(junk)).toMatch(ISO_MARK);
       }
+
+      // Состояние очереди за время прогона сменил другой прогон — не берут:
+      // предложил заявку компании (`last_followup` моложе двух часов) или
+      // передал менеджеру. Снимок отбора этого не знал, и прогон, дошедший до
+      // заявки позже срока отметки, слал её той же компании второй раз (ревью 11.12).
+      const offerMark = (leadId: string, ago: string) => pool.query(
+        `UPDATE leads SET source_data = source_data
+                || jsonb_build_object('last_followup', ${markSql('NOW() - $2::interval')}, 'notified_operators', '["op-p1"]'::jsonb)
+          WHERE id = $1`,
+        [leadId, ago],
+      );
+      const offeredMeanwhile = await lead('Предложена другим прогоном', 'new', '3 hours');
+      await offerMark(offeredMeanwhile, '10 minutes');
+      expect(await take(offeredMeanwhile)).toBe(false);
+      const escalatedMeanwhile = await lead('Передана менеджеру другим прогоном', 'new', '3 hours', {
+        sourceData: { interests: ['hiking'], escalated_to_admin: true },
+      });
+      expect(await take(escalatedMeanwhile)).toBe(false);
+      // Предложена давно — берут, и строка взятия несёт состояние из базы: по
+      // нему прогон считает, кому заявку уже предлагали.
+      const offeredLongAgo = await lead('Предложена три часа назад', 'new', '3 hours');
+      await offerMark(offeredLongAgo, '3 hours');
+      const row = (await pool.query<{ source_data: Record<string, unknown> }>(
+        TAKE_LEAD_INTO_WORK_SQL, takeLeadParams(offeredLongAgo, false),
+      )).rows;
+      expect(row).toHaveLength(1);
+      expect(row[0]!.source_data).toEqual((await stored(offeredLongAgo)).sd);
+      expect(row[0]!.source_data).toMatchObject({ notified_operators: ['op-p1'], followup_started_at: expect.stringMatching(ISO_MARK) });
 
       // Статус за время прогона сменили — заявку не берут и ничего в ней не
       // меняют: отменил клиент, менеджер отметил «связались» или «отказ»,
@@ -2012,7 +2137,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       await run('digest', 'success', '26 hours', { digest_date: '2026-12-10', delivered: true });
       await run('digest', 'success', '3 hours', { skip_reason: 'outside_window' });
       await run('digest', 'success', '5 minutes', { skip_reason: 'already_sent', digest_date: '2026-12-10' });
-      // Очередь: у отметки тихих часов и у прогона без находок `metadata` бывает пустым — это тоже прогон.
+      // Очередь: у прогона без находок `metadata` бывает пустым — это тоже прогон.
       await run('leads-followup', 'partial', '200 minutes', { undelivered: 2 });
       await run('leads-followup', 'success', '100 minutes', null);
 
@@ -2053,6 +2178,22 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       of = await external();
       expect(of('digest')).toMatchObject({ last_run: null, last_status: null, minutes_since: null, run_liveness: 'never' });
 
+      // Тихие часы: ночной пропуск очереди говорит «жив», но последним прогоном
+      // с работой не становится — сбой прогона перед ним остаётся виден, а не
+      // прячется за ночным «успехом» до утра (ревью 11.12).
+      await run('leads-followup', 'failed', '40 minutes', { error: 'sqlstate=22007' });
+      await run('leads-followup', 'success', '5 minutes', { quiet_hours: true, skip_reason: 'quiet_hours' });
+      of = await external();
+      expect(of('leads-followup')).toMatchObject({ last_status: 'failed', run_liveness: 'alive' });
+      near(of('leads-followup').minutes_since, 40);
+      // Ночь длиннее периода — очередь не «опоздала»: она стучится и молчит по правилу.
+      await pool.query(`DELETE FROM agent_run_history WHERE agent_id = 'leads-followup'`);
+      await run('leads-followup', 'success', '9 hours', { processed: 3 });
+      await run('leads-followup', 'success', '10 minutes', { quiet_hours: true, skip_reason: 'quiet_hours' });
+      of = await external();
+      expect(of('leads-followup')).toMatchObject({ last_status: 'success', run_liveness: 'alive' });
+      near(of('leads-followup').minutes_since, 9 * 60);
+
       // Без входа администратора дверь не отвечает.
       const closed = await GET(new NextRequest('http://localhost/api/admin/agents/liveness'));
       expect(closed.status).toBe(401);
@@ -2088,6 +2229,64 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       for (const id of closed) expect(st.get(id), id).toBe('skipped');
       expect(st.get(open)).toBe('sent');
       expect(st.get(processing)).toBe('pending');
+    });
+
+    it('lead_followups: заявку, которую прежняя очередь отдала менеджеру со «связались», напоминание не бросает; живое идёт раньше старых закрытых', async () => {
+      // Прежняя очередь при передаче ставила `contacted` сама. С человеком
+      // никто не говорил, и вид заявки обещает «менеджер свяжется» — напоминание
+      // менеджеру по ней уходит, как до П1 (ревью 11.12).
+      const remind = async (leadId: string, dueAgo: string) => pool.query(
+        `INSERT INTO lead_followups (lead_id, followup_type, scheduled_at, status) VALUES ($1::uuid, 'day5', NOW() - $2::interval, 'pending')`,
+        [leadId, dueAgo],
+      );
+      const legacy = await lead('Отдана прежней очередью', 'contacted', '3 days', { sourceData: { interests: ['hiking'], escalated_to_admin: true } });
+      await remind(legacy, '2 hours');
+      // Та же метка, но причина передачи записана (очередь П1) — «связались» ставил человек.
+      const contactedByPerson = await lead('Связались после передачи', 'contacted', '3 days', {
+        sourceData: { interests: ['hiking'], escalated_to_admin: true, escalated_reason: 'no_operators' },
+      });
+      await remind(contactedByPerson, '2 hours');
+      // Двенадцать старых напоминаний по закрытым заявкам — до П1 они не выбирались и копились.
+      const backlog: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        const id = await lead(`Старая закрытая ${i}`, i % 2 === 0 ? 'converted' : 'cancelled', '40 days');
+        await remind(id, `${30 + i} days`);
+        backlog.push(id);
+      }
+      const live = await lead('Живая без ответа', 'ai_qualified', '3 days');
+      await remind(live, '1 hour');
+
+      const { REQUEST_STATUS_BY_LEAD_SQL, buildRequestView } = await import('@/lib/mcp/request-status');
+      const view = buildRequestView((await pool.query(REQUEST_STATUS_BY_LEAD_SQL, [legacy])).rows[0], Date.now());
+      expect(view.human).toBe('Заявка передана менеджеру Ведара для ручной обработки.');
+
+      const { NextRequest } = await import('next/server');
+      const { GET } = await import('@/app/api/cron/followups/route');
+      const res = await GET(new NextRequest('http://localhost/api/cron/followups', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+      expect(res.status).toBe(200);
+      // Одного прогона хватает: живое и отданное менеджеру — первыми, закрытые — на остальные места.
+      expect(await res.json()).toMatchObject({ processed: 10, sent: 2, skipped: 8 });
+      const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+      const sentFor = vi.mocked(sendPdAlert).mock.calls.map((c) => JSON.stringify(c[0]));
+      expect(sentFor).toHaveLength(2);
+      expect(sentFor.some((t) => t.includes(live))).toBe(true);
+      expect(sentFor.some((t) => t.includes(legacy))).toBe(true);
+      const states = async () => new Map((await pool.query<{ lead_id: string; status: string }>(
+        `SELECT lead_id::text AS lead_id, status FROM lead_followups`,
+      )).rows.map((r) => [r.lead_id, r.status]));
+      let st = await states();
+      expect(st.get(live)).toBe('sent');
+      expect(st.get(legacy)).toBe('sent');
+      expect(backlog.filter((id) => st.get(id) === 'skipped')).toHaveLength(8);
+
+      // Следующий прогон закрывает остальное; «связались» после передачи П1 — тоже закрыто, без сообщения.
+      vi.mocked(sendPdAlert).mockClear();
+      const again = await GET(new NextRequest('http://localhost/api/cron/followups', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+      expect(await again.json()).toMatchObject({ processed: 5, sent: 0, skipped: 5 });
+      expect(vi.mocked(sendPdAlert)).not.toHaveBeenCalled();
+      st = await states();
+      expect(st.get(contactedByPerson)).toBe('skipped');
+      expect(backlog.every((id) => st.get(id) === 'skipped')).toBe(true);
     });
   });
 });

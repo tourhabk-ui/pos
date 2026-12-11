@@ -146,3 +146,31 @@ export function mergeSourceDataSql(patch: string): string {
 export function partnerQueueKeySql(alias: string): string {
   return `COALESCE(${alias}.slug, ${alias}.id::text)`;
 }
+
+/**
+ * Компания уже стоит в списке очереди (`param` — массив ключей): по slug ИЛИ
+ * по id, а не по одному ключу `partnerQueueKeySql`.
+ *
+ * Ключ компании меняется: карточке без slug его дают позже, и ключ из id
+ * становится slug. Сравнение по одному ключу такую компанию уже не узнавало —
+ * она получала ту же заявку второй раз, а адресат, отказавшийся от заявки на
+ * группу, получал свою отказанную (ревью 11.12, проба на настоящем
+ * PostgreSQL). Записанный ключ — slug или id, и оба остаются у карточки.
+ * Смену одного slug на другой это не ловит: прежний slug у карточки не
+ * хранится.
+ *
+ * NULL не исключает: у карточки без slug и у списка с NULL сравнение даёт
+ * NULL, и без `COALESCE` компания выпадала бы из кандидатов.
+ */
+export function partnerInQueueListSql(alias: string, param: string): string {
+  return `COALESCE(${alias}.id::text = ANY(${param}) OR ${alias}.slug = ANY(${param}), FALSE)`;
+}
+
+/**
+ * Карточка — та компания, чей ключ очереди записан в `keyExpr` (одна строка,
+ * например `source_data->>'declined_by'`): по slug ИЛИ по id, по той же
+ * причине, что у `partnerInQueueListSql`.
+ */
+export function partnerHasQueueKeySql(alias: string, keyExpr: string): string {
+  return `COALESCE(${alias}.id::text = ${keyExpr} OR ${alias}.slug = ${keyExpr}, FALSE)`;
+}

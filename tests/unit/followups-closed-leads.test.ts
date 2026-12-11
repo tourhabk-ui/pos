@@ -123,6 +123,27 @@ describe('напоминание по закрытой заявке', () => {
   });
 });
 
+describe('заявка, которую прежняя очередь отдала менеджеру со «связались»', () => {
+  // До П1 очередь при передаче сама ставила `contacted`. С человеком никто не
+  // говорил, и вид заявки обещает «менеджер свяжется» — напоминание уходит
+  // (ревью 11.12). Признак считает запрос отбора (`legacyAtManagerSql`): его
+  // исполняет сцена lead_followups в tests/integration/leads-followup.pg.test.ts.
+  it('напоминание уходит менеджеру и отмечено sent', async () => {
+    queue = [{ ...reminder(1, 'contacted'), lead_legacy_at_manager: true } as Row];
+    const { body } = await run();
+    expect(h.sendPdAlert).toHaveBeenCalledTimes(1);
+    expect(writes()).toEqual([{ status: 'sent', id: 'f-1' }]);
+    expect(body).toMatchObject({ processed: 1, sent: 1, skipped: 0 });
+  });
+
+  it('признак есть только у «связались»: закрытую иначе заявку он не открывает', async () => {
+    queue = [{ ...reminder(1, 'lost'), lead_legacy_at_manager: false } as Row, { ...reminder(2, 'contacted'), lead_legacy_at_manager: false } as Row];
+    const { body } = await run();
+    expect(h.sendPdAlert).not.toHaveBeenCalled();
+    expect(body).toMatchObject({ processed: 2, sent: 0, skipped: 2 });
+  });
+});
+
 describe('напоминание по заявке, с которой человек ещё не говорил', () => {
   it.each(OPEN)('%s: менеджеру уходит напоминание, оно отмечено sent', async (status) => {
     queue = [reminder(1, status)];

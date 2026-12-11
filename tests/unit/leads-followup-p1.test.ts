@@ -73,13 +73,15 @@ const operatorNo = (n: number) => ({ ...OPERATOR, id: `7f3b2c1a-0000-4000-8000-0
 /** Час по Камчатке (UTC+12) 11 декабря 2026 года. */
 const kamchatka = (hour: number, min = 0) => new Date(Date.UTC(2026, 11, 10, hour - 12 + 24, min));
 
-let selected: Array<{ id: string; pd_consent_version: string | null }> = [];
+let selected: Array<{ id: string; pd_consent_version: string | null; source_data?: unknown; addressee_slug?: string | null }> = [];
 let selectParams: unknown[] | undefined;
 /** Сколько заявок подходит под отбор всего; null — столько же, сколько в списке прогона. */
 let totals: { total: number; without_consent: number } | null = null;
 let countParams: unknown[] | undefined;
 /** Заявки, которые уже ведёт другой прогон: взять их в работу не выходит. */
 let inWorkElsewhere = new Set<string>();
+/** `source_data`, которое строка взятия вернёт вместо снимка отбора: заявку за это время вёл другой прогон. */
+let takenAs = new Map<string, unknown>();
 /** Операторы на витрине с подключённым чатом — кандидаты очереди. */
 let operators: Array<typeof OPERATOR> = [];
 const savedSecret = process.env.CRON_SECRET;
@@ -93,6 +95,7 @@ beforeEach(() => {
   totals = null;
   countParams = undefined;
   inWorkElsewhere = new Set();
+  takenAs = new Map();
   operators = [OPERATOR];
   alertMock.mockReset();
   alertMock.mockResolvedValue({ delivered: true, channel: 'max' });
@@ -119,7 +122,12 @@ beforeEach(() => {
       return { rows: operators.filter((o) => !excluded.includes(o.slug)) };
     }
     // Прогон берёт заявку в работу отметкой в ней самой: строка — взял, пусто — не его.
-    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: inWorkElsewhere.has(String(params?.[0])) ? [] : [{ ok: true }] };
+    // Строка несёт `source_data` после взятия (`takenAs` — его подменяет другой прогон).
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) {
+      const id = String(params?.[0]);
+      if (inWorkElsewhere.has(id)) return { rows: [] };
+      return { rows: [{ source_data: takenAs.has(id) ? takenAs.get(id) : selected.find((l) => l.id === id)?.source_data ?? null }] };
+    }
     return { rows: [], rowCount: 1 };
   });
 });
@@ -427,6 +435,26 @@ describe('заявку ведёт один прогон: взятие в раб�
     expect(await res.json()).toMatchObject({ processed: 0, escalated_to_admin: 0 });
   });
 
+  it('кому заявку уже предлагали, прогон читает из строки взятия, а не из снимка отбора', async () => {
+    // Снимок отбора сделан в начале прогона. Другой прогон за это время успел
+    // отдать заявку компании: по снимку она ещё «никому», и до 11.12 та же
+    // компания получала её второй раз (ревью 11.12, проба на PostgreSQL).
+    selected = [PLAIN];
+    operators = [operatorNo(1), operatorNo(2)];
+    takenAs.set('l-plain', {
+      interests: ['volcano'], notified_operators: ['tour-op-1'], undelivered_operators: ['tour-op-2'],
+      followup_count: 1, delivered_count: 1,
+    });
+    await followup();
+    // Обе компании уже в строке: одна получила, вторая не приняла. Предлагать
+    // некому — менеджеру, со счётом из строки, а не из снимка.
+    expect(noticeMock).not.toHaveBeenCalled();
+    const alert = alertMock.mock.calls[0]![0] as { text: string };
+    expect(alert.text).toContain('Сообщение о заявке получили компаний: 1.');
+    expect(alert.text).toContain('Не дошло компаниям: 1');
+    expect(marks('l-plain')).toEqual([expect.objectContaining({ escalated_to_admin: true, undelivered_operators: ['tour-op-2'] })]);
+  });
+
   it('взятие идёт раньше поиска компании и отправки; с ним — номер заявки, статусы её отбора и признак группы после отказа адресата', async () => {
     selected = [PLAIN, { ...QUALIFIED, addressee_slug: 'first-op', source_data: { group_over_seats: true } }];
     await followup();
@@ -716,7 +744,7 @@ describe('тихие часы: с 22:00 до 08:00 по Камчатке оче�
     expect(queryMock).not.toHaveBeenCalled();
     expect(noticeMock).not.toHaveBeenCalled();
     expect(alertMock).not.toHaveBeenCalled();
-    expect(heartbeatMock.mock.calls).toEqual([['leads-followup', expect.any(Number), 'success', { items: 0, metadata: { quiet_hours: true } }]]);
+    expect(heartbeatMock.mock.calls).toEqual([['leads-followup', expect.any(Number), 'success', { items: 0, metadata: { quiet_hours: true, skip_reason: 'quiet_hours' } }]]);
     // Окно занимается и ночью: второй планировщик в том же получасе отметку не дублирует.
     expect(claimMock.mock.calls).toEqual([['leads-followup', 30, 'external']]);
   });

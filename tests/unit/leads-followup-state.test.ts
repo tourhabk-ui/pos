@@ -163,7 +163,7 @@ let operators: Array<typeof OPERATOR> = [];
 /** Сбой записи по заявке: id → ошибка. */
 let failOn: Record<string, Error> = {};
 const savedSecret = process.env.CRON_SECRET;
-let errorSpy: ReturnType<typeof vi.spyOn>;
+let errorSpy: { mock: { calls: unknown[][] }; mockRestore: () => void };
 
 beforeEach(() => {
   process.env.CRON_SECRET = 'test-secret';
@@ -184,7 +184,10 @@ beforeEach(() => {
       return { rows: operators.filter((o) => !excluded.includes(o.slug)) };
     }
     // Прогон берёт заявку в работу; сбой `failOn` — на записи состояния после отправки.
-    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
+    // Строка взятия несёт `source_data` заявки: дальше прогон читает его.
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) {
+      return { rows: [{ source_data: (selected as Array<{ id: string; source_data?: unknown }>).find((l) => l.id === params?.[0])?.source_data ?? null }] };
+    }
     if (/^\s*UPDATE leads/.test(sql)) {
       const broken = Object.keys(failOn).find((id) => (params ?? []).includes(id));
       if (broken) throw failOn[broken];

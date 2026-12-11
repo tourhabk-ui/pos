@@ -159,7 +159,8 @@ describe('напоминание оператору — те же строки',
       }
       // Крон перед отправкой берёт заявку в работу; строки нет — её отменили,
       // взяли или ведёт другой прогон (1427, 11.12). Здесь заявка свободна.
-      if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
+      // Строка взятия несёт `source_data` заявки — дальше прогон читает его.
+      if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ source_data: plannerLeadSource(INPUT) }] };
       if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '1', with_telegram: '0', with_max: '1' }] };
       if (/FROM partners p/.test(sql)) return { rows: [{ name: 'Туроператор', slug: 'tour-op', telegram_chat_id: null, user_telegram_id: null, max_chat_id: '555' }] };
       return { rows: [] };

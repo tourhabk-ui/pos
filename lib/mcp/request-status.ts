@@ -88,7 +88,7 @@ import {
 } from '@/lib/mcp/request-status-schema';
 import { DECLINE_REASON_LABEL, DECLINE_REASONS, type DeclineReason } from '@/lib/requests/chat-answer-buttons';
 import { LEAD_ANSWER_DATE_SQL, ruAnswerDate } from '@/lib/requests/answer-date';
-import { partnerQueueKeySql } from '@/lib/leads/followup-state';
+import { partnerHasQueueKeySql } from '@/lib/leads/followup-state';
 import { SELLER_CLOSED_ACTION, isClientLostReason, isLostReason } from '@/lib/leads/lost-reason';
 import {
   BOOKING_STATUSES, LEAD_CLIENT_CANCELLED, LEAD_STATUSES, UNATTENDED_LEAD_STATUSES, type BookingStatus, type LeadStatus,
@@ -1072,7 +1072,8 @@ const REQUEST_STATUS_SELECT = `
           -- Уникальность (предмет, партнёр, дата) — не больше строки на ключ.
           AND pa.subject_date IS NOT DISTINCT FROM ${LEAD_ANSWER_DATE_SQL('l')}
     -- Отказ того, кто отказался от большой группы (declined_by — ключ очереди:
-    -- slug, а у карточки без него — id, lib/leads/followup-state), на
+    -- slug, а у карточки без него — id, lib/leads/followup-state; карточку
+    -- узнаём по любому из двух: slug ей могли дать позже), на
     -- дату заявки — только пока адресата нет: из него построен вид «заявка
     -- передана другим операторам» (Bugbot к #3263).
     LEFT JOIN LATERAL (
@@ -1081,7 +1082,7 @@ const REQUEST_STATUS_SELECT = `
         JOIN partner_incoming_answers pda
           ON pda.partner_id = dp.id AND pda.subject_kind = 'lead' AND pda.subject_id = k.lead_id::text
          AND pda.subject_date IS NOT DISTINCT FROM ${LEAD_ANSWER_DATE_SQL('l')}
-       WHERE l.operator_id IS NULL AND ${partnerQueueKeySql('dp')} = l.source_data->>'declined_by'
+       WHERE l.operator_id IS NULL AND ${partnerHasQueueKeySql('dp', `l.source_data->>'declined_by'`)}
        LIMIT 1
     ) pd ON k.lead_id IS NOT NULL
     LEFT JOIN LATERAL (

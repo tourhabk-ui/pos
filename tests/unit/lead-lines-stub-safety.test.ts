@@ -56,10 +56,11 @@ beforeEach(() => {
   noticeMock.mockReset();
   noticeMock.mockResolvedValue('max');
   queryMock.mockReset();
-  queryMock.mockImplementation(async (sql: string) => {
+  queryMock.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: [BROKEN, NEXT] };
     // Крон перед передачей сверяет, что заявку не отменил клиент (1427): заявка жива.
-    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
+    // Строка взятия несёт `source_data` заявки — дальше прогон читает его.
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ source_data: [BROKEN, NEXT].find((l) => l.id === params?.[0])?.source_data ?? null }] };
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '1', with_telegram: '1', with_max: '1' }] };
     if (/FROM partners p/.test(sql)) return { rows: [OPERATOR] };
     return { rows: [] };

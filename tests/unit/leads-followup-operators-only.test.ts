@@ -41,7 +41,7 @@ async function sentToOperator(address: { telegram_chat_id: string | null; user_t
   queryMock.mockReset();
   queryMock.mockImplementation(async (sql: string) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: [LEAD] };
-    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ source_data: LEAD.source_data }] };
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '1', with_telegram: '1', with_max: '1' }] };
     if (/FROM partners p/.test(sql)) return { rows: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Оператор', slug: 'op', ...address }] };
     return { rows: [], rowCount: 1 };

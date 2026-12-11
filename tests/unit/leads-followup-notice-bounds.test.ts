@@ -251,6 +251,39 @@ describe('сообщение компании не показывает боль
     expect(t.operator).toContain('Жильё: 10.07–12.07 (2 ночи), цену на группу назовёт хозяин');
   });
 
+  it('контакт на границе обрезки не проходит обрубком: телефон, почта и фамилия у двухсотого знака', () => {
+    // Значение обрезается до маски. Срез, разрезавший телефон пополам,
+    // оставлял «+7 914 123-45-…» — обрубок маска не узнаёт, а карточка, где
+    // значение маскируется целиком, показывает «[телефон]» (ревью 11.12).
+    const pad = (n: number) => 'Хотим на вулкан и к океану, '.repeat(10).slice(0, n);
+    const cases: Array<[string, string, RegExp]> = [
+      ['телефон', ' +7 914 123-45-67', /914|123|45-/],
+      ['телефон в скобках', ' 8 (914) 123-45-67', /914|123|45-/],
+      ['номер сплошь', ' 89141234567', /891|914/],
+      ['почта', ' ivan.petrov@example.com', /ivan|petrov|example/],
+      ['имя из заявки', ` ${NAME}`, /Мари|Соко/],
+    ];
+    for (const [label, contact, leak] of cases) {
+      // Граница среза проходит по контакту в каждом его знаке.
+      for (let at = 200 - contact.length - 2; at <= 201; at++) {
+        const value = pad(at) + contact;
+        const sd = {
+          interests: [value],
+          plan: { ...PLAN, days: [{ ...PLAN.days[0], title: value }, PLAN.days[1]] },
+        };
+        const t = texts(sd);
+        for (const [where, body] of [['компании', t.operator], ['в заглушку Telegram', t.stub]] as const) {
+          expect(body, `${label}, срез у ${at}: ${where}`).not.toMatch(leak);
+        }
+        // Карточка не взятой заявки контакт тоже прячет — сверка не пустая.
+        const card = JSON.stringify(hideUnclaimedContact(OWNER, { operator_id: null, name: NAME, phone: PHONE, source_data: sd }).source_data);
+        expect(card, `${label}, карточка у ${at}`).not.toMatch(leak);
+      }
+    }
+    // Короткое значение обрезка не трогает: маска видит контакт целиком.
+    expect(texts({ interests: [pad(20) + ' +7 914 123-45-67'] }).operator).toContain('[телефон]');
+  });
+
   it.each([
     ['заявка из планировщика', PLANNER_SOURCE],
     ['имена и контакты в свободных полях', HOSTILE],
