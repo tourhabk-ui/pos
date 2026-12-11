@@ -15,6 +15,8 @@ vi.mock('@/lib/offline/sw-status', () => ({ reportSwRegistration: vi.fn() }));
 import { ServiceWorkerRegistrar, isMiniappHome } from '@/components/PWA/ServiceWorkerRegistrar';
 
 const register = vi.fn(async () => ({}));
+const postMessage = vi.fn();
+const ready = Promise.resolve({ active: { postMessage } });
 
 function at(path: string, readyState: 'loading' | 'complete') {
   window.history.replaceState({}, '', path);
@@ -24,8 +26,9 @@ function at(path: string, readyState: 'loading' | 'complete') {
 beforeEach(() => {
   vi.useFakeTimers();
   register.mockClear();
+  postMessage.mockClear();
   shell.ask.mockClear();
-  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register } });
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register, ready, controller: null } });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -70,6 +73,55 @@ describe('воркер на /m', () => {
     window.dispatchEvent(new Event('load'));
     await vi.advanceTimersByTimeAsync(0);
     expect(register).not.toHaveBeenCalled();
+  });
+
+  it('первая сессия: сразу после register() на /m воркер получает WARM_MINI_SHELL с путём текущей страницы', async () => {
+    at('/m/trip', 'loading');
+    render(<ServiceWorkerRegistrar />);
+    window.dispatchEvent(new Event('load'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith({ type: 'WARM_MINI_SHELL', path: '/m/trip' });
+    expect(register.mock.invocationCallOrder[0]).toBeLessThan(postMessage.mock.invocationCallOrder[0]);
+  });
+
+  it('окно /m уже загружено — прогрев тоже сразу после register()', async () => {
+    at('/m', 'complete');
+    render(<ServiceWorkerRegistrar />);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(postMessage).toHaveBeenCalledWith({ type: 'WARM_MINI_SHELL', path: '/m' });
+  });
+
+  it('прогрев /m ждёт активного воркера: пока ready не разрешился, сообщения нет', async () => {
+    let activate: (r: unknown) => void = () => undefined;
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { register, ready: new Promise((r) => { activate = r; }), controller: null },
+    });
+    at('/m', 'complete');
+    render(<ServiceWorkerRegistrar />);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(postMessage).not.toHaveBeenCalled();
+    activate({ active: { postMessage } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('регистрация на /m не удалась — прогрева нет', async () => {
+    register.mockRejectedValueOnce(new Error('нет'));
+    at('/m', 'complete');
+    render(<ServiceWorkerRegistrar />);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('остальной сайт: прогрева /m нет', async () => {
+    at('/catalog', 'complete');
+    render(<ServiceWorkerRegistrar />);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(postMessage).not.toHaveBeenCalled();
   });
 
   it('остальной сайт без перемен: регистрация сразу, просьба о прекэше через 4 с', async () => {

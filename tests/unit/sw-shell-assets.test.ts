@@ -157,6 +157,11 @@ function loadWorker(world: World) {
     has: (name: string, path: string) => Boolean(stores.get(name)?.has(abs(path))),
     install: () => fire('install', {}),
     activate: () => fire('activate', {}),
+    warmMini: (path: unknown, origin: string = ORIGIN) => fire('message', {
+      data: { type: 'WARM_MINI_SHELL', path },
+      origin,
+      source: { postMessage: (m: unknown) => posted.push(m) },
+    }),
     refresh: (build: string) => fire('message', {
       data: { type: 'REFRESH_SHELL', build },
       origin: ORIGIN,
@@ -526,9 +531,10 @@ describe('мини-приложение /m: вариант «б» — без п�
     expect(sw.has('kamchatour-v33', '/m')).toBe(true);
     expect(sw.has('kamchatour-v33', '/m/offline')).toBe(true);
     expect(sw.has('kamchatour-v33', '/m/sos')).toBe(true);
-    // Сайт при этом не качался.
+    // Из сайта докладывается только простой экран SOS /emergency (разбор Эскиза 11.12).
+    expect(sw.has('kamchatour-v33', '/emergency')).toBe(true);
     const siteFetched = world.fetched.filter((u) => !new URL(u).pathname.startsWith('/m') && !new URL(u).pathname.startsWith('/_next/static/'));
-    expect(siteFetched).toEqual([]);
+    expect([...new Set(siteFetched.map((u) => new URL(u).pathname))]).toEqual(['/emergency']);
   });
 
   it('сеть первой: свежий /m побеждает копию прошлой сборки', async () => {
@@ -593,6 +599,48 @@ describe('мини-приложение /m: вариант «б» — без п�
     const other = await sw.request('/mapx', nav);
     // без копии — запасной экран сайта, а не /m/offline
     expect(await other!.text()).toContain('<main>offline</main>');
+  });
+
+  it('список прогрева /m: «Нет связи», SOS /m и /emergency — без ваучера, кабинетов и /m/route', () => {
+    const list = SW.match(/const MINI_WARM_PAGES = \[([^\]]*)\]/);
+    expect(list).not.toBeNull();
+    const pages = [...list![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(pages).toEqual(['/m/offline', '/m/sos', '/emergency']);
+  });
+
+  it('первая сессия: WARM_MINI_SHELL после register кладёт текущий экран, /m/offline, /m/sos и /emergency — без сети они открываются', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    await sw.warmMini('/m/trip');
+    await settle();
+    for (const path of ['/m/trip', '/m/offline', '/m/sos', '/emergency']) {
+      expect(sw.has('kamchatour-v33', path), path).toBe(true);
+    }
+    // файлы страницы тоже легли
+    expect(sw.has('kamchatour-v33', '/_next/static/css/app-b1.css')).toBe(true);
+    world.online = false;
+    expect(await (await sw.request('/m/trip', nav))!.text()).toContain('<main>m-trip</main>');
+    expect(await (await sw.request('/m/sos', nav))!.text()).toContain('<main>m-sos</main>');
+    const em = await sw.request('/emergency', nav);
+    expect(em!.status).toBe(200);
+    expect(await em!.text()).toContain('<main>emergency</main>');
+  });
+
+  it('WARM_MINI_SHELL не кладёт ваучер, кабинеты, /m/route и чужие пути — только экраны-оболочки и список прогрева', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/hub/operator', '/api/miniapp/my-trip', 42, null]) {
+      await sw.warmMini(path);
+    }
+    await sw.warmMini('/m', 'https://evil.example');
+    await settle();
+    const cached = [...(sw.stores.get('kamchatour-v33')?.keys() ?? [])].map((u) => new URL(u).pathname);
+    for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/hub/operator', '/api/miniapp/my-trip', '/m']) {
+      expect(cached, path).not.toContain(path);
+    }
+    expect(cached.filter((p) => !p.startsWith('/_next/static/')).sort()).toEqual(['/emergency', '/m/offline', '/m/sos']);
   });
 
   it('в install прекэш пропускается только по вкладкам /m — другого условия нет', () => {
