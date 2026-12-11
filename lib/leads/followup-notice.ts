@@ -33,6 +33,7 @@ import { redactChatPD } from '@/lib/security/pii-redact';
 import { tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines';
 import { CONTACT_HIDDEN_NOTE, unclaimedSourceData } from '@/lib/leads/unclaimed-contact';
 import { QUEUE_COMPANIES_MAX } from '@/lib/leads/followup-state';
+import { ruDate } from '@/lib/manager-queue/words';
 import type { PdAlertParams } from '@/lib/notifications/pd-alert';
 
 export interface QueueLead {
@@ -155,11 +156,13 @@ function requestFacts(sd: Record<string, unknown>): { facts: Fact[]; more: boole
   const facts: Fact[] = [];
   if (interests.length > 0) facts.push({ label: 'Интересы', value: interests.join(', ') });
   // Заявка на большую группу после отказа исполнителя тура (08.11): чей тур и
-  // чей отказ — не называется, только группа и дата.
+  // чей отказ — не называется, только группа и дата. Дата — тем же видом, что
+  // в строке «Даты» (10.01.2027); записана не датой — печатается как записана,
+  // пустая — не печатается.
   if (sd.group_over_seats === true) {
     const people = typeof sd.participants === 'number' ? String(sd.participants) : '?';
-    const date = typeof sd.date === 'string' ? `, ${sd.date}` : '';
-    facts.push({ label: 'Группа', value: `${people} чел.${date} — исполнитель выбранного тура не смог взять всю группу` });
+    const day = typeof sd.date === 'string' ? ruDate(sd.date.trim()) : null;
+    facts.push({ label: 'Группа', value: `${people} чел.${day ? `, ${day}` : ''} — исполнитель выбранного тура не смог взять всю группу` });
   }
   const trip = tripRequestLines(tripFactsOf(sd));
   for (const line of trip.slice(0, TRIP_LINES_MAX)) facts.push({ label: null, value: line });

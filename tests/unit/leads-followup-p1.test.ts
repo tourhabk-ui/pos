@@ -437,9 +437,10 @@ describe('заявку ведёт один прогон: взятие в раб�
     // Статусы — те, по которым заявку взял отбор: без ответа человека у обычной
     // заявки, статусы передачи группы — у заявки после отказа адресата. Смена
     // статуса за время прогона (менеджер отметил «связались») взятие отменяет.
+    // Последним — сколько минут отметка закрывает заявку для другого прогона.
     expect(takeCalls).toEqual([
-      ['l-plain', ['new', 'ai_processing', 'ai_qualified'], false],
-      ['l-qualified', ['new', 'ai_qualified', 'lost'], true],
+      ['l-plain', ['new', 'ai_processing', 'ai_qualified'], false, 15],
+      ['l-qualified', ['new', 'ai_qualified', 'lost'], true, 15],
     ]);
     expect(takeCalls).toEqual([takeLeadParams('l-plain', false), takeLeadParams('l-qualified', true)]);
     const takeOrder = order((sql) => sql === TAKE_LEAD_INTO_WORK_SQL);
@@ -600,8 +601,18 @@ describe('слова сообщений очереди — вызовом', () =
   it('большая группа после отказа исполнителя: компании названы число людей и дата, без имени отказавшего', () => {
     const group = { ...LEAD, source_data: { interests: ['volcano'], group_over_seats: true, participants: 14, date: '2027-01-10', declined_by: 'first-op' } };
     const body = operatorQueueNotice(group);
-    expect(body).toContain('<b>Группа:</b> 14 чел., 2027-01-10 — исполнитель выбранного тура не смог взять всю группу');
+    // Дата — как в строке «Даты» той же заявки, а не видом базы «2027-01-10».
+    expect(body).toContain('<b>Группа:</b> 14 чел., 10.01.2027 — исполнитель выбранного тура не смог взять всю группу');
+    expect(body).not.toContain('2027-01-10');
     expect(body).not.toContain('first-op');
+    const withDate = (date: unknown) => operatorQueueNotice({ ...LEAD, source_data: { group_over_seats: true, participants: 14, date } });
+    // Записана не датой — печатается как записана: очередь её не толкует.
+    expect(withDate('10 января')).toContain('<b>Группа:</b> 14 чел., 10 января — исполнитель');
+    expect(withDate(' 2027-01-10 ')).toContain('<b>Группа:</b> 14 чел., 10.01.2027 — исполнитель');
+    // Даты нет, она пустая или записана не строкой — запятой с пустотой после неё нет.
+    for (const none of [undefined, null, '', '   ', 20270110]) {
+      expect(withDate(none), JSON.stringify(none)).toContain('<b>Группа:</b> 14 чел. — исполнитель');
+    }
     // Без отметки о группе строки нет: обычная заявка «группой после отказа» не называется.
     expect(operatorQueueNotice({ ...LEAD, source_data: { interests: ['volcano'], participants: 14, date: '2027-01-10' } })).not.toContain('Группа');
     // Число людей не записано — так и сказано, а не выдумано.

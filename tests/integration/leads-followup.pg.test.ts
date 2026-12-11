@@ -795,7 +795,7 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
     expect(about(noSeats).map((n) => n.maxChatId)).toEqual(['7000077']);
     expect(about(qualified).map((n) => n.maxChatId)).toEqual(['7000077']);
     expect(about(processing)).toEqual([]);
-    expect(about(declined)[0]!.body).toContain('24 чел., 2099-07-15 — исполнитель выбранного тура не смог взять всю группу');
+    expect(about(declined)[0]!.body).toContain('24 чел., 15.07.2099 — исполнитель выбранного тура не смог взять всю группу');
     // Имени и телефона человека компания не получает и здесь.
     expect(about(declined)[0]!.body).not.toMatch(/Группа 24 отказ|\+7999|0003344/);
     for (const untouched of [silent, plainDeclined, movedOn, weather]) expect(about(untouched)).toEqual([]);

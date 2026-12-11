@@ -150,7 +150,7 @@ describe('добивка лидов и заявка на машину', () => {
     // Взятие в работу спрашивает статусы, в которых заявку ещё предлагают
     // («отменена клиентом» среди них нет), — и что заявку без адресата за время
     // прогона не взяла компания (третий параметр — «адресат был»).
-    expect(takes()).toEqual([['l-plain', ['new', 'ai_processing', 'ai_qualified'], false]]);
+    expect(takes()).toEqual([['l-plain', ['new', 'ai_processing', 'ai_qualified'], false, 15]]);
     expect((takes()[0]![1] as string[])).not.toContain('cancelled');
   });
 
@@ -165,7 +165,7 @@ describe('добивка лидов и заявка на машину', () => {
     expect(noticeMock).toHaveBeenCalledTimes(1);
     // У заявки с адресатом взятие в работу не требует «без адресата»: его снимает
     // запись выше. Статусы — те, в которых группу после отказа передают дальше.
-    expect(takes()).toEqual([['l-group', ['new', 'ai_qualified', 'lost'], true]]);
+    expect(takes()).toEqual([['l-group', ['new', 'ai_qualified', 'lost'], true, 15]]);
 
     // Клиент отменил между сверкой и записью: строка не обновилась — заявку не передаём.
     noticeMock.mockClear();

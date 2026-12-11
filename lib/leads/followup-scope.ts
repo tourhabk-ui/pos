@@ -309,14 +309,16 @@ export const LEAD_IN_WORK_MIN = 15;
  *
  * $1 — id заявки, $2 — статусы, в которых её ещё предлагают, $3 — true у
  * заявки на группу после отказа адресата: адресата она ещё несёт, его снимает
- * очередь. Параметры собирает `takeLeadParams`.
+ * очередь, $4 — на сколько минут отметка закрывает заявку для другого прогона
+ * (`LEAD_IN_WORK_MIN`; числом в параметре, а не подстановкой в текст запроса).
+ * Параметры собирает `takeLeadParams`.
  */
 export const TAKE_LEAD_INTO_WORK_SQL = `
   UPDATE leads
      SET ${mergeSourceDataSql(`jsonb_build_object('followup_started_at', ${isoStampSql('NOW()')})`)}
    WHERE id = $1 AND status = ANY($2::text[]) AND ($3::boolean OR operator_id IS NULL)
      AND (COALESCE(source_data->>'followup_started_at', '') !~ ${LAST_FOLLOWUP_WRITTEN}
-          OR (source_data->>'followup_started_at') COLLATE "C" < ${isoStampSql(`NOW() - INTERVAL '${LEAD_IN_WORK_MIN} minutes'`)})
+          OR (source_data->>'followup_started_at') COLLATE "C" < ${isoStampSql('NOW() - make_interval(mins => $4::int)')})
   RETURNING TRUE AS ok`;
 
 /**
@@ -324,11 +326,12 @@ export const TAKE_LEAD_INTO_WORK_SQL = `
  * большую группу, от которой отказался адресат: в отборе у неё есть
  * `addressee_slug`, и статусы у неё свои (`GROUP_HANDOFF_STATUSES`).
  */
-export function takeLeadParams(leadId: string, afterAddresseeDecline: boolean): [string, string[], boolean] {
+export function takeLeadParams(leadId: string, afterAddresseeDecline: boolean): [string, string[], boolean, number] {
   return [
     leadId,
     afterAddresseeDecline ? [...GROUP_HANDOFF_STATUSES] : [...UNATTENDED_LEAD_STATUSES],
     afterAddresseeDecline,
+    LEAD_IN_WORK_MIN,
   ];
 }
 
