@@ -108,8 +108,28 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     expect(problemStep(file).if).toBe("always() && steps.hand.outcome != 'skipped'");
   });
 
-  it('текст шага совпадает с эталоном — правка шага видна в тесте и на ревью', () => {
-    expect(problemStep(file).run).toBe(PINNED_STEP);
+  it('шаг целиком — эталон: имя, условие и текст, без env, shell и прочих ключей', () => {
+    // Пятая находка ревью на #4305: эталон держал один текст команд, а
+    // добавленный к шагу `env: BASH_ENV: …` или `shell:` исполнял бы файл агента
+    // при неизменном тексте. Теперь шаг сверяется объектом целиком, и шаг с
+    // этим именем в работе ровно один (иначе сторож судил бы первый, а
+    // исполнялся бы второй).
+    const same = jobSteps(file).filter((s) => s.name === STEP_NAME);
+    expect(same).toHaveLength(1);
+    expect(same[0]).toEqual({ name: STEP_NAME, if: "always() && steps.hand.outcome != 'skipped'", run: PINNED_STEP });
+  });
+
+  it('у работы и workflow нет env и defaults — шагу не подменят оболочку и окружение сверху', () => {
+    // Тот же обход уровнем выше: `env` или `defaults.run.shell` у работы или
+    // всего workflow действуют и на этот шаг. Чужие шаги, пишущие в
+    // $GITHUB_ENV, этот сторож не судит: они меняют окружение всех шагов
+    // работы, а не только этого, и это вопрос самой работы.
+    const doc = load(readFileSync(WF(file), 'utf8')) as WorkflowShape & { env?: unknown; defaults?: unknown };
+    expect(doc.env ?? null).toBeNull();
+    expect(doc.defaults ?? null).toBeNull();
+    const job = Object.values(doc.jobs).find((j) => (j.steps ?? []).some((st) => st.id === 'hand')) as { env?: unknown; defaults?: unknown };
+    expect(job.env ?? null).toBeNull();
+    expect(job.defaults ?? null).toBeNull();
   });
 
   it('файла нет — ни одного предупреждения', () => {
