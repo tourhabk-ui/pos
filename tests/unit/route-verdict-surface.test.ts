@@ -30,6 +30,10 @@ const PAGE = read('app/routes/[id]/_RouteDetailClient.tsx');
 const SURFACE = `${BLOCK}\n${LOOK}`;
 
 describe('API отдаёт вердикт вместе с фактами', () => {
+  it('11.12: ответ несёт время сервера checked_at (ISO) — мини-приложение подписывает «данные на» им, не часами телефона', () => {
+    expect(API).toMatch(/checked_at: new Date\(\)\.toISOString\(\)/);
+  });
+
   it('считает правилами, а не заводит свои', () => {
     expect(API).toMatch(/from '@\/lib\/routes\/go-verdict'/);
     expect(API).toMatch(/from '@\/lib\/routes\/collect-signals'/);

@@ -130,7 +130,9 @@ describe.runIf(!PLATFORM_ACCEPTS_PAYMENTS)('оплата выключена вл
     expect(privacy).not.toMatch(/ст\. 18\.1 Федерального закона № 242-ФЗ/);
     expect(privacy).not.toMatch(/анонимизируются/);
     expect(privacy).not.toMatch(/30 дней с момента получения запроса/);
-    expect(privacy).toMatch(/не подтверждает включение Оператора в реестр/);
+    expect(privacy).not.toMatch(/не подтверждает включение Оператора в реестр/);
+    expect(privacy).toMatch(/REQUISITES\.pdRegistryNumber/);
+    expect(privacy).toMatch(/реестр операторов, осуществляющих обработку/);
     expect(privacy).toMatch(/ч\. 5 ст\. 18 Федерального закона № 152-ФЗ/);
     expect(privacy).toMatch(/10 рабочих дней/);
   });

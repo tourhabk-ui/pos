@@ -8,15 +8,15 @@ import { usePathname, useRouter } from 'next/navigation';
 import { PRICE_RANGES } from '@/lib/tours/marketplace-constants';
 import { wishlistFailureText } from '@/lib/wishlist/contract';
 import {
-  MapPin, ChevronRight, Heart, BadgeCheck,
-  AlertCircle, Clock, Sparkles, Search, SlidersHorizontal,
+  ChevronRight, Heart,
+  AlertCircle, Sparkles, Search, SlidersHorizontal,
   X, ChevronDown, Mountain, ArrowRight, Send,
 } from 'lucide-react';
 import type { CatalogSummary } from '@/lib/search/tour-search';
 import { OFFER_ORDER_NOTE_TURNS, SORT_CHOICE_NOTE_RU } from '@/lib/tours/offer-order';
-import { activityIcon, iconSpeaksInRow } from '@/lib/tours/activity-icons';
+import { activityIcon } from '@/lib/tours/activity-icons';
 import {
-  catalogAvailability, isInSeason, AVAILABILITY_LABEL, type CatalogAvailability,
+  catalogAvailability, AVAILABILITY_LABEL,
 } from '@/lib/tours/catalog-availability';
 
 /* ─── Types ─── */
@@ -67,6 +67,13 @@ interface Tour {
    * пришло — не знаем, строка прежняя.
    */
   keeps_schedule?: boolean | null;
+  /**
+   * Ближайшая дата со свободными местами 'YYYY-MM-DD' — то же поле строки
+   * выдачи (lib/search/tour-search, nearestFreeDateSql), по которому строится
+   * порядок. Строка «Ближайшая дата: ДД.ММ» на карточке (владелец 11.12 «да»)
+   * берётся только отсюда; не пришло или null — строки нет.
+   */
+  nearest_free_date?: string | null;
 }
 
 /* ─── Constants ─── */
@@ -83,14 +90,13 @@ interface Tour {
  * показывала «—» до второго запроса. Остался один фильтр — чипы по
  * направлениям, где туры ЕСТЬ, со счётчиком из серверной сводки.
  */
-import { activityLabel, locationLabel, priceUnitLabel } from '@/lib/tours/labels';
+import { activityLabel, priceUnitLabel } from '@/lib/tours/labels';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 import { platePhotoSrc } from '@/lib/images/plate-photo';
 import { BEAR_FALLBACK, shortCredit } from '@/lib/media/wildlife-photos';
 
 const HERO_SRC = '/images/marketplace/hero-marketplace.jpg';
 import { plural } from '@/lib/home/data-freshness';
-import { detectFishSpecies } from '@/lib/fish-species';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
 import { ANY_DATE_LINE, acceptsAnyDate, onRequestLine } from '@/lib/tours/request-window';
@@ -154,12 +160,6 @@ const DURATION_OPTIONS = [
   { value: 'multi_day', label: 'Многодневный' },
 ];
 
-const DIFFICULTY_BADGE: Record<string, { label: string }> = {
-  easy:   { label: 'Лёгкий' },
-  medium: { label: 'Средний' },
-  hard:   { label: 'Сложный' },
-};
-
 /**
  * Прозрачность токена — через color-mix, а не классом `bg-[var(--x)]/N`:
  * Tailwind 3.4 не накладывает /N на var(), такой класс не генерируется вовсе,
@@ -180,6 +180,32 @@ const CHIP_OFF = 'border-[var(--border)] text-[var(--text-secondary)] hover:text
 const formatDuration = (tour: Tour): string | null => cardDuration(tour);
 
 const rub = (n: number) => `${n.toLocaleString('ru-RU')} ₽`;
+
+/**
+ * «ДД.ММ» ближайшей даты тура для карточки /catalog (владелец 11.12 «да»:
+ * одна серая строка «Ближайшая дата: ДД.ММ» под «длительность · оператор»).
+ *
+ * Дата — только из `nearest_free_date` строки выдачи: ближайшая дата календаря
+ * тура (`tour_availability`) не раньше сегодняшнего дня по Камчатке, не
+ * отменённая и не удалённая, со свободными местами (nearestFreeDateSql).
+ * Ничего не выдумывается: нет даты, дата не строкой 'YYYY-MM-DD' или дата
+ * раньше сегодня — null, и строки на карточке нет (без «Сезон», «По запросу»
+ * и заглушек). Сравнение с сегодняшним днём идёт при отрисовке, поэтому
+ * прошедшая дата из кэша выдачи (600 с на сервере, до 3 мин у CDN для API)
+ * на карточке не появится.
+ */
+export function nearestDateDayMonth(value: unknown, today: string): string | null {
+  if (typeof value !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return null;
+  const [, y, mo, d] = m;
+  const month = Number(mo), day = Number(d);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(Number(y), month - 1, day));
+  if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  if (value < today) return null;
+  return `${d}.${mo}`;
+}
 
 /* ─── Skeleton ─── */
 
@@ -214,7 +240,7 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
     ? `${summary.total} ${plural(summary.total, 'тур', 'тура', 'туров')}${summary.minPrice != null ? ` от ${rub(summary.minPrice)}` : ''}`
     : null;
   return (
-    <section className="relative overflow-hidden mb-4 sm:mb-8" aria-label="Туры на Камчатку">
+    <section className="relative overflow-hidden mb-3 sm:mb-8" aria-label="Туры на Камчатку">
       {/* Герой шёл оригиналом JPEG 1280 px, 576 КБ, в клетку 412×151 на телефоне
           (аудит 02.10). srcSet из нарезанных WebP: 640 — 46 КБ, 1280 — 260 КБ. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -228,7 +254,7 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
         className="absolute inset-0 w-full h-full object-cover"
       />
       <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/20" />
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-12 lg:py-14">
+      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-12 lg:py-14">
         {/* «Туры на Камчатку» — ровно запрос, с которым сюда приходят
             (аудит SEO 29.09, вечер); «Туры Камчатки» его не содержал. */}
         <h1
@@ -245,7 +271,7 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
         <p className="hidden sm:block mt-2 text-base text-white/80 leading-relaxed max-w-lg">
           Готовые туры от операторов: состав, цена и даты — до заявки.
         </p>
-        <div className="flex gap-2 sm:gap-3 mt-3 sm:mt-6">
+        <div className="hidden sm:flex gap-2 sm:gap-3 mt-3 sm:mt-6">
           <a href="#tours" className="ds-btn ds-btn-primary px-4 sm:px-5 whitespace-nowrap">
             Смотреть туры
             <ArrowRight className="w-4 h-4" />
@@ -266,75 +292,24 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
 
 /* ─── Tour Card ─── */
 
-/* Рейл фич каталожной карточки: иконки выводим детерминированно из активности
-   и ключевых слов названия/описания тура (медведи/рыбалка/сплав/источники и
-   т.д.). Без нового столбца в БД — работает на любом туре, до 4 иконок. */
-// Значки — из единого словаря (lib/tours/activity-icons); подписи рейла — свои, короткие.
-const ACTIVITY_FEATURE: Record<string, { Icon: React.ElementType; label: string }> = {
-  rafting:    { Icon: activityIcon('rafting'),    label: 'Сплав' },
-  fishing:    { Icon: activityIcon('fishing'),    label: 'Рыбалка' },
-  bears:      { Icon: activityIcon('bears'),      label: 'Медведи' },
-  thermal:    { Icon: activityIcon('thermal'),    label: 'Источники' },
-  trekking:   { Icon: activityIcon('trekking'),   label: 'Треккинг' },
-  helicopter: { Icon: activityIcon('helicopter'), label: 'Вертолёт' },
-  boat_trip:  { Icon: activityIcon('boat_trip'),  label: 'Море' },
-  snowmobile: { Icon: activityIcon('snowmobile'), label: 'Снегоходы' },
-};
-const FEATURE_RULES: { re: RegExp; Icon: React.ElementType; label: string }[] = [
-  { re: /медвед/i,                        Icon: activityIcon('bears'),      label: 'Медведи' },
-  { re: /рыбалк|лосос|голец|удочк|рыбы?\b/i, Icon: activityIcon('fishing'),  label: 'Рыбалка' },
-  { re: /сплав|рафт/i,                     Icon: activityIcon('rafting'),    label: 'Сплав' },
-  { re: /источник|термальн|горяч/i,        Icon: activityIcon('thermal'),    label: 'Источники' },
-  { re: /вулкан/i,                         Icon: activityIcon('volcano'),    label: 'Вулканы' },
-  { re: /вертол[её]т/i,                    Icon: activityIcon('helicopter'), label: 'Вертолёт' },
-  { re: /море|океан|морск/i,               Icon: activityIcon('boat_trip'),  label: 'Море' },
-  { re: /снегоход/i,                       Icon: activityIcon('snowmobile'), label: 'Снегоходы' },
-];
-function deriveFeatures(tour: Tour): { Icon: React.ElementType; label: string }[] {
-  const text = `${tour.title} ${tour.short_description ?? tour.description ?? ''}`;
-  const out: { Icon: React.ElementType; label: string }[] = [];
-  const seen = new Set<string>();
-  const act = ACTIVITY_FEATURE[tour.activity_type];
-  if (act) { out.push(act); seen.add(act.label); }
-  // Виды рыб — единым справочником (детект тот же, что у сезонной сетки):
-  // «Летняя: чавыча и нерка» без слова «рыбалка» иначе оставалась без иконки.
-  if (!seen.has('Рыбалка') && detectFishSpecies(text).length > 0) {
-    out.push({ Icon: activityIcon('fishing'), label: 'Рыбалка' });
-    seen.add('Рыбалка');
-  }
-  for (const r of FEATURE_RULES) {
-    if (out.length >= 4) break;
-    if (r.re.test(text) && !seen.has(r.label)) { out.push({ Icon: r.Icon, label: r.label }); seen.add(r.label); }
-  }
-  return out.slice(0, 4);
-}
-
-/** Точка статуса дат: зелёная — есть даты, приглушённая — по запросу. */
-const AVAILABILITY_DOT: Record<CatalogAvailability, string> = {
-  dates: 'var(--success)',
-  on_request: 'var(--warning)',
-  season_over: 'var(--text-muted)',
-};
-
 /**
- * Карточка: фото на всю карточку, стекло поверх фото (контекст), CTA —
- * непрозрачная (действие). Контракт §2: «стекло — для контекста,
- * непрозрачность — для действия».
+ * Простая карточка тура (владелец 11.12, «остальное да»; макет Связного —
+ * design/route-cards): фото сверху, под ним сплошной блок — вид тура,
+ * название, «срок · оператор», цена и одна кнопка «Смотреть тур». Заявка
+ * подаётся на странице тура, а не с карточки.
  *
- * Нижняя панель — bg-black/60 («плотнее, когда под стеклом сложный фон, а на
- * карточке текст/CTA»). Прежний `bg-black/22` не генерировался Tailwind, и
- * текст держался только на blur (аудит П5, #55/#58). При
- * prefers-reduced-transparency панель становится сплошной var(--bg-card) без
- * blur, а текст внутри — цветом темы: всё, что внутри, красится от
- * currentColor панели, поэтому фолбэк меняет один цвет, а не двадцать.
+ * Было (до 11.12): рейл иконок на стекле, плашка срока на стекле, затемнение
+ * фото, «что входит +N», слоган, «проверен», «Есть даты», «Сезон», сложность,
+ * место. Всё это есть на странице тура; данные из API не убраны, убрана только
+ * подача. Стекла на карточке нет: фон везде сплошной (CLAUDE.md §2).
  *
- * Шрифты — Playfair (заголовок) и Outfit (остальное) по §3 (решение владельца
- * 24.09, развилка 7): Unbounded и JetBrains Mono на карточке были третьим и
- * четвёртым голосом одного продукта (#133).
+ * Статус дат говорит словом только там, где даты НЕ открыты («Даты по запросу»,
+ * «Сезон завершён…», окно сезона): это честность карточки (#3473, #3476),
+ * молчание о ней было бы обещанием, которого тур не даёт. «Есть даты» — норма
+ * и места не занимает.
  *
- * Корзины на карточке нет (решение владельца 24.09, развилка 6): у гостя
- * /cart ведёт на вход, в шапке её нет — зелёная галочка «в корзине» была
- * подтверждением действия, у которого нет продолжения (#50/#57/#59).
+ * Шрифты — Playfair (заголовок) и Outfit (остальное) по §3.
+ * Корзины на карточке нет (решение владельца 24.09, развилка 6).
  */
 function TourCard({
   tour,
@@ -349,7 +324,6 @@ function TourCard({
   priority?: boolean;
 }) {
   const activity = activityLabel(tour.activity_type, true);
-  const location = locationLabel(tour.location_type);
   // 640-вариант: оптимизатор Next выключен, без нарезки карточка каталога
   // грузила оригинал (см. lib/images/variant.ts).
   const plainSrc = photoSrc(tour.tour_image ?? ACTIVITY_IMAGES[tour.activity_type] ?? '/images/activities/volcanoes.jpg', 640);
@@ -385,12 +359,9 @@ function TourCard({
   // Заглушка «Медведи» — снимок с названным автором (09.10); подпись видна там,
   // где показан чужой кадр, и только там: свой снимок тура подписи не получает.
   const placeholderCredit = !tour.tour_image && tour.activity_type === 'bears' ? BEAR_FALLBACK.credit : null;
-  const diffBadge = tour.difficulty ? DIFFICULTY_BADGE[tour.difficulty] : null;
   const duration = formatDuration(tour);
+  const nearestDate = nearestDateDayMonth(tour.nearest_free_date, kamchatkaDate(new Date()));
   const availability = catalogAvailability(tour);
-  // «● Сезон» — только когда есть даты: иначе зелёная точка обещала то,
-  // чего нет (тур 7 без дат и тур 5 с сезоном до 15.08 несли её, #51).
-  const showSeason = availability === 'dates' && isInSeason(tour);
   // Без календаря с записанным сезоном — одна строка «Сезон …, даты — по
   // запросу у оператора» (#3473), а не голое «Даты по запросу».
   // Оператор выезжает в любой день сезона (#3476): так он записал сам, и
@@ -408,30 +379,17 @@ function TourCard({
         : AVAILABILITY_LABEL[availability]);
   const priceOld = tour.price_old ? Number(tour.price_old) : null;
   const basePrice = cardPrice(tour);
-  const features = deriveFeatures(tour);
-  const includedAll = (tour.included ?? []).filter(s => typeof s === 'string' && s.trim());
-  // Компакт (02.11): один чип «что входит» + «+N», а не ряд из трёх.
-  const included = includedAll.slice(0, 1);
-  const includedMore = includedAll.length - included.length;
   const href = tourPath(tour);
-  const chipStyle: React.CSSProperties = {
-    background: 'color-mix(in srgb, currentColor 12%, transparent)',
-    borderColor: 'color-mix(in srgb, currentColor 28%, transparent)',
-  };
-
   return (
-    // Фото сверху, текст под ним — решение владельца 29.09. До этого дня
-    // стеклянная панель с описанием, «что входит», оператором и ценой лежала
-    // ПОВЕРХ фото и на телефоне закрывала его почти целиком: «описание тура
-    // закрывает фото, это не профессионально». Теперь фото свободно (на нём
-    // только рейл фич и избранное — стекло), а текст стоит сплошным блоком на
-    // --bg-card: на сплошном фоне стекла нет (CLAUDE.md §2).
+    // Фото сверху, текст под ним — решение владельца 29.09; с 11.12 карточка
+    // простая: ни стекла, ни рейла иконок, ни затемнения. Текст стоит сплошным
+    // блоком на --bg-card (CLAUDE.md §2).
     <div className="group relative flex flex-col rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border)] shadow-sm hover:shadow-md transition-shadow duration-200">
       {/* Навигация по всей карточке (под оверлеями) — сразу на канонический
-          адрес: /marketplace/* уходит 308-редиректом и теряет #booking (#129). */}
+          адрес: /marketplace/* уходит 308-редиректом (#129). */}
       <Link href={href} className="absolute inset-0 z-[1]" aria-label={tour.title} />
 
-      <div className="relative aspect-[16/10] overflow-hidden bg-[var(--bg-hover)]">
+      <div className="relative aspect-[16/9] sm:aspect-[16/10] overflow-hidden bg-[var(--bg-hover)]">
         <Image
           ref={photoRef}
           src={imageSrc}
@@ -443,46 +401,24 @@ function TourCard({
           className="object-cover"
           style={{ objectPosition: tourPhotoPosition(tour.tour_image), filter: 'saturate(1.12) contrast(1.04)' }}
         />
+        {/* Подпись автора чужого кадра-заглушки — обязательна (09.10), но на
+            сплошной плашке, без стекла. */}
         {placeholderCredit && (
-          <span className="absolute bottom-2 left-2 z-[2] px-2 py-0.5 rounded-full text-[10px] leading-tight text-white backdrop-blur-md bg-black/40 border border-white/15 pointer-events-none">
+          <span className="absolute bottom-2 left-2 z-[2] px-2 py-0.5 rounded-full text-xs leading-tight text-[var(--text-secondary)] bg-[var(--bg-card)] border border-[var(--border)] pointer-events-none">
             Фото: {shortCredit(placeholderCredit)}
           </span>
         )}
-        {/* Лёгкое затемнение сверху — под рейлом и сердцем, краски фото целы */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-transparent" />
 
-        {/* Рейл фич — стекло поверх фото */}
-        {features.length > 0 && (
-          <div
-            className="absolute top-3 left-3 z-[2] flex flex-col gap-0.5 p-1.5 rounded-2xl backdrop-blur-md bg-black/40 border border-white/15 pointer-events-none"
-            role="list"
-            aria-label="Что в туре"
-          >
-            {features.map((f) => (
-              <span key={f.label} role="listitem" title={f.label} aria-label={f.label} className="w-8 h-8 grid place-items-center text-white">
-                <f.Icon className="w-[18px] h-[18px]" aria-hidden />
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Избранное — стекло, цель 44px */}
+        {/* Избранное — сплошной белый круг, цель 44px */}
         <button
           type="button"
           onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggleLike(tour.id); }}
           aria-label={isLiked ? 'Убрать из избранного' : 'В избранное'}
           aria-pressed={isLiked}
-          className="absolute top-2 right-2 z-[3] w-11 h-11 rounded-full grid place-items-center backdrop-blur-md bg-black/40 border border-white/15 transition-colors duration-200 hover:bg-black/55"
+          className="absolute top-2 right-2 z-[3] w-11 h-11 rounded-full grid place-items-center bg-[var(--bg-card)] border border-[var(--border)] transition-colors duration-200 hover:bg-[var(--bg-hover)]"
         >
-          <Heart className={`w-5 h-5 ${isLiked ? 'fill-[var(--danger)] text-[var(--danger)]' : 'text-white'}`} />
+          <Heart className={`w-5 h-5 ${isLiked ? 'fill-[var(--accent)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`} />
         </button>
-        {/* Срок тура — НА ФОТО крупно (владелец 02.11). Нет длительности в
-            данных — плашки нет, ничего не придумываем. */}
-        {duration && (
-          <span data-testid="tour-duration-badge" className="absolute bottom-2 right-2 z-[2] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[15px] font-semibold leading-tight text-white bg-black/60 border border-white/15 backdrop-blur-md pointer-events-none">
-            <Clock className="w-4 h-4" aria-hidden />{duration}
-          </span>
-        )}
       </div>
 
       {/* Текст — сплошным блоком под фото; кнопка непрозрачная */}
@@ -490,92 +426,60 @@ function TourCard({
         className="relative z-[2] flex flex-col flex-1 p-3.5 sm:p-4 text-[var(--text-primary)] pointer-events-none"
         style={{ fontFamily: 'var(--font-outfit)' }}
       >
-        <div className="flex flex-wrap items-center gap-1.5 mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-          <span className="px-2 py-0.5 rounded-full border" style={chipStyle}>{activity}</span>
-          {diffBadge && <span className="px-2 py-0.5 rounded-full border" style={chipStyle}>{diffBadge.label}</span>}
-          <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: AVAILABILITY_DOT[anyDate ? 'on_request' : availability] }} />
-            <span className={availability === 'dates' ? '' : 'font-medium'}>{availabilityText}</span>
-          </span>
-          {showSeason && (
-            <span className="inline-flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--success)' }} />
-              Сезон
-            </span>
-          )}
-        </div>
+        <p className="mb-1 text-xs font-semibold leading-tight text-[var(--text-secondary)]">{activity}</p>
 
         <h3
-          className="text-lg sm:text-xl font-semibold leading-tight line-clamp-2 mb-1"
+          className="text-lg sm:text-xl font-semibold leading-tight line-clamp-2"
           style={{ fontFamily: 'var(--font-playfair)', textWrap: 'balance' }}
         >
           {tour.title}
         </h3>
 
-        {(tour.short_description || tour.description) && (
-          <p className="text-[15px] leading-snug text-[var(--text-secondary)] line-clamp-1 mb-1.5">
-            {tour.short_description ?? tour.description}
+        {/* Срок · оператор. Нет срока в данных — его нет и здесь. Имя — ссылка
+            на страницу оператора (владелец 13.10); блок pointer-events-none,
+            поэтому ссылке — auto. py-1 -my-1: цель 24 px по высоте
+            (Lighthouse, прогон 14). */}
+        <p data-testid="tour-card-meta" className="mt-1.5 text-sm text-[var(--text-secondary)]">
+          {duration && <span data-testid="tour-duration">{duration}{' · '}</span>}
+          <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto py-1 -my-1" />
+        </p>
+
+        {/* Ближайшая дата — одна серая строка сразу под «длительность ·
+            оператор» (владелец 11.12 «да»). Только настоящая будущая дата из
+            данных; нет её — строки нет. Без бейджей и чипов, цвет — тот же
+            приглушённый токен, что у строки выше. */}
+        {nearestDate && (
+          <p data-testid="tour-nearest-date" className="mt-0.5 text-sm text-[var(--text-secondary)]">
+            Ближайшая дата: {nearestDate}
           </p>
         )}
 
-        {included.length > 0 && (
-          <ul className="flex flex-nowrap sm:flex-wrap overflow-hidden gap-1 mb-2 text-xs text-[var(--text-secondary)]" aria-label="Входит в цену">
-            {included.map(item => (
-              <li key={item} className="shrink-0 max-w-[14rem] truncate px-2 py-0.5 rounded-full border" style={chipStyle} title={item}>
-                {item}
-              </li>
-            ))}
-            {includedMore > 0 && (
-              <li className="shrink-0 px-2 py-0.5 rounded-full border" style={chipStyle} title={includedAll.slice(1).join(', ')}>+{includedMore}</li>
-            )}
-          </ul>
+        {availability !== 'dates' && (
+          <p data-testid="tour-availability" className="mt-1 text-[13px] leading-snug text-[var(--text-secondary)]">{availabilityText}</p>
         )}
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--text-secondary)] mb-3">
-          <span className="inline-flex items-center gap-1">
-            {/* Имя — ссылка на страницу оператора (владелец 13.10). Текстовый
-                блок под фото pointer-events-none, поэтому ссылке — auto.
-                py-1 -my-1: цель 24 px по высоте при строке 16 px, а строка
-                карточки не растёт. Без этого Lighthouse (прогон 14) отмечал
-                target-size у каждой из 37 карточек: ссылка лежит на ссылке
-                всей карточки. */}
-            <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto py-1 -my-1" />
-            {tour.operator_verified === true && (
-              <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--success)]">
-                <BadgeCheck className="w-3.5 h-3.5" aria-hidden /> проверен
-              </span>
+        {/* Цена, ниже — единственная кнопка. mt-auto — низ карточек в ряду
+            выровнен. */}
+        <div className="mt-auto pt-2 flex flex-col items-stretch gap-3 pointer-events-auto">
+          <span className="whitespace-nowrap leading-tight">
+            {basePrice != null && priceOld && priceOld > basePrice && (
+              <span className="mr-1.5 text-xs text-[var(--text-secondary)] line-through tabular-nums">{rub(priceOld)}</span>
+            )}
+            {basePrice != null ? (
+              <>
+                <span data-testid="tour-price" className="text-[22px] font-bold tabular-nums">{rub(basePrice)}</span>{' '}
+                <span className="text-sm text-[var(--text-secondary)]">{priceUnitLabel(tour.price_unit, true)}</span>
+              </>
+            ) : (
+              <span data-testid="tour-price" className="text-lg font-semibold text-[var(--text-secondary)]">Цена по запросу</span>
             )}
           </span>
-          {(tour.location_name ?? location) && (
-            <span className="hidden sm:inline-flex items-center gap-1 min-w-0"><MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden /><span className="truncate">{tour.location_name ?? location}</span></span>
-          )}
-        </div>
-
-        {/* Цена строкой выше, кнопка — слева и по своей ширине. Плавающей
-            кнопки на каталоге больше нет (владелец 19.10) — правый нижний угол
-            свободен сам по себе. mt-auto — низ карточек в ряду выровнен. */}
-        <div className="mt-auto flex flex-col items-stretch gap-2 pointer-events-auto">
-          <div className="flex items-baseline justify-between gap-2 min-w-0">
-            <span className="whitespace-nowrap leading-tight">
-              {basePrice != null && priceOld && priceOld > basePrice && (
-                <span className="mr-1.5 text-xs text-[var(--text-secondary)] line-through tabular-nums">{rub(priceOld)}</span>
-              )}
-              {basePrice != null ? (
-                <>
-                  <span data-testid="tour-price" className="text-[24px] font-semibold tabular-nums">{rub(basePrice)}</span>{' '}
-                  <span className="text-xs text-[var(--text-secondary)]">{priceUnitLabel(tour.price_unit, true)}</span>
-                </>
-              ) : (
-                <span data-testid="tour-price" className="text-lg font-semibold text-[var(--text-secondary)]">Цена по запросу</span>
-              )}
-            </span>
-          </div>
           <Link
-            href={`${href}#booking`}
+            href={href}
             onClick={(e) => e.stopPropagation()}
             className="ds-btn ds-btn-primary w-full justify-center px-4 whitespace-nowrap"
           >
-            {availability === 'dates' ? 'Отправить заявку' : 'Оставить заявку'}
+            Смотреть тур
           </Link>
         </div>
       </div>
@@ -705,8 +609,6 @@ export default function MarketplaceClient({
     if (activityFilter && !list.some(c => c.value === activityFilter)) list.push({ value: activityFilter, count: 0 });
     return list;
   }, [summary, activityFilter]);
-  /** Виды, которым в ряду хватит значка без слова (iconSpeaksInRow, владелец 16.10). */
-  const iconOnly = useMemo(() => iconSpeaksInRow(chips.map(c => c.value)), [chips]);
 
   const getPriceParams = useCallback(() => {
     const range = PRICE_RANGES.find(r => r.value === priceRange);
@@ -1004,14 +906,14 @@ export default function MarketplaceClient({
               прогон 14: heading-order). Видимого заголовка здесь нет намеренно —
               герой над списком уже называет страницу. */}
           <h2 className="sr-only">Список туров</h2>
-          {/* Направления — одна строка чипов со счётчиком. Вид — значком из
-              единого словаря и числом (владелец 16.10: «заменим надписи на
-              иконки»): ряд словами не помещался в экран и обрезался посреди
-              слова. Слово видно у выбранного вида — чтобы было ясно, что
-              выбрано, — и там, где значок сам не скажет (iconSpeaksInRow).
-              Полное название — в доступном имени и подсказке. */}
+          {/* Направления — одна строка чипов: значок из единого словаря,
+              короткое слово вида и число («Джип-сафари 19»). Раньше чип был
+              значком с числом (владелец 16.10), и по «19», «10» было не
+              понять, что за направление (разбор 390×844, 11.12). Ряд
+              прокручивается вбок внутри себя и страницу шире экрана не
+              делает. Полное название — в доступном имени и подсказке. */}
           {chips.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Направления">
+            <div className="relative flex gap-2 overflow-x-auto max-w-full pb-1 mb-3 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0" role="group" aria-label="Направления">
               <button
                 type="button"
                 aria-pressed={activityFilter === ''}
@@ -1029,7 +931,6 @@ export default function MarketplaceClient({
                 const lastChip = chipIndex === chips.length - 1;
                 const label = activityLabel(c.value, true);
                 const Icon = activityIcon(c.value);
-                const speaks = iconOnly.has(c.value);
                 return (
                   <button
                     key={c.value}
@@ -1040,11 +941,11 @@ export default function MarketplaceClient({
                     onClick={() => setActivityFilter(on ? '' : c.value)}
                     className={`flex-shrink-0 gap-1.5 ${CHIP_BASE} ${on ? CHIP_ON : CHIP_OFF}`}
                   >
-                    {speaks && <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden />}
-                    {/* У чипа-значка название скрыто для глаз, но есть в тексте:
-                        агент и читалка без CSS видят «Рыбалка: 19», а не «19». */}
-                    {speaks && !on && <span className="sr-only">{label}: </span>}
-                    <span className="tabular-nums">{speaks && !on ? c.count : `${label} · ${c.count}`}</span>
+                    <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden />
+                    {/* Слово видно всегда: агент и читалка без CSS видят
+                        «Рыбалка 19», а не «19». Число отделено от слова
+                        неразрывным пробелом и не переносится. */}
+                    <span className="whitespace-nowrap">{label} <span className="tabular-nums">{c.count}</span></span>
                     {/* После последнего чипа запятой нет: читалка не должна
                         заканчивать ряд висящей запятой (Эскиз 07.12). */}
                     {!lastChip && <span className="sr-only">, </span>}
@@ -1073,7 +974,7 @@ export default function MarketplaceClient({
                 type="search"
                 name="search"
                 {...toolParam('Слова из названия тура: вулкан, рыбалка, медведи, вертолёт')}
-                placeholder="Поиск по названию"
+                placeholder="Поиск тура"
                 aria-label="Поиск тура по названию"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
@@ -1120,7 +1021,7 @@ export default function MarketplaceClient({
           {/* 02.11: свёрнуто в одну строку «Как устроен порядок ⓘ» — два
               абзаца над лентой отодвигали первую карточку на ~520px. Текст
               правила тот же, раскрывается одним тапом; сам порядок не менялся. */}
-          <details className="group mb-3 text-xs leading-relaxed text-[var(--text-secondary)]" data-testid="catalog-order-note">
+          <details className="group mb-1 sm:mb-3 text-xs leading-relaxed text-[var(--text-secondary)]" data-testid="catalog-order-note">
             <summary className="inline-flex items-center gap-1 cursor-pointer select-none py-1.5 font-medium list-none [&::-webkit-details-marker]:hidden">
               Как устроен порядок <span aria-hidden>ⓘ</span>
             </summary>
@@ -1156,10 +1057,13 @@ export default function MarketplaceClient({
             </div>
           )}
 
-          {/* Сколько показано из скольких — всегда, и на телефоне: список
-              может быть длиннее страницы, и это должно быть видно. */}
+          {/* Строки «Показано 4 из 76 туров» больше нет (разбор 390×844,
+              11.12): рядом с «76 туров» в шапке она читалась так, будто
+              остальные туры скрыты, хотя дальше есть «Показать ещё» и список
+              «Ещё N туров в этой выдаче». Для читалки остаётся счёт без
+              видимой строки. */}
           {!loading && !error && outOf > 0 && (
-            <p className="text-sm text-[var(--text-secondary)] mb-5 tabular-nums" aria-live="polite">
+            <p className="sr-only" aria-live="polite">
               Показано {cards.length} из {outOf} {plural(outOf, 'тура', 'туров', 'туров')}
               {listed.length > 0 && `, ещё ${listed.length} — списком ниже`}
             </p>

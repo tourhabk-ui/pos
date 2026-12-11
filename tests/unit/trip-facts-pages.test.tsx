@@ -31,6 +31,14 @@ describe('цены из базы', () => {
     expect(k[k.length - 1]!.label).toBe('Другие туры');
     expect(sp(k.find((x) => x.prices?.includes('за группу'))!.prices)).toBe('300 000 ₽ за группу (1 тур)');
   });
+  it('туры «за чел./день» в вилке вида — отдельной единицей, не теряются', () => {
+    const k = costByKind([
+      t({ activity_type: 'fishing', base_price: '18000', price_unit: 'per_day_per_person' }),
+      t({ activity_type: 'fishing', base_price: '28000', price_unit: 'per_day_per_person' }),
+      t({ activity_type: 'fishing', base_price: '140000', price_unit: 'per_person' }),
+    ]);
+    expect(sp(k[0]!.prices)).toBe('140 000 ₽ за человека (1 тур); от 18 000 ₽ до 28 000 ₽ за человека в день (2 тура)');
+  });
   it('жильё и машина: вилки и сколько объектов или направлений', () => {
     expect(sp(stayCostWords([{ price_per_night_from: '3000' }, { price_per_night_from: '18000' }, { price_per_night_from: null }]))).toBe('от 3 000 ₽ до 18 000 ₽ за ночь (2 объекта с ценой «от»)');
     expect(sp(charterCostWords(carriers))).toBe('от 3 500 ₽ до 60 000 ₽ за машину целиком (2 направления у 1 перевозчика)');

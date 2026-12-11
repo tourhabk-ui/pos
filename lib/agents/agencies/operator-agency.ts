@@ -30,7 +30,8 @@ import {
 import { longDay, windowLabel } from '@/lib/tours/request-window';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { peopleWord, seatsWord } from '@/lib/operators/chat-dates/texts';
-import { VEDAR_SEATS_OPERATOR_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, VEDAR_SEATS_OPERATOR_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
+import { parseTourSeats, tourSeatsColumnsSql, tourSeatsJoinsSql, tourSeatsLine, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
 
 export interface KbFreshnessStats {
   rdc_total:        number;
@@ -81,14 +82,15 @@ export interface AgencyResult {
   data?: Record<string, unknown>;
 }
 
-interface TourSummaryRow {
+interface TourSummaryRow extends TourSeatsRow {
   id: number;
   title: string;
   base_price: number;
-  bookings_count: string;
-  next_date: string | null;
-  available_slots: string | null;
+  tours_total?: number | string | null;
 }
+
+/** Сколько туров показывает сводка; остальные названы числом, а не отрезаны молча. */
+const TOURS_SUMMARY_LIMIT = 10;
 
 interface BookingTodayRow {
   id: string;
@@ -155,35 +157,43 @@ export class OperatorAgency {
     if ('denied' in cab) return { response: cab.denied };
     const { partnerId } = cab;
 
-    const { rows } = await pool.query<TourSummaryRow>(`
-      SELECT
-        t.id,
-        t.title,
-        t.base_price,
-        COUNT(b.id) FILTER (WHERE b.booking_status NOT IN ('cancelled') AND b.deleted_at IS NULL)::text AS bookings_count,
-        MIN(a.date)::text  AS next_date,
-        SUM(a.available_slots) FILTER (WHERE a.is_cancelled = FALSE AND a.date >= NOW()::date)::text AS available_slots
-      FROM operator_tours t
-      LEFT JOIN operator_bookings b  ON b.operator_tour_id = t.id
-      LEFT JOIN tour_availability  a ON a.operator_tour_id = t.id AND a.date >= NOW()::date
-      WHERE t.operator_id = $1 AND t.deleted_at IS NULL
-      GROUP BY t.id
-      ORDER BY t.title
-      LIMIT 10
-    `, [partnerId]);
+    // Места — общим читателем (lib/operators/tour-seats-summary): брони и даты
+    // в своих подзапросах, свободные места по общему правилу, пометка Ведара,
+    // тур «в любой день сезона» — окном сезона, а не «открытых дат нет».
+    let rows: TourSummaryRow[];
+    try {
+      ({ rows } = await pool.query<TourSummaryRow>(`
+        SELECT t.id, t.title, t.base_price, COUNT(*) OVER ()::int AS tours_total, ${tourSeatsColumnsSql('t')}
+          FROM operator_tours t ${tourSeatsJoinsSql('t')}
+         WHERE t.operator_id = $1 AND t.deleted_at IS NULL
+         ORDER BY t.title
+         LIMIT ${TOURS_SUMMARY_LIMIT}
+      `, [partnerId]));
+    } catch (err) {
+      console.error('[operator-agency] сводка туров не прочиталась, SQLSTATE', (err as { code?: string }).code ?? 'нет SQLSTATE');
+      return { response: 'Туры сейчас не прочитались. Попробуйте ещё раз через минуту или откройте раздел «Туры».' };
+    }
 
     if (rows.length === 0) {
       return { response: 'Туры не найдены. Создайте первый тур в разделе "Туры".' };
     }
 
     const lines = ['<b>Ваши туры:</b>', ''];
-    for (const r of rows) {
-      const slots = r.available_slots ? `${r.available_slots} мест` : 'нет слотов';
-      const next  = r.next_date ? ` | след. ${r.next_date}` : '';
-      lines.push(`${r.title} — от ${Number(r.base_price).toLocaleString('ru-RU')} руб | ${slots}${next}`);
+    let vedarShown = false;
+    const tours = rows.map((r) => {
+      const seats = parseTourSeats(r);
+      const line = tourSeatsLine(seats);
+      vedarShown ||= line.vedarShown;
+      lines.push(`${r.title} — от ${Number(r.base_price).toLocaleString('ru-RU')} руб | ${line.text}`);
+      return { id: r.id, title: r.title, base_price: r.base_price, ...seats };
+    });
+    const total = Number(rows[0]?.tours_total);
+    if (Number.isFinite(total) && total > rows.length) {
+      lines.push('', `Показаны ${rows.length} из ${total} туров по алфавиту — остальные в разделе «Туры».`);
     }
+    if (vedarShown) lines.push('', VEDAR_SEATS_OPERATOR_CHAT_NOTE);
 
-    return { response: lines.join('\n'), data: { tours: rows } };
+    return { response: lines.join('\n'), data: { tours } };
   }
 
   async getBookingsToday(context: AgentContext): Promise<AgencyResult> {

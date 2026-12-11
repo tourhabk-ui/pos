@@ -89,10 +89,15 @@ const press = (payload: string, userId: number) => bot({
   message: { recipient: { chat_id: userId, chat_type: 'dialog' }, body: { mid: 'm', seq: 1, text: null } },
 });
 
-/** Опрос статуса — то, что делает браузер, начавший вход. */
-async function status(nonce: string): Promise<{ status: string; data?: { token?: string } }> {
+/**
+ * Опрос статуса — то, что делает браузер, начавший вход. С 07.12 новый аккаунт
+ * заводится только с согласием на ПД (`pd_consent=1`, галочка на /auth/login);
+ * по умолчанию опрос его присылает — тесты ниже про подтверждение в боте, а не
+ * про согласие. Без него — `status(nonce, false)`.
+ */
+async function status(nonce: string, consent = true): Promise<{ status: string; data?: { token?: string } }> {
   const { GET } = await import('@/app/api/auth/max/status/route');
-  const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${encodeURIComponent(nonce)}`));
+  const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${encodeURIComponent(nonce)}${consent ? '&pd_consent=1' : ''}`));
   return (await res.json()) as { status: string; data?: { token?: string } };
 }
 
@@ -251,6 +256,49 @@ withPg('вход через MAX подтверждается вопросом в
       'SELECT COUNT(*)::text AS n FROM users WHERE max_user_id = $1', [VICTIM],
     );
     expect(rows[0].n).toBe('1');
+  });
+
+  // 07.12 (auth-doors): новый аккаунт — только с согласием на ПД.
+  describe('согласие на обработку ПД при первом входе (07.12)', () => {
+    const FRESH = 712_001;
+    const KNOWN = 712_002;
+
+    async function confirmed(userId: number): Promise<string> {
+      const nonce = await newSession();
+      await start(nonce, userId);
+      await press(lastButtons().find((b) => b.text === 'Да, это я')!.payload, userId);
+      return nonce;
+    }
+    const usersWith = async (id: number) => (await pool.query<{ pd_consent_given: boolean | null; pd_consent_at: Date | null }>(
+      'SELECT pd_consent_given, pd_consent_at FROM users WHERE max_user_id = $1', [id],
+    )).rows;
+
+    it('нового id без галочки: аккаунта нет, сессия не погашена; после галочки тот же nonce создаёт аккаунт с записью согласия', async () => {
+      const nonce = await confirmed(FRESH);
+      const refused = await status(nonce, false);
+      expect(refused.status).toBe('consent_required');
+      expect(refused.data).toBeUndefined();
+      expect(await usersWith(FRESH)).toEqual([]);
+
+      const done = await status(nonce, true);
+      expect(done.status).toBe('authenticated');
+      const rows = await usersWith(FRESH);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].pd_consent_given).toBe(true);
+      expect(rows[0].pd_consent_at).toBeInstanceOf(Date);
+    });
+
+    it('существующий аккаунт входит без галочки, его согласие не перезаписывается', async () => {
+      await pool.query(
+        `INSERT INTO users (email, name, role, max_user_id, password_hash, is_active, pd_consent_given, pd_consent_at)
+         VALUES ('max_712002@max.local', 'Старый', 'tourist', $1, '', TRUE, TRUE, '2026-01-02T03:04:05Z')`, [KNOWN],
+      );
+      const nonce = await confirmed(KNOWN);
+      expect((await status(nonce, false)).status).toBe('authenticated');
+      const rows = await usersWith(KNOWN);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].pd_consent_at?.toISOString()).toBe('2026-01-02T03:04:05.000Z');
+    });
   });
 
   it('незаверенный источник: «Старт» сессию не закрепляет, кнопок входа нет', async () => {
@@ -1658,7 +1706,7 @@ withPg('вход через MAX подтверждается вопросом в
         await start(nonce, who);
         await press(lastButtons().find((b) => b.text === 'Да, это я')!.payload, who);
         const { GET } = await import('@/app/api/auth/max/status/route');
-        const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${encodeURIComponent(nonce)}`));
+        const res = await GET(new NextRequest(`https://vedarai.ru/api/auth/max/status?nonce=${encodeURIComponent(nonce)}&pd_consent=1`));
         return (await res.json()) as { status: string; data?: { id: string; role: string; token: string } };
       }
 

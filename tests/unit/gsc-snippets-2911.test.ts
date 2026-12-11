@@ -36,7 +36,7 @@ describe('каталог /routes: запрос «маршруты к вулка�
   });
 });
 
-describe('гонка «Берингия»: description — старт 2027 в Мильково', () => {
+describe('гонка «Берингия»: description — старт 2027 в Мильково (подтверждён организаторами)', () => {
   const l = landingBySlug('gonka-beringiya');
   it('title и description в лимите, H1 и даты в тексте прежние', () => {
     expect(l.title).toBe('Гонка «Берингия»: даты и где смотреть');
@@ -47,7 +47,8 @@ describe('гонка «Берингия»: description — старт 2027 в М
     expect(l.description.length).toBeLessThanOrEqual(160);
     expect(l.h1).toBe('Гонка «Берингия»');
     expect(l.before).toMatch(/старт основной гонки в календаре портала стоял на 28 февраля/);
-    expect(l.before).toMatch(/Даты 2027 года на 21 ноября 2026-го на портале не были опубликованы/);
+    // 12.12: дата 2027 подтверждена организаторами (Orgeo, Федерация ездового спорта), текст страницы с описанием не спорит.
+    expect(l.before).toMatch(/Старт «Берингии-2027» организаторы назначили на 27 февраля 2027 года в селе Мильково/);
     expect(l.description).not.toMatch(/₽|руб/);
   });
 });

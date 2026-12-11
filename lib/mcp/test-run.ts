@@ -131,7 +131,7 @@ const NOTIFY_SCHEMA = {
   required: ['active'],
 } as const;
 
-/** outputSchema шести пишущих инструментов. */
+/** outputSchema заявок на тур — create_booking_request и create_trip_request; у остальных четырёх — WRITE_NO_TOUR_OUTPUT_SCHEMA ниже. */
 export const WRITE_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
@@ -177,4 +177,19 @@ export const WRITE_OUTPUT_SCHEMA = {
     },
   },
   required: ['test', 'accepted', 'requests'],
+} as const;
+
+/**
+ * outputSchema заявок не на тур — подбора, жилья, машины целиком и проката
+ * (#4238). Статус места тура (`place_status`) и группу сверх мест (`group`)
+ * кладёт только путь заявки на тур (`tourPlaceForRequest` и `groupOverSeats`
+ * в app/api/mcp/route.ts; поездка целиком зовёт его для своих туров), и
+ * writeStructured добавляет их, лишь когда они есть. Схема называет ровно
+ * то, что инструмент отдаёт, и не повторяет в tools/list чужие поля.
+ */
+const { test, accepted, requests, confirmation } = WRITE_OUTPUT_SCHEMA.properties;
+export const WRITE_NO_TOUR_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: { test, accepted, requests, confirmation },
+  required: WRITE_OUTPUT_SCHEMA.required,
 } as const;

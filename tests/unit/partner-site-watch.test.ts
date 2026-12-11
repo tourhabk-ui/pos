@@ -481,6 +481,94 @@ describe('скользящие даты (03.11, laguna-expedition.ru)', () => {
   });
 });
 
+// Отчёт 10.12 (слово владельца «1 делай»): «стало: 11 декабря 2026» у
+// архивного тура «Лагуны» и у её главной. Строки — куски настоящих страниц
+// laguna-expedition.ru 11.12, прочитанных fullPageText: под архивным туром —
+// блок «Актуальные туры» с карточками ДРУГИХ туров, на главной — такие же
+// карточки в «Популярных турах». Ближайшая дата в карточке сдвигается сама.
+describe('даты чужих туров (10.12, laguna-expedition.ru)', () => {
+  const TODAY = '2026-12-11';
+  const MARK = 'Тур находится в архиве';
+  const NOTE = 'Данный тур находится в архиве. Но Вы можете выбрать актуальный тур из списка ниже.';
+  const head = (age = '5+', archived = true) => [
+    'Туры и экскурсии', 'В гости к евражкам на Авачинский перевал', ...(archived ? [MARK] : []), '6 часов',
+    'В гости к евражкам на Авачинский перевал', '#Однодневные экскурсии по Камчатке', 'Место начала / Завершения:', 'Лагуна / Лагуна',
+    'Допустимый возраст:', age, ...(archived ? ['Обратите внимание!', NOTE] : []), 'Показать описание', 'Описание',
+    'Путешествие к группе «Домашних» вулканов', 'В стоимость включено', 'Пикник (салат, суп, сэндвич)',
+  ];
+  const card = (hours: string, title: string, price: string, date: string[]) =>
+    [`Длительность: ${hours}`, title, `Стоимость тура: ${price} руб.`, ...date, 'Подробнее о туре'];
+  const cards = (day: string, third = card('7 дней', 'Камчатка на максимум: осенний маршрут', '110 000', ['01 сентября 2027', 'Все даты'])) => [
+    ...card('3 часа', 'К Гамулам на Вилючинский перевал на вездеходе Sever Truck', '12 000', [`${day} декабря 2026 в 10:00`]),
+    ...card('5 дней', 'Камчатка: термальный маршрут', '85 000', [`${day} декабря 2026`, 'Все даты']),
+    ...third,
+  ];
+  const FOOTER = ['+7(800) 350 95 01', 'пн-пт', 'С 10:00 ДО 19:00', 'ООО "Экспедиция"'];
+  const tourPage = (lines: string[], list: string[]) => [...lines, 'Актуальные туры', ...list, ...FOOTER].join('\n');
+  const home = (day: string, price = '12 000', extra: string[] = []) => [
+    'Популярные туры на Камчатку', ...extra,
+    ...card('3 часа', 'К Гамулам на Вилючинский перевал на вездеходе Sever Truck', price, [`${day} декабря 2026 в 10:00`]),
+    ...card('5 дней', 'Камчатка: термальный маршрут', '85 000', [`${day} декабря 2026`, 'Все даты']),
+    ...FOOTER,
+  ].join('\n');
+
+  it('без правила 10.12 разница была ровно той, что ушла владельцу: «стало: 11 декабря 2026»', () => {
+    const noMark = (t: string) => t.split('\n').filter((l) => l !== MARK && l !== NOTE).join('\n');
+    expect(meaningfulDiff(noMark(tourPage(head(), cards('10'))), noMark(tourPage(head(), cards('11'))), TODAY))
+      .toEqual({ removed: [], added: ['11 декабря 2026'] });
+    expect(meaningfulDiff(home('10'), home('11'), TODAY)).toEqual({ removed: [], added: ['11 декабря 2026'] });
+  });
+
+  it('архивный тур: даты и сами карточки чужих туров сменились — тишина', () => {
+    const other = card('8 часов', 'Высадка на Марс: экспедиция в каньон Опасный', '22 000', ['11 декабря 2026 в 10:00']);
+    expect(meaningfulDiff(tourPage(head(), cards('10')), tourPage(head(), cards('11')), TODAY)).toBeNull();
+    expect(meaningfulDiff(tourPage(head(), cards('10')), tourPage(head(), cards('11', other)), TODAY)).toBeNull();
+  });
+
+  it('у архивного тура сменилось своё, выше списка, — изменение', () => {
+    expect(meaningfulDiff(tourPage(head('5+'), cards('10')), tourPage(head('7+'), cards('11')), TODAY))
+      .toEqual({ removed: ['5+'], added: ['7+'] });
+  });
+
+  it('тур ушёл в архив: разница целиком, пометка в ней первой и видна владельцу', () => {
+    const active = [...head('5+', false), 'Начало тура', '20 декабря 2026', 'в 09:00', 'от 9 000 руб.'];
+    const d = meaningfulDiff(tourPage(active, []), tourPage(head(), cards('11')), TODAY);
+    expect(d?.added.slice(0, 2)).toEqual([MARK, NOTE]);
+    expect(d?.removed).toContain('20 декабря 2026');
+    expect(d?.added).toContain('Стоимость тура: 12 000 руб.');
+    const [text] = ownerMessages([{
+      page: { url: 'https://laguna-expedition.ru/tours/40431', partnerName: 'Лагуна Экспедиция', tours: ['В гости к евражкам на Авачинский перевал'] },
+      event: 'changed', diff: d!,
+    }]);
+    expect(text).toContain(`стало: ${MARK}`);
+  });
+
+  it('тур вернулся из архива — изменение, пропавшая пометка первой', () => {
+    const active = [...head('5+', false), 'Начало тура', '20 декабря 2026', 'в 09:00', 'от 9 000 руб.'];
+    const d = meaningfulDiff(tourPage(head(), cards('10')), tourPage(active, []), TODAY);
+    expect(d?.removed[0]).toBe(MARK);
+    expect(d?.added).toContain('20 декабря 2026');
+  });
+
+  it('главная партнёра со страницами туров: строки календаря не сравниваются, цена, условия и часы работы — сравниваются', () => {
+    const opts = { datesOnTourPages: true };
+    expect(meaningfulDiff(home('10'), home('11'), TODAY, opts)).toBeNull();
+    expect(cutSnapshotDiff(home('10'), home('11'), TODAY, opts)).toBeNull();
+    // Декабрь у тура распродан, ближайшим стал январь: прыжок дальше двух недель — тоже календарь тура, не главной.
+    expect(meaningfulDiff(home('10'), home('10').replace('10 декабря 2026 в 10:00', '05 января 2027 в 10:00'), TODAY, opts)).toBeNull();
+    expect(meaningfulDiff(home('10'), home('11', '13 000'), TODAY, opts))
+      .toEqual({ removed: ['Стоимость тура: 12 000 руб.'], added: ['Стоимость тура: 13 000 руб.'] });
+    expect(meaningfulDiff(home('10'), home('11', '12 000', ['Акция до 31 декабря 2026']), TODAY, opts))
+      .toEqual({ removed: [], added: ['Акция до 31 декабря 2026'] });
+    expect(meaningfulDiff(home('10'), home('11').replace('С 10:00 ДО 19:00', 'С 09:00 ДО 18:00'), TODAY, opts))
+      .toEqual({ removed: ['С 10:00 ДО 19:00'], added: ['С 09:00 ДО 18:00'] });
+    // Строка календаря — даты, день недели и время, и ничего больше.
+    expect(meaningfulDiff('Туры\n10 декабря 2026, Чт\nв 09:00 - 18:00', 'Туры\n12 декабря 2026, Сб\nв 10:00', TODAY, opts)).toBeNull();
+    expect(meaningfulDiff('Туры\nСбор до 20 декабря 2026', 'Туры\nСбор до 18 декабря 2026', TODAY, opts))
+      .toEqual({ removed: ['Сбор до 20 декабря 2026'], added: ['Сбор до 18 декабря 2026'] });
+  });
+});
+
 // Отчёт 08.11 о «Лагуне»: 29 «изменений», почти все — выезд, день которого
 // наступил («было: 08 ноября 2026,» и «было: 08 ноября 2026»), и счётчик мест.
 // Текст — как fullPageText страницы тура laguna-expedition.ru: начало и конец
