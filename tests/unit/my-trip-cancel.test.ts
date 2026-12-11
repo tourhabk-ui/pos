@@ -51,7 +51,7 @@ import { CALLBACK_MAX_BYTES, isWritePayload, signPayload, unwrapPress } from '@/
 import { pressActionOf } from '@/lib/max/verified-press';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LEAD_CLIENT_CANCELLED, LEAD_STATUSES, MANUAL_LEAD_STATUSES, UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
+import { LEAD_CLIENT_CANCELLED, LEAD_FOLLOWUP_CLOSED_STATUSES, LEAD_STATUSES, MANUAL_LEAD_STATUSES, UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { LEAD_STATUSES as SETTABLE_LEAD_STATUSES } from '@/lib/leads/owner-lead-status';
 import { LEAD_WAITING_STATUSES, OWNER_LEAD_STATUSES, leadAlreadyText, ownerLeadActionsFor } from '@/lib/leads/owner-lead-words';
 import { CLIENT_CANCELLED_HUMAN, leadState } from '@/lib/mcp/request-status';
@@ -690,9 +690,9 @@ describe('отменённая клиентом заявка у продавца
     expect(CLIENT_CANCELLED_HUMAN).toBe('Заявка отменена клиентом.');
   });
 
-  it('напоминание менеджеру «позвоните сегодня» отменённую клиентом заявку не берёт', () => {
-    // SQL — артефакт: судим гейт выборки, а не форму строки.
-    const sql = readFileSync(join(process.cwd(), 'app/api/cron/followups/route.ts'), 'utf-8');
-    expect(sql).toMatch(/l\.status NOT IN \([^)]*'cancelled'[^)]*\)/);
+  it('напоминание менеджеру «позвоните сегодня» отменённую клиентом заявку не шлёт', () => {
+    // С П1 (11.12) отмена — в LEAD_FOLLOWUP_CLOSED_STATUSES: цикл роута помечает такое напоминание
+    // skipped и не шлёт его. Поведение роута на этих статусах — tests/unit/followups-closed-leads.test.ts.
+    expect(LEAD_FOLLOWUP_CLOSED_STATUSES).toContain(LEAD_CLIENT_CANCELLED);
   });
 });

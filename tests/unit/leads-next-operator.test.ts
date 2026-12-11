@@ -23,16 +23,25 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
+// Рассылка очереди выключена до подсчёта накопленных заявок (lib/leads/followup-switch);
+// здесь судится работа включённой очереди. Выключенную держит tests/unit/leads-followup-switch.test.ts.
+vi.mock('@/lib/leads/followup-switch', () => ({ LEADS_FOLLOWUP_SENDS: true }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
+/** Сообщение компании о заявке — без имени и телефона (11.12). */
+const noticeMock = vi.fn();
+vi.mock('@/lib/partners/notice', () => ({ sendPartnerNotice: (...a: unknown[]) => noticeMock(...a) }));
 vi.mock('@/lib/crm/events', () => ({ recordSourceEventQuietly: vi.fn(), statusChangeTitle: () => 'смена статуса' }));
 vi.mock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
+// Аренда окна и отметка прогона (П1, 11.12) — не предмет этого теста: окно «наше», отметка в никуда.
+vi.mock('@/lib/agents/cron-lease', () => ({ claimCronWindow: async () => 'claimed', shouldRun: () => true, leaseSkipBody: () => ({ skipped: 'lease_held' }) }));
+vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: vi.fn() }));
 
 import { GET } from '@/app/api/cron/leads-followup/route';
 import { pickNextOperator } from '@/lib/leads/next-operator';
 import { companyLot, offerOrderDay } from '@/lib/tours/offer-order';
-import { FOLLOWUP_LEADS_SQL } from '@/lib/leads/followup-scope';
+import { FOLLOWUP_LEADS_SQL, TAKE_LEAD_INTO_WORK_SQL } from '@/lib/leads/followup-scope';
 
 const IDS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333',
   '44444444-4444-4444-8444-444444444444', '55555555-5555-4555-8555-555555555555'];
@@ -100,10 +109,13 @@ let partnerQueries: string[] = [];
 function db(leads: unknown[], byInterests: unknown[], anyOperator: unknown[]) {
   partnerQueries = [];
   queryMock.mockReset();
-  queryMock.mockImplementation(async (sql: string) => {
+  queryMock.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: leads };
-    // Крон перед передачей сверяет, что заявку не отменил клиент (1427): заявка жива.
-    if (/SELECT TRUE AS ok FROM leads/.test(sql)) return { rows: [{ ok: true }] };
+    // Крон перед передачей берёт заявку в работу; отменённую клиентом взять не выходит (1427). Здесь заявка жива.
+    // Строка взятия несёт `source_data` заявки — дальше прогон читает его.
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) {
+      return { rows: [{ source_data: (leads as Array<{ id?: unknown; source_data?: unknown }>).find((l) => l.id === params?.[0])?.source_data ?? null }] };
+    }
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '3', with_telegram: '0', with_max: '3' }] };
     if (/FROM partners p/.test(sql)) {
       partnerQueries.push(sql);
@@ -114,10 +126,10 @@ function db(leads: unknown[], byInterests: unknown[], anyOperator: unknown[]) {
 }
 
 const call = () => GET(new NextRequest('https://vedarai.ru/api/cron/leads-followup', { headers: { authorization: 'Bearer test-secret' } }));
-const sentTo = () => alertMock.mock.calls.map((c) => (c[0] as { to: { maxChatId: string } }).to.maxChatId);
+const sentTo = () => noticeMock.mock.calls.map((c) => (c[0] as { maxChatId: string }).maxChatId);
 /** Slug, который крон дописал в notified_operators лида. */
 const notified = () => queryMock.mock.calls
-  .filter(([sql]) => /UPDATE leads/.test(String(sql)))
+  .filter(([sql]) => sql !== TAKE_LEAD_INTO_WORK_SQL && /UPDATE leads/.test(String(sql)))
   .map(([, params]) => (JSON.parse(String((params as unknown[])[0])) as { notified_operators: string[] }).notified_operators.at(-1));
 
 /** Полдень по Камчатке в названный день: дата по Камчатке равна названной. */
@@ -127,6 +139,8 @@ beforeEach(() => {
   process.env.CRON_SECRET = 'test-secret';
   alertMock.mockReset();
   alertMock.mockResolvedValue({ delivered: true, channel: 'max' });
+  noticeMock.mockReset();
+  noticeMock.mockResolvedValue('max');
   vi.useFakeTimers({ toFake: ['Date'] });
 });
 afterEach(() => {
@@ -165,7 +179,7 @@ describe('крон добивки: следующий оператор — по�
     vi.setSystemTime(noonKamchatka(dayWhereFirstRowLoses));
     const winner = byLot(dayWhereFirstRowLoses, [A, B, C]) as typeof A;
     for (const rows of [[A, B, C], [C, B, A], [B, C, A]]) {
-      alertMock.mockClear();
+      noticeMock.mockClear();
       db([LEAD], rows, []);
       await call();
       expect(sentTo(), rows.map((r) => r.slug).join(',')).toEqual([winner.max_chat_id]);
@@ -182,7 +196,7 @@ describe('крон добивки: следующий оператор — по�
     // Совпадение с запросом — первый ключ: единственный подходящий по
     // интересам получает лид, даже если по жребию дня среди всех он не первый.
     const loser = [A, B, C].find((o) => o.id !== winner.id)!;
-    alertMock.mockClear();
+    noticeMock.mockClear();
     db([LEAD], [loser], [A, B, C]);
     await call();
     expect(sentTo()).toEqual([loser.max_chat_id]);

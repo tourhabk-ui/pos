@@ -30,7 +30,7 @@ const WRITERS: Record<string, { writes: number; cancelled: string }> = {
   'lib/bookings/manual-booking.ts': { writes: 1, cancelled: 'условие на статус, нет строки — транзакция с бронью откатывается (lead_cancelled)' },
   'lib/services/operators/lead-processor.service.ts': { writes: 4, cancelled: 'старт и «предложение отправлено» — с условием; итог и откат трогают только свой ai_processing' },
   'lib/agents/agencies/lead-agency.ts': { writes: 1, cancelled: 'только пока заявка всё ещё new' },
-  'app/api/cron/leads-followup/route.ts': { writes: 2, cancelled: 'обе записи с условием на статус; отменённую не передаёт и не эскалирует' },
+  'app/api/cron/leads-followup/route.ts': { writes: 1, cancelled: 'запись с условием на статус; отменённую не передаёт. Эскалация менеджеру статус не пишет вовсе (П1, 11.12) — только метку в source_data' },
   'app/api/agent/leads/[id]/route.ts': { writes: 1, cancelled: 'условие на статус, ответ 409 «отменил клиент»' },
 };
 

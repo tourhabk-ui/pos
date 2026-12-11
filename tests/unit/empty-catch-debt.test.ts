@@ -65,7 +65,7 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'app/api/auth/register/route.ts': 1,
   'app/api/bots/reposter/bulk/route.ts': 1,
   'app/api/collections/[slug]/route.ts': 1,
-  'app/api/cron/digest/route.ts': 3,
+  'app/api/cron/digest/route.ts': 2,
   'app/api/cron/evo-findings/route.ts': 1,
   'app/api/cron/evo-report/route.ts': 4,
   'app/api/cron/evo/route.ts': 1,
