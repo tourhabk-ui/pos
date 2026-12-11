@@ -1,20 +1,23 @@
 // @vitest-environment node
 /**
  * Выключатель очереди заявок без адресата (lib/leads/followup-switch) —
- * вызовом обработчика с настоящим значением выключателя, без подмены.
+ * вызовом обработчика.
  *
  * Решение 11.12 по PR #4303: заявки, накопленные до выката, сначала
  * считаются на проде, потом рассылаются. Пока выключатель стоит, прогон по
  * расписанию никому не пишет, базу не трогает и оставляет отметку пропуска, по
  * которой панель видит очередь живой. Пробный прогон считает.
  *
- * Включили очередь видимым коммитом — этот файл краснеет и правится в том же
- * коммите: так включение не проходит молча.
+ * Включена 11.12 после подсчёта (ноль заявок за 14 дней, слово владельца
+ * «да»). Положение выключателя судит первый тест по настоящему модулю; работу
+ * выключенной очереди — остальные, с подменой: механизм остаётся на случай,
+ * когда очередь снова понадобится остановить.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
+vi.mock('@/lib/leads/followup-switch', () => ({ LEADS_FOLLOWUP_SENDS: false }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
@@ -26,7 +29,6 @@ const runMock = vi.fn();
 vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: (...a: unknown[]) => runMock(...a) }));
 
 import { GET } from '@/app/api/cron/leads-followup/route';
-import { LEADS_FOLLOWUP_SENDS } from '@/lib/leads/followup-switch';
 import { PAUSED_SKIP_REASON, RUN_ALIVE_SKIP_REASONS } from '@/lib/agents/run-skip-reasons';
 import { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_COUNT_SQL } from '@/lib/leads/followup-scope';
 
@@ -50,10 +52,14 @@ afterEach(() => {
   if (savedSecret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = savedSecret;
 });
 
-describe('очередь заявок выключена до подсчёта накопленных заявок', () => {
-  it('выключатель стоит в этом коммите', () => {
-    expect(LEADS_FOLLOWUP_SENDS).toBe(false);
+describe('выключатель очереди заявок', () => {
+  it('очередь включена (11.12, после подсчёта накопленных заявок)', async () => {
+    const real = await vi.importActual<typeof import('@/lib/leads/followup-switch')>('@/lib/leads/followup-switch');
+    expect(real.LEADS_FOLLOWUP_SENDS).toBe(true);
   });
+});
+
+describe('выключенная очередь', () => {
 
   it('прогон по расписанию никому не пишет, базу не читает и не меняет, окно не занимает', async () => {
     const res = await GET(req());

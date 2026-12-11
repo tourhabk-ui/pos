@@ -20,9 +20,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
-// Рассылка очереди выключена до подсчёта накопленных заявок (lib/leads/followup-switch);
-// здесь судится работа включённой очереди. Выключенную держит tests/unit/leads-followup-switch.test.ts.
-vi.mock('@/lib/leads/followup-switch', () => ({ LEADS_FOLLOWUP_SENDS: true }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 /** Менеджеру Ведара — с именем и телефоном. */
 const alertMock = vi.fn();

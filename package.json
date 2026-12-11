@@ -127,7 +127,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
-    "@apidevtools/swagger-parser": "^12.1.0",
+    "@apidevtools/swagger-parser": "^13.1.0",
     "@playwright/test": "^1.65.2",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
@@ -137,7 +137,7 @@
     "@vitest/ui": "^5.1.2",
     "acorn": "^8.19.0",
     "husky": "^9.1.7",
-    "jsdom": "^30.1.1",
+    "jsdom": "^31.0.1",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
     "vitest": "^5.0.2"
