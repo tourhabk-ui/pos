@@ -493,6 +493,7 @@ describe('репостер', () => {
     ['пустой объект', {}],
     ['объект ошибки', { error_code: 'upload.failed' }],
     ['пустой список размеров', { photos: {} }],
+    ['размеров нет', { photos: null }],
   ])('сервер загрузки MAX ответил без картинки (%s) — пустое вложение не шлётся, уходит одна подпись', async (_name, answer) => {
     useRealPhoto = true;
     uploadAnswer = answer;
@@ -511,15 +512,26 @@ describe('репостер', () => {
     expect(b.logged).toContain('пост 1: картинка не загрузилась в MAX: сервер загрузки не вернул картинку. В MAX ушла одна подпись.');
   });
 
-  it('сервер загрузки MAX вернул размеры картинки вместо токена — пост уходит с картинкой', async () => {
+  // Картинка в ответе загрузки бывает не только токеном. Что лежит внутри
+  // размера, код не судит: строгая проверка отсекла бы настоящие картинки.
+  it.each([
+    ['размеры с токеном', { photos: { abc: { token: 'max-photo-token' } } }],
+    ['размеры строкой', { photos: { abc: 'max-photo-token' } }],
+    ['адрес', { url: 'https://i.oneme.ru/i?r=abc' }],
+  ])('сервер загрузки MAX вернул картинку не токеном (%s) — пост уходит с картинкой', async (_name, answer) => {
     useRealPhoto = true;
-    uploadAnswer = { photos: { abc: { token: 'max-photo-token' } } };
+    uploadAnswer = answer;
     const r = await run(postPhotoToWebhook);
     expect(r.body).toMatchObject({ ok: true });
     expect(sentToMax).toHaveLength(1);
-    expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { photos: { abc: { token: 'max-photo-token' } } } }] });
+    expect(sentToMax[0].extra).toEqual({ attachments: [{ type: 'image', payload: answer }], format: 'html' });
     expect(textSent()).toEqual([]);
     expect(r.logged).toBe('');
+
+    const b = await run(postPhotoToBulk);
+    expect(b.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0, photosNotSent: 0 } });
+    expect(sentToMax).toHaveLength(2);
+    expect(textSent()).toEqual([]);
   });
 
   it('перенос старых постов: файл не скачался, подписи нет — ошибка, а не пропуск', async () => {
