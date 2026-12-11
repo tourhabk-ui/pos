@@ -699,6 +699,16 @@ describe('ответ туроператора кнопкой', () => {
     expect(v.human).not.toMatch(/не ответили/);
   });
 
+  it('П1 (11.12): эскалация статус не меняет — заявка `new`/`ai_qualified` с меткой тоже «у менеджера Ведара», а не «ждёт оператора»', () => {
+    for (const status of ['new', 'ai_qualified']) {
+      const v = buildRequestView({ ...TOUR_LEAD, tool_name: 'create_lead', lead_status: status, lead_escalated: true }, NOW);
+      expect(v.state, status).toBe('in_progress');
+      expect(v.human, status).toMatch(/менеджеру Ведара/);
+    }
+    // Без метки — прежние слова: заявка ждёт оператора.
+    expect(buildRequestView({ ...TOUR_LEAD, tool_name: 'create_lead', lead_status: 'ai_qualified', lead_escalated: false }, NOW).state).toBe('awaiting_operator');
+  });
+
   it('ответ кнопкой не теряется, когда адресат ещё и написал в переписке', () => {
     const v = buildRequestView({ ...TOUR_LEAD, lead_status: 'lost', lead_answer: 'decline', lead_decline_reason: 'weather',
       opens_chat: true, lead_addressed: true, chat_partner_replies: 2 }, NOW);

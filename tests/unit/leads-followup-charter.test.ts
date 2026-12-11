@@ -25,6 +25,9 @@ const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
 vi.mock('@/lib/crm/events', () => ({ recordSourceEventQuietly: vi.fn(), statusChangeTitle: () => 'смена статуса' }));
 vi.mock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
+// Аренда окна и отметка прогона (П1, 11.12) — не предмет этого теста: окно «наше», отметка в никуда.
+vi.mock('@/lib/agents/cron-lease', () => ({ claimCronWindow: async () => 'claimed', shouldRun: () => true, leaseSkipBody: () => ({ skipped: 'lease_held' }) }));
+vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: vi.fn() }));
 
 import { GET } from '@/app/api/cron/leads-followup/route';
 import { recordSourceEventQuietly } from '@/lib/crm/events';
@@ -80,7 +83,7 @@ beforeEach(() => {
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '1', with_telegram: '0', with_max: '1' }] };
     if (/FROM partners p/.test(sql)) return { rows: noOperators ? [] : [OPERATOR] };
     // Эскалация менеджеру: «связались» с условием на статус (1427).
-    if (/SET status\s+= 'contacted'/.test(sql)) return { rows: [], rowCount: cancelledAtEscalation.has(String(params?.[1])) ? 0 : 1 };
+    if (/escalated_to_admin/.test(String(params?.[0] ?? ''))) return { rows: [], rowCount: cancelledAtEscalation.has(String(params?.[1])) ? 0 : 1 };
     // Повторная сверка перед передачей (1427): заявку за время прогона не отменил клиент.
     if (/SELECT TRUE AS ok FROM leads/.test(sql)) return { rows: cancelledMeanwhile.has(String(params?.[0])) ? [] : [{ ok: true }] };
     return { rows: [] };
@@ -103,8 +106,9 @@ describe('добивка лидов и заявка на машину', () => {
     expect(json.processed).toBe(1);
 
     // Выборка спрошена с версиями согласия «перевозчику» и «прокату автомобилей» — их она и исключает.
-    expect(leadsParams).toEqual([PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION]);
-    expect([...FOLLOWUP_LEADS_PARAMS]).toEqual(leadsParams);
+    expect(leadsParams?.slice(0, 2)).toEqual([PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION]);
+    // Потолок возраста (14 дней) и статусы без ответа человека (П1, 11.12).
+    expect(leadsParams).toEqual([...FOLLOWUP_LEADS_PARAMS]);
 
     expect(alertMock).toHaveBeenCalledTimes(1);
     const sent = JSON.stringify(alertMock.mock.calls);
@@ -149,16 +153,26 @@ describe('добивка лидов и заявка на машину', () => {
     expect(queryMock.mock.calls.filter(([sql]) => /UPDATE leads/.test(String(sql)))).toHaveLength(1);
   });
 
-  it('эскалация менеджеру: «связались» ставится с условием на статус, событие в ленту — только если статус правда сменился (1427)', async () => {
+  it('эскалация менеджеру: статус НЕ меняется, ложится метка; условие на статус сохранено, событие в ленту — только если метка легла (1427, П1 11.12)', async () => {
     selected = [PLAIN];
     noOperators = true;
     await call();
-    const esc = queryMock.mock.calls.find(([sql]) => /SET status\s+= 'contacted'/.test(String(sql)));
+    const esc = queryMock.mock.calls.find(([sql, params]) => /UPDATE leads/.test(String(sql)) && /escalated_to_admin/.test(String((params as unknown[])?.[0] ?? '')));
+    expect(esc, 'эскалация должна записать метку escalated_to_admin').toBeDefined();
+    // Ни одной записи статуса: «связались» эскалация не ставит.
+    expect(String(esc?.[0])).not.toMatch(/\bstatus\s*=\s*'/);
+    expect(String(esc?.[0])).not.toMatch(/SET[^W]*\bstatus\b\s*=/);
+    const mark = JSON.parse(String((esc?.[1] as unknown[])[0])) as Record<string, unknown>;
+    expect(mark.escalated_to_admin).toBe(true);
+    expect(typeof mark.escalated_at).toBe('string');
+    expect(mark).not.toHaveProperty('status');
+    // Отмену клиента метка не затирает: условие на статус осталось.
     expect(String(esc?.[0])).toMatch(/WHERE id = \$2 AND status <> \$3/);
     expect((esc?.[1] as unknown[])[2]).toBe('cancelled');
     expect(vi.mocked(recordSourceEventQuietly)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(recordSourceEventQuietly).mock.calls[0]![0]).not.toMatchObject({ kind: 'status_change' });
 
-    // Клиент отменил в этот миг: строка не обновилась — события «новая → связались» нет.
+    // Клиент отменил в этот миг: строка не обновилась — события нет.
     vi.mocked(recordSourceEventQuietly).mockClear();
     cancelledAtEscalation.add('l-plain');
     await call();

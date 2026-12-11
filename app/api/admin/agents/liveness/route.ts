@@ -40,7 +40,13 @@ export async function GET(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
 
   // Последний запуск по каждому инструментированному agent_id
-  const agentIds = Array.from(new Set(CRON_REGISTRY.map(e => e.agentId).filter((x): x is string => x !== null)));
+  // Плюс внешние кроны с телеметрией (leads-followup, digest — П1, 11.12): расписание
+  // у них снаружи, но каждый прогон роут пишет в agent_run_history сам.
+  const externalAgentIds = Object.values(EXTERNAL_SCHEDULE).map(d => d.agentId).filter((x): x is string => !!x);
+  const agentIds = Array.from(new Set([
+    ...CRON_REGISTRY.map(e => e.agentId).filter((x): x is string => x !== null),
+    ...externalAgentIds,
+  ]));
   const lastByAgent = new Map<string, LastRow>();
 
   if (agentIds.length > 0) {
@@ -108,13 +114,26 @@ export async function GET(request: NextRequest) {
   // и не обещал запускать. Отдаём отдельно, чтобы «не знаю» было ВИДНО, а не
   // отсутствовало (§4.0): молчание панели читается как «всё запланировано».
   const outside = {
-    external: Object.entries(EXTERNAL_SCHEDULE).map(([endpoint, d]) => ({
-      endpoint: `/api/cron/${endpoint}`,
-      note: d.note,
-      writes: d.writes,
-      // Подтвердить исполнение из репозитория нечем — так и говорим.
-      liveness: 'unverifiable' as const,
-    })),
+    external: Object.entries(EXTERNAL_SCHEDULE).map(([endpoint, d]) => {
+      // Расписание снаружи по-прежнему «не знаю» (liveness не меняется), но если
+      // роут сам пишет прогоны, последний из них показываем: отсутствие свежего
+      // видно глазом, а не угадывается (П1, 11.12).
+      const last = d.agentId ? lastByAgent.get(d.agentId) ?? null : null;
+      return {
+        endpoint: `/api/cron/${endpoint}`,
+        note: d.note,
+        writes: d.writes,
+        // Подтвердить исполнение из репозитория нечем — так и говорим.
+        liveness: 'unverifiable' as const,
+        ...(d.agentId ? {
+          agent_id: d.agentId,
+          last_run: last?.started_at ?? null,
+          last_status: last?.status ?? null,
+          minutes_since: last ? Math.max(0, Math.round((now - new Date(last.started_at).getTime()) / 60000)) : null,
+          expected_every_min: d.everyMin ?? null,
+        } : {}),
+      };
+    }),
     // Стадии оркестратора — единственные из «вне GitHub Actions», чья живость
     // ИЗМЕРИМА: она равна живости прогона-хозяина. Отдаём их отдельно от
     // external, чтобы «идёт с эволюцией» не смешивалось с «не знаю».

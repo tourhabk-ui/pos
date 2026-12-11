@@ -4,7 +4,10 @@
  * Кроn: повторные уведомления по лидам из всех источников.
  *
  * Логика:
- *   1. Находим лиды со статусом 'new', старше 2 часов, и только БЕЗ адресата
+ *   1. Находим лиды без ответа человека (UNATTENDED_LEAD_STATUSES: `new`,
+ *      `ai_processing`, `ai_qualified` — конвейер ИИ переводит лид в
+ *      `ai_qualified` за секунды, это не ответ), старше 2 часов и моложе
+ *      потолка возраста (14 дней, `?maxAgeDays=N`, П1 11.12), и только БЕЗ адресата
  *      (lib/leads/followup-scope, #2447, решение владельца 13.10 «да, только
  *      без адресата»). Заявка, адресованная партнёру (на его тур, на машину
  *      перевозчика, письмо со страницы оператора), остаётся у адресата и
@@ -15,7 +18,14 @@
  *      Кого именно из подходящих — решает жребий дня компании
  *      (lib/leads/next-operator, слово владельца 12.11), а не первая строка базы.
  *   3. Если оператор найден — отправляем повторное уведомление.
- *   4. Если операторов больше нет — эскалация к admin + смена статуса на 'contacted'.
+ *   4. Если операторов больше нет — эскалация к admin: в `source_data` ложится
+ *      метка `escalated_to_admin` + `escalated_at`, а СТАТУС НЕ МЕНЯЕТСЯ. Прежний
+ *      код ставил `contacted` — «связались», хотя с человеком никто не говорил,
+ *      и заявка пропадала у сторожа лидов и из «ждёт ответа» (П1 11.12).
+ *
+ * `?dryRun=1` (или `?dry_run=1`) — только список кандидатов (номера и число):
+ * ничего не отправляется, база не меняется, аренду и отметку прогона не берёт.
+ * Нужен перед выкладкой и для проверки потолка возраста.
  *
  * Защита: заголовок Authorization: Bearer <CRON_SECRET>
  *          или query-параметр ?secret=<CRON_SECRET>
@@ -26,22 +36,29 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
-import { getCronSecret } from '@/lib/auth/cron';
+import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { getPublicBaseUrl } from '@/lib/config';
-import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
+import { recordSourceEventQuietly } from '@/lib/crm/events';
 import { reachFrom, type PartnerReachRow } from '@/lib/partners/reach';
-import { FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS, addressedToPartnerOnly } from '@/lib/leads/followup-scope';
+import { FOLLOWUP_LEADS_SQL, followupLeadsParams, followupMaxAgeDays, addressedToPartnerOnly } from '@/lib/leads/followup-scope';
 import { sqlState } from '@/lib/guides/db-failure';
 import { tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines';
 import { redactPII } from '@/lib/security/pii-redact';
 import { pickNextOperator } from '@/lib/leads/next-operator';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
+import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
+import { recordCronRun } from '@/lib/agents/cron-heartbeat';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
 
 export const dynamic = 'force-dynamic';
+
+/** Ключ в agent_run_history и в аренде окна. */
+const AGENT_ID = 'leads-followup';
+/** Окно аренды = период расписания (cron-job.org и супервизор start.js, каждые 30 минут). */
+const WINDOW_MIN = 30;
 
 // ── Типы данных ───────────────────────────────────────────────────────────────
 
@@ -111,19 +128,43 @@ export async function GET(request: NextRequest) {
   // и по времени ответа секрет подбирается. В соседних крон-роутах уже
   // timingSafeCompare — здесь оставалось обычное `!==`.
   if (!timingSafeCompare(getCronSecret(request) ?? '', cronSecret)) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json({ error: 'Unauthorized', ...diagnoseCronAuth(request) }, { status: 401 });
   }
 
 
+  const params = new URL(request.url).searchParams;
+  const dryRun = ['1', 'true'].includes(params.get('dryRun') ?? params.get('dry_run') ?? '');
+  const maxAgeDays = followupMaxAgeDays(params.get('maxAgeDays'));
+
+  // Пробный прогон идёт до аренды: окно он не занимает, отметки в журнал не пишет.
+  if (!dryRun) {
+    const lease = await claimCronWindow(AGENT_ID, WINDOW_MIN, 'external');
+    if (!shouldRun(lease)) return NextResponse.json(leaseSkipBody(AGENT_ID, WINDOW_MIN));
+  }
+  const t0 = Date.now();
+
   try {
     // ── Выбираем лиды, требующие followup ───────────────────────────────────
-    // Условия — в lib/leads/followup-scope: 'new' старше 2 часов, без адресата,
-    // без свежей добивки, не отданные админу и не заявки на машину. Прежний
-    // комментарий здесь обещал фильтр по источнику 'telegram_bot', которого в
-    // SQL не было.
-    const leadsRes = await pool.query<FollowupLead>(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS]);
+    // Условия — в lib/leads/followup-scope: без ответа человека (new,
+    // ai_processing, ai_qualified) старше 2 часов и моложе потолка возраста,
+    // без адресата, без свежей добивки, не отданные админу и не заявки на
+    // машину. Прежний комментарий здесь обещал фильтр по источнику
+    // 'telegram_bot', которого в SQL не было.
+    const leadsRes = await pool.query<FollowupLead>(FOLLOWUP_LEADS_SQL, followupLeadsParams(maxAgeDays));
+
+    if (dryRun) {
+      // Только номера и число: имя и телефон в ответ не идут — его печатает лог планировщика.
+      return NextResponse.json({
+        ok: true,
+        dryRun: true,
+        max_age_days: maxAgeDays,
+        candidates: leadsRes.rows.length,
+        lead_ids: leadsRes.rows.map((r) => r.id),
+      });
+    }
 
     if (leadsRes.rows.length === 0) {
+      recordCronRun(AGENT_ID, t0, 'success', { items: 0 });
       return NextResponse.json({ ok: true, processed: 0, message: 'Нет лидов для обработки' });
     }
 
@@ -142,6 +183,9 @@ export async function GET(request: NextRequest) {
     let processed = 0;
     let escalated = 0;
     let noOperators = 0;
+    // Сообщения, которые не дошли ни в MAX, ни в Telegram: заявка при этом уже
+    // помечена как отданная (прежнее поведение), поэтому прогон — `partial`, а не «успех».
+    let undelivered = 0;
     // День жребия — календарная дата Камчатки, одна на весь прогон.
     const lotDay = offerOrderDay();
 
@@ -273,6 +317,7 @@ export async function GET(request: NextRequest) {
           to: { maxChatId: reach.maxChatId, telegramChatId: reach.telegramChatId },
         });
         if (!opRes2.delivered) {
+          undelivered++;
           console.error(`[cron/leads-followup] ${nextOperator.slug}: ПД не доставлены (${opRes2.channel}) — ${opRes2.reason}`);
         }
 
@@ -325,16 +370,19 @@ export async function GET(request: NextRequest) {
           buttons: [{ text: 'CRM лиды', url: `${getPublicBaseUrl()}/hub/operator/leads/${lead.id}` }],
         });
         if (!admRes.delivered) {
+          undelivered++;
           console.error(`[cron/leads-followup] эскалация ${lead.id}: ПД не доставлены (${admRes.channel}) — ${admRes.reason}`);
         }
 
-        // Меняем статус на 'contacted' + помечаем как обработанный кроном
-        // Отмену клиента статусом «связались» не затираем (1427): условие на
-        // статус, и событие в ленту — только когда статус правда сменился.
-        const taken = await pool.query(
+        // Эскалация — только метка, СТАТУС НЕ ТРОГАЕМ (П1, 11.12). Раньше здесь
+        // ставилось `contacted`: «связались», хотя с человеком не говорил никто,
+        // и заявка выпадала из сторожа лидов и из «ждёт ответа». Метка
+        // `escalated_to_admin` держит заявку вне добивки (followup-scope), а
+        // `escalated_at` — когда это случилось. Отмену клиента не затираем
+        // (1427): условие на статус; событие в ленту — только когда метка легла.
+        const marked = await pool.query(
           `UPDATE leads
-           SET status      = 'contacted',
-               source_data = source_data || $1::jsonb,
+           SET source_data = source_data || $1::jsonb,
                updated_at  = NOW()
            WHERE id = $2 AND status <> $3`,
           [
@@ -342,15 +390,17 @@ export async function GET(request: NextRequest) {
               followup_count: followupCount + 1,
               last_followup: new Date().toISOString(),
               escalated_to_admin: true,
+              escalated_at: new Date().toISOString(),
             }),
             lead.id,
             LEAD_CLIENT_CANCELLED,
           ]
         );
-        if ((taken.rowCount ?? 0) > 0) {
+        if ((marked.rowCount ?? 0) > 0) {
           await recordSourceEventQuietly({
-            kind: 'status_change', sourceKind: 'lead', sourceId: lead.id, actorKind: 'system',
-            title: statusChangeTitle('lead', 'new', 'contacted'), payload: { from: 'new', to: 'contacted', followup_count: followupCount + 1 },
+            kind: 'change', sourceKind: 'lead', sourceId: lead.id, actorKind: 'system',
+            title: 'Заявка передана менеджеру Ведара: свободных операторов не осталось',
+            payload: { escalated_to_admin: true, followup_count: followupCount + 1 },
           });
         }
       }
@@ -358,9 +408,17 @@ export async function GET(request: NextRequest) {
       processed++;
     }
 
+    recordCronRun(AGENT_ID, t0, undelivered > 0 ? 'partial' : 'success', {
+      items: processed,
+      error: undelivered > 0 ? `не доставлено ${undelivered} сообщений` : undefined,
+      metadata: { escalated_to_admin: escalated, no_operator_found: noOperators, undelivered, max_age_days: maxAgeDays },
+    });
+
     return NextResponse.json({
       ok: true,
       processed,
+      undelivered,
+      max_age_days: maxAgeDays,
       escalated_to_admin: escalated,
       no_operator_found: noOperators,
       leads_found: leadsRes.rows.length,
@@ -377,6 +435,7 @@ export async function GET(request: NextRequest) {
   } catch (err) {
     // §4.0: отказ не глушится — имя проверки и SQLSTATE в лог, без строк лида.
     console.error(`[leads-followup] не выполнился: sqlstate=${sqlState(err)}`, err instanceof Error ? err.message : err);
+    recordCronRun(AGENT_ID, t0, 'failed', { error: `sqlstate=${sqlState(err)}` });
     return NextResponse.json({ ok: false, error: 'Internal error' }, { status: 500 });
   }
 }

@@ -49,6 +49,7 @@
 import { PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION } from '@/lib/legal/pd-consent';
 import { LEAD_ANSWER_DATE_SQL } from '@/lib/requests/answer-date';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
+import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 
 /**
  * Роды заявок, адресованных одному партнёру по роду товара: другим партнёрам
@@ -107,19 +108,50 @@ export const GROUP_DECLINED_LEAD_SQL = `(
 export const GROUP_HANDOFF_STATUSES = ['new', 'ai_qualified', 'lost'] as const;
 
 /**
- * Лиды для добивки: `new` старше 2 часов, без адресата, без свежей добивки, не
- * отданные админу — и не заявки на машину или прокат, и не псевдолиды чата
- * виджета. Плюс заявка на большую группу после отказа адресата (выше).
- * $1 — версия согласия «перевозчику», $2 — «прокату автомобилей».
+ * Возраст, старше которого заявку добивка не трогает (П1, разбор 11.12). После
+ * выкладки П1 в базе лежат заявки недель и месяцев давности, до которых никто
+ * не дошёл: без потолка первый же прогон разослал бы их операторам разом, и
+ * человеку, оставившему заявку в октябре, позвонили бы «по горячему лиду».
+ * Давние заявки смотрит человек (сторож лидов, кабинет), а не рассылка.
+ * Крон принимает `?maxAgeDays=N` (1–60), по умолчанию — это число.
+ */
+export const LEAD_FOLLOWUP_MAX_AGE_DAYS = 14;
+const LEAD_FOLLOWUP_MAX_AGE_LIMIT_DAYS = 60;
+
+/** Потолок возраста из query-параметра: не число и выход за 1–60 — по умолчанию/по краю. */
+export function followupMaxAgeDays(raw: string | null | undefined): number {
+  if (raw === null || raw === undefined || raw.trim() === '') return LEAD_FOLLOWUP_MAX_AGE_DAYS;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return LEAD_FOLLOWUP_MAX_AGE_DAYS;
+  return Math.min(LEAD_FOLLOWUP_MAX_AGE_LIMIT_DAYS, Math.max(1, Math.floor(n)));
+}
+
+/**
+ * Лиды для добивки: без ответа человека (`UNATTENDED_LEAD_STATUSES` — `new`,
+ * `ai_processing`, `ai_qualified`) старше 2 часов и моложе потолка возраста,
+ * без адресата, без свежей добивки, не отданные админу — и не заявки на машину
+ * или прокат, и не псевдолиды чата виджета. Плюс заявка на большую группу
+ * после отказа адресата (выше).
+ *
+ * До П1 стоял один `status = 'new'`, а конвейер за секунды переводит лид в
+ * `ai_qualified` — добивка не видела почти ни одной заявки (тот же урок, что у
+ * сторожа лидов). `ai_processing` берётся, только если лид не трогали 30
+ * минут: живой разбор конвейера (секунды) добивка не перебивает, а повисший —
+ * подхватывает.
+ *
+ * $1 — версия согласия «перевозчику», $2 — «прокату автомобилей», $3 — потолок
+ * возраста, дней, $4 — статусы без ответа человека (`followupLeadsParams`).
  * `addressee_slug` — адресат такой заявки: ему её второй раз не отдают.
  */
 export const FOLLOWUP_LEADS_SQL = `
   SELECT id::text, name, phone, source_data, pd_consent_version,
          (SELECT p.slug FROM partners p WHERE p.id = leads.operator_id) AS addressee_slug
     FROM leads
-   WHERE ((status = 'new' AND operator_id IS NULL)
+   WHERE ((status = ANY($4::text[]) AND operator_id IS NULL)
           OR (status IN (${GROUP_HANDOFF_STATUSES.map((s) => `'${s}'`).join(', ')}) AND ${GROUP_DECLINED_LEAD_SQL}))
+     AND (status <> 'ai_processing' OR updated_at < NOW() - INTERVAL '30 minutes')
      AND created_at < NOW() - INTERVAL '2 hours'
+     AND created_at > NOW() - make_interval(days => $3::int)
      AND (
        source_data->>'last_followup' IS NULL
        OR (source_data->>'last_followup')::timestamptz < NOW() - INTERVAL '2 hours'
@@ -134,7 +166,12 @@ export const FOLLOWUP_LEADS_SQL = `
    ORDER BY created_at ASC
    LIMIT 20`;
 
-export const FOLLOWUP_LEADS_PARAMS: readonly [string, string] = [PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION];
+/** Параметры `FOLLOWUP_LEADS_SQL`: $1–$2 согласия, $3 потолок возраста (дней), $4 статусы без ответа человека. */
+export function followupLeadsParams(maxAgeDays: number = LEAD_FOLLOWUP_MAX_AGE_DAYS): [string, string, number, string[]] {
+  return [PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION, maxAgeDays, [...UNATTENDED_LEAD_STATUSES]];
+}
+
+export const FOLLOWUP_LEADS_PARAMS: readonly [string, string, number, string[]] = followupLeadsParams();
 
 /**
  * true — заявку другим партнёрам не передают: она адресована одному партнёру
