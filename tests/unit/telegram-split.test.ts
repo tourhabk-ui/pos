@@ -69,6 +69,52 @@ describe('разбивка выпуска на сообщения', () => {
     expect(r.parts[1]).toContain('<a href="https://example.com/very/long/path">');
   });
 
+  it('пробел внутри тега не становится местом разрыва (11.12)', () => {
+    // Последний пробел перед срезом стоял внутри `<a href=…>`: часть кончалась
+    // обломком `<a` (Bot API её отклонял), следующая начиналась с `href="…">`
+    // текстом.
+    const url = `https://example.org/${'p'.repeat(300)}`;
+    let cutInLink = 0;
+    for (let n = 0; n < 30; n++) {
+      const src = `${'Новость дня. '.repeat(280 + n * 2)}Источник: <a href="https://example.org/a">${url}</a> ${'Хвост выпуска. '.repeat(100)}`;
+      const r = splitTelegramHtmlReport(src, 4096);
+      expect(r.droppedChars).toBe(0);
+      for (const p of r.parts) {
+        expect(p.length).toBeLessThanOrEqual(4096);
+        expect(telegramHtmlIssue(p), `${n}: ${p.slice(-30)}`).toBeNull();
+        expect(p.startsWith('href=')).toBe(false);
+      }
+      // Ссылка дошла целиком и ссылкой.
+      expect(r.parts.join('\n')).toContain(`<a href="https://example.org/a">${url}</a>`);
+      if (r.parts[0].endsWith('Источник:')) cutInLink++;
+    }
+    expect(cutInLink).toBeGreaterThan(5);
+  });
+
+  it('ссылка без пробелов длиннее части режется по её тексту, а не теряется', () => {
+    // Единственный пробел — внутри `<a href=…>` в начале части. Срез у начала
+    // тега дал бы пустую часть, и выпуск встал бы на месте до потолка частей.
+    const src = `<a href="https://example.org/a">${'ж'.repeat(6000)}</a>`;
+    const r = splitTelegramHtmlReport(src, 4096);
+    expect(r.droppedChars).toBe(0);
+    expect(r.parts).toHaveLength(2);
+    for (const p of r.parts) {
+      expect(p.startsWith('<a href="https://example.org/a">ж')).toBe(true);
+      expect(telegramHtmlIssue(p)).toBeNull();
+    }
+    expect(r.parts.join('').split('ж').length - 1).toBe(6000);
+  });
+
+  it('текст без пробелов режется между сущностями, а не внутри «&lt;»', () => {
+    for (const prefix of ['', 'а', 'аа', 'ааа']) {
+      const src = `${prefix}${'&lt;'.repeat(2000)}`;
+      const r = splitTelegramHtmlReport(src, 4096);
+      expect(r.droppedChars).toBe(0);
+      expect(r.parts.join(''), JSON.stringify(prefix)).toBe(src);
+      for (const p of r.parts.slice(1)) expect(p, JSON.stringify(prefix)).toMatch(/^(&lt;)+$/);
+    }
+  });
+
   it('текст длиннее потолка частей — остаток ОБЪЯВЛЯЕТСЯ числом, а не гасится', () => {
     const r = splitTelegramHtmlReport(words(20000), 300, 2);
     expect(r.parts).toHaveLength(2);

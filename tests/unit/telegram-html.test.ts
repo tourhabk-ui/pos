@@ -51,6 +51,60 @@ describe('срез под потолок закрывает то, что отк�
     expect(telegramHtmlIssue(out)).toBeNull();
   });
 
+  it('срез в тексте длинной ссылки не оставляет обломка «<a» (11.12)', () => {
+    // Последний пробел перед срезом стоял внутри `<a href=…>`, и срез по нему
+    // оставлял `<a` без `>`: Bot API отклонял такую разметку, а вторая починка
+    // показывала читателю «<a…» текстом.
+    const linkText = 'x'.repeat(400);
+    let cutInLink = 0;
+    for (const limit of [TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT]) {
+      for (let words = 0; words < 40; words++) {
+        const head = 'Слово '.repeat(Math.floor((limit - 600) / 6) + words * 3);
+        const text = `${head}Подробнее: <a href="https://vedarai.ru/t/1">${linkText}</a>`;
+        const out = repairTelegramHtml(text, limit);
+        expect(out.length).toBeLessThanOrEqual(limit);
+        expect(telegramHtmlIssue(out), `${limit}/${words}: ${out.slice(-30)}`).toBeNull();
+        expect(repairTelegramHtml(out, limit)).not.toContain('&lt;a');
+        if (out.endsWith('Подробнее:…')) cutInLink++;
+      }
+    }
+    // Сцена в самом деле резала внутри ссылки, а не мимо неё.
+    expect(cutInLink).toBeGreaterThan(10);
+  });
+
+  it('текст в пределе с незакрытым тегом после починки тоже не длиннее предела (11.12)', () => {
+    // Резать или нет, решала длина ДО починки: 1023 знака с `<b>` уходили
+    // подписью в 1027 знаков, и Bot API её не принимал.
+    for (const limit of [TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT]) {
+      for (const open of ['<b>', '<b><i>', '<blockquote expandable>']) {
+        for (let len = limit - 30; len <= limit; len++) {
+          const text = `${open}${'а'.repeat(len - open.length)}`;
+          const out = repairTelegramHtml(text, limit);
+          expect(out.length, `${limit} ${open} ${len}`).toBeLessThanOrEqual(limit);
+          expect(telegramHtmlIssue(out)).toBeNull();
+        }
+      }
+    }
+  });
+
+  it('текст, который влезает после починки, не режется', () => {
+    // Лишние закрывающие теги починка выбрасывает: длина ДО починки больше
+    // предела, а отправится текст короче. Резать его незачем.
+    const text = `${'а'.repeat(1000)}${'</b>'.repeat(10)}`;
+    expect(text.length).toBeGreaterThan(TELEGRAM_CAPTION_LIMIT);
+    expect(repairTelegramHtml(text, TELEGRAM_CAPTION_LIMIT)).toBe('а'.repeat(1000));
+  });
+
+  it('срез без пробелов рядом не рвёт ни сущность, ни эмодзи', () => {
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const prefix of ['', 'а', 'аа', 'ааа']) {
+      const ent = repairTelegramHtml(`${prefix}${'&lt;'.repeat(400)}`, TELEGRAM_CAPTION_LIMIT);
+      expect(ent, JSON.stringify(prefix)).toMatch(/(&lt;)+…$/);
+      const emoji = repairTelegramHtml(`${prefix}${'\u{1F600}'.repeat(600)}`, TELEGRAM_CAPTION_LIMIT);
+      expect(lone.test(emoji), JSON.stringify(prefix)).toBe(false);
+    }
+  });
+
   it('короткий, но несбалансированный текст чинится без среза', () => {
     const out = repairTelegramHtml('<b>жирный <i>курсив</b> хвост');
     expect(telegramHtmlIssue(out)).toBeNull();

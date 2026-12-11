@@ -17,7 +17,7 @@
  * подвал AI-канала (`withAiChannelFooter`).
  */
 import type { CoverImage } from '@/lib/notifications/cover-image';
-import { markupStartAround, repairTelegramHtml } from '@/lib/notifications/telegram-html';
+import { cutPointBefore, repairTelegramHtml } from '@/lib/notifications/telegram-html';
 
 export const AI_IMAGE_LABEL = 'Иллюстрация создана ИИ';
 export const AI_IMAGE_LABEL_HTML = `<i>${AI_IMAGE_LABEL}</i>`;
@@ -85,21 +85,12 @@ const NO_LIMIT = Number.MAX_SAFE_INTEGER;
 type Fit = (text: string, limit: number) => string;
 
 /**
- * Срез сырого тела не дальше `end`: не внутри тега, не внутри `&…;`, не
- * между половинами суррогатной пары, по границе слова, если она близко (как у
- * `repairTelegramHtml`). Граница слова сама может лечь внутрь тега (пробел в
- * `<a href=…>`) — тогда срез уходит и от неё к началу тега: обломок `<a`
- * починка показала бы читателю текстом.
+ * Срез сырого тела не дальше `end` — по той же точке, что у
+ * `repairTelegramHtml` (`cutPointBefore`): не внутри тега, не внутри `&…;`,
+ * не между половинами суррогатной пары, по границе слова, если она близко.
  */
 function cutBefore(text: string, end: number): string {
-  let cut = markupStartAround(text, end);
-  const boundary = Math.max(text.lastIndexOf(' ', cut), text.lastIndexOf('\n', cut));
-  if (boundary > cut - 200 && boundary > 0) cut = markupStartAround(text, boundary);
-  // Эмодзи и прочие знаки вне BMP — пара кодовых единиц: половина пары
-  // перед «…» дошла бы до читателя знаком «�».
-  const before = text.charCodeAt(cut - 1);
-  if (cut > 0 && before >= 0xd800 && before <= 0xdbff) cut -= 1;
-  return text.slice(0, cut).trimEnd();
+  return text.slice(0, cutPointBefore(text, end)).trimEnd();
 }
 
 /**

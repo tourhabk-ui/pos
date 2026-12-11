@@ -158,36 +158,56 @@ export function telegramHtmlIssue(text: string): string | null {
  * Срезать под потолок Bot API и сбалансировать теги.
  *
  * Срез — по последнему пробелу ВНЕ тега перед потолком, с запасом под
- * закрывающие теги. Оставшиеся открытые теги закрываются в обратном порядке,
- * закрывающие без пары выбрасываются. Незнакомые теги НЕ трогаются: их
- * называет `telegramHtmlIssue`, и решение о них принимает вызывающий.
+ * закрывающие теги (`cutPointBefore`). Оставшиеся открытые теги закрываются
+ * в обратном порядке, закрывающие без пары выбрасываются. Незнакомые теги НЕ
+ * трогаются: их называет `telegramHtmlIssue`, и решение о них принимает
+ * вызывающий.
+ *
+ * Режется текст, который не влез в потолок ПОСЛЕ починки, а не до неё:
+ * закрывающие теги удлиняют текст. Раньше судила длина до починки, и текст
+ * в 1023 знака с незакрытым `<b>` уходил в подпись длиной 1027 — Bot API
+ * такую не принимает (ревью 11.12).
  */
 export function repairTelegramHtml(text: string, limit: number = TELEGRAM_TEXT_LIMIT): string {
   // Экранирование ПЕРЕД срезом, а не после: `<` вырастает в четыре знака, и
   // после среза итог перестал бы влезать в потолок.
   const src = escapeStrayMarkup(stripCodeFence(text));
+  const whole = balanceTags(src, false);
+  if (whole.length <= limit) return whole;
   // Запас под хвост закрывающих тегов: `</blockquote>` — 13 знаков, глубина
   // вложенности в живых постах не больше трёх.
   const reserve = 48;
-  const hardCut = src.length > limit ? Math.max(0, limit - reserve) : src.length;
+  const cut = cutPointBefore(src, Math.max(0, limit - reserve));
+  return balanceTags(src.slice(0, cut), cut < src.length);
+}
 
-  // Точка среза не должна попасть внутрь тега.
-  let cut = hardCut;
-  if (cut < src.length) {
-    for (const t of tokens(src)) {
-      if (t.start < cut && t.end > cut) { cut = t.start; break; }
-      if (t.start >= cut) break;
-    }
-    // По границе слова, если она есть в разумной близости.
-    const ws = src.lastIndexOf(' ', cut);
-    const nl = src.lastIndexOf('\n', cut);
-    const boundary = Math.max(ws, nl);
-    if (boundary > cut - 200 && boundary > 0) cut = boundary;
-  }
+/**
+ * Где резать текст, чтобы срез лёг не дальше `end`: не внутри тега, не
+ * внутри `&…;`, не между половинами суррогатной пары, по границе слова, если
+ * она близко.
+ *
+ * Граница слова сама может лечь внутрь тега — на пробел в `<a href=…>` или
+ * `<blockquote expandable>`. Тогда срез уходит и от неё к началу тега. До
+ * 11.12 этого шага не было: срез в тексте длинной ссылки оставлял обломок
+ * `<a`, Bot API отклонял такую разметку целиком, а после второй починки
+ * читатель видел «<a…» текстом.
+ */
+export function cutPointBefore(text: string, end: number): number {
+  let cut = markupStartAround(text, end);
+  const boundary = Math.max(text.lastIndexOf(' ', cut), text.lastIndexOf('\n', cut));
+  if (boundary > cut - 200 && boundary > 0) cut = markupStartAround(text, boundary);
+  // Эмодзи и прочие знаки вне BMP — пара кодовых единиц: половина пары
+  // перед «…» дошла бы до читателя знаком «�».
+  const before = text.charCodeAt(cut - 1);
+  if (cut > 0 && before >= 0xd800 && before <= 0xdbff) cut -= 1;
+  return cut;
+}
 
-  // Второй проход: собрать текст, выбрасывая закрывающие без пары, и запомнить
-  // открытые.
-  const body = src.slice(0, cut);
+/**
+ * Собрать текст, выбрасывая закрывающие теги без пары, и закрыть открытые в
+ * обратном порядке. `cut` — текст обрезан: перед закрывающими встаёт «…».
+ */
+function balanceTags(body: string, cut: boolean): string {
   const stack: string[] = [];
   let out = '';
   let pos = 0;
@@ -205,7 +225,7 @@ export function repairTelegramHtml(text: string, limit: number = TELEGRAM_TEXT_L
   }
   out += body.slice(pos);
   out = out.replace(/\s+$/, '');
-  if (cut < src.length) out += '…';
+  if (cut) out += '…';
   while (stack.length > 0) out += `</${stack.pop()}>`;
   return out;
 }
@@ -311,18 +331,19 @@ export function splitTelegramHtmlReport(
 
     let cut = pos + room >= src.length ? src.length : pos + room;
     if (cut < src.length) {
-      // Срез не внутри тега.
-      for (const t of tokens(src)) {
-        if (t.start < cut && t.end > cut) { cut = t.start; break; }
-        if (t.start >= cut) break;
-      }
+      // Срез не внутри тега и не внутри `&…;`.
+      cut = markupStartAround(src, cut);
       // По границе абзаца, если она близко; иначе по слову. Абзац лучше:
       // выпуск состоит из разделов, и рвать их по живому незачем.
       const para = src.lastIndexOf('\n\n', cut);
       const nl = src.lastIndexOf('\n', cut);
       const ws = src.lastIndexOf(' ', cut);
       const boundary = para > pos + room / 2 ? para : Math.max(nl, ws);
-      if (boundary > pos) cut = boundary;
+      // Пробел бывает и внутри тега (`<a href=…>`): срез по нему оставлял
+      // обломок `<a` в конце части (Bot API отклонял её) и `href="…">`
+      // текстом в начале следующей (11.12). Тогда срез — у начала тега.
+      const start = boundary > pos ? markupStartAround(src, boundary) : pos;
+      if (start > pos) cut = start;
     }
 
     const { body, open } = balanceSlice(src.slice(pos, cut), carry);
