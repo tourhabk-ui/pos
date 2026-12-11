@@ -394,6 +394,9 @@ describe('счёт сущностей оформления (пятая пров�
       // Незакрытый — как закроет починка: до конца текста; пустой хвост — ноль.
       ['<b>x', 1],
       ['x<b>', 0],
+      // Пробелы в самом конце починка срезает до того, как закрыть тег (ревью 11.12).
+      ['x<b>  \n', 0],
+      ['x<b> y ', 1],
       // Лишний закрывающий не считается; перекрёстные — как их закроет починка.
       ['</i>x', 0],
       ['<b>x<i>y</b>z</i>', 2],
@@ -402,7 +405,7 @@ describe('счёт сущностей оформления (пятая пров�
   });
 
   it('счёт совпадает с тем, что уйдёт после починки', () => {
-    for (const html of ['<b>x<i>y</b>z</i>', 'a < b <b>c', '<pre><code class="language-ts">x</code></pre><b></b>', '<a href="u">x']) {
+    for (const html of ['<b>x<i>y</b>z</i>', 'a < b <b>c', '<pre><code class="language-ts">x</code></pre><b></b>', '<a href="u">x', 'x<b> \n']) {
       expect(telegramEntityCount(html), html).toBe(telegramEntityCount(repairTelegramHtml(html, Number.POSITIVE_INFINITY)));
     }
   });

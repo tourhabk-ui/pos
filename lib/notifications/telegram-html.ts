@@ -434,8 +434,11 @@ export const TELEGRAM_MAX_ENTITIES = 100;
  * Незакрытый тег считается так, как его закроет починка (`balanceTags`), —
  * до конца текста или до закрытия внешнего; лишний закрывающий не считается
  * (пятая проверка 11.12: прежний счёт всех открывающих тегов отклонял подпись,
- * которую Telegram оформил бы целиком). Адрес, #тег или @имя без тега Telegram
- * может выделить и сам — их мера не считает.
+ * которую Telegram оформил бы целиком). Пробелы в самом конце текста починка
+ * срезает до того, как закрыть теги, — они видимым текстом не считаются.
+ * Текст до починки точнее мерить после `repairTelegramHtml`: так считает отказ
+ * ручного поста. Адрес, #тег или @имя без тега Telegram может выделить и сам —
+ * их мера не считает.
  */
 export function telegramEntityCount(text: string): number {
   const open: Array<{ name: string; at: number }> = [];
@@ -470,7 +473,7 @@ export function telegramEntityCount(text: string): number {
     while (idx >= 0 && open[idx].name !== t.name) idx--;
     while (idx !== -1 && open.length > idx) close();
   }
-  visible += telegramVisibleLength(text.slice(pos));
+  visible += telegramVisibleLength(text.slice(pos).trimEnd());
   while (open.length > 0) close();
   return n;
 }

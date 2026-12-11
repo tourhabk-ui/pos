@@ -851,8 +851,9 @@ describe('ручной пост', () => {
     expect(tgSent[0].method).toBe('sendMediaGroup');
     // Пустой тег и `<code>` с языком внутри `<pre>` сущностей не добавляют:
     // сотня ссылок с ними — не отказ (пятая проверка 11.12).
-    for (const extra of ['<b></b>', '<pre><code class="language-bash">npm i</code></pre>', '<pre><b>npm</b> i</pre>']) {
-      const body = `Туры недели по Камчатке:\n${links(extra.startsWith('<b>') ? 100 : 99)}\n${extra}`;
+    // Мерится то, что уйдёт после починки: хвост «<b> </i> » она срежет до пустого тега.
+    for (const extra of ['<b></b>', '<pre><code class="language-bash">npm i</code></pre>', '<pre><b>npm</b> i</pre>', ' <b> </i> ']) {
+      const body = `Туры недели по Камчатке:\n${links(extra.includes('pre') ? 99 : 100)}\n${extra}`;
       const sent = await publishManualChannelPost({ channel: 'travel', text: body, photos });
       expect(sent.ok, extra).toBe(true);
     }

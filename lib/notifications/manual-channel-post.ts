@@ -17,7 +17,8 @@ import { hashStr } from '@/lib/notifications/post-image';
 import { resolveCoverImage } from '@/lib/notifications/cover-image';
 import { AI_IMAGE_LABEL_HTML, aiImageLabelOverflow, coverMadeByAi, imageUrlMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
 import {
-  TELEGRAM_CAPTION_LIMIT, TELEGRAM_MAX_ENTITIES, telegramEntityCount, telegramOverflow, telegramVisibleLength,
+  TELEGRAM_CAPTION_LIMIT, TELEGRAM_MAX_ENTITIES, repairTelegramHtml, telegramEntityCount, telegramOverflow,
+  telegramVisibleLength,
 } from '@/lib/notifications/telegram-html';
 import { MAX_TEXT_LIMIT } from '@/lib/max/split-text';
 import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
@@ -132,7 +133,9 @@ function captionRefusal(tgText: string): string | null {
  */
 function entityRefusal(post: ManualChannelPost, tgText: string): string | null {
   const labelMayCome = !post.video && !(post.photos && post.photos.length >= 2);
-  const own = telegramEntityCount(tgText);
+  // Меряется то, что уйдёт: подпись проходит починку разметки, а она срезает
+  // пробелы в конце и выбрасывает закрывающие без пары (ревью 11.12).
+  const own = telegramEntityCount(repairTelegramHtml(tgText, Number.POSITIVE_INFINITY));
   const over = own + (labelMayCome ? telegramEntityCount(AI_IMAGE_LABEL_HTML) : 0) - TELEGRAM_MAX_ENTITIES;
   if (over <= 0) return null;
   const what = labelMayCome ? ' вместе с пометкой «Иллюстрация создана ИИ»' : '';
