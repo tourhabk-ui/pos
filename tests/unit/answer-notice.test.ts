@@ -62,6 +62,8 @@ import { unwrapPress } from '@/lib/chat-cabinet/signed-payload';
 import { MAX_FETCH_TIMEOUT_MS } from '@/lib/max/max-fetch';
 import { managerQueueUrl } from '@/lib/manager-queue/link';
 import { OFFER_ORDER_NOTE_ON_DATE_RU } from '@/lib/tours/offer-order';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
+import { OTHER_OFFER_VEDAR_SEATS_RU } from '@/lib/requests/other-offers-words';
 
 const LEAD = '0f1e2d3c-4b5a-4968-8776-655443322110';
 const CHAT_ID = '987654321';
@@ -1368,6 +1370,27 @@ describe('другие компании к месту на дату (этап 4�
     // Заглушка в Telegram короткая: список — в письме с телефоном и на странице места.
     expect(m.stub).not.toContain('Кого ещё можно назвать');
     expect(m.text).not.toMatch(/рекоменд|лучш|дешевл/i);
+  });
+
+  it('дата Ведара (метка 1543): человеку и менеджеру — «места не подтверждены оператором», а не «места есть»', () => {
+    const offers = [
+      { partnerName: 'А', tourId: '301', title: 'Тур А', price: null, seats: 'calendar' as const, url: FORM_A, moreTours: 0 },
+      { partnerName: 'Б', tourId: '302', title: 'Тур Б', price: null, seats: 'vedar' as const, url: FORM_A, moreTours: 0 },
+    ];
+    const block = { kind: 'offers' as const, placeName: 'Вулкан Горелый', placeUrl: PLACE_URL, more: 0, offers };
+    const F: NoticeFacts = {
+      leadId: LEAD, answer: 'no_seats', reason: null, tourTitle: 'Тур', tourUrl: null,
+      date: '2027-01-15', people: 2, operatorName: 'Оп', groupPassedOn: false,
+    };
+    const tourist = touristAnswerText(F, { kind: 'skip' }, false, block).text;
+    const lineB = tourist.split('\n').find((l) => l.startsWith('2. «Б»'))!;
+    expect(lineB).toContain(OTHER_OFFER_VEDAR_SEATS_RU);
+    expect(lineB).toContain(VEDAR_SEATS_TAG);
+    expect(lineB).not.toMatch(/места[^;]*есть/);
+    // Строка без метки — прежняя.
+    expect(tourist).toContain('1. «А» — тур «Тур А», цена не указана; в календаре на эту дату места на 2 чел. есть.');
+    const manager = managerUndeliveredText(F, { name: null, phone: null }, [], [], block).text;
+    expect(manager).toContain(`«А» — тур «Тур А» (в календаре места есть); «Б» — тур «Тур Б» (дату открыл Ведар — ${VEDAR_SEATS_TAG})`);
   });
 
   it('письмо менеджеру: не больше трёх компаний, остальные — числом; после погоды, у группы и без списка строки нет', () => {

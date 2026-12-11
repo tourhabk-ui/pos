@@ -8,6 +8,7 @@ import { RecontactConsentCheckbox } from '@/components/legal/RecontactConsentChe
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { funnelBeacon } from '@/lib/funnel/beacon';
+import { getSourceData } from '@/hooks/useSourceTracker';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -100,7 +101,8 @@ export default function RequestClient() {
           phone: phone.trim(),
           comment: comment.trim() || undefined,
           source_url: typeof window !== 'undefined' ? window.location.href : '/request',
-          source_data: { source: 'request_page' },
+          // Откуда человек пришёл в этом визите (#4237): домен и метки ссылки.
+          source_data: { source: 'request_page', ...getSourceData() },
           pd_consent: true,
           pd_consent_purpose: 'operators',
         }),

@@ -14,13 +14,15 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tourPath } from '@/lib/tours/tour-url';
+import { tourRequestHref } from '@/lib/booking/request-prefill';
 import { createPlannerCache, fetchAvailabilityForTour } from '@/lib/planner';
 import { priceForAgent, priceWithUnitWords } from '@/lib/tours/price-label';
 import { containsPattern, escapeLike } from '@/lib/db/like';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { PriceTierMissError } from '@/lib/tours/price-tiers';
 import { honestTourPrice, loadPricingContext, composeHonestPrice } from '@/lib/tours/honest-price';
-import { dateInWindow, pastSeasonAgentWords, requestWindow, windowLabel, type RequestWindow } from '@/lib/tours/request-window';
+import { dateInWindow, pastSeasonAgentWords, requestWindow, seasonWindowView, windowLabel, type RequestWindow } from '@/lib/tours/request-window';
+import { acceptableRequestDate } from '@/lib/booking/date-param';
 import { SEASON_NOT_RECORDED } from '@/lib/tours/season-words';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql, anyDayLine, scheduleKindOf } from '@/lib/tours/schedule-kind';
@@ -1143,7 +1145,7 @@ export function collapseRuns(items: ReadonlyArray<{ date: string; label: string 
 async function onRequestWindow(
   tour: ResolvedTour, from: string, to: string, peopleRaw: string | undefined, notes: string[],
   window: RequestWindow, today: string,
-): Promise<string[]> {
+): Promise<{ lines: string[]; firstDate: string | null; people: number | null }> {
   const people = parsePeople(peopleRaw);
   if (peopleRaw != null && peopleRaw.trim() !== '' && people === null) {
     notes.push(`Число людей «${peopleRaw}» не распознано (нужно 1–30) — итог не посчитан.`);
@@ -1220,7 +1222,7 @@ async function onRequestWindow(
       + 'Ниже — дни, на которые можно отправить заявку оператору (это не бронь); возьмёт ли он дату, скажет он сам:'
     : `Тур "${tour.title}" (ID${tour.id}): расписания в системе нет — все даты свободны для заявки, оператор собирает группу под запрос:`;
   const runWord = seasonUnknown || seasonPast ? 'можно отправить заявку оператору' : 'свободно для заявки';
-  return [
+  const lines = [
     head,
     ...runs.map((r) => `- ${r.from === r.to ? dayIn(r.from, today)
       : `${r.from.slice(0, 4) === r.to.slice(0, 4) ? shortDate(r.from) : dayIn(r.from, today)}–${dayIn(r.to, today)}`}: ${runWord}, ${r.label}`),
@@ -1230,6 +1232,41 @@ async function onRequestWindow(
       ? [`Итог — сумма, которую посчитает заявка на эту дату и число людей (правила цены тура). ${GROUP_TOTAL_EXCLUDES_SENTENCE}`]
       : ['Итоговую сумму за группу на дату даёт этот же инструмент с параметром people.']),
   ];
+  return { lines, firstDate: dates[0] ?? null, people };
+}
+
+/**
+ * Строка «заявка на странице» под датами тура (#3955, пункт 1). До 11.12 тут
+ * стоял адрес с заглушкой `?date=<дата>`: модель или внешний агент должны были
+ * подставить дату сами, а могли передать человеку и саму заглушку — ссылку,
+ * которую форма не понимает. Теперь адрес собран из того, что инструмент уже
+ * знает: первая дата списка, на которую заявку можно отправить, и число людей,
+ * если его назвали (форма тура читает оба, lib/booking/request-prefill).
+ *
+ * Дата идёт в адрес, только если форма её примет: то же правило, что у формы
+ * (acceptableRequestDate с окном сезона seasonWindowView) — иначе форма молча
+ * снимет дату, а строка обещала бы её (Bugbot, PR 4275). Число людей форма
+ * урезает до предела группы тура, которого здесь нет, — это сказано словами.
+ * Чего не знаем — в адрес не ставим. Другая дата — та же ссылка с другим date=.
+ */
+export function requestPageLine(
+  tour: Pick<ResolvedTour, 'id' | 'slug' | 'season_start' | 'season_end' | 'duration_type' | 'multi_day_count' | 'duration_hours'>,
+  date: string | null,
+  people: number | null,
+  today: string = kamchatkaToday(),
+): string {
+  const window = requestWindow({
+    season_start: tour.season_start ?? null, season_end: tour.season_end ?? null,
+    duration_type: tour.duration_type ?? null, multi_day_count: tour.multi_day_count ?? null,
+    duration_hours: tour.duration_hours ?? null,
+  }, today);
+  const formDate = date && acceptableRequestDate(date, { today, season: seasonWindowView(window) }) ? date : null;
+  const url = `${getPublicBaseUrl()}${tourRequestHref(tourPath(tour), { date: formDate ?? undefined, guests: people ?? undefined })}`;
+  if (!formDate) return `Заявка оператору на странице: ${url}.`;
+  const filled = people
+    ? `датой ${shortDate(formDate)} и числом людей ${people} (больше предела группы тура форма не поставит)`
+    : `датой ${shortDate(formDate)}`;
+  return `Заявка оператору на странице: ${url} — форма откроется с ${filled}; для другой даты из списка замени date= в адресе (ГГГГ-ММ-ДД).`;
 }
 
 /** День через n суток (n может быть отрицательным), YYYY-MM-DD. */
@@ -1578,8 +1615,8 @@ async function availabilityForTour(
         // и раскрыть notes раньше значило бы потерять эту оговорку.
         const body = await onRequestWindow(tour, wFrom, wTo, args.people, notes, window, today);
         return [
-          ...notes, ...body,
-          `Заявка оператору на странице: ${getPublicBaseUrl()}${tourPath(tour)}?date=<дата>. Данные на ${shortDate(today)} (по Камчатке).`,
+          ...notes, ...body.lines,
+          `${requestPageLine(tour, body.firstDate, body.people, today)} Данные на ${shortDate(today)} (по Камчатке).`,
         ].join('\n');
       }
       if (keeps === null) {
@@ -1650,7 +1687,7 @@ async function availabilityForTour(
       ...await platformClosedLines(tour.id, from, to, today),
       // Ссылка — полным адресом: относительная у внешнего агента никуда не
       // ведёт (проверка MCP 29.09).
-      `Заявка оператору на странице: ${getPublicBaseUrl()}${tourPath(tour)}?date=<дата>. Данные на ${shortDate(today)} (по Камчатке).`,
+      `${requestPageLine(tour, shown.find((s) => !refused(s))?.date ?? null, people, today)} Данные на ${shortDate(today)} (по Камчатке).`,
       ...(totals
         ? [`Итог — сумма, которую посчитает заявка на эту дату и число людей (правила цены тура и заполненность даты). ${GROUP_TOTAL_EXCLUDES_SENTENCE}`]
         : ['Итоговую сумму за группу на дату даёт этот же инструмент с параметром people.']),

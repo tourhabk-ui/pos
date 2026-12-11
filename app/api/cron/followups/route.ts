@@ -14,6 +14,8 @@ import { pool } from '@/lib/db-pool';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { AI_SCORE_LABEL } from '@/lib/leads/ai-notice';
+import { followupDeliveryOutcome } from '@/lib/leads/followup-delivery';
 import { getPublicBaseUrl } from '@/lib/config';
 
 export const dynamic     = 'force-dynamic';
@@ -67,6 +69,7 @@ export async function GET(req: NextRequest) {
   let sent = 0;
   let skipped = 0;
   let failed = 0;
+  let stubbed = 0;
 
   for (const row of rows) {
     // Уже конвертирован — пропускаем без уведомления
@@ -97,7 +100,7 @@ export async function GET(req: NextRequest) {
       ``,
       `Турист: <b>${escHtml(row.lead_name)}</b>`,
       `Телефон: <code>${escHtml(row.lead_phone)}</code>`,
-      row.ai_score ? `Скор: ${scoreBar} ${row.ai_score}/100` : '',
+      row.ai_score ? `${AI_SCORE_LABEL}: ${scoreBar} ${row.ai_score}/100` : '',
       ``,
       row.message_text ? `<i>${escHtml(row.message_text)}</i>` : '',
       ``,
@@ -110,7 +113,7 @@ export async function GET(req: NextRequest) {
       `<b>${label}</b>`,
       ``,
       `Заявка <code>${escHtml(row.lead_id)}</code> без ответа.`,
-      row.ai_score ? `Скор: ${scoreBar} ${row.ai_score}/100` : '',
+      row.ai_score ? `${AI_SCORE_LABEL}: ${scoreBar} ${row.ai_score}/100` : '',
       'Имя и телефон — в MAX и в кабинете.',
     ].filter(Boolean).join('\n');
 
@@ -128,7 +131,14 @@ export async function GET(req: NextRequest) {
     // Третье состояние: недоставленное напоминание не помечается отправленным,
     // иначе оно исчезнет из очереди, не дойдя ни до кого. Прежний код ставил
     // 'sent' даже когда токена не было и отправки не происходило вовсе.
-    if (!res.delivered) {
+    // Заглушка в Telegram (MAX недоступен) — доставка сигнала: без этого то
+    // же напоминание уходило заглушкой каждые 30 минут (разбор 11.12).
+    const outcome = followupDeliveryOutcome(res);
+    if (outcome === 'stub') {
+      console.warn(`[cron/followups] ${row.id}: MAX недоступен, ушла заглушка в Telegram — напоминание закрыто, ПД в кабинете (${res.reason})`);
+      stubbed++;
+    }
+    if (outcome === 'failed') {
       console.error(`[cron/followups] ${row.id}: не доставлено (${res.channel}) — ${res.reason}`);
       failed++;
       continue;
@@ -143,5 +153,5 @@ export async function GET(req: NextRequest) {
 
   // Прогон, который ничего не доставил при непустой очереди, — отказ, а не
   // успех (§4.0): ok отражает исход, а не факт того, что цикл дошёл до конца.
-  return NextResponse.json({ ok: failed === 0, processed: rows.length, sent, skipped, failed });
+  return NextResponse.json({ ok: failed === 0, processed: rows.length, sent, skipped, failed, stubbed });
 }

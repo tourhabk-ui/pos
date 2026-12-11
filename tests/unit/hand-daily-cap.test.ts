@@ -197,7 +197,11 @@ describe('проводка в claude.yml', () => {
     // Каждый шаг между пределом и рукой, кроме сообщения в задачу, — под тем же условием.
     for (const s of steps.slice(capIdx + 1, handIdx)) {
       if (s.name === 'Сказать в задаче, что рука её не взяла') continue;
-      expect(s.if, s.name).toBe(ALLOWED);
+      // Условие «можно» обязано стоять первым и только сужаться через &&: шаг,
+      // который ещё и выбирает провайдера (переходник xAI), всё равно не идёт,
+      // когда предел исчерпан. `||` отпустил бы шаг мимо предела.
+      const cond = s.if ?? '';
+      expect(cond === ALLOWED || (cond.startsWith(`${ALLOWED} && `) && !cond.includes('||')), s.name).toBe(true);
     }
   });
 

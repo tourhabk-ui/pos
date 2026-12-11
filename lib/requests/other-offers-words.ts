@@ -12,12 +12,19 @@
  * tests/unit/request-other-offers.test.tsx (страница — рендером).
  */
 import { plural } from '@/lib/home/data-freshness';
+import { VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 /**
  * `calendar` — в календаре тура на дату хватает мест на всю группу;
+ * `vedar` — дата в календаре открыта, но число мест на ней назвал Ведар, а не
+ * оператор (метка 1543, план броней, пункт 0.8): «места есть» было бы
+ * обещанием, которого оператор не давал;
  * `by_request` — календаря у тура нет, дату подтверждает оператор.
  */
-export type OtherOfferSeats = 'calendar' | 'by_request';
+export type OtherOfferSeats = 'calendar' | 'vedar' | 'by_request';
+
+/** О дате Ведара в строке компании: та же пометка, что у витрин и ответов агенту (`VEDAR_SEATS_TAG`). */
+export const OTHER_OFFER_VEDAR_SEATS_RU = `дату в календаре открыл Ведар, а не оператор — ${VEDAR_SEATS_TAG}`;
 
 /**
  * Что это за список и кому уйдут данные. «Может принять» — это календарь, а
@@ -40,9 +47,9 @@ export const OTHER_OFFER_TOOK_RU = 'компания ответила Ведар
  */
 export function otherOfferSeatsWords(seats: OtherOfferSeats, people: number | null, said: OtherOfferSaid = null): string {
   if (said === 'take') return `${OTHER_OFFER_TOOK_RU}${people ? ` (${people} чел.)` : ''}`;
-  return seats === 'calendar'
-    ? `в календаре на эту дату места${people ? ` на ${people} чел.` : ''} есть`
-    : 'расписания на Ведаре нет — дату подтверждает оператор';
+  if (seats === 'calendar') return `в календаре на эту дату места${people ? ` на ${people} чел.` : ''} есть`;
+  if (seats === 'vedar') return OTHER_OFFER_VEDAR_SEATS_RU;
+  return 'расписания на Ведаре нет — дату подтверждает оператор';
 }
 
 /**

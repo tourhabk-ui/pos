@@ -1,0 +1,221 @@
+'use client';
+
+/**
+ * Экраны туриста мини-приложения (набор v2 Эскиза, 06.12): 01 Старт,
+ * 02 Куда идёте, 03 Маршрут, 07 SOS. «Моя поездка» и ваучер — trip.tsx,
+ * роли — roles.tsx, нет связи — offline.tsx.
+ *
+ * Данные — только живые публичные ответы сайта (/api/public/safety-status,
+ * /api/routes, /api/routes/<id>/verdict); значений-«примеров» нет. Не
+ * загрузилось — так и сказано, а не «спокойно». Погоды здесь нет: погоду
+ * владелец делает сам (05.12, «по погоде стоп»).
+ */
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Footprints, Users, Mountain, Search, FileText, Ban } from 'lucide-react';
+import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
+import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
+import { ExtLink } from './links';
+
+export const MCHS_FORM = 'https://forms.mchs.gov.ru/registration_tourist_groups/form';
+
+/* ─── 01 Старт ─────────────────────────────────────────────────────────── */
+export function StartScreen() {
+  return (
+    <Screen title="Ведар">
+      <h1 className="t">Как вы едете?</h1>
+      <Btn big href="/m/solo" icon={Footprints} title="Еду сам" sub="маршруты и закрытия" />
+      <Btn big href="/m/trip" icon={Users} title="Еду с гидом или оператором" sub="моя заявка и поездка" />
+      <Link className="pr" href="/m/cabinet">Я гид · оператор · партнёр</Link>
+    </Screen>
+  );
+}
+
+/* ─── Обстановка края: закрытия (янтарь) ───────────────────────────────── */
+interface SafetyStatus {
+  hasAlert: boolean; topTitle: string | null; source: string | null; dataUpdatedAt: string | null;
+  feedTitles?: string[]; feedWhen?: Array<{ createdAt: string | null } | null>;
+}
+
+type Load<T> = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ok'; data: T };
+
+function useJson<T>(url: string | null, pick: (body: unknown) => T | null): Load<T> {
+  const [s, setS] = useState<Load<T>>({ kind: 'loading' });
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    fetch(url, { cache: 'no-store', credentials: 'omit' })
+      .then(async (r) => {
+        const data = r.ok ? pick(await r.json()) : null;
+        if (alive) setS(data === null ? { kind: 'failed' } : { kind: 'ok', data });
+      })
+      .catch(() => { if (alive) setS({ kind: 'failed' }); });
+    return () => { alive = false; };
+    // pick — чистая функция модуля
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url]);
+  return s;
+}
+
+const pickSafety = (b: unknown): SafetyStatus | null => {
+  const d = (b as { data?: SafetyStatus } | null)?.data;
+  return d && typeof d === 'object' ? d : null;
+};
+
+/**
+ * Одна янтарная строка про край: закрытие маршрутов из ленты (со словом
+ * «закрыт»), иначе главное действующее предупреждение. Источник и время —
+ * из ответа. Красного здесь нет: закрытие ещё не про выбранный маршрут.
+ */
+export function RegionLine() {
+  const s = useJson('/api/public/safety-status', pickSafety);
+  if (s.kind === 'loading') return <Skeleton label="Загружаю обстановку…" height={92} bars={1} />;
+  if (s.kind === 'failed') {
+    return <Alert kind="am" title="Обстановку в крае сейчас не загрузил" text="Это не значит, что спокойно. Сводка — на сайте." source={<ExtLink className="lk" href="/safety">Сводка безопасности ↗</ExtLink>} />;
+  }
+  const d = s.data;
+  const titles = d.feedTitles ?? [];
+  const i = titles.findIndex((t) => /закрыт/i.test(t));
+  const title = i >= 0 ? titles[i]! : d.hasAlert ? d.topTitle : null;
+  if (!title) return null;
+  const when = i >= 0 ? d.feedWhen?.[i]?.createdAt ?? null : d.dataUpdatedAt;
+  return (
+    <Alert
+      kind="am"
+      title={title}
+      source={<>{d.source ? `${d.source}` : 'Сводка Ведара'}{when ? ` · ${kamchatkaTime(when)} по Камчатке` : ''}{' '}<ExtLink className="lk" href="/safety">Сводка ↗</ExtLink></>}
+    />
+  );
+}
+
+/* ─── 02 Куда идёте ────────────────────────────────────────────────────── */
+interface RouteBrief { id: string; title: string; distanceKm: number | null }
+const pickRoutes = (b: unknown): RouteBrief[] | null => {
+  const d = (b as { data?: unknown } | null)?.data;
+  if (!Array.isArray(d)) return null;
+  return d.filter((r): r is RouteBrief => typeof r?.id === 'string' && typeof r?.title === 'string')
+    .map((r) => ({ id: r.id, title: r.title, distanceKm: typeof r.distanceKm === 'number' ? r.distanceKm : null }));
+};
+
+const km = (n: number | null) => (n === null ? 'маршрут' : `маршрут · ${String(n).replace('.', ',')} км`);
+
+export function PlacesScreen() {
+  const routes = useJson('/api/routes?kind=route&sort=recommended&limit=12&brief=1', pickRoutes);
+  return (
+    <Screen title="Еду сам" back="/m">
+      <h1 className="t">Куда идёте?</h1>
+      <RegionLine />
+      {routes.kind === 'loading' && <Skeleton label="Загружаю маршруты…" height={252} bars={4} />}
+      {routes.kind === 'failed' && <Alert kind="am" title="Маршруты сейчас не загрузились" text="Повторите через минуту или откройте каталог на сайте." source={<ExtLink className="lk" href="/routes">Маршруты на сайте ↗</ExtLink>} />}
+      {routes.kind === 'ok' && routes.data.length > 0 && (
+        <Rows items={routes.data.map((r) => ({ icon: Mountain, title: r.title, sub: km(r.distanceKm), href: `/m/route/${r.id}` }))} />
+      )}
+      {routes.kind === 'ok' && routes.data.length === 0 && <p className="sm">Маршрутов в каталоге не нашлось.</p>}
+    </Screen>
+  );
+}
+
+/* ─── 03 Маршрут ───────────────────────────────────────────────────────── */
+interface Verdict {
+  verdict: { status: 'go' | 'caution' | 'no'; code: string; reason: string; unknown: string[]; label: string };
+  signals: { closures: Array<{ place: string; reason: string | null }> | null };
+  /** Когда сервер собрал вердикт (ISO). Время «данные на …» берётся отсюда, а не с часов телефона. */
+  checked_at?: string;
+}
+const pickVerdict = (b: unknown): Verdict | null => {
+  const v = b as Verdict | null;
+  return v && v.verdict && typeof v.verdict.status === 'string' ? v : null;
+};
+
+/** Время сервера из ответа вердикта; нет или не время — null (тогда подписи нет, а не «сейчас» с часов телефона). */
+export function serverCheckedAt(v: Verdict | null): number | null {
+  const t = typeof v?.checked_at === 'string' ? Date.parse(v.checked_at) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+const pickRoute = (b: unknown): RouteBrief | null => {
+  const d = (b as { data?: RouteBrief } | null)?.data;
+  return d && typeof d.title === 'string' ? { id: d.id, title: d.title, distanceKm: typeof d.distanceKm === 'number' ? d.distanceKm : null } : null;
+};
+
+/** Запрет, который красный: прямой запрет МЧС или закрытие точки/маршрута парком. */
+const RED_CODES = new Set(['alert_ban', 'point_closed', 'park_closed_hazard']);
+
+export function verdictAlert(v: Verdict['verdict']): { kind: 'rd' | 'am' | 'in'; title: string } {
+  if (v.status === 'no' && RED_CODES.has(v.code)) return { kind: 'rd', title: v.code === 'alert_ban' ? 'Запрет МЧС' : 'Маршрут закрыт' };
+  if (v.status === 'no') return { kind: 'am', title: 'Не сегодня' };
+  if (v.status === 'caution') return { kind: 'am', title: 'Осторожно' };
+  return { kind: 'in', title: 'Запретов на сегодня не нашёл' };
+}
+
+/**
+ * Текст плашки вердикта. Оговорка «не смог узнать … не значит, что спокойно»
+ * идёт в основном тексте, а не в серой строке источника (замечание Эскиза к #4232).
+ */
+export function verdictText(reason: string, banned: boolean, unknown: string[]): string {
+  const head = `${reason}${banned ? '. Не выходите на этот маршрут.' : ''}`;
+  if (unknown.length === 0) return head;
+  const sep = /[.!?]$/.test(head) ? ' ' : '. ';
+  return `${head}${sep}Не смог узнать: ${unknown.join(', ')}. Это не значит, что спокойно.`;
+}
+
+export function RouteScreen({ id }: { id: string }) {
+  const valid = /^[0-9a-f-]{36}$/i.test(id);
+  const route = useJson(valid ? `/api/routes/${id}` : null, pickRoute);
+  const verdict = useJson(valid ? `/api/routes/${id}/verdict` : null, pickVerdict);
+  const title = route.kind === 'ok' ? route.data.title : 'Маршрут';
+  const closed = verdict.kind === 'ok' && verdict.data.verdict.status === 'no';
+  const checkedAt = verdict.kind === 'ok' ? serverCheckedAt(verdict.data) : null;
+  return (
+    <Screen title={title} back="/m/solo">
+      {valid && <p className="sub" style={{ minHeight: 20 }}>{[
+        route.kind === 'ok' ? km(route.data.distanceKm) : null,
+        checkedAt !== null ? `данные на ${kamchatkaTime(checkedAt)} по Камчатке` : null,
+      ].filter(Boolean).join(' · ') || '\u00a0'}</p>}
+      {!valid && <Alert kind="am" title="Такого маршрута нет" />}
+      {valid && verdict.kind === 'loading' && <Skeleton label="Проверяю закрытия и запреты…" height={132} />}
+      {valid && verdict.kind === 'failed' && <Alert kind="am" title="Обстановку по маршруту не проверил" text="Это не значит, что спокойно. Перед выходом посмотрите сводку на сайте." source={<ExtLink className="lk" href="/safety">Сводка безопасности ↗</ExtLink>} />}
+      {verdict.kind === 'ok' && (() => {
+        const v = verdict.data.verdict;
+        const a = verdictAlert(v);
+        const closures = verdict.data.signals?.closures ?? [];
+        return (
+          <>
+            <Alert
+              kind={a.kind}
+              title={a.title}
+              text={verdictText(v.reason, a.kind === 'rd', v.unknown)}
+              source="Сводка Ведара по маршруту"
+              icon={a.kind === 'rd' ? Ban : undefined}
+            />
+            {closures.length > 0 && (
+              <div className="card"><h2>Закрытые точки на пути</h2>
+                {closures.map((c) => <p key={c.place}><b>{c.place}</b>{c.reason ? ` — ${c.reason}` : ''}</p>)}
+              </div>
+            )}
+          </>
+        );
+      })()}
+      <Btn primary={closed} href="/m/solo" icon={Search} title="Выбрать другой маршрут" />
+      <Alert kind="in" title="Регистрация в МЧС: уточните" text="Ведар не знает точно, нужна ли она на этом маршруте. Не считайте, что не нужна. Ведар в МЧС ничего не передаёт." source="Источник: МЧС России" />
+      <ExtBtn href={MCHS_FORM} icon={FileText} title="Форма МЧС России" sub="откроется в браузере · личные данные здесь не вводятся" />
+    </Screen>
+  );
+}
+
+/* ─── 07 SOS ───────────────────────────────────────────────────────────── */
+export function SosScreen() {
+  return (
+    <Screen title="SOS" back="/m" sosScreen>
+      <MiniAppCall112 />
+      <div className="card">
+        <h2>Что делать</h2>
+        <ol className="ol">
+          <li>Стойте на месте. Назовите дежурному координаты или ориентиры.</li>
+          <li>Ждите помощи на месте.</li>
+          <li>Есть спутниковый маяк или трекер — включите его сейчас.</li>
+        </ol>
+      </div>
+      <p className="sm">Если звонок не открылся, наберите 112 на телефоне вручную. Другие номера: 101 — пожарные и спасатели · 102 — полиция · 103 — скорая.</p>
+    </Screen>
+  );
+}
