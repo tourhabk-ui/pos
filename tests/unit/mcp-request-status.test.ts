@@ -29,9 +29,9 @@ import {
   leadState, seatState, stayDelivery, stayState, REQUEST_KEY_TTL_DAYS, REQUEST_STATUS_SQL,
   consentBy, confirmConsent, CONFIRM_CONSENT_SQL, AGENT_CONSENT_SOURCE, HUMAN_CONSENT_SOURCE, requestStatusPageUrl, REQUEST_STATUS_PAGE_PATH,
   consentPurposeForTool, consentWordingOf, readConsentPurpose, CONSENT_PURPOSE_SQL,
-  bookingState, buildRequestView, catalogTourOf, REQUEST_STATUS_BY_KEY_IDS_SQL, type StatusRow,
+  bookingState, buildRequestView, catalogTourOf, REQUEST_STATUS_BY_KEY_IDS_SQL, shownAnswerRef, type StatusRow,
 } from '@/lib/mcp/request-status';
-import { BOOKING_STATUSES, LEAD_STATUSES } from '@/lib/types/statuses';
+import { BOOKING_STATUSES, LEAD_STATUSES, UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { REQUEST_STATES, REQUEST_KINDS, REQUEST_KEY_MIN_CHARS, CONSENT_PURPOSES, ADDRESSEE_WORDS, ANSWER_RELAY_RULE, ANSWER_RELAY_RULE_EN } from '@/lib/mcp/request-status-schema';
 import { NOTICE_ANSWERS } from '@/lib/requests/chat-answer';
 import {
@@ -622,6 +622,9 @@ const TOUR_LEAD: StatusRow = {
   lead_id: 'L', lead_status: 'new', lead_requested_date: '2027-01-15', lead_tour: 'Облёт вулканов',
 };
 
+/** Заявка без адресата, которую очередь отдала менеджеру Ведара. */
+const ESCALATED: StatusRow = { ...TOUR_LEAD, tool_name: 'create_lead', lead_escalated: true, lead_addressed: false };
+
 describe('ответ туроператора кнопкой', () => {
   it('«Нет мест» при лиде new — отказ с датой, а не «ждём ответа»', () => {
     const v = buildRequestView({ ...TOUR_LEAD, lead_answer: 'no_seats' }, NOW);
@@ -691,22 +694,59 @@ describe('ответ туроператора кнопкой', () => {
   });
 
   it('эскалация кроном добивки — менеджер Ведара, а не «оператор связался»', () => {
-    const v = buildRequestView({ ...TOUR_LEAD, tool_name: 'create_lead', lead_status: 'contacted', lead_escalated: true }, NOW);
+    // Прежняя строка: до П1 (11.12) очередь при передаче сама ставила
+    // `contacted`, а причины передачи не писала.
+    const v = buildRequestView({ ...ESCALATED, lead_status: 'contacted' }, NOW);
     expect(v.state).toBe('in_progress');
-    expect(v.human).toMatch(/менеджеру Ведара/);
+    expect(v.human).toBe('Заявка передана менеджеру Ведара для ручной обработки.');
+    expect(v.next).toBe('Менеджер Ведара свяжется с человеком по телефону из заявки.');
     expect(v.human).not.toMatch(/связался/);
     // Почему отдал, не утверждается: операторов могли и не спросить.
     expect(v.human).not.toMatch(/не ответили/);
   });
 
-  it('П1 (11.12): эскалация статус не меняет — заявка `new`/`ai_qualified` с меткой тоже «у менеджера Ведара», а не «ждёт оператора»', () => {
-    for (const status of ['new', 'ai_qualified']) {
-      const v = buildRequestView({ ...TOUR_LEAD, tool_name: 'create_lead', lead_status: status, lead_escalated: true }, NOW);
+  it('П1 (11.12): эскалация статус не меняет — заявка без ответа человека с меткой тоже «у менеджера Ведара», а не «ждёт оператора»', () => {
+    for (const status of UNATTENDED_LEAD_STATUSES) {
+      const v = buildRequestView({ ...ESCALATED, lead_status: status, lead_escalated_reason: 'no_consent' }, NOW);
       expect(v.state, status).toBe('in_progress');
       expect(v.human, status).toMatch(/менеджеру Ведара/);
     }
     // Без метки — прежние слова: заявка ждёт оператора.
-    expect(buildRequestView({ ...TOUR_LEAD, tool_name: 'create_lead', lead_status: 'ai_qualified', lead_escalated: false }, NOW).state).toBe('awaiting_operator');
+    expect(buildRequestView({ ...ESCALATED, lead_status: 'ai_qualified', lead_escalated: false }, NOW).state).toBe('awaiting_operator');
+  });
+
+  // Метку передачи ничто не снимает. Одной метки для «менеджер свяжется» мало:
+  // это слова в будущем времени о заявке, которую уже ведёт кто-то другой.
+  it('заявку после передачи взяла компания — её ведёт компания, «менеджер свяжется» не говорится', () => {
+    for (const status of UNATTENDED_LEAD_STATUSES) {
+      const v = buildRequestView({ ...ESCALATED, lead_status: status, lead_escalated_reason: 'no_consent', lead_addressed: true }, NOW);
+      expect(v.state, status).toBe('awaiting_operator');
+      expect(v.human + v.next, status).not.toMatch(/менеджер/i);
+    }
+    // У прежней строки то же: адресат есть — говорит статус.
+    const old = buildRequestView({ ...ESCALATED, lead_status: 'contacted', lead_addressed: true }, NOW);
+    expect(old).toMatchObject({ state: 'operator_contacted', human: 'Оператор связался с человеком по заявке.' });
+  });
+
+  it('после передачи отметили «Связался» — «менеджер свяжется» в будущем времени больше не говорится', () => {
+    // Строка с П1: причина передачи записана, значит `contacted` поставил человек.
+    const v = buildRequestView({ ...ESCALATED, lead_status: 'contacted', lead_escalated_reason: 'no_consent' }, NOW);
+    expect(v.state).toBe('operator_contacted');
+    expect(v.human + v.next).not.toMatch(/Менеджер Ведара свяжется/);
+  });
+
+  it('есть ли у заявки адресат, не прочитано — «у менеджера» не утверждается', () => {
+    for (const addressed of [undefined, null]) {
+      const v = buildRequestView({ ...ESCALATED, lead_status: 'new', lead_addressed: addressed }, NOW);
+      expect(v.human, String(addressed)).not.toMatch(/менеджер/i);
+    }
+  });
+
+  it('статус после передачи ушёл дальше (предложение, бронь, закрытие) — говорит статус, а не «у менеджера»', () => {
+    for (const status of ['proposal_sent', 'converted', 'lost', 'cancelled', 'qualified']) {
+      const v = buildRequestView({ ...ESCALATED, lead_status: status, lead_escalated_reason: 'no_consent' }, NOW);
+      expect(v.human, status).not.toBe('Заявка передана менеджеру Ведара для ручной обработки.');
+    }
   });
 
   it('ответ кнопкой не теряется, когда адресат ещё и написал в переписке', () => {
@@ -742,6 +782,29 @@ describe('большая группа после отказа адресата �
 
   it('обычная заявка на «Нет мест» — по-прежнему отказ', () => {
     expect(buildRequestView({ ...TOUR_LEAD, lead_answer: 'no_seats' }, NOW).state).toBe('declined');
+  });
+
+  // Вид «передана другим операторам» построен из отказа прежнего адресата:
+  // его прочтение — доставка этого отказа (этап 2б). Вид «передана менеджеру»
+  // из отказа не построен. Иначе прочтение записывало отказ доставленным, и
+  // менеджеру уходило «звонить не нужно», хотя человеку обещан его звонок.
+  it('переданная группа: вид строит отказ прежнего адресата; у менеджера — уже нет', () => {
+    const passed: StatusRow = {
+      ...GROUP, opens_chat: true, lead_addressed: false, lead_declined_by: 'op-a', lead_answer: null,
+      lead_declined_answer_id: '17', lead_declined_answer: 'no_seats', lead_declined_reason: null,
+    };
+    expect(buildRequestView(passed, NOW).human).toMatch(/передана другим операторам/);
+    expect(shownAnswerRef(passed)).toEqual({ source: 'tour', id: '17' });
+
+    for (const status of UNATTENDED_LEAD_STATUSES) {
+      const atManager: StatusRow = { ...passed, lead_status: status, lead_escalated: true, lead_escalated_reason: 'no_consent' };
+      expect(buildRequestView(atManager, NOW).human, status).toBe('Заявка передана менеджеру Ведара для ручной обработки.');
+      expect(shownAnswerRef(atManager), status).toBeNull();
+    }
+    // Заявку после передачи менеджеру взяла компания: адресат есть, и вид
+    // говорит словами её статуса — отказ прежнего адресата его не строит.
+    const taken: StatusRow = { ...passed, lead_escalated: true, lead_escalated_reason: 'no_consent', lead_addressed: true };
+    expect(shownAnswerRef(taken)).toBeNull();
   });
 
   it('отказ по погоде или безопасности группу не передаёт (крон её не отдаёт) — отказ с проверкой безопасности', () => {

@@ -28,7 +28,7 @@ vi.mock('@/lib/agents/cron-lease', () => ({ claimCronWindow: async () => 'claime
 vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: vi.fn() }));
 
 import { GET } from '@/app/api/cron/leads-followup/route';
-import { FOLLOWUP_LEADS_SQL } from '@/lib/leads/followup-scope';
+import { FOLLOWUP_LEADS_SQL, TAKE_LEAD_INTO_WORK_SQL } from '@/lib/leads/followup-scope';
 
 const SRC = readFileSync(join(process.cwd(), 'app/api/cron/leads-followup/route.ts'), 'utf8');
 const LEAD = { id: 'l-1', name: 'Анна Обычная', phone: '+79990000003', source_data: {}, pd_consent_version: '2026-10-08' };
@@ -41,7 +41,7 @@ async function sentToOperator(address: { telegram_chat_id: string | null; user_t
   queryMock.mockReset();
   queryMock.mockImplementation(async (sql: string) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: [LEAD] };
-    if (/SELECT TRUE AS ok FROM leads/.test(sql)) return { rows: [{ ok: true }] };
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '1', with_telegram: '1', with_max: '1' }] };
     if (/FROM partners p/.test(sql)) return { rows: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Оператор', slug: 'op', ...address }] };
     return { rows: [], rowCount: 1 };

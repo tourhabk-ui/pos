@@ -38,21 +38,41 @@
 
 export type SchedulerKind = 'workflow' | 'stage' | 'external' | 'manual' | 'undeclared';
 
-export interface SchedulerDeclaration {
+interface DeclarationBase {
   kind: 'external' | 'manual';
-  /**
-   * agent_id, под которым роут пишет прогоны в `agent_run_history`
-   * (`recordCronRun`). Есть — панель «AI и автоматизации» показывает последний
-   * прогон и время с него, хотя расписание снаружи нам по-прежнему не видно.
-   */
-  agentId?: string;
-  /** Ожидаемый период между прогонами, мин — для расчёта «опаздывает/молчит» по agentId. */
-  everyMin?: number;
   /** Что обещает шапка роута (external) или что роут делает (manual). */
   note: string;
   /** Меняет ли данные. Ручной пишущий разбор опаснее ручной переписи. */
   writes: boolean;
 }
+
+/**
+ * Роут сам пишет свои прогоны в журнал. Имя агента и ожидаемый период
+ * объявляются только парой: без периода судить о работе не по чему, без имени
+ * нечего читать. Объявление с одним из двух не соберётся.
+ */
+interface WritesRuns {
+  /**
+   * agent_id, под которым роут пишет прогоны в `agent_run_history`
+   * (`recordCronRun`). Панель «AI и автоматизации» показывает последний прогон
+   * с работой и время с него, хотя расписание снаружи нам по-прежнему не
+   * видно. Запись о пропуске (`metadata.skip_reason`: «вне окна», «уже
+   * отправлен») прогоном с работой не считается.
+   */
+  agentId: string;
+  /**
+   * Ожидаемый период между прогонами с работой, мин. По нему живость считает
+   * `/api/admin/agents/liveness` (поле `run_liveness`: жив / опоздал / мёртв —
+   * тем же правилом, что у кронов реестра), а панель показывает её рядом с
+   * последним прогоном. Сторож связки: tests/unit/liveness-external-last-run.test.tsx.
+   */
+  everyMin: number;
+}
+
+/** Роут прогонов не пишет: о его работе из журнала сказать нечего. */
+interface NoRunJournal { agentId?: undefined; everyMin?: undefined }
+
+export type SchedulerDeclaration = DeclarationBase & (WritesRuns | NoRunJournal);
 
 export interface StageDeclaration {
   kind: 'stage';
@@ -93,12 +113,12 @@ export const EXTERNAL_SCHEDULE: Record<string, SchedulerDeclaration> = {
   },
   'leads-followup': {
     kind: 'external', writes: true,
-    note: 'шапка: «cron-job.org каждые 30 минут» — добивка лидов и эскалация к админу; вторая нога — супервизор start.js (П1, 11.12), последний прогон виден по agentId',
+    note: 'шапка: «cron-job.org каждые 30 минут» — очередь заявок без адресата и передача менеджеру; вторая нога — супервизор start.js (П1, 11.12)',
     agentId: 'leads-followup', everyMin: 30,
   },
   digest: {
     kind: 'external', writes: true,
-    note: 'шапка: «cron-job.org 1 раз в день в 09:00 KMT»; вторая нога — супервизор start.js (П1, 11.12), последний прогон виден по agentId',
+    note: 'шапка: «cron-job.org 1 раз в день в 09:00 KMT»; вторая нога — супервизор start.js (П1, 11.12). Прогон с работой — отправка дайджеста или отказ отправки; пропуски вне окна не в счёт',
     agentId: 'digest', everyMin: 1440,
   },
   'legislation-sync': {

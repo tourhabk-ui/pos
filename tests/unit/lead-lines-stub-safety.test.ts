@@ -29,7 +29,7 @@ vi.mock('@/lib/agents/cron-lease', () => ({ claimCronWindow: async () => 'claime
 vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: vi.fn() }));
 
 import { GET } from '@/app/api/cron/leads-followup/route';
-import { FOLLOWUP_LEADS_SQL } from '@/lib/leads/followup-scope';
+import { FOLLOWUP_LEADS_SQL, TAKE_LEAD_INTO_WORK_SQL } from '@/lib/leads/followup-scope';
 import { tripRequestLines, tripFactsOf, PLAN_UNREADABLE } from '@/lib/planner/trip-request-lines';
 import { notifyAdminNewLead } from '@/lib/notifications/telegram-channel';
 
@@ -59,7 +59,7 @@ beforeEach(() => {
   queryMock.mockImplementation(async (sql: string) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: [BROKEN, NEXT] };
     // Крон перед передачей сверяет, что заявку не отменил клиент (1427): заявка жива.
-    if (/SELECT TRUE AS ok FROM leads/.test(sql)) return { rows: [{ ok: true }] };
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '1', with_telegram: '1', with_max: '1' }] };
     if (/FROM partners p/.test(sql)) return { rows: [OPERATOR] };
     return { rows: [] };

@@ -88,6 +88,7 @@ import {
 } from '@/lib/mcp/request-status-schema';
 import { DECLINE_REASON_LABEL, DECLINE_REASONS, type DeclineReason } from '@/lib/requests/chat-answer-buttons';
 import { LEAD_ANSWER_DATE_SQL, ruAnswerDate } from '@/lib/requests/answer-date';
+import { partnerQueueKeySql } from '@/lib/leads/followup-state';
 import { SELLER_CLOSED_ACTION, isClientLostReason, isLostReason } from '@/lib/leads/lost-reason';
 import {
   BOOKING_STATUSES, LEAD_CLIENT_CANCELLED, LEAD_STATUSES, UNATTENDED_LEAD_STATUSES, type BookingStatus, type LeadStatus,
@@ -425,6 +426,8 @@ export interface StatusRow {
   lead_partner_answer_id?: string | null;
   /** Крон добивки отдал лид менеджеру (`source_data.escalated_to_admin`); до П1 (11.12) он ещё и ставил `contacted`. */
   lead_escalated?: boolean | null;
+  /** Причина передачи менеджеру (`source_data.escalated_reason`): пишется с П1 (11.12), у прежних строк её нет. */
+  lead_escalated_reason?: string | null;
   /** Заявка на группу больше мест тура (`source_data.group_over_seats`) и кто от неё отказался (`declined_by`). */
   /** Номер ответа кнопкой (partner_incoming_answers.id), который читает статус. */
   lead_answer_id?: string | null;
@@ -841,10 +844,8 @@ function leadAnswerView(row: StatusRow, purpose: ConsentPurpose, requested: stri
   if (view) return view;
   // Крон добивки отдал заявку менеджеру: «оператор связался» было бы неправдой —
   // с человеком ещё никто не говорил. Почему отдал, здесь не утверждается:
-  // операторов могли и не спросить. С П1 (11.12) крон статус не меняет — заявка
-  // остаётся `new`/`ai_qualified`; `contacted` с той же меткой — прежние строки.
-  if (row.lead_escalated === true && status !== null
-    && (status === 'contacted' || (UNATTENDED_LEAD_STATUSES as readonly string[]).includes(status))) {
+  // операторов могли и не спросить.
+  if (atManager(row, status)) {
     return {
       state: 'in_progress',
       human: 'Заявка передана менеджеру Ведара для ручной обработки.',
@@ -857,6 +858,26 @@ function leadAnswerView(row: StatusRow, purpose: ConsentPurpose, requested: stri
     return { ...GROUP_PASSED_ON, human: 'Оператор тура не смог взять всю группу; заявка передана другим операторам того же вида туров.' };
   }
   return null;
+}
+
+/**
+ * Заявка сейчас у менеджера Ведара: очередь отдала её ему, и с тех пор её
+ * никто не взял и не отметил. Метку `escalated_to_admin` ничто не снимает,
+ * поэтому одной метки мало (проверка 11.12): после того как заявку взяла
+ * компания или кто-то отметил «Связался», вид продолжал обещать «менеджер
+ * свяжется» — в будущем времени о том, что уже случилось или уже не его дело.
+ *
+ *   - адресата нет: заявку, которую взяла компания, ведёт она;
+ *   - статус — без ответа человека. С П1 (11.12) очередь статус не меняет, и
+ *     `contacted` у такой заявки ставит человек;
+ *   - `contacted` — только у прежних строк: до П1 очередь сама ставила его при
+ *     передаче, и «оператор связался» о них неправда. Прежняя строка узнаётся
+ *     по тому, что причины передачи (`escalated_reason`, пишется с П1) в ней нет.
+ */
+function atManager(row: StatusRow, status: string | null): boolean {
+  if (row.lead_escalated !== true || row.lead_addressed !== false || status === null) return false;
+  if ((UNATTENDED_LEAD_STATUSES as readonly string[]).includes(status)) return true;
+  return status === 'contacted' && !row.lead_escalated_reason;
 }
 
 /**
@@ -898,6 +919,12 @@ export function shownTourAnswerId(row: StatusRow): string | null {
  */
 function groupHandOffAnswerId(row: StatusRow): string | null {
   if (row.lead_group_over !== true || row.lead_addressed !== false || !row.lead_declined_by) return null;
+  // Заявка уже у менеджера: вид говорит «передана менеджеру» и об отказе
+  // оператора молчит — он построен не из отказа. Иначе прочтение такого вида
+  // записывалось доставкой отказа, и менеджеру уходило «ответ оператора до
+  // клиента дошёл — звонить не нужно», хотя человеку только что обещан его
+  // звонок (проверка 11.12 на настоящем PostgreSQL).
+  if (atManager(row, row.lead_status ?? null)) return null;
   if (!row.lead_declined_answer_id || !groupPassedOnAnswer(row.lead_declined_answer, row.lead_declined_reason ?? null)) return null;
   const status = row.lead_status ?? null;
   if (status === null || !(UNATTENDED_LEAD_STATUSES as readonly string[]).includes(status)) return null;
@@ -1025,6 +1052,7 @@ const REQUEST_STATUS_SELECT = `
          pa.id::text AS lead_answer_id, pa.answer AS lead_answer, pa.decline_reason AS lead_decline_reason,
          la.answer AS lead_partner_answer, la.id AS lead_partner_answer_id,
          (l.source_data->>'escalated_to_admin') = 'true' AS lead_escalated,
+         l.source_data->>'escalated_reason' AS lead_escalated_reason,
          (l.source_data->>'group_over_seats') = 'true' AS lead_group_over,
          l.source_data->>'declined_by' AS lead_declined_by,
          pd.id AS lead_declined_answer_id, pd.answer AS lead_declined_answer, pd.decline_reason AS lead_declined_reason,
@@ -1043,7 +1071,8 @@ const REQUEST_STATUS_SELECT = `
           -- мог сам выбрать другую, и ответ о прежней дате о новой не говорит.
           -- Уникальность (предмет, партнёр, дата) — не больше строки на ключ.
           AND pa.subject_date IS NOT DISTINCT FROM ${LEAD_ANSWER_DATE_SQL('l')}
-    -- Отказ того, кто отказался от большой группы (declined_by — slug), на
+    -- Отказ того, кто отказался от большой группы (declined_by — ключ очереди:
+    -- slug, а у карточки без него — id, lib/leads/followup-state), на
     -- дату заявки — только пока адресата нет: из него построен вид «заявка
     -- передана другим операторам» (Bugbot к #3263).
     LEFT JOIN LATERAL (
@@ -1052,7 +1081,7 @@ const REQUEST_STATUS_SELECT = `
         JOIN partner_incoming_answers pda
           ON pda.partner_id = dp.id AND pda.subject_kind = 'lead' AND pda.subject_id = k.lead_id::text
          AND pda.subject_date IS NOT DISTINCT FROM ${LEAD_ANSWER_DATE_SQL('l')}
-       WHERE l.operator_id IS NULL AND dp.slug = l.source_data->>'declined_by'
+       WHERE l.operator_id IS NULL AND ${partnerQueueKeySql('dp')} = l.source_data->>'declined_by'
        LIMIT 1
     ) pd ON k.lead_id IS NOT NULL
     LEFT JOIN LATERAL (

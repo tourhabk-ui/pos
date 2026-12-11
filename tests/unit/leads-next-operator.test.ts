@@ -38,7 +38,7 @@ vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: vi.fn() }));
 import { GET } from '@/app/api/cron/leads-followup/route';
 import { pickNextOperator } from '@/lib/leads/next-operator';
 import { companyLot, offerOrderDay } from '@/lib/tours/offer-order';
-import { FOLLOWUP_LEADS_SQL } from '@/lib/leads/followup-scope';
+import { FOLLOWUP_LEADS_SQL, TAKE_LEAD_INTO_WORK_SQL } from '@/lib/leads/followup-scope';
 
 const IDS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333',
   '44444444-4444-4444-8444-444444444444', '55555555-5555-4555-8555-555555555555'];
@@ -108,8 +108,8 @@ function db(leads: unknown[], byInterests: unknown[], anyOperator: unknown[]) {
   queryMock.mockReset();
   queryMock.mockImplementation(async (sql: string) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: leads };
-    // Крон перед передачей сверяет, что заявку не отменил клиент (1427): заявка жива.
-    if (/SELECT TRUE AS ok FROM leads/.test(sql)) return { rows: [{ ok: true }] };
+    // Крон перед передачей берёт заявку в работу; отменённую клиентом взять не выходит (1427). Здесь заявка жива.
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: [{ ok: true }] };
     if (/COUNT\(\*\) AS total/.test(sql)) return { rows: [{ total: '3', with_telegram: '0', with_max: '3' }] };
     if (/FROM partners p/.test(sql)) {
       partnerQueries.push(sql);
@@ -123,7 +123,7 @@ const call = () => GET(new NextRequest('https://vedarai.ru/api/cron/leads-follow
 const sentTo = () => noticeMock.mock.calls.map((c) => (c[0] as { maxChatId: string }).maxChatId);
 /** Slug, который крон дописал в notified_operators лида. */
 const notified = () => queryMock.mock.calls
-  .filter(([sql]) => /UPDATE leads/.test(String(sql)))
+  .filter(([sql]) => sql !== TAKE_LEAD_INTO_WORK_SQL && /UPDATE leads/.test(String(sql)))
   .map(([, params]) => (JSON.parse(String((params as unknown[])[0])) as { notified_operators: string[] }).notified_operators.at(-1));
 
 /** Полдень по Камчатке в названный день: дата по Камчатке равна названной. */

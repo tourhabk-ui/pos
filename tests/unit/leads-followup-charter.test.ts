@@ -36,7 +36,7 @@ vi.mock('@/lib/agents/cron-heartbeat', () => ({ recordCronRun: vi.fn() }));
 import { GET } from '@/app/api/cron/leads-followup/route';
 import { recordSourceEventQuietly } from '@/lib/crm/events';
 import { PD_CONSENT_CARRIER_VERSION, PD_CONSENT_RENTAL_VERSION } from '@/lib/legal/pd-consent';
-import { addressedToPartnerOnly, FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS } from '@/lib/leads/followup-scope';
+import { addressedToPartnerOnly, FOLLOWUP_LEADS_SQL, FOLLOWUP_LEADS_PARAMS, TAKE_LEAD_INTO_WORK_SQL } from '@/lib/leads/followup-scope';
 
 const CHARTER = { id: 'l-charter', name: 'Иван Машинов', phone: '+79990000001', source_data: { kind: 'charter', carrier_slug: 'shatun' }, pd_consent_version: PD_CONSENT_CARRIER_VERSION };
 const CONSENT_ONLY = { id: 'l-consent', name: 'Пётр Согласов', phone: '+79990000002', source_data: {}, pd_consent_version: PD_CONSENT_CARRIER_VERSION };
@@ -84,6 +84,9 @@ beforeEach(() => {
       // Пул «пропустил» заявки на машину и на прокат — проверяется второй замок, в цикле.
       return { rows: selected };
     }
+    // Взятие в работу перед передачей: отменённую клиентом за время прогона заявку
+    // взять не выходит (1427), как и ту, которую ведёт другой прогон.
+    if (sql === TAKE_LEAD_INTO_WORK_SQL) return { rows: cancelledMeanwhile.has(String(params?.[0])) ? [] : [{ ok: true }] };
     // Запись «заявка ничейная»: условие на статус — отмену клиента она не затирает (1427).
     if (/UPDATE leads SET operator_id = NULL, status = 'new'/.test(sql)) {
       return { rows: [], rowCount: cancelledAtFree.has(String(params?.[0])) ? 0 : 1 };
@@ -92,8 +95,6 @@ beforeEach(() => {
     if (/FROM partners p/.test(sql)) return { rows: noOperators ? [] : [OPERATOR] };
     // Эскалация менеджеру: «связались» с условием на статус (1427).
     if (/escalated_to_admin/.test(String(params?.[0] ?? ''))) return { rows: [], rowCount: cancelledAtEscalation.has(String(params?.[1])) ? 0 : 1 };
-    // Повторная сверка перед передачей (1427): заявку за время прогона не отменил клиент.
-    if (/SELECT TRUE AS ok FROM leads/.test(sql)) return { rows: cancelledMeanwhile.has(String(params?.[0])) ? [] : [{ ok: true }] };
     return { rows: [] };
   });
 });
@@ -106,6 +107,10 @@ afterEach(() => {
 const call = () => GET(new NextRequest('https://vedarai.ru/api/cron/leads-followup', {
   headers: { authorization: 'Bearer test-secret' },
 }));
+/** Взятия заявок в работу — параметрами. */
+const takes = () => queryMock.mock.calls.filter(([sql]) => sql === TAKE_LEAD_INTO_WORK_SQL).map(([, params]) => params as unknown[]);
+/** Записи в заявки после взятия в работу: состояние очереди, снятие адресата, эскалация. */
+const stateWrites = () => queryMock.mock.calls.filter(([sql]) => sql !== TAKE_LEAD_INTO_WORK_SQL && /UPDATE leads/.test(String(sql)));
 
 describe('добивка лидов и заявка на машину', () => {
   it('заявка на машину и на прокат не уходит никому; обычный лид — следующему оператору', async () => {
@@ -128,9 +133,10 @@ describe('добивка лидов и заявка на машину', () => {
     const sent = JSON.stringify(noticeMock.mock.calls);
     expect(sent).not.toMatch(/Анна Обычная|Иван Машинов|Пётр Согласов|Олег Арендов|Зоя Прокатова|Вера Поездкина|\+7999000000[1-6]/);
 
-    // Заявки на машину и на прокат не помечены как добитые и не эскалированы: их ведёт менеджер.
-    const updates = queryMock.mock.calls.filter(([sql]) => /UPDATE leads/.test(String(sql)));
-    expect(updates.map(([, params]) => (params as unknown[])[1])).toEqual(['l-plain']);
+    // Заявки на машину и на прокат не помечены как добитые и не эскалированы: их
+    // ведёт менеджер. Очередь их и в работу не берёт.
+    expect(stateWrites().map(([, params]) => (params as unknown[])[1])).toEqual(['l-plain']);
+    expect(takes().map((params) => params[0])).toEqual(['l-plain']);
   });
 
   it('клиент отменил заявку, пока прогон шёл по списку, — её имя и телефон никому не уходят и статус не трогается (1427)', async () => {
@@ -140,11 +146,12 @@ describe('добивка лидов и заявка на машину', () => {
     expect((await res.json() as { processed: number }).processed).toBe(0);
     expect(alertMock).not.toHaveBeenCalled();
     expect(noticeMock).not.toHaveBeenCalled();
-    expect(queryMock.mock.calls.filter(([sql]) => /UPDATE leads/.test(String(sql)))).toHaveLength(0);
-    // Сверка спрашивает именно статус «отменена клиентом» — и что заявку без
-    // адресата за время прогона не взяла компания (третий параметр — «адресат был»).
-    const probe = queryMock.mock.calls.find(([sql]) => /SELECT TRUE AS ok FROM leads/.test(String(sql)));
-    expect(probe?.[1]).toEqual(['l-plain', 'cancelled', false]);
+    expect(stateWrites()).toHaveLength(0);
+    // Взятие в работу спрашивает статусы, в которых заявку ещё предлагают
+    // («отменена клиентом» среди них нет), — и что заявку без адресата за время
+    // прогона не взяла компания (третий параметр — «адресат был»).
+    expect(takes()).toEqual([['l-plain', ['new', 'ai_processing', 'ai_qualified'], false]]);
+    expect((takes()[0]![1] as string[])).not.toContain('cancelled');
   });
 
   it('большая группа после отказа адресата: «ничейной» её делает запись с условием на статус; отменил клиент в этот миг — никому не уходит (1427)', async () => {
@@ -156,9 +163,9 @@ describe('добивка лидов и заявка на машину', () => {
     expect((free?.[1] as unknown[])[0]).toBe('l-group');
     expect((free?.[1] as unknown[])[3]).toBe('cancelled');
     expect(noticeMock).toHaveBeenCalledTimes(1);
-    // У заявки с адресатом сверка не требует «без адресата»: его снимает запись выше.
-    const probe = queryMock.mock.calls.find(([sql]) => /SELECT TRUE AS ok FROM leads/.test(String(sql)));
-    expect(probe?.[1]).toEqual(['l-group', 'cancelled', true]);
+    // У заявки с адресатом взятие в работу не требует «без адресата»: его снимает
+    // запись выше. Статусы — те, в которых группу после отказа передают дальше.
+    expect(takes()).toEqual([['l-group', ['new', 'ai_qualified', 'lost'], true]]);
 
     // Клиент отменил между сверкой и записью: строка не обновилась — заявку не передаём.
     noticeMock.mockClear();
@@ -168,7 +175,7 @@ describe('добивка лидов и заявка на машину', () => {
     expect((await res.json() as { processed: number }).processed).toBe(0);
     expect(noticeMock).not.toHaveBeenCalled();
     expect(alertMock).not.toHaveBeenCalled();
-    expect(queryMock.mock.calls.filter(([sql]) => /UPDATE leads/.test(String(sql)))).toHaveLength(1);
+    expect(stateWrites()).toHaveLength(1);
   });
 
   it('эскалация менеджеру: статус НЕ меняется, ложится метка; условие на статус сохранено, событие в ленту — только если метка легла (1427, П1 11.12)', async () => {

@@ -19,6 +19,7 @@ import { NOT_CLIENT_CANCELLED_SQL } from '@/lib/leads/client-cancelled';
 import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
+import { QUEUE_STATE_KEYS } from '@/lib/leads/followup-state';
 import { noteLeadAdminCard } from '@/lib/leads/admin-card';
 
 /**
@@ -174,10 +175,17 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
   // целиком) не принимается — иначе форма сайта подписалась бы «ИИ-агент · MCP»
   // (ревью безопасности #3157). Инструмент вне вызова инструмента — тоже;
   // внутри него записанный исполнителем не перетирается.
+  //
+  // Состояние очереди заявок (кому предлагали, сколько получили, «передана
+  // менеджеру») пишет только очередь (lib/leads/followup-state, 11.12). Заявка
+  // рождается без него, кто бы её ни создавал: форма с `escalated_to_admin`
+  // навсегда выпадала из очереди, а с `followup_count` — сообщала менеджеру
+  // «получили компаний: N», хотя заявку не видел никто.
+  const incoming = withoutKeys(params.source_data, [...QUEUE_STATE_KEYS]);
   const entryCtx = currentLeadEntry();
   const entered = entryCtx
-    ? { ...withoutKeys(params.source_data, ['entry']), entry: entryCtx.entry, tool: params.source_data?.tool ?? entryCtx.tool }
-    : withoutKeys(params.source_data, ['entry', 'tool']);
+    ? { ...withoutKeys(incoming, ['entry']), entry: entryCtx.entry, tool: incoming?.tool ?? entryCtx.tool }
+    : withoutKeys(incoming, ['entry', 'tool']);
 
   // Отпечаток плана поездки (аудит планировщика 07.11, H8) — пишется в
   // source_data, чтобы следующая заявка с тем же планом его нашла.

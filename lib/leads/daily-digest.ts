@@ -15,6 +15,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { KAMCHATKA_UTC_OFFSET_HOURS, kamchatkaDate } from '@/lib/analytics/kamchatka-day';
+import { redactChatPD } from '@/lib/security/pii-redact';
 
 /** agent_id в agent_run_history, в аренде окна и в панели «AI и автоматизации». */
 export const DAILY_DIGEST_AGENT_ID = 'digest';
@@ -43,4 +44,42 @@ export async function dailyDigestAlreadySent(digestDate: string): Promise<boolea
     [digestDate, DAILY_DIGEST_AGENT_ID],
   );
   return rows.length > 0;
+}
+
+/** Сколько знаков свободного текста заявки читает дайджест: маска на длинной строке дорога. */
+export const DIGEST_TEXT_READ_MAX = 300;
+/** Сколько знаков «что просят» дайджест показывает. */
+export const DIGEST_INTEREST_MAX = 80;
+
+/**
+ * «Что просят» в строке заявки дайджеста — без персональных данных.
+ *
+ * Название маршрута и комментарий — свободный ввод публичной формы: человек
+ * пишет туда «Перезвоните: +7 914 …, Иван Петров». Дайджест уходит в Telegram
+ * и в промпт зарубежной модели, а комментарии рядом с обоими местами обещали,
+ * что имени и телефона там нет. Пока дайджест показывал только статус `new`,
+ * список почти всегда был пуст (конвейер за секунды ставит `ai_qualified`); с
+ * П1 (11.12) он показывает все заявки без ответа человека, и текст пошёл бы
+ * наружу каждый день (проверка 11.12).
+ *
+ * Маска — та же, что у текста, уходящего партнёру в Telegram (`redactChatPD`):
+ * телефон, почта, ссылки, ники, имя, которым человек представился, и имя из
+ * заявки. Имя заявки нужно только здесь, чтобы убрать его из текста; дальше
+ * строки оно не идёт.
+ *
+ * Порядок: прочитать не больше `DIGEST_TEXT_READ_MAX` знаков (маска на
+ * длинной строке дорога), убрать хвост обрезанного текста, маска, и только
+ * потом укоротить до показа. Хвост убирается, потому что чтение могло
+ * разрезать телефон или почту пополам, а половину маска уже не узнаёт.
+ */
+export function digestLeadInterest(row: { route_title: string | null; comment: string | null; name: string | null }): string {
+  const read = row.route_title ?? row.comment ?? '';
+  const raw = read.length < DIGEST_TEXT_READ_MAX
+    ? read
+    : read.slice(0, DIGEST_TEXT_READ_MAX).replace(/\S*$/, '').replace(/[\d+()\s.-]+$/, '');
+  const masked = redactChatPD(raw, [row.name]).replace(/\s+/g, ' ').trim();
+  if (masked === '') return '—';
+  if (masked.length <= DIGEST_INTEREST_MAX) return masked;
+  // Половина суррогатной пары в конце — не символ: Telegram такой текст не примет.
+  return `${masked.slice(0, DIGEST_INTEREST_MAX).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }

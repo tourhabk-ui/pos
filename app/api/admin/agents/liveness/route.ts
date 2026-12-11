@@ -40,14 +40,12 @@ export async function GET(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
 
   // Последний запуск по каждому инструментированному agent_id
-  // Плюс внешние кроны с телеметрией (leads-followup, digest — П1, 11.12): расписание
+  const agentIds = Array.from(new Set(CRON_REGISTRY.map(e => e.agentId).filter((x): x is string => x !== null)));
+  const lastByAgent = new Map<string, LastRow>();
+  // Внешние кроны с телеметрией (leads-followup, digest — П1, 11.12): расписание
   // у них снаружи, но каждый прогон роут пишет в agent_run_history сам.
   const externalAgentIds = Object.values(EXTERNAL_SCHEDULE).map(d => d.agentId).filter((x): x is string => !!x);
-  const agentIds = Array.from(new Set([
-    ...CRON_REGISTRY.map(e => e.agentId).filter((x): x is string => x !== null),
-    ...externalAgentIds,
-  ]));
-  const lastByAgent = new Map<string, LastRow>();
+  const lastWorkByAgent = new Map<string, LastRow>();
 
   if (agentIds.length > 0) {
     try {
@@ -59,6 +57,28 @@ export async function GET(request: NextRequest) {
         [agentIds],
       );
       for (const r of rows) lastByAgent.set(r.agent_id, r);
+    } catch (err) {
+      return NextResponse.json(
+        { success: false, error: err instanceof Error ? err.message : 'Ошибка БД' },
+        { status: 500 },
+      );
+    }
+  }
+
+  // У внешних — последняя запись о РАБОТЕ, а не о пропуске. Дайджест пишет
+  // строку на каждый стук супервизора («вне окна», «уже отправлен»): по
+  // последней строке любого вида день без дайджеста читался бы «прогон 5 минут
+  // назад, успех» (проверка 11.12). Пропуск узнаётся по `metadata.skip_reason`.
+  if (externalAgentIds.length > 0) {
+    try {
+      const { rows } = await pool.query<LastRow>(
+        `SELECT DISTINCT ON (agent_id) agent_id, status, started_at::text
+           FROM agent_run_history
+          WHERE agent_id = ANY($1) AND COALESCE(metadata->>'skip_reason', '') = ''
+          ORDER BY agent_id, started_at DESC`,
+        [externalAgentIds],
+      );
+      for (const r of rows) lastWorkByAgent.set(r.agent_id, r);
     } catch (err) {
       return NextResponse.json(
         { success: false, error: err instanceof Error ? err.message : 'Ошибка БД' },
@@ -115,23 +135,33 @@ export async function GET(request: NextRequest) {
   // отсутствовало (§4.0): молчание панели читается как «всё запланировано».
   const outside = {
     external: Object.entries(EXTERNAL_SCHEDULE).map(([endpoint, d]) => {
-      // Расписание снаружи по-прежнему «не знаю» (liveness не меняется), но если
-      // роут сам пишет прогоны, последний из них показываем: отсутствие свежего
-      // видно глазом, а не угадывается (П1, 11.12).
-      const last = d.agentId ? lastByAgent.get(d.agentId) ?? null : null;
-      return {
+      const declared = {
         endpoint: `/api/cron/${endpoint}`,
         note: d.note,
         writes: d.writes,
-        // Подтвердить исполнение из репозитория нечем — так и говорим.
+        // Подтвердить расписание из репозитория нечем — так и говорим.
         liveness: 'unverifiable' as const,
-        ...(d.agentId ? {
-          agent_id: d.agentId,
-          last_run: last?.started_at ?? null,
-          last_status: last?.status ?? null,
-          minutes_since: last ? Math.max(0, Math.round((now - new Date(last.started_at).getTime()) / 60000)) : null,
-          expected_every_min: d.everyMin ?? null,
-        } : {}),
+      };
+      if (!d.agentId) return declared;
+      // Расписание снаружи по-прежнему «не знаю» (liveness не меняется). Но роут
+      // сам пишет прогоны, и идёт ли РАБОТА, уже измеримо: последний прогон и
+      // суждение «жив / опоздал / мёртв» по ожидаемому периоду — тем же правилом,
+      // что у кронов реестра (computeLiveness, разряд ops). Панель их показывает
+      // (П1, 11.12).
+      const last = lastWorkByAgent.get(d.agentId) ?? null;
+      const work = computeLiveness(
+        { everyMin: d.everyMin, tier: 'ops', agentId: d.agentId },
+        last ? new Date(last.started_at).getTime() : null,
+        now,
+      );
+      return {
+        ...declared,
+        agent_id: d.agentId,
+        last_run: last?.started_at ?? null,
+        last_status: last?.status ?? null,
+        minutes_since: work.minutesSince,
+        expected_every_min: d.everyMin,
+        run_liveness: work.status,
       };
     }),
     // Стадии оркестратора — единственные из «вне GitHub Actions», чья живость
