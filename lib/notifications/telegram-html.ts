@@ -134,6 +134,16 @@ function tokens(text: string): TagToken[] {
   return out;
 }
 
+const TAG_AT = new RegExp(TAG_RX.source, 'y');
+
+/** Тег, который начинается ровно с позиции `at`, или null. */
+function tagAt(text: string, at: number): TagToken | null {
+  TAG_AT.lastIndex = at;
+  const m = TAG_AT.exec(text);
+  if (!m) return null;
+  return { start: at, end: at + m[0].length, closing: m[1] === '/', name: m[2].toLowerCase(), raw: m[0] };
+}
+
 /**
  * Что не так с разметкой — словами, или null, если Bot API её примет.
  * Судит три вещи: незнакомый тег, закрывающий без открывающего, открытый без
@@ -247,9 +257,13 @@ const ENTITY_AT_START = new RegExp(`^${ENTITY.source}`);
  * «t < -25 °C» в начале поста уводил срез к себе, и тело теряло 50 знаков).
  */
 export function markupStartAround(text: string, at: number): number {
-  for (const t of tokens(text)) {
-    if (t.start >= at) break;
-    if (t.end > at) return t.start;
+  // Внутри тега знака `<` нет, кроме первого: тег, внутри которого лежит
+  // `at`, начинается с ближайшего `<` перед ней. Поиск — от `at` назад, а не
+  // разбором всего текста: разбивка зовёт эту проверку на каждой части.
+  const lt = at > 0 ? text.lastIndexOf('<', at - 1) : -1;
+  if (lt !== -1) {
+    const tag = tagAt(text, lt);
+    if (tag && tag.end > at) return lt;
   }
   const amp = text.lastIndexOf('&', at - 1);
   if (amp !== -1) {
@@ -313,39 +327,71 @@ export function splitTelegramHtmlReport(
   limit: number = TELEGRAM_TEXT_LIMIT,
   maxParts: number = TELEGRAM_MAX_PARTS,
 ): TelegramSplit {
-  let src = escapeStrayMarkup(stripCodeFence(text)).replace(/\s+$/, '');
+  const src = escapeStrayMarkup(stripCodeFence(text)).replace(/\s+$/, '');
   if (src.length === 0) return { parts: [], droppedChars: 0 };
   if (src.length <= limit && telegramHtmlIssue(src) === null) {
     return { parts: [src], droppedChars: 0 };
   }
 
+  // Место под текст без переоткрытых тегов: запас 64 — под хвост
+  // закрывающих тегов и подпись части.
+  const fullRoom = limit - 64;
+  const lastVisible = lastVisibleIndex(src);
+  const closerOf = matchingClosers(src);
+  // Закрывающие развёрнутых тегов (`unwrap` ниже): их выбрасывает сборка части.
+  const dropped = new Set<number>();
   const parts: string[] = [];
   let pos = 0;
   // Переносятся ЦЕЛЫЕ открывающие теги, а не их имена: `<a href="...">`,
   // переоткрытый как `<a>`, перестаёт быть ссылкой, а `<blockquote
   // expandable>` теряет сворачивание. Имя достаточно только для закрытия.
   let carry: OpenTag[] = [];
+  let prefix = '';
+  // Сколько знаков части съедят переоткрытые теги: открывающие в начале и
+  // их закрывающие в конце. Закрывающие тоже в счёте: 13 тыс. переоткрытых
+  // `<b>` дали бы часть в 9 тыс. знаков с тегами при пределе 4096.
+  let carryCost = 0;
+  const setCarry = (next: OpenTag[]) => {
+    carry = next;
+    prefix = next.map((t) => t.raw).join('');
+    carryCost = next.reduce((n, t) => n + tagCost(t), 0);
+  };
 
+  // Каждый проход цикла либо отдаёт часть, либо сдвигает `pos` к следующему
+  // видимому знаку, либо проходит один тег. Работа прохода без части —
+  // по длине пройденного, поэтому длинный ряд тегов без текста не делает
+  // разбивку квадратичной (ревью 11.12: 13 тыс. незакрытых `<b>` — 9 секунд).
   while (pos < src.length && parts.length < maxParts) {
     // Остались одни теги без текста (ссылка без подписи): читателю отправлять
     // нечего, а часть без текста Bot API не примет.
-    if (!hasVisibleText(src.slice(pos))) { pos = src.length; break; }
-    // Запас под открывающий префикс, хвост закрывающих тегов и подпись части.
-    const prefix = carry.map((t) => t.raw).join('');
-    const reserve = 64 + prefix.length;
-    const room = Math.max(1, limit - reserve);
+    if (pos > lastVisible) { pos = src.length; break; }
+
+    // Переоткрытые теги отнимают место у текста. Если их больше половины
+    // места части, а остаток в оставшееся не влезает, самые длинные из них не
+    // переоткрываются: ссылка с адресом в 4000 знаков иначе оставляла бы
+    // каждой следующей части по три десятка знаков, и выпуск упирался бы в
+    // потолок частей (ревью 11.12). Их закрывающие сборка части выбросит как
+    // лишние; текст остаётся, без оформления этого тега.
+    const tight = fullRoom - carryCost;
+    if (carry.length > 0 && tight < fullRoom / 2 && src.length - pos > Math.max(1, tight)) {
+      setCarry(shedLongest(carry, Math.max(0, fullRoom / 2)));
+    }
+    const room = Math.max(1, fullRoom - prefix.length);
     const last = parts.length === maxParts - 1;
 
-    // Тег, который занимает больше половины места части (ссылка с адресом в
-    // тысячи знаков, любой тег при малом потолке), разворачивается: открывающий
-    // и его закрывающий выбрасываются, текст между ними остаётся. Целиком такой
-    // тег не влезает или, переоткрытый в следующей части, оставляет ей
-    // несколько знаков; срез внутри него давал обломок `<a href=…` без `>` —
-    // Bot API отклонял часть, а хвост адреса шёл текстом в следующую
-    // (ревью 11.12). Ссылка теряет адрес, читатель — ничего из текста.
-    const head = tagAt(src, pos);
-    if (head && !head.closing && head.raw.length > room / 2) {
-      src = unwrapTag(src, head);
+    // Тег в начале части, который не влезает в неё вместе с первым словом
+    // после него (ссылка с адресом в тысячи знаков, любой тег при малом
+    // потолке), разворачивается: открывающий и его закрывающий выбрасываются,
+    // текст между ними остаётся. Срез внутри такого тега давал обломок
+    // `<a href=…` без `>` — Bot API отклонял часть, а хвост адреса шёл
+    // текстом в следующую; срез сразу за ним — часть из обломка слова.
+    // Тег, который влезает со словом, доставляется целиком (ревью 11.12:
+    // правило «больше половины части» снимало адрес и с таких ссылок).
+    const head = src.charCodeAt(pos) === 60 ? tagAt(src, pos) : null;
+    if (head && !head.closing && head.raw.length > room / 2 && !wordFitsAfter(src, head.end, pos + room)) {
+      const closer = closerOf.get(head.start);
+      if (closer !== undefined) dropped.add(closer);
+      pos = head.end;
       continue;
     }
 
@@ -376,30 +422,30 @@ export function splitTelegramHtmlReport(
       // месте в один знак пара уходит в часть целиком.
       const before = src.charCodeAt(cut - 1);
       if (before >= 0xd800 && before <= 0xdbff) cut += cut - 1 > pos ? -1 : 1;
-      // Каждый срез дальше начала части — иначе цикл ниже встал бы на месте:
-      // кусок из одних тегов идёт без новой части и без потолка частей.
+      // Каждый срез дальше начала части — иначе цикл встал бы на месте.
       cut = Math.max(cut, pos + 1);
     }
 
     // Кусок из одних тегов (закрывающий `</code>` переоткрытого тега перед
     // следующим блоком) частью не уходит: Bot API не примет сообщение без
-    // текста. Закрывающие снимают переоткрытые, открывающие переедут дальше.
+    // текста. Весь ряд тегов до следующего видимого знака проходится разом:
+    // закрывающие снимают переоткрытые, открывающие переедут дальше.
     if (cut < src.length && !hasVisibleText(src.slice(pos, cut))) {
-      carry = balanceSlice(src.slice(pos, cut), carry).open;
-      pos = cut;
-      while (pos < src.length && /\s/.test(src[pos]!)) pos++;
+      const next = nextVisibleIndex(src, pos);
+      setCarry(balanceSlice(src.slice(pos, next), carry, pos, dropped).open);
+      pos = next;
       continue;
     }
 
-    let piece = partOf(src.slice(pos, cut), carry, last && cut < src.length);
+    let piece = partOf(src.slice(pos, cut), carry, last && cut < src.length, pos, dropped);
     // После среза остались одни теги без текста (закрывающий `</a>`) — они
     // уходят в эту часть, а не отдельным сообщением без текста.
-    if (cut < src.length && !hasVisibleText(src.slice(cut))) {
-      const whole = partOf(src.slice(pos), carry, false);
+    if (cut < src.length && cut > lastVisible) {
+      const whole = partOf(src.slice(pos), carry, false, pos, dropped);
       if (prefix.length + whole.text.length <= limit) { piece = whole; cut = src.length; }
     }
     parts.push(`${prefix}${piece.text}`);
-    carry = piece.open;
+    setCarry(piece.open);
     pos = cut;
     while (pos < src.length && /\s/.test(src[pos]!)) pos++;
   }
@@ -408,8 +454,10 @@ export function splitTelegramHtmlReport(
 }
 
 /** Часть выпуска без префикса переоткрытых тегов: тело, «…» и закрывающие. */
-function partOf(chunk: string, carry: readonly OpenTag[], cut: boolean): { text: string; open: OpenTag[] } {
-  const { body, open } = balanceSlice(chunk, carry);
+function partOf(
+  chunk: string, carry: readonly OpenTag[], cut: boolean, offset: number, dropped: ReadonlySet<number>,
+): { text: string; open: OpenTag[] } {
+  const { body, open } = balanceSlice(chunk, carry, offset, dropped);
   const closing = open.map((t) => `</${t.name}>`).reverse().join('');
   return { text: `${body}${cut ? '…' : ''}${closing}`, open };
 }
@@ -422,30 +470,96 @@ function markupEnd(text: string, start: number): number {
   return entity ? start + entity[0].length : start + 1;
 }
 
-/** Тег, который начинается ровно с позиции `at`, или null. */
-function tagAt(text: string, at: number): TagToken | null {
-  const rx = new RegExp(TAG_RX.source, 'y');
-  rx.lastIndex = at;
-  const m = rx.exec(text);
-  if (!m) return null;
-  return { start: at, end: at + m[0].length, closing: m[1] === '/', name: m[2].toLowerCase(), raw: m[0] };
+/**
+ * Влезет ли после тега первое слово, если часть кончается на `end`: есть ли
+ * до `end` пробел или перевод строки, перед которым уже стоит видимый знак,
+ * либо весь остаток текста. Это те границы, по которым режет разбивка.
+ * Проход не дальше `end`: тег, ради которого спрашивают, длиннее половины
+ * места части, так что проход окупается им самим.
+ */
+function wordFitsAfter(text: string, from: number, end: number): boolean {
+  if (text.length <= end) return true;
+  let seen = false;
+  for (let i = from; i <= end; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 60) {
+      const tag = tagAt(text, i);
+      if (tag) { i = tag.end - 1; continue; }
+    }
+    if (c === 32 || c === 10) { if (seen) return true; } else if (!/\s/.test(text[i]!)) seen = true;
+  }
+  return false;
+}
+
+/** Последний знак вне тегов, который не пробел; -1 — видимого текста нет. */
+function lastVisibleIndex(text: string): number {
+  let lastIdx = -1;
+  let pos = 0;
+  const scan = (from: number, to: number) => {
+    for (let i = to - 1; i >= from; i--) {
+      if (!/\s/.test(text[i]!)) { lastIdx = i; return; }
+    }
+  };
+  for (const t of tokens(text)) { scan(pos, t.start); pos = t.end; }
+  scan(pos, text.length);
+  return lastIdx;
+}
+
+/** Первый знак вне тегов не раньше `from`, который не пробел; конец текста — если таких нет. */
+function nextVisibleIndex(text: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    if (text.charCodeAt(i) === 60) {
+      const tag = tagAt(text, i);
+      if (tag) { i = tag.end - 1; continue; }
+    }
+    if (!/\s/.test(text[i]!)) return i;
+  }
+  return text.length;
 }
 
 /**
- * Текст без открывающего тега `open` и его закрывающего: пара ищется с учётом
- * вложенных тегов того же имени. Закрывающего нет — выбрасывается только
- * открывающий.
+ * Пары «открывающий — закрывающий» по тому же правилу, что у сборки части
+ * (`balanceSlice`): закрывающий закрывает ближайший открытый тег своего
+ * имени, а всё открытое поверх него закрывается раньше. Ключ и значение —
+ * позиции тегов в тексте.
  */
-function unwrapTag(text: string, open: TagToken): string {
-  let depth = 1;
+function matchingClosers(text: string): Map<number, number> {
+  const pairs = new Map<number, number>();
+  const stack: TagToken[] = [];
+  const count = new Map<string, number>();
   for (const t of tokens(text)) {
-    if (t.start < open.end || t.name !== open.name) continue;
-    depth += t.closing ? -1 : 1;
-    if (depth === 0) {
-      return text.slice(0, open.start) + text.slice(open.end, t.start) + text.slice(t.end);
+    if (!TELEGRAM_TAGS.has(t.name)) continue;
+    if (!t.closing) { stack.push(t); count.set(t.name, (count.get(t.name) ?? 0) + 1); continue; }
+    if (!count.get(t.name)) continue;
+    for (;;) {
+      const top = stack.pop()!;
+      count.set(top.name, count.get(top.name)! - 1);
+      if (top.name === t.name) { pairs.set(top.start, t.start); break; }
     }
   }
-  return text.slice(0, open.start) + text.slice(open.end);
+  return pairs;
+}
+
+/**
+ * Переоткрытые теги без самых длинных, пока их цена (`tagCost`) не уложится
+ * в `budget`.
+ * Порядок оставшихся не меняется.
+ */
+function shedLongest(carry: readonly OpenTag[], budget: number): OpenTag[] {
+  const byCost = carry.map((t, i) => i).sort((a, b) => tagCost(carry[b]!) - tagCost(carry[a]!) || b - a);
+  let total = carry.reduce((n, t) => n + tagCost(t), 0);
+  const shed = new Set<number>();
+  for (const i of byCost) {
+    if (total <= budget) break;
+    shed.add(i);
+    total -= tagCost(carry[i]!);
+  }
+  return carry.filter((t, i) => !shed.has(i));
+}
+
+/** Знаков части на переоткрытый тег: сам тег и его закрывающий `</name>`. */
+function tagCost(tag: OpenTag): number {
+  return tag.raw.length + tag.name.length + 3;
 }
 
 /** Есть ли в куске текст, который увидит читатель, а не одни теги и пробелы. */
@@ -460,19 +574,35 @@ function hasVisibleText(chunk: string): boolean {
  */
 interface OpenTag { name: string; raw: string }
 
-function balanceSlice(chunk: string, inherited: readonly OpenTag[]): { body: string; open: OpenTag[] } {
+function balanceSlice(
+  chunk: string, inherited: readonly OpenTag[], offset = 0, dropped?: ReadonlySet<number>,
+): { body: string; open: OpenTag[] } {
   const stack: OpenTag[] = [...inherited];
+  // Сколько открыто тегов каждого имени: закрывающий без пары узнаётся сразу,
+  // без прохода по стеку (13 тыс. переоткрытых `<b>` и ряд `</i>` давали
+  // проход по всему стеку на каждый закрывающий).
+  const count = new Map<string, number>();
+  for (const o of stack) count.set(o.name, (count.get(o.name) ?? 0) + 1);
   let out = '';
   let pos = 0;
   for (const t of tokens(chunk)) {
     out += chunk.slice(pos, t.start);
     pos = t.end;
+    if (dropped?.has(offset + t.start)) continue;
     if (!TELEGRAM_TAGS.has(t.name)) { out += t.raw; continue; }
-    if (!t.closing) { stack.push({ name: t.name, raw: t.raw }); out += t.raw; continue; }
-    const idx = stack.map((o) => o.name).lastIndexOf(t.name);
-    if (idx === -1) continue;
-    while (stack.length > idx + 1) out += `</${stack.pop()!.name}>`;
-    stack.pop();
+    if (!t.closing) {
+      stack.push({ name: t.name, raw: t.raw });
+      count.set(t.name, (count.get(t.name) ?? 0) + 1);
+      out += t.raw;
+      continue;
+    }
+    if (!count.get(t.name)) continue;
+    for (;;) {
+      const top = stack.pop()!;
+      count.set(top.name, count.get(top.name)! - 1);
+      if (top.name === t.name) break;
+      out += `</${top.name}>`;
+    }
     out += t.raw;
   }
   out += chunk.slice(pos);

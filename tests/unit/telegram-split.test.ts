@@ -180,7 +180,7 @@ describe('разбивка выпуска на сообщения', () => {
     expect(r.droppedChars).toBeLessThan(200);
   });
 
-  describe('тег больше половины части разворачивается (вторая проверка 11.12)', () => {
+  describe('тег, который не влезает в часть со своим первым словом, разворачивается (11.12)', () => {
     const visible = (p: string) => p.replace(/<[^>]+>/g, '').replace(/…/g, '');
     const words = (s: string) => visible(s).split(/\s+/).filter(Boolean);
     const sane = (parts: string[], limit: number) => {
@@ -231,6 +231,34 @@ describe('разбивка выпуска на сообщения', () => {
       expect(tail).toMatch(/<\/b> после$/);
     });
 
+    it('слово после тега меряется с первого видимого знака, а не с пробела и не с соседнего тега', () => {
+      // Тег оставляет части три знака: пробел сразу за ним или пробел внутри
+      // `<span class=…>` границей слова не считаются — иначе ссылка осталась
+      // бы, а «Авачинский» разорвался бы между частями.
+      const near = `<a href="https://example.org/${'p'.repeat(3998)}">`;
+      for (const src of [
+        `${near} ${'Авачинский '.repeat(4)}Ключевская</a> сопка 112 маршрут`,
+        `<a href="https://example.org/${'p'.repeat(3974)}"><span class="tg-spoiler">${'Авачинский '.repeat(4)}</span>Ключевская</a> сопка`,
+      ]) {
+        const r = splitTelegramHtmlReport(src, 4096);
+        expect(r.droppedChars).toBe(0);
+        sane(r.parts, 4096);
+        expect(r.parts.flatMap(words)).toEqual(words(src));
+      }
+    });
+
+    it('незакрытый развёрнутый тег не уносит закрывающий тега снаружи', () => {
+      // `</b>` закрывает и `<b>`, и незакрытую ссылку внутри; пара ссылки —
+      // никакой закрывающий, и «после» не становится жирным.
+      const src = `<b>Начало ${'слово '.repeat(20)}<a href="https://example.org/${'q'.repeat(400)}">статья конец</b> после ${'хвост '.repeat(30)}`;
+      const r = splitTelegramHtmlReport(src, 300, 100);
+      expect(r.droppedChars).toBe(0);
+      sane(r.parts, 300);
+      expect(r.parts.flatMap(words)).toEqual(words(src));
+      const tail = r.parts.find((p) => p.includes('конец'))!;
+      expect(tail).toMatch(/конец<\/b> после/);
+    });
+
     it('у развёрнутого тега выбрасывается его закрывающий, а не первый попавшийся того же имени', () => {
       const big = `<span class="tg-spoiler" title="${'q'.repeat(300)}">`;
       const filler = 'слово '.repeat(20);
@@ -248,6 +276,98 @@ describe('разбивка выпуска на сообщения', () => {
         expect(text, open).not.toMatch(new RegExp(`<span class="tg-spoiler">[^<]*${open}`));
       }
     });
+  });
+
+  describe('ссылка, которая влезает в часть, доходит с адресом (третья проверка 11.12)', () => {
+    // Правило «тег длиннее половины части разворачивается» снимало адрес и с
+    // ссылок, которые влезали в часть целиком: main их доставлял.
+    const url = (n: number) => `https://news.example.org/rss/articles/${'C'.repeat(n)}`;
+    const visible = (p: string) => p.replace(/<[^>]+>/g, '').replace(/…/g, '');
+    const words = (s: string) => visible(s).split(/\s+/).filter(Boolean);
+    const body = 'Новость дня. '.repeat(300);
+    const cases: Array<[string, string, number, number]> = [
+      ['ссылка в начале, текст чуть длиннее предела', `<a href="${url(2100)}">Источник</a> ${'Новость дня. '.repeat(150)}`, 4096, 2100],
+      ['ссылка попала в начало второй части', `${body}\n\n<a href="${url(2300)}">Источник</a> ${'Хвост выпуска. '.repeat(200)}`, 4096, 2300],
+      ['то же при пределе 4000', `${body}\n\n<a href="${url(2300)}">Источник</a> ${'Хвост выпуска. '.repeat(200)}`, 4000, 2300],
+      ['предел 500, обычная ссылка', `${'Слово '.repeat(70)}\n\n<a href="${url(180)}">Источник</a> ${'хвост '.repeat(60)}`, 500, 180],
+      ['ссылка — последнее в выпуске', `${body}\n\n<a href="${url(2300)}">Источник</a>`, 4096, 2300],
+    ];
+    for (const [title, src, limit, n] of cases) {
+      it(title, () => {
+        const r = splitTelegramHtmlReport(src, limit);
+        expect(r.droppedChars).toBe(0);
+        expect(r.parts.join('')).toContain(`<a href="${url(n)}">Источник</a>`);
+        for (const p of r.parts) {
+          expect(telegramHtmlIssue(p)).toBeNull();
+          expect(p.length).toBeLessThanOrEqual(limit);
+        }
+        expect(r.parts.flatMap(words)).toEqual(words(src));
+      });
+    }
+  });
+
+  it('текст ссылки на две части: короткий хвост переоткрывается с адресом, длинный не голодает', () => {
+    const href = (n: number) => `https://news.example.org/rss/articles/${'C'.repeat(n)}`;
+    const visible = (p: string) => p.replace(/<[^>]+>/g, '').replace(/…/g, '');
+    const words = (s: string) => visible(s).split(/\s+/).filter(Boolean);
+    // Хвост влезает и с переоткрытой ссылкой — она переоткрывается целиком,
+    // как на main.
+    const short = `<a href="${href(2100)}">${'Новость дня. '.repeat(160)}</a>`;
+    const a = splitTelegramHtmlReport(short, 4096);
+    expect(a.parts).toHaveLength(2);
+    for (const p of a.parts) expect(p.startsWith(`<a href="${href(2100)}">`)).toBe(true);
+    expect(a.parts.flatMap(words)).toEqual(words(short));
+    // Хвост в девять тысяч знаков: переоткрытая ссылка оставила бы частям по
+    // полторы тысячи, и выпуск упёрся бы в потолок частей. Адрес — в первой
+    // части, текст доходит весь.
+    const long = `<a href="${href(2500)}">${'Новость дня. '.repeat(800)}</a> конец`;
+    const b = splitTelegramHtmlReport(long, 4096);
+    expect(b.droppedChars).toBe(0);
+    expect(b.parts[0]!.startsWith(`<a href="${href(2500)}">`)).toBe(true);
+    for (const p of b.parts) {
+      expect(telegramHtmlIssue(p)).toBeNull();
+      expect(p.length).toBeLessThanOrEqual(4096);
+    }
+    expect(b.parts.flatMap(words)).toEqual(words(long));
+    // Внутри жирного: не переоткрывается только длинная ссылка, жирное
+    // остаётся во всех частях.
+    const bold = `<b>${long}</b>`;
+    const c = splitTelegramHtmlReport(bold, 4096);
+    expect(c.droppedChars).toBe(0);
+    expect(c.parts.length).toBeGreaterThan(1);
+    for (const p of c.parts) expect(p.startsWith('<b>')).toBe(true);
+    expect(c.parts.flatMap(words)).toEqual(words(bold));
+  });
+
+  it('длинный ряд тегов без текста: текст доходит, часть в пределе, работа линейная (третья проверка 11.12)', () => {
+    // Проход без новой части (разворот тега, кусок из одних тегов) стоил
+    // работы по всему тексту: 13 тыс. незакрытых `<b>` разбивались 9 секунд,
+    // а часть с ними выходила в 9 тыс. знаков.
+    const visible = (p: string) => p.replace(/<[^>]+>/g, '').replace(/…/g, '');
+    const words = (s: string) => visible(s).split(/\s+/).filter(Boolean);
+    const cases: Array<[string, number]> = [
+      ['<b>'.repeat(13_333) + ' текст выпуска', 4096],
+      ['<b></b>'.repeat(14_285) + ' текст выпуска', 4096],
+      ['</b>'.repeat(25_000) + ' текст выпуска', 4096],
+      [('<i>' + '</b>'.repeat(50) + '<b>').repeat(1500) + ' текст выпуска', 4096],
+      ['<b>'.repeat(10_000) + ' текст', 50],
+      ['</b>'.repeat(10_000) + ' текст', 50],
+      ['<b></b>'.repeat(5_000) + ' текст', 50],
+    ];
+    const t0 = performance.now();
+    for (const [src, limit] of cases) {
+      const r = splitTelegramHtmlReport(src, limit, 5);
+      const label = `${src.slice(0, 12)}… ${src.length}/${limit}`;
+      expect(r.droppedChars, label).toBe(0);
+      // При пределе 50 в части один знак — слова рвутся, сверяются знаки.
+      expect(r.parts.flatMap(words).join(''), label).toBe(words(src).join(''));
+      for (const p of r.parts) {
+        expect(telegramHtmlIssue(p), label).toBeNull();
+        expect(p.length, label).toBeLessThanOrEqual(Math.max(limit, 64));
+      }
+    }
+    // Квадратичная разбивка тратила на эти входы десятки секунд.
+    expect(performance.now() - t0).toBeLessThan(3000);
   });
 
   it('место под текст в один знак: сущность и эмодзи уходят в часть целиком', () => {
