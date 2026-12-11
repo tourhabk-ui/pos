@@ -210,6 +210,31 @@ export function repairTelegramHtml(text: string, limit: number = TELEGRAM_TEXT_L
   return out;
 }
 
+const ENTITY_AT_START = new RegExp(`^${ENTITY.source}`);
+
+/**
+ * Начало тега или сущности (`&amp;`), внутри которых лежит позиция `at`;
+ * сама `at`, если она вне разметки. Для среза сырого текста: обломок `<a`
+ * или `&am` починка показала бы читателю текстом.
+ *
+ * Тег узнаётся тем же правилом, что у починки (`TAG_RX`). Голый `<` и
+ * одинокий `&` — текст: срез после них починка экранирует, а не ломает.
+ * Поэтому они срез не двигают, сколько бы ни стояли от него (ревью 10.12:
+ * «t < -25 °C» в начале поста уводил срез к себе, и тело теряло 50 знаков).
+ */
+export function markupStartAround(text: string, at: number): number {
+  for (const t of tokens(text)) {
+    if (t.start >= at) break;
+    if (t.end > at) return t.start;
+  }
+  const amp = text.lastIndexOf('&', at - 1);
+  if (amp !== -1) {
+    const entity = ENTITY_AT_START.exec(text.slice(amp, amp + 12));
+    if (entity && amp + entity[0].length > at) return amp;
+  }
+  return at;
+}
+
 /**
  * Разбить длинный текст на НЕСКОЛЬКО сообщений вместо обрезки.
  *

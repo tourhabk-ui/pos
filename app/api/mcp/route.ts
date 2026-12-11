@@ -671,10 +671,10 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   /** Дату закрыл Ведар по оценке (1421), а не оператор: заявка идёт оператору вопросом (этап 6). */
   let platformClosed = false;
   /** Другие компании к месту тура на эту дату — строками; пусто, если назвать некого. */
-  const othersOnDate = async (): Promise<string> => {
+  const othersOnDate = async (opts: { vedarNoteGiven?: boolean } = {}): Promise<string> => {
     const { loadOtherOffers } = await import('@/lib/requests/other-offers');
     return otherCompaniesNote(
-      await otherCompaniesInTime(() => loadOtherOffers({ tourId: tour.id, date, people: participants })), date, participants,
+      await otherCompaniesInTime(() => loadOtherOffers({ tourId: tour.id, date, people: participants })), date, participants, opts,
     );
   };
   if (remaining < participants) {
@@ -716,9 +716,12 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
         .filter((s) => s.remaining >= participants)
         .slice(0, 5);
       const nearestWords = nearest.map((s) => `${s.date} (${s.vedarSeats === true ? VEDAR_SEATS_TAG : `${s.remaining} мест`})`);
+      // Пометку дат Ведара объясняем один раз на ответ: здесь, у ближайших дат,
+      // а список других компаний ниже её тогда не повторяет.
+      const vedarNearest = nearest.some((s) => s.vedarSeats === true);
       // Вместо «предложите другой тур» — компании, чьи туры идут к тому же месту
       // и по календарю могут принять на эту дату (этап 6). Нет таких — прежние слова.
-      const others = await othersOnDate();
+      const others = await othersOnDate({ vedarNoteGiven: vedarNearest });
       const short = remaining === 0 ? 'нет свободных мест'
         // Число мест назвал Ведар (1543): его не называем, а «занято бронями» — только если брони есть.
         : vedarSeats ? `мест на ${participants} чел. не хватает${(slots[0]?.bookedSlots ?? 0) > 0 ? ', часть уже занята бронями' : ''}: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал`
@@ -726,7 +729,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       return `На ${date} у тура "${tour.title}" ${short} — заявка не создана. ` +
         (nearestWords.length > 0 ? `Ближайшие даты с местами: ${nearestWords.join(', ')}.`
           : others ? 'В ближайшие 30 дней подходящих дат у этого тура нет.' : 'В ближайшие 30 дней подходящих дат нет — предложите другой тур.')
-        + (nearest.some((s) => s.vedarSeats === true) ? ` ${VEDAR_SEATS_AGENT_NOTE}` : '')
+        + (vedarNearest ? ` ${VEDAR_SEATS_AGENT_NOTE}` : '')
         + others;
     }
   }

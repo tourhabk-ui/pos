@@ -202,6 +202,51 @@ export function sanitizePromptInput(raw: string): { text: string; injectionSuspe
  */
 const MIN_PREFIX_LEN = 3; // короче — тоже "префикс" почти чего угодно (напр. "г." → "гора"/"гейзер")
 
+/**
+ * Родовые слова мест — что это за место, а не какое (#4245, 09.12). Запрос
+ * «Ключи» покрывал псевдонимы «Тимоновские ключи» и «Гремучие ключи», и
+ * источники юга выдавались с `match: high` за посёлок у Шивелуча; так же
+ * «озеро» было сильным совпадением с «Курильским озером». Совпадение по одним
+ * родовым словам сильным не бывает: нужно задеть собственное имя места.
+ *
+ * Родовое слово — корень из списка и падежное окончание («озера», «водопадов»,
+ * «источников»; ревью Bugbot #4247: список форм пропускал склонённые, и они
+ * читались собственным именем). Основа поиска (`stemRu`) здесь не годится:
+ * «водопад», «водопада» и «водопадов» она режет по-разному. Окончание — только
+ * падежное: «Ключевская» (ключ + евская) и «Озёрная» (озёр + ная) — имена.
+ */
+const NAME_TYPE_ROOTS: readonly string[] = [
+  'вулкан', 'сопк', 'гор', 'пик', 'хребет', 'хребт', 'перевал', 'кратер', 'плато',
+  'озер', 'озёр', 'рек', 'бухт', 'лагун', 'залив', 'мыс', 'остров', 'каньон', 'водопад',
+  'долин', 'пещер', 'ключ', 'источник', 'горяч', 'термальн', 'пол', 'гейзер', 'природн', 'парк',
+  'смотров', 'видов', 'площадк', 'точк', 'троп', 'маршрут',
+  // Родительный множественного с беглой гласной (ревью Bugbot #4247): корень + «».
+  'сопок', 'точек', 'площадок',
+];
+const NAME_TYPE_ENDINGS: ReadonlySet<string> = new Set([
+  '', 'а', 'о', 'е', 'и', 'ы', 'у', 'ю', 'я', 'ой', 'ей', 'ий', 'ый', 'ая', 'ое', 'ые', 'ие', 'ом', 'ем',
+  'ам', 'ям', 'ах', 'ях', 'ов', 'ев', 'ами', 'ями', 'ого', 'его', 'ому', 'ему', 'ых', 'их', 'ым', 'им', 'ую', 'юю',
+  // Средний род после шипящей: «горячее» (ревью Bugbot #4247).
+  'ее',
+]);
+
+/** Родовое ли слово: корень из списка и падежное окончание. */
+function isNameTypeWord(w: string): boolean {
+  return NAME_TYPE_ROOTS.some((r) => w.startsWith(r) && NAME_TYPE_ENDINGS.has(w.slice(r.length)));
+}
+
+/** После этих слов стоит имя населённого пункта: «п. Ключи» — посёлок, а не родники. */
+const SETTLEMENT_MARKERS: ReadonlySet<string> = new Set(['п', 'пос', 'поселок', 'посёлок', 'с', 'село', 'г', 'город', 'пгт']);
+
+/** Какие слова названия — собственное имя: не родовое слово, не короче трёх букв, или имя после «п.», «с.», «г.». */
+function properWords(words: readonly string[]): boolean[] {
+  return words.map((w, i) => {
+    if (i > 0 && SETTLEMENT_MARKERS.has(words[i - 1])) return true;
+    if (SETTLEMENT_MARKERS.has(w)) return false;
+    return w.length >= MIN_PREFIX_LEN && !isNameTypeWord(w);
+  });
+}
+
 export function gradeNameMatch(query: string, candidate: string): 'high' | 'low' {
   const q = normalizeForMatch(query);
   const c = normalizeForMatch(candidate);
@@ -211,8 +256,21 @@ export function gradeNameMatch(query: string, candidate: string): 'high' | 'low'
   const cWords = c.split(' ').filter(Boolean);
   const wordMatch = (w: string, t: string) =>
     t === w || (w.length >= MIN_PREFIX_LEN && t.length >= MIN_PREFIX_LEN && (t.startsWith(w) || w.startsWith(t)));
-  const covers = (from: string[], to: string[]) =>
-    from.every(w => to.some(t => wordMatch(w, t)));
+  // Все слова `from` нашлись в `to`, и хоть одно задело собственное имя в `to`.
+  const covers = (from: string[], to: string[]) => {
+    const proper = properWords(to);
+    let hitsProper = false;
+    for (const w of from) {
+      let found = false;
+      to.forEach((t, i) => {
+        if (!wordMatch(w, t)) return;
+        found = true;
+        if (proper[i]) hitsProper = true;
+      });
+      if (!found) return false;
+    }
+    return hitsProper;
+  };
   return (covers(qWords, cWords) || covers(cWords, qWords)) ? 'high' : 'low';
 }
 

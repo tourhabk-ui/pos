@@ -100,13 +100,35 @@ withPg('учёт пути до заявки (#3951)', () => {
     const { PD_CONSENT_STAY_VERSION } = await import('@/lib/legal/pd-consent');
     const consent = { at: new Date().toISOString(), ip: '203.0.113.9', source: 'stay-request', version: PD_CONSENT_STAY_VERSION };
     const base = { accommodationId: acc, guests: 2, guestName: 'Пётр Гость', guestPhone: '+79990003344', comment: null, consent: consent as never, nights: 3 };
-    expect((await submitStayRequest({ ...base, checkIn: '2099-08-01', checkOut: '2099-08-04', door: 'form' })).ok).toBe(true);
+    const browser = { ip: '203.0.113.60', userAgent: 'Mozilla/5.0 (Windows NT 10.0)', cookie: null };
+    expect((await submitStayRequest({ ...base, checkIn: '2099-08-01', checkOut: '2099-08-04', door: 'form', visitor: browser })).ok).toBe(true);
     expect((await submitStayRequest({ ...base, checkIn: '2099-09-01', checkOut: '2099-09-04', door: 'mcp', isSelf: true })).ok).toBe(true);
     const rows = await events('request_submitted');
+    const { visitorHash, currentDay } = await import('@/lib/analytics/visitor-hash');
+    // Форма сайта — суточный хэш визита (#4237); MCP — без заголовков браузера.
     expect(rows).toEqual([
-      { entity_id: acc, source: 'stay:site', is_self: false, visitor_hash: null },
+      { entity_id: acc, source: 'stay:site', is_self: false, visitor_hash: visitorHash(browser.ip, browser.userAgent, currentDay(), process.env.CRON_SECRET ?? 'vedar') },
       { entity_id: acc, source: 'stay:mcp', is_self: true, visitor_hash: null },
     ]);
+  });
+
+  it('двери сайта несут суточный хэш визита, MCP и клиент без браузера — нет (#4237)', async () => {
+    await pool.query('TRUNCATE funnel_events');
+    const { createLeadDetailed } = await import('@/lib/leads/create');
+    const { visitorHash, currentDay } = await import('@/lib/analytics/visitor-hash');
+    const browser = { ip: '203.0.113.50', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)', cookie: null };
+    const base = { pd_consent: consentOf('operators') as never, skip_ai_processing: true };
+    await createLeadDetailed({ ...base, name: 'Ева Сайт', phone: '+79990001201', comment: 'хотим на вулкан', source_url: 'https://vedarai.ru/request', visitor: browser });
+    await createLeadDetailed({ ...base, name: 'Жора Агент', phone: '+79990001202', comment: 'тур 36', source_url: 'mcp://vedar/booking', source_data: { source: 'mcp', tool: 'create_booking_request', tour_id: 36 } });
+    await createLeadDetailed({ ...base, name: 'Зоя Скрипт', phone: '+79990001203', comment: 'подбор', source_url: 'https://vedarai.ru/contact', visitor: { ip: '203.0.113.51', userAgent: '', cookie: null } });
+    const rows = await events('request_submitted');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.visitor_hash).toBe(visitorHash(browser.ip, browser.userAgent, currentDay(), process.env.CRON_SECRET ?? 'vedar'));
+    expect(rows[0]!.visitor_hash).toMatch(/^[0-9a-f]{32}$/);
+    // Агент — без заголовков браузера; клиент без имени браузера — заявка
+    // учтена, хэша визита нет.
+    expect(rows.slice(1).map((r) => r.visitor_hash)).toEqual([null, null]);
+    expect(JSON.stringify(rows)).not.toMatch(/203\.0\.113|Ева|Жора|Зоя|iPhone/);
   });
 
   it('черновик агента: собран, открыт, отправлен; брошенный — истёк при уборке', async () => {

@@ -2497,6 +2497,29 @@ withPg('переписка по заявке на настоящем PostgreSQL'
       const big = await loadOtherOffers({ tourId: tA, date: D, people: 11 });
       expect(big.state === 'ok' ? big.offers.map((o) => o.partnerName) : null).toEqual(['По заявке 4а']);
 
+      // Дата Ведара (план броней, пункт 0.8, метка 1543): число мест назвал Ведар, а не оператор.
+      // Свободной она считается как прежде, но строка говорит «места не подтверждены оператором», а не «места есть».
+      const opV = await partner('Дату открыл Ведар 4а');
+      const tV = await tour(opV, 'Мыс 4а — дата Ведара');
+      await pool.query(
+        `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled, slots_origin)
+         VALUES ($1, $2::date, 10, false, 'platform_capacity')`, [tV, D],
+      );
+      const vedarOnDate = await loadToursOnDate([tB, tB2, tV].map(String), D, 2);
+      expect(vedarOnDate.state === 'ok' ? [[...vedarOnDate.free].sort(), [...vedarOnDate.vedar]] : null)
+        .toEqual([[tB, tB2, tV].map(String).sort(), [String(tV)]]);
+      const withVedar = await loadOtherOffers({ tourId: tA, date: D, people: 2 });
+      if (withVedar.state !== 'ok') throw new Error('другие компании с датой Ведара не прочитаны');
+      expect(Object.fromEntries(withVedar.offers.map((o) => [o.partnerName, o.seats]))).toEqual({
+        'Берёт по календарю & Ко': 'calendar', 'Дату открыл Ведар 4а': 'vedar', 'По заявке 4а': 'by_request',
+      });
+      // Оператор поменял число мест — метку снимает база, и строка снова говорит о календаре.
+      await pool.query(`UPDATE tour_availability SET available_slots = 8 WHERE operator_tour_id = $1 AND date = $2::date`, [tV, D]);
+      const relabeled = await loadOtherOffers({ tourId: tA, date: D, people: 2 });
+      expect(relabeled.state === 'ok' ? relabeled.offers.find((o) => o.partnerName === 'Дату открыл Ведар 4а')?.seats : null).toBe('calendar');
+      // Дальше сцена идёт без этой компании: её строки в сообщении не ждут.
+      await pool.query(`UPDATE operator_tours SET is_published = false WHERE id = $1`, [tV]);
+
       // Заявка на отказанный тур, чат человека привязан; оператор отвечает «Нет мест».
       const lead = (await leads.createLeadDetailed({
         name: 'Нина Четвёртая', phone: '+79995550941', comment: `[Заявка на бронь] Тур "Мыс 4а — отказанный" (ID${tA}), дата ${D}, участников 2.`,

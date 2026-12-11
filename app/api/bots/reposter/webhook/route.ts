@@ -23,6 +23,7 @@ import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max-channel';
 import { ownChannelPostRecorded } from '@/lib/notifications/own-channel-posts';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
+import { stripAiImageLabel } from '@/lib/notifications/ai-image-label';
 
 export const dynamic = 'force-dynamic';
 
@@ -195,9 +196,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ ok: result.ok, skipped: result.skipped, error: result.error });
     }
 
-    // Если не удалось получить URL фото — отправляем только подпись
-    if (caption) {
-      const result = await maxPostToChannel(caption, maxTarget);
+    // Если не удалось получить URL фото — отправляем только подпись. Без
+    // пометки «Иллюстрация создана ИИ»: картинки в посте MAX не будет.
+    const textOnly = post.caption ? tgTextToMaxHtml(stripAiImageLabel(post.caption)) : '';
+    if (textOnly) {
+      const result = await maxPostToChannel(textOnly, maxTarget);
       return NextResponse.json({ ok: result.ok, error: result.error });
     }
 

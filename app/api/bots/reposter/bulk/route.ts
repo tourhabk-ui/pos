@@ -23,6 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max-channel';
+import { stripAiImageLabel } from '@/lib/notifications/ai-image-label';
 
 export const dynamic = 'force-dynamic';
 
@@ -150,8 +151,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       const caption = forwarded.caption ?? '';
       if (fileUrl) {
         maxResult = await maxPostPhotoToChannel(fileUrl, caption, max_chat_id);
-      } else if (caption) {
-        maxResult = await maxPostToChannel(caption, max_chat_id);
+      } else if (stripAiImageLabel(caption)) {
+        // Одна подпись без картинки — без пометки «Иллюстрация создана ИИ».
+        maxResult = await maxPostToChannel(stripAiImageLabel(caption), max_chat_id);
       } else {
         maxResult = { ok: true, skipped: true };
       }
