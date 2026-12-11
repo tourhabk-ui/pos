@@ -188,6 +188,20 @@ describe('downloadTelegramFile', () => {
     ]);
   });
 
+  it('адрес Bot API — из TELEGRAM_API_BASE: и getFile, и сам файл идут через заданный адрес', async () => {
+    // Адрес ретранслятора Bot API задаётся переменной окружения. Запрос мимо
+    // него оттуда, где api.telegram.org недоступен, оставил бы каждый пост без
+    // картинки — и ни один тест этого не заметил бы.
+    vi.stubEnv('TELEGRAM_API_BASE', 'https://tg-relay.test');
+    const { downloadTelegramFile } = await import('@/lib/notifications/tg-file');
+    const r = await downloadTelegramFile(BOT, 'p');
+    expect(r.ok && r.bytes.equals(PIXEL)).toBe(true);
+    expect(fetched).toEqual([
+      `https://tg-relay.test/bot${BOT}/getFile?file_id=p`,
+      `https://tg-relay.test/file/bot${BOT}/photos/file_7.jpg`,
+    ]);
+  });
+
   it('отказ называет причину без адреса и токена', async () => {
     const { downloadTelegramFile } = await import('@/lib/notifications/tg-file');
     const reasons: string[] = [];

@@ -16,11 +16,13 @@
  *   from_id         — с какого message_id начать (обычно 1)
  *   to_id           — до какого message_id (последний видимый пост)
  *
- * Ответ: stats — processed (дошло в MAX), skipped (сообщения нет или тип не
- * переносится), errors (MAX не подтвердил или в MAX ничего не ушло),
- * photosNotSent — посты с фото, картинка которых в MAX не дошла (не скачалась
- * из Telegram или не загрузилась в MAX); их подпись, если есть, ушла одна и
- * посчитана в processed или errors.
+ * Ответ: stats — processed (дошло в MAX), skipped (сообщения нет, тип не
+ * переносится или MAX не настроен: нет канала или токена — тогда в MAX не
+ * уходит ничего), errors (MAX не подтвердил или в MAX ничего не ушло),
+ * photosNotSent — посты с фото, картинка которых не скачалась из Telegram или
+ * не загрузилась в MAX. Вместо такого поста уходит одна подпись, если она
+ * есть, и пост посчитан по её исходу: processed, errors или, когда MAX не
+ * настроен, skipped.
  *
  * Env: REPOSTER_TG_BOT_TOKEN, MAX_BOT_TOKEN, MAX_CHANNEL_ID
  */
@@ -98,6 +100,24 @@ async function deleteMessage(chatId: number, messageId: number): Promise<void> {
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 
+type MaxOutcome = { ok: boolean; error?: string; skipped?: boolean };
+
+/**
+ * Пост с картинкой в MAX. Файл скачивает наш сервер: адрес файла Telegram
+ * несёт токен бота, и в MAX уходят байты, а не адрес
+ * (`lib/notifications/tg-file`, проверка 11.12). Ответ — исход отправки либо
+ * причина, по которой картинки в MAX нет: файл не скачался из Telegram или не
+ * загрузился в MAX.
+ */
+async function postPhoto(
+  fileId: string, caption: string, maxChatId: string | number | undefined,
+): Promise<{ sent: MaxOutcome } | { photoFailure: string }> {
+  const file = await downloadTelegramFile(token(), fileId);
+  if (!file.ok) return { photoFailure: `фото не скачалось из Telegram: ${file.reason}` };
+  const sent = await maxPostPhotoToChannel(file.bytes, caption, maxChatId);
+  return sent.notUploaded ? { photoFailure: sent.error ?? 'картинка не загрузилась в MAX' } : { sent };
+}
+
 // ── Main handler ──────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -138,31 +158,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const dumpMsgId = forwarded.message_id;
 
     // 2. Отправляем в MAX
-    let maxResult: { ok: boolean; error?: string; skipped?: boolean };
+    let maxResult: MaxOutcome;
 
     if (forwarded.text) {
       maxResult = await maxPostToChannel(forwarded.text, max_chat_id);
     } else if (forwarded.photo && forwarded.photo.length > 0) {
       const largest = forwarded.photo[forwarded.photo.length - 1];
-      // Файл скачивает наш сервер: адрес файла Telegram несёт токен бота, и в
-      // MAX уходят байты, а не адрес (`lib/notifications/tg-file`, проверка 11.12).
-      const file = await downloadTelegramFile(token(), largest.file_id);
       const caption = forwarded.caption ?? '';
-      let photoFailure = file.ok ? '' : `фото не скачалось из Telegram: ${file.reason}`;
-      maxResult = { ok: true, skipped: true };
-      if (file.ok) {
-        const sent = await maxPostPhotoToChannel(file.bytes, caption, max_chat_id);
-        maxResult = sent;
-        if (sent.notUploaded) photoFailure = sent.error ?? 'картинка не загрузилась в MAX';
-      }
-      if (photoFailure) {
+      const photo = await postPhoto(largest.file_id, caption, max_chat_id);
+      if ('sent' in photo) {
+        maxResult = photo.sent;
+      } else {
         // Картинки в канале нет — одна подпись, без пометки «Иллюстрация создана ИИ».
         // Без подписи в MAX не уходит ничего: это ошибка, а не пропуск.
         stats.photosNotSent++;
         const textOnly = stripAiImageLabel(caption);
-        maxResult = textOnly ? await maxPostToChannel(textOnly, max_chat_id) : { ok: false, error: photoFailure };
+        maxResult = textOnly ? await maxPostToChannel(textOnly, max_chat_id) : { ok: false, error: photo.photoFailure };
         console.error(
-          `[reposter/bulk] пост ${msgId}: ${photoFailure}. `
+          `[reposter/bulk] пост ${msgId}: ${photo.photoFailure}. `
           + (textOnly ? captionOnlyOutcome(maxResult) : 'Подписи нет — в MAX ничего не ушло.'),
         );
       }
