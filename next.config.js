@@ -7,7 +7,7 @@
 const DEV_EVAL = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : '';
 
 // Мост мини-приложения MAX (lib/miniapp/bridge.ts, MAX_BRIDGE_SRC): только для
-// `/map/compact` — слово владельца 27.11 «1 да» (план CHAT_MINIAPPS_PLAN §6.1:
+// `/map/compact` и лёгкого мини-приложения `/m` — слово владельца 27.11 «1 да» (план CHAT_MINIAPPS_PLAN §6.1:
 // «скрипты подключаются только при признаке оболочки»). CSP узкого входа —
 // тот же заголовок страниц плюс один адрес в script-src: собирается в
 // headers() из общего блока, а не копией строки.
@@ -718,6 +718,10 @@ const nextConfig = {
       ?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
     if (!pageCsp) throw new Error('next.config.js: CSP страниц не найдена — узкому входу карты не из чего собрать свою');
     rules.push({ source: '/map/compact', headers: [{ key: 'Content-Security-Policy', value: withMaxBridge(pageCsp) }] });
+    // Лёгкое мини-приложение туриста (`/m`, набор v2 Эскиза): тот же мост MAX,
+    // та же CSP страниц плюс один адрес в script-src — и только на этих путях.
+    rules.push({ source: '/m', headers: [{ key: 'Content-Security-Policy', value: withMaxBridge(pageCsp) }] });
+    rules.push({ source: '/m/:path*', headers: [{ key: 'Content-Security-Policy', value: withMaxBridge(pageCsp) }] });
     return rules;
   },
 }
