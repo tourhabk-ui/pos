@@ -42,7 +42,7 @@
  */
 
 import { parkClosureHours } from '@/lib/safety/park-closure';
-import { alertOrigin } from '@/lib/safety/alert-origin';
+import { alertOrigin, FEED_ID_PATTERN } from '@/lib/safety/alert-origin';
 import { appendSafetyEvent, type AppendSafetyEventInput } from '@/lib/safety/ledger';
 import type { QueryFn } from '@/lib/services/safety/alert-prune';
 import { UTC_WALL_NOW_SQL, utcWallIsoSql } from '@/lib/db/timestamp-iso';
@@ -62,7 +62,7 @@ export const TITLE_CLIP = 200;
 export const DESCRIPTION_CLIP = 800;
 
 /** Форма external_id, которую пишет классификатор лент. */
-const FEED_ID_RE = /^[a-z][a-z0-9_.]*(?:\/\d{4}-\d{2}-\d{2})?\/t[0-9a-z]+$/;
+const FEED_ID_RE = new RegExp(FEED_ID_PATTERN);
 
 export type ParkHoldSkip = 'manual' | 'foreign_id' | 'clipped';
 

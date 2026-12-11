@@ -3,21 +3,23 @@
 import Link from 'next/link';
 import { catalogHref } from '@/lib/routes/url-slug';
 import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
-import { Heart, Clock, Footprints, ChevronUp, ChevronsUp, AlertTriangle, Ruler, TrendingUp } from 'lucide-react';
+import { Heart, Clock, Footprints, Ruler, TrendingUp } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
 import RouteTourPriceLine from './RouteTourPriceLine';
-import { PhotoCreditLink } from '@/components/media/PhotoCreditLink';
 
 /**
- * Ступени сложности. Неизвестной нет намеренно (22.11): прежде карточка
- * подставляла «Лёгкий» и на незаписанную сложность, и на `extreme` — которого
- * в словаре не было. Не знаем — бейджа нет.
+ * Ступени сложности — только слово, без цвета (владелец 11.12, «остальное да»:
+ * цветной чип сложности убран с карточки). Неизвестной ступени нет намеренно
+ * (22.11): прежде карточка подставляла «Лёгкий» и на незаписанную сложность, и
+ * на `extreme` — которого в словаре не было. Не знаем — слова нет. Сложность —
+ * сведение о безопасности, поэтому слово остаётся на карточке, а красится она
+ * только на странице маршрута.
  */
-const DIFFICULTY_CONFIG = {
-  easy:    { label: 'Лёгкий',        color: 'var(--success)', Icon: ChevronUp },
-  medium:  { label: 'Средний',       color: 'var(--warning)', Icon: ChevronsUp },
-  hard:    { label: 'Сложный',       color: 'var(--danger)',  Icon: AlertTriangle },
-  extreme: { label: 'Экстремальный', color: 'var(--danger)',  Icon: AlertTriangle },
+const DIFFICULTY_LABEL = {
+  easy:    'Лёгкий',
+  medium:  'Средний',
+  hard:    'Сложный',
+  extreme: 'Экстремальный',
 } as const;
 
 /**
@@ -63,8 +65,7 @@ export function routeCardFacts(route: Pick<RouteItem, 'distanceKm' | 'distanceNo
 
 export default function RoutePathCard({ route, eager = false }: { route: RouteItem; eager?: boolean }) {
   const diffKey      = difficultyCode(route.difficulty);
-  const diff         = diffKey ? DIFFICULTY_CONFIG[diffKey] : null;
-  const DiffIcon     = diff?.Icon ?? null;
+  const diffLabel    = diffKey ? DIFFICULTY_LABEL[diffKey] : null;
   const actLabel     = activityLabel(route.activityType ?? route.category) || 'Маршрут';
 
   // imageUrl из каталога всегда разрешается: реальное фото маршрута
@@ -73,6 +74,11 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
   // отсюда пустые тёмные прямоугольники в каталоге.
   const photoSrc = route.imageUrl ?? null;
   const facts = routeCardFacts(route);
+  // Подпись автора снимка тура (21.11) на карточке не печатается (владелец
+  // 11.12: «Фото:» с карточки убрать), но остаётся доступной: всплывающей
+  // подсказкой снимка и текстом для чтения с экрана. Имя со ссылкой на
+  // страницу автора — на странице маршрута (data-testid="route-photo-credit").
+  const creditLine = photoSrc && route.photoCredit?.name ? `Фото: ${route.photoCredit.name}` : null;
 
   // Избранное — общий хук: тело запроса, вход гостя и текст ошибки
   // живут в одном месте (диалекты карточек ломали кнопку до 09.08).
@@ -88,6 +94,7 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
           <img
             src={photoSrc}
             alt={route.photoAlt || route.title}
+            title={creditLine ?? undefined}
             width={800}
             height={500}
             loading={eager ? 'eager' : 'lazy'}
@@ -103,37 +110,31 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
           </div>
         )}
 
-        {/* Подложка снизу — читаемость бейджа поверх любого фото */}
-        {photoSrc && <div className="absolute inset-x-0 bottom-0 h-14 pointer-events-none bg-gradient-to-t from-black/45 to-transparent" />}
-
-        {/* Тип активности — glass поверх фото */}
-        <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full backdrop-blur-md bg-black/40 border border-white/15 text-white">
-          <Footprints className="w-3 h-3" />
+        {/* Тип активности — сплошная плашка, без стекла и подложки (11.12) */}
+        <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border)] text-[var(--text-secondary)]">
+          <Footprints className="w-3 h-3" aria-hidden="true" />
           {actLabel}
         </span>
 
-        {/* Избранное — glass поверх фото */}
+        {/* Избранное — сплошной круг (без стекла, 11.12) */}
         <button
           type="button"
           onClick={fav.toggle}
           aria-label={wishlistLabel(fav)}
             title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
-          className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 backdrop-blur-md border border-white/15"
-          style={{ background: fav.on ? 'var(--accent)' : 'rgba(0,0,0,0.4)', opacity: fav.busy ? 0.5 : 1 }}
+          className="absolute top-2 right-2 w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 border border-[var(--border)]"
+          style={{ background: fav.on ? 'var(--accent)' : 'var(--bg-card)', opacity: fav.busy ? 0.5 : 1 }}
         >
           <Heart
             className="w-3.5 h-3.5 transition-all"
-            style={{ color: 'white', fill: fav.on ? 'white' : 'none' }}
+            style={{ color: fav.on ? 'var(--on-accent)' : 'var(--text-secondary)', fill: fav.on ? 'var(--on-accent)' : 'none' }}
           />
         </button>
       </Link>
 
-      {/* Подпись снимка тура (21.11) — отдельной строкой ВНЕ ссылки на
-          маршрут: имя автора ведёт на его страницу или фотоленту. */}
-      {photoSrc && route.photoCredit && (
-        <p className="px-3 pt-1.5 text-[11px] leading-snug text-[var(--text-muted)] truncate" data-testid="route-card-photo-credit">
-          Фото: <PhotoCreditLink credit={route.photoCredit} />
-        </p>
+      {/* Подпись снимка тура — только для чтения с экрана (см. creditLine). */}
+      {creditLine && route.photoCredit && (
+        <span className="sr-only" data-testid="route-card-photo-credit">{creditLine}</span>
       )}
 
       {/* ── Тело ──────────────────────────────────────────── */}
@@ -147,17 +148,10 @@ export default function RoutePathCard({ route, eager = false }: { route: RouteIt
         >
           {route.title}
         </h2>
-        {(diff && DiffIcon) || facts.length > 0 ? (
+        {diffLabel || facts.length > 0 ? (
           <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-[13px] text-[var(--text-secondary)]" data-testid="route-card-facts">
-            {diff && DiffIcon ? (
-              <span
-                className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full"
-                style={{ background: `color-mix(in srgb, ${diff.color} 13%, transparent)`, color: diff.color, border: `1px solid color-mix(in srgb, ${diff.color} 27%, transparent)` }}
-                data-testid="route-card-difficulty"
-              >
-                <DiffIcon className="w-3 h-3" />
-                {diff.label}
-              </span>
+            {diffLabel ? (
+              <span className="inline-flex items-center font-semibold" data-testid="route-card-difficulty">{diffLabel}</span>
             ) : null}
             {facts.map(({ key, Icon, text }) => (
               <span key={key} className="inline-flex items-center gap-1 tabular-nums">

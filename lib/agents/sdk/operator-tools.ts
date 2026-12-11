@@ -17,6 +17,9 @@ import { saveTourChange } from '@/lib/tours/tour-change';
 import { executeGovernedAction, hashInput } from '@/lib/agents/kernel';
 import { checkPriceMove } from '@/lib/agents/kernel/guardrails';
 import { redactPII } from '@/lib/security/pii-redact';
+import { parseTourSeats, tourSeatsColumnsSql, tourSeatsJoinsSql, type TourSeats, type TourSeatsRow } from '@/lib/operators/tour-seats-summary';
+import { VEDAR_SEATS_OPERATOR_CHAT_NOTE } from '@/lib/tours/seats-origin';
+import { ANY_DATE_LINE } from '@/lib/tours/request-window';
 
 /**
  * Ключ идемпотентности мутации на ИНВОКАЦИЮ: seed приходит от запроса
@@ -149,9 +152,42 @@ const SAME_VERSION_SQL = `date_trunc('milliseconds', updated_at) = date_trunc('m
 
 // ── My Tours ─────────────────────────────────────────────────
 
+/**
+ * Как читать места в ответе `my_tours` — модели, которая перескажет их
+ * оператору. Свободные места по датам не складываются: у многодневного тура
+ * одно место занято на всех днях выезда.
+ */
+export const MY_TOURS_SEATS_RULE =
+  'Свободные места названы только на ближайшей открытой дате (next_date_free_seats): '
+  + 'всего мест за вычетом броней и занятых мест, не больше группы тура. '
+  + 'Не складывай места по датам и не называй next_date_total_seats свободными местами. '
+  + 'Если next_date_total_seats_by_vedar = true, общее число мест на этой дате поставил Ведар, '
+  + 'а не оператор: назови его с пометкой «число назвал Ведар» и перескажи vedar_seats_note. '
+  + 'Если schedule_kind = any_day, тур выезжает в любой день окна any_day_window, а даты календаря '
+  + '(open_dates_ahead, next_date) — исключения с записанным числом мест; не говори, что у такого тура '
+  + 'нет открытых дат. Если вместо окна стоит any_day_no_window, окна сезона нет, и туристы видят '
+  + `«${ANY_DATE_LINE}»: заявку можно оставить на любой незакрытый день, вне сезона тоже `
+  + '(accepts_any_date = true). Почему окна нет: season_not_recorded — сезон не записан; season_over — '
+  + 'записанный сезон кончился (season_end); trip_no_longer_fits — сезон ещё идёт до season_end, '
+  + 'но поездка до его конца уже не успевает; season_shorter_than_tour — сезон короче тура. '
+  + 'Не говори, что туристы такого тура не видят; чтобы заявки шли только в сезон, сезон ставится в карточке тура. '
+  + 'upcoming_bookings — брони, которые ждут тура (новые, подтверждённые, ждут оплаты), а не все брони за всё время.';
+
+/** Тур «в любой день сезона» для модели: окно выезда или почему его нет и что видит турист. */
+function anyDayFields(s: TourSeats): Record<string, unknown> {
+  const a = s.anyDay;
+  if (!a) return {};
+  if (a.kind === 'window') return { any_day_window: { from: a.from, to: a.to } };
+  return {
+    any_day_no_window: a.kind,
+    accepts_any_date: true,
+    ...('seasonEnd' in a ? { season_end: a.seasonEnd } : {}),
+  };
+}
+
 const myTours: SDKTool = {
   name: 'my_tours',
-  description: 'Показать список туров оператора с ключевой статистикой: название, цена, бронирования, ближайшая дата, свободные места.',
+  description: 'Показать список туров оператора: название, цена, брони, которые ждут тура, как тур выезжает (свои даты или любой день сезона), открытые даты впереди, ближайшая открытая дата и свободные места на ней.',
   parameters: {
     type: 'object',
     properties: {
@@ -171,25 +207,50 @@ const myTours: SDKTool = {
         ? ''
         : 'AND ot.is_active = true';
 
-    const res = await pool.query(
-      `SELECT ot.id, ot.title, ot.base_price, ot.is_published,
-              ot.activity_type, ot.duration_hours,
-              COUNT(ob.id)::int AS bookings_count,
-              MIN(CASE WHEN ta.date >= CURRENT_DATE THEN ta.date END)::text AS next_date,
-              SUM(CASE WHEN ta.date >= CURRENT_DATE THEN ta.available_slots ELSE 0 END)::int AS available_slots
-       FROM operator_tours ot
-       LEFT JOIN operator_bookings ob ON ob.operator_tour_id = ot.id AND ob.booking_status != 'cancelled'
-       -- ta.operator_tour_id, а НЕ ta.tour_id: колонку tour_id объявляла
-       -- призрачная копия таблицы в lib/database/schema.sql, которую деплой
-       -- не применяет вовсе. Настоящая таблица создана миграцией 040 и
-       -- ссылается на operator_tours (issue #1331, 22.08.2026).
-       LEFT JOIN tour_availability ta ON ta.operator_tour_id = ot.id
-       WHERE ot.operator_id = $1 AND ot.deleted_at IS NULL ${statusFilter}
-       GROUP BY ot.id
-       ORDER BY ot.is_active DESC, ot.title`,
-      [operatorId],
-    );
-    return JSON.stringify({ tours: res.rows, count: res.rowCount });
+    // Места — общим читателем (lib/operators/tour-seats-summary): брони и даты
+    // в своих подзапросах (прежний JOIN умножал одно на другое), отменённые и
+    // снятые даты не в счёт, свободные — за вычетом броней, пометка Ведара.
+    // ta.operator_tour_id, а НЕ ta.tour_id: колонку tour_id объявляла призрачная
+    // копия таблицы в lib/database/schema.sql (issue #1331, 22.08.2026).
+    let rows: Array<TourSeatsRow & Record<string, unknown>>;
+    try {
+      ({ rows } = await pool.query<TourSeatsRow & Record<string, unknown>>(
+        `SELECT ot.id, ot.title, ot.base_price, ot.is_published,
+                ot.activity_type, ot.duration_hours, ${tourSeatsColumnsSql('ot')}
+           FROM operator_tours ot ${tourSeatsJoinsSql('ot')}
+          WHERE ot.operator_id = $1 AND ot.deleted_at IS NULL ${statusFilter}
+          ORDER BY ot.is_active DESC, ot.title`,
+        [operatorId],
+      ));
+    } catch (err) {
+      console.error('[operator-tools] my_tours не прочитался, SQLSTATE', (err as { code?: string }).code ?? 'нет SQLSTATE');
+      return JSON.stringify({ error: 'Туры сейчас не прочитались — это сбой чтения, а не «туров нет». Предложите повторить позже.' });
+    }
+    const tours = rows.map((r) => {
+      const s = parseTourSeats(r);
+      return {
+        id: r.id, title: r.title, base_price: r.base_price, is_published: r.is_published,
+        activity_type: r.activity_type, duration_hours: r.duration_hours,
+        upcoming_bookings: s.upcomingBookings,
+        schedule_kind: s.scheduleKind,
+        ...anyDayFields(s),
+        open_dates_ahead: s.openDates,
+        dates_with_free_seats: s.freeDates,
+        dates_total_seats_by_vedar: s.vedarDates,
+        closed_dates_ahead: s.closedDates,
+        next_date: s.next?.date ?? null,
+        next_date_free_seats: s.next ? s.next.free : null,
+        next_date_total_seats: s.next ? s.next.slots : null,
+        next_date_total_seats_by_vedar: s.next ? s.next.vedar : null,
+      };
+    });
+    const vedar = tours.some((t) => t.dates_total_seats_by_vedar > 0);
+    return JSON.stringify({
+      tours,
+      count: tours.length,
+      seats_rule: MY_TOURS_SEATS_RULE,
+      ...(vedar ? { vedar_seats_note: VEDAR_SEATS_OPERATOR_CHAT_NOTE } : {}),
+    });
   },
 };
 

@@ -16,6 +16,7 @@ import { holdParkClosures, type ParkHoldResult } from '@/lib/services/safety/par
 import { parkClosureKinds } from '@/lib/services/safety/park-season';
 import { ALERT_LINE_WITH_QUAKE_DEPTH_SQL } from '@/lib/safety/quake-depth';
 import { applyParkReopenings, markParkStatusUnknown, type ParkReopeningResult, type ParkStatusUnknownResult } from '@/lib/services/safety/park-reopening';
+import { bindParkRouteOpenings, type ParkRouteOpeningBindResult } from '@/lib/services/safety/park-route-opening';
 import { sameParksParam, sameParksSql } from '@/lib/services/safety/push-same-kind';
 import { ingestFirmsWildfires } from '@/lib/services/safety/wildfire-firms';
 import { ingestMeteoalert } from '@/lib/services/safety/meteoalert';
@@ -25,7 +26,7 @@ import { KFEGS_MAX_AGE_DAYS } from '@/lib/services/safety/volcano-scales';
 import { pool } from '@/lib/db-pool';
 import { buildAnchorIndex, matchAlertAnchor } from '@/lib/safety/alert-anchor';
 import { buildVolcanoIndex, matchVolcanoPlace } from '@/lib/services/safety/volcano-match';
-import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, PARK_STATUS_UNKNOWN_SQL, TOURIST_BAN_SQL } from '@/lib/services/safety/alert-place-scope';
+import { ALERT_MATCH_SQL, ALERT_ZONAL_ONLY_SQL, PARK_STATUS_UNKNOWN_SQL, TOURIST_BAN_SQL, VOLCANO_ANCHOR_PENDING_SQL } from '@/lib/services/safety/alert-place-scope';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { sendPushBroadcast } from '@/lib/notifications/web-push';
@@ -306,13 +307,10 @@ async function anchorVolcanoAlerts(): Promise<VolcanoAnchorResult> {
     }
     const index = buildVolcanoIndex(volcanoes.rows.map((r) => ({ arkId: r.ark_id, name: r.name })));
 
-    const pending = await query<{ id: string; volcano_name: string }>(
-      `SELECT id::text AS id, volcano_name FROM external_alerts
-        WHERE alert_type = 'volcanic_eruption'
-          AND volcano_name IS NOT NULL
-          AND volcano_ark_id IS NULL
-          AND (expires_at IS NULL OR expires_at > ${UTC_WALL_NOW_SQL})`,
-    );
+    // Любая тревога с именем вулкана, а не только извержение (#4127): смена
+    // кода KVERT пишется видом ash_cloud/info, и без привязки она не красит
+    // никого (VOLCANO_ALERT_SQL, lib/services/safety/alert-place-scope).
+    const pending = await query<{ id: string; volcano_name: string }>(VOLCANO_ANCHOR_PENDING_SQL);
 
     let anchored = 0, ambiguous = 0, unresolved = 0;
     for (const row of pending.rows) {
@@ -389,7 +387,21 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           COALESCE(${PARK_STATUS_UNKNOWN_SQL}, false) AS park_unknown,
           -- Закрытие парка на межсезонье (#3487, 19.11): тропы закрыты до
           -- сезона, опасности дня оно не называет. Жёлтый своим правилом ниже.
-          COALESCE(ea.id::text = ANY($3::text[]), false) AS park_season
+          COALESCE(ea.id::text = ANY($3::text[]), false) AS park_season,
+          -- Одно межсезонное закрытие одних и тех же парков разными словами
+          -- (#4244): сводка 03.12 «…— маршруты закрыты» и прежняя «…— закрыты
+          -- на осенний период» стояли у места рядом. Ключ — набор парков
+          -- строки; то же правило, что у ленты (sameEvent в
+          -- lib/safety/ticker-compact.ts). Только межсезонные: у них опасности
+          -- нет по правилу (park-season.ts). Красное закрытие несёт причину —
+          -- в заголовке («из-за медведя») или в описании (#3607) — и с другим
+          -- не сводится: причина пропала бы.
+          CASE WHEN ea.alert_type = 'park_closure' AND hz.phrase IS NULL
+                    AND ea.id::text = ANY($3::text[])
+                    AND cardinality(COALESCE(ea.affected_parks, '{}')) > 0
+               THEN array_to_string(ARRAY(SELECT DISTINCT p FROM unnest(ea.affected_parks) AS p ORDER BY p), ',')
+          END AS park_set,
+          COALESCE(ea.last_published_at, ea.created_at) AS published
         FROM location_real_time_status lrs
         LEFT JOIN agent_route_knowledge ark ON ark.id = lrs.agent_route_id
         LEFT JOIN external_alerts ea
@@ -403,11 +415,30 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         -- Теперь дедуп отдельным шагом, чтобы ниже осталась ВОЗМОЖНОСТЬ
         -- отсортировать: у array_agg(DISTINCT ...) порядок задать нечем,
         -- кроме самого title.
-        SELECT DISTINCT ON (lrs_id, title) lrs_id, title, severity, zonal, park_unknown, park_season
-        FROM matched
-        -- Из повторов одного заголовка остаётся не межсезонный: сомнение — в
-        -- сторону красного.
-        ORDER BY lrs_id, title, severity DESC, zonal, park_season
+        --
+        -- Межсезонное закрытие тех же парков другими словами (#4244) — тоже
+        -- повтор, если оно того же уровня: ключ несёт уровень и признаки, от
+        -- которых зависит цвет, и цвет места сведение не меняет. Остаётся
+        -- последняя сводка, её словами; разный уровень — обе строки.
+        -- Шагов два: сначала повторы одного заголовка, потом закрытия одних
+        -- парков (иначе один заголовок разного уровня встал бы дважды).
+        SELECT DISTINCT ON (lrs_id, dedup_key) lrs_id, title, severity, zonal, park_unknown, park_season
+        FROM (
+          SELECT t.*,
+                 CASE WHEN t.park_set IS NOT NULL
+                      THEN 'park:' || t.park_set || '|' || t.severity || '|' || t.zonal || '|' || t.park_unknown || '|' || t.park_season
+                      ELSE 'title:' || t.title
+                 END AS dedup_key
+            FROM (
+              SELECT DISTINCT ON (lrs_id, title) *
+                FROM matched
+               -- Из повторов одного заголовка остаётся не межсезонный:
+               -- сомнение — в сторону красного.
+               ORDER BY lrs_id, title, severity DESC, zonal, park_season, published DESC NULLS LAST
+            ) t
+        ) keyed
+        -- Из закрытий одних парков — последняя сводка.
+        ORDER BY lrs_id, dedup_key, published DESC NULLS LAST, title
       ),
       agg AS (
         -- ПОРЯДОК ПО ОПАСНОСТИ, а не по алфавиту (правка 15.09).
@@ -820,6 +851,9 @@ function buildResponse(
   parkReopenings?: ParkReopeningResult | { error: string },
   // «Статус парка не известен» после предела: какие парки, что начато и погашено.
   parkUnknown?: ParkStatusUnknownResult | { error: string },
+  // Открытия маршрутов парков (#4266): к скольким привязаны места и к каким
+  // именам мест не нашлось.
+  parkRouteOpenings?: ParkRouteOpeningBindResult | { error: string },
 ) {
   const errors = [
     ...ingestResult.kbgsras.errors,
@@ -842,6 +876,7 @@ function buildResponse(
     ...(parkHolds && 'error' in parkHolds ? [parkHolds.error] : []),
     ...(parkReopenings && 'error' in parkReopenings ? [parkReopenings.error] : []),
     ...(parkUnknown && 'error' in parkUnknown ? [parkUnknown.error] : []),
+    ...(parkRouteOpenings && 'error' in parkRouteOpenings ? [parkRouteOpenings.error] : []),
   ];
   // Кто из двух планировщиков это и что случилось с каждым источником.
   // Разбор #883: `inserted: 0` у ВК читался как «канал МЧС молчит», а означал
@@ -964,6 +999,7 @@ function buildResponse(
     // errors выше и здесь причиной, а не нулём (§4.0).
     park_reopenings: parkReopenings ?? null,
     park_status_unknown: parkUnknown ?? null,
+    park_route_openings: parkRouteOpenings ?? null,
     // Вулканическая привязка теми же тремя исходами: привязано / имя
     // неоднозначно / такого вулкана нет в каталоге. Непривязанное извержение
     // не красит места — цифра здесь единственный способ это заметить.
@@ -1225,6 +1261,9 @@ async function runGet(t0: number, startedAt: Date, pending: Set<string>): Promis
   // пересчёте.
   const parkReopenings = await tracked(pending, 'park-reopening', safely('park-reopening', () => applyParkReopenings(query)));
   const parkUnknown = await tracked(pending, 'park-unknown', safely('park-unknown', () => markParkStatusUnknown(query)));
+  // Открытие маршрута парка (#4266) находит свои места ДО пересчёта статуса:
+  // место открытого маршрута перестаёт быть жёлтым уже в этом пересчёте.
+  const parkRouteOpenings = await tracked(pending, 'park-route-opening', safely('park-route-opening', () => bindParkRouteOpenings(query)));
   // ДО раскладки по точкам: привязка даёт дорожному предупреждению
   // координаты, а радиусную ветку ALERT_MATCH_SQL включает именно их
   // наличие. После — предупреждение ушло бы по зоне ещё на один прогон.
@@ -1338,7 +1377,7 @@ async function runGet(t0: number, startedAt: Date, pending: Set<string>): Promis
         skipped_same_quake: emsdOk ? emsdResult.skippedSameQuake : null,
         problems: emsdOk ? emsdResult.table.problems : [],
       },
-    }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown);
+    }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown, parkRouteOpenings);
 }
 
 const HtmlBodySchema = z.object({
@@ -1521,6 +1560,7 @@ export async function POST(req: Request) {
   const parkHolds = await safely('park-hold', () => holdParkClosures(query));
   const parkReopenings = await safely('park-reopening', () => applyParkReopenings(query));
   const parkUnknown = await safely('park-unknown', () => markParkStatusUnknown(query));
+  const parkRouteOpenings = await safely('park-route-opening', () => bindParkRouteOpenings(query));
   // ДО раскладки по точкам: привязка даёт дорожному предупреждению
   // координаты, а радиусную ветку ALERT_MATCH_SQL включает именно их
   // наличие. После — предупреждение ушло бы по зоне ещё на один прогон.
@@ -1573,5 +1613,5 @@ export async function POST(req: Request) {
     delegated_to_heartbeat: ['mchs_rss', 'usgs', 'vk_mchs', 'firms', 'meteoalert'],
     knownDormantSources: knownDormantPost,
     roadBasisNeeded,
-  }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown);
+  }, pruned, roadAnchors, volcanoAnchors, datedCaps, parkHolds, parkReopenings, parkUnknown, parkRouteOpenings);
 }

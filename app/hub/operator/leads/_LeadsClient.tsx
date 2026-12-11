@@ -1,5 +1,6 @@
 'use client';
 
+import { AI_SCORE_LABEL, FORM_SCORE_LABEL } from '@/lib/leads/ai-notice';
 import { useState, useCallback } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
@@ -78,7 +79,7 @@ const FILTER_OPTIONS = [
   { value: 'converted',     label: 'Конвертированы' },
 ];
 
-function ScoreBadge({ score }: { score: number | null }) {
+function ScoreBadge({ score, ai }: { score: number | null; ai: boolean }) {
   if (score === null) return null;
   const color = score >= 80
     ? 'text-[var(--success)] bg-[var(--success)]/10'
@@ -86,7 +87,10 @@ function ScoreBadge({ score }: { score: number | null }) {
     ? 'text-[var(--warning)] bg-[var(--warning)]/10'
     : 'text-[var(--text-muted)] bg-[var(--bg-hover)]';
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${color}`}>
+    <span
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${color}`}
+      title={`${ai ? AI_SCORE_LABEL : FORM_SCORE_LABEL}: ${score}/100`}
+    >
       <Brain className="w-3 h-3" />
       {score}
     </span>
@@ -133,7 +137,7 @@ function LeadRow({ lead, onProcess, processing }: LeadRowProps) {
             {lead.name}
           </Link>
           <StatusBadge status={lead.status} />
-          {lead.ai_score !== null && <ScoreBadge score={lead.ai_score} />}
+          {lead.ai_score !== null && <ScoreBadge score={lead.ai_score} ai={!!lead.ai_summary} />}
         </div>
 
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--text-muted)]">
@@ -263,7 +267,7 @@ export default function LeadsClient() {
 
       setNotification({
         type: 'success',
-        text: `Готово за ${((json.generation_ms ?? 0) / 1000).toFixed(1)} сек — "${json.headline}" (скор ${json.ai_score}/100)`,
+        text: `Готово за ${((json.generation_ms ?? 0) / 1000).toFixed(1)} сек — "${json.headline}" (${AI_SCORE_LABEL} ${json.ai_score}/100)`,
       });
       mutate();
     } catch (err) {

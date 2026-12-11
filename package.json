@@ -65,6 +65,7 @@
     "db:seed": "node scripts/seed.js",
     "type-check": "tsc --noEmit",
     "design:tokens": "node scripts/design-token-gate.mjs",
+    "design:lint": "node scripts/design-lint.mjs",
     "audit:all": "tsx scripts/research/marketplace-audit.ts --headless",
     "audit:watch": "tsx scripts/research/marketplace-audit.ts",
     "audit:one": "tsx scripts/research/marketplace-audit.ts",

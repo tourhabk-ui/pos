@@ -219,7 +219,9 @@ withPg('вход через мессенджер → кабинет партнё
       const fields: Record<string, string | number> = { id, first_name: 'Гость', auth_date: Math.floor(Date.now() / 1000) };
       const check = Object.entries(fields).map(([k, v]) => `${k}=${v}`).sort().join('\n');
       const key = createHash('sha256').update(BOT_TOKEN).digest();
-      const body = { ...fields, hash: createHmac('sha256', key).update(check).digest('hex') };
+      // pd_consent — состояние галочки на /auth/login (07.12): без неё новый аккаунт не заводится;
+      // в подпись Telegram поле не входит.
+      const body = { ...fields, hash: createHmac('sha256', key).update(check).digest('hex'), pd_consent: true };
       const { POST } = await import('@/app/api/auth/telegram/route');
       seq += 1;
       const res = await POST(new NextRequest('https://vedarai.ru/api/auth/telegram', {
@@ -362,7 +364,13 @@ withPg('1391: аккаунт Андрея Запорожца — заглушк�
       await c.query('ROLLBACK').catch(() => undefined); throw e;
     } finally { c.off('notice', onNotice); c.release(); }
   }
-  const noMaxPrinted = () => { for (const m of printed) expect(m).not.toMatch(/77700\d/); };
+  // MAX id — отдельное число: не микросекунды метки времени («08:38:53.777009», перед ними
+  // точка) и не кусок uuid (рядом цифра или hex-буква). Прежний /77700\d/ ловил и их —
+  // прогон kernel-pg на PR #4253 упал на микросекундах created_at в NOTICE с бэкапом, хотя
+  // MAX id там не было. JSON с пробелом и без («"max_user_id":777001») ловится.
+  const noMaxPrinted = () => {
+    for (const m of printed) expect(m).not.toMatch(/(?<![\d.a-f])77700\d(?![\da-f])/);
+  };
   const card = async (id: string) => (await pool.query(
     `SELECT user_id::text, status, is_public, max_owner_user_id::text AS mx FROM partners WHERE id::text = $1`, [id])).rows[0];
   const user = async (id: string) => (await pool.query(

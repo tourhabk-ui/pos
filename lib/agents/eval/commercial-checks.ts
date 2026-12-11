@@ -369,6 +369,65 @@ function quoteCommaTitles(answer: string, universe: readonly TourLine[]): string
   return out;
 }
 /**
+ * Части текста вне кавычек и названия в кавычках. Вложенные кавычки
+ * («Сити «Туда, где встает солнце»») — одно название; незакрытая кавычка —
+ * остаток идёт в текст вне кавычек, как без неё.
+ */
+function quoteSplit(s: string): { free: string; quoted: string[] } {
+  // Стек ожидаемых закрывающих кавычек: «…», „…“, “…”, "…".
+  const close: string[] = [];
+  let free = '';
+  let span = '';
+  const quoted: string[] = [];
+  for (const ch of s) {
+    const top = close[close.length - 1];
+    let mark = true;
+    if (ch === '«') close.push('»');
+    else if (ch === '„') close.push('“');
+    else if (ch === '“') { if (top === '“') close.pop(); else close.push('”'); }
+    else if (ch === '"') { if (top === '"') close.pop(); else close.push('"'); }
+    else if ((ch === '»' || ch === '”') && top === ch) close.pop();
+    else mark = false;
+    if (!mark) {
+      if (close.length > 0) span += ch;
+      else free += ch;
+    } else if (close.length > 0) {
+      span += ' ';
+    } else {
+      quoted.push(span);
+      span = '';
+      free += ' ';
+    }
+  }
+  return { free: close.length > 0 ? `${free} ${span}` : free, quoted };
+}
+
+/** Основы слов части ответа: вне кавычек и отдельно по каждому названию в кавычках. */
+interface WordSegment { free: Set<string>; quoted: Set<string>[] }
+const stemSet = (s: string) => new Set(normalizeText(s).split(' ').filter(Boolean).map(stemOf));
+function wordSegment(part: string): WordSegment {
+  const { free, quoted } = quoteSplit(part);
+  return { free: stemSet(free), quoted: quoted.map(stemSet) };
+}
+const segmentHas = (seg: WordSegment, st: string) => seg.free.has(st) || seg.quoted.some((q) => q.has(st));
+const joinSegments = (segs: readonly WordSegment[]): WordSegment => ({
+  free: new Set(segs.flatMap((s) => [...s.free])),
+  quoted: segs.flatMap((s) => s.quoted),
+});
+/**
+ * Наборы слов, из которых может сложиться одно название: слова вне кавычек
+ * и не больше одного названия в кавычках. Слова двух названий в кавычках
+ * одного тура не дают (прогон 07.12, #3494): строка «Многодневные: «Вулканы
+ * Камчатки (5 дней)» — …, «Камчатка: летний экспресс» — …» узнала тур другой
+ * компании «Многодневный летний тур (5 дней)», и дописка поставила его под
+ * ответ о туры «Лагуны Экспедиции».
+ */
+function titleWordSets(seg: WordSegment): Set<string>[] {
+  if (seg.quoted.length <= 1) return [new Set([...seg.free, ...(seg.quoted[0] ?? [])])];
+  return seg.quoted.map((q) => new Set([...seg.free, ...q]));
+}
+
+/**
  * Короткое название («Вулкан Горелый») — тур, только если стоит отдельно:
  * в кавычках, в начале пункта или строки, перед тире/скобкой. Внутри фразы
  * «восхождение на вулкан Горелый» это место, а не тур.
@@ -384,7 +443,8 @@ function standalonePhrase(answer: string, title: string): boolean {
  * значимые слова названия в одном предложении ответа, а у названия без
  * запятой — в одной части перечня: «Вертолётный тур на Курильское озеро» =
  * «Курильское озеро (вертолёт)», больше 80% слов и не меньше трёх слов в
- * названии), либо по цене, которая в `universe` у одного тура и
+ * названии; слова двух разных названий в кавычках не складываются), либо по
+ * цене, которая в `universe` у одного тура и
  * стоит в ответе как цена тура, а не итог или порог. Короткое название
  * внутри названного длинного («Вулкан Горелый» в «Восхождение на вулкан
  * Горелый…») тур не называет.
@@ -417,9 +477,10 @@ export function namedTours(answer: string, universe: readonly TourLine[]): TourL
   // и в одной части перечня (`itemsOf`). Прогон 30.11 (#3494): абзац о
   // погоде «…в районах вулканов… Восхождение на Плоский Толбачик…» узнал тур
   // «Вулкан Плоский Толбачик» по словам из разных предложений, и проверка
-  // «туры только этой компании» провалила верный ответ.
+  // «туры только этой компании» провалила верный ответ. Внутри части слова
+  // двух названий в кавычках не складываются (`titleWordSets`, прогон 07.12).
   const fuzzy = new Set<string>();
-  const segmentStems = (parts: string[]) => parts.map((p) => new Set(normalizeText(p).split(' ').filter(Boolean).map(stemOf)));
+  const segmentStems = (parts: string[]) => parts.map(wordSegment);
   lines.forEach((l) => {
     const nl = ` ${fencedText(l)} `;
     if (universe.some((o) => byTitle.has(o.id) && nl.includes(` ${fencedText(o.title)} `))) return;
@@ -441,12 +502,12 @@ export function namedTours(answer: string, universe: readonly TourLine[]): TourL
         ? bySentence
         : bySentence.flatMap((_, k) => {
           const items = itemsBySentence[k];
-          if (items.length < 2 || stems.filter((st) => items[0].has(st)).length < 2) return items;
-          const head = new Set(items[0]);
-          for (let j = 1; j < items.length && stems.some((st) => items[j].has(st)); j++) for (const w of items[j]) head.add(w);
-          return [head, ...items];
+          if (items.length < 2 || stems.filter((st) => segmentHas(items[0], st)).length < 2) return items;
+          let j = 1;
+          while (j < items.length && stems.some((st) => segmentHas(items[j], st))) j++;
+          return [joinSegments(items.slice(0, j)), ...items];
         });
-      const cov = Math.max(0, ...segments.map((seg) => stems.filter((st) => seg.has(st)).length)) / stems.length;
+      const cov = Math.max(0, ...segments.flatMap(titleWordSets).map((set) => stems.filter((st) => set.has(st)).length)) / stems.length;
       if (cov <= 0.8) continue;
       if (!best || cov > best.cov || (cov === best.cov && stems.length > best.n)) best = { id: t.id, cov, n: stems.length };
     }

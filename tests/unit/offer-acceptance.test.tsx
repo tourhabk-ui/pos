@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { NextRequest, NextResponse } from 'next/server';
 
 const h = vi.hoisted(() => ({
@@ -176,7 +176,8 @@ describe('форма регистрации /auth/login', () => {
     fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'test@example.com' } });
     fireEvent.change(document.getElementById('reg-password')!, { target: { value: 'Vulkan2026x' } });
     fireEvent.change(document.getElementById('reg-password-confirm')!, { target: { value: 'Vulkan2026x' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /обработку персональных данных/ }));
+    // Галочка самой формы регистрации; у входа через Telegram/MAX (07.12) своя, с тем же текстом.
+    fireEvent.click(within(document.getElementById('reg-password')!.closest('form')!).getByRole('checkbox', { name: /обработку персональных данных/ }));
   };
   const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Зарегистрироваться' }));
 
@@ -279,11 +280,18 @@ describe('форма туроператора /operators/join', () => {
     fill();
     fireEvent.click(offerBox()!);
     fetchMock.mockResolvedValue(ok({ success: true, user: { id: '1', role: 'operator' }, token: 't' }));
+    // После успеха форма уводит в кабинет через 1,5 с (setTimeout). Тест
+    // дожидается этого перехода сам: иначе таймер срабатывал после конца
+    // файла, когда окружения уже нет, и CI краснел ошибкой «window is not
+    // defined» при всех зелёных тестах (11.12).
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
     submit();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/register');
     expect(sentBody()).toMatchObject({ role: 'operator', roles: ['operator'], offer_accepted: true, pd_consent: true });
-  });
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/hub/operator'), { timeout: 4000 });
+  }, 10_000);
 });
 
 // ─── Дверь кабинета ───────────────────────────────────────────────────────────
