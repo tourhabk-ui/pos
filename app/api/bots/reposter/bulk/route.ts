@@ -23,6 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max-channel';
+import { downloadTelegramFile } from '@/lib/notifications/tg-file';
 import { stripAiImageLabel } from '@/lib/notifications/ai-image-label';
 
 export const dynamic = 'force-dynamic';
@@ -88,17 +89,6 @@ async function deleteMessage(chatId: number, messageId: number): Promise<void> {
   } catch { /* не блокируем */ }
 }
 
-async function getTelegramFileUrl(fileId: string): Promise<string | null> {
-  try {
-    const res = await fetch(`${tgUrl('getFile')}?file_id=${fileId}`);
-    const data = (await res.json()) as { ok: boolean; result?: { file_path: string } };
-    if (!data.ok || !data.result?.file_path) return null;
-    return `${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/file/bot${token()}/${data.result.file_path}`;
-  } catch {
-    return null;
-  }
-}
-
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 
 // ── Main handler ──────────────────────────────────────────────────────────────
@@ -147,10 +137,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       maxResult = await maxPostToChannel(forwarded.text, max_chat_id);
     } else if (forwarded.photo && forwarded.photo.length > 0) {
       const largest = forwarded.photo[forwarded.photo.length - 1];
-      const fileUrl = await getTelegramFileUrl(largest.file_id);
+      // Файл скачивает наш сервер: адрес файла Telegram несёт токен бота, и в
+      // MAX уходят байты, а не адрес (`lib/notifications/tg-file`, проверка 11.12).
+      const file = await downloadTelegramFile(token(), largest.file_id);
       const caption = forwarded.caption ?? '';
-      if (fileUrl) {
-        maxResult = await maxPostPhotoToChannel(fileUrl, caption, max_chat_id);
+      if (!file.ok) console.error(`[reposter/bulk] фото поста ${msgId} не скачалось из Telegram: ${file.reason}`);
+      if (file.ok) {
+        maxResult = await maxPostPhotoToChannel(file.bytes, caption, max_chat_id);
       } else if (stripAiImageLabel(caption)) {
         // Одна подпись без картинки — без пометки «Иллюстрация создана ИИ».
         maxResult = await maxPostToChannel(stripAiImageLabel(caption), max_chat_id);

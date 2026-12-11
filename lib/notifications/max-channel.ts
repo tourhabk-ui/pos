@@ -63,12 +63,15 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
 }
 
 /**
- * Отправить пост с фото (по URL) в MAX-канал.
- * photoUrl — прямая ссылка на изображение (в т.ч. Telegram file URL).
- * caption  — подпись под фото (может быть пустой).
+ * Отправить пост с фото в MAX-канал.
+ * photo   — байты картинки: MAX получает их загрузкой (`uploadImage`), а не
+ *           адресом. Адрес файла Telegram несёт токен бота, и отданный в MAX
+ *           он уходил бы на сервер MAX вместе с токеном (проверка 11.12) —
+ *           поэтому адреса функция не принимает вовсе (`lib/notifications/tg-file`).
+ * caption — подпись под фото (может быть пустой).
  */
 export async function maxPostPhotoToChannel(
-  photoUrl: string,
+  photo: Buffer,
   caption: string,
   targetChatId?: number | string,
 ): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
@@ -82,8 +85,7 @@ export async function maxPostPhotoToChannel(
   if (isNaN(chatId)) return { ok: false, error: 'MAX_CHANNEL_ID is not a valid number' };
 
   try {
-    const attachment: import('@maxhub/max-bot-api').ImageAttachment =
-      new (await import('@maxhub/max-bot-api')).ImageAttachment({ url: photoUrl });
+    const attachment = await api.uploadImage({ source: photo });
 
     await api.sendMessageToChat(chatId, caption, {
       attachments: [attachment.toJson()],
