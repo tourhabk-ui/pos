@@ -11,11 +11,14 @@
  * отправки. Картинка не скачалась или не загрузилась в MAX — уходит одна
  * подпись, и в ней токена тоже нет.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { format } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const BOT = 'reposter-bot-under-test-7f3a';
 const PIXEL = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+const CAPTION = 'Авачинский вулкан с приюта.';
+const AI_LABEL = 'Иллюстрация создана ИИ';
 
 vi.mock('@/lib/database', () => ({ query: async () => ({ rows: [], rowCount: 0 }) }));
 vi.mock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin', role: 'admin' }) }));
@@ -64,6 +67,8 @@ let fileStatus = 200;
 let fileThrows: Error | null = null;
 let fileBody: Buffer = PIXEL;
 let getFileThrows: Error | null = null;
+/** Подпись поста, который перенос старых постов прочтёт из пересылки. */
+let forwardedCaption: string | undefined = CAPTION;
 const fetched: string[] = [];
 
 function installFetch(): void {
@@ -75,7 +80,7 @@ function installFetch(): void {
       return new Response(fileStatus === 200 ? fileBody : '', { status: fileStatus });
     }
     if (u.endsWith('/forwardMessage')) {
-      return new Response(JSON.stringify({ ok: true, result: { message_id: 900, photo: [{ file_id: 'p', width: 10, height: 10 }], caption: 'Авачинский вулкан с приюта.' } }));
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 900, photo: [{ file_id: 'p', width: 10, height: 10 }], caption: forwardedCaption } }));
     }
     if (u.endsWith('/deleteMessage')) return new Response(JSON.stringify({ ok: true, result: true }));
     if (u.includes('/getFile')) {
@@ -86,7 +91,18 @@ function installFetch(): void {
   }));
 }
 
+/**
+ * Всё, что модуль написал в консоль, — тем же форматом, каким его печатает
+ * Node (`util.format`): объект и ошибка видны целиком, а не `[object Object]`.
+ */
+const logs: string[] = [];
+const CONSOLE_METHODS = ['error', 'warn', 'info', 'log', 'debug'] as const;
+
 beforeEach(() => {
+  logs.length = 0;
+  for (const m of CONSOLE_METHODS) {
+    vi.spyOn(console, m).mockImplementation((...args: unknown[]) => { logs.push(format(...args)); });
+  }
   maxCalls.length = 0;
   uploaded.length = 0;
   sentToMax.length = 0;
@@ -99,12 +115,21 @@ beforeEach(() => {
   getFileReply = { ok: true, result: { file_id: 'p', file_path: 'photos/file_7.jpg', file_size: PIXEL.length } };
   fileStatus = 200;
   fileThrows = null;
+  forwardedCaption = CAPTION;
   vi.stubEnv('REPOSTER_TG_BOT_TOKEN', BOT);
   vi.stubEnv('REPOSTER_WEBHOOK_SECRET', 'test-secret');
   vi.stubEnv('MAX_BOT_TOKEN', 'max-test-token');
   vi.stubEnv('MAX_CHANNEL_ID', '-100');
   vi.stubEnv('TELEGRAM_API_BASE', '');
   installFetch();
+});
+
+// Токена и адреса Telegram нет ни в одной строке лога — в каждом случае файла.
+afterEach(() => {
+  const all = logs.join('\n');
+  vi.restoreAllMocks();
+  expect(all).not.toContain(BOT);
+  expect(all).not.toContain('api.telegram.org');
 });
 
 /** Текст сетевой ошибки, который несёт адрес запроса с токеном. */
@@ -123,6 +148,16 @@ function everythingSentToMax(): string {
 }
 
 describe('downloadTelegramFile', () => {
+  it('file_id уходит в getFile кодированным; файл без размера в getFile больше 20 МБ не принимается', async () => {
+    const { downloadTelegramFile, TG_FILE_MAX_BYTES } = await import('@/lib/notifications/tg-file');
+    await downloadTelegramFile(BOT, 'a&b=c');
+    expect(fetched[0]).toContain('file_id=a%26b%3Dc');
+    getFileReply = { ok: true, result: { file_path: 'photos/big.jpg' } };
+    fileBody = Buffer.alloc(TG_FILE_MAX_BYTES + 1);
+    const r = await downloadTelegramFile(BOT, 'p');
+    expect(r).toEqual({ ok: false, reason: 'файл больше 20 МБ' });
+  });
+
   it('скачивает байты нашим сервером; токен — только в запросах к Bot API', async () => {
     const { downloadTelegramFile } = await import('@/lib/notifications/tg-file');
     const r = await downloadTelegramFile(BOT, 'p');
@@ -172,8 +207,8 @@ describe('downloadTelegramFile', () => {
   });
 });
 
-/** Пост канала с фото — в вебхук. */
-async function postPhotoToWebhook(): Promise<Response> {
+/** Пост канала с фото — в вебхук; `null` — пост без подписи. */
+async function postPhotoToWebhook(caption: string | null = CAPTION): Promise<Response> {
   const { POST } = await import('@/app/api/bots/reposter/webhook/route');
   return POST(new NextRequest('http://localhost/api/bots/reposter/webhook', {
     method: 'POST',
@@ -183,7 +218,7 @@ async function postPhotoToWebhook(): Promise<Response> {
       channel_post: {
         message_id: 5, chat: { id: -1005551230, type: 'channel' }, date: 1,
         photo: [{ file_id: 'small', width: 1, height: 1 }, { file_id: 'p', width: 10, height: 10 }],
-        caption: 'Авачинский вулкан с приюта.',
+        caption: caption ?? undefined,
       },
     }),
   }));
@@ -204,19 +239,14 @@ async function postPhotoToBulk(): Promise<Response> {
  * что ушло наружу: в MAX, в лог и в ответ. Токена и адреса Telegram нет нигде.
  */
 async function run(call: () => Promise<Response>): Promise<{ status: number; body: unknown; logged: string }> {
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  try {
-    const res = await call();
-    const body: unknown = await res.json();
-    const logged = errors.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
-    for (const out of [everythingSentToMax(), logged, JSON.stringify(body)]) {
-      expect(out).not.toContain(BOT);
-      expect(out).not.toContain('api.telegram.org');
-    }
-    return { status: res.status, body, logged };
-  } finally {
-    errors.mockRestore();
+  const res = await call();
+  const body: unknown = await res.json();
+  const logged = logs.join('\n');
+  for (const out of [everythingSentToMax(), logged, JSON.stringify(body)]) {
+    expect(out).not.toContain(BOT);
+    expect(out).not.toContain('api.telegram.org');
   }
+  return { status: res.status, body, logged };
 }
 
 /** Что ушло в MAX одной подписью (без картинки). */
@@ -247,7 +277,7 @@ describe('репостер', () => {
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true });
     expect(maxCalls.map((c) => c.fn)).toEqual(['text']);
-    expect(textSent()).toEqual(['Авачинский вулкан с приюта.']);
+    expect(textSent()).toEqual([CAPTION]);
     expect(r.logged).toContain('не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id');
     expect(r.logged).toContain('В MAX уходит одна подпись');
   });
@@ -255,7 +285,7 @@ describe('репостер', () => {
   it('вебхук: сетевая ошибка с адресом и токеном в тексте — в лог и в MAX не идёт', async () => {
     getFileThrows = failedFetch('bot<BOT>/getFile?file_id=p');
     const r = await run(postPhotoToWebhook);
-    expect(textSent()).toEqual(['Авачинский вулкан с приюта.']);
+    expect(textSent()).toEqual([CAPTION]);
     expect(r.logged).toContain('Telegram не ответил на getFile: TypeError');
   });
 
@@ -268,7 +298,7 @@ describe('репостер', () => {
     // Загрузка была, сообщения с картинкой — нет, подпись ушла одна.
     expect(uploaded).toHaveLength(1);
     expect(maxCalls.map((c) => c.fn)).toEqual(['photo', 'text']);
-    expect(textSent()).toEqual(['Авачинский вулкан с приюта.']);
+    expect(textSent()).toEqual([CAPTION]);
     expect(r.logged).toContain('картинка не загрузилась в MAX: 499: Network error');
     expect(r.logged).toContain('В MAX уходит одна подпись');
   });
@@ -287,7 +317,7 @@ describe('репостер', () => {
   it('перенос старых постов: в MAX уходят байты картинки, адреса с токеном нет', async () => {
     const r = await run(postPhotoToBulk);
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0 } });
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0, photosNotSent: 0 } });
     const photo = maxCalls.find((c) => c.fn === 'photo');
     expect(Buffer.isBuffer(photo?.args[0]) && (photo!.args[0] as Buffer).equals(PIXEL)).toBe(true);
     expect(textSent()).toEqual([]);
@@ -296,9 +326,10 @@ describe('репостер', () => {
   it('перенос старых постов: файл не скачался — одна подпись, причина в логе без токена', async () => {
     fileThrows = failedFetch('file/bot<BOT>/photos/file_7.jpg');
     const r = await run(postPhotoToBulk);
-    expect(r.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0 } });
+    // Подпись дошла, картинка — нет: это видно в ответе, а не только в логе.
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0, photosNotSent: 1 } });
     expect(maxCalls.map((c) => c.fn)).toEqual(['text']);
-    expect(textSent()).toEqual(['Авачинский вулкан с приюта.']);
+    expect(textSent()).toEqual([CAPTION]);
     expect(r.logged).toContain('пост 1: фото не скачалось из Telegram: файл не скачался: TypeError');
   });
 
@@ -306,9 +337,58 @@ describe('репостер', () => {
     useRealPhoto = true;
     uploadThrows = new Error('499: Network error');
     const r = await run(postPhotoToBulk);
-    expect(r.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0 } });
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0, photosNotSent: 1 } });
     expect(maxCalls.map((c) => c.fn)).toEqual(['photo', 'text']);
-    expect(textSent()).toEqual(['Авачинский вулкан с приюта.']);
+    expect(textSent()).toEqual([CAPTION]);
     expect(r.logged).toContain('пост 1: картинка не загрузилась в MAX: 499: Network error');
+  });
+
+  it('вебхук: картинка не загрузилась, подпись — одна пометка ИИ: в MAX ничего, лог и ответ это говорят', async () => {
+    useRealPhoto = true;
+    uploadThrows = new Error('499: Network error');
+    const r = await run(() => postPhotoToWebhook(AI_LABEL));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: false });
+    expect(maxCalls.map((c) => c.fn)).toEqual(['photo']);
+    expect(sentToMax).toEqual([]);
+    expect(r.logged).toContain('Подписи нет — в MAX ничего не ушло');
+    expect(r.logged).not.toContain('уходит одна подпись');
+  });
+
+  it('вебхук: файл не скачался, подписи нет — в MAX ничего, лог не говорит про подпись', async () => {
+    getFileReply = { ok: false, description: 'Bad Request: invalid file_id' };
+    const r = await run(() => postPhotoToWebhook(null));
+    expect(r.body).toMatchObject({ ok: false });
+    expect(maxCalls).toEqual([]);
+    expect(r.logged).toContain('Подписи нет — в MAX ничего не ушло');
+    expect(r.logged).not.toContain('уходит одна подпись');
+  });
+
+  it('перенос старых постов: картинка загрузилась, сообщение не подтверждено — подпись вторым постом не шлётся', async () => {
+    useRealPhoto = true;
+    sendThrows = new Error('MAX API 502');
+    const r = await run(postPhotoToBulk);
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 0, errors: 1, photosNotSent: 0 } });
+    expect(maxCalls.map((c) => c.fn)).toEqual(['photo']);
+  });
+
+  it('перенос старых постов: картинка не загрузилась — подпись уходит без пометки ИИ', async () => {
+    useRealPhoto = true;
+    uploadThrows = new Error('499: Network error');
+    forwardedCaption = `${CAPTION}\n\n${AI_LABEL}`;
+    const r = await run(postPhotoToBulk);
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 1, photosNotSent: 1 } });
+    expect(textSent()).toEqual([CAPTION]);
+  });
+
+  it('перенос старых постов: картинка не загрузилась, подписи нет — ошибка, а не пропуск', async () => {
+    useRealPhoto = true;
+    uploadThrows = new Error('499: Network error');
+    forwardedCaption = undefined;
+    const r = await run(postPhotoToBulk);
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 0, errors: 1, photosNotSent: 1 } });
+    expect(maxCalls.map((c) => c.fn)).toEqual(['photo']);
+    expect(sentToMax).toEqual([]);
+    expect(r.logged).toContain('пост 1: картинка не загрузилась в MAX: 499: Network error. Подписи нет — в MAX ничего не ушло.');
   });
 });

@@ -214,18 +214,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
       photoFailure = result.error ?? 'картинка не загрузилась в MAX';
     }
-    console.error(`[reposter] ${photoFailure}. В MAX уходит одна подпись.`);
-
     // Картинка не скачалась из Telegram или не загрузилась в MAX — сообщения в
     // канале нет, отправляем только подпись. Без пометки «Иллюстрация создана
     // ИИ»: картинки в посте MAX не будет.
     const textOnly = post.caption ? tgTextToMaxHtml(stripAiImageLabel(post.caption)) : '';
     if (textOnly) {
+      console.error(`[reposter] ${photoFailure}. В MAX уходит одна подпись.`);
       const result = await maxPostToChannel(textOnly, maxTarget);
       return NextResponse.json({ ok: result.ok, error: result.error });
     }
 
-    return NextResponse.json({ ok: true, skipped: true, reason: 'photo without caption, photo not sent' });
+    console.error(`[reposter] ${photoFailure}. Подписи нет — в MAX ничего не ушло.`);
+    return NextResponse.json({ ok: false, error: `${photoFailure}; подписи нет — в MAX ничего не ушло` });
   }
 
   // Видео / документ — репостим только подпись

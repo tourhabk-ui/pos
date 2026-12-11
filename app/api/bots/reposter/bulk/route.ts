@@ -16,6 +16,12 @@
  *   from_id         — с какого message_id начать (обычно 1)
  *   to_id           — до какого message_id (последний видимый пост)
  *
+ * Ответ: stats — processed (дошло в MAX), skipped (сообщения нет или тип не
+ * переносится), errors (MAX не подтвердил или в MAX ничего не ушло),
+ * photosNotSent — посты с фото, картинка которых в MAX не дошла (не скачалась
+ * из Telegram или не загрузилась в MAX); их подпись, если есть, ушла одна и
+ * посчитана в processed или errors.
+ *
  * Env: REPOSTER_TG_BOT_TOKEN, MAX_BOT_TOKEN, MAX_CHANNEL_ID
  */
 
@@ -115,7 +121,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const { source_chat_id, dump_chat_id, from_id, to_id, max_chat_id } = parsed.data;
 
-  const stats = { processed: 0, skipped: 0, errors: 0, total: to_id - from_id + 1 };
+  const stats = { processed: 0, skipped: 0, errors: 0, photosNotSent: 0, total: to_id - from_id + 1 };
 
   for (let msgId = from_id; msgId <= to_id; msgId++) {
     // 1. Пересылаем в личку чтобы прочитать контент
@@ -150,9 +156,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
       if (photoFailure) {
         // Картинки в канале нет — одна подпись, без пометки «Иллюстрация создана ИИ».
-        console.error(`[reposter/bulk] пост ${msgId}: ${photoFailure}. В MAX уходит одна подпись.`);
+        // Без подписи в MAX не уходит ничего: это ошибка, а не пропуск.
+        stats.photosNotSent++;
         const textOnly = stripAiImageLabel(caption);
-        maxResult = textOnly ? await maxPostToChannel(textOnly, max_chat_id) : { ok: true, skipped: true };
+        console.error(
+          `[reposter/bulk] пост ${msgId}: ${photoFailure}. `
+          + (textOnly ? 'В MAX уходит одна подпись.' : 'Подписи нет — в MAX ничего не ушло.'),
+        );
+        maxResult = textOnly ? await maxPostToChannel(textOnly, max_chat_id) : { ok: false, error: photoFailure };
       }
     } else if ((forwarded.video || forwarded.document) && forwarded.caption) {
       maxResult = await maxPostToChannel(forwarded.caption, max_chat_id);
