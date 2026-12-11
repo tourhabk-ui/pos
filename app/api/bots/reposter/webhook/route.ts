@@ -21,6 +21,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max-channel';
+import { captionOnlyOutcome } from '@/lib/notifications/caption-only-outcome';
+import { downloadTelegramFile } from '@/lib/notifications/tg-file';
 import { ownChannelPostRecorded } from '@/lib/notifications/own-channel-posts';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
 import { stripAiImageLabel } from '@/lib/notifications/ai-image-label';
@@ -81,23 +83,6 @@ function resolveMaxTarget(sourceChatId: number | undefined): string | undefined 
     return t != null ? String(t) : undefined;
   } catch {
     return undefined; // кривой JSON — не роняем репост, идём в дефолтный канал
-  }
-}
-
-/**
- * Получить прямую ссылку на файл через Telegram File API.
- * Telegram хранит файлы до 20 МБ; ссылка действует 1 час.
- */
-async function getTelegramFileUrl(fileId: string): Promise<string | null> {
-  const token = getBotToken();
-  if (!token) return null;
-  try {
-    const res = await fetch(`${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/bot${token}/getFile?file_id=${fileId}`);
-    const data = (await res.json()) as { ok: boolean; result?: { file_path: string } };
-    if (!data.ok || !data.result?.file_path) return null;
-    return `${process.env.TELEGRAM_API_BASE||'https://api.telegram.org'}/file/bot${token}/${data.result.file_path}`;
-  } catch {
-    return null;
   }
 }
 
@@ -190,11 +175,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // никто. Отказ без ответа MAX (обрыв, срок) не значит «не дошла»: лог
     // говорит «не подтвердил», а не «не ушло» (пятая проверка 11.12).
     const parts = splitMaxText(tgTextToMaxHtml(post.text)).parts;
-    let result: { ok: boolean; skipped?: boolean; error?: string } = { ok: true };
+    let result: { ok: boolean; skipped?: boolean; error?: string; notSent?: boolean } = { ok: true };
     for (const [i, part] of parts.entries()) {
       result = await maxPostToChannel(part, maxTarget);
       if (result.ok) continue;
-      if (!result.skipped) {
+      if (result.notSent) {
+        // К MAX не обращались (id канала не число): часть точно не ушла.
+        console.error(
+          `[reposter] часть ${i + 1} из ${parts.length} не отправлена в MAX: ${result.error ?? 'без причины'}. `
+          + `Подтверждено частей до неё: ${i}, дальше части не слались.`,
+        );
+      } else if (!result.skipped) {
         console.error(
           `[reposter] MAX не подтвердил часть ${i + 1} из ${parts.length}: ${result.error ?? 'без причины'}. `
           + `Подтверждено частей до неё: ${i}, дальше части не слались. `
@@ -210,24 +201,41 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (post.photo && post.photo.length > 0) {
     // Берём фото с наибольшим разрешением (последний элемент массива)
     const largest = post.photo[post.photo.length - 1];
-    const fileUrl = await getTelegramFileUrl(largest.file_id);
+    // Файл скачивает наш сервер: адрес файла Telegram несёт токен бота, и в
+    // MAX уходят байты, а не адрес (`lib/notifications/tg-file`, проверка 11.12).
+    const file = await downloadTelegramFile(getBotToken(), largest.file_id);
 
     const caption = post.caption ? tgTextToMaxHtml(post.caption) : '';
 
-    if (fileUrl) {
-      const result = await maxPostPhotoToChannel(fileUrl, caption, maxTarget);
-      return NextResponse.json({ ok: result.ok, skipped: result.skipped, error: result.error });
+    let photoFailure = file.ok ? '' : `фото поста не скачалось из Telegram: ${file.reason}`;
+    if (file.ok) {
+      const result = await maxPostPhotoToChannel(file.bytes, caption, maxTarget);
+      if (!result.notUploaded) {
+        if (result.notSent) {
+          // К MAX не обращались (id канала не число): в канале ничего нет.
+          console.error(`[reposter] пост с фото не отправлен в MAX: ${result.error ?? 'без причины'}.`);
+        } else if (!result.ok && !result.skipped) {
+          console.error(
+            `[reposter] MAX не подтвердил пост с фото: ${result.error ?? 'без причины'}. `
+            + 'Если MAX не ответил, пост мог дойти: перед повтором проверьте канал MAX.',
+          );
+        }
+        return NextResponse.json({ ok: result.ok, skipped: result.skipped, error: result.error });
+      }
+      photoFailure = result.error ?? 'картинка не загрузилась в MAX';
     }
-
-    // Если не удалось получить URL фото — отправляем только подпись. Без
-    // пометки «Иллюстрация создана ИИ»: картинки в посте MAX не будет.
+    // Картинка не скачалась из Telegram или не загрузилась в MAX — сообщения в
+    // канале нет, отправляем только подпись. Без пометки «Иллюстрация создана
+    // ИИ»: картинки в посте MAX не будет.
     const textOnly = post.caption ? tgTextToMaxHtml(stripAiImageLabel(post.caption)) : '';
     if (textOnly) {
       const result = await maxPostToChannel(textOnly, maxTarget);
+      console.error(`[reposter] ${photoFailure}. ${captionOnlyOutcome(result)}`);
       return NextResponse.json({ ok: result.ok, error: result.error });
     }
 
-    return NextResponse.json({ ok: true, skipped: true, reason: 'photo without caption, file url failed' });
+    console.error(`[reposter] ${photoFailure}. Подписи нет — в MAX ничего не ушло.`);
+    return NextResponse.json({ ok: false, error: `${photoFailure}; подписи нет — в MAX ничего не ушло` });
   }
 
   // Видео / документ — репостим только подпись

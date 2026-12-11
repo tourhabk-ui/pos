@@ -77,6 +77,7 @@ import {
 } from '@/lib/kuzmich/tour-availability-tool';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
+import { operatorPagePath } from '@/lib/operators/page-link';
 import { parseChatBookingPrefill } from '@/lib/kuzmich/booking-prefill';
 import { planFromBookingFlow, planChatRequest, parseChatContact, chatPastDateAsk, chatRequestSummary } from '@/lib/kuzmich/chat-request';
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
@@ -1868,6 +1869,8 @@ export async function getTourDetails(query: string, opts: { context?: string } =
       operator_legal_name: string | null;
       operator_inn: string | null;
       operator_ogrn: string | null;
+      operator_slug: string | null;
+      operator_public: boolean | null;
     } & TourPlaceRow>(
       // Продавец — подзапросами, а не JOIN: publicTourSql('') пишет колонки
       // без алиаса, и JOIN с partners сделал бы их неоднозначными. Главное
@@ -1882,6 +1885,10 @@ export async function getTourDetails(query: string, opts: { context?: string } =
               (SELECT NULLIF(btrim(p.legal_info->>'companyName'), '') FROM partners p WHERE p.id = operator_tours.operator_id) AS operator_legal_name,
               (SELECT NULLIF(btrim(p.legal_info->>'inn'), '') FROM partners p WHERE p.id = operator_tours.operator_id) AS operator_inn,
               (SELECT NULLIF(btrim(p.legal_info->>'ogrn'), '') FROM partners p WHERE p.id = operator_tours.operator_id) AS operator_ogrn,
+              -- Адрес страницы оператора (operatorPagePath): только slug и открытость карточки.
+              -- Никаких контактов партнёра в запрос не берётся.
+              (SELECT NULLIF(btrim(p.slug), '') FROM partners p WHERE p.id = operator_tours.operator_id) AS operator_slug,
+              (SELECT p.is_public FROM partners p WHERE p.id = operator_tours.operator_id) AS operator_public,
               tp.tp_place_id, tp.tp_place_name, tp.tp_place_zone, tp.tp_is_open, tp.tp_status, tp.tp_status_at
          FROM operator_tours
          ${tourPlaceStatusJoinSql('operator_tours')}
@@ -1982,6 +1989,11 @@ export async function getTourDetails(query: string, opts: { context?: string } =
       ?? `${t.operator_name ? `оператор «${t.operator_name}», ` : ''}реквизиты на платформе не записаны`}. `
       + operatorPaymentClause(platformAcceptsPayments())
       + ' Итоговую сумму за людей и дату даёт get_tour_availability с параметром people.');
+    // Контакты оператора — только адресом его страницы (operatorPagePath: нужен
+    // slug и открытая карточка). Телефон, почту и мессенджеры инструмент
+    // не отдаёт: их показывает страница оператора, а заявка идёт через Ведар.
+    const operatorPage = operatorPagePath({ slug: t.operator_slug, is_public: t.operator_public });
+    if (operatorPage) parts.push(`Контакты оператора — на его странице: ${getPublicBaseUrl()}${operatorPage}`);
     // «К месту ещё N предложений» — только по записанной связи тура с местом.
     if (choice.kind === 'one') {
       const more = await samePlaceOffersLine(choice.tour);
@@ -3037,7 +3049,7 @@ async function executeTool(name: string, args: Record<string, string>, opts: Too
     if (name === 'get_flight_board') {
       // Табло Елизово (29.10, #2788) — lib/kuzmich/flight-tool.
       const { flightBoardForKuzmich } = await import('@/lib/kuzmich/flight-tool');
-      return await flightBoardForKuzmich({ flight: args.flight });
+      return await flightBoardForKuzmich({ flight: args.flight, scope: args.scope });
     }
     if (name === 'get_volcano_status') {
       const { volcanoStatusForKuzmich } = await import('@/lib/kuzmich/volcano-tool');
