@@ -77,19 +77,26 @@ function installFetch(): void {
   vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
     const u = String(url);
     fetched.push(u);
+    // Настоящий fetch кладёт адрес запроса — с токеном — в `res.url`; ответ
+    // подделки несёт его так же, иначе утечку через `res.url` тест не увидит.
+    const reply = (body: BodyInit, init?: ResponseInit): Response => {
+      const res = new Response(body, init);
+      Object.defineProperty(res, 'url', { value: u });
+      return res;
+    };
     if (u.includes('/file/bot')) {
       if (fileThrows) throw fileThrows;
-      return new Response(fileStatus === 200 ? fileBody : '', { status: fileStatus });
+      return reply(fileStatus === 200 ? fileBody : '', { status: fileStatus });
     }
     if (u.endsWith('/forwardMessage')) {
-      return new Response(JSON.stringify({ ok: true, result: { message_id: 900, photo: [{ file_id: 'p', width: 10, height: 10 }], caption: forwardedCaption } }));
+      return reply(JSON.stringify({ ok: true, result: { message_id: 900, photo: [{ file_id: 'p', width: 10, height: 10 }], caption: forwardedCaption } }));
     }
-    if (u.endsWith('/deleteMessage')) return new Response(JSON.stringify({ ok: true, result: true }));
+    if (u.endsWith('/deleteMessage')) return reply(JSON.stringify({ ok: true, result: true }));
     if (u.includes('/getFile')) {
       if (getFileThrows) throw getFileThrows;
-      return new Response(JSON.stringify(getFileReply));
+      return reply(JSON.stringify(getFileReply));
     }
-    return new Response(JSON.stringify({ ok: false, description: 'unexpected' }));
+    return reply(JSON.stringify({ ok: false, description: 'unexpected' }));
   }));
 }
 
@@ -270,7 +277,10 @@ describe('репостер', () => {
     expect(Buffer.isBuffer(photo!.args[0]) && (photo!.args[0] as Buffer).equals(PIXEL)).toBe(true);
     // Клиент MAX получил загрузку байтов и сообщение с вложением по токену загрузки.
     expect(uploaded).toHaveLength(1);
-    expect(Buffer.isBuffer((uploaded[0] as { source: unknown }).source)).toBe(true);
+    // В MAX загружены именно скачанные байты, и подпись ушла вместе с картинкой.
+    const source = (uploaded[0] as { source: unknown }).source;
+    expect(Buffer.isBuffer(source) && source.equals(PIXEL)).toBe(true);
+    expect(sentToMax[0].text).toBe(CAPTION);
     expect(sentToMax).toHaveLength(1);
     expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { token: 'max-upload-token' } }] });
     expect(textSent()).toEqual([]);
@@ -404,7 +414,8 @@ describe('репостер', () => {
     const r = await run(postPhotoToWebhook);
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: false, error: 'MAX API 503' });
-    expect(r.logged).toContain('картинка не загрузилась в MAX: 499: Network error. Подпись MAX тоже не подтвердил: MAX API 503.');
+    expect(r.logged).toContain('картинка не загрузилась в MAX: 499: Network error. Подпись MAX тоже не подтвердил: MAX API 503. '
+      + 'Если MAX не ответил, подпись могла дойти');
     expect(r.logged).not.toContain('ушла одна подпись');
   });
 
@@ -423,6 +434,26 @@ describe('репостер', () => {
     textReply = { ok: false, error: 'MAX API 503' };
     const r = await run(postPhotoToBulk);
     expect(r.body).toMatchObject({ success: true, stats: { processed: 0, errors: 1, photosNotSent: 1 } });
-    expect(r.logged).toContain('пост 1: картинка не загрузилась в MAX: 499: Network error. Подпись MAX тоже не подтвердил: MAX API 503.');
+    expect(r.logged).toContain('пост 1: картинка не загрузилась в MAX: 499: Network error. Подпись MAX тоже не подтвердил: MAX API 503. '
+      + 'Если MAX не ответил, подпись могла дойти');
+  });
+
+  it('вебхук: картинка скачалась, канал MAX не настроен — пропуск, а не «пост мог дойти»', async () => {
+    useRealPhoto = true;
+    vi.stubEnv('MAX_CHANNEL_ID', '');
+    const r = await run(postPhotoToWebhook);
+    expect(r.body).toMatchObject({ ok: false, skipped: true, error: 'MAX_CHANNEL_ID not set' });
+    expect(uploaded).toEqual([]);
+    expect(sentToMax).toEqual([]);
+    expect(r.logged).not.toContain('мог дойти');
+  });
+
+  it('перенос старых постов: файл не скачался, подписи нет — ошибка, а не пропуск', async () => {
+    getFileReply = { ok: false, description: 'Bad Request: invalid file_id' };
+    forwardedCaption = undefined;
+    const r = await run(postPhotoToBulk);
+    expect(r.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 0, errors: 1, photosNotSent: 1 } });
+    expect(maxCalls).toEqual([]);
+    expect(r.logged).toContain('пост 1: фото не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. Подписи нет — в MAX ничего не ушло.');
   });
 });
