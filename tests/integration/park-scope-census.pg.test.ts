@@ -166,7 +166,9 @@ withPg('перепись охвата закрытий парков (park-scope-
       `SELECT pl0.id AS place_id
          FROM places pl0
          CROSS JOIN LATERAL (SELECT pl0.ark_id AS id, pl0.name AS title) ark
-         CROSS JOIN LATERAL (SELECT 'park_closure'::text AS alert_type, ARRAY[$1]::text[] AS affected_parks) ea
+         CROSS JOIN LATERAL (SELECT 'park_closure'::text AS alert_type, ARRAY[$1]::text[] AS affected_parks,
+                                    NULL::text AS external_id, NULL::timestamp AS last_published_at,
+                                    NULL::timestamp AS created_at) ea
         WHERE pl0.id = ANY($2::text[])
           AND ${PARK_SCOPED_SQL}
         ORDER BY pl0.id`,

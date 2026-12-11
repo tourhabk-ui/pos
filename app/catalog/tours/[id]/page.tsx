@@ -26,6 +26,8 @@ import { splitPrefillId } from '@/lib/booking/request-prefill';
 import { loadActiveTourPromotions, promotionView } from '@/lib/tours/tour-promotion';
 import { newsChannelForRequest, type NewsChannelLink } from '@/lib/seo/news-channel';
 import { loadCompactDates } from '@/lib/tours/compact-dates-load';
+import { loadRelatedTours } from '@/lib/tours/related-tours';
+import { RelatedTours } from '@/components/tours/RelatedTours';
 
 // Страница рендерится на каждый запрос: заголовки запроса (`headers()` ниже и
 // в корневом layout) уже делают её динамической, а ответ уходит с no-store.
@@ -116,7 +118,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
   // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
   // бронирования по Камчатке; не прочиталась — блока нет, отказ в логе.
-  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday, compactDates] = await Promise.all([
+  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday, compactDates, related] = await Promise.all([
     getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id),
     loadPlaceOffersForTour({ id: tour.id, main_place_id: tour.main_place_id }),
     loadActiveTourPromotions(tour.id),
@@ -130,6 +132,16 @@ export default async function CatalogTourDetailPage({ params }: Props) {
     loadTourSafetyToday(tour),
     // Ближайшие даты под ценой: только даты и режим, без чисел мест; не кэшируется.
     loadCompactDates(tour.id),
+    // «Похожие туры» (слово владельца 07.12, спецификация Эскиза): туры
+    // витрины по месту, маршруту, виду; без цен. Отказ — блока нет, лог.
+    loadRelatedTours({
+      id: String(tour.id),
+      activityType: tour.activity_type ?? null,
+      mainPlaceId: tour.main_place_id == null ? null : String(tour.main_place_id),
+      routeId: tour.route_id == null ? null : String(tour.route_id),
+      seasonStart: tour.season_start ?? null,
+      seasonEnd: tour.season_end ?? null,
+    }),
   ]);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
@@ -203,7 +215,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
+      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
     </>
   );
 }

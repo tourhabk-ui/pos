@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { pageContainer } from '@/lib/layout/page-width';
 import type { ReactNode } from 'react';
 import {
-  AlertTriangle, CalendarDays, ChevronDown, ChevronRight, Clock, Cloud, CloudSun,
+  AlertTriangle, CalendarDays, ChevronDown, ChevronRight, Clock, Cloud,
   Compass, Droplets, Eye, Gauge, MapPin, Phone, ShieldCheck, Sun, Sunrise, Thermometer, Umbrella, Wind,
 } from 'lucide-react';
 import type { ForecastDay } from '@/lib/planner/intelligence';
@@ -59,13 +59,19 @@ const GROUPS: WeatherPlaceGroup[] = ['city', 'trail', 'settlement'];
 
 /** Ширина колонки часа и высота полосы с линией температуры, px. */
 const HOUR_COL = 64;
+/** Район на карточке 120 px: не рвать «Усть-Камчатский» по дефису (иначе три строки). */
+function districtOnCard(district: string) {
+  return district.split(/(\s+)/).map((part, i) =>
+    part.includes('-') ? <span key={i} className="wx6-pc-nb">{part}</span> : part,
+  );
+}
+
 const CURVE_H = 72;
 /** Ширина колонки часа на телефоне (v6), px. */
 const HOUR_COL_M = 46;
-
-function addDays(iso: string, n: number): string {
-  return new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-}
+/** Телефон v6: ниже кривая (кривая + значки + часы ≈ 110 px, было ~140). */
+const CURVE_H_M = 64;
+const CURVE_PAD_M = { padTop: 20, padBottom: 8 } as const;
 
 /** День ли в этот час — по восходу и закату его дня; не знаем — undefined. */
 function isDayAt(time: string | null | undefined, days: ForecastDay[]): boolean | undefined {
@@ -264,18 +270,15 @@ function SceneSilhouette() {
 
 function SceneHeader({ title }: { title: string }) {
   // Без display:contents: <header> остаётся в дереве доступности (на десктопе
-  // так и было). «Камчатка · прогноз на 7 дней» на телефоне скрыт, чтобы
-  // над температурой уместились H1 и вводный абзац, как просил Сыщик; в HTML
-  // строка остаётся. На ≥768 порядок и вид прежние.
+  // так и было). «Камчатка · прогноз на 7 дней» на телефоне скрыт классом;
+  // в HTML строка остаётся. H1 на телефоне — мелкая видимая строка (не
+  // sr-only). Вводный абзац в DOM стоит ниже недели (wx6-lead).
   return (
     <header className="wx6-head flex flex-col gap-1">
       <p className="wx6-eyebrow text-xs font-medium uppercase tracking-[0.14em] text-[var(--wx-fg-2)] max-md:hidden">Камчатка · прогноз на 7 дней</p>
       <h1 className="wx6-h1 text-[1.75rem] font-semibold leading-tight sm:text-4xl" style={{ fontFamily: 'var(--font-playfair)' }}>
         {title}
       </h1>
-      <p className="wx6-intro max-w-xl text-sm text-[var(--wx-fg-2)]">
-        Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.
-      </p>
     </header>
   );
 }
@@ -352,7 +355,22 @@ function Hero({ w, today }: { w: OkWeather; today: string }) {
 function MobileWarning({ warnings }: { warnings: WarningsRead }) {
   if (warnings.kind === 'failed') return null;
   const lead = leadWarning(warnings.items);
-  if (!lead) return null;
+  if (!lead) {
+    // Нет действующих предупреждений — одна строка в слоте у температуры,
+    // не отдельная карточка. «Не прочитаны» и «источник молчит» сюда не
+    // подставляем: это не «предупреждений нет».
+    if (warnings.kind !== 'ok') return null;
+    const clock = updatedAtShort(warnings.checkedAt);
+    return (
+      <aside className="wx6-warn" aria-label="Предупреждения Росгидромета">
+        <p className="wx6-wnone" data-wx-hero-none="">
+          Предупреждений нет ·{' '}
+          <a href={METEOALERT_PAGE} target="_blank" rel="noopener noreferrer">Гидрометцентр</a>
+          {clock ? <>, <time dateTime={warnings.checkedAt ?? undefined}>{clock}</time> (Камчатка)</> : null}
+        </p>
+      </aside>
+    );
+  }
   const sev = lead.item.severity;
   const until = untilShort(lead.item.until);
   const checked = kamchatkaTime(warnings.checkedAt);
@@ -427,7 +445,7 @@ function HeroMobile({ w, today, warnings }: { w: OkWeather; today: string; warni
           Источник прогноза сейчас не отвечает. Это последний полученный прогноз — от {stale} по Камчатке.
         </p>
       )}
-      <div className="wx6-hero-grid">
+      <div className={`wx6-hero-grid${'items' in warnings && leadWarning(warnings.items) ? ' wx6-hero-haswarn' : ''}`}>
         <div className="wx6-now">
           <p className="wx6-big" aria-label={nowTemp !== null ? `Сейчас ${fmtTemp(nowTemp)} градусов` : undefined}>
             {nowTemp !== null ? `${fmtTemp(nowTemp)}°` : '—'}
@@ -480,11 +498,11 @@ function HourlyCard({ w }: { w: OkWeather }) {
   const width = hours.length * HOUR_COL;
   const temps = hours.map((h) => h.temp);
   const curve = tempCurve(temps, { col: HOUR_COL, height: CURVE_H, padTop: 26, padBottom: 10 });
-  // Телефон: колонка уже (46 px, CSS), кривая пересчитана под неё, подписи — в процентах ширины.
-  const curveM = tempCurve(temps, { col: HOUR_COL_M, height: CURVE_H, padTop: 26, padBottom: 10 });
+  // Телефон: колонка уже (46 px, CSS), кривая ниже и со шкалой ≥ 6°.
+  const curveM = tempCurve(temps, { col: HOUR_COL_M, height: CURVE_H_M, ...CURVE_PAD_M });
   const widthM = hours.length * HOUR_COL_M;
   const areaM = curveM.path && curveM.points.every((p) => p !== null)
-    ? `${curveM.path} L${curveM.points[curveM.points.length - 1]!.x} ${CURVE_H} L${curveM.points[0]!.x} ${CURVE_H} Z`
+    ? `${curveM.path} L${curveM.points[curveM.points.length - 1]!.x} ${CURVE_H_M} L${curveM.points[0]!.x} ${CURVE_H_M} Z`
     : '';
   const updated = w.staleSince ? null : updatedAtShort(w.fetchedAt);
   const leftPct = (i: number) => `${(((i + 0.5) / hours.length) * 100).toFixed(3)}%`;
@@ -498,7 +516,7 @@ function HourlyCard({ w }: { w: OkWeather }) {
         {updated ? (
           <span className="wx6-upd md:hidden" title="прогноз модели">
             <Clock size={14} aria-hidden />
-            <time dateTime={w.fetchedAt ?? undefined}>обновлено {updated}</time>
+            <time dateTime={w.fetchedAt ?? undefined}>обновлено {updated} (Камчатка)</time>
           </span>
         ) : null}
       </div>
@@ -527,7 +545,7 @@ function HourlyCard({ w }: { w: OkWeather }) {
                 <circle key={hours[i].time} cx={p.x} cy={p.y} r={i === 0 ? 4.5 : 3} fill={i === 0 ? 'var(--wx-fg)' : 'currentColor'} />
               ) : null))}
             </svg>
-            <svg width={widthM} height={CURVE_H} viewBox={`0 0 ${widthM} ${CURVE_H}`} className="wx6-curve absolute inset-0 md:hidden" focusable="false" data-wx-curve-m="">
+            <svg width={widthM} height={CURVE_H_M} viewBox={`0 0 ${widthM} ${CURVE_H_M}`} className="wx6-curve absolute inset-0 md:hidden" focusable="false" data-wx-curve-m="">
               {areaM && <path d={areaM} className="wx6-curve-area" />}
               {curveM.path && <path d={curveM.path} className="wx6-curve-line" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
               {curveM.points.map((p, i) => (p ? (
@@ -618,6 +636,7 @@ function dayWindWords(d: ForecastDay): string | null {
  */
 function DayRow({ d, today, range }: { d: ForecastDay; today: string; range: { lo: number; hi: number } | null }) {
   const title = dayTitle(d.date, today);
+  const sky = d.description?.trim() || '';
   const prob = d.precipProbMax ?? null;
   // Части подробностей не рвутся внутри: «м/с» браузер иначе переносит по косой черте.
   const details = [skyWords(d), precipLine(d.precipMm), windLine(d.windKmh)].filter((s): s is string => Boolean(s));
@@ -639,8 +658,10 @@ function DayRow({ d, today, range }: { d: ForecastDay; today: string; range: { l
           <Droplets size={14} aria-hidden />
           {prob !== null ? `${Math.round(prob)}%` : '—'}
         </span>
-        <ConditionIcon code={d.weatherCode} size={26} wx className="wx6-day-icon" />
-        <span className="wx6-day-sky md:hidden">{d.description ?? ''}</span>
+        <span className="wx6-day-icon" title={sky || undefined} aria-label={sky || undefined}>
+          <ConditionIcon code={d.weatherCode} size={26} wx />
+        </span>
+        <span className="wx6-day-sky md:hidden">{sky}</span>
         <span className="wx6-day-temps ml-auto flex items-baseline gap-3 tabular-nums" aria-hidden>
           <span className="wx6-day-hi text-lg font-semibold">{d.tempMax !== null ? `${fmtTemp(d.tempMax)}°` : '—'}</span>
           <span className="wx6-track md:hidden">{bar ? <i style={bar} /> : null}</span>
@@ -981,14 +1002,14 @@ function PlacesRibbon({ all, current }: { all: PlaceWeather[]; current: string }
                         {info?.photo ? <MapPin size={14} aria-hidden className="wx6-pin" /> : null}
                         {label}
                       </span>
-                      {info?.district ? <span className="wx6-pc-sub">{info.district}</span> : null}
+                      {info?.district ? <span className="wx6-pc-sub">{districtOnCard(info.district)}</span> : null}
                       {n ? (
                         <>
                           <span className="wx6-pc-t">
                             <ConditionIcon code={n.code} isDay={n.isDay} size={16} wx />
                             <b>{n.temp !== null ? `${fmtTemp(n.temp)}°` : '—'}</b>
                           </span>
-                          {n.apparent !== null ? <span className="wx6-pc-f">ощущается как {fmtTemp(n.apparent)}°</span> : null}
+                          {n.apparent !== null ? <span className="wx6-pc-f">ощущ. {fmtTemp(n.apparent)}°</span> : null}
                         </>
                       ) : (
                         <span className="wx6-pc-f">{pw.kind === 'missing' ? 'места нет в справочнике' : 'прогноз не получили'}</span>
@@ -1014,61 +1035,6 @@ function SafetyLink() {
       <span>Безопасность: МЧС, вулканы, закрытия</span>
       <ChevronRight size={18} aria-hidden />
     </Link>
-  );
-}
-
-/* ── Все места ────────────────────────────────────────────────────────── */
-
-/** «+2…+7°, 0,8 мм, до 13 м/с» — день одной строкой для списка мест. */
-function shortDay(d: ForecastDay | undefined): string {
-  if (!d) return 'нет в прогнозе';
-  const t = tempRange(d.tempMin, d.tempMax) ?? 'температура —';
-  const p = d.precipMm === null ? 'осадки —' : d.precipMm < PRECIP_DRY_MM ? 'без осадков' : `${fmtNumber(d.precipMm)} мм`;
-  const wind = d.windKmh === null ? 'ветер —' : `до ${Math.round(d.windKmh / 3.6)} м/с`;
-  return `${t}, ${p}, ${wind}`;
-}
-
-function Overview({ all, today, current }: { all: PlaceWeather[]; today: string; current: string }) {
-  const tomorrow = addDays(today, 1);
-  return (
-    <section className="ds-section flex flex-col gap-2" aria-labelledby="weather-all">
-      <h2 id="weather-all" className="ds-h2 flex items-center gap-2">
-        <CloudSun size={20} aria-hidden className="text-[var(--ocean)]" />
-        Все места: сегодня и завтра
-      </h2>
-      <ul className="grid gap-2 sm:grid-cols-2">
-        {all.map((w) => {
-          const todayDay = w.kind === 'ok' ? w.days.find((d) => d.date === today) : undefined;
-          return (
-            <li key={w.place.slug}>
-              <Link
-                href={weatherPlaceHref(w.place)}
-                aria-current={w.place.slug === current ? 'page' : undefined}
-                className="flex min-h-[44px] flex-col gap-1.5 rounded-3xl border border-[var(--border)] bg-[var(--bg-card)] p-4 no-underline transition-colors duration-200 hover:bg-[var(--bg-hover)]"
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[var(--text-primary)]">{w.place.name}</span>
-                  {w.kind === 'ok' && todayDay && <ConditionIcon code={todayDay.weatherCode} size={22} />}
-                </span>
-                {w.kind === 'ok' && w.elevationM !== null && w.elevationM >= 500 && (
-                  <span className="text-xs text-[var(--text-muted)]">точка на ~{Math.round(w.elevationM / 10) * 10} м</span>
-                )}
-                {w.kind === 'ok' ? (
-                  <span className="flex flex-col gap-0.5 text-sm text-[var(--text-secondary)] tabular-nums">
-                    <span>Сегодня {shortDay(todayDay)}</span>
-                    <span>Завтра {shortDay(w.days.find((d) => d.date === tomorrow))}</span>
-                  </span>
-                ) : (
-                  <span className="text-sm text-[var(--text-secondary)]">
-                    {w.kind === 'missing' ? 'места нет в справочнике' : 'прогноз не получили'}
-                  </span>
-                )}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }
 
@@ -1135,9 +1101,11 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
   const title = isDefault ? 'Погода на Камчатке' : `Погода ${place.where}`;
   const selected = data.selected;
   const scene = selected.kind === 'ok' ? weatherScene(selected, data.today) : null;
-  // На телефоне предупреждения с текстом — плашкой в герое (полный текст в её <details>);
-  // «нет предупреждений», «не прочитаны» и «источник молчит» без списка остаются прежней строкой.
-  const mobileCard = data.warnings.kind !== 'failed' && data.warnings.items.length > 0;
+  // На телефоне действующее предупреждение — плашкой в герое (полный текст в её <details>),
+  // на первом экране. Нет предупреждений — одна строка в том же слоте. «Не прочитаны»
+  // и «источник молчит» без списка остаются прежней карточкой: это не «нет».
+  const mobileHeroWarn = data.warnings.kind === 'ok' && data.warnings.items.length === 0
+    || (data.warnings.kind !== 'failed' && data.warnings.items.length > 0);
   return (
     <div className={`${pageContainer('card')} flex flex-col gap-4 sm:gap-6`}>
       {selected.kind === 'ok' ? (
@@ -1151,10 +1119,13 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <SceneHeader title={title} />
           <Hero w={selected} today={data.today} />
           <HeroMobile w={selected} today={data.today} warnings={data.warnings} />
-          <Warnings warnings={data.warnings} scene hideOnMobile={mobileCard} />
+          <Warnings warnings={data.warnings} scene hideOnMobile={mobileHeroWarn} />
           <HourlyCard w={selected} />
           <PlacesRibbon all={data.all} current={place.slug} />
           <WeekCard w={selected} today={data.today} />
+          <p className="wx6-intro wx6-lead max-w-xl text-sm text-[var(--wx-fg-2)]">
+            Прогноз по местам, куда ходят на Камчатке: по дням и по частям дня. Где источник не ответил, так и написано.
+          </p>
           <SafetyLink />
           {data.ugms ? (
             <div className="wx6-ugms">
@@ -1180,7 +1151,6 @@ export function WeatherView({ data }: { data: WeatherPageData }) {
           <SelectedFallback w={selected} />
         </>
       )}
-      <Overview all={data.all} today={data.today} current={place.slug} />
       <SourceNote w={data.selected} places={WEATHER_PLACES} />
 
       <p className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">

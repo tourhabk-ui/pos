@@ -25,7 +25,7 @@ import { clientTranslationLines } from '@/lib/requests/foreign-text';
 import { stayAnswerButtons } from '@/lib/stay/owner-answer';
 import { objectBusyNightsSql } from '@/lib/stay/busy-flow';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
-import { recordFunnelEvent } from '@/lib/funnel/record';
+import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 import { requestDoor } from '@/lib/funnel/request-door';
 import {
   MAX_REQUEST_NIGHTS,
@@ -81,6 +81,12 @@ export interface StayRequestInput {
    * отдельной строкой (#3951). В строку заявки не пишется: колонки нет.
    */
   isSelf?: boolean;
+  /**
+   * Заголовки браузера двери сайта — для суточного хэша визита в шаге воронки
+   * «заявка записана» (#4237), как у брони тура. У MCP, A2A и чат-ботов
+   * заголовков браузера нет — null, а не выдуманный визит.
+   */
+  visitor?: VisitorContext | null;
 }
 
 export type StayRequestResult =
@@ -149,6 +155,7 @@ export async function submitStayRequest(i: StayRequestInput): Promise<StayReques
     door: requestDoor(i.door === 'form' ? 'site' : 'mcp'),
     entityId: i.accommodationId,
     isSelf: i.isSelf === true,
+    visitor: i.visitor ?? null,
   });
 
   // Комментарий гостя не по-русски — хозяину с машинным переводом рядом (13.11).

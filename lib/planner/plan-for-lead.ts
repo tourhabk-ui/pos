@@ -36,6 +36,8 @@ export interface PlanLeadInputDay extends EstimateDay {
   availability?: 'open' | 'none' | 'unread';
   availabilityCheckedAt?: string;
   capacityWarning?: string;
+  /** Дату тура открыл Ведар, а не оператор (метка 1543, пункт 0.8 плана броней). */
+  vedarSeats?: boolean;
   activityMode?: PlanItemDay['activityMode'];
 }
 
@@ -57,6 +59,11 @@ export interface PlanLeadDay {
     available_date?: string;
     /** В день плана у тура мест нет (разбор планера 14.11: строка терялась). */
     no_seats?: true;
+    /**
+     * Дату `available_date` открыл Ведар, а не оператор: «свободно» о ней не
+     * говорится — места оператор не подтверждал (пункт 0.8 плана броней).
+     */
+    vedar_seats?: true;
   };
   /** День продолжения многодневного тура: цена — в первом дне. */
   continues_tour?: true;
@@ -160,8 +167,13 @@ export function planForLead(
           ...(d.realPrice ? { price: d.realPrice } : {}),
           ...(d.realTour.priceUnit ? { unit: d.realTour.priceUnit } : {}),
           ...(d.priceMissing ? { price_missing: d.priceMissing } : {}),
-          ...(d.availableDate ? { available_date: d.availableDate } : {}),
+          // Занятость не прочиталась (сверка метки при чтении записанного плана
+          // не удалась) — «свободно с …» о дате не говорится (ревью #4207).
+          ...(d.availableDate && d.availability !== 'unread' ? { available_date: d.availableDate } : {}),
           ...(d.availability === 'none' ? { no_seats: true as const } : {}),
+          // Сохранённая поездка занятости не хранит (`availability` нет), а
+          // метку хранит: «свободно с …» о такой дате не пишется и там (ревью #4207).
+          ...(d.vedarSeats === true && d.availability !== 'none' && d.availability !== 'unread' ? { vedar_seats: true as const } : {}),
         },
       };
     }),
@@ -223,7 +235,11 @@ export function tourWords(d: PlanLeadDay): string | null {
     price,
     d.tour.no_seats
       ? (d.tour.available_date ? `в этот день мест нет, ближайшая свободная — ${ddmm(d.tour.available_date)}` : 'в этот день мест нет')
-      : d.tour.available_date ? `свободно с ${ddmm(d.tour.available_date)}` : null,
+      : d.tour.available_date
+        ? (d.tour.vedar_seats
+          ? `дату ${ddmm(d.tour.available_date)} открыл Ведар, места на ней оператор не подтверждал`
+          : `свободно с ${ddmm(d.tour.available_date)}`)
+        : null,
   ].filter(Boolean).join(', ');
 }
 

@@ -13,6 +13,7 @@ import { FISH_TEXT_REVISION } from '@/lib/fish/fish-sources';
 import { FISH_PAGE_DATE } from '@/lib/seo/fish-page';
 import { PARK_HUB_TEXT_REVISION } from '@/lib/parks/park-hub';
 import { tourPath } from '@/lib/tours/tour-url';
+import { tourFirstOrder } from '@/lib/seo/sitemap-order';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { partnerSitemapRows } from '@/lib/seo/partner-sitemap';
 import { MetadataRoute } from 'next';
@@ -574,9 +575,8 @@ export async function collectSitemapEntriesWithStatus(): Promise<{ entries: Meta
     ...parkPages,
     ...zhDetailPages,
   ];
-  return { entries, degraded };
+  return { entries: tourFirstOrder(entries, BASE), degraded };
 }
-
 
 /** Только записи — для IndexNow bulk, которому полнота не нужна для ответа. */
 export async function collectSitemapEntries(): Promise<MetadataRoute.Sitemap> {

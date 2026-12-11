@@ -618,6 +618,8 @@ export interface OpDashboardUpcomingTourRow {
   date: Date;
   bookings_count: string;
   capacity: number;
+  /** Число мест на дате назвал Ведар, а не оператор (метка 1543). */
+  vedar_seats: boolean | null;
 }
 
 // ──────────────────────────────────────────────────────────

@@ -155,6 +155,21 @@ describe('server.json — манифест для официального ре�
     expect(manifest.version).toBe(MCP_SERVER_INFO.version);
   });
 
+  it('маркер публикации называет ту же версию: новая версия без прогона публикации — красный (#4241)', () => {
+    // 05.12 (#4108) версию в server.json подняли до 2.10.3, а маркер не
+    // тронули: публикация запускается только его правкой, и реестр неделю
+    // держал 2.10.2 со старым описанием. Поле version в маркере связывает
+    // их: поднял версию — правишь маркер, а правка маркера и есть прогон.
+    const marker = JSON.parse(read('.github/triggers/mcp-registry-publish.json')) as { run?: unknown; version?: unknown };
+    expect(typeof marker.run).toBe('number');
+    expect(marker.version).toBe(manifest.version);
+    // И workflow сверяет то же самое перед публикацией: маркер, правленный
+    // мимо версии, не опубликует другую молча.
+    const wf = read('.github/workflows/mcp-registry-publish.yml');
+    expect(wf).toMatch(/MARKER_VERSION=\$\(python3 -c "import json;print\(json\.load\(open\('\.github\/triggers\/mcp-registry-publish\.json'\)\)\.get\('version', ''\)\)"\)/);
+    expect(wf).toMatch(/if \[ "\$MARKER_VERSION" != "\$VERSION" \]; then/);
+  });
+
   it('удалённый эндпоинт — наш живой сервер по Streamable HTTP', () => {
     expect(manifest.remotes).toHaveLength(1);
     expect(manifest.remotes[0]).toEqual({ type: 'streamable-http', url: `${CANONICAL_BASE_URL}/api/mcp` });

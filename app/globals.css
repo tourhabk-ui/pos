@@ -974,7 +974,8 @@ button.fx-solid-on-photo:hover {
   /* Порядок блоков — в DOM (мобильный визуальный). CSS order у блоков сцены нет. */
   .wx6 .wx6-chips { scroll-margin-top: 60px; }
 
-  /* H1 и вводный абзац — мелкие видимые строки над температурой (не sr-only).
+  /* H1 — мелкая видимая строка над температурой (не sr-only).
+     Вводный абзац в DOM стоит ниже недели (wx6-lead), тоже видимый текст.
      <header> без display:contents, чтобы не терять семантику landmark/header. */
   .wx6 .wx6-head {
     margin: 0 -12px;
@@ -992,6 +993,8 @@ button.fx-solid-on-photo:hover {
     line-height: 16px;
   }
   .wx6 .wx6-intro { margin: 0; font-size: 12px; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--w6-mu); }
+  .wx6 .wx6-lead { margin: 0; }
+
 
   /* Герой */
   .wx6 .wx6-hero {
@@ -1018,12 +1021,18 @@ button.fx-solid-on-photo:hover {
     border-radius: 8px;
     font-size: 14px;
   }
+  /* Нет предупреждений — компактная строка в слоте справа, под «Камчатка».
+     Действующее предупреждение — на всю ширину под температурой и чипом
+     (чип не рядом с блоком, иначе «Жёлтое предупреждение» на 4 строки). */
   .wx6 .wx6-hero-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "now chg" "now warn" "cond cond";
     gap: 0 10px;
     align-items: start;
+  }
+  .wx6 .wx6-hero-haswarn {
+    grid-template-areas: "now chg" "warn warn" "cond cond";
   }
   .wx6 .wx6-now { grid-area: now; min-width: 0; }
   .wx6 .wx6-big { margin: 0; font-size: 72px; line-height: 0.9; font-weight: 300; letter-spacing: -2px; color: var(--w6-fg); }
@@ -1045,6 +1054,14 @@ button.fx-solid-on-photo:hover {
 
   /* Предупреждение: без заливки и рамки-карточки, текст цветом уровня. */
   .wx6 .wx6-warn { grid-area: warn; min-width: 0; max-width: clamp(160px, calc(100vw - 174px), 240px); justify-self: end; width: 100%; }
+  .wx6 .wx6-hero-haswarn .wx6-warn { max-width: none; justify-self: stretch; width: 100%; margin-top: 4px; }
+  .wx6 .wx6-wnone { margin: 0; font-size: 13px; line-height: 1.3; color: var(--w6-mu); }
+  .wx6 .wx6-wnone a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  :root[data-theme="dark"] .wx6 .wx6-wnone {
+    color: #F2F5FA;
+    text-shadow: -1px -1px 0 #253351, 0 -1px 0 #253351, 1px -1px 0 #253351, -1px 0 0 #253351, 1px 0 0 #253351,
+      -1px 1px 0 #253351, 0 1px 0 #253351, 1px 1px 0 #253351, 0 0 4px #253351;
+  }
   .wx6 .wx6-wcard { --lv: var(--w6-warn); --lv-ic: var(--w6-warn-ic); --lv-stripe: var(--w6-warn-stripe); color: var(--lv); padding-left: 8px; border-left: 3px solid var(--lv-stripe); }
   .wx6 .wx6-wcard[data-level="2"] { --lv: var(--w6-warn-orange); --lv-ic: var(--w6-warn-orange-ic); --lv-stripe: var(--w6-warn-orange-ic); }
   .wx6 .wx6-wcard[data-level="3"] { --lv: var(--w6-warn-red); --lv-ic: var(--w6-warn-red-ic); --lv-stripe: var(--w6-warn-red); }
@@ -1090,15 +1107,34 @@ button.fx-solid-on-photo:hover {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-  .wx6 .wx6-hourly, .wx6 .wx6-week { padding: 8px 10px 10px; }
+  .wx6 .wx6-hourly { padding: 8px 10px 10px; }
+  /* Зазор сцены 8 px; верхний padding недели 0, чтобы от низа ленты до
+     «Прогноз на 7 дней» было 8 px, как в макете v6. */
+  .wx6 .wx6-week { padding: 0 10px 10px; }
   .wx6 .wx6-hourly, .wx6 .wx6-week, .wx6 .wx6-places { margin: 0; }
+  .wx6 .wx6-hs-curve { height: 64px !important; }
 
   /* Заголовки блоков */
-  .wx6 .wx6-sec-h { padding: 0; flex-wrap: nowrap; }
+  .wx6 .wx6-sec-h { padding: 0; flex-wrap: nowrap; gap: 8px; }
   .wx6 .wx6-hourly h2, .wx6 .wx6-week h2, .wx6 .wx6-places-h {
     margin: 0; font-size: 16px; font-weight: 700; line-height: 1.25; color: var(--w6-fg);
   }
+  /* Заголовок и «обновлено HH:MM (Камчатка)» — одна строка, как в макете v6. */
+  .wx6 .wx6-hourly h2 { white-space: nowrap; flex: 0 1 auto; min-width: 0; }
   .wx6 .wx6-upd { display: flex; align-items: center; gap: 3px; flex: none; white-space: nowrap; font-size: 12px; line-height: 1.2; color: var(--w6-mu); }
+  /* Уже 375 px: «обновлено» не влезает в одну строку с заголовком — отдельной
+     строкой 12 px под ним. В строке недели текст состояния прячем: остаётся
+     только значок, полное условие — в aria-label и title, без многоточия. */
+  @media (max-width: 374px) {
+    .wx6 .wx6-hourly .wx6-sec-h { flex-wrap: wrap; align-items: flex-start; gap: 2px 0; }
+    .wx6 .wx6-hourly h2 { flex: 1 0 100%; font-size: 16px; }
+    .wx6 .wx6-upd { flex: 1 0 100%; font-size: 12px; }
+    .wx6 .wx6-day-sky { display: none; }
+    .wx6 .wx6-day-main { grid-template-columns: 84px 22px 46px minmax(72px, 1fr) 16px; }
+    .wx6 .wx6-day-prob { grid-column: 3; }
+    .wx6 .wx6-day-temps { grid-column: 4; }
+    .wx6 .wx6-day-chev { grid-column: 5; }
+  }
 
   /* Почасовой: кривая сверху, под ней значок и час; колонка 46 px; скролл только у ленты. */
   .wx6 .wx6-hs { display: flex; flex-direction: column; width: calc(var(--n) * 46px) !important; }
@@ -1127,13 +1163,15 @@ button.fx-solid-on-photo:hover {
   .wx6 .wx6-pc[aria-current="page"] { border-color: #E8B84A; }
   .wx6 .wx6-pc img { display: block; flex: none; width: 100%; height: 70px; object-fit: cover; background: var(--w6-bd); }
   .wx6 .wx6-pc-b { display: grid; align-content: start; gap: 0; min-width: 0; padding: 4px 6px; }
-  .wx6 .wx6-pc-name { display: block; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: -0.04em; color: var(--w6-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wx6 .wx6-pc-name { display: block; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: -0.04em; color: var(--w6-fg); overflow: visible; white-space: normal; }
   .wx6 .wx6-pin { position: absolute; left: 8px; top: 52px; z-index: 1; color: #E8B84A; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7)); }
-  .wx6 .wx6-pc-sub { font-size: 12px; line-height: 1.2; color: var(--w6-mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Район 12 px, без многоточия. «Усть-Камчатский» не рвать по дефису (иначе три строки). */
+  .wx6 .wx6-pc-sub { font-size: 12px; line-height: 1.2; letter-spacing: -0.04em; color: var(--w6-mu); overflow: visible; white-space: normal; }
+  .wx6 .wx6-pc-sub .wx6-pc-nb { white-space: nowrap; }
   .wx6 .wx6-pc-t { display: flex; align-items: center; gap: 4px; margin-top: 1px; color: var(--w6-fg); }
   .wx6 .wx6-pc-t svg { width: 16px; height: 16px; color: var(--w6-ic); }
   .wx6 .wx6-pc-t b { font-size: 14px; font-weight: 700; line-height: 1; }
-  .wx6 .wx6-pc-f { font-size: 12px; line-height: 1.2; letter-spacing: -0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--w6-mu); }
+  .wx6 .wx6-pc-f { font-size: 12px; line-height: 1.2; letter-spacing: -0.04em; white-space: normal; overflow: visible; color: var(--w6-mu); }
   .wx6 .wx6-rib-next {
     position: absolute; right: 4px; top: 13px; z-index: 3;
     display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
@@ -1153,7 +1191,8 @@ button.fx-solid-on-photo:hover {
   .wx6 .wx6-day-name { grid-column: 1; grid-row: 1; width: auto; line-height: 1.1; min-width: 0; }
   .wx6 .wx6-day-name > span:first-child { font-size: 12px; font-weight: 700; white-space: nowrap; color: var(--w6-fg); }
   .wx6 .wx6-day-name > span:last-child { font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
-  .wx6 .wx6-day-icon { grid-column: 2; grid-row: 1; width: 22px; height: 22px; justify-self: center; color: var(--w6-ic); }
+  .wx6 .wx6-day-icon { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; justify-self: center; color: var(--w6-ic); }
+  .wx6 .wx6-day-icon svg { width: 22px; height: 22px; }
   .wx6 .wx6-day-sky { grid-column: 3; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.2; color: var(--w6-fg); }
   .wx6 .wx6-day-prob { grid-column: 4; grid-row: 1; width: auto; justify-content: flex-end; gap: 2px; font-size: 12px; color: var(--w6-mu); white-space: nowrap; }
   .wx6 .wx6-day-prob svg { width: 12px; height: 12px; color: var(--w6-link); }
@@ -1206,6 +1245,7 @@ button.fx-solid-on-photo:hover {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "head"
+      "intro"
       "hero"
       "warn"
       "ugms"
@@ -1215,6 +1255,7 @@ button.fx-solid-on-photo:hover {
       "details";
   }
   .wx-scene.wx6 > .wx6-head { grid-area: head; }
+  .wx-scene.wx6 > .wx6-lead { grid-area: intro; }
   .wx-scene.wx6 > .wx6-hero-desk { grid-area: hero; }
   .wx-scene.wx6 > .wx6-warn-desk { grid-area: warn; }
   .wx-scene.wx6 > .wx6-ugms { grid-area: ugms; }

@@ -29,4 +29,19 @@ describe('строка предупреждения для Кузьмича', ()
     expect(alertContextLine({ title: 'Цунами', description: null, severity: 3, affected_zones: [] })).toBe('[ОПАСНОСТЬ] Цунами');
     expect(alertContextLine({ title: 'Ветер', description: null, severity: 2, affected_zones: null })).toBe('[ВНИМАНИЕ] Ветер');
   });
+
+  it('разворачивает &quot; в кавычки, чистую строку не трогает', () => {
+    expect(alertContextLine({
+      title: 'в городском округе &quot;поселок Палана&quot; не исключается выпадение пепла',
+      description: null,
+      severity: 1,
+      affected_zones: null,
+    })).toBe('[INFO] в городском округе "поселок Палана" не исключается выпадение пепла');
+    expect(alertContextLine({
+      title: 'в городском округе «поселок Палана» не исключается выпадение пепла',
+      description: null,
+      severity: 1,
+      affected_zones: null,
+    })).toBe('[INFO] в городском округе «поселок Палана» не исключается выпадение пепла');
+  });
 });
