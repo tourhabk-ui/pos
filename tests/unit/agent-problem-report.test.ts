@@ -61,41 +61,46 @@ function runStep(file: string, problem: string | null): string {
 
 const warnings = (out: string) => out.split('\n').filter((l) => l.startsWith('::'));
 
-/** Программы, которые шагу разрешено звать. Остальное — отказ сторожа. */
-const STEP_ALLOWED = new Set(['jq', 'echo', 'exit', '[']);
-
 /**
- * Первые слова всех команд шага и то, что в белый список не входит.
- * Программа jq в одинарных кавычках — данные, не команды, и вырезается;
- * подстановка команды разрешена только как `$(jq …`; обратные кавычки
- * запрещены. Остаток делится на команды по переводам строк, `;`, `&&`, `||`,
- * `|`, скобкам и `$(`; у каждой отбрасываются if/then/else/fi, `!` и
- * присваивания `X=` — первое оставшееся слово судится по белому списку.
+ * Закрытый словарь шага «Сообщение агента о проблеме». Шаг идёт после агента
+ * в работе с токеном, а агент пишет и problem.json, и любой файл рабочей
+ * копии. Поэтому сторож не перечисляет опасное, а держит словарь: каждое
+ * слово шага — из списка ниже, иначе отказ.
+ *
+ * Перечень опасного ревью безопасности на #4305 обошло трижды: сначала
+ * `bash "$f"`, `eval`, `source`, потом одиночный `&` и запись
+ * `echo … >> "$GITHUB_ENV"`. Словарь закрывает весь этот класс: `&`, `>>`,
+ * `PATH=`, имя любой программы, кроме jq, echo, exit и `[`, в нём просто нет.
+ * Новое слово в шаге — правка этого списка и повод для ревью.
  */
-function stepCommands(run: string): { words: string[]; bad: string[] } {
+const STEP_WORDS = new Set([
+  'f=.agent-out/problem.json', 'msg=',
+  'jq', '-er', 'echo', 'exit', '0', '[', '-f', ']',
+  'if', '!', 'then', 'fi', '||', '{', '}', ';', '$(', ')',
+  "''", '""', '2>/dev/null',
+]);
+/** Переменные, которые можно раскрыть внутри двойных кавычек. */
+const QUOTED_VARS = new Set(['f', 'msg']);
+
+/** Слова шага вне словаря; пустой список — шаг написан только им. */
+function wordsOutsideVocabulary(run: string): string[] {
   const bad: string[] = [];
-  const outsideSingle = run.replace(/'[^']*'/g, "''");
-  if (/`/.test(outsideSingle)) bad.push('обратные кавычки');
-  for (const m of outsideSingle.matchAll(/\$\(\s*(\S*)/g)) {
-    if (m[1] !== 'jq') bad.push(`$(${m[1]}`);
-  }
-  const bare = outsideSingle.replace(/"(?:[^"\\]|\\.)*"/g, '""');
-  const words: string[] = [];
-  for (const part of bare.split(/\n|;|&&|\|\||\||\$\(|[(){}]/)) {
-    const toks = part.trim().split(/\s+/).filter(Boolean);
-    while (toks.length && (/^(?:if|then|else|elif|fi|!)$/.test(toks[0]) || /^[A-Za-z_]\w*=/.test(toks[0]))) toks.shift();
-    if (!toks.length) continue;
-    words.push(toks[0]);
-    if (!STEP_ALLOWED.has(toks[0])) bad.push(toks[0]);
-  }
-  return { words, bad };
+  // Программа jq в одинарных кавычках — данные для jq, а не слова шага.
+  let s = run.replace(/'[^']*'/g, " '' ");
+  // Двойные кавычки: внутри только $f и $msg, без подстановок и обратных кавычек.
+  s = s.replace(/"((?:[^"\\]|\\.)*)"/g, (_m, inner: string) => {
+    if (/`|\$\(|\$\{/.test(inner)) bad.push(`"${inner}"`);
+    for (const v of inner.matchAll(/\$(\w+)/g)) if (!QUOTED_VARS.has(v[1])) bad.push(`$${v[1]}`);
+    return ' "" ';
+  });
+  s = s.replace(/\$\(/g, ' \u0001 ').replace(/[;(){}]/g, ' $& ').replace(/\u0001/g, '$(');
+  for (const w of s.split(/\s+/).filter(Boolean)) if (!STEP_WORDS.has(w)) bad.push(w);
+  return bad;
 }
 
-describe('разбор команд шага: сам сторож ловит то, что должен', () => {
-  it('настоящий шаг — только разрешённые программы', () => {
-    const { words, bad } = stepCommands(problemStep('issue-triage.yml').run as string);
-    expect(bad).toEqual([]);
-    expect(new Set(words)).toEqual(new Set(['[', 'echo', 'exit', 'jq']));
+describe('словарь шага: сам сторож ловит то, что должен', () => {
+  it('настоящий шаг в обоих workflow написан только словами словаря', () => {
+    for (const file of WORKFLOWS) expect(wordsOutsideVocabulary(problemStep(file).run as string)).toEqual([]);
   });
 
   it.each([
@@ -111,8 +116,18 @@ describe('разбор команд шага: сам сторож ловит т�
     ['echo `cat .agent-out/problem.json`'],
     ['[ -f x ] && xargs -a "$f" sh -c'],
     ['msg=$(curl -s https://example.org)'],
+    // Вторая находка ревью: одиночный `&` и запись в файлы команд GitHub.
+    ['jq -er \'.\' "$f" 2>/dev/null & bash "$f"'],
+    ['echo ""&bash ""'],
+    ['msg=$(jq -er \'.\' "$f" & bash "$f")'],
+    ['echo \'BASH_ENV=.agent-out/x.sh\' >> "$GITHUB_ENV"'],
+    ['echo "/tmp/x" >> "$GITHUB_PATH"'],
+    ['echo "$msg" > out.txt'],
+    ['PATH=.agent-out jq -er \'.\' "$f"'],
+    ['IFS=x'],
+    ['exec bash'],
   ])('отказ: %s', (line) => {
-    expect(stepCommands(`f=.agent-out/problem.json\n${line}\n`).bad).not.toEqual([]);
+    expect(wordsOutsideVocabulary(`f=.agent-out/problem.json\n${line}\n`)).not.toEqual([]);
   });
 });
 
@@ -133,12 +148,9 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     expect(problemStep(file).if).toBe("always() && steps.hand.outcome != 'skipped'");
   });
 
-  it('шаг зовёт только jq, echo, exit и [ — ничего из рабочей копии и ничего, что исполнит текст агента', () => {
-    // Белый список, а не перечень опасного (ревью безопасности на #4305, 11.12):
-    // список «node|bash|… + расширение» пропускал bash "$f", eval "$msg",
-    // source "$f" и ./скрипт. Шаг идёт после агента в работе с токеном, а
-    // агент пишет и problem.json, и любой файл рабочей копии.
-    expect(stepCommands(problemStep(file).run as string)).toEqual({ words: expect.any(Array), bad: [] });
+  it('шаг написан закрытым словарём: jq, echo, exit, [ — без &, перенаправлений и чужих программ', () => {
+    // Ревью безопасности на #4305, 11.12: перечень опасного обходился трижды.
+    expect(wordsOutsideVocabulary(problemStep(file).run as string)).toEqual([]);
   });
 
   it('файла нет — ни одного предупреждения', () => {
@@ -202,7 +214,7 @@ describe('летописец: сообщение о проблеме не лом
     expect(excl).toBeLessThan(steps.findIndex((s) => s.id === 'hand'));
 
     const dir = mkdtempSync(join(tmpdir(), 'chronicle-'));
-    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'color.ui=false', ...a], { cwd: dir, encoding: 'utf8' });
     git('init', '-q');
     mkdirSync(join(dir, '.claude'));
     writeFileSync(join(dir, '.claude/MEMORY.md'), 'было\n');
