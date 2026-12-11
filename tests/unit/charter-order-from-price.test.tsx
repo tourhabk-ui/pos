@@ -19,12 +19,6 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-// Заявка — только после входа (слово владельца 11.12): в этих проверках человек вошёл.
-// Правило само — tests/unit/lead-sign-in-required.test.ts и lead-sign-in-gate.test.tsx.
-vi.mock('@/lib/leads/require-lead-sign-in', () => ({
-  requireLeadSignIn: vi.fn(async () => ({ userId: 'u-test', email: 't@test', role: 'tourist' })),
-}));
-vi.mock('@/hooks/use-lead-sign-in', () => ({ useLeadSignIn: () => ({ state: 'signed_in', signedOut: () => {} }) }));
 import { render, screen, fireEvent, within, cleanup } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 

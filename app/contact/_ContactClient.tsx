@@ -6,9 +6,6 @@ import Link from 'next/link';
 import { Phone, User, MessageSquare, Calendar, Users, Send, CheckCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { getSourceData } from '@/hooks/useSourceTracker';
-import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
-import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
-import { isLeadSignInRefusal } from '@/lib/leads/sign-in-gate';
 
 const ACTIVITIES = [
   { value: 'volcano',    label: 'Вулканы' },
@@ -36,8 +33,6 @@ export default function ContactClient() {
   const [formState, setFormState] = useState<FormState>('idle');
   const [error, setError]       = useState<string | null>(null);
   const [pdConsent, setPdConsent] = useState(false);
-  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
-  const signIn = useLeadSignIn();
 
   const toggleInterest = (val: string) => {
     setInterests(prev =>
@@ -73,12 +68,7 @@ export default function ContactClient() {
         }),
       });
 
-      const data = await res.json() as { success?: boolean; error?: string; code?: string };
-      if (isLeadSignInRefusal(res.status, data)) {
-        setFormState('idle');
-        signIn.signedOut();
-        return;
-      }
+      const data = await res.json() as { success?: boolean; error?: string };
       if (res.ok && data.success) {
         setFormState('success');
       } else {
@@ -134,9 +124,6 @@ export default function ContactClient() {
           </p>
         </div>
 
-        {signIn.state !== 'signed_in' ? (
-          <LeadSignInGate state={signIn.state} />
-        ) : (
         <form onSubmit={handleSubmit} className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg p-6 space-y-5">
           {/* Name */}
           <div>
@@ -258,7 +245,6 @@ export default function ContactClient() {
           </button>
 
         </form>
-        )}
       </div>
     </div>
   );

@@ -8,11 +8,8 @@
  * (`create_booking_request`, этап 6а), — общий сервис
  * lib/requests/tour-date-question.
  *
- * AUTH: только вошедший (слово владельца 11.12: «человек без регистрации не
- * может запрашивать лид потому что возможен спам», «на всех страницах») —
- * это заявка, а не бронь; бронь тура остаётся без аккаунта. Анониму — 401
- * (lib/leads/require-lead-sign-in). Ещё защита: rate-limit, Zod, обязательное
- * согласие на ПД; вопрос уходит только на дату,
+ * AUTH: публичный by design — турист без аккаунта (как бронь тура). Защита:
+ * rate-limit, Zod, обязательное согласие на ПД; вопрос уходит только на дату,
  * закрытую Ведаром, — что это за дата, проверяет сервер, а не форма.
  *
  * Это заявка, не бронь: места не закрепляются, оплаты нет. Имя и телефон
@@ -33,7 +30,6 @@ import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp/request-status';
 import { notifyOperatorNewLead, notifyPartnerNewLeadPersonally } from '@/lib/notifications/lead-notify';
 import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
-import { requireLeadSignIn } from '@/lib/leads/require-lead-sign-in';
 import { askOperatorAboutDate, dateQuestionComment, dateQuestionRefusal, dateQuestionSentText } from '@/lib/requests/tour-date-question';
 
 export const dynamic = 'force-dynamic';
@@ -59,8 +55,6 @@ const fail = (status: number, error: string, field?: string) =>
 export async function POST(req: NextRequest) {
   const ip = getTrustedClientIp(req.headers);
   if (!limiter.check(ip)) return fail(429, 'Слишком много запросов. Попробуйте через минуту.');
-  const submitter = await requireLeadSignIn(req);
-  if (submitter instanceof NextResponse) return submitter;
 
   let body: unknown;
   try { body = await req.json(); } catch { return fail(400, 'Неверный формат запроса'); }

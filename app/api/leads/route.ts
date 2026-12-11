@@ -25,7 +25,6 @@ import { LEAD_STATUSES } from '@/lib/types/statuses';
 import { widgetOrigin } from '@/lib/embed/widget-origin';
 import { withLeadOrigin, type LeadOriginInput } from '@/lib/leads/origin';
 import { visitorFromHeaders } from '@/lib/funnel/record';
-import { requireLeadSignIn } from '@/lib/leads/require-lead-sign-in';
 import { aiFoundSubstance, AI_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
 
 /** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
@@ -138,15 +137,6 @@ export async function POST(req: NextRequest) {
       { status: 429 }
     );
   }
-
-  // Заявка — только после входа (слово владельца 11.12: «человек без
-  // регистрации не может запрашивать лид потому что возможен спам», «на всех
-  // страницах»). Сервисных вызывающих у этой двери нет: MCP, боты и прокат
-  // пишут заявку через createLead() напрямую. Edge пускает POST сюда без JWT
-  // (lib/auth/public-api-routes), поэтому отказ анониму — здесь, с понятными
-  // словами и кодом, по которому форма покажет просьбу войти.
-  const submitter = await requireLeadSignIn(req);
-  if (submitter instanceof NextResponse) return submitter;
 
   let body: unknown;
   try {

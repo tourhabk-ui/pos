@@ -5,9 +5,6 @@ import { X, Phone, User, MessageSquare, CheckCircle, Loader2 } from 'lucide-reac
 import { getSourceData } from '@/hooks/useSourceTracker';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
-import { useLeadSignIn } from '@/hooks/use-lead-sign-in';
-import { LeadSignInGate } from '@/components/leads/LeadSignInGate';
-import { isLeadSignInRefusal } from '@/lib/leads/sign-in-gate';
 
 interface LeadModalProps {
   open: boolean;
@@ -26,8 +23,6 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
   const [done, setDone]         = useState(false);
   const [error, setError]       = useState('');
   const nameRef = useRef<HTMLInputElement>(null);
-  // Заявка — только после входа (слово владельца 11.12, lib/leads/sign-in-gate).
-  const signIn = useLeadSignIn();
 
   // Фокус на первом поле при открытии
   useEffect(() => {
@@ -72,11 +67,7 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
           pd_consent_purpose: 'operators',
         }),
       });
-      const json: { success: boolean; error?: string; code?: string } = await res.json();
-      if (isLeadSignInRefusal(res.status, json)) {
-        signIn.signedOut();
-        return;
-      }
+      const json: { success: boolean; error?: string } = await res.json();
       if (json.success) {
         setDone(true);
       } else {
@@ -148,13 +139,10 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
                   </p>
                 )}
                 <p className="text-sm text-[var(--text-secondary)] mt-1">
-                  Мы подберём оператора и дату под ваш запрос.
+                  Мы подберём оператора и дату под ваш запрос — без регистрации.
                 </p>
               </div>
 
-              {signIn.state !== 'signed_in' ? (
-                <LeadSignInGate state={signIn.state} />
-              ) : (
               <form onSubmit={handleSubmit} className="space-y-3" noValidate>
                 {/* Name */}
                 <div>
@@ -235,7 +223,6 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
                   {loading ? 'Отправляем…' : 'Отправить заявку'}
                 </button>
               </form>
-              )}
             </>
           )}
         </div>

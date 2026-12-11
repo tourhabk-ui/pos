@@ -22,9 +22,6 @@ const h = vi.hoisted(() => ({
   process: vi.fn(),
 }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: h.poolQuery } }));
-vi.mock('@/lib/leads/require-lead-sign-in', () => ({
-  requireLeadSignIn: vi.fn(async () => ({ userId: 'u-1', email: 'a@test', role: 'tourist' })),
-}));
 vi.mock('@/lib/notifications/telegram', () => ({ telegramService: { sendMessage: vi.fn(async () => null) } }));
 vi.mock('@/lib/notifications/telegram-channel', () => ({ notifyAdminNewLead: h.notifyAdmin }));
 vi.mock('@/lib/notifications/lead-notify', () => ({
