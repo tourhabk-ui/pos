@@ -180,6 +180,123 @@ describe('разбивка выпуска на сообщения', () => {
     expect(r.droppedChars).toBeLessThan(200);
   });
 
+  describe('тег больше половины части разворачивается (вторая проверка 11.12)', () => {
+    const visible = (p: string) => p.replace(/<[^>]+>/g, '').replace(/…/g, '');
+    const words = (s: string) => visible(s).split(/\s+/).filter(Boolean);
+    const sane = (parts: string[], limit: number) => {
+      for (const p of parts) {
+        expect(telegramHtmlIssue(p), p.slice(0, 60)).toBeNull();
+        expect(p.length).toBeLessThanOrEqual(limit);
+        expect(visible(p).trim().length, p.slice(0, 60)).toBeGreaterThan(0);
+        expect(visible(p)).not.toContain('href=');
+      }
+    };
+
+    it('ссылка длиннее части: ни обломка «<a href=…» без «>», ни адреса текстом, хвост дошёл', () => {
+      // Срез внутри такого тега давал часть без «>» (Bot API отклонял её, и
+      // дайджест вставал на ней), а хвост адреса уходил текстом в следующую.
+      const src = `${'Новость дня. '.repeat(300)}Источник: <a href="https://example.org/${'p'.repeat(4100)}">статья</a> Хвост выпуска: звоните 112.`;
+      const r = splitTelegramHtmlReport(src, 4096);
+      expect(r.droppedChars).toBe(0);
+      sane(r.parts, 4096);
+      expect(r.parts.flatMap(words)).toEqual(words(src));
+    });
+
+    it('ссылка почти в часть: переоткрытая, она не оставляет следующим частям по пять знаков', () => {
+      const src = `<a href="https://example.org/${'p'.repeat(3996)}">${'Авачинский '.repeat(4)}Ключевская</a> сопка 112 маршрут`;
+      const r = splitTelegramHtmlReport(src, 4096);
+      expect(r.droppedChars).toBe(0);
+      sane(r.parts, 4096);
+      expect(r.parts.flatMap(words)).toEqual(words(src));
+    });
+
+    it('малый потолок: обычная ссылка не даёт части без текста', () => {
+      for (let n = 1; n < 40; n++) {
+        const src = `<a href="https://example.org/${'p'.repeat(50)}">${'Авачинский '.repeat(n)}Ключевская</a> сопка 112 маршрут`;
+        const r = splitTelegramHtmlReport(src, 150, 100);
+        expect(r.droppedChars, String(n)).toBe(0);
+        sane(r.parts, 150);
+        expect(r.parts.flatMap(words), String(n)).toEqual(words(src));
+      }
+    });
+
+    it('развёрнутая ссылка не уносит закрывающий тег снаружи: жирное остаётся жирным', () => {
+      const src = `<b>Начало ${'слово '.repeat(20)}<a href="https://example.org/${'q'.repeat(400)}">ссылка</a> конец</b> после`;
+      const r = splitTelegramHtmlReport(src, 300, 100);
+      expect(r.droppedChars).toBe(0);
+      sane(r.parts, 300);
+      expect(r.parts.flatMap(words)).toEqual(words(src));
+      const tail = r.parts.find((p) => p.includes('конец'))!;
+      expect(tail).toMatch(/<b>[^<]*конец<\/b>/);
+      expect(tail).toMatch(/<\/b> после$/);
+    });
+
+    it('у развёрнутого тега выбрасывается его закрывающий, а не первый попавшийся того же имени', () => {
+      const big = `<span class="tg-spoiler" title="${'q'.repeat(300)}">`;
+      const filler = 'слово '.repeat(20);
+      // Большой внутри такого же: снаружи остаётся спойлером до своего конца.
+      const inner = `<span class="tg-spoiler">${filler}${big}внутри</span> снаружи</span> после`;
+      // Большой снаружи, такой же внутри: «остаток» не становится спойлером.
+      const outer = `${filler}${big}<span class="tg-spoiler">скрыто</span> остаток</span> после`;
+      for (const [src, hidden, open] of [[inner, 'снаружи', 'после'], [outer, 'скрыто', 'остаток']] as const) {
+        const r = splitTelegramHtmlReport(src, 300, 100);
+        expect(r.droppedChars).toBe(0);
+        sane(r.parts, 300);
+        expect(r.parts.flatMap(words)).toEqual(words(src));
+        const text = r.parts.join('\n');
+        expect(text, hidden).toMatch(new RegExp(`<span class="tg-spoiler">[^<]*${hidden}[^<]*</span>`));
+        expect(text, open).not.toMatch(new RegExp(`<span class="tg-spoiler">[^<]*${open}`));
+      }
+    });
+  });
+
+  it('место под текст в один знак: сущность и эмодзи уходят в часть целиком', () => {
+    // Потолок 50 меньше запаса частей (64): места под текст — один знак.
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const unit of ['&amp;', '&#8212;', '🌋']) {
+      const src = `а${unit.repeat(30)}`;
+      const r = splitTelegramHtmlReport(src, 50, 100);
+      expect(r.droppedChars, unit).toBe(0);
+      expect(r.parts.join(''), unit).toBe(src);
+      for (const p of r.parts.slice(1)) {
+        expect(p, unit).toBe(unit);
+        expect(lone.test(p)).toBe(false);
+      }
+    }
+  });
+
+  it('кусок из одного закрывающего тега не уходит частью без текста', () => {
+    // Переоткрытый `<code>` закрывается перед блоком `<pre>`: часть
+    // `<code></code>` Bot API не принял бы.
+    for (let y = 20; y < 30; y++) {
+      const src = `<code>${'y'.repeat(y)}</code>\n<pre>${'x'.repeat(30)}</pre>`;
+      const r = splitTelegramHtmlReport(src, 80, 100);
+      expect(r.droppedChars).toBe(0);
+      for (const p of r.parts) {
+        expect(p.replace(/<[^>]+>/g, '').trim().length, `${y}: ${p}`).toBeGreaterThan(0);
+        expect(telegramHtmlIssue(p)).toBeNull();
+        // Закрытый `<code>` не переоткрывается вокруг следующего блока.
+        expect(p, `${y}: ${p}`).not.toContain('<code><pre>');
+      }
+      expect(r.parts.join('').split('y').length - 1).toBe(y);
+      expect(r.parts.join('').split('x').length - 1).toBe(30);
+    }
+  });
+
+  it('ряд эмодзи без пробелов не рвётся между половинами знака (вторая проверка 11.12)', () => {
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const head of ['а', '<b>а', 'Итог: <blockquote expandable>', 'Итог: <a href="https://example.org/x">']) {
+      const src = `${head}${'🌋'.repeat(2500)}${head.includes('<') ? `</${/<(\w+)[^<]*$/.exec(head)![1]}>` : ''}`;
+      const r = splitTelegramHtmlReport(src, 4096);
+      expect(r.droppedChars, head).toBe(0);
+      for (const p of r.parts) {
+        expect(lone.test(p), `${head}: ${JSON.stringify(p.slice(-12))}`).toBe(false);
+        expect(telegramHtmlIssue(p)).toBeNull();
+      }
+      expect(r.parts.join('').split('🌋').length - 1, head).toBe(2500);
+    }
+  });
+
   it('текст длиннее потолка частей — остаток ОБЪЯВЛЯЕТСЯ числом, а не гасится', () => {
     const r = splitTelegramHtmlReport(words(20000), 300, 2);
     expect(r.parts).toHaveLength(2);

@@ -251,6 +251,28 @@ describe('подпись с пометкой влезает в предел Tele
     }
   });
 
+  it('глубокая вложенность и частые «&»: подпись теряет слово, а не сотни знаков (вторая проверка 11.12)', () => {
+    // Шаг подбора вычитал перелёт починенного текста (где `&` — уже `&amp;`) из
+    // позиции в сыром и с частыми `&` уводил срез на сотни знаков ниже места.
+    // Прежде это прятал срез починкой, но с 48+ знаками закрывающих тегов он
+    // сам не влезал и отбрасывался: подпись теряла до 134 видимых знаков.
+    const tags = ['<blockquote expandable>', '<b>', '<i>', '<u>', '<s>', '<tg-spoiler>', '<strong>', '<em>'];
+    for (let depth = 0; depth <= tags.length; depth++) {
+      for (const word of ['Слово & ', 'R&D и M&A ', 'цена < 10 ', 'Слово ']) {
+        const body = `${tags.slice(0, depth).join('')}${word.repeat(200)}ж`;
+        const sent = repairTelegramHtml(withAiImageLabel(body, LIMIT), LIMIT);
+        expect(sent.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+        expect(sent.length).toBeLessThanOrEqual(LIMIT);
+        expect(sent.length, `${depth} ${word}`).toBeGreaterThanOrEqual(LIMIT - 30);
+      }
+    }
+    // Закрывающие без пары починка выбрасывает: сырой текст длиннее
+    // починенного, и срез дальше места в сыром тексте ещё влезает.
+    const stray = repairTelegramHtml(withAiImageLabel(`<b>Сводка</b> ${'Слово </i> '.repeat(200)}ж`, LIMIT), LIMIT);
+    expect(stray.endsWith(AI_IMAGE_LABEL_HTML)).toBe(true);
+    expect(stray.length).toBeGreaterThanOrEqual(LIMIT - 30);
+  });
+
   it('срез в тексте длинной ссылки не оставляет в подписи «<a» (11.12)', () => {
     const linkText = 'x'.repeat(300);
     for (let n = 0; n < 40; n++) {

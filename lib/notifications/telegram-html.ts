@@ -313,7 +313,7 @@ export function splitTelegramHtmlReport(
   limit: number = TELEGRAM_TEXT_LIMIT,
   maxParts: number = TELEGRAM_MAX_PARTS,
 ): TelegramSplit {
-  const src = escapeStrayMarkup(stripCodeFence(text)).replace(/\s+$/, '');
+  let src = escapeStrayMarkup(stripCodeFence(text)).replace(/\s+$/, '');
   if (src.length === 0) return { parts: [], droppedChars: 0 };
   if (src.length <= limit && telegramHtmlIssue(src) === null) {
     return { parts: [src], droppedChars: 0 };
@@ -336,6 +336,19 @@ export function splitTelegramHtmlReport(
     const room = Math.max(1, limit - reserve);
     const last = parts.length === maxParts - 1;
 
+    // Тег, который занимает больше половины места части (ссылка с адресом в
+    // тысячи знаков, любой тег при малом потолке), разворачивается: открывающий
+    // и его закрывающий выбрасываются, текст между ними остаётся. Целиком такой
+    // тег не влезает или, переоткрытый в следующей части, оставляет ей
+    // несколько знаков; срез внутри него давал обломок `<a href=…` без `>` —
+    // Bot API отклонял часть, а хвост адреса шёл текстом в следующую
+    // (ревью 11.12). Ссылка теряет адрес, читатель — ничего из текста.
+    const head = tagAt(src, pos);
+    if (head && !head.closing && head.raw.length > room / 2) {
+      src = unwrapTag(src, head);
+      continue;
+    }
+
     let cut = pos + room >= src.length ? src.length : pos + room;
     if (cut < src.length) {
       // Срез не внутри тега и не внутри `&…;`. Разметка, начатая до этой
@@ -343,6 +356,9 @@ export function splitTelegramHtmlReport(
       // встала бы на месте до потолка частей.
       const markup = markupStartAround(src, cut);
       if (markup > pos) cut = markup;
+      // Место меньше сущности (`&amp;` при месте в 1–4 знака): она уходит в
+      // эту часть целиком — разрезанная, она дошла бы обломком `&am`.
+      else if (markup < cut) cut = markupEnd(src, markup);
       // По границе абзаца, если она близко; иначе по слову. Абзац лучше:
       // выпуск состоит из разделов, и рвать их по живому незачем.
       const para = src.lastIndexOf('\n\n', cut);
@@ -355,6 +371,24 @@ export function splitTelegramHtmlReport(
       // только если до него в части есть текст: иначе часть вышла бы `<b></b>`.
       const start = boundary > pos ? markupStartAround(src, boundary) : pos;
       if (hasVisibleText(src.slice(pos, start))) cut = start;
+      // Эмодзи — пара кодовых единиц: половины пары по разные стороны среза
+      // читатель увидел бы двумя знаками «�». Срез встаёт перед парой, а при
+      // месте в один знак пара уходит в часть целиком.
+      const before = src.charCodeAt(cut - 1);
+      if (before >= 0xd800 && before <= 0xdbff) cut += cut - 1 > pos ? -1 : 1;
+      // Каждый срез дальше начала части — иначе цикл ниже встал бы на месте:
+      // кусок из одних тегов идёт без новой части и без потолка частей.
+      cut = Math.max(cut, pos + 1);
+    }
+
+    // Кусок из одних тегов (закрывающий `</code>` переоткрытого тега перед
+    // следующим блоком) частью не уходит: Bot API не примет сообщение без
+    // текста. Закрывающие снимают переоткрытые, открывающие переедут дальше.
+    if (cut < src.length && !hasVisibleText(src.slice(pos, cut))) {
+      carry = balanceSlice(src.slice(pos, cut), carry).open;
+      pos = cut;
+      while (pos < src.length && /\s/.test(src[pos]!)) pos++;
+      continue;
     }
 
     let piece = partOf(src.slice(pos, cut), carry, last && cut < src.length);
@@ -378,6 +412,40 @@ function partOf(chunk: string, carry: readonly OpenTag[], cut: boolean): { text:
   const { body, open } = balanceSlice(chunk, carry);
   const closing = open.map((t) => `</${t.name}>`).reverse().join('');
   return { text: `${body}${cut ? '…' : ''}${closing}`, open };
+}
+
+/** Конец тега или сущности, которые начинаются с `start` (`markupStartAround`). */
+function markupEnd(text: string, start: number): number {
+  const tag = tagAt(text, start);
+  if (tag) return tag.end;
+  const entity = ENTITY_AT_START.exec(text.slice(start, start + 12));
+  return entity ? start + entity[0].length : start + 1;
+}
+
+/** Тег, который начинается ровно с позиции `at`, или null. */
+function tagAt(text: string, at: number): TagToken | null {
+  const rx = new RegExp(TAG_RX.source, 'y');
+  rx.lastIndex = at;
+  const m = rx.exec(text);
+  if (!m) return null;
+  return { start: at, end: at + m[0].length, closing: m[1] === '/', name: m[2].toLowerCase(), raw: m[0] };
+}
+
+/**
+ * Текст без открывающего тега `open` и его закрывающего: пара ищется с учётом
+ * вложенных тегов того же имени. Закрывающего нет — выбрасывается только
+ * открывающий.
+ */
+function unwrapTag(text: string, open: TagToken): string {
+  let depth = 1;
+  for (const t of tokens(text)) {
+    if (t.start < open.end || t.name !== open.name) continue;
+    depth += t.closing ? -1 : 1;
+    if (depth === 0) {
+      return text.slice(0, open.start) + text.slice(open.end, t.start) + text.slice(t.end);
+    }
+  }
+  return text.slice(0, open.start) + text.slice(open.end);
 }
 
 /** Есть ли в куске текст, который увидит читатель, а не одни теги и пробелы. */
