@@ -26,6 +26,9 @@ const queryMock = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
+/** Сообщение компании о заявке — без имени и телефона (11.12). */
+const noticeMock = vi.fn();
+vi.mock('@/lib/partners/notice', () => ({ sendPartnerNotice: (...a: unknown[]) => noticeMock(...a) }));
 vi.mock('@/lib/crm/events', () => ({ recordSourceEventQuietly: vi.fn(), statusChangeTitle: () => 'смена статуса' }));
 vi.mock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
 // Аренда окна и отметка прогона (П1, 11.12) — не предмет этого теста: окно «наше», отметка в никуда.
@@ -117,7 +120,7 @@ function db(leads: unknown[], byInterests: unknown[], anyOperator: unknown[]) {
 }
 
 const call = () => GET(new NextRequest('https://vedarai.ru/api/cron/leads-followup', { headers: { authorization: 'Bearer test-secret' } }));
-const sentTo = () => alertMock.mock.calls.map((c) => (c[0] as { to: { maxChatId: string } }).to.maxChatId);
+const sentTo = () => noticeMock.mock.calls.map((c) => (c[0] as { maxChatId: string }).maxChatId);
 /** Slug, который крон дописал в notified_operators лида. */
 const notified = () => queryMock.mock.calls
   .filter(([sql]) => /UPDATE leads/.test(String(sql)))
@@ -130,6 +133,8 @@ beforeEach(() => {
   process.env.CRON_SECRET = 'test-secret';
   alertMock.mockReset();
   alertMock.mockResolvedValue({ delivered: true, channel: 'max' });
+  noticeMock.mockReset();
+  noticeMock.mockResolvedValue('max');
   vi.useFakeTimers({ toFake: ['Date'] });
 });
 afterEach(() => {
@@ -168,7 +173,7 @@ describe('крон добивки: следующий оператор — по�
     vi.setSystemTime(noonKamchatka(dayWhereFirstRowLoses));
     const winner = byLot(dayWhereFirstRowLoses, [A, B, C]) as typeof A;
     for (const rows of [[A, B, C], [C, B, A], [B, C, A]]) {
-      alertMock.mockClear();
+      noticeMock.mockClear();
       db([LEAD], rows, []);
       await call();
       expect(sentTo(), rows.map((r) => r.slug).join(',')).toEqual([winner.max_chat_id]);
@@ -185,7 +190,7 @@ describe('крон добивки: следующий оператор — по�
     // Совпадение с запросом — первый ключ: единственный подходящий по
     // интересам получает лид, даже если по жребию дня среди всех он не первый.
     const loser = [A, B, C].find((o) => o.id !== winner.id)!;
-    alertMock.mockClear();
+    noticeMock.mockClear();
     db([LEAD], [loser], [A, B, C]);
     await call();
     expect(sentTo()).toEqual([loser.max_chat_id]);

@@ -1,7 +1,9 @@
 /**
  * GET /api/cron/leads-followup
  *
- * Кроn: повторные уведомления по лидам из всех источников.
+ * Очередь заявок без адресата: заявку, которую никто не взял, по очереди
+ * предлагают компаниям на витрине, а когда предлагать больше некому —
+ * передают менеджеру Ведара.
  *
  * Логика:
  *   1. Находим лиды без ответа человека (UNATTENDED_LEAD_STATUSES: `new`,
@@ -13,15 +15,26 @@
  *      перевозчика, письмо со страницы оператора), остаётся у адресата и
  *      другому партнёру не уходит; без ответа её видят Watchdog и кабинет.
  *   2. Для каждого лида ищем следующего оператора с подходящими активностями,
- *      ещё не получавшего уведомление об этом лиде.
- *      Если интересы не указаны — берём любого оператора.
- *      Кого именно из подходящих — решает жребий дня компании
- *      (lib/leads/next-operator, слово владельца 12.11), а не первая строка базы.
- *   3. Если оператор найден — отправляем повторное уведомление.
- *   4. Если операторов больше нет — эскалация к admin: в `source_data` ложится
- *      метка `escalated_to_admin` + `escalated_at`, а СТАТУС НЕ МЕНЯЕТСЯ. Прежний
- *      код ставил `contacted` — «связались», хотя с человеком никто не говорил,
- *      и заявка пропадала у сторожа лидов и из «ждёт ответа» (П1 11.12).
+ *      которому эту заявку ещё не предлагали. Если интересы не указаны —
+ *      берём любого оператора. Кого именно из подходящих — решает жребий дня
+ *      компании (lib/leads/next-operator, слово владельца 12.11).
+ *   3. Оператору уходит сообщение БЕЗ имени и телефона (11.12; слово владельца
+ *      14.11 «скрывать до взятия»): что просят и ссылка в кабинет, где заявку
+ *      берут. Контакты открываются взявшей компании (lib/leads/followup-notice).
+ *   4. «Получил» пишется только по принятому чатом сообщению. Не дошло —
+ *      в том же прогоне пробуем следующего (до OPERATOR_TRIES_PER_RUN), а
+ *      оператор ложится в `undelivered_operators`, не в `notified_operators`.
+ *   5. Операторов больше нет — эскалация менеджеру Ведара: в `source_data`
+ *      ложится метка `escalated_to_admin` + `escalated_at`, а СТАТУС НЕ
+ *      МЕНЯЕТСЯ. Прежний код ставил `contacted` — «связались», хотя с человеком
+ *      никто не говорил, и заявка пропадала у сторожа лидов и из «ждёт ответа»
+ *      (П1 11.12). Метка ставится, только когда сообщение менеджеру ушло;
+ *      не ушло никуда — заявка вернётся следующим прогоном.
+ *   6. Заявка без записанного согласия на передачу данных (присланный контакт
+ *      в MAX) компаниям не предлагается вовсе — сразу менеджеру Ведара.
+ *   7. С 22:00 до 08:00 по Камчатке (lib/crm/reminder-schedule — те же тихие
+ *      часы, что у напоминаний кабинета) очередь никому не пишет: ночные
+ *      заявки уходят первым утренним прогоном.
  *
  * `?dryRun=1` (или `?dry_run=1`) — только список кандидатов (номера и число):
  * ничего не отправляется, база не меняется, аренду и отметку прогона не берёт.
@@ -30,7 +43,7 @@
  * Защита: заголовок Authorization: Bearer <CRON_SECRET>
  *          или query-параметр ?secret=<CRON_SECRET>
  *
- * Запуск: cron-job.org каждые 30 минут
+ * Запуск: cron-job.org каждые 30 минут и супервизор start.js (вторая нога)
  *   URL:  https://vedarai.ru/api/cron/leads-followup?secret=<CRON_SECRET>
  */
 
@@ -44,14 +57,19 @@ import { recordSourceEventQuietly } from '@/lib/crm/events';
 import { reachFrom, type PartnerReachRow } from '@/lib/partners/reach';
 import { FOLLOWUP_LEADS_SQL, followupLeadsParams, followupMaxAgeDays, addressedToPartnerOnly } from '@/lib/leads/followup-scope';
 import { sqlState } from '@/lib/guides/db-failure';
-import { tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines';
-import { redactPII } from '@/lib/security/pii-redact';
 import { pickNextOperator } from '@/lib/leads/next-operator';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
 import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
 import { recordCronRun } from '@/lib/agents/cron-heartbeat';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
+import { sendPartnerNotice } from '@/lib/partners/notice';
+import { isQuietHour } from '@/lib/crm/reminders';
+import { followupDeliveryOutcome } from '@/lib/leads/followup-delivery';
+import {
+  adminEscalationAlert, operatorQueueNotice, ESCALATION_EVENT_TITLE, OPERATOR_QUEUE_LINK_TEXT,
+  type EscalationReason,
+} from '@/lib/leads/followup-notice';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,6 +77,13 @@ export const dynamic = 'force-dynamic';
 const AGENT_ID = 'leads-followup';
 /** Окно аренды = период расписания (cron-job.org и супервизор start.js, каждые 30 минут). */
 const WINDOW_MIN = 30;
+
+/**
+ * Скольким компаниям подряд очередь пробует отдать одну заявку за прогон, если
+ * чат очередной сообщение не принял. Без предела один прогон при лежащем
+ * мессенджере перебрал бы всех операторов по каждой заявке.
+ */
+const OPERATOR_TRIES_PER_RUN = 3;
 
 // ── Типы данных ───────────────────────────────────────────────────────────────
 
@@ -73,7 +98,10 @@ interface LeadSourceData {
   departure?: string;  // TripPlanner alias for date_to
   trip_days?: number;
   chat_id?: string;
+  /** Компании, чей чат принял сообщение о заявке. */
   notified_operators?: string[];
+  /** Компании, чей чат сообщение не принял: второй раз им не шлём, «получившими» не считаем. */
+  undelivered_operators?: string[];
   followup_count?: number;
   last_followup?: string;
   escalated_to_admin?: boolean;
@@ -105,10 +133,51 @@ interface OperatorMatch extends PartnerReachRow {
   slug: string;
 }
 
-// ── Утилиты ───────────────────────────────────────────────────────────────────
+// ── Следующий оператор ────────────────────────────────────────────────────────
 
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/**
+ * Следующий оператор для заявки: сначала с турами по интересам человека, иначе
+ * любой ОПЕРАТОР на витрине с подключённым чатом — кроме `excluded`. Запросы
+ * отдают ВСЕХ подходящих, без LIMIT и без ORDER BY: кто из них следующий,
+ * решает жребий дня компании (lib/leads/next-operator). До 12.11 стоял LIMIT 1
+ * без порядка — первая строка базы, то есть один и тот же оператор изо дня в
+ * день. До 09.10 во второй ветке не было условия на категорию, и заявка могла
+ * уйти владельцу жилья, прокату или гиду — с кнопкой в кабинет оператора,
+ * которую они не откроют.
+ */
+async function nextOperatorFor(interests: string[], excluded: string[], lotDay: string): Promise<OperatorMatch | null> {
+  if (interests.length > 0) {
+    const opRes = await pool.query<OperatorMatch>(
+      `SELECT p.id::text AS id, p.name, p.slug, p.telegram_chat_id, u_reach.telegram_id AS user_telegram_id,
+              p.max_chat_id::text AS max_chat_id
+       FROM partners p
+       LEFT JOIN users u_reach ON u_reach.id = p.user_id
+       WHERE p.category = 'operator'
+         AND ${publicPartnerSql('p')}
+         AND (p.max_chat_id IS NOT NULL OR p.telegram_chat_id IS NOT NULL OR u_reach.telegram_id IS NOT NULL)
+         AND NOT (p.slug = ANY($2))
+         AND EXISTS (
+           SELECT 1 FROM operator_tours ot
+            WHERE ot.operator_id = p.id AND ot.is_active = TRUE AND ot.activity_type = ANY($1)
+         )`,
+      [interests, excluded]
+    );
+    const byInterest = pickNextOperator(opRes.rows, lotDay);
+    if (byInterest) return byInterest;
+  }
+
+  const fallbackRes = await pool.query<OperatorMatch>(
+    `SELECT p.id::text AS id, p.name, p.slug, p.telegram_chat_id, u_reach.telegram_id AS user_telegram_id,
+            p.max_chat_id::text AS max_chat_id
+     FROM partners p
+     LEFT JOIN users u_reach ON u_reach.id = p.user_id
+     WHERE p.category = 'operator'
+       AND ${publicPartnerSql('p')}
+       AND (p.max_chat_id IS NOT NULL OR p.telegram_chat_id IS NOT NULL OR u_reach.telegram_id IS NOT NULL)
+       AND NOT (p.slug = ANY($1))`,
+    [excluded]
+  );
+  return pickNextOperator(fallbackRes.rows, lotDay);
 }
 
 // ── Основной обработчик ───────────────────────────────────────────────────────
@@ -135,6 +204,7 @@ export async function GET(request: NextRequest) {
   const params = new URL(request.url).searchParams;
   const dryRun = ['1', 'true'].includes(params.get('dryRun') ?? params.get('dry_run') ?? '');
   const maxAgeDays = followupMaxAgeDays(params.get('maxAgeDays'));
+  const quiet = isQuietHour(new Date());
 
   // Пробный прогон идёт до аренды: окно он не занимает, отметки в журнал не пишет.
   if (!dryRun) {
@@ -142,6 +212,15 @@ export async function GET(request: NextRequest) {
     if (!shouldRun(lease)) return NextResponse.json(leaseSkipBody(AGENT_ID, WINDOW_MIN));
   }
   const t0 = Date.now();
+
+  // Тихие часы (те же 22:00–08:00 по Камчатке, что у напоминаний кабинета):
+  // ни компаниям, ни менеджеру ночью не пишем. Заявки никуда не деваются —
+  // их возьмёт первый прогон после 08:00. Отметка прогона остаётся: по ней
+  // панель видит, что очередь жива.
+  if (quiet && !dryRun) {
+    recordCronRun(AGENT_ID, t0, 'success', { items: 0, metadata: { quiet_hours: true } });
+    return NextResponse.json({ ok: true, processed: 0, quiet_hours: true, message: 'Тихие часы: очередь никому не пишет до 08:00 по Камчатке' });
+  }
 
   try {
     // ── Выбираем лиды, требующие followup ───────────────────────────────────
@@ -159,6 +238,10 @@ export async function GET(request: NextRequest) {
         dryRun: true,
         max_age_days: maxAgeDays,
         candidates: leadsRes.rows.length,
+        // Сколько из них компаниям не пойдёт: согласия на передачу не записано.
+        without_consent: leadsRes.rows.filter((r) => !r.pd_consent_version).length,
+        // Боевой прогон в эту минуту ничего бы не отправил.
+        quiet_hours_now: quiet,
         lead_ids: leadsRes.rows.map((r) => r.id),
       });
     }
@@ -168,8 +251,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: true, processed: 0, message: 'Нет лидов для обработки' });
     }
 
-    // Диагностика: у скольких операторов есть адрес в MAX (ПД идут туда) и у
-    // скольких — только Telegram (тогда придёт заглушка без имени и телефона).
+    // Диагностика: у скольких операторов есть чат в MAX и у скольких — в Telegram.
     const diagRes = await pool.query<{ total: string; with_telegram: string; with_max: string }>(
       `SELECT COUNT(*) AS total,
               COUNT(*) FILTER (WHERE p.telegram_chat_id IS NOT NULL OR u_reach.telegram_id IS NOT NULL) AS with_telegram,
@@ -183,11 +265,62 @@ export async function GET(request: NextRequest) {
     let processed = 0;
     let escalated = 0;
     let noOperators = 0;
-    // Сообщения, которые не дошли ни в MAX, ни в Telegram: заявка при этом уже
-    // помечена как отданная (прежнее поведение), поэтому прогон — `partial`, а не «успех».
+    let noConsent = 0;
+    // Сообщения, которые не принял ни MAX, ни Telegram. Заявка при этом
+    // «отданной» не помечается, но прогон — `partial`, а не «успех».
     let undelivered = 0;
     // День жребия — календарная дата Камчатки, одна на весь прогон.
     const lotDay = offerOrderDay();
+    const cabinetUrl = (leadId: string): string => `${getPublicBaseUrl()}/hub/operator/leads/${leadId}`;
+
+    /**
+     * Заявка — менеджеру Ведара. Метка `escalated_to_admin` ставится, только
+     * когда сообщение ушло (в MAX или заглушкой в Telegram): недоставленная
+     * эскалация оставляет заявку в очереди, и следующий прогон попробует снова.
+     * СТАТУС НЕ ТРОГАЕМ (П1, 11.12): раньше здесь ставилось `contacted` —
+     * «связались», хотя с человеком не говорил никто, и заявка выпадала из
+     * сторожа лидов и из «ждёт ответа». Отмену клиента не затираем (1427):
+     * условие на статус; событие в ленту — только когда метка легла.
+     */
+    const escalate = async (
+      lead: FollowupLead, reason: EscalationReason, notifiedCount: number, undeliveredSlugs: string[],
+    ): Promise<void> => {
+      const res = await sendPdAlert(adminEscalationAlert(
+        lead, reason, { notified: notifiedCount, undelivered: undeliveredSlugs.length }, cabinetUrl(lead.id),
+      ));
+      if (followupDeliveryOutcome(res) === 'failed') {
+        undelivered++;
+        console.error(`[cron/leads-followup] эскалация ${lead.id}: не ушла никуда (${res.channel}) — ${res.reason}`);
+        return;
+      }
+      escalated++;
+      if (reason === 'no_consent') noConsent++; else noOperators++;
+      const now = new Date().toISOString();
+      const marked = await pool.query(
+        `UPDATE leads
+         SET source_data = source_data || $1::jsonb,
+             updated_at  = NOW()
+         WHERE id = $2 AND status <> $3`,
+        [
+          JSON.stringify({
+            undelivered_operators: undeliveredSlugs,
+            last_followup: now,
+            escalated_to_admin: true,
+            escalated_at: now,
+            escalated_reason: reason,
+          }),
+          lead.id,
+          LEAD_CLIENT_CANCELLED,
+        ]
+      );
+      if ((marked.rowCount ?? 0) > 0) {
+        await recordSourceEventQuietly({
+          kind: 'change', sourceKind: 'lead', sourceId: lead.id, actorKind: 'system',
+          title: ESCALATION_EVENT_TITLE[reason],
+          payload: { escalated_to_admin: true, escalated_reason: reason, notified_operators: notifiedCount },
+        });
+      }
+    };
 
     for (const lead of leadsRes.rows) {
       const sd: LeadSourceData = lead.source_data ?? {};
@@ -196,20 +329,37 @@ export async function GET(request: NextRequest) {
       // здесь — на случай, если выборку поправят.
       if (addressedToPartnerOnly(sd, lead.pd_consent_version)) continue;
       const interests = sd.interests ?? [];
-      // Адресат, отказавшийся от заявки на большую группу, её второй раз не получает.
-      const alreadyNotified = [...(sd.notified_operators ?? []), ...(lead.addressee_slug ? [lead.addressee_slug] : [])];
+      const notifiedBefore = sd.notified_operators ?? [];
+      const undeliveredBefore = sd.undelivered_operators ?? [];
       // Клиент мог отменить заявку, пока прогон шёл по списку (1427): выборка
       // отменённых не берёт, но между ней и этой строкой — отправки по прежним
-      // заявкам. Отменённую не передаём никому: её имя и телефон другим
-      // операторам уже не нужны.
+      // заявкам. Отменённую не предлагаем никому. И заявку без адресата за это
+      // время могла взять компания в кабинете: «её пока никто не взял» другой
+      // компании тогда было бы неправдой. Заявка на группу после отказа
+      // адресата (`addressee_slug`) адресата ещё несёт — его снимает запись ниже.
       const { rows: [alive] } = await pool.query<{ ok: boolean }>(
-        `SELECT TRUE AS ok FROM leads WHERE id = $1 AND status <> $2`, [lead.id, LEAD_CLIENT_CANCELLED],
+        `SELECT TRUE AS ok FROM leads WHERE id = $1 AND status <> $2 AND ($3::boolean OR operator_id IS NULL)`,
+        [lead.id, LEAD_CLIENT_CANCELLED, Boolean(lead.addressee_slug)],
       );
       if (!alive) continue;
+
+      // Согласия на передачу данных нет (присланный контакт в MAX пишет заявку
+      // без него): компаниям такую заявку не предлагаем — в кабинете взявшая
+      // получила бы имя и телефон, на передачу которых человек не соглашался.
+      // Отвечает менеджер Ведара.
+      if (!lead.pd_consent_version) {
+        await escalate(lead, 'no_consent', notifiedBefore.length, undeliveredBefore);
+        processed++;
+        continue;
+      }
+
+      // Адресат, отказавшийся от заявки на большую группу, её второй раз не получает.
+      const declinedAddressee = lead.addressee_slug ? [lead.addressee_slug] : [];
+      const alreadyNotified = [...notifiedBefore, ...declinedAddressee];
       if (lead.addressee_slug) {
         // Заявка становится ничейной (слово владельца 08.11): кабинет оператора
         // видит свои и ничейные лиды (lib/leads/ownership), и следующий оператор
-        // по кнопке «Открыть в CRM» иначе получил бы «не найден». Первое действие
+        // по кнопке «Открыть заявку» иначе получил бы «не найден». Первое действие
         // над ничейной делает её своей. Отказавшийся адресат — в notified_operators.
         // Условие на статус — чтобы отмену клиента этот UPDATE не затёр статусом `new`.
         const freed = await pool.query(
@@ -223,106 +373,31 @@ export async function GET(request: NextRequest) {
       }
       const followupCount = sd.followup_count ?? 0;
 
-      // ── Ищем следующего операторa с подходящими активностями ──────────────
-      // Запросы отдают ВСЕХ подходящих, без LIMIT и без ORDER BY: кто из них
-      // следующий, решает жребий дня компании (lib/leads/next-operator). До
-      // 12.11 стоял LIMIT 1 без порядка — первая строка базы, то есть один и
-      // тот же оператор изо дня в день.
-      let nextOperator: OperatorMatch | null = null;
-
-      if (interests.length > 0) {
-        const opRes = await pool.query<OperatorMatch>(
-          `SELECT p.id::text AS id, p.name, p.slug, p.telegram_chat_id, u_reach.telegram_id AS user_telegram_id,
-                  p.max_chat_id::text AS max_chat_id
-           FROM partners p
-           LEFT JOIN users u_reach ON u_reach.id = p.user_id
-           WHERE p.category = 'operator'
-             AND ${publicPartnerSql('p')}
-             AND (p.max_chat_id IS NOT NULL OR p.telegram_chat_id IS NOT NULL OR u_reach.telegram_id IS NOT NULL)
-             AND NOT (p.slug = ANY($2))
-             AND EXISTS (
-               SELECT 1 FROM operator_tours ot
-                WHERE ot.operator_id = p.id AND ot.is_active = TRUE AND ot.activity_type = ANY($1)
-             )`,
-          [interests, alreadyNotified]
+      // ── Предлагаем заявку следующему оператору ────────────────────────────
+      // Не дошло (чат не принял) — сразу пробуем следующего: человек ждёт, а
+      // до следующего прогона полчаса. «Получившим» считается только тот, чей
+      // чат сообщение принял.
+      const body = operatorQueueNotice(lead);
+      const link = { text: OPERATOR_QUEUE_LINK_TEXT, url: cabinetUrl(lead.id) };
+      const failedNow: string[] = [];
+      let reached: OperatorMatch | null = null;
+      let candidatesLeft = true;
+      for (let attempt = 0; attempt < OPERATOR_TRIES_PER_RUN; attempt++) {
+        const candidate = await nextOperatorFor(interests, [...alreadyNotified, ...undeliveredBefore, ...failedNow], lotDay);
+        if (!candidate) { candidatesLeft = false; break; }
+        const reach = reachFrom(candidate);
+        const channel = await sendPartnerNotice(
+          { maxChatId: reach.maxChatId, telegramChatId: reach.telegramChatId },
+          body, link, `оператору ${candidate.slug} о заявке ${lead.id}`,
         );
-        nextOperator = pickNextOperator(opRes.rows, lotDay);
+        if (channel) { reached = candidate; break; }
+        undelivered++;
+        failedNow.push(candidate.slug);
+        console.error(`[cron/leads-followup] ${candidate.slug}: сообщение о заявке ${lead.id} не принял ни один чат`);
       }
+      const undeliveredAll = [...undeliveredBefore, ...failedNow];
 
-      // Fallback: если нет интересов или не нашли по интересам — любой ОПЕРАТОР
-      // не из списка. До 09.10 условия на категорию не было, и имя с телефоном
-      // туриста могли уйти владельцу жилья, прокату или гиду — с кнопкой в
-      // кабинет оператора, которую они не откроют.
-      if (!nextOperator) {
-        const fallbackRes = await pool.query<OperatorMatch>(
-          `SELECT p.id::text AS id, p.name, p.slug, p.telegram_chat_id, u_reach.telegram_id AS user_telegram_id,
-                  p.max_chat_id::text AS max_chat_id
-           FROM partners p
-           LEFT JOIN users u_reach ON u_reach.id = p.user_id
-           WHERE p.category = 'operator'
-             AND ${publicPartnerSql('p')}
-             AND (p.max_chat_id IS NOT NULL OR p.telegram_chat_id IS NOT NULL OR u_reach.telegram_id IS NOT NULL)
-             AND NOT (p.slug = ANY($1))`,
-          [alreadyNotified]
-        );
-        nextOperator = pickNextOperator(fallbackRes.rows, lotDay);
-      }
-
-      if (nextOperator) {
-        // ── Уведомляем следующего оператора ───────────────────────────────
-        const attempt = followupCount + 1;
-        const head = attempt === 1
-          ? '<b>Напоминание: горячий лид</b>'
-          : `<b>Повторное уведомление (попытка ${attempt})</b>`;
-        // Даты, состав, пожелания из анкеты и план — те же строки, что видел
-        // турист в сводке формы (проверка сценариев 07.11): прежде оператор
-        // получал имя, телефон, интересы и даты — без группы, плана и «без
-        // катеров». Персональных данных в строках нет: они идут и в заглушку.
-        const facts = [
-          interests.length > 0 ? `<b>Интересы:</b> ${esc(interests.join(', '))}` : '',
-          // Заявка на большую группу после отказа исполнителя тура (08.11):
-          // чей тур и чей отказ — не называется, только группа и дата.
-          sd.group_over_seats === true
-            ? `<b>Группа:</b> ${esc(String(sd.participants ?? '?'))} чел.${typeof sd.date === 'string' ? `, ${esc(sd.date)}` : ''} — исполнитель выбранного тура не смог взять всю группу`
-            : '',
-          ...tripRequestLines(tripFactsOf(sd)).slice(0, 12).map((line) => esc(line)),
-        ].filter(Boolean);
-
-        const msgLines = [
-          head,
-          '',
-          `<b>Имя:</b> ${esc(lead.name)}`,
-          `<b>Телефон:</b> ${esc(lead.phone)}`,
-          ...facts,
-          '',
-          'Турист ещё не получил ответа — свяжитесь с ним.',
-        ].join('\n');
-
-        const stubLines = [
-          head,
-          '',
-          `Заявка <code>${esc(lead.id)}</code> ждёт ответа.`,
-          // Поля анкеты и плана — свободный ввод публичной формы: в Telegram
-          // только сквозь чистку, телефон и почта оттуда не уходят.
-          ...facts.map((line) => redactPII(line)),
-          '',
-          'Имя и телефон — в MAX и в кабинете: в Telegram они не передаются.',
-        ].join('\n');
-
-        const reach = reachFrom(nextOperator);
-        const opRes2 = await sendPdAlert({
-          text: msgLines,
-          stub: stubLines,
-          buttons: [{ text: 'Открыть в CRM', url: `${getPublicBaseUrl()}/hub/operator/leads/${lead.id}` }],
-          to: { maxChatId: reach.maxChatId, telegramChatId: reach.telegramChatId },
-        });
-        if (!opRes2.delivered) {
-          undelivered++;
-          console.error(`[cron/leads-followup] ${nextOperator.slug}: ПД не доставлены (${opRes2.channel}) — ${opRes2.reason}`);
-        }
-
-        // ── Обновляем source_data ──────────────────────────────────────────
-        const newNotified = [...alreadyNotified, nextOperator.slug];
+      if (reached) {
         await pool.query(
           `UPDATE leads
            SET source_data = source_data || $1::jsonb,
@@ -330,79 +405,28 @@ export async function GET(request: NextRequest) {
            WHERE id = $2`,
           [
             JSON.stringify({
-              notified_operators: newNotified,
-              followup_count: attempt,
+              notified_operators: [...alreadyNotified, reached.slug],
+              undelivered_operators: undeliveredAll,
+              followup_count: followupCount + 1,
               last_followup: new Date().toISOString(),
             }),
             lead.id,
           ]
         );
-
-      } else {
-        // ── Операторы кончились — эскалация к admin ────────────────────────
-        noOperators++;
-        escalated++;
-        const admFacts = [
-          interests.length > 0 ? `<b>Интересы:</b> ${esc(interests.join(', '))}` : '',
-          ...tripRequestLines(tripFactsOf(sd)).slice(0, 12).map((line) => esc(line)),
-          `<b>Уведомлений отправлено:</b> ${followupCount}`,
-        ].filter(Boolean);
-
-        const admRes = await sendPdAlert({
-          text: [
-            '<b>Лид без ответа — нужна ручная обработка</b>',
-            '',
-            `<b>Имя:</b> ${esc(lead.name)}`,
-            `<b>Телефон:</b> ${esc(lead.phone)}`,
-            ...admFacts,
-            '',
-            'Свободных операторов не осталось.',
-            `<code>${esc(lead.id)}</code>`,
-          ].join('\n'),
-          stub: [
-            '<b>Лид без ответа — нужна ручная обработка</b>',
-            '',
-            `Заявка <code>${esc(lead.id)}</code>.`,
-            ...admFacts.map((line) => redactPII(line)),
-            '',
-            'Свободных операторов не осталось. Имя и телефон — в MAX и в кабинете.',
-          ].join('\n'),
-          buttons: [{ text: 'CRM лиды', url: `${getPublicBaseUrl()}/hub/operator/leads/${lead.id}` }],
-        });
-        if (!admRes.delivered) {
-          undelivered++;
-          console.error(`[cron/leads-followup] эскалация ${lead.id}: ПД не доставлены (${admRes.channel}) — ${admRes.reason}`);
-        }
-
-        // Эскалация — только метка, СТАТУС НЕ ТРОГАЕМ (П1, 11.12). Раньше здесь
-        // ставилось `contacted`: «связались», хотя с человеком не говорил никто,
-        // и заявка выпадала из сторожа лидов и из «ждёт ответа». Метка
-        // `escalated_to_admin` держит заявку вне добивки (followup-scope), а
-        // `escalated_at` — когда это случилось. Отмену клиента не затираем
-        // (1427): условие на статус; событие в ленту — только когда метка легла.
-        const marked = await pool.query(
+      } else if (candidatesLeft) {
+        // Предел попыток прогона исчерпан, а подходящие компании ещё есть:
+        // запоминаем только тех, чей чат не принял сообщение. `last_followup`
+        // не трогаем — заявка вернётся следующим прогоном, а не через 2 часа.
+        await pool.query(
           `UPDATE leads
            SET source_data = source_data || $1::jsonb,
                updated_at  = NOW()
-           WHERE id = $2 AND status <> $3`,
-          [
-            JSON.stringify({
-              followup_count: followupCount + 1,
-              last_followup: new Date().toISOString(),
-              escalated_to_admin: true,
-              escalated_at: new Date().toISOString(),
-            }),
-            lead.id,
-            LEAD_CLIENT_CANCELLED,
-          ]
+           WHERE id = $2`,
+          [JSON.stringify({ undelivered_operators: undeliveredAll }), lead.id]
         );
-        if ((marked.rowCount ?? 0) > 0) {
-          await recordSourceEventQuietly({
-            kind: 'change', sourceKind: 'lead', sourceId: lead.id, actorKind: 'system',
-            title: 'Заявка передана менеджеру Ведара: свободных операторов не осталось',
-            payload: { escalated_to_admin: true, followup_count: followupCount + 1 },
-          });
-        }
+      } else {
+        // ── Операторы кончились — менеджеру Ведара ─────────────────────────
+        await escalate(lead, 'no_operators', followupCount, undeliveredAll);
       }
 
       processed++;
@@ -411,7 +435,7 @@ export async function GET(request: NextRequest) {
     recordCronRun(AGENT_ID, t0, undelivered > 0 ? 'partial' : 'success', {
       items: processed,
       error: undelivered > 0 ? `не доставлено ${undelivered} сообщений` : undefined,
-      metadata: { escalated_to_admin: escalated, no_operator_found: noOperators, undelivered, max_age_days: maxAgeDays },
+      metadata: { escalated_to_admin: escalated, no_operator_found: noOperators, no_consent: noConsent, undelivered, max_age_days: maxAgeDays },
     });
 
     return NextResponse.json({
@@ -421,15 +445,14 @@ export async function GET(request: NextRequest) {
       max_age_days: maxAgeDays,
       escalated_to_admin: escalated,
       no_operator_found: noOperators,
+      no_consent: noConsent,
       leads_found: leadsRes.rows.length,
       operators_total: Number(diag.total),
       operators_with_telegram: Number(diag.with_telegram),
       operators_with_max: Number(diag.with_max),
-      warning: Number(diag.with_max) === 0
-        ? 'Ни у одного оператора нет max_chat_id — имя и телефон туриста им не уходят, приходит только заглушка. Привяжите оператора к MAX.'
-        : Number(diag.with_max) + Number(diag.with_telegram) === 0
-          ? 'Ни один оператор не достижим ни в MAX, ни в Telegram — все лиды эскалируются к admin.'
-          : null,
+      warning: Number(diag.with_max) + Number(diag.with_telegram) === 0
+        ? 'Ни один оператор не достижим ни в MAX, ни в Telegram — все заявки уходят менеджеру Ведара.'
+        : null,
     });
 
   } catch (err) {

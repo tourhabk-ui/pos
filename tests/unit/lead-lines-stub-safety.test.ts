@@ -7,9 +7,10 @@
  * план приходит в `source_data` публичной формы: `asPlanForLead` проверяет
  * только каркас. Неполный план ронял `planLeadLines`, а цикл крона обёрнут
  * одним `try` — прогон прерывался на этой заявке, и напоминания о прочих не
- * уходили. И строки плана, и название маршрута — свободный ввод: в заглушку
- * Telegram (там, где MAX недоступен) они идут только сквозь `redactPII`.
- * Вызовом обработчика и функции уведомления, а не чтением исходника.
+ * уходили. И строки плана, и название маршрута — свободный ввод: компании
+ * (с 11.12 ей заявка без адресата уходит без имени и телефона) они идут
+ * только сквозь маску переписки, в заглушку Telegram менеджеру — сквозь
+ * `redactPII`. Вызовом обработчика и функции уведомления, а не чтением исходника.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -18,6 +19,9 @@ const queryMock = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
+/** Сообщение компании о заявке без адресата — без имени и телефона (11.12). */
+const noticeMock = vi.fn();
+vi.mock('@/lib/partners/notice', () => ({ sendPartnerNotice: (...a: unknown[]) => noticeMock(...a) }));
 vi.mock('@/lib/crm/events', () => ({ recordSourceEventQuietly: vi.fn(), statusChangeTitle: () => 'смена статуса' }));
 vi.mock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
 // Аренда окна и отметка прогона (П1, 11.12) — не предмет этого теста: окно «наше», отметка в никуда.
@@ -45,8 +49,12 @@ const OPERATOR = { name: 'Туроператор', slug: 'tour-op', telegram_cha
 const savedSecret = process.env.CRON_SECRET;
 beforeEach(() => {
   process.env.CRON_SECRET = 'test-secret';
+  // Полдень по Камчатке: ночью очередь никому не пишет.
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
   alertMock.mockReset();
   alertMock.mockResolvedValue({ delivered: true, channel: 'max', reason: 'ok' });
+  noticeMock.mockReset();
+  noticeMock.mockResolvedValue('max');
   queryMock.mockReset();
   queryMock.mockImplementation(async (sql: string) => {
     if (sql === FOLLOWUP_LEADS_SQL) return { rows: [BROKEN, NEXT] };
@@ -59,6 +67,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   if (savedSecret === undefined) delete process.env.CRON_SECRET;
   else process.env.CRON_SECRET = savedSecret;
@@ -77,18 +86,20 @@ describe('напоминание оператору (leads-followup)', () => {
   it('заявка с неполным планом не останавливает напоминания о следующих', async () => {
     const res = await GET(new NextRequest('https://vedarai.ru/api/cron/leads-followup', { headers: { authorization: 'Bearer test-secret' } }));
     expect(res.status).toBe(200);
-    const sentFor = alertMock.mock.calls.map((c) => String((c[0] as { text: string }).text));
-    expect(sentFor.some((t) => t.includes('l-broken') || t.includes(PLAN_UNREADABLE))).toBe(true);
-    expect(sentFor.some((t) => t.includes('Звоните'))).toBe(true);
+    const bodies = noticeMock.mock.calls.map((c) => String(c[1]));
+    const links = noticeMock.mock.calls.map((c) => (c[2] as { url: string }).url);
+    expect(links.map((u) => u.split('/').at(-1))).toEqual(['l-broken', 'l-next']);
+    expect(bodies[0]).toContain(PLAN_UNREADABLE);
+    expect(bodies[1]).toContain('Звоните');
   });
 
-  it('свободный ввод плана в заглушку Telegram уходит без телефона; в MAX — как есть', async () => {
+  it('свободный ввод плана уходит компании без телефона, в какой бы её чат ни шло сообщение', async () => {
     await GET(new NextRequest('https://vedarai.ru/api/cron/leads-followup', { headers: { authorization: 'Bearer test-secret' } }));
-    const call = alertMock.mock.calls.map((c) => c[0] as { text: string; stub: string }).find((a) => a.text.includes('Звоните'));
-    expect(call, 'напоминание о заявке с планом').toBeDefined();
-    expect(call!.stub).toContain('Звоните');
-    expect(call!.stub).not.toContain('123-45-67');
-    expect(call!.text).toContain('123-45-67');
+    const body = noticeMock.mock.calls.map((c) => String(c[1])).find((b) => b.includes('Звоните'));
+    expect(body, 'сообщение о заявке с планом').toBeDefined();
+    expect(body).not.toMatch(/123-45-67|\+7 914|Вера|\+7999/);
+    // Имя и телефон человека компании не уходят: sendPdAlert — только менеджеру.
+    expect(alertMock).not.toHaveBeenCalled();
   });
 });
 

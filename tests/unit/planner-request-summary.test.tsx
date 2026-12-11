@@ -12,7 +12,7 @@
  * оператора и шлют напоминание и сообщение менеджеру. Проверка — вызовом и
  * рендером.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { NextRequest } from 'next/server';
 
@@ -20,6 +20,9 @@ const queryMock = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
+/** Сообщение компании о заявке без адресата — без имени и телефона (11.12). */
+const noticeMock = vi.fn();
+vi.mock('@/lib/partners/notice', () => ({ sendPartnerNotice: (...a: unknown[]) => noticeMock(...a) }));
 vi.mock('@/lib/crm/events', () => ({ recordSourceEventQuietly: vi.fn(), statusChangeTitle: () => 'смена статуса' }));
 vi.mock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
 // Аренда окна и отметка прогона (П1, 11.12) — не предмет этого теста: окно «наше», отметка в никуда.
@@ -143,8 +146,12 @@ describe('карточка оператора — те же строки', () =>
 describe('напоминание оператору — те же строки', () => {
   beforeEach(() => {
     process.env.CRON_SECRET = 'test-secret';
+    // Полдень по Камчатке: ночью очередь никому не пишет.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
     alertMock.mockReset();
     alertMock.mockResolvedValue({ delivered: true, channel: 'max' });
+    noticeMock.mockReset();
+    noticeMock.mockResolvedValue('max');
     queryMock.mockReset();
     queryMock.mockImplementation(async (sql: string) => {
       if (sql === FOLLOWUP_LEADS_SQL) {
@@ -158,15 +165,19 @@ describe('напоминание оператору — те же строки',
     });
   });
 
-  it('оператор получает даты, группу и «без катеров» — и в MAX, и в заглушке без ПД', async () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('оператор получает даты, группу и «без катеров» — без имени и телефона человека', async () => {
     const res = await GET(new NextRequest('https://vedarai.ru/api/cron/leads-followup', { headers: { authorization: 'Bearer test-secret' } }));
     expect(res.status).toBe(200);
-    expect(alertMock).toHaveBeenCalledTimes(1);
-    const sent = alertMock.mock.calls[0]![0] as { text: string; stub?: string };
+    expect(noticeMock).toHaveBeenCalledTimes(1);
+    const body = String(noticeMock.mock.calls[0]![1]);
     for (const line of ['Даты: 10.07.2027 — 17.07.2027 (8 дн.)', 'Группа: 2 взр.', 'Пожелания из анкеты: укачивает на воде — без катеров, где можно']) {
-      expect(sent.text).toContain(line);
-      expect(JSON.stringify(alertMock.mock.calls[0]![0])).toContain(line);
+      expect(body).toContain(line);
     }
+    expect(body).not.toMatch(/Анна|Обычная|\+7999/);
+    // Имя и телефон компании не уходят никаким путём.
+    expect(alertMock).not.toHaveBeenCalled();
   });
 });
 

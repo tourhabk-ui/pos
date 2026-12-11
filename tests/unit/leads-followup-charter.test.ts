@@ -9,7 +9,7 @@
  * мессенджером. Держится двумя замками: выборка её не берёт (SQL проверен на
  * настоящем PostgreSQL), а цикл пропускает, даже если выборку поправят, —
  * этот второй замок и проверяется здесь: подменённый пул отдаёт заявку на
- * машину, и имя с телефоном не уходят никому.
+ * машину, и ни компании, ни менеджеру по ней не уходит ничего.
  *
  * Адресованную заявку на тур не берёт уже сам отбор (`operator_id IS NULL`,
  * решение владельца 13.10 «да, только без адресата») — его судит
@@ -21,8 +21,12 @@ import { NextRequest } from 'next/server';
 
 const queryMock = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
+/** Менеджеру Ведара — с именем и телефоном. */
 const alertMock = vi.fn();
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => alertMock(...a) }));
+/** Компании — без имени и телефона (11.12). */
+const noticeMock = vi.fn();
+vi.mock('@/lib/partners/notice', () => ({ sendPartnerNotice: (...a: unknown[]) => noticeMock(...a) }));
 vi.mock('@/lib/crm/events', () => ({ recordSourceEventQuietly: vi.fn(), statusChangeTitle: () => 'смена статуса' }));
 vi.mock('@/lib/config', () => ({ getPublicBaseUrl: () => 'https://vedarai.ru' }));
 // Аренда окна и отметка прогона (П1, 11.12) — не предмет этого теста: окно «наше», отметка в никуда.
@@ -60,6 +64,8 @@ const savedSecret = process.env.CRON_SECRET;
 
 beforeEach(() => {
   process.env.CRON_SECRET = 'test-secret';
+  // Полдень по Камчатке: ночью (22:00–08:00) очередь никому не пишет.
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
   leadsParams = undefined;
   cancelledMeanwhile.clear();
   cancelledAtFree.clear();
@@ -69,6 +75,8 @@ beforeEach(() => {
   selected = [CHARTER, CONSENT_ONLY, RENTAL, RENTAL_CONSENT_ONLY, TRIP_PART, PLAIN];
   alertMock.mockReset();
   alertMock.mockResolvedValue({ delivered: true, channel: 'max' });
+  noticeMock.mockReset();
+  noticeMock.mockResolvedValue('max');
   queryMock.mockReset();
   queryMock.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (sql === FOLLOWUP_LEADS_SQL) {
@@ -90,6 +98,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   if (savedSecret === undefined) delete process.env.CRON_SECRET;
   else process.env.CRON_SECRET = savedSecret;
 });
@@ -110,11 +119,14 @@ describe('добивка лидов и заявка на машину', () => {
     // Потолок возраста (14 дней) и статусы без ответа человека (П1, 11.12).
     expect(leadsParams).toEqual([...FOLLOWUP_LEADS_PARAMS]);
 
-    expect(alertMock).toHaveBeenCalledTimes(1);
-    const sent = JSON.stringify(alertMock.mock.calls);
-    expect(sent).toContain('Анна Обычная');
-    expect(sent).not.toMatch(/Иван Машинов|Пётр Согласов|Олег Арендов|Зоя Прокатова|Вера Поездкина|\+7999000000[12456]/);
-    expect(alertMock.mock.calls[0]![0]).toMatchObject({ to: { maxChatId: '555' } });
+    // Компании ушла одна заявка — обычная, и без имени и телефона (11.12).
+    expect(noticeMock).toHaveBeenCalledTimes(1);
+    expect(noticeMock.mock.calls[0]![0]).toMatchObject({ maxChatId: '555' });
+    expect(noticeMock.mock.calls[0]![2]).toMatchObject({ url: 'https://vedarai.ru/hub/operator/leads/l-plain' });
+    // Менеджеру в этом прогоне не ушло ничего.
+    expect(alertMock).not.toHaveBeenCalled();
+    const sent = JSON.stringify(noticeMock.mock.calls);
+    expect(sent).not.toMatch(/Анна Обычная|Иван Машинов|Пётр Согласов|Олег Арендов|Зоя Прокатова|Вера Поездкина|\+7999000000[1-6]/);
 
     // Заявки на машину и на прокат не помечены как добитые и не эскалированы: их ведёт менеджер.
     const updates = queryMock.mock.calls.filter(([sql]) => /UPDATE leads/.test(String(sql)));
@@ -127,10 +139,12 @@ describe('добивка лидов и заявка на машину', () => {
     expect(res.status).toBe(200);
     expect((await res.json() as { processed: number }).processed).toBe(0);
     expect(alertMock).not.toHaveBeenCalled();
+    expect(noticeMock).not.toHaveBeenCalled();
     expect(queryMock.mock.calls.filter(([sql]) => /UPDATE leads/.test(String(sql)))).toHaveLength(0);
-    // Сверка спрашивает именно статус «отменена клиентом».
+    // Сверка спрашивает именно статус «отменена клиентом» — и что заявку без
+    // адресата за время прогона не взяла компания (третий параметр — «адресат был»).
     const probe = queryMock.mock.calls.find(([sql]) => /SELECT TRUE AS ok FROM leads/.test(String(sql)));
-    expect(probe?.[1]).toEqual(['l-plain', 'cancelled']);
+    expect(probe?.[1]).toEqual(['l-plain', 'cancelled', false]);
   });
 
   it('большая группа после отказа адресата: «ничейной» её делает запись с условием на статус; отменил клиент в этот миг — никому не уходит (1427)', async () => {
@@ -141,14 +155,18 @@ describe('добивка лидов и заявка на машину', () => {
     expect(String(free?.[0])).toMatch(/WHERE id = \$1 AND status <> \$4/);
     expect((free?.[1] as unknown[])[0]).toBe('l-group');
     expect((free?.[1] as unknown[])[3]).toBe('cancelled');
-    expect(alertMock).toHaveBeenCalledTimes(1);
+    expect(noticeMock).toHaveBeenCalledTimes(1);
+    // У заявки с адресатом сверка не требует «без адресата»: его снимает запись выше.
+    const probe = queryMock.mock.calls.find(([sql]) => /SELECT TRUE AS ok FROM leads/.test(String(sql)));
+    expect(probe?.[1]).toEqual(['l-group', 'cancelled', true]);
 
     // Клиент отменил между сверкой и записью: строка не обновилась — заявку не передаём.
-    alertMock.mockClear();
+    noticeMock.mockClear();
     queryMock.mockClear();
     cancelledAtFree.add('l-group');
     res = await call();
     expect((await res.json() as { processed: number }).processed).toBe(0);
+    expect(noticeMock).not.toHaveBeenCalled();
     expect(alertMock).not.toHaveBeenCalled();
     expect(queryMock.mock.calls.filter(([sql]) => /UPDATE leads/.test(String(sql)))).toHaveLength(1);
   });
@@ -186,6 +204,7 @@ describe('добивка лидов и заявка на машину', () => {
     expect(res.status).toBe(500);
     expect(String(spy.mock.calls[0]?.[0])).toMatch(/\[leads-followup\].*sqlstate=57P01/);
     expect(alertMock).not.toHaveBeenCalled();
+    expect(noticeMock).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 });
