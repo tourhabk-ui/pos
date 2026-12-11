@@ -66,8 +66,13 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
  * Есть ли в ответе загрузки сама картинка: токен, адрес или хотя бы один размер.
  * Что лежит внутри размера, не проверяется: строгая проверка на чужом формате
  * отсекла бы и настоящие картинки.
+ *
+ * Пустой токен, пустой адрес и ответ не объектом нынешний класс вложения
+ * библиотеки сюда не доносит: он сам подставляет вместо них `{ photos }`.
+ * Проверки на них стоят на случай другой версии библиотеки, поэтому функция
+ * открыта тесту и судится вызовом, а не через отправку поста.
  */
-function carriesPicture(payload: unknown): boolean {
+export function carriesPicture(payload: unknown): boolean {
   if (typeof payload !== 'object' || payload === null) return false;
   const { token, url, photos } = payload as { token?: unknown; url?: unknown; photos?: unknown };
   if (typeof token === 'string' && token !== '') return true;

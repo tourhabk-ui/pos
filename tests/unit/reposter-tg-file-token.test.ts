@@ -21,7 +21,15 @@ const CAPTION = 'Авачинский вулкан с приюта.';
 const AI_LABEL = 'Иллюстрация создана ИИ';
 
 vi.mock('@/lib/database', () => ({ query: async () => ({ rows: [], rowCount: 0 }) }));
-vi.mock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin', role: 'admin' }) }));
+/** Вход администратора подменён. `realAdminGate` включает настоящую проверку: запрос теста идёт без входа. */
+let realAdminGate = false;
+vi.mock('@/lib/auth/middleware', async (orig) => {
+  const real = await orig<typeof import('@/lib/auth/middleware')>();
+  return {
+    ...real,
+    requireAdmin: async (req: NextRequest) => (realAdminGate ? real.requireAdmin(req) : { userId: 'admin', role: 'admin' }),
+  };
+});
 
 /** Что получили функции отправки в MAX: имя и аргументы. */
 const maxCalls: Array<{ fn: string; args: unknown[] }> = [];
@@ -88,6 +96,11 @@ let getFileFor: ((fileId: string) => Record<string, unknown>) | null = null;
 /** Текст сообщения, которое клиент MAX не подтверждает; остальные проходят. */
 let sendThrowsOnText: string | null = null;
 const fetched: string[] = [];
+/** Запросы переноса к Bot API с телом — пересылка и удаление копии: метод и что в нём названо. */
+const tgRequests: Array<{ method: string; body: unknown }> = [];
+/** Номера постов, на пересылке которых рвётся сеть, и рвётся ли она на удалении копии. */
+let forwardThrowsFor: number[] = [];
+let deleteThrows = false;
 
 function installFetch(): void {
   vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: { body?: unknown }) => {
@@ -102,16 +115,20 @@ function installFetch(): void {
     };
     if (u.includes('/file/bot')) {
       if (fileThrows) throw fileThrows;
-      return reply(fileStatus === 200 ? fileBody : '', { status: fileStatus });
+      return reply(fileStatus === 200 ? new Uint8Array(fileBody) : '', { status: fileStatus });
     }
     if (u.endsWith('/forwardMessage')) {
-      if (forwardedFor) {
-        const asked = JSON.parse(String(init?.body)) as { message_id: number };
-        return reply(JSON.stringify(forwardedFor(asked.message_id)));
-      }
+      const asked = JSON.parse(String(init?.body)) as { message_id: number };
+      tgRequests.push({ method: 'forwardMessage', body: asked });
+      if (forwardThrowsFor.includes(asked.message_id)) throw failedFetch('bot<BOT>/forwardMessage');
+      if (forwardedFor) return reply(JSON.stringify(forwardedFor(asked.message_id)));
       return reply(JSON.stringify({ ok: true, result: { message_id: 900, photo: forwardedPhoto, caption: forwardedCaption } }));
     }
-    if (u.endsWith('/deleteMessage')) return reply(JSON.stringify({ ok: true, result: true }));
+    if (u.endsWith('/deleteMessage')) {
+      tgRequests.push({ method: 'deleteMessage', body: JSON.parse(String(init?.body)) as unknown });
+      if (deleteThrows) throw failedFetch('bot<BOT>/deleteMessage');
+      return reply(JSON.stringify({ ok: true, result: true }));
+    }
     if (u.includes('/getFile')) {
       if (getFileThrows) throw getFileThrows;
       if (getFileFor) return reply(JSON.stringify(getFileFor(new URL(u).searchParams.get('file_id') ?? '')));
@@ -137,6 +154,10 @@ beforeEach(() => {
   uploaded.length = 0;
   sentToMax.length = 0;
   fetched.length = 0;
+  tgRequests.length = 0;
+  forwardThrowsFor = [];
+  deleteThrows = false;
+  realAdminGate = false;
   useRealPhoto = false;
   uploadThrows = null;
   uploadAnswer = { token: 'max-upload-token' };
@@ -156,6 +177,7 @@ beforeEach(() => {
   vi.stubEnv('REPOSTER_WEBHOOK_SECRET', 'test-secret');
   vi.stubEnv('MAX_BOT_TOKEN', 'max-test-token');
   vi.stubEnv('MAX_CHANNEL_ID', '-100');
+  vi.stubEnv('REPOSTER_ROUTES', '');
   vi.stubEnv('TELEGRAM_API_BASE', '');
   installFetch();
 });
@@ -184,16 +206,24 @@ function everythingSentToMax(): string {
 }
 
 describe('downloadTelegramFile', () => {
-  it('file_id уходит в getFile кодированным; файл без размера в getFile больше 20 МБ не принимается', async () => {
-    const { downloadTelegramFile, TG_FILE_MAX_BYTES } = await import('@/lib/notifications/tg-file');
+  it('file_id уходит в getFile кодированным; файл на байт больше 20 МБ не принимается — ни по размеру из getFile, ни по скачанному', async () => {
+    const { downloadTelegramFile } = await import('@/lib/notifications/tg-file');
     await downloadTelegramFile(BOT, 'a&b=c');
     expect(fetched[0]).toContain('file_id=a%26b%3Dc');
+    // Предел — числом, а не константой модуля: вместе с константой вырос бы и сам тест.
+    const overLimit = 20 * 1024 * 1024 + 1;
     getFileReply = { ok: true, result: { file_path: 'photos/big.jpg' } };
-    fileBody = Buffer.alloc(TG_FILE_MAX_BYTES + 1);
+    fileBody = Buffer.alloc(overLimit);
     const r = await downloadTelegramFile(BOT, 'p');
     // Сравнивается строка, а не объект: при поломке в ответе был бы буфер в
     // 20 МБ, и его разбор по байтам уронил бы прогон без имени проверки.
     expect(r.ok ? `скачано ${r.bytes.length} байт` : r.reason).toBe('файл больше 20 МБ');
+    // Размер назван в getFile — файл не скачивается вовсе.
+    fetched.length = 0;
+    getFileReply = { ok: true, result: { file_path: 'photos/big.jpg', file_size: overLimit } };
+    const declared = await downloadTelegramFile(BOT, 'p');
+    expect(declared.ok ? `скачано ${declared.bytes.length} байт` : declared.reason).toBe('файл больше 20 МБ');
+    expect(fetched.some((u) => u.includes('/file/bot'))).toBe(false);
   });
 
   it.each([
@@ -278,31 +308,45 @@ describe('downloadTelegramFile', () => {
   });
 });
 
-/** Пост канала с фото — в вебхук; `null` — пост без подписи. */
-async function postPhotoToWebhook(caption: string | null = CAPTION): Promise<Response> {
+/** Пост канала — в вебхук: поля поста поверх служебных полей Telegram. */
+async function postToWebhook(post: Record<string, unknown>): Promise<Response> {
   const { POST } = await import('@/app/api/bots/reposter/webhook/route');
   return POST(new NextRequest('http://localhost/api/bots/reposter/webhook', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'test-secret' },
     body: JSON.stringify({
       update_id: 1,
-      channel_post: {
-        message_id: 5, chat: { id: -1005551230, type: 'channel' }, date: 1,
-        photo: [{ file_id: 'small', width: 1, height: 1 }, { file_id: 'p', width: 10, height: 10 }],
-        caption: caption ?? undefined,
-      },
+      channel_post: { message_id: 5, chat: { id: -1005551230, type: 'channel' }, date: 1, ...post },
     }),
   }));
 }
 
-/** Перенос старых постов: без аргументов — один пост с номером 1. */
-async function postPhotoToBulk(fromId = 1, toId = fromId): Promise<Response> {
+/** Пост канала с фото — в вебхук; `null` — пост без подписи. */
+async function postPhotoToWebhook(caption: string | null = CAPTION): Promise<Response> {
+  return postToWebhook({
+    photo: [{ file_id: 'small', width: 1, height: 1 }, { file_id: 'p', width: 10, height: 10 }],
+    caption: caption ?? undefined,
+  });
+}
+
+/** Запрос переноса старых постов: канал-источник и личка названы, остальное — из `range`. */
+async function postToBulk(range: Record<string, unknown>): Promise<Response> {
   const { POST } = await import('@/app/api/bots/reposter/bulk/route');
   return POST(new NextRequest('http://localhost/api/bots/reposter/bulk', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ source_chat_id: '@kamchatka_real', dump_chat_id: 42, from_id: fromId, to_id: toId }),
+    body: JSON.stringify({ source_chat_id: '@kamchatka_real', dump_chat_id: 42, ...range }),
   }));
+}
+
+/** Перенос старых постов: без аргументов — один пост с номером 1 в общий канал MAX. */
+async function postPhotoToBulk(fromId = 1, toId = fromId, maxChatId?: string | number): Promise<Response> {
+  return postToBulk({ from_id: fromId, to_id: toId, max_chat_id: maxChatId });
+}
+
+/** Что перенос спросил у Bot API запросами с телом: метод и номер сообщения. */
+function askedOfTelegram(): string[] {
+  return tgRequests.map((q) => `${q.method} ${String((q.body as { message_id?: unknown }).message_id)}`);
 }
 
 /**
@@ -411,6 +455,12 @@ describe('репостер', () => {
     expect(fetched).toContain(`https://api.telegram.org/bot${BOT}/getFile?file_id=p`);
     expect(fetched).toContain(`https://api.telegram.org/file/bot${BOT}/photos/file_7.jpg`);
     expect(fetched.filter((u) => u.includes('/getFile'))).toHaveLength(1);
+    // Пост пересылается из канала в названную личку, и из неё убирается
+    // пересланная копия — по номеру копии, а не по номеру поста в канале.
+    expect(tgRequests).toEqual([
+      { method: 'forwardMessage', body: { from_chat_id: '@kamchatka_real', chat_id: 42, message_id: 1 } },
+      { method: 'deleteMessage', body: { chat_id: 42, message_id: 900 } },
+    ]);
   });
 
   it('перенос старых постов: файл не скачался — одна подпись, причина в логе без токена', async () => {
@@ -438,7 +488,7 @@ describe('репостер', () => {
     uploadThrows = new Error('499: Network error');
     const r = await run(() => postPhotoToWebhook(AI_LABEL));
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ ok: false });
+    expect(r.body).toEqual({ ok: false, error: 'картинка не загрузилась в MAX: 499: Network error; подписи нет — в MAX ничего не ушло' });
     expect(maxCalls.map((c) => c.fn)).toEqual(['photo']);
     expect(sentToMax).toEqual([]);
     expect(r.logged).toContain('Подписи нет — в MAX ничего не ушло');
@@ -448,7 +498,10 @@ describe('репостер', () => {
   it('вебхук: файл не скачался, подписи нет — в MAX ничего, лог не говорит про подпись', async () => {
     getFileReply = { ok: false, description: 'Bad Request: invalid file_id' };
     const r = await run(() => postPhotoToWebhook(null));
-    expect(r.body).toMatchObject({ ok: false });
+    expect(r.body).toEqual({
+      ok: false,
+      error: 'фото поста не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id; подписи нет — в MAX ничего не ушло',
+    });
     expect(maxCalls).toEqual([]);
     // Лог называет, почему картинки нет, а не только то, что в MAX ничего не ушло.
     expect(r.logged).toContain(
@@ -537,6 +590,18 @@ describe('репостер', () => {
     expect(b.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 1, errors: 0, photosNotSent: 0 } });
     expect(uploaded).toEqual([]);
     expect(sentToMax).toEqual([]);
+  });
+
+  it('id канала MAX — не число: вебхук отвечает ok: false, перенос считает ошибку, а не перенесённый пост; в MAX ничего не уходит', async () => {
+    useRealPhoto = true;
+    vi.stubEnv('MAX_CHANNEL_ID', 'kamchatka-news');
+    const w = await run(postPhotoToWebhook);
+    expect(w.body).toEqual({ ok: false, error: 'MAX_CHANNEL_ID is not a valid number' });
+    const b = await run(postPhotoToBulk);
+    expect(b.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 0, errors: 1, photosNotSent: 0 } });
+    expect(uploaded).toEqual([]);
+    expect(sentToMax).toEqual([]);
+    expect(w.logged).toContain('MAX_CHANNEL_ID is not a valid number');
   });
 
   it('перенос старых постов: картинка не загрузилась, подпись — одна пометка ИИ: в MAX ничего, лог не говорит про подпись', async () => {
@@ -665,5 +730,215 @@ describe('репостер', () => {
       '[reposter/bulk] пост 5: фото не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. В MAX ушла одна подпись.',
       '[reposter/bulk] пост 7: фото не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. Подписи нет — в MAX ничего не ушло.',
     ]);
+    // Из лички убрана копия каждого пересланного поста; у постов 8 и 9 копии нет.
+    expect(askedOfTelegram().filter((q) => q.startsWith('deleteMessage'))).toEqual([
+      'deleteMessage 905', 'deleteMessage 906', 'deleteMessage 907', 'deleteMessage 910', 'deleteMessage 911', 'deleteMessage 912',
+    ]);
+  });
+
+  // Ветка фото стоит в переносе рядом с тремя другими: текст, видео или
+  // документ с подписью, всё прочее. Правка их не меняла, но исход каждой идёт
+  // в тот же счёт, что исход фото, и до этого случая их не проходил ни один тест.
+  it.each([
+    ['текстовый пост', { text: 'Перевал открыт.' }, { ok: true }, ['Перевал открыт.'], { processed: 1, skipped: 0, errors: 0 }],
+    ['текстовый пост, MAX его не подтвердил', { text: 'Перевал открыт.' }, { ok: false, error: 'MAX API 502' }, ['Перевал открыт.'], { processed: 0, skipped: 0, errors: 1 }],
+    // Пометку ИИ перенос снимает только с подписи фото, которое не дошло. Текст поста он не правит.
+    ['текстовый пост со словами пометки ИИ', { text: `Перевал открыт.\n\n${AI_LABEL}` }, { ok: true }, [`Перевал открыт.\n\n${AI_LABEL}`], { processed: 1, skipped: 0, errors: 0 }],
+    ['видео с подписью', { video: { file_id: 'v1' }, caption: CAPTION }, { ok: true }, [CAPTION], { processed: 1, skipped: 0, errors: 0 }],
+    ['документ с подписью', { document: { file_id: 'd1' }, caption: CAPTION }, { ok: true }, [CAPTION], { processed: 1, skipped: 0, errors: 0 }],
+    ['видео без подписи', { video: { file_id: 'v1' } }, { ok: true }, [], { processed: 0, skipped: 1, errors: 0 }],
+    ['аудио с подписью', { audio: { file_id: 'a1' }, caption: CAPTION }, { ok: true }, [], { processed: 0, skipped: 1, errors: 0 }],
+    // Пустого списка размеров Bot API не шлёт; придёт — это не пост с фото, а не падение на «последнем размере».
+    ['фото с пустым списком размеров', { photo: [], caption: CAPTION }, { ok: true }, [], { processed: 0, skipped: 1, errors: 0 }],
+  ])('перенос старых постов: %s — уходит текстом или считается пропуском, файл у Telegram не запрашивается', async (_name, message, reply, texts, counted) => {
+    forwardedFor = () => ({ ok: true, result: { message_id: 900, ...message } });
+    textReply = reply;
+    const r = await run(postPhotoToBulk);
+    expect(r.body).toEqual({ success: true, stats: { ...counted, photosNotSent: 0, total: 1 } });
+    expect(maxCalls.map((c) => c.fn)).toEqual(texts.map(() => 'text'));
+    expect(textSent()).toEqual(texts);
+    expect(uploaded).toEqual([]);
+    expect(sentToMax).toEqual([]);
+    // Пересланную копию перенос убирает из лички и тогда, когда пост не перенесён.
+    expect(fetched.map((u) => u.slice(u.lastIndexOf('/') + 1))).toEqual(['forwardMessage', 'deleteMessage']);
+    expect(r.logged).toBe('');
+  });
+
+  // Куда уходит пост. У одного канала — MAX_CHANNEL_ID; у нескольких пар «канал
+  // Telegram → канал MAX» вебхук берёт канал из REPOSTER_ROUTES, перенос — из
+  // max_chat_id запроса. Пост с картинкой в чужом канале — вред не меньший, чем
+  // пост без неё, а до этого случая канал не сверялся ни в одном тесте.
+  it('пост с фото уходит в свой канал MAX: общий, из REPOSTER_ROUTES у вебхука, из max_chat_id у переноса — и одна подпись при сбое картинки идёт туда же', async () => {
+    useRealPhoto = true;
+    await run(postPhotoToWebhook);
+    await run(postPhotoToBulk);
+    expect(sentToMax.map((m) => m.chatId)).toEqual([-100, -100]);
+
+    sentToMax.length = 0;
+    vi.stubEnv('REPOSTER_ROUTES', JSON.stringify({ '-1005551230': '-200', '-1007770000': '-900' }));
+    await run(postPhotoToWebhook);
+    await run(() => postPhotoToBulk(1, 1, '-300'));
+    await run(() => postPhotoToBulk(1, 1, -400));
+    // Перенос без названного канала маршруты вебхука не читает — идёт в общий.
+    await run(postPhotoToBulk);
+    expect(sentToMax.map((m) => m.chatId)).toEqual([-200, -300, -400, -100]);
+
+    // Картинка не скачалась — подпись идёт в тот же канал, куда шла бы картинка.
+    getFileReply = { ok: false, description: 'Bad Request: invalid file_id' };
+    maxCalls.length = 0;
+    await run(postPhotoToWebhook);
+    await run(() => postPhotoToBulk(1, 1, '-300'));
+    await run(postPhotoToBulk);
+    expect(maxCalls.map((c) => [c.fn, c.args[0], c.args[1]])).toEqual([
+      ['text', CAPTION, '-200'], ['text', CAPTION, '-300'], ['text', CAPTION, undefined],
+    ]);
+  });
+
+  it('вебхук: фото с пустым списком размеров — пост не переносится, файл у Telegram не запрашивается', async () => {
+    const r = await run(() => postToWebhook({ photo: [], caption: CAPTION }));
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, skipped: true, reason: 'unsupported post type' });
+    expect(maxCalls).toEqual([]);
+    expect(fetched).toEqual([]);
+    expect(r.logged).toBe('');
+  });
+
+  // Маршрут переноса лежит не под /api/admin: проверка входа в самом обработчике —
+  // его единственная защита. Остальные случаи идут с подменённым входом и
+  // снятую проверку не заметили бы.
+  it('перенос старых постов без входа администратора: отказ проверки входа, ни запроса к Telegram, ни отправки в MAX', async () => {
+    realAdminGate = true;
+    const r = await run(postPhotoToBulk);
+    expect(r.status).toBe(401);
+    expect(r.body).toEqual({ success: false, error: 'Требуется аутентификация' });
+    expect(fetched).toEqual([]);
+    expect(maxCalls).toEqual([]);
+    expect(uploaded).toEqual([]);
+    expect(sentToMax).toEqual([]);
+  });
+
+  it('перенос старых постов: сеть оборвалась на пересылке одного поста и на удалении каждой копии — перенос идёт дальше, оборванный пост посчитан пропуском', async () => {
+    forwardedFor = (id) => ({ ok: true, result: { message_id: 900 + id, text: `Пост ${id}.` } });
+    // Текст сетевой ошибки несёт адрес запроса с токеном бота: наружу он не идёт.
+    forwardThrowsFor = [2];
+    deleteThrows = true;
+    const r = await run(() => postPhotoToBulk(1, 3));
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ success: true, stats: { processed: 2, skipped: 1, errors: 0, photosNotSent: 0, total: 3 } });
+    expect(textSent()).toEqual(['Пост 1.', 'Пост 3.']);
+    expect(askedOfTelegram()).toEqual([
+      'forwardMessage 1', 'deleteMessage 901', 'forwardMessage 2', 'forwardMessage 3', 'deleteMessage 903',
+    ]);
+  });
+
+  it('перенос старых постов: начало диапазона не названо — перенос идёт с первого поста', async () => {
+    forwardedFor = (id) => ({ ok: true, result: { message_id: 900 + id, text: `Пост ${id}.` } });
+    const r = await run(() => postToBulk({ to_id: 2 }));
+    expect(r.body).toEqual({ success: true, stats: { processed: 2, skipped: 0, errors: 0, photosNotSent: 0, total: 2 } });
+    expect(textSent()).toEqual(['Пост 1.', 'Пост 2.']);
+  });
+
+  // Пауза между постами держит перенос ниже предела Bot API. Без неё Telegram
+  // отказывает в пересылке, а отказ пересылки перенос считает пропуском и в лог
+  // не пишет: большой перенос молча потерял бы посты.
+  it('перенос старых постов: следующий запрос к Telegram уходит не раньше чем через 100 мс после предыдущего поста — и после перенесённого, и после сообщения, которого нет', async () => {
+    forwardedFor = (id) => (id === 2
+      ? { ok: false, description: 'Bad Request: message to forward not found' }
+      : { ok: true, result: { message_id: 900 + id, text: `Пост ${id}.` } });
+    // Обороты цикла событий — настоящие: подделаны только setTimeout и clearTimeout.
+    const turn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+    const untilPaused = async (): Promise<void> => { for (let i = 0; i < 500 && vi.getTimerCount() === 0; i++) await turn(); };
+    const settle = async (): Promise<void> => { for (let i = 0; i < 50; i++) await turn(); };
+    // Модуль маршрута загружен до подмены таймеров: загрузка от них не зависит.
+    await import('@/app/api/bots/reposter/bulk/route');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = run(() => postPhotoToBulk(1, 3));
+      const pauses = [
+        ['forwardMessage 1', 'deleteMessage 901'],
+        ['forwardMessage 1', 'deleteMessage 901', 'forwardMessage 2'],
+        ['forwardMessage 1', 'deleteMessage 901', 'forwardMessage 2', 'forwardMessage 3', 'deleteMessage 903'],
+      ];
+      for (const askedByNow of pauses) {
+        await untilPaused();
+        expect(askedOfTelegram()).toEqual(askedByNow);
+        // За 99 мс паузы следующего запроса к Telegram ещё нет.
+        await vi.advanceTimersByTimeAsync(99);
+        await settle();
+        expect(askedOfTelegram()).toEqual(askedByNow);
+        await vi.advanceTimersToNextTimerAsync();
+      }
+      const r = await pending;
+      expect(r.body).toEqual({ success: true, stats: { processed: 2, skipped: 1, errors: 0, photosNotSent: 0, total: 3 } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('maxPostPhotoToChannel', () => {
+  // Оба маршрута репостера читают `notUploaded` раньше, чем `ok`. Следующий
+  // вызывающий может прочесть только `ok` — и принял бы пост без картинки за
+  // отправленный. Поэтому исход сверяется целиком, а не по одному полю.
+  it('исход называет случившееся и ничего сверх того: картинка не загрузилась — отказ, а не удача и не пропуск', async () => {
+    useRealPhoto = true;
+    const { maxPostPhotoToChannel } = await import('@/lib/notifications/max-channel');
+    expect(await maxPostPhotoToChannel(PIXEL, CAPTION)).toEqual({ ok: true });
+
+    uploadThrows = new Error('499: Network error');
+    expect(await maxPostPhotoToChannel(PIXEL, CAPTION)).toEqual({
+      ok: false, notUploaded: true, error: 'картинка не загрузилась в MAX: 499: Network error',
+    });
+
+    uploadThrows = null;
+    uploadAnswer = {};
+    expect(await maxPostPhotoToChannel(PIXEL, CAPTION)).toEqual({
+      ok: false, notUploaded: true, error: 'картинка не загрузилась в MAX: сервер загрузки не вернул картинку',
+    });
+
+    uploadAnswer = { token: 'max-upload-token' };
+    sendThrows = new Error('MAX API 502');
+    expect(await maxPostPhotoToChannel(PIXEL, CAPTION)).toEqual({ ok: false, error: 'MAX API 502' });
+    // Картинка загружалась каждый раз; сообщение ушло в двух случаях из четырёх.
+    expect(uploaded).toHaveLength(4);
+    expect(sentToMax).toHaveLength(2);
+  });
+
+  // Размеры строкой сервер загрузки прислать может: класс вложения библиотеки
+  // доносит их как есть. Картинки в таком ответе нет.
+  it('сервер загрузки MAX прислал размеры строкой, а не списком — вложение не шлётся, уходит одна подпись', async () => {
+    useRealPhoto = true;
+    uploadAnswer = { photos: 'abc' };
+    const r = await run(postPhotoToWebhook);
+    expect(r.body).toMatchObject({ ok: true });
+    expect(sentToMax).toEqual([]);
+    expect(textSent()).toEqual([CAPTION]);
+    expect(r.logged).toContain('картинка не загрузилась в MAX: сервер загрузки не вернул картинку. В MAX ушла одна подпись.');
+  });
+
+  it.each([
+    ['пустой токен', { token: '' }],
+    ['пустой адрес', { url: '' }],
+    ['токен не строкой', { token: 7 }],
+    ['адрес не строкой', { url: { href: 'https://i.oneme.ru/i?r=abc' } }],
+    ['размеры строкой', { photos: 'abc' }],
+    ['ответ строкой', 'max-upload-token'],
+    ['ответ числом', 7],
+    ['ответа нет', null],
+    ['ответ не определён', undefined],
+  ])('carriesPicture: картинки в ответе загрузки нет (%s)', async (_name, payload) => {
+    const { carriesPicture } = await import('@/lib/notifications/max-channel');
+    expect(carriesPicture(payload)).toBe(false);
+  });
+
+  it.each([
+    ['токен', { token: 'max-upload-token' }],
+    ['адрес', { url: 'https://i.oneme.ru/i?r=abc' }],
+    ['один размер', { photos: { abc: { token: 'max-photo-token' } } }],
+    ['пустой токен рядом с адресом', { token: '', url: 'https://i.oneme.ru/i?r=abc' }],
+    ['пустой адрес рядом с размерами', { url: '', photos: { abc: 'max-photo-token' } }],
+  ])('carriesPicture: картинка в ответе загрузки есть (%s)', async (_name, payload) => {
+    const { carriesPicture } = await import('@/lib/notifications/max-channel');
+    expect(carriesPicture(payload)).toBe(true);
   });
 });

@@ -16,13 +16,19 @@
  *   from_id         — с какого message_id начать (обычно 1)
  *   to_id           — до какого message_id (последний видимый пост)
  *
- * Ответ: stats — processed (дошло в MAX), skipped (сообщения нет, тип не
- * переносится или MAX не настроен: нет канала или токена — тогда в MAX не
- * уходит ничего), errors (MAX не подтвердил или в MAX ничего не ушло),
+ * Ответ: stats — processed (дошло в MAX), skipped (Telegram сообщение не
+ * переслал, тип не переносится или MAX не настроен: нет канала или токена —
+ * тогда в MAX не уходит ничего), errors (MAX не подтвердил или в MAX ничего не
+ * ушло),
  * photosNotSent — посты с фото, картинка которых не скачалась из Telegram или
  * не загрузилась в MAX. Вместо такого поста уходит одна подпись, если она
  * есть, и пост посчитан по её исходу: processed, errors или, когда MAX не
  * настроен, skipped.
+ *
+ * «Telegram не переслал» — это и сообщение, которого нет (удалено, пропуск в
+ * нумерации), и любой другой отказ пересылки, и сбой сети: перенос их не
+ * различает и в лог не пишет. Счёт skipped поэтому не доказывает, что таких
+ * постов в канале нет.
  *
  * Env: REPOSTER_TG_BOT_TOKEN, MAX_BOT_TOKEN, MAX_CHANNEL_ID
  */
@@ -149,7 +155,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const forwarded = await forwardMessage(source_chat_id, dump_chat_id, msgId);
 
     if (!forwarded) {
-      // Сообщение не найдено (удалено или gap в нумерации) — пропускаем
+      // Telegram не переслал: сообщения нет (удалено или gap в нумерации) либо
+      // пересылка отказала или не дошла — причины здесь не различаются.
       stats.skipped++;
       await sleep(DELAY_MS);
       continue;
