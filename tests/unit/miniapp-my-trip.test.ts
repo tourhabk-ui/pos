@@ -30,7 +30,7 @@ vi.mock('@/lib/trips/situation-store', () => ({
 import { GET as myTrip } from '@/app/api/miniapp/my-trip/route';
 import { POST as voucher } from '@/app/api/miniapp/voucher/route';
 import {
-  MINIAPP_BOOKINGS_SQL, MINIAPP_USER_SQL, MINIAPP_VOUCHER_SQL, cleanPhone, loadMiniappTrip, tripState,
+  MINIAPP_BOOKINGS_SQL, MINIAPP_USER_SQL, MINIAPP_VOUCHER_SQL, cleanPhone, loadMiniappTrip, tripState, voucherAllowed,
 } from '@/lib/miniapp/my-trip';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 
@@ -176,6 +176,27 @@ describe('только свои брони, без числа участнико
     expect(MINIAPP_BOOKINGS_SQL).toMatch(/CASE WHEN b\.booking_status = 'confirmed'\s+THEN/);
   });
 
+  it('прошедшая бронь: ваучера нет (confirmed и completed), у сегодняшней и будущей — есть', async () => {
+    expect(voucherAllowed('confirmed', plus(-1), TODAY)).toBe(false);
+    expect(voucherAllowed('completed', plus(-30), TODAY)).toBe(false);
+    expect(voucherAllowed('confirmed', TODAY, TODAY)).toBe(true);
+    expect(voucherAllowed('completed', TODAY, TODAY)).toBe(true);
+    expect(voucherAllowed('confirmed', plus(5), TODAY)).toBe(true);
+    expect(voucherAllowed('confirmed', null, TODAY)).toBe(true);
+    for (const st of ['new', 'pending', 'pending_payment', 'cancelled', 'no_show', null]) expect(voucherAllowed(st, plus(5), TODAY)).toBe(false);
+
+    const rows = [
+      { id: '1', date: plus(-1), status: 'confirmed', tour_id: 1, tour: 'Прошлый', operator_phone: null },
+      { id: '2', date: plus(-9), status: 'completed', tour_id: 2, tour: 'Давний', operator_phone: null },
+      { id: '3', date: TODAY, status: 'confirmed', tour_id: 3, tour: 'Сегодня', operator_phone: null },
+    ];
+    const query = vi.fn(async () => ({ rows }));
+    const trip = await loadMiniappTrip(USER_ID, { query: query as never, judge: null });
+    expect(trip.outcome).toBe('ok');
+    const byRef = Object.fromEntries((trip as { items: Array<{ ref: string; voucher: boolean }> }).items.map((i) => [i.ref, i.voucher]));
+    expect(byRef).toEqual({ '1': false, '2': false, '3': true });
+  });
+
   it('номер, который не похож на телефон, не отдаётся', async () => {
     expect(cleanPhone('звоните в офис')).toBeNull();
     expect(cleanPhone('+7 415 200-00-01')).toBe('+7 415 200-00-01');
@@ -275,7 +296,7 @@ describe('ваучер: полный PDF только владельцу', () =>
     expect(MINIAPP_VOUCHER_SQL).toMatch(/b\.user_id = \$2::uuid/);
     expect(MINIAPP_VOUCHER_SQL).toMatch(/booking_status IN \('confirmed', 'completed'\)/);
     const call = db.query.mock.calls.find((c) => c[0] === MINIAPP_VOUCHER_SQL)!;
-    expect(call[1]).toEqual(['101', USER_ID]);
+    expect(call[1]).toEqual(['101', USER_ID, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)]);
   });
 
   it('своя подтверждённая — PDF без кэша; число участников уходит только в PDF', async () => {
@@ -288,6 +309,28 @@ describe('ваучер: полный PDF только владельцу', () =>
     expect(res.headers.get('content-type')).toBe('application/pdf');
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(pdf.gen).toHaveBeenCalledWith(expect.objectContaining({ id: '101', participants: 3, totalPrice: 45000 }));
+  });
+
+  it('прошлая поездка: сервер не отдаёт ваучер — запрос несёт сегодняшний день Камчатки, SQL отсекает прошлые даты', async () => {
+    // Правило живёт в SQL (`booking_date >= $3`), а не только в скрытой кнопке.
+    expect(MINIAPP_VOUCHER_SQL).toMatch(/\(b\.booking_date IS NULL OR b\.booking_date >= \$3::date\)/);
+    // Та же «база», что у настоящего SQL: бронь с датой раньше $3 не возвращается.
+    const rows = [
+      { id: '101', date: plus(-1), participants: 2, total_price: '1', status: 'confirmed', payment_status: null, tour_name: 'Прошлый', operator_name: null },
+      { id: '102', date: TODAY, participants: 2, total_price: '1', status: 'confirmed', payment_status: null, tour_name: 'Сегодня', operator_name: null },
+    ];
+    db.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql === MINIAPP_USER_SQL.telegram) return { rows: [{ id: USER_ID }] };
+      if (sql === MINIAPP_VOUCHER_SQL) {
+        return { rows: rows.filter((r) => r.id === params![0] && (r.date === null || r.date >= String(params![2]))) };
+      }
+      return { rows: [] };
+    });
+    const past = await post(tg(), { ref: '101' });
+    expect(past.status).toBe(404);
+    expect(pdf.gen).not.toHaveBeenCalled();
+    const today = await post(tg(), { ref: '102' });
+    expect(today.status).toBe(200);
   });
 
   it('номер брони — в теле, не в адресе: роут не читает query-параметры', () => {

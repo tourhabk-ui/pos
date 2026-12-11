@@ -89,3 +89,8 @@
 .vm details summary { display: flex; align-items: center; min-height: 56px; font-size: 17px; font-weight: 600; cursor: pointer; }
 .vm details .rl { min-height: 48px; }
 .vm .sk { color: var(--vm-ts); font-size: 15px; padding: 12px 0; }
+/* Заглушка загрузки: высота задаётся в разметке (minHeight), полосы — без анимации, блюра и красного. */
+.vm .skl { background: var(--vm-card); border: 1px solid var(--vm-bd); border-radius: 8px; padding: 6px 16px 14px; margin: 0 0 12px; }
+.vm .skl .sk { padding: 6px 0 10px; }
+.vm .skb { display: block; height: 12px; margin: 0 0 10px; border-radius: 6px; background: var(--vm-bd); }
+.vm .skb.s { width: 62%; }

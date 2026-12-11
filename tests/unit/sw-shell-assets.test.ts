@@ -49,6 +49,10 @@ interface World {
   slowMs?: number;
   active?: number;
   maxActive?: number;
+  /** Адреса открытых вкладок на момент установки (clients.matchAll); без поля — вкладок нет. */
+  windows?: string[];
+  /** Таймеры воркера не срабатывают: сеть «не висит», решает только ответ или обрыв. */
+  noTimers?: boolean;
 }
 
 function net(world: World) {
@@ -121,7 +125,7 @@ function loadWorker(world: World) {
       },
       location: { origin: ORIGIN },
       registration: { showNotification: async () => undefined },
-      clients: { claim: async () => undefined, matchAll: async () => [], openWindow: async () => undefined },
+      clients: { claim: async () => undefined, matchAll: async () => (world.windows ?? []).map((url) => ({ url })), openWindow: async () => undefined },
       skipWaiting: async () => undefined,
     },
     caches: {
@@ -132,7 +136,7 @@ function loadWorker(world: World) {
     },
     fetch: (k: Key) => net(world)(k),
     // Повторы ждут 400–800 мс — в тесте ждать незачем.
-    setTimeout: (fn: () => void) => { queueMicrotask(fn); return 0; },
+    setTimeout: (fn: () => void) => { if (!world.noTimers) queueMicrotask(fn); return 0; },
     clearTimeout: () => undefined,
     Response, Headers, URL, atob, Uint8Array, Promise, console, Set, Map,
     Date: { now: () => world.now ?? Date.now() },
@@ -153,6 +157,11 @@ function loadWorker(world: World) {
     has: (name: string, path: string) => Boolean(stores.get(name)?.has(abs(path))),
     install: () => fire('install', {}),
     activate: () => fire('activate', {}),
+    warmMini: (path: unknown, origin: string = ORIGIN) => fire('message', {
+      data: { type: 'WARM_MINI_SHELL', path },
+      origin,
+      source: { postMessage: (m: unknown) => posted.push(m) },
+    }),
     refresh: (build: string) => fire('message', {
       data: { type: 'REFRESH_SHELL', build },
       origin: ORIGIN,
@@ -461,5 +470,184 @@ describe('снимки открытых карточек лежат офлайн
     await sw.request(photo(8), img);
     await sw.activate();
     expect(sw.stores.get('kh-photos-v1')?.has(abs(photo(8)))).toBe(true);
+  });
+});
+
+
+describe('мини-приложение /m: вариант «б» — без прекэша, /m в кэше на ходу', () => {
+  const nav = { mode: 'navigate', destination: 'document' };
+  const MINI = `${ORIGIN}/m`;
+
+  it('первый заход на /m: прекэш сайта не качается (ни страниц, ни статики), SOS сайта не трогается', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [`${MINI}`], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    await sw.activate();
+    expect(world.fetched, 'установка на /m не делает ни одного запроса').toEqual([]);
+    expect(sw.stores.has('kh-shell-v1')).toBe(false);
+    for (const path of ['/sos', '/emergency', '/offline', '/']) expect(sw.has('kamchatour-v33', path), path).toBe(false);
+  });
+
+  it('вкладки на /m/…: тоже без прекэша; хоть одна вкладка вне /m — прекэш как раньше', async () => {
+    const onlyMini: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [`${MINI}/trip`, `${MINI}/sos`] };
+    await loadWorker(onlyMini).install();
+    expect(onlyMini.fetched).toEqual([]);
+
+    const mixed: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [`${MINI}`, `${ORIGIN}/catalog`] };
+    const sw = loadWorker(mixed);
+    await sw.install();
+    expect(sw.has('kamchatour-v33', '/sos')).toBe(true);
+    expect(sw.has('kamchatour-v33', '/offline')).toBe(true);
+  });
+
+  it('вкладок нет (как у обычной установки сайта) — прекэш прежний', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [] };
+    const sw = loadWorker(world);
+    await sw.install();
+    expect(sw.has('kamchatour-v33', '/sos')).toBe(true);
+    expect(sw.has('kamchatour-v33', '/emergency')).toBe(true);
+    expect(sw.has('kh-shell-v1', '/_next/static/chunks/app/sos/page-b1.js')).toBe(true);
+  });
+
+  it('после /m-установки заход на страницу сайта догоняет прекэш (метки сборки ещё нет)', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI] };
+    const sw = loadWorker(world);
+    await sw.install();
+    expect(sw.has('kamchatour-v33', '/sos')).toBe(false);
+    await sw.refresh('/_next/static/chunks/webpack-b1.js');
+    expect(sw.posted).toContainEqual({ type: 'SHELL_REFRESHED', status: 'refreshed' });
+    expect(sw.has('kamchatour-v33', '/sos')).toBe(true);
+    expect(sw.has('kamchatour-v33', '/offline')).toBe(true);
+  });
+
+  it('/m онлайн — сеть первой, свежая страница ложится в кэш, туда же экран «Нет связи» и SOS /m', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    const res = await sw.request('/m', nav);
+    expect(res?.status).toBe(200);
+    expect(await res!.text()).toContain('<main>m</main>');
+    await settle();
+    expect(sw.has('kamchatour-v33', '/m')).toBe(true);
+    expect(sw.has('kamchatour-v33', '/m/offline')).toBe(true);
+    expect(sw.has('kamchatour-v33', '/m/sos')).toBe(true);
+    // Из сайта докладывается только простой экран SOS /emergency (разбор Эскиза 11.12).
+    expect(sw.has('kamchatour-v33', '/emergency')).toBe(true);
+    const siteFetched = world.fetched.filter((u) => !new URL(u).pathname.startsWith('/m') && !new URL(u).pathname.startsWith('/_next/static/'));
+    expect([...new Set(siteFetched.map((u) => new URL(u).pathname))]).toEqual(['/emergency']);
+  });
+
+  it('сеть первой: свежий /m побеждает копию прошлой сборки', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    await sw.request('/m', nav);
+    await settle();
+    world.build = 'b2';
+    const fresh = await sw.request('/m', nav);
+    expect(await fresh!.text()).toContain('page-b2.js');
+    await settle();
+    // и в кэше теперь свежая
+    world.online = false;
+    const offline = await sw.request('/m', nav);
+    expect(await offline!.text()).toContain('page-b2.js');
+  });
+
+  it('/m без сети: копия страницы; страницы без копии — экран «Нет связи» /m, а не пустота', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    await sw.request('/m', nav);
+    await settle();
+    world.online = false;
+    const own = await sw.request('/m', nav);
+    expect(own?.status).toBe(200);
+    expect(await own!.text()).toContain('<main>m</main>');
+    const noCopy = await sw.request('/m/solo', nav);
+    expect(noCopy?.status).toBe(200);
+    expect(await noCopy!.text()).toContain('<main>m-offline</main>');
+  });
+
+  it('/m без сети и без единой копии — запасной «Связи нет» сайта или честный 503, не ошибка воркера', async () => {
+    const world: World = { online: false, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    const res = await sw.request('/m', nav);
+    expect(res).toBeDefined();
+    expect(res!.status).toBe(503);
+  });
+
+  it('ваучер и кабинеты не кладутся в кэш; ошибка сервера и редирект тоже', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(['/m/solo']), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/m/solo']) {
+      await sw.request(path, nav);
+    }
+    await settle();
+    for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/m/solo']) {
+      expect(sw.has('kamchatour-v33', path), path).toBe(false);
+    }
+  });
+
+  it('остальной сайт этой веткой не обслуживается: /mapx и /sos идут прежним путём', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    world.online = false;
+    const sos = await sw.request('/sos', nav);
+    expect(await sos!.text()).toContain('<main>sos</main>');
+    const other = await sw.request('/mapx', nav);
+    // без копии — запасной экран сайта, а не /m/offline
+    expect(await other!.text()).toContain('<main>offline</main>');
+  });
+
+  it('список прогрева /m: «Нет связи», SOS /m и /emergency — без ваучера, кабинетов и /m/route', () => {
+    const list = SW.match(/const MINI_WARM_PAGES = \[([^\]]*)\]/);
+    expect(list).not.toBeNull();
+    const pages = [...list![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(pages).toEqual(['/m/offline', '/m/sos', '/emergency']);
+  });
+
+  it('первая сессия: WARM_MINI_SHELL после register кладёт текущий экран, /m/offline, /m/sos и /emergency — без сети они открываются', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    await sw.warmMini('/m/trip');
+    await settle();
+    for (const path of ['/m/trip', '/m/offline', '/m/sos', '/emergency']) {
+      expect(sw.has('kamchatour-v33', path), path).toBe(true);
+    }
+    // файлы страницы тоже легли
+    expect(sw.has('kamchatour-v33', '/_next/static/css/app-b1.css')).toBe(true);
+    world.online = false;
+    expect(await (await sw.request('/m/trip', nav))!.text()).toContain('<main>m-trip</main>');
+    expect(await (await sw.request('/m/sos', nav))!.text()).toContain('<main>m-sos</main>');
+    const em = await sw.request('/emergency', nav);
+    expect(em!.status).toBe(200);
+    expect(await em!.text()).toContain('<main>emergency</main>');
+  });
+
+  it('WARM_MINI_SHELL не кладёт ваучер, кабинеты, /m/route и чужие пути — только экраны-оболочки и список прогрева', async () => {
+    const world: World = { online: true, build: 'b1', broken: new Set(), fetched: [], windows: [MINI], noTimers: true };
+    const sw = loadWorker(world);
+    await sw.install();
+    for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/hub/operator', '/api/miniapp/my-trip', 42, null]) {
+      await sw.warmMini(path);
+    }
+    await sw.warmMini('/m', 'https://evil.example');
+    await settle();
+    const cached = [...(sw.stores.get('kamchatour-v33')?.keys() ?? [])].map((u) => new URL(u).pathname);
+    for (const path of ['/m/voucher', '/m/cabinet', '/m/route/55cb0779-4e54-4a2b-9f8d-d84828274a0f', '/hub/operator', '/api/miniapp/my-trip', '/m']) {
+      expect(cached, path).not.toContain(path);
+    }
+    expect(cached.filter((p) => !p.startsWith('/_next/static/')).sort()).toEqual(['/emergency', '/m/offline', '/m/sos']);
+  });
+
+  it('в install прекэш пропускается только по вкладкам /m — другого условия нет', () => {
+    const install = SW.slice(SW.indexOf("addEventListener('install'"), SW.indexOf('function isMiniappPath'));
+    expect(install).toMatch(/openedOnlyInMiniapp\(\)/);
+    expect(install).toMatch(/if \(!\(await openedOnlyInMiniapp\(\)\)\) await precacheShell\(\);/);
+    // SOS-прекэш сайта по-прежнему в списках CRITICAL_URLS
+    expect(SW).toMatch(/CRITICAL_URLS = \[\s*'\/emergency'/);
   });
 });

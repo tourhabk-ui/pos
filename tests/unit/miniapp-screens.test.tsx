@@ -13,6 +13,8 @@
  *  - ваучер — POST с номером брони в теле, не в адресе.
  */
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -21,7 +23,7 @@ vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));
 
-import { StartScreen, PlacesScreen, RouteScreen, SosScreen, verdictAlert, verdictText } from '@/components/miniapp/app/tourist';
+import { StartScreen, PlacesScreen, RouteScreen, SosScreen, serverCheckedAt, verdictAlert, verdictText } from '@/components/miniapp/app/tourist';
 import { NoTripScreen, TripPage, TripScreen, VoucherScreen } from '@/components/miniapp/app/trip';
 import { OfflineScreen } from '@/components/miniapp/app/offline';
 import { CabinetScreen, GuideScreen, OperatorScreen, PartnerScreen } from '@/components/miniapp/app/roles';
@@ -160,7 +162,7 @@ describe('Моя поездка', () => {
 describe('загрузка «Моей поездки»', () => {
   const tgLaunch = () => { (window as { Telegram?: unknown }).Telegram = { WebApp: { initData: 'auth_date=1&hash=x', openLink: vi.fn(), openTelegramLink: vi.fn() } }; };
 
-  it('Edge ещё не пускает роут (401 без outcome) — «брони в кабинете на сайте» и вход, не «подпись устарела»', async () => {
+  it('Edge ответил 401 без outcome — «брони в кабинете на сайте» и вход, не «подпись устарела»', async () => {
     tgLaunch();
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: false, error: 'Не авторизован' }), { status: 401 })));
     render(<MiniAppProvider><TripPage /></MiniAppProvider>);
@@ -317,5 +319,103 @@ describe('исправления по замечаниям Эскиза к #4232
     const ol = container.querySelector('ol.ol');
     expect(ol).not.toBeNull();
     expect(ol!.querySelectorAll('li').length).toBe(3);
+  });
+});
+
+describe('11.12: заглушки, повтор, время сервера', () => {
+  const tgLaunch = () => { (window as { Telegram?: unknown }).Telegram = { WebApp: { initData: 'auth_date=1&hash=x', openLink: vi.fn(), openTelegramLink: vi.fn() } }; };
+  const ID = '55cb0779-4e54-4a2b-9f8d-d84828274a0f';
+
+  it('загрузка — заглушка с зарезервированной высотой, а не одна строка: обстановка, маршруты, вердикт, поездка', async () => {
+    const never = new Promise<Response>(() => undefined);
+    vi.stubGlobal('fetch', vi.fn(() => never));
+    const heights: Record<string, number> = {};
+    for (const [name, el] of [
+      ['places', <PlacesScreen key="p" />],
+      ['route', <RouteScreen key="r" id={ID} />],
+    ] as const) {
+      const { container, unmount } = render(el);
+      const sk = Array.from(container.querySelectorAll<HTMLElement>('[data-skeleton]'));
+      expect(sk.length, name).toBeGreaterThan(0);
+      for (const b of sk) {
+        expect(b.getAttribute('role')).toBe('status');
+        expect(Number.parseInt(b.style.minHeight, 10)).toBeGreaterThanOrEqual(90);
+        expect(b.querySelector('.sk')?.textContent).toMatch(/Загружаю|Проверяю/);
+      }
+      heights[name] = sk.length;
+      unmount();
+    }
+    tgLaunch();
+    render(<MiniAppProvider><TripPage /></MiniAppProvider>);
+    const trip = document.querySelector<HTMLElement>('[data-skeleton]');
+    expect(Number.parseInt(trip!.style.minHeight, 10)).toBeGreaterThanOrEqual(280);
+  });
+
+  it('заглушки без красного, стекла и блюра (CSS)', () => {
+    const css = readFileSync(join(process.cwd(), 'app/m/miniapp.css'), 'utf-8');
+    const block = css.slice(css.indexOf('.vm .skl'), css.indexOf('.vm .skb.s') + 60);
+    expect(block).not.toMatch(/blur|backdrop|filter|--vm-dg|--vm-sos|#B91C1C|red|animation/i);
+  });
+
+  it('сбой: «Повторить» заново спрашивает сервер и показывает брони', async () => {
+    tgLaunch();
+    const f = vi.fn()
+      .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ outcome: 'none' }), { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    render(<MiniAppProvider><TripPage /></MiniAppProvider>);
+    await screen.findByText('Список броней не загрузился');
+    expect(screen.queryByRole('button', { name: /Обновить/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Повторить/ }));
+    await screen.findByText('Заявок пока нет');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('подпись устарела: «Обновить» повторяет запрос, «Повторить» тут нет', async () => {
+    tgLaunch();
+    const f = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ outcome: 'forbidden', reason: 'expired' }), { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ outcome: 'unlinked' }), { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    render(<MiniAppProvider><TripPage /></MiniAppProvider>);
+    await screen.findByText('Откройте приложение заново');
+    expect(screen.queryByRole('button', { name: /Повторить/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Обновить/ }));
+    await screen.findByText('Не знаю, чьи это брони');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('кнопки повтора нет на «Заявок нет» и «Не связан»', () => {
+    for (const reason of ['none', 'unlinked', 'closed', 'outside'] as const) {
+      const { container, unmount } = render(<NoTripScreen reason={reason} onRetry={() => undefined} />);
+      expect(container.querySelector('[data-retry]'), reason).toBeNull();
+      unmount();
+    }
+  });
+
+  it('текст «брони не открыты» больше не говорит «пока не открыт»', () => {
+    const { container } = render(<NoTripScreen reason="closed" />);
+    expect(container.textContent).not.toMatch(/пока не открыт/);
+    expect(container.textContent).toMatch(/кабинете на сайте/);
+  });
+
+  it('«данные на …» — время из ответа сервера, а не часы телефона', async () => {
+    verdict = { ...verdictOf('caution', 'alert_warning'), checked_at: '2026-12-07T05:21:25.941Z' };
+    // Часы телефона уведены на год вперёд: если бы время брали с них, подпись была бы 2027.
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2027-12-07T00:00:00Z') });
+    const { container } = render(<RouteScreen id={ID} />);
+    await screen.findByText('Осторожно');
+    // 05:21 UTC = 17:21 по Камчатке
+    expect(container.querySelector('.sub')?.textContent).toMatch(/данные на 7 дек\.?,? 17:21 по Камчатке/);
+    expect(container.textContent).not.toMatch(/2027/);
+  });
+
+  it('сервер времени не дал — подписи «данные на» нет вовсе, а не «сейчас» с часов телефона', async () => {
+    const { container } = render(<RouteScreen id={ID} />);
+    await screen.findByText('Осторожно');
+    expect(container.querySelector('.sub')?.textContent).not.toMatch(/данные на/);
+    expect(serverCheckedAt(null)).toBeNull();
+    expect(serverCheckedAt({ checked_at: 'не время' } as never)).toBeNull();
+    expect(serverCheckedAt({ checked_at: '2026-12-07T05:21:25.941Z' } as never)).toBe(Date.parse('2026-12-07T05:21:25.941Z'));
   });
 });

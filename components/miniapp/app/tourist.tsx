@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Footprints, Users, Mountain, Search, FileText, Ban } from 'lucide-react';
 import { MiniAppCall112 } from '@/components/shared/EmergencyAction';
-import { Alert, Btn, ExtBtn, Rows, Screen, kamchatkaTime } from './ui';
+import { Alert, Btn, ExtBtn, Rows, Screen, Skeleton, kamchatkaTime } from './ui';
 import { ExtLink } from './links';
 
 export const MCHS_FORM = 'https://forms.mchs.gov.ru/registration_tourist_groups/form';
@@ -69,7 +69,7 @@ const pickSafety = (b: unknown): SafetyStatus | null => {
  */
 export function RegionLine() {
   const s = useJson('/api/public/safety-status', pickSafety);
-  if (s.kind === 'loading') return <p className="sk">Загружаю обстановку…</p>;
+  if (s.kind === 'loading') return <Skeleton label="Загружаю обстановку…" height={92} bars={1} />;
   if (s.kind === 'failed') {
     return <Alert kind="am" title="Обстановку в крае сейчас не загрузил" text="Это не значит, что спокойно. Сводка — на сайте." source={<ExtLink className="lk" href="/safety">Сводка безопасности ↗</ExtLink>} />;
   }
@@ -105,7 +105,7 @@ export function PlacesScreen() {
     <Screen title="Еду сам" back="/m">
       <h1 className="t">Куда идёте?</h1>
       <RegionLine />
-      {routes.kind === 'loading' && <p className="sk">Загружаю маршруты…</p>}
+      {routes.kind === 'loading' && <Skeleton label="Загружаю маршруты…" height={252} bars={4} />}
       {routes.kind === 'failed' && <Alert kind="am" title="Маршруты сейчас не загрузились" text="Повторите через минуту или откройте каталог на сайте." source={<ExtLink className="lk" href="/routes">Маршруты на сайте ↗</ExtLink>} />}
       {routes.kind === 'ok' && routes.data.length > 0 && (
         <Rows items={routes.data.map((r) => ({ icon: Mountain, title: r.title, sub: km(r.distanceKm), href: `/m/route/${r.id}` }))} />
@@ -119,11 +119,19 @@ export function PlacesScreen() {
 interface Verdict {
   verdict: { status: 'go' | 'caution' | 'no'; code: string; reason: string; unknown: string[]; label: string };
   signals: { closures: Array<{ place: string; reason: string | null }> | null };
+  /** Когда сервер собрал вердикт (ISO). Время «данные на …» берётся отсюда, а не с часов телефона. */
+  checked_at?: string;
 }
 const pickVerdict = (b: unknown): Verdict | null => {
   const v = b as Verdict | null;
   return v && v.verdict && typeof v.verdict.status === 'string' ? v : null;
 };
+
+/** Время сервера из ответа вердикта; нет или не время — null (тогда подписи нет, а не «сейчас» с часов телефона). */
+export function serverCheckedAt(v: Verdict | null): number | null {
+  const t = typeof v?.checked_at === 'string' ? Date.parse(v.checked_at) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
 const pickRoute = (b: unknown): RouteBrief | null => {
   const d = (b as { data?: RouteBrief } | null)?.data;
   return d && typeof d.title === 'string' ? { id: d.id, title: d.title, distanceKm: typeof d.distanceKm === 'number' ? d.distanceKm : null } : null;
@@ -154,14 +162,17 @@ export function RouteScreen({ id }: { id: string }) {
   const valid = /^[0-9a-f-]{36}$/i.test(id);
   const route = useJson(valid ? `/api/routes/${id}` : null, pickRoute);
   const verdict = useJson(valid ? `/api/routes/${id}/verdict` : null, pickVerdict);
-  const [at] = useState(() => Date.now());
   const title = route.kind === 'ok' ? route.data.title : 'Маршрут';
   const closed = verdict.kind === 'ok' && verdict.data.verdict.status === 'no';
+  const checkedAt = verdict.kind === 'ok' ? serverCheckedAt(verdict.data) : null;
   return (
     <Screen title={title} back="/m/solo">
-      {route.kind === 'ok' && <p className="sub">{km(route.data.distanceKm)} · данные на {kamchatkaTime(at)} по Камчатке</p>}
+      {valid && <p className="sub" style={{ minHeight: 20 }}>{[
+        route.kind === 'ok' ? km(route.data.distanceKm) : null,
+        checkedAt !== null ? `данные на ${kamchatkaTime(checkedAt)} по Камчатке` : null,
+      ].filter(Boolean).join(' · ') || '\u00a0'}</p>}
       {!valid && <Alert kind="am" title="Такого маршрута нет" />}
-      {valid && verdict.kind === 'loading' && <p className="sk">Проверяю закрытия и запреты…</p>}
+      {valid && verdict.kind === 'loading' && <Skeleton label="Проверяю закрытия и запреты…" height={132} />}
       {valid && verdict.kind === 'failed' && <Alert kind="am" title="Обстановку по маршруту не проверил" text="Это не значит, что спокойно. Перед выходом посмотрите сводку на сайте." source={<ExtLink className="lk" href="/safety">Сводка безопасности ↗</ExtLink>} />}
       {verdict.kind === 'ok' && (() => {
         const v = verdict.data.verdict;

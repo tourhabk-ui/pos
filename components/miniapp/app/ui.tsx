@@ -34,6 +34,21 @@ export function Screen({ title, back, sosScreen = false, children }: {
   );
 }
 
+/**
+ * Заглушка на время загрузки: карточка с зарезервированной высотой
+ * (`minHeight`), чтобы экран не прыгал, когда придут данные (CLS). Серые
+ * полосы без анимации: ни блюра, ни стекла, ни красного. Подпись остаётся
+ * словами (`.sk`) — для экранных дикторов и для тех, у кого полосы не видны.
+ */
+export function Skeleton({ label, height, bars = 2 }: { label: string; height: number; bars?: number }) {
+  return (
+    <div className="skl" role="status" aria-live="polite" data-skeleton style={{ minHeight: height }}>
+      <p className="sk">{label}</p>
+      {Array.from({ length: bars }, (_, i) => <span key={i} className={i % 2 ? 'skb s' : 'skb'} aria-hidden="true" />)}
+    </div>
+  );
+}
+
 export function Alert({ kind, title, text, source, icon: I }: {
   kind: 'am' | 'in' | 'rd'; title: string; text?: React.ReactNode; source?: React.ReactNode; icon?: Icon;
 }) {
