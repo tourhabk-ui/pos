@@ -36,7 +36,6 @@ const WRITERS: Record<string, string> = {
   'app/api/cron/sql-shape-check/route.ts': 'реестр форм SQL: копия запроса для PREPARE, не исполнение записи',
   'lib/services/ingest/visitkamchatka-guides.ts': 'импорт открытого реестра гидов, запускает администратор',
   'lib/services/ingest/visitkamchatka-operators.ts': 'импорт открытого реестра операторов, запускает администратор',
-  'lib/services/tours/tours-visitkamchatka.ts': 'импорт туров открытого реестра с карточкой их оператора, запускает администратор',
   'lib/services/operators/partner.service.ts': 'метод create сервиса — вызовов из app нет; остаток, удаляется отдельно',
   // Ручные скрипты: их не зовёт ни workflow, ни start.js, ни package.json,
   // ни Dockerfile — последний тест ниже это держит.

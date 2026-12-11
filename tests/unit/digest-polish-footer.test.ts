@@ -148,7 +148,8 @@ describe('подключено в обе публикации AI-канала, �
     const src = read('lib/notifications/telegram-channel.ts');
     const gate = src.indexOf('validateTextPost(postText)');
     const footer = src.indexOf('withAiChannelFooter(ruThousands(postText), TELEGRAM_CAPTION_LIMIT');
-    const send = src.indexOf('tgPostPhoto(channelId, cover.url, postText)');
+    // Вызов несёт и подпись с пометкой «Иллюстрация создана ИИ» — судим начало.
+    const send = src.indexOf('tgPostPhoto(channelId, cover.url, postText,');
     expect(gate).toBeGreaterThan(0);
     expect(footer).toBeGreaterThan(gate);
     expect(send).toBeGreaterThan(footer);

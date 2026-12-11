@@ -64,8 +64,39 @@
  * `VEDAR_SEATS_OPERATOR_CHAT_NOTE`, на сайте — `VEDAR_SEATS_OPERATOR_NOTE`,
  * администратору — `VEDAR_SEATS_ADMIN_CHAT_NOTE`. Тот же признак и слова
  * администратору — в списке «даты» (`readOpenDates`, lib/max/admin-read).
- * Суммы мест по туру у помощника кабинета и блок Кузьмича о расписании
- * (зона) этой частью не менялись.
+ *
+ * Места по турам помощнику кабинета (пункт 0.8, сторона оператора): сводка
+ * туров (`getToursSummary`, lib/agents/agencies/operator-agency) и инструмент
+ * `my_tours` (lib/agents/sdk/operator-tools) читают одним читателем
+ * (lib/operators/tour-seats-summary). Свободные места ближайшей открытой
+ * даты, рядом — общее число с `vedarSeatsChatTag`, объяснение —
+ * `VEDAR_SEATS_OPERATOR_CHAT_NOTE`: рядом стоит число свободных. Сумм мест по
+ * датам больше нет. Блок Кузьмича о расписании (зона) этой частью не менялся.
+ *
+ * Другие компании после отказа (пункт 0.8, часть «после отказа»): строка
+ * компании, у которой тур к тому же месту по календарю может принять на дату,
+ * а число мест на этой дате назвал Ведар, говорит `seats: 'vedar'` — слова
+ * `OTHER_OFFER_VEDAR_SEATS_RU` (lib/requests/other-offers-words) вместо «в
+ * календаре места есть». Одни слова на сообщение человеку после отказа, страницу
+ * заявки, письмо менеджеру, `other_offers` в `get_request_status` (агенту — и
+ * в `how`) и список компаний в ответе `create_booking_request` на «нет мест»
+ * (там же одно `VEDAR_SEATS_AGENT_NOTE`). Отбор и порядок списка метку не читают.
+ * Сторожа: tests/unit/other-offers.test.ts, tests/unit/answer-notice.test.ts,
+ * tests/unit/request-other-offers.test.tsx, tests/unit/other-offers-status.test.ts,
+ * tests/unit/mcp-closed-date.test.ts и сцена «другие компании на дату» в
+ * tests/integration/request-chat.pg.test.ts.
+ *
+ * Канал перепродавцов OCTO (последняя часть пункта 0.8): наличие
+ * `POST /api/octo/availability` и календарь `POST /api/octo/availability/calendar`
+ * на дате с меткой не отдают ни остатка (`vacancies`), ни вместимости
+ * (`capacity`), ни статуса LIMITED — статус AVAILABLE и `seatsNote` со словами
+ * `VEDAR_SEATS_DATE_TEXT`; всё занято — SOLD_OUT с нулём. Правило одно
+ * (`daySeats`, lib/octo/mappers). Холд реселлера считает места как прежде, и
+ * вместимость дня в ответе — та же, что у холда: меньшее из мест даты и
+ * предела группы тура (иначе SOLD_OUT не совпал бы с отказом холда).
+ * Сторожа: tests/unit/octo-vedar-seats.test.ts (мапперы и оба роута — вызовом)
+ * и сцена «число мест назвал Ведар» в tests/integration/octo-key-binding.pg.test.ts
+ * (оба роута и холд на настоящей базе).
  *
  * Сторожа: tests/unit/seats-origin.test.tsx (слова, чтение, блок дат и
  * форма — рендером), tests/integration/tour-dates-open.pg.test.ts (метка,
@@ -82,7 +113,9 @@
  * базе и обещание объяснения: другое число снимает метку, то же — нет),
  * tests/unit/seats-origin-operator-chat.test.ts (чаты — вызовом и рендером
  * текста) и сцена «чаты оператора» в tests/integration/tour-dates-open.pg.test.ts
- * (чтения мест чатов на настоящей базе).
+ * (чтения мест чатов на настоящей базе), tests/unit/tour-seats-summary.test.ts
+ * (места по турам помощнику кабинета — вызовом) и сцена «туры помощника
+ * кабинета и my_tours» в tests/integration/tour-dates-open.pg.test.ts.
  */
 
 /** Значение метки в базе — единственное, кроме NULL (CHECK 1543). */
@@ -250,7 +283,9 @@ export const VEDAR_SEATS_OPERATOR_NOTE =
   + 'То же число пометку не снимает.';
 
 /**
- * То же объяснение в чате (MAX, Telegram) и помощнику партнёра.
+ * То же объяснение в чате (MAX, Telegram), помощнику партнёра и везде, где
+ * рядом с пометкой стоит число свободных мест: сводка туров помощника
+ * кабинета и `my_tours`.
  *
  * В чате рядом с датой чаще стоит число СВОБОДНЫХ мест (всего за вычетом
  * броней и занятых мест), а Ведар назвал ВСЕГО мест на дате. Пометка поэтому

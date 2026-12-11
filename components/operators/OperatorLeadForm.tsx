@@ -17,6 +17,7 @@ import { useState, type FormEvent } from 'react';
 import { Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { RequestChatLinks } from '@/components/requests/RequestChatLinks';
+import { getSourceData } from '@/hooks/useSourceTracker';
 
 interface Props {
   partnerSlug: string;
@@ -70,7 +71,9 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
           comment: comment.trim() || undefined,
           partner_slug: partnerSlug,
           source_url: typeof window !== 'undefined' ? window.location.href.slice(0, 500) : undefined,
-          source_data: { source, partner_slug: partnerSlug },
+          // Откуда человек пришёл в этом визите (#4237). В виджете и на сайте
+          // партнёра трекер не пишет — там этих ключей нет.
+          source_data: { source, partner_slug: partnerSlug, ...getSourceData() },
           pd_consent: true,
         }),
       });

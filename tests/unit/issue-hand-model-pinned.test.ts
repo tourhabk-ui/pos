@@ -90,23 +90,25 @@ describe('модель руки задана явно', () => {
     const src = readFileSync(join(process.cwd(), wf), 'utf-8');
 
     it(`${wf} — модель в claude_args, а не по умолчанию action`, () => {
-      // С 03.11 модель выбирается переключателем провайдера (AGENTS_PROVIDER):
-      // Anthropic — `claude-opus-5-5`, OpenRouter (по умолчанию) — та же голова
-      // `anthropic/claude-opus-5.5`. Строка замороженная целиком.
+      // С 03.11 модель выбирается переключателем провайдера (AGENTS_PROVIDER).
+      // С 10.12 (слово владельца «переключи на antropic») по умолчанию —
+      // Anthropic, `claude-opus-5-5`; при AGENTS_PROVIDER=openrouter — та же
+      // голова `anthropic/claude-opus-5.5`. Строка замороженная целиком.
       expect(src).toContain(
-        `--model \${{ vars.AGENTS_PROVIDER == 'anthropic' && '${PINNED}' || '${PINNED_OPENROUTER}' }}`,
+        `--model \${{ vars.AGENTS_PROVIDER == 'openrouter' && '${PINNED_OPENROUTER}' || '${PINNED}' }}`,
       );
     });
 
     it(`${wf} — считает ключом Console из секрета раннера, не переменной прода`, () => {
-      // Ключ — секрет раннера: Console при AGENTS_PROVIDER=anthropic, иначе
-      // OPENROUTER_API_KEY (решение владельца 03.11, Anthropic отвечал 403
-      // verification_required). Адрес API переключается тем же условием.
+      // Ключ — секрет раннера. С 10.12 по умолчанию Console (ANTHROPIC_API_KEY):
+      // OpenRouter отвечал 401 «User not found», слово владельца «переключи на
+      // antropic». При AGENTS_PROVIDER=openrouter — OPENROUTER_API_KEY, как
+      // было с 03.11. Адрес API переключается тем же условием.
       expect(src).toContain(
-        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'anthropic' && secrets.ANTHROPIC_API_KEY || secrets.OPENROUTER_API_KEY }}",
+        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || secrets.ANTHROPIC_API_KEY }}",
       );
       expect(src).toContain(
-        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'anthropic' && 'https://api.anthropic.com' || 'https://openrouter.ai/api' }}",
+        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || 'https://api.anthropic.com' }}",
       );
     });
 

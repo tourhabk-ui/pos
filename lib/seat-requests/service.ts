@@ -35,7 +35,7 @@ import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { telegramService } from '@/lib/notifications/telegram';
 import { maxSendDm } from '@/lib/notifications/max-channel';
 import { reserveBooking, ReserveError } from '@/lib/bookings/reserve';
-import { recordFunnelEvent } from '@/lib/funnel/record';
+import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 import { requestDoor } from '@/lib/funnel/request-door';
 import { loadPriceTiers } from '@/lib/tours/honest-price';
 import { pickPriceTier } from '@/lib/tours/price-tiers';
@@ -161,6 +161,12 @@ export interface CreateSeatRequestInput {
   source?: string;
   /** Запрос владельца (кука «свой», ?self= в MCP) — в учёт воронки отдельной строкой (#3951). */
   isSelf?: boolean;
+  /**
+   * Заголовки браузера двери сайта — для суточного хэша визита в шаге воронки
+   * «заявка записана» (#4237), как у брони тура. У MCP, A2A и чат-ботов
+   * заголовков браузера нет — null, а не выдуманный визит.
+   */
+  visitor?: VisitorContext | null;
 }
 
 export type CreateSeatRequestFailure =
@@ -364,6 +370,7 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
     door: requestDoor(input.source ?? 'planner'),
     entityId: String(input.tourId),
     isSelf: input.isSelf === true || TEST_STAND_PARTNER_IDS.includes(tour.operator_id),
+    visitor: input.visitor ?? null,
   });
 
   await seatStatusEvent(requestId, tour.operator_id, null, 'pending', input.source === 'mcp' ? 'mcp' : 'tourist', {
