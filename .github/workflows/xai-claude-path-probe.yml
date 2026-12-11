@@ -119,7 +119,7 @@ jobs:
             local name="$1"; shift
             echo "===== Claude Code, $name ====="
             env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN "$@" \
-              ANTHROPIC_BASE_URL=https://api.x.ai \
+              ANTHROPIC_BASE_URL="${CC_BASE_URL:-https://api.x.ai}" \
               ANTHROPIC_DEFAULT_OPUS_MODEL="$PROBE_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$PROBE_MODEL" \
               ANTHROPIC_DEFAULT_HAIKU_MODEL="$PROBE_MODEL" CLAUDE_CODE_SUBAGENT_MODEL="$PROBE_MODEL" \
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 API_TIMEOUT_MS=120000 \
@@ -140,10 +140,17 @@ jobs:
             echo "ИСХОД $name: НЕ ДОШЁЛ"
             return 1
           }
+          # Прокси формы запроса: видно, что именно Claude Code шлёт и что
+          # api.x.ai отвергает (текст сообщений и ключи не печатаются).
+          node scripts/xai-claude-shape-proxy.mjs > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          PROXY_PID=$!
+          sleep 1
           ok=0
+          export CC_BASE_URL=http://127.0.0.1:8787
           run_cc bearer ANTHROPIC_AUTH_TOKEN="$XAI_API_KEY" && ok=1
-          run_cc api-key ANTHROPIC_API_KEY="$XAI_API_KEY" && ok=1
-          run_cc both ANTHROPIC_API_KEY="$XAI_API_KEY" ANTHROPIC_AUTH_TOKEN="$XAI_API_KEY" && ok=1
+          echo "===== форма запросов Claude Code (через прокси) ====="
+          kill "$PROXY_PID" 2>/dev/null
+          cat "$RUNNER_TEMP/proxy.log"
           if [ "$ok" = "0" ]; then
             echo "::error::Claude Code не дошёл до ответа Grok ни одним способом авторизации"
             exit 1
