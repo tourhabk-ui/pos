@@ -23,15 +23,15 @@ function withinLimits(title: string, description: string, id: string) {
   }
 }
 
-describe('Ключевская сопка: title без года, без цвета кода KVERT в description', () => {
+describe('Ключевская сопка: title без года, без кода KVERT в description', () => {
   const l = landingBySlug('klyuchevskaya-sopka-izverzhenie');
   it('title и description в лимите, факты со страницы, H1 прежний', () => {
     expect(l.title).toBe('Ключевская сопка: извержение и можно ли ехать');
     expect(l.title).not.toMatch(/2026|2027/);
     expect(l.description).toBe(
-      'Вершинное извержение 15–30 августа 2026, по данным KVERT. Можно ли ехать: сверяйте код KVERT и ограничения дирекции парка.',
+      'Ключевская сопка: вершинное извержение 15–30 августа 2026 года по данным KVERT. Можно ли ехать и приближаться к вулкану — сверяйте сводки KVERT и парка.',
     );
-    expect(l.description).toMatch(/15–30 августа 2026/);
+    expect(l.description).toMatch(/15–30 августа 2026 года/);
     expect(l.description).toMatch(/можно ли ехать/i);
     expect(l.description).not.toMatch(/20\.11|19\.11|зелён|оранж|жёлт/);
     withinLimits(l.title, l.description, l.slug);
