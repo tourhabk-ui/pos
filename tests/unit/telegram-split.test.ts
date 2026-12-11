@@ -22,6 +22,8 @@ import {
 } from '@/lib/notifications/telegram-html';
 
 const words = (n: number) => Array.from({ length: n }, (_, i) => `слово${i}`).join(' ');
+/** Видимые знаки без пробелов и «…»: сверка, что текст дошёл целиком и по порядку. */
+const seen = (s: string) => s.replace(/<[^>]+>/g, '').replace(/…/g, '').replace(/\s+/g, '');
 
 describe('разбивка выпуска на сообщения', () => {
   it('короткий текст остаётся ОДНИМ сообщением и не получает подписи частей', () => {
@@ -337,6 +339,54 @@ describe('разбивка выпуска на сообщения', () => {
     expect(c.parts.length).toBeGreaterThan(1);
     for (const p of c.parts) expect(p.startsWith('<b>')).toBe(true);
     expect(c.parts.flatMap(words)).toEqual(words(bold));
+  });
+
+  it('длинный переоткрытый тег перед остатком в один знак сбрасывается: часть не выходит за потолок (четвёртая проверка 11.12)', () => {
+    // Остаток в один знак проходил проверку «влезает» (`> max(1, …)`), место
+    // части зажималось до одного знака, и часть выходила тегом в 5000 знаков
+    // плюс этот знак.
+    const tagRun = (lead: string) => `${'слово '.repeat(10)}${lead}<a href="https://e.x/${'u'.repeat(5000)}">y`;
+    for (const [src, limit] of [
+      [tagRun('</b>'), 4096], [tagRun('<b>z</b><i>'), 4096], [tagRun('</b>'), 4000], [tagRun('</b>'), 100],
+    ] as const) {
+      const r = splitTelegramHtmlReport(src, limit, 5);
+      for (const p of r.parts) {
+        expect(p.length, `${limit}: ${r.parts.map((x) => x.length).join(',')}`).toBeLessThanOrEqual(limit);
+        expect(telegramHtmlIssue(p)).toBeNull();
+      }
+      expect(r.droppedChars).toBe(0);
+      expect(r.parts.map(seen).join('')).toBe(seen(src));
+    }
+  });
+
+  it('остаток, который влезает в место части, не теряет адрес ссылки: закрывающий не считается дважды (четвёртая проверка 11.12)', () => {
+    // Проверка «остаток не влезает» вычитала из места закрывающий переоткрытого
+    // тега, хотя запас части его уже покрывает, а в остатке он стоит свой.
+    // Последняя часть, которая влезала с адресом, теряла его.
+    const open = `<a href="https://news.example.org/rss/articles/${'C'.repeat(2100)}">`;
+    let checked = 0;
+    for (const closed of [true, false]) {
+      for (let n = 3750; n <= 3775; n++) {
+        const text = 'слово '.repeat(1000).slice(0, n).replace(/\s+$/, '');
+        const src = closed ? `${open}${text}</a>` : `${open}${text}`;
+        const r = splitTelegramHtmlReport(src, 4096);
+        for (const p of r.parts) {
+          expect(p.length).toBeLessThanOrEqual(4096);
+          expect(telegramHtmlIssue(p)).toBeNull();
+        }
+        expect(r.parts.map(seen).join('')).toBe(seen(src));
+        if (r.parts.length !== 2) continue;
+        // Остаток второй части в исходнике — её текст и закрывающий `</a>`,
+        // если он есть. Влезает он в место за переоткрытой ссылкой (запас
+        // части — 64 знака) — адрес в части остаётся.
+        const rest = r.parts[1].replace(/<[^>]+>/g, '').length + (closed ? 4 : 0);
+        if (open.length + rest <= 4096 - 64) {
+          checked++;
+          expect(r.parts[1].startsWith(open), `${closed} ${n}: ${r.parts.map((x) => x.length).join(',')}`).toBe(true);
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(10);
   });
 
   it('длинный ряд тегов без текста: текст доходит, часть в пределе, работа линейная (третья проверка 11.12)', () => {

@@ -372,8 +372,14 @@ export function splitTelegramHtmlReport(
     // каждой следующей части по три десятка знаков, и выпуск упирался бы в
     // потолок частей (ревью 11.12). Их закрывающие сборка части выбросит как
     // лишние; текст остаётся, без оформления этого тега.
-    const tight = fullRoom - carryCost;
-    if (carry.length > 0 && tight < fullRoom / 2 && src.length - pos > Math.max(1, tight)) {
+    //
+    // «Влезает» — в место за самими тегами (`fullRoom - prefix.length`), без
+    // зажима до одного знака и без их закрывающих: закрывающие покрывает
+    // запас части, а свой закрывающий у остатка уже в счёте. Зажатое до
+    // единицы место пропускало остаток в один знак за тегом в 5000 знаков, и
+    // часть выходила за потолок; закрывающие в счёте сбрасывали ссылку у
+    // последней части, которая влезала с адресом (четвёртая проверка 11.12).
+    if (carry.length > 0 && fullRoom - carryCost < fullRoom / 2 && src.length - pos > fullRoom - prefix.length) {
       setCarry(shedLongest(carry, Math.max(0, fullRoom / 2)));
     }
     const room = Math.max(1, fullRoom - prefix.length);
