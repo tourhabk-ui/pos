@@ -22,7 +22,11 @@
 
 import { PushSubscribeButton } from '@/components/PWA/PushSubscribeButton';
 
-export function PushSafetyOffer({ className }: { className?: string }) {
+export function PushSafetyOffer({ className, pushConfigured }: {
+  className?: string;
+  /** Сервер знает, задан ли ключ VAPID: нет — кнопки нет и в серверном HTML. */
+  pushConfigured?: boolean;
+}) {
   return (
     <div
       className={`ds-card ${className ?? ''}`}
@@ -48,7 +52,7 @@ export function PushSafetyOffer({ className }: { className?: string }) {
           Цунами, сейсмо, вулканы, перекрытия дорог — сразу на телефон, даже когда сайт закрыт.
         </p>
       </div>
-      <PushSubscribeButton audience="tourist" />
+      <PushSubscribeButton audience="tourist" pushConfigured={pushConfigured} />
     </div>
   );
 }

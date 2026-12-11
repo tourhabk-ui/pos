@@ -200,6 +200,13 @@ export const LANDING_CROSS_LINKS: Readonly<Record<string, { href: string; label:
   '/places/kozelskij': { href: '/routes/vulkan-kozelskiy-a5161175', label: 'Подъём на Козельский вулкан: маршрут 3,3 км' },
   '/routes/vulkan-kozelskiy-a5161175': { href: '/places/kozelskij', label: 'Козельский вулкан: где находится и что рядом' },
   '/routes/visitkamchatka-kozel-volcano-summer': { href: '/routes/vulkan-kozelskiy-a5161175', label: 'Подъём на Козельский вулкан: маршрут 3,3 км' },
+  // Озеро Икар, 07.12 (Сыщик; GSC 18.11–06.12, план ссылок мест с маршрутами).
+  // Место — главная страница по запросу «озеро икар»; маршрут и смотровая
+  // отсылают к месту. 7,7 км — миграция 1468 и карточка маршрута; «лёгкий» —
+  // сложность на карточке места и маршрута (07.12). Статического «закрыт» нет.
+  '/places/ozero-ikar': { href: '/routes/ozero-ikar-2', label: 'Маршрут к озеру Икар: 7,7 км, лёгкий' },
+  '/routes/ozero-ikar-2': { href: '/places/ozero-ikar', label: 'Озеро Икар: где находится и что рядом' },
+  '/places/vid-na-ozero-ikar': { href: '/places/ozero-ikar', label: 'Само озеро Икар: где находится и что рядом' },
   // Журнал 21.11: у посадочной «где остановиться» не было входа с хаба жилья.
   '/accommodations': { href: '/gde-ostanovitsya-na-kamchatke', label: 'Где остановиться на Камчатке: Петропавловск, Елизово или Паратунка' },
 };

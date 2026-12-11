@@ -153,11 +153,14 @@ export default async function SvodkaPage() {
             <ul className="flex flex-col gap-3">
               {s.weather.map((w) => (
                 <li key={w.name} className="flex flex-col gap-1">
-                  <span className="font-semibold">{w.name}</span>
+                  <span className="font-semibold">{w.name}<span className="sr-only">: </span></span>
                   {w.days && w.days.length > 0 ? (
                     w.days.map((d) => (
                       <span key={d.date} className="text-[var(--text-secondary)] tabular-nums">
                         {d.date.slice(8, 10)}.{d.date.slice(5, 7)} — {weatherPhrase(d)}
+                        {/* Дни — строки flex-col; без разделителя текст читался
+                            «ветер до 18 км/ч08.12 — …» (план Firecrawl 07.12). */}
+                        <span className="sr-only">; </span>
                       </span>
                     ))
                   ) : (

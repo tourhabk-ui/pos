@@ -92,6 +92,29 @@ describe('ошибки по спецификации 1.0 (раздел 5.4)', ()
     expect(A2A_ERROR.VersionNotSupported.code).toBe(-32009);
   });
 
+  it('таблица 5.4 спецификации 1.0.1 целиком: JSON-RPC, google.rpc и HTTP для каждой ошибки A2A', () => {
+    // Строки — из раздела 5.4 спецификации A2A 1.0.1 и main. Таблица 1.0.0
+    // (409, 415, 502 и UNIMPLEMENTED) отменена в 1.0.1; #4183 её перенёс,
+    // владелец 12.12 велел вернуть («a2a верни»).
+    const SPEC_5_4_V1_0_1: Array<[keyof typeof A2A_ERROR, number, string, number]> = [
+      ['TaskNotFound', -32001, 'NOT_FOUND', 404],
+      ['TaskNotCancelable', -32002, 'FAILED_PRECONDITION', 400],
+      ['PushNotificationNotSupported', -32003, 'FAILED_PRECONDITION', 400],
+      ['UnsupportedOperation', -32004, 'FAILED_PRECONDITION', 400],
+      ['ContentTypeNotSupported', -32005, 'INVALID_ARGUMENT', 400],
+      ['InvalidAgentResponse', -32006, 'INTERNAL', 500],
+      ['ExtendedAgentCardNotConfigured', -32007, 'FAILED_PRECONDITION', 400],
+      ['ExtensionSupportRequired', -32008, 'FAILED_PRECONDITION', 400],
+      ['VersionNotSupported', -32009, 'FAILED_PRECONDITION', 400],
+    ];
+    for (const [kind, code, status, http] of SPEC_5_4_V1_0_1) {
+      expect(A2A_ERROR[kind], kind).toMatchObject({ code, status, http });
+      const { status: wireStatus, body } = httpErrorBody(a2aError(kind, 'x'), () => 0);
+      expect(wireStatus, kind).toBe(http);
+      expect((body.error as { status: string }).status, kind).toBe(status);
+    }
+  });
+
   it('тело REST-ошибки — google.rpc.Status с ErrorInfo (раздел 11.6)', () => {
     const { status, body } = httpErrorBody(a2aError('TaskNotFound', 'нет такой', { taskId: 'x' }), () => Date.parse('2026-10-12T05:00:00Z'));
     expect(status).toBe(404);

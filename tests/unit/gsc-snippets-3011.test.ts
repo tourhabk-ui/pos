@@ -29,10 +29,10 @@ describe('Ключевская сопка: title без года, без код�
     expect(l.title).toBe('Ключевская сопка: извержение и можно ли ехать');
     expect(l.title).not.toMatch(/2026|2027/);
     expect(l.description).toBe(
-      'Ключевская сопка — 4750 м по каталогу KVERT, 30 км от посёлка Ключи. Об извержениях и о том, можно ли ехать: статус смотрите в KVERT и у дирекции парка.',
+      'Ключевская сопка: вершинное извержение 15–30 августа 2026 года по данным KVERT. Можно ли ехать и приближаться к вулкану — сверяйте сводки KVERT и парка.',
     );
-    expect(l.description).toMatch(/4750 м/);
-    expect(l.description).toMatch(/30 км от посёлка Ключи/);
+    expect(l.description).toMatch(/15–30 августа 2026 года/);
+    expect(l.description).toMatch(/можно ли ехать/i);
     expect(l.description).not.toMatch(/20\.11|19\.11|зелён|оранж|жёлт/);
     withinLimits(l.title, l.description, l.slug);
     expect(l.h1).toBe('Ключевская сопка: извержение и можно ли ехать');

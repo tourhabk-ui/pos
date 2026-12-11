@@ -8,6 +8,7 @@
  * и не трогаем.
  */
 import { describe, it, expect } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';

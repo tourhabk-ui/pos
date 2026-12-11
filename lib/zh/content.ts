@@ -28,7 +28,8 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { publicTourSql } from '@/lib/tours/public-visibility';
+import { publicTourSql, tourOpenByLinkSql } from '@/lib/tours/public-visibility';
+import { serviceTourSql } from '@/lib/tours/service-tour';
 import { parseTourParam } from '@/lib/tours/tour-url';
 import { asProfileSource, mayStateAsFact } from '@/lib/safety/profile-source';
 import { logText } from '@/lib/log/log-text';
@@ -168,6 +169,18 @@ const TOUR_SELECT = `
     JOIN partners p ON ot.operator_id = p.id
    WHERE ${publicTourSql('ot')}`;
 
+/**
+ * Одна китайская карточка по прямой ссылке. Отличие от TOUR_SELECT одно:
+ * служебный тур проверки оплаты, снятый с витрины шлюзом (владелец
+ * 11.12.2026, «служебный убираем»), по прямой ссылке открывается — как и
+ * русская карточка через tourOpenByLinkSql, — но с noindex, nofollow.
+ * Списки и sitemap по-прежнему читают TOUR_SELECT со шлюзом витрины.
+ */
+const TOUR_PAGE_SELECT = TOUR_SELECT.replace(
+  `WHERE ${publicTourSql('ot')}`,
+  `WHERE (${publicTourSql('ot')} OR (${tourOpenByLinkSql('ot')} AND ${serviceTourSql('ot')}))`,
+);
+
 /** Все живые туры с текстами — для крона и sitemap. Бросает при отказе базы. */
 export async function loadZhTourSources(): Promise<ZhTourSourceRow[]> {
   const { rows } = await pool.query<ZhTourSourceRow>(`${TOUR_SELECT} ORDER BY ot.id`);
@@ -199,8 +212,8 @@ export async function loadZhTourPage(raw: string): Promise<ZhTourPageData | null
   const p = parseTourParam(raw);
   if (!p) return null;
   const { rows } = p.kind === 'id'
-    ? await pool.query<ZhTourSourceRow>(`${TOUR_SELECT} AND ot.id = $1::bigint LIMIT 1`, [p.id])
-    : await pool.query<ZhTourSourceRow>(`${TOUR_SELECT} AND ot.slug = $1 LIMIT 1`, [p.slug]);
+    ? await pool.query<ZhTourSourceRow>(`${TOUR_PAGE_SELECT} AND ot.id = $1::bigint LIMIT 1`, [p.id])
+    : await pool.query<ZhTourSourceRow>(`${TOUR_PAGE_SELECT} AND ot.slug = $1 LIMIT 1`, [p.slug]);
   const tour = rows[0];
   if (!tour) return null;
   const translations = await translationsOf('tour', tour.id, 'переводы тура');

@@ -53,6 +53,12 @@ export interface BoardFlight {
   lateMinutes: number | null;
   /** «Совмещен c HZ-2653». */
   note: string | null;
+  /**
+   * Идентификатор карточки рейса из ссылки списка («dep-hz-2726630»), только
+   * если он безопасного вида. Нужен серверу, чтобы проверить id от клиента по
+   * снимку (lib/flights/pkc-gate); клиентский адрес из него не строится.
+   */
+  cardId?: string | null;
 }
 
 export type BoardRead =
@@ -131,8 +137,14 @@ export function statusKind(status: string | null): FlightStatusKind {
  * (`/board/dep-…` или `/board/arr-…`) с семью ячейками. Чего в ячейке нет —
  * null, а не догадка.
  */
+/** «dep-hz-2726630/» → «dep-hz-2726630»; всё необычное — null, а не догадка. */
+function safeCardId(raw: string): string | null {
+  const id = raw.replace(/\/+$/, '');
+  return /^(?:dep|arr)-[a-z0-9-]{1,80}$/.test(id) ? id : null;
+}
+
 export function parsePkcBoard(html: string, direction: FlightDirection, now: Date): BoardRead {
-  const rowRe = /<a\s+href="\/board\/(dep|arr)-[^"]*"[^>]*class="[^"]*table-flex__row[^"]*"[^>]*>([\s\S]*?)<\/a>/g;
+  const rowRe = /<a\s+href="\/board\/((?:dep|arr)-[^"]*)"[^>]*class="[^"]*table-flex__row[^"]*"[^>]*>([\s\S]*?)<\/a>/g;
   const flights: BoardFlight[] = [];
   let m: RegExpExecArray | null;
   while ((m = rowRe.exec(html)) !== null) {
@@ -162,6 +174,7 @@ export function parsePkcBoard(html: string, direction: FlightDirection, now: Dat
       expectedAt,
       lateMinutes: late !== null && late > 0 ? late : null,
       note: cellText(c.get(7) ?? '') || null,
+      cardId: safeCardId(m[1]),
     });
   }
   if (flights.length === 0 && !/table-flex__th--type1/.test(html)) {

@@ -29,6 +29,9 @@ const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
 const SW = read('public/sw.js');
 const NAV = read('components/shared/BottomNav.tsx');
 const HOME = read('app/_home/_HomeV8Client.tsx');
+/** Цели таб-бара без loading.tsx — по решению владельца (07.12: /catalog, путь А). */
+const WITHOUT_SKELETON = (NAV.match(/NAV_TARGETS_WITHOUT_SKELETON = \[([^\]]*)\]/)?.[1] ?? '')
+  .split(',').map((x) => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
 
 /** Куда уводит таб-бар: пути из ITEMS, без query. */
 function tabBarRoutes(): string[] {
@@ -240,8 +243,27 @@ describe('навигация: переход виден сразу', () => {
     expect(routes.length).toBeGreaterThanOrEqual(4);
     for (const r of routes) {
       if (r === '/') continue; // главная — точка старта, не переход
+      // /catalog без скелета — решение владельца 07.12 (путь А плана
+      // Firecrawl): отклик даёт сам таб-бар, см. тест ниже.
+      if (WITHOUT_SKELETON.includes(r)) continue;
       expect(hasLoading(r), `${r}: нет loading.tsx`).toBe(true);
     }
+  });
+
+  it('цель без скелета (/catalog) — отклик в таб-баре: подсветка сразу и полоса 2 px', () => {
+    expect(WITHOUT_SKELETON).toEqual(['/catalog']);
+    expect(hasLoading('/catalog')).toBe(false);
+    expect(NAV).toMatch(/NAV_TARGETS_WITHOUT_SKELETON = \['\/catalog'\]/);
+    expect(NAV).toMatch(/height: '2px'/);
+    expect(NAV).toMatch(/NAV_PROGRESS_COLOR_DARK = '#006CE4'/);
+    expect(NAV).toMatch(/NAV_PROGRESS_COLOR_LIGHT = '#FFFFFF'/);
+    expect(NAV).toMatch(/data-nav-progress/);
+    // Без текста и без blur у полосы.
+    const bar = NAV.slice(NAV.indexOf('data-nav-progress'), NAV.indexOf('document.body'));
+    expect(bar).not.toMatch(/blur/);
+    expect(bar).not.toMatch(/>[^<{]*[А-Яа-я]{3,}[^<{]*</);
+    // Движение — только без prefers-reduced-motion.
+    expect(NAV).toMatch(/prefers-reduced-motion: no-preference[\s\S]*navProgress/);
   });
 
   it('у целей блока безопасности главной есть скелетон', () => {
@@ -249,6 +271,7 @@ describe('навигация: переход виден сразу', () => {
     expect(routes.length).toBeGreaterThan(0);
     for (const r of routes) {
       if (r === '/') continue;
+      if (WITHOUT_SKELETON.includes(r)) continue; // /catalog — владелец 07.12, путь А
       expect(hasLoading(r), `${r}: нет loading.tsx`).toBe(true);
     }
   });

@@ -36,6 +36,7 @@ import { isoUtcSql, utcWallIsoSql, UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-i
 import { routeInParkSql } from '@/lib/parks/route-in-park';
 import { alertOrigin, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
 import { alertLineIsTitle } from '@/lib/safety/alert-line';
+import { decodeAlertText } from '@/lib/safety/alert-text';
 import { recomputeIsStale } from '@/lib/safety/place-day-status';
 import { ACC_META, isVolcanoObservationStale, type AccColor } from '@/lib/services/safety/kvert-vona';
 import { getZoneWeather, nearestZoneKey, ZONES } from '@/lib/services/safety/zone-weather';
@@ -64,6 +65,10 @@ export interface SafetyItem {
   atLabel: string;
   /** Пояснение мельче основного текста (необязательно). */
   note?: string;
+  /** Для строки закрытия: чем пункт является — настоящее закрытие, «статус не известен» или спокойное «в сводках нет». */
+  kind?: 'closure' | 'unknown' | 'calm';
+  /** Для строки закрытия: короткие имена парков пункта («Ключевской»), для свёртки. */
+  parks?: string[];
 }
 
 export interface SafetyRow {
@@ -122,31 +127,74 @@ function originLabel(externalId: string | null, href: string | null, basisTitle?
   return UNKNOWN_ORIGIN_TEXT;
 }
 
+/** «Национальный парк «Вулканы Камчатки» — «Ключевской»» → «Ключевской» (кусок после последнего тире). */
+export function parkShortName(name: string): string {
+  const tail = name.split(/\s+[—–]\s+/).pop() ?? name;
+  const t = tail.replace(/[«»"]/g, '').trim();
+  return t || name.replace(/[«»"]/g, '').trim() || name;
+}
+
+/** Заголовок для сравнения «почти одинаковых» сводок: регистр, знаки и пробелы не считаются. */
+function titleKey(title: string): string {
+  return title.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, ' ').trim();
+}
+
 /**
  * Строка «Закрытие парка». `linked` — связь тура с парками записана (иначе
  * строки нет, и сюда не зовут). Закрытие есть — красная метка; закрытия в
  * записанных сводках нет — спокойная строка со временем последнего прогона
  * приёма: это «в сводках нет», а не «парк открыт».
+ *
+ * Склейка: на один парк берётся ОДНА сводка — настоящее закрытие важнее
+ * «статус не известен», из двух закрытий — позднее по времени (прежние две
+ * почти одинаковые сводки одного парка, 03.12 и 20.11, показывались подряд).
+ * Парки с одной и той же сводкой (тот же заголовок) называются в одном пункте.
+ * Дубль сводки в строке «Предупреждения» отсекает загрузчик по заголовкам
+ * ВСЕХ записей, а не только оставленных.
  */
 export function buildClosureRow(rows: ParkAlertRow[], checkedAt: string | null): SafetyRow | null {
   if (rows.length === 0) return null;
-  const items: SafetyItem[] = [];
   const quiet: string[] = [];
-  const seen = new Set<string>();
-  // Красная метка «Закрыт» — только если есть настоящее закрытие; «статус не
-  // известен» закрытием не называется (замечание Bugbot): янтарный тон.
-  let anyClosed = false;
+  const perPark = new Map<string, ParkAlertRow>();
+  const rank = (r: ParkAlertRow) => (r.alert_type === 'park_status_unknown' ? 0 : 1);
+  const newer = (a: ParkAlertRow, b: ParkAlertRow) => {
+    if (rank(a) !== rank(b)) return rank(a) > rank(b);
+    return (a.at_iso ?? '') > (b.at_iso ?? '');
+  };
   for (const r of rows) {
     if (!r.title || !r.alert_type) { quiet.push(r.park_name); continue; }
-    const key = `${r.park_slug}|${r.title}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const cur = perPark.get(r.park_slug);
+    if (!cur || newer(r, cur)) perPark.set(r.park_slug, r);
+  }
+
+  // Парки с одной сводкой — один пункт.
+  const merged = new Map<string, { row: ParkAlertRow; names: string[]; shorts: string[] }>();
+  for (const r of perPark.values()) {
+    const key = `${r.alert_type}|${titleKey(r.title as string)}`;
+    const m = merged.get(key);
+    if (m) {
+      m.names.push(r.park_name);
+      m.shorts.push(parkShortName(r.park_name));
+      if ((r.at_iso ?? '') > (m.row.at_iso ?? '')) m.row = r;
+    } else {
+      merged.set(key, { row: r, names: [r.park_name], shorts: [parkShortName(r.park_name)] });
+    }
+  }
+  const entries = [...merged.values()].sort((a, b) => {
+    if (rank(a.row) !== rank(b.row)) return rank(b.row) - rank(a.row);
+    return (b.row.at_iso ?? '').localeCompare(a.row.at_iso ?? '');
+  });
+
+  const items: SafetyItem[] = [];
+  let anyClosed = false;
+  for (const { row: r, names, shorts } of entries) {
     const unknown = r.alert_type === 'park_status_unknown';
     if (!unknown) anyClosed = true;
+    const parkText = names.map((n) => `«${n}»`).join(', ');
     items.push({
       text: unknown
-        ? `Природный парк «${r.park_name}»: статус не известен. ${clip(r.title)}`
-        : `Природный парк «${r.park_name}»: ${clip(r.title)}`,
+        ? `Природный парк ${parkText}: статус не известен. ${clip(r.title as string)}`
+        : `Природный парк ${parkText}: ${clip(r.title as string)}`,
       source: originLabel(r.external_id, r.source_url, r.basis_title),
       href: r.basis_url ?? r.source_url,
       at: r.at_iso,
@@ -154,12 +202,17 @@ export function buildClosureRow(rows: ParkAlertRow[], checkedAt: string | null):
       note: unknown
         ? undefined
         : 'Даты тура и допуск на маршрут подтверждает оператор.',
+      kind: unknown ? 'unknown' : 'closure',
+      parks: shorts,
     });
   }
   if (items.length > 0) {
+    // Красная метка «Закрыт» — только если есть настоящее закрытие; «статус не
+    // известен» закрытием не называется (замечание Bugbot): янтарный тон.
     return { key: 'closure', label: 'Закрытие парка', tone: anyClosed ? 'closed' : 'warning', items };
   }
-  const parks = [...new Set(quiet)].map((n) => `«${n}»`).join(', ');
+  const quietNames = [...new Set(quiet)];
+  const parks = quietNames.map((n) => `«${n}»`).join(', ');
   return {
     key: 'closure',
     label: 'Закрытие парка',
@@ -169,7 +222,107 @@ export function buildClosureRow(rows: ParkAlertRow[], checkedAt: string | null):
       source: 'ленты предупреждений Ведара (МЧС, Минтуризм края, парки)',
       at: checkedAt,
       atLabel: 'последний приём лент',
+      kind: 'calm',
+      parks: quietNames.map(parkShortName),
     }],
+  };
+}
+
+/* ─── Свёртка блока: две строки, видимые без клика ─── */
+
+export interface FoldAlert { text: string; source: string; at: string | null }
+
+export interface FoldSummary {
+  /** closed — красная плашка; calm — без плашки; nodata — серая «Нет данных». */
+  tone: 'closed' | 'calm' | 'nodata';
+  badge: 'Закрыт' | 'Нет данных' | null;
+  /** Короткая формула первой строки: что закрыто / что не известно. */
+  what: string;
+  /** Сколько ещё разных закрытий осталось после склейки («+N»). */
+  more: number;
+  /** Вторая строка: время (может не быть) и источник. */
+  at: string | null;
+  atLabel: string;
+  source: string;
+  /**
+   * Не null — вторая строка говорит это вместо «время · источник»: у фразы
+   * («тур не привязан к парку») нет своего источника, и чужую ленту под неё
+   * подписывать нельзя. Подробности по каждой строке — за «Подробнее».
+   */
+  sourceNote: string | null;
+  /** Предупреждения со словами «запрет»/«закрыт» из строки предупреждений — видны и в свёрнутом виде. */
+  alerts: FoldAlert[];
+}
+
+/** Предупреждение, которое нельзя прятать за кнопкой: запрет выхода, закрытие. */
+const HARD_WARNING_RE = /запрет|закрыт|не допуска|ограничен[а-я]* (?:вход|выход|доступ)/i;
+export const MAX_FOLD_ALERTS = 2;
+
+function joinParks(parks: string[]): string {
+  return [...new Set(parks)].join(', ');
+}
+
+/**
+ * Что видно у блока без клика (слово владельца 04.12: «свернуть на 2 строчки»).
+ * Всё считается из данных блока, ничего не выдумывается: плашка — по тону
+ * строки закрытия; название парка — из записи связи; время и источник — от
+ * пункта, который показан. Предупреждения о закрытии и запрете выхода не
+ * прячутся: они возвращаются отдельным списком `alerts`.
+ */
+export function safetyFoldSummary(data: TourSafetyToday): FoldSummary {
+  const closure = data.rows.find((r) => r.key === 'closure');
+  const warning = data.rows.find((r) => r.key === 'warning');
+  const alerts: FoldAlert[] = (warning && warning.tone === 'warning' ? warning.items : [])
+    .filter((it) => HARD_WARNING_RE.test(it.text))
+    .slice(0, MAX_FOLD_ALERTS)
+    .map((it) => ({ text: it.text, source: it.source, at: it.at }));
+
+  if (closure && closure.tone === 'closed') {
+    const real = closure.items.filter((i) => i.kind !== 'unknown');
+    const main = real[0] ?? closure.items[0];
+    return {
+      tone: 'closed', badge: 'Закрыт',
+      what: `Закрытие парка ${joinParks(main.parks ?? []) || 'на маршруте'}`,
+      more: Math.max(0, real.length - 1),
+      at: main.at, atLabel: main.atLabel, source: main.source, sourceNote: null, alerts,
+    };
+  }
+  if (closure && closure.tone === 'warning') {
+    const main = closure.items[0];
+    return {
+      tone: 'nodata', badge: 'Нет данных',
+      what: `Статус парка ${joinParks(main.parks ?? []) || 'на маршруте'} не известен`,
+      more: Math.max(0, closure.items.length - 1),
+      at: main.at, atLabel: main.atLabel, source: main.source, sourceNote: null, alerts,
+    };
+  }
+  if (closure && closure.tone === 'info') {
+    const main = closure.items[0];
+    return {
+      tone: 'calm', badge: null,
+      what: `Закрытия парка ${joinParks(main.parks ?? []) || 'на маршруте'} сейчас нет`,
+      more: 0, at: main.at, atLabel: main.atLabel, source: main.source, sourceNote: null, alerts,
+    };
+  }
+  // Строки закрытия нет (связи тура с парком нет) или чтение не удалось.
+  const failed = closure && closure.tone === 'nodata';
+  const otherRead = data.rows.some((r) => r.key !== 'closure' && r.tone !== 'nodata');
+  const first = (closure ?? data.rows[0])?.items[0];
+  if (!failed && otherRead) {
+    // Остальное прочитано (предупреждения, вулкан или погода): «Нет данных» было бы
+    // неправдой, а «спокойно» — тоже. Говорим ровно то, что известно: парк не проверен.
+    return {
+      tone: 'nodata', badge: null,
+      what: 'Закрытие парка не проверено: тур не привязан к парку',
+      more: 0, at: null, atLabel: 'время', source: '',
+      sourceNote: 'Данные по месту, вулкану и погоде — в «Подробнее»', alerts,
+    };
+  }
+  return {
+    tone: 'nodata', badge: 'Нет данных',
+    what: failed ? 'Закрытие парка: не удалось прочитать' : 'По месту, вулкану и погоде',
+    more: 0, sourceNote: null,
+    at: first?.at ?? null, atLabel: first?.atLabel ?? 'время', source: first?.source ?? 'ленты Ведара', alerts,
   };
 }
 
@@ -214,7 +367,7 @@ export function buildWarningRow(
     };
   }
   const skip = (line: string) => skipTitles.some((t) => alertLineIsTitle(line, t));
-  const lines = [...new Set((place.active_alerts ?? []).map((a) => a.trim()).filter(Boolean))].filter((l) => !skip(l));
+  const lines = [...new Set((place.active_alerts ?? []).map((a) => decodeAlertText(a).trim()).filter(Boolean))].filter((l) => !skip(l));
   const stale = recomputeIsStale(place.rs_at, now);
   if (lines.length === 0) {
     if (!place.rs_at) {

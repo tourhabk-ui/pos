@@ -152,6 +152,16 @@ describe('текстовый путь A2A пишет разговор', () => {
     expect(ins!.params[7]).toBe('completed');
   });
 
+  // #4237, третья часть: агент передаёт ссылку человеку, и заявка с сайта
+  // по ней знает, что он пришёл от Кузьмича через A2A (lib/leads/ai-link-mark).
+  it('ссылка на Ведар уходит агенту с меткой канала, журнал пишет ответ без метки', async () => {
+    answerAgentMessage.mockResolvedValue({ ok: true, text: 'Перевал открыт: https://vedarai.ru/places/avacha-pass. Заявка — https://vedarai.ru/catalog?type=volcano' });
+    const out = await buildExecutors(request()).chat('Что на перевале?', [], 'ctx-link');
+    expect(out.text).toBe('Перевал открыт: https://vedarai.ru/places/avacha-pass?utm_source=kuzmich-a2a. Заявка — https://vedarai.ru/catalog?type=volcano');
+    await flush();
+    expect(inserts()[0]!.params[6]).toBe('Перевал открыт: https://vedarai.ru/places/avacha-pass. Заявка — https://vedarai.ru/catalog?type=volcano');
+  });
+
   it('сбой модели пишется как failed с текстом отказа', async () => {
     answerAgentMessage.mockResolvedValue({ ok: false, text: 'Кузьмич сейчас не смог ответить' });
     await buildExecutors(request()).chat('Погода?', [], 'ctx-2');

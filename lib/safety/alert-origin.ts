@@ -53,8 +53,29 @@ const MCHS = 'МЧС России по Камчатскому краю';
  */
 export const PARK_UNKNOWN_ID_PREFIX = 'park-unknown/';
 
+/**
+ * Форма `external_id`, которую пишет классификатор лент: «kamtoday/t1a2b»,
+ * «visitkamchatka/2026-11-20/t9z». Ручная запись (`manual-…`) и строка с id
+ * чужой формы под неё не подходят — их ставил человек или другой путь, и
+ * сводка ленты их не снимает. Строкой, а не регэкспом: SQL судит той же
+ * формой (PARK_SCOPED_SQL), что и код (parkHoldSkip).
+ */
+export const FEED_ID_PATTERN = '^[a-z][a-z0-9_.]*(?:/\\d{4}-\\d{2}-\\d{2})?/t[0-9a-z]+$';
+
+/**
+ * Смена авиационного кода вулкана — событие, которое Ведар строит сам из
+ * опроса KVERT (lib/services/safety/kvert-color-alerts.ts). Префикс живёт
+ * здесь, а производитель его импортирует: 04.12 верхняя тревога края «KVERT:
+ * Шивелуч — авиационный код красный» ушла агентам как «источник не записан»
+ * (#4128) — производитель появился, а правила происхождения у него не было.
+ * Третий такой случай после турпортала (18.09) и VK МЧС (25.09).
+ */
+export const KVERT_ACC_ID_PREFIX = 'kvert-acc/';
+
 const RULES: readonly OriginRule[] = [
   { test: (id) => id.startsWith(PARK_UNKNOWN_ID_PREFIX), origin: { key: 'park_unknown', label: 'Ведар: вывод из сводок о закрытии парка' } },
+  // Ключ совпадает с ключом крона опроса в реестре (`kvert-acc`).
+  { test: (id) => id.startsWith(KVERT_ACC_ID_PREFIX), origin: { key: 'kvert-acc', label: 'KVERT, ИВиС ДВО РАН (авиационный код вулкана)' } },
   { test: (id) => id.startsWith('t.me/kbgsras/'),  origin: { key: 'kbgsras',  label: 'КБГС РАН' } },
   { test: (id) => id.startsWith('t.me/eqkam/'),    origin: { key: 'eqkam',    label: 'КФ ФИЦ ЕГС РАН (EQKam)' } },
   // Таблица землетрясений с главной emsd.ru (24.09). Ключ совпадает с
@@ -117,6 +138,7 @@ export const UNKNOWN_ORIGIN_TEXT = 'источник не записан';
 export const SAFETY_FEEDS: readonly string[] = [
   'КБГС РАН и КФ ФИЦ ЕГС РАН (сейсмика)',
   'USGS (сейсмика)',
+  'KVERT, ИВиС ДВО РАН (авиационные коды вулканов)',
   `${MCHS} (RSS, VK, MAX)`,
   'NASA FIRMS (пожары)',
   'Росгидромет (предупреждения о погоде)',

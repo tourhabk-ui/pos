@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
+import { decodeAlertLines } from '@/lib/safety/alert-text';
 
 export const dynamic = 'force-dynamic';
 
@@ -110,7 +111,7 @@ export async function GET(req: NextRequest) {
 
       if (alerts?.alert_severity === 'critical') {
         status = 'closed';
-        recs.push(`КРИТИЧНО: ${(alerts.active_alerts ?? []).join(', ')}`);
+        recs.push(`КРИТИЧНО: ${decodeAlertLines(alerts.active_alerts ?? []).join(', ')}`);
       } else if (utilizationPct > 80) {
         status = 'crowded';
         recs.push(`Перегруз ${utilizationPct}% вместимости — рекомендуем поднять цены или добавить слоты`);
@@ -147,7 +148,7 @@ export async function GET(req: NextRequest) {
         activity_types: (row.activity_types ?? []).filter((x: string) => x),
         operators_count: parseInt(row.operators_count),
         avg_price: parseInt(row.avg_price),
-        safety_alerts: alerts?.active_alerts ?? [],
+        safety_alerts: decodeAlertLines(alerts?.active_alerts ?? []),
         status,
         recommendations: recs,
       };

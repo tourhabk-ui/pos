@@ -117,7 +117,7 @@ export function inCalendarOrder(days: readonly Pick<CalendarDayLike, 'day'>[]): 
  * их теряет — «не проверено на эту дату», а не чужой ответ.
  */
 const DATE_BOUND = [
-  'availableDate', 'slotsRemaining', 'availability', 'availabilityCheckedAt', 'capacityWarning', 'weatherForecast',
+  'availableDate', 'slotsRemaining', 'vedarSeats', 'availability', 'availabilityCheckedAt', 'capacityWarning', 'weatherForecast',
   'weatherKit',
 ] as const;
 

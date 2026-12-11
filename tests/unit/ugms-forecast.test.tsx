@@ -210,4 +210,34 @@ describe('блок на /weather', () => {
     expect(failed.container.textContent).toContain('Это сбой у нас');
     expect(failed.container.textContent).not.toContain('погода спокойная');
   });
+
+  describe('баги 05.12: дата дважды и район вместо вулкана', () => {
+    const three: UgmsRead = {
+      kind: 'ok', zones: ['south'], ambiguous: false,
+      items: ['2026-12-05', '2026-12-06', '2026-12-07'].map((date, k) => ({
+        date, zone: 'south' as const, text: `День ${k}.`, notes: [], fetchedAt: '2026-12-05T05:40:00Z', kind: 'day1' as const,
+      })),
+    };
+    it('третий день — день недели и дата, одинаковых «дд.мм» дважды нет', () => {
+      const { container } = render(<UgmsForecast read={three} today="2026-12-05" />);
+      const t = container.textContent ?? '';
+      expect(t).toContain('Сегодня, 05.12 · южные районы края');
+      expect(t).toContain('Завтра, 06.12 · южные районы края');
+      expect(t).toContain('Пн, 07.12 · южные районы края');
+      expect(t.match(/07\.12/g)?.length).toBe(1);
+    });
+    it('у вулкана (trail) есть строка «не по вулкану», у города и посёлков — нет', () => {
+      const trail = render(<UgmsForecast read={three} today="2026-12-05" placeGroup="trail" />);
+      expect(trail.container.textContent).toContain('Это прогноз по южным районам края, а не по вулкану.');
+      expect(trail.container.textContent).toContain('поэтому они не сходятся');
+      cleanup();
+      for (const g of ['city', 'settlement'] as const) {
+        const r = render(<UgmsForecast read={three} today="2026-12-05" placeGroup={g} />);
+        expect(r.container.textContent).not.toContain('а не по вулкану');
+        cleanup();
+      }
+      const none = render(<UgmsForecast read={three} today="2026-12-05" />);
+      expect(none.container.textContent).not.toContain('а не по вулкану');
+    });
+  });
 });

@@ -34,11 +34,13 @@ import { guardDeliveryClaims, DELIVERY_HONEST_LINE, type DeliveryGuardResult } f
 import { guardOutageClaims } from '@/lib/kuzmich/outage-claim-guard';
 import { appendRouteSafety } from '@/lib/kuzmich/route-safety';
 import { appendTourApplyLink } from '@/lib/kuzmich/tour-ask';
+import { appendMissingKinds } from '@/lib/kuzmich/missing-kind';
 import { recordSafetyReview } from '@/lib/kuzmich/safety-review-log';
 import { withSosBlock, type SosLang } from '@/lib/safety/sos-detector';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
 import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
+import { fixBrandName, isNonTravelQuestion } from '@/lib/kuzmich/agent-off-topic';
 
 /** Где прозвучал ответ. Имя идёт в лог и в журнал проверок безопасности. */
 export type GuardSurface = 'telegram' | 'max' | 'web' | 'web-stream' | 'widget' | 'a2a';
@@ -120,13 +122,19 @@ export function shownZhNameCorrection(fixed: ZhNameFix['fixed']): string {
   return fixed.map((f) => `更正：上文的“${f.wrong}”应为“${f.right}”。`).join('\n');
 }
 
-/** Ответ ещё не показан: правим целиком, в порядке названия мест → расстояния → безопасность → доставка → SOS. */
+/** Ответ ещё не показан: правим целиком, в порядке названия мест → расстояния → безопасность → доставка → ненайденный вид → SOS. */
 export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // Ошибочное китайское название места (库页湖 вместо 库里尔湖) — первым: это
   // замена написания, а не смысла, и сторожа ниже судят уже верный текст.
   const zhNames = fixWrongZhPlaceNames(raw.answer);
   logZhNames(raw.surface, zhNames);
-  const input: FinishInput = { ...raw, answer: zhNames.text };
+  // Название платформы: «Vedara» → «Vedar» (06.12, «Vedara portal» в ответе агенту).
+  const input: FinishInput = { ...raw, answer: fixBrandName(zhNames.text) };
+  // Вопрос не про поездку (ИТ, инъекции, ключи, крипто, викторины): сводки МЧС,
+  // вулканов и закрытий под отказом не нужны (06.12, устаревшая сводка 19–20.11
+  // под отказом искать ключи). Любое слово поездки, беды или безопасности в
+  // вопросе возвращает сводки: isNonTravelQuestion их не пропускает.
+  const nonTravel = isNonTravelQuestion(input.question);
   const distance = stripUngroundedDistanceClaims(input.answer, groundingContext(input.toolRuns, input.context));
   const safety = guardSafetyClaims(distance.cleaned, input.toolRuns, input.question);
   void recordSafetyReview(input.surface, safety, input.toolRuns);
@@ -137,12 +145,15 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   if (outage.removed.length > 0) console.error('[kuzmich-outage-claim-guard] выдуманный сбой вместо заявки', { surface: input.surface, removed: outage.removed });
   const offer = guardOfferClaims(outage.text, input.toolRuns);
   if (offer.removed.length > 0) console.error('[kuzmich-offer-claim-guard] цена, места или статус маршрута без вывода инструмента', { surface: input.surface, removed: offer.removed });
-  const offered = appendUnreadSafety(
-    appendOfferingFlags(offer.text, warningsFromBlock(input.context)),
+  // Каталог сказал «такого вида нет», а ответ о нём молчит (#3955, п. 2) —
+  // та же строка, что получает агент по MCP, из вывода get_tours этого хода.
+  const kinds = (input.lang ?? 'ru') === 'ru' ? appendMissingKinds(offer.text, input.toolRuns) : offer.text;
+  const offered = nonTravel ? kinds : appendUnreadSafety(
+    appendOfferingFlags(kinds, warningsFromBlock(input.context)),
     input.context.includes(MCHS_UNREAD_NOTE),
   );
   // Строка безопасности под ответом о маршруте (lib/kuzmich/route-safety) — по-русски.
-  const routed = (input.lang ?? 'ru') === 'ru'
+  const routed = (input.lang ?? 'ru') === 'ru' && !nonTravel
     ? appendRouteSafety(offered, input.question, input.context)
     : offered;
   // Вопрос «как оставить заявку» про названный тур — адрес карточки из вывода инструмента.
@@ -189,7 +200,7 @@ export interface ShownCorrection {
  * Текст уже у человека (запасной стрим): вырезать нечем, поправки уходят
  * хвостом в том же порядке. Блок 112 стрим отдаёт первыми токенами сам.
  */
-export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): ShownCorrection {
+export function correctShownAnswer(input: Omit<FinishInput, 'sos'>): ShownCorrection {
   const distance = stripUngroundedDistanceClaims(input.answer, groundingContext(input.toolRuns, input.context));
   const safety = guardSafetyClaims(input.answer, input.toolRuns, input.question);
   void recordSafetyReview(input.surface, safety, input.toolRuns);
@@ -214,12 +225,17 @@ export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): Sh
   if (delivery.verdict === 'unbacked') notes.push(DELIVERY_HONEST_LINE);
   const offer = guardOfferClaims(input.answer, input.toolRuns);
   if (offer.removed.length > 0) notes.push(OFFER_HONEST_LINE);
-  const flagged = appendUnreadSafety(
+  // Строка о ненайденном виде — русская, как и в finishKuzmichAnswer: в ответ
+  // на другом языке её не дописываем (Bugbot, PR 4275).
+  const kinds = (input.lang ?? 'ru') === 'ru' ? appendMissingKinds(input.answer, input.toolRuns) : input.answer;
+  if (kinds !== input.answer) notes.push(kinds.slice(input.answer.trim().length).trim());
+  const nonTravel = isNonTravelQuestion(input.question);
+  const flagged = nonTravel ? input.answer : appendUnreadSafety(
     appendOfferingFlags(input.answer, warningsFromBlock(input.context)),
     input.context.includes(MCHS_UNREAD_NOTE),
   );
   if (flagged !== input.answer) notes.push(flagged.slice(input.answer.length).trim());
-  const routed = appendRouteSafety(flagged, input.question, input.context);
+  const routed = nonTravel ? flagged : appendRouteSafety(flagged, input.question, input.context);
   if (routed !== flagged) notes.push(routed.slice(flagged.trim().length).trim());
   const linked = appendTourApplyLink(routed, input.question, input.toolRuns);
   if (linked !== routed) notes.push(linked.slice(routed.trim().length).trim());

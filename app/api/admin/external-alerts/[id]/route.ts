@@ -5,6 +5,7 @@ import { ApiResponse } from '@/types';
 import { requireAdmin } from '@/lib/auth/middleware';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { rejectParkReopening } from '@/lib/services/safety/park-reopening';
+import { rejectParkRouteOpening } from '@/lib/services/safety/park-route-opening';
 
 export const dynamic = 'force-dynamic';
 
@@ -110,6 +111,15 @@ export async function DELETE(
         message: reopening.restored_ids.length > 0
           ? `Сводка об открытии отклонена. Закрытий возвращено: ${reopening.restored_ids.length}. Точки обновятся при ближайшем safety-ingest.`
           : 'Сводка об открытии отклонена. Закрытий она не меняла.',
+      } as ApiResponse<null>);
+    }
+
+    // Открытие маршрута парка (#4266) тоже рождается истёкшим: DELETE по его
+    // id отклоняет его, и закрытие парка снова накрывает места маршрута.
+    if (await rejectParkRouteOpening(query, String(parsedParams.data.id))) {
+      return NextResponse.json({
+        success: true,
+        message: 'Открытие маршрута отклонено. Места маршрута снова под закрытием парка с ближайшего safety-ingest.',
       } as ApiResponse<null>);
     }
 

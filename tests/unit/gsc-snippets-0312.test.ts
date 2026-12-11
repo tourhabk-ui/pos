@@ -17,14 +17,15 @@ const DESC_MAX = 160;
 
 describe('/flights: табло Елизово, рейсы, вылет и прилёт', () => {
   it('title с брендом ≤ 60, description 140–160, факты со страницы', () => {
-    expect(FLIGHTS_PAGE_TITLE).toBe('Табло аэропорта Елизово: рейсы, вылет и прилёт');
+    expect(FLIGHTS_PAGE_TITLE).toBe('Онлайн-табло аэропорта Елизово: вылет и прилёт');
     expect((FLIGHTS_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
-    // Короче прежнего 140–160: без выдуманного домена источника, ~110 символов.
-    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(70);
+    expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FLIGHTS_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Онлайн-табло вылета и прилёта аэропорта Елизово/);
     expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/Петропавловск-Камчатский/);
-    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/вылет и прилёт/);
     expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/задержки и отмены по табло аэропорта/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).toMatch(/время камчатское/);
+    expect(FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/сейчас|не старше 3 минут/i);
     expect(FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/ar-pkc\.ru/);
     expect(FLIGHTS_PAGE_TITLE + FLIGHTS_PAGE_DESCRIPTION).not.toMatch(/₽|руб|билет|2027|лучш/i);
   });
@@ -57,9 +58,10 @@ describe('/fish: видовые запросы и царь лососей', () =
   it('title с брендом ≤ 60, description 140–160, H1 прежний, без цен', () => {
     expect(FISH_PAGE_TITLE).toBe('Рыбы Камчатки: виды, царь лососей — чавыча');
     expect((FISH_PAGE_TITLE + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Рыбалка на Камчатке: какая рыба водится и когда идёт/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/^Какая рыба водится на Камчатке и когда/);
+    expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/путёвк/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей — чавыча \(king salmon\)\.$/);
+    expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(DESC_MAX);
     expect(FISH_PAGE_H1).toBe('Рыбалка на Камчатке');

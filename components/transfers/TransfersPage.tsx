@@ -25,6 +25,7 @@ import { AlertCircle } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { CharterCard } from '@/components/transfers/CharterCard';
+import { AirportBuses } from '@/components/transfers/AirportBuses';
 import KuzmichContacts from '@/components/shared/KuzmichContacts';
 import { CARRIERS_ORDER_NOTE } from '@/lib/operators/order-note';
 import type { CharterState } from '@/lib/transfers/charter-format';
@@ -81,6 +82,10 @@ export function TransfersPage({ charter }: { charter: CharterState }) {
             <li>Менеджер Ведара подтвердит машину с перевозчиком. Расчёт — напрямую с ним: через платформу машина не оплачивается.</li>
           </ol>
         </section>
+
+        {/* Автобусы от аэропорта (06.12): статичные данные с датой проверки,
+            lib/transport/airport-buses.ts. Якорь #airport-buses — для строки на /flights. */}
+        <AirportBuses />
 
         {/* В потоке, после «Как заказать» — там, где плавающая кнопка
             ложилась на текст (скрин владельца 19.10). Не плавает. */}

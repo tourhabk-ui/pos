@@ -49,6 +49,8 @@ export async function GET(request: NextRequest) {
       events: result.events,
       notified: result.notified,
       reports: result.reports,
+      // Задачи по партнёрам: их заводит в GitHub workflow наблюдения (слово владельца 05.12).
+      issues: result.issues,
     });
   } catch (err) {
     const code = (err as { code?: string }).code;

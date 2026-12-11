@@ -322,6 +322,7 @@ const KNOWN_RAW: Record<string, { n: number; why: string }> = {
   'app/api/cron/guide-readiness/route.ts': { n: 1, why: `${OTHER_TABLE}: guide_reviews` },
   'lib/auth/guide-helpers.ts': { n: 2, why: `${OTHER_TABLE}: guide_reviews` },
   'lib/guides/chat-role/store.ts': { n: 2, why: `${OTHER_TABLE}: guide_reviews` },
+  'lib/operators/landing-places.ts': { n: 1, why: `${OTHER_TABLE}: guide_reviews — счёт публичных отзывов о гиде для «отзывов на Ведаре пока нет» на его странице` },
   'lib/trips/shared-plan.ts': { n: 1, why: `${OTHER_TABLE}: trips — ссылка на план поездки` },
 };
 

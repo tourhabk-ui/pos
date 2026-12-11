@@ -24,7 +24,10 @@ vi.mock('@/lib/auth/cron', () => ({ getCronSecret: () => 's', diagnoseCronAuth: 
 
 interface Check { id: string; level: 'critical' | 'warn'; pass: boolean; detail: string }
 const runSafetySelfCheck = vi.fn<() => Promise<{ ok: boolean; criticalFail: boolean; checks: Check[] }>>();
-vi.mock('@/lib/safety/safety-selfcheck', () => ({ runSafetySelfCheck: () => runSafetySelfCheck() }));
+vi.mock('@/lib/safety/safety-selfcheck', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/safety/safety-selfcheck')>();
+  return { ...real, runSafetySelfCheck: () => runSafetySelfCheck() };
+});
 const logAgentRun = vi.fn();
 vi.mock('@/lib/agents/run-logger', () => ({ logAgentRun: (...a: unknown[]) => logAgentRun(...a) }));
 const tgSend = vi.fn<(scope: string, text: string) => Promise<{ ok: true } | { ok: false; reason: string }>>();

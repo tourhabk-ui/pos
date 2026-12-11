@@ -11,7 +11,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseMetar, metarTime, weatherWords, windWords, visibilityWords, metarLines, latestMetar, hasObservation,
-  metarBoardItems,
+  metarBoardItems, metarThreatWords, metarSkyPhrase, metarWindKpi, metarVisibilityKpi,
+  metarTempKpi, metarDewWords,
 } from '@/lib/flights/metar';
 
 const NOW = new Date('2026-10-29T02:10:00Z');
@@ -178,5 +179,42 @@ describe('подписи полосы погоды', () => {
     const vis = metarBoardItems(m).find((item) => item.label === 'Видимость')!;
     expect(vis.value).toBe('3020\u00A0м');
     expect(vis.value).not.toMatch(/3020 м/);
+  });
+});
+
+describe('компактный блок погоды: цифры и угрозы', () => {
+  it('CAVOK — 10 км+, короткий небосвод, плашки нет', () => {
+    const m = parseMetar('UHPP 290130Z 33005MPS CAVOK M07/M18 Q1012 NOSIG', NOW)!;
+    expect(metarTempKpi(m)).toBe('−7\u00A0°C');
+    expect(metarWindKpi(m)).toBe('5\u00A0м/с СЗ');
+    expect(metarVisibilityKpi(m)).toBe('10\u00A0км+');
+    expect(metarSkyPhrase(m)).toMatch(/^Без осадков, облаков ниже 1500\u00A0м нет$/);
+    expect(metarThreatWords(m)).toEqual([]);
+    expect(metarDewWords(m)).toBe('−18\u00A0°C');
+  });
+
+  it('SNOCLO, метель, VV, сдвиг ветра — в угрозах; снег остаётся в фразе неба', () => {
+    const m = parseMetar('UHPP 290130Z 31012G20MPS 0400 +SN BLSN VV002 M04/M05 Q0990 WS R34L R/SNOCLO NOSIG', NOW)!;
+    const t = metarThreatWords(m).join('; ');
+    expect(t).toMatch(/аэродром закрыт из-за снега/);
+    expect(t).toMatch(/метель/);
+    expect(t).toMatch(/небо не видно/);
+    expect(t).toMatch(/сдвиг ветра/);
+    expect(metarSkyPhrase(m)).toMatch(/сильный снег/);
+    expect(metarThreatWords(m).join(' ')).not.toMatch(/сильный снег/);
+  });
+
+  it('туман, пепел, гроза, шквал — угрозы; дождь без грозы — только в небосводе', () => {
+    const fog = parseMetar('UHPP 290130Z 00000MPS 0300 FG SCT002 M01/M01 Q1008 NOSIG', NOW)!;
+    expect(metarThreatWords(fog).some((x) => /туман/.test(x))).toBe(true);
+    const ash = parseMetar('UHPP 290130Z 18005MPS 2000 VA SCT020 03/M01 Q1010 NOSIG', NOW)!;
+    expect(metarThreatWords(ash).join(' ')).toMatch(/вулканический пепел/);
+    const ts = parseMetar('UHPP 290130Z 20008MPS 4000 TSRA BKN020CB 12/10 Q1005 NOSIG', NOW)!;
+    expect(metarThreatWords(ts).join(' ')).toMatch(/гроза/);
+    const rain = parseMetar('UHPP 290130Z 20008MPS 4000 RA BKN020 12/10 Q1005 NOSIG', NOW)!;
+    expect(metarThreatWords(rain)).toEqual([]);
+    expect(metarSkyPhrase(rain)).toMatch(/дождь/);
+    const sq = parseMetar('UHPP 290130Z 27015G25MPS 2000 SQ BKN015 05/01 Q1000 NOSIG', NOW)!;
+    expect(metarThreatWords(sq).join(' ')).toMatch(/шквал/);
   });
 });

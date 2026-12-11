@@ -7,6 +7,7 @@ import { brandedTitle, fitTitleRequired, TOUR_TITLE_TAILS } from '@/lib/seo/titl
 import { tourTitleTails } from '@/lib/seo/h1-templates';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { loadTourCard, getTourReviews } from '@/lib/tours/tour-detail-query';
+import { isServiceTour } from '@/lib/tours/service-tour';
 import { tourPath } from '@/lib/tours/tour-url';
 import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
@@ -25,8 +26,15 @@ import { loadPlaceOffersForTour } from '@/lib/places/place-tours';
 import { splitPrefillId } from '@/lib/booking/request-prefill';
 import { loadActiveTourPromotions, promotionView } from '@/lib/tours/tour-promotion';
 import { newsChannelForRequest, type NewsChannelLink } from '@/lib/seo/news-channel';
+import { loadCompactDates } from '@/lib/tours/compact-dates-load';
+import { loadRelatedTours } from '@/lib/tours/related-tours';
+import { RelatedTours } from '@/components/tours/RelatedTours';
 
-export const revalidate = 3600;
+// Страница рендерится на каждый запрос: заголовки запроса (`headers()` ниже и
+// в корневом layout) уже делают её динамической, а ответ уходит с no-store.
+// Режим закреплён явно: ближайшие свободные даты (`loadCompactDates`) не должны
+// попасть ни в ISR, ни в статический кэш — доступность не кэшируется.
+export const dynamic = 'force-dynamic';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -48,6 +56,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const tour = (await loadTourCard(id))?.tour;
   if (!tour) return { title: 'Тур не найден', robots: { index: false, follow: false } };
+  // Служебный тур проверки оплаты открывается по прямой ссылке, но в поиск
+  // не идёт (владелец 11.12.2026, «служебный убираем»).
+  const serviceRobots = isServiceTour(tour) ? { robots: { index: false, follow: false } } : {};
 
   const activity = activityLabel(tour.activity_type);
   // Короткое описание у рыболовных туров — 43–83 знака (аудит SEO 29.09, Н11):
@@ -92,6 +103,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       type: 'website',
       url: `${SITE}${tourPath(tour)}`,
     },
+    ...serviceRobots,
   };
 }
 
@@ -111,7 +123,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
   // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
   // бронирования по Камчатке; не прочиталась — блока нет, отказ в логе.
-  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday] = await Promise.all([
+  const [reviews, dates, reach, placeOffers, promoRead, keepsSchedule, safetyToday, compactDates, related] = await Promise.all([
     getReviews(tour.id), countTourDates(tour.id), reachForTour(tour.id),
     loadPlaceOffersForTour({ id: tour.id, main_place_id: tour.main_place_id }),
     loadActiveTourPromotions(tour.id),
@@ -123,6 +135,18 @@ export default async function CatalogTourDetailPage({ params }: Props) {
     // не кэшируется (закрытия, тревоги, коды вулканов, погода). Отказ одного
     // чтения — строка «нет данных» именно про него, страница не падает.
     loadTourSafetyToday(tour),
+    // Ближайшие даты под ценой: только даты и режим, без чисел мест; не кэшируется.
+    loadCompactDates(tour.id),
+    // «Похожие туры» (слово владельца 07.12, спецификация Эскиза): туры
+    // витрины по месту, маршруту, виду; без цен. Отказ — блока нет, лог.
+    loadRelatedTours({
+      id: String(tour.id),
+      activityType: tour.activity_type ?? null,
+      mainPlaceId: tour.main_place_id == null ? null : String(tour.main_place_id),
+      routeId: tour.route_id == null ? null : String(tour.route_id),
+      seasonStart: tour.season_start ?? null,
+      seasonEnd: tour.season_end ?? null,
+    }),
   ]);
   const promotions = promoRead.state === 'ok' ? promoRead.items.map(promotionView) : [];
   // Расписания нет, а оператору есть куда написать — первым путём на карточке
@@ -196,7 +220,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
       />
-      <TourDetailClient newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} />
+      <TourDetailClient compactDates={compactDates} newsChannel={newsChannel} prefill={prefill} tour={clientTour} safetyToday={<TourSafetyToday data={safetyToday} />} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={tourClosure((tour as { slug?: string | null }).slug)} relatedTours={<RelatedTours items={related} />} />
     </>
   );
 }

@@ -79,8 +79,8 @@ describe('маршруты: title с «маршрут», description по фак
   });
 });
 
-describe('места: Каньон Опасный и Козельский', () => {
-  it.each(['kanon-opasnyj', 'kozelskij'])('%s: пределы сниппета', (slug) => {
+describe('места: Каньон Опасный, Козельский и Икар', () => {
+  it.each(['kanon-opasnyj', 'kozelskij', 'ozero-ikar'])('%s: пределы сниппета', (slug) => {
     const m = placeSearchMeta(slug)!;
     expect(m).not.toBeNull();
     checkSnippet(m.title, m.description);
@@ -101,6 +101,19 @@ describe('места: Каньон Опасный и Козельский', () =
     expect(m.description).toMatch(/Подъём — маршрут 3,3 км, сложный/);
     expect(m.description).not.toMatch(/Два маршрута/);
   });
+
+  it('Икар: title отвечает «где находится», description — факты карточки, без «закрыт»', () => {
+    const m = PLACE_SEARCH_META['ozero-ikar'];
+    expect(m.title).toBe('Озеро Икар: где находится, как добраться');
+    expect((m.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(61);
+    expect(m.description).toBe(
+      'Озеро в 318 км по прямой к северу от Петропавловска. Через место проходит маршрут каталога 7,7 км, лёгкий. Посещение — по разрешению дирекции парка.',
+    );
+    expect(m.description.length).toBe(148);
+    expect(`${m.title}\n${m.description}`).not.toMatch(/закрыт/i);
+    expect(m.leadAnswer).toBeUndefined();
+    expect(m.mapNote).toBeUndefined();
+  });
 });
 
 describe('ссылки «Подробнее» (LANDING_CROSS_LINKS)', () => {
@@ -111,6 +124,9 @@ describe('ссылки «Подробнее» (LANDING_CROSS_LINKS)', () => {
     ['/places/kozelskij', '/routes/vulkan-kozelskiy-a5161175'],
     ['/routes/vulkan-kozelskiy-a5161175', '/places/kozelskij'],
     ['/routes/visitkamchatka-kozel-volcano-summer', '/routes/vulkan-kozelskiy-a5161175'],
+    ['/places/ozero-ikar', '/routes/ozero-ikar-2'],
+    ['/routes/ozero-ikar-2', '/places/ozero-ikar'],
+    ['/places/vid-na-ozero-ikar', '/places/ozero-ikar'],
   ];
 
   it.each(EXPECTED)('%s → %s', (from, to) => {
@@ -132,8 +148,26 @@ describe('ссылки «Подробнее» (LANDING_CROSS_LINKS)', () => {
 
   it('301 и новых адресов нет: next.config.js не упоминает эти страницы', () => {
     const cfg = readFileSync('next.config.js', 'utf8');
-    for (const s of ['vulkan-kamen-marshrut', 'visitkamchatka-kanyon-opasnyi', 'kanon-opasnyj', 'vulkan-kozelskiy-a5161175', 'visitkamchatka-kozel-volcano-summer']) {
+    for (const s of ['vulkan-kamen-marshrut', 'visitkamchatka-kanyon-opasnyi', 'kanon-opasnyj', 'vulkan-kozelskiy-a5161175', 'visitkamchatka-kozel-volcano-summer', 'ozero-ikar', 'ozero-ikar-2', 'vid-na-ozero-ikar']) {
       expect(cfg).not.toContain(s);
+    }
+  });
+
+  it('Икар: подписи, href и aria блока «Подробнее»', () => {
+    const cases: Array<[string, string, string]> = [
+      ['/places/ozero-ikar', '/routes/ozero-ikar-2', 'Маршрут к озеру Икар: 7,7 км, лёгкий'],
+      ['/routes/ozero-ikar-2', '/places/ozero-ikar', 'Озеро Икар: где находится и что рядом'],
+      ['/places/vid-na-ozero-ikar', '/places/ozero-ikar', 'Само озеро Икар: где находится и что рядом'],
+    ];
+    for (const [from, href, label] of cases) {
+      const { unmount } = render(<LandingCrossLink path={from} />);
+      const nav = screen.getByRole('navigation', { name: 'Подробнее по теме' });
+      expect(nav).toBeTruthy();
+      const link = screen.getByRole('link', { name: label });
+      expect(link.getAttribute('href')).toBe(href);
+      expect(link.textContent).toBe(label);
+      expect(`${label}`).not.toMatch(/закрыт/i);
+      unmount();
     }
   });
 });

@@ -67,6 +67,9 @@ export async function GET(req: NextRequest) {
        ta.date::text,
        ta.available_slots,
        occ.taken AS booked_slots,
+       -- Число мест назвал Ведар (метка 1543): экран ставит пометку рядом с
+       -- числом (lib/tours/seats-origin, пункт 0.8).
+       (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats,
        ta.weather_status,
        ta.is_cancelled,
        t.title AS tour_title,

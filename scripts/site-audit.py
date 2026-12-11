@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import os
 import re
 import socket
@@ -1156,7 +1157,14 @@ def _lh_lcp_item(node: dict | None, audits: dict, page: str) -> dict | None:
 
 
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    """Число из JSON или None. Да/нет — не число; целое, которое во float не
+    влезает (10**400), — тоже None, а не OverflowError (ревью #4158)."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return None
+    try:
+        return float(v)
+    except OverflowError:
+        return None
 
 
 def trace_request_timings(trace) -> dict[str, dict]:
@@ -1352,6 +1360,239 @@ def _lh_failed(c: dict, a: dict) -> list[str]:
     return out
 
 
+# ─── Замер раннера и пересчёт Lighthouse ───────────────────────────────────
+#
+# Прогон 23 (05.12): LCP /catalog в таблице вырос с 5,1 до 7,6 с, хотя правок,
+# способных это дать, между прогонами не было. Разбор показал: наяву картинка
+# первого экрана появилась через 1,70 и 1,71 с — одинаково. Без флага метода
+# замедления Lighthouse идёт в режиме simulate: LCP, FCP и TBT он не мерит на
+# медленном телефоне, а пересчитывает моделью из того, что раннер увидел в
+# этом же прогоне (время задач главного потока, ответ сервера), и множитель
+# пересчёта в двух прогонах был 2,97 и 4,43. Замера расшифровка не печатала —
+# сравнивать дни было не по чему.
+#
+# Здесь — то, что отчёт Lighthouse хранит об этом сам (форма сверена с
+# настоящим отчётом Lighthouse 12.8.2, 05.12):
+#   audits.metrics.details.items[0] — observedLargestContentfulPaint и
+#     observedFirstContentfulPaint (мс от начала навигации, как увидел раннер)
+#     и largestContentfulPaint (то же после пересчёта — цифра таблицы);
+#   environment.benchmarkIndex — скорость раннера по отдельной пробе самого
+#     Lighthouse до загрузки страницы: меньше — медленнее. В пересчёт она не
+#     входит; это улика о машине, а не поправка к цифрам;
+#   configSettings.throttlingMethod — simulate (пересчёт), devtools (замедление
+#     включено в браузере) или provided (Lighthouse сам не замедляет; было ли
+#     замедление снаружи, по отчёту не видно);
+#   runtimeError — Lighthouse счёл прогон негодным: при ошибке загрузки
+#     страницы балла нет совсем, при ошибке другого сбора цифры могут быть, но
+#     полагаться на них нельзя;
+#   runWarnings — в чём Lighthouse сомневается сам (медленный раннер, страница
+#     не успела загрузиться): «не смог измерить как следует» не равно
+#     «измерил» (§4.0).
+LH_WARNINGS_MAX = 3
+LH_WARNING_LEN = 200
+
+# Столбцы таблицы итогов. Заголовок печатает `lighthouse-header`, строки —
+# `lighthouse` и `lighthouse-runs`: число столбцов у них одно, потому что оно
+# записано один раз.
+LH_COLUMNS = ('страница', 'производительность', 'SEO', 'доступность', 'практики',
+              'LCP', 'LCP на раннере', 'CLS', 'TBT')
+LH_LEGEND = ('«LCP» — цифра Lighthouse: в режиме simulate это пересчёт на медленный телефон, а не замер. '
+             '«LCP на раннере» — сколько прошло наяву на машине замера; дни сравнивают по нему. '
+             'Режим и скорость раннера названы в расшифровке каждой страницы.')
+
+
+def lighthouse_header() -> str:
+    """Пояснение к столбцам и шапка таблицы итогов — для workflow."""
+    return '\n'.join([LH_LEGEND, '', '| ' + ' | '.join(LH_COLUMNS) + ' |', '|' + '---|' * len(LH_COLUMNS)])
+
+
+def _lh_unmeasured_row(url: str, why: str) -> str:
+    """Строка таблицы у страницы без замера: причина словами, остальные ячейки пусты."""
+    return f"| {url} | не измерено: {why} |" + ' |' * (len(LH_COLUMNS) - 2)
+
+
+def _lh_read(path: str):
+    """Отчёт прогона как он записан; None — файла нет или это не JSON. Вид
+    прочитанного (отчёт это или нет) судит тот, кто его разбирает."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _lh_dict(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _lh_runner(lh) -> dict:
+    """Что отчёт говорит о самом замере. Чего в отчёте нет или что записано не
+    числом — того нет и в ответе: «—» честнее нуля. Не падает ни на каком JSON."""
+    out: dict = {}
+    if not isinstance(lh, dict):
+        return out
+    items = _lh_dict(_lh_dict(_lh_dict(lh.get('audits')).get('metrics')).get('details')).get('items')
+    first = _lh_dict(items[0]) if isinstance(items, list) and items else {}
+    for key, name in (('observedLargestContentfulPaint', 'lcp'), ('observedFirstContentfulPaint', 'fcp'),
+                      ('largestContentfulPaint', 'lcp_model')):
+        v = _num(first.get(key))
+        if v is not None and math.isfinite(v) and v >= 0:
+            out[name] = v
+    bench = _num(_lh_dict(lh.get('environment')).get('benchmarkIndex'))
+    if bench is not None and math.isfinite(bench) and bench > 0:
+        out['bench'] = bench
+    method = _lh_dict(lh.get('configSettings')).get('throttlingMethod')
+    if isinstance(method, str) and method.strip():
+        # Запас на длину — только от раздутого отчёта; обрезку с «…» для печати делает _lh_code.
+        out['method'] = method.strip()[:200]
+    version = lh.get('lighthouseVersion')
+    if isinstance(version, str) and re.fullmatch(r'[0-9][0-9A-Za-z.+-]{0,30}', version):
+        out['lighthouse'] = version
+    agent = _lh_dict(lh.get('environment')).get('hostUserAgent')
+    # Только старший номер: младшие разряды в агенте урезаны до .0.0.0, полной
+    # сборки в отчёте нет — «153.0.0.0» читался бы как точная версия.
+    chrome = re.search(r'Chrome/([0-9]+)', agent) if isinstance(agent, str) else None
+    if chrome:
+        out['chrome'] = chrome.group(1)
+    return out
+
+
+def _lh_runner_lcp_cell(lh) -> str:
+    """Ячейка таблицы «LCP на раннере»: в том же виде, что соседний LCP Lighthouse —
+    секунды с одним знаком и неразрывный пробел перед единицей."""
+    v = _lh_runner(lh).get('lcp')
+    return '—' if v is None else f"{v / 1000:.1f}\u00a0s"
+
+
+def _lh_code(text: str, limit: int) -> str:
+    """Чужой текст — одной строкой и в обратных кавычках: в разметку отчёта
+    он попадает как текст, а не как ссылка или заголовок."""
+    flat = ' '.join(text.split()).replace('`', "'")
+    return '`' + (flat[:limit - 1] + '…' if len(flat) > limit else flat) + '`'
+
+
+def runner_lines(reports: list) -> list[str]:
+    """Замер раннера в каждом прогоне и чем он отличается от цифр таблицы.
+
+    `reports` — отчёты в порядке прогонов; None — прогон не прочитан. В таблицу
+    идёт LCP после пересчёта Lighthouse, и между днями он плавает вместе со
+    скоростью раннера (прогон 23). Здесь рядом — что было наяву и с какой
+    скоростью шёл раннер: по этим строкам видно, изменилась страница или замер.
+    Об отчёте нечего сказать ни в одном прогоне — строк нет: молчание не
+    печатается как «хорошо», а в таблице у такой страницы стоит «—».
+    """
+    facts = [_lh_runner(r) for r in reports]
+    many = len(reports) > 1
+
+    def num(v: float) -> str:
+        return f"{round(v):,}".replace(',', ' ')
+
+    def series(key: str, fmt=num) -> str | None:
+        vals = [f.get(key) for f in facts]
+        return None if all(v is None for v in vals) else ', '.join('—' if v is None else fmt(v) for v in vals)
+
+    lines: list[str] = []
+    parts: list[str] = []
+    lcp, fcp, bench = series('lcp'), series('fcp'), series('bench')
+    if lcp:
+        parts.append(f"LCP {lcp} мс")
+    if fcp:
+        parts.append(f"FCP {fcp} мс")
+    if bench:
+        parts.append(f"скорость раннера {bench}")
+    if parts:
+        notes = ['benchmarkIndex: меньше — медленнее'] if bench else []
+        if many:
+            notes.append('«—» — в отчёте нет или прогон не прочитан')
+        head = f"- замер раннера по прогонам ({len(reports)})" if many else '- замер раннера'
+        lines.append(f"{head}: " + '; '.join(parts) + (f" ({'; '.join(notes)})" if notes else ''))
+
+        # Режим замедления — по прочитанным отчётам. Один и тот же у всех —
+        # сказано, что он значит; разный или не назван — как есть, без вывода.
+        read = [f for r, f in zip(reports, facts) if isinstance(r, dict)]
+        # Не названный режим — «не знаю», а не ещё один режим (ревью #4158):
+        # «разный» говорится, только когда названы два разных.
+        methods = {f['method'] for f in read if f.get('method')}
+        unnamed = [i for i, (r, f) in enumerate(zip(reports, facts), 1) if isinstance(r, dict) and not f.get('method')]
+        tools = sorted({f"Lighthouse {f['lighthouse']}" for f in read if f.get('lighthouse')}) \
+            + sorted({f"Chrome {f['chrome']}" for f in read if f.get('chrome')})
+        tool = f" ({', '.join(tools)})" if tools else ''
+        method = next(iter(methods)) if len(methods) == 1 else None
+        also = (f"; в прогоне {', '.join(str(i) for i in unnamed)} режим не назван"
+                if method is not None and unnamed and many else '')
+        if method == 'simulate':
+            line = (f"- режим simulate{tool}{also}: замер шёл без замедления, а LCP, TBT и большую часть балла "
+                    f"производительности в таблице Lighthouse пересчитал на медленный телефон; CLS — замер")
+            model = series('lcp_model')
+            if model:
+                # Во сколько раз пересчёт больше замера. Замера нет или он ноль — «—», а не деление.
+                ratios = ['—' if not f.get('lcp') or f.get('lcp_model') is None else f"×{f['lcp_model'] / f['lcp']:.1f}"
+                          for f in facts]
+                line += f". LCP после пересчёта{' по прогонам' if many else ''}: {model} мс"
+                if any(r != '—' for r in ratios):
+                    line += f" — {', '.join(ratios)} к замеру"
+            lines.append(line + '. Пересчёт строится из того, что раннер увидел в этом прогоне (задачи главного '
+                                'потока, ответ сервера), и плавает вместе с загрузкой раннера; скорость раннера — '
+                                'отдельная проба до загрузки страницы, в пересчёт не входит. Дни сравнивают по замеру')
+        elif method == 'devtools':
+            lines.append(f"- режим devtools{tool}{also}: замедление включено в самом браузере, цифры таблицы — "
+                         f"замер, без пересчёта")
+        elif method == 'provided':
+            lines.append(f"- режим provided{tool}{also}: Lighthouse сам не замедлял (было ли замедление снаружи, "
+                         f"по отчёту не видно), цифры таблицы — замер, без пересчёта")
+        elif method is not None:
+            lines.append(f"- режим замедления{tool}{also}: {_lh_code(method, 20)} — что он значит для цифр таблицы, "
+                         f"скрипт не знает")
+        elif not methods:
+            lines.append(f"- режим замедления{tool} в отчёте не назван: пересчитаны ли цифры таблицы, "
+                         f"по отчёту не видно")
+        else:
+            modes = ', '.join('—' if not isinstance(r, dict) or not f.get('method') else _lh_code(f['method'], 20)
+                              for r, f in zip(reports, facts))
+            lines.append(f"- режим замедления{tool} по прогонам разный: {modes} — цифры таблицы между "
+                         f"прогонами не сравнимы")
+
+    # Что Lighthouse сам сказал о прогоне: ошибка (счёл прогон негодным; цифр
+    # может не быть совсем) и предупреждения (прогон годен, но с оговоркой). Одинаковый текст — одной
+    # строкой с номерами прогонов. Ошибки — первыми и все: их не больше, чем
+    # прогонов, и предел на предупреждения вытеснять их не должен.
+    errors: dict[str, list[int]] = {}
+    warnings: dict[str, list[int]] = {}
+    for i, r in enumerate(reports, 1):
+        if not isinstance(r, dict):
+            continue
+        err = _lh_dict(r.get('runtimeError'))
+        what = ': '.join(str(err[k]) for k in ('code', 'message') if isinstance(err.get(k), str) and err[k].strip())
+        if what:
+            errors.setdefault(_lh_code(what, LH_WARNING_LEN), []).append(i)
+        notes_raw = r.get('runWarnings')
+        for w in notes_raw if isinstance(notes_raw, list) else []:
+            if isinstance(w, str) and w.strip():
+                at = warnings.setdefault(_lh_code(w, LH_WARNING_LEN), [])
+                if i not in at:
+                    at.append(i)
+
+    def where(at: list[int]) -> str:
+        return f" (прогон {', '.join(str(i) for i in at)})" if many else ''
+
+    lines.extend(f"- ошибка Lighthouse{where(at)}: {text}" for text, at in errors.items())
+    lines.extend(f"- предупреждение Lighthouse{where(at)}: {text}"
+                 for text, at in list(warnings.items())[:LH_WARNINGS_MAX])
+    if len(warnings) > LH_WARNINGS_MAX:
+        lines.append(f"- предупреждений Lighthouse ещё {len(warnings) - LH_WARNINGS_MAX}: "
+                     f"названы первые {LH_WARNINGS_MAX}")
+    return lines
+
+
+def runner_lines_safe(reports: list) -> list[str]:
+    """Строки о замере — справка: их сбой не роняет шаг Lighthouse (bash -e в
+    workflow), а называется строкой (§4.0)."""
+    try:
+        return runner_lines(reports)
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError, ZeroDivisionError, OverflowError) as e:
+        return [f"- замер раннера: не разобран ({type(e).__name__}: {str(e)[:60]})"]
+
+
 def lighthouse_summary(url: str, lh: dict, trace=None) -> tuple[str, list[str]]:
     """Строка таблицы итогов и расшифровка «что тормозит» по отчёту Lighthouse.
 
@@ -1376,8 +1617,10 @@ def lighthouse_summary(url: str, lh: dict, trace=None) -> tuple[str, list[str]]:
         d = (a.get(k) or {}).get('details') or {}
         return [i for i in (d.get('items') or []) if isinstance(i, dict)]
 
+    # Столбцы — LH_COLUMNS: рядом с LCP Lighthouse стоит замер раннера (прогон 23).
     row = (f"| {url} | {sc('performance')} | {sc('seo')} | {sc('accessibility')} | {sc('best-practices')} | "
-           f"{dv('largest-contentful-paint')} | {dv('cumulative-layout-shift')} | {dv('total-blocking-time')} |")
+           f"{dv('largest-contentful-paint')} | {_lh_runner_lcp_cell(lh)} | {dv('cumulative-layout-shift')} | "
+           f"{dv('total-blocking-time')} |")
 
     det: list[str] = []
     node = _lh_first_node((a.get('largest-contentful-paint-element') or {}).get('details'))
@@ -1644,8 +1887,8 @@ def lh_trace_for(report_path: str) -> str:
 
 
 def _lh_num(lh: dict, audit: str) -> float | None:
-    v = ((lh.get('audits') or {}).get(audit) or {}).get('numericValue')
-    return float(v) if isinstance(v, (int, float)) else None
+    v = _num(((lh.get('audits') or {}).get(audit) or {}).get('numericValue'))
+    return v if v is not None and math.isfinite(v) else None
 
 
 def _runs_word(n: int) -> str:
@@ -1667,15 +1910,25 @@ def lighthouse_median(paths: list[str]) -> tuple[str | None, dict | None, str]:
     счёт не портит, но называется (§4.0); не прочитан ни один — пути нет.
     """
     runs: list[tuple[float, str, dict]] = []
+    unread = no_score = 0
     for p in paths:
-        try:
-            lh = json.load(open(p, encoding='utf-8'))
-            perf = ((lh.get('categories') or {}).get('performance') or {}).get('score')
-        except (OSError, ValueError):
+        lh = _lh_read(p)
+        # Файл не разобрался в отчёт (нет файла, не JSON, список, строка) —
+        # «не прочитан». Отчёт есть, а балла нет (ошибка Lighthouse) — «без
+        # балла»: это разные вещи, и причину второго называет расшифровка.
+        # До 05.12 не-отчёт ронял скрипт (AttributeError).
+        if not isinstance(lh, dict):
+            unread += 1
             continue
-        if isinstance(lh, dict) and isinstance(perf, (int, float)):
-            runs.append((float(perf), p, lh))
+        perf = _num(_lh_dict(_lh_dict(lh.get('categories')).get('performance')).get('score'))
+        if perf is None or not math.isfinite(perf):
+            no_score += 1
+            continue
+        runs.append((perf, p, lh))
     if not runs:
+        if no_score:
+            return None, None, (f"Lighthouse не дал балла ни в одном из {len(paths)} прогонов"
+                                + (f" (не прочитано {unread})" if unread else '') + " — причина в расшифровке")
         return None, None, f"ни один из {len(paths)} прогонов Lighthouse не прочитан"
     runs.sort(key=lambda r: r[0])
     perf, path, lh = runs[(len(runs) - 1) // 2]
@@ -1694,8 +1947,10 @@ def lighthouse_median(paths: list[str]) -> tuple[str | None, dict | None, str]:
     if cls:
         parts.append(f"CLS {span(cls, lambda v: f'{v:.3f}')}")
     line = f"- {len(runs)} {_runs_word(len(runs))}: " + ', '.join(parts)
-    if len(runs) < len(paths):
-        line += f"; не прочитано {len(paths) - len(runs)} из {len(paths)}"
+    if unread:
+        line += f"; не прочитано {unread} из {len(paths)}"
+    if no_score:
+        line += f"; без балла {no_score} из {len(paths)}"
     return path, lh, line
 
 
@@ -1718,7 +1973,7 @@ def lcp_request_across_runs(url: str, paths: list[str]) -> str | None:
             item = _lh_lcp_item(_lh_first_node((a.get('largest-contentful-paint-element') or {}).get('details')), a, url)
             if item is not None:
                 rec = trace_request_timings(trace).get(str(item.get('url', '')).split('#')[0])
-        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
             rec = None
         waits.append(rec.get('wait') if rec else None)
         transfers.append(rec.get('transfer') if rec else None)
@@ -1739,11 +1994,22 @@ def lighthouse_runs_cli(argv: list[str]) -> int:
     url, details_path, *paths = argv
     path, _, spread = lighthouse_median(paths)
     if path is None:
-        print(f"| {url} | не измерено: {spread} | | | | | | |")
+        print(_lh_unmeasured_row(url, spread))
+        # Балла нет нигде, но отчёты прочитаны: ошибку Lighthouse, его
+        # предупреждения и замер всё равно назвать (ревью #4158) — именно здесь
+        # они нужнее всего. Файлов нет вовсе — строк нет, и блок не пишется.
+        runner = runner_lines_safe([_lh_read(p) for p in paths])
+        if runner:
+            with open(details_path, 'a', encoding='utf-8') as f:
+                f.write('\n'.join([f"**{url}**", *runner, '']) + '\n')
         return 0
     trace = lh_trace_for(path)
     across = lcp_request_across_runs(url, paths)
-    return lighthouse_cli([url, path, details_path, trace], spread=spread + (f"\n{across}" if across else ''))
+    # Замер раннера — по всем прогонам, а не только по прогону таблицы: по
+    # одной цифре не видно, плавал ли раннер между прогонами.
+    runner = runner_lines_safe([_lh_read(p) for p in paths])
+    return lighthouse_cli([url, path, details_path, trace],
+                          spread='\n'.join([spread, *([across] if across else []), *runner]))
 
 
 def lighthouse_cli(argv: list[str], spread: str = '') -> int:
@@ -1754,8 +2020,11 @@ def lighthouse_cli(argv: list[str], spread: str = '') -> int:
     trace_path = argv[3] if len(argv) > 3 else ''
     try:
         lh = json.load(open(path, encoding='utf-8'))
-    except (OSError, ValueError) as e:
-        print(f"| {url} | не измерено: отчёт Lighthouse не прочитан ({str(e)[:80]}) | | | | | | |")
+    except (OSError, ValueError, RecursionError) as e:
+        print(_lh_unmeasured_row(url, f"отчёт Lighthouse не прочитан ({str(e)[:80]})"))
+        return 0
+    if not isinstance(lh, dict):
+        print(_lh_unmeasured_row(url, "отчёт Lighthouse не того вида"))
         return 0
     # Трасса читается до расшифровки: по ней разбирается и запрос картинки LCP.
     trace = None
@@ -1763,13 +2032,16 @@ def lighthouse_cli(argv: list[str], spread: str = '') -> int:
     if trace_path:
         try:
             trace = json.load(open(trace_path, encoding='utf-8'))
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             trace_error = str(e)[:80]
         if trace is not None and not isinstance(trace, (dict, list)):
             trace, trace_error = None, 'трасса не того вида'
         elif trace is None and not trace_error:
             trace_error = 'трасса пуста'
     row, det = lighthouse_summary(url, lh, trace)
+    if not spread:
+        # Один прогон: замер раннера — по этому же отчёту.
+        spread = '\n'.join(runner_lines_safe([lh]))
     if spread:
         # Разброс — сразу под заголовком страницы: читается раньше цифр прогона.
         if det:
@@ -1856,6 +2128,9 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['lighthouse-header']:
+        print(lighthouse_header())
+        sys.exit(0)
     if len(sys.argv) in (5, 6) and sys.argv[1] == 'lighthouse':
         sys.exit(lighthouse_cli(sys.argv[2:]))
     if len(sys.argv) >= 5 and sys.argv[1] == 'lighthouse-runs':
