@@ -450,7 +450,7 @@ export default function LeafletMap({
         if (typeof clusterMod.MarkerClusterGroup !== 'function') {
           throw new Error('leaflet.markercluster не отдал MarkerClusterGroup');
         }
-        MarkerClusterGroup = clusterMod.MarkerClusterGroup as new (options?: Record<string, unknown>) => LLayer;
+        MarkerClusterGroup = clusterMod.MarkerClusterGroup as unknown as new (options?: Record<string, unknown>) => LLayer;
       } catch (err) {
         if (cancelled) return;
         console.error('[LeafletMap] init failed', { code: 'cluster_import' }, err);
