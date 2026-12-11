@@ -295,20 +295,21 @@ describe('HTTP+JSON биндинг', () => {
     }
   });
 
-  it('POST /tasks/{id}:cancel завершённой — 409 TASK_NOT_CANCELABLE; корень — визитка', async () => {
+  it('POST /tasks/{id}:cancel завершённой — 400 TASK_NOT_CANCELABLE; корень — визитка', async () => {
     const sent = await (await restPost(req('/api/a2a/v1/message:send', { method: 'POST', body: { message: { parts: [{ data: { tool: 'get_tours' } }] } } }), restCtx('message:send'))).json();
     const cancel = await restPost(req(`/api/a2a/v1/tasks/${sent.id}:cancel`, { method: 'POST' }), restCtx(`tasks/${sent.id}:cancel`));
-    expect(cancel.status).toBe(409);
+    expect(cancel.status).toBe(400);
     expect((await cancel.json()).error.details[0].reason).toBe('TASK_NOT_CANCELABLE');
     const root = await restGet(req('/api/a2a/v1', { method: 'GET' }), restCtx(''));
     expect((await root.json()).supportedInterfaces).toBeDefined();
   });
 
-  it('POST /message:send с одним файлом — 415 CONTENT_TYPE_NOT_SUPPORTED (раздел 5.4)', async () => {
+  it('POST /message:send с одним файлом — 400 CONTENT_TYPE_NOT_SUPPORTED (таблица 5.4 в 1.0.1)', async () => {
     // Тот же запрос, что шлёт проверка A2A списка awesome-a2a (CORE-SEND-003).
+    // #4183 ждал здесь 415 по таблице 1.0.0; в 1.0.1 для файла снова 400.
     const body = { message: { role: 'ROLE_USER', messageId: 'm', parts: [{ raw: 'dGNr', mediaType: 'application/x-unsupported-tck-type' }] } };
     const res = await restPost(req('/api/a2a/v1/message:send', { method: 'POST', body, headers: { 'A2A-Version': '1.0' } }), restCtx('message:send'));
-    expect(res.status).toBe(415);
+    expect(res.status).toBe(400);
     const err = (await res.json()).error;
     expect(err.status).toBe('INVALID_ARGUMENT');
     expect(err.details[0].reason).toBe('CONTENT_TYPE_NOT_SUPPORTED');
