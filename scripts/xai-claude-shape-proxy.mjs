@@ -16,10 +16,20 @@ function applyFix(raw) {
   if (FIX === 'none') return raw;
   let j;
   try { j = JSON.parse(raw); } catch { return raw; }
-  if (!Array.isArray(j.messages)) return raw;
+  // Второй отказ api.x.ai: «/required: null is not of type array» — у
+  // инструмента без обязательных полей Claude Code не шлёт required, а xAI
+  // требует массив. Чиним во всех режимах, кроме none.
+  const fixRequired = (sch) => {
+    if (!sch || typeof sch !== 'object') return;
+    if (sch.type === 'object' && !Array.isArray(sch.required)) sch.required = [];
+    for (const v of Object.values(sch.properties || {})) fixRequired(v);
+    if (sch.items) fixRequired(sch.items);
+  };
+  if (Array.isArray(j.tools)) for (const t of j.tools) fixRequired(t.input_schema);
+  if (!Array.isArray(j.messages)) return JSON.stringify(j);
   const textOf = (c) => (typeof c === 'string' ? c : (c || []).map((b) => b.text || '').join('\n'));
   const sys = j.messages.filter((m) => m.role === 'system');
-  if (sys.length === 0) return raw;
+  if (sys.length === 0) return JSON.stringify(j);
   if (FIX === 'string') {
     for (const m of sys) m.content = textOf(m.content);
   } else if (FIX === 'merge') {

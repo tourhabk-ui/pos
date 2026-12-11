@@ -146,7 +146,7 @@ jobs:
           # убрать из messages сообщение role=system, которое шлёт Claude Code.
           ok=0
           port=8790
-          for fix in none string merge user; do
+          for fix in merge user; do
             port=$((port+1))
             SHAPE_PROXY_FIX=$fix SHAPE_PROXY_PORT=$port node scripts/xai-claude-shape-proxy.mjs > "$RUNNER_TEMP/proxy-$fix.log" 2>&1 &
             PROXY_PID=$!
