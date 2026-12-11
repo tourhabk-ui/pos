@@ -94,7 +94,7 @@ function installFetch(): void {
       return reply(fileStatus === 200 ? fileBody : '', { status: fileStatus });
     }
     if (u.endsWith('/forwardMessage')) {
-      return reply(JSON.stringify({ ok: true, result: { message_id: 900, photo: [{ file_id: 'p', width: 10, height: 10 }], caption: forwardedCaption } }));
+      return reply(JSON.stringify({ ok: true, result: { message_id: 900, photo: [{ file_id: 'small', width: 1, height: 1 }, { file_id: 'p', width: 10, height: 10 }], caption: forwardedCaption } }));
     }
     if (u.endsWith('/deleteMessage')) return reply(JSON.stringify({ ok: true, result: true }));
     if (u.includes('/getFile')) {
@@ -174,6 +174,22 @@ describe('downloadTelegramFile', () => {
     // Сравнивается строка, а не объект: при поломке в ответе был бы буфер в
     // 20 МБ, и его разбор по байтам уронил бы прогон без имени проверки.
     expect(r.ok ? `скачано ${r.bytes.length} байт` : r.reason).toBe('файл больше 20 МБ');
+  });
+
+  it.each([
+    ['размер назван в getFile', true],
+    ['размера в getFile нет', false],
+  ] as const)('предел — 20 МБ, не меньше: картинка ровно в 20 МБ скачивается целиком (%s)', async (_name, declared) => {
+    // Остальные удачные загрузки в этом файле — 8 байт: предел мог бы сжаться
+    // до килобайт, и обычное фото поста ушло бы одной подписью со словами
+    // «файл больше 20 МБ». Размер здесь — числом, а не константой модуля:
+    // вместе с константой сжался бы и сам тест.
+    const body = Buffer.alloc(20 * 1024 * 1024, 0x5a);
+    fileBody = body;
+    getFileReply = { ok: true, result: { file_path: 'photos/file_7.jpg', ...(declared ? { file_size: body.length } : {}) } };
+    const { downloadTelegramFile } = await import('@/lib/notifications/tg-file');
+    const r = await downloadTelegramFile(BOT, 'p');
+    expect(r.ok ? `скачано ${r.bytes.length} байт` : r.reason).toBe('скачано 20971520 байт');
   });
 
   it('скачивает байты нашим сервером; токен — только в запросах к Bot API', async () => {
@@ -309,6 +325,13 @@ describe('репостер', () => {
     expect(textSent()).toEqual([]);
     // Подтверждённый пост не пишет в лог ни «не подтвердил», ни «мог дойти».
     expect(r.logged).toBe('');
+    // У Telegram запрошен самый большой размер фото, и токеном бота-репостера.
+    // На чужой токен и на не тот file_id Telegram отвечает отказом, и каждый
+    // пост ушёл бы одной подписью; маленький размер ушёл бы миниатюрой.
+    expect(fetched).toEqual([
+      `https://api.telegram.org/bot${BOT}/getFile?file_id=p`,
+      `https://api.telegram.org/file/bot${BOT}/photos/file_7.jpg`,
+    ]);
   });
 
   it('вебхук: файл не скачался — уходит одна подпись, в логе причина без токена', async () => {
@@ -360,8 +383,14 @@ describe('репостер', () => {
     expect(r.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0, photosNotSent: 0 } });
     const photo = maxCalls.find((c) => c.fn === 'photo');
     expect(Buffer.isBuffer(photo?.args[0]) && (photo!.args[0] as Buffer).equals(PIXEL)).toBe(true);
+    // Подпись старого поста уходит вместе с картинкой, а не теряется.
+    expect(photo?.args[1]).toBe(CAPTION);
     expect(textSent()).toEqual([]);
     expect(r.logged).toBe('');
+    // У Telegram запрошен самый большой размер фото из пересылки, токеном бота-репостера.
+    expect(fetched).toContain(`https://api.telegram.org/bot${BOT}/getFile?file_id=p`);
+    expect(fetched).toContain(`https://api.telegram.org/file/bot${BOT}/photos/file_7.jpg`);
+    expect(fetched.filter((u) => u.includes('/getFile'))).toHaveLength(1);
   });
 
   it('перенос старых постов: файл не скачался — одна подпись, причина в логе без токена', async () => {
@@ -401,7 +430,10 @@ describe('репостер', () => {
     const r = await run(() => postPhotoToWebhook(null));
     expect(r.body).toMatchObject({ ok: false });
     expect(maxCalls).toEqual([]);
-    expect(r.logged).toContain('Подписи нет — в MAX ничего не ушло');
+    // Лог называет, почему картинки нет, а не только то, что в MAX ничего не ушло.
+    expect(r.logged).toContain(
+      'фото поста не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. Подписи нет — в MAX ничего не ушло.',
+    );
     expect(r.logged).not.toContain('подпись.');
   });
 
