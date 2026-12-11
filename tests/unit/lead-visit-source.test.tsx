@@ -58,6 +58,7 @@ vi.mock('@/components/shared/PageShell', () => ({
 import { cleanVisitSource, visitSourceWords, withCleanVisitSource, UTM_MAX } from '@/lib/leads/visit-source';
 import { getSourceData, VisitSourceTracker } from '@/hooks/useSourceTracker';
 import { leadOrigin } from '@/lib/leads/origin';
+import { markAiLinks } from '@/lib/leads/ai-link-mark';
 import { POST } from '@/app/api/leads/route';
 import RequestClient from '@/app/request/_RequestClient';
 import ContactClient from '@/app/contact/_ContactClient';
@@ -308,5 +309,50 @@ describe('строка «Откуда» называет источник виз
     const o = leadOrigin({ source_data: { entry: 'mcp', referrer_host: 'dzen.ru' } });
     expect(o.actor).toBe('agent');
     expect(o.label).not.toContain('dzen.ru');
+  });
+});
+
+// #4237, третья часть (слово владельца 11.12 «4237»): ссылка из ответа
+// Кузьмича в мессенджере несёт метку канала (lib/leads/ai-link-mark).
+// Встроенный браузер Telegram и MAX адрес чата не передаёт, и без метки
+// заявка по такой ссылке была «сайт, источник визита не записан».
+describe('ссылка из ответа Кузьмича: заявка по ней подписана «от Кузьмича»', () => {
+  it('Telegram: ссылка из ответа → первый заход визита → форма → дверь → строка «Откуда»', async () => {
+    const answer = markAiLinks('Про перевал: https://vedarai.ru/places/avacha-pass. Заявка — на сайте.', 'telegram');
+    const link = new URL(/https:\/\/[^\s]+?(?=\.\s)/.exec(answer)![0]);
+    setReferrer('');
+    openPage(link.pathname + link.search);
+    render(<VisitSourceTracker />);
+    cleanup();
+    openPage('/request');
+    const bodies = captureLeadPosts();
+    const { container } = render(<RequestClient />);
+    type(container.querySelectorAll('input[type="text"], input[type="tel"]')[0] ?? null, 'Тест Тестов');
+    type(container.querySelector('input[type="tel"]'), '+79990000000');
+    tick('pd-consent-request');
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    vi.unstubAllGlobals();
+    expect((await post(bodies[0]!)).status).toBe(201);
+    const sd = (h.create.mock.calls.at(-1)?.[0] as { source_data: Record<string, unknown> }).source_data;
+    expect(sd).toEqual({ source: 'request_page', utm_source: 'kuzmich-telegram' });
+    const o = leadOrigin({ source_data: sd });
+    expect(o.actor).toBe('human');
+    expect(o.label).toContain('сайт, страница заявки, по ссылке от Кузьмича в Telegram (по метке ссылки)');
+  });
+
+  it('словами: своя метка канала, рядом — хост и прочие метки; чужая метка — как прежде', () => {
+    expect(visitSourceWords({ utm_source: 'kuzmich-max' })).toBe('по ссылке от Кузьмича в MAX (по метке ссылки)');
+    expect(visitSourceWords({ referrer_host: 'ya.ru', utm_source: 'kuzmich-a2a', utm_campaign: 'winter' }))
+      .toBe('пришёл с ya.ru, по ссылке от Кузьмича через ИИ-агента по A2A (по метке ссылки), метка ссылки «winter»');
+    expect(visitSourceWords({ utm_source: 'kuzmich' })).toBe('метка ссылки «kuzmich»');
+    // Имя метки — не ключ словаря объекта: «constructor» и прочие — чужая метка.
+    expect(visitSourceWords({ utm_source: 'constructor' })).toBe('метка ссылки «constructor»');
+  });
+
+  it('метка — признак ссылки, а не вход: заявка ИИ-агента с подложенной меткой остаётся заявкой агента', () => {
+    const o = leadOrigin({ source_data: { entry: 'mcp', utm_source: 'kuzmich-telegram' } });
+    expect(o.actor).toBe('agent');
+    expect(o.label).not.toContain('Кузьмича в Telegram');
   });
 });

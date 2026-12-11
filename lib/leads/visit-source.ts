@@ -36,6 +36,7 @@
  */
 import { normalizeWidgetHost } from '@/lib/embed/widget-origin';
 import { OWN_REFERRER_HOSTS } from '@/lib/analytics/bot-detect';
+import { aiLinkWords } from '@/lib/leads/ai-link-mark';
 
 export interface VisitSource {
   referrer_host?: string;
@@ -151,13 +152,17 @@ export function withCleanVisitSource(sd: Record<string, unknown> | undefined): R
 /**
  * Источник визита словами — для строки «Откуда» и уведомления:
  * «пришёл с dzen.ru, метка ссылки «dzen / article»». Не записан — null.
+ * Своя метка ссылки из ответа Кузьмича (lib/leads/ai-link-mark) — словами:
+ * «по ссылке от Кузьмича в Telegram (по метке ссылки)».
  */
 export function visitSourceWords(sd: Record<string, unknown> | null | undefined): string | null {
   const visit = cleanVisitSource(sd ?? null);
   if (!visit) return null;
   const parts: string[] = [];
   if (visit.referrer_host) parts.push(`пришёл с ${visit.referrer_host}`);
-  const utm = [visit.utm_source, visit.utm_medium, visit.utm_campaign].filter(Boolean).join(' / ');
+  const ai = aiLinkWords(visit.utm_source);
+  if (ai) parts.push(`по ссылке ${ai} (по метке ссылки)`);
+  const utm = [ai ? undefined : visit.utm_source, visit.utm_medium, visit.utm_campaign].filter(Boolean).join(' / ');
   if (utm) parts.push(`метка ссылки «${utm}»`);
   return parts.join(', ');
 }

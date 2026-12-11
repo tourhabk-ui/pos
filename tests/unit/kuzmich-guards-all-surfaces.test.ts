@@ -234,3 +234,48 @@ describe('стрим: запасной ответ проходит тот же �
     expect(final).toBe(tokens);
   });
 });
+
+// #4237, третья часть: ссылка на Ведар из ответа Кузьмича в мессенджере несёт
+// метку канала (lib/leads/ai-link-mark), и заявка с сайта по ней знает, что
+// человек пришёл от Кузьмича. На сайте и в виджете метки нет: человек уже на
+// сайте. В историю чата ответ пишется без метки.
+describe('ссылка на Ведар из ответа Кузьмича: метка канала только в мессенджере (#4237)', () => {
+  const LINK_ANSWER = 'Возьмите термос и тёплую куртку. Про перевал: https://vedarai.ru/places/avacha-pass. Там же погода.';
+  const LINK_QUESTION = 'Что взять с собой на Авачинский перевал?';
+
+  async function telegramOrMax(platform: 'tg' | 'max'): Promise<string> {
+    const reply = vi.fn();
+    await aiChat({ chatId: platform === 'tg' ? 201 : 202, text: LINK_QUESTION, mode: 'kuzmich', reply, platform });
+    return field(reply.mock.calls.at(-1)?.[1] as string | undefined, platform);
+  }
+
+  beforeEach(() => {
+    toolsWaterfall.mockResolvedValue({ content: LINK_ANSWER, provider: 'test' });
+    textWaterfall.mockResolvedValue(LINK_ANSWER);
+    directCall.mockResolvedValue(LINK_ANSWER);
+  });
+
+  it('Telegram и MAX: метка своего канала, знак конца фразы — после адреса', async () => {
+    expect(await telegramOrMax('tg')).toContain('https://vedarai.ru/places/avacha-pass?utm_source=kuzmich-telegram. Там же');
+    expect(await telegramOrMax('max')).toContain('https://vedarai.ru/places/avacha-pass?utm_source=kuzmich-max. Там же');
+  });
+
+  it('история чата и память пишут ответ без метки', async () => {
+    await telegramOrMax('tg');
+    const written = dbQuery.mock.calls.flatMap((c) => (Array.isArray(c[1]) ? c[1] : [])).filter((p) => typeof p === 'string');
+    expect(written.some((p) => p.includes('https://vedarai.ru/places/avacha-pass'))).toBe(true);
+    expect(written.some((p) => p.includes('utm_source'))).toBe(false);
+  });
+
+  it('сайт, стрим и виджет: ссылка как есть, без метки', async () => {
+    const web = await webChat(post('http://localhost/api/ai/chat', { message: LINK_QUESTION }));
+    const webText = ((await web.json()) as { data?: { answer?: string } }).data?.answer ?? '';
+    const { tokens } = await readStream(await streamChat(post('http://localhost/api/ai/chat-stream', { message: LINK_QUESTION })));
+    const widget = await widgetChat(post('http://localhost/api/widget/chat', { partnerId: 'mestechko', sessionId: 's2', message: LINK_QUESTION }));
+    const widgetText = ((await widget.json()) as { data?: { answer?: string } }).data?.answer ?? '';
+    for (const [name, text] of [['web', webText], ['web-stream', tokens], ['widget', widgetText]] as const) {
+      expect(text, name).toContain('https://vedarai.ru/places/avacha-pass');
+      expect(text, name).not.toContain('utm_source');
+    }
+  });
+});

@@ -110,6 +110,7 @@ import { handleWatchMessage, deleteWatchDraft, telegramWatchRedirect } from '@/l
 import { UNVERIFIED_CHAT_REPLY } from '@/lib/max/verified-press';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
+import { markAiLinks } from '@/lib/leads/ai-link-mark';
 
 // ── Типы ──────────────────────────────────────────────────────────────────────
 
@@ -3574,9 +3575,16 @@ export async function aiChat(opts: {
    */
   messengerSlotTaken?: boolean;
 }): Promise<void> {
-  const { chatId, text, mode, reply, userId, userName, visionDescription, platform, afterReply, contextNote, shownFacts } = opts;
+  const { chatId, text, mode, userId, userName, visionDescription, platform, afterReply, contextNote, shownFacts } = opts;
   const persist = opts.persist !== false;
   const messenger = platform === 'tg' || platform === 'max';
+  // Ссылки на Ведар в ответе мессенджеру — с меткой канала (#4237,
+  // lib/leads/ai-link-mark): заявка с сайта по такой ссылке знает, что человек
+  // пришёл от Кузьмича в Telegram или MAX. Метится только то, что уходит
+  // человеку: история и заметки памяти пишут ответ без метки.
+  const reply: ReplyFn = messenger
+    ? (id, msg, quick) => opts.reply(id, markAiLinks(msg, platform === 'max' ? 'max' : 'telegram'), quick)
+    : opts.reply;
 
   // Предел на один чат Telegram/MAX — до записи в историю и до модели
   // (защита 02.12, PT-7). Беда над пределом получает готовый блок 112 сразу.
