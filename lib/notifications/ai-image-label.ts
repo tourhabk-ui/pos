@@ -17,7 +17,7 @@
  * подвал AI-канала (`withAiChannelFooter`).
  */
 import type { CoverImage } from '@/lib/notifications/cover-image';
-import { markupStartAround, repairTelegramHtml } from '@/lib/notifications/telegram-html';
+import { cutPointBefore, repairTelegramHtml } from '@/lib/notifications/telegram-html';
 
 export const AI_IMAGE_LABEL = 'Иллюстрация создана ИИ';
 export const AI_IMAGE_LABEL_HTML = `<i>${AI_IMAGE_LABEL}</i>`;
@@ -85,21 +85,12 @@ const NO_LIMIT = Number.MAX_SAFE_INTEGER;
 type Fit = (text: string, limit: number) => string;
 
 /**
- * Срез сырого тела не дальше `end`: не внутри тега, не внутри `&…;`, не
- * между половинами суррогатной пары, по границе слова, если она близко (как у
- * `repairTelegramHtml`). Граница слова сама может лечь внутрь тега (пробел в
- * `<a href=…>`) — тогда срез уходит и от неё к началу тега: обломок `<a`
- * починка показала бы читателю текстом.
+ * Срез сырого тела не дальше `end` — по той же точке, что у
+ * `repairTelegramHtml` (`cutPointBefore`): не внутри тега, не внутри `&…;`,
+ * не между половинами суррогатной пары, по границе слова, если она близко.
  */
 function cutBefore(text: string, end: number): string {
-  let cut = markupStartAround(text, end);
-  const boundary = Math.max(text.lastIndexOf(' ', cut), text.lastIndexOf('\n', cut));
-  if (boundary > cut - 200 && boundary > 0) cut = markupStartAround(text, boundary);
-  // Эмодзи и прочие знаки вне BMP — пара кодовых единиц: половина пары
-  // перед «…» дошла бы до читателя знаком «�».
-  const before = text.charCodeAt(cut - 1);
-  if (cut > 0 && before >= 0xd800 && before <= 0xdbff) cut -= 1;
-  return text.slice(0, cut).trimEnd();
+  return text.slice(0, cutPointBefore(text, end)).trimEnd();
 }
 
 /**
@@ -113,21 +104,32 @@ function cutBefore(text: string, end: number): string {
  * влез и он длиннее среза починкой — тот остаётся нижней границей.
  */
 function longestFit(text: string, room: number, fit: Fit): string {
-  let best = fit(text, room);
-  let end = Math.min(text.length - 1, room);
-  // `end` — позиция в сыром тексте, `best` — длина починенного: единицы
-  // разные (`&` вырастает в `&amp;`), и сравнивать их нельзя. Кандидат
-  // сравнивается с лучшим той же мерой, ниже.
-  for (let i = 0; i < 32 && end > 0; i++) {
-    const candidate = fit(`${cutBefore(text, end)}…`, NO_LIMIT);
+  const floor = fit(text, room);
+  // Текст в `room` починка не режет и закрывающие теги дописывает сверх него:
+  // 991 знак с `<b>` — 995 при месте 993. Такой срез не нижняя граница: он
+  // отбрасывал все честные кандидаты, и подпись ужималась ещё на 64 знака —
+  // уходило около 72 видимых знаков вместо одного слова (ревью 11.12).
+  let best = floor.length <= room ? floor : '';
+  // Самый дальний срез сырого текста, который после починки влезает в `room`, —
+  // делением пополам. Позиция в сыром тексте и длина починенного — разные
+  // единицы (`&` вырастает в `&amp;`, теги закрываются), поэтому перелёт
+  // починенного из позиции не вычитается: с частыми `&` такой шаг уводил срез
+  // на сотни знаков ниже места, а прежде это прятал срез починкой (ревью 11.12).
+  // Длина починенного растёт со срезом почти всюду; где не растёт, поиск
+  // найдёт срез чуть короче, но годный: берётся только влезающий.
+  let lo = 0;
+  let hi = text.length - 1;
+  for (let i = 0; i < 32 && lo < hi; i++) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = fit(`${cutBefore(text, mid)}…`, NO_LIMIT);
     if (candidate.length <= room) {
       if (candidate.length > best.length) best = candidate;
-      break;
+      lo = mid;
+    } else {
+      hi = mid - 1;
     }
-    // Экранирование и закрывающие теги удлинили срез — короче на перелёт.
-    end -= Math.max(1, candidate.length - room);
   }
-  return best;
+  return best || floor;
 }
 
 /**
