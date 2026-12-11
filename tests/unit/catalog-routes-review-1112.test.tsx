@@ -28,7 +28,7 @@ vi.mock('@/hooks/use-wishlist', () => ({
   WISHLIST_LOCAL_ONLY_HINT: '',
 }));
 
-import MarketplaceClient from '@/components/marketplace/MarketplaceClient';
+import MarketplaceClient, { nearestDateDayMonth } from '@/components/marketplace/MarketplaceClient';
 import RoutePathCard from '@/components/routes/RoutePathCard';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -122,5 +122,76 @@ describe('/routes: сердечко избранного 44×44 (11.12)', () => 
     const { container } = render(<RoutePathCard route={route as never} />);
     expect(container.querySelector('[data-testid="route-card-nophoto"]')).not.toBeNull();
     expect(container.querySelector('img')).toBeNull();
+  });
+});
+
+/**
+ * Строка «Ближайшая дата: ДД.ММ» на карточке /catalog (владелец 11.12 «да»,
+ * ответ Связному): одна серая строка сразу под «длительность · оператор»,
+ * только если у тура есть настоящая будущая дата (`nearest_free_date`);
+ * нет даты или дата прошла — строки нет, без «Сезон» и «По запросу».
+ */
+describe('/catalog: «Ближайшая дата: ДД.ММ» на карточке (владелец 11.12)', () => {
+  // 11.12.2026 12:00 по Камчатке.
+  const NOW = new Date('2026-12-11T00:00:00Z');
+  const dated = (id: number, title: string, nearest: unknown, extra: Record<string, unknown> = {}) => ({
+    ...tour(id, 'jeep_safari'), title, nearest_free_date: nearest, ...extra,
+  });
+  function renderDated(tours: unknown[]) {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    return render(
+      <MarketplaceClient initialTours={tours as never} initialTotal={tours.length} initialKey={KEY} summary={SUMMARY as never} />,
+    );
+  }
+  const cardOf = (title: string) => screen.getByRole('heading', { name: title }).closest('div.group') as HTMLElement;
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('будущая дата — строка «Ближайшая дата: ДД.ММ» сразу под «длительность · оператор»', () => {
+    renderDated([dated(1, 'Тур с датой', '2027-06-18')]);
+    const card = cardOf('Тур с датой');
+    const line = within(card).getByTestId('tour-nearest-date');
+    expect(line.textContent).toBe('Ближайшая дата: 18.06');
+    const meta = within(card).getByTestId('tour-card-meta');
+    expect(meta.nextElementSibling).toBe(line);
+    // Серый текст тем же токеном, что строка выше; без бейджа и чипа.
+    expect(line.className).toMatch(/text-\[var\(--text-secondary\)\]/);
+    expect(line.className).not.toMatch(/rounded|bg-|border/);
+    expect(line.children.length).toBe(0);
+  });
+
+  it('сегодняшняя дата по Камчатке — тоже показывается', () => {
+    renderDated([dated(1, 'Тур сегодня', '2026-12-11')]);
+    expect(within(cardOf('Тур сегодня')).getByTestId('tour-nearest-date').textContent).toBe('Ближайшая дата: 11.12');
+  });
+
+  it('даты нет (null или поле не пришло) — строки нет, без «Сезон» и «По запросу» вместо неё', () => {
+    renderDated([
+      dated(1, 'Тур без даты', null),
+      { ...tour(2, 'bears'), title: 'Тур без поля даты' },
+    ]);
+    for (const title of ['Тур без даты', 'Тур без поля даты']) {
+      const card = cardOf(title);
+      expect(within(card).queryByTestId('tour-nearest-date')).toBeNull();
+      expect(card.textContent).not.toMatch(/Ближайшая дата/);
+    }
+  });
+
+  it('прошедшая дата из устаревшей выдачи — строки нет', () => {
+    renderDated([dated(1, 'Тур с прошедшей датой', '2026-12-10')]);
+    const card = cardOf('Тур с прошедшей датой');
+    expect(within(card).queryByTestId('tour-nearest-date')).toBeNull();
+    expect(card.textContent).not.toMatch(/Ближайшая дата/);
+  });
+
+  it('nearestDateDayMonth: формат ДД.ММ, граница «сегодня», мусор — null', () => {
+    expect(nearestDateDayMonth('2027-05-01', '2026-12-11')).toBe('01.05');
+    expect(nearestDateDayMonth('2026-12-11', '2026-12-11')).toBe('11.12');
+    expect(nearestDateDayMonth('2026-12-10', '2026-12-11')).toBeNull();
+    expect(nearestDateDayMonth(null, '2026-12-11')).toBeNull();
+    expect(nearestDateDayMonth(undefined, '2026-12-11')).toBeNull();
+    expect(nearestDateDayMonth('2027-02-30', '2026-12-11')).toBeNull();
+    expect(nearestDateDayMonth('2027-06-18T00:00:00.000Z', '2026-12-11')).toBeNull();
+    expect(nearestDateDayMonth(20270618, '2026-12-11')).toBeNull();
   });
 });

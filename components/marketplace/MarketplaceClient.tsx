@@ -67,6 +67,13 @@ interface Tour {
    * пришло — не знаем, строка прежняя.
    */
   keeps_schedule?: boolean | null;
+  /**
+   * Ближайшая дата со свободными местами 'YYYY-MM-DD' — то же поле строки
+   * выдачи (lib/search/tour-search, nearestFreeDateSql), по которому строится
+   * порядок. Строка «Ближайшая дата: ДД.ММ» на карточке (владелец 11.12 «да»)
+   * берётся только отсюда; не пришло или null — строки нет.
+   */
+  nearest_free_date?: string | null;
 }
 
 /* ─── Constants ─── */
@@ -173,6 +180,32 @@ const CHIP_OFF = 'border-[var(--border)] text-[var(--text-secondary)] hover:text
 const formatDuration = (tour: Tour): string | null => cardDuration(tour);
 
 const rub = (n: number) => `${n.toLocaleString('ru-RU')} ₽`;
+
+/**
+ * «ДД.ММ» ближайшей даты тура для карточки /catalog (владелец 11.12 «да»:
+ * одна серая строка «Ближайшая дата: ДД.ММ» под «длительность · оператор»).
+ *
+ * Дата — только из `nearest_free_date` строки выдачи: ближайшая дата календаря
+ * тура (`tour_availability`) не раньше сегодняшнего дня по Камчатке, не
+ * отменённая и не удалённая, со свободными местами (nearestFreeDateSql).
+ * Ничего не выдумывается: нет даты, дата не строкой 'YYYY-MM-DD' или дата
+ * раньше сегодня — null, и строки на карточке нет (без «Сезон», «По запросу»
+ * и заглушек). Сравнение с сегодняшним днём идёт при отрисовке, поэтому
+ * прошедшая дата из кэша выдачи (600 с на сервере, до 3 мин у CDN для API)
+ * на карточке не появится.
+ */
+export function nearestDateDayMonth(value: unknown, today: string): string | null {
+  if (typeof value !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return null;
+  const [, y, mo, d] = m;
+  const month = Number(mo), day = Number(d);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(Number(y), month - 1, day));
+  if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  if (value < today) return null;
+  return `${d}.${mo}`;
+}
 
 /* ─── Skeleton ─── */
 
@@ -327,6 +360,7 @@ function TourCard({
   // где показан чужой кадр, и только там: свой снимок тура подписи не получает.
   const placeholderCredit = !tour.tour_image && tour.activity_type === 'bears' ? BEAR_FALLBACK.credit : null;
   const duration = formatDuration(tour);
+  const nearestDate = nearestDateDayMonth(tour.nearest_free_date, kamchatkaDate(new Date()));
   const availability = catalogAvailability(tour);
   // Без календаря с записанным сезоном — одна строка «Сезон …, даты — по
   // запросу у оператора» (#3473), а не голое «Даты по запросу».
@@ -409,6 +443,16 @@ function TourCard({
           {duration && <span data-testid="tour-duration">{duration}{' · '}</span>}
           <OperatorNameLink name={tour.operator_name} slug={tour.operator_slug} isPublic={tour.operator_public} className="pointer-events-auto py-1 -my-1" />
         </p>
+
+        {/* Ближайшая дата — одна серая строка сразу под «длительность ·
+            оператор» (владелец 11.12 «да»). Только настоящая будущая дата из
+            данных; нет её — строки нет. Без бейджей и чипов, цвет — тот же
+            приглушённый токен, что у строки выше. */}
+        {nearestDate && (
+          <p data-testid="tour-nearest-date" className="mt-0.5 text-sm text-[var(--text-secondary)]">
+            Ближайшая дата: {nearestDate}
+          </p>
+        )}
 
         {availability !== 'dates' && (
           <p data-testid="tour-availability" className="mt-1 text-[13px] leading-snug text-[var(--text-secondary)]">{availabilityText}</p>
