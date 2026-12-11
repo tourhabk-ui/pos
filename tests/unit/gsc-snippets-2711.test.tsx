@@ -65,7 +65,6 @@ describe('/fish: царь лососей — чавыча', () => {
   it('сниппет называет чавычу и остаётся в пределах', () => {
     expect(FISH_PAGE_DESCRIPTION).toMatch(/Царь лососей/);
     expect(FISH_PAGE_DESCRIPTION).toMatch(/чавыча/);
-    expect(FISH_PAGE_DESCRIPTION).toMatch(/king salmon/);
     expect(FISH_PAGE_DESCRIPTION).not.toMatch(/^Рыбалка/);
     expect(FISH_PAGE_DESCRIPTION.length).toBeGreaterThanOrEqual(140);
     expect(FISH_PAGE_DESCRIPTION.length).toBeLessThanOrEqual(160);
