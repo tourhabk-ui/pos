@@ -63,6 +63,19 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
 }
 
 /**
+ * Есть ли в ответе загрузки сама картинка: токен, адрес или хотя бы один размер.
+ * Что лежит внутри размера, не проверяется: строгая проверка на чужом формате
+ * отсекла бы и настоящие картинки.
+ */
+function carriesPicture(payload: unknown): boolean {
+  if (typeof payload !== 'object' || payload === null) return false;
+  const { token, url, photos } = payload as { token?: unknown; url?: unknown; photos?: unknown };
+  if (typeof token === 'string' && token !== '') return true;
+  if (typeof url === 'string' && url !== '') return true;
+  return typeof photos === 'object' && photos !== null && Object.keys(photos).length > 0;
+}
+
+/**
  * Отправить пост с фото в MAX-канал.
  * photo   — байты картинки: MAX получает их загрузкой (`uploadImage`), а не
  *           адресом. Адрес файла Telegram несёт токен бота, и отданный в MAX
@@ -70,7 +83,8 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
  *           поэтому адреса функция не принимает вовсе (`lib/notifications/tg-file`).
  * caption — подпись под фото (может быть пустой).
  *
- * `notUploaded` — картинка не загрузилась, и сообщения в канале нет: вызывающий
+ * `notUploaded` — картинка не загрузилась (отказ загрузки или ответ без
+ * картинки), и сообщения в канале нет: вызывающий
  * может отправить одну подпись, второго поста не будет. Байты библиотека MAX
  * шлёт своим транспортом (`StreamUploadClient` на `node:https`), а не через
  * `maxFetch`, и корня Минцифры в его доверии нет (проверка 11.12): если адрес
@@ -96,10 +110,17 @@ export async function maxPostPhotoToChannel(
   } catch (e) {
     return { ok: false, notUploaded: true, error: `картинка не загрузилась в MAX: ${e instanceof Error ? e.message : 'без причины'}` };
   }
+  // Ответ сервера загрузки с кодом ниже 400 библиотека принимает за успех, даже
+  // когда картинки в нём нет (страница шлюза, пустое тело, `{}`): вложение тогда
+  // выходит пустым. Сообщение с ним — пост без картинки под видом поста с ней.
+  const image = attachment.toJson();
+  if (!carriesPicture(image.payload)) {
+    return { ok: false, notUploaded: true, error: 'картинка не загрузилась в MAX: сервер загрузки не вернул картинку' };
+  }
 
   try {
     await api.sendMessageToChat(chatId, caption, {
-      attachments: [attachment.toJson()],
+      attachments: [image],
       format: 'html',
     });
     return { ok: true };

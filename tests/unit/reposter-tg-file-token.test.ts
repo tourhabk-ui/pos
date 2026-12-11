@@ -46,7 +46,10 @@ vi.mock('@/lib/max/max-fetch', () => ({
       uploadImage: async (opts: unknown) => {
         uploaded.push(opts);
         if (uploadThrows) throw uploadThrows;
-        return { toJson: () => ({ type: 'image', payload: { token: 'max-upload-token' } }) };
+        // Вложение собирает настоящий класс библиотеки из ответа сервера загрузки,
+        // как в `Api.uploadImage`: пустой ответ даёт пустое вложение, а не выдуманный токен.
+        const { ImageAttachment } = await import('@maxhub/max-bot-api');
+        return new ImageAttachment(uploadAnswer as ConstructorParameters<typeof ImageAttachment>[0]);
       },
       sendMessageToChat: async (chatId: number, text: string, extra: unknown) => {
         sentToMax.push({ chatId, text, extra });
@@ -62,6 +65,8 @@ let useRealPhoto = false;
 /** Что ответит отправка одной подписи. */
 let textReply: { ok: boolean; error?: string; skipped?: boolean } = { ok: true };
 let uploadThrows: Error | null = null;
+/** Что сервер загрузки MAX ответил с кодом ниже 400 — из этого библиотека собирает вложение. */
+let uploadAnswer: Record<string, unknown> = { token: 'max-upload-token' };
 let sendThrows: Error | null = null;
 /** Что Telegram ответит на getFile и на скачивание файла. */
 let getFileReply: Record<string, unknown> = { ok: true, result: { file_id: 'p', file_path: 'photos/file_7.jpg', file_size: PIXEL.length } };
@@ -118,6 +123,7 @@ beforeEach(() => {
   fetched.length = 0;
   useRealPhoto = false;
   uploadThrows = null;
+  uploadAnswer = { token: 'max-upload-token' };
   sendThrows = null;
   fileBody = PIXEL;
   getFileThrows = null;
@@ -477,6 +483,43 @@ describe('репостер', () => {
     expect(sentToMax).toEqual([]);
     expect(r.logged).toContain('пост 1: картинка не загрузилась в MAX: 499: Network error. Подписи нет — в MAX ничего не ушло.');
     expect(r.logged).not.toContain('Подпись MAX');
+  });
+
+  // Ответ сервера загрузки с кодом ниже 400 библиотека MAX принимает за успех,
+  // даже когда картинки в нём нет: страница шлюза и пустое тело дают `{ token: undefined }`,
+  // `{}` и объект ошибки — вложение без токена, адреса и размеров.
+  it.each([
+    ['страница шлюза или пустое тело', { token: undefined }],
+    ['пустой объект', {}],
+    ['объект ошибки', { error_code: 'upload.failed' }],
+    ['пустой список размеров', { photos: {} }],
+  ])('сервер загрузки MAX ответил без картинки (%s) — пустое вложение не шлётся, уходит одна подпись', async (_name, answer) => {
+    useRealPhoto = true;
+    uploadAnswer = answer;
+    const w = await run(() => postPhotoToWebhook(`${CAPTION}\n\n${AI_LABEL}`));
+    expect(w.body).toMatchObject({ ok: true });
+    expect(uploaded).toHaveLength(1);
+    expect(sentToMax).toEqual([]);
+    expect(textSent()).toEqual([CAPTION]);
+    expect(w.logged).toContain('картинка не загрузилась в MAX: сервер загрузки не вернул картинку. В MAX ушла одна подпись.');
+
+    maxCalls.length = 0;
+    const b = await run(postPhotoToBulk);
+    expect(b.body).toMatchObject({ success: true, stats: { processed: 1, errors: 0, photosNotSent: 1 } });
+    expect(sentToMax).toEqual([]);
+    expect(textSent()).toEqual([CAPTION]);
+    expect(b.logged).toContain('пост 1: картинка не загрузилась в MAX: сервер загрузки не вернул картинку. В MAX ушла одна подпись.');
+  });
+
+  it('сервер загрузки MAX вернул размеры картинки вместо токена — пост уходит с картинкой', async () => {
+    useRealPhoto = true;
+    uploadAnswer = { photos: { abc: { token: 'max-photo-token' } } };
+    const r = await run(postPhotoToWebhook);
+    expect(r.body).toMatchObject({ ok: true });
+    expect(sentToMax).toHaveLength(1);
+    expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { photos: { abc: { token: 'max-photo-token' } } } }] });
+    expect(textSent()).toEqual([]);
+    expect(r.logged).toBe('');
   });
 
   it('перенос старых постов: файл не скачался, подписи нет — ошибка, а не пропуск', async () => {
