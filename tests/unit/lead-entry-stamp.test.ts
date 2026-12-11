@@ -78,7 +78,7 @@ beforeEach(() => {
 describe('внутри вызова инструмента', () => {
   it('A2A: вход и инструмент в source_data, канал a2a, подпись — ИИ-агент через A2A', async () => {
     const saved = await withLeadEntry({ entry: 'a2a', tool: 'create_lead' }, () => createLeadDetailed(lead()));
-    expect(saved).toMatchObject({ id: 'lead-1', created: true });
+    expect(saved).toEqual({ id: 'lead-1', created: true });
     const data = insertedSourceData();
     expect(data).toMatchObject({ source: 'mcp', entry: 'a2a', tool: 'create_lead' });
     expect(inserted('source_channel')).toBe('a2a');

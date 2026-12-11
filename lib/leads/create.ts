@@ -19,6 +19,7 @@ import { NOT_CLIENT_CANCELLED_SQL } from '@/lib/leads/client-cancelled';
 import { recordFunnelEvent, type VisitorContext } from '@/lib/funnel/record';
 import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
+import { noteLeadAdminCard } from '@/lib/leads/admin-card';
 
 /**
  * Вид заявки для учёта воронки (#3951) — по роду, который лид уже несёт в
@@ -142,7 +143,13 @@ export async function createLead(params: CreateLeadParams): Promise<string | nul
  * различие нужно двери, которая выдаёт ключ переписки (1350): ключ повтора
  * переписку не открывает — телефон не секрет.
  */
-export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id: string; created: boolean; adminNotified?: boolean } | null> {
+/**
+ * Ушла ли карточка админу (notifyAdminNewLead) по итогу createLeadDetailed.
+ * Хранится отдельно от самого итога: итог { id, created } уходит дальше как
+ * есть — в двери перевозчика и проката и в ответы инструментов, — и лишнее
+ * поле меняло бы их ответ (kernel-pg request-chat, 11.12).
+ */
+export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id: string; created: boolean } | null> {
   const {
     name,
     phone = '',
@@ -211,7 +218,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     try {
       const dupCheck = await pool.query<{ id: string }>(dup.sql, dup.values);
       if (dupCheck.rows.length > 0) {
-        return { id: dupCheck.rows[0].id, created: false, adminNotified: false };
+        return noteLeadAdminCard({ id: dupCheck.rows[0].id, created: false }, false);
       }
     } catch (err) {
       // Не блокируем — дедуп опционален, но отказ проверки не «дубля нет»,
@@ -323,7 +330,7 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     }).catch((e) => console.error('[createLead] notifyAdminNewLead failed:', e));
   }
 
-  // adminNotified — ушла ли карточка админу (п. 5): POST /api/leads по нему
+  // Карточка админу ушла или нет (п. 5): по этому POST /api/leads
   // решает, слать ли заявке без адресата второе сообщение (одно на заявку, 11.12).
-  return leadId ? { id: leadId, created: true, adminNotified: !isLowQuality } : null;
+  return leadId ? noteLeadAdminCard({ id: leadId, created: true }, !isLowQuality) : null;
 }

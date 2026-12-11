@@ -9,6 +9,7 @@ import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { leadProcessor } from '@/lib/services/operators/lead-processor.service';
 import { createLeadDetailed } from '@/lib/leads/create';
+import { adminCardSentFor } from '@/lib/leads/admin-card';
 import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp/request-status';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { attachMcpAttribution, MCP_ATTRIBUTION } from '@/lib/mcp/handoff';
@@ -263,7 +264,7 @@ export async function POST(req: NextRequest) {
   // шлётся, только если карточка не ушла (низкая заполненность формы, повтор
   // за сутки), чтобы заявка не осталась вовсе без сигнала. Заявке оператору
   // «Новая заявка» нужна всегда: в ней исход личной доставки ему.
-  const adminCardSent = created.adminNotified === true;
+  const adminCardSent = adminCardSentFor(created);
   void (async () => {
     const personal = partner
       ? await notifyPartnerNewLeadPersonally({

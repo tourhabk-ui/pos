@@ -107,30 +107,30 @@ describe('дубль заявки', () => {
   });
 
   it('тот же комментарий, другой план (H8) — новая заявка, оператор видит новый план', async () => {
-    expect(await lead(COMMENT)).toMatchObject({ id: 'lead-1', created: true });
-    expect(await lead(COMMENT, OTHER_PLAN)).toMatchObject({ id: 'lead-2', created: true });
+    expect(await lead(COMMENT)).toEqual({ id: 'lead-1', created: true });
+    expect(await lead(COMMENT, OTHER_PLAN)).toEqual({ id: 'lead-2', created: true });
   });
 
   it('тот же план, тот же комментарий — прежняя заявка, без второй', async () => {
     await lead(COMMENT);
-    expect(await lead(COMMENT)).toMatchObject({ id: 'lead-1', created: false });
+    expect(await lead(COMMENT)).toEqual({ id: 'lead-1', created: false });
     expect(table).toHaveLength(1);
   });
 
   it('один план у заявок на разные туры (агент с plan_id) — две заявки, а не одна', async () => {
     await lead('[Заявка на бронь] Тур "Вулкан" (ID1), дата 2030-08-02');
-    expect(await lead('[Заявка на бронь] Тур "Сплав" (ID2), дата 2030-08-03')).toMatchObject({ id: 'lead-2', created: true });
+    expect(await lead('[Заявка на бронь] Тур "Сплав" (ID2), дата 2030-08-03')).toEqual({ id: 'lead-2', created: true });
   });
 
   it('из планировщика без комментария — повтор того же плана ловится', async () => {
     await lead(undefined);
-    expect(await lead(undefined)).toMatchObject({ id: 'lead-1', created: false });
-    expect(await lead(undefined, OTHER_PLAN)).toMatchObject({ id: 'lead-2', created: true });
+    expect(await lead(undefined)).toEqual({ id: 'lead-1', created: false });
+    expect(await lead(undefined, OTHER_PLAN)).toEqual({ id: 'lead-2', created: true });
   });
 
   it('неполный план — заявка создаётся, дубль по прежнему правилу', async () => {
     const r = await createLeadDetailed({ name: 'Тест', phone: PHONE, comment: 'Хочу тур', source_data: { plan: { v: 1, party: { adults: 2 }, days: [], estimate: {} } } });
-    expect(r).toMatchObject({ id: 'lead-1', created: true });
+    expect(r).toEqual({ id: 'lead-1', created: true });
     const dup = dbCalls.find((c) => /SELECT id FROM leads/.test(c.sql))!;
     expect(dup.sql).not.toMatch(/plan_fingerprint/);
   });
