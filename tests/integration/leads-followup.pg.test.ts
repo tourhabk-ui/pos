@@ -675,6 +675,53 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       for (const text of [line, promptLine]) expect(text).not.toMatch(/Иван|Петров/);
     });
 
+    it('дайджест: длинный комментарий, разрезанный чтением базы посреди телефона, — обрубка нет ни в Telegram, ни в промпте', async () => {
+      // База отдаёт LEFT(comment, n). Строка ровно в предел чтения читалась
+      // целой, и половина телефона на границе проходила маску (ревью 11.12).
+      // Ссылка впереди маскируется в «[ссылка]», и строка укладывается в показ.
+      const { DIGEST_TEXT_READ_MAX } = await import('@/lib/leads/daily-digest');
+      const url = `https://example.com/${'a'.repeat(DIGEST_TEXT_READ_MAX - 10 - 'https://example.com/'.length)}`;
+      const { rows: [fresh] } = await pool.query<{ id: string }>(
+        `INSERT INTO leads (name, phone, comment, status, operator_id, source_data, created_at)
+         VALUES ('Иван Петров', '+79141234567', $1, 'ai_qualified', NULL, '{"source":"website"}'::jsonb, NOW())
+         RETURNING id::text AS id`,
+        [`${url} +7 914 123-45-67 и ещё про вулкан`],
+      );
+      const { callAIWithModelDirect } = await import('@/lib/ai/providers');
+      const ai = vi.mocked(callAIWithModelDirect);
+      ai.mockClear();
+      const sent: string[] = [];
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { text?: string };
+        if (body.text) sent.push(body.text);
+        return new Response('{"ok":true}', { status: 200 });
+      });
+      const prevToken = process.env.TELEGRAM_BOT_TOKEN;
+      const prevChat = process.env.TELEGRAM_CHAT_ID;
+      process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+      process.env.TELEGRAM_CHAT_ID = '1';
+      const { NextRequest } = await import('next/server');
+      const { GET } = await import('@/app/api/cron/digest/route');
+      try {
+        const res = await GET(new NextRequest('http://localhost/api/cron/digest?force=1', {
+          headers: { authorization: `Bearer ${CRON_SECRET}` },
+        }));
+        expect(res.status).toBe(200);
+      } finally {
+        fetchSpy.mockRestore();
+        if (prevToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = prevToken;
+        if (prevChat === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = prevChat;
+        await pool.query(`DELETE FROM leads WHERE id = $1`, [fresh!.id]);
+      }
+      const short = fresh!.id.slice(0, 8);
+      const line = sent.join('\n').split('\n').find((l) => l.includes(`<code>${short}</code>`));
+      const promptLine = ai.mock.calls[0]![0].map((m) => m.content).join('\n').split('\n').find((l) => l.includes(`заявка ${short}`));
+      for (const [where, text] of [['Telegram', line], ['промпт', promptLine]] as const) {
+        expect(text, where).toContain('[ссылка]');
+        expect(text, where).not.toMatch(/\+7|914|123/);
+      }
+    });
+
     it('конвейер leads-process берёт настоящие заявки и не берёт псевдолиды', async () => {
       const { leadProcessor } = await import('@/lib/services/operators/lead-processor.service');
       const processed = vi.mocked(leadProcessor.process);
@@ -1762,13 +1809,19 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
         const first = await triedCompanies(group);
         expect(first).toHaveLength(1);
         expect(first).not.toContain(x);
-        await pool.query(`UPDATE partners SET slug = 'slug-given-later' WHERE id = $1`, [x]);
-        // Страница заявки по-прежнему видит отказ адресата: из него построен вид
-        // «заявка передана другим операторам».
+        // Страница заявки видит отказ адресата — и пока адреса у него нет, и
+        // когда его дали: из отказа построен вид «заявка передана другим операторам».
         const { REQUEST_STATUS_BY_LEAD_SQL } = await import('@/lib/mcp/request-status');
+        const answerId = (await pool.query<{ id: string }>(
+          `SELECT id::text AS id FROM partner_incoming_answers WHERE partner_id = $1 AND subject_id = $2`, [x, group],
+        )).rows[0]!.id;
+        const before = (await pool.query(REQUEST_STATUS_BY_LEAD_SQL, [group])).rows[0];
+        expect(before).toMatchObject({ lead_declined_by: x, lead_declined_answer: 'decline', lead_addressed: false });
+        expect(String(before.lead_declined_answer_id)).toBe(answerId);
+        await pool.query(`UPDATE partners SET slug = 'slug-given-later' WHERE id = $1`, [x]);
         const view = (await pool.query(REQUEST_STATUS_BY_LEAD_SQL, [group])).rows[0];
         expect(view).toMatchObject({ lead_declined_by: x, lead_declined_answer: 'decline', lead_addressed: false });
-        expect(view.lead_declined_answer_id).not.toBeNull();
+        expect(String(view.lead_declined_answer_id)).toBe(answerId);
         await nextRun([group], '3 hours');
         await deliverNotices();
         await callFollowup();
@@ -1778,6 +1831,48 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
         await pool.query(`DELETE FROM leads`);
         await pool.query(`DELETE FROM operator_tours WHERE operator_id = $1`, [x]);
         await pool.query(`DELETE FROM partners WHERE id = $1`, [x]);
+      }
+    });
+
+    it('ступень «по интересам»: заявку получает компания на витрине с живым туром — не скрытая, не тестовая и не с выключенным туром', async () => {
+      // Совпадение с интересом — первый ключ, жребий дня решает ничью внутри
+      // ступени. Роли раздаются по жребию сегодняшнего дня: скрытая, тестовая и
+      // компания с выключенным туром стоят в жребии раньше той, что должна
+      // получить заявку. Пропусти ступень любое из условий — заявка ушла бы им.
+      const { companyLot, offerOrderDay } = await import('@/lib/tours/offer-order');
+      const day = offerOrderDay();
+      const [hidden, test, off, live] = [0, 1, 2, 3]
+        .map((i) => `5e1f0c2d-0000-4000-8000-00000000010${i}`)
+        .sort((a, b) => companyLot(day, a) - companyLot(day, b) || (a < b ? -1 : 1));
+      const companies: Array<[string, string, boolean, boolean, boolean, number]> = [
+        // id, slug, на витрине, тестовый профиль, тур включён, чат
+        [hidden!, 'sf-hidden', false, false, true, 7300001],
+        [test!, 'sf-test', false, true, true, 7300002],
+        [off!, 'sf-off', true, false, false, 7300003],
+        [live!, 'sf-live', true, false, true, 7300004],
+      ];
+      try {
+        for (const [id, slug, isPublic, isTest, tourOn, chat] of companies) {
+          await pool.query(
+            `INSERT INTO partners (id, name, category, contact, is_verified, is_public, is_test, slug, max_chat_id)
+             VALUES ($1::uuid, $2, 'operator', '{"phone":"+70000000000"}', TRUE, $3, $4, $2, $5::bigint)`,
+            [id, slug, isPublic, isTest, chat],
+          );
+          await pool.query(
+            `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours)
+             VALUES ($1::uuid, 'Тур проверки витрины', 15000, 10, $2, TRUE, 'storefront_probe', 'easy', 8)`,
+            [id, tourOn],
+          );
+        }
+        const l = await lead('Интерес к туру проверки витрины', 'new', '3 hours', { sourceData: { interests: ['storefront_probe'] } });
+        await callFollowup();
+        expect(await triedCompanies(l)).toEqual(['sf-live']);
+        expect((await stored(l)).sd).toMatchObject({ notified_operators: ['sf-live'] });
+      } finally {
+        const ids = companies.map(([id]) => id);
+        await pool.query(`DELETE FROM leads`);
+        await pool.query(`DELETE FROM operator_tours WHERE operator_id = ANY($1::uuid[])`, [ids]);
+        await pool.query(`DELETE FROM partners WHERE id = ANY($1::uuid[])`, [ids]);
       }
     });
 
@@ -2259,6 +2354,10 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       const { REQUEST_STATUS_BY_LEAD_SQL, buildRequestView } = await import('@/lib/mcp/request-status');
       const view = buildRequestView((await pool.query(REQUEST_STATUS_BY_LEAD_SQL, [legacy])).rows[0], Date.now());
       expect(view.human).toBe('Заявка передана менеджеру Ведара для ручной обработки.');
+      // Причину передачи вид читает из базы: «связались» после передачи П1 ставил человек.
+      const personRow = (await pool.query(REQUEST_STATUS_BY_LEAD_SQL, [contactedByPerson])).rows[0];
+      expect(personRow.lead_escalated_reason).toBe('no_operators');
+      expect(buildRequestView(personRow, Date.now()).human).not.toBe('Заявка передана менеджеру Ведара для ручной обработки.');
 
       const { NextRequest } = await import('next/server');
       const { GET } = await import('@/app/api/cron/followups/route');

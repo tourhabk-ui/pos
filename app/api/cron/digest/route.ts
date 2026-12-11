@@ -33,7 +33,7 @@ import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lea
 import { recordCronRun } from '@/lib/agents/cron-heartbeat';
 import { logAgentRun } from '@/lib/agents/run-logger';
 import {
-  DAILY_DIGEST_AGENT_ID, DIGEST_TEXT_READ_MAX, dailyDigestAlreadySent, dailyDigestDate, digestLeadInterest, isDailyDigestWindow,
+  DAILY_DIGEST_AGENT_ID, DIGEST_TEXT_SQL_READ, dailyDigestAlreadySent, dailyDigestDate, digestLeadInterest, isDailyDigestWindow,
 } from '@/lib/leads/daily-digest';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { untrustedField } from '@/lib/ai/untrusted';
@@ -214,7 +214,7 @@ async function collectMetrics(): Promise<PlatformMetrics> {
         `SELECT id::text, LEFT(route_title, $2::int) AS route_title, LEFT(comment, $2::int) AS comment, name, created_at::text
          FROM leads WHERE status = ANY($1::text[]) AND NOT ${WIDGET_CHAT_PSEUDO_LEAD_SQL}
          ORDER BY created_at DESC LIMIT 8`,
-        [[...UNATTENDED_LEAD_STATUSES], DIGEST_TEXT_READ_MAX],
+        [[...UNATTENDED_LEAD_STATUSES], DIGEST_TEXT_SQL_READ],
       );
       // Маска — здесь же: наружу из чтения выходит только готовая строка.
       return r.rows.map((row): LeadDetail => ({ id: row.id, interest: digestLeadInterest(row), created_at: row.created_at }));

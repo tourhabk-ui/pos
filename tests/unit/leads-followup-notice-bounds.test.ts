@@ -284,6 +284,33 @@ describe('сообщение компании не показывает боль
     expect(texts({ interests: [pad(20) + ' +7 914 123-45-67'] }).operator).toContain('[телефон]');
   });
 
+  it('короткое имя на границе строки не проходит обрубком: его прячет маска значения, до сборки строки', () => {
+    // Строка сообщения режется на пределе длины уже после маски значений.
+    // Второй слой — маска готовой строки — разрезанное имя не узнаёт, а части
+    // короче трёх знаков не прячет вовсе (ревью 11.12).
+    const SHORT = 'Ян Ли';
+    const pad = (n: number) => 'Хотим на вулкан и к океану, '.repeat(10).slice(0, n);
+    for (let at = 0; at <= 120; at++) {
+      const sd = { interests: [pad(150), `${pad(at)} ${SHORT} вечером`] };
+      const short = { id: 'l-1', name: SHORT, phone: PHONE, source_data: sd };
+      const operator = operatorQueueNotice(short);
+      const stub = String(adminEscalationAlert(short, 'no_operators', { notified: 0, sentUnconfirmed: 0, undelivered: 0 }, CABINET).stub);
+      for (const [where, body] of [['компании', operator], ['в заглушку Telegram', stub]] as const) {
+        expect(body, `${where}, имя с ${at}`).not.toMatch(/Ян|Ли/);
+      }
+    }
+  });
+
+  it('имя и телефон в сообщении менеджеру — текстом, а не разметкой: MAX читает его как HTML', () => {
+    const alert = adminEscalationAlert(
+      { id: 'l-1', name: '<b>Анна</b> & <a href="x">', phone: '+7 <i>914</i>', source_data: null },
+      'no_operators', { notified: 0, sentUnconfirmed: 0, undelivered: 0 }, CABINET,
+    );
+    expect(alert.text).toContain('<b>Имя:</b> &lt;b&gt;Анна&lt;/b&gt; &amp; &lt;a href=');
+    expect(alert.text).toContain('<b>Телефон:</b> +7 &lt;i&gt;914&lt;/i&gt;');
+    expect(alert.text).not.toMatch(/<b>Анна|<a href|<i>914/);
+  });
+
   it.each([
     ['заявка из планировщика', PLANNER_SOURCE],
     ['имена и контакты в свободных полях', HOSTILE],
