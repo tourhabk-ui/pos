@@ -59,9 +59,12 @@ export function aiLinkWords(utmSource: string | null | undefined): string | null
  * Кандидат в адрес Ведара в тексте: схема, хост и всё до пробела, кавычки,
  * скобки или угловой скобки — так адрес не захватывает разметку `<a href="…">`
  * и Markdown `[…](…)` вокруг себя. Похожий хост («vedarai.ru.evil.example»)
- * сюда попадает и отсеивается строгой проверкой в `markAiLink`.
+ * сюда попадает и отсеивается строгой проверкой в `markAiLink`. Знак перед
+ * схемой — отдельной группой, а не просмотром назад: модуль доходит до
+ * браузера (трекер визита читает `aiLinkWords`), а старые браузеры просмотра
+ * назад не знают (сторож tests/unit/client-regex-no-lookbehind.test.tsx).
  */
-const SITE_URL_RE = /(?<![A-Za-z0-9])https?:\/\/(?:www\.)?vedarai\.ru[^\s<>"'«»()[\]{}|\\^`*]*/gi;
+const SITE_URL_RE = /(^|[^A-Za-z0-9])(https?:\/\/(?:www\.)?vedarai\.ru[^\s<>"'«»()[\]{}|\\^`*]*)/gi;
 /**
  * Знаки после адреса, которые в адрес не входят: конец фразы («…маршрут.»,
  * «…здесь:») и закрывающее выделение Markdown (`_…_`, `~…~`). Звёздочка
@@ -83,9 +86,9 @@ export function markAiLink(url: string, channel: AiLinkChannel): string {
 
 /** Все адреса Ведара в тексте ответа — с меткой канала. */
 export function markAiLinks(text: string, channel: AiLinkChannel): string {
-  return text.replace(SITE_URL_RE, (found) => {
+  return text.replace(SITE_URL_RE, (_all, before: string, found: string) => {
     const tail = TRAILING_PUNCT_RE.exec(found)?.[0] ?? '';
     const url = tail ? found.slice(0, -tail.length) : found;
-    return `${markAiLink(url, channel)}${tail}`;
+    return `${before}${markAiLink(url, channel)}${tail}`;
   });
 }
