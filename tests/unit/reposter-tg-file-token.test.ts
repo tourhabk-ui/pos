@@ -54,6 +54,7 @@ vi.mock('@/lib/max/max-fetch', () => ({
       sendMessageToChat: async (chatId: number, text: string, extra: unknown) => {
         sentToMax.push({ chatId, text, extra });
         if (sendThrows) throw sendThrows;
+        if (sendThrowsOnText !== null && text === sendThrowsOnText) throw new Error('MAX API 502');
         return {};
       },
     },
@@ -76,10 +77,20 @@ let fileBody: Buffer = PIXEL;
 let getFileThrows: Error | null = null;
 /** Подпись поста, который перенос старых постов прочтёт из пересылки. */
 let forwardedCaption: string | undefined = CAPTION;
+type PhotoSize = { file_id: string; width: number; height: number };
+/** Размеры фото в пересылке: Telegram отдаёт их от меньшего к большему. */
+const TWO_SIZES: PhotoSize[] = [{ file_id: 'small', width: 1, height: 1 }, { file_id: 'p', width: 10, height: 10 }];
+let forwardedPhoto: PhotoSize[] = TWO_SIZES;
+/** Свой ответ пересылки по номеру поста — когда переносится несколько постов разом. */
+let forwardedFor: ((messageId: number) => Record<string, unknown>) | null = null;
+/** Свой ответ getFile по file_id. */
+let getFileFor: ((fileId: string) => Record<string, unknown>) | null = null;
+/** Текст сообщения, которое клиент MAX не подтверждает; остальные проходят. */
+let sendThrowsOnText: string | null = null;
 const fetched: string[] = [];
 
 function installFetch(): void {
-  vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: { body?: unknown }) => {
     const u = String(url);
     fetched.push(u);
     // Настоящий fetch кладёт адрес запроса — с токеном — в `res.url`; ответ
@@ -94,11 +105,16 @@ function installFetch(): void {
       return reply(fileStatus === 200 ? fileBody : '', { status: fileStatus });
     }
     if (u.endsWith('/forwardMessage')) {
-      return reply(JSON.stringify({ ok: true, result: { message_id: 900, photo: [{ file_id: 'small', width: 1, height: 1 }, { file_id: 'p', width: 10, height: 10 }], caption: forwardedCaption } }));
+      if (forwardedFor) {
+        const asked = JSON.parse(String(init?.body)) as { message_id: number };
+        return reply(JSON.stringify(forwardedFor(asked.message_id)));
+      }
+      return reply(JSON.stringify({ ok: true, result: { message_id: 900, photo: forwardedPhoto, caption: forwardedCaption } }));
     }
     if (u.endsWith('/deleteMessage')) return reply(JSON.stringify({ ok: true, result: true }));
     if (u.includes('/getFile')) {
       if (getFileThrows) throw getFileThrows;
+      if (getFileFor) return reply(JSON.stringify(getFileFor(new URL(u).searchParams.get('file_id') ?? '')));
       return reply(JSON.stringify(getFileReply));
     }
     return reply(JSON.stringify({ ok: false, description: 'unexpected' }));
@@ -131,6 +147,10 @@ beforeEach(() => {
   fileStatus = 200;
   fileThrows = null;
   forwardedCaption = CAPTION;
+  forwardedPhoto = TWO_SIZES;
+  forwardedFor = null;
+  getFileFor = null;
+  sendThrowsOnText = null;
   textReply = { ok: true };
   vi.stubEnv('REPOSTER_TG_BOT_TOKEN', BOT);
   vi.stubEnv('REPOSTER_WEBHOOK_SECRET', 'test-secret');
@@ -275,13 +295,13 @@ async function postPhotoToWebhook(caption: string | null = CAPTION): Promise<Res
   }));
 }
 
-/** Перенос одного старого поста с фото. */
-async function postPhotoToBulk(): Promise<Response> {
+/** Перенос старых постов: без аргументов — один пост с номером 1. */
+async function postPhotoToBulk(fromId = 1, toId = fromId): Promise<Response> {
   const { POST } = await import('@/app/api/bots/reposter/bulk/route');
   return POST(new NextRequest('http://localhost/api/bots/reposter/bulk', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ source_chat_id: '@kamchatka_real', dump_chat_id: 42, from_id: 1, to_id: 1 }),
+    body: JSON.stringify({ source_chat_id: '@kamchatka_real', dump_chat_id: 42, from_id: fromId, to_id: toId }),
   }));
 }
 
@@ -587,5 +607,63 @@ describe('репостер', () => {
     expect(r.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 0, errors: 1, photosNotSent: 1 } });
     expect(maxCalls).toEqual([]);
     expect(r.logged).toContain('пост 1: фото не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. Подписи нет — в MAX ничего не ушло.');
+  });
+
+  // Telegram хранит фото в нескольких размерах, от меньшего к большему: у
+  // маленькой картинки размер один, у обычной — три и больше. В остальных
+  // случаях переноса размеров два, а на двух «последний» и «второй» совпадают,
+  // и пост с одним размером не проверяется вовсе.
+  it.each([
+    ['один размер', [{ file_id: 'only', width: 90, height: 90 }], 'only'],
+    ['три размера', [
+      { file_id: 's', width: 90, height: 60 }, { file_id: 'm', width: 320, height: 213 }, { file_id: 'l', width: 1280, height: 853 },
+    ], 'l'],
+  ])('перенос старых постов: у фото %s — пост уходит с картинкой, у Telegram запрошен самый большой', async (_name, photo, largest) => {
+    useRealPhoto = true;
+    forwardedPhoto = photo;
+    const r = await run(postPhotoToBulk);
+    expect(r.body).toEqual({ success: true, stats: { processed: 1, skipped: 0, errors: 0, photosNotSent: 0, total: 1 } });
+    expect(fetched.filter((u) => u.includes('/getFile'))).toEqual([`https://api.telegram.org/bot${BOT}/getFile?file_id=${largest}`]);
+    expect(uploaded).toHaveLength(1);
+    expect(sentToMax).toHaveLength(1);
+    expect(sentToMax[0].text).toBe(CAPTION);
+    expect(sentToMax[0].extra).toMatchObject({ attachments: [{ type: 'image', payload: { token: 'max-upload-token' } }] });
+    expect(textSent()).toEqual([]);
+    expect(r.logged).toBe('');
+  });
+
+  // Остальные случаи переносят один пост с номером 1: счётчик, ставший флагом,
+  // и лог с номером начала или конца диапазона на одном посте не видны.
+  it('перенос старых постов: несколько постов за вызов — счёт по каждому посту, лог называет номер своего поста', async () => {
+    useRealPhoto = true;
+    // 5 — фото не скачалось, подпись есть; 6 — фото дошло; 7 — фото не
+    // скачалось, подписи нет; 8 и 9 — сообщения нет; 10 — картинка загружена,
+    // MAX сообщение не подтвердил; 11 и 12 — стикеры, такой тип не переносится.
+    forwardedFor = (id) => {
+      if (id === 8 || id === 9) return { ok: false, description: 'Bad Request: message to forward not found' };
+      if (id === 11 || id === 12) return { ok: true, result: { message_id: 900 + id, sticker: { file_id: `st${id}` } } };
+      return {
+        ok: true,
+        result: {
+          message_id: 900 + id,
+          photo: [{ file_id: `small${id}`, width: 1, height: 1 }, { file_id: `p${id}`, width: 10, height: 10 }],
+          caption: id === 7 ? undefined : `Пост ${id}.`,
+        },
+      };
+    };
+    getFileFor = (fileId) => (fileId === 'p5' || fileId === 'p7'
+      ? { ok: false, description: 'Bad Request: invalid file_id' }
+      : { ok: true, result: { file_path: 'photos/file_7.jpg', file_size: PIXEL.length } });
+    sendThrowsOnText = 'Пост 10.';
+    const r = await run(() => postPhotoToBulk(5, 12));
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ success: true, stats: { processed: 2, skipped: 4, errors: 2, photosNotSent: 2, total: 8 } });
+    // Подпись поста 5 ушла одна; посты 6 и 10 ушли в клиент MAX с картинкой.
+    expect(textSent()).toEqual(['Пост 5.']);
+    expect(sentToMax.map((m) => m.text)).toEqual(['Пост 6.', 'Пост 10.']);
+    expect(logs.filter((l) => l.startsWith('[reposter/bulk]'))).toEqual([
+      '[reposter/bulk] пост 5: фото не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. В MAX ушла одна подпись.',
+      '[reposter/bulk] пост 7: фото не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. Подписи нет — в MAX ничего не ушло.',
+    ]);
   });
 });
