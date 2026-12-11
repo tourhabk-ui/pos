@@ -85,6 +85,15 @@ const PINNED = 'claude-opus-5-5';
  */
 const PINNED_OPENROUTER = 'anthropic/claude-opus-5.5';
 
+/**
+ * 11.12 (слово владельца «делай грок», «грок 4.7»): третий провайдер рук —
+ * AGENTS_PROVIDER=xai, модель `grok-4.7` (точный id из GET api.x.ai/v1/models и
+ * docs.x.ai/docs/models). Claude Code идёт на api.x.ai через переходник
+ * scripts/xai-anthropic-shim.mjs на 127.0.0.1:8787, ключ — секрет XAI_API_KEY.
+ * По умолчанию руки по-прежнему на Anthropic; xai включается переменной.
+ */
+const PINNED_XAI = 'grok-4.7';
+
 describe('модель руки задана явно', () => {
   for (const wf of HANDS) {
     const src = readFileSync(join(process.cwd(), wf), 'utf-8');
@@ -95,7 +104,7 @@ describe('модель руки задана явно', () => {
       // Anthropic, `claude-opus-5-5`; при AGENTS_PROVIDER=openrouter — та же
       // голова `anthropic/claude-opus-5.5`. Строка замороженная целиком.
       expect(src).toContain(
-        `--model \${{ vars.AGENTS_PROVIDER == 'openrouter' && '${PINNED_OPENROUTER}' || '${PINNED}' }}`,
+        `--model \${{ vars.AGENTS_PROVIDER == 'openrouter' && '${PINNED_OPENROUTER}' || vars.AGENTS_PROVIDER == 'xai' && '${PINNED_XAI}' || '${PINNED}' }}`,
       );
     });
 
@@ -105,11 +114,23 @@ describe('модель руки задана явно', () => {
       // antropic». При AGENTS_PROVIDER=openrouter — OPENROUTER_API_KEY, как
       // было с 03.11. Адрес API переключается тем же условием.
       expect(src).toContain(
-        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || secrets.ANTHROPIC_API_KEY }}",
+        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && secrets.XAI_API_KEY || secrets.ANTHROPIC_API_KEY }}",
       );
       expect(src).toContain(
-        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || 'https://api.anthropic.com' }}",
+        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}",
       );
+    });
+
+    it(`${wf} — при AGENTS_PROVIDER=xai все роли моделей ведут на ${PINNED_XAI}, переходник берётся из main`, () => {
+      // Иначе Claude Code пошёл бы на api.x.ai с именем claude-haiku-… /
+      // claude-sonnet-… и получил бы 404 на первом же служебном запросе.
+      for (const v of ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
+        expect(src).toMatch(new RegExp(`${v}: \\$\\{\\{[^}]*AGENTS_PROVIDER == 'xai' && '${PINNED_XAI}'`));
+      }
+      // Переходник — из main отдельной выборкой, не из ветки PR (ключ xAI идёт
+      // через него насквозь), и только при xai.
+      expect(src).toMatch(/sparse-checkout: scripts\/xai-anthropic-shim\.mjs/);
+      expect(src).toMatch(/if: vars\.AGENTS_PROVIDER == 'xai'/);
     });
 
     it(`${wf} — токен подписки рядом с ключом не задан`, () => {
