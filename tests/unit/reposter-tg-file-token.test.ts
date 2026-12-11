@@ -37,7 +37,10 @@ vi.mock('@/lib/notifications/max-channel', async (orig) => {
   const real = await orig<typeof import('@/lib/notifications/max-channel')>();
   return {
     ...real,
-    maxPostToChannel: async (...args: unknown[]) => { maxCalls.push({ fn: 'text', args }); return textReply; },
+    maxPostToChannel: async (...args: unknown[]) => {
+      maxCalls.push({ fn: 'text', args });
+      return useRealText ? (real.maxPostToChannel as (...a: unknown[]) => Promise<unknown>)(...args) : textReply;
+    },
     maxPostPhotoToChannel: async (...args: unknown[]) => {
       maxCalls.push({ fn: 'photo', args });
       return useRealPhoto ? (real.maxPostPhotoToChannel as (...a: unknown[]) => Promise<unknown>)(...args) : { ok: true };
@@ -71,6 +74,8 @@ vi.mock('@/lib/max/max-fetch', () => ({
 }));
 
 let useRealPhoto = false;
+/** Отправка текста идёт настоящей функцией (до подделанного клиента MAX), а не ответом `textReply`. */
+let useRealText = false;
 /** Что ответит отправка одной подписи. */
 let textReply: { ok: boolean; error?: string; skipped?: boolean } = { ok: true };
 let uploadThrows: Error | null = null;
@@ -159,6 +164,7 @@ beforeEach(() => {
   deleteThrows = false;
   realAdminGate = false;
   useRealPhoto = false;
+  useRealText = false;
   uploadThrows = null;
   uploadAnswer = { token: 'max-upload-token' };
   sendThrows = null;
@@ -601,7 +607,38 @@ describe('репостер', () => {
     expect(b.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 0, errors: 1, photosNotSent: 0 } });
     expect(uploaded).toEqual([]);
     expect(sentToMax).toEqual([]);
-    expect(w.logged).toContain('MAX_CHANNEL_ID is not a valid number');
+    // К MAX не обращались: лог говорит «не отправлен», а не «не подтвердил, мог дойти»
+    // (ревью #4281). Перенос в этой ветке в лог не пишет ничего.
+    expect(w.logged).toBe('[reposter] пост с фото не отправлен в MAX: MAX_CHANNEL_ID is not a valid number.');
+    expect(b.logged).toBe(w.logged);
+  });
+
+  it('картинка не скачалась, id канала MAX — не число: подпись не отправлялась, лог не говорит «могла дойти»', async () => {
+    useRealText = true;
+    vi.stubEnv('MAX_CHANNEL_ID', 'kamchatka-news');
+    getFileReply = { ok: false, description: 'Bad Request: invalid file_id' };
+    const w = await run(postPhotoToWebhook);
+    expect(w.body).toEqual({ ok: false, error: 'MAX_CHANNEL_ID is not a valid number' });
+    expect(w.logged).toBe('[reposter] фото поста не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. '
+      + 'Подпись не отправлена: MAX_CHANNEL_ID is not a valid number.');
+    logs.length = 0;
+    const b = await run(postPhotoToBulk);
+    expect(b.body).toMatchObject({ success: true, stats: { processed: 0, skipped: 0, errors: 1, photosNotSent: 1, total: 1 } });
+    expect(b.logged).toBe('[reposter/bulk] пост 1: фото не скачалось из Telegram: Telegram не отдал файл: Bad Request: invalid file_id. '
+      + 'Подпись не отправлена: MAX_CHANNEL_ID is not a valid number.');
+    // Подпись дошла до функции отправки дважды (вебхук и перенос), до клиента MAX — ни разу.
+    expect(textSent()).toHaveLength(2);
+    expect(sentToMax).toEqual([]);
+  });
+
+  it('текстовый пост, id канала MAX — не число: лог говорит «не отправлена», а не «не подтвердил»', async () => {
+    useRealText = true;
+    vi.stubEnv('MAX_CHANNEL_ID', 'kamchatka-news');
+    const r = await run(() => postToWebhook({ text: 'Тропа к водопаду открыта.' }));
+    expect(r.body).toEqual({ ok: false, error: 'MAX_CHANNEL_ID is not a valid number' });
+    expect(r.logged).toBe('[reposter] часть 1 из 1 не отправлена в MAX: MAX_CHANNEL_ID is not a valid number. '
+      + 'Подтверждено частей до неё: 0, дальше части не слались.');
+    expect(sentToMax).toEqual([]);
   });
 
   it('перенос старых постов: картинка не загрузилась, подпись — одна пометка ИИ: в MAX ничего, лог не говорит про подпись', async () => {
@@ -877,6 +914,25 @@ describe('репостер', () => {
 });
 
 describe('maxPostPhotoToChannel', () => {
+  // Отказ до обращения к MAX и отказ, который вернул сам MAX, вызывающий различает
+  // по отметке `notSent`: от неё зависит, скажет ли лог «мог дойти» (ревью #4281).
+  it('id канала — не число: к MAX не обращались, исход отмечен notSent; отказ MAX — без отметки', async () => {
+    useRealPhoto = true;
+    useRealText = true;
+    const { maxPostPhotoToChannel, maxPostToChannel } = await import('@/lib/notifications/max-channel');
+    const notSent = { ok: false, notSent: true, error: 'MAX_CHANNEL_ID is not a valid number' };
+    expect(await maxPostPhotoToChannel(PIXEL, CAPTION, 'kamchatka-news')).toEqual(notSent);
+    expect(await maxPostToChannel('Новость дня.', 'kamchatka-news')).toEqual(notSent);
+    expect(uploaded).toEqual([]);
+    expect(sentToMax).toEqual([]);
+
+    expect(await maxPostToChannel('Новость дня.', '-100500')).toEqual({ ok: true });
+    sendThrows = new Error('MAX API 502');
+    expect(await maxPostToChannel('Новость дня.', '-100500')).toEqual({ ok: false, error: 'MAX API 502' });
+    expect(await maxPostPhotoToChannel(PIXEL, CAPTION, '-100500')).toEqual({ ok: false, error: 'MAX API 502' });
+    expect(sentToMax.map((m) => m.chatId)).toEqual([-100500, -100500, -100500]);
+  });
+
   // Оба маршрута репостера читают `notUploaded` раньше, чем `ok`. Следующий
   // вызывающий может прочесть только `ok` — и принял бы пост без картинки за
   // отправленный. Поэтому исход сверяется целиком, а не по одному полю.

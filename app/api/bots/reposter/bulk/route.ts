@@ -106,7 +106,7 @@ async function deleteMessage(chatId: number, messageId: number): Promise<void> {
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 
-type MaxOutcome = { ok: boolean; error?: string; skipped?: boolean };
+type MaxOutcome = { ok: boolean; error?: string; skipped?: boolean; notSent?: boolean };
 
 /**
  * Пост с картинкой в MAX. Файл скачивает наш сервер: адрес файла Telegram

@@ -12,9 +12,11 @@
  * после отправки, а не до неё. Пост мог не дойти в MAX целиком — тогда лог
  * говорит это, а не «подпись ушла» (проверка 11.12).
  */
-export function captionOnlyOutcome(result: { ok: boolean; error?: string; skipped?: boolean }): string {
+export function captionOnlyOutcome(result: { ok: boolean; error?: string; skipped?: boolean; notSent?: boolean }): string {
   if (result.ok) return 'В MAX ушла одна подпись.';
-  if (result.skipped) return `Подпись не отправлена: ${result.error ?? 'без причины'}.`;
+  // Пропуск и отказ до обращения к MAX (id канала не число): подпись не уходила,
+  // и «могла дойти» тут неправда (ревью #4281).
+  if (result.skipped || result.notSent) return `Подпись не отправлена: ${result.error ?? 'без причины'}.`;
   return `Подпись MAX тоже не подтвердил: ${result.error ?? 'без причины'}. `
     + 'Если MAX не ответил, подпись могла дойти: перед повтором проверьте канал MAX.';
 }
