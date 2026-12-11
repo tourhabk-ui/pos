@@ -475,6 +475,26 @@ describe('разбивка выпуска на сообщения', () => {
     expect(r.parts[1]).toContain('…');
   });
 
+  it('последняя часть, за которой одни теги, — без «…» и без остатка (ревью 11.12)', () => {
+    // Ссылка без подписи в конце длиннее части: в слияние не входит. Текст
+    // доставлен весь, и потолок частей результата не меняет.
+    for (const tail of [
+      ` <a href="https://example.org/${'x'.repeat(300)}"></a>`,
+      ` ${'<b></b>'.repeat(60)}`,
+    ]) {
+      const src = `${words(30)}${tail}`;
+      const atCap = splitTelegramHtmlReport(src, 200, 2);
+      expect(atCap).toEqual(splitTelegramHtmlReport(src, 200, 5));
+      expect(atCap.droppedChars).toBe(0);
+      expect(atCap.parts.join('')).not.toContain('…');
+      expect(seen(atCap.parts.join(''))).toBe(seen(words(30)));
+    }
+    // Текст за срезом остался — «…» и остаток по-прежнему объявлены.
+    const cut = splitTelegramHtmlReport(`${words(60)} <a href="https://example.org/${'x'.repeat(300)}"></a>`, 200, 2);
+    expect(cut.droppedChars).toBeGreaterThan(0);
+    expect(cut.parts[1]).toContain('…');
+  });
+
   it('потолок частей задан и разумен — двадцать сообщений подряд это флуд, а не доставка', () => {
     expect(TELEGRAM_MAX_PARTS).toBeGreaterThan(1);
     expect(TELEGRAM_MAX_PARTS).toBeLessThanOrEqual(10);

@@ -443,7 +443,9 @@ export function splitTelegramHtmlReport(
       continue;
     }
 
-    let piece = partOf(src.slice(pos, cut), carry, last && cut < src.length, pos, dropped);
+    // «…» — только если после среза остался текст: за последней частью,
+    // после которой одни теги, читатель ничего не теряет (ревью 11.12).
+    let piece = partOf(src.slice(pos, cut), carry, last && cut <= lastVisible, pos, dropped);
     // После среза остались одни теги без текста (закрывающий `</a>`) — они
     // уходят в эту часть, а не отдельным сообщением без текста.
     if (cut < src.length && cut > lastVisible) {
@@ -456,7 +458,8 @@ export function splitTelegramHtmlReport(
     while (pos < src.length && /\s/.test(src[pos]!)) pos++;
   }
 
-  return { parts, droppedChars: src.length - pos };
+  // Остались одни теги — не поместилось ничего, что читатель увидел бы.
+  return { parts, droppedChars: pos > lastVisible ? 0 : src.length - pos };
 }
 
 /** Часть выпуска без префикса переоткрытых тегов: тело, «…» и закрывающие. */
