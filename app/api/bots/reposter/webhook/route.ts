@@ -185,8 +185,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // одним сообщением, которое MAX отклонит (проверка 11.12). Часть не ушла —
     // дальше не шлём: вторая половина без первой читается как сбой. Повтора
     // у Telegram не просим: он прислал бы пост заново, и ушедшие части вышли
-    // бы второй раз. Поэтому сбой — в лог, с номером части и числом ушедших
-    // (ревью 11.12): иначе пост, оборванный в MAX, не видел бы никто.
+    // бы второй раз. Поэтому сбой — в лог, с номером части и числом
+    // подтверждённых (ревью 11.12): иначе пост, оборванный в MAX, не видел бы
+    // никто. Отказ без ответа MAX (обрыв, срок) не значит «не дошла»: лог
+    // говорит «не подтвердил», а не «не ушло» (пятая проверка 11.12).
     const parts = splitMaxText(tgTextToMaxHtml(post.text)).parts;
     let result: { ok: boolean; skipped?: boolean; error?: string } = { ok: true };
     for (const [i, part] of parts.entries()) {
@@ -194,8 +196,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       if (result.ok) continue;
       if (!result.skipped) {
         console.error(
-          `[reposter] MAX не принял часть ${i + 1} из ${parts.length}: ${result.error ?? 'без причины'}. `
-          + (i > 0 ? `Ушло частей: ${i}, они остаются в канале MAX.` : 'В MAX не ушло ничего.'),
+          `[reposter] MAX не подтвердил часть ${i + 1} из ${parts.length}: ${result.error ?? 'без причины'}. `
+          + `Подтверждено частей до неё: ${i}, дальше части не слались. `
+          + 'Если MAX не ответил, часть могла дойти: перед повтором проверьте канал MAX.',
         );
       }
       break;

@@ -425,12 +425,53 @@ export const TELEGRAM_MAX_PARTS = 5;
 export const TELEGRAM_MAX_ENTITIES = 100;
 
 /**
- * Сколько в тексте открывающих тегов — сущностей оформления Telegram.
- * Адрес или @имя без тега Telegram может выделить и сам — их мера не считает.
+ * Сколько сущностей оформления Telegram сделает из разметки — так, как их
+ * делает разбор HTML у Bot API. Сущность — тег из набора Telegram, внутри
+ * которого есть видимый текст: пустой тег (`<b></b>`) сущности не даёт.
+ * Оформление внутри `<pre>` и `<code>` Telegram снимает, а `<code class=…>`
+ * внутри `<pre>` — язык этого `<pre>`, а не вторая сущность. Незнакомый тег
+ * не считается: такое сообщение Bot API не примет вовсе (`telegramHtmlIssue`).
+ * Незакрытый тег считается так, как его закроет починка (`balanceTags`), —
+ * до конца текста или до закрытия внешнего; лишний закрывающий не считается
+ * (пятая проверка 11.12: прежний счёт всех открывающих тегов отклонял подпись,
+ * которую Telegram оформил бы целиком). Адрес, #тег или @имя без тега Telegram
+ * может выделить и сам — их мера не считает.
  */
 export function telegramEntityCount(text: string): number {
+  const open: Array<{ name: string; at: number }> = [];
   let n = 0;
-  for (const m of text.matchAll(TAG_RX)) if (m[1] !== '/') n++;
+  let visible = 0;
+  let pos = 0;
+  // Сколько открытых pre и code и сколько открыто каждого имени: «внутри
+  // них» и «закрывать нечего» — без прохода по стеку, иначе сотни лишних
+  // закрывающих при глубокой вложенности стоили бы квадрата.
+  let inCode = 0;
+  const openOf = new Map<string, number>();
+  const isCode = (name: string): boolean => name === 'pre' || name === 'code';
+  const close = (): void => {
+    const e = open.pop();
+    if (!e) return;
+    openOf.set(e.name, (openOf.get(e.name) ?? 1) - 1);
+    if (isCode(e.name)) inCode--;
+    if (visible > e.at && inCode === 0) n++;
+  };
+  for (const t of tokens(text)) {
+    visible += telegramVisibleLength(text.slice(pos, t.start));
+    pos = t.end;
+    if (!TELEGRAM_TAGS.has(t.name)) continue;
+    if (!t.closing) {
+      open.push({ name: t.name, at: visible });
+      openOf.set(t.name, (openOf.get(t.name) ?? 0) + 1);
+      if (isCode(t.name)) inCode++;
+      continue;
+    }
+    if (!openOf.get(t.name)) continue;
+    let idx = open.length - 1;
+    while (idx >= 0 && open[idx].name !== t.name) idx--;
+    while (idx !== -1 && open.length > idx) close();
+  }
+  visible += telegramVisibleLength(text.slice(pos));
+  while (open.length > 0) close();
   return n;
 }
 

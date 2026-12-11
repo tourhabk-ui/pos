@@ -849,6 +849,13 @@ describe('ручной пост', () => {
     const album = await publishManualChannelPost({ channel: 'travel', text, photos });
     expect(album.ok).toBe(true);
     expect(tgSent[0].method).toBe('sendMediaGroup');
+    // Пустой тег и `<code>` с языком внутри `<pre>` сущностей не добавляют:
+    // сотня ссылок с ними — не отказ (пятая проверка 11.12).
+    for (const extra of ['<b></b>', '<pre><code class="language-bash">npm i</code></pre>', '<pre><b>npm</b> i</pre>']) {
+      const body = `Туры недели по Камчатке:\n${links(extra.startsWith('<b>') ? 100 : 99)}\n${extra}`;
+      const sent = await publishManualChannelPost({ channel: 'travel', text: body, photos });
+      expect(sent.ok, extra).toBe(true);
+    }
   });
 
   it('текст, который помещается с пометкой, уходит целиком', async () => {
@@ -1004,8 +1011,10 @@ describe('репостер', () => {
       expect(reposted).toHaveLength(1);
       const logged = errors.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes('[reposter]'));
       expect(logged).toHaveLength(1);
-      expect(logged[0]).toMatch(/часть 2 из \d+: MAX API 429/);
-      expect(logged[0]).toContain('Ушло частей: 1');
+      expect(logged[0]).toMatch(/не подтвердил часть 2 из \d+: MAX API 429/);
+      expect(logged[0]).toContain('Подтверждено частей до неё: 1');
+      // Отказ без ответа MAX не значит «не дошла»: лог не утверждает, что не ушло.
+      expect(logged[0]).not.toMatch(/не ушло|не принял/);
 
       // MAX не настроен — это не сбой поста: в лог не пишется, дальше не шлётся.
       errors.mockClear();

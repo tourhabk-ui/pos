@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   repairTelegramHtml, telegramHtmlIssue, stripCodeFence, telegramVisibleLength, telegramOverflow, visibleEnd,
-  TELEGRAM_TEXT_LIMIT, TELEGRAM_CAPTION_LIMIT,
+  telegramEntityCount, TELEGRAM_TEXT_LIMIT, TELEGRAM_CAPTION_LIMIT,
 } from '@/lib/notifications/telegram-html';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
@@ -370,6 +370,40 @@ describe('предел меряется так, как его меряет Bot A
       expect(telegramHtmlIssue(out), `${c}: ${out.slice(-40)}`).toBeNull();
       if (V(whole) <= limit) expect(out, `${c}`).toBe(whole);
       expect(telegramOverflow(text, limit)).toBe(Math.max(0, V(whole) - limit));
+    }
+  });
+});
+
+describe('счёт сущностей оформления (пятая проверка 11.12)', () => {
+  it('сущность — тег Telegram с видимым текстом внутри, как её сделает разбор Bot API', () => {
+    const cases: Array<[string, number]> = [
+      ['<b>a</b>', 1],
+      ['<b>&amp;</b>', 1],
+      ['<b><i>a</i></b> <a href="https://x">b</a>', 3],
+      // Пустой тег сущности не даёт — и вложенный пустой тоже.
+      ['<b></b>', 0],
+      ['<b><i></i></b>a', 0],
+      // Оформление внутри pre и code Telegram снимает; code с языком — язык pre.
+      ['<pre><code class="language-bash">npm i</code></pre>', 1],
+      ['<code><b>x</b></code>', 1],
+      ['<pre><a href="https://x">x</a> y</pre>', 1],
+      // После закрытого code оформление снова считается.
+      ['<code>x</code> <b>y</b> <pre>z</pre><i>w</i>', 4],
+      // Незнакомый тег — не сущность (такое сообщение Bot API не примет вовсе).
+      ['a<br>b<p>c</p>', 0],
+      // Незакрытый — как закроет починка: до конца текста; пустой хвост — ноль.
+      ['<b>x', 1],
+      ['x<b>', 0],
+      // Лишний закрывающий не считается; перекрёстные — как их закроет починка.
+      ['</i>x', 0],
+      ['<b>x<i>y</b>z</i>', 2],
+    ];
+    for (const [html, n] of cases) expect(telegramEntityCount(html), html).toBe(n);
+  });
+
+  it('счёт совпадает с тем, что уйдёт после починки', () => {
+    for (const html of ['<b>x<i>y</b>z</i>', 'a < b <b>c', '<pre><code class="language-ts">x</code></pre><b></b>', '<a href="u">x']) {
+      expect(telegramEntityCount(html), html).toBe(telegramEntityCount(repairTelegramHtml(html, Number.POSITIVE_INFINITY)));
     }
   });
 });
