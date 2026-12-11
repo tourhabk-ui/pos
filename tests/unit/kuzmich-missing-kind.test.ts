@@ -114,6 +114,34 @@ describe('ненайденный вид: MCP и Кузьмич говорят о
     const shown = correctShownAnswer({ surface: 'web-stream', answer: 'Посмотрите морские прогулки.', question: 'дайвинг', toolRuns: runs, context: '' });
     expect(shown.tail).toContain(mcpMissingSentence(kuzmichOut));
   });
+
+  it('ответ не на русском — русская строка «нет» не дописывается ни в готовый, ни в показанный ответ', async () => {
+    const kuzmichOut = await executeKuzmichTool('get_tours', { activity_type: 'дайвинг' }, {});
+    const runs = [{ name: 'get_tours', producedData: false, output: kuzmichOut }];
+    const answer = 'Have a look at the boat trips.';
+    const done = finishKuzmichAnswer({ surface: 'web', answer, question: 'diving', toolRuns: runs, context: '', sos: false, lang: 'en' });
+    expect(done.text).not.toContain(mcpMissingSentence(kuzmichOut));
+    const shown = correctShownAnswer({ surface: 'web-stream', answer, question: 'diving', toolRuns: runs, context: '', lang: 'en' });
+    expect(shown.tail).not.toContain(mcpMissingSentence(kuzmichOut));
+  });
+
+  it('слово каталога, не вид отдыха, ничего не нашло — «туров нет» о нём не дописывается', async () => {
+    // Слово вопроса совпало со словом каталога (дописка списка его ищет), но
+    // это не вид отдыха: «туров нет» о нём не было бы ответом на вопрос.
+    const catalog = await executeKuzmichTool('get_tours', {}, {});
+    const word = catalog.match(/[А-Яа-яЁё]{6,}/g)?.find((w) => !/тур|вулкан|рыбал|бухт|морск|восхож/i.test(w)) ?? null;
+    expect(word).not.toBeNull();
+    const probe = await executeKuzmichTool('get_tours', { activity_type: word!.toLowerCase() }, {});
+    waterfall.mockResolvedValueOnce({ content: 'Есть «Восхождение на Горелый».', provider: 'test' });
+    const question = `Что есть, ${word!.toLowerCase()}?`;
+    const runs: ToolRun[] = [];
+    const answer = await aiChatAgentLoop(question, 'система', [], [], runs);
+    const out = finishKuzmichAnswer({ surface: 'web', answer, question, toolRuns: runs, context: '', sos: false });
+    expect(out.text).not.toContain(`Туров «${word!.toLowerCase()}»`);
+    expect(out.text).not.toContain(`Тура с типом «${word!.toLowerCase()}»`);
+    // Сторож не пустой: этот вызов и правда сказал «нет».
+    expect(probe).toMatch(/нет/);
+  });
 });
 
 describe('questionKindWords', () => {

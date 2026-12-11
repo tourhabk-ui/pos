@@ -3181,15 +3181,18 @@ export async function completeAnswerTours(
   // каталога его не найдут, а модель могла его не искать (#3955, п. 2).
   // Вывод — только в журнал хода: список туров дописка по нему не строит,
   // строку «нет» дописывает сторож ответа (lib/kuzmich/missing-kind).
+  // В журнал «нет» идут только виды отдыха: слово каталога (имя оператора,
+  // место) get_tours может не считать попаданием, и строка «туров нет»
+  // соврала бы о турах, которые есть (Bugbot, PR 4275).
+  const kinds = questionKindWords(question);
+  const kindOutputs: string[] = extra.filter((c) => kinds.includes(c.query.toLowerCase())).map((c) => c.output);
   const asks = [...toursCalls, ...extra].map((c) => c.query.toLowerCase());
-  const kindOutputs: string[] = [];
-  for (const q of questionKindWords(question)) {
+  for (const q of kinds) {
     if (asks.includes(q)) continue;
     kindOutputs.push(await executeTool('get_tours', { activity_type: q }, asked));
   }
-  // Вызовы модели уже в журнале хода целиком; сюда — только дозапросы.
-  const missing = extra.map((c) => c.output).concat(kindOutputs)
-    .map(missingKindJournal).filter(Boolean).join('\n');
+  // Вызовы модели уже в журнале хода целиком; сюда — только дозапросы видов.
+  const missing = kindOutputs.map(missingKindJournal).filter(Boolean).join('\n');
   const text = completeTourList(answer, question, [...toursCalls, ...extra], catalog, { seller: sellerNamed });
   return { text, source: completionSources(answer, text, [...extra.map((c) => c.output), catalog]), missing };
 }

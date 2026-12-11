@@ -200,7 +200,7 @@ export interface ShownCorrection {
  * Текст уже у человека (запасной стрим): вырезать нечем, поправки уходят
  * хвостом в том же порядке. Блок 112 стрим отдаёт первыми токенами сам.
  */
-export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): ShownCorrection {
+export function correctShownAnswer(input: Omit<FinishInput, 'sos'>): ShownCorrection {
   const distance = stripUngroundedDistanceClaims(input.answer, groundingContext(input.toolRuns, input.context));
   const safety = guardSafetyClaims(input.answer, input.toolRuns, input.question);
   void recordSafetyReview(input.surface, safety, input.toolRuns);
@@ -225,7 +225,9 @@ export function correctShownAnswer(input: Omit<FinishInput, 'sos' | 'lang'>): Sh
   if (delivery.verdict === 'unbacked') notes.push(DELIVERY_HONEST_LINE);
   const offer = guardOfferClaims(input.answer, input.toolRuns);
   if (offer.removed.length > 0) notes.push(OFFER_HONEST_LINE);
-  const kinds = appendMissingKinds(input.answer, input.toolRuns);
+  // Строка о ненайденном виде — русская, как и в finishKuzmichAnswer: в ответ
+  // на другом языке её не дописываем (Bugbot, PR 4275).
+  const kinds = (input.lang ?? 'ru') === 'ru' ? appendMissingKinds(input.answer, input.toolRuns) : input.answer;
   if (kinds !== input.answer) notes.push(kinds.slice(input.answer.trim().length).trim());
   const nonTravel = isNonTravelQuestion(input.question);
   const flagged = nonTravel ? input.answer : appendUnreadSafety(
