@@ -140,24 +140,22 @@ jobs:
             echo "ИСХОД $name: НЕ ДОШЁЛ"
             return 1
           }
-          # Прокси формы запроса: видно, что именно Claude Code шлёт и что
-          # api.x.ai отвергает (текст сообщений и ключи не печатаются).
-          # Режимы fix: none — как есть; string / merge / user — три способа
-          # убрать из messages сообщение role=system, которое шлёт Claude Code.
+          # Прямой путь (без переходника) — контроль: ожидаемо 400 «Invalid
+          # message role». Затем тот же клиент через scripts/xai-anthropic-shim.mjs
+          # — двумя способами авторизации; боевые руки идут вторым (api-key).
           ok=0
-          port=8790
-          for fix in merge user; do
-            port=$((port+1))
-            SHAPE_PROXY_FIX=$fix SHAPE_PROXY_PORT=$port node scripts/xai-claude-shape-proxy.mjs > "$RUNNER_TEMP/proxy-$fix.log" 2>&1 &
-            PROXY_PID=$!
-            sleep 1
-            export CC_BASE_URL="http://127.0.0.1:$port"
-            run_cc "fix-$fix" ANTHROPIC_AUTH_TOKEN="$XAI_API_KEY" && ok=1
-            kill "$PROXY_PID" 2>/dev/null
-            echo "--- форма запросов (fix=$fix), первые 6 строк ---"
-            head -c 6000 "$RUNNER_TEMP/proxy-$fix.log" | cut -c1-900
-          done
+          export CC_BASE_URL=https://api.x.ai
+          run_cc direct ANTHROPIC_API_KEY="$XAI_API_KEY" || echo "(прямой путь без переходника не дошёл — это ожидаемо)"
+          XAI_SHIM_PORT=8787 node scripts/xai-anthropic-shim.mjs > "$RUNNER_TEMP/shim.log" 2>&1 &
+          SHIM_PID=$!
+          for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS http://127.0.0.1:8787/__health > /dev/null 2>&1 && break; sleep 1; done
+          export CC_BASE_URL=http://127.0.0.1:8787
+          run_cc shim-api-key ANTHROPIC_API_KEY="$XAI_API_KEY" && ok=1
+          run_cc shim-bearer ANTHROPIC_AUTH_TOKEN="$XAI_API_KEY" && ok=1
+          kill "$SHIM_PID" 2>/dev/null
+          echo "--- журнал переходника ---"
+          cat "$RUNNER_TEMP/shim.log"
           if [ "$ok" = "0" ]; then
-            echo "::error::Claude Code не дошёл до ответа Grok ни одним способом авторизации"
+            echo "::error::Claude Code не дошёл до ответа Grok даже через переходник"
             exit 1
           fi
