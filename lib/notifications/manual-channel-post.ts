@@ -15,8 +15,10 @@ import { z } from 'zod';
 import { query } from '@/lib/database';
 import { hashStr } from '@/lib/notifications/post-image';
 import { resolveCoverImage } from '@/lib/notifications/cover-image';
-import { aiImageLabelOverflow, coverMadeByAi, imageUrlMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
-import { TELEGRAM_CAPTION_LIMIT, telegramOverflow, telegramVisibleLength } from '@/lib/notifications/telegram-html';
+import { AI_IMAGE_LABEL_HTML, aiImageLabelOverflow, coverMadeByAi, imageUrlMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
+import {
+  TELEGRAM_CAPTION_LIMIT, TELEGRAM_MAX_ENTITIES, telegramEntityCount, telegramOverflow, telegramVisibleLength,
+} from '@/lib/notifications/telegram-html';
 import { MAX_TEXT_LIMIT } from '@/lib/max/split-text';
 import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
@@ -121,6 +123,25 @@ function captionRefusal(tgText: string): string | null {
 }
 
 /**
+ * Отказ подписи, в которой сущностей оформления больше, чем Telegram применяет
+ * в одном сообщении (`TELEGRAM_MAX_ENTITIES`). Подпись на части не делится, а
+ * лишние Telegram молча не применит: ссылка дойдёт словом без адреса (ревью
+ * 11.12). Пометка «Иллюстрация создана ИИ» — ещё один курсив; место под неё
+ * держится у поста с обложкой: нарисует ли её модель, до отправки не известно.
+ * У альбома своих снимков и у видео пометки не бывает. `null` — помещается.
+ */
+function entityRefusal(post: ManualChannelPost, tgText: string): string | null {
+  const labelMayCome = !post.video && !(post.photos && post.photos.length >= 2);
+  const own = telegramEntityCount(tgText);
+  const over = own + (labelMayCome ? telegramEntityCount(AI_IMAGE_LABEL_HTML) : 0) - TELEGRAM_MAX_ENTITIES;
+  if (over <= 0) return null;
+  const what = labelMayCome ? ' вместе с пометкой «Иллюстрация создана ИИ»' : '';
+  return `В подписи ${own} элементов оформления (ссылок, жирного, курсива и других), а Telegram применяет `
+    + `не больше ${TELEGRAM_MAX_ENTITIES} на сообщение${what}: остальные дошли бы без оформления, ссылки — словами `
+    + `без адреса. Лишних: ${over}. Уберите часть разметки.`;
+}
+
+/**
  * Отказ посту с копией в MAX, которая не помещается в сообщение MAX. Копия
  * уходит одним сообщением с картинкой (`maxChannelPost`), а как MAX считает
  * предел — видимым текстом или сырым HTML, — не проверено, поэтому мера
@@ -180,7 +201,7 @@ export async function publishManualChannelPost(
   const tgText = adaptNewsChannelLinks(post.text, 'telegram');
   const maxText = adaptNewsChannelLinks(post.text, 'max');
   // Отказы по длине — до всего, что уходит наружу, и до повтора только в MAX.
-  const tooLong = captionRefusal(tgText) ?? maxRefusal(post, maxText);
+  const tooLong = captionRefusal(tgText) ?? entityRefusal(post, tgText) ?? maxRefusal(post, maxText);
   if (tooLong) return { ok: false, error: tooLong };
   let tgDuplicate = false;
   try {

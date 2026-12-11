@@ -186,6 +186,10 @@ export function telegramHtmlIssue(text: string): string | null {
  * срезом оставлено только для «…». До 11.12 потолок мерился сырой длиной
  * HTML с запасом в 48 знаков: подпись с двумя ссылками или с десятком `&`
  * Telegram принял бы целиком, а починка её обрезала — у альбома молча.
+ *
+ * Число сущностей починка не меряет: подпись на части не делится, и подпись
+ * сверх `TELEGRAM_MAX_ENTITIES` отклоняет тот, кто её пишет (ручной пост —
+ * `entityRefusal`); у подписей из шаблонов сущностей единицы.
  */
 export function repairTelegramHtml(text: string, limit: number = TELEGRAM_TEXT_LIMIT): string {
   // Экранирование ПЕРЕД срезом, а не после: срез должен лечь по разметке,
@@ -420,8 +424,11 @@ export const TELEGRAM_MAX_PARTS = 5;
  */
 export const TELEGRAM_MAX_ENTITIES = 100;
 
-/** Сколько в тексте открывающих тегов — сущностей оформления Telegram. */
-function entityCount(text: string): number {
+/**
+ * Сколько в тексте открывающих тегов — сущностей оформления Telegram.
+ * Адрес или @имя без тега Telegram может выделить и сам — их мера не считает.
+ */
+export function telegramEntityCount(text: string): number {
   let n = 0;
   for (const m of text.matchAll(TAG_RX)) if (m[1] !== '/') n++;
   return n;
@@ -444,7 +451,7 @@ export function splitTelegramHtmlReport(
   // сообщением, где хвост из них дошёл бы словами без адресов (вторая
   // проверка 11.12).
   const fits = src.length <= limit
-    || (wholeLength(src) <= limit && hasVisibleText(src) && entityCount(src) <= TELEGRAM_MAX_ENTITIES);
+    || (wholeLength(src) <= limit && hasVisibleText(src) && telegramEntityCount(src) <= TELEGRAM_MAX_ENTITIES);
   if (fits && telegramHtmlIssue(src) === null) {
     return { parts: [src], droppedChars: 0 };
   }

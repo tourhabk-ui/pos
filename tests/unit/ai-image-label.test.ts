@@ -53,8 +53,18 @@ vi.mock('@/lib/max/max-fetch', () => ({
 
 /** Что ушло в канал MAX репостером. */
 const reposted: Array<{ kind: 'text' | 'photo'; text: string }> = [];
+/** На каком по счёту тексте (с нуля) MAX откажет репостеру; skipped — MAX не настроен. */
+let repostRefuse: { at: number; skipped?: boolean } | null = null;
 vi.mock('@/lib/notifications/max-channel', () => ({
-  maxPostToChannel: async (text: string) => { reposted.push({ kind: 'text', text }); return { ok: true }; },
+  maxPostToChannel: async (text: string) => {
+    if (repostRefuse && repostRefuse.at === reposted.length) {
+      return repostRefuse.skipped
+        ? { ok: false, skipped: true, error: 'MAX_CHANNEL_ID not set' }
+        : { ok: false, error: 'MAX API 429' };
+    }
+    reposted.push({ kind: 'text', text });
+    return { ok: true };
+  },
   maxPostPhotoToChannel: async (_url: string, caption: string) => { reposted.push({ kind: 'photo', text: caption }); return { ok: true }; },
 }));
 
@@ -118,6 +128,7 @@ const TEXT =
 beforeEach(() => {
   maxSent.length = 0;
   reposted.length = 0;
+  repostRefuse = null;
   tgSent.length = 0;
   coverCalls.length = 0;
   tgRefusePhotoFrom = [];
@@ -818,6 +829,28 @@ describe('ручной пост', () => {
     expect(maxSent).toHaveLength(0);
   });
 
+  it('в подписи сущностей больше, чем Telegram применяет, — отказ до отправки; альбом без пометки держит сотню (ревью 11.12)', async () => {
+    const links = (n: number) => Array.from({ length: n }, (_, i) => `<a href="https://vedarai.ru/t/${i + 1}">тур ${i + 1}</a>`).join(' ');
+    const photos = ['/images/places/avacha.jpg', '/images/places/koryaksky.jpg'];
+    const text = `Туры недели по Камчатке:\n${links(100)}`;
+    expect(V(text)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    // С обложкой: сотня ссылок и курсив пометки — 101.
+    const cover = await publishManualChannelPost({ channel: 'travel', text });
+    expect(cover.ok).toBe(false);
+    expect(cover.error).toContain('В подписи 100 элементов оформления');
+    expect(cover.error).toContain('пометкой «Иллюстрация создана ИИ»');
+    expect(cover.error).toContain('Лишних: 1.');
+    // Альбом своих снимков пометки не получает: 101 ссылка — отказ, 100 — уходит.
+    const over = await publishManualChannelPost({ channel: 'travel', text: `Туры недели по Камчатке:\n${links(101)}`, photos });
+    expect(over.ok).toBe(false);
+    expect(over.error).toContain('Лишних: 1.');
+    expect(over.error).not.toContain('Иллюстрация создана ИИ');
+    expect(tgSent).toHaveLength(0);
+    const album = await publishManualChannelPost({ channel: 'travel', text, photos });
+    expect(album.ok).toBe(true);
+    expect(tgSent[0].method).toBe('sendMediaGroup');
+  });
+
   it('текст, который помещается с пометкой, уходит целиком', async () => {
     const text = `${'Долина гейзеров открыта для посещения. '.repeat(30)}`.slice(0, 990).trimEnd();
     const published = await publishManualChannelPost({ channel: 'travel', text, toMax: true });
@@ -960,5 +993,29 @@ describe('репостер', () => {
     reposted.length = 0;
     expect(await webhook({ text: TEXT })).toBe(200);
     expect(reposted).toEqual([{ kind: 'text', text: TEXT }]);
+  });
+
+  it('часть длинного поста MAX не принял — дальше не шлётся, сбой с номером части в логе (ревью 11.12)', async () => {
+    const long = `${'Тропа к водопаду открыта для всех. '.repeat(116)}Конец поста.`;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      repostRefuse = { at: 1 };
+      expect(await webhook({ text: long })).toBe(200);
+      expect(reposted).toHaveLength(1);
+      const logged = errors.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes('[reposter]'));
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toMatch(/часть 2 из \d+: MAX API 429/);
+      expect(logged[0]).toContain('Ушло частей: 1');
+
+      // MAX не настроен — это не сбой поста: в лог не пишется, дальше не шлётся.
+      errors.mockClear();
+      reposted.length = 0;
+      repostRefuse = { at: 0, skipped: true };
+      expect(await webhook({ text: long })).toBe(200);
+      expect(reposted).toHaveLength(0);
+      expect(errors.mock.calls.filter((c) => String(c[0]).includes('[reposter]'))).toHaveLength(0);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
