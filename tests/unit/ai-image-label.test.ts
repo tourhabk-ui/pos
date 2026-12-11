@@ -751,11 +751,14 @@ describe('ручной пост', () => {
     expect(V(text)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
     expect(withAiImageLabelMax(text).length).toBeGreaterThan(4000);
     const photos = ['/images/places/avacha.jpg', '/images/places/koryaksky.jpg'];
-    for (const extra of [{}, { photos }]) {
+    // Пост с обложкой: пометка считается — нарисует ли обложку модель, до
+    // отправки не известно. Альбом своих снимков пометки не получает.
+    for (const [extra, copy, label] of [[{}, withAiImageLabelMax(text), true], [{ photos }, text, false]] as const) {
       const refused = await publishManualChannelPost({ channel: 'travel', text, toMax: true, ...extra });
       expect(refused.ok, JSON.stringify(extra)).toBe(false);
       expect(refused.error).toContain('не помещается в сообщение MAX');
-      expect(refused.error).toContain(`лишних знаков: ${withAiImageLabelMax(text).length - 4000}`);
+      expect(refused.error).toContain(`лишних знаков: ${copy.length - 4000}`);
+      expect(refused.error!.includes('Иллюстрация создана ИИ'), JSON.stringify(extra)).toBe(label);
     }
     // Повтор, который догнал бы только MAX, тоже не уходит: отказ раньше,
     // чем журнал повторов прочитан.
@@ -773,6 +776,28 @@ describe('ручной пост', () => {
     expect(tgOnly.ok).toBe(true);
     expect(tgSent[0].method).toBe('sendMediaGroup');
     expect(maxSent).toHaveLength(0);
+  });
+
+  it('альбом своих снимков: копия в MAX меряется без пометки ИИ — влезает, уходит целиком (вторая проверка 11.12)', async () => {
+    // Сырого HTML меньше 4000, а с пометкой — больше: альбом пометки не
+    // получает, и отказ был бы ложным. Пост с обложкой с тем же текстом
+    // отказ получает: пометку на нём поставить могут.
+    const link = (i: number) => `<a href="https://vedarai.ru/places/${'p'.repeat(700)}-${i}">место ${i}</a>`;
+    const head = 'Тропа открыта. ';
+    const base = `\n${[1, 2, 3, 4, 5].map(link).join(' · ')}`;
+    const text = `${head.repeat(Math.floor((3990 - base.length) / head.length)).trim()}${base}`;
+    expect(text.length).toBeLessThanOrEqual(4000);
+    expect(withAiImageLabelMax(text).length).toBeGreaterThan(4000);
+    expect(V(text)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    const photos = ['/images/places/avacha.jpg', '/images/places/koryaksky.jpg'];
+    const album = await publishManualChannelPost({ channel: 'travel', text, toMax: true, photos });
+    expect(album.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(maxSent).toHaveLength(1);
+    expect(maxSent[0].text).not.toContain('Иллюстрация создана ИИ');
+    const cover = await publishManualChannelPost({ channel: 'travel', text, toMax: true });
+    expect(cover.ok).toBe(false);
+    expect(cover.error).toContain('пометкой «Иллюстрация создана ИИ»');
   });
 
   it('текст не помещается в подпись и без пометки — отказ с числом лишних знаков в любом виде поста', async () => {

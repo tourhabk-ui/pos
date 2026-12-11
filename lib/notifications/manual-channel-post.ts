@@ -125,16 +125,32 @@ function captionRefusal(tgText: string): string | null {
  * уходит одним сообщением с картинкой (`maxChannelPost`), а как MAX считает
  * предел — видимым текстом или сырым HTML, — не проверено, поэтому мера
  * сырая: так же меряет `splitMaxText`. Пометка «Иллюстрация создана ИИ»
- * считается всегда: нарисует ли обложку модель, до отправки не известно.
- * До 11.12 схема держала весь текст в 1024 сырых знаках, и копия в MAX
- * влезала сама; предел по видимому тексту пускает ссылки длиннее.
+ * считается там, где её поставит отправка (`maxCopyLabeled`). До 11.12 схема
+ * держала весь текст в 1024 сырых знаках, и копия в MAX влезала сама; предел
+ * по видимому тексту пускает ссылки длиннее.
  */
 function maxRefusal(post: ManualChannelPost, maxText: string): string | null {
   if (!post.toMax || post.video) return null;
-  const over = withAiImageLabelMax(maxText).length - MAX_TEXT_LIMIT;
+  const labeled = maxCopyLabeled(post);
+  const over = (labeled ? withAiImageLabelMax(maxText) : maxText).length - MAX_TEXT_LIMIT;
   if (over <= 0) return null;
-  return `Копия поста для MAX не помещается в сообщение MAX (${MAX_TEXT_LIMIT} знаков вместе с разметкой и пометкой «Иллюстрация создана ИИ»), `
+  const what = labeled ? 'вместе с разметкой и пометкой «Иллюстрация создана ИИ»' : 'вместе с разметкой';
+  return `Копия поста для MAX не помещается в сообщение MAX (${MAX_TEXT_LIMIT} знаков ${what}), `
     + `лишних знаков: ${over}. Сократите текст или ссылки, либо отправьте пост без toMax.`;
+}
+
+/**
+ * Получит ли копия в MAX пометку «Иллюстрация создана ИИ». Пост без альбома —
+ * да: нарисует ли обложку модель, до отправки не известно. Альбом — своих
+ * снимков, кадр модели в нём отклоняется до отправки, а повтор в MAX
+ * подписывается по первому кадру — так же и здесь (вторая проверка 11.12:
+ * отказ называл пометку, которой у альбома нет, и отклонял копию, которая
+ * влезала).
+ */
+function maxCopyLabeled(post: ManualChannelPost): boolean {
+  if (!post.photos || post.photos.length < 2) return true;
+  const first = post.photos[0];
+  return imageUrlMadeByAi(first.startsWith('/') ? `${SITE_URL}${first}` : first);
 }
 
 /**
