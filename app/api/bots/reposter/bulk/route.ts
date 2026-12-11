@@ -141,14 +141,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // MAX уходят байты, а не адрес (`lib/notifications/tg-file`, проверка 11.12).
       const file = await downloadTelegramFile(token(), largest.file_id);
       const caption = forwarded.caption ?? '';
-      if (!file.ok) console.error(`[reposter/bulk] фото поста ${msgId} не скачалось из Telegram: ${file.reason}`);
+      let photoFailure = file.ok ? '' : `фото не скачалось из Telegram: ${file.reason}`;
+      maxResult = { ok: true, skipped: true };
       if (file.ok) {
-        maxResult = await maxPostPhotoToChannel(file.bytes, caption, max_chat_id);
-      } else if (stripAiImageLabel(caption)) {
-        // Одна подпись без картинки — без пометки «Иллюстрация создана ИИ».
-        maxResult = await maxPostToChannel(stripAiImageLabel(caption), max_chat_id);
-      } else {
-        maxResult = { ok: true, skipped: true };
+        const sent = await maxPostPhotoToChannel(file.bytes, caption, max_chat_id);
+        maxResult = sent;
+        if (sent.notUploaded) photoFailure = sent.error ?? 'картинка не загрузилась в MAX';
+      }
+      if (photoFailure) {
+        // Картинки в канале нет — одна подпись, без пометки «Иллюстрация создана ИИ».
+        console.error(`[reposter/bulk] пост ${msgId}: ${photoFailure}. В MAX уходит одна подпись.`);
+        const textOnly = stripAiImageLabel(caption);
+        maxResult = textOnly ? await maxPostToChannel(textOnly, max_chat_id) : { ok: true, skipped: true };
       }
     } else if ((forwarded.video || forwarded.document) && forwarded.caption) {
       maxResult = await maxPostToChannel(forwarded.caption, max_chat_id);

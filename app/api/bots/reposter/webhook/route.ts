@@ -200,21 +200,32 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const caption = post.caption ? tgTextToMaxHtml(post.caption) : '';
 
+    let photoFailure = file.ok ? '' : `фото поста не скачалось из Telegram: ${file.reason}`;
     if (file.ok) {
       const result = await maxPostPhotoToChannel(file.bytes, caption, maxTarget);
-      return NextResponse.json({ ok: result.ok, skipped: result.skipped, error: result.error });
+      if (!result.notUploaded) {
+        if (!result.ok && !result.skipped) {
+          console.error(
+            `[reposter] MAX не подтвердил пост с фото: ${result.error ?? 'без причины'}. `
+            + 'Если MAX не ответил, пост мог дойти: перед повтором проверьте канал MAX.',
+          );
+        }
+        return NextResponse.json({ ok: result.ok, skipped: result.skipped, error: result.error });
+      }
+      photoFailure = result.error ?? 'картинка не загрузилась в MAX';
     }
-    console.error(`[reposter] фото поста не скачалось из Telegram: ${file.reason}. В MAX уходит одна подпись.`);
+    console.error(`[reposter] ${photoFailure}. В MAX уходит одна подпись.`);
 
-    // Если не удалось получить файл фото — отправляем только подпись. Без
-    // пометки «Иллюстрация создана ИИ»: картинки в посте MAX не будет.
+    // Картинка не скачалась из Telegram или не загрузилась в MAX — сообщения в
+    // канале нет, отправляем только подпись. Без пометки «Иллюстрация создана
+    // ИИ»: картинки в посте MAX не будет.
     const textOnly = post.caption ? tgTextToMaxHtml(stripAiImageLabel(post.caption)) : '';
     if (textOnly) {
       const result = await maxPostToChannel(textOnly, maxTarget);
       return NextResponse.json({ ok: result.ok, error: result.error });
     }
 
-    return NextResponse.json({ ok: true, skipped: true, reason: 'photo without caption, file url failed' });
+    return NextResponse.json({ ok: true, skipped: true, reason: 'photo without caption, photo not sent' });
   }
 
   // Видео / документ — репостим только подпись

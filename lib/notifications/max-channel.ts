@@ -69,12 +69,18 @@ export async function maxPostToChannel(text: string, targetChatId?: number | str
  *           он уходил бы на сервер MAX вместе с токеном (проверка 11.12) —
  *           поэтому адреса функция не принимает вовсе (`lib/notifications/tg-file`).
  * caption — подпись под фото (может быть пустой).
+ *
+ * `notUploaded` — картинка не загрузилась, и сообщения в канале нет: вызывающий
+ * может отправить одну подпись, второго поста не будет. Байты библиотека MAX
+ * шлёт своим транспортом (`StreamUploadClient` на `node:https`), а не через
+ * `maxFetch`, и корня Минцифры в его доверии нет (проверка 11.12): если адрес
+ * загрузки MAX им подписан, загрузка откажет — подпись тогда всё равно дойдёт.
  */
 export async function maxPostPhotoToChannel(
   photo: Buffer,
   caption: string,
   targetChatId?: number | string,
-): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
+): Promise<{ ok: boolean; error?: string; skipped?: boolean; notUploaded?: boolean }> {
   const channelId = targetChatId != null ? String(targetChatId) : process.env.MAX_CHANNEL_ID;
   if (!channelId) return { ok: false, skipped: true, error: 'MAX_CHANNEL_ID not set' };
 
@@ -84,9 +90,14 @@ export async function maxPostPhotoToChannel(
   const chatId = parseInt(channelId, 10);
   if (isNaN(chatId)) return { ok: false, error: 'MAX_CHANNEL_ID is not a valid number' };
 
+  let attachment: Awaited<ReturnType<Api['uploadImage']>>;
   try {
-    const attachment = await api.uploadImage({ source: photo });
+    attachment = await api.uploadImage({ source: photo });
+  } catch (e) {
+    return { ok: false, notUploaded: true, error: `картинка не загрузилась в MAX: ${e instanceof Error ? e.message : 'без причины'}` };
+  }
 
+  try {
     await api.sendMessageToChat(chatId, caption, {
       attachments: [attachment.toJson()],
       format: 'html',
