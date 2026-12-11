@@ -13,7 +13,8 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import { pool } from '@/lib/db-pool';
 import { CRON_REGISTRY, entriesByTier, type CronTier } from '@/lib/agents/cron-registry';
 import { computeLiveness, overallPosture, type LivenessStatus } from '@/lib/agents/cron-liveness';
-import { EXTERNAL_SCHEDULE, MANUAL_ENDPOINTS, ORCHESTRATOR_STAGES, RUN_ALIVE_SKIP_REASONS } from '@/lib/agents/cron-schedulers';
+import { EXTERNAL_SCHEDULE, MANUAL_ENDPOINTS, ORCHESTRATOR_STAGES } from '@/lib/agents/cron-schedulers';
+import { RUN_ALIVE_SKIP_REASONS } from '@/lib/agents/run-skip-reasons';
 
 export const dynamic = 'force-dynamic';
 

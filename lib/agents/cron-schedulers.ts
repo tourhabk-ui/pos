@@ -58,7 +58,8 @@ interface WritesRuns {
    * с работой и время с него, хотя расписание снаружи нам по-прежнему не
    * видно. Запись о пропуске (`metadata.skip_reason`: «вне окна», «уже
    * отправлен», «тихие часы») прогоном с работой не считается. Пропуск из
-   * `RUN_ALIVE_SKIP_REASONS` при этом говорит, что роут жив.
+   * `RUN_ALIVE_SKIP_REASONS` (lib/agents/run-skip-reasons) при этом говорит,
+   * что роут жив.
    */
   agentId: string;
   /**
@@ -69,17 +70,6 @@ interface WritesRuns {
    */
   everyMin: number;
 }
-
-/** Пропуск по тихим часам: роут вызван и не работает по правилу (очередь заявок ночью никому не пишет). */
-export const QUIET_HOURS_SKIP_REASON = 'quiet_hours';
-
-/**
- * Пропуски, по которым панель считает роут живым (`run_liveness`), но не
- * показывает их последним прогоном с работой. Тихие часы — по расписанию, а не
- * по сбою: без этого очередь каждую ночь была бы «опоздавшей». «Вне окна» и
- * «уже отправлен» сюда не входят: дайджест судится по отправке раз в сутки.
- */
-export const RUN_ALIVE_SKIP_REASONS: readonly string[] = [QUIET_HOURS_SKIP_REASON];
 
 /** Роут прогонов не пишет: о его работе из журнала сказать нечего. */
 interface NoRunJournal { agentId?: undefined; everyMin?: undefined }
