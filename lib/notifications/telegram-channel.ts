@@ -1388,6 +1388,7 @@ import { hashStr } from '@/lib/notifications/post-image';
 import { resolveCoverImage } from '@/lib/notifications/cover-image';
 import { getPublicBaseUrl } from '@/lib/config';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { FORM_SCORE_LABEL } from '@/lib/leads/ai-notice';
 
 /**
  * Фактчек перед публикацией — те же два эшелона, что у scout-digest, по одной
@@ -1833,7 +1834,9 @@ export async function notifyAdminNewLead(lead: {
   // длинный комментарий с цифрами, — а агент заполняет её целиком всегда, и
   // любая его заявка выходила «Горячей». Балла и метки у неё нет; вместо них
   // сказано, кто её оставил и подтвердил ли её человек.
-  const scoreText = lead.score != null && !lead.byAgent ? ` \u00b7 ${lead.score}/100` : '';
+  // Подпись балла (разбор 11.12): это заполненность формы, а не AI-оценка —
+  // та приходит позже, после разбора, и подписана «AI-оценка».
+  const scoreText = lead.score != null && !lead.byAgent ? ` \u00b7 ${FORM_SCORE_LABEL.toLowerCase()} ${lead.score}/100` : '';
   const label = lead.byAgent ? ' · человек не подтвердил' : lead.labelRu ? ` (${lead.labelRu})` : '';
   const agentLine = lead.byAgent
     ? 'Заявку оставил ИИ-агент от имени человека; согласие на данные пока подтвердил только агент. Когда человек подтвердит заявку на её странице, придёт отдельное сообщение.'

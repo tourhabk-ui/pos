@@ -1,5 +1,6 @@
 'use client';
 
+import { AI_SCORE_LABEL, FORM_SCORE_LABEL } from '@/lib/leads/ai-notice';
 import { useState, useEffect, useCallback } from 'react';
 import { Phone, MessageSquare, Clock, ChevronDown, ChevronUp, Copy, Check, RefreshCw, Search, MapPin, Calendar, Trash2, AlertTriangle, Zap, List, Columns3 } from 'lucide-react';
 
@@ -60,7 +61,12 @@ export interface Lead {
   updated_at: string;
 }
 
-export function ScoreBadge({ score }: { score: number | null }) {
+/**
+ * Балл в колонке ai_score — один из двух (разбор 11.12): до AI-разбора там
+ * заполненность формы (createLead, «Оценить лиды»), после — AI-оценка. Признак
+ * разбора — его вывод (ai_summary); подпись говорит, какой балл перед глазами.
+ */
+export function ScoreBadge({ score, ai = false }: { score: number | null; ai?: boolean }) {
   if (score === null) return null;
   const color =
     score >= 70 ? 'var(--success)' :
@@ -74,7 +80,7 @@ export function ScoreBadge({ score }: { score: number | null }) {
     <span
       className="text-xs px-2 py-0.5 rounded-full font-medium border"
       style={{ color, borderColor: color, background: `color-mix(in srgb, ${color} 10%, transparent)` }}
-      title={`AI Score: ${score}/100`}
+      title={`${ai ? AI_SCORE_LABEL : FORM_SCORE_LABEL}: ${score}/100`}
     >
       {score} · {label}
     </span>
@@ -321,7 +327,7 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
           <div className="flex items-center gap-2 flex-wrap">
             <Sensitive as="span" className="font-semibold text-[var(--text-primary)]">{lead.name}</Sensitive>
             <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${sm.color}`}>{sm.label}</span>
-            <ScoreBadge score={lead.ai_score} />
+            <ScoreBadge score={lead.ai_score} ai={!!lead.ai_summary} />
             <LeadOriginLine origin={lead.origin} className="text-xs text-[var(--text-muted)]" />
           </div>
 
@@ -609,7 +615,7 @@ export function LeadsClient() {
             onClick={scoreLeads}
             disabled={scoringLeads || loading}
             className="ds-btn ds-btn-secondary flex min-h-[40px] items-center gap-1 text-sm"
-            title="Быстрый скоринг без AI"
+            title={`${FORM_SCORE_LABEL} — быстрая оценка без AI`}
           >
             <Zap size={14} /> {scoringLeads ? 'Оцениваю...' : 'Оценить лиды'}
           </button>
