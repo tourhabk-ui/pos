@@ -19,6 +19,7 @@ const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }));
 vi.mock('@/lib/database', () => ({ query: (...args: unknown[]) => queryMock(...args) }));
 
 import { publicTourSql } from '@/lib/tours/public-visibility';
+import { repairTelegramHtml, telegramHtmlIssue, telegramVisibleLength } from '@/lib/notifications/telegram-html';
 import {
   postTourToChannel,
   buildTourPostText,
@@ -72,9 +73,29 @@ describe('текст поста — только факты из базы', () =
     expect(bare).not.toContain('₽');
   });
 
-  it('укладывается в лимит подписи Telegram', () => {
-    const long = buildTourPostText({ ...row, short_description: 'о'.repeat(3000) }, BASE);
-    expect(long.length).toBeLessThanOrEqual(CAPTION_LIMIT);
+  it('укладывается в лимит подписи Telegram, ссылка на тур цела', () => {
+    // Предел Bot API — видимый текст; длинное описание ужимается, а ссылка
+    // «Подробности и заявка оператору» остаётся последней и целой.
+    for (const extra of ['', ' R&D', ' цена < 10 000']) {
+      const long = buildTourPostText({ ...row, short_description: `${'о'.repeat(3000)}${extra}` }, BASE);
+      expect(telegramVisibleLength(long)).toBeLessThanOrEqual(CAPTION_LIMIT);
+      expect(telegramVisibleLength(long)).toBeGreaterThan(CAPTION_LIMIT - 40);
+      expect(telegramHtmlIssue(long)).toBeNull();
+      expect(long).toMatch(/<a href="https:\/\/vedarai\.ru\/catalog\/tours\/27">Подробности и заявка оператору<\/a>$/);
+      expect(repairTelegramHtml(long, CAPTION_LIMIT)).toBe(long);
+    }
+  });
+
+  it('подпись, которая влезает видимым текстом, не режется: «&amp;» и адреса ссылок в счёт не идут', () => {
+    // Описание в 800 знаков с «R&D»: сырой HTML длиннее 1024 из-за двух
+    // ссылок и «&amp;», видимый текст — нет. Прежний срез `.slice(0, 1024)`
+    // отрезал ссылку на тур посреди тега.
+    const desc = `${'Тропа к водопаду. '.repeat(44)}R&D`.slice(0, 800);
+    const post = buildTourPostText({ ...row, title: 'Сплав R&D', short_description: desc }, BASE);
+    expect(post.length).toBeGreaterThan(CAPTION_LIMIT);
+    expect(telegramVisibleLength(post)).toBeLessThanOrEqual(CAPTION_LIMIT);
+    expect(post).toContain(desc.replace(/&/g, '&amp;'));
+    expect(post).toMatch(/Подробности и заявка оператору<\/a>$/);
   });
 
   it('разметка в названии экранируется, а не ломает пост', () => {

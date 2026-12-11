@@ -16,7 +16,8 @@ import { query } from '@/lib/database';
 import { hashStr } from '@/lib/notifications/post-image';
 import { resolveCoverImage } from '@/lib/notifications/cover-image';
 import { aiImageLabelOverflow, coverMadeByAi, imageUrlMadeByAi, withAiImageLabel, withAiImageLabelMax } from '@/lib/notifications/ai-image-label';
-import { TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
+import { TELEGRAM_CAPTION_LIMIT, telegramOverflow, telegramVisibleLength } from '@/lib/notifications/telegram-html';
+import { MAX_TEXT_LIMIT } from '@/lib/max/split-text';
 import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
 import type { TgSentMessage } from '@/lib/notifications/tg-sent-messages';
@@ -24,17 +25,30 @@ import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://vedarai.ru';
 
+/**
+ * Потолок сырого HTML поста. Предел Telegram меряется видимым текстом, и
+ * адреса ссылок в него не идут, но HTML без верхней границы — это время
+ * разбора без границы (проверка 11.12). 16 тысяч — с большим запасом над
+ * подписью в 1024 видимых знака даже с десятком длинных ссылок.
+ */
+export const MANUAL_POST_RAW_MAX = 16_384;
+
 export const ManualChannelPostSchema = z.object({
   /** ai → TELEGRAM_AI_CHANNEL_ID, travel → TELEGRAM_CHANNEL_ID */
   channel: z.enum(['ai', 'travel']),
   /**
-   * HTML для Telegram (<b> <i> <a>). Лимит caption у sendPhoto — 1024. С
-   * обложкой модели к подписи добавляется пометка «Иллюстрация создана ИИ»
-   * (31 знак); текст, который с ней не помещается, получает отказ с числом
-   * лишних знаков, а не молчаливую обрезку (`labelRefusal`).
+   * HTML для Telegram (<b> <i> <a>). Предел подписи у sendPhoto — 1024 знака
+   * видимого текста: Bot API считает текст после разбора разметки, теги и
+   * адреса ссылок в счёт не идут (`telegramVisibleLength`). С обложкой модели
+   * к подписи добавляется пометка «Иллюстрация создана ИИ» (24 видимых знака
+   * с пустой строкой перед ней); текст, который с ней не помещается, получает
+   * отказ с числом лишних знаков, а не молчаливую обрезку (`labelRefusal`).
    */
   text: z.string().min(50, 'Пост короче 50 символов — это не пост')
-    .max(1024, 'Telegram обрезает caption после 1024 символов'),
+    .max(MANUAL_POST_RAW_MAX, `Текст поста длиннее ${MANUAL_POST_RAW_MAX} знаков HTML`)
+    .refine((t) => telegramVisibleLength(t) <= TELEGRAM_CAPTION_LIMIT, {
+      message: `Telegram принимает подпись до ${TELEGRAM_CAPTION_LIMIT} знаков видимого текста`,
+    }),
   imagePrompt: z.string().min(10).max(500).optional(),
   /**
    * Настоящие фотографии — альбом sendMediaGroup (2–10 штук), подпись на
@@ -94,6 +108,36 @@ function labelRefusal(needsLabel: boolean, tgText: string, alternative: string):
 }
 
 /**
+ * Отказ ручному посту, текст которого для Telegram не помещается в подпись.
+ * Схема меряет текст владельца, а в Telegram уходит текст с заменёнными
+ * ссылками на канал (`adaptNewsChannelLinks`) — он может выйти длиннее.
+ * Отправка обрезала бы его молча (у альбома — без «…»), поэтому отказ
+ * словами, с числом лишних знаков. `null` — помещается.
+ */
+function captionRefusal(tgText: string): string | null {
+  const over = telegramOverflow(tgText, TELEGRAM_CAPTION_LIMIT);
+  if (over === 0) return null;
+  return `Текст для Telegram не помещается в подпись (${TELEGRAM_CAPTION_LIMIT} знаков), лишних знаков: ${over}. Сократите текст.`;
+}
+
+/**
+ * Отказ посту с копией в MAX, которая не помещается в сообщение MAX. Копия
+ * уходит одним сообщением с картинкой (`maxChannelPost`), а как MAX считает
+ * предел — видимым текстом или сырым HTML, — не проверено, поэтому мера
+ * сырая: так же меряет `splitMaxText`. Пометка «Иллюстрация создана ИИ»
+ * считается всегда: нарисует ли обложку модель, до отправки не известно.
+ * До 11.12 схема держала весь текст в 1024 сырых знаках, и копия в MAX
+ * влезала сама; предел по видимому тексту пускает ссылки длиннее.
+ */
+function maxRefusal(post: ManualChannelPost, maxText: string): string | null {
+  if (!post.toMax || post.video) return null;
+  const over = withAiImageLabelMax(maxText).length - MAX_TEXT_LIMIT;
+  if (over <= 0) return null;
+  return `Копия поста для MAX не помещается в сообщение MAX (${MAX_TEXT_LIMIT} знаков вместе с разметкой и пометкой «Иллюстрация создана ИИ»), `
+    + `лишних знаков: ${over}. Сократите текст или ссылки, либо отправьте пост без toMax.`;
+}
+
+/**
  * Отказ альбому с картинкой модели (адрес Pollinations) в photos. Альбом —
  * своих снимков (`ownAlbumFrames`): в MAX его переносит репостер по кадру, и
  * пометка «Иллюстрация создана ИИ» легла бы там под настоящий снимок.
@@ -119,6 +163,9 @@ export async function publishManualChannelPost(
   // заменяются. Дедуп и обложка считаются по исходному тексту.
   const tgText = adaptNewsChannelLinks(post.text, 'telegram');
   const maxText = adaptNewsChannelLinks(post.text, 'max');
+  // Отказы по длине — до всего, что уходит наружу, и до повтора только в MAX.
+  const tooLong = captionRefusal(tgText) ?? maxRefusal(post, maxText);
+  if (tooLong) return { ok: false, error: tooLong };
   let tgDuplicate = false;
   try {
     const dup = await query(

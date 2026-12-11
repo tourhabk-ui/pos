@@ -24,6 +24,7 @@ import { maxPostToChannel, maxPostPhotoToChannel } from '@/lib/notifications/max
 import { ownChannelPostRecorded } from '@/lib/notifications/own-channel-posts';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
 import { stripAiImageLabel } from '@/lib/notifications/ai-image-label';
+import { splitMaxText } from '@/lib/max/split-text';
 
 export const dynamic = 'force-dynamic';
 
@@ -179,7 +180,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   // Текстовый пост
   if (post.text) {
-    const result = await maxPostToChannel(tgTextToMaxHtml(post.text), maxTarget);
+    // Telegram держит в посте до 4096 видимых знаков, MAX — 4000
+    // (`splitMaxText`): длинный пост уходит в MAX частями по порядку, а не
+    // одним сообщением, которое MAX отклонит (проверка 11.12). Часть не ушла —
+    // дальше не шлём: вторая половина без первой читается как сбой.
+    let result: { ok: boolean; skipped?: boolean; error?: string } = { ok: true };
+    for (const part of splitMaxText(tgTextToMaxHtml(post.text)).parts) {
+      result = await maxPostToChannel(part, maxTarget);
+      if (!result.ok) break;
+    }
     return NextResponse.json({ ok: result.ok, skipped: result.skipped, error: result.error });
   }
 

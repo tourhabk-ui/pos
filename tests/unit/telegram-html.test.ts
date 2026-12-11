@@ -10,9 +10,14 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { repairTelegramHtml, telegramHtmlIssue, stripCodeFence, TELEGRAM_TEXT_LIMIT, TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
+import {
+  repairTelegramHtml, telegramHtmlIssue, stripCodeFence, telegramVisibleLength, telegramOverflow, visibleEnd,
+  TELEGRAM_TEXT_LIMIT, TELEGRAM_CAPTION_LIMIT,
+} from '@/lib/notifications/telegram-html';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
+/** Длина так, как её считает Bot API: видимый текст после разбора разметки. */
+const V = telegramVisibleLength;
 
 describe('диагноз разметки', () => {
   it('сбалансированный пост — без замечаний', () => {
@@ -36,19 +41,22 @@ describe('срез под потолок закрывает то, что отк�
     const text = `<b>AI-дайджест</b>\n${'абзац '.repeat(900)}\n<blockquote expandable>${para}</blockquote>`;
     expect(text.length).toBeGreaterThan(TELEGRAM_TEXT_LIMIT);
     const out = repairTelegramHtml(text);
-    expect(out.length).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
+    expect(V(out)).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
     expect(telegramHtmlIssue(out)).toBeNull();
     expect(out.endsWith('</blockquote>') || !out.includes('<blockquote')).toBe(true);
   });
 
   it('срез не попадает внутрь тега', () => {
-    // Потолок ровно посреди <a href="...">.
-    const head = 'x'.repeat(4040);
-    const text = `${head} <a href="https://vedarai.ru/very/long/path">ссылка</a> хвост`;
-    const out = repairTelegramHtml(text);
-    expect(out.length).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
-    expect(out).not.toMatch(/<a href="[^"]*$/);
-    expect(telegramHtmlIssue(out)).toBeNull();
+    // Потолок у самой ссылки: перед ней, в её тексте и сразу за ней.
+    for (let pad = 4084; pad <= 4096; pad++) {
+      const head = 'x'.repeat(pad);
+      const text = `${head} <a href="https://vedarai.ru/very/long/path">ссылка</a> хвост`;
+      const out = repairTelegramHtml(text);
+      expect(V(out), String(pad)).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
+      expect(out).not.toMatch(/<a href="[^"]*$/);
+      expect(out).not.toMatch(/<a(?![^<]*>)/);
+      expect(telegramHtmlIssue(out)).toBeNull();
+    }
   });
 
   it('срез в тексте длинной ссылки не оставляет обломка «<a» (11.12)', () => {
@@ -62,7 +70,7 @@ describe('срез под потолок закрывает то, что отк�
         const head = 'Слово '.repeat(Math.floor((limit - 600) / 6) + words * 3);
         const text = `${head}Подробнее: <a href="https://vedarai.ru/t/1">${linkText}</a>`;
         const out = repairTelegramHtml(text, limit);
-        expect(out.length).toBeLessThanOrEqual(limit);
+        expect(V(out)).toBeLessThanOrEqual(limit);
         expect(telegramHtmlIssue(out), `${limit}/${words}: ${out.slice(-30)}`).toBeNull();
         expect(repairTelegramHtml(out, limit)).not.toContain('&lt;a');
         if (out.endsWith('Подробнее:…')) cutInLink++;
@@ -102,8 +110,9 @@ describe('срез под потолок закрывает то, что отк�
   it('срез без пробелов рядом не рвёт ни сущность, ни эмодзи', () => {
     const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
     for (const prefix of ['', 'а', 'аа', 'ааа']) {
-      const ent = repairTelegramHtml(`${prefix}${'&lt;'.repeat(400)}`, TELEGRAM_CAPTION_LIMIT);
+      const ent = repairTelegramHtml(`${prefix}${'&lt;'.repeat(1100)}`, TELEGRAM_CAPTION_LIMIT);
       expect(ent, JSON.stringify(prefix)).toMatch(/(&lt;)+…$/);
+      expect(V(ent)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
       const emoji = repairTelegramHtml(`${prefix}${'\u{1F600}'.repeat(600)}`, TELEGRAM_CAPTION_LIMIT);
       expect(lone.test(emoji), JSON.stringify(prefix)).toBe(false);
     }
@@ -229,7 +238,7 @@ describe('подпись к фото режется тем же правилом
   it('длинная подпись с тегами остаётся валидной и влезает', () => {
     const long = `<b>Тур</b> ${'слово '.repeat(400)}<a href="https://vedarai.ru/t/1">Подробности</a>`;
     const got = repairTelegramHtml(long, TELEGRAM_CAPTION_LIMIT);
-    expect(got.length).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    expect(V(got)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
     expect(telegramHtmlIssue(got)).toBeNull();
   });
 
@@ -237,5 +246,114 @@ describe('подпись к фото режется тем же правилом
     const got = repairTelegramHtml('<b>Тур</b>: группа < 10 человек', TELEGRAM_CAPTION_LIMIT);
     expect(got).toContain('&lt; 10');
     expect(telegramHtmlIssue(got)).toBeNull();
+  });
+});
+
+describe('предел меряется так, как его меряет Bot API: видимым текстом (11.12)', () => {
+  it('тег — ноль знаков, сущность Bot API — знак, в который она разберётся', () => {
+    expect(V('<b>жирный</b> <a href="https://vedarai.ru/t/1">ссылка</a>')).toBe(13);
+    expect(V('R&amp;D &lt;5 &gt;3 &quot;')).toBe(11);
+    expect(V('&#8212;&#x2014;')).toBe(2);
+    // Знак вне BMP — две единицы UTF-16: мера не меньше счёта Telegram.
+    expect(V('&#x1F30B;')).toBe(2);
+    expect(V('\u{1F30B}')).toBe(2);
+  });
+
+  it('незнакомое имя и число вне Unicode Bot API не разбирает — они считаются как текст', () => {
+    expect(V('&nbsp;')).toBe(6);
+    expect(V('&#0;')).toBe(4);
+    expect(V('&#xD800;')).toBe(8);
+    expect(V('&#x110000;')).toBe(10);
+    expect(V('a & b')).toBe(5);
+    // Разбор HTML в Bot API (tdlib) читает шестнадцатеричное только со
+    // строчной `x` и не разбирает код от 0x10FFFF (проверка 11.12).
+    expect(V('&#X2014;')).toBe(8);
+    expect(V('&#x10FFFF;')).toBe(10);
+    expect(V('&#1114111;')).toBe(10);
+    expect(V('&#x10FFFE;')).toBe(2);
+  });
+
+  it('то, что Bot API читает текстом, не недосчитывается: подпись с ними режется, а не уходит длиннее предела', () => {
+    for (const tail of [' &#X2014;'.repeat(12), '&#x10FFFF;'.repeat(10), ' &#1114111;'.repeat(10)]) {
+      const text = `${'а'.repeat(1000)}${tail}`;
+      const out = repairTelegramHtml(text, TELEGRAM_CAPTION_LIMIT);
+      expect(V(text)).toBe(text.length);
+      expect(out).not.toBe(text);
+      expect(V(out)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+      expect(telegramOverflow(text, TELEGRAM_CAPTION_LIMIT)).toBe(text.length - TELEGRAM_CAPTION_LIMIT);
+    }
+  });
+
+  it('видимая длина не больше сырой, а предел у позиции — граница тега или сущности', () => {
+    const text = '<b>a&amp;b</b> <i>&lt;c&gt;</i> <a href="https://e.x/u">d</a>';
+    expect(V(text)).toBeLessThanOrEqual(text.length);
+    for (let budget = 0; budget <= V(text); budget++) {
+      const end = visibleEnd(text, budget);
+      expect(V(text.slice(0, end))).toBeLessThanOrEqual(budget);
+      expect(text.slice(0, end)).not.toMatch(/<[^>]*$|&[a-z#0-9]*$/i);
+    }
+  });
+
+  it('подпись со ссылками, которая влезает видимым текстом, уходит целиком', () => {
+    const link = (i: number) => `<a href="https://vedarai.ru/tours/${'t'.repeat(120)}-${i}">тур ${i}</a>`;
+    const text = `${'слово '.repeat(150).trim()}\n${[1, 2, 3].map(link).join(' · ')}`;
+    expect(text.length).toBeGreaterThan(TELEGRAM_CAPTION_LIMIT);
+    expect(V(text)).toBeLessThanOrEqual(TELEGRAM_CAPTION_LIMIT);
+    expect(repairTelegramHtml(text, TELEGRAM_CAPTION_LIMIT)).toBe(text);
+    expect(telegramOverflow(text, TELEGRAM_CAPTION_LIMIT)).toBe(0);
+  });
+
+  it('одинокие «&» вырастают в «&amp;», но видимый текст от этого не растёт — среза нет', () => {
+    const text = 'R & D '.repeat(160).trim();
+    const out = repairTelegramHtml(text, TELEGRAM_CAPTION_LIMIT);
+    expect(out.length).toBeGreaterThan(TELEGRAM_CAPTION_LIMIT);
+    expect(out).not.toContain('…');
+    expect(V(out)).toBe(text.length);
+  });
+
+  it('срез без запаса: место оставлено только под «…»', () => {
+    for (const limit of [TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT]) {
+      const solid = repairTelegramHtml(`<b>${'а'.repeat(limit + 50)}</b>`, limit);
+      expect(V(solid)).toBe(limit);
+      expect(solid.endsWith('…</b>')).toBe(true);
+      const words = repairTelegramHtml(`<i>${'слово '.repeat(limit)}</i>`, limit);
+      expect(V(words)).toBeLessThanOrEqual(limit);
+      expect(V(words)).toBeGreaterThan(limit - 8);
+      expect(telegramOverflow(`<b>${'а'.repeat(limit + 50)}</b>`, limit)).toBe(50);
+    }
+  });
+
+  it('срез не уносит за собой открывающий тег: «…» не становится ссылкой или жирным', () => {
+    for (const limit of [TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT]) {
+      for (const open of ['<a href="https://vedarai.ru/t/1">', '<b>', '<b><i>']) {
+        const out = repairTelegramHtml(`${'а'.repeat(limit - 1)}${open}ссылка дальше`, limit);
+        expect(out, `${limit} ${open}`).toBe(`${'а'.repeat(limit - 1)}…`);
+      }
+    }
+  });
+
+  it('случайная разметка: срез в пределе, разметка цела, влезающее не режется', () => {
+    let seed = 20261211;
+    const rnd = (n: number) => {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      return seed % n;
+    };
+    const atoms = [
+      'слово ', 'x', ' ', '\n', '<b>', '</b>', '<i>', '</i>', '<a href="https://vedarai.ru/p?a=1&amp;b=2">', '</a>',
+      '<blockquote expandable>', '</blockquote>', '&amp;', '&lt;', '&gt;', '&quot;', '&nbsp;', '&#8212;', '&#x1F30B;',
+      '&', '<', ' < ', '\u{1F600}', '<code>', '</code>', '<pre>', '</pre>',
+    ];
+    for (let c = 0; c < 300; c++) {
+      const limit = [50, 300, TELEGRAM_CAPTION_LIMIT][c % 3];
+      const n = rnd(limit / 2) + limit / 4;
+      let text = '';
+      for (let i = 0; i < n; i++) text += atoms[rnd(atoms.length)];
+      const whole = repairTelegramHtml(text, Number.POSITIVE_INFINITY);
+      const out = repairTelegramHtml(text, limit);
+      expect(V(out), `${c}`).toBeLessThanOrEqual(limit);
+      expect(telegramHtmlIssue(out), `${c}: ${out.slice(-40)}`).toBeNull();
+      if (V(whole) <= limit) expect(out, `${c}`).toBe(whole);
+      expect(telegramOverflow(text, limit)).toBe(Math.max(0, V(whole) - limit));
+    }
   });
 });

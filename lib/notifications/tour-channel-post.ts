@@ -25,7 +25,8 @@ import { query } from '@/lib/database';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { getPublicBaseUrl } from '@/lib/config';
 import { tgPostMediaGroup } from '@/lib/notifications/telegram-channel';
-import { ownAlbumFrames } from '@/lib/notifications/ai-image-label';
+import { fitBodyWithTail, ownAlbumFrames } from '@/lib/notifications/ai-image-label';
+import { TELEGRAM_CAPTION_LIMIT } from '@/lib/notifications/telegram-html';
 import { activityLabel, difficultyLabel, priceUnitLabel } from '@/lib/tours/labels';
 // Правило абсолютизации вынесено в photo-urls (одно на этот модуль и на
 // kuzmich_tour-постер) — реэкспорт сохраняет прежний публичный контракт.
@@ -55,8 +56,11 @@ export interface TourPostRow {
   operator_name: string | null;
 }
 
-/** Telegram обрезает подпись альбома после 1024 символов. */
-export const CAPTION_LIMIT = 1024;
+/**
+ * Предел подписи альбома Telegram: 1024 знака видимого текста — Bot API
+ * считает текст после разбора разметки, теги и адреса ссылок в счёт не идут.
+ */
+export const CAPTION_LIMIT = TELEGRAM_CAPTION_LIMIT;
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -97,7 +101,7 @@ export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
     ? `<b>${price.toLocaleString('ru-RU')} ₽</b>${unit ? ` ${escapeHtml(unit)}` : ''}`
     : null;
 
-  return channelPost([
+  const body = channelPost([
     [channelHeadline(row.title, url), channelKicker([kind, row.location])],
     row.short_description ? escapeHtml(row.short_description) : null,
     channelFacts([
@@ -105,8 +109,13 @@ export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
       priceLine,
       row.operator_name ? `Оператор: ${escapeHtml(row.operator_name)}` : null,
     ]),
-    channelLink('Подробности и заявка оператору', url),
-  ]).slice(0, CAPTION_LIMIT);
+  ]);
+  const link = channelLink('Подробности и заявка оператору', url);
+  // Подпись меряется видимым текстом, как её мерит Bot API: влезает — уходит
+  // целиком, не влезает — ужимается тело, а ссылка на тур остаётся целой.
+  // Прежний срез сырой длины (`.slice(0, 1024)`) резал её первой и мог лечь
+  // посреди тега.
+  return fitBodyWithTail(body, link, CAPTION_LIMIT);
 }
 
 export function tourPostHash(text: string): string {
