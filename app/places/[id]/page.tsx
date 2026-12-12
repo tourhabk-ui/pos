@@ -22,6 +22,7 @@ import { loadPlaceDetail } from '@/lib/places/place-detail';
 import type { PlaceData } from '@/components/places/types';
 import { placeTitle, placeDescription, placeEntityDescription, isPlaceServiceSnippet } from '@/lib/seo/place-meta';
 import { brandedTitle } from '@/lib/seo/title-fit';
+import { klyuchevskayaPlaceTitle } from '@/lib/seo/title-split-1112';
 import { locationTypeLabelLower } from '@/lib/places/location-types';
 import { asProfileSource, mayStateAsFact } from '@/lib/safety/profile-source';
 import { NEARBY_PLACES_SQL } from '@/lib/places/nearby';
@@ -110,7 +111,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       // (lib/seo/place-meta поверх lib/seo/title-fit).
       // Текст места — посадочная Сыщика (lib/landings, 20.11): её заголовок и описание.
       // Под запросы Google — lib/seo/place-search-meta (Сыщик 21.11, GSC).
-      title: brandedTitle(landingByPath(ownPath)?.title ?? placeSearchMeta(r.slug as string | null)?.title ?? placeTitle(facts)),
+      // Разводка Ключевской сопки (владелец «добро» 11.12.2026): высота — из
+      // той же карточки (поле altitude_m, иначе текст карточки), не руками.
+      // Только без посадочной; порядок «посадочная ?? список GSC ?? шаблон» ниже прежний.
+      title: brandedTitle((landingByPath(ownPath) ? null : klyuchevskayaPlaceTitle(r.slug as string | null, {
+        altitudeM: facts.altitudeM,
+        cardTexts: [(r.essence as string | null) ?? null, (r.description as string | null) ?? null],
+      })) ?? landingByPath(ownPath)?.title ?? placeSearchMeta(r.slug as string | null)?.title ?? placeTitle(facts)),
       description: landingByPath(ownPath)?.description ?? placeSearchMeta(r.slug as string | null)?.description ?? desc,
       alternates: {
         canonical,

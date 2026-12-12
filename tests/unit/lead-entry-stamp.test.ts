@@ -9,6 +9,13 @@
  * дописывается; записанное исполнителем не перетирается. Подменены только
  * база и уведомления. Что граница вызова (runPublicTool) ставит вход для MCP,
  * A2A и чата — lead-entry-boundary.test.ts.
+ *
+ * Тем же вызовом судится второе правило двери (разбор 11.12): состояние
+ * очереди заявок без адресата (`QUEUE_STATE_KEYS`, lib/leads/followup-state)
+ * пишет только очередь. Анонимная форма принимает `source_data` целиком, и
+ * заявка с присланным `escalated_to_admin` выпадала из очереди навсегда, а с
+ * `followup_count` — сообщала менеджеру «получили компаний: N» о заявке,
+ * которую не видел никто.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -36,6 +43,7 @@ vi.mock('@/lib/mcp/handoff', () => ({ attachMcpAttribution: vi.fn(async () => nu
 import { createLeadDetailed, type CreateLeadParams } from '@/lib/leads/create';
 import { currentLeadEntry, withLeadEntry } from '@/lib/leads/entry-context';
 import { leadOrigin } from '@/lib/leads/origin';
+import { QUEUE_STATE_KEYS, queueStateOf } from '@/lib/leads/followup-state';
 
 let n = 0;
 /** Заявка с достаточным баллом, чтобы ушло уведомление; телефон — заглушка. */
@@ -159,5 +167,82 @@ describe('вне вызова инструмента', () => {
       expect(currentLeadEntry()).toEqual({ entry: 'a2a', tool: 'create_lead' });
     });
     expect(currentLeadEntry()).toBeNull();
+  });
+});
+
+describe('состояние очереди пишет только очередь', () => {
+  /**
+   * Каждый ключ состояния — со значением, которым присланная заявка навредила
+   * бы очереди: «уже передана менеджеру», «уже получили семь компаний», взята
+   * в работу и предложена «в будущем», так что отметка не устареет.
+   */
+  const SENT_STATE: Record<string, unknown> = {
+    notified_operators: ['kompaniya-odin', 'kompaniya-dva'],
+    undelivered_operators: ['kompaniya-tri'],
+    followup_count: 7,
+    delivered_count: 5,
+    last_followup: '2099-01-01T00:00:00.000Z',
+    followup_started_at: '2099-01-01T00:00:00.000Z',
+    escalated_to_admin: true,
+    escalated_at: '2026-12-01T00:00:00.000Z',
+    escalated_reason: 'no_operators',
+    declined_by: 'kompaniya-odin',
+  };
+
+  /** Заявка без следа очереди — такой её читает очередь после создания. */
+  const UNTOUCHED = { notified: [], undelivered: [], offered: 0, delivered: 0, sentUnconfirmed: 0 };
+
+  it('перечень в тесте — все ключи состояния очереди, ни одним меньше', () => {
+    expect(Object.keys(SENT_STATE).sort()).toEqual([...QUEUE_STATE_KEYS].sort());
+  });
+
+  it('присланное состояние и вправду читалось бы очередью — тест проверяет не пустышку', () => {
+    expect(queueStateOf(SENT_STATE)).toMatchObject({
+      notified: ['kompaniya-odin', 'kompaniya-dva'], undelivered: ['kompaniya-tri'],
+      offered: 7, delivered: 5, sentUnconfirmed: 2,
+    });
+  });
+
+  it('анонимная форма: ни один ключ состояния не дошёл до заявки, остальной ввод цел', async () => {
+    const { POST } = await import('@/app/api/leads/route');
+    const res = await POST(new NextRequest('https://vedarai.ru/api/leads', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.2.0.7' },
+      body: JSON.stringify({
+        name: 'Тест Тестов', phone: '+70000000000', comment: 'Хотим на вулкан в августе, 4 человека, заявка с состоянием',
+        source_url: 'https://vedarai.ru/contact',
+        source_data: { source: 'website', interests: ['volcano'], group_size: 4, ...SENT_STATE },
+        pd_consent: true,
+      }),
+    }));
+    expect(res.status).toBe(201);
+
+    const data = insertedSourceData();
+    for (const key of QUEUE_STATE_KEYS) expect(data, key).not.toHaveProperty(key);
+    expect(data).toMatchObject({ source: 'website', interests: ['volcano'], group_size: 4 });
+    expect(queueStateOf(data)).toEqual({ interests: ['volcano'], ...UNTOUCHED });
+  });
+
+  it('инструмент ИИ-агента: то же правило, вход и инструмент записаны как обычно', async () => {
+    await withLeadEntry({ entry: 'mcp', tool: 'create_lead' }, () => createLeadDetailed(lead({
+      source_data: { source: 'mcp', interests: ['fishing'], ...SENT_STATE },
+    })));
+
+    const data = insertedSourceData();
+    for (const key of QUEUE_STATE_KEYS) expect(data, key).not.toHaveProperty(key);
+    expect(data).toMatchObject({ source: 'mcp', entry: 'mcp', tool: 'create_lead', interests: ['fishing'] });
+    expect(queueStateOf(data)).toEqual({ interests: ['fishing'], ...UNTOUCHED });
+  });
+
+  it('заявка из одних ключей состояния рождается без данных формы, а не с ними', async () => {
+    await createLeadDetailed(lead({
+      source_url: 'https://vedarai.ru/',
+      source_data: { ...SENT_STATE },
+      pd_consent: { at: new Date(), ip: '10.0.0.3', source: 'web-form', version: 'test' },
+    }));
+    const raw = inserted('source_data');
+    const data = raw === null ? {} : insertedSourceData();
+    for (const key of QUEUE_STATE_KEYS) expect(data, key).not.toHaveProperty(key);
+    expect(queueStateOf(raw === null ? null : data)).toEqual({ interests: [], ...UNTOUCHED });
   });
 });

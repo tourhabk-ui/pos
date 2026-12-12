@@ -2,7 +2,8 @@
  * Правки Сыщика 22.11: ItemList каталога и /medvedi-kamchatki,
  * видимая строка редакции на посадочных, NAP в подвале и Organization.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { render } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { buildToursItemListJsonLd } from '@/lib/tours/marketplace-page';

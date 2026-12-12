@@ -38,6 +38,7 @@ import {
 import {
   isMinturBulletin, ingestNewsFeeds, NEWS_FEED_PREFIXES, VISITKAMCHATKA_PREFIX, detectRoadRestriction,
 } from '@/lib/services/safety/seismic-parser';
+import { parseChannelPosts } from '@/lib/services/safety/road-channel';
 import { detectParkClosure, PARK_CLOSURE_HOLD_HOURS } from '@/lib/safety/park-closure';
 import { alertOrigin } from '@/lib/safety/alert-origin';
 import { SAFETY_SOURCE_EXPECTATIONS } from '@/lib/services/safety/source-health';
@@ -271,5 +272,65 @@ describe('раннер и сервер', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Пятая проверка 10.12: зачёркнутое в разметке приходило в правила в тильдах,
+// и «временно~ закрыл» не узнавалось как закрытие парка. Текст поста — как на
+// экране без зачёркивания; зачёркнутое — только отметкой.
+describe('зачёркнутое в посте канала — правила читают текст без знаков зачёркивания', () => {
+  const struckPost = (id: number, html: string) => {
+    const page = tgPost(id, '2026-12-10T03:00:00+00:00', 'STRUCK').replace('STRUCK', html);
+    const [p] = parseChannelPosts(page, VISITKAMCHATKA_CHANNEL);
+    return p;
+  };
+
+  it.each([
+    ['Природный парк «Налычево» <s>временно</s> закрыл туристические маршруты из-за циклона.'],
+    ['Закрыты <del>летние</del> маршруты парка «Налычево».'],
+  ])('%s — закрытие парка, как без зачёркивания', (html) => {
+    const p = struckPost(4990, html);
+    expect(p.text).not.toMatch(/[~<]/);
+    expect(p.struck).toBe(true);
+    const park = classifyChannelPost(p).find((e) => e.alert_type === 'park_closure');
+    expect(park?.affected_parks).toContain('nalychevo');
+  });
+
+  // Ревью 10.12 (Bugbot): зачёркнутое открытие на этом канале теряло пару
+  // «сроки открытия и закрытия» — правила МЧС резали её, как в чистой новости.
+  const STRUCK_OPENINGS = [
+    'Маршрут на Авачинский перевал <s>открыт</s>. Сроки открытия и закрытия маршрута могут быть скорректированы.',
+    '<s>Маршрут на Авачинский перевал открыт.</s> Маршрут на Авачинский перевал открыт. Сроки открытия и закрытия маршрута могут быть скорректированы.',
+  ];
+
+  it.each(STRUCK_OPENINGS)('%s — пара остаётся, как на канале дорог', (html) => {
+    const p = struckPost(4991, html);
+    expect(p.struck).toBe(true);
+    expect(classifyChannelPost(p).some((e) => e.alert_type === 'road_closure')).toBe(true);
+    // Тот же текст без зачёркнутого — чистая новость об открытии: пару режут.
+    expect(classifyChannelPost({ ...p, struck: false })).toEqual([]);
+  });
+
+  // Шестая проверка 10.12: край цитаты, склеенный с текстом, прячет конец строки.
+  it('край цитаты без переноса строки держит пару, как на канале дорог', () => {
+    const p = struckPost(4993, 'Перевалы:<blockquote>Авачинский перевал ✅<br/>Вилючинский перевал —</blockquote>'
+      + '<b>Маршрут на Авачинский перевал открыт.</b> Сроки открытия и закрытия маршрута могут быть скорректированы.');
+    expect(p.gluedBlock).toBe(true);
+    expect(p.struck).toBe(false);
+    expect(classifyChannelPost(p).some((e) => e.alert_type === 'road_closure')).toBe(true);
+    expect(classifyChannelPost({ ...p, gluedBlock: false })).toEqual([]);
+  });
+
+  it('приём страницы судит зачёркнутое открытие тем же правилом', async () => {
+    queryMock.mockReset();
+    queryMock.mockImplementation((sql: string) =>
+      Promise.resolve(/^\s*(UPDATE external_alerts|SELECT 1 FROM external_alerts)/.test(sql)
+        ? { rows: [], rowCount: 0 }
+        : { rows: [{ id: 1 }], rowCount: 1 }));
+    const page = (html: string) => tgPost(4992, '2026-12-10T03:00:00+00:00', 'STRUCK').replace('STRUCK', html);
+    const struck = await ingestVisitkamchatkaChannelHtml(page(STRUCK_OPENINGS[0]), new Date('2026-12-10T04:00:00Z'));
+    expect(struck.events.some((e) => e.alert_type === 'road_closure')).toBe(true);
+    const plain = await ingestVisitkamchatkaChannelHtml(page(STRUCK_OPENINGS[0].replace(/<\/?s>/g, '')), new Date('2026-12-10T04:00:00Z'));
+    expect(plain.events).toEqual([]);
   });
 });

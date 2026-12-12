@@ -11,9 +11,13 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
+import { LEAD_FOLLOWUP_CLOSED_STATUSES } from '@/lib/types/statuses';
+import { legacyAtManagerSql } from '@/lib/leads/followup-scope';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret } from '@/lib/auth/cron';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
+import { AI_SCORE_LABEL } from '@/lib/leads/ai-notice';
+import { followupDeliveryOutcome } from '@/lib/leads/followup-delivery';
 import { getPublicBaseUrl } from '@/lib/config';
 
 export const dynamic     = 'force-dynamic';
@@ -28,6 +32,8 @@ interface FollowupRow {
   lead_phone:    string;
   ai_score:      number | null;
   lead_status:   string;
+  /** Прежняя очередь передала заявку менеджеру и поставила «связались» (`legacyAtManagerSql`). */
+  lead_legacy_at_manager?: boolean | null;
 }
 
 function escHtml(s: string) {
@@ -47,18 +53,27 @@ export async function GET(req: NextRequest) {
       l.name  AS lead_name,
       l.phone AS lead_phone,
       l.ai_score,
-      l.status AS lead_status
+      l.status AS lead_status,
+      ${legacyAtManagerSql('l')} AS lead_legacy_at_manager
     FROM lead_followups f
     JOIN leads l ON l.id = f.lead_id
     WHERE f.status = 'pending'
       AND f.scheduled_at <= NOW()
-      -- cancelled (1427): заявку отменил клиент — «позвоните сегодня» по ней не шлём.
-      AND l.status NOT IN ('converted', 'rejected', 'ai_processing', 'cancelled')
+      -- ai_processing — разбирает конвейер, секунды: напомним следующим прогоном.
+      -- Закрытые и обработанные (LEAD_FOLLOWUP_CLOSED_STATUSES: связались, converted,
+      -- lost, cancelled) выбираются, чтобы цикл ниже пометил напоминание skipped:
+      -- иначе оно висело бы pending вечно и ожило бы, если заявку вернут в работу.
+      -- До П1 (11.12) здесь стоял rejected — статус, которого нет в LEAD_STATUSES.
+      AND l.status <> 'ai_processing'
       -- Свой лид (проверка владельца, 1145): напоминать некому — он сам его оставил.
       AND l.is_self = FALSE
-    ORDER BY f.scheduled_at ASC
+    -- Живые напоминания — первыми. Напоминания закрытых заявок до П1 не
+    -- выбирались и копились; теперь их закрывает этот же прогон, и по сроку
+    -- они заняли бы все десять мест на несколько прогонов, а живое ждало бы
+    -- (ревью 11.12). Закрытые идут на оставшиеся места.
+    ORDER BY (l.status = ANY($1::text[]) AND NOT ${legacyAtManagerSql('l')}) ASC, f.scheduled_at ASC
     LIMIT 10
-  `);
+  `, [[...LEAD_FOLLOWUP_CLOSED_STATUSES]]);
 
   if (rows.length === 0) {
     return NextResponse.json({ ok: true, processed: 0 });
@@ -67,10 +82,14 @@ export async function GET(req: NextRequest) {
   let sent = 0;
   let skipped = 0;
   let failed = 0;
+  let stubbed = 0;
 
   for (const row of rows) {
-    // Уже конвертирован — пропускаем без уведомления
-    if (['converted', 'rejected'].includes(row.lead_status)) {
+    // Заявку уже обработали, закрыли или отменил клиент — пропускаем без
+    // уведомления (cancelled, 1427: «позвоните сегодня» по ней не шлём).
+    // Исключение — заявка, которую прежняя очередь отдала менеджеру и сама
+    // пометила «связались»: с человеком никто не говорил (`legacyAtManagerSql`).
+    if ((LEAD_FOLLOWUP_CLOSED_STATUSES as readonly string[]).includes(row.lead_status) && row.lead_legacy_at_manager !== true) {
       await pool.query(
         `UPDATE lead_followups SET status = 'skipped', sent_at = NOW() WHERE id = $1`,
         [row.id]
@@ -97,7 +116,7 @@ export async function GET(req: NextRequest) {
       ``,
       `Турист: <b>${escHtml(row.lead_name)}</b>`,
       `Телефон: <code>${escHtml(row.lead_phone)}</code>`,
-      row.ai_score ? `Скор: ${scoreBar} ${row.ai_score}/100` : '',
+      row.ai_score ? `${AI_SCORE_LABEL}: ${scoreBar} ${row.ai_score}/100` : '',
       ``,
       row.message_text ? `<i>${escHtml(row.message_text)}</i>` : '',
       ``,
@@ -110,7 +129,7 @@ export async function GET(req: NextRequest) {
       `<b>${label}</b>`,
       ``,
       `Заявка <code>${escHtml(row.lead_id)}</code> без ответа.`,
-      row.ai_score ? `Скор: ${scoreBar} ${row.ai_score}/100` : '',
+      row.ai_score ? `${AI_SCORE_LABEL}: ${scoreBar} ${row.ai_score}/100` : '',
       'Имя и телефон — в MAX и в кабинете.',
     ].filter(Boolean).join('\n');
 
@@ -128,7 +147,14 @@ export async function GET(req: NextRequest) {
     // Третье состояние: недоставленное напоминание не помечается отправленным,
     // иначе оно исчезнет из очереди, не дойдя ни до кого. Прежний код ставил
     // 'sent' даже когда токена не было и отправки не происходило вовсе.
-    if (!res.delivered) {
+    // Заглушка в Telegram (MAX недоступен) — доставка сигнала: без этого то
+    // же напоминание уходило заглушкой каждые 30 минут (разбор 11.12).
+    const outcome = followupDeliveryOutcome(res);
+    if (outcome === 'stub') {
+      console.warn(`[cron/followups] ${row.id}: MAX недоступен, ушла заглушка в Telegram — напоминание закрыто, ПД в кабинете (${res.reason})`);
+      stubbed++;
+    }
+    if (outcome === 'failed') {
       console.error(`[cron/followups] ${row.id}: не доставлено (${res.channel}) — ${res.reason}`);
       failed++;
       continue;
@@ -143,5 +169,5 @@ export async function GET(req: NextRequest) {
 
   // Прогон, который ничего не доставил при непустой очереди, — отказ, а не
   // успех (§4.0): ok отражает исход, а не факт того, что цикл дошёл до конца.
-  return NextResponse.json({ ok: failed === 0, processed: rows.length, sent, skipped, failed });
+  return NextResponse.json({ ok: failed === 0, processed: rows.length, sent, skipped, failed, stubbed });
 }

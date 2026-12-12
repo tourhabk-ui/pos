@@ -9,6 +9,7 @@
  * имя зоны.
  */
 import { zoneName } from '@/lib/safety/zone-names';
+import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 
 export interface AlertLineRow {
   title: string;
@@ -20,8 +21,10 @@ export interface AlertLineRow {
 const LEVEL = ['', 'INFO', 'ВНИМАНИЕ', 'ОПАСНОСТЬ'];
 
 export function alertContextLine(r: AlertLineRow): string {
+  const title = decodeAlertText(r.title);
+  const description = decodeAlertTextOpt(r.description);
   const level = LEVEL[Math.min(r.severity, 3)] ?? 'ПРЕДУПРЕЖДЕНИЕ';
   const zones = r.affected_zones?.length ? ` (${r.affected_zones.map(zoneName).join(', ')})` : '';
-  const desc = r.description ? `: ${r.description.slice(0, 150)}` : '';
-  return `[${level}] ${r.title}${zones}${desc}`;
+  const desc = description ? `: ${description.slice(0, 150)}` : '';
+  return `[${level}] ${title}${zones}${desc}`;
 }

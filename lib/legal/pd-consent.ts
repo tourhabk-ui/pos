@@ -183,9 +183,18 @@ const BOOKING_CONSENT_SOURCES: Readonly<Record<string, string>> = {
   selection: 'selection',
 };
 
+/**
+ * Канал брони, присланной прямым вызовом, а не формой Ведара. Такую бронь
+ * автомат не подтверждает (пункт 0.1 плана броней, docs/BOOKING_SYSTEM_PLAN.md;
+ * ответ владельца 06.12 на вопрос 5 — `lib/bookings/auto-confirm.ts`).
+ */
+export const BOOKING_DIRECT_CALL_SOURCE = 'api';
+
 export function bookingConsentSource(client: string | null | undefined): string {
   const key = (client ?? '').trim();
-  return Object.prototype.hasOwnProperty.call(BOOKING_CONSENT_SOURCES, key) ? BOOKING_CONSENT_SOURCES[key] : 'api';
+  return Object.prototype.hasOwnProperty.call(BOOKING_CONSENT_SOURCES, key)
+    ? BOOKING_CONSENT_SOURCES[key]
+    : BOOKING_DIRECT_CALL_SOURCE;
 }
 
 /**

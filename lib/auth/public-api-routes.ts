@@ -249,6 +249,10 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   // класс, что /api/routes/search выше: планирует поездку кто угодно, без
   // входа. '/api/routes': ['GET'] сюда не дотягивается — метод другой.
   '/api/routes/build': ['POST'],
+  // Мини-приложение туриста (/m, 07.12): вход — подпись initData внутри роута,
+  // не JWT. Слово владельца «да, открывай адреса my-trip и voucher».
+  '/api/miniapp/my-trip': ['GET'],
+  '/api/miniapp/voucher': ['POST'],
 };
 
 /**

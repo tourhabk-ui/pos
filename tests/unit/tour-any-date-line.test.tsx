@@ -103,8 +103,9 @@ describe('карточка каталога', () => {
     // Сезон идёт — окно сезона, его строка.
     expect(cardText('Тур 5')).toMatch(/Сезон .+, даты — по запросу у оператора/);
     expect(cardText('Тур 5')).not.toContain(ANY_DATE_LINE);
-    // Есть даты — «Есть даты».
-    expect(cardText('Тур 6')).toContain('Есть даты');
+    // Есть даты — строки статуса на карточке нет (11.12: «Есть даты» убрано), и «любая дата» тоже не сказана.
+    expect(cardText('Тур 6')).not.toContain('Есть даты');
+    expect(cardText('Тур 6')).not.toMatch(/Даты по запросу|Сезон/);
     expect(cardText('Тур 6')).not.toContain(ANY_DATE_LINE);
   });
 

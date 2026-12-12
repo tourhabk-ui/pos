@@ -19,11 +19,16 @@ import { DeskPlanChanges } from '@/components/homepage/desk/DeskPlanChanges'
 import { DeskVolcanoBoard } from '@/components/homepage/desk/DeskVolcanoBoard'
 import { DeskTours } from '@/components/homepage/desk/DeskTours'
 import { DeskHelp } from '@/components/homepage/desk/DeskHelp'
+import { DeskMoreTours } from '@/components/homepage/desk/DeskMoreTours'
 import { DeskAbout } from '@/components/homepage/desk/DeskAbout'
 import { getPlatformCounts } from '@/lib/stats/platform-counts'
 import { defaultOgImages, DEFAULT_OG_IMAGE } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { homeWebPageJsonLd } from '@/lib/seo/home-page';
 
 export const dynamic = 'force-dynamic'
+
+const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru'
 
 /**
  * SOS — единственная реализация на всю платформу (components/shared/EmergencyAction),
@@ -43,7 +48,7 @@ export const dynamic = 'force-dynamic'
 // H1 героя — отдельное решение владельца 14.08, его здесь не трогаем.
 // Сторож: tests/unit/seo-audit-2909-evening.test.ts.
 const HOME_TITLE = 'Туры и маршруты по Камчатке — Ведар, планировщик поездки';
-const HOME_DESCRIPTION = 'Туры на Камчатку, маршруты к вулканам, гейзерам и термальным источникам, рыбалка. Статус безопасности на сегодня, офлайн-карта и SOS.';
+const HOME_DESCRIPTION = 'Туры на Камчатку, маршруты к вулканам, гейзерам и термальным источникам, рыбалка. Обстановка сегодня: МЧС, вулканы и погода, время обновления указано.';
 
 export const metadata: Metadata = {
   title: HOME_TITLE,
@@ -132,6 +137,13 @@ export default async function Page() {
       {/* Шапка поверх фото героя: белые иконки до прокрутки (overPhoto). */}
       <Header overPhoto />
       <OnSiteBanner />
+      {/* dateModified главной — момент обновления статуса мест, та же метка, что в
+          видимой строке «обновлено N минут назад»; нет метки — нет узла
+          (lib/seo/home-page, Сыщик 12.12). Мобильное дерево — не для ботов. */}
+      {(() => {
+        const ld = homeWebPageJsonLd(SITE, HOME_TITLE, brief.statusUpdatedAt);
+        return ld ? <JsonLd data={ld} /> : null;
+      })()}
       <main className="flex-1 pb-16 md:pb-0">
         <DeskHero brief={brief} />
 
@@ -148,6 +160,13 @@ export default async function Page() {
               <DeskVolcanoBoard volcanoes={brief.svodka?.volcanoes ?? null} />
             </div>
           </section>
+
+          {/* «Ещё туры» (слово владельца 07.12, разбор Эскиза): туры витрины 5–8
+              из того же fetchPlates и ряд видов с живыми турами — ниже
+              обстановки, чтобы она не сдвигалась. Только десктоп-дерево. */}
+          <SectionErrorBoundary>
+            <DeskMoreTours plates={plates} total={catalogSummary?.total ?? null} byActivity={catalogSummary?.byActivity ?? null} />
+          </SectionErrorBoundary>
 
           <DeskHelp />
 

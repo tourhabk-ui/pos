@@ -673,3 +673,102 @@ withPg('слияние маршрутов Долины гейзеров (1492) �
     expect(await merged('v-skrytuyu')).toBeNull();
   });
 });
+
+// ── 1547 (11.12.2026, слово владельца «добро»): Авачинский снят с показа, Пиначево слит ──
+// В этом же файле, а не в новом: каждый новый pg-файл — шаг размена
+// «последовательно вместо изоляции» (pg-tests-run-in-ci.test.ts).
+const SCHEMA_1547 = 'avachinskiy_pinachevo_1547_test';
+const SQL_1547 = readFileSync(join(MIGRATIONS, '1547_avachinskiy_track_hidden_pinachevo_merge.sql'), 'utf-8');
+
+const AVA_1547 = 'a6d00a8e-b2b9-4519-bf0f-d0b345902842';
+const DUP_1547 = 'b5599a18-a776-4ab1-a918-c49ed9912a52';
+const KEEP_1547 = '25f624cb-14df-4edd-8917-360bc844e382';
+const OTHER_1547 = '99999999-0000-4000-8000-000000000001';
+
+withPg('1547: Авачинский снят с показа, Пиначево слит (настоящий PostgreSQL)', () => {
+  let pool: Pool;
+  const row = async (slug: string) =>
+    (await pool.query<{ is_visible: boolean; merged_into_id: string | null; geometry: unknown }>(
+      `SELECT is_visible, merged_into_id, geometry FROM kamchatka_routes WHERE slug = $1`, [slug])).rows[0];
+  const merged1547 = async (ref: string) =>
+    (await pool.query<{ canonical: string }>(MERGED_ROUTE_SQL, [ref])).rows[0]?.canonical ?? null;
+
+  beforeAll(async () => {
+    const bootstrap = new Pool({ connectionString: PG_URL, max: 1 });
+    await bootstrap.query(`DROP SCHEMA IF EXISTS ${SCHEMA_1547} CASCADE`);
+    await bootstrap.query(`CREATE SCHEMA ${SCHEMA_1547}`);
+    await bootstrap.end();
+    pool = new Pool({ connectionString: PG_URL, max: 2, options: `-c search_path=${SCHEMA_1547}` });
+    await pool.query(`
+      CREATE TABLE kamchatka_routes (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        ark_id uuid,
+        title text NOT NULL,
+        slug text UNIQUE,
+        geometry jsonb,
+        is_visible boolean NOT NULL DEFAULT true,
+        merged_into_id text,
+        merged_at timestamptz,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE operator_tours (id serial PRIMARY KEY, route_id uuid);
+    `);
+    await pool.query(`INSERT INTO kamchatka_routes (id, title, slug, geometry) VALUES
+      ('${AVA_1547}', 'Вулкан Авачинский', 'vulkan-avachinskiy-a6d00a8e', '{"type":"LineString","coordinates":[[158.8,53.0],[158.9,53.1]]}'),
+      ('${DUP_1547}', 'Пиначево–Центральный', 'visitkamchatka-pinachevo-centre', NULL),
+      ('${KEEP_1547}', 'Маршрут Пиначево - Центральный', 'marshrut-pinachevo-tsentralnyy-25f624cb', NULL),
+      ('${OTHER_1547}', 'Восхождение на Авачинский вулкан', 'voshozhdenie-na-avachinskij-vulkan', '{"type":"LineString","coordinates":[[158.8,53.2]]}')`);
+    await pool.query(`INSERT INTO operator_tours (route_id) VALUES ('${DUP_1547}'), ('${OTHER_1547}')`);
+    await pool.query(SQL_1547);
+    // Повтор ничего не меняет: guard'ы по is_visible и merged_into_id.
+    await pool.query(SQL_1547);
+  });
+  afterAll(async () => {
+    await pool.query(`DROP SCHEMA IF EXISTS ${SCHEMA_1547} CASCADE`);
+    await pool.end();
+  });
+
+  it('Авачинский скрыт, не слит, линия на месте (для починки)', async () => {
+    const r = await row('vulkan-avachinskiy-a6d00a8e');
+    expect(r.is_visible).toBe(false);
+    expect(r.merged_into_id).toBeNull();
+    expect(r.geometry).not.toBeNull();
+  });
+
+  it('адрес скрытого Авачинского никуда не ведёт — 404, а не 308', async () => {
+    expect(await merged1547('vulkan-avachinskiy-a6d00a8e')).toBeNull();
+    expect(await merged1547(AVA_1547)).toBeNull();
+  });
+
+  it('настоящее восхождение на Авачинский не тронуто', async () => {
+    expect((await row('voshozhdenie-na-avachinskij-vulkan')).is_visible).toBe(true);
+  });
+
+  it('Пиначево: дубль скрыт и слит в выжившую, выжившая видима', async () => {
+    const dup = await row('visitkamchatka-pinachevo-centre');
+    expect(dup.is_visible).toBe(false);
+    expect(dup.merged_into_id).toBe(KEEP_1547);
+    const keep = await row('marshrut-pinachevo-tsentralnyy-25f624cb');
+    expect(keep.is_visible).toBe(true);
+    expect(keep.merged_into_id).toBeNull();
+  });
+
+  it('туры дубля перевешены на выжившую, чужие не тронуты', async () => {
+    const t = await pool.query<{ route_id: string }>(`SELECT route_id::text AS route_id FROM operator_tours ORDER BY id`);
+    expect(t.rows.map((r) => r.route_id)).toEqual([KEEP_1547, OTHER_1547]);
+  });
+
+  it('адрес дубля ведёт 308 на адрес выжившей — и по slug, и по uuid', async () => {
+    expect(await merged1547('visitkamchatka-pinachevo-centre')).toBe('marshrut-pinachevo-tsentralnyy-25f624cb');
+    expect(await merged1547(DUP_1547)).toBe('marshrut-pinachevo-tsentralnyy-25f624cb');
+    expect(await merged1547('marshrut-pinachevo-tsentralnyy-25f624cb')).toBeNull();
+  });
+
+  it('выжившая скрыта — дубль не склеивается в никуда', async () => {
+    await pool.query(`UPDATE kamchatka_routes SET is_visible = true, merged_into_id = NULL, merged_at = NULL WHERE slug = 'visitkamchatka-pinachevo-centre'`);
+    await pool.query(`UPDATE kamchatka_routes SET is_visible = false WHERE slug = 'marshrut-pinachevo-tsentralnyy-25f624cb'`);
+    await pool.query(SQL_1547);
+    const dup = await row('visitkamchatka-pinachevo-centre');
+    expect(dup).toMatchObject({ is_visible: true, merged_into_id: null });
+  });
+});

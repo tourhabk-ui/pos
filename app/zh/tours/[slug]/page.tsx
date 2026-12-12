@@ -20,6 +20,7 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { ZhTourSummary } from '@/components/zh/ZhDetail';
 import { loadZhTourPage, logZhFailure, zhTourIndexable } from '@/lib/zh/content';
+import { isServiceTour } from '@/lib/tours/service-tour';
 import { zhTourPath } from '@/lib/zh/pages';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { zhTourJsonLd } from '@/lib/zh/zh-jsonld';
@@ -69,7 +70,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     : desc.state === 'fresh' ? snippet(desc.zh as string)
       : zhFactDescription(tour);
   const self = `${SITE}${zhTourPath(tour)}`;
-  const indexable = zhTourIndexable(tour, translations);
+  // Служебный тур проверки оплаты — noindex, nofollow (владелец 11.12.2026).
+  const serviceTour = isServiceTour(tour);
+  const indexable = zhTourIndexable(tour, translations) && !serviceTour;
   return {
     // absolute: бренд Vedar уже в строке, а шаблон корневого layout дописал бы
     // русское « | Ведар» к китайскому заголовку (prod-check 137).
@@ -90,7 +93,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       type: 'website',
       siteName: 'Vedar',
     },
-    robots: { index: indexable, follow: true },
+    robots: { index: indexable, follow: !serviceTour },
   };
 }
 

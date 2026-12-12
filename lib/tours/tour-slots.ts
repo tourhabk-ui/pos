@@ -13,12 +13,15 @@
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { pool } from '@/lib/db-pool';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
+import { logText } from '@/lib/log/log-text';
 
 export type TourSlotRow = {
   date: string;
   available_slots: number;
   booked_slots: number;
   free_slots: number;
+  /** Число мест на дате назвал Ведар (метка 1543, `SLOTS_ORIGIN_PLATFORM` в lib/tours/seats-origin). В браузер не идёт. */
+  vedar_seats: boolean;
 };
 
 export type PublicTourSlot = { date: string; available: true };
@@ -33,7 +36,8 @@ export const TOUR_SLOTS_DATES_SQL = `
     ta.date::text AS date,
     ta.available_slots,
     occ.taken AS booked_slots,
-    GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) AS free_slots
+    GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) AS free_slots,
+    (ta.slots_origin IS NOT DISTINCT FROM 'platform_capacity') AS vedar_seats
   FROM tour_availability ta
   JOIN operator_tours ot ON ot.id = ta.operator_tour_id
   CROSS JOIN LATERAL (
@@ -52,6 +56,57 @@ export const TOUR_SLOTS_DATES_SQL = `
   -- нужно (запрос публичный), но по сезону, а не по горстке дат: год
   -- вперёд с запасом покрывает любой сезон, оставаясь конечным.
   LIMIT 400`;
+
+/**
+ * Даты с меткой «число мест назвал Ведар» (1543), которые можно выбрать в
+ * календаре тура, — сразу для нескольких туров (карточки маршрута, панель дня
+ * `/calendar`). Условие «можно выбрать» то же, что у `TOUR_SLOTS_DATES_SQL`
+ * (календарь сбоку и GET /slots): дата впереди, не закрыта, не удалена, место
+ * есть. Только даты: число мест отсюда не уходит.
+ */
+export const VEDAR_OPEN_DATES_SQL = `
+  SELECT ta.operator_tour_id::text AS id, ta.date::text AS date
+  FROM tour_availability ta
+  JOIN operator_tours ot ON ot.id = ta.operator_tour_id
+  CROSS JOIN LATERAL (
+    ${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id' })}
+  ) occ
+  WHERE ta.operator_tour_id = ANY($1::bigint[])
+    AND ta.slots_origin = 'platform_capacity'
+    AND ta.date >= CURRENT_DATE
+    AND ta.is_cancelled = false
+    AND ta.deleted_at IS NULL
+    AND ta.date <= CURRENT_DATE + INTERVAL '1 year'
+    AND GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) > 0
+  ORDER BY ta.operator_tour_id, ta.date`;
+
+export type VedarOpenDates =
+  | { state: 'ok'; byId: Map<string, string[]> }
+  | { state: 'failed' };
+
+/**
+ * Даты Ведара по турам. Каждому запрошенному id — список (может быть пуст).
+ * Отказ базы — `failed` и строка в логе с SQLSTATE: «не прочиталось» не
+ * выдаётся за «дат Ведара нет» (§4.0).
+ */
+export async function loadVedarOpenDates(tourIds: readonly (string | number)[]): Promise<VedarOpenDates> {
+  const ids = [...new Set(tourIds.map((x) => String(x)).filter((x) => /^\d+$/.test(x)))];
+  const byId = new Map<string, string[]>(ids.map((id) => [id, []]));
+  if (ids.length === 0) return { state: 'ok', byId };
+  try {
+    const { rows } = await pool.query<{ id: string; date: string }>(VEDAR_OPEN_DATES_SQL, [ids]);
+    for (const r of rows) byId.get(String(r.id))?.push(String(r.date));
+    return { state: 'ok', byId };
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    console.error(
+      '[tour-slots] даты Ведара не прочитаны:',
+      typeof code === 'string' ? `SQLSTATE=${logText(code, 10)}` : 'SQLSTATE=нет',
+      logText(err instanceof Error ? err.message : err, 200),
+    );
+    return { state: 'failed' };
+  }
+}
 
 function num(v: unknown): number {
   const n = typeof v === 'number' ? v : Number(v);
@@ -94,6 +149,7 @@ export async function loadTourOpenSlots(tourIdRaw: number | string): Promise<Loa
         available_slots: num(r.available_slots),
         booked_slots: num(r.booked_slots),
         free_slots: num(r.free_slots),
+        vedar_seats: r.vedar_seats === true,
       })),
     };
   } catch (err) {

@@ -114,6 +114,8 @@ export interface RereadTour {
   date: string;
   availability: TourDayRead['availability'];
   slotsRemaining?: number;
+  /** Дату открыл Ведар — числа мест нет (пункт 0.8 плана броней). */
+  vedarSeats?: true;
 }
 
 export type EditResult =
@@ -832,11 +834,13 @@ async function rereadTours(
     d.priceTo = r.priceTo;
     delete d.availableDate;
     delete d.slotsRemaining;
+    delete d.vedarSeats;
     delete d.capacityWarning;
     delete d.realPrice;
     delete d.priceMissing;
     if (r.availableDate !== undefined) d.availableDate = r.availableDate;
     if (r.slotsRemaining !== undefined) d.slotsRemaining = r.slotsRemaining;
+    if (r.vedarSeats === true) d.vedarSeats = true;
     if (r.capacityWarning !== undefined) d.capacityWarning = r.capacityWarning;
     if (r.realPrice !== undefined) d.realPrice = r.realPrice;
     if (r.priceMissing !== undefined) d.priceMissing = r.priceMissing;
@@ -845,6 +849,7 @@ async function rereadTours(
     return {
       tourId: tour.tourId, title: tourTitle(d), day: d.day, date, availability: r.availability,
       ...(r.slotsRemaining !== undefined ? { slotsRemaining: r.slotsRemaining } : {}),
+      ...(r.vedarSeats === true ? { vedarSeats: true as const } : {}),
     };
   }));
 }

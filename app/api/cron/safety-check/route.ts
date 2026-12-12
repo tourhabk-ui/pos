@@ -18,7 +18,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { runSafetySelfCheck } from '@/lib/safety/safety-selfcheck';
+import { runSafetySelfCheck, selfCheckRunMetadata } from '@/lib/safety/safety-selfcheck';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { logAgentRun } from '@/lib/agents/run-logger';
@@ -57,6 +57,9 @@ export async function GET(request: NextRequest) {
     error_msg: report.criticalFail
       ? report.checks.filter((c) => c.level === 'critical' && !c.pass).map((c) => `${c.id}: ${c.detail}`).join('; ')
       : undefined,
+    // Какая именно проверка красная — в журнал, а не только в HTTP-ответ:
+    // иначе Watchdog говорит «причина пропуска не записана».
+    metadata: selfCheckRunMetadata(report.checks),
   });
 
   if (report.criticalFail) {
