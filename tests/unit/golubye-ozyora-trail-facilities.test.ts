@@ -100,3 +100,28 @@ describe('обустройство тропы «Тайны Голубых озё
     expect(ui).toContain('checkedAtWords(route.trailFacilities.checkedAt)');
   });
 });
+
+describe('ключ обустройства: slug и route_dedupe_key', () => {
+  const f = trailFacilitiesFor('golubye-ozyora-marshrut');
+
+  it('находится и по route_dedupe_key карточки external:2541', () => {
+    expect(f).not.toBeNull();
+    expect(trailFacilitiesFor('external:2541')).toBe(f);
+    expect(trailFacilitiesFor('external:2542')).toBeNull();
+  });
+
+  it('карточка читает slug из kamchatka_routes и ищет сначала по нему, потом по route_dedupe_key', () => {
+    const detail = read('lib/routes/route-detail.ts');
+    expect(detail).toContain('kr.slug AS route_slug');
+    expect(detail).toMatch(
+      /trailFacilities: trailFacilitiesFor\(r\.route_slug as string \| null\)\s*\?\?\s*trailFacilitiesFor\(r\.route_dedupe_key as string \| null\)/,
+    );
+    // Как на живой карточке: slug есть — берётся он; slug пуст — остаётся route_dedupe_key.
+    const pick = (slug: string | null, dedupe: string | null) =>
+      trailFacilitiesFor(slug) ?? trailFacilitiesFor(dedupe);
+    expect(pick('golubye-ozyora-marshrut', 'external:2541')).toBe(f);
+    expect(pick(null, 'external:2541')).toBe(f);
+    expect(pick('golubye-ozyora-marshrut', null)).toBe(f);
+    expect(pick(null, 'ozero-mikizha-marshrut')).toBeNull();
+  });
+});
