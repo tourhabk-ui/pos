@@ -67,9 +67,16 @@ export interface LandingDesign {
   figures?: LandingFigure[];
   callouts?: LandingCallout[];
   /**
+   * Компактная вёрстка (макет Эскиза 05.12.2026, слово владельца): «Коротко» в два
+   * предложения, оглавление лентой, длинные разделы в <details>. Только там, где
+   * флаг выставлен; общий шаблон остальных посадочных не меняется.
+   */
+  compact?: boolean;
+  /**
    * Блок туров — сразу под «Коротко», выше оглавления и текстовых разделов
    * (сезонные страницы с ценой в первом экране: /novyj-god-na-kamchatke).
    * Без флага порядок прежний: текст до блока, блок, текст после.
+   * В compact-вёрстке не действует (там свой порядок).
    */
   toursAfterLead?: boolean;
   /** В ItemList подборки у каждого тура — TouristTrip с Offer (цена из базы, не из текста). */
@@ -174,7 +181,7 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     og: og('kamchatka-samostoyatelno', 'Вулканы над дорогой среди осенней тундры', LAGUNA),
     callouts: [{ starts: 'Региональный портал настоятельно рекомендует пользоваться услугами', kind: 'tip' }],
   },
-  'kamchatka-s-detmi': { hero: null, og: og('kamchatka-s-detmi', 'Скалы Три брата в океане у берега Камчатки', OWNER) },
+  'kamchatka-s-detmi': { hero: null, compact: true, og: og('kamchatka-s-detmi', 'Скалы Три брата в океане у берега Камчатки', OWNER) },
   'chto-posmotret-na-kamchatke': { hero: VOLCANOES },
   'petropavlovsk-za-den': { hero: CAPE },
   // Партия 2.

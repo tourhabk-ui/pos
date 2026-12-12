@@ -4,7 +4,8 @@
  * нет; пользовательский каталог и неподтверждённые числа сняты; Авачинский —
  * 2751 м по KVERT; новые страницы связаны между собой.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, cleanup, screen } from '@testing-library/react';
