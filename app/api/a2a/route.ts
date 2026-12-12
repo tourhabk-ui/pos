@@ -29,7 +29,8 @@ import { a2aTaskStore } from '@/lib/a2a/durable-store';
 import { buildAgentCard } from '@/lib/a2a/agent-card';
 import { A2A_ERROR, A2A_METHOD_NAMES, A2A_SUPPORTED_VERSIONS, MCP_METHOD_NAMES, errorInfo, jsonrpcErrorData, readOperation, versionForMethod } from '@/lib/a2a/wire';
 import { logText } from '@/lib/log/log-text';
-import { buildExecutors, journalA2a, optionsResponse, publicBase, versionOf, withCors, type JournalFields } from './_shared';
+import { buildExecutors, clientGate, journalA2a, jsonrpcRefusalResponse, optionsResponse, publicBase, versionOf, withCors, type JournalFields } from './_shared';
+import { A2A_CLIENT_RATE_LIMITED_CODE, A2aClientThrottledError, rateLimitedRefusal } from '@/lib/a2a/client-throttle';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,6 +58,12 @@ export async function POST(request: NextRequest) {
   // Каждый исход — в журнал A2A, включая отказы до диспетчера.
   const note = (f: Omit<JournalFields, 'version'>) => journalA2a(request, 'jsonrpc', startedAt, { version, ...f });
   const reply = (res: NextResponse) => withCors(res, version);
+  // Клиент — до тела и до модели (13.12): закрытый агент — 403, предел — 429.
+  const refusal = clientGate(request);
+  if (refusal) {
+    note({ op: 'invalid', errorCode: refusal.code });
+    return reply(jsonrpcRefusalResponse(null, refusal));
+  }
   if (!version.ok) {
     note({ op: 'invalid', errorCode: 'VersionNotSupported' });
     return reply(NextResponse.json(
@@ -116,6 +123,10 @@ export async function POST(request: NextRequest) {
       ? jsonrpcSuccess(msg.id, out.result)
       : jsonrpcError(msg.id, out.error.code, out.error.message, jsonrpcErrorData(out.error, version.version))));
   } catch (err) {
+    if (err instanceof A2aClientThrottledError) {
+      note({ op, errorCode: A2A_CLIENT_RATE_LIMITED_CODE });
+      return reply(jsonrpcRefusalResponse(msg.id, rateLimitedRefusal(err.retryAfterSec)));
+    }
     note({ op, errorCode: 'Internal' });
     // Наружу — общий текст; подробность — в лог (§4.0: отказ не глушится).
     const code = (err as { code?: unknown })?.code;

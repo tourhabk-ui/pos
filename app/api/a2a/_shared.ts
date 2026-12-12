@@ -24,6 +24,10 @@ import { createRateLimiter, getTrustedClientIp, getTrustedClientIpOrNull } from 
 import { isSelfMcpCaller } from '@/lib/analytics/self-visit';
 import { getPublicBaseUrl } from '@/lib/config';
 import { markAiLinks } from '@/lib/leads/ai-link-mark';
+import {
+  A2A_CLIENT_RATE_LIMITED_TEXT, A2aClientThrottledError, a2aClientKey, a2aClientTextThrottle, clientRefusalInit, gateA2aClient,
+  jsonrpcClientRefusal, restClientRefusal, type ClientRefusal,
+} from '@/lib/a2a/client-throttle';
 
 const chatLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
 
@@ -44,6 +48,17 @@ export function buildExecutors(request: NextRequest): A2AExecutors {
       // Отказ по лимиту — без записи в журнал общения: он виден в журнале
       // запросов, а его текст дал бы спамеру писать в базу без предела.
       if (!chatLimiter.check(`a2a-chat:${ip}`)) return { ok: false, text: CHAT_RATE_LIMITED_TEXT, rejected: true };
+      // Предел текста на клиента (адрес + имя агента, lib/a2a/client-throttle,
+      // 13.12): агент на цикле «вопрос в минуту» упирается в 429 с Retry-After
+      // и до модели не доходит. Вопрос о беде сверх предела — блок 112 без модели.
+      if (!self) {
+        const v = a2aClientTextThrottle.take(a2aClientKey(ip, userAgent));
+        if (!v.ok) {
+          const sos = withEmergencyBlock(A2A_CLIENT_RATE_LIMITED_TEXT, text);
+          if (sos !== A2A_CLIENT_RATE_LIMITED_TEXT) return { ok: true, text: sos };
+          throw new A2aClientThrottledError(v.retryAfterSec);
+        }
+      }
       // Сутки и доля бюджета (lib/ai/anon-chat-guard, проверка безопасности
       // 26.11): разговор агента молчит раньше общего стопа, и один адрес не
       // съедает день. Пределы держат и вопрос о беде: признак беды — слова в
@@ -80,6 +95,32 @@ export function buildExecutors(request: NextRequest): A2AExecutors {
       return { ...answer, text: markAiLinks(answer.text, 'a2a') };
     },
   };
+}
+
+/**
+ * Вход клиента до тела (lib/a2a/client-throttle): закрытый по имени агент —
+ * 403, выбравший предел — 429 с Retry-After. null — пускать дальше.
+ * Свои вызовы (метка владельца) не ограничиваются.
+ */
+export function clientGate(request: NextRequest): ClientRefusal | null {
+  const gate = gateA2aClient({
+    ip: getTrustedClientIp(request.headers),
+    userAgent: request.headers.get('user-agent'),
+    self: isSelfMcpCaller(request.nextUrl),
+  });
+  return gate.ok ? null : gate;
+}
+
+/** Отказ клиенту в форме JSON-RPC: статус 403/429, CORS, Retry-After. */
+export function jsonrpcRefusalResponse(id: string | number | null, refusal: ClientRefusal): NextResponse {
+  const init = clientRefusalInit(refusal);
+  return NextResponse.json(jsonrpcClientRefusal(id, refusal), { status: init.status, headers: { ...CORS_HEADERS, ...init.headers } });
+}
+
+/** Отказ клиенту в форме REST (google.rpc.Status): статус 403/429, CORS, Retry-After. */
+export function restRefusalResponse(refusal: ClientRefusal): NextResponse {
+  const init = clientRefusalInit(refusal);
+  return NextResponse.json(restClientRefusal(refusal), { status: init.status, headers: { ...CORS_HEADERS, ...init.headers } });
 }
 
 /** Версия протокола: заголовок `A2A-Version`, либо тот же query-параметр. */

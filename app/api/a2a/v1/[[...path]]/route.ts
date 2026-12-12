@@ -26,7 +26,8 @@ import { a2aTaskStore } from '@/lib/a2a/durable-store';
 import { buildAgentCard, A2A_REST_PATH } from '@/lib/a2a/agent-card';
 import { a2aError, httpErrorBody, A2A_SUPPORTED_VERSIONS, A2A_VERSION_HEADER, type A2AError, type A2AOperation, type VersionRead } from '@/lib/a2a/wire';
 import { logText } from '@/lib/log/log-text';
-import { buildExecutors, CORS_HEADERS, journalA2a, optionsResponse, publicBase, versionOf } from '../../_shared';
+import { buildExecutors, clientGate, CORS_HEADERS, journalA2a, optionsResponse, publicBase, restRefusalResponse, versionOf } from '../../_shared';
+import { A2A_CLIENT_RATE_LIMITED_CODE, A2aClientThrottledError, rateLimitedRefusal } from '@/lib/a2a/client-throttle';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,11 +53,29 @@ async function run(request: NextRequest, read: VersionOk, op: A2AOperation, para
     journalA2a(request, 'rest', startedAt, { op, version: read, out });
     return out.ok ? restOk(out.result, read) : restError(out.error, read);
   } catch (err) {
+    if (err instanceof A2aClientThrottledError) {
+      journalA2a(request, 'rest', startedAt, { op, version: read, errorCode: A2A_CLIENT_RATE_LIMITED_CODE });
+      return withVersion(restRefusalResponse(rateLimitedRefusal(err.retryAfterSec)), read);
+    }
     journalA2a(request, 'rest', startedAt, { op, version: read, errorCode: 'Internal' });
     const code = (err as { code?: unknown })?.code;
     console.error('[a2a/rest] операция упала:', op, typeof code === 'string' ? logText(code, 10) : '', logText(err instanceof Error ? err.message : err, 300));
     return restError(a2aError('Internal', MCP_INTERNAL_ERROR_TEXT), read);
   }
+}
+
+function withVersion(res: NextResponse, version?: VersionRead): NextResponse {
+  if (version?.ok) res.headers.set(A2A_VERSION_HEADER, version.version);
+  return res;
+}
+
+/** Клиент — до тела и до модели (13.12, lib/a2a/client-throttle): закрытый агент — 403, предел — 429. */
+function gateOrNull(request: NextRequest, startedAt: number): NextResponse | null {
+  const refusal = clientGate(request);
+  if (!refusal) return null;
+  const version = versionOf(request);
+  journalA2a(request, 'rest', startedAt, { op: 'invalid', version, errorCode: refusal.code });
+  return withVersion(restRefusalResponse(refusal), version);
 }
 
 async function pathOf(ctx: RouteContext): Promise<string> {
@@ -109,6 +128,8 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
     journalA2a(request, 'rest', startedAt, { op: 'card', version: versionOf(request) });
     return NextResponse.json(buildAgentCard(publicBase()), { headers: { 'Cache-Control': 'public, max-age=3600', ...CORS_HEADERS } });
   }
+  const gated = gateOrNull(request, startedAt);
+  if (gated) return gated;
   const v = versionOr400(request, startedAt);
   if (!v.ok) return v.res;
 
@@ -131,6 +152,8 @@ export async function GET(request: NextRequest, ctx: RouteContext) {
 export async function POST(request: NextRequest, ctx: RouteContext) {
   const startedAt = Date.now();
   const path = await pathOf(ctx);
+  const gated = gateOrNull(request, startedAt);
+  if (gated) return gated;
   const v = versionOr400(request, startedAt);
   if (!v.ok) return v.res;
 
